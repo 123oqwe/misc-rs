@@ -2,9 +2,13 @@
 //! `_meta`。本文件不起进程（起进程、关进程在 `handshake.rs`）：调用方把写给服务标准输入的发送端、服务输出的接收端
 //! 交进来，所以测试直接拿内存通道当服务。
 
-use tokio::sync::mpsc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use agent_runtime::{Json, OutputReceiver};
+use tokio::sync::{mpsc, oneshot};
+
+use agent_runtime::{Json, OutputReceiver, OutputStream};
 
 /// 新一代协议的版本号（D4）：探测 `server/discover` 和新一代每个请求的 `_meta` 都写它。
 pub const MODERN_VERSION: &str = "2026-07-28";
@@ -27,14 +31,29 @@ pub enum Generation {
 /// - `io.modelcontextprotocol/clientInfo`：`{"name": "open-agent", "version": <agent-std 的 CARGO_PKG_VERSION>}`；
 /// - `io.modelcontextprotocol/clientCapabilities`：`{}`（不声明 roots、sampling、elicitation，G13）。
 pub fn meta() -> Json {
-    todo!()
+    serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
+        "io.modelcontextprotocol/clientInfo": {
+            "name": "open-agent",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    })
 }
 
 /// 按这一代给请求的 `params` 加 `_meta`（D4）：`Modern` 在 `params` 这个 JSON 对象里加键 `_meta`，值是 `meta()`，
 /// 原有的键不动；`Legacy` 原样返回。调用方给的 `params` 一律是对象。
 pub fn with_meta(generation: Generation, params: Json) -> Json {
-    let _ = (generation, params);
-    todo!()
+    match generation {
+        Generation::Modern => match params {
+            Json::Object(mut map) => {
+                map.insert("_meta".to_string(), meta());
+                Json::Object(map)
+            }
+            other => other,
+        },
+        Generation::Legacy => params,
+    }
 }
 
 /// 服务对一个请求的回答（D4）。
@@ -59,9 +78,129 @@ pub struct Closed {
     pub reason: String,
 }
 
+struct State {
+    closed: Option<Closed>,
+    pending: HashMap<u64, oneshot::Sender<Result<Response, Closed>>>,
+    write: Option<mpsc::Sender<Vec<u8>>>,
+}
+
+struct Inner {
+    state: Mutex<State>,
+    next_id: AtomicU64,
+}
+
+fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn closed_err(reason: &str) -> Closed {
+    Closed {
+        reason: reason.to_string(),
+    }
+}
+
+impl Inner {
+    fn closed(&self) -> Option<Closed> {
+        lock(&self.state).closed.clone()
+    }
+
+    fn close(&self, reason: impl Into<String>) {
+        let mut st = lock(&self.state);
+        st.write = None;
+        let closed = if let Some(existing) = &st.closed {
+            existing.clone()
+        } else {
+            let c = Closed {
+                reason: reason.into(),
+            };
+            st.closed = Some(c.clone());
+            c
+        };
+        let pending = std::mem::take(&mut st.pending);
+        drop(st);
+        for (_, tx) in pending {
+            let _ = tx.send(Err(closed.clone()));
+        }
+    }
+
+    async fn write_message(&self, value: &Json) -> Result<(), Closed> {
+        let mut bytes = match serde_json::to_vec(value) {
+            Ok(v) => v,
+            Err(_) => {
+                return Err(self.closed().unwrap_or_else(|| closed_err("server exited")));
+            }
+        };
+        bytes.push(b'\n');
+        let tx = {
+            let st = lock(&self.state);
+            if let Some(c) = &st.closed {
+                return Err(c.clone());
+            }
+            match &st.write {
+                Some(tx) => tx.clone(),
+                None => {
+                    return Err(st
+                        .closed
+                        .clone()
+                        .unwrap_or_else(|| closed_err("server exited")));
+                }
+            }
+        };
+        if tx.send(bytes).await.is_err() {
+            self.close("server exited");
+            return Err(self.closed().unwrap_or_else(|| closed_err("server exited")));
+        }
+        Ok(())
+    }
+
+    fn dispatch(&self, value: Json) {
+        let Some(obj) = value.as_object() else {
+            return;
+        };
+        let id = obj.get("id");
+        if id.is_some() && (obj.contains_key("result") || obj.contains_key("error")) {
+            let Some(num) = id.and_then(Json::as_u64) else {
+                return;
+            };
+            let tx = lock(&self.state).pending.remove(&num);
+            if let Some(tx) = tx {
+                let _ = tx.send(Ok(response_from(obj)));
+            }
+        } else if obj.contains_key("method") {
+            if let Some(id_val) = id {
+                let reply = serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": id_val.clone(),
+                    "error": {"code": -32601, "message": "Method not found"},
+                });
+                let inner = Arc::clone(&self);
+                tokio::spawn(async move {
+                    let _ = inner.write_message(&reply).await;
+                });
+            }
+        }
+    }
+}
+
+fn response_from(obj: &serde_json::Map<String, Json>) -> Response {
+    if let Some(err) = obj.get("error") {
+        let code = err.get("code").and_then(Json::as_i64).unwrap_or(0);
+        let message = err
+            .get("message")
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .to_string();
+        Response::Error { code, message }
+    } else {
+        Response::Result(obj.get("result").cloned().unwrap_or(Json::Null))
+    }
+}
+
 /// 和一个服务的连接（D4）：写请求和通知，读回答。方法都只要 `&self`，几个任务可以同时用；放进 `Arc` 共用。
 /// 私有字段由本文件的卡定。
-pub struct Connection {}
+pub struct Connection {
+    inner: Arc<Inner>,
+}
 
 impl Connection {
     /// 接上一个服务：`stdin` 是写给服务标准输入的发送端（一条消息一次 `send`），`out` 是服务输出的接收端。
@@ -69,8 +208,19 @@ impl Connection {
     /// 读任务回服务发来的请求时也从这里取；断开时丢掉它，服务就读到文件结束。断开以后读任务照样收输出、丢掉，
     /// 直到 `out` 收完（免得服务写满管道卡住、退不了）。
     pub fn new(stdin: mpsc::Sender<Vec<u8>>, out: OutputReceiver) -> Connection {
-        let _ = (stdin, out);
-        todo!()
+        let inner = Arc::new(Inner {
+            state: Mutex::new(State {
+                closed: None,
+                pending: HashMap::new(),
+                write: Some(stdin),
+            }),
+            next_id: AtomicU64::new(0),
+        });
+        let reader_inner = Arc::clone(&inner);
+        tokio::spawn(async move {
+            read_loop(reader_inner, out).await;
+        });
+        Connection { inner }
     }
 
     /// 发一个请求（D4）：先分配编号（每条连接从 1 起，每个请求加 1）并登记等回答，再写一行
@@ -78,41 +228,133 @@ impl Connection {
     /// （要带 `_meta` 的，调用方先过 `with_meta`）。
     /// 已经断开，或者写的时候发现断开：`Err(Closed)`。
     pub async fn send_request(&self, method: &str, params: Json) -> Result<PendingRequest, Closed> {
-        let _ = (method, params);
-        todo!()
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut st = lock(&self.inner.state);
+            if let Some(c) = &st.closed {
+                return Err(c.clone());
+            }
+            st.pending.insert(id, tx);
+        }
+        let value = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        self.inner.write_message(&value).await?;
+        Ok(PendingRequest {
+            id,
+            rx,
+            inner: Arc::clone(&self.inner),
+        })
     }
 
     /// 发一个通知（D4）：写一行 `{"jsonrpc":"2.0","method":<method>,"params":<params>}`；`params` 是 `None` 时
     /// 没有 `params` 这个键。
     /// 已经断开，或者写的时候发现断开：`Err(Closed)`。
     pub async fn notify(&self, method: &str, params: Option<Json>) -> Result<(), Closed> {
-        let _ = (method, params);
-        todo!()
+        let mut map = serde_json::Map::new();
+        map.insert("jsonrpc".to_string(), Json::String("2.0".to_string()));
+        map.insert("method".to_string(), Json::String(method.to_string()));
+        if let Some(p) = params {
+            map.insert("params".to_string(), p);
+        }
+        self.inner.write_message(&Json::Object(map)).await
     }
 
     /// 断开了没有：断开了给第一次断开时的原因，没断开是 `None`。不等。
     pub fn closed(&self) -> Option<Closed> {
-        todo!()
+        self.inner.closed()
     }
 
     /// 关 stdin（D4 关服务的第一步，`handshake.rs` 关服务时调）：丢掉写端，服务读到文件结束；连接随即算断开，原因
     /// `stdin closed`（已经断开的不改原因）。调多次和调一次一样。
     pub fn close_stdin(&self) {
-        todo!()
+        let mut st = lock(&self.inner.state);
+        st.write = None;
+        if st.closed.is_none() {
+            let c = closed_err("stdin closed");
+            st.closed = Some(c.clone());
+            let pending = std::mem::take(&mut st.pending);
+            drop(st);
+            for (_, tx) in pending {
+                let _ = tx.send(Err(c.clone()));
+            }
+        }
     }
+}
+
+async fn read_loop(inner: Arc<Inner>, mut out: OutputReceiver) {
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        match out.recv().await {
+            Some((OutputStream::Stdout, chunk)) => {
+                buf.extend_from_slice(&chunk);
+                let mut disconnect = false;
+                loop {
+                    let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
+                        break;
+                    };
+                    if pos > MAX_LINE_BYTES {
+                        inner.close("message from server is larger than 16777216 bytes");
+                        disconnect = true;
+                        break;
+                    }
+                    let mut line: Vec<u8> = buf.drain(..=pos).collect();
+                    line.pop();
+                    if line.last() == Some(&b'\r') {
+                        line.pop();
+                    }
+                    if line.iter().all(|b| b.is_ascii_whitespace()) {
+                        continue;
+                    }
+                    match serde_json::from_slice::<Json>(&line) {
+                        Ok(value) => inner.dispatch(value),
+                        Err(e) => {
+                            inner.close(format!("invalid message from server: {e}"));
+                            disconnect = true;
+                            break;
+                        }
+                    }
+                }
+                if !disconnect && buf.len() > MAX_LINE_BYTES {
+                    inner.close("message from server is larger than 16777216 bytes");
+                    disconnect = true;
+                }
+                if disconnect {
+                    break;
+                }
+            }
+            Some((_, _)) => {}
+            None => {
+                inner.close("server exited");
+                return;
+            }
+        }
+    }
+    while out.recv().await.is_some() {}
 }
 
 /// 一个发出去、还在等回答的请求（D4）。丢掉它就不再等：之后才到的这个编号的回答丢掉。私有字段由本文件的卡定。
 pub struct PendingRequest {
     /// 请求的编号（`notifications/cancelled` 的 `requestId` 写它）。
     pub id: u64,
+    rx: oneshot::Receiver<Result<Response, Closed>>,
+    inner: Arc<Inner>,
 }
 
 impl PendingRequest {
     /// 等回答（D4）：收到这个编号的回答就是 `Ok(Response)`；连接先断开就是 `Err(Closed)`。本身不设时限，时限由调用方
     /// 包在外面（探测 3 秒、整个握手 10 秒、`call_timeout_ms`）。
     pub async fn response(self) -> Result<Response, Closed> {
-        let _ = self;
-        todo!()
+        match self.rx.await {
+            Ok(r) => r,
+            Err(_) => Err(self
+                .inner
+                .closed()
+                .unwrap_or_else(|| closed_err("server exited"))),
+        }
     }
 }
