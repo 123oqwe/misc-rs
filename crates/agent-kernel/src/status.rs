@@ -46,6 +46,24 @@ pub enum SuspendKind {
 
 /// 由状态算出对外状态（3.3）。`Stopped{Interrupted{cause}}` → `Interrupted{cause, of: state.epoch}`。桩：恒为 `Idle`。
 pub fn status(state: &State) -> Status {
-    let _ = state;
-    Status::Idle
+    match &state.phase {
+        Phase::Idle => Status::Idle,
+        Phase::Model | Phase::Exec => Status::Running,
+        Phase::AwaitApproval { susp_seq } => Status::Suspended {
+            reason: SuspendKind::Approval { of: *susp_seq },
+        },
+        Phase::Stopped { why } => match why {
+            StopWhy::Paused => Status::Suspended {
+                reason: SuspendKind::Paused,
+            },
+            StopWhy::Budget { kind } => Status::Suspended {
+                reason: SuspendKind::Budget { kind: *kind },
+            },
+            StopWhy::Interrupted { cause } => Status::Interrupted {
+                cause: *cause,
+                of: state.epoch,
+            },
+        },
+        Phase::Ended => Status::Ended,
+    }
 }
