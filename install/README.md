@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File openagent-dl\install.ps1 -From openagen
 **从源码装**（机器上有 Rust 工具链时，任何时候都能用）：
 
 ```sh
-cargo install --locked --git <仓库地址> --tag v0.0.1 agent-cli
+cargo install --locked --git https://github.com/123oqwe/openagent --tag v0.0.1 agent-cli
 ```
 
 cargo 的包名是 `agent-cli`，装出来的命令是 `openagent`，放在 `~/.cargo/bin`。
