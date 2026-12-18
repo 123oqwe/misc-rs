@@ -94,7 +94,9 @@ pub fn evolve(mut state: State, event: &Event) -> State {
         }
         EventBody::Suspended { reason } => match reason {
             SuspendReason::Approval { asks } => {
-                state.phase = Phase::AwaitApproval { susp_seq: event.seq };
+                state.phase = Phase::AwaitApproval {
+                    susp_seq: event.seq,
+                };
                 if let Some(batch) = state.batch.as_mut() {
                     batch.asks = asks.iter().map(|ask| ask.call.clone()).collect();
                 }
