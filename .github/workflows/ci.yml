@@ -459,6 +459,17 @@ jobs:
                           print("::error::Cursor Bugbot 没有在这一版上真正运行：\n" + text)
                           print("修好 Cursor Bugbot 的额度或开关后，在 PR 评论 `bugbot run`，再重跑本作业。")
                           sys.exit(1)
+                      if latest.get("conclusion") == "success" and "no issues found" in text:
+                          inline = api(f"pulls/{pr}/comments?per_page=100")
+                          roots = [c for c in inline if (c.get("user") or {}).get("login") == "cursor[bot]" and c.get("original_commit_id") == head]
+                          untriaged = []
+                          for root in roots:
+                              replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+                              if not any((x.get("user") or {}).get("login") not in ("cursor[bot]", "cursor") for x in replies):
+                                  untriaged.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
+                          if not untriaged:
+                              print("Bugbot 真实审查已完成（检查项判定 no issues found）。")
+                              sys.exit(0)
               time.sleep(20)
           if review is None:
               print(f"::error::等不到这一版（{head}）的 Cursor Bugbot 真实审查。评论 `bugbot run`；Bugbot 没跑不算通过，不许合并。")
