@@ -65,6 +65,19 @@ fn comments_fields_and_spaces() {
 }
 
 #[test]
+fn id_nul_ignored_and_not_inherited() {
+    let mut p = SseParser::new(1024);
+    assert_eq!(
+        p.push(b"data: a\nid: 7\n\ndata: b\n\ndata: c\nid: 8\x00x\n\n"),
+        Ok(vec![
+            ev(None, "a", Some("7")),
+            ev(None, "b", None),
+            ev(None, "c", None),
+        ])
+    );
+}
+
+#[test]
 fn bom_and_split_utf8() {
     let mut p = SseParser::new(1024);
     let mut bytes = vec![0xEF, 0xBB, 0xBF];

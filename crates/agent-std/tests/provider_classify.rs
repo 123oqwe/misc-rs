@@ -55,6 +55,15 @@ fn in_stream_words() {
         ("authentication_error", FailClass::Auth),
         ("invalid_request_error", FailClass::Invalid),
         ("request_too_large", FailClass::ContextOverflow),
+        ("billing_error", FailClass::Auth),
+        ("permission_error", FailClass::Auth),
+        ("invalid_api_key", FailClass::Auth),
+        ("content_filter", FailClass::Refused),
+        ("server_is_overloaded", FailClass::Overloaded),
+        ("rate_limit_exceeded", FailClass::Overloaded),
+        ("timeout_error", FailClass::Transient),
+        ("server_error", FailClass::Transient),
+        ("not_found_error", FailClass::Invalid),
         ("weird_error", FailClass::Transient),
     ];
     for (word, class) in expected {
