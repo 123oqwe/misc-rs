@@ -34,10 +34,11 @@ pub fn cost_micros(price: &Price, tokens: Tokens) -> u64 {
             price.cache_write,
         ),
     };
-    let total = u128::from(tokens.input) * u128::from(input)
-        + u128::from(tokens.output) * u128::from(output)
-        + u128::from(tokens.cache_read) * u128::from(cache_read)
-        + u128::from(tokens.cache_write) * u128::from(cache_write);
+    let total = u128::from(tokens.input)
+        .saturating_mul(u128::from(input))
+        .saturating_add(u128::from(tokens.output).saturating_mul(u128::from(output)))
+        .saturating_add(u128::from(tokens.cache_read).saturating_mul(u128::from(cache_read)))
+        .saturating_add(u128::from(tokens.cache_write).saturating_mul(u128::from(cache_write)));
     u64::try_from(total / 1_000_000u128).unwrap_or(u64::MAX)
 }
 
