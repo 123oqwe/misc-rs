@@ -2264,6 +2264,8 @@ fn mem_env_resolves_paths_lexically() {
 
 #[tokio::test]
 async fn mem_env_files_and_directories() {
+    // 错误消息里的路径用本机的分隔符（Windows 上是 `\`）。
+    let shown = |path: &str| Path::new(path).display().to_string();
     let env = MemEnv::with_ro_roots(PathBuf::from("/work"), vec![PathBuf::from("/skills")]);
     env.insert_file("a/b.txt", b"hello".to_vec());
     env.insert_file("a/b.txt", b"hello!".to_vec());
@@ -2298,13 +2300,13 @@ async fn mem_env_files_and_directories() {
     assert_eq!(
         env.read(Path::new("/work/a"), None).await,
         Err(EnvError::Io {
-            message: "is a directory: /work/a".to_string()
+            message: format!("is a directory: {}", shown("/work/a"))
         })
     );
     assert_eq!(
         env.read(Path::new("/work/missing"), None).await,
         Err(EnvError::NotFound {
-            path: "/work/missing".to_string()
+            path: shown("/work/missing")
         })
     );
 
@@ -2321,13 +2323,15 @@ async fn mem_env_files_and_directories() {
     assert_eq!(
         env.write(Path::new("/work/a"), b"x").await,
         Err(EnvError::Io {
-            message: "is a directory: /work/a".to_string()
+            message: format!("is a directory: {}", shown("/work/a"))
         })
     );
+    // 这条消息里的路径是 MemEnv 规范化后的键，分隔符跟着本机走。
+    let nested_parent = "/work/a/b.txt".replace('/', std::path::MAIN_SEPARATOR_STR);
     assert_eq!(
         env.write(Path::new("/work/a/b.txt/x"), b"x").await,
         Err(EnvError::Io {
-            message: "not a directory: /work/a/b.txt".to_string()
+            message: format!("not a directory: {nested_parent}")
         })
     );
 
@@ -2366,7 +2370,7 @@ async fn mem_env_files_and_directories() {
     assert_eq!(
         env.metadata(Path::new("/nope")).await,
         Err(EnvError::NotFound {
-            path: "/nope".to_string()
+            path: shown("/nope")
         })
     );
 
@@ -2399,13 +2403,13 @@ async fn mem_env_files_and_directories() {
     assert_eq!(
         env.read_dir(file).await,
         Err(EnvError::Io {
-            message: "not a directory: /work/a/b.txt".to_string()
+            message: format!("not a directory: {}", shown("/work/a/b.txt"))
         })
     );
     assert_eq!(
         env.read_dir(Path::new("/work/none")).await,
         Err(EnvError::NotFound {
-            path: "/work/none".to_string()
+            path: shown("/work/none")
         })
     );
 }
