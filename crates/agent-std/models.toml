@@ -1,0 +1,82 @@
+# 内置的模型条目（5.7）：编进程序（`config::models::builtin()`），设了对应的密钥环境变量就能用。
+# 字段的含义和单位见 docs/04-spec/06-registry-config.md 的 models.toml 一节；Provider 怎么用这些字段见 docs/04-spec/07-std-providers.md。
+# 价格单位：每百万 token，百万分之一美元（1 美元 = 1000000）。
+# timeouts 没写，用默认值（connect_ms 5000、headers_ms 600000、idle_ms 300000，见 07-std-providers.md 的 HTTP 一节）。
+#
+# 出处（2026-12-10 读取）：
+# - Anthropic 模型 id、上下文、价格：https://platform.claude.com/docs/en/about-claude/models/overview.md 、
+#   https://platform.claude.com/docs/en/about-claude/pricing.md
+# - DeepSeek 模型 id、上下文、价格：https://api-docs.deepseek.com/quick_start/pricing
+# 标了“未核实”的值是按最直白的理解先填的；在哪确认见 docs/00-assumptions.md 第 3 节（overflow_pattern 在真机对照 P1-S29，
+#   deepseek-v4-pro 的 id 在试跑时）。
+
+[models.claude-opus-5-5]
+vendor = "anthropic"
+protocol = "anthropic"
+id = "claude-opus-5-5"
+base_url = "https://api.anthropic.com"
+key = { env = "ANTHROPIC_API_KEY" }
+window = 1000000
+# 输入 4 美元、输出 20 美元、缓存读 0.20 美元、缓存写（5 分钟）5 美元。
+price = { input = 4000000, output = 20000000, cache_read = 200000, cache_write = 5000000 }
+caps = { images = true, parallel_tools = true, thinking = true }
+# overflow_pattern：输入本身就超窗时 Anthropic 回 400，文案是“prompt is too long”（已核实：
+#   https://platform.claude.com/docs/en/build-with-claude/context-windows ）。
+compat = { thinking_replay = "all", prefix_mismatch = "drop_block", overflow_pattern = "(?i)prompt is too long" }
+
+[models.claude-sonnet-5-5]
+vendor = "anthropic"
+protocol = "anthropic"
+id = "claude-sonnet-5-5"
+base_url = "https://api.anthropic.com"
+key = { env = "ANTHROPIC_API_KEY" }
+window = 1000000
+# 输入 2 美元、输出 10 美元、缓存读 0.10 美元、缓存写（5 分钟）2.50 美元。
+price = { input = 2000000, output = 10000000, cache_read = 100000, cache_write = 2500000 }
+caps = { images = true, parallel_tools = true, thinking = true }
+# overflow_pattern：输入本身就超窗时回 400，文案是“prompt is too long”（已核实，出处和 claude-opus-5-5 那一条一样）。
+compat = { thinking_replay = "all", prefix_mismatch = "drop_block", overflow_pattern = "(?i)prompt is too long" }
+
+[models.claude-haiku-5-5]
+vendor = "anthropic"
+protocol = "anthropic"
+id = "claude-haiku-5-5"
+base_url = "https://api.anthropic.com"
+key = { env = "ANTHROPIC_API_KEY" }
+window = 1000000
+# 分档计价，两档都写了：上面四个是提示 ≤ 100K token 的一档（输入 0.10、输出 0.50、缓存读 0.01、缓存写 0.125 美元）；
+# `above` 是提示 > 100K token 的一档（输入 0.50、输出 2.50、缓存读 0.05、缓存写 0.625 美元），那一次调用四项都按它算。
+price = { input = 100000, output = 500000, cache_read = 10000, cache_write = 125000, above = { prompt_tokens = 100000, input = 500000, output = 2500000, cache_read = 50000, cache_write = 625000 } }
+caps = { images = true, parallel_tools = true, thinking = true }
+# overflow_pattern：输入本身就超窗时回 400，文案是“prompt is too long”（已核实，出处和 claude-opus-5-5 那一条一样）。
+compat = { thinking_replay = "all", prefix_mismatch = "drop_block", overflow_pattern = "(?i)prompt is too long" }
+
+[models.deepseek-flash]
+vendor = "deepseek"
+protocol = "openai_compat"
+id = "deepseek-flash"
+base_url = "https://api.deepseek.com"
+key = { env = "DEEPSEEK_API_KEY" }
+window = 1000000
+# 高峰价：未命中缓存的输入 0.3、输出 1.2、命中缓存 0.006 美元；没有缓存写的价。非高峰时段半价，这里不建模，一律按高峰价算，算出的花费只会偏高。
+price = { input = 300000, output = 1200000, cache_read = 6000, cache_write = 0 }
+# images：flash 能看图，但它的限制和这里的通用规矩不一样（15 张以上每边 4096 像素、助手消息里不能有图），Phase 1 先关着。
+# parallel_tools：一次回答可以带多个工具调用（官方文档：https://api-docs.deepseek.com/api/create-chat-completion ）。
+caps = { images = false, parallel_tools = true, thinking = true }
+# overflow_pattern：上下文超长时的 error.code 和文案未核实，先用这个正则兜。
+compat = { thinking_replay = "all", thinking_format = "deepseek", overflow_pattern = "(?i)context length|too long" }
+
+[models.deepseek-v4-pro]
+vendor = "deepseek"
+protocol = "openai_compat"
+# id：未核实（DeepSeek 定价页上这一条没有亲自打开；pi 两个版本的内置目录里都是这个 id）。
+id = "deepseek-v4-pro"
+base_url = "https://api.deepseek.com"
+key = { env = "DEEPSEEK_API_KEY" }
+window = 1000000
+# 高峰价：未命中缓存的输入 1.32、输出 3.96、命中缓存 0.044 美元；没有缓存写的价。非高峰时段半价，这里不建模，一律按高峰价算，算出的花费只会偏高。
+price = { input = 1320000, output = 3960000, cache_read = 44000, cache_write = 0 }
+# parallel_tools：一次回答可以带多个工具调用（官方文档：https://api-docs.deepseek.com/api/create-chat-completion ）。
+caps = { images = false, parallel_tools = true, thinking = true }
+# overflow_pattern：上下文超长时的 error.code 和文案未核实，先用这个正则兜。
+compat = { thinking_replay = "all", thinking_format = "deepseek", overflow_pattern = "(?i)context length|too long" }
