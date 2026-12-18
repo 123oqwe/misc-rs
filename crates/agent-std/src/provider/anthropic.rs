@@ -428,15 +428,18 @@ fn push_block(
         Block::ToolCall { id, name, args, .. } if assistant => {
             out.push(json!({"type": "tool_use", "id": id.0, "name": name, "input": args}));
         }
-        Block::Thinking { text, sig, .. } if assistant => {
-            if let Some(sig) = sig {
-                out.push(json!({"type": "thinking", "thinking": text, "signature": sig}));
-            }
+        Block::Thinking {
+            text,
+            sig: Some(sig),
+            ..
+        } if assistant => {
+            out.push(json!({"type": "thinking", "thinking": text, "signature": sig}));
         }
-        Block::Opaque { data, .. } if assistant => {
-            if data.get("type").and_then(Value::as_str) == Some("redacted_thinking") {
-                out.push(data.clone());
-            }
+        Block::Opaque { data, .. }
+            if assistant
+                && data.get("type").and_then(Value::as_str) == Some("redacted_thinking") =>
+        {
+            out.push(data.clone());
         }
         _ => {}
     }
@@ -519,7 +522,7 @@ impl Attempt {
         }
     }
 
-    async fn status_failure(&self, mut reply: Reply) -> Failure {
+    async fn status_failure(&self, reply: Reply) -> Failure {
         let status = reply.status;
         let retry_after_ms = reply.retry_after_ms;
         let should_retry = reply.should_retry;
