@@ -1,0 +1,386 @@
+# 发布工作流：编五个平台的包、在各自的系统上冒烟，推 tag 时建 GitHub Release。
+#
+# 命令叫 openagent（Windows 是 openagent.exe）：cargo 的包仍叫 agent-cli，
+# `cargo build -p agent-cli` 编出来的可执行文件是 openagent（crates/agent-cli/Cargo.toml 的 [[bin]] name）。
+#
+# 什么时候跑：
+#   - 推 v* 的 tag：先查 tag 和版本号对得上，再编五个包、冒烟、建 GitHub Release。
+#     Release 已经存在（比如重跑）时，不报错，把文件重新传一遍、覆盖旧的，并确保它已经发布（不是草稿）。
+#   - 手动触发、每周定时：同样编和冒烟，但不建 Release，只留作业产物（Actions 页面下载，保留 7 天）。
+#     每周定时只在原仓库跑，fork 里不跑（check-version 作业里查）。
+#
+# 版本号规则：Phase 0 发 0.0.x，Phase 1 发 0.1.x，以此类推。
+#   tag 必须正好是 "v" + 根 Cargo.toml 里 [workspace.package] 的 version（例如 version = "0.0.1" 配 tag v0.0.1）。
+#   发版前先改 Cargo.toml 的版本号（和 Cargo.lock）、合并，再打 tag。
+#   tag 里有 "-"（例如 v0.1.0-rc.1）的标成预发布；其余（包括 v0.0.x）都是正式版，
+#   这样 latest/download 地址和一条命令的安装拿到的就是它。
+#
+# 产物（包名不带版本号，所以“最新版”的下载地址是固定的）：
+#   openagent-<目标>.tar.gz（Windows 是 .zip，包里只有可执行文件）、SHA256SUMS、install.sh、install.ps1
+#   两个安装脚本在源码里的默认下载地址是占位符；附进 Release 的那两份换成本仓库的地址（merge 作业）。
+#
+# 规矩：
+#   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库就在那里）。
+#   - 打包只用 tools/package.sh（CI 的部署冒烟也用它）。
+#   - 工具链版本只看 rust-toolchain.toml，这里不写死。
+#   - 加密库 aws-lc 的构建：AWS_LC_SYS_USE_SYSTEM=0，不去链系统里装的 AWS-LC（否则可能不是静态的）；
+#     两个 musl 目标用 CC_<目标>=musl-gcc 指定 C 编译器（arm64 上默认只找 aarch64-linux-musl-gcc，找不到就失败）。
+#     Windows 只要 MSVC：不装 NASM、不装 CMake（aws-lc 随依赖带着预编译的汇编目标文件，用 cc 构建）。
+#
+# 用到的 runner 标签和 action 版本（2026-12-10 查的）：
+#   ubuntu-24.04      Linux x64     已核实：GitHub 文档“GitHub-hosted runners reference”，私有仓库可用
+#   ubuntu-24.04-arm  Linux arm64   已核实：同一页，私有仓库可用（标准 runner：2 核、8 GB）
+#   macos-15          macOS arm64   已核实：同一页（M1）
+#   macos-15-intel    macOS x64     已核实（2026-12-10）：actions/runner-images 的 README（Available Images 表，
+#                                   macOS 15、x64、标签 macos-15-large 或 macos-15-intel），和 GitHub Docs
+#                                   “GitHub-hosted runners reference”的标准 runner 表（公开、私有仓库两张表都有，Intel、4 核）。
+#                                   x64 的 macOS 包在它上面原生编、原生冒烟：不发没在对应系统上跑过的包。
+#   windows-2025      Windows x64   已核实：同一页；镜像软件清单里有 VS 2022、vswhere、7-Zip、Git Bash
+# action 都钉到完整的提交 SHA（行尾注释是版本号）：标签可以被改指，SHA 不能；release 作业有写仓库的权限。
+#   SHA 是 2026-12-10 用 GitHub API 查的：gh api repos/<owner>/<repo>/git/ref/tags/<tag>，三个 tag 都直接指向提交，
+#   再用 gh api repos/<owner>/<repo>/commits/<sha> 确认提交存在。
+#   actions/checkout v7.0.1、actions/upload-artifact v7.0.2、actions/download-artifact v8.0.2（v8 起哈希不符默认报错）。
+#   升级时照样查新 tag 的 SHA 再改，不要只改注释。
+# 没核实的（第一次真跑才知道）：
+#   - ubuntu-24.04-arm 镜像里有没有 rustup（只在发布说明的搜索摘要里看到 Rust）。没有就现装。
+#   - aws-lc（reqwest 的 rustls 用的加密库）在 musl 和 Windows 上能不能编过。编不过的退路是换成 ring，
+#     要三处一起改：reqwest 的特性、加一个直接依赖 rustls、建 HTTP 客户端前先装默认的加密实现。
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+  schedule:
+    # 每周一 03:17（UTC）。定时触发只在默认分支上跑。
+    - cron: "17 3 * * 1"
+
+# 默认不给任何权限，每个作业自己声明要的最少权限。
+permissions: {}
+
+# 同一个 ref（同一个 tag 或分支）同一时间只跑一次：同一个 tag 被推两次或同时重跑时，两个 release 作业不会互相抢。
+# 不取消正在跑的：发布做到一半被取消会留下草稿。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # Windows 上 bash 是 Git Bash。
+    shell: bash
+
+jobs:
+  # 只在推 tag 时查：tag 必须正好是 "v" + 根 Cargo.toml 的 [workspace.package] version。
+  # 这个作业每次都跑（不是 tag 时那一步跳过），因为它被跳过的话，依赖它的 build 也会被跳过。
+  # 另外：每周定时在 fork 里不跑，结果交给后面的作业（输出 go）。
+  check-version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.fork.outputs.go }}
+    steps:
+      # 定时触发的事件不带仓库信息（GitHub 文档：schedule 的 payload 是“不适用”），所以问 API 这个仓库是不是 fork。
+      # 在 fork 里每周白跑一遍，花的是 fork 主人的 runner 时间（私有仓库的 macOS 按倍率计费）。
+      - name: skip the weekly run in forks
+        id: fork
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          go=true
+          if [ "$EVENT" = schedule ]; then
+            fork=$(gh api "repos/$GITHUB_REPOSITORY" --jq .fork)
+            if [ "$fork" = true ]; then
+              go=false
+              echo "::notice::this repository is a fork; the weekly scheduled build runs only in the original repository"
+            fi
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          persist-credentials: false
+      - name: tag matches workspace version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          # 读 [workspace.package] 这一节里的第一个 version = "..."。
+          version=$(awk -F'"' '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { print $2; exit }' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::no version found in [workspace.package] of Cargo.toml"
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match the workspace version in Cargo.toml (expected tag v$version)"
+            exit 1
+          fi
+          echo "ok: tag $TAG matches workspace version $version"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: check-version
+    if: needs.check-version.outputs.go == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 每个目标都在自己的系统和 CPU 上编，冒烟时能直接跑（macos-15-intel 的出处见文件开头）。
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025 }
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # 装 rust-toolchain.toml 里钉的那个版本，加上这次要编的目标。
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          # 镜像里没有 rustup 时现装一个（不装默认工具链，下面再装钉的版本）。
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install "$channel" --profile minimal --target "$TARGET"
+          rustup run "$channel" rustc --version
+
+      # musl 的目标：有 C 代码要编（aws-lc），需要 musl-gcc。
+      - name: musl tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: build
+        env:
+          # openagent --version 里显示的提交号，编译时读。
+          OPEN_AGENT_BUILD_COMMIT: ${{ github.sha }}
+          # 不去链系统里装的 AWS-LC，一律从源码静态编进去（系统里的不一定是静态库）。所有目标都设。
+          AWS_LC_SYS_USE_SYSTEM: "0"
+          # musl 目标的 C 编译器（arm64 上默认只找 aarch64-linux-musl-gcc，找不到就失败）。
+          # 只有编对应目标时才会被读，别的目标设了也无影响。
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --target "$TARGET" -p agent-cli
+
+      - name: package
+        run: |
+          exe=openagent
+          case "$TARGET" in *windows*) exe=openagent.exe ;; esac
+          bash tools/package.sh "target/$TARGET/release/$exe" "$TARGET" dist
+          cat dist/SHA256SUMS
+
+      # Linux 的包必须是静态链接：没有 NEEDED（依赖的动态库），也没有程序解释器（ld.so）。
+      # readelf 来自 binutils，Ubuntu runner 上有。
+      - name: check static (linux)
+        if: runner.os == 'Linux'
+        run: |
+          bin="target/$TARGET/release/openagent"
+          file "$bin" || true
+          # 先把 readelf 的输出写进文件，readelf 不在或出错时这两行让步骤失败。
+          # 不写成 `if readelf … | grep -q …`：if 条件里 set -e 不起作用，readelf 失败时检查会悄悄通过。
+          readelf -dW "$bin" > "$RUNNER_TEMP/readelf-dynamic.txt"
+          readelf -lW "$bin" > "$RUNNER_TEMP/readelf-segments.txt"
+          if grep -q '(NEEDED)' "$RUNNER_TEMP/readelf-dynamic.txt"; then
+            cat "$RUNNER_TEMP/readelf-dynamic.txt"
+            echo "::error::$TARGET binary has dynamic library dependencies"
+            exit 1
+          fi
+          if grep -q 'program interpreter' "$RUNNER_TEMP/readelf-segments.txt"; then
+            echo "::error::$TARGET binary needs a dynamic loader"
+            exit 1
+          fi
+          echo "ok: $TARGET binary is static"
+
+      # Windows 的 exe 不许依赖 VCRUNTIME140.dll，也不许依赖动态的 C 运行库（api-ms-win-crt-*）。
+      # dumpbin 在 VS 里，不在 PATH 上；用 vswhere（固定位置）找它。
+      - name: check static C runtime (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (-not $dumpbin) { throw 'dumpbin.exe not found via vswhere' }
+          $deps = & $dumpbin /nologo /dependents "target\$env:TARGET\release\openagent.exe"
+          $deps | Write-Output
+          if ($deps -match 'vcruntime140|api-ms-win-crt') { throw 'openagent.exe depends on the dynamic C runtime' }
+          Write-Output 'ok: openagent.exe does not depend on VCRUNTIME140.dll'
+
+      # 冒烟（macOS、Linux）：用安装脚本从刚打的包装进临时目录，再跑 --version 和 doctor。
+      # runner 的系统和 CPU 就是这个目标的，安装脚本自己认出该装哪个包；认错了会找不到包，步骤失败。
+      - name: smoke (unix)
+        if: runner.os != 'Windows'
+        run: |
+          bin_dir="$RUNNER_TEMP/smoke-bin"
+          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
+          mkdir -p "$OPEN_AGENT_HOME"
+          sh install/install.sh --from dist --dir "$bin_dir"
+          "$bin_dir/openagent" --version
+          "$bin_dir/openagent" doctor
+
+      # 冒烟（Windows）：用 Windows PowerShell 5.1（powershell.exe，用户机器上最常见的就是它）跑安装脚本。
+      # 装两次：第一次不改 PATH；第二次是“升级”，会把旧的 openagent.exe 改名成 openagent.exe.old，
+      # 并把目录加进这台 runner 的用户 PATH（runner 用完就丢，改了无妨）。
+      - name: smoke (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
+          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
+          New-Item -ItemType Directory -Force -Path $env:OPEN_AGENT_HOME | Out-Null
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From dist -Dir $bin -NoModifyPath
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 (first install) failed' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From dist -Dir $bin
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 (upgrade) failed' }
+          if (-not (Test-Path (Join-Path $bin 'openagent.exe.old'))) { throw 'upgrade did not keep openagent.exe.old' }
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if (($userPath -split ';') -notcontains $bin) { throw 'install directory was not added to the user PATH' }
+          & (Join-Path $bin 'openagent.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed' }
+          & (Join-Path $bin 'openagent.exe') doctor
+          if ($LASTEXITCODE -ne 0) { throw 'openagent doctor failed' }
+
+      # 冒烟（Windows，照用户的方式）：执行策略设成 Restricted（Windows 客户端机器的默认值），
+      # 安装脚本当作文本执行（和 irm | iex 一样，只是为了传 -From 写成 scriptblock），不用 -File、不用 Bypass。
+      # Restricted 不许加载脚本模块（.psm1）：安装脚本要是用了来自脚本模块的命令，这一步会失败。
+      # 先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
+      # 装进另一个新目录：走第一次安装的路径，校验和解包都会走到。
+      # 字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
+      - name: smoke (windows, Restricted policy)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
+          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
+          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command "if ((Get-ExecutionPolicy) -ne 'Restricted') { Write-Output 'effective execution policy is not Restricted'; exit 2 }; & ([scriptblock]::Create((Get-Content -Raw install\install.ps1))) -From dist -Dir '$bin' -NoModifyPath; exit `$LASTEXITCODE"
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
+          & (Join-Path $bin 'openagent.exe') --version
+          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+
+      # 只给同一次运行里的 merge 作业用，保留 1 天。
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # 把五个作业的包和 SHA256SUMS 合到一起，加上两个安装脚本，作为一个作业产物上传。
+  # 手动和定时触发到这里为止。
+  merge:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 每个产物下载到 pkgs/<产物名>/ 下（不合并目录，因为每个里面都有一个 SHA256SUMS）。
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pkg-*
+          path: pkgs
+      - name: merge
+        run: |
+          mkdir dist
+          for d in pkgs/pkg-*; do
+            cp "$d"/openagent-* dist/
+            cat "$d/SHA256SUMS" >> dist/SHA256SUMS.all
+          done
+          LC_ALL=C sort -k2 dist/SHA256SUMS.all > dist/SHA256SUMS
+          rm dist/SHA256SUMS.all
+          cat dist/SHA256SUMS
+          lines=$(wc -l < dist/SHA256SUMS)
+          if [ "$lines" -ne 5 ]; then
+            echo "::error::expected 5 packages, got $lines"
+            exit 1
+          fi
+          (cd dist && sha256sum -c SHA256SUMS)
+          cp install/install.sh install/install.ps1 dist/
+          # 两个安装脚本在源码里的默认下载地址是占位符，附进 Release 的这两份换成本仓库的地址。
+          sed -i "s#OWNER/REPO#$GITHUB_REPOSITORY#g" dist/install.sh dist/install.ps1
+          # 还有占位符、或者没换上本仓库的地址，就失败：不能发出不知道去哪下载的安装脚本。
+          if grep -n 'OWNER/REPO' dist/install.sh dist/install.ps1; then
+            echo "::error::the download address placeholder is still in the installer scripts"
+            exit 1
+          fi
+          for f in dist/install.sh dist/install.ps1; do
+            if ! grep -q "https://github.com/$GITHUB_REPOSITORY/releases" "$f"; then
+              echo "::error::$f does not contain the download address of this repository"
+              exit 1
+            fi
+          done
+          ls -l dist
+      # 手动和定时触发时从 Actions 页面下载用，保留 7 天。
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # 只有推 tag 时才建 GitHub Release。只有这个作业有写权限。
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: merge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          args=()
+          # tag 里有 "-"（例如 v0.1.0-rc.1）就标预发布。
+          # 注意：GitHub 的 latest/download 地址不指向预发布，装预发布要带 --version。
+          case "$TAG" in *-*) args+=(--prerelease) ;; esac
+          notes="Install: see install/README.md in the repository. Packages are unsigned."
+          # Phase 0（v0.0.x）只有 --version、--help、doctor 能用。
+          case "$TAG" in
+            v0.0.*) notes="$notes Phase 0 build: only --version, --help and doctor work; other commands are not implemented yet." ;;
+          esac
+          # 标不标 Latest（一条命令的安装装的就是 Latest）：只有这个 tag 不低于所有已发布的正式版时才标，预发布不标。
+          # 不交给 gh 的默认值（按日期和版本自动选）：以后给旧系列发补丁（比如 0.1.x 已经发了，再发 v0.0.3）时，
+          # 不能让一条命令的安装退回旧系列。
+          case "$TAG" in
+            *-*) latest=false ;;
+            *)
+              highest=$( { gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 1000 --json tagName --jq '.[].tagName'; echo "$TAG"; } | grep -v -- - | sort -V | tail -n 1)
+              if [ "$highest" = "$TAG" ]; then latest=true; else latest=false; fi
+              ;;
+          esac
+          echo "mark $TAG as Latest: $latest"
+          # 重跑时 Release 已经在了：不再建，只把文件重新传一遍（--clobber 覆盖同名的旧文件）。
+          # 上一次运行在上传途中被取消或超时，留下的是草稿（gh 来不及删）：传完以后把它发布出去。已经发布的不受影响。
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release $TAG already exists; uploading assets with overwrite"
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest="$latest"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "$notes" --latest="$latest" "${args[@]}"
+          fi
