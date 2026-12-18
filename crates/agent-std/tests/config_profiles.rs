@@ -165,6 +165,15 @@ fn check_tools_unknown_plain() {
             tool: "grep".to_string(),
         })
     );
+    let case_profile =
+        parse_ok("default = \"ask\"\n[[rule]]\ntools = [\"Read\"]\nverdict = \"deny\"\n");
+    assert_eq!(
+        check_tools("p", &case_profile, &tools, &mcp),
+        Err(ConfigError::UnknownTool {
+            profile: "p".to_string(),
+            tool: "Read".to_string(),
+        })
+    );
 }
 
 #[test]
