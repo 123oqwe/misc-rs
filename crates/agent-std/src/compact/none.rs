@@ -16,6 +16,6 @@ impl Compactor for NoneCompactor {
         ctx: &CompactCtx,
     ) -> Result<Option<CompactionDraft>, CompactError> {
         let _ = ctx;
-        todo!()
+        Ok(None)
     }
 }
