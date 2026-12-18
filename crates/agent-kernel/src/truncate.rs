@@ -106,9 +106,7 @@ fn truncate_head_tail(text: &str, limits: &TruncateLimits) -> Truncated {
     }
 
     let omitted = total_bytes - head.len() - tail.len();
-    let marker = format!(
-        "[output truncated: {omitted} of {total_bytes} bytes omitted]"
-    );
+    let marker = format!("[output truncated: {omitted} of {total_bytes} bytes omitted]");
     let mut out = String::new();
     out.push_str(&head);
     if !head.is_empty() && !head.ends_with('\n') {
