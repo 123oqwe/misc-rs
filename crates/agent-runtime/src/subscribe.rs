@@ -35,7 +35,15 @@ use crate::runtime::RuntimeError;
 ///    的输入该发的 `Settled` 都已经发过，这个订阅收到的每条 `Settled` 都属于登记之后才被接受的输入。
 /// 3. `subscribe` 仍然不补发 `Settled`：补发的只有落盘的事件。
 #[non_exhaustive]
-pub struct UpdateStream {}
+pub struct UpdateStream {
+    backlog: std::collections::VecDeque<Event>,
+    live: Option<broadcast::Receiver<Update>>,
+    stopped: Arc<OnceLock<String>>,
+    head: Seq,
+    settled: Option<Status>,
+    next_seq: Seq,
+    finished: bool,
+}
 
 impl UpdateStream {
     /// 造一个订阅（RT8）：先按顺序给 `backlog`（`seq >= max(from, 1)` 的落盘事件），再接 `live`；`live` 是 `None`（驱动已停）
@@ -53,13 +61,67 @@ impl UpdateStream {
         head: Seq,
         settled: Option<Status>,
     ) -> UpdateStream {
-        let _ = (backlog, from, live, stopped, head, settled);
-        todo!()
+        let next_seq = from.max(1);
+        let backlog = backlog
+            .into_iter()
+            .filter(|event| event.seq >= next_seq)
+            .collect();
+        UpdateStream {
+            backlog,
+            live,
+            stopped,
+            head,
+            settled,
+            next_seq,
+            finished: false,
+        }
+    }
+
+    fn stopped_error(stopped: &Arc<OnceLock<String>>) -> RuntimeError {
+        let message = stopped
+            .get()
+            .cloned()
+            .unwrap_or_else(|| "the session stopped".to_string());
+        RuntimeError::Stopped { message }
     }
 
     /// 取下一条更新；驱动停掉时（落盘失败、驱动 panic、会话被丢掉）给错误（R13、RT11）；会话关掉、流结束时给 `None`。
     pub async fn next(&mut self) -> Option<Result<Update, RuntimeError>> {
-        todo!()
+        if let Some(event) = self.backlog.pop_front() {
+            self.next_seq = event.seq.saturating_add(1);
+            return Some(Ok(Update::Event { event }));
+        }
+        if self.finished {
+            return None;
+        }
+        if self.live.is_none() {
+            self.finished = true;
+            return Some(Err(Self::stopped_error(&self.stopped)));
+        }
+        while let Some(live) = self.live.as_mut() {
+            let update = live.recv().await;
+            match update {
+                Ok(Update::Event { event }) => {
+                    if event.seq < self.next_seq {
+                        continue;
+                    }
+                    self.next_seq = event.seq.saturating_add(1);
+                    return Some(Ok(Update::Event { event }));
+                }
+                Ok(update) => return Some(Ok(update)),
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    self.finished = true;
+                    return Some(Ok(Update::Lagged {
+                        resume_from: self.next_seq,
+                    }));
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    self.finished = true;
+                    return Some(Err(Self::stopped_error(&self.stopped)));
+                }
+            }
+        }
+        None
     }
 
     /// 订阅登记那一刻，日志里最后一条已落盘事件的 seq（RT8）。会话至少有 `SessionStarted`，所以不小于 1。
@@ -67,7 +129,7 @@ impl UpdateStream {
     /// 和 `settled()` 是同一时刻取的。这次订阅补发的事件 seq 都不大于它；seq 比它大的事件都是登记之后才落盘的。
     /// 命令行用它分开补发的历史和这次运行的新事件；Phase 2 的 `agent` 工具用它当 `base`。
     pub fn head(&self) -> Seq {
-        todo!()
+        self.head
     }
 
     /// 订阅登记那一刻会话停稳没有（RT7、RT8），和 `head()` 同一时刻取。
@@ -80,6 +142,6 @@ impl UpdateStream {
     /// 只看对外状态是不是 `Running` 判断不了：给暂停着的会话发消息只是排队，状态一直是 `Suspended{Paused}`，之后照样有一条
     /// `Settled`。
     pub fn settled(&self) -> Option<&Status> {
-        todo!()
+        self.settled.as_ref()
     }
 }
