@@ -153,7 +153,7 @@ impl Inner {
         Ok(())
     }
 
-    fn dispatch(&self, value: Json) {
+    fn dispatch(self: &Arc<Self>, value: Json) {
         let Some(obj) = value.as_object() else {
             return;
         };
@@ -173,7 +173,7 @@ impl Inner {
                     "id": id_val.clone(),
                     "error": {"code": -32601, "message": "Method not found"},
                 });
-                let inner = Arc::clone(&self);
+                let inner = Arc::clone(self);
                 tokio::spawn(async move {
                     let _ = inner.write_message(&reply).await;
                 });
