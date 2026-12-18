@@ -400,7 +400,7 @@ wait_ci() {  # 等 PR 头上（= 本地 HEAD）的必过检查跑完。0 全绿�
   while [ "$SECONDS" -lt "$end" ]; do
     sleep "$LANE_POLL"
     [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)" = "$sha" ] || continue
-    out=$(gh pr checks "$pr" --required --json name,bucket --jq '.[].bucket' 2>/dev/null || true)
+    out=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name != "bugbot-review") | .bucket' 2>/dev/null || true)
     [ -n "$out" ] || continue
     if grep -qxE 'fail|cancel' <<<"$out"; then return 1; fi
     if ! grep -qx pending <<<"$out"; then return 0; fi
@@ -616,6 +616,19 @@ step7() {  # 等 CI；红了先看 main：main 红着就等它修好再跑（fol
   done
 }
 
+wait_bugbot_gate() {  # 等 bugbot-review 必过检查在当前 head 上变绿（第 8 步之后）；0 绿；1 红；2 超时
+  local pr=$1 b sha end=$((SECONDS + LANE_BUGBOT_TIMEOUT))
+  sha=$(git rev-parse HEAD)
+  while [ "$SECONDS" -lt "$end" ]; do
+    if [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)" = "$sha" ]; then
+      b=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name == "bugbot-review") | .bucket' 2>/dev/null || true)
+      case "$b" in pass) return 0 ;; fail | cancel) return 1 ;; esac
+    fi
+    sleep "$LANE_POLL"
+  done
+  return 2
+}
+
 step8() {  # 读 Bugbot 的行内评论；有就修、推送、再等 CI 和 Bugbot，最多 LANE_FIX_ROUNDS 轮
   local pr sha r=0 fb
   pr=$(pr_number)
@@ -624,7 +637,11 @@ step8() {  # 读 Bugbot 的行内评论；有就修、推送、再等 CI 和 Bug
     wait_bugbot "$pr" "$sha" || block "Bugbot 等了 $LANE_BUGBOT_TIMEOUT 秒还没看完 ${sha:0:10}"
     fb="$LANE_SESS/bugbot-$((r + 1)).md"
     bugbot_findings "$pr" "$sha" >"$fb"
-    if [ ! -s "$fb" ]; then say "Bugbot 对 ${sha:0:10} 没有行内评论"; return 0; fi
+    if [ ! -s "$fb" ]; then
+      wait_bugbot_gate "$pr" || block "bugbot-review 没有变绿（Bugbot 审查不算数或还有行内发现没处理）"
+      say "Bugbot 对 ${sha:0:10} 没有行内评论，bugbot-review 通过"
+      return 0
+    fi
     r=$((r + 1))
     if [ "$r" -gt "$LANE_FIX_ROUNDS" ]; then block "Bugbot 修了 $LANE_FIX_ROUNDS 轮还有评论" "$fb"; fi
     fix_round bugbot "$r" "$fb"
@@ -643,6 +660,7 @@ merge_pr() {  # merge_pr <PR 号>：直接 squash 合并（乐观合并），不
   # 分支保护不勾“合并前分支必须是最新的”（docs/05-runbook.md 1.1 第 5 项）。有冲突：退出码 4，从第 1 步重做。
   local pr=$1 try sha st="" end mg
   sha=$(git rev-parse HEAD)
+  wait_bugbot_gate "$pr" || block "bugbot-review 还没有通过，不许合并"
   # main 的 CI 红着先不合：push 的那遍只测最新的 main，红着还往上合，红的区间越拉越长，越难找出是哪张卡弄红的
   wait_main_green 9
   for try in $(seq 1 "$LANE_MERGE_TRIES"); do
