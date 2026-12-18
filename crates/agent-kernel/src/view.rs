@@ -80,7 +80,10 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
     }
     let mut owner: BTreeMap<Seq, Seq> = BTreeMap::new();
     for event in &live {
-        let EventBody::AssistantMessage { content, upto: lo, .. } = &event.body else {
+        let EventBody::AssistantMessage {
+            content, upto: lo, ..
+        } = &event.body
+        else {
             continue;
         };
         let mut ids: Vec<&CallId> = Vec::new();
@@ -133,9 +136,7 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
                     if let Block::ToolCall { id, .. } = block {
                         if let Some(result) = results.get(&id) {
                             if let EventBody::ToolResult {
-                                status,
-                                content,
-                                ..
+                                status, content, ..
                             } = &result.body
                             {
                                 entries.push(ViewEntry::ToolResult {
