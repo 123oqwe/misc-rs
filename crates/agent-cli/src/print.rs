@@ -68,7 +68,7 @@ pub fn approval_prompt(call: &CallId, name: &str, args: &Json, reason: &str) -> 
         one_line(reason)
     );
     let pretty = serde_json::to_string_pretty(args).unwrap_or_else(|_| "null".to_string());
-    for line in pretty.lines() {
+    for line in human_text(&pretty).lines() {
         out.push_str("    ");
         out.push_str(line);
         out.push('\n');
