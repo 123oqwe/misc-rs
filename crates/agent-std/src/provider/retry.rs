@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use agent_runtime::{CancelToken, DeltaSink, FailClass, ModelError};
+use agent_runtime::{CancelToken, DeltaSink, FailClass, ModelDelta, ModelError};
 
 /// 重试的参数（STD1）：数字写在 spec `07-std-providers.md`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,21 +39,28 @@ pub struct Failure {
 impl RetryPolicy {
     /// 第 `attempt` 次失败之后等多久（毫秒），从 1 数起（STD1：退避）。
     pub fn delay_ms(&self, attempt: u32) -> u64 {
-        let _ = attempt;
-        todo!()
+        let shift = attempt.saturating_sub(1);
+        if shift >= 64 {
+            return self.max_delay_ms;
+        }
+        match self.base_delay_ms.checked_mul(1u64 << shift) {
+            Some(delay) => delay.min(self.max_delay_ms),
+            None => self.max_delay_ms,
+        }
     }
 
     /// 第 attempt 次失败之后实际等多久（毫秒）：retry_after_ms 不超过 MAX_RETRY_AFTER_MS 就用它，否则用 delay_ms。
     pub fn wait_ms(&self, attempt: u32, retry_after_ms: Option<u64>) -> u64 {
-        let _ = (attempt, retry_after_ms);
-        todo!()
+        match retry_after_ms {
+            Some(wait) if wait <= MAX_RETRY_AFTER_MS => wait,
+            Some(_) | None => self.delay_ms(attempt),
+        }
     }
 }
 
 /// 这一类失败要不要重试（STD1）。
 pub fn retryable(class: FailClass) -> bool {
-    let _ = class;
-    todo!()
+    matches!(class, FailClass::Transient | FailClass::Overloaded)
 }
 
 /// 按策略重试 `attempt`（参数是第几次尝试，从 1 数起）；每次决定重试前往 `sink` 交一条 `ModelDelta::Retry`
@@ -64,12 +71,45 @@ pub async fn retry<T, F, Fut>(
     policy: &RetryPolicy,
     cancel: &CancelToken,
     sink: &DeltaSink,
-    attempt: F,
+    mut attempt: F,
 ) -> Result<T, ModelError>
 where
     F: FnMut(u32) -> Fut,
     Fut: Future<Output = Result<T, Failure>>,
 {
-    let _ = (policy, cancel, sink, attempt);
-    todo!()
+    let mut n: u32 = 1;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(cancelled_error());
+        }
+        match attempt(n).await {
+            Ok(value) => return Ok(value),
+            Err(failure) => {
+                let should_retry =
+                    failure.retry && retryable(failure.error.class) && n < policy.max_attempts;
+                if !should_retry {
+                    return Err(failure.error);
+                }
+                let delay = policy.wait_ms(n, failure.retry_after_ms);
+                sink.delta(ModelDelta::Retry {
+                    attempt: n,
+                    class: failure.error.class,
+                    delay_ms: delay,
+                });
+                tokio::select! {
+                    () = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {}
+                    () = cancel.cancelled() => return Err(cancelled_error()),
+                }
+                n += 1;
+            }
+        }
+    }
+}
+
+fn cancelled_error() -> ModelError {
+    ModelError {
+        class: FailClass::Cancelled,
+        message: "model call cancelled".to_string(),
+        usage: None,
+    }
 }
