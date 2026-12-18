@@ -711,7 +711,7 @@ jobs:
                           print("::error::Cursor Bugbot 没有在这一版上真正运行：\n" + text)
                           print("修好 Cursor Bugbot 的额度或开关后，在 PR 评论 `bugbot run`，再重跑本作业。")
                           sys.exit(1)
-                      if latest.get("conclusion") == "success" and "no issues found" in text:
+                      if latest.get("conclusion") == "success" and (latest.get("app") or {}).get("slug") == "cursor" and "no issues found" in text:
                           inline = api(f"pulls/{pr}/comments?per_page=100")
                           roots = [c for c in inline if (c.get("user") or {}).get("login") == "cursor[bot]" and c.get("original_commit_id") == head]
                           untriaged = []
