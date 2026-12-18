@@ -1,0 +1,77 @@
+{
+ "scenario": "第二轮压缩掉第一轮，视图从摘要开始",
+ "state": {
+  "last_seq": 9,
+  "session": "s1",
+  "names": {
+   "model": "m",
+   "env": "local",
+   "compactor": "summary",
+   "tools": [
+    "read",
+    "edit"
+   ],
+   "extensions": [],
+   "profile": "default"
+  },
+  "limits": {
+   "max_steps": 20,
+   "max_cost_micros": 10000
+  },
+  "phase": {
+   "type": "Idle"
+  },
+  "epoch": 1,
+  "steps": 2,
+  "cost_micros": 100,
+  "last_inbound": 5,
+  "last_msg": 8,
+  "last_upto": 7,
+  "last_result": 0,
+  "cuts": [
+   8
+  ],
+  "compacted_upto": 3,
+  "compacted_this_step": false,
+  "request_ids": []
+ },
+ "status": {
+  "type": "Idle"
+ },
+ "upto": 9,
+ "view": [
+  {
+   "type": "Summary",
+   "upto": 3,
+   "summary": [
+    {
+     "type": "Text",
+     "text": "sum"
+    }
+   ]
+  },
+  {
+   "type": "Inbound",
+   "seq": 5,
+   "origin": {
+    "type": "User"
+   },
+   "content": [
+    {
+     "type": "Text",
+     "text": "u"
+    }
+   ]
+  },
+  {
+   "type": "Assistant",
+   "seq": 8,
+   "content": [
+    {
+     "type": "Text",
+     "text": "a"
+    }
+   ]
+  }
+ ]
+}

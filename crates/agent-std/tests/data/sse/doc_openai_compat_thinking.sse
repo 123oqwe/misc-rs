@@ -1,0 +1,21 @@
+: 照文档手写，没有真机录制。来源 https://api-docs.deepseek.com/guides/thinking_mode （思考内容在 delta.reasoning_content）、https://api-docs.deepseek.com/api/create-chat-completion （用量放在最后一个内容块里，不另发只含 usage 的块）、
+: https://api-docs.deepseek.com/quick_start/rate_limit （流里会有 SSE 注释“: keep-alive”）；问题和数字是手写的。
+
+: keep-alive
+
+data: {"id":"5f1c2a9e-3b7d-4c1e-9a2f-8d6b0e4c7a13","object":"chat.completion.chunk","created":1765324800,"model":"deepseek-flash","system_fingerprint":"fp_ds_1017","choices":[{"index":0,"delta":{"role":"assistant","content":null,"reasoning_content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"5f1c2a9e-3b7d-4c1e-9a2f-8d6b0e4c7a13","object":"chat.completion.chunk","created":1765324800,"model":"deepseek-flash","system_fingerprint":"fp_ds_1017","choices":[{"index":0,"delta":{"content":null,"reasoning_content":"9.11 and 9.8: compare the tenths digit."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"5f1c2a9e-3b7d-4c1e-9a2f-8d6b0e4c7a13","object":"chat.completion.chunk","created":1765324800,"model":"deepseek-flash","system_fingerprint":"fp_ds_1017","choices":[{"index":0,"delta":{"content":null,"reasoning_content":" 1 < 8, so 9.8 is larger."},"logprobs":null,"finish_reason":null}]}
+
+: keep-alive
+
+data: {"id":"5f1c2a9e-3b7d-4c1e-9a2f-8d6b0e4c7a13","object":"chat.completion.chunk","created":1765324800,"model":"deepseek-flash","system_fingerprint":"fp_ds_1017","choices":[{"index":0,"delta":{"content":"9.8","reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"5f1c2a9e-3b7d-4c1e-9a2f-8d6b0e4c7a13","object":"chat.completion.chunk","created":1765324800,"model":"deepseek-flash","system_fingerprint":"fp_ds_1017","choices":[{"index":0,"delta":{"content":" is greater than 9.11.","reasoning_content":null},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"5f1c2a9e-3b7d-4c1e-9a2f-8d6b0e4c7a13","object":"chat.completion.chunk","created":1765324800,"model":"deepseek-flash","system_fingerprint":"fp_ds_1017","choices":[{"index":0,"delta":{"content":"","reasoning_content":null},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":64,"completion_tokens":40,"total_tokens":104,"prompt_tokens_details":{"cached_tokens":48},"completion_tokens_details":{"reasoning_tokens":22},"prompt_cache_hit_tokens":48,"prompt_cache_miss_tokens":16}}
+
+data: [DONE]
+

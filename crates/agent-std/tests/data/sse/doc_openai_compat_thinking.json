@@ -1,0 +1,20 @@
+{
+  "source": "照文档手写，没有真机录制：https://api-docs.deepseek.com/guides/thinking_mode ；https://api-docs.deepseek.com/api/create-chat-completion",
+  "model": "m",
+  "entry": {"vendor": "deepseek", "protocol": "openai_compat", "id": "deepseek-flash", "base_url": "https://api.deepseek.com", "key": {"env": "DEEPSEEK_API_KEY"}, "window": 1000000, "price": {"input": 300000, "output": 1200000, "cache_read": 6000, "cache_write": 0}, "caps": {"images": false, "parallel_tools": true, "thinking": true}, "compat": {"thinking_replay": "all", "thinking_format": "deepseek", "overflow_pattern": "(?i)context length|too long"}},
+  "deltas": [
+    {"type": "Thinking", "text": "9.11 and 9.8: compare the tenths digit."},
+    {"type": "Thinking", "text": " 1 < 8, so 9.8 is larger."},
+    {"type": "Text", "text": "9.8"},
+    {"type": "Text", "text": " is greater than 9.11."}
+  ],
+  "result": {"Ok": {
+    "content": [
+      {"type": "Thinking", "text": "9.11 and 9.8: compare the tenths digit. 1 < 8, so 9.8 is larger.", "provider": "m"},
+      {"type": "Text", "text": "9.8 is greater than 9.11."}
+    ],
+    "stop": "EndTurn",
+    "served_by": "m",
+    "usage": {"model": "m", "served_by": "m", "input_tokens": 16, "output_tokens": 40, "cache_read": 48, "cache_write": 0, "context_used": 104, "context_window": 1000000, "cost_micros": 53}
+  }}
+}

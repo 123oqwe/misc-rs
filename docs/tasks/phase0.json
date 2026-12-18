@@ -1,0 +1,569 @@
+{
+ "area": "phase0",
+ "tasks": [
+  {
+   "id": "P0-G01",
+   "title": "Phase 0 第 1 个 PR：工作区、依赖、工具链、CI、栏杆脚本、四个包的清单和占位、根目录说明、不 include 源码的文档",
+   "phase": 0,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "creates": [
+    ".cargo/config.toml",
+    ".gitattributes",
+    ".gitignore",
+    ".github/workflows/ci.yml",
+    ".cursor/BUGBOT.md",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "deny.toml",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "README.md",
+    "THIRD_PARTY.md",
+    "crates/agent-kernel/Cargo.toml",
+    "crates/agent-runtime/Cargo.toml",
+    "crates/agent-std/Cargo.toml",
+    "crates/agent-cli/Cargo.toml",
+    "crates/agent-kernel/deps.allow",
+    "tools/spec_include.py",
+    "tools/check_elision.py",
+    "tools/check_rails.sh",
+    "tools/usegraph.py",
+    "docs/00-direction.md",
+    "docs/00-assumptions.md",
+    "docs/02-architecture.md",
+    "docs/03-tech-prd.md",
+    "docs/03-adr/*",
+    "docs/03-adr/evidence/*",
+    "docs/05-runbook.md",
+    "docs/04-spec/00-readme.md",
+    "docs/04-spec/12-errors.md",
+    "docs/04-spec/13-invariants.md",
+    "docs/04-spec/14-phase2.md",
+    "docs/04-spec/15-phase3.md",
+    "docs/04-spec/16-ci-and-gates.md"
+   ],
+   "tests": [],
+   "read": [
+    "docs/04-spec/16-ci-and-gates.md#ci",
+    "docs/04-spec/16-ci-and-gates.md#ci-start",
+    "docs/04-spec/16-ci-and-gates.md#ci-after-pr",
+    "docs/04-spec/16-ci-and-gates.md#lint-exceptions",
+    "docs/04-spec/16-ci-and-gates.md#g0"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "切出来的文件",
+     "given": "空的 main 上的工作树 task/P0-G01",
+     "when": "python3 -I \"$OA_BUNDLE/tools/plan.py\" slice P0-G01 --bundle \"$OA_BUNDLE\" --root .",
+     "then": "退出码 0；creates 里的文件都在；写了 6 个占位（4 个入口 + 2 个测试）：四个包各多一个占位入口，crates/agent-kernel/src/lib.rs、crates/agent-runtime/src/lib.rs、crates/agent-std/src/lib.rs 是一行 `//! 占位：真内容由后面的骨架 PR 换上。`，crates/agent-cli/src/main.rs 再多一行 `fn main() {}`；清单里声明了 [[test]] 的 crates/agent-runtime/tests/testkit_selfcheck.rs、crates/agent-std/tests/fake_server_selfcheck.rs 也是那一行占位"
+    },
+    {
+     "name": "整个工作区编得过",
+     "given": "切好的工作树",
+     "when": "cargo check --workspace --all-targets --locked",
+     "then": "退出码 0，0 条警告；Cargo.lock 没有被改"
+    },
+    {
+     "name": "内核依赖白名单",
+     "given": "切好的工作树",
+     "when": "sh tools/check_rails.sh",
+     "then": "退出码 0，最后一行 `check_rails: all checks passed`；kernel-deps 这一条比的是 11 个包：itoa、memchr、proc-macro2、quote、serde、serde_core、serde_derive、serde_json、syn、unicode-ident、zmij"
+    },
+    {
+     "name": "格式和 clippy",
+     "given": "切好的工作树",
+     "when": "cargo fmt --all -- --check；cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "then": "两条的退出码都是 0"
+    },
+    {
+     "name": "文档检查",
+     "given": "切好的工作树",
+     "when": "python3 -I tools/spec_include.py --check；python3 -I tools/check_elision.py",
+     "then": "两条的退出码都是 0"
+    },
+    {
+     "name": "CI 的作业都出现",
+     "given": "推上去开 PR",
+     "when": "gh pr checks <PR 号> --watch --interval 30",
+     "then": "出现 12 项：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、test ubuntu-24.04、test macos-15、test windows-2025，全部 pass 或 skipping"
+    },
+    {
+     "name": "断网测试第一次跑",
+     "given": "PR 的 CI",
+     "when": "看 offline 作业的 cargo test without network 这一步",
+     "then": "这一步跑了（不是跳过），退出码 0"
+    }
+   ],
+   "red_cmd": "true",
+   "green_cmd": "cargo check --workspace --all-targets --locked && sh tools/check_rails.sh",
+   "notes": "这个 PR 让这些 CI 检查第一次运行：fmt、clippy、deny、rails（依赖白名单、preserve_order、内核不用 std、内核 lint 栏杆在占位上跳过、tools 和 ext 不碰文件和进程、平台写法只在 os 文件、不引用裁决编号和设计期目录）、docs（spec_include.py --check、check_elision.py）、offline、test ubuntu-24.04、test macos-15、test windows-2025（四个包只有占位，nextest 报没有测试，--no-tests=warn 照样通过），以及 test 三个系统上的 testkit_selfcheck、fake_server_selfcheck 两步（slice 给这两个测试文件写了占位，对着占位空跑，0 个测试）；plan、task-branch、model、os_selfcheck、部署冒烟这几步因为文件还不在而跳过（16-ci-and-gates.md#ci-start）。红了在这个 PR 里修：骨架卡可以改冻结文件；改了被 spec include 的源码，要重跑 `python3 -I tools/spec_include.py` 再提交。 许可证定了再加 LICENSE 这个文件，在此之前仓库按私有处理（四个包 publish = false）。",
+   "reqs": [
+    "X10",
+    "X14",
+    "X26",
+    "M9",
+    "M10",
+    "R0-1",
+    "R0-2",
+    "SEC10"
+   ]
+  },
+  {
+   "id": "P0-G02",
+   "title": "Phase 0 第 2 个 PR：内核的全部类型和函数签名、手写的序列化和它的测试、内核的 AGENTS.md、include 内核源码的 spec",
+   "phase": 0,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "creates": [
+    "crates/agent-kernel/AGENTS.md",
+    "crates/agent-kernel/src/*.rs",
+    "crates/agent-kernel/src/decide/*.rs",
+    "crates/agent-kernel/tests/codec_roundtrip.rs",
+    "docs/04-spec/01-kernel-types.md"
+   ],
+   "tests": [],
+   "read": [
+    "docs/04-spec/01-kernel-types.md",
+    "docs/04-spec/16-ci-and-gates.md#ci-start",
+    "docs/04-spec/16-ci-and-gates.md#ci-after-pr",
+    "docs/04-spec/16-ci-and-gates.md#g0"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "切出来的文件",
+     "given": "合了 P0-G01 的 main 上的工作树 task/P0-G02",
+     "when": "python3 -I \"$OA_BUNDLE/tools/plan.py\" slice P0-G02 --bundle \"$OA_BUNDLE\" --root .",
+     "then": "退出码 0；crates/agent-kernel/src/lib.rs 的占位被真内容换掉，第一行起有 `#![no_std]`、`#![forbid(unsafe_code)]`；另外三个包仍是占位"
+    },
+    {
+     "name": "序列化测试",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-kernel --test codec_roundtrip",
+     "then": "退出码 0，没有失败的测试"
+    },
+    {
+     "name": "内核栏杆",
+     "given": "切好的工作树",
+     "when": "sh tools/check_rails.sh",
+     "then": "退出码 0；kernel-no-std、kernel-lints 两条这次查的是真内容"
+    },
+    {
+     "name": "include 对得上",
+     "given": "切好的工作树",
+     "when": "python3 -I tools/spec_include.py --check",
+     "then": "退出码 0；01-kernel-types.md 里每个 include 的代码块和源码逐字一致"
+    },
+    {
+     "name": "clippy",
+     "given": "切好的工作树",
+     "when": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "then": "退出码 0；内核只有例外表里那两处 allow"
+    }
+   ],
+   "red_cmd": "true",
+   "green_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
+   "notes": "这个 PR 让这些 CI 检查第一次在真内容上运行：rails 的 kernel-no-std 和 kernel-lints（P0-G01 时内核是占位，kernel-lints 跳过）、test 三个系统上的 codec_roundtrip（nextest 第一次有测试可跑）。红了在这个 PR 里修：骨架卡可以改冻结文件；改了被 spec include 的源码，要重跑 `python3 -I tools/spec_include.py` 再提交。",
+   "reqs": [
+    "X3",
+    "X14",
+    "R0-2",
+    "R0-3"
+   ],
+   "after": [
+    "P0-G01"
+   ]
+  },
+  {
+   "id": "P0-G03",
+   "title": "Phase 0 第 3 个 PR：运行时的六个接口、上下文类型、Send 断言、真实现的 handles、guard、os 和 testkit、两个自测、include 运行时源码的 spec",
+   "phase": 0,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "creates": [
+    "crates/agent-runtime/src/*.rs",
+    "crates/agent-runtime/src/effects/*.rs",
+    "crates/agent-runtime/src/testkit/*.rs",
+    "crates/agent-runtime/tests/testkit_selfcheck.rs",
+    "crates/agent-runtime/tests/os_selfcheck.rs",
+    "docs/04-spec/04-runtime-contracts.md",
+    "docs/04-spec/05-runtime-driver.md"
+   ],
+   "tests": [],
+   "read": [
+    "docs/04-spec/04-runtime-contracts.md",
+    "docs/04-spec/16-ci-and-gates.md#ci-start",
+    "docs/04-spec/16-ci-and-gates.md#test-conventions",
+    "docs/04-spec/16-ci-and-gates.md#g0"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "切出来的文件",
+     "given": "合了 P0-G02 的 main 上的工作树 task/P0-G03",
+     "when": "python3 -I \"$OA_BUNDLE/tools/plan.py\" slice P0-G03 --bundle \"$OA_BUNDLE\" --root .",
+     "then": "退出码 0；crates/agent-runtime/src/lib.rs 的占位被换掉；testkit/ 下 11 个文件都在"
+    },
+    {
+     "name": "测试件自测",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-runtime --features testkit --test testkit_selfcheck",
+     "then": "退出码 0，没有失败的测试"
+    },
+    {
+     "name": "os 自测",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-runtime --test os_selfcheck",
+     "then": "退出码 0，没有失败的测试"
+    },
+    {
+     "name": "自测不带特性就编不出",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-runtime --test testkit_selfcheck",
+     "then": "cargo 报错退出（这个测试目标要 testkit 特性）；这一条说明 CI 必须点名带 --features testkit"
+    },
+    {
+     "name": "Send 断言编得过",
+     "given": "切好的工作树",
+     "when": "cargo check -p agent-runtime --locked",
+     "then": "退出码 0（assert_send.rs 编过就算过）"
+    },
+    {
+     "name": "平台写法只在 os 文件",
+     "given": "切好的工作树",
+     "when": "sh tools/check_rails.sh",
+     "then": "退出码 0；os-only 这一条没有命中（os.rs、tests/os_selfcheck.rs 不查）"
+    }
+   ],
+   "red_cmd": "true",
+   "green_cmd": "cargo test -p agent-runtime --features testkit --test testkit_selfcheck && cargo test -p agent-runtime --test os_selfcheck",
+   "notes": "这个 PR 让这些 CI 检查第一次运行：test 三个系统上的 os_selfcheck 那一步，以及它在 nextest 全量里的那一份；testkit_selfcheck 那一步（点名跑，带 --features testkit）P0-G01 起对着占位空跑，这个 PR 起第一次跑真的测试（nextest 全量里的那一份也是）。自测第一次运行就在这个 PR 的 CI 上：不过就在这个 PR 里修对应的文件（testkit/、os.rs、两个自测文件），这时它们还没冻结。红了在这个 PR 里修：骨架卡可以改冻结文件；改了被 spec include 的源码，要重跑 `python3 -I tools/spec_include.py` 再提交。",
+   "reqs": [
+    "R19",
+    "R20",
+    "X26",
+    "M12",
+    "R0-2",
+    "R0-3"
+   ],
+   "after": [
+    "P0-G02"
+   ]
+  },
+  {
+   "id": "P0-G04",
+   "title": "Phase 0 第 4 个 PR：agent-std 和 agent-cli 的全部源码（桩和真实现）、资产文件、假模型服务器和它的自测、部署冒烟测试、include 这两个包的 spec",
+   "phase": 0,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "creates": [
+    "crates/agent-std/models.toml",
+    "crates/agent-std/profiles/default.toml",
+    "crates/agent-std/profiles/readonly.toml",
+    "crates/agent-std/prompts/system.md",
+    "crates/agent-std/prompts/compact.md",
+    "crates/agent-std/prompts/tools/read.md",
+    "crates/agent-std/prompts/tools/write.md",
+    "crates/agent-std/prompts/tools/edit.md",
+    "crates/agent-std/prompts/tools/bash.md",
+    "crates/agent-std/src/*.rs",
+    "crates/agent-std/src/compact/*.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/mcp.rs",
+    "crates/agent-std/src/config/mod.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/env/*.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/mcp/*.rs",
+    "crates/agent-std/src/provider/*.rs",
+    "crates/agent-std/src/store/*.rs",
+    "crates/agent-std/src/testkit/*.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-std/src/tools/write.rs",
+    "crates/agent-std/src/tools/edit.rs",
+    "crates/agent-std/src/tools/bash.rs",
+    "crates/agent-std/tests/fake_server_selfcheck.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/doctor.rs",
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/lib.rs",
+    "crates/agent-cli/src/main.rs",
+    "crates/agent-cli/src/oneshot.rs",
+    "crates/agent-cli/src/open.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/run.rs",
+    "crates/agent-cli/tests/deploy_smoke.rs",
+    "crates/agent-cli/tests/fixtures/mcp_echo.py",
+    "docs/04-spec/06-registry-config.md",
+    "docs/04-spec/08-std-store-env.md",
+    "docs/04-spec/09-std-tools.md",
+    "docs/04-spec/10-std-extensions.md",
+    "docs/04-spec/11-cli.md"
+   ],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#cli-tests",
+    "docs/04-spec/16-ci-and-gates.md#ci-start",
+    "docs/04-spec/16-ci-and-gates.md#test-conventions",
+    "docs/04-spec/16-ci-and-gates.md#g0"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "切出来的文件",
+     "given": "合了 P0-G03 的 main 上的工作树 task/P0-G04",
+     "when": "python3 -I \"$OA_BUNDLE/tools/plan.py\" slice P0-G04 --bundle \"$OA_BUNDLE\" --root .",
+     "then": "退出码 0；agent-std 的 src/lib.rs、agent-cli 的 src/main.rs 和 src/lib.rs 是真内容；models.toml、profiles/ 两个、prompts/ 六个资产文件都在"
+    },
+    {
+     "name": "假模型服务器自测",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-std --features testkit --test fake_server_selfcheck",
+     "then": "退出码 0，没有失败的测试"
+    },
+    {
+     "name": "部署冒烟测试",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-cli --test deploy_smoke",
+     "then": "退出码 0：`openagent --version` 退出码 0；`--help` 退出码 0；`doctor` 退出码 0，前四项 version、home、sessions、shell 是 ok，后面没有 fail；一个不认识的参数退出码 1；`sessions` 不 panic"
+    },
+    {
+     "name": "没做的命令不 panic",
+     "given": "切好的工作树，cargo build -p agent-cli --locked 之后",
+     "when": "target/debug/openagent -p hi",
+     "then": "stderr 一行 `openagent: this command is not available in this build yet (available: --version, --help, doctor)`，退出码 1"
+    },
+    {
+     "name": "工具和扩展不碰文件和进程",
+     "given": "切好的工作树",
+     "when": "sh tools/check_rails.sh",
+     "then": "退出码 0；tools-ext-io 这一条查到了 crates/agent-std/src/tools/ 和 src/ext/"
+    },
+    {
+     "name": "clippy 第一次查这两个包",
+     "given": "切好的工作树",
+     "when": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "then": "退出码 0；agent-cli 只有例外表里 args.rs 那一处 allow"
+    },
+    {
+     "name": "include 对得上",
+     "given": "切好的工作树",
+     "when": "python3 -I tools/spec_include.py --check",
+     "then": "退出码 0；06、08、09、10、11 五个 spec 里的代码块和源码、资产文件逐字一致"
+    }
+   ],
+   "red_cmd": "true",
+   "green_cmd": "cargo test -p agent-std --features testkit --test fake_server_selfcheck && cargo test -p agent-cli --test deploy_smoke",
+   "notes": "这个 PR 让这些 CI 检查第一次运行：test 三个系统上的 fake_server_selfcheck 那一步（点名跑，带 --features testkit；P0-G01 起对着占位空跑，这个 PR 起第一次跑真的测试）和 nextest 全量里的 deploy_smoke；clippy、rails 的 tools-ext-io 和 os-only 第一次查 agent-std、agent-cli 的真内容。自测第一次运行就在这个 PR 的 CI 上：不过就在这个 PR 里修对应的文件（agent-std 的 testkit/、fake_server_selfcheck.rs），这时它们还没冻结。红了在这个 PR 里修：骨架卡可以改冻结文件；改了被 spec include 的源码，要重跑 `python3 -I tools/spec_include.py` 再提交。",
+   "reqs": [
+    "D9",
+    "R0-5",
+    "C1",
+    "R0-2",
+    "R0-3"
+   ],
+   "after": [
+    "P0-G03"
+   ]
+  },
+  {
+   "id": "P0-G05",
+   "title": "Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec",
+   "phase": 0,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "creates": [
+    "model/*",
+    "crates/agent-kernel/tests/common/mod.rs",
+    "crates/agent-kernel/tests/vectors_parse.rs",
+    "crates/agent-kernel/tests/data/vectors/*.json",
+    "crates/agent-kernel/tests/data/golden/v1/approval_edited_reject.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/approval_edited_reject.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/approval_exec.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/approval_exec.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/budget_raise.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/budget_raise.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/chat_plain.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/chat_plain.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/compaction.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/compaction.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/crash_recover.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/crash_recover.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/end.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/end.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/stale_usage.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/stale_usage.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/stop_graceful_continue.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/stop_graceful_continue.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/stop_now_continue.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/stop_now_continue.expect.json",
+    "crates/agent-kernel/tests/data/golden/v1/tools_two_waves.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/tools_two_waves.expect.json",
+    "crates/agent-std/tests/data/sse/doc_*",
+    ".github/CODEOWNERS",
+    "docs/tasks/*",
+    "docs/06-topology.md",
+    "tools/plan.py",
+    "tools/check_paths.py",
+    "tools/check_tdd.py",
+    "tools/lane.sh",
+    "tools/lane_sim/*",
+    "docs/04-spec/02-kernel-rules.md",
+    "docs/04-spec/02a-kernel-reference-model.md",
+    "docs/04-spec/03-kernel-view.md",
+    "docs/04-spec/07-std-providers.md",
+    "docs/04-spec/_generated/*"
+   ],
+   "tests": [],
+   "read": [
+    "docs/04-spec/02a-kernel-reference-model.md",
+    "docs/04-spec/16-ci-and-gates.md#ci-start",
+    "docs/04-spec/16-ci-and-gates.md#ci-rails",
+    "docs/04-spec/16-ci-and-gates.md#g0"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "切出来的文件",
+     "given": "合了 P0-G04 的 main 上的工作树 task/P0-G05",
+     "when": "python3 -I \"$OA_BUNDLE/tools/plan.py\" slice P0-G05 --bundle \"$OA_BUNDLE\" --root .",
+     "then": "退出码 0；model/ 下 7 个文件、tests/data/vectors/ 下 22 个文件、golden/v1/ 下 22 个文件、tests/data/sse/ 下 16 个文件都在"
+    },
+    {
+     "name": "向量能解析",
+     "given": "切好的工作树",
+     "when": "cargo test -p agent-kernel --test vectors_parse",
+     "then": "退出码 0：全部向量和 golden 日志都能读成 Rust 类型，再写出去值相等"
+    },
+    {
+     "name": "任务卡自洽",
+     "given": "切好的工作树",
+     "when": "python3 -I tools/plan.py check",
+     "then": "退出码 0，没有任何报错"
+    },
+    {
+     "name": "生成文件是最新的",
+     "given": "切好的工作树",
+     "when": "python3 -I tools/plan.py write --check",
+     "then": "退出码 0：docs/06-topology.md 的生成块和重新生成的逐字相同"
+    },
+    {
+     "name": "参考模型重新生成没有差别",
+     "given": "切好的工作树",
+     "when": "cd model && python3 -I -B gen_vectors.py && python3 -I -B gen_tables.py && python3 -I -B gen_golden.py && cd .. && git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated",
+     "then": "三个脚本退出码都是 0；git status 没有输出"
+    },
+    {
+     "name": "冻结文件里没有桩",
+     "given": "切好的工作树",
+     "when": "sh tools/check_rails.sh",
+     "then": "退出码 0；frozen-stubs 这一条第一次运行（docs/tasks/frozen.json 在了），没有命中"
+    },
+    {
+     "name": "主干上没有红的测试",
+     "given": "切好的工作树",
+     "when": "cargo test --workspace --locked",
+     "then": "退出码 0；调用向量运行器跑规则的测试入口文件不在这个 PR 里"
+    }
+   ],
+   "red_cmd": "true",
+   "green_cmd": "cargo test -p agent-kernel --test vectors_parse && python3 -I tools/plan.py check && python3 -I tools/plan.py write --check",
+   "notes": "这个 PR 让这些 CI 检查第一次运行：plan 作业的 plan.py check 和 plan.py write --check、task-branch 作业的 check_paths.py 和 check_tdd.py（骨架卡两个脚本都不查，照样跑一遍）、model 作业的三步、rails 的 frozen-stubs、test 三个系统上的 vectors_parse。合并前把 .github/CODEOWNERS 里的 OWNER_GITHUB_USERNAME 换成 owner 的 GitHub 用户名。红了在这个 PR 里修：骨架卡可以改冻结文件；改了被 spec include 的源码，要重跑 `python3 -I tools/spec_include.py` 再提交。",
+   "reqs": [
+    "M2",
+    "M3",
+    "M4",
+    "X18",
+    "X25",
+    "R0-2",
+    "R0-3"
+   ],
+   "after": [
+    "P0-G04"
+   ]
+  },
+  {
+   "id": "P0-G06",
+   "title": "Phase 0 第 6 个 PR：发布和安装（release.yml、两个安装脚本和说明、打包脚本），CI 的部署冒烟从这个 PR 起跑",
+   "phase": 0,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "creates": [
+    ".github/workflows/release.yml",
+    "install/install.sh",
+    "install/install.ps1",
+    "install/README.md",
+    "tools/package.sh"
+   ],
+   "tests": [],
+   "read": [
+    "docs/04-spec/16-ci-and-gates.md#release",
+    "docs/04-spec/16-ci-and-gates.md#ci-start",
+    "docs/04-spec/16-ci-and-gates.md#g0"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "切出来的文件",
+     "given": "合了 P0-G05 的 main 上的工作树 task/P0-G06",
+     "when": "python3 -I \"$OA_BUNDLE/tools/plan.py\" slice P0-G06 --bundle \"$OA_BUNDLE\" --root .",
+     "then": "退出码 0；.github/workflows/release.yml、install/install.sh、install/install.ps1、install/README.md、tools/package.sh 都在"
+    },
+    {
+     "name": "本机走一遍安装",
+     "given": "切好的工作树，Linux 或 macOS",
+     "when": "green_cmd 那一串命令",
+     "then": "每一步退出码都是 0；`openagent --version` 打出一行，以 `openagent 0.0.1 ` 开头"
+    },
+    {
+     "name": "PR 上的部署冒烟",
+     "given": "PR 的 CI",
+     "when": "看 test ubuntu-24.04、test macos-15、test windows-2025 里 deploy smoke 开头的几步",
+     "then": "这几步都跑了（不是跳过），都是绿的；Windows 上 Restricted 策略那一步也是绿的"
+    },
+    {
+     "name": "手动触发一次发布构建",
+     "given": "P0-G06 合并以后",
+     "when": "gh workflow run release.yml --ref main",
+     "then": "五个 build 作业都绿；产物里有 5 个包和 SHA256SUMS；Linux 两个包的 readelf 检查、Windows 包不依赖 VCRUNTIME140.dll 的检查都过；每个包装上后 --version、doctor 通过"
+    },
+    {
+     "name": "tag 和版本对得上",
+     "given": "Cargo.toml 的 version 是 0.0.1",
+     "when": "推 tag v0.0.1",
+     "then": "release 作业建出 v0.0.1 的 Release，是普通发布（不是预发布），附件里有 5 个包、SHA256SUMS、install.sh、install.ps1"
+    }
+   ],
+   "red_cmd": "true",
+   "green_cmd": "cargo build -p agent-cli --locked && host=$(rustc -vV | sed -n 's/^host: //p') && d=$(mktemp -d) && mkdir -p \"$d/home\" && bash tools/package.sh target/debug/openagent \"$host\" \"$d/pkg\" && OPEN_AGENT_TARGET=\"$host\" OPEN_AGENT_HOME=\"$d/home\" sh install/install.sh --from \"$d/pkg\" --dir \"$d/bin\" && \"$d/bin/openagent\" --version && OPEN_AGENT_HOME=\"$d/home\" \"$d/bin/openagent\" doctor",
+   "notes": "这个 PR 让这些 CI 检查第一次运行：test 三个系统上 deploy smoke 开头的四步（Windows 两步、macOS 和 Linux 一步打包加一步安装）。release.yml 不在 PR 上跑：合并以后手动触发一次（门槛 G0 的第 4 条），过门时推 tag v0.0.1 再跑一次（第 5 条）。这几个文件只在本机用假程序演练过，真的 CI 上第一次跑不过就在这个 PR 里改，改到门过为止（合并以后的手动发布构建不过，也开修复 PR 改这几个文件，仍用这张卡的号）。红了在这个 PR 里修：骨架卡可以改冻结文件；改了被 spec include 的源码，要重跑 `python3 -I tools/spec_include.py` 再提交。",
+   "reqs": [
+    "R0-5",
+    "R0-3"
+   ],
+   "after": [
+    "P0-G05"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+#!/bin/bash
+# 假的 pi（tools/lane_sim/run.sh 用）：按 --session-id 认红绿。
+# 红：建出卡的测试文件。绿：写实现；PI_LEAVE_TODO=1 时第一次留一个 todo!()，之后写完。
+sid=""
+while [ $# -gt 0 ]; do if [ "$1" = --session-id ]; then sid=$2; fi; shift; done
+case "$sid" in
+  *-red) mkdir -p crates/a/tests && echo "// test" >crates/a/tests/a.rs ;;
+  *-green)
+    n=$(cat "$SIM/state/green_n" 2>/dev/null || echo 0); echo $((n + 1)) >"$SIM/state/green_n"
+    if [ "${PI_LEAVE_TODO:-}" = 1 ] && [ "$n" = 0 ]; then printf 'fn a() { todo!() }\n' >crates/a/src/a.rs
+    else printf 'fn a() {}\n' >crates/a/src/a.rs; fi ;;
+esac
+exit 0

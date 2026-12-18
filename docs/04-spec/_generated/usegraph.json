@@ -1,0 +1,3505 @@
+{
+  "crates": {
+    "agent-cli": [
+      "agent-runtime",
+      "agent-std"
+    ],
+    "agent-kernel": [],
+    "agent-runtime": [
+      "agent-kernel"
+    ],
+    "agent-std": [
+      "agent-runtime"
+    ]
+  },
+  "files": {
+    "crates/agent-cli/src/args.rs": {
+      "defines": [
+        "Args",
+        "ArgsError",
+        "NOT_UTF8",
+        "PROGRAM",
+        "Parsed",
+        "Sub",
+        "cost_micros",
+        "parse",
+        "utf8_args",
+        "version_text"
+      ],
+      "uses": {
+        "crates/agent-cli/src/errors.rs": [
+          "reject"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ]
+      }
+    },
+    "crates/agent-cli/src/doctor.rs": {
+      "ambiguous": [
+        "read"
+      ],
+      "defines": [
+        "Check",
+        "CheckStatus",
+        "run"
+      ],
+      "uses": {
+        "crates/agent-cli/src/args.rs": [
+          "version_text"
+        ],
+        "crates/agent-cli/src/doctor_config.rs": [
+          "checks",
+          "configured_shell"
+        ],
+        "crates/agent-cli/src/exit.rs": [
+          "Exit"
+        ],
+        "crates/agent-cli/src/lib.rs": [
+          "one_line"
+        ],
+        "crates/agent-cli/src/print.rs": [
+          "json_line"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "truncate"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Command"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "spawn"
+        ],
+        "crates/agent-runtime/src/os.rs": [
+          "CONFIGURED_SHELL_NOT_FOUND",
+          "OsError",
+          "create_private_dir",
+          "dir_private_problem",
+          "display_path",
+          "env_allowed",
+          "find_shell",
+          "global_dir",
+          "no_shell_message"
+        ],
+        "crates/agent-std/src/env/local_files.rs": [
+          "read",
+          "write"
+        ],
+        "crates/agent-std/src/store/jsonl_lock.rs": [
+          "lock"
+        ],
+        "crates/agent-std/src/store/jsonl_log.rs": [
+          "create",
+          "read"
+        ]
+      }
+    },
+    "crates/agent-cli/src/doctor_config.rs": {
+      "defines": [
+        "checks",
+        "configured_shell"
+      ],
+      "uses": {
+        "crates/agent-cli/src/doctor.rs": [
+          "Check"
+        ]
+      }
+    },
+    "crates/agent-cli/src/errors.rs": {
+      "defines": [
+        "Failure",
+        "config",
+        "reject",
+        "runtime"
+      ],
+      "uses": {
+        "crates/agent-cli/src/exit.rs": [
+          "Exit"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "RuntimeError"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "ConfigError"
+        ],
+        "crates/agent-std/src/env/local_files.rs": [
+          "write"
+        ]
+      }
+    },
+    "crates/agent-cli/src/exit.rs": {
+      "defines": [
+        "Exit"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "RuntimeError"
+        ]
+      }
+    },
+    "crates/agent-cli/src/feed.rs": {
+      "ambiguous": [
+        "Failure"
+      ],
+      "defines": [
+        "Feed",
+        "Sink"
+      ],
+      "uses": {
+        "crates/agent-cli/src/errors.rs": [
+          "Failure"
+        ],
+        "crates/agent-cli/src/open.rs": [
+          "session"
+        ],
+        "crates/agent-cli/src/os_signals.rs": [
+          "StopSignal"
+        ],
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Ask",
+          "Limits",
+          "ResumeCause"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "Session"
+        ],
+        "crates/agent-std/src/ext/mcp/handshake.rs": [
+          "start"
+        ],
+        "crates/agent-std/src/provider/retry.rs": [
+          "Failure"
+        ]
+      }
+    },
+    "crates/agent-cli/src/interactive.rs": {
+      "defines": [
+        "run",
+        "yes_no"
+      ],
+      "uses": {
+        "crates/agent-cli/src/exit.rs": [
+          "Exit"
+        ],
+        "crates/agent-cli/src/feed.rs": [
+          "Feed"
+        ]
+      }
+    },
+    "crates/agent-cli/src/lib.rs": {
+      "ambiguous": [
+        "run"
+      ],
+      "defines": [
+        "one_line"
+      ],
+      "uses": {
+        "crates/agent-cli/src/doctor.rs": [
+          "run"
+        ],
+        "crates/agent-cli/src/interactive.rs": [
+          "run"
+        ],
+        "crates/agent-cli/src/oneshot.rs": [
+          "run"
+        ]
+      }
+    },
+    "crates/agent-cli/src/main.rs": {
+      "ambiguous": [
+        "parse",
+        "run"
+      ],
+      "defines": [],
+      "uses": {
+        "crates/agent-cli/src/args.rs": [
+          "Args",
+          "Parsed",
+          "Sub",
+          "parse",
+          "utf8_args"
+        ],
+        "crates/agent-cli/src/doctor.rs": [
+          "run"
+        ],
+        "crates/agent-cli/src/exit.rs": [
+          "Exit"
+        ],
+        "crates/agent-cli/src/interactive.rs": [
+          "run"
+        ],
+        "crates/agent-cli/src/oneshot.rs": [
+          "run"
+        ],
+        "crates/agent-cli/src/run.rs": [
+          "main"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-std/src/config/models.rs": [
+          "parse"
+        ],
+        "crates/agent-std/src/config/profiles.rs": [
+          "parse"
+        ],
+        "crates/agent-std/src/store/jsonl_lock.rs": [
+          "lock"
+        ]
+      }
+    },
+    "crates/agent-cli/src/oneshot.rs": {
+      "defines": [
+        "budget_limits",
+        "run"
+      ],
+      "uses": {
+        "crates/agent-cli/src/args.rs": [
+          "Args"
+        ],
+        "crates/agent-cli/src/exit.rs": [
+          "Exit"
+        ],
+        "crates/agent-cli/src/feed.rs": [
+          "Feed"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Limits"
+        ]
+      }
+    },
+    "crates/agent-cli/src/open.rs": {
+      "ambiguous": [
+        "Failure"
+      ],
+      "defines": [
+        "Loaded",
+        "Opened",
+        "load",
+        "runtime",
+        "session"
+      ],
+      "uses": {
+        "crates/agent-cli/src/args.rs": [
+          "Args"
+        ],
+        "crates/agent-cli/src/errors.rs": [
+          "Failure",
+          "config"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Registry"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "Diagnostics",
+          "Runtime",
+          "Session"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "Config"
+        ],
+        "crates/agent-std/src/provider/retry.rs": [
+          "Failure"
+        ]
+      }
+    },
+    "crates/agent-cli/src/os_signals.rs": {
+      "defines": [
+        "StopSignal",
+        "StopSignals"
+      ],
+      "uses": {}
+    },
+    "crates/agent-cli/src/print.rs": {
+      "defines": [
+        "approval_prompt",
+        "human",
+        "json_line",
+        "list_table",
+        "sessions"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Update"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "SessionMeta"
+        ]
+      }
+    },
+    "crates/agent-cli/src/run.rs": {
+      "defines": [
+        "NOT_IN_THIS_BUILD",
+        "main"
+      ],
+      "uses": {
+        "crates/agent-cli/src/args.rs": [
+          "Args"
+        ],
+        "crates/agent-cli/src/exit.rs": [
+          "Exit"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/block.rs": {
+      "defines": [
+        "Block",
+        "GoneReason",
+        "Json",
+        "Labels"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "CallId"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/codec.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "EventBody",
+          "Grant",
+          "Limits",
+          "Names",
+          "Origin",
+          "ResultStatus",
+          "ResumeCause",
+          "StopReason",
+          "SuspendReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/approval.rs": {
+      "defines": [
+        "resume_approval"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "CallDecision"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/cancel.rs": {
+      "defines": [
+        "cancel_end",
+        "cancel_graceful",
+        "cancel_now"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/common.rs": {
+      "defines": [
+        "advance",
+        "step"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/custom.rs": {
+      "defines": [
+        "custom_emit"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/gated.rs": {
+      "defines": [
+        "gated"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "GateItem"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/mod.rs": {
+      "defines": [
+        "decide"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/decide/approval.rs": [
+          "resume_approval"
+        ],
+        "crates/agent-kernel/src/decide/cancel.rs": [
+          "cancel_end",
+          "cancel_graceful",
+          "cancel_now"
+        ],
+        "crates/agent-kernel/src/decide/custom.rs": [
+          "custom_emit"
+        ],
+        "crates/agent-kernel/src/decide/gated.rs": [
+          "gated"
+        ],
+        "crates/agent-kernel/src/decide/model.rs": [
+          "model_done",
+          "model_failed"
+        ],
+        "crates/agent-kernel/src/decide/prepared.rs": [
+          "prepare_failed",
+          "prepared"
+        ],
+        "crates/agent-kernel/src/decide/recover.rs": [
+          "recover"
+        ],
+        "crates/agent-kernel/src/decide/resume.rs": [
+          "resume_budget",
+          "resume_continue"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/decide/tool_done.rs": [
+          "tool_done"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject",
+          "Step"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "EventBody",
+          "ResumeCause",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode",
+          "Input"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/model.rs": {
+      "defines": [
+        "model_done",
+        "model_failed"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "FailClass",
+          "StopReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/prepared.rs": {
+      "defines": [
+        "prepare_failed",
+        "prepared"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Compaction",
+          "InboundDraft"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/recover.rs": {
+      "defines": [
+        "recover"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/resume.rs": {
+      "defines": [
+        "resume_budget",
+        "resume_continue"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Limits"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/send.rs": {
+      "defines": [
+        "send"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "InboundDraft"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/decide/tool_done.rs": {
+      "defines": [
+        "tool_done"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "ToolOutcome"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/effect.rs": {
+      "defines": [
+        "Effect",
+        "Reject",
+        "Step"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/event.rs": {
+      "defines": [
+        "Ask",
+        "BudgetKind",
+        "CallDecision",
+        "Decision",
+        "Event",
+        "EventBody",
+        "FailClass",
+        "Grant",
+        "GrantBy",
+        "InterruptCause",
+        "LOG_VERSION",
+        "Limits",
+        "Names",
+        "Origin",
+        "ResultStatus",
+        "ResumeCause",
+        "StopReason",
+        "SuspendReason",
+        "Usage"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/evolve.rs": {
+      "defines": [
+        "evolve"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/ids.rs": {
+      "defines": [
+        "BlobRef",
+        "CallId",
+        "Seq",
+        "SessionId"
+      ],
+      "uses": {}
+    },
+    "crates/agent-kernel/src/input.rs": {
+      "defines": [
+        "Access",
+        "CallInfo",
+        "CancelMode",
+        "Compaction",
+        "Concurrency",
+        "EffectClass",
+        "GateItem",
+        "GateOutcome",
+        "InboundDraft",
+        "Input",
+        "PathAccess",
+        "ToolOutcome"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Ask",
+          "FailClass",
+          "Origin",
+          "ResumeCause",
+          "StopReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/lib.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/decide/mod.rs": [
+          "decide"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect",
+          "Reject",
+          "Step"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Ask",
+          "BudgetKind",
+          "CallDecision",
+          "Decision",
+          "Event",
+          "EventBody",
+          "FailClass",
+          "Grant",
+          "GrantBy",
+          "InterruptCause",
+          "LOG_VERSION",
+          "Limits",
+          "Names",
+          "Origin",
+          "ResultStatus",
+          "ResumeCause",
+          "StopReason",
+          "SuspendReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/evolve.rs": [
+          "evolve"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Access",
+          "CallInfo",
+          "CancelMode",
+          "Compaction",
+          "Concurrency",
+          "EffectClass",
+          "GateItem",
+          "GateOutcome",
+          "InboundDraft",
+          "Input",
+          "PathAccess",
+          "ToolOutcome"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "Batch",
+          "BatchCall",
+          "CallState",
+          "Phase",
+          "State",
+          "StopCause",
+          "StopWhy"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "SuspendKind",
+          "status"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "TruncateLimits",
+          "TruncateMode",
+          "Truncated",
+          "truncate"
+        ],
+        "crates/agent-kernel/src/view.rs": [
+          "ViewEntry",
+          "view"
+        ],
+        "crates/agent-kernel/src/wave.rs": [
+          "conflicts",
+          "wave"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Command",
+          "Progress",
+          "Update"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/prelude.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect",
+          "Reject",
+          "Step"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Ask",
+          "BudgetKind",
+          "CallDecision",
+          "Decision",
+          "Event",
+          "EventBody",
+          "FailClass",
+          "Grant",
+          "GrantBy",
+          "InterruptCause",
+          "LOG_VERSION",
+          "Limits",
+          "Names",
+          "Origin",
+          "ResultStatus",
+          "ResumeCause",
+          "StopReason",
+          "SuspendReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Access",
+          "CallInfo",
+          "CancelMode",
+          "Compaction",
+          "Concurrency",
+          "EffectClass",
+          "GateItem",
+          "GateOutcome",
+          "InboundDraft",
+          "Input",
+          "PathAccess",
+          "ToolOutcome"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "Batch",
+          "BatchCall",
+          "CallState",
+          "Phase",
+          "State",
+          "StopCause",
+          "StopWhy"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "SuspendKind",
+          "status"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "TruncateLimits",
+          "TruncateMode",
+          "Truncated",
+          "truncate"
+        ],
+        "crates/agent-kernel/src/tx.rs": [
+          "Tx"
+        ],
+        "crates/agent-kernel/src/view.rs": [
+          "ViewEntry",
+          "view"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Command",
+          "Progress",
+          "Update"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/state.rs": {
+      "defines": [
+        "Batch",
+        "BatchCall",
+        "CallState",
+        "Phase",
+        "State",
+        "StopCause",
+        "StopWhy"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "BudgetKind",
+          "FailClass",
+          "Limits",
+          "Names"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq",
+          "SessionId"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/status.rs": {
+      "defines": [
+        "Status",
+        "SuspendKind",
+        "status"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "BudgetKind"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State",
+          "StopCause"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/truncate.rs": {
+      "defines": [
+        "TruncateLimits",
+        "TruncateMode",
+        "Truncated",
+        "truncate"
+      ],
+      "uses": {}
+    },
+    "crates/agent-kernel/src/tx.rs": {
+      "defines": [
+        "Tx"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect",
+          "Step"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "EventBody"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/view.rs": {
+      "defines": [
+        "ViewEntry",
+        "view"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "Origin",
+          "ResultStatus"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/wave.rs": {
+      "defines": [
+        "conflicts",
+        "wave"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/input.rs": [
+          "Concurrency"
+        ]
+      }
+    },
+    "crates/agent-kernel/src/wire.rs": {
+      "defines": [
+        "Command",
+        "Progress",
+        "Update"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "ResumeCause"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode",
+          "InboundDraft",
+          "Input"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/assemble.rs": {
+      "defines": [
+        "Assembled",
+        "assemble"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "Names"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Registry",
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "RuntimeError"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Env",
+          "Extension",
+          "Tool"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/assert_send.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Input",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "spawn"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/effects/exec.rs": [
+          "exec"
+        ],
+        "crates/agent-runtime/src/effects/gate.rs": [
+          "gate"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/effects/prepare.rs": [
+          "prepare"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelError",
+          "ModelRequest",
+          "ModelResponse",
+          "Provider",
+          "Tool",
+          "ToolCtx"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/driver.rs": {
+      "defines": [
+        "Core",
+        "DriverStart",
+        "Mail",
+        "spawn"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "ResumeCause"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode",
+          "InboundDraft",
+          "Input"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Command"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "CallError",
+          "Clock",
+          "RuntimeError",
+          "Session"
+        ],
+        "crates/agent-runtime/src/subscribe.rs": [
+          "UpdateStream"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "WriterLock"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/effect_ctx.rs": {
+      "defines": [
+        "EffectCtx",
+        "ExtSlot",
+        "ModelCallerFactory",
+        "ToolSlot"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "TruncateLimits",
+          "truncate"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Update"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken",
+          "Emitter",
+          "ModelCaller",
+          "RuntimeHandle"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "AskMode",
+          "Diagnostics",
+          "Secrets"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "model_caller"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Compactor",
+          "Effort",
+          "Env",
+          "Extension",
+          "ModelEntry",
+          "Provider",
+          "Store",
+          "Tool"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/effects/exec.rs": {
+      "defines": [
+        "exec"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Input"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/effects/gate.rs": {
+      "defines": [
+        "gate"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Input"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/effects/mod.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-runtime/src/effects/exec.rs": [
+          "exec"
+        ],
+        "crates/agent-runtime/src/effects/gate.rs": [
+          "gate"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/effects/prepare.rs": [
+          "prepare"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/effects/model.rs": {
+      "defines": [
+        "load_images",
+        "model"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Input"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "Blobs"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelEntry",
+          "ModelMessage"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/effects/prepare.rs": {
+      "defines": [
+        "prepare"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Input"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/guard.rs": {
+      "defines": [
+        "GuardFail",
+        "PANIC_NOT_TEXT",
+        "guarded"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/driver.rs": [
+          "spawn"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/handles.rs": {
+      "defines": [
+        "Blobs",
+        "CancelSource",
+        "CancelToken",
+        "DeltaOut",
+        "DeltaReceiver",
+        "DeltaSink",
+        "EmitLink",
+        "Emitter",
+        "ModelCaller",
+        "ModelLink",
+        "OutputReceiver",
+        "OutputSink",
+        "ProgressOut",
+        "ProgressReceiver",
+        "ProgressSink",
+        "RuntimeHandle",
+        "RuntimeLink",
+        "is_blob_hash",
+        "is_session_id",
+        "lock_unpoisoned"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Json"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "EventBody",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode",
+          "InboundDraft"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/os.rs": [
+          "is_windows_device_name"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "CallError",
+          "Overrides",
+          "RuntimeError",
+          "SessionConfig"
+        ],
+        "crates/agent-runtime/src/subscribe.rs": [
+          "UpdateStream"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "BlobMeta",
+          "BlobRead",
+          "ModelDelta",
+          "ModelError",
+          "ModelMessage",
+          "ModelResponse",
+          "OutputStream",
+          "Store",
+          "StoreError",
+          "ToolCtx"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/ingest.rs": {
+      "defines": [
+        "IngestError",
+        "ingest"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ContentSource",
+          "Store",
+          "StoreError"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/lib.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Effect",
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Ask",
+          "BudgetKind",
+          "CallDecision",
+          "Decision",
+          "Event",
+          "EventBody",
+          "FailClass",
+          "InterruptCause",
+          "Limits",
+          "Names",
+          "Origin",
+          "ResultStatus",
+          "ResumeCause",
+          "StopReason",
+          "SuspendReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Access",
+          "CallInfo",
+          "CancelMode",
+          "Concurrency",
+          "EffectClass",
+          "InboundDraft",
+          "Input",
+          "PathAccess",
+          "ToolOutcome"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State",
+          "StopCause"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "SuspendKind"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "TruncateLimits"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Command",
+          "Progress",
+          "Update"
+        ],
+        "crates/agent-runtime/src/assemble.rs": [
+          "assemble"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx",
+          "ExtSlot",
+          "ModelCallerFactory",
+          "ToolSlot"
+        ],
+        "crates/agent-runtime/src/guard.rs": [
+          "GuardFail",
+          "PANIC_NOT_TEXT",
+          "guarded"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "Blobs",
+          "CancelSource",
+          "CancelToken",
+          "DeltaReceiver",
+          "DeltaSink",
+          "Emitter",
+          "ModelCaller",
+          "OutputReceiver",
+          "OutputSink",
+          "ProgressReceiver",
+          "ProgressSink",
+          "RuntimeHandle",
+          "is_blob_hash",
+          "is_session_id"
+        ],
+        "crates/agent-runtime/src/ingest.rs": [
+          "ingest"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Entry",
+          "Layer",
+          "Registry",
+          "RegistryError",
+          "Source",
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "AskMode",
+          "CallError",
+          "Clock",
+          "Diagnostics",
+          "EnvSecrets",
+          "IdGen",
+          "Overrides",
+          "RandomIds",
+          "Runtime",
+          "RuntimeError",
+          "RuntimeOptions",
+          "RuntimeParts",
+          "SecretError",
+          "Secrets",
+          "Session",
+          "SessionConfig",
+          "SystemClock"
+        ],
+        "crates/agent-runtime/src/subscribe.rs": [
+          "UpdateStream"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "effect_ctx"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "AssembleCtx",
+          "Assembly",
+          "BlobMeta",
+          "BlobRead",
+          "CallView",
+          "Caps",
+          "Captured",
+          "CompactCtx",
+          "CompactError",
+          "CompactionDraft",
+          "Compactor",
+          "Compat",
+          "ContentSource",
+          "DirEntry",
+          "Effort",
+          "Env",
+          "EnvError",
+          "EnvFactory",
+          "ExecCommand",
+          "ExecSpec",
+          "ExecStatus",
+          "ExtError",
+          "Extension",
+          "FileKind",
+          "FileMeta",
+          "HeaderValue",
+          "HookCtx",
+          "KIND_ASSEMBLY",
+          "KIND_HOOK_FAILED",
+          "KIND_MODEL_SWITCH",
+          "KeyRef",
+          "ModelDelta",
+          "ModelEntry",
+          "ModelError",
+          "ModelMessage",
+          "ModelRequest",
+          "ModelResponse",
+          "OutputStream",
+          "PrefixMismatch",
+          "Price",
+          "PriceAbove",
+          "Provider",
+          "SessionMeta",
+          "Store",
+          "StoreError",
+          "ThinkingFormat",
+          "ThinkingReplay",
+          "Timeouts",
+          "Tool",
+          "ToolCtx",
+          "ToolSpec",
+          "Verdict",
+          "WriterLock"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/links.rs": {
+      "defines": [
+        "LiveEmitLink",
+        "LiveModelLink"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "Mail"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "Blobs",
+          "CancelToken",
+          "EmitLink",
+          "ModelLink"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Registry",
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "Clock",
+          "EnvSecrets",
+          "IdGen",
+          "RandomIds",
+          "SecretError",
+          "Secrets",
+          "SystemClock"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Effort",
+          "KeyRef",
+          "ModelEntry",
+          "ModelError",
+          "ModelMessage",
+          "ModelResponse"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/os.rs": {
+      "defines": [
+        "CONFIGURED_SHELL_NOT_FOUND",
+        "DIR_NOT_PRIVATE",
+        "HOME_ENV",
+        "HOME_NOT_ABSOLUTE",
+        "HOME_NOT_FOUND",
+        "NAME_CONTROL_CHAR",
+        "NAME_DEVICE",
+        "NAME_FORBIDDEN_CHAR",
+        "NAME_TRAILING_DOT_OR_SPACE",
+        "NO_SHELL_UNIX",
+        "NO_SHELL_WINDOWS",
+        "OsError",
+        "PATH_DOUBLE_SEPARATOR",
+        "PATH_DRIVE_RELATIVE",
+        "PATH_ROOT_RELATIVE",
+        "ROOT_NOT_LOCAL",
+        "UNIX_ENV",
+        "WINDOWS_ENV",
+        "create_private_dir",
+        "dir_private_problem",
+        "display_path",
+        "env_allowed",
+        "env_allowed_in",
+        "find_program",
+        "find_shell",
+        "find_windows_shell",
+        "global_dir",
+        "global_dir_from",
+        "is_windows_device_name",
+        "msys_to_windows",
+        "name_problem",
+        "no_shell_message",
+        "path_problem",
+        "program_candidates",
+        "real_path",
+        "real_path_or_new",
+        "real_path_problem",
+        "rename_replace",
+        "root_problem",
+        "shell_cwd_probe",
+        "sync_dir",
+        "user_path",
+        "windows_display_path",
+        "windows_name_problem",
+        "windows_path_problem",
+        "windows_real_path_problem",
+        "windows_rename_should_retry",
+        "windows_root_problem"
+      ],
+      "uses": {}
+    },
+    "crates/agent-runtime/src/registry.rs": {
+      "defines": [
+        "Entry",
+        "Layer",
+        "Registry",
+        "RegistryError",
+        "Source",
+        "Table"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/traits.rs": [
+          "Compactor",
+          "EnvFactory",
+          "Extension",
+          "Provider",
+          "Store",
+          "Tool"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/runtime.rs": {
+      "defines": [
+        "AskMode",
+        "CallError",
+        "Clock",
+        "Diagnostics",
+        "EnvSecrets",
+        "IdGen",
+        "LiveRuntimeLink",
+        "Overrides",
+        "RandomIds",
+        "Runtime",
+        "RuntimeError",
+        "RuntimeOptions",
+        "RuntimeParts",
+        "SecretError",
+        "Secrets",
+        "Session",
+        "SessionConfig",
+        "SystemClock"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Limits",
+          "Names",
+          "ResumeCause"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode",
+          "InboundDraft"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "TruncateLimits",
+          "truncate"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "Core"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "RuntimeLink"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Registry",
+          "Table"
+        ],
+        "crates/agent-runtime/src/subscribe.rs": [
+          "UpdateStream"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Env",
+          "EnvError",
+          "KeyRef",
+          "ModelEntry",
+          "SessionMeta",
+          "Store",
+          "StoreError"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/subscribe.rs": {
+      "defines": [
+        "UpdateStream"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Update"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "RuntimeError"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/ctx.rs": {
+      "defines": [
+        "DeltaLog",
+        "EmitLog",
+        "ProgressLog",
+        "assemble_ctx",
+        "compact_ctx",
+        "delta_sink",
+        "effect_ctx",
+        "emitter",
+        "hook_ctx",
+        "model_caller",
+        "progress_sink",
+        "spawn_session",
+        "tool_ctx",
+        "tool_usage",
+        "update_stream"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/effect.rs": [
+          "Reject"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CancelMode",
+          "InboundDraft",
+          "Input"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "Status",
+          "status"
+        ],
+        "crates/agent-kernel/src/truncate.rs": [
+          "TruncateLimits",
+          "truncate"
+        ],
+        "crates/agent-kernel/src/view.rs": [
+          "view"
+        ],
+        "crates/agent-kernel/src/wire.rs": [
+          "Update"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "DriverStart",
+          "spawn"
+        ],
+        "crates/agent-runtime/src/effect_ctx.rs": [
+          "EffectCtx"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "Blobs",
+          "CancelSource",
+          "CancelToken",
+          "DeltaOut",
+          "DeltaSink",
+          "EmitLink",
+          "Emitter",
+          "ModelCaller",
+          "ModelLink",
+          "ProgressOut",
+          "ProgressSink",
+          "RuntimeHandle",
+          "RuntimeLink",
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "AskMode",
+          "CallError",
+          "Clock",
+          "Overrides",
+          "RuntimeError",
+          "SecretError",
+          "Secrets",
+          "Session",
+          "SessionConfig"
+        ],
+        "crates/agent-runtime/src/subscribe.rs": [
+          "UpdateStream"
+        ],
+        "crates/agent-runtime/src/testkit/fake_provider.rs": [
+          "FakeProvider"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "AssembleCtx",
+          "Caps",
+          "CompactCtx",
+          "CompactError",
+          "CompactionDraft",
+          "Compactor",
+          "Compat",
+          "Env",
+          "HookCtx",
+          "KeyRef",
+          "ModelDelta",
+          "ModelEntry",
+          "ModelError",
+          "ModelMessage",
+          "ModelRequest",
+          "ModelResponse",
+          "Price",
+          "Provider",
+          "Store",
+          "Timeouts",
+          "ToolCtx",
+          "WriterLock"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/diag_log.rs": {
+      "defines": [
+        "DiagLog"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/handles.rs": [
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "Diagnostics"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/fake_clock.rs": {
+      "defines": [
+        "FakeClock",
+        "FixedIds"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/decide/common.rs": [
+          "advance"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "Clock",
+          "IdGen"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/fake_compactor.rs": {
+      "defines": [
+        "CompactCall",
+        "FakeCompactor"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/view.rs": [
+          "view"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "CompactCtx",
+          "CompactError",
+          "CompactionDraft",
+          "Compactor",
+          "ModelMessage"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/fake_provider.rs": {
+      "defines": [
+        "FakeProvider",
+        "FakeReply"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "FailClass"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken",
+          "DeltaSink",
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelDelta",
+          "ModelError",
+          "ModelRequest",
+          "ModelResponse",
+          "Provider"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/fake_tool.rs": {
+      "defines": [
+        "FakeAction",
+        "FakeInspect",
+        "FakeRun",
+        "FakeTool"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "CallId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CallInfo",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Tool",
+          "ToolCtx",
+          "ToolSpec"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/fixture_ext.rs": {
+      "defines": [
+        "FixtureExt",
+        "FixturePlan",
+        "HookPoint"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "InboundDraft"
+        ],
+        "crates/agent-runtime/src/assemble.rs": [
+          "assemble"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "AssembleCtx",
+          "Assembly",
+          "CallView",
+          "ContentSource",
+          "ExtError",
+          "Extension",
+          "HookCtx",
+          "Verdict"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/mem_env.rs": {
+      "defines": [
+        "ExecScript",
+        "MemEnv"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/input.rs": [
+          "Access"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ],
+        "crates/agent-runtime/src/effects/exec.rs": [
+          "exec"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken",
+          "OutputSink",
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/testkit/mem_store.rs": [
+          "byte_range"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "DirEntry",
+          "Env",
+          "EnvError",
+          "ExecSpec",
+          "ExecStatus",
+          "FileKind",
+          "FileMeta",
+          "OutputStream"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/mem_store.rs": {
+      "defines": [
+        "MemStore",
+        "byte_range"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "GoneReason"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "LOG_VERSION"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "is_blob_hash",
+          "is_session_id",
+          "lock_unpoisoned"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "BlobMeta",
+          "BlobRead",
+          "SessionMeta",
+          "Store",
+          "StoreError",
+          "WriterLock"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/mod.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-runtime/src/assemble.rs": [
+          "Assembled",
+          "assemble"
+        ],
+        "crates/agent-runtime/src/testkit/ctx.rs": [
+          "DeltaLog",
+          "EmitLog",
+          "ProgressLog",
+          "assemble_ctx",
+          "compact_ctx",
+          "delta_sink",
+          "effect_ctx",
+          "emitter",
+          "hook_ctx",
+          "model_caller",
+          "progress_sink",
+          "spawn_session",
+          "tool_ctx",
+          "tool_usage",
+          "update_stream"
+        ],
+        "crates/agent-runtime/src/testkit/diag_log.rs": [
+          "DiagLog"
+        ],
+        "crates/agent-runtime/src/testkit/fake_clock.rs": [
+          "FakeClock",
+          "FixedIds"
+        ],
+        "crates/agent-runtime/src/testkit/fake_compactor.rs": [
+          "CompactCall",
+          "FakeCompactor"
+        ],
+        "crates/agent-runtime/src/testkit/fake_provider.rs": [
+          "FakeProvider",
+          "FakeReply"
+        ],
+        "crates/agent-runtime/src/testkit/fake_tool.rs": [
+          "FakeAction",
+          "FakeInspect",
+          "FakeRun",
+          "FakeTool"
+        ],
+        "crates/agent-runtime/src/testkit/fixture_ext.rs": [
+          "FixtureExt",
+          "FixturePlan",
+          "HookPoint"
+        ],
+        "crates/agent-runtime/src/testkit/mem_env.rs": [
+          "ExecScript",
+          "MemEnv"
+        ],
+        "crates/agent-runtime/src/testkit/mem_store.rs": [
+          "MemStore"
+        ],
+        "crates/agent-runtime/src/testkit/store_suite.rs": [
+          "run_store_suite"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/testkit/store_suite.rs": {
+      "defines": [
+        "run_store_suite"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Labels"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Event",
+          "EventBody",
+          "LOG_VERSION",
+          "Limits",
+          "Names",
+          "Origin"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "spawn"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "BlobMeta",
+          "BlobRead",
+          "Store",
+          "StoreError"
+        ]
+      }
+    },
+    "crates/agent-runtime/src/traits.rs": {
+      "defines": [
+        "AssembleCtx",
+        "Assembly",
+        "BlobMeta",
+        "BlobRead",
+        "CallView",
+        "Caps",
+        "Captured",
+        "CompactCtx",
+        "CompactError",
+        "CompactionDraft",
+        "Compactor",
+        "Compat",
+        "ContentSource",
+        "DirEntry",
+        "Effort",
+        "Env",
+        "EnvError",
+        "EnvFactory",
+        "ExecCommand",
+        "ExecSpec",
+        "ExecStatus",
+        "ExtError",
+        "Extension",
+        "FileKind",
+        "FileMeta",
+        "HeaderValue",
+        "HookCtx",
+        "KIND_ASSEMBLY",
+        "KIND_HOOK_FAILED",
+        "KIND_MODEL_SWITCH",
+        "KeyRef",
+        "ModelDelta",
+        "ModelEntry",
+        "ModelError",
+        "ModelMessage",
+        "ModelRequest",
+        "ModelResponse",
+        "OutputStream",
+        "PrefixMismatch",
+        "Price",
+        "PriceAbove",
+        "Provider",
+        "SessionMeta",
+        "Store",
+        "StoreError",
+        "ThinkingFormat",
+        "ThinkingReplay",
+        "Timeouts",
+        "Tool",
+        "ToolCtx",
+        "ToolSpec",
+        "Verdict",
+        "WriterLock"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Block",
+          "GoneReason",
+          "Json"
+        ],
+        "crates/agent-kernel/src/event.rs": [
+          "Ask",
+          "Event",
+          "EventBody",
+          "FailClass",
+          "Origin",
+          "ResultStatus",
+          "StopReason",
+          "Usage"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "CallId",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "Access",
+          "CallInfo",
+          "InboundDraft",
+          "ToolOutcome"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ],
+        "crates/agent-kernel/src/view.rs": [
+          "view"
+        ],
+        "crates/agent-runtime/src/assemble.rs": [
+          "assemble"
+        ],
+        "crates/agent-runtime/src/effects/exec.rs": [
+          "exec"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "Blobs",
+          "CancelToken",
+          "DeltaSink",
+          "Emitter",
+          "ModelCaller",
+          "OutputSink",
+          "ProgressSink",
+          "RuntimeHandle"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "Secrets"
+        ]
+      }
+    },
+    "crates/agent-std/src/compact/none.rs": {
+      "defines": [
+        "NoneCompactor"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/traits.rs": [
+          "CompactCtx",
+          "CompactError",
+          "CompactionDraft",
+          "Compactor"
+        ]
+      }
+    },
+    "crates/agent-std/src/compact/summary.rs": {
+      "defines": [
+        "SummaryCompactor"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/traits.rs": [
+          "CompactCtx",
+          "CompactError",
+          "CompactionDraft",
+          "Compactor"
+        ]
+      }
+    },
+    "crates/agent-std/src/config/layers.rs": {
+      "defines": [
+        "LayerDir",
+        "project_trusted",
+        "standard"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/registry.rs": [
+          "Layer"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "ConfigError"
+        ]
+      }
+    },
+    "crates/agent-std/src/config/loader.rs": {
+      "defines": [
+        "load"
+      ],
+      "uses": {
+        "crates/agent-std/src/config/layers.rs": [
+          "LayerDir"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "Config",
+          "ConfigError"
+        ]
+      }
+    },
+    "crates/agent-std/src/config/mcp.rs": {
+      "defines": [
+        "McpServer"
+      ],
+      "uses": {}
+    },
+    "crates/agent-std/src/config/mod.rs": {
+      "defines": [
+        "Config",
+        "ConfigError",
+        "ConfigFile",
+        "EnvSection",
+        "LimitsSection",
+        "LocalEnvSection",
+        "RolesSection",
+        "TrustSection",
+        "load"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelEntry"
+        ],
+        "crates/agent-std/src/config/layers.rs": [
+          "LayerDir"
+        ],
+        "crates/agent-std/src/config/mcp.rs": [
+          "McpServer"
+        ],
+        "crates/agent-std/src/config/profiles.rs": [
+          "Profile"
+        ],
+        "crates/agent-std/src/config/skills.rs": [
+          "Skill"
+        ]
+      }
+    },
+    "crates/agent-std/src/config/models.rs": {
+      "defines": [
+        "ModelsFile",
+        "builtin",
+        "parse"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelEntry"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "ConfigError"
+        ]
+      }
+    },
+    "crates/agent-std/src/config/profiles.rs": {
+      "defines": [
+        "Profile",
+        "Rule",
+        "RuleAccess",
+        "RuleVerdict",
+        "builtin",
+        "check_tools",
+        "parse"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Ask"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "EffectClass"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/runtime.rs": [
+          "AskMode"
+        ],
+        "crates/agent-std/src/config/mcp.rs": [
+          "McpServer"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "ConfigError"
+        ]
+      }
+    },
+    "crates/agent-std/src/config/prompts.rs": {
+      "defines": [
+        "builtin"
+      ],
+      "uses": {}
+    },
+    "crates/agent-std/src/config/skills.rs": {
+      "defines": [
+        "Skill",
+        "SkillFrontmatter",
+        "parse_frontmatter"
+      ],
+      "uses": {
+        "crates/agent-std/src/config/mod.rs": [
+          "ConfigError"
+        ]
+      }
+    },
+    "crates/agent-std/src/env/local.rs": {
+      "ambiguous": [
+        "exec",
+        "read"
+      ],
+      "defines": [
+        "LocalEnv"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/input.rs": [
+          "Access"
+        ],
+        "crates/agent-runtime/src/effects/exec.rs": [
+          "exec"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken",
+          "OutputSink"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "DirEntry",
+          "Env",
+          "EnvError",
+          "ExecSpec",
+          "ExecStatus",
+          "FileMeta"
+        ],
+        "crates/agent-std/src/env/local_exec.rs": [
+          "exec"
+        ],
+        "crates/agent-std/src/env/local_files.rs": [
+          "metadata",
+          "read",
+          "read_dir",
+          "write"
+        ],
+        "crates/agent-std/src/store/jsonl_log.rs": [
+          "read"
+        ]
+      }
+    },
+    "crates/agent-std/src/env/local_exec.rs": {
+      "defines": [
+        "exec"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken",
+          "OutputSink"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "EnvError",
+          "ExecSpec",
+          "ExecStatus"
+        ],
+        "crates/agent-std/src/env/local.rs": [
+          "LocalEnv"
+        ]
+      }
+    },
+    "crates/agent-std/src/env/local_files.rs": {
+      "defines": [
+        "metadata",
+        "read",
+        "read_dir",
+        "write"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/traits.rs": [
+          "DirEntry",
+          "EnvError",
+          "FileMeta"
+        ]
+      }
+    },
+    "crates/agent-std/src/env/os_spawn.rs": {
+      "defines": [
+        "ProcessTree",
+        "spawn_tree"
+      ],
+      "uses": {}
+    },
+    "crates/agent-std/src/ext/instructions.rs": {
+      "defines": [
+        "Instructions"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/assemble.rs": [
+          "assemble"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "AssembleCtx",
+          "Assembly",
+          "ExtError",
+          "Extension"
+        ]
+      }
+    },
+    "crates/agent-std/src/ext/mcp/frame.rs": {
+      "defines": [
+        "Closed",
+        "Connection",
+        "Generation",
+        "MAX_LINE_BYTES",
+        "MODERN_VERSION",
+        "PendingRequest",
+        "Response",
+        "meta",
+        "with_meta"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "OutputReceiver"
+        ]
+      }
+    },
+    "crates/agent-std/src/ext/mcp/handshake.rs": {
+      "defines": [
+        "DEFAULT_CALL_TIMEOUT_MS",
+        "HANDSHAKE_TIMEOUT_MS",
+        "LEGACY_ACCEPTED",
+        "LEGACY_VERSION",
+        "MAX_LIST_PAGES",
+        "MODERN_ERROR_CODES",
+        "PROBE_TIMEOUT_MS",
+        "Process",
+        "SHUTDOWN_WAIT_MS",
+        "Server",
+        "ToolDef",
+        "call_timeout_ms",
+        "handshake",
+        "list_tools",
+        "start",
+        "start_all"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Env",
+          "ExtError"
+        ],
+        "crates/agent-std/src/config/mcp.rs": [
+          "McpServer"
+        ],
+        "crates/agent-std/src/ext/mcp/frame.rs": [
+          "Connection",
+          "Generation"
+        ]
+      }
+    },
+    "crates/agent-std/src/ext/mcp/mod.rs": {
+      "defines": [
+        "Mcp"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/assemble.rs": [
+          "assemble"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "AssembleCtx",
+          "Assembly",
+          "ExtError",
+          "Extension"
+        ],
+        "crates/agent-std/src/config/mcp.rs": [
+          "McpServer"
+        ],
+        "crates/agent-std/src/ext/mcp/handshake.rs": [
+          "call_timeout_ms",
+          "handshake",
+          "start_all"
+        ],
+        "crates/agent-std/src/ext/mcp/tool.rs": [
+          "McpTool",
+          "assembly"
+        ]
+      }
+    },
+    "crates/agent-std/src/ext/mcp/tool.rs": {
+      "defines": [
+        "McpTool",
+        "assembly",
+        "outcome"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CallInfo",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "Blobs"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Assembly",
+          "Tool",
+          "ToolCtx",
+          "ToolSpec"
+        ],
+        "crates/agent-std/src/ext/mcp/frame.rs": [
+          "Response"
+        ],
+        "crates/agent-std/src/ext/mcp/handshake.rs": [
+          "Server",
+          "ToolDef",
+          "call_timeout_ms",
+          "handshake"
+        ]
+      }
+    },
+    "crates/agent-std/src/ext/permissions.rs": {
+      "defines": [
+        "Permissions",
+        "evaluate"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "CallView",
+          "ExtError",
+          "Extension",
+          "HookCtx",
+          "Verdict"
+        ],
+        "crates/agent-std/src/config/profiles.rs": [
+          "Profile"
+        ]
+      }
+    },
+    "crates/agent-std/src/ext/skills.rs": {
+      "defines": [
+        "Skills"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/assemble.rs": [
+          "assemble"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "AssembleCtx",
+          "Assembly",
+          "ExtError",
+          "Extension"
+        ],
+        "crates/agent-std/src/config/skills.rs": [
+          "Skill"
+        ]
+      }
+    },
+    "crates/agent-std/src/lib.rs": {
+      "ambiguous": [
+        "read"
+      ],
+      "defines": [
+        "register"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/registry.rs": [
+          "Registry",
+          "RegistryError"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "Config"
+        ],
+        "crates/agent-std/src/env/local_files.rs": [
+          "read",
+          "write"
+        ],
+        "crates/agent-std/src/store/jsonl_log.rs": [
+          "read"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/anthropic.rs": {
+      "defines": [
+        "Anthropic"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelError",
+          "ModelRequest",
+          "ModelResponse",
+          "Provider"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/anthropic_stream.rs": {
+      "defines": [
+        "AnthropicStream"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelDelta",
+          "ModelEntry",
+          "ModelError",
+          "ModelResponse"
+        ],
+        "crates/agent-std/src/provider/sse.rs": [
+          "SseEvent"
+        ],
+        "crates/agent-std/src/provider/usage.rs": [
+          "usage"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/classify.rs": {
+      "defines": [
+        "classify",
+        "scrub"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "FailClass"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/http.rs": {
+      "defines": [
+        "NO_ROOT_CERTS_HINT",
+        "ReadError",
+        "Reply",
+        "client",
+        "is_loopback",
+        "post",
+        "retry_after_ms"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelError",
+          "Timeouts"
+        ],
+        "crates/agent-std/src/ext/mcp/frame.rs": [
+          "Response"
+        ],
+        "crates/agent-std/src/provider/retry.rs": [
+          "Failure",
+          "retry"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/image.rs": {
+      "defines": [
+        "IMAGE_MAX_COUNT",
+        "IMAGE_MAX_SIDE_PX",
+        "IMAGE_TOTAL_MAX_BYTES",
+        "ImageInfo",
+        "image_info",
+        "pick_images"
+      ],
+      "uses": {}
+    },
+    "crates/agent-std/src/provider/mod.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-std/src/provider/classify.rs": [
+          "classify"
+        ],
+        "crates/agent-std/src/provider/retry.rs": [
+          "retry"
+        ],
+        "crates/agent-std/src/provider/usage.rs": [
+          "usage"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/openai_compat.rs": {
+      "defines": [
+        "OpenAiCompat"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelError",
+          "ModelRequest",
+          "ModelResponse",
+          "Provider"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/openai_stream.rs": {
+      "defines": [
+        "OpenAiStream"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelDelta",
+          "ModelEntry",
+          "ModelError",
+          "ModelResponse"
+        ],
+        "crates/agent-std/src/provider/sse.rs": [
+          "SseEvent"
+        ],
+        "crates/agent-std/src/provider/usage.rs": [
+          "usage"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/retry.rs": {
+      "defines": [
+        "DEFAULT_RETRY",
+        "Failure",
+        "MAX_RETRY_AFTER_MS",
+        "RetryPolicy",
+        "retry",
+        "retryable"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "FailClass"
+        ],
+        "crates/agent-runtime/src/handles.rs": [
+          "CancelToken",
+          "DeltaSink"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelError"
+        ],
+        "crates/agent-std/src/provider/http.rs": [
+          "retry_after_ms"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/shape.rs": {
+      "defines": [
+        "IMAGE_NOT_SENT",
+        "SUMMARY_PREFIX",
+        "base64",
+        "every_assistant_has_thinking",
+        "image_fits",
+        "origin_prefix",
+        "replay_thinking"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Origin"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelEntry",
+          "ModelMessage"
+        ]
+      }
+    },
+    "crates/agent-std/src/provider/sse.rs": {
+      "defines": [
+        "SseError",
+        "SseEvent",
+        "SseParser"
+      ],
+      "uses": {}
+    },
+    "crates/agent-std/src/provider/usage.rs": {
+      "defines": [
+        "Tokens",
+        "cost_micros",
+        "usage"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Usage"
+        ],
+        "crates/agent-runtime/src/effects/model.rs": [
+          "model"
+        ],
+        "crates/agent-runtime/src/registry.rs": [
+          "Table"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "ModelEntry",
+          "Price"
+        ]
+      }
+    },
+    "crates/agent-std/src/registration.rs": {
+      "defines": [
+        "register"
+      ],
+      "uses": {
+        "crates/agent-runtime/src/registry.rs": [
+          "Registry",
+          "RegistryError"
+        ],
+        "crates/agent-std/src/config/mod.rs": [
+          "Config"
+        ]
+      }
+    },
+    "crates/agent-std/src/store/jsonl.rs": {
+      "ambiguous": [
+        "read"
+      ],
+      "defines": [
+        "JsonlLine",
+        "JsonlStore"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "BlobMeta",
+          "BlobRead",
+          "SessionMeta",
+          "Store",
+          "StoreError",
+          "WriterLock"
+        ],
+        "crates/agent-std/src/env/local_files.rs": [
+          "read"
+        ],
+        "crates/agent-std/src/ext/mcp/frame.rs": [
+          "meta"
+        ],
+        "crates/agent-std/src/store/jsonl_blobs.rs": [
+          "get",
+          "put"
+        ],
+        "crates/agent-std/src/store/jsonl_lock.rs": [
+          "lock"
+        ],
+        "crates/agent-std/src/store/jsonl_log.rs": [
+          "append",
+          "create",
+          "list",
+          "read"
+        ]
+      }
+    },
+    "crates/agent-std/src/store/jsonl_blobs.rs": {
+      "defines": [
+        "get",
+        "put"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/ids.rs": [
+          "BlobRef",
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "BlobMeta",
+          "BlobRead",
+          "StoreError"
+        ],
+        "crates/agent-std/src/ext/mcp/frame.rs": [
+          "meta"
+        ],
+        "crates/agent-std/src/store/jsonl.rs": [
+          "JsonlStore"
+        ]
+      }
+    },
+    "crates/agent-std/src/store/jsonl_line.rs": {
+      "defines": [
+        "LogScan",
+        "blob_dir",
+        "encode_line",
+        "lock_file",
+        "log_file",
+        "scan",
+        "sha256_hex"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq",
+          "SessionId"
+        ]
+      }
+    },
+    "crates/agent-std/src/store/jsonl_lock.rs": {
+      "defines": [
+        "lock"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/ids.rs": [
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "StoreError",
+          "WriterLock"
+        ],
+        "crates/agent-std/src/store/jsonl.rs": [
+          "JsonlStore"
+        ]
+      }
+    },
+    "crates/agent-std/src/store/jsonl_log.rs": {
+      "defines": [
+        "append",
+        "create",
+        "list",
+        "read"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/event.rs": [
+          "Event"
+        ],
+        "crates/agent-kernel/src/ids.rs": [
+          "Seq",
+          "SessionId"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "SessionMeta",
+          "StoreError"
+        ],
+        "crates/agent-std/src/store/jsonl.rs": [
+          "JsonlStore"
+        ]
+      }
+    },
+    "crates/agent-std/src/testkit/fake_server.rs": {
+      "ambiguous": [
+        "parse",
+        "read"
+      ],
+      "defines": [
+        "BAD_REQUEST_BODY",
+        "ECHO_PLACEHOLDER",
+        "FakeEnd",
+        "FakeModelServer",
+        "FakeRequest",
+        "FakeSummary",
+        "FakeTurn",
+        "MAX_BODY_BYTES",
+        "MAX_HEAD_BYTES",
+        "SCRIPT_EXHAUSTED_BODY"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/decide/send.rs": [
+          "send"
+        ],
+        "crates/agent-kernel/src/state.rs": [
+          "State"
+        ],
+        "crates/agent-kernel/src/status.rs": [
+          "status"
+        ],
+        "crates/agent-runtime/src/driver.rs": [
+          "spawn"
+        ],
+        "crates/agent-std/src/config/models.rs": [
+          "parse"
+        ],
+        "crates/agent-std/src/config/profiles.rs": [
+          "parse"
+        ],
+        "crates/agent-std/src/env/local_files.rs": [
+          "read"
+        ],
+        "crates/agent-std/src/ext/mcp/handshake.rs": [
+          "start"
+        ],
+        "crates/agent-std/src/ext/mcp/tool.rs": [
+          "outcome"
+        ],
+        "crates/agent-std/src/store/jsonl_blobs.rs": [
+          "get"
+        ],
+        "crates/agent-std/src/store/jsonl_lock.rs": [
+          "lock"
+        ],
+        "crates/agent-std/src/store/jsonl_log.rs": [
+          "read"
+        ]
+      }
+    },
+    "crates/agent-std/src/testkit/mod.rs": {
+      "defines": [],
+      "uses": {
+        "crates/agent-std/src/testkit/fake_server.rs": [
+          "BAD_REQUEST_BODY",
+          "ECHO_PLACEHOLDER",
+          "FakeEnd",
+          "FakeModelServer",
+          "FakeRequest",
+          "FakeSummary",
+          "FakeTurn",
+          "MAX_BODY_BYTES",
+          "MAX_HEAD_BYTES",
+          "SCRIPT_EXHAUSTED_BODY"
+        ]
+      }
+    },
+    "crates/agent-std/src/tools/bash.rs": {
+      "defines": [
+        "BashTool"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CallInfo",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Tool",
+          "ToolCtx",
+          "ToolSpec"
+        ]
+      }
+    },
+    "crates/agent-std/src/tools/edit.rs": {
+      "defines": [
+        "EditTool"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CallInfo",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Tool",
+          "ToolCtx",
+          "ToolSpec"
+        ]
+      }
+    },
+    "crates/agent-std/src/tools/read.rs": {
+      "defines": [
+        "ReadTool"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CallInfo",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Tool",
+          "ToolCtx",
+          "ToolSpec"
+        ]
+      }
+    },
+    "crates/agent-std/src/tools/write.rs": {
+      "defines": [
+        "WriteTool"
+      ],
+      "uses": {
+        "crates/agent-kernel/src/block.rs": [
+          "Json"
+        ],
+        "crates/agent-kernel/src/input.rs": [
+          "CallInfo",
+          "ToolOutcome"
+        ],
+        "crates/agent-runtime/src/traits.rs": [
+          "Tool",
+          "ToolCtx",
+          "ToolSpec"
+        ]
+      }
+    }
+  }
+}
