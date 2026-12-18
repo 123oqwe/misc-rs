@@ -315,6 +315,54 @@ fn reasoning_field_ignored() {
 }
 
 #[test]
+fn first_tool_name_kept() {
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"","arguments":"{}"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"t"}}]},"finish_reason":"tool_calls"}]}"#,
+        ),
+    ];
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    for event in events {
+        let _ = stream.event(&event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![Block::ToolCall {
+            id: CallId("p0".to_string()),
+            name: String::new(),
+            args: Json::Object(Default::default()),
+            raw: None,
+        }]
+    );
+}
+
+#[test]
+fn null_prompt_cache_miss_uses_openai_usage() {
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_cache_hit_tokens":null,"prompt_cache_miss_tokens":null,"prompt_tokens_details":{"cached_tokens":40}}}"#,
+        ),
+        ev("[DONE]"),
+    ];
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    for event in events {
+        let _ = stream.event(&event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(response.usage.input_tokens, 60);
+    assert_eq!(response.usage.cache_read, 40);
+    assert_eq!(response.usage.output_tokens, 5);
+}
+
+#[test]
 fn malformed_event() {
     let expected = exp("doc_openai_compat_text");
     let entry = entry_of(&expected);

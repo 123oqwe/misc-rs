@@ -16,7 +16,7 @@ use crate::provider::usage::{usage as build_usage, Tokens};
 
 struct PartialCall {
     id: Option<String>,
-    name: String,
+    name: Option<String>,
     arguments: String,
 }
 
@@ -122,7 +122,7 @@ impl OpenAiStream {
                         let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
                         let partial = self.calls.entry(index).or_insert_with(|| PartialCall {
                             id: None,
-                            name: String::new(),
+                            name: None,
                             arguments: String::new(),
                         });
                         if partial.id.is_none() {
@@ -131,11 +131,11 @@ impl OpenAiStream {
                             }
                         }
                         let function = call.get("function");
-                        if partial.name.is_empty() {
+                        if partial.name.is_none() {
                             if let Some(name) =
                                 function.and_then(|f| f.get("name")).and_then(Value::as_str)
                             {
-                                partial.name = name.to_string();
+                                partial.name = Some(name.to_string());
                             }
                         }
                         if let Some(args) = function
@@ -170,7 +170,11 @@ impl OpenAiStream {
         let get = |key: &str| raw.get(key).and_then(Value::as_u64).unwrap_or(0);
         let prompt_tokens = get("prompt_tokens");
         let completion = get("completion_tokens");
-        let (input, cache_read) = if raw.get("prompt_cache_miss_tokens").is_some() {
+        let (input, cache_read) = if raw
+            .get("prompt_cache_miss_tokens")
+            .and_then(Value::as_u64)
+            .is_some()
+        {
             (
                 get("prompt_cache_miss_tokens"),
                 get("prompt_cache_hit_tokens"),
@@ -244,7 +248,7 @@ impl OpenAiStream {
             };
             content.push(Block::ToolCall {
                 id: CallId(format!("p{k}")),
-                name: call.name.clone(),
+                name: call.name.clone().unwrap_or_default(),
                 args,
                 raw,
             });
