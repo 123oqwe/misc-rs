@@ -1,0 +1,29 @@
+[package]
+name = "agent-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "openagent"
+path = "src/main.rs"
+
+# 一个调用方（第 2 节、第 7 节）。版本全部在根 Cargo.toml 钉死（第 18 节）。
+[dependencies]
+agent-runtime = { workspace = true }
+agent-std = { workspace = true }
+# rt-multi-thread：`run.rs` 自己建运行时；macros：select!；signal：SIGINT、SIGTERM（C1）；io-std、io-util：交互模式按行读、流式打印（C5）。
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "io-std", "io-util", "sync", "time"] }
+serde_json = { workspace = true }
+# 命令行参数（第 18 节：开 derive）。
+clap = { workspace = true }
+
+[dev-dependencies]
+# 验收测试用 agent-std 的假模型服务器（D9）。
+agent-std = { workspace = true, features = ["testkit"] }
+# 进程内测试（`errors`、`open`、`feed`、`oneshot`）用运行时的假件搭 `Runtime`（R19）。
+agent-runtime = { workspace = true, features = ["testkit"] }
+
+[lints]
+workspace = true

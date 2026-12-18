@@ -1,0 +1,45 @@
+# 在这个仓库里干活的规矩（给编程 agent）
+
+OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一次只做一张任务卡。流程全文在 `docs/05-runbook.md`。
+
+骨架卡（`P0-G01` 到 `P0-G06`、`P2-G01`、`P3-G01`）不走跑道，由强模型照 `docs/05-runbook.md` 第 8 节做：下面第 4–8 条、第 11–14 条，和第 9 条里“不在 `Cargo.toml` 里声明 `[[test]]`”那半句，对骨架卡不适用：骨架卡可以改冻结文件，自己提交、推送、开 PR，行数不设上限；在哪台机器上做、本机跑哪些检查照第 8 节。卡住了同样不猜、不绕过去，照第 15 条开草稿 PR。其余照旧。
+
+## 读什么
+1. 只做手上这张卡。卡的全文就是你要读的全部：跑道已经把它放进系统提示（以“# <卡 id>：”开头）；手上没有就跑 `python3 -I tools/plan.py card <卡 id>`。卡里的契约原文是 `docs/04-spec/` 的小节和 `owns` 文件现在的桩。
+2. 卡涉及的包目录里有 `AGENTS.md` 的（例如 `crates/agent-kernel/AGENTS.md`），也照它写。
+3. 类型名、函数名、报错原文、键名照卡和代码抄，不另起名字。卡、spec、代码对不上：以代码的签名和类型为准，并照下面“卡住了”停下上报，不自己挑一边。spec 里引用的归卡文件（某张卡 `owns` 里的文件）的代码块是骨架时的桩，和你手上的源文件不一样时以源文件为准，这不算对不上。
+
+## 只改哪些文件
+4. 红这一步只新建或修改卡的 `tests` 里的文件；绿和修 PR 只改卡的 `owns` 里的文件。别的文件一个字都不许动。`owns` 文件桩里公开的名字、公开字段、函数签名不改；可以加私有的字段、函数、类型。
+5. 冻结的文件（`docs/tasks/frozen.json`）不许动：`Cargo.toml`、`Cargo.lock`、各包的 `lib.rs`、`mod.rs`、`register()`、`deps.allow`、CI 配置、`tests/data/` 下的数据、`docs/` 下的文档都在里面。不加依赖。
+6. 两次提交由外面的脚本做：先提交只含测试的一次（`[<id>] test: <标题>`），再提交实现（`[<id>] impl: <标题>`）。你不碰 git：不 `git commit`、不 `git push`、不开 PR。测试提交之后不许再改测试。集成卡（id 里是 `-X`）只写测试，一次提交。
+
+## 交之前自己跑的命令
+7. 红：下面两条，第一条必须编过；第二条必须失败，原因是断言不成立或碰到 `todo!()`，不是编译错误，也不是卡住不动。
+   `cargo test --no-run`
+   `<卡里的 red_cmd>`
+8. 绿、修 PR：下面四条全部要过（格式不过先跑 `cargo fmt --all`）。集成卡只跑 `green_cmd`，必须通过。
+   `<卡里的 green_cmd>`
+   `cargo fmt --all -- --check`
+   `cargo clippy --workspace --all-targets --locked -- -D warnings`
+   `sh tools/check_rails.sh`
+9. 凡是 `-p agent-runtime`、`-p agent-std` 的测试命令都带 `--features testkit`；测试文件不加 `cfg(feature)`，也不在 `Cargo.toml` 里声明 `[[test]]`。
+10. clippy 报了警告先改代码；确实要压，属性里必须带 `reason = "<理由>"`，写清为什么这里照 lint 的建议改反而不好（Bugbot 规则第 12 条查这个）。
+11. 实现新增的行数不超过卡的 `max_lines`（没写按 `size`：S 200、M 400、L 600）。`owns` 里的文件交出时不留 `todo!()`。
+
+## 卡住了
+12. 任务卡有说不清、互相矛盾、或者照着写就编不过的地方：不要猜。把卡在哪一句、为什么，写进文件 `<会话目录>/blocked.md`，然后停下。
+13. 测试本身写错了、不改不许改的文件就做不成、或者你认为评论不对：同样写进 `<会话目录>/blocked.md`，然后停下，不绕过去。
+14. 集成卡照卡写的测试却不过：说明别的卡的实现有 bug。不改源码、不改期望值，把哪条用例、期望什么、实际是什么写进 `<会话目录>/blocked.md`，然后停下。
+15. 不在跑道上做的卡（骨架卡、主干卡）：照 `docs/05-runbook.md` 第 7 节开标 `blocked` 的草稿 PR。
+
+## 不许做的事
+- 不许放宽断言、加 `#[ignore]`、跳过用例，不许为了变绿改期望值。
+- 源码里不写 `#[cfg(test)]`：测试都在各包的 `tests/` 里，只经包的公开接口测。这些集成测试只从包的根导入（`use agent_runtime::<名字>;`）；一个包里哪些模块是公开的看它的 `src/lib.rs`，不要写私有模块的路径。
+- 不许在别的测试文件里用 `cfg` 关掉测试。只在一个系统上成立的测试放 `tests/os_*.rs`，在那里用 `#[cfg(unix)]`、`#[cfg(windows)]` 标。平台相关的写法（`cfg(windows)`、`cfg(unix)`、`cfg(target_os`、`cfg(target_family`、`std::os::`）只许写在名叫 `os.rs`、`os_*.rs` 的文件里。
+- 内核（`crates/agent-kernel/src/`）不用 `std`、`unsafe`、`unwrap`、`expect`、`panic!`、下标取值、`_ =>` 兜底枚举。
+- `crates/*/src/tools/`、`crates/*/src/ext/` 里不用 `std::fs`、`tokio::fs`、`std::process`、`tokio::process`，一律经 `Env`。
+- 密钥（API key、令牌、`Authorization` 头的值）不进日志、报错、事件、提示词。
+- 测试不用固定端口（绑 `127.0.0.1:0`），路径用临时目录拼（不写死 `/tmp`、盘符），不调 `set_var`、`remove_var`。
+- 测试函数的名字不另起：一个用例一个测试函数，用例名是 `snake_case` 的就用它当函数名；用例名是中文的（Phase 2 的卡），起一个 `snake_case` 的函数名，并在函数上面一行写注释 `// 用例：<用例名>`。例外：集成卡（id 里是 `-X`）写明“测试函数一个”并给出函数名的，照卡写：几个用例是这个函数里依次的检查点（同一个会话前后几次运行，拆不开），每个检查点的断言消息以用例名开头。
+- 代码注释只引用 `docs/02-architecture.md` 编号表里的编号和它的节号。
