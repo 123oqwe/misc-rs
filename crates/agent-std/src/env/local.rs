@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
+use agent_runtime::os;
 use agent_runtime::{
     Access, CancelToken, DirEntry, Env, EnvError, ExecSpec, ExecStatus, FileMeta, OutputSink,
 };
@@ -49,29 +50,103 @@ impl LocalEnv {
         capture_head_bytes: u64,
         capture_tail_bytes: u64,
     ) -> Result<LocalEnv, EnvError> {
-        let _ = (
-            root,
-            ro_roots,
+        let real_root = checked_root(&root, "session")?;
+        let mut real_ro_roots = Vec::with_capacity(ro_roots.len());
+        for ro_root in &ro_roots {
+            real_ro_roots.push(checked_root(ro_root, "read-only")?);
+        }
+        let configured = shell.is_some();
+        let shell = os::find_shell(shell.as_deref()).ok_or_else(|| EnvError::Unavailable {
+            message: if configured {
+                os::CONFIGURED_SHELL_NOT_FOUND
+            } else {
+                os::no_shell_message()
+            }
+            .to_string(),
+        })?;
+        Ok(LocalEnv {
+            root: real_root.clone(),
+            ro_roots: real_ro_roots,
             pass_env,
             shell,
             capture_head_bytes,
             capture_tail_bytes,
-        );
-        todo!()
+            cwd: Mutex::new(real_root),
+        })
     }
+}
+
+/// 把一个根目录换成真实路径，查它存在、是目录、在当前系统上能用（`new` 的第 1–3 步；只读根也走这里）。
+fn checked_root(root: &Path, kind: &str) -> Result<PathBuf, EnvError> {
+    let shown = os::display_path(root);
+    let unavailable = |message: String| EnvError::Unavailable { message };
+    let real = os::real_path(root)
+        .map_err(|error| unavailable(format!("cannot use the {kind} root {shown}: {error}")))?;
+    let meta = std::fs::metadata(&real)
+        .map_err(|error| unavailable(format!("cannot use the {kind} root {shown}: {error}")))?;
+    if !meta.is_dir() {
+        return Err(unavailable(format!(
+            "the {kind} root is not a directory: {shown}"
+        )));
+    }
+    if let Some(problem) = os::root_problem(&real) {
+        return Err(unavailable(problem.to_string()));
+    }
+    Ok(real)
 }
 
 #[async_trait]
 impl Env for LocalEnv {
     /// 会话根目录（4.1、3.3）。
     fn root(&self) -> &Path {
-        todo!()
+        &self.root
     }
 
     /// 规范化路径；出了根目录报错，只读根且 `access = Read` 除外（R14、G5）。
     fn resolve(&self, path: &str, access: Access) -> Result<PathBuf, EnvError> {
-        let _ = (path, access);
-        todo!()
+        let p = os::user_path(path);
+        if let Some(problem) = os::path_problem(path) {
+            return Err(EnvError::Io {
+                message: format!("{path}: {problem}"),
+            });
+        }
+        let full = if p.is_absolute() {
+            p
+        } else {
+            self.root.join(p)
+        };
+        let real = match os::real_path_or_new(&full) {
+            Ok(real) => real,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(EnvError::NotFound {
+                    path: path.to_string(),
+                });
+            }
+            Err(error) => {
+                return Err(EnvError::Io {
+                    message: format!("{path}: {error}"),
+                });
+            }
+        };
+        if let Some(problem) = os::real_path_problem(&real) {
+            return Err(EnvError::Io {
+                message: format!("{path}: {problem}"),
+            });
+        }
+        if self.ro_roots.iter().any(|ro| real.starts_with(ro)) {
+            if access == Access::Write {
+                return Err(EnvError::ReadOnly {
+                    path: path.to_string(),
+                });
+            }
+            return Ok(real);
+        }
+        if real.starts_with(&self.root) {
+            return Ok(real);
+        }
+        Err(EnvError::OutsideRoot {
+            path: path.to_string(),
+        })
     }
 
     /// 起子进程（STD2、G11、D5、D12、G14）。
