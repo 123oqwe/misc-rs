@@ -101,9 +101,31 @@ pub(crate) async fn write(path: &Path, bytes: &[u8]) -> Result<(), EnvError> {
     ));
     let outcome = write_atomic(path, parent, &temp_path, bytes).await;
     if outcome.is_err() {
-        let _ = tokio::fs::remove_file(&temp_path).await;
+        remove_temp_file(&temp_path).await;
     }
     outcome
+}
+
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "X26 禁止本文件写按系统分的代码和 Unix 专用扩展；只在只读属性挡住删或改名后的回退路径调用，且随后立即删除、替换或恢复原权限"
+)]
+fn clear_readonly(permissions: &mut std::fs::Permissions) {
+    permissions.set_readonly(false);
+}
+
+async fn remove_temp_file(temp_path: &Path) {
+    if tokio::fs::remove_file(temp_path).await.is_ok() {
+        return;
+    }
+    if let Ok(meta) = tokio::fs::metadata(temp_path).await {
+        let mut permissions = meta.permissions();
+        if permissions.readonly() {
+            clear_readonly(&mut permissions);
+            let _ = tokio::fs::set_permissions(temp_path, permissions).await;
+            let _ = tokio::fs::remove_file(temp_path).await;
+        }
+    }
 }
 
 async fn write_atomic(
@@ -125,17 +147,55 @@ async fn write_atomic(
         .await
         .map_err(|error| io_error(path, error))?;
     drop(file);
-    if let Ok(existing) = tokio::fs::metadata(path).await {
-        tokio::fs::set_permissions(temp_path, existing.permissions())
+    let existing = tokio::fs::metadata(path)
+        .await
+        .ok()
+        .filter(std::fs::Metadata::is_file);
+    if let Some(meta) = &existing {
+        tokio::fs::set_permissions(temp_path, meta.permissions())
             .await
             .map_err(|error| io_error(path, error))?;
     }
-    rename_replace(temp_path, path)
+    let readonly_target = existing
+        .map(|meta| meta.permissions())
+        .filter(std::fs::Permissions::readonly);
+    replace_file(temp_path, path, readonly_target)
         .await
         .map_err(|error| io_error(path, error))?;
     sync_dir(parent)
         .await
         .map_err(|error| io_error(path, error))?;
+    Ok(())
+}
+
+async fn replace_file(
+    temp_path: &Path,
+    path: &Path,
+    readonly_target: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    let error = match rename_replace(temp_path, path).await {
+        Ok(()) => return Ok(()),
+        Err(error) => error,
+    };
+    let Some(original) = readonly_target else {
+        return Err(error);
+    };
+    if error.kind() != std::io::ErrorKind::PermissionDenied
+        || !tokio::fs::symlink_metadata(path)
+            .await
+            .is_ok_and(|meta| meta.is_file())
+    {
+        return Err(error);
+    }
+    let mut writable = original.clone();
+    clear_readonly(&mut writable);
+    if tokio::fs::set_permissions(path, writable).await.is_err() {
+        return Err(error);
+    }
+    if let Err(retry_error) = rename_replace(temp_path, path).await {
+        let _ = tokio::fs::set_permissions(path, original).await;
+        return Err(retry_error);
+    }
     Ok(())
 }
 
