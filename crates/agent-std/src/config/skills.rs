@@ -24,10 +24,205 @@ pub struct SkillFrontmatter {
     pub description: String,
 }
 
+fn parse_error(message: impl Into<String>) -> ConfigError {
+    ConfigError::Parse {
+        path: String::new(),
+        message: message.into(),
+    }
+}
+
+fn unescape_double_quoted(inner: &str) -> String {
+    let mut out = String::new();
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek() {
+                Some('"') => {
+                    chars.next();
+                    out.push('"');
+                }
+                Some('\\') => {
+                    chars.next();
+                    out.push('\\');
+                }
+                _ => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn unescape_single_quoted(inner: &str) -> String {
+    let mut out = String::new();
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\'' && chars.peek() == Some(&'\'') {
+            chars.next();
+        }
+        out.push(c);
+    }
+    out
+}
+
+fn parse_scalar(key: &str, value: &str) -> Result<String, ConfigError> {
+    if let Some(inner) = value.strip_prefix('"') {
+        if inner.len() < 1 || !inner.ends_with('"') {
+            return Err(parse_error(format!("unterminated quoted value for {key}")));
+        }
+        return Ok(unescape_double_quoted(&inner[..inner.len() - 1]));
+    }
+    if let Some(inner) = value.strip_prefix('\'') {
+        if inner.len() < 1 || !inner.ends_with('\'') {
+            return Err(parse_error(format!("unterminated quoted value for {key}")));
+        }
+        return Ok(unescape_single_quoted(&inner[..inner.len() - 1]));
+    }
+    if value.is_empty()
+        || value.starts_with('[')
+        || value.starts_with('{')
+        || value.starts_with('&')
+        || value.starts_with('*')
+        || value.starts_with('!')
+    {
+        return Err(parse_error(format!(
+            "{key} must be a single-line value or a | or > block"
+        )));
+    }
+    let scalar = match value.find(" #") {
+        Some(pos) => value[..pos].trim(),
+        None => value,
+    };
+    Ok(scalar.to_string())
+}
+
+fn valid_skill_name(name: &str) -> bool {
+    let len = name.chars().count();
+    (1..=64).contains(&len)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+}
+
 /// 解析一份 `SKILL.md` 的开头（G5、N16）：开头 `---` 行和下一个 `---` 行之间，只认这个子集：
 /// `键: 值` 的单行标量（值可带单引号或双引号）、值是 `|` 或 `>` 开头的多行块、缩进的子项整体跳过。只取 `name`、`description`。
 /// 超出子集或缺这两个键，报 `ConfigError::Parse`：这个 skill 跳过，记进 `Config.warnings`，`openagent list`、`openagent doctor` 把它打出来。
 pub fn parse_frontmatter(text: &str) -> Result<SkillFrontmatter, ConfigError> {
-    let _ = text;
-    todo!()
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .collect();
+    if lines.first().map(|line| line.trim_end()) != Some("---") {
+        return Err(parse_error("SKILL.md must start with a --- line"));
+    }
+    let close = (1..lines.len())
+        .find(|&idx| lines[idx].trim_end() == "---")
+        .ok_or_else(|| parse_error("SKILL.md front matter is not closed with a --- line"))?;
+
+    let mut name: Option<String> = None;
+    let mut description: Option<String> = None;
+    let mut i = 1;
+    while i < close {
+        let raw = lines[i];
+        let lineno = i + 1;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            i += 1;
+            continue;
+        }
+        if raw.starts_with(' ') || raw.starts_with('\t') {
+            i += 1;
+            continue;
+        }
+        let Some(colon) = raw.find(':') else {
+            return Err(parse_error(format!(
+                "unsupported front matter line {lineno}: {raw}"
+            )));
+        };
+        let key = &raw[..colon];
+        if key.is_empty()
+            || !key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(parse_error(format!(
+                "unsupported front matter line {lineno}: {raw}"
+            )));
+        }
+        let rest = &raw[colon + 1..];
+        if !rest.is_empty() && !rest.starts_with(' ') {
+            return Err(parse_error(format!(
+                "unsupported front matter line {lineno}: {raw}"
+            )));
+        }
+        let known = match key {
+            "name" => {
+                if name.is_some() {
+                    return Err(parse_error("duplicate key name"));
+                }
+                true
+            }
+            "description" => {
+                if description.is_some() {
+                    return Err(parse_error("duplicate key description"));
+                }
+                true
+            }
+            _ => false,
+        };
+        if !known {
+            i += 1;
+            continue;
+        }
+        let value = rest.trim();
+        let parsed = if matches!(value, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+            let mut parts = Vec::new();
+            let mut j = i + 1;
+            while j < close {
+                let line = lines[j];
+                if line.trim().is_empty() {
+                    j += 1;
+                } else if line.starts_with(' ') || line.starts_with('\t') {
+                    let piece = line.trim();
+                    if !piece.is_empty() {
+                        parts.push(piece);
+                    }
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            i = j;
+            parts.join(" ")
+        } else {
+            i += 1;
+            parse_scalar(key, value)?
+        };
+        if key == "name" {
+            name = Some(parsed);
+        } else {
+            description = Some(parsed);
+        }
+    }
+
+    let name = match name {
+        Some(n) if !n.is_empty() => n,
+        _ => return Err(parse_error("SKILL.md front matter has no name")),
+    };
+    let description = match description {
+        Some(d) if !d.trim().is_empty() => d.trim().to_string(),
+        _ => return Err(parse_error("SKILL.md front matter has no description")),
+    };
+    if !valid_skill_name(&name) {
+        return Err(parse_error(format!("invalid skill name: {name}")));
+    }
+    if description.chars().count() > 1024 {
+        return Err(parse_error("description is longer than 1024 characters"));
+    }
+    Ok(SkillFrontmatter { name, description })
 }
