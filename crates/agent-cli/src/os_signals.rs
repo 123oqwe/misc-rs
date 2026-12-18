@@ -10,6 +10,15 @@
 
 use std::io;
 
+#[cfg(unix)]
+use tokio::signal::unix::{signal, Signal, SignalKind};
+
+#[cfg(windows)]
+use tokio::signal::windows::{
+    ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown, CtrlBreak, CtrlC, CtrlClose,
+    CtrlLogoff, CtrlShutdown,
+};
+
 /// 收到的是哪种停止信号（C1）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopSignal {
@@ -22,19 +31,84 @@ pub enum StopSignal {
 /// 登记好的停止信号（C1）：`new` 时登记，之后一直留着，直到这个值被丢掉，所以两次 `next` 之间到的信号不会丢。
 /// 字段是私有的，写卡的人换成 tokio 的监听：Unix 上 SIGINT、SIGTERM 各一个；Windows 上文件开头那五种各一个。
 pub struct StopSignals {
-    /// 占位：写卡时换成真的字段。
-    _todo: (),
+    #[cfg(unix)]
+    interrupt: Signal,
+    #[cfg(unix)]
+    terminate: Signal,
+    #[cfg(windows)]
+    ctrl_c: CtrlC,
+    #[cfg(windows)]
+    ctrl_break: CtrlBreak,
+    #[cfg(windows)]
+    ctrl_close: CtrlClose,
+    #[cfg(windows)]
+    ctrl_logoff: CtrlLogoff,
+    #[cfg(windows)]
+    ctrl_shutdown: CtrlShutdown,
 }
 
 impl StopSignals {
     /// 登记全部停止信号。在 tokio 运行时里调（登记要用运行时的信号驱动）；登记失败是 `Err`。
     pub fn new() -> io::Result<StopSignals> {
-        todo!()
+        #[cfg(unix)]
+        {
+            Ok(StopSignals {
+                interrupt: signal(SignalKind::interrupt())?,
+                terminate: signal(SignalKind::terminate())?,
+            })
+        }
+        #[cfg(windows)]
+        {
+            Ok(StopSignals {
+                ctrl_c: ctrl_c()?,
+                ctrl_break: ctrl_break()?,
+                ctrl_close: ctrl_close()?,
+                ctrl_logoff: ctrl_logoff()?,
+                ctrl_shutdown: ctrl_shutdown()?,
+            })
+        }
     }
 
     /// 等下一个停止信号，说是哪一种。调用方在循环里一次次地等；可以放在 `select!` 里：没等到就被丢掉的那次调用不会
     /// 吞掉信号。监听断了（运行时在关）是 `Err`。
     pub async fn next(&mut self) -> io::Result<StopSignal> {
-        todo!()
+        #[cfg(unix)]
+        {
+            tokio::select! {
+                received = self.interrupt.recv() => match received {
+                    Some(()) => Ok(StopSignal::Interrupt),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.terminate.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+            }
+        }
+        #[cfg(windows)]
+        {
+            tokio::select! {
+                received = self.ctrl_c.recv() => match received {
+                    Some(()) => Ok(StopSignal::Interrupt),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_break.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_close.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_logoff.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_shutdown.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+            }
+        }
     }
 }
