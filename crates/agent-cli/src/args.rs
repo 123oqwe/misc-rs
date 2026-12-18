@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 
-use agent_runtime::Seq;
+use agent_runtime::{is_session_id, Seq};
 
 /// 程序名（第 7 节）：`--version`、`--help` 和用法错的那一行里都用它。
 pub const PROGRAM: &str = "openagent";
@@ -144,13 +144,16 @@ pub fn utf8_args(raw: impl IntoIterator<Item = OsString>) -> Result<Vec<String>,
 
 /// 解析命令行（第 7 节）：`argv` 不含程序名。
 ///
-/// 只管结构：认不认得这个参数、值的类型对不对、子命令对不对。哪些参数能一起用、值的范围，由后面的卡加。
+/// 先让 clap 解析结构，再按 11-cli.md 的 {#args-rules} 查参数组合和值的范围。
 /// `--help`、`-h`、`help` 子命令给 `Parsed::Print(帮助)`；`--version`、`-V` 给 `Parsed::Print(version_text() + "\n")`；
-/// 别的不对一律是 `ArgsError`，`message` 是一行：`openagent: <clap 说的原因> (see 'openagent --help')`。从不退出进程。
+/// 别的不对一律是 `ArgsError`，`message` 是一行：`openagent: <原因> (see 'openagent --help')`。从不退出进程。
 pub fn parse(argv: &[String]) -> Result<Parsed, ArgsError> {
     let full = std::iter::once(PROGRAM.to_string()).chain(argv.iter().cloned());
     match Args::try_parse_from(full) {
-        Ok(args) => Ok(Parsed::Run(args)),
+        Ok(args) => {
+            check_rules(&args)?;
+            Ok(Parsed::Run(args))
+        }
         Err(error) => match error.kind() {
             ErrorKind::DisplayHelp => Ok(Parsed::Print(error.to_string())),
             ErrorKind::DisplayVersion => Ok(Parsed::Print(format!("{}\n", version_text()))),
@@ -159,6 +162,142 @@ pub fn parse(argv: &[String]) -> Result<Parsed, ArgsError> {
             }),
         },
     }
+}
+
+/// 原因那一行：`openagent: <原因> (see 'openagent --help')`。
+fn fail(reason: &str) -> ArgsError {
+    ArgsError {
+        message: format!("{PROGRAM}: {reason} (see '{PROGRAM} --help')"),
+    }
+}
+
+/// 按 {#args-rules} 的顺序查，第一条不过的就返回错误。
+fn check_rules(args: &Args) -> Result<(), ArgsError> {
+    if let Some(command) = &args.command {
+        let (name, allowed): (&str, &[&str]) = match command {
+            Sub::Sessions => ("sessions", &["--session-dir"]),
+            Sub::List { .. } => ("list", &[]),
+            Sub::Doctor { .. } => ("doctor", &[]),
+        };
+        for (flag, set) in present_flags(args) {
+            if set && !allowed.contains(&flag) {
+                return Err(fail(&format!(
+                    "{flag} cannot be used with the {name} command"
+                )));
+            }
+        }
+    }
+
+    let pairs: [(&str, bool, &str, bool); 13] = [
+        (
+            "--resume",
+            args.resume.is_some(),
+            "--session-id",
+            args.session_id.is_some(),
+        ),
+        (
+            "--approve",
+            args.approve.is_some(),
+            "--reject",
+            args.reject.is_some(),
+        ),
+        ("--continue", args.continue_, "-p", args.prompt.is_some()),
+        (
+            "--continue",
+            args.continue_,
+            "--approve",
+            args.approve.is_some(),
+        ),
+        (
+            "--continue",
+            args.continue_,
+            "--reject",
+            args.reject.is_some(),
+        ),
+        ("--end", args.end, "-p", args.prompt.is_some()),
+        ("--end", args.end, "--approve", args.approve.is_some()),
+        ("--end", args.end, "--reject", args.reject.is_some()),
+        ("--end", args.end, "--continue", args.continue_),
+        ("--end", args.end, "--max-steps", args.max_steps.is_some()),
+        ("--end", args.end, "--max-cost", args.max_cost.is_some()),
+        ("--end", args.end, "--model", args.model.is_some()),
+        ("--end", args.end, "--profile", args.profile.is_some()),
+    ];
+    for (first, first_set, second, second_set) in pairs {
+        if first_set && second_set {
+            return Err(fail(&format!(
+                "{first} and {second} cannot be used together"
+            )));
+        }
+    }
+
+    let has_session = args.resume.is_some() || args.session_id.is_some();
+    let needs: [(&str, bool); 4] = [
+        ("--approve", args.approve.is_some()),
+        ("--reject", args.reject.is_some()),
+        ("--continue", args.continue_),
+        ("--end", args.end),
+    ];
+    for (flag, set) in needs {
+        if set && !has_session {
+            return Err(fail(&format!("{flag} needs --resume or --session-id")));
+        }
+    }
+
+    let has_action = args.prompt.is_some()
+        || args.continue_
+        || args.approve.is_some()
+        || args.reject.is_some()
+        || args.end;
+    if args.json && !has_action {
+        return Err(fail(
+            "--json needs -p, --continue, --approve, --reject or --end",
+        ));
+    }
+
+    if let Some(prompt) = &args.prompt {
+        if prompt.trim().is_empty() {
+            return Err(fail("-p needs a non-empty prompt"));
+        }
+    }
+
+    for id in [&args.resume, &args.session_id].into_iter().flatten() {
+        if !is_session_id(id) {
+            return Err(fail(&format!("invalid session id '{id}'")));
+        }
+    }
+
+    if args.max_steps == Some(0) {
+        return Err(fail("--max-steps must be at least 1"));
+    }
+
+    if let Some(cost) = &args.max_cost {
+        if cost_micros(cost)? == 0 {
+            return Err(fail("--max-cost must be greater than 0"));
+        }
+    }
+
+    Ok(())
+}
+
+/// 按 {#args-rules} 顺序的字段和它写没写。
+fn present_flags(args: &Args) -> [(&'static str, bool); 14] {
+    [
+        ("-p", args.prompt.is_some()),
+        ("--json", args.json),
+        ("--resume", args.resume.is_some()),
+        ("--session-id", args.session_id.is_some()),
+        ("--session-dir", args.session_dir.is_some()),
+        ("--profile", args.profile.is_some()),
+        ("--model", args.model.is_some()),
+        ("--approve", args.approve.is_some()),
+        ("--reject", args.reject.is_some()),
+        ("--continue", args.continue_),
+        ("--end", args.end),
+        ("--max-steps", args.max_steps.is_some()),
+        ("--max-cost", args.max_cost.is_some()),
+        ("--debug", args.debug),
+    ]
 }
 
 /// 用法错的那一行：取 clap 说明的第一行，去掉开头的 `error: `。
@@ -187,6 +326,38 @@ pub fn version_text() -> String {
 /// `--max-cost` 的值换成百万分之一个货币单位（C3）：十进制数，例如 `2.5` → `2500000`，精确换算、不经浮点；
 /// 最多 6 位小数，多了、不是十进制数、溢出 `u64`，都报用法错。
 pub fn cost_micros(text: &str) -> Result<u64, ArgsError> {
-    let _ = text;
-    todo!()
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let (int_part, frac_part) = match text.split_once('.') {
+        Some((int_part, frac_part)) if digits(int_part) && digits(frac_part) => {
+            (int_part, frac_part)
+        }
+        None if digits(text) => (text, ""),
+        _ => {
+            return Err(fail(&format!(
+                "--max-cost must be a decimal number such as 2.5: {text}"
+            )))
+        }
+    };
+    if frac_part.len() > 6 {
+        return Err(fail(&format!(
+            "--max-cost has more than 6 decimal places: {text}"
+        )));
+    }
+    let too_large = || fail(&format!("--max-cost is too large: {text}"));
+    let mut value: u64 = 0;
+    for b in int_part.bytes() {
+        value = value
+            .checked_mul(10)
+            .and_then(|v| v.checked_add(u64::from(b - b'0')))
+            .ok_or_else(too_large)?;
+    }
+    value = value.checked_mul(1_000_000).ok_or_else(too_large)?;
+    let mut frac: u64 = 0;
+    for b in frac_part.bytes() {
+        frac = frac * 10 + u64::from(b - b'0');
+    }
+    for _ in frac_part.len()..6 {
+        frac *= 10;
+    }
+    value.checked_add(frac).ok_or_else(too_large)
 }
