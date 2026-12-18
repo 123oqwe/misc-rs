@@ -211,7 +211,15 @@ async fn summary_shortens_tool_output() {
         ),
     ];
     let ctx = compact_ctx(vec![3], true, view, None, model_caller(provider.clone()));
-    assert!(compactor.maybe_compact(&ctx).await.is_ok());
+    assert_eq!(
+        compactor.maybe_compact(&ctx).await,
+        Ok(Some(CompactionDraft {
+            upto: 3,
+            summary: vec![text("S")],
+            usage: Some(response_usage(0)),
+        }))
+    );
+    assert_eq!(provider.remaining(), 0);
     let requests = provider.requests();
     let sent = &requests[0].messages;
     let expected = agent_runtime::truncate(
@@ -245,6 +253,7 @@ async fn summary_forced_small_model() {
     let ctx = compact_ctx(vec![3], true, view, None, model_caller(provider.clone()));
     let out = compactor.maybe_compact(&ctx).await;
     assert!(matches!(out, Ok(Some(draft)) if draft.upto == 3));
+    assert_eq!(provider.remaining(), 0);
     assert_eq!(provider.requests()[0].model, "small");
 }
 
@@ -264,7 +273,7 @@ async fn summary_model_failed() {
         true,
         vec![inbound(1, vec![text("q")])],
         None,
-        model_caller(provider),
+        model_caller(provider.clone()),
     );
     assert_eq!(
         compactor.maybe_compact(&ctx).await,
@@ -273,6 +282,7 @@ async fn summary_model_failed() {
             usage: Some(u),
         })
     );
+    assert_eq!(provider.remaining(), 0);
 }
 
 #[tokio::test]
@@ -292,7 +302,7 @@ async fn summary_no_text() {
         true,
         vec![inbound(1, vec![text("q")])],
         None,
-        model_caller(provider),
+        model_caller(provider.clone()),
     );
     assert_eq!(
         compactor.maybe_compact(&ctx).await,
@@ -301,4 +311,5 @@ async fn summary_no_text() {
             usage: Some(u),
         })
     );
+    assert_eq!(provider.remaining(), 0);
 }
