@@ -95,12 +95,16 @@ impl UpdateStream {
         if self.finished {
             return None;
         }
-        let Some(live) = self.live.as_mut() else {
+        if self.live.is_none() {
             self.finished = true;
             return Some(Err(self.stopped_error()));
-        };
+        }
         loop {
-            match live.recv().await {
+            let update = match self.live.as_mut() {
+                Some(live) => live.recv().await,
+                None => break,
+            };
+            match update {
                 Ok(Update::Event { event }) => {
                     if event.seq < self.next_seq {
                         continue;
@@ -121,6 +125,7 @@ impl UpdateStream {
                 }
             }
         }
+        None
     }
 
     /// 订阅登记那一刻，日志里最后一条已落盘事件的 seq（RT8）。会话至少有 `SessionStarted`，所以不小于 1。
