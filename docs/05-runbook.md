@@ -417,6 +417,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 | 1 | 用法错；第 1 步失败（取 main、建工作树、拉依赖）或 main 的 CI 红着不开工；或第 10 步清理失败（卡已合并） | 歇 10 分钟再取；人看会话目录里的 `step-<n>.log` |
 | 2 | 这张卡不归跑道做：骨架卡、主干卡、没设 `LANE_STRONG_MODEL` 的 strong 卡、分支已经有了 | 记进本跑道的 `refused.txt`，以后不再取它 |
 | 3 | 已标 blocked | 取下一张 |
+| 4 | 第 9 步和 main 有冲突 | 从第 1 步重做（基于新的 main）；最多 `LANE_REDO_MAX` 次，到头标 blocked |
 | 5 | 已合并，但 `origin/main` 上找不到以 `[<id>]` 开头的提交标题 | 人查仓库的 squash 标题设置（1.1 第 2 项） |
 
 ---
