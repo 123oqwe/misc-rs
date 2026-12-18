@@ -256,6 +256,41 @@ async fn extension_parts() {
 }
 
 #[tokio::test]
+async fn extensions_in_listed_order() {
+    let mut registry = agent_runtime::Registry::new();
+    let e1 = Arc::new(FixtureExt::new("e1", FixturePlan::default()));
+    let e2 = Arc::new(FixtureExt::new("e2", FixturePlan::default()));
+    for (name, ext) in [("e1", e1.clone()), ("e2", e2.clone())] {
+        registry
+            .extensions
+            .add(
+                name,
+                ext,
+                Source::Code {
+                    package: "t".to_string(),
+                },
+            )
+            .unwrap();
+    }
+    let got = run(
+        &registry,
+        &prompt_table(Some("SYS")),
+        &BTreeMap::new(),
+        &names(&[], &["e2", "e1"]),
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
+    let order: Vec<String> = got
+        .extensions
+        .iter()
+        .map(|ext| ext.name().to_string())
+        .collect();
+    assert_eq!(order, vec!["e2".to_string(), "e1".to_string()]);
+}
+
+#[tokio::test]
 async fn own_events_and_null_config() {
     let mut registry = agent_runtime::Registry::new();
     let ext = Arc::new(FixtureExt::new("e1", FixturePlan::default()));
