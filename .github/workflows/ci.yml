@@ -432,6 +432,7 @@ jobs:
                   expected = 0 if no_findings else (int(m.group(1)) if m else 0)
                   if settled_at is None:
                       settled_at = time.time() + 30
+                      deadline = max(deadline, settled_at + 60)
                   if time.time() >= settled_at:
                       inline = api(f"pulls/{pr}/comments?per_page=100")
                       roots = [c for c in inline if (c.get("user") or {}).get("login") == "cursor[bot]" and c.get("original_commit_id") == head]
