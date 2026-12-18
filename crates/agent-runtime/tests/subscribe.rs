@@ -141,6 +141,20 @@ async fn no_live_stopped() {
 }
 
 #[tokio::test]
+async fn no_live_ignores_backlog() {
+    let stopped = stopped_cell();
+    stopped.set("x".to_string()).unwrap();
+    let mut s = update_stream(vec![ev(1), ev(2)], 1, None, stopped, 2, None);
+    assert_eq!(
+        s.next().await,
+        Some(Err(RuntimeError::Stopped {
+            message: "x".to_string()
+        }))
+    );
+    assert_eq!(s.next().await, None);
+}
+
+#[tokio::test]
 async fn no_live_unset_fallback() {
     let mut s = update_stream(vec![], 1, None, stopped_cell(), 1, None);
     assert_eq!(
