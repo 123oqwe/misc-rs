@@ -1,0 +1,15 @@
+{
+  "source": "照文档手写，没有真机录制：https://developers.openai.com/api/reference/resources/chat 。entry 的价格是测试用的数，不是 OpenAI 的报价",
+  "model": "m",
+  "entry": {"vendor": "openai", "protocol": "openai_compat", "id": "gpt-4o-mini", "base_url": "https://api.openai.com/v1", "key": {"env": "OPENAI_API_KEY"}, "window": 128000, "price": {"input": 150000, "output": 600000, "cache_read": 75000, "cache_write": 0}, "caps": {"images": true, "parallel_tools": true, "thinking": false}},
+  "deltas": [
+    {"type": "Text", "text": "Hello"},
+    {"type": "Text", "text": "!"}
+  ],
+  "result": {"Ok": {
+    "content": [{"type": "Text", "text": "Hello!"}],
+    "stop": "EndTurn",
+    "served_by": "m",
+    "usage": {"model": "m", "served_by": "m", "input_tokens": 9, "output_tokens": 12, "cache_read": 0, "cache_write": 0, "context_used": 21, "context_window": 128000, "cost_micros": 8}
+  }}
+}

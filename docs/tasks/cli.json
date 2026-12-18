@@ -1,0 +1,1283 @@
+{
+ "area": "cli",
+ "tasks": [
+  {
+   "id": "P1-C01",
+   "title": "参数组合的规矩和 --max-cost 的换算（args::parse 的第二步、cost_micros）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-cli/src/args.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/args.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#flags",
+    "docs/04-spec/11-cli.md#args-rules",
+    "docs/04-spec/11-cli.md#max-cost",
+    "docs/04-spec/11-cli.md#cli-tests-pure"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "C2",
+    "C3",
+    "C4",
+    "G12",
+    "R0-5"
+   ],
+   "cases": [
+    {
+     "name": "cost_ok",
+     "given": "无",
+     "when": "cost_micros 依次给 \"2.5\"、\"3\"、\"0.000001\"、\"007.10\"、\"0\"、\"18446744073709.551615\"",
+     "then": "依次 Ok(2500000)、Ok(3000000)、Ok(1)、Ok(7100000)、Ok(0)、Ok(18446744073709551615)"
+    },
+    {
+     "name": "cost_too_many_decimals",
+     "given": "无",
+     "when": "cost_micros(\"1.0000001\")",
+     "then": "Err(ArgsError{message: \"openagent: --max-cost has more than 6 decimal places: 1.0000001 (see 'openagent --help')\"})"
+    },
+    {
+     "name": "cost_not_decimal",
+     "given": "无",
+     "when": "cost_micros 依次给 \"abc\"、\"-1\"、\"1e3\"、\".5\"、\"2.\"、\"\"、\" 1\"",
+     "then": "每个都是 Err，message 是 \"openagent: --max-cost must be a decimal number such as 2.5: <输入原样> (see 'openagent --help')\"（\" 1\" 那条里保留前面的空格）"
+    },
+    {
+     "name": "cost_overflow",
+     "given": "无",
+     "when": "cost_micros(\"18446744073709.551616\") 和 cost_micros(\"99999999999999999999\")",
+     "then": "都是 Err，message 分别是 \"openagent: --max-cost is too large: 18446744073709.551616 (see 'openagent --help')\" 和 \"openagent: --max-cost is too large: 99999999999999999999 (see 'openagent --help')\""
+    },
+    {
+     "name": "conversation_flag_before_subcommand",
+     "given": "无",
+     "when": "parse 依次给 [\"--json\",\"doctor\"]、[\"-p\",\"x\",\"doctor\"]、[\"--session-dir\",\"d\",\"list\",\"models\"]、[\"--debug\",\"sessions\"]、[\"--session-dir\",\"d\",\"sessions\"]",
+     "then": "前四个是 Err，message 依次是 \"openagent: --json cannot be used with the doctor command (see 'openagent --help')\"、\"openagent: -p cannot be used with the doctor command (see 'openagent --help')\"、\"openagent: --session-dir cannot be used with the list command (see 'openagent --help')\"、\"openagent: --debug cannot be used with the sessions command (see 'openagent --help')\"；第五个是 Ok(Parsed::Run(args))，args.command == Some(Sub::Sessions)，args.session_dir == Some(PathBuf::from(\"d\"))"
+    },
+    {
+     "name": "pairs",
+     "given": "无",
+     "when": "parse 依次给 [\"--resume\",\"a\",\"--session-id\",\"b\"]、[\"--resume\",\"a\",\"--approve\",\"3\",\"--reject\",\"3\"]、[\"--resume\",\"a\",\"--continue\",\"-p\",\"x\"]、[\"--resume\",\"a\",\"--end\",\"--max-steps\",\"5\"]、[\"--resume\",\"a\",\"--end\",\"--profile\",\"default\"]",
+     "then": "都是 Err，message 依次是 \"openagent: --resume and --session-id cannot be used together (see 'openagent --help')\"、\"openagent: --approve and --reject cannot be used together (see 'openagent --help')\"、\"openagent: --continue and -p cannot be used together (see 'openagent --help')\"、\"openagent: --end and --max-steps cannot be used together (see 'openagent --help')\"、\"openagent: --end and --profile cannot be used together (see 'openagent --help')\""
+    },
+    {
+     "name": "needs_session",
+     "given": "无",
+     "when": "parse 依次给 [\"--approve\",\"3\"]、[\"--reject\",\"3\"]、[\"--continue\"]、[\"--end\"]",
+     "then": "都是 Err，message 依次是 \"openagent: --approve needs --resume or --session-id (see 'openagent --help')\"、\"openagent: --reject needs --resume or --session-id (see 'openagent --help')\"、\"openagent: --continue needs --resume or --session-id (see 'openagent --help')\"、\"openagent: --end needs --resume or --session-id (see 'openagent --help')\""
+    },
+    {
+     "name": "json_needs_action",
+     "given": "无",
+     "when": "parse 依次给 [\"--json\"]、[\"--json\",\"--resume\",\"a\"]、[\"--json\",\"-p\",\"hi\"]、[\"--json\",\"--resume\",\"a\",\"--end\"]",
+     "then": "前两个是 Err，message 都是 \"openagent: --json needs -p, --continue, --approve, --reject or --end (see 'openagent --help')\"；后两个是 Ok(Parsed::Run(_))"
+    },
+    {
+     "name": "empty_prompt_and_bad_id",
+     "given": "无",
+     "when": "parse 依次给 [\"-p\",\"\"]、[\"-p\",\"  \"]、[\"--resume\",\"Bad\"]、[\"--session-id\",\"con\"]、[\"--session-id\",\"s-1\"]",
+     "then": "前两个 message 是 \"openagent: -p needs a non-empty prompt (see 'openagent --help')\"；第三个 \"openagent: invalid session id 'Bad' (see 'openagent --help')\"；第四个 \"openagent: invalid session id 'con' (see 'openagent --help')\"；第五个是 Ok(Parsed::Run(_))"
+    },
+    {
+     "name": "limit_values",
+     "given": "无",
+     "when": "parse 依次给 [\"--max-steps\",\"0\"]、[\"--max-cost\",\"0\"]、[\"--max-cost\",\"0.0\"]、[\"--max-cost\",\"x\"]、[\"-p\",\"x\",\"--max-cost\",\"0.5\",\"--max-steps\",\"1\"]",
+     "then": "前四个是 Err，message 依次是 \"openagent: --max-steps must be at least 1 (see 'openagent --help')\"、\"openagent: --max-cost must be greater than 0 (see 'openagent --help')\"、\"openagent: --max-cost must be greater than 0 (see 'openagent --help')\"、\"openagent: --max-cost must be a decimal number such as 2.5: x (see 'openagent --help')\"；第五个 Ok(Parsed::Run(args))，args.max_cost == Some(\"0.5\".to_string())，args.max_steps == Some(1)"
+    },
+    {
+     "name": "rule_order",
+     "given": "无",
+     "when": "parse([\"--json\",\"--resume\",\"a\",\"--session-id\",\"b\",\"doctor\"]) 和 parse([\"--approve\",\"1\",\"--reject\",\"2\"])",
+     "then": "第一个 message 是 \"openagent: --json cannot be used with the doctor command (see 'openagent --help')\"（子命令那条先查）；第二个是 \"openagent: --approve and --reject cannot be used together (see 'openagent --help')\"（成对那条先于“要有 --resume”）"
+    },
+    {
+     "name": "structure_unchanged",
+     "given": "无",
+     "when": "parse 依次给 []、[\"--version\"]、[\"--bogus\"]",
+     "then": "第一个 Ok(Parsed::Run(Args::default()))；第二个 Ok(Parsed::Print(format!(\"{}\\n\", version_text())))；第三个 Err，message 以 \"openagent: \" 开头、以 \" (see 'openagent --help')\" 结尾、含 \"--bogus\"、不含换行"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test args",
+   "green_cmd": "cargo test -p agent-cli --test args",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。clap 的结构解析（现有的 parse 前半段、usage_message）不改，组合规矩接在 try_parse_from 成功之后。Args、Sub、Parsed 的字段和变体不改。会话编号只调 agent_runtime::is_session_id 查。cost_micros 不经浮点；溢出用 checked_mul、checked_add。"
+  },
+  {
+   "id": "P1-C02",
+   "title": "退出码：由对外状态、运行时错误取退出码（Exit::from_status、from_error）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-cli/src/exit.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/exit_codes.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#exit",
+    "docs/04-spec/11-cli.md#cli-tests-pure"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "C4",
+    "S6",
+    "RT11",
+    "G6"
+   ],
+   "cases": [
+    {
+     "name": "status_table",
+     "given": "无",
+     "when": "from_status 依次给 Idle、Running、Suspended{reason: Approval{of: 7}}、Suspended{reason: Paused}、Suspended{reason: Budget{kind: Steps}}、Suspended{reason: Budget{kind: Cost}}",
+     "then": "依次 Exit::Idle、Exit::Interrupted、Exit::Approval、Exit::Paused、Exit::Budget、Exit::Budget；code() 依次 0、6、2、4、5、5"
+    },
+    {
+     "name": "status_interrupted_and_ended",
+     "given": "无",
+     "when": "from_status 依次给 Interrupted{cause: StopCause::Cancelled, of: 3}、Interrupted{cause: StopCause::Crashed, of: 3}、Interrupted{cause: StopCause::Failed{class: FailClass::Auth}, of: 9}、Ended",
+     "then": "依次 Exit::Interrupted、Exit::Interrupted、Exit::Interrupted、Exit::Ended；code() 依次 6、6、6、8"
+    },
+    {
+     "name": "store_usage_and_locked",
+     "given": "无",
+     "when": "from_error 依次给 Store(Locked{id: s1})、Store(UnsupportedLogVersion{v: 2})、Store(NotFound{id: s1})、Store(BadSessionId{id: \"Bad\"})、Store(Exists{id: s1})",
+     "then": "依次 Exit::Locked（7）、Exit::Usage（1）、Exit::Usage、Exit::Usage、Exit::Usage"
+    },
+    {
+     "name": "store_failures",
+     "given": "无",
+     "when": "from_error 依次给 Store(Conflict{expected: 3, actual: 4})、Store(Corrupt{message: \"x\"})、Store(BadBlobHash{hash: \"x\"})、Store(BlobTooLarge{limit: 1})、Store(BlobQuota{limit: 1})、Store(Io{message: \"x\"})",
+     "then": "全部 Exit::Interrupted（6）"
+    },
+    {
+     "name": "env_names_assemble",
+     "given": "无",
+     "when": "from_error 依次给 Env(EnvError::Unavailable{message: \"no shell\"})、Env(EnvError::Spawn{message: \"x\"})、UnknownName{table: \"tools\", name: \"x\"}、Assemble{name: \"mcp\", message: \"x\"}",
+     "then": "全部 Exit::Usage（1）"
+    },
+    {
+     "name": "stopped_not_open",
+     "given": "无",
+     "when": "from_error 依次给 Stopped{message: \"append failed\"}、NotOpen{id: s1}",
+     "then": "都是 Exit::Interrupted（6）"
+    },
+    {
+     "name": "withheld",
+     "given": "无",
+     "when": "from_error(&RuntimeError::Withheld{message: \"hook 3 failed\".to_string()})",
+     "then": "Exit::Usage；code() == 1"
+    },
+    {
+     "name": "never_three",
+     "given": "上面各条用例里的全部输入",
+     "when": "取每个结果的 code()",
+     "then": "都在 {0, 1, 2, 4, 5, 6, 7, 8} 里，没有 3"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test exit_codes",
+   "green_cmd": "cargo test -p agent-cli --test exit_codes",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。两个 match 写全每个变体，不写 _ =>（EnvError 整个归一类，可以写 Env(_)）。Exit 的变体和 code() 不改。"
+  },
+  {
+   "id": "P1-C03",
+   "title": "输出渲染：--json 的一行、给人看的流式输出、批准提示、list 和 sessions 的表（print.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "L",
+   "owns": [
+    "crates/agent-cli/src/print.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/print.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#json",
+    "docs/04-spec/11-cli.md#human",
+    "docs/04-spec/11-cli.md#cli-tests-pure"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/registry.rs"
+   ],
+   "reqs": [
+    "C4",
+    "G15"
+   ],
+   "cases": [
+    {
+     "name": "json_settled_idle",
+     "given": "无",
+     "when": "json_line(&Update::Settled{status: Status::Idle})",
+     "then": "== \"{\\\"v\\\":1,\\\"type\\\":\\\"Settled\\\",\\\"status\\\":{\\\"type\\\":\\\"Idle\\\"}}\""
+    },
+    {
+     "name": "json_settled_failed",
+     "given": "无",
+     "when": "json_line(&Update::Settled{status: Status::Interrupted{cause: StopCause::Failed{class: FailClass::Auth}, of: 7}})",
+     "then": "== \"{\\\"v\\\":1,\\\"type\\\":\\\"Settled\\\",\\\"status\\\":{\\\"type\\\":\\\"Interrupted\\\",\\\"cause\\\":{\\\"type\\\":\\\"Failed\\\",\\\"class\\\":\\\"Auth\\\"},\\\"of\\\":7}}\""
+    },
+    {
+     "name": "json_event_and_progress",
+     "given": "无",
+     "when": "json_line 依次给 Update::Event{event: Event{v: 1, seq: 2, at_ms: 1000, body: EventBody::Inbound{origin: Origin::User, content: vec![Block::Text{text: \"a\\nb\".into()}], labels: 空, request_id: None}}} 和 Update::Progress{progress: Progress::ModelDelta{text: \"He\".into(), thinking: false}}",
+     "then": "第一个 == \"{\\\"v\\\":1,\\\"type\\\":\\\"Event\\\",\\\"event\\\":{\\\"v\\\":1,\\\"seq\\\":2,\\\"at_ms\\\":1000,\\\"body\\\":{\\\"type\\\":\\\"Inbound\\\",\\\"origin\\\":{\\\"type\\\":\\\"User\\\"},\\\"content\\\":[{\\\"type\\\":\\\"Text\\\",\\\"text\\\":\\\"a\\\\nb\\\"}],\\\"labels\\\":[]}}}\"（不含真的换行符）；第二个 == \"{\\\"v\\\":1,\\\"type\\\":\\\"Progress\\\",\\\"progress\\\":{\\\"type\\\":\\\"ModelDelta\\\",\\\"text\\\":\\\"He\\\",\\\"thinking\\\":false}}\""
+    },
+    {
+     "name": "human_delta",
+     "given": "无",
+     "when": "human 依次给 ModelDelta{text: \"Hello\\n\", thinking: false}、ModelDelta{text: \"x\", thinking: true}、ModelDelta{text: \"\", thinking: false}、ModelDelta{text: \"a\\u{1b}[31mb\\tc\", thinking: false}",
+     "then": "依次 Some(\"Hello\\n\")、None、None、Some(\"a\\\\u{1b}[31mb\\tc\")（ESC 变成 \\u{1b} 这 8 个字符，制表符保留）"
+    },
+    {
+     "name": "human_assistant_message",
+     "given": "无",
+     "when": "human(Event AssistantMessage{content: [Text{\"ok\"}, ToolCall{id: c5_0, name: \"write\", args: {\"path\":\"a.txt\",\"content\":\"hi\"}, raw: None}], stop: ToolUse, model: \"m\", upto: 4, labels: 空}) 和 human(Event AssistantMessage{content: [Text{\"ok\"}], stop: EndTurn, ..}) 和 human(Event AssistantMessage{content: [], ..})",
+     "then": "依次 Some(\"\\n[tool c5_0] write {\\\"content\\\":\\\"hi\\\",\\\"path\\\":\\\"a.txt\\\"}\\n\")、Some(\"\\n\")、None"
+    },
+    {
+     "name": "human_tool_result",
+     "given": "无",
+     "when": "human 依次给 ToolResult{call: c5_0, status: Ok, content: [Text{\"done\"}]}、ToolResult{call: c5_0, status: Error, content: [Text{\"no such file\\nmore\"}]}、ToolResult{call: c5_0, status: Denied, content: []}、ToolResult{call: c5_0, status: Skipped, content: [Text{\"skipped\"}]}",
+     "then": "依次 Some(\"[result c5_0] ok\\n\")、Some(\"[result c5_0] error: no such file\\n\")、Some(\"[result c5_0] denied\\n\")、Some(\"[result c5_0] skipped: skipped\\n\")"
+    },
+    {
+     "name": "human_stops",
+     "given": "无",
+     "when": "human 给 Suspended 的 reason 依次是 Paused、Budget{Steps}、Budget{Cost}、Interrupted{Cancelled}、Interrupted{Crashed}、Interrupted{Failed{class: Auth, message: \"401 invalid key\"}}、Approval{asks: [一个 ask]}",
+     "then": "依次 Some(\"[paused]\\n\")、Some(\"[stopped: step limit reached]\\n\")、Some(\"[stopped: cost limit reached]\\n\")、Some(\"[interrupted: cancelled]\\n\")、Some(\"[interrupted: the previous run crashed]\\n\")、Some(\"[error Auth] 401 invalid key\\n\")、None"
+    },
+    {
+     "name": "human_others",
+     "given": "无",
+     "when": "human 依次给 Event Ended、Event Compacted{upto: 9, summary: [], labels: 空}、Progress Warning{\"slow\"}、Settled{Idle}、Lagged{resume_from: 3}、Event SessionStarted、Event Usage、Progress ToolOutput{call: c5_0, text: \"x\"}",
+     "then": "依次 Some(\"[session ended]\\n\")、Some(\"[context compacted up to seq 9]\\n\")、Some(\"[warning] slow\\n\")、None、None、None、None、None"
+    },
+    {
+     "name": "approval_prompt_text",
+     "given": "无",
+     "when": "approval_prompt(&CallId(\"c3_0\".into()), \"write\", &json!({\"path\":\"a.txt\",\"content\":\"hi\"}), \"write needs approval\")",
+     "then": "== \"[approval] call c3_0 wants to run write\\n  reason: write needs approval\\n  args:\\n    {\\n      \\\"content\\\": \\\"hi\\\",\\n      \\\"path\\\": \\\"a.txt\\\"\\n    }\\n\""
+    },
+    {
+     "name": "list_table_lines",
+     "given": "Table<u8> t：t.add(\"a\", 1, Code{package: \"agent-std\"})；Table<u8> f：f.overlay(\"m\", 1, File{Builtin, \"builtin:models.toml\"})、f.overlay(\"m\", 2, File{Global, \"/g/models.toml\"})、f.overlay(\"m\", 3, File{Project{trusted: false}, \"/p/.open-agent/skills/m/SKILL.md\"})、f.overlay(\"x\", 4, Process{server: \"gh\"})；空表 e",
+     "when": "list_table(&t)、list_table(&f)、list_table(&e)",
+     "then": "依次 \"a  code agent-std\\n\"、\"m  global /g/models.toml  overrides: builtin:models.toml  ignored untrusted: untrusted project /p/.open-agent/skills/m/SKILL.md\\nx  mcp server gh\\n\"、\"\""
+    },
+    {
+     "name": "sessions_lines",
+     "given": "无",
+     "when": "sessions(&[SessionMeta{id: s1, started_at_ms: 0, root: \"/w\"}, SessionMeta{id: b2, started_at_ms: 1765366496123, root: \"/x y\"}, SessionMeta{id: c3, started_at_ms: 951782400000, root: \"/a\\nb\"}]) 和 sessions(&[])",
+     "then": "第一个 == \"s1  1970-01-01T00:00:00Z  /w\\nb2  2025-12-10T11:34:56Z  /x y\\nc3  2000-02-29T00:00:00Z  /a\\\\nb\\n\"（root 里的换行转义成两个字符）；第二个 == \"\""
+    },
+    {
+     "name": "sessions_year_end",
+     "given": "无",
+     "when": "sessions(&[SessionMeta{id: z9, started_at_ms: 4102444799999, root: \"/z\"}])",
+     "then": "== \"z9  2099-12-31T23:59:59Z  /z\\n\"（毫秒舍掉，不进位）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test print",
+   "green_cmd": "cargo test -p agent-cli --test print",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。list_table 的测试要 Table::add、overlay、names、entry 的真实现（registry.rs）。日期换算自己写（公历，按天数换年月日），不加依赖。转义：除 human 的 ModelDelta 和 approval 的 args 行保留 \\n、\\t 外，别处每个控制字符都换成 escape_default()；要连 \\n、\\t 一起转的地方（[tool、[result、[error 那几行，list_table、sessions 的每一格）直接调冻结的 agent_cli::one_line，不自己再写一份。Update 是 #[non_exhaustive]，human 的 match 末尾要有 _ => None。"
+  },
+  {
+   "id": "P1-C04",
+   "title": "停止信号：StopSignals::new、next（os_signals.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-cli/src/os_signals.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/os_signals.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#signals",
+    "docs/04-spec/11-cli.md#cli-tests-pure"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "C1",
+    "X26"
+   ],
+   "cases": [
+    {
+     "name": "new_ok",
+     "given": "多线程 tokio 运行时里（全部用例写在同一个 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)] 里，按这里的顺序）",
+     "when": "StopSignals::new()",
+     "then": "Ok(_)（三个系统都跑）"
+    },
+    {
+     "name": "quiet_pending",
+     "given": "同用例 `new_ok` 的 when 造出的 StopSignals，没发任何信号",
+     "when": "tokio::time::timeout(Duration::from_millis(200), signals.next())",
+     "then": "超时（Err(Elapsed)）（三个系统都跑）"
+    },
+    {
+     "name": "unix_sigint",
+     "given": "#[cfg(unix)] 这一段；同一个 StopSignals",
+     "when": "std::process::Command::new(\"kill\").args([\"-INT\", &std::process::id().to_string()]).status()，再 timeout(5 s, signals.next())",
+     "then": "Ok(Ok(StopSignal::Interrupt))"
+    },
+    {
+     "name": "unix_sigterm",
+     "given": "#[cfg(unix)]；同一个 StopSignals",
+     "when": "kill -TERM 本进程，再 timeout(5 s, next())",
+     "then": "Ok(Ok(StopSignal::Terminate))"
+    },
+    {
+     "name": "unix_not_lost_between_calls",
+     "given": "#[cfg(unix)]；同一个 StopSignals，没有在等 next()",
+     "when": "kill -TERM 本进程，tokio::time::sleep(200 ms)，再 timeout(5 s, next())",
+     "then": "Ok(Ok(StopSignal::Terminate))：两次 next 之间到的信号没丢"
+    },
+    {
+     "name": "unix_dropped_next_keeps_signal",
+     "given": "#[cfg(unix)]；同一个 StopSignals",
+     "when": "select! { _ = signals.next() => panic, _ = sleep(50 ms) => {} } 让 next() 的那次调用被丢掉；之后 kill -INT 本进程，再 timeout(5 s, next())",
+     "then": "Ok(Ok(StopSignal::Interrupt))"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test os_signals",
+   "green_cmd": "cargo test -p agent-cli --test os_signals",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。#[cfg(unix)]、#[cfg(windows)] 只许出现在 os_signals.rs 和 tests/os_*.rs（X26）。测试文件只写一个 #[tokio::test]：信号是整个进程的，几个测试并行跑会互相收到。发信号用 kill 程序（只在 Unix 段里）。Windows 上的 Ctrl-Break、关窗口、注销、关机没法在 CI 里造，只测 new_ok、quiet_pending。"
+  },
+  {
+   "id": "P1-C05",
+   "title": "doctor 里和配置有关的检查：配置、模型、权限档、密钥、MCP 服务、tls；configured_shell（doctor_config.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-cli/src/doctor_config.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/doctor_config.rs"
+   ],
+   "fixtures": [
+    "crates/agent-cli/tests/fixtures/mcp_echo.py"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#doctor",
+    "docs/04-spec/11-cli.md#mcp-echo",
+    "docs/04-spec/11-cli.md#cli-tests",
+    "docs/04-spec/06-registry-config.md#loader",
+    "docs/04-spec/10-std-extensions.md#mcp-handshake"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/env/os_spawn.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs"
+   ],
+   "reqs": [
+    "R0-5",
+    "STD1",
+    "G1",
+    "G11"
+   ],
+   "cases": [
+    {
+     "name": "fresh_no_keys",
+     "given": "<home> 里没有配置文件；子进程 env_remove ANTHROPIC_API_KEY、DEEPSEEK_API_KEY",
+     "when": "openagent doctor --json（cwd = <work>）",
+     "then": "退出码 0；ok 为 true；checks 的名字依次是 version、home、sessions、shell、config、model、profile、keys、tls；config 是 ok、detail == \"loaded; project \" + display_path(real_path(<work>)) + \" is not trusted\"；model 是 warn、\"no model selected: pass --model or set model in config.toml\"；profile 是 ok、\"default\"；keys 是 warn、\"no model key is set; set one of: ANTHROPIC_API_KEY, DEEPSEEK_API_KEY\"；tls 是 ok、\"HTTP client created\""
+    },
+    {
+     "name": "one_key",
+     "given": "同 fresh_no_keys，但子进程设 ANTHROPIC_API_KEY=x",
+     "when": "openagent doctor --json",
+     "then": "keys 是 warn、detail == \"not set: DEEPSEEK_API_KEY (models deepseek-flash, deepseek-v4-pro will not work)\"；退出码 0"
+    },
+    {
+     "name": "all_keys",
+     "given": "子进程设 ANTHROPIC_API_KEY=x、DEEPSEEK_API_KEY=y",
+     "when": "openagent doctor --json",
+     "then": "keys 是 ok、detail == \"set: ANTHROPIC_API_KEY, DEEPSEEK_API_KEY\"；退出码 0"
+    },
+    {
+     "name": "model_selected",
+     "given": "<home>/config.toml 是 \"model = \\\"deepseek-flash\\\"\\n\"",
+     "when": "先设 DEEPSEEK_API_KEY=y 跑一次 doctor --json；再 env_remove DEEPSEEK_API_KEY 跑一次",
+     "then": "第一次 model 是 ok、\"deepseek-flash (openai_compat deepseek-flash)\"；第二次 model 是 warn、\"deepseek-flash: key variable DEEPSEEK_API_KEY is not set\"；两次退出码都是 0"
+    },
+    {
+     "name": "unknown_model",
+     "given": "<home>/config.toml 是 \"model = \\\"nope\\\"\\n\"",
+     "when": "openagent doctor --json",
+     "then": "退出码 1；ok 为 false；model 是 fail、\"unknown model 'nope' (see openagent list models)\""
+    },
+    {
+     "name": "bad_config",
+     "given": "<home>/config.toml 是 \"modle = \\\"x\\\"\\n\"",
+     "when": "openagent doctor --json",
+     "then": "退出码 1；config 是 fail，detail 以 \"config error: \" 开头、含 \"config.toml: \"、含 \"unknown field `modle`\"；没有 config-warning 项；model、profile 都是 warn、\"not checked because the configuration could not be read\"；keys、tls 照常有"
+    },
+    {
+     "name": "unknown_tool_in_profile",
+     "given": "<home>/profiles/p.toml 是 \"default = \\\"ask\\\"\\n\\n[[rule]]\\ntools = [\\\"grep\\\"]\\nverdict = \\\"allow\\\"\\n\"；<home>/config.toml 是 \"profile = \\\"p\\\"\\n\"",
+     "when": "openagent doctor --json",
+     "then": "退出码 1；profile 是 fail、\"config error: permission profile 'p' names unknown tool 'grep'\""
+    },
+    {
+     "name": "untrusted_project_warning",
+     "given": "<work>/.open-agent/config.toml 是 \"model = \\\"x\\\"\\n\"（项目没列为可信）",
+     "when": "openagent doctor --json",
+     "then": "退出码 0；紧跟在 config 后面的是 config-warning、warn、detail == display_path(real_path(<work>).join(\".open-agent\").join(\"config.toml\")) + \" ignored: the project is not trusted\"；model 仍是 warn、\"no model selected: pass --model or set model in config.toml\""
+    },
+    {
+     "name": "configured_shell_missing",
+     "given": "<home>/config.toml 是 \"[env.local]\\nshell = \\\"openagent-test-no-such-shell\\\"\\n\"",
+     "when": "openagent doctor --json",
+     "then": "退出码 1；shell 是 fail、detail == agent_runtime::os::CONFIGURED_SHELL_NOT_FOUND"
+    },
+    {
+     "name": "mcp_echo_ok",
+     "given": "照 {#mcp-echo} 找到 Python 3（找不到就失败，说明 install Python 3 to run this test）；<home>/config.toml 是 \"[mcp.echo]\\ncommand = '<python 绝对路径>'\\nargs = ['<夹具绝对路径>']\\n\"（TOML 单引号字面串，Windows 的反斜杠不用转义）",
+     "when": "openagent doctor --json",
+     "then": "退出码 0；有一项 mcp.echo、ok、detail == \"tools: 1\"，排在 keys 之后、tls 之前"
+    },
+    {
+     "name": "mcp_broken",
+     "given": "<home>/config.toml 是 \"[mcp.broken]\\ncommand = \\\"openagent-test-no-such-program\\\"\\n\"",
+     "when": "openagent doctor --json",
+     "then": "退出码 1；mcp.broken 是 fail，detail 以 \"failed to start: \" 开头"
+    },
+    {
+     "name": "text_output",
+     "given": "同 fresh_no_keys",
+     "when": "openagent doctor（不带 --json）",
+     "then": "退出码 0；stdout 去掉 \\r 后的第 5 到 9 行依次是 \"ok config: loaded; project <同 fresh_no_keys> is not trusted\"、\"warn model: no model selected: pass --model or set model in config.toml\"、\"ok profile: default\"、\"warn keys: no model key is set; set one of: ANTHROPIC_API_KEY, DEEPSEEK_API_KEY\"、\"ok tls: HTTP client created\"；共 9 行"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test doctor_config",
+   "green_cmd": "cargo test -p agent-cli --test doctor_config",
+   "notes": "测试起真的 openagent 子进程（全局目录、密钥都来自环境变量，测试不许改自己进程的环境变量）。可移植：临时目录照 {#cli-tests-spawn} 的 TempDir 自己建，路径都由它拼，比路径前先过 agent_runtime::os::real_path；不用 cfg 关测试，只在 Unix 上有意义的放 tests/os_*.rs；不调 set_var、remove_var，环境变量只设在子进程的 Command 上；比较子进程输出前去掉 \\r。 子进程：OPEN_AGENT_HOME=<tmp>/home、HOME 和 USERPROFILE=<tmp>/user、cwd=<tmp>/work，三个目录先建好；密钥变量按用例 env 或 env_remove。tls 一项要的 agent_std::provider::http::client、agent_runtime::Timeouts 等骨架改动进来后才有（11-cli.md#doctor-config 末尾）；mcp_echo.py 夹具已经在 tests/fixtures/ 下（冻结，行为见 11-cli.md#mcp-echo）。doctor.rs 冻结，不改。"
+  },
+  {
+   "id": "P1-C08",
+   "title": "报错：Failure 和三张报错表（errors.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-cli/src/errors.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/errors.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#errors-cli",
+    "docs/04-spec/11-cli.md#cli-lib",
+    "docs/04-spec/11-cli.md#cli-tests-pure"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/exit.rs"
+   ],
+   "reqs": [
+    "C4"
+   ],
+   "cases": [
+    {
+     "name": "failure_new_and_write",
+     "given": "无（直接调 agent_cli::errors::Failure）",
+     "when": "f = Failure::new(\"boom\", Exit::Usage)；f.write(&mut buf)，buf 是 Vec<u8>；g = Failure::new(\"a\\nb\\tc\\u{1b}d\", Exit::Paused)",
+     "then": "f.line == \"boom\"、f.exit == Exit::Usage；buf == b\"openagent: boom\\n\"；g.line == \"a\\\\nb\\\\tc\\\\u{1b}d\"（换行、制表、ESC 都转义成可见的字符，一共 14 个字符）、g.exit == Exit::Paused"
+    },
+    {
+     "name": "config_lines",
+     "given": "ConfigError::Io{path: \"/h/config.toml\", message: \"denied\"}、ConfigError::Parse{path: \"/h/config.toml\", message: \"line 2: bad\"}、ConfigError::UnknownTool{profile: \"p\", tool: \"t\"}",
+     "when": "对每个调 errors::config(&e)",
+     "then": "line 依次 == \"config error: cannot read /h/config.toml: denied\"、\"config error: /h/config.toml: line 2: bad\"、\"config error: permission profile 'p' names unknown tool 't'\"；exit 都是 Exit::Usage"
+    },
+    {
+     "name": "runtime_store_lines",
+     "given": "会话目录 dir = Path::new(\"/h/sessions\")；StoreError 的每个变体：NotFound{id: s1}、Exists{id: s1}、Locked{id: s1}、Conflict{expected: 4, actual: 5}、Corrupt{message: \"bad line 3\"}、UnsupportedLogVersion{v: 9}、BadSessionId{id: \"a/b\"}、BadBlobHash{hash: \"xyz\"}、BlobTooLarge{limit: 10}、BlobQuota{limit: 20}、Io{message: \"disk full\"}（s1 = SessionId(\"s1\")）",
+     "when": "对每个调 errors::runtime(&RuntimeError::Store(e), dir)",
+     "then": "line 依次 == \"session 's1' not found in \" + agent_runtime::os::display_path(dir)、\"session 's1' already exists\"、\"session 's1' is open in another process\"、\"the session log changed underneath (expected seq 4, found 5)\"、\"the session log is corrupt: bad line 3\"、\"the session log has version 9, newer than this program supports; upgrade openagent\"、\"invalid session id 'a/b'\"、\"bad content hash 'xyz'\"、\"the content is larger than the limit of 10 bytes\"、\"the session's stored content is over its limit of 20 bytes\"、\"storage error: disk full\"；exit 依次是 Usage、Usage、Locked、Interrupted、Interrupted、Usage、Usage、Interrupted、Interrupted、Interrupted、Interrupted（每个都 == Exit::from_error(&那个错误)）"
+    },
+    {
+     "name": "runtime_other_lines",
+     "given": "dir 同用例 `runtime_store_lines` 的 dir；RuntimeError::Env(EnvError::Unavailable{message: \"no shell\"})、Env(EnvError::Io{message: \"x\"})、UnknownName{table: \"tools\", name: \"zap\"}、Assemble{name: \"mcp\", message: \"server exited\"}、Stopped{message: \"panic\\nat x\"}、NotOpen{id: s1}",
+     "when": "对每个调 errors::runtime(&e, dir)",
+     "then": "line 依次 == \"cannot set up the session environment: no shell\"、\"cannot set up the session environment: i/o error: x\"、\"unknown name 'zap' in table tools (see openagent list tools)\"、\"extension mcp failed to start: server exited\"、\"the session stopped: panic\\\\nat x\"（换行转义成两个字符）、\"session 's1' is not open\"；exit 依次是 Usage、Usage、Usage、Usage、Interrupted、Interrupted"
+    },
+    {
+     "name": "runtime_withheld_line",
+     "given": "dir = Path::new(\"/h/sessions\")；RuntimeError::Withheld{message: \"redact\\nfailed\".to_string()}",
+     "when": "errors::runtime(&e, dir)",
+     "then": "line == \"message withheld: redact\\\\nfailed\"（换行转义成两个字符）；exit == Exit::Usage（== Exit::from_error(&e)）"
+    },
+    {
+     "name": "reject_lines",
+     "given": "id = SessionId(\"s1\")；状态 Status::Idle",
+     "when": "对 Reject 的 10 个变体（Ended、StaleApproval、BadDecisions、NotAwaitingApproval、NothingToResume、NothingRunning、AlreadyStopped、NeedBudget、Stale、Unexpected）各调 errors::reject(&r, &id, &Status::Idle)",
+     "then": "line 依次 == \"session 's1' has ended\"、\"that approval is stale; the session is no longer waiting at that seq\"、\"the approval does not cover exactly the calls that are waiting\"、\"session 's1' is not waiting for approval\"、\"session 's1' has nothing to continue\"、\"nothing is running in session 's1'\"、\"session 's1' is already stopping\"、\"the new limits must be higher than what session 's1' has already used\"、\"the command is stale\"、\"session 's1' did not expect this command\"；exit 都是 Exit::Idle"
+    },
+    {
+     "name": "reject_exit_follows_status",
+     "given": "id = SessionId(\"s1\")",
+     "when": "errors::reject(&Reject::NeedBudget, &id, &Status::Suspended{reason: SuspendKind::Budget{kind: BudgetKind::Steps}})；errors::reject(&Reject::Ended, &id, &Status::Ended)；errors::reject(&Reject::StaleApproval, &id, &Status::Suspended{reason: SuspendKind::Approval{of: 7}})",
+     "then": "exit 依次是 Exit::Budget、Exit::Ended、Exit::Approval；line 和 reject_lines 里同一个变体的一样"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test errors",
+   "green_cmd": "cargo test -p agent-cli --test errors",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。全部是纯函数，不打印、不读环境。line 一律经 Failure::new 造（它调 agent_cli::one_line），不带 openagent: 前缀、不带换行；前缀只在 Failure::write 里加。runtime 的 match 写全 RuntimeError 和 StoreError 的每个变体（含 Withheld{message} → message withheld: <message>），不写 _ =>；EnvError 只有 Unavailable 单列（只放 message），别的写 Env(e) 用 e.to_string()（EnvError 的 Display，不用 Debug）。reject 的 match 写全 Reject 的 10 个变体。退出码不自己算：runtime 用 Exit::from_error(error)，reject 用 Exit::from_status(status)，config 一律 Exit::Usage（所以这张卡等 P1-C02）。<dir> 用 agent_runtime::os::display_path。实现估 110 行。"
+  },
+  {
+   "id": "P1-C09",
+   "title": "读配置、建名字表、开或续会话（open.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "L",
+   "owns": [
+    "crates/agent-cli/src/open.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/open.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#open",
+    "docs/04-spec/11-cli.md#errors-cli",
+    "docs/04-spec/11-cli.md#cli-tests",
+    "docs/04-spec/06-registry-config.md#loader"
+   ],
+   "needs_real": [
+    "crates/agent-kernel/src/evolve.rs",
+    "crates/agent-kernel/src/status.rs",
+    "crates/agent-kernel/src/tx.rs",
+    "crates/agent-kernel/src/decide/common.rs",
+    "crates/agent-kernel/src/decide/send.rs",
+    "crates/agent-kernel/src/decide/resume.rs",
+    "crates/agent-kernel/src/decide/prepared.rs",
+    "crates/agent-kernel/src/decide/model.rs",
+    "crates/agent-kernel/src/decide/gated.rs",
+    "crates/agent-kernel/src/wave.rs",
+    "crates/agent-kernel/src/decide/approval.rs",
+    "crates/agent-kernel/src/decide/tool_done.rs",
+    "crates/agent-kernel/src/decide/cancel.rs",
+    "crates/agent-kernel/src/decide/recover.rs",
+    "crates/agent-kernel/src/decide/custom.rs",
+    "crates/agent-kernel/src/view.rs",
+    "crates/agent-kernel/src/truncate.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/exec.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/registration.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/anthropic.rs",
+    "crates/agent-std/src/provider/sse.rs",
+    "crates/agent-std/src/provider/classify.rs",
+    "crates/agent-std/src/provider/retry.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/env/os_spawn.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-std/src/tools/write.rs",
+    "crates/agent-std/src/tools/edit.rs",
+    "crates/agent-std/src/tools/bash.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/compact/summary.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/errors.rs"
+   ],
+   "reqs": [
+    "C2",
+    "C3",
+    "G5",
+    "G6",
+    "SEC1"
+   ],
+   "cases": [
+    {
+     "name": "load_defaults",
+     "given": "临时目录下建好 <home>、<work>，都是空的；project = agent_runtime::os::real_path(&work) 的结果；args = Args::default()",
+     "when": "open::load(&home, &project, &work, None, &args)",
+     "then": "Ok(loaded)；loaded.global == home；loaded.project == project；loaded.session_dir == home.join(\"sessions\")，而且这个目录存在；loaded.cfg.warnings 是空的；loaded.registry.tools.names() 含 \"bash\"、\"edit\"、\"read\"、\"write\"；loaded.registry.stores.names() 含 \"jsonl\""
+    },
+    {
+     "name": "relative_session_dir",
+     "given": "同 load_defaults；args.session_dir = Some(PathBuf::from(\"rel/s\"))",
+     "when": "open::load(&home, &project, &work, None, &args)",
+     "then": "loaded.session_dir == work.join(\"rel/s\")（接在没取真实路径的 cwd 后面），而且这个目录存在"
+    },
+    {
+     "name": "load_errors",
+     "given": "(a) <home>/config.toml 的内容是 \"model = \\n\"；(b) 没有配置文件，<work>/f 是一个普通文件，args.session_dir = Some(work.join(\"f/sub\"))",
+     "when": "各调一次 open::load",
+     "then": "(a) Err(f)，f.exit == Exit::Usage，f.line 以 \"config error: \" 开头、不含 '\\n'；(b) Err(f)，f.exit == Exit::Usage，f.line 以 \"cannot create the session directory \" + display_path(&work.join(\"f/sub\")) + \": \" 开头"
+    },
+    {
+     "name": "name_errors",
+     "given": "<home>/models.toml 有 [models.fake]（protocol = \"openai_compat\"，别的字段照 11-cli.md#cli-tests-fake，base_url = \"http://127.0.0.1:9\"）；没有 config.toml；Loaded 用 11-cli.md#cli-tests-inproc 的 loaded(&home, &work, store, provider) 造，provider 的脚本为空",
+     "when": "(a) args.profile = Some(\"nope\")；(b) args.model = Some(\"nope\")；(c) args = Args::default()（新会话、没选模型）；(d) 在 <home>/config.toml 写 model = \"ghost\\n\" 再造 Loaded，args = Args::default()；每次 open::session(loaded, &args, None, None)",
+     "then": "都是 Err(f)，f.exit 都是 Exit::Usage；f.line 依次 == \"unknown permission profile 'nope' (see openagent list profiles)\"、\"unknown model 'nope' (see openagent list models)\"、\"no model selected: pass --model or set model in config.toml\"、\"unknown model 'ghost' (see openagent list models)\"；provider.remaining() == 0，provider.requests().len() == 0"
+    },
+    {
+     "name": "start_with_session_id_and_limits",
+     "given": "同 name_errors 的 <home>，另写 <home>/config.toml：model = \"fake\"；args.session_id = Some(\"s1\")、args.max_steps = Some(2)、args.max_cost = Some(\"1.5\")",
+     "when": "opened = open::session(loaded(..), &args, None, None)；再 opened.session.subscribe(1) 读第一条更新",
+     "then": "Ok；opened.fresh == true；opened.id == SessionId(\"s1\")；第一条更新是 Event，body 是 SessionStarted，session == s1，limits == Limits{max_steps: Some(2), max_cost_micros: Some(1500000)}，names.model == \"fake\"，names.env == \"local\"，names.compactor == \"summary\"，names.tools == [\"bash\", \"edit\", \"read\", \"write\"]，names.extensions == [\"instructions\", \"skills\", \"permissions\", \"mcp\"]，names.profile == \"default\"，root == project（同 load_defaults）"
+    },
+    {
+     "name": "resume_and_reuse",
+     "given": "同 start_with_session_id_and_limits 先开好 s1，再丢掉 opened；新造一个 Loaded，用同一个 Arc<MemStore>",
+     "when": "(a) args.resume = Some(\"s1\")；(b) 丢掉 (a) 的 opened 再造 Loaded，args.session_id = Some(\"s1\")；(c) 丢掉再造，删掉 config.toml 里的 model（写空文件），args.resume = Some(\"s1\")",
+     "then": "三次都 Ok，fresh 都是 false，id 都是 SessionId(\"s1\")（续开不要新会话的模型名，(c) 不报 no model selected）"
+    },
+    {
+     "name": "resume_not_found_and_random_id",
+     "given": "同 start_with_session_id_and_limits 的 <home>，MemStore 是空的",
+     "when": "(a) args.resume = Some(\"nope\")；(b) args = Args::default()",
+     "then": "(a) Err(f)，f.line == \"session 'nope' not found in \" + display_path(&home.join(\"sessions\"))，f.exit == Exit::Usage；(b) Ok，fresh == true，agent_runtime::is_session_id(&opened.id.0) 为真"
+    },
+    {
+     "name": "ro_roots_trusted_project_dirs",
+     "given": "临时目录下建 <home>、<user>、<work>，都过 agent_runtime::os::real_path（下同）；<home>/models.toml 同用例 `name_errors` 的 given 里的那份；<home>/config.toml 是 \"model = \\\"fake\\\"\\n[trust]\\nprojects = ['<work>']\\n\"（TOML 的单引号字面量字符串，Windows 的反斜杠不用转义）；建好目录 <home>/skills、<user>/.agents/skills、<work>/.open-agent、<work>/.agents；Loaded 照 11-cli.md#cli-tests-inproc 的 loaded(&<global>, &<work>, store, provider) 造（provider 的脚本为空），只换一处：envs 里 \"local\" 的工厂先把收到的 ro_roots 原样 push 进测试拿着的 Arc<Mutex<Vec<Vec<PathBuf>>>>，再造 MemEnv::with_ro_roots，<global> = <home>",
+     "when": "open::session(loaded, &Args::default(), Some(<user>), None)",
+     "then": "Ok；工厂正好被调一次，收到的 ro_roots == [<home>/skills, <user>/.agents/skills, <work>/.open-agent, <work>/.agents]（每项是 real_path 的结果，按这个顺序）；provider.remaining() == 0"
+    },
+    {
+     "name": "ro_roots_untrusted_project_not_listed",
+     "given": "同用例 `ro_roots_trusted_project_dirs` 的 given，只改一处：<home>/config.toml 是 \"model = \\\"fake\\\"\\n\"（没有 [trust]，项目不可信）",
+     "when": "open::session(loaded, &Args::default(), Some(<user>), None)",
+     "then": "Ok；工厂正好被调一次，收到的 ro_roots == [<home>/skills, <user>/.agents/skills]（没有 <work>/.open-agent、<work>/.agents）；provider.remaining() == 0"
+    },
+    {
+     "name": "ro_roots_global_inside_project",
+     "given": "临时目录下建 <work>，过 real_path；(a) 全局目录 <g> = <work>/g；(b) 全局目录 <g> = <work> 的路径字符串后面接 \"-g\"（和 <work> 同级，字符串以 <work> 开头，但不在 <work> 里面）。两次都：<g>/models.toml 同用例 `name_errors` 的 given 里的那份，<g>/config.toml 是 \"model = \\\"fake\\\"\\n\"（项目不可信），建好目录 <g>/skills；Loaded 照 11-cli.md#cli-tests-inproc 的 loaded(&<global>, &<work>, store, provider) 造（provider 的脚本为空），只换一处：envs 里 \"local\" 的工厂先把收到的 ro_roots 原样 push 进测试拿着的 Arc<Mutex<Vec<Vec<PathBuf>>>>，再造 MemEnv::with_ro_roots，<global> = <g>",
+     "when": "各调一次 open::session(loaded, &Args::default(), None, None)",
+     "then": "都 Ok，工厂各被调一次；(a) 收到的 ro_roots == [<g>/skills, <g>]（全局目录在项目里面，排第 3 项）；(b) 收到的 ro_roots == [<g>/skills]（按路径段比，不在项目里面）；provider.remaining() == 0"
+    },
+    {
+     "name": "ro_roots_git_dir",
+     "given": "(a) 同用例 `ro_roots_trusted_project_dirs` 的 given，另建目录 <work>/.git；(b) 同用例 `ro_roots_untrusted_project_not_listed` 的 given，另建目录 <work>/.git；(c) 同 (b)，但 <work>/.git 是一个文件（内容 \"gitdir: x\\n\"），不是目录",
+     "when": "各调一次 open::session(loaded, &Args::default(), Some(<user>), None)",
+     "then": "都 Ok，工厂各被调一次；(a) 收到的 ro_roots == [<home>/skills, <user>/.agents/skills, <work>/.open-agent, <work>/.agents, <work>/.git]；(b) == [<home>/skills, <user>/.agents/skills, <work>/.git]；(c) == [<home>/skills, <user>/.agents/skills]；provider.remaining() == 0"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test open",
+   "green_cmd": "cargo test -p agent-cli --test open",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。open.rs 不读环境变量、不读当前目录、不打印：全局目录、项目目录、cwd、主目录都是参数，出错都返回 Failure（经 errors.rs 或 Failure::new）。load 只做第 4 到 7 步，不查权限档和模型（list、sessions 只用到这里）。session 的第 11 步把 Loaded 交给 runtime()，后面要用的（project、session_dir、cfg.file.compactor、第 8、9 步的结果）先取出来。没选模型、模型查不到这两条只在真要 start 时报。load 的测试用真的读配置和真的 agent_std::register；session 的测试照 11-cli.md#cli-tests-inproc 的 loaded() 把假件注册在真名字下，这些测试只开会话、不发消息。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 180 行。"
+  },
+  {
+   "id": "P1-C10",
+   "title": "读更新：订阅、查找表、打印、发命令读到停稳、Lagged、停止信号（feed.rs）",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [
+    "crates/agent-cli/src/feed.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/feed.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#updates",
+    "docs/04-spec/11-cli.md#signals-rules",
+    "docs/04-spec/11-cli.md#json-which",
+    "docs/04-spec/11-cli.md#errors-cli",
+    "docs/04-spec/11-cli.md#cli-tests-inproc"
+   ],
+   "needs_real": [
+    "crates/agent-kernel/src/evolve.rs",
+    "crates/agent-kernel/src/status.rs",
+    "crates/agent-kernel/src/tx.rs",
+    "crates/agent-kernel/src/decide/common.rs",
+    "crates/agent-kernel/src/decide/send.rs",
+    "crates/agent-kernel/src/decide/resume.rs",
+    "crates/agent-kernel/src/decide/prepared.rs",
+    "crates/agent-kernel/src/decide/model.rs",
+    "crates/agent-kernel/src/decide/gated.rs",
+    "crates/agent-kernel/src/wave.rs",
+    "crates/agent-kernel/src/decide/approval.rs",
+    "crates/agent-kernel/src/decide/tool_done.rs",
+    "crates/agent-kernel/src/decide/cancel.rs",
+    "crates/agent-kernel/src/decide/recover.rs",
+    "crates/agent-kernel/src/decide/custom.rs",
+    "crates/agent-kernel/src/view.rs",
+    "crates/agent-kernel/src/truncate.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/exec.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/errors.rs"
+   ],
+   "reqs": [
+    "C1",
+    "C4",
+    "RT7",
+    "RT8"
+   ],
+   "cases": [
+    {
+     "name": "send_text_human",
+     "given": "11-cli.md#cli-tests-inproc 的搭法；provider 脚本 = [text_reply(\"Hello!\")]；新开会话 s1（没有工具，上限都是 None）；sink(false)",
+     "when": "feed = Feed::start(session, sink, true)；status = feed.send(\"hi\")",
+     "then": "start 之后 feed.status() == &Status::Idle、feed.id() == &SessionId(\"s1\")、feed.limits() == &Limits::default()；status == Ok(Status::Idle)；out.text() == \"Hello!\\n\"；err.text() == \"\"；provider.remaining() == 0"
+    },
+    {
+     "name": "json_lines",
+     "given": "同 send_text_human，sink(true)",
+     "when": "Feed::start(session, sink, true)；feed.send(\"hi\")",
+     "then": "out 每行以 {\"v\":1, 开头且能解析成 JSON；第一行 type == \"Event\"、event.body.type == \"SessionStarted\"；Event 行的 event.seq 严格递增；type 是 Settled 的恰好一行，就是最后一行，== {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}；没有 type 是 Lagged 的行"
+    },
+    {
+     "name": "resumed_session_prints_only_new_events",
+     "given": "同一个 Arc<MemStore>；第一个 Runtime：provider 脚本 = [text_reply(\"one\")]，开 s1、Feed::start(.., true)、send(\"first\")，记下 out 里最大的 event.seq = H，再丢掉 Feed 和 Runtime；第二个 Runtime：provider 脚本 = [text_reply(\"two\")]，runtime.open(\"mem\", &SessionId(\"s1\".to_string()), Overrides::default())",
+     "when": "feed = Feed::start(session, sink(true), false)；记下这时 out 的行数 n0；feed.send(\"again\")",
+     "then": "n0 == 0（续开的会话不重打历史）；之后 out 里每条 Event 行的 event.seq > H；第一条 Event 行的 event.body.type == \"Inbound\"，content[0].text == \"again\"；最后一行 == {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}；第二个 provider.remaining() == 0"
+    },
+    {
+     "name": "approval_lookup",
+     "given": "名字表加 FixtureExt \"gate\"（verdict = Some(Verdict::Ask{reason: \"test\"})），Names.extensions = [\"gate\"]；工具 echo_tool(\"echo\", FakeInspect::Info(CallInfo{concurrency: Concurrency::Exclusive, effect: EffectClass::ReadOnly, paths: vec![], summary: \"echo\"}))，Names.tools = [\"echo\"]；provider 脚本 = [tool_reply(\"echo\", json!({\"text\": \"x\"}))]；sink(false)",
+     "when": "feed = Feed::start(.., true)；status = feed.send(\"go\")",
+     "then": "status == Ok(Status::Suspended{reason: SuspendKind::Approval{of: N}})（N 是某个 seq）；feed.asks(N).len() == 1，feed.asks(N)[0].call == CallId(format!(\"c{}_0\", M))，M 是那条 AssistantMessage 的 seq；feed.tool_call(&feed.asks(N)[0].call) == Some((\"echo\", &json!({\"text\": \"x\"})))；feed.tool_call(&CallId(\"zz\".to_string())) == None；feed.tool_call(&CallId(format!(\"c{}_5\", M))) == None；feed.asks(N + 100) 是空的；tool.remaining() == 1（没批准，没跑）；out 含 \"[tool c\" 和 \"] echo {\\\"text\\\":\\\"x\\\"}\\n\""
+    },
+    {
+     "name": "rejected_command",
+     "given": "同 send_text_human，provider 脚本 = [text_reply(\"ok\")]，sink(true)",
+     "when": "feed.send(\"hi\")；记下 out 的行数 n1；r = feed.resume(ResumeCause::Continue)",
+     "then": "r 是 Err(f)，f.line == \"session 's1' has nothing to continue\"，f.exit == Exit::Idle；out 比 n1 多恰好一行，== {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}；feed.status() == &Status::Idle；err.text() == \"\"（Feed 不打印 Failure）"
+    },
+    {
+     "name": "budget_and_limits",
+     "given": "工具 echo_tool(\"echo\", FakeInspect::Info(同 approval_lookup))，脚本 = [一次 Return ok]；没有扩展；provider 脚本 = [tool_reply(\"echo\", json!({})), text_reply(\"done\")]；上限 Limits{max_steps: Some(1), max_cost_micros: Some(9000000)}；sink(false)",
+     "when": "feed = Feed::start(.., true)；s1 = feed.send(\"go\")；s2 = feed.resume(ResumeCause::Budget{limits: Limits{max_steps: Some(3), max_cost_micros: Some(9000000)}})",
+     "then": "start 之后 feed.limits() == &Limits{max_steps: Some(1), max_cost_micros: Some(9000000)}；s1 == Ok(Status::Suspended{reason: SuspendKind::Budget{kind: BudgetKind::Steps}})；out 含 \"[stopped: step limit reached]\\n\"；s2 == Ok(Status::Idle)；之后 feed.limits() == &Limits{max_steps: Some(3), max_cost_micros: Some(9000000)}；out 以 \"done\\n\" 结尾；provider.remaining() == 0；tool.remaining() == 0"
+    },
+    {
+     "name": "cancel_end",
+     "given": "同 send_text_human，provider 脚本为空，sink(false)",
+     "when": "a = feed.cancel(CancelMode::End)；b = feed.cancel(CancelMode::End)；c = feed.send(\"x\")",
+     "then": "a == Ok(Status::Ended)；out.text() == \"[session ended]\\n\"；b、c 都是 Err(f)，f.line == \"session 's1' has ended\"，f.exit == Exit::Ended；feed.stopping() == false"
+    },
+    {
+     "name": "stale_settled_ignored",
+     "given": "11-cli.md#cli-tests-inproc 的搭法，另加那里的 StashTool 和 next_settled：stash = Arc::new(StashTool::default())，名字表 = registry(store, provider.clone(), Vec::new()) 再 registry.tools.add(\"stash\", stash.clone(), code())；新开会话 s1，start(&runtime, &[\"stash\"], Limits{max_steps: None, max_cost_micros: None})，没有扩展；provider 脚本 = [tool_reply(\"stash\", json!({})), text_reply(\"one\"), FakeReply::Fail{error: ModelError{class: FailClass::Auth, message: \"bad key\".to_string(), usage: None}}]；sink(false)。用到的 testkit 件：MemStore、FakeProvider、FakeReply::Respond、FakeReply::Fail、MemEnv、FakeClock、FixedIds（都是现有的）；testkit 里没有能把 ctx.emit 留到这一轮之后的工具，所以用测试文件自己写的 StashTool",
+     "when": "handle = session.clone()；feed = Feed::start(session, sink, true)；s1 = feed.send(\"first\")；probe = handle.subscribe(1)；emitter = stash.emit.lock().unwrap().clone().unwrap()；r = emitter.emit(\"note\", json!({\"n\": 1})).await；events = Vec::new()；p = next_settled(&mut probe, &mut events).await（会话空闲时这条 emit 引出一条 Settled，它也在 feed 的流里，没人读）；s2 = feed.send(\"second\")",
+     "then": "s1 == Ok(Status::Idle)；r == Ok(())；events 里有一条 body 是 EventBody::Custom 且 kind == \"note\"、data == json!({\"n\": 1}) 的事件；p == Status::Idle；s2 是 Ok(Status::Interrupted{cause: StopCause::Failed{class: FailClass::Auth}, of: N})，N 是某个 seq（s2 == Ok(Status::Idle) 就是把那条旧的 Settled 当成了结果，算错）；feed.status() == s2 里的状态；out.text() 含 \"[error Auth] bad key\\n\"；err.text() == \"\"；provider.remaining() == 0；返回前依次丢 probe、handle、feed、runtime"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test feed",
+   "green_cmd": "cargo test -p agent-cli --test feed",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。Feed 只用 Session 的 send、resume、cancel、subscribe 和 UpdateStream::head、settled：不调 Session::status，不看事件的 at_ms，打印只按 seq（fresh 或 seq > 开始时的 head()）。_todo 占位换成真的字段（写法照 os_signals.rs 的 StopSignals）；Feed 要是 Send（验收 A2 把 oneshot::run 放进 tokio::spawn）。等命令的结果只有一条规矩，摘要同 `11-cli.md#updates`（出处 `05-runtime-driver.md#wait`）：等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。`Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。Session::send、resume、cancel 返回的 Ok(seq) 就是接受点，记进 target；seen 在每次订阅后取 head()、每读到一条事件取它的 seq，都取大。不能只等发完命令后的下一条 Settled：会话空闲时扩展 emit 引出的 Settled、收到停止信号时自己发的 cancel 引出的 Settled 都会留在流里（用例 stale_settled_ignored 测前一种）。等的时候用 tokio::select! 同时等流和 StopSignals::next()；信号的 cancel 直接调 Session::cancel，被接受就 target = max(target, 返回的 seq)，被拒就 target 不变、不打印，不另起一次等待；第二次信号 flush 后 std::process::exit(6)，这条和真的信号都不在进程内测（会退掉测试进程），由 P1-C06 的 os_run_signals 起子进程测。Lagged 和 start 时 settled() 是 None 的分支在进程内造不出来：照 11-cli.md#updates 的四步写死，代码评审时逐步对。被拒时 sink.json 先补打一行 Settled（现在的状态）再返回 Err。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；stale_settled_ignored 另用那里的 StashTool、next_settled（agent-cli 没有 async-trait 依赖，Tool::run 照展开后的签名手写，代码在 spec 里）。不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 270 行；超过 300 行就把查找表（asks、tool_call 和记事件）拆成同文件里的私有类型，不拆卡。"
+  },
+  {
+   "id": "P1-C11",
+   "title": "一次性运行：-p、--continue、--approve、--reject、--end、续预算、退出前的提示（oneshot.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "L",
+   "owns": [
+    "crates/agent-cli/src/oneshot.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/oneshot.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#oneshot",
+    "docs/04-spec/11-cli.md#approval-oneshot",
+    "docs/04-spec/11-cli.md#exit-status",
+    "docs/04-spec/11-cli.md#json-which",
+    "docs/04-spec/11-cli.md#cli-tests-inproc"
+   ],
+   "needs_real": [
+    "crates/agent-kernel/src/evolve.rs",
+    "crates/agent-kernel/src/status.rs",
+    "crates/agent-kernel/src/tx.rs",
+    "crates/agent-kernel/src/decide/common.rs",
+    "crates/agent-kernel/src/decide/send.rs",
+    "crates/agent-kernel/src/decide/resume.rs",
+    "crates/agent-kernel/src/decide/prepared.rs",
+    "crates/agent-kernel/src/decide/model.rs",
+    "crates/agent-kernel/src/decide/gated.rs",
+    "crates/agent-kernel/src/wave.rs",
+    "crates/agent-kernel/src/decide/approval.rs",
+    "crates/agent-kernel/src/decide/tool_done.rs",
+    "crates/agent-kernel/src/decide/cancel.rs",
+    "crates/agent-kernel/src/decide/recover.rs",
+    "crates/agent-kernel/src/decide/custom.rs",
+    "crates/agent-kernel/src/view.rs",
+    "crates/agent-kernel/src/truncate.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/exec.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/args.rs"
+   ],
+   "reqs": [
+    "C2",
+    "C3",
+    "C4",
+    "G6"
+   ],
+   "cases": [
+    {
+     "name": "budget_limits",
+     "given": "无（直接调 agent_cli::oneshot::budget_limits）；args 用 agent_cli::args::parse 从命令行解析",
+     "when": "(a) [\"--resume\", \"s1\", \"--continue\"]，current = Limits{max_steps: Some(1), max_cost_micros: Some(500000)}；(b) 加 \"--max-steps\", \"3\"，current 同 (a)；(c) [\"--resume\", \"s1\", \"--continue\", \"--max-cost\", \"0.5\"]，current = Limits{max_steps: Some(1), max_cost_micros: None}；(d) 同时写 --max-steps 4 和 --max-cost 2，current 同 (a)",
+     "then": "(a) None；(b) Some(Limits{max_steps: Some(3), max_cost_micros: Some(500000)})；(c) Some(Limits{max_steps: Some(1), max_cost_micros: Some(500000)})；(d) Some(Limits{max_steps: Some(4), max_cost_micros: Some(2000000)})"
+    },
+    {
+     "name": "prompt_text",
+     "given": "11-cli.md#cli-tests-inproc 的搭法；provider 脚本 = [text_reply(\"Hello!\")]；新开 s1；Feed::start(.., sink(false), true)",
+     "when": "oneshot::run(feed, &parse(-p hi), true)",
+     "then": "返回 Exit::Idle；out.text() == \"Hello!\\n\"；err.text() == \"\"；provider.remaining() == 0"
+    },
+    {
+     "name": "nothing_to_continue_json",
+     "given": "provider 脚本为空；新开 s1；Feed::start(.., sink(true), true)，记下 out 的行数 n0",
+     "when": "oneshot::run(feed, &parse(--resume s1 --continue --json), true)",
+     "then": "返回 Exit::Idle；err.text() == \"openagent: session 's1' has nothing to continue\\n\"；out 比 n0 多恰好一行，== {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}"
+    },
+    {
+     "name": "approve_across_runs",
+     "given": "同一个 Arc<MemStore>；名字表有 FixtureExt \"gate\"（verdict = Some(Verdict::Ask{reason: \"test\"})）和工具 echo（同 P1-C10 的 approval_lookup，脚本 = [一次 Return ok]）；provider 脚本 = [tool_reply(\"echo\", json!({\"text\": \"x\"})), text_reply(\"done\")]，两个 Runtime 共用这个 provider 和 tool",
+     "when": "第 1 次：新开 s1，Feed::start(.., sink(false), true)，oneshot::run(feed, &parse(--session-id s1 -p go), true)，从 err 最后一行取 N；丢掉 Runtime。第 2 次：同一个 store 再搭 Runtime，runtime.open s1，Feed::start(.., sink(false), false)，oneshot::run(feed, &parse(--resume s1 --approve <N>), false)",
+     "then": "第 1 次返回 Exit::Approval；out 含 \"[approval] call c\" 和 \" wants to run echo\\n\"；err 最后一行 == \"openagent: waiting for approval at seq <N>; continue with --resume s1 --approve <N> or --reject <N>\"；tool.remaining() == 1。第 2 次返回 Exit::Idle；out 含 \"] ok\\n\"，以 \"done\\n\" 结尾；tool.remaining() == 0；provider.remaining() == 0"
+    },
+    {
+     "name": "approval_seq_checks",
+     "given": "同 approve_across_runs 的第 1 次，停在批准上，取到 N；provider 脚本只有那一轮 tool_reply",
+     "when": "(a) 丢掉第 1 次的 Runtime，同一个 store 再搭、续开 s1，Feed::start(.., sink(false), false)，oneshot::run(feed, &parse(--resume s1 --approve <N+100>), false)；(b) 另一个 Arc<MemStore>，provider 脚本 = [text_reply(\"hi\")]：新开 s1，Feed::start(.., true) 后 oneshot::run(feed, &parse(-p hello), true)；丢掉 Runtime，同一个 store 再搭、续开 s1，oneshot::run(feed, &parse(--resume s1 --reject 5), false)",
+     "then": "(a) 返回 Exit::Approval；err 最后一行 == \"openagent: session 's1' is waiting for approval at seq <N>, not <N+100>\"；tool.remaining() == 1。(b) 返回 Exit::Idle；err 最后一行 == \"openagent: session 's1' is not waiting for approval\"；两段的 provider.remaining() == 0"
+    },
+    {
+     "name": "budget_continue_keeps_other_limit",
+     "given": "同一个 Arc<MemStore>；工具 echo（inspect 同 P1-C10 用例 `approval_lookup` 里的工具 echo：FakeInspect::Info(CallInfo{concurrency: Concurrency::Exclusive, effect: EffectClass::ReadOnly, paths: vec![], summary: \"echo\"})，脚本 = [一次 Return ok]），没有扩展；provider 脚本 = [tool_reply(\"echo\", json!({})), text_reply(\"ok\")]；新开 s1，上限 Limits{max_steps: Some(1), max_cost_micros: Some(9000000)}",
+     "when": "第 1 次：Feed::start(.., sink(false), true)，oneshot::run(feed, &parse(--session-id s1 -p go), true)；丢掉 Runtime。第 2 次：续开 s1，Feed::start(.., sink(true), false)，oneshot::run(feed, &parse(--resume s1 --continue --max-steps 3 --json), false)",
+     "then": "第 1 次返回 Exit::Budget；err 最后一行 == \"openagent: session 's1' stopped at its step limit; continue with --resume s1 --continue --max-steps <n>\"。第 2 次返回 Exit::Idle；out 里 event.body.type 是 Resumed 的那一行 event.body.cause == {\"type\":\"Budget\",\"limits\":{\"max_steps\":3,\"max_cost_micros\":9000000}}；最后一行 == {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}；provider.remaining() == 0"
+    },
+    {
+     "name": "need_budget",
+     "given": "同 budget_continue_keeps_other_limit 的第 1 次，但上限是 Limits{max_steps: Some(1), max_cost_micros: None}，provider 脚本 = [tool_reply(\"echo\", json!({}))]",
+     "when": "第 2 次：续开 s1，Feed::start(.., sink(false), false)，oneshot::run(feed, &parse(--resume s1 --continue --max-cost 1), false)",
+     "then": "返回 Exit::Budget；err 最后一行 == \"openagent: the new limits must be higher than what session 's1' has already used\"（新上限沿用 max_steps = 1，已经用掉 1 步）；err 里没有 \"stopped at its step limit\"；provider.remaining() == 0"
+    },
+    {
+     "name": "end",
+     "given": "provider 脚本为空；新开 s1",
+     "when": "(a) Feed::start(.., sink(false), true)，oneshot::run(feed, &parse(--session-id s1 --end), true)；(b) 丢掉 (a) 的 Runtime，同一个 store 再搭、续开 s1，Feed::start(.., sink(true), false)，oneshot::run(feed, &parse(--resume s1 --end --json), false)",
+     "then": "(a) 返回 Exit::Ended，out.text() == \"[session ended]\\n\"；(b) 返回 Exit::Ended，err.text() == \"openagent: session 's1' has ended\\n\"，out 最后一行 == {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Ended\"}}"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test oneshot",
+   "green_cmd": "cargo test -p agent-cli --test oneshot",
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。oneshot::run 收 run.rs 开好的 Feed：S0 = feed.status().clone()，编号用 feed.id()，发命令只经 feed.send、resume、cancel，用例里的 parse(<参数>) = agent_cli::args::parse 解析 [<参数>]（argv 不含程序名，parse 自己补）得到的 Parsed::Run(args)。提示和批准提示写到 feed.sink()（批准提示用 print::approval_prompt，工具名和参数用 feed.tool_call，查不到写 unknown 和 null）。续预算的上限只经 budget_limits(args, feed.limits())：没写的那一项沿用现在的值，不是 None。NeedBudget 被拒走“拿到 Err”的路，退出码 5，不再打第 6 步的提示。feed.stopping() 之后不再发新命令。--json 时一条命令都没发就退出的，补打一行 Settled。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 180 行。"
+  },
+  {
+   "id": "P1-C06",
+   "title": "命令行接线：读环境、分派、list、sessions、诊断出口、子进程端到端测试（run.rs）",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [
+    "crates/agent-cli/src/run.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/run_oneshot.rs",
+    "crates/agent-cli/tests/os_run_signals.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#modes-pick",
+    "docs/04-spec/11-cli.md#open",
+    "docs/04-spec/11-cli.md#list",
+    "docs/04-spec/11-cli.md#sessions",
+    "docs/04-spec/11-cli.md#cli-tests"
+   ],
+   "needs_real": [
+    "crates/agent-kernel/src/evolve.rs",
+    "crates/agent-kernel/src/status.rs",
+    "crates/agent-kernel/src/tx.rs",
+    "crates/agent-kernel/src/decide/common.rs",
+    "crates/agent-kernel/src/decide/send.rs",
+    "crates/agent-kernel/src/decide/resume.rs",
+    "crates/agent-kernel/src/decide/prepared.rs",
+    "crates/agent-kernel/src/decide/model.rs",
+    "crates/agent-kernel/src/decide/gated.rs",
+    "crates/agent-kernel/src/wave.rs",
+    "crates/agent-kernel/src/decide/approval.rs",
+    "crates/agent-kernel/src/decide/tool_done.rs",
+    "crates/agent-kernel/src/decide/cancel.rs",
+    "crates/agent-kernel/src/decide/recover.rs",
+    "crates/agent-kernel/src/decide/custom.rs",
+    "crates/agent-kernel/src/view.rs",
+    "crates/agent-kernel/src/truncate.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/effects/exec.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/registration.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/anthropic.rs",
+    "crates/agent-std/src/provider/sse.rs",
+    "crates/agent-std/src/provider/classify.rs",
+    "crates/agent-std/src/provider/retry.rs",
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_blobs.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-std/src/env/os_spawn.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-std/src/tools/write.rs",
+    "crates/agent-std/src/tools/edit.rs",
+    "crates/agent-std/src/tools/bash.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/compact/summary.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/open.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/oneshot.rs"
+   ],
+   "reqs": [
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "G6",
+    "G15",
+    "R0-5",
+    "RT7",
+    "R13"
+   ],
+   "cases": [
+    {
+     "name": "text_run",
+     "given": "<home>/config.toml、models.toml 照 {#cli-tests-fake}；脚本 = [文字 `Hello!` 一轮]",
+     "when": "openagent -p hi",
+     "then": "退出码 0；stdout == \"Hello!\\n\"；stderr 第一行是 \"openagent: session <id>\"，agent_runtime::is_session_id(<id>) 为真；requests().len() == 1；requests()[0].path 以 \"/chat/completions\" 结尾；requests()[0].header(\"authorization\") == Some(\"Bearer test-key\")"
+    },
+    {
+     "name": "json_lines",
+     "given": "同 text_run",
+     "when": "openagent --json -p hi",
+     "then": "退出码 0；stdout 每行以 {\"v\":1, 开头且能解析成 JSON；第一行 type 是 Event、event.body.type 是 SessionStarted；Event 行的 event.seq 严格递增；type 是 Settled 的恰好一行，就是最后一行，== {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}；没有 type 是 Lagged 的行；stderr 里没有 \"openagent: session\""
+    },
+    {
+     "name": "name_errors",
+     "given": "脚本为空",
+     "when": "(a) 没有 config.toml：openagent -p hi；(b) 有 config.toml：openagent --model nope -p hi；(c) 有 config.toml：openagent --profile nope -p hi",
+     "then": "三个退出码都是 1，stdout 都是空的；stderr 依次 == \"openagent: no model selected: pass --model or set model in config.toml\\n\"、\"openagent: unknown model 'nope' (see openagent list models)\\n\"、\"openagent: unknown permission profile 'nope' (see openagent list profiles)\\n\"；requests().len() == 0"
+    },
+    {
+     "name": "approve",
+     "given": "脚本 = [调 write、参数 {\"path\":\"a.txt\",\"content\":\"hi\"} 的一轮, 文字 `done` 一轮]",
+     "when": "第 1 次 openagent --session-id s1 --json -p \"write it\"；从最后一行取 N = status.reason.of；第 2 次 openagent --resume s1 --approve <N>",
+     "then": "第 1 次退出码 2，最后一行 status.type == \"Suspended\"、status.reason.type == \"Approval\"，<work>/a.txt 不存在，requests().len() == 1；第 2 次退出码 0，<work>/a.txt 的内容是 \"hi\"，stdout 含 \"[result c\" 和 \"] ok\\n\"、以 \"done\\n\" 结尾，requests().len() == 2"
+    },
+    {
+     "name": "reject",
+     "given": "脚本 = [调 write 的一轮（同 approve）, 文字 `ok` 一轮]",
+     "when": "第 1 次同 approve；第 2 次 openagent --resume s1 --reject <N>",
+     "then": "第 2 次退出码 0；<work>/a.txt 不存在；stdout 含 \"] denied\\n\"；requests().len() == 2"
+    },
+    {
+     "name": "approval_prompt_and_wrong_seq",
+     "given": "脚本 = [调 write 的一轮（同 approve）]",
+     "when": "第 1 次 openagent --session-id s1 -p \"write it\"（人看的方式）；从 stderr 最后一行取 N；第 2 次 openagent --resume s1 --approve <N+100>",
+     "then": "第 1 次退出码 2；stdout 含 \"[approval] call c\"、\" wants to run write\\n  reason: \"、\"  args:\\n    {\\n\"；stderr 最后一行 == \"openagent: waiting for approval at seq <N>; continue with --resume s1 --approve <N> or --reject <N>\"。第 2 次退出码 2；stderr 最后一行 == \"openagent: session 's1' is waiting for approval at seq <N>, not <N+100>\"；requests().len() == 1"
+    },
+    {
+     "name": "auth_failure_class",
+     "given": "脚本 = [认证失败一轮（401）]",
+     "when": "openagent --json -p hi",
+     "then": "退出码 6；最后一行 status == {\"type\":\"Interrupted\",\"cause\":{\"type\":\"Failed\",\"class\":\"Auth\"},\"of\":M}，M 是 event.body.type 为 Suspended 那一行的 event.seq；那一行的 event.body.reason.cause.class == \"Auth\"；requests().len() == 1"
+    },
+    {
+     "name": "budget_then_raise",
+     "given": "<work>/a.txt 内容 \"x\"；脚本 = [调 read、参数 {\"path\":\"a.txt\"} 的一轮, 文字 `ok` 一轮]",
+     "when": "第 1 次 openagent --session-id s2 --max-steps 1 -p \"read it\"；第 2 次 openagent --resume s2 --continue --max-steps 3",
+     "then": "第 1 次退出码 5，stdout 含 \"[stopped: step limit reached]\\n\"，stderr 最后一行 == \"openagent: session 's2' stopped at its step limit; continue with --resume s2 --continue --max-steps <n>\"，requests().len() == 1；第 2 次退出码 0，stdout 以 \"ok\\n\" 结尾，requests().len() == 2"
+    },
+    {
+     "name": "end_and_not_found",
+     "given": "脚本 = [文字 `hi` 一轮]",
+     "when": "依次 openagent --session-id s3 -p hello；openagent --resume s3 --end；openagent --resume s3 -p again；openagent --resume nope -p x",
+     "then": "退出码依次 0、8、8、1；第 2 次 stdout == \"[session ended]\\n\"；第 3 次 stderr 最后一行 == \"openagent: session 's3' has ended\"；第 4 次 stderr == \"openagent: session 'nope' not found in \" + display_path(<home>/sessions) + \"\\n\"；requests().len() == 1"
+    },
+    {
+     "name": "locked",
+     "given": "脚本 = [一直不回的一轮]",
+     "when": "spawn 子进程 A：openagent --session-id s4 -p hi（不等它）；轮询到 requests().len() == 1；再跑 B：openagent --resume s4 --continue",
+     "then": "B 的退出码 7，stderr == \"openagent: session 's4' is open in another process\\n\"；之后 A.kill()、A.wait()；server.stop().assert_script_exactly_used() 通过"
+    },
+    {
+     "name": "list_and_sessions",
+     "given": "config.toml、models.toml 同 text_run；脚本 = [文字 `hi` 一轮]",
+     "when": "openagent list profiles；openagent list nosuch；openagent list roles；openagent --session-id s5 -p hello；openagent sessions",
+     "then": "list profiles 退出码 0、stdout == \"default  builtin:profiles/default.toml\\nreadonly  builtin:profiles/readonly.toml\\n\"；list nosuch 退出码 1、stderr == \"openagent: unknown table 'nosuch' (tables: commands, compactors, envs, extensions, mcp, models, profiles, prompts, providers, roles, skills, stores, tools)\\n\"；list roles 退出码 0、stdout 是空的；sessions 退出码 0、stdout 恰好一行，以 \"s5  \" 开头、以 \"  \" + display_path(real_path(<work>)) + \"\\n\" 结尾，中间一段匹配 [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+    },
+    {
+     "name": "unix_signals",
+     "given": "tests/os_run_signals.rs，#[cfg(unix)]；每段一个新的服务器，脚本 = [一直不回的一轮]",
+     "when": "(a) spawn openagent --json -p hi，轮询到 requests().len() == 1，kill -INT <子进程 pid>；(b) spawn openagent --json -p hi，轮询到请求，kill -TERM，sleep 300 ms，确认 try_wait() 还是 None，再 kill -TERM",
+     "then": "(a) 10 秒内退出，退出码 6，stdout 最后一行的 status 是 {\"type\":\"Interrupted\",\"cause\":{\"type\":\"Cancelled\"},\"of\":<某个数>}；(b) 第一次 TERM 后还没退出（Graceful 等在途的模型调用），第二次 TERM 后 10 秒内退出，退出码 6，最后一行 status.cause.type == \"Cancelled\"；两段都以 server.stop().assert_script_exactly_used() 结尾"
+    },
+    {
+     "name": "config_error_prefix",
+     "given": "<home>/config.toml 的内容是 \"model = \\n\"（不是合法的 TOML）；脚本为空",
+     "when": "openagent -p hi；openagent list models",
+     "then": "两次退出码都是 1，stdout 都是空的；stderr 都恰好一行，以 \"openagent: config error: \" 开头；requests().len() == 0"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test run_oneshot",
+   "green_cmd": "cargo test -p agent-cli --test run_oneshot",
+   "notes": "整个替换 run::main 的函数体，删掉 NOT_IN_THIS_BUILD 常量（门槛 G1 在 crates/ 的 .rs 里搜那句话）。run.rs 只做接线：读环境（全局目录、当前目录和项目目录、主目录）、调 open::load、打警告、list 和 sessions、open::session 和 Feed::start、交互模式续预算（oneshot::budget_limits）、分派给 oneshot::run 或 interactive::run、Failure::write、--debug 的诊断出口（私有类型，line 经 one_line 写一行）。读配置、开会话、读更新、一次性流程都不在这里写。只用七个调用加 Session::status、UpdateStream::head、settled，不碰 Store、不读日志文件。可移植：临时目录照 {#cli-tests-spawn} 的 TempDir 自己建，路径都由它拼，比路径前先过 agent_runtime::os::real_path；不用 cfg 关测试，只在 Unix 上有意义的放 tests/os_*.rs；不调 set_var、remove_var，环境变量只设在子进程的 Command 上；比较子进程输出前去掉 \\r。 假模型服务器：每个测试以 server.stop().assert_script_exactly_used() 结尾，另断言 server.requests().len()（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；不和暂停的时钟一起用；SSE 的块照 {#cli-tests-fake} 的模板写。 合并前 cargo test -p agent-cli --test os_run_signals 也要过；第二次信号直接退出（exit 6）只在这里起子进程测。实现估 140 行。"
+  },
+  {
+   "id": "P1-C07",
+   "title": "交互模式：按行读、流式打印、y/n 批准、Ctrl-C（interactive.rs）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-cli/src/interactive.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/interactive.rs",
+    "crates/agent-cli/tests/os_interactive_signals.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#interactive",
+    "docs/04-spec/11-cli.md#approval",
+    "docs/04-spec/11-cli.md#signals-rules",
+    "docs/04-spec/11-cli.md#human",
+    "docs/04-spec/11-cli.md#cli-tests"
+   ],
+   "needs_real": [
+    "crates/agent-kernel/src/evolve.rs",
+    "crates/agent-kernel/src/status.rs",
+    "crates/agent-kernel/src/tx.rs",
+    "crates/agent-kernel/src/decide/common.rs",
+    "crates/agent-kernel/src/decide/send.rs",
+    "crates/agent-kernel/src/decide/resume.rs",
+    "crates/agent-kernel/src/decide/prepared.rs",
+    "crates/agent-kernel/src/decide/model.rs",
+    "crates/agent-kernel/src/decide/gated.rs",
+    "crates/agent-kernel/src/wave.rs",
+    "crates/agent-kernel/src/decide/approval.rs",
+    "crates/agent-kernel/src/decide/tool_done.rs",
+    "crates/agent-kernel/src/decide/cancel.rs",
+    "crates/agent-kernel/src/decide/recover.rs",
+    "crates/agent-kernel/src/decide/custom.rs",
+    "crates/agent-kernel/src/view.rs",
+    "crates/agent-kernel/src/truncate.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/effects/exec.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/registration.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/anthropic.rs",
+    "crates/agent-std/src/provider/sse.rs",
+    "crates/agent-std/src/provider/classify.rs",
+    "crates/agent-std/src/provider/retry.rs",
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_blobs.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-std/src/env/os_spawn.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-std/src/tools/write.rs",
+    "crates/agent-std/src/tools/edit.rs",
+    "crates/agent-std/src/tools/bash.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/compact/summary.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/run.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/open.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/oneshot.rs"
+   ],
+   "reqs": [
+    "C5",
+    "G6",
+    "G15",
+    "C1"
+   ],
+   "cases": [
+    {
+     "name": "yes_no",
+     "given": "无（直接调 agent_cli::interactive::yes_no）",
+     "when": "依次给 \"y\"、\"Y\"、\"yes\"、\" YES \"、\"n\"、\"No\"、\"no\\n\"、\"\"、\"maybe\"、\"ye\"、\"yess\"",
+     "then": "依次 Some(true)、Some(true)、Some(true)、Some(true)、Some(false)、Some(false)、Some(false)、None、None、None、None"
+    },
+    {
+     "name": "two_turns",
+     "given": "config.toml、models.toml 照 {#cli-tests-fake}；脚本 = [文字 `one` 一轮, 文字 `two` 一轮]",
+     "when": "openagent，stdin 写 \"first\\nsecond\\n\" 后关掉",
+     "then": "退出码 0；stdout == \"> one\\n> two\\n> \"；requests().len() == 2"
+    },
+    {
+     "name": "crlf_and_blank_lines",
+     "given": "脚本 = [文字 `ok` 一轮]",
+     "when": "openagent，stdin 写 \"\\n   \\nhi\\r\\n\" 后关掉",
+     "then": "退出码 0；stdout == \"> > > ok\\n> \"；requests().len() == 1；requests()[0].body_text 含 \"hi\"，不含 \"hi\\\\r\""
+    },
+    {
+     "name": "approve_y",
+     "given": "脚本 = [调 write、参数 {\"path\":\"a.txt\",\"content\":\"hi\"} 的一轮, 文字 `done` 一轮]",
+     "when": "openagent，stdin 写 \"write it\\ny\\n\" 后关掉",
+     "then": "退出码 0；<work>/a.txt 的内容是 \"hi\"；stdout 含 \"[approval] call c\" 和 \" wants to run write\\n\"，\"approve? [y/n] \" 恰好出现 1 次；requests().len() == 2"
+    },
+    {
+     "name": "reject_n",
+     "given": "脚本 = [调 write 的一轮（同 approve_y）, 文字 `ok` 一轮]",
+     "when": "openagent，stdin 写 \"write it\\nn\\n\" 后关掉",
+     "then": "退出码 0；<work>/a.txt 不存在；stdout 含 \"] denied\\n\"；requests().len() == 2"
+    },
+    {
+     "name": "reask",
+     "given": "同 approve_y",
+     "when": "openagent，stdin 写 \"write it\\nmaybe\\nY\\n\" 后关掉",
+     "then": "退出码 0；\"approve? [y/n] \" 恰好出现 2 次；\"[approval] call\" 恰好出现 1 次；<work>/a.txt 的内容是 \"hi\""
+    },
+    {
+     "name": "eof_at_approval",
+     "given": "脚本 = [调 write 的一轮]",
+     "when": "openagent，stdin 写 \"write it\\n\" 后关掉",
+     "then": "退出码 2；<work>/a.txt 不存在；requests().len() == 1"
+    },
+    {
+     "name": "chat_is_not_approval",
+     "given": "脚本 = [调 write 的一轮]；先跑 openagent --session-id s1 -p \"write it\"（退出码 2）",
+     "when": "openagent --resume s1，stdin 写 \"yes do it\\n\" 后关掉",
+     "then": "退出码 2；stdout 里 \"approve? [y/n] \" 出现 2 次（\"yes do it\" 认不出，再问一次，然后 EOF）；<work>/a.txt 不存在；requests().len() == 1"
+    },
+    {
+     "name": "ended_and_budget",
+     "given": "(a) 脚本 = [文字 `hi` 一轮]，先跑 openagent --session-id s3 -p hello 和 openagent --resume s3 --end；(b) 另一个服务器，<work>/a.txt 内容 \"x\"，脚本 = [调 read、参数 {\"path\":\"a.txt\"} 的一轮]",
+     "when": "(a) openagent --resume s3，stdin 直接关掉；(b) openagent --max-steps 1，stdin 写 \"read it\\n\" 后关掉",
+     "then": "(a) 退出码 8，stderr 最后一行 == \"openagent: session 's3' has ended\"；(b) 退出码 5，取 stderr 第一行 \"openagent: session <id>\" 里的 <id>，stderr 最后一行 == \"openagent: session '<id>' stopped at its step limit; continue with --resume <id> --continue --max-steps <n>\"，requests().len() == 1"
+    },
+    {
+     "name": "interrupted_then_continue",
+     "given": "脚本 = [认证失败一轮（401）, 文字 `ok` 一轮]",
+     "when": "openagent，stdin 写 \"hi\\nagain\\n\" 后关掉",
+     "then": "退出码 0；stdout 含 \"[error Auth] \"，以 \"ok\\n> \" 结尾；requests().len() == 2（第二句话先 Send、再自动 Resume{Continue}）"
+    },
+    {
+     "name": "unix_ctrl_c",
+     "given": "tests/os_interactive_signals.rs，#[cfg(unix)]；(a) 脚本 = [一直不回的一轮, 文字 `ok` 一轮]；(b) 新服务器，脚本为空",
+     "when": "(a) spawn openagent（stdin 管道开着），写 \"hi\\n\"，轮询到 requests().len() == 1，kill -INT <pid>，等 stdout 出现 \"[interrupted: cancelled]\\n> \"，再写 \"again\\n\"，关 stdin；(b) spawn openagent，等 stdout 出现 \"> \"，kill -INT <pid>",
+     "then": "(a) 退出码 0，stdout 以 \"ok\\n> \" 结尾，requests().len() == 2；(b) 5 秒内退出，退出码 0（停在空闲），requests().len() == 0"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test interactive",
+   "green_cmd": "cargo test -p agent-cli --test interactive",
+   "notes": "interactive::run 收 Feed（run.rs 已经开好会话、Feed::start 过、需要时先续过预算）：会话编号用 feed.id()；打印由 Feed 按 seq 判断（续开的会话不重打历史），这里不看 at_ms；发命令用 feed.send、feed.resume，提示和批准提示写到 feed.sink()；在提示符和 approve? [y/n] 上和读输入一起 select! 等 feed.stop_signal()。feed.asks、feed.tool_call 返回借用，写提示之前先复制出来。批准提示用 print::approval_prompt，问句 approve? [y/n] 。可移植：临时目录照 {#cli-tests-spawn} 的 TempDir 自己建，路径都由它拼，比路径前先过 agent_runtime::os::real_path；不用 cfg 关测试，只在 Unix 上有意义的放 tests/os_*.rs；不调 set_var、remove_var，环境变量只设在子进程的 Command 上；比较子进程输出前去掉 \\r。 假模型服务器：每个测试以 server.stop().assert_script_exactly_used() 结尾，另断言 server.requests().len()（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；不和暂停的时钟一起用；SSE 的块照 {#cli-tests-fake} 的模板写。 读 stdout 等某段文字出现时另开线程读管道，主线程轮询（每 20 ms，最多 10 秒）。合并前 cargo test -p agent-cli --test os_interactive_signals 也要过。"
+  }
+ ]
+}

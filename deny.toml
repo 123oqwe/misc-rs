@@ -1,0 +1,60 @@
+# cargo-deny 的配置（docs/04-spec/16-ci-and-gates.md#ci 的 deny 作业：cargo deny --locked check）。
+#
+# 没有在 CI 上实跑过。键名对着 cargo-deny 的官方文档写（2026-12-10 查的，CI 装的是 0.22.3）。
+# 许可证清单按 Cargo.lock 里各包声明的许可证列：本机缓存里有源码的包逐个核过；
+# 只在 Windows、Android、wasm 上才用的几十个包本机没有源码，许可证没核过，CI 第一次跑时缺哪个再加。
+
+[graph]
+# 只看发布和测试用到的目标（docs/02-architecture.md 第 16 节的平台表）；别的平台才有的依赖不算。
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+# 测试件（testkit 特性）带进来的依赖也查。
+all-features = true
+
+[advisories]
+# 有已知漏洞的版本报错（cargo-deny 的默认）；不再维护、不安全的只看本仓库直接用的包（默认值 workspace）。
+# 要放过某一条，加进 ignore，写上编号和理由：ignore = [{ id = "RUSTSEC-0000-0000", reason = "<为什么>" }]
+ignore = []
+
+[licenses]
+# 本仓库的四个包不发布（[workspace.package] publish = false），不查它们自己的许可证。
+private = { ignore = true }
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-3-Clause",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+confidence-threshold = 0.93
+
+[bans]
+# 同一个包的多个版本：只提醒，不报错（Windows 的几个系统接口包常见多版本）。
+multiple-versions = "warn"
+# 版本写 * 的依赖报错；本仓库包之间的 path 依赖不算（只对不发布的包放行）。
+wildcards = "deny"
+allow-wildcard-paths = true
+# TLS 只用 rustls（docs/02-architecture.md 第 9 节 SEC10）：依赖图里不许出现系统的 TLS 库。
+# 根证书照旧取系统的：rustls-native-certs 带进来的 openssl-probe、schannel、security-framework 只用来找证书，不在禁止之列。
+deny = [
+    { crate = "openssl", use-instead = "rustls" },
+    { crate = "openssl-sys", use-instead = "rustls" },
+    { crate = "native-tls", use-instead = "rustls" },
+]
+
+[sources]
+# 只许从 crates.io 拿依赖，不许 git 依赖和别的源。
+unknown-registry = "deny"
+unknown-git = "deny"

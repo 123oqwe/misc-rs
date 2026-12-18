@@ -1,0 +1,4 @@
+# 只管测试数据（docs/05-runbook.md 1.1 第 8 项）：改了各包 tests/data/ 下的文件，要 owner 批准。
+# 别的冻结文件靠 docs/tasks/frozen.json 和 CI 拦，不写在这里。
+# OWNER_GITHUB_USERNAME 换成 owner 的 GitHub 用户名，再合并 P0-G05。
+/crates/*/tests/data/ @OWNER_GITHUB_USERNAME

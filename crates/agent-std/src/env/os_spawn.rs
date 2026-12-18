@@ -1,0 +1,67 @@
+//! 本地执行环境起子进程的地方（STD2、D5）。归卡，骨架里是 `todo!()`。本包只有这个文件能写 `cfg`（X26）。
+//!
+//! - 找程序在 `local_exec`（它要接根目录、要用 shell 的路径），`spawn_tree` 收到的 `program` 已经是绝对路径。
+//! - 用 `process-wrap` 把子进程放进一个新的进程组（Unix）或一个作业对象（Windows），取消、超时时结束整棵进程树（D5）。
+//!   Unix 上给进程组发信号；Windows 没有温和的信号，直接结束整个作业对象。
+//! - `process-wrap` 在 Unix 上“丢掉就杀”只杀直接的子进程，孙进程还活着：这里自己包一层（`ProcessTree`），任何路径（正常
+//!   结束、取消、超时、所在的任务被中止）下都整组杀掉。
+//! - shell 一退出，这条命令就算结束；组里（作业对象里）还活着的进程一并杀掉，只等领头的进程，不等整组退出。
+//! - `process-wrap` 的类型按系统分，调用处要带 `cfg`，所以这些代码只写在这个文件里（X26）。
+
+use std::ffi::OsString;
+use std::path::Path;
+
+use process_wrap::tokio::ChildWrapper;
+
+/// 一棵进程树：领头的进程加它的进程组（Unix）或作业对象（Windows）（STD2、D5）。丢掉时整组杀掉。
+pub struct ProcessTree {
+    /// process-wrap 包过一层的子进程。
+    #[allow(dead_code, reason = "骨架：下面几个方法补上之后读它")]
+    child: Box<dyn ChildWrapper>,
+}
+
+impl ProcessTree {
+    /// 取走领头进程的标准输入；已经取走过是 `None`。
+    pub fn take_stdin(&mut self) -> Option<tokio::process::ChildStdin> {
+        todo!()
+    }
+
+    /// 取走领头进程的标准输出；已经取走过是 `None`。
+    pub fn take_stdout(&mut self) -> Option<tokio::process::ChildStdout> {
+        todo!()
+    }
+
+    /// 取走领头进程的标准错误；已经取走过是 `None`。
+    pub fn take_stderr(&mut self) -> Option<tokio::process::ChildStderr> {
+        todo!()
+    }
+
+    /// 只等领头的进程；再调返回同一个结果。
+    pub async fn wait_leader(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        todo!()
+    }
+
+    /// 整组杀掉；组里已经没有进程或杀不了都不报错。
+    pub fn kill_tree(&mut self) {
+        todo!()
+    }
+}
+
+impl Drop for ProcessTree {
+    /// 整组杀掉（`kill_tree`）：process-wrap 的 kill-on-drop 只杀直接的子进程，孙进程活着。
+    fn drop(&mut self) {
+        self.kill_tree()
+    }
+}
+
+/// 起一棵进程树（STD2、D5）：`program` 已经是绝对路径（`local_exec` 找好）；`args` 原样交给它；工作目录是 `cwd`；环境变量只有
+/// `env` 里的（调用方已经按 G11 的白名单挑好）；标准输入、输出、错误都是管道。
+pub fn spawn_tree(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &[(OsString, OsString)],
+) -> std::io::Result<ProcessTree> {
+    let _ = (program, args, cwd, env);
+    todo!()
+}

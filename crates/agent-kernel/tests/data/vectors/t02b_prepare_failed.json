@@ -1,0 +1,1009 @@
+{
+ "generated_by": "model/gen_vectors.py（参考模型 model/kernel_model.py）",
+ "rule": "T2b",
+ "model_fn": "t2b_prepare_failed",
+ "rust_file": "src/decide/prepared.rs",
+ "branches": {
+  "T2b.ended": 1,
+  "T2b.stale_phase": 6,
+  "T2b.stale_epoch": 1,
+  "T2b.usage": 2,
+  "T2b.failed": 3
+ },
+ "vectors": [
+  {
+   "name": "Idle：T2b.stale_phase（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000001,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Model：T2b.usage > T2b.failed",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000002,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30
+       }
+      },
+      {
+       "v": 1,
+       "seq": 4,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "Prepare",
+          "message": "hook failed"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Model：T2b.stale_epoch（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1001,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000002,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Model：T2b.failed（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000002,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "Prepare",
+          "message": "hook failed"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "AwaitApproval：T2b.stale_phase（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 5,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Exec：T2b.stale_phase（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Paused}：T2b.stale_phase（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Budget}：T2b.stale_phase（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 8,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Interrupted}：T2b.stale_phase（合成输入）",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 3,
+    "message": "hook failed"
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Ended：T2b.ended",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Ended"
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "rejected": "Ended"
+   }
+  },
+  {
+   "name": "PrepareFailed 带用量：先落 Usage，再落 Failed{Prepare}",
+   "rule": "T2b",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "PrepareFailed",
+    "epoch": 1,
+    "message": "hook failed",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000002,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30
+       }
+      },
+      {
+       "v": 1,
+       "seq": 4,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "Prepare",
+          "message": "hook failed"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  }
+ ]
+}

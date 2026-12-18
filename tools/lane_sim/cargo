@@ -1,0 +1,3 @@
+#!/bin/bash
+# 假的 cargo（tools/lane_sim/run.sh 用）：记下参数，一律成功。
+echo "cargo $*" >>"$SIM/state/cargo.log"; exit 0

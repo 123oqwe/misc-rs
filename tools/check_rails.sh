@@ -1,0 +1,192 @@
+#!/bin/sh
+# 仓库的栏杆：全部 grep 类的检查，加内核的依赖白名单对比（docs/04-spec/16-ci-and-gates.md#ci 的 rails 作业）。
+# CI 的 rails 作业和执行机（tools/lane.sh）都调它。
+#
+# 没有在 CI 上实跑过。本机用 sh -n 和 shellcheck 查过语法；不用 cargo 的规则在本机预演里跑过（docs/06-topology.md 4.1），两条用 cargo tree 的在本机对交付目录跑过一次（2026-12-14，通过）。
+#
+# 用法（在哪个目录跑都行，脚本自己切到仓库根目录）：
+#   sh tools/check_rails.sh             每个 PR 都查的那些
+#   sh tools/check_rails.sh --gate g1   另加门槛 G1 的五条（只在过门槛 G1 时跑，不进每个 PR 的 CI）
+#
+# 要用的命令：cargo（两条检查用 cargo tree）、grep、find、sed、sort、diff、awk；
+# 冻结文件那条另要 python3（docs/tasks/frozen.json 在的时候才查）。
+# grep 用到 -r、-I、--include、--exclude-dir：GNU grep（Linux）和 BSD grep（macOS）都有。
+#
+# 每条检查失败时打印：违反哪条（规则名和一句说明），下面每行是 文件:行号:那一行。
+# 退出码：0 全过；1 有违反；2 用法错，或者某条检查自己跑不起来（例如没有 cargo）。
+
+set -u
+
+usage() {
+  echo "usage: sh tools/check_rails.sh [--gate g1]" >&2
+  exit 2
+}
+
+gate=
+case "${1:-}" in
+  "") [ $# -le 1 ] || usage ;;
+  --gate)
+    [ $# -eq 2 ] || usage
+    [ "$2" = g1 ] || usage
+    gate=g1
+    ;;
+  *) usage ;;
+esac
+
+cd "$(dirname "$0")/.." || exit 2
+
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 2' HUP INT TERM
+
+status=0
+
+# 记一条违反：$1 规则名，$2 一句说明，$3 命中的文件（每行一条，空文件表示没违反）。
+report() {
+  if [ -s "$3" ]; then
+    [ "$status" -eq 2 ] || status=1
+    echo "violation [$1]: $2"
+    sed 's|^\./||; s|^|  |' "$3"
+  fi
+}
+
+# 某条检查自己跑不起来：退出码记成 2（已经是 1 的也改成 2，让人先看这一条）。
+broken() {
+  echo "error [$1]: $2" >&2
+  status=2
+}
+
+# 1. 内核的依赖白名单：cargo tree 的输出（去掉版本号、去重、排序）和 crates/agent-kernel/deps.allow 逐行一致。
+if cargo tree -p agent-kernel -e normal --prefix none --locked >"$tmp/tree" 2>"$tmp/tree.err"; then
+  sed 's/ .*//' "$tmp/tree" | grep -v -e '^agent-kernel$' -e '^$' | sort -u >"$tmp/deps"
+  sort -u crates/agent-kernel/deps.allow >"$tmp/allow"
+  if ! diff "$tmp/allow" "$tmp/deps" >"$tmp/diff"; then
+    sed -n 's/^< \(.*\)/crates\/agent-kernel\/deps.allow: listed but not a dependency: \1/p; s/^> \(.*\)/crates\/agent-kernel\/Cargo.toml: dependency not in deps.allow: \1/p' "$tmp/diff" >"$tmp/hits"
+    report kernel-deps "the dependency closure of agent-kernel must equal crates/agent-kernel/deps.allow (cargo tree -p agent-kernel -e normal --prefix none --locked)" "$tmp/hits"
+  fi
+else
+  cat "$tmp/tree.err" >&2
+  broken kernel-deps "cargo tree -p agent-kernel -e normal --prefix none --locked failed"
+fi
+
+# 2. 全工作区不许开 serde_json/preserve_order：清单里（注释不算）不写，依赖图里也没有这个特性（可能是别的包打开的）。
+find . -name Cargo.toml -not -path './target/*' -not -path './.git/*' -exec grep -nHE '^[^#]*preserve_order' {} + >"$tmp/hits" 2>/dev/null
+if cargo tree --workspace --all-features --target all -e features -i serde_json --locked >"$tmp/ftree" 2>"$tmp/ftree.err"; then
+  grep -n 'preserve_order' "$tmp/ftree" | sed 's|^|cargo tree -e features -i serde_json:|' >>"$tmp/hits"
+else
+  cat "$tmp/ftree.err" >&2
+  broken preserve-order "cargo tree --workspace --all-features --target all -e features -i serde_json --locked failed"
+fi
+report preserve-order "serde_json/preserve_order must not be enabled anywhere in the workspace" "$tmp/hits"
+
+# 3. 内核不用 std：crates/agent-kernel/src/ 里没有 extern crate std。
+: >"$tmp/hits"
+if [ -d crates/agent-kernel/src ]; then
+  grep -rn --include='*.rs' 'extern crate std' crates/agent-kernel/src >"$tmp/hits"
+fi
+report kernel-no-std "no 'extern crate std' in crates/agent-kernel/src/" "$tmp/hits"
+
+# 4. 内核的 lint 栏杆还在 lib.rs 里（占位的 lib.rs 跳过：P0-G02 之前只有一行占位）。
+: >"$tmp/hits"
+lib=crates/agent-kernel/src/lib.rs
+if [ -f "$lib" ] && ! grep -qx '//! 占位：真内容由后面的骨架 PR 换上。' "$lib"; then
+  for want in '#![no_std]' '#![forbid(unsafe_code)]' 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
+    'clippy::expect_used' 'clippy::panic' 'clippy::indexing_slicing'; do
+    grep -qF "$want" "$lib" || echo "$lib: missing $want" >>"$tmp/hits"
+  done
+fi
+report kernel-lints "crates/agent-kernel/src/lib.rs keeps #![no_std], #![forbid(unsafe_code)] and the five clippy denies" "$tmp/hits"
+
+# 5. 工具和扩展不直接碰文件系统、不直接起进程：crates/*/src/tools/ 和 crates/*/src/ext/ 里没有这四样。
+: >"$tmp/hits"
+for d in crates/*/src/tools crates/*/src/ext; do
+  [ -d "$d" ] || continue
+  grep -rnE --include='*.rs' 'std::fs|tokio::fs|std::process|tokio::process' "$d" >>"$tmp/hits"
+done
+report tools-ext-io "no std::fs, tokio::fs, std::process, tokio::process in crates/*/src/tools/ and crates/*/src/ext/ (go through the Env trait)" "$tmp/hits"
+
+# 6. 平台相关的写法只在 os.rs、os_*.rs 里：别的 .rs 文件里没有按系统分的 cfg，也没有 std::os::。
+: >"$tmp/hits"
+if [ -d crates ]; then
+  find crates -type f -name '*.rs' ! -name os.rs ! -name 'os_*.rs' -not -path '*/target/*' \
+    -exec grep -nHE 'cfg(_attr)?!?\([^)]*(windows|unix|target_os|target_family)|std::os::' {} + >"$tmp/hits"
+fi
+report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, cfg(target_family, std::os::) only in files named os.rs or os_*.rs" "$tmp/hits"
+
+# 7. 仓库文件不引用裁决编号，也不引用设计期的工作目录（下面两个模式故意写成不会命中本文件自己的样子）。
+grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9_])N-[0-9][0-9]|裁决 *N-[0-9]' . >"$tmp/hits"
+report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
+grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits"
+report no-design-paths "repository files do not point into the design-time working directory" "$tmp/hits"
+
+# 8. 冻结文件里没有 todo!()、unimplemented!()（docs/tasks/frozen.json 在的时候才查，也就是从 P0-G05 起）。
+#    glob 的写法和 tools/plan.py 一样（* 不跨 /，** 跨目录），直接用它的 glob_re 和 walk_files。
+: >"$tmp/hits"
+if [ -f docs/tasks/frozen.json ]; then
+  if ! python3 -I -B - >"$tmp/hits" 2>"$tmp/py.err" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+root = pathlib.Path.cwd()
+sys.path.insert(0, str(root / "tools"))
+from plan import glob_re, walk_files  # noqa: E402
+
+globs = [glob_re(e["glob"]) for e in json.loads((root / "docs/tasks/frozen.json").read_text(encoding="utf-8"))["frozen"]]
+stub = re.compile(r"\btodo!\s*\(|\bunimplemented!\s*\(")
+for p in sorted(walk_files(root)):
+    if not p.endswith(".rs") or not any(g.fullmatch(p) for g in globs):
+        continue
+    for n, line in enumerate((root / p).read_text(encoding="utf-8").splitlines(), 1):
+        if stub.search(line):
+            print(f"{p}:{n}:{line}")
+PY
+  then
+    cat "$tmp/py.err" >&2
+    broken frozen-stubs "python3 could not read docs/tasks/frozen.json"
+  fi
+fi
+report frozen-stubs "files listed in docs/tasks/frozen.json contain no todo!() and no unimplemented!()" "$tmp/hits"
+
+# 9. 测试只写在各包的 tests/ 目录：crates/*/src/ 里没有按 test 分的 cfg（cfg(test)、cfg(not(test))、
+#    cfg(any(test, <别的条件>))、cfg_attr(not(test), <属性>)、cfg!(test) 都算；cfg(feature = "testkit") 不算）。
+: >"$tmp/hits"
+for d in crates/*/src; do
+  [ -d "$d" ] || continue
+  grep -rnE --include='*.rs' 'cfg(_attr)?!?\((.*[(, ])?test[,)]' "$d" >>"$tmp/hits"
+done
+report no-cfg-test "no cfg(test) under crates/*/src/ (tests live in each crate's tests/ directory and use the public API)" "$tmp/hits"
+
+# 门槛 G1 另加的五条。
+if [ "$gate" = g1 ]; then
+  : >"$tmp/hits"
+  [ ! -d crates ] || grep -rnF --include='*.rs' 'todo!(' crates >"$tmp/hits"
+  report g1-todo "no todo!() in any .rs file under crates/" "$tmp/hits"
+
+  : >"$tmp/hits"
+  [ ! -d crates ] || grep -rnF --include='*.rs' 'this command is not available in this build' crates >"$tmp/hits"
+  report g1-phase0-message "the Phase 0 placeholder message is gone from every .rs file under crates/" "$tmp/hits"
+
+  : >"$tmp/hits"
+  [ ! -d crates ] || grep -rnE --include='*.rs' 'reason *= *"[^"]*(骨架|桩)' crates >"$tmp/hits"
+  report g1-skeleton-allow "no lint allow or expect whose reason says it is for the skeleton or a stub" "$tmp/hits"
+
+  grep -n 'unused_dependencies *= *"allow"' Cargo.toml >"$tmp/hits"
+  report g1-unused-deps "Cargo.toml no longer has unused_dependencies = \"allow\"" "$tmp/hits"
+
+  version=$(awk -F'"' '/^\[/ { in_pkg = ($0 == "[workspace.package]") } in_pkg && /^version *=/ { print $2; exit }' Cargo.toml)
+  : >"$tmp/hits"
+  case "$version" in
+    0.1.[0-9]*) ;;
+    *) echo "Cargo.toml: [workspace.package] version is '$version', expected 0.1.x" >"$tmp/hits" ;;
+  esac
+  report g1-version "the workspace version is 0.1.x when gate G1 is passed" "$tmp/hits"
+fi
+
+if [ "$status" -eq 0 ]; then
+  echo "check_rails: all checks passed${gate:+ (gate $gate)}"
+fi
+exit "$status"

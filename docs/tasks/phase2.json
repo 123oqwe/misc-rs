@@ -1,0 +1,1694 @@
+{
+ "area": "phase2",
+ "tasks": [
+  {
+   "id": "P2-G01",
+   "title": "Phase 2 骨架：钉依赖、建桩和资产、加 parent 字段和 golden、改冻结的入口文件",
+   "phase": 2,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [],
+   "creates": [
+    "crates/agent-std/prompts/coding.md",
+    "crates/agent-std/prompts/tools/grep.md",
+    "crates/agent-std/prompts/tools/find.md",
+    "crates/agent-std/prompts/tools/ls.md",
+    "crates/agent-std/prompts/tools/agent.md",
+    "crates/agent-std/src/config/roles.rs",
+    "crates/agent-std/src/config/commands.rs",
+    "crates/agent-std/src/config/packs.rs",
+    "crates/agent-std/src/tools/grep.rs",
+    "crates/agent-std/src/tools/find.rs",
+    "crates/agent-std/src/tools/ls.rs",
+    "crates/agent-std/src/tools/agent.rs",
+    "crates/agent-std/src/ext/agents.rs",
+    "crates/agent-kernel/tests/data/golden/v1/child_session.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/child_session.expect.json",
+    "evals/coding/**"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-skeleton",
+    "docs/04-spec/14-phase2.md#p2-increments",
+    "docs/04-spec/14-phase2.md#p2-parent",
+    "docs/04-spec/14-phase2.md#p2-runtime-fields",
+    "docs/04-spec/14-phase2.md#p2-profiles"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "新文件都在",
+     "given": "P2-G01 的分支",
+     "when": "列出 16.1 表里的文件",
+     "then": "每个都存在；资产文件的正文和 14-phase2.md 里的原文逐字相同；crates/agent-std/src/config/roles.rs 里有 pub fn intro(role: &Role) -> Option<String>（文档注释照 14-phase2.md 8.2），函数体 todo!()，和 parse、scan 一样归 P2-S04；crates/agent-std/src/ext/agents.rs 里 Agents::new 的参数正好是 roles、profiles、description 三个，没有 ro_roots（子会话的只读根由扩展在 assemble 时从 AssembleCtx.ro_roots 拿，14-phase2.md 9.2）；registration.rs 里的登记是 Agents::new(<roles 的副本>, <profiles 的副本>, <prompts 的 tools/agent>)"
+    },
+    {
+     "name": "依赖钉死",
+     "given": "根 Cargo.toml",
+     "when": "看 [workspace.dependencies]",
+     "then": "有 grep-searcher、grep-regex、grep-matcher、ignore，版本写死；Cargo.lock 已更新；[workspace.lints.cargo] 有 unused_dependencies = \"allow\"，上一行注释是 骨架期间；本 phase 的门去掉"
+    },
+    {
+     "name": "parent 字段",
+     "given": "crates/agent-kernel/src/event.rs、codec.rs",
+     "when": "cargo test -p agent-kernel --test codec_roundtrip",
+     "then": "通过；EventBody::SessionStarted 有 parent: Option<Parent>，带 #[serde(default, skip_serializing_if = \"Option::is_none\")]，KnownEventBody 同样有"
+    },
+    {
+     "name": "运行时字段",
+     "given": "runtime.rs、traits.rs、registry.rs、agent-std 的 config/layers.rs、agent-cli 的 print.rs",
+     "when": "编译全工作区",
+     "then": "SessionConfig.parent、HookCtx.parent、Layer::Pack{name} 都在；所有 SessionConfig 字面量、testkit::hook_ctx 和运行时自己造的 HookCtx 字面量（effects/prepare.rs、effects/gate.rs、ingest.rs、driver.rs，以 grep -rn \"HookCtx {\" crates/ 为准）补了 parent: None；Layer 的 derive 是 Debug, Clone, PartialEq, Eq，不再是 Copy，从 &LayerDir、&Source 按值取 layer 的地方（至少 config/loader.rs、config/skills.rs，以 grep -rn \"\\.layer\" crates/ 为准）改成 .clone()，按值 match Layer 时 Pack 那一支写 Pack{..}；对 Layer 做穷尽 match 的三处补了 Pack 一支（14-phase2.md 16.2 第 9 条）：registry.rs 的 Table::overlay 把 File{layer: Pack{..}} 算可信，config/layers.rs 的 LayerDir::trusted() 对 Pack{..} 是 true，agent-cli/src/print.rs 把 File{layer: Pack{name: \"rust-team\"}, path: \"/g/packs/rust-team/agents/reviewer.md\"} 写成 pack rust-team /g/packs/rust-team/agents/reviewer.md；grep -rn \"Layer::\" crates/ 查到的别的穷尽 match 也补了；cargo check --all-targets 0 错误 0 警告"
+    },
+    {
+     "name": "close",
+     "given": "runtime.rs、handles.rs、testkit/ctx.rs",
+     "when": "编译全工作区；用 testkit 造的 tool_ctx 调 ctx.rt.close(&\"k1\")",
+     "then": "Session::close、RuntimeHandle::close 在，签名照 14-phase2.md 1.6；RuntimeLink 有 close；runtime.rs 里两个 close 的函数体是 todo!()；测试件返回 Err(NotOpen{id: \"k1\"})，不 panic"
+    },
+    {
+     "name": "register 不 panic",
+     "given": "任意一份 Config",
+     "when": "agent_std::register(&mut reg, &cfg, dir)",
+     "then": "返回 Ok；tools 表的名字是 bash、edit、find、grep、ls、read、write；extensions 表是 agents、instructions、mcp、permissions、skills"
+    },
+    {
+     "name": "Phase 1 不变红",
+     "given": "主干上 Phase 1 的全部测试",
+     "when": "cargo test 全工作区（CI）",
+     "then": "全部通过；写死了登记名字清单和内置资产内容的 Phase 1 测试已按 16.2 第 7 条更新：std_register.rs 的 code_tables_names、ext_and_others_names；config_prompts.rs 的 six_names 的键正好是 [\"coding\", \"compact\", \"system\", \"tools/agent\", \"tools/bash\", \"tools/edit\", \"tools/find\", \"tools/grep\", \"tools/ls\", \"tools/read\", \"tools/write\"]；config_profiles.rs 的 builtin_default_content、builtin_readonly_content 的 rule 末尾多一条 Rule{tools: [\"*\"], effect: Some([ReadOnly]), paths: None, access: None, verdict: Allow}"
+    },
+    {
+     "name": "自带权限档",
+     "given": "profiles/default.toml、readonly.toml",
+     "when": "看末尾",
+     "then": "各多一条规则：tools = [\"*\"]、effect = [\"ReadOnly\"]、verdict = \"allow\"；规则 1 不动"
+    },
+    {
+     "name": "冻结清单",
+     "given": "docs/tasks/frozen.json",
+     "when": "看条目",
+     "then": "16.1 表里标“冻结”的文件都有一条，by 是 P2-G01"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
+   "green_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
+   "reqs": [
+    "R2-1",
+    "R2-2",
+    "R2-3",
+    "S6",
+    "G9"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 骨架卡不查两次提交。桩里只有 new、name、纯数据类型是真的（register() 每次开会话都跑，构造函数不能 panic）；spec、inspect、run 和钩子用 todo!()；config/roles.rs 的 parse、scan、intro 也是 todo!()（intro 的签名照 14-phase2.md 8.2）。改的已有文件里有 crates/agent-cli/src/print.rs：Layer 加了 Pack{name} 之后，写来源的 match 要补 File{layer: Pack{name}, path} → pack <name> <path> 那一支，不然 Phase 1 的代码编不过；registry.rs 的 Table::overlay、config/layers.rs 的 LayerDir::trusted() 同理，可信度和 Global 一样（14-phase2.md 16.2 第 9 条）。Layer 的 derive 去掉 Copy（Pack 带 String），Phase 1 里从引用按值取 layer 的地方（至少 config/loader.rs、config/skills.rs）改成 .clone()，按值 match 时写 Pack{..}（16.2 第 9 条）。HookCtx 加了 parent，运行时自己造的 HookCtx 字面量（effects/prepare.rs、effects/gate.rs、ingest.rs、driver.rs）也补 parent: None，真值由 P2-R01 填（14-phase2.md 1.2 第 5 条、16.2 第 4 条）。同一个 PR 里除了 std_register.rs 的两个用例，还要更新 config_prompts.rs 的 six_names（P1-S05，内置提示词表从 6 项变成 11 项）和 config_profiles.rs 的 builtin_default_content、builtin_readonly_content（P1-S03，自带权限档多了规则 2），新的期望值见 16.2 第 7 条。child_session 的两个文件由 model/gen_golden.py 加一个场景后生成，不手写；别的 golden 重跑后逐字不变。red_cmd、green_cmd 是同一条：骨架 PR 合并时它必须绿。"
+  },
+  {
+   "id": "P2-X01",
+   "title": "golden：带 parent 的子会话日志能读能写、老日志不受影响",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-kernel/tests/golden_parent.rs"
+   ],
+   "fixtures": [
+    "crates/agent-kernel/tests/data/golden/v1/child_session.jsonl",
+    "crates/agent-kernel/tests/data/golden/v1/child_session.expect.json"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-parent",
+    "docs/04-spec/14-phase2.md#p2-no-bump"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "新 golden",
+     "given": "golden/v1/child_session.jsonl",
+     "when": "run_golden(\"child_session\")",
+     "then": "通过"
+    },
+    {
+     "name": "读 parent",
+     "given": "14-phase2.md 1.1 第 4 条那一行 JSON",
+     "when": "serde_json 解析成 Event",
+     "then": "body 是 SessionStarted，parent == Some(Parent{session: SessionId(\"p1\"), call: CallId(\"c3_0\"), depth: 1})"
+    },
+    {
+     "name": "写回逐字相同",
+     "given": "同用例 `读 parent` 的 given，按它的 when 解析出的 Event",
+     "when": "序列化成紧凑 JSON",
+     "then": "和输入的那一行逐字相同"
+    },
+    {
+     "name": "没有 parent",
+     "given": "同一行去掉 ,\"parent\":{…} 这一段（测试里写出完整的一行）",
+     "when": "解析再序列化",
+     "then": "parent == None；输出里没有 \"parent\" 这个键"
+    },
+    {
+     "name": "老 golden 照旧",
+     "given": "golden/v1 下 Phase 1 的 11 份：approval_edited_reject、approval_exec、budget_raise、chat_plain、compaction、crash_recover、end、stale_usage、stop_graceful_continue、stop_now_continue、tools_two_waves",
+     "when": "逐个 run_golden",
+     "then": "全部通过"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-kernel --test golden_parent",
+   "green_cmd": "cargo test -p agent-kernel --test golden_parent",
+   "reqs": [
+    "S6",
+    "R2-2"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 集成卡：只有测试，一次提交；测试失败说明 P2-G01 的字段或 golden 有错，另开修复卡。用 tests/common 里的 run_golden。"
+  },
+  {
+   "id": "P2-R01",
+   "title": "运行时：parent 写进第一条事件、重开后带进 HookCtx；工具 emit 的 owner 按来源填；close",
+   "phase": 2,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-runtime/tests/parent_field.rs",
+    "crates/agent-runtime/tests/session_close.rs"
+   ],
+   "trunk": true,
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-runtime-fields",
+    "docs/04-spec/14-phase2.md#p2-emit-owner",
+    "docs/04-spec/05-runtime-driver.md#assemble",
+    "docs/04-spec/04-runtime-contracts.md#ctx",
+    "docs/04-spec/14-phase2.md#p2-close"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/exec.rs"
+   ],
+   "cases": [
+    {
+     "name": "写进第一条事件",
+     "given": "真运行时 + MemStore + FakeProvider",
+     "when": "start(cfg)，cfg.parent = Some(Parent{session: \"p1\", call: \"c3_0\", depth: 1})",
+     "then": "日志第 1 条 SessionStarted.parent 等于它"
+    },
+    {
+     "name": "根会话不带",
+     "given": "真运行时 + MemStore + FakeProvider",
+     "when": "start(cfg)，cfg.parent = None",
+     "then": "第 1 条事件序列化后没有 \"parent\" 键"
+    },
+    {
+     "name": "钩子里看得到",
+     "given": "测试自己写的一个扩展，在钩子 1、2、4 里记下 ctx.parent",
+     "when": "子会话跑一轮带一个工具调用",
+     "then": "三个钩子记下的都是 Some(Parent{session: \"p1\", call: \"c3_0\", depth: 1})；根会话记下的都是 None"
+    },
+    {
+     "name": "重开之后还在",
+     "given": "同用例 `钩子里看得到` 的 given，做完它的 when 之后的子会话，丢掉运行时",
+     "when": "新建运行时，open 同一个 MemStore 里的这个会话，再 send 一轮",
+     "then": "钩子里的 ctx.parent 仍是 Some(Parent{session: \"p1\", call: \"c3_0\", depth: 1})"
+    },
+    {
+     "name": "扩展交出的工具",
+     "given": "测试扩展 x 在 assemble 里交出工具 t，t 的 run 里 ctx.emit(\"k\", {\"a\":1})",
+     "when": "会话里调一次 t",
+     "then": "日志里有 Custom{owner: \"x\", kind: \"k\", data: {\"a\":1}}"
+    },
+    {
+     "name": "工具表里的工具",
+     "given": "工具表里登记的工具 u，run 里 ctx.emit(\"k\", {})",
+     "when": "会话里调一次 u",
+     "then": "日志里有 Custom{owner: \"u\", kind: \"k\", data: {}}"
+    },
+    {
+     "name": "close 之后能重新 open",
+     "given": "真运行时 + MemStore + FakeProvider（脚本 1 条，文字 ok）；start 一个会话 s1，先订阅它（subscribe(1)），再 send 一条，照 05-runtime-driver.md#wait 等到结果 Settled{Idle}（接受点是 send 返回的 Ok(seq)；先 send 后订阅可能错过那条 Settled）",
+     "when": "session.close()",
+     "then": "订阅流正常结束（next() 返回 None，之前没有 Err(Stopped)）；句柄 status(&s1) 是 Err(NotOpen{id: s1})；close 之后立刻 open 同一个 MemStore 里的 s1 成功（不是 Locked）；FakeProvider 的 remaining() == 0"
+    },
+    {
+     "name": "close 不落事件",
+     "given": "同用例 `close 之后能重新 open` 的 given 里的 s1，关之前日志有 n 条事件",
+     "when": "close 之后读 MemStore 里 s1 的日志",
+     "then": "仍是 n 条"
+    },
+    {
+     "name": "在途的事等同进程被杀",
+     "given": "FakeProvider 的回答一直挂着（等到取消为止），send 之后会话在 Running",
+     "when": "session.close()，再 open s1",
+     "then": "open 走 Recover：重开后 status() 是 Interrupted{cause: Crashed}，和进程被杀后重开一样"
+    },
+    {
+     "name": "再 open 打开着的会话",
+     "given": "s1 在本进程里打开着",
+     "when": "runtime.open(<store>, s1, Overrides::default())",
+     "then": "Err(Store(Locked{..}))，原来那个会话照常能用"
+    },
+    {
+     "name": "关掉以后拿着的 Session",
+     "given": "s1 停在 Idle 后 session.close()，测试还拿着这个 Session",
+     "when": "status()；send(一条消息, None)；resume(Continue)；cancel(Now)；subscribe(1) 读到结束",
+     "then": "status() 是 Idle；三个命令都是 Err(Failed(Stopped{message: \"session closed\"}))；subscribe 的流第一项是 Err(Stopped{message: \"session closed\"})，然后是 None"
+    },
+    {
+     "name": "再关一次",
+     "given": "s1 已经 close 过；s9 从没打开",
+     "when": "session.close() 再调一次；句柄 close(&s1)；句柄 close(&s9)",
+     "then": "第二次 close 直接返回，什么都不做；两个句柄调用都是 Err(NotOpen{id})（id 依次是 s1、s9）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-runtime --features testkit --test parent_field --test session_close",
+   "green_cmd": "cargo test -p agent-runtime --features testkit --test parent_field --test session_close",
+   "reqs": [
+    "R2-2"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡：改的是 Phase 1 的卡已经做完的 runtime.rs、assemble.rs、driver.rs（parent 的读写、HookCtx 的填法、LiveEmitLink 的 owner）；P2-G01 在运行时自己造的 HookCtx 字面量（effects/prepare.rs、effects/gate.rs、ingest.rs、driver.rs）里先写了 parent: None，本卡换成 14-phase2.md#p2-runtime-fields 第 3 条的真值；写 P2-G01 留下的 Session::close、LiveRuntimeLink::close 的函数体（14-phase2.md#p2-close：收尾顺序和驱动循环退出时一样，只是订阅流正常结束、不带 Stopped；不落事件；返回时收尾已经做完）。Phase 1 的运行时如果已经按别的写法填 owner，照 14-phase2.md#p2-emit-owner 改。"
+  },
+  {
+   "id": "P2-S01",
+   "title": "find、ls 两个工具和共用的目录遍历（认 .gitignore、跳过隐藏项）",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/tools/find.rs",
+    "crates/agent-std/src/tools/ls.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/tools_search.rs"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#search-common",
+    "docs/04-spec/14-phase2.md#find",
+    "docs/04-spec/14-phase2.md#ls"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "按文件名找",
+     "given": "MemEnv 根目录 /work：Cargo.toml、src/a.rs、src/b/c.rs、.hidden/x.rs、target/t.rs，.gitignore 内容 target/",
+     "when": "find {\"pattern\":\"*.rs\"}",
+     "then": "Ok，文字 src/a.rs\\nsrc/b/c.rs"
+    },
+    {
+     "name": "带 / 的 glob",
+     "given": "MemEnv 根目录 /work：Cargo.toml、src/a.rs、src/b/c.rs、.hidden/x.rs、target/t.rs，.gitignore 内容 target/",
+     "when": "find {\"pattern\":\"src/*.rs\"}",
+     "then": "Ok，文字 src/a.rs"
+    },
+    {
+     "name": "跨目录的 glob",
+     "given": "MemEnv 根目录 /work：Cargo.toml、src/a.rs、src/b/c.rs、.hidden/x.rs、target/t.rs，.gitignore 内容 target/",
+     "when": "find {\"pattern\":\"src/**/*.rs\"}",
+     "then": "Ok，文字 src/a.rs\\nsrc/b/c.rs"
+    },
+    {
+     "name": "条数上限",
+     "given": "MemEnv 根目录 /work：Cargo.toml、src/a.rs、src/b/c.rs、.hidden/x.rs、target/t.rs，.gitignore 内容 target/",
+     "when": "find {\"pattern\":\"*.rs\",\"limit\":1}",
+     "then": "Ok，文字 src/a.rs\\n[stopped at 1 results; narrow the pattern or the path]"
+    },
+    {
+     "name": "找不到",
+     "given": "MemEnv 根目录 /work：Cargo.toml、src/a.rs、src/b/c.rs、.hidden/x.rs、target/t.rs，.gitignore 内容 target/",
+     "when": "find {\"pattern\":\"*.py\"}",
+     "then": "Ok，文字 No files found"
+    },
+    {
+     "name": "坏的 glob",
+     "given": "无",
+     "when": "find 的 inspect {\"pattern\":\"a[\"}",
+     "then": "Err，以 invalid glob:  开头"
+    },
+    {
+     "name": "参数检查",
+     "given": "无",
+     "when": "find 的 inspect：{\"pattern\":1}；{\"x\":1,\"pattern\":\"a\"}；{}",
+     "then": "依次 Err(\"pattern must be a string\")、Err(\"unknown argument: x\")、Err(\"missing required argument: pattern\")"
+    },
+    {
+     "name": "inspect 的结果",
+     "given": "无",
+     "when": "find 的 inspect {\"pattern\":\"*.rs\",\"path\":\"src\"}",
+     "then": "CallInfo{concurrency: Shared, effect: ReadOnly, paths: [{path: \"src\", access: Read}], summary: \"find *.rs in src\"}"
+    },
+    {
+     "name": "ls 排序和后缀",
+     "given": "目录 /work/d 里有 b.txt、A.md、.env、src/x",
+     "when": "ls {\"path\":\"d\"}",
+     "then": "Ok，文字 .env\\nA.md\\nb.txt\\nsrc/"
+    },
+    {
+     "name": "ls 空目录和上限",
+     "given": "目录 /work/e 只有 e/sub/f；/work/g 有 a、b、c",
+     "when": "ls {\"path\":\"e/sub/f\"}；ls {\"path\":\"g\",\"limit\":2}",
+     "then": "第一个 Error，文字 not a directory: e/sub/f；第二个 Ok，文字 a\\nb\\n[stopped at 2 entries]"
+    },
+    {
+     "name": "路径出界",
+     "given": "目录 /work/e 只有 e/sub/f；/work/g 有 a、b、c",
+     "when": "ls {\"path\":\"../x\"}",
+     "then": "Error，文字 path is outside the allowed roots: ../x（就是 EnvError::OutsideRoot{path: \"../x\"} 的 to_string()）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_search",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_search",
+   "reqs": [
+    "R2-1"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 find.rs 里的 pub(crate) walk 也归这张卡，grep（P2-S02）要用它。只经 ctx.env 碰文件（D10），不许 std::fs。.gitignore 用 ignore::gitignore::GitignoreBuilder 逐行 add_line，不用 ignore 的 WalkBuilder（它直接读文件系统）。空目录在 MemEnv 里造不出来时，ls 的空目录用例换成 LocalEnv 的临时目录。 起点的 resolve、metadata 出错时 Error 的文字就是 EnvError 的 Display（e.to_string()），不另写；遍历中途某个目录的 read_dir 出错写 cannot read <path>: <e>，<e> 也是 e.to_string()，不是 Debug（14-phase2.md#search-common 第 1–3 条）。"
+  },
+  {
+   "id": "P2-S02",
+   "title": "grep 工具：正则搜内容，带上下文、条数上限，跳过二进制和过大的文件",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/tools/grep.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/tools_grep.rs"
+   ],
+   "after": [
+    "P2-S01"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#search-common",
+    "docs/04-spec/14-phase2.md#grep"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "命中行",
+     "given": "MemEnv 根 /work，src/a.rs 4 行：use x;、// two、fn main() {}、// main",
+     "when": "grep {\"pattern\":\"main\"}",
+     "then": "Ok，文字 src/a.rs:3: fn main() {}\\nsrc/a.rs:4: // main"
+    },
+    {
+     "name": "上限",
+     "given": "MemEnv 根 /work，src/a.rs 4 行：use x;、// two、fn main() {}、// main",
+     "when": "grep {\"pattern\":\"main\",\"limit\":1}",
+     "then": "Ok，文字 src/a.rs:3: fn main() {}\\n[stopped at 1 matches; narrow the pattern or the path]"
+    },
+    {
+     "name": "上下文",
+     "given": "MemEnv 根 /work，src/a.rs 4 行：use x;、// two、fn main() {}、// main",
+     "when": "grep {\"pattern\":\"fn\",\"context\":1}",
+     "then": "Ok，文字 src/a.rs-2- // two\\nsrc/a.rs:3: fn main() {}\\nsrc/a.rs-4- // main"
+    },
+    {
+     "name": "没有命中",
+     "given": "MemEnv 根 /work，src/a.rs 4 行：use x;、// two、fn main() {}、// main",
+     "when": "grep {\"pattern\":\"zzz\"}",
+     "then": "Ok，文字 No matches found"
+    },
+    {
+     "name": "坏的正则",
+     "given": "无",
+     "when": "grep 的 inspect {\"pattern\":\"(\"}",
+     "then": "Err，以 invalid regex:  开头"
+    },
+    {
+     "name": "字面和大小写",
+     "given": "src/b.txt 一行 A.B",
+     "when": "grep {\"pattern\":\"a.b\",\"ignore_case\":true,\"literal\":true}",
+     "then": "Ok，文字 src/b.txt:1: A.B"
+    },
+    {
+     "name": "glob 过滤",
+     "given": "src/a.rs 和 src/b.txt 都含 x",
+     "when": "grep {\"pattern\":\"x\",\"glob\":\"*.txt\"}",
+     "then": "只有 src/b.txt 的行"
+    },
+    {
+     "name": "跳过二进制和过大",
+     "given": "bin.dat 前 10 字节里有 0x00 且含 main；big.txt 含 main，大小超过构造时给的 read_max_bytes = 100",
+     "when": "grep {\"pattern\":\"main\"}",
+     "then": "输出里没有 bin.dat、big.txt"
+    },
+    {
+     "name": "长行截断",
+     "given": "long.txt 一行 600 个 a",
+     "when": "grep {\"pattern\":\"a\"}",
+     "then": "那一行是 long.txt:1:  接 500 个 a 再接 [cut]"
+    },
+    {
+     "name": "范围检查",
+     "given": "无",
+     "when": "grep 的 inspect {\"pattern\":\"a\",\"context\":11}；{\"pattern\":\"a\",\"limit\":0}",
+     "then": "依次 Err(\"context must be between 0 and 10\")、Err(\"limit must be between 1 and 1000\")"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_grep",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_grep",
+   "reqs": [
+    "R2-1"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 用 find.rs 的 walk 取文件清单（P2-S01 先做完）。在字节上搜：grep_searcher 的 search_slice，不让它自己读文件。 路径出错的文字照 14-phase2.md#search-common 第 1–3 条（EnvError 的 Display；遍历中途读不了目录写 cannot read <path>: <e>，<e> 是 e.to_string()），由 walk 给出，grep 原样返回。"
+  },
+  {
+   "id": "P2-S03",
+   "title": "write、edit 的 inspect 改报 Keyed{key = 参数里的 path 原样}",
+   "phase": 2,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/tools_keyed.rs"
+   ],
+   "trunk": true,
+   "read": [
+    "docs/04-spec/14-phase2.md#keyed",
+    "docs/04-spec/09-std-tools.md#write",
+    "docs/04-spec/09-std-tools.md#edit"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/tools/write.rs",
+    "crates/agent-std/src/tools/edit.rs"
+   ],
+   "cases": [
+    {
+     "name": "write 报 Keyed",
+     "given": "WriteTool",
+     "when": "inspect {\"path\":\"src/a.rs\",\"content\":\"x\"}",
+     "then": "concurrency == Keyed{key: \"src/a.rs\"}；paths 只有一项，它的 path == \"src/a.rs\"；effect、summary 和 Phase 1 的一样"
+    },
+    {
+     "name": "edit 报 Keyed",
+     "given": "EditTool",
+     "when": "inspect 参数里 path 是 \"src/a.rs\"（其余参数照 09-std-tools.md#edit 写一组合法的）",
+     "then": "concurrency == Keyed{key: \"src/a.rs\"}；effect、paths、summary 和 Phase 1 的一样"
+    },
+    {
+     "name": "不统一写法",
+     "given": "EditTool",
+     "when": "inspect 参数里 path 是 \"./SRC/../src/A.rs\"",
+     "then": "concurrency == Keyed{key: \"./SRC/../src/A.rs\"}（原样，不去点、不转小写）"
+    },
+    {
+     "name": "键和路径逐字节相同",
+     "given": "WriteTool",
+     "when": "inspect {\"path\":\"Notes/Cafe\\u{301}.md\",\"content\":\"x\"}",
+     "then": "key 和 paths[0].path 都是 \"Notes/Cafe\\u{301}.md\"，逐字节相同（不做 NFC）"
+    },
+    {
+     "name": "绝对路径",
+     "given": "WriteTool",
+     "when": "inspect {\"path\":\"/work/x.rs\",\"content\":\"x\"}",
+     "then": "concurrency == Keyed{key: \"/work/x.rs\"}；paths[0].path == \"/work/x.rs\"（inspect 不碰文件系统，这只是字符串）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_keyed",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_keyed",
+   "reqs": [
+    "R2-4"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡：write.rs、edit.rs 归 Phase 1 的卡，这里只改 inspect 的 concurrency。工具不算统一写法，没有 path_key 函数：把键换成小写的规范路径是 Phase 1 闸门的事（14-phase2.md#keyed 第 2 条），由运行时的卡测，这里不测。同键串行、不同键并发是内核 W 规则，Phase 1 的向量已经钉住。Phase 1 测 inspect 的用例如果写死了 Exclusive，同一个 PR 里改成 Keyed。"
+  },
+  {
+   "id": "P2-S04",
+   "title": "角色文件：解析 agents/<名字>.md 的开头和正文，扫目录；角色给会话的第一段话 intro",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/config/roles.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/roles.rs"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#roles",
+    "docs/04-spec/06-registry-config.md#skill-md"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "正例",
+     "given": "14-phase2.md 8.1 的 reviewer 例子",
+     "when": "parse(\"reviewer\", 文本)",
+     "then": "name reviewer；tools Some([read, grep, find, ls])；profile Some(readonly)；effort Some(medium)；model None；skills None；body 以 You review code changes. 开头；ignored []"
+    },
+    {
+     "name": "列表带方括号",
+     "given": "开头 tools: [read, ls] 和 skills: [a, b]",
+     "when": "parse",
+     "then": "tools Some([read, ls])；skills Some([a, b])"
+    },
+    {
+     "name": "不认识的键",
+     "given": "开头多一行 color: blue",
+     "when": "parse",
+     "then": "成功；ignored == [\"color\"]"
+    },
+    {
+     "name": "没有 name",
+     "given": "开头只有 description: x",
+     "when": "parse",
+     "then": "Err(Parse{path: \"\", message: \"role file front matter has no name\"})"
+    },
+    {
+     "name": "名字和文件名不同",
+     "given": "name: rev",
+     "when": "parse(\"reviewer\", 文本)",
+     "then": "message: \"role name rev does not match file name reviewer\""
+    },
+    {
+     "name": "坏的 effort",
+     "given": "effort: max",
+     "when": "parse",
+     "then": "message: \"invalid effort: max (use off, low, medium or high)\""
+    },
+    {
+     "name": "空的 tools",
+     "given": "tools: ,",
+     "when": "parse",
+     "then": "message: \"tools must not be empty\""
+    },
+    {
+     "name": "坏的工具名",
+     "given": "tools: read, a b",
+     "when": "parse",
+     "then": "message: \"invalid tool name in tools: a b\""
+    },
+    {
+     "name": "没有开头",
+     "given": "第一行是 # Reviewer",
+     "when": "parse",
+     "then": "message: \"role file must start with a --- line\""
+    },
+    {
+     "name": "扫目录",
+     "given": "临时目录 agents/ 里有 b.md（合法）、a.md（合法）、bad name.md、c.md（缺 description）",
+     "when": "scan(dir)",
+     "then": "返回 2 项，名字依次 a、b；路径是 canonicalize 之后的"
+    },
+    {
+     "name": "intro 只有正文",
+     "given": "parse(\"reviewer\", 14-phase2.md 8.1 的文本) 的结果 role（skills 是 None）",
+     "when": "intro(&role)",
+     "then": "Some(\"You review code changes. Read the files involved, look for bugs, unclear names and missing tests, and report each problem with the file and line. Do not edit any file.\")"
+    },
+    {
+     "name": "intro 正文加 skills",
+     "given": "parse(\"reviewer\", 14-phase2.md 8.1 的文本) 的结果 role，再把 role.body 换成 \"Check the change.\".to_string()，role.skills 换成 Some(vec![\"lint\".to_string(), \"test-runner\".to_string()])",
+     "when": "intro(&role)",
+     "then": "Some(\"Check the change.\\n\\nUse these skills when they apply: lint, test-runner.\")"
+    },
+    {
+     "name": "intro 只有 skills",
+     "given": "parse(\"reviewer\", 14-phase2.md 8.1 的文本) 的结果 role，再把 role.body 换成 String::new()，role.skills 换成 Some(vec![\"lint\".to_string()])",
+     "when": "intro(&role)",
+     "then": "Some(\"Use these skills when they apply: lint.\")"
+    },
+    {
+     "name": "intro 都没有",
+     "given": "parse(\"reviewer\", 14-phase2.md 8.1 的文本) 的结果 role，再把 role.body 换成 String::new()（skills 是 None）",
+     "when": "intro(&role)",
+     "then": "None"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test roles",
+   "green_cmd": "cargo test -p agent-std --features testkit --test roles",
+   "reqs": [
+    "R2-2"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 开头的子集和 SKILL.md 的一样（06-registry-config.md#skill-md），只换 14-phase2.md 8.3 写的三处；不要调 skills::parse_frontmatter（它只认 name、description）。config/ 下的代码可以直接用 std::fs。 intro 照 14-phase2.md 8.5：纯函数，只看 body 和 skills；body 原样（parse 已去过首尾空白），写了 skills 时 body 不空先接 \"\\n\\n\"，再接 Use these skills when they apply: 、各项用 \", \" 连起来、. ；两样都没有是 None。agent 工具（P2-S09）和命令行（P2-C03）都调它。"
+  },
+  {
+   "id": "P2-S05",
+   "title": "命令：解析 commands/<名字>.md，/名字 参数 的展开纯函数",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/config/commands.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/commands.rs"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#commands"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "不是命令",
+     "given": "表里有 14-phase2.md 10.1 的 test 和正文是 Summarize the diff. 的 diff",
+     "when": "expand(表, \"fix it\")",
+     "then": "Ok(None)"
+    },
+    {
+     "name": "替换参数",
+     "given": "表里有 14-phase2.md 10.1 的 test 和正文是 Summarize the diff. 的 diff",
+     "when": "expand(表, \"/test src/a.rs\")",
+     "then": "Ok(Some(Expanded{name: \"test\", text: \"Run the project's tests. If any fail, find the cause and fix it, then run them again. Focus on: src/a.rs\"}))"
+    },
+    {
+     "name": "空参数",
+     "given": "表里有 14-phase2.md 10.1 的 test 和正文是 Summarize the diff. 的 diff",
+     "when": "expand(表, \"/test\")",
+     "then": "text 以 Focus on:  结尾（冒号后一个空格，没有别的）"
+    },
+    {
+     "name": "没有占位符",
+     "given": "表里有 14-phase2.md 10.1 的 test 和正文是 Summarize the diff. 的 diff",
+     "when": "expand(表, \"/diff only the docs\")",
+     "then": "text == \"Summarize the diff.\\n\\nonly the docs\""
+    },
+    {
+     "name": "没有这个命令",
+     "given": "表里有 14-phase2.md 10.1 的 test 和正文是 Summarize the diff. 的 diff",
+     "when": "expand(表, \"/nope x\")",
+     "then": "Err(CommandError::Unknown{name: \"nope\"})"
+    },
+    {
+     "name": "像路径的不算",
+     "given": "表里有 14-phase2.md 10.1 的 test 和正文是 Summarize the diff. 的 diff",
+     "when": "expand(表, \"/usr/bin/env\")；expand(表, \"/\")；expand(表, \"/ x\")",
+     "then": "三个都是 Ok(None)"
+    },
+    {
+     "name": "变成消息",
+     "given": "Expanded{name: \"test\", text: \"t\"}",
+     "when": "to_inbound",
+     "then": "InboundDraft{origin: User, content: [Text{text: \"t\"}], labels: {\"command:test\"}}"
+    },
+    {
+     "name": "没有开头的文件",
+     "given": "文本 Just do it.",
+     "when": "parse(\"go\", 文本)",
+     "then": "CommandTemplate{name: \"go\", description: \"\", body: \"Just do it.\"}；path 由 scan 填"
+    },
+    {
+     "name": "有开头的文件",
+     "given": "10.1 的 test 例子",
+     "when": "parse(\"test\", 文本)",
+     "then": "description == \"Run the tests and fix what fails\"；body 以 Run the project's tests. 开头"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test commands",
+   "green_cmd": "cargo test -p agent-std --features testkit --test commands",
+   "reqs": [
+    "R2-3"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 没有 commands 扩展：展开由调用方在 send 之前做。正则用 regex 包（Phase 1 已有）。"
+  },
+  {
+   "id": "P2-S06",
+   "title": "包：解析 pack.toml，按 config.toml 的 packs 和 --pack 算出包的层",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/config/packs.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/packs.rs"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#packs",
+    "docs/04-spec/06-registry-config.md#layers"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "正例",
+     "given": "14-phase2.md 11.1 的 pack.toml",
+     "when": "parse",
+     "then": "PackMeta{name: \"rust-team\", version: \"1.0.0\", description: \"Roles and commands for Rust projects\"}"
+    },
+    {
+     "name": "空值",
+     "given": "name = \"\"",
+     "when": "parse",
+     "then": "Err(Parse{path: \"\", message: \"pack.toml: name must not be empty\"})"
+    },
+    {
+     "name": "不认识的键",
+     "given": "多一行 url = \"x\"",
+     "when": "parse",
+     "then": "Err(Parse)，message 里含 unknown field `url`"
+    },
+    {
+     "name": "顺序",
+     "given": "全局 config.toml 写 packs = [\"a\"]，<global>/packs/a/pack.toml 名字 a；另有目录 /t/b，pack.toml 名字 b",
+     "when": "layers(global, [/t/b])",
+     "then": "两项，依次 Pack{name: \"a\"}（dir <global>/packs/a）、Pack{name: \"b\"}（dir /t/b）"
+    },
+    {
+     "name": "没有全局 config.toml",
+     "given": "全局目录是空的",
+     "when": "layers(global, [])",
+     "then": "Ok([])"
+    },
+    {
+     "name": "找不到包",
+     "given": "packs = [\"zz\"]，没有这个目录",
+     "when": "layers(global, [])",
+     "then": "Err(Parse{path: \"<global>/config.toml\", message: \"pack 'zz' not found: <global>/packs/zz/pack.toml does not exist\"})"
+    },
+    {
+     "name": "名字和目录不同",
+     "given": "<global>/packs/a/pack.toml 里 name = \"b\"",
+     "when": "layers",
+     "then": "Err(Parse{path: \"<global>/packs/a/pack.toml\", message: \"pack name 'b' does not match its folder 'a'\"})"
+    },
+    {
+     "name": "加载两次",
+     "given": "packs = [\"a\"]，命令行再给一个 name 也是 a 的目录 /t/a2",
+     "when": "layers(global, [/t/a2])",
+     "then": "Err(Parse{path: \"/t/a2/pack.toml\", message: \"pack 'a' is loaded twice\"})"
+    },
+    {
+     "name": "不是包",
+     "given": "命令行给的 /t/empty 没有 pack.toml",
+     "when": "layers(global, [/t/empty])",
+     "then": "Err(Parse{path: \"/t/empty/pack.toml\", message: \"not a pack: pack.toml does not exist\"})"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test packs",
+   "green_cmd": "cargo test -p agent-std --features testkit --test packs",
+   "reqs": [
+    "G9",
+    "R2-7"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 用临时目录测（config/ 下可以直接用 std::fs）。期望值里的 <global> 换成测试的临时目录原样拼出的路径。"
+  },
+  {
+   "id": "P2-S07",
+   "title": "loader 接上角色、命令、包层；ConfigFile 的 packs；可信规矩",
+   "phase": 2,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/config_phase2.rs"
+   ],
+   "trunk": true,
+   "after": [
+    "P2-S04",
+    "P2-S05",
+    "P2-S06"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#roles",
+    "docs/04-spec/14-phase2.md#commands",
+    "docs/04-spec/14-phase2.md#packs",
+    "docs/04-spec/06-registry-config.md#loader",
+    "docs/04-spec/06-registry-config.md#layers"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/config/mcp.rs"
+   ],
+   "cases": [
+    {
+     "name": "全局的角色",
+     "given": "~/.open-agent/agents/reviewer.md（合法）",
+     "when": "config::load(standard 的层, None)",
+     "then": "cfg.roles 有 reviewer，来源 File{Global, <路径>}"
+    },
+    {
+     "name": "不可信项目的角色不读",
+     "given": "项目 .open-agent/agents/x.md，项目不可信",
+     "when": "load",
+     "then": "cfg.roles 里没有 x"
+    },
+    {
+     "name": "命令可以来自不可信项目",
+     "given": "项目（不可信）有 commands/lint.md，全局有 commands/test.md 和 commands/lint.md",
+     "when": "load",
+     "then": "cfg.commands 有 lint（来自全局，ignored 里有项目那份）和 test"
+    },
+    {
+     "name": "包层在中间",
+     "given": "全局、包 a、可信项目各有 agents/reviewer.md",
+     "when": "load(全局, 包 a, 项目)",
+     "then": "reviewer 来自项目；shadowed == [全局的, 包 a 的]"
+    },
+    {
+     "name": "包里的 trust、packs 不合并",
+     "given": "包 a 的 config.toml 写 [trust] projects = [\"/x\"] 和 packs = [\"q\"]",
+     "when": "load",
+     "then": "cfg.file.trust.projects 和 cfg.file.packs 都只取全局层的值"
+    },
+    {
+     "name": "包的 skill 目录",
+     "given": "包 a 有 skills/s1/SKILL.md，包目录的上一级有 .agents/skills/s2/SKILL.md",
+     "when": "load",
+     "then": "cfg.skills 有 s1，没有 s2"
+    },
+    {
+     "name": "包的提示词盖内置",
+     "given": "包 a 有 prompts/coding.md 内容 X",
+     "when": "load",
+     "then": "cfg.prompts.get(\"coding\") == \"X\"；shadowed 里有 builtin:prompts/coding.md"
+    },
+    {
+     "name": "ConfigFile 认 packs",
+     "given": "全局 config.toml 写 packs = [\"a\"]",
+     "when": "load",
+     "then": "成功（不报 unknown field）；cfg.file.packs == [\"a\"]"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_phase2",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_phase2",
+   "reqs": [
+    "G9",
+    "R2-2",
+    "R2-3"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡：改 Phase 1 的卡做完的 config/loader.rs（和需要时的 layers.rs）。包层按可信层处理，例外三条见 14-phase2.md 11.4。角色只从可信层读，命令每层都读、不可信层只能加新名字。"
+  },
+  {
+   "id": "P2-S08",
+   "title": "agents 扩展：交出 agent 工具和角色清单；钩子 2 管深度、并发、角色链；钩子 1 续跑提示",
+   "phase": 2,
+   "tier": "cheap",
+   "size": "L",
+   "owns": [
+    "crates/agent-std/src/ext/agents.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/agents.rs"
+   ],
+   "after": [
+    "P2-S04"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#agents-ext",
+    "docs/04-spec/14-phase2.md#agent-limits",
+    "docs/04-spec/14-phase2.md#roles",
+    "docs/04-spec/10-std-extensions.md#permissions-hook"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/config/profiles.rs"
+   ],
+   "cases": [
+    {
+     "name": "默认配置、没有角色",
+     "given": "Agents::new(空角色表, 内置 profiles, \"d\")",
+     "when": "assemble(config = null, own_events = [])",
+     "then": "tools 只有一个，spec().name == \"agent\"；prompt == None；redacts == false"
+    },
+    {
+     "name": "角色清单",
+     "given": "角色表有 reviewer（description 见 8.1 例子）",
+     "when": "assemble",
+     "then": "prompt == \"Roles for the agent tool:\\n- reviewer: Reviews a change for bugs and missing tests; does not edit files.\""
+    },
+    {
+     "name": "配置出错",
+     "given": "无",
+     "when": "assemble(config = {\"max_depth\": 0})；assemble(config = {\"foo\": 1})",
+     "then": "依次 ExtError{message: \"[ext.agents] max_depth must be an integer of at least 1\"}、ExtError{message: \"[ext.agents] unknown key: foo\"}"
+    },
+    {
+     "name": "深度",
+     "given": "hook_ctx 的 parent 改成 Some(Parent{session: \"p\", call: \"c1_0\", depth: 2})",
+     "when": "before_tool(agent 调用 c5_0)",
+     "then": "Deny{reason: \"sub-agent depth limit reached (max 2)\"}"
+    },
+    {
+     "name": "并发",
+     "given": "on_event 收到 seq 5 的 AssistantMessage，5 个 ToolCall 都是 agent",
+     "when": "before_tool(c5_3)；before_tool(c5_4)",
+     "then": "依次 Allow{reason: \"\"}、Deny{reason: \"too many agent calls in one reply (max 4)\"}"
+    },
+    {
+     "name": "备忘里没有那条消息",
+     "given": "on_event 没收到过 seq 9",
+     "when": "before_tool(c9_3)；before_tool(c9_4)",
+     "then": "依次 Allow、Deny（按序号算，最严）"
+    },
+    {
+     "name": "角色的工具",
+     "given": "state.names.role = Some(\"reviewer\")",
+     "when": "before_tool(write 调用)",
+     "then": "Deny{reason: \"tool 'write' is not allowed for role 'reviewer'\"}"
+    },
+    {
+     "name": "角色的权限档",
+     "given": "state.names.role = Some(\"reviewer\")（profile readonly），read 调用路径 src/a.rs",
+     "when": "before_tool",
+     "then": "Allow{reason: \"\"}"
+    },
+    {
+     "name": "角色链里有不存在的",
+     "given": "state.names.role = Some(\"reviewer/ghost\")",
+     "when": "before_tool(read 调用)",
+     "then": "Deny{reason: \"role 'ghost' not found\"}"
+    },
+    {
+     "name": "续跑提示",
+     "given": "assemble 的 own_events 有 seq 7 的 Custom{owner: \"agents\", kind: \"child_started\", data: {\"call\": \"c4_0\", \"child\": \"k1\"}}",
+     "when": "before_model",
+     "then": "一条 InboundDraft{origin: Extension{name: \"agents\"}, content: [Text \"Call c4_0's sub-agent session k1 was interrupted before it returned. Call agent with {\\\"resume\\\": \\\"k1\\\"} to continue it.\"], labels: {}}"
+    },
+    {
+     "name": "提示落盘后不再给",
+     "given": "同用例 `续跑提示` 的 given，做完它的 when 之后，on_event 收到那条 Inbound（origin Extension{name: \"agents\"}，文字和用例 `续跑提示` 返回的那句逐字相同）",
+     "when": "before_model",
+     "then": "返回空"
+    },
+    {
+     "name": "做完的不提示",
+     "given": "own_events 里 k1 的 child_started 在 seq 7，child_done 在 seq 9",
+     "when": "before_model",
+     "then": "返回空"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test agents",
+   "green_cmd": "cargo test -p agent-std --features testkit --test agents",
+   "reqs": [
+    "R2-2",
+    "SEC11"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 钩子 2 必须能重复调、不落事件。角色的权限档复用扩展内部的一个 Permissions（复制 ctx，换掉 state.names.profile 再调它的 before_tool），不要另写一套匹配。AgentsShared 的字段由本卡定；agent 工具（P2-S09）要用的 running 加减、配置读取和父会话 ro_roots 的读取，写成 pub(crate) 方法。assemble 把 ctx.ro_roots 原样记进 ctx.session 的备忘（和 started、done 放在一起，按会话编号取）；Agents::new 不收 ro_roots（14-phase2.md 9.2）。"
+  },
+  {
+   "id": "P2-S09",
+   "title": "agent 工具：开子会话、等它停稳、交回答和用量；取消、续跑",
+   "phase": 2,
+   "tier": "strong",
+   "size": "L",
+   "owns": [
+    "crates/agent-std/src/tools/agent.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/agent_tool.rs"
+   ],
+   "after": [
+    "P2-S08",
+    "P2-R01"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#agent-tool",
+    "docs/04-spec/14-phase2.md#agent-start",
+    "docs/04-spec/14-phase2.md#agent-result",
+    "docs/04-spec/14-phase2.md#agent-cancel",
+    "docs/04-spec/14-phase2.md#agent-resume"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/exec.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/tools/write.rs"
+   ],
+   "cases": [
+    {
+     "name": "inspect 的错误",
+     "given": "角色表只有 reviewer",
+     "when": "inspect：{}；{\"task\":\"  \"}；{\"role\":\"reviewer\",\"resume\":\"k1\"}；{\"task\":\"t\",\"role\":\"x\"}；{\"resume\":\"a b\"}",
+     "then": "依次 Err(\"either task or resume is required\")、Err(\"task must not be empty\")、Err(\"role cannot be used with resume\")、Err(\"unknown role 'x'\")、Err(\"resume must be a session id\")"
+    },
+    {
+     "name": "inspect 的 CallInfo",
+     "given": "reviewer 的 tools 是 read, grep, find, ls",
+     "when": "inspect {\"role\":\"reviewer\",\"task\":\"Review src/a.rs\\nmore\"}；{\"task\":\"t\"}；{\"resume\":\"k1\"}",
+     "then": "第一个是 CallInfo{concurrency: Shared, effect: ReadOnly, paths: [], summary: \"agent reviewer: Review src/a.rs\"}；后两个都是 Exclusive，summary 依次 \"agent: t\"、\"agent resume k1\""
+    },
+    {
+     "name": "子会话的配置",
+     "given": "真运行时 + MemStore + FixedIds（子会话编号 k1）；父会话 limits.max_cost_micros = 1000，已花 200，names.tools = [bash, read]",
+     "when": "父会话的模型调 agent {\"role\":\"reviewer\",\"task\":\"t\"}",
+     "then": "k1 的 SessionStarted：parent {session: <父>, call: <这次调用>, depth: 1}；limits.max_cost_micros = 200；names.role = \"reviewer\"；names.tools = [\"read\"]；子会话的 ask 是 Deny"
+    },
+    {
+     "name": "只读角色的子会话不带 mcp",
+     "given": "真运行时 + MemStore + FixedIds（子会话编号依次 k1、k2）；父会话 names.tools = [read, write]，names.extensions = [\"agents\", \"mcp\"]（mcp 换成测试里的假扩展，名字 \"mcp\"，不交工具）；角色 r 的 tools 是 read；角色 m 的 tools 是 read 和 srv__q",
+     "when": "父会话的模型先调 agent {\"role\":\"r\",\"task\":\"t\"}，停稳后再调 agent {\"role\":\"m\",\"task\":\"t\"}",
+     "then": "k1 的 SessionStarted 里 names.extensions == [\"agents\"]；k2 的 == [\"agents\", \"mcp\"]；两次调用的 inspect 依次是 Shared、Exclusive"
+    },
+    {
+     "name": "子会话沿用父会话的只读根",
+     "given": "真运行时 + MemStore + FixedIds（子会话编号 k1）；registry 里 \"local\" 这个 EnvFactory 换成先把收到的 ro_roots 记进 Arc<Mutex<Vec<Vec<PathBuf>>>>、再建 MemEnv::with_ro_roots(<收到的 root>, <收到的 ro_roots>) 的版本；父会话 root = /w，SessionConfig.ro_roots = [/w/.open-agent]，names.tools 有 write；子会话的假模型第一条回答调 write {\"path\": \".open-agent/x\", \"content\": \"y\"}，第二条回答文字 done",
+     "when": "父会话的模型调 agent {\"task\":\"t\"}，等父会话停稳",
+     "then": "工厂被调两次，收到的 ro_roots 依次是 [/w/.open-agent]（父会话）、[/w/.open-agent]（k1）；k1 日志里那次 write 的 ToolResult 是 Error，内容一个 Text 块 path is in a read-only root: .open-agent/x（闸门第 3 步解析路径时 Env 回 ReadOnly，05-runtime-driver.md#gate）；MemEnv 里没有 /w/.open-agent/x；这次 agent 调用的结果 Ok，第一个块是 done"
+    },
+    {
+     "name": "正常的结果",
+     "given": "子会话的假模型回答文字 done，用量 cost_micros 30",
+     "when": "父会话的模型调 agent {\"role\":\"reviewer\",\"task\":\"t\"}，等父会话停稳；然后测试自己 runtime.open(<store>, k1, Overrides::default())",
+     "then": "ToolResult Ok，内容两个 Text 块：done、sub-agent session: k1；父会话日志里有 Usage{cost_micros: 30, call: Some(<这次调用>)}，有 Custom{owner: \"agents\", kind: \"child_started\", data: {\"call\": <调用>, \"child\": \"k1\"}}，之后有 kind child_done 的同样一条；测试的 open 成功（不是 Locked）：工具已经关掉了 k1"
+    },
+    {
+     "name": "父会话没钱了",
+     "given": "父会话 max_cost_micros = 3，已花 0",
+     "when": "调 agent",
+     "then": "Error，文字 no budget left for a sub-agent: the parent session has used its cost limit；没有开子会话"
+    },
+    {
+     "name": "角色的工具超出父会话",
+     "given": "角色 w 的 tools 是 bash；父会话 names.tools = [read]",
+     "when": "调 agent {\"role\":\"w\",\"task\":\"t\"}",
+     "then": "Error，文字 role 'w' uses tool 'bash', which this session does not have"
+    },
+    {
+     "name": "父会话立刻停",
+     "given": "子会话的假模型一直不回",
+     "when": "对父会话 cancel(Now)",
+     "then": "这次调用的结果是 Unknown，note 是 14-phase2.md 9.5 的原文（<C> 换成 k1）；k1 停在 Interrupted 之后被关掉：调用返回后测试自己 runtime.open(<store>, k1, Overrides::default()) 成功（不是 Locked）"
+    },
+    {
+     "name": "父会话暂停",
+     "given": "子会话的假模型慢慢回（第一条回答带一个 read 调用）",
+     "when": "对父会话 cancel(Graceful)",
+     "then": "子会话停在 Suspended{Paused} 之后，这次调用的结果是 Error，文字是 9.5 的 Graceful 原文（<C> 换成 k1）"
+    },
+    {
+     "name": "续跑",
+     "given": "k1 是这个父会话的子会话，停在 Idle",
+     "when": "调 agent {\"resume\":\"k1\",\"task\":\"again\"}",
+     "then": "k1 新落一条 Inbound（文字 again）；结果 Ok，第二个块是 sub-agent session: k1"
+    },
+    {
+     "name": "别人的会话",
+     "given": "k9 不是这个父会话的子会话",
+     "when": "调 agent {\"resume\":\"k9\"}",
+     "then": "Error，文字 session 'k9' is not a sub-agent of this session"
+    },
+    {
+     "name": "续跑碰到 Locked",
+     "given": "k1 是这个父会话的子会话，测试自己先 runtime.open(<store>, k1, ..) 拿着它",
+     "when": "父会话的模型调 agent {\"resume\":\"k1\"}",
+     "then": "Error，文字 sub-agent session k1 is in use by another agent call; resume it after that call returns；父会话日志里没有这次调用的 child_started"
+    },
+    {
+     "name": "future 被丢掉也关",
+     "given": "父会话的 RuntimeOptions.abort_grace_ms = 0；子会话的假模型一直不回",
+     "when": "对父会话 cancel(Now)，之后最多等 5 秒（真实时间，每 50 毫秒试一次）",
+     "then": "测试自己 runtime.open(<store>, k1, Overrides::default()) 在 5 秒内成功（守卫关掉了 k1，不是 Locked）；重开后 k1 的 status() 是 Interrupted（cause 是 Crashed 或 Cancelled，看取消先到还是关先到）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test agent_tool",
+   "green_cmd": "cargo test -p agent-std --features testkit --test agent_tool",
+   "reqs": [
+    "R2-2",
+    "I3",
+    "SEC11"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 要真运行时：testkit 的 tool_ctx 里 rt 一律 NotOpen，所以测试经真运行时开父会话，让父会话的模型（FakeProvider）调 agent。父会话和子会话各用一个模型条目、各一个 FakeProvider，免得并发时脚本先后不定。工具只经 ctx.rt、ctx.emit、ctx.add_usage 和 AgentsShared 做事。 不管怎么结束都关子会话（9.4 第 3 步的第 4 条：正常、收到取消信号、future 被丢掉三种；第三种靠丢弃时执行的守卫另起任务去 close，守卫里用 tokio::runtime::Handle::try_current() 取句柄，拿不到就什么都不做，不许直接写 tokio::spawn）；resume 总是重新 open，碰到 Store(Locked) 返回 9.6 的固定原文。 等子会话的结果只照一条规矩（14-phase2.md#agent-result 第 1 步；摘要同 `11-cli.md#updates`（出处 `05-runtime-driver.md#wait`））：等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。`Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。ctx.rt.send、continue_、cancel 返回的 Ok(seq) 是接受点；一次调用发了几条命令时取最后被接受的那条的。base 仍是第 10 步那条订阅的 head()，只用来收集回答和用量。续跑时按第 3 步那条订阅的 settled() 分支（None 就先读到第一条 Settled 再按它的状态），不调 ctx.rt.status(&R)。 子会话第一条消息的角色块调 agent_std::config::roles::intro(角色)（14-phase2.md 8.5、9.3 第 11 步）：是 Some(t) 时先放一个 Text 块 t，再放 task 那一块；不自己拼正文和 skills 那句，结果和原来逐字相同。 子会话的只读根：开子会话的 SessionConfig.ro_roots、续子会话的 Overrides.ro_roots 都用父会话备忘里的那份（P2-S08 的 assemble 记下的 ctx.ro_roots，原样；14-phase2.md 9.2、9.3 第 7 步、9.6 第 3 条第 2 步），不从别处算。 用例“子会话沿用父会话的只读根”的搭法：父会话的 names.env = \"local\"（就是换掉的那个工厂）；子会话的 names.env 照 14-phase2.md 9.3 第 5 步取父会话的，也是 \"local\"，所以同一个工厂先为父会话、再为 k1 各调一次。write 用 agent-std 的真 write 工具（agent_std::tools::write::WriteTool::new(<说明>)，登记在 registry.tools 里，名字 write），不用 FakeTool：它的 inspect 报一条 PathAccess{path: \".open-agent/x\", access: Write}（09-std-tools.md#write），闸门第 3 步解析路径时 MemEnv::resolve 回 EnvError::ReadOnly{path: \".open-agent/x\"}（错误里的 path 是传进来的原文），结果是 Invalid{error: \"path is in a read-only root: .open-agent/x\"}（05-runtime-driver.md#gate 第 3 步，e.to_string()），内核把它落成 ToolResult{status: Error, content: [Text 这一句]}。解析路径在钩子 2 之前，所以子会话的权限档和 ask = Deny 都不影响这个结果，write 的 run 也不会被调。"
+  },
+  {
+   "id": "P2-C01",
+   "title": "命令行（上）：--agent、--request-id、--pack 的解析；新会话的默认清单和角色；system 接 coding；list roles、list commands",
+   "phase": 2,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/phase2_flags.rs"
+   ],
+   "trunk": true,
+   "after": [
+    "P2-S01",
+    "P2-S02",
+    "P2-S05",
+    "P2-S07",
+    "P2-S09"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-cli",
+    "docs/04-spec/14-phase2.md#packs",
+    "docs/04-spec/11-cli.md#args-rules",
+    "docs/04-spec/11-cli.md#open",
+    "docs/04-spec/11-cli.md#list"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/oneshot.rs",
+    "crates/agent-cli/src/open.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/run.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/config/mcp.rs",
+    "crates/agent-std/src/registration.rs",
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_blobs.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/sse.rs",
+    "crates/agent-std/src/provider/retry.rs",
+    "crates/agent-std/src/provider/classify.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/compact/summary.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/exec.rs"
+   ],
+   "cases": [
+    {
+     "name": "解析新开关",
+     "given": "临时目录 T",
+     "when": "args::parse([\"--agent\",\"reviewer\",\"--request-id\",\"r-1\",\"--pack\",\"<T>/p\",\"--pack\",\"<T>/q\",\"-p\",\"hi\"])",
+     "then": "Ok(Parsed::Run(args))；args.agent == Some(\"reviewer\")；args.request_id == Some(\"r-1\")；args.pack == [\"<T>/p\", \"<T>/q\"]"
+    },
+    {
+     "name": "三个新开关的说明",
+     "given": "无",
+     "when": "args::parse([\"--help\"])",
+     "then": "Ok(Parsed::Print(text))；text 含 \"Start the new session as this role\"、\"Id of the -p message; the same id is not run twice\"、\"Add a pack directory; may be given more than once\"，也含 \"--agent\"、\"--request-id\"、\"--pack\""
+    },
+    {
+     "name": "子命令和新开关",
+     "given": "临时目录 T；<T>/p/pack.toml 是 \"name = \\\"p\\\"\\nversion = \\\"1\\\"\\ndescription = \\\"d\\\"\\n\"，<T>/p 下没有别的文件；全局目录里没有配置文件",
+     "when": "openagent --agent reviewer list roles；openagent --request-id r1 list roles；openagent --pack <T>/p sessions；openagent --pack <T>/p list commands",
+     "then": "前三个退出码都是 1，stderr 依次 == \"openagent: --agent cannot be used with the list command (see 'openagent --help')\\n\"、\"openagent: --request-id cannot be used with the list command (see 'openagent --help')\\n\"、\"openagent: --pack cannot be used with the sessions command (see 'openagent --help')\\n\"；第四个退出码 0，stdout 是空的"
+    },
+    {
+     "name": "--agent 和 --resume",
+     "given": "无（参数在读配置之前查；不用假模型服务器）",
+     "when": "openagent --agent reviewer --resume s1",
+     "then": "退出码 1；stdout 是空的；stderr == \"openagent: --agent only applies to a new session (see 'openagent --help')\\n\""
+    },
+    {
+     "name": "--request-id 要 -p",
+     "given": "无",
+     "when": "openagent --request-id r1；openagent -p hi --request-id \"a b\"",
+     "then": "都是退出码 1；stderr 依次 == \"openagent: --request-id needs -p (see 'openagent --help')\\n\"、\"openagent: --request-id must match [A-Za-z0-9_.:-]{1,128} (see 'openagent --help')\\n\""
+    },
+    {
+     "name": "用角色开会话（names）",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）",
+     "when": "openagent --agent reviewer -p hi --json",
+     "then": "退出码 0；event.body.type == \"SessionStarted\" 的那一行，event.body.names.role == \"reviewer\"，names.model == \"fake\"，names.effort == \"medium\"，names.tools == [\"find\", \"grep\", \"ls\", \"read\"]，names.extensions == [\"instructions\", \"skills\", \"permissions\", \"agents\", \"mcp\"]；requests().len() == 1。不看 Inbound 的内容（角色块归 P2-C03，这张卡合了之后还没有）"
+    },
+    {
+     "name": "角色不存在（新会话）",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；<home> 下没有 agents/ 目录；假模型服务器脚本 0 条（FakeModelServer::start(vec![])）",
+     "when": "openagent --agent nosuch -p hi --json；跑完再跑 openagent sessions",
+     "then": "第一条：退出码 1；stdout 是空的；stderr == \"openagent: unknown role 'nosuch' (see openagent list roles)\\n\"（14-phase2.md#p2-cli 第 1 条：open.rs 在第 8 步之后、第 9 步之前查角色，查不到就返回，第 12 步的 start 没调）；requests().len() == 0。openagent sessions：退出码 0；stdout 是空的；<home>/sessions 下没有以 .jsonl 结尾的文件"
+    },
+    {
+     "name": "角色不存在（已有会话）",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；<home> 下没有 agents/ 目录；假模型服务器脚本 1 条（文字 ok）；先跑 openagent -p hello --session-id s7（退出码 0），跑完读出 <home>/sessions/s7.jsonl 的全部字节，记作 B0",
+     "when": "openagent --agent nosuch -p hi --session-id s7",
+     "then": "退出码 1；stdout 是空的；stderr == \"openagent: unknown role 'nosuch' (see openagent list roles)\\n\"（只有这一行：open.rs 新旧会话都查角色，查在第 12 步的 open 之前，open::session 返回 Err，run.rs 不打 openagent: session s7 那一行）；requests().len() == 1（只有先跑的那一次）；<home>/sessions/s7.jsonl 的全部字节 == B0；这个文件每一行按 JSON 解析，所有行的 events 数组里 body.type == \"Inbound\" 的正好 1 条，它的 content 是一个 Text 块 hello"
+    },
+    {
+     "name": "角色点了不认识的工具",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；<home>/agents/badtools.md 是 \"---\\nname: badtools\\ndescription: Uses a tool that does not exist.\\ntools: read, nosuch\\n---\\n\"；假模型服务器脚本 0 条（FakeModelServer::start(vec![])）",
+     "when": "openagent --agent badtools -p hi --json",
+     "then": "退出码 1；stdout 是空的；stderr == \"openagent: role 'badtools' names unknown tool 'nosuch'\\n\"（14-phase2.md#p2-cli 第 1 条第 2 项：nosuch 不在 loaded.registry.tools 里、不是 agent、不含 __；read 是已知的）；requests().len() == 0；<home>/sessions 下没有以 .jsonl 结尾的文件"
+    },
+    {
+     "name": "取模型的先后",
+     "given": "<home>/config.toml 是 \"model = \\\"fake\\\"\\n\"；<home>/models.toml 是 \"[models.fake]\\nvendor = \\\"test\\\"\\nprotocol = \\\"openai_compat\\\"\\nid = \\\"fake-model\\\"\\nbase_url = \\\"<server.base_url()>\\\"\\nkey = { env = \\\"OPEN_AGENT_TEST_KEY\\\" }\\nwindow = 128000\\nprice = { input = 0, output = 0, cache_read = 0, cache_write = 0 }\\ncaps = { images = false, parallel_tools = true, thinking = false }\\n\\n[models.fake2]\\nvendor = \\\"test\\\"\\nprotocol = \\\"openai_compat\\\"\\nid = \\\"fake-model\\\"\\nbase_url = \\\"<server.base_url()>\\\"\\nkey = { env = \\\"OPEN_AGENT_TEST_KEY\\\" }\\nwindow = 128000\\nprice = { input = 0, output = 0, cache_read = 0, cache_write = 0 }\\ncaps = { images = false, parallel_tools = true, thinking = false }\\n\\n[models.fake3]\\nvendor = \\\"test\\\"\\nprotocol = \\\"openai_compat\\\"\\nid = \\\"fake-model\\\"\\nbase_url = \\\"<server.base_url()>\\\"\\nkey = { env = \\\"OPEN_AGENT_TEST_KEY\\\" }\\nwindow = 128000\\nprice = { input = 0, output = 0, cache_read = 0, cache_write = 0 }\\ncaps = { images = false, parallel_tools = true, thinking = false }\\n\"（三处 <server.base_url()> 都换成同一个假模型服务器的 base_url()）；<home>/agents/picker.md 是 \"---\\nname: picker\\ndescription: Picks a model.\\nmodel: fake2\\n---\\n\"；<home>/agents/plain.md 是 \"---\\nname: plain\\ndescription: Uses the default model.\\n---\\n\"；假模型服务器脚本 3 条（每条都是文字 ok）",
+     "when": "依次跑三条：(a) openagent --agent picker --model fake3 -p hi --json；(b) openagent --agent picker -p hi --json；(c) openagent --agent plain -p hi --json",
+     "then": "三条退出码都是 0；各自 stdout 里 event.body.type == \"SessionStarted\" 的那一行：(a) event.body.names.model == \"fake3\"（--model 优先）；(b) event.body.names.model == \"fake2\"（没写 --model，用角色的 model）；(c) event.body.names.model == \"fake\"（都没写，用 config.toml 的 model）；names.role 依次 == \"picker\"、\"picker\"、\"plain\"；requests().len() == 3"
+    },
+    {
+     "name": "默认清单",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）",
+     "when": "openagent -p hi --json",
+     "then": "SessionStarted.names.tools == [\"bash\", \"edit\", \"find\", \"grep\", \"ls\", \"read\", \"write\"]；names.extensions == [\"instructions\", \"skills\", \"permissions\", \"agents\", \"mcp\"]"
+    },
+    {
+     "name": "system 接 coding",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）",
+     "when": "openagent -p hi，看假模型服务器收到的请求",
+     "then": "系统提示词以内置 system 的正文开头，后面是两个换行，再是内置 coding 的正文"
+    },
+    {
+     "name": "--pack 不是包",
+     "given": "临时目录 T 下的目录 <T>/x，里面没有 pack.toml",
+     "when": "openagent --pack <T>/x -p hi",
+     "then": "退出码 1；stderr 是一行 openagent: config error: <T>/x/pack.toml: not a pack: pack.toml does not exist（路径照 14-phase2.md 11.3 原样拼出来；报错一律带 openagent: 前缀，11-cli.md#errors-cli）"
+    },
+    {
+     "name": "list roles",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子（<home> 是 OPEN_AGENT_HOME 指的全局目录）",
+     "when": "openagent list roles",
+     "then": "退出码 0；stderr 是空的；stdout == \"reviewer  global <P>  Reviews a change for bugs and missing tests; does not edit files.\\n\"，<P> 是 agent_runtime::os::real_path(&<home>/agents/reviewer.md) 转成的字符串（14-phase2.md#p2-cli 第 7 条的格式）"
+    },
+    {
+     "name": "list roles 带被忽略的键",
+     "given": "全局 <home>/agents/tester.md 是 \"---\\ntags: y\\nname: tester\\ndescription: Runs the tests.\\ncolor: x\\n---\\nRun the tests.\\n\"（两个不认识的键，先 tags 后 color）；<home>/agents/ 下没有别的文件",
+     "when": "openagent list roles",
+     "then": "退出码 0；stderr 是空的；stdout == \"tester  global <P>  Runs the tests.  ignored keys: tags, color\\n\"，<P> 是 agent_runtime::os::real_path(&<home>/agents/tester.md) 转成的字符串（14-phase2.md#p2-cli 第 7 条：description 后面接两个空格和 ignored keys:，键按文件里出现的顺序，用 \", \" 连）"
+    },
+    {
+     "name": "list commands",
+     "given": "全局 <home>/commands/test.md 是 14-phase2.md 10.1 的例子；<home>/commands/diff.md 的内容是 \"Summarize the diff.\\n\"（没有开头）",
+     "when": "openagent list commands",
+     "then": "退出码 0；stderr 是空的；stdout == \"diff  global <Q1>\\ntest  global <Q2>  Run the tests and fix what fails\\n\"，<Q1>、<Q2> 是 agent_runtime::os::real_path 之后的 <home>/commands/diff.md、<home>/commands/test.md 转成的字符串"
+    },
+    {
+     "name": "--pack 列包里的角色",
+     "given": "临时目录 T；<T>/p/pack.toml 是 \"name = \\\"p\\\"\\nversion = \\\"1\\\"\\ndescription = \\\"d\\\"\\n\"；<T>/p/agents/reviewer.md 是 14-phase2.md 8.1 的例子；全局目录里没有配置文件，也没有 agents/",
+     "when": "openagent --pack <T>/p list roles",
+     "then": "退出码 0；stderr 是空的；stdout == \"reviewer  pack p <P>  Reviews a change for bugs and missing tests; does not edit files.\\n\"，<P> 是 agent_runtime::os::real_path(&<T>/p/agents/reviewer.md) 转成的字符串（来源的写法 pack <name> <path> 见 14-phase2.md 16.2 第 9 条，由 P2-G01 加）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test phase2_flags",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [
+    "R2-3",
+    "R2-7",
+    "G9"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡，命令行的前一半（后一半是 P2-C03）：改 crates/agent-cli/src/ 下的 args.rs、open.rs、doctor_config.rs、print.rs、run.rs（只改 list），对 Phase 1 的文件只做加法，已有签名不改（Feed::send、oneshot::run、interactive::run、print::list_table 都不变）；分工照 14-phase2.md#p2-cli 末尾“按文件分工”的第一张表。args.rs：Args 加 agent、request_id、pack，属性里的 help 原文：--agent 是 \"Start the new session as this role\"，--request-id 是 \"Id of the -p message; the same id is not run twice\"，--pack 是 \"Add a pack directory; may be given more than once\"；11-cli.md#args-rules 第 1 条的字段顺序在 debug 后面接 agent、request_id、pack（pack 不空算写了），list 只许 pack，sessions 仍只许 session_dir，doctor 仍什么都不许；第 8 条后面接三条用法错（9. --agent 和 --resume 都写了 → --agent only applies to a new session；10. 写了 --request-id 没写 -p → --request-id needs -p；11. --request-id 不合 [A-Za-z0-9_.:-]{1,128} → --request-id must match [A-Za-z0-9_.:-]{1,128}）。open.rs：模块顶层加 pub(crate) const TOOLS: [&str; 8] = [\"agent\", \"bash\", \"edit\", \"find\", \"grep\", \"ls\", \"read\", \"write\"]，check_tools 的第三个参数是 &TOOLS.map(String::from)；默认清单（names.tools、names.extensions）；系统提示词（system 接 coding）；--agent：第 8 步之后、第 9 步之前查角色表里有没有（unknown role '<a>' (see openagent list roles)）和角色的 tools（role '<a>' names unknown tool '<项>'），退出码 1，新旧会话都查；新会话照 14-phase2.md#p2-cli 第 1 条定 names（模型名 --model > 角色的 model > cfg.file.model）；--session-id 指向已有会话时 open.rs 不报错、不改 names（角色核对在 run.rs，归 P2-C03）；--pack（load 第 4 步插包层、ro_roots 加包的 skills 目录）。doctor_config.rs：第 4 项 profile 的 check_tools 用 &crate::open::TOOLS.map(String::from)，不另抄一份名字。print.rs：加 pub fn list_table_with<T>(table: &Table<T>, tail: impl Fn(&T) -> String) -> String，每行是 list_table 的那一行，tail 返回的不是空串时在行尾接两个空格和它；list_table 不动。来源写成 pack <name> <path> 的那一支由 P2-G01 加（14-phase2.md 16.2 第 9 条），用例“--pack 列包里的角色”靠它。run.rs：只改 list：list roles、list commands 用 print::list_table_with 列 loaded.cfg.roles、loaded.cfg.commands（角色的 tail 是 description，ignored 不空再接两个空格和 ignored keys: <键>, <键>；命令的 tail 是 description）。对话那一支（命令表、intro、角色核对）归 P2-C03，这张卡不动。 这张卡合了、P2-C03 还没合的时候是主干上的中间状态（版本到 P2-C02 才发）：--agent 加已有的 --session-id 不报错也不带角色块，新会话的第一条消息还没有角色块，-p 不展开命令，--request-id 解析了还不传给内核。所以用例只测这张卡管的，“用角色开会话（names）”不看消息内容。 默认清单换了之后每个会话都调 find、grep、ls 的 spec（P2-S01、P2-S02 之前是 todo!() 桩），所以 after 里有 P2-S01、P2-S02（这三个文件骨架合并前不存在，needs_real 写不了）。green_cmd 是整个 cargo test -p agent-cli：默认清单一变，Phase 1 起真程序的测试都受影响，只跑新测试说明不了它们还绿。 同一个 PR 里更新的 Phase 1 测试：crates/agent-cli/tests/open.rs 的 loaded()（假工具的名字加 find、grep、ls，假扩展的名字加 agents）和 start_with_session_id_and_limits（names.tools == [\"bash\", \"edit\", \"find\", \"grep\", \"ls\", \"read\", \"write\"]，names.extensions == [\"instructions\", \"skills\", \"permissions\", \"agents\", \"mcp\"]）；crates/agent-cli/tests/doctor_config.rs 的 unknown_tool_in_profile（权限档的 tools = [\"grep\"] 换成 [\"nosuch\"]，期望 profile 是 fail、\"config error: permission profile 'p' names unknown tool 'nosuch'\"）；crates/agent-cli/tests/a6_mcp_and_extension.rs 第二部分复制扩展时加上 agents。--help 多了三行说明，没有 Phase 1 测试写死 --help 的输出（Phase 0 的 deploy_smoke 只查退出码 0 和含 doctor），不用改。crates/agent-cli/tests/feed.rs、oneshot.rs、a2_stop_resume.rs 不改。register() 名字清单的测试（crates/agent-std/tests/std_register.rs）由 P2-G01 按 14-phase2.md 16.2 第 7 条更新，不归这张卡。 全局目录用 HOME（Windows 上 USERPROFILE）下的 .open-agent，和 11-cli.md 的找法不一致时以 11-cli.md 为准、停下上报。"
+  },
+  {
+   "id": "P2-C02",
+   "title": "Phase 2 的发布：过门 G2 的 PR 把版本改成 0.2.0，合并后打 v0.2.0，经 Phase 0 的发布路径发出去",
+   "phase": 2,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "trunk": true,
+   "after": [
+    "P2-X04"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-version"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "开发中不改版本",
+     "given": "P2-X04 合并后、这个 PR 之前的主干",
+     "when": "openagent --version",
+     "then": "那一行以 openagent 0.1. 开头（G1 发的 0.1.0 或之后的修补版；Phase 2 的别的 PR 都不改版本号）"
+    },
+    {
+     "name": "版本改成 0.2.0",
+     "given": "根 Cargo.toml 的 [workspace.package] version 是 Phase 1 的 0.1.x",
+     "when": "改成 \"0.2.0\"，更新 Cargo.lock，cargo test -p agent-cli --test deploy_smoke",
+     "then": "通过；openagent --version 那一行以 openagent 0.2.0 ( 开头"
+    },
+    {
+     "name": "只改版本号",
+     "given": "这个 PR",
+     "when": "看改动的文件",
+     "then": "只有根 Cargo.toml 的版本号和 Cargo.lock；release.yml、install/ 下的文件、tools/package.sh 都不改（发布路径是 Phase 0 的）"
+    },
+    {
+     "name": "打 tag 发布",
+     "given": "这个 PR 已合并",
+     "when": "在合并提交上打 v0.2.0 并推送",
+     "then": "release.yml 由这个 tag 触发并跑绿（第一步查 tag 等于 v 加 Cargo 里的版本）；建出 Release v0.2.0"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test deploy_smoke",
+   "green_cmd": "cargo test -p agent-cli --test deploy_smoke",
+   "reqs": [
+    "R2-6"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡、没有自己的测试：red_cmd、green_cmd 借 Phase 0 冻结的 deploy_smoke。这是过门 G2 的那个 PR，排在 P2-X04 后面。发布和安装（release.yml、安装脚本、tools/package.sh、每个 PR 的部署冒烟）是 Phase 0 的，这里不改、不另写测试、不另出包。"
+  },
+  {
+   "id": "P2-C03",
+   "title": "命令行（下）：Feed 发草稿（命令展开、--request-id、--agent 的角色块）、接线、已有会话的角色核对",
+   "phase": 2,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/phase2_send.rs"
+   ],
+   "trunk": true,
+   "after": [
+    "P2-C01",
+    "P2-S04",
+    "P2-S05"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-cli",
+    "docs/04-spec/11-cli.md#modes-pick",
+    "docs/04-spec/11-cli.md#updates",
+    "docs/04-spec/11-cli.md#oneshot",
+    "docs/04-spec/11-cli.md#interactive"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/oneshot.rs",
+    "crates/agent-cli/src/open.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/run.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/config/mcp.rs",
+    "crates/agent-std/src/registration.rs",
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_blobs.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/sse.rs",
+    "crates/agent-std/src/provider/retry.rs",
+    "crates/agent-std/src/provider/classify.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/compact/summary.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/exec.rs"
+   ],
+   "cases": [
+    {
+     "name": "重复提交只执行一次",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）；D = <tmp>/sessions",
+     "when": "同一条 openagent -p hi --session-id s2 --request-id r1 --session-dir D 跑两次",
+     "then": "两次退出码都是 0；s2 的日志里 Inbound 正好 1 条，它的 request_id == \"r1\"，content 是一个 Text 块 hi，labels 是空的；AssistantMessage 正好 1 条；requests().len() == 1"
+    },
+    {
+     "name": "命令展开",
+     "given": "全局 <home>/commands/test.md 是 14-phase2.md 10.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）",
+     "when": "openagent -p \"/test src\" --json",
+     "then": "退出码 0；event.body.type == \"Inbound\" 的行正好 1 行，它的 event.body.content == [{\"type\":\"Text\",\"text\":\"Run the project's tests. If any fail, find the cause and fix it, then run them again. Focus on: src\"}]，event.body.labels == [\"command:test\"]，event.body 里没有 request_id 这个键"
+    },
+    {
+     "name": "没有这个命令",
+     "given": "config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本为空",
+     "when": "openagent -p /nope",
+     "then": "退出码 1；stdout 是空的；stderr 恰好两行：第一行以 \"openagent: session \" 开头，第二行 == \"openagent: unknown command '/nope' (see openagent list commands)\"；requests().len() == 0"
+    },
+    {
+     "name": "交互模式展开命令",
+     "given": "全局 <home>/commands/test.md 是 14-phase2.md 10.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）",
+     "when": "openagent，stdin 写 \"/nope\\n/test src\\n\" 后关掉",
+     "then": "退出码 0；stdout == \"> > ok\\n> \"；stderr 有一行 == \"openagent: unknown command '/nope' (see openagent list commands)\"；requests().len() == 1；requests()[0].body_text 含 \"Focus on: src\""
+    },
+    {
+     "name": "用角色开会话（第一条消息两个块）",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）",
+     "when": "openagent --agent reviewer -p hi --json",
+     "then": "退出码 0；stderr 是空的；requests().len() == 1；event.body.type == \"Inbound\" 的行正好 1 行，它的 event.body.content == [{\"type\":\"Text\",\"text\":\"You review code changes. Read the files involved, look for bugs, unclear names and missing tests, and report each problem with the file and line. Do not edit any file.\"},{\"type\":\"Text\",\"text\":\"hi\"}]，event.body.labels == []，event.body 里没有 request_id 这个键；stdout 最后一行 == {\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}"
+    },
+    {
+     "name": "同角色重提（第一条已落盘）",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）；先跑一次 openagent --agent reviewer -p hi --session-id s3 --request-id r1 --json（退出码 0）",
+     "when": "同一条 openagent --agent reviewer -p hi --session-id s3 --request-id r1 --json 再跑一次",
+     "then": "第二次退出码 0；第二次 stderr 是空的；第二次 stdout == \"{\\\"v\\\":1,\\\"type\\\":\\\"Settled\\\",\\\"status\\\":{\\\"type\\\":\\\"Idle\\\"}}\\n\"（会话是续开的，补发的不打印；重复的 request_id 不落事件，只有这条命令的 Settled）；requests().len() == 1（第二次没发请求）；s3 的日志里 SessionStarted 正好 1 条，names.role == Some(\"reviewer\")；Inbound 正好 1 条，content 是两个 Text 块：<R>、hi，request_id == Some(\"r1\")，labels 是空的；AssistantMessage 正好 1 条"
+    },
+    {
+     "name": "会话建了还没有用户消息时重提",
+     "given": "临时目录照 11-cli.md#cli-tests-spawn 的 TempDir，建 <tmp>/home、<tmp>/user、<tmp>/work，三个都过 agent_runtime::os::real_path，记作 home、user、work；先起假模型服务器（脚本 1 条，文字 ok），<home>/models.toml、<home>/config.toml 照 11-cli.md#cli-tests-fake 写，只把密钥改成 key = { env = \"CARGO_PKG_NAME\" }（理由同 11-cli.md#cli-tests-inproc 验收那段第 2 步）；<home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子。在测试进程里造前提（照 11-cli.md#cli-tests-inproc 验收那段的第 3、4、6、10 步，不 Feed::start、不发消息）：argv = [\"--agent\", \"reviewer\", \"-p\", \"hi\", \"--session-id\", \"s4\", \"--request-id\", \"r1\", \"--json\"]（每项 String；agent_cli::args::parse 的 argv 不含程序名），let Parsed::Run(args) = agent_cli::args::parse(&argv).unwrap() else { panic!() }；let loaded = agent_cli::open::load(&home, &work, &work, Some(user.as_path()), &args).unwrap()；let opened = agent_cli::open::session(loaded, &args, Some(user.clone()), None).await.unwrap()；assert!(opened.fresh)；let mut probe = opened.session.subscribe(1); drop(opened.session); drop(opened.runtime); 读 probe 直到 next() 返回 None（中途的 Some(..) 都丢掉，Err(Stopped{..}) 也是；最多 10 秒，超时算失败）。这时 <home>/sessions/s4.jsonl 的日志里 SessionStarted 正好 1 条、names.role == Some(\"reviewer\")，Inbound 0 条；requests().len() == 0",
+     "when": "起真程序（照 11-cli.md#cli-tests-spawn，OPEN_AGENT_HOME = home，HOME、USERPROFILE = user，当前目录 work；测试进程的 CARGO_PKG_NAME 照常继承）跑同一条 openagent --agent reviewer -p hi --session-id s4 --request-id r1 --json",
+     "then": "退出码 0；stderr 是空的；requests().len() == 1；stdout 里 event.body.type == \"Inbound\" 的行正好 1 行，event.body.content == [{\"type\":\"Text\",\"text\":\"You review code changes. Read the files involved, look for bugs, unclear names and missing tests, and report each problem with the file and line. Do not edit any file.\"},{\"type\":\"Text\",\"text\":\"hi\"}]，event.body.request_id == \"r1\"；s4 的日志里 SessionStarted 正好 1 条，Inbound 正好 1 条（content 是两个 Text 块：<R>、hi，request_id == Some(\"r1\")），AssistantMessage 正好 1 条"
+    },
+    {
+     "name": "已有会话的角色不同",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子；<home>/agents/writer.md 是 \"---\\nname: writer\\ndescription: Writes code.\\n---\\nYou write code.\\n\"；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）；先跑 openagent --agent reviewer -p hi --session-id s5（退出码 0）",
+     "when": "openagent --agent writer -p again --session-id s5",
+     "then": "退出码 1；stdout 是空的；stderr == \"openagent: session s5\\nopenagent: --agent only applies to a new session\\n\"；requests().len() == 1（只有先跑的那一次）；s5 的日志里 SessionStarted 正好 1 条，names.role == Some(\"reviewer\")；Inbound 正好 1 条（content 是两个 Text 块：<R>、hi）；没有 content 含 again 的事件"
+    },
+    {
+     "name": "已有会话没有角色",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 1 条（文字 ok）；先跑 openagent -p hello --session-id s6（退出码 0）",
+     "when": "openagent --agent reviewer -p hi --session-id s6",
+     "then": "退出码 1；stdout 是空的；stderr == \"openagent: session s6\\nopenagent: --agent only applies to a new session\\n\"；requests().len() == 1；s6 的日志里 SessionStarted 的 names.role == None；Inbound 正好 1 条，content 是一个 Text 块 hello"
+    },
+    {
+     "name": "交互模式带 --agent",
+     "given": "全局 <home>/agents/reviewer.md 是 14-phase2.md 8.1 的例子；config.toml、models.toml 照 11-cli.md#cli-tests-fake；假模型服务器脚本 2 条（第 1 条文字 ok，第 2 条文字 ok2）",
+     "when": "openagent --agent reviewer，stdin 写 \"hi\\nagain\\n\" 后关掉",
+     "then": "退出码 0；stdout == \"> ok\\n> ok2\\n> \"；stderr 正好一行，以 \"openagent: session \" 开头；requests().len() == 2；<home>/sessions 下唯一的 .jsonl 文件的日志里 Inbound 正好 2 条：第 1 条 content 是两个 Text 块：<R>、hi，第 2 条 content 是一个 Text 块 again；两条都没有 request_id，labels 都是空的"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test phase2_send",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [
+    "R2-3",
+    "R2-5",
+    "R2-7"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡，命令行的后一半（前一半是 P2-C01）：改 crates/agent-cli/src/ 下的 feed.rs、oneshot.rs、interactive.rs、run.rs（对话那一支），已有签名不改（Feed::send、oneshot::run、interactive::run 都不变）；分工照 14-phase2.md#p2-cli 末尾“按文件分工”的第二张表。feed.rs：四个私有字段 commands: Table<CommandTemplate>、intro: Option<String>、role: Option<String>、user_seen: bool（start 里依次是 Table::new()、None、None、false）；11-cli.md#updates“处理一条事件”第 3 步多记两样：SessionStarted{names, ..} → role = names.role.clone()，Inbound{origin: Origin::User, ..} → user_seen = true；五个方法 pub fn with_commands(self, commands: Table<CommandTemplate>) -> Feed、pub fn commands(&self) -> &Table<CommandTemplate>、pub fn with_intro(self, intro: Option<String>) -> Feed、pub fn role(&self) -> Option<&str>、pub async fn send_draft(&mut self, inbound: InboundDraft, request_id: Option<String>) -> Result<Status, Failure>；send_draft 先看 intro 是 Some(t) 且 user_seen 为假 → content 最前面插 Block::Text{text: t.clone()}，origin、labels 不变，intro 不清，再照“等停稳”发 session.send(inbound, request_id)；send(&mut self, text: &str) 的函数体改成 self.send_draft(InboundDraft{origin: Origin::User, content: vec![Block::Text{text: text.to_string()}], labels: Labels::new()}, None).await。oneshot.rs：-p 的字先 commands::expand(feed.commands(), ..)，草稿照 14-phase2.md#p2-cli 第 6 条拼（命令 → to_inbound，带标签 command:<名字>；不是命令 → 一个 Text 块；角色块不在这里加），再 feed.send_draft(草稿, args.request_id.clone())；没有这个命令打一行 unknown command '/<name>' (see openagent list commands)，返回 Exit::Usage，不发命令，--json 时也不补 Settled 行。interactive.rs：每行先展开：命令 → feed.send_draft(commands::to_inbound(&e), None)；不是命令 → feed.send(这一行)；没有这个命令打同一行，不退出，接着读下一行。run.rs：open::load 的结果绑成 let mut loaded；open::session 之前 let commands = std::mem::take(&mut loaded.cfg.commands);（Table 有 Default、没有 Clone）和 let intro = args.agent.as_deref().and_then(|a| loaded.cfg.roles.get(a)).and_then(agent_std::config::roles::intro);；Feed::start 之后 let mut feed = feed.with_commands(commands).with_intro(intro);；接着核对：args.agent 是 Some(a)、!opened.fresh、feed.role() != Some(a.as_str()) → Failure::new(\"--agent only applies to a new session\", Exit::Usage)，照 11-cli.md#modes-pick 第 8 步打到 stderr、退出码 1，不调 oneshot::run、interactive::run。 roles::intro 由 P2-S04 实现，commands::expand、to_inbound 由 P2-S05 实现，所以 after 里有 P2-S04、P2-S05（这两个文件骨架合并前不存在，needs_real 写不了）。green_cmd 是整个 cargo test -p agent-cli（Feed::send 改成转调，Phase 1 的 feed、oneshot、a2 测试都走它）。 用例里的写法：“日志”= agent_std::store::jsonl_line::scan(&std::fs::read(<会话目录>/<id>.jsonl).unwrap()).unwrap().events，没写 --session-dir 时会话目录是 <home>/sessions；“Inbound”“SessionStarted”“AssistantMessage”指 body 是这种的事件；<R> 是 14-phase2.md 8.1 reviewer 的正文原文 You review code changes. Read the files involved, look for bugs, unclear names and missing tests, and report each problem with the file and line. Do not edit any file. 起子进程照 11-cli.md#cli-tests-spawn（<home> 是 OPEN_AGENT_HOME 指的全局目录），假模型服务器照 11-cli.md#cli-tests-fake，每个测试以 server.stop().assert_script_exactly_used() 结尾；进程内造前提照 11-cli.md#cli-tests-inproc。agent_cli::args::parse 的 argv 不含程序名（args.rs 的文档注释）。"
+  },
+  {
+   "id": "P2-X02",
+   "title": "验收 A8：父会话带着两个子会话被杀，--resume --continue 之后接着做完",
+   "phase": 2,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/a8_subagents_kill.rs"
+   ],
+   "after": [
+    "P2-R01",
+    "P2-S07",
+    "P2-S09",
+    "P2-C01"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#a8-scenario",
+    "docs/04-spec/14-phase2.md#agent-resume",
+    "docs/04-spec/14-phase2.md#agents-ext",
+    "docs/04-spec/16-ci-and-gates.md#a8"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-cli/src/errors.rs",
+    "crates/agent-cli/src/exit.rs",
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/oneshot.rs",
+    "crates/agent-cli/src/open.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/run.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/prompts.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/config/mcp.rs",
+    "crates/agent-std/src/registration.rs",
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_blobs.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs",
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/sse.rs",
+    "crates/agent-std/src/provider/retry.rs",
+    "crates/agent-std/src/provider/classify.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/compact/summary.rs",
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-runtime/src/runtime.rs",
+    "crates/agent-runtime/src/links.rs",
+    "crates/agent-runtime/src/driver.rs",
+    "crates/agent-runtime/src/assemble.rs",
+    "crates/agent-runtime/src/ingest.rs",
+    "crates/agent-runtime/src/subscribe.rs",
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-runtime/src/effects/prepare.rs",
+    "crates/agent-runtime/src/effects/model.rs",
+    "crates/agent-runtime/src/effects/gate.rs",
+    "crates/agent-runtime/src/effects/exec.rs"
+   ],
+   "cases": [
+    {
+     "name": "退出码",
+     "given": "14-phase2.md 9.8 的准备和第一次运行（杀掉）",
+     "when": "第二次运行 openagent --resume parent1 --continue --session-dir T/sessions --json",
+     "then": "退出码 0；最后一行状态 Idle"
+    },
+    {
+     "name": "不重跑",
+     "given": "14-phase2.md 9.8 的准备和第一次运行（杀掉）",
+     "when": "看 parent1 的日志",
+     "then": "KA、KB 各正好一条 ToolResult{status: Unknown}"
+    },
+    {
+     "name": "续跑提示",
+     "given": "14-phase2.md 9.8 的准备和第一次运行（杀掉）",
+     "when": "看第二次运行新落的事件",
+     "then": "两条 Inbound{origin: Extension{name: \"agents\"}}，文字是 9.8 期望第 3 条的两句，落在 P2 收到第 1 个请求之前"
+    },
+    {
+     "name": "续上的结果",
+     "given": "14-phase2.md 9.8 的准备和第一次运行（杀掉）",
+     "when": "看两个 resume 调用的 ToolResult",
+     "then": "都是 Ok；第一个块依次 A finished、B finished；第二个块依次 sub-agent session: <CA>、sub-agent session: <CB>"
+    },
+    {
+     "name": "会话个数和来历",
+     "given": "14-phase2.md 9.8 的准备和第一次运行（杀掉）",
+     "when": "列 T/sessions",
+     "then": "正好 3 个会话；CA、CB 的第一条事件 parent.session == \"parent1\"，depth == 1"
+    },
+    {
+     "name": "用量记到父会话",
+     "given": "14-phase2.md 9.8 的准备和第一次运行（杀掉）",
+     "when": "看 parent1 的日志",
+     "then": "有两条 Usage，call 分别是两个 resume 调用的编号"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test a8_subagents_kill",
+   "green_cmd": "cargo test -p agent-cli --test a8_subagents_kill",
+   "reqs": [
+    "R2-2",
+    "I3"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 集成卡：只有测试，一次提交；失败说明前面某张卡有 bug，另开修复卡。三个假模型服务器分开（父、两个子各一个），避免并发时脚本先后不定。测试文件放 crates/agent-cli/tests/ 顶层（a8_subagents_kill.rs），cargo 自己认成测试目标，Cargo.toml 不加 [[test]]，和 A1–A7 一样（16-ci-and-gates.md#acceptance）。"
+  },
+  {
+   "id": "P2-X04",
+   "title": "门 G2 收口：去掉骨架期的 lint 例外，过一遍 G2 清单，出 evals/coding 成绩表",
+   "phase": 2,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "trunk": true,
+   "after": [
+    "P2-X01",
+    "P2-R01",
+    "P2-S01",
+    "P2-S02",
+    "P2-S03",
+    "P2-S04",
+    "P2-S05",
+    "P2-S06",
+    "P2-S07",
+    "P2-S08",
+    "P2-S09",
+    "P2-C01",
+    "P2-C03",
+    "P2-X02"
+   ],
+   "read": [
+    "docs/04-spec/14-phase2.md#p2-skeleton",
+    "docs/04-spec/14-phase2.md#coding",
+    "docs/04-spec/16-ci-and-gates.md#g2"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "lint 例外去掉",
+     "given": "根 Cargo.toml",
+     "when": "删掉 unused_dependencies = \"allow\" 和它上面那行注释，全工作区 cargo check --all-targets",
+     "then": "0 错误 0 警告；tools/check_rails.sh --gate g1 通过"
+    },
+    {
+     "name": "Phase 2 的测试",
+     "given": "主干",
+     "when": "CI 全套",
+     "then": "tools_search、tools_grep、tools_keyed、roles、commands、packs、config_phase2、agents、agent_tool、parent_field、golden_parent、phase2_flags、phase2_send、session_close、a8_subagents_kill 都绿"
+    },
+    {
+     "name": "子会话越权被拒",
+     "given": "agents、agent_tool 两个测试",
+     "when": "CI",
+     "then": "角色的工具、角色的权限档、深度、并发四种拒绝的用例都绿；agent_tool 的 子会话沿用父会话的只读根（子会话写父会话只读根里的 /w/.open-agent/x 得到 ReadOnly）也绿"
+    },
+    {
+     "name": "成绩表",
+     "given": "evals/coding 的三道题",
+     "when": "evals/run.sh coding，同一模型和 pi 各跑 3 次",
+     "then": "成绩表放进 docs/，每道题写通过次数；G2 只看有没有，不设通过线"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test a8_subagents_kill",
+   "green_cmd": "cargo test -p agent-cli --test a8_subagents_kill",
+   "reqs": [
+    "R2-1",
+    "R2-2",
+    "R2-3",
+    "R2-4",
+    "R2-5",
+    "R2-6",
+    "R2-7"
+   ],
+   "notes": "暂定：`P2-G01` 合并后按真实签名复核。 主干卡、没有自己的测试：red_cmd、green_cmd 借 A8 那条当冒烟。成绩表的命令以第 9 步的 evals/run.sh 为准。"
+  }
+ ]
+}
