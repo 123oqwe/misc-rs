@@ -213,3 +213,21 @@ async fn read_dir_sorted() {
         ])
     );
 }
+
+#[tokio::test]
+async fn write_overwrites_readonly_preserving_mode() {
+    let layout = Layout::new("write-readonly");
+    let env = layout.env();
+    let p = env
+        .resolve("ro.txt", agent_runtime::Access::Write)
+        .expect("resolve the path");
+    assert_eq!(env.write(&p, b"first").await, Ok(()));
+    let original = fs::metadata(&p).expect("metadata").permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&p, readonly).expect("mark read-only");
+    assert_eq!(env.write(&p, b"second").await, Ok(()));
+    assert_eq!(fs::read(&p).expect("read the written file"), b"second");
+    assert!(fs::metadata(&p).expect("metadata").permissions().readonly());
+    fs::set_permissions(&p, original).expect("restore permissions for cleanup");
+}

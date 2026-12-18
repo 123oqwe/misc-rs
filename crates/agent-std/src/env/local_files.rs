@@ -106,6 +106,10 @@ pub(crate) async fn write(path: &Path, bytes: &[u8]) -> Result<(), EnvError> {
     outcome
 }
 
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "Windows refuses to replace a read-only destination; the original permissions are restored on the new file after rename"
+)]
 async fn write_atomic(
     path: &Path,
     parent: &Path,
@@ -126,14 +130,27 @@ async fn write_atomic(
         .await
         .map_err(|error| io_error(path, error))?;
     drop(file);
-    if let Ok(existing) = tokio::fs::metadata(path).await {
-        tokio::fs::set_permissions(temp_path, existing.permissions())
-            .await
-            .map_err(|error| io_error(path, error))?;
+    let existing_permissions = match tokio::fs::metadata(path).await {
+        Ok(meta) => Some(meta.permissions()),
+        Err(_) => None,
+    };
+    if let Some(perms) = &existing_permissions {
+        if perms.readonly() {
+            let mut writable = perms.clone();
+            writable.set_readonly(false);
+            tokio::fs::set_permissions(path, writable)
+                .await
+                .map_err(|error| io_error(path, error))?;
+        }
     }
     rename_replace(temp_path, path)
         .await
         .map_err(|error| io_error(path, error))?;
+    if let Some(perms) = existing_permissions {
+        tokio::fs::set_permissions(path, perms)
+            .await
+            .map_err(|error| io_error(path, error))?;
+    }
     sync_dir(parent)
         .await
         .map_err(|error| io_error(path, error))?;
