@@ -336,7 +336,10 @@ fn build_body(req: &ModelRequest, messages: &[ModelMessage]) -> Value {
         && !req.tools.is_empty()
         && req.effort != Some(Effort::Off)
         && !shape::every_assistant_has_thinking(messages);
-    let replay_thinking = caps_thinking && format == ThinkingFormat::Deepseek && !forced_off;
+    let replay_thinking = caps_thinking
+        && format == ThinkingFormat::Deepseek
+        && !forced_off
+        && req.effort != Some(Effort::Off);
 
     let sent = plan_images(req, messages);
 
