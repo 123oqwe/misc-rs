@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::path::Path;
 
-use agent_runtime::{Reject, RuntimeError, SessionId, Status};
+use agent_runtime::{EnvError, Reject, RuntimeError, SessionId, Status, StoreError};
 use agent_std::config::ConfigError;
 
 use crate::exit::Exit;
@@ -23,14 +23,15 @@ pub struct Failure {
 impl Failure {
     /// 造一个失败：`line` 过一遍 `crate::one_line`（保证是一行）再放进去，不加前缀。
     pub fn new(line: impl Into<String>, exit: Exit) -> Failure {
-        let _ = (line, exit);
-        todo!()
+        Failure {
+            line: crate::one_line(&line.into()),
+            exit,
+        }
     }
 
     /// 往 `err` 写一行 `openagent: <line>\n`；写失败不管，不 panic。
     pub fn write(&self, err: &mut dyn Write) {
-        let _ = err;
-        todo!()
+        let _ = writeln!(err, "openagent: {}", self.line);
     }
 }
 
@@ -38,20 +39,95 @@ impl Failure {
 /// `config error: cannot read <path>: <message>`，`Parse` 是 `config error: <path>: <message>`，`UnknownTool` 是
 /// `config error: permission profile '<profile>' names unknown tool '<tool>'`。
 pub fn config(error: &ConfigError) -> Failure {
-    let _ = error;
-    todo!()
+    let line = match error {
+        ConfigError::Io { path, message } => {
+            format!("config error: cannot read {path}: {message}")
+        }
+        ConfigError::Parse { path, message } => format!("config error: {path}: {message}"),
+        ConfigError::UnknownTool { profile, tool } => {
+            format!("config error: permission profile '{profile}' names unknown tool '{tool}'")
+        }
+    };
+    Failure::new(line, Exit::Usage)
 }
 
 /// 运行时的错误（`RuntimeError`）的那一行（`11-cli.md#errors-runtime` 整张表），退出码是 `Exit::from_error(error)`。
 /// `session_dir` 只用在 `Store(NotFound)` 那一行，写成 `agent_runtime::os::display_path(session_dir)`。
 pub fn runtime(error: &RuntimeError, session_dir: &Path) -> Failure {
-    let _ = (error, session_dir);
-    todo!()
+    let line = match error {
+        RuntimeError::Store(StoreError::NotFound { id }) => format!(
+            "session '{}' not found in {}",
+            id.0,
+            agent_runtime::os::display_path(session_dir)
+        ),
+        RuntimeError::Store(StoreError::Exists { id }) => {
+            format!("session '{}' already exists", id.0)
+        }
+        RuntimeError::Store(StoreError::Locked { id }) => {
+            format!("session '{}' is open in another process", id.0)
+        }
+        RuntimeError::Store(StoreError::Conflict { expected, actual }) => {
+            format!("the session log changed underneath (expected seq {expected}, found {actual})")
+        }
+        RuntimeError::Store(StoreError::Corrupt { message }) => {
+            format!("the session log is corrupt: {message}")
+        }
+        RuntimeError::Store(StoreError::UnsupportedLogVersion { v }) => format!(
+            "the session log has version {v}, newer than this program supports; upgrade openagent"
+        ),
+        RuntimeError::Store(StoreError::BadSessionId { id }) => {
+            format!("invalid session id '{id}'")
+        }
+        RuntimeError::Store(StoreError::BadBlobHash { hash }) => {
+            format!("bad content hash '{hash}'")
+        }
+        RuntimeError::Store(StoreError::BlobTooLarge { limit }) => {
+            format!("the content is larger than the limit of {limit} bytes")
+        }
+        RuntimeError::Store(StoreError::BlobQuota { limit }) => {
+            format!("the session's stored content is over its limit of {limit} bytes")
+        }
+        RuntimeError::Store(StoreError::Io { message }) => format!("storage error: {message}"),
+        RuntimeError::Env(EnvError::Unavailable { message }) => {
+            format!("cannot set up the session environment: {message}")
+        }
+        RuntimeError::Env(other) => {
+            format!("cannot set up the session environment: {other}")
+        }
+        RuntimeError::UnknownName { table, name } => {
+            format!("unknown name '{name}' in table {table} (see openagent list {table})")
+        }
+        RuntimeError::Assemble { name, message } => {
+            format!("extension {name} failed to start: {message}")
+        }
+        RuntimeError::Withheld { message } => format!("message withheld: {message}"),
+        RuntimeError::Stopped { message } => format!("the session stopped: {message}"),
+        RuntimeError::NotOpen { id } => format!("session '{}' is not open", id.0),
+    };
+    Failure::new(line, Exit::from_error(error))
 }
 
 /// 命令被拒（`CallError::Rejected`）的那一行（`11-cli.md#errors-reject` 整张表）。被拒时什么都没落盘，退出码看会话现在的
 /// 状态：`Exit::from_status(status)`。`id` 是会话编号。
 pub fn reject(reject: &Reject, id: &SessionId, status: &Status) -> Failure {
-    let _ = (reject, id, status);
-    todo!()
+    let id = &id.0;
+    let line = match reject {
+        Reject::Ended => format!("session '{id}' has ended"),
+        Reject::StaleApproval => {
+            "that approval is stale; the session is no longer waiting at that seq".to_string()
+        }
+        Reject::BadDecisions => {
+            "the approval does not cover exactly the calls that are waiting".to_string()
+        }
+        Reject::NotAwaitingApproval => format!("session '{id}' is not waiting for approval"),
+        Reject::NothingToResume => format!("session '{id}' has nothing to continue"),
+        Reject::NothingRunning => format!("nothing is running in session '{id}'"),
+        Reject::AlreadyStopped => format!("session '{id}' is already stopping"),
+        Reject::NeedBudget => {
+            format!("the new limits must be higher than what session '{id}' has already used")
+        }
+        Reject::Stale => "the command is stale".to_string(),
+        Reject::Unexpected => format!("session '{id}' did not expect this command"),
+    };
+    Failure::new(line, Exit::from_status(status))
 }
