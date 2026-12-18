@@ -150,6 +150,9 @@ impl Inner {
             self.close("server exited");
             return Err(self.closed().unwrap_or_else(|| closed_err("server exited")));
         }
+        if let Some(closed) = self.closed() {
+            return Err(closed);
+        }
         Ok(())
     }
 
@@ -158,7 +161,7 @@ impl Inner {
             return;
         };
         let id = obj.get("id");
-        if id.is_some() && (obj.contains_key("result") || obj.contains_key("error")) {
+        if !obj.contains_key("method") && id.is_some() {
             let Some(num) = id.and_then(Json::as_u64) else {
                 return;
             };
@@ -293,10 +296,7 @@ async fn read_loop(inner: Arc<Inner>, mut out: OutputReceiver) {
             Some((OutputStream::Stdout, chunk)) => {
                 buf.extend_from_slice(&chunk);
                 let mut disconnect = false;
-                loop {
-                    let Some(pos) = buf.iter().position(|&b| b == b'\n') else {
-                        break;
-                    };
+                while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
                     if pos > MAX_LINE_BYTES {
                         inner.close("message from server is larger than 16777216 bytes");
                         disconnect = true;
