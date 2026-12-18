@@ -50,6 +50,130 @@ pub enum ViewEntry<'a> {
 /// 的事件和这条 `Compacted` 本身（VW1）。实现不许把下标当 seq 用（`log[i].seq` 不一定是 `i + 1`）。
 /// `view` 不检查这一条（它没有出错的出口）；给错是调用方的错。Phase 1、2 的运行时一直给从 seq 1 起的整段。
 pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
-    let _ = (log, upto);
-    Vec::new()
+    let evs: Vec<&Event> = log.iter().filter(|event| event.seq <= upto).collect();
+    let mut base: Seq = 0;
+    let mut summary_entry = None;
+    for event in evs.iter().rev() {
+        if let EventBody::Compacted {
+            upto: compacted_upto,
+            summary,
+            ..
+        } = &event.body
+        {
+            base = *compacted_upto;
+            summary_entry = Some(ViewEntry::Summary {
+                upto: *compacted_upto,
+                summary,
+            });
+            break;
+        }
+    }
+    let live: Vec<&Event> = evs
+        .into_iter()
+        .filter(|event| event.seq > base && !matches!(event.body, EventBody::Compacted { .. }))
+        .collect();
+    let mut results: BTreeMap<&CallId, &Event> = BTreeMap::new();
+    for event in &live {
+        if let EventBody::ToolResult { call, .. } = &event.body {
+            results.entry(call).or_insert(event);
+        }
+    }
+    let mut owner: BTreeMap<Seq, Seq> = BTreeMap::new();
+    for event in &live {
+        let EventBody::AssistantMessage { content, upto: lo, .. } = &event.body else {
+            continue;
+        };
+        let mut ids: Vec<&CallId> = Vec::new();
+        for block in content {
+            if let Block::ToolCall { id, .. } = block {
+                ids.push(id);
+            }
+        }
+        let hi = if ids.is_empty() {
+            event.seq
+        } else if ids.iter().all(|id| results.contains_key(id)) {
+            ids.iter()
+                .filter_map(|id| results.get(id).map(|result| result.seq))
+                .max()
+                .unwrap_or(event.seq)
+        } else {
+            upto
+        };
+        for inbound in &live {
+            if let EventBody::Inbound { .. } = &inbound.body {
+                if *lo < inbound.seq && inbound.seq <= hi && !owner.contains_key(&inbound.seq) {
+                    owner.insert(inbound.seq, event.seq);
+                }
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    if let Some(summary) = summary_entry {
+        entries.push(summary);
+    }
+    for event in &live {
+        match &event.body {
+            EventBody::Inbound {
+                origin, content, ..
+            } => {
+                if !owner.contains_key(&event.seq) {
+                    entries.push(ViewEntry::Inbound {
+                        seq: event.seq,
+                        origin,
+                        content,
+                    });
+                }
+            }
+            EventBody::AssistantMessage { content, .. } => {
+                entries.push(ViewEntry::Assistant {
+                    seq: event.seq,
+                    content,
+                });
+                for block in content {
+                    if let Block::ToolCall { id, .. } = block {
+                        if let Some(result) = results.get(&id) {
+                            if let EventBody::ToolResult {
+                                status,
+                                content,
+                                ..
+                            } = &result.body
+                            {
+                                entries.push(ViewEntry::ToolResult {
+                                    seq: result.seq,
+                                    call: id,
+                                    status: *status,
+                                    content,
+                                });
+                            }
+                        }
+                    }
+                }
+                for inbound in &live {
+                    if owner.get(&inbound.seq) == Some(&event.seq) {
+                        if let EventBody::Inbound {
+                            origin, content, ..
+                        } = &inbound.body
+                        {
+                            entries.push(ViewEntry::Inbound {
+                                seq: inbound.seq,
+                                origin,
+                                content,
+                            });
+                        }
+                    }
+                }
+            }
+            EventBody::SessionStarted { .. }
+            | EventBody::ToolStarted { .. }
+            | EventBody::ToolResult { .. }
+            | EventBody::Suspended { .. }
+            | EventBody::Resumed { .. }
+            | EventBody::Compacted { .. }
+            | EventBody::Usage(_)
+            | EventBody::Custom { .. }
+            | EventBody::Ended {}
+            | EventBody::Unknown(_) => {}
+        }
+    }
+    entries
 }
