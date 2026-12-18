@@ -2326,10 +2326,16 @@ async fn mem_env_files_and_directories() {
             message: format!("is a directory: {}", shown("/work/a"))
         })
     );
+    // 这条消息里的路径是 MemEnv 规范化后的键，分隔符跟着本机走。
+    let nested_parent = PathBuf::from("/work")
+        .join("a")
+        .join("b.txt")
+        .display()
+        .to_string();
     assert_eq!(
         env.write(Path::new("/work/a/b.txt/x"), b"x").await,
         Err(EnvError::Io {
-            message: format!("not a directory: {}", shown("/work/a/b.txt"))
+            message: format!("not a directory: {nested_parent}")
         })
     );
 
