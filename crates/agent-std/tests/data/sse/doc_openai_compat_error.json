@@ -1,0 +1,12 @@
+{
+  "source": "照文档手写，没有真机录制：错误对象的形状照 https://developers.openai.com/api/docs/guides/error-codes.md ；流里出错时的格式未核实",
+  "model": "m",
+  "entry": {"vendor": "openai", "protocol": "openai_compat", "id": "gpt-4o-mini", "base_url": "https://api.openai.com/v1", "key": {"env": "OPENAI_API_KEY"}, "window": 128000, "price": {"input": 150000, "output": 600000, "cache_read": 75000, "cache_write": 0}, "caps": {"images": true, "parallel_tools": true, "thinking": false}},
+  "deltas": [
+    {"type": "Text", "text": "Hel"}
+  ],
+  "result": {"Err": {
+    "class": "Transient",
+    "message": "stream error: server_error: The server had an error while processing your request. Sorry about that!"
+  }}
+}

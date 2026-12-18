@@ -1,0 +1,96 @@
+{
+ "scenario": "步数上限 1：一步后预算停，调高上限后走完",
+ "state": {
+  "last_seq": 10,
+  "session": "s1",
+  "names": {
+   "model": "m",
+   "env": "local",
+   "compactor": "summary",
+   "tools": [
+    "read",
+    "edit"
+   ],
+   "extensions": [],
+   "profile": "default"
+  },
+  "limits": {
+   "max_steps": 3,
+   "max_cost_micros": 200
+  },
+  "phase": {
+   "type": "Idle"
+  },
+  "epoch": 8,
+  "steps": 2,
+  "cost_micros": 70,
+  "last_inbound": 2,
+  "last_msg": 9,
+  "last_upto": 8,
+  "last_result": 6,
+  "cuts": [
+   6,
+   9
+  ],
+  "compacted_upto": 0,
+  "compacted_this_step": false,
+  "request_ids": []
+ },
+ "status": {
+  "type": "Idle"
+ },
+ "upto": 10,
+ "view": [
+  {
+   "type": "Inbound",
+   "seq": 2,
+   "origin": {
+    "type": "User"
+   },
+   "content": [
+    {
+     "type": "Text",
+     "text": "u"
+    }
+   ]
+  },
+  {
+   "type": "Assistant",
+   "seq": 3,
+   "content": [
+    {
+     "type": "Text",
+     "text": "a"
+    },
+    {
+     "type": "ToolCall",
+     "id": "c3_0",
+     "name": "t",
+     "args": {}
+    }
+   ]
+  },
+  {
+   "type": "ToolResult",
+   "seq": 6,
+   "call": "c3_0",
+   "status": "Ok",
+   "content": [
+    {
+     "type": "Text",
+     "text": "r"
+    }
+   ]
+  },
+  {
+   "type": "Assistant",
+   "seq": 9,
+   "content": [
+    {
+     "type": "Text",
+     "text": "a"
+    }
+   ]
+  }
+ ]
+}

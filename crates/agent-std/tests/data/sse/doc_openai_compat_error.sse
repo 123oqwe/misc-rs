@@ -1,0 +1,9 @@
+: 照文档手写，没有真机录制。HTTP 已经是 200 之后流里来一块只有 error 对象的数据（键是 message、type、param、code）：错误对象的形状照 https://developers.openai.com/api/docs/guides/error-codes.md 的错误体；
+: 流里出错时是不是这样发，OpenAI 和 DeepSeek 的文档都没写，未核实。
+
+data: {"id":"chatcmpl-789","object":"chat.completion.chunk","created":1694268300,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-789","object":"chat.completion.chunk","created":1694268300,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"content":"Hel"},"logprobs":null,"finish_reason":null}]}
+
+data: {"error":{"message":"The server had an error while processing your request. Sorry about that!","type":"server_error","param":null,"code":null}}
+

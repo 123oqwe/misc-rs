@@ -1,0 +1,3508 @@
+{
+ "generated_by": "model/gen_vectors.py（参考模型 model/kernel_model.py）",
+ "model_fn": "evolve",
+ "rust_file": "src/evolve.rs",
+ "vectors": [
+  {
+   "name": "E.SessionStarted",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 1,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Idle"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 0,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Custom",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 2,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Idle"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 0,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Ended",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Ended"
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 2,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Ended"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 0,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Inbound + E.Inbound.idle",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 2,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Inbound + E.Inbound.rid + E.Inbound.idle",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": [],
+      "request_id": "r1"
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 2,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": [
+     "r1"
+    ]
+   }
+  },
+  {
+   "name": "E.AM + E.AM.batch + E.AM.resting",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Exec"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 0,
+    "batch": {
+     "msg": 3,
+     "calls": [
+      {
+       "id": "c3_0",
+       "state": "Pending"
+      }
+     ],
+     "asks": [],
+     "approved": []
+    },
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.AM + E.AM.cut + E.AM.resting",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Idle"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 0,
+    "cuts": [
+     3
+    ],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Inbound",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 3,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Inbound + E.Inbound.rid",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": [],
+      "request_id": "r1"
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 3,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": [
+     "r1"
+    ]
+   }
+  },
+  {
+   "name": "E.Suspended.Interrupted",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Interrupted",
+      "cause": {
+       "type": "Cancelled"
+      }
+     }
+    },
+    "epoch": 3,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Suspended.Paused",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Paused"
+     }
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Usage",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 3,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 0,
+    "cost_micros": 30,
+    "last_inbound": 2,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.AM + E.AM.batch + E.AM.stopped",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 4,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Paused"
+     }
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 4,
+    "last_upto": 2,
+    "last_result": 0,
+    "batch": {
+     "msg": 4,
+     "calls": [
+      {
+       "id": "c4_0",
+       "state": "Pending"
+      }
+     ],
+     "asks": [],
+     "approved": []
+    },
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.AM + E.AM.cut + E.AM.stopped",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 4,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Paused"
+     }
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 4,
+    "last_upto": 2,
+    "last_result": 0,
+    "cuts": [
+     4
+    ],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.AM + E.AM.resting",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 4,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 0,
+    "last_inbound": 3,
+    "last_msg": 4,
+    "last_upto": 2,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Resumed.Continue",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 4,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 4,
+    "steps": 0,
+    "cost_micros": 0,
+    "last_inbound": 2,
+    "last_msg": 0,
+    "last_upto": 0,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.AM + E.AM.stopped",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 5,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Paused"
+     }
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 0,
+    "last_inbound": 3,
+    "last_msg": 5,
+    "last_upto": 2,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Suspended.Approval",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 5,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "AwaitApproval",
+     "susp_seq": 5
+    },
+    "epoch": 5,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 0,
+    "batch": {
+     "msg": 3,
+     "calls": [
+      {
+       "id": "c3_0",
+       "state": "Pending"
+      }
+     ],
+     "asks": [
+      "c3_0"
+     ],
+     "approved": []
+    },
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.ToolResult",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 5,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Exec"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 5,
+    "batch": {
+     "msg": 3,
+     "calls": [
+      {
+       "id": "c3_0",
+       "state": "Done"
+      },
+      {
+       "id": "c3_1",
+       "state": "Pending"
+      }
+     ],
+     "asks": [],
+     "approved": []
+    },
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.ToolResult + E.ToolResult.close + E.ToolResult.cut + E.ToolResult.model",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 5,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 5,
+    "cuts": [
+     5
+    ],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.ToolStarted",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 5,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Exec"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 0,
+    "batch": {
+     "msg": 3,
+     "calls": [
+      {
+       "id": "c3_0",
+       "state": "Running"
+      }
+     ],
+     "asks": [],
+     "approved": []
+    },
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Resumed.Approval",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Approval",
+       "of": 5,
+       "decisions": [
+        {
+         "call": "c3_0",
+         "decision": {
+          "type": "Approve"
+         }
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 6,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Exec"
+    },
+    "epoch": 6,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 0,
+    "batch": {
+     "msg": 3,
+     "calls": [
+      {
+       "id": "c3_0",
+       "state": "Pending"
+      }
+     ],
+     "asks": [],
+     "approved": [
+      "c3_0"
+     ]
+    },
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.ToolResult + E.ToolResult.close + E.ToolResult.cut",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 6,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Paused"
+     }
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 2,
+    "last_msg": 4,
+    "last_upto": 2,
+    "last_result": 6,
+    "cuts": [
+     6
+    ],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.ToolResult + E.ToolResult.close + E.ToolResult.model",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 6,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 3,
+    "last_msg": 4,
+    "last_upto": 2,
+    "last_result": 6,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Compacted",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 7,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 65,
+    "last_inbound": 5,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 0,
+    "cuts": [],
+    "compacted_upto": 3,
+    "compacted_this_step": true,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.ToolResult + E.ToolResult.close",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c5_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 7,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Paused"
+     }
+    },
+    "epoch": 1,
+    "steps": 1,
+    "cost_micros": 35,
+    "last_inbound": 3,
+    "last_msg": 5,
+    "last_upto": 2,
+    "last_result": 7,
+    "cuts": [],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Suspended.Budget",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 8,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 2,
+     "max_cost_micros": 60
+    },
+    "phase": {
+     "type": "Stopped",
+     "why": {
+      "type": "Budget",
+      "kind": "Cost"
+     }
+    },
+    "epoch": 8,
+    "steps": 1,
+    "cost_micros": 65,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 7,
+    "cuts": [
+     7
+    ],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  },
+  {
+   "name": "E.Resumed.Budget",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Budget",
+       "limits": {
+        "max_steps": 4,
+        "max_cost_micros": 260
+       }
+      }
+     }
+    }
+   ],
+   "expect_state": {
+    "last_seq": 9,
+    "session": "s1",
+    "names": {
+     "model": "m",
+     "env": "local",
+     "compactor": "summary",
+     "tools": [
+      "read",
+      "edit"
+     ],
+     "extensions": [],
+     "profile": "default"
+    },
+    "limits": {
+     "max_steps": 4,
+     "max_cost_micros": 260
+    },
+    "phase": {
+     "type": "Model"
+    },
+    "epoch": 9,
+    "steps": 1,
+    "cost_micros": 65,
+    "last_inbound": 2,
+    "last_msg": 3,
+    "last_upto": 2,
+    "last_result": 7,
+    "cuts": [
+     7
+    ],
+    "compacted_upto": 0,
+    "compacted_this_step": false,
+    "request_ids": []
+   }
+  }
+ ]
+}

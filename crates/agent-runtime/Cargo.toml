@@ -1,0 +1,34 @@
+[package]
+name = "agent-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 依赖只有这几个（第 2 节、第 18 节）。不引 tokio-util：取消信号是自己包的 tokio::sync::watch（R3）。
+[dependencies]
+agent-kernel = { workspace = true }
+async-trait = { workspace = true }
+# rt：spawn；sync：信箱、watch、广播；time：钩子超时（R7）和中止宽限（R10）；macros：select!；fs：`os::sync_dir`、`os::rename_replace`。
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "fs"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 规范路径（`os::real_path`，X26）。
+dunce = { workspace = true }
+
+# 测试用：`#[tokio::test(start_paused = true)]` 要 tokio 的 test-util（暂停、快进时间）；Store 一致性测试套件要在
+# `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` 里跑，要 rt-multi-thread。只给本包的测试，不进发布的程序。
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util", "rt-multi-thread"] }
+
+# R19：测试件只在这个 feature 后面，只有内存假件，不含 HTTP。
+[features]
+testkit = []
+
+# 测试件的自测只在开了 testkit 时才编：不带这个 feature 跑 `cargo test -p agent-runtime` 时跳过它；点名跑它又没开 feature，cargo 直接报错。
+[[test]]
+name = "testkit_selfcheck"
+required-features = ["testkit"]
+
+[lints]
+workspace = true

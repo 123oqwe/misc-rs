@@ -1,0 +1,8 @@
+# Built-in permission profile "default" (docs/04-spec/10-std-extensions.md#permissions).
+# Reading is allowed. Every other call (write, edit, bash, MCP tools) asks for approval first.
+default = "ask"
+ask = "suspend"
+
+[[rule]]
+tools = ["read"]
+verdict = "allow"

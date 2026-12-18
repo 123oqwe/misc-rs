@@ -1,0 +1,54 @@
+[workspace]
+members = [
+    "crates/agent-kernel",
+    "crates/agent-runtime",
+    "crates/agent-std",
+    "crates/agent-cli",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+# 本仓库自己的包。成员里写 `agent-kernel = { workspace = true }`。
+agent-kernel = { path = "crates/agent-kernel" }
+agent-runtime = { path = "crates/agent-runtime" }
+agent-std = { path = "crates/agent-std" }
+
+# 外部依赖：第 18 节定稿，全部钉死版本。成员只能用这里列的，要开别的特性在成员里加 features。
+# 只放 Phase 0–1 用到的；Phase 2 的候选（ripgrep 的几个库、similar）由 P2-0 加并钉死。
+async-trait = "=0.1.92"
+tokio = { version = "=1.54.1" }
+# serde、serde_json 用默认特性（X14）。全工作区不许开 serde_json/preserve_order，CI 查。
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+toml = "=1.2.3"
+clap = { version = "=4.6.10", features = ["derive"] }
+# D5：关默认特性，只开 rustls、stream、json、socks。
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream", "json", "socks"] }
+# D5：只开 tokio1、process-group、job-object、kill-on-drop。
+process-wrap = { version = "=11.1.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
+sha2 = "=0.11.3"
+# G7、G8：权限档 `paths` 的通配、`overflow_pattern` 的正则、路径的 NFC 归一。只给 agent-std 用。
+globset = "=0.4.22"
+regex = "=1.13.2"
+unicode-normalization = "=0.1.26"
+# X26：规范路径（`os::real_path`），Windows 上能写成普通路径的不带 `\\?\` 前缀。只给 agent-runtime 用；版本和锁文件里已有的一致。
+dunce = "=1.0.5"
+
+# 成员里写 `[lints] workspace = true` 继承。内核自己的栏杆（X14）写在 agent-kernel/src/lib.rs。
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+# 错误类型是冻结的公开类型，带着排错要用的字段，只在出错这条冷路径上传递；不为这条 lint 把它们装箱。
+result_large_err = "allow"
+
+[workspace.lints.cargo]
+# 骨架期间；本 phase 的门去掉
+unused_dependencies = "allow"

@@ -1,0 +1,19 @@
+{
+  "source": "照文档手写，没有真机录制：https://platform.claude.com/docs/en/build-with-claude/streaming.md",
+  "model": "m",
+  "entry": {"vendor": "anthropic", "protocol": "anthropic", "id": "claude-opus-5-5", "base_url": "https://api.anthropic.com", "key": {"env": "ANTHROPIC_API_KEY"}, "window": 1000000, "price": {"input": 4000000, "output": 20000000, "cache_read": 200000, "cache_write": 5000000}, "caps": {"images": true, "parallel_tools": true, "thinking": true}, "compat": {"thinking_replay": "all", "overflow_pattern": "(?i)prompt is too long"}},
+  "deltas": [
+    {"type": "Text", "text": "I'll check the weather"},
+    {"type": "Text", "text": " in both cities."}
+  ],
+  "result": {"Ok": {
+    "content": [
+      {"type": "Text", "text": "I'll check the weather in both cities."},
+      {"type": "ToolCall", "id": "p0", "name": "get_weather", "args": {"location": "San Francisco, CA"}},
+      {"type": "ToolCall", "id": "p1", "name": "get_weather", "args": {"location": "New York, NY"}}
+    ],
+    "stop": "ToolUse",
+    "served_by": "m",
+    "usage": {"model": "m", "served_by": "m", "input_tokens": 472, "output_tokens": 89, "cache_read": 1200, "cache_write": 300, "context_used": 2061, "context_window": 1000000, "cost_micros": 5408}
+  }}
+}

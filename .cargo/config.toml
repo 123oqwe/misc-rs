@@ -1,0 +1,9 @@
+# 只对 Windows x64（MSVC）这一个目标：静态链接 C 运行库。
+# 为什么：不加的话，编出来的 openagent.exe 依赖 VCRUNTIME140.dll，
+# 干净的 Windows 机器上没有这个 DLL，程序一运行就报“找不到 DLL”。
+# 发布作业（.github/workflows/release.yml）会检查 openagent.exe 不依赖它。
+#
+# 注意：如果设了环境变量 RUSTFLAGS，cargo 会用它、完全忽略下面这一段。
+# 所以 CI 和发布作业里都不许设 RUSTFLAGS。真要加编译参数，加在这个文件里。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
