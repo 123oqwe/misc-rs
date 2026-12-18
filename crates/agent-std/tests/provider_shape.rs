@@ -91,8 +91,9 @@ fn replay(
 fn same_entry_kept() {
     let current = entry("anthropic", "https://a");
     let messages = assistant_with_all();
+    let unexpected = |name: &str| -> Option<ModelEntry> { panic!("lookup called for {name}") };
     assert_eq!(
-        replay(messages.clone(), "m", &current, &none_lookup),
+        replay(messages.clone(), "m", &current, &unexpected),
         messages
     );
 }
@@ -106,7 +107,10 @@ fn other_entry_same_endpoint() {
         3,
         vec![thinking("t", "n"), opaque("n"), text("a")],
     )];
-    let lookup = |_name: &str| Some(other.clone());
+    let lookup = |name: &str| {
+        assert_eq!(name, "n");
+        Some(other.clone())
+    };
     assert_eq!(replay(messages.clone(), "m", &current, &lookup), messages);
 }
 
@@ -114,7 +118,10 @@ fn other_entry_same_endpoint() {
 fn other_base_url_dropped() {
     let current = entry("anthropic", "https://a");
     let other = entry("anthropic", "https://b");
-    let lookup = |_name: &str| Some(other.clone());
+    let lookup = |name: &str| {
+        assert_eq!(name, "n");
+        Some(other.clone())
+    };
     let messages = vec![assistant(
         3,
         vec![thinking("t", "n"), opaque("n"), text("a")],
@@ -129,7 +136,10 @@ fn other_base_url_dropped() {
 fn other_protocol_dropped() {
     let current = entry("anthropic", "https://a");
     let other = entry("openai_compat", "https://a");
-    let lookup = |_name: &str| Some(other.clone());
+    let lookup = |name: &str| {
+        assert_eq!(name, "n");
+        Some(other.clone())
+    };
     let messages = vec![assistant(
         3,
         vec![thinking("t", "n"), opaque("n"), text("a")],
@@ -202,10 +212,49 @@ fn replay_last_turn() {
 #[test]
 fn non_assistant_dropped() {
     let current = entry("anthropic", "https://a");
-    let messages = vec![inbound(2, vec![thinking("t", "m"), text("q")])];
+    let messages = vec![
+        inbound(2, vec![thinking("t", "m"), text("q")]),
+        ModelMessage::Summary {
+            upto: 1,
+            summary: vec![thinking("t", "m"), text("s")],
+        },
+        ModelMessage::ToolResult {
+            seq: 4,
+            call: CallId("c1".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![thinking("t", "m"), text("r")],
+        },
+    ];
     assert_eq!(
         replay(messages, "m", &current, &none_lookup),
-        vec![inbound(2, vec![text("q")])]
+        vec![
+            inbound(2, vec![text("q")]),
+            ModelMessage::Summary {
+                upto: 1,
+                summary: vec![text("s")],
+            },
+            ModelMessage::ToolResult {
+                seq: 4,
+                call: CallId("c1".to_string()),
+                status: ResultStatus::Ok,
+                content: vec![text("r")],
+            },
+        ]
+    );
+}
+
+#[test]
+fn empty_message_kept() {
+    let current = entry("anthropic", "https://a");
+    let other = entry("anthropic", "https://b");
+    let lookup = |name: &str| {
+        assert_eq!(name, "n");
+        Some(other.clone())
+    };
+    let messages = vec![assistant(3, vec![thinking("t", "n")])];
+    assert_eq!(
+        replay(messages, "m", &current, &lookup),
+        vec![assistant(3, Vec::new())]
     );
 }
 

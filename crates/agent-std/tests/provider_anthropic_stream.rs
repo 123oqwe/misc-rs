@@ -286,6 +286,74 @@ fn unknown_events_and_blocks() {
 }
 
 #[test]
+fn text_block_start_with_text() {
+    let expected = exp("doc_anthropic_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1, "output_tokens": 0}}}"#,
+        ),
+        ev(
+            r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": "hi"}}"#,
+        ),
+        ev(
+            r#"{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 0}}"#,
+        ),
+        ev(r#"{"type": "message_stop"}"#),
+    ];
+    let mut stream = AnthropicStream::new("m", &entry, Arc::new(Table::new()));
+    let mut deltas = Vec::new();
+    for event in &events {
+        deltas.extend(stream.event(event).unwrap());
+    }
+    assert_eq!(
+        deltas,
+        vec![ModelDelta::Text {
+            text: "hi".to_string()
+        }]
+    );
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![Block::Text {
+            text: "hi".to_string()
+        }]
+    );
+}
+
+#[test]
+fn empty_thinking_block_kept() {
+    let expected = exp("doc_anthropic_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1, "output_tokens": 0}}}"#,
+        ),
+        ev(
+            r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}"#,
+        ),
+        ev(r#"{"type": "content_block_stop", "index": 0}"#),
+        ev(
+            r#"{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"output_tokens": 0}}"#,
+        ),
+        ev(r#"{"type": "message_stop"}"#),
+    ];
+    let mut stream = AnthropicStream::new("m", &entry, Arc::new(Table::new()));
+    for event in &events {
+        let _ = stream.event(event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![Block::Thinking {
+            text: String::new(),
+            sig: None,
+            provider: "m".to_string(),
+        }]
+    );
+}
+
+#[test]
 fn malformed_event() {
     let expected = exp("doc_anthropic_text");
     let entry = entry_of(&expected);

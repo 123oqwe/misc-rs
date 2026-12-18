@@ -202,8 +202,23 @@ fn never_three() {
                 kind: BudgetKind::Steps,
             },
         },
+        Status::Suspended {
+            reason: SuspendKind::Budget {
+                kind: BudgetKind::Cost,
+            },
+        },
         Status::Interrupted {
             cause: StopCause::Cancelled,
+            of: 3,
+        },
+        Status::Interrupted {
+            cause: StopCause::Crashed,
+            of: 3,
+        },
+        Status::Interrupted {
+            cause: StopCause::Failed {
+                class: FailClass::Transient,
+            },
             of: 3,
         },
         Status::Ended,
