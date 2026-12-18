@@ -38,8 +38,7 @@ fn truncate_head_tail(text: &str, limits: &TruncateLimits) -> Truncated {
     let max_lines = usize::try_from(limits.max_lines).unwrap_or(usize::MAX);
     let max_bytes = usize::try_from(limits.max_bytes).unwrap_or(usize::MAX);
     let total_bytes = text.len();
-    let lines: Vec<&str> = text.split_inclusive('\n').collect();
-    let total_lines = lines.len();
+    let total_lines = text.split_inclusive('\n').count();
     if total_lines <= max_lines && total_bytes <= max_bytes {
         return Truncated {
             text: String::from(text),
@@ -54,7 +53,7 @@ fn truncate_head_tail(text: &str, limits: &TruncateLimits) -> Truncated {
     let mut head = String::new();
     let mut head_taken: usize = 0;
     let mut head_bytes_used: usize = 0;
-    for line in &lines {
+    for line in text.split_inclusive('\n') {
         if head_taken >= head_lines || head_bytes_used + line.len() > head_bytes {
             break;
         }
@@ -64,7 +63,7 @@ fn truncate_head_tail(text: &str, limits: &TruncateLimits) -> Truncated {
     }
     let mut used: usize = head_taken;
     if head_taken == 0 && head_lines > 0 {
-        let first = lines.first().copied().unwrap_or("");
+        let first = text.split_inclusive('\n').next().unwrap_or("");
         let mut limit = if head_bytes < first.len() {
             head_bytes
         } else {
@@ -80,7 +79,7 @@ fn truncate_head_tail(text: &str, limits: &TruncateLimits) -> Truncated {
     let mut tail_parts: Vec<&str> = Vec::new();
     let mut tail_bytes_used: usize = 0;
     let mut tail_taken: usize = 0;
-    for line in lines.iter().rev() {
+    for line in text.split_inclusive('\n').rev() {
         if tail_taken >= tail_lines
             || used + tail_taken >= total_lines
             || tail_bytes_used + line.len() > tail_bytes
@@ -97,7 +96,7 @@ fn truncate_head_tail(text: &str, limits: &TruncateLimits) -> Truncated {
             tail.push_str(part);
         }
     } else if tail_lines > 0 {
-        let last = lines.last().copied().unwrap_or("");
+        let last = text.split_inclusive('\n').next_back().unwrap_or("");
         let mut start = last.len().saturating_sub(tail_bytes);
         while start < last.len() && !last.is_char_boundary(start) {
             start += 1;
