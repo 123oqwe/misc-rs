@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use agent_runtime::{AskMode, EffectClass, Table};
+use unicode_normalization::UnicodeNormalization;
 
 use super::mcp::McpServer;
 use super::ConfigError;
@@ -68,13 +69,46 @@ pub enum RuleAccess {
 
 /// 解析一份权限档（5.6、N16）。
 pub fn parse(text: &str) -> Result<Profile, ConfigError> {
-    let _ = text;
-    todo!()
+    let profile: Profile = toml::from_str(text).map_err(|err| ConfigError::Parse {
+        path: String::new(),
+        message: err.to_string(),
+    })?;
+    for (index, rule) in profile.rule.iter().enumerate() {
+        let n = index + 1;
+        if rule.tools.is_empty() {
+            return Err(ConfigError::Parse {
+                path: String::new(),
+                message: format!("rule {n} has an empty tools list"),
+            });
+        }
+        if let Some(paths) = &rule.paths {
+            for path in paths {
+                let normalized: String = path.nfc().collect::<String>().to_lowercase();
+                if let Err(err) = globset::GlobBuilder::new(&normalized)
+                    .literal_separator(true)
+                    .build()
+                {
+                    return Err(ConfigError::Parse {
+                        path: String::new(),
+                        message: format!("invalid glob in rule {n}: {path}: {err}"),
+                    });
+                }
+            }
+        }
+    }
+    Ok(profile)
 }
 
 /// 内置的两份权限档 `default`、`readonly`（5.2；第 17 节资产 `profiles/default.toml`、`profiles/readonly.toml`，编进程序）。
 pub fn builtin() -> BTreeMap<String, Profile> {
-    todo!()
+    let mut profiles = BTreeMap::new();
+    let default = parse(include_str!("../../profiles/default.toml"))
+        .expect("builtin default profile is valid");
+    let readonly = parse(include_str!("../../profiles/readonly.toml"))
+        .expect("builtin readonly profile is valid");
+    profiles.insert("default".to_string(), default);
+    profiles.insert("readonly".to_string(), readonly);
+    profiles
 }
 
 /// 查权限档里写到的工具名都认得（5.3 规矩 4）：规则按先后、每条的 `tools` 按先后逐项查，第一个不认得的报
@@ -88,6 +122,27 @@ pub fn check_tools(
     tools: &[String],
     mcp: &Table<McpServer>,
 ) -> Result<(), ConfigError> {
-    let _ = (profile_name, profile, tools, mcp);
-    todo!()
+    for rule in &profile.rule {
+        for tool in &rule.tools {
+            if tool.ends_with('*') {
+                continue;
+            }
+            if let Some((server, _)) = tool.split_once("__") {
+                if mcp.get(server).is_some() {
+                    continue;
+                }
+                return Err(ConfigError::UnknownTool {
+                    profile: profile_name.to_string(),
+                    tool: tool.clone(),
+                });
+            }
+            if !tools.iter().any(|known| known == tool) {
+                return Err(ConfigError::UnknownTool {
+                    profile: profile_name.to_string(),
+                    tool: tool.clone(),
+                });
+            }
+        }
+    }
+    Ok(())
 }
