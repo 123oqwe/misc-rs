@@ -126,6 +126,7 @@ pub fn parse_frontmatter(text: &str) -> Result<SkillFrontmatter, ConfigError> {
 
     let mut name: Option<String> = None;
     let mut description: Option<String> = None;
+    let mut block: Option<(String, Vec<String>)> = None;
     let mut i = 1;
     while i < close {
         let raw = lines[i];
@@ -136,8 +137,19 @@ pub fn parse_frontmatter(text: &str) -> Result<SkillFrontmatter, ConfigError> {
             continue;
         }
         if raw.starts_with(' ') || raw.starts_with('\t') {
+            if let Some((_, parts)) = block.as_mut() {
+                parts.push(trimmed.to_string());
+            }
             i += 1;
             continue;
+        }
+        if let Some((key, parts)) = block.take() {
+            let value = parts.join(" ");
+            if key == "name" {
+                name = Some(value);
+            } else {
+                description = Some(value);
+            }
         }
         let Some(colon) = raw.find(':') else {
             return Err(parse_error(format!(
@@ -180,33 +192,24 @@ pub fn parse_frontmatter(text: &str) -> Result<SkillFrontmatter, ConfigError> {
             continue;
         }
         let value = rest.trim();
-        let parsed = if matches!(value, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
-            let mut parts = Vec::new();
-            let mut j = i + 1;
-            while j < close {
-                let line = lines[j];
-                if line.trim().is_empty() {
-                    j += 1;
-                } else if line.starts_with(' ') || line.starts_with('\t') {
-                    let piece = line.trim();
-                    if !piece.is_empty() {
-                        parts.push(piece);
-                    }
-                    j += 1;
-                } else {
-                    break;
-                }
+        if matches!(value, "|" | "|-" | "|+" | ">" | ">-" | ">+") {
+            block = Some((key.to_string(), Vec::new()));
+        } else {
+            let parsed = parse_scalar(key, value)?;
+            if key == "name" {
+                name = Some(parsed);
+            } else {
+                description = Some(parsed);
             }
-            i = j;
-            parts.join(" ")
-        } else {
-            i += 1;
-            parse_scalar(key, value)?
-        };
+        }
+        i += 1;
+    }
+    if let Some((key, parts)) = block.take() {
+        let value = parts.join(" ");
         if key == "name" {
-            name = Some(parsed);
+            name = Some(value);
         } else {
-            description = Some(parsed);
+            description = Some(value);
         }
     }
 
