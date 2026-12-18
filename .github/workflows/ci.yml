@@ -427,11 +427,9 @@ jobs:
               if cur is not None:
                   review = cur
                   body = review.get("body") or ""
-                  if any(x in body for x in ("found no new issues", "found no bugs", "found no issues")):
-                      print("Bugbot 真实审查已完成：这一版没有发现问题。")
-                      sys.exit(0)
+                  no_findings = any(x in body for x in ("found no new issues", "found no bugs", "found no issues"))
                   m = re.search(r"found (\d+) potential issue", body)
-                  expected = int(m.group(1)) if m else 0
+                  expected = 0 if no_findings else (int(m.group(1)) if m else 0)
                   if settled_at is None:
                       settled_at = time.time() + 30
                   if time.time() >= settled_at:
