@@ -3,7 +3,7 @@
 # 没有在 CI 上实跑过。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025。改名要同时改 16-ci-and-gates.md#ci 的表、
+# test ubuntu-24.04、test macos-15、test windows-2025、bugbot-review。改名要同时改 16-ci-and-gates.md#ci 的表、
 # docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。
 #
 # 规矩：
@@ -368,3 +368,92 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+
+  bugbot-review:
+    # 合并条件：这一版必须有真正的 Cursor Bugbot 审查（review 正文带 BUGBOT_REVIEW），
+    # 并且有人看过：非机器人评论确认已看并写明决定，每条行内发现都要有线内回复说明修或不修。
+    # Bugbot 没激活、额度用完、跳过、没有这一版的审查，都红，不许合并。
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+    steps:
+      - name: require real Cursor Bugbot review and triaged findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os, subprocess, sys, time
+
+          repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
+
+          def api(path):
+              r = subprocess.run(["gh", "api", f"repos/{repo}/{path}"], capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stderr, file=sys.stderr)
+                  sys.exit(1)
+              return json.loads(r.stdout) if r.stdout.strip() else []
+
+          deadline = time.time() + 15 * 60
+          review = None
+          while time.time() < deadline:
+              for r in api(f"pulls/{pr}/reviews?per_page=100"):
+                  u = (r.get("user") or {}).get("login")
+                  body = r.get("body") or ""
+                  if u == "cursor[bot]" and r.get("commit_id") == head and "BUGBOT_REVIEW" in body and "couldn't run" not in body.lower():
+                      review = r
+              if review:
+                  break
+              checks = api(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
+              latest = None
+              for c in checks:
+                  if c.get("name") == "Cursor Bugbot" and c.get("status") == "completed":
+                      if latest is None or c.get("id", 0) > latest.get("id", 0):
+                          latest = c
+              if latest is not None:
+                  out = latest.get("output") or {}
+                  text = (out.get("text") or "") + (out.get("summary") or "")
+                  if "Bugbot couldn't run" in text or "Bugbot failed to run" in text:
+                      print("::error::Cursor Bugbot 没有在这一版上真正运行：\n" + text)
+                      print("修好 Cursor Bugbot 的额度或开关后，在 PR 评论 `bugbot run`，再重跑本作业。")
+                      sys.exit(1)
+              time.sleep(20)
+          if not review:
+              print(f"::error::等不到这一版（{head}）的 Cursor Bugbot 真实审查。评论 `bugbot run`；Bugbot 没跑不算通过，不许合并。")
+              sys.exit(1)
+
+          comments = api(f"issues/{pr}/comments?per_page=100")
+          review_at = review.get("submitted_at") or ""
+          acked = any(
+              (c.get("user") or {}).get("login") not in ("cursor[bot]", "cursor")
+              and "bugbot" in (c.get("body") or "").lower()
+              and (c.get("created_at") or "") >= review_at
+              for c in comments
+          )
+          if not acked:
+              print("::error::Bugbot 审查之后没有非机器人评论确认看过它。请留言写明：已看 Bugbot 审查，每个发现修或不修（修了给提交，不修给理由）。")
+              sys.exit(1)
+
+          inline = api(f"pulls/{pr}/comments?per_page=100")
+          untriaged = []
+          for root in inline:
+              user = (root.get("user") or {}).get("login")
+              if user != "cursor[bot]" or root.get("original_commit_id") != head:
+                  continue
+              replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+              if not any((r.get("user") or {}).get("login") not in ("cursor[bot]", "cursor") for r in replies):
+                  untriaged.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
+          if untriaged:
+              print("::error::这一版上还有没处理的 Bugbot 行内评论：" + ", ".join(untriaged))
+              print("逐条修掉，或者在线程里回复不修的理由（非机器人回复）后重跑。")
+              sys.exit(1)
+
+          print("Bugbot 真实审查已完成，且已有人确认看过并处理了所有发现。")
+          PY

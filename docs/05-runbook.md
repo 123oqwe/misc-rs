@@ -32,7 +32,7 @@
 | 1 | 仓库放哪 | GitHub。私有的 Free 套餐没有分支保护，不支持（上表） | owner 建仓库（`docs/02-architecture.md` 文末给 owner 的问题 1） |
 | 2 | 合并方式 | 只留 squash；squash 提交的标题用 PR 标题；合并后自动删分支 | `gh api -X PATCH 'repos/{owner}/{repo}' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=COMMIT_MESSAGES` |
 | 3 | `main` 的分支保护（规则集或分支保护规则都行） | 必须走 PR；禁止直接推送、强推、删除 | 仓库 Settings → Rules（或 Branches） |
-| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 12 个，清单在那一节开头），逐字抄。每晚跑的不算。Bugbot 的检查项 `Cursor Bugbot` 不设必过 | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
+| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 13 个，清单在那一节开头），逐字抄。每晚跑的不算。Bugbot 自己的检查项 `Cursor Bugbot` 不设必过；`bugbot-review` 必过，它要求这一版有真正的 Cursor Bugbot 审查、有人确认看过并写明决定、每条行内发现都有线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
 | 5 | “合并前分支必须是最新的” | 不勾。勾上它每合一个别的 PR 都得重跑一遍 CI，又回到一个一个合；靠合并之后 main 上的那遍 CI 兜底（第 9 项、第 5 节） | 仓库 Settings → Rules（或 Branches） |
 | 6 | 人工批准 | 要求的批准数 = 0；勾“需要 Code Owners 批准”（只对改了第 8 项路径的 PR 生效） | 仓库 Settings → Rules（或 Branches）里的 Require a pull request before merging |
 | 7 | merge queue | 不开（乐观合并用不上；个人名下的仓库也没有这一项） | — |
@@ -175,8 +175,8 @@ python3 -I tools/plan.py next --from-git --lanes 8
 | 5 | 绿（集成卡跳过）：新开 pi 会话 `<id>-green`。pi 退出后脚本依次：撤销 `owns` 以外的改动；`<green_cmd>`；`cargo fmt --all -- --check`；`cargo clippy --workspace --all-targets --locked -- -D warnings`；在 `owns` 的 `.rs` 文件里找字面的 `todo!(`；`sh tools/check_rails.sh`（文件在才跑）；`git diff --numstat HEAD -- <owns>` 数新增行 | 改动只在 `owns` 且不为空；四条命令退出码都是 0；`owns` 里一处 `todo!(` 都不剩，注释里提到的也算（AGENTS.md 第 11 条；和门槛 G1 是同一条查法，每个 PR 的 CI 不查，所以在这里查）；新增行数不超过 `max_lines`（卡里没写就按 `size`：S 200、M 400、L 600） | 检查日志作附件，喂回同一个会话。`<green_cmd>` 的输出里有落在 `owns`、`tests` 以外的 `todo!()` panic：同第 3 步，马上标 blocked。没过、过了都看：别的卡的桩 panic 被 `guarded()` 接住时测试照样能过，panic 在别的线程上时信息会留在输出里（第 7、8 步修的时候也这样查） | 首次加 3 轮还不过：标 blocked |
 | 6 | `git commit -q -m "[<id>] impl: <title>"`（集成卡没有这个提交）；`python3 -I tools/check_paths.py --task <id> --base origin/main`；`python3 -I tools/check_tdd.py --task <id> --base origin/main`；推送（见下）；`gh pr create --base main --head task/<id> --title "[<id>] <title>" --body-file <会话目录>/pr-body.md`（这个分支已有开着的 PR 就 `gh pr edit <PR 号> --body-file <会话目录>/pr-body.md`） | 两个检查脚本退出码 0；PR 建好 | 检查脚本没过：标 blocked（脚本或卡有问题）。推送或建 PR 出错：退出码非 0，标 blocked | 马上 |
 | 7 | 等 CI：每 30 秒 `gh pr checks <PR 号> --required --json name,bucket`（先确认 PR 头上的提交 = 本地 HEAD） | 列出的每项 `bucket` 都是 `pass` 或 `skipping` | 有 `fail` 或 `cancel`：先看 main 是不是红的（`main_red`：`gh run list --workflow ci.yml --branch main --event push --status completed --limit 20 --json conclusion,databaseId,attempt`，去掉 `cancelled` 之后最新那条是 `failure`、`timed_out` 或 `startup_failure`；它的 `attempt` 是 1 就 `gh run rerun <databaseId> --failed` 一次，报错不管）。是：PR 的 CI 测的是“PR 合进当时的 main”，红的可能不是这张卡；每 30 秒看一次，等 main 变绿，再 `git merge --no-edit origin/main`、`git push -q origin HEAD:task/<id>`，CI 重跑，不算一轮。不是：取失败日志（第 4 节）作附件，新开 pi 会话 `<id>-ci-<轮>`，只改 `owns`；本地检查（同第 5 步，不数行数）过了才提交 `[<id>] fix: ci 第 <轮> 轮` 并推送；本地没过就在同一个会话里再喂一次本地日志 | 3 轮还红；一轮里修两次本地都不过；90 分钟跑不完；main 红了 90 分钟还没修好：标 blocked |
-| 8 | 读 Bugbot：等它看完这一版，取它对这一版留的行内评论（判据和命令见第 4 节） | 这一版没有 `cursor[bot]` 的行内评论 | 评论作附件，新开 pi 会话 `<id>-bugbot-<轮>` 修；提交 `[<id>] fix: bugbot 第 <轮> 轮`、推送；再走一遍第 7 步；再等 Bugbot | 3 轮还有评论；30 分钟等不到 Bugbot 看完：标 blocked |
-| 9 | main 的 CI 红着先等它变绿（同第 7 步的 `main_red`，最多 90 分钟）；再 `gh pr merge <PR 号> --squash --match-head-commit <HEAD 的 sha>`，不先合进最新的 main、不再等一遍 CI（乐观合并，第 5 节）；成功后每 30 秒 `gh pr view <PR 号> --json state --jq .state` | `state` 是 `MERGED`；`git log origin/main --format=%s` 里有以 `[<id>]` 开头的标题 | `gh pr merge` 失败后查到 PR 和 main 有冲突（`gh pr view <PR 号> --json mergeable` 是 `CONFLICTING`）：撤掉工作树和本地分支，从第 1 步重做（基于新的 main），PR 和远端分支留着。失败、没有冲突（多半是 GitHub 一时出错、合并状态还在算）：等 30 秒再查一次 PR，已经是 `MERGED` 就确认标题；不是就再试，连这次一共最多 `LANE_MERGE_TRIES`（5）次 | 重做 2 次还合不进去；5 次都没合进去；`gh pr merge` 成功后 10 分钟还不是 `MERGED`；PR 被人关了；main 红了 90 分钟还没修好：标 blocked。合并了但标题不对：退出码 5 |
+| 8 | 读 Bugbot：等它对这一版给出真正的审查（不是 `Bugbot couldn't run`、不是 `skipping`；判据和命令见第 4 节）。审查之后在 PR 里留一条非机器人评论，写明已看 Bugbot 审查并对每条发现作出决定（修 / 不修及理由）；每条行内评论都要在线程里回复或由新提交修掉 | `bugbot-review` 变绿（它检查真实审查、确认评论、每条行内发现有线内回复） | 没有真实审查（额度用完 / 没激活 / 跳过）：先让 Bugbot 真正跑（评论 `bugbot run`，修好额度或开关），等不到就标 blocked，**不许合并**。有行内发现：作附件新开 pi 会话 `<id>-bugbot-<轮>` 修；提交 `[<id>] fix: bugbot 第 <轮> 轮`、推送；再走一遍第 7 步；再等 Bugbot 重审这一版 | 3 轮还有评论；30 分钟等不到真实审查：标 blocked |
+| 9 | 前置条件：`bugbot-review` 已绿（真实 Bugbot 审查 + 确认评论 + 每条行内发现已回复/修掉）；main 的 CI 红着先等它变绿（同第 7 步的 `main_red`，最多 90 分钟）；再 `gh pr merge <PR 号> --squash --match-head-commit <HEAD 的 sha>`，不先合进最新的 main、不再等一遍 CI（乐观合并，第 5 节）；成功后每 30 秒 `gh pr view <PR 号> --json state --jq .state` | `state` 是 `MERGED`；`git log origin/main --format=%s` 里有以 `[<id>]` 开头的标题 | `gh pr merge` 失败后查到 PR 和 main 有冲突（`gh pr view <PR 号> --json mergeable` 是 `CONFLICTING`）：撤掉工作树和本地分支，从第 1 步重做（基于新的 main），PR 和远端分支留着。失败、没有冲突（多半是 GitHub 一时出错、合并状态还在算）：等 30 秒再查一次 PR，已经是 `MERGED` 就确认标题；不是就再试，连这次一共最多 `LANE_MERGE_TRIES`（5）次 | 重做 2 次还合不进去；5 次都没合进去；`gh pr merge` 成功后 10 分钟还不是 `MERGED`；PR 被人关了；main 红了 90 分钟还没修好：标 blocked。合并了但标题不对：退出码 5 |
 | 10 | `git worktree remove --force <工作树>`；`git branch -D task/<id>`；`git fetch -q --prune origin`；`python3 -I tools/plan.py next --from-git --lanes 8` | 退出码 0 | 退出码 1，留给人清理（故障表第 1 行） | 不升级 |
 
 推送的写法（第 6、7、8 步和标 blocked 时都用）：
@@ -480,17 +480,18 @@ gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/reviews?per_page=100' \
 ```
 
 判据：
-- 看完了 = 检查项 `Cursor Bugbot` 在 `<sha>` 上的 `status` 是 `completed`，或者有一条 `cursor[bot]` 的审查 `commit_id` 等于 `<sha>`。两样都没有就每 30 秒再查，最多 30 分钟。看完之后再等 30 秒才读评论。
-- 没处理的评论 = `cursor[bot]` 的行内评论里 `original_commit_id` 等于 `<sha>` 的那些。旧版本上的评论不算：它们在前几轮已经喂给模型处理过。
-- 检查项的结论不作判据：`neutral` 是“有发现”时的默认结论，不拦合并；`success` 还要求旧评论都已标成已解决，跑道不替人去点。
-- 没发现问题时，`cursor[bot]` 的审查正文是 `Bugbot reviewed your changes and found no bugs!`。有发现时，每条行内评论以 `### <标题>` 开头，带严重程度（例如 `**High Severity**`）和 `<!-- BUGBOT_BUG_ID: <uuid> -->` 这样的标记。
+- 看完了 = 有一条 `cursor[bot]` 的审查 `commit_id` 等于 `<sha>`、正文带 `<!-- BUGBOT_REVIEW -->` 且不含 `couldn't run` / 用量上限这类失败文案。只是检查项 `completed` 不够；检查项 `skipping`、正文是 `Bugbot couldn't run - usage limit reached`、或者根本没有审查，都算“没看”，**不许合并**。两样都没有就每 30 秒再查；`bugbot-review` 作业最多等 15 分钟。
+- 审查之后必须有一条非机器人 PR 评论，写明已看 Bugbot 审查并对发现作出决定（修 / 不修的理由）。`bugbot-review` 查这条评论的时间晚于审查时间、且正文提到 Bugbot。
+- 没处理的评论 = `cursor[bot]` 的行内评论里 `original_commit_id` 等于 `<sha>`、且线程里没有非机器人回复的那些。每条都要在线程里回复：修了给提交，不修给具体理由。旧版本上的评论不算：它们在前几轮已经喂给模型处理过。
+- Bugbot 自己的检查项结论不作判据：`neutral` 是“有发现”时的默认结论；`Cursor Bugbot` 不设必过。拦合并的是 `bugbot-review`（仓库设置里必过）。
+- 没发现问题时，`cursor[bot]` 的审查正文是 `Bugbot reviewed your changes and found no bugs!`（或 `found no new issues!`）。有发现时，每条行内评论以 `### <标题>` 开头，带严重程度（例如 `**High Severity**`）和 `<!-- BUGBOT_BUG_ID: <uuid> -->` 这样的标记。
 - 机器人账号发的 `bugbot run`、`cursor review` 不算数，跑道不发。要手动让它重审，由人在 PR 下评论 `bugbot run`。
 
 ---
 
 ## 5 合并和清理 {#merge}
 
-合并只有一种方式：乐观合并。PR 自己的必过检查全绿（第 7、8 步）就合，不先合进最新的 main、不再等一遍 CI。不用 merge queue：个人名下的仓库没有这一项（1.1 开头），有 merge queue 的仓库上这套做法照样能用。
+合并只有一种方式：乐观合并。PR 自己的必过检查全绿（第 7、8 步）就合，不先合进最新的 main、不再等一遍 CI。必过检查里包含 `bugbot-review`：没有真正的 Cursor Bugbot 审查（这一版）、没有非机器人评论确认看过并写明决定、或还有未回复的 Bugbot 行内发现，这一项都是红的，**不许合并**。“Bugbot couldn't run - usage limit reached”、`skipping`、没有审查记录，都不是审过。不用 merge queue：个人名下的仓库没有这一项（1.1 开头），有 merge queue 的仓库上这套做法照样能用。
 
 `lane.sh` 第 9 步：
 1. main 的 CI 红着先不合（3.1 第 7 步的 `main_red`；第一次尝试红的先让它重跑一次失败的作业），每 30 秒看一次，等它变绿，最多 90 分钟，超时标 blocked。理由：`push` 的那遍只测最新的 main，红着还往上合，红的区间越拉越长，越难找出是哪张卡弄红的。
@@ -507,6 +508,16 @@ gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/reviews?per_page=100' \
 - main 红了，跑道全停在原地等它修好，不把失败喂给模型：第 1 步不开工（退出码 1，歇 10 分钟再取）；第 7 步等 main 变绿再合进来重跑，不算一轮；第 9 步等 main 变绿再合。看到红的跑道先让那遍运行重跑一次失败的作业（只对第一次尝试，一遍运行最多重跑一次），一个偶发失败不至于让所有跑道停 90 分钟。
 - 修 main 是强模型的事，照故障表第 21 行：找出把它弄红的那个 squash 提交，直接修，不用 `git revert`。
 - 主干卡和骨架 PR 改的是已有的文件，不在上面的保证里：照旧先合进最新的 main、等 CI 再绿一遍才合（第 7 节、第 8 节）。
+
+### 5.1 关 issue 的条件 {#issue-close}
+
+GitHub issue 只能按下面的条件关，不能凭“PR 合了就关”或“代码看着好了”关：
+
+1. 修复该 issue 的 PR 必须有**真正的 Cursor Bugbot 审查**（这一版的 `cursor[bot]` review 正文带 `BUGBOT_REVIEW`，不是 `couldn't run` / `skipping`）。Bugbot 没审过的 PR 不能作为关 issue 的证据。
+2. 审查里每一条发现都要有线内回复（修了给提交，不修给理由），且有一条非机器人评论确认看过并写明决定。
+3. 关 issue 时（PR 正文的 `Fixes #<号>` 链接到合并，或手动 `gh issue close`）附一句证据：修复 PR 号、head sha、Bugbot 审查的 requestId/结论、每条发现的处理结果。
+4. 没有修复 PR、或修复 PR 没有真实 Bugbot 审查的 issue，保持 open，不得关闭；由 owner 明示“不需要修”才可关，并写明理由。
+5. 历史遗留（Bugbot 激活之前合并且没有真实 Bugbot 审查的 PR / 关掉的 issue）：在专门的跟踪 issue 里记录人工审计结论，不补发“已审”声明。
 
 - 第 7 步合进修好的 main 时不用 `gh pr update-branch`，也不 rebase：在本地合 main 再推，不改写已有的提交。`check_tdd.py` 照样成立（它用 `git diff-tree` 看每个提交改了什么，合并提交不列文件，等于不查）；`check_paths.py` 也照样成立（它比的是三个点的 diff，从分叉点算起）；最后反正是 squash。
 
@@ -896,4 +907,4 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 | 执行机的规模 | 估计，没实测 | 无 | 先开 2 条跑道看内存和磁盘 |
 | `tools/plan.py slice`（8.1） | 只在本机用假目录自测过：一个根 `Cargo.toml`、两个包、一个任务文件、三张骨架卡；三次切完和假目录逐字节相同，三种报错都退出码 1。六个 PR 的真切法也在本机模拟过（2026-12-13）：空目录里依次切六张卡，切完和交付目录 `diff -r` 没有差异；前五棵中间树各编过（只编译），都是 0 个错误、0 条警告（`docs/06-topology.md` 4.1）。中间树上没运行过测试；CI 上没跑过 | 本机 | 开 P0-G01 之前再跑一遍 8.1“准备”的第 3 步：空目录里切六张卡，和交付目录 `diff -rq`，应当没有输出 |
 | `tools/plan.py` 在 Python 3.9 上能不能跑 | 只按 Python 3.9 的语法解析过，没在 3.9 上跑过（本机是 3.15）。1.3 要求的是 3.9 以上 | 本机 | 执行机上用它装的 python3 跑一遍 `plan.py check` 和 8.1“准备”的第 3 步 |
-| CI 的 job 名、clippy 和 fmt 的确切写法 | 以 `docs/04-spec/16-ci-and-gates.md#ci` 为准。已对过：1.1 第 4 项的 12 个作业名、`LANE_FMT_CMD`、`LANE_CLIPPY_CMD` 和它一致；没在真的 CI 上跑过 | `16-ci-and-gates.md#ci`、`#ci-fmt-clippy` | 改 CI 的作业名或命令时再对一遍 |
+| CI 的 job 名、clippy 和 fmt 的确切写法 | 以 `docs/04-spec/16-ci-and-gates.md#ci` 为准。已对过：1.1 第 4 项的 13 个作业名、`LANE_FMT_CMD`、`LANE_CLIPPY_CMD` 和它一致；没在真的 CI 上跑过 | `16-ci-and-gates.md#ci`、`#ci-fmt-clippy` | 改 CI 的作业名或命令时再对一遍 |
