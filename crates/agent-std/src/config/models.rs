@@ -19,11 +19,26 @@ pub struct ModelsFile {
 
 /// 解析一份 `models.toml`（5.7、N16）。
 pub fn parse(text: &str) -> Result<ModelsFile, ConfigError> {
-    let _ = text;
-    todo!()
+    let file: ModelsFile = toml::from_str(text).map_err(|e| ConfigError::Parse {
+        path: String::new(),
+        message: e.to_string(),
+    })?;
+    for (name, entry) in &file.models {
+        if let Some(pattern) = &entry.compat.overflow_pattern {
+            if let Err(e) = regex::Regex::new(pattern) {
+                return Err(ConfigError::Parse {
+                    path: String::new(),
+                    message: format!(
+                        "models.{name}.compat.overflow_pattern is not a valid pattern: {e}"
+                    ),
+                });
+            }
+        }
+    }
+    Ok(file)
 }
 
 /// 内置的 `models.toml`（第 17 节资产 `crates/agent-std/models.toml`，编进程序）。
 pub fn builtin() -> ModelsFile {
-    todo!()
+    parse(include_str!("../../models.toml")).expect("builtin models.toml is valid")
 }
