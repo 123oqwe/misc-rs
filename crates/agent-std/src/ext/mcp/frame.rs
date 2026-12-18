@@ -150,9 +150,6 @@ impl Inner {
             self.close("server exited");
             return Err(self.closed().unwrap_or_else(|| closed_err("server exited")));
         }
-        if let Some(closed) = self.closed() {
-            return Err(closed);
-        }
         Ok(())
     }
 
