@@ -192,6 +192,7 @@ fn runtime_other_lines() {
         let failure = runtime(&error, dir);
         assert_eq!(failure.line, line);
         assert_eq!(failure.exit, exit);
+        assert_eq!(failure.exit, Exit::from_error(&error));
     }
 }
 
