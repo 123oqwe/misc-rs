@@ -144,34 +144,38 @@ impl SseParser {
             id: self.id.take(),
         };
         self.has_data = false;
+        self.event_bytes = 0;
         event
     }
 
-    fn feed_byte(&mut self, byte: u8, out: &mut Vec<SseEvent>) -> Result<(), SseError> {
+    fn count_byte(&mut self) -> Result<(), SseError> {
         self.event_bytes += 1;
         if self.event_bytes > self.max_event_bytes {
             return Err(SseError::EventTooLarge {
                 limit: self.max_event_bytes,
             });
         }
+        Ok(())
+    }
+
+    fn feed_byte(&mut self, byte: u8, out: &mut Vec<SseEvent>) -> Result<(), SseError> {
         if self.pending_cr {
             self.pending_cr = false;
             if byte == b'\n' {
+                self.count_byte()?;
                 self.end_line(out)?;
                 return Ok(());
             }
             self.end_line(out)?;
-            return self.feed_byte_after_line(byte, out);
         }
-        self.feed_byte_after_line(byte, out)
-    }
-
-    fn feed_byte_after_line(&mut self, byte: u8, out: &mut Vec<SseEvent>) -> Result<(), SseError> {
         if byte == b'\r' {
+            self.count_byte()?;
             self.pending_cr = true;
         } else if byte == b'\n' {
+            self.count_byte()?;
             self.end_line(out)?;
         } else {
+            self.count_byte()?;
             self.line.push(byte);
         }
         Ok(())
