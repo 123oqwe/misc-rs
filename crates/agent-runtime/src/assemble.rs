@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use agent_kernel::{Event, Json, Names, SessionId};
+use agent_kernel::{Event, EventBody, Json, Names, SessionId};
 
+use crate::guard::{guarded, GuardFail};
 use crate::registry::{Registry, Table};
 use crate::runtime::RuntimeError;
-use crate::traits::{Env, Extension, Tool};
+use crate::traits::{AssembleCtx, Assembly, Env, Extension, Tool};
 
 /// 一次装配的结果（4.4）：一次装配内固定不变（N17、SEC7）。`start`、`open` 用它造 `EffectCtx`；测试件重导出它，
 /// 装配卡的测试直接调 `assemble`。
@@ -50,8 +51,159 @@ pub async fn assemble(
     ro_roots: &[PathBuf],
     log: &[Event],
 ) -> Result<Assembled, RuntimeError> {
-    let _ = (
-        registry, prompts, ext_config, session, names, env, ro_roots, log,
-    );
-    todo!()
+    let mut tools: BTreeMap<String, Arc<dyn Tool>> = BTreeMap::new();
+    let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    let mut listed_tools: Vec<String> = Vec::new();
+    for name in &names.tools {
+        if listed_tools.contains(name) {
+            continue;
+        }
+        listed_tools.push(name.clone());
+        let tool = registry
+            .tools
+            .get(name)
+            .ok_or_else(|| RuntimeError::UnknownName {
+                table: "tools".to_string(),
+                name: name.clone(),
+            })?;
+        let key = tool.spec().name;
+        tools.insert(key.clone(), tool.clone());
+        owners.insert(key.clone(), key);
+    }
+
+    let mut extensions: Vec<Arc<dyn Extension>> = Vec::new();
+    let mut listed_extensions: Vec<String> = Vec::new();
+    let mut extension_prompts: Vec<String> = Vec::new();
+    let mut redacts = false;
+    for name in &names.extensions {
+        let ext = registry
+            .extensions
+            .get(name)
+            .ok_or_else(|| RuntimeError::UnknownName {
+                table: "extensions".to_string(),
+                name: name.clone(),
+            })?;
+        if name == "runtime" || name == "kernel" {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: "extension name is reserved".to_string(),
+            });
+        }
+        if listed_extensions.contains(name) {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: "extension is listed twice".to_string(),
+            });
+        }
+        listed_extensions.push(name.clone());
+        if ext.name() != name {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("the extension reports a different name: {}", ext.name()),
+            });
+        }
+        let own_events = log
+            .iter()
+            .filter(|event| match &event.body {
+                EventBody::Custom { owner, .. } => owner == name,
+                _other => false,
+            })
+            .cloned()
+            .collect();
+        let ctx = AssembleCtx {
+            session: session.clone(),
+            config: ext_config.get(name).cloned().unwrap_or(Json::Null),
+            env: env.clone(),
+            ro_roots: ro_roots.to_vec(),
+            own_events,
+        };
+        let call = {
+            let ext = ext.clone();
+            async move { ext.assemble(&ctx).await }
+        };
+        let assembly: Assembly = match guarded(call, None).await {
+            Ok(Ok(assembly)) => assembly,
+            Ok(Err(error)) => {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: error.message,
+                })
+            }
+            Err(GuardFail::Panicked { message }) => {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: format!("the extension panicked: {message}"),
+                })
+            }
+            Err(GuardFail::Cancelled) => {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: "the runtime is shutting down".to_string(),
+                })
+            }
+            Err(GuardFail::TimedOut) => {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: "the runtime is shutting down".to_string(),
+                })
+            }
+        };
+        for tool in assembly.tools {
+            let key = tool.spec().name;
+            if tools.contains_key(&key) {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: format!("tool name is already taken: {key}"),
+                });
+            }
+            tools.insert(key.clone(), tool);
+            owners.insert(key, name.clone());
+        }
+        if let Some(prompt) = assembly.prompt {
+            extension_prompts.push(prompt);
+        }
+        if assembly.redacts {
+            redacts = true;
+        }
+        extensions.push(ext.clone());
+    }
+
+    let system_prompt = prompts
+        .get("system")
+        .ok_or_else(|| RuntimeError::UnknownName {
+            table: "prompts".to_string(),
+            name: "system".to_string(),
+        })?;
+    let mut sections: Vec<String> = Vec::new();
+    let trimmed = system_prompt.trim_end();
+    if !trimmed.is_empty() {
+        sections.push(trimmed.to_string());
+    }
+    for prompt in &extension_prompts {
+        let trimmed = prompt.trim_end();
+        if !trimmed.is_empty() {
+            sections.push(trimmed.to_string());
+        }
+    }
+    if !tools.is_empty() {
+        let mut lines: Vec<String> = Vec::new();
+        for (name, tool) in &tools {
+            let spec = tool.spec();
+            let first_line = spec.description.lines().next().unwrap_or("").trim();
+            if first_line.is_empty() {
+                lines.push(format!("- {name}"));
+            } else {
+                lines.push(format!("- {name}: {first_line}"));
+            }
+        }
+        sections.push(format!("# Tools\n\n{}", lines.join("\n")));
+    }
+    let system = sections.join("\n\n");
+    Ok(Assembled {
+        system,
+        tools,
+        extensions,
+        redacts,
+        owners,
+    })
 }
