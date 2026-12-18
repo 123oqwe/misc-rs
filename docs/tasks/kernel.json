@@ -1,0 +1,669 @@
+{
+  "area": "kernel",
+  "tasks": [
+    {
+      "id": "P1-K01",
+      "title": "evolve 和对外状态 status：把一条事件折叠进状态，由状态算出对外状态",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/status.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/evolve.rs",
+        "crates/agent-kernel/tests/status.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/evolve.json",
+        "crates/agent-kernel/tests/data/golden/v1/stale_usage.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/end.jsonl"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#evolve",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#status",
+        "docs/04-spec/01-kernel-types.md#event",
+        "docs/04-spec/03-kernel-view.md#cuts"
+      ],
+      "needs_real": [],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/evolve.json",
+        "runner": "run_evolve_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test evolve --test status",
+      "green_cmd": "cargo test -p agent-kernel --test evolve --test status",
+      "reqs": [
+        "I5",
+        "I6",
+        "I11",
+        "R1-15"
+      ],
+      "notes": "测试入口 tests/evolve.rs：\nmod common;\n\n#[test]\nfn evolve() {\n    common::run_evolve_vectors(\"evolve.json\");\n}\n\ntests/status.rs 没有向量文件，照 docs/04-spec/01-kernel-types.md 的 {#status} 末尾那张表写 10 个断言：前 8 个把 vectors/evolve.json 里同名向量的 given 折叠后算 status，后 2 个把 golden 日志整份折叠后算 status。写法：\nmod common;\nuse agent_kernel::status;\nuse serde_json::{json, Value};\n\nfn after_vector(name: &str) -> Value {\n    let all = common::load_vectors(\"vectors/evolve.json\").unwrap_or_else(|e| panic!(\"{e}\"));\n    let raw = all.iter().find(|v| v[\"name\"] == name).unwrap_or_else(|| panic!(\"没有向量 {name}\"));\n    let v = common::parse_evolve(common::Mode::Read, raw).unwrap_or_else(|e| panic!(\"{e:?}\"));\n    serde_json::to_value(status(&common::fold(&v.given))).unwrap_or_else(|e| panic!(\"{e}\"))\n}\n\nfn after_golden(rel: &str) -> Value {\n    let text = common::read_text(rel).unwrap_or_else(|e| panic!(\"{e}\"));\n    let (log, problems) = common::read_log(rel, &text);\n    assert!(problems.is_empty(), \"{problems:?}\");\n    serde_json::to_value(status(&common::fold(&log))).unwrap_or_else(|e| panic!(\"{e}\"))\n}\n\n#[test]\nfn approval() {\n    assert_eq!(after_vector(\"E.Suspended.Approval\"), json!({\"type\":\"Suspended\",\"reason\":{\"type\":\"Approval\",\"of\":5}}));\n}\n\n其余 9 个照同样写法，名字和期望取那张表：E.SessionStarted → {\"type\":\"Idle\"}；E.Inbound + E.Inbound.idle → {\"type\":\"Running\"}；E.AM + E.AM.batch + E.AM.resting → {\"type\":\"Running\"}；E.Suspended.Paused → {\"type\":\"Suspended\",\"reason\":{\"type\":\"Paused\"}}；E.Suspended.Budget → {\"type\":\"Suspended\",\"reason\":{\"type\":\"Budget\",\"kind\":\"Cost\"}}；E.Suspended.Interrupted → {\"type\":\"Interrupted\",\"cause\":{\"type\":\"Cancelled\"},\"of\":3}；E.Ended → {\"type\":\"Ended\"}；golden/v1/stale_usage.jsonl → {\"type\":\"Interrupted\",\"cause\":{\"type\":\"Failed\",\"class\":\"Transient\"},\"of\":15}；golden/v1/end.jsonl → {\"type\":\"Ended\"}。\n\n坑：evolve 里很多分支看折叠这条事件之前的阶段，先记下旧阶段再改；steps、cost_micros 用 saturating_add；不认识的事件（EventBody::Unknown）只推进 last_seq；owed()、resting() 在 state.rs 里已是真的（冻结），直接调。"
+    },
+    {
+      "id": "P1-K02",
+      "title": "K1 的 Tx::emit、K3 step、K4 advance，连同用到它们的 T1 Send 和 T12、T13 继续",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/send.rs",
+        "crates/agent-kernel/src/decide/resume.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_send.rs",
+        "crates/agent-kernel/tests/decide_resume.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t01_send.json",
+        "crates/agent-kernel/tests/data/vectors/t12_resume_continue.json",
+        "crates/agent-kernel/tests/data/vectors/t13_resume_budget.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#t1",
+        "docs/04-spec/02-kernel-rules.md#resume",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t01_send.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_send --test decide_resume",
+      "green_cmd": "cargo test -p agent-kernel --test decide_send --test decide_resume",
+      "reqs": [
+        "R1-4",
+        "R1-5",
+        "R1-6",
+        "I8",
+        "I10"
+      ],
+      "notes": "测试入口 tests/decide_send.rs：\nmod common;\n\n#[test]\nfn send() {\n    common::run_decide_vectors(\"t01_send.json\");\n}\n\ntests/decide_resume.rs：\nmod common;\n\n#[test]\nfn resume_continue() {\n    common::run_decide_vectors(\"t12_resume_continue.json\");\n}\n\n#[test]\nfn resume_budget() {\n    common::run_decide_vectors(\"t13_resume_budget.json\");\n}\n\nK3 的三个分支在 t01 里各有一条，K4 的四个分支都在 t12 里，所以这两个测试文件就把 step、advance 测全了。实现完之后 tx.rs 上两个、decide/common.rs 上两个 #[expect(dead_code, reason = \"P0-2 桩：主干任务实现 emit、规则用上草稿状态之后删掉这一行\")] 和 #[expect(dead_code, reason = \"P0-2 桩：规则接上调用之后删掉这一行\")] 属性会变成落空的期望（clippy -D warnings 下报错），在本卡的实现提交里删掉这四个属性。Tx::emit 里 evolve 要拿走状态：let draft = core::mem::take(&mut self.draft); self.draft = evolve(draft, &event);（State 实现了 Default）。decide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。"
+    },
+    {
+      "id": "P1-K03",
+      "title": "T2、T2b：准备的回报（Prepared、PrepareFailed）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-kernel/src/decide/prepared.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_prepared.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t02_prepared.json",
+        "crates/agent-kernel/tests/data/vectors/t02b_prepare_failed.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#prepared",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#input",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t02_prepared.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_prepared",
+      "green_cmd": "cargo test -p agent-kernel --test decide_prepared",
+      "reqs": [
+        "R1-8",
+        "I11",
+        "I14"
+      ],
+      "notes": "测试入口 tests/decide_prepared.rs：\nmod common;\n\n#[test]\nfn prepared() {\n    common::run_decide_vectors(\"t02_prepared.json\");\n}\n\n#[test]\nfn prepare_failed() {\n    common::run_decide_vectors(\"t02b_prepare_failed.json\");\n}\n\nT2 的四步顺序固定：Usage（有的话）→ 切点不合法就落 Failed{Prepare} 停 → force 且没有压缩结果就落 Failed{ContextOverflow} 停 → Compacted、注入的 Inbound、发 CallModel{epoch, upto: 草稿的 last_seq}。两句英文逐字：compaction cut <upto> is not a legal cut、context overflow: compaction produced no result。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K04",
+      "title": "T3、T4：模型的回报（ModelDone 分配调用编号、ModelFailed 强制压缩或停下）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [
+        "crates/agent-kernel/src/decide/model.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_model.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t03_model_done.json",
+        "crates/agent-kernel/tests/data/vectors/t04_model_failed.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#model-reply",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#input",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/decide/common.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t03_model_done.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_model",
+      "green_cmd": "cargo test -p agent-kernel --test decide_model",
+      "reqs": [
+        "R1-8",
+        "I9",
+        "I12"
+      ],
+      "notes": "测试入口 tests/decide_model.rs：\nmod common;\n\n#[test]\nfn model_done() {\n    common::run_decide_vectors(\"t03_model_done.json\");\n}\n\n#[test]\nfn model_failed() {\n    common::run_decide_vectors(\"t04_model_failed.json\");\n}\n\nCallId = c<马上要落的 AssistantMessage 的 seq>_<第几个 ToolCall 块，从 0 起>，只换 id，别的块原样。暂停时（Stopped{Paused}）收的回答照样落 AssistantMessage 和 Usage，然后到此为止。T3 拒 Stale 的分支都在 vectors/u_stale_usage.json（ModelDone 一定带用量，过期总是走规则 U），由 P1-K13 跑。model_done 上的 #[allow(clippy::too_many_arguments, reason = \"参数和 Input::ModelDone 的字段一一对应\")] 留着。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K05",
+      "title": "T5 闸门回报和 W 分波：落不合法和拒绝的结果、整批去等批准、或开始一波",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [
+        "crates/agent-kernel/src/decide/gated.rs",
+        "crates/agent-kernel/src/wave.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_gated.rs",
+        "crates/agent-kernel/tests/wave.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t05_gated.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#t5",
+        "docs/04-spec/03-kernel-view.md#wave",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#input"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/decide/common.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t05_gated.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_gated --test wave",
+      "green_cmd": "cargo test -p agent-kernel --test decide_gated --test wave",
+      "reqs": [
+        "R1-3",
+        "R1-7",
+        "I1",
+        "I2"
+      ],
+      "notes": "测试入口 tests/decide_gated.rs：\nmod common;\n\n#[test]\nfn gated() {\n    common::run_decide_vectors(\"t05_gated.json\");\n}\n\ntests/wave.rs 没有向量文件，照 docs/04-spec/03-kernel-view.md 的 {#wave} 两张表写死断言：\nuse agent_kernel::{conflicts, wave, Concurrency};\n\nfn keyed(k: &str) -> Concurrency {\n    Concurrency::Keyed { key: k.to_string() }\n}\n\n#[test]\nfn waves() {\n    use Concurrency::{Exclusive, Shared};\n    assert_eq!(wave(&[]), 0);\n    assert_eq!(wave(&[Shared]), 1);\n    assert_eq!(wave(&[Exclusive]), 1);\n    assert_eq!(wave(&[Shared, Shared, Exclusive]), 2);\n    assert_eq!(wave(&[Shared, Exclusive, Shared]), 1);\n    assert_eq!(wave(&[Exclusive, Shared]), 1);\n    assert_eq!(wave(&[Exclusive, Exclusive]), 1);\n    assert_eq!(wave(&[keyed(\"a\"), keyed(\"a\")]), 1);\n    assert_eq!(wave(&[keyed(\"a\"), keyed(\"b\")]), 2);\n    assert_eq!(wave(&[Shared, keyed(\"a\"), Shared, keyed(\"a\")]), 3);\n}\n\n#[test]\nfn conflict_table() {\n    use Concurrency::{Exclusive, Shared};\n    assert!(!conflicts(&Shared, &Shared));\n    assert!(!conflicts(&Shared, &keyed(\"a\")));\n    assert!(conflicts(&Shared, &Exclusive));\n    assert!(conflicts(&keyed(\"a\"), &keyed(\"a\")));\n    assert!(!conflicts(&keyed(\"a\"), &keyed(\"b\")));\n    assert!(conflicts(&keyed(\"a\"), &Exclusive));\n    assert!(conflicts(&Exclusive, &Shared));\n    assert!(conflicts(&Exclusive, &Exclusive));\n}\n\n坑：先落全部 ToolStarted 再发全部 Exec；处理和落事件一律按批里的顺序，不按 outcomes 的顺序；grant.by：调用在 batch.approved 里是 Approval，否则 Rule；reason 都取 Allow.reason。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K06",
+      "title": "T6 批准：落 Resumed{Approval}、被否的调用落 Denied、再往前走",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-kernel/src/decide/approval.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_approval.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t06_resume_approval.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#t6",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#input",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/decide/common.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t06_resume_approval.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_approval",
+      "green_cmd": "cargo test -p agent-kernel --test decide_approval",
+      "reqs": [
+        "R1-3",
+        "I4"
+      ],
+      "notes": "测试入口 tests/decide_approval.rs：\nmod common;\n\n#[test]\nfn resume_approval() {\n    common::run_decide_vectors(\"t06_resume_approval.json\");\n}\n\n拒绝码的先后：NotAwaitingApproval > StaleApproval > BadDecisions。被否的调用按批里的顺序落 Denied，内容是 note（没有 note 就是空），然后走 K4。edited_args 内核不看，原样记在 Resumed 里。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K07",
+      "title": "T7 工具回报：落用量和结果，之前在执行就往前走",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-kernel/src/decide/tool_done.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_tool_done.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t07_tool_done.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#t7",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#input",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/decide/common.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t07_tool_done.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_tool_done",
+      "green_cmd": "cargo test -p agent-kernel --test decide_tool_done",
+      "reqs": [
+        "R1-2",
+        "R1-15"
+      ],
+      "notes": "测试入口 tests/decide_tool_done.rs：\nmod common;\n\n#[test]\nfn tool_done() {\n    common::run_decide_vectors(\"t07_tool_done.json\");\n}\n\nwas_exec 看落事件之前的阶段（收尾那条结果会让草稿变成 Model）。Usage 的 call 填这次的调用。Unknown{note} 的内容是一个 Text 块，文字是 note 原样（空串也是一个块）。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K08",
+      "title": "T9、T10、T11：三种停（做完这步再停、立刻停、结束会话）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-kernel/src/decide/cancel.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_cancel.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t09_cancel_graceful.json",
+        "crates/agent-kernel/tests/data/vectors/t10_cancel_now.json",
+        "crates/agent-kernel/tests/data/vectors/t11_cancel_end.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#cancel",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#event",
+        "docs/04-spec/01-kernel-types.md#effect"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t09_cancel_graceful.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_cancel",
+      "green_cmd": "cargo test -p agent-kernel --test decide_cancel",
+      "reqs": [
+        "R1-4",
+        "I10"
+      ],
+      "notes": "测试入口 tests/decide_cancel.rs：\nmod common;\n\n#[test]\nfn cancel_graceful() {\n    common::run_decide_vectors(\"t09_cancel_graceful.json\");\n}\n\n#[test]\nfn cancel_now() {\n    common::run_decide_vectors(\"t10_cancel_now.json\");\n}\n\n#[test]\nfn cancel_end() {\n    common::run_decide_vectors(\"t11_cancel_end.json\");\n}\n\nT10 只给 Pending 的调用落 Skipped（Running 的不落）；T11 按批里的顺序一趟走：Pending 落 Skipped、Running 落 Unknown，内容都为空，再落 Ended、发 Abort。T9 只落 Suspended{Paused}，不发事、不改 epoch。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K09",
+      "title": "T14 恢复：在跑的调用落 Unknown，之前在跑就落 Crashed",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-kernel/src/decide/recover.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_recover.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t14_recover.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#t14",
+        "docs/04-spec/01-kernel-types.md#state",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t14_recover.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_recover",
+      "green_cmd": "cargo test -p agent-kernel --test decide_recover",
+      "reqs": [
+        "R1-2",
+        "I3"
+      ],
+      "notes": "测试入口 tests/decide_recover.rs：\nmod common;\n\n#[test]\nfn recover() {\n    common::run_decide_vectors(\"t14_recover.json\");\n}\n\n不发任何事，不自动继续。阶段在落事件之前是 Model 或 Exec 才落 Suspended{Interrupted{Crashed}}。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K10",
+      "title": "T15 扩展落自定义事件",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-kernel/src/decide/custom.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/decide_custom.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/t15_custom_emit.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/02-kernel-rules.md#t15",
+        "docs/04-spec/01-kernel-types.md#input",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/t15_custom_emit.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test decide_custom",
+      "green_cmd": "cargo test -p agent-kernel --test decide_custom",
+      "reqs": [
+        "R1-9"
+      ],
+      "notes": "测试入口 tests/decide_custom.rs：\nmod common;\n\n#[test]\nfn custom_emit() {\n    common::run_decide_vectors(\"t15_custom_emit.json\");\n}\n\n只落 Custom{owner, kind, data}，三个字段原样，不发事。\n\ndecide 的向量运行器先把 given 用 evolve 折叠成状态，所以这张卡要等 evolve 和 Tx::emit 是真的。规则先查完再落事件，拒绝前不许落任何事件；每条规则第一步查 Ended。带用量的过期回报改成只落 Usage 是 decide/mod.rs 的规则 U（冻结），规则只管在该拒的时候返回 Err(Reject::Stale)。"
+    },
+    {
+      "id": "P1-K11",
+      "title": "视图 view：由日志算出发给模型的那串消息（VW1–VW8）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [
+        "crates/agent-kernel/src/view.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/view.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/view.json"
+      ],
+      "read": [
+        "docs/04-spec/03-kernel-view.md#view",
+        "docs/04-spec/01-kernel-types.md#block",
+        "docs/04-spec/01-kernel-types.md#event"
+      ],
+      "needs_real": [],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/view.json",
+        "runner": "run_view_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test view",
+      "green_cmd": "cargo test -p agent-kernel --test view",
+      "reqs": [
+        "I9",
+        "I12",
+        "R1-15"
+      ],
+      "notes": "测试入口 tests/view.rs：\nmod common;\n\n#[test]\nfn view() {\n    common::run_view_vectors(\"view.json\");\n}\n\nview.json 最后几条是 VW6、VW7、VW8 的向量（Ref、Gone 原样留着；同一份日志每次调模型的视图；改过参数的结果），和别的向量一样由这一个测试跑。运行器直接调 view，不折叠状态，所以这张卡不依赖 evolve。运行器的规则：每条向量先用整段日志算一遍。`given` 里有 seq 不超过 `upto` 的 `Compacted` 时，再用后缀算一遍：后缀从 seq 等于 `k + 1` 的那条起（`k` 是最后一条这样的 `Compacted` 的 `upto`）。两遍都必须等于 `expect_view`。实现不许把下标当 seq 用（`log[i].seq` 不一定是 `i + 1`）。坑：ToolResult 只出现在它的助手消息下面，按调用顺序；回答期间来的 Inbound 排在整块后面；不用下标。"
+    },
+    {
+      "id": "P1-K12",
+      "title": "截断 truncate：过长的工具输出留头留尾，中间放固定的标记",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [
+        "crates/agent-kernel/src/truncate.rs"
+      ],
+      "tests": [
+        "crates/agent-kernel/tests/truncate.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/truncate.json"
+      ],
+      "read": [
+        "docs/04-spec/03-kernel-view.md#truncate"
+      ],
+      "needs_real": [],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/truncate.json",
+        "runner": "run_truncate_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test truncate",
+      "green_cmd": "cargo test -p agent-kernel --test truncate",
+      "reqs": [
+        "R1-15"
+      ],
+      "notes": "测试入口 tests/truncate.rs：\nmod common;\n\n#[test]\nfn truncate() {\n    common::run_truncate_vectors(\"truncate.json\");\n}\n\ntruncate.json 由参考模型生成：名字以“例”开头的 15 条是 docs/04-spec/03-kernel-view.md 的例子，其余是边界（每个上限正好、少一、多一，多字节字符里的每个切点，CRLF，没有换行，空串）。运行器直接调 truncate，比 text 和 truncated 两个字段。标记逐字：[output truncated: <omitted> of <total_bytes> bytes omitted]。只在字符边界上切；不用下标和切片语法，用 str::get 和 is_char_boundary；u32、u64 转 usize 用 usize::try_from(x).unwrap_or(usize::MAX)。"
+    },
+    {
+      "id": "P1-K13",
+      "title": "全表、规则 U、深层随机向量和 PRD 四例：全部规则接好之后整体跑一遍",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "trunk": true,
+      "owns": [],
+      "tests": [
+        "crates/agent-kernel/tests/table.rs",
+        "crates/agent-kernel/tests/prd_cases.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/vectors/table.json",
+        "crates/agent-kernel/tests/data/vectors/u_stale_usage.json",
+        "crates/agent-kernel/tests/data/vectors/random.json",
+        "crates/agent-kernel/tests/data/vectors/prd.json"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#t16",
+        "docs/04-spec/02-kernel-rules.md#u",
+        "docs/04-spec/02-kernel-rules.md#table",
+        "docs/04-spec/02-kernel-rules.md#reject"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/decide/approval.rs",
+        "crates/agent-kernel/src/decide/cancel.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/custom.rs",
+        "crates/agent-kernel/src/decide/gated.rs",
+        "crates/agent-kernel/src/decide/model.rs",
+        "crates/agent-kernel/src/decide/prepared.rs",
+        "crates/agent-kernel/src/decide/recover.rs",
+        "crates/agent-kernel/src/decide/resume.rs",
+        "crates/agent-kernel/src/decide/send.rs",
+        "crates/agent-kernel/src/decide/tool_done.rs",
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/wave.rs"
+      ],
+      "cases": {
+        "vectors": "crates/agent-kernel/tests/data/vectors/table.json",
+        "runner": "run_decide_vectors"
+      },
+      "red_cmd": "cargo test -p agent-kernel --test table --test prd_cases",
+      "green_cmd": "cargo test -p agent-kernel --test table --test prd_cases",
+      "reqs": [
+        "R1-17",
+        "I3",
+        "I4",
+        "I14"
+      ],
+      "notes": "只有测试、没有实现：不走红绿两次提交（trunk），由强模型一次提交。测试失败说明前面某张规则卡有 bug，另开修复卡，不改向量。\n\n测试入口 tests/table.rs：\nmod common;\n\n#[test]\nfn table() {\n    common::run_decide_vectors(\"table.json\");\n}\n\n#[test]\nfn stale_usage() {\n    common::run_decide_vectors(\"u_stale_usage.json\");\n}\n\n#[test]\nfn random_deep() {\n    common::run_decide_vectors(\"random.json\");\n}\n\ntests/prd_cases.rs（PROOF-02、AUTH-07、TASK-08、9.4，向量名以例的编号开头）：\nmod common;\n\n#[test]\nfn prd() {\n    common::run_decide_vectors(\"prd.json\");\n}"
+    },
+    {
+      "id": "P1-K14",
+      "title": "模拟测试 sim.rs：固定种子的随机输入 × 崩溃点，逐步查 I1–I14",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "trunk": true,
+      "max_lines": 700,
+      "owns": [],
+      "tests": [
+        "crates/agent-kernel/tests/sim.rs"
+      ],
+      "fixtures": [
+        "crates/agent-kernel/tests/data/golden/v1/approval_edited_reject.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/approval_exec.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/budget_raise.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/chat_plain.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/compaction.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/crash_recover.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/end.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/stale_usage.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/stop_graceful_continue.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/stop_now_continue.jsonl",
+        "crates/agent-kernel/tests/data/golden/v1/tools_two_waves.jsonl"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#invariants",
+        "docs/04-spec/02-kernel-rules.md#u",
+        "docs/04-spec/03-kernel-view.md#view",
+        "docs/04-spec/01-kernel-types.md#input",
+        "docs/04-spec/01-kernel-types.md#effect"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/decide/approval.rs",
+        "crates/agent-kernel/src/decide/cancel.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/custom.rs",
+        "crates/agent-kernel/src/decide/gated.rs",
+        "crates/agent-kernel/src/decide/model.rs",
+        "crates/agent-kernel/src/decide/prepared.rs",
+        "crates/agent-kernel/src/decide/recover.rs",
+        "crates/agent-kernel/src/decide/resume.rs",
+        "crates/agent-kernel/src/decide/send.rs",
+        "crates/agent-kernel/src/decide/tool_done.rs",
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/view.rs",
+        "crates/agent-kernel/src/wave.rs"
+      ],
+      "cases": [
+        {
+          "name": "固定种子跑完",
+          "given": "种子 1 到 300，每次 10 到 70 步，崩溃最多 3 次",
+          "when": "sim_fixed_seeds()",
+          "then": "不 panic；出错时消息是 seed <种子> step <步号>: <检查名>: <说明>"
+        },
+        {
+          "name": "I1、I2",
+          "given": "每一步的 Step 和写完之后的日志",
+          "when": "逐步检查",
+          "then": "每个 Exec 之前日志里已有它的 ToolStarted；一个调用最多一条 ToolStarted"
+        },
+        {
+          "name": "I3",
+          "given": "崩溃点 P0、P1、P2 之后从日志重放，再 decide(Recover)",
+          "when": "崩溃恢复",
+          "then": "崩溃前 Running 的每个调用恰好一条 ToolResult{Unknown}，之后再没有它的 Exec 和 ToolStarted"
+        },
+        {
+          "name": "I4",
+          "given": "生成器造的过期批准和重复批准",
+          "when": "decide(Resume{Approval})",
+          "then": "被接受的 of 等于当时的 susp_seq，而且从没被接受过"
+        },
+        {
+          "name": "I5",
+          "given": "同一状态、同一输入、同一时间",
+          "when": "decide 两次；写完日志后 fold(&log)",
+          "then": "两次 Step 相等；输入状态没变；fold 的结果等于逐条 evolve 的状态"
+        },
+        {
+          "name": "I6",
+          "given": "运行末尾、每次崩溃后的日志，以及 golden/v1 下的 11 份日志",
+          "when": "内容换成占位（ToolCall 留 id 和 name，别的块换成 Gone{Erased}，Custom.data 换成 null，出错文字换成空串）",
+          "then": "折叠出的状态相等；对 Recover、Resume{Continue}、Cancel{Now} 的 decide 结果相等"
+        },
+        {
+          "name": "I7、I9、I12",
+          "given": "每次发出 CallModel{upto}",
+          "when": "view(&log, upto)",
+          "then": "upto 是日志最后一条的 seq；视图不以 Assistant 结尾；每个 Assistant 后面紧跟它的全部结果；没有压缩时上一次的视图是这一次的前缀"
+        },
+        {
+          "name": "I8",
+          "given": "每一步落的事件",
+          "when": "逐步检查",
+          "then": "seq 从输入状态的 last_seq + 1 起连续，v 是 1，at_ms 是这一步的 now"
+        },
+        {
+          "name": "I10",
+          "given": "Suspended 或 Ended 之后、Resumed 之前",
+          "when": "逐步检查",
+          "then": "effect 只有 Abort，不落 ToolStarted"
+        },
+        {
+          "name": "I11",
+          "given": "每条 Compacted{upto}",
+          "when": "只凭它之前的日志算合法切点",
+          "then": "upto 在合法切点里"
+        },
+        {
+          "name": "I13",
+          "given": "随机步走完",
+          "when": "只回报在途的事（正常结果，先发的先回），最多 200 次",
+          "then": "停在好状态；没有 Cancel、没有崩溃的运行不会停在被叫停的状态；被叫停的再给 Resume{Continue} 后停在好状态"
+        },
+        {
+          "name": "I14",
+          "given": "每个带用量的回报（会话没 Ended）",
+          "when": "decide",
+          "then": "接受，恰好落一条 Usage，cost_micros 等于输入的；影子合计等于 state.cost_micros"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-kernel --test sim",
+      "green_cmd": "cargo test -p agent-kernel --test sim",
+      "reqs": [
+        "R1-17",
+        "I1",
+        "I2",
+        "I3",
+        "I4",
+        "I5",
+        "I6",
+        "I7",
+        "I8",
+        "I9",
+        "I10",
+        "I11",
+        "I12",
+        "I13",
+        "I14"
+      ],
+      "notes": "只有测试、没有实现：不走红绿两次提交（trunk），由强模型一次提交。生成器、崩溃点、每条检查的写法全在 docs/04-spec/02-kernel-rules.md 的 {#sim}，照它写，权重和种子范围不改。测试失败说明前面某张卡有 bug，另开修复卡。文件开头 mod common;，用它的 fold、list_data、read_text、read_log；随机数用 {#sim} 里那段 SplitMix64，不加依赖。行数上限放宽到 700：这是测试代码，不是实现。"
+    }
+  ]
+}

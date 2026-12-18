@@ -1,0 +1,92 @@
+{
+ "scenario": "过期回报的用量照记（U）：暂停时到的压缩结果、继续后才到的旧回答、立刻停后被中止的模型调用都只落 Usage；最后出错停，对外状态是 Interrupted{cause, of}",
+ "state": {
+  "last_seq": 15,
+  "session": "s1",
+  "names": {
+   "model": "m",
+   "env": "local",
+   "compactor": "summary",
+   "tools": [
+    "read",
+    "edit"
+   ],
+   "extensions": [],
+   "profile": "default"
+  },
+  "limits": {
+   "max_steps": 20,
+   "max_cost_micros": 10000
+  },
+  "phase": {
+   "type": "Stopped",
+   "why": {
+    "type": "Interrupted",
+    "cause": {
+     "type": "Failed",
+     "class": "Transient"
+    }
+   }
+  },
+  "epoch": 15,
+  "steps": 1,
+  "cost_micros": 105,
+  "last_inbound": 5,
+  "last_msg": 3,
+  "last_upto": 2,
+  "last_result": 0,
+  "cuts": [
+   3
+  ],
+  "compacted_upto": 0,
+  "compacted_this_step": false,
+  "request_ids": []
+ },
+ "status": {
+  "type": "Interrupted",
+  "cause": {
+   "type": "Failed",
+   "class": "Transient"
+  },
+  "of": 15
+ },
+ "upto": 15,
+ "view": [
+  {
+   "type": "Inbound",
+   "seq": 2,
+   "origin": {
+    "type": "User"
+   },
+   "content": [
+    {
+     "type": "Text",
+     "text": "u"
+    }
+   ]
+  },
+  {
+   "type": "Assistant",
+   "seq": 3,
+   "content": [
+    {
+     "type": "Text",
+     "text": "a"
+    }
+   ]
+  },
+  {
+   "type": "Inbound",
+   "seq": 5,
+   "origin": {
+    "type": "User"
+   },
+   "content": [
+    {
+     "type": "Text",
+     "text": "u"
+    }
+   ]
+  }
+ ]
+}

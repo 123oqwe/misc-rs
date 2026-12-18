@@ -1,0 +1,540 @@
+{
+ "frozen": [
+  {
+   "glob": ".cargo/config.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": ".gitattributes",
+   "by": "P0-G01"
+  },
+  {
+   "glob": ".gitignore",
+   "by": "P0-G01"
+  },
+  {
+   "glob": ".github/workflows/ci.yml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": ".cursor/BUGBOT.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "Cargo.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "Cargo.lock",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "rust-toolchain.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "deny.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "AGENTS.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "CLAUDE.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "README.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "THIRD_PARTY.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "crates/agent-kernel/Cargo.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "crates/agent-runtime/Cargo.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "crates/agent-std/Cargo.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "crates/agent-cli/Cargo.toml",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "crates/agent-kernel/deps.allow",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "tools/spec_include.py",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "tools/check_elision.py",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "tools/check_rails.sh",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "tools/usegraph.py",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/00-direction.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/00-assumptions.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/02-architecture.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/03-tech-prd.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/03-adr/*",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/03-adr/evidence/*",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/05-runbook.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/04-spec/00-readme.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/04-spec/12-errors.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/04-spec/13-invariants.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/04-spec/14-phase2.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/04-spec/15-phase3.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "docs/04-spec/16-ci-and-gates.md",
+   "by": "P0-G01"
+  },
+  {
+   "glob": "crates/agent-kernel/AGENTS.md",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/block.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/codec.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/effect.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/event.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/ids.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/input.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/lib.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/prelude.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/state.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/wire.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/src/decide/mod.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/codec_roundtrip.rs",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "docs/04-spec/01-kernel-types.md",
+   "by": "P0-G02"
+  },
+  {
+   "glob": "crates/agent-runtime/src/assert_send.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/effect_ctx.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/guard.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/handles.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/lib.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/os.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/traits.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/effects/mod.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/src/testkit/*.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/tests/testkit_selfcheck.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-runtime/tests/os_selfcheck.rs",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "docs/04-spec/04-runtime-contracts.md",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "docs/04-spec/05-runtime-driver.md",
+   "by": "P0-G03"
+  },
+  {
+   "glob": "crates/agent-std/models.toml",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/profiles/default.toml",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/profiles/readonly.toml",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/prompts/system.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/prompts/compact.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/prompts/tools/read.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/prompts/tools/write.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/prompts/tools/edit.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/prompts/tools/bash.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/lib.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/config/mcp.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/config/mod.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/ext/mcp/mod.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/provider/mod.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/store/jsonl.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/src/testkit/*.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-std/tests/fake_server_selfcheck.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-cli/src/doctor.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-cli/src/lib.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-cli/src/main.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-cli/tests/deploy_smoke.rs",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "crates/agent-cli/tests/fixtures/mcp_echo.py",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "docs/04-spec/06-registry-config.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "docs/04-spec/08-std-store-env.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "docs/04-spec/09-std-tools.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "docs/04-spec/10-std-extensions.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "docs/04-spec/11-cli.md",
+   "by": "P0-G04"
+  },
+  {
+   "glob": "model/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/common/mod.rs",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/vectors_parse.rs",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/vectors/*.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/approval_edited_reject.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/approval_edited_reject.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/approval_exec.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/approval_exec.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/budget_raise.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/budget_raise.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/chat_plain.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/chat_plain.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/compaction.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/compaction.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/crash_recover.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/crash_recover.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/end.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/end.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/stale_usage.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/stale_usage.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/stop_graceful_continue.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/stop_graceful_continue.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/stop_now_continue.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/stop_now_continue.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/tools_two_waves.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-kernel/tests/data/golden/v1/tools_two_waves.expect.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-std/tests/data/sse/doc_*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/CODEOWNERS",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/tasks/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/06-topology.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/plan.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/check_paths.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/check_tdd.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/lane.sh",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/lane_sim/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/04-spec/02-kernel-rules.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/04-spec/02a-kernel-reference-model.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/04-spec/03-kernel-view.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/04-spec/07-std-providers.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/04-spec/_generated/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/workflows/release.yml",
+   "by": "P0-G06"
+  },
+  {
+   "glob": "install/install.sh",
+   "by": "P0-G06"
+  },
+  {
+   "glob": "install/install.ps1",
+   "by": "P0-G06"
+  },
+  {
+   "glob": "install/README.md",
+   "by": "P0-G06"
+  },
+  {
+   "glob": "tools/package.sh",
+   "by": "P0-G06"
+  }
+ ]
+}

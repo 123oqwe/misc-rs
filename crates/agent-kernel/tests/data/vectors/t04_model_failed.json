@@ -1,0 +1,1789 @@
+{
+ "generated_by": "model/gen_vectors.py（参考模型 model/kernel_model.py）",
+ "rule": "T4",
+ "model_fn": "t4_model_failed",
+ "rust_file": "src/decide/model.rs",
+ "branches": {
+  "T4.ended": 1,
+  "T4.stale_phase": 7,
+  "T4.stale_epoch": 1,
+  "T4.usage": 5,
+  "T4.force": 2,
+  "T4.overflow": 2,
+  "T4.cancelled": 1,
+  "T4.failed": 2
+ },
+ "vectors": [
+  {
+   "name": "Idle：T4.stale_phase",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 4,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000007,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Model：T4.stale_epoch",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Model：T4.usage > T4.force",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "ContextOverflow",
+    "message": "model error",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 5
+    }
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000003,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 5
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Prepare",
+       "epoch": 1,
+       "force": true,
+       "cuts": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Model：T4.usage > T4.overflow",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "ContextOverflow",
+    "message": "model error",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 5
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 5
+       }
+      },
+      {
+       "v": 1,
+       "seq": 9,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "ContextOverflow",
+          "message": "model error"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Model：T4.cancelled",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Cancelled",
+    "message": "model error"
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000003,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Cancelled"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Model：T4.failed",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000003,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "Transient",
+          "message": "model error"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Model：T4.usage > T4.failed（合成输入）",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 5
+    }
+   },
+   "now_ms": 1700000000002,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 5
+       }
+      },
+      {
+       "v": 1,
+       "seq": 4,
+       "at_ms": 1700000000002,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "Transient",
+          "message": "model error"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "AwaitApproval：T4.stale_phase（合成输入）",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 5,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Exec：T4.stale_phase",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 4,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000007,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Paused}：T4.stale_phase",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Budget}：T4.stale_phase（合成输入）",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 8,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Interrupted}：T4.stale_phase",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Transient",
+    "message": "model error"
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Ended：T4.ended",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Ended"
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "ContextOverflow",
+    "message": "model error",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 5
+    }
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "rejected": "Ended"
+   }
+  },
+  {
+   "name": "事故：上下文超长，先强制压缩",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "ContextOverflow",
+    "message": "model error",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 5
+    }
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 3,
+       "at_ms": 1700000000003,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 5
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Prepare",
+       "epoch": 1,
+       "force": true,
+       "cuts": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "事故：压缩过了还超长，出错停",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 5
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "ContextOverflow",
+    "message": "model error",
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 5
+    }
+   },
+   "now_ms": 1700000000008,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 9,
+       "at_ms": 1700000000008,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 5
+       }
+      },
+      {
+       "v": 1,
+       "seq": 10,
+       "at_ms": 1700000000008,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Interrupted",
+         "cause": {
+          "type": "Failed",
+          "class": "ContextOverflow",
+          "message": "model error"
+         }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "事故：立刻停之后被中止的模型调用回 Cancelled（过期，拒绝）",
+   "rule": "T4",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ModelFailed",
+    "epoch": 1,
+    "class": "Cancelled",
+    "message": "model error"
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "rejected": "Stale"
+   }
+  }
+ ]
+}

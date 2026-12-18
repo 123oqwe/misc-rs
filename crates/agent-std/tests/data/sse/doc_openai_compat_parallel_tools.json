@@ -1,0 +1,15 @@
+{
+  "source": "照文档手写，没有真机录制：https://developers.openai.com/api/reference/resources/chat 。entry 的价格是测试用的数，不是 OpenAI 的报价",
+  "model": "m",
+  "entry": {"vendor": "openai", "protocol": "openai_compat", "id": "gpt-4o-mini", "base_url": "https://api.openai.com/v1", "key": {"env": "OPENAI_API_KEY"}, "window": 128000, "price": {"input": 150000, "output": 600000, "cache_read": 75000, "cache_write": 0}, "caps": {"images": true, "parallel_tools": true, "thinking": false}},
+  "deltas": [],
+  "result": {"Ok": {
+    "content": [
+      {"type": "ToolCall", "id": "p0", "name": "get_weather", "args": {"location": "Paris, France"}},
+      {"type": "ToolCall", "id": "p1", "name": "get_weather", "args": {"location": "Bogotá, Colombia"}}
+    ],
+    "stop": "ToolUse",
+    "served_by": "m",
+    "usage": {"model": "m", "served_by": "m", "input_tokens": 18, "output_tokens": 47, "cache_read": 64, "cache_write": 0, "context_used": 129, "context_window": 128000, "cost_micros": 35}
+  }}
+}

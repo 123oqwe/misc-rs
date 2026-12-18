@@ -1,0 +1,1224 @@
+{
+ "area": "std-ext",
+ "tasks": [
+  {
+   "id": "P1-S01",
+   "title": "配置的层：可信判断、标准层清单、项目是否在 [trust] projects 里",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/config/layers.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/config_layers.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#layers",
+    "docs/04-spec/06-registry-config.md#config-toml"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "G1"
+   ],
+   "cases": [
+    {
+     "name": "trusted_flags",
+     "given": "LayerDir 四个：Builtin、Global、Project{trusted:false}、Project{trusted:true}",
+     "when": "各调 trusted()",
+     "then": "依次是 true、true、false、true"
+    },
+    {
+     "name": "standard_two_layers",
+     "given": "global=/g，project=/p，project_trusted=true",
+     "when": "standard(global, project, true)",
+     "then": "等于 [LayerDir{layer: Global, dir: /g}, LayerDir{layer: Project{trusted: true}, dir: /p/.open-agent}]"
+    },
+    {
+     "name": "no_global_config",
+     "given": "全局目录存在但没有 config.toml；项目目录存在",
+     "when": "project_trusted(global, project)",
+     "then": "Ok(false)"
+    },
+    {
+     "name": "listed_project_trusted",
+     "given": "全局 config.toml 是 \"[trust]\\nprojects = [\\\"<tmp>/app\\\"]\\n\"，<tmp>/app 存在",
+     "when": "project_trusted(global, <tmp>/app)",
+     "then": "Ok(true)"
+    },
+    {
+     "name": "subdir_not_trusted",
+     "given": "同用例 `listed_project_trusted` 的 config.toml；<tmp>/app/sub 存在",
+     "when": "project_trusted(global, <tmp>/app/sub)",
+     "then": "Ok(false)（不做前缀匹配）"
+    },
+    {
+     "name": "symlink_resolved",
+     "given": "config.toml 列 <tmp>/app 的 canonicalize 结果；<tmp>/link 是指向 <tmp>/app 的符号链接（cfg(unix)）",
+     "when": "project_trusted(global, <tmp>/link)",
+     "then": "Ok(true)"
+    },
+    {
+     "name": "relative_entry_rejected",
+     "given": "config.toml 是 \"[trust]\\nprojects = [\\\"app\\\"]\\n\"",
+     "when": "project_trusted(global, <tmp>/app)",
+     "then": "Err(ConfigError::Parse{path: <global>/config.toml, message: \"[trust] projects entry is not an absolute path: app\"})"
+    },
+    {
+     "name": "unknown_key_rejected",
+     "given": "config.toml 是 \"[trust]\\nproject = []\\n\"",
+     "when": "project_trusted(global, <tmp>/app)",
+     "then": "Err(ConfigError::Parse{path: <global>/config.toml, ..})，message 含 \"unknown field `project`\""
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_layers",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_layers",
+   "notes": "用真文件系统：每个用例在 std::env::temp_dir() 下建自己的目录（名字带进程号和用例名），用完删掉；比路径前先 canonicalize（macOS 的临时目录是符号链接）。不加 tempfile 依赖。 path 字段写 global.join(\"config.toml\") 原样，不 canonicalize。"
+  },
+  {
+   "id": "P1-S02",
+   "title": "models.toml 的解析和内置模型表",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/config/models.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/config_models.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#models-toml",
+    "docs/04-spec/06-registry-config.md#table-models"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "R1-12",
+    "G8"
+   ],
+   "cases": [
+    {
+     "name": "parse_full_entry",
+     "given": "文本 T = \"[models.m1]\\nvendor = \\\"v\\\"\\nprotocol = \\\"openai_compat\\\"\\nid = \\\"m-1\\\"\\nbase_url = \\\"https://api.example.com\\\"\\nkey = { env = \\\"M1_KEY\\\" }\\nwindow = 1000\\nprice = { input = 1, output = 2, cache_read = 3, cache_write = 4 }\\ncaps = { images = false, parallel_tools = true, thinking = false }\\n\"",
+     "when": "models::parse(T)",
+     "then": "Ok；models 只有 m1；protocol = \"openai_compat\"、id = \"m-1\"、key = KeyRef::Env(\"M1_KEY\")、window = 1000、price.cache_write = 4、price.above 是 None、caps.parallel_tools = true、compat 等于 Compat::default()、timeouts 等于 Timeouts::default()（connect_ms 5000、headers_ms 600000、idle_ms 300000）"
+    },
+    {
+     "name": "parse_compat_keys",
+     "given": "T 后面接 \"compat = { thinking_replay = \\\"last_turn\\\", overflow_pattern = \\\"too long\\\", headers = { x-a = \\\"1\\\", x-b = { env = \\\"B\\\" } } }\\n\"",
+     "when": "models::parse",
+     "then": "Ok；thinking_replay 是 last_turn；overflow_pattern = Some(\"too long\")；headers 的 x-a 是 Text(\"1\")，x-b 是 Secret(KeyRef::Env(\"B\"))"
+    },
+    {
+     "name": "empty_text",
+     "given": "文本 \"\"",
+     "when": "models::parse",
+     "then": "Ok(ModelsFile::default())"
+    },
+    {
+     "name": "unknown_entry_key",
+     "given": "T 后面接 \"colour = \\\"red\\\"\\n\"",
+     "when": "models::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", message})，message 含 \"unknown field `colour`\""
+    },
+    {
+     "name": "unknown_compat_key",
+     "given": "T 后面接 \"compat = { quirk = true }\\n\"",
+     "when": "models::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", ..})，message 含 \"unknown field `quirk`\""
+    },
+    {
+     "name": "missing_price_key",
+     "given": "T 里 price 改成 \"{ input = 1, output = 2, cache_read = 3 }\"",
+     "when": "models::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", ..})，message 含 \"cache_write\""
+    },
+    {
+     "name": "bad_overflow_pattern",
+     "given": "T 后面接 \"compat = { overflow_pattern = \\\"(\\\" }\\n\"（正则只有一个左括号，编不过）",
+     "when": "models::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", message})，message 以 \"models.m1.compat.overflow_pattern is not a valid pattern: \" 开头"
+    },
+    {
+     "name": "builtin_matches_asset",
+     "given": "资产 crates/agent-std/models.toml",
+     "when": "models::builtin()",
+     "then": "等于 models::parse(include_str!(\"../models.toml\")).unwrap()，并且 models 不为空；models[\"claude-haiku-5-5\"].price.above == Some(PriceAbove{prompt_tokens: 100000, input: 500000, output: 2500000, cache_read: 50000, cache_write: 625000})"
+    },
+    {
+     "name": "builtin_protocols_known",
+     "given": "models::builtin()",
+     "when": "看每个条目的 protocol",
+     "then": "都是 \"openai_compat\" 或 \"anthropic\""
+    },
+    {
+     "name": "builtin_claude_prefix_mismatch",
+     "given": "models::builtin()",
+     "when": "看 claude-opus-5-5、claude-sonnet-5-5、claude-haiku-5-5 三个条目的 compat.prefix_mismatch",
+     "then": "三个都是 Some(PrefixMismatch::DropBlock)"
+    },
+    {
+     "name": "builtin_deepseek_no_prefix_mismatch",
+     "given": "models::builtin()",
+     "when": "看 deepseek-flash、deepseek-v4-pro 两个条目的 compat.prefix_mismatch",
+     "then": "两个都是 None"
+    },
+    {
+     "name": "unknown_prefix_mismatch",
+     "given": "T 后面接 \"compat = { prefix_mismatch = \\\"drop\\\" }\\n\"",
+     "when": "models::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", message})，message 含 \"unknown variant `drop`\""
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_models",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_models",
+   "notes": "builtin() 用 include_str!(\"../../models.toml\") 加 parse(..).expect(..)：资产不合法是构建期的 bug。models.toml 由模型协议那一份 spec 定内容。parse 先 toml::from_str，再按名字顺序对每个条目的 compat.overflow_pattern 调 regex::Regex::new，第一个编不过的报 Parse（原文见 06-registry-config.md#models-toml）；regex 已经是 agent-std 的依赖。"
+  },
+  {
+   "id": "P1-S03",
+   "title": "权限档文件的解析、检查、内置的两份，和权限档里工具名的检查（check_tools）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/config/profiles.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/config_profiles.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#profile-file",
+    "docs/04-spec/10-std-extensions.md#permissions-examples",
+    "docs/04-spec/06-registry-config.md#resolve"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/registry.rs"
+   ],
+   "reqs": [
+    "R1-11",
+    "G6",
+    "G7"
+   ],
+   "cases": [
+    {
+     "name": "parse_minimal",
+     "given": "文本 \"default = \\\"ask\\\"\\n[[rule]]\\ntools = [\\\"read\\\"]\\nverdict = \\\"allow\\\"\\n\"",
+     "when": "profiles::parse",
+     "then": "Ok(Profile{default: Ask, ask: AskMode::Suspend, rule: [Rule{tools: [\"read\"], effect: None, paths: None, access: None, verdict: Allow}]})"
+    },
+    {
+     "name": "parse_full_rule",
+     "given": "文本 \"default = \\\"deny\\\"\\nask = \\\"deny\\\"\\n[[rule]]\\ntools = [\\\"write\\\"]\\neffect = [\\\"LocalWrite\\\"]\\npaths = [\\\"src/**\\\"]\\naccess = [\\\"write\\\"]\\nverdict = \\\"allow\\\"\\n\"",
+     "when": "profiles::parse",
+     "then": "Ok；ask = AskMode::Deny；rule[0].effect = Some([LocalWrite])、paths = Some([\"src/**\"])、access = Some([Write])"
+    },
+    {
+     "name": "unknown_key",
+     "given": "文本 \"default = \\\"ask\\\"\\nmode = 1\\n\"",
+     "when": "profiles::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", ..})，message 含 \"unknown field `mode`\""
+    },
+    {
+     "name": "bad_verdict",
+     "given": "文本 \"default = \\\"maybe\\\"\\n\"",
+     "when": "profiles::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", ..})"
+    },
+    {
+     "name": "empty_tools",
+     "given": "文本 \"default = \\\"ask\\\"\\n[[rule]]\\ntools = [\\\"read\\\"]\\nverdict = \\\"allow\\\"\\n[[rule]]\\ntools = []\\nverdict = \\\"deny\\\"\\n\"",
+     "when": "profiles::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", message: \"rule 2 has an empty tools list\"})"
+    },
+    {
+     "name": "bad_glob",
+     "given": "文本 \"default = \\\"ask\\\"\\n[[rule]]\\ntools = [\\\"*\\\"]\\npaths = [\\\"src/[a\\\"]\\nverdict = \\\"deny\\\"\\n\"",
+     "when": "profiles::parse",
+     "then": "Err(ConfigError::Parse{path: \"\", message})，message 以 \"invalid glob in rule 1: src/[a: \" 开头"
+    },
+    {
+     "name": "builtin_names",
+     "given": "无",
+     "when": "profiles::builtin()",
+     "then": "键正好是 [\"default\", \"readonly\"]"
+    },
+    {
+     "name": "builtin_default_content",
+     "given": "无",
+     "when": "profiles::builtin()[\"default\"]",
+     "then": "Profile{default: Ask, ask: Suspend, rule: [Rule{tools: [\"read\"], effect: None, paths: None, access: None, verdict: Allow}]}"
+    },
+    {
+     "name": "builtin_readonly_content",
+     "given": "无",
+     "when": "profiles::builtin()[\"readonly\"]",
+     "then": "Profile{default: Deny, ask: AskMode::Deny, rule: [Rule{tools: [\"read\"], effect: None, paths: None, access: None, verdict: Allow}]}"
+    },
+    {
+     "name": "check_tools_ok",
+     "given": "权限档 profiles::parse(\"default = \\\"ask\\\"\\n[[rule]]\\ntools = [\\\"read\\\", \\\"bash*\\\", \\\"*\\\"]\\nverdict = \\\"allow\\\"\\n[[rule]]\\ntools = [\\\"github__create_issue\\\", \\\"a__b__c\\\"]\\nverdict = \\\"deny\\\"\\n\")；tools = [\"read\", \"write\"]；mcp 表 add 了 \"github\" 和 \"a\"（McpServer{command: \"x\", args: [], env: []}，Source::Code{package: \"t\"}）",
+     "when": "check_tools(\"p\", &profile, &tools, &mcp)",
+     "then": "Ok(())（bash* 和 * 不查；github__create_issue 认 github；a__b__c 按第一个 __ 认 a）"
+    },
+    {
+     "name": "check_tools_unknown_plain",
+     "given": "规则 1 tools = [\"read\"]，规则 2 tools = [\"grep\", \"Read\", \"nope\"]；tools = [\"read\"]；mcp 是空表",
+     "when": "check_tools(\"p\", ..)",
+     "then": "Err(ConfigError::UnknownTool{profile: \"p\", tool: \"grep\"})（按先后报第一个；大小写敏感，Read 也不认）"
+    },
+    {
+     "name": "check_tools_unknown_mcp_server",
+     "given": "规则 tools = [\"gitlab__search\"]；tools = [\"read\"]；mcp 表只有 \"github\"",
+     "when": "check_tools(\"strict\", ..)",
+     "then": "Err(ConfigError::UnknownTool{profile: \"strict\", tool: \"gitlab__search\"})"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_profiles",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_profiles",
+   "notes": "glob 先 NFC 再 to_lowercase，再用 GlobBuilder::new(..).literal_separator(true) 编；检查按规则从 1 数，先查 tools 再查 paths。builtin() 用 include_str! 读 crates/agent-std/profiles/ 下的两份资产。 check_tools 的 mcp 表用 Table::new() 再 add 造（要 registry.rs 的真实现）；只看名字，不看值。"
+  },
+  {
+   "id": "P1-S04",
+   "title": "SKILL.md 开头字段的手写解析",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/config/skills.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/config_skills.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#skill-md"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "R1-10",
+    "STD5"
+   ],
+   "cases": [
+    {
+     "name": "plain_values",
+     "given": "文本 \"---\\nname: deploy\\ndescription: Deploy the app. # note\\n---\\nbody\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Ok；name = \"deploy\"，description = \"Deploy the app.\""
+    },
+    {
+     "name": "folded_block_and_extra_keys",
+     "given": "文本 \"\\u{feff}---\\r\\nname: pdf-tools\\r\\ndescription: >\\r\\n  Extract text.\\r\\n\\r\\n  Use for PDFs.\\r\\nlicense: MIT\\r\\nmetadata:\\r\\n  author: x\\r\\n---\\r\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Ok；name = \"pdf-tools\"，description = \"Extract text. Use for PDFs.\""
+    },
+    {
+     "name": "quoted_values",
+     "given": "文本 \"---\\nname: 'my-skill'\\ndescription: \\\"Say \\\\\\\"hi\\\\\\\" and it''s ok\\\"\\n---\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Ok；name = \"my-skill\"，description = \"Say \\\"hi\\\" and it''s ok\"（双引号里 '' 不换）"
+    },
+    {
+     "name": "no_opening_line",
+     "given": "文本 \"# Deploy\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"SKILL.md must start with a --- line\"})"
+    },
+    {
+     "name": "not_closed",
+     "given": "文本 \"---\\nname: a\\ndescription: b\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"SKILL.md front matter is not closed with a --- line\"})"
+    },
+    {
+     "name": "unsupported_line",
+     "given": "文本 \"---\\n- item\\n---\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"unsupported front matter line 2: - item\"})"
+    },
+    {
+     "name": "flow_value_rejected",
+     "given": "文本 \"---\\nname: [deploy]\\ndescription: x\\n---\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"name must be a single-line value or a | or > block\"})"
+    },
+    {
+     "name": "duplicate_name",
+     "given": "文本 \"---\\nname: a\\nname: a\\ndescription: x\\n---\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"duplicate key name\"})"
+    },
+    {
+     "name": "missing_description",
+     "given": "文本 \"---\\nname: a\\n---\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"SKILL.md front matter has no description\"})"
+    },
+    {
+     "name": "invalid_name",
+     "given": "文本 \"---\\nname: Deploy_Tool\\ndescription: x\\n---\\n\"",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"invalid skill name: Deploy_Tool\"})"
+    },
+    {
+     "name": "description_too_long",
+     "given": "description 是 1025 个 a",
+     "when": "parse_frontmatter",
+     "then": "Err(Parse{path: \"\", message: \"description is longer than 1024 characters\"})；1024 个 a 时 Ok"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_skills",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_skills",
+   "notes": "不用 YAML 库。行号从文件第 1 行数起（BOM 不算一行）。只看 name 和 description，别的键连同它下面的缩进行都跳过。"
+  },
+  {
+   "id": "P1-S05",
+   "title": "内置提示词表",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/config/prompts.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/config_prompts.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#prompt-files",
+    "docs/04-spec/06-registry-config.md#table-prompts"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "R1-10"
+   ],
+   "cases": [
+    {
+     "name": "six_names",
+     "given": "无",
+     "when": "prompts::builtin() 的键",
+     "then": "正好是 [\"compact\", \"system\", \"tools/bash\", \"tools/edit\", \"tools/read\", \"tools/write\"]"
+    },
+    {
+     "name": "system_is_asset",
+     "given": "无",
+     "when": "builtin()[\"system\"]",
+     "then": "等于 include_str!(\"../prompts/system.md\")"
+    },
+    {
+     "name": "compact_is_asset",
+     "given": "无",
+     "when": "builtin()[\"compact\"]",
+     "then": "等于 include_str!(\"../prompts/compact.md\")"
+    },
+    {
+     "name": "tool_prompts_are_assets",
+     "given": "无",
+     "when": "builtin()[\"tools/read\"]、[\"tools/bash\"]",
+     "then": "分别等于 include_str!(\"../prompts/tools/read.md\")、include_str!(\"../prompts/tools/bash.md\")"
+    },
+    {
+     "name": "none_empty",
+     "given": "无",
+     "when": "builtin() 的每个值",
+     "then": "trim 之后都不为空"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_prompts",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_prompts",
+   "notes": "四个 prompts/tools/*.md 由工具那一份 spec 写；正文原样，不去空白。"
+  },
+  {
+   "id": "P1-S06",
+   "title": "config::load：按层读文件、叠表、合并 config.toml、全局说明文件、警告",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "L",
+   "owns": [
+    "crates/agent-std/src/config/loader.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/config_load.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#loader",
+    "docs/04-spec/06-registry-config.md#layers",
+    "docs/04-spec/06-registry-config.md#config-toml",
+    "docs/04-spec/06-registry-config.md#skill-md"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/config/layers.rs",
+    "crates/agent-std/src/config/models.rs",
+    "crates/agent-std/src/config/profiles.rs",
+    "crates/agent-std/src/config/skills.rs",
+    "crates/agent-std/src/config/prompts.rs"
+   ],
+   "reqs": [
+    "G1",
+    "G3"
+   ],
+   "cases": [
+    {
+     "name": "builtin_only",
+     "given": "layers = []",
+     "when": "config::load(&[])",
+     "then": "Ok；file == ConfigFile::default()（含 compactor == None）；profiles.names() == [\"default\", \"readonly\"]；prompts 有 6 个名字；skills、mcp 为空；instructions == None；warnings 为空；entry(\"system\").source == File{layer: Builtin, path: \"builtin:prompts/system.md\"}"
+    },
+    {
+     "name": "global_overrides_prompt",
+     "given": "全局目录 G 有 prompts/system.md = \"G\"",
+     "when": "load(&[LayerDir{Global, G}])",
+     "then": "prompts.get(\"system\") == \"G\"；entry(\"system\").shadowed == [File{Builtin, \"builtin:prompts/system.md\"}]"
+    },
+    {
+     "name": "config_merge",
+     "given": "G/config.toml = \"model = \\\"a\\\"\\ncompactor = \\\"summary\\\"\\n[limits]\\nread_max_bytes = 5\\n[mcp.x]\\ncommand = \\\"x1\\\"\\nargs = [\\\"--a\\\"]\\n\"；项目层 P（可信）config.toml = \"model = \\\"b\\\"\\ncompactor = \\\"none\\\"\\n[limits]\\nblob_max_bytes = 7\\n[mcp.x]\\ncommand = \\\"x2\\\"\\n\"",
+     "when": "load(&[Global G, Project{trusted: true} P])",
+     "then": "file.model == Some(\"b\")；file.compactor == Some(\"none\")；limits.read_max_bytes == 5、blob_max_bytes == 7、tool_output_max_bytes == 51200；mcp.get(\"x\") == McpServer{command: \"x2\", args: [], env: []}"
+    },
+    {
+     "name": "untrusted_project_files_ignored",
+     "given": "P（不可信）有 config.toml = \"model = \\\"b\\\"\\n\"、prompts/system.md = \"P\"、profiles/default.toml（任意内容，含非法键）；没有 models.toml",
+     "when": "load(&[Global G, Project{trusted: false} P])",
+     "then": "Ok；file.model == None；prompts.get(\"system\") 是内置正文；profiles.get(\"default\") 是内置的；warnings == [\"<P/config.toml> ignored: the project is not trusted\", \"<P/profiles> ignored: the project is not trusted\", \"<P/prompts> ignored: the project is not trusted\"]，<X> 是 agent_runtime::os::display_path(&X)"
+    },
+    {
+     "name": "trust_only_from_global",
+     "given": "P（可信）config.toml = \"[trust]\\nprojects = [\\\"/x\\\"]\\n\"",
+     "when": "load(&[Project{trusted: true} P])",
+     "then": "Ok；file.trust.projects 为空"
+    },
+    {
+     "name": "skill_trust",
+     "given": "G/skills/deploy/SKILL.md（name: deploy, description: g）；P/skills/deploy/SKILL.md（description: p）、P/skills/lint/SKILL.md（name: lint）",
+     "when": "load(&[Global G, Project{trusted: false} P])；再 load(&[Global G, Project{trusted: true} P])",
+     "then": "不可信时：skills.names() == [\"deploy\", \"lint\"]，get(\"deploy\").description == \"g\"，entry(\"deploy\").ignored 有一项，是 P 的那份，warnings 为空；可信时：get(\"deploy\").description == \"p\"，entry(\"deploy\").shadowed 有一项，是 G 的那份"
+    },
+    {
+     "name": "skill_bad_ones_skipped",
+     "given": "G/skills/a/SKILL.md 的 name 是 b；G/skills/c/SKILL.md 没有结尾的 ---；G/skills/d/ 没有 SKILL.md",
+     "when": "load",
+     "then": "Ok；skills 为空；warnings == [\"skill <G/skills/a/SKILL.md> skipped: name b does not match folder a\", \"skill <G/skills/c/SKILL.md> skipped: SKILL.md front matter is not closed with a --- line\"]，<X> 是 display_path(&X)，X 是拼出来的路径（不 canonicalize）；d 没有警告"
+    },
+    {
+     "name": "skill_md_over_limit_skipped",
+     "given": "G/skills/big/SKILL.md 正好 1048577 字节（开头是合法的 front matter：name: big、description: b，后面用 'x' 补足）；G/skills/ok/SKILL.md（name: ok, description: fine）",
+     "when": "load(&[Global G])",
+     "then": "Ok；skills.names() == [\"ok\"]；warnings == [\"skill <G/skills/big/SKILL.md> skipped: it is larger than 1048576 bytes\"]，<X> 是 display_path(&X)，X 是拼出来的路径（不 canonicalize）"
+    },
+    {
+     "name": "agents_dir_second",
+     "given": "G/skills/s/SKILL.md（description: first）；H/.agents/skills/s/SKILL.md（description: second），H 是主目录",
+     "when": "load(&[Global G], Some(H))",
+     "then": "get(\"s\").description == \"first\"；get(\"s\").path 是 G/skills/s/SKILL.md 的 canonicalize 结果"
+    },
+    {
+     "name": "agents_dir_from_home",
+     "given": "H/.agents/skills/t/SKILL.md（name: t, description: home），H 是主目录 <tmp>/user；G 的上一级/.agents/skills/u/SKILL.md（name: u, description: parent）；G 下没有 t",
+     "when": "load(&[Global G], Some(H))；再 load(&[Global G], None)",
+     "then": "第一次 skills.names() 含 \"t\"、不含 \"u\"，get(\"t\").path 是 H/.agents/skills/t/SKILL.md 的 canonicalize 结果；第二次 skills.names() 既不含 \"t\" 也不含 \"u\""
+    },
+    {
+     "name": "parse_error_has_path",
+     "given": "G/models.toml = \"[models.m]\\nvendor = 1\\n\"",
+     "when": "load",
+     "then": "Err(ConfigError::Parse{path: G/models.toml 的字符串, ..})"
+    },
+    {
+     "name": "config_value_errors",
+     "given": "两个全局目录：G1/config.toml = \"[limits]\\nread_max_bytes = 0\\n\"；G2/config.toml = \"[mcp.a_b]\\ncommand = \\\"x\\\"\\n\"",
+     "when": "load(&[Global G1])；load(&[Global G2])",
+     "then": "Err(ConfigError::Parse{path: G1/config.toml, message: \"[limits] read_max_bytes must be at least 1\"})；Err(ConfigError::Parse{path: G2/config.toml, message: \"mcp server name must match [A-Za-z0-9-]{1,64}: a_b\"})"
+    },
+    {
+     "name": "global_instructions",
+     "given": "四个全局目录：G1 有 AGENTS.override.md = \"  \\n\"、AGENTS.md = \"Rules\\n\"；G2 有 AGENTS.override.md = 字节 [0xff]、CLAUDE.md = \"C\"；G3 的 AGENTS.md 是一个目录、CLAUDE.md = \"D\"；G4 什么都没有；另有可信项目层 P，P 的上一级目录（项目根）和 P 里都有 AGENTS.md = \"proj\"",
+     "when": "load(&[Global G1])；load(&[Global G2])；load(&[Global G3])；load(&[Global G4, Project{trusted: true} P])",
+     "then": "instructions 依次是 Some(\"Rules\\n\")（原文，不去空白）、Some(\"C\")、Some(\"D\")、None（项目里的说明文件 loader 不读）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_load",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_load",
+   "notes": "用真文件系统：每个用例在 std::env::temp_dir() 下建自己的目录（名字带进程号和用例名），用完删掉；比路径前先 canonicalize（macOS 的临时目录是符号链接）。不加 tempfile 依赖。 G 和 P 放在同一个临时目录下的不同子目录，例如 <tmp>/home/.open-agent 和 <tmp>/proj/.open-agent；主目录 H 用 <tmp>/user，不用 G 的上一级，.agents/skills 在 <tmp>/user/.agents/skills。用例里没写第二个参数的 load(&[..])、config::load(&[..]) 都是 config::load(&[..], None)；agents_dir_second、agents_dir_from_home 照 when 里写的给。 警告里的路径用 agent_runtime::os::display_path 写，测试也用它算期望值，不手写分隔符。"
+  },
+  {
+   "id": "P1-S07",
+   "title": "权限扩展：evaluate 和钩子 2",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/ext/permissions.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/ext_permissions.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#permissions"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/config/profiles.rs"
+   ],
+   "reqs": [
+    "G7",
+    "G10"
+   ],
+   "cases": [
+    {
+     "name": "read_allowed_and_env_denied",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：read [ReadOnly] src/main.rs(Read)；read [ReadOnly] .env(Read)",
+     "then": "Allow{reason: \"profile rule 1 allows this call (path src/main.rs)\"}；Deny{reason: \"profile rule 3 denies this call (path .env)\"}"
+    },
+    {
+     "name": "two_paths_strictest",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：edit [LocalWrite] src/a.rs(Write)、config/.env(Write)",
+     "then": "Deny{reason: \"profile rule 3 denies this call (path config/.env)\"}"
+    },
+    {
+     "name": "pathless_bash",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：bash [Exec] 无路径",
+     "then": "Ask{reason: \"profile rule 4 requires approval\"}"
+    },
+    {
+     "name": "mcp_prefix",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：github__create_issue [External] 无路径；gitlab__search [External] 无路径",
+     "then": "Deny{reason: \"profile rule 5 denies this call\"}；Ask{reason: \"profile default requires approval\"}"
+    },
+    {
+     "name": "star_not_cross_dir",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：write [LocalWrite] docs/guide.md(Write)；docs/sub/x.md(Write)",
+     "then": "Allow{reason: \"profile rule 6 allows this call (path docs/guide.md)\"}；Ask{reason: \"profile default requires approval (path docs/sub/x.md)\"}"
+    },
+    {
+     "name": "case_and_nfc",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：edit [LocalWrite] SECRET/key.txt(Write)；write [LocalWrite] \"notes/Cafe\\u{301}.md\"(Write)",
+     "then": "Deny{reason: \"profile rule 7 denies this call (path SECRET/key.txt)\"}；Deny{reason: \"profile rule 7 denies this call (path notes/Cafe\\u{301}.md)\"}"
+    },
+    {
+     "name": "access_and_effect_filters",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：write [LocalWrite] src/a.rs(Read)；write [Exec] docs/a.md(Write)",
+     "then": "Ask{reason: \"profile default requires approval (path src/a.rs)\"}；Ask{reason: \"profile default requires approval (path docs/a.md)\"}"
+    },
+    {
+     "name": "path_normalized",
+     "given": "用 10-std-extensions.md#permissions 里的权限档 P（7 条规则，default = ask）",
+     "when": "evaluate：read [ReadOnly] ./src/../.env(Read)",
+     "then": "Deny{reason: \"profile rule 3 denies this call (path .env)\"}"
+    },
+    {
+     "name": "hook_absolute_under_root",
+     "given": "Permissions::new(表里只有 \"p\" → P)；MemEnv 根目录 /work；State 的 names.profile = \"p\"",
+     "when": "before_tool：write [LocalWrite] /work/src/lib.rs(Write)",
+     "then": "Allow{reason: \"profile rule 2 allows this call (path src/lib.rs)\"}"
+    },
+    {
+     "name": "hook_native_path_under_temp_root",
+     "given": "root = std::env::temp_dir().join(\"oa-perm-native\")（不用建出来）；MemEnv::new(root.clone())；Permissions::new(表里只有 \"n\" → profiles::parse(\"default = \\\"deny\\\"\\n[[rule]]\\ntools = [\\\"write\\\"]\\npaths = [\\\"src/**\\\"]\\nverdict = \\\"allow\\\"\\n\"))；names.profile = \"n\"",
+     "when": "before_tool：write [LocalWrite]，路径是 root.join(\"src\").join(\"a.rs\") 的文字（系统自己的拼法，to_str 原样）(Write)；再来一次，路径是 root 本身的文字(Write)",
+     "then": "Allow{reason: \"profile rule 1 allows this call (path src/a.rs)\"}（Linux、macOS、Windows 都一样）；Deny{reason: \"profile default denies this call (path .)\"}"
+    },
+    {
+     "name": "hook_profile_missing",
+     "given": "同用例 `hook_native_path_under_temp_root` 的 given，但 names.profile = \"nope\"",
+     "when": "before_tool：read [ReadOnly] a.txt(Read)",
+     "then": "Deny{reason: \"permission profile 'nope' not found\"}"
+    },
+    {
+     "name": "builtin_readonly",
+     "given": "profiles::builtin()[\"readonly\"]",
+     "when": "evaluate：bash [Exec] 无路径；read [ReadOnly] a.txt(Read)",
+     "then": "Deny{reason: \"profile default denies this call\"}；Allow{reason: \"profile rule 1 allows this call (path a.txt)\"}"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test ext_permissions",
+   "green_cmd": "cargo test -p agent-std --features testkit --test ext_permissions",
+   "notes": "P 用 profiles::parse 从 spec 里的那段 TOML 解析（测试里写死那段文字）。CallView 在测试里手造：call 编号任意，args 为空对象，info 按用例。钩子用 testkit 的 hook_ctx(state, env)。 根目录用系统的临时目录、路径用 Path::join 拼，期望值里的路径一律是 / 分隔的相对写法：钩子 2 先按路径段去掉根目录，再过 display_path。 桩里的结构体是空的（`pub struct Permissions {}`），本卡可以给它加私有字段（例如把 `new` 收到的表 存下来），公开的签名不动。测试里造表：`let mut t = Table::new(); t.add(\"p\", P, Source::Code{package: \"test\".to_string()}).unwrap();`（`Table`、`Source` 从 `agent_runtime` 的根导入），再 `Permissions::new(t)`。"
+  },
+  {
+   "id": "P1-S08",
+   "title": "说明文件扩展：找 AGENTS.md 拼成提示词一段",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/ext/instructions.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/ext_instructions.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#instructions"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "R1-9",
+    "STD5",
+    "G4"
+   ],
+   "cases": [
+    {
+     "name": "global_only",
+     "given": "Instructions::new(Some(\"Be brief.\\n\"))；MemEnv 根目录 /work，没有文件",
+     "when": "assemble(assemble_ctx(env, Null, []))",
+     "then": "Ok(Assembly{tools: [], prompt: Some(\"# Instructions from AGENTS.md\\n\\nBe brief.\"), redacts: false})"
+    },
+    {
+     "name": "global_and_project",
+     "given": "同用例 `global_only` 的 given，加 /work/AGENTS.md = \"Use tabs.\\n\"",
+     "when": "assemble",
+     "then": "prompt == Some(\"# Instructions from AGENTS.md\\n\\nBe brief.\\n\\nUse tabs.\")"
+    },
+    {
+     "name": "override_wins",
+     "given": "global = None；/work/AGENTS.override.md = \"Override.\\n\"，/work/AGENTS.md = \"Use tabs.\\n\"",
+     "when": "assemble",
+     "then": "prompt == Some(\"# Instructions from AGENTS.md\\n\\nOverride.\")"
+    },
+    {
+     "name": "blank_skipped_to_claude",
+     "given": "global = None；/work/AGENTS.override.md = \"  \\n\"，/work/CLAUDE.md = \"Claude rules\"",
+     "when": "assemble",
+     "then": "prompt == Some(\"# Instructions from AGENTS.md\\n\\nClaude rules\")"
+    },
+    {
+     "name": "no_import_expansion",
+     "given": "global = None；/work/AGENTS.md = \"See @docs/rules.md\"；/work/docs/rules.md = \"X\"",
+     "when": "assemble",
+     "then": "prompt == Some(\"# Instructions from AGENTS.md\\n\\nSee @docs/rules.md\")"
+    },
+    {
+     "name": "nothing_found",
+     "given": "global = None；没有文件",
+     "when": "assemble",
+     "then": "Ok(Assembly{tools: [], prompt: None, redacts: false})"
+    },
+    {
+     "name": "truncated_at_cap",
+     "given": "global = None；/work/AGENTS.md 是 40000 个 a",
+     "when": "assemble",
+     "then": "prompt == Some(\"# Instructions from AGENTS.md\\n\\n\" + 32768 个 a + \"\\n\\n[instructions truncated at 32768 bytes]\")"
+    },
+    {
+     "name": "cut_at_char_boundary",
+     "given": "global = None；/work/AGENTS.md 是 32767 个 a 加 \"é\" 加 \"b\"",
+     "when": "assemble",
+     "then": "正文部分是 32767 个 a 后接 \"\\n\\n[instructions truncated at 32768 bytes]\"（é 占 2 字节，放不下就不放）"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test ext_instructions",
+   "green_cmd": "cargo test -p agent-std --features testkit --test ext_instructions",
+   "notes": "只经 ctx.env 读文件（resolve → metadata → read），不许用 std::fs。"
+  },
+  {
+   "id": "P1-S09",
+   "title": "skills 扩展：把 skill 清单写进提示词",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/ext/skills.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/ext_skills.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#skills"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/registry.rs"
+   ],
+   "reqs": [
+    "R1-9",
+    "STD5",
+    "G5"
+   ],
+   "cases": [
+    {
+     "name": "empty_table",
+     "given": "Skills::new(Table::new())",
+     "when": "assemble",
+     "then": "Ok(Assembly{tools: [], prompt: None, redacts: false})"
+    },
+    {
+     "name": "name",
+     "given": "Skills::new(Table::new())",
+     "when": "name()",
+     "then": "\"skills\""
+    },
+    {
+     "name": "one_skill_full_text",
+     "given": "表里一个 Skill{name: \"pdf-tools\", description: \"Extract text from PDFs.\", path: \"/h/.agents/skills/pdf-tools/SKILL.md\"}",
+     "when": "assemble",
+     "then": "prompt == Some(\"# Skills\\n\\nA skill is a folder of instructions for one kind of task. When a task matches a skill's description, read its SKILL.md with the read tool before you start, and follow it. Paths inside a skill are relative to its folder.\\n\\n- pdf-tools: Extract text from PDFs. (/h/.agents/skills/pdf-tools/SKILL.md)\")"
+    },
+    {
+     "name": "sorted_and_whitespace_folded",
+     "given": "表里按 pdf-tools、deploy 的顺序加；deploy 的 description = \"Deploy the app.\\nUse  with care.\"、path = \"/work/.open-agent/skills/deploy/SKILL.md\"",
+     "when": "assemble",
+     "then": "prompt 以 \"\\n\\n- deploy: Deploy the app. Use with care. (/work/.open-agent/skills/deploy/SKILL.md)\\n- pdf-tools: Extract text from PDFs. (/h/.agents/skills/pdf-tools/SKILL.md)\" 结尾"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test ext_skills",
+   "green_cmd": "cargo test -p agent-std --features testkit --test ext_skills",
+   "notes": "表用 Table::add 加，来源任意。不读文件，不碰 env。"
+  },
+  {
+   "id": "P1-S13",
+   "title": "MCP 的 stdio 帧和连接：请求编号、等回答、分派服务发来的消息、新一代的 _meta",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/ext/mcp/frame.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/mcp_frame.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-frame",
+    "docs/04-spec/10-std-extensions.md#mcp-code"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "G13"
+   ],
+   "cases": [
+    {
+     "name": "request_lines",
+     "given": "内存通道当服务：(tx, mut rx) = mpsc::channel::<Vec<u8>>(64)；(sink, out) = OutputSink::channel(64)；conn = Connection::new(tx, out)",
+     "when": "conn.send_request(\"server/discover\", json!({\"a\":1}))，再 conn.send_request(\"tools/list\", json!({}))",
+     "then": "两个 PendingRequest 的 id 依次是 1、2；rx 收到两条，每条正好以一个 b'\\n' 结尾、里面没有别的 \\n 和 \\r；去掉 \\n 解析成 JSON 依次等于 {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"a\":1}} 和 {\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}"
+    },
+    {
+     "name": "response_routing",
+     "given": "同用例 `request_lines` 的 given，发了编号 1、2 两个请求",
+     "when": "sink.output(Stdout, b\"{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":2,\\\"result\\\":{\\\"b\\\":2}}\\n{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":1,\\\"result\\\":{\\\"a\\\":1}}\\n\")，再分别等两个 response()",
+     "then": "编号 1 是 Ok(Response::Result(json!({\"a\":1})))；编号 2 是 Ok(Response::Result(json!({\"b\":2})))"
+    },
+    {
+     "name": "error_and_empty_responses",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1、2、3；服务依次回 {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}、{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":\"x\"}}、{\"jsonrpc\":\"2.0\",\"id\":3}（各占一行）",
+     "when": "等三个 response()",
+     "then": "Ok(Response::Error{code: -32601, message: \"Method not found\"})；Ok(Response::Error{code: 0, message: \"\"})；Ok(Response::Result(Json::Null))"
+    },
+    {
+     "name": "chunks_crlf_blank_stderr",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1",
+     "when": "服务依次交 (Stderr, b\"log\\n\")、(Stdout, b\"\\r\\n  \\n{\\\"jsonrpc\\\":\\\"2.0\\\",\")、(Stdout, b\"\\\"id\\\":1,\\\"result\\\":7}\\r\\n\")",
+     "then": "response() == Ok(Response::Result(json!(7)))；closed() == None"
+    },
+    {
+     "name": "server_request_and_notification",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1，并从 rx 取走它",
+     "when": "服务交 {\"jsonrpc\":\"2.0\",\"id\":\"r1\",\"method\":\"roots/list\",\"params\":{}}\\n；从 rx 收一条；服务再交 {\"jsonrpc\":\"2.0\",\"method\":\"notifications/tools/list_changed\"}\\n 和编号 1 的回答 {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\\n；等编号 1 的 response()",
+     "then": "收到的那条解析成 {\"jsonrpc\":\"2.0\",\"id\":\"r1\",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}；response() == Ok(Response::Result(json!({})))；之后 rx.try_recv() 是 Err(TryRecvError::Empty)（通知没有回复）；closed() == None"
+    },
+    {
+     "name": "invalid_json_closes",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1，并从 rx 取走它",
+     "when": "服务交 b\"not json\\n\"",
+     "then": "response() 是 Err(Closed{reason})，reason 以 \"invalid message from server: \" 开头；closed() == Some(同一个 Closed)；之后 notify(\"x\", None) 返回 Err(同一个 Closed)；rx.recv() 是 None（写端已丢）"
+    },
+    {
+     "name": "oversized_line_closes",
+     "given": "两条连接，每条都照用例 `request_lines` 的 given 新建，各发了编号 1",
+     "when": "第一条：服务交 vec![b'a'; 16777217]（没有 \\n）；第二条：服务交一行 {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"<由 a 组成的字符串>\"}，整行不含 \\n 正好 16777217 字节，后接 \\n",
+     "then": "两条的 response() 都是 Err(Closed{reason: \"message from server is larger than 16777216 bytes\"})"
+    },
+    {
+     "name": "output_end_closes_all",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1、2",
+     "when": "丢掉 sink（服务的输出关了）",
+     "then": "两个 response() 都是 Err(Closed{reason: \"server exited\"})；之后 send_request(\"tools/list\", json!({})) 返回 Err(Closed{reason: \"server exited\"})；closed() == Some(Closed{reason: \"server exited\"})"
+    },
+    {
+     "name": "late_answer_dropped",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1，然后丢掉它的 PendingRequest；再发编号 2",
+     "when": "服务先交编号 1 的回答 {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":1}，再交编号 2 的 {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":2}",
+     "then": "编号 2 的 response() == Ok(Response::Result(json!(2)))；closed() == None"
+    },
+    {
+     "name": "notify_shape",
+     "given": "同用例 `request_lines` 的 given（新建一条连接）",
+     "when": "notify(\"notifications/initialized\", None)；notify(\"notifications/cancelled\", Some(json!({\"requestId\":3,\"reason\":\"timeout\"})))",
+     "then": "都是 Ok(())；rx 收到两条，解析成 {\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}（没有 params 键）和 {\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":3,\"reason\":\"timeout\"}}；两条都没有 id 键"
+    },
+    {
+     "name": "close_stdin",
+     "given": "同用例 `request_lines` 的 given（新建一条连接），发了编号 1",
+     "when": "close_stdin() 调两次；再丢掉 sink",
+     "then": "rx 取走编号 1 那条后 recv() 是 None；编号 1 的 response() == Err(Closed{reason: \"stdin closed\"})；send_request 返回同一个错误；丢掉 sink 之后 closed() 仍是 Some(Closed{reason: \"stdin closed\"})"
+    },
+    {
+     "name": "meta_and_with_meta",
+     "given": "无",
+     "when": "meta()；with_meta(Generation::Modern, json!({\"name\":\"t\"}))；with_meta(Generation::Legacy, json!({\"name\":\"t\"}))",
+     "then": "meta() == json!({\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"open-agent\",\"version\":env!(\"CARGO_PKG_VERSION\")},\"io.modelcontextprotocol/clientCapabilities\":{}})；Modern 的结果 == json!({\"name\":\"t\",\"_meta\":meta()})；Legacy 的结果 == json!({\"name\":\"t\"})"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_frame",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_frame",
+   "notes": "不起进程、不用 Env：测试自己拿着 stdin 的接收端和 OutputSink 当服务。JSON 一律解析成 serde_json::Value 再比，不比字节（serde_json 没开 preserve_order，写出来的键按名字排序）。要等读任务处理完的地方，靠等一个回答来同步，不用 sleep。用 #[tokio::test]，不需要多线程。读任务断开以后要接着收完 out（不然服务会卡在写满的管道上）；写端只放在连接里一处，断开时丢掉。"
+  },
+  {
+   "id": "P1-S14",
+   "title": "MCP 起服务、两代握手（探测和退回）、列工具、关服务",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [
+    "crates/agent-std/src/ext/mcp/handshake.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/mcp_handshake.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-handshake",
+    "docs/04-spec/10-std-extensions.md#mcp-config-keys",
+    "docs/04-spec/10-std-extensions.md#mcp-lifecycle",
+    "docs/04-spec/10-std-extensions.md#mcp-frame"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-runtime/src/registry.rs"
+   ],
+   "reqs": [
+    "G13",
+    "R18"
+   ],
+   "cases": [
+    {
+     "name": "call_timeout_values",
+     "given": "无",
+     "when": "call_timeout_ms 分别收 Json::Null、json!({})、json!({\"call_timeout_ms\":50,\"timeout_ms\":1})、json!({\"call_timeout_ms\":0})、json!({\"call_timeout_ms\":\"5\"})、json!({\"call_timeout_ms\":1.5})",
+     "then": "Ok(300000)、Ok(300000)、Ok(50)；后三个都是 Err(ExtError{message: \"[ext.mcp] call_timeout_ms must be a positive integer\"})"
+    },
+    {
+     "name": "modern_handshake",
+     "given": "内存连接（同 mcp_frame 的做法）；服务对第 1 条请求回 {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"supportedVersions\":[\"2025-11-25\",\"2026-07-28\"]}}",
+     "when": "handshake(&conn)",
+     "then": "Ok(Generation::Modern)；服务收到的唯一一条解析成 {\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{\"_meta\":frame::meta()}}"
+    },
+    {
+     "name": "legacy_fallback_on_any_error",
+     "given": "三条内存连接，服务对 server/discover 分别回 error -32601、-32602、-32000；对 initialize 都回 result {\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"serverInfo\":{\"name\":\"s\",\"version\":\"1\"}}",
+     "when": "各做 handshake",
+     "then": "都是 Ok(Generation::Legacy)；每条连接上服务依次收到 server/discover（id 1）、initialize（id 2，params == {\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"open-agent\",\"version\":env!(\"CARGO_PKG_VERSION\")}}，没有 _meta）、{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+    },
+    {
+     "name": "legacy_fallback_on_probe_timeout",
+     "given": "#[tokio::test(start_paused = true)]；服务不回 server/discover；initialize 回 protocolVersion \"2024-11-05\"",
+     "when": "handshake；返回后服务补发 {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"supportedVersions\":[\"2026-07-28\"]}}",
+     "then": "Ok(Generation::Legacy)；initialize 是在 server/discover 发出 3000 ms 之后发的（tokio::time::Instant 量，差正好 3000 ms）；补发的回答被丢掉，之后 closed() == None"
+    },
+    {
+     "name": "modern_errors_do_not_fall_back",
+     "given": "四条内存连接，服务对 server/discover 分别回 error {code: -32022, message: \"bad version\"}、error {code: -32021, message: \"need cap\"}、result {\"supportedVersions\":[\"2027-01-01\",5,\"2027-06-01\"]}、result {}",
+     "when": "各做 handshake",
+     "then": "依次 Err(\"server/discover failed: mcp error -32022: bad version\")、Err(\"server/discover failed: mcp error -32021: need cap\")、Err(\"no common protocol version (server supports: 2027-01-01, 2027-06-01)\")、Err(\"no common protocol version (server supports: )\")；四条连接上都只收到 server/discover 一条（rx.try_recv() 是 Empty）"
+    },
+    {
+     "name": "legacy_initialize_failures",
+     "given": "四条内存连接，server/discover 都回 error -32601；initialize 分别回 result {\"protocolVersion\":\"2023-01-01\"}、error {code: -32603, message: \"boom\"}、result {}；第四条收到 initialize 后服务丢掉 sink",
+     "when": "各做 handshake",
+     "then": "依次 Err(\"unsupported protocol version 2023-01-01\")、Err(\"initialize failed: mcp error -32603: boom\")、Err(\"unsupported protocol version null\")、Err(\"server exited during the handshake\")"
+    },
+    {
+     "name": "list_tools_paging",
+     "given": "一条内存连接（Modern）：第一页回 result {\"tools\":[{\"name\":\"a\"}],\"nextCursor\":\"c2\"}，第二页回 {\"resultType\":\"complete\",\"tools\":[{\"name\":\"b\",\"description\":\"B\"}],\"nextCursor\":\"\"}；另一条（Legacy）一页回 {\"resultType\":\"whatever\",\"tools\":[]}",
+     "when": "list_tools(&conn, Modern)；list_tools(&conn2, Legacy)",
+     "then": "Ok([ToolDef{name: \"a\", raw: {\"name\":\"a\"}}, ToolDef{name: \"b\", raw: {\"name\":\"b\",\"description\":\"B\"}}])，第一页 params == {\"_meta\":meta()}、第二页 params == {\"cursor\":\"c2\",\"_meta\":meta()}、只发了两页；Legacy 是 Ok([])，params == {}（没有 _meta，也不看 resultType）"
+    },
+    {
+     "name": "list_tools_errors",
+     "given": "六条 Modern 内存连接，第一页分别回：error {code: -32603, message: \"x\"}；result {\"resultType\":\"incomplete\",\"tools\":[]}；result {}；{\"tools\":[{\"name\":\"a b\"}]}；{\"tools\":[{\"name\":\"a\"},{\"name\":\"a\"}]}；{\"tools\":[{\"title\":\"x\"}]}",
+     "when": "各做 list_tools",
+     "then": "依次 Err(\"tools/list failed: mcp error -32603: x\")、Err(\"unexpected resultType incomplete in tools/list\")、Err(\"tools/list returned no tools array\")、Err(\"invalid tool name a b\")、Err(\"duplicate tool name a\")、Err(\"tools/list returned a tool without a name\")"
+    },
+    {
+     "name": "list_tools_page_limit",
+     "given": "Modern 内存连接，服务每页都回 {\"tools\":[],\"nextCursor\":\"n\"}",
+     "when": "list_tools",
+     "then": "Err(\"tools/list returned more than 1000 pages\")；服务正好收到 1000 个 tools/list 请求"
+    },
+    {
+     "name": "start_spec_and_failed_to_start",
+     "given": "MemEnv::new(\"/w\")，push_script(ExecScript::Fail{error: EnvError::Spawn{message: \"no such program\"}})；McpServer{command: \"srv\", args: [\"--stdio\"], env: [\"TOKEN\"]}",
+     "when": "start(\"s1\", &server, &env)",
+     "then": "Err(\"failed to start: Spawn { message: \\\"no such program\\\" }\")；take_execs() 正好一条：command == ExecCommand::Program{program: \"srv\", args: [\"--stdio\"]}、cwd == None、pass_env == [\"TOKEN\"]、timeout_ms == None、stdin 是 Some；remaining() == 0"
+    },
+    {
+     "name": "start_all_order_and_failure",
+     "given": "#[tokio::test(start_paused = true)]；测试文件里的替身 Env（见 notes）：服务 a 走新一代、tools/list 回一个工具 t、读到 stdin 结束就返回；服务 b 对 server/discover 回 error {code: -32022, message: \"bad\"}；表里先 add b 再 add a",
+     "when": "start_all(&只有 a 的表, &env)；start_all(&a 和 b 的表, &env)；start_all(&空表, &env)",
+     "then": "第一次 Ok，一个 Server{name: \"a\", generation: Modern, tools: [ToolDef{name: \"t\", ..}], process: Some(..)}；第二次 Err(ExtError{message: \"mcp server b: server/discover failed: mcp error -32022: bad\"})，a 的替身服务随后读到 stdin 结束、自己返回，没被取消；空表 Ok([])，替身 Env 没收到 exec"
+    },
+    {
+     "name": "handshake_timeout_then_forced_shutdown",
+     "given": "#[tokio::test(start_paused = true)]；替身服务对 server/discover 回 error -32601，之后什么都不回、读到 stdin 结束也不返回，只在取消时返回",
+     "when": "start(\"slow\", &server, &env)",
+     "then": "在起进程 10000 ms 后返回 Err(\"handshake timed out after 10000 ms\")；替身服务随即读到 stdin 结束；再过 1999 ms 还没被取消，到 2000 ms 时已被取消"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_handshake",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_handshake",
+   "notes": "不起真进程。handshake、list_tools 的用例直接用 Connection::new 接内存通道当服务。start、start_all 的用例在测试文件里自己实现一个 Env（只实现 resolve 和 exec，resolve 返回 EnvError::NotFound）：exec 按 ExecCommand::Program 的 program 选一段写死的脚本服务，在 exec 自己的 future 里跑——从 spec.stdin 读消息（按 \\n 切、解析 JSON），按脚本经 out.output(Stdout, ..) 回答；把收到的每条消息、stdin 是否读到结束、是否被取消记进共享的列表给断言用；取消时返回 ExecStatus{cancelled: true, ..}。不能用 MemEnv 的现成输出当回答：回答可能先于请求登记到达而被丢掉。超时一律 #[tokio::test(start_paused = true)]，不真等。结束时断言替身 Env 排的脚本都用完。Process 的 Drop 不阻塞：在运行时里另起任务等 2000 ms 再取消；Drop 里取运行时用 tokio::runtime::Handle::try_current()。"
+  },
+  {
+   "id": "P1-S15",
+   "title": "MCP 工具：说明和 inspect、代调 tools/call、结果换算和存内容块、取消和超时",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "L",
+   "owns": [
+    "crates/agent-std/src/ext/mcp/tool.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/mcp_tool.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-tools",
+    "docs/04-spec/10-std-extensions.md#mcp-call",
+    "docs/04-spec/10-std-extensions.md#mcp-frame",
+    "docs/04-spec/10-std-extensions.md#mcp-code"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/frame.rs"
+   ],
+   "reqs": [
+    "G13",
+    "R17"
+   ],
+   "cases": [
+    {
+     "name": "spec_fields",
+     "given": "Server{name: \"weather\", generation: Modern, ..}；ToolDef{name: \"get_weather\", raw: {\"name\":\"get_weather\",\"description\":\"Get weather\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}}},\"annotations\":{\"readOnlyHint\":true}}}；另一个 ToolDef{name: \"bare\", raw: {\"name\":\"bare\",\"annotations\":\"x\"}}",
+     "when": "两个 McpTool 的 spec()",
+     "then": "ToolSpec{name: \"weather__get_weather\", description: \"Get weather\", parameters: <那份 inputSchema>, annotations: Some({\"readOnlyHint\":true})}；ToolSpec{name: \"weather__bare\", description: \"\", parameters: {\"type\":\"object\"}, annotations: None}"
+    },
+    {
+     "name": "inspect",
+     "given": "服务 s、工具 t，annotations {\"title\":\"T\",\"openWorldHint\":true,\"readOnlyHint\":false,\"destructiveHint\":\"no\"}",
+     "when": "inspect(&json!({\"x\":1}))；inspect(&json!([1]))",
+     "then": "Ok(CallInfo{concurrency: Exclusive, effect: External, paths: [], summary: \"mcp s/t \\\"T\\\" readOnlyHint=false openWorldHint=true\"})；Err(\"arguments must be a JSON object\")"
+    },
+    {
+     "name": "assembly_order",
+     "given": "三个 Server（process: None）：a 有工具 x、y；b 有工具 z；c 没有工具",
+     "when": "assembly(vec![a, b, c], 50)",
+     "then": "tools 的 spec().name 依次是 a__x、a__y、b__z；prompt == None；redacts == false"
+    },
+    {
+     "name": "call_ok_modern_and_legacy",
+     "given": "两个服务 s（Modern、Legacy 各一），工具 t；服务对 tools/call 都回 {\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}",
+     "when": "各 run(ctx, json!({\"x\":1}))",
+     "then": "都是 Ok{content: [Text(\"hi\")], labels: 空}；Modern 收到的 tools/call 的 params == {\"name\":\"t\",\"arguments\":{\"x\":1},\"_meta\":frame::meta()}；Legacy 的 params == {\"name\":\"t\",\"arguments\":{\"x\":1}}"
+    },
+    {
+     "name": "outcome_errors",
+     "given": "Blobs 用 MemStore（会话已建好）",
+     "when": "outcome 分别收 Response::Error{code: -32602, message: \"no such tool\"}；Result({\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"bad\"}]})；Result({\"resultType\":\"input_required\"})；Result({\"resultType\":\"pending\",\"content\":[]})",
+     "then": "Error{[Text(\"mcp error -32602: no such tool\")]}；Error{[Text(\"bad\")]}；Error{[Text(\"mcp error: the server asked for user input, which this client does not support\")]}；Error{[Text(\"mcp error: unsupported resultType pending\")]}"
+    },
+    {
+     "name": "outcome_text_and_links",
+     "given": "同用例 `outcome_errors` 的 given",
+     "when": "outcome(Result({\"content\":[{\"type\":\"text\",\"text\":\"a\"},{\"type\":\"resource\",\"resource\":{\"uri\":\"file:///r\",\"text\":\"R\"}},{\"type\":\"resource_link\",\"uri\":\"file:///a\",\"name\":\"a\"},{\"type\":\"resource_link\",\"uri\":\"file:///b\"},{\"type\":\"video\"}]}))",
+     "then": "Ok{content: [Text(\"a\"), Text(\"R\"), Text(\"resource link: a file:///a\"), Text(\"resource link: file:///b\"), Text(\"[unsupported mcp content type: video]\")], labels: 空}"
+    },
+    {
+     "name": "outcome_binary_stored",
+     "given": "MemStore::new()，先 store.create(&SessionId(\"test-session\"))；blobs = Blobs::new(store, 这个会话)",
+     "when": "outcome(Result({\"content\":[{\"type\":\"image\",\"data\":\"AAEC\",\"mimeType\":\"image/png\"},{\"type\":\"audio\",\"data\":\"AAE=\",\"mimeType\":\"audio/wav\"},{\"type\":\"resource\",\"resource\":{\"uri\":\"file:///b\",\"blob\":\"AA\"}},{\"type\":\"image\",\"data\":\"!!\"}]}))",
+     "then": "Ok，4 块：Image{blob}，blob.len == 3、media_type == \"image/png\"，store.get_blob 读回 Bytes([0, 1, 2])；Ref{blob, preview: Some(\"audio audio/wav, 2 bytes\")}，读回 [0, 1]；Ref{blob, preview: Some(\"resource application/octet-stream, 1 bytes\")}，读回 [0]；Text(\"[image content: invalid base64 data]\")"
+    },
+    {
+     "name": "outcome_structured_and_store_failure",
+     "given": "MemStore::with_blob_limits(2, 100)，会话已建好",
+     "when": "outcome(Result({\"content\":[],\"structuredContent\":{\"t\":1}}))；outcome(Result({\"content\":[{\"type\":\"text\",\"text\":\"x\"}],\"structuredContent\":{\"t\":1}}))；outcome(Result({\"content\":[{\"type\":\"text\",\"text\":\"x\"},{\"type\":\"image\",\"data\":\"AAEC\",\"mimeType\":\"image/png\"}]}))",
+     "then": "Ok{content: [Text(\"{\\\"t\\\":1}\")]}；Ok{content: [Text(\"x\")]}；Error{content: [Text(\"mcp error: could not store image content: BlobTooLarge { limit: 2 }\")]}"
+    },
+    {
+     "name": "run_stores_via_ctx",
+     "given": "ctx = testkit::tool_ctx(Arc::new(MemEnv::new(\"/w\")), store)，store 里先建好 ctx.session；服务对 tools/call 回 content [{\"type\":\"image\",\"data\":\"AAEC\",\"mimeType\":\"image/png\"}]",
+     "when": "run(ctx, json!({}))",
+     "then": "Ok，content 是一个 Image{blob}，blob.len == 3；store.get_blob(&ctx.session, &blob, None) 读回 Bytes([0, 1, 2])"
+    },
+    {
+     "name": "call_timeout",
+     "given": "#[tokio::test(start_paused = true)]；McpTool::new(server, tool, 50)；服务收到 tools/call 不回答",
+     "when": "run",
+     "then": "Unknown{note: \"mcp call timed out after 50 ms\"}；服务接着收到 {\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":<那次 tools/call 的 id>,\"reason\":\"timeout\"}}"
+    },
+    {
+     "name": "call_cancelled",
+     "given": "ctx.cancel 换成测试自己的 CancelSource 的 token()；call_timeout_ms 300000",
+     "when": "run；服务收到 tools/call 后测试调 cancel()",
+     "then": "Unknown{note: \"mcp call cancelled before the server answered\"}；服务接着收到 notifications/cancelled，params {\"requestId\":<那次的 id>,\"reason\":\"cancelled\"}"
+    },
+    {
+     "name": "server_exits_during_and_after",
+     "given": "服务 s 收到 tools/call 后丢掉 sink",
+     "when": "run 两次",
+     "then": "第一次 Unknown{note: \"mcp server s exited during the call\"}；第二次 Error{content: [Text(\"mcp server s is not running\")]}，服务那头没收到第二个 tools/call"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_tool",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_tool",
+   "notes": "不起进程，也不调 handshake.rs 的函数（那张卡并行在做）：测试自己造 Server{name, generation, conn: Arc::new(Connection::new(tx, out)), tools: vec![], process: None}，拿着 stdin 的接收端和 OutputSink 当服务。存内容块前先 store.create(&会话)，否则 put 报 NotFound。取消的用例自己建 CancelSource（tool_ctx 里的那个源已经丢了，不会取消）。超时用 #[tokio::test(start_paused = true)]，不真等。JSON 一律解析成 Value 再比。base64 手写（标准字母表，= 可有可无），不加依赖。"
+  },
+  {
+   "id": "P1-S11",
+   "title": "压缩器 none 和 summary",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/compact/none.rs",
+    "crates/agent-std/src/compact/summary.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/compact.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#compactor"
+   ],
+   "needs_real": [
+    "crates/agent-kernel/src/truncate.rs"
+   ],
+   "reqs": [
+    "R21",
+    "T2",
+    "T4"
+   ],
+   "cases": [
+    {
+     "name": "none_never_compacts",
+     "given": "NoneCompactor；cuts [5, 9]，force true",
+     "when": "maybe_compact",
+     "then": "Ok(None)，FakeProvider 没收到请求"
+    },
+    {
+     "name": "summary_empty_cuts_forced",
+     "given": "SummaryCompactor::new(\"P\", None)；cuts []，force true",
+     "when": "maybe_compact",
+     "then": "Ok(None)，没有请求"
+    },
+    {
+     "name": "summary_below_threshold",
+     "given": "cuts [5, 9]，force false，usage context_used 740、context_window 1000",
+     "when": "maybe_compact",
+     "then": "Ok(None)，没有请求"
+    },
+    {
+     "name": "summary_window_unknown",
+     "given": "cuts [5, 9]，force false，usage context_used 900、context_window 0；再来一次 usage None",
+     "when": "maybe_compact 两次",
+     "then": "都是 Ok(None)"
+    },
+    {
+     "name": "summary_at_threshold",
+     "given": "view = Inbound 2、Assistant 3、ToolResult 4、Assistant 5、Inbound 6、Assistant 7、ToolResult 8、Assistant 9、Inbound 10；cuts [5, 9]；usage 750/1000；FakeProvider 回文字 \"  S  \"，用量 output_tokens 7",
+     "when": "maybe_compact",
+     "then": "Ok(Some(CompactionDraft{upto: 9, summary: [Text(\"S\")], usage: Some(那次的用量)}))；请求的系统提示词是 \"P\"，消息是 seq 2–9 的 8 条加 Inbound{seq: 9, origin: User, content: [Text(\"Summarize the conversation above now, following your instructions.\")]}"
+    },
+    {
+     "name": "summary_shortens_tool_output",
+     "given": "force true；cuts [3]；view = Inbound 1、Assistant 2、ToolResult 3（content [Text(t), Image{..}]，t 是 300 行，每行 \"line <n>\" 加换行）；FakeProvider 回文字 \"S\"",
+     "when": "maybe_compact",
+     "then": "请求里 seq 3 的 ToolResult 的内容是 [Text(agent_runtime::truncate(&t, &TruncateLimits{max_lines: 100, max_bytes: 4096}, TruncateMode::HeadTail).text), 原来那个 Image]，这段文字比 t 短，含 \"line 1\" 和 \"line 300\"；Inbound 1、Assistant 2 原样"
+    },
+    {
+     "name": "summary_forced_small_model",
+     "given": "SummaryCompactor::new(\"P\", Some(\"small\"))；force true；usage None；cuts [3]",
+     "when": "maybe_compact",
+     "then": "upto == 3；请求用的模型名是 \"small\""
+    },
+    {
+     "name": "summary_model_failed",
+     "given": "force true；cuts [3]；FakeProvider 回 Fail{error: ModelError{class: Transient, message: \"boom\", usage: Some(u)}}，u 是一份 output_tokens 为 3 的用量",
+     "when": "maybe_compact",
+     "then": "Err(CompactError{message: \"compaction model call failed (Transient): boom\", usage: Some(u)})"
+    },
+    {
+     "name": "summary_no_text",
+     "given": "force true；cuts [3]；FakeProvider 回的内容只有一个 Thinking 块",
+     "when": "maybe_compact",
+     "then": "Err(CompactError{message: \"compaction model returned no text\", usage: Some(那次回答的用量)})"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test compact",
+   "green_cmd": "cargo test -p agent-std --features testkit --test compact",
+   "notes": "用 testkit 的 compact_ctx、model_caller、FakeProvider。模型名经 ModelCaller::call 的第一个参数传；断言看 FakeProvider::requests()。 截工具结果用 agent_runtime::truncate，不自己写截断。"
+  },
+  {
+   "id": "P1-S12",
+   "title": "register()：把 agent-std 的默认实现登记进名字表",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/registration.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/std_register.rs"
+   ],
+   "read": [
+    "docs/04-spec/06-registry-config.md#register",
+    "docs/04-spec/06-registry-config.md#tables"
+   ],
+   "needs_real": [
+    "crates/agent-runtime/src/registry.rs",
+    "crates/agent-std/src/provider/openai_compat.rs",
+    "crates/agent-std/src/provider/anthropic.rs",
+    "crates/agent-std/src/tools/read.rs",
+    "crates/agent-std/src/tools/write.rs",
+    "crates/agent-std/src/tools/edit.rs",
+    "crates/agent-std/src/tools/bash.rs",
+    "crates/agent-std/src/ext/instructions.rs",
+    "crates/agent-std/src/ext/skills.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/compact/summary.rs"
+   ],
+   "reqs": [
+    "R1-9",
+    "R1-10"
+   ],
+   "cases": [
+    {
+     "name": "code_tables_names",
+     "given": "Registry::new()；Config 手造：file = ConfigFile::default()，五张表都是 Table::new()，instructions = None，warnings = vec![]",
+     "when": "register(&mut reg, &cfg, Path::new(\"/s\"))",
+     "then": "Ok；providers.names() == [\"anthropic\", \"openai_compat\"]；tools.names() == [\"bash\", \"edit\", \"read\", \"write\"]"
+    },
+    {
+     "name": "ext_and_others_names",
+     "given": "同用例 `code_tables_names` 的 given",
+     "when": "register",
+     "then": "extensions.names() == [\"instructions\", \"mcp\", \"permissions\", \"skills\"]；envs.names() == [\"local\"]；stores.names() == [\"jsonl\"]；compactors.names() == [\"none\", \"summary\"]"
+    },
+    {
+     "name": "source_is_code",
+     "given": "同用例 `code_tables_names` 的 given",
+     "when": "register 后看 tools.entry(\"read\").source、compactors.entry(\"none\").source",
+     "then": "都是 Source::Code{package: \"agent-std\"}"
+    },
+    {
+     "name": "twice_is_duplicate",
+     "given": "同一个 Registry 已经 register 过一次",
+     "when": "再 register 一次",
+     "then": "Err(RegistryError::Duplicate{name: \"openai_compat\"})"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test std_register",
+   "green_cmd": "cargo test -p agent-std --features testkit --test std_register",
+   "notes": "只查登记了哪些名字和重名，不调被登记东西的方法，也不调 envs 里的工厂。"
+  }
+ ]
+}

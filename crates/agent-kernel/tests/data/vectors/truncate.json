@@ -1,0 +1,709 @@
+{
+ "generated_by": "model/gen_vectors.py（参考模型 model/kernel_model.py）",
+ "model_fn": "truncate",
+ "rust_file": "src/truncate.rs",
+ "vectors": [
+  {
+   "name": "例 1：没超不截",
+   "text": "a\nb\nc\n",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\nb\nc\n",
+    "truncated": false
+   }
+  },
+  {
+   "name": "例 2：行数正好到上限，最后一行没有换行，不截",
+   "text": "a\nb\nc\nd",
+   "limits": {
+    "max_lines": 4,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\nb\nc\nd",
+    "truncated": false
+   }
+  },
+  {
+   "name": "例 3：空串不截",
+   "text": "",
+   "limits": {
+    "max_lines": 0,
+    "max_bytes": 0
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "",
+    "truncated": false
+   }
+  },
+  {
+   "name": "例 4：行数超，按行留头留尾",
+   "text": "a\nb\nc\nd\ne\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 6 of 10 bytes omitted]\ne\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 5：奇数行上限，尾多留一行",
+   "text": "a\nb\nc\nd\ne\n",
+   "limits": {
+    "max_lines": 3,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 4 of 10 bytes omitted]\nd\ne\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 6：单行超字节，切前缀后缀",
+   "text": "abcdefghij",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 4
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "ab\n[output truncated: 6 of 10 bytes omitted]\nij",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 7：多字节字符只在边界上切",
+   "text": "ééééé",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 5
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "é\n[output truncated: 6 of 10 bytes omitted]\né",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 8：后缀从字符边界开始",
+   "text": "héllo wörld",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 7
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "hé\n[output truncated: 7 of 13 bytes omitted]\nrld",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 9：最后一行没有换行",
+   "text": "line1\nline2\nline3\nline4",
+   "limits": {
+    "max_lines": 4,
+    "max_bytes": 12
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "line1\n[output truncated: 12 of 23 bytes omitted]\nline4",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 10：字节先到",
+   "text": "12345\n12345\n12345\n12345\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 13
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "12345\n[output truncated: 12 of 24 bytes omitted]\n12345\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 11：第一行比头的字节预算长，头取前缀，尾取整行",
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nshort\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 20
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "xxxxxxxxxx\n[output truncated: 21 of 37 bytes omitted]\nshort\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 12：头一行太长取前缀，尾取整行",
+   "text": "aaaaaaaaaa\nb\n",
+   "limits": {
+    "max_lines": 4,
+    "max_bytes": 12
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "aaaaaa\n[output truncated: 5 of 13 bytes omitted]\nb\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 13：行数上限为 0，只剩标记",
+   "text": "abc",
+   "limits": {
+    "max_lines": 0,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "[output truncated: 3 of 3 bytes omitted]",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 14：字节上限为 0，只剩标记",
+   "text": "abc\ndef\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 0
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "[output truncated: 8 of 8 bytes omitted]",
+    "truncated": true
+   }
+  },
+  {
+   "name": "例 15：默认上限，3000 行留头 1000 行、尾 1000 行",
+   "text": "a\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n",
+   "limits": {
+    "max_lines": 2000,
+    "max_bytes": 51200
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n[output truncated: 2000 of 6000 bytes omitted]\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\na\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：行数正好等于上限，不截",
+   "text": "a\nb\nc\n",
+   "limits": {
+    "max_lines": 3,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\nb\nc\n",
+    "truncated": false
+   }
+  },
+  {
+   "name": "边界：行数比上限少一，不截",
+   "text": "a\nb\n",
+   "limits": {
+    "max_lines": 3,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\nb\n",
+    "truncated": false
+   }
+  },
+  {
+   "name": "边界：行数比上限多一",
+   "text": "a\nb\nc\nd\n",
+   "limits": {
+    "max_lines": 3,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 2 of 8 bytes omitted]\nc\nd\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：行数比上限多一，最后一行没有换行",
+   "text": "a\nb\nc\nd",
+   "limits": {
+    "max_lines": 3,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 2 of 7 bytes omitted]\nc\nd",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：末尾有换行，行数超",
+   "text": "a\nb\nc\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 2 of 6 bytes omitted]\nc\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：末尾没有换行，行数超",
+   "text": "a\nb\nc",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 2 of 5 bytes omitted]\nc",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：只有换行的空行",
+   "text": "\n\n\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 1000
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "\n[output truncated: 1 of 3 bytes omitted]\n\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：只有一个换行，行数上限为 0",
+   "text": "\n",
+   "limits": {
+    "max_lines": 0,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "[output truncated: 1 of 1 bytes omitted]",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：行数上限为 1，只留尾一行",
+   "text": "a\nb\n",
+   "limits": {
+    "max_lines": 1,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "[output truncated: 2 of 4 bytes omitted]\nb\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：字节数正好等于上限，不截",
+   "text": "abcdefghij",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "abcdefghij",
+    "truncated": false
+   }
+  },
+  {
+   "name": "边界：字节数比上限少一，不截",
+   "text": "abcdefghi",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "abcdefghi",
+    "truncated": false
+   }
+  },
+  {
+   "name": "边界：字节数比上限多一",
+   "text": "abcdefghijk",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "abcde\n[output truncated: 1 of 11 bytes omitted]\nghijk",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：字节上限是奇数，尾多留一个字节",
+   "text": "abcdefghij",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 5
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "ab\n[output truncated: 5 of 10 bytes omitted]\nhij",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：多行，字节数比上限多一，头的一行比头的预算多一取前缀，尾的一行正好等于尾的预算",
+   "text": "12345\n12345\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 11
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "12345\n[output truncated: 1 of 12 bytes omitted]\n12345\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：尾的一行比尾的预算多一，取后缀",
+   "text": "12345\n12345\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "12345\n[output truncated: 2 of 12 bytes omitted]\n2345\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：两个上限都正好，不截",
+   "text": "a\nb\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 4
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\nb\n",
+    "truncated": false
+   }
+  },
+  {
+   "name": "边界：两个上限都超",
+   "text": "a\nb\nc\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 5
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 2 of 6 bytes omitted]\nc\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：中间一行比整个字节预算还长",
+   "text": "a\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\nb\n",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 51 of 55 bytes omitted]\nb\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：最后一行比尾的预算长、没有换行，尾取后缀",
+   "text": "short\nyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 20
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "short\n[output truncated: 20 of 36 bytes omitted]\nyyyyyyyyyy",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：行数上限为 1 的单行，只有尾的字节预算有用",
+   "text": "abcdefghij",
+   "limits": {
+    "max_lines": 1,
+    "max_bytes": 4
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "[output truncated: 8 of 10 bytes omitted]\nij",
+    "truncated": true
+   }
+  },
+  {
+   "name": "边界：空串，上限不为 0，不截",
+   "text": "",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "",
+    "truncated": false
+   }
+  },
+  {
+   "name": "边界：非空，两个上限都是 0，只剩标记",
+   "text": "x",
+   "limits": {
+    "max_lines": 0,
+    "max_bytes": 0
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "[output truncated: 1 of 1 bytes omitted]",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：2 字节的字符，切点落在字符里第 0 个字节",
+   "text": "éééé",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 4
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "é\n[output truncated: 4 of 8 bytes omitted]\né",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：2 字节的字符，切点落在字符里第 1 个字节",
+   "text": "éééé",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 6
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "é\n[output truncated: 4 of 8 bytes omitted]\né",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：3 字节的字符，切点落在字符里第 0 个字节",
+   "text": "中中中中",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 6
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "中\n[output truncated: 6 of 12 bytes omitted]\n中",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：3 字节的字符，切点落在字符里第 1 个字节",
+   "text": "中中中中",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 8
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "中\n[output truncated: 6 of 12 bytes omitted]\n中",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：3 字节的字符，切点落在字符里第 2 个字节",
+   "text": "中中中中",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "中\n[output truncated: 6 of 12 bytes omitted]\n中",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：4 字节的字符，切点落在字符里第 0 个字节",
+   "text": "😀😀😀😀",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 8
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "😀\n[output truncated: 8 of 16 bytes omitted]\n😀",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：4 字节的字符，切点落在字符里第 1 个字节",
+   "text": "😀😀😀😀",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 10
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "😀\n[output truncated: 8 of 16 bytes omitted]\n😀",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：4 字节的字符，切点落在字符里第 2 个字节",
+   "text": "😀😀😀😀",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 12
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "😀\n[output truncated: 8 of 16 bytes omitted]\n😀",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：4 字节的字符，切点落在字符里第 3 个字节",
+   "text": "😀😀😀😀",
+   "limits": {
+    "max_lines": 10,
+    "max_bytes": 14
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "😀\n[output truncated: 8 of 16 bytes omitted]\n😀",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：按行取时数字节不数字符",
+   "text": "中\n中\n中\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 8
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "中\n[output truncated: 4 of 12 bytes omitted]\n中\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：头的一行差一个字节，取前缀落在字符边界上",
+   "text": "中\n中\n中\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 7
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "中\n[output truncated: 5 of 12 bytes omitted]\n中\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：第一行太长，前缀退到字符边界",
+   "text": "中中中\nab\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 8
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "中\n[output truncated: 7 of 13 bytes omitted]\nab\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "多字节：最后一行太长，后缀进到字符边界",
+   "text": "ab\n中中中",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 8
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "ab\n[output truncated: 6 of 12 bytes omitted]\n中",
+    "truncated": true
+   }
+  },
+  {
+   "name": "CRLF：按行留头留尾，\\r 留在行里",
+   "text": "a\r\nb\r\nc\r\n",
+   "limits": {
+    "max_lines": 2,
+    "max_bytes": 100
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\r\n[output truncated: 3 of 9 bytes omitted]\nc\r\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "CRLF：头的前缀切在 \\r 和 \\n 之间",
+   "text": "abc\r\ndef\r\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 8
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "abc\r\n[output truncated: 2 of 10 bytes omitted]\nef\r\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "CRLF：尾的后缀从 \\n 开始",
+   "text": "abc\r\ndef\r\n",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 2
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\n[output truncated: 8 of 10 bytes omitted]\n\n",
+    "truncated": true
+   }
+  },
+  {
+   "name": "CRLF：单独的 \\r 不算换行",
+   "text": "a\rb\rc",
+   "limits": {
+    "max_lines": 100,
+    "max_bytes": 4
+   },
+   "mode": "HeadTail",
+   "expect": {
+    "text": "a\r\n[output truncated: 1 of 5 bytes omitted]\n\rc",
+    "truncated": true
+   }
+  }
+ ]
+}

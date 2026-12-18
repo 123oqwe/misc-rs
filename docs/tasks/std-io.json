@@ -1,0 +1,1071 @@
+{
+ "area": "std-io",
+ "tasks": [
+  {
+   "id": "P1-S40",
+   "title": "jsonl 行格式和扫描：文件名、编码一行、认坏行和半行、sha256",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/store/jsonl_line.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/store_line.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#jsonl"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "STD3",
+    "D2",
+    "G12",
+    "D1"
+   ],
+   "cases": [
+    {
+     "name": "encode_line_example",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "encode_line(1, &[e1, e2])",
+     "then": "字节正好是 08-std-store-env.md#jsonl-line 例子那一行再加一个 \\n"
+    },
+    {
+     "name": "file_names",
+     "given": "dir = <T>，id = SessionId(\"s1\")",
+     "when": "log_file、lock_file、blob_dir",
+     "then": "依次是 dir.join(\"s1.jsonl\")、dir.join(\"s1.lock\")、dir.join(\"s1.blobs\")"
+    },
+    {
+     "name": "scan_empty",
+     "given": "无",
+     "when": "scan(b\"\")",
+     "then": "Ok(LogScan{events: [], last_seq: 0, valid_len: 0})"
+    },
+    {
+     "name": "scan_two_lines",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "scan(L1 + L2)",
+     "then": "Ok：events 是 [e1, e2]，last_seq 2，valid_len 等于 L1 和 L2 的长度之和"
+    },
+    {
+     "name": "scan_half_line",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "scan(L1 + b\"{\\\"v\\\":1,\\\"fi\")",
+     "then": "Ok：events 是 [e1]，last_seq 1，valid_len 等于 L1 的长度"
+    },
+    {
+     "name": "scan_only_half_line",
+     "given": "无",
+     "when": "scan(b\"{\\\"v\\\":1\")",
+     "then": "Ok(LogScan{events: [], last_seq: 0, valid_len: 0})"
+    },
+    {
+     "name": "scan_empty_line",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "scan(L1 + b\"\\n\" + L2)",
+     "then": "Err(\"line 2 is empty\")"
+    },
+    {
+     "name": "scan_bad_json",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "scan(L1 + b\"xyz\\n\" + L2)",
+     "then": "Err，文字以 \"line 2 is not a valid log line: \" 开头"
+    },
+    {
+     "name": "scan_first_gap",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "scan(L2)（日志第一行从 seq 2 开始）",
+     "then": "Err(\"line 1: expected first = 1, found 2\")"
+    },
+    {
+     "name": "scan_no_events",
+     "given": "无",
+     "when": "scan(b\"{\\\"v\\\":1,\\\"first\\\":1,\\\"events\\\":[]}\\n\")",
+     "then": "Err(\"line 1 has no events\")"
+    },
+    {
+     "name": "scan_seq_inside_line",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。",
+     "when": "scan(encode_line(1, &[e1, e3]))",
+     "then": "Err(\"line 1: event 1 has seq 3, expected 2\")"
+    },
+    {
+     "name": "hash_helpers",
+     "given": "无",
+     "when": "sha256_hex(b\"\")、sha256_hex(b\"abc\")",
+     "then": "依次是 \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"、\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\""
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test store_line",
+   "green_cmd": "cargo test -p agent-std --features testkit --test store_line",
+   "notes": "纯函数，不碰文件。hash 格式的检查用 agent_runtime::is_blob_hash（agent-runtime 导出），本文件不另写，这张卡也不测它。LogScan、encode_line 的形状见 08-std-store-env.md#jsonl-stubs。事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S41",
+   "title": "jsonl 建、追加、读、列：一批一行一次落盘，核对序号，读时跳过半行，没拿锁的追加返回 Locked；拿锁之后的追加在这张卡测",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/store/jsonl_log.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/store_jsonl.rs",
+    "crates/agent-std/tests/os_store_jsonl.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#jsonl",
+    "docs/04-spec/08-std-store-env.md#lock",
+    "docs/04-spec/04-runtime-contracts.md#store"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs"
+   ],
+   "reqs": [
+    "STD3",
+    "R13",
+    "S6",
+    "D2",
+    "G12",
+    "RT11"
+   ],
+   "cases": [
+    {
+     "name": "create_files",
+     "given": "store = JsonlStore::new(<T>/sessions, 16777216, 1073741824)，<T>/sessions 还不存在",
+     "when": "create(s1)，再 create(s1)，再 read(s1, 1)",
+     "then": "第一次 Ok，<T>/sessions/s1.jsonl 存在且是空的；第二次 Err(Exists{id: s1})；read 是 Ok(空列表)"
+    },
+    {
+     "name": "bad_session_id",
+     "given": "同用例 `create_files` 的 store",
+     "when": "create(SessionId(\"Ab\"))、read(SessionId(\"../x\"), 1)、append(SessionId(\"-a\"), 0, &[])",
+     "then": "依次 Err(BadSessionId{id: \"Ab\"})、Err(BadSessionId{id: \"../x\"})、Err(BadSessionId{id: \"-a\"})；会话目录里没有新文件"
+    },
+    {
+     "name": "read_skips_half_line",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。s1 建好后直接把日志文件写成 L1 + b\"{\\\"v\\\":1,\\\"fi\"",
+     "when": "read(s1, 1)",
+     "then": "Ok([e1])；日志文件的字节不变（read 不截）"
+    },
+    {
+     "name": "append_without_lock",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。s1 建好后直接把日志文件写成 L1 + b\"{\\\"v\\\":1,\\\"fi\"（半行）；本进程没有 lock(s1)",
+     "when": "append(s1, 1, &[e2])；append(s1, 1, &[])",
+     "then": "两次都是 Err(Locked{id: s1})；日志文件的字节不变（还是 L1 + 半行，字节数等于 L1 的长度加 10），半行没有被截"
+    },
+    {
+     "name": "corrupt_middle_line",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。日志文件写成 L1 + b\"xyz\\n\" + L2",
+     "when": "read(s1, 1)",
+     "then": "Err(Corrupt{message})，message 以 \"session s1: line 2 is not a valid log line: \" 开头；文件不变"
+    },
+    {
+     "name": "newer_log_version",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。s1 建好后直接把日志文件写成 encode_line(1, &[e1 把 v 换成 2])",
+     "when": "read(s1, 1)",
+     "then": "Err(UnsupportedLogVersion{v: 2})"
+    },
+    {
+     "name": "list_order_and_skip",
+     "given": "同一个会话目录：create 了 s1、s2、s3、s4；s1、s2、s3 各自 g = lock(id)、append(id, 0, &[各自的 SessionStarted])、drop(g)（由 e1 改 session 和 at_ms 得到：s2、s1 的 at_ms 都是 5，s3 的是 1）；s4 没有事件；另放 notes.txt 和 Bad.jsonl 两个文件",
+     "when": "list()",
+     "then": "Ok：三条，依次是 s3、s1、s2；每条的 id、started_at_ms、root 取自它的第一条事件"
+    },
+    {
+     "name": "list_corrupt_and_missing_dir",
+     "given": "另一个会话目录里 create 了 s5，日志文件直接写成 encode_line(1, &[e2 把 seq 换成 1])（第一条是 Inbound）；再一个 JsonlStore 指向不存在的目录",
+     "when": "前者 list()；后者 list() 和 read(s1, 1)",
+     "then": "前者 Err(Corrupt{message: \"session s5: first event is not SessionStarted\"})；后者 Ok(空列表) 和 Err(NotFound{id: s1})"
+    },
+    {
+     "name": "locked_append_and_read_back",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。store 建好 s1；g = lock(s1)，测试期间一直拿着",
+     "when": "append(s1, 0, &[e1, e2])，append(s1, 2, &[e3])，再 read(s1, 1)、read(s1, 3)、read(s1, 4)",
+     "then": "两次 Ok；日志文件的字节正好是 encode_line(1, &[e1, e2]) 加 encode_line(3, &[e3])；三次 read 依次是 [e1, e2, e3]、[e3]、[]"
+    },
+    {
+     "name": "locked_append_conflict_keeps_log",
+     "given": "同用例 `locked_append_and_read_back` 的 given，做完它的 when 之后的 s1（最后一条 seq 3），锁还拿着",
+     "when": "append(s1, 2, &[e3])；append(s1, 3, &[seq 5 的事件])",
+     "then": "依次 Err(Conflict{expected: 2, actual: 3})、Err(Conflict{expected: 3, actual: 3})；日志文件的字节不变"
+    },
+    {
+     "name": "locked_append_empty_batch",
+     "given": "用例 `locked_append_and_read_back` 之后的 s1（最后一条 seq 3），锁还拿着",
+     "when": "append(s1, 3, &[])；append(s1, 1, &[])",
+     "then": "依次 Ok(())（文件不变）、Err(Conflict{expected: 1, actual: 3})"
+    },
+    {
+     "name": "locked_append_keeps_newer_version",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。store 建好 s1；g = lock(s1)",
+     "when": "append(s1, 0, &[e1 把 v 换成 2])，再 read(s1, 1)",
+     "then": "append 是 Ok（append 不查 v）；read 是 Err(UnsupportedLogVersion{v: 2})"
+    },
+    {
+     "name": "append_after_unlock",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。store 建好 s1；g = lock(s1)；append(s1, 0, &[e1]) 是 Ok",
+     "when": "drop(g)；append(s1, 1, &[e2])",
+     "then": "Err(Locked{id: s1})；日志文件的字节还是 encode_line(1, &[e1])"
+    },
+    {
+     "name": "tail_cache_while_locked",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。s1 建好",
+     "when": "g = lock(s1)；append(s1, 0, &[e1])；append(s1, 1, &[e2])；append(s1, 1, &[e3])",
+     "then": "Ok；Ok；Err(Conflict{expected: 1, actual: 2})"
+    },
+    {
+     "name": "append_after_lock_truncates",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 s1 建好后直接把日志文件写成 L1 + b\"{\\\"v\\\":1,\\\"fi\"（半行）",
+     "when": "g = lock(s1)，拿着；append(s1, 1, &[e2])；read(s1, 1)",
+     "then": "append 是 Ok；read 是 [e1, e2]；日志文件的字节正好是 L1 + L2"
+    },
+    {
+     "name": "os_private_dir",
+     "given": "（tests/os_store_jsonl.rs，文件第一行写 `#![cfg(unix)]`，整个文件只在 Unix 上编；`std::os::unix` 的 `use` 写在文件开头）<T>/sessions 不存在",
+     "when": "create(s1)",
+     "then": "<T>/sessions 的权限位 mode & 0o777 == 0o700"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test store_jsonl --test os_store_jsonl",
+   "green_cmd": "cargo test -p agent-std --features testkit --test store_jsonl --test os_store_jsonl",
+   "notes": "append 先查编号和会话在不在，再看 tails：本进程没拿着这个会话的锁（tails 里没有）→ Locked{id}，不读、不写、不截日志。截半行不归这个文件：在 jsonl_lock.rs 的 lock 里（P1-S43，排在这张卡前面，已经是真的）。测试里用 store.lock() 真的拿锁；拿锁之后的追加（写入、核对序号、空批次、不查 v、放锁之后是 Locked、拿锁截掉半行之后接着追加）都在这张卡测，用例写在 tests/store_jsonl.rs。要造坏日志的用例（read_skips_half_line、append_without_lock、append_after_lock_truncates 的半行，corrupt_middle_line、newer_log_version、list_corrupt_and_missing_dir）用 jsonl_line 的 log_file、encode_line 直接写文件。用例失败而原因在 jsonl_line.rs 或 jsonl_lock.rs 时，不改那两个文件，照卡里“遇到说明里没写清的地方”那一节停下报告。写失败后的恢复（set_len 回原长度）难以在测试里造，照 spec 写，不硬测。事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S42",
+   "title": "jsonl 内容块：按会话放、临时文件落盘改名再同步目录、两个上限、读时核对 sha256；过 Store 一致性套件",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/store/jsonl_blobs.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/store_blobs.rs",
+    "crates/agent-std/tests/store_jsonl_suite.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#blobs",
+    "docs/04-spec/08-std-store-env.md#jsonl",
+    "docs/04-spec/04-runtime-contracts.md#store"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_lock.rs"
+   ],
+   "reqs": [
+    "D1",
+    "SEC12",
+    "G12",
+    "STD3",
+    "R19",
+    "R13",
+    "S6",
+    "RT11"
+   ],
+   "cases": [
+    {
+     "name": "roundtrip",
+     "given": "store = JsonlStore::new(<T>, 16777216, 1073741824)，create(s1)",
+     "when": "put_blob(s1, b\"hello\", BlobMeta{media_type: \"text/plain\"})，再 get_blob(s1, 那个引用, None)",
+     "then": "Ok(BlobRef{hash: \"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\", len: 5, media_type: \"text/plain\"})；<T>/s1.blobs/<hash> 的内容是 hello；get 是 Ok(Bytes(b\"hello\"))；s1.blobs 里没有 .tmp- 开头的文件"
+    },
+    {
+     "name": "range",
+     "given": "同用例 `roundtrip` 的 given，做完它的 when 存好的 hello",
+     "when": "get_blob 的 range 依次 1..3、3..100、4..2、9..10",
+     "then": "依次 b\"el\"、b\"lo\"、空、空"
+    },
+    {
+     "name": "too_large",
+     "given": "JsonlStore::new(<T>, 4, 100)，create(s1)",
+     "when": "put_blob(s1, b\"hello\", ..)",
+     "then": "Err(BlobTooLarge{limit: 4})；<T>/s1.blobs 不存在"
+    },
+    {
+     "name": "quota",
+     "given": "JsonlStore::new(<T>, 100, 8)，create(s1)",
+     "when": "依次 put b\"hello\"、b\"abcd\"、b\"hello\"、b\"abc\"",
+     "then": "Ok；Err(BlobQuota{limit: 8})；Ok 且引用和第一次相同（不再占量）；Ok（5 + 3 = 8 不超）"
+    },
+    {
+     "name": "missing_and_tampered",
+     "given": "s1 存好 hello",
+     "when": "get_blob 一个合法但没存过的 hash（b\"abc\" 的 sha256）；把 <T>/s1.blobs/<hello 的 hash> 改写成 jello 后再 get hello 的引用",
+     "then": "两次都是 Ok(Gone(NotKept))"
+    },
+    {
+     "name": "per_session",
+     "given": "s1 存好 hello，另 create(s2)",
+     "when": "get_blob(s2, hello 的引用, None)",
+     "then": "Ok(Gone(NotKept))"
+    },
+    {
+     "name": "get_check_order",
+     "given": "store 只建了 s1",
+     "when": "get_blob(SessionId(\"Ab\"), 合法引用)；get_blob(s1, hash \"ABC\")；get_blob(s9, 合法引用)",
+     "then": "依次 Err(BadSessionId{id: \"Ab\"})、Err(BadBlobHash{hash: \"ABC\"})、Err(NotFound{id: s9})"
+    },
+    {
+     "name": "put_check_order",
+     "given": "JsonlStore::new(<T>, 4, 100)，只建了 s1",
+     "when": "put_blob(SessionId(\"Ab\"), b\"hello\")；put_blob(s9, b\"hello\")",
+     "then": "依次 Err(BadSessionId{id: \"Ab\"})、Err(NotFound{id: s9})（编号、会话的检查排在单块上限前面）"
+    },
+    {
+     "name": "store_suite",
+     "given": "（tests/store_jsonl_suite.rs）一个临时父目录和一个 AtomicU64 计数",
+     "when": "agent_runtime::testkit::run_store_suite(|| Arc::new(JsonlStore::new(<父目录>/s<n>, 16777216, 1073741824)))，每次 n 加一",
+     "then": "跑完不 panic：store_suite.rs 开头列的全部检查（create_twice 到 large_content）都过"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test store_blobs --test store_jsonl_suite",
+   "green_cmd": "cargo test -p agent-std --features testkit --test store_blobs --test store_jsonl_suite",
+   "notes": "BlobRef 的字段比较用 ==。临时文件名、查的顺序见 08-std-store-env.md#blobs。 store_suite 写在 tests/store_jsonl_suite.rs，四个文件都要用到；前三张卡（P1-S40、P1-S43、P1-S41）的 jsonl_line.rs、jsonl_lock.rs、jsonl_log.rs 这时都已经是真的。套件失败而原因在前三张卡的文件里时，不改那些文件，照卡里“遇到说明里没写清的地方”那一节停下报告。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S43",
+   "title": "jsonl 写锁和截半行：单独的锁文件、try_lock、拿锁时截掉日志结尾的半行、守卫丢掉放锁、进程死了自动放锁",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/store/jsonl_lock.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/store_lock.rs",
+    "crates/agent-std/tests/store_kill.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#lock",
+    "docs/04-spec/08-std-store-env.md#jsonl",
+    "docs/04-spec/04-runtime-contracts.md#store"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_line.rs"
+   ],
+   "reqs": [
+    "STD3",
+    "RT11",
+    "D2"
+   ],
+   "cases": [
+    {
+     "name": "locked_same_store",
+     "given": "store = JsonlStore::new(<T>, 16777216, 1073741824)；不调 create，直接写一个空文件 log_file(<T>, s1)",
+     "when": "g = lock(s1)；再 lock(s1)；drop(g)；再 lock(s1)",
+     "then": "Ok；Err(Locked{id: s1})；最后一次 Ok"
+    },
+    {
+     "name": "locked_two_stores",
+     "given": "两个 JsonlStore 指向同一个目录 <T>（都是 JsonlStore::new(<T>, 16777216, 1073741824)）；不调 create，直接写一个空文件 log_file(<T>, s1)",
+     "when": "a.lock(s1)；b.lock(s1)；都丢掉",
+     "then": "Ok；Err(Locked{id: s1})；<T>/s1.lock 一直存在，丢掉以后也在"
+    },
+    {
+     "name": "relock_after_drop",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 a、b 两个 JsonlStore 指向同一个目录 <T>（都是 JsonlStore::new(<T>, 16777216, 1073741824)）；不调 create，直接把日志文件 log_file(<T>, s1) 写成 L1",
+     "when": "g = a.lock(s1)，读日志文件的字节；drop(g)；把日志文件直接改写成 L1 + L2 + b\"{\\\"v\\\":1,\\\"fi\"；h = b.lock(s1)，拿着，再读日志文件的字节",
+     "then": "两次 lock 都是 Ok；a.lock 之后日志文件的字节还是 L1（没有半行就不动）；b.lock 之后日志文件的字节正好是 L1 + L2"
+    },
+    {
+     "name": "lock_truncates_half_line",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 store = JsonlStore::new(<T>, 16777216, 1073741824)；不调 create，直接把日志文件 log_file(<T>, s1) 写成 L1 + b\"{\\\"v\\\":1,\\\"fi\"",
+     "when": "g = lock(s1)，拿着；再读日志文件的字节",
+     "then": "lock 是 Ok；日志文件的字节正好是 L1"
+    },
+    {
+     "name": "lock_corrupt",
+     "given": "事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 store = JsonlStore::new(<T>, 16777216, 1073741824)；不调 create，直接把日志文件 log_file(<T>, s1) 写成 L1 + b\"xyz\\n\"",
+     "when": "lock(s1)，再 lock(s1)",
+     "then": "两次都是 Err(Corrupt{message})，message 以 \"session s1: line 2 is not a valid log line: \" 开头（第一次失败已放锁，第二次不是 Locked）；日志文件的字节还是 L1 + b\"xyz\\n\""
+    },
+    {
+     "name": "lock_missing_and_bad_id",
+     "given": "store = JsonlStore::new(<T>, 16777216, 1073741824)，<T> 是空目录",
+     "when": "lock(s9)；lock(SessionId(\"Ab\"))",
+     "then": "Err(NotFound{id: s9})；Err(BadSessionId{id: \"Ab\"})"
+    },
+    {
+     "name": "process_death_releases_lock",
+     "given": "（tests/store_kill.rs）不调 create，直接写一个空文件 log_file(<T>, s1)。同一个文件里另写一个辅助测试函数 hold_lock_child（不是用例，普通的 #[tokio::test]，不加 #[ignore]）：读环境变量 OA_LOCK_DIR，没设就立刻返回（平时跑全部测试时它什么都不做）；设了就用 JsonlStore::new(<OA_LOCK_DIR>, 16777216, 1073741824) 拿 s1 的锁并一直拿着，写一个标记文件 <OA_LOCK_DIR>/child-locked（内容随意），然后睡 600 秒（父测试会杀掉它）",
+     "when": "父测试用 std::process::Command 起本测试程序自己：std::env::current_exe()，参数 [\"--exact\", \"hold_lock_child\", \"--nocapture\"]，只在子进程上设 OA_LOCK_DIR=<T>（.env(..)，不调 set_var），stdout、stderr 接到 Stdio::null()；每 50 毫秒看一次 <T>/child-locked 在不在，最多等 10 秒；出现后 lock(s1) 一次（不重试）；再 kill 子进程、wait 它；之后 lock(s1)：拿到 Err(Locked{id: s1}) 就等 100 毫秒再试，从 kill 算起最多 5 秒，拿到别的结果就停。等都用真时间（不用 start_paused）",
+     "then": "10 秒内看到 <T>/child-locked；子进程还活着时那一次是 Err(Locked{id: s1})；子进程死后 5 秒内拿到 Ok，中间只许是 Err(Locked{id: s1})（Windows 上被杀进程留下的文件锁由系统稍后解开，不一定在进程结束的那一刻，所以轮询）；<T>/s1.lock 还在。不用 #[ignore]，参数里没有 --ignored"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test store_lock --test store_kill",
+   "green_cmd": "cargo test -p agent-std --features testkit --test store_lock --test store_kill",
+   "notes": "这张卡写 jsonl_lock.rs 的 lock、私有函数 recover（截掉日志结尾的半行）和锁守卫 LockGuard，步骤见 08-std-store-env.md#lock。骨架里没有 recover 的桩，这张卡自己加：async fn recover(store: &JsonlStore, id: &SessionId) -> Result<Seq, StoreError>，不是 pub。测试只用 jsonl_line.rs 和这张卡自己的 lock：不调 create、append、read、list（它们在 jsonl_log.rs，这时还是 todo!() 的桩），要用的日志一律用 jsonl_line 的 log_file、encode_line 直接写文件，截没截掉看日志文件的字节；除 process_death_releases_lock 在 tests/store_kill.rs 以外，用例都写在 tests/store_lock.rs。lock 记进 store.tails 的最后一条 seq 在这张卡的测试里看不见（tails 是包内字段），照 spec 写对；拿锁之后的追加在 P1-S41 测，会用到这个值。LockGuard 必须是 Send + Sync + 'static（std::fs::File、Arc<Mutex<..>>、String 都是）。LockGuard 的 Drop 先从 tails 去掉这个会话，再 let _ = self.file.unlock();（显式解锁，出错不管），然后文件才关掉（08-std-store-env.md#lock 第 6 步）；不显式解锁的话，Windows 上锁由系统稍后解开，locked_same_store、relock_after_drop 会偶发拿到 Locked。try_lock 是标准库 File::try_lock（1.89 起稳定）。事件用 serde_json::from_str::<Event> 从 08-std-store-env.md#jsonl-line 的例子造：e1 = 那条 SessionStarted（seq 1），e2 = 那条 Inbound（seq 2），e3 = e2 把 seq 换成 3；L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S44",
+   "title": "本地 Env 建立和路径解析：根目录查验、找 shell、resolve 六步（例子表当用例）",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/env/local.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/env_local_path.rs",
+    "crates/agent-std/tests/os_env_local_path.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-path",
+    "docs/04-spec/08-std-store-env.md#os",
+    "docs/04-spec/04-runtime-contracts.md#env"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "R14",
+    "G5",
+    "G7",
+    "STD2"
+   ],
+   "cases": [
+    {
+     "name": "table_ok_rows",
+     "given": "08-std-store-env.md#env-path-table 的布局",
+     "when": "例子表第 1–7 行",
+     "then": "逐行和表里的结果相同"
+    },
+    {
+     "name": "table_outside_rows",
+     "given": "同用例 `table_ok_rows` 的 given",
+     "when": "例子表第 8–12 行",
+     "then": "逐行 Err(OutsideRoot{path: <输入原文>})"
+    },
+    {
+     "name": "table_ro_rows",
+     "given": "同用例 `table_ok_rows` 的 given",
+     "when": "例子表第 13–16 行",
+     "then": "逐行和表里的结果相同"
+    },
+    {
+     "name": "ro_root_inside_root",
+     "given": "LocalEnv::new(<T>/root, vec![<T>/root/src], vec![], None, 1048576, 1048576)",
+     "when": "resolve(\"src/a.rs\", Write)；resolve(\"src/a.rs\", Read)",
+     "then": "Err(ReadOnly{path: \"src/a.rs\"})；Ok(<R>/src/a.rs)"
+    },
+    {
+     "name": "root_is_real_path",
+     "given": "同一个布局",
+     "when": "LocalEnv::new(<T>/root/../root, ..) 的 root()",
+     "then": "等于 os::real_path(<T>/root)"
+    },
+    {
+     "name": "new_missing_root",
+     "given": "<T>/nope 不存在",
+     "when": "LocalEnv::new(<T>/nope, vec![], vec![], None, 1048576, 1048576)",
+     "then": "Err(Unavailable{message})，message 以 \"cannot use the session root \" + os::display_path(<T>/nope) + \": \" 开头"
+    },
+    {
+     "name": "new_root_is_file",
+     "given": "<T>/outside.txt 是文件",
+     "when": "LocalEnv::new(<T>/outside.txt, ..)",
+     "then": "Err(Unavailable{message: \"the session root is not a directory: \" + os::display_path(<T>/outside.txt)})"
+    },
+    {
+     "name": "new_bad_ro_root",
+     "given": "<T>/nope 不存在",
+     "when": "LocalEnv::new(<T>/root, vec![<T>/nope], ..)",
+     "then": "Err(Unavailable{message})，message 以 \"cannot use the read-only root \" + os::display_path(<T>/nope) + \": \" 开头"
+    },
+    {
+     "name": "new_configured_shell_missing",
+     "given": "同一个布局",
+     "when": "LocalEnv::new(<T>/root, vec![], vec![], Some(\"openagent-no-such-shell\".into()), 1048576, 1048576)",
+     "then": "Err(Unavailable{message: os::CONFIGURED_SHELL_NOT_FOUND 的原文})"
+    },
+    {
+     "name": "os_unix_rows",
+     "given": "（tests/os_env_local_path.rs，#[cfg(unix)]）同一个布局加四个符号链接",
+     "when": "例子表第 17、19–25 行",
+     "then": "逐行和表里的结果相同"
+    },
+    {
+     "name": "os_windows_rows",
+     "given": "（tests/os_env_local_path.rs，#[cfg(windows)]）同一个布局",
+     "when": "例子表第 18、26–33 行",
+     "then": "逐行和表里的结果相同；Io 的 message 用 os.rs 的常量拼"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test env_local_path --test os_env_local_path",
+   "green_cmd": "cargo test -p agent-std --features testkit --test env_local_path --test os_env_local_path",
+   "notes": "只写 new、root、resolve；exec、read、write、metadata、read_dir 五个方法是骨架里的一行转调（exec 归 P1-S46，另四个归 P1-S45）。符号链接用 std::os::unix::fs::symlink，只在 os_env_local_path.rs 里。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S45",
+   "title": "本地 Env 的四个文件方法：读、写（原子写）、取元数据、列目录",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/env/local_files.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/env_local_files.rs",
+    "crates/agent-std/tests/os_env_local_files.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-files",
+    "docs/04-spec/04-runtime-contracts.md#env"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/local.rs"
+   ],
+   "reqs": [
+    "D12",
+    "STD2",
+    "G14"
+   ],
+   "cases": [
+    {
+     "name": "write_creates_parents",
+     "given": "env = LocalEnv::new(<T>, vec![], vec![], None, 1048576, 1048576)",
+     "when": "p = env.resolve(\"a/b/c.txt\", Write)；env.write(&p, b\"x\")",
+     "then": "Ok；<T>/a/b 是目录；std::fs::read(<T>/a/b/c.txt) 是 b\"x\""
+    },
+    {
+     "name": "write_overwrites_no_temp_left",
+     "given": "同用例 `write_creates_parents` 的 given，做完它的 when 之后的文件（p 是同一条路径）",
+     "when": "env.write(&p, b\"second\")；std::fs::read_dir(<T>/a/b)",
+     "then": "Ok；std::fs::read(<T>/a/b/c.txt) 是 b\"second\"；<T>/a/b 里只有一项 c.txt（没有留下 .c.txt.openagent-tmp- 开头的临时文件）"
+    },
+    {
+     "name": "write_parent_is_file",
+     "given": "<T>/f 是文件，内容 b\"keep\"",
+     "when": "env.write(<T>/f/x.txt, b\"y\")",
+     "then": "Err(Io{..})（变体是 Io，文字随系统）；<T>/f 的内容还是 b\"keep\""
+    },
+    {
+     "name": "read_whole_and_range",
+     "given": "env 同用例 `write_creates_parents` 的 given；<T>/f.txt 内容 `hello world`（11 字节）",
+     "when": "f = <T>/f.txt；`env.read(&f, None)`、`env.read(&f, Some(0..5))`、`env.read(&f, Some(6..100))`、`env.read(&f, Some(5..5))`、`env.read(&f, Some(11..12))`",
+     "then": "依次是 `hello world`、`hello`、`world`、空、空"
+    },
+    {
+     "name": "read_not_file",
+     "given": "env 同用例 `write_creates_parents` 的 given；<T> 里的子目录 `d`",
+     "when": "`env.read(&d, None)`",
+     "then": "`Err(EnvError::Io{message: \"not a regular file: <d 的 to_string_lossy()>\"})`"
+    },
+    {
+     "name": "read_missing",
+     "given": "env 同用例 `write_creates_parents` 的 given；<T> 里不存在的 `nope.txt`",
+     "when": "`env.read(&nope, None)`、`env.metadata(&nope)`、`env.read_dir(&nope)`",
+     "then": "三个都是 `Err(EnvError::NotFound{path: <nope 的 to_string_lossy()>})`"
+    },
+    {
+     "name": "metadata_kinds",
+     "given": "env 同用例 `write_creates_parents` 的 given；<T>/f.txt（3 字节）和子目录 <T>/d",
+     "when": "`env.metadata(&f)`、`env.metadata(&d)`",
+     "then": "`FileMeta{kind: File, len: 3}`；`d` 的 `kind == Dir`"
+    },
+    {
+     "name": "read_dir_sorted",
+     "given": "env 同用例 `write_creates_parents` 的 given；目录 <T>/list 里有文件 `b`、`a`、子目录 `C`",
+     "when": "`env.read_dir(&<T>/list)`",
+     "then": "`[DirEntry{name: \"C\", kind: Dir}, DirEntry{name: \"a\", kind: File}, DirEntry{name: \"b\", kind: File}]`（按名字字节序，没有 `.`、`..`）"
+    },
+    {
+     "name": "os_unix_mode_kept",
+     "given": "（tests/os_env_local_files.rs，#[cfg(unix)]）<T>/s.sh 内容 b\"old\"，权限 0o755",
+     "when": "env.write(<T>/s.sh, b\"echo\")",
+     "then": "Ok；std::fs::read(<T>/s.sh) 是 b\"echo\"；mode & 0o777 仍是 0o755"
+    },
+    {
+     "name": "os_symlink_kinds",
+     "given": "（tests/os_env_local_files.rs，#[cfg(unix)]）env 同用例 `write_creates_parents` 的 given；<T>/t.txt（2 字节）和指向它的符号链接 <T>/l",
+     "when": "`env.metadata(&l)`、`env.read(&l, None)`、`env.read_dir(&<T>)`",
+     "then": "`env.metadata(&l)` 的 `kind == Symlink`；`env.read(&l, None)` 读出 `t.txt` 的内容（跟链接）；`read_dir` 里 `l` 的 `kind == Symlink`、`t.txt` 的是 `File`"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test env_local_files --test os_env_local_files",
+   "green_cmd": "cargo test -p agent-std --features testkit --test env_local_files --test os_env_local_files",
+   "notes": "写 local_files.rs 的四个函数：read、write、metadata、read_dir（都是 pub(crate) async fn；LocalEnv 的四个方法各一行转调它们，已经写在 local.rs 里）。步骤和错误换算见 08-std-store-env.md#env-files。测试经 LocalEnv 的方法调（use agent_runtime::Env），准备文件、看文件用 std::fs；错误文字里的路径是传进来的 path 的 to_string_lossy()。符号链接的用例只放在 tests/os_env_local_files.rs（平台相关的代码只许在 os_*.rs）。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S46",
+   "title": "本地 Env 起进程：找程序、白名单、整组杀、超时取消、采集封顶、记住当前目录；os_spawn 的进程树",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [
+    "crates/agent-std/src/env/local_exec.rs",
+    "crates/agent-std/src/env/os_spawn.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/env_local.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-exec",
+    "docs/04-spec/08-std-store-env.md#os",
+    "docs/04-spec/04-runtime-contracts.md#env",
+    "docs/04-spec/04-runtime-contracts.md#ctx"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/local.rs"
+   ],
+   "reqs": [
+    "STD2",
+    "D5",
+    "D12",
+    "G11",
+    "G14",
+    "SEC2"
+   ],
+   "cases": [
+    {
+     "name": "echo_ok",
+     "given": "env = LocalEnv::new(<T>, vec![], vec![], None, 1048576, 1048576)；(sink, rx) = OutputSink::channel(64)",
+     "when": "exec(Shell{command: \"echo hi\"})，同时把 rx 取完",
+     "then": "Ok(ExecStatus{code: Some(0), timed_out: false, cancelled: false, output: Captured{head: b\"hi\\n\", tail: 空, total_bytes: 3}})（去掉 \\r 后比）；rx 收到的拼起来是 hi\\n、都标 Stdout"
+    },
+    {
+     "name": "stderr_and_exit_code",
+     "given": "同用例 `echo_ok` 的 given",
+     "when": "exec(Shell{command: \"echo err 1>&2; exit 3\"})",
+     "then": "code 是 Some(3)；rx 收到一段 Stderr 的 err\\n；head 是 err\\n"
+    },
+    {
+     "name": "capture_limits",
+     "given": "LocalEnv::new(<T>, .., None, 4, 4)",
+     "when": "exec(Shell{command: \"printf 0123456789abcdef\"})",
+     "then": "head 是 b\"0123\"，tail 是 b\"cdef\"，total_bytes 16；rx 收到的拼起来是全部 16 个字节"
+    },
+    {
+     "name": "timeout_kills",
+     "given": "#[tokio::test(start_paused = true)]，guarded 的 limit 是 30 秒",
+     "when": "exec(Shell{command: \"sleep 5\"}, timeout_ms: Some(1000))",
+     "then": "Ok：timed_out true，cancelled false，code None"
+    },
+    {
+     "name": "cancel_kills",
+     "given": "CancelSource；命令 echo start; sleep 5",
+     "when": "rx 收到 start 以后 source.cancel()",
+     "then": "Ok：cancelled true，code None，head 是 start\\n；整个调用在 5 秒内返回"
+    },
+    {
+     "name": "background_killed",
+     "given": "同用例 `echo_ok` 的 env",
+     "when": "exec(Shell{command: \"(sleep 1; echo late > late.txt) & echo started\"})，返回后真实地等 2 秒",
+     "then": "code Some(0)，head 是 started\\n；<T>/late.txt 不存在"
+    },
+    {
+     "name": "cwd_remembered",
+     "given": "同用例 `echo_ok` 的 env",
+     "when": "exec(\"mkdir -p sub && cd sub\")；exec(\"echo x > m.txt\")（cwd: None）",
+     "then": "<T>/sub/m.txt 存在，<T>/m.txt 不存在"
+    },
+    {
+     "name": "cwd_outside_resets",
+     "given": "同用例 `cwd_remembered` 的 given，做完它的 when 之后（记住的当前目录是 <T>/sub）",
+     "when": "exec(\"cd ..\")；exec(\"echo y > m2.txt\")",
+     "then": "<T>/m2.txt 存在（出了根目录回到根目录）"
+    },
+    {
+     "name": "explicit_cwd",
+     "given": "同用例 `echo_ok` 的 env，<T>/sub 已存在",
+     "when": "exec(cwd: Some(\"sub\"), \"echo z > m3.txt\")；exec(cwd: Some(\"..\"), \"true\")；exec(cwd: Some(\"nope\"), \"true\")",
+     "then": "<T>/sub/m3.txt 存在；Err(OutsideRoot{path: \"..\"})；Err(Spawn{message: \"the working directory does not exist: \" + os::display_path(<T>/nope)})"
+    },
+    {
+     "name": "env_whitelist",
+     "given": "同用例 `echo_ok` 的 env（cargo test 跑测试时父进程有 CARGO_PKG_NAME）",
+     "when": "exec(\"printf '%s' \\\"$CARGO_PKG_NAME\\\"\")；同样的命令但 spec.pass_env = [\"CARGO_PKG_NAME\"]",
+     "then": "第一次 head 是空；第二次 head 是 b\"agent-std\""
+    },
+    {
+     "name": "program_and_not_found",
+     "given": "shell = os::find_shell(None)",
+     "when": "exec(Program{program: <shell 的路径文字>, args: [\"-c\", \"echo p\"]})；exec(Program{program: \"openagent-no-such-program\", args: []})",
+     "then": "head 是 p\\n；Err(Spawn{message: \"program not found: openagent-no-such-program\"})"
+    },
+    {
+     "name": "stdin_forwarded",
+     "given": "(tx, rx) = mpsc::channel(4)；spec.stdin = Some(rx)",
+     "when": "exec(Shell{command: \"cat\"})；tx.send(b\"abc\") 后丢掉 tx",
+     "then": "code Some(0)，head 是 b\"abc\""
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test env_local",
+   "green_cmd": "cargo test -p agent-std --features testkit --test env_local",
+   "notes": "整组杀靠 ProcessTree 的 Drop 和 kill_tree；只等领头的进程（child.inner_mut().wait()），不用 process-wrap 那个等整组的 wait。process-wrap 的类型按系统分，cfg 只写在 os_spawn.rs（X26）。不许 unsafe。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S47",
+   "title": "read 工具：偏移和行数、续读提示、大文件和非普通文件、图片存成内容块、读 blob:<hash>",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/tools/read.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/tools_read.rs"
+   ],
+   "read": [
+    "docs/04-spec/09-std-tools.md#read",
+    "docs/04-spec/09-std-tools.md#tools-common"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "STD4",
+    "D1",
+    "G14",
+    "RT9"
+   ],
+   "cases": [
+    {
+     "name": "spec",
+     "given": "tool = ReadTool::new(\"desc\".into(), 10485760)",
+     "when": "tool.spec()",
+     "then": "name \"read\"，description \"desc\"，parameters 等于 09-std-tools.md#read 的 Schema（按 serde_json::Value 比），annotations None"
+    },
+    {
+     "name": "inspect_ok",
+     "given": "同用例 `spec` 的 given",
+     "when": "inspect({\"path\":\"src/a.rs\"})；inspect({\"path\":\"blob:abc\"})",
+     "then": "Ok(CallInfo{concurrency: Shared, effect: ReadOnly, paths: [PathAccess{path: \"src/a.rs\", access: Read}], summary: \"read src/a.rs\"})；Ok(CallInfo{Shared, ReadOnly, paths: [], summary: \"read blob:abc\"})"
+    },
+    {
+     "name": "inspect_errors",
+     "given": "同用例 `spec` 的 given",
+     "when": "inspect 依次 [], {}, {\"path\":\"a\",\"x\":1,\"b\":2}, {\"path\":1}, {\"path\":\"a\",\"offset\":0}, {\"path\":\"a\",\"limit\":1.5}",
+     "then": "Err 依次 \"arguments must be a JSON object\"、\"missing required argument: path\"、\"unknown argument: b\"、\"path must be a string\"、\"offset must be between 1 and 4294967295\"、\"limit must be an integer\""
+    },
+    {
+     "name": "whole_file",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；insert_file(\"a.txt\", b\"l1\\nl2\\nl3\\nl4\\nl5\")",
+     "when": "run({\"path\":\"a.txt\"})",
+     "then": "Ok{content: [Text{\"l1\\nl2\\nl3\\nl4\\nl5\"}], labels: 空}"
+    },
+    {
+     "name": "offset_limit_table",
+     "given": "同用例 `whole_file` 的 given",
+     "when": "09-std-tools.md#read 例子表第 2–4 行的参数",
+     "then": "逐行和表里的 Ok 相同"
+    },
+    {
+     "name": "offset_beyond_end",
+     "given": "同用例 `whole_file` 的 given",
+     "when": "run({\"path\":\"a.txt\",\"offset\":6})",
+     "then": "Error{content: [Text{\"Offset 6 is beyond end of file (5 lines total)\"}]}"
+    },
+    {
+     "name": "too_large",
+     "given": "ReadTool::new(\"d\".into(), 4)；insert_file(\"big.txt\", b\"12345\")",
+     "when": "run({\"path\":\"big.txt\"})",
+     "then": "Error \"file is too large to read: big.txt is 5 bytes and the limit is 4 bytes; use bash to read part of it, for example with head, tail or sed -n\""
+    },
+    {
+     "name": "missing_dir_outside",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；insert_file(\"src/a.rs\", b\"x\")",
+     "when": "run 依次 {\"path\":\"missing.txt\"}、{\"path\":\"src\"}、{\"path\":\"../x\"}",
+     "then": "Error \"path not found: \" + env.resolve(\"missing.txt\", Read).unwrap().display()；Error \"not a regular file: src\"；Error \"path is outside the allowed roots: ../x\""
+    },
+    {
+     "name": "image_png",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；store.create(test-session)；insert_file(\"img.png\", 89 50 4E 47 0D 0A 1A 0A 八个字节)",
+     "when": "run({\"path\":\"img.png\"})",
+     "then": "Ok{content: [Text{\"Read image file [image/png]\"}, Image{blob: BlobRef{hash: \"4c4b6a3be1314ab86138bef4314dde022e600960d8689a2c8f8631802d20dab6\", len: 8, media_type: \"image/png\"}}]}；store.get_blob 读回这八个字节"
+    },
+    {
+     "name": "image_limits",
+     "given": "同用例 `image_png` 的图片；store 依次换成 MemStore::with_blob_limits(4, 1000)、with_blob_limits(100, 4)，都建好 test-session",
+     "when": "run({\"path\":\"img.png\"})",
+     "then": "Error \"cannot store the image img.png: it is 8 bytes and one blob may be at most 4 bytes\"；Error \"cannot store the image img.png: this session's blob storage is full (limit 4 bytes)\""
+    },
+    {
+     "name": "blob_path",
+     "given": "store 建好 test-session；r = store.put_blob(test-session, b\"line1\\nline2\\nline3\\n\", text/plain)（hash 66663af9c7aa341431a8ee2ff27b72abd06c9218f517bb6fef948e4803c19e03）；append 一条 seq 1 的 Inbound，content 是 [Ref{blob: r, preview: None}]",
+     "when": "run 依次 {\"path\":\"blob:<r.hash>\",\"offset\":2,\"limit\":1}、{\"path\":\"blob:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"}、{\"path\":\"blob:XYZ\"}",
+     "then": "Ok \"line2\\n\\n[2 more lines in file. Use offset=3 to continue.]\"；Error \"blob not found in this session: blob:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\"；Error \"not a valid blob reference: blob:XYZ (expected blob: followed by 64 lowercase hexadecimal digits)\""
+    },
+    {
+     "name": "cancelled",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；ctx.cancel 换成已经取消的 CancelSource 的 token",
+     "when": "run({\"path\":\"a.txt\"})",
+     "then": "Error \"cancelled\""
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_read",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_read",
+   "notes": "只经 ctx.env、ctx.blobs；tools/ 里不许 std::fs、tokio::fs、std::process（D10）。MemEnv 的路径在 Windows 上分隔符不同，期望里的路径用 env.resolve(..).display() 拼。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S48",
+   "title": "write 工具：整份写、原子、建上级目录（由 Env 做）、目录和只读根的报错",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/tools/write.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/tools_write.rs"
+   ],
+   "read": [
+    "docs/04-spec/09-std-tools.md#write",
+    "docs/04-spec/09-std-tools.md#tools-common"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "STD4",
+    "D12",
+    "R14"
+   ],
+   "cases": [
+    {
+     "name": "spec_and_inspect",
+     "given": "tool = WriteTool::new(\"desc\".into())",
+     "when": "spec()；inspect({\"path\":\"src/new.rs\",\"content\":\"x\"})",
+     "then": "name \"write\"，parameters 等于 09-std-tools.md#write 的 Schema；Ok(CallInfo{concurrency: Exclusive, effect: LocalWrite, paths: [PathAccess{path: \"src/new.rs\", access: Write}], summary: \"write src/new.rs\"})"
+    },
+    {
+     "name": "inspect_errors",
+     "given": "同用例 `spec_and_inspect` 的 given",
+     "when": "inspect 依次 {\"path\":\"a\"}、{\"path\":\"a\",\"content\":5}、{\"content\":\"x\",\"path\":\"a\",\"mode\":1}",
+     "then": "Err \"missing required argument: content\"、\"content must be a string\"、\"unknown argument: mode\""
+    },
+    {
+     "name": "write_new",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)",
+     "when": "run({\"path\":\"src/new.rs\",\"content\":\"fn main() {}\\n\"})",
+     "then": "Ok \"Successfully wrote to src/new.rs\"；env 里 src/new.rs 的内容是 fn main() {}\\n"
+    },
+    {
+     "name": "overwrite",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；insert_file(\"src/new.rs\", b\"old\")",
+     "when": "run({\"path\":\"src/new.rs\",\"content\":\"x\"})",
+     "then": "Ok \"Successfully wrote to src/new.rs\"；内容是 x"
+    },
+    {
+     "name": "dir_target",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；insert_file(\"src/a.rs\", b\"x\")",
+     "when": "run({\"path\":\"src\",\"content\":\"x\"})",
+     "then": "Error \"not a regular file: src\"；src/a.rs 不变"
+    },
+    {
+     "name": "ro_and_outside",
+     "given": "env = MemEnv::with_ro_roots(\"/work\", vec![\"/ro\"])",
+     "when": "run({\"path\":\"/ro/x\",\"content\":\"x\"})；run({\"path\":\"../x\",\"content\":\"x\"})",
+     "then": "Error \"path is in a read-only root: /ro/x\"；Error \"path is outside the allowed roots: ../x\""
+    },
+    {
+     "name": "cancelled",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；ctx.cancel 已取消",
+     "when": "run({\"path\":\"a\",\"content\":\"x\"})",
+     "then": "Error \"cancelled\"；env 里没有 a"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_write",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_write",
+   "notes": "写由 ctx.env.write 做（本地 Env 是原子的、会建上级目录）；工具自己不建目录。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S49",
+   "title": "edit 工具：精确替换多处、唯一和不重叠、保留 CRLF 和 BOM、pi 的报错原文",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [
+    "crates/agent-std/src/tools/edit.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/tools_edit.rs"
+   ],
+   "read": [
+    "docs/04-spec/09-std-tools.md#edit",
+    "docs/04-spec/09-std-tools.md#tools-common"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "STD4",
+    "D12"
+   ],
+   "cases": [
+    {
+     "name": "spec_and_inspect",
+     "given": "tool = EditTool::new(\"desc\".into())",
+     "when": "spec()；inspect({\"path\":\"a.txt\",\"edits\":[{\"oldText\":\"a\",\"newText\":\"b\"}]})",
+     "then": "name \"edit\"，parameters 等于 09-std-tools.md#edit 的 Schema；Ok(CallInfo{Exclusive, LocalWrite, paths: [PathAccess{path: \"a.txt\", access: Write}], summary: \"edit a.txt\"})"
+    },
+    {
+     "name": "inspect_errors",
+     "given": "同用例 `spec_and_inspect` 的 given",
+     "when": "edits 依次是 []、\"x\"、[1]、[{\"oldText\":\"a\"}]、[{\"oldText\":\"a\",\"newText\":\"b\",\"x\":1}]、[{\"oldText\":1,\"newText\":\"b\"}]",
+     "then": "Err 依次 \"edits must contain at least one replacement\"、\"edits must be an array\"、\"edits[0] must be an object\"、\"missing required argument: edits[0].newText\"、\"unknown argument: edits[0].x\"、\"edits[0].oldText must be a string\""
+    },
+    {
+     "name": "simple_replace",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；insert_file(\"a.txt\", b\"one\\ntwo\\nthree\\n\")",
+     "when": "run 例子表第 1 行",
+     "then": "文件变成 one\\n2\\nthree\\n；Ok \"Successfully replaced 1 block(s) in a.txt.\""
+    },
+    {
+     "name": "crlf_kept",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.txt 是 a\\r\\nb\\r\\nc\\r\\n",
+     "when": "run 例子表第 2 行",
+     "then": "文件变成 x\\r\\ny\\r\\nc\\r\\n"
+    },
+    {
+     "name": "bom_kept",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.txt 是 EF BB BF 加 hi\\n",
+     "when": "run 例子表第 3 行",
+     "then": "文件变成 EF BB BF 加 yo\\n"
+    },
+    {
+     "name": "duplicate",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.txt 是 x x\\ny\\n",
+     "when": "edits [{x→y}]；edits [{y→z},{x→w}]",
+     "then": "Error \"Found 2 occurrences of the text in a.txt. The text must be unique. Please provide more context to make it unique.\"；Error \"Found 2 occurrences of edits[1] in a.txt. Each oldText must be unique. Please provide more context to make it unique.\""
+    },
+    {
+     "name": "overlap_and_two_edits",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.txt 是 abcdef",
+     "when": "例子表第 5 行；例子表第 6 行",
+     "then": "Error \"edits[0] and edits[1] overlap in a.txt. Merge them into one edit or target disjoint regions.\"（文件不变）；文件变成 1cd2，Ok \"Successfully replaced 2 block(s) in a.txt.\""
+    },
+    {
+     "name": "not_found",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.txt 是 abc",
+     "when": "edits [{zz→y}]；edits [{ab→1},{zz→2}]",
+     "then": "Error \"Could not find the exact text in a.txt. The old text must match exactly including all whitespace and newlines.\"；Error \"Could not find edits[1] in a.txt. The oldText must match exactly including all whitespace and newlines.\""
+    },
+    {
+     "name": "no_change_and_empty",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.txt 是 abc",
+     "when": "edits [{b→b}]；edits [{\"\"→x}]；edits [{a→a},{c→c}]",
+     "then": "Error \"No changes made to a.txt. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.\"；Error \"oldText must not be empty in a.txt.\"；Error \"No changes made to a.txt. The replacements produced identical content.\""
+    },
+    {
+     "name": "bad_file",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；a.bin 是 FF FE 00",
+     "when": "run({\"path\":\"a.bin\",\"edits\":[{\"oldText\":\"a\",\"newText\":\"b\"}]})；同样的参数但 path 是 missing.txt",
+     "then": "Error \"cannot edit a.bin: the file is not valid UTF-8\"；Error \"path not found: \" + env.resolve(\"missing.txt\", Write).unwrap().display()"
+    },
+    {
+     "name": "file_untouched_on_error",
+     "given": "上面每个报错的用例",
+     "when": "报错之后读文件",
+     "then": "字节和调用前完全相同"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_edit",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_edit",
+   "notes": "只做精确匹配，不做 pi 的模糊匹配。出现次数用 str::matches(..).count()（不重叠）。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。 桩里的结构体是空的（`pub struct EditTool {}`），本卡可以给它加私有字段（例如把 `new` 收到的说明 存下来），公开的签名不动。"
+  },
+  {
+   "id": "P1-S50",
+   "title": "bash 工具：Shell 命令、输出转进度、超时和取消、退出码、采集标记",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [
+    "crates/agent-std/src/tools/bash.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/tools_bash.rs"
+   ],
+   "read": [
+    "docs/04-spec/09-std-tools.md#bash",
+    "docs/04-spec/09-std-tools.md#tools-common"
+   ],
+   "needs_real": [],
+   "reqs": [
+    "STD4",
+    "R1",
+    "R16",
+    "G14"
+   ],
+   "cases": [
+    {
+     "name": "spec_and_inspect",
+     "given": "tool = BashTool::new(\"desc\".into())",
+     "when": "spec()；inspect({\"command\":\"echo hi\"})；inspect({\"command\":\"a\\nb\"})；inspect({\"command\":<250 个 x>})",
+     "then": "name \"bash\"，parameters 等于 09-std-tools.md#bash 的 Schema；Ok(CallInfo{Exclusive, Exec, paths: [], summary: \"bash: echo hi\"})；summary \"bash: a\"；summary 是 \"bash: \" 加 200 个 x"
+    },
+    {
+     "name": "inspect_errors",
+     "given": "同用例 `spec_and_inspect` 的 given",
+     "when": "inspect 依次 {}、{\"command\":\"x\",\"timeout\":0}、{\"command\":\"x\",\"timeout\":\"5\"}",
+     "then": "Err \"missing required argument: command\"、\"timeout must be between 1 and 86400\"、\"timeout must be an integer\""
+    },
+    {
+     "name": "ok_output_and_spec",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；push_script(Finish{segments: [(Stdout, b\"hi\\n\")], status: code Some(0)，head b\"hi\\n\"，total_bytes 3})",
+     "when": "run({\"command\":\"echo hi\"})",
+     "then": "Ok \"hi\\n\"；take_execs() 只有一个，command 是 Shell{command: \"echo hi\"}，cwd None，pass_env 空，timeout_ms Some(600000)，stdin None；remaining() == 0"
+    },
+    {
+     "name": "progress_forwarded",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；ctx.progress 换成 progress_sink()；脚本 segments [(Stdout, b\"a\"), (Stderr, b\"b\")]，code Some(0)，head b\"ab\"",
+     "when": "run({\"command\":\"x\"})",
+     "then": "进度记录是 [\"a\", \"b\"]；Ok \"ab\""
+    },
+    {
+     "name": "no_output",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；脚本 code Some(0)，输出全空",
+     "when": "run({\"command\":\"true\"})",
+     "then": "Ok \"(no output)\""
+    },
+    {
+     "name": "exit_code",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；脚本 code Some(2)，head b\"boom\\n\"",
+     "when": "run({\"command\":\"x\"})",
+     "then": "Error \"boom\\n\\n\\nCommand exited with code 2\""
+    },
+    {
+     "name": "capture_marker",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；两条脚本：head b\"ab\" tail b\"yz\" total 10；head b\"ab\" tail b\"cd\" total 4，都是 code Some(0)",
+     "when": "run 两次",
+     "then": "Ok \"ab\\n[output capture limit: 6 of 10 bytes omitted]\\nyz\"；Ok \"abcd\""
+    },
+    {
+     "name": "timeout",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；脚本 timed_out true，code None，head b\"partial\"",
+     "when": "run({\"command\":\"sleep 9\",\"timeout\":2})",
+     "then": "Error \"partial\\n\\nCommand timed out after 2 seconds\"；take_execs()[0].timeout_ms 是 Some(2000)"
+    },
+    {
+     "name": "timeout_default",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；脚本 timed_out true，code None，输出全空",
+     "when": "run({\"command\":\"sleep 9999\"})",
+     "then": "Error \"Command timed out after 600 seconds\"；take_execs()[0].timeout_ms 是 Some(600000)"
+    },
+    {
+     "name": "cancel",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；ctx.cancel 换成 CancelSource 的 token；脚本 UntilCancelled{segments: [], status: cancelled true，code None}",
+     "when": "tokio::spawn(run)，yield_now 之后 source.cancel()，再等它",
+     "then": "Error \"Command aborted\""
+    },
+    {
+     "name": "killed_by_signal",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；脚本 code None，timed_out false，cancelled false",
+     "when": "run({\"command\":\"x\"})",
+     "then": "Error \"Command was killed by a signal\""
+    },
+    {
+     "name": "spawn_error",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；push_exec_error(Spawn{message: \"x\"})",
+     "when": "run({\"command\":\"x\"})",
+     "then": "Error \"could not start a process: x\""
+    },
+    {
+     "name": "pre_cancelled",
+     "given": "env = Arc::new(MemEnv::new(PathBuf::from(\"/work\")))，store = Arc::new(MemStore::new())，ctx = testkit::tool_ctx(env, store)；ctx.cancel 已取消",
+     "when": "run({\"command\":\"x\"})",
+     "then": "Error \"cancelled\"；take_execs() 是空的"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_bash",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_bash",
+   "notes": "不解析命令内容；跑什么 shell 是 Env 的事（ExecCommand::Shell）。exec 和取 rx 用 tokio::join! 同时做。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  }
+ ]
+}

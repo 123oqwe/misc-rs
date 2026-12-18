@@ -1,0 +1,9746 @@
+{
+ "generated_by": "model/gen_vectors.py（参考模型 model/kernel_model.py）",
+ "model_fn": "view",
+ "rust_file": "src/view.rs",
+ "vectors": [
+  {
+   "name": "视图：VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    }
+   ],
+   "upto": 1,
+   "expect_view": []
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Ended"
+     }
+    }
+   ],
+   "upto": 2,
+   "expect_view": []
+  },
+  {
+   "name": "视图：VW3.incomplete + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 4,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 2 is not a legal cut"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 4,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW4.after_batch + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 5,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 5,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_answer + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 5,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 3 is not a legal cut"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 5,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW4.after_batch + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 6,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 5,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c5_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 4,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "upto": 6,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_answer + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 6,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 5,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 4,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_batch + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 6,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c4_0",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 4 is not a legal cut"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 6,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW1.summary + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 5,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 5,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW1.summary + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 5,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW4.after_answer + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c6_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 5,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 6,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c6_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW4.after_batch + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 5,
+     "call": "c3_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_answer + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 5 is not a legal cut"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_batch + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c4_0",
+     "status": "Skipped",
+     "content": []
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 2 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "hook failed"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW1.summary + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 5,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW4.after_batch + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c5_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c5_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 5,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c5_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c5_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 4,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.incomplete + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 4,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c5_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c5_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 5,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c5_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c5_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW4.after_batch + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c4_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c4_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Unknown",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Crashed"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_0",
+     "status": "Unknown",
+     "content": []
+    },
+    {
+     "type": "ToolResult",
+     "seq": 5,
+     "call": "c3_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_answer + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 6 is not a legal cut"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 5,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 4,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_batch + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c5_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c5_0",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 5,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c5_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c5_0",
+     "status": "Skipped",
+     "content": []
+    },
+    {
+     "type": "Inbound",
+     "seq": 4,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 3 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "hook failed"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW1.summary + VW3.incomplete + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c8_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 7,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 5,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 8,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c8_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW1.summary + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 5,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW4.after_batch + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Unknown",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Crashed"
+       }
+      }
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c4_0",
+     "status": "Unknown",
+     "content": []
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c4_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 5,
+     "call": "c3_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_answer + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 5 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW4.after_batch + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c4_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c4_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 2 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "hook failed"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 9,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW4.after_batch + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c4_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 10,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 9,
+     "call": "c4_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c4_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW3.reorder + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c4_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 3,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_1",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c4_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c4_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c4_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 10,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c4_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 9,
+     "call": "c4_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c4_1",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "视图：VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 3 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "hook failed"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 10,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "事故：模型回答时来了新消息，新消息排在回答后面",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "upto": 5,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 4,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "事故：工具在跑时来了新消息，新消息排在这批结果后面",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 6,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "事故：两个调用的结果倒着回来，视图按调用顺序排",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_1",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_1",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_1",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "事故：压缩后视图从摘要开始",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 5,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "事故：注入的消息进视图",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "Extension",
+       "name": "ext"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "inj"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 3,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 3,
+     "origin": {
+      "type": "Extension",
+      "name": "ext"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "inj"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW6：用户消息里的 Gone 和 Ref 原样留着",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Gone",
+        "reason": "Erased"
+       },
+       {
+        "type": "Ref",
+        "blob": {
+         "hash": "abababababababababababababababababababababababababababababababab",
+         "len": 70000,
+         "media_type": "text/plain"
+        },
+        "preview": "first lines"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 2,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Gone",
+       "reason": "Erased"
+      },
+      {
+       "type": "Ref",
+       "blob": {
+        "hash": "abababababababababababababababababababababababababababababababab",
+        "len": 70000,
+        "media_type": "text/plain"
+       },
+       "preview": "first lines"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW6：工具结果里的 Ref 和四种 Gone 原样留着",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Ref",
+        "blob": {
+         "hash": "abababababababababababababababababababababababababababababababab",
+         "len": 70000,
+         "media_type": "text/plain"
+        }
+       },
+       {
+        "type": "Gone",
+        "reason": "Redacted"
+       },
+       {
+        "type": "Gone",
+        "reason": "NotKept"
+       },
+       {
+        "type": "Gone",
+        "reason": "Erased"
+       },
+       {
+        "type": "Gone",
+        "reason": "Withdrawn"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 6,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 6,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Ref",
+       "blob": {
+        "hash": "abababababababababababababababababababababababababababababababab",
+        "len": 70000,
+        "media_type": "text/plain"
+       }
+      },
+      {
+       "type": "Gone",
+       "reason": "Redacted"
+      },
+      {
+       "type": "Gone",
+       "reason": "NotKept"
+      },
+      {
+       "type": "Gone",
+       "reason": "Erased"
+      },
+      {
+       "type": "Gone",
+       "reason": "Withdrawn"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW6：Denied、Unknown、Skipped 的结果，视图里只有日志里的内容，内核不加文字",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_2",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_2",
+      "status": "Skipped",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_1",
+      "status": "Unknown",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    }
+   ],
+   "upto": 10,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_1",
+       "name": "t",
+       "args": {}
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_2",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 5,
+     "call": "c3_0",
+     "status": "Denied",
+     "content": [
+      {
+       "type": "Text",
+       "text": "no"
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 9,
+     "call": "c3_1",
+     "status": "Unknown",
+     "content": []
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_2",
+     "status": "Skipped",
+     "content": []
+    }
+   ]
+  },
+  {
+   "name": "VW7：视图只增：第 1 次调模型（upto=2）",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000008,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 7,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000008,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000009,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 2,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW7：视图只增：第 2 次调模型（upto=7）",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000008,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 7,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000008,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000009,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 6,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW7：视图只增：第 3 次调模型（upto=10）",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000008,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 7,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000008,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 10,
+     "at_ms": 1700000000009,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 10,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 7,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 6,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 8,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 10,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW7 的例外：压缩那一次：第 1 次调模型（upto=2）",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 2,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW7 的例外：压缩那一次：第 2 次调模型（upto=7）",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 7,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    },
+    {
+     "type": "Inbound",
+     "seq": 5,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW8：批准时改了参数，工具回 Ok，那句话是结果内容的第一个 Text 块",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Approval",
+       "of": 5,
+       "decisions": [
+        {
+         "call": "c3_0",
+         "decision": {
+          "type": "Approve",
+          "edited_args": {
+           "x": 1
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Approval"
+       },
+       "reason": "ask"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "[The approver changed the arguments to: {\"x\":1}]"
+       },
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c3_0",
+     "status": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "[The approver changed the arguments to: {\"x\":1}]"
+      },
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "VW8：批准时改了参数，工具回 Unknown，那句话在说明最前面，换行后接原来的说明",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Approval",
+       "of": 5,
+       "decisions": [
+        {
+         "call": "c3_0",
+         "decision": {
+          "type": "Approve",
+          "edited_args": {
+           "x": 1
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Approval"
+       },
+       "reason": "ask"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000007,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Unknown",
+      "content": [
+       {
+        "type": "Text",
+        "text": "[The approver changed the arguments to: {\"x\":1}]\nlost"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Inbound",
+     "seq": 2,
+     "origin": {
+      "type": "User"
+     },
+     "content": [
+      {
+       "type": "Text",
+       "text": "u"
+      }
+     ]
+    },
+    {
+     "type": "Assistant",
+     "seq": 3,
+     "content": [
+      {
+       "type": "Text",
+       "text": "a"
+      },
+      {
+       "type": "ToolCall",
+       "id": "c3_0",
+       "name": "t",
+       "args": {}
+      }
+     ]
+    },
+    {
+     "type": "ToolResult",
+     "seq": 8,
+     "call": "c3_0",
+     "status": "Unknown",
+     "content": [
+      {
+       "type": "Text",
+       "text": "[The approver changed the arguments to: {\"x\":1}]\nlost"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

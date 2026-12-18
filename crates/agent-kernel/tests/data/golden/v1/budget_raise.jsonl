@@ -1,0 +1,10 @@
+{"v":1,"seq":1,"at_ms":1700000000000,"body":{"type":"SessionStarted","session":"s1","root":"/work","names":{"model":"m","env":"local","compactor":"summary","tools":["read","edit"],"extensions":[],"profile":"default"},"limits":{"max_steps":1},"labels":[]}}
+{"v":1,"seq":2,"at_ms":1700000000001,"body":{"type":"Inbound","origin":{"type":"User"},"content":[{"type":"Text","text":"u"}],"labels":[]}}
+{"v":1,"seq":3,"at_ms":1700000000003,"body":{"type":"AssistantMessage","content":[{"type":"Text","text":"a"},{"type":"ToolCall","id":"c3_0","name":"t","args":{}}],"stop":"ToolUse","model":"m","upto":2,"labels":[]}}
+{"v":1,"seq":4,"at_ms":1700000000003,"body":{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":35}}
+{"v":1,"seq":5,"at_ms":1700000000004,"body":{"type":"ToolStarted","call":"c3_0","grant":{"by":{"type":"Rule"},"reason":"ok"}}}
+{"v":1,"seq":6,"at_ms":1700000000005,"body":{"type":"ToolResult","call":"c3_0","status":"Ok","content":[{"type":"Text","text":"r"}],"labels":[]}}
+{"v":1,"seq":7,"at_ms":1700000000005,"body":{"type":"Suspended","reason":{"type":"Budget","kind":"Steps"}}}
+{"v":1,"seq":8,"at_ms":1700000000006,"body":{"type":"Resumed","cause":{"type":"Budget","limits":{"max_steps":3,"max_cost_micros":200}}}}
+{"v":1,"seq":9,"at_ms":1700000000008,"body":{"type":"AssistantMessage","content":[{"type":"Text","text":"a"}],"stop":"EndTurn","model":"m","upto":8,"labels":[]}}
+{"v":1,"seq":10,"at_ms":1700000000008,"body":{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":35}}

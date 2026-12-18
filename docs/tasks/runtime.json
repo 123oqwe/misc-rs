@@ -1,0 +1,1154 @@
+{
+  "area": "runtime",
+  "tasks": [
+    {
+      "id": "P1-R01",
+      "title": "名字表：Table::add（重名报错）、Table::overlay（按层叠，不可信的只记不改）、Registry::new",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-runtime/src/registry.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/registry.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#registry",
+        "docs/04-spec/06-registry-config.md#layers-overlay"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "add_inserts",
+          "given": "空的 `Table<u32>`",
+          "when": "`add(\"a\", 1, Source::Code{package: \"p\"})`",
+          "then": "返回 `Ok(())`；`get(\"a\") == Some(&1)`；`entry(\"a\")` 的 `source == Code{package: \"p\"}`，`shadowed`、`ignored` 都是空的；`names() == [\"a\"]`"
+        },
+        {
+          "name": "add_duplicate",
+          "given": "表里已有 `a = 1`，来源 `Code{package: \"p\"}`",
+          "when": "`add(\"a\", 2, Source::Code{package: \"q\"})`",
+          "then": "返回 `Err(RegistryError::Duplicate{name: \"a\"})`；`get(\"a\") == Some(&1)`；来源还是 `Code{package: \"p\"}`；`shadowed`、`ignored` 都是空的"
+        },
+        {
+          "name": "names_sorted",
+          "given": "空表",
+          "when": "依次 `add` `b`、`a`、`c`（值 2、1、3，来源 `Code{package: \"p\"}`）",
+          "then": "`names() == [\"a\", \"b\", \"c\"]`"
+        },
+        {
+          "name": "overlay_new_untrusted_inserted",
+          "given": "空表",
+          "when": "`overlay(\"lint\", 1, File{layer: Project{trusted: false}, path: \"/p/lint\"})`",
+          "then": "`get(\"lint\") == Some(&1)`；来源是那条 `File`；`shadowed`、`ignored` 都是空的"
+        },
+        {
+          "name": "overlay_trusted_replaces",
+          "given": "`overlay(\"deploy\", 1, File{layer: Builtin, path: \"builtin:x\"})` 之后",
+          "when": "`overlay(\"deploy\", 2, File{layer: Global, path: \"/g/deploy\"})`",
+          "then": "`get(\"deploy\") == Some(&2)`；`source == File{Global, \"/g/deploy\"}`；`shadowed == [File{Builtin, \"builtin:x\"}]`；`ignored` 空"
+        },
+        {
+          "name": "overlay_untrusted_ignored",
+          "given": "`deploy = 1`，来源 `File{Global, \"/g/deploy\"}`",
+          "when": "`overlay(\"deploy\", 2, File{layer: Project{trusted: false}, path: \"/p/deploy\"})`",
+          "then": "`get(\"deploy\") == Some(&1)`；来源不变；`ignored == [File{Project{trusted: false}, \"/p/deploy\"}]`；`shadowed` 空"
+        },
+        {
+          "name": "overlay_untrusted_over_untrusted",
+          "given": "`lint = 1`，来源 `File{Project{trusted: false}, \"/p1\"}`",
+          "when": "`overlay(\"lint\", 2, File{layer: Project{trusted: false}, path: \"/p2\"})`",
+          "then": "`get(\"lint\") == Some(&1)`（先到的留下）；`ignored == [File{Project{trusted: false}, \"/p2\"}]`"
+        },
+        {
+          "name": "overlay_trusted_project_code_process",
+          "given": "`deploy = 1`，来源 `File{Global, \"/g\"}`",
+          "when": "依次 `overlay(\"deploy\", 2, File{layer: Project{trusted: true}, path: \"/p\"})`、`overlay(\"deploy\", 3, Source::Process{server: \"m\"})`",
+          "then": "`get(\"deploy\") == Some(&3)`；`source == Process{server: \"m\"}`；`shadowed == [File{Global, \"/g\"}, File{Project{trusted: true}, \"/p\"}]`；`ignored` 空"
+        },
+        {
+          "name": "registry_new_empty",
+          "given": "无",
+          "when": "`Registry::new()` 和 `Registry::default()`",
+          "then": "两个的 6 张表（`providers`、`tools`、`extensions`、`envs`、`stores`、`compactors`）的 `names()` 都是空的"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test registry",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test registry",
+      "reqs": [
+        "R1-10",
+        "G1",
+        "SEC1"
+      ],
+      "notes": "只改 `add`、`overlay`、`Registry::new` 三个函数体；`get`、`entry`、`names`、`Table::new` 已经是真的，测试用它们来验。值用 `u32` 就够，`Registry::new` 的测试只看表是空的，不用放实现。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。"
+    },
+    {
+      "id": "P1-R03",
+      "title": "订阅流 UpdateStream：先交补的、再接实时的，去重，慢了发 Lagged，停了发 Err(Stopped) 后结束",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "S",
+      "owns": [
+        "crates/agent-runtime/src/subscribe.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/subscribe.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#subscribe",
+        "docs/04-spec/04-runtime-contracts.md#update"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "backlog_then_live_dedup",
+          "given": "`(tx, rx) = broadcast::channel(16)`；`backlog = [E1, E2]`（seq 1、2）；`stopped` 是空的 `Arc<OnceLock<String>>`；`tx` 依次发 `Event E2`、`Event E3`、`Settled{status: Idle}`",
+          "when": "`testkit::update_stream(backlog, 1, Some(rx), stopped, 2, None)`，连调 4 次 `next()`",
+          "then": "依次 `Ok(Event E1)`、`Ok(Event E2)`、`Ok(Event E3)`（实时的 E2 被丢掉，已经补过）、`Ok(Settled{status: Idle})`"
+        },
+        {
+          "name": "closed_gives_stopped_then_end",
+          "given": "`backlog_then_live_dedup` 的 4 项读完之后，`stopped.set(\"boom\")`，再丢掉 `tx`",
+          "when": "再调两次 `next()`",
+          "then": "`Some(Err(RuntimeError::Stopped{message: \"boom\"}))`，然后 `None`；之后再调还是 `None`"
+        },
+        {
+          "name": "from_skips_older_live",
+          "given": "`backlog` 空，`from = 3`；`tx` 发 `Event`（seq 2）、`Event`（seq 3）",
+          "when": "`next()`",
+          "then": "`Ok(Event seq 3)`（seq 2 被丢掉）"
+        },
+        {
+          "name": "lagged_without_delivery",
+          "given": "`broadcast::channel(2)`；`backlog` 空，`from = 0`；`tx` 先发 seq 1–4 四条事件",
+          "when": "`next()` 两次",
+          "then": "`Some(Ok(Update::Lagged{resume_from: 1}))`，然后 `None`"
+        },
+        {
+          "name": "lagged_after_delivery",
+          "given": "`broadcast::channel(2)`；`backlog = [seq 1]`，`from = 1`；`tx` 发 seq 2–5",
+          "when": "`next()` 三次",
+          "then": "`Ok(Event seq 1)`、`Ok(Lagged{resume_from: 2})`、`None`"
+        },
+        {
+          "name": "no_live_stopped",
+          "given": "`live = None`，`stopped` 已设成 `could not write the session log: x`",
+          "when": "`next()` 两次",
+          "then": "`Some(Err(Stopped{message: \"could not write the session log: x\"}))`，然后 `None`"
+        },
+        {
+          "name": "no_live_unset_fallback",
+          "given": "`live = None`，`stopped` 没设",
+          "when": "`next()`",
+          "then": "`Some(Err(Stopped{message: \"the session stopped\"}))`"
+        },
+        {
+          "name": "progress_passthrough",
+          "given": "`tx` 发 `Progress{ModelDelta{text: \"hi\", thinking: false}}`，再 `stopped.set(\"x\")`、丢掉 `tx`",
+          "when": "`next()` 三次",
+          "then": "`Ok(Progress ModelDelta{\"hi\", false})`、`Err(Stopped{\"x\"})`、`None`"
+        },
+        {
+          "name": "head_and_settled_some",
+          "given": "`(tx, rx) = broadcast::channel(16)`；`backlog = [E1, E2, E3]`（seq 1、2、3）；`tx` 发 `Event E4`（seq 4）",
+          "when": "`s = testkit::update_stream(backlog, 1, Some(rx), stopped, 3, Some(Status::Idle))`；先读 `s.head()`、`s.settled()`；再连调 4 次 `next()`；再读一次 `head()`、`settled()`",
+          "then": "读之前 `head() == 3`、`settled() == Some(&Status::Idle)`；4 次 `next()` 依次 `Ok(Event E1)`、`Ok(Event E2)`、`Ok(Event E3)`、`Ok(Event E4)`；读完之后还是 `head() == 3`、`settled() == Some(&Status::Idle)`"
+        },
+        {
+          "name": "settled_none_kept",
+          "given": "`broadcast::channel(2)`；`backlog` 空，`from = 1`；`tx` 先发 seq 1–4 四条事件",
+          "when": "`s = testkit::update_stream(vec![], 1, Some(rx), stopped, 5, None)`；`next()` 两次；再读 `head()`、`settled()`",
+          "then": "`next()` 依次 `Some(Ok(Update::Lagged{resume_from: 1}))`、`None`；之后 `head() == 5`、`settled() == None`（收到 `Lagged`、流结束都不变）"
+        },
+        {
+          "name": "from_beyond_head",
+          "given": "`broadcast::channel(16)`；`backlog` 空（`from` 比 `head + 1` 大时驱动给的就是空的）；`tx` 发 `Event`（seq 4）、`Event`（seq 5）",
+          "when": "`s = testkit::update_stream(vec![], 5, Some(rx), stopped, 3, Some(Status::Idle))`；`next()` 一次；读 `head()`",
+          "then": "`Ok(Event seq 5)`（seq 4 比 `from` 小，丢掉；没有补发的）；`head() == 3`"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test subscribe",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test subscribe",
+      "reqs": [
+        "RT8",
+        "R13"
+      ],
+      "notes": "`UpdateStream::new(backlog, from, live, stopped, head, settled)` 是包内函数，测试经 `testkit::update_stream` 调它（同样的六个参数）。`head()`、`settled()` 原样交回存下的两个值，整个流的生命期里不变。用例里没写明的参数：`stopped` 是新的空 `Arc<OnceLock<String>>`，`head` 传 1，`settled` 传 `None`；写了 `tx` 发东西的，`live` 是 `Some(rx)`。`next_from` 初值 `max(from, 1)`。补发只看 `backlog`，不自己查日志；快照和订阅的原子性由驱动卡的 `Core::subscribe` 保证，不在本卡。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。"
+    },
+    {
+      "id": "P1-R04",
+      "title": "CallModel 执行器：把视图换成发给模型的消息、转发增量和重试提示、调 Provider、回 ModelDone 或 ModelFailed",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [
+        "crates/agent-runtime/src/effects/model.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/exec_model.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#model",
+        "docs/04-spec/05-runtime-driver.md#effect-ctx",
+        "docs/04-spec/05-runtime-driver.md#once",
+        "docs/04-spec/04-runtime-contracts.md#provider",
+        "docs/04-spec/05-runtime-driver.md#diagnostics"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/view.rs"
+      ],
+      "cases": [
+        {
+          "name": "done_maps_fields",
+          "given": "`ctx = testkit::effect_ctx(MemEnv, MemStore)`，`ctx.log = [SessionStarted(seq 1), Inbound(seq 2, origin User, [Text \"hi\"])]`，`ctx.model = \"fake\"`，`ctx.system = \"SYS\"`；`ctx.provider` = `FakeProvider [Respond{deltas: [], response{content: [Text \"hello\"], stop: EndTurn, usage: U, served_by: \"fake-1\"}}]`",
+          "when": "`model(ctx, Effect::CallModel{epoch: 2, upto: 2})`",
+          "then": "回 `ModelDone{epoch: 2, upto: 2, content: [Text \"hello\"], stop: EndTurn, usage: U, model: \"fake\", served_by: \"fake-1\", labels: 空}`；`requests().len() == 1`，那个请求 `system == \"SYS\"`、`tools == []`、`messages == [Inbound{seq: 2, origin: User, content: [Text \"hi\"]}]`；`remaining() == 0`"
+        },
+        {
+          "name": "deltas_forwarded",
+          "given": "同 `done_maps_fields`，但 `deltas = [Text \"he\", Thinking \"t\", Text \"llo\"]`；调之前 `rx = ctx.updates.subscribe()`",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "`rx` 依次收到 `Progress::ModelDelta{text: \"he\", thinking: false}`、`{\"t\", true}`、`{\"llo\", false}`；回 `ModelDone`"
+        },
+        {
+          "name": "retry_warning_and_diag",
+          "given": "`deltas = [Retry{attempt: 1, class: Transient, delay_ms: 1500}, Retry{attempt: 2, class: Overloaded, delay_ms: 250}]`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "`rx` 收到 `Progress::Warning{message: \"model call failed (Transient); retrying in 1.5s (attempt 1)\"}`、`Warning{\"model call failed (Overloaded); retrying in 0.3s (attempt 2)\"}`；诊断里有 `model retry: attempt 1, class Transient, delay 1500 ms` 和 `model retry: attempt 2, class Overloaded, delay 250 ms`"
+        },
+        {
+          "name": "provider_error",
+          "given": "`FakeProvider [Fail{ModelError{class: Overloaded, message: \"busy\", usage: Some(U)}}]`",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "回 `ModelFailed{epoch: 2, class: Overloaded, message: \"busy\", usage: Some(U)}`"
+        },
+        {
+          "name": "provider_panic",
+          "given": "测试里的 `PanicProvider`，`stream` 里 `panic!(\"boom\")`",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "回 `ModelFailed{epoch: 2, class: Invalid, message: \"the provider panicked: boom\", usage: None}`"
+        },
+        {
+          "name": "messages_mapping",
+          "given": "`ctx.log`：SessionStarted(1)；Inbound(2, [Text \"a\", Ref{blob{hash: \"h\", len: 10, media_type: \"text/plain\"}, preview: Some(\"pre\")}, Ref{同一个 blob, preview: None}, Gone{Redacted}, Gone{NotKept}])；AssistantMessage(3, [ToolCall{id \"c3_0\", name \"t\"}, ToolCall{id \"c3_1\", name \"t\"}])；ToolResult(c3_0, Denied, [])；ToolResult(c3_1, Unknown, [Text \"n\"])",
+          "when": "`model(ctx, CallModel{epoch: 2, upto: 5})`（`FakeProvider` 回一次 `Respond`）",
+          "then": "请求的 `messages` 里 Inbound 的内容是 `[Text \"a\", Text \"pre\\n[full content: blob:h, 10 bytes; read it with the read tool]\", Text \"[full content: blob:h, 10 bytes; read it with the read tool]\", Text \"[content removed by a filter]\", Text \"[content was too large to keep]\"]`；c3_0 的结果内容 `[Text \"[The call was not run: permission was denied.]\"]`；c3_1 的是 `[Text \"[The call was started, but its outcome is unknown. It may or may not have taken effect. Check before retrying.]\", Text \"n\"]`"
+        },
+        {
+          "name": "tools_sorted",
+          "given": "`ctx.tools` 放两个 `FakeTool`：`b`、`a`",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "请求的 `tools` 名字依次 `a`、`b`，`description` 是 `fake tool a`、`fake tool b`"
+        },
+        {
+          "name": "until_cancelled",
+          "given": "`FakeProvider [UntilCancelled]`；`ctx.cancel` 来自测试的 `CancelSource`",
+          "when": "调用中途 `source.cancel()`",
+          "then": "回 `ModelFailed{epoch: 2, class: Cancelled, message: \"cancelled\", usage: None}`；`remaining() == 0`"
+        },
+        {
+          "name": "cancel_grace_expires",
+          "given": "`start_paused`；`FakeProvider [Hang]`（`stream` 永远不回，不看取消）；`ctx.abort_grace_ms = 2000`",
+          "when": "开始后 `source.cancel()`",
+          "then": "暂停的时钟走过 2000 ms 后回 `ModelFailed{epoch: 2, class: Cancelled, message: \"cancelled\", usage: None}`；不到 2000 ms 不回；`remaining() == 0`"
+        },
+        {
+          "name": "diagnostics_lines",
+          "given": "`start_paused`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）；`FakeProvider` 回一次 `Respond`",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "诊断正好两行：`effect start model epoch=2 upto=2`、`effect done model epoch=2 upto=2 -> ModelDone in 0 ms`"
+        },
+        {
+          "name": "images_loaded",
+          "given": "`store = MemStore`，`store.create(\"test-session\")`；`r = Blobs::new(store, \"test-session\").put(b\"PNGDATA\", \"image/png\")`（`r` 是 `BlobRef{hash: sha256(\"PNGDATA\"), len: 7, media_type: \"image/png\"}`）；`events = [SessionStarted(seq 1), Inbound(seq 2, origin User, [Text \"look\", Image{blob: r}])]`，`store.append(\"test-session\", 0, &events)`（`Blobs::get` 只读日志里引用过的块，所以要真的追加进 Store）；`ctx = testkit::effect_ctx(MemEnv, store)`，`ctx.log = events`；`FakeProvider [Respond{content: [Text \"ok\"], stop: EndTurn}]`；`ctx.entry.caps.images = true`",
+          "when": "`model(ctx, CallModel{epoch: 2, upto: 2})`",
+          "then": "回 `ModelDone`；`requests()[0].images` 正好一项：键 `r.hash`，值的字节是 `PNGDATA`；`requests()[0].messages == [Inbound{seq: 2, origin: User, content: [Text \"look\", Image{blob: r}]}]`（`Image` 块原样）"
+        },
+        {
+          "name": "images_skipped_when_unsupported",
+          "given": "`store = MemStore`，`store.create(\"test-session\")`；`r = Blobs::new(store, \"test-session\").put(b\"PNGDATA\", \"image/png\")`（`r` 是 `BlobRef{hash: sha256(\"PNGDATA\"), len: 7, media_type: \"image/png\"}`）；`events = [SessionStarted(seq 1), Inbound(seq 2, origin User, [Text \"look\", Image{blob: r}])]`，`store.append(\"test-session\", 0, &events)`（`Blobs::get` 只读日志里引用过的块，所以要真的追加进 Store）；`ctx = testkit::effect_ctx(MemEnv, store)`，`ctx.log = events`；`FakeProvider [Respond{content: [Text \"ok\"], stop: EndTurn}]`；`ctx.entry.caps.images = false`（`effect_ctx` 的默认）",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "回 `ModelDone`；`requests()[0].images` 是空表；`messages` 同 `images_loaded`"
+        },
+        {
+          "name": "image_missing",
+          "given": "同 `images_loaded`，但不调 `put`，`Image` 块的 `blob` 是 `BlobRef{hash: <64 个字符 \"0\">, len: 4, media_type: \"image/png\"}`（日志里引用了，Store 里没有这个内容块）；`ctx.entry.caps.images = true`",
+          "when": "`model(ctx, CallModel{2, 2})`",
+          "then": "回 `ModelDone{content: [Text \"ok\"], ..}`（调用照常发）；`requests().len() == 1`；`requests()[0].images` 是空表（`Blobs::get` 回 `Gone`，不放进表、不报错）"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_model",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test exec_model",
+      "reqs": [
+        "R10"
+      ],
+      "notes": "直接构造 effect 调 `agent_runtime::effects::model::model`，检查回来的输入，不经驱动。上下文用 `testkit::effect_ctx(env, store)`，按用例改字段。`pub(crate) fn messages(ctx, upto)` 也在本文件，`Prepare` 执行器要用；`pub(crate) async fn load_images(blobs, entry, messages)` 也在本文件，`LiveModelLink`（`links.rs`）要用，规矩见 `05-runtime-driver.md#model` 第 3 步后面那段。`stream` 里 panic 的 Provider 测试里自己写（`PanicProvider`，只为 `provider_panic`）。日志里的事件在测试里直接造（`Event{v, seq, at_ms, body}`），ToolResult 要有前面那条带 ToolCall 的 AssistantMessage，视图（内核的 `view`）才认。增量转发：Provider 做完后不等待地把 `rx` 里已到的取完再回，不能等通道关。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。"
+    },
+    {
+      "id": "P1-R05",
+      "title": "Gate 执行器：找调用、查工具和参数、inspect、解析路径、换 Keyed 键、过钩子 2 取最严、回 Gated",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [
+        "crates/agent-runtime/src/effects/gate.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/exec_gate.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#gate",
+        "docs/04-spec/05-runtime-driver.md#hooks",
+        "docs/04-spec/05-runtime-driver.md#effect-ctx",
+        "docs/04-spec/04-runtime-contracts.md#tool",
+        "docs/04-spec/04-runtime-contracts.md#extension"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "allow_no_ext_canonical_path",
+          "given": "`ctx.log` 里 AssistantMessage(seq 3, stop ToolUse, [ToolCall{id \"c3_0\", name \"t\", args {\"p\": \"a.txt\"}, raw: None}])；`ctx.env = MemEnv::new(\"/w\")`；`ctx.tools` 有 `FakeTool t`，`FakeInspect::Info(CallInfo{concurrency: Shared, effect: ReadOnly, paths: [{path: \"a.txt\", access: Read}], summary: \"read a.txt\"})`；没有扩展",
+          "when": "`gate(ctx, Effect::Gate{epoch: 3, calls: [\"c3_0\"], approved: []})`",
+          "then": "回 `Gated{epoch: 3, outcomes: [GateItem{call: \"c3_0\", outcome: Allow{info: CallInfo{concurrency: Shared, effect: ReadOnly, paths: [{path: \"/w/a.txt\", access: Read}], summary: \"read a.txt\"}, reason: \"\"}}]}`"
+        },
+        {
+          "name": "unknown_call_and_tool",
+          "given": "日志里 AssistantMessage(3, [ToolCall{\"c3_0\", name \"x\"}])；`ctx.tools` 里没有 `x`",
+          "when": "`Gate{3, calls: [\"c9_9\", \"c3_0\"], approved: []}`",
+          "then": "`outcomes` 依次 `Invalid{error: \"unknown call: c9_9\"}`、`Invalid{error: \"unknown tool: x\"}`"
+        },
+        {
+          "name": "raw_args",
+          "given": "两条助手消息：(3, stop MaxTokens, [ToolCall{\"c3_0\", \"t\", args Null, raw Some(\"{\\\"p\\\":\")}])、(5, stop ToolUse, [ToolCall{\"c5_0\", \"t\", raw Some(\"x\")}])",
+          "when": "`Gate{5, calls: [\"c3_0\", \"c5_0\"]}`",
+          "then": "依次 `Invalid{\"the output hit the token limit before the arguments were complete; send the call again in smaller pieces\"}`、`Invalid{\"the arguments are not valid JSON\"}`；`FakeTool` 的 `inspect` 没被调（用 `FakeInspect::Panic` 配，结果里没有 panic 那句）"
+        },
+        {
+          "name": "inspect_error_and_panic",
+          "given": "工具 `e` 是 `FakeInspect::Error(\"bad p\")`，工具 `p` 是 `FakeInspect::Panic`",
+          "when": "两个调用一起 `Gate`",
+          "then": "依次 `Invalid{\"bad p\"}`、`Invalid{\"the tool panicked while checking the arguments: FakeTool p: scripted inspect panic\"}`"
+        },
+        {
+          "name": "resolve_errors",
+          "given": "`MemEnv::with_ro_roots(\"/w\", [\"/w/ro\"])`；工具报 `paths: [{\"../etc/x\", Read}]` 的一个调用、报 `[{\"ro/f\", Write}]` 的一个调用",
+          "when": "`Gate` 两个调用",
+          "then": "依次 `Invalid{\"path is outside the allowed roots: ../etc/x\"}`、`Invalid{\"path is in a read-only root: ro/f\"}`"
+        },
+        {
+          "name": "keyed_key_rewritten",
+          "given": "`MemEnv::new(\"/w\")`；`FakeTool k`，`FakeInspect::Info(CallInfo{concurrency: Keyed{key: \"Src/A.rs\"}, effect: LocalWrite, paths: [{\"Src/A.rs\", Write}], summary: \"edit\"})`；另一个 `FakeTool o`，`Keyed{key: \"lock-1\"}`、同样的 paths",
+          "when": "`Gate` 两个调用",
+          "then": "第一个 `Allow`，`info.paths == [{\"/w/Src/A.rs\", Write}]`，`info.concurrency == Keyed{key: \"/w/src/a.rs\"}`；第二个的 `concurrency` 还是 `Keyed{key: \"lock-1\"}`"
+        },
+        {
+          "name": "strictest_wins",
+          "given": "`ctx.extensions = [e1, e2]`（`FixtureExt`，`timeout_ms` 30000）：e1 答 `Allow{reason: \"ok1\"}`，e2 答 `Ask{reason: \"check\"}`；用例 1 的调用",
+          "when": "`Gate{3, [\"c3_0\"], approved: []}`；再 `approved: [\"c3_0\"]`；再把 `ctx.ask` 设成 `AskMode::Deny`、`approved: []`",
+          "then": "依次 `Ask{reason: \"check\", summary: \"read a.txt\"}`、`Allow{info, reason: \"check\"}`、`Deny{reason: \"approval is not available in this session\"}`；e2 的 `tool_views()[0].info.paths == [{\"/w/a.txt\", Read}]`"
+        },
+        {
+          "name": "deny_stops_chain",
+          "given": "e1 答 `Deny{reason: \"no\"}`，e2 默认",
+          "when": "`Gate` 用例 1 的调用",
+          "then": "`Deny{reason: \"no\"}`；e1 的 `hook_calls() == [BeforeTool]`；e2 的 `hook_calls()` 是空的"
+        },
+        {
+          "name": "hook_error_and_timeout",
+          "given": "`start_paused`；e1 `fail: [BeforeTool]`；另一次 e2 `hang: [BeforeTool]`、`timeout_ms` 1000",
+          "when": "各 `Gate` 一次",
+          "then": "`Deny{reason: \"extension e1: before_tool failed: fixture e1: before_tool failed\"}`；`Deny{reason: \"extension e2: before_tool timed out after 1000 ms\"}`"
+        },
+        {
+          "name": "edited_args_reinspect",
+          "given": "日志在 AssistantMessage(3, [ToolCall{\"c3_0\", \"t\", args {\"p\": \"a.txt\"}, raw: Some(\"x\")}]) 之后有 `Resumed{cause: Approval{of: 4, decisions: [CallDecision{call: \"c3_0\", decision: Approve{edited_args: Some({\"p\": \"b.txt\"})}}]}}`；`ctx.extensions = [e1]` 默认",
+          "when": "`Gate{3, [\"c3_0\"], approved: [\"c3_0\"]}`",
+          "then": "`Allow{..}`（改过参数就不看 `raw`）；e1 的 `tool_views()[0].args == {\"p\": \"b.txt\"}`"
+        },
+        {
+          "name": "cancel_grace",
+          "given": "`start_paused`；e1 `hang: [BeforeTool]`、`timeout_ms` 30000；`abort_grace_ms` 2000",
+          "when": "开始后 `source.cancel()`",
+          "then": "2000 ms 后回 `Gated{3, [GateItem{\"c3_0\", Invalid{error: \"cancelled\"}}]}`"
+        },
+        {
+          "name": "diagnostics_lines",
+          "given": "`start_paused`；e1 默认；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`Gate` 用例 1 的调用",
+          "then": "诊断依次 `effect start gate epoch=3 calls=1`、`hook e1 before_tool ok in 0 ms`、`effect done gate epoch=3 calls=1 -> Gated in 0 ms`"
+        },
+        {
+          "name": "env_error_text",
+          "given": "六个值：`OutsideRoot{path: \"p\"}`、`ReadOnly{path: \"p\"}`、`NotFound{path: \"p\"}`、`Unavailable{message: \"m\"}`、`Spawn{message: \"m\"}`、`Io{message: \"m\"}`",
+          "when": "每个调 `to_string()`",
+          "then": "依次等于 `path is outside the allowed roots: p`、`path is in a read-only root: p`、`path not found: p`、`the environment is unavailable: m`、`could not start a process: m`、`i/o error: m`（这六句是 `EnvError` 的 `Display` 给的，`traits.rs` 里的真代码；闸门第 3.3 步只写 `e.to_string()`，不另写匹配）"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_gate",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test exec_gate",
+      "reqs": [
+        "R6",
+        "R11",
+        "RT4",
+        "RT12"
+      ],
+      "notes": "直接构造 effect 调 `agent_runtime::effects::gate::gate`，不经驱动，不要真内核。`pub(crate) fn find_call(log, call)` 放在本文件（`Exec` 执行器也用），返回工具名、有效参数（最后一个 `Approve{edited_args: Some}`）、`raw`、是否改过、助手消息的 `stop`。钩子 2 的 `HookCtx.state` 是 `ctx.state`。`resolve` 报错时 `Invalid.error` 就是 `e.to_string()`（`EnvError` 的 `Display`），本卡不另写这六句。`ExtSlot{name, ext, timeout_ms}` 直接用字面量造。路径的规范写法照 `MemEnv` 的文档注释（只按字面处理）。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。 用例里的 `AssistantMessage(seq 3, stop ToolUse, [ToolCall{..}])`、`AssistantMessage(3, [..])` 是简写：真的事件是 `Event{v: LOG_VERSION, seq: 3, at_ms: <任意>, body: EventBody::AssistantMessage{content, stop, model, upto, labels}}`，`EventBody::AssistantMessage` 的字段只有 `content`、`stop`、`model`、`upto`、`labels` 五个（`event.rs`，没有 `usage`）；`stop` 没写是 `ToolUse`，`model` 填 `\"fake\"`，`upto` 填 `seq - 1`，`labels` 填 `Labels::default()`；`ToolCall` 块是 `Block::ToolCall{id: CallId(\"c3_0\".to_string()), name, args, raw}`，`raw` 没写是 `None`。测试从包的根导入：`agent_runtime::{EffectCtx, ExtSlot, ToolSlot, AskMode, Verdict, EnvError, CancelSource, Tool}`，别的要用的类型也一样从根导入（`lib.rs` 里 `effect_ctx`、`runtime`、`traits`、`handles` 都是私有模块，写这些路径编不过；`Tool` 要引进来才能调 `spec()`）；只有 `gate` 本身经 `agent_runtime::effects::gate::gate` 调。"
+    },
+    {
+      "id": "P1-R06",
+      "title": "Exec 执行器和内容入口：跑工具、转进度、遮盖 → 截断 → 存全文、改过参数加一句、回 ToolDone",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [
+        "crates/agent-runtime/src/effects/exec.rs",
+        "crates/agent-runtime/src/ingest.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/exec_tool.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#exec",
+        "docs/04-spec/05-runtime-driver.md#ingest",
+        "docs/04-spec/05-runtime-driver.md#hooks",
+        "docs/04-spec/05-runtime-driver.md#effect-ctx",
+        "docs/04-spec/04-runtime-contracts.md#tool"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/truncate.rs",
+        "crates/agent-runtime/src/effects/gate.rs"
+      ],
+      "cases": [
+        {
+          "name": "ok_with_progress_and_usage",
+          "given": "日志里 AssistantMessage(3, [ToolCall{\"c3_0\", \"t\", args {\"p\": 1}}])；`FakeTool t` 一次 `FakeRun{progress: [\"a\", \"b\"], usage: Some(U), action: Return{Ok{content: [Text \"done\"], labels: 空}}}`；调之前 `rx = ctx.updates.subscribe()`",
+          "when": "`exec(ctx, Effect::Exec{call: \"c3_0\"})`",
+          "then": "回 `ToolDone{call: \"c3_0\", outcome: Ok{content: [Text \"done\"], labels: 空}, usage: Some(U)}`；`runs() == [(\"c3_0\", {\"p\": 1})]`；`rx` 收到 `Progress::ToolOutput{call: \"c3_0\", text: \"a\"}`、`{\"c3_0\", \"b\"}`；`remaining() == 0`"
+        },
+        {
+          "name": "redacts_drops_progress",
+          "given": "同 `ok_with_progress_and_usage`，但 `ctx.redacts = true`",
+          "when": "`exec`",
+          "then": "回的 `ToolDone` 和 `ok_with_progress_and_usage` 的一样；`rx` 没收到任何 `ToolOutput`"
+        },
+        {
+          "name": "truncate_and_store_full",
+          "given": "工具回 `Ok{[Text 全文]}`，全文 = 2100 行 `line <i>\\n`；`ctx.truncate` 默认 2000 行、51200 字节",
+          "when": "`exec`",
+          "then": "`content == [Text{text: agent_kernel::truncate(全文, &ctx.truncate, HeadTail).text}, Ref{blob: r, preview: None}]`；`r.len == 全文字节数`、`r.media_type == \"text/plain\"`；`store.get_blob` 读出全文"
+        },
+        {
+          "name": "blob_too_large",
+          "given": "`MemStore::with_blob_limits(100, 1000000)`，全文同 `truncate_and_store_full`",
+          "when": "`exec`",
+          "then": "`content == [Text 截断后的, Gone{reason: NotKept}]`"
+        },
+        {
+          "name": "blob_quota",
+          "given": "`MemStore::with_blob_limits(1000000, 10)`，全文同 `truncate_and_store_full`",
+          "when": "`exec`",
+          "then": "`outcome == Error{content: [Text \"the session's blob quota (10 bytes) is used up\"]}`"
+        },
+        {
+          "name": "before_persist_fail_and_redact",
+          "given": "`ctx.extensions = [e1]`：一次 `fail: [BeforePersist]`；另一次 `redact: true`；工具回 `Ok{[Text \"secret\", Text \"x\"]}`",
+          "when": "各 `exec` 一次",
+          "then": "第一次 `Error{[Text \"output withheld\"]}`；第二次 `Ok{[Gone{Redacted}, Gone{Redacted}]}`；e1 的 `persist_inputs()[0].0 == ContentSource::ToolResult{call: \"c3_0\", name: \"t\"}`"
+        },
+        {
+          "name": "tool_panic_unknown",
+          "given": "`FakeRun{usage: Some(U), action: Panic}`",
+          "when": "`exec`",
+          "then": "`ToolDone{outcome: Unknown{note: \"the tool panicked: FakeTool t: scripted panic (call 1)\"}, usage: Some(U)}`"
+        },
+        {
+          "name": "cancel_grace_and_until_cancelled",
+          "given": "`start_paused`；一次 `IgnoreCancel`；另一次 `UntilCancelled{outcome: Ok{[Text \"stopped\"]}}`；`abort_grace_ms` 2000",
+          "when": "各 `exec`，开始后 `source.cancel()`",
+          "then": "第一次 2000 ms 后 `Unknown{note: \"the tool did not stop within 2000 ms after it was cancelled\"}`；第二次立刻 `Ok{[Text \"stopped\"]}`"
+        },
+        {
+          "name": "edited_args_note_sorted_keys",
+          "given": "日志在助手消息之后有 `Resumed{Approval{decisions: [CallDecision{\"c3_0\", Approve{edited_args: Some({\"b\": 2, \"a\": 1})}}]}}`；一次 `Return{Ok{[Text \"x\"]}}`；另一次 `Panic`",
+          "when": "各 `exec` 一次",
+          "then": "第一次 `Ok{[Text \"[The approver changed the arguments to: {\\\"a\\\":1,\\\"b\\\":2}]\", Text \"x\"]}`，`runs()[0].1 == {\"a\": 1, \"b\": 2}`；第二次 `Unknown{note: \"[The approver changed the arguments to: {\\\"a\\\":1,\\\"b\\\":2}]\\nthe tool panicked: FakeTool t: scripted panic (call 1)\"}`"
+        },
+        {
+          "name": "unknown_tool",
+          "given": "助手消息里调的工具 `x` 不在 `ctx.tools`",
+          "when": "`exec(ctx, Exec{call: \"c3_0\"})`",
+          "then": "`ToolDone{call: \"c3_0\", outcome: Error{content: [Text \"unknown tool: x\"]}, usage: None}`"
+        },
+        {
+          "name": "diagnostics_lines",
+          "given": "`start_paused`；工具回 `Ok`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`exec`",
+          "then": "诊断依次 `effect start exec call=c3_0`、`effect done exec call=c3_0 -> ToolDone in 0 ms`"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_tool",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test exec_tool",
+      "reqs": [
+        "RT9",
+        "R8",
+        "R10",
+        "RT10",
+        "VW8",
+        "D1",
+        "SEC1"
+      ],
+      "notes": "直接构造 effect 调 `agent_runtime::effects::exec::exec`，不经驱动。`ingest` 是 `pub(crate)`，经 `exec` 测；`send`、注入两处用法由驱动卡、Prepare 卡测。找调用和有效参数用 `effects::gate::find_call`（所以要 Gate 卡先做完）。用量在 `run` 之前从 `ToolCtx` 留一个句柄，panic、超时后也读得到。工具在 `run` 返回后不许留着 `ToolCtx` 的克隆。改过参数那一句的 JSON 是 `serde_json::to_string`，工作区没开 `preserve_order`，对象的键按字典序。期望的截断文字用内核的 `agent_kernel::truncate` 在测试里算，不手写。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。"
+    },
+    {
+      "id": "P1-R07",
+      "title": "Prepare 执行器：调压缩器、钩子 1 注入（origin 换成扩展）、注入的内容过内容入口、回 Prepared 或 PrepareFailed",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [
+        "crates/agent-runtime/src/effects/prepare.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/exec_prepare.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#prepare",
+        "docs/04-spec/04-runtime-contracts.md#compactor",
+        "docs/04-spec/04-runtime-contracts.md#ctx",
+        "docs/04-spec/05-runtime-driver.md#hooks",
+        "docs/04-spec/05-runtime-driver.md#once"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/effects/model.rs",
+        "crates/agent-runtime/src/ingest.rs",
+        "crates/agent-kernel/src/view.rs",
+        "crates/agent-kernel/src/evolve.rs"
+      ],
+      "cases": [
+        {
+          "name": "no_compaction_no_ext",
+          "given": "`ctx.log = [SessionStarted(1), Inbound(2, [Text \"hi\"]), Usage(3, call None, U0)]`；`ctx.state = Arc::new(s)`，`s` = 从 `State::new()` 起把 `ctx.log` 的三条依次 `agent_kernel::evolve(s, &e)` 折叠出的状态（`s.last_seq == 3`）；`fc = Arc::new(FakeCompactor::new(vec![Ok(None)]))`，`ctx.compactor = fc.clone()`",
+          "when": "`prepare(ctx, Effect::Prepare{epoch: 2, force: false, cuts: [2]})`",
+          "then": "回 `Prepared{epoch: 2, force: false, injected: [], compaction: None, usage: None}`；`fc.calls() == [CompactCall{session: \"test-session\", cuts: [2], force: false, view: <messages(&ctx, 3) 的结果，一条 Inbound>, usage: Some(U0)}]`"
+        },
+        {
+          "name": "compaction_done",
+          "given": "压缩器回 `Ok(Some(CompactionDraft{upto: 2, summary: [Text \"s\"], usage: Some(U)}))`",
+          "when": "`prepare(ctx, Prepare{2, true, [2]})`",
+          "then": "`Prepared{epoch: 2, force: true, injected: [], compaction: Some(Compaction{upto: 2, summary: [Text \"s\"], labels: 空}), usage: Some(U)}`"
+        },
+        {
+          "name": "compactor_error_skips_hooks",
+          "given": "压缩器回 `Err(CompactError{message: \"too big\", usage: Some(U)})`；`ctx.extensions = [e1]`",
+          "when": "`prepare`",
+          "then": "`PrepareFailed{epoch: 2, message: \"compaction failed: too big\", usage: Some(U)}`；e1 的 `hook_calls()` 是空的"
+        },
+        {
+          "name": "compactor_panic",
+          "given": "压缩器 `panic!(\"kaboom\")`",
+          "when": "`prepare`",
+          "then": "`PrepareFailed{epoch: 2, message: \"the compactor panicked: kaboom\", usage: None}`"
+        },
+        {
+          "name": "inject_origin_and_order",
+          "given": "e1 `inject: [InboundDraft{origin: User, content: [Text \"n1\"], labels: 空}]`，e2 `inject: [{origin: User, [Text \"n2\"]}]`；压缩器 `Ok(None)`",
+          "when": "`prepare`",
+          "then": "`injected == [{origin: Extension{name: \"e1\"}, content: [Text \"n1\"]}, {origin: Extension{name: \"e2\"}, content: [Text \"n2\"]}]`；e1、e2 的 `hook_calls()` 都是 `[BeforeModel, BeforePersist, BeforePersist]`；e1 的 `persist_inputs()[0].0 == ContentSource::Inbound{origin: Extension{name: \"e1\"}}`"
+        },
+        {
+          "name": "hook1_fail_keeps_usage",
+          "given": "压缩器回 `Ok(Some(CompactionDraft{upto: 2, summary: [Text \"s\"], usage: Some(U)}))`；e1 `fail: [BeforeModel]`，e2 默认",
+          "when": "`prepare`",
+          "then": "`PrepareFailed{epoch: 2, message: \"extension e1: before_model failed: fixture e1: before_model failed\", usage: Some(U)}`；e2 的 `hook_calls()` 是空的"
+        },
+        {
+          "name": "hook1_timeout",
+          "given": "`start_paused`；e1 `hang: [BeforeModel]`、`timeout_ms` 1000",
+          "when": "`prepare`",
+          "then": "1000 ms 后 `PrepareFailed{epoch: 2, message: \"extension e1: before_model timed out after 1000 ms\", usage: None}`"
+        },
+        {
+          "name": "injected_withheld",
+          "given": "e1 `inject` 一条、`fail: [BeforePersist]`",
+          "when": "`prepare`",
+          "then": "`PrepareFailed{epoch: 2, message: \"extension e1: before_persist failed: fixture e1: before_persist failed\", usage: None}`"
+        },
+        {
+          "name": "injected_not_truncated",
+          "given": "e1 注入一条 3000 行的 `Text`",
+          "when": "`prepare`",
+          "then": "`injected[0].content` 和注入的一样（没有 `Ref`），`store` 里没有存内容块"
+        },
+        {
+          "name": "compactor_calls_model",
+          "given": "`ctx.model_caller` 是测试里的工厂：记下被调次数，返回 `testkit::model_caller(FakeProvider [Respond{content: [Text \"sum\"]}])`；压缩器在 `maybe_compact` 里 `ctx.model.call(None, \"S\".into(), vec![])`，记下结果，回 `Ok(None)`",
+          "when": "`prepare`",
+          "then": "工厂被调 1 次；压缩器拿到的回答 `content == [Text \"sum\"]`；那个 `FakeProvider` 的 `remaining() == 0`"
+        },
+        {
+          "name": "cancel_grace",
+          "given": "`start_paused`；压缩器永远不回；`abort_grace_ms` 2000",
+          "when": "开始后 `source.cancel()`",
+          "then": "2000 ms 后 `PrepareFailed{epoch: 2, message: \"cancelled\", usage: None}`"
+        },
+        {
+          "name": "usage_before_last_compaction_ignored",
+          "given": "`U9` = `Usage{model: \"m\", served_by: \"m\", input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, context_used: 900, context_window: 1000, cost_micros: 0, call: None}`，`U1` = `U9` 只把 `context_used` 换成 100。两份日志，各配一个新的 `fc = Arc::new(FakeCompactor::new(vec![Ok(None)]))`（`ctx.compactor = fc.clone()`），`ctx.state` 照用例 `no_compaction_no_ext` 的做法由 `ctx.log` 折叠出来：甲 `ctx.log = [SessionStarted(1), Inbound(2, [Text \"hi\"]), Usage(3, U9), Compacted(4, upto 2, summary [Text \"s\"])]`，`Compacted` 之后没有别的 `Usage`；乙 `ctx.log` = 甲的四条再接一条 `Usage(5, U1)`",
+          "when": "两份日志各 `prepare(ctx, Effect::Prepare{epoch: 2, force: false, cuts: [2]})` 一次",
+          "then": "两次都回 `Prepared{epoch: 2, force: false, injected: [], compaction: None, usage: None}`，`fc.calls().len() == 1`；甲：`fc.calls()[0].usage == None`（往前找先碰到 `Compacted`，seq 3 那条不算）；乙：`fc.calls()[0].usage == Some(U1)`"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_prepare",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test exec_prepare",
+      "reqs": [
+        "R6",
+        "R7",
+        "R21",
+        "SEC9"
+      ],
+      "notes": "直接构造 effect 调 `agent_runtime::effects::prepare::prepare`，不经驱动。用例里写“压缩器回 X”的，就是 `ctx.compactor = Arc::new(FakeCompactor::new(vec![X]))`（按脚本回、`calls()` 记下收到的 `CompactCall`）；没写压缩器的用 `effect_ctx` 默认的（总回 `Ok(None)`）。`FakeCompactor` 做不到的三种测试里自己写，只为对应的用例：`compactor_panic` 的会 panic 的、`compactor_calls_model` 的调 `ctx.model` 的、`cancel_grace` 的永远不回的。视图用 `effects::model::messages`，注入的内容用 `ingest`（所以要 CallModel 卡和 Exec 卡先做完）。钩子 1 的 `HookCtx.state` 是 `ctx.state`。`PrepareFailed.usage`：压缩成功后的失败带压缩的 `usage`，压缩器自己失败带 `CompactError.usage`。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。"
+    },
+    {
+      "id": "P1-R08",
+      "title": "装配：按名字取工具和扩展、每个扩展 assemble、拼系统提示词、定工具清单和 emit 的 owner",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [
+        "crates/agent-runtime/src/assemble.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/assemble.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#assemble",
+        "docs/04-spec/04-runtime-contracts.md#extension",
+        "docs/04-spec/04-runtime-contracts.md#ctx"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/registry.rs"
+      ],
+      "cases": [
+        {
+          "name": "table_tools_and_prompt",
+          "given": "`registry.tools` 有 `read` → `FakeTool read`；`prompts` 有 `system` = `\"You are X.\\n\"`；`names.tools = [\"read\"]`，没有扩展",
+          "when": "`testkit::assemble(&registry, &prompts, &BTreeMap::new(), &\"s1\", &names, env, &[], &[])`（倒数第二个是 `ro_roots`，最后一个是 `log`，都是空的）",
+          "then": "`system == \"You are X.\\n\\n# Tools\\n\\n- read: fake tool read\"`；`tools` 的键 `[\"read\"]`；`owners == {\"read\": \"read\"}`；`redacts == false`"
+        },
+        {
+          "name": "unknown_names",
+          "given": "分别：`names.tools = [\"nope\"]`；`names.extensions = [\"nope\"]`；`prompts` 里没有 `system`",
+          "when": "各 `assemble` 一次",
+          "then": "依次 `Err(UnknownName{table: \"tools\", name: \"nope\"})`、`Err(UnknownName{table: \"extensions\", name: \"nope\"})`、`Err(UnknownName{table: \"prompts\", name: \"system\"})`"
+        },
+        {
+          "name": "extension_parts",
+          "given": "`registry.extensions` 有 `e1` → `FixtureExt e1`，`assembly = {tools: [FakeTool grep], prompt: Some(\"Use grep.\\n\\n\"), redacts: true}`；`names.tools = [\"read\"]`、`names.extensions = [\"e1\"]`；`prompts.system = \"SYS\"`；`ext_config = {\"e1\": {\"timeout_ms\": 5}}`",
+          "when": "`assemble`",
+          "then": "`system == \"SYS\\n\\nUse grep.\\n\\n# Tools\\n\\n- grep: fake tool grep\\n- read: fake tool read\"`；`owners == {\"grep\": \"e1\", \"read\": \"read\"}`；`redacts == true`；e1 的 `assembled()[0].config == {\"timeout_ms\": 5}`"
+        },
+        {
+          "name": "own_events_and_null_config",
+          "given": "`log` = SessionStarted(1)、Custom{owner \"e1\", kind \"k\"}(2)、Custom{owner \"e2\"}(3)、Custom{owner \"e1\", kind \"k2\"}(4)；`ext_config` 空",
+          "when": "`assemble`（只有 e1）",
+          "then": "e1 的 `assembled()[0].own_events` 是 seq 2、4 两条；`config == Json::Null`"
+        },
+        {
+          "name": "bad_extension_names",
+          "given": "分别：注册名 `runtime` 的扩展、`names.extensions = [\"e1\", \"e1\"]`、注册名 `e3` 的值是 `FixtureExt::new(\"other\", ..)`",
+          "when": "各 `assemble` 一次",
+          "then": "依次 `Assemble{name: \"runtime\", message: \"extension name is reserved\"}`、`Assemble{name: \"e1\", message: \"extension is listed twice\"}`、`Assemble{name: \"e3\", message: \"the extension reports a different name: other\"}`"
+        },
+        {
+          "name": "tool_name_taken",
+          "given": "e1 的 `assembly.tools = [FakeTool read]`，`names.tools = [\"read\"]`",
+          "when": "`assemble`",
+          "then": "`Err(Assemble{name: \"e1\", message: \"tool name is already taken: read\"})`"
+        },
+        {
+          "name": "assemble_err_and_panic",
+          "given": "测试里的扩展 `bad`：`assemble` 返回 `Err(ExtError{message: \"no config\"})`；另一个 `boom`：`panic!(\"x\")`",
+          "when": "各 `assemble` 一次",
+          "then": "`Assemble{name: \"bad\", message: \"no config\"}`；`Assemble{name: \"boom\", message: \"the extension panicked: x\"}`"
+        },
+        {
+          "name": "empty_parts_and_first_line",
+          "given": "一次：`system` 是空串、没有工具和扩展；另一次：测试里的工具 `t` 的 `description` 是 `\"Line one\\nLine two\"`，工具 `u` 的是 `\"\\n\"`，`system` 是 `\"S\"`",
+          "when": "各 `assemble` 一次",
+          "then": "第一次 `system == \"\"`；第二次 `system == \"S\\n\\n# Tools\\n\\n- t: Line one\\n- u\"`"
+        },
+        {
+          "name": "ro_roots_reach_extensions",
+          "given": "`registry.extensions` 有 `e1` → `FixtureExt::new(\"e1\", FixturePlan::default())`；`names.extensions = [\"e1\"]`、`names.tools` 空；`prompts.system = \"SYS\"`；`ext_config` 空；`log` 空；`A = PathBuf::from(\"/ro/b\")`、`B = PathBuf::from(\"/ro/a\")`",
+          "when": "`assemble` 两次，各搭一个新的名字表和新的 `e1`：第一次 `ro_roots` 传 `&[A, B]`，第二次传 `&[]`",
+          "then": "两次都 `Ok`；第一次 e1 的 `assembled()[0].ro_roots == [PathBuf::from(\"/ro/b\"), PathBuf::from(\"/ro/a\")]`（顺序不变，不排序）；第二次那个 e1 的 `assembled()[0].ro_roots` 是空的"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test assemble",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test assemble",
+      "reqs": [
+        "R16",
+        "R17",
+        "R18",
+        "SEC7"
+      ],
+      "notes": "测试经 `testkit` 的 `pub use crate::assemble::{assemble, Assembled}` 调。`Assembled.owners`（工具名 → `emit` 的 owner）是要加的字段。每个扩展的 `assemble` 经 `guarded(调用, None)` 调，不设时限。`env` 用 `MemEnv`。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。"
+    },
+    {
+      "id": "P1-R09",
+      "title": "驱动循环：Core、spawn、收信 → decide → 落盘 → 折叠 → 发布（订阅方、钩子 4）→ 派发 effect → 停稳，落盘失败和 panic 时收尾",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [
+        "crates/agent-runtime/src/driver.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/driver.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#effect-ctx",
+        "docs/04-spec/05-runtime-driver.md#once",
+        "docs/04-spec/05-runtime-driver.md#subscribe",
+        "docs/04-spec/05-runtime-driver.md#hooks"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/status.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/wave.rs",
+        "crates/agent-kernel/src/view.rs",
+        "crates/agent-kernel/src/truncate.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/send.rs",
+        "crates/agent-kernel/src/decide/resume.rs",
+        "crates/agent-kernel/src/decide/prepared.rs",
+        "crates/agent-kernel/src/decide/model.rs",
+        "crates/agent-kernel/src/decide/gated.rs",
+        "crates/agent-kernel/src/decide/approval.rs",
+        "crates/agent-kernel/src/decide/tool_done.rs",
+        "crates/agent-kernel/src/decide/cancel.rs",
+        "crates/agent-kernel/src/decide/recover.rs",
+        "crates/agent-kernel/src/decide/custom.rs",
+        "crates/agent-runtime/src/effects/prepare.rs",
+        "crates/agent-runtime/src/effects/model.rs",
+        "crates/agent-runtime/src/effects/gate.rs",
+        "crates/agent-runtime/src/effects/exec.rs",
+        "crates/agent-runtime/src/ingest.rs",
+        "crates/agent-runtime/src/subscribe.rs"
+      ],
+      "cases": [
+        {
+          "name": "plain_chat_golden",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.provider = FakeProvider [Respond{content: [Text \"hello\"], stop: EndTurn}]`",
+          "when": "`session = testkit::spawn_session(ctx, lock, Some(started), vec![], clock)`；`stream = session.subscribe(1)`；`session.send(User \"hi\", None)`",
+          "then": "`send` 返回 `Ok(2)`（接受点：它落的 `Inbound` 是 seq 2）；`stream` 依次：Event seq 1 SessionStarted、seq 2 Inbound、seq 3 AssistantMessage（`upto` 2）、seq 4 Usage、`Settled{status: Idle}`；`store.read(\"s1\", 1)` 正好这 4 条；`remaining() == 0`"
+        },
+        {
+          "name": "publish_then_hook4_then_effects",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.extensions = [e1]`（默认 `FixtureExt`）；`FakeProvider [Respond{content: [Text \"hello\"], stop: EndTurn}]`",
+          "when": "`spawn_session` 后 `send(\"hi\")`，等到 `Settled`",
+          "then": "e1 的 `hook_calls() == [OnEvent, BeforePersist, OnEvent, BeforeModel, OnEvent, OnEvent]`（seq 2 的钩子 4 在 `Prepare` 的钩子 1 之前）；`seen()` 的 seq 依次 1、2、3、4"
+        },
+        {
+          "name": "hook4_blocks_and_hook_failed_once",
+          "given": "`start_paused`；`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；e1 `hang: [OnEvent]`，`ExtSlot.timeout_ms` 1000；`FakeProvider [Respond Text]`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`spawn_session`；`subscribe(1)`；另起任务 `send(\"hi\")`；读流",
+          "then": "日志依次：1 SessionStarted、2 Custom{runtime, hook_failed, {\"ext\": \"e1\", \"hook\": \"on_event\", \"message\": \"timed out after 1000 ms\"}}、3 Inbound、4 hook_failed、5 AssistantMessage、6 Usage、7 hook_failed、8 hook_failed，共 8 条（`hook_failed` 自己的钩子 4 超时只写诊断，不再落事件）；流收到 seq 3 时 e1 的 `hook_calls()` 里还没有 `BeforeModel`；诊断里有 `hook e1 on_event failed in 1000 ms: timed out after 1000 ms`；`send` 返回 `Ok(4)`（接受点含第 10.3 步因它落的 seq 4 `hook_failed`）"
+        },
+        {
+          "name": "settled_each_input_and_dup_request",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`FakeProvider` 回一次 `Respond`",
+          "when": "`spawn_session`；`stream = session.subscribe(1)`；`send(\"hi\", Some(\"r1\"))`，读 `stream` 读到 `Settled`；再 `send(\"hi\", Some(\"r1\"))`",
+          "then": "第一次返回 `Ok(2)`；第二次返回 `Ok(4)`（重复的 `request_id`：接受、不落事件，接受点是原来的最后一条），没有新事件（日志还是 4 条）；流在第二次之后又收到一条 `Settled{status: Idle}`；`requests().len() == 1`"
+        },
+        {
+          "name": "no_settled_for_rejected_alone",
+          "given": "`start_paused`；`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）；`FakeProvider [Respond{content: [Text \"hello\"], stop: EndTurn}]`",
+          "when": "`spawn_session`；`stream = subscribe(1)`；`send(\"hi\")`，读流读到 `Settled`；再 `session.cancel(CancelMode::Graceful)`、`session.resume(ResumeCause::Continue)`；再 `tokio::time::timeout(10 ms, stream.next())`",
+          "then": "`send` 返回 `Ok(2)`，流依次 seq 1、2、3、4 和一条 `Settled{status: Idle}`；`cancel` 返回 `Err(CallError::Rejected(Reject::NothingRunning))`；`resume` 返回 `Err(CallError::Rejected(Reject::NothingToResume))`；读流超时（会话停稳着时被拒的命令不引出 `Settled`，也没有别的更新）；日志还是 4 条；诊断有 `input rejected Cancel: NothingRunning`、`input rejected Resume: NothingToResume`"
+        },
+        {
+          "name": "tool_wave",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`FakeProvider [Respond{[ToolCall{\"c3_0\", \"t\", {\"p\": 1}}], stop: ToolUse}, Respond{[Text \"ok\"], EndTurn}]`；`ctx.tools` 有 `FakeTool t`（`Info(CallInfo{Shared, ReadOnly, paths: [], summary: \"t\"})`，一次 `Return{Ok{[Text \"r\"]}}`）",
+          "when": "`send(\"hi\")`，等 `Settled`",
+          "then": "`runs() == [(\"c3_0\", {\"p\": 1})]`；日志里依次有 AssistantMessage(ToolCall c3_0)、Usage、ToolStarted(c3_0)、ToolResult(c3_0, Ok, [Text \"r\"])、AssistantMessage([Text \"ok\"])、Usage；整个过程只发一次 `Settled`（最后），状态 `Idle`；两个假件 `remaining() == 0`"
+        },
+        {
+          "name": "append_failure_stops",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`",
+          "when": "`spawn_session`；`stream = subscribe(1)`；`store.fail_append(1)`；`send(\"hi\")`",
+          "then": "`send` 返回 `Err(Failed(Stopped{message: \"could not write the session log: Io { message: \\\"MemStore: injected append failure\\\" }\"}))`；`send` 一返回，不让出、不等，立刻 `store.lock(\"s1\")` 就是 `Ok`，拿到的 `WriterLock` 随即丢掉（第 8 步落盘失败时驱动不回复这条命令，回复口随循环体丢掉；`send` 第 3 步等“收尾做完”的信号（第 14.5 步置成 `true`）才返回，那时第 13.2 步已经放锁）；`stream` 交完补的 seq 1 后收到 `Err(Stopped{同一句})`，然后 `None`；`status() == Idle`；之后 `resume(Continue)` 是 `Err(Failed(Stopped{同一句}))`；新的 `subscribe(1)`：`head() == 1`、`settled() == Some(&Status::Idle)`（驱动已停时照标记取：失败之前标记不欠），第一次 `next()` 就是 `Err(Stopped{同一句})`，然后 `None`；`store.lock(\"s1\")` 成功（锁放了）；日志只有 seq 1"
+        },
+        {
+          "name": "store_panic_stops",
+          "given": "同 `append_failure_stops`，但不调 `fail_append`，改成 `spawn_session` 之后 `store.panic_append(1)`（下一次 `append` panic，消息 `MemStore: injected append panic`）；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`subscribe(1)`；`send(\"hi\")`",
+          "then": "`send` 返回 `Err(Failed(Stopped{message: \"the session driver panicked: MemStore: injected append panic\"}))`；流交完补的 seq 1 后收到 `Err(Stopped{同一句})`，然后 `None`；`status() == Idle`；诊断有 `driver stopped: the session driver panicked: MemStore: injected append panic`；`store.lock(\"s1\")` 成功（锁放了）；日志只有 seq 1"
+        },
+        {
+          "name": "stop_while_owed",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.provider = FakeProvider [Respond{content: [Text \"hello\"], stop: EndTurn}]`",
+          "when": "`session = testkit::spawn_session(ctx, lock, Some(started), vec![], clock)`；`stream = session.subscribe(1)`；`store.fail_append(2)`（从现在起第 1 次 `append` 是 `send` 落的 seq 2 `Inbound`，照常；`Prepared` 不落事件，不调 `append`；第 2 次是模型回答那一批 `AssistantMessage`、`Usage`，失败，驱动在一轮中途停下）；`a = session.send(User \"hi\", None)`；读 `stream` 直到 `None`；然后 `s2 = session.subscribe(1)`，读 `s2.head()`、`s2.settled()`，再调两次 `s2.next()`",
+          "then": "`a == Ok(2)`；`stream` 依次：补的 `Event` seq 1 `SessionStarted`、实时的 `Event` seq 2 `Inbound`、`Err(Stopped{message: \"could not write the session log: Io { message: \\\"MemStore: injected append failure\\\" }\"})`、`None`，其间没有 `Settled`；`s2.head() == 2`、`s2.settled() == None`（驱动已停时照标记取：`Inbound` 被接受时置了欠，模型调用在途，停下之前没发过 `Settled`，标记还欠着）；`s2` 的两次 `next()` 依次 `Some(Err(Stopped{同一句}))`、`None`；`status() == Running`（最后一次折叠出的状态：seq 2 `Inbound` 之后）；`store.read(\"s1\", 1)` 只有 seq 1、2 两条；`store.lock(\"s1\")` 成功（锁放了）；`remaining() == 0`"
+        },
+        {
+          "name": "cancel_now_settles_after_stale",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`FakeProvider [UntilCancelled]`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`send(\"hi\")`；等到 `requests().len() == 1`；`cancel(CancelMode::Now)`",
+          "then": "`send` 返回 `Ok(2)`；`cancel` 返回 `Ok(3)`；日志 seq 3 是 `Suspended{Interrupted{Cancelled}}`；被中止的模型调用回来的 `ModelFailed` 被拒（诊断 `input rejected ModelFailed: Stale`），这之后才发 `Settled`，状态是 `Interrupted{cause: Cancelled, of: 3}`；`cancel` 之后到这条之前没有别的 `Settled`；诊断有 `effect abort`；`remaining() == 0`"
+        },
+        {
+          "name": "abort_tool_grace_unknown",
+          "given": "`start_paused`；同 `tool_wave`，但工具一次 `FakeRun{action: IgnoreCancel}`，`FakeProvider` 只有第一个 `Respond`；`abort_grace_ms` 2000",
+          "when": "`send(\"hi\")`；等 `runs().len() == 1`；`cancel(Now)`",
+          "then": "日志：`Suspended{Interrupted{Cancelled}}` 之后，2000 ms 时落 `ToolResult{call: \"c3_0\", status: Unknown}`，内容是 `the tool did not stop within 2000 ms after it was cancelled`；然后 `Settled`"
+        },
+        {
+          "name": "dropped_session_exits",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`spawn_session` 后丢掉 `session`（和它的全部克隆），让出几次",
+          "then": "诊断有 `driver stopped: the session was dropped`；`store.lock(\"s1\")` 成功"
+        },
+        {
+          "name": "start_returns_after_first_step",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`inputs = [CustomEmit{owner: \"runtime\", kind: \"assembly\", data: {\"system\": 1}}]`",
+          "when": "`spawn_session(ctx, lock, Some(started), inputs, clock)` 返回之后立刻 `store.read(\"s1\", 1)`",
+          "then": "已经是 2 条：SessionStarted、Custom{runtime, assembly}；`status() == Idle`；`subscribe(1)` 补出这 2 条；这条订阅 `head() == 2`、`settled() == Some(&Status::Idle)`（第一步做完已停稳，那条 `Settled` 已经发过，不补发）"
+        },
+        {
+          "name": "first_step_append_failure",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）；在 `spawn_session` 之前调 `store.fail_append(1)`（从这时数第 1 次 `append` 就是第一步里直接落的 `SessionStarted`）",
+          "when": "`r = testkit::spawn_session(ctx, lock, Some(started), vec![], clock)`；`r` 一返回，不让出、不等，立刻依次 `store.lock(\"s1\")`、`store.read(\"s1\", 1)`、`lines()`",
+          "then": "`r` 是 `Err(e)`，`e == RuntimeError::Store(StoreError::Io{message: \"MemStore: injected append failure\".to_string()})`（`Session` 没有 `PartialEq`，用 `match` 或 `.err()` 取出来比；第 2.3 步告诉 `spawn` 失败是 `Store(e)`，第 3 步等收尾做完才返回）；`store.lock(\"s1\")` 是 `Ok`（第 13.2 步已经丢掉 `WriterLock`）；`store.read(\"s1\", 1)` 是 `Ok` 的空列表（失败的那次 `append` 什么都没存）；`lines()` 正好一行 `driver stopped: could not write the session log: Io { message: \"MemStore: injected append failure\" }`（第 14.1 步；`message` 同第 8 步，是 `StoreError` 的 `Debug`）"
+        },
+        {
+          "name": "first_step_panic",
+          "given": "同用例 `first_step_append_failure` 的 given，但 `spawn_session` 之前调的不是 `store.fail_append(1)`，是 `store.panic_append(1)`（从这时数第 1 次 `append` 就是第一步里直接落的 `SessionStarted`；它 panic，消息 `MemStore: injected append panic`，什么都不存）",
+          "when": "`r = testkit::spawn_session(ctx, lock, Some(started), vec![], clock)`；`r` 一返回，不让出、不等，立刻依次 `store.lock(\"s1\")`、`store.read(\"s1\", 1)`、`lines()`",
+          "then": "`r` 是 `Err(e)`，`e == RuntimeError::Stopped{message: \"the session driver panicked: MemStore: injected append panic\".to_string()}`（`Session` 没有 `PartialEq`，用 `match` 或 `.err()` 取出来比；第一步里 panic，结果通道断了，第 3 步等收尾做完才返回 `Stopped{message}`，`message` 同第 13.3 步：外层拿到 `GuardFail::Panicked{message: \"MemStore: injected append panic\"}`）；`store.lock(\"s1\")` 是 `Ok`（`WriterLock` 随 panic 的循环体一起丢掉，第 13 步）；`store.read(\"s1\", 1)` 是 `Ok` 的空列表（panic 的那次 `append` 什么都没存）；`lines()` 正好一行 `driver stopped: the session driver panicked: MemStore: injected append panic`（第 14.1 步）"
+        },
+        {
+          "name": "settled_after_rejected_command",
+          "given": "`start_paused`；`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`ctx.extensions = [ExtSlot{name: \"e1\", ext: Arc::new(FixtureExt::new(\"e1\", FixturePlan{hang: vec![HookPoint::OnEvent], ..Default::default()})), timeout_ms: 1000}]`（`ext` 的类型是 `Arc<dyn Extension>`）；`FakeProvider [Respond{content: [Text \"hello\"], stop: EndTurn}]`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）。日志的先后同 `hook4_blocks_and_hook_failed_once`",
+          "when": "`spawn_session`；`stream = subscribe(1)`；`a = send(\"hi\")`；读流读到 seq 5 的 `AssistantMessage`（这时驱动在处理 `ModelDone` 那封信，正挂在 e1 对 seq 5 的钩子 4 上；暂停的时钟只在所有任务都等着时才走）；读到它就立刻 `tokio::spawn` 一个任务调 `session.cancel(CancelMode::Graceful)`，这封信排进信箱、在 `ModelDone` 那封信处理完之前；接着读流读到 `Settled`；再 `tokio::time::timeout(10 ms, stream.next())`。读流的每一项都套 `tokio::time::timeout(60 s, ..)`，超时算失败（旧写法漏发时测试不挂住）",
+          "then": "`a == Ok(4)`；`cancel` 那个任务的结果是 `Err(CallError::Rejected(Reject::NothingRunning))`；seq 5 之后流依次 seq 6 `Usage`、seq 7 `hook_failed`、seq 8 `hook_failed`、`Settled{status: Idle}`；最后那次读超时；从订阅到最后整个流里正好一条 `Settled`；日志 8 条；诊断有 `input rejected Cancel: NothingRunning`"
+        },
+        {
+          "name": "command_returns_accept_seq",
+          "given": "`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`FakeProvider [Respond{content: [Text \"a\"], stop: EndTurn}, Respond{content: [Text \"b\"], stop: EndTurn}]`",
+          "when": "`spawn_session`；`stream = subscribe(1)`；`r1 = send(\"hi\", Some(\"r1\"))`，读流读到 `Settled`；`r2 = send(\"hi\", Some(\"r1\"))`，读流读到 `Settled`；`r3 = send(\"more\", Some(\"r2\"))`，读流读到 `Settled`",
+          "then": "`r1 == Ok(2)`（这一批只有 seq 2 的 `Inbound`）；`r2 == Ok(4)`（重复的 `request_id`，不落事件，是原来的最后一条 seq 4 `Usage`）；`r3 == Ok(5)`（seq 5 的 `Inbound`）；日志 7 条：1 SessionStarted、2 Inbound、3 AssistantMessage、4 Usage、5 Inbound、6 AssistantMessage、7 Usage；`requests().len() == 2`"
+        },
+        {
+          "name": "subscribe_idle_then_send",
+          "given": "`start_paused`；`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`FakeProvider [Respond{content: [Text \"hello\"], stop: EndTurn}]`",
+          "when": "`spawn_session`；`stream = subscribe(1)`；读 `head()`、`settled()`；`next()` 一次；`tokio::time::timeout(10 ms, stream.next())`；`send(\"hi\")`；读流读到 `Settled`",
+          "then": "`head() == 1`、`settled() == Some(&Status::Idle)`；第一项是补的 `Event` seq 1；超时（订阅之前那条 `Settled` 不补发）；`send` 返回 `Ok(2)`；之后依次 `Event` seq 2、3、4，然后 `Settled{status: Idle}`"
+        },
+        {
+          "name": "subscribe_mid_flight",
+          "given": "`start_paused`；`store = MemStore`，`store.create(\"s1\")`、`lock = store.lock(\"s1\")`；`ctx = testkit::effect_ctx(MemEnv(\"/w\"), store)`，`session = \"s1\"`；`started = SessionStarted`(seq 1)；`clock = FakeClock::new(1000)`；`FakeProvider [Hang]`；`ctx.abort_grace_ms = 2000`；`ctx.diagnostics = Some(Arc::new(DiagLog::new()))`（测试留一份 `Arc` 用 `lines()` 读）",
+          "when": "`spawn_session`；`a = send(\"hi\")`；让出直到 `requests().len() == 1`；`stream = subscribe(1)`；读 `head()`、`settled()`；`c = cancel(CancelMode::Now)`；读流读到 `Settled`",
+          "then": "`a == Ok(2)`；`head() == 2`（`Prepared` 不落事件）；`settled() == None`（模型调用在途，欠着）；`c == Ok(3)`；流依次补的 `Event` seq 1、2，实时的 seq 3 `Suspended{reason: Interrupted{cause: Cancelled}}`，暂停的时钟走过 2000 ms 后 `Settled{status: Interrupted{cause: Cancelled, of: 3}}`；诊断有 `input rejected ModelFailed: Stale`；`remaining() == 0`"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test driver",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test driver",
+      "reqs": [
+        "R7",
+        "R9",
+        "R13",
+        "R20",
+        "RT7",
+        "RT11",
+        "RT8",
+        "SEC9"
+      ],
+      "notes": "驱动卡的测试经 `testkit::spawn_session(ctx, lock, started, inputs, clock)` 起会话，不经 `Runtime`；用真内核（`needs_real` 里的规则文件）和真的四个执行器。`Session` 的五个方法在骨架里已经一行转给 `Core`，本卡实现 `Core`、`spawn`、循环。Store 的 panic 用 `MemStore::panic_append(n)`，不自己写包装。等某件事发生用“让出 + 查”的小循环（`tokio::task::yield_now`），不 `sleep` 真时间。先后顺序用 `FixtureExt::hook_calls()`、`seen()` 和 `FakeTool::runs()` 记下的次序来断言。停稳通知照 `05-runtime-driver.md#driver` 的标记“欠一条停稳通知”做：任何输入被接受（`events` 空也算）就在快照锁里置成欠（第 10.1 步）；每处理完一封信（不管接受还是拒绝）都做第 12 步：欠着、在途数是 0、信箱空才在同一个临界区里清标记并发 `Settled`。被拒的输入不碰标记。`send`、`resume`、`cancel` 接受时回 `Ok(state.last_seq)`（第 10.4 步，接受点）。`Core::subscribe` 在同一把锁里取 `head`、`settled`、看驱动停没停（`05-runtime-driver.md#subscribe`）；驱动已停时 `settled` 也照标记取（不欠是 `Some(状态)`，欠着是 `None`），见 `stop_while_owed`。收尾第 14.3 步在快照锁的同一个临界区里记下 `message`、取走并丢掉广播发送端。要造“信箱里排着一个会被拒的命令”的先后，用钩子 4 挂住（`FixturePlan.hang = [OnEvent]`）加暂停的时钟，见 `settled_after_rejected_command`。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。 用例里的 `FakeProvider [Respond{content: [Text \"sum\"], stop: EndTurn}]`、`Respond{[Text \"sum\"]}` 这类写法是简写，真的写法是 `FakeProvider::new(vec![FakeReply::Respond{deltas: vec![], response: ModelResponse{content: vec![Block::Text{text: \"sum\".to_string()}], stop: StopReason::EndTurn, served_by: \"fake\".to_string(), usage}}])`，字段照 `testkit/fake_provider.rs` 的 `FakeReply::Respond{deltas, response}` 和 `traits.rs` 的 `ModelResponse{content, stop, served_by, usage}` 写：`deltas` 没写就是空的；`stop` 没写是 `EndTurn`；`served_by`、`usage` 用例不看，`usage` 填 `Usage{model: \"fake\".to_string(), served_by: \"fake\".to_string(), input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, context_used: 0, context_window: 0, cost_micros: 0, call: None}`（`Usage` 没有 `Default`）；没写内容的（`Respond Text`、“回一次 `Respond`”）内容是 `[Text \"hello\"]`。"
+    },
+    {
+      "id": "P1-R10",
+      "title": "运行时：Runtime::new、start、open、list，会话表，RuntimeHandle 背后的 LiveRuntimeLink",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "L",
+      "owns": [
+        "crates/agent-runtime/src/runtime.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/runtime.rs"
+      ],
+      "read": [
+        "docs/04-spec/04-runtime-contracts.md#api",
+        "docs/04-spec/05-runtime-driver.md#assemble",
+        "docs/04-spec/05-runtime-driver.md#recover",
+        "docs/04-spec/05-runtime-driver.md#links",
+        "docs/04-spec/05-runtime-driver.md#effect-ctx"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/status.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/wave.rs",
+        "crates/agent-kernel/src/view.rs",
+        "crates/agent-kernel/src/truncate.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/send.rs",
+        "crates/agent-kernel/src/decide/resume.rs",
+        "crates/agent-kernel/src/decide/prepared.rs",
+        "crates/agent-kernel/src/decide/model.rs",
+        "crates/agent-kernel/src/decide/gated.rs",
+        "crates/agent-kernel/src/decide/approval.rs",
+        "crates/agent-kernel/src/decide/tool_done.rs",
+        "crates/agent-kernel/src/decide/cancel.rs",
+        "crates/agent-kernel/src/decide/recover.rs",
+        "crates/agent-kernel/src/decide/custom.rs",
+        "crates/agent-runtime/src/effects/prepare.rs",
+        "crates/agent-runtime/src/effects/model.rs",
+        "crates/agent-runtime/src/effects/gate.rs",
+        "crates/agent-runtime/src/effects/exec.rs",
+        "crates/agent-runtime/src/ingest.rs",
+        "crates/agent-runtime/src/subscribe.rs",
+        "crates/agent-runtime/src/driver.rs",
+        "crates/agent-runtime/src/assemble.rs",
+        "crates/agent-runtime/src/registry.rs"
+      ],
+      "cases": [
+        {
+          "name": "start_first_step_done",
+          "given": "搭法见 notes",
+          "when": "`rt.start(cfg)`",
+          "then": "返回 `Ok(session)` 时 `store.read(\"s1\", 1)` 已经是 2 条：`SessionStarted{v: LOG_VERSION, seq: 1, at_ms: 1000, session: \"s1\", root: \"/w\", names}`、`Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {.., media_type: \"application/json\"}}}`；`session.status() == Idle`"
+        },
+        {
+          "name": "unknown_names",
+          "given": "搭法见 notes",
+          "when": "分别把 `cfg.store` 设成 `nope`、`names.model` 设成 `nope`、模型 `m2`（`protocol = \"zzz\"`）、`names.env` 设成 `nope`、`names.compactor` 设成 `nope`、`names.effort` 设成 `max`，各 `start` 一次（`id` 都给 `Some(\"s9\")`）",
+          "then": "依次 `UnknownName{table: \"stores\"}`、`{\"models\"}`、`{\"providers\", name: \"zzz\"}`、`{\"envs\"}`、`{\"compactors\"}`、`{\"effort\", name: \"max\"}`；之后用正确的 `cfg`、`id: Some(\"s9\")` 再 `start` 成功（失败时占位已去掉）"
+        },
+        {
+          "name": "bad_id",
+          "given": "搭法见 notes",
+          "when": "`cfg.id = Some(\"Bad\")`，`start`",
+          "then": "`Err(Store(BadSessionId{id: \"Bad\"}))`"
+        },
+        {
+          "name": "start_adopts_empty_session",
+          "given": "搭法见 notes，另外：`store.create(\"s5\")`，不落事件（上次 `start` 在 `SessionStarted` 落盘之前中断）",
+          "when": "`rt.start(cfg)`，`cfg.id = Some(\"s5\")`",
+          "then": "`Ok(session)`；`store.read(\"s5\", 1)` 是 2 条：seq 1 `SessionStarted{session: \"s5\", root: \"/w\", names, ..}`（`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", ..}`；`session.status() == Idle`"
+        },
+        {
+          "name": "start_existing_nonempty",
+          "given": "搭法见 notes，另外：`store.create(\"s6\")` 后直接 `store.append(\"s6\", 0, [Event{v: LOG_VERSION, seq: 1, at_ms: 1, body: SessionStarted{session: \"s6\", root: \"/w\", names: cfg.names 的克隆, limits: 默认, labels: 空}}])`（不经这个运行时）",
+          "when": "`rt.start(cfg)`，`cfg.id = Some(\"s6\")`；再 `rt.open(\"mem\", \"s6\", Overrides::default())`",
+          "then": "`start` 是 `Err(Store(Exists{id: \"s6\"}))`，日志还是 1 条；之后 `open` 成功（锁已经放了、占位已去掉），日志多了 seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", ..}`"
+        },
+        {
+          "name": "open_while_open_locked",
+          "given": "搭法见 notes",
+          "when": "`start(cfg)` 得到 s1，再 `rt.open(\"mem\", \"s1\", Overrides::default())`",
+          "then": "`Err(Store(Locked{id: \"s1\"}))`"
+        },
+        {
+          "name": "reopen_after_runtime_dropped",
+          "given": "搭法见 notes，另外：`FakeProvider` 回一次 `Respond`",
+          "when": "`start`、`send(\"hi\")`、等 `Settled`；丢掉运行时和全部 `Session`；让出到 `store.lock(\"s1\")` 能拿到再放掉；新造一个用同一个 `MemStore` 的运行时，`open(\"mem\", \"s1\", default)`",
+          "then": "`send` 返回 `Ok(3)`（seq 3 的 `Inbound`）；`open` 成功；日志 = 原来的 5 条 + seq 6 `Custom{runtime, assembly}`；`Recover` 不落事件；`status() == Idle`"
+        },
+        {
+          "name": "open_crash_recover",
+          "given": "搭法见 notes，另外：`MemStore` 里事先有 s1：`SessionStarted`、`Inbound`（阶段 Model）",
+          "when": "`open(\"mem\", \"s1\", default)`",
+          "then": "返回时日志多了 seq 3 `Custom{runtime, assembly}`、seq 4 `Suspended{Interrupted{Crashed}}`；`status()` 是 `Interrupted`、原因 `Crashed`；`FakeProvider` 没被调"
+        },
+        {
+          "name": "open_model_switch",
+          "given": "搭法见 notes，另外：`models` 另有 `m2`，条目的字段和 `m` 一样（`protocol = \"fake\"`）；s1 已有 `SessionStarted`（`names.model = \"m\"`）",
+          "when": "`open(\"mem\", \"s1\", Overrides{model: Some(\"m2\"), ..})`；另一次 `model: Some(\"m9\")`",
+          "then": "第一次日志多了 `Custom{runtime, assembly}`、`Custom{runtime, model_switch, {\"from\": \"m\", \"to\": \"m2\"}}`，之后 `send` 时 `FakeProvider` 收到的请求 `model == \"m2\"`；第二次（新运行时）`Err(UnknownName{table: \"models\", name: \"m9\"})`"
+        },
+        {
+          "name": "open_corrupt_and_missing",
+          "given": "搭法见 notes，另外：`MemStore` 里 `create(\"s3\")` 了但没有事件",
+          "when": "`open(\"mem\", \"s3\", default)`；`open(\"mem\", \"s4\", default)`",
+          "then": "`Err(Store(Corrupt{message: \"the session has no SessionStarted event\"}))`；`Err(Store(NotFound{id: \"s4\"}))`"
+        },
+        {
+          "name": "driver_stop_then_reopen",
+          "given": "搭法见 notes",
+          "when": "`start` 得到 s1；`stream = subscribe(1)`；`store.fail_append(1)`；`send(\"hi\")`；读到流结束；`open(\"mem\", \"s1\", default)`",
+          "then": "`send` 是 `Err(Failed(Stopped{message: \"could not write the session log: Io { message: \\\"MemStore: injected append failure\\\" }\"}))`；`stream` 依次给出补发的两条 `Ok(Update::Event{..})`：seq 1 `SessionStarted`、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\"}`（`05-runtime-driver.md#subscribe` 第 3 步：`subscribe(1)` 先补发快照日志里 `seq >= 1` 的事件），然后 `Err(Stopped{message: \"could not write the session log: Io { message: \\\"MemStore: injected append failure\\\" }\"})`（和 `send` 的 `message` 同一句），然后 `None`，其间没有 `Settled`；之后 `open` 成功（表里已去掉、锁已放）"
+        },
+        {
+          "name": "start_fails_then_start_again",
+          "given": "搭法见 notes，另外：`cfg.id = Some(\"s1\")`",
+          "when": "`store.fail_append(1)`（从这时数第 1 次 `append` 是 `start` 交给驱动第一步直接落的 `SessionStarted`；第 14 步的两次 `put_blob` 不算次数）；`r1 = rt.start(cfg.clone())`；`r1` 一返回，不让出、不等，在同一个 `rt` 上 `r2 = rt.start(cfg)`；然后读 `store.read(\"s1\", 1)`、`store.lock(\"s1\")`",
+          "then": "`r1` 是 `Err(Store(Io{message: \"MemStore: injected append failure\"}))`；`r2` 是 `Ok(session)`（`r1` 返回时表项已经按代号去掉、写锁已经放掉；第二次 `start` 第 12 步 `create` 报 `Exists` 记下“编号已在”，第 13 步拿到锁、`read` 是空的，当新会话接着开）；`store.read(\"s1\", 1)` 正好 2 条：seq 1 `SessionStarted{session: \"s1\", root: \"/w\", names: cfg.names, limits: 默认, labels: 空}`（`v: LOG_VERSION`，`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}}`；`session.status() == Idle`；`store.lock(\"s1\")` 是 `Err(Locked{id: \"s1\"})`（新开的会话拿着写锁）"
+        },
+        {
+          "name": "open_fails_then_open_again",
+          "given": "搭法见 notes",
+          "when": "`rt.start(cfg)` 得到 s1；丢掉 `rt` 和全部 `Session`；让出到 `store.lock(\"s1\")` 能拿到再放掉；用同一个 `MemStore`、`FakeProvider` 照搭法新造 `rt2`；`store.fail_append(1)`（从这时数第 1 次 `append` 是 `open` 交给驱动第一步的装配记录那条 `Custom`；第 12 步的两次 `put_blob` 不算次数）；`r1 = rt2.open(\"mem\", \"s1\", Overrides::default())`；`r1` 一返回，不让出、不等，在同一个 `rt2` 上 `r2 = rt2.open(\"mem\", \"s1\", Overrides::default())`；在 `r1` 返回后、`r2` 返回后各读一次 `store.read(\"s1\", 1)`",
+          "then": "`r1` 是 `Err(Store(Io{message: \"MemStore: injected append failure\"}))`，这时日志还是 2 条：seq 1 `SessionStarted`、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\"}`（失败的那次 `append` 什么都没存）；`r2` 是 `Ok(session)`（`r1` 返回时表项已经按代号去掉、写锁已经放掉）；`r2` 之后日志正好 3 条：原来的 2 条原样，加 seq 3 `Custom{owner: \"runtime\", kind: \"assembly\"}`，它的 `data` 和 seq 2 的相同（`{\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}`）；`Recover` 不落事件；`session.status() == Idle`；`FakeProvider` 没收到请求（`requests()` 为空）"
+        },
+        {
+          "name": "start_cancelled_then_start_again",
+          "given": "`start_paused`（`#[tokio::test(start_paused = true)]`；本包 dev-dependencies 的 tokio 开了 `test-util`）；搭法见 notes，另外：测试文件里定义扩展 `Slow`：`struct Slow;`，`#[async_trait] impl Extension for Slow`（`async_trait::async_trait`，本包的依赖）里只写两个方法：`fn name(&self) -> &str { \"slow\" }`；`async fn assemble(&self, _ctx: &AssembleCtx) -> Result<Assembly, ExtError> { std::future::pending::<Result<Assembly, ExtError>>().await }`（永远不返回）；另外四个方法 `before_model`、`before_tool`、`before_persist`、`on_event` 用 trait 的默认实现，不写。`registry.extensions.add(\"slow\", Arc::new(Slow) as Arc<dyn Extension>, Source::Code{package: \"test\".to_string()})`；`cfg.id = Some(SessionId(\"s1\".to_string()))`，`cfg.names.extensions = vec![\"slow\".to_string()]`",
+          "when": "`r1 = tokio::time::timeout(Duration::from_millis(50), rt.start(cfg.clone()))`（超时到了，这次 `start` 的 future 随 `timeout` 一起丢掉）；`r1` 一返回，读 `store.read(\"s1\", 1)`；然后 `cfg.names.extensions = vec![]`（把 `slow` 去掉），在同一个 `rt` 上 `r2 = rt.start(cfg)`；再读 `store.read(\"s1\", 1)`、`store.lock(\"s1\")`",
+          "then": "`r1` 是 `Err(Elapsed)`（用 `is_err()` 断言）；这时 `store.read(\"s1\", 1)` 是 `Err(NotFound{id: \"s1\"})`（`05-runtime-driver.md#assemble`：第 11 步装配在第 12 步 `create` 之前，第一次 `start` 停在第 11 步，没建会话、没拿锁）；`r2` 是 `Ok(session)`（第 3 步放的占位已由占位守卫在 future 被丢掉时按代号去掉；没有守卫的实现这里是 `Err(Store(Locked{id: \"s1\"}))`；第 12 步 `create` 是 `Ok`，是新建的会话，不是接手空会话）；`r2` 之后 `store.read(\"s1\", 1)` 正好 2 条：seq 1 `SessionStarted{session: \"s1\", root: \"/w\", names: 第二次 `start` 的 cfg.names（`extensions` 是空的）, limits: 默认, labels: 空}`（`v: LOG_VERSION`，`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}}`；`session.status() == Idle`；`store.lock(\"s1\")` 是 `Err(Locked{id: \"s1\"})`（新开的会话拿着写锁）"
+        },
+        {
+          "name": "live_runtime_link",
+          "given": "搭法见 notes，另外：`registry.tools` 有测试里的工具 `probe`，`cfg.names.tools = [\"probe\"]`（`05-runtime-driver.md#assemble` 第 1 步按 `names.tools` 取工具）；`probe` `inspect` 回 `Shared`、`ReadOnly`、无路径，`run` 里依次调 `ctx.rt.status(\"s1\")`、`ctx.rt.status(\"zz\")`、`ctx.rt.send(\"zz\", 草稿, None)`、`ctx.rt.continue_(\"zz\")`、`ctx.rt.cancel(\"zz\", CancelMode::Graceful)`、`ctx.rt.start(cfg2)`（`cfg2` 是 `cfg` 的克隆，`id = Some(\"s2\")`）、`ctx.rt.send(\"s1\", InboundDraft{origin: User, content: [Text \"queued\"], labels: 空}, None)`，把结果记下（`草稿` 是 `InboundDraft{origin: User, content: [Text \"x\"], labels: 空}`）；`FakeProvider` 先回调 `probe`、再回 `Text`",
+          "when": "`start(cfg)`、`send(\"go\")`、等 `Settled`",
+          "then": "实现这个接口（`RuntimeLink`）：记下的依次是 `Ok(Running)`、`Err(NotOpen{id: \"zz\"})`、`Err(Failed(NotOpen{id: \"zz\"}))`、`Err(Failed(NotOpen{id: \"zz\"}))`、`Err(Failed(NotOpen{id: \"zz\"}))`、`Ok(\"s2\")`、`Ok(a)`，`a` 等于日志里 `content == [Text \"queued\"]` 那条 `Inbound` 的 seq（会话在 `Exec` 阶段，消息只排队、落这一条，接受点就是它；`FakeProvider` 正好被调 2 次）；之后 `rt.open(\"mem\", \"s2\", default)` 是 `Err(Store(Locked{id: \"s2\"}))`（s2 在表里开着）"
+        },
+        {
+          "name": "list",
+          "given": "搭法见 notes，另外：`clock` 在两次 `start` 之间 `advance(5)`",
+          "when": "`start` s1、s2；`rt.list(\"mem\")`；`rt.list(\"nope\")`",
+          "then": "第一个返回两条 `SessionMeta`，依次 s1（`started_at_ms` 1000）、s2（1005）；第二个 `Err(UnknownName{table: \"stores\", name: \"nope\"})`"
+        },
+        {
+          "name": "open_ended_session",
+          "given": "搭法见 notes，另外：s1 的日志最后是 `Ended`（照 `Cancel{End}` 落的那批事件造）",
+          "when": "`open(\"mem\", \"s1\", default)`",
+          "then": "`Ok`；日志一条都没多（三个第一步的输入都被拒成 `Ended`）；`status() == Ended`"
+        },
+        {
+          "name": "ro_roots_reach_assembly",
+          "given": "搭法见 notes，另外：`e1 = Arc::new(FixtureExt::new(\"e1\", FixturePlan::default()))`（`agent_runtime::testkit` 的 `FixtureExt`、`FixturePlan`；测试自己也拿着这个 `Arc`）；`registry.extensions.add(\"e1\", e1.clone() as Arc<dyn Extension>, Source::Code{package: \"test\".to_string()})`；`cfg.names.extensions = vec![\"e1\".to_string()]`；`cfg.ro_roots = vec![PathBuf::from(\"/ro/a\"), PathBuf::from(\"/ro/b\")]`",
+          "when": "`rt.start(cfg)` 得到 s1，读 `e1.assembled()`；丢掉 `rt` 和全部 `Session`；让出到 `store.lock(\"s1\")` 能拿到再放掉；用同一个 `MemStore`、`FakeProvider` 照搭法新造 `rt2`，`rt2` 的 `registry.extensions` 也用 `add(\"e1\", e1.clone() as Arc<dyn Extension>, Source::Code{package: \"test\".to_string()})` 登记同一个 `e1`；`rt2.open(\"mem\", &SessionId(\"s1\".to_string()), Overrides{ro_roots: vec![PathBuf::from(\"/ro/c\")], ..Overrides::default()})`，再读 `e1.assembled()`",
+          "then": "`start` 返回 `Ok` 之后 `e1.assembled()` 正好 1 条，它的 `ro_roots == vec![PathBuf::from(\"/ro/a\"), PathBuf::from(\"/ro/b\")]`（原样，顺序不变）；`open` 返回 `Ok` 之后 `e1.assembled()` 正好 2 条，第 2 条（下标 1）的 `ro_roots == vec![PathBuf::from(\"/ro/c\")]`（这次 `Overrides` 给的那一份，不沿用 `start` 时的；只读根不记在日志里）"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test runtime",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test runtime",
+      "reqs": [
+        "R3",
+        "R13",
+        "R15",
+        "R17",
+        "RT1",
+        "RT8"
+      ],
+      "notes": "搭法（各用例的 given 写“搭法见 notes”，另有的写在后面）：`rt = Runtime::new(parts)`，`parts = RuntimeParts{registry, models, prompts, clock, ids, secrets, diagnostics, options}`，八个字段如下。`clock = FakeClock::new(1000)`（测试另留一份 `Arc` 调 `advance`）；`ids = FixedIds::new(vec![SessionId(\"s1\".to_string()), SessionId(\"s2\".to_string())])`；`registry = Registry::new()`，每个条目用 `Table::add(名字, 值, Source::Code{package: \"test\".to_string()})` 登记：`stores` 有 `mem` → 一个 `MemStore`（测试也拿着同一个 `Arc`），`providers` 有 `fake` → `FakeProvider`（测试也拿着；脚本由用例给，用例没写的是 `FakeProvider::new(vec![])`），`envs` 有 `mem` → 造 `MemEnv` 的工厂（按传进来的根目录和只读根造 `MemEnv::with_ro_roots`），`compactors` 有 `none` → `FakeCompactor::new(vec![])`（脚本用完之后总回 `Ok(None)`），`tools`、`extensions` 空（用例另加的写在用例里）；`models` 有 `m` = `ModelEntry{vendor: \"fake\", protocol: \"fake\", id: \"fake\", base_url: \"\", key: KeyRef::Env(\"FAKE_API_KEY\"), window: 0, price: Price{input: 0, output: 0, cache_read: 0, cache_write: 0, above: None}, caps: Caps{images: false, parallel_tools: false, thinking: false}, compat: Compat::default(), options: BTreeMap::new(), timeouts: Timeouts::default()}`（`ModelEntry` 没有 `Default`，字段照 `testkit::model_caller` 文档里的假条目；用例里另加的条目除了写明的字段都和 `m` 一样）；`prompts` 有 `system` = `\"SYS\"`；`secrets = Arc::new(EnvSecrets)`（`FakeProvider` 不取密钥；testkit 里的 `FakeSecrets` 是私有的，用不了）；`diagnostics = None`；`options = RuntimeOptions{ext: BTreeMap::new(), abort_grace_ms: 2000, truncate: TruncateLimits{max_lines: 2000, max_bytes: 51200}}`（`RuntimeOptions` 没有 `Default`；这是 `04-runtime-contracts.md` 写的默认值）；`cfg = SessionConfig{id: None, store: \"mem\".to_string(), root: PathBuf::from(\"/w\"), ro_roots: vec![], names: Names{model: \"m\".to_string(), env: \"mem\".to_string(), compactor: \"none\".to_string(), ..Names::default()}, limits: Limits::default(), labels: Labels::default(), ask: AskMode::Suspend}`（`SessionConfig` 没有 `Default`，字段写全；用例里改 `cfg.id`、`cfg.store`、`names.*` 改的是这个 `cfg`）。这一套值和 `P1-X02` 的搭法 A 相同。本卡实现 `runtime.rs` 里的 `Runtime`（`new`、`start`、`open`、`list`、会话表）和 `LiveRuntimeLink`：实现这个接口（`handles.rs` 里的包内私有接口 `RuntimeLink`，`RuntimeHandle` 的七个方法都转给它）。`LiveEmitLink`、`LiveModelLink` 和 `SystemClock`、`RandomIds`、`EnvSecrets` 的函数体不在本卡（在 `links.rs`，P1-R11）；本卡只按字段造 `LiveEmitLink`、`LiveModelLink`。`start`、`open` 的步骤照 `05-runtime-driver.md#assemble`、`#recover` 的编号做；`start` 第 12 步 `create` 报 `Exists` 先不报错，第 13 步拿到锁后 `read(id, 1)`：空的当新会话接着开，不空就放锁、返回 `Store(Exists{id})`。`LiveRuntimeLink` 的 `send`、`continue_`、`cancel` 返回 `Result<Seq, CallError>`，查到会话就把 `Session` 的结果（接受点）原样返回。`on_exit`、`LiveRuntimeLink` 只拿运行时共享部分的弱引用。会话表用同步锁，不跨 `.await` 拿着。会话表的每一项带一个代号，从表里去掉一项一律按代号去掉：编号还在、代号也一样才去掉（`05-runtime-driver.md#assemble` 里 `Runtime::new` 后面那两段）；`start`、`open` 失败返回或这次调用的 future 被丢掉时由占位守卫去掉占位、驱动退出时的 `on_exit` 都这样做。占位守卫由 `start_cancelled_then_start_again` 测；`open` 用的是同一个守卫，不另测。`start` 第 18 步（`open` 第 15 步同）“表项已经不是第 3 步放的那一项就不放回去”和“`on_exit` 不删后来另一次 `start`、`open` 放的表项”要靠驱动收尾和调用方的下一次 `start`、`open` 交错才触发，本卡没有用例，照 spec 写对；`spawn` 返回失败时收尾已经做完（`05-runtime-driver.md#driver` 第 3 步），所以同一个运行时上紧接着再 `start`、`open` 同一个编号能成功，由 `start_fails_then_start_again`、`open_fails_then_open_again` 守。日志里事先要有的事件在测试里直接造、`store.append` 进去。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。 用例里的 `FakeProvider [Respond{content: [Text \"sum\"], stop: EndTurn}]`、`Respond{[Text \"sum\"]}` 这类写法是简写，真的写法是 `FakeProvider::new(vec![FakeReply::Respond{deltas: vec![], response: ModelResponse{content: vec![Block::Text{text: \"sum\".to_string()}], stop: StopReason::EndTurn, served_by: \"fake\".to_string(), usage}}])`，字段照 `testkit/fake_provider.rs` 的 `FakeReply::Respond{deltas, response}` 和 `traits.rs` 的 `ModelResponse{content, stop, served_by, usage}` 写：`deltas` 没写就是空的；`stop` 没写是 `EndTurn`；`served_by`、`usage` 用例不看，`usage` 填 `Usage{model: \"fake\".to_string(), served_by: \"fake\".to_string(), input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, context_used: 0, context_window: 0, cost_micros: 0, call: None}`（`Usage` 没有 `Default`）；没写内容的（`Respond Text`、“回一次 `Respond`”）内容是 `[Text \"hello\"]`。"
+    },
+    {
+      "id": "P1-R11",
+      "title": "Emitter、ModelCaller 背后的 LiveEmitLink、LiveModelLink，以及 SystemClock、RandomIds、EnvSecrets",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [
+        "crates/agent-runtime/src/links.rs"
+      ],
+      "tests": [
+        "crates/agent-runtime/tests/links.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#links",
+        "docs/04-spec/04-runtime-contracts.md#ctx",
+        "docs/04-spec/05-runtime-driver.md#custom-kinds"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/evolve.rs",
+        "crates/agent-kernel/src/status.rs",
+        "crates/agent-kernel/src/tx.rs",
+        "crates/agent-kernel/src/wave.rs",
+        "crates/agent-kernel/src/view.rs",
+        "crates/agent-kernel/src/truncate.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/send.rs",
+        "crates/agent-kernel/src/decide/resume.rs",
+        "crates/agent-kernel/src/decide/prepared.rs",
+        "crates/agent-kernel/src/decide/model.rs",
+        "crates/agent-kernel/src/decide/gated.rs",
+        "crates/agent-kernel/src/decide/approval.rs",
+        "crates/agent-kernel/src/decide/tool_done.rs",
+        "crates/agent-kernel/src/decide/cancel.rs",
+        "crates/agent-kernel/src/decide/recover.rs",
+        "crates/agent-kernel/src/decide/custom.rs",
+        "crates/agent-runtime/src/effects/prepare.rs",
+        "crates/agent-runtime/src/effects/model.rs",
+        "crates/agent-runtime/src/effects/gate.rs",
+        "crates/agent-runtime/src/effects/exec.rs",
+        "crates/agent-runtime/src/ingest.rs",
+        "crates/agent-runtime/src/subscribe.rs",
+        "crates/agent-runtime/src/driver.rs",
+        "crates/agent-runtime/src/assemble.rs",
+        "crates/agent-runtime/src/registry.rs",
+        "crates/agent-runtime/src/runtime.rs"
+      ],
+      "cases": [
+        {
+          "name": "emit_from_table_tool",
+          "given": "`Runtime::new(parts)`：`clock = FakeClock::new(1000)`、`ids = FixedIds::new([\"s1\", \"s2\"])`；`registry` 里 `stores` 有 `mem` → 一个 `MemStore`（测试也拿着），`providers` 有 `fake` → `FakeProvider`，`envs` 有 `mem` → 造 `MemEnv` 的工厂，`compactors` 有 `none` → `FakeCompactor::new(vec![])`（总回 `Ok(None)`）；`models` 有 `m`（`protocol = \"fake\"`）；`prompts` 有 `system` = `\"SYS\"`；`cfg = SessionConfig{id: None, store: \"mem\", root: \"/w\", names: {model: \"m\", env: \"mem\", compactor: \"none\"}, ..}`；测试里的工具 `em`（工具表里），`run` 里 `ctx.emit.emit(\"note\", {\"x\": 1})` 记下结果后回 `Ok`；`FakeProvider` 先回调 `em`、再回 `Text`",
+          "when": "`start`、`send(\"go\")`、等 `Settled`",
+          "then": "实现这个接口（`EmitLink`，`LiveEmitLink`）：`emit` 返回 `Ok(())`；日志在 `ToolStarted` 和这个调用的 `ToolResult` 之间有 `Custom{owner: \"em\", kind: \"note\", data: {\"x\": 1}}`"
+        },
+        {
+          "name": "emit_owner_is_extension",
+          "given": "同 `emit_from_table_tool`，但 `em` 由扩展 `e1`（`FixtureExt`，`assembly.tools = [em]`）交出",
+          "when": "同 `emit_from_table_tool`",
+          "then": "那条 `Custom` 的 `owner == \"e1\"`"
+        },
+        {
+          "name": "emit_after_ended",
+          "given": "同 `emit_from_table_tool`，但 `em` 的 `run` 先等测试给的 `Notify`（不看取消），再 `emit`",
+          "when": "`send(\"go\")`；等 `em` 开始跑；`session.cancel(CancelMode::End)`；再 `notify_one()`",
+          "then": "`emit` 返回 `Err(Reject::Ended)`；日志里没有那条 `Custom`"
+        },
+        {
+          "name": "model_link_current_entry",
+          "given": "`Runtime::new(parts)`：`clock = FakeClock::new(1000)`、`ids = FixedIds::new([\"s1\", \"s2\"])`；`registry` 里 `stores` 有 `mem` → 一个 `MemStore`（测试也拿着），`providers` 有 `fake` → `FakeProvider`，`envs` 有 `mem` → 造 `MemEnv` 的工厂，`compactors` 有 `none` → `FakeCompactor::new(vec![])`（总回 `Ok(None)`）；`models` 有 `m`（`protocol = \"fake\"`）；`prompts` 有 `system` = `\"SYS\"`；`cfg = SessionConfig{id: None, store: \"mem\", root: \"/w\", names: {model: \"m\", env: \"mem\", compactor: \"none\"}, ..}`；`compactors` 里放测试里的 `CallingCompactor`：每次 `maybe_compact` 调 `ctx.model.call(None, \"S\".into(), vec![])`，记下结果，回 `Ok(None)`；`FakeProvider [Respond{[Text \"sum\"]}, Respond{[Text \"hi\"]}]`",
+          "when": "`start`（`names.compactor` 用它）、`send(\"go\")`、等 `Settled`",
+          "then": "实现这个接口（`ModelLink`，`LiveModelLink`）：压缩器拿到 `Ok`，`content == [Text \"sum\"]`；`requests()[0]` 的 `model == \"m\"`、`system == \"S\"`、`tools == []`、`messages == []`；`remaining() == 0`"
+        },
+        {
+          "name": "model_link_named_and_unknown",
+          "given": "同 `model_link_current_entry`，但压缩器依次调 `call(Some(\"small\"), ..)`、`call(Some(\"nope\"), ..)`；`models` 另有 `small`（`protocol = \"fake\"`）和 `m3`（`protocol = \"zzz\"`），第三次调 `call(Some(\"m3\"), ..)`",
+          "when": "同 `model_link_current_entry`",
+          "then": "第一次请求的 `model == \"small\"`；第二次 `Err(ModelError{class: Invalid, message: \"unknown model entry: nope\", usage: None})`；第三次 `Err(ModelError{class: Invalid, message: \"unknown provider: zzz\", usage: None})`"
+        },
+        {
+          "name": "model_link_images",
+          "given": "同 `model_link_current_entry`，但 `m` 的 `caps.images = true`，`CallingCompactor` 调的是 `ctx.model.call(None, \"S\".into(), ctx.view.clone())`；`start` 之后、`send` 之前 `r = Blobs::new(store, \"s1\").put(b\"PNGDATA\", \"image/png\")`",
+          "when": "`send(InboundDraft{origin: User, content: [Image{blob: r}], labels: 空})`，等 `Settled`",
+          "then": "`requests()[0]`（压缩器经 `LiveModelLink` 的那次）的 `images` 正好一项：键 `r.hash`，值的字节是 `PNGDATA`；它的 `messages == [Inbound{seq: 3, origin: User, content: [Image{blob: r}]}]`；`requests()[1]`（`CallModel` 那次）的 `images` 也是这一项；`remaining() == 0`"
+        },
+        {
+          "name": "system_clock",
+          "given": "无",
+          "when": "`before = SystemTime::now()` 的毫秒；`v = SystemClock.now_ms()`；`after` 同 `before`",
+          "then": "`before <= v <= after`"
+        },
+        {
+          "name": "random_ids",
+          "given": "无",
+          "when": "调 `RandomIds.session_id()` 1000 次",
+          "then": "1000 个互不相同；每个 16 个字符、都在 `0-9a-f` 里；`is_session_id` 都是真"
+        },
+        {
+          "name": "env_secrets",
+          "given": "进程环境里有非空的 `PATH`（CI 上都有）；`OPEN_AGENT_TEST_SURELY_UNSET_7F3A` 没设",
+          "when": "`EnvSecrets.get(&KeyRef::Env(\"PATH\"))`；`EnvSecrets.get(&KeyRef::Env(\"OPEN_AGENT_TEST_SURELY_UNSET_7F3A\"))`",
+          "then": "第一个等于 `std::env::var(\"PATH\")` 的值；第二个 `Err(SecretError{message: \"environment variable OPEN_AGENT_TEST_SURELY_UNSET_7F3A is not set\"})`"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test links",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test links",
+      "reqs": [
+        "R3",
+        "R21",
+        "RT1",
+        "SEC2"
+      ],
+      "notes": "本卡在 `links.rs` 里实现 `LiveEmitLink`：实现这个接口（`handles.rs` 里的包内私有接口 `EmitLink`，`Emitter::emit` 转给它）；`LiveModelLink`：实现这个接口（`ModelLink`，`ModelCaller::call` 转给它）；外加 `SystemClock`、`RandomIds`、`EnvSecrets` 三个 `impl`。两个链接是 `pub(crate)`，测试经真 `Runtime` 走：工具的 `ctx.emit`、压缩器的 `ctx.model` 就是它们。`LiveEmitLink` 只拿信箱的弱发送端；命令回复里的接受点它不用，接受时 `emit` 返回 `Ok(())`。`LiveModelLink` 拼请求时 `images` 用 `effects::model::load_images(&self.blobs, &entry, &messages)` 填（和 `CallModel` 执行器同一个函数）。`EnvSecrets` 只用 `PATH` 和一个一定没设的名字测，不改进程环境。`RandomIds` 用 `std` 的 `RandomState` 加进程内计数，不加依赖。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。 用例里的 `FakeProvider [Respond{content: [Text \"sum\"], stop: EndTurn}]`、`Respond{[Text \"sum\"]}` 这类写法是简写，真的写法是 `FakeProvider::new(vec![FakeReply::Respond{deltas: vec![], response: ModelResponse{content: vec![Block::Text{text: \"sum\".to_string()}], stop: StopReason::EndTurn, served_by: \"fake\".to_string(), usage}}])`，字段照 `testkit/fake_provider.rs` 的 `FakeReply::Respond{deltas, response}` 和 `traits.rs` 的 `ModelResponse{content, stop, served_by, usage}` 写：`deltas` 没写就是空的；`stop` 没写是 `EndTurn`；`served_by`、`usage` 用例不看，`usage` 填 `Usage{model: \"fake\".to_string(), served_by: \"fake\".to_string(), input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, context_used: 0, context_window: 0, cost_micros: 0, call: None}`（`Usage` 没有 `Default`）；没写内容的（`Respond Text`、“回一次 `Respond`”）内容是 `[Text \"hello\"]`。"
+    }
+  ]
+}

@@ -1,0 +1,3464 @@
+{
+ "generated_by": "model/gen_vectors.py（参考模型 model/kernel_model.py）",
+ "rule": "T7",
+ "model_fn": "t7_tool_done",
+ "rust_file": "src/decide/tool_done.rs",
+ "branches": {
+  "K3.prepare": 3,
+  "K3.budget_cost": 2,
+  "K4.wait": 2,
+  "K4.gate": 3,
+  "K4.step": 5,
+  "T7.ended": 1,
+  "T7.stale": 7,
+  "T7.usage": 5,
+  "T7.result": 15,
+  "T7.exec": 10,
+  "T7.stopped": 5
+ },
+ "vectors": [
+  {
+   "name": "Idle：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000001,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Model：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000002,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "AwaitApproval：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Exec：T7.usage > T7.result > T7.exec > K4.wait",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    },
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30,
+        "call": "c3_0"
+       }
+      },
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.usage > T7.result > T7.exec > K4.gate",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    },
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30,
+        "call": "c3_0"
+       }
+      },
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Gate",
+       "epoch": 1,
+       "calls": [
+        "c3_1"
+       ],
+       "approved": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.usage > T7.result > T7.exec > K4.step > K3.budget_cost",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    },
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30,
+        "call": "c3_0"
+       }
+      },
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      },
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Budget",
+         "kind": "Cost"
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.result > T7.exec > K4.wait",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.result > T7.exec > K4.gate",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Gate",
+       "epoch": 1,
+       "calls": [
+        "c3_1"
+       ],
+       "approved": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.result > T7.exec > K4.step > K3.prepare",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Prepare",
+       "epoch": 1,
+       "force": false,
+       "cuts": [
+        6
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.result > T7.exec > K4.step > K3.budget_cost",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_1",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_1",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 9,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_1",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      },
+      {
+       "v": 1,
+       "seq": 10,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Budget",
+         "kind": "Cost"
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Exec：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Paused}：T7.usage > T7.result > T7.stopped",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    },
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30,
+        "call": "c3_0"
+       }
+      },
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Stopped{Paused}：T7.result > T7.stopped",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Stopped{Paused}：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Budget}：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30,
+      "call": "c3_0"
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Ok",
+      "content": [
+       {
+        "type": "Text",
+        "text": "r"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Stopped{Interrupted}：T7.usage > T7.result > T7.stopped",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    },
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30,
+        "call": "c3_0"
+       }
+      },
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Stopped{Interrupted}：T7.result > T7.stopped",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Stopped{Interrupted}：T7.stale（合成输入）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c99_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000003,
+   "expect": {
+    "rejected": "Stale"
+   }
+  },
+  {
+   "name": "Ended：T7.ended",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Unknown",
+      "content": [],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Ended"
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "rejected": "Ended"
+   }
+  },
+  {
+   "name": "事故：立刻停之后工具结果迟到（照样落下，不往前走）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Cancelled"
+       }
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000006,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000006,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "事故：批准时改了参数，工具回 Unknown（运行时把那句话加在 note 最前面，换行后接原来的说明）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Approval",
+       "of": 5,
+       "decisions": [
+        {
+         "call": "c3_0",
+         "decision": {
+          "type": "Approve",
+          "edited_args": {
+           "x": 1
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Approval"
+       },
+       "reason": "ask"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Unknown",
+     "note": "[The approver changed the arguments to: {\"x\":1}]\nlost"
+    }
+   },
+   "now_ms": 1700000000007,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000007,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Unknown",
+        "content": [
+         {
+          "type": "Text",
+          "text": "[The approver changed the arguments to: {\"x\":1}]\nlost"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Prepare",
+       "epoch": 6,
+       "force": false,
+       "cuts": [
+        8
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "事故：批准时改了参数，工具回说明为空的 Unknown（note 只有那句话）",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Approval",
+       "asks": [
+        {
+         "call": "c3_0",
+         "reason": "ask",
+         "summary": "s"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Approval",
+       "of": 5,
+       "decisions": [
+        {
+         "call": "c3_0",
+         "decision": {
+          "type": "Approve",
+          "edited_args": {
+           "x": 1
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Approval"
+       },
+       "reason": "ask"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Unknown",
+     "note": "[The approver changed the arguments to: {\"x\":1}]"
+    }
+   },
+   "now_ms": 1700000000007,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000007,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Unknown",
+        "content": [
+         {
+          "type": "Text",
+          "text": "[The approver changed the arguments to: {\"x\":1}]"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Prepare",
+       "epoch": 6,
+       "force": false,
+       "cuts": [
+        8
+       ]
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "事故：第一波收尾，剩下的重新过闸门",
+   "rule": "T7",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 3,
+       "max_cost_micros": 100
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_1",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolStarted",
+      "call": "c3_0",
+      "grant": {
+       "by": {
+        "type": "Rule"
+       },
+       "reason": "ok"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "ToolDone",
+    "call": "c3_0",
+    "outcome": {
+     "type": "Ok",
+     "content": [
+      {
+       "type": "Text",
+       "text": "r"
+      }
+     ],
+     "labels": []
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "ToolResult",
+        "call": "c3_0",
+        "status": "Ok",
+        "content": [
+         {
+          "type": "Text",
+          "text": "r"
+         }
+        ],
+        "labels": []
+       }
+      }
+     ],
+     "effects": [
+      {
+       "type": "Gate",
+       "epoch": 1,
+       "calls": [
+        "c3_1"
+       ],
+       "approved": []
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
