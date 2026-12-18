@@ -144,7 +144,7 @@ pub async fn assemble(
             Err(GuardFail::TimedOut) => {
                 return Err(RuntimeError::Assemble {
                     name: name.clone(),
-                    message: "the runtime is shutting down".to_string(),
+                    message: "the extension timed out".to_string(),
                 })
             }
         };
