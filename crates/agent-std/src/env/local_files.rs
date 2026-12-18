@@ -121,6 +121,7 @@ async fn write_atomic(
     file.write_all(bytes)
         .await
         .map_err(|error| io_error(path, error))?;
+    file.flush().await.map_err(|error| io_error(path, error))?;
     file.sync_all()
         .await
         .map_err(|error| io_error(path, error))?;
