@@ -449,7 +449,7 @@ jobs:
                   checks = api_one(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
                   latest = None
                   for c in checks:
-                      if c.get("name") == "Cursor Bugbot" and c.get("status") == "completed":
+                      if c.get("name") == "Cursor Bugbot" and c.get("status") == "completed" and (c.get("app") or {}).get("slug") == "cursor":
                           if latest is None or c.get("id", 0) > latest.get("id", 0):
                               latest = c
                   if latest is not None:
