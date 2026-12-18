@@ -30,7 +30,7 @@
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | 每个 PR 都跑（花费见 {#ci-cost}） | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | 每个 PR 都跑 | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
-| `bugbot-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | 内联脚本：等这一版的 `cursor[bot]` 审查（`BUGBOT_REVIEW`，最多 15 分钟，分页读评论）；检测到 `Bugbot couldn't run` / `Bugbot failed to run` 直接失败；这一版上每条 `cursor[bot]` 行内评论都要有非机器人线内回复 | Bugbot 没真正跑这一版、或还有没处理的 Bugbot 行内评论。合并被这一项拦住；修好后重跑本作业 |
+| `bugbot-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | 内联脚本：等这一版的 `cursor[bot]` 审查（`BUGBOT_REVIEW`，最多 25 分钟，分页读评论；审查正文报了几条发现就等齐这么多条行内评论再判）；检测到 `Bugbot couldn't run` / `Bugbot failed to run` 直接失败；这一版上每条 `cursor[bot]` 行内评论都要有非机器人线内回复 | Bugbot 没真正跑这一版、或还有没处理的 Bugbot 行内评论。合并被这一项拦住；修好后重跑本作业 |
 
 `test` 作业的步骤（三个系统一样，按顺序；后面五步只在对应的文件存在时跑）：
 
@@ -627,7 +627,7 @@ jobs:
     # Bugbot 没激活、额度用完、跳过、没有这一版的审查，都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
@@ -642,7 +642,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 -I - <<'PY'
-          import json, os, subprocess, sys, time
+          import json, os, re, subprocess, sys, time
 
           repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
 
@@ -664,28 +664,40 @@ jobs:
                   sys.exit(1)
               return json.loads(r.stdout) if r.stdout.strip() else {}
 
-          deadline = time.time() + 15 * 60
+          deadline = time.time() + 25 * 60
           review = None
+          settled_at = None
           untriaged = []
+          missing = 0
           while time.time() < deadline:
+              cur = None
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
                   u = (r.get("user") or {}).get("login")
                   body = r.get("body") or ""
                   if u == "cursor[bot]" and r.get("commit_id") == head and "BUGBOT_REVIEW" in body and "couldn't run" not in body.lower():
-                      review = r
-              if review is not None:
-                  inline = api(f"pulls/{pr}/comments?per_page=100")
-                  untriaged = []
-                  for root in inline:
-                      user = (root.get("user") or {}).get("login")
-                      if user != "cursor[bot]" or root.get("original_commit_id") != head:
-                          continue
-                      replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                      if not any((x.get("user") or {}).get("login") not in ("cursor[bot]", "cursor") for x in replies):
-                          untriaged.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-                  if not untriaged:
-                      print("Bugbot 真实审查已完成；这一版没有未处理的 Bugbot 行内发现。")
+                      cur = r
+              if cur is not None:
+                  review = cur
+                  body = review.get("body") or ""
+                  if any(x in body for x in ("found no new issues", "found no bugs", "found no issues")):
+                      print("Bugbot 真实审查已完成：这一版没有发现问题。")
                       sys.exit(0)
+                  m = re.search(r"found (\d+) potential issue", body)
+                  expected = int(m.group(1)) if m else 0
+                  if settled_at is None:
+                      settled_at = time.time() + 30
+                  if time.time() >= settled_at:
+                      inline = api(f"pulls/{pr}/comments?per_page=100")
+                      roots = [c for c in inline if (c.get("user") or {}).get("login") == "cursor[bot]" and c.get("original_commit_id") == head]
+                      untriaged = []
+                      for root in roots:
+                          replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+                          if not any((x.get("user") or {}).get("login") not in ("cursor[bot]", "cursor") for x in replies):
+                              untriaged.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
+                      missing = max(0, expected - len(roots))
+                      if missing == 0 and not untriaged:
+                          print("Bugbot 真实审查已完成；这一版没有未处理的 Bugbot 行内发现。")
+                          sys.exit(0)
               else:
                   checks = api_one(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
                   latest = None
@@ -704,7 +716,10 @@ jobs:
           if review is None:
               print(f"::error::等不到这一版（{head}）的 Cursor Bugbot 真实审查。评论 `bugbot run`；Bugbot 没跑不算通过，不许合并。")
           else:
-              print("::error::这一版上还有没处理的 Bugbot 行内评论：" + ", ".join(untriaged))
+              if missing:
+                  print(f"::error::Bugbot 审查说发现了问题，但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。")
+              if untriaged:
+                  print("::error::这一版上还有没处理的 Bugbot 行内评论：" + ", ".join(untriaged))
               print("逐条修掉（新提交会触发新的 Bugbot 审查），或者在线程里回复不修的理由（非机器人回复）。")
           sys.exit(1)
           PY

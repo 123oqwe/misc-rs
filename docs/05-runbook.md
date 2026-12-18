@@ -480,7 +480,7 @@ gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/reviews?per_page=100' \
 ```
 
 判据：
-- 看完了 = 有一条 `cursor[bot]` 的审查 `commit_id` 等于 `<sha>`、正文带 `<!-- BUGBOT_REVIEW -->` 且不含 `couldn't run` / 用量上限这类失败文案。只是检查项 `completed` 不够；检查项 `skipping`、正文是 `Bugbot couldn't run - usage limit reached`、或者根本没有审查，都算“没看”，**不许合并**。两样都没有就每 30 秒再查；`bugbot-review` 作业最多等 15 分钟。
+- 看完了 = 有一条 `cursor[bot]` 的审查 `commit_id` 等于 `<sha>`、正文带 `<!-- BUGBOT_REVIEW -->` 且不含 `couldn't run` / 用量上限这类失败文案。只是检查项 `completed` 不够；检查项 `skipping`、正文是 `Bugbot couldn't run - usage limit reached`、或者根本没有审查，都算“没看”，**不许合并**。两样都没有就每 30 秒再查；`bugbot-review` 作业最多等 25 分钟。
 - 审查之后要有一条非机器人 PR 评论，写明已看 Bugbot 审查并对发现作出决定（修 / 不修的理由）。这条评论是给人核对的记录；机器门禁 `bugbot-review` 校验真实审查和每条行内发现的线内回复。
 - 没处理的评论 = `cursor[bot]` 的行内评论里 `original_commit_id` 等于 `<sha>`、且线程里没有非机器人回复的那些。每条都要在线程里回复：修了给提交，不修给具体理由。旧版本上的评论不算：它们在前几轮已经喂给模型处理过。
 - Bugbot 自己的检查项结论不作判据：`neutral` 是“有发现”时的默认结论；`Cursor Bugbot` 不设必过。拦合并的是 `bugbot-review`（仓库设置里必过）。

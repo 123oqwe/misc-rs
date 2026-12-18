@@ -616,11 +616,14 @@ step7() {  # 等 CI；红了先看 main：main 红着就等它修好再跑（fol
   done
 }
 
-wait_bugbot_gate() {  # 等 bugbot-review 必过检查变绿（第 8 步之后）；0 绿；1 红；2 超时
-  local pr=$1 b end=$((SECONDS + LANE_BUGBOT_TIMEOUT))
+wait_bugbot_gate() {  # 等 bugbot-review 必过检查在当前 head 上变绿（第 8 步之后）；0 绿；1 红；2 超时
+  local pr=$1 b sha end=$((SECONDS + LANE_BUGBOT_TIMEOUT))
+  sha=$(git rev-parse HEAD)
   while [ "$SECONDS" -lt "$end" ]; do
-    b=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name == "bugbot-review") | .bucket' 2>/dev/null || true)
-    case "$b" in pass) return 0 ;; fail | cancel) return 1 ;; esac
+    if [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)" = "$sha" ]; then
+      b=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name == "bugbot-review") | .bucket' 2>/dev/null || true)
+      case "$b" in pass) return 0 ;; fail | cancel) return 1 ;; esac
+    fi
     sleep "$LANE_POLL"
   done
   return 2
