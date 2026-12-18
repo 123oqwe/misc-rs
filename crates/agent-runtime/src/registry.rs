@@ -23,14 +23,52 @@ impl<T> Table<T> {
 
     /// 登记代码类的条目（5.3 规矩 3）：重名直接报错。
     pub fn add(&mut self, name: &str, value: T, source: Source) -> Result<(), RegistryError> {
-        let _ = (name, value, source);
-        todo!()
+        if self.entries.contains_key(name) {
+            return Err(RegistryError::Duplicate {
+                name: name.to_string(),
+            });
+        }
+        self.entries.insert(
+            name.to_string(),
+            Entry {
+                value,
+                source,
+                shadowed: Vec::new(),
+                ignored: Vec::new(),
+            },
+        );
+        Ok(())
     }
 
     /// 按层叠文件类的条目（5.3 规矩 3、G1）：后来的可信层盖掉前面的；不可信层只能加新名字，重名的记进 `ignored`。
     pub fn overlay(&mut self, name: &str, value: T, source: Source) {
-        let _ = (name, value, source);
-        todo!()
+        let trusted = match &source {
+            Source::File { layer, .. } => match layer {
+                Layer::Builtin | Layer::Global => true,
+                Layer::Project { trusted } => *trusted,
+            },
+            Source::Code { .. } | Source::Process { .. } => true,
+        };
+        match self.entries.entry(name.to_string()) {
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(Entry {
+                    value,
+                    source,
+                    shadowed: Vec::new(),
+                    ignored: Vec::new(),
+                });
+            }
+            std::collections::btree_map::Entry::Occupied(mut slot) if trusted => {
+                let entry = slot.get_mut();
+                entry.value = value;
+                entry
+                    .shadowed
+                    .push(std::mem::replace(&mut entry.source, source));
+            }
+            std::collections::btree_map::Entry::Occupied(mut slot) => {
+                slot.get_mut().ignored.push(source);
+            }
+        }
     }
 
     /// 按名字取（5.3 规矩 1）。
@@ -134,7 +172,14 @@ pub struct Registry {
 impl Registry {
     /// 6 张空表（5.1、5.2）。
     pub fn new() -> Registry {
-        todo!()
+        Registry {
+            providers: Table::new(),
+            tools: Table::new(),
+            extensions: Table::new(),
+            envs: Table::new(),
+            stores: Table::new(),
+            compactors: Table::new(),
+        }
     }
 }
 
