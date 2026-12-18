@@ -197,6 +197,31 @@ async fn retry_after_used() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn retry_after_too_large_falls_back() {
+    let (sink, log) = delta_sink();
+    let src = CancelSource::new();
+    let start = tokio::time::Instant::now();
+    let out = retry(&DEFAULT_RETRY, &src.token(), &sink, |n| async move {
+        if n == 1 {
+            Err(failure(FailClass::Overloaded, "o", Some(600000), true))
+        } else {
+            Ok(1)
+        }
+    })
+    .await;
+    assert_eq!(out, Ok(1));
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec![ModelDelta::Retry {
+            attempt: 1,
+            class: FailClass::Overloaded,
+            delay_ms: 500,
+        }]
+    );
+    assert!(start.elapsed() >= Duration::from_millis(500));
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancel_during_backoff() {
     let (sink, log) = delta_sink();
     let src = CancelSource::new();

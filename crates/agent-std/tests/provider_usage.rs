@@ -151,6 +151,37 @@ fn served_by_none_and_same_id() {
 }
 
 #[test]
+fn served_by_first_matching_name() {
+    let e = entry();
+    let mut a = haiku();
+    a.window = 111;
+    let mut b = haiku();
+    b.window = 222;
+    b.price.input = 5000000;
+    let mut t = Table::new();
+    t.add(
+        "b",
+        b,
+        Source::Code {
+            package: "t".to_string(),
+        },
+    )
+    .unwrap();
+    t.add(
+        "a",
+        a,
+        Source::Code {
+            package: "t".to_string(),
+        },
+    )
+    .unwrap();
+    let got = usage("m", &e, &t, Some("claude-haiku-5-5"), tokens(25, 15, 0, 0));
+    assert_eq!(got.served_by, "a");
+    assert_eq!(got.context_window, 111);
+    assert_eq!(got.cost_micros, 55);
+}
+
+#[test]
 fn served_by_found_in_table() {
     let e = entry();
     let t = models();
