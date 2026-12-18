@@ -68,13 +68,13 @@ fn unescape_single_quoted(inner: &str) -> String {
 
 fn parse_scalar(key: &str, value: &str) -> Result<String, ConfigError> {
     if let Some(inner) = value.strip_prefix('"') {
-        if inner.len() < 1 || !inner.ends_with('"') {
+        if inner.is_empty() || !inner.ends_with('"') {
             return Err(parse_error(format!("unterminated quoted value for {key}")));
         }
         return Ok(unescape_double_quoted(&inner[..inner.len() - 1]));
     }
     if let Some(inner) = value.strip_prefix('\'') {
-        if inner.len() < 1 || !inner.ends_with('\'') {
+        if inner.is_empty() || !inner.ends_with('\'') {
             return Err(parse_error(format!("unterminated quoted value for {key}")));
         }
         return Ok(unescape_single_quoted(&inner[..inner.len() - 1]));
