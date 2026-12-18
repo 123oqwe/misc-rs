@@ -122,8 +122,9 @@ pub fn run_golden(name: &str) {
         Err(err) => failures.push(err),
         Ok(expect) => {
             let state = fold(&log);
-            if let Some(want) = expect.get("state") {
-                compare(&mut failures, "state", want, &state);
+            match expect.get("state") {
+                Some(want) => compare(&mut failures, "state", want, &state),
+                None => failures.push(format!("{expect_rel}：缺少 state")),
             }
             match (expect.get("view"), expect.get("upto")) {
                 (Some(want), Some(upto)) => match upto.as_u64() {
@@ -133,10 +134,11 @@ pub fn run_golden(name: &str) {
                 (Some(_), None) | (None, Some(_)) => {
                     failures.push(format!("{expect_rel}：view 和 upto 要一起给"));
                 }
-                (None, None) => {}
+                (None, None) => failures.push(format!("{expect_rel}：缺少 view 和 upto")),
             }
-            if let Some(want) = expect.get("status") {
-                compare(&mut failures, "status", want, &status(&state));
+            match expect.get("status") {
+                Some(want) => compare(&mut failures, "status", want, &status(&state)),
+                None => failures.push(format!("{expect_rel}：缺少 status")),
             }
         }
     }
