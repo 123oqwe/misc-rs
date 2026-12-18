@@ -87,16 +87,16 @@ impl UpdateStream {
 
     /// 取下一条更新；驱动停掉时（落盘失败、驱动 panic、会话被丢掉）给错误（R13、RT11）；会话关掉、流结束时给 `None`。
     pub async fn next(&mut self) -> Option<Result<Update, RuntimeError>> {
-        if let Some(event) = self.backlog.pop_front() {
-            self.next_seq = event.seq.saturating_add(1);
-            return Some(Ok(Update::Event { event }));
-        }
         if self.finished {
             return None;
         }
         if self.live.is_none() {
             self.finished = true;
             return Some(Err(Self::stopped_error(&self.stopped)));
+        }
+        if let Some(event) = self.backlog.pop_front() {
+            self.next_seq = event.seq.saturating_add(1);
+            return Some(Ok(Update::Event { event }));
         }
         while let Some(live) = self.live.as_mut() {
             let update = live.recv().await;
