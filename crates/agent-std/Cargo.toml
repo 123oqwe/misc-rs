@@ -1,0 +1,48 @@
+[package]
+name = "agent-std"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 6 个接口的默认实现和文件格式；没有特权（第 2 节、第 6 节）。版本全部在根 Cargo.toml 钉死（第 18 节）。
+[dependencies]
+agent-runtime = { workspace = true }
+async-trait = { workspace = true }
+# process：起子进程（STD2）；fs：本地 Env 和 jsonl 存储；io-util：读写管道；time：超时和退避；macros：select!。
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "fs", "process", "io-util"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 配置文件（5.5）。
+toml = { workspace = true }
+# HTTP（STD1、D5）：特性在根 Cargo.toml 里定死。
+reqwest = { workspace = true }
+# 整组杀进程（STD2、D5）。
+process-wrap = { workspace = true }
+# 内容块的 hash（D1）。
+sha2 = { workspace = true }
+# 权限档 `paths` 的通配（5.6、G7），用 `literal_separator(true)`。
+globset = { workspace = true }
+# `compat.overflow_pattern`（G8、STD1）：线性时间的正则。
+regex = { workspace = true }
+# 路径比对前的 NFC 归一（G7）。
+unicode-normalization = { workspace = true }
+
+[dev-dependencies]
+# std 的测试用 runtime 的内存假件（R19）。
+agent-runtime = { workspace = true, features = ["testkit"] }
+# 测试用：jsonl Store 过 Store 一致性测试套件，要在 `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` 里跑，要
+# rt-multi-thread；`#[tokio::test(start_paused = true)]` 要 test-util（暂停的时钟）；`#[tokio::test]` 本身要 macros。
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util", "macros"] }
+
+# D9：假模型服务器在 testkit 后面，agent-std 的测试和 agent-cli 的验收测试共用；它用 tokio 的 TcpListener。
+[features]
+testkit = ["tokio/net"]
+
+# 假模型服务器的自测只在开了 testkit 时才编：不带这个 feature 跑 `cargo test -p agent-std` 时跳过它；点名跑它又没开 feature，cargo 直接报错。
+[[test]]
+name = "fake_server_selfcheck"
+required-features = ["testkit"]
+
+[lints]
+workspace = true

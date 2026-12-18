@@ -1,0 +1,38 @@
+# 为什么要这个文件：
+# Windows 上的 git 默认会把文本文件的换行改成 CRLF。
+# 本仓库有很多“逐字节比对”的测试数据（测试向量、旧日志、SSE 样板），
+# 换行一变，这些测试在 Windows 上就全部对不上。
+# 所以：所有文本文件在所有系统上一律用 LF。
+
+# 文本文件：由 git 判断是不是文本；是文本就一律 LF。
+* text=auto eol=lf
+
+# 例外 1：逐字节比对的测试数据目录，完全不做换行转换（-text）。
+# 以后放进含真 CRLF 字节的样板（比如 SSE、HTTP 的原始抓包），提交时也不会被改成 LF。
+crates/*/tests/data/** -text
+
+# 例外 2：Windows 批处理文件用 CRLF。cmd.exe 处理只有 LF 的批处理文件时，跳转标签会出错。
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件：不改换行、不做文本合并、diff 时当二进制。
+# 以后加了新的二进制类型，在下面照样加一行。
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tgz binary
+*.tar binary
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.wasm binary
+*.sqlite binary
+*.db binary
+*.bin binary
