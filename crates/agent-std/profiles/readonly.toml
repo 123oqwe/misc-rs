@@ -1,0 +1,8 @@
+# Built-in permission profile "readonly" (docs/04-spec/10-std-extensions.md#permissions).
+# Only reading is allowed. Every other call is denied; nothing waits for approval.
+default = "deny"
+ask = "deny"
+
+[[rule]]
+tools = ["read"]
+verdict = "allow"
