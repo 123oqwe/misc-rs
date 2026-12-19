@@ -22,7 +22,7 @@ use crate::runtime::{
     CallError, Clock, EnvSecrets, IdGen, RandomIds, SecretError, Secrets, SystemClock,
 };
 use crate::traits::{
-    Effort, KeyRef, ModelEntry, ModelError, ModelMessage, ModelRequest, ModelResponse, Provider,
+    Effort, KeyRef, ModelEntry, ModelError, ModelMessage, ModelRequest, ModelResponse,
 };
 
 /// `Emitter` 在真运行时这一侧的实现（R3、T15）：把 `emit` 变成信箱里的一条 `CustomEmit` 输入，`owner` 由运行时填
