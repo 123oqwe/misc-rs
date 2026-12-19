@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_runtime::{
-    AskMode, Diagnostics, EnvSecrets, Labels, Limits, Names, Overrides, RandomIds, Registry,
+    AskMode, Diagnostics, EnvSecrets, IdGen, Labels, Limits, Names, Overrides, RandomIds, Registry,
     RegistryError, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, Session, SessionConfig,
     SessionId, StoreError, SystemClock, TruncateLimits,
 };
