@@ -3,7 +3,7 @@
 # 没有在 CI 上实跑过。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、bugbot-review。改名要同时改 16-ci-and-gates.md#ci 的表、
+# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
 # docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。
 #
 # 规矩：
@@ -369,7 +369,7 @@ jobs:
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
-  bugbot-review:
+  cubic-review:
     # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
     # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
     # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论

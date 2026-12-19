@@ -11,7 +11,7 @@
 ## 1 CI 的作业 {#ci}
 
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bugbot-review`。每晚和定时跑的（{#ci-nightly}）不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bugbot-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`bugbot-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟的两步 Windows 专用步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -31,7 +31,7 @@
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | 每个 PR 都跑（花费见 {#ci-cost}） | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | 每个 PR 都跑 | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
-| `bugbot-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
+| `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 
 `test` 作业的步骤（三个系统一样，按顺序；后面五步只在对应的文件存在时跑）：
 
@@ -261,7 +261,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 # 没有在 CI 上实跑过。
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、bugbot-review。改名要同时改 16-ci-and-gates.md#ci 的表、
+# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
 # docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。
 #
 # 规矩：
@@ -627,7 +627,7 @@ jobs:
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
-  bugbot-review:
+  cubic-review:
     # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
     # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
     # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论
