@@ -75,11 +75,19 @@ fn base64_value(c: u8) -> Option<u32> {
 fn base64_decode(input: &str) -> Option<Vec<u8>> {
     let bytes = input.as_bytes();
     let mut end = bytes.len();
+    let mut padding = 0;
     while end > 0 && bytes[end - 1] == b'=' {
         end -= 1;
+        padding += 1;
+    }
+    if padding > 2 {
+        return None;
     }
     let data = &bytes[..end];
     if data.len() % 4 == 1 {
+        return None;
+    }
+    if padding > 0 && (data.len() + padding) % 4 != 0 {
         return None;
     }
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
@@ -115,8 +123,8 @@ async fn content_block(item: &Json, blobs: &Blobs) -> Result<Block, String> {
                 .to_string(),
         }),
         "image" | "audio" => {
-            let data = item.get("data").and_then(Json::as_str).unwrap_or("");
-            let Some(bytes) = base64_decode(data) else {
+            let data = item.get("data").and_then(Json::as_str);
+            let Some(bytes) = data.and_then(base64_decode) else {
                 return Ok(Block::Text {
                     text: format!("[{kind} content: invalid base64 data]"),
                 });
@@ -145,11 +153,8 @@ async fn content_block(item: &Json, blobs: &Blobs) -> Result<Block, String> {
                     text: text.to_string(),
                 });
             }
-            let data = resource
-                .and_then(|r| r.get("blob"))
-                .and_then(Json::as_str)
-                .unwrap_or("");
-            let Some(bytes) = base64_decode(data) else {
+            let data = resource.and_then(|r| r.get("blob")).and_then(Json::as_str);
+            let Some(bytes) = data.and_then(base64_decode) else {
                 return Ok(Block::Text {
                     text: "[resource content: invalid base64 data]".to_string(),
                 });
