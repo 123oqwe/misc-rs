@@ -921,7 +921,7 @@
           "name": "start_first_step_done",
           "given": "搭法见 notes",
           "when": "`rt.start(cfg)`",
-          "then": "返回 `Ok(session)` 时 `store.read(\"s1\", 1)` 已经是 2 条：`SessionStarted{v: LOG_VERSION, seq: 1, at_ms: 1000, session: \"s1\", root: \"/w\", names}`、`Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {.., media_type: \"application/json\"}}}`；`session.status() == Idle`"
+          "then": "返回 `Ok(session)` 时 `store.read(\"s1\", 1)` 已经是 2 条：`SessionStarted{v: LOG_VERSION, seq: 1, at_ms: 1000, session: \"s1\", root: MemEnv::with_ro_roots(cfg.root.clone(), cfg.ro_roots.clone()).root().to_str().unwrap(), names}`、`Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {.., media_type: \"application/json\"}}}`；`session.status() == Idle`"
         },
         {
           "name": "unknown_names",
@@ -939,11 +939,11 @@
           "name": "start_adopts_empty_session",
           "given": "搭法见 notes，另外：`store.create(\"s5\")`，不落事件（上次 `start` 在 `SessionStarted` 落盘之前中断）",
           "when": "`rt.start(cfg)`，`cfg.id = Some(\"s5\")`",
-          "then": "`Ok(session)`；`store.read(\"s5\", 1)` 是 2 条：seq 1 `SessionStarted{session: \"s5\", root: \"/w\", names, ..}`（`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", ..}`；`session.status() == Idle`"
+          "then": "`Ok(session)`；`store.read(\"s5\", 1)` 是 2 条：seq 1 `SessionStarted{session: \"s5\", root: MemEnv::with_ro_roots(cfg.root.clone(), cfg.ro_roots.clone()).root().to_str().unwrap(), names, ..}`（`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", ..}`；`session.status() == Idle`"
         },
         {
           "name": "start_existing_nonempty",
-          "given": "搭法见 notes，另外：`store.create(\"s6\")` 后直接 `store.append(\"s6\", 0, [Event{v: LOG_VERSION, seq: 1, at_ms: 1, body: SessionStarted{session: \"s6\", root: \"/w\", names: cfg.names 的克隆, limits: 默认, labels: 空}}])`（不经这个运行时）",
+          "given": "搭法见 notes，另外：`store.create(\"s6\")` 后直接 `store.append(\"s6\", 0, [Event{v: LOG_VERSION, seq: 1, at_ms: 1, body: SessionStarted{session: \"s6\", root: MemEnv::with_ro_roots(cfg.root.clone(), cfg.ro_roots.clone()).root().to_str().unwrap(), names: cfg.names 的克隆, limits: 默认, labels: 空}}])`（不经这个运行时）",
           "when": "`rt.start(cfg)`，`cfg.id = Some(\"s6\")`；再 `rt.open(\"mem\", \"s6\", Overrides::default())`",
           "then": "`start` 是 `Err(Store(Exists{id: \"s6\"}))`，日志还是 1 条；之后 `open` 成功（锁已经放了、占位已去掉），日志多了 seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", ..}`"
         },
@@ -987,7 +987,7 @@
           "name": "start_fails_then_start_again",
           "given": "搭法见 notes，另外：`cfg.id = Some(\"s1\")`",
           "when": "`store.fail_append(1)`（从这时数第 1 次 `append` 是 `start` 交给驱动第一步直接落的 `SessionStarted`；第 14 步的两次 `put_blob` 不算次数）；`r1 = rt.start(cfg.clone())`；`r1` 一返回，不让出、不等，在同一个 `rt` 上 `r2 = rt.start(cfg)`；然后读 `store.read(\"s1\", 1)`、`store.lock(\"s1\")`",
-          "then": "`r1` 是 `Err(Store(Io{message: \"MemStore: injected append failure\"}))`；`r2` 是 `Ok(session)`（`r1` 返回时表项已经按代号去掉、写锁已经放掉；第二次 `start` 第 12 步 `create` 报 `Exists` 记下“编号已在”，第 13 步拿到锁、`read` 是空的，当新会话接着开）；`store.read(\"s1\", 1)` 正好 2 条：seq 1 `SessionStarted{session: \"s1\", root: \"/w\", names: cfg.names, limits: 默认, labels: 空}`（`v: LOG_VERSION`，`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}}`；`session.status() == Idle`；`store.lock(\"s1\")` 是 `Err(Locked{id: \"s1\"})`（新开的会话拿着写锁）"
+          "then": "`r1` 是 `Err(Store(Io{message: \"MemStore: injected append failure\"}))`；`r2` 是 `Ok(session)`（`r1` 返回时表项已经按代号去掉、写锁已经放掉；第二次 `start` 第 12 步 `create` 报 `Exists` 记下“编号已在”，第 13 步拿到锁、`read` 是空的，当新会话接着开）；`store.read(\"s1\", 1)` 正好 2 条：seq 1 `SessionStarted{session: \"s1\", root: MemEnv::with_ro_roots(cfg.root.clone(), cfg.ro_roots.clone()).root().to_str().unwrap(), names: cfg.names, limits: 默认, labels: 空}`（`v: LOG_VERSION`，`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}}`；`session.status() == Idle`；`store.lock(\"s1\")` 是 `Err(Locked{id: \"s1\"})`（新开的会话拿着写锁）"
         },
         {
           "name": "open_fails_then_open_again",
@@ -999,7 +999,7 @@
           "name": "start_cancelled_then_start_again",
           "given": "`start_paused`（`#[tokio::test(start_paused = true)]`；本包 dev-dependencies 的 tokio 开了 `test-util`）；搭法见 notes，另外：测试文件里定义扩展 `Slow`：`struct Slow;`，`#[async_trait] impl Extension for Slow`（`async_trait::async_trait`，本包的依赖）里只写两个方法：`fn name(&self) -> &str { \"slow\" }`；`async fn assemble(&self, _ctx: &AssembleCtx) -> Result<Assembly, ExtError> { std::future::pending::<Result<Assembly, ExtError>>().await }`（永远不返回）；另外四个方法 `before_model`、`before_tool`、`before_persist`、`on_event` 用 trait 的默认实现，不写。`registry.extensions.add(\"slow\", Arc::new(Slow) as Arc<dyn Extension>, Source::Code{package: \"test\".to_string()})`；`cfg.id = Some(SessionId(\"s1\".to_string()))`，`cfg.names.extensions = vec![\"slow\".to_string()]`",
           "when": "`r1 = tokio::time::timeout(Duration::from_millis(50), rt.start(cfg.clone()))`（超时到了，这次 `start` 的 future 随 `timeout` 一起丢掉）；`r1` 一返回，读 `store.read(\"s1\", 1)`；然后 `cfg.names.extensions = vec![]`（把 `slow` 去掉），在同一个 `rt` 上 `r2 = rt.start(cfg)`；再读 `store.read(\"s1\", 1)`、`store.lock(\"s1\")`",
-          "then": "`r1` 是 `Err(Elapsed)`（用 `is_err()` 断言）；这时 `store.read(\"s1\", 1)` 是 `Err(NotFound{id: \"s1\"})`（`05-runtime-driver.md#assemble`：第 11 步装配在第 12 步 `create` 之前，第一次 `start` 停在第 11 步，没建会话、没拿锁）；`r2` 是 `Ok(session)`（第 3 步放的占位已由占位守卫在 future 被丢掉时按代号去掉；没有守卫的实现这里是 `Err(Store(Locked{id: \"s1\"}))`；第 12 步 `create` 是 `Ok`，是新建的会话，不是接手空会话）；`r2` 之后 `store.read(\"s1\", 1)` 正好 2 条：seq 1 `SessionStarted{session: \"s1\", root: \"/w\", names: 第二次 `start` 的 cfg.names（`extensions` 是空的）, limits: 默认, labels: 空}`（`v: LOG_VERSION`，`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}}`；`session.status() == Idle`；`store.lock(\"s1\")` 是 `Err(Locked{id: \"s1\"})`（新开的会话拿着写锁）"
+          "then": "`r1` 是 `Err(Elapsed)`（用 `is_err()` 断言）；这时 `store.read(\"s1\", 1)` 是 `Err(NotFound{id: \"s1\"})`（`05-runtime-driver.md#assemble`：第 11 步装配在第 12 步 `create` 之前，第一次 `start` 停在第 11 步，没建会话、没拿锁）；`r2` 是 `Ok(session)`（第 3 步放的占位已由占位守卫在 future 被丢掉时按代号去掉；没有守卫的实现这里是 `Err(Store(Locked{id: \"s1\"}))`；第 12 步 `create` 是 `Ok`，是新建的会话，不是接手空会话）；`r2` 之后 `store.read(\"s1\", 1)` 正好 2 条：seq 1 `SessionStarted{session: \"s1\", root: MemEnv::with_ro_roots(cfg.root.clone(), cfg.ro_roots.clone()).root().to_str().unwrap(), names: 第二次 `start` 的 cfg.names（`extensions` 是空的）, limits: 默认, labels: 空}`（`v: LOG_VERSION`，`at_ms` 1000）、seq 2 `Custom{owner: \"runtime\", kind: \"assembly\", data: {\"system\": {hash: sha256(\"SYS\"), len: 3, media_type: \"text/plain\"}, \"tools\": {hash: sha256(\"[]\"), len: 2, media_type: \"application/json\"}}}`；`session.status() == Idle`；`store.lock(\"s1\")` 是 `Err(Locked{id: \"s1\"})`（新开的会话拿着写锁）"
         },
         {
           "name": "live_runtime_link",
