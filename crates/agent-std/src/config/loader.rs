@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use agent_runtime::os::{display_path, real_path};
 use agent_runtime::{Layer, ModelEntry, Source, Table};
@@ -242,15 +242,12 @@ fn collect_prompts(
     };
     for entry in entries {
         let entry = entry.map_err(|err| io_error(dir, err))?;
-        if !entry
-            .file_type()
-            .map_err(|err| io_error(dir, err))?
-            .is_file()
-        {
-            continue;
-        }
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let meta = fs::metadata(&path).map_err(|err| io_error(&path, err))?;
+        if !meta.is_file() {
             continue;
         }
         let file_name = entry.file_name().to_string_lossy().into_owned();
@@ -264,7 +261,13 @@ fn load_prompts(layer: &LayerDir, prompts: &mut Table<String>) -> Result<(), Con
     let dir = layer.dir.join("prompts");
     let mut items: Vec<(String, PathBuf)> = Vec::new();
     collect_prompts(&dir, "", &mut items)?;
-    collect_prompts(&dir.join("tools"), "tools/", &mut items)?;
+    let tools_dir = dir.join("tools");
+    match fs::metadata(&tools_dir) {
+        Ok(meta) if meta.is_dir() => collect_prompts(&tools_dir, "tools/", &mut items)?,
+        Ok(_) => {}
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => return Err(io_error(&tools_dir, err)),
+    }
     items.sort();
     for (name, path) in items {
         let bytes = fs::read(&path).map_err(|err| io_error(&path, err))?;
@@ -280,6 +283,34 @@ fn load_prompts(layer: &LayerDir, prompts: &mut Table<String>) -> Result<(), Con
         );
     }
     Ok(())
+}
+
+fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
+    match (a, b) {
+        (Component::Prefix(pa), Component::Prefix(pb)) => match (pa.kind(), pb.kind()) {
+            (
+                Prefix::Disk(da) | Prefix::VerbatimDisk(da),
+                Prefix::Disk(db) | Prefix::VerbatimDisk(db),
+            ) => da.eq_ignore_ascii_case(db),
+            (
+                Prefix::UNC(sa, sha) | Prefix::VerbatimUNC(sa, sha),
+                Prefix::UNC(sb, shb) | Prefix::VerbatimUNC(sb, shb),
+            ) => sa == sb && sha == shb,
+            (ka, kb) => ka == kb,
+        },
+        (ca, cb) => ca == cb,
+    }
+}
+
+fn path_starts_with(path: &Path, base: &Path) -> bool {
+    let mut path_comps = path.components();
+    for base_comp in base.components() {
+        match path_comps.next() {
+            Some(path_comp) if same_component(path_comp, base_comp) => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn scan_skill_dir(
@@ -310,7 +341,8 @@ fn scan_skill_dir(
         let skill_md = subdir.join("SKILL.md");
         let meta = match fs::metadata(&skill_md) {
             Ok(meta) => meta,
-            Err(_) => continue,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(io_error(&skill_md, err)),
         };
         if !meta.is_file() {
             continue;
@@ -321,31 +353,24 @@ fn scan_skill_dir(
             .unwrap_or_default();
         let md_display = display_path(&skill_md);
         let dir_display = display_path(dir);
-        let Ok(dir_real) = real_path(dir) else {
-            continue;
-        };
-        let Ok(md_real) = real_path(&skill_md) else {
-            continue;
-        };
-        if !md_real.starts_with(&dir_real) {
+        let dir_real = real_path(dir).map_err(|err| io_error(dir, err))?;
+        let md_real = real_path(&skill_md).map_err(|err| io_error(&skill_md, err))?;
+        if !path_starts_with(&md_real, &dir_real) {
             warnings.push(format!(
                 "skill {md_display} skipped: it links outside {dir_display}"
             ));
             continue;
         }
-        let Ok(len) = fs::metadata(&md_real).map(|m| m.len()) else {
-            continue;
-        };
+        let len = fs::metadata(&md_real)
+            .map_err(|err| io_error(&md_real, err))?
+            .len();
         if len > 1_048_576 {
             warnings.push(format!(
                 "skill {md_display} skipped: it is larger than 1048576 bytes"
             ));
             continue;
         }
-        let bytes = match fs::read(&md_real) {
-            Ok(bytes) => bytes,
-            Err(_) => continue,
-        };
+        let bytes = fs::read(&md_real).map_err(|err| io_error(&md_real, err))?;
         let text = match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(_) => {
@@ -359,7 +384,7 @@ fn scan_skill_dir(
                 warnings.push(format!("skill {md_display} skipped: {message}"));
                 continue;
             }
-            Err(_) => continue,
+            Err(err) => return Err(err),
         };
         if front.name != folder {
             warnings.push(format!(
@@ -438,7 +463,8 @@ fn load_instructions(layers: &[LayerDir]) -> Result<Option<String>, ConfigError>
         let path = global.dir.join(name);
         let meta = match fs::metadata(&path) {
             Ok(meta) => meta,
-            Err(_) => continue,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(io_error(&path, err)),
         };
         if !meta.is_file() {
             continue;
