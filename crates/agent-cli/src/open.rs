@@ -231,13 +231,15 @@ pub async fn session(
                 }),
                 Err(RuntimeError::Store(StoreError::NotFound { .. })) => {
                     let cfg = session_config(
-                        id.clone(),
-                        project,
-                        ro_roots,
-                        start_model?,
-                        profile_name,
-                        compactor,
-                        ask,
+                        SessionCfg {
+                            id: id.clone(),
+                            project,
+                            ro_roots,
+                            model: start_model?,
+                            profile: profile_name,
+                            compactor,
+                            ask,
+                        },
                         args,
                     );
                     let session = runtime
@@ -257,13 +259,15 @@ pub async fn session(
         (None, None) => {
             let id = RandomIds.session_id();
             let cfg = session_config(
-                id.clone(),
-                project,
-                ro_roots,
-                start_model?,
-                profile_name,
-                compactor,
-                ask,
+                SessionCfg {
+                    id: id.clone(),
+                    project,
+                    ro_roots,
+                    model: start_model?,
+                    profile: profile_name,
+                    compactor,
+                    ask,
+                },
                 args,
             );
             let session = runtime
@@ -293,8 +297,8 @@ fn add_ro_root(ro_roots: &mut Vec<PathBuf>, candidate: &Path) {
     }
 }
 
-/// 新会话的 `SessionConfig`（`11-cli.md#open` 第 12 步）。
-fn session_config(
+/// `session_config` 的入参（`11-cli.md#open` 第 12 步）。
+struct SessionCfg {
     id: SessionId,
     project: PathBuf,
     ro_roots: Vec<PathBuf>,
@@ -302,18 +306,20 @@ fn session_config(
     profile: String,
     compactor: String,
     ask: AskMode,
-    args: &Args,
-) -> SessionConfig {
+}
+
+/// 新会话的 `SessionConfig`（`11-cli.md#open` 第 12 步）。
+fn session_config(cfg: SessionCfg, args: &Args) -> SessionConfig {
     SessionConfig {
-        id: Some(id),
+        id: Some(cfg.id),
         store: "jsonl".to_string(),
-        root: project,
-        ro_roots,
+        root: cfg.project,
+        ro_roots: cfg.ro_roots,
         names: Names {
-            model,
+            model: cfg.model,
             effort: None,
             env: "local".to_string(),
-            compactor,
+            compactor: cfg.compactor,
             tools: ["bash", "edit", "read", "write"]
                 .iter()
                 .map(|name| name.to_string())
@@ -322,7 +328,7 @@ fn session_config(
                 .iter()
                 .map(|name| name.to_string())
                 .collect(),
-            profile,
+            profile: cfg.profile,
             role: None,
         },
         limits: Limits {
@@ -333,6 +339,6 @@ fn session_config(
                 .map(|cost| cost_micros(cost).expect("--max-cost was validated by args::parse")),
         },
         labels: Labels::new(),
-        ask,
+        ask: cfg.ask,
     }
 }
