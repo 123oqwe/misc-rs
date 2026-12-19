@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Path, PathBuf};
 
 use agent_runtime::os::{display_path, real_path};
 use agent_runtime::{Layer, ModelEntry, Source, Table};
@@ -285,34 +285,6 @@ fn load_prompts(layer: &LayerDir, prompts: &mut Table<String>) -> Result<(), Con
     Ok(())
 }
 
-fn same_component(a: Component<'_>, b: Component<'_>) -> bool {
-    match (a, b) {
-        (Component::Prefix(pa), Component::Prefix(pb)) => match (pa.kind(), pb.kind()) {
-            (
-                Prefix::Disk(da) | Prefix::VerbatimDisk(da),
-                Prefix::Disk(db) | Prefix::VerbatimDisk(db),
-            ) => da.eq_ignore_ascii_case(db),
-            (
-                Prefix::UNC(sa, sha) | Prefix::VerbatimUNC(sa, sha),
-                Prefix::UNC(sb, shb) | Prefix::VerbatimUNC(sb, shb),
-            ) => sa == sb && sha == shb,
-            (ka, kb) => ka == kb,
-        },
-        (ca, cb) => ca == cb,
-    }
-}
-
-fn path_starts_with(path: &Path, base: &Path) -> bool {
-    let mut path_comps = path.components();
-    for base_comp in base.components() {
-        match path_comps.next() {
-            Some(path_comp) if same_component(path_comp, base_comp) => {}
-            _ => return false,
-        }
-    }
-    true
-}
-
 fn scan_skill_dir(
     layer: &LayerDir,
     dir: &Path,
@@ -355,7 +327,7 @@ fn scan_skill_dir(
         let dir_display = display_path(dir);
         let dir_real = real_path(dir).map_err(|err| io_error(dir, err))?;
         let md_real = real_path(&skill_md).map_err(|err| io_error(&skill_md, err))?;
-        if !path_starts_with(&md_real, &dir_real) {
+        if !md_real.starts_with(&dir_real) {
             warnings.push(format!(
                 "skill {md_display} skipped: it links outside {dir_display}"
             ));
