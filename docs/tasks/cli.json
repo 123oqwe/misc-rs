@@ -1092,7 +1092,7 @@
      "name": "list_and_sessions",
      "given": "config.toml、models.toml 同 text_run；脚本 = [文字 `hi` 一轮]",
      "when": "openagent list profiles；openagent list nosuch；openagent list roles；openagent --session-id s5 -p hello；openagent sessions",
-     "then": "list profiles 退出码 0、stdout == \"default  builtin:profiles/default.toml\\nreadonly  builtin:profiles/readonly.toml\\n\"；list nosuch 退出码 1、stderr == \"openagent: unknown table 'nosuch' (tables: commands, compactors, envs, extensions, mcp, models, profiles, prompts, providers, roles, skills, stores, tools)\\n\"；list roles 退出码 0、stdout 是空的；sessions 退出码 0、stdout 恰好一行，以 \"s5  \" 开头、以 \"  \" + display_path(real_path(<work>)) + \"\\n\" 结尾，中间一段匹配 [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
+     "then": "list profiles 退出码 0、stdout == \"default  builtin:profiles/default.toml\\nreadonly  builtin:profiles/readonly.toml\\n\"；list nosuch 退出码 1、stderr == \"openagent: unknown table 'nosuch' (tables: commands, compactors, envs, extensions, mcp, models, profiles, prompts, providers, roles, skills, stores, tools)\\n\"；list roles 退出码 0、stdout 是空的；sessions 退出码 0、stdout 恰好一行，以 \"s5  \" 开头、以 \"  \" + real_path(<work>).to_string_lossy() + \"\\n\" 结尾（SessionStarted.root 原样，Windows 上是反斜杠路径，不经 display_path），中间一段匹配 [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"
     },
     {
      "name": "unix_signals",
