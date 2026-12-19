@@ -286,6 +286,7 @@ impl Feed {
                     self.resubscribe(resume_from).await?;
                 }
                 Some(Ok(Update::Settled { .. })) => {}
+                Some(Ok(_)) => {}
                 Some(Err(error)) => return Err(errors::runtime(&error, Path::new(""))),
                 None => return Err(Failure::new("the session stopped", Exit::Interrupted)),
             }
@@ -311,6 +312,7 @@ impl Feed {
                         break;
                     }
                     Some(Ok(Update::Settled { .. })) => {}
+                    Some(Ok(_)) => {}
                     Some(Err(error)) => return Err(errors::runtime(&error, Path::new(""))),
                     None => return Err(Failure::new("the session stopped", Exit::Interrupted)),
                 }
@@ -333,6 +335,7 @@ impl Feed {
                         return Ok(status);
                     }
                 }
+                Some(Ok(_)) => {}
                 Some(Err(error)) => return Err(errors::runtime(&error, Path::new(""))),
                 None => return Err(Failure::new("the session stopped", Exit::Interrupted)),
             }
@@ -388,6 +391,7 @@ impl Feed {
                 WaitItem::Update(None) => {
                     return Err(Failure::new("the session stopped", Exit::Interrupted));
                 }
+                WaitItem::Update(Some(Ok(_))) => {}
                 WaitItem::Signal(Ok(signal)) => {
                     self.stopping = true;
                     self.handle_signal(signal).await?;
@@ -415,7 +419,10 @@ impl Feed {
                 self.cancel_sent = Some(mode);
                 Ok(())
             }
-            Err(CallError::Rejected(_)) => Ok(()),
+            Err(CallError::Rejected(_)) => {
+                self.cancel_sent = Some(mode);
+                Ok(())
+            }
             Err(CallError::Failed(error)) => Err(errors::runtime(&error, Path::new(""))),
         }
     }
