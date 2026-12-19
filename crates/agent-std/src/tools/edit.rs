@@ -54,6 +54,16 @@ impl Tool for EditTool {
             Ok(parsed) => parsed,
             Err(message) => return error(&message),
         };
+        let k = parsed.edits.len();
+        for (i, edit) in parsed.edits.iter().enumerate() {
+            if edit.old_text.is_empty() {
+                return error(&if k == 1 {
+                    format!("oldText must not be empty in {}.", parsed.path)
+                } else {
+                    format!("edits[{}].oldText must not be empty in {}.", i, parsed.path)
+                });
+            }
+        }
         let real = match ctx.env.resolve(&parsed.path, Access::Write) {
             Ok(real) => real,
             Err(e) => return error(&e.to_string()),
@@ -85,16 +95,8 @@ impl Tool for EditTool {
         let crlf = detect_line_ending(&text);
         let base = normalize_line_endings(&text);
         let edits = parsed.edits;
-        let k = edits.len();
         let mut positions: Vec<(usize, usize, usize, &str)> = Vec::with_capacity(k);
         for (i, edit) in edits.iter().enumerate() {
-            if edit.old_text.is_empty() {
-                return error(&if k == 1 {
-                    format!("oldText must not be empty in {}.", parsed.path)
-                } else {
-                    format!("edits[{}].oldText must not be empty in {}.", i, parsed.path)
-                });
-            }
             let count = base.matches(&edit.old_text).count();
             if count == 0 {
                 return error(&if k == 1 {
@@ -192,15 +194,16 @@ fn parse_args(args: &Json) -> Result<Args, String> {
     {
         return Err(format!("unknown argument: {key}"));
     }
-    let path = obj
+    let path_value = obj
         .get("path")
-        .ok_or_else(|| "missing required argument: path".to_string())?
-        .as_str()
-        .ok_or_else(|| "path must be a string".to_string())?
-        .to_string();
+        .ok_or_else(|| "missing required argument: path".to_string())?;
     let edits_value = obj
         .get("edits")
         .ok_or_else(|| "missing required argument: edits".to_string())?;
+    let path = path_value
+        .as_str()
+        .ok_or_else(|| "path must be a string".to_string())?
+        .to_string();
     let edits = parse_edits(edits_value)?;
     Ok(Args { path, edits })
 }
