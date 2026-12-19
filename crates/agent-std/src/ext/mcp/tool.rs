@@ -12,7 +12,7 @@ use agent_runtime::{
     ToolOutcome, ToolSpec,
 };
 
-use super::frame::{with_meta, Response};
+use super::frame::{with_meta, Connection, Response};
 use super::handshake::{Server, ToolDef};
 
 /// MCP 服务带来的一个工具（第 8 节、G13）：名字是 `<服务名>__<工具名>`（5.3 规矩 2）。拿着它所在的服务
@@ -252,6 +252,25 @@ pub async fn outcome(response: Response, blobs: &Blobs) -> ToolOutcome {
     }
 }
 
+async fn notify_cancelled(conn: Arc<Connection>, request_id: u64, reason: &'static str) {
+    let mut fut = Box::pin(async move {
+        let _ = conn
+            .notify(
+                "notifications/cancelled",
+                Some(serde_json::json!({"requestId": request_id, "reason": reason})),
+            )
+            .await;
+    });
+    let done = tokio::select! {
+        biased;
+        () = &mut fut => true,
+        () = std::future::ready(()) => false,
+    };
+    if !done {
+        tokio::spawn(fut);
+    }
+}
+
 #[async_trait]
 impl Tool for McpTool {
     /// 名字 `<服务名>__<工具名>`、服务给的说明和参数 Schema、标注原样；服务给的标注只进 `summary`（G13）。
@@ -326,13 +345,29 @@ impl Tool for McpTool {
             self.server.generation,
             serde_json::json!({"name": self.tool.name, "arguments": args}),
         );
-        let pending = match self.server.conn.send_request("tools/call", params).await {
-            Ok(pending) => pending,
-            Err(_) => {
-                return ToolOutcome::Error {
-                    content: vec![Block::Text {
-                        text: format!("mcp server {} is not running", self.server.name),
-                    }],
+        let sleep = tokio::time::sleep(Duration::from_millis(self.call_timeout_ms));
+        tokio::pin!(sleep);
+
+        let pending = tokio::select! {
+            biased;
+            result = self.server.conn.send_request("tools/call", params) => match result {
+                Ok(pending) => pending,
+                Err(_) => {
+                    return ToolOutcome::Error {
+                        content: vec![Block::Text {
+                            text: format!("mcp server {} is not running", self.server.name),
+                        }],
+                    };
+                }
+            },
+            _ = ctx.cancel.cancelled() => {
+                return ToolOutcome::Unknown {
+                    note: "mcp call cancelled before the server answered".to_string(),
+                };
+            }
+            _ = &mut sleep => {
+                return ToolOutcome::Unknown {
+                    note: format!("mcp call timed out after {} ms", self.call_timeout_ms),
                 };
             }
         };
@@ -347,17 +382,13 @@ impl Tool for McpTool {
                 },
             },
             _ = ctx.cancel.cancelled() => {
-                let _ = self.server.conn
-                    .notify("notifications/cancelled", Some(serde_json::json!({"requestId": request_id, "reason": "cancelled"})))
-                    .await;
+                notify_cancelled(Arc::clone(&self.server.conn), request_id, "cancelled").await;
                 ToolOutcome::Unknown {
                     note: "mcp call cancelled before the server answered".to_string(),
                 }
             }
-            _ = tokio::time::sleep(Duration::from_millis(self.call_timeout_ms)) => {
-                let _ = self.server.conn
-                    .notify("notifications/cancelled", Some(serde_json::json!({"requestId": request_id, "reason": "timeout"})))
-                    .await;
+            _ = &mut sleep => {
+                notify_cancelled(Arc::clone(&self.server.conn), request_id, "timeout").await;
                 ToolOutcome::Unknown {
                     note: format!("mcp call timed out after {} ms", self.call_timeout_ms),
                 }
