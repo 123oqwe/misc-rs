@@ -516,8 +516,9 @@ impl Sim {
                     }
                 }
                 EventBody::ToolResult { call, .. } => {
+                    let was_open = !open.is_empty();
                     open.retain(|c| c != call);
-                    if open.is_empty() && last_inbound <= last_upto {
+                    if was_open && open.is_empty() && last_inbound <= last_upto {
                         cuts.insert(event.seq);
                     }
                 }
@@ -909,7 +910,15 @@ impl Sim {
                     if approved.contains(&item.call)
                         && matches!(&item.outcome, GateOutcome::Ask { .. })
                     {
-                        item.outcome = self.random_gate_outcome(true);
+                        item.outcome = GateOutcome::Allow {
+                            info: CallInfo {
+                                concurrency: self.random_concurrency(),
+                                effect: EffectClass::ReadOnly,
+                                paths: Vec::new(),
+                                summary: "s".into(),
+                            },
+                            reason: "ask".into(),
+                        };
                     }
                 }
                 if self.rng.chance(50) {
@@ -1195,8 +1204,8 @@ impl Sim {
                                 "I13",
                                 "没有 Cancel、没有崩溃的运行停在被叫停的状态",
                             );
+                            self.check(resumes == 0, "I13", "Resume{Continue} 之后没停在好状态");
                             resumes += 1;
-                            self.check(resumes <= 50, "I13", "被叫停后 Resume 超过 50 次还没停稳");
                             self.step(
                                 Input::Resume {
                                     cause: ResumeCause::Continue,
