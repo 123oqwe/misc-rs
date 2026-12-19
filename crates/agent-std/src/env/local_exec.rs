@@ -124,6 +124,12 @@ pub(crate) async fn exec(
     loop {
         let mut escalate = false;
         tokio::select! {
+            chunk = chunk_rx.recv(), if chunks_open => {
+                match chunk {
+                    Some((stream, bytes)) => deliver(&out, &mut capture, stream, bytes).await,
+                    None => chunks_open = false,
+                }
+            }
             result = tree.wait_leader(), if exit_status.is_none() && wait_error.is_none() => {
                 match result {
                     Ok(status) => exit_status = Some(status),
@@ -131,33 +137,19 @@ pub(crate) async fn exec(
                 }
             }
             _ = cancel.cancelled(), if !cancelled => {
-                if let Ok(Some(status)) = tree.try_wait_leader() {
-                    exit_status = Some(status);
-                } else {
-                    cancelled = true;
-                    escalate = true;
-                }
+                cancelled = true;
+                escalate = true;
             }
             _ = wait_for_timeout(timeout_deadline), if !timed_out => {
-                if let Ok(Some(status)) = tree.try_wait_leader() {
-                    exit_status = Some(status);
-                } else {
-                    timed_out = true;
-                    escalate = true;
-                }
-            }
-            chunk = chunk_rx.recv(), if chunks_open => {
-                match chunk {
-                    Some((stream, bytes)) => deliver(&out, &mut capture, stream, bytes).await,
-                    None => chunks_open = false,
-                }
+                timed_out = true;
+                escalate = true;
             }
         }
         if exit_status.is_some() || wait_error.is_some() {
             break;
         }
         if escalate {
-            tree.kill_tree_and_wait();
+            tree.kill_tree();
             break;
         }
     }

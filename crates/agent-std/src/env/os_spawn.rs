@@ -45,24 +45,6 @@ impl ProcessTree {
         self.child.inner_mut().wait().await
     }
 
-    /// 不等：领头进程已经退出就给结果，否则 `None`。
-    pub fn try_wait_leader(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
-        self.child.inner_mut().try_wait()
-    }
-
-    /// 整组杀掉，并同步等到领头进程被回收（最多约 2 秒）。
-    pub fn kill_tree_and_wait(&mut self) {
-        self.kill_tree();
-        let child = self.child.inner_mut();
-        for _ in 0..2000 {
-            match child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(1)),
-                Err(_) => return,
-            }
-        }
-    }
-
     /// 整组杀掉；组里已经没有进程或杀不了都不报错。
     pub fn kill_tree(&mut self) {
         let _ = self.child.start_kill();
