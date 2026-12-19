@@ -125,12 +125,6 @@ pub(crate) async fn exec(
         let mut escalate = false;
         tokio::select! {
             biased;
-            chunk = chunk_rx.recv(), if chunks_open => {
-                match chunk {
-                    Some((stream, bytes)) => deliver(&out, &mut capture, stream, bytes).await,
-                    None => chunks_open = false,
-                }
-            }
             result = tree.wait_leader(), if exit_status.is_none() && wait_error.is_none() => {
                 match result {
                     Ok(status) => exit_status = Some(status),
@@ -144,6 +138,12 @@ pub(crate) async fn exec(
             _ = wait_for_timeout(timeout_deadline), if !timed_out => {
                 timed_out = true;
                 escalate = true;
+            }
+            chunk = chunk_rx.recv(), if chunks_open => {
+                match chunk {
+                    Some((stream, bytes)) => deliver(&out, &mut capture, stream, bytes).await,
+                    None => chunks_open = false,
+                }
             }
         }
         if exit_status.is_some() || wait_error.is_some() {
