@@ -25,6 +25,10 @@
    "by": "P0-G01"
   },
   {
+   "glob": "cubic.yaml",
+   "by": "P0-G01"
+  },
+  {
    "glob": "Cargo.toml",
    "by": "P0-G01"
   },

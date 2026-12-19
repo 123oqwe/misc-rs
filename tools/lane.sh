@@ -287,7 +287,7 @@ EOF
 }
 
 NOTE_CI="CI 有检查没过。附上的文件是这一版失败的 job 的日志（gh run view --log-failed 的输出）。"
-NOTE_BUGBOT="评审机器人 Bugbot 在 PR 上留了行内评论。附上的文件里每条评论一段：先是文件和行号，再是评论原文。逐条看，是真问题就改掉。"
+NOTE_BUGBOT="评审机器人 Cubic 在 PR 上留了行内评论。附上的文件里每条评论一段：先是文件和行号，再是评论原文。逐条看，是真问题就改掉。"
 
 # ---- 判据 ----
 foreign_todo() {  # foreign_todo <日志>：日志里 todo!()、unimplemented!() 的 panic 落在本卡 owns 以外的文件，一行一个“文件（归哪张卡）”
@@ -460,9 +460,9 @@ wait_bugbot() {  # Bugbot 看完 <sha> 这一版：它的检查项 Cursor Bugbot
   local pr=$1 sha=$2 st rv end=$((SECONDS + LANE_BUGBOT_TIMEOUT))
   while [ "$SECONDS" -lt "$end" ]; do
     st=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?per_page=100" \
-      --jq '.check_runs[] | select(.name == "Cursor Bugbot") | .status' 2>/dev/null || true)
+      --jq '.check_runs[] | select(.name == "cubic · AI code reviewer") | .status' 2>/dev/null || true)
     rv=$(gh api --paginate "repos/{owner}/{repo}/pulls/$pr/reviews?per_page=100" \
-      --jq '.[] | select(.user.login == "cursor[bot]" and .commit_id == "'"$sha"'") | .id' 2>/dev/null || true)
+      --jq '.[] | select(.user.login == "cubic-dev-ai[bot]" and .commit_id == "'"$sha"'") | .id' 2>/dev/null || true)
     if grep -qx completed <<<"$st" || [ -n "$rv" ]; then
       sleep "$LANE_POLL"   # 检查项完成和行内评论落地之间留一点时间
       return 0
@@ -474,7 +474,7 @@ wait_bugbot() {  # Bugbot 看完 <sha> 这一版：它的检查项 Cursor Bugbot
 
 bugbot_findings() {  # Bugbot 对 <sha> 这一版留的行内评论：每条一段，先文件和行号，再原文
   gh api --paginate "repos/{owner}/{repo}/pulls/$1/comments?per_page=100" \
-    --jq '.[] | select(.user.login == "cursor[bot]" and .original_commit_id == "'"$2"'") | "### \(.path) 第 \(.original_line // .line // 0) 行\n\n\(.body)\n"'
+    --jq '.[] | select(.user.login == "cubic-dev-ai[bot]" and .original_commit_id == "'"$2"'") | "### \(.path) 第 \(.original_line // .line // 0) 行\n\n\(.body)\n"'
 }
 
 fix_round() {  # fix_round <ci|bugbot> <轮次> <反馈文件>：新开一个 pi 会话修；本地检查过了才提交、推送
@@ -629,17 +629,28 @@ wait_bugbot_gate() {  # 等 bugbot-review 必过检查在当前 head 上变绿�
   return 2
 }
 
-step8() {  # 读 Bugbot 的行内评论；有就修、推送、再等 CI 和 Bugbot，最多 LANE_FIX_ROUNDS 轮
+rerun_review_gate() {  # 人工触发 Cubic 审查后，只重跑本 PR head 的 bugbot-review job
+  local pr=$1 sha=$2 run job
+  run=$(gh run list --workflow ci.yml --commit "$sha" --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
+  [ -n "$run" ] || return 0
+  job=$(gh api "repos/{owner}/{repo}/actions/runs/$run/jobs?per_page=100" \
+    --jq '.jobs[] | select(.name == "bugbot-review") | .id' 2>/dev/null | head -1 || true)
+  [ -n "$job" ] && gh run rerun "$run" --job "$job" >/dev/null 2>&1 || true
+}
+
+step8() {  # 读 Cubic 的行内评论；有就修、推送、再等 CI 和 Cubic，最多 LANE_FIX_ROUNDS 轮
   local pr sha r=0 fb
   pr=$(pr_number)
   while :; do
     sha=$(git rev-parse HEAD)
-    wait_bugbot "$pr" "$sha" || block "Bugbot 等了 $LANE_BUGBOT_TIMEOUT 秒还没看完 ${sha:0:10}"
+    gh pr comment "$pr" --body "@cubic-dev-ai review this PR" >/dev/null 2>&1 || true
+    wait_bugbot "$pr" "$sha" || block "Cubic 等了 $LANE_BUGBOT_TIMEOUT 秒还没看完 ${sha:0:10}"
     fb="$LANE_SESS/bugbot-$((r + 1)).md"
     bugbot_findings "$pr" "$sha" >"$fb"
     if [ ! -s "$fb" ]; then
-      wait_bugbot_gate "$pr" || block "bugbot-review 没有变绿（Bugbot 审查不算数或还有行内发现没处理）"
-      say "Bugbot 对 ${sha:0:10} 没有行内评论，bugbot-review 通过"
+      rerun_review_gate "$pr" "$sha"
+      wait_bugbot_gate "$pr" || block "bugbot-review 没有变绿（Cubic 审查不算数或还有行内发现没处理）"
+      say "Cubic 对 ${sha:0:10} 没有行内评论，bugbot-review 通过"
       return 0
     fi
     r=$((r + 1))

@@ -24,7 +24,7 @@ OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一
    `cargo clippy --workspace --all-targets --locked -- -D warnings`
    `sh tools/check_rails.sh`
 9. 凡是 `-p agent-runtime`、`-p agent-std` 的测试命令都带 `--features testkit`；测试文件不加 `cfg(feature)`，也不在 `Cargo.toml` 里声明 `[[test]]`。
-10. clippy 报了警告先改代码；确实要压，属性里必须带 `reason = "<理由>"`，写清为什么这里照 lint 的建议改反而不好（Bugbot 规则第 12 条查这个）。
+10. clippy 报了警告先改代码；确实要压，属性里必须带 `reason = "<理由>"`，写清为什么这里照 lint 的建议改反而不好（Cubic 审查规则第 12 条查这个）。
 11. 实现新增的行数不超过卡的 `max_lines`（没写按 `size`：S 200、M 400、L 600）。`owns` 里的文件交出时不留 `todo!()`。
 
 ## 卡住了

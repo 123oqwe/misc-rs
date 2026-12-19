@@ -11,7 +11,7 @@
 ## 1 CI 的作业 {#ci}
 
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bugbot-review`。每晚和定时跑的（{#ci-nightly}）不算。Bugbot 自己的检查项 `Cursor Bugbot` 不设必过；必过的是 `bugbot-review`：它要求这一版有真正的 Cursor Bugbot 审查（review 正文带 `BUGBOT_REVIEW`），且这一版上每条 Bugbot 行内评论都有线内回复（修或不修的理由）。Bugbot 没激活、额度用完、跳过、没有这一版的审查，`bugbot-review` 都红，不许合并。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bugbot-review`。每晚和定时跑的（{#ci-nightly}）不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `bugbot-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`bugbot-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟的两步 Windows 专用步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -31,7 +31,7 @@
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | 每个 PR 都跑（花费见 {#ci-cost}） | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | 每个 PR 都跑 | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
-| `bugbot-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | 内联脚本：等这一版的 `cursor[bot]` 审查（`BUGBOT_REVIEW`，最多 25 分钟，分页读评论；审查正文报了几条发现就等齐这么多条行内评论再判）；检测到 `Bugbot couldn't run` / `Bugbot failed to run` 直接失败；这一版上每条 `cursor[bot]` 行内评论都要有非机器人线内回复 | Bugbot 没真正跑这一版、或还有没处理的 Bugbot 行内评论。合并被这一项拦住；修好后重跑本作业 |
+| `bugbot-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 
 `test` 作业的步骤（三个系统一样，按顺序；后面五步只在对应的文件存在时跑）：
 
@@ -190,7 +190,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 ### 1.7 长期保留的 lint 例外 {#lint-exceptions}
 
-规矩：冻结的公开类型不为过 lint 改形状，带理由地 `allow`；真毛病改代码。clippy 报了先改代码，要压必须在属性里带 `reason`（Bugbot 规则第 12 条查没带的；执行模型不写 PR 正文，所以理由只写在属性里）。下表是现在全部的例外（`grep -rn 'clippy::' crates --include='*.rs'` 和根 `Cargo.toml` 的 `[workspace.lints.clippy]`；属性分几行写，搜 `allow(clippy` 搜不全）。
+规矩：冻结的公开类型不为过 lint 改形状，带理由地 `allow`；真毛病改代码。clippy 报了先改代码，要压必须在属性里带 `reason`（Cubic 审查规则第 12 条查没带的；执行模型不写 PR 正文，所以理由只写在属性里）。下表是现在全部的例外（`grep -rn 'clippy::' crates --include='*.rs'` 和根 `Cargo.toml` 的 `[workspace.lints.clippy]`；属性分几行写，搜 `allow(clippy` 搜不全）。
 
 | 条目 | lint 名 | 理由（原文） |
 |---|---|---|
@@ -628,19 +628,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
   bugbot-review:
-    # 合并条件：这一版必须有真正的 Cursor Bugbot 审查（review 正文带 BUGBOT_REVIEW），
-    # 且这一版上每条 Bugbot 行内发现都有线内回复（修了给提交，不修给理由）。
-    # Bugbot 没激活、额度用完、跳过、没有这一版的审查，都红，不许合并。
+    # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
+    # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
+    # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论
+    # `@cubic-dev-ai review this PR`，完成后只重跑本 job（不要重跑整套 CI）。
+    # 没有这一版的真实 Cubic 审查 / 额度用完 / 审查失败：都红，不许合并。
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
       issues: read
       checks: read
     steps:
-      - name: require real Cursor Bugbot review and triaged findings
+      - name: require real Cubic review and triaged findings
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -651,6 +653,7 @@ jobs:
           import json, os, re, subprocess, sys, time
 
           repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
+          BOT = "cubic-dev-ai[bot]"
 
           def api(path):
               r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
@@ -670,73 +673,79 @@ jobs:
                   sys.exit(1)
               return json.loads(r.stdout) if r.stdout.strip() else {}
 
-          deadline = time.time() + 25 * 60
-          review = None
-          settled_at = None
-          untriaged = []
-          missing = 0
-          while time.time() < deadline:
-              cur = None
+          def roots_for():
+              inline = api(f"pulls/{pr}/comments?per_page=100")
+              return [c for c in inline if (c.get("user") or {}).get("login") == BOT
+                      and c.get("in_reply_to_id") is None
+                      and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
+
+          def untriaged_for(roots):
+              inline = api(f"pulls/{pr}/comments?per_page=100")
+              bad = []
+              for root in roots:
+                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
+                  if not any((x.get("user") or {}).get("login") not in (BOT, "cubic-dev-ai") for x in replies):
+                      bad.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
+              return bad
+
+          def find_review():
+              rev = None
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
                   u = (r.get("user") or {}).get("login")
-                  body = r.get("body") or ""
-                  if u == "cursor[bot]" and r.get("commit_id") == head and "BUGBOT_REVIEW" in body and "couldn't run" not in body.lower():
-                      cur = r
-              if cur is not None:
-                  review = cur
+                  body = (r.get("body") or "")
+                  low = body.lower()
+                  if u == BOT and r.get("commit_id") == head and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
+                      rev = r
+              return rev
+
+          deadline = time.time() + 45
+          review = None
+          settled_at = None
+          while time.time() < deadline:
+              review = find_review()
+              if review is not None:
                   body = review.get("body") or ""
-                  no_findings = any(x in body for x in ("found no new issues", "found no bugs", "found no issues"))
-                  m = re.search(r"found (\d+) potential issue", body)
-                  expected = 0 if no_findings else (int(m.group(1)) if m else 0)
+                  m = re.search(r"(\d+)\s+issues?\s+found", body, re.I)
+                  expected = int(m.group(1)) if m else 0
+                  roots = roots_for()
                   if settled_at is None:
-                      settled_at = time.time() + 30
-                      deadline = max(deadline, settled_at + 60)
+                      settled_at = time.time() + 15
+                      deadline = max(deadline, settled_at + 15)
                   if time.time() >= settled_at:
-                      inline = api(f"pulls/{pr}/comments?per_page=100")
-                      roots = [c for c in inline if (c.get("user") or {}).get("login") == "cursor[bot]" and c.get("original_commit_id") == head]
-                      untriaged = []
-                      for root in roots:
-                          replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                          if not any((x.get("user") or {}).get("login") not in ("cursor[bot]", "cursor") for x in replies):
-                              untriaged.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
+                      untriaged = untriaged_for(roots)
                       missing = max(0, expected - len(roots))
                       if missing == 0 and not untriaged:
-                          print("Bugbot 真实审查已完成；这一版没有未处理的 Bugbot 行内发现。")
+                          print("Cubic 真实审查已完成；这一版没有未处理的 Cubic 行内发现。")
                           sys.exit(0)
               else:
                   checks = api_one(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
                   latest = None
                   for c in checks:
-                      if c.get("name") == "Cursor Bugbot" and c.get("status") == "completed" and (c.get("app") or {}).get("slug") == "cursor":
+                      if (c.get("app") or {}).get("slug") == "cubic-dev-ai" and c.get("status") == "completed":
                           if latest is None or c.get("id", 0) > latest.get("id", 0):
                               latest = c
-                  if latest is not None:
+                  if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
                       out = latest.get("output") or {}
                       text = (out.get("text") or "") + (out.get("summary") or "")
-                      if "Bugbot couldn't run" in text or "Bugbot failed to run" in text:
-                          print("::error::Cursor Bugbot 没有在这一版上真正运行：\n" + text)
-                          print("修好 Cursor Bugbot 的额度或开关后，在 PR 评论 `bugbot run`，再重跑本作业。")
-                          sys.exit(1)
-                      if latest.get("conclusion") == "success" and (latest.get("app") or {}).get("slug") == "cursor" and "no issues found" in text:
-                          inline = api(f"pulls/{pr}/comments?per_page=100")
-                          roots = [c for c in inline if (c.get("user") or {}).get("login") == "cursor[bot]" and c.get("original_commit_id") == head]
-                          untriaged = []
-                          for root in roots:
-                              replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                              if not any((x.get("user") or {}).get("login") not in ("cursor[bot]", "cursor") for x in replies):
-                                  untriaged.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-                          if not untriaged:
-                              print("Bugbot 真实审查已完成（检查项判定 no issues found）。")
-                              sys.exit(0)
-              time.sleep(20)
+                      print("::error::Cubic 没有在这一版上完成审查：\n" + text)
+                      sys.exit(1)
+              time.sleep(15)
+
           if review is None:
-              print(f"::error::等不到这一版（{head}）的 Cursor Bugbot 真实审查。评论 `bugbot run`；Bugbot 没跑不算通过，不许合并。")
-          else:
-              if missing:
-                  print(f"::error::Bugbot 审查说发现了问题，但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。")
-              if untriaged:
-                  print("::error::这一版上还有没处理的 Bugbot 行内评论：" + ", ".join(untriaged))
-              print("逐条修掉（新提交会触发新的 Bugbot 审查），或者在线程里回复不修的理由（非机器人回复）。")
+              print(f"::error::这一版（{head}）还没有 Cubic 真实审查。请先在 12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。")
+              sys.exit(1)
+
+          body = review.get("body") or ""
+          m = re.search(r"(\d+)\s+issues?\s+found", body, re.I)
+          expected = int(m.group(1)) if m else 0
+          roots = roots_for()
+          untriaged = untriaged_for(roots)
+          missing = max(0, expected - len(roots))
+          if missing:
+              print(f"::error::Cubic 审查说发现了问题，但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。")
+          if untriaged:
+              print("::error::这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
+          print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
           sys.exit(1)
           PY
 ```
