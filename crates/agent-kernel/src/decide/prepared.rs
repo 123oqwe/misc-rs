@@ -10,7 +10,7 @@ use crate::prelude::*;
 ///    `message` 是 `context overflow: compaction produced no result`。到此为止。
 /// 4. 落 `Compacted`（有的话）、注入的 `Inbound(origin=Extension)`，发 `CallModel{epoch, upto=此刻最后一条 seq}`。
 ///
-/// 第 2、3 种情况下，注入的消息和压缩结果都丢掉。桩：拒绝 `Unexpected`。
+/// 第 2、3 种情况下，注入的消息和压缩结果都丢掉。
 pub(crate) fn prepared(
     tx: &mut Tx,
     epoch: Seq,
@@ -19,18 +19,95 @@ pub(crate) fn prepared(
     compaction: Option<Compaction>,
     usage: Option<Usage>,
 ) -> Result<(), Reject> {
-    let _ = (tx, epoch, force, injected, compaction, usage);
-    Err(Reject::Unexpected)
+    if tx.state().phase == Phase::Ended {
+        return Err(Reject::Ended);
+    }
+    if tx.state().phase != Phase::Model {
+        return Err(Reject::Stale);
+    }
+    if epoch != tx.state().epoch {
+        return Err(Reject::Stale);
+    }
+    if let Some(usage) = usage {
+        tx.emit(EventBody::Usage(usage));
+    }
+    let bad_cut = match &compaction {
+        Some(compaction) if !tx.state().cuts.contains(&compaction.upto) => Some(compaction.upto),
+        Some(_) | None => None,
+    };
+    if let Some(upto) = bad_cut {
+        tx.emit(EventBody::Suspended {
+            reason: SuspendReason::Interrupted {
+                cause: InterruptCause::Failed {
+                    class: FailClass::Prepare,
+                    message: format!("compaction cut {upto} is not a legal cut"),
+                },
+            },
+        });
+        return Ok(());
+    }
+    if force && compaction.is_none() {
+        tx.emit(EventBody::Suspended {
+            reason: SuspendReason::Interrupted {
+                cause: InterruptCause::Failed {
+                    class: FailClass::ContextOverflow,
+                    message: String::from("context overflow: compaction produced no result"),
+                },
+            },
+        });
+        return Ok(());
+    }
+    if let Some(compaction) = compaction {
+        tx.emit(EventBody::Compacted {
+            upto: compaction.upto,
+            summary: compaction.summary,
+            labels: compaction.labels,
+        });
+    }
+    for draft in injected {
+        tx.emit(EventBody::Inbound {
+            origin: draft.origin,
+            content: draft.content,
+            labels: draft.labels,
+            request_id: None,
+        });
+    }
+    let draft_epoch = tx.state().epoch;
+    let upto = tx.state().last_seq;
+    tx.effect(Effect::CallModel {
+        epoch: draft_epoch,
+        upto,
+    });
+    Ok(())
 }
 
 /// T2b：`phase=Model` 且 epoch 对得上才收，否则 `Stale`。先落 `Usage`（有的话），
-/// 再落 `Suspended{Interrupted{Failed{Prepare, message}}}`。桩：拒绝 `Unexpected`。
+/// 再落 `Suspended{Interrupted{Failed{Prepare, message}}}`。
 pub(crate) fn prepare_failed(
     tx: &mut Tx,
     epoch: Seq,
     message: String,
     usage: Option<Usage>,
 ) -> Result<(), Reject> {
-    let _ = (tx, epoch, message, usage);
-    Err(Reject::Unexpected)
+    if tx.state().phase == Phase::Ended {
+        return Err(Reject::Ended);
+    }
+    if tx.state().phase != Phase::Model {
+        return Err(Reject::Stale);
+    }
+    if epoch != tx.state().epoch {
+        return Err(Reject::Stale);
+    }
+    if let Some(usage) = usage {
+        tx.emit(EventBody::Usage(usage));
+    }
+    tx.emit(EventBody::Suspended {
+        reason: SuspendReason::Interrupted {
+            cause: InterruptCause::Failed {
+                class: FailClass::Prepare,
+                message,
+            },
+        },
+    });
+    Ok(())
 }
