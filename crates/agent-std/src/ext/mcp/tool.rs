@@ -87,7 +87,7 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
     if data.len() % 4 == 1 {
         return None;
     }
-    if padding > 0 && (data.len() + padding) % 4 != 0 {
+    if padding > 0 && !(data.len() + padding).is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
