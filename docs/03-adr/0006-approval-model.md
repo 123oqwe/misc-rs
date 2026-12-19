@@ -59,7 +59,7 @@
 
 **“要问”时停还是拒（G6）**
 1. 权限档的键 `ask = "suspend"` 或 `"deny"`，默认 `suspend`。不加命令行开关。
-2. `-p` 模式遇到 `Ask` 一律停下、退出码 2；工厂用 `ask = "deny"` 的权限档。
+2. `-p` 模式只在 `ask = "suspend"` 时遇到 `Ask` 停下、退出码 2；工厂用 `ask = "deny"` 的权限档，`Ask` 按第 4 步转成 `Deny`，不会触发停下。
 3. 子会话一律无人值守：运行时直接给 `AskMode::Deny`（P2-A、4.2）。
 
 **命令行（第 7 节 C3、N58）**：`--approve <seq>`、`--reject <seq>` 对那次停下（seq 为 `<seq>` 的那条 `Suspended{Approval}`）的全部调用生效，只批原参数；`--resume <id> -p "话"` 在等批准时，带了 `--approve` 或 `--reject` 就发批准，没带就退出码 2。

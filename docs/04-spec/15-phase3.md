@@ -288,6 +288,7 @@ CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at_ms INTEGER NOT NULL, root
 CREATE TABLE events (session TEXT NOT NULL, seq INTEGER NOT NULL, feed INTEGER NOT NULL UNIQUE, body TEXT NOT NULL, PRIMARY KEY (session, seq));
 CREATE TABLE feed (feed INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, seq INTEGER NOT NULL);
 CREATE TABLE blobs (session TEXT NOT NULL, hash TEXT NOT NULL, media_type TEXT NOT NULL, len INTEGER NOT NULL, data BLOB, gone TEXT, PRIMARY KEY (session, hash));
+CREATE TABLE withheld (session TEXT NOT NULL, seq INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session, seq));
 ```
 
 1. `events.body` 是这条事件的 JSON，和 jsonl 的一行逐字相同。

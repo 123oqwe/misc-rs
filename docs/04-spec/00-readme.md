@@ -30,7 +30,7 @@
 | `14-phase2.md` | Phase 2 的增量：搜索工具、并行键、子 agent 和角色、命令、包、命令行、工厂的用法 | 每条一个锚点，例如 `{#grep}` `{#subagent}` `{#commands}` `{#keyed}` | `P0-G01` |
 | `15-phase3.md` | Phase 3 的约定：宿主、`Inbound` 的来源、保险箱、设备批准、擦除、记忆、沙箱 | 每条一个锚点，例如 `{#host}` `{#vault}` `{#erase}` `{#memory}` | `P0-G01` |
 | `16-ci-and-gates.md` | CI 每个作业的名字和命令原文、部署冒烟、发布和安装、门槛 G0–G3、验收 A1–A8、测试约定 | `{#ci}` `{#g0}` 到 `{#g3}` `{#a1}` 到 `{#a8}` `{#test-conventions}` `{#lint-exceptions}` | `P0-G01` |
-| `_generated/` | `transition_table.md`（“输入 × 阶段”转移表）、`evolve_table.md`（evolve 表）。脚本生成，不手改；命令写在 `model/README.md` | 不给任务卡直接用（由 `02-kernel-rules.md` include） | `P0-G05` |
+| `_generated/` | `transition_table.md`（“输入 × 阶段”转移表）、`evolve_table.md`（evolve 表）、`usegraph.json`（按骨架生成的引用图，Phase 1 起不再更新）。脚本生成，不手改；命令写在 `model/README.md` | 不给任务卡直接用（由 `02-kernel-rules.md` include） | `P0-G05` |
 
 本目录以外、spec 里常提到的文件：
 

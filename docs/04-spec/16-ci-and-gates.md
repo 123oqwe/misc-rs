@@ -13,7 +13,7 @@
 - 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`bugbot-review`。每晚和定时跑的（{#ci-nightly}）不算。Bugbot 自己的检查项 `Cursor Bugbot` 不设必过；必过的是 `bugbot-review`：它要求这一版有真正的 Cursor Bugbot 审查（review 正文带 `BUGBOT_REVIEW`），且这一版上每条 Bugbot 行内评论都有线内回复（修或不修的理由）。Bugbot 没激活、额度用完、跳过、没有这一版的审查，`bugbot-review` 都红，不许合并。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟的两步 Windows 专用步骤用 `pwsh`。
-- 工具链：每个作业先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
+- 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
 - 不设 `RUSTFLAGS` 环境变量：它会盖掉 `.cargo/config.toml`，Windows 的静态 C 运行库在那里。
 
 | 作业名（必过检查的名字） | 什么时候跑 | 系统 | 命令原文 | 红了说明什么 |

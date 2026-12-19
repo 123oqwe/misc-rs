@@ -57,7 +57,7 @@ pub enum CallState { Pending, Running, Done }
 9. **驱动循环**（4.3）：取输入 → `decide` → `store.append` 先落盘 → 折叠 `evolve` → 发布 → 再执行 effect。
    - 发布的顺序：先发给订阅方（不等）→ 再逐条调钩子 4 → 最后才起这一批的 effect（4.3，见 ADR-0011）。
    - 驱动循环退出只有三种情况：落盘失败（R13）；驱动任务自己 panic（Store panic 就是这种，R10）；这个会话的 `Session` 克隆和运行时的表都丢掉了、也没有在途的事。三种走同一套收尾（RT11，见 ADR-0007）。`Ended` 之后不退出。
-10. 内核另有 4 个纯函数：`view`、`truncate`、`wave`、`status`；都不读时钟、不做 I/O。
+10. 内核另有 5 个纯函数：`view`、`truncate`、`wave`、`conflicts`、`status`；都不读时钟、不做 I/O。
 11. **权威顺序**（SP2）：骨架源码里的签名和类型 > 内核的向量和 golden 日志 > 参考模型 `model/kernel_model.py` > spec 文字 > 任务卡 > ADR > 架构总览 `docs/02-architecture.md` > 技术 PRD。上面的和下面的不一致，以上面的为准，下面的算文档 bug；执行模型停下上报，不自己挑一边。
 
 ## 3 候选

@@ -97,7 +97,7 @@ pub struct Event { pub v: u16, pub seq: Seq, pub at_ms: u64, pub body: EventBody
 3. 擦除和只追加冲突：助手消息正文、`Thinking`、`ToolCall.args`、`Compacted.summary` 都内联在日志里，只擦 `Ref` 擦不到。〔review/consumers.md 第 3 条，引 Anchor PRD PRIV-07、SAFE-03-AC-04；review/security.md F8。评审结论〕
 4. 原地换内容不改状态：内核决定不读内容（K0），所以 I6 成立。〔基线 3.10 I6〕参考模型里 I6 是天然成立的，没有真正测到。〔review/kernel-model.md 第 2 节“没有探索到的”〕
 5. `labels` 现在就进格式：来源、标签这类字段晚加的话，旧日志就说不清了。〔history/answer_03599.md 第二节末尾。判断，无实证〕
-6. `ToolStarted` 是第 11 种事件：有它没结果 = 结果不明，没有它 = 肯定没跑；内核要靠它分清。〔history/merged_checklist_and_rounds.md 第十九问；history/answer_03723.md 第八节末尾〕
+6. `ToolStarted` 是 11 种事件之一（第 4 种）：有它没结果 = 结果不明，没有它 = 肯定没跑；内核要靠它分清。〔history/merged_checklist_and_rounds.md 第十九问；history/answer_03723.md 第八节末尾〕
 7. `Ended` 去掉 `Fatal`：没有任何一条规则会产生它。〔review/overeng.md 第 2 条；review/kernel-read.md F14〕
 8. `preserve_order` 会把键顺序改成插入序，同一份数据写出来的顺序会随特性合并变化。〔review/research-rust.md 2.11，源码 + 已核实；2.12，推断〕
 9. 日志里当场就要记下、事后补不出的字段：`Thinking.provider` 和 `sig`、`Opaque`、`ToolCall.raw`、CallId 的写法。〔review/overeng.md “必须保留”第 5 条〕

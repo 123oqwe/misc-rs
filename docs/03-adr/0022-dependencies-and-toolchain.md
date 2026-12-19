@@ -65,7 +65,7 @@ itoa memchr proc-macro2 quote serde serde_core serde_derive serde_json syn unico
 ```
 
 5. 全工作区不许开 `serde_json/preserve_order`，CI 查（X14）。
-6. 工具链：`rust-toolchain.toml` 钉 1.100.1；工作区写 `rust-version = "1.100"`：只承诺仓库钉的 1.100.1，不另承诺更老的版本，CI 也不另在更老的版本上编（没有 `msrv` 作业，第 18 节、N122）。仓库不建 `clippy.toml`：没有要配的项，lint 都写在根 `Cargo.toml` 的 `[workspace.lints.*]` 里。四个包的清单写 `publish = false`（工作区写一处，各包 `publish.workspace = true`），不发布的包先标明，免得误发（第 16 节 P0-1）。执行机上跑 `tools/lane.sh` 的 bash 要 3.2 及以上（ADR-0021）。
+6. 工具链：`rust-toolchain.toml` 钉 1.100.1；工作区写 `rust-version = "1.100"`（Cargo 语义是最低 1.100.0）：仓库只承诺并在 CI 上验证钉的 1.100.1，不承诺 1.100.0 可编，CI 也不另在更老的版本上编（没有 `msrv` 作业，第 18 节、N122）。仓库不建 `clippy.toml`：没有要配的项，lint 都写在根 `Cargo.toml` 的 `[workspace.lints.*]` 里。四个包的清单写 `publish = false`（工作区写一处，各包 `publish.workspace = true`），不发布的包先标明，免得误发（第 16 节 P0-1）。执行机上跑 `tools/lane.sh` 的 bash 要 3.2 及以上（ADR-0021）。
 7. Phase 3 的候选，到 `P3-G01` 时定版本再钉：SQLite 的绑定、ed25519 签名、zeroize、rmcp（第 18 节、O10）。P0-1 不钉它们；和别的 Phase 3 候选一致，zeroize 也不先写版本。
 8. 文件锁用标准库 `std::fs::File::try_lock`，不引文件锁的库；锁上在日志旁边另放的锁文件 `<session_id>.lock` 上，不锁日志本身（D2，见 ADR-0015）。
    - 原来写的是“不用锁文件”。改的理由：Windows 的文件锁是强制的，锁住日志以后别的句柄连读都读不了（N119）。

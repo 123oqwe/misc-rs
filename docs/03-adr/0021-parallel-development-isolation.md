@@ -70,7 +70,7 @@
 12. 任务状态从 git 和 GitHub 推出来，不存在仓库文件里（X2）。
 13. 平台栏杆（X26）：平台专有的写法（`cfg(windows)`、`cfg(unix)`、带 `target_os` 或 `target_family` 的 `cfg`、`std::os::`）只许出现在文件名是 `os.rs` 或 `os_*.rs` 的文件里，`check_rails.sh` 查。
    - 现在三个文件：`agent-runtime/src/os.rs`（真实现、冻结；放运行时包，因为 `doctor` 在 Phase 0 就要用，运行时包不依赖 reqwest）；`agent-std/src/env/os_spawn.rs`（进程组还是作业对象，归卡，`strong`）；`agent-cli/src/os_signals.rs`（信号，归卡）。
-   - 写法：尽量写成每个系统都编译的纯函数加很薄的按系统分支，平台分支一律 `if cfg!(windows)`；只有两个一行的函数用了 `#[cfg]`。这样 Windows 的逻辑在 macOS 和 Linux 的 CI 上也有测试。
+   - 写法：尽量写成每个系统都编译的纯函数加很薄的按系统分支，平台分支用 `if cfg!(windows)`；只有两个一行的函数用了 `#[cfg]`。两边代码在所有系统上都会编译检查，但运行时只执行当前系统那一支；Windows 分支仍靠 Windows CI 的测试覆盖（不在 macOS/Linux CI 上执行）。
    - 测试同理：只在某个系统上有意义的测试写进 `tests/os_*.rs`；只在某个系统上失败时照日志改代码，不许用 `cfg` 把测试关掉（栏杆和 Bugbot 查）。
    - 理由：并行的卡不会各自往不同文件里撒平台分支；执行模型改一处平台行为只用看三个文件。代价：`os.rs` 冻结，平台行为要改得开主干卡。
 14. 执行机：要一台能跑 `cargo test -p 包 --test 名` 的机器（Linux 云主机或容器），bash 3.2 及以上（`tools/lane.sh` 不用 bash 4 才有的写法，空数组展开也用老版 bash 认的写法）；owner 的 Mac 不跑 cargo；合并证据只认 CI（X8）。放哪由 owner 定（文末问题 1）。

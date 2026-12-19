@@ -34,7 +34,7 @@
    - `openagent --version` 输出一行 `openagent <版本号> (<系统> <CPU>[, <提交>])`。
 4. `doctor`（第 7 节）：只查这台机器具不具备跑起来的条件，不联网、不花钱；退出码只回答“装得对不对”，不回答“配没配好”。
    - Phase 0 查四样，名字和顺序固定：`version`、`home`、`sessions`、`shell`；永远排在最前，后面各 phase 加的接在后面。
-   - 每样一行 `ok|warn|fail <名字>: <说明>`；`--json` 输出 `{"v":1,"ok":<布尔>,"checks":[{"name","status","detail"}]}`，`checks` 同序。有 `fail` 退出码 1，否则 0。
+   - 每样一行 `ok|warn|fail <名字>: <说明>`；`--json` 输出 `{"v":1,"ok":<布尔>,"checks":[{"name":"<名字>","status":"ok|warn|fail","detail":"<说明>"}]}`，`checks` 同序。有 `fail` 退出码 1，否则 0。
    - `home`、`sessions`：Unix 上目录已经存在、别的用户能进的报 `warn`（G16）；锁的检查另开第二个句柄，它也拿到了锁报 `warn`，原来定的是 `fail`，改的理由和已知限制见 ADR-0015。锁不互斥、同时又读不了目录属性时，报读不了属性的 `fail`（`fail` 排在两种 `warn` 前面）。
    - `shell`：配置了 `[env.local] shell` 就只查配置的那个（`doctor_config::configured_shell()`，Phase 0 是返回 `None` 的桩，Phase 1 的卡填；配置了却找不到报 `fail`，说明是 `os::CONFIGURED_SHELL_NOT_FOUND`），没配置按 STD2 的顺序找。找到了跑一次 `echo`，10 秒超时，读输出放在另一个线程；子进程的环境变量用 G11 的白名单。找不到报 `fail`。
    - Phase 1 在 `doctor_config.rs` 里加：配置、模型条目和密钥、MCP 服务、`tls`。密钥一个都没设也只报 `warn`。`fail` 只留给装坏了的情况。理由：部署冒烟每个 phase 都在没有密钥的机器上跑，要求 `doctor` 退出码 0。

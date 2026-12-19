@@ -16,7 +16,7 @@
 
 ## 3 决定
 
-1. 参考模型：`repo/model/`（Python，只用标准库）：可执行模型 `kernel_model.py`、穷举器 `explore.py`，加上生成向量、转移表、golden 日志的几个脚本，文件清单见 `model/README.md` 第 1 节。只用来生成向量和转移表，不随产品发布（第 17 节）。每条规则一个函数，函数名和 Rust 文件一一对应，例如 `decide/gated.rs` ↔ `t5_gated`（SP2）。
+1. 参考模型：`repo/model/`（Python，只用标准库）：可执行模型 `kernel_model.py`、穷举器 `explore.py`，加上生成向量、转移表、golden 日志的几个脚本，文件清单见 `model/README.md` 第 1 节。只用来生成向量、转移表和 golden 日志，不随产品发布（第 17 节）。每条规则一个函数，函数名和 Rust 文件一一对应，例如 `decide/gated.rs` ↔ `t5_gated`（SP2）。
    - 参考模型自己选的读法全部认可，照此写进内核 spec（3.7、3.10）：两种预算都超报 `Steps`；拒绝原因的检查顺序；T5 的“正好覆盖”；内核自己造的结果的内容；T7、T6、evolve 的 `Resumed{Approval}`、T11 都按批里的顺序；I13 的“好状态”；被中止的模型调用可以回 `ModelDone` 也可以回 `ModelFailed{Cancelled}`；向量文件的外形和 11 份 golden。
    - I13 的边界：穷举里被状态数上限截住的状态没展开过。另加一项抽样检查：从被截住的状态里按固定种子抽一批，只让在途的事按“正常结果”回来、不再发调用方输入，看能不能有限步内停稳；停在被叫停的状态的再给一个 `Resume{Continue}`，只等回报，看能不能走到好状态；抽多少、覆盖到哪一层，写进 `model/README.md`（3.10 I13）。
 2. 全部文档的权威顺序（SP2）：骨架源码里的签名和类型 > 内核的向量和 golden 日志 > 参考模型 > spec 文字（含 `02-kernel-rules.md`）> 任务卡 > ADR > 架构总览 `docs/02-architecture.md` > 技术 PRD。执行模型只读前五样。上面的和下面的不一致，以上面的为准，下面的算文档 bug；执行模型停下上报，不自己挑一边。

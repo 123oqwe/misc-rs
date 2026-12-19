@@ -108,7 +108,7 @@ grep -o 'crates/[a-z-]*/tests/[a-z0-9_]*\.rs' docs/04-spec/13-invariants.md | so
 done
 ```
 
-- 文件在，用例名对不对由 CI 的 `test` 作业管：用例名取自卡，卡的测试照用例写。
+- 文件在由 CI 查；`cargo nextest` 只运行实际存在的测试，不核对本表列出的用例名——用例名对不对靠卡的测试照卡写和评审保证，CI 不校验名字。
 - CI 作业和栏杆规则那几盏灯看 `.github/workflows/ci.yml` 的作业名和 `tools/check_rails.sh` 的规则名（`16-ci-and-gates.md#ci`、`#ci-rails`）。
 
 ## 3 没有灯的 {#unlit}

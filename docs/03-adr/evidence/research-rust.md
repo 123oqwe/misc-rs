@@ -181,7 +181,7 @@
 |---|---|---|---|
 | 4.5.1 | 标准 GitHub 托管 runner 每分钟价格：Linux 2 核 x64 $0.006；Windows 2 核 x64 $0.010；macOS 3 核或 4 核（M1 或 Intel）$0.062；更大的 macOS 5 核（M2 Pro）$0.102 且需要 Team 或 Enterprise Cloud 计划；每个 job 的分钟数向上取整到整分钟。按价格折算 Windows ≈ Linux 的 1.7 倍，macOS ≈ 10.3 倍（我算的比值）。 | https://docs.github.com/en/billing/reference/actions-runner-pricing | 已核实（比值为推算）|
 | 4.5.2 | 公共仓库使用标准 GitHub 托管 runner 免费；私有仓库按计划包含的额度计费。 | https://docs.github.com/en/actions/concepts/billing-and-usage | 已核实 |
-| 4.5.3 | 成本建议（推断）：clippy、cargo-deny、`cargo doc` 只跑 Linux；Windows/macOS 只跑 `cargo check --all-targets` + 平台相关测试（进程组/作业对象、fsync、文件锁）；nextest 的进程创建在 Windows 慢、macOS 有杀毒软件干扰时也慢（nextest 官方设计页自述）。 | https://nexte.st/docs/design/why-process-per-test/ | 引用已核实，建议为推断 |
+| 4.5.3 | 成本建议（推断，未采纳：最终 M10 要求三个系统都跑全套测试，见 `16-ci-and-gates.md#ci`）：clippy、cargo-deny、`cargo doc` 只跑 Linux；Windows/macOS 只跑 `cargo check --all-targets` + 平台相关测试（进程组/作业对象、fsync、文件锁）；nextest 的进程创建在 Windows 慢、macOS 有杀毒软件干扰时也慢（nextest 官方设计页自述）。 | https://nexte.st/docs/design/why-process-per-test/ | 引用已核实，建议为推断 |
 
 ---
 
@@ -208,7 +208,7 @@
 |---|---|---|---|
 | `kill -9`（进程被杀，内核与磁盘没事）| 已经成功返回的 `write` 的数据不会丢（数据在内核页缓存里）；最多丢一条正在写的记录 | 每条记录先在内存里拼成「一行 + `\n`」，用一次 `write_all`（`File` 无用户态缓冲）写入以 `O_APPEND` 打开的文件；不要用 `BufWriter`（它可能分多次写）| 5.6 与 5.7：单次 `write` 可能只写一部分，被信号打断时更是如此，所以仍可能留下半行 |
 | 启动恢复 | 能识别并截断尾部损坏 | 打开时读最后一段，若末尾没有 `\n` 或最后一行 JSON/校验失败，就截断到最后一个完整换行再继续追加；每行带长度或 CRC | — |
-| 进程间并发 | 同机多进程同时追加不会互相覆盖位置 | 开启时对一个独立的锁文件（或事件文件本身，用 `.read(true).append(true)` 打开以兼容 Windows）调用标准库 `File::lock()`；单写者模式最简单 | NFS 上 O_APPEND 多进程追加可能损坏（5.5）；`flock` 只是咨询锁 |
+| 进程间并发 | 同机多进程同时追加不会互相覆盖位置 | 开启时对一个独立的锁文件调用标准库 `File::lock()`（D2：不锁日志本身，Windows 上锁住日志以后别的读者连读都读不了）；单写者模式最简单 | NFS 上 O_APPEND 多进程追加可能损坏（5.5）；`flock` 只是咨询锁 |
 | 掉电 / 内核崩溃 | 只有在返回前调用了 `sync_data`/`sync_all` 的记录才有机会存活 | 要求「已确认」的记录：`write_all` 后 `sync_data`（macOS 上 Rust 已用 F_FULLFSYNC，Linux 用 fdatasync：文件大小变化属于需要刷的元数据，5.4）；可成批合并再同步（组提交）| 5.3 与 5.10：硬件缓存可能撒谎；文件大小可能先于内容落盘，崩溃后尾部可能是零或垃圾 → 恢复逻辑必须容忍并截断 |
 | 新建文件后的目录项 | Linux/macOS：创建文件（以及切换/轮转文件）后对父目录 fd 调用 `sync_all` 才让目录项持久（5.4）| 创建新分段文件后：`File::open(dir)?.sync_all()`（Unix）| Windows：没有找到官方保证（5.9）；`File::open` 打开目录通常需要 `FILE_FLAG_BACKUP_SEMANTICS`（社区做法，未核实）|
 | `fsync` 失败 | 必须把错误当致命并停止写入，不要「重试后继续」 | 5.4 页面没有说明失败后重试是否安全，所以保守处理 | 无法保证失败后页缓存内容的状态 |
