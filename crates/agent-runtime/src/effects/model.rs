@@ -11,7 +11,7 @@ use agent_kernel::{
 
 use crate::effect_ctx::EffectCtx;
 use crate::guard::{guarded, GuardFail};
-use crate::handles::{Blobs, DeltaReceiver, DeltaSink};
+use crate::handles::{Blobs, DeltaSink};
 use crate::traits::{
     BlobRead, ModelDelta, ModelEntry, ModelError, ModelMessage, ModelRequest, ModelResponse,
 };
@@ -26,48 +26,20 @@ pub async fn model(ctx: EffectCtx, effect: Effect) -> Input {
         diagnostics.line(&format!("effect start model epoch={epoch} upto={upto}"));
     }
 
-    let messages = messages(&ctx, upto);
-    let tools: Vec<_> = ctx.tools.values().map(|slot| slot.tool.spec()).collect();
-    let images = load_images(
-        &Blobs::new(ctx.store.clone(), ctx.session.clone()),
-        &ctx.entry,
-        &messages,
-    )
-    .await;
-    let (sink, rx) = DeltaSink::channel(256);
-    let req = ModelRequest {
-        sink,
-        model: ctx.model.clone(),
-        entry: ctx.entry.clone(),
-        models: ctx.models.clone(),
-        secrets: ctx.secrets.clone(),
-        effort: ctx.effort,
-        system: ctx.system.clone(),
-        tools,
-        messages,
-        images,
-    };
-
-    let ctx_work = ctx.clone();
-    let mut work = tokio::spawn(async move { run_provider(ctx_work, req, rx, epoch, upto).await });
-
-    let finished_first = tokio::select! {
-        joined = &mut work => Some(joined),
-        _ = ctx.cancel.cancelled() => None,
-    };
-    let input = match finished_first {
-        Some(joined) => join_to_input(joined, epoch),
-        None => {
-            match tokio::time::timeout(Duration::from_millis(ctx.abort_grace_ms), &mut work).await {
-                Ok(joined) => join_to_input(joined, epoch),
-                Err(_) => {
-                    work.abort();
-                    Input::ModelFailed {
+    let input = {
+        let work = run_work(&ctx, epoch, upto);
+        tokio::pin!(work);
+        tokio::select! {
+            input = &mut work => input,
+            _ = ctx.cancel.cancelled() => {
+                match tokio::time::timeout(Duration::from_millis(ctx.abort_grace_ms), &mut work).await {
+                    Ok(input) => input,
+                    Err(_) => Input::ModelFailed {
                         epoch,
                         class: FailClass::Cancelled,
                         message: "cancelled".to_string(),
                         usage: None,
-                    }
+                    },
                 }
             }
         }
@@ -86,54 +58,61 @@ pub async fn model(ctx: EffectCtx, effect: Effect) -> Input {
     input
 }
 
-/// 调 Provider、转发增量、回输入（4.5 第 6–7 步）。
-async fn run_provider(
-    ctx: EffectCtx,
-    req: ModelRequest,
-    mut rx: DeltaReceiver,
-    epoch: Seq,
-    upto: Seq,
-) -> Input {
+/// 拼请求、调 Provider、转发增量、回输入（4.5 第 3–7 步）。这份 future 丢掉时，`guarded` 会中止 Provider 的任务（R10）。
+async fn run_work(ctx: &EffectCtx, epoch: Seq, upto: Seq) -> Input {
+    let messages = messages(ctx, upto);
+    let tools: Vec<_> = ctx.tools.values().map(|slot| slot.tool.spec()).collect();
+    let images = load_images(
+        &Blobs::new(ctx.store.clone(), ctx.session.clone()),
+        &ctx.entry,
+        &messages,
+    )
+    .await;
+    let (sink, mut rx) = DeltaSink::channel(256);
+    let req = ModelRequest {
+        sink,
+        model: ctx.model.clone(),
+        entry: ctx.entry.clone(),
+        models: ctx.models.clone(),
+        secrets: ctx.secrets.clone(),
+        effort: ctx.effort,
+        system: ctx.system.clone(),
+        tools,
+        messages,
+        images,
+    };
+
     let provider = ctx.provider.clone();
     let cancel = ctx.cancel.clone();
     let stream = guarded(async move { provider.stream(req, cancel).await }, None);
     tokio::pin!(stream);
+    let mut rx_open = true;
     let stream_result = loop {
         tokio::select! {
             result = &mut stream => break result,
-            delta = rx.recv() => {
-                if let Some(delta) = delta {
-                    forward_delta(&ctx, delta);
+            delta = rx.recv(), if rx_open => {
+                match delta {
+                    Some(delta) => forward_delta(ctx, delta),
+                    None => rx_open = false,
                 }
             }
         }
     };
-    loop {
-        tokio::select! {
-            biased;
-            delta = rx.recv() => {
-                match delta {
-                    Some(delta) => forward_delta(&ctx, delta),
-                    None => break,
+    if rx_open {
+        loop {
+            tokio::select! {
+                biased;
+                delta = rx.recv() => {
+                    match delta {
+                        Some(delta) => forward_delta(ctx, delta),
+                        None => break,
+                    }
                 }
+                _ = std::future::ready(()) => break,
             }
-            _ = std::future::ready(()) => break,
         }
     }
-    map_result(stream_result, &ctx, epoch, upto)
-}
-
-/// 把工作任务的 `JoinHandle` 结果换成输入；任务被取消按运行时关闭算。
-fn join_to_input(joined: Result<Input, tokio::task::JoinError>, epoch: Seq) -> Input {
-    match joined {
-        Ok(input) => input,
-        Err(_) => Input::ModelFailed {
-            epoch,
-            class: FailClass::Invalid,
-            message: "the runtime is shutting down".to_string(),
-            usage: None,
-        },
-    }
+    map_result(stream_result, ctx, epoch, upto)
 }
 
 /// 把 Provider 的结果换成输入（4.5 第 7 步）。
