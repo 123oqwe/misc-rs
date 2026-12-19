@@ -29,8 +29,8 @@ use crate::links::{LiveEmitLink, LiveModelLink};
 use crate::registry::{Registry, Table};
 use crate::subscribe::UpdateStream;
 use crate::traits::{
-    BlobMeta, Effort, Env, EnvError, Extension, KeyRef, ModelEntry, SessionMeta, Store, StoreError,
-    ToolSpec, KIND_ASSEMBLY, KIND_MODEL_SWITCH,
+    BlobMeta, Effort, Env, EnvError, KeyRef, ModelEntry, SessionMeta, Store, StoreError, ToolSpec,
+    KIND_ASSEMBLY, KIND_MODEL_SWITCH,
 };
 
 /// 时钟（RT1）：事件的 `at_ms` 和内核的 `now_ms` 都从这里来。
@@ -220,7 +220,7 @@ impl Runtime {
             prompts: parts.prompts,
             clock: parts.clock,
             ids: parts.ids,
-            secrets: Arc::new(parts.secrets),
+            secrets: parts.secrets,
             diagnostics: parts.diagnostics,
             options: parts.options,
             sessions: Mutex::new(SessionTable {
@@ -771,7 +771,7 @@ impl Runtime {
                     registry: registry.clone(),
                     models: models.clone(),
                     current: current.clone(),
-                    secrets: secrets.clone(),
+                    secrets,
                     effort,
                     cancel,
                     blobs: Blobs::new(store.clone(), session.clone()),
@@ -906,7 +906,8 @@ impl LiveRuntimeLink {
     /// 从会话表取一个已打开的会话；运行时没了或查不到是 `None`。
     fn session(&self, id: &SessionId) -> Option<Session> {
         let shared = self.shared.upgrade()?;
-        lock_unpoisoned(&shared.sessions).get_session(id)
+        let table = lock_unpoisoned(&shared.sessions);
+        table.get_session(id)
     }
 }
 
