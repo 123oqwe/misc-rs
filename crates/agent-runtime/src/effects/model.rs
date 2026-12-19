@@ -94,7 +94,9 @@ async fn run_provider(
     epoch: Seq,
     upto: Seq,
 ) -> Input {
-    let stream = guarded(ctx.provider.stream(req, ctx.cancel.clone()), None);
+    let provider = ctx.provider.clone();
+    let cancel = ctx.cancel.clone();
+    let stream = guarded(async move { provider.stream(req, cancel).await }, None);
     tokio::pin!(stream);
     let stream_result = loop {
         tokio::select! {
