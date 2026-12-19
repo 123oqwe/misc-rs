@@ -224,10 +224,7 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
             if reason == EXITED {
                 let remaining = total.saturating_sub(began.elapsed());
                 let completed = match process.exec.as_mut() {
-                    Some(handle) => match tokio::time::timeout(remaining, &mut *handle).await {
-                        Ok(result) => Some(result),
-                        Err(_) => None,
-                    },
+                    Some(handle) => tokio::time::timeout(remaining, &mut *handle).await.ok(),
                     None => None,
                 };
                 if let Some(result) = completed {
