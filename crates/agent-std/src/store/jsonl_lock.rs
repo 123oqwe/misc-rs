@@ -17,8 +17,14 @@ pub(crate) async fn lock(store: &JsonlStore, id: &SessionId) -> Result<WriterLoc
         return Err(StoreError::BadSessionId { id: id.0.clone() });
     }
     let log = log_file(&store.dir, id);
-    if !log.exists() {
-        return Err(StoreError::NotFound { id: id.clone() });
+    match log.try_exists() {
+        Ok(true) => {}
+        Ok(false) => return Err(StoreError::NotFound { id: id.clone() }),
+        Err(error) => {
+            return Err(StoreError::Io {
+                message: format!("{}: {error}", os::display_path(&log)),
+            })
+        }
     }
     let lock_path = lock_file(&store.dir, id);
     let file = OpenOptions::new()
@@ -39,23 +45,18 @@ pub(crate) async fn lock(store: &JsonlStore, id: &SessionId) -> Result<WriterLoc
             })
         }
     }
-    let last_seq = match recover(store, id).await {
-        Ok(seq) => seq,
-        Err(error) => {
-            let _ = file.unlock();
-            return Err(error);
-        }
+    let guard = LockGuard {
+        file,
+        tails: store.tails.clone(),
+        id: id.clone(),
     };
+    let last_seq = recover(store, id).await?;
     store
         .tails
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(id.0.clone(), last_seq);
-    Ok(WriterLock::new(Box::new(LockGuard {
-        file,
-        tails: store.tails.clone(),
-        id: id.clone(),
-    })))
+    Ok(WriterLock::new(Box::new(guard)))
 }
 
 /// 截掉日志结尾的半行，拿到最后一条的 seq（`08-std-store-env.md#lock` 第 4 步）：只在拿到锁之后调，别处不截半行。
