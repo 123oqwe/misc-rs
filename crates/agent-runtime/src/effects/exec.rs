@@ -86,8 +86,9 @@ pub async fn exec(ctx: EffectCtx, effect: Effect) -> Input {
                     }
                 }
                 maybe = recv_progress(&mut progress_rx) => {
-                    if let Some(text) = maybe {
-                        forward_progress(&updates, &call, text);
+                    match maybe {
+                        Some(text) => forward_progress(&updates, &call, text),
+                        None => progress_rx = None,
                     }
                 }
             }
