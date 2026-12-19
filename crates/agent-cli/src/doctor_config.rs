@@ -5,7 +5,7 @@
 //! 不合法、`tls` 建不出客户端、配置了的 MCP 服务起不来）；只是没配好的报 `warn`（例如内置条目的密钥变量一个都没设，说明
 //! 里列出可以设的变量名）。部署冒烟在没有密钥的机器上跑，要求退出码是 0。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_runtime::{Env, KeyRef, Timeouts};
@@ -22,7 +22,7 @@ use crate::errors;
 enum Read {
     /// 读成功，带着配置、项目目录、项目可不可信。
     Ok {
-        cfg: Config,
+        cfg: Box<Config>,
         project: PathBuf,
         trusted: bool,
     },
@@ -58,7 +58,7 @@ fn read_config() -> Read {
         Err(error) => return Read::Failed(errors::config(&error).line),
     };
     Read::Ok {
-        cfg,
+        cfg: Box::new(cfg),
         project,
         trusted,
     }
@@ -224,7 +224,7 @@ fn keys_check() -> Check {
 }
 
 /// `mcp.<服务名>` 各项（11-cli.md#doctor-config 第 6 行）：按服务名排序，每个服务一项。
-fn mcp_checks(cfg: &Config, project: &PathBuf) -> Vec<Check> {
+fn mcp_checks(cfg: &Config, project: &Path) -> Vec<Check> {
     let mut out = Vec::new();
     for name in cfg.mcp.names() {
         let server = cfg.mcp.get(&name).expect("mcp name from names");
@@ -234,7 +234,7 @@ fn mcp_checks(cfg: &Config, project: &PathBuf) -> Vec<Check> {
 }
 
 /// `mcp.<服务名>` 的一项：起服务、握手、列工具，报工具数；起不来报 `fail`。
-fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &PathBuf) -> Check {
+fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &Path) -> Check {
     let label = format!("mcp.{name}");
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -250,7 +250,7 @@ fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &PathBuf) ->
         }
     };
     let env = match LocalEnv::new(
-        project.clone(),
+        project.to_path_buf(),
         Vec::new(),
         cfg.file.env.local.pass_env.clone(),
         cfg.file.env.local.shell.clone(),
@@ -267,14 +267,16 @@ fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &PathBuf) ->
         }
     };
     let env: Arc<dyn Env> = Arc::new(env);
-    match runtime.block_on(handshake::start(name, server, &env)) {
-        Ok(server) => {
-            let detail = format!("tools: {}", server.tools.len());
-            drop(server);
-            Check::new(&label, CheckStatus::Ok, detail)
+    runtime.block_on(async {
+        match handshake::start(name, server, &env).await {
+            Ok(server) => {
+                let detail = format!("tools: {}", server.tools.len());
+                drop(server);
+                Check::new(&label, CheckStatus::Ok, detail)
+            }
+            Err(reason) => Check::new(&label, CheckStatus::Fail, reason),
         }
-        Err(reason) => Check::new(&label, CheckStatus::Fail, reason),
-    }
+    })
 }
 
 /// `tls` 一项（11-cli.md#doctor-config 第 7 行）：只建客户端，不发请求。
