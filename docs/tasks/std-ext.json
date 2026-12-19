@@ -11,7 +11,8 @@
     "crates/agent-std/src/config/layers.rs"
    ],
    "tests": [
-    "crates/agent-std/tests/config_layers.rs"
+    "crates/agent-std/tests/config_layers.rs",
+    "crates/agent-std/tests/os_config_layers.rs"
    ],
    "read": [
     "docs/04-spec/06-registry-config.md#layers",
