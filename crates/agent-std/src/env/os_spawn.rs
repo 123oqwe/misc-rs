@@ -10,40 +10,44 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::process::Stdio;
 
-use process_wrap::tokio::ChildWrapper;
+#[cfg(windows)]
+use process_wrap::tokio::JobObject;
+#[cfg(unix)]
+use process_wrap::tokio::ProcessGroup;
+use process_wrap::tokio::{ChildWrapper, CommandWrap};
 
 /// 一棵进程树：领头的进程加它的进程组（Unix）或作业对象（Windows）（STD2、D5）。丢掉时整组杀掉。
 pub struct ProcessTree {
     /// process-wrap 包过一层的子进程。
-    #[allow(dead_code, reason = "骨架：下面几个方法补上之后读它")]
     child: Box<dyn ChildWrapper>,
 }
 
 impl ProcessTree {
     /// 取走领头进程的标准输入；已经取走过是 `None`。
     pub fn take_stdin(&mut self) -> Option<tokio::process::ChildStdin> {
-        todo!()
+        self.child.stdin().take()
     }
 
     /// 取走领头进程的标准输出；已经取走过是 `None`。
     pub fn take_stdout(&mut self) -> Option<tokio::process::ChildStdout> {
-        todo!()
+        self.child.stdout().take()
     }
 
     /// 取走领头进程的标准错误；已经取走过是 `None`。
     pub fn take_stderr(&mut self) -> Option<tokio::process::ChildStderr> {
-        todo!()
+        self.child.stderr().take()
     }
 
     /// 只等领头的进程；再调返回同一个结果。
     pub async fn wait_leader(&mut self) -> std::io::Result<std::process::ExitStatus> {
-        todo!()
+        self.child.inner_mut().wait().await
     }
 
     /// 整组杀掉；组里已经没有进程或杀不了都不报错。
     pub fn kill_tree(&mut self) {
-        todo!()
+        let _ = self.child.start_kill();
     }
 }
 
@@ -62,6 +66,22 @@ pub fn spawn_tree(
     cwd: &Path,
     env: &[(OsString, OsString)],
 ) -> std::io::Result<ProcessTree> {
-    let _ = (program, args, cwd, env);
-    todo!()
+    let mut command = CommandWrap::with_new(program, |c| {
+        c.args(args)
+            .current_dir(cwd)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        for (key, value) in env {
+            c.env(key, value);
+        }
+    });
+    #[cfg(unix)]
+    command.wrap(ProcessGroup::leader());
+    #[cfg(windows)]
+    command.wrap(JobObject);
+    let child = command.spawn()?;
+    Ok(ProcessTree { child })
 }
