@@ -424,6 +424,8 @@ async fn deepseek_forced_thinking_off() {
         },
         inbound(4, "Reply with the single word: pong"),
     ];
+    let proxy = RecordingProxy::start("https://api.deepseek.com").await;
+    req.entry.base_url = proxy.base_url();
 
     match OpenAiCompat::new()
         .stream(req, CancelSource::new().token())
@@ -448,10 +450,20 @@ async fn deepseek_forced_thinking_off() {
                 "deepseek_forced_thinking_off: text {text:?} does not contain pong"
             );
         }
-        Err(e) => panic!(
-            "deepseek_forced_thinking_off: expected Ok, got {:?}: {}",
-            e.class, e.message
-        ),
+        Err(e) => {
+            if let Some(body) = proxy.captured().into_iter().last() {
+                println!(
+                    "deepseek_forced_thinking_off: raw response body: {}",
+                    String::from_utf8_lossy(&body)
+                );
+            } else {
+                println!("deepseek_forced_thinking_off: no response body captured");
+            }
+            panic!(
+                "deepseek_forced_thinking_off: expected Ok, got {:?}: {}",
+                e.class, e.message
+            )
+        }
     }
 }
 
@@ -469,6 +481,8 @@ async fn deepseek_overflow() {
     req.tools = Vec::new();
     // 约 150 万 token，超过 window 1000000；请求体约 9 MB。
     req.messages = vec![inbound(2, &"hello ".repeat(1_500_000))];
+    let proxy = RecordingProxy::start("https://api.deepseek.com").await;
+    req.entry.base_url = proxy.base_url();
 
     match OpenAiCompat::new()
         .stream(req, CancelSource::new().token())
@@ -476,6 +490,14 @@ async fn deepseek_overflow() {
     {
         Err(e) => {
             println!("deepseek_overflow: {}", e.message);
+            if let Some(body) = proxy.captured().into_iter().last() {
+                println!(
+                    "deepseek_overflow: raw response body: {}",
+                    String::from_utf8_lossy(&body)
+                );
+            } else {
+                println!("deepseek_overflow: no response body captured");
+            }
             assert_eq!(
                 e.class,
                 FailClass::ContextOverflow,
@@ -735,9 +757,15 @@ async fn record_streams() {
     req.messages = vec![inbound(2, "Reply with the single word: pong")];
     let proxy = RecordingProxy::start("https://api.anthropic.com").await;
     req.entry.base_url = proxy.base_url();
-    let _ = Anthropic::new()
+    Anthropic::new()
         .stream(req, CancelSource::new().token())
-        .await;
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "record_streams: anthropic_text should be Ok, got {:?}: {}",
+                e.class, e.message
+            )
+        });
     write_captured(&out_dir, "anthropic_text", &proxy);
 
     // anthropic_tools_and_replay 第一次调用 → anthropic_parallel_tools.sse
@@ -758,9 +786,15 @@ async fn record_streams() {
     req.messages = vec![inbound(2, "What is the weather in Paris and in Tokyo?")];
     let proxy = RecordingProxy::start("https://api.anthropic.com").await;
     req.entry.base_url = proxy.base_url();
-    let _ = Anthropic::new()
+    Anthropic::new()
         .stream(req, CancelSource::new().token())
-        .await;
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "record_streams: anthropic_parallel_tools should be Ok, got {:?}: {}",
+                e.class, e.message
+            )
+        });
     write_captured(&out_dir, "anthropic_parallel_tools", &proxy);
 
     // deepseek_text → openai_compat_text.sse
@@ -778,9 +812,15 @@ async fn record_streams() {
     req.messages = vec![inbound(2, "Reply with the single word: pong")];
     let proxy = RecordingProxy::start("https://api.deepseek.com").await;
     req.entry.base_url = proxy.base_url();
-    let _ = OpenAiCompat::new()
+    OpenAiCompat::new()
         .stream(req, CancelSource::new().token())
-        .await;
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "record_streams: openai_compat_text should be Ok, got {:?}: {}",
+                e.class, e.message
+            )
+        });
     write_captured(&out_dir, "openai_compat_text", &proxy);
 
     // deepseek_tools_and_replay 第一次调用 → openai_compat_parallel_tools.sse
@@ -794,8 +834,14 @@ async fn record_streams() {
     req.messages = vec![inbound(2, "What is the weather in Paris and in Tokyo?")];
     let proxy = RecordingProxy::start("https://api.deepseek.com").await;
     req.entry.base_url = proxy.base_url();
-    let _ = OpenAiCompat::new()
+    OpenAiCompat::new()
         .stream(req, CancelSource::new().token())
-        .await;
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "record_streams: openai_compat_parallel_tools should be Ok, got {:?}: {}",
+                e.class, e.message
+            )
+        });
     write_captured(&out_dir, "openai_compat_parallel_tools", &proxy);
 }
