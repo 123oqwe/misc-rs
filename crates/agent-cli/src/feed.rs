@@ -67,7 +67,7 @@ pub struct Feed {
 
 /// 等停稳时 `select!` 两边各自的结果。
 enum WaitItem {
-    Update(Option<Result<Update, RuntimeError>>),
+    Update(Box<Option<Result<Update, RuntimeError>>>),
     Signal(io::Result<StopSignal>),
 }
 
@@ -264,7 +264,7 @@ impl Feed {
     fn print_update(&mut self, update: &Update) {
         if self.sink.json {
             let line = print::json_line(update);
-            let _ = write!(self.sink.out, "{line}\n");
+            let _ = writeln!(self.sink.out, "{line}");
         } else if let Some(text) = print::human(update) {
             let _ = write!(self.sink.out, "{text}");
         }
@@ -349,49 +349,51 @@ impl Feed {
                 let update = self.stream.next();
                 let signal = self.signals.next();
                 tokio::select! {
-                    u = update => WaitItem::Update(u),
+                    u = update => WaitItem::Update(Box::new(u)),
                     s = signal => WaitItem::Signal(s),
                 }
             };
             match item {
-                WaitItem::Update(Some(Ok(Update::Event { event }))) => {
-                    self.handle_event(&event);
-                }
-                WaitItem::Update(Some(Ok(Update::Progress { progress }))) => {
-                    self.print_update(&Update::Progress { progress });
-                }
-                WaitItem::Update(Some(Ok(Update::Settled { status }))) => {
-                    if self.seen >= self.target {
-                        self.status = status.clone();
-                        if self.sink.json {
-                            self.print_update(&Update::Settled {
-                                status: status.clone(),
-                            });
-                        }
-                        self.cancel_sent = None;
-                        return Ok(status);
+                WaitItem::Update(u) => match *u {
+                    Some(Ok(Update::Event { event })) => {
+                        self.handle_event(&event);
                     }
-                }
-                WaitItem::Update(Some(Ok(Update::Lagged { resume_from }))) => {
-                    self.resubscribe(resume_from).await?;
-                    if let Some(status) = self.stream.settled().cloned() {
-                        self.status = status.clone();
-                        if self.sink.json {
-                            self.print_update(&Update::Settled {
-                                status: status.clone(),
-                            });
-                        }
-                        self.cancel_sent = None;
-                        return Ok(status);
+                    Some(Ok(Update::Progress { progress })) => {
+                        self.print_update(&Update::Progress { progress });
                     }
-                }
-                WaitItem::Update(Some(Err(error))) => {
-                    return Err(errors::runtime(&error, Path::new("")));
-                }
-                WaitItem::Update(None) => {
-                    return Err(Failure::new("the session stopped", Exit::Interrupted));
-                }
-                WaitItem::Update(Some(Ok(_))) => {}
+                    Some(Ok(Update::Settled { status })) => {
+                        if self.seen >= self.target {
+                            self.status = status.clone();
+                            if self.sink.json {
+                                self.print_update(&Update::Settled {
+                                    status: status.clone(),
+                                });
+                            }
+                            self.cancel_sent = None;
+                            return Ok(status);
+                        }
+                    }
+                    Some(Ok(Update::Lagged { resume_from })) => {
+                        self.resubscribe(resume_from).await?;
+                        if let Some(status) = self.stream.settled().cloned() {
+                            self.status = status.clone();
+                            if self.sink.json {
+                                self.print_update(&Update::Settled {
+                                    status: status.clone(),
+                                });
+                            }
+                            self.cancel_sent = None;
+                            return Ok(status);
+                        }
+                    }
+                    Some(Err(error)) => {
+                        return Err(errors::runtime(&error, Path::new("")));
+                    }
+                    None => {
+                        return Err(Failure::new("the session stopped", Exit::Interrupted));
+                    }
+                    Some(Ok(_)) => {}
+                },
                 WaitItem::Signal(Ok(signal)) => {
                     self.stopping = true;
                     self.handle_signal(signal).await?;
