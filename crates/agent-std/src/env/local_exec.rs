@@ -124,6 +124,7 @@ pub(crate) async fn exec(
     loop {
         let mut escalate = false;
         tokio::select! {
+            biased;
             chunk = chunk_rx.recv(), if chunks_open => {
                 match chunk {
                     Some((stream, bytes)) => deliver(&out, &mut capture, stream, bytes).await,
@@ -150,6 +151,7 @@ pub(crate) async fn exec(
         }
         if escalate {
             tree.kill_tree();
+            let _ = tree.wait_leader().await;
             break;
         }
     }
