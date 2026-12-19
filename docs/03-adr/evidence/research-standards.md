@@ -12,7 +12,7 @@
 
 | 议题 | 外部事实 | URL | 含义 |
 |---|---|---|---|
-| no_std | 官方 Rust MCP SDK `rmcp` 的 tokio、futures、serde_json、sha2、tracing、indexmap、jiff、unicode-normalization 都是**非可选**依赖；MSRV 1.88，edition 2024 | https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/main/crates/rmcp/Cargo.toml （main，2026-12-10 读取） | 任何要对接 MCP 的 crate 都不可能 no_std；只有"不碰 I/O 的纯决策内核"才有可能 no_std，而外部标准对这点没有任何要求。外部事实没有支持"内核必须 no_std"。 |
+| no_std | 官方 Rust MCP SDK `rmcp` 的 tokio、futures、serde_json、sha2、tracing、indexmap、jiff、unicode-normalization 都是**非可选**依赖；MSRV 1.88，edition 2024 | https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/main/crates/rmcp/Cargo.toml （main，2026-12-10 读取） | 任何要依赖 `rmcp` 的 crate 都不可能 no_std（不依赖 rmcp、手写协议实现的不受此限）；只有"不碰 I/O 的纯决策内核"才有可能 no_std，而外部标准对这点没有任何要求。外部事实没有支持"内核必须 no_std"。 |
 | 自定义 JSON-RPC 钩子 | MCP 2026-07-28 **没有**"调用前拦截"这类方法；它只有 tools/list、tools/call 等。拦截类钩子在 Claude Code、Codex、Cursor、Gemini CLI 都是"命令钩子"：stdin 收 JSON，exit 2 或 stdout JSON 返回决定 | 见第 5 节 | 若以后要做进程外钩子，已有四家几乎同形的现成形状可抄（`permissionDecision` / `updatedInput` / exit 2），不需要自创协议。"Phase 1 只接标准 MCP"与外部现状一致。 |
 | MCP 版本 | 现行规范是 **2026-07-28**，它删掉了 `initialize` 握手与协议级会话；但大量现存服务器仍说 2025-11-25 及更早 | 见第 1 节 | "只做 initialize" 的最小客户端会连不上新服务器；"只做 discover" 会连不上旧服务器。需要双时代探测。 |
 
@@ -247,7 +247,7 @@
 
 1. MCP 客户端目标时代：同时支持 2026-07-28 与 2025-11-25（stdio 先 `server/discover` 探测，失败回退 `initialize`）。依据：规范原文的兼容流程；rmcp 已提供 `Auto` 模式。
 2. 是否直接依赖 `rmcp`：Phase 1 建议依赖，`default-features=false` + `client` + `transport-child-process`。备选自写。风险：3.x 主版本更替快（4 周 5 个版本）、tokio 为硬依赖、LICENSE 中有未完成再许可的 MIT 部分。
-3. no_std：外部事实不要求；MCP 客户端不可能 no_std。把"无 I/O"作为内核约束即可。
+3. no_std：外部事实不要求；依赖 `rmcp` 的 MCP 客户端不可能 no_std（手写实现不受此限）。把"无 I/O"作为内核约束即可。
 4. 钩子：Phase 1 不做；将来做时复用 Claude Code/Codex 的 `permissionDecision` + `updatedInput` + exit 2 形状，不自创 JSON-RPC。
 5. DeepSeek 适配：以"带 tools 时必须回传全部 reasoning_content"为硬约束写进会话存储；不假设并行工具调用；usage 取最后一个内容块。
 6. 网关：不引入网关，直接接两种协议；若以后要，Bifrost（Apache-2.0，Go，响应带 routing_info）或 LiteLLM（MIT+企业目录，响应头暴露部署 id）。
