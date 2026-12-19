@@ -222,9 +222,17 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
         }),
         Ok(Err(reason)) => {
             if reason == EXITED {
-                if let Some(handle) = process.exec.as_mut() {
-                    let remaining = total.saturating_sub(began.elapsed());
-                    if let Ok(Ok(Err(error))) = tokio::time::timeout(remaining, handle).await {
+                let remaining = total.saturating_sub(began.elapsed());
+                let completed = match process.exec.as_mut() {
+                    Some(handle) => match tokio::time::timeout(remaining, &mut *handle).await {
+                        Ok(result) => Some(result),
+                        Err(_) => None,
+                    },
+                    None => None,
+                };
+                if let Some(result) = completed {
+                    process.exec = None;
+                    if let Ok(Err(error)) = result {
                         return Err(format!("failed to start: {error:?}"));
                     }
                 }
