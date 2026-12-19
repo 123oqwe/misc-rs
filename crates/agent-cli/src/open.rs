@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_runtime::{
-    AskMode, Diagnostics, EnvSecrets, IdGen, Labels, Limits, Names, Overrides, RandomIds, Registry,
+    AskMode, Diagnostics, EnvSecrets, Labels, Limits, Names, Overrides, RandomIds, Registry,
     RegistryError, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, Session, SessionConfig,
     SessionId, StoreError, SystemClock, TruncateLimits,
 };
 use agent_std::config::Config;
 
-use crate::args::Args;
+use crate::args::{cost_micros, Args};
 use crate::errors::{self, Failure};
 use crate::exit::Exit;
 
@@ -327,9 +327,10 @@ fn session_config(
         },
         limits: Limits {
             max_steps: args.max_steps,
-            max_cost_micros: args.max_cost.as_deref().map(|cost| {
-                args::cost_micros(cost).expect("--max-cost was validated by args::parse")
-            }),
+            max_cost_micros: args
+                .max_cost
+                .as_deref()
+                .map(|cost| cost_micros(cost).expect("--max-cost was validated by args::parse")),
         },
         labels: Labels::new(),
         ask,
