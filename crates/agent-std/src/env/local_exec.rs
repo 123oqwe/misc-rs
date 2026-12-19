@@ -150,6 +150,7 @@ pub(crate) async fn exec(
         }
         if escalate {
             tree.kill_tree();
+            break;
         }
     }
 
