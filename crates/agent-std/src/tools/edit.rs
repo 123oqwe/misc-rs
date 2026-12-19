@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 
 use agent_runtime::{
-    Access, Block, CallInfo, Concurrency, EffectClass, Env, FileKind, Json, Labels, PathAccess,
-    Tool, ToolCtx, ToolOutcome, ToolSpec,
+    Access, Block, CallInfo, Concurrency, EffectClass, FileKind, Json, Labels, PathAccess, Tool,
+    ToolCtx, ToolOutcome, ToolSpec,
 };
 
 /// edit 工具（STD4）：`inspect` 报 `Exclusive` / `LocalWrite` 加路径（Phase 2 改报 `Keyed{key=路径}`，P2-4）。
