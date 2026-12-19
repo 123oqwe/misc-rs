@@ -110,7 +110,7 @@
 <!-- generated:begin phase0 -->
 | 波次 | id | 标题 | tier | size | 只改哪些文件 | 依赖（同 phase） | 合并后放开（同 phase） |
 |---|---|---|---|---|---|---|---|
-| 1 | P0-G01 | Phase 0 第 1 个 PR：工作区、依赖、工具链、CI、栏杆脚本、四个包的清单和占位、根目录说明、不 include 源码的文档 | strong | L | `.cargo/config.toml`、`.gitattributes`、`.gitignore` 等 35 个 | — | P0-G02 |
+| 1 | P0-G01 | Phase 0 第 1 个 PR：工作区、依赖、工具链、CI、栏杆脚本、四个包的清单和占位、根目录说明、不 include 源码的文档 | strong | L | `.cargo/config.toml`、`.gitattributes`、`.gitignore` 等 36 个 | — | P0-G02 |
 | 2 | P0-G02 | Phase 0 第 2 个 PR：内核的全部类型和函数签名、手写的序列化和它的测试、内核的 AGENTS.md、include 内核源码的 spec | strong | L | `crates/agent-kernel/AGENTS.md`、`crates/agent-kernel/src/*.rs`、`crates/agent-kernel/src/decide/*.rs` 等 5 个 | P0-G01 | P0-G03 |
 | 3 | P0-G03 | Phase 0 第 3 个 PR：运行时的六个接口、上下文类型、Send 断言、真实现的 handles、guard、os 和 testkit、两个自测、include 运行时源码的 spec | strong | L | `crates/agent-runtime/src/*.rs`、`crates/agent-runtime/src/effects/*.rs`、`crates/agent-runtime/src/testkit/*.rs` 等 7 个 | P0-G02 | P0-G04 |
 | 4 | P0-G04 | Phase 0 第 4 个 PR：agent-std 和 agent-cli 的全部源码（桩和真实现）、资产文件、假模型服务器和它的自测、部署冒烟测试、include 这两个包的 spec | strong | L | `crates/agent-std/models.toml`、`crates/agent-std/profiles/default.toml`、`crates/agent-std/profiles/readonly.toml` 等 53 个 | P0-G03 | P0-G05 |

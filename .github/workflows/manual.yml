@@ -1,0 +1,84 @@
+# Manual G1 checks. Never a required check; run only with workflow_dispatch.
+# provider-live calls real model APIs and spends money. It reads G1_ANTHROPIC_API_KEY and
+# G1_DEEPSEEK_API_KEY from the g1-manual environment secrets and uploads recorded SSE streams.
+# Put those keys in the g1-manual environment (never as repository secrets) and add required
+# reviewers to that environment. Distinct environment-secret names prevent fallback to the
+# nightly repository DEEPSEEK_API_KEY when `environment:` is removed or the env is missing.
+name: manual
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'Job to run: both, provider-live, or rails-g1'
+        type: choice
+        options:
+          - both
+          - provider-live
+          - rails-g1
+        default: both
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  provider-live:
+    if: ${{ inputs.job == 'both' || inputs.job == 'provider-live' }}
+    environment: g1-manual
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: provider live tests
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.G1_ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
+        run: cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture
+      - name: upload recorded streams
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: provider-live-sse
+          path: crates/agent-std/tests/data/sse/
+          if-no-files-found: warn
+          retention-days: 14
+
+  rails-g1:
+    if: ${{ inputs.job == 'both' || inputs.job == 'rails-g1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: check_rails.sh --gate g1
+        run: sh tools/check_rails.sh --gate g1
