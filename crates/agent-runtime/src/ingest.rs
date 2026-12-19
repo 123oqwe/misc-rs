@@ -63,7 +63,7 @@ async fn redact(
         let timeout_ms = slot.timeout_ms;
         let began = tokio::time::Instant::now();
         let result = guarded(
-            async move { ext.before_persist(&hook_ctx, src, content) },
+            async move { ext.before_persist(&hook_ctx, src, content).await },
             Some(timeout),
         )
         .await;

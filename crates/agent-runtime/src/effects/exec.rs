@@ -62,7 +62,7 @@ pub async fn exec(ctx: EffectCtx, effect: Effect) -> Input {
     let usage = tool_ctx.usage.clone();
 
     let args = found.args.clone();
-    let work = guarded(async move { tool.run(tool_ctx, args) }, None);
+    let work = guarded(async move { tool.run(tool_ctx, args).await }, None);
     tokio::pin!(work);
 
     let grace = Duration::from_millis(ctx.abort_grace_ms);
