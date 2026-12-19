@@ -47,21 +47,21 @@ pub(crate) fn model_done(
     let mut content2 = Vec::new();
     let mut k = 0usize;
     for block in content {
-        match block {
-            Block::ToolCall {
-                name, args, raw, ..
-            } => {
-                let cid = CallId(format!("c{am_seq}_{k}"));
-                ids.push(cid.clone());
-                content2.push(Block::ToolCall {
-                    id: cid,
-                    name,
-                    args,
-                    raw,
-                });
-                k += 1;
-            }
-            other => content2.push(other),
+        if let Block::ToolCall {
+            name, args, raw, ..
+        } = block
+        {
+            let cid = CallId(format!("c{am_seq}_{k}"));
+            ids.push(cid.clone());
+            content2.push(Block::ToolCall {
+                id: cid,
+                name,
+                args,
+                raw,
+            });
+            k += 1;
+        } else {
+            content2.push(block);
         }
     }
     tx.emit(EventBody::AssistantMessage {
