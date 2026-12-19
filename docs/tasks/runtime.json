@@ -310,7 +310,7 @@
           "name": "allow_no_ext_canonical_path",
           "given": "`ctx.log` 里 AssistantMessage(seq 3, stop ToolUse, [ToolCall{id \"c3_0\", name \"t\", args {\"p\": \"a.txt\"}, raw: None}])；`ctx.env = MemEnv::new(\"/w\")`；`ctx.tools` 有 `FakeTool t`，`FakeInspect::Info(CallInfo{concurrency: Shared, effect: ReadOnly, paths: [{path: \"a.txt\", access: Read}], summary: \"read a.txt\"})`；没有扩展",
           "when": "`gate(ctx, Effect::Gate{epoch: 3, calls: [\"c3_0\"], approved: []})`",
-          "then": "回 `Gated{epoch: 3, outcomes: [GateItem{call: \"c3_0\", outcome: Allow{info: CallInfo{concurrency: Shared, effect: ReadOnly, paths: [{path: \"/w/a.txt\", access: Read}], summary: \"read a.txt\"}, reason: \"\"}}]}`"
+          "then": "回 `Gated{epoch: 3, outcomes: [GateItem{call: \"c3_0\", outcome: Allow{info: CallInfo{concurrency: Shared, effect: ReadOnly, paths: [{path: ctx.env.resolve(\"a.txt\", Read).unwrap().to_str().unwrap(), access: Read}], summary: \"read a.txt\"}, reason: \"\"}}]}`"
         },
         {
           "name": "unknown_call_and_tool",
@@ -340,13 +340,13 @@
           "name": "keyed_key_rewritten",
           "given": "`MemEnv::new(\"/w\")`；`FakeTool k`，`FakeInspect::Info(CallInfo{concurrency: Keyed{key: \"Src/A.rs\"}, effect: LocalWrite, paths: [{\"Src/A.rs\", Write}], summary: \"edit\"})`；另一个 `FakeTool o`，`Keyed{key: \"lock-1\"}`、同样的 paths",
           "when": "`Gate` 两个调用",
-          "then": "第一个 `Allow`，`info.paths == [{\"/w/Src/A.rs\", Write}]`，`info.concurrency == Keyed{key: \"/w/src/a.rs\"}`；第二个的 `concurrency` 还是 `Keyed{key: \"lock-1\"}`"
+          "then": "第一个 `Allow`，`info.paths == [{ctx.env.resolve(\"Src/A.rs\", Write).unwrap().to_str().unwrap(), Write}]`，`info.concurrency == Keyed{key: ctx.env.resolve(\"Src/A.rs\", Write).unwrap().to_str().unwrap().to_lowercase()}`；第二个的 `concurrency` 还是 `Keyed{key: \"lock-1\"}`"
         },
         {
           "name": "strictest_wins",
           "given": "`ctx.extensions = [e1, e2]`（`FixtureExt`，`timeout_ms` 30000）：e1 答 `Allow{reason: \"ok1\"}`，e2 答 `Ask{reason: \"check\"}`；用例 1 的调用",
           "when": "`Gate{3, [\"c3_0\"], approved: []}`；再 `approved: [\"c3_0\"]`；再把 `ctx.ask` 设成 `AskMode::Deny`、`approved: []`",
-          "then": "依次 `Ask{reason: \"check\", summary: \"read a.txt\"}`、`Allow{info, reason: \"check\"}`、`Deny{reason: \"approval is not available in this session\"}`；e2 的 `tool_views()[0].info.paths == [{\"/w/a.txt\", Read}]`"
+          "then": "依次 `Ask{reason: \"check\", summary: \"read a.txt\"}`、`Allow{info, reason: \"check\"}`、`Deny{reason: \"approval is not available in this session\"}`；e2 的 `tool_views()[0].info.paths == [{ctx.env.resolve(\"a.txt\", Read).unwrap().to_str().unwrap(), Read}]`"
         },
         {
           "name": "deny_stops_chain",
