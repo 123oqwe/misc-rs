@@ -93,20 +93,20 @@ fn parse_args(args: &Json) -> Result<Args, String> {
     {
         return Err(format!("unknown argument: {key}"));
     }
-    let path = match obj.get("path") {
-        Some(value) => value
-            .as_str()
-            .ok_or_else(|| "path must be a string".to_string())?
-            .to_string(),
-        None => return Err("missing required argument: path".to_string()),
-    };
-    let content = match obj.get("content") {
-        Some(value) => value
-            .as_str()
-            .ok_or_else(|| "content must be a string".to_string())?
-            .to_string(),
-        None => return Err("missing required argument: content".to_string()),
-    };
+    let path_value = obj
+        .get("path")
+        .ok_or_else(|| "missing required argument: path".to_string())?;
+    let content_value = obj
+        .get("content")
+        .ok_or_else(|| "missing required argument: content".to_string())?;
+    let path = path_value
+        .as_str()
+        .ok_or_else(|| "path must be a string".to_string())?
+        .to_string();
+    let content = content_value
+        .as_str()
+        .ok_or_else(|| "content must be a string".to_string())?
+        .to_string();
     Ok(Args { path, content })
 }
 
