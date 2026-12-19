@@ -771,7 +771,7 @@ impl Runtime {
                     registry: registry.clone(),
                     models: models.clone(),
                     current: current.clone(),
-                    secrets,
+                    secrets: secrets.clone(),
                     effort,
                     cancel,
                     blobs: Blobs::new(store.clone(), session.clone()),
