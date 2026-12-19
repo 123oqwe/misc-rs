@@ -72,8 +72,8 @@
      "then": "Err(ConfigError::Parse{path: <global>/config.toml, ..})，message 含 \"unknown field `project`\""
     }
    ],
-   "red_cmd": "cargo test -p agent-std --features testkit --test config_layers",
-   "green_cmd": "cargo test -p agent-std --features testkit --test config_layers",
+   "red_cmd": "cargo test -p agent-std --features testkit --test config_layers --test os_config_layers",
+   "green_cmd": "cargo test -p agent-std --features testkit --test config_layers --test os_config_layers",
    "notes": "用真文件系统：每个用例在 std::env::temp_dir() 下建自己的目录（名字带进程号和用例名），用完删掉；比路径前先 canonicalize（macOS 的临时目录是符号链接）。不加 tempfile 依赖。 path 字段写 global.join(\"config.toml\") 原样，不 canonicalize。"
   },
   {
