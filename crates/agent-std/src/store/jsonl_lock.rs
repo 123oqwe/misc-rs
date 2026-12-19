@@ -25,6 +25,7 @@ pub(crate) async fn lock(store: &JsonlStore, id: &SessionId) -> Result<WriterLoc
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(&lock_path)
         .map_err(|error| StoreError::Io {
             message: format!("{}: {error}", os::display_path(&lock_path)),
