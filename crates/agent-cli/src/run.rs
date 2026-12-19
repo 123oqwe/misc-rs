@@ -168,6 +168,13 @@ async fn run_sessions(loaded: open::Loaded, diagnostics: Option<Arc<dyn Diagnost
         Ok(metas) => metas,
         Err(error) => return fail(errors::runtime(&error, &session_dir)),
     };
+    let metas: Vec<agent_runtime::SessionMeta> = metas
+        .into_iter()
+        .map(|mut meta| {
+            meta.root = agent_runtime::os::display_path(std::path::Path::new(&meta.root));
+            meta
+        })
+        .collect();
     let _ = write!(std::io::stdout(), "{}", print::sessions(&metas));
     Exit::Idle
 }
