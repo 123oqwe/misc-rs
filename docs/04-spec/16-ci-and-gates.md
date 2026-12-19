@@ -168,7 +168,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 | `.github/workflows/release.yml` | 每周一 03:17（UTC）定时；推 `v*` 的 tag；手动 | 五个平台编包、各自冒烟；只有 tag 触发才建 Release（{#release}） | P0-G06 |
 
 手动触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：
-- `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用 `g1-manual` environment 的 secrets `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY` 跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；owner 在该 environment 上配置 Required reviewers 和 secrets，仓库级 secrets 不算，分支去掉 `environment:` 拿不到）。
+- `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用 `g1-manual` environment 的 secrets `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（映射成测试环境变量 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`）跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；owner 在该 environment 上配置 Required reviewers 和这两个 environment secrets；名字与 nightly 的仓库级 `DEEPSEEK_API_KEY` 不同，去掉 `environment:` 或 environment 不存在时拿不到密钥、不会 fallback）。
 - `rails-g1`：在 `ubuntu-24.04` 上跑 `sh tools/check_rails.sh --gate g1`。
 - 手动触发时可传输入 `job`：`provider-live`、`rails-g1` 或 `both`（默认 `both`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
 
