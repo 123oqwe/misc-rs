@@ -246,7 +246,11 @@ fn collect_prompts(
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
             continue;
         }
-        let meta = fs::metadata(&path).map_err(|err| io_error(&path, err))?;
+        let meta = match fs::metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(io_error(&path, err)),
+        };
         if !meta.is_file() {
             continue;
         }
