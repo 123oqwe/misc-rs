@@ -1,12 +1,21 @@
 # Manual G1 checks. Never a required check; run only with workflow_dispatch.
 # provider-live calls real model APIs and spends money; it reads the ANTHROPIC_API_KEY and
-# DEEPSEEK_API_KEY Actions secrets and uploads the recorded SSE streams as an artifact.
-# If those keys must wait for owner approval, configure the g1-manual environment with
-# required reviewers and keep the keys available to that environment only.
+# DEEPSEEK_API_KEY from the g1-manual environment secrets and uploads the recorded SSE streams
+# as an artifact. Put those keys in the g1-manual environment (not repository secrets) and add
+# required reviewers to that environment; removing `environment:` cannot expose environment secrets.
 name: manual
 
 on:
   workflow_dispatch:
+    inputs:
+      job:
+        description: 'Job to run: both, provider-live, or rails-g1'
+        type: choice
+        options:
+          - both
+          - provider-live
+          - rails-g1
+        default: both
 
 permissions:
   contents: read
@@ -24,6 +33,7 @@ defaults:
 
 jobs:
   provider-live:
+    if: ${{ inputs.job == 'both' || inputs.job == 'provider-live' }}
     environment: g1-manual
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -45,7 +55,7 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
-        run: cargo test -p agent-std --features testkit --test provider_live -- --ignored
+        run: cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture
       - name: upload recorded streams
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -56,6 +66,7 @@ jobs:
           retention-days: 14
 
   rails-g1:
+    if: ${{ inputs.job == 'both' || inputs.job == 'rails-g1' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
