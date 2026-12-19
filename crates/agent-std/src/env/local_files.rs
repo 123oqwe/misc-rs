@@ -100,8 +100,14 @@ pub(crate) async fn write(path: &Path, bytes: &[u8]) -> Result<(), EnvError> {
         std::process::id()
     ));
     let outcome = write_atomic(path, parent, &temp_path, bytes).await;
-    if outcome.is_err() {
-        let _ = tokio::fs::remove_file(&temp_path).await;
+    if outcome.is_err() && tokio::fs::remove_file(&temp_path).await.is_err() {
+        if let Ok(meta) = tokio::fs::metadata(&temp_path).await {
+            let perms = meta.permissions();
+            if perms.readonly() {
+                let _ = tokio::fs::set_permissions(&temp_path, make_writable(&perms)).await;
+                let _ = tokio::fs::remove_file(&temp_path).await;
+            }
+        }
     }
     outcome
 }
@@ -110,6 +116,12 @@ pub(crate) async fn write(path: &Path, bytes: &[u8]) -> Result<(), EnvError> {
     clippy::permissions_set_readonly_false,
     reason = "Windows refuses to replace a read-only destination; the original permissions are restored on the new file after rename"
 )]
+fn make_writable(perms: &std::fs::Permissions) -> std::fs::Permissions {
+    let mut writable = perms.clone();
+    writable.set_readonly(false);
+    writable
+}
+
 async fn write_atomic(
     path: &Path,
     parent: &Path,
@@ -135,21 +147,27 @@ async fn write_atomic(
         Err(_) => None,
     };
     if let Some(perms) = &existing_permissions {
-        if perms.readonly() {
-            let mut writable = perms.clone();
-            writable.set_readonly(false);
-            tokio::fs::set_permissions(path, writable)
-                .await
-                .map_err(|error| io_error(path, error))?;
-        }
-    }
-    rename_replace(temp_path, path)
-        .await
-        .map_err(|error| io_error(path, error))?;
-    if let Some(perms) = existing_permissions {
-        tokio::fs::set_permissions(path, perms)
+        tokio::fs::set_permissions(temp_path, perms.clone())
             .await
             .map_err(|error| io_error(path, error))?;
+    }
+    match rename_replace(temp_path, path).await {
+        Ok(()) => {}
+        Err(first_error) => {
+            let Some(perms) = &existing_permissions else {
+                return Err(io_error(path, first_error));
+            };
+            if !perms.readonly() {
+                return Err(io_error(path, first_error));
+            }
+            tokio::fs::set_permissions(path, make_writable(perms))
+                .await
+                .map_err(|error| io_error(path, error))?;
+            if let Err(second_error) = rename_replace(temp_path, path).await {
+                let _ = tokio::fs::set_permissions(path, perms.clone()).await;
+                return Err(io_error(path, second_error));
+            }
+        }
     }
     sync_dir(parent)
         .await
