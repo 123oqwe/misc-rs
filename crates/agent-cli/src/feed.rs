@@ -37,6 +37,8 @@ pub struct Feed {
     stream: UpdateStream,
     /// 停止信号。
     signals: StopSignals,
+    /// 停止信号监听是否已经断开（断开后不再轮询，避免 busy-spin）。
+    signals_closed: bool,
     /// 往哪儿写。
     sink: Sink,
     /// `start` 第一次订阅的 `head()`。
@@ -86,6 +88,7 @@ impl Feed {
             session,
             stream,
             signals,
+            signals_closed: false,
             sink,
             h0,
             fresh,
@@ -347,7 +350,15 @@ impl Feed {
         loop {
             let item = {
                 let update = self.stream.next();
-                let signal = self.signals.next();
+                let signals_closed = self.signals_closed;
+                let signals = &mut self.signals;
+                let signal = async move {
+                    if signals_closed {
+                        std::future::pending::<io::Result<StopSignal>>().await
+                    } else {
+                        signals.next().await
+                    }
+                };
                 tokio::select! {
                     u = update => WaitItem::Update(Box::new(u)),
                     s = signal => WaitItem::Signal(s),
@@ -398,7 +409,9 @@ impl Feed {
                     self.stopping = true;
                     self.handle_signal(signal).await?;
                 }
-                WaitItem::Signal(Err(_)) => {}
+                WaitItem::Signal(Err(_)) => {
+                    self.signals_closed = true;
+                }
             }
         }
     }
