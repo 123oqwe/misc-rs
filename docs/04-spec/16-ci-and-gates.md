@@ -2,6 +2,7 @@
 
 结论：
 - CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 13 个作业。13 个作业名就是必过检查的名字（{#ci}）。
+- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（`ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 Linux、macOS、Windows 三个系统上都跑。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
@@ -165,6 +166,11 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 |---|---|---|---|
 | `.github/workflows/nightly.yml` | 每晚 | 三项，各是一个作业。调真模型的两项：真模型的验收（A1 的真模型版）和成绩表（`evals/`，`docs/02-architecture.md` 第 15 节的 M7），只有仓库变量 `NIGHTLY_LIVE` 等于 `true` 时才跑（作业上写 `if: ${{ vars.NIGHTLY_LIVE == 'true' }}`），默认不跑：每晚调真模型要花钱，owner 批准后才在仓库设置里把这个变量设成 `true`，不用改文件。不调模型的一项（作业 `explore`）：参考模型完整穷举一次，在 `model/` 里 `python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"`，退出码 0；不要密钥，不看 `NIGHTLY_LIVE`，每晚照跑，每晚换种子（见表下） | Phase 1 第 9 步的卡。调真模型的两项要 `DEEPSEEK_API_KEY`，放仓库的 Actions secrets（`docs/05-runbook.md` 1.1 第 13 项）；`NIGHTLY_LIVE` 放同一页的 Variables，不设就是不跑 |
 | `.github/workflows/release.yml` | 每周一 03:17（UTC）定时；推 `v*` 的 tag；手动 | 五个平台编包、各自冒烟；只有 tag 触发才建 Release（{#release}） | P0-G06 |
+
+手动触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：
+- `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用仓库 Actions secrets `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY` 跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；owner 可在该 environment 上配置 Required reviewers，密钥只授权给它）。
+- `rails-g1`：在 `ubuntu-24.04` 上跑 `sh tools/check_rails.sh --gate g1`。
+- 该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支>` 或 Actions UI）。
 
 参考模型穷举（作业 `explore`）每晚换种子：
 - 理由：`--seed` 是随机运行的起始种子，一次最多 1000000 次、种子连着取；日期后面补六个 0，相邻两晚的种子段不重叠。不换种子每晚跑的是同一批；花一个参数，把一项白跑的作业换成对冻结的内核设计的持续抽查。每晚大约 10 分钟 Linux。
@@ -1051,7 +1057,7 @@ G0 不依赖 rust-pi。
 | 1 | 7 条验收在 CI 里通过（三个系统） | `cargo test -p agent-cli --test a1_finish_task`，A2 到 A7 同理（第 3 节）；CI 的 `test` 三个系统 | 绿 |
 | 2 | 14 条不变量（I1–I14）、PRD 5 例、测试向量（含 T16 全表）、旧日志、真杀进程的测试 | CI 的 `test` 三个系统（`cargo nextest run --workspace --all-targets --locked --no-tests=warn`） | 绿，且这些测试都在（`docs/04-spec/13-invariants.md` 的总表每一盏灯对应的测试文件都在仓库里） |
 | 3 | 断网测试 | CI 的 `offline` | 绿 |
-| 4 | 门槛 G1 的栏杆 | `sh tools/check_rails.sh --gate g1` | 退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = "allow"`；版本是 `0.1.x` |
+| 4 | 门槛 G1 的栏杆 | 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（它执行 `sh tools/check_rails.sh --gate g1`），把运行链接贴进发版 PR 的正文 | 作业退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = "allow"`；版本是 `0.1.x` |
 | 5 | 对 pi 的成绩表 | `evals/` 的成绩表（第 9 步的卡建，`nightly.yml` 跑；仓库变量 `NIGHTLY_LIVE` 是 `true` 才跑，要 owner 先批准花钱，{#ci-nightly}） | 同一个模型、不少于 20 个小任务，通过数不低于 pi 的 90% |
 | 6 | 发版 | 为了发版的 PR 把版本改成 `0.1.0`（连 `Cargo.lock`）；合并后 `git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`；`gh release view v0.1.0 --json isPrerelease` | release 作业绿；`isPrerelease` 是 `false` |
 

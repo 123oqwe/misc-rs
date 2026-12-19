@@ -34,7 +34,7 @@ OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一
 15. 不在跑道上做的卡（骨架卡、主干卡）：照 `docs/05-runbook.md` 第 7 节开标 `blocked` 的草稿 PR。
 
 ## 不许做的事
-- 不许放宽断言、加 `#[ignore]`、跳过用例，不许为了变绿改期望值。
+- 不许放宽断言、加 `#[ignore]`、跳过用例，不许为了变绿改期望值。例外：卡的说明里明确要求加 `#[ignore]` 的真机测试（目前只有 `P1-S29`）可以加 `#[ignore]`；不得把其他测试或为了变绿改用 `#[ignore]`。
 - 源码里不写 `#[cfg(test)]`：测试都在各包的 `tests/` 里，只经包的公开接口测。这些集成测试只从包的根导入（`use agent_runtime::<名字>;`）；一个包里哪些模块是公开的看它的 `src/lib.rs`，不要写私有模块的路径。
 - 不许在别的测试文件里用 `cfg` 关掉测试。只在一个系统上成立的测试放 `tests/os_*.rs`，在那里用 `#[cfg(unix)]`、`#[cfg(windows)]` 标。平台相关的写法（`cfg(windows)`、`cfg(unix)`、`cfg(target_os`、`cfg(target_family`、`std::os::`）只许写在名叫 `os.rs`、`os_*.rs` 的文件里。
 - 内核（`crates/agent-kernel/src/`）不用 `std`、`unsafe`、`unwrap`、`expect`、`panic!`、下标取值、`_ =>` 兜底枚举。

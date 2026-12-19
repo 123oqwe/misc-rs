@@ -17,6 +17,10 @@
    "by": "P0-G01"
   },
   {
+   "glob": ".github/workflows/manual.yml",
+   "by": "P0-G01"
+  },
+  {
    "glob": ".cursor/BUGBOT.md",
    "by": "P0-G01"
   },

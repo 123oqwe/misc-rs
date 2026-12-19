@@ -13,6 +13,7 @@
     ".gitattributes",
     ".gitignore",
     ".github/workflows/ci.yml",
+    ".github/workflows/manual.yml",
     ".cursor/BUGBOT.md",
     "Cargo.toml",
     "Cargo.lock",
