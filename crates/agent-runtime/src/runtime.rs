@@ -211,6 +211,22 @@ pub struct Runtime {
     shared: Arc<Shared>,
 }
 
+/// `build_ctx` 的输入（R9）：会话、存储、环境、日志、状态、装配结果和可配项。
+struct BuildCtx<'a> {
+    session: &'a SessionId,
+    store: Arc<dyn Store>,
+    env: Arc<dyn Env>,
+    log: Arc<Vec<Event>>,
+    state: Arc<State>,
+    assembled: &'a Assembled,
+    names: &'a Names,
+    entry: ModelEntry,
+    model: String,
+    effort: Option<Effort>,
+    ask: AskMode,
+    mailbox: &'a mpsc::Sender<Mail>,
+}
+
 impl Runtime {
     /// 构造运行时（RT1）。
     pub fn new(parts: RuntimeParts) -> Runtime {
@@ -384,20 +400,20 @@ impl Runtime {
             .map_err(RuntimeError::Store)?;
         // 15. 信箱和上下文。
         let (mailbox, inbox) = mpsc::channel(64);
-        let ctx = self.build_ctx(
-            &id,
-            store_impl,
+        let ctx = self.build_ctx(BuildCtx {
+            session: &id,
+            store: store_impl,
             env,
-            Arc::new(Vec::new()),
-            Arc::new(State::new()),
-            &assembled,
-            &cfg.names,
+            log: Arc::new(Vec::new()),
+            state: Arc::new(State::new()),
+            assembled: &assembled,
+            names: &cfg.names,
             entry,
-            cfg.names.model.clone(),
+            model: cfg.names.model.clone(),
             effort,
-            cfg.ask,
-            &mailbox,
-        );
+            ask: cfg.ask,
+            mailbox: &mailbox,
+        });
         // 16. 第一条事件和装配输入。
         let started = Event {
             v: LOG_VERSION,
@@ -617,20 +633,20 @@ impl Runtime {
             .map_err(RuntimeError::Store)?;
         // 13. 信箱和上下文。
         let (mailbox, inbox) = mpsc::channel(64);
-        let ctx = self.build_ctx(
-            id,
-            store_impl,
+        let ctx = self.build_ctx(BuildCtx {
+            session: id,
+            store: store_impl,
             env,
-            Arc::new(log),
-            Arc::new(state),
-            &assembled,
-            &names,
+            log: Arc::new(log),
+            state: Arc::new(state),
+            assembled: &assembled,
+            names: &names,
             entry,
-            current.clone(),
+            model: current.clone(),
             effort,
-            over.ask,
-            &mailbox,
-        );
+            ask: over.ask,
+            mailbox: &mailbox,
+        });
         // 14. 装配输入、换模型输入、Recover。
         let mut inputs = vec![Input::CustomEmit {
             owner: "runtime".to_string(),
@@ -688,25 +704,21 @@ impl Runtime {
     }
 
     /// 造执行器的上下文 `EffectCtx`（R9）；`mailbox` 的弱引用交给 `Emitter`（R3）。
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "一份上下文要同时拿到会话、存储、环境、日志、状态、装配结果和可配项，各从 start/open 的不同地方来"
-    )]
-    fn build_ctx(
-        &self,
-        session: &SessionId,
-        store: Arc<dyn Store>,
-        env: Arc<dyn Env>,
-        log: Arc<Vec<Event>>,
-        state: Arc<State>,
-        assembled: &Assembled,
-        names: &Names,
-        entry: ModelEntry,
-        model: String,
-        effort: Option<Effort>,
-        ask: AskMode,
-        mailbox: &mpsc::Sender<Mail>,
-    ) -> EffectCtx {
+    fn build_ctx(&self, input: BuildCtx<'_>) -> EffectCtx {
+        let BuildCtx {
+            session,
+            store,
+            env,
+            log,
+            state,
+            assembled,
+            names,
+            entry,
+            model,
+            effort,
+            ask,
+            mailbox,
+        } = input;
         let compactor = self
             .shared
             .registry
