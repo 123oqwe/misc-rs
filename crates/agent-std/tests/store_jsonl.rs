@@ -334,6 +334,55 @@ async fn locked_append_and_read_back() {
 }
 
 #[tokio::test]
+async fn unknown_event_survives_reopen_and_append() {
+    let temp = TempDir::new("unknown-event-reopen");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let sessions = dir.join("sessions");
+    let store = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let unknown_json =
+        r#"{"v":1,"seq":2,"at_ms":1700000000001,"body":{"type":"FutureKind","x":1}}"#;
+    let unknown: Event = serde_json::from_str(unknown_json).expect("parse unknown event");
+    assert!(
+        matches!(unknown.body, EventBody::Unknown(_)),
+        "unknown event body is Unknown"
+    );
+    let guard = store.lock(&s1).await.expect("lock");
+    store
+        .append(&s1, 0, &[e1(), unknown.clone()])
+        .await
+        .expect("append with the unknown event");
+    drop(guard);
+
+    let reopened = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let guard = reopened.lock(&s1).await.expect("relock after reopen");
+    reopened
+        .append(&s1, 2, &[e3()])
+        .await
+        .expect("append after reopen");
+    let events = reopened.read(&s1, 1).await.expect("read after reopen");
+    assert_eq!(events, vec![e1(), unknown.clone(), e3()]);
+    let expected: serde_json::Value =
+        serde_json::from_str(unknown_json).expect("parse the expected JSON value");
+    assert_eq!(
+        serde_json::to_value(&events[1]).expect("serialize the unknown event"),
+        expected,
+        "the unknown event is written back as-is"
+    );
+    let l1 = encode_line(1, &[e1(), unknown.clone()]);
+    let l3 = encode_line(3, &[e3()]);
+    let mut expected_bytes = l1;
+    expected_bytes.extend_from_slice(&l3);
+    assert_eq!(
+        fs::read(log_file(&sessions, &s1)).expect("read the log"),
+        expected_bytes,
+        "log bytes keep the unknown event verbatim"
+    );
+    drop(guard);
+}
+
+#[tokio::test]
 async fn locked_append_conflict_keeps_log() {
     let temp = TempDir::new("locked-append-conflict");
     let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
