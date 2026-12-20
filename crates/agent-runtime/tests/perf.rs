@@ -458,7 +458,7 @@ async fn driver_dispatch() {
         let (store, lock, clock, mut ctx) = ctx_with_log(log, provider.clone()).await;
         ctx.tools = Arc::new(BTreeMap::from([("t".to_string(), tool_slot(tool.clone()))]));
         let session = spawn_session(ctx, lock, None, vec![], clock).await.unwrap();
-        let mut stream = session.subscribe(1);
+        let mut stream = session.subscribe(log_events as u64 + 1);
         let t = Instant::now();
         let accept = session.send(user_msg("go"), None).await.unwrap();
         let status = wait_settled(&session, &mut stream, accept).await;
@@ -521,7 +521,7 @@ async fn driver_big_result() {
         tool_slot(tool.clone()),
     )]));
     let session = spawn_session(ctx, lock, None, vec![], clock).await.unwrap();
-    let mut stream = session.subscribe(1);
+    let mut stream = session.subscribe(LOG_EVENTS as u64 + 1);
     let mut lat = Vec::with_capacity(calls);
     for _ in 0..calls {
         let t = Instant::now();
