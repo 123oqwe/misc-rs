@@ -719,7 +719,9 @@ fn with_blobs_keeps_image_in_request() {
     let requests = server.requests();
     assert_eq!(requests.len(), 1);
     assert!(
-        requests[0].body_text.contains("\"media_type\":\"image/png\""),
+        requests[0]
+            .body_text
+            .contains("\"media_type\":\"image/png\""),
         "the request should carry the PNG media type"
     );
     let expected = base64_encode(&PNG);
