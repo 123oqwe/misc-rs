@@ -378,3 +378,39 @@ fn hint_text() {
         "If this system has no root certificates, install the ca-certificates package or set SSL_CERT_FILE to a file of PEM certificates."
     );
 }
+
+#[tokio::test]
+async fn timeouts_zero_unlimited() {
+    let server = FakeModelServer::start(vec![
+        FakeTurn::sse(&["data: a\n\n", "data: b\n\n"]).with_delays(100, 100)
+    ])
+    .expect("start the fake model server");
+    let timeouts = Timeouts {
+        connect_ms: 0,
+        headers_ms: 0,
+        idle_ms: 0,
+    };
+    let c = client(&server.base_url(), &timeouts).expect("build the HTTP client");
+    let source = CancelSource::new();
+    let token = source.token();
+    let mut r = post(
+        &c,
+        &(server.base_url() + "/x"),
+        &[],
+        b"{}".to_vec(),
+        &timeouts,
+        &token,
+    )
+    .await
+    .expect("post");
+    let mut body = Vec::new();
+    loop {
+        match r.chunk(timeouts.idle_ms, &token).await {
+            Ok(Some(bytes)) => body.extend_from_slice(&bytes),
+            Ok(None) => break,
+            Err(error) => panic!("chunk failed: {error:?}"),
+        }
+    }
+    assert_eq!(body, b"data: a\n\ndata: b\n\n".to_vec());
+    server.stop().assert_script_exactly_used();
+}

@@ -462,3 +462,28 @@ fn unknown_delta_ignored() {
         assert_eq!(serde_json::to_value(&result).unwrap(), expected["result"]);
     }
 }
+
+#[test]
+fn message_delta_null_keeps_usage() {
+    let expected = exp("doc_anthropic_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 25, "output_tokens": 1, "cache_read_input_tokens": 100, "cache_creation_input_tokens": 50}}}"#,
+        ),
+        ev(
+            r#"{"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": null}, "usage": {"input_tokens": null, "output_tokens": 7, "cache_read_input_tokens": null, "cache_creation_input_tokens": null}}"#,
+        ),
+        ev(r#"{"type": "message_stop"}"#),
+    ];
+    let mut stream = AnthropicStream::new("m", &entry, Arc::new(Table::new()));
+    for event in &events {
+        let _ = stream.event(event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    let usage = response.usage;
+    assert_eq!(usage.input_tokens, 25);
+    assert_eq!(usage.output_tokens, 7);
+    assert_eq!(usage.cache_read, 100);
+    assert_eq!(usage.cache_write, 50);
+}

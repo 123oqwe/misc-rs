@@ -893,3 +893,32 @@ fn resume_budget_with_new_limits() {
         server.stop().assert_script_exactly_used();
     }
 }
+
+#[test]
+fn loopback_ignores_proxy_env() {
+    let (_tmp, env) = prepare("loopback-ignores-proxy-env");
+    let server = FakeModelServer::start(vec![text_turn("Hello!")]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+
+    let output = Command::new(BIN)
+        .args(["-p", "hi"])
+        .current_dir(&env.work)
+        .env("OPEN_AGENT_HOME", &env.home)
+        .env("HOME", &env.user)
+        .env("USERPROFILE", &env.user)
+        .env("OPEN_AGENT_TEST_KEY", "test-key")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("DEEPSEEK_API_KEY")
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .expect("run openagent");
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
