@@ -715,7 +715,7 @@ async fn header_secret_scrubbed() {
         echo_header: Some("x-extra".to_string()),
         ..FakeTurn::json(
             401,
-            r#"{"error":{"message":"bad header {{echo}}","type":"invalid_request_error"}}"#,
+            r#"{"error":{"message":"bad header {{echo}}","type":"authentication_error"}}"#,
         )
     }])
     .unwrap();
