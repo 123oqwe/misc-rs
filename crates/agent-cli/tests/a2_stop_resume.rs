@@ -312,9 +312,7 @@ async fn a2_stop_resume() {
         .expect("original_input_once: messages is an array");
     let original = messages
         .iter()
-        .filter(|message| {
-            message["role"] == "user" && message["content"].as_str() == Some("start")
-        })
+        .filter(|message| message["role"] == "user" && message["content"].as_str() == Some("start"))
         .count();
     assert_eq!(
         original, 1,

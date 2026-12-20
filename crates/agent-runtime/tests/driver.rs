@@ -1145,13 +1145,7 @@ async fn shared_calls_run_concurrently() {
     let tool = Arc::new(BarrierTool {
         barrier: Arc::new(tokio::sync::Barrier::new(3)),
     });
-    ctx.tools = Arc::new(BTreeMap::from([(
-        "t".to_string(),
-        ToolSlot {
-            tool,
-            emit,
-        },
-    )]));
+    ctx.tools = Arc::new(BTreeMap::from([("t".to_string(), ToolSlot { tool, emit })]));
     let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
         .await
         .unwrap();
@@ -1167,7 +1161,10 @@ async fn shared_calls_run_concurrently() {
         .collect();
     assert_eq!(results.len(), 3);
     for event in &log {
-        if let EventBody::ToolResult { status, content, .. } = &event.body {
+        if let EventBody::ToolResult {
+            status, content, ..
+        } = &event.body
+        {
             assert_eq!(status, &ResultStatus::Ok);
             assert_eq!(content, &vec![text("r")]);
             assert!(!content
@@ -1214,13 +1211,7 @@ async fn same_key_calls_never_overlap() {
         current: current.clone(),
         max: max.clone(),
     });
-    ctx.tools = Arc::new(BTreeMap::from([(
-        "w".to_string(),
-        ToolSlot {
-            tool,
-            emit,
-        },
-    )]));
+    ctx.tools = Arc::new(BTreeMap::from([("w".to_string(), ToolSlot { tool, emit })]));
     let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
         .await
         .unwrap();
@@ -1278,13 +1269,7 @@ async fn different_key_calls_overlap() {
         current: current.clone(),
         max: max.clone(),
     });
-    ctx.tools = Arc::new(BTreeMap::from([(
-        "w".to_string(),
-        ToolSlot {
-            tool,
-            emit,
-        },
-    )]));
+    ctx.tools = Arc::new(BTreeMap::from([("w".to_string(), ToolSlot { tool, emit })]));
     let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
         .await
         .unwrap();

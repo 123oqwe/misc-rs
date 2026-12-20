@@ -194,13 +194,16 @@ fn a1_finish_task() {
             if event["body"]["type"] != "AssistantMessage" {
                 return None;
             }
-            event["body"]["content"].as_array()?.iter().find_map(|block| {
-                if block["type"] == "ToolCall" {
-                    block["id"].as_str().map(str::to_string)
-                } else {
-                    None
-                }
-            })
+            event["body"]["content"]
+                .as_array()?
+                .iter()
+                .find_map(|block| {
+                    if block["type"] == "ToolCall" {
+                        block["id"].as_str().map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
         })
         .expect("tool_message_matches_call: a ToolCall block in the log");
     let messages = requests[1].body["messages"]
@@ -208,9 +211,7 @@ fn a1_finish_task() {
         .expect("tool_message_matches_call: messages is an array");
     let assistant = messages
         .iter()
-        .find(|message| {
-            message["role"] == "assistant" && message.get("tool_calls").is_some()
-        })
+        .find(|message| message["role"] == "assistant" && message.get("tool_calls").is_some())
         .expect("tool_message_matches_call: an assistant message with tool_calls");
     assert_eq!(
         assistant["tool_calls"][0]["id"], call,

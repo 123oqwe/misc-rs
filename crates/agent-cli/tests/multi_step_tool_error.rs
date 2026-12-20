@@ -182,12 +182,7 @@ fn multi_step_with_tool_error() {
 
     let output = spawn(
         &env,
-        &[
-            "-p",
-            "merge a and c into out.txt",
-            "--session-id",
-            "ms1",
-        ],
+        &["-p", "merge a and c into out.txt", "--session-id", "ms1"],
     );
     let stderr = stderr_of(&output);
     assert_eq!(
