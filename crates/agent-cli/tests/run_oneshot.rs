@@ -913,6 +913,8 @@ fn loopback_ignores_proxy_env() {
         .env("HTTP_PROXY", "http://127.0.0.1:9")
         .env("HTTPS_PROXY", "http://127.0.0.1:9")
         .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
         .output()
         .expect("run openagent");
     let stderr = stderr_of(&output);
