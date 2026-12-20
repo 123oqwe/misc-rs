@@ -16,12 +16,12 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     AskMode, Block, BudgetKind, CallDecision, CallId, CallInfo, CancelMode, CancelToken, Caps,
-    Compat, Concurrency, Decision, EffectClass, Env, EnvError, Event, EventBody, InboundDraft, Json,
-    KeyRef, Labels, Limits, ModelEntry, ModelError, ModelRequest, ModelResponse, Names, Origin,
-    Price, Provider, Registry, ResultStatus, ResumeCause, Runtime, RuntimeError, RuntimeOptions,
-    RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, Status, StopCause,
-    StopReason, SuspendKind, SuspendReason, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec,
-    TruncateLimits, Update, Usage, Verdict,
+    Compat, Concurrency, Decision, EffectClass, Env, EnvError, Event, EventBody, InboundDraft,
+    Json, KeyRef, Labels, Limits, ModelEntry, ModelError, ModelRequest, ModelResponse, Names,
+    Origin, Price, Provider, Registry, ResultStatus, ResumeCause, Runtime, RuntimeError,
+    RuntimeOptions, RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, Status,
+    StopCause, StopReason, Store, SuspendKind, SuspendReason, Table, Timeouts, Tool, ToolCtx,
+    ToolOutcome, ToolSpec, TruncateLimits, Update, Usage, Verdict,
 };
 
 fn code() -> Source {
@@ -382,25 +382,18 @@ async fn iso01_same_request_id_per_session() {
     let sb = SessionId("sb".to_string());
     let log_a = store.read(&sa, 1).await.unwrap();
     let log_b = store.read(&sb, 1).await.unwrap();
-    assert_eq!(
-        count(&log_a, |b| matches!(b, EventBody::Inbound { .. })),
-        1
-    );
-    assert_eq!(
-        count(&log_b, |b| matches!(b, EventBody::Inbound { .. })),
-        1
-    );
+    assert_eq!(count(&log_a, |b| matches!(b, EventBody::Inbound { .. })), 1);
+    assert_eq!(count(&log_b, |b| matches!(b, EventBody::Inbound { .. })), 1);
     assert_eq!(pa.requests().len(), 1);
     assert_eq!(pb.requests().len(), 1);
 
-    let resend = session_a.send(draft_text("hi"), Some("r1".to_string())).await;
+    let resend = session_a
+        .send(draft_text("hi"), Some("r1".to_string()))
+        .await;
     assert!(resend.is_ok());
     assert_eq!(read_to_settled(&mut stream_a).await, Status::Idle);
     let log_a = store.read(&sa, 1).await.unwrap();
-    assert_eq!(
-        count(&log_a, |b| matches!(b, EventBody::Inbound { .. })),
-        1
-    );
+    assert_eq!(count(&log_a, |b| matches!(b, EventBody::Inbound { .. })), 1);
     assert_eq!(pa.requests().len(), 1);
     assert_eq!(pa.remaining(), 0);
     assert_eq!(pb.remaining(), 0);
@@ -567,10 +560,7 @@ async fn iso03_a_waits_approval_b_finishes() {
     assert_eq!(read_to_settled(&mut stream_a).await, Status::Idle);
     assert_eq!(ta.runs().len(), 1);
     assert_eq!(tb.runs().len(), 1);
-    assert!(ask
-        .tool_views()
-        .iter()
-        .all(|view| view.name == "ta"));
+    assert!(ask.tool_views().iter().all(|view| view.name == "ta"));
     assert_eq!(pa.remaining(), 0);
     assert_eq!(pb.remaining(), 0);
 }
@@ -695,7 +685,10 @@ async fn iso05_a_model_call_stuck_b_finishes() {
     let sb = SessionId("sb".to_string());
     let log_a_mid = store.read(&sa, 1).await.unwrap();
     assert_eq!(
-        count(&log_a_mid, |b| matches!(b, EventBody::AssistantMessage { .. })),
+        count(&log_a_mid, |b| matches!(
+            b,
+            EventBody::AssistantMessage { .. }
+        )),
         0
     );
 
