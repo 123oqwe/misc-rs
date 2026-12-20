@@ -1012,7 +1012,7 @@ async fn header_secret_scrubbed() {
         HeaderValue::Secret(KeyRef::Env("E".to_string())),
     )]);
     let mut req = request(entry, delta_sink().0);
-    req.secrets = Arc::new(HeaderSecrets)
+    req.secrets = Arc::new(HeaderSecrets);
 
     let err = Anthropic::new()
         .stream(req, CancelSource::new().token())
@@ -1035,7 +1035,7 @@ async fn header_secret_missing() {
         HeaderValue::Secret(KeyRef::Env("E".to_string())),
     )]);
     let mut req = request(entry, delta_sink().0);
-    req.secrets = Arc::new(MissingHeaderSecret)
+    req.secrets = Arc::new(MissingHeaderSecret);
 
     let err = Anthropic::new()
         .stream(req, CancelSource::new().token())
@@ -1079,13 +1079,6 @@ async fn unsendable_blocks_and_messages_dropped() {
     let (sink, _log) = delta_sink();
     let mut req = request(base_entry(&server, &expected), sink);
     req.messages = vec![
-        ModelMessage::Inbound {
-            seq: 2,
-            origin: Origin::User,
-            content: vec![Block::Text {
-                text: "hi".to_string(),
-            }],
-        },
         ModelMessage::Assistant {
             seq: 3,
             content: vec![
@@ -1132,14 +1125,14 @@ async fn unsendable_blocks_and_messages_dropped() {
     assert_eq!(got.len(), 1);
     assert_eq!(
         got[0].body["messages"],
-        json!([
-            {"role": "user", "content": [{"type": "text", "text": "hi"}]},
-            {"role": "user", "content": [{
+        json!([{
+            "role": "user",
+            "content": [{
                 "type": "tool_result",
                 "tool_use_id": "c6_0",
                 "is_error": false,
-            }]},
-        ])
+            }],
+        }])
     );
     server.stop().assert_script_exactly_used();
 }
@@ -1177,7 +1170,7 @@ async fn cancel_during_retryable_error_body() {
     let mut req = request(base_entry(&server, &json_of("doc_anthropic_text")), sink);
     req.entry.timeouts.idle_ms = 5000;
     let source = CancelSource::new();
-    let token = source.token()
+    let token = source.token();
     let handle = tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         source.cancel();

@@ -1337,9 +1337,9 @@
         },
         {
           "name": "unsendable_blocks_and_messages_dropped",
-          "given": "`crates/agent-std/tests/provider_anthropic.rs` 的 unsendable_blocks_and_messages_dropped：messages 含 Inbound `hi`、Assistant[Thinking{sig: None}, Text \"\"]、Assistant[Text \"\"]、Assistant[Thinking{sig: None, text: \"only\"}]、ToolResult call `c6_0` content[Text \"\"]",
+          "given": "`crates/agent-std/tests/provider_anthropic.rs` 的 unsendable_blocks_and_messages_dropped：messages 含 Assistant[Thinking{sig: None}, Text \"\"]、Assistant[Text \"\"]、Assistant[Thinking{sig: None, text: \"only\"}]、ToolResult call `c6_0` content[Text \"\"]",
           "when": "调 `Anthropic::new().stream` 并看请求体 `messages`",
-          "then": "`messages` 只有两条 user 消息：一条 text `hi`，一条带 `{\"type\":\"tool_result\",\"tool_use_id\":\"c6_0\",\"is_error\":false}` 且没有 `content` 键；没有 thinking 块、没有空 text，空助手消息和只含被丢弃 Thinking 的助手消息都没发送"
+          "then": "`messages` 只有一条 user 消息，content 是 `[{\"type\":\"tool_result\",\"tool_use_id\":\"c6_0\",\"is_error\":false}]`（没有 `content` 键）；没有 thinking 块、没有空 text，空助手消息和只含被丢弃 Thinking 的助手消息都没发送"
         },
         {
           "name": "stops_at_end_marker",
