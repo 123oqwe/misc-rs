@@ -1388,6 +1388,36 @@
           "given": "`crates/agent-std/tests/provider_anthropic.rs` 的 thinking_replay_after_base_url_change：`req.model = \"m\"`，`req.models` 空表，`req.entry` 指向假服务器；消息里一条 Assistant 含 `Thinking{text: \"t\", sig: Some(\"s\"), provider: \"m\"}` 和 `Text \"a\"`",
           "when": "调 `Anthropic::new().stream` 并看服务器收到的助手消息",
           "then": "content 里含 `{\"type\":\"thinking\",\"thinking\":\"t\",\"signature\":\"s\"}`；证明同名条目改了 base_url 后旧思考块照常回放"
+        },
+        {
+          "name": "timeouts_zero_unlimited",
+          "given": "`crates/agent-std/tests/provider_http.rs` 的 timeouts_zero_unlimited：`Timeouts{connect_ms: 0, headers_ms: 0, idle_ms: 0}`，假服务器 `FakeTurn::sse(&[\"data: a\\n\\n\", \"data: b\\n\\n\"]).with_delays(100, 100)`",
+          "when": "用 `client` 建客户端并 `post`，再 `chunk(timeouts.idle_ms, &token)` 读到结尾",
+          "then": "`post` 返回 `Ok`，所有块都读到，body 等于 `data: a\\n\\ndata: b\\n\\n`"
+        },
+        {
+          "name": "message_delta_null_keeps_usage",
+          "given": "`crates/agent-std/tests/provider_anthropic_stream.rs` 的 message_delta_null_keeps_usage：`message_start` 的 usage 是 input 25、output 1、cache_read 100、cache_creation 50；`message_delta` 的 usage 是 `input_tokens` 和 `cache_read_input_tokens`、`cache_creation_input_tokens` 为 null，`output_tokens` 为 7；最后 `message_stop`",
+          "when": "逐条 `stream.event` 再 `stream.finish`",
+          "then": "`finish` 返回 `Ok`，`usage` 的 input_tokens 是 25、output_tokens 是 7、cache_read 是 100、cache_write 是 50"
+        },
+        {
+          "name": "unfinished_half_line_counts_toward_limit",
+          "given": "`crates/agent-std/tests/provider_sse.rs` 的 unfinished_half_line_counts_toward_limit：`SseParser::new(16)`，先 `push(b\"data: 0123456789\")`；另起一个解析器先 `push(b\": 0123456789abcd\")`",
+          "when": "两个解析器再各 `push` 一个字节：`b\"a\"` 和 `b\"e\"`",
+          "then": "第一次 push 都返回 `Ok([])`；第二次 push 都返回 `Err(SseError::EventTooLarge { limit: 16 })`"
+        },
+        {
+          "name": "loopback_ignores_proxy_env",
+          "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 loopback_ignores_proxy_env：`models.toml` 的 `fake` 指向 `127.0.0.1` 假模型服务器，`config.toml` 写 `model = \"fake\"`；自己起 `Command::new(BIN)`，只在子进程环境上另设 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 为 `http://127.0.0.1:9`",
+          "when": "跑 `openagent -p hi`",
+          "then": "退出码 0；`server.requests().len() == 1`"
+        },
+        {
+          "name": "cost_saturates_sum",
+          "given": "`crates/agent-std/tests/provider_usage.rs` 的 cost_saturates_sum：`Price` 四个价格和 `Tokens` 四个 token 数全取 `u64::MAX`，`above: None`",
+          "when": "调 `cost_micros(&price, tokens)`",
+          "then": "返回 `u64::MAX`"
         }
       ],
       "red_cmd": "cargo test -p agent-std --features testkit",
