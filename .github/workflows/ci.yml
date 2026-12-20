@@ -176,21 +176,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # 卡号从分支名 task/<id> 里取（CI 里 HEAD 是游离的，脚本自己取不到）。不是 task/ 开头的分支（人开的 PR）不查。
-      - name: card id from branch
+      # 卡号取自分支名 task/<id>，也读 PR 标题：标题以 [P<n>-<X><nn>] 开头、分支却不是 task/<同一个卡号> 时这一步失败。
+      - name: card id from branch and title
         id: card
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: |
-          case "$HEAD_REF" in
-            task/*)
-              echo "id=${HEAD_REF#task/}" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::notice::branch $HEAD_REF is not task/<id>; check_paths.py and check_tdd.py are skipped"
-              echo "id=" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
       # 两个脚本在 P0-G05 进主干，之前跳过。
       - name: check_paths.py
         if: steps.card.outputs.id != '' && hashFiles('tools/check_paths.py') != ''
