@@ -471,7 +471,13 @@ async fn tool_wave() {
     );
     let mut tool_result = None;
     for event in &log {
-        if let EventBody::ToolResult { call, status, content, .. } = &event.body {
+        if let EventBody::ToolResult {
+            call,
+            status,
+            content,
+            ..
+        } = &event.body
+        {
             if call.0 == "c3_0" {
                 tool_result = Some((status, content));
             }
@@ -736,7 +742,13 @@ async fn abort_tool_grace_unknown() {
     let settled = loop {
         match next_update(&mut stream).await {
             Some(Ok(Update::Event { event })) => {
-                if let EventBody::ToolResult { call, status, content, .. } = &event.body {
+                if let EventBody::ToolResult {
+            call,
+            status,
+            content,
+            ..
+        } = &event.body
+        {
                     assert_eq!(call.0, "c3_0");
                     assert_eq!(status, &ResultStatus::Unknown);
                     assert_eq!(

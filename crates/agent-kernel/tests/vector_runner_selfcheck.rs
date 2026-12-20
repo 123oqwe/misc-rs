@@ -4,10 +4,12 @@ mod common;
 
 use serde_json::{json, Value};
 
+fn load(name: &str) -> Vec<Value> {
+    common::load_vectors(name).unwrap_or_else(|err| panic!("{err}"))
+}
+
 fn first_decide_vector() -> Value {
-    common::load_vectors("vectors/t01_send.json")
-        .unwrap_or_else(|err| panic!("{err}"))[1]
-        .clone()
+    load("vectors/t01_send.json")[1].clone()
 }
 
 #[test]
@@ -28,8 +30,7 @@ fn decide_check_fails_when_expect_key_is_removed() {
 
 #[test]
 fn evolve_check_fails_when_expected_state_changes() {
-    let vectors = common::load_vectors("vectors/evolve.json")
-        .unwrap_or_else(|err| panic!("{err}"));
+    let vectors = load("vectors/evolve.json");
     let mut vector = vectors[0].clone();
     vector["expect_state"]["last_seq"] = json!(99);
     assert!(common::check_evolve(&vector).is_err());
@@ -37,8 +38,7 @@ fn evolve_check_fails_when_expected_state_changes() {
 
 #[test]
 fn view_check_fails_when_expected_view_changes() {
-    let vectors =
-        common::load_vectors("vectors/view.json").unwrap_or_else(|err| panic!("{err}"));
+    let vectors = load("vectors/view.json");
     let mut vector = vectors[0].clone();
     vector["expect_view"] = json!([{"bogus": true}]);
     assert!(common::check_view(&vector).is_err());
@@ -46,8 +46,7 @@ fn view_check_fails_when_expected_view_changes() {
 
 #[test]
 fn truncate_check_fails_when_expected_text_changes() {
-    let vectors =
-        common::load_vectors("vectors/truncate.json").unwrap_or_else(|err| panic!("{err}"));
+    let vectors = load("vectors/truncate.json");
     let mut vector = vectors[0].clone();
     vector["expect"]["text"] = json!("zzz");
     assert!(common::check_truncate(&vector).is_err());
@@ -55,16 +54,13 @@ fn truncate_check_fails_when_expected_text_changes() {
 
 #[test]
 fn unmodified_vectors_pass() {
-    let decide =
-        common::load_vectors("vectors/t01_send.json").unwrap_or_else(|err| panic!("{err}"));
+    let decide = load("vectors/t01_send.json");
     assert!(common::check_decide(&decide[0]).is_ok());
     assert!(common::check_decide(&decide[1]).is_ok());
-    let evolve =
-        common::load_vectors("vectors/evolve.json").unwrap_or_else(|err| panic!("{err}"));
+    let evolve = load("vectors/evolve.json");
     assert!(common::check_evolve(&evolve[0]).is_ok());
-    let view = common::load_vectors("vectors/view.json").unwrap_or_else(|err| panic!("{err}"));
+    let view = load("vectors/view.json");
     assert!(common::check_view(&view[0]).is_ok());
-    let truncate =
-        common::load_vectors("vectors/truncate.json").unwrap_or_else(|err| panic!("{err}"));
+    let truncate = load("vectors/truncate.json");
     assert!(common::check_truncate(&truncate[0]).is_ok());
 }
