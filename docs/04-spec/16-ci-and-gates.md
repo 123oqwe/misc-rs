@@ -2,7 +2,7 @@
 
 结论：
 - CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 13 个作业。13 个作业名就是必过检查的名字（{#ci}）。
-- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（`ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`；见 {#ci-nightly} 后的手动工作流说明。
+- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 Linux、macOS、Windows 三个系统上都跑。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
@@ -164,11 +164,11 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 | 工作流 | 什么时候 | 做什么 | 谁建 |
 |---|---|---|---|
-| `.github/workflows/nightly.yml` | 每晚 | 三项，各是一个作业。调真模型的两项：真模型的验收（A1 的真模型版）和成绩表（`evals/`，`docs/02-architecture.md` 第 15 节的 M7），只有仓库变量 `NIGHTLY_LIVE` 等于 `true` 时才跑（作业上写 `if: ${{ vars.NIGHTLY_LIVE == 'true' }}`），默认不跑：每晚调真模型要花钱，owner 批准后才在仓库设置里把这个变量设成 `true`，不用改文件。不调模型的一项（作业 `explore`）：参考模型完整穷举一次，在 `model/` 里 `python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"`，退出码 0；不要密钥，不看 `NIGHTLY_LIVE`，每晚照跑，每晚换种子（见表下） | Phase 1 第 9 步的卡。调真模型的两项要 `DEEPSEEK_API_KEY`，放仓库的 Actions secrets（`docs/05-runbook.md` 1.1 第 13 项）；`NIGHTLY_LIVE` 放同一页的 Variables，不设就是不跑 |
+| `.github/workflows/nightly.yml` | 每晚 | 三项，各是一个作业。调真模型的两项：真模型的验收（A1 的真模型版）和成绩表（`evals/`，`docs/02-architecture.md` 第 15 节的 M7），只有仓库/ fork 变量 `NIGHTLY_LIVE` 等于 `true` 时才跑（作业上写 `if: ${{ vars.NIGHTLY_LIVE == 'true' }}`），默认不跑：每晚调真模型要花钱，原仓库不设这个变量；要跑的人在自己的 fork 或本地用自己批准/自己的 key 开。不调模型的一项（作业 `explore`）：参考模型完整穷举一次，在 `model/` 里 `python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"`，退出码 0；不要密钥，不看 `NIGHTLY_LIVE`，每晚照跑，每晚换种子（见表下） | Phase 1 第 9 步的卡。调真模型的两项要 `DEEPSEEK_API_KEY`，由各自 fork/运行者在自己的 Actions secrets 配置（`docs/05-runbook.md` 1.1 第 13 项）；原仓库不存 key；`NIGHTLY_LIVE` 由各自 fork 的 Variables 设置，不设就是不跑 |
 | `.github/workflows/release.yml` | 每周一 03:17（UTC）定时；推 `v*` 的 tag；手动 | 五个平台编包、各自冒烟；只有 tag 触发才建 Release（{#release}） | P0-G06 |
 
 手动触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：
-- `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用 `g1-manual` environment 的 secrets `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（映射成测试环境变量 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`）跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；owner 在该 environment 上配置 Required reviewers 和这两个 environment secrets；名字与 nightly 的仓库级 `DEEPSEEK_API_KEY` 不同，去掉 `environment:` 或 environment 不存在时拿不到密钥、不会 fallback）。
+- `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用 `g1-manual` environment 的 secrets `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（映射成测试环境变量 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`）跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；原仓库不保存 key；跑的人在自己的 fork 的 `g1-manual` environment 配置自己的这两个 secrets，建议设 Required reviewers；名字与 nightly 的仓库级 `DEEPSEEK_API_KEY` 不同，去掉 `environment:` 或 environment 不存在时拿不到密钥、不会 fallback）。
 - `rails-g1`：在 `ubuntu-24.04` 上跑 `sh tools/check_rails.sh --gate g1`。
 - 手动触发时可传输入 `job`：`provider-live`、`rails-g1` 或 `both`（默认 `both`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
 
