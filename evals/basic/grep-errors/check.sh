@@ -1,3 +1,3 @@
 #!/bin/sh
 set -e
-test "$(cat errors.txt)" = "3"
+printf '3\n' | cmp -s - errors.txt || printf '3' | cmp -s - errors.txt

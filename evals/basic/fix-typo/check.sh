@@ -1,4 +1,3 @@
 #!/bin/sh
 set -e
-expected=$(printf '# Project\n\nThis project prints a greeting.')
-test "$(cat README.md)" = "$expected"
+printf '# Project\n\nThis project prints a greeting.\n' | cmp -s - README.md || printf '# Project\n\nThis project prints a greeting.' | cmp -s - README.md
