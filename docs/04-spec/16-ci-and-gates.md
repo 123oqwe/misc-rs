@@ -389,6 +389,8 @@ jobs:
       # 全部 grep 类的栏杆和内核依赖白名单对比；门槛 G1 的那几条不在这里（只在过门时跑 --gate g1）。
       - name: check_rails.sh
         run: sh tools/check_rails.sh
+      - name: rails_selftest.sh
+        run: sh tools/rails_selftest.sh
 
   docs:
     runs-on: ubuntu-24.04
@@ -418,6 +420,8 @@ jobs:
       - name: plan.py write --check
         if: hashFiles('tools/plan.py') != ''
         run: python3 -I tools/plan.py write --check
+      - name: selftest.sh
+        run: sh tools/selftest.sh
 
   task-branch:
     # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
