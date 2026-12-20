@@ -25,6 +25,11 @@ DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SEG_RE = re.compile(r"^`crates/([^`/]+)/tests/([^`]+)\.rs` · ")
 
 
+# 总表里写的不是函数名、只是用例标签的几条（issue #194 第 12 条核对过，I1 到 I14 里只有这四个）。
+# 别的名字如果在 .rs 里找不到 fn <名字>，照样算要求（改名或删掉会报缺失），不悄悄跳过。
+NON_FUNCTION_LABELS = {"approve_again_does_nothing", "one_started_one_unknown", "marker_written_once", "view"}
+
+
 def invariants_requirements(root):
     """从 13-invariants.md 的总表里抽 `<包>::<文件> <函数名>`。"""
     text = (root / "docs" / "04-spec" / "13-invariants.md").read_text(encoding="utf-8")
@@ -59,7 +64,8 @@ def invariants_requirements(root):
                     if j == -1:
                         break
                     name = rest[i + 1:j]
-                    if re.search(r"\bfn " + re.escape(name) + r"\b", body):
+                    has_fn = re.search(r"\bfn " + re.escape(name) + r"\b", body) is not None
+                    if has_fn or name not in NON_FUNCTION_LABELS:
                         reqs.append(f"{pkg}::{fname} {name}")
                     i = j
                 i += 1
