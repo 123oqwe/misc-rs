@@ -225,6 +225,7 @@ struct Sim {
     approved_ofs: BTreeSet<Seq>,
     prev_call_model: Option<(Seq, Value)>,
     concurrency: BTreeMap<CallId, Concurrency>,
+    force_crash: Option<bool>,
 }
 
 impl Sim {
@@ -245,6 +246,7 @@ impl Sim {
             approved_ofs: BTreeSet::new(),
             prev_call_model: None,
             concurrency: BTreeMap::new(),
+            force_crash: None,
         }
     }
 
@@ -338,6 +340,18 @@ impl Sim {
             return Vec::new();
         }
         if allow_crash {
+            if let Some(after_write) = self.force_crash.take() {
+                if !after_write {
+                    self.crash();
+                    return Vec::new();
+                }
+                self.log = log2;
+                self.state = state2;
+                self.commit_approval(&input, &decided);
+                self.post_write(&before, &input);
+                self.crash();
+                return Vec::new();
+            }
             let r = self.rng.below(100);
             if r < 3 {
                 self.crash();
@@ -346,6 +360,7 @@ impl Sim {
             if r < 6 {
                 self.log = log2;
                 self.state = state2;
+                self.commit_approval(&input, &decided);
                 self.post_write(&before, &input);
                 self.crash();
                 return Vec::new();
@@ -353,6 +368,7 @@ impl Sim {
         }
         self.log = log2;
         self.state = state2;
+        self.commit_approval(&input, &decided);
         self.post_write(&before, &input);
         self.apply_effects(&effects);
         events
@@ -715,7 +731,53 @@ impl Sim {
             "被接受的 of 不等于当前 susp_seq",
         );
         self.check(!self.approved_ofs.contains(of), "I4", "of 被重复批准");
+    }
+
+    /// 落盘之后才把被接受的 `of` 记进 `approved_ofs`；P0 不记。
+    fn commit_approval(&mut self, input: &Input, decided: &Step) {
+        let Input::Resume {
+            cause: ResumeCause::Approval { of, .. },
+        } = input
+        else {
+            return;
+        };
+        if !matches!(decided, Step::Accepted { .. }) {
+            return;
+        }
         self.approved_ofs.insert(*of);
+    }
+
+    /// 从 golden 的 `approval_exec` 前 5 条起步，批准时强制在落盘前或落盘后崩溃，再重答一次。
+    fn replay_approval_after_crash(commit_first: bool) {
+        const REL: &str = "golden/v1/approval_exec.jsonl";
+        let text = read_text(REL).unwrap_or_else(|err| panic!("{err}"));
+        let (log, problems) = read_log(REL, &text);
+        if !problems.is_empty() {
+            panic!("{REL}: {}", problems.join("\n"));
+        }
+        let mut sim = Sim::new(1);
+        sim.log = log.into_iter().take(5).collect();
+        sim.state = fold(&sim.log);
+        sim.now = 1_700_000_000_100;
+        sim.shadow_cost = sim.state.cost_micros;
+        let approval = Input::Resume {
+            cause: ResumeCause::Approval {
+                of: 5,
+                decisions: vec![CallDecision {
+                    call: CallId("c3_0".into()),
+                    decision: Decision::Approve { edited_args: None },
+                }],
+            },
+        };
+        sim.force_crash = Some(commit_first);
+        sim.step(approval.clone(), true);
+        let second = sim.step(approval, false);
+        if commit_first {
+            assert!(second.is_empty());
+            assert_eq!(sim.approved_ofs, BTreeSet::from([5]));
+        } else {
+            assert!(!second.is_empty());
+        }
     }
 
     /// 崩溃（P0、P1、P2 共用）：折叠比对、`Recover` 一步、查 I3、做 I6。
@@ -1241,6 +1303,22 @@ fn sim_fixed_seeds() {
         let mut sim = Sim::new(seed);
         sim.run();
     }
+}
+
+/// F06 的回归种子：修之前步骤 6 落盘前崩溃、步骤 9 正常重答时 panic「of 被重复批准」，修之后过。
+#[test]
+fn sim_seed_407() {
+    Sim::new(407).run();
+}
+
+#[test]
+fn approval_crash_before_commit_is_not_duplicate() {
+    Sim::replay_approval_after_crash(false);
+}
+
+#[test]
+fn approval_crash_after_commit_is_rejected() {
+    Sim::replay_approval_after_crash(true);
 }
 
 #[test]

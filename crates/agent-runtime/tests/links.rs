@@ -16,8 +16,8 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     is_session_id, AskMode, Blobs, Block, CallId, CallInfo, CancelMode, Caps, Clock, CompactCtx,
-    CompactError, CompactionDraft, Compactor, Compat, Concurrency, EffectClass, Env, EnvError,
-    EnvSecrets, EventBody, FailClass, IdGen, InboundDraft, Json, KeyRef, Labels, Limits,
+    CompactError, CompactionDraft, Compactor, Compat, Concurrency, EffectClass, Effort, Env,
+    EnvError, EnvSecrets, EventBody, FailClass, IdGen, InboundDraft, Json, KeyRef, Labels, Limits,
     ModelEntry, ModelError, ModelMessage, ModelResponse, Names, Origin, Price, RandomIds, Reject,
     Runtime, RuntimeOptions, RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source,
     Status, StopReason, Store, SystemClock, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec,
@@ -529,6 +529,39 @@ async fn model_link_current_entry() {
     assert_eq!(requests[0].system, "S");
     assert!(requests[0].tools.is_empty());
     assert!(requests[0].messages.is_empty());
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn model_link_effort_and_models() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![text_reply("sum"), text_reply("hi")]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let results = Arc::new(Mutex::new(Vec::new()));
+    let compactor = Arc::new(CallingCompactor {
+        plan: CompactorPlan::Current,
+        results: results.clone(),
+    });
+    let mut registry = base_registry(store.clone(), provider.clone());
+    registry.compactors.add("none", compactor, code()).unwrap();
+    let mut models = default_models();
+    models
+        .add("m2", model_entry("fake", false), code())
+        .unwrap();
+    let rt = build_runtime(registry, models, clock);
+    let mut cfg = base_cfg();
+    cfg.names.effort = Some("high".to_string());
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("go"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream).await, Status::Idle);
+
+    let requests = provider.requests();
+    assert_eq!(requests[0].effort, Some(Effort::High));
+    assert_eq!(
+        requests[0].models.names(),
+        vec!["m".to_string(), "m2".to_string()]
+    );
     assert_eq!(provider.remaining(), 0);
 }
 
