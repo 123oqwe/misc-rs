@@ -886,6 +886,7 @@ async fn lagged_while_idle_then_send() {
                 seqs.push(value["event"]["seq"].as_u64().expect("event.seq"));
             }
             Some("Settled") => {}
+            Some("Progress") => {}
             Some("Lagged") => panic!("unexpected Lagged line: {line}"),
             other => panic!("unexpected line type {other:?}: {line}"),
         }
