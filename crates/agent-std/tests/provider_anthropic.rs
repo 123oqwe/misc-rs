@@ -40,6 +40,19 @@ impl Secrets for MissingKey {
     }
 }
 
+struct MissingHeaderSecret;
+
+impl Secrets for MissingHeaderSecret {
+    fn get(&self, key: &KeyRef) -> Result<String, SecretError> {
+        match key {
+            KeyRef::Env(name) if name == "E" => Err(SecretError {
+                message: "E is not set".to_string(),
+            }),
+            KeyRef::Env(_) => Ok("sk-ant-test".to_string()),
+        }
+    }
+}
+
 fn sse(name: &str) -> String {
     let path = format!("{}/tests/data/sse/{name}.sse", env!("CARGO_MANIFEST_DIR"));
     std::fs::read_to_string(path).unwrap()
@@ -979,5 +992,244 @@ async fn not_utf8_stream() {
     assert_eq!(err.usage, Some(error_usage()));
     assert!(log.lock().unwrap().is_empty());
     assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn header_secret_scrubbed() {
+    let expected = json_of("doc_anthropic_text");
+    let server = FakeModelServer::start(vec![FakeTurn {
+        echo_header: Some("x-extra".to_string()),
+        ..FakeTurn::json(
+            401,
+            r#"{"type":"error","error":{"type":"authentication_error","message":"bad header {{echo}}"}}"#,
+        )
+    }])
+    .unwrap();
+    let mut entry = base_entry(&server, &expected);
+    entry.compat.headers = BTreeMap::from([(
+        "x-extra".to_string(),
+        HeaderValue::Secret(KeyRef::Env("E".to_string())),
+    )]);
+    let mut req = request(entry, delta_sink().0);
+    req.secrets = Arc::new(HeaderSecrets)
+
+    let err = Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap_err();
+    assert_eq!(err.class, FailClass::Auth);
+    assert!(err.message.contains("[redacted]"), "{}", err.message);
+    assert!(!err.message.contains("v-E"), "{}", err.message);
+    assert_eq!(err.usage, None);
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn header_secret_missing() {
+    let server = FakeModelServer::start(vec![]).unwrap();
+    let mut entry = base_entry(&server, &json_of("doc_anthropic_text"));
+    entry.compat.headers = BTreeMap::from([(
+        "x-extra".to_string(),
+        HeaderValue::Secret(KeyRef::Env("E".to_string())),
+    )]);
+    let mut req = request(entry, delta_sink().0);
+    req.secrets = Arc::new(MissingHeaderSecret)
+
+    let err = Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap_err();
+    assert_eq!(err.class, FailClass::Auth);
+    assert_eq!(
+        err.message,
+        "cannot read the value of header x-extra: E is not set"
+    );
+    assert_eq!(err.usage, None);
+    assert!(server.requests().is_empty());
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn overflow_pattern_passed_to_classify() {
+    let server = FakeModelServer::start(vec![FakeTurn::json(
+        400,
+        r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: x"}}"#,
+    )])
+    .unwrap();
+    let mut entry = base_entry(&server, &json_of("doc_anthropic_text"));
+    entry.compat.overflow_pattern = Some("(?i)prompt is too long".to_string());
+    let req = request(entry, delta_sink().0);
+
+    let err = Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap_err();
+    assert_eq!(err.class, FailClass::ContextOverflow);
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn unsendable_blocks_and_messages_dropped() {
+    let expected = json_of("doc_anthropic_text");
+    let text = sse("doc_anthropic_text");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &expected), sink);
+    req.messages = vec![
+        ModelMessage::Inbound {
+            seq: 2,
+            origin: Origin::User,
+            content: vec![Block::Text {
+                text: "hi".to_string(),
+            }],
+        },
+        ModelMessage::Assistant {
+            seq: 3,
+            content: vec![
+                Block::Thinking {
+                    text: "t".to_string(),
+                    sig: None,
+                    provider: "m".to_string(),
+                },
+                Block::Text {
+                    text: String::new(),
+                },
+            ],
+        },
+        ModelMessage::Assistant {
+            seq: 4,
+            content: vec![Block::Text {
+                text: String::new(),
+            }],
+        },
+        ModelMessage::Assistant {
+            seq: 5,
+            content: vec![Block::Thinking {
+                text: "only".to_string(),
+                sig: None,
+                provider: "m".to_string(),
+            }],
+        },
+        ModelMessage::ToolResult {
+            seq: 6,
+            call: CallId("c6_0".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![Block::Text {
+                text: String::new(),
+            }],
+        },
+    ];
+
+    Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap();
+
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        got[0].body["messages"],
+        json!([
+            {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+            {"role": "user", "content": [{
+                "type": "tool_result",
+                "tool_use_id": "c6_0",
+                "is_error": false,
+            }]},
+        ])
+    );
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn stops_at_end_marker() {
+    let expected = json_of("doc_anthropic_text");
+    let text = sse("doc_anthropic_text");
+    let server = FakeModelServer::start(vec![
+        FakeTurn::sse(&[text.as_str()]).with_end(FakeEnd::StallAfter(1))
+    ])
+    .unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &expected), sink);
+    req.entry.timeouts.idle_ms = 300;
+
+    let resp = Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&resp).unwrap(),
+        expected["result"]["Ok"]
+    );
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn cancel_during_retryable_error_body() {
+    let server = FakeModelServer::start(vec![
+        FakeTurn::json(529, "{\"type\":\"error\",").with_end(FakeEnd::StallAfter(1))
+    ])
+    .unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &json_of("doc_anthropic_text")), sink);
+    req.entry.timeouts.idle_ms = 5000;
+    let source = CancelSource::new();
+    let token = source.token()
+    let handle = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        source.cancel();
+    });
+    let err = Anthropic::new().stream(req, token).await.unwrap_err();
+    handle.await.unwrap();
+    assert_eq!(err.class, FailClass::Cancelled);
+    assert_eq!(err.message, "model call cancelled");
+    assert_eq!(err.usage, None);
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn thinking_replay_after_base_url_change() {
+    // 条目改了 base_url 或 protocol，旧会话里它产生的思考块照常回放。
+    let text = sse("doc_anthropic_text");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &json_of("doc_anthropic_text")), sink);
+    req.model = "m".to_string();
+    req.models = Arc::new(Table::new());
+    req.messages = vec![ModelMessage::Assistant {
+        seq: 2,
+        content: vec![
+            Block::Thinking {
+                text: "t".to_string(),
+                sig: Some("s".to_string()),
+                provider: "m".to_string(),
+            },
+            Block::Text {
+                text: "a".to_string(),
+            },
+        ],
+    }];
+
+    Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap();
+
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    let messages = got[0].body["messages"].as_array().unwrap();
+    let assistant = messages
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .unwrap();
+    assert!(assistant["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|block| block == &json!({"type": "thinking", "thinking": "t", "signature": "s"})));
     server.stop().assert_script_exactly_used();
 }
