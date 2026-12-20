@@ -1,0 +1,20 @@
+append-line todo.txt
+count-lines count.txt
+create-hello hello.txt
+csv-column names.txt
+delete-file remove.log keep.txt
+edit-settings settings.ini
+find-largest largest.txt
+fix-python-bug largest.py
+fix-typo README.md
+grep-errors errors.txt
+json-field config.json
+make-dirs src/app/__init__.py
+python-function mathutil.py
+read-answer word.txt
+rename-file draft.txt final.txt
+replace-word story.txt
+shell-script greet.sh
+sort-names sorted.txt
+sum-numbers sum.txt
+unique-lines unique.txt

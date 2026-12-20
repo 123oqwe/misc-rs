@@ -228,10 +228,46 @@ fn run_sh_usage() {
 }
 
 #[test]
+fn run_sh_writes_jsonl_fields() {
+    let text = read_stripped(&evals_root().join("run.sh"));
+    for needle in [
+        r#""task""#,
+        r#""agent""#,
+        r#""run""#,
+        r#""exit""#,
+        r#""timed_out""#,
+        r#""check""#,
+        r#""seconds""#,
+        r#""cost_micros""#,
+        r#""model_calls""#,
+        r#""tool_calls""#,
+        r#""input_tokens""#,
+        r#""output_tokens""#,
+        r#""provider_error""#,
+        r#""outside_changes""#,
+    ] {
+        assert!(text.contains(needle), "run.sh missing {needle}");
+    }
+}
+
+#[test]
+fn allowed_changes_lists_every_task() {
+    let text = read_stripped(&evals_root().join("allowed_changes.txt"));
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 20);
+    for (line, task) in lines.iter().zip(TASKS) {
+        let mut words = line.split_whitespace();
+        assert_eq!(words.next(), Some(task), "first word of {line:?}");
+        assert!(words.next().is_some(), "line {line:?} has no file");
+    }
+}
+
+#[test]
 fn run_sh_agents() {
     let text = read_stripped(&evals_root().join("run.sh"));
     for needle in [
-        "openagent|pi|none) ;;",
+        "for name in $agent; do",
+        r#"case "$name" in"#,
         "--profile evals",
         r#"printf 'default = "allow"\n'"#,
         "--provider deepseek",
