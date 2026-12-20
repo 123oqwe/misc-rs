@@ -28,16 +28,30 @@ fn code() -> Source {
     }
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
-    let base = std::env::temp_dir();
-    let pid = std::process::id();
-    for n in 0..1000 {
-        let path = base.join(format!("openagent-consumer-{tag}-{pid}-{n}"));
-        if std::fs::create_dir(&path).is_ok() {
-            return path;
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        for n in 0..1000 {
+            let path = base.join(format!("openagent-consumer-{tag}-{pid}-{n}"));
+            if std::fs::create_dir(&path).is_ok() {
+                return TempDir(path);
+            }
         }
+        panic!("could not create a temporary directory");
     }
-    panic!("could not create a temporary directory");
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 struct NoSecrets;
@@ -237,9 +251,9 @@ fn tool_results(log: &[Event]) -> Vec<(ResultStatus, Vec<Block>)> {
 
 #[tokio::test]
 async fn calculator_result_lands_in_log() {
-    let tmp = temp_dir("calculator");
-    let work = tmp.join("work");
-    let sessions = tmp.join("sessions");
+    let tmp = TempDir::new("calculator");
+    let work = tmp.path().join("work");
+    let sessions = tmp.path().join("sessions");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&sessions).unwrap();
     let root = real_path(&work).unwrap();
@@ -287,9 +301,9 @@ async fn calculator_result_lands_in_log() {
 
 #[tokio::test]
 async fn guard_denies_secret_write() {
-    let tmp = temp_dir("guard-deny");
-    let work = tmp.join("work");
-    let sessions = tmp.join("sessions");
+    let tmp = TempDir::new("guard-deny");
+    let work = tmp.path().join("work");
+    let sessions = tmp.path().join("sessions");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&sessions).unwrap();
     let root = real_path(&work).unwrap();
@@ -324,9 +338,9 @@ async fn guard_denies_secret_write() {
 
 #[tokio::test]
 async fn guard_sentence_reaches_next_request() {
-    let tmp = temp_dir("guard-sentence");
-    let work = tmp.join("work");
-    let sessions = tmp.join("sessions");
+    let tmp = TempDir::new("guard-sentence");
+    let work = tmp.path().join("work");
+    let sessions = tmp.path().join("sessions");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&sessions).unwrap();
     let root = real_path(&work).unwrap();
@@ -357,9 +371,9 @@ async fn guard_sentence_reaches_next_request() {
 
 #[tokio::test]
 async fn guard_tally_continues_after_reopen() {
-    let tmp = temp_dir("guard-tally");
-    let work = tmp.join("work");
-    let sessions = tmp.join("sessions");
+    let tmp = TempDir::new("guard-tally");
+    let work = tmp.path().join("work");
+    let sessions = tmp.path().join("sessions");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&sessions).unwrap();
     let root = real_path(&work).unwrap();
@@ -413,9 +427,9 @@ fn tally_counts(log: &[Event]) -> Vec<u64> {
 
 #[tokio::test]
 async fn calculator_ok_after_reopen() {
-    let tmp = temp_dir("calculator-reopen");
-    let work = tmp.join("work");
-    let sessions = tmp.join("sessions");
+    let tmp = TempDir::new("calculator-reopen");
+    let work = tmp.path().join("work");
+    let sessions = tmp.path().join("sessions");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::create_dir_all(&sessions).unwrap();
     let root = real_path(&work).unwrap();

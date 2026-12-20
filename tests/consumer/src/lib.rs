@@ -158,7 +158,7 @@ impl Extension for GuardExt {
             if let EventBody::Custom { owner, kind, data } = &event.body {
                 if owner == "guard" && kind == "tally" {
                     if let Some(n) = data.get("n").and_then(Value::as_u64) {
-                        start = n;
+                        start = start.max(n);
                     }
                 }
             }
