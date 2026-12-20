@@ -1343,6 +1343,54 @@
      "given": "`crates/agent-cli/tests/feed.rs` 的 lagged_during_turn_uses_settled：`#[tokio::test(flavor = \"multi_thread\", worker_threads = 4)]`；provider 脚本一轮带约 2000 个 `ModelDelta::Text`；sink writer 是 `BlockingOut`，`Feed::start` 之后打开开关，打开后第一次 `write` 每 10 ms 调一次 `handle.subscribe(1).settled()`，是 `Some` 就放行，10 秒不放行就 panic",
      "when": "调 `feed.send(\"hi\")`",
      "then": "返回 `Ok(Status::Idle)`；事件行 seq 严格递增；Settled 恰好一行且是最后一行；没有 Lagged 行；`provider.remaining() == 0`"
+    },
+    {
+     "name": "no_command_json_settled",
+     "given": "`crates/agent-cli/tests/oneshot.rs` 的 no_command_json_settled：会话停在等批准（gate 扩展 Ask，假模型第一轮 `echo` 的 `ToolCall`，`of = n`）；另有一个 Idle 会话",
+     "when": "分别用 json sink 跑 `--resume s1 --approve <n+100> --json` 和 `--resume s1 --reject 5 --json`",
+     "then": "两者都退出（前者 `Exit::Approval`，后者 `Exit::Idle`）；stdout 最后一行分别是 `{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Suspended\",\"reason\":{\"type\":\"Approval\",\"of\":n}}}` 和 `{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}`；provider 没被调用"
+    },
+    {
+     "name": "continue_without_command",
+     "given": "`crates/agent-cli/tests/oneshot.rs` 的 continue_without_command：三种会话状态（停在等批准、停在 Budget Steps 且上限 max_steps 1、Ended），每种各用重新打开的会话和没被调用的 provider",
+     "when": "对每种状态分别在人读模式和 json 模式下跑 `--resume s1 --continue`",
+     "then": "停在批准：人读模式 stdout 有 `[approval] call c` 和 ` wants to run echo`，stderr 最后一行是等待批准提示，退出 2；json 模式 stderr 为空且 stdout 最后一行是带当前 `Suspended{Approval{of: n}}` 的 Settled。停在预算没给上限：人读模式 stderr 最后一行是 step-limit 提示，退出 5；json 模式 stderr 为空且 stdout 最后一行是带 `Suspended{Budget{kind: Steps}}` 的 Settled。已结束：两种模式 stderr 最后一行是 `openagent: session 's1' has ended`，退出 8；json 模式 stdout 最后一行是带 `Ended` 的 Settled。三种状态 provider 都没被调用"
+    },
+    {
+     "name": "exit_hints_and_json_silence",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 exit_hints_and_json_silence：认证失败脚本 `auth_fail_turn()`，以及 priced 模型（输入输出各 1000000 微元每百万 token）配脚本只有一轮 `tool_turn(\"read\", {\"path\":\"a.txt\"})`、工作目录有 `a.txt`",
+     "when": "分别跑 `--session-id s1 -p hi`（认证失败人读）、`--json --session-id s1 -p hi`、`--session-id s4 --max-cost 0.000001 -p \"read it\"`、`--json --session-id s5 --max-cost 0.000001 -p \"read it\"`",
+     "then": "认证失败人读退出 6，stderr 最后一行是 `openagent: session 's1' was interrupted; continue with --resume s1 --continue`；费用上限人读退出 5，stdout 有 `[stopped: cost limit reached]\\n`，stderr 最后一行是 `openagent: session 's4' stopped at its cost limit; continue with --resume s4 --continue --max-cost <amount>`，请求数 1；两个 json 版退出码分别是 6 和 5，stderr 都不含 `continue with`，请求数各 1"
+    },
+    {
+     "name": "interactive_cost_limit_hint",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 interactive_cost_limit_hint：priced 模型，脚本只有一轮 `tool_turn(\"read\", {\"path\":\"a.txt\"})`，工作目录有 `a.txt`，命令 `--max-cost 0.000001`，stdin 输入 `read it\\n`",
+     "when": "起交互子进程并喂输入",
+     "then": "退出 5；stdout 有 `[stopped: cost limit reached]\\n`；stderr 最后一行是 `openagent: session '<id>' stopped at its cost limit; continue with --resume <id> --continue --max-cost <amount>`；请求数 1"
+    },
+    {
+     "name": "prompt_after_interrupt_resumes",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 prompt_after_interrupt_resumes：假模型脚本 `[auth_fail_turn(), text_turn(\"ok\")]`",
+     "when": "先跑 `--session-id s1 -p hi`，再跑 `--resume s1 -p again`",
+     "then": "第一次退出 6；第二次退出 0，stdout 有 `ok\\n`，服务器总共收到 2 个请求"
+    },
+    {
+     "name": "unix_term_pause_then_continue",
+     "given": "`crates/agent-cli/tests/os_run_signals.rs` 的 unix_term_pause_then_continue（`#[cfg(unix)]`）：脚本只有一轮 `text_turn(\"ok\").with_delays(3000, 0)`；第一段跑 `--session-id s5 -p hi` 人读模式，第二段用新的临时目录和假服务器跑 `--json --session-id s5 -p hi`",
+     "when": "收到第一个请求后发 `-TERM`；第一段退出后再跑 `--resume s5 --continue`",
+     "then": "第一段 10 秒内退出，退出码 4，stderr 最后一行是 `openagent: session 's5' is paused; continue with --resume s5 --continue`；续跑退出码 0 且请求数仍是 1；第二段 json 版退出码 4，stderr 不含 `continue with`"
+    },
+    {
+     "name": "resume_budget_with_new_limits",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 resume_budget_with_new_limits：第一段会话用 `--max-steps 1 -p \"read it\"` 停在预算上（脚本 [read a.txt, text \"ok\"]）；第二段会话用 `--max-steps 1 -p write` 停在等批准（脚本 [write a.txt 内容 hi, text \"ok\"]）并取出批准的 seq",
+     "when": "第一段跑 `--resume s2 -p go --max-steps 3`；第二段跑 `--resume s3 --approve <seq> --max-steps 3`",
+     "then": "第一段退出 0，stdout 有 `ok\\n`，服务器共 2 个请求；第二段退出 0，stdout 有 `ok\\n`，`a.txt` 内容是 `hi`，服务器共 2 个请求，证明批准后又碰上限时第 5 步发了 `Resume{Budget}`"
+    },
+    {
+     "name": "interactive_resume_budget",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 interactive_resume_budget：脚本 [read a.txt, text \"ok\"]，工作目录有 `a.txt`；先交互跑 `--session-id s1 --max-steps 1` 输入 `read it\\n`",
+     "when": "再交互跑 `--resume s1`（不带新上限，stdin 空），最后交互跑 `--resume s1 --max-steps 3`（stdin 空）",
+     "then": "第一次退出 5；第二次退出 5，stderr 最后一行是 step-limit 提示，请求数仍 1，日志没有 `Resumed{Budget}`；第三次退出 0，stdout 有 `ok\\n`，日志里有 `Resumed{Budget}`，请求数 2"
     }
    ],
    "red_cmd": "cargo test -p agent-cli",

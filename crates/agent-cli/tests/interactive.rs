@@ -75,6 +75,37 @@ fn write_models(env: &Env, server: &FakeModelServer) {
     std::fs::write(env.home.join("models.toml"), text).expect("write models.toml");
 }
 
+/// 把 `models.toml` 写进全局目录，价格是每百万输入、输出各 1 元；每轮 1 个输入 1 个输出 token 花 2 微元。
+fn write_models_priced(env: &Env, server: &FakeModelServer) {
+    let text = format!(
+        "[models.fake]\n\
+         vendor = \"test\"\n\
+         protocol = \"openai_compat\"\n\
+         id = \"fake-model\"\n\
+         base_url = \"{}\"\n\
+         key = {{ env = \"OPEN_AGENT_TEST_KEY\" }}\n\
+         window = 128000\n\
+         price = {{ input = 1000000, output = 1000000, cache_read = 0, cache_write = 0 }}\n\
+         caps = {{ images = false, parallel_tools = true, thinking = false }}\n",
+        server.base_url()
+    );
+    std::fs::write(env.home.join("models.toml"), text).expect("write models.toml");
+}
+
+fn has_resumed_budget(env: &Env, id: &str) -> bool {
+    let path = env.home.join("sessions").join(format!("{id}.jsonl"));
+    let text = std::fs::read_to_string(&path).expect("read the session log");
+    for line in text.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).expect("JSON line");
+        for event in value["events"].as_array().expect("events is an array") {
+            if event["body"]["type"] == "Resumed" && event["body"]["cause"]["type"] == "Budget" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn write_config(env: &Env, model: &str) {
     std::fs::write(
         env.home.join("config.toml"),
@@ -405,6 +436,84 @@ fn interrupted_then_continue() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stdout.contains("[error Auth] "), "{stdout}");
     assert!(stdout.ends_with("ok\n> "), "{stdout}");
+    assert_eq!(server.requests().len(), 2);
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn interactive_cost_limit_hint() {
+    let (_tmp, env) = prepare("interactive-cost-limit-hint");
+    std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
+    let server = FakeModelServer::start(vec![tool_turn("read", r#"{"path":"a.txt"}"#)])
+        .expect("start server");
+    write_models_priced(&env, &server);
+    write_config(&env, "fake");
+
+    let output = spawn_with_input(&env, &["--max-cost", "0.000001"], "read it\n");
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(5), "{stderr}");
+    assert!(
+        stdout.contains("[stopped: cost limit reached]\n"),
+        "{stdout}"
+    );
+    let first = stderr.lines().next().expect("a first stderr line");
+    let id = first
+        .strip_prefix("openagent: session ")
+        .expect("first stderr line is the session line");
+    assert!(agent_runtime::is_session_id(id), "{stderr}");
+    assert_eq!(
+        stderr.lines().last().expect("a last stderr line"),
+        &format!(
+            "openagent: session '{id}' stopped at its cost limit; continue with --resume {id} --continue --max-cost <amount>"
+        )
+    );
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn interactive_resume_budget() {
+    let (_tmp, env) = prepare("interactive-resume-budget");
+    std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
+    let server = FakeModelServer::start(vec![
+        tool_turn("read", r#"{"path":"a.txt"}"#),
+        text_turn("ok"),
+    ])
+    .expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+
+    let output = spawn_with_input(
+        &env,
+        &["--session-id", "s1", "--max-steps", "1"],
+        "read it\n",
+    );
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(5), "{stderr}");
+    assert_eq!(
+        stderr.lines().last().expect("a last stderr line"),
+        "openagent: session 's1' stopped at its step limit; continue with --resume s1 --continue --max-steps <n>"
+    );
+    assert_eq!(server.requests().len(), 1);
+
+    let output = spawn_with_input(&env, &["--resume", "s1"], "");
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(5), "{stderr}");
+    assert_eq!(
+        stderr.lines().last().expect("a last stderr line"),
+        "openagent: session 's1' stopped at its step limit; continue with --resume s1 --continue --max-steps <n>"
+    );
+    assert_eq!(server.requests().len(), 1);
+    assert!(!has_resumed_budget(&env, "s1"));
+
+    let output = spawn_with_input(&env, &["--resume", "s1", "--max-steps", "3"], "");
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stdout.contains("ok\n"), "{stdout}");
+    assert!(!stderr.contains("stopped at its step limit"), "{stderr}");
+    assert!(has_resumed_budget(&env, "s1"));
     assert_eq!(server.requests().len(), 2);
     server.stop().assert_script_exactly_used();
 }

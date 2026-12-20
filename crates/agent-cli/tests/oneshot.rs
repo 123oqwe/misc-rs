@@ -64,6 +64,30 @@ fn code() -> Source {
     }
 }
 
+fn gate_registry(
+    store: Arc<MemStore>,
+    provider: Arc<FakeProvider>,
+    tools: Vec<Arc<FakeTool>>,
+) -> Registry {
+    let mut reg = registry(store, provider, tools);
+    reg.extensions
+        .add(
+            "gate",
+            Arc::new(FixtureExt::new(
+                "gate",
+                FixturePlan {
+                    verdict: Some(Verdict::Ask {
+                        reason: "test".to_string(),
+                    }),
+                    ..FixturePlan::default()
+                },
+            )),
+            code(),
+        )
+        .unwrap();
+    reg
+}
+
 fn model_entry(protocol: &str) -> ModelEntry {
     ModelEntry {
         vendor: "test".to_string(),
@@ -952,4 +976,377 @@ async fn end() {
         "{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Ended\"}}"
     );
     assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn no_command_json_settled() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![tool_reply(
+        "echo",
+        serde_json::json!({"text": "x"}),
+    )]));
+    let echo = echo_tool(
+        "echo",
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Exclusive,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "echo".to_string(),
+        }),
+    );
+    let n: u64 = {
+        let rt = runtime(gate_registry(
+            store.clone(),
+            provider.clone(),
+            vec![echo.clone()],
+        ));
+        let session = start(
+            &rt,
+            &["echo"],
+            &["gate"],
+            Limits {
+                max_steps: None,
+                max_cost_micros: None,
+            },
+        )
+        .await;
+        let (sk, _out, err) = sink(false);
+        let feed = Feed::start(session, sk, true).await.unwrap();
+        let exit = oneshot::run(feed, &parse(&["--session-id", "s1", "-p", "go"]), true).await;
+        assert_eq!(exit, Exit::Approval);
+        let last = err.text().lines().last().unwrap().to_string();
+        last.split("at seq ")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    wait_lock_released(&store, &seq_id()).await;
+
+    let unused = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(gate_registry(
+        store.clone(),
+        unused.clone(),
+        vec![echo.clone()],
+    ));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, out_a, err_a) = sink(true);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let wrong = (n + 100).to_string();
+    let exit = oneshot::run(
+        feed,
+        &parse(&["--resume", "s1", "--approve", &wrong, "--json"]),
+        false,
+    )
+    .await;
+    assert_eq!(exit, Exit::Approval);
+    assert_eq!(
+        err_a.text().lines().last().unwrap(),
+        format!(
+            "openagent: session 's1' is waiting for approval at seq {n}, not {}",
+            n + 100
+        )
+    );
+    assert_eq!(
+        out_a.text().lines().last().unwrap(),
+        format!(
+            "{{\"v\":1,\"type\":\"Settled\",\"status\":{{\"type\":\"Suspended\",\"reason\":{{\"type\":\"Approval\",\"of\":{n}}}}}}}"
+        )
+    );
+    assert_eq!(unused.requests().len(), 0);
+    drop(rt);
+    wait_lock_released(&store, &seq_id()).await;
+
+    let store_b = Arc::new(MemStore::new());
+    let unused_b = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt_b = runtime(registry(store_b, unused_b.clone(), Vec::new()));
+    let session = start(
+        &rt_b,
+        &[],
+        &[],
+        Limits {
+            max_steps: None,
+            max_cost_micros: None,
+        },
+    )
+    .await;
+    let (sk, out_b, err_b) = sink(true);
+    let feed = Feed::start(session, sk, true).await.unwrap();
+    let exit = oneshot::run(
+        feed,
+        &parse(&["--resume", "s1", "--reject", "5", "--json"]),
+        true,
+    )
+    .await;
+    assert_eq!(exit, Exit::Idle);
+    assert_eq!(
+        err_b.text().lines().last().unwrap(),
+        "openagent: session 's1' is not waiting for approval"
+    );
+    assert_eq!(
+        out_b.text().lines().last().unwrap(),
+        "{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}"
+    );
+    assert_eq!(unused_b.requests().len(), 0);
+}
+
+#[tokio::test]
+async fn continue_without_command() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![tool_reply(
+        "echo",
+        serde_json::json!({"text": "x"}),
+    )]));
+    let echo = echo_tool(
+        "echo",
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Exclusive,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "echo".to_string(),
+        }),
+    );
+    let n: u64 = {
+        let rt = runtime(gate_registry(
+            store.clone(),
+            provider.clone(),
+            vec![echo.clone()],
+        ));
+        let session = start(
+            &rt,
+            &["echo"],
+            &["gate"],
+            Limits {
+                max_steps: None,
+                max_cost_micros: None,
+            },
+        )
+        .await;
+        let (sk, _out, err) = sink(false);
+        let feed = Feed::start(session, sk, true).await.unwrap();
+        let exit = oneshot::run(feed, &parse(&["--session-id", "s1", "-p", "go"]), true).await;
+        assert_eq!(exit, Exit::Approval);
+        let last = err.text().lines().last().unwrap().to_string();
+        last.split("at seq ")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    wait_lock_released(&store, &seq_id()).await;
+
+    let unused = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(gate_registry(
+        store.clone(),
+        unused.clone(),
+        vec![echo.clone()],
+    ));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, out, err) = sink(false);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let exit = oneshot::run(feed, &parse(&["--resume", "s1", "--continue"]), false).await;
+    assert_eq!(exit, Exit::Approval);
+    assert!(out.text().contains("[approval] call c"), "{}", out.text());
+    assert!(
+        out.text().contains(" wants to run echo\n"),
+        "{}",
+        out.text()
+    );
+    assert_eq!(
+        err.text().lines().last().unwrap(),
+        format!(
+            "openagent: waiting for approval at seq {n}; continue with --resume s1 --approve {n} or --reject {n}"
+        )
+    );
+    assert_eq!(unused.requests().len(), 0);
+    drop(rt);
+    wait_lock_released(&store, &seq_id()).await;
+
+    let unused_json = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(gate_registry(
+        store.clone(),
+        unused_json.clone(),
+        vec![echo.clone()],
+    ));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, out, err) = sink(true);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let exit = oneshot::run(
+        feed,
+        &parse(&["--resume", "s1", "--continue", "--json"]),
+        false,
+    )
+    .await;
+    assert_eq!(exit, Exit::Approval);
+    assert_eq!(err.text(), "");
+    assert_eq!(
+        out.text().lines().last().unwrap(),
+        format!(
+            "{{\"v\":1,\"type\":\"Settled\",\"status\":{{\"type\":\"Suspended\",\"reason\":{{\"type\":\"Approval\",\"of\":{n}}}}}}}"
+        )
+    );
+    assert_eq!(unused_json.requests().len(), 0);
+    drop(rt);
+    wait_lock_released(&store, &seq_id()).await;
+
+    let store_b = Arc::new(MemStore::new());
+    let setup_provider = Arc::new(FakeProvider::new(vec![tool_reply(
+        "echo",
+        serde_json::json!({}),
+    )]));
+    let exit = {
+        let rt = runtime(registry(
+            store_b.clone(),
+            setup_provider.clone(),
+            vec![echo.clone()],
+        ));
+        let session = start(
+            &rt,
+            &["echo"],
+            &[],
+            Limits {
+                max_steps: Some(1),
+                max_cost_micros: None,
+            },
+        )
+        .await;
+        let (sk, _out, _err) = sink(false);
+        let feed = Feed::start(session, sk, true).await.unwrap();
+        let exit = oneshot::run(feed, &parse(&["--session-id", "s1", "-p", "go"]), true).await;
+        drop(rt);
+        wait_lock_released(&store_b, &seq_id()).await;
+        exit
+    };
+    assert_eq!(exit, Exit::Budget);
+
+    let unused = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(registry(
+        store_b.clone(),
+        unused.clone(),
+        vec![echo.clone()],
+    ));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, _out, err) = sink(false);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let exit = oneshot::run(feed, &parse(&["--resume", "s1", "--continue"]), false).await;
+    assert_eq!(exit, Exit::Budget);
+    assert_eq!(
+        err.text().lines().last().unwrap(),
+        "openagent: session 's1' stopped at its step limit; continue with --resume s1 --continue --max-steps <n>"
+    );
+    assert_eq!(unused.requests().len(), 0);
+    drop(rt);
+    wait_lock_released(&store_b, &seq_id()).await;
+
+    let unused_json = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(registry(store_b.clone(), unused_json.clone(), vec![echo]));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, out, err) = sink(true);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let exit = oneshot::run(
+        feed,
+        &parse(&["--resume", "s1", "--continue", "--json"]),
+        false,
+    )
+    .await;
+    assert_eq!(exit, Exit::Budget);
+    assert_eq!(err.text(), "");
+    assert_eq!(
+        out.text().lines().last().unwrap(),
+        "{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Suspended\",\"reason\":{\"type\":\"Budget\",\"kind\":\"Steps\"}}}"
+    );
+    assert_eq!(unused_json.requests().len(), 0);
+    drop(rt);
+    wait_lock_released(&store_b, &seq_id()).await;
+
+    let store_c = Arc::new(MemStore::new());
+    let setup_provider = Arc::new(FakeProvider::new(Vec::new()));
+    let exit = {
+        let rt = runtime(registry(
+            store_c.clone(),
+            setup_provider.clone(),
+            Vec::new(),
+        ));
+        let session = start(
+            &rt,
+            &[],
+            &[],
+            Limits {
+                max_steps: None,
+                max_cost_micros: None,
+            },
+        )
+        .await;
+        let (sk, _out, _err) = sink(false);
+        let feed = Feed::start(session, sk, true).await.unwrap();
+        let exit = oneshot::run(feed, &parse(&["--session-id", "s1", "--end"]), true).await;
+        drop(rt);
+        wait_lock_released(&store_c, &seq_id()).await;
+        exit
+    };
+    assert_eq!(exit, Exit::Ended);
+
+    let unused = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(registry(store_c.clone(), unused.clone(), Vec::new()));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, _out, err) = sink(false);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let exit = oneshot::run(feed, &parse(&["--resume", "s1", "--continue"]), false).await;
+    assert_eq!(exit, Exit::Ended);
+    assert_eq!(
+        err.text().lines().last().unwrap(),
+        "openagent: session 's1' has ended"
+    );
+    assert_eq!(unused.requests().len(), 0);
+    drop(rt);
+    wait_lock_released(&store_c, &seq_id()).await;
+
+    let unused_json = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
+    let rt = runtime(registry(store_c.clone(), unused_json.clone(), Vec::new()));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, out, err) = sink(true);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let exit = oneshot::run(
+        feed,
+        &parse(&["--resume", "s1", "--continue", "--json"]),
+        false,
+    )
+    .await;
+    assert_eq!(exit, Exit::Ended);
+    assert_eq!(
+        err.text().lines().last().unwrap(),
+        "openagent: session 's1' has ended"
+    );
+    assert_eq!(
+        out.text().lines().last().unwrap(),
+        "{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Ended\"}}"
+    );
+    assert_eq!(unused_json.requests().len(), 0);
 }
