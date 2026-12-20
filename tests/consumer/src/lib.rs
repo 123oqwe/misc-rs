@@ -9,10 +9,10 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use agent_runtime::{
-    AssembleCtx, Assembly, Block, CallId, CallInfo, CallView, CancelToken, Concurrency, EffectClass,
-    EventBody, ExtError, Extension, FailClass, HookCtx, Json, Labels, ModelError, ModelMessage,
-    ModelRequest, ModelResponse, Provider, StopReason, Tool, ToolCtx, ToolOutcome, ToolSpec, Usage,
-    Verdict,
+    AssembleCtx, Assembly, Block, CallId, CallInfo, CallView, CancelToken, Concurrency,
+    EffectClass, EventBody, ExtError, Extension, FailClass, HookCtx, Json, Labels, ModelError,
+    ModelMessage, ModelRequest, ModelResponse, Provider, StopReason, Tool, ToolCtx, ToolOutcome,
+    ToolSpec, Usage, Verdict,
 };
 
 fn text(s: &str) -> Block {
@@ -172,7 +172,8 @@ impl Extension for GuardExt {
     }
 
     async fn before_tool(&self, _ctx: &HookCtx, call: &CallView) -> Result<Verdict, ExtError> {
-        if call.name == "write" && call.args.get("path").and_then(Value::as_str) == Some("secret.txt")
+        if call.name == "write"
+            && call.args.get("path").and_then(Value::as_str) == Some("secret.txt")
         {
             Ok(Verdict::Deny {
                 reason: "secret.txt is protected".to_string(),

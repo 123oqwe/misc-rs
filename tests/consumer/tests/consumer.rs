@@ -126,10 +126,7 @@ fn build_runtime(sessions: &Path, script: Vec<Vec<Block>>) -> (Runtime, Arc<Scri
         )
         .unwrap();
     let compactor: Arc<dyn agent_runtime::Compactor> = Arc::new(NoneCompactor);
-    registry
-        .compactors
-        .add("none", compactor, code())
-        .unwrap();
+    registry.compactors.add("none", compactor, code()).unwrap();
     registry
         .tools
         .add("calculator", Arc::new(Calculator), code())
@@ -183,7 +180,9 @@ fn draft(text: &str) -> agent_runtime::InboundDraft {
     }
 }
 
-async fn next_update(stream: &mut agent_runtime::UpdateStream) -> Option<Result<Update, RuntimeError>> {
+async fn next_update(
+    stream: &mut agent_runtime::UpdateStream,
+) -> Option<Result<Update, RuntimeError>> {
     match tokio::time::timeout(Duration::from_secs(60), stream.next()).await {
         Ok(result) => result,
         Err(_) => panic!("stream read timed out"),
@@ -230,7 +229,7 @@ fn tool_results(log: &[Event]) -> Vec<(ResultStatus, Vec<Block>)> {
         .filter_map(|event| match &event.body {
             EventBody::ToolResult {
                 status, content, ..
-            } => Some((status.clone(), content.clone())),
+            } => Some((*status, content.clone())),
             _ => None,
         })
         .collect()
