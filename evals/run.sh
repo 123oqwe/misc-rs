@@ -162,6 +162,8 @@ if agent == "openagent":
             row["provider_error"] = provider_error
         except Exception as exc:
             print("cannot read session logs: " + str(exc), file=sys.stderr)
+    else:
+        print("no session logs under " + os.path.join(home, "sessions") + ": fields are null", file=sys.stderr)
 
 with open(out, "a", encoding="utf-8") as handle:
     handle.write(json.dumps(row, separators=(",", ":")) + "\n")
@@ -201,10 +203,15 @@ for dir in "$suite_dir"/*/; do
   fi
   ok=0
   i=0
-  while [ "$i" -lt "$runs" ]; do
+  iterations=$runs
+  if [ "$count" -gt 1 ]; then
+    iterations=$((runs * count))
+  fi
+  while [ "$i" -lt "$iterations" ]; do
     i=$((i + 1))
     idx=$(((i - 1) % count + 1))
     one_agent=$(sed -n "${idx}p" "$names_file")
+    run_no=$(((i - 1) / count + 1))
     work=$(mktemp -d)
     home=$(mktemp -d)
     if [ -d "$dir/files" ]; then cp -R "$dir/files/." "$work/"; fi
@@ -259,7 +266,7 @@ for dir in "$suite_dir"/*/; do
     if [ "$one_agent" = none ]; then
       exit_arg=null
     fi
-    write_row "$name" "$one_agent" "$i" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out"
+    write_row "$name" "$one_agent" "$run_no" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out"
     if [ "$count" -gt 1 ]; then
       if [ "$run_pass" -eq 1 ]; then
         echo 1 >> "$results/count.$idx.$name"
