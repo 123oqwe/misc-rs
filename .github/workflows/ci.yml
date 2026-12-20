@@ -436,7 +436,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -o pipefail
-          OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-cli --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
+          OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
       - name: perf summary
         if: always() && runner.os == 'Linux'
         run: |
