@@ -162,6 +162,58 @@ fn pathless_bash() {
 }
 
 #[test]
+fn pathless_ignores_access_only_rule() {
+    let profile = profiles::parse(
+        "default = \"ask\"\nask = \"suspend\"\n\n[[rule]]\ntools = [\"*\"]\naccess = [\"read\"]\nverdict = \"allow\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        evaluate(&profile, &call("bash", EffectClass::Exec, Vec::new())),
+        ask("profile default requires approval")
+    );
+    assert_eq!(
+        evaluate(
+            &profile,
+            &call(
+                "read",
+                EffectClass::ReadOnly,
+                vec![path("a.txt", Access::Read)]
+            )
+        ),
+        allow("profile rule 1 allows this call (path a.txt)")
+    );
+}
+
+#[test]
+fn tool_name_is_case_sensitive() {
+    let profile = p();
+    for name in ["Read", "READ"] {
+        assert_eq!(
+            evaluate(
+                &profile,
+                &call(
+                    name,
+                    EffectClass::ReadOnly,
+                    vec![path("src/main.rs", Access::Read)]
+                )
+            ),
+            ask("profile default requires approval (path src/main.rs)")
+        );
+    }
+    assert_eq!(
+        evaluate(
+            &profile,
+            &call(
+                "read",
+                EffectClass::ReadOnly,
+                vec![path("src/main.rs", Access::Read)]
+            )
+        ),
+        allow("profile rule 1 allows this call (path src/main.rs)")
+    );
+}
+
+#[test]
 fn mcp_prefix() {
     let profile = p();
     assert_eq!(

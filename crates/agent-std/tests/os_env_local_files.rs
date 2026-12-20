@@ -83,6 +83,47 @@ async fn os_unix_mode_kept() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn os_write_unwritable_parent_keeps_original() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let layout = Layout::new("unwritable-parent");
+    let env = layout.env();
+    let a = layout.t.join("a");
+    fs::create_dir(&a).expect("create a");
+    let f = a.join("f.txt");
+    fs::write(&f, b"old").expect("write f.txt");
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o555)).expect("chmod a");
+    let probe = a.join("probe");
+    if fs::write(&probe, b"").is_ok() {
+        let _ = fs::remove_file(&probe);
+        fs::set_permissions(&a, fs::Permissions::from_mode(0o755)).expect("restore a");
+        return;
+    }
+    let result = env.write(&f, b"new").await;
+    fs::set_permissions(&a, fs::Permissions::from_mode(0o755)).expect("restore a");
+    assert!(
+        matches!(result, Err(agent_runtime::EnvError::Io { .. })),
+        "write into a read-only directory must fail, got {result:?}"
+    );
+    assert_eq!(fs::read(&f).expect("read f.txt"), b"old");
+    let names: Vec<String> = fs::read_dir(&a)
+        .expect("list a")
+        .map(|entry| {
+            entry
+                .expect("read the directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        names.iter().all(|name| !name.contains("openagent-tmp")),
+        "temp file left behind: {names:?}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn os_symlink_kinds() {
     let layout = Layout::new("unix-symlink-kinds");
     let env = layout.env();

@@ -1110,7 +1110,7 @@ exit "$status"
 全文在这几个文件里（P0-G06 建，冻结）：`.github/workflows/release.yml`、`install/install.sh`、`install/install.ps1`、`install/README.md`、`tools/package.sh`。这里只写要点（`docs/02-architecture.md` 第 16 节 P0-6）：
 
 1. 什么时候跑 `release.yml`：推 `v*` 的 tag、手动触发、每周一次定时。只有 tag 触发才建 GitHub Release；手动和定时只留作业产物。每周定时在 fork 里不跑。
-2. 第一步查 tag 正好是 `v` 加根 `Cargo.toml` 的 `[workspace.package]` 的 `version`，不一致就失败。
+2. 第一步查 tag 正好是 `v` 加根 `Cargo.toml` 的 `[workspace.package]` 的 `version`，不一致就失败；推 tag 时还查这个提交在 `main` 上通过了 CI（`check-version` 作业的 `this commit passed CI on main` 步骤）。所以合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上。
 3. 五种机器、五个包：`ubuntu-24.04`（`x86_64-unknown-linux-musl`）、`ubuntu-24.04-arm`（`aarch64-unknown-linux-musl`）、`macos-15`（`aarch64-apple-darwin`）、`macos-15-intel`（`x86_64-apple-darwin`）、`windows-2025`（`x86_64-pc-windows-msvc`）。每个包在对应的机器上编、在对应的机器上冒烟。
 4. 产物：`openagent-<目标>.tar.gz`（Windows 是 `.zip`，里面是 `openagent.exe`），包名不带版本号；一份 `SHA256SUMS`；`install.sh`、`install.ps1` 两个附件（工作流把占位地址换成本仓库的地址）。
 5. 检查：Linux 的两个包是静态的（`readelf` 查没有 `NEEDED`、没有程序解释器）；Windows 的包不依赖 `VCRUNTIME140.dll`（`.cargo/config.toml` 给 MSVC 目标加了 `-C target-feature=+crt-static`）；每个包用安装脚本装上后 `--version`、`doctor` 通过。
@@ -1146,7 +1146,7 @@ exit "$status"
 | 2 | CI 全绿，三个系统的全套测试是绿的 | `gh pr checks <最后合并的那个 Phase 0 PR 的号> --required`（P0-G06；有发布修复 PR 就是最后一个修复 PR；看它最后一次推送的那遍） | 13 项都是 `pass`；`test ubuntu-24.04`、`test macos-15`、`test windows-2025` 不是 `skipping` |
 | 3 | 部署冒烟是绿的 | 第 2 条那几次运行里，三个 `test` 作业里 `deploy smoke` 开头的步骤 | 都跑了、都是绿的 |
 | 4 | `release.yml` 手动触发跑通一次 | `gh workflow run release.yml --ref main`；`gh run watch <运行号>`；`gh run download <运行号> -D <目录>` | 五个 `build` 作业都绿；产物里有五个包和 `SHA256SUMS`；Linux 两个包的静态检查、Windows 包不依赖 `VCRUNTIME140.dll` 的检查都过；每个包在对应系统上装上后 `--version`、`doctor` 通过 |
-| 5 | 发出 Phase 0 的版本 | 根 `Cargo.toml` 的 `version` 是 `0.0.1`；`git fetch origin && git tag v0.0.1 origin/main && git push origin v0.0.1`（打在第 4 条验过的 `origin/main` 上，不是本地检出的 HEAD）；`gh release view v0.0.1 --json isPrerelease,assets` | release 作业是绿的；`isPrerelease` 是 `false`；附件有五个包、`SHA256SUMS`、`install.sh`、`install.ps1` |
+| 5 | 发出 Phase 0 的版本 | 根 `Cargo.toml` 的 `version` 是 `0.0.1`；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v0.0.1 origin/main && git push origin v0.0.1`（打在第 4 条验过的 `origin/main` 上，不是本地检出的 HEAD）；`gh release view v0.0.1 --json isPrerelease,assets` | release 作业是绿的；`isPrerelease` 是 `false`；附件有五个包、`SHA256SUMS`、`install.sh`、`install.ps1` |
 | 6 | 内核带 `#![no_std]` 编过、没有 `extern crate std`、lint 栏杆和依赖白名单 | `sh tools/check_rails.sh`（CI 的 `rails`）；`cargo clippy --workspace --all-targets --locked -- -D warnings`（CI 的 `clippy`） | 两条退出码都是 0 |
 | 7 | 断网测试在 Phase 0 的 CI 里跑通 | CI 的 `offline` 作业 | 绿 |
 | 8 | `Send + 'static` 断言编过 | `crates/agent-runtime/src/assert_send.rs` 随任何一次编译检查（CI 的 `clippy`、`test`） | 绿 |
@@ -1167,7 +1167,7 @@ G0 不依赖 rust-pi。
 | 3 | 断网测试 | CI 的 `offline` | 绿 |
 | 4 | 门槛 G1 的栏杆 | 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（它执行 `sh tools/check_rails.sh --gate g1`），把运行链接贴进发版 PR 的正文 | 作业退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = "allow"`；版本是 `0.1.x` |
 | 5 | 对 pi 的成绩表 | `evals/` 的成绩表（第 9 步的卡建，`nightly.yml` 跑；仓库变量 `NIGHTLY_LIVE` 是 `true` 才跑，要 owner 先批准花钱，{#ci-nightly}） | 同一个模型、不少于 20 个小任务，通过数不低于 pi 的 90% |
-| 6 | 发版 | 为了发版的 PR 把版本改成 `0.1.0`（连 `Cargo.lock`）；合并后 `git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`；`gh release view v0.1.0 --json isPrerelease` | release 作业绿；`isPrerelease` 是 `false` |
+| 6 | 发版 | 为了发版的 PR 把版本改成 `0.1.0`（连 `Cargo.lock`）；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`；`gh release view v0.1.0 --json isPrerelease` | release 作业绿；`isPrerelease` 是 `false` |
 
 G1 不冻结。
 
@@ -1179,7 +1179,7 @@ G1 不冻结。
 | 2 | 子会话越权被拒 | 子 agent 那几张卡的测试（`14-phase2.md` 第 9 节） | 绿 |
 | 3 | 父会话被杀后接上（A8） | `cargo test -p agent-cli --test a8_subagents_kill`（{#a8}） | 三个系统都绿 |
 | 4 | 三个系统的部署冒烟 | CI 的 `test` 三个系统里 `deploy smoke` 开头的步骤 | 绿 |
-| 5 | 版本经 Phase 0 建的同一条路发出去 | 为了发版的 PR 把版本改成 `0.2.0`；合并后 `git fetch origin && git tag v0.2.0 origin/main && git push origin v0.2.0`；`gh release view v0.2.0 --json isPrerelease,assets` | release 作业绿（五个包、`SHA256SUMS`、两个安装脚本；三个系统都是正式支持的，没有“预览”的包）；`isPrerelease` 是 `false` |
+| 5 | 版本经 Phase 0 建的同一条路发出去 | 为了发版的 PR 把版本改成 `0.2.0`；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v0.2.0 origin/main && git push origin v0.2.0`；`gh release view v0.2.0 --json isPrerelease,assets` | release 作业绿（五个包、`SHA256SUMS`、两个安装脚本；三个系统都是正式支持的，没有“预览”的包）；`isPrerelease` 是 `false` |
 | 6 | 两条源码搜索 | `grep -rnF --include='*.rs' 'todo!(' crates`；`grep -rnF --include='*.rs' 'this command is not available in this build' crates` | 两条都没有输出 |
 | 7 | 栏杆 | `sh tools/check_rails.sh` | 退出码 0 |
 | 8 | `evals/coding` 出成绩表 | `evals/coding` 的成绩表（`14-phase2.md` 的第 14 步） | 成绩表产出 |
@@ -1194,7 +1194,7 @@ G1 不冻结。
 | 2 | CI 全绿 | 13 个必过检查（Phase 3 的骨架卡在 Windows 的 `test` 作业里 `--exclude` 四个 Phase 3 的包） | 绿 |
 | 3 | 两条源码搜索 | `grep -rnF --include='*.rs' 'todo!(' crates`；`grep -rnF --include='*.rs' 'this command is not available in this build' crates` | 两条都没有输出 |
 | 4 | 栏杆 | `sh tools/check_rails.sh` | 退出码 0 |
-| 5 | 发版、冻结 | 第 23 步过了，为了发版的 PR 把版本改成 `1.0.0`；合并后 `git fetch origin && git tag v1.0.0 origin/main && git push origin v1.0.0` | release 作业绿；`isPrerelease` 是 `false`。这就是“冻结 v1.0” |
+| 5 | 发版、冻结 | 第 23 步过了，为了发版的 PR 把版本改成 `1.0.0`；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v1.0.0 origin/main && git push origin v1.0.0` | release 作业绿；`isPrerelease` 是 `false`。这就是“冻结 v1.0” |
 
 ## 3 验收 A1–A8 {#acceptance}
 

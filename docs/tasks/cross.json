@@ -1762,10 +1762,22 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_195",
-          "given": "这张卡的逐条用例写在 issue #195 里",
-          "when": "做 #195 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "run_sh_writes_jsonl_fields",
+          "given": "evals/run.sh 全文",
+          "when": "读全文，查每个 JSONL 字段名以加双引号的形式出现",
+          "then": "全文含 task、agent、run、exit、timed_out、check、seconds、cost_micros、model_calls、tool_calls、input_tokens、output_tokens、provider_error、outside_changes 的双引号字样"
+        },
+        {
+          "name": "allowed_changes_lists_every_task",
+          "given": "evals/allowed_changes.txt 的文字",
+          "when": "按行拆开，取每行第一个词",
+          "then": "正好 20 行，第一个词依次等于 TASKS，每行至少有一个文件名"
+        },
+        {
+          "name": "run_sh_agents",
+          "given": "evals/run.sh 全文",
+          "when": "读全文，查逐个名字检查 EVAL_AGENT 和调用 pi、openagent 的必需字样",
+          "then": "全文含 for name in $agent; do、case \"$name\" in、--profile evals、printf 'default = \"allow\"\\n'、--provider deepseek、--tools read,bash,edit,write、PI_OFFLINE=1、model=${EVAL_MODEL:-deepseek-flash}、runs=${EVAL_RUNS:-3}"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test nightly_workflow --test evals_layout",
@@ -1794,10 +1806,22 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_196",
-          "given": "这张卡的逐条用例写在 issue #196 里",
-          "when": "做 #196 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "malformed_known_or_untyped_events_are_rejected",
+          "given": "crates/agent-kernel/tests/codec_roundtrip.rs 的 serde_json 入口和 Block、EventBody 两个类型",
+          "when": "读 Block 的 {\"text\":\"x\"}、{\"type\":7}，读 EventBody 的 {\"x\":1}、{\"type\":7}，再读 Block 的 {\"type\":\"Text\"}、{\"type\":\"Text\",\"text\":5} 和 EventBody 的 {\"type\":\"ToolResult\",\"call\":\"c1\"}",
+          "then": "前两组都 Err 且错误文字含 missing field `type`；后两组都 Err，残缺的已知事件没有读成 Unknown"
+        },
+        {
+          "name": "doctor_warns_on_open_home_and_sessions_dirs",
+          "given": "Unix 上预建 0755 的 OPEN_AGENT_HOME；另起一份 home 为 0700、sessions/ 为 0755 的目录",
+          "when": "第一种情况跑 openagent doctor 和 doctor --json；第二种情况跑 openagent doctor",
+          "then": "两次都退出 0；第一种文字输出的第 2 行等于 warn home: <display_path(home)>: DIR_NOT_PRIVATE，JSON 的 checks[1].status 是 warn 且 ok 是 true；第二种输出有一行以 warn sessions: 开头且等于 warn sessions: <display_path(sessions)>: DIR_NOT_PRIVATE"
+        },
+        {
+          "name": "release_checks_main_ci",
+          "given": ".github/workflows/release.yml 的文字里取 check-version 作业块",
+          "when": "对作业块做文本断言",
+          "then": "块里有 actions: read；有一行含 gh run list --workflow ci.yml --branch main --event push --commit \"$GITHUB_SHA\"；有 这个提交没有在 main 上通过 CI；- name: this commit passed CI on main 这一行的下一行去缩进后恰好是 if: startsWith(github.ref, 'refs/tags/')"
         }
       ],
       "red_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
