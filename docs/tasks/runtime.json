@@ -1268,6 +1268,36 @@
           "given": "预写日志 4 条：started_event seq1 且 names.extensions 是 [\"e1\",\"e2\"]；seq2 owner e1 data {\"n\":1} at 1001；seq3 owner e2 data {\"n\":2} at 1002；seq4 owner e1 data {\"n\":3} at 1003；registry 有 e1、e2 两个 FixtureExt",
           "when": "rt.open 一次，drop 后用新的 registry2 和新的 FixtureExt 再 open 一次",
           "then": "两次 e1 的 assembled()[0].own_events 的 seq 是 [2,4]、data 是 [{\"n\":1},{\"n\":3}]，e2 的是 [3]、[{\"n\":2}]；第一次 open 后日志 5 条、第二次 6 条，seq 5 和 seq 6 分别是 owner \"runtime\"、kind \"assembly\" 的 Custom"
+        },
+        {
+          "name": "on_event_panic_records_hook_failed",
+          "given": "驱动上下文里扩展 e1 只实现 name 和 on_event，on_event 里 panic!(\"boom\")，FakeProvider 脚本是 [respond_reply(\"hello\")]",
+          "when": "spawn_session 后用 subscribe(1) 订阅并 send(\"hi\") 读到 Settled",
+          "then": "状态是 Idle；日志里有一条 Custom{owner:\"runtime\", kind:\"hook_failed\"}，它的 data 等于 {\"ext\":\"e1\",\"hook\":\"on_event\",\"message\":\"panicked: boom\"}"
+        },
+        {
+          "name": "exec_panic_in_spec",
+          "given": "ctx.tools 里有一个 spec() 里 panic!(\"boom\") 的测试工具，FakeProvider 脚本为空",
+          "when": "spawn_session 后 send(\"hi\") 读到 Settled",
+          "then": "Settled 的状态是 Status::Interrupted{cause: StopCause::Failed{class: FailClass::Invalid},..}；日志最后一条是 Suspended{reason: Interrupted{cause: Failed{class: Invalid, message: \"the runtime panicked: boom\"}}}；fake.requests() 为空"
+        },
+        {
+          "name": "gate_panic_in_resolve",
+          "given": "Env 包一层 MemEnv，只有 resolve panic!(\"boom\")、其余六法转给 MemEnv；工具 inspect 返回 paths 至少一项 a.txt(Read)；FakeProvider 脚本是 [调该工具的回复, respond_reply(\"ok\")]",
+          "when": "spawn_session 后 send(\"hi\") 读到 Settled",
+          "then": "这个调用的 ToolResult 是 status Error、content [Text \"the runtime panicked: boom\"]；日志里没有 ToolStarted；fake.requests() 有 2 条"
+        },
+        {
+          "name": "hundred_concurrent_sends_each_logged_once",
+          "given": "会话空闲，subscribe(1) 后起 100 个任务同时 send 文本 m0 到 m99，FakeProvider 脚本是 100 条 respond_reply(\"ok\")",
+          "when": "收集 100 个 send 返回的接受点取最大值 m，在订阅流上读到见过的最大 seq 不小于 m 之后的第一条 Settled，再读日志",
+          "then": "状态是 Idle；日志里恰好 100 条 Inbound，seq 互不相同，文本是 m0 到 m99 各一次，且每条都在某次模型调用收到的 messages 里出现"
+        },
+        {
+          "name": "same_request_id_ten_sends_accept_once",
+          "given": "会话空闲，FakeProvider 脚本是 [带 tool_call 的回复, respond_reply(\"ok\")]，一个 FakeTool 是 Concurrency::Shared、ReadOnly",
+          "when": "起 10 个任务各 session.clone().send(user_msg(\"hi\"), Some(\"r1\"))，收齐 10 个返回都 Ok，取接受点最大值 m 后读到见过最大 seq 不小于 m 的第一条 Settled，再读日志",
+          "then": "日志里 Inbound 恰好 1 条且 request_id 是 Some(\"r1\")，tool.runs().len() 是 1，fake.requests().len() 是 2"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit",
