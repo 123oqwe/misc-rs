@@ -176,7 +176,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # 卡号取自分支名 task/<id>，也读 PR 标题：标题以 [P<n>-<X><nn>] 开头、分支却不是 task/<同一个卡号> 时这一步失败。
+      # 卡号取自分支名 task/<id>，也读 PR 标题：标题以 [P<n>-<X><nn>]（末尾可带一个小写后缀）开头、分支却不是 task/<同一个卡号> 时这一步失败。
       - name: card id from branch and title
         id: card
         env:
