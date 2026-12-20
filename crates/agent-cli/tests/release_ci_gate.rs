@@ -1,0 +1,66 @@
+use std::fs;
+use std::path::Path;
+
+/// `.github/workflows/release.yml` 的全文，去掉 `\r`。
+fn text() -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/release.yml");
+    fs::read_to_string(path).unwrap().replace('\r', "")
+}
+
+/// 作业块：`jobs:` 之后、正好两个空格缩进、以 `:` 结尾的行开头，到下一个这样的行为止。
+fn jobs() -> Vec<(String, String)> {
+    let full = text();
+    let lines: Vec<String> = full.lines().map(str::to_owned).collect();
+    let jobs_idx = lines.iter().position(|l| l == "jobs:").unwrap();
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in lines.into_iter().skip(jobs_idx + 1) {
+        let header = line.starts_with("  ") && !line.starts_with("    ") && line.ends_with(':');
+        if header {
+            out.push((line[2..].trim_end_matches(':').to_string(), Vec::new()));
+        } else if let Some((_, body)) = out.last_mut() {
+            body.push(line);
+        }
+    }
+    out.into_iter()
+        .map(|(name, body)| (name, body.join("\n")))
+        .collect()
+}
+
+/// 按名取一个作业块。
+fn job(name: &str) -> String {
+    jobs()
+        .into_iter()
+        .find_map(|(n, body)| (n == name).then_some(body))
+        .unwrap()
+}
+
+#[test]
+fn release_checks_main_ci() {
+    let body = job("check-version");
+    assert!(
+        body.contains("actions: read"),
+        "check-version must be allowed to read Actions runs"
+    );
+    let needle = concat!(
+        "gh run list --workflow ci.yml --branch main --event push ",
+        "--commit \"$GITHUB_SHA\""
+    );
+    assert!(
+        body.lines().any(|line| line.contains(needle)),
+        "check-version must look up the CI run for this commit on main"
+    );
+    assert!(
+        body.contains("这个提交没有在 main 上通过 CI"),
+        "check-version must explain the failure"
+    );
+    let lines: Vec<&str> = body.lines().collect();
+    let step = lines
+        .iter()
+        .position(|line| line.trim_start() == "- name: this commit passed CI on main")
+        .expect("check-version has the CI gate step");
+    assert_eq!(
+        lines[step + 1].trim_start(),
+        "if: startsWith(github.ref, 'refs/tags/')",
+        "the CI gate step must only run on tags"
+    );
+}

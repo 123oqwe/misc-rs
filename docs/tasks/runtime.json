@@ -1198,10 +1198,34 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_197",
-          "given": "这张卡的逐条用例写在 issue #197 里",
-          "when": "做 #197 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "before_persist_chain_feeds_next_ext",
+          "given": "Exec 上下文里有两个扩展 [e1 redact:true, e2 默认]，工具返回 [Text \"secret\", Text \"x\"]",
+          "when": "exec(Exec{call:\"c3_0\"})",
+          "then": "ToolDone 的 outcome 是 Ok，content 两块都是 Gone{Redacted}，e2.persist_inputs()[0].1 等于 e1 的输出"
+        },
+        {
+          "name": "before_tool_panic_denies",
+          "given": "gate_ctx 建好调用 c3_0，扩展 e1 只实现 name 和 before_tool，before_tool 里 panic!(\"boom\")",
+          "when": "gate(Gate{epoch:3, calls:[c3_0], approved:[]})",
+          "then": "Gated 里的 outcome 是 Deny{reason: \"extension e1: before_tool panicked: boom\"}"
+        },
+        {
+          "name": "before_persist_panic_withholds",
+          "given": "Exec 里工具返回 Ok content [Text \"secret\"]，扩展 e1 只实现 name 和 before_persist，before_persist 里 panic!(\"boom\")",
+          "when": "exec(Exec{call:\"c3_0\"})",
+          "then": "ToolDone 的 outcome 是 Error，content 是 [Text \"output withheld\"]"
+        },
+        {
+          "name": "before_model_panic_prepare_failed",
+          "given": "Prepare 上下文里扩展 e1 只实现 name 和 before_model，before_model 里 panic!(\"boom\")",
+          "when": "prepare(Prepare{epoch:2, force:false, cuts:[2]})",
+          "then": "回 PrepareFailed，message 是 \"extension e1: before_model panicked: boom\"，usage 是 None"
+        },
+        {
+          "name": "messages_mapping_summary_and_skipped",
+          "given": "日志是 started(1)、Compacted{upto:1, summary:[Text \"old\", Ref{blob:{hash:\"h\",len:10,media_type:\"text/plain\"}, preview:None}]}、带 c3_0 和 c3_1 两个 ToolCall 的 Assistant 3、ToolResult 4 c3_0 Skipped 空内容、ToolResult 5 c3_1 Error 内容 [Text \"bad\"]",
+          "when": "model(CallModel{epoch:2, upto:5})",
+          "then": "requests[0].messages 依次是 Summary{upto:1, summary:[Text \"old\", Text \"[full content: blob:h, 10 bytes; read it with the read tool]\"]}、Assistant 3、ToolResult 4 的 content 首行逐字是 \"[The call was not run: the run was stopped first.]\"、ToolResult 5 的 content 是 [Text \"bad\"] 没有前缀"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit",

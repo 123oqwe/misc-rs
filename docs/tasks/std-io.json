@@ -1140,14 +1140,50 @@
     "docs/04-spec/08-std-store-env.md#jsonl-log"
    ],
    "needs_real": [],
-   "cases": [
-    {
-     "name": "cases_in_issue_200",
-     "given": "这张卡的逐条用例写在 issue #200 里",
-     "when": "做 #200 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
-    }
-   ],
+    "cases": [
+      {
+        "name": "locked_does_not_truncate_half_line",
+        "given": "a 和 b 两个 JsonlStore 指向同一目录，a 拿着 s1 的锁，日志里写入了 L1 加半行 {\"v\":1,\"fi",
+        "when": "b 调 lock(s1)、再调 append(s1, 1, &[e2])；另外同一 store 拿锁后再 lock(s1) 并经由已持有的锁 append",
+        "then": "b.lock 和 b.append 都返回 Locked，日志字节不变；同一 store 第二次 lock 返回 Locked，但经已持有的守卫 append 返回 Ok"
+      },
+      {
+        "name": "drop_kills_tree",
+        "given": "LocalEnv 根目录 T",
+        "when": "在 tokio::time::timeout(300 ms) 里跑 exec(Shell \"(sleep 1; echo late > late.txt) & sleep 5\") 让 future 被丢掉，再真实 sleep 2 秒",
+        "then": "exit 返回超时，且 <T>/late.txt 不存在"
+      },
+      {
+        "name": "stdin_none_is_empty",
+        "given": "LocalEnv 和输出接收端在 guarded(..., Some(Duration::from_secs(10))) 里建好，spec.stdin 保持 None",
+        "when": "exec(Shell \"cat\")",
+        "then": "code 是 Some(0)，timed_out 为 false，输出 head 为空"
+      },
+      {
+        "name": "local_pass_env_reaches_child",
+        "given": "LocalEnv::new 的 pass_env 传 vec![\"CARGO_PKG_NAME\"], spec.pass_env 为空",
+        "when": "exec(Shell \"printf '%s' \"$CARGO_PKG_NAME\"\")",
+        "then": "输出 head 等于 b\"agent-std\""
+      },
+      {
+        "name": "scan_first_mismatch_on_later_line",
+        "given": "encode_line(1, &[e1]) 的 L1 和 encode_line(3, &[e3]) 的 L3，以及 L1 重复两次的输入",
+        "when": "调 scan(L1 + L1) 和 scan(L1 + L3)",
+        "then": "前者返回 Err(\"line 2: expected first = 2, found 1\")，后者返回 Err(\"line 2: expected first = 2, found 3\")"
+      },
+      {
+        "name": "scan_complete_line_without_newline_is_half_line",
+        "given": "L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])",
+        "when": "调 scan(L1 接上 L2[..L2.len()-1])",
+        "then": "返回 Ok{events: [e1], last_seq: 1, valid_len: L1.len()}"
+      },
+      {
+        "name": "unknown_event_survives_reopen_and_append",
+        "given": "s1 会话日志，未知事件 unknown 从 {\"v\":1,\"seq\":2,\"at_ms\":1700000000001,\"body\":{\"type\":\"FutureKind\",\"x\":1}} 读出且 body 是 EventBody::Unknown，e1 seq 是 1，e3 seq 是 3",
+        "when": "lock 后 append(s1, 0, &[e1, unknown])，drop 守卫，用同目录新建第二个 JsonlStore，lock 后 append(s1, 2, &[e3])，再 read(s1, 1)",
+        "then": "读到 [e1, unknown, e3]，events[1] 序列化后等于原 JSON 的值，日志字节等于 encode_line(1, &[e1, unknown]) 接 encode_line(3, &[e3])"
+      }
+    ],
    "red_cmd": "cargo test -p agent-std --features testkit",
    "green_cmd": "cargo test -p agent-std --features testkit",
    "reqs": [],

@@ -254,6 +254,68 @@ async fn background_killed() {
 }
 
 #[tokio::test]
+async fn drop_kills_tree() {
+    let layout = Layout::new("drop-kills-tree");
+    let env = layout.env(1048576, 1048576);
+    let (sink, mut rx) = OutputSink::channel(64);
+    let reader = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let source = CancelSource::new();
+    let spec = shell_spec("(sleep 1; echo late > late.txt) & sleep 5");
+    let timed = tokio::time::timeout(
+        Duration::from_millis(300),
+        env.exec(spec, sink, source.token()),
+    )
+    .await;
+    assert!(timed.is_err(), "exec must still be running after 300 ms");
+    reader.await.expect("drain the output");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!layout.t.join("late.txt").exists());
+}
+
+#[tokio::test]
+async fn stdin_none_is_empty() {
+    let layout = Layout::new("stdin-none-empty");
+    let t = layout.t.clone();
+    let outcome = guarded(
+        async move {
+            let env = LocalEnv::new(t, Vec::new(), Vec::new(), None, 1048576, 1048576)
+                .expect("create the local env");
+            let (sink, mut rx) = OutputSink::channel(64);
+            let reader = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+            let source = CancelSource::new();
+            let result = env.exec(shell_spec("cat"), sink, source.token()).await;
+            reader.await.expect("drain the output");
+            result
+        },
+        Some(Duration::from_secs(10)),
+    )
+    .await
+    .expect("exec stays within the 10-second limit")
+    .expect("exec succeeds");
+    assert_eq!(outcome.code, Some(0));
+    assert!(!outcome.timed_out);
+    assert!(outcome.output.head.is_empty());
+}
+
+#[tokio::test]
+async fn local_pass_env_reaches_child() {
+    let layout = Layout::new("local-pass-env");
+    let env = LocalEnv::new(
+        layout.t.clone(),
+        Vec::new(),
+        vec!["CARGO_PKG_NAME".to_string()],
+        None,
+        1048576,
+        1048576,
+    )
+    .expect("create the local env");
+    let status = run(&env, shell_spec("printf '%s' \"$CARGO_PKG_NAME\""))
+        .await
+        .expect("command succeeds");
+    assert_eq!(status.output.head, b"agent-std");
+}
+
+#[tokio::test]
 async fn cwd_remembered() {
     let layout = Layout::new("cwd-remembered");
     let env = layout.env(1048576, 1048576);
