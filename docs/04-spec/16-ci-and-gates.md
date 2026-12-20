@@ -106,6 +106,10 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    grep -rnE --include='*.rs' 'cfg(_attr)?!?\((.*[(, ])?test[,)]' crates/*/src
    ```
+10. `consumer-no-testkit`：`tests/consumer` 只用各包的公开接口，不开任何 crate 的 `testkit` 特性：`cargo tree -p consumer-check -e normal,features --locked` 的输出里没有 `feature "testkit"`。
+   ```sh
+   cargo tree -p consumer-check -e normal,features --locked | grep 'feature "testkit"'
+   ```
 
 `--gate g1` 另加的五条（只搜源码；文档里可以引用这两句）：
 
@@ -127,6 +131,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 栏杆 `kernel-deps`、`preserve-order`、`kernel-no-std`、`tools-ext-io`、`os-only`、`no-ruling-refs`、`no-design-paths`、`no-cfg-test` | `rails` | P0-G01 | 不挡 |
 | 栏杆 `kernel-lints` | `rails` | P0-G02 | 脚本里：`crates/agent-kernel/src/lib.rs` 还是一行占位就跳过 |
 | 栏杆 `frozen-stubs` | `rails` | P0-G05 | 脚本里：`docs/tasks/frozen.json` 不在就跳过 |
+| 栏杆 `consumer-no-testkit` | `rails` | P1-X21 | 不挡 |
 | `shellcheck`、`actionlint` | `rails` | P1-X15 | 不挡 |
 | `spec_include.py --check`、`check_elision.py` | `docs` | P0-G01 | 不挡 |
 | `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | 不挡 |
@@ -1388,6 +1393,15 @@ for d in crates/*/src; do
   grep -rnE --include='*.rs' 'cfg(_attr)?!?\((.*[(, ])?test[,)]' "$d" >>"$tmp/hits"
 done
 report no-cfg-test "no cfg(test) under crates/*/src/ (tests live in each crate's tests/ directory and use the public API)" "$tmp/hits"
+
+# 10. 仓库外面的项目从公开接口接进来，不带测试件的特性：consumer-check 的正常依赖树里没有 feature "testkit"。
+if cargo tree -p consumer-check -e normal,features --locked >"$tmp/ctree" 2>"$tmp/ctree.err"; then
+  grep -n 'feature "testkit"' "$tmp/ctree" >"$tmp/hits"
+  report consumer-no-testkit "the consumer-check package must not enable the testkit feature of any crate" "$tmp/hits"
+else
+  cat "$tmp/ctree.err" >&2
+  broken consumer-no-testkit "cargo tree -p consumer-check -e normal,features --locked failed"
+fi
 
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then

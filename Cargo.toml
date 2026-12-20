@@ -4,6 +4,7 @@ members = [
     "crates/agent-runtime",
     "crates/agent-std",
     "crates/agent-cli",
+    "tests/consumer",
 ]
 resolver = "3"
 

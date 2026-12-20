@@ -163,6 +163,15 @@ for d in crates/*/src; do
 done
 report no-cfg-test "no cfg(test) under crates/*/src/ (tests live in each crate's tests/ directory and use the public API)" "$tmp/hits"
 
+# 10. 仓库外面的项目从公开接口接进来，不带测试件的特性：consumer-check 的正常依赖树里没有 feature "testkit"。
+if cargo tree -p consumer-check -e normal,features --locked >"$tmp/ctree" 2>"$tmp/ctree.err"; then
+  grep -n 'feature "testkit"' "$tmp/ctree" >"$tmp/hits"
+  report consumer-no-testkit "the consumer-check package must not enable the testkit feature of any crate" "$tmp/hits"
+else
+  cat "$tmp/ctree.err" >&2
+  broken consumer-no-testkit "cargo tree -p consumer-check -e normal,features --locked failed"
+fi
+
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then
   : >"$tmp/hits"
