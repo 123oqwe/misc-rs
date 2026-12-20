@@ -1,0 +1,140 @@
+"""检查脚本的自测：tools/check_tdd.py、tools/check_paths.py、tools/card_id.sh。
+
+每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
+再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
+"""
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOLS = pathlib.Path(__file__).resolve().parent.parent
+GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+
+K98 = {"id": "P1-K98", "tests": ["crates/a/tests/t.rs"], "owns": ["crates/a/src/a.rs"]}
+SKIP_CARDS = [
+    {"id": "P1-K97", "trunk": True, "tests": ["crates/x/tests/t.rs"], "owns": []},
+    {"id": "P1-G97", "tests": ["crates/x/tests/t.rs"], "owns": []},
+    {"id": "P1-X97", "tests": ["crates/x/tests/t.rs"], "owns": []},
+]
+
+
+def git(root, *args):
+    subprocess.run(["git", *GIT_ID, *args], cwd=root, check=True, capture_output=True, text=True)
+
+
+def write(root, rel, text="x\n"):
+    p = pathlib.Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+
+
+class ChecksTest(unittest.TestCase):
+    def make_repo(self, root, tasks):
+        git(root, "init", "-b", "main")
+        write(root, "README.md", "# tmp\n")
+        write(root, "docs/tasks/x.json", json.dumps({"tasks": tasks}))
+        git(root, "add", "README.md", "docs/tasks/x.json")
+        git(root, "commit", "-m", "init")
+
+    def commit(self, root, *files, message="change"):
+        git(root, "add", *files)
+        git(root, "commit", "-m", message)
+
+    def check(self, root, script, task):
+        return subprocess.run(
+            [sys.executable, "-I", str(TOOLS / script), "--task", task,
+             "--base", "main", "--head", "HEAD", "--root", str(root)],
+            capture_output=True, text=True,
+        )
+
+    def card_id(self, branch, title):
+        return subprocess.run(
+            ["sh", str(TOOLS / "card_id.sh"), branch, title],
+            capture_output=True, text=True,
+        )
+
+    def test_tdd_rejects_empty_first_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [K98])
+            git(tmp, "checkout", "-b", "task/P1-K98")
+            git(tmp, "commit", "--allow-empty", "-m", "empty")
+            write(tmp, "crates/a/src/a.rs")
+            self.commit(tmp, "crates/a/src/a.rs")
+            r = self.check(tmp, "check_tdd.py", "P1-K98")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("没有改本卡 tests 里的任何文件", out)
+
+    def test_tdd_rejects_test_change_in_second_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [K98])
+            git(tmp, "checkout", "-b", "task/P1-K98")
+            write(tmp, "crates/a/tests/t.rs")
+            self.commit(tmp, "crates/a/tests/t.rs")
+            write(tmp, "crates/a/tests/t.rs", "y\n")
+            self.commit(tmp, "crates/a/tests/t.rs")
+            r = self.check(tmp, "check_tdd.py", "P1-K98")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("不许再动测试文件", out)
+
+    def test_tdd_and_paths_accept_red_then_green(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [K98])
+            git(tmp, "checkout", "-b", "task/P1-K98")
+            write(tmp, "crates/a/tests/t.rs")
+            self.commit(tmp, "crates/a/tests/t.rs")
+            write(tmp, "crates/a/src/a.rs")
+            self.commit(tmp, "crates/a/src/a.rs")
+            tdd = self.check(tmp, "check_tdd.py", "P1-K98")
+            self.assertEqual(tdd.returncode, 0, tdd.stdout + tdd.stderr)
+            paths = self.check(tmp, "check_paths.py", "P1-K98")
+            self.assertEqual(paths.returncode, 0, paths.stdout + paths.stderr)
+
+    def test_tdd_skips_trunk_g_and_x_cards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, SKIP_CARDS)
+            for task in ("P1-K97", "P1-G97", "P1-X97"):
+                git(tmp, "checkout", "-B", f"task/{task}", "main")
+                write(tmp, "README.md", f"changed by {task}\n")
+                self.commit(tmp, "README.md")
+                r = self.check(tmp, "check_tdd.py", task)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_paths_skips_trunk_and_g_but_checks_x(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, SKIP_CARDS)
+            for task in ("P1-K97", "P1-G97", "P1-X97"):
+                git(tmp, "checkout", "-B", f"task/{task}", "main")
+                write(tmp, "README.md", f"changed by {task}\n")
+                self.commit(tmp, "README.md")
+                r = self.check(tmp, "check_paths.py", task)
+                out = r.stdout + r.stderr
+                if task == "P1-X97":
+                    self.assertEqual(r.returncode, 1, out)
+                    self.assertIn("不许改 README.md", out)
+                else:
+                    self.assertEqual(r.returncode, 0, out)
+
+    def test_card_id_rejects_title_card_on_other_branch(self):
+        r = self.card_id("claude/x", "[P1-S29] x")
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stderr.strip())
+
+        r = self.card_id("task/P1-S29", "[P1-S29] x")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "id=P1-S29")
+
+        r = self.card_id("task/P1-S29", "[P1-S30] x")
+        self.assertEqual(r.returncode, 1)
+
+        r = self.card_id("claude/x", "fix typo")
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "id=")
+
+
+if __name__ == "__main__":
+    unittest.main()
