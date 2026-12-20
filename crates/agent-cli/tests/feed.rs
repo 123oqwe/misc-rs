@@ -6,7 +6,9 @@ use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use agent_cli::exit::Exit;
 use agent_cli::feed::{Feed, Sink};
@@ -43,6 +45,37 @@ impl Write for Buf {
 impl Buf {
     fn text(&self) -> String {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+/// 第一次 `write` 会等到会话停稳的输出缓冲：模拟很慢的 stdout 消费者。
+struct BlockingOut {
+    buf: Buf,
+    armed: Arc<AtomicBool>,
+    blocked: bool,
+    handle: Session,
+}
+
+impl Write for BlockingOut {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.armed.load(Ordering::SeqCst) && !self.blocked {
+            self.blocked = true;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if self.handle.subscribe(1).settled().is_some() {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    panic!("settled did not become Some within 10 seconds");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        self.buf.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.buf.flush()
     }
 }
 
@@ -792,6 +825,197 @@ async fn stale_settled_ignored() {
         "{}",
         out.text()
     );
+    assert_eq!(err.text(), "");
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn lagged_while_idle_then_send() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_reply("stash", serde_json::json!({})),
+        text_reply("one"),
+        text_reply("two"),
+    ]));
+    let stash = Arc::new(StashTool::default());
+    let mut registry = registry(store, provider.clone(), Vec::new());
+    registry.tools.add("stash", stash.clone(), code()).unwrap();
+    let runtime = runtime(registry);
+    let session = start(
+        &runtime,
+        &["stash"],
+        &[],
+        Limits {
+            max_steps: None,
+            max_cost_micros: None,
+        },
+    )
+    .await;
+    let handle = session.clone();
+    let (sink, out, err) = sink(true);
+    let mut feed = Feed::start(session, sink, true).await.unwrap();
+
+    let s1 = feed.send("first").await.unwrap();
+    assert_eq!(s1, Status::Idle);
+    let printed = out.text().len();
+
+    let h = handle.subscribe(1).head();
+    let mut probe = handle.subscribe(h + 1);
+    let emitter = stash.emit.lock().unwrap().clone().unwrap();
+    for i in 0..1100 {
+        emitter
+            .emit("note", serde_json::json!({"n": i}))
+            .await
+            .unwrap();
+    }
+    match probe.next().await {
+        Some(Ok(Update::Lagged { .. })) => {}
+        other => panic!("expected Lagged, got {other:?}"),
+    }
+
+    let s2 = feed.send("second").await.unwrap();
+    assert_eq!(s2, Status::Idle);
+    assert_eq!(err.text(), "");
+
+    let text = out.text();
+    let mut seqs: Vec<u64> = Vec::new();
+    for line in text.lines() {
+        let value: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+        match value["type"].as_str() {
+            Some("Event") => {
+                seqs.push(value["event"]["seq"].as_u64().expect("event.seq"));
+            }
+            Some("Settled") => {}
+            Some("Lagged") => panic!("unexpected Lagged line: {line}"),
+            other => panic!("unexpected line type {other:?}: {line}"),
+        }
+    }
+    for pair in seqs.windows(2) {
+        assert!(pair[0] < pair[1], "event seq not increasing: {seqs:?}");
+    }
+    let tail = &text[printed..];
+    let tail_settled = tail
+        .lines()
+        .filter(|line| line.contains("\"type\":\"Settled\""))
+        .count();
+    assert_eq!(tail_settled, 1, "{tail}");
+    let last = tail.lines().last().unwrap_or("");
+    assert!(last.contains("\"type\":\"Settled\""), "last line: {last}");
+    assert_eq!(feed.status(), &Status::Idle);
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn stream_stops_mid_command() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![text_reply("ok")]));
+    let runtime = runtime(registry(store.clone(), provider.clone(), Vec::new()));
+    let session = start(
+        &runtime,
+        &[],
+        &[],
+        Limits {
+            max_steps: None,
+            max_cost_micros: None,
+        },
+    )
+    .await;
+    let (sink, out, _err) = sink(true);
+    let mut feed = Feed::start(session, sink, true).await.unwrap();
+    let printed = out.text().len();
+    store.fail_append(2);
+    let result = feed.send("hi").await;
+    let failure = match result {
+        Err(failure) => failure,
+        Ok(_) => panic!("expected Err, got Ok"),
+    };
+    assert!(
+        failure.line.starts_with("the session stopped"),
+        "line: {}",
+        failure.line
+    );
+    assert_eq!(failure.exit, Exit::Interrupted);
+    let text = out.text();
+    let tail = &text[printed..];
+    assert!(
+        !tail.contains("\"type\":\"Settled\""),
+        "unexpected Settled line: {tail}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn lagged_during_turn_uses_settled() {
+    let store = Arc::new(MemStore::new());
+    let deltas: Vec<ModelDelta> = (0..2000)
+        .map(|_| ModelDelta::Text {
+            text: "x".to_string(),
+        })
+        .collect();
+    let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+        deltas,
+        response: ModelResponse {
+            content: vec![Block::Text {
+                text: "done".to_string(),
+            }],
+            stop: StopReason::EndTurn,
+            served_by: "fake-model".to_string(),
+            usage: usage(),
+        },
+    }]));
+    let runtime = runtime(registry(store, provider.clone(), Vec::new()));
+    let session = start(
+        &runtime,
+        &[],
+        &[],
+        Limits {
+            max_steps: None,
+            max_cost_micros: None,
+        },
+    )
+    .await;
+    let handle = session.clone();
+    let buf = Buf::default();
+    let err = Buf::default();
+    let armed = Arc::new(AtomicBool::new(false));
+    let sink = Sink {
+        out: Box::new(BlockingOut {
+            buf: buf.clone(),
+            armed: armed.clone(),
+            blocked: false,
+            handle: handle.clone(),
+        }),
+        err: Box::new(err.clone()),
+        json: true,
+    };
+    let mut feed = Feed::start(session, sink, true).await.unwrap();
+    armed.store(true, Ordering::SeqCst);
+
+    let status = feed.send("hi").await.unwrap();
+    assert_eq!(status, Status::Idle);
+
+    let text = buf.text();
+    let lines: Vec<&str> = text.lines().collect();
+    let mut seqs: Vec<u64> = Vec::new();
+    let mut settled = 0;
+    let mut last_type = String::new();
+    for line in &lines {
+        let value: serde_json::Value = serde_json::from_str(line).expect("a JSON line");
+        last_type = value["type"].as_str().unwrap_or("").to_string();
+        match value["type"].as_str() {
+            Some("Event") => {
+                seqs.push(value["event"]["seq"].as_u64().expect("event.seq"));
+            }
+            Some("Settled") => settled += 1,
+            Some("Lagged") => panic!("unexpected Lagged line: {line}"),
+            Some("Progress") => {}
+            other => panic!("unexpected line type {other:?}: {line}"),
+        }
+    }
+    assert_eq!(settled, 1);
+    assert_eq!(last_type, "Settled");
+    for pair in seqs.windows(2) {
+        assert!(pair[0] < pair[1], "event seq not increasing: {seqs:?}");
+    }
     assert_eq!(err.text(), "");
     assert_eq!(provider.remaining(), 0);
 }
