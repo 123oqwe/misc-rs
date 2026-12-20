@@ -403,14 +403,14 @@ wait_ci() {  # 等 PR 头上（= 本地 HEAD）的必过检查跑完。0 全绿�
     [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)" = "$sha" ] || continue
     out=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name != "cubic-review") | "\(.name)\t\(.bucket)"' 2>/dev/null || true)
     [ -n "$out" ] || continue
+    b=$(printf '%s\n' "$out" | cut -f2)
+    if grep -qxE 'fail|cancel' <<<"$b"; then return 1; fi
     IFS=',' read -r -a req <<<"$LANE_REQUIRED_CHECKS"
     missing=0
     for n in "${req[@]}"; do
       grep -qxF -- "$n" <<<"$(printf '%s\n' "$out" | cut -f1)" || { missing=1; break; }
     done
     [ "$missing" -eq 0 ] || continue
-    b=$(printf '%s\n' "$out" | cut -f2)
-    if grep -qxE 'fail|cancel' <<<"$b"; then return 1; fi
     if ! grep -qx pending <<<"$b"; then return 0; fi
   done
   return 2

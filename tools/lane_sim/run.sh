@@ -1,5 +1,5 @@
 #!/bin/bash
-# 把 tools/lane.sh 第 1、3、5、7、9 步的各条分支走一遍（docs/05-runbook.md 第 10 节）。
+# 把 tools/lane.sh 第 1、3、5、7、8、9 步的主要分支走一遍（docs/05-runbook.md 第 10 节）。
 # 各条分支由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它）。
 # 不联网、不花钱：GitHub 换成临时目录里的裸仓库加同目录的假 gh；pi、cargo 也是同目录的假的。
 # 用法：bash tools/lane_sim/run.sh [场景名 ...]   不给名字就全跑（约 3 分钟）。

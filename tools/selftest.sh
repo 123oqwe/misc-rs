@@ -5,4 +5,10 @@ set -eu
 cd "$(dirname "$0")/.." || exit 1
 python3 -I -m unittest discover -s tools/tests -p 'test_*.py' -v
 bash tools/lane_sim/run.sh
-if bash tools/lane_sim/run.sh no-such-scenario >/dev/null 2>&1; then echo "run.sh accepted an unknown scenario" >&2; exit 1; fi
+rc=0
+out=$(bash tools/lane_sim/run.sh no-such-scenario 2>&1) || rc=$?
+if [ "$rc" -ne 2 ]; then echo "run.sh unknown scenario exited $rc, expected 2" >&2; exit 1; fi
+case "$out" in
+  *"没有这个场景：no-such-scenario"*) ;;
+  *) echo "run.sh unknown scenario: missing message: $out" >&2; exit 1 ;;
+esac
