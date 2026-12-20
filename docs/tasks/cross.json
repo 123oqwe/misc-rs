@@ -1924,6 +1924,30 @@
           "given": ".github/workflows/release.yml 的文字里取 check-version 作业块",
           "when": "对作业块做文本断言",
           "then": "块里有 actions: read；有一行含 gh run list --workflow ci.yml --branch main --event push --commit \"$GITHUB_SHA\"；有 这个提交没有在 main 上通过 CI；- name: this commit passed CI on main 这一行的下一行去缩进后恰好是 if: startsWith(github.ref, 'refs/tags/')"
+        },
+        {
+          "name": "checksum_mismatch_rejected",
+          "given": "ci.yml 的 deploy smoke 已打好 smoke-pkg，三系统都用 install.sh 或 install.ps1",
+          "when": "复制包目录并翻转包文件中间一个字节，用 --from 或 -From 装到新目录",
+          "then": "三个系统都退出 1，stderr 恰好一行以 error: checksum mismatch for 开头，新目录里没有 openagent（Windows 是 openagent.exe）"
+        },
+        {
+          "name": "existing_installs_handled",
+          "given": "smoke-bin 已正常装好；Unix 另备打印 other 1.0 的 smoke-foreign、符号链接的 smoke-link、同名目录的 smoke-dir；Windows 用复制 hostname.exe 的 smoke-foreign-win",
+          "when": "同目录再装一次；对外来脚本不加 --force 和加 --force 各装一次；对符号链接和目录各装一次；Windows 第三次安装前预写 openagent.exe.old 标记",
+          "then": "同目录再装退出 0 且 --version 以 openagent 开头；外来脚本退出 1、stderr 含 is not this program 且文件 SHA256 不变；--force 替换后 --version 以 openagent 开头，Windows 的 openagent.exe.old 还在且不再是标记；符号链接和目录都退出 1 且符号链接未被替换"
+        },
+        {
+          "name": "corrupt_package_keeps_installed_version",
+          "given": "smoke-bin 已正常装好并记下 openagent --version 的输出",
+          "when": "复制包目录翻转包文件中间一个字节，用坏包覆盖安装到 smoke-bin（Windows 用 -NoModifyPath）",
+          "then": "三个系统都退出 1，stderr 含 checksum mismatch for，openagent --version 输出和覆盖前逐字相同"
+        },
+        {
+          "name": "upgrade_keeps_user_data",
+          "given": "在 $RUNNER_TEMP/keep-user/.open-agent 放内容 # keep 的 config.toml、内容 {\"events\":[]} 的 sessions/keep.jsonl、sessions/keep.blobs/ 下文件名 64 个 0 且内容 blob 的文件，并记下 sha256",
+          "when": "带上 HOME/USERPROFILE=keep-user 和 OPEN_AGENT_HOME=keep-user/.open-agent 再装一次到 smoke-bin",
+          "then": "三个系统三个文件都还在且 sha256 一个字节没变"
         }
       ],
       "red_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
