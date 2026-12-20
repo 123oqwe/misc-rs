@@ -94,6 +94,26 @@ fn listed_project_trusted() {
 }
 
 #[test]
+fn missing_project_entries_skipped() {
+    let temp = TempDir::new("missing-project-entries");
+    let global = temp.path.join("global");
+    let app = temp.path.join("app");
+    let gone = temp.path.join("gone");
+    fs::create_dir(&global).expect("create the global directory");
+    fs::create_dir(&app).expect("create the app directory");
+    let toml = format!(
+        "[trust]\nprojects = [\"{}\", \"{}\"]\n",
+        toml_path(&gone),
+        toml_path(&app)
+    );
+    fs::write(global.join("config.toml"), toml).expect("write config.toml");
+    assert_eq!(project_trusted(&global, &app), Ok(true));
+    let only_gone = format!("[trust]\nprojects = [\"{}\"]\n", toml_path(&gone));
+    fs::write(global.join("config.toml"), only_gone).expect("write config.toml");
+    assert_eq!(project_trusted(&global, &app), Ok(false));
+}
+
+#[test]
 fn subdir_not_trusted() {
     let temp = TempDir::new("subdir-not-trusted");
     let global = temp.path.join("global");

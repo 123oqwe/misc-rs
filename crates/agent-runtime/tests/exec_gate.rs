@@ -16,10 +16,10 @@ use agent_runtime::testkit::{
     MemEnv, MemStore,
 };
 use agent_runtime::{
-    Access, AskMode, Block, CallDecision, CallId, CallInfo, CancelSource, Concurrency, Decision,
-    Effect, EffectClass, EffectCtx, Env, EnvError, Event, EventBody, ExtSlot, Input, Json, Labels,
-    PathAccess, ResumeCause, Seq, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot,
-    ToolSpec, Verdict, LOG_VERSION,
+    Access, AskMode, Block, CallDecision, CallId, CallInfo, CallView, CancelSource, Concurrency,
+    Decision, Effect, EffectClass, EffectCtx, Env, EnvError, Event, EventBody, ExtError, ExtSlot,
+    Extension, HookCtx, Input, Json, Labels, PathAccess, ResumeCause, Seq, StopReason, Store, Tool,
+    ToolCtx, ToolOutcome, ToolSlot, ToolSpec, Verdict, LOG_VERSION,
 };
 
 /// 用例 1 的调用：`t` 报一个 `Read` 的 `a.txt`，摘要是 `read a.txt`。
@@ -706,6 +706,51 @@ async fn deny_stops_chain() {
     );
     assert_eq!(e1.hook_calls(), vec![HookPoint::BeforeTool]);
     assert!(e2.hook_calls().is_empty());
+}
+
+/// `before_tool` 里 panic 的扩展（`before_tool_panic_denies` 用）。
+struct PanicBeforeTool;
+
+#[async_trait::async_trait]
+impl Extension for PanicBeforeTool {
+    fn name(&self) -> &str {
+        "e1"
+    }
+
+    async fn before_tool(&self, _ctx: &HookCtx, _call: &CallView) -> Result<Verdict, ExtError> {
+        panic!("boom")
+    }
+}
+
+#[tokio::test]
+async fn before_tool_panic_denies() {
+    let mut ctx = gate_ctx("t", case1_info());
+    ctx.extensions = Arc::new(vec![ExtSlot {
+        name: "e1".to_string(),
+        ext: Arc::new(PanicBeforeTool),
+        timeout_ms: 30000,
+    }]);
+    let result = gate(
+        ctx,
+        Effect::Gate {
+            epoch: 3,
+            calls: vec![CallId("c3_0".to_string())],
+            approved: vec![],
+        },
+    )
+    .await;
+    assert_eq!(
+        result,
+        Input::Gated {
+            epoch: 3,
+            outcomes: vec![GateItem {
+                call: CallId("c3_0".to_string()),
+                outcome: GateOutcome::Deny {
+                    reason: "extension e1: before_tool panicked: boom".to_string(),
+                },
+            }],
+        }
+    );
 }
 
 #[tokio::test(start_paused = true)]
