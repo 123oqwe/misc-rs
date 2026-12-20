@@ -22,10 +22,10 @@
 | `fmt` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo fmt --all -- --check` | 有文件没按 rustfmt 排版。跑 `cargo fmt --all` 再提交 |
 | `clippy` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clippy 有警告（全部当错误）。先改代码；要压必须在属性里带 `reason`（{#lint-exceptions}） |
 | `deny` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo deny --locked check` | 依赖有已知漏洞；许可证不在 `deny.toml` 的允许清单里；有版本写 `*` 的依赖；依赖不是从 crates.io 来的 |
-| `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2 |
+| `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh`；`sh tools/rails_selftest.sh` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2；`rails_selftest.sh` 报 `FAIL <用例>` 是栏杆本身抓不到该抓的违规 |
 | `docs` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/spec_include.py --check`；`python3 -I tools/check_elision.py` | 指向冻结文件的 include 代码块和源码不一致（骨架卡、主干卡里跑不带参数的那条重写）。指向归卡文件（某张卡 `owns` 里的文件）的代码块是骨架那一刻的桩，实现合进来之后不跟着变，`--check` 只查文件在、代码块在，不比内容，最后打一行跳过了几个（`docs/04-spec/00-readme.md` 的 include 规矩）；`docs/`、`crates/` 下的 `.md`、`.rs` 文件里有省略写法 |
-| `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
-| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 取自 PR 的分支名 `task/<id>`，`BASE_REF` 是 PR 的目标分支；分支名不是 `task/` 开头的不查 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
+| `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
+| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的不查。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
 | `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`、`/opt/ghc`、`/usr/local/.ghcup`、`/opt/hostedtoolcache/CodeQL`、`/usr/local/share/boost`）；`cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多） | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
 | `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
@@ -88,7 +88,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    grep -rn --include='*.rs' 'extern crate std' crates/agent-kernel/src
    ```
-4. `kernel-lints`：`crates/agent-kernel/src/lib.rs` 里还有 `#![no_std]`、`#![forbid(unsafe_code)]` 和 5 条 clippy `deny`（`clippy::wildcard_enum_match_arm`、`clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::indexing_slicing`）。每一样用 `grep -qF '<那一样>' crates/agent-kernel/src/lib.rs` 查。`lib.rs` 还是 P0-G01 的一行占位时跳过。
+4. `kernel-lints`：`crates/agent-kernel/src/lib.rs` 里还有 `#![no_std]`、`#![forbid(unsafe_code)]` 和 5 条 clippy `deny`（`clippy::wildcard_enum_match_arm`、`clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::indexing_slicing`）。`#![no_std]`、`#![forbid(unsafe_code)]` 用 `grep -qx '#!\[no_std\]'`、`grep -qx '#!\[forbid(unsafe_code)\]'` 整行查（方括号在 BRE 里要转义，脚本里就是这样；注释里出现不算）；5 条 clippy `deny` 只在 `#![deny(` 到 `)]` 的块里找：`sed -n '/^#!\[deny($/,/^)\]$/p' crates/agent-kernel/src/lib.rs | grep -qF '<那一条>'`。`lib.rs` 还是 P0-G01 的一行占位时跳过。
 5. `tools-ext-io`：工具和扩展不直接碰文件系统、不直接起进程，一律经 `Env`。
    ```sh
    grep -rnE --include='*.rs' 'std::fs|tokio::fs|std::process|tokio::process' crates/*/src/tools crates/*/src/ext
@@ -126,8 +126,8 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 栏杆 `frozen-stubs` | `rails` | P0-G05 | 脚本里：`docs/tasks/frozen.json` 不在就跳过 |
 | `spec_include.py --check`、`check_elision.py` | `docs` | P0-G01 | 不挡 |
 | `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | `tools/plan.py` |
-| `check_paths.py` | `task-branch` | P0-G05 | `tools/check_paths.py`；`push` 到 `main` 时整个作业跳过；分支名不是 `task/<id>` 时这一步跳过 |
-| `check_tdd.py` | `task-branch` | P0-G05 | `tools/check_tdd.py`；`push` 到 `main` 时整个作业跳过；分支名不是 `task/<id>` 时这一步跳过 |
+| `check_paths.py` | `task-branch` | P0-G05 | `tools/check_paths.py`；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
+| `check_tdd.py` | `task-branch` | P0-G05 | `tools/check_tdd.py`；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
 | 参考模型三步 | `model` | P0-G05 | `model/kernel_model.py` |
 | 断网测试 | `offline` | P0-G01 | 不挡 |
 | `cargo nextest`、`cargo test --doc` | `test`（三个系统） | P0-G01 | 不挡（P0-G01 时没有测试，`--no-tests=warn`） |
@@ -389,6 +389,8 @@ jobs:
       # 全部 grep 类的栏杆和内核依赖白名单对比；门槛 G1 的那几条不在这里（只在过门时跑 --gate g1）。
       - name: check_rails.sh
         run: sh tools/check_rails.sh
+      - name: rails_selftest.sh
+        run: sh tools/rails_selftest.sh
 
   docs:
     runs-on: ubuntu-24.04
@@ -418,6 +420,8 @@ jobs:
       - name: plan.py write --check
         if: hashFiles('tools/plan.py') != ''
         run: python3 -I tools/plan.py write --check
+      - name: selftest.sh
+        run: sh tools/selftest.sh
 
   task-branch:
     # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
@@ -431,21 +435,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # 卡号从分支名 task/<id> 里取（CI 里 HEAD 是游离的，脚本自己取不到）。不是 task/ 开头的分支（人开的 PR）不查。
-      - name: card id from branch
+      # 卡号取自分支名 task/<id>，也读 PR 标题：标题以 [P<n>-<X><nn>]（末尾可带一个小写后缀）开头、分支却不是 task/<同一个卡号> 时这一步失败。
+      - name: card id from branch and title
         id: card
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: |
-          case "$HEAD_REF" in
-            task/*)
-              echo "id=${HEAD_REF#task/}" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::notice::branch $HEAD_REF is not task/<id>; check_paths.py and check_tdd.py are skipped"
-              echo "id=" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
       # 两个脚本在 P0-G05 进主干，之前跳过。
       - name: check_paths.py
         if: steps.card.outputs.id != '' && hashFiles('tools/check_paths.py') != ''
@@ -996,12 +992,15 @@ fi
 report kernel-no-std "no 'extern crate std' in crates/agent-kernel/src/" "$tmp/hits"
 
 # 4. 内核的 lint 栏杆还在 lib.rs 里（占位的 lib.rs 跳过：P0-G02 之前只有一行占位）。
+#    #![no_std] 和 #![forbid(unsafe_code)] 整行比对；五个 clippy deny 只在 deny 块里找，别处出现不算。
 : >"$tmp/hits"
 lib=crates/agent-kernel/src/lib.rs
 if [ -f "$lib" ] && ! grep -qx '//! 占位：真内容由后面的骨架 PR 换上。' "$lib"; then
-  for want in '#![no_std]' '#![forbid(unsafe_code)]' 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
+  grep -qx '#!\[no_std\]' "$lib" || echo "$lib: missing #![no_std]" >>"$tmp/hits"
+  grep -qx '#!\[forbid(unsafe_code)\]' "$lib" || echo "$lib: missing #![forbid(unsafe_code)]" >>"$tmp/hits"
+  for want in 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
     'clippy::expect_used' 'clippy::panic' 'clippy::indexing_slicing'; do
-    grep -qF "$want" "$lib" || echo "$lib: missing $want" >>"$tmp/hits"
+    sed -n '/^#!\[deny($/,/^)\]$/p' "$lib" | grep -qF "$want" || echo "$lib: missing $want in the deny block" >>"$tmp/hits"
   done
 fi
 report kernel-lints "crates/agent-kernel/src/lib.rs keeps #![no_std], #![forbid(unsafe_code)] and the five clippy denies" "$tmp/hits"
