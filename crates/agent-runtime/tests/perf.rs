@@ -11,15 +11,15 @@ use serde_json::json;
 
 use agent_kernel::{evolve, State};
 use agent_runtime::testkit::{
-    effect_ctx, emitter, spawn_session, FakeAction, FakeClock, FakeInspect, FakeProvider, FakeReply,
-    FakeRun, FakeTool, FixtureExt, FixturePlan, MemEnv, MemStore,
+    effect_ctx, emitter, spawn_session, FakeAction, FakeClock, FakeInspect, FakeProvider,
+    FakeReply, FakeRun, FakeTool, FixtureExt, FixturePlan, MemEnv, MemStore,
 };
 use agent_runtime::{
     Block, CallId, CallInfo, CancelMode, CancelToken, Clock, Concurrency, EffectClass, EffectCtx,
-    Event, EventBody, Extension, ExtSlot, FailClass, InboundDraft, Json, Labels, ModelDelta,
-    ModelError, ModelRequest, ModelResponse, Names, Origin, Provider, Seq, Session, SessionId, Status,
-    StopCause, StopReason, Store, ToolOutcome, ToolSlot, Update, UpdateStream, Usage, WriterLock,
-    LOG_VERSION,
+    Event, EventBody, ExtSlot, Extension, FailClass, InboundDraft, Json, Labels, ModelDelta,
+    ModelError, ModelRequest, ModelResponse, Names, Origin, Provider, Seq, Session, SessionId,
+    Status, StopCause, StopReason, Store, ToolOutcome, ToolSlot, Update, UpdateStream, Usage,
+    WriterLock, LOG_VERSION,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,7 +196,7 @@ async fn wait_settled(session: &Session, stream: &mut UpdateStream, accept: Seq)
                     seen = stream.head();
                 }
                 if let Some(status) = stream.settled() {
-                    return status;
+                    return status.clone();
                 }
             }
             Some(Ok(_)) => {}
