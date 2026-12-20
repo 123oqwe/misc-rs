@@ -339,6 +339,9 @@ fn report_gate_rules() {
         assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
         let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
         text.push_str(&String::from_utf8_lossy(&out.stderr));
-        assert!(text.contains(needle), "{name}: missing {needle:?} in {text}");
+        assert!(
+            text.contains(needle),
+            "{name}: missing {needle:?} in {text}"
+        );
     }
 }
