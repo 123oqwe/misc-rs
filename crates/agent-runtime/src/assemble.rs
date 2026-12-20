@@ -13,10 +13,6 @@ use crate::traits::{AssembleCtx, Assembly, Env, Extension, Tool};
 
 /// 一次装配的结果（4.4）：一次装配内固定不变（N17、SEC7）。`start`、`open` 用它造 `EffectCtx`；测试件重导出它，
 /// 装配卡的测试直接调 `assemble`。
-#[allow(
-    dead_code,
-    reason = "骨架；不开 testkit 时只有 start、open 用，它们还是桩"
-)]
 pub struct Assembled {
     /// 系统提示词 = 提示词表里的 system + 各扩展交的段 + 工具说明（4.4）。
     pub system: String,
@@ -33,10 +29,6 @@ pub struct Assembled {
 /// 按名字装配（4.4）：名字找不到就报错不开；每个扩展拿到 `ext_config` 里自己的那张表（没有是 `Json::Null`）、
 /// 这个会话的只读根 `ro_roots`（原样，`AssembleCtx.ro_roots`）和自己发过的 `Custom` 事件（R17）；
 /// 结果记进 `Custom{owner:"runtime", kind:KIND_ASSEMBLY}`。
-#[allow(
-    dead_code,
-    reason = "骨架；不开 testkit 时只有 start、open 用，它们还是桩"
-)]
 #[allow(
     clippy::too_many_arguments,
     reason = "参数是一次装配的全部输入，各从运行时的不同地方来；为这条 lint 包成结构体，两处调用反而各要多造一个只用一次的值"
