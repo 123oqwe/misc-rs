@@ -197,9 +197,9 @@ bullets() { sed 's/^/- /' "$1"; }
 
 prompt_red() {
   cat <<EOF
-你在做任务卡 $ID 的“红”这一步。任务卡全文在系统提示里（以“# ${ID}：”开头），一切以它为准。
+你在做任务卡 $ID 的「红」这一步。任务卡全文在系统提示里（以「# ${ID}：」开头），一切以它为准。
 
-只做一件事：新建下面这些测试文件，把任务卡“测试用例”一节的每一条写成测试。
+只做一件事：新建下面这些测试文件，把任务卡「测试用例」一节的每一条写成测试。
 $(bullets "$LANE_SESS/allow-tests.txt")
 
 规矩：
@@ -219,9 +219,9 @@ EOF
 
 prompt_x() {
   cat <<EOF
-你在做任务卡 ${ID}。这是一张集成卡：只写测试，不写实现。任务卡全文在系统提示里（以“# ${ID}：”开头），一切以它为准。
+你在做任务卡 ${ID}。这是一张集成卡：只写测试，不写实现。任务卡全文在系统提示里（以「# ${ID}：」开头），一切以它为准。
 
-只做一件事：新建下面这些测试文件，把任务卡“测试用例”一节的每一条写成测试。
+只做一件事：新建下面这些测试文件，把任务卡「测试用例」一节的每一条写成测试。
 $(bullets "$LANE_SESS/allow-tests.txt")
 
 规矩：
@@ -239,7 +239,7 @@ EOF
 
 prompt_green() {
   cat <<EOF
-你在做任务卡 $ID 的“绿”这一步。任务卡全文在系统提示里（以“# ${ID}：”开头），一切以它为准。测试已经写好并提交了，现在跑起来是红的。
+你在做任务卡 $ID 的「绿」这一步。任务卡全文在系统提示里（以「# ${ID}：」开头），一切以它为准。测试已经写好并提交了，现在跑起来是红的。
 
 只做一件事：改实现，让测试变绿。只许改下面这些文件：
 $(bullets "$LANE_SESS/allow-owns.txt")
@@ -247,7 +247,7 @@ $(bullets "$LANE_SESS/allow-owns.txt")
 规矩：
 1. 别的文件一个字都不许动。尤其不许改任何测试文件、tests/data/ 下的数据、Cargo.toml、Cargo.lock、lib.rs、mod.rs。
 2. 这次新增的代码不超过 $MAX_LINES 行。
-3. 照任务卡“契约原文”写。类型名、函数名、报错原文、键名照抄，不另起名字。
+3. 照任务卡「契约原文」写。类型名、函数名、报错原文、键名照抄，不另起名字。
 4. 写完自己跑这几条，全部要过：
    $GREEN_CMD
    $LANE_FMT_CMD
@@ -268,7 +268,7 @@ EOF
 
 prompt_fix() {  # prompt_fix <这一轮的说明>
   cat <<EOF
-你在修任务卡 $ID 的 PR。任务卡全文在系统提示里（以“# ${ID}：”开头），一切以它为准。测试和实现都已经提交并推上去了。
+你在修任务卡 $ID 的 PR。任务卡全文在系统提示里（以「# ${ID}：」开头），一切以它为准。测试和实现都已经提交并推上去了。
 $1
 
 只许改下面这些文件：
@@ -290,7 +290,7 @@ NOTE_CI="CI 有检查没过。附上的文件是这一版失败的 job 的日志
 NOTE_BUGBOT="评审机器人 Cubic 在 PR 上留了行内评论。附上的文件里每条评论一段：先是文件和行号，再是评论原文。逐条看，是真问题就改掉。"
 
 # ---- 判据 ----
-foreign_todo() {  # foreign_todo <日志>：日志里 todo!()、unimplemented!() 的 panic 落在本卡 owns 以外的文件，一行一个“文件（归哪张卡）”
+foreign_todo() {  # foreign_todo <日志>：日志里 todo!()、unimplemented!() 的 panic 落在本卡 owns 以外的文件，一行一个「文件（归哪张卡）」
   python3 -I - "$1" "$LANE_SESS/allow-owns.txt" "$LANE_SESS/allow-tests.txt" "$PWD" <<'PY2'
 import json, pathlib, re, subprocess, sys
 log, owns_file, tests_file, root = sys.argv[1:5]
@@ -312,7 +312,7 @@ for p in sorted(pathlib.Path(root, "docs", "tasks").glob("*.json")):
         for f in t.get("owns", []):
             who.setdefault(f, t["id"])
 try:
-    # 看本工作树的历史，不看 origin/main：要问的是“那张卡的代码在不在我这份 main 里”，别的跑道 fetch 会把 origin/main 往前推
+    # 看本工作树的历史，不看 origin/main：要问的是「那张卡的代码在不在我这份 main 里」，别的跑道 fetch 会把 origin/main 往前推
     titles = subprocess.run(["git", "log", "HEAD", "--format=%s"], cwd=root, capture_output=True, text=True).stdout
 except OSError:
     titles = ""
@@ -410,7 +410,7 @@ wait_ci() {  # 等 PR 头上（= 本地 HEAD）的必过检查跑完。0 全绿�
 
 main_red() {  # main 上最近一次跑完、没被取消的 CI（ci.yml 的 push 触发）是红的：返回 0。绿的、还没有、查不出：返回 1
   # 红的时候顺手重跑一次失败的作业：一个偶发失败不该让所有跑道停下。只重跑第一次尝试（attempt 是 1）的，所以一次运行最多重跑一次，
-  # 几条跑道同时看到也一样（运行已经在重跑时 gh 报错，不管）。重跑期间它不算“跑完”，这里看的是再前一次跑完的。
+  # 几条跑道同时看到也一样（运行已经在重跑时 gh 报错，不管）。重跑期间它不算「跑完」，这里看的是再前一次跑完的。
   local c c_concl c_run c_try
   c=$(gh run list --workflow ci.yml --branch main --event push --status completed --limit 20 --json conclusion,databaseId,attempt \
       --jq '[.[] | select(.conclusion != "cancelled")][0] | "\(.conclusion) \(.databaseId) \(.attempt)"' 2>/dev/null || true)
@@ -434,7 +434,7 @@ wait_main_green() {  # wait_main_green <第几步>：main 的 CI 红着就每 LA
 }
 
 follow_main() {  # 第 7 步，main 的 CI 红着：等它变绿，再把最新的 main 合进分支、推送，PR 的 CI 重跑
-  say "main 的 CI 是红的：PR 的 CI 测的是“PR 合进当时的 main”的结果，红的可能不是这张卡造成的。等 main 修好，不算一轮"
+  say "main 的 CI 是红的：PR 的 CI 测的是「PR 合进当时的 main」的结果，红的可能不是这张卡造成的。等 main 修好，不算一轮"
   wait_main_green 7
   git fetch -q origin main
   if ! git merge --no-edit origin/main; then git merge --abort || true; block "把修好的 main 合进分支有冲突"; fi
@@ -665,10 +665,10 @@ pr_state() {  # pr_state <PR 号>：打印 OPEN、CLOSED 或 MERGED；查不出�
 }
 
 merge_pr() {  # merge_pr <PR 号>：直接 squash 合并（乐观合并），不在最新的 main 上再跑一遍 CI。不用 merge queue：个人名下的仓库开不了（docs/05-runbook.md 第 5 节）。
-  # 依据：PR 的必过检查已经全绿（第 7、8 步），pull_request 的 CI 测的是“PR 合进当时的 main”的结果；每个文件只归一张卡、
+  # 依据：PR 的必过检查已经全绿（第 7、8 步），pull_request 的 CI 测的是「PR 合进当时的 main」的结果；每个文件只归一张卡、
   # 入口文件冻结、卡开工前它的测试要的实现已经合并，所以两张卡各自是绿的、合在一起变红的情况很少。万一出了，
   # 合并之后 main 上的 CI（ci.yml 的 push 触发）会红，各条跑道的第 7 步看到 main 红了就等它修好（follow_main）。
-  # 分支保护不勾“合并前分支必须是最新的”（docs/05-runbook.md 1.1 第 5 项）。有冲突：退出码 4，从第 1 步重做。
+  # 分支保护不勾「合并前分支必须是最新的」（docs/05-runbook.md 1.1 第 5 项）。有冲突：退出码 4，从第 1 步重做。
   local pr=$1 try sha st="" end mg
   sha=$(git rev-parse HEAD)
   wait_bugbot_gate "$pr" || block "cubic-review 还没有通过，不许合并"
