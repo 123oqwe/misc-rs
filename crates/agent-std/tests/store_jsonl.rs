@@ -583,7 +583,11 @@ async fn deep_args_read_back() {
             "append accepted a line it cannot read back"
         );
     } else {
-        assert_eq!(back, vec![e1(), e2()], "a rejected append leaves the log unchanged");
+        assert_eq!(
+            back,
+            vec![e1(), e2()],
+            "a rejected append leaves the log unchanged"
+        );
     }
     drop(guard);
 }
