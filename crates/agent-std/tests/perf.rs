@@ -43,10 +43,8 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "oa-perf-{label}-{}-{nanos}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("oa-perf-{label}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create temp dir");
         TempDir { path }
     }
@@ -159,7 +157,12 @@ async fn store_list_vs_log_size() {
         let dir = os::real_path(&temp.path).expect("real path");
         let mut bytes = 0;
         for i in 0..100u64 {
-            bytes += write_log(&dir, &SessionId(format!("s{i}")), each, 1_700_000_000_000 + i);
+            bytes += write_log(
+                &dir,
+                &SessionId(format!("s{i}")),
+                each,
+                1_700_000_000_000 + i,
+            );
         }
         let store = store_at(&dir);
         let mut best = Duration::MAX;
