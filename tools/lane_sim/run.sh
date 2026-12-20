@@ -54,6 +54,7 @@ J
     git add -A; git commit -q -m "${SEED_TITLE:-init}"; git push -q origin main
     git clone -q "$W/origin.git" "$W/base"
   ) >"$W/setup.txt" 2>&1 || { echo "FAIL ${name}：搭环境失败"; cat "$W/setup.txt"; FAILS=$((FAILS + 1)); return 0; }
+  local t0=$SECONDS
   (
     export LANE_ID=P1-S98 LANE_DIR="$W/lanes" LANE_REPO="$W/base" LANE_SESS="$W/sess" LANE_POLL=1 \
       LANE_CI_TIMEOUT=8 LANE_BUGBOT_TIMEOUT=8 LANE_MERGE_TIMEOUT=8 LANE_MERGE_TRIES=3 \
@@ -73,6 +74,7 @@ J
     bash "$PWD/tools/lane.sh" --step "$step" P1-S98
   ) >"$W/out.txt" 2>&1
   rc=$?
+  local el=$((SECONDS - t0))
   {
     cat "$W/out.txt"
     echo "main：$(git -C "$W/origin.git" log main --format=%s -1)"
@@ -80,6 +82,8 @@ J
     if [ -f "$W/state/rerun.log" ]; then sed 's/^/重跑：/' "$W/state/rerun.log"; fi
     echo "绿的轮数：$(cat "$W/state/green_n" 2>/dev/null)"
     echo "合并调用：$(grep -c '^gh pr merge' "$W/state/gh.log" 2>/dev/null || true)"
+    if [ "$el" -ge 8 ]; then echo "超时等待：yes"; else echo "超时等待：no"; fi
+    if grep -qF '/attempts/2/jobs' "$W/state/gh.log" 2>/dev/null; then echo "查询了 attempts/2/jobs：yes"; else echo "查询了 attempts/2/jobs：no"; fi
     cat "$W/sess/green-0-check.log" 2>/dev/null
   } >"$W/facts.txt"
   if [ "$rc" != "$want" ]; then ok=0; why="退出码不对"; fi
@@ -123,8 +127,8 @@ one s9-tries-used 9 3 merge=fail mergeable=UNKNOWN "+试了 3 次都没合进去
 
 # 等 cubic-review：旧 head、重跑后的新一次尝试、一直不出结果、必过检查缺一项、认不出的场景名
 one wf04-cubic-old-head 9 3 cubic=pass head=0000000000000000000000000000000000000000 "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0"
-one wf05-cubic-rerun-waits-new-attempt 8 0 cubic=fail "+重跑：rerun 21" "+cubic-review 通过"
-one wf06-cubic-never-finishes 9 3 cubic=pending "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0"
+one wf05-cubic-rerun-waits-new-attempt 8 0 cubic=fail "+重跑：rerun 21" "+cubic-review 通过" "+查询了 attempts/2/jobs：yes"
+one wf06-cubic-never-finishes 9 3 cubic=pending "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0" "+超时等待：yes"
 one wf07-required-check-missing 7 3 checks=pass:fmt,clippy "+blocked：CI 等了"
 
 if [ ${#ONLY[@]} -gt 0 ]; then
