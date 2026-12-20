@@ -289,7 +289,8 @@ jobs:
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name' | grep -qx os-matrix; then
+          labels=$(gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name')
+          if printf '%s\n' "$labels" | grep -qx os-matrix; then
             echo "label os-matrix: os=true"
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
