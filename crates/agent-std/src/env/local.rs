@@ -15,10 +15,6 @@ use agent_runtime::{
 };
 
 /// 本地 Env（STD2）：只读根见 G5；子进程环境变量用白名单（G11）；超时或取消整组杀（D5）；写文件是原子的，bash 记住当前目录（D12）；输出采集时封顶（G14）。
-#[allow(
-    dead_code,
-    reason = "骨架：new、resolve、local_exec 补上之后读这些字段"
-)]
 pub struct LocalEnv {
     /// 会话根目录，真实路径。
     pub(crate) root: PathBuf,

@@ -7,7 +7,7 @@
 - 合并的证据只认 CI。owner 的 Mac 不跑 cargo 的测试和构建；跑道在一台 Linux 执行机上。
 - 本手册和 `tools/lane.sh` 都没有在真仓库上实跑过（写成时还没有 GitHub 仓库和执行机）。没核实的事见第 10 节。
 
-依据：`docs/02-architecture.md` 第 16 节的 SP6（一张卡的流程）和执行规矩 X2（冻结文件）、X4（两次提交）、X7（8 条跑道、乐观合并）、X12（pi 的用法）、X13（Bugbot）、X15（桩和 `todo!()`）、X21（骨架 PR）、X23–X25（`needs_real`、出卡、脚本名）；第 15 节的执行机要求（X8）；第 14 节的工厂隔离约定（G10）。
+依据：`docs/02-architecture.md` 第 16 节的 SP6（一张卡的流程）和执行规矩 X2（冻结文件）、X4（两次提交）、X7（8 条跑道、乐观合并）、X12（pi 的用法）、X13（Cubic 审查）、X15（桩和 `todo!()`）、X21（骨架 PR）、X23–X25（`needs_real`、出卡、脚本名）；第 15 节的执行机要求（X8）；第 14 节的工厂隔离约定（G10）。
 
 ---
 
@@ -32,16 +32,16 @@
 | 1 | 仓库放哪 | GitHub。私有的 Free 套餐没有分支保护，不支持（上表） | owner 建仓库（`docs/02-architecture.md` 文末给 owner 的问题 1） |
 | 2 | 合并方式 | 只留 squash；squash 提交的标题用 PR 标题；合并后自动删分支 | `gh api -X PATCH 'repos/{owner}/{repo}' -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false -F delete_branch_on_merge=true -f squash_merge_commit_title=PR_TITLE -f squash_merge_commit_message=COMMIT_MESSAGES` |
 | 3 | `main` 的分支保护（规则集或分支保护规则都行） | 必须走 PR；禁止直接推送、强推、删除 | 仓库 Settings → Rules（或 Branches） |
-| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 13 个，清单在那一节开头），逐字抄。每晚跑的不算。Bugbot 自己的检查项 `Cursor Bugbot` 不设必过；`bugbot-review` 必过，它要求这一版有真正的 Cursor Bugbot 审查、每条行内发现都有线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
+| 4 | 必过的检查 | `docs/04-spec/16-ci-and-gates.md#ci` 表里“每个 PR 都跑”的全部 job 名（一共 13 个，清单在那一节开头），逐字抄。每晚跑的不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；`cubic-review` 必过（作业名保留），它要求这一版有真正的 `cubic-dev-ai[bot]` 审查（`commit_id == head`）、每条行内发现都有线内回复（修或不修的理由） | 仓库 Settings → Rules（或 Branches）里的 Require status checks to pass |
 | 5 | “合并前分支必须是最新的” | 不勾。勾上它每合一个别的 PR 都得重跑一遍 CI，又回到一个一个合；靠合并之后 main 上的那遍 CI 兜底（第 9 项、第 5 节） | 仓库 Settings → Rules（或 Branches） |
 | 6 | 人工批准 | 要求的批准数 = 0；勾“需要 Code Owners 批准”（只对改了第 8 项路径的 PR 生效） | 仓库 Settings → Rules（或 Branches）里的 Require a pull request before merging |
 | 7 | merge queue | 不开（乐观合并用不上；个人名下的仓库也没有这一项） | — |
 | 8 | `CODEOWNERS`（`.github/CODEOWNERS`，P0-G05 建） | 只管测试数据：`/crates/*/tests/data/` 归 owner 的 GitHub 账号。别的冻结文件靠冻结清单和 CI 的 `check_paths.py` 拦，不加进来，免得每个主干 PR 都要等 owner 批 | 文件里一行：`/crates/*/tests/data/ <owner 的 GitHub 用户名前面加 @>` |
 | 9 | CI 的触发 | `.github/workflows/ci.yml` 的 `on:` 里有 `pull_request:` 和 `push:`（只 `main`）。`push:` 是乐观合并的兜底，不能删（`lane.sh` 第 1、7、9 步靠它看 main 是不是红的） | 归 `16-ci-and-gates.md`；查：`grep -n -e 'pull_request:' -e 'push:' .github/workflows/ci.yml` |
 | 10 | 标签 | 建 `blocked` | `gh label create blocked --color B60205 --description "跑道停下了，等强模型或 owner 处理"` |
-| 11 | Bugbot | 在 Cursor 控制台接上这个仓库；每次 PR 更新都审（这是默认）；Autofix 关（Bugbot 不许往分支推提交，否则破坏两次提交和文件归属）；仓库是公开的，还要打开控制台里的 Public repositories 开关（2026-10-22 以后建的团队默认关）；规则文件是 `.cursor/BUGBOT.md` | Cursor 控制台。不加 `.cursor/config/bugbot.yaml`（`docs/02-architecture.md` 第 17 节的目录里没有这个文件） |
+| 11 | Cubic 审查 | 安装 https://github.com/apps/cubic-dev-ai 到本仓库；私有仓库 Starter 免费约 20 PR reviews/月/org（超出会停，先问 Harry）；`cubic.yaml`（默认分支根）关闭自动审查（`reviews.enabled: false`）、增量审查、draft 审查、自动 approve、ultrareview、PR 描述；`custom_instructions` 放 `.cursor/BUGBOT.md` 的规则（Cubic 读 AGENTS.md，不读 `.cursor/BUGBOT.md`）；PR 的 12 项非 review checks 全绿后人工评论一次 `@cubic-dev-ai review this PR`，只重跑 `cubic-review` job | Cubic 控制台/App + `cubic.yaml` |
 | 12 | 机器账号 | 一个专用的 GitHub 用户（不是 owner 本人），对本仓库有 write 权限。细粒度令牌只给本仓库：Contents 读写、Pull requests 读写、Issues 读写（加标签用）、Actions 读写（main 红了让失败的作业重跑一次，第 5 节）、Workflows 读写（推 `.github/workflows/` 下的文件，1.3）、Checks 只读 | owner 在 GitHub 上建 |
-| 13 | Actions 的密钥 | PR 的 CI 不需要任何密钥（用假模型服务器）。只有 `nightly.yml` 里调真模型的两个作业（真模型版验收、成绩表）要 `DEEPSEEK_API_KEY`，放仓库的 Actions secrets。这两个作业默认不跑：仓库变量 `NIGHTLY_LIVE` 设成 `true` 才跑（Settings → Secrets and variables → Actions → Variables）；它们花模型的钱，owner 批准之后再开 | 仓库 Settings → Secrets and variables → Actions |
+| 13 | Actions 的密钥 | PR 的 CI 不需要任何密钥（用假模型服务器）。需要密钥的只有调真模型的手动/夜间作业。**原仓库不存任何 API key**；谁要跑就用谁的 key：本地直接设环境变量（`DEEPSEEK_API_KEY=<自己的 key> ANTHROPIC_API_KEY=<自己的 key> cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`；成绩表用 `cargo build --locked -p agent-cli && DEEPSEEK_API_KEY=<自己的 key> OPENAGENT="$PWD/target/debug/openagent" sh evals/run.sh basic`）；要在 GitHub Actions 跑就 fork，在自己的 fork 的 Actions secrets 里放自己的 key：repo secret `DEEPSEEK_API_KEY`（nightly 的 `a1-live`/`evals`），并在自己的 fork 建 `g1-manual` environment，放 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（建议给该 environment 设 Required reviewers）给 `manual.yml` 的 `provider-live` 用；`NIGHTLY_LIVE` 只在自己的 fork 设成 `true`，原仓库不设（两个 nightly 真模型作业默认不跑）。`manual.yml` 只能手动触发（输入 `job` 选 `provider-live`、`rails-g1` 或 `both`）；`provider-live` 花的是跑的人自己的模型额度 | 仓库 Settings → Secrets and variables → Actions（以及 Environments → `g1-manual`） |
 
 ### 1.2 第一次的先后 {#bootstrap}
 
@@ -70,7 +70,7 @@
 | python3 | 3.9 以上 | `tools/plan.py`、`check_paths.py`、`check_tdd.py`。`tools/usegraph.py` 另要 3.11 以上（它用标准库的 `tomllib`）；跑道和 CI 都不调它，只有重算依赖图时才用 | `python3 --version` |
 | Node.js | 22.19.0 以上 | pi 1.9.0 的 `package.json` 里 `engines.node` 是 `>=22.19.0` | `node --version` |
 | pi | 钉 1.9.0 | 执行模型的外壳 | `npm install -g @earendil-works/pi-coding-agent@1.9.0`；`pi --version` 打印 `1.9.0` |
-| gh | 支持 `gh pr checks --required --json` 的版本 | PR、CI、Bugbot、合并（`gh pr merge --squash`） | `gh auth status` 通过；跑一次 `gh auth setup-git`，让 `git push` 用同一个令牌。令牌要有改工作流文件的权限（经典令牌是 `workflow` 这个 scope，`gh auth status` 的 `Token scopes` 一行里看得到；细粒度令牌是仓库权限 Workflows 的读写）：Phase 0 的 PR 和 `P1-X12` 要推 `.github/workflows/` 下的文件，没有这个权限 `git push` 会被 GitHub 拒掉 |
+| gh | 支持 `gh pr checks --required --json` 的版本 | PR、CI、Cubic、合并（`gh pr merge --squash`） | `gh auth status` 通过；跑一次 `gh auth setup-git`，让 `git push` 用同一个令牌。令牌要有改工作流文件的权限（经典令牌是 `workflow` 这个 scope，`gh auth status` 的 `Token scopes` 一行里看得到；细粒度令牌是仓库权限 Workflows 的读写）：Phase 0 的 PR 和 `P1-X12` 要推 `.github/workflows/` 下的文件，没有这个权限 `git push` 会被 GitHub 拒掉 |
 
 不用装：cargo-nextest、cargo-deny（只在 CI 里用）。
 
@@ -99,6 +99,7 @@ GH_TOKEN=<机器账号的细粒度令牌>
 - 跑道循环（第 6 节）每取一张卡之前读一遍它：`set -a; . /etc/openagent-lanes.env; set +a`；改了这个文件不用重启循环。删掉一行不会清掉已经读进来的值：要撤掉一项，把它写成空值（`lane.sh` 把空值当没设、用默认值；例如 `LANE_STRONG_MODEL=`，跑道就不再做 strong 卡）。
 - `tools/lane.sh` 起 pi 时用 `env -u GH_TOKEN -u GITHUB_TOKEN` 去掉 GitHub 令牌，模型拿不到它。
 - 已知缺口：`DEEPSEEK_API_KEY` 必须给 pi，pi 的 bash 子进程也继承它，模型能读到。办法：这把 key 只给跑道用、设消费上限、定期换。
+- 原仓库不保存任何公共/owner 的模型 API key：`DEEPSEEK_API_KEY` 不在原仓库 Actions secrets，`G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 不在原仓库 `g1-manual` environment，`NIGHTLY_LIVE` 也不在原仓库设置。要跑真模型测试的人请用自己的 key：本地设同名环境变量跑；要在 GitHub Actions 跑就 fork，在自己的 fork 里配置自己的 secrets/environment/variable（见 1.1 第 13 项）。这样每个人花自己的额度，原仓库没有任何共享 key。注意：执行机跑道上的 pi 子进程仍会继承 `/etc/openagent-lanes.env` 里的 `DEEPSEEK_API_KEY`（见上一条），那是执行机自己的 key，不是原仓库的共享 key。
 - pi 的配置目录用 `~/.lane-pi`（`PI_CODING_AGENT_DIR`），和个人的 `~/.pi/agent` 分开。里面不放 `AGENTS.md`、扩展、技能、`settings.json`。
 - 其余配置全是 `tools/lane.sh` 开头列的环境变量，见 3.4；要改的也写进这个文件。不写进来的：`LANE_DIR`、`CARGO_TARGET_DIR`（每条跑道各一个：循环按跑道号设 `LANE_DIR`，编译目录默认在它下面）和 `LANE_FROM_STEP`（人工接着跑一张卡时临时给）；写进来会让 8 条跑道共用一个目录，或者每张卡都从中间开始。
 
@@ -116,7 +117,7 @@ GH_TOKEN=<机器账号的细粒度令牌>
 | 合计 | | 约 $0.8–1.5，macOS 占六成以上 |
 
 - Phase 1 做完时有一百一十多个测试文件，每个单独链接成一个测试程序，所以越往后一遍越慢；上表取的是整个 Phase 1 的平均。
-- 一张卡跑几遍：PR 上 1 遍；修 CI、修 Bugbot 平均再加 1–2 遍；合进 main 后兜底的 1 遍（连着合并时几遍会并成一遍）。约 3–4 遍。
+- 一张卡跑几遍：PR 上 1 遍；修 CI 平均再加 1–2 遍；Cubic 只对最终 head 手动触发一次；合进 main 后兜底的 1 遍（连着合并时几遍会并成一遍）。约 3–4 遍。
 
 各 phase：
 
@@ -130,7 +131,7 @@ GH_TOKEN=<机器账号的细粒度令牌>
 
 - 模型的假设：一张卡约 3 次会话（红、绿、修）；一次会话约 30 次模型调用，累计输入约 1.6M token，其中约九成命中缓存，输出约 75K token。照 `models.toml` 的价格，一张卡 v4-pro 约 $1.7（表里取 $1–3）、Sonnet 5.5 约 $3.9、Opus 5.5 约 $7.8。试跑就是用来量这几个数的。
 - Pro 套餐每月含 3000 分钟，按 Linux 单价折合约 $18，超出的按分钟计费（没在账单上核过）。
-- 没算进去的：执行机（云主机，看所选厂商的价）；Bugbot（Cursor 的订阅）；每晚的真模型作业（`NIGHTLY_LIVE`，默认关）。
+- 没算进去的：执行机（云主机，看所选厂商的价）；Cubic（私有仓库 Starter 免费约 20 次/月；超出需升级 Team 或等重置）；每晚的真模型作业（`NIGHTLY_LIVE`，默认关）。
 - 结论：Phase 1 固定的大头是 CI，CI 里的大头是 macOS（每遍三个系统都跑是 owner 定的，基线第 20 节 O14）。strong 卡选 Opus 时，模型和 CI 差不多大。仓库公开以后标准 runner 不计费（没核实，`docs/04-spec/16-ci-and-gates.md` 1.6），CI 这一项接近零。
 - 能省、现在不做的：把每个包的测试文件合成一个测试程序，少链接一百多次，主要省 Windows 和 macOS 的分钟。代价是一百多张卡的测试命令和文件归属都要改；等 Phase 0 的 CI 量出链接占多少分钟再定。
 
@@ -174,9 +175,9 @@ python3 -I tools/plan.py next --from-git --lanes 8
 | 4 | `git add -A -- <改动的文件>`；`git commit -q -m "[<id>] test: <卡的 title>"` | 提交里只有 `tests` 的文件 | 有别的文件：退出码 1（脚本的 bug），标 blocked | 马上 |
 | 5 | 绿（集成卡跳过）：新开 pi 会话 `<id>-green`。pi 退出后脚本依次：撤销 `owns` 以外的改动；`<green_cmd>`；`cargo fmt --all -- --check`；`cargo clippy --workspace --all-targets --locked -- -D warnings`；在 `owns` 的 `.rs` 文件里找字面的 `todo!(`；`sh tools/check_rails.sh`（文件在才跑）；`git diff --numstat HEAD -- <owns>` 数新增行 | 改动只在 `owns` 且不为空；四条命令退出码都是 0；`owns` 里一处 `todo!(` 都不剩，注释里提到的也算（AGENTS.md 第 11 条；和门槛 G1 是同一条查法，每个 PR 的 CI 不查，所以在这里查）；新增行数不超过 `max_lines`（卡里没写就按 `size`：S 200、M 400、L 600） | 检查日志作附件，喂回同一个会话。`<green_cmd>` 的输出里有落在 `owns`、`tests` 以外的 `todo!()` panic：同第 3 步，马上标 blocked。没过、过了都看：别的卡的桩 panic 被 `guarded()` 接住时测试照样能过，panic 在别的线程上时信息会留在输出里（第 7、8 步修的时候也这样查） | 首次加 3 轮还不过：标 blocked |
 | 6 | `git commit -q -m "[<id>] impl: <title>"`（集成卡没有这个提交）；`python3 -I tools/check_paths.py --task <id> --base origin/main`；`python3 -I tools/check_tdd.py --task <id> --base origin/main`；推送（见下）；`gh pr create --base main --head task/<id> --title "[<id>] <title>" --body-file <会话目录>/pr-body.md`（这个分支已有开着的 PR 就 `gh pr edit <PR 号> --body-file <会话目录>/pr-body.md`） | 两个检查脚本退出码 0；PR 建好 | 检查脚本没过：标 blocked（脚本或卡有问题）。推送或建 PR 出错：退出码非 0，标 blocked | 马上 |
-| 7 | 等 CI：每 30 秒 `gh pr checks <PR 号> --required --json name,bucket`（先确认 PR 头上的提交 = 本地 HEAD），只看除 `bugbot-review` 外的 12 项（它在第 8 步之后才可能变绿） | 列出的每项 `bucket` 都是 `pass` 或 `skipping` | 有 `fail` 或 `cancel`：先看 main 是不是红的（`main_red`：`gh run list --workflow ci.yml --branch main --event push --status completed --limit 20 --json conclusion,databaseId,attempt`，去掉 `cancelled` 之后最新那条是 `failure`、`timed_out` 或 `startup_failure`；它的 `attempt` 是 1 就 `gh run rerun <databaseId> --failed` 一次，报错不管）。是：PR 的 CI 测的是“PR 合进当时的 main”，红的可能不是这张卡；每 30 秒看一次，等 main 变绿，再 `git merge --no-edit origin/main`、`git push -q origin HEAD:task/<id>`，CI 重跑，不算一轮。不是：取失败日志（第 4 节）作附件，新开 pi 会话 `<id>-ci-<轮>`，只改 `owns`；本地检查（同第 5 步，不数行数）过了才提交 `[<id>] fix: ci 第 <轮> 轮` 并推送；本地没过就在同一个会话里再喂一次本地日志 | 3 轮还红；一轮里修两次本地都不过；90 分钟跑不完；main 红了 90 分钟还没修好：标 blocked |
-| 8 | 读 Bugbot：等它对这一版给出真正的审查（不是 `Bugbot couldn't run`、不是 `skipping`；判据和命令见第 4 节）。在 PR 里留一条非机器人评论，写明已看 Bugbot 审查并对每条发现作出决定（修 / 不修及理由）；每条行内评论都要在线程里回复或由新提交修掉 | `bugbot-review` 变绿（它检查真实审查和每条行内发现有线内回复） | 没有真实审查（额度用完 / 没激活 / 跳过）：先让 Bugbot 真正跑（评论 `bugbot run`，修好额度或开关），等不到就标 blocked，**不许合并**。有行内发现：作附件新开 pi 会话 `<id>-bugbot-<轮>` 修；提交 `[<id>] fix: bugbot 第 <轮> 轮`、推送；再走一遍第 7 步；再等 Bugbot 重审这一版 | 3 轮还有评论；30 分钟等不到真实审查：标 blocked |
-| 9 | 前置条件：`bugbot-review` 已绿（真实 Bugbot 审查 + 确认评论 + 每条行内发现已回复/修掉）；main 的 CI 红着先等它变绿（同第 7 步的 `main_red`，最多 90 分钟）；再 `gh pr merge <PR 号> --squash --match-head-commit <HEAD 的 sha>`，不先合进最新的 main、不再等一遍 CI（乐观合并，第 5 节）；成功后每 30 秒 `gh pr view <PR 号> --json state --jq .state` | `state` 是 `MERGED`；`git log origin/main --format=%s` 里有以 `[<id>]` 开头的标题 | `gh pr merge` 失败后查到 PR 和 main 有冲突（`gh pr view <PR 号> --json mergeable` 是 `CONFLICTING`）：撤掉工作树和本地分支，从第 1 步重做（基于新的 main），PR 和远端分支留着。失败、没有冲突（多半是 GitHub 一时出错、合并状态还在算）：等 30 秒再查一次 PR，已经是 `MERGED` 就确认标题；不是就再试，连这次一共最多 `LANE_MERGE_TRIES`（5）次 | 重做 2 次还合不进去；5 次都没合进去；`gh pr merge` 成功后 10 分钟还不是 `MERGED`；PR 被人关了；main 红了 90 分钟还没修好：标 blocked。合并了但标题不对：退出码 5 |
+| 7 | 等 CI：每 30 秒 `gh pr checks <PR 号> --required --json name,bucket`（先确认 PR 头上的提交 = 本地 HEAD），只看除 `cubic-review` 外的 12 项（它在第 8 步之后才可能变绿） | 列出的每项 `bucket` 都是 `pass` 或 `skipping` | 有 `fail` 或 `cancel`：先看 main 是不是红的（`main_red`：`gh run list --workflow ci.yml --branch main --event push --status completed --limit 20 --json conclusion,databaseId,attempt`，去掉 `cancelled` 之后最新那条是 `failure`、`timed_out` 或 `startup_failure`；它的 `attempt` 是 1 就 `gh run rerun <databaseId> --failed` 一次，报错不管）。是：PR 的 CI 测的是“PR 合进当时的 main”，红的可能不是这张卡；每 30 秒看一次，等 main 变绿，再 `git merge --no-edit origin/main`、`git push -q origin HEAD:task/<id>`，CI 重跑，不算一轮。不是：取失败日志（第 4 节）作附件，新开 pi 会话 `<id>-ci-<轮>`，只改 `owns`；本地检查（同第 5 步，不数行数）过了才提交 `[<id>] fix: ci 第 <轮> 轮` 并推送；本地没过就在同一个会话里再喂一次本地日志 | 3 轮还红；一轮里修两次本地都不过；90 分钟跑不完；main 红了 90 分钟还没修好：标 blocked |
+| 8 | 读 Cubic：12 项非 review checks 全绿后，在 PR 评论一次 `@cubic-dev-ai review this PR`（不要每次 push 触发），等 `cubic-dev-ai[bot]` 在 `commit_id == head` 的 review；在 PR 留一条非机器人评论写明确认审查并逐条决定（修/不修理由）；每条行内评论都要在线程里回复或由新提交修掉 | `cubic-review` 变绿（它检查真实 Cubic 审查和每条行内发现有线内回复） | 没有真实审查（额度用完 / 没触发 / 失败）：先触发 Cubic 一次/修好额度，等不到就标 blocked，**不许合并**。有行内发现：作附件新开 pi 会话 `<id>-fix-<轮>` 修；提交 `[<id>] fix: cubic 第 <轮> 轮`、推送；等 12 项非 review checks 重新全绿后，对新 head 再评论一次 `@cubic-dev-ai review this PR` | 3 轮还有评论；30 分钟等不到真实审查：标 blocked |
+| 9 | 前置条件：`cubic-review` 已绿（真实 Cubic 审查 + 确认评论 + 每条行内发现已回复/修掉）；main 的 CI 红着先等它变绿（同第 7 步的 `main_red`，最多 90 分钟）；再 `gh pr merge <PR 号> --squash --match-head-commit <HEAD 的 sha>`，不先合进最新的 main、不再等一遍 CI（乐观合并，第 5 节）；成功后每 30 秒 `gh pr view <PR 号> --json state --jq .state` | `state` 是 `MERGED`；`git log origin/main --format=%s` 里有以 `[<id>]` 开头的标题 | `gh pr merge` 失败后查到 PR 和 main 有冲突（`gh pr view <PR 号> --json mergeable` 是 `CONFLICTING`）：撤掉工作树和本地分支，从第 1 步重做（基于新的 main），PR 和远端分支留着。失败、没有冲突（多半是 GitHub 一时出错、合并状态还在算）：等 30 秒再查一次 PR，已经是 `MERGED` 就确认标题；不是就再试，连这次一共最多 `LANE_MERGE_TRIES`（5）次 | 重做 2 次还合不进去；5 次都没合进去；`gh pr merge` 成功后 10 分钟还不是 `MERGED`；PR 被人关了；main 红了 90 分钟还没修好：标 blocked。合并了但标题不对：退出码 5 |
 | 10 | `git worktree remove --force <工作树>`；`git branch -D task/<id>`；`git fetch -q --prune origin`；`python3 -I tools/plan.py next --from-git --lanes 8` | 退出码 0 | 退出码 1，留给人清理（故障表第 1 行） | 不升级 |
 
 推送的写法（第 6、7、8 步和标 blocked 时都用）：
@@ -231,8 +232,8 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 - 任务卡（`plan.py card` 的输出）用文件传，放进系统提示：pi 自动压缩上下文时它不会被摘要掉。
 - 卡的 `owns` 和 `tests` 涉及的每个包，如果包目录下有 `AGENTS.md`（例如 `crates/agent-kernel/AGENTS.md`），各加一个 `--append-system-prompt`。仓库根的 `AGENTS.md`、`CLAUDE.md` 由 pi 自己从当前目录读到（没传 `-nc`）。
 - `--provider`、`--model` 按卡的 `tier` 取：cheap 用 `LANE_PROVIDER`、`LANE_MODEL`；strong 用 `LANE_STRONG_PROVIDER`、`LANE_STRONG_MODEL`。
-- `@<附件>` 只在重试和修复时有（上一次的检查日志、CI 日志、Bugbot 评论）。
-- 会话名：红 `red`；绿 `green`；修 CI 第 n 轮 `ci-<n>`；修 Bugbot 第 n 轮 `bugbot-<n>`。重试用同一个会话名，pi 接着同一个会话。
+- `@<附件>` 只在重试和修复时有（上一次的检查日志、CI 日志、Cubic 评论）。
+- 会话名：红 `red`；绿 `green`；修 CI 第 n 轮 `ci-<n>`；修 Cubic 第 n 轮 `bugbot-<n>`。重试用同一个会话名，pi 接着同一个会话。
 
 提示里的占位符由 `lane.sh` 填：
 
@@ -342,7 +343,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 
 `<这一轮的说明>` 两种：
 - 第 7 步：`CI 有检查没过。附上的文件是这一版失败的 job 的日志（gh run view --log-failed 的输出）。`
-- 第 8 步：`评审机器人 Bugbot 在 PR 上留了行内评论。附上的文件里每条评论一段：先是文件和行号，再是评论原文。逐条看，是真问题就改掉。`
+- 第 8 步：`评审机器人 Cubic 在 PR 上留了行内评论。附上的文件里每条评论一段：先是文件和行号，再是评论原文。逐条看，是真问题就改掉。`
 
 模型写了 `<会话目录>/blocked.md`（非空）= 它认为卡里有说不清的地方。脚本每次 pi 退出后先查这个文件，有就标 blocked，正文附上它。
 
@@ -393,13 +394,13 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 | `LANE_PI_TIMEOUT` | `3600` | 一次 pi 运行的上限（秒） |
 | `LANE_CMD_TIMEOUT` | `1800` | 一条 cargo 命令的上限（秒） |
 | `LANE_CI_TIMEOUT` | `5400` | 等一轮 CI 的上限（秒）；第 7 步等 main 的 CI 变绿也用这个上限 |
-| `LANE_BUGBOT_TIMEOUT` | `1800` | 等 Bugbot 看完一版的上限（秒） |
+| `LANE_BUGBOT_TIMEOUT` | `1800` | 等 Cubic 看完一版的上限（秒） |
 | `LANE_MERGE_TIMEOUT` | `600` | 第 9 步 `gh pr merge` 成功之后，等 PR 变成已合并的上限（秒） |
 | `LANE_MERGE_TRIES` | `5` | 第 9 步最多试几次 `gh pr merge`（失败多半是 GitHub 一时出错、合并状态还在算；有冲突不再试，退出码 4） |
 | `LANE_POLL` | `30` | 轮询 GitHub 的间隔（秒） |
 | `LANE_STEP_TIMEOUTS` | `900 300 14400 120 21600 900 21600 32400 10800 600` | 第 1 到 10 步各自的上限（秒） |
 | `LANE_RED_RETRIES` | `2` | 红做得不对时再试几次 |
-| `LANE_FIX_ROUNDS` | `3` | 绿、CI、Bugbot 各自最多喂回几轮 |
+| `LANE_FIX_ROUNDS` | `3` | 绿、CI、Cubic 各自最多喂回几轮 |
 | `LANE_REDO_MAX` | `2` | 第 9 步和 main 有冲突（退出码 4）后从第 1 步重做的次数上限 |
 | `LANE_FROM_STEP` | `1` | 从第几步开始（处理完 blocked 之后接着跑） |
 | `LANE_FMT_CMD` | `cargo fmt --all -- --check` | 格式检查；和 `16-ci-and-gates.md#ci` 不一致时照 CI 改 |
@@ -422,7 +423,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 
 ---
 
-## 4 读 CI 和 Bugbot {#ci-bugbot}
+## 4 读 CI 和 Cubic {#ci-bugbot}
 
 在工作树里跑。`{owner}`、`{repo}` 是 gh 的占位符，原样写，gh 自己换成当前仓库。
 
@@ -458,41 +459,42 @@ gh run view <databaseId> --log-failed
 
 - `lane.sh` 每个失败的 run 取末尾 400 行喂给模型。一个失败的 run 都找不到（失败的不是 Actions，或者被取消了）：改附 `gh pr checks <PR 号> --required` 的输出。
 
-Bugbot 的行内评论：
+Cubic 的行内评论：
 
 ```sh
 # 全部
 gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/comments?per_page=100' \
-  --jq '.[] | select(.user.login == "cursor[bot]")'
+  --jq '.[] | select(.user.login == "cubic-dev-ai[bot]")'
 # 只看它对这一版（<sha>）留的：lane.sh 喂给模型的就是这些
 gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/comments?per_page=100' \
-  --jq '.[] | select(.user.login == "cursor[bot]" and .original_commit_id == "<sha>") | {path, line: (.original_line // .line), body}'
+  --jq '.[] | select(.user.login == "cubic-dev-ai[bot]" and .original_commit_id == "<sha>") | {path, line: (.original_line // .line), body}'
 ```
 
-Bugbot 看完这一版没有：
+Cubic 看完这一版没有：
 
 ```sh
 # 它的检查项
 gh api 'repos/{owner}/{repo}/commits/<sha>/check-runs?per_page=100' \
-  --jq '.check_runs[] | select(.name == "Cursor Bugbot") | {status, conclusion}'
+  --jq '.check_runs[] | select(.name == "cubic · AI code reviewer") | {status, conclusion}'
 # 它的审查
 gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/reviews?per_page=100' \
-  --jq '.[] | select(.user.login == "cursor[bot]") | {commit_id, state, body}'
+  --jq '.[] | select(.user.login == "cubic-dev-ai[bot]") | {commit_id, state, body}'
 ```
 
 判据：
-- 看完了 = 有一条 `cursor[bot]` 的审查 `commit_id` 等于 `<sha>`、正文带 `<!-- BUGBOT_REVIEW -->` 且不含 `couldn't run` / 用量上限这类失败文案。只是检查项 `completed` 不够；检查项 `skipping`、正文是 `Bugbot couldn't run - usage limit reached`、或者根本没有审查，都算“没看”，**不许合并**。两样都没有就每 30 秒再查；`bugbot-review` 作业最多等 25 分钟。
-- 审查之后要有一条非机器人 PR 评论，写明已看 Bugbot 审查并对发现作出决定（修 / 不修的理由）。这条评论是给人核对的记录；机器门禁 `bugbot-review` 校验真实审查和每条行内发现的线内回复。
-- 没处理的评论 = `cursor[bot]` 的行内评论里 `original_commit_id` 等于 `<sha>`、且线程里没有非机器人回复的那些。每条都要在线程里回复：修了给提交，不修给具体理由。旧版本上的评论不算：它们在前几轮已经喂给模型处理过。
-- Bugbot 自己的检查项结论不作判据：`neutral` 是“有发现”时的默认结论；`Cursor Bugbot` 不设必过。拦合并的是 `bugbot-review`（仓库设置里必过）。
-- 没发现问题时，`cursor[bot]` 的审查正文是 `Bugbot reviewed your changes and found no bugs!`（或 `found no new issues!`）。有发现时，每条行内评论以 `### <标题>` 开头，带严重程度（例如 `**High Severity**`）和 `<!-- BUGBOT_BUG_ID: <uuid> -->` 这样的标记。
-- 机器人账号发的 `bugbot run`、`cursor review` 不算数，跑道不发。要手动让它重审，由人在 PR 下评论 `bugbot run`。
+- 看完了 = 有一条 `cubic-dev-ai[bot]` 的审查 `commit_id` 等于 `<sha>`，正文不是失败/额度不足文案。只是检查项 `completed` 不够；`skipping`、`Cubic couldn't run` / `usage limit` 或根本没有审查，都算“没看”，**不许合并**。
+- 触发方式：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后，在 PR 评论 **一次** `@cubic-dev-ai review this PR`，再只重跑 `cubic-review` 这个 job（不要重跑整套 CI，不要每次 push 触发）。等不到或额度用完先报 Harry。
+- 审查之后要有一条非机器人 PR 评论，写明已看 Cubic 审查并对发现作出决定（修 / 不修的理由）。机器门禁 `cubic-review` 校验真实审查和每条行内发现的线内回复。
+- 没处理的评论 = `cubic-dev-ai[bot]` 的行内根评论里 `original_commit_id` 等于 `<sha>`、且线程里没有非机器人回复的那些。每条都要在线程里回复：修了给提交，不修给具体理由。旧版本上的评论不算：它们在前几轮已经喂给模型处理过。
+- 没发现问题时，Cubic 的审查正文会给出 0 issues found / no issues 的结果；有发现时，每条行内评论以 `P1:` / `P2:` 等优先级开头，可能带 `<!-- metadata:{"confidence":<数字>} -->`。
+- cubic.yaml 里 `resolve_threads_when_addressed: false`，Cubic 不会自动解决线程；必须逐条回复。
+- 额度：仓库是 private，Cubic Starter 免费约 20 次 PR review/月/org；每次只对最终 head 触发一次，超限前先问 Harry（可升级 Team 或评估替代方案）。
 
 ---
 
 ## 5 合并和清理 {#merge}
 
-合并只有一种方式：乐观合并。PR 自己的必过检查全绿（第 7、8 步）就合，不先合进最新的 main、不再等一遍 CI。必过检查里包含 `bugbot-review`：没有真正的 Cursor Bugbot 审查（这一版）、或还有未回复的 Bugbot 行内发现，这一项都是红的，**不许合并**。“Bugbot couldn't run - usage limit reached”、`skipping`、没有审查记录，都不是审过。不用 merge queue：个人名下的仓库没有这一项（1.1 开头），有 merge queue 的仓库上这套做法照样能用。
+合并只有一种方式：乐观合并。PR 自己的必过检查全绿（第 7、8 步）就合，不先合进最新的 main、不再等一遍 CI。必过检查里包含 `cubic-review`：没有真正的 Cubic 审查（这一版）、或还有未回复的 Cubic 行内发现，这一项都是红的，**不许合并**。“Cubic couldn’t run / usage limit”、`skipping`、没有审查记录，都不是审过。不用 merge queue：个人名下的仓库没有这一项（1.1 开头），有 merge queue 的仓库上这套做法照样能用。
 
 `lane.sh` 第 9 步：
 1. main 的 CI 红着先不合（3.1 第 7 步的 `main_red`；第一次尝试红的先让它重跑一次失败的作业），每 30 秒看一次，等它变绿，最多 90 分钟，超时标 blocked。理由：`push` 的那遍只测最新的 main，红着还往上合，红的区间越拉越长，越难找出是哪张卡弄红的。
@@ -514,11 +516,11 @@ gh api --paginate 'repos/{owner}/{repo}/pulls/<PR 号>/reviews?per_page=100' \
 
 GitHub issue 只能按下面的条件关，不能凭“PR 合了就关”或“代码看着好了”关：
 
-1. 修复该 issue 的 PR 必须有**真正的 Cursor Bugbot 审查**（这一版的 `cursor[bot]` review 正文带 `BUGBOT_REVIEW`，不是 `couldn't run` / `skipping`）。Bugbot 没审过的 PR 不能作为关 issue 的证据。
+1. 修复该 issue 的 PR 必须有**真正的 Cubic 审查**（这一版的 `cubic-dev-ai[bot]` review，`commit_id == head`，不是失败/额度/skipping）。Cubic 没审过的 PR 不能作为关 issue 的证据。
 2. 审查里每一条发现都要有线内回复（修了给提交，不修给理由），且有一条非机器人评论确认看过并写明决定。
-3. 关 issue 时（PR 正文的 `Fixes #<号>` 链接到合并，或手动 `gh issue close`）附一句证据：修复 PR 号、head sha、Bugbot 审查的 requestId/结论、每条发现的处理结果。
-4. 没有修复 PR、或修复 PR 没有真实 Bugbot 审查的 issue，保持 open，不得关闭；由 owner 明示“不需要修”才可关，并写明理由。
-5. 历史遗留（Bugbot 激活之前合并且没有真实 Bugbot 审查的 PR / 关掉的 issue）：在专门的跟踪 issue 里记录人工审计结论，不补发“已审”声明。
+3. 关 issue 时（PR 正文的 `Fixes #<号>` 链接到合并，或手动 `gh issue close`）附一句证据：修复 PR 号、head sha、Cubic 审查的 requestId/结论、每条发现的处理结果。
+4. 没有修复 PR、或修复 PR 没有真实 Cubic 审查的 issue，保持 open，不得关闭；由 owner 明示“不需要修”才可关，并写明理由。
+5. 历史遗留（Cubic 激活之前合并且没有真实 Cubic 审查的 PR / 关掉的 issue）：在专门的跟踪 issue 里记录人工审计结论，不补发“已审”声明。
 
 - 第 7 步合进修好的 main 时不用 `gh pr update-branch`，也不 rebase：在本地合 main 再推，不改写已有的提交。`check_tdd.py` 照样成立（它用 `git diff-tree` 看每个提交改了什么，合并提交不列文件，等于不查）；`check_paths.py` 也照样成立（它比的是三个点的 diff，从分叉点算起）；最后反正是 squash。
 
@@ -608,10 +610,10 @@ done
 | 情况 | 怎么发现的 | 在第几步 |
 |---|---|---|
 | 卡里有歧义：说不清、互相矛盾、照写编不过 | 模型写了 `<会话目录>/blocked.md` | 3、5、7、8 |
-| 要改测试：红提交之后发现测试写错；Bugbot 说测试错；绿不改测试过不了 | 模型写了 `blocked.md`（提示里要它这样做）；或轮数用完 | 5、7、8 |
+| 要改测试：红提交之后发现测试写错；Cubic 说测试错；绿不改测试过不了 | 模型写了 `blocked.md`（提示里要它这样做）；或轮数用完 | 5、7、8 |
 | 要碰冻结文件或别的卡的文件 | 脚本撤销越界改动并喂回；模型写了 `blocked.md`，或轮数用完 | 3、5、7、8 |
 | 红做了 3 次不对 | 判据（3.1 第 3 步） | 3 |
-| 3 轮修不好：绿、CI、Bugbot | 判据（3.1 第 5、7、8 步） | 5、7、8 |
+| 3 轮修不好：绿、CI、Cubic | 判据（3.1 第 5、7、8 步） | 5、7、8 |
 | 集成卡的测试不过（别的卡有 bug） | 模型写了 `blocked.md`，或红的判据没过 | 3 |
 | 出卡失败（`!! 缺`、`plan.py check` 没过） | 第 2 步的判据 | 2 |
 | 第 9 步和 main 有冲突，从第 1 步重做 2 次还合不进去 | 第 9 步 | 9 |
@@ -663,9 +665,9 @@ gh pr list --label blocked --json number,title,headRefName
 | 原因 | 做法 |
 |---|---|
 | 卡或 spec 写错了 | 强模型开一个主干 PR 改 `docs/tasks/*.json` 或 `docs/04-spec/`（这些文件冻结，只有主干 PR 能改）。合并后关掉 blocked 的 PR：`gh pr close <PR 号> --delete-branch`；删掉跑道上的工作树和本地分支（第 5 节清理命令）。这张卡会被重新取到 |
-| 实现能修好 | 强模型在原来的工作树里只改 `owns` 的文件，提交 `[<id>] fix: <说明>`，推送。然后 `gh pr edit <PR 号> --remove-label blocked`；`gh pr ready <PR 号>`；`LANE_DIR=<原跑道目录> LANE_FROM_STEP=7 <基准检出>/tools/lane.sh <id>`（接着等 CI、读 Bugbot、合并、清理） |
+| 实现能修好 | 强模型在原来的工作树里只改 `owns` 的文件，提交 `[<id>] fix: <说明>`，推送。然后 `gh pr edit <PR 号> --remove-label blocked`；`gh pr ready <PR 号>`；`LANE_DIR=<原跑道目录> LANE_FROM_STEP=7 <基准检出>/tools/lane.sh <id>`（接着等 CI、读 Cubic、合并、清理） |
 | 测试要改 | 两次提交要重做，否则 CI 的 `check_tdd.py` 不过（之后的提交不许动测试）。命令见下 |
-| Bugbot 误报 | 在 PR 里回一条说明，把那条评论标成已解决；`gh pr edit <PR 号> --remove-label blocked`；`gh pr ready <PR 号>`；`LANE_DIR=<原跑道目录> LANE_FROM_STEP=9 <基准检出>/tools/lane.sh <id>` |
+| Cubic 误报 | 在 PR 里回一条说明，把那条评论标成已解决；`gh pr edit <PR 号> --remove-label blocked`；`gh pr ready <PR 号>`；`LANE_DIR=<原跑道目录> LANE_FROM_STEP=9 <基准检出>/tools/lane.sh <id>` |
 | 集成卡发现别的卡有 bug | 强模型另开一张修复卡：写成 `trunk: true`（出 bug 的文件已经归原来的卡，普通卡不能再认领它），走主干 PR。修好合并后，关掉集成卡的 blocked PR，删工作树和分支，集成卡会被重新取到 |
 
 测试要改时重做两次提交（在原来的工作树里）：
@@ -846,7 +848,7 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 判据：
 - 上面每条命令退出码 0。`plan.py check` 没有“没人管”“不知道哪个 PR 建的”“两个 PR 都说自己建”这几类报错。
 - `cargo test --workspace` 全绿：主干上不留红的测试，规则的测试入口文件由各自的任务卡在红提交里加。
-- CI 全绿（第 4 节命令），Bugbot 的评论由强模型自己看、自己改。
+- CI 全绿（第 4 节命令），Cubic 的评论由强模型自己看、自己改。
 - 骨架 PR 加了 `tests/data/` 下的数据时，要 owner 批准（CODEOWNERS）。
 - 合并：先合进最新的 main、推送、等 CI 再绿一遍（骨架 PR 不走乐观合并，第 5 节），再 `gh pr merge <PR 号> --squash --match-head-commit <sha>`。确认标题（第 5 节）。之后跑道循环自动开始取这个 phase 的卡。
 
@@ -867,10 +869,10 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 | 9 | 第 5 步 clippy 或 fmt 报的是 `owns` 以外的文件 | main 本身不干净（别的 PR 绕过了 CI） | 所有跑道都会撞上。停跑道，强模型开主干 PR 修 main |
 | 10 | 第 5 步“新增 N 行，超过上限” | 卡切得太大，或模型写得啰嗦 | 3 轮不行就 blocked，强模型把卡拆开 |
 | 11 | 第 7 步一直等不到检查（输出一直为空），90 分钟后 blocked | 分支保护没设必过检查；workflow 没在 `pull_request` 上触发 | 查 1.1 第 4、9 项 |
-| 12 | 第 7 步红的是 `check_paths.py` 或 `check_tdd.py` | 有人往分支上多推了提交；或者 Bugbot 的 Autofix 往分支推了提交 | 查 `git log origin/main..HEAD`；关掉 Autofix（1.1 第 11 项）；按第 7 节“测试要改”的命令重做两次提交 |
+| 12 | 第 7 步红的是 `check_paths.py` 或 `check_tdd.py` | 有人往分支上多推了提交；或者 Cubic 的 Autofix 往分支推了提交 | 查 `git log origin/main..HEAD`；关掉 Autofix（1.1 第 11 项）；按第 7 节“测试要改”的命令重做两次提交 |
 | 13 | 第 7 步同一个检查时红时绿（不稳的测试） | 测试依赖时间或顺序 | `lane.sh` 不自动重跑，重跑到绿也不算数。模型在 `owns` 里修不好就写 `blocked.md` 或用完轮数，标 blocked。强模型修掉不稳的测试（要改测试，走第 7 节“测试要改”那一行） |
-| 14 | 第 8 步 30 分钟等不到 Bugbot | 仓库没接 Bugbot；机器账号开的 PR 撞了 Bugbot 的次数上限；PR 太大被跳过（Bugbot 会留一条普通评论要求拆分） | 看 Cursor 控制台和 PR 的普通评论。处理完 `LANE_FROM_STEP=8` 接着跑 |
-| 15 | 第 8 步模型认为 Bugbot 的评论不对，写了 `blocked.md` | Bugbot 误报 | 第 7 节“Bugbot 误报”那一行 |
+| 14 | 第 8 步等不到 Cubic | 仓库没装 Cubic App；免费额度 20 次/月用完；PR 太大被跳过 | 看 Cubic 控制台/额度；处理完 `LANE_FROM_STEP=8` 接着跑 |
+| 15 | 第 8 步模型认为 Cubic 的评论不对，写了 `blocked.md` | Cubic 误报 | 第 7 节“Cubic 误报”那一行 |
 | 16 | `lane.sh` 退出码 5 | squash 标题不是 PR 标题 | 改 1.1 第 2 项。已经合并的那张：在取卡命令里加 `--merged <id>`，直到 main 上有一个以 `[<id>]` 开头的提交 |
 | 17 | 编译报磁盘满 | 8 个编译目录越积越大 | 停那条跑道，删 `~/lanes/<n>/target` |
 | 18 | 编译被杀（退出码 137、日志里有 `signal: 9`） | 内存不够 | 降 `CARGO_BUILD_JOBS` 或少开几条跑道 |
@@ -897,11 +899,11 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 | 合并整条路（第 5 节）和 `lane.sh` 本身 | 没在真仓库上跑过。`gh pr merge` 的 `--squash`、`--match-head-commit` 对着 gh 的源码核过。第 1、3、5、7、9 步的各条分支（main 红时不开工、等 main 变绿、重跑一次失败的作业、合并失败重试、冲突、合并了但命令报错、别的卡的桩、自己留的桩）用 `bash tools/lane_sim/run.sh` 在本机走过，20 个场景全过（本地裸仓库加假的 `gh`、`pi`、`cargo`）；故意改坏 `lane.sh` 的三处，对应场景都报 FAIL。shellcheck 只剩中文引号和单引号里的 `$` 两类提示，都是有意的。改了 `lane.sh` 就重跑它 | `raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/merge/merge.go` | 执行机装好后先用一张 S 号的 cheap 卡试跑，第一张卡合并时看 |
 | `gh run list --status completed --event push`、`gh pr view --json mergeable` | 官方手册有这些开关和字段；`mergeable` 刚推完时是 `UNKNOWN`，过一会儿才算出来（所以失败后先等 30 秒再查）；没实跑 | gh 手册（`gh run list`、`gh pr view`） | 第一张卡合并时看 |
 | `todo!()` 的 panic 信息格式和路径 | Rust 1.73 起是两行：`thread '<名字>' panicked at <文件>:<行>:<列>:`，下一行是 `not yet implemented`；工作区里的包，路径是相对工作区根的（cargo 在工作区根调 rustc）。`lane.sh` 也认绝对路径（去掉工作树前缀）。用一份手造的日志试过解析，没在真测试输出上跑过 | Rust 标准库 `todo!` 的文档 | 第一张撞上的卡 |
-| Bugbot 的检查项名 `Cursor Bugbot` | 只来自 Bugbot 文档；评审时在公开的样例 PR 上没读到检查项 | `cursor.com/docs/bugbot.md`（现在跳转到 `docs.grok.com/build/agents-window/bugbot.md`，页面品牌写的是 Grok Build） | 第一张卡的 PR 上跑第 4 节的命令 |
-| Bugbot 的审查 `commit_id` 等于它看的那一版、行内评论的 `original_commit_id` 等于那一版 | 字段是 GitHub 的标准字段；Bugbot 这样填是推断 | 评审时读过的公开样例 PR 只核了评论人和正文格式 | 第一张卡的 PR 上跑第 4 节的命令 |
-| Bugbot 的增量审查会不会对没修好的旧问题再评一次 | 文档有 `review.incremental`，没说旧问题怎么处理；也没说修好后会不会自动标成已解决 | Bugbot 文档 | 试跑时故意不修一条，看下一版有没有再评 |
-| 机器账号开的 PR 算不算“机器人作者的 PR”（Bugbot 对这类 PR 有每团队的次数上限，数字没写） | 没核 | Bugbot 文档 | 看 Cursor 控制台的用量 |
-| Bugbot 的价格、PR 大小上限的数字 | 文档没写数字 | Bugbot 文档 | owner 看 Cursor 的定价页 |
+| Cubic 的检查项名 `Cubic` | 只来自 Cubic 文档；评审时在公开的样例 PR 上没读到检查项 | `cursor.com/docs/bugbot.md`（现在跳转到 `docs.grok.com/build/agents-window/bugbot.md`，页面品牌写的是 Grok Build） | 第一张卡的 PR 上跑第 4 节的命令 |
+| Cubic 的审查 `commit_id` 等于它看的那一版、行内评论的 `original_commit_id` 等于那一版 | 字段是 GitHub 的标准字段；Cubic 这样填是推断 | 评审时读过的公开样例 PR 只核了评论人和正文格式 | 第一张卡的 PR 上跑第 4 节的命令 |
+| Cubic 的增量审查会不会对没修好的旧问题再评一次 | 文档有 `review.incremental`，没说旧问题怎么处理；也没说修好后会不会自动标成已解决 | Cubic 文档 | 试跑时故意不修一条，看下一版有没有再评 |
+| 机器账号开的 PR 算不算“机器人作者的 PR”（Cubic 对这类 PR 有每团队的次数上限，数字没写） | 没核 | Cubic 文档 | 看 Cursor 控制台的用量 |
+| Cubic 的价格、PR 大小上限的数字 | 文档没写数字 | Cubic 文档 | owner 看 Cursor 的定价页 |
 | “需要 Code Owners 批准”在批准数为 0 时的行为 | 没核 | 无 | owner 建分支保护时试一个改了 `tests/data/` 的 PR |
 | 机器账号细粒度令牌的权限够不够（加标签、合并、推工作流文件、重跑失败的作业） | 没核 | 无 | 第一张卡跑完看有没有 403。重跑失败的作业看不到 403（`lane.sh` 不留它的输出）：main 第一次红时看那遍运行有没有第 2 次尝试（`attempt` 是 2）；跑道日志里同一个运行号反复出现“重跑一次失败的作业”，就是没重跑成 |
 | `gh pr ready --undo`（把 PR 转回草稿） | 手册写“要看账户的套餐支不支持”；不支持时 `lane.sh` 忽略这一步的失败，只加 `blocked` 标签 | `cli.github.com/manual/gh_pr_ready` | 第一次标 blocked 时看 |

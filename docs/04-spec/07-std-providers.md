@@ -27,7 +27,7 @@
 | `tests/data/sse/doc_*.sse`、`doc_*.json` | 样板流和期望结果（冻结的测试数据） | 冻结 |
 | `testkit/fake_server.rs` | 假模型服务器（冻结的真实现） | 冻结 |
 
-真机对照另有一张 `strong` 卡 P1-S29（要花钱，owner 批准后才做）。
+真机对照另有一张 `strong` 卡 P1-S29（要花钱，自己准备 key 才做；本地用自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY` 跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，或在 GitHub Actions 自己 fork 手动触发 `.github/workflows/manual.yml` 的 `provider-live` 作业并配置自己的 `g1-manual` environment secrets；录下的流从该次运行的 artifact 取回）。
 
 ### 0.2 一次调用怎么走 {#providers-flow}
 

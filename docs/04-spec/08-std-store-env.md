@@ -966,10 +966,6 @@ pub struct JsonlLine {
 ///
 /// 七个方法各一行，转调 `jsonl_log`（建、追加、读、列）、`jsonl_lock`（上锁）、`jsonl_blobs`（内容块）；文件名、行的编码、
 /// 扫描日志在 `jsonl_line`。
-#[allow(
-    dead_code,
-    reason = "骨架：jsonl_log、jsonl_lock、jsonl_blobs 补上之后读这些字段"
-)]
 pub struct JsonlStore {
     /// 会话目录。
     pub(crate) dir: PathBuf,

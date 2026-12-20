@@ -1587,9 +1587,9 @@
         },
         {
           "name": "rails_g1",
-          "given": "上面三条做完",
-          "when": "`sh tools/check_rails.sh --gate g1`",
-          "then": "退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = \"allow\"`；版本是 `0.1.x`"
+          "given": "上面三条做完；`.github/workflows/manual.yml` 已合入 main",
+          "when": "在发版分支上手动触发 GitHub Actions 的 `manual` workflow 的 `rails-g1` 作业（`gh workflow run manual.yml --ref <发版分支> -f job=rails-g1`；它跑 `sh tools/check_rails.sh --gate g1`）",
+          "then": "该作业绿/退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = \"allow\"`；版本是 `0.1.x`；把这次运行的链接贴进发版 PR 的正文"
         },
         {
           "name": "lights_present",
@@ -1628,7 +1628,7 @@
         "R1-14",
         "R1-17"
       ],
-      "notes": "主干卡、没有自己的测试：`red_cmd`、`green_cmd` 借 A1 那条当冒烟。改的文件里有冻结的 `Cargo.toml`、`Cargo.lock`、`crates/agent-std/src/store/jsonl.rs`，所以是主干卡（强模型做，不查两次提交）。G1 不冻结。成绩表那一条要 owner 先批准花钱；没批准之前这张卡停在这一条，开标 `blocked` 的草稿 PR 写明。"
+      "notes": "主干卡、没有自己的测试：`red_cmd`、`green_cmd` 借 A1 那条当冒烟。改的文件里有冻结的 `Cargo.toml`、`Cargo.lock`、`crates/agent-std/src/store/jsonl.rs`，所以是主干卡（强模型做，不查两次提交）。G1 不冻结。`rails_g1` 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（`-f job=rails-g1`）并把运行链接贴进 PR（该工作流必须先合入 main）。成绩表那一条要 owner 先批准花钱；没批准之前这张卡停在这一条，开标 `blocked` 的草稿 PR 写明。"
     }
   ]
 }

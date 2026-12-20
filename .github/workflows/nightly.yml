@@ -1,0 +1,118 @@
+# Nightly jobs. Not a required check and never blocks a merge.
+# explore runs every night and needs no key. a1-live and evals call the real model and cost money:
+# they run only when the repository variable NIGHTLY_LIVE is 'true', which the owner sets after approving the spend.
+name: nightly
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  explore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: explore the reference model in full
+        working-directory: model
+        run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
+
+  a1-live:
+    if: ${{ vars.NIGHTLY_LIVE == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install the pinned toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: build openagent
+        run: cargo build --release --locked -p agent-cli
+      - name: A1 with the real model
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          root=$(mktemp -d)
+          mkdir -p "$root/home" "$root/work"
+          printf 'hello\n' > "$root/work/notes.txt"
+          cd "$root/work"
+          OPEN_AGENT_HOME="$root/home" timeout 600 "$GITHUB_WORKSPACE/target/release/openagent" \
+            -p "read notes.txt" --session-id a1 --model deepseek-flash < /dev/null
+          python3 -I -B - "$root/home/sessions/a1.jsonl" <<'EOF'
+          import json, sys
+          events = []
+          with open(sys.argv[1], encoding="utf-8") as f:
+              for line in f:
+                  if line.strip():
+                      events += json.loads(line)["events"]
+          bodies = [e["body"] for e in events]
+          calls = [b["id"] for body in bodies if body["type"] == "AssistantMessage"
+                   for b in body["content"] if b["type"] == "ToolCall" and b["name"] == "read"]
+          done = [body["call"] for body in bodies if body["type"] == "ToolResult" and body["status"] == "Ok"]
+          assert calls, "the model never called read"
+          assert any(call in done for call in calls), "no read call ended Ok"
+          assert not any(body["type"] == "Suspended" for body in bodies), "the session stopped"
+          print("A1 live: ok")
+          EOF
+
+  evals:
+    if: ${{ vars.NIGHTLY_LIVE == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install the pinned toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: build openagent
+        run: cargo build --release --locked -p agent-cli
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: install pi
+        run: |
+          npm install -g @earendil-works/pi-coding-agent@1.9.0
+          pi --version
+      - name: every check fails before an agent runs
+        run: |
+          EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh basic | tee "$RUNNER_TEMP/none.txt"
+          grep -Eqx 'total 0/[0-9]+' "$RUNNER_TEMP/none.txt"
+      - name: openagent and pi on evals/basic
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          EVAL_AGENT=openagent OPENAGENT="$GITHUB_WORKSPACE/target/release/openagent" sh evals/run.sh basic | tee "$RUNNER_TEMP/openagent.txt"
+          EVAL_AGENT=pi sh evals/run.sh basic | tee "$RUNNER_TEMP/pi.txt"
+          ours=$(sed -n 's|^total \([0-9]*\)/[0-9]*$|\1|p' "$RUNNER_TEMP/openagent.txt")
+          theirs=$(sed -n 's|^total \([0-9]*\)/[0-9]*$|\1|p' "$RUNNER_TEMP/pi.txt")
+          {
+            echo '| task | openagent | pi |'
+            echo '|---|---|---|'
+            paste -d ' ' "$RUNNER_TEMP/openagent.txt" "$RUNNER_TEMP/pi.txt" | awk '{print "| " $1 " | " $2 " | " $4 " |"}'
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ $((ours * 10)) -ge $((theirs * 9)) ]

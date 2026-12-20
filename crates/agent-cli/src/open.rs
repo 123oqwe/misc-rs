@@ -7,11 +7,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use agent_runtime::{Diagnostics, Registry, Runtime, Session, SessionId};
+use agent_runtime::{
+    AskMode, Diagnostics, EnvSecrets, IdGen, Labels, Limits, Names, Overrides, RandomIds, Registry,
+    RegistryError, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, Session, SessionConfig,
+    SessionId, StoreError, SystemClock, TruncateLimits,
+};
 use agent_std::config::Config;
 
-use crate::args::Args;
-use crate::errors::Failure;
+use crate::args::{cost_micros, Args};
+use crate::errors::{self, Failure};
+use crate::exit::Exit;
 
 /// `load` 的结果（`11-cli.md#open` 第 4 到 7 步）：读好的配置和名字表。`cfg.warnings` 留在里面，由 `run.rs` 打印。
 pub struct Loaded {
@@ -51,15 +56,64 @@ pub fn load(
     home: Option<&Path>,
     args: &Args,
 ) -> Result<Loaded, Failure> {
-    let _ = (global, project, cwd, home, args);
-    todo!()
+    let trusted = agent_std::config::layers::project_trusted(global, project)
+        .map_err(|error| errors::config(&error))?;
+    let layers = agent_std::config::layers::standard(global, project, trusted);
+    let cfg = agent_std::config::load(&layers, home).map_err(|error| errors::config(&error))?;
+    let session_dir = match &args.session_dir {
+        Some(dir) if dir.is_absolute() => dir.clone(),
+        Some(dir) => cwd.join(dir),
+        None => global.join("sessions"),
+    };
+    if let Err(error) = agent_runtime::os::create_private_dir(&session_dir) {
+        return Err(Failure::new(
+            format!(
+                "cannot create the session directory {}: {}",
+                agent_runtime::os::display_path(&session_dir),
+                error
+            ),
+            Exit::Usage,
+        ));
+    }
+    let mut registry = Registry::new();
+    if let Err(RegistryError::Duplicate { name }) =
+        agent_std::register(&mut registry, &cfg, &session_dir)
+    {
+        return Err(Failure::new(
+            format!("duplicate registration of '{name}'"),
+            Exit::Usage,
+        ));
+    }
+    Ok(Loaded {
+        global: global.to_path_buf(),
+        project: project.to_path_buf(),
+        trusted,
+        session_dir,
+        cfg,
+        registry,
+    })
 }
 
 /// 建运行时（`11-cli.md#open` 第 11 步）：名字表、模型表、提示词表交给运行时，时钟、编号、密钥用默认实现，`options` 从
 /// 配置里取。`diagnostics` 是 `--debug` 的诊断出口，没写是 `None`。`sessions` 用它建好再 `list("jsonl")`。
 pub fn runtime(loaded: Loaded, diagnostics: Option<Arc<dyn Diagnostics>>) -> Runtime {
-    let _ = (loaded, diagnostics);
-    todo!()
+    Runtime::new(RuntimeParts {
+        registry: loaded.registry,
+        models: loaded.cfg.models,
+        prompts: loaded.cfg.prompts,
+        clock: Arc::new(SystemClock),
+        ids: Arc::new(RandomIds),
+        secrets: Arc::new(EnvSecrets),
+        diagnostics,
+        options: RuntimeOptions {
+            ext: loaded.cfg.file.ext.clone(),
+            abort_grace_ms: 2000,
+            truncate: TruncateLimits {
+                max_lines: loaded.cfg.file.limits.tool_output_max_lines,
+                max_bytes: loaded.cfg.file.limits.tool_output_max_bytes,
+            },
+        },
+    })
 }
 
 /// 开或续会话（`11-cli.md#open` 第 8 到 12 步）：定权限档和 `ask`、查模型、算只读根，用 `runtime` 建运行时，再 `start`
@@ -70,6 +124,221 @@ pub async fn session(
     home: Option<PathBuf>,
     diagnostics: Option<Arc<dyn Diagnostics>>,
 ) -> Result<Opened, Failure> {
-    let _ = (loaded, args, home, diagnostics);
-    todo!()
+    let profile_name = args
+        .profile
+        .clone()
+        .or_else(|| loaded.cfg.file.profile.clone())
+        .unwrap_or_else(|| "default".to_string());
+    let profile = match loaded.cfg.profiles.get(&profile_name) {
+        Some(profile) => profile.clone(),
+        None => {
+            return Err(Failure::new(
+                format!(
+                    "unknown permission profile '{profile_name}' (see openagent list profiles)"
+                ),
+                Exit::Usage,
+            ))
+        }
+    };
+    let ask = profile.ask;
+    let tools: Vec<String> = ["bash", "edit", "read", "write"]
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    agent_std::config::profiles::check_tools(&profile_name, &profile, &tools, &loaded.cfg.mcp)
+        .map_err(|error| errors::config(&error))?;
+
+    let model_override = args.model.clone();
+    if let Some(name) = &model_override {
+        if loaded.cfg.models.get(name).is_none() {
+            return Err(Failure::new(
+                format!("unknown model '{name}' (see openagent list models)"),
+                Exit::Usage,
+            ));
+        }
+    }
+    let new_model = model_override.or_else(|| loaded.cfg.file.model.clone());
+    let start_model = match &new_model {
+        None => Err(Failure::new(
+            "no model selected: pass --model or set model in config.toml".to_string(),
+            Exit::Usage,
+        )),
+        Some(name) if loaded.cfg.models.get(name).is_none() => Err(Failure::new(
+            format!("unknown model '{name}' (see openagent list models)"),
+            Exit::Usage,
+        )),
+        Some(name) => Ok(name.clone()),
+    };
+
+    let mut ro_roots: Vec<PathBuf> = Vec::new();
+    add_ro_root(&mut ro_roots, &loaded.global.join("skills"));
+    if let Some(home) = &home {
+        add_ro_root(&mut ro_roots, &home.join(".agents/skills"));
+    }
+    if let (Ok(global), Ok(project)) = (
+        agent_runtime::os::real_path(&loaded.global),
+        agent_runtime::os::real_path(&loaded.project),
+    ) {
+        if global.starts_with(&project) {
+            add_ro_root(&mut ro_roots, &global);
+        }
+    }
+    if loaded.trusted {
+        add_ro_root(&mut ro_roots, &loaded.project.join(".open-agent"));
+        add_ro_root(&mut ro_roots, &loaded.project.join(".agents"));
+    }
+    add_ro_root(&mut ro_roots, &loaded.project.join(".git"));
+
+    let project = loaded.project.clone();
+    let session_dir = loaded.session_dir.clone();
+    let compactor = loaded
+        .cfg
+        .file
+        .compactor
+        .clone()
+        .unwrap_or_else(|| "summary".to_string());
+
+    let runtime = runtime(loaded, diagnostics);
+
+    let overrides = Overrides {
+        model: args.model.clone(),
+        ro_roots: ro_roots.clone(),
+        ask,
+    };
+
+    match (args.resume.as_deref(), args.session_id.as_deref()) {
+        (Some(id), _) => {
+            let id = SessionId(id.to_string());
+            let session = runtime
+                .open("jsonl", &id, overrides)
+                .await
+                .map_err(|error| errors::runtime(&error, &session_dir))?;
+            Ok(Opened {
+                runtime,
+                session,
+                id,
+                fresh: false,
+            })
+        }
+        (None, Some(id)) => {
+            let id = SessionId(id.to_string());
+            match runtime.open("jsonl", &id, overrides).await {
+                Ok(session) => Ok(Opened {
+                    runtime,
+                    session,
+                    id,
+                    fresh: false,
+                }),
+                Err(RuntimeError::Store(StoreError::NotFound { .. })) => {
+                    let cfg = session_config(
+                        SessionCfg {
+                            id: id.clone(),
+                            project,
+                            ro_roots,
+                            model: start_model?,
+                            profile: profile_name,
+                            compactor,
+                            ask,
+                        },
+                        args,
+                    );
+                    let session = runtime
+                        .start(cfg)
+                        .await
+                        .map_err(|error| errors::runtime(&error, &session_dir))?;
+                    Ok(Opened {
+                        runtime,
+                        session,
+                        id,
+                        fresh: true,
+                    })
+                }
+                Err(error) => Err(errors::runtime(&error, &session_dir)),
+            }
+        }
+        (None, None) => {
+            let id = RandomIds.session_id();
+            let cfg = session_config(
+                SessionCfg {
+                    id: id.clone(),
+                    project,
+                    ro_roots,
+                    model: start_model?,
+                    profile: profile_name,
+                    compactor,
+                    ask,
+                },
+                args,
+            );
+            let session = runtime
+                .start(cfg)
+                .await
+                .map_err(|error| errors::runtime(&error, &session_dir))?;
+            Ok(Opened {
+                runtime,
+                session,
+                id,
+                fresh: true,
+            })
+        }
+    }
+}
+
+/// 把一个候选目录放进只读根：取真实路径，不是目录或和前面重复就跳过。
+fn add_ro_root(ro_roots: &mut Vec<PathBuf>, candidate: &Path) {
+    let Ok(real) = agent_runtime::os::real_path(candidate) else {
+        return;
+    };
+    if !real.is_dir() {
+        return;
+    }
+    if !ro_roots.contains(&real) {
+        ro_roots.push(real);
+    }
+}
+
+/// `session_config` 的入参（`11-cli.md#open` 第 12 步）。
+struct SessionCfg {
+    id: SessionId,
+    project: PathBuf,
+    ro_roots: Vec<PathBuf>,
+    model: String,
+    profile: String,
+    compactor: String,
+    ask: AskMode,
+}
+
+/// 新会话的 `SessionConfig`（`11-cli.md#open` 第 12 步）。
+fn session_config(cfg: SessionCfg, args: &Args) -> SessionConfig {
+    SessionConfig {
+        id: Some(cfg.id),
+        store: "jsonl".to_string(),
+        root: cfg.project,
+        ro_roots: cfg.ro_roots,
+        names: Names {
+            model: cfg.model,
+            effort: None,
+            env: "local".to_string(),
+            compactor: cfg.compactor,
+            tools: ["bash", "edit", "read", "write"]
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+            extensions: ["instructions", "skills", "permissions", "mcp"]
+                .iter()
+                .map(|name| name.to_string())
+                .collect(),
+            profile: cfg.profile,
+            role: None,
+        },
+        limits: Limits {
+            max_steps: args.max_steps,
+            max_cost_micros: args
+                .max_cost
+                .as_deref()
+                .map(|cost| cost_micros(cost).expect("--max-cost was validated by args::parse")),
+        },
+        labels: Labels::new(),
+        ask: cfg.ask,
+    }
 }
