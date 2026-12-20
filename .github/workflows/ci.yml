@@ -303,7 +303,7 @@ jobs:
             exit 0
           fi
           labels=$(gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name')
-          if printf '%s\n' "$labels" | grep -qx os-matrix; then
+          if printf '%s\n' "$labels" | grep -x os-matrix >/dev/null; then
             echo "label os-matrix: os=true"
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
