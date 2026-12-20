@@ -1988,10 +1988,40 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_215",
-          "given": "这张卡的逐条用例写在 issue #215 里",
-          "when": "做 #215 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "grader_initial_state_fails",
+          "given": "20 道题各自的 evals/basic/<题>/files/ 复制进新的临时目录（没有 files 的题临时目录是空的）",
+          "when": "在临时目录里跑 sh evals/basic/<题>/check.sh",
+          "then": "20 题的 check.sh 都退出非 0（初始状态不许过）"
+        },
+        {
+          "name": "grader_samples",
+          "given": "每题 evals/grader_cases/<题>.sh 里的 samples 和 case_<名字> 函数",
+          "when": "对每个 名字:期望 复制一份初始文件进新的临时目录，在子 shell 里 cd 进去、source 样本文件并调 case_<名字>，再跑 check.sh",
+          "then": "退出码和期望对上（pass 对 0，fail 对非 0）；correct 样本都过，python-function 的 hardcoded_inputs、fix-python-bug 的 second_element、shell-script 的 hardcoded_names 和各题多空行样本都不过"
+        },
+        {
+          "name": "grader_structure",
+          "given": "evals/grader_cases/ 目录和 evals/basic/ 下的 20 道题",
+          "when": "数文件、按 samples 和函数名对照",
+          "then": "evals/grader_cases/ 里正好 20 个文件、名字和 evals/basic/ 的题一一对上；每个文件的 samples 里有 correct:pass 和至少一个 :fail，samples 里每个名字都有对应的 case_<名字> 函数"
+        },
+        {
+          "name": "run_sh_fake_agent_exit_zero",
+          "given": "临时目录里放了 evals/run.sh、evals/allowed_changes.txt 和 evals/basic/create-hello 整个目录；OPENAGENT 指向写出正确 hello.txt 后退出 0 的假 agent，EVAL_AGENT=openagent、EVAL_RUNS=1、EVAL_OUT 指向临时目录的 out.jsonl",
+          "when": "跑 sh <临时>/evals/run.sh basic",
+          "then": "标准输出有 create-hello 1/1 和 total 1/1；out.jsonl 那一行 exit 是 0、check 是 pass、timed_out 是 false"
+        },
+        {
+          "name": "run_sh_fake_agent_exit_one",
+          "given": "临时目录里放了 evals/run.sh、evals/allowed_changes.txt 和 evals/basic/create-hello 整个目录；假 agent 写出正确 hello.txt 后以 1 退出；EVAL_AGENT=openagent、EVAL_RUNS=1、EVAL_OUT 指向临时目录的 out.jsonl",
+          "when": "跑 sh <临时>/evals/run.sh basic",
+          "then": "标准输出有 create-hello 0/1 和 total 0/1；out.jsonl 那一行 exit 是 1、check 是 pass、timed_out 是 false"
+        },
+        {
+          "name": "run_sh_fake_agent_timeout",
+          "given": "临时目录里放了 evals/run.sh、evals/allowed_changes.txt 和 evals/basic/create-hello 整个目录；假 agent 写出正确 hello.txt 后 sleep 30；EVAL_AGENT=openagent、EVAL_RUNS=1、EVAL_TIMEOUT=2、EVAL_OUT 指向临时目录的 out.jsonl（没有 timeout 命令时这一个用例跳过并打印一行说明）",
+          "when": "跑 sh <临时>/evals/run.sh basic",
+          "then": "标准输出有 create-hello 0/1 和 total 0/1；out.jsonl 那一行 timed_out 是 true、check 是 pass、exit 是 124"
         }
       ],
       "red_cmd": "sh evals/test_graders.sh",
