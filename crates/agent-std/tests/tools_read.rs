@@ -236,6 +236,58 @@ async fn image_png() {
 }
 
 #[tokio::test]
+async fn image_kinds() {
+    let env = base_env();
+    let store = base_store();
+    store.create(&sid()).await.expect("create the session");
+    let tool = ReadTool::new("desc".to_string(), DEFAULT_LIMIT);
+    let cases: [(&str, Vec<u8>, &str); 3] = [
+        ("img.jpg", vec![0xFF, 0xD8, 0xFF, 0xE0], "image/jpeg"),
+        ("img.gif", b"GIF89a".to_vec(), "image/gif"),
+        (
+            "img.webp",
+            [b"RIFF".as_slice(), &[0u8, 0, 0, 0], b"WEBP".as_slice()].concat(),
+            "image/webp",
+        ),
+    ];
+    for (name, bytes, media_type) in cases {
+        env.insert_file(name, bytes.clone());
+        let ctx = tool_ctx(env.clone(), store.clone());
+        let content = match tool.run(ctx, json!({"path": name})).await {
+            ToolOutcome::Ok { content, .. } => content,
+            other => panic!("expected Ok for {name}, got {other:?}"),
+        };
+        assert_eq!(content.len(), 2, "two blocks for {name}");
+        assert_eq!(
+            content[0],
+            Block::Text {
+                text: format!("Read image file [{media_type}]"),
+            },
+            "media type text for {name}"
+        );
+        let Block::Image { blob } = &content[1] else {
+            panic!("expected an image block for {name}");
+        };
+        assert_eq!(blob.media_type, media_type, "blob media_type for {name}");
+        assert_eq!(blob.len, bytes.len() as u64, "blob len for {name}");
+    }
+
+    let wave = [b"RIFF".as_slice(), &[0u8, 0, 0, 0], b"WAVE".as_slice()].concat();
+    env.insert_file("wave.bin", wave);
+    let ctx = tool_ctx(env.clone(), store.clone());
+    let content = match tool.run(ctx, json!({"path": "wave.bin"})).await {
+        ToolOutcome::Ok { content, .. } => content,
+        other => panic!("expected Ok for wave.bin, got {other:?}"),
+    };
+    assert_eq!(content.len(), 1, "one block for wave.bin");
+    assert!(
+        matches!(content[0], Block::Text { .. }),
+        "wave.bin must be text, got {:?}",
+        content[0]
+    );
+}
+
+#[tokio::test]
 async fn image_limits() {
     let env = base_env();
     env.insert_file("img.png", PNG_HEADER.to_vec());

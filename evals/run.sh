@@ -1,9 +1,11 @@
 #!/bin/sh
 # Runs every task of one suite under evals/ and prints how many runs passed.
 # Usage: evals/run.sh <suite>    (for example: evals/run.sh basic)
-# EVAL_AGENT: openagent (default), pi, or none (run only the checks, to see that they fail first).
+# EVAL_AGENT: openagent (default), pi, none (run only the checks, to see that they fail first), or two names
+# like "openagent pi" (run them alternately, one group of output per agent).
 # EVAL_MODEL (default deepseek-flash), EVAL_RUNS (default 3), EVAL_TIMEOUT in seconds (default 600),
-# OPENAGENT (default openagent), PI (default pi). The model key comes from DEEPSEEK_API_KEY.
+# OPENAGENT (default openagent), PI (default pi), EVAL_OUT (default evals-results.jsonl).
+# The model key comes from DEEPSEEK_API_KEY.
 set -u
 LC_ALL=C
 export LC_ALL
@@ -27,45 +29,290 @@ runs=${EVAL_RUNS:-3}
 limit=${EVAL_TIMEOUT:-600}
 openagent=${OPENAGENT:-openagent}
 pi=${PI:-pi}
-case "$agent" in
-  openagent|pi|none) ;;
-  *) echo "unknown EVAL_AGENT: $agent (use openagent, pi or none)" >&2; exit 2 ;;
-esac
+out=${EVAL_OUT:-evals-results.jsonl}
+
+count=0
+for name in $agent; do
+  case "$name" in
+    openagent|pi|none) ;;
+    *) echo "unknown EVAL_AGENT: $name (use openagent, pi or none)" >&2; exit 2 ;;
+  esac
+  count=$((count + 1))
+done
+if [ "$count" -eq 0 ]; then
+  echo "unknown EVAL_AGENT: $agent (use openagent, pi or none)" >&2
+  exit 2
+fi
+
+has_timeout=0
+if command -v timeout > /dev/null 2>&1; then
+  has_timeout=1
+else
+  echo "timeout not found: runs have no time limit" >&2
+fi
+
+run_limited() {
+  if [ "$has_timeout" -eq 1 ]; then
+    timeout "$limit" "$@"
+  else
+    "$@"
+  fi
+}
+
+hash_tool=""
+if command -v sha256sum > /dev/null 2>&1; then
+  hash_tool=sha256sum
+elif command -v shasum > /dev/null 2>&1; then
+  hash_tool=shasum
+fi
+
+hash_tree() {
+  if [ "$hash_tool" = sha256sum ]; then
+    result=$(cd "$1" && find . -type f -exec sha256sum {} +)
+  else
+    result=$(cd "$1" && find . -type f -exec shasum -a 256 {} +)
+  fi
+  printf '%s\n' "$result" | awk 'NF { h = $1; p = $0; sub(/^[^ \t]+[ \t]+/, "", p); print h "\t" p }'
+}
+
+count_outside() {
+  awk -F '\t' -v allowed="$3" '
+    BEGIN { n = split(allowed, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+    FILENAME == ARGV[1] { sub(/^\.\//, "", $2); before[$2] = $1; next }
+    FILENAME == ARGV[2] { sub(/^\.\//, "", $2); after[$2] = $1 }
+    END {
+      c = 0
+      for (p in before) if (!(p in after) || before[p] != after[p]) { if (!(p in ok)) c++ }
+      for (p in after) if (!(p in before)) { if (!(p in ok)) c++ }
+      print c
+    }' "$1" "$2"
+}
+
+write_row() {
+  python3 -I -B - "$@" <<'PY'
+import glob
+import json
+import os
+import sys
+
+task, agent, run, exit_code, timed_out, check, seconds, outside, home, out = sys.argv[1:11]
+
+row = {
+    "task": task,
+    "agent": agent,
+    "run": int(run),
+    "exit": None if exit_code == "null" else int(exit_code),
+    "timed_out": timed_out == "true",
+    "check": check,
+    "seconds": int(seconds),
+    "cost_micros": None,
+    "model_calls": None,
+    "tool_calls": None,
+    "input_tokens": None,
+    "output_tokens": None,
+    "provider_error": None,
+    "outside_changes": None if outside == "null" else int(outside),
+}
+
+if agent == "openagent":
+    files = sorted(glob.glob(os.path.join(home, "sessions", "*.jsonl")))
+    if files:
+        try:
+            cost_micros = 0
+            model_calls = 0
+            tool_calls = 0
+            input_tokens = 0
+            output_tokens = 0
+            last_reason = None
+            for path in files:
+                with open(path, encoding="utf-8") as handle:
+                    for line in handle:
+                        if not line.strip():
+                            continue
+                        for event in json.loads(line)["events"]:
+                            body = event["body"]
+                            kind = body["type"]
+                            if kind == "Usage":
+                                cost_micros += body["cost_micros"]
+                                input_tokens += body["input_tokens"]
+                                output_tokens += body["output_tokens"]
+                            elif kind == "AssistantMessage":
+                                model_calls += 1
+                                tool_calls += sum(
+                                    1
+                                    for block in body.get("content", [])
+                                    if block.get("type") == "ToolCall"
+                                )
+                            elif kind == "Suspended":
+                                last_reason = body["reason"]
+            provider_error = False
+            if last_reason is not None and last_reason.get("type") == "Interrupted":
+                cause = last_reason.get("cause", {})
+                if cause.get("type") == "Failed" and cause.get("class") in (
+                    "Transient",
+                    "Overloaded",
+                    "Auth",
+                ):
+                    provider_error = True
+            row["cost_micros"] = cost_micros
+            row["model_calls"] = model_calls
+            row["tool_calls"] = tool_calls
+            row["input_tokens"] = input_tokens
+            row["output_tokens"] = output_tokens
+            row["provider_error"] = provider_error
+        except Exception as exc:
+            print("cannot read session logs: " + str(exc), file=sys.stderr)
+    else:
+        print("no session logs under " + os.path.join(home, "sessions") + ": fields are null", file=sys.stderr)
+
+with open(out, "a", encoding="utf-8") as handle:
+    handle.write(json.dumps(row, separators=(",", ":")) + "\n")
+PY
+}
+
+results=$(mktemp -d)
+names_file="$results/names"
+: > "$names_file"
+for name in $agent; do
+  echo "$name" >> "$names_file"
+done
 
 total=0
 passed=0
+tasks=0
 for dir in "$suite_dir"/*/; do
   [ -f "$dir/task.md" ] || continue
   name=$(basename "$dir")
   prompt=$(cat "$dir/task.md")
+  tasks=$((tasks + 1))
+  has_allowed=0
+  allowed_files=""
+  if [ -f "$here/allowed_changes.txt" ]; then
+    allowed_line=$(awk -v t="$name" '$1 == t { print; exit }' "$here/allowed_changes.txt")
+    if [ -n "$allowed_line" ]; then
+      has_allowed=1
+      allowed_files=$(printf '%s\n' "$allowed_line" | awk '{ for (i = 2; i <= NF; i++) printf "%s%s", $i, (i < NF ? " " : "") }')
+    fi
+  fi
+  if [ "$count" -gt 1 ]; then
+    idx=1
+    while [ "$idx" -le "$count" ]; do
+      : > "$results/count.$idx.$name"
+      idx=$((idx + 1))
+    done
+  fi
   ok=0
   i=0
-  while [ "$i" -lt "$runs" ]; do
+  iterations=$runs
+  if [ "$count" -gt 1 ]; then
+    iterations=$((runs * count))
+  fi
+  while [ "$i" -lt "$iterations" ]; do
     i=$((i + 1))
+    idx=$(((i - 1) % count + 1))
+    one_agent=$(sed -n "${idx}p" "$names_file")
+    run_no=$(((i - 1) / count + 1))
     work=$(mktemp -d)
     home=$(mktemp -d)
     if [ -d "$dir/files" ]; then cp -R "$dir/files/." "$work/"; fi
-    case "$agent" in
+    if [ -n "$hash_tool" ] && [ "$has_allowed" -eq 1 ]; then
+      hash_tree "$work" > "$home/before.sha"
+    fi
+    start_s=$(date +%s)
+    rc=0
+    case "$one_agent" in
       openagent)
         mkdir -p "$home/profiles"
         printf 'default = "allow"\n' > "$home/profiles/evals.toml"
-        (cd "$work" && OPEN_AGENT_HOME="$home" timeout "$limit" "$openagent" -p "$prompt" --model "$model" --profile evals \
-          < /dev/null > "$home/agent.out" 2>&1) || true
+        (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$prompt" --model "$model" --profile evals \
+          < /dev/null > "$home/agent.out" 2>&1) || rc=$?
         ;;
       pi)
-        (cd "$work" && env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$home/pi" PI_OFFLINE=1 PI_TELEMETRY=0 \
-          timeout "$limit" "$pi" --mode json --provider deepseek --model "$model" --session-dir "$home/pi-sessions" \
+        (cd "$work" && run_limited env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$home/pi" PI_OFFLINE=1 PI_TELEMETRY=0 \
+          "$pi" --mode json --provider deepseek --model "$model" --session-dir "$home/pi-sessions" \
           -na -ne -ns -np --no-themes --tools read,bash,edit,write -- "$prompt" \
-          < /dev/null > "$home/agent.out" 2>&1) || true
+          < /dev/null > "$home/agent.out" 2>&1) || rc=$?
         ;;
-      none) ;;
+      none) rc=0 ;;
     esac
-    if (cd "$work" && sh "$dir/check.sh") > /dev/null 2>&1; then ok=$((ok + 1)); fi
+    check=fail
+    if [ ! -f "$dir/check.sh" ]; then
+      check=error
+    else
+      crc=0
+      (cd "$work" && sh "$dir/check.sh") > /dev/null 2>&1 || crc=$?
+      if [ "$crc" -eq 0 ]; then
+        check=pass
+      elif [ "$crc" -eq 126 ] || [ "$crc" -eq 127 ]; then
+        check=error
+      fi
+    fi
+    end_s=$(date +%s)
+    seconds=$((end_s - start_s))
+    timed_out=false
+    if [ "$rc" -eq 124 ]; then
+      timed_out=true
+    fi
+    run_pass=0
+    if [ "$check" = pass ] && [ "$timed_out" = false ] && [ "$rc" -eq 0 ]; then
+      run_pass=1
+    fi
+    outside=null
+    if [ -n "$hash_tool" ] && [ "$has_allowed" -eq 1 ]; then
+      hash_tree "$work" > "$home/after.sha"
+      outside=$(count_outside "$home/before.sha" "$home/after.sha" "$allowed_files")
+    fi
+    exit_arg=$rc
+    if [ "$one_agent" = none ]; then
+      exit_arg=null
+    fi
+    if ! write_row "$name" "$one_agent" "$run_no" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out"; then
+      echo "cannot write $out" >&2
+      exit 1
+    fi
+    if [ "$count" -gt 1 ]; then
+      if [ "$run_pass" -eq 1 ]; then
+        echo 1 >> "$results/count.$idx.$name"
+      else
+        echo 0 >> "$results/count.$idx.$name"
+      fi
+    else
+      ok=$((ok + run_pass))
+    fi
     rm -rf "$work" "$home"
   done
-  echo "$name $ok/$runs"
-  total=$((total + runs))
-  passed=$((passed + ok))
+  if [ "$count" -gt 1 ]; then
+    idx=1
+    while [ "$idx" -le "$count" ]; do
+      line_file="$results/count.$idx.$name"
+      n=$(awk 'END { print NR }' "$line_file")
+      oks=$(awk '{ s += $1 } END { print s + 0 }' "$line_file")
+      echo "$name $oks $n" >> "$results/res.$idx"
+      idx=$((idx + 1))
+    done
+  else
+    echo "$name $ok/$runs"
+    total=$((total + runs))
+    passed=$((passed + ok))
+  fi
 done
-[ "$total" -gt 0 ] || usage
-echo "total $passed/$total"
+if [ "$count" -gt 1 ]; then
+  [ "$tasks" -gt 0 ] || usage
+  idx=1
+  for name in $agent; do
+    echo "agent $name"
+    total=0
+    passed=0
+    while read -r task ok n; do
+      echo "$task $ok/$n"
+      passed=$((passed + ok))
+      total=$((total + n))
+    done < "$results/res.$idx"
+    echo "total $passed/$total"
+    idx=$((idx + 1))
+  done
+else
+  [ "$total" -gt 0 ] || usage
+  echo "total $passed/$total"
+fi
+rm -rf "$results"

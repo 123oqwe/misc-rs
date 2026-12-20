@@ -1,17 +1,17 @@
 # 16 CI 和门槛
 
 结论：
-- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 13 个作业。13 个作业名就是必过检查的名字（{#ci}）。
+- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 14 个作业，其中 13 个是必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows。
 - 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`；见 {#ci-nightly} 后的手动工作流说明。
-- 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 Linux、macOS、Windows 三个系统上都跑。
+- 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
 - `ci.yml`、`deny.toml`、`tools/check_rails.sh` 的原文在 {#ci-files}。三个文件都没有在 CI 上实跑过。
 
 ## 1 CI 的作业 {#ci}
 
-- 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟的两步 Windows 专用步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -28,12 +28,13 @@
 | `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 取自 PR 的分支名 `task/<id>`，`BASE_REF` 是 PR 的目标分支；分支名不是 `task/` 开头的不查 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
 | `offline` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"` | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里 |
+| `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
-| `test macos-15` | 每个 PR 都跑（花费见 {#ci-cost}） | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
-| `test windows-2025` | 每个 PR 都跑 | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
+| `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
+| `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 
-`test` 作业的步骤（三个系统一样，按顺序；后面五步只在对应的文件存在时跑）：
+`test` 作业的步骤（三个系统一样，共用 `ci.yml` 里的 YAML 锚点 `test_steps`，按顺序；后面五步只在对应的文件存在时跑）：
 
 | 步骤名 | 命令原文 | 红了说明什么 |
 |---|---|---|
@@ -185,7 +186,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 - 价钱（GitHub 文档 “Actions runner pricing”，https://docs.github.com/en/billing/reference/actions-runner-pricing ，2026-12-10 查的）：标准 runner 每分钟 Linux 2 核 x64 $0.006，Windows 2 核 x64 $0.010，macOS 3 核或 4 核 $0.062。按 Linux 折算的倍率：Windows 约 1.7 倍，macOS 约 10.3 倍。这一页没有写“倍率”这个词，倍率是按单价算出来的。
 - 私有仓库用套餐里的分钟数，超出按上面的价钱计费。公开仓库用标准 runner 不计费：这一页没写，没核实。
-- 每遍 CI（每个 PR、每次合进 main）三个系统都跑全套测试，没有只跑 Linux、或把 macOS 挪到别处跑的省钱开关（owner 定）。
+- PR 上默认只跑 Linux（`test ubuntu-24.04`）；改到 `changes` 作业列出的跨平台路径、或者带 `os-matrix` 标签时才跑 `test macos-15`、`test windows-2025`。`push` 到 `main` 的那遍三个系统都跑全套测试。按上面两条的倍率，PR 上默认只跑 Linux 就是省分钟的主要开关。
 - 一遍 CI 和各 phase 大概花多少的估算见 `docs/05-runbook.md` 1.5。
 
 ### 1.7 长期保留的 lint 例外 {#lint-exceptions}
@@ -262,7 +263,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
 # test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。
+# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
@@ -271,7 +272,8 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 #     文件还没进主干时这一步跳过，作业照样是绿的（16-ci-and-gates.md#ci-start 写了每一步用哪个文件挡）。
 #   - 需要读分支名和 PR 提交的两项（check_paths.py、check_tdd.py）只在 pull_request 上跑；main 上整个作业跳过。
 #   - main 上的那遍（push）是乐观合并的兜底：合并前不在最新的 main 上重跑，合并之后在这里跑；红了，跑道的第 7 步
-#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑。
+#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑只指 push 到 main：PR 上默认只跑 Linux，
+#     changes 作业说 os=true（改到它列出的路径，或者带 os-matrix 标签）时才跑 macOS、Windows。
 #   - 各 phase 的骨架卡可以改这个文件，只许加这个 phase 要的作业和参数。
 #
 # action 钉到完整的提交 SHA（行尾注释是版本号），2026-12-10 用 gh api 查的：
@@ -516,6 +518,63 @@ jobs:
           sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" cargo test --workspace --locked --offline' \
             sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
 
+  changes:
+    # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
+    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
+    # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
+    # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      os: ${{ steps.detect.outputs.os }}
+    steps:
+      # PR 上检出的是 GitHub 造的合并提交，HEAD^1 是目标分支，git diff HEAD^1 HEAD 就是这个 PR 改的文件。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: detect os-matrix paths
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "not a pull_request: os=true"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          labels=$(gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name')
+          if printf '%s\n' "$labels" | grep -qx os-matrix; then
+            echo "label os-matrix: os=true"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          hit=$(git diff --name-only HEAD^1 HEAD -- \
+            ':(glob)crates/*/src/**/os.rs' \
+            ':(glob)crates/*/src/**/os_*.rs' \
+            ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/agent-std/src/env/**' \
+            ':(glob)crates/agent-std/src/store/**' \
+            ':(glob)crates/agent-std/src/ext/mcp/**' \
+            ':(glob)crates/agent-cli/src/os_signals.rs' \
+            ':(glob)install/**' \
+            ':(glob)tools/package.sh' \
+            ':(glob).github/workflows/**' \
+            ':(glob).cargo/config.toml' \
+            ':(glob)rust-toolchain.toml' \
+            ':(glob)Cargo.lock')
+          if [ -n "$hit" ]; then
+            echo "$hit"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "os=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -523,8 +582,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
-    steps:
+        os: [ubuntu-24.04]
+    steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -626,6 +685,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+
+  # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
+  # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
+  test-macos:
+    needs: changes
+    name: test macos-15
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps: *test_steps
+
+  test-windows:
+    needs: changes
+    name: test windows-2025
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps: *test_steps
 
   cubic-review:
     # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
@@ -1021,7 +1098,7 @@ exit "$status"
 全文在这几个文件里（P0-G06 建，冻结）：`.github/workflows/release.yml`、`install/install.sh`、`install/install.ps1`、`install/README.md`、`tools/package.sh`。这里只写要点（`docs/02-architecture.md` 第 16 节 P0-6）：
 
 1. 什么时候跑 `release.yml`：推 `v*` 的 tag、手动触发、每周一次定时。只有 tag 触发才建 GitHub Release；手动和定时只留作业产物。每周定时在 fork 里不跑。
-2. 第一步查 tag 正好是 `v` 加根 `Cargo.toml` 的 `[workspace.package]` 的 `version`，不一致就失败。
+2. 第一步查 tag 正好是 `v` 加根 `Cargo.toml` 的 `[workspace.package]` 的 `version`，不一致就失败；推 tag 时还查这个提交在 `main` 上通过了 CI（`check-version` 作业的 `this commit passed CI on main` 步骤）。所以合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上。
 3. 五种机器、五个包：`ubuntu-24.04`（`x86_64-unknown-linux-musl`）、`ubuntu-24.04-arm`（`aarch64-unknown-linux-musl`）、`macos-15`（`aarch64-apple-darwin`）、`macos-15-intel`（`x86_64-apple-darwin`）、`windows-2025`（`x86_64-pc-windows-msvc`）。每个包在对应的机器上编、在对应的机器上冒烟。
 4. 产物：`openagent-<目标>.tar.gz`（Windows 是 `.zip`，里面是 `openagent.exe`），包名不带版本号；一份 `SHA256SUMS`；`install.sh`、`install.ps1` 两个附件（工作流把占位地址换成本仓库的地址）。
 5. 检查：Linux 的两个包是静态的（`readelf` 查没有 `NEEDED`、没有程序解释器）；Windows 的包不依赖 `VCRUNTIME140.dll`（`.cargo/config.toml` 给 MSVC 目标加了 `-C target-feature=+crt-static`）；每个包用安装脚本装上后 `--version`、`doctor` 通过。
@@ -1047,7 +1124,7 @@ exit "$status"
 | 2 | CI 全绿，三个系统的全套测试是绿的 | `gh pr checks <最后合并的那个 Phase 0 PR 的号> --required`（P0-G06；有发布修复 PR 就是最后一个修复 PR；看它最后一次推送的那遍） | 13 项都是 `pass`；`test ubuntu-24.04`、`test macos-15`、`test windows-2025` 不是 `skipping` |
 | 3 | 部署冒烟是绿的 | 第 2 条那几次运行里，三个 `test` 作业里 `deploy smoke` 开头的步骤 | 都跑了、都是绿的 |
 | 4 | `release.yml` 手动触发跑通一次 | `gh workflow run release.yml --ref main`；`gh run watch <运行号>`；`gh run download <运行号> -D <目录>` | 五个 `build` 作业都绿；产物里有五个包和 `SHA256SUMS`；Linux 两个包的静态检查、Windows 包不依赖 `VCRUNTIME140.dll` 的检查都过；每个包在对应系统上装上后 `--version`、`doctor` 通过 |
-| 5 | 发出 Phase 0 的版本 | 根 `Cargo.toml` 的 `version` 是 `0.0.1`；`git fetch origin && git tag v0.0.1 origin/main && git push origin v0.0.1`（打在第 4 条验过的 `origin/main` 上，不是本地检出的 HEAD）；`gh release view v0.0.1 --json isPrerelease,assets` | release 作业是绿的；`isPrerelease` 是 `false`；附件有五个包、`SHA256SUMS`、`install.sh`、`install.ps1` |
+| 5 | 发出 Phase 0 的版本 | 根 `Cargo.toml` 的 `version` 是 `0.0.1`；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v0.0.1 origin/main && git push origin v0.0.1`（打在第 4 条验过的 `origin/main` 上，不是本地检出的 HEAD）；`gh release view v0.0.1 --json isPrerelease,assets` | release 作业是绿的；`isPrerelease` 是 `false`；附件有五个包、`SHA256SUMS`、`install.sh`、`install.ps1` |
 | 6 | 内核带 `#![no_std]` 编过、没有 `extern crate std`、lint 栏杆和依赖白名单 | `sh tools/check_rails.sh`（CI 的 `rails`）；`cargo clippy --workspace --all-targets --locked -- -D warnings`（CI 的 `clippy`） | 两条退出码都是 0 |
 | 7 | 断网测试在 Phase 0 的 CI 里跑通 | CI 的 `offline` 作业 | 绿 |
 | 8 | `Send + 'static` 断言编过 | `crates/agent-runtime/src/assert_send.rs` 随任何一次编译检查（CI 的 `clippy`、`test`） | 绿 |
@@ -1068,7 +1145,7 @@ G0 不依赖 rust-pi。
 | 3 | 断网测试 | CI 的 `offline` | 绿 |
 | 4 | 门槛 G1 的栏杆 | 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（它执行 `sh tools/check_rails.sh --gate g1`），把运行链接贴进发版 PR 的正文 | 作业退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = "allow"`；版本是 `0.1.x` |
 | 5 | 对 pi 的成绩表 | `evals/` 的成绩表（第 9 步的卡建，`nightly.yml` 跑；仓库变量 `NIGHTLY_LIVE` 是 `true` 才跑，要 owner 先批准花钱，{#ci-nightly}） | 同一个模型、不少于 20 个小任务，通过数不低于 pi 的 90% |
-| 6 | 发版 | 为了发版的 PR 把版本改成 `0.1.0`（连 `Cargo.lock`）；合并后 `git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`；`gh release view v0.1.0 --json isPrerelease` | release 作业绿；`isPrerelease` 是 `false` |
+| 6 | 发版 | 为了发版的 PR 把版本改成 `0.1.0`（连 `Cargo.lock`）；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v0.1.0 origin/main && git push origin v0.1.0`；`gh release view v0.1.0 --json isPrerelease` | release 作业绿；`isPrerelease` 是 `false` |
 
 G1 不冻结。
 
@@ -1080,7 +1157,7 @@ G1 不冻结。
 | 2 | 子会话越权被拒 | 子 agent 那几张卡的测试（`14-phase2.md` 第 9 节） | 绿 |
 | 3 | 父会话被杀后接上（A8） | `cargo test -p agent-cli --test a8_subagents_kill`（{#a8}） | 三个系统都绿 |
 | 4 | 三个系统的部署冒烟 | CI 的 `test` 三个系统里 `deploy smoke` 开头的步骤 | 绿 |
-| 5 | 版本经 Phase 0 建的同一条路发出去 | 为了发版的 PR 把版本改成 `0.2.0`；合并后 `git fetch origin && git tag v0.2.0 origin/main && git push origin v0.2.0`；`gh release view v0.2.0 --json isPrerelease,assets` | release 作业绿（五个包、`SHA256SUMS`、两个安装脚本；三个系统都是正式支持的，没有“预览”的包）；`isPrerelease` 是 `false` |
+| 5 | 版本经 Phase 0 建的同一条路发出去 | 为了发版的 PR 把版本改成 `0.2.0`；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v0.2.0 origin/main && git push origin v0.2.0`；`gh release view v0.2.0 --json isPrerelease,assets` | release 作业绿（五个包、`SHA256SUMS`、两个安装脚本；三个系统都是正式支持的，没有“预览”的包）；`isPrerelease` 是 `false` |
 | 6 | 两条源码搜索 | `grep -rnF --include='*.rs' 'todo!(' crates`；`grep -rnF --include='*.rs' 'this command is not available in this build' crates` | 两条都没有输出 |
 | 7 | 栏杆 | `sh tools/check_rails.sh` | 退出码 0 |
 | 8 | `evals/coding` 出成绩表 | `evals/coding` 的成绩表（`14-phase2.md` 的第 14 步） | 成绩表产出 |
@@ -1095,7 +1172,7 @@ G1 不冻结。
 | 2 | CI 全绿 | 13 个必过检查（Phase 3 的骨架卡在 Windows 的 `test` 作业里 `--exclude` 四个 Phase 3 的包） | 绿 |
 | 3 | 两条源码搜索 | `grep -rnF --include='*.rs' 'todo!(' crates`；`grep -rnF --include='*.rs' 'this command is not available in this build' crates` | 两条都没有输出 |
 | 4 | 栏杆 | `sh tools/check_rails.sh` | 退出码 0 |
-| 5 | 发版、冻结 | 第 23 步过了，为了发版的 PR 把版本改成 `1.0.0`；合并后 `git fetch origin && git tag v1.0.0 origin/main && git push origin v1.0.0` | release 作业绿；`isPrerelease` 是 `false`。这就是“冻结 v1.0” |
+| 5 | 发版、冻结 | 第 23 步过了，为了发版的 PR 把版本改成 `1.0.0`；合并后先等 `main` 上这次 ci 的 push 运行成功（`gh run list --workflow ci.yml --branch main --event push --commit <sha>`），再打 tag，而且只打在最新的 `main` 上；`git fetch origin && git tag v1.0.0 origin/main && git push origin v1.0.0` | release 作业绿；`isPrerelease` 是 `false`。这就是“冻结 v1.0” |
 
 ## 3 验收 A1–A8 {#acceptance}
 
