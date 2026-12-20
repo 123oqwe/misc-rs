@@ -427,6 +427,17 @@ jobs:
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
+      # 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：只在 Linux 上跑 quick 档，先只报数。
+      - name: perf
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-cli --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
+      - name: perf summary
+        if: always() && runner.os == 'Linux'
+        run: |
+          { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
   # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
   test-macos:
