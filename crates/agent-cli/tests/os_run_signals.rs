@@ -168,15 +168,18 @@ fn stall_turn() -> FakeTurn {
     FakeTurn::sse(&[]).with_end(FakeEnd::StallAfter(0))
 }
 
-/// 一行 JSON 输出里的 Settled 状态；没有就是 `None`。
+/// 一行 JSON 输出里的 Settled 状态；最后一行不是 Settled 就失败。
 fn settled_status(stdout: &str) -> Value {
     let mut status = Value::Null;
+    let mut last_type = Value::Null;
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line).expect("a JSON line");
+        last_type = value["type"].clone();
         if value["type"] == "Settled" {
             status = value["status"].clone();
         }
     }
+    assert_eq!(last_type, "Settled", "the last line must be Settled");
     status
 }
 

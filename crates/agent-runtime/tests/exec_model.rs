@@ -497,6 +497,123 @@ async fn messages_mapping() {
 }
 
 #[tokio::test]
+async fn messages_mapping_summary_and_skipped() {
+    let (mut ctx, _store) = model_ctx();
+    let blob = BlobRef {
+        hash: "h".to_string(),
+        len: 10,
+        media_type: "text/plain".to_string(),
+    };
+    ctx.log = Arc::new(vec![
+        started(1),
+        event(
+            2,
+            EventBody::Compacted {
+                upto: 1,
+                summary: vec![
+                    Block::Text {
+                        text: "old".to_string(),
+                    },
+                    Block::Ref {
+                        blob: blob.clone(),
+                        preview: None,
+                    },
+                ],
+                labels: Labels::new(),
+            },
+        ),
+        assistant(
+            3,
+            vec![
+                Block::ToolCall {
+                    id: CallId("c3_0".to_string()),
+                    name: "t".to_string(),
+                    args: json!({}),
+                    raw: None,
+                },
+                Block::ToolCall {
+                    id: CallId("c3_1".to_string()),
+                    name: "t".to_string(),
+                    args: json!({}),
+                    raw: None,
+                },
+            ],
+        ),
+        tool_result(4, CallId("c3_0".to_string()), ResultStatus::Skipped, vec![]),
+        tool_result(
+            5,
+            CallId("c3_1".to_string()),
+            ResultStatus::Error,
+            vec![Block::Text {
+                text: "bad".to_string(),
+            }],
+        ),
+    ]);
+    let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+        deltas: vec![],
+        response: respond("ok"),
+    }]));
+    ctx.provider = provider.clone();
+
+    let result = model(ctx, Effect::CallModel { epoch: 2, upto: 5 }).await;
+    assert!(matches!(result, Input::ModelDone { .. }));
+
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].messages,
+        vec![
+            ModelMessage::Summary {
+                upto: 1,
+                summary: vec![
+                    Block::Text {
+                        text: "old".to_string(),
+                    },
+                    Block::Text {
+                        text: "[full content: blob:h, 10 bytes; read it with the read tool]"
+                            .to_string(),
+                    },
+                ],
+            },
+            ModelMessage::Assistant {
+                seq: 3,
+                content: vec![
+                    Block::ToolCall {
+                        id: CallId("c3_0".to_string()),
+                        name: "t".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("c3_1".to_string()),
+                        name: "t".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                ],
+            },
+            ModelMessage::ToolResult {
+                seq: 4,
+                call: CallId("c3_0".to_string()),
+                status: ResultStatus::Skipped,
+                content: vec![Block::Text {
+                    text: "[The call was not run: the run was stopped first.]".to_string(),
+                }],
+            },
+            ModelMessage::ToolResult {
+                seq: 5,
+                call: CallId("c3_1".to_string()),
+                status: ResultStatus::Error,
+                content: vec![Block::Text {
+                    text: "bad".to_string(),
+                }],
+            },
+        ]
+    );
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
 async fn tools_sorted() {
     let (mut ctx, _store) = model_ctx();
     let (emit, _) = emitter();

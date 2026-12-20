@@ -1034,7 +1034,15 @@
       "network": true,
       "owns": [],
       "tests": [
-        "crates/agent-std/tests/provider_live.rs"
+        "crates/agent-std/tests/provider_live.rs",
+        "crates/agent-std/tests/data/sse/anthropic_text.sse",
+        "crates/agent-std/tests/data/sse/anthropic_text.json",
+        "crates/agent-std/tests/data/sse/anthropic_parallel_tools.sse",
+        "crates/agent-std/tests/data/sse/anthropic_parallel_tools.json",
+        "crates/agent-std/tests/data/sse/openai_compat_text.sse",
+        "crates/agent-std/tests/data/sse/openai_compat_text.json",
+        "crates/agent-std/tests/data/sse/openai_compat_parallel_tools.sse",
+        "crates/agent-std/tests/data/sse/openai_compat_parallel_tools.json"
       ],
       "read": [
         "docs/04-spec/07-std-providers.md#providers-overview",
@@ -1110,7 +1118,7 @@
       ],
       "red_cmd": "cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture",
       "green_cmd": "cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture",
-      "notes": "要花钱，owner 批准后才做。测试都标 `#[ignore]`（这是 AGENTS.md 第 37 条的唯一例外，只用于本卡的真机测试）：在 GitHub Actions 手动触发 `.github/workflows/manual.yml` 的 `provider-live` 作业（该工作流先合进 main；在发版/卡分支上手动触发 `gh workflow run manual.yml --ref <分支> -f job=provider-live`；密钥 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 放要求 owner 批准的 `g1-manual` environment 的 Secrets（workflow 把它们映射成测试用的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），不放仓库级 secrets，也不要用仓库级 `DEEPSEEK_API_KEY` 名字），录下的 `crates/agent-std/tests/data/sse/` 从该次运行的日志（`--nocapture` 输出）和 artifact `provider-live-sse` 取回。核实到的结论更新 `07-std-providers.md#unverified`、内置 `models.toml` 的 `overflow_pattern`（照 `deepseek_overflow` 写出的原文）、`docs/00-assumptions.md`；`deepseek_forced_thinking_off` 回 400 时，照实写进 `07-std-providers.md#unverified` 的那一行，强制关闭的办法另提主干 PR 改；改冻结的 `models.toml` 要走主干 PR。`record_streams` 的 `.json` 由强模型用已合并的 SSE 解析器逐项回放/核对生成，不做人工核对。"
+      "notes": "要花钱，owner 批准后才做。测试都标 `#[ignore]`（这是 AGENTS.md 第 37 条的唯一例外，只用于本卡的真机测试）：在 GitHub Actions 手动触发 `.github/workflows/manual.yml` 的 `provider-live` 作业（该工作流先合进 main；在发版/卡分支上手动触发 `gh workflow run manual.yml --ref <分支> -f job=provider-live`；密钥 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 放要求 owner 批准的 `g1-manual` environment 的 Secrets（workflow 把它们映射成测试用的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），不放仓库级 secrets，也不要用仓库级 `DEEPSEEK_API_KEY` 名字），录下的 `crates/agent-std/tests/data/sse/` 从该次运行的日志（`--nocapture` 输出）和 artifact `provider-live-sse` 取回。核实到的结论更新 `07-std-providers.md#unverified`、内置 `models.toml` 的 `overflow_pattern`（照 `deepseek_overflow` 写出的原文）、`docs/00-assumptions.md`；`deepseek_forced_thinking_off` 回 400 时，照实写进 `07-std-providers.md#unverified` 的那一行，强制关闭的办法另提主干 PR 改；改冻结的 `models.toml` 要走主干 PR。`record_streams` 的 `.json` 由强模型用已合并的 SSE 解析器逐项回放/核对生成，不做人工核对。测试录下的 `crates/agent-std/tests/data/sse/anthropic_text.{sse,json}`、`anthropic_parallel_tools.{sse,json}`、`openai_compat_text.{sse,json}`、`openai_compat_parallel_tools.{sse,json}` 这 8 个路径以标题 `[P1-S29]` 的后续主干 PR 进入（写法同 P0-G06 的修复 PR）；该 PR 里同时加离线回放测试：把 4 份 .sse 喂给对应的流解析器，断言两次工具调用的名字、参数逐字、用量的四个数都等于同名 .json 里记的值（依据 PR #140、#128 的建议）。写法：Anthropic 的两份加在 `crates/agent-std/tests/provider_anthropic_stream.rs`，测试名 `live_text`、`live_parallel_tools`，参照同文件的 `doc_text`、`doc_parallel_tools`（它们调 `assert_sample`，这里再加断言）；OpenAI 兼容的两份加在 `crates/agent-std/tests/provider_openai_stream.rs`，同名，参照同文件的 `doc_text`、`doc_parallel_tools`。给定 `assert_sample(\"anthropic_parallel_tools\")` 之类，整块一次喂、一个字节一个字节喂都跑；做：解析出 `ModelResponse`；断言：`content` 里正好两个 `ToolCall`，每个的 `name` 等于 .json 里 `result.Ok.content` 对应那项的 `name`，`args` 序列化成字符串后和 .json 里那项逐字相同，`usage` 的 `input_tokens`、`output_tokens`、`cache_read`、`cache_write` 四个数分别等于 .json 里 `result.Ok.usage` 的值；`live_text` 那两份不查工具调用，只查文字和同样四个用量数。"
     },
     {
       "id": "P1-S30",
@@ -1271,6 +1279,97 @@
       "red_cmd": "cargo test -p agent-std --features testkit --test provider_usage",
       "green_cmd": "cargo test -p agent-std --features testkit --test provider_usage",
       "notes": "纯函数，不碰网络，不读别的状态。乘加用 u128，全部乘加完再整除，超过 u64::MAX 取 u64::MAX。served_by 按 models.names() 的顺序找第一个 protocol、base_url、id 都完全相等的条目。context_used 用 saturating_add。测试的可移植规矩：不写死路径、不用 cfg 跳过、不调 set_var。"
+    },
+    {
+      "id": "P1-S56",
+      "title": "provider 补 14 项测试",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "L",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/07-std-providers.md#thinking-replay"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_199",
+          "given": "这张卡的逐条用例写在 issue #199 里",
+          "when": "做 #199 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --features testkit",
+      "green_cmd": "cargo test -p agent-std --features testkit",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，补 provider 的测试"
+    },
+    {
+      "id": "P1-S62",
+      "title": "截断的工具调用不执行；流解析只收一个候选",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/07-std-providers.md#providers-flow",
+        "docs/04-spec/07-std-providers.md#openai",
+        "docs/04-spec/07-std-providers.md#anthropic",
+        "docs/04-spec/07-std-providers.md#usage"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/provider/openai_stream.rs",
+        "crates/agent-std/src/provider/anthropic_stream.rs",
+        "crates/agent-std/src/provider/openai_compat.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_224",
+          "given": "这张卡的逐条用例写在 issue #224 里",
+          "when": "做 #224 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
+      "green_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，截断的工具调用和多候选"
+    },
+    {
+      "id": "P1-S65",
+      "title": "SSE 先交完整的帧再报错",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/07-std-providers.md#sse-grammar",
+        "docs/04-spec/07-std-providers.md#sse-limit",
+        "docs/04-spec/07-std-providers.md#providers-flow"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/provider/sse.rs",
+        "crates/agent-std/src/provider/anthropic.rs",
+        "crates/agent-std/src/provider/openai_compat.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_229",
+          "given": "这张卡的逐条用例写在 issue #229 里",
+          "when": "做 #229 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --features testkit --test provider_sse --test provider_anthropic --test provider_openai_compat --test provider_retry",
+      "green_cmd": "cargo test -p agent-std --features testkit --test provider_sse --test provider_anthropic --test provider_openai_compat --test provider_retry",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，SSE 先交完整的帧再报错"
     }
   ]
 }

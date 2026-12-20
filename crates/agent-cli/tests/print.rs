@@ -227,6 +227,25 @@ fn human_tool_result() {
 }
 
 #[test]
+fn human_tool_result_unknown() {
+    let update = event(
+        5,
+        EventBody::ToolResult {
+            call: call("c5_0"),
+            status: ResultStatus::Unknown,
+            content: vec![Block::Text {
+                text: "lost\nmore".into(),
+            }],
+            labels: Default::default(),
+        },
+    );
+    assert_eq!(
+        human(&update).as_deref(),
+        Some("[result c5_0] unknown: lost\n")
+    );
+}
+
+#[test]
 fn human_stops() {
     let cases = [
         (SuspendReason::Paused, Some("[paused]\n")),

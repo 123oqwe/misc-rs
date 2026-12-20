@@ -1278,6 +1278,172 @@
    "red_cmd": "cargo test -p agent-cli --test interactive",
    "green_cmd": "cargo test -p agent-cli --test interactive",
    "notes": "interactive::run 收 Feed（run.rs 已经开好会话、Feed::start 过、需要时先续过预算）：会话编号用 feed.id()；打印由 Feed 按 seq 判断（续开的会话不重打历史），这里不看 at_ms；发命令用 feed.send、feed.resume，提示和批准提示写到 feed.sink()；在提示符和 approve? [y/n] 上和读输入一起 select! 等 feed.stop_signal()。feed.asks、feed.tool_call 返回借用，写提示之前先复制出来。批准提示用 print::approval_prompt，问句 approve? [y/n] 。可移植：临时目录照 {#cli-tests-spawn} 的 TempDir 自己建，路径都由它拼，比路径前先过 agent_runtime::os::real_path；不用 cfg 关测试，只在 Unix 上有意义的放 tests/os_*.rs；不调 set_var、remove_var，环境变量只设在子进程的 Command 上；比较子进程输出前去掉 \\r。 假模型服务器：每个测试以 server.stop().assert_script_exactly_used() 结尾，另断言 server.requests().len()（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；不和暂停的时钟一起用；SSE 的块照 {#cli-tests-fake} 的模板写。 读 stdout 等某段文字出现时另开线程读管道，主线程轮询（每 20 ms，最多 10 秒）。合并前 cargo test -p agent-cli --test os_interactive_signals 也要过。"
+  },
+  {
+   "id": "P1-C12",
+   "title": "给人看的输出转义控制字符",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_warning_escape.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#human-lines",
+    "docs/04-spec/11-cli.md#approval-prompt",
+    "docs/04-spec/11-cli.md#errors-cli"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/run.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_188",
+     "given": "这张卡的逐条用例写在 issue #188 里",
+     "when": "做 #188 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",
+   "green_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，给人看的输出转义控制字符"
+  },
+  {
+   "id": "P1-C13",
+   "title": "CLI 的 feed、单次运行、交互模式补 10 个测试",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#interactive"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "cases_in_issue_202",
+     "given": "这张卡的逐条用例写在 issue #202 里",
+     "when": "做 #202 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补 CLI feed、单次、交互的测试"
+  },
+  {
+   "id": "P1-C14",
+   "title": "CLI 的参数、打印、run、open、doctor 补 7 项测试",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#args-rules",
+    "docs/04-spec/11-cli.md#human",
+    "docs/04-spec/11-cli.md#open",
+    "docs/04-spec/11-cli.md#doctor",
+    "docs/04-spec/11-cli.md#exit-table"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "json_debug_stdout_clean",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 json_debug_stdout_clean：`home` 写 `models.toml`（`fake` 指向假模型服务器）和 `config.toml`（`model = \"fake\"`），`work/.open-agent/config.toml` 写 `model = \"x\"`（项目不可信）",
+     "when": "跑 `openagent --json --debug -p hi`",
+     "then": "退出码 0；stdout 每行都能解析成带 `\"v\":1` 的 JSON 对象；stderr 有 `openagent: warning: <display_path(work/.open-agent/config.toml)> ignored: the project is not trusted` 和至少一行不是 warning 的诊断行"
+    },
+    {
+     "name": "profile_ask_deny_reaches_gate",
+     "given": "`crates/agent-cli/tests/open.rs` 的 profile_ask_deny_reaches_gate：`permissions` 扩展返回 `Verdict::Ask{reason: \"test\"}`，`read` 换成 `FakeInspect::Info` 的 `echo_tool`（Exclusive、ReadOnly、paths 空）；全局 `profiles/ci.toml` 写 `default = \"ask\"` 和 `ask = \"deny\"`；假模型两轮：先 `read` 的 `ToolCall`，再文字 `done`",
+     "when": "(a) 用 `Args{session_id: s1, profile: ci}` 开新会话，经 `opened.session.send` 发一句并读到 Settled；(b) 先用默认档开 `s2` 后丢掉，再用 `Args{resume: s2, profile: ci}` 续开、发一句并读到 Settled",
+     "then": "(a) 和 (b) 日志里 `read` 的 `ToolResult` 都是 `Denied`，内容文字是 `approval is not available in this session`，都没有 `Suspended{Approval}`"
+    },
+    {
+     "name": "all_pairs",
+     "given": "`crates/agent-cli/tests/args.rs` 的 all_pairs：8 对互斥参数各一组 argv（在 `--resume a` 之后写成对）：`--continue/--approve`、`--continue/--reject`、`--end/-p`、`--end/--approve`、`--end/--reject`、`--end/--continue`、`--end/--max-cost`、`--end/--model`",
+     "when": "逐组调 `agent_cli::args::parse`",
+     "then": "每组都返回用法错误，原文 `openagent: <前一个> and <后一个> cannot be used together (see 'openagent --help')`"
+    },
+    {
+     "name": "prompt_with_approve_allowed",
+     "given": "`crates/agent-cli/tests/args.rs` 的 prompt_with_approve_allowed：argv `[\"--resume\", \"a\", \"-p\", \"x\", \"--approve\", \"3\"]`",
+     "when": "调 `agent_cli::args::parse`",
+     "then": "返回 `Ok(Parsed::Run(_))`"
+    },
+    {
+     "name": "prompt_then_approve_order",
+     "given": "`crates/agent-cli/tests/oneshot.rs` 的 prompt_then_approve_order：会话停在等批准（`gate` 扩展返回 Ask，假模型第一轮 `echo` 的 `ToolCall`、第二轮文字 `done`）；再跑 `--resume s1 -p note --approve <of>`",
+     "when": "调 `oneshot::run` 并读日志",
+     "then": "退出码 `Exit::Idle`；日志里内容为 `note` 的 `Inbound` 的 seq 小于 `Resumed{Approval}` 的 seq；`echo.remaining() == 0`，`provider.remaining() == 0`"
+    },
+    {
+     "name": "human_tool_result_unknown",
+     "given": "`crates/agent-cli/tests/print.rs` 的 human_tool_result_unknown：`ResultStatus::Unknown`，content 是一块 `Text` 文字 `lost\\nmore`，调用编号 `c5_0`",
+     "when": "调 `print::human` 渲染这条 `ToolResult` 事件",
+     "then": "返回 `Some(\"[result c5_0] unknown: lost\\n\")`"
+    },
+    {
+     "name": "advice_followable_and_no_key_printed",
+     "given": "`crates/agent-cli/tests/doctor_config.rs` 的 advice_followable_and_no_key_printed：`config.toml` 写 `model = \"nope\"` 和 `profile = \"p\"`，`profiles/p.toml` 写 `default = \"ask\"` 和一条 `tools = [\"grep\"]` 的规则，环境设 `ANTHROPIC_API_KEY` 和 `DEEPSEEK_API_KEY` 为 `sk-test-DO-NOT-PRINT`",
+     "when": "依次跑 `openagent doctor --json`、`openagent doctor`、`openagent list models`；把 `config.toml` 改成 `model = \"deepseek-flash\"` 并删掉 `profile` 行后再跑 doctor --json；再跑不带 key 的 doctor --json 和只设 `DEEPSEEK_API_KEY` 为假 key 的 doctor --json",
+     "then": "前两次退出 1，stdout 和 stderr 不含假 key，`model` 项 `fail` 且 `detail` 含 `see openagent list models`，`profile` 项 `detail` 等于 `config error: permission profile 'p' names unknown tool 'grep'`；`list models` 退出 0、stdout 含 `deepseek-flash` 且不含假 key；改配置后的 doctor --json 退出 0，`model` 项 `ok` 且 `detail` 是 `deepseek-flash (openai_compat deepseek-flash)`，`profile` 和 `keys` 项 `ok`，输出不含假 key；没设 key 时 `keys` 项 `detail` 含 `ANTHROPIC_API_KEY, DEEPSEEK_API_KEY`；只设 `DEEPSEEK_API_KEY` 后 `keys` 项不再是这句且输出不含假 key"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补 CLI 参数、打印、run、open、doctor 的测试"
+  },
+  {
+   "id": "P1-C15",
+   "title": "CLI 的 5 个问题（Lagged 后重订阅、交互时 Ctrl-C、stdin 读错误、doctor 关 MCP、增量丢了正文不全）",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_feed_signals.rs",
+    "crates/agent-cli/tests/os_interactive_stdin.rs",
+    "crates/agent-cli/tests/os_doctor_mcp_close.rs"
+   ],
+   "read": [
+    "docs/04-spec/05-runtime-driver.md#wait",
+    "docs/04-spec/11-cli.md#signals-rules",
+    "docs/04-spec/11-cli.md#interactive",
+    "docs/04-spec/11-cli.md#human-lines",
+    "docs/04-spec/11-cli.md#doctor-config"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_211",
+     "given": "这张卡的逐条用例写在 issue #211 里",
+     "when": "做 #211 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，CLI 的五个问题"
   }
  ]
 }
