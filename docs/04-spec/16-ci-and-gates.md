@@ -44,6 +44,7 @@
 | `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked` | `agent_runtime::os` 在这个系统上的行为不对 |
 | `fake_server_selfcheck` | `cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked` | 假模型服务器坏了 |
 | `deploy smoke - package` 等四步 | 照 {#ci-files} 里 `ci.yml` 的原文：`tools/package.sh` 打包 → `install/install.sh --from`（Windows 是 `install\install.ps1 -From`）装进临时目录 → `openagent --version`、`openagent doctor`；Windows 另在 Restricted 执行策略下照用户的方式再装一次 | 打包脚本、安装脚本或编出来的程序在这个系统上不能用；`doctor` 有 `fail` |
+| `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败。先只报数，没有耗时断言 |
 
 - 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。
 - 部署冒烟用的是 nextest 编出来的 `target/debug/openagent`（Windows 是 `openagent.exe`），不再编一次。
@@ -256,7 +257,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 `.github/workflows/ci.yml`：
 
 <!-- include: .github/workflows/ci.yml -->
-```yaml
+````yaml
 # CI：每个 PR、每次合进 main 之后都跑（docs/04-spec/16-ci-and-gates.md#ci）。
 #
 # 没有在 CI 上实跑过。
@@ -690,6 +691,17 @@ jobs:
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
+      # 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：只在 Linux 上跑 quick 档，先只报数。
+      - name: perf
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-cli --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
+      - name: perf summary
+        if: always() && runner.os == 'Linux'
+        run: |
+          { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
   # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
   test-macos:
@@ -829,7 +841,7 @@ jobs:
           print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
           sys.exit(1)
           PY
-```
+````
 
 `deny.toml`：
 
@@ -1115,6 +1127,16 @@ exit "$status"
 9. 安装（私有仓库，现在的默认）：`gh release download -R <owner>/<repo> -D <目录>`，再 `sh <目录>/install.sh --from <目录>`；Windows 用 `install.ps1 -From <目录>`。仓库公开或有镜像以后才有 `curl -fsSL <地址>/install.sh | sh` 这种一条命令的写法。
 10. PR 上的部署冒烟（{#ci} 的 `test` 作业）用同一个 `tools/package.sh` 和同一套安装脚本，保证冒烟测的就是发布用的那套格式。
 11. 已知限制：安装脚本核对的 `SHA256SUMS` 和包来自同一个发布页，只防下载坏了，防不了发布源被换（换包的人可以连 `SHA256SUMS` 一起换）；包也没有签名和公证。别的已知限制和没核实的事：`install/README.md`、`docs/00-assumptions.md`。
+
+### 1.14 性能报告 {#perf}
+
+- 做什么：`test ubuntu-24.04` 作业的最后两步（`if: runner.os == 'Linux'`；写摘要那步是 `if: always() && runner.os == 'Linux'`）。第一步 `OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-cli --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt`，第二步把以 `PERF` 开头的行代码块写进 `$GITHUB_STEP_SUMMARY`。`test` 作业的步骤三个系统共用一份 YAML 锚点，所以两步都要写 Linux 条件。
+- 规模两档，由环境变量 `OA_PERF` 选：没设时每个 `perf` 测试立即通过；设成 `full` 是 full 档，别的值（`quick`、`1`）当 quick 档。quick 档每个 PR 都跑；full 档手动跑。
+  - quick 档：驱动 2000 轮，取样第 201–300、901–1000、1901–2000 轮的平均（记 `history_turns` 200、900、1900）；会话 1、8 个；日志 1 千、1 万条；`store.list` 和 `cli.sessions` 各 100 个会话 × 10 条、× 2000 条；流式 1 千条；`put_blob`（内容块）到 500 个（取前 100 个和第 401 到 500 个的平均）；派发在日志 1 千、1 万条时各量一次（一轮 8 个并行工具调用）；1 MB 工具结果 1 次；不带扩展和一个 `NoopExt`；取消只查对不对，不记耗时。
+  - full 档：驱动历史 2000、4000 轮；会话 1、8、32 个；日志 10 万条；流式 5 万条；`put_blob`（内容块）到 2000 个（取前 100 个和最后 100 个的平均）；1 MB 工具结果连续 100 次；不带、`NoopExt`、`FixtureExt`（记录型扩展）、三个 `NoopExt`；取消耗时的 P50、P95、P99；读 100 MB 文件只要第 1 行的耗时和峰值内存；exec 输出 1 GB 的耗时。
+- 每个测试开头检查 `OA_PERF`，没设就立即返回；设了先断言测量本身是对的（`send` 被接受、最后状态是 `Idle`、最后一条助手消息文字和脚本一致、事件条数和顺序对；取消那一项断言 `cancel(CancelMode::Now)` 返回 `Ok(接受点)` 且 `Settled` 的状态是 `Status::Interrupted { cause: StopCause::Cancelled, .. }`），断言不过就不打 `PERF` 行。
+- 现在只报数：除了上面的正确性断言，不加任何耗时断言。
+- 比例检查怎么写（第 2 波各修复卡打开）：用同一次运行里的两行 `PERF` 算比值，不写绝对毫秒数（CI 机器快慢不一），并且只写在 quick 档有的规模上。例如 `PERF driver.turn` 的 `history_turns=1900` 的 `avg_turn_ms` ÷ `history_turns=200` 的 `avg_turn_ms`；`store.put_blob` 的 `avg_last100_ms` ÷ `avg_first100_ms`，quick 档是第 401–500 个 ÷ 前 100 个（阈值 < 2）；`store.list` 和 `cli.sessions` 的 `events_each=2000` 的 `best_ms` ÷ `events_each=10` 的 `best_ms`；`driver.dispatch` 的 `log_events=10000` 的 `ms` ÷ `log_events=1000` 的 `ms`（阈值 < 3）。
 
 ## 2 门槛 {#gates}
 

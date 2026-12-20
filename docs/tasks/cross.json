@@ -1648,10 +1648,52 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_193",
-          "given": "这张卡的逐条用例写在 issue #193 里",
-          "when": "做 #193 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "store_list_vs_log_size",
+          "given": "临时目录里 100 个会话的 jsonl 日志，每个 10 条事件和每个 2000 条事件各一组，store 指向这个目录",
+          "when": "设了 OA_PERF 时调用 JsonlStore::list()，重复 3 次取最快的一次",
+          "then": "每次回 100 个会话、s0 到 s99 的编号齐全，打印 PERF store.list sessions=100 events_each=<n> total_mb=<x> best_ms=<x>"
+        },
+        {
+          "name": "store_read_vs_log_length",
+          "given": "单个会话的 jsonl 日志，quick 档 1 千条和 1 万条事件，full 档 10 万条事件",
+          "when": "设了 OA_PERF 时依次 store.read 全部事件、store.read 最后一条、store.lock、store.append 一条新事件，再读回新事件",
+          "then": "读到的事件条数是 events+1、最后 seq 是 events+1、只要最后一条时读到 1 条、上锁成功、追加后新事件 seq 对，打印 PERF store.read events=<n> file_mb=<x> read_all_ms=<x> read_tail_ms=<x> lock_ms=<x> append_ms=<x> peak_rss_mb=<x>"
+        },
+        {
+          "name": "store_append_latency",
+          "given": "新建的会话，先落一条 SessionStarted，再连续 append 300 批，每批一条 Inbound 和一条 AssistantMessage",
+          "when": "设了 OA_PERF 时对每一批 append 计时",
+          "then": "读回事件 601 条，打印 PERF store.append batches=300 avg_first100_ms=<x> avg_last100_ms=<x> p50_ms=<x> p99_ms=<x> max_ms=<x>"
+        },
+        {
+          "name": "store_put_blob_vs_count",
+          "given": "新建的会话和空的内容块目录，quick 档存 500 个内容块，full 档存 2000 个，每个是 1024 字节的不同内容",
+          "when": "设了 OA_PERF 时逐个调用 put_blob 并计时",
+          "then": "每个返回的 len 等于内容字节数，s1.blobs 目录里的文件数等于存的数量，打印 PERF store.put_blob blobs=<n> avg_first100_ms=<x> avg_last100_ms=<x> total_s=<x>"
+        },
+        {
+          "name": "tool_read_100mb",
+          "given": "MemEnv 里放一个 100 MiB 的文件，第一行是 first line，其余是长行；ReadTool 的 read_max_bytes 是 256 MiB；只在 full 档跑",
+          "when": "设了 OA_PERF=full 时调 read 工具读这个文件，limit 是 1",
+          "then": "返回 Ok，第一块文字以 first line 开头并带还有更多行的提示，打印 PERF tool.read_100mb ms=<x> peak_rss_mb=<x>"
+        },
+        {
+          "name": "exec_output_1gb",
+          "given": "本地 Env 的临时根目录，头尾各留 1 MiB 输出；只在 full 档跑",
+          "when": "设了 OA_PERF=full 时跑 shell 命令 yes | head -c 1073741824，输出通道开一个任务一直读",
+          "then": "退出码 0、采集到的总字节数是 1073741824，打印 PERF exec.output_1gb ms=<x>"
+        },
+        {
+          "name": "cli_startup",
+          "given": "编出来的 openagent 二进制和临时 HOME、OPEN_AGENT_HOME 目录",
+          "when": "设了 OA_PERF 时各跑 30 次 openagent --version 和 openagent --help，并读二进制文件大小",
+          "then": "每次退出码 0 且 stdout 非空，二进制大小大于 0，打印 PERF cli.startup args=... p50_ms=<x> p95_ms=<x> 和 PERF cli.binary size_mb=<x>"
+        },
+        {
+          "name": "cli_sessions_vs_log_size",
+          "given": "会话目录里 100 个会话的 jsonl 日志，每个 10 条和每个 2000 条事件各一组",
+          "when": "设了 OA_PERF 时各跑 3 次 openagent sessions，取最快的一次",
+          "then": "退出码 0，stdout 正好 100 行、每行第一个词正好是 s0 到 s99，打印 PERF cli.sessions sessions=100 events_each=<n> total_mb=<x> best_ms=<x>"
         }
       ],
       "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
