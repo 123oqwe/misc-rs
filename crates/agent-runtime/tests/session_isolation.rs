@@ -427,7 +427,7 @@ async fn iso02_cancel_a_while_b_runs_tool() {
 
     let _ = session_a.send(draft_text("hi"), None).await.unwrap();
     let _ = session_b.send(draft_text("hi"), None).await.unwrap();
-    wait_until(|| pa.requests().len() == 1);
+    wait_until(|| pa.requests().len() == 1).await;
     gate.entered.notified().await;
     let _ = session_a.cancel(CancelMode::Now).await.unwrap();
     let status_a = read_to_settled(&mut stream_a).await;
@@ -477,7 +477,7 @@ async fn iso02_cancel_a_while_b_runs_tool() {
                 status,
                 content,
                 ..
-            } => Some((call.clone(), status.clone(), content.clone())),
+            } => Some((call.clone(), *status, content.clone())),
             _ => None,
         })
         .expect("a ToolResult");
