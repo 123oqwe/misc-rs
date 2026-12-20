@@ -1066,6 +1066,337 @@
    "red_cmd": "cargo test -p agent-std --features testkit --test tools_bash",
    "green_cmd": "cargo test -p agent-std --features testkit --test tools_bash",
    "notes": "不解析命令内容；跑什么 shell 是 Env 的事（ExecCommand::Shell）。exec 和取 rx 用 tokio::join! 同时做。 测试规矩：路径在 std::env::temp_dir() 下自建的目录里拼（名字带进程号和纳秒，测完删掉），比较前过 agent_runtime::os::real_path，不写死 /tmp、/home、盘符；不用 cfg 跳过测试，只在一个系统上成立的放 tests/os_*.rs；shell 命令只用 echo printf cat sleep exit true false pwd cd mkdir，只经 ExecCommand::Shell，比较输出前去掉 \\r；不调 set_var、remove_var；不绑固定端口；用了带脚本的假件就在结尾断言 remaining() == 0 或调用次数；调 Store 套件用 #[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]；测超时用 #[tokio::test(start_paused = true)] 加 agent_runtime::guarded 的 limit。"
+  },
+  {
+   "id": "P1-S52",
+   "title": "会话日志能写进读不回来的行：工具参数嵌套过深后会话再也打不开",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#jsonl-log",
+    "docs/04-spec/08-std-store-env.md#jsonl-line",
+    "docs/04-spec/07-std-providers.md#providers-flow"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/provider/openai_stream.rs",
+    "crates/agent-std/src/provider/anthropic_stream.rs",
+    "crates/agent-std/src/provider/shape.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_189",
+     "given": "这张卡的逐条用例写在 issue #189 里",
+     "when": "做 #189 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test store_jsonl",
+   "green_cmd": "cargo test -p agent-std --test store_jsonl --test provider_openai_stream --test provider_anthropic_stream",
+   "reqs": [],
+   "trunk": true,
+   "notes": ""
+  },
+  {
+   "id": "P1-S53",
+   "title": "内容块：并发 put_blob 时额度管不住；越存越慢；同长的损坏块重存不能恢复",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#blobs"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_blobs.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_190",
+     "given": "这张卡的逐条用例写在 issue #190 里",
+     "when": "做 #190 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test store_blobs",
+   "green_cmd": "cargo test -p agent-std --test store_blobs",
+   "reqs": [],
+   "trunk": true,
+   "notes": ""
+  },
+  {
+   "id": "P1-S57",
+   "title": "存储和本机环境补 7 项测试",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#jsonl-log"
+   ],
+   "needs_real": [],
+    "cases": [
+      {
+        "name": "locked_does_not_truncate_half_line",
+        "given": "a 和 b 两个 JsonlStore 指向同一目录，a 拿着 s1 的锁，日志里写入了 L1 加半行 {\"v\":1,\"fi",
+        "when": "b 调 lock(s1)、再调 append(s1, 1, &[e2])；另外同一 store 拿锁后再 lock(s1) 并经由已持有的锁 append",
+        "then": "b.lock 和 b.append 都返回 Locked，日志字节不变；同一 store 第二次 lock 返回 Locked，但经已持有的守卫 append 返回 Ok"
+      },
+      {
+        "name": "drop_kills_tree",
+        "given": "LocalEnv 根目录 T",
+        "when": "在 tokio::time::timeout(300 ms) 里跑 exec(Shell \"(sleep 1; echo late > late.txt) & sleep 5\") 让 future 被丢掉，再真实 sleep 2 秒",
+        "then": "exit 返回超时，且 <T>/late.txt 不存在"
+      },
+      {
+        "name": "stdin_none_is_empty",
+        "given": "LocalEnv 和输出接收端在 guarded(..., Some(Duration::from_secs(10))) 里建好，spec.stdin 保持 None",
+        "when": "exec(Shell \"cat\")",
+        "then": "code 是 Some(0)，timed_out 为 false，输出 head 为空"
+      },
+      {
+        "name": "local_pass_env_reaches_child",
+        "given": "LocalEnv::new 的 pass_env 传 vec![\"CARGO_PKG_NAME\"], spec.pass_env 为空",
+        "when": "exec(Shell \"printf '%s' \"$CARGO_PKG_NAME\"\")",
+        "then": "输出 head 等于 b\"agent-std\""
+      },
+      {
+        "name": "scan_first_mismatch_on_later_line",
+        "given": "encode_line(1, &[e1]) 的 L1 和 encode_line(3, &[e3]) 的 L3，以及 L1 重复两次的输入",
+        "when": "调 scan(L1 + L1) 和 scan(L1 + L3)",
+        "then": "前者返回 Err(\"line 2: expected first = 2, found 1\")，后者返回 Err(\"line 2: expected first = 2, found 3\")"
+      },
+      {
+        "name": "scan_complete_line_without_newline_is_half_line",
+        "given": "L1 = encode_line(1, &[e1])，L2 = encode_line(2, &[e2])",
+        "when": "调 scan(L1 接上 L2[..L2.len()-1])",
+        "then": "返回 Ok{events: [e1], last_seq: 1, valid_len: L1.len()}"
+      },
+      {
+        "name": "unknown_event_survives_reopen_and_append",
+        "given": "s1 会话日志，未知事件 unknown 从 {\"v\":1,\"seq\":2,\"at_ms\":1700000000001,\"body\":{\"type\":\"FutureKind\",\"x\":1}} 读出且 body 是 EventBody::Unknown，e1 seq 是 1，e3 seq 是 3",
+        "when": "lock 后 append(s1, 0, &[e1, unknown])，drop 守卫，用同目录新建第二个 JsonlStore，lock 后 append(s1, 2, &[e3])，再 read(s1, 1)",
+        "then": "读到 [e1, unknown, e3]，events[1] 序列化后等于原 JSON 的值，日志字节等于 encode_line(1, &[e1, unknown]) 接 encode_line(3, &[e3])"
+      }
+    ],
+   "red_cmd": "cargo test -p agent-std --features testkit",
+   "green_cmd": "cargo test -p agent-std --features testkit",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补存储和本机环境的测试"
+  },
+  {
+   "id": "P1-S58",
+   "title": "Env 契约测试，同一组用例跑 MemEnv 和 LocalEnv",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/env_contract.rs",
+    "crates/agent-std/tests/os_env_contract.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-path",
+    "docs/04-spec/08-std-store-env.md#env-resolve",
+    "docs/04-spec/08-std-store-env.md#env-files",
+    "docs/04-spec/04-runtime-contracts.md#env",
+    "docs/04-spec/04-runtime-contracts.md#testkit"
+   ],
+   "needs_real": [],
+    "cases": [
+      {
+        "name": "resolve_relative_path_agrees",
+        "given": "MemEnv 和 LocalEnv 共用临时目录的真实路径作为根，两边都用 env.write 写好了 src/a.txt",
+        "when": "对 src/a.txt 按 Read、Write 调 resolve，再对 src/new/b.txt 按 Write 调 resolve",
+        "then": "两边都成功，结果去掉各自的根目录后相同"
+      },
+      {
+        "name": "resolve_parent_escape_is_outside_root",
+        "given": "MemEnv 和 LocalEnv 共用临时目录的真实路径作为根，两边都用 env.write 写好了 src/a.txt",
+        "when": "对 ..、../outside.txt、src/../../outside.txt 分别按 Read、Write 调 resolve",
+        "then": "两边都返回 Err(OutsideRoot)，错误种类相同"
+      },
+      {
+        "name": "resolve_absolute_path_agrees",
+        "given": "MemEnv 和 LocalEnv 共用同一个真实根目录，各自的 env.root().join(\"src/a.txt\") 拼出的绝对路径",
+        "when": "按 Read、Write 调 resolve",
+        "then": "两边都成功，结果等于各自的 env.root().join(\"src/a.txt\")"
+      },
+      {
+        "name": "write_then_read_roundtrip",
+        "given": "MemEnv 和 LocalEnv",
+        "when": "用 env.write 写 docs/a.txt、覆盖成 second、写 deep/dir/b.txt，再逐个 read",
+        "then": "两边读回的内容都和写入的一致"
+      },
+      {
+        "name": "read_range_reads_slice",
+        "given": "MemEnv 和 LocalEnv 都写入了内容 0123456789 的 data.bin",
+        "when": "分别用 Some(2..5)、Some(0..0)、Some(8..100)、Some(50..60) 调 read",
+        "then": "两边分别得到 234、空、89、空"
+      },
+      {
+        "name": "read_missing_file_same_error",
+        "given": "MemEnv 和 LocalEnv 上不存在的 missing.txt 经 resolve 得到的路径",
+        "when": "调 read",
+        "then": "两边都返回 Err(NotFound)，错误种类相同"
+      },
+      {
+        "name": "metadata_file_dir_and_missing",
+        "given": "MemEnv 和 LocalEnv 都写入了内容 12345 的 dir/file.txt",
+        "when": "对 dir/file.txt、目录 dir、不存在的 nope 调 metadata",
+        "then": "文件 kind 是 File 且 len 是 5，目录 kind 是 Dir，不存在的路径返回 Err(NotFound)"
+      },
+      {
+        "name": "read_dir_lists_entries_and_kinds",
+        "given": "MemEnv 和 LocalEnv 都写入了 dir/a.txt、dir/sub/b.txt、dir/z.txt",
+        "when": "对 dir 调 read_dir",
+        "then": "两边条目都是 (a.txt, File)、(sub, Dir)、(z.txt, File)"
+      },
+      {
+        "name": "os_resolve_symlink_outside_root",
+        "given": "Unix 上 LocalEnv 根里的 escape 是指向根外 outside.txt 的符号链接，MemEnv 用 alias 把 escape 指到 /outside/target.txt",
+        "when": "对 escape 按 Read 调 resolve",
+        "then": "两边都返回 Err(OutsideRoot)，错误种类相同"
+      }
+    ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test env_contract --test os_env_contract",
+   "green_cmd": "cargo test -p agent-std --features testkit --test env_contract --test os_env_contract",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，Env 契约测试"
+  },
+  {
+   "id": "P1-S54",
+   "title": "列会话只读第一行；日志文件名和会话 ID 要一致",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#jsonl-log",
+    "docs/04-spec/08-std-store-env.md#jsonl-scan"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_line.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_207",
+     "given": "这张卡的逐条用例写在 issue #207 里",
+     "when": "做 #207 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test store_jsonl",
+   "green_cmd": "cargo test -p agent-std --test store_jsonl",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，list 只读第一行"
+  },
+  {
+   "id": "P1-S59",
+   "title": "exec 等待循环的 4 个竞争、输出背压、多字节字符被切开",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/os_env_exec_reap.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-exec",
+    "docs/04-spec/08-std-store-env.md#env-spawn"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/local_exec.rs",
+    "crates/agent-std/src/tools/bash.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_209",
+     "given": "这张卡的逐条用例写在 issue #209 里",
+     "when": "做 #209 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test env_local --test tools_bash --test os_env_exec_reap",
+   "green_cmd": "cargo test -p agent-std --test env_local --test tools_bash --test os_env_exec_reap",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，exec 等待循环的竞争、输出背压、汉字切在边界"
+  },
+  {
+   "id": "P1-S60",
+   "title": "Windows 上的 2 个问题（只读位连带硬链接、长路径的 skill 被跳过）",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/os_config_skills.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-files",
+    "docs/04-spec/10-std-extensions.md#skills"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/local_files.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-runtime/src/os.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_210",
+     "given": "这张卡的逐条用例写在 issue #210 里",
+     "when": "做 #210 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test os_env_local_files --test os_config_skills",
+   "green_cmd": "cargo test -p agent-std --test os_env_local_files --test os_config_skills",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，Windows 上的两个问题"
+  },
+  {
+   "id": "P1-S61",
+   "title": "存储先 flush 再 sync，写失败不能当成功",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_write_failure.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#jsonl-log",
+    "docs/04-spec/08-std-store-env.md#blobs"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-std/src/store/jsonl_blobs.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_221",
+     "given": "这张卡的逐条用例写在 issue #221 里",
+     "when": "做 #221 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test os_write_failure",
+   "green_cmd": "cargo test -p agent-cli --test os_write_failure",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，存储先 flush 再 sync"
   }
  ]
 }

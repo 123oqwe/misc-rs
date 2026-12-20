@@ -18,9 +18,9 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     Block, CancelSource, CancelToken, CompactCtx, CompactError, CompactionDraft, Compactor,
-    ContentSource, Effect, EffectCtx, Env, Event, EventBody, ExtSlot, InboundDraft, Input, Labels,
-    Limits, ModelMessage, ModelResponse, Names, Origin, Provider, Seq, SessionId, State,
-    StopReason, Store, Usage, LOG_VERSION,
+    ContentSource, Effect, EffectCtx, Env, Event, EventBody, ExtError, ExtSlot, Extension, HookCtx,
+    InboundDraft, Input, Labels, Limits, ModelMessage, ModelResponse, Names, Origin, Provider, Seq,
+    SessionId, State, StopReason, Store, Usage, LOG_VERSION,
 };
 
 /// 不该等的操作的上限（虚拟时间）。
@@ -439,6 +439,47 @@ async fn inject_origin_and_order() {
             origin: Origin::Extension {
                 name: "e1".to_string(),
             },
+        }
+    );
+}
+
+/// `before_model` 里 panic 的扩展（`before_model_panic_prepare_failed` 用）。
+struct PanicBeforeModel;
+
+#[async_trait]
+impl Extension for PanicBeforeModel {
+    fn name(&self) -> &str {
+        "e1"
+    }
+
+    async fn before_model(&self, _ctx: &HookCtx) -> Result<Vec<InboundDraft>, ExtError> {
+        panic!("boom")
+    }
+}
+
+#[tokio::test]
+async fn before_model_panic_prepare_failed() {
+    let mut ctx = base_ctx();
+    ctx.extensions = Arc::new(vec![ExtSlot {
+        name: "e1".to_string(),
+        ext: Arc::new(PanicBeforeModel),
+        timeout_ms: 30000,
+    }]);
+    let result = prepare(
+        ctx,
+        Effect::Prepare {
+            epoch: 2,
+            force: false,
+            cuts: vec![2],
+        },
+    )
+    .await;
+    assert_eq!(
+        result,
+        Input::PrepareFailed {
+            epoch: 2,
+            message: "extension e1: before_model panicked: boom".to_string(),
+            usage: None,
         }
     );
 }

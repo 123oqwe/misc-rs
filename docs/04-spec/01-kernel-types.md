@@ -1612,7 +1612,7 @@ impl<'de> Deserialize<'de> for EventBody {
 | S5 不认识的种类 | `EventBody`、`Block` 的 `type` 不认识：整条留成 `Unknown(Json)`，写回原样（键按字典序，见 `{#unknown}`） | `{"type":"FromTheFuture","x":[1,2,3],"nested":{"type":"Text"}}` 读成 `EventBody::Unknown` | 没有 `type` 的块读成 `Unknown`（应当报错）；认识的种类字段不对时读成 `Unknown`（应当报错） |
 | S6 版本闸 | 打开日志时 `v` 大于 `LOG_VERSION`（现在是 1）就拒绝，错误 `UnsupportedLogVersion`，命令行退出码 1。由运行时打开日志时查，内核的 `codec.rs` 不查。给已有枚举加变体要把 `v` 加一；加可选字段不用，但必须 `#[serde(default)]` | `"v":1` 的日志照常打开 | `"v":2` 的日志被当成 1 读下去 |
 
-- 由 `crates/agent-kernel/tests/codec_roundtrip.rs`（每种事件一个往返测试，外加两个 `Unknown` 测试，共 13 个）和 `tests/vectors_parse.rs`（全部向量和 golden 读了再写和原值相等）守着；都是冻结资产。
+- 由 `crates/agent-kernel/tests/codec_roundtrip.rs`（每种事件一个往返测试，外加两个 `Unknown` 测试和一个畸形输入测试，共 14 个）和 `tests/vectors_parse.rs`（全部向量和 golden 读了再写和原值相等）守着；都是冻结资产。
 
 ## prelude.rs {#prelude}
 

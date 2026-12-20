@@ -1,0 +1,85 @@
+#!/bin/sh
+# check_rails.sh 的自测（CI 的 rails 作业调；docs/04-spec/16-ci-and-gates.md#ci）。
+# 每个用例在 HEAD 的一份临时 git worktree 里造一种违规，跑那里的 check_rails.sh，
+# 断言退出码和输出；每个用例一份新副本，就是还原。全跑完再以非 0 退出。
+set -u
+
+cd "$(dirname "$0")/.." || exit 2
+
+tmp=$(mktemp -d) || exit 2
+cleanup() {
+  git worktree prune >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 2' HUP INT TERM
+
+status=0
+n=0
+wt=
+
+# $1 用例名，$2 期望退出码，其余每个参数都是输出里必须有的文字。
+check() {
+  name=$1
+  want_status=$2
+  shift 2
+  got_status=0
+  out=$(cd "$wt" && sh tools/check_rails.sh 2>&1) || got_status=$?
+  ok=1
+  [ "$got_status" -eq "$want_status" ] || ok=0
+  for want in "$@"; do
+    case "$out" in
+      *"$want"*) ;;
+      *) ok=0 ;;
+    esac
+  done
+  if [ "$ok" -eq 0 ]; then
+    status=1
+    echo "FAIL $name (exit $got_status, expected $want_status)"
+    printf '%s\n' "$out"
+  fi
+  git worktree remove --force "$wt" >/dev/null 2>&1 || true
+}
+
+new_worktree() {
+  n=$((n + 1))
+  wt="$tmp/wt_$n"
+  if ! git worktree add --detach "$wt" HEAD >/dev/null 2>&1; then
+    echo "git worktree add failed" >&2
+    exit 2
+  fi
+}
+
+# 1. 删掉真正的 #![no_std] 那行（文档注释里还有同样的字样）。
+new_worktree
+sed -i.bak '/^#!\[no_std\]$/d' "$wt/crates/agent-kernel/src/lib.rs"
+check no_std_line_deleted 1 "violation [kernel-lints]"
+
+# 2. deny 块改成 allow。
+new_worktree
+sed -i.bak 's/^#!\[deny($/#![allow(/' "$wt/crates/agent-kernel/src/lib.rs"
+check deny_changed_to_allow 1 "violation [kernel-lints]"
+
+# 3. 从 deps.allow 删掉 itoa 那一行。
+new_worktree
+sed -i.bak '/^itoa$/d' "$wt/crates/agent-kernel/deps.allow"
+check kernel_dep_not_allowed 1 "violation [kernel-deps]" "dependency not in deps.allow: itoa"
+
+# 4. 工具里直接 use std::fs。
+new_worktree
+printf '%s\n' 'use std::fs;' >>"$wt/crates/agent-std/src/tools/read.rs"
+check std_fs_in_tool 1 "violation [tools-ext-io]"
+
+# 5. os.rs、os_*.rs 之外的 .rs 文件里按系统分的 cfg。
+new_worktree
+printf '%s\n' '#[cfg(windows)]' >>"$wt/crates/agent-std/src/lib.rs"
+check cfg_windows_outside_os_file 1 "violation [os-only]"
+
+# 6. 干净副本全过。
+new_worktree
+check clean_copy_passes 0 "check_rails: all checks passed"
+
+if [ "$status" -eq 0 ]; then
+  echo "rails_selftest: all cases passed"
+fi
+exit "$status"

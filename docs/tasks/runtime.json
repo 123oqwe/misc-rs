@@ -1149,6 +1149,384 @@
         "SEC2"
       ],
       "notes": "本卡在 `links.rs` 里实现 `LiveEmitLink`：实现这个接口（`handles.rs` 里的包内私有接口 `EmitLink`，`Emitter::emit` 转给它）；`LiveModelLink`：实现这个接口（`ModelLink`，`ModelCaller::call` 转给它）；外加 `SystemClock`、`RandomIds`、`EnvSecrets` 三个 `impl`。两个链接是 `pub(crate)`，测试经真 `Runtime` 走：工具的 `ctx.emit`、压缩器的 `ctx.model` 就是它们。`LiveEmitLink` 只拿信箱的弱发送端；命令回复里的接受点它不用，接受时 `emit` 返回 `Ok(())`。`LiveModelLink` 拼请求时 `images` 用 `effects::model::load_images(&self.blobs, &entry, &messages)` 填（和 `CallModel` 执行器同一个函数）。`EnvSecrets` 只用 `PATH` 和一个一定没设的名字测，不改进程环境。`RandomIds` 用 `std` 的 `RandomState` 加进程内计数，不加依赖。测试规矩：测试结束时断言假件的脚本正好用完（`remaining() == 0`）或断言调用次数，运行时会接住“脚本用完”的 panic，光靠 panic 测不出来；测超时、宽限用 `#[tokio::test(start_paused = true)]`，不真的等；会话编号用小写（例如 `s1`）；不调 `set_var`、`remove_var`；不用 `cfg` 关掉或跳过测试；`FakeProvider` 留着每个请求的克隆（含 `DeltaSink`），增量通道不会关，不要等它关；诊断行用 testkit 的 `DiagLog` 收（`Arc::new(DiagLog::new())` 交给 `diagnostics`，`lines()` 按顺序取回）；会 panic 的 Store、不回的 Provider、按脚本回的压缩器分别用 testkit 的 `MemStore::panic_append(n)`、`FakeReply::Hang`、`FakeCompactor`，测试里不许另写。接口和上下文类型的 Rust 原文看 `crates/agent-runtime/src/traits.rs`、`handles.rs`（冻结；`04-runtime-contracts.md#interfaces`、`#ctx` 开头各展开了一份）。 用例里的 `FakeProvider [Respond{content: [Text \"sum\"], stop: EndTurn}]`、`Respond{[Text \"sum\"]}` 这类写法是简写，真的写法是 `FakeProvider::new(vec![FakeReply::Respond{deltas: vec![], response: ModelResponse{content: vec![Block::Text{text: \"sum\".to_string()}], stop: StopReason::EndTurn, served_by: \"fake\".to_string(), usage}}])`，字段照 `testkit/fake_provider.rs` 的 `FakeReply::Respond{deltas, response}` 和 `traits.rs` 的 `ModelResponse{content, stop, served_by, usage}` 写：`deltas` 没写就是空的；`stop` 没写是 `EndTurn`；`served_by`、`usage` 用例不看，`usage` 填 `Usage{model: \"fake\".to_string(), served_by: \"fake\".to_string(), input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0, context_used: 0, context_window: 0, cost_micros: 0, call: None}`（`Usage` 没有 `Default`）；没写内容的（`Respond Text`、“回一次 `Respond`”）内容是 `[Text \"hello\"]`。"
+    },
+    {
+      "id": "P1-R12",
+      "title": "丢掉会话时在途的结果照样落盘；取消不等慢钩子",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#exec",
+        "docs/04-spec/05-runtime-driver.md#prepare"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/driver.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_187",
+          "given": "这张卡的逐条用例写在 issue #187 里",
+          "when": "做 #187 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test driver",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test driver",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，驱动的在途结果和取消顺序"
+    },
+    {
+      "id": "P1-R14",
+      "title": "runtime 补 13 项测试（含 100 个并发输入、同一请求 ID 并发 10 次）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "L",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#recover",
+        "docs/04-spec/05-runtime-driver.md#assemble",
+        "docs/04-spec/05-runtime-driver.md#wait",
+        "docs/04-spec/04-runtime-contracts.md#api"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "before_persist_chain_feeds_next_ext",
+          "given": "Exec 上下文里有两个扩展 [e1 redact:true, e2 默认]，工具返回 [Text \"secret\", Text \"x\"]",
+          "when": "exec(Exec{call:\"c3_0\"})",
+          "then": "ToolDone 的 outcome 是 Ok，content 两块都是 Gone{Redacted}，e2.persist_inputs()[0].1 等于 e1 的输出"
+        },
+        {
+          "name": "before_tool_panic_denies",
+          "given": "gate_ctx 建好调用 c3_0，扩展 e1 只实现 name 和 before_tool，before_tool 里 panic!(\"boom\")",
+          "when": "gate(Gate{epoch:3, calls:[c3_0], approved:[]})",
+          "then": "Gated 里的 outcome 是 Deny{reason: \"extension e1: before_tool panicked: boom\"}"
+        },
+        {
+          "name": "before_persist_panic_withholds",
+          "given": "Exec 里工具返回 Ok content [Text \"secret\"]，扩展 e1 只实现 name 和 before_persist，before_persist 里 panic!(\"boom\")",
+          "when": "exec(Exec{call:\"c3_0\"})",
+          "then": "ToolDone 的 outcome 是 Error，content 是 [Text \"output withheld\"]"
+        },
+        {
+          "name": "before_model_panic_prepare_failed",
+          "given": "Prepare 上下文里扩展 e1 只实现 name 和 before_model，before_model 里 panic!(\"boom\")",
+          "when": "prepare(Prepare{epoch:2, force:false, cuts:[2]})",
+          "then": "回 PrepareFailed，message 是 \"extension e1: before_model panicked: boom\"，usage 是 None"
+        },
+        {
+          "name": "messages_mapping_summary_and_skipped",
+          "given": "日志是 started(1)、Compacted{upto:1, summary:[Text \"old\", Ref{blob:{hash:\"h\",len:10,media_type:\"text/plain\"}, preview:None}]}、带 c3_0 和 c3_1 两个 ToolCall 的 Assistant 3、ToolResult 4 c3_0 Skipped 空内容、ToolResult 5 c3_1 Error 内容 [Text \"bad\"]",
+          "when": "model(CallModel{epoch:2, upto:5})",
+          "then": "requests[0].messages 依次是 Summary{upto:1, summary:[Text \"old\", Text \"[full content: blob:h, 10 bytes; read it with the read tool]\"]}、Assistant 3、ToolResult 4 的 content 首行逐字是 \"[The call was not run: the run was stopped first.]\"、ToolResult 5 的 content 是 [Text \"bad\"] 没有前缀"
+        },
+        {
+          "name": "redacts_reaches_effect_ctx",
+          "given": "Runtime 装配的扩展 e1 的 Assembly{redacts:true}，工具 t 的 FakeRun progress 是 [\"secret\"]，FakeProvider 脚本是 [调 t 的回复, respond_reply(\"ok\")]",
+          "when": "启动会话、subscribe(1)、send(\"go\") 并读到 Settled",
+          "then": "状态是 Idle，Updates 里没有 Progress::ToolOutput"
+        },
+        {
+          "name": "no_redacts_progress_delivered",
+          "given": "Runtime 里扩展 e1 的 Assembly 没设 redacts，工具 t 的 FakeRun progress 是 [\"secret\"]，FakeProvider 脚本是 [调 t 的回复, respond_reply(\"ok\")]",
+          "when": "启动会话、subscribe(1)、send(\"go\") 并读到 Settled",
+          "then": "状态是 Idle，收到一条 Progress::ToolOutput 文字是 \"secret\""
+        },
+        {
+          "name": "ext_timeout_ms_from_options",
+          "given": "start_paused 的 RuntimeOptions.ext 依次是 {\"e1\":{\"timeout_ms\":50}}、{\"e1\":{\"timeout_ms\":0}}、{\"e1\":{\"timeout_ms\":\"x\"}}、不写 e1；扩展 e1 在 BeforeTool 挂起；工具 t 在表里",
+          "when": "每次 start 会话、subscribe(1)、send(\"go\") 读到 Settled",
+          "then": "四次 ToolResult 都是 Denied，内容依次是 extension e1: before_tool timed out after 50 ms 和三次 extension e1: before_tool timed out after 30000 ms；50ms 那次 e1.assembled()[0].config 等于 {\"timeout_ms\":50}；每次钩子只调了一次 BeforeTool"
+        },
+        {
+          "name": "effort_and_models_reach_request",
+          "given": "Runtime 的 models 表有 m 和 m2，会话 names.effort 是 \"high\"",
+          "when": "启动会话、subscribe(1)、send(\"go\") 读到 Settled",
+          "then": "requests()[0].effort 是 Some(High)，requests()[0].models.names() 是 [\"m\",\"m2\"]"
+        },
+        {
+          "name": "model_link_effort_and_models",
+          "given": "CallingCompactor 调一次 ctx.model，会话 names.effort 是 \"high\"，models 表有 m 和 m2",
+          "when": "启动会话、subscribe(1)、send(\"go\") 读到 Settled",
+          "then": "provider.requests()[0].effort 是 Some(Effort::High)，provider.requests()[0].models.names() 是 [\"m\",\"m2\"]"
+        },
+        {
+          "name": "ask_deny_from_config_and_overrides",
+          "given": "扩展 e1 的 before_tool 答 Ask，工具 t 在表里，FakeProvider 脚本是 [调 t 的回复, respond_reply(\"ok\")]；一份会话用 cfg.ask=Deny 启动，另一份先用 cfg.ask=Suspend 启动后 drop 并用 Overrides{ask:Deny,..Overrides::default()} 重开",
+          "when": "两份会话都 subscribe(1)、send(\"go\") 并读到 Settled",
+          "then": "两次状态都是 Idle 不是 Suspended，日志里的 ToolResult 都是 Denied 且内容是 [Text \"approval is not available in this session\"]，工具一次都没跑"
+        },
+        {
+          "name": "custom_events_restore_per_owner_across_reopens",
+          "given": "预写日志 4 条：started_event seq1 且 names.extensions 是 [\"e1\",\"e2\"]；seq2 owner e1 data {\"n\":1} at 1001；seq3 owner e2 data {\"n\":2} at 1002；seq4 owner e1 data {\"n\":3} at 1003；registry 有 e1、e2 两个 FixtureExt",
+          "when": "rt.open 一次，drop 后用新的 registry2 和新的 FixtureExt 再 open 一次",
+          "then": "两次 e1 的 assembled()[0].own_events 的 seq 是 [2,4]、data 是 [{\"n\":1},{\"n\":3}]，e2 的是 [3]、[{\"n\":2}]；第一次 open 后日志 5 条、第二次 6 条，seq 5 和 seq 6 分别是 owner \"runtime\"、kind \"assembly\" 的 Custom"
+        },
+        {
+          "name": "on_event_panic_records_hook_failed",
+          "given": "驱动上下文里扩展 e1 只实现 name 和 on_event，on_event 里 panic!(\"boom\")，FakeProvider 脚本是 [respond_reply(\"hello\")]",
+          "when": "spawn_session 后用 subscribe(1) 订阅并 send(\"hi\") 读到 Settled",
+          "then": "状态是 Idle；日志里有一条 Custom{owner:\"runtime\", kind:\"hook_failed\"}，它的 data 等于 {\"ext\":\"e1\",\"hook\":\"on_event\",\"message\":\"panicked: boom\"}"
+        },
+        {
+          "name": "exec_panic_in_spec",
+          "given": "ctx.tools 里有一个 spec() 里 panic!(\"boom\") 的测试工具，FakeProvider 脚本为空",
+          "when": "spawn_session 后 send(\"hi\") 读到 Settled",
+          "then": "Settled 的状态是 Status::Interrupted{cause: StopCause::Failed{class: FailClass::Invalid},..}；日志最后一条是 Suspended{reason: Interrupted{cause: Failed{class: Invalid, message: \"the runtime panicked: boom\"}}}；fake.requests() 为空"
+        },
+        {
+          "name": "gate_panic_in_resolve",
+          "given": "Env 包一层 MemEnv，只有 resolve panic!(\"boom\")、其余六法转给 MemEnv；工具 inspect 返回 paths 至少一项 a.txt(Read)；FakeProvider 脚本是 [调该工具的回复, respond_reply(\"ok\")]",
+          "when": "spawn_session 后 send(\"hi\") 读到 Settled",
+          "then": "这个调用的 ToolResult 是 status Error、content [Text \"the runtime panicked: boom\"]；日志里没有 ToolStarted；fake.requests() 有 2 条"
+        },
+        {
+          "name": "hundred_concurrent_sends_each_logged_once",
+          "given": "会话空闲，subscribe(1) 后起 100 个任务同时 send 文本 m0 到 m99，FakeProvider 脚本是 100 条 respond_reply(\"ok\")",
+          "when": "收集 100 个 send 返回的接受点取最大值 m，在订阅流上读到见过的最大 seq 不小于 m 之后的第一条 Settled，再读日志",
+          "then": "状态是 Idle；日志里恰好 100 条 Inbound，seq 互不相同，文本是 m0 到 m99 各一次，且每条都在某次模型调用收到的 messages 里出现"
+        },
+        {
+          "name": "same_request_id_ten_sends_accept_once",
+          "given": "会话空闲，FakeProvider 脚本是 [带 tool_call 的回复, respond_reply(\"ok\")]，一个 FakeTool 是 Concurrency::Shared、ReadOnly",
+          "when": "起 10 个任务各 session.clone().send(user_msg(\"hi\"), Some(\"r1\"))，收齐 10 个返回都 Ok，取接受点最大值 m 后读到见过最大 seq 不小于 m 的第一条 Settled，再读日志",
+          "then": "日志里 Inbound 恰好 1 条且 request_id 是 Some(\"r1\")，tool.runs().len() 是 1，fake.requests().len() 是 2"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit",
+      "green_cmd": "cargo test -p agent-runtime --features testkit",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，补 runtime 的测试"
+    },
+    {
+      "id": "P1-R13",
+      "title": "每个 effect 派发前深拷贝整个日志（先量再改）",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#effect-ctx"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/driver.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_208",
+          "given": "这张卡的逐条用例写在 issue #208 里",
+          "when": "做 #208 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
+      "green_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，派发时不再深拷贝日志"
+    },
+    {
+      "id": "P1-R15",
+      "title": "同一个运行时里多个会话互不影响的 9 个测试",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-runtime/tests/session_isolation.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#recover",
+        "docs/04-spec/05-runtime-driver.md#exec",
+        "docs/04-spec/04-runtime-contracts.md#interfaces",
+        "docs/04-spec/02-kernel-rules.md#k3"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_216",
+          "given": "这张卡的逐条用例写在 issue #216 里",
+          "when": "做 #216 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test session_isolation",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test session_isolation",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，多会话隔离"
+    },
+    {
+      "id": "P1-R16",
+      "title": "不许在别的项目目录里续跑会话",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-cli/tests/os_open_alias.rs"
+      ],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#recover",
+        "docs/04-spec/11-cli.md#open"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/runtime.rs",
+        "crates/agent-cli/src/open.rs",
+        "crates/agent-cli/src/errors.rs",
+        "crates/agent-cli/src/exit.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_222",
+          "given": "这张卡的逐条用例写在 issue #222 里",
+          "when": "做 #222 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test runtime && cargo test -p agent-cli --test open",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test runtime && cargo test -p agent-cli --test open",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，不许跨目录续跑"
+    },
+    {
+      "id": "P1-R17",
+      "title": "工具的 Unknown 说明和 panic 信息也要脱敏",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#exec",
+        "docs/04-spec/05-runtime-driver.md#ingest"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/effects/exec.rs",
+        "crates/agent-runtime/src/ingest.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_223",
+          "given": "这张卡的逐条用例写在 issue #223 里",
+          "when": "做 #223 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test prd_safe03",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test prd_safe03",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，Unknown 说明脱敏"
+    },
+    {
+      "id": "P1-R18",
+      "title": "取消时不丢压缩的用量",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#prepare"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/effects/prepare.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_227",
+          "given": "这张卡的逐条用例写在 issue #227 里",
+          "when": "做 #227 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_prepare --test driver",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test exec_prepare --test driver",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，取消时不丢压缩的用量"
+    },
+    {
+      "id": "P1-R19",
+      "title": "工具名在装配时查全",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#assemble",
+        "docs/04-spec/05-runtime-driver.md#subscribe",
+        "docs/04-spec/04-runtime-contracts.md#extension",
+        "docs/04-spec/10-std-extensions.md#mcp-handshake",
+        "docs/04-spec/10-std-extensions.md#mcp-tools"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/assemble.rs",
+        "crates/agent-runtime/src/traits.rs",
+        "crates/agent-runtime/src/runtime.rs",
+        "crates/agent-std/src/ext/mcp/handshake.rs",
+        "crates/agent-std/src/ext/mcp/tool.rs",
+        "crates/agent-runtime/src/driver.rs",
+        "crates/agent-runtime/src/subscribe.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_230",
+          "given": "这张卡的逐条用例写在 issue #230 里",
+          "when": "做 #230 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test assemble --test runtime && cargo test -p agent-std --features testkit --test mcp_handshake --test mcp_tool --test std_register",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test assemble --test runtime && cargo test -p agent-std --features testkit --test mcp_handshake --test mcp_tool --test std_register",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，工具名装配时查全"
+    },
+    {
+      "id": "P1-R20",
+      "title": "一次调模型只读一遍日志，不再每张图重读",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/05-runtime-driver.md#model",
+        "docs/04-spec/04-runtime-contracts.md#ctx"
+      ],
+      "needs_real": [
+        "crates/agent-runtime/src/effects/model.rs",
+        "crates/agent-runtime/src/handles.rs",
+        "crates/agent-std/src/provider/anthropic.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_231",
+          "given": "这张卡的逐条用例写在 issue #231 里",
+          "when": "做 #231 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_model",
+      "green_cmd": "cargo test -p agent-runtime --features testkit --test exec_model",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，加载图片时只读一遍日志"
     }
   ]
 }

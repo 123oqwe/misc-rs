@@ -8,8 +8,8 @@ use serde_json::json;
 
 use agent_runtime::testkit::{tool_ctx, MemEnv, MemStore};
 use agent_runtime::{
-    Access, Block, CallInfo, Concurrency, EffectClass, Env, Json, Labels, PathAccess, Tool,
-    ToolCtx, ToolOutcome,
+    Access, Block, CallInfo, CancelSource, Concurrency, EffectClass, Env, Json, Labels, PathAccess,
+    Tool, ToolCtx, ToolOutcome,
 };
 use agent_std::tools::edit::EditTool;
 
@@ -304,6 +304,26 @@ async fn bad_file() {
         .await,
         text_error(&format!("path not found: {}", missing.display()))
     );
+}
+
+#[tokio::test]
+async fn cancelled() {
+    let env = base_env();
+    let mut ctx = base_ctx(env.clone());
+    let source = CancelSource::new();
+    source.cancel();
+    ctx.cancel = source.token();
+    env.insert_file("a.txt", b"one".to_vec());
+    let tool = EditTool::new("desc".into());
+    assert_eq!(
+        tool.run(
+            ctx,
+            json!({"path": "a.txt", "edits": [{"oldText": "one", "newText": "two"}]})
+        )
+        .await,
+        text_error("cancelled")
+    );
+    assert_eq!(read_file(&env, "a.txt").await, b"one");
 }
 
 #[tokio::test]

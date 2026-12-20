@@ -808,7 +808,7 @@
    ],
    "red_cmd": "cargo test -p agent-cli --test feed",
    "green_cmd": "cargo test -p agent-cli --test feed",
-   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。Feed 只用 Session 的 send、resume、cancel、subscribe 和 UpdateStream::head、settled：不调 Session::status，不看事件的 at_ms，打印只按 seq（fresh 或 seq > 开始时的 head()）。_todo 占位换成真的字段（写法照 os_signals.rs 的 StopSignals）；Feed 要是 Send（验收 A2 把 oneshot::run 放进 tokio::spawn）。等命令的结果只有一条规矩，摘要同 `11-cli.md#updates`（出处 `05-runtime-driver.md#wait`）：等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。`Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。Session::send、resume、cancel 返回的 Ok(seq) 就是接受点，记进 target；seen 在每次订阅后取 head()、每读到一条事件取它的 seq，都取大。不能只等发完命令后的下一条 Settled：会话空闲时扩展 emit 引出的 Settled、收到停止信号时自己发的 cancel 引出的 Settled 都会留在流里（用例 stale_settled_ignored 测前一种）。等的时候用 tokio::select! 同时等流和 StopSignals::next()；信号的 cancel 直接调 Session::cancel，被接受就 target = max(target, 返回的 seq)，被拒就 target 不变、不打印，不另起一次等待；第二次信号 flush 后 std::process::exit(6)，这条和真的信号都不在进程内测（会退掉测试进程），由 P1-C06 的 os_run_signals 起子进程测。Lagged 和 start 时 settled() 是 None 的分支在进程内造不出来：照 11-cli.md#updates 的四步写死，代码评审时逐步对。被拒时 sink.json 先补打一行 Settled（现在的状态）再返回 Err。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；stale_settled_ignored 另用那里的 StashTool、next_settled（agent-cli 没有 async-trait 依赖，Tool::run 照展开后的签名手写，代码在 spec 里）。不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 270 行；超过 300 行就把查找表（asks、tool_call 和记事件）拆成同文件里的私有类型，不拆卡。"
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。Feed 只用 Session 的 send、resume、cancel、subscribe 和 UpdateStream::head、settled：不调 Session::status，不看事件的 at_ms，打印只按 seq（fresh 或 seq > 开始时的 head()）。_todo 占位换成真的字段（写法照 os_signals.rs 的 StopSignals）；Feed 要是 Send（验收 A2 把 oneshot::run 放进 tokio::spawn）。等命令的结果只有一条规矩，摘要同 `11-cli.md#updates`（出处 `05-runtime-driver.md#wait`）：等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。`Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。Session::send、resume、cancel 返回的 Ok(seq) 就是接受点，记进 target；seen 在每次订阅后取 head()、每读到一条事件取它的 seq，都取大。不能只等发完命令后的下一条 Settled：会话空闲时扩展 emit 引出的 Settled、收到停止信号时自己发的 cancel 引出的 Settled 都会留在流里（用例 stale_settled_ignored 测前一种）。等的时候用 tokio::select! 同时等流和 StopSignals::next()；信号的 cancel 直接调 Session::cancel，被接受就 target = max(target, 返回的 seq)，被拒就 target 不变、不打印，不另起一次等待；第二次信号 flush 后 std::process::exit(6)，这条和真的信号都不在进程内测（会退掉测试进程），由 P1-C06 的 os_run_signals 起子进程测。等停稳时的 Lagged 分支由 P1-C13 的 lagged_while_idle_then_send 测；start 时 settled() 是 None 的分支在进程内造不出来：照 11-cli.md#updates 的四步写死，代码评审时逐步对。被拒时 sink.json 先补打一行 Settled（现在的状态）再返回 Err。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；stale_settled_ignored 另用那里的 StashTool、next_settled（agent-cli 没有 async-trait 依赖，Tool::run 照展开后的签名手写，代码在 spec 里）。不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 270 行；超过 300 行就把查找表（asks、tool_call 和记事件）拆成同文件里的私有类型，不拆卡。"
   },
   {
    "id": "P1-C11",
@@ -1278,6 +1278,250 @@
    "red_cmd": "cargo test -p agent-cli --test interactive",
    "green_cmd": "cargo test -p agent-cli --test interactive",
    "notes": "interactive::run 收 Feed（run.rs 已经开好会话、Feed::start 过、需要时先续过预算）：会话编号用 feed.id()；打印由 Feed 按 seq 判断（续开的会话不重打历史），这里不看 at_ms；发命令用 feed.send、feed.resume，提示和批准提示写到 feed.sink()；在提示符和 approve? [y/n] 上和读输入一起 select! 等 feed.stop_signal()。feed.asks、feed.tool_call 返回借用，写提示之前先复制出来。批准提示用 print::approval_prompt，问句 approve? [y/n] 。可移植：临时目录照 {#cli-tests-spawn} 的 TempDir 自己建，路径都由它拼，比路径前先过 agent_runtime::os::real_path；不用 cfg 关测试，只在 Unix 上有意义的放 tests/os_*.rs；不调 set_var、remove_var，环境变量只设在子进程的 Command 上；比较子进程输出前去掉 \\r。 假模型服务器：每个测试以 server.stop().assert_script_exactly_used() 结尾，另断言 server.requests().len()（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；不和暂停的时钟一起用；SSE 的块照 {#cli-tests-fake} 的模板写。 读 stdout 等某段文字出现时另开线程读管道，主线程轮询（每 20 ms，最多 10 秒）。合并前 cargo test -p agent-cli --test os_interactive_signals 也要过。"
+  },
+  {
+   "id": "P1-C12",
+   "title": "给人看的输出转义控制字符",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_warning_escape.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#human-lines",
+    "docs/04-spec/11-cli.md#approval-prompt",
+    "docs/04-spec/11-cli.md#errors-cli"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/run.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_188",
+     "given": "这张卡的逐条用例写在 issue #188 里",
+     "when": "做 #188 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",
+   "green_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，给人看的输出转义控制字符"
+  },
+  {
+   "id": "P1-C13",
+   "title": "CLI 的 feed、单次运行、交互模式补 10 个测试",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#interactive"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "lagged_while_idle_then_send",
+     "given": "`crates/agent-cli/tests/feed.rs` 的 lagged_while_idle_then_send：provider 脚本 `[tool_reply(\"stash\", {}) , text_reply(\"one\"), text_reply(\"two\")]`，工具表加 `StashTool`；`sink(true)`；第一次 `feed.send(\"first\")` 之后另订阅 `probe`（`let h = handle.subscribe(1).head(); let mut probe = handle.subscribe(h + 1);`），用留下的 `Emitter` 在 Feed 空闲时发 1100 个 `Custom` 事件",
+     "when": "`probe.next()` 读一次；再调 `feed.send(\"second\")`",
+     "then": "`probe.next()` 第一条是 `Update::Lagged`；第二次 send 返回 `Ok(Status::Idle)`；输出的 Event 行 seq 严格递增，第二次 send 之后那段输出里 Settled 恰好一行且是最后一行，没有 Lagged 行；`provider.remaining() == 0`"
+    },
+    {
+     "name": "stream_stops_mid_command",
+     "given": "`crates/agent-cli/tests/feed.rs` 的 stream_stops_mid_command：provider 脚本 `[text_reply(\"ok\")]`，`sink(true)`，`Feed::start(.., true)` 之后调 `store.fail_append(2)`",
+     "when": "调 `feed.send(\"hi\")`",
+     "then": "返回 `Err(f)`，`f.exit == Exit::Interrupted`，`f.line` 以 `the session stopped` 开头；stdout 在这次 send 之后没有新的 Settled 行"
+    },
+    {
+     "name": "lagged_during_turn_uses_settled",
+     "given": "`crates/agent-cli/tests/feed.rs` 的 lagged_during_turn_uses_settled：`#[tokio::test(flavor = \"multi_thread\", worker_threads = 4)]`；provider 脚本一轮带约 2000 个 `ModelDelta::Text`；sink writer 是 `BlockingOut`，`Feed::start` 之后打开开关，打开后第一次 `write` 每 10 ms 调一次 `handle.subscribe(1).settled()`，是 `Some` 就放行，10 秒不放行就 panic",
+     "when": "调 `feed.send(\"hi\")`",
+     "then": "返回 `Ok(Status::Idle)`；事件行 seq 严格递增；Settled 恰好一行且是最后一行；没有 Lagged 行；`provider.remaining() == 0`"
+    },
+    {
+     "name": "no_command_json_settled",
+     "given": "`crates/agent-cli/tests/oneshot.rs` 的 no_command_json_settled：会话停在等批准（gate 扩展 Ask，假模型第一轮 `echo` 的 `ToolCall`，`of = n`）；另有一个 Idle 会话",
+     "when": "分别用 json sink 跑 `--resume s1 --approve <n+100> --json` 和 `--resume s1 --reject 5 --json`",
+     "then": "两者都退出（前者 `Exit::Approval`，后者 `Exit::Idle`）；stdout 最后一行分别是 `{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Suspended\",\"reason\":{\"type\":\"Approval\",\"of\":n}}}` 和 `{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Idle\"}}`；provider 没被调用"
+    },
+    {
+     "name": "continue_without_command",
+     "given": "`crates/agent-cli/tests/oneshot.rs` 的 continue_without_command：三种会话状态（停在等批准、停在 Budget Steps 且上限 max_steps 1、Ended），每种各用重新打开的会话和没被调用的 provider",
+     "when": "对每种状态分别在人读模式和 json 模式下跑 `--resume s1 --continue`",
+     "then": "停在批准：人读模式 stdout 有 `[approval] call c` 和 ` wants to run echo`，stderr 最后一行是等待批准提示，退出 2；json 模式 stderr 为空且 stdout 最后一行是带当前 `Suspended{Approval{of: n}}` 的 Settled。停在预算没给上限：人读模式 stderr 最后一行是 step-limit 提示，退出 5；json 模式 stderr 为空且 stdout 最后一行是带 `Suspended{Budget{kind: Steps}}` 的 Settled。已结束：两种模式 stderr 最后一行是 `openagent: session 's1' has ended`，退出 8；json 模式 stdout 最后一行是带 `Ended` 的 Settled。三种状态 provider 都没被调用"
+    },
+    {
+     "name": "exit_hints_and_json_silence",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 exit_hints_and_json_silence：认证失败脚本 `auth_fail_turn()`，以及 priced 模型（输入输出各 1000000 微元每百万 token）配脚本只有一轮 `tool_turn(\"read\", {\"path\":\"a.txt\"})`、工作目录有 `a.txt`",
+     "when": "分别跑 `--session-id s1 -p hi`（认证失败人读）、`--json --session-id s1 -p hi`、`--session-id s4 --max-cost 0.000001 -p \"read it\"`、`--json --session-id s5 --max-cost 0.000001 -p \"read it\"`",
+     "then": "认证失败人读退出 6，stderr 最后一行是 `openagent: session 's1' was interrupted; continue with --resume s1 --continue`；费用上限人读退出 5，stdout 有 `[stopped: cost limit reached]\\n`，stderr 最后一行是 `openagent: session 's4' stopped at its cost limit; continue with --resume s4 --continue --max-cost <amount>`，请求数 1；两个 json 版退出码分别是 6 和 5，stderr 都不含 `continue with`，请求数各 1"
+    },
+    {
+     "name": "interactive_cost_limit_hint",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 interactive_cost_limit_hint：priced 模型，脚本只有一轮 `tool_turn(\"read\", {\"path\":\"a.txt\"})`，工作目录有 `a.txt`，命令 `--max-cost 0.000001`，stdin 输入 `read it\\n`",
+     "when": "起交互子进程并喂输入",
+     "then": "退出 5；stdout 有 `[stopped: cost limit reached]\\n`；stderr 最后一行是 `openagent: session '<id>' stopped at its cost limit; continue with --resume <id> --continue --max-cost <amount>`；请求数 1"
+    },
+    {
+     "name": "prompt_after_interrupt_resumes",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 prompt_after_interrupt_resumes：假模型脚本 `[auth_fail_turn(), text_turn(\"ok\")]`",
+     "when": "先跑 `--session-id s1 -p hi`，再跑 `--resume s1 -p again`",
+     "then": "第一次退出 6；第二次退出 0，stdout 有 `ok\\n`，服务器总共收到 2 个请求"
+    },
+    {
+     "name": "unix_term_pause_then_continue",
+     "given": "`crates/agent-cli/tests/os_run_signals.rs` 的 unix_term_pause_then_continue（`#[cfg(unix)]`）：脚本只有一轮 `text_turn(\"ok\").with_delays(3000, 0)`；第一段跑 `--session-id s5 -p hi` 人读模式，第二段用新的临时目录和假服务器跑 `--json --session-id s5 -p hi`",
+     "when": "收到第一个请求后发 `-TERM`；第一段退出后再跑 `--resume s5 --continue`",
+     "then": "第一段 10 秒内退出，退出码 4，stderr 最后一行是 `openagent: session 's5' is paused; continue with --resume s5 --continue`；续跑退出码 0 且请求数仍是 1；第二段 json 版退出码 4，stderr 不含 `continue with`"
+    },
+    {
+     "name": "resume_budget_with_new_limits",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 resume_budget_with_new_limits：第一段会话用 `--max-steps 1 -p \"read it\"` 停在预算上（脚本 [read a.txt, text \"ok\"]）；第二段会话用 `--max-steps 1 -p write` 停在等批准（脚本 [write a.txt 内容 hi, text \"ok\"]）并取出批准的 seq",
+     "when": "第一段跑 `--resume s2 -p go --max-steps 3`；第二段跑 `--resume s3 --approve <seq> --max-steps 3`",
+     "then": "第一段退出 0，stdout 有 `ok\\n`，服务器共 2 个请求；第二段退出 0，stdout 有 `ok\\n`，`a.txt` 内容是 `hi`，服务器共 2 个请求，证明批准后又碰上限时第 5 步发了 `Resume{Budget}`"
+    },
+    {
+     "name": "interactive_resume_budget",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 interactive_resume_budget：脚本 [read a.txt, text \"ok\"]，工作目录有 `a.txt`；先交互跑 `--session-id s1 --max-steps 1` 输入 `read it\\n`",
+     "when": "再交互跑 `--resume s1`（不带新上限，stdin 空），最后交互跑 `--resume s1 --max-steps 3`（stdin 空）",
+     "then": "第一次退出 5；第二次退出 5，stderr 最后一行是 step-limit 提示，请求数仍 1，日志没有 `Resumed{Budget}`；第三次退出 0，stdout 有 `ok\\n`，日志里有 `Resumed{Budget}`，请求数 2"
+    },
+    {
+     "name": "approve_each_ask_in_batch",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 approve_each_ask_in_batch：假模型第一轮一次调两个 `write`（`a.txt` 内容 `one`、`b.txt` 内容 `two`），第二轮文字 `done`；stdin 输入 `write it\\ny\\nn\\n`",
+     "when": "起交互子进程并喂输入",
+     "then": "退出码 0；stdout 里 `[approval] call` 出现 2 次、`approve? [y/n] ` 出现 2 次；`a.txt` 内容是 `one`，`b.txt` 不存在，stdout 有 `] denied\\n`；请求数 2"
+    },
+    {
+     "name": "unix_ctrl_c_at_approval",
+     "given": "`crates/agent-cli/tests/os_interactive_signals.rs` 的 unix_ctrl_c_at_approval（`#[cfg(unix)]`）：假模型一轮写 `a.txt` 内容 `hi` 的 `tool_turn`，`ChildStdin` 一直留着不关；往 stdin 写 `write it\\n`",
+     "when": "用 `Reader::wait_for` 等到 `approve? [y/n] ` 后给子进程发 `-INT`",
+     "then": "10 秒内退出，退出码 2；`a.txt` 不存在；请求数 1"
+    },
+    {
+     "name": "invalid_utf8_input_bytes",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 invalid_utf8_input_bytes：(a) 假模型脚本 `[text_turn(\"ok\")]`，stdin 给 `b\"\\xff\\nhi\\n\"`；(b) 假模型脚本 `[写 a.txt 内容 hi 的 tool_turn, text_turn(\"done\")]`，stdin 给 `b\"write it\\n\\xff\\ny\\n\"`",
+     "when": "分别用 `spawn_with_bytes` 起交互子进程并喂字节",
+     "then": "(a) 退出 0，stderr 有 `openagent: input is not valid UTF-8`，stdout 以 `ok\\n> ` 结尾，请求数 1；(b) 退出 0，stderr 有同一行，`approve? [y/n] ` 出现 2 次，`a.txt` 内容是 `hi`，请求数 2"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补 CLI feed、单次、交互的测试"
+  },
+  {
+   "id": "P1-C14",
+   "title": "CLI 的参数、打印、run、open、doctor 补 7 项测试",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#args-rules",
+    "docs/04-spec/11-cli.md#human",
+    "docs/04-spec/11-cli.md#open",
+    "docs/04-spec/11-cli.md#doctor",
+    "docs/04-spec/11-cli.md#exit-table"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "json_debug_stdout_clean",
+     "given": "`crates/agent-cli/tests/run_oneshot.rs` 的 json_debug_stdout_clean：`home` 写 `models.toml`（`fake` 指向假模型服务器）和 `config.toml`（`model = \"fake\"`），`work/.open-agent/config.toml` 写 `model = \"x\"`（项目不可信）",
+     "when": "跑 `openagent --json --debug -p hi`",
+     "then": "退出码 0；stdout 每行都能解析成带 `\"v\":1` 的 JSON 对象；stderr 有 `openagent: warning: <display_path(work/.open-agent/config.toml)> ignored: the project is not trusted` 和至少一行不是 warning 的诊断行"
+    },
+    {
+     "name": "profile_ask_deny_reaches_gate",
+     "given": "`crates/agent-cli/tests/open.rs` 的 profile_ask_deny_reaches_gate：`permissions` 扩展返回 `Verdict::Ask{reason: \"test\"}`，`read` 换成 `FakeInspect::Info` 的 `echo_tool`（Exclusive、ReadOnly、paths 空）；全局 `profiles/ci.toml` 写 `default = \"ask\"` 和 `ask = \"deny\"`；假模型两轮：先 `read` 的 `ToolCall`，再文字 `done`",
+     "when": "(a) 用 `Args{session_id: s1, profile: ci}` 开新会话，经 `opened.session.send` 发一句并读到 Settled；(b) 先用默认档开 `s2` 后丢掉，再用 `Args{resume: s2, profile: ci}` 续开、发一句并读到 Settled",
+     "then": "(a) 和 (b) 日志里 `read` 的 `ToolResult` 都是 `Denied`，内容文字是 `approval is not available in this session`，都没有 `Suspended{Approval}`"
+    },
+    {
+     "name": "all_pairs",
+     "given": "`crates/agent-cli/tests/args.rs` 的 all_pairs：8 对互斥参数各一组 argv（在 `--resume a` 之后写成对）：`--continue/--approve`、`--continue/--reject`、`--end/-p`、`--end/--approve`、`--end/--reject`、`--end/--continue`、`--end/--max-cost`、`--end/--model`",
+     "when": "逐组调 `agent_cli::args::parse`",
+     "then": "每组都返回用法错误，原文 `openagent: <前一个> and <后一个> cannot be used together (see 'openagent --help')`"
+    },
+    {
+     "name": "prompt_with_approve_allowed",
+     "given": "`crates/agent-cli/tests/args.rs` 的 prompt_with_approve_allowed：argv `[\"--resume\", \"a\", \"-p\", \"x\", \"--approve\", \"3\"]`",
+     "when": "调 `agent_cli::args::parse`",
+     "then": "返回 `Ok(Parsed::Run(_))`"
+    },
+    {
+     "name": "prompt_then_approve_order",
+     "given": "`crates/agent-cli/tests/oneshot.rs` 的 prompt_then_approve_order：会话停在等批准（`gate` 扩展返回 Ask，假模型第一轮 `echo` 的 `ToolCall`、第二轮文字 `done`）；再跑 `--resume s1 -p note --approve <of>`",
+     "when": "调 `oneshot::run` 并读日志",
+     "then": "退出码 `Exit::Idle`；日志里内容为 `note` 的 `Inbound` 的 seq 小于 `Resumed{Approval}` 的 seq；`echo.remaining() == 0`，`provider.remaining() == 0`"
+    },
+    {
+     "name": "human_tool_result_unknown",
+     "given": "`crates/agent-cli/tests/print.rs` 的 human_tool_result_unknown：`ResultStatus::Unknown`，content 是一块 `Text` 文字 `lost\\nmore`，调用编号 `c5_0`",
+     "when": "调 `print::human` 渲染这条 `ToolResult` 事件",
+     "then": "返回 `Some(\"[result c5_0] unknown: lost\\n\")`"
+    },
+    {
+     "name": "advice_followable_and_no_key_printed",
+     "given": "`crates/agent-cli/tests/doctor_config.rs` 的 advice_followable_and_no_key_printed：`config.toml` 写 `model = \"nope\"` 和 `profile = \"p\"`，`profiles/p.toml` 写 `default = \"ask\"` 和一条 `tools = [\"grep\"]` 的规则，环境设 `ANTHROPIC_API_KEY` 和 `DEEPSEEK_API_KEY` 为 `sk-test-DO-NOT-PRINT`",
+     "when": "依次跑 `openagent doctor --json`、`openagent doctor`、`openagent list models`；把 `config.toml` 改成 `model = \"deepseek-flash\"` 并删掉 `profile` 行后再跑 doctor --json；再跑不带 key 的 doctor --json 和只设 `DEEPSEEK_API_KEY` 为假 key 的 doctor --json",
+     "then": "前两次退出 1，stdout 和 stderr 不含假 key，`model` 项 `fail` 且 `detail` 含 `see openagent list models`，`profile` 项 `detail` 等于 `config error: permission profile 'p' names unknown tool 'grep'`；`list models` 退出 0、stdout 含 `deepseek-flash` 且不含假 key；改配置后的 doctor --json 退出 0，`model` 项 `ok` 且 `detail` 是 `deepseek-flash (openai_compat deepseek-flash)`，`profile` 和 `keys` 项 `ok`，输出不含假 key；没设 key 时 `keys` 项 `detail` 含 `ANTHROPIC_API_KEY, DEEPSEEK_API_KEY`；只设 `DEEPSEEK_API_KEY` 后 `keys` 项不再是这句且输出不含假 key"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补 CLI 参数、打印、run、open、doctor 的测试"
+  },
+  {
+   "id": "P1-C15",
+   "title": "CLI 的 5 个问题（Lagged 后重订阅、交互时 Ctrl-C、stdin 读错误、doctor 关 MCP、增量丢了正文不全）",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_feed_signals.rs",
+    "crates/agent-cli/tests/os_interactive_stdin.rs",
+    "crates/agent-cli/tests/os_doctor_mcp_close.rs"
+   ],
+   "read": [
+    "docs/04-spec/05-runtime-driver.md#wait",
+    "docs/04-spec/11-cli.md#signals-rules",
+    "docs/04-spec/11-cli.md#interactive",
+    "docs/04-spec/11-cli.md#human-lines",
+    "docs/04-spec/11-cli.md#doctor-config"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_211",
+     "given": "这张卡的逐条用例写在 issue #211 里",
+     "when": "做 #211 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，CLI 的五个问题"
   }
  ]
 }

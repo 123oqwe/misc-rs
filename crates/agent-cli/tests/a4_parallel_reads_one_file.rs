@@ -108,6 +108,13 @@ fn spawn(env: &Env, args: &[&str]) -> Output {
         .expect("run openagent")
 }
 
+/// stdout 的文字，去掉 `\r`。
+fn stdout_of(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone())
+        .expect("stdout is UTF-8")
+        .replace('\r', "")
+}
+
 /// stderr 的文字，去掉 `\r`。
 fn stderr_of(output: &Output) -> String {
     String::from_utf8(output.stderr.clone())
@@ -208,6 +215,27 @@ fn result_of(events: &[Value], call: &str) -> (u64, String) {
     panic!("no ToolResult for {call}");
 }
 
+/// 调用 `call` 的 `ToolResult` 里所有 `Text` 块的文字拼起来。
+fn result_content(events: &[Value], call: &str) -> String {
+    for event in events {
+        if event["body"]["type"].as_str() == Some("ToolResult")
+            && event["body"]["call"].as_str() == Some(call)
+        {
+            let mut out = String::new();
+            for block in event["body"]["content"]
+                .as_array()
+                .expect("content is an array")
+            {
+                if block["type"].as_str() == Some("Text") {
+                    out.push_str(block["text"].as_str().expect("text block"));
+                }
+            }
+            return out;
+        }
+    }
+    panic!("no ToolResult for {call}");
+}
+
 #[test]
 fn a4_parallel_reads_one_file() {
     let (_tmp, env) = prepare("parallel");
@@ -233,6 +261,21 @@ fn a4_parallel_reads_one_file() {
         stderr.lines().any(|line| line.starts_with(prefix)),
         "stops_for_approval: stderr has a `waiting for approval at seq S;` line; stderr: {stderr}"
     );
+    let stdout = stdout_of(&output);
+    let prompts: Vec<&str> = stdout.split("[approval] call ").skip(1).collect();
+    assert_eq!(
+        prompts.len(),
+        2,
+        "stops_for_approval: exactly two approval prompts; stdout: {stdout}"
+    );
+    let (first_a, _) = five_calls(&read_events(&env));
+    for i in 0..3 {
+        let call = format!("c{first_a}_{i}");
+        assert!(
+            prompts.iter().all(|prompt| !prompt.contains(&call)),
+            "stops_for_approval: read call {call} must not appear in approval prompts; stdout: {stdout}"
+        );
+    }
     let s: u64 = stderr
         .lines()
         .find(|line| line.starts_with(prefix))
@@ -289,6 +332,55 @@ fn a4_parallel_reads_one_file() {
     assert!(
         max_started < min_result,
         "reads_in_one_wave: all read ToolStarted before any read ToolResult (started {read_started:?}, results {read_result:?})"
+    );
+
+    // reads_in_one_wave：三个读的 status 都是 Ok，调用编号和结果对得上，内容等于文件原文。
+    for (i, call) in reads.iter().enumerate() {
+        let (_, status) = result_of(&events, call);
+        assert_eq!(status, "Ok", "reads_in_one_wave: {call} status is Ok");
+        let expected = format!("c{a}_{i}");
+        assert_eq!(
+            *call,
+            expected.as_str(),
+            "reads_in_one_wave: read index {i} call id is {expected}"
+        );
+        let started = events
+            .iter()
+            .filter(|event| {
+                event["body"]["type"].as_str() == Some("ToolStarted")
+                    && event["body"]["call"].as_str() == Some(*call)
+            })
+            .count();
+        assert_eq!(
+            started, 1,
+            "reads_in_one_wave: exactly one ToolStarted for {call}"
+        );
+        let results = events
+            .iter()
+            .filter(|event| {
+                event["body"]["type"].as_str() == Some("ToolResult")
+                    && event["body"]["call"].as_str() == Some(*call)
+            })
+            .count();
+        assert_eq!(
+            results, 1,
+            "reads_in_one_wave: exactly one ToolResult for {call}"
+        );
+    }
+    assert_eq!(
+        result_content(&events, reads[0]),
+        "a\n",
+        "reads_in_one_wave: a.txt content"
+    );
+    assert_eq!(
+        result_content(&events, reads[1]),
+        "b\n",
+        "reads_in_one_wave: b.txt content"
+    );
+    assert_eq!(
+        result_content(&events, reads[2]),
+        "c\n",
+        "reads_in_one_wave: c.txt content"
     );
 
     // 两个 write 串行：第二个的 ToolStarted 在第一个的 ToolResult 之后；两个都 Ok。

@@ -1,18 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_cli::args::Args;
 use agent_cli::exit::Exit;
 use agent_cli::open;
 use agent_runtime::testkit::{
-    FakeAction, FakeInspect, FakeProvider, FakeRun, FakeTool, FixtureExt, FixturePlan, MemEnv,
-    MemStore,
+    FakeAction, FakeInspect, FakeProvider, FakeReply, FakeRun, FakeTool, FixtureExt, FixturePlan,
+    MemEnv, MemStore,
 };
 use agent_runtime::{
-    Block, Env, EnvError, EnvFactory, EventBody, Labels, Limits, Registry, SessionId, Source,
-    ToolOutcome, Update,
+    Block, CallId, CallInfo, Concurrency, EffectClass, Env, EnvError, EnvFactory, Event, EventBody,
+    InboundDraft, Labels, Limits, ModelResponse, Origin, Registry, ResultStatus, SessionId, Source,
+    StopReason, Store, SuspendReason, ToolOutcome, Update, Usage, Verdict,
 };
 
 static TEMP_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -99,6 +100,26 @@ fn loaded(
     provider: Arc<FakeProvider>,
     capture: Option<Arc<Mutex<Vec<Vec<PathBuf>>>>>,
 ) -> open::Loaded {
+    loaded_inner(home, work, store, provider, capture, false)
+}
+
+fn loaded_for_ask(
+    home: &Path,
+    work: &Path,
+    store: Arc<MemStore>,
+    provider: Arc<FakeProvider>,
+) -> open::Loaded {
+    loaded_inner(home, work, store, provider, None, true)
+}
+
+fn loaded_inner(
+    home: &Path,
+    work: &Path,
+    store: Arc<MemStore>,
+    provider: Arc<FakeProvider>,
+    capture: Option<Arc<Mutex<Vec<Vec<PathBuf>>>>>,
+    ask: bool,
+) -> open::Loaded {
     let trusted = agent_std::config::layers::project_trusted(home, work).unwrap();
     let cfg = agent_std::config::load(
         &agent_std::config::layers::standard(home, work, trusted),
@@ -132,20 +153,33 @@ fn loaded(
         )
         .unwrap();
     for name in ["bash", "edit", "read", "write"] {
-        let tool = echo_tool(
-            name,
-            FakeInspect::Error("not used in this test".to_string()),
-        );
+        let inspect = if ask && name == "read" {
+            FakeInspect::Info(CallInfo {
+                concurrency: Concurrency::Exclusive,
+                effect: EffectClass::ReadOnly,
+                paths: Vec::new(),
+                summary: "read".to_string(),
+            })
+        } else {
+            FakeInspect::Error("not used in this test".to_string())
+        };
+        let tool = echo_tool(name, inspect);
         registry.tools.add(name, tool, code()).unwrap();
     }
     for name in ["instructions", "skills", "permissions", "mcp"] {
+        let plan = if ask && name == "permissions" {
+            FixturePlan {
+                verdict: Some(Verdict::Ask {
+                    reason: "test".to_string(),
+                }),
+                ..FixturePlan::default()
+            }
+        } else {
+            FixturePlan::default()
+        };
         registry
             .extensions
-            .add(
-                name,
-                Arc::new(FixtureExt::new(name, FixturePlan::default())),
-                code(),
-            )
+            .add(name, Arc::new(FixtureExt::new(name, plan)), code())
             .unwrap();
     }
     open::Loaded {
@@ -165,6 +199,185 @@ async fn drop_opened(opened: open::Opened) {
     tokio::time::timeout(std::time::Duration::from_secs(10), wait)
         .await
         .expect("the driver did not stop within 10 seconds");
+}
+
+fn usage() -> Usage {
+    Usage {
+        model: "fake".to_string(),
+        served_by: "fake-model".to_string(),
+        input_tokens: 1,
+        output_tokens: 1,
+        cache_read: 0,
+        cache_write: 0,
+        context_used: 2,
+        context_window: 128000,
+        cost_micros: 0,
+        call: None,
+    }
+}
+
+fn tool_reply(name: &str, args: serde_json::Value) -> FakeReply {
+    FakeReply::Respond {
+        deltas: Vec::new(),
+        response: ModelResponse {
+            content: vec![Block::ToolCall {
+                id: CallId("x".to_string()),
+                name: name.to_string(),
+                args,
+                raw: None,
+            }],
+            stop: StopReason::ToolUse,
+            served_by: "fake-model".to_string(),
+            usage: usage(),
+        },
+    }
+}
+
+fn text_reply(text: &str) -> FakeReply {
+    FakeReply::Respond {
+        deltas: Vec::new(),
+        response: ModelResponse {
+            content: vec![Block::Text {
+                text: text.to_string(),
+            }],
+            stop: StopReason::EndTurn,
+            served_by: "fake-model".to_string(),
+            usage: usage(),
+        },
+    }
+}
+
+fn draft(text: &str) -> InboundDraft {
+    InboundDraft {
+        origin: Origin::User,
+        content: vec![Block::Text {
+            text: text.to_string(),
+        }],
+        labels: Labels::new(),
+    }
+}
+
+async fn wait_settled(stream: &mut agent_runtime::UpdateStream) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), stream.next()).await {
+            Ok(Some(Ok(Update::Settled { .. }))) => return,
+            Ok(Some(Ok(_))) => {}
+            other => panic!("unexpected update: {other:?}"),
+        }
+    }
+}
+
+fn assert_ask_denied(log: &[Event]) {
+    let mut results = 0;
+    for event in log {
+        match &event.body {
+            EventBody::Suspended { reason } => {
+                assert!(
+                    !matches!(reason, SuspendReason::Approval { .. }),
+                    "unexpected Suspended{{Approval}} at seq {}",
+                    event.seq
+                );
+            }
+            EventBody::ToolResult {
+                status, content, ..
+            } => {
+                results += 1;
+                assert_eq!(status, &ResultStatus::Denied);
+                let mut text = "";
+                for block in content {
+                    if let Block::Text { text: found } = block {
+                        text = found.as_str();
+                        break;
+                    }
+                }
+                assert_eq!(text, "approval is not available in this session");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(results, 1, "expected exactly one ToolResult");
+}
+
+#[tokio::test]
+async fn profile_ask_deny_reaches_gate() {
+    let tmp = TempDir::new("profile_ask_deny_reaches_gate");
+    let home = tmp.path().join("home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    write_models(&home);
+    write_config_model_fake(&home);
+    std::fs::create_dir_all(home.join("profiles")).unwrap();
+    std::fs::write(
+        home.join("profiles").join("ci.toml"),
+        "default = \"ask\"\nask = \"deny\"\n",
+    )
+    .unwrap();
+    let project = agent_runtime::os::real_path(&work).unwrap();
+
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_reply("read", serde_json::json!({"path": "a.txt"})),
+        text_reply("done"),
+    ]));
+    let args = Args {
+        session_id: Some("s1".to_string()),
+        profile: Some("ci".to_string()),
+        ..Args::default()
+    };
+    let opened = open::session(
+        loaded_for_ask(&home, &project, store.clone(), provider.clone()),
+        &args,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let mut stream = opened.session.subscribe(1);
+    opened.session.send(draft("hi"), None).await.unwrap();
+    wait_settled(&mut stream).await;
+    let log = store.read(&SessionId("s1".to_string()), 1).await.unwrap();
+    assert_ask_denied(&log);
+    drop_opened(opened).await;
+    assert_eq!(provider.remaining(), 0);
+
+    let store2 = Arc::new(MemStore::new());
+    let provider2 = Arc::new(FakeProvider::new(vec![
+        tool_reply("read", serde_json::json!({"path": "a.txt"})),
+        text_reply("done"),
+    ]));
+    let opened = open::session(
+        loaded_for_ask(&home, &project, store2.clone(), provider2.clone()),
+        &Args {
+            session_id: Some("s2".to_string()),
+            ..Args::default()
+        },
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(opened.id, SessionId("s2".to_string()));
+    drop_opened(opened).await;
+    let opened = open::session(
+        loaded_for_ask(&home, &project, store2.clone(), provider2.clone()),
+        &Args {
+            resume: Some("s2".to_string()),
+            profile: Some("ci".to_string()),
+            ..Args::default()
+        },
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let mut stream = opened.session.subscribe(1);
+    opened.session.send(draft("hi"), None).await.unwrap();
+    wait_settled(&mut stream).await;
+    let log = store2.read(&SessionId("s2".to_string()), 1).await.unwrap();
+    assert_ask_denied(&log);
+    drop_opened(opened).await;
+    assert_eq!(provider2.remaining(), 0);
 }
 
 #[test]

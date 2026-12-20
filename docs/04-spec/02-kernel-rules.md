@@ -1363,9 +1363,12 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 文件和入口：
 
 1. 只用 `agent_kernel` 的公开接口（`use agent_kernel::*;`，例如 `decide`、`evolve`、`view`、`conflicts`、`State`、`Input`、`Event`、`EventBody`、`Effect`、`Step`、`Reject`、`Block`），和 `tests/common/mod.rs` 的 `fold`、`list_data`、`read_text`、`read_log`（文件开头写 `mod common;`）。不加依赖。
-2. 两个测试函数：
+2. 五个测试函数：
    - `#[test] fn sim_fixed_seeds()`：种子 1 到 300 各跑一次运行。
    - `#[test] fn i6_golden_placeholders()`：对 `golden/v1/` 的每份日志做一次 I6 检查（见下面 I6）。
+   - `#[test] fn approval_crash_before_commit_is_not_duplicate()`：从 `approval_exec` golden 起步，批准在落盘前崩溃后，同一个批准重答被接受且不报重复批准。
+   - `#[test] fn approval_crash_after_commit_is_rejected()`：从 `approval_exec` golden 起步，批准在落盘后崩溃，`approved_ofs` 已记下，同一个批准重答被内核拒绝。
+   - `#[test] fn sim_seed_407()`：F06 的回归种子，跑种子 407 的一次运行。
 3. 出错时 `panic!`，消息原文格式：`seed <种子> step <步号>: <检查名>: <说明>`，检查名是 `I1` 到 `I14`，或下面“逐步检查”表里的 `END`、`ONE_RESULT`、`RID`、`GATE_CALLS`、`CONFLICT`、`EPOCH_OF`；收尾里的“卡住”“太长”记在 `I13` 名下。
 
 随机数（SplitMix64，自己写，不用别的包）：
@@ -1423,7 +1426,7 @@ impl Rng {
 
 1. `now += 1`；`before = state.clone()`；`step = decide(&state, input.clone(), now)`；再算一次 `decide(&state, input.clone(), now)`，必须和 `step` 相等，`state` 必须仍等于 `before`（I5）。
 2. 输入是 `Gated`：把每个 `Allow` 的调用和它的 `info.concurrency` 记进 `concurrency` 表。
-3. 在副本上算“写完之后”：`log2` = `log` 加上 `step` 的事件（拒绝时没有事件）；`state2` = 从 `state` 起对这些事件逐条 `evolve`。对 `step`、`log2`、`state2` 做“逐步检查”（下面）。逐步检查不管这一步之后会不会崩溃，都照这样查。
+3. 在副本上算“写完之后”：`log2` = `log` 加上 `step` 的事件（拒绝时没有事件）；`state2` = 从 `state` 起对这些事件逐条 `evolve`。对 `step`、`log2`、`state2` 做“逐步检查”（下面）。逐步检查不管这一步之后会不会崩溃，都照这样查。I4 的记账例外，见 I4 一行。
 4. `step` 是 `Accepted` 且至少有一条事件或一个 effect 时，抽崩溃点 `r = below(100)`：
    - `r < 3`：崩溃点 P0（落盘之前）。事件和 effect 都丢掉，`log`、`state` 不变，然后崩溃。
    - `r < 6`：崩溃点 P1（落盘之后、动手之前）。`log = log2`、`state = state2`，effect 丢掉，然后崩溃。
@@ -1450,7 +1453,7 @@ impl Rng {
 | I2 | 每条 `ToolStarted{call}` 写进日志时，日志里之前没有这个调用的 `ToolStarted` |
 | `ONE_RESULT` | 每条 `ToolResult{call}` 写进日志时，日志里之前没有这个调用的 `ToolResult` |
 | I3 | `effects` 里没有 `Exec{call}` 指向 `recovered` 里的调用；`events` 里没有 `ToolStarted` 指向它们 |
-| I4 | 输入是 `Resume{Approval{of}}` 且被接受：`before` 的阶段是 `AwaitApproval{susp_seq: of}`，`of` 不在 `approved_ofs` 里；然后把 `of` 加进去 |
+| I4 | 输入是 `Resume{Approval{of}}` 且被接受：`before` 的阶段是 `AwaitApproval{susp_seq: of}`，`of` 不在 `approved_ofs` 里；落盘之后（P1 或正常）才把 `of` 加进去，P0 不加 |
 | I10 | 按顺序走 `before` 的停止状态和 `events`：落了 `Suspended` 或 `Ended` 就算“停着”，落了 `Resumed` 就不算；“停着”时落 `ToolStarted` 是违规。走完 `events` 之后仍“停着”，`effects` 里只许有 `Abort`。`before` 是否停着：阶段是 `AwaitApproval`、`Stopped`、`Ended` 就是 |
 | I14 | 输入是带用量的回报（`ModelDone`，或 `usage` 为 `Some` 的 `Prepared`、`PrepareFailed`、`ModelFailed`、`ToolDone`）且 `before` 不是 `Ended`：`step` 必须是 `Accepted`，`events` 里恰好一条 `Usage`，它的 `cost_micros` 等于输入的；`ToolDone` 的 `call` 等于这次的调用。别的输入：`events` 里没有 `Usage` |
 | I11 | 每条 `Compacted{upto}`：用它之前的日志独立算合法切点（算法见下），`upto` 必须在里面 |

@@ -1220,6 +1220,223 @@
    "red_cmd": "cargo test -p agent-std --features testkit --test std_register",
    "green_cmd": "cargo test -p agent-std --features testkit --test std_register",
    "notes": "只查登记了哪些名字和重名，不调被登记东西的方法，也不调 envs 里的工厂。"
+  },
+  {
+   "id": "P1-S51",
+   "title": "MCP 调用：服务不读标准输入时，超时和取消都管不住；被丢掉的调用留在 pending 表里",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-call",
+    "docs/04-spec/10-std-extensions.md#mcp-frame"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_186",
+     "given": "这张卡的逐条用例写在 issue #186 里",
+     "when": "做 #186 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_tool --test mcp_handshake",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_tool --test mcp_handshake",
+   "reqs": [],
+   "trunk": true,
+   "notes": ""
+  },
+  {
+   "id": "P1-S55",
+   "title": "配置、指令、压缩、工具补 14 项测试",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-files",
+    "docs/04-spec/09-std-tools.md#tools-rules",
+    "docs/04-spec/10-std-extensions.md#skills"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "agents_symlink_outside_root_skipped",
+     "given": "MemEnv 根为 /work，insert_file 放了 /outside/AGENTS.md 内容 SECRET 和 CLAUDE.md 内容 ok，alias 把 AGENTS.md 指到 /outside/AGENTS.md",
+     "when": "Instructions::new(None) 装配",
+     "then": "prompt 等于 Some(\"# Instructions from AGENTS.md\\n\\nok\")"
+    },
+    {
+     "name": "pathless_ignores_access_only_rule",
+     "given": "权限档 default = \"ask\"、ask = \"suspend\"，规则 1 是 tools = [\"*\"]、access = [\"read\"]、verdict = \"allow\"",
+     "when": "evaluate bash [Exec] 无路径，以及 read [ReadOnly] 路径 a.txt(Read)",
+     "then": "bash 得到 Ask(\"profile default requires approval\")，read 得到 Allow(\"profile rule 1 allows this call (path a.txt)\")"
+    },
+    {
+     "name": "untrusted_project_files_ignored",
+     "given": "全局层 g 和不可信项目层 P，P/config.toml 写了 model = \"b\"，P/models.toml 含合法的 [models.evil]，P/prompts/system.md 和 P/profiles/default.toml 存在",
+     "when": "load g 和 P 两层",
+     "then": "file.model 是 None，models.get(\"evil\") 是 None，prompts 和 profiles 用内置，warnings 依次是 config.toml、models.toml、profiles、prompts 的 \"<路径> ignored: the project is not trusted\""
+    },
+    {
+     "name": "summary_includes_old_summary_and_joins_text",
+     "given": "view 是 [Summary{upto:3, summary:[Text \"old\"]}, Inbound 5, Assistant 6]，cuts 是 [6]，force 为 true，假模型回复 [Text \"a\", Text \"b\"]",
+     "when": "SummaryCompactor::maybe_compact",
+     "then": "requests[0].messages 依次是这条 Summary、Inbound 5、Assistant 6 和末尾的 Inbound 6 提示；draft 的 upto 是 6，summary 是 [Text \"a\\nb\"]"
+    },
+    {
+     "name": "register_wires_tool_prompts",
+     "given": "Config 的 prompts 表用 Table::add 设了 tools/read=\"R\"、tools/write=\"W\"、tools/edit=\"E\"、tools/bash=\"B\"",
+     "when": "register 后取 read、write、edit、bash 四个工具的 spec().description",
+     "then": "四个工具说明分别等于 R、W、E、B"
+    },
+    {
+     "name": "register_wires_instructions_and_skills",
+     "given": "Config 的 instructions 是 Some(\"Global rules.\")，skills 表用 Table::add 放了一条 Skill{name:\"x\", description:\"does x\", path:\"/s/x/SKILL.md\"}",
+     "when": "register 后取 extensions 里的 instructions 和 skills，各用 MemEnv 的 assemble_ctx 调 assemble",
+     "then": "instructions 的 prompt 含 \"Global rules.\"，skills 的 prompt 含 \"- x: does x (/s/x/SKILL.md)\""
+    },
+    {
+     "name": "missing_project_entries_skipped",
+     "given": "全局 config.toml 的 [trust] projects 列了不存在的 <tmp>/gone 和存在的 <tmp>/app；另一份只列 <tmp>/gone",
+     "when": "对 app 调 project_trusted",
+     "then": "第一份返回 Ok(true)，第二份返回 Ok(false)"
+    },
+    {
+     "name": "truncated_utf8_char_at_cap",
+     "given": "MemEnv 根为 /work，AGENTS.md 是 32768 个 a 加 é",
+     "when": "Instructions::new(None) 装配",
+     "then": "prompt 等于 \"# Instructions from AGENTS.md\\n\\n\" 加 32768 个 a 加 \"\\n\\n[instructions truncated at 32768 bytes]\""
+    },
+    {
+     "name": "invalid_utf8_skipped_to_claude",
+     "given": "AGENTS.md 的字节是 [0xFF,0xFE,0x41]，CLAUDE.md 是 ok",
+     "when": "Instructions::new(None) 装配",
+     "then": "prompt 等于 Some(\"# Instructions from AGENTS.md\\n\\nok\")"
+    },
+    {
+     "name": "config_merge",
+     "given": "G 层 config.toml 有 [limits] read_max_bytes=5、[env.local] pass_env=[\"A\"]、[ext.e] a=1 b=2；P 层 config.toml 有 [limits] blob_max_bytes=7、[env.local] shell=\"sh\"、[ext.e] a=3；P 可信",
+     "when": "load G 和 P 两层",
+     "then": "env.local.pass_env 是 [\"A\"]，env.local.shell 是 Some(\"sh\")，ext[\"e\"] 是 {\"a\":3}"
+    },
+    {
+     "name": "project_agents_skills_dir_loaded",
+     "given": "不可信项目层目录 p 为 <proj>/.open-agent，<proj>/.agents/skills/x/SKILL.md 存在",
+     "when": "load 全局层 g 和不可信项目层 p",
+     "then": "skills.get(\"x\") 存在，entry(\"x\").source 是 Source::File{layer: Project{trusted:false}, path: SKILL.md 的真实路径}"
+    },
+    {
+     "name": "global_skill_wins_over_untrusted_project_skill",
+     "given": "全局层 g 有 skills/x/SKILL.md 描述 from global，<proj>/.agents/skills/x/SKILL.md 描述 from project，项目层不可信",
+     "when": "load g 和不可信项目层 p",
+     "then": "skills.get(\"x\").description 是 \"from global\"，entry(\"x\").source 是 File{Global, 全局 SKILL.md 真实路径}，ignored 只有 File{Project{trusted:false}, 项目 SKILL.md 真实路径}"
+    },
+    {
+     "name": "image_kinds",
+     "given": "会话已建，MemEnv 里 img.jpg 是 [FF D8 FF E0]、img.gif 是 GIF89a、img.webp 是 RIFF 加四个字节接 WEBP、wave.bin 是 RIFF 加四个字节接 WAVE",
+     "when": "ReadTool 读这四个文件",
+     "then": "前三个 content 有两块，第一块是 Text(\"Read image file [image/jpeg|gif|webp]\")，第二块 Image 的 blob.media_type 是对应类型且 blob.len 等于输入字节数；wave.bin 的 content 只有一块 Block::Text"
+    },
+    {
+     "name": "cancelled",
+     "given": "已取消的 CancelToken 设进 ToolCtx，MemEnv 里 a.txt 内容 one",
+     "when": "EditTool 对 a.txt 调 run 做 one 到 two 的编辑",
+     "then": "结果 Error 内容是 cancelled，a.txt 内容仍是 one"
+    },
+    {
+     "name": "write_rename_failure_cleans_temp",
+     "given": "真实临时目录 layout，d 是非空目录（d/keep/f.txt 内容 keep）",
+     "when": "LocalEnv.write 的目标路径是目录 d，写字节 new",
+     "then": "返回 Err(EnvError::Io)，d/keep/f.txt 仍是 keep，临时目录里没有以 .d.openagent-tmp- 开头的项"
+    },
+    {
+     "name": "os_write_unwritable_parent_keeps_original",
+     "given": "Unix 上 a/f.txt 内容 old，a 的权限改成 0555，探测确认当前用户不是 root",
+     "when": "LocalEnv.write 对 f.txt 写 new",
+     "then": "返回 Err，恢复权限后 f.txt 仍是 old，a 里没有名字含 openagent-tmp 的项"
+    },
+    {
+     "name": "skill_layers_prompt_and_reload",
+     "given": "g 放了描述为 g 的 skills/deploy/SKILL.md 和描述为 og 的 skills/only-g/SKILL.md，p 放了描述为 p 的 skills/deploy/SKILL.md；可信和不可信两种组合各 load 两次",
+     "when": "assemble Skills，并检查两次加载的 entry(\"deploy\") 的 source 和 shadowed",
+     "then": "两次加载的 source 和 shadowed 相等；可信时 prompt 含 \"- deploy: p (<path>)\" 和 \"- only-g: og (\"，不含 \"- deploy: g (\"，deploy 行在 only-g 行前；不可信时 prompt 含 \"- deploy: g (\"，不含 \"- deploy: p (\""
+    },
+    {
+     "name": "tool_name_is_case_sensitive",
+     "given": "权限档 p 的 default 是 ask，规则 1 是 tools = [\"read\"]、verdict = \"allow\"",
+     "when": "evaluate 工具名 Read、READ、read，各带路径 src/main.rs(Read)",
+     "then": "Read 和 READ 得到 Ask(\"profile default requires approval (path src/main.rs)\")，read 得到 Allow(\"profile rule 1 allows this call (path src/main.rs)\")"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit",
+   "green_cmd": "cargo test -p agent-std --features testkit",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补配置、指令、压缩、工具的测试"
+  },
+  {
+   "id": "P1-S63",
+   "title": "MCP 的畸形回复不当成功；长消息不重复扫描",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-frame",
+    "docs/04-spec/10-std-extensions.md#mcp-call"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/frame.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_225",
+     "given": "这张卡的逐条用例写在 issue #225 里",
+     "when": "做 #225 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_frame --test mcp_tool",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_frame --test mcp_tool",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，MCP 畸形回复和分块扫描"
+  },
+  {
+   "id": "P1-S64",
+   "title": "摘要不是正常结束的不算数",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#compact-summary"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/compact/summary.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_228",
+     "given": "这张卡的逐条用例写在 issue #228 里",
+     "when": "做 #228 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test compact",
+   "green_cmd": "cargo test -p agent-std --features testkit --test compact",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，摘要的结束原因"
   }
  ]
 }
