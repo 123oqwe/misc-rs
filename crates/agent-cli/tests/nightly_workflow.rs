@@ -1,5 +1,7 @@
 use std::fs;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// `.github/workflows/nightly.yml` 的全文，去掉 `\r`（M7，第 15 节）。
 fn text() -> String {
@@ -139,13 +141,93 @@ fn read_only_permissions() {
     assert!(!text().contains(": write"), "不该有写权限");
 }
 
+fn find_python() -> PathBuf {
+    for name in ["python3", "python"] {
+        let found = agent_runtime::os::find_program(
+            name,
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("PATHEXT").as_deref(),
+        );
+        if let Some(path) = found {
+            let ok = Command::new(&path)
+                .args([
+                    "-c",
+                    "import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)",
+                ])
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false);
+            if ok {
+                return path;
+            }
+        }
+    }
+    panic!("install Python 3 to run this test");
+}
+
+/// `a1-live` 作业里 `<<'EOF'` 到 `EOF` 之间的 Python 脚本，每行去掉前 10 个字符。
+fn a1_live_script() -> String {
+    let body = job("a1-live");
+    let lines: Vec<&str> = body.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.contains("<<'EOF'"))
+        .expect("a1-live has a heredoc")
+        + 1;
+    let mut script = String::new();
+    for line in &lines[start..] {
+        if line.trim() == "EOF" {
+            break;
+        }
+        let stripped: String = line.chars().skip(10).collect();
+        script.push_str(&stripped);
+        script.push('\n');
+    }
+    script
+}
+
 #[test]
 fn a1_live_steps() {
     let body = job("a1-live");
     assert!(body.contains("cargo build --release --locked -p agent-cli"));
-    assert!(body.contains(r#"-p "read notes.txt" --session-id a1 --model deepseek-flash"#));
+    assert!(body.contains(
+        r#"-p "read notes.txt and reply with exactly the text it contains and nothing else" --session-id a1 --model deepseek-flash"#
+    ));
     assert!(body.contains("sessions/a1.jsonl"));
-    assert!(body.contains("the model never called read"));
+    assert!(body.contains("the model never read notes.txt"));
+}
+
+#[test]
+fn a1_live_check_script() {
+    let python = find_python();
+    let script = a1_live_script();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let cases = [
+        ("a1_live_ok.jsonl", true),
+        ("a1_live_wrong_file.jsonl", false),
+        ("a1_live_no_answer.jsonl", false),
+    ];
+    for (name, expect_ok) in cases {
+        let log = fixtures.join(name);
+        let mut child = Command::new(&python)
+            .args(["-I", "-B", "-"])
+            .arg(&log)
+            .arg("{{sec:secret_new}}")
+            .arg("/work/notes.txt")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn python");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(script.as_bytes())
+            .expect("write the script");
+        let output = child.wait_with_output().expect("run python");
+        assert_eq!(output.status.success(), expect_ok, "{name}: {output:?}");
+    }
 }
 
 #[test]
@@ -155,5 +237,6 @@ fn evals_threshold() {
     assert!(body.contains("EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh basic"));
     assert!(body.contains("grep -Eqx 'total 0/[0-9]+'"));
     assert!(body.contains("GITHUB_STEP_SUMMARY"));
-    assert!(body.contains("[ $((ours * 10)) -ge $((theirs * 9)) ]"));
+    assert!(body.contains("[ -n \"$DEEPSEEK_API_KEY\" ]"));
+    assert!(body.contains("python3 -I evals/report.py --gate"));
 }
