@@ -1278,6 +1278,136 @@
    "red_cmd": "cargo test -p agent-cli --test interactive",
    "green_cmd": "cargo test -p agent-cli --test interactive",
    "notes": "interactive::run 收 Feed（run.rs 已经开好会话、Feed::start 过、需要时先续过预算）：会话编号用 feed.id()；打印由 Feed 按 seq 判断（续开的会话不重打历史），这里不看 at_ms；发命令用 feed.send、feed.resume，提示和批准提示写到 feed.sink()；在提示符和 approve? [y/n] 上和读输入一起 select! 等 feed.stop_signal()。feed.asks、feed.tool_call 返回借用，写提示之前先复制出来。批准提示用 print::approval_prompt，问句 approve? [y/n] 。可移植：临时目录照 {#cli-tests-spawn} 的 TempDir 自己建，路径都由它拼，比路径前先过 agent_runtime::os::real_path；不用 cfg 关测试，只在 Unix 上有意义的放 tests/os_*.rs；不调 set_var、remove_var，环境变量只设在子进程的 Command 上；比较子进程输出前去掉 \\r。 假模型服务器：每个测试以 server.stop().assert_script_exactly_used() 结尾，另断言 server.requests().len()（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；不和暂停的时钟一起用；SSE 的块照 {#cli-tests-fake} 的模板写。 读 stdout 等某段文字出现时另开线程读管道，主线程轮询（每 20 ms，最多 10 秒）。合并前 cargo test -p agent-cli --test os_interactive_signals 也要过。"
+  },
+  {
+   "id": "P1-C12",
+   "title": "给人看的输出转义控制字符",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_warning_escape.rs"
+   ],
+   "read": [
+    "docs/04-spec/11-cli.md#human-lines",
+    "docs/04-spec/11-cli.md#approval-prompt",
+    "docs/04-spec/11-cli.md#errors-cli"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/run.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_188",
+     "given": "这张卡的逐条用例写在 issue #188 里",
+     "when": "做 #188 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",
+   "green_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，给人看的输出转义控制字符"
+  },
+  {
+   "id": "P1-C13",
+   "title": "CLI 的 feed、单次运行、交互模式补 10 个测试",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#interactive"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "cases_in_issue_202",
+     "given": "这张卡的逐条用例写在 issue #202 里",
+     "when": "做 #202 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补 CLI feed、单次、交互的测试"
+  },
+  {
+   "id": "P1-C14",
+   "title": "CLI 的参数、打印、run、open、doctor 补 7 项测试",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/11-cli.md#args-rules",
+    "docs/04-spec/11-cli.md#human",
+    "docs/04-spec/11-cli.md#open",
+    "docs/04-spec/11-cli.md#doctor",
+    "docs/04-spec/11-cli.md#exit-table"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "cases_in_issue_203",
+     "given": "这张卡的逐条用例写在 issue #203 里",
+     "when": "做 #203 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补 CLI 参数、打印、run、open、doctor 的测试"
+  },
+  {
+   "id": "P1-C15",
+   "title": "CLI 的 5 个问题（Lagged 后重订阅、交互时 Ctrl-C、stdin 读错误、doctor 关 MCP、增量丢了正文不全）",
+   "phase": 1,
+   "tier": "strong",
+   "size": "L",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_feed_signals.rs",
+    "crates/agent-cli/tests/os_interactive_stdin.rs",
+    "crates/agent-cli/tests/os_doctor_mcp_close.rs"
+   ],
+   "read": [
+    "docs/04-spec/05-runtime-driver.md#wait",
+    "docs/04-spec/11-cli.md#signals-rules",
+    "docs/04-spec/11-cli.md#interactive",
+    "docs/04-spec/11-cli.md#human-lines",
+    "docs/04-spec/11-cli.md#doctor-config"
+   ],
+   "needs_real": [
+    "crates/agent-cli/src/feed.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-cli/src/print.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_211",
+     "given": "这张卡的逐条用例写在 issue #211 里",
+     "when": "做 #211 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli",
+   "green_cmd": "cargo test -p agent-cli",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，CLI 的五个问题"
   }
  ]
 }

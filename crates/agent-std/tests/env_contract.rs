@@ -52,11 +52,12 @@ impl Pair {
         let t = os::real_path(&temp.path).expect("resolve the temporary directory");
         let root = t.join("root");
         fs::create_dir(&root).expect("create the local root");
-        let local = LocalEnv::new(root, Vec::new(), Vec::new(), None, 1048576, 1048576)
+        let root = os::real_path(&root).expect("resolve the shared root");
+        let local = LocalEnv::new(root.clone(), Vec::new(), Vec::new(), None, 1048576, 1048576)
             .expect("create the local env");
         Pair {
             _temp: temp,
-            mem: MemEnv::new(PathBuf::from("/work")),
+            mem: MemEnv::new(root),
             local,
         }
     }
@@ -115,6 +116,9 @@ async fn resolve_relative_path_agrees() {
 #[tokio::test]
 async fn resolve_parent_escape_is_outside_root() {
     let pair = Pair::new("resolve-parent");
+    for env in pair.each() {
+        write_file(env, "src/a.txt", b"a").await;
+    }
     let inputs = ["..", "../outside.txt", "src/../../outside.txt"];
     for path in inputs {
         for access in [Access::Read, Access::Write] {
@@ -175,7 +179,10 @@ async fn write_then_read_roundtrip() {
         let path = env
             .resolve("docs/a.txt", Access::Read)
             .expect("resolve docs/a.txt");
-        assert_eq!(env.read(&path, None).await.expect("read docs/a.txt"), b"hello");
+        assert_eq!(
+            env.read(&path, None).await.expect("read docs/a.txt"),
+            b"hello"
+        );
 
         write_file(env, "docs/a.txt", b"second").await;
         assert_eq!(
@@ -189,7 +196,10 @@ async fn write_then_read_roundtrip() {
         let nested = env
             .resolve("deep/dir/b.txt", Access::Read)
             .expect("resolve deep/dir/b.txt");
-        assert_eq!(env.read(&nested, None).await.expect("read deep/dir/b.txt"), b"nested");
+        assert_eq!(
+            env.read(&nested, None).await.expect("read deep/dir/b.txt"),
+            b"nested"
+        );
     }
 }
 
@@ -201,10 +211,19 @@ async fn read_range_reads_slice() {
         let path = env
             .resolve("data.bin", Access::Read)
             .expect("resolve data.bin");
-        assert_eq!(env.read(&path, Some(2..5)).await.expect("read 2..5"), b"234");
+        assert_eq!(
+            env.read(&path, Some(2..5)).await.expect("read 2..5"),
+            b"234"
+        );
         assert_eq!(env.read(&path, Some(0..0)).await.expect("read 0..0"), b"");
-        assert_eq!(env.read(&path, Some(8..100)).await.expect("read 8..100"), b"89");
-        assert_eq!(env.read(&path, Some(50..60)).await.expect("read 50..60"), b"");
+        assert_eq!(
+            env.read(&path, Some(8..100)).await.expect("read 8..100"),
+            b"89"
+        );
+        assert_eq!(
+            env.read(&path, Some(50..60)).await.expect("read 50..60"),
+            b""
+        );
     }
 }
 
