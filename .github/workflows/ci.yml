@@ -488,10 +488,12 @@ jobs:
           [IO.File]::WriteAllBytes($zip, $b)
           $bin = Join-Path $env:RUNNER_TEMP 'smoke-bad-bin'
           if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $bad -Dir $bin -NoModifyPath 2>&1
-          $code = $LASTEXITCODE
-          if ($code -ne 1) { throw "expected exit 1 for a bad checksum, got $code" }
-          $lines = @($out | ForEach-Object { "$_" })
+          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-bad.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-bad.err'
+          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $bad, '-Dir', $bin, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $code = $proc.ExitCode
+          if ($code -ne 1) { throw "expected exit 1 for a bad checksum, got ${code}" }
+          $lines = @(Get-Content -LiteralPath $errFile)
           if ($lines.Count -ne 1 -or -not $lines[0].StartsWith('error: checksum mismatch for')) {
             throw "expected one checksum mismatch line on stderr, got: $($lines -join ' | ')"
           }
@@ -517,7 +519,14 @@ jobs:
           script="$foreign/openagent"
           printf '#!/bin/sh\necho "other 1.0"\n' > "$script"
           chmod 755 "$script"
-          before=$(cat "$script")
+          hash_file() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | cut -d' ' -f1
+            else
+              shasum -a 256 "$1" | cut -d' ' -f1
+            fi
+          }
+          before=$(hash_file "$script")
           set +e
           sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$foreign" 2>"$RUNNER_TEMP/smoke-foreign.err" >/dev/null
           code=$?
@@ -527,7 +536,7 @@ jobs:
             cat "$RUNNER_TEMP/smoke-foreign.err"
             exit 1
           fi
-          if [ "$(cat "$script")" != "$before" ]; then
+          if [ "$(hash_file "$script")" != "$before" ]; then
             echo "::error::foreign script was changed without --force"
             exit 1
           fi
@@ -579,10 +588,12 @@ jobs:
           $exe = Join-Path $dir 'openagent.exe'
           Copy-Item -LiteralPath 'C:\Windows\System32\hostname.exe' -Destination $exe
           $beforeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $dir -NoModifyPath 2>&1
-          $code = $LASTEXITCODE
-          $text = ($out | ForEach-Object { "$_" }) -join "`n"
-          if ($code -ne 1 -or -not ($text -match 'is not this program')) {
+          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win.err'
+          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $pkg, '-Dir', $dir, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $code = $proc.ExitCode
+          $text = Get-Content -LiteralPath $errFile -Raw
+          if ($code -ne 1 -or $null -eq $text -or -not ($text -match 'is not this program')) {
             throw "expected a foreign openagent.exe to be rejected, got exit ${code}: $text"
           }
           $afterHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
@@ -643,10 +654,12 @@ jobs:
           $i = [int]($b.Length / 2)
           $b[$i] = $b[$i] -bxor 0xFF
           [IO.File]::WriteAllBytes($zip, $b)
-          $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $bad -Dir $bin -NoModifyPath 2>&1
-          $code = $LASTEXITCODE
-          $text = ($out | ForEach-Object { "$_" }) -join "`n"
-          if ($code -ne 1 -or -not ($text -match 'checksum mismatch for')) {
+          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-corrupt.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-corrupt.err'
+          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $bad, '-Dir', $bin, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $code = $proc.ExitCode
+          $text = Get-Content -LiteralPath $errFile -Raw
+          if ($code -ne 1 -or $null -eq $text -or -not ($text -match 'checksum mismatch for')) {
             throw "expected checksum mismatch when overwriting an installed version, got exit ${code}: $text"
           }
           $after = (& (Join-Path $bin 'openagent.exe') --version | Out-String)
