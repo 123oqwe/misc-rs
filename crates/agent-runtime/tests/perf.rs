@@ -229,7 +229,7 @@ fn assert_seq_order(events: &[Event]) {
 }
 
 fn synthetic_log(events: usize) -> Vec<Event> {
-    assert!(events >= 1 && (events - 1) % 3 == 0, "events must be 1+3k");
+    assert!(events >= 1 && (events - 1).is_multiple_of(3), "events must be 1+3k");
     let mut log = vec![started_event("s1", 1)];
     let mut seq: Seq = 2;
     while log.len() < events {
