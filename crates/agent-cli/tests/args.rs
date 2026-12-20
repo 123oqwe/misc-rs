@@ -132,6 +132,55 @@ fn pairs() {
 }
 
 #[test]
+fn all_pairs() {
+    let cases: [(&[&str], &str); 8] = [
+        (
+            &["--resume", "a", "--continue", "--approve", "3"],
+            "openagent: --continue and --approve cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--continue", "--reject", "3"],
+            "openagent: --continue and --reject cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--end", "-p", "x"],
+            "openagent: --end and -p cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--end", "--approve", "3"],
+            "openagent: --end and --approve cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--end", "--reject", "3"],
+            "openagent: --end and --reject cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--end", "--continue"],
+            "openagent: --end and --continue cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--end", "--max-cost", "1"],
+            "openagent: --end and --max-cost cannot be used together (see 'openagent --help')",
+        ),
+        (
+            &["--resume", "a", "--end", "--model", "m"],
+            "openagent: --end and --model cannot be used together (see 'openagent --help')",
+        ),
+    ];
+    for (items, want) in cases {
+        assert_eq!(err_message(items), want, "argv {items:?}");
+    }
+}
+
+#[test]
+fn prompt_with_approve_allowed() {
+    assert!(matches!(
+        parse(&argv(&["--resume", "a", "-p", "x", "--approve", "3"])),
+        Ok(Parsed::Run(_))
+    ));
+}
+
+#[test]
 fn needs_session() {
     let cases: [(&[&str], &str); 4] = [
         (
