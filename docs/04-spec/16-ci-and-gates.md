@@ -2,7 +2,7 @@
 
 结论：
 - CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 14 个作业，其中 13 个是必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows。
-- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`perf-full` 跑 full 档性能报告（{#perf}）；见 {#ci-nightly} 后的手动工作流说明。
+- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}）；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
@@ -176,8 +176,9 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 手动触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：
 - `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用 `g1-manual` environment 的 secrets `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（映射成测试环境变量 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`）跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；原仓库不保存 key；跑的人在自己的 fork 的 `g1-manual` environment 配置自己的这两个 secrets，建议设 Required reviewers；名字与 nightly 的仓库级 `DEEPSEEK_API_KEY` 不同，去掉 `environment:` 或 environment 不存在时拿不到密钥、不会 fallback）。
 - `rails-g1`：在 `ubuntu-24.04` 上跑 `sh tools/check_rails.sh --gate g1`。
+- `compat-gen`：`ubuntu-24.04`、30 分钟。用 `GH_TOKEN` 下载 `v0.1.0` 的 `openagent-x86_64-unknown-linux-musl.tar.gz` 和 `SHA256SUMS`，按 `SHA256SUMS` 核对 sha256 后解包到 `dl/`；用 `OA_BIN=$PWD/dl/openagent`、`OA_COMPAT_GEN=$PWD/out` 跑 `cargo test -p agent-cli --test compat_v0_1_0 --locked -- --exact generate`，生成 completed、waiting-approval、interrupted、compacted、with-blobs 五个场景；把 `out/` 传成 artifact `compat-v0.1.0`（`if-no-files-found: error`）。
 - `perf-full`：`ubuntu-24.04`、60 分钟，装仓库钉的工具链、rust-cache 和 `cargo-nextest@0.9.152`；跑 `OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt`，再把 `PERF` 开头的行写进 `$GITHUB_STEP_SUMMARY`（{#perf}）。不要 `environment`、不要 key。
-- 手动触发时可传输入 `job`：`provider-live`、`rails-g1`、`perf-full` 或 `both`（默认 `both`，不含 `perf-full`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
+- 手动触发时可传输入 `job`：`provider-live`、`rails-g1`、`compat-gen`、`perf-full` 或 `both`（默认 `both`，不含 `compat-gen` 和 `perf-full`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
 
 参考模型穷举（作业 `explore`）每晚换种子：
 - 理由：`--seed` 是随机运行的起始种子，一次最多 1000000 次、种子连着取；日期后面补六个 0，相邻两晚的种子段不重叠。不换种子每晚跑的是同一批；花一个参数，把一项白跑的作业换成对冻结的内核设计的持续抽查。每晚大约 10 分钟 Linux。
