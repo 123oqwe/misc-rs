@@ -808,7 +808,7 @@
    ],
    "red_cmd": "cargo test -p agent-cli --test feed",
    "green_cmd": "cargo test -p agent-cli --test feed",
-   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。Feed 只用 Session 的 send、resume、cancel、subscribe 和 UpdateStream::head、settled：不调 Session::status，不看事件的 at_ms，打印只按 seq（fresh 或 seq > 开始时的 head()）。_todo 占位换成真的字段（写法照 os_signals.rs 的 StopSignals）；Feed 要是 Send（验收 A2 把 oneshot::run 放进 tokio::spawn）。等命令的结果只有一条规矩，摘要同 `11-cli.md#updates`（出处 `05-runtime-driver.md#wait`）：等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。`Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。Session::send、resume、cancel 返回的 Ok(seq) 就是接受点，记进 target；seen 在每次订阅后取 head()、每读到一条事件取它的 seq，都取大。不能只等发完命令后的下一条 Settled：会话空闲时扩展 emit 引出的 Settled、收到停止信号时自己发的 cancel 引出的 Settled 都会留在流里（用例 stale_settled_ignored 测前一种）。等的时候用 tokio::select! 同时等流和 StopSignals::next()；信号的 cancel 直接调 Session::cancel，被接受就 target = max(target, 返回的 seq)，被拒就 target 不变、不打印，不另起一次等待；第二次信号 flush 后 std::process::exit(6)，这条和真的信号都不在进程内测（会退掉测试进程），由 P1-C06 的 os_run_signals 起子进程测。Lagged 和 start 时 settled() 是 None 的分支在进程内造不出来：照 11-cli.md#updates 的四步写死，代码评审时逐步对。被拒时 sink.json 先补打一行 Settled（现在的状态）再返回 Err。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；stale_settled_ignored 另用那里的 StashTool、next_settled（agent-cli 没有 async-trait 依赖，Tool::run 照展开后的签名手写，代码在 spec 里）。不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 270 行；超过 300 行就把查找表（asks、tool_call 和记事件）拆成同文件里的私有类型，不拆卡。"
+   "notes": "测试经 agent_cli 库调用（11-cli.md#cli-lib）。Feed 只用 Session 的 send、resume、cancel、subscribe 和 UpdateStream::head、settled：不调 Session::status，不看事件的 at_ms，打印只按 seq（fresh 或 seq > 开始时的 head()）。_todo 占位换成真的字段（写法照 os_signals.rs 的 StopSignals）；Feed 要是 Send（验收 A2 把 oneshot::run 放进 tokio::spawn）。等命令的结果只有一条规矩，摘要同 `11-cli.md#updates`（出处 `05-runtime-driver.md#wait`）：等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。`Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。Session::send、resume、cancel 返回的 Ok(seq) 就是接受点，记进 target；seen 在每次订阅后取 head()、每读到一条事件取它的 seq，都取大。不能只等发完命令后的下一条 Settled：会话空闲时扩展 emit 引出的 Settled、收到停止信号时自己发的 cancel 引出的 Settled 都会留在流里（用例 stale_settled_ignored 测前一种）。等的时候用 tokio::select! 同时等流和 StopSignals::next()；信号的 cancel 直接调 Session::cancel，被接受就 target = max(target, 返回的 seq)，被拒就 target 不变、不打印，不另起一次等待；第二次信号 flush 后 std::process::exit(6)，这条和真的信号都不在进程内测（会退掉测试进程），由 P1-C06 的 os_run_signals 起子进程测。等停稳时的 Lagged 分支由 P1-C13 的 lagged_while_idle_then_send 测；start 时 settled() 是 None 的分支在进程内造不出来：照 11-cli.md#updates 的四步写死，代码评审时逐步对。被拒时 sink.json 先补打一行 Settled（现在的状态）再返回 Err。进程内测试照 11-cli.md#cli-tests-inproc 的样板搭运行时（agent_runtime::testkit 的假件、NoneCompactor、TestSecrets、Buf 接 Sink）；stale_settled_ignored 另用那里的 StashTool、next_settled（agent-cli 没有 async-trait 依赖，Tool::run 照展开后的签名手写，代码在 spec 里）。不调 set_var、remove_var；每个测试结束时断言 provider.remaining() == 0，有假工具的再断言 tool.remaining() == 0（假件脚本没用完时运行时可能把 panic 接住，光靠 panic 测不出来）；返回前先丢 Feed 再丢 Runtime。 实现估 270 行；超过 300 行就把查找表（asks、tool_call 和记事件）拆成同文件里的私有类型，不拆卡。"
   },
   {
    "id": "P1-C11",
@@ -1327,10 +1327,22 @@
    "needs_real": [],
    "cases": [
     {
-     "name": "cases_in_issue_202",
-     "given": "这张卡的逐条用例写在 issue #202 里",
-     "when": "做 #202 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "lagged_while_idle_then_send",
+     "given": "`crates/agent-cli/tests/feed.rs` 的 lagged_while_idle_then_send：provider 脚本 `[tool_reply(\"stash\", {}) , text_reply(\"one\"), text_reply(\"two\")]`，工具表加 `StashTool`；`sink(true)`；第一次 `feed.send(\"first\")` 之后另订阅 `probe`（`let h = handle.subscribe(1).head(); let mut probe = handle.subscribe(h + 1);`），用留下的 `Emitter` 在 Feed 空闲时发 1100 个 `Custom` 事件",
+     "when": "`probe.next()` 读一次；再调 `feed.send(\"second\")`",
+     "then": "`probe.next()` 第一条是 `Update::Lagged`；第二次 send 返回 `Ok(Status::Idle)`；输出的 Event 行 seq 严格递增，第二次 send 之后那段输出里 Settled 恰好一行且是最后一行，没有 Lagged 行；`provider.remaining() == 0`"
+    },
+    {
+     "name": "stream_stops_mid_command",
+     "given": "`crates/agent-cli/tests/feed.rs` 的 stream_stops_mid_command：provider 脚本 `[text_reply(\"ok\")]`，`sink(true)`，`Feed::start(.., true)` 之后调 `store.fail_append(2)`",
+     "when": "调 `feed.send(\"hi\")`",
+     "then": "返回 `Err(f)`，`f.exit == Exit::Interrupted`，`f.line` 以 `the session stopped` 开头；stdout 在这次 send 之后没有新的 Settled 行"
+    },
+    {
+     "name": "lagged_during_turn_uses_settled",
+     "given": "`crates/agent-cli/tests/feed.rs` 的 lagged_during_turn_uses_settled：`#[tokio::test(flavor = \"multi_thread\", worker_threads = 4)]`；provider 脚本一轮带约 2000 个 `ModelDelta::Text`；sink writer 是 `BlockingOut`，`Feed::start` 之后打开开关，打开后第一次 `write` 每 10 ms 调一次 `handle.subscribe(1).settled()`，是 `Some` 就放行，10 秒不放行就 panic",
+     "when": "调 `feed.send(\"hi\")`",
+     "then": "返回 `Ok(Status::Idle)`；事件行 seq 严格递增；Settled 恰好一行且是最后一行；没有 Lagged 行；`provider.remaining() == 0`"
     }
    ],
    "red_cmd": "cargo test -p agent-cli",
