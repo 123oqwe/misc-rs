@@ -152,7 +152,7 @@
 | 6.19 | 机器账号细粒度令牌的权限够不够（加标签、合并、推工作流文件、重跑失败的作业） | 照 `docs/05-runbook.md` 1.1 给 | 看有没有 403；重跑失败的作业看不到 403（`lane.sh` 不留它的输出），main 第一次红时看那遍运行有没有第 2 次尝试 | 第一张卡；重跑等 main 第一次红 |
 | 6.20 | `gh pr ready --undo`（把 PR 转回草稿）要看账户的套餐 | 不支持时 `lane.sh` 忽略这一步的失败，只加 `blocked` 标签 | 看第一次标 `blocked` | 第一次标 `blocked` 时 |
 | 6.21 | 执行机的规模（估计） | 一台机最多 8 条跑道 | 先开 2 条跑道看内存和磁盘 | 执行机装好后 |
-| 6.22 | `tools/lane.sh` 没在真仓库上跑过；做过 `bash -n`、shellcheck，第 1、3、5、7、9 步的各条分支用 `tools/lane_sim/run.sh` 在本机走过（20 个场景，假的 `gh`、`pi`、`cargo`） | 照写的 | 用一张 S 号的 cheap 卡试跑 | 执行机装好后 |
+| 6.22 | `tools/lane.sh` 没在真仓库上跑过；做过 `bash -n`、shellcheck，第 1、3、5、7、8、9 步的各条分支由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；24 个场景，假的 `gh`、`pi`、`cargo`） | 照写的 | 用一张 S 号的 cheap 卡试跑 | 执行机装好后 |
 | 6.23 | `tools/plan.py slice`：六个 PR 的切法在本机模拟过（2026-12-13）：空目录里依次切六张卡，切完和交付目录 `diff -r` 没有差异；前五棵中间树各编过（只编译），都是 0 个错误、0 条警告（`docs/06-topology.md` 4.1）。中间树上没运行过测试；CI 上没跑过 | 照 `docs/05-runbook.md` 8.1 | 开 `P0-G01` 之前再切一遍，和交付目录 `diff -rq`，应当没有输出；六个骨架 PR 的 CI 各自全绿 | `P0-G01` 之前 |
 | 6.24 | `tools/plan.py` 在 Python 3.9 上能不能跑（只按 3.9 的语法解析过） | `docs/05-runbook.md` 1.3 要求 3.9 以上 | 执行机上用它装的 python3 跑 `plan.py check` | 执行机装好后 |
 | 6.25 | CI 的作业名、clippy 和 fmt 的确切写法和 `docs/05-runbook.md` 1.1、`LANE_FMT_CMD`、`LANE_CLIPPY_CMD` 一致 | 以 `docs/04-spec/16-ci-and-gates.md#ci` 为准 | 对一遍 | `P0-G01` |

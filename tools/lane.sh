@@ -27,6 +27,7 @@ set -euo pipefail
 : "${LANE_PI_TIMEOUT:=3600}"                     # 一次 pi 运行的上限（秒）
 : "${LANE_CMD_TIMEOUT:=1800}"                    # 一条 cargo 命令的上限（秒）
 : "${LANE_CI_TIMEOUT:=5400}"                     # 等一轮 CI 的上限（秒）；第 7 步等 main 的 CI 变绿也用这个上限
+: "${LANE_REQUIRED_CHECKS:=fmt,clippy,deny,rails,docs,plan,task-branch,model,offline,test ubuntu-24.04,test macos-15,test windows-2025}"  # 等 CI 时要等齐的必过检查名（逗号分隔，不含 cubic-review）
 : "${LANE_BUGBOT_TIMEOUT:=1800}"                 # 等 Bugbot 看完一版的上限（秒）
 : "${LANE_MERGE_TIMEOUT:=600}"                   # 第 9 步 gh pr merge 成功之后，等 PR 变成已合并的上限（秒）
 : "${LANE_MERGE_TRIES:=5}"                       # 第 9 步最多试几次 gh pr merge（失败多半是 GitHub 一时出错、合并状态还在算；有冲突不再试，退出码 4）
@@ -395,15 +396,22 @@ check_lines() {  # 第 5 步：实现新增的行数不超过 max_lines
 
 # ---- 读 GitHub ----
 wait_ci() {  # 等 PR 头上（= 本地 HEAD）的必过检查跑完。0 全绿；1 有红；2 超时
-  local pr=$1 sha out end=$((SECONDS + LANE_CI_TIMEOUT))
+  local pr=$1 sha out end=$((SECONDS + LANE_CI_TIMEOUT)) n b missing req
   sha=$(git rev-parse HEAD)
   while [ "$SECONDS" -lt "$end" ]; do
     sleep "$LANE_POLL"
     [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)" = "$sha" ] || continue
-    out=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name != "cubic-review") | .bucket' 2>/dev/null || true)
+    out=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name != "cubic-review") | "\(.name)\t\(.bucket)"' 2>/dev/null || true)
     [ -n "$out" ] || continue
-    if grep -qxE 'fail|cancel' <<<"$out"; then return 1; fi
-    if ! grep -qx pending <<<"$out"; then return 0; fi
+    IFS=',' read -r -a req <<<"$LANE_REQUIRED_CHECKS"
+    missing=0
+    for n in "${req[@]}"; do
+      grep -qxF -- "$n" <<<"$(printf '%s\n' "$out" | cut -f1)" || { missing=1; break; }
+    done
+    [ "$missing" -eq 0 ] || continue
+    b=$(printf '%s\n' "$out" | cut -f2)
+    if grep -qxE 'fail|cancel' <<<"$b"; then return 1; fi
+    if ! grep -qx pending <<<"$b"; then return 0; fi
   done
   return 2
 }
@@ -617,9 +625,16 @@ step7() {  # 等 CI；红了先看 main：main 红着就等它修好再跑（fol
 }
 
 wait_bugbot_gate() {  # 等 cubic-review 必过检查在当前 head 上变绿（第 8 步之后）；0 绿；1 红；2 超时
-  local pr=$1 b sha end=$((SECONDS + LANE_BUGBOT_TIMEOUT))
+  # 第 2 个参数是 rerun_review_gate 给的 "<run> <尝试号>"：先等那次尝试的 cubic-review 作业跑完，再看 bucket。
+  local pr=$1 gate=${2:-} b sha end=$((SECONDS + LANE_BUGBOT_TIMEOUT)) grun gt st
   sha=$(git rev-parse HEAD)
   while [ "$SECONDS" -lt "$end" ]; do
+    if [ -n "$gate" ]; then
+      read -r grun gt <<<"$gate"
+      st=$(gh api "repos/{owner}/{repo}/actions/runs/$grun/attempts/$gt/jobs?per_page=100" \
+        --jq '.jobs[] | select(.name == "cubic-review") | .status' 2>/dev/null || true)
+      if [ "$st" != completed ]; then sleep "$LANE_POLL"; continue; fi
+    fi
     if [ "$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>/dev/null || true)" = "$sha" ]; then
       b=$(gh pr checks "$pr" --required --json name,bucket --jq '.[] | select(.name == "cubic-review") | .bucket' 2>/dev/null || true)
       case "$b" in pass) return 0 ;; fail | cancel) return 1 ;; esac
@@ -629,17 +644,23 @@ wait_bugbot_gate() {  # 等 cubic-review 必过检查在当前 head 上变绿（
   return 2
 }
 
-rerun_review_gate() {  # 人工触发 Cubic 审查后，只重跑本 PR head 的 cubic-review job
-  local pr=$1 sha=$2 run job
+rerun_review_gate() {  # 人工触发 Cubic 审查后，只重跑本 PR head 的 cubic-review job；重跑后打出 "<run> <尝试号>"
+  local pr=$1 sha=$2 run job before after
   run=$(gh run list --workflow ci.yml --commit "$sha" --json databaseId --jq '.[0].databaseId' 2>/dev/null || true)
   [ -n "$run" ] || return 0
   job=$(gh api "repos/{owner}/{repo}/actions/runs/$run/jobs?per_page=100" \
     --jq '.jobs[] | select(.name == "cubic-review") | .id' 2>/dev/null | head -1 || true)
-  [ -n "$job" ] && gh run rerun "$run" --job "$job" >/dev/null 2>&1 || true
+  [ -n "$job" ] || return 0
+  before=$(gh api "repos/{owner}/{repo}/actions/runs/$run" --jq .run_attempt 2>/dev/null || true)
+  gh run rerun "$run" --job "$job" >/dev/null 2>&1 || true
+  after=$(gh api "repos/{owner}/{repo}/actions/runs/$run" --jq .run_attempt 2>/dev/null || true)
+  if [ -n "$after" ] && [ "$after" -gt "${before:-0}" ] 2>/dev/null; then
+    echo "$run $after"
+  fi
 }
 
 step8() {  # 读 Cubic 的行内评论；有就修、推送、再等 CI 和 Cubic，最多 LANE_FIX_ROUNDS 轮
-  local pr sha r=0 fb
+  local pr sha r=0 fb gate
   pr=$(pr_number)
   while :; do
     sha=$(git rev-parse HEAD)
@@ -648,8 +669,8 @@ step8() {  # 读 Cubic 的行内评论；有就修、推送、再等 CI 和 Cubi
     fb="$LANE_SESS/bugbot-$((r + 1)).md"
     bugbot_findings "$pr" "$sha" >"$fb"
     if [ ! -s "$fb" ]; then
-      rerun_review_gate "$pr" "$sha"
-      wait_bugbot_gate "$pr" || block "cubic-review 没有变绿（Cubic 审查不算数或还有行内发现没处理）"
+      gate=$(rerun_review_gate "$pr" "$sha")
+      wait_bugbot_gate "$pr" "$gate" || block "cubic-review 没有变绿（Cubic 审查不算数或还有行内发现没处理）"
       say "Cubic 对 ${sha:0:10} 没有行内评论，cubic-review 通过"
       return 0
     fi

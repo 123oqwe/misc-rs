@@ -23,6 +23,25 @@ expand_checks() {
       for n in "${names[@]}"; do printf '%s\t%s\n' "$n" "$v"; done ;;
   esac
 }
+if [ "${1:-}" = "api" ]; then
+  path=""
+  for a in "$@"; do
+    case "$a" in repos/*) path=$a ;; esac
+  done
+  case "$path" in
+    *"/attempts/"*"/jobs"*)
+      if [ -f "$st/rerun_at" ] && [ $(( $(date +%s) - $(cat "$st/rerun_at" 2>/dev/null || echo 0) )) -lt 2 ]; then
+        echo in_progress
+      else
+        echo completed
+      fi ;;
+    *"/actions/runs/21/jobs"*) echo 31 ;;
+    *"/check-runs"*) echo completed ;;
+    *"/pulls/"*) ;;
+    *"/actions/runs/21") if [ -f "$st/attempt" ]; then cat "$st/attempt"; else echo 1; fi ;;
+  esac
+  exit 0
+fi
 case "$1 $2" in
   "pr list") [ -f "$st/pr" ] && cat "$st/pr"; exit 0 ;;
   "pr create") echo 7 >"$st/pr"; exit 0 ;;
@@ -69,21 +88,6 @@ case "$1 $2" in
     echo "rerun $3 $4" >>"$st/rerun.log"
     a=$(cat "$st/attempt" 2>/dev/null || echo 1); echo $((a + 1)) >"$st/attempt"
     date +%s >"$st/rerun_at"
-    exit 0 ;;
-  "api")
-    path=$2
-    case "$path" in
-      *"/attempts/"*"/jobs"*)
-        if [ -f "$st/rerun_at" ] && [ $(( $(date +%s) - $(cat "$st/rerun_at" 2>/dev/null || echo 0) )) -lt 2 ]; then
-          echo in_progress
-        else
-          echo completed
-        fi ;;
-      *"/actions/runs/21/jobs"*) echo 31 ;;
-      *"/check-runs"*) echo completed ;;
-      *"/pulls/"*) ;;
-      *"/actions/runs/21") if [ -f "$st/attempt" ]; then cat "$st/attempt"; else echo 1; fi ;;
-    esac
     exit 0 ;;
 esac
 exit 0
