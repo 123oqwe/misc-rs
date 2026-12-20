@@ -1187,7 +1187,7 @@ G0 不依赖 rust-pi。
 | # | 查什么 | 命令或看哪里 | 过的标准 |
 |---|---|---|---|
 | 1 | 7 条验收在 CI 里通过（三个系统） | `cargo test -p agent-cli --test a1_finish_task`，A2 到 A7 同理（第 3 节）；CI 的 `test` 三个系统 | 绿 |
-| 2 | 14 条不变量（I1–I14）、PRD 5 例、测试向量（含 T16 全表）、旧日志、真杀进程的测试 | CI 的 `test` 三个系统（`cargo nextest run --workspace --all-targets --locked --no-tests=warn`） | 绿，且这些测试都在（`docs/04-spec/13-invariants.md` 的总表每一盏灯对应的测试文件都在仓库里） |
+| 2 | 14 条不变量（I1–I14）、PRD 5 例、测试向量（含 T16 全表）、旧日志、真杀进程的测试 | CI 的 `test` 三个系统（`cargo nextest run --workspace --all-targets --locked --no-tests=fail`，Linux 带 `--profile ci`，并跑 `check_required_tests.py`） | 绿，且这些测试都在（`docs/04-spec/13-invariants.md` 的总表每一盏灯对应的测试文件都在仓库里） |
 | 3 | 断网测试 | CI 的 `offline` | 绿 |
 | 4 | 门槛 G1 的栏杆 | 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（它执行 `sh tools/check_rails.sh --gate g1`），把运行链接贴进发版 PR 的正文 | 作业退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = "allow"`；版本是 `0.1.x` |
 | 5 | 对 pi 的成绩表 | `evals/` 的成绩表（第 9 步的卡建，`nightly.yml` 跑；仓库变量 `NIGHTLY_LIVE` 是 `true` 才跑，要 owner 先批准花钱，{#ci-nightly}） | 同一个模型、不少于 20 个小任务，通过数不低于 pi 的 90% |
