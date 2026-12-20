@@ -1,4 +1,3 @@
 #!/bin/sh
 set -e
-expected=$(printf 'buy milk\nwalk the dog\ncall mom')
-test "$(cat todo.txt)" = "$expected"
+printf 'buy milk\nwalk the dog\ncall mom\n' | cmp -s - todo.txt || printf 'buy milk\nwalk the dog\ncall mom' | cmp -s - todo.txt

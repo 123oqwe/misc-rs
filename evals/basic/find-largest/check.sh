@@ -1,3 +1,3 @@
 #!/bin/sh
 set -e
-test "$(cat largest.txt)" = "b.txt"
+printf 'b.txt\n' | cmp -s - largest.txt || printf 'b.txt' | cmp -s - largest.txt

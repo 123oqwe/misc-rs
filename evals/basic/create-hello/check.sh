@@ -1,3 +1,3 @@
 #!/bin/sh
 set -e
-test "$(cat hello.txt)" = "Hello, world!"
+printf 'Hello, world!\n' | cmp -s - hello.txt || printf 'Hello, world!' | cmp -s - hello.txt

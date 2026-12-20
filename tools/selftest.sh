@@ -4,3 +4,4 @@
 set -eu
 cd "$(dirname "$0")/.." || exit 1
 python3 -I -m unittest discover -s tools/tests -p 'test_*.py' -v
+sh evals/test_graders.sh

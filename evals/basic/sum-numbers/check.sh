@@ -1,3 +1,3 @@
 #!/bin/sh
 set -e
-test "$(cat sum.txt)" = "50"
+printf '50\n' | cmp -s - sum.txt || printf '50' | cmp -s - sum.txt
