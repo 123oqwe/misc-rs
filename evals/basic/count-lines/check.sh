@@ -1,3 +1,3 @@
 #!/bin/sh
 set -e
-test "$(cat count.txt)" = "7"
+printf '7\n' | cmp -s - count.txt || printf '7' | cmp -s - count.txt

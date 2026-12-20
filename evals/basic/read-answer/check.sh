@@ -1,3 +1,3 @@
 #!/bin/sh
 set -e
-test "$(cat word.txt)" = "maple"
+printf 'maple\n' | cmp -s - word.txt || printf 'maple' | cmp -s - word.txt

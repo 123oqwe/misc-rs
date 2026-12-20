@@ -1,4 +1,3 @@
 #!/bin/sh
 set -e
-expected=$(printf 'red\nblue\ngreen')
-test "$(cat unique.txt)" = "$expected"
+printf 'red\nblue\ngreen\n' | cmp -s - unique.txt || printf 'red\nblue\ngreen' | cmp -s - unique.txt

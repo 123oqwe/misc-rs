@@ -12,3 +12,4 @@ case "$out" in
   *"没有这个场景：no-such-scenario"*) ;;
   *) echo "run.sh unknown scenario: missing message: $out" >&2; exit 1 ;;
 esac
+sh evals/test_graders.sh

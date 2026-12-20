@@ -13,7 +13,7 @@
 - 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
 - 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
-- 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟的两步 Windows 专用步骤用 `pwsh`。
+- 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
 - 不设 `RUSTFLAGS` 环境变量：它会盖掉 `.cargo/config.toml`，Windows 的静态 C 运行库在那里。
 
@@ -45,7 +45,7 @@
 | `testkit_selfcheck` | `cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked` | 运行时的测试件（假件、内存 Store、Store 套件）坏了 |
 | `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked` | `agent_runtime::os` 在这个系统上的行为不对 |
 | `fake_server_selfcheck` | `cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked` | 假模型服务器坏了 |
-| `deploy smoke - package` 等四步 | 照 {#ci-files} 里 `ci.yml` 的原文：`tools/package.sh` 打包 → `install/install.sh --from`（Windows 是 `install\install.ps1 -From`）装进临时目录 → `openagent --version`、`openagent doctor`；Windows 另在 Restricted 执行策略下照用户的方式再装一次 | 打包脚本、安装脚本或编出来的程序在这个系统上不能用；`doctor` 有 `fail` |
+| `deploy smoke` 各步骤 | 照 {#ci-files} 里 `ci.yml` 的原文：`tools/package.sh` 打包 → `install/install.sh --from`（Windows 是 `install\install.ps1 -From`）装进临时目录 → `openagent --version`、`openagent doctor`；Windows 另在 Restricted 执行策略下照用户的方式再装一次；另有坏包、外来同名程序、坏包覆盖安装和升级不动用户数据的反例 | 打包脚本、安装脚本或编出来的程序在这个系统上不能用；`doctor` 有 `fail`；安装反例没按预期拒绝或动了旧版本/用户数据 |
 | `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败。先只报数，没有耗时断言 |
 
 - 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。
@@ -708,6 +708,297 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+
+      # 5) 坏包：翻转包里一个字节，核对 sha256 必须拒绝，退出 1，stderr 恰好一行。
+      - name: deploy smoke - checksum mismatch rejected (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export OPEN_AGENT_TARGET="$SMOKE_HOST"
+          bad="$RUNNER_TEMP/smoke-pkg-bad"
+          rm -rf "$bad"
+          cp -R "$RUNNER_TEMP/smoke-pkg" "$bad"
+          python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); i=len(b)//2; b[i]=b[i]^0xff; open(p,"wb").write(b)' "$bad/openagent-$SMOKE_HOST.tar.gz"
+          rm -rf "$RUNNER_TEMP/smoke-bad-bin"
+          set +e
+          sh install/install.sh --from "$bad" --dir "$RUNNER_TEMP/smoke-bad-bin" 2>"$RUNNER_TEMP/smoke-bad.err" >/dev/null
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then
+            echo "::error::expected exit 1 for a bad checksum, got $code"
+            cat "$RUNNER_TEMP/smoke-bad.err"
+            exit 1
+          fi
+          if [ "$(wc -l < "$RUNNER_TEMP/smoke-bad.err")" -ne 1 ] || ! grep -q '^error: checksum mismatch for ' "$RUNNER_TEMP/smoke-bad.err"; then
+            echo "::error::expected one checksum mismatch line on stderr"
+            cat "$RUNNER_TEMP/smoke-bad.err"
+            exit 1
+          fi
+          if [ -e "$RUNNER_TEMP/smoke-bad-bin/openagent" ]; then
+            echo "::error::a bad package installed openagent"
+            exit 1
+          fi
+
+      - name: deploy smoke - checksum mismatch rejected (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
+          $bad = Join-Path $env:RUNNER_TEMP 'smoke-pkg-bad'
+          if (Test-Path $bad) { Remove-Item -Recurse -Force $bad }
+          Copy-Item -Recurse -Path $pkg -Destination $bad
+          $zip = Join-Path $bad ("openagent-" + $env:SMOKE_HOST + ".zip")
+          $b = [IO.File]::ReadAllBytes($zip)
+          $i = [int]($b.Length / 2)
+          $b[$i] = $b[$i] -bxor 0xFF
+          [IO.File]::WriteAllBytes($zip, $b)
+          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bad-bin'
+          if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
+          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-bad.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-bad.err'
+          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $bad, '-Dir', $bin, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $code = $proc.ExitCode
+          if ($code -ne 1) { throw "expected exit 1 for a bad checksum, got ${code}" }
+          $lines = @(Get-Content -LiteralPath $errFile)
+          if ($lines.Count -ne 1 -or -not $lines[0].StartsWith('error: checksum mismatch for')) {
+            throw "expected one checksum mismatch line on stderr, got: $($lines -join ' | ')"
+          }
+          if (Test-Path (Join-Path $bin 'openagent.exe')) { throw 'a bad package installed openagent.exe' }
+          exit 0
+
+      # 6) 已有同名文件：自己的程序能升级；外来的、符号链接、目录没 --force 都拒绝。
+      - name: deploy smoke - existing installs (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export OPEN_AGENT_TARGET="$SMOKE_HOST"
+          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
+          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
+          version=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
+          case "$version" in
+            "openagent "*) ;;
+            *) echo "::error::version output does not start with openagent: $version"; exit 1 ;;
+          esac
+          foreign="$RUNNER_TEMP/smoke-foreign"
+          rm -rf "$foreign"
+          mkdir -p "$foreign"
+          script="$foreign/openagent"
+          printf '#!/bin/sh\necho "other 1.0"\n' > "$script"
+          chmod 755 "$script"
+          hash_file() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | cut -d' ' -f1
+            else
+              shasum -a 256 "$1" | cut -d' ' -f1
+            fi
+          }
+          before=$(hash_file "$script")
+          set +e
+          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$foreign" 2>"$RUNNER_TEMP/smoke-foreign.err" >/dev/null
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ] || ! grep -q 'is not this program' "$RUNNER_TEMP/smoke-foreign.err"; then
+            echo "::error::expected a foreign openagent to be rejected"
+            cat "$RUNNER_TEMP/smoke-foreign.err"
+            exit 1
+          fi
+          if [ "$(hash_file "$script")" != "$before" ]; then
+            echo "::error::foreign script was changed without --force"
+            exit 1
+          fi
+          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$foreign" --force
+          version=$("$foreign/openagent" --version)
+          case "$version" in
+            "openagent "*) ;;
+            *) echo "::error::forced install did not replace the foreign file: $version"; exit 1 ;;
+          esac
+          linkdir="$RUNNER_TEMP/smoke-link"
+          rm -rf "$linkdir"
+          mkdir -p "$linkdir"
+          touch "$linkdir/target"
+          ln -s target "$linkdir/openagent"
+          set +e
+          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$linkdir" 2>"$RUNNER_TEMP/smoke-link.err" >/dev/null
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ] || ! grep -q 'is a symlink' "$RUNNER_TEMP/smoke-link.err"; then
+            echo "::error::expected a symlink openagent to be rejected"
+            cat "$RUNNER_TEMP/smoke-link.err"
+            exit 1
+          fi
+          if [ ! -L "$linkdir/openagent" ]; then
+            echo "::error::symlink was replaced without --force"
+            exit 1
+          fi
+          dirdir="$RUNNER_TEMP/smoke-dir"
+          rm -rf "$dirdir"
+          mkdir -p "$dirdir/openagent"
+          set +e
+          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$dirdir" 2>"$RUNNER_TEMP/smoke-dir.err" >/dev/null
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ] || ! grep -q 'is a directory' "$RUNNER_TEMP/smoke-dir.err"; then
+            echo "::error::expected a directory openagent to be rejected"
+            cat "$RUNNER_TEMP/smoke-dir.err"
+            exit 1
+          fi
+
+      - name: deploy smoke - existing installs (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
+          $dir = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win'
+          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $exe = Join-Path $dir 'openagent.exe'
+          Copy-Item -LiteralPath 'C:\Windows\System32\hostname.exe' -Destination $exe
+          $beforeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win.err'
+          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $pkg, '-Dir', $dir, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $code = $proc.ExitCode
+          $text = Get-Content -LiteralPath $errFile -Raw
+          if ($code -ne 1 -or $null -eq $text -or -not ($text -match 'is not this program')) {
+            throw "expected a foreign openagent.exe to be rejected, got exit ${code}: $text"
+          }
+          $afterHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+          if ($afterHash -ne $beforeHash) { throw 'foreign openagent.exe changed without -Force' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $dir -NoModifyPath -Force
+          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 -Force failed' }
+          $version = (& (Join-Path $dir 'openagent.exe') --version | Out-String).Trim()
+          $versionCode = $LASTEXITCODE
+          if ($versionCode -ne 0 -or -not $version.StartsWith('openagent ')) {
+            throw "openagent.exe --version did not report openagent: $version"
+          }
+          $old = Join-Path $dir 'openagent.exe.old'
+          Set-Content -LiteralPath $old -Value 'marker-before-third-install'
+          $markerHash = (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $dir -NoModifyPath
+          if ($LASTEXITCODE -ne 0) { throw 'third install.ps1 failed' }
+          if (-not (Test-Path -LiteralPath $old)) { throw 'openagent.exe.old is missing after the third install' }
+          $oldHash = (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
+          if ($oldHash -eq $markerHash) { throw 'openagent.exe.old still has the marker text' }
+
+      # 7) 坏包覆盖已装的版本：安装失败，原来的版本照旧能用。
+      - name: deploy smoke - corrupt package keeps installed version (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export OPEN_AGENT_TARGET="$SMOKE_HOST"
+          before=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
+          pkg="$RUNNER_TEMP/smoke-pkg-bad-old"
+          rm -rf "$pkg"
+          cp -R "$RUNNER_TEMP/smoke-pkg" "$pkg"
+          python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); i=len(b)//2; b[i]=b[i]^0xff; open(p,"wb").write(b)' "$pkg/openagent-$SMOKE_HOST.tar.gz"
+          set +e
+          sh install/install.sh --from "$pkg" --dir "$RUNNER_TEMP/smoke-bin" 2>"$RUNNER_TEMP/smoke-corrupt.err" >/dev/null
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ] || ! grep -q 'checksum mismatch for' "$RUNNER_TEMP/smoke-corrupt.err"; then
+            echo "::error::expected checksum mismatch when overwriting an installed version"
+            cat "$RUNNER_TEMP/smoke-corrupt.err"
+            exit 1
+          fi
+          after=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
+          if [ "$before" != "$after" ]; then
+            echo "::error::installed version changed after a corrupt package"
+            exit 1
+          fi
+
+      - name: deploy smoke - corrupt package keeps installed version (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
+          $before = (& (Join-Path $bin 'openagent.exe') --version | Out-String)
+          $bad = Join-Path $env:RUNNER_TEMP 'smoke-pkg-bad-old'
+          if (Test-Path $bad) { Remove-Item -Recurse -Force $bad }
+          Copy-Item -Recurse -Path (Join-Path $env:RUNNER_TEMP 'smoke-pkg') -Destination $bad
+          $zip = Join-Path $bad ("openagent-" + $env:SMOKE_HOST + ".zip")
+          $b = [IO.File]::ReadAllBytes($zip)
+          $i = [int]($b.Length / 2)
+          $b[$i] = $b[$i] -bxor 0xFF
+          [IO.File]::WriteAllBytes($zip, $b)
+          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-corrupt.out'
+          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-corrupt.err'
+          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $bad, '-Dir', $bin, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+          $code = $proc.ExitCode
+          $text = Get-Content -LiteralPath $errFile -Raw
+          if ($code -ne 1 -or $null -eq $text -or -not ($text -match 'checksum mismatch for')) {
+            throw "expected checksum mismatch when overwriting an installed version, got exit ${code}: $text"
+          }
+          $after = (& (Join-Path $bin 'openagent.exe') --version | Out-String)
+          if ($after -ne $before) { throw 'installed version changed after a corrupt package' }
+
+      # 8) 升级不动用户数据：HOME 和 OPEN_AGENT_HOME 都指到新目录，装完三个文件的 sha256 不变。
+      - name: deploy smoke - upgrade keeps user data (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export OPEN_AGENT_TARGET="$SMOKE_HOST"
+          home="$RUNNER_TEMP/keep-user"
+          data="$home/.open-agent"
+          rm -rf "$home"
+          mkdir -p "$data/sessions/keep.blobs"
+          printf '%s' '# keep' > "$data/config.toml"
+          printf '%s' '{"events":[]}' > "$data/sessions/keep.jsonl"
+          printf '%s' 'blob' > "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000"
+          hash_file() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum "$1" | cut -d' ' -f1
+            else
+              shasum -a 256 "$1" | cut -d' ' -f1
+            fi
+          }
+          cfg_hash=$(hash_file "$data/config.toml")
+          jsonl_hash=$(hash_file "$data/sessions/keep.jsonl")
+          blob_hash=$(hash_file "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000")
+          HOME="$home" OPEN_AGENT_HOME="$data" sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
+          if [ ! -f "$data/config.toml" ] || [ "$(hash_file "$data/config.toml")" != "$cfg_hash" ]; then
+            echo "::error::user data changed: $data/config.toml"
+            exit 1
+          fi
+          if [ ! -f "$data/sessions/keep.jsonl" ] || [ "$(hash_file "$data/sessions/keep.jsonl")" != "$jsonl_hash" ]; then
+            echo "::error::user data changed: $data/sessions/keep.jsonl"
+            exit 1
+          fi
+          if [ ! -f "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000" ] || [ "$(hash_file "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000")" != "$blob_hash" ]; then
+            echo "::error::user data changed: $data/sessions/keep.blobs"
+            exit 1
+          fi
+
+      - name: deploy smoke - upgrade keeps user data (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
+          $homeDir = Join-Path $env:RUNNER_TEMP 'keep-user'
+          $data = Join-Path $homeDir '.open-agent'
+          if (Test-Path $homeDir) { Remove-Item -Recurse -Force $homeDir }
+          $sessions = Join-Path $data 'sessions'
+          $blobs = Join-Path $sessions 'keep.blobs'
+          New-Item -ItemType Directory -Force -Path $blobs | Out-Null
+          $blobName = '0' * 64
+          $cfg = Join-Path $data 'config.toml'
+          $jsonl = Join-Path $sessions 'keep.jsonl'
+          $blob = Join-Path $blobs $blobName
+          [IO.File]::WriteAllText($cfg, '# keep')
+          [IO.File]::WriteAllText($jsonl, '{"events":[]}')
+          [IO.File]::WriteAllText($blob, 'blob')
+          $cfgHash = (Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash
+          $jsonlHash = (Get-FileHash -LiteralPath $jsonl -Algorithm SHA256).Hash
+          $blobHash = (Get-FileHash -LiteralPath $blob -Algorithm SHA256).Hash
+          $env:USERPROFILE = $homeDir
+          $env:OPEN_AGENT_HOME = $data
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From (Join-Path $env:RUNNER_TEMP 'smoke-pkg') -Dir $bin -NoModifyPath
+          if ($LASTEXITCODE -ne 0) { throw 'upgrade install.ps1 failed' }
+          foreach ($pair in @(@($cfg, $cfgHash), @($jsonl, $jsonlHash), @($blob, $blobHash))) {
+            $path = $pair[0]
+            $hash = $pair[1]
+            if (-not (Test-Path -LiteralPath $path)) { throw "user data missing: $path" }
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw "user data changed: $path" }
+          }
 
       # 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：只在 Linux 上跑 quick 档，先只报数。
       - name: perf
