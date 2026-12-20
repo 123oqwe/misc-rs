@@ -1506,4 +1506,12 @@ async fn approval_decision_not_persisted() {
         _ => false,
     });
     assert_eq!(c4_0.len(), 2);
+    let started = seqs_where(&log, |b| {
+        matches!(b, EventBody::ToolStarted { call, .. } if call.0 == "c4_0")
+    });
+    let results = seqs_where(&log, |b| {
+        matches!(b, EventBody::ToolResult { call, .. } if call.0 == "c4_0")
+    });
+    assert_eq!(started.len(), 1);
+    assert_eq!(results.len(), 1);
 }

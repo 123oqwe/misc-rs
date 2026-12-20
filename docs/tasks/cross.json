@@ -2076,7 +2076,7 @@
       "green_cmd": "cargo test -p agent-cli --test multi_step_tool_error && cargo test -p agent-runtime --features testkit --test driver --test crash_points",
       "reqs": [],
       "trunk": true,
-      "notes": "第 1 波，验收测试加严"
+      "notes": "第 1 波，验收测试加严。`tool_message_matches_call` 和 `original_input_once` 是检查点，所在测试函数分别是 `a1_finish_task` 和 `a2_stop_resume`（断言消息以用例名开头，照 P1-X04、P1-X05 的例外）；其余五条各自是一个测试函数。"
     },
     {
       "id": "P1-X24",

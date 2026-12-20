@@ -150,7 +150,7 @@ fn tool_turn(name: &str, args: &str) -> FakeTurn {
     ])
 }
 
-/// 读会话 `a1` 的日志，把每一批的事件按顺序铺平交回。
+/// 读会话 `ms1` 的日志，把每一批的事件按顺序铺平交回。
 fn events_of(env: &Env) -> Vec<Value> {
     let path = env.home.join("sessions").join("ms1.jsonl");
     let text = std::fs::read_to_string(&path).expect("read the session log");
