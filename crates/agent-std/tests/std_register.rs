@@ -83,12 +83,7 @@ fn register_wires_tool_prompts() {
             .unwrap();
     }
     register(&mut reg, &cfg, Path::new("/s")).expect("register()");
-    for (name, description) in [
-        ("read", "R"),
-        ("write", "W"),
-        ("edit", "E"),
-        ("bash", "B"),
-    ] {
+    for (name, description) in [("read", "R"), ("write", "W"), ("edit", "E"), ("bash", "B")] {
         assert_eq!(
             reg.tools.get(name).unwrap().spec().description,
             description,

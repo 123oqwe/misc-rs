@@ -139,10 +139,7 @@ fn config_merge() {
     );
     assert_eq!(config.file.env.local.pass_env, vec!["A".to_string()]);
     assert_eq!(config.file.env.local.shell, Some("sh".to_string()));
-    assert_eq!(
-        config.file.ext.get("e"),
-        Some(&serde_json::json!({"a": 3}))
-    );
+    assert_eq!(config.file.ext.get("e"), Some(&serde_json::json!({"a": 3})));
 }
 
 #[test]
