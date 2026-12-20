@@ -496,6 +496,7 @@ jobs:
             throw "expected one checksum mismatch line on stderr, got: $($lines -join ' | ')"
           }
           if (Test-Path (Join-Path $bin 'openagent.exe')) { throw 'a bad package installed openagent.exe' }
+          exit 0
 
       # 6) 已有同名文件：自己的程序能升级；外来的、符号链接、目录没 --force 都拒绝。
       - name: deploy smoke - existing installs (unix)

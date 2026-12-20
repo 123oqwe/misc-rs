@@ -12,12 +12,13 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: both, provider-live, rails-g1, or perf-full'
+        description: 'Job to run: both, provider-live, rails-g1, compat-gen, or perf-full'
         type: choice
         options:
           - both
           - provider-live
           - rails-g1
+          - compat-gen
           - perf-full
         default: both
 
@@ -73,6 +74,41 @@ jobs:
           path: crates/agent-std/tests/data/sse/
           if-no-files-found: warn
           retention-days: 14
+
+  compat-gen:
+    if: ${{ inputs.job == 'compat-gen' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: download v0.1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.0 --pattern 'openagent-x86_64-unknown-linux-musl.tar.gz' --pattern SHA256SUMS --dir dl
+          (cd dl && grep 'openagent-x86_64-unknown-linux-musl.tar.gz' SHA256SUMS | sha256sum -c -)
+          grep 'openagent-x86_64-unknown-linux-musl.tar.gz' dl/SHA256SUMS
+          tar -xzf dl/openagent-x86_64-unknown-linux-musl.tar.gz -C dl
+      - name: generate
+        run: OA_BIN=$PWD/dl/openagent OA_COMPAT_GEN=$PWD/out cargo test -p agent-cli --test compat_v0_1_0 --locked -- --exact generate
+      - name: upload compat samples
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: compat-v0.1.0
+          path: out/
+          if-no-files-found: error
 
   perf-full:
     if: ${{ inputs.job == 'perf-full' }}

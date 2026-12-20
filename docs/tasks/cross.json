@@ -2048,10 +2048,10 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_217",
-          "given": "这张卡的逐条用例写在 issue #217 里",
-          "when": "做 #217 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "generate",
+          "given": "设了 OA_COMPAT_GEN 和 OA_BIN（v0.1.0 的 openagent 二进制路径）；没设 OA_COMPAT_GEN 时直接通过",
+          "when": "用 OA_BIN 起 openagent 生成 completed、waiting-approval、interrupted、compacted、with-blobs 五个场景，并把会话日志和内容块复制到 OA_COMPAT_GEN",
+          "then": "completed 退出码 0、日志没有 Suspended；waiting-approval 退出码 2、日志有 Suspended{reason=Approval}、out.txt 不存在；interrupted 日志恰好 1 条 ToolStarted、没有 ToolResult；compacted 两次退出码 0、1 条 Compacted、最后一条 Usage 的 context_window 是 128000、脚本正好用完；with-blobs 退出码 0、with-blobs.blobs 至少 1 个文件；复制出的日志里项目根换成 {ROOT}"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test compat_v0_1_0",
