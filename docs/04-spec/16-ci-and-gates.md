@@ -508,7 +508,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
           rustup run "$channel" rustc --version
       # runner 的盘只有几十 GB；全工作区编测试（target/debug）曾把盘写满（链接器 bus error、测试报 No space left on device）。
-      # 先删掉镜像里用不到的预装目录，再把 dev/test 的调试信息关掉（下面的 CARGO_PROFILE_DEV_DEBUG=0）。
+      # 先删掉镜像里用不到的预装目录，再把 dev/test 的调试信息关掉（下面跑测试时的 CARGO_PROFILE_DEV_DEBUG=0、CARGO_PROFILE_TEST_DEBUG=0）。
       - name: free disk space
         run: |
           df -h /
@@ -523,7 +523,7 @@ jobs:
       # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
       - name: cargo test without network
         run: |
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 cargo test --workspace --locked --offline' \
+          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' \
             sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
 
   changes:
