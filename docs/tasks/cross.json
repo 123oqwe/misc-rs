@@ -1736,6 +1736,30 @@
           "given": "evals/run.sh 全文",
           "when": "读全文，查逐个名字检查 EVAL_AGENT 和调用 pi、openagent 的必需字样",
           "then": "全文含 for name in $agent; do、case \"$name\" in、--profile evals、printf 'default = \"allow\"\\n'、--provider deepseek、--tools read,bash,edit,write、PI_OFFLINE=1、model=${EVAL_MODEL:-deepseek-flash}、runs=${EVAL_RUNS:-3}"
+        },
+        {
+          "name": "report_gate_rules",
+          "given": "crates/agent-cli/tests/fixtures/ 下六份手写 JSONL：evals_gate_ok.jsonl、evals_gate_pi_zero.jsonl、evals_gate_unequal_runs.jsonl、evals_gate_check_error.jsonl、evals_gate_provider_errors.jsonl、evals_gate_below_ratio.jsonl",
+          "when": "对每份跑 python3 -I evals/report.py --gate <文件>",
+          "then": "第一份退出 0，其余五份退出 1，且 stdout 或 stderr 里依次有 pi passed no task、run counts differ、check error、invalid run、below 90%"
+        },
+        {
+          "name": "a1_live_check_script",
+          "given": "crates/agent-cli/tests/fixtures/ 下三份假会话日志 a1_live_ok.jsonl、a1_live_wrong_file.jsonl、a1_live_no_answer.jsonl；从 nightly.yml 的 a1-live 作业里取 <<'EOF' 到 EOF 之间的 Python 脚本",
+          "when": "用 Python 3 依次对三份日志跑该脚本，参数是日志绝对路径、串 {{sec:secret_new}}、/work/notes.txt",
+          "then": "只有第一份退出 0，另外两份退出非 0"
+        },
+        {
+          "name": "evals_threshold",
+          "given": ".github/workflows/nightly.yml 的 evals 作业块",
+          "when": "读块内文字",
+          "then": "含 [ -n \"$DEEPSEEK_API_KEY\" ] 这一行和 python3 -I evals/report.py --gate，不再含 [ $((ours * 10)) -ge $((theirs * 9)) ]"
+        },
+        {
+          "name": "a1_live_steps",
+          "given": ".github/workflows/nightly.yml 的 a1-live 作业块",
+          "when": "读块内文字",
+          "then": "含 cargo build --release --locked -p agent-cli、新提示词 -p \"read notes.txt and reply with exactly the text it contains and nothing else\" --session-id a1 --model deepseek-flash、sessions/a1.jsonl、the model never read notes.txt"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test nightly_workflow --test evals_layout",

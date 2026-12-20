@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// 仓库根下的 `evals/` 目录（R1-17，第 1 节）。
 fn evals_root() -> PathBuf {
@@ -278,5 +279,66 @@ fn run_sh_agents() {
         "runs=${EVAL_RUNS:-3}",
     ] {
         assert!(text.contains(needle), "run.sh missing {needle:?}");
+    }
+}
+
+fn find_python() -> PathBuf {
+    for name in ["python3", "python"] {
+        let found = agent_runtime::os::find_program(
+            name,
+            std::env::var_os("PATH").as_deref(),
+            std::env::var_os("PATHEXT").as_deref(),
+        );
+        if let Some(path) = found {
+            let ok = Command::new(&path)
+                .args([
+                    "-c",
+                    "import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)",
+                ])
+                .output()
+                .map(|out| out.status.success())
+                .unwrap_or(false);
+            if ok {
+                return path;
+            }
+        }
+    }
+    panic!("install Python 3 to run this test");
+}
+
+#[test]
+fn report_gate_rules() {
+    let python = find_python();
+    let report = evals_root().join("report.py");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ok_file = fixtures.join("evals_gate_ok.jsonl");
+    let ok = Command::new(&python)
+        .arg("-I")
+        .arg(&report)
+        .arg("--gate")
+        .arg(&ok_file)
+        .output()
+        .expect("run report.py");
+    assert!(ok.status.success(), "evals_gate_ok should exit 0: {ok:?}");
+    let cases = [
+        ("evals_gate_pi_zero.jsonl", "pi passed no task"),
+        ("evals_gate_unequal_runs.jsonl", "run counts differ"),
+        ("evals_gate_check_error.jsonl", "check error"),
+        ("evals_gate_provider_errors.jsonl", "invalid run"),
+        ("evals_gate_below_ratio.jsonl", "below 90%"),
+    ];
+    for (name, needle) in cases {
+        let file = fixtures.join(name);
+        let out = Command::new(&python)
+            .arg("-I")
+            .arg(&report)
+            .arg("--gate")
+            .arg(&file)
+            .output()
+            .expect("run report.py");
+        assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+        assert!(text.contains(needle), "{name}: missing {needle:?} in {text}");
     }
 }
