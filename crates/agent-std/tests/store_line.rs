@@ -162,6 +162,40 @@ fn scan_first_gap() {
 }
 
 #[test]
+fn scan_first_mismatch_on_later_line() {
+    let e1 = e1();
+    let l1 = encode_line(1, &[e1]);
+    let duplicated = [l1.as_slice(), l1.as_slice()].concat();
+    assert_eq!(
+        scan(&duplicated),
+        Err("line 2: expected first = 2, found 1".to_string())
+    );
+    let l3 = encode_line(3, &[e3()]);
+    let skipped = [l1.as_slice(), l3.as_slice()].concat();
+    assert_eq!(
+        scan(&skipped),
+        Err("line 2: expected first = 2, found 3".to_string())
+    );
+}
+
+#[test]
+fn scan_complete_line_without_newline_is_half_line() {
+    let e1 = e1();
+    let e2 = e2();
+    let l1 = encode_line(1, std::slice::from_ref(&e1));
+    let l2 = encode_line(2, std::slice::from_ref(&e2));
+    let input = [l1.as_slice(), &l2[..l2.len() - 1]].concat();
+    assert_eq!(
+        scan(&input),
+        Ok(LogScan {
+            events: vec![e1],
+            last_seq: 1,
+            valid_len: l1.len() as u64,
+        })
+    );
+}
+
+#[test]
 fn scan_no_events() {
     assert_eq!(
         scan(b"{\"v\":1,\"first\":1,\"events\":[]}\n"),

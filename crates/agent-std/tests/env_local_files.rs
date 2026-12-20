@@ -105,6 +105,40 @@ async fn write_overwrites_no_temp_left() {
 }
 
 #[tokio::test]
+async fn write_rename_failure_cleans_temp() {
+    let layout = Layout::new("write-rename-failure");
+    let env = layout.env();
+    let d = layout.t.join("d");
+    fs::create_dir_all(d.join("keep")).expect("create d/keep");
+    fs::write(d.join("keep").join("f.txt"), b"keep").expect("write d/keep/f.txt");
+    let result = env.write(&d, b"new").await;
+    assert!(
+        matches!(result, Err(EnvError::Io { .. })),
+        "writing over a non-empty directory must fail, got {result:?}"
+    );
+    assert_eq!(
+        fs::read(d.join("keep").join("f.txt")).expect("read d/keep/f.txt"),
+        b"keep"
+    );
+    let names: Vec<String> = fs::read_dir(&layout.t)
+        .expect("list the temporary directory")
+        .map(|entry| {
+            entry
+                .expect("read the directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(
+        names
+            .iter()
+            .all(|name| !name.starts_with(".d.openagent-tmp-")),
+        "temp file left behind: {names:?}"
+    );
+}
+
+#[tokio::test]
 async fn write_parent_is_file() {
     let layout = Layout::new("write-parent-is-file");
     let env = layout.env();

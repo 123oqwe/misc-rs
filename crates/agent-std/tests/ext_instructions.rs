@@ -103,6 +103,42 @@ async fn truncated_at_cap() {
 }
 
 #[tokio::test]
+async fn agents_symlink_outside_root_skipped() {
+    let env = MemEnv::new(PathBuf::from("/work"));
+    env.insert_file("/outside/AGENTS.md", b"SECRET".to_vec());
+    env.alias("AGENTS.md", "/outside/AGENTS.md");
+    env.insert_file("CLAUDE.md", b"ok".to_vec());
+    let ext = Instructions::new(None);
+    let assembly = assemble(&ext, Arc::new(env)).await;
+    check(&assembly, Some("# Instructions from AGENTS.md\n\nok"));
+}
+
+#[tokio::test]
+async fn truncated_utf8_char_at_cap() {
+    let env = MemEnv::new(PathBuf::from("/work"));
+    let mut text = "a".repeat(32768);
+    text.push('é');
+    env.insert_file("AGENTS.md", text.into_bytes());
+    let ext = Instructions::new(None);
+    let assembly = assemble(&ext, Arc::new(env)).await;
+    let expected = format!(
+        "# Instructions from AGENTS.md\n\n{}\n\n[instructions truncated at 32768 bytes]",
+        "a".repeat(32768)
+    );
+    check(&assembly, Some(&expected));
+}
+
+#[tokio::test]
+async fn invalid_utf8_skipped_to_claude() {
+    let env = MemEnv::new(PathBuf::from("/work"));
+    env.insert_file("AGENTS.md", vec![0xFF, 0xFE, 0x41]);
+    env.insert_file("CLAUDE.md", b"ok".to_vec());
+    let ext = Instructions::new(None);
+    let assembly = assemble(&ext, Arc::new(env)).await;
+    check(&assembly, Some("# Instructions from AGENTS.md\n\nok"));
+}
+
+#[tokio::test]
 async fn cut_at_char_boundary() {
     let env = MemEnv::new(PathBuf::from("/work"));
     let mut text = "a".repeat(32767);
