@@ -1032,7 +1032,10 @@ async fn no_command_json_settled() {
         unused.clone(),
         vec![echo.clone()],
     ));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, out_a, err_a) = sink(true);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let wrong = (n + 100).to_string();
@@ -1147,13 +1150,20 @@ async fn continue_without_command() {
         unused.clone(),
         vec![echo.clone()],
     ));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, out, err) = sink(false);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let exit = oneshot::run(feed, &parse(&["--resume", "s1", "--continue"]), false).await;
     assert_eq!(exit, Exit::Approval);
     assert!(out.text().contains("[approval] call c"), "{}", out.text());
-    assert!(out.text().contains(" wants to run echo\n"), "{}", out.text());
+    assert!(
+        out.text().contains(" wants to run echo\n"),
+        "{}",
+        out.text()
+    );
     assert_eq!(
         err.text().lines().last().unwrap(),
         format!(
@@ -1170,7 +1180,10 @@ async fn continue_without_command() {
         unused_json.clone(),
         vec![echo.clone()],
     ));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, out, err) = sink(true);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let exit = oneshot::run(
@@ -1222,8 +1235,15 @@ async fn continue_without_command() {
     assert_eq!(exit, Exit::Budget);
 
     let unused = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
-    let rt = runtime(registry(store_b.clone(), unused.clone(), vec![echo.clone()]));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let rt = runtime(registry(
+        store_b.clone(),
+        unused.clone(),
+        vec![echo.clone()],
+    ));
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, _out, err) = sink(false);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let exit = oneshot::run(feed, &parse(&["--resume", "s1", "--continue"]), false).await;
@@ -1238,7 +1258,10 @@ async fn continue_without_command() {
 
     let unused_json = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
     let rt = runtime(registry(store_b.clone(), unused_json.clone(), vec![echo]));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, out, err) = sink(true);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let exit = oneshot::run(
@@ -1260,7 +1283,11 @@ async fn continue_without_command() {
     let store_c = Arc::new(MemStore::new());
     let setup_provider = Arc::new(FakeProvider::new(Vec::new()));
     let exit = {
-        let rt = runtime(registry(store_c.clone(), setup_provider.clone(), Vec::new()));
+        let rt = runtime(registry(
+            store_c.clone(),
+            setup_provider.clone(),
+            Vec::new(),
+        ));
         let session = start(
             &rt,
             &[],
@@ -1282,7 +1309,10 @@ async fn continue_without_command() {
 
     let unused = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
     let rt = runtime(registry(store_c.clone(), unused.clone(), Vec::new()));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, _out, err) = sink(false);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let exit = oneshot::run(feed, &parse(&["--resume", "s1", "--continue"]), false).await;
@@ -1297,7 +1327,10 @@ async fn continue_without_command() {
 
     let unused_json = Arc::new(FakeProvider::new(vec![text_reply("must not be called")]));
     let rt = runtime(registry(store_c.clone(), unused_json.clone(), Vec::new()));
-    let session = rt.open("mem", &seq_id(), Overrides::default()).await.unwrap();
+    let session = rt
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
     let (sk, out, err) = sink(true);
     let feed = Feed::start(session, sk, false).await.unwrap();
     let exit = oneshot::run(

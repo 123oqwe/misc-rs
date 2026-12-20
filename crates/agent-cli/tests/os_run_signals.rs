@@ -184,7 +184,6 @@ fn text_turn(text: &str) -> FakeTurn {
     ])
 }
 
-
 /// 一行 JSON 输出里的 Settled 状态；最后一行不是 Settled 就失败。
 fn settled_status(stdout: &str) -> Value {
     let mut status = Value::Null;

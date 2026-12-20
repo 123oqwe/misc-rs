@@ -736,17 +736,21 @@ fn exit_hints_and_json_silence() {
     {
         let (_tmp, env) = prepare("hints-cost");
         std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
-        let server = FakeModelServer::start(vec![tool_turn(
-            "read",
-            r#"{"path":"a.txt"}"#,
-        )])
-        .expect("start server");
+        let server = FakeModelServer::start(vec![tool_turn("read", r#"{"path":"a.txt"}"#)])
+            .expect("start server");
         write_models_priced(&env, &server);
         write_config(&env, "fake");
 
         let output = spawn(
             &env,
-            &["--session-id", "s4", "--max-cost", "0.000001", "-p", "read it"],
+            &[
+                "--session-id",
+                "s4",
+                "--max-cost",
+                "0.000001",
+                "-p",
+                "read it",
+            ],
         );
         let stdout = stdout_of(&output);
         let stderr = stderr_of(&output);
@@ -765,11 +769,8 @@ fn exit_hints_and_json_silence() {
     {
         let (_tmp, env) = prepare("hints-cost-json");
         std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
-        let server = FakeModelServer::start(vec![tool_turn(
-            "read",
-            r#"{"path":"a.txt"}"#,
-        )])
-        .expect("start server");
+        let server = FakeModelServer::start(vec![tool_turn("read", r#"{"path":"a.txt"}"#)])
+            .expect("start server");
         write_models_priced(&env, &server);
         write_config(&env, "fake");
 
@@ -796,8 +797,8 @@ fn exit_hints_and_json_silence() {
 #[test]
 fn prompt_after_interrupt_resumes() {
     let (_tmp, env) = prepare("prompt-after-interrupt-resumes");
-    let server = FakeModelServer::start(vec![auth_fail_turn(), text_turn("ok")])
-        .expect("start server");
+    let server =
+        FakeModelServer::start(vec![auth_fail_turn(), text_turn("ok")]).expect("start server");
     write_models(&env, &server);
     write_config(&env, "fake");
 
@@ -851,7 +852,17 @@ fn resume_budget_with_new_limits() {
         write_models(&env, &server);
         write_config(&env, "fake");
 
-        let output = spawn(&env, &["--session-id", "s3", "--max-steps", "1", "-p", "write"]);
+        let output = spawn(
+            &env,
+            &[
+                "--session-id",
+                "s3",
+                "--max-steps",
+                "1",
+                "-p",
+                "write",
+            ],
+        );
         let stderr = stderr_of(&output);
         assert_eq!(output.status.code(), Some(2), "{stderr}");
         let prefix = "openagent: waiting for approval at seq ";
