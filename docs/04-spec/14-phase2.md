@@ -422,7 +422,8 @@ pub struct Role {
 pub fn parse(stem: &str, text: &str) -> Result<Role, ConfigError>
 
 /// loader 用（8.4）：列 `dir` 下的 `*.md`，按文件名的字节序，返回成功解析的（名字，角色，`agent_runtime::os::real_path` 之后的路径）。
-pub fn scan(dir: &Path) -> Vec<(String, Role, String)>
+/// 跳过的文件照 8.4 第 2 步把警告推进 `warnings`。
+pub fn scan(dir: &Path, warnings: &mut Vec<String>) -> Vec<(String, Role, String)>
 
 /// 角色给会话的第一段话（8.5）：正文不空或写了 `skills` → `Some(文字)`；两样都没有 → `None`。
 /// 子会话的第一条消息（9.3 第 11 步）和命令行 `--agent` 的第一条消息（12 第 6 条）都调它，同一句话只有这一处实现。
@@ -1261,7 +1262,7 @@ rm -f /tmp/fixmes.expected.$$
 | `crates/agent-kernel/tests/data/golden/v1/child_session.jsonl`、`child_session.expect.json` | {#p2-parent} 第 5 条 | 冻结 |
 | `evals/coding/**` | {#coding} 15.2 的原文 | 冻结 |
 
-- `scan(dir)` 的约定（roles、commands 各一个）：列 `dir` 下的 `*.md`，按文件名的字节序，返回成功解析的 `(名字, 值, 路径)`；跳过的规矩见 {#roles} 8.4、{#commands} 10.1。
+- `scan` 的约定（roles 的是 `scan(dir, warnings)`，commands 的仍是 `scan(dir)`）：列 `dir` 下的 `*.md`，按文件名的字节序，返回成功解析的 `(名字, 值, 路径)`；跳过的规矩见 {#roles} 8.4、{#commands} 10.1，roles 跳过的警告推进 `warnings`。
 - 桩里只有 `new`、`name` 和纯数据类型是真的：`register()` 在每个会话开始前都会跑，构造函数不能 panic；默认工具清单和扩展清单要到 `P2-C01` 才加进新名字，所以 `spec`、`inspect`、钩子在那之前不会被调到。反过来，`P2-C01` 换了默认清单之后每个会话都会调到它们，所以 `P2-C01` 的 `after` 里有 `P2-S01`、`P2-S02`（`find.rs`、`ls.rs`、`grep.rs` 在骨架合并前不存在，写不进 `needs_real`）；`ext/agents.rs`、`tools/agent.rs` 经 `after` 里的 `P2-S09` 已经排在它前面。
 
 ### 16.2 改的已有文件
