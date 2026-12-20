@@ -4,3 +4,5 @@
 set -eu
 cd "$(dirname "$0")/.." || exit 1
 python3 -I -m unittest discover -s tools/tests -p 'test_*.py' -v
+bash tools/lane_sim/run.sh
+if bash tools/lane_sim/run.sh no-such-scenario >/dev/null 2>&1; then echo "run.sh accepted an unknown scenario" >&2; exit 1; fi
