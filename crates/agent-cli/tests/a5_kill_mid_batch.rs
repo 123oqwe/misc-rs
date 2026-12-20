@@ -259,6 +259,25 @@ fn a5_kill_mid_batch() {
         "one_started_one_unknown: exactly one ToolResult with status Unknown, got {unknown_results}"
     );
 
+    let started_call = events
+        .iter()
+        .find(|event| event["body"]["type"] == "ToolStarted")
+        .expect("one_started_one_unknown: a ToolStarted event")["body"]["call"]
+        .as_str()
+        .expect("one_started_one_unknown: ToolStarted call")
+        .to_string();
+    let result_call = events
+        .iter()
+        .find(|event| event["body"]["type"] == "ToolResult")
+        .expect("one_started_one_unknown: a ToolResult event")["body"]["call"]
+        .as_str()
+        .expect("one_started_one_unknown: ToolResult call")
+        .to_string();
+    assert_eq!(
+        started_call, result_call,
+        "one_started_one_unknown: the ToolStarted and the ToolResult have the same call id"
+    );
+
     // marker_written_once：标记文件正好一行，没有重跑。
     let marker = std::fs::read_to_string(env.work.join("marker.txt")).expect("read marker.txt");
     assert_eq!(

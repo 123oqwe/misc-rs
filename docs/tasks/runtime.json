@@ -1226,6 +1226,48 @@
           "given": "日志是 started(1)、Compacted{upto:1, summary:[Text \"old\", Ref{blob:{hash:\"h\",len:10,media_type:\"text/plain\"}, preview:None}]}、带 c3_0 和 c3_1 两个 ToolCall 的 Assistant 3、ToolResult 4 c3_0 Skipped 空内容、ToolResult 5 c3_1 Error 内容 [Text \"bad\"]",
           "when": "model(CallModel{epoch:2, upto:5})",
           "then": "requests[0].messages 依次是 Summary{upto:1, summary:[Text \"old\", Text \"[full content: blob:h, 10 bytes; read it with the read tool]\"]}、Assistant 3、ToolResult 4 的 content 首行逐字是 \"[The call was not run: the run was stopped first.]\"、ToolResult 5 的 content 是 [Text \"bad\"] 没有前缀"
+        },
+        {
+          "name": "redacts_reaches_effect_ctx",
+          "given": "Runtime 装配的扩展 e1 的 Assembly{redacts:true}，工具 t 的 FakeRun progress 是 [\"secret\"]，FakeProvider 脚本是 [调 t 的回复, respond_reply(\"ok\")]",
+          "when": "启动会话、subscribe(1)、send(\"go\") 并读到 Settled",
+          "then": "状态是 Idle，Updates 里没有 Progress::ToolOutput"
+        },
+        {
+          "name": "no_redacts_progress_delivered",
+          "given": "Runtime 里扩展 e1 的 Assembly 没设 redacts，工具 t 的 FakeRun progress 是 [\"secret\"]，FakeProvider 脚本是 [调 t 的回复, respond_reply(\"ok\")]",
+          "when": "启动会话、subscribe(1)、send(\"go\") 并读到 Settled",
+          "then": "状态是 Idle，收到一条 Progress::ToolOutput 文字是 \"secret\""
+        },
+        {
+          "name": "ext_timeout_ms_from_options",
+          "given": "start_paused 的 RuntimeOptions.ext 依次是 {\"e1\":{\"timeout_ms\":50}}、{\"e1\":{\"timeout_ms\":0}}、{\"e1\":{\"timeout_ms\":\"x\"}}、不写 e1；扩展 e1 在 BeforeTool 挂起；工具 t 在表里",
+          "when": "每次 start 会话、subscribe(1)、send(\"go\") 读到 Settled",
+          "then": "四次 ToolResult 都是 Denied，内容依次是 extension e1: before_tool timed out after 50 ms 和三次 extension e1: before_tool timed out after 30000 ms；50ms 那次 e1.assembled()[0].config 等于 {\"timeout_ms\":50}；每次钩子只调了一次 BeforeTool"
+        },
+        {
+          "name": "effort_and_models_reach_request",
+          "given": "Runtime 的 models 表有 m 和 m2，会话 names.effort 是 \"high\"",
+          "when": "启动会话、subscribe(1)、send(\"go\") 读到 Settled",
+          "then": "requests()[0].effort 是 Some(High)，requests()[0].models.names() 是 [\"m\",\"m2\"]"
+        },
+        {
+          "name": "model_link_effort_and_models",
+          "given": "CallingCompactor 调一次 ctx.model，会话 names.effort 是 \"high\"，models 表有 m 和 m2",
+          "when": "启动会话、subscribe(1)、send(\"go\") 读到 Settled",
+          "then": "provider.requests()[0].effort 是 Some(Effort::High)，provider.requests()[0].models.names() 是 [\"m\",\"m2\"]"
+        },
+        {
+          "name": "ask_deny_from_config_and_overrides",
+          "given": "扩展 e1 的 before_tool 答 Ask，工具 t 在表里，FakeProvider 脚本是 [调 t 的回复, respond_reply(\"ok\")]；一份会话用 cfg.ask=Deny 启动，另一份先用 cfg.ask=Suspend 启动后 drop 并用 Overrides{ask:Deny,..Overrides::default()} 重开",
+          "when": "两份会话都 subscribe(1)、send(\"go\") 并读到 Settled",
+          "then": "两次状态都是 Idle 不是 Suspended，日志里的 ToolResult 都是 Denied 且内容是 [Text \"approval is not available in this session\"]，工具一次都没跑"
+        },
+        {
+          "name": "custom_events_restore_per_owner_across_reopens",
+          "given": "预写日志 4 条：started_event seq1 且 names.extensions 是 [\"e1\",\"e2\"]；seq2 owner e1 data {\"n\":1} at 1001；seq3 owner e2 data {\"n\":2} at 1002；seq4 owner e1 data {\"n\":3} at 1003；registry 有 e1、e2 两个 FixtureExt",
+          "when": "rt.open 一次，drop 后用新的 registry2 和新的 FixtureExt 再 open 一次",
+          "then": "两次 e1 的 assembled()[0].own_events 的 seq 是 [2,4]、data 是 [{\"n\":1},{\"n\":3}]，e2 的是 [3]、[{\"n\":2}]；第一次 open 后日志 5 条、第二次 6 条，seq 5 和 seq 6 分别是 owner \"runtime\"、kind \"assembly\" 的 Custom"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit",

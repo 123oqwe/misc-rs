@@ -1724,10 +1724,40 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_194",
-          "given": "这张卡的逐条用例写在 issue #194 里",
-          "when": "做 #194 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "test_tdd_rejects_empty_first_commit",
+          "given": "临时目录里 git init -b main 一个最小仓库，docs/tasks/x.json 只有卡 P1-K98（tests 是 crates/a/tests/t.rs、owns 是 crates/a/src/a.rs），在 main 上提交后 git checkout -b 出 task/P1-K98",
+          "when": "第 1 个提交 git commit --allow-empty，第 2 个提交只改 crates/a/src/a.rs，然后跑 python3 -I tools/check_tdd.py --task P1-K98 --base main --head HEAD --root <临时仓库>",
+          "then": "退出码 1，输出里有「没有改本卡 tests 里的任何文件」"
+        },
+        {
+          "name": "test_tdd_rejects_test_change_in_second_commit",
+          "given": "临时目录里 git init -b main 一个最小仓库，docs/tasks/x.json 只有卡 P1-K98（tests 是 crates/a/tests/t.rs、owns 是 crates/a/src/a.rs），在 main 上提交后 git checkout -b 出 task/P1-K98",
+          "when": "第 1 个提交只改 crates/a/tests/t.rs，第 2 个提交又改 crates/a/tests/t.rs，然后跑 python3 -I tools/check_tdd.py --task P1-K98 --base main --head HEAD --root <临时仓库>",
+          "then": "退出码 1，输出里有「不许再动测试文件」"
+        },
+        {
+          "name": "test_tdd_and_paths_accept_red_then_green",
+          "given": "临时目录里 git init -b main 一个最小仓库，docs/tasks/x.json 只有卡 P1-K98（tests 是 crates/a/tests/t.rs、owns 是 crates/a/src/a.rs），在 main 上提交后 git checkout -b 出 task/P1-K98",
+          "when": "第 1 个提交只改 crates/a/tests/t.rs，第 2 个提交只改 crates/a/src/a.rs，然后对 P1-K98 各跑一次 python3 -I tools/check_tdd.py --task P1-K98 --base main --head HEAD --root <临时仓库> 和 python3 -I tools/check_paths.py --task P1-K98 --base main --head HEAD --root <临时仓库>",
+          "then": "两个脚本都退出码 0"
+        },
+        {
+          "name": "test_tdd_skips_trunk_g_and_x_cards",
+          "given": "临时目录里 git init -b main 一个最小仓库，docs/tasks/x.json 有三张卡：P1-K97（trunk 为 true）、P1-G97、P1-X97，三张的 tests 都是 crates/x/tests/t.rs、owns 都是空数组；在 main 上提交后每张卡各 git checkout -b 出一个分支 task/<卡号>，每个分支上单个提交只改 README.md",
+          "when": "对三张卡各跑一次 python3 -I tools/check_tdd.py --task <卡号> --base main --head HEAD --root <临时仓库>",
+          "then": "三张都退出码 0"
+        },
+        {
+          "name": "test_paths_skips_trunk_and_g_but_checks_x",
+          "given": "临时目录里 git init -b main 一个最小仓库，docs/tasks/x.json 有三张卡：P1-K97（trunk 为 true）、P1-G97、P1-X97，三张的 tests 都是 crates/x/tests/t.rs、owns 都是空数组；在 main 上提交后每张卡各 git checkout -b 出一个分支 task/<卡号>，每个分支上单个提交只改 README.md",
+          "when": "对三张卡各跑一次 python3 -I tools/check_paths.py --task <卡号> --base main --head HEAD --root <临时仓库>",
+          "then": "主干卡 P1-K97 和骨架卡 P1-G97 退出码 0；P1-X97 退出码 1，输出里有「不许改 README.md」"
+        },
+        {
+          "name": "test_card_id_rejects_title_card_on_other_branch",
+          "given": "四组分支名和 PR 标题：claude/x 与 [P1-S29] x；task/P1-S29 与 [P1-S29] x；task/P1-S29 与 [P1-S30] x；claude/x 与 fix typo",
+          "when": "对每组跑 sh tools/card_id.sh <分支名> <PR 标题>",
+          "then": "claude/x 与 [P1-S29] x 退出 1、标准错误里有说明；task/P1-S29 与 [P1-S29] x 退出 0、标准输出是 id=P1-S29；task/P1-S29 与 [P1-S30] x 退出 1；claude/x 与 fix typo 退出 0、标准输出是 id="
         }
       ],
       "red_cmd": "sh tools/selftest.sh",
@@ -1778,6 +1808,30 @@
           "given": "evals/run.sh 全文",
           "when": "读全文，查逐个名字检查 EVAL_AGENT 和调用 pi、openagent 的必需字样",
           "then": "全文含 for name in $agent; do、case \"$name\" in、--profile evals、printf 'default = \"allow\"\\n'、--provider deepseek、--tools read,bash,edit,write、PI_OFFLINE=1、model=${EVAL_MODEL:-deepseek-flash}、runs=${EVAL_RUNS:-3}"
+        },
+        {
+          "name": "report_gate_rules",
+          "given": "crates/agent-cli/tests/fixtures/ 下六份手写 JSONL：evals_gate_ok.jsonl、evals_gate_pi_zero.jsonl、evals_gate_unequal_runs.jsonl、evals_gate_check_error.jsonl、evals_gate_provider_errors.jsonl、evals_gate_below_ratio.jsonl",
+          "when": "对每份跑 python3 -I evals/report.py --gate <文件>",
+          "then": "第一份退出 0，其余五份退出 1，且 stdout 或 stderr 里依次有 pi passed no task、run counts differ、check error、invalid run、below 90%"
+        },
+        {
+          "name": "a1_live_check_script",
+          "given": "crates/agent-cli/tests/fixtures/ 下三份假会话日志 a1_live_ok.jsonl、a1_live_wrong_file.jsonl、a1_live_no_answer.jsonl；从 nightly.yml 的 a1-live 作业里取 <<'EOF' 到 EOF 之间的 Python 脚本",
+          "when": "用 Python 3 依次对三份日志跑该脚本，参数是日志绝对路径、串 {{sec:secret_new}}、/work/notes.txt",
+          "then": "只有第一份退出 0，另外两份退出非 0"
+        },
+        {
+          "name": "evals_threshold",
+          "given": ".github/workflows/nightly.yml 的 evals 作业块",
+          "when": "读块内文字",
+          "then": "含 [ -n \"$DEEPSEEK_API_KEY\" ] 这一行和 python3 -I evals/report.py --gate，不再含 [ $((ours * 10)) -ge $((theirs * 9)) ]"
+        },
+        {
+          "name": "a1_live_steps",
+          "given": ".github/workflows/nightly.yml 的 a1-live 作业块",
+          "when": "读块内文字",
+          "then": "含 cargo build --release --locked -p agent-cli、新提示词 -p \"read notes.txt and reply with exactly the text it contains and nothing else\" --session-id a1 --model deepseek-flash、sessions/a1.jsonl、the model never read notes.txt"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test nightly_workflow --test evals_layout",
@@ -2096,17 +2150,53 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_220",
-          "given": "这张卡的逐条用例写在 issue #220 里",
-          "when": "做 #220 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "tool_message_matches_call",
+          "given": "`crates/agent-cli/tests/a1_finish_task.rs` 的 `a1_finish_task`：`notes.txt` 内容 `hello`，假模型脚本是读 `notes.txt` 的一轮和回 `done` 的一轮，命令是 `-p read notes.txt --session-id a1`",
+          "when": "从日志里取 `AssistantMessage` 的 `ToolCall` 块的 `id` 记为 `call`，再看第二个请求 `requests[1].body[\"messages\"]`",
+          "then": "有 `role` 是 `assistant` 且带 `tool_calls` 的消息，`tool_calls[0].id == call`；最后一条消息 `role == \"tool\"`、`tool_call_id == call`、`content == \"hello\"`；断言消息以 `tool_message_matches_call: ` 起头"
+        },
+        {
+          "name": "original_input_once",
+          "given": "`crates/agent-cli/tests/a2_stop_resume.rs` 的 `a2_stop_resume`：第一段用 `-p start --session-id a2` 后立刻取消，第二段换假模型服务器后跑 `--resume a2 --continue`",
+          "when": "看第二个服务器收到的 `server2.requests()[0].body[\"messages\"]`",
+          "then": "`role == \"user\"` 且 `content` 等于 `\"start\"` 的消息恰好 1 条；断言消息以 `original_input_once: ` 起头"
+        },
+        {
+          "name": "shared_calls_run_concurrently",
+          "given": "`crates/agent-runtime/tests/driver.rs`：假模型第一次回三个 `Block::ToolCall`（`c3_0`、`c3_1`、`c3_2`，工具名 `t`，参数 `{}`），第二次回 `ok`；工具表放 `BarrierTool{ barrier: Arc::new(Barrier::new(3)) }`",
+          "when": "`spawn_session` 后 `send` 再 `read_to_settled`（`multi_thread`，4 个工作线程）",
+          "then": "落盘恰好 3 条 `ToolResult`，每条 `status == Ok`、内容 `r`、没有 `barrier timeout`；三个调用真的同时跑，屏障等齐"
+        },
+        {
+          "name": "same_key_calls_never_overlap",
+          "given": "`crates/agent-runtime/tests/driver.rs`：假模型第一次回两个 `w` 调用，参数都是 `{\"p\":\"f.txt\"}`，第二次回 `ok`；工具表放 `CounterTool`",
+          "when": "`spawn_session` 后 `send` 再 `read_to_settled`",
+          "then": "`max.load(SeqCst) == 1`，两条 `ToolResult` 状态都是 `Ok`"
+        },
+        {
+          "name": "different_key_calls_overlap",
+          "given": "`crates/agent-runtime/tests/driver.rs`：假模型第一次回两个 `w` 调用，参数分别是 `{\"p\":\"f.txt\"}` 和 `{\"p\":\"g.txt\"}`，第二次回 `ok`；工具表放 `CounterTool`",
+          "when": "`spawn_session` 后 `send` 再 `read_to_settled`",
+          "then": "`max.load(SeqCst) == 2`"
+        },
+        {
+          "name": "approval_decision_not_persisted",
+          "given": "`crates/agent-runtime/tests/crash_points.rs`：`FixtureExt` 返回 `Verdict::Ask`、`fake_tool(\"t\", \"t\", vec![return_run(\"r\")])`，读到 `Status::Suspended{reason: SuspendKind::Approval{of: s}}` 且 `t.runs()` 为空",
+          "when": "`store.fail_append(1)`，调 `session.resume(ResumeCause::Approval{of: s, decisions: [Approve c4_0]})`；之后丢掉会话和运行时、等锁释放、用 `registry2` 重开 `s1` 再看日志与状态，并再调一次同样参数的 `resume` 读到 `read_to_settled`",
+          "then": "失败的 `resume` 返回 `Err`，`t.runs()` 为空，`seqs` 是 `[1, 2, 3, 4, 5, 6]` 且最后一条是 `Suspended`；重开后 `seqs` 是 `[1, 2, 3, 4, 5, 6, 7]`、`log[6]` 是 `Custom`、状态仍是 `Suspended{reason: SuspendKind::Approval{of: s}}`；再批准后读到 `Idle`，`t.runs().len() == 1`，`c4_0` 的 `ToolStarted` 和 `ToolResult` 各 1 条（`seqs_where` 的 `len() == 2`）"
+        },
+        {
+          "name": "multi_step_with_tool_error",
+          "given": "`crates/agent-cli/tests/multi_step_tool_error.rs`：工作目录有 `a.txt` 内容 `alpha\\n`、`c.txt` 内容 `gamma\\n`，没有 `b.txt`；`config.toml` 写 `model = \"fake\"`、`profile = \"ms\"`，`<home>/profiles/ms.toml` 写 `default = \"allow\"`；假模型脚本五个 turn：read `a.txt`、read `b.txt`、read `c.txt`、write `out.txt` 内容 `alpha\\ngamma\\n`、text `all done`",
+          "when": "跑 `openagent -p \"merge a and c into out.txt\" --session-id ms1`",
+          "then": "退出码 0；服务器收到 5 个请求；`out.txt` 等于 `alpha\\ngamma\\n`；日志 4 条 `ToolResult` 状态依次是 `Ok`、`Error`、`Ok`、`Ok`，第 2 条 `content` 里的文字非空记为 `err_text`；第 3 个请求里 `role == \"tool\"` 的消息有 2 条且第 2 条 `content == err_text`；日志最后两条是 `AssistantMessage`（一块 `Text`，文字 `all done`）和 `Usage`；断言消息以 `multi_step_with_tool_error: ` 起头"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test multi_step_tool_error && cargo test -p agent-runtime --features testkit --test driver --test crash_points",
       "green_cmd": "cargo test -p agent-cli --test multi_step_tool_error && cargo test -p agent-runtime --features testkit --test driver --test crash_points",
       "reqs": [],
       "trunk": true,
-      "notes": "第 1 波，验收测试加严"
+      "notes": "第 1 波，验收测试加严。`tool_message_matches_call` 和 `original_input_once` 是检查点，所在测试函数分别是 `a1_finish_task` 和 `a2_stop_resume`（断言消息以用例名开头，照 P1-X04、P1-X05 的例外）；其余五条各自是一个测试函数。"
     },
     {
       "id": "P1-X24",

@@ -87,12 +87,15 @@ fi
 report kernel-no-std "no 'extern crate std' in crates/agent-kernel/src/" "$tmp/hits"
 
 # 4. 内核的 lint 栏杆还在 lib.rs 里（占位的 lib.rs 跳过：P0-G02 之前只有一行占位）。
+#    #![no_std] 和 #![forbid(unsafe_code)] 整行比对；五个 clippy deny 只在 deny 块里找，别处出现不算。
 : >"$tmp/hits"
 lib=crates/agent-kernel/src/lib.rs
 if [ -f "$lib" ] && ! grep -qx '//! 占位：真内容由后面的骨架 PR 换上。' "$lib"; then
-  for want in '#![no_std]' '#![forbid(unsafe_code)]' 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
+  grep -qx '#!\[no_std\]' "$lib" || echo "$lib: missing #![no_std]" >>"$tmp/hits"
+  grep -qx '#!\[forbid(unsafe_code)\]' "$lib" || echo "$lib: missing #![forbid(unsafe_code)]" >>"$tmp/hits"
+  for want in 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
     'clippy::expect_used' 'clippy::panic' 'clippy::indexing_slicing'; do
-    grep -qF "$want" "$lib" || echo "$lib: missing $want" >>"$tmp/hits"
+    sed -n '/^#!\[deny($/,/^)\]$/p' "$lib" | grep -qF "$want" || echo "$lib: missing $want in the deny block" >>"$tmp/hits"
   done
 fi
 report kernel-lints "crates/agent-kernel/src/lib.rs keeps #![no_std], #![forbid(unsafe_code)] and the five clippy denies" "$tmp/hits"
