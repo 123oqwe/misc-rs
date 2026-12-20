@@ -49,10 +49,6 @@ impl UpdateStream {
     /// 造一个订阅（RT8）：先按顺序给 `backlog`（`seq >= max(from, 1)` 的落盘事件），再接 `live`；`live` 是 `None`（驱动已停）
     /// 时第一次 `next` 就结束，给 `Err(Stopped{message: <stopped 的值>})`。`head`、`settled` 是登记那一刻在同一把锁里取的值，
     /// 原样由 `head()`、`settled()` 返回。`Core::subscribe` 和测试件的 `update_stream` 调它。
-    #[allow(
-        dead_code,
-        reason = "骨架；不开 testkit 时只有 Core::subscribe 用，它还是桩"
-    )]
     pub(crate) fn new(
         backlog: Vec<Event>,
         from: Seq,

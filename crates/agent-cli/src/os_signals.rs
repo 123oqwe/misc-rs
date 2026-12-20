@@ -5,7 +5,7 @@
 //!   （`ctrl_c`、`ctrl_break`、`ctrl_close`、`ctrl_logoff`、`ctrl_shutdown`）。
 //!
 //! 收到以后怎么办由调用方定（C1）：SIGINT = `Cancel{Now}`，再来一次直接退出；SIGTERM = `Cancel{Graceful}`，再来一次 =
-//! `Cancel{Now}`；停稳后按正常退出码退出。归卡，骨架里方法体是 `todo!()`；形状（`StopSignals::new`、`next`）定了，
+//! `Cancel{Now}`；停稳后按正常退出码退出。归卡；形状（`StopSignals::new`、`next`）定了，
 //! 字段由写卡的人加。
 
 use std::io;
