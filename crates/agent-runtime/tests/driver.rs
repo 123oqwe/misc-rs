@@ -1,8 +1,9 @@
 //! 驱动循环（4.3、R9、R13、RT7、RT8）：经 `testkit::spawn_session` 起会话，用真内核和真执行器，
 //! 检查收信 → decide → 落盘 → 折叠 → 发布（订阅方、钩子 4）→ 派发 effect → 停稳，以及落盘失败和 panic 时的收尾。
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,10 +15,11 @@ use agent_runtime::testkit::{
     FakeReply, FakeRun, FakeTool, FixtureExt, FixturePlan, HookPoint, MemEnv, MemStore,
 };
 use agent_runtime::{
-    Block, CallId, CallInfo, CancelMode, Clock, Concurrency, EffectClass, Event, EventBody,
-    ExtSlot, InboundDraft, Json, Labels, Names, Origin, Reject, ResultStatus, ResumeCause, Seq,
-    SessionId, Status, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot, ToolSpec, Update,
-    Usage, WriterLock, LOG_VERSION,
+    Access, Block, CallId, CallInfo, CancelMode, CancelToken, Clock, Concurrency, DirEntry,
+    EffectClass, Env, EnvError, Event, EventBody, ExecSpec, ExecStatus, ExtError, ExtSlot,
+    Extension, FailClass, FileMeta, HookCtx, InboundDraft, Json, Labels, Names, Origin, OutputSink,
+    PathAccess, Reject, ResultStatus, ResumeCause, Seq, SessionId, Status, StopCause, StopReason,
+    Store, Tool, ToolCtx, ToolOutcome, ToolSlot, ToolSpec, Update, Usage, WriterLock, LOG_VERSION,
 };
 
 /// 会话编号。
@@ -1279,4 +1281,388 @@ async fn different_key_calls_overlap() {
     assert_eq!(status, Status::Idle);
     assert_eq!(max.load(Ordering::SeqCst), 2);
     assert_eq!(fake.remaining(), 0);
+}
+
+fn tool_call_reply(name: &str) -> FakeReply {
+    FakeReply::Respond {
+        deltas: vec![],
+        response: agent_runtime::ModelResponse {
+            content: vec![Block::ToolCall {
+                id: CallId("c3_0".to_string()),
+                name: name.to_string(),
+                args: json!({}),
+                raw: None,
+            }],
+            stop: StopReason::ToolUse,
+            served_by: "fake".to_string(),
+            usage: fake_usage(),
+        },
+    }
+}
+
+async fn wait_settled_after(stream: &mut agent_runtime::UpdateStream, min_seq: Seq) -> Status {
+    let mut seen_max = 0;
+    loop {
+        match next_update(stream).await {
+            Some(Ok(Update::Event { event })) => seen_max = seen_max.max(event.seq),
+            Some(Ok(Update::Settled { status })) if seen_max >= min_seq => return status,
+            Some(Ok(_)) => {}
+            other => panic!("unexpected update: {other:?}"),
+        }
+    }
+}
+
+/// `on_event` 里 panic 的扩展（`on_event_panic_records_hook_failed` 用）。
+struct PanicOnEvent;
+
+#[async_trait::async_trait]
+impl Extension for PanicOnEvent {
+    fn name(&self) -> &str {
+        "e1"
+    }
+
+    async fn on_event(&self, _ctx: &HookCtx, _event: &Event) -> Result<(), ExtError> {
+        panic!("boom")
+    }
+}
+
+#[tokio::test]
+async fn on_event_panic_records_hook_failed() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(vec![respond_reply("hello")]);
+    ctx.provider = fake.clone();
+    ctx.extensions = Arc::new(vec![ExtSlot {
+        name: "e1".to_string(),
+        ext: Arc::new(PanicOnEvent),
+        timeout_ms: 30000,
+    }]);
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert_eq!(status, Status::Idle);
+    let log = store.read(&s1(), 1).await.unwrap();
+    let found = log.iter().find_map(|event| match &event.body {
+        EventBody::Custom { owner, kind, data } if owner == "runtime" && kind == "hook_failed" => {
+            Some(data.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(
+        found,
+        Some(json!({
+            "ext": "e1",
+            "hook": "on_event",
+            "message": "panicked: boom"
+        }))
+    );
+    assert_eq!(fake.remaining(), 0);
+}
+
+/// `spec()` 里 panic 的工具（`exec_panic_in_spec` 用）。
+struct PanicInSpec;
+
+#[async_trait::async_trait]
+impl Tool for PanicInSpec {
+    fn spec(&self) -> ToolSpec {
+        panic!("boom")
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<CallInfo, String> {
+        Ok(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "panic".to_string(),
+        })
+    }
+
+    async fn run(&self, _ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        panic!("unused")
+    }
+}
+
+#[tokio::test]
+async fn exec_panic_in_spec() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(Vec::new());
+    ctx.provider = fake.clone();
+    let (emit, _) = emitter();
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "panic".to_string(),
+        ToolSlot {
+            tool: Arc::new(PanicInSpec),
+            emit,
+        },
+    )]));
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert!(
+        matches!(
+            status,
+            Status::Interrupted {
+                cause: StopCause::Failed {
+                    class: FailClass::Invalid
+                },
+                ..
+            }
+        ),
+        "unexpected status: {status:?}"
+    );
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(
+        log.last().unwrap().body,
+        EventBody::Suspended {
+            reason: agent_runtime::SuspendReason::Interrupted {
+                cause: agent_runtime::InterruptCause::Failed {
+                    class: FailClass::Invalid,
+                    message: "the runtime panicked: boom".to_string(),
+                },
+            },
+        }
+    );
+    assert!(fake.requests().is_empty());
+}
+
+/// 只有 `resolve` panic 的 Env（`gate_panic_in_resolve` 用）。
+struct PanicResolveEnv {
+    inner: MemEnv,
+}
+
+#[async_trait::async_trait]
+impl Env for PanicResolveEnv {
+    fn root(&self) -> &Path {
+        self.inner.root()
+    }
+
+    fn resolve(&self, _path: &str, _access: Access) -> Result<PathBuf, EnvError> {
+        panic!("boom")
+    }
+
+    async fn exec(
+        &self,
+        spec: ExecSpec,
+        out: OutputSink,
+        cancel: CancelToken,
+    ) -> Result<ExecStatus, EnvError> {
+        self.inner.exec(spec, out, cancel).await
+    }
+
+    async fn read(&self, path: &Path, range: Option<Range<u64>>) -> Result<Vec<u8>, EnvError> {
+        self.inner.read(path, range).await
+    }
+
+    async fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), EnvError> {
+        self.inner.write(path, bytes).await
+    }
+
+    async fn metadata(&self, path: &Path) -> Result<FileMeta, EnvError> {
+        self.inner.metadata(path).await
+    }
+
+    async fn read_dir(&self, path: &Path) -> Result<Vec<DirEntry>, EnvError> {
+        self.inner.read_dir(path).await
+    }
+}
+
+#[tokio::test]
+async fn gate_panic_in_resolve() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(vec![tool_call_reply("t"), respond_reply("ok")]);
+    ctx.provider = fake.clone();
+    ctx.env = Arc::new(PanicResolveEnv {
+        inner: MemEnv::new(PathBuf::from("/w")),
+    });
+    let (emit, _) = emitter();
+    let tool = Arc::new(FakeTool::new(
+        "t",
+        json!({}),
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: vec![PathAccess {
+                path: "a.txt".to_string(),
+                access: Access::Read,
+            }],
+            summary: "t".to_string(),
+        }),
+        vec![FakeRun {
+            progress: vec![],
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("r")],
+                    labels: Labels::new(),
+                },
+            },
+        }],
+    ));
+    ctx.tools = Arc::new(BTreeMap::from([("t".to_string(), ToolSlot { tool, emit })]));
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert_eq!(status, Status::Idle);
+    let log = store.read(&s1(), 1).await.unwrap();
+    let result = log
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolResult {
+                status, content, ..
+            } => Some((*status, content.clone())),
+            _ => None,
+        })
+        .expect("ToolResult not found");
+    assert_eq!(
+        result,
+        (
+            ResultStatus::Error,
+            vec![text("the runtime panicked: boom")]
+        )
+    );
+    assert!(!log
+        .iter()
+        .any(|event| matches!(event.body, EventBody::ToolStarted { .. })));
+    assert_eq!(fake.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn hundred_concurrent_sends_each_logged_once() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider((0..100).map(|_| respond_reply("ok")).collect());
+    ctx.provider = fake.clone();
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    let mut handles = Vec::new();
+    for index in 0..100 {
+        let session = session.clone();
+        handles.push(tokio::spawn(async move {
+            session.send(user_msg(&format!("m{index}")), None).await
+        }));
+    }
+    let mut accept_max = 0;
+    for handle in handles {
+        let accepted = handle.await.expect("send task panicked");
+        accept_max = accept_max.max(accepted.expect("send should be accepted"));
+    }
+    let status = wait_settled_after(&mut stream, accept_max).await;
+    assert_eq!(status, Status::Idle);
+
+    let log = store.read(&s1(), 1).await.unwrap();
+    let mut inbound_seqs = BTreeSet::new();
+    let mut inbound_texts = BTreeSet::new();
+    let mut inbound_count = 0;
+    for event in &log {
+        if let EventBody::Inbound { content, .. } = &event.body {
+            inbound_count += 1;
+            inbound_seqs.insert(event.seq);
+            for block in content {
+                if let Block::Text { text } = block {
+                    inbound_texts.insert(text.clone());
+                }
+            }
+        }
+    }
+    assert_eq!(inbound_count, 100);
+    assert_eq!(inbound_seqs.len(), 100);
+    let want: BTreeSet<String> = (0..100).map(|index| format!("m{index}")).collect();
+    assert_eq!(inbound_texts, want);
+
+    let mut seen_texts = BTreeSet::new();
+    for request in fake.requests() {
+        for message in request.messages {
+            if let agent_runtime::ModelMessage::Inbound { content, .. } = message {
+                for block in content {
+                    if let Block::Text { text } = block {
+                        seen_texts.insert(text);
+                    }
+                }
+            }
+        }
+    }
+    for index in 0..100 {
+        let expected = format!("m{index}");
+        assert!(
+            seen_texts.contains(&expected),
+            "{expected} missing from model requests"
+        );
+    }
+}
+
+#[tokio::test]
+async fn same_request_id_ten_sends_accept_once() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(vec![tool_call_reply("t"), respond_reply("ok")]);
+    ctx.provider = fake.clone();
+    let (emit, _) = emitter();
+    let tool = Arc::new(FakeTool::new(
+        "t",
+        json!({}),
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "t".to_string(),
+        }),
+        vec![FakeRun {
+            progress: vec![],
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("r")],
+                    labels: Labels::new(),
+                },
+            },
+        }],
+    ));
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "t".to_string(),
+        ToolSlot {
+            tool: tool.clone(),
+            emit,
+        },
+    )]));
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    let mut handles = Vec::new();
+    for _ in 0..10 {
+        let session = session.clone();
+        handles.push(tokio::spawn(async move {
+            session.send(user_msg("hi"), Some("r1".to_string())).await
+        }));
+    }
+    let mut accept_max = 0;
+    for handle in handles {
+        let accepted = handle.await.expect("send task panicked");
+        accept_max = accept_max.max(accepted.expect("send should be accepted"));
+    }
+    let status = wait_settled_after(&mut stream, accept_max).await;
+    assert_eq!(status, Status::Idle);
+
+    let log = store.read(&s1(), 1).await.unwrap();
+    let inbounds: Vec<&Event> = log
+        .iter()
+        .filter(|event| matches!(event.body, EventBody::Inbound { .. }))
+        .collect();
+    assert_eq!(inbounds.len(), 1);
+    match &inbounds[0].body {
+        EventBody::Inbound { request_id, .. } => {
+            assert_eq!(request_id, &Some("r1".to_string()));
+        }
+        other => panic!("expected Inbound, got {other:?}"),
+    }
+    assert_eq!(tool.runs().len(), 1);
+    assert_eq!(fake.requests().len(), 2);
 }
