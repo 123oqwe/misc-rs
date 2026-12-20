@@ -15,7 +15,7 @@
 
 ### 1.1 内核 I1–I14 {#lights-kernel}
 
-`sim.rs` 的两个测试函数是 `sim_fixed_seeds`、`i6_golden_placeholders`；出错消息是 `seed <种子> step <步号>: <检查名>: <说明>`，检查名就是下表的编号。
+`sim.rs` 的五个测试函数是 `sim_fixed_seeds`、`i6_golden_placeholders`、`approval_crash_before_commit_is_not_duplicate`、`approval_crash_after_commit_is_rejected`、`sim_seed_407`；出错消息是 `seed <种子> step <步号>: <检查名>: <说明>`，检查名就是下表的编号。
 
 | 编号 | 一句话 | 破了哪个测试变红 | 查法 | phase | 卡 |
 |---|---|---|---|---|---|

@@ -14,8 +14,9 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     Block, CallId, CallInfo, CancelMode, Clock, Concurrency, EffectClass, Event, EventBody,
-    ExtSlot, InboundDraft, Labels, Names, Origin, Reject, ResumeCause, Seq, SessionId, Status,
-    StopReason, Store, ToolOutcome, ToolSlot, Update, Usage, WriterLock, LOG_VERSION,
+    ExtSlot, InboundDraft, Labels, Names, Origin, Reject, ResultStatus, ResumeCause, Seq,
+    SessionId, Status, StopReason, Store, ToolOutcome, ToolSlot, Update, Usage, WriterLock,
+    LOG_VERSION,
 };
 
 /// 会话编号。
@@ -426,6 +427,11 @@ async fn tool_wave() {
     session.send(user_msg("hi"), None).await.unwrap();
     let (_events, status) = read_to_settled(&mut stream).await;
     assert_eq!(status, Status::Idle);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), stream.next())
+            .await
+            .is_err()
+    );
 
     assert_eq!(
         tool.runs(),
@@ -435,6 +441,8 @@ async fn tool_wave() {
     let kinds: Vec<String> = log
         .iter()
         .map(|e| match &e.body {
+            EventBody::SessionStarted { .. } => "SessionStarted".to_string(),
+            EventBody::Inbound { .. } => "Inbound".to_string(),
             EventBody::AssistantMessage { content, .. } => {
                 if content.iter().any(|b| matches!(b, Block::ToolCall { .. })) {
                     "AssistantMessage(ToolCall)".to_string()
@@ -448,10 +456,36 @@ async fn tool_wave() {
             other => format!("{other:?}"),
         })
         .collect();
-    assert!(kinds.iter().any(|k| k == "AssistantMessage(ToolCall)"));
-    assert!(kinds.iter().any(|k| k == "ToolStarted(c3_0)"));
-    assert!(kinds.iter().any(|k| k == "ToolResult(c3_0)"));
-    assert!(kinds.iter().any(|k| k == "AssistantMessage"));
+    assert_eq!(
+        kinds,
+        vec![
+            "SessionStarted",
+            "Inbound",
+            "AssistantMessage(ToolCall)",
+            "Usage",
+            "ToolStarted(c3_0)",
+            "ToolResult(c3_0)",
+            "AssistantMessage",
+            "Usage",
+        ]
+    );
+    let mut tool_result = None;
+    for event in &log {
+        if let EventBody::ToolResult {
+            call,
+            status,
+            content,
+            ..
+        } = &event.body
+        {
+            if call.0 == "c3_0" {
+                tool_result = Some((status, content));
+            }
+        }
+    }
+    let (result_status, result_content) = tool_result.expect("ToolResult c3_0");
+    assert_eq!(result_status, &ResultStatus::Ok);
+    assert_eq!(result_content, &vec![text("r")]);
     assert_eq!(fake.remaining(), 0);
     assert_eq!(tool.remaining(), 0);
 }
@@ -702,27 +736,36 @@ async fn abort_tool_grace_unknown() {
     session.send(user_msg("hi"), None).await.unwrap();
     wait_until(|| tool.runs().len() == 1).await;
     session.cancel(CancelMode::Now).await.unwrap();
+    let t0 = tokio::time::Instant::now();
 
-    let mut found_tool_result = false;
+    let mut tool_results = 0usize;
     let settled = loop {
         match next_update(&mut stream).await {
             Some(Ok(Update::Event { event })) => {
-                if let EventBody::ToolResult { call, content, .. } = &event.body {
+                if let EventBody::ToolResult {
+                    call,
+                    status,
+                    content,
+                    ..
+                } = &event.body
+                {
                     assert_eq!(call.0, "c3_0");
+                    assert_eq!(status, &ResultStatus::Unknown);
                     assert_eq!(
                         content,
                         &vec![text(
                             "the tool did not stop within 2000 ms after it was cancelled"
                         )]
                     );
-                    found_tool_result = true;
+                    assert!(tokio::time::Instant::now() - t0 >= Duration::from_millis(2000));
+                    tool_results += 1;
                 }
             }
             Some(Ok(Update::Settled { status })) => break status,
             other => panic!("unexpected: {other:?}"),
         }
     };
-    assert!(found_tool_result);
+    assert_eq!(tool_results, 1);
     assert!(matches!(settled, Status::Interrupted { .. }));
     assert_eq!(fake.remaining(), 0);
 }

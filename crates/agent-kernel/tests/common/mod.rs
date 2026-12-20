@@ -445,7 +445,7 @@ fn run_vectors(file: &str, check: fn(&Value) -> Result<(), String>) {
     finish(&label, failures);
 }
 
-fn check_decide(raw: &Value) -> Result<(), String> {
+pub fn check_decide(raw: &Value) -> Result<(), String> {
     let vector = parse_decide(Mode::Read, raw).map_err(|errors| errors.join("\n    "))?;
     let state = fold(&vector.given);
     match (vector.expect, decide(&state, vector.input, vector.now_ms)) {
@@ -484,7 +484,7 @@ fn check_decide(raw: &Value) -> Result<(), String> {
     }
 }
 
-fn check_evolve(raw: &Value) -> Result<(), String> {
+pub fn check_evolve(raw: &Value) -> Result<(), String> {
     let vector = parse_evolve(Mode::Read, raw).map_err(|errors| errors.join("\n    "))?;
     let state = fold(&vector.given);
     diff("state", &vector.expect_state, &to_json(&state)?).map_or(Ok(()), Err)
@@ -492,7 +492,7 @@ fn check_evolve(raw: &Value) -> Result<(), String> {
 
 /// 每条向量先用整段日志算一遍。`given` 里有 seq 不超过 `upto` 的 `Compacted` 时，再用后缀算一遍：后缀从 seq 等于
 /// `k + 1` 的那条起（`k` 是最后一条这样的 `Compacted` 的 `upto`）。两遍都必须等于 `expect_view`。
-fn check_view(raw: &Value) -> Result<(), String> {
+pub fn check_view(raw: &Value) -> Result<(), String> {
     let vector = parse_view(Mode::Read, raw).map_err(|errors| errors.join("\n    "))?;
     let entries = view(&vector.given, vector.upto);
     if let Some(found) = diff("view", &vector.expect_view, &to_json(&entries)?) {
@@ -518,7 +518,7 @@ fn check_view(raw: &Value) -> Result<(), String> {
     diff(&root, &vector.expect_view, &to_json(&entries)?).map_or(Ok(()), Err)
 }
 
-fn check_truncate(raw: &Value) -> Result<(), String> {
+pub fn check_truncate(raw: &Value) -> Result<(), String> {
     let vector = parse_truncate(Mode::Read, raw).map_err(|errors| errors.join("\n    "))?;
     let got = truncate(&vector.text, &vector.limits, vector.mode);
     let actual = json!({"text": got.text, "truncated": got.truncated});
