@@ -194,7 +194,7 @@ fn cli_sessions_vs_log_size() {
             assert_eq!(listed, expected);
         }
         println!(
-            "PERF cli.sessions sessions=100 events_each={each} total_mb={:.1} best_ms={:.1}",
+            "PERF cli.sessions sessions=100 events_each={each} total_mb={:.1} best_ms={:.1} exit=0 stdout_lines=100",
             bytes as f64 / 1e6,
             ms(best)
         );

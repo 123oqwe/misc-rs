@@ -1124,9 +1124,9 @@ exit "$status"
 ### 1.14 性能报告 {#perf}
 
 - 做什么：`test ubuntu-24.04` 作业的最后两步（`if: runner.os == 'Linux'`；写摘要那步是 `if: always() && runner.os == 'Linux'`）。第一步 `OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-cli --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt`，第二步把以 `PERF` 开头的行代码块写进 `$GITHUB_STEP_SUMMARY`。`test` 作业的步骤三个系统共用一份 YAML 锚点，所以两步都要写 Linux 条件。
-- 规模两档，由环境变量 `OA_PERF` 选：没设时每个 `perf` 测试立即通过；设成 `full` 是 full 档，别的值（`quick`、`1`）当 quick 档。quick 档每个 PR 都跑；full 档手动跑 `manual.yml` 的 `perf-full`。
-  - quick 档：驱动 2000 轮，取样第 201–300、901–1000、1901–2000 轮的平均（记 `history_turns` 200、900、1900）；会话 1、8 个；日志 1 千、1 万条；`store.list` 和 `cli.sessions` 各 100 个会话 × 10 条、× 2000 条；流式 1 千条；`put_blob` 到 500 个（比前 100 个和第 401–500 个的平均）；派发在日志 1 千、1 万条时各量一次（一轮 8 个并行工具调用）；1 MB 工具结果 1 次；不带扩展和一个 `NoopExt`；取消只查对不对，不记耗时。
-  - full 档：驱动历史 2000、4000 轮；会话 1、8、32 个；日志 10 万条；流式 5 万条；`put_blob` 到 2000 个；1 MB 工具结果连续 100 次；不带、`NoopExt`、`FixtureExt`（记录型扩展）、三个 `NoopExt`；取消耗时的 P50、P95、P99；读 100 MB 文件只要第 1 行的耗时和峰值内存；exec 输出 1 GB 的耗时。
+- 规模两档，由环境变量 `OA_PERF` 选：没设时每个 `perf` 测试立即通过；设成 `full` 是 full 档，别的值（`quick`、`1`）当 quick 档。quick 档每个 PR 都跑；full 档手动跑。
+  - quick 档：驱动 2000 轮，取样第 201–300、901–1000、1901–2000 轮的平均（记 `history_turns` 200、900、1900）；会话 1、8 个；日志 1 千、1 万条；`store.list` 和 `cli.sessions` 各 100 个会话 × 10 条、× 2000 条；流式 1 千条；`put_blob`（内容块）到 500 个（取前 100 个和第 401 到 500 个的平均）；派发在日志 1 千、1 万条时各量一次（一轮 8 个并行工具调用）；1 MB 工具结果 1 次；不带扩展和一个 `NoopExt`；取消只查对不对，不记耗时。
+  - full 档：驱动历史 2000、4000 轮；会话 1、8、32 个；日志 10 万条；流式 5 万条；`put_blob`（内容块）到 2000 个（取前 100 个和最后 100 个的平均）；1 MB 工具结果连续 100 次；不带、`NoopExt`、`FixtureExt`（记录型扩展）、三个 `NoopExt`；取消耗时的 P50、P95、P99；读 100 MB 文件只要第 1 行的耗时和峰值内存；exec 输出 1 GB 的耗时。
 - 每个测试开头检查 `OA_PERF`，没设就立即返回；设了先断言测量本身是对的（`send` 被接受、最后状态是 `Idle`、最后一条助手消息文字和脚本一致、事件条数和顺序对；取消那一项断言 `cancel(CancelMode::Now)` 返回 `Ok(接受点)` 且 `Settled` 的状态是 `Status::Interrupted { cause: StopCause::Cancelled, .. }`），断言不过就不打 `PERF` 行。
 - 现在只报数：除了上面的正确性断言，不加任何耗时断言。
 - 比例检查怎么写（第 2 波各修复卡打开）：用同一次运行里的两行 `PERF` 算比值，不写绝对毫秒数（CI 机器快慢不一），并且只写在 quick 档有的规模上。例如 `PERF driver.turn` 的 `history_turns=1900` 的 `avg_turn_ms` ÷ `history_turns=200` 的 `avg_turn_ms`；`store.put_blob` 的 `avg_last100_ms` ÷ `avg_first100_ms`，quick 档是第 401–500 个 ÷ 前 100 个（阈值 < 2）；`store.list` 和 `cli.sessions` 的 `events_each=2000` 的 `best_ms` ÷ `events_each=10` 的 `best_ms`；`driver.dispatch` 的 `log_events=10000` 的 `ms` ÷ `log_events=1000` 的 `ms`（阈值 < 3）。
