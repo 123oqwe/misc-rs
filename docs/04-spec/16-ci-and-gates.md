@@ -38,6 +38,7 @@
 
 | 步骤名 | 命令原文 | 红了说明什么 |
 |---|---|---|
+| `free disk space` | Linux 上先删掉镜像里用不到的预装目录（`/usr/local/lib/android`、`/usr/share/dotnet`、`/opt/ghc`、`/usr/local/.ghcup`、`/opt/hostedtoolcache/CodeQL`、`/usr/local/share/boost`），前后打印 `df -h /` | 盘被预装工具占满时编 debug 和 perf 的 release 报 `No space left on device` |
 | `cargo nextest (linux)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci` | 有测试失败，或者一个测试都没有（`--no-tests=fail`）。`--profile ci` 把 JUnit 写到 `target/nextest/ci/junit.xml`（`.config/nextest.toml`） |
 | `cargo nextest (macos, windows)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 有测试失败，或者一个测试都没有（`--no-tests=fail`） |
 | `check_required_tests.py` | `python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml` | 关键测试的名单（`docs/04-spec/13-invariants.md` 总表第 3 列 + `tools/required_tests.txt`）里有项没在 JUnit 里出现或者不是通过：被改名、删掉、`#[cfg]` 挡掉、特性没合上没编进去，或者被跳过 |
@@ -619,6 +620,14 @@ jobs:
       # MCP 的验收测试要 Python 3：先用 runner 自带的（没在真的 CI 上核过，缺了就在这里加 actions/setup-python）。
       - name: python
         run: python3 --version || python --version
+      # 盘不够时编 debug 和 perf 的 release 会报 No space left on device；先删掉镜像里用不到的预装目录。
+      - name: free disk space
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
