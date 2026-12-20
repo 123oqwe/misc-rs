@@ -386,8 +386,8 @@
      "then": "返回 .github/ci.yml"
     }
    ],
-   "red_cmd": "cargo test -p agent-std --features testkit --test tools_search",
-   "green_cmd": "cargo test -p agent-std --features testkit --test tools_search",
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_search --test os_tools_search",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_search --test os_tools_search",
    "reqs": [
     "R2-1"
    ],
@@ -488,8 +488,8 @@
      "then": "返回 .env:1: K=1"
     }
    ],
-   "red_cmd": "cargo test -p agent-std --features testkit --test tools_grep",
-   "green_cmd": "cargo test -p agent-std --features testkit --test tools_grep",
+   "red_cmd": "cargo test -p agent-std --features testkit --test tools_grep --test os_tools_grep",
+   "green_cmd": "cargo test -p agent-std --features testkit --test tools_grep --test os_tools_grep",
    "reqs": [
     "R2-1"
    ],
