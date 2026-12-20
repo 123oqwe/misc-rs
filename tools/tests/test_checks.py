@@ -135,6 +135,50 @@ class ChecksTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertEqual(r.stdout.strip(), "id=")
 
+    def test_required_tests_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/04-spec/13-invariants.md", "| I1 | x | `crates/a/tests/t.rs` · `t1` | y |\n")
+            write(tmp, "crates/a/tests/t.rs", "fn t1() {}\n")
+            write(tmp, "tools/required_tests.txt", "a::t t2\na::s *\n")
+            junit = pathlib.Path(tmp) / "junit.xml"
+
+            def run(xml):
+                junit.write_text(xml, encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, "-I", str(TOOLS / "check_required_tests.py"), str(junit), "--root", tmp],
+                    capture_output=True, text=True,
+                )
+
+            ok = (
+                '<testsuites><testsuite name="s">'
+                '<testcase classname="a::t" name="t1"/>'
+                '<testcase classname="a::t" name="t2"/>'
+                '<testcase classname="a::s" name="s1"/>'
+                "</testsuite></testsuites>"
+            )
+            r = run(ok)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            missing = (
+                '<testsuites><testsuite name="s">'
+                '<testcase classname="a::t" name="t2"/>'
+                '<testcase classname="a::s" name="s1"/>'
+                "</testsuite></testsuites>"
+            )
+            r = run(missing)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::t t1", r.stdout + r.stderr)
+
+            skipped = (
+                '<testsuites><testsuite name="s">'
+                '<testcase classname="a::t" name="t1"/>'
+                '<testcase classname="a::t" name="t2"><skipped/></testcase>'
+                '<testcase classname="a::s" name="s1"/>'
+                "</testsuite></testsuites>"
+            )
+            r = run(skipped)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

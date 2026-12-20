@@ -9,8 +9,8 @@
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
 #   - 工具链版本只看 rust-toolchain.toml，这里不写死。
-#   - 这个文件在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用 hashFiles('<那个文件>') != '' 挡住：
-#     文件还没进主干时这一步跳过，作业照样是绿的（16-ci-and-gates.md#ci-start 写了每一步用哪个文件挡）。
+#   - 这个文件在 P0-G01 就是最终内容。后面骨架 PR 才有的文件的步骤以前会跳过，现在文件都在，条件去掉了
+#     （16-ci-and-gates.md#ci-start 写了每一项从哪个 PR 起跑）。
 #   - 需要读分支名和 PR 提交的两项（check_paths.py、check_tdd.py）只在 pull_request 上跑；main 上整个作业跳过。
 #   - main 上的那遍（push）是乐观合并的兜底：合并前不在最新的 main 上重跑，合并之后在这里跑；红了，跑道的第 7 步
 #     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑只指 push 到 main：PR 上默认只跑 Linux，
@@ -132,6 +132,23 @@ jobs:
         run: sh tools/check_rails.sh
       - name: rails_selftest.sh
         run: sh tools/rails_selftest.sh
+      # 仓库里的全部 shell 脚本（含 tools/lane_sim/ 下的假命令）过 shellcheck -S warning。
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: shellcheck@0.12.0
+      - name: shellcheck
+        run: git ls-files '*.sh' 'tools/lane_sim/*' | xargs shellcheck -S warning
+      # .github/workflows/ 下全部工作流过 actionlint；PATH 上有上一步装的 shellcheck，run: 里的脚本顺带查。
+      - name: actionlint
+        run: |
+          dir="$RUNNER_TEMP/actionlint"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/actionlint_1.7.12_linux_amd64.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL -o "$dir/actionlint_1.7.12_checksums.txt" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
+          grep 'actionlint_1.7.12_linux_amd64.tar.gz' "$dir/actionlint_1.7.12_checksums.txt" > "$dir/sum"
+          (cd "$dir" && sha256sum -c sum)
+          tar -xzf "$dir/actionlint_1.7.12_linux_amd64.tar.gz" -C "$dir" actionlint
+          "$dir/actionlint"
 
   docs:
     runs-on: ubuntu-24.04
@@ -154,12 +171,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # tools/plan.py 和任务卡在 P0-G05 进主干，之前这两步跳过。
       - name: plan.py check
-        if: hashFiles('tools/plan.py') != ''
         run: python3 -I tools/plan.py check
       - name: plan.py write --check
-        if: hashFiles('tools/plan.py') != ''
         run: python3 -I tools/plan.py write --check
       - name: selftest.sh
         run: sh tools/selftest.sh
@@ -183,15 +197,14 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
-      # 两个脚本在 P0-G05 进主干，之前跳过。
       - name: check_paths.py
-        if: steps.card.outputs.id != '' && hashFiles('tools/check_paths.py') != ''
+        if: steps.card.outputs.id != ''
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
-        if: steps.card.outputs.id != '' && hashFiles('tools/check_tdd.py') != ''
+        if: steps.card.outputs.id != ''
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
@@ -204,21 +217,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # 参考模型在 P0-G05 进主干，之前这几步跳过。
       # 冒烟跑一次穷举器；再重新生成向量、golden 日志、两张表，和仓库里的逐字节相同（没有改动、没有多出来的文件）。
       - name: explore.py --quick
-        if: hashFiles('model/kernel_model.py') != ''
         working-directory: model
         run: python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"
       - name: regenerate vectors, tables, golden logs
-        if: hashFiles('model/kernel_model.py') != ''
         working-directory: model
         run: |
           python3 -I -B gen_vectors.py
           python3 -I -B gen_tables.py
           python3 -I -B gen_golden.py
       - name: generated files are up to date
-        if: hashFiles('model/kernel_model.py') != ''
         run: |
           changed=$(git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated)
           if [ -n "$changed" ]; then
@@ -348,30 +357,33 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。P0-G01 时四个包只有占位、一个测试都没有：--no-tests=warn 让它照样通过。
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=warn
+      # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
+      # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
+      - name: cargo nextest (linux)
+        if: runner.os == 'Linux'
+        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+      - name: cargo nextest (macos, windows)
+        if: runner.os != 'Linux'
+        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+      - name: check_required_tests.py
+        if: runner.os == 'Linux'
+        run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
       # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
       - name: testkit_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/testkit_selfcheck.rs') != ''
         run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
       - name: os_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/os_selfcheck.rs') != ''
         run: cargo test -p agent-runtime --test os_selfcheck --locked
       - name: fake_server_selfcheck
-        if: hashFiles('crates/agent-std/tests/fake_server_selfcheck.rs') != ''
         run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
 
       # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
       # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-      # 安装脚本在 P0-G06 进主干，之前这几步跳过。
 
       # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
       - name: deploy smoke - package
-        if: hashFiles('install/install.sh') != ''
         shell: bash
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
@@ -387,7 +399,7 @@ jobs:
       # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
       #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
       - name: deploy smoke - install and run (unix)
-        if: hashFiles('install/install.sh') != '' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           export OPEN_AGENT_TARGET="$SMOKE_HOST"
@@ -400,7 +412,7 @@ jobs:
       # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
       #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
       - name: deploy smoke - install and run (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
@@ -420,7 +432,7 @@ jobs:
       #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
       #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
       - name: deploy smoke - install under Restricted policy (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'

@@ -1716,6 +1716,12 @@
           "given": "四组分支名和 PR 标题：claude/x 与 [P1-S29] x；task/P1-S29 与 [P1-S29] x；task/P1-S29 与 [P1-S30] x；claude/x 与 fix typo",
           "when": "对每组跑 sh tools/card_id.sh <分支名> <PR 标题>",
           "then": "claude/x 与 [P1-S29] x 退出 1、标准错误里有说明；task/P1-S29 与 [P1-S29] x 退出 0、标准输出是 id=P1-S29；task/P1-S29 与 [P1-S30] x 退出 1；claude/x 与 fix typo 退出 0、标准输出是 id="
+        },
+        {
+          "name": "test_required_tests_check",
+          "given": "临时目录里一个最小的 root：docs/04-spec/13-invariants.md 只有一行 I1（第 3 列写 `crates/a/tests/t.rs` · `t1`），crates/a/tests/t.rs 里有 fn t1，tools/required_tests.txt 写 a::t t2 和 a::s * 两行；三份手写的 JUnit 依次给：a::t 下 t1、t2 和 a::s 下一个测试都通过；少 t1；t2 带 <skipped/>",
+          "when": "用 python3 -I tools/check_required_tests.py <junit.xml> --root <临时目录> 对三份 JUnit 各跑一次",
+          "then": "第一份退出码 0；第二份退出码 1，输出里有 a::t t1；第三份退出码 1"
         }
       ],
       "red_cmd": "sh tools/selftest.sh",
