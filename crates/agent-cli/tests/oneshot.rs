@@ -1274,7 +1274,7 @@ async fn continue_without_command() {
     assert_eq!(err.text(), "");
     assert_eq!(
         out.text().lines().last().unwrap(),
-        "{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Suspended\",\"reason\":{\"type\":\"Budget\",\"kind\":{\"type\":\"Steps\"}}}}"
+        "{\"v\":1,\"type\":\"Settled\",\"status\":{\"type\":\"Suspended\",\"reason\":{\"type\":\"Budget\",\"kind\":\"Steps\"}}}"
     );
     assert_eq!(unused_json.requests().len(), 0);
     drop(rt);

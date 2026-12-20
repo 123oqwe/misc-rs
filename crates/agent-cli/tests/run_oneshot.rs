@@ -854,14 +854,7 @@ fn resume_budget_with_new_limits() {
 
         let output = spawn(
             &env,
-            &[
-                "--session-id",
-                "s3",
-                "--max-steps",
-                "1",
-                "-p",
-                "write",
-            ],
+            &["--session-id", "s3", "--max-steps", "1", "-p", "write"],
         );
         let stderr = stderr_of(&output);
         assert_eq!(output.status.code(), Some(2), "{stderr}");
