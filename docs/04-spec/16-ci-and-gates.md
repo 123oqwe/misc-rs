@@ -849,7 +849,7 @@ jobs:
           $code = $LASTEXITCODE
           $text = ($out | ForEach-Object { "$_" }) -join "`n"
           if ($code -ne 1 -or -not ($text -match 'is not this program')) {
-            throw "expected a foreign openagent.exe to be rejected, got exit $code: $text"
+            throw "expected a foreign openagent.exe to be rejected, got exit ${code}: $text"
           }
           $afterHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
           if ($afterHash -ne $beforeHash) { throw 'foreign openagent.exe changed without -Force' }
@@ -913,7 +913,7 @@ jobs:
           $code = $LASTEXITCODE
           $text = ($out | ForEach-Object { "$_" }) -join "`n"
           if ($code -ne 1 -or -not ($text -match 'checksum mismatch for')) {
-            throw "expected checksum mismatch when overwriting an installed version, got exit $code: $text"
+            throw "expected checksum mismatch when overwriting an installed version, got exit ${code}: $text"
           }
           $after = (& (Join-Path $bin 'openagent.exe') --version | Out-String)
           if ($after -ne $before) { throw 'installed version changed after a corrupt package' }
