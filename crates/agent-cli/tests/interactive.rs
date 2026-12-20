@@ -149,6 +149,27 @@ fn spawn_with_input(env: &Env, args: &[&str], input: &str) -> Output {
     child.wait_with_output().expect("wait openagent")
 }
 
+fn spawn_with_bytes(env: &Env, args: &[&str], input: &[u8]) -> Output {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .current_dir(&env.work)
+        .env("OPEN_AGENT_HOME", &env.home)
+        .env("HOME", &env.user)
+        .env("USERPROFILE", &env.user)
+        .env("OPEN_AGENT_TEST_KEY", "test-key")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("DEEPSEEK_API_KEY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn openagent");
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input);
+    }
+    child.wait_with_output().expect("wait openagent")
+}
+
 fn stdout_of(output: &Output) -> String {
     String::from_utf8(output.stdout.clone())
         .expect("stdout is UTF-8")
@@ -183,6 +204,19 @@ fn tool_turn(name: &str, args: &str) -> FakeTurn {
     let escaped = args.replace('\\', "\\\\").replace('"', "\\\"");
     sse_turn(&[
         format!("data: {{\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":\"{escaped}\"}}}}]}},\"finish_reason\":null}}]}}\n\n"),
+        "data: {\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n".to_string(),
+        "data: {\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n".to_string(),
+        "data: [DONE]\n\n".to_string(),
+    ])
+}
+
+fn two_writes_turn() -> FakeTurn {
+    let calls = concat!(
+        r#"data: {"id":"chatcmpl-2","object":"chat.completion.chunk","created":0,"model":"fake-model","choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"write","arguments":"{\"path\":\"a.txt\",\"content\":\"one\"}"}},{"index":1,"id":"call_2","type":"function","function":{"name":"write","arguments":"{\"path\":\"b.txt\",\"content\":\"two\"}"}}]},"finish_reason":null}]}"#,
+        "\n\n"
+    );
+    sse_turn(&[
+        calls.to_string(),
         "data: {\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n".to_string(),
         "data: {\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n".to_string(),
         "data: [DONE]\n\n".to_string(),
@@ -516,4 +550,76 @@ fn interactive_resume_budget() {
     assert!(has_resumed_budget(&env, "s1"));
     assert_eq!(server.requests().len(), 2);
     server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn approve_each_ask_in_batch() {
+    let (_tmp, env) = prepare("approve-each-ask-in-batch");
+    let server =
+        FakeModelServer::start(vec![two_writes_turn(), text_turn("done")]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+
+    let output = spawn_with_input(&env, &[], "write it\ny\nn\n");
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(count(&stdout, "[approval] call"), 2, "{stdout}");
+    assert_eq!(count(&stdout, "approve? [y/n] "), 2, "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(env.work.join("a.txt")).expect("read a.txt"),
+        "one"
+    );
+    assert!(!env.work.join("b.txt").exists(), "{stdout}");
+    assert!(stdout.contains("] denied\n"), "{stdout}");
+    assert_eq!(server.requests().len(), 2);
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn invalid_utf8_input_bytes() {
+    {
+        let (_tmp, env) = prepare("invalid-utf8-prompt");
+        let server = FakeModelServer::start(vec![text_turn("ok")]).expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn_with_bytes(&env, &[], b"\xff\nhi\n");
+        let stdout = stdout_of(&output);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(
+            stderr.contains("openagent: input is not valid UTF-8"),
+            "{stderr}"
+        );
+        assert!(stdout.ends_with("ok\n> "), "{stdout}");
+        assert_eq!(server.requests().len(), 1);
+        server.stop().assert_script_exactly_used();
+    }
+    {
+        let (_tmp, env) = prepare("invalid-utf8-approval");
+        let server = FakeModelServer::start(vec![
+            tool_turn("write", r#"{"path":"a.txt","content":"hi"}"#),
+            text_turn("done"),
+        ])
+        .expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn_with_bytes(&env, &[], b"write it\n\xff\ny\n");
+        let stdout = stdout_of(&output);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(
+            stderr.contains("openagent: input is not valid UTF-8"),
+            "{stderr}"
+        );
+        assert_eq!(count(&stdout, "approve? [y/n] "), 2, "{stdout}");
+        assert_eq!(
+            std::fs::read_to_string(env.work.join("a.txt")).expect("read a.txt"),
+            "hi"
+        );
+        assert_eq!(server.requests().len(), 2);
+        server.stop().assert_script_exactly_used();
+    }
 }

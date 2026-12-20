@@ -1391,6 +1391,24 @@
      "given": "`crates/agent-cli/tests/interactive.rs` 的 interactive_resume_budget：脚本 [read a.txt, text \"ok\"]，工作目录有 `a.txt`；先交互跑 `--session-id s1 --max-steps 1` 输入 `read it\\n`",
      "when": "再交互跑 `--resume s1`（不带新上限，stdin 空），最后交互跑 `--resume s1 --max-steps 3`（stdin 空）",
      "then": "第一次退出 5；第二次退出 5，stderr 最后一行是 step-limit 提示，请求数仍 1，日志没有 `Resumed{Budget}`；第三次退出 0，stdout 有 `ok\\n`，日志里有 `Resumed{Budget}`，请求数 2"
+    },
+    {
+     "name": "approve_each_ask_in_batch",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 approve_each_ask_in_batch：假模型第一轮一次调两个 `write`（`a.txt` 内容 `one`、`b.txt` 内容 `two`），第二轮文字 `done`；stdin 输入 `write it\\ny\\nn\\n`",
+     "when": "起交互子进程并喂输入",
+     "then": "退出码 0；stdout 里 `[approval] call` 出现 2 次、`approve? [y/n] ` 出现 2 次；`a.txt` 内容是 `one`，`b.txt` 不存在，stdout 有 `] denied\\n`；请求数 2"
+    },
+    {
+     "name": "unix_ctrl_c_at_approval",
+     "given": "`crates/agent-cli/tests/os_interactive_signals.rs` 的 unix_ctrl_c_at_approval（`#[cfg(unix)]`）：假模型一轮写 `a.txt` 内容 `hi` 的 `tool_turn`，`ChildStdin` 一直留着不关；往 stdin 写 `write it\\n`",
+     "when": "用 `Reader::wait_for` 等到 `approve? [y/n] ` 后给子进程发 `-INT`",
+     "then": "10 秒内退出，退出码 2；`a.txt` 不存在；请求数 1"
+    },
+    {
+     "name": "invalid_utf8_input_bytes",
+     "given": "`crates/agent-cli/tests/interactive.rs` 的 invalid_utf8_input_bytes：(a) 假模型脚本 `[text_turn(\"ok\")]`，stdin 给 `b\"\\xff\\nhi\\n\"`；(b) 假模型脚本 `[写 a.txt 内容 hi 的 tool_turn, text_turn(\"done\")]`，stdin 给 `b\"write it\\n\\xff\\ny\\n\"`",
+     "when": "分别用 `spawn_with_bytes` 起交互子进程并喂字节",
+     "then": "(a) 退出 0，stderr 有 `openagent: input is not valid UTF-8`，stdout 以 `ok\\n> ` 结尾，请求数 1；(b) 退出 0，stderr 有同一行，`approve? [y/n] ` 出现 2 次，`a.txt` 内容是 `hi`，请求数 2"
     }
    ],
    "red_cmd": "cargo test -p agent-cli",

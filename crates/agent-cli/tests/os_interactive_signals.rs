@@ -205,6 +205,18 @@ fn text_turn(text: &str) -> FakeTurn {
     FakeTurn::sse(&refs)
 }
 
+fn tool_turn(name: &str, args: &str) -> FakeTurn {
+    let escaped = args.replace('\\', "\\\\").replace('"', "\\\"");
+    let chunks = [
+        format!("data: {{\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{{\"name\":\"{name}\",\"arguments\":\"{escaped}\"}}}}]}},\"finish_reason\":null}}]}}\n\n"),
+        "data: {\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n".to_string(),
+        "data: {\"id\":\"chatcmpl-2\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n".to_string(),
+        "data: [DONE]\n\n".to_string(),
+    ];
+    let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    FakeTurn::sse(&refs)
+}
+
 fn stall_turn() -> FakeTurn {
     FakeTurn::sse(&[]).with_end(FakeEnd::StallAfter(0))
 }
@@ -264,4 +276,33 @@ fn unix_ctrl_c() {
         assert_eq!(server.requests().len(), 0);
         server.stop().assert_script_exactly_used();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_ctrl_c_at_approval() {
+    let (_tmp, env) = prepare("interrupt-at-approval");
+    let server = FakeModelServer::start(vec![tool_turn(
+        "write",
+        r#"{"path":"a.txt","content":"hi"}"#,
+    )])
+    .expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+
+    let mut child = spawn_child(&env, &[]);
+    let mut stdin: ChildStdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let reader = Reader::start(stdout);
+    let _ = stdin.write_all(b"write it\n");
+    reader.wait_for("approve? [y/n] ", Duration::from_secs(10));
+    kill("-INT", child.id());
+    let exit = wait_exit(&mut child, Duration::from_secs(10)).expect("no exit in 10s");
+    let stderr = drain_stderr(&mut child);
+    let stdout = reader.finish();
+    assert_eq!(exit.code(), Some(2), "{stderr}\n{stdout}");
+    assert!(!env.work.join("a.txt").exists(), "{stdout}");
+    assert_eq!(server.requests().len(), 1);
+    drop(stdin);
+    server.stop().assert_script_exactly_used();
 }
