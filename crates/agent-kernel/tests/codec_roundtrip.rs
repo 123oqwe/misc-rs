@@ -366,4 +366,3 @@ fn unknown_block_kept_as_is() -> TestResult {
     assert_eq!(serde_json::to_value(&event)?, original);
     Ok(())
 }
-

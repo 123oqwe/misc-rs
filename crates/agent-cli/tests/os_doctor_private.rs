@@ -100,10 +100,7 @@ fn doctor_warns_on_open_home_and_sessions_dirs() {
     let stdout = stdout_text(&output);
     assert_eq!(output.status.code(), Some(0), "{stdout}");
     let lines: Vec<&str> = stdout.lines().collect();
-    let want_home = format!(
-        "warn home: {}: {DIR_NOT_PRIVATE}",
-        display_path(&dirs.home)
-    );
+    let want_home = format!("warn home: {}: {DIR_NOT_PRIVATE}", display_path(&dirs.home));
     assert_eq!(lines[1], want_home, "{stdout}");
 
     let output = doctor(&dirs, true);
