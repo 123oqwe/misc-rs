@@ -75,7 +75,12 @@ new_worktree
 printf '%s\n' '#[cfg(windows)]' >>"$wt/crates/agent-std/src/lib.rs"
 check cfg_windows_outside_os_file 1 "violation [os-only]"
 
-# 6. 干净副本全过。
+# 6. consumer-check 开了 testkit 特性。
+new_worktree
+sed -i.bak 's|^agent-runtime = { workspace = true }$|agent-runtime = { workspace = true, features = ["testkit"] }|' "$wt/tests/consumer/Cargo.toml"
+check consumer_enables_testkit 1 "violation [consumer-no-testkit]"
+
+# 7. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"
 

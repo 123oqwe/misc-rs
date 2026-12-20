@@ -2198,10 +2198,34 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_218",
-          "given": "这张卡的逐条用例写在 issue #218 里",
-          "when": "做 #218 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "calculator_result_lands_in_log",
+          "given": "搭法见此（临时目录 tmp，work=tmp/work、sessions=tmp/sessions 都建好，root=agent_runtime::os::real_path(&work)；runtime 用 JsonlStore、LocalEnv、NoneCompactor、Calculator、WriteTool、GuardExt、ScriptedProvider、SystemClock、RandomIds、NoSecrets，cfg 的 id=consumer、names 带 tools calculator 和 write、extensions guard）；脚本 [[call(\"calculator\", {\"op\":\"add\",\"a\":2,\"b\":3})], [say(\"2+3=5\")]]",
+          "when": "start；subscribe(1)；send(draft \"add 2 and 3\", None)；读到 Settled",
+          "then": "状态 Status::Idle；同一个 JsonlStore 读出的日志里恰好 1 条 ToolResult，status==ResultStatus::Ok，content==[Text \"5\"]；provider.requests().len()==2，第二个请求的最后一条消息是 ModelMessage::ToolResult 且内容 [Text \"5\"]；最后一条 AssistantMessage 的文字是 2+3=5"
+        },
+        {
+          "name": "guard_denies_secret_write",
+          "given": "搭法见此，脚本 [[call(\"write\", {\"path\":\"secret.txt\",\"content\":\"x\"})], [call(\"write\", {\"path\":\"ok.txt\",\"content\":\"y\"})], [say(\"done\")]]",
+          "when": "start；subscribe(1)；send(draft \"write two files\", None)；读到 Settled",
+          "then": "日志里两条 ToolResult：第一条 Denied、内容 [Text \"secret.txt is protected\"]；第二条 Ok；work/secret.txt 不存在；work/ok.txt 的内容是 y；状态 Idle"
+        },
+        {
+          "name": "guard_sentence_reaches_next_request",
+          "given": "搭法见此，脚本和 calculator_result_lands_in_log 的一样",
+          "when": "start；subscribe(1)；send(draft \"add 2 and 3\", None)；读到 Settled",
+          "then": "provider.requests() 的两个请求 system 都包含 CONSUMER-EXT-SENTENCE: answer briefly.；第二个请求的 messages 里还带着第一个调用的 ToolResult 结果 [Text \"5\"]"
+        },
+        {
+          "name": "guard_tally_continues_after_reopen",
+          "given": "搭法见此；第一个运行时的脚本 [[call(\"tally\", {})], [call(\"tally\", {})], [say(\"two\")]]；第二个运行时的脚本 [[call(\"tally\", {})], [say(\"three\")]]",
+          "when": "start，发一句，读到 Settled；断言日志里 Custom{owner: \"guard\", kind: \"tally\"} 两条 data[\"n\"] 依次 1、2；drop 会话和运行时，轮询 store.lock(&id) 能拿到再放掉；用新的 JsonlStore、新的 GuardExt、新的运行时 open(\"jsonl\", &id, Overrides::default())，再发一句，读到 Settled",
+          "then": "日志里第 3 条 Custom{owner: \"guard\", kind: \"tally\"} 的 data[\"n\"]==3；最后一个 tally 的 ToolResult 内容是 [Text \"tally 3\"]"
+        },
+        {
+          "name": "calculator_ok_after_reopen",
+          "given": "搭法见此；第一个运行时的脚本 [[say(\"hi\")]]；第二个运行时的脚本 [[call(\"calculator\", {\"op\":\"mul\",\"a\":6,\"b\":7})], [say(\"42\")]]",
+          "when": "start，发一句，读到 Settled；换运行时 open(\"jsonl\", &id, Overrides::default())；再发一句，读到 Settled",
+          "then": "重开后日志里新增一条 ToolResult，Ok，内容 [Text \"42\"]；最后状态 Idle；第二个 provider 的 remaining()==0"
         }
       ],
       "red_cmd": "cargo test -p consumer-check",
