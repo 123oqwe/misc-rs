@@ -88,7 +88,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    grep -rn --include='*.rs' 'extern crate std' crates/agent-kernel/src
    ```
-4. `kernel-lints`：`crates/agent-kernel/src/lib.rs` 里还有 `#![no_std]`、`#![forbid(unsafe_code)]` 和 5 条 clippy `deny`（`clippy::wildcard_enum_match_arm`、`clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::indexing_slicing`）。`#![no_std]`、`#![forbid(unsafe_code)]` 用 `grep -qx '#![no_std]'`、`grep -qx '#![forbid(unsafe_code)]'` 整行查（注释里出现不算）；5 条 clippy `deny` 只在 `#![deny(` 到 `)]` 的块里找：`sed -n '/^#!\[deny($/,/^)\]$/p' crates/agent-kernel/src/lib.rs | grep -qF '<那一条>'`。`lib.rs` 还是 P0-G01 的一行占位时跳过。
+4. `kernel-lints`：`crates/agent-kernel/src/lib.rs` 里还有 `#![no_std]`、`#![forbid(unsafe_code)]` 和 5 条 clippy `deny`（`clippy::wildcard_enum_match_arm`、`clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::indexing_slicing`）。`#![no_std]`、`#![forbid(unsafe_code)]` 用 `grep -qx '#!\[no_std\]'`、`grep -qx '#!\[forbid(unsafe_code)\]'` 整行查（方括号在 BRE 里要转义，脚本里就是这样；注释里出现不算）；5 条 clippy `deny` 只在 `#![deny(` 到 `)]` 的块里找：`sed -n '/^#!\[deny($/,/^)\]$/p' crates/agent-kernel/src/lib.rs | grep -qF '<那一条>'`。`lib.rs` 还是 P0-G01 的一行占位时跳过。
 5. `tools-ext-io`：工具和扩展不直接碰文件系统、不直接起进程，一律经 `Env`。
    ```sh
    grep -rnE --include='*.rs' 'std::fs|tokio::fs|std::process|tokio::process' crates/*/src/tools crates/*/src/ext
