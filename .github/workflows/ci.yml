@@ -4,7 +4,7 @@
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
 # test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。
+# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
@@ -13,7 +13,8 @@
 #     文件还没进主干时这一步跳过，作业照样是绿的（16-ci-and-gates.md#ci-start 写了每一步用哪个文件挡）。
 #   - 需要读分支名和 PR 提交的两项（check_paths.py、check_tdd.py）只在 pull_request 上跑；main 上整个作业跳过。
 #   - main 上的那遍（push）是乐观合并的兜底：合并前不在最新的 main 上重跑，合并之后在这里跑；红了，跑道的第 7 步
-#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑。
+#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑只指 push 到 main：PR 上默认只跑 Linux，
+#     changes 作业说 os=true（改到它列出的路径，或者带 os-matrix 标签）时才跑 macOS、Windows。
 #   - 各 phase 的骨架卡可以改这个文件，只许加这个 phase 要的作业和参数。
 #
 # action 钉到完整的提交 SHA（行尾注释是版本号），2026-12-10 用 gh api 查的：
@@ -258,6 +259,62 @@ jobs:
           sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" cargo test --workspace --locked --offline' \
             sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
 
+  changes:
+    # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
+    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
+    # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
+    # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      os: ${{ steps.detect.outputs.os }}
+    steps:
+      # PR 上检出的是 GitHub 造的合并提交，HEAD^1 是目标分支，git diff HEAD^1 HEAD 就是这个 PR 改的文件。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: detect os-matrix paths
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "not a pull_request: os=true"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name' | grep -qx os-matrix; then
+            echo "label os-matrix: os=true"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          hit=$(git diff --name-only HEAD^1 HEAD -- \
+            ':(glob)crates/*/src/**/os.rs' \
+            ':(glob)crates/*/src/**/os_*.rs' \
+            ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/agent-std/src/env/**' \
+            ':(glob)crates/agent-std/src/store/**' \
+            ':(glob)crates/agent-std/src/ext/mcp/**' \
+            ':(glob)crates/agent-cli/src/os_signals.rs' \
+            ':(glob)install/**' \
+            ':(glob)tools/package.sh' \
+            ':(glob).github/workflows/**' \
+            ':(glob).cargo/config.toml' \
+            ':(glob)rust-toolchain.toml' \
+            ':(glob)Cargo.lock')
+          if [ -n "$hit" ]; then
+            echo "$hit"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "os=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -266,7 +323,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-    steps:
+    steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -369,222 +426,23 @@ jobs:
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
-  # 同一套步骤，跑 macOS / Windows。PR 上跳过：macos-15 按 10x 计费、windows-2025 按 2x。
+  # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
+  # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
   test-macos:
+    needs: changes
     name: test macos-15
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     runs-on: macos-15
     timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      # MCP 的验收测试要 Python 3：先用 runner 自带的（没在真的 CI 上核过，缺了就在这里加 actions/setup-python）。
-      - name: python
-        run: python3 --version || python --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。P0-G01 时四个包只有占位、一个测试都没有：--no-tests=warn 让它照样通过。
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=warn
-      # nextest 不跑文档里的测试，单独跑。
-      - name: cargo test --doc
-        run: cargo test --workspace --doc --locked
-      # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
-      - name: testkit_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/testkit_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
-      - name: os_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/os_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --test os_selfcheck --locked
-      - name: fake_server_selfcheck
-        if: hashFiles('crates/agent-std/tests/fake_server_selfcheck.rs') != ''
-        run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
-
-      # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
-      # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-      # 安装脚本在 P0-G06 进主干，之前这几步跳过。
-
-      # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
-      - name: deploy smoke - package
-        if: hashFiles('install/install.sh') != ''
-        shell: bash
-        run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          exe=openagent
-          case "$host" in *windows*) exe=openagent.exe ;; esac
-          if [ ! -f "target/debug/$exe" ]; then
-            echo "::error::target/debug/$exe not found; run cargo test (or cargo build) before the deploy smoke"
-            exit 1
-          fi
-          bash tools/package.sh "target/debug/$exe" "$host" "$RUNNER_TEMP/smoke-pkg"
-          echo "SMOKE_HOST=$host" >> "$GITHUB_ENV"
-
-      # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
-      #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
-      - name: deploy smoke - install and run (unix)
-        if: hashFiles('install/install.sh') != '' && runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
-          mkdir -p "$OPEN_AGENT_HOME"
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          "$RUNNER_TEMP/smoke-bin/openagent" --version
-          "$RUNNER_TEMP/smoke-bin/openagent" doctor
-
-      # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
-      #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
-      - name: deploy smoke - install and run (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          New-Item -ItemType Directory -Force -Path $env:OPEN_AGENT_HOME | Out-Null
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $bin -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed' }
-          & (Join-Path $bin 'openagent.exe') doctor
-          if ($LASTEXITCODE -ne 0) { throw 'openagent doctor failed' }
-
-      # 4) Windows，照用户的方式再装一次：执行策略设成 Restricted（Windows 客户端机器的默认值），
-      #    安装脚本当作文本执行（和 irm | iex 一样，只是为了传参数写成 scriptblock），不用 -File、不用 Bypass。
-      #    Restricted 不许加载脚本模块（.psm1）：安装脚本要是用了来自脚本模块的命令，这一步会失败。
-      #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
-      #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
-      - name: deploy smoke - install under Restricted policy (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command "if ((Get-ExecutionPolicy) -ne 'Restricted') { Write-Output 'effective execution policy is not Restricted'; exit 2 }; & ([scriptblock]::Create((Get-Content -Raw install\install.ps1))) -From '$pkg' -Dir '$bin' -NoModifyPath; exit `$LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+    steps: *test_steps
 
   test-windows:
+    needs: changes
     name: test windows-2025
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      # MCP 的验收测试要 Python 3：先用 runner 自带的（没在真的 CI 上核过，缺了就在这里加 actions/setup-python）。
-      - name: python
-        run: python3 --version || python --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。P0-G01 时四个包只有占位、一个测试都没有：--no-tests=warn 让它照样通过。
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=warn
-      # nextest 不跑文档里的测试，单独跑。
-      - name: cargo test --doc
-        run: cargo test --workspace --doc --locked
-      # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
-      - name: testkit_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/testkit_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
-      - name: os_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/os_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --test os_selfcheck --locked
-      - name: fake_server_selfcheck
-        if: hashFiles('crates/agent-std/tests/fake_server_selfcheck.rs') != ''
-        run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
-
-      # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
-      # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-      # 安装脚本在 P0-G06 进主干，之前这几步跳过。
-
-      # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
-      - name: deploy smoke - package
-        if: hashFiles('install/install.sh') != ''
-        shell: bash
-        run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          exe=openagent
-          case "$host" in *windows*) exe=openagent.exe ;; esac
-          if [ ! -f "target/debug/$exe" ]; then
-            echo "::error::target/debug/$exe not found; run cargo test (or cargo build) before the deploy smoke"
-            exit 1
-          fi
-          bash tools/package.sh "target/debug/$exe" "$host" "$RUNNER_TEMP/smoke-pkg"
-          echo "SMOKE_HOST=$host" >> "$GITHUB_ENV"
-
-      # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
-      #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
-      - name: deploy smoke - install and run (unix)
-        if: hashFiles('install/install.sh') != '' && runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
-          mkdir -p "$OPEN_AGENT_HOME"
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          "$RUNNER_TEMP/smoke-bin/openagent" --version
-          "$RUNNER_TEMP/smoke-bin/openagent" doctor
-
-      # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
-      #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
-      - name: deploy smoke - install and run (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          New-Item -ItemType Directory -Force -Path $env:OPEN_AGENT_HOME | Out-Null
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $bin -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed' }
-          & (Join-Path $bin 'openagent.exe') doctor
-          if ($LASTEXITCODE -ne 0) { throw 'openagent doctor failed' }
-
-      # 4) Windows，照用户的方式再装一次：执行策略设成 Restricted（Windows 客户端机器的默认值），
-      #    安装脚本当作文本执行（和 irm | iex 一样，只是为了传参数写成 scriptblock），不用 -File、不用 Bypass。
-      #    Restricted 不许加载脚本模块（.psm1）：安装脚本要是用了来自脚本模块的命令，这一步会失败。
-      #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
-      #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
-      - name: deploy smoke - install under Restricted policy (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command "if ((Get-ExecutionPolicy) -ne 'Restricted') { Write-Output 'effective execution policy is not Restricted'; exit 2 }; & ([scriptblock]::Create((Get-Content -Raw install\install.ps1))) -From '$pkg' -Dir '$bin' -NoModifyPath; exit `$LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+    steps: *test_steps
 
   cubic-review:
     # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），

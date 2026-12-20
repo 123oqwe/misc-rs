@@ -1,17 +1,17 @@
 # 16 CI 和门槛
 
 结论：
-- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 13 个作业。13 个作业名就是必过检查的名字（{#ci}）。
+- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 14 个作业，其中 13 个是必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows。
 - 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`；见 {#ci-nightly} 后的手动工作流说明。
-- 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 Linux、macOS、Windows 三个系统上都跑。
+- 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
 - `ci.yml`、`deny.toml`、`tools/check_rails.sh` 的原文在 {#ci-files}。三个文件都没有在 CI 上实跑过。
 
 ## 1 CI 的作业 {#ci}
 
-- 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
-- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
+- 触发：`pull_request`（每个 PR 每次推送）和 `push` 到 `main`（每次合并之后）。没有定时，不用 merge queue。跑道乐观合并（`docs/05-runbook.md` 第 5 节）：PR 的 CI 全绿就合，不在最新的 main 上再跑一遍；`push` 到 `main` 的那遍是兜底，红了跑道停下等它修好（第 1 步不开工，第 7、9 步等）。`push` 的那遍三个系统照样全跑（只指 `push` 到 `main`；PR 上默认只跑 Linux，见下表 `changes` 一行）；`concurrency` 让 main 上同一时刻最多一遍在跑、一遍在等，连着合几个只测最新的那个。
+- 必过检查：下表“什么时候跑”一栏写“每个 PR 都跑”的全部作业名，逐字抄进仓库设置（`docs/05-runbook.md` 1.1 第 4 项）。一共 13 个：`fmt`、`clippy`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`offline`、`test ubuntu-24.04`、`test macos-15`、`test windows-2025`、`cubic-review`。每晚和定时跑的（{#ci-nightly}）不算。`changes` 不是必过检查（下表的“什么时候跑”不写“每个 PR 都跑”），必过检查仍是 13 项。Cubic 自己的检查项 `cubic · AI code reviewer` 不设必过；必过的是 `cubic-review`（作业名保留，避免分支保护改名）：它要求这一版有真正的 Cubic 审查（`cubic-dev-ai[bot]` 在 `commit_id == head` 的 review），且这一版上每条 Cubic 行内评论都有线内回复（修或不修的理由）。Cubic 没审、审查失败、额度失败或没有这一版的审查，`cubic-review` 都红，不许合并。按需触发：`cubic.yaml` 关闭自动审查；12 项非 review checks 全绿后人工评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。分支保护不勾“合并前分支必须是最新的”，不开 merge queue（乐观合并，`docs/05-runbook.md` 1.1 第 5、7、9 项）。私有的 Free 套餐没有分支保护，必过检查拦不住合并，不支持。
 - 跳过的作业、跳过的步骤，GitHub 都算通过：作业整个跳过时状态记成 Success，不挡合并（GitHub 文档 “Using conditions to control job execution”，2026-12-10 查的）。
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟的两步 Windows 专用步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
@@ -28,12 +28,13 @@
 | `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 取自 PR 的分支名 `task/<id>`，`BASE_REF` 是 PR 的目标分支；分支名不是 `task/` 开头的不查 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
 | `offline` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"` | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里 |
+| `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
-| `test macos-15` | 每个 PR 都跑（花费见 {#ci-cost}） | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
-| `test windows-2025` | 每个 PR 都跑 | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
+| `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
+| `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 
-`test` 作业的步骤（三个系统一样，按顺序；后面五步只在对应的文件存在时跑）：
+`test` 作业的步骤（三个系统一样，共用 `ci.yml` 里的 YAML 锚点 `test_steps`，按顺序；后面五步只在对应的文件存在时跑）：
 
 | 步骤名 | 命令原文 | 红了说明什么 |
 |---|---|---|
@@ -185,7 +186,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 - 价钱（GitHub 文档 “Actions runner pricing”，https://docs.github.com/en/billing/reference/actions-runner-pricing ，2026-12-10 查的）：标准 runner 每分钟 Linux 2 核 x64 $0.006，Windows 2 核 x64 $0.010，macOS 3 核或 4 核 $0.062。按 Linux 折算的倍率：Windows 约 1.7 倍，macOS 约 10.3 倍。这一页没有写“倍率”这个词，倍率是按单价算出来的。
 - 私有仓库用套餐里的分钟数，超出按上面的价钱计费。公开仓库用标准 runner 不计费：这一页没写，没核实。
-- 每遍 CI（每个 PR、每次合进 main）三个系统都跑全套测试，没有只跑 Linux、或把 macOS 挪到别处跑的省钱开关（owner 定）。
+- PR 上默认只跑 Linux（`test ubuntu-24.04`）；改到 `changes` 作业列出的跨平台路径、或者带 `os-matrix` 标签时才跑 `test macos-15`、`test windows-2025`。`push` 到 `main` 的那遍三个系统都跑全套测试。按上面两条的倍率，PR 上默认只跑 Linux 就是省分钟的主要开关。
 - 一遍 CI 和各 phase 大概花多少的估算见 `docs/05-runbook.md` 1.5。
 
 ### 1.7 长期保留的 lint 例外 {#lint-exceptions}
@@ -262,7 +263,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 #
 # 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
 # test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。
+# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
 #
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
@@ -271,7 +272,8 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 #     文件还没进主干时这一步跳过，作业照样是绿的（16-ci-and-gates.md#ci-start 写了每一步用哪个文件挡）。
 #   - 需要读分支名和 PR 提交的两项（check_paths.py、check_tdd.py）只在 pull_request 上跑；main 上整个作业跳过。
 #   - main 上的那遍（push）是乐观合并的兜底：合并前不在最新的 main 上重跑，合并之后在这里跑；红了，跑道的第 7 步
-#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑。
+#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑只指 push 到 main：PR 上默认只跑 Linux，
+#     changes 作业说 os=true（改到它列出的路径，或者带 os-matrix 标签）时才跑 macOS、Windows。
 #   - 各 phase 的骨架卡可以改这个文件，只许加这个 phase 要的作业和参数。
 #
 # action 钉到完整的提交 SHA（行尾注释是版本号），2026-12-10 用 gh api 查的：
@@ -516,6 +518,62 @@ jobs:
           sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" cargo test --workspace --locked --offline' \
             sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
 
+  changes:
+    # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
+    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
+    # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
+    # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      os: ${{ steps.detect.outputs.os }}
+    steps:
+      # PR 上检出的是 GitHub 造的合并提交，HEAD^1 是目标分支，git diff HEAD^1 HEAD 就是这个 PR 改的文件。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: detect os-matrix paths
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "not a pull_request: os=true"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name' | grep -qx os-matrix; then
+            echo "label os-matrix: os=true"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          hit=$(git diff --name-only HEAD^1 HEAD -- \
+            ':(glob)crates/*/src/**/os.rs' \
+            ':(glob)crates/*/src/**/os_*.rs' \
+            ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/agent-std/src/env/**' \
+            ':(glob)crates/agent-std/src/store/**' \
+            ':(glob)crates/agent-std/src/ext/mcp/**' \
+            ':(glob)crates/agent-cli/src/os_signals.rs' \
+            ':(glob)install/**' \
+            ':(glob)tools/package.sh' \
+            ':(glob).github/workflows/**' \
+            ':(glob).cargo/config.toml' \
+            ':(glob)rust-toolchain.toml' \
+            ':(glob)Cargo.lock')
+          if [ -n "$hit" ]; then
+            echo "$hit"
+            echo "os=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "os=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -524,7 +582,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-    steps:
+    steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -627,222 +685,23 @@ jobs:
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
 
-  # 同一套步骤，跑 macOS / Windows。PR 上跳过：macos-15 按 10x 计费、windows-2025 按 2x。
+  # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
+  # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
   test-macos:
+    needs: changes
     name: test macos-15
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     runs-on: macos-15
     timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      # MCP 的验收测试要 Python 3：先用 runner 自带的（没在真的 CI 上核过，缺了就在这里加 actions/setup-python）。
-      - name: python
-        run: python3 --version || python --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。P0-G01 时四个包只有占位、一个测试都没有：--no-tests=warn 让它照样通过。
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=warn
-      # nextest 不跑文档里的测试，单独跑。
-      - name: cargo test --doc
-        run: cargo test --workspace --doc --locked
-      # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
-      - name: testkit_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/testkit_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
-      - name: os_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/os_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --test os_selfcheck --locked
-      - name: fake_server_selfcheck
-        if: hashFiles('crates/agent-std/tests/fake_server_selfcheck.rs') != ''
-        run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
-
-      # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
-      # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-      # 安装脚本在 P0-G06 进主干，之前这几步跳过。
-
-      # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
-      - name: deploy smoke - package
-        if: hashFiles('install/install.sh') != ''
-        shell: bash
-        run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          exe=openagent
-          case "$host" in *windows*) exe=openagent.exe ;; esac
-          if [ ! -f "target/debug/$exe" ]; then
-            echo "::error::target/debug/$exe not found; run cargo test (or cargo build) before the deploy smoke"
-            exit 1
-          fi
-          bash tools/package.sh "target/debug/$exe" "$host" "$RUNNER_TEMP/smoke-pkg"
-          echo "SMOKE_HOST=$host" >> "$GITHUB_ENV"
-
-      # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
-      #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
-      - name: deploy smoke - install and run (unix)
-        if: hashFiles('install/install.sh') != '' && runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
-          mkdir -p "$OPEN_AGENT_HOME"
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          "$RUNNER_TEMP/smoke-bin/openagent" --version
-          "$RUNNER_TEMP/smoke-bin/openagent" doctor
-
-      # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
-      #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
-      - name: deploy smoke - install and run (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          New-Item -ItemType Directory -Force -Path $env:OPEN_AGENT_HOME | Out-Null
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $bin -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed' }
-          & (Join-Path $bin 'openagent.exe') doctor
-          if ($LASTEXITCODE -ne 0) { throw 'openagent doctor failed' }
-
-      # 4) Windows，照用户的方式再装一次：执行策略设成 Restricted（Windows 客户端机器的默认值），
-      #    安装脚本当作文本执行（和 irm | iex 一样，只是为了传参数写成 scriptblock），不用 -File、不用 Bypass。
-      #    Restricted 不许加载脚本模块（.psm1）：安装脚本要是用了来自脚本模块的命令，这一步会失败。
-      #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
-      #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
-      - name: deploy smoke - install under Restricted policy (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command "if ((Get-ExecutionPolicy) -ne 'Restricted') { Write-Output 'effective execution policy is not Restricted'; exit 2 }; & ([scriptblock]::Create((Get-Content -Raw install\install.ps1))) -From '$pkg' -Dir '$bin' -NoModifyPath; exit `$LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+    steps: *test_steps
 
   test-windows:
+    needs: changes
     name: test windows-2025
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      # MCP 的验收测试要 Python 3：先用 runner 自带的（没在真的 CI 上核过，缺了就在这里加 actions/setup-python）。
-      - name: python
-        run: python3 --version || python --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。P0-G01 时四个包只有占位、一个测试都没有：--no-tests=warn 让它照样通过。
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=warn
-      # nextest 不跑文档里的测试，单独跑。
-      - name: cargo test --doc
-        run: cargo test --workspace --doc --locked
-      # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
-      - name: testkit_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/testkit_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
-      - name: os_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/os_selfcheck.rs') != ''
-        run: cargo test -p agent-runtime --test os_selfcheck --locked
-      - name: fake_server_selfcheck
-        if: hashFiles('crates/agent-std/tests/fake_server_selfcheck.rs') != ''
-        run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
-
-      # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
-      # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-      # 安装脚本在 P0-G06 进主干，之前这几步跳过。
-
-      # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
-      - name: deploy smoke - package
-        if: hashFiles('install/install.sh') != ''
-        shell: bash
-        run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          exe=openagent
-          case "$host" in *windows*) exe=openagent.exe ;; esac
-          if [ ! -f "target/debug/$exe" ]; then
-            echo "::error::target/debug/$exe not found; run cargo test (or cargo build) before the deploy smoke"
-            exit 1
-          fi
-          bash tools/package.sh "target/debug/$exe" "$host" "$RUNNER_TEMP/smoke-pkg"
-          echo "SMOKE_HOST=$host" >> "$GITHUB_ENV"
-
-      # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
-      #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
-      - name: deploy smoke - install and run (unix)
-        if: hashFiles('install/install.sh') != '' && runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
-          mkdir -p "$OPEN_AGENT_HOME"
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          "$RUNNER_TEMP/smoke-bin/openagent" --version
-          "$RUNNER_TEMP/smoke-bin/openagent" doctor
-
-      # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
-      #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
-      - name: deploy smoke - install and run (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          New-Item -ItemType Directory -Force -Path $env:OPEN_AGENT_HOME | Out-Null
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $bin -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed' }
-          & (Join-Path $bin 'openagent.exe') doctor
-          if ($LASTEXITCODE -ne 0) { throw 'openagent doctor failed' }
-
-      # 4) Windows，照用户的方式再装一次：执行策略设成 Restricted（Windows 客户端机器的默认值），
-      #    安装脚本当作文本执行（和 irm | iex 一样，只是为了传参数写成 scriptblock），不用 -File、不用 Bypass。
-      #    Restricted 不许加载脚本模块（.psm1）：安装脚本要是用了来自脚本模块的命令，这一步会失败。
-      #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
-      #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
-      - name: deploy smoke - install under Restricted policy (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command "if ((Get-ExecutionPolicy) -ne 'Restricted') { Write-Output 'effective execution policy is not Restricted'; exit 2 }; & ([scriptblock]::Create((Get-Content -Raw install\install.ps1))) -From '$pkg' -Dir '$bin' -NoModifyPath; exit `$LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+    steps: *test_steps
 
   cubic-review:
     # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
