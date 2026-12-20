@@ -208,9 +208,9 @@
     },
     {
      "name": "钩子里看得到",
-     "given": "测试自己写的一个扩展，在钩子 1、2、4 里记下 ctx.parent",
+     "given": "测试自己写的一个扩展，在钩子 1、2、3、4 里记下 ctx.parent",
      "when": "子会话跑一轮带一个工具调用",
-     "then": "三个钩子记下的都是 Some(Parent{session: \"p1\", call: \"c3_0\", depth: 1})；根会话记下的都是 None"
+     "then": "四个钩子记下的都是 Some(Parent{session: \"p1\", call: \"c3_0\", depth: 1})；根会话记下的都是 None"
     },
     {
      "name": "重开之后还在",
@@ -285,7 +285,8 @@
     "crates/agent-std/src/tools/ls.rs"
    ],
    "tests": [
-    "crates/agent-std/tests/tools_search.rs"
+    "crates/agent-std/tests/tools_search.rs",
+    "crates/agent-std/tests/os_tools_search.rs"
    ],
    "read": [
     "docs/04-spec/14-phase2.md#search-common",
@@ -359,6 +360,30 @@
      "given": "目录 /work/e 只有 e/sub/f；/work/g 有 a、b、c",
      "when": "ls {\"path\":\"../x\"}",
      "then": "Error，文字 path is outside the allowed roots: ../x（就是 EnvError::OutsideRoot{path: \"../x\"} 的 to_string()）"
+    },
+    {
+     "name": "find 列出指向根外文件的链接",
+     "given": "根外 out.txt 含 main，根里有 link -> out.txt（TempDir 上用 LocalEnv，用 std::os::unix::fs::symlink 建链接）",
+     "when": "find 搜 *（{\"pattern\":\"*\"}）",
+     "then": "Ok，列出 link"
+    },
+    {
+     "name": "find 不跟进目录链接和环",
+     "given": "dirlink 指向含 x.rs 的根外目录，另有 loop -> .（TempDir 上用 LocalEnv，用 std::os::unix::fs::symlink 建链接）",
+     "when": "find 搜 *.rs",
+     "then": "正常返回，且不列出 dirlink/、loop/ 下任何东西"
+    },
+    {
+     "name": "find 起点在根下面也读各级 .gitignore",
+     "given": "根 .gitignore 为 target/，文件 crates/x/a.rs 和 crates/x/target/t.rs",
+     "when": "find 搜 *.rs、path 为 crates",
+     "then": "只返回 crates/x/a.rs"
+    },
+    {
+     "name": "find 起点自己不以点开头被跳过",
+     "given": "文件 .github/ci.yml",
+     "when": "find 搜 *.yml、path 为 .github",
+     "then": "返回 .github/ci.yml"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test tools_search",
@@ -378,7 +403,8 @@
     "crates/agent-std/src/tools/grep.rs"
    ],
    "tests": [
-    "crates/agent-std/tests/tools_grep.rs"
+    "crates/agent-std/tests/tools_grep.rs",
+    "crates/agent-std/tests/os_tools_grep.rs"
    ],
    "after": [
     "P2-S01"
@@ -448,6 +474,18 @@
      "given": "无",
      "when": "grep 的 inspect {\"pattern\":\"a\",\"context\":11}；{\"pattern\":\"a\",\"limit\":0}",
      "then": "依次 Err(\"context must be between 0 and 10\")、Err(\"limit must be between 1 and 1000\")"
+    },
+    {
+     "name": "grep 不读指向根外文件的链接",
+     "given": "根外 out.txt 含 main，根里有 link -> out.txt（TempDir 上用 LocalEnv，用 std::os::unix::fs::symlink 建链接）",
+     "when": "grep 搜 main",
+     "then": "输出是 No matches found"
+    },
+    {
+     "name": "grep 起点是文件时忽略规则不管它",
+     "given": "文件 .env 内容为 K=1",
+     "when": "grep 搜 K、path 为 .env",
+     "then": "返回 .env:1: K=1"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test tools_grep",
@@ -591,8 +629,8 @@
     {
      "name": "扫目录",
      "given": "临时目录 agents/ 里有 b.md（合法）、a.md（合法）、bad name.md、c.md（缺 description）",
-     "when": "scan(dir)",
-     "then": "返回 2 项，名字依次 a、b；路径是 canonicalize 之后的"
+     "when": "scan(dir, &mut warnings)",
+     "then": "返回 2 项，名字依次 a、b；路径是 canonicalize 之后的；warnings 里有 c.md 的一条（role <path> skipped: <parse 的错误原文>），bad name.md 不警告"
     },
     {
      "name": "intro 只有正文",
@@ -866,6 +904,12 @@
      "given": "全局 config.toml 写 packs = [\"a\"]",
      "when": "load",
      "then": "成功（不报 unknown field）；cfg.file.packs == [\"a\"]"
+    },
+    {
+     "name": "坏的角色文件跳过后有警告",
+     "given": "全局 agents/bad.md 含 effort: max",
+     "when": "config::load(standard 的层, None)",
+     "then": "cfg.roles 里没有 bad；cfg.warnings 有一条「role <path> skipped: invalid effort: max (use off, low, medium or high)」"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test config_phase2",
@@ -974,6 +1018,24 @@
      "given": "own_events 里 k1 的 child_started 在 seq 7，child_done 在 seq 9",
      "when": "before_model",
      "then": "返回空"
+    },
+    {
+     "name": "角色的权限档 Deny",
+     "given": "角色 ro，只写 profile: readonly，没有 tools；names.role = Some(ro)",
+     "when": "before_tool，调 write",
+     "then": "Deny，reason 与 readonly 档的 Permissions::before_tool 给出的一字不差"
+    },
+    {
+     "name": "角色的权限档 Ask",
+     "given": "角色 dflt，只写 profile: default，没有 tools；names.role = Some(dflt)",
+     "when": "before_tool，调 bash",
+     "then": "Ask，reason 是 default 档的 Permissions::before_tool 给的"
+    },
+    {
+     "name": "两个角色的权限档合并",
+     "given": "角色 a、b 都只写 profile: default、没有 tools；names.role = Some(a/b)",
+     "when": "before_tool，调 bash",
+     "then": "Ask，reason 为两份 reason 用 \"; \" 连起来"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test agents",
@@ -1041,7 +1103,7 @@
      "name": "子会话的配置",
      "given": "真运行时 + MemStore + FixedIds（子会话编号 k1）；父会话 limits.max_cost_micros = 1000，已花 200，names.tools = [bash, read]",
      "when": "父会话的模型调 agent {\"role\":\"reviewer\",\"task\":\"t\"}",
-     "then": "k1 的 SessionStarted：parent {session: <父>, call: <这次调用>, depth: 1}；limits.max_cost_micros = 200；names.role = \"reviewer\"；names.tools = [\"read\"]；子会话的 ask 是 Deny"
+     "then": "k1 的 SessionStarted：parent {session: <父>, call: <这次调用>, depth: 1}；limits.max_cost_micros = 200；names.role = \"reviewer\"；names.tools = [\"read\"]"
     },
     {
      "name": "只读角色的子会话不带 mcp",
@@ -1051,9 +1113,9 @@
     },
     {
      "name": "子会话沿用父会话的只读根",
-     "given": "真运行时 + MemStore + FixedIds（子会话编号 k1）；registry 里 \"local\" 这个 EnvFactory 换成先把收到的 ro_roots 记进 Arc<Mutex<Vec<Vec<PathBuf>>>>、再建 MemEnv::with_ro_roots(<收到的 root>, <收到的 ro_roots>) 的版本；父会话 root = /w，SessionConfig.ro_roots = [/w/.open-agent]，names.tools 有 write；子会话的假模型第一条回答调 write {\"path\": \".open-agent/x\", \"content\": \"y\"}，第二条回答文字 done",
-     "when": "父会话的模型调 agent {\"task\":\"t\"}，等父会话停稳",
-     "then": "工厂被调两次，收到的 ro_roots 依次是 [/w/.open-agent]（父会话）、[/w/.open-agent]（k1）；k1 日志里那次 write 的 ToolResult 是 Error，内容一个 Text 块 path is in a read-only root: .open-agent/x（闸门第 3 步解析路径时 Env 回 ReadOnly，05-runtime-driver.md#gate）；MemEnv 里没有 /w/.open-agent/x；这次 agent 调用的结果 Ok，第一个块是 done"
+     "given": "真运行时 + MemStore + FixedIds（子会话编号 k1）；registry 里 \"local\" 这个 EnvFactory 换成先把收到的 ro_roots 记进 Arc<Mutex<Vec<Vec<PathBuf>>>>、再建 MemEnv::with_ro_roots(<收到的 root>, <收到的 ro_roots>) 的版本；父会话 root = /w，SessionConfig.ro_roots = [/w/.open-agent]，names.tools 有 write；子会话的假模型第一条回答调 write {\"path\": \".open-agent/x\", \"content\": \"y\"}，第二条回答文字 done；第一次调用停稳后，父模型再调 agent，resume 为 k1 并带 task，k1 的模型重复写 .open-agent/x",
+     "when": "父会话的模型调 agent {\"task\":\"t\"}，等父会话停稳；第二次 agent 调用再等父会话停稳",
+     "then": "工厂被调三次，收到的 ro_roots 依次是 [/w/.open-agent]（父会话）、[/w/.open-agent]（k1）、[/w/.open-agent]（恢复后的 k1，参数含 [/w/.open-agent]）；k1 日志里那次 write 的 ToolResult 是 Error，内容一个 Text 块 path is in a read-only root: .open-agent/x（闸门第 3 步解析路径时 Env 回 ReadOnly，05-runtime-driver.md#gate）；MemEnv 里没有 /w/.open-agent/x；这次 agent 调用的结果 Ok，第一个块是 done；第二条 ToolResult 为 Error，内容 path is in a read-only root: .open-agent/x"
     },
     {
      "name": "正常的结果",
@@ -1095,7 +1157,7 @@
      "name": "别人的会话",
      "given": "k9 不是这个父会话的子会话",
      "when": "调 agent {\"resume\":\"k9\"}",
-     "then": "Error，文字 session 'k9' is not a sub-agent of this session"
+     "then": "Error，文字 session 'k9' is not a sub-agent of this session；返回 Error 后测试自己 runtime.open(<store>, k9, Overrides::default()) 应当成功（不是 Locked），做法同「future 被丢掉也关」"
     },
     {
      "name": "续跑碰到 Locked",
@@ -1108,6 +1170,42 @@
      "given": "父会话的 RuntimeOptions.abort_grace_ms = 0；子会话的假模型一直不回",
      "when": "对父会话 cancel(Now)，之后最多等 5 秒（真实时间，每 50 毫秒试一次）",
      "then": "测试自己 runtime.open(<store>, k1, Overrides::default()) 在 5 秒内成功（守卫关掉了 k1，不是 Locked）；重开后 k1 的 status() 是 Interrupted（cause 是 Crashed 或 Cancelled，看取消先到还是关先到）"
+    },
+    {
+     "name": "子会话的角色链",
+     "given": "lead 的 tools 是 agent, read, grep, find, ls（含 agent，否则父会话的 agent 调用在钩子 2 的角色链上就被拒成 tool 'agent' is not allowed for role 'lead'）；父会话 SessionStarted 的 names.tools = [read, grep, find, ls]、names.role 为 Some(lead)（9.3 第 5 步的子集检查比的是父会话的 names.tools）；reviewer 照 8.1 的例子",
+     "when": "父会话的模型调 agent，role 为 reviewer，task 为 t",
+     "then": "子会话 SessionStarted 的 names.role == lead/reviewer"
+    },
+    {
+     "name": "子会话的角色链只有父会话角色",
+     "given": "同用例 `子会话的角色链` 的 given",
+     "when": "父会话的模型调 agent，只给 task t",
+     "then": "子会话 SessionStarted 的 names.role == lead"
+    },
+    {
+     "name": "子会话的 ask 是 Deny",
+     "given": "没有 role，父会话 names.tools 为 [bash, read]，profile 为 default；子会话的模型先调 bash 再答 done",
+     "when": "父会话的模型调 agent {\"task\":\"t\"}，等父会话停稳",
+     "then": "子会话里 bash 的 ToolResult 含「approval is not available in this session」；agent 结果为 Ok，第一个块是 done"
+    },
+    {
+     "name": "父会话调高预算后的子会话预算",
+     "given": "父会话 max_cost_micros = 1000，已花 1000，再以 Budget{limits: max_cost_micros = 5000} 恢复",
+     "when": "调 agent，task 为 t",
+     "then": "子会话 limits.max_cost_micros == (5000 - 1000) / 4 = 1000"
+    },
+    {
+     "name": "子会话第一条消息带角色介绍",
+     "given": "角色表有 reviewer（8.1 的例子，intro(&reviewer) 为 Some）；真运行时 + MemStore + FixedIds（子会话编号 k1）",
+     "when": "父会话的模型调 agent，role 为 reviewer，task 为 t",
+     "then": "k1 的第一条 Inbound 的 content == [Text(intro(&reviewer).unwrap()), Text(t)]"
+    },
+    {
+     "name": "子会话第一条消息没有角色介绍",
+     "given": "角色表有 reviewer；真运行时 + MemStore + FixedIds（子会话编号 k1）",
+     "when": "父会话的模型调 agent，只给 task t",
+     "then": "k1 的第一条 Inbound 的 content == [Text(t)]"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test agent_tool",
@@ -1297,6 +1395,18 @@
      "given": "临时目录 T；<T>/p/pack.toml 是 \"name = \\\"p\\\"\\nversion = \\\"1\\\"\\ndescription = \\\"d\\\"\\n\"；<T>/p/agents/reviewer.md 是 14-phase2.md 8.1 的例子；全局目录里没有配置文件，也没有 agents/",
      "when": "openagent --pack <T>/p list roles",
      "then": "退出码 0；stderr 是空的；stdout == \"reviewer  pack p <P>  Reviews a change for bugs and missing tests; does not edit files.\\n\"，<P> 是 agent_runtime::os::real_path(&<T>/p/agents/reviewer.md) 转成的字符串（来源的写法 pack <name> <path> 见 14-phase2.md 16.2 第 9 条，由 P2-G01 加）"
+    },
+    {
+     "name": "包的 skills 在会话只读根里",
+     "given": "<T>/p 是个包，含 skills/s1/SKILL.md",
+     "when": "跑 openagent --pack <T>/p -p hi --json，假模型脚本第一轮调 read 读 real_path(<T>/p/skills/s1/SKILL.md)，第二轮答 ok",
+     "then": "read 的 ToolResult 为 Ok 且含文件正文"
+    },
+    {
+     "name": "doctor 和 open 都认 grep、find、ls、agent 的权限档",
+     "given": "<home>/profiles/p.toml 是 \"[[rule]]\\ntools = [\\\"grep\\\", \\\"agent\\\"]\\nverdict = \\\"allow\\\"\\n\"（TOML 不能写成一行）；<home>/config.toml 另加一行 profile = \"p\"（doctor 的 profile 那一项只查 cfg.file.profile 点名的档，没写就查 default）；models.toml 和假模型照 11-cli.md#cli-tests-fake",
+     "when": "跑 openagent doctor --json 和 openagent -p hi",
+     "then": "doctor --json 里 name 为 profile 的那项 status 是 ok、detail 是 p；openagent -p hi 退出码 0（不用 --profile，走 config.toml 的 profile）"
     }
    ],
    "red_cmd": "cargo test -p agent-cli --test phase2_flags",
@@ -1662,13 +1772,13 @@
      "name": "Phase 2 的测试",
      "given": "主干",
      "when": "CI 全套",
-     "then": "tools_search、tools_grep、tools_keyed、roles、commands、packs、config_phase2、agents、agent_tool、parent_field、golden_parent、phase2_flags、phase2_send、session_close、a8_subagents_kill 都绿"
+     "then": "tools_search、os_tools_search、tools_grep、os_tools_grep、tools_keyed、roles、commands、packs、config_phase2、agents、agent_tool、parent_field、golden_parent、phase2_flags、phase2_send、session_close、a8_subagents_kill 都绿"
     },
     {
      "name": "子会话越权被拒",
      "given": "agents、agent_tool 两个测试",
      "when": "CI",
-     "then": "角色的工具、角色的权限档、深度、并发四种拒绝的用例都绿；agent_tool 的 子会话沿用父会话的只读根（子会话写父会话只读根里的 /w/.open-agent/x 得到 ReadOnly）也绿"
+     "then": "角色的工具、角色的权限档（点名的用例 `角色的权限档 Deny` 是 profile 拒绝）、深度、并发四种拒绝的用例都绿；agent_tool 的 子会话沿用父会话的只读根（子会话写父会话只读根里的 /w/.open-agent/x 得到 ReadOnly）也绿；agent_tool 的恢复后子会话只读根一条（第二次恢复的 k1 工厂参数含 [/w/.open-agent]，重复写 .open-agent/x 得到 path is in a read-only root: .open-agent/x）也绿"
     },
     {
      "name": "成绩表",
