@@ -391,8 +391,8 @@ fn generate() {
         );
         let last_usage = events
             .iter()
-            .filter(|event| body_type(event) == "Usage")
-            .next_back()
+            .rev()
+            .find(|event| body_type(event) == "Usage")
             .expect("a Usage event");
         assert_eq!(
             last_usage["body"]["context_window"], 128000,
