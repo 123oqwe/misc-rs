@@ -268,6 +268,7 @@ fn run_sh_agents() {
     for needle in [
         "for name in $agent; do",
         r#"case "$name" in"#,
+        "openagent|pi|none) ;;",
         "--profile evals",
         r#"printf 'default = "allow"\n'"#,
         "--provider deepseek",

@@ -266,7 +266,10 @@ for dir in "$suite_dir"/*/; do
     if [ "$one_agent" = none ]; then
       exit_arg=null
     fi
-    write_row "$name" "$one_agent" "$run_no" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out"
+    if ! write_row "$name" "$one_agent" "$run_no" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out"; then
+      echo "cannot write $out" >&2
+      exit 1
+    fi
     if [ "$count" -gt 1 ]; then
       if [ "$run_pass" -eq 1 ]; then
         echo 1 >> "$results/count.$idx.$name"
