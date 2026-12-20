@@ -127,6 +127,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 栏杆 `kernel-deps`、`preserve-order`、`kernel-no-std`、`tools-ext-io`、`os-only`、`no-ruling-refs`、`no-design-paths`、`no-cfg-test` | `rails` | P0-G01 | 不挡 |
 | 栏杆 `kernel-lints` | `rails` | P0-G02 | 脚本里：`crates/agent-kernel/src/lib.rs` 还是一行占位就跳过 |
 | 栏杆 `frozen-stubs` | `rails` | P0-G05 | 脚本里：`docs/tasks/frozen.json` 不在就跳过 |
+| `shellcheck`、`actionlint` | `rails` | P1-X15 | 不挡 |
 | `spec_include.py --check`、`check_elision.py` | `docs` | P0-G01 | 不挡 |
 | `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | 不挡 |
 | `check_paths.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
@@ -134,6 +135,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 参考模型三步 | `model` | P0-G05 | 不挡 |
 | 断网测试 | `offline` | P0-G01 | 不挡 |
 | `cargo nextest`、`cargo test --doc` | `test`（三个系统） | P0-G01 | 不挡 |
+| `check_required_tests.py` | `test`（Linux） | P1-X15 | 不挡（只在 Linux 上跑） |
 | `testkit_selfcheck` | `test`（三个系统） | P0-G01 起对着占位空跑（0 个测试）；真的测试从 P0-G03 起 | 不挡 |
 | `os_selfcheck` | `test`（三个系统） | P0-G03 | 不挡 |
 | `fake_server_selfcheck` | `test`（三个系统） | P0-G01 起对着占位空跑（0 个测试）；真的测试从 P0-G04 起 | 不挡 |
