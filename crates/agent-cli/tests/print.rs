@@ -431,3 +431,18 @@ fn sessions_year_end() {
     let metas = [meta("z9", 4102444799999, "/z")];
     assert_eq!(sessions(&metas), "z9  2099-12-31T23:59:59Z  /z\n");
 }
+
+#[test]
+fn approval_prompt_escapes_control_characters() {
+    let text = approval_prompt(
+        &call("c3_0"),
+        "write",
+        &json!({"path": "a\u{7f}b\u{9b}c"}),
+        "write needs approval",
+    );
+    assert!(
+        text.chars().all(|c| c == '\n' || !c.is_control()),
+        "control characters reached the approval prompt: {text:?}"
+    );
+    assert!(text.contains("a\\u{7f}b\\u{9b}c"), "{text:?}");
+}

@@ -984,3 +984,76 @@ async fn subscribe_mid_flight() {
         .any(|l| l == "input rejected ModelFailed: Stale"));
     assert_eq!(fake.remaining(), 0);
 }
+
+/// 丢掉最后一个会话句柄时还有在途的工具：驱动等它做完，结果照样落盘。
+#[tokio::test]
+async fn dropped_session_keeps_in_flight_tool() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    ctx.provider = provider(vec![
+        FakeReply::Respond {
+            deltas: vec![],
+            response: agent_runtime::ModelResponse {
+                content: vec![Block::ToolCall {
+                    id: CallId("c3_0".to_string()),
+                    name: "t".to_string(),
+                    args: json!({}),
+                    raw: None,
+                }],
+                stop: StopReason::ToolUse,
+                served_by: "fake".to_string(),
+                usage: fake_usage(),
+            },
+        },
+        respond_reply("ok"),
+    ]);
+    let (emit, _log) = emitter();
+    let tool = Arc::new(FakeTool::new(
+        "t",
+        json!({}),
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "t".to_string(),
+        }),
+        vec![FakeRun {
+            progress: (0..1000).map(|i| format!("p{i}")).collect(),
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("r")],
+                    labels: Labels::new(),
+                },
+            },
+        }],
+    ));
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "t".to_string(),
+        ToolSlot {
+            tool: tool.clone(),
+            emit,
+        },
+    )]));
+
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    session.send(user_msg("hi"), None).await.unwrap();
+    wait_until(|| !tool.runs().is_empty()).await;
+    drop(session);
+
+    let mut logged = false;
+    for _ in 0..100_000 {
+        let log = store.read(&s1(), 1).await.unwrap();
+        let done = log.iter().any(|e| match &e.body {
+            EventBody::ToolResult { call, .. } => call.0 == "c3_0",
+            _ => false,
+        });
+        if done {
+            logged = true;
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(logged, "the in-flight tool's result never reached the log");
+}

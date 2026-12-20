@@ -534,3 +534,56 @@ async fn append_after_lock_truncates() {
     );
     drop(guard);
 }
+
+/// 一条事件，里面的工具参数嵌套 127 层（模型给的参数解析得出来的最深）。
+fn deep_event() -> Event {
+    let mut args = serde_json::json!(0);
+    for _ in 0..127 {
+        args = serde_json::Value::Array(vec![args]);
+    }
+    let mut event = e2();
+    event.seq = 3;
+    event.body = EventBody::AssistantMessage {
+        content: vec![agent_runtime::Block::ToolCall {
+            id: agent_runtime::CallId("c3_0".into()),
+            name: "t".into(),
+            args,
+            raw: None,
+        }],
+        stop: agent_runtime::StopReason::ToolUse,
+        model: "m".into(),
+        upto: 2,
+        labels: Default::default(),
+    };
+    event
+}
+
+/// 存进去的就得读得回来：存不下就报错、日志不变。
+#[tokio::test]
+async fn deep_args_read_back() {
+    let temp = TempDir::new("deep-args");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let store = JsonlStore::new(dir.join("sessions"), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let guard = store.lock(&s1).await.expect("lock");
+    store
+        .append(&s1, 0, &[e1(), e2()])
+        .await
+        .expect("append first batch");
+    let appended = store.append(&s1, 2, &[deep_event()]).await;
+    let back = store
+        .read(&s1, 1)
+        .await
+        .expect("the log stays readable after any append");
+    if appended.is_ok() {
+        assert_eq!(
+            back,
+            vec![e1(), e2(), deep_event()],
+            "append accepted a line it cannot read back"
+        );
+    } else {
+        assert_eq!(back, vec![e1(), e2()], "a rejected append leaves the log unchanged");
+    }
+    drop(guard);
+}
