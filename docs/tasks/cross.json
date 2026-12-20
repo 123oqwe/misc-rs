@@ -1720,10 +1720,22 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_195",
-          "given": "这张卡的逐条用例写在 issue #195 里",
-          "when": "做 #195 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "run_sh_writes_jsonl_fields",
+          "given": "evals/run.sh 全文",
+          "when": "读全文，查每个 JSONL 字段名以加双引号的形式出现",
+          "then": "全文含 task、agent、run、exit、timed_out、check、seconds、cost_micros、model_calls、tool_calls、input_tokens、output_tokens、provider_error、outside_changes 的双引号字样"
+        },
+        {
+          "name": "allowed_changes_lists_every_task",
+          "given": "evals/allowed_changes.txt 的文字",
+          "when": "按行拆开，取每行第一个词",
+          "then": "正好 20 行，第一个词依次等于 TASKS，每行至少有一个文件名"
+        },
+        {
+          "name": "run_sh_agents",
+          "given": "evals/run.sh 全文",
+          "when": "读全文，查逐个名字检查 EVAL_AGENT 和调用 pi、openagent 的必需字样",
+          "then": "全文含 for name in $agent; do、case \"$name\" in、--profile evals、printf 'default = \"allow\"\\n'、--provider deepseek、--tools read,bash,edit,write、PI_OFFLINE=1、model=${EVAL_MODEL:-deepseek-flash}、runs=${EVAL_RUNS:-3}"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test nightly_workflow --test evals_layout",
