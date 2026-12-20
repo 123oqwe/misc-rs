@@ -743,12 +743,12 @@ async fn abort_tool_grace_unknown() {
         match next_update(&mut stream).await {
             Some(Ok(Update::Event { event })) => {
                 if let EventBody::ToolResult {
-            call,
-            status,
-            content,
-            ..
-        } = &event.body
-        {
+                    call,
+                    status,
+                    content,
+                    ..
+                } = &event.body
+                {
                     assert_eq!(call.0, "c3_0");
                     assert_eq!(status, &ResultStatus::Unknown);
                     assert_eq!(
