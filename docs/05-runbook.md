@@ -99,7 +99,7 @@ GH_TOKEN=<机器账号的细粒度令牌>
 - 跑道循环（第 6 节）每取一张卡之前读一遍它：`set -a; . /etc/openagent-lanes.env; set +a`；改了这个文件不用重启循环。删掉一行不会清掉已经读进来的值：要撤掉一项，把它写成空值（`lane.sh` 把空值当没设、用默认值；例如 `LANE_STRONG_MODEL=`，跑道就不再做 strong 卡）。
 - `tools/lane.sh` 起 pi 时用 `env -u GH_TOKEN -u GITHUB_TOKEN` 去掉 GitHub 令牌，模型拿不到它。
 - 已知缺口：`DEEPSEEK_API_KEY` 必须给 pi，pi 的 bash 子进程也继承它，模型能读到。办法：这把 key 只给跑道用、设消费上限、定期换。
-- 原仓库不保存任何公共/owner 的模型 API key：`DEEPSEEK_API_KEY` 不在原仓库 Actions secrets，`G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 不在原仓库 `g1-manual` environment，`NIGHTLY_LIVE` 也不在原仓库设置。要跑真模型测试的人请用自己的 key：本地设同名环境变量跑；要在 GitHub Actions 跑就 fork，在自己的 fork 里配置自己的 secrets/environment/variable（见 1.1 第 13 项）。这样每个人花自己的额度，原仓库没有任何共享 key；跑道上的模型也拿不到任何模型 API key。
+- 原仓库不保存任何公共/owner 的模型 API key：`DEEPSEEK_API_KEY` 不在原仓库 Actions secrets，`G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 不在原仓库 `g1-manual` environment，`NIGHTLY_LIVE` 也不在原仓库设置。要跑真模型测试的人请用自己的 key：本地设同名环境变量跑；要在 GitHub Actions 跑就 fork，在自己的 fork 里配置自己的 secrets/environment/variable（见 1.1 第 13 项）。这样每个人花自己的额度，原仓库没有任何共享 key。注意：执行机跑道上的 pi 子进程仍会继承 `/etc/openagent-lanes.env` 里的 `DEEPSEEK_API_KEY`（见上一条），那是执行机自己的 key，不是原仓库的共享 key。
 - pi 的配置目录用 `~/.lane-pi`（`PI_CODING_AGENT_DIR`），和个人的 `~/.pi/agent` 分开。里面不放 `AGENTS.md`、扩展、技能、`settings.json`。
 - 其余配置全是 `tools/lane.sh` 开头列的环境变量，见 3.4；要改的也写进这个文件。不写进来的：`LANE_DIR`、`CARGO_TARGET_DIR`（每条跑道各一个：循环按跑道号设 `LANE_DIR`，编译目录默认在它下面）和 `LANE_FROM_STEP`（人工接着跑一张卡时临时给）；写进来会让 8 条跑道共用一个目录，或者每张卡都从中间开始。
 
