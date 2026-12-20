@@ -2098,7 +2098,23 @@
       "size": "L",
       "owns": [],
       "tests": [
-        "crates/agent-cli/tests/compat_v0_1_0.rs"
+        "crates/agent-cli/tests/compat_v0_1_0.rs",
+        "crates/agent-cli/tests/data/compat/v0.1.0/compacted/compacted.blobs/077158111e095e8ee7361eb8b309b86d7b33b96c209bb3b612d75a6ba8a1bae6",
+        "crates/agent-cli/tests/data/compat/v0.1.0/compacted/compacted.blobs/1c43156145d8e90c87e0557cc53bde21ce101be97d6fbce79d1fae9bb58bd02f",
+        "crates/agent-cli/tests/data/compat/v0.1.0/compacted/compacted.jsonl",
+        "crates/agent-cli/tests/data/compat/v0.1.0/completed/completed.blobs/077158111e095e8ee7361eb8b309b86d7b33b96c209bb3b612d75a6ba8a1bae6",
+        "crates/agent-cli/tests/data/compat/v0.1.0/completed/completed.blobs/1c43156145d8e90c87e0557cc53bde21ce101be97d6fbce79d1fae9bb58bd02f",
+        "crates/agent-cli/tests/data/compat/v0.1.0/completed/completed.jsonl",
+        "crates/agent-cli/tests/data/compat/v0.1.0/interrupted/interrupted.blobs/077158111e095e8ee7361eb8b309b86d7b33b96c209bb3b612d75a6ba8a1bae6",
+        "crates/agent-cli/tests/data/compat/v0.1.0/interrupted/interrupted.blobs/1c43156145d8e90c87e0557cc53bde21ce101be97d6fbce79d1fae9bb58bd02f",
+        "crates/agent-cli/tests/data/compat/v0.1.0/interrupted/interrupted.jsonl",
+        "crates/agent-cli/tests/data/compat/v0.1.0/waiting-approval/waiting-approval.blobs/077158111e095e8ee7361eb8b309b86d7b33b96c209bb3b612d75a6ba8a1bae6",
+        "crates/agent-cli/tests/data/compat/v0.1.0/waiting-approval/waiting-approval.blobs/1c43156145d8e90c87e0557cc53bde21ce101be97d6fbce79d1fae9bb58bd02f",
+        "crates/agent-cli/tests/data/compat/v0.1.0/waiting-approval/waiting-approval.jsonl",
+        "crates/agent-cli/tests/data/compat/v0.1.0/with-blobs/with-blobs.blobs/077158111e095e8ee7361eb8b309b86d7b33b96c209bb3b612d75a6ba8a1bae6",
+        "crates/agent-cli/tests/data/compat/v0.1.0/with-blobs/with-blobs.blobs/1c43156145d8e90c87e0557cc53bde21ce101be97d6fbce79d1fae9bb58bd02f",
+        "crates/agent-cli/tests/data/compat/v0.1.0/with-blobs/with-blobs.blobs/7a62e481c41f555352930feb61d703eb7b6225a82815d9aadf3dcc1e5f34b2ac",
+        "crates/agent-cli/tests/data/compat/v0.1.0/with-blobs/with-blobs.jsonl"
       ],
       "read": [
         "docs/04-spec/08-std-store-env.md#jsonl-line",
@@ -2112,6 +2128,48 @@
           "given": "设了 OA_COMPAT_GEN 和 OA_BIN（v0.1.0 的 openagent 二进制路径）；没设 OA_COMPAT_GEN 时直接通过",
           "when": "用 OA_BIN 起 openagent 生成 completed、waiting-approval、interrupted、compacted、with-blobs 五个场景，并把会话日志和内容块复制到 OA_COMPAT_GEN",
           "then": "completed 退出码 0、日志没有 Suspended；waiting-approval 退出码 2、日志有 Suspended{reason=Approval}、out.txt 不存在；interrupted 日志恰好 1 条 ToolStarted、没有 ToolResult；compacted 两次退出码 0、1 条 Compacted、最后一条 Usage 的 context_window 是 128000、脚本正好用完；with-blobs 退出码 0、with-blobs.blobs 至少 1 个文件；复制出的日志里项目根换成 {ROOT}"
+        },
+        {
+          "name": "completed_resumes_with_old_tool_result",
+          "given": "completed 场景样本（{ROOT} 已换成本机项目根）；服务器脚本是 text_turn(again)；work/notes.txt 不用放",
+          "when": "跑 --resume completed -p \"once more\"",
+          "then": "退出码 0；服务器恰好收到 1 个请求，requests[0].body_text 里有 hello-v010；日志最后两条是 AssistantMessage（文字 again）和 Usage；Inbound 一共 2 条；ToolStarted、ToolResult 各仍是 1 条"
+        },
+        {
+          "name": "waiting_approval_approves_once",
+          "given": "waiting-approval 场景样本；服务器脚本是 text_turn(written)；work/ 是空的",
+          "when": "从 fixture 日志里取 Suspended{reason: Approval} 那条的 seq 为 s，跑 --resume waiting-approval --approve s",
+          "then": "退出码 0；work/out.txt 内容恰好是 x；日志里 ToolStarted 恰好 1 条、ToolResult 恰好 1 条且 status 是 Ok；有 1 条 Resumed 且 cause.type 是 Approval、cause.of 是 s；服务器恰好收到 1 个请求"
+        },
+        {
+          "name": "interrupted_continue_records_unknown",
+          "given": "interrupted 场景样本；服务器脚本是 text_turn(recovered)；work/marker.txt 事先写成 started 加一个换行",
+          "when": "跑 --resume interrupted --continue，退出码 7 就隔 100 毫秒重试，最多 50 次",
+          "then": "退出码 0；日志里 ToolStarted 仍是 1 条、ToolResult 恰好 1 条且 status 是 Unknown；work/marker.txt 去掉 \\r 后恰好是 started 加一个换行；日志最后两条是 AssistantMessage（文字 recovered）和 Usage；服务器恰好收到 1 个请求"
+        },
+        {
+          "name": "compacted_keeps_summary_not_old_text",
+          "given": "compacted 场景样本（window 128000）；服务器脚本是 text_turn(third)",
+          "when": "跑 --resume compacted -p \"three\"",
+          "then": "退出码 0；服务器恰好收到 1 个请求，requests[0].body_text 里有 MARK-SUMMARY 且没有 MARK-OLD-Q1；日志里 Compacted 仍是 1 条、没有新增"
+        },
+        {
+          "name": "with_blobs_keeps_image_in_request",
+          "given": "with-blobs 场景样本（含 .blobs/）；models.toml 的 fake 条目改成 anthropic 协议、caps.images 是 true；服务器脚本是 anthropic_text_turn(seen again)",
+          "when": "跑 --resume with-blobs -p \"again\"",
+          "then": "退出码 0；服务器恰好收到 1 个请求，requests[0].body_text 里有 \"media_type\":\"image/png\" 和用同一个 PNG 常量编出来的完整 base64；日志里 ToolResult 的 Image 块引用的 hash 对应文件在 home/sessions/with-blobs.blobs/ 里还在"
+        },
+        {
+          "name": "unsupported_version_rejected",
+          "given": "completed 场景样本；把 home/sessions/completed.jsonl 最后一行里第一个 {\"v\":1,\"seq\": 换成 {\"v\":2,\"seq\":",
+          "when": "跑 --resume completed -p \"x\"",
+          "then": "退出码 1；stderr 恰好是 openagent: the session log has version 2, newer than this program supports; upgrade openagent；日志字节和改完写进去的一样；服务器收到 0 个请求"
+        },
+        {
+          "name": "cost_accumulates_across_versions",
+          "given": "completed 场景样本；服务器脚本是 text_turn(again)；先把 fixture 日志里所有 Usage 的 cost_micros 加起来为 before",
+          "when": "跑 --resume completed -p \"once more\"",
+          "then": "退出码 0；续跑后所有 Usage 的 cost_micros 之和等于 before 加 10；新加的那条 Usage 的 cost_micros 是 10"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test compat_v0_1_0",
