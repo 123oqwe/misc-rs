@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,9 +15,9 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     Block, CallId, CallInfo, CancelMode, Clock, Concurrency, EffectClass, Event, EventBody,
-    ExtSlot, InboundDraft, Labels, Names, Origin, Reject, ResultStatus, ResumeCause, Seq,
-    SessionId, Status, StopReason, Store, ToolOutcome, ToolSlot, Update, Usage, WriterLock,
-    LOG_VERSION,
+    ExtSlot, InboundDraft, Json, Labels, Names, Origin, Reject, ResultStatus, ResumeCause, Seq,
+    SessionId, Status, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot, ToolSpec, Update,
+    Usage, WriterLock, LOG_VERSION,
 };
 
 /// 会话编号。
@@ -171,6 +172,83 @@ fn respond_reply(text: &str) -> FakeReply {
     FakeReply::Respond {
         deltas: vec![],
         response: respond(text),
+    }
+}
+
+struct BarrierTool {
+    barrier: Arc<tokio::sync::Barrier>,
+}
+
+#[async_trait::async_trait]
+impl Tool for BarrierTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "t".to_string(),
+            description: "t".to_string(),
+            parameters: json!({}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<CallInfo, String> {
+        Ok(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "t".to_string(),
+        })
+    }
+
+    async fn run(&self, _ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        match tokio::time::timeout(Duration::from_secs(3), self.barrier.wait()).await {
+            Ok(_) => ToolOutcome::Ok {
+                content: vec![text("r")],
+                labels: Labels::new(),
+            },
+            Err(_) => ToolOutcome::Error {
+                content: vec![text("barrier timeout")],
+            },
+        }
+    }
+}
+
+struct CounterTool {
+    current: Arc<AtomicUsize>,
+    max: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl Tool for CounterTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "w".to_string(),
+            description: "w".to_string(),
+            parameters: json!({}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, args: &Json) -> Result<CallInfo, String> {
+        let p = args["p"].as_str().unwrap_or("").to_string();
+        Ok(CallInfo {
+            concurrency: Concurrency::Keyed { key: p },
+            effect: EffectClass::LocalWrite,
+            paths: Vec::new(),
+            summary: "w".to_string(),
+        })
+    }
+
+    async fn run(&self, _ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        let now = self.current.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max.fetch_max(now, Ordering::SeqCst);
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        self.current.fetch_sub(1, Ordering::SeqCst);
+        ToolOutcome::Ok {
+            content: vec![text("r")],
+            labels: Labels::new(),
+        }
     }
 }
 
@@ -1025,5 +1103,195 @@ async fn subscribe_mid_flight() {
         .lines()
         .iter()
         .any(|l| l == "input rejected ModelFailed: Stale"));
+    assert_eq!(fake.remaining(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shared_calls_run_concurrently() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(vec![
+        FakeReply::Respond {
+            deltas: vec![],
+            response: agent_runtime::ModelResponse {
+                content: vec![
+                    Block::ToolCall {
+                        id: CallId("c3_0".to_string()),
+                        name: "t".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("c3_1".to_string()),
+                        name: "t".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("c3_2".to_string()),
+                        name: "t".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                ],
+                stop: StopReason::ToolUse,
+                served_by: "fake".to_string(),
+                usage: fake_usage(),
+            },
+        },
+        respond_reply("ok"),
+    ]);
+    ctx.provider = fake.clone();
+    let (emit, _log) = emitter();
+    let tool = Arc::new(BarrierTool {
+        barrier: Arc::new(tokio::sync::Barrier::new(3)),
+    });
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "t".to_string(),
+        ToolSlot {
+            tool,
+            emit,
+        },
+    )]));
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert_eq!(status, Status::Idle);
+
+    let log = store.read(&s1(), 1).await.unwrap();
+    let results: Vec<&Event> = log
+        .iter()
+        .filter(|event| matches!(&event.body, EventBody::ToolResult { .. }))
+        .collect();
+    assert_eq!(results.len(), 3);
+    for event in &log {
+        if let EventBody::ToolResult { status, content, .. } = &event.body {
+            assert_eq!(status, &ResultStatus::Ok);
+            assert_eq!(content, &vec![text("r")]);
+            assert!(!content
+                .iter()
+                .any(|block| matches!(block, Block::Text { text } if text == "barrier timeout")));
+        }
+    }
+    assert_eq!(fake.remaining(), 0);
+}
+
+#[tokio::test]
+async fn same_key_calls_never_overlap() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(vec![
+        FakeReply::Respond {
+            deltas: vec![],
+            response: agent_runtime::ModelResponse {
+                content: vec![
+                    Block::ToolCall {
+                        id: CallId("c3_0".to_string()),
+                        name: "w".to_string(),
+                        args: json!({"p": "f.txt"}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("c3_1".to_string()),
+                        name: "w".to_string(),
+                        args: json!({"p": "f.txt"}),
+                        raw: None,
+                    },
+                ],
+                stop: StopReason::ToolUse,
+                served_by: "fake".to_string(),
+                usage: fake_usage(),
+            },
+        },
+        respond_reply("ok"),
+    ]);
+    ctx.provider = fake.clone();
+    let (emit, _log) = emitter();
+    let current = Arc::new(AtomicUsize::new(0));
+    let max = Arc::new(AtomicUsize::new(0));
+    let tool = Arc::new(CounterTool {
+        current: current.clone(),
+        max: max.clone(),
+    });
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "w".to_string(),
+        ToolSlot {
+            tool,
+            emit,
+        },
+    )]));
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert_eq!(status, Status::Idle);
+    assert_eq!(max.load(Ordering::SeqCst), 1);
+
+    let log = store.read(&s1(), 1).await.unwrap();
+    let mut results = 0;
+    for event in &log {
+        if let EventBody::ToolResult { status, .. } = &event.body {
+            results += 1;
+            assert_eq!(status, &ResultStatus::Ok);
+        }
+    }
+    assert_eq!(results, 2);
+    assert_eq!(fake.remaining(), 0);
+}
+
+#[tokio::test]
+async fn different_key_calls_overlap() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let fake = provider(vec![
+        FakeReply::Respond {
+            deltas: vec![],
+            response: agent_runtime::ModelResponse {
+                content: vec![
+                    Block::ToolCall {
+                        id: CallId("c3_0".to_string()),
+                        name: "w".to_string(),
+                        args: json!({"p": "f.txt"}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("c3_1".to_string()),
+                        name: "w".to_string(),
+                        args: json!({"p": "g.txt"}),
+                        raw: None,
+                    },
+                ],
+                stop: StopReason::ToolUse,
+                served_by: "fake".to_string(),
+                usage: fake_usage(),
+            },
+        },
+        respond_reply("ok"),
+    ]);
+    ctx.provider = fake.clone();
+    let (emit, _log) = emitter();
+    let current = Arc::new(AtomicUsize::new(0));
+    let max = Arc::new(AtomicUsize::new(0));
+    let tool = Arc::new(CounterTool {
+        current: current.clone(),
+        max: max.clone(),
+    });
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "w".to_string(),
+        ToolSlot {
+            tool,
+            emit,
+        },
+    )]));
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert_eq!(status, Status::Idle);
+    assert_eq!(max.load(Ordering::SeqCst), 2);
     assert_eq!(fake.remaining(), 0);
 }

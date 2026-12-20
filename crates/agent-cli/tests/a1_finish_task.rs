@@ -185,8 +185,54 @@ fn a1_finish_task() {
         requests[1].body_text
     );
 
-    // 用例：one_read_ok —— 日志里这个 read 调用正好一条 ToolStarted、一条 ToolResult，status 是 Ok。
     let events = events_of(&env);
+
+    // 用例：tool_message_matches_call —— 第二个请求里助手 tool_calls[0].id 和最后一条 tool 消息的 tool_call_id 都等于日志里的调用编号，content 是 hello。
+    let call = events
+        .iter()
+        .find_map(|event| {
+            if event["body"]["type"] != "AssistantMessage" {
+                return None;
+            }
+            event["body"]["content"].as_array()?.iter().find_map(|block| {
+                if block["type"] == "ToolCall" {
+                    block["id"].as_str().map(str::to_string)
+                } else {
+                    None
+                }
+            })
+        })
+        .expect("tool_message_matches_call: a ToolCall block in the log");
+    let messages = requests[1].body["messages"]
+        .as_array()
+        .expect("tool_message_matches_call: messages is an array");
+    let assistant = messages
+        .iter()
+        .find(|message| {
+            message["role"] == "assistant" && message.get("tool_calls").is_some()
+        })
+        .expect("tool_message_matches_call: an assistant message with tool_calls");
+    assert_eq!(
+        assistant["tool_calls"][0]["id"], call,
+        "tool_message_matches_call: assistant tool_calls[0].id equals the call id"
+    );
+    let last = messages
+        .last()
+        .expect("tool_message_matches_call: a last message");
+    assert_eq!(
+        last["role"], "tool",
+        "tool_message_matches_call: last message role is tool"
+    );
+    assert_eq!(
+        last["tool_call_id"], call,
+        "tool_message_matches_call: last message tool_call_id equals the call id"
+    );
+    assert_eq!(
+        last["content"], "hello",
+        "tool_message_matches_call: tool message content is hello"
+    );
+
+    // 用例：one_read_ok —— 日志里这个 read 调用正好一条 ToolStarted、一条 ToolResult，status 是 Ok。
     let started: Vec<&Value> = events
         .iter()
         .filter(|event| event["body"]["type"] == "ToolStarted")

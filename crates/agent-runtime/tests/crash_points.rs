@@ -1399,3 +1399,111 @@ async fn after_model_switch() {
     assert_eq!(requests[0].model, "m2");
     assert_eq!(session.status(), Status::Idle);
 }
+
+#[tokio::test]
+async fn approval_decision_not_persisted() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_calls_reply(&["t"]),
+        text_reply("done"),
+    ]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let t = fake_tool("t", "t", vec![return_run("r")]);
+    let e1 = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            verdict: Some(Verdict::Ask {
+                reason: "check".to_string(),
+            }),
+            ..FixturePlan::default()
+        },
+    ));
+    let mut registry = base_registry(store.clone(), provider.clone());
+    registry
+        .tools
+        .add("t", t.clone() as Arc<dyn Tool>, code())
+        .unwrap();
+    registry.extensions.add("e1", e1.clone(), code()).unwrap();
+    let rt = build_runtime(registry, default_models(), clock.clone());
+    let mut cfg = base_cfg();
+    cfg.names.tools = vec!["t".to_string()];
+    cfg.names.extensions = vec!["e1".to_string()];
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("hi"), None).await.unwrap();
+    let status = read_to_settled(&mut stream).await;
+    let s = match status {
+        Status::Suspended {
+            reason: agent_runtime::SuspendKind::Approval { of },
+        } => of,
+        other => panic!("expected Approval suspension, got {other:?}"),
+    };
+    assert!(t.runs().is_empty());
+
+    store.fail_append(1);
+    let resumed = session
+        .resume(ResumeCause::Approval {
+            of: s,
+            decisions: vec![CallDecision {
+                call: CallId("c4_0".to_string()),
+                decision: Decision::Approve { edited_args: None },
+            }],
+        })
+        .await;
+    assert!(resumed.is_err(), "resume should fail: {resumed:?}");
+    assert!(t.runs().is_empty());
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(seqs(&log), vec![1, 2, 3, 4, 5, 6]);
+    assert!(matches!(log[5].body, EventBody::Suspended { .. }));
+
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+
+    let mut registry2 = base_registry(store.clone(), provider.clone());
+    registry2
+        .tools
+        .add("t", t.clone() as Arc<dyn Tool>, code())
+        .unwrap();
+    registry2
+        .extensions
+        .add(
+            "e1",
+            e1.clone() as Arc<dyn agent_runtime::Extension>,
+            code(),
+        )
+        .unwrap();
+    let rt2 = build_runtime(registry2, default_models(), clock);
+    let session2 = rt2.open("mem", &s1(), Overrides::default()).await.unwrap();
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(seqs(&log), vec![1, 2, 3, 4, 5, 6, 7]);
+    assert!(matches!(log[6].body, EventBody::Custom { .. }));
+    assert_eq!(
+        session2.status(),
+        Status::Suspended {
+            reason: agent_runtime::SuspendKind::Approval { of: s },
+        }
+    );
+
+    let mut stream2 = session2.subscribe(1);
+    session2
+        .resume(ResumeCause::Approval {
+            of: s,
+            decisions: vec![CallDecision {
+                call: CallId("c4_0".to_string()),
+                decision: Decision::Approve { edited_args: None },
+            }],
+        })
+        .await
+        .unwrap();
+    assert_eq!(read_to_settled(&mut stream2).await, Status::Idle);
+    assert_eq!(t.runs().len(), 1);
+    let log = store.read(&s1(), 1).await.unwrap();
+    let c4_0 = seqs_where(&log, |b| match b {
+        EventBody::ToolStarted { call, .. } | EventBody::ToolResult { call, .. } => {
+            call.0 == "c4_0"
+        }
+        _ => false,
+    });
+    assert_eq!(c4_0.len(), 2);
+}

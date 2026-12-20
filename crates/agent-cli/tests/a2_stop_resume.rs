@@ -305,5 +305,20 @@ async fn a2_stop_resume() {
 
     // one_new_request：第二个服务器正好收到 1 个请求。
     assert_eq!(server2.requests().len(), 1, "one_new_request");
+
+    // original_input_once：第二个服务器收到的请求里，role 是 user 且 content 是 start 的消息恰好 1 条。
+    let messages = server2.requests()[0].body["messages"]
+        .as_array()
+        .expect("original_input_once: messages is an array");
+    let original = messages
+        .iter()
+        .filter(|message| {
+            message["role"] == "user" && message["content"].as_str() == Some("start")
+        })
+        .count();
+    assert_eq!(
+        original, 1,
+        "original_input_once: exactly one user message with content start"
+    );
     server2.stop().assert_script_exactly_used();
 }

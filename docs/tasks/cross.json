@@ -2030,10 +2030,46 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_220",
-          "given": "这张卡的逐条用例写在 issue #220 里",
-          "when": "做 #220 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "tool_message_matches_call",
+          "given": "`crates/agent-cli/tests/a1_finish_task.rs` 的 `a1_finish_task`：`notes.txt` 内容 `hello`，假模型脚本是读 `notes.txt` 的一轮和回 `done` 的一轮，命令是 `-p read notes.txt --session-id a1`",
+          "when": "从日志里取 `AssistantMessage` 的 `ToolCall` 块的 `id` 记为 `call`，再看第二个请求 `requests[1].body[\"messages\"]`",
+          "then": "有 `role` 是 `assistant` 且带 `tool_calls` 的消息，`tool_calls[0].id == call`；最后一条消息 `role == \"tool\"`、`tool_call_id == call`、`content == \"hello\"`；断言消息以 `tool_message_matches_call: ` 起头"
+        },
+        {
+          "name": "original_input_once",
+          "given": "`crates/agent-cli/tests/a2_stop_resume.rs` 的 `a2_stop_resume`：第一段用 `-p start --session-id a2` 后立刻取消，第二段换假模型服务器后跑 `--resume a2 --continue`",
+          "when": "看第二个服务器收到的 `server2.requests()[0].body[\"messages\"]`",
+          "then": "`role == \"user\"` 且 `content` 等于 `\"start\"` 的消息恰好 1 条；断言消息以 `original_input_once: ` 起头"
+        },
+        {
+          "name": "shared_calls_run_concurrently",
+          "given": "`crates/agent-runtime/tests/driver.rs`：假模型第一次回三个 `Block::ToolCall`（`c3_0`、`c3_1`、`c3_2`，工具名 `t`，参数 `{}`），第二次回 `ok`；工具表放 `BarrierTool{ barrier: Arc::new(Barrier::new(3)) }`",
+          "when": "`spawn_session` 后 `send` 再 `read_to_settled`（`multi_thread`，4 个工作线程）",
+          "then": "落盘恰好 3 条 `ToolResult`，每条 `status == Ok`、内容 `r`、没有 `barrier timeout`；三个调用真的同时跑，屏障等齐"
+        },
+        {
+          "name": "same_key_calls_never_overlap",
+          "given": "`crates/agent-runtime/tests/driver.rs`：假模型第一次回两个 `w` 调用，参数都是 `{\"p\":\"f.txt\"}`，第二次回 `ok`；工具表放 `CounterTool`",
+          "when": "`spawn_session` 后 `send` 再 `read_to_settled`",
+          "then": "`max.load(SeqCst) == 1`，两条 `ToolResult` 状态都是 `Ok`"
+        },
+        {
+          "name": "different_key_calls_overlap",
+          "given": "`crates/agent-runtime/tests/driver.rs`：假模型第一次回两个 `w` 调用，参数分别是 `{\"p\":\"f.txt\"}` 和 `{\"p\":\"g.txt\"}`，第二次回 `ok`；工具表放 `CounterTool`",
+          "when": "`spawn_session` 后 `send` 再 `read_to_settled`",
+          "then": "`max.load(SeqCst) == 2`"
+        },
+        {
+          "name": "approval_decision_not_persisted",
+          "given": "`crates/agent-runtime/tests/crash_points.rs`：`FixtureExt` 返回 `Verdict::Ask`、`fake_tool(\"t\", \"t\", vec![return_run(\"r\")])`，读到 `Status::Suspended{reason: SuspendKind::Approval{of: s}}` 且 `t.runs()` 为空",
+          "when": "`store.fail_append(1)`，调 `session.resume(ResumeCause::Approval{of: s, decisions: [Approve c4_0]})`；之后丢掉会话和运行时、等锁释放、用 `registry2` 重开 `s1` 再看日志与状态，并再调一次同样参数的 `resume` 读到 `read_to_settled`",
+          "then": "失败的 `resume` 返回 `Err`，`t.runs()` 为空，`seqs` 是 `[1, 2, 3, 4, 5, 6]` 且最后一条是 `Suspended`；重开后 `seqs` 是 `[1, 2, 3, 4, 5, 6, 7]`、`log[6]` 是 `Custom`、状态仍是 `Suspended{reason: SuspendKind::Approval{of: s}}`；再批准后读到 `Idle`，`t.runs().len() == 1`，`c4_0` 的 `ToolStarted` 和 `ToolResult` 各 1 条（`seqs_where` 的 `len() == 2`）"
+        },
+        {
+          "name": "multi_step_with_tool_error",
+          "given": "`crates/agent-cli/tests/multi_step_tool_error.rs`：工作目录有 `a.txt` 内容 `alpha\\n`、`c.txt` 内容 `gamma\\n`，没有 `b.txt`；`config.toml` 写 `model = \"fake\"`、`profile = \"ms\"`，`<home>/profiles/ms.toml` 写 `default = \"allow\"`；假模型脚本五个 turn：read `a.txt`、read `b.txt`、read `c.txt`、write `out.txt` 内容 `alpha\\ngamma\\n`、text `all done`",
+          "when": "跑 `openagent -p \"merge a and c into out.txt\" --session-id ms1`",
+          "then": "退出码 0；服务器收到 5 个请求；`out.txt` 等于 `alpha\\ngamma\\n`；日志 4 条 `ToolResult` 状态依次是 `Ok`、`Error`、`Ok`、`Ok`，第 2 条 `content` 里的文字非空记为 `err_text`；第 3 个请求里 `role == \"tool\"` 的消息有 2 条且第 2 条 `content == err_text`；日志最后两条是 `AssistantMessage`（一块 `Text`，文字 `all done`）和 `Usage`；断言消息以 `multi_step_with_tool_error: ` 起头"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test multi_step_tool_error && cargo test -p agent-runtime --features testkit --test driver --test crash_points",
