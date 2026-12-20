@@ -104,8 +104,10 @@ enum ApprovalResult {
 }
 
 fn strip_line_ending(text: &str) -> &str {
-    let text = text.strip_suffix('\n').unwrap_or(text);
-    text.strip_suffix('\r').unwrap_or(text)
+    match text.strip_suffix('\n') {
+        Some(text) => text.strip_suffix('\r').unwrap_or(text),
+        None => text,
+    }
 }
 
 fn print_budget_hint(feed: &mut Feed, id: &SessionId, kind: BudgetKind) {
