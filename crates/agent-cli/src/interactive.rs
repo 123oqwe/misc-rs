@@ -51,16 +51,19 @@ pub async fn run(mut feed: Feed) -> Exit {
             PromptResult::Again => {}
             PromptResult::Line(line) => {
                 let before = feed.status().clone();
+                let was_stopping = feed.stopping();
                 if let Err(failure) = feed.send(&line).await {
                     failure.write(&mut *feed.sink().err);
                     return failure.exit;
                 }
-                if matches!(
-                    before,
-                    Status::Suspended {
-                        reason: SuspendKind::Paused
-                    } | Status::Interrupted { .. }
-                ) {
+                if (was_stopping || !feed.stopping())
+                    && matches!(
+                        before,
+                        Status::Suspended {
+                            reason: SuspendKind::Paused
+                        } | Status::Interrupted { .. }
+                    )
+                {
                     if let Err(failure) = feed.resume(ResumeCause::Continue).await {
                         failure.write(&mut *feed.sink().err);
                         return failure.exit;
@@ -174,7 +177,11 @@ async fn approval(feed: &mut Feed, reader: &mut BufReader<Stdin>, of: Seq) -> Ap
                 LineRead::Bytes(bytes) => {
                     let line = match std::str::from_utf8(&bytes) {
                         Ok(text) => strip_line_ending(text),
-                        Err(_) => continue,
+                        Err(_) => {
+                            Failure::new("input is not valid UTF-8", Exit::Usage)
+                                .write(&mut *feed.sink().err);
+                            continue;
+                        }
                     };
                     match yes_no(line) {
                         Some(value) => break value,
