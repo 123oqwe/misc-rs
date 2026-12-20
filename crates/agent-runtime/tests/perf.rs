@@ -563,8 +563,7 @@ async fn driver_sessions() {
     };
     const TURNS: usize = 50;
     for &sessions in counts {
-        let start = Instant::now();
-        let mut handles = Vec::new();
+        let mut prepared = Vec::new();
         for i in 0..sessions {
             let id = SessionId(format!("s{i}"));
             let (store, lock, clock, mut ctx) = setup(id.clone()).await;
@@ -575,8 +574,16 @@ async fn driver_sessions() {
             let session = spawn_session(ctx, lock, Some(started), vec![], clock)
                 .await
                 .unwrap();
+            let stream = session.subscribe(1);
+            prepared.push((session, stream, store, id));
+        }
+        let barrier = Arc::new(tokio::sync::Barrier::new(sessions));
+        let start = Instant::now();
+        let mut handles = Vec::new();
+        for (session, mut stream, store, id) in prepared {
+            let barrier = barrier.clone();
             handles.push(tokio::spawn(async move {
-                let mut stream = session.subscribe(1);
+                barrier.wait().await;
                 let mut lat = Vec::with_capacity(TURNS);
                 for _ in 0..TURNS {
                     let t = Instant::now();
