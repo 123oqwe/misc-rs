@@ -1009,6 +1009,32 @@ jobs:
             if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw "user data changed: $path" }
           }
 
+      # 9) 装好的程序真的能干活：用装进 smoke-bin 的二进制跑一遍 A1。
+      - name: deploy smoke - run A1 with installed binary (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          version=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
+          case "$version" in
+            "openagent "*) ;;
+            *) echo "::error::smoke-bin version does not start with openagent: $version"; exit 1 ;;
+          esac
+          OA_BIN="$RUNNER_TEMP/smoke-bin/openagent" cargo nextest run -p agent-cli --test a1_finish_task --locked
+
+      - name: deploy smoke - run A1 with installed binary (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
+          $env:OA_BIN = Join-Path $bin 'openagent.exe'
+          $version = (& $env:OA_BIN --version | Out-String).Trim()
+          $code = $LASTEXITCODE
+          if ($code -ne 0 -or -not $version.StartsWith('openagent ')) {
+            throw "smoke-bin version does not start with openagent: $version"
+          }
+          cargo nextest run -p agent-cli --test a1_finish_task --locked
+          if ($LASTEXITCODE -ne 0) { throw 'a1_finish_task with the installed binary failed' }
+
       # 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：只在 Linux 上跑 quick 档，先只报数。
       - name: perf
         if: runner.os == 'Linux'

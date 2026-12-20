@@ -8,8 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use agent_std::testkit::{FakeModelServer, FakeTurn};
 use serde_json::Value;
 
-/// 编出来的程序。
-const BIN: &str = env!("CARGO_BIN_EXE_openagent");
+/// 测试用的程序：设了 OA_BIN 就用它，没设就是 cargo 编出来的。
+fn bin() -> String {
+    std::env::var("OA_BIN").unwrap_or_else(|_| env!("CARGO_BIN_EXE_openagent").to_string())
+}
 
 /// 本进程里已经建过几个临时目录（拼进名字，免得重名）。
 static TEMP_COUNT: AtomicU32 = AtomicU32::new(0);
@@ -97,7 +99,7 @@ fn write_config(env: &Env, model: &str) {
 
 /// 起一次 `openagent`，等它退出。
 fn spawn(env: &Env, args: &[&str]) -> Output {
-    Command::new(BIN)
+    Command::new(bin())
         .args(args)
         .current_dir(&env.work)
         .env("OPEN_AGENT_HOME", &env.home)
