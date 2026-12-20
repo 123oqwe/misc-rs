@@ -108,6 +108,13 @@ fn spawn(env: &Env, args: &[&str]) -> Output {
         .expect("run openagent")
 }
 
+/// stdout 的文字，去掉 `\r`。
+fn stdout_of(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone())
+        .expect("stdout is UTF-8")
+        .replace('\r', "")
+}
+
 /// stderr 的文字，去掉 `\r`。
 fn stderr_of(output: &Output) -> String {
     String::from_utf8(output.stderr.clone())
@@ -254,6 +261,21 @@ fn a4_parallel_reads_one_file() {
         stderr.lines().any(|line| line.starts_with(prefix)),
         "stops_for_approval: stderr has a `waiting for approval at seq S;` line; stderr: {stderr}"
     );
+    let stdout = stdout_of(&output);
+    let prompts: Vec<&str> = stdout.split("[approval] call ").skip(1).collect();
+    assert_eq!(
+        prompts.len(),
+        2,
+        "stops_for_approval: exactly two approval prompts; stdout: {stdout}"
+    );
+    let (first_a, _) = five_calls(&read_events(&env));
+    for i in 0..3 {
+        let call = format!("c{first_a}_{i}");
+        assert!(
+            prompts.iter().all(|prompt| !prompt.contains(&call)),
+            "stops_for_approval: read call {call} must not appear in approval prompts; stdout: {stdout}"
+        );
+    }
     let s: u64 = stderr
         .lines()
         .find(|line| line.starts_with(prefix))
