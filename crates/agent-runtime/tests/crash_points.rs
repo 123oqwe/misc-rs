@@ -14,8 +14,8 @@ use agent_runtime::testkit::{
     FixedIds, FixtureExt, FixturePlan, MemEnv, MemStore,
 };
 use agent_runtime::{
-    AskMode, Block, CallDecision, CallError, CallId, CallInfo, CancelMode, Caps, Compat,
-    Concurrency, Decision, EffectClass, Env, EnvError, Event, EventBody, InboundDraft,
+    AskMode, BlobMeta, BlobRead, Block, CallDecision, CallError, CallId, CallInfo, CancelMode, Caps,
+    Compat, Concurrency, Decision, EffectClass, Env, EnvError, Event, EventBody, InboundDraft,
     InterruptCause, Json, KeyRef, Labels, Limits, ModelEntry, ModelResponse, Names, Origin,
     Overrides, Price, Registry, ResultStatus, ResumeCause, Runtime, RuntimeError, RuntimeOptions,
     RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, Status, StopCause,
@@ -831,6 +831,18 @@ async fn after_tool_started_with_blob() {
         }
         big.push_str(&format!("line {i}"));
     }
+    let probe = MemStore::new();
+    probe.create(&s1()).await.unwrap();
+    let blob = probe
+        .put_blob(
+            &s1(),
+            big.as_bytes(),
+            BlobMeta {
+                media_type: "text/plain".to_string(),
+            },
+        )
+        .await
+        .unwrap();
     let store = Arc::new(MemStore::new());
     let provider = Arc::new(FakeProvider::new(vec![
         tool_calls_reply(&["t"]),
@@ -868,6 +880,10 @@ async fn after_tool_started_with_blob() {
         &e.body,
         EventBody::ToolResult { call, .. } if call.0 == "c4_0"
     )));
+    assert_eq!(
+        store.get_blob(&s1(), &blob, None).await.unwrap(),
+        BlobRead::Bytes(big.as_bytes().to_vec())
+    );
 
     drop(session);
     drop_runtime(rt);

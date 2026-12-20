@@ -17,8 +17,9 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     Access, AskMode, Block, CallDecision, CallId, CallInfo, CancelSource, Concurrency, Decision,
-    Effect, EffectClass, EffectCtx, Env, EnvError, Event, EventBody, ExtSlot, Input, Labels,
-    PathAccess, ResumeCause, Seq, StopReason, Store, ToolSlot, Verdict, LOG_VERSION,
+    Effect, EffectClass, EffectCtx, Env, EnvError, Event, EventBody, ExtSlot, Input, Json, Labels,
+    PathAccess, ResumeCause, Seq, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot,
+    ToolSpec, Verdict, LOG_VERSION,
 };
 
 /// 用例 1 的调用：`t` 报一个 `Read` 的 `a.txt`，摘要是 `read a.txt`。
@@ -31,6 +32,44 @@ fn case1_info() -> CallInfo {
             access: Access::Read,
         }],
         summary: "read a.txt".to_string(),
+    }
+}
+
+/// 按参数给出不同 `inspect` 结果的工具：`a.txt` 只读，`b.txt` 写。
+struct ArgsTool;
+
+#[async_trait::async_trait]
+impl Tool for ArgsTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "t".to_string(),
+            description: "t".to_string(),
+            parameters: json!({}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, args: &Json) -> Result<CallInfo, String> {
+        match args["p"].as_str() {
+            Some("a.txt") => Ok(case1_info()),
+            Some("b.txt") => Ok(CallInfo {
+                concurrency: Concurrency::Exclusive,
+                effect: EffectClass::LocalWrite,
+                paths: vec![PathAccess {
+                    path: "b.txt".to_string(),
+                    access: Access::Write,
+                }],
+                summary: "write b.txt".to_string(),
+            }),
+            _ => Err("bad args".to_string()),
+        }
+    }
+
+    async fn run(&self, _ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        ToolOutcome::Ok {
+            content: vec![],
+            labels: Labels::new(),
+        }
     }
 }
 
@@ -778,12 +817,75 @@ async fn edited_args_reinspect() {
     ctx.tools = Arc::new(BTreeMap::from([(
         "t".to_string(),
         ToolSlot {
-            tool: Arc::new(FakeTool::new(
-                "t",
-                json!({}),
-                FakeInspect::Info(case1_info()),
-                Vec::new(),
-            )),
+            tool: Arc::new(ArgsTool),
+            emit: emit.clone(),
+        },
+    )]));
+    let e1 = Arc::new(FixtureExt::new("e1", FixturePlan::default()));
+    ctx.extensions = Arc::new(vec![ExtSlot {
+        name: "e1".to_string(),
+        ext: e1.clone(),
+        timeout_ms: 30000,
+    }]);
+    let expected = ctx.env.resolve("b.txt", Access::Write).unwrap();
+    let result = gate(
+        ctx,
+        Effect::Gate {
+            epoch: 3,
+            calls: vec![CallId("c3_0".to_string())],
+            approved: vec![CallId("c3_0".to_string())],
+        },
+    )
+    .await;
+    let outcomes = match result {
+        Input::Gated { epoch: 3, outcomes } => outcomes,
+        other => panic!("expected Gated epoch 3, got {other:?}"),
+    };
+    assert_eq!(outcomes.len(), 1);
+    let info = match &outcomes[0].outcome {
+        GateOutcome::Allow { info, .. } => info,
+        other => panic!("expected Allow, got {other:?}"),
+    };
+    assert_eq!(info.summary, "write b.txt");
+    assert_eq!(info.effect, EffectClass::LocalWrite);
+    let expected_paths = vec![PathAccess {
+        path: expected.to_str().unwrap().to_string(),
+        access: Access::Write,
+    }];
+    assert_eq!(info.paths, expected_paths);
+    assert_eq!(e1.tool_views()[0].args, json!({"p": "b.txt"}));
+    assert_eq!(e1.tool_views()[0].info.paths, expected_paths);
+}
+
+#[tokio::test]
+async fn edited_args_none_uses_original() {
+    let (emit, _log) = emitter();
+    let mut ctx = effect_ctx(env(), store());
+    ctx.log = Arc::new(vec![
+        assistant(
+            3,
+            StopReason::ToolUse,
+            vec![tool_call("c3_0", "t", json!({"p": "a.txt"}), None)],
+        ),
+        Event {
+            v: LOG_VERSION,
+            seq: 4,
+            at_ms: 1_004,
+            body: EventBody::Resumed {
+                cause: ResumeCause::Approval {
+                    of: 4,
+                    decisions: vec![CallDecision {
+                        call: CallId("c3_0".to_string()),
+                        decision: Decision::Approve { edited_args: None },
+                    }],
+                },
+            },
+        },
+    ]);
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "t".to_string(),
+        ToolSlot {
+            tool: Arc::new(ArgsTool),
             emit: emit.clone(),
         },
     )]));
@@ -802,10 +904,18 @@ async fn edited_args_reinspect() {
         },
     )
     .await;
-    assert!(
-        matches!(result, Input::Gated { epoch: 3, outcomes } if matches!(&outcomes[0].outcome, GateOutcome::Allow { .. }))
-    );
-    assert_eq!(e1.tool_views()[0].args, json!({"p": "b.txt"}));
+    let outcomes = match result {
+        Input::Gated { epoch: 3, outcomes } => outcomes,
+        other => panic!("expected Gated epoch 3, got {other:?}"),
+    };
+    assert_eq!(outcomes.len(), 1);
+    let info = match &outcomes[0].outcome {
+        GateOutcome::Allow { info, .. } => info,
+        other => panic!("expected Allow, got {other:?}"),
+    };
+    assert_eq!(info.summary, "read a.txt");
+    assert_eq!(info.effect, EffectClass::ReadOnly);
+    assert_eq!(e1.tool_views()[0].args, json!({"p": "a.txt"}));
 }
 
 #[tokio::test(start_paused = true)]
