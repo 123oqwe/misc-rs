@@ -17,9 +17,9 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     truncate, BlobRead, Block, CallDecision, CallId, CallInfo, CancelSource, Concurrency,
-    ContentSource, Decision, Effect, EffectClass, EffectCtx, Env, Event, EventBody, ExtSlot, Input,
-    Labels, Progress, ResumeCause, Seq, SessionId, StopReason, Store, ToolOutcome, ToolSlot,
-    TruncateMode, Update, Usage, LOG_VERSION,
+    ContentSource, Decision, Effect, EffectClass, EffectCtx, Env, Event, EventBody, ExtError,
+    ExtSlot, Extension, HookCtx, Input, Labels, Progress, ResumeCause, Seq, SessionId, StopReason,
+    Store, ToolOutcome, ToolSlot, TruncateMode, Update, Usage, LOG_VERSION,
 };
 
 /// 根目录是 `/w` 的假 Env。
@@ -399,6 +399,128 @@ async fn blob_quota() {
             call: CallId("c3_0".to_string()),
             outcome: ToolOutcome::Error {
                 content: vec![text("the session's blob quota (10 bytes) is used up")],
+            },
+            usage: None,
+        }
+    );
+    assert_eq!(tool.remaining(), 0);
+}
+
+#[tokio::test]
+async fn before_persist_chain_feeds_next_ext() {
+    let script = || {
+        vec![FakeRun {
+            progress: Vec::new(),
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("secret"), text("x")],
+                    labels: Labels::new(),
+                },
+            },
+        }]
+    };
+    let redactor = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            redact: true,
+            ..FixturePlan::default()
+        },
+    ));
+    let second = Arc::new(FixtureExt::new("e2", FixturePlan::default()));
+    let (mut ctx, tool) = exec_ctx_with_tool(script());
+    ctx.extensions = Arc::new(vec![
+        ExtSlot {
+            name: "e1".to_string(),
+            ext: redactor,
+            timeout_ms: 30000,
+        },
+        ExtSlot {
+            name: "e2".to_string(),
+            ext: second.clone(),
+            timeout_ms: 30000,
+        },
+    ]);
+    let result = exec(
+        ctx,
+        Effect::Exec {
+            call: CallId("c3_0".to_string()),
+        },
+    )
+    .await;
+    let Input::ToolDone {
+        outcome: ToolOutcome::Ok { content, .. },
+        ..
+    } = &result
+    else {
+        panic!("expected ToolDone Ok, got {result:?}");
+    };
+    let redacted = vec![
+        Block::Gone {
+            reason: agent_runtime::GoneReason::Redacted,
+        },
+        Block::Gone {
+            reason: agent_runtime::GoneReason::Redacted,
+        },
+    ];
+    assert_eq!(content, &redacted);
+    assert_eq!(second.persist_inputs().len(), 1);
+    assert_eq!(second.persist_inputs()[0].1, redacted);
+    assert_eq!(tool.remaining(), 0);
+}
+
+/// `before_persist` 里 panic 的扩展（`before_persist_panic_withholds` 用）。
+struct PanicBeforePersist;
+
+#[async_trait::async_trait]
+impl Extension for PanicBeforePersist {
+    fn name(&self) -> &str {
+        "e1"
+    }
+
+    async fn before_persist(
+        &self,
+        _ctx: &HookCtx,
+        _src: ContentSource,
+        _content: Vec<Block>,
+    ) -> Result<Vec<Block>, ExtError> {
+        panic!("boom")
+    }
+}
+
+#[tokio::test]
+async fn before_persist_panic_withholds() {
+    let script = || {
+        vec![FakeRun {
+            progress: Vec::new(),
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("secret")],
+                    labels: Labels::new(),
+                },
+            },
+        }]
+    };
+    let (mut ctx, tool) = exec_ctx_with_tool(script());
+    ctx.extensions = Arc::new(vec![ExtSlot {
+        name: "e1".to_string(),
+        ext: Arc::new(PanicBeforePersist),
+        timeout_ms: 30000,
+    }]);
+    let result = exec(
+        ctx,
+        Effect::Exec {
+            call: CallId("c3_0".to_string()),
+        },
+    )
+    .await;
+    assert_eq!(
+        result,
+        Input::ToolDone {
+            call: CallId("c3_0".to_string()),
+            outcome: ToolOutcome::Error {
+                content: vec![text("output withheld")],
             },
             usage: None,
         }
