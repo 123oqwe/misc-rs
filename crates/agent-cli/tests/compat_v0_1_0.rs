@@ -207,8 +207,7 @@ fn copy_session(env: &Env, out: &Path, id: &str) {
     let sessions = env.home.join("sessions");
     let dest = out.join(id);
     std::fs::create_dir_all(&dest).expect("create the scenario directory");
-    let text =
-        std::fs::read_to_string(sessions.join(format!("{id}.jsonl"))).expect("read the log");
+    let text = std::fs::read_to_string(sessions.join(format!("{id}.jsonl"))).expect("read the log");
     let first_line = text.lines().next().expect("the first log line");
     let value: Value = serde_json::from_str(first_line).expect("the first log line is JSON");
     let root = value["events"][0]["body"]["root"]
@@ -238,8 +237,8 @@ fn generate() {
     };
     let out = PathBuf::from(out);
     std::fs::create_dir_all(&out).expect("create the output directory");
-    let bin = std::env::var("OA_BIN")
-        .expect("set OA_BIN to the path of the v0.1.0 openagent binary");
+    let bin =
+        std::env::var("OA_BIN").expect("set OA_BIN to the path of the v0.1.0 openagent binary");
     let bin = bin.as_str();
 
     // completed：read notes.txt，答一句 done，正常结束。
@@ -289,10 +288,8 @@ fn generate() {
         );
         let events = read_events(&env, "waiting-approval");
         assert!(
-            events
-                .iter()
-                .any(|event| body_type(event) == "Suspended"
-                    && event["body"]["reason"]["type"] == "Approval"),
+            events.iter().any(|event| body_type(event) == "Suspended"
+                && event["body"]["reason"]["type"] == "Approval"),
             "waiting-approval: Suspended with reason Approval"
         );
         assert!(
@@ -395,7 +392,7 @@ fn generate() {
         let last_usage = events
             .iter()
             .filter(|event| body_type(event) == "Usage")
-            .last()
+            .next_back()
             .expect("a Usage event");
         assert_eq!(
             last_usage["body"]["context_window"], 128000,
