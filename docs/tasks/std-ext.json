@@ -1220,6 +1220,121 @@
    "red_cmd": "cargo test -p agent-std --features testkit --test std_register",
    "green_cmd": "cargo test -p agent-std --features testkit --test std_register",
    "notes": "只查登记了哪些名字和重名，不调被登记东西的方法，也不调 envs 里的工厂。"
+  },
+  {
+   "id": "P1-S51",
+   "title": "MCP 调用：服务不读标准输入时，超时和取消都管不住；被丢掉的调用留在 pending 表里",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-call",
+    "docs/04-spec/10-std-extensions.md#mcp-frame"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_186",
+     "given": "这张卡的逐条用例写在 issue #186 里",
+     "when": "做 #186 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_tool --test mcp_handshake",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_tool --test mcp_handshake",
+   "reqs": [],
+   "trunk": true,
+   "notes": ""
+  },
+  {
+   "id": "P1-S55",
+   "title": "配置、指令、压缩、工具补 14 项测试",
+   "phase": 1,
+   "tier": "cheap",
+   "size": "M",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-files",
+    "docs/04-spec/09-std-tools.md#tools-rules",
+    "docs/04-spec/10-std-extensions.md#skills"
+   ],
+   "needs_real": [],
+   "cases": [
+    {
+     "name": "cases_in_issue_198",
+     "given": "这张卡的逐条用例写在 issue #198 里",
+     "when": "做 #198 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit",
+   "green_cmd": "cargo test -p agent-std --features testkit",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 1 波，补配置、指令、压缩、工具的测试"
+  },
+  {
+   "id": "P1-S63",
+   "title": "MCP 的畸形回复不当成功；长消息不重复扫描",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-frame",
+    "docs/04-spec/10-std-extensions.md#mcp-call"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/frame.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_225",
+     "given": "这张卡的逐条用例写在 issue #225 里",
+     "when": "做 #225 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test mcp_frame --test mcp_tool",
+   "green_cmd": "cargo test -p agent-std --features testkit --test mcp_frame --test mcp_tool",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，MCP 畸形回复和分块扫描"
+  },
+  {
+   "id": "P1-S64",
+   "title": "摘要不是正常结束的不算数",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#compact-summary"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/compact/summary.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_228",
+     "given": "这张卡的逐条用例写在 issue #228 里",
+     "when": "做 #228 的 PR",
+     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --features testkit --test compact",
+   "green_cmd": "cargo test -p agent-std --features testkit --test compact",
+   "reqs": [],
+   "trunk": true,
+   "notes": "第 2 波，摘要的结束原因"
   }
  ]
 }

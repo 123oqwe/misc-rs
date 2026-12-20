@@ -664,6 +664,66 @@
         "I14"
       ],
       "notes": "只有测试、没有实现：不走红绿两次提交（trunk），由强模型一次提交。生成器、崩溃点、每条检查的写法全在 docs/04-spec/02-kernel-rules.md 的 {#sim}，照它写，权重和种子范围不改。测试失败说明前面某张卡有 bug，另开修复卡。文件开头 mod common;，用它的 fold、list_data、read_text、read_log；随机数用 {#sim} 里那段 SplitMix64，不加依赖。行数上限放宽到 700：这是测试代码，不是实现。"
+    },
+    {
+      "id": "P1-K15",
+      "title": "view() 是平方复杂度，长会话每轮越来越慢",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/03-kernel-view.md#view"
+      ],
+      "needs_real": [
+        "crates/agent-kernel/src/view.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_206",
+          "given": "这张卡的逐条用例写在 issue #206 里",
+          "when": "做 #206 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
+      "green_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，view 的复杂度"
+    },
+    {
+      "id": "P1-K16",
+      "title": "压缩之后查预算；I13 和 CLI 帮助",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#t2",
+        "docs/04-spec/02-kernel-rules.md#common",
+        "docs/04-spec/11-cli.md#flags-phase1"
+      ],
+      "needs_real": [
+        "crates/agent-cli/src/args.rs",
+        "crates/agent-kernel/src/decide/common.rs",
+        "crates/agent-kernel/src/decide/prepared.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_226",
+          "given": "这张卡的逐条用例写在 issue #226 里",
+          "when": "做 #226 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-kernel --test decide_prepared",
+      "green_cmd": "cargo test -p agent-kernel --test decide_prepared",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 2 波，压缩之后查预算；I13 和 CLI 帮助"
     }
   ]
 }
