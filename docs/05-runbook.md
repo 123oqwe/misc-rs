@@ -397,6 +397,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 | `LANE_CMD_TIMEOUT` | `1800` | 一条 cargo 命令的上限（秒） |
 | `LANE_CI_TIMEOUT` | `5400` | 等一轮 CI 的上限（秒）；第 7 步等 main 的 CI 变绿也用这个上限 |
 | `LANE_BUGBOT_TIMEOUT` | `1800` | 等 Cubic 看完一版的上限（秒） |
+| `LANE_REQUIRED_CHECKS` | `fmt,clippy,deny,rails,docs,plan,task-branch,model,offline,test ubuntu-24.04,test macos-15,test windows-2025` | 等 CI 时要等齐的必过检查名（英文逗号分隔，不含 `cubic-review`）；少了一项就接着等，不提前判绿 |
 | `LANE_MERGE_TIMEOUT` | `600` | 第 9 步 `gh pr merge` 成功之后，等 PR 变成已合并的上限（秒） |
 | `LANE_MERGE_TRIES` | `5` | 第 9 步最多试几次 `gh pr merge`（失败多半是 GitHub 一时出错、合并状态还在算；有冲突不再试，退出码 4） |
 | `LANE_POLL` | `30` | 轮询 GitHub 的间隔（秒） |
@@ -898,7 +899,7 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 | `gh pr checks --required --json name,bucket` | 官方手册有这些开关和字段；没在真仓库上跑过；需要的 gh 最低版本没查 | `cli.github.com/manual/gh_pr_checks` | Phase 0 在 owner 的 Mac 上第一次用时看（P0-G02 起） |
 | `gh run list --commit`、`gh run view --log-failed` | 官方手册有；没实跑 | gh 手册 | Phase 0 在 owner 的 Mac 上第一次用时看 |
 | 分支保护在哪些仓库里有 | 已核实（GitHub 文档的原文），结论是 1.1 开头那张表；留在这里只为指出处 | `docs/00-assumptions.md` 6.10 | 不需要核 |
-| 合并整条路（第 5 节）和 `lane.sh` 本身 | 没在真仓库上跑过。`gh pr merge` 的 `--squash`、`--match-head-commit` 对着 gh 的源码核过。第 1、3、5、7、9 步的各条分支（main 红时不开工、等 main 变绿、重跑一次失败的作业、合并失败重试、冲突、合并了但命令报错、别的卡的桩、自己留的桩）用 `bash tools/lane_sim/run.sh` 在本机走过，20 个场景全过（本地裸仓库加假的 `gh`、`pi`、`cargo`）；故意改坏 `lane.sh` 的三处，对应场景都报 FAIL。shellcheck 只剩中文引号和单引号里的 `$` 两类提示，都是有意的。改了 `lane.sh` 就重跑它 | `raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/merge/merge.go` | 执行机装好后先用一张 S 号的 cheap 卡试跑，第一张卡合并时看 |
+| 合并整条路（第 5 节）和 `lane.sh` 本身 | 没在真仓库上跑过。`gh pr merge` 的 `--squash`、`--match-head-commit` 对着 gh 的源码核过。第 1、3、5、7、8、9 步的主要分支（main 红时不开工、等 main 变绿、重跑一次失败的作业、合并失败重试、冲突、合并了但命令报错、别的卡的桩、自己留的桩；旧的 Cubic 结果、重跑后的新一次尝试、一直不出结果、必过检查缺一项、认不出的场景名；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；本地裸仓库加假的 `gh`、`pi`、`cargo`），24 个场景全过；故意改坏 `lane.sh` 的三处，对应场景都报 FAIL。shellcheck 只剩中文引号和单引号里的 `$` 两类提示，都是有意的 | `raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/merge/merge.go` | 执行机装好后先用一张 S 号的 cheap 卡试跑，第一张卡合并时看 |
 | `gh run list --status completed --event push`、`gh pr view --json mergeable` | 官方手册有这些开关和字段；`mergeable` 刚推完时是 `UNKNOWN`，过一会儿才算出来（所以失败后先等 30 秒再查）；没实跑 | gh 手册（`gh run list`、`gh pr view`） | 第一张卡合并时看 |
 | `todo!()` 的 panic 信息格式和路径 | Rust 1.73 起是两行：`thread '<名字>' panicked at <文件>:<行>:<列>:`，下一行是 `not yet implemented`；工作区里的包，路径是相对工作区根的（cargo 在工作区根调 rustc）。`lane.sh` 也认绝对路径（去掉工作树前缀）。用一份手造的日志试过解析，没在真测试输出上跑过 | Rust 标准库 `todo!` 的文档 | 第一张撞上的卡 |
 | Cubic 的检查项名 `Cubic` | 只来自 Cubic 文档；评审时在公开的样例 PR 上没读到检查项 | `cursor.com/docs/bugbot.md`（现在跳转到 `docs.grok.com/build/agents-window/bugbot.md`，页面品牌写的是 Grok Build） | 第一张卡的 PR 上跑第 4 节的命令 |

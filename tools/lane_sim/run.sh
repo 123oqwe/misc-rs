@@ -1,5 +1,6 @@
 #!/bin/bash
-# 在本机把 tools/lane.sh 第 1、3、5、7、9 步的各条分支走一遍（docs/05-runbook.md 第 10 节）。改了 lane.sh 就跑一遍。
+# 把 tools/lane.sh 第 1、3、5、7、8、9 步的主要分支走一遍（docs/05-runbook.md 第 10 节）。
+# 各条分支由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它）。
 # 不联网、不花钱：GitHub 换成临时目录里的裸仓库加同目录的假 gh；pi、cargo 也是同目录的假的。
 # 用法：bash tools/lane_sim/run.sh [场景名 ...]   不给名字就全跑（约 3 分钟）。
 # 每个场景一行：OK 或 FAIL、场景名、退出码（实际/期望）。有 FAIL 时退出码 1，并打印那个场景的输出。
@@ -13,6 +14,7 @@ for f in gh pi cargo; do cp "$HERE/$f" "$W/bin/$f"; chmod +x "$W/bin/$f"; done
 export SIM=$W
 ONLY=("$@")
 FAILS=0
+: >"$W/matched"
 
 # Rust 的 panic 信息：本卡 owns 里的桩、本卡测试文件里的、别的卡（P1-S99）的桩
 PANIC_OWN=$'thread \'t\' panicked at crates/a/src/a.rs:1:5:\nnot yet implemented'
@@ -29,6 +31,7 @@ one() {
   local -a states=() expects=()
   shift 3
   if [ ${#ONLY[@]} -gt 0 ] && ! printf '%s\n' "${ONLY[@]}" | grep -qxF -- "$name"; then return 0; fi
+  printf '%s\n' "$name" >>"$W/matched"
   for a in "$@"; do case "$a" in +* | -*) expects+=("$a") ;; *) states+=("$a") ;; esac; done
   rm -rf "$W/origin.git" "$W/seed" "$W/base" "$W/lanes" "$W/sess" "$W/state" "$W/mergewt"
   mkdir -p "$W/state"
@@ -51,15 +54,17 @@ J
     git add -A; git commit -q -m "${SEED_TITLE:-init}"; git push -q origin main
     git clone -q "$W/origin.git" "$W/base"
   ) >"$W/setup.txt" 2>&1 || { echo "FAIL ${name}：搭环境失败"; cat "$W/setup.txt"; FAILS=$((FAILS + 1)); return 0; }
+  local t0=$SECONDS
   (
     export LANE_ID=P1-S98 LANE_DIR="$W/lanes" LANE_REPO="$W/base" LANE_SESS="$W/sess" LANE_POLL=1 \
-      LANE_CI_TIMEOUT=8 LANE_MERGE_TIMEOUT=8 LANE_MERGE_TRIES=3 PATH="$W/bin:$PATH" PI_LEAVE_TODO="${PI_LEAVE_TODO:-}" \
+      LANE_CI_TIMEOUT=8 LANE_BUGBOT_TIMEOUT=8 LANE_MERGE_TIMEOUT=8 LANE_MERGE_TRIES=3 \
+      LANE_REQUIRED_CHECKS="fmt,clippy,test ubuntu-24.04" PATH="$W/bin:$PATH" PI_LEAVE_TODO="${PI_LEAVE_TODO:-}" \
       GIT_AUTHOR_NAME=s GIT_AUTHOR_EMAIL=s@s GIT_COMMITTER_NAME=s GIT_COMMITTER_EMAIL=s@s
     mkdir -p "$LANE_SESS"; echo "# P1-S98：sim" >"$LANE_SESS/card.md"
     cd "$W/base"
     if [ "$step" != 1 ]; then git worktree add -q -b task/P1-S98 "$LANE_DIR/P1-S98" origin/main; cd "$LANE_DIR/P1-S98"; fi
     if [ "$step" = 5 ]; then mkdir -p crates/a/tests; echo t >crates/a/tests/a.rs; git add -A; git commit -qm "[P1-S98] test"; fi
-    case "$step" in 7 | 9)
+    case "$step" in 7 | 8 | 9)
       echo x >>crates/a/src/a.rs; git commit -qam "[P1-S98] impl"; git push -q -u origin task/P1-S98 2>/dev/null; echo 7 >"$W/state/pr" ;;
     esac
     if [ -n "${MAIN_MOVES:-}" ]; then
@@ -69,12 +74,16 @@ J
     bash "$PWD/tools/lane.sh" --step "$step" P1-S98
   ) >"$W/out.txt" 2>&1
   rc=$?
+  local el=$((SECONDS - t0))
   {
     cat "$W/out.txt"
     echo "main：$(git -C "$W/origin.git" log main --format=%s -1)"
     echo "分支：$(git -C "$W/origin.git" log task/P1-S98 --format=%s -1 2>/dev/null)"
     if [ -f "$W/state/rerun.log" ]; then sed 's/^/重跑：/' "$W/state/rerun.log"; fi
     echo "绿的轮数：$(cat "$W/state/green_n" 2>/dev/null)"
+    echo "合并调用：$(grep -c '^gh pr merge' "$W/state/gh.log" 2>/dev/null || true)"
+    if [ "$el" -ge 8 ]; then echo "超时等待：yes"; else echo "超时等待：no"; fi
+    if grep -qF '/attempts/2/jobs' "$W/state/gh.log" 2>/dev/null; then echo "查询了 attempts/2/jobs：yes"; else echo "查询了 attempts/2/jobs：no"; fi
     cat "$W/sess/green-0-check.log" 2>/dev/null
   } >"$W/facts.txt"
   if [ "$rc" != "$want" ]; then ok=0; why="退出码不对"; fi
@@ -113,8 +122,21 @@ one s9-main-red-then-green 9 0 merge=ok 'main=failure 11 1\nsuccess 12 1' "+main
 one s9-main-stays-red 9 3 merge=ok 'main=failure 11 2' "+main：init" "+blocked：第 9 步"
 one s9-retry 9 0 'merge=fail\nfail\nok' mergeable=MERGEABLE "+main：[P1-S98] sim title"
 one s9-conflict 9 4 merge=fail mergeable=CONFLICTING "+和 main 有冲突"
-one s9-merged-but-error 9 0 merge=merged-but-error "+PR 其实已经合并了"
+one s9-merged-but-error 9 0 merge=merged-but-error "+PR 其实已经合并了" "+合并调用：1"
 one s9-tries-used 9 3 merge=fail mergeable=UNKNOWN "+试了 3 次都没合进去"
 
+# 等 cubic-review：旧 head、重跑后的新一次尝试、一直不出结果、必过检查缺一项、认不出的场景名
+one wf04-cubic-old-head 9 3 cubic=pass head=0000000000000000000000000000000000000000 "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0"
+one wf05-cubic-rerun-waits-new-attempt 8 0 cubic=fail "+重跑：rerun 21" "+cubic-review 通过" "+查询了 attempts/2/jobs：yes"
+one wf06-cubic-never-finishes 9 3 cubic=pending "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0" "+超时等待：yes"
+one wf07-required-check-missing 7 3 checks=pass:fmt,clippy "+blocked：CI 等了 8 秒还没跑完（或者没有登记上必过的检查）"
+
+if [ ${#ONLY[@]} -gt 0 ]; then
+  unknown=0
+  for name in "${ONLY[@]}"; do
+    if ! grep -qxF -- "$name" "$W/matched" 2>/dev/null; then echo "没有这个场景：$name"; unknown=1; fi
+  done
+  if [ "$unknown" -eq 1 ]; then exit 2; fi
+fi
 if [ "$FAILS" -gt 0 ]; then echo "$FAILS 个场景没过"; exit 1; fi
 echo "全部通过"
