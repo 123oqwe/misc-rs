@@ -13,7 +13,7 @@ case "$branch" in
   *) branch_id="" ;;
 esac
 
-title_id=$(printf '%s\n' "$title" | sed -n 's/^\[\(P[0-9][0-9]*-[A-Z][0-9][0-9]*\)\].*/\1/p')
+title_id=$(printf '%s\n' "$title" | sed -En 's/^\[(P[0-9][0-9]*-[A-Z][0-9][0-9]*[a-z]?)\].*/\1/p')
 
 if [ -n "$title_id" ] && [ "$branch_id" != "$title_id" ]; then
   echo "card id $title_id in the PR title does not match branch $branch (expected task/$title_id)" >&2
