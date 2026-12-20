@@ -1388,7 +1388,7 @@
     },
     {
      "name": "human_tool_result_unknown",
-     "given": "`crates/agent-cli/tests/print.rs` 的 human_tool_result：`ResultStatus::Unknown`，content 是一块 `Text` 文字 `lost\\nmore`",
+     "given": "`crates/agent-cli/tests/print.rs` 的 human_tool_result_unknown：`ResultStatus::Unknown`，content 是一块 `Text` 文字 `lost\\nmore`，调用编号 `c5_0`",
      "when": "调 `print::human` 渲染这条 `ToolResult` 事件",
      "then": "返回 `Some(\"[result c5_0] unknown: lost\\n\")`"
     },

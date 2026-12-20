@@ -402,7 +402,10 @@ fn advice_followable_and_no_key_printed() {
     let model = find_check(&report, "model");
     assert_eq!(model["status"], "fail", "{stdout}");
     let model_detail = model["detail"].as_str().unwrap();
-    assert!(model_detail.contains("see openagent list models"), "{stdout}");
+    assert!(
+        model_detail.contains("see openagent list models"),
+        "{stdout}"
+    );
     let profile = find_check(&report, "profile");
     assert_eq!(profile["status"], "fail", "{stdout}");
     assert_eq!(

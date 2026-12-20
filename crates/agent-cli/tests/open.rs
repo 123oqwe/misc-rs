@@ -278,7 +278,9 @@ fn assert_ask_denied(log: &[Event]) {
                     event.seq
                 );
             }
-            EventBody::ToolResult { status, content, .. } => {
+            EventBody::ToolResult {
+                status, content, ..
+            } => {
                 results += 1;
                 assert_eq!(status, &ResultStatus::Denied);
                 let mut text = "";
