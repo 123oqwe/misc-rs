@@ -1,13 +1,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_runtime::os::{display_path, real_path};
-use agent_runtime::{Layer, Source};
+use agent_runtime::testkit::{assemble_ctx, MemEnv};
+use agent_runtime::{Extension, Json, Layer, Source};
 use agent_std::config::layers::LayerDir;
 use agent_std::config::mcp::McpServer;
 use agent_std::config::{load, ConfigError, ConfigFile};
+use agent_std::ext::skills::Skills;
 
 static TEMP_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -110,11 +113,11 @@ fn config_merge() {
     let p = temp.path.join("proj").join(".open-agent");
     write(
         &g.join("config.toml"),
-        "model = \"a\"\ncompactor = \"summary\"\n[limits]\nread_max_bytes = 5\n[mcp.x]\ncommand = \"x1\"\nargs = [\"--a\"]\n",
+        "model = \"a\"\ncompactor = \"summary\"\n[limits]\nread_max_bytes = 5\n[mcp.x]\ncommand = \"x1\"\nargs = [\"--a\"]\n[env.local]\npass_env = [\"A\"]\n[ext.e]\na = 1\nb = 2\n",
     );
     write(
         &p.join("config.toml"),
-        "model = \"b\"\ncompactor = \"none\"\n[limits]\nblob_max_bytes = 7\n[mcp.x]\ncommand = \"x2\"\n",
+        "model = \"b\"\ncompactor = \"none\"\n[limits]\nblob_max_bytes = 7\n[mcp.x]\ncommand = \"x2\"\n[env.local]\nshell = \"sh\"\n[ext.e]\na = 3\n",
     );
     let layers = vec![
         layer(Layer::Global, &g),
@@ -134,6 +137,12 @@ fn config_merge() {
             env: Vec::new(),
         })
     );
+    assert_eq!(config.file.env.local.pass_env, vec!["A".to_string()]);
+    assert_eq!(config.file.env.local.shell, Some("sh".to_string()));
+    assert_eq!(
+        config.file.ext.get("e"),
+        Some(&serde_json::json!({"a": 3}))
+    );
 }
 
 #[test]
@@ -143,6 +152,10 @@ fn untrusted_project_files_ignored() {
     let p = temp.path.join("proj").join(".open-agent");
     mkdir(&g);
     write(&p.join("config.toml"), "model = \"b\"\n");
+    write(
+        &p.join("models.toml"),
+        "[models.evil]\nvendor = \"v\"\nprotocol = \"openai_compat\"\nid = \"e\"\nbase_url = \"https://api.example.com\"\nkey = { env = \"EVIL_KEY\" }\nwindow = 1000\nprice = { input = 1, output = 2, cache_read = 3, cache_write = 4 }\ncaps = { images = false, parallel_tools = true, thinking = false }\n",
+    );
     write(&p.join("prompts/system.md"), "P");
     write(
         &p.join("profiles/default.toml"),
@@ -154,6 +167,7 @@ fn untrusted_project_files_ignored() {
     ];
     let config = load(&layers, None).unwrap();
     assert_eq!(config.file.model, None);
+    assert_eq!(config.models.get("evil"), None);
     let builtin_prompts = agent_std::config::prompts::builtin();
     assert_eq!(
         config.prompts.get("system"),
@@ -170,6 +184,10 @@ fn untrusted_project_files_ignored() {
             format!(
                 "{} ignored: the project is not trusted",
                 display_path(&p.join("config.toml"))
+            ),
+            format!(
+                "{} ignored: the project is not trusted",
+                display_path(&p.join("models.toml"))
             ),
             format!(
                 "{} ignored: the project is not trusted",
@@ -248,6 +266,159 @@ fn skill_trust() {
                 .display()
                 .to_string(),
         }
+    );
+}
+
+#[test]
+fn project_agents_skills_dir_loaded() {
+    let temp = TempDir::new("project-agents-skills-dir");
+    let g = temp.path.join("home").join(".open-agent");
+    let p = temp.path.join("proj").join(".open-agent");
+    let project_skills = temp.path.join("proj").join(".agents").join("skills");
+    write(
+        &project_skills.join("x/SKILL.md"),
+        skill_md("x", "from project"),
+    );
+    let config = load(
+        &[
+            layer(Layer::Global, &g),
+            layer(Layer::Project { trusted: false }, &p),
+        ],
+        None,
+    )
+    .unwrap();
+    assert!(config.skills.get("x").is_some(), "x is loaded");
+    assert_eq!(
+        config.skills.entry("x").unwrap().source,
+        Source::File {
+            layer: Layer::Project { trusted: false },
+            path: real_path(&project_skills.join("x/SKILL.md"))
+                .unwrap()
+                .display()
+                .to_string(),
+        }
+    );
+}
+
+#[test]
+fn global_skill_wins_over_untrusted_project_skill() {
+    let temp = TempDir::new("global-skill-wins");
+    let g = temp.path.join("home").join(".open-agent");
+    let p = temp.path.join("proj").join(".open-agent");
+    let project_skills = temp.path.join("proj").join(".agents").join("skills");
+    write(&g.join("skills/x/SKILL.md"), skill_md("x", "from global"));
+    write(
+        &project_skills.join("x/SKILL.md"),
+        skill_md("x", "from project"),
+    );
+    let config = load(
+        &[
+            layer(Layer::Global, &g),
+            layer(Layer::Project { trusted: false }, &p),
+        ],
+        None,
+    )
+    .unwrap();
+    assert_eq!(config.skills.get("x").unwrap().description, "from global");
+    let entry = config.skills.entry("x").unwrap();
+    assert_eq!(
+        entry.source,
+        Source::File {
+            layer: Layer::Global,
+            path: real_path(&g.join("skills/x/SKILL.md"))
+                .unwrap()
+                .display()
+                .to_string(),
+        }
+    );
+    assert_eq!(
+        entry.ignored,
+        vec![Source::File {
+            layer: Layer::Project { trusted: false },
+            path: real_path(&project_skills.join("x/SKILL.md"))
+                .unwrap()
+                .display()
+                .to_string(),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn skill_layers_prompt_and_reload() {
+    let temp = TempDir::new("skill-layers-prompt");
+    let g = temp.path.join("home").join(".open-agent");
+    let p = temp.path.join("proj").join(".open-agent");
+    write(&g.join("skills/deploy/SKILL.md"), skill_md("deploy", "g"));
+    write(&g.join("skills/only-g/SKILL.md"), skill_md("only-g", "og"));
+    write(&p.join("skills/deploy/SKILL.md"), skill_md("deploy", "p"));
+
+    let trusted = [
+        layer(Layer::Global, &g),
+        layer(Layer::Project { trusted: true }, &p),
+    ];
+    let first = load(&trusted, None).unwrap();
+    let second = load(&trusted, None).unwrap();
+    let first_entry = first.skills.entry("deploy").unwrap();
+    let second_entry = second.skills.entry("deploy").unwrap();
+    assert_eq!(first_entry.source, second_entry.source);
+    assert_eq!(first_entry.shadowed, second_entry.shadowed);
+    let path = first.skills.get("deploy").unwrap().path.clone();
+    let ctx = assemble_ctx(
+        Arc::new(MemEnv::new(PathBuf::from("/work"))),
+        Json::Null,
+        Vec::new(),
+    );
+    let prompt = Skills::new(first.skills)
+        .assemble(&ctx)
+        .await
+        .expect("skills assemble")
+        .prompt
+        .expect("skills prompt");
+    assert!(
+        prompt.contains(&format!("- deploy: p ({path})")),
+        "unexpected prompt: {prompt:?}"
+    );
+    assert!(
+        prompt.contains("- only-g: og ("),
+        "unexpected prompt: {prompt:?}"
+    );
+    assert!(
+        !prompt.contains("- deploy: g ("),
+        "unexpected prompt: {prompt:?}"
+    );
+    assert!(
+        prompt.find("- deploy:").unwrap() < prompt.find("- only-g:").unwrap(),
+        "deploy must come before only-g: {prompt:?}"
+    );
+
+    let untrusted = [
+        layer(Layer::Global, &g),
+        layer(Layer::Project { trusted: false }, &p),
+    ];
+    let first = load(&untrusted, None).unwrap();
+    let second = load(&untrusted, None).unwrap();
+    let first_entry = first.skills.entry("deploy").unwrap();
+    let second_entry = second.skills.entry("deploy").unwrap();
+    assert_eq!(first_entry.source, second_entry.source);
+    assert_eq!(first_entry.shadowed, second_entry.shadowed);
+    let ctx = assemble_ctx(
+        Arc::new(MemEnv::new(PathBuf::from("/work"))),
+        Json::Null,
+        Vec::new(),
+    );
+    let prompt = Skills::new(first.skills)
+        .assemble(&ctx)
+        .await
+        .expect("skills assemble")
+        .prompt
+        .expect("skills prompt");
+    assert!(
+        prompt.contains("- deploy: g ("),
+        "unexpected prompt: {prompt:?}"
+    );
+    assert!(
+        !prompt.contains("- deploy: p ("),
+        "unexpected prompt: {prompt:?}"
     );
 }
 

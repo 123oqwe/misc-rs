@@ -186,6 +186,52 @@ async fn summary_at_threshold() {
 }
 
 #[tokio::test]
+async fn summary_includes_old_summary_and_joins_text() {
+    let u = response_usage(7);
+    let provider = Arc::new(FakeProvider::new(vec![respond(
+        vec![text("a"), text("b")],
+        u.clone(),
+    )]));
+    let compactor = SummaryCompactor::new("P".to_string(), None);
+    let old_summary = ModelMessage::Summary {
+        upto: 3,
+        summary: vec![text("old")],
+    };
+    let view = vec![
+        old_summary.clone(),
+        inbound(5, vec![text("u")]),
+        assistant(6, vec![text("a")]),
+    ];
+    let ctx = compact_ctx(
+        vec![6],
+        true,
+        view.clone(),
+        None,
+        model_caller(provider.clone()),
+    );
+    let out = compactor.maybe_compact(&ctx).await;
+    assert_eq!(
+        out,
+        Ok(Some(CompactionDraft {
+            upto: 6,
+            summary: vec![text("a\nb")],
+            usage: Some(u),
+        }))
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let mut want = view;
+    want.push(inbound(
+        6,
+        vec![text(
+            "Summarize the conversation above now, following your instructions.",
+        )],
+    ));
+    assert_eq!(requests[0].messages, want);
+    assert_eq!(requests[0].messages[0], old_summary);
+}
+
+#[tokio::test]
 async fn summary_shortens_tool_output() {
     let mut t = String::new();
     for n in 1..=300 {
