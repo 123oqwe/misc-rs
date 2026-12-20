@@ -168,6 +168,23 @@ fn stall_turn() -> FakeTurn {
     FakeTurn::sse(&[]).with_end(FakeEnd::StallAfter(0))
 }
 
+/// 由几个 SSE 块拼一条脚本。
+fn sse_turn(chunks: &[String]) -> FakeTurn {
+    let refs: Vec<&str> = chunks.iter().map(String::as_str).collect();
+    FakeTurn::sse(&refs)
+}
+
+/// 只回文字 `text` 的一轮。
+fn text_turn(text: &str) -> FakeTurn {
+    sse_turn(&[
+        format!("data: {{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"role\":\"assistant\",\"content\":\"{text}\"}},\"finish_reason\":null}}]}}\n\n"),
+        "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n".to_string(),
+        "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"fake-model\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n".to_string(),
+        "data: [DONE]\n\n".to_string(),
+    ])
+}
+
+
 /// 一行 JSON 输出里的 Settled 状态；最后一行不是 Settled 就失败。
 fn settled_status(stdout: &str) -> Value {
     let mut status = Value::Null;
@@ -229,6 +246,55 @@ fn unix_signals() {
         let status = settled_status(&stdout);
         assert_eq!(status["cause"]["type"], "Cancelled");
 
+        server.stop().assert_script_exactly_used();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_term_pause_then_continue() {
+    {
+        let (_tmp, env) = prepare("term-pause");
+        let server = FakeModelServer::start(vec![text_turn("ok").with_delays(3000, 0)])
+            .expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let mut child = spawn_child(&env, &["--session-id", "s5", "-p", "hi"]);
+        wait_for_requests(&server, 1);
+        kill("-TERM", child.id());
+        let exit =
+            wait_exit(&mut child, Duration::from_secs(10)).expect("term-pause: no exit in 10s");
+        assert_eq!(exit.code(), Some(4), "term-pause");
+        let (_stdout, stderr) = drain(&mut child);
+        assert_eq!(
+            stderr.lines().last().expect("a last stderr line"),
+            "openagent: session 's5' is paused; continue with --resume s5 --continue"
+        );
+
+        let mut second = spawn_child(&env, &["--resume", "s5", "--continue"]);
+        let exit2 = wait_exit(&mut second, Duration::from_secs(10))
+            .expect("term-pause: continue no exit in 10s");
+        assert_eq!(exit2.code(), Some(0), "term-pause: continue");
+        let _ = drain(&mut second);
+        assert_eq!(server.requests().len(), 1);
+        server.stop().assert_script_exactly_used();
+    }
+    {
+        let (_tmp, env) = prepare("term-json");
+        let server = FakeModelServer::start(vec![text_turn("ok").with_delays(3000, 0)])
+            .expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let mut child = spawn_child(&env, &["--json", "--session-id", "s5", "-p", "hi"]);
+        wait_for_requests(&server, 1);
+        kill("-TERM", child.id());
+        let exit =
+            wait_exit(&mut child, Duration::from_secs(10)).expect("term-json: no exit in 10s");
+        assert_eq!(exit.code(), Some(4), "term-json");
+        let (_stdout, stderr) = drain(&mut child);
+        assert!(!stderr.contains("continue with"), "{stderr}");
         server.stop().assert_script_exactly_used();
     }
 }
