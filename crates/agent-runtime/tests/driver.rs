@@ -1235,7 +1235,7 @@ async fn same_key_calls_never_overlap() {
 
 #[tokio::test]
 async fn different_key_calls_overlap() {
-    let (store, lock, clock, mut ctx) = setup().await;
+    let (_, lock, clock, mut ctx) = setup().await;
     let fake = provider(vec![
         FakeReply::Respond {
             deltas: vec![],
