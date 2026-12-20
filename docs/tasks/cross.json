@@ -1629,6 +1629,422 @@
         "R1-17"
       ],
       "notes": "主干卡、没有自己的测试：`red_cmd`、`green_cmd` 借 A1 那条当冒烟。改的文件里有冻结的 `Cargo.toml`、`Cargo.lock`、`crates/agent-std/src/store/jsonl.rs`，所以是主干卡（强模型做，不查两次提交）。G1 不冻结。`rails_g1` 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（`-f job=rails-g1`）并把运行链接贴进 PR（该工作流必须先合入 main）。成绩表那一条要 owner 先批准花钱；没批准之前这张卡停在这一条，开标 `blocked` 的草稿 PR 写明。"
+    },
+    {
+      "id": "P1-X14",
+      "title": "性能报告进 CI，先只报数做基线",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-std/tests/perf.rs",
+        "crates/agent-runtime/tests/perf.rs",
+        "crates/agent-cli/tests/perf.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_193",
+          "given": "这张卡的逐条用例写在 issue #193 里",
+          "when": "做 #193 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
+      "green_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，性能报告，先只报数"
+    },
+    {
+      "id": "P1-X15",
+      "title": "CI 门和检查脚本的漏洞，加检查脚本自测",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "tools/tests/test_checks.py",
+        "tools/selftest.sh",
+        "tools/rails_selftest.sh",
+        "tools/card_id.sh",
+        "tools/check_required_tests.py",
+        "tools/required_tests.txt",
+        ".config/nextest.toml"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_194",
+          "given": "这张卡的逐条用例写在 issue #194 里",
+          "when": "做 #194 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "sh tools/selftest.sh",
+      "green_cmd": "sh tools/selftest.sh",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，CI 门和检查脚本"
+    },
+    {
+      "id": "P1-X16",
+      "title": "评测的有效性和成绩表",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "evals/report.py",
+        "evals/allowed_changes.txt",
+        "crates/agent-cli/tests/fixtures/evals_gate_ok.jsonl",
+        "crates/agent-cli/tests/fixtures/evals_gate_pi_zero.jsonl",
+        "crates/agent-cli/tests/fixtures/evals_gate_unequal_runs.jsonl",
+        "crates/agent-cli/tests/fixtures/evals_gate_check_error.jsonl",
+        "crates/agent-cli/tests/fixtures/evals_gate_provider_errors.jsonl",
+        "crates/agent-cli/tests/fixtures/evals_gate_below_ratio.jsonl",
+        "crates/agent-cli/tests/fixtures/a1_live_ok.jsonl",
+        "crates/agent-cli/tests/fixtures/a1_live_wrong_file.jsonl",
+        "crates/agent-cli/tests/fixtures/a1_live_no_answer.jsonl"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_195",
+          "given": "这张卡的逐条用例写在 issue #195 里",
+          "when": "做 #195 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-cli --test nightly_workflow --test evals_layout",
+      "green_cmd": "cargo test -p agent-cli --test nightly_workflow --test evals_layout",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，评测的有效性和成绩表"
+    },
+    {
+      "id": "P1-X17",
+      "title": "安装和发版的 8 个测试缺口（含坏包覆盖安装、升级不动数据、只发 CI 绿过的提交）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-cli/tests/os_doctor_private.rs",
+        "crates/agent-cli/tests/release_ci_gate.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#release",
+        "docs/04-spec/16-ci-and-gates.md#ci",
+        "docs/04-spec/11-cli.md#doctor",
+        "docs/04-spec/08-std-store-env.md#jsonl-line"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_196",
+          "given": "这张卡的逐条用例写在 issue #196 里",
+          "when": "做 #196 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
+      "green_cmd": "cargo test -p agent-kernel --test codec_roundtrip",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，补 Phase 0 的测试"
+    },
+    {
+      "id": "P1-X18",
+      "title": "跑道的自测跟上 Cubic（补假 gh、补合并等待的场景、进 CI 的 plan 作业）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_214",
+          "given": "这张卡的逐条用例写在 issue #214 里",
+          "when": "做 #214 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "bash tools/lane_sim/run.sh",
+      "green_cmd": "bash tools/lane_sim/run.sh",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，跑道模拟器跟上 cubic-review"
+    },
+    {
+      "id": "P1-X19",
+      "title": "评分器的反例（每题加会判错的样本，修判得太松的评分器）",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "evals/test_graders.sh",
+        "evals/grader_cases/append-line.sh",
+        "evals/grader_cases/count-lines.sh",
+        "evals/grader_cases/create-hello.sh",
+        "evals/grader_cases/csv-column.sh",
+        "evals/grader_cases/delete-file.sh",
+        "evals/grader_cases/edit-settings.sh",
+        "evals/grader_cases/find-largest.sh",
+        "evals/grader_cases/fix-python-bug.sh",
+        "evals/grader_cases/fix-typo.sh",
+        "evals/grader_cases/grep-errors.sh",
+        "evals/grader_cases/json-field.sh",
+        "evals/grader_cases/make-dirs.sh",
+        "evals/grader_cases/python-function.sh",
+        "evals/grader_cases/read-answer.sh",
+        "evals/grader_cases/rename-file.sh",
+        "evals/grader_cases/replace-word.sh",
+        "evals/grader_cases/shell-script.sh",
+        "evals/grader_cases/sort-names.sh",
+        "evals/grader_cases/sum-numbers.sh",
+        "evals/grader_cases/unique-lines.sh"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_215",
+          "given": "这张卡的逐条用例写在 issue #215 里",
+          "when": "做 #215 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "sh evals/test_graders.sh",
+      "green_cmd": "sh evals/test_graders.sh",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，评分器反例"
+    },
+    {
+      "id": "P1-X20",
+      "title": "v0.1.0 留下的会话新版本能接着用",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-cli/tests/compat_v0_1_0.rs"
+      ],
+      "read": [
+        "docs/04-spec/08-std-store-env.md#jsonl-line",
+        "docs/04-spec/11-cli.md#open",
+        "docs/04-spec/12-errors.md#store"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_217",
+          "given": "这张卡的逐条用例写在 issue #217 里",
+          "when": "做 #217 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-cli --test compat_v0_1_0",
+      "green_cmd": "cargo test -p agent-cli --test compat_v0_1_0",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，v0.1.0 会话兼容"
+    },
+    {
+      "id": "P1-X21",
+      "title": "外部项目只用公开接口接进来",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "tests/consumer/Cargo.toml",
+        "tests/consumer/src/lib.rs",
+        "tests/consumer/tests/consumer.rs"
+      ],
+      "read": [
+        "docs/04-spec/04-runtime-contracts.md#interfaces",
+        "docs/04-spec/05-runtime-driver.md#assemble",
+        "docs/04-spec/16-ci-and-gates.md#ci-rails"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_218",
+          "given": "这张卡的逐条用例写在 issue #218 里",
+          "when": "做 #218 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p consumer-check",
+      "green_cmd": "cargo test -p consumer-check",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，外部接入"
+    },
+    {
+      "id": "P1-X22",
+      "title": "三处测试自己会判错",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-kernel/tests/vector_runner_selfcheck.rs"
+      ],
+      "read": [
+        "docs/04-spec/02-kernel-rules.md#sim",
+        "docs/04-spec/02-kernel-rules.md#invariants",
+        "docs/04-spec/02-kernel-rules.md#t6",
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#gate"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_219",
+          "given": "这张卡的逐条用例写在 issue #219 里",
+          "when": "做 #219 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-kernel --test sim && cargo test -p agent-runtime --features testkit --test driver",
+      "green_cmd": "cargo test -p agent-kernel --test sim --test vector_runner_selfcheck && cargo test -p agent-runtime --features testkit --test driver --test exec_gate --test crash_points",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，测试本身的漏洞"
+    },
+    {
+      "id": "P1-X23",
+      "title": "CLI 验收测试加严，加一道多步骤带一次失败的",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-cli/tests/multi_step_tool_error.rs"
+      ],
+      "read": [
+        "docs/04-spec/11-cli.md#cli-tests-spawn",
+        "docs/04-spec/05-runtime-driver.md#driver",
+        "docs/04-spec/05-runtime-driver.md#exec",
+        "docs/04-spec/09-std-tools.md#read",
+        "docs/04-spec/08-std-store-env.md#jsonl-line"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_220",
+          "given": "这张卡的逐条用例写在 issue #220 里",
+          "when": "做 #220 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-cli --test multi_step_tool_error && cargo test -p agent-runtime --features testkit --test driver --test crash_points",
+      "green_cmd": "cargo test -p agent-cli --test multi_step_tool_error && cargo test -p agent-runtime --features testkit --test driver --test crash_points",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波，验收测试加严"
+    },
+    {
+      "id": "P1-X24",
+      "title": "第二套评测，12 道有区分度的题",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "evals/scenarios/sum-csv-columns/task.md",
+        "evals/scenarios/sum-csv-columns/check.sh",
+        "evals/scenarios/sum-csv-columns/files/a.csv",
+        "evals/scenarios/sum-csv-columns/files/b.csv",
+        "evals/scenarios/sum-csv-columns/files/c.csv",
+        "evals/scenarios/merge-config/task.md",
+        "evals/scenarios/merge-config/check.sh",
+        "evals/scenarios/merge-config/files/base.toml",
+        "evals/scenarios/merge-config/files/override.toml",
+        "evals/scenarios/collect-todos/task.md",
+        "evals/scenarios/collect-todos/check.sh",
+        "evals/scenarios/collect-todos/files/README.md",
+        "evals/scenarios/rename-function/task.md",
+        "evals/scenarios/rename-function/check.sh",
+        "evals/scenarios/rename-function/files/calc.py",
+        "evals/scenarios/rename-function/files/main.py",
+        "evals/scenarios/rename-function/files/report.py",
+        "evals/scenarios/rename-function/files/test_calc.py",
+        "evals/scenarios/fix-then-test/task.md",
+        "evals/scenarios/fix-then-test/check.sh",
+        "evals/scenarios/fix-then-test/files/run_tests.py",
+        "evals/scenarios/fix-then-test/files/inventory.py",
+        "evals/scenarios/extract-module/task.md",
+        "evals/scenarios/extract-module/check.sh",
+        "evals/scenarios/extract-module/files/utils.py",
+        "evals/scenarios/extract-module/files/main.py",
+        "evals/scenarios/missing-input/task.md",
+        "evals/scenarios/missing-input/check.sh",
+        "evals/scenarios/missing-input/files/input/data.txt",
+        "evals/scenarios/retry-after-error/task.md",
+        "evals/scenarios/retry-after-error/check.sh",
+        "evals/scenarios/retry-after-error/files/build.sh",
+        "evals/scenarios/edit-one-section/task.md",
+        "evals/scenarios/edit-one-section/check.sh",
+        "evals/scenarios/edit-one-section/files/guide.md",
+        "evals/scenarios/preserve-format/task.md",
+        "evals/scenarios/preserve-format/check.sh",
+        "evals/scenarios/preserve-format/files/settings.json",
+        "evals/scenarios/long-instructions/task.md",
+        "evals/scenarios/long-instructions/check.sh",
+        "evals/scenarios/long-instructions/files/spec.md",
+        "evals/scenarios/multi-turn-constraint/task.md",
+        "evals/scenarios/multi-turn-constraint/check.sh",
+        "evals/grader_cases/scenarios/sum-csv-columns.sh",
+        "evals/grader_cases/scenarios/merge-config.sh",
+        "evals/grader_cases/scenarios/collect-todos.sh",
+        "evals/grader_cases/scenarios/rename-function.sh",
+        "evals/grader_cases/scenarios/fix-then-test.sh",
+        "evals/grader_cases/scenarios/extract-module.sh",
+        "evals/grader_cases/scenarios/missing-input.sh",
+        "evals/grader_cases/scenarios/retry-after-error.sh",
+        "evals/grader_cases/scenarios/edit-one-section.sh",
+        "evals/grader_cases/scenarios/preserve-format.sh",
+        "evals/grader_cases/scenarios/long-instructions.sh",
+        "evals/grader_cases/scenarios/multi-turn-constraint.sh"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_232",
+          "given": "这张卡的逐条用例写在 issue #232 里",
+          "when": "做 #232 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-cli --test evals_layout",
+      "green_cmd": "cargo test -p agent-cli --test evals_layout",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 3 波，第二套评测"
     }
   ]
 }
