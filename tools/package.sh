@@ -68,15 +68,16 @@ case "$archive" in
     # 包里文件的属主一律记成 0（root），不记打包机器的用户名和组：
     # 否则用 root 在容器里解包时，GNU tar 会把文件属主设成打包机器上的那个 uid。
     # GNU tar（Linux）和 bsdtar（macOS）的参数写法不一样，先认出是哪一个。
-    if tar --version 2>/dev/null | grep -q 'GNU tar'; then
-      owner_flags="--owner=0 --group=0 --numeric-owner"
-    elif tar --version 2>/dev/null | grep -q 'bsdtar'; then
-      owner_flags="--uid 0 --gid 0"
-      # macOS 的 bsdtar 还会把扩展属性等附加信息写进包里，关掉（这个参数只有 macOS 的 bsdtar 有）。
-      [ "$(uname -s)" = Darwin ] && owner_flags="$owner_flags --no-mac-metadata"
-    else
-      die "unsupported tar (need GNU tar or bsdtar): $(tar --version 2>&1 | head -n 1)"
-    fi
+    tar_version=$(tar --version 2>/dev/null || true)
+    case "$tar_version" in
+      *'GNU tar'*) owner_flags="--owner=0 --group=0 --numeric-owner" ;;
+      *bsdtar*)
+        owner_flags="--uid 0 --gid 0"
+        # macOS 的 bsdtar 还会把扩展属性等附加信息写进包里，关掉（这个参数只有 macOS 的 bsdtar 有）。
+        [ "$(uname -s)" = Darwin ] && owner_flags="$owner_flags --no-mac-metadata"
+        ;;
+      *) die "unsupported tar (need GNU tar or bsdtar): $(tar --version 2>&1 | head -n 1)" ;;
+    esac
     # COPYFILE_DISABLE=1：macOS 的 tar 默认会往包里塞 ._openagent 这种附加文件，关掉。
     # owner_flags 故意不加引号：里面是几个参数，要按空格拆开。
     # shellcheck disable=SC2086
