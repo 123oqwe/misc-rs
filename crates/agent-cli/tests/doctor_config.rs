@@ -13,6 +13,9 @@ use serde_json::Value;
 /// 编出来的程序。
 const BIN: &str = env!("CARGO_BIN_EXE_openagent");
 
+/// 假 key，不许出现在任何输出里。
+const FAKE: &str = "sk-test-DO-NOT-PRINT";
+
 /// 本进程里已经建过几个临时目录（拼进名字，免得重名）。
 static TEMP_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -91,6 +94,23 @@ fn doctor(dirs: &Dirs, json: bool, set: &[(&str, &str)]) -> Output {
         cmd.arg("--json");
     }
     cmd.current_dir(&dirs.work)
+        .env("OPEN_AGENT_HOME", &dirs.home)
+        .env("HOME", &dirs.user)
+        .env("USERPROFILE", &dirs.user)
+        .env("OPEN_AGENT_TEST_KEY", "test-key")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("DEEPSEEK_API_KEY");
+    for (name, value) in set {
+        cmd.env(name, value);
+    }
+    cmd.output().expect("run openagent")
+}
+
+/// 跑一次 `openagent list models`，环境变量处理同 `doctor`。
+fn list_models(dirs: &Dirs, set: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(BIN);
+    cmd.args(["list", "models"])
+        .current_dir(&dirs.work)
         .env("OPEN_AGENT_HOME", &dirs.home)
         .env("HOME", &dirs.user)
         .env("USERPROFILE", &dirs.user)
@@ -357,6 +377,98 @@ fn untrusted_project_warning() {
         model["detail"], "no model selected: pass --model or set model in config.toml",
         "{stdout}"
     );
+}
+
+#[test]
+fn advice_followable_and_no_key_printed() {
+    let dirs = setup("advice-followable-and-no-key-printed");
+    write(
+        &dirs.home.join("profiles").join("p.toml"),
+        "default = \"ask\"\n\n[[rule]]\ntools = [\"grep\"]\nverdict = \"allow\"\n",
+    );
+    write(
+        &dirs.home.join("config.toml"),
+        "model = \"nope\"\nprofile = \"p\"\n",
+    );
+    let env = [("ANTHROPIC_API_KEY", FAKE), ("DEEPSEEK_API_KEY", FAKE)];
+
+    let json_output = doctor(&dirs, true, &env);
+    let stdout = stdout_text(&json_output);
+    let stderr = String::from_utf8_lossy(&json_output.stderr);
+    assert_eq!(json_output.status.code(), Some(1), "{stdout}");
+    assert!(!stdout.contains(FAKE), "{stdout}");
+    assert!(!stderr.contains(FAKE), "{stderr}");
+    let report: Value = serde_json::from_str(&stdout).expect("stdout is one JSON object");
+    let model = find_check(&report, "model");
+    assert_eq!(model["status"], "fail", "{stdout}");
+    let model_detail = model["detail"].as_str().unwrap();
+    assert!(model_detail.contains("see openagent list models"), "{stdout}");
+    let profile = find_check(&report, "profile");
+    assert_eq!(profile["status"], "fail", "{stdout}");
+    assert_eq!(
+        profile["detail"], "config error: permission profile 'p' names unknown tool 'grep'",
+        "{stdout}"
+    );
+
+    let text_output = doctor(&dirs, false, &env);
+    let stdout = stdout_text(&text_output);
+    let stderr = String::from_utf8_lossy(&text_output.stderr);
+    assert_eq!(text_output.status.code(), Some(1), "{stdout}");
+    assert!(!stdout.contains(FAKE), "{stdout}");
+    assert!(!stderr.contains(FAKE), "{stderr}");
+
+    let listed = list_models(&dirs, &env);
+    let stdout = stdout_text(&listed);
+    let stderr = String::from_utf8_lossy(&listed.stderr);
+    assert_eq!(listed.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("deepseek-flash"), "{stdout}");
+    assert!(!stdout.contains(FAKE), "{stdout}");
+    assert!(!stderr.contains(FAKE), "{stderr}");
+
+    write(
+        &dirs.home.join("config.toml"),
+        "model = \"deepseek-flash\"\n",
+    );
+    let output = doctor(&dirs, true, &env);
+    let stdout = stdout_text(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(!stdout.contains(FAKE), "{stdout}");
+    assert!(!stderr.contains(FAKE), "{stderr}");
+    let report: Value = serde_json::from_str(&stdout).expect("stdout is one JSON object");
+    let model = find_check(&report, "model");
+    assert_eq!(model["status"], "ok", "{stdout}");
+    assert_eq!(
+        model["detail"], "deepseek-flash (openai_compat deepseek-flash)",
+        "{stdout}"
+    );
+    assert_eq!(find_check(&report, "profile")["status"], "ok", "{stdout}");
+    assert_eq!(find_check(&report, "keys")["status"], "ok", "{stdout}");
+
+    let no_keys = doctor(&dirs, true, &[]);
+    let stdout = stdout_text(&no_keys);
+    assert_eq!(no_keys.status.code(), Some(0), "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).expect("stdout is one JSON object");
+    let keys = find_check(&report, "keys");
+    let keys_detail = keys["detail"].as_str().unwrap();
+    assert!(
+        keys_detail.contains("ANTHROPIC_API_KEY, DEEPSEEK_API_KEY"),
+        "{stdout}"
+    );
+
+    let one_fake = doctor(&dirs, true, &[("DEEPSEEK_API_KEY", FAKE)]);
+    let stdout = stdout_text(&one_fake);
+    let stderr = String::from_utf8_lossy(&one_fake.stderr);
+    assert_eq!(one_fake.status.code(), Some(0), "{stdout}");
+    let report: Value = serde_json::from_str(&stdout).expect("stdout is one JSON object");
+    let keys = find_check(&report, "keys");
+    let keys_detail = keys["detail"].as_str().unwrap();
+    assert!(
+        !keys_detail.contains("ANTHROPIC_API_KEY, DEEPSEEK_API_KEY"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(FAKE), "{stdout}");
+    assert!(!stderr.contains(FAKE), "{stderr}");
 }
 
 #[test]

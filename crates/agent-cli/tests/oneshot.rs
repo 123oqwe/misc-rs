@@ -13,10 +13,10 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     AskMode, Block, CallId, CallInfo, Caps, Compat, Concurrency, EffectClass, Env, EnvError,
-    EnvFactory, Json, KeyRef, Labels, Limits, ModelDelta, ModelEntry, ModelResponse, Names,
-    Overrides, Price, Registry, Runtime, RuntimeOptions, RuntimeParts, SecretError, Secrets,
-    Session, SessionConfig, SessionId, Source, StopReason, Store, Table, Timeouts, Tool,
-    ToolOutcome, TruncateLimits, Usage, Verdict,
+    EnvFactory, EventBody, Json, KeyRef, Labels, Limits, ModelDelta, ModelEntry, ModelResponse,
+    Names, Overrides, Price, Registry, ResumeCause, Runtime, RuntimeOptions, RuntimeParts,
+    SecretError, Secrets, Session, SessionConfig, SessionId, Source, StopReason, Store, Table,
+    Timeouts, Tool, ToolOutcome, TruncateLimits, Usage, Verdict,
 };
 use agent_std::compact::none::NoneCompactor;
 
@@ -627,6 +627,128 @@ async fn approval_seq_checks() {
         "openagent: session 's1' is not waiting for approval"
     );
     assert_eq!(provider_b.remaining(), 0);
+    assert_eq!(provider.remaining(), 0);
+}
+
+fn has_text(blocks: &[Block], want: &str) -> bool {
+    blocks
+        .iter()
+        .any(|block| matches!(block, Block::Text { text } if text == want))
+}
+
+#[tokio::test]
+async fn prompt_then_approve_order() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_reply("echo", serde_json::json!({"text": "x"})),
+        text_reply("done"),
+    ]));
+    let echo = echo_tool(
+        "echo",
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Exclusive,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "echo".to_string(),
+        }),
+    );
+    let n: u64 = {
+        let mut reg = registry(store.clone(), provider.clone(), vec![echo.clone()]);
+        reg.extensions
+            .add(
+                "gate",
+                Arc::new(FixtureExt::new(
+                    "gate",
+                    FixturePlan {
+                        verdict: Some(Verdict::Ask {
+                            reason: "test".to_string(),
+                        }),
+                        ..FixturePlan::default()
+                    },
+                )),
+                code(),
+            )
+            .unwrap();
+        let runtime1 = runtime(reg);
+        let session = start(
+            &runtime1,
+            &["echo"],
+            &["gate"],
+            Limits {
+                max_steps: None,
+                max_cost_micros: None,
+            },
+        )
+        .await;
+        let (sk, _out, err) = sink(false);
+        let feed = Feed::start(session, sk, true).await.unwrap();
+        let exit = oneshot::run(feed, &parse(&["--session-id", "s1", "-p", "go"]), true).await;
+        assert_eq!(exit, Exit::Approval);
+        let last = err.text().lines().last().unwrap().to_string();
+        last.split("at seq ")
+            .nth(1)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    wait_lock_released(&store, &seq_id()).await;
+
+    let mut reg = registry(store.clone(), provider.clone(), vec![echo.clone()]);
+    reg.extensions
+        .add(
+            "gate",
+            Arc::new(FixtureExt::new(
+                "gate",
+                FixturePlan {
+                    verdict: Some(Verdict::Ask {
+                        reason: "test".to_string(),
+                    }),
+                    ..FixturePlan::default()
+                },
+            )),
+            code(),
+        )
+        .unwrap();
+    let runtime2 = runtime(reg);
+    let session = runtime2
+        .open("mem", &seq_id(), Overrides::default())
+        .await
+        .unwrap();
+    let (sk, _out, _err) = sink(false);
+    let feed = Feed::start(session, sk, false).await.unwrap();
+    let n_text = n.to_string();
+    let exit = oneshot::run(
+        feed,
+        &parse(&["--resume", "s1", "-p", "note", "--approve", &n_text]),
+        false,
+    )
+    .await;
+    assert_eq!(exit, Exit::Idle);
+    let log = store.read(&seq_id(), 1).await.unwrap();
+    let inbound = log
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::Inbound { content, .. } if has_text(content, "note") => Some(event.seq),
+            _ => None,
+        })
+        .expect("Inbound for the prompt");
+    let resumed = log
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::Resumed {
+                cause: ResumeCause::Approval { .. },
+            } => Some(event.seq),
+            _ => None,
+        })
+        .expect("Resumed{Approval}");
+    assert!(
+        inbound < resumed,
+        "Inbound seq {inbound} should come before Resumed seq {resumed}"
+    );
+    assert_eq!(echo.remaining(), 0);
     assert_eq!(provider.remaining(), 0);
 }
 

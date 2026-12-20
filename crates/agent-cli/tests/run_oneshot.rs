@@ -269,6 +269,45 @@ fn json_lines() {
 }
 
 #[test]
+fn json_debug_stdout_clean() {
+    let (_tmp, env) = prepare("json-debug-stdout-clean");
+    let server = FakeModelServer::start(vec![text_turn("ok")]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+    let project_config = env.work.join(".open-agent").join("config.toml");
+    std::fs::create_dir_all(env.work.join(".open-agent")).expect("create project config dir");
+    std::fs::write(&project_config, "model = \"x\"\n").expect("write project config");
+
+    let output = spawn(&env, &["--json", "--debug", "-p", "hi"]);
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(!lines.is_empty(), "stdout is empty");
+    for (i, line) in lines.iter().enumerate() {
+        let value: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(err) => panic!("line {i} is not JSON: {line}: {err}"),
+        };
+        assert!(value.is_object(), "line {i}: {line}");
+        assert_eq!(value["v"], 1, "line {i}: {line}");
+    }
+    let warning = format!(
+        "openagent: warning: {} ignored: the project is not trusted",
+        agent_runtime::os::display_path(&project_config)
+    );
+    assert!(stderr.contains(&warning), "stderr: {stderr}");
+    let mut diagnostics = 0usize;
+    for line in stderr.lines() {
+        if !line.contains("openagent: warning:") {
+            diagnostics += 1;
+        }
+    }
+    assert!(diagnostics >= 1, "stderr: {stderr}");
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
 fn name_errors() {
     let (_tmp, env) = prepare("name-errors");
     let server = FakeModelServer::start(Vec::new()).expect("start server");

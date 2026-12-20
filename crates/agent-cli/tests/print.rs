@@ -211,6 +211,13 @@ fn human_tool_result() {
             }],
             Some("[result c5_0] skipped: skipped\n"),
         ),
+        (
+            ResultStatus::Unknown,
+            vec![Block::Text {
+                text: "lost\nmore".into(),
+            }],
+            Some("[result c5_0] unknown: lost\n"),
+        ),
     ];
     for (status, content, expected) in cases {
         let update = event(
