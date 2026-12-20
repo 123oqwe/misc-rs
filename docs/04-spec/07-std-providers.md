@@ -717,7 +717,7 @@ pub fn usage(
 
 `Thinking.provider`、`Opaque.provider` 记的是产生它的模型条目名（`docs/02-architecture.md` 第 3.2 节）。发请求前，`shape::replay_thinking` 对每个 `Thinking`、`Opaque` 块判断，三条都满足才留下，否则整块去掉（不转成文字）（D7）：
 
-1. 记下的条目还查得到：名字等于 `req.model` 时就是 `req.entry`；否则 `lookup(名字)`（Provider 传 `req.models.get(名字)`）。
+1. 记下的条目还查得到：名字等于 `req.model` 时就是 `req.entry`；否则 `lookup(名字)`（Provider 传 `req.models.get(名字)`）。条目改了 `base_url` 或 `protocol`，旧会话里它产生的思考块照常回放；要换服务商，用新的条目名。
 2. 查到的条目和 `req.entry` 的 `protocol`、`base_url` 都相同（字符串完全相等）。
 3. 当前条目的 `compat.thinking_replay` 允许：`all`（不写也是 `all`）→ 所有助手消息里的都行；`last_turn` → 只有排在最后一条 `Inbound` 之后的助手消息里的行（没有 `Inbound` 就是全部）；`none` → 都不行。
 

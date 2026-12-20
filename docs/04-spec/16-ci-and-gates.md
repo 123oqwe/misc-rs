@@ -2,7 +2,7 @@
 
 结论：
 - CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 14 个作业，其中 13 个是必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows。
-- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`）；见 {#ci-nightly} 后的手动工作流说明。
+- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}）；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
@@ -22,10 +22,10 @@
 | `fmt` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo fmt --all -- --check` | 有文件没按 rustfmt 排版。跑 `cargo fmt --all` 再提交 |
 | `clippy` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clippy 有警告（全部当错误）。先改代码；要压必须在属性里带 `reason`（{#lint-exceptions}） |
 | `deny` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo deny --locked check` | 依赖有已知漏洞；许可证不在 `deny.toml` 的允许清单里；有版本写 `*` 的依赖；依赖不是从 crates.io 来的 |
-| `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2 |
+| `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh`；`sh tools/rails_selftest.sh`；`git ls-files '*.sh' 'tools/lane_sim/*' \| xargs shellcheck -S warning`；`"$RUNNER_TEMP/actionlint/actionlint"` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2；`rails_selftest.sh` 报 `FAIL <用例>` 是栏杆本身抓不到该抓的违规；`shellcheck` 报的是仓库里 shell 脚本的告警（`-S warning` 起），`actionlint` 报工作流文件或 `run:` 里脚本的问题 |
 | `docs` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/spec_include.py --check`；`python3 -I tools/check_elision.py` | 指向冻结文件的 include 代码块和源码不一致（骨架卡、主干卡里跑不带参数的那条重写）。指向归卡文件（某张卡 `owns` 里的文件）的代码块是骨架那一刻的桩，实现合进来之后不跟着变，`--check` 只查文件在、代码块在，不比内容，最后打一行跳过了几个（`docs/04-spec/00-readme.md` 的 include 规矩）；`docs/`、`crates/` 下的 `.md`、`.rs` 文件里有省略写法 |
-| `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
-| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 取自 PR 的分支名 `task/<id>`，`BASE_REF` 是 PR 的目标分支；分支名不是 `task/` 开头的不查 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
+| `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
+| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的不查。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
 | `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`、`/opt/ghc`、`/usr/local/.ghcup`、`/opt/hostedtoolcache/CodeQL`、`/usr/local/share/boost`）；`cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多） | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
 | `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
@@ -34,16 +34,19 @@
 | `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 
-`test` 作业的步骤（三个系统一样，共用 `ci.yml` 里的 YAML 锚点 `test_steps`，按顺序；后面五步只在对应的文件存在时跑）：
+`test` 作业的步骤（三个系统共用 `ci.yml` 里的 YAML 锚点 `test_steps`，按顺序；`cargo nextest` 按系统分成两步，`check_required_tests.py` 只在 Linux 上跑）：
 
 | 步骤名 | 命令原文 | 红了说明什么 |
 |---|---|---|
-| `cargo nextest` | `cargo nextest run --workspace --all-targets --locked --no-tests=warn` | 有测试失败。`--no-tests=warn`：P0-G01 时四个包只有占位、一个测试都没有，nextest 默认会以 4 退出 |
+| `cargo nextest (linux)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci` | 有测试失败，或者一个测试都没有（`--no-tests=fail`）。`--profile ci` 把 JUnit 写到 `target/nextest/ci/junit.xml`（`.config/nextest.toml`） |
+| `cargo nextest (macos, windows)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 有测试失败，或者一个测试都没有（`--no-tests=fail`） |
+| `check_required_tests.py` | `python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml` | 关键测试的名单（`docs/04-spec/13-invariants.md` 总表第 3 列 + `tools/required_tests.txt`）里有项没在 JUnit 里出现或者不是通过：被改名、删掉、`#[cfg]` 挡掉、特性没合上没编进去，或者被跳过 |
 | `cargo test --doc` | `cargo test --workspace --doc --locked` | 文档注释里的代码例子编不过或跑不过（nextest 不跑这些） |
 | `testkit_selfcheck` | `cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked` | 运行时的测试件（假件、内存 Store、Store 套件）坏了 |
 | `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked` | `agent_runtime::os` 在这个系统上的行为不对 |
 | `fake_server_selfcheck` | `cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked` | 假模型服务器坏了 |
 | `deploy smoke - package` 等四步 | 照 {#ci-files} 里 `ci.yml` 的原文：`tools/package.sh` 打包 → `install/install.sh --from`（Windows 是 `install\install.ps1 -From`）装进临时目录 → `openagent --version`、`openagent doctor`；Windows 另在 Restricted 执行策略下照用户的方式再装一次 | 打包脚本、安装脚本或编出来的程序在这个系统上不能用；`doctor` 有 `fail` |
+| `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败。先只报数，没有耗时断言 |
 
 - 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。
 - 部署冒烟用的是 nextest 编出来的 `target/debug/openagent`（Windows 是 `openagent.exe`），不再编一次。
@@ -88,7 +91,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    grep -rn --include='*.rs' 'extern crate std' crates/agent-kernel/src
    ```
-4. `kernel-lints`：`crates/agent-kernel/src/lib.rs` 里还有 `#![no_std]`、`#![forbid(unsafe_code)]` 和 5 条 clippy `deny`（`clippy::wildcard_enum_match_arm`、`clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::indexing_slicing`）。每一样用 `grep -qF '<那一样>' crates/agent-kernel/src/lib.rs` 查。`lib.rs` 还是 P0-G01 的一行占位时跳过。
+4. `kernel-lints`：`crates/agent-kernel/src/lib.rs` 里还有 `#![no_std]`、`#![forbid(unsafe_code)]` 和 5 条 clippy `deny`（`clippy::wildcard_enum_match_arm`、`clippy::unwrap_used`、`clippy::expect_used`、`clippy::panic`、`clippy::indexing_slicing`）。`#![no_std]`、`#![forbid(unsafe_code)]` 用 `grep -qx '#!\[no_std\]'`、`grep -qx '#!\[forbid(unsafe_code)\]'` 整行查（方括号在 BRE 里要转义，脚本里就是这样；注释里出现不算）；5 条 clippy `deny` 只在 `#![deny(` 到 `)]` 的块里找：`sed -n '/^#!\[deny($/,/^)\]$/p' crates/agent-kernel/src/lib.rs | grep -qF '<那一条>'`。`lib.rs` 还是 P0-G01 的一行占位时跳过。
 5. `tools-ext-io`：工具和扩展不直接碰文件系统、不直接起进程，一律经 `Env`。
    ```sh
    grep -rnE --include='*.rs' 'std::fs|tokio::fs|std::process|tokio::process' crates/*/src/tools crates/*/src/ext
@@ -114,7 +117,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 
 ### 1.3 每项检查从哪个 PR 起跑 {#ci-start}
 
-规矩：一项检查从“它要读的输入第一次全都存在”的那个 PR 起跑。`ci.yml` 在 P0-G01 一次定稿，后面才有的输入用“文件存在才跑”挡住（`hashFiles('<文件>') != ''`）；栏杆脚本自己里面挡的两条另写。
+规矩：一项检查从“它要读的输入第一次全都存在”的那个 PR 起跑。`ci.yml` 在 P0-G01 一次定稿，后面骨架 PR 才有的输入当时会跳过；现在文件都在，`ci.yml` 里不再因为输入文件不在而跳过步骤（`if` 按事件、卡号、系统跳过的不算），只有 `rails` 脚本自己里面还挡的两条。
 
 | 检查 | 在哪个作业 | 起跑的 PR | 怎么挡（用哪个文件） |
 |---|---|---|---|
@@ -124,17 +127,19 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 栏杆 `kernel-deps`、`preserve-order`、`kernel-no-std`、`tools-ext-io`、`os-only`、`no-ruling-refs`、`no-design-paths`、`no-cfg-test` | `rails` | P0-G01 | 不挡 |
 | 栏杆 `kernel-lints` | `rails` | P0-G02 | 脚本里：`crates/agent-kernel/src/lib.rs` 还是一行占位就跳过 |
 | 栏杆 `frozen-stubs` | `rails` | P0-G05 | 脚本里：`docs/tasks/frozen.json` 不在就跳过 |
+| `shellcheck`、`actionlint` | `rails` | P1-X15 | 不挡 |
 | `spec_include.py --check`、`check_elision.py` | `docs` | P0-G01 | 不挡 |
-| `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | `tools/plan.py` |
-| `check_paths.py` | `task-branch` | P0-G05 | `tools/check_paths.py`；`push` 到 `main` 时整个作业跳过；分支名不是 `task/<id>` 时这一步跳过 |
-| `check_tdd.py` | `task-branch` | P0-G05 | `tools/check_tdd.py`；`push` 到 `main` 时整个作业跳过；分支名不是 `task/<id>` 时这一步跳过 |
-| 参考模型三步 | `model` | P0-G05 | `model/kernel_model.py` |
+| `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | 不挡 |
+| `check_paths.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
+| `check_tdd.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
+| 参考模型三步 | `model` | P0-G05 | 不挡 |
 | 断网测试 | `offline` | P0-G01 | 不挡 |
-| `cargo nextest`、`cargo test --doc` | `test`（三个系统） | P0-G01 | 不挡（P0-G01 时没有测试，`--no-tests=warn`） |
-| `testkit_selfcheck` | `test`（三个系统） | P0-G01 起对着占位空跑（0 个测试）；真的测试从 P0-G03 起 | `crates/agent-runtime/tests/testkit_selfcheck.rs`（`slice` 在 P0-G01 写了占位，所以从 P0-G01 起就在） |
-| `os_selfcheck` | `test`（三个系统） | P0-G03 | `crates/agent-runtime/tests/os_selfcheck.rs` |
-| `fake_server_selfcheck` | `test`（三个系统） | P0-G01 起对着占位空跑（0 个测试）；真的测试从 P0-G04 起 | `crates/agent-std/tests/fake_server_selfcheck.rs`（`slice` 在 P0-G01 写了占位，所以从 P0-G01 起就在） |
-| 部署冒烟四步 | `test`（三个系统） | P0-G06 | `install/install.sh` |
+| `cargo nextest`、`cargo test --doc` | `test`（三个系统） | P0-G01 | 不挡 |
+| `check_required_tests.py` | `test`（Linux） | P1-X15 | 不挡（只在 Linux 上跑） |
+| `testkit_selfcheck` | `test`（三个系统） | P0-G01 起对着占位空跑（0 个测试）；真的测试从 P0-G03 起 | 不挡 |
+| `os_selfcheck` | `test`（三个系统） | P0-G03 | 不挡 |
+| `fake_server_selfcheck` | `test`（三个系统） | P0-G01 起对着占位空跑（0 个测试）；真的测试从 P0-G04 起 | 不挡 |
+| 部署冒烟四步 | `test`（三个系统） | P0-G06 | 不挡 |
 | 发布构建 `release.yml` | 不在 PR 上跑 | P0-G06 合并后手动触发一次 | 不适用：它只在 tag、手动、每周定时时跑 |
 
 ### 1.4 每个 PR 合并后 CI 里真在查什么 {#ci-after-pr}
@@ -172,7 +177,8 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 - `provider-live`：在 `ubuntu-24.04` 上装仓库钉的工具链，用 `g1-manual` environment 的 secrets `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（映射成测试环境变量 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`）跑 `cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`，并把 `crates/agent-std/tests/data/sse/` 作为 artifact `provider-live-sse` 上传（作业带 `environment: g1-manual`；原仓库不保存 key；跑的人在自己的 fork 的 `g1-manual` environment 配置自己的这两个 secrets，建议设 Required reviewers；名字与 nightly 的仓库级 `DEEPSEEK_API_KEY` 不同，去掉 `environment:` 或 environment 不存在时拿不到密钥、不会 fallback）。
 - `rails-g1`：在 `ubuntu-24.04` 上跑 `sh tools/check_rails.sh --gate g1`。
 - `compat-gen`：`ubuntu-24.04`、30 分钟。用 `GH_TOKEN` 下载 `v0.1.0` 的 `openagent-x86_64-unknown-linux-musl.tar.gz` 和 `SHA256SUMS`，按 `SHA256SUMS` 核对 sha256 后解包到 `dl/`；用 `OA_BIN=$PWD/dl/openagent`、`OA_COMPAT_GEN=$PWD/out` 跑 `cargo test -p agent-cli --test compat_v0_1_0 --locked -- --exact generate`，生成 completed、waiting-approval、interrupted、compacted、with-blobs 五个场景；把 `out/` 传成 artifact `compat-v0.1.0`（`if-no-files-found: error`）。
-- 手动触发时可传输入 `job`：`provider-live`、`rails-g1`、`compat-gen` 或 `both`（默认 `both`，不含 `compat-gen`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
+- `perf-full`：`ubuntu-24.04`、60 分钟，装仓库钉的工具链、rust-cache 和 `cargo-nextest@0.9.152`；跑 `OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt`，再把 `PERF` 开头的行写进 `$GITHUB_STEP_SUMMARY`（{#perf}）。不要 `environment`、不要 key。
+- 手动触发时可传输入 `job`：`provider-live`、`rails-g1`、`compat-gen`、`perf-full` 或 `both`（默认 `both`，不含 `compat-gen` 和 `perf-full`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
 
 参考模型穷举（作业 `explore`）每晚换种子：
 - 理由：`--seed` 是随机运行的起始种子，一次最多 1000000 次、种子连着取；日期后面补六个 0，相邻两晚的种子段不重叠。不换种子每晚跑的是同一批；花一个参数，把一项白跑的作业换成对冻结的内核设计的持续抽查。每晚大约 10 分钟 Linux。
@@ -257,7 +263,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 `.github/workflows/ci.yml`：
 
 <!-- include: .github/workflows/ci.yml -->
-```yaml
+````yaml
 # CI：每个 PR、每次合进 main 之后都跑（docs/04-spec/16-ci-and-gates.md#ci）。
 #
 # 没有在 CI 上实跑过。
@@ -269,8 +275,8 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 # 规矩：
 #   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
 #   - 工具链版本只看 rust-toolchain.toml，这里不写死。
-#   - 这个文件在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用 hashFiles('<那个文件>') != '' 挡住：
-#     文件还没进主干时这一步跳过，作业照样是绿的（16-ci-and-gates.md#ci-start 写了每一步用哪个文件挡）。
+#   - 这个文件在 P0-G01 就是最终内容。后面骨架 PR 才有的文件的步骤以前会跳过，现在文件都在，条件去掉了
+#     （16-ci-and-gates.md#ci-start 写了每一项从哪个 PR 起跑）。
 #   - 需要读分支名和 PR 提交的两项（check_paths.py、check_tdd.py）只在 pull_request 上跑；main 上整个作业跳过。
 #   - main 上的那遍（push）是乐观合并的兜底：合并前不在最新的 main 上重跑，合并之后在这里跑；红了，跑道的第 7 步
 #     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑只指 push 到 main：PR 上默认只跑 Linux，
@@ -390,6 +396,25 @@ jobs:
       # 全部 grep 类的栏杆和内核依赖白名单对比；门槛 G1 的那几条不在这里（只在过门时跑 --gate g1）。
       - name: check_rails.sh
         run: sh tools/check_rails.sh
+      - name: rails_selftest.sh
+        run: sh tools/rails_selftest.sh
+      # 仓库里的全部 shell 脚本（含 tools/lane_sim/ 下的假命令）过 shellcheck -S warning。
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: shellcheck@0.12.0
+      - name: shellcheck
+        run: git ls-files '*.sh' 'tools/lane_sim/*' | xargs shellcheck -S warning
+      # .github/workflows/ 下全部工作流过 actionlint；PATH 上有上一步装的 shellcheck，run: 里的脚本顺带查。
+      - name: actionlint
+        run: |
+          dir="$RUNNER_TEMP/actionlint"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/actionlint_1.7.12_linux_amd64.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          curl -fsSL -o "$dir/actionlint_1.7.12_checksums.txt" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
+          grep 'actionlint_1.7.12_linux_amd64.tar.gz' "$dir/actionlint_1.7.12_checksums.txt" > "$dir/sum"
+          (cd "$dir" && sha256sum -c sum)
+          tar -xzf "$dir/actionlint_1.7.12_linux_amd64.tar.gz" -C "$dir" actionlint
+          "$dir/actionlint"
 
   docs:
     runs-on: ubuntu-24.04
@@ -412,13 +437,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # tools/plan.py 和任务卡在 P0-G05 进主干，之前这两步跳过。
       - name: plan.py check
-        if: hashFiles('tools/plan.py') != ''
         run: python3 -I tools/plan.py check
       - name: plan.py write --check
-        if: hashFiles('tools/plan.py') != ''
         run: python3 -I tools/plan.py write --check
+      - name: selftest.sh
+        run: sh tools/selftest.sh
 
   task-branch:
     # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
@@ -432,30 +456,21 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      # 卡号从分支名 task/<id> 里取（CI 里 HEAD 是游离的，脚本自己取不到）。不是 task/ 开头的分支（人开的 PR）不查。
-      - name: card id from branch
+      # 卡号取自分支名 task/<id>，也读 PR 标题：标题以 [P<n>-<X><nn>]（末尾可带一个小写后缀）开头、分支却不是 task/<同一个卡号> 时这一步失败。
+      - name: card id from branch and title
         id: card
         env:
           HEAD_REF: ${{ github.head_ref }}
-        run: |
-          case "$HEAD_REF" in
-            task/*)
-              echo "id=${HEAD_REF#task/}" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::notice::branch $HEAD_REF is not task/<id>; check_paths.py and check_tdd.py are skipped"
-              echo "id=" >> "$GITHUB_OUTPUT"
-              ;;
-          esac
-      # 两个脚本在 P0-G05 进主干，之前跳过。
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
       - name: check_paths.py
-        if: steps.card.outputs.id != '' && hashFiles('tools/check_paths.py') != ''
+        if: steps.card.outputs.id != ''
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
-        if: steps.card.outputs.id != '' && hashFiles('tools/check_tdd.py') != ''
+        if: steps.card.outputs.id != ''
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
@@ -468,21 +483,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # 参考模型在 P0-G05 进主干，之前这几步跳过。
       # 冒烟跑一次穷举器；再重新生成向量、golden 日志、两张表，和仓库里的逐字节相同（没有改动、没有多出来的文件）。
       - name: explore.py --quick
-        if: hashFiles('model/kernel_model.py') != ''
         working-directory: model
         run: python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"
       - name: regenerate vectors, tables, golden logs
-        if: hashFiles('model/kernel_model.py') != ''
         working-directory: model
         run: |
           python3 -I -B gen_vectors.py
           python3 -I -B gen_tables.py
           python3 -I -B gen_golden.py
       - name: generated files are up to date
-        if: hashFiles('model/kernel_model.py') != ''
         run: |
           changed=$(git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated)
           if [ -n "$changed" ]; then
@@ -558,7 +569,7 @@ jobs:
             exit 0
           fi
           labels=$(gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name')
-          if printf '%s\n' "$labels" | grep -qx os-matrix; then
+          if printf '%s\n' "$labels" | grep -x os-matrix >/dev/null; then
             echo "label os-matrix: os=true"
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
@@ -612,30 +623,33 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。P0-G01 时四个包只有占位、一个测试都没有：--no-tests=warn 让它照样通过。
-      - name: cargo nextest
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=warn
+      # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
+      # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
+      - name: cargo nextest (linux)
+        if: runner.os == 'Linux'
+        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+      - name: cargo nextest (macos, windows)
+        if: runner.os != 'Linux'
+        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+      - name: check_required_tests.py
+        if: runner.os == 'Linux'
+        run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
       # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
       - name: testkit_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/testkit_selfcheck.rs') != ''
         run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
       - name: os_selfcheck
-        if: hashFiles('crates/agent-runtime/tests/os_selfcheck.rs') != ''
         run: cargo test -p agent-runtime --test os_selfcheck --locked
       - name: fake_server_selfcheck
-        if: hashFiles('crates/agent-std/tests/fake_server_selfcheck.rs') != ''
         run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
 
       # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
       # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-      # 安装脚本在 P0-G06 进主干，之前这几步跳过。
 
       # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
       - name: deploy smoke - package
-        if: hashFiles('install/install.sh') != ''
         shell: bash
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
@@ -651,7 +665,7 @@ jobs:
       # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
       #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
       - name: deploy smoke - install and run (unix)
-        if: hashFiles('install/install.sh') != '' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           export OPEN_AGENT_TARGET="$SMOKE_HOST"
@@ -664,7 +678,7 @@ jobs:
       # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
       #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
       - name: deploy smoke - install and run (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
@@ -684,7 +698,7 @@ jobs:
       #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
       #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
       - name: deploy smoke - install under Restricted policy (windows)
-        if: hashFiles('install/install.sh') != '' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
@@ -694,6 +708,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
           & (Join-Path $bin 'openagent.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
+
+      # 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：只在 Linux 上跑 quick 档，先只报数。
+      - name: perf
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
+      - name: perf summary
+        if: always() && runner.os == 'Linux'
+        run: |
+          { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
   # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
@@ -834,7 +859,7 @@ jobs:
           print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
           sys.exit(1)
           PY
-```
+````
 
 `deny.toml`：
 
@@ -997,12 +1022,15 @@ fi
 report kernel-no-std "no 'extern crate std' in crates/agent-kernel/src/" "$tmp/hits"
 
 # 4. 内核的 lint 栏杆还在 lib.rs 里（占位的 lib.rs 跳过：P0-G02 之前只有一行占位）。
+#    #![no_std] 和 #![forbid(unsafe_code)] 整行比对；五个 clippy deny 只在 deny 块里找，别处出现不算。
 : >"$tmp/hits"
 lib=crates/agent-kernel/src/lib.rs
 if [ -f "$lib" ] && ! grep -qx '//! 占位：真内容由后面的骨架 PR 换上。' "$lib"; then
-  for want in '#![no_std]' '#![forbid(unsafe_code)]' 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
+  grep -qx '#!\[no_std\]' "$lib" || echo "$lib: missing #![no_std]" >>"$tmp/hits"
+  grep -qx '#!\[forbid(unsafe_code)\]' "$lib" || echo "$lib: missing #![forbid(unsafe_code)]" >>"$tmp/hits"
+  for want in 'clippy::wildcard_enum_match_arm' 'clippy::unwrap_used' \
     'clippy::expect_used' 'clippy::panic' 'clippy::indexing_slicing'; do
-    grep -qF "$want" "$lib" || echo "$lib: missing $want" >>"$tmp/hits"
+    sed -n '/^#!\[deny($/,/^)\]$/p' "$lib" | grep -qF "$want" || echo "$lib: missing $want in the deny block" >>"$tmp/hits"
   done
 fi
 report kernel-lints "crates/agent-kernel/src/lib.rs keeps #![no_std], #![forbid(unsafe_code)] and the five clippy denies" "$tmp/hits"
@@ -1118,6 +1146,16 @@ exit "$status"
 10. PR 上的部署冒烟（{#ci} 的 `test` 作业）用同一个 `tools/package.sh` 和同一套安装脚本，保证冒烟测的就是发布用的那套格式。
 11. 已知限制：安装脚本核对的 `SHA256SUMS` 和包来自同一个发布页，只防下载坏了，防不了发布源被换（换包的人可以连 `SHA256SUMS` 一起换）；包也没有签名和公证。别的已知限制和没核实的事：`install/README.md`、`docs/00-assumptions.md`。
 
+### 1.14 性能报告 {#perf}
+
+- 做什么：`test ubuntu-24.04` 作业的最后两步（`if: runner.os == 'Linux'`；写摘要那步是 `if: always() && runner.os == 'Linux'`）。第一步 `OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt`，第二步把以 `PERF` 开头的行代码块写进 `$GITHUB_STEP_SUMMARY`。`test` 作业的步骤三个系统共用一份 YAML 锚点，所以两步都要写 Linux 条件。
+- 规模两档，由环境变量 `OA_PERF` 选：没设时每个 `perf` 测试立即通过；设成 `full` 是 full 档，别的值（`quick`、`1`）当 quick 档。quick 档每个 PR 都跑；full 档手动跑 `manual.yml` 的 `perf-full`。
+  - quick 档：驱动 2000 轮，取样第 201–300、901–1000、1901–2000 轮的平均（记 `history_turns` 200、900、1900）；会话 1、8 个；日志 1 千、1 万条；`store.list` 和 `cli.sessions` 各 100 个会话 × 10 条、× 2000 条；流式 1 千条；`put_blob`（内容块）到 500 个（取前 100 个和第 401 到 500 个的平均）；派发在日志 1 千、1 万条时各量一次（一轮 8 个并行工具调用）；1 MB 工具结果 1 次；不带扩展和一个 `NoopExt`；取消只查对不对，不记耗时。
+  - full 档：驱动历史 2000、4000 轮；会话 1、8、32 个；日志 10 万条；流式 5 万条；`put_blob`（内容块）到 2000 个（取前 100 个和最后 100 个的平均）；1 MB 工具结果连续 100 次；不带、`NoopExt`、`FixtureExt`（记录型扩展）、三个 `NoopExt`；取消耗时的 P50、P95、P99；读 100 MB 文件只要第 1 行的耗时和峰值内存；exec 输出 1 GB 的耗时。
+- 每个测试开头检查 `OA_PERF`，没设就立即返回；设了先断言测量本身是对的（`send` 被接受、最后状态是 `Idle`、最后一条助手消息文字和脚本一致、事件条数和顺序对；取消那一项断言 `cancel(CancelMode::Now)` 返回 `Ok(接受点)` 且 `Settled` 的状态是 `Status::Interrupted { cause: StopCause::Cancelled, .. }`），断言不过就不打 `PERF` 行。
+- 现在只报数：除了上面的正确性断言，不加任何耗时断言。
+- 比例检查怎么写（第 2 波各修复卡打开）：用同一次运行里的两行 `PERF` 算比值，不写绝对毫秒数（CI 机器快慢不一），并且只写在 quick 档有的规模上。例如 `PERF driver.turn` 的 `history_turns=1900` 的 `avg_turn_ms` ÷ `history_turns=200` 的 `avg_turn_ms`；`store.put_blob` 的 `avg_last100_ms` ÷ `avg_first100_ms`，quick 档是第 401–500 个 ÷ 前 100 个（阈值 < 2）；`store.list` 和 `cli.sessions` 的 `events_each=2000` 的 `best_ms` ÷ `events_each=10` 的 `best_ms`；`driver.dispatch` 的 `log_events=10000` 的 `ms` ÷ `log_events=1000` 的 `ms`（阈值 < 3）。
+
 ## 2 门槛 {#gates}
 
 共同的规矩：
@@ -1150,7 +1188,7 @@ G0 不依赖 rust-pi。
 | # | 查什么 | 命令或看哪里 | 过的标准 |
 |---|---|---|---|
 | 1 | 7 条验收在 CI 里通过（三个系统） | `cargo test -p agent-cli --test a1_finish_task`，A2 到 A7 同理（第 3 节）；CI 的 `test` 三个系统 | 绿 |
-| 2 | 14 条不变量（I1–I14）、PRD 5 例、测试向量（含 T16 全表）、旧日志、真杀进程的测试 | CI 的 `test` 三个系统（`cargo nextest run --workspace --all-targets --locked --no-tests=warn`） | 绿，且这些测试都在（`docs/04-spec/13-invariants.md` 的总表每一盏灯对应的测试文件都在仓库里） |
+| 2 | 14 条不变量（I1–I14）、PRD 5 例、测试向量（含 T16 全表）、旧日志、真杀进程的测试 | CI 的 `test` 三个系统（`cargo nextest run --workspace --all-targets --locked --no-tests=fail`，Linux 带 `--profile ci`，并跑 `check_required_tests.py`） | 绿，且这些测试都在（`docs/04-spec/13-invariants.md` 的总表每一盏灯对应的测试文件都在仓库里） |
 | 3 | 断网测试 | CI 的 `offline` | 绿 |
 | 4 | 门槛 G1 的栏杆 | 在发版分支上手动触发 `.github/workflows/manual.yml` 的 `rails-g1` 作业（它执行 `sh tools/check_rails.sh --gate g1`），把运行链接贴进发版 PR 的正文 | 作业退出码 0：没有 `todo!()`；搜不到 `this command is not available in this build`；没有带“骨架”“桩”理由的 `allow`、`expect`；根 `Cargo.toml` 没有 `unused_dependencies = "allow"`；版本是 `0.1.x` |
 | 5 | 对 pi 的成绩表 | `evals/` 的成绩表（第 9 步的卡建，`nightly.yml` 跑；仓库变量 `NIGHTLY_LIVE` 是 `true` 才跑，要 owner 先批准花钱，{#ci-nightly}） | 同一个模型、不少于 20 个小任务，通过数不低于 pi 的 90% |

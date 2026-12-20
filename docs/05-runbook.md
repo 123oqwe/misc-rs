@@ -43,6 +43,8 @@
 | 12 | 机器账号 | 一个专用的 GitHub 用户（不是 owner 本人），对本仓库有 write 权限。细粒度令牌只给本仓库：Contents 读写、Pull requests 读写、Issues 读写（加标签用）、Actions 读写（main 红了让失败的作业重跑一次，第 5 节）、Workflows 读写（推 `.github/workflows/` 下的文件，1.3）、Checks 只读 | owner 在 GitHub 上建 |
 | 13 | Actions 的密钥 | PR 的 CI 不需要任何密钥（用假模型服务器）。需要密钥的只有调真模型的手动/夜间作业。**原仓库不存任何 API key**；谁要跑就用谁的 key：本地直接设环境变量（`DEEPSEEK_API_KEY=<自己的 key> ANTHROPIC_API_KEY=<自己的 key> cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture`；成绩表用 `cargo build --locked -p agent-cli && DEEPSEEK_API_KEY=<自己的 key> OPENAGENT="$PWD/target/debug/openagent" sh evals/run.sh basic`）；要在 GitHub Actions 跑就 fork，在自己的 fork 的 Actions secrets 里放自己的 key：repo secret `DEEPSEEK_API_KEY`（nightly 的 `a1-live`/`evals`），并在自己的 fork 建 `g1-manual` environment，放 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY`（建议给该 environment 设 Required reviewers）给 `manual.yml` 的 `provider-live` 用；`NIGHTLY_LIVE` 只在自己的 fork 设成 `true`，原仓库不设（两个 nightly 真模型作业默认不跑）。`manual.yml` 只能手动触发（输入 `job` 选 `provider-live`、`rails-g1` 或 `both`）；`provider-live` 花的是跑的人自己的模型额度 | 仓库 Settings → Secrets and variables → Actions（以及 Environments → `g1-manual`） |
 
+真模型成绩表怎么跑（用已经发布的二进制，不用在本机编译；原仓库不存 key，用自己的 `DEEPSEEK_API_KEY`）：先 `gh release download v0.1.0 -R 123oqwe/openagent -p 'openagent-<目标>.tar.gz' -p SHA256SUMS -D <目录>`，再 `sh install/install.sh --from <目录>` 装好 v0.1.0（仓库里的 `install.sh` 下载地址是占位符，仓库又是私有的，不能直接下载；装完按脚本提示把 `~/.local/bin` 加进 `PATH`，或设 `OPENAGENT=<装好的 openagent 路径>`），设 `DEEPSEEK_API_KEY`，先 `EVAL_AGENT=openagent sh evals/run.sh basic`，再 `EVAL_AGENT=pi sh evals/run.sh basic`（pi 用夜间作业里固定的版本 1.9.0），或者一次 `EVAL_AGENT="openagent pi" sh evals/run.sh basic`；结果行在 `evals-results.jsonl`（可用 `EVAL_OUT` 换文件名），`python3 -I evals/report.py evals-results.jsonl` 出表。`EVAL_OUT` 是追加写，每次跑之前换一个新文件名或先删掉旧文件，不然 `report.py` 会把几次的结果混在一起。
+
 ### 1.2 第一次的先后 {#bootstrap}
 
 1. owner 建空仓库，只放一个空的初始提交（`main`）。
@@ -253,9 +255,9 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 **红（第 3 步，普通卡）**
 
 ```text
-你在做任务卡 <id> 的“红”这一步。任务卡全文在系统提示里（以“# <id>：”开头），一切以它为准。
+你在做任务卡 <id> 的「红」这一步。任务卡全文在系统提示里（以「# <id>：」开头），一切以它为准。
 
-只做一件事：新建下面这些测试文件，把任务卡“测试用例”一节的每一条写成测试。
+只做一件事：新建下面这些测试文件，把任务卡「测试用例」一节的每一条写成测试。
 <tests 清单>
 
 规矩：
@@ -275,9 +277,9 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 **红（第 3 步，集成卡 X）**
 
 ```text
-你在做任务卡 <id>。这是一张集成卡：只写测试，不写实现。任务卡全文在系统提示里（以“# <id>：”开头），一切以它为准。
+你在做任务卡 <id>。这是一张集成卡：只写测试，不写实现。任务卡全文在系统提示里（以「# <id>：」开头），一切以它为准。
 
-只做一件事：新建下面这些测试文件，把任务卡“测试用例”一节的每一条写成测试。
+只做一件事：新建下面这些测试文件，把任务卡「测试用例」一节的每一条写成测试。
 <tests 清单>
 
 规矩：
@@ -295,7 +297,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 **绿（第 5 步）**
 
 ```text
-你在做任务卡 <id> 的“绿”这一步。任务卡全文在系统提示里（以“# <id>：”开头），一切以它为准。测试已经写好并提交了，现在跑起来是红的。
+你在做任务卡 <id> 的「绿」这一步。任务卡全文在系统提示里（以「# <id>：」开头），一切以它为准。测试已经写好并提交了，现在跑起来是红的。
 
 只做一件事：改实现，让测试变绿。只许改下面这些文件：
 <owns 清单>
@@ -303,7 +305,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 规矩：
 1. 别的文件一个字都不许动。尤其不许改任何测试文件、tests/data/ 下的数据、Cargo.toml、Cargo.lock、lib.rs、mod.rs。
 2. 这次新增的代码不超过 <max_lines> 行。
-3. 照任务卡“契约原文”写。类型名、函数名、报错原文、键名照抄，不另起名字。
+3. 照任务卡「契约原文」写。类型名、函数名、报错原文、键名照抄，不另起名字。
 4. 写完自己跑这几条，全部要过：
    <green_cmd>
    <fmt 命令>
@@ -324,7 +326,7 @@ env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$LANE_PI_HOME" PI_OFFLINE=1
 **修 PR（第 7、8 步，每轮一个新会话）**
 
 ```text
-你在修任务卡 <id> 的 PR。任务卡全文在系统提示里（以“# <id>：”开头），一切以它为准。测试和实现都已经提交并推上去了。
+你在修任务卡 <id> 的 PR。任务卡全文在系统提示里（以「# <id>：」开头），一切以它为准。测试和实现都已经提交并推上去了。
 <这一轮的说明>
 
 只许改下面这些文件：

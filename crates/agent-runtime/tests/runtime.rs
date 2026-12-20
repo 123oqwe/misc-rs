@@ -10,17 +10,17 @@ use async_trait::async_trait;
 use serde_json::json;
 
 use agent_runtime::testkit::{
-    FakeClock, FakeCompactor, FakeProvider, FakeReply, FixedIds, FixtureExt, FixturePlan, MemEnv,
-    MemStore,
+    FakeAction, FakeClock, FakeCompactor, FakeInspect, FakeProvider, FakeReply, FakeRun, FakeTool,
+    FixedIds, FixtureExt, FixturePlan, HookPoint, MemEnv, MemStore,
 };
 use agent_runtime::{
     AskMode, AssembleCtx, Assembly, Block, CallError, CallId, CallInfo, CancelMode, Caps, Compat,
-    Concurrency, EffectClass, Env, EnvError, Event, EventBody, ExtError, Extension, InboundDraft,
-    InterruptCause, KeyRef, Labels, Limits, ModelEntry, ModelResponse, Names, Origin, Overrides,
-    Price, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError, Secrets, Seq,
-    SessionConfig, SessionId, Source, Status, StopCause, StopReason, Store, StoreError,
-    SuspendReason, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec, TruncateLimits, Update,
-    Usage, LOG_VERSION,
+    Concurrency, EffectClass, Effort, Env, EnvError, Event, EventBody, ExtError, Extension,
+    InboundDraft, InterruptCause, Json, KeyRef, Labels, Limits, ModelEntry, ModelResponse, Names,
+    Origin, Overrides, Price, Progress, ResultStatus, Runtime, RuntimeError, RuntimeOptions,
+    RuntimeParts, SecretError, Secrets, Seq, SessionConfig, SessionId, Source, Status, StopCause,
+    StopReason, Store, StoreError, SuspendReason, Table, Timeouts, Tool, ToolCtx, ToolOutcome,
+    ToolSpec, TruncateLimits, Update, Usage, Verdict, LOG_VERSION,
 };
 
 /// sha256("SYS")：装配记录里 system 内容块的 hash。
@@ -73,6 +73,23 @@ fn respond_reply(text: &str) -> FakeReply {
                 text: text.to_string(),
             }],
             stop: StopReason::EndTurn,
+            served_by: "fake".to_string(),
+            usage: fake_usage(),
+        },
+    }
+}
+
+fn tool_call_reply(name: &str) -> FakeReply {
+    FakeReply::Respond {
+        deltas: vec![],
+        response: ModelResponse {
+            content: vec![Block::ToolCall {
+                id: CallId("c3_0".to_string()),
+                name: name.to_string(),
+                args: json!({}),
+                raw: None,
+            }],
+            stop: StopReason::ToolUse,
             served_by: "fake".to_string(),
             usage: fake_usage(),
         },
@@ -196,6 +213,34 @@ fn build_runtime(
         diagnostics: None,
         options: RuntimeOptions {
             ext: BTreeMap::new(),
+            abort_grace_ms: 2000,
+            truncate: TruncateLimits {
+                max_lines: 2000,
+                max_bytes: 51200,
+            },
+        },
+    };
+    Runtime::new(parts)
+}
+
+fn build_runtime_with_ext(
+    registry: agent_runtime::Registry,
+    models: Table<ModelEntry>,
+    clock: Arc<FakeClock>,
+    ext: BTreeMap<String, Json>,
+) -> Runtime {
+    let mut prompts = Table::new();
+    prompts.add("system", "SYS".to_string(), code()).unwrap();
+    let parts = RuntimeParts {
+        registry,
+        models,
+        prompts,
+        clock,
+        ids: Arc::new(FixedIds::new(vec![s1(), sid("s2")])),
+        secrets: Arc::new(NoSecrets),
+        diagnostics: None,
+        options: RuntimeOptions {
+            ext,
             abort_grace_ms: 2000,
             truncate: TruncateLimits {
                 max_lines: 2000,
@@ -1113,4 +1158,444 @@ async fn ro_roots_reach_assembly() {
         .unwrap();
     assert_eq!(e1.assembled().len(), 2);
     assert_eq!(e1.assembled()[1].ro_roots, vec![PathBuf::from("/ro/c")]);
+}
+
+fn tool_info() -> CallInfo {
+    CallInfo {
+        concurrency: Concurrency::Shared,
+        effect: EffectClass::ReadOnly,
+        paths: Vec::new(),
+        summary: "t".to_string(),
+    }
+}
+
+fn ask_registry(
+    store: Arc<MemStore>,
+    provider: Arc<FakeProvider>,
+) -> (agent_runtime::Registry, Arc<FixtureExt>, Arc<FakeTool>) {
+    let ext = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            verdict: Some(Verdict::Ask {
+                reason: "need approval".to_string(),
+            }),
+            ..FixturePlan::default()
+        },
+    ));
+    let tool = Arc::new(FakeTool::new(
+        "t",
+        json!({}),
+        FakeInspect::Info(tool_info()),
+        vec![FakeRun {
+            progress: Vec::new(),
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("done")],
+                    labels: Labels::new(),
+                },
+            },
+        }],
+    ));
+    let mut registry = default_registry(store, provider);
+    registry
+        .extensions
+        .add("e1", ext.clone() as Arc<dyn Extension>, code())
+        .unwrap();
+    registry
+        .tools
+        .add("t", tool.clone() as Arc<dyn Tool>, code())
+        .unwrap();
+    (registry, ext, tool)
+}
+
+fn denied_result(log: &[Event]) -> (ResultStatus, Vec<Block>) {
+    log.iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolResult {
+                status, content, ..
+            } => Some((*status, content.clone())),
+            _ => None,
+        })
+        .expect("ToolResult not found")
+}
+
+async fn tool_output_progress(redacts: bool) -> Vec<String> {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_call_reply("t"),
+        respond_reply("ok"),
+    ]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let tool = Arc::new(FakeTool::new(
+        "t",
+        json!({}),
+        FakeInspect::Info(tool_info()),
+        vec![FakeRun {
+            progress: vec!["secret".to_string()],
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![text("done")],
+                    labels: Labels::new(),
+                },
+            },
+        }],
+    ));
+    let ext = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            assembly: Assembly {
+                redacts,
+                ..Assembly::default()
+            },
+            ..FixturePlan::default()
+        },
+    ));
+    let mut registry = default_registry(store.clone(), provider.clone());
+    registry
+        .extensions
+        .add("e1", ext as Arc<dyn Extension>, code())
+        .unwrap();
+    registry
+        .tools
+        .add("t", tool as Arc<dyn Tool>, code())
+        .unwrap();
+    let rt = build_runtime(registry, default_models(), clock);
+    let mut cfg = base_cfg();
+    cfg.names.tools = vec!["t".to_string()];
+    cfg.names.extensions = vec!["e1".to_string()];
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("go"), None).await.unwrap();
+    let mut outputs = Vec::new();
+    loop {
+        match next_update(&mut stream).await {
+            Some(Ok(Update::Settled { status })) => {
+                assert_eq!(status, Status::Idle);
+                break;
+            }
+            Some(Ok(Update::Progress {
+                progress: Progress::ToolOutput { text, .. },
+            })) => outputs.push(text),
+            Some(Ok(_)) => {}
+            other => panic!("unexpected update: {other:?}"),
+        }
+    }
+    outputs
+}
+
+#[tokio::test]
+async fn redacts_reaches_effect_ctx() {
+    let outputs = tool_output_progress(true).await;
+    assert!(
+        outputs.is_empty(),
+        "redacts must drop ToolOutput progress: {outputs:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_redacts_progress_delivered() {
+    let outputs = tool_output_progress(false).await;
+    assert_eq!(outputs, vec!["secret".to_string()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ext_timeout_ms_from_options() {
+    let cases: [(Option<Json>, &str, Option<Json>); 4] = [
+        (
+            Some(json!({"timeout_ms": 50})),
+            "extension e1: before_tool timed out after 50 ms",
+            Some(json!({"timeout_ms": 50})),
+        ),
+        (
+            Some(json!({"timeout_ms": 0})),
+            "extension e1: before_tool timed out after 30000 ms",
+            None,
+        ),
+        (
+            Some(json!({"timeout_ms": "x"})),
+            "extension e1: before_tool timed out after 30000 ms",
+            None,
+        ),
+        (
+            None,
+            "extension e1: before_tool timed out after 30000 ms",
+            None,
+        ),
+    ];
+    for (config, expected_reason, expected_config) in cases {
+        let store = Arc::new(MemStore::new());
+        let provider = Arc::new(FakeProvider::new(vec![
+            tool_call_reply("t"),
+            respond_reply("ok"),
+        ]));
+        let clock = Arc::new(FakeClock::new(1000));
+        let e1 = Arc::new(FixtureExt::new(
+            "e1",
+            FixturePlan {
+                hang: vec![HookPoint::BeforeTool],
+                ..FixturePlan::default()
+            },
+        ));
+        let tool = Arc::new(FakeTool::new(
+            "t",
+            json!({}),
+            FakeInspect::Info(tool_info()),
+            Vec::new(),
+        ));
+        let mut registry = default_registry(store.clone(), provider.clone());
+        registry
+            .extensions
+            .add("e1", e1.clone() as Arc<dyn Extension>, code())
+            .unwrap();
+        registry
+            .tools
+            .add("t", tool as Arc<dyn Tool>, code())
+            .unwrap();
+        let mut ext_options = BTreeMap::new();
+        if let Some(config) = config {
+            ext_options.insert("e1".to_string(), config);
+        }
+        let rt = build_runtime_with_ext(registry, default_models(), clock, ext_options);
+        let mut cfg = base_cfg();
+        cfg.names.tools = vec!["t".to_string()];
+        cfg.names.extensions = vec!["e1".to_string()];
+        let session = rt.start(cfg).await.unwrap();
+        let mut stream = session.subscribe(1);
+        session.send(draft_text("go"), None).await.unwrap();
+        assert_eq!(read_to_settled(&mut stream).await, Status::Idle);
+        if let Some(expected_config) = expected_config {
+            assert_eq!(e1.assembled()[0].config, expected_config);
+        }
+        let log = store.read(&s1(), 1).await.unwrap();
+        assert_eq!(
+            denied_result(&log),
+            (ResultStatus::Denied, vec![text(expected_reason)])
+        );
+        assert_eq!(
+            e1.hook_calls()
+                .iter()
+                .filter(|point| **point == HookPoint::BeforeTool)
+                .count(),
+            1
+        );
+        assert_eq!(provider.remaining(), 0);
+    }
+}
+
+#[tokio::test]
+async fn effort_and_models_reach_request() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![respond_reply("ok")]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let mut models = default_models();
+    models.add("m2", model_entry("fake"), code()).unwrap();
+    let rt = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        models,
+        clock,
+    );
+    let mut cfg = base_cfg();
+    cfg.names.effort = Some("high".to_string());
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("go"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream).await, Status::Idle);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].effort, Some(Effort::High));
+    assert_eq!(
+        requests[0].models.names(),
+        vec!["m".to_string(), "m2".to_string()]
+    );
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn ask_deny_from_config_and_overrides() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_call_reply("t"),
+        respond_reply("ok"),
+    ]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let (registry, _e1, tool) = ask_registry(store.clone(), provider.clone());
+    let rt = build_runtime(registry, default_models(), clock.clone());
+    let mut cfg = base_cfg();
+    cfg.names.tools = vec!["t".to_string()];
+    cfg.names.extensions = vec!["e1".to_string()];
+    cfg.ask = AskMode::Deny;
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("go"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream).await, Status::Idle);
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(
+        denied_result(&log),
+        (
+            ResultStatus::Denied,
+            vec![text("approval is not available in this session")]
+        )
+    );
+    assert_eq!(tool.runs().len(), 0);
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_call_reply("t"),
+        respond_reply("ok"),
+    ]));
+    let (registry, _e1, _tool) = ask_registry(store.clone(), provider.clone());
+    let rt = build_runtime(registry, default_models(), clock.clone());
+    let mut cfg = base_cfg();
+    cfg.names.tools = vec!["t".to_string()];
+    cfg.names.extensions = vec!["e1".to_string()];
+    cfg.ask = AskMode::Suspend;
+    let session = rt.start(cfg).await.unwrap();
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+
+    let (registry, _e1, tool) = ask_registry(store.clone(), provider.clone());
+    let rt = build_runtime(registry, default_models(), clock);
+    let session = rt
+        .open(
+            "mem",
+            &s1(),
+            Overrides {
+                ask: AskMode::Deny,
+                ..Overrides::default()
+            },
+        )
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("go"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream).await, Status::Idle);
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(
+        denied_result(&log),
+        (
+            ResultStatus::Denied,
+            vec![text("approval is not available in this session")]
+        )
+    );
+    assert_eq!(tool.runs().len(), 0);
+}
+
+#[tokio::test]
+async fn custom_events_restore_per_owner_across_reopens() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(Vec::new()));
+    let clock = Arc::new(FakeClock::new(1000));
+    let mut names = base_cfg().names;
+    names.extensions = vec!["e1".to_string(), "e2".to_string()];
+    store.create(&s1()).await.unwrap();
+    let custom = |seq: Seq, owner: &str, at_ms: u64, data: Json| Event {
+        v: LOG_VERSION,
+        seq,
+        at_ms,
+        body: EventBody::Custom {
+            owner: owner.to_string(),
+            kind: "k".to_string(),
+            data,
+        },
+    };
+    store
+        .append(
+            &s1(),
+            0,
+            &[
+                started_event(&s1(), names),
+                custom(2, "e1", 1001, json!({"n": 1})),
+                custom(3, "e2", 1002, json!({"n": 2})),
+                custom(4, "e1", 1003, json!({"n": 3})),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let e1 = Arc::new(FixtureExt::new("e1", FixturePlan::default()));
+    let e2 = Arc::new(FixtureExt::new("e2", FixturePlan::default()));
+    let mut registry = default_registry(store.clone(), provider.clone());
+    registry
+        .extensions
+        .add("e1", e1.clone() as Arc<dyn Extension>, code())
+        .unwrap();
+    registry
+        .extensions
+        .add("e2", e2.clone() as Arc<dyn Extension>, code())
+        .unwrap();
+    let rt = build_runtime(registry, default_models(), clock.clone());
+    let session = rt.open("mem", &s1(), Overrides::default()).await.unwrap();
+    let check_own = |e1: &FixtureExt, e2: &FixtureExt| {
+        let own1: Vec<(Seq, Json)> = e1.assembled()[0]
+            .own_events
+            .iter()
+            .map(|event| match &event.body {
+                EventBody::Custom { owner, kind, data } => {
+                    assert_eq!(owner, "e1");
+                    assert_eq!(kind, "k");
+                    (event.seq, data.clone())
+                }
+                other => panic!("expected Custom, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(own1, vec![(2, json!({"n": 1})), (4, json!({"n": 3}))]);
+        let own2: Vec<(Seq, Json)> = e2.assembled()[0]
+            .own_events
+            .iter()
+            .map(|event| match &event.body {
+                EventBody::Custom { owner, kind, data } => {
+                    assert_eq!(owner, "e2");
+                    assert_eq!(kind, "k");
+                    (event.seq, data.clone())
+                }
+                other => panic!("expected Custom, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(own2, vec![(3, json!({"n": 2}))]);
+    };
+    check_own(&e1, &e2);
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(log.len(), 5);
+    assert_eq!(log[4].seq, 5);
+    match &log[4].body {
+        EventBody::Custom { owner, kind, .. } => {
+            assert_eq!(owner, "runtime");
+            assert_eq!(kind, "assembly");
+        }
+        other => panic!("expected assembly Custom, got {other:?}"),
+    }
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+
+    let e1 = Arc::new(FixtureExt::new("e1", FixturePlan::default()));
+    let e2 = Arc::new(FixtureExt::new("e2", FixturePlan::default()));
+    let mut registry2 = default_registry(store.clone(), provider.clone());
+    registry2
+        .extensions
+        .add("e1", e1.clone() as Arc<dyn Extension>, code())
+        .unwrap();
+    registry2
+        .extensions
+        .add("e2", e2.clone() as Arc<dyn Extension>, code())
+        .unwrap();
+    let rt2 = build_runtime(registry2, default_models(), clock);
+    let _session2 = rt2.open("mem", &s1(), Overrides::default()).await.unwrap();
+    check_own(&e1, &e2);
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert_eq!(log.len(), 6);
+    assert_eq!(log[5].seq, 6);
+    match &log[5].body {
+        EventBody::Custom { owner, kind, .. } => {
+            assert_eq!(owner, "runtime");
+            assert_eq!(kind, "assembly");
+        }
+        other => panic!("expected assembly Custom, got {other:?}"),
+    }
 }

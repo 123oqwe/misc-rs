@@ -268,3 +268,18 @@ fn usage_with_cache_and_above() {
         }
     );
 }
+
+#[test]
+fn cost_saturates_sum() {
+    let price = Price {
+        input: u64::MAX,
+        output: u64::MAX,
+        cache_read: u64::MAX,
+        cache_write: u64::MAX,
+        above: None,
+    };
+    assert_eq!(
+        cost_micros(&price, tokens(u64::MAX, u64::MAX, u64::MAX, u64::MAX)),
+        u64::MAX
+    );
+}

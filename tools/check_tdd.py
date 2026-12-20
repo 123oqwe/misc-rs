@@ -3,7 +3,7 @@
 
 规则:
     至少两个提交；
-    第一个提交只许动本卡 tests 里的文件；
+    第一个提交只许动本卡 tests 里的文件，而且必须真的改到本卡 tests 里的文件（空提交不行）；
     之后的提交都不许动任何测试文件（crates/*/tests/**）。
 提交序列取 git rev-list --reverse base..head；每个提交改了哪些文件取 git diff-tree --no-renames
 （合并提交 diff-tree 不列文件，等于不查）。
@@ -80,6 +80,8 @@ def main() -> int:
         print(f"git 出错：{getattr(e, 'stderr', '') or e}".rstrip(), file=sys.stderr)
         return 2
     bad, tests = [], set(card["tests"])
+    if tests and not (changes and tests & set(changes[0])):
+        bad.append("第 1 个提交没有改本卡 tests 里的任何文件（空提交也不行）")
     if len(commits) < 2:
         bad.append(f"只有 {len(commits)} 个提交，至少要两个（先红后绿）")
     for n, (c, files) in enumerate(zip(commits, changes), 1):

@@ -12,13 +12,14 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: both, provider-live, rails-g1, or compat-gen'
+        description: 'Job to run: both, provider-live, rails-g1, compat-gen, or perf-full'
         type: choice
         options:
           - both
           - provider-live
           - rails-g1
           - compat-gen
+          - perf-full
         default: both
 
 permissions:
@@ -108,6 +109,36 @@ jobs:
           name: compat-v0.1.0
           path: out/
           if-no-files-found: error
+
+  perf-full:
+    if: ${{ inputs.job == 'perf-full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: perf full
+        run: |
+          set -o pipefail
+          OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
+      - name: perf summary
+        if: always()
+        run: |
+          { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   rails-g1:
     if: ${{ inputs.job == 'both' || inputs.job == 'rails-g1' }}

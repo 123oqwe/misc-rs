@@ -131,3 +131,14 @@ fn finish_nothing_pending() {
     );
     assert_eq!(p.finish(), Ok(None));
 }
+
+#[test]
+fn unfinished_half_line_counts_toward_limit() {
+    let mut p = SseParser::new(16);
+    assert_eq!(p.push(b"data: 0123456789"), Ok(Vec::new()));
+    assert_eq!(p.push(b"a"), Err(SseError::EventTooLarge { limit: 16 }));
+
+    let mut p = SseParser::new(16);
+    assert_eq!(p.push(b": 0123456789abcd"), Ok(Vec::new()));
+    assert_eq!(p.push(b"e"), Err(SseError::EventTooLarge { limit: 16 }));
+}

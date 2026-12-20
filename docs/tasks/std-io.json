@@ -1209,14 +1209,62 @@
     "docs/04-spec/04-runtime-contracts.md#testkit"
    ],
    "needs_real": [],
-   "cases": [
-    {
-     "name": "cases_in_issue_201",
-     "given": "这张卡的逐条用例写在 issue #201 里",
-     "when": "做 #201 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
-    }
-   ],
+    "cases": [
+      {
+        "name": "resolve_relative_path_agrees",
+        "given": "MemEnv 和 LocalEnv 共用临时目录的真实路径作为根，两边都用 env.write 写好了 src/a.txt",
+        "when": "对 src/a.txt 按 Read、Write 调 resolve，再对 src/new/b.txt 按 Write 调 resolve",
+        "then": "两边都成功，结果去掉各自的根目录后相同"
+      },
+      {
+        "name": "resolve_parent_escape_is_outside_root",
+        "given": "MemEnv 和 LocalEnv 共用临时目录的真实路径作为根，两边都用 env.write 写好了 src/a.txt",
+        "when": "对 ..、../outside.txt、src/../../outside.txt 分别按 Read、Write 调 resolve",
+        "then": "两边都返回 Err(OutsideRoot)，错误种类相同"
+      },
+      {
+        "name": "resolve_absolute_path_agrees",
+        "given": "MemEnv 和 LocalEnv 共用同一个真实根目录，各自的 env.root().join(\"src/a.txt\") 拼出的绝对路径",
+        "when": "按 Read、Write 调 resolve",
+        "then": "两边都成功，结果等于各自的 env.root().join(\"src/a.txt\")"
+      },
+      {
+        "name": "write_then_read_roundtrip",
+        "given": "MemEnv 和 LocalEnv",
+        "when": "用 env.write 写 docs/a.txt、覆盖成 second、写 deep/dir/b.txt，再逐个 read",
+        "then": "两边读回的内容都和写入的一致"
+      },
+      {
+        "name": "read_range_reads_slice",
+        "given": "MemEnv 和 LocalEnv 都写入了内容 0123456789 的 data.bin",
+        "when": "分别用 Some(2..5)、Some(0..0)、Some(8..100)、Some(50..60) 调 read",
+        "then": "两边分别得到 234、空、89、空"
+      },
+      {
+        "name": "read_missing_file_same_error",
+        "given": "MemEnv 和 LocalEnv 上不存在的 missing.txt 经 resolve 得到的路径",
+        "when": "调 read",
+        "then": "两边都返回 Err(NotFound)，错误种类相同"
+      },
+      {
+        "name": "metadata_file_dir_and_missing",
+        "given": "MemEnv 和 LocalEnv 都写入了内容 12345 的 dir/file.txt",
+        "when": "对 dir/file.txt、目录 dir、不存在的 nope 调 metadata",
+        "then": "文件 kind 是 File 且 len 是 5，目录 kind 是 Dir，不存在的路径返回 Err(NotFound)"
+      },
+      {
+        "name": "read_dir_lists_entries_and_kinds",
+        "given": "MemEnv 和 LocalEnv 都写入了 dir/a.txt、dir/sub/b.txt、dir/z.txt",
+        "when": "对 dir 调 read_dir",
+        "then": "两边条目都是 (a.txt, File)、(sub, Dir)、(z.txt, File)"
+      },
+      {
+        "name": "os_resolve_symlink_outside_root",
+        "given": "Unix 上 LocalEnv 根里的 escape 是指向根外 outside.txt 的符号链接，MemEnv 用 alias 把 escape 指到 /outside/target.txt",
+        "when": "对 escape 按 Read 调 resolve",
+        "then": "两边都返回 Err(OutsideRoot)，错误种类相同"
+      }
+    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test env_contract --test os_env_contract",
    "green_cmd": "cargo test -p agent-std --features testkit --test env_contract --test os_env_contract",
    "reqs": [],

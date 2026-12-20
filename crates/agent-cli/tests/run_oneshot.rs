@@ -84,6 +84,23 @@ fn write_models(env: &Env, server: &FakeModelServer) {
     std::fs::write(env.home.join("models.toml"), text).expect("write models.toml");
 }
 
+/// 把 `models.toml` 写进全局目录，价格是每百万输入、输出各 1 元；每轮 1 个输入 1 个输出 token 花 2 微元。
+fn write_models_priced(env: &Env, server: &FakeModelServer) {
+    let text = format!(
+        "[models.fake]\n\
+         vendor = \"test\"\n\
+         protocol = \"openai_compat\"\n\
+         id = \"fake-model\"\n\
+         base_url = \"{}\"\n\
+         key = {{ env = \"OPEN_AGENT_TEST_KEY\" }}\n\
+         window = 128000\n\
+         price = {{ input = 1000000, output = 1000000, cache_read = 0, cache_write = 0 }}\n\
+         caps = {{ images = false, parallel_tools = true, thinking = false }}\n",
+        server.base_url()
+    );
+    std::fs::write(env.home.join("models.toml"), text).expect("write models.toml");
+}
+
 /// 把 `config.toml` 写进全局目录。
 fn write_config(env: &Env, model: &str) {
     std::fs::write(
@@ -265,6 +282,45 @@ fn json_lines() {
     }
 
     assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn json_debug_stdout_clean() {
+    let (_tmp, env) = prepare("json-debug-stdout-clean");
+    let server = FakeModelServer::start(vec![text_turn("ok")]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+    let project_config = env.work.join(".open-agent").join("config.toml");
+    std::fs::create_dir_all(env.work.join(".open-agent")).expect("create project config dir");
+    std::fs::write(&project_config, "model = \"x\"\n").expect("write project config");
+
+    let output = spawn(&env, &["--json", "--debug", "-p", "hi"]);
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(!lines.is_empty(), "stdout is empty");
+    for (i, line) in lines.iter().enumerate() {
+        let value: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(err) => panic!("line {i} is not JSON: {line}: {err}"),
+        };
+        assert!(value.is_object(), "line {i}: {line}");
+        assert_eq!(value["v"], 1, "line {i}: {line}");
+    }
+    let warning = format!(
+        "openagent: warning: {} ignored: the project is not trusted",
+        agent_runtime::os::display_path(&project_config)
+    );
+    assert!(stderr.contains(&warning), "stderr: {stderr}");
+    let mut diagnostics = 0usize;
+    for line in stderr.lines() {
+        if !line.contains("openagent: warning:") {
+            diagnostics += 1;
+        }
+    }
+    assert!(diagnostics >= 1, "stderr: {stderr}");
     server.stop().assert_script_exactly_used();
 }
 
@@ -643,5 +699,226 @@ fn config_error_prefix() {
     assert!(stderr.starts_with("openagent: config error: "), "{stderr}");
 
     assert_eq!(server.requests().len(), 0);
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn exit_hints_and_json_silence() {
+    {
+        let (_tmp, env) = prepare("hints-interrupted");
+        let server = FakeModelServer::start(vec![auth_fail_turn()]).expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn(&env, &["--session-id", "s1", "-p", "hi"]);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(6), "{stderr}");
+        assert_eq!(
+            stderr.lines().last().expect("a last stderr line"),
+            "openagent: session 's1' was interrupted; continue with --resume s1 --continue"
+        );
+        assert_eq!(server.requests().len(), 1);
+        server.stop().assert_script_exactly_used();
+    }
+    {
+        let (_tmp, env) = prepare("hints-interrupted-json");
+        let server = FakeModelServer::start(vec![auth_fail_turn()]).expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn(&env, &["--json", "--session-id", "s1", "-p", "hi"]);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(6), "{stderr}");
+        assert!(!stderr.contains("continue with"), "{stderr}");
+        assert_eq!(server.requests().len(), 1);
+        server.stop().assert_script_exactly_used();
+    }
+    {
+        let (_tmp, env) = prepare("hints-cost");
+        std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
+        let server = FakeModelServer::start(vec![tool_turn("read", r#"{"path":"a.txt"}"#)])
+            .expect("start server");
+        write_models_priced(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn(
+            &env,
+            &[
+                "--session-id",
+                "s4",
+                "--max-cost",
+                "0.000001",
+                "-p",
+                "read it",
+            ],
+        );
+        let stdout = stdout_of(&output);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(5), "{stderr}");
+        assert!(
+            stdout.contains("[stopped: cost limit reached]\n"),
+            "{stdout}"
+        );
+        assert_eq!(
+            stderr.lines().last().expect("a last stderr line"),
+            "openagent: session 's4' stopped at its cost limit; continue with --resume s4 --continue --max-cost <amount>"
+        );
+        assert_eq!(server.requests().len(), 1);
+        server.stop().assert_script_exactly_used();
+    }
+    {
+        let (_tmp, env) = prepare("hints-cost-json");
+        std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
+        let server = FakeModelServer::start(vec![tool_turn("read", r#"{"path":"a.txt"}"#)])
+            .expect("start server");
+        write_models_priced(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn(
+            &env,
+            &[
+                "--json",
+                "--session-id",
+                "s5",
+                "--max-cost",
+                "0.000001",
+                "-p",
+                "read it",
+            ],
+        );
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(5), "{stderr}");
+        assert!(!stderr.contains("continue with"), "{stderr}");
+        assert_eq!(server.requests().len(), 1);
+        server.stop().assert_script_exactly_used();
+    }
+}
+
+#[test]
+fn prompt_after_interrupt_resumes() {
+    let (_tmp, env) = prepare("prompt-after-interrupt-resumes");
+    let server =
+        FakeModelServer::start(vec![auth_fail_turn(), text_turn("ok")]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+
+    let output = spawn(&env, &["--session-id", "s1", "-p", "hi"]);
+    assert_eq!(output.status.code(), Some(6), "{}", stderr_of(&output));
+
+    let output = spawn(&env, &["--resume", "s1", "-p", "again"]);
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stdout.contains("ok\n"), "{stdout}");
+    assert_eq!(server.requests().len(), 2);
+    server.stop().assert_script_exactly_used();
+}
+
+#[test]
+fn resume_budget_with_new_limits() {
+    {
+        let (_tmp, env) = prepare("resume-budget-send");
+        std::fs::write(env.work.join("a.txt"), "x").expect("write a.txt");
+        let server = FakeModelServer::start(vec![
+            tool_turn("read", r#"{"path":"a.txt"}"#),
+            text_turn("ok"),
+        ])
+        .expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn(
+            &env,
+            &["--session-id", "s2", "--max-steps", "1", "-p", "read it"],
+        );
+        assert_eq!(output.status.code(), Some(5), "{}", stderr_of(&output));
+        assert_eq!(server.requests().len(), 1);
+
+        let output = spawn(&env, &["--resume", "s2", "-p", "go", "--max-steps", "3"]);
+        let stdout = stdout_of(&output);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(stdout.contains("ok\n"), "{stdout}");
+        assert_eq!(server.requests().len(), 2);
+        server.stop().assert_script_exactly_used();
+    }
+    {
+        let (_tmp, env) = prepare("resume-budget-approve");
+        let server = FakeModelServer::start(vec![
+            tool_turn("write", r#"{"path":"a.txt","content":"hi"}"#),
+            text_turn("ok"),
+        ])
+        .expect("start server");
+        write_models(&env, &server);
+        write_config(&env, "fake");
+
+        let output = spawn(
+            &env,
+            &["--session-id", "s3", "--max-steps", "1", "-p", "write"],
+        );
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        let prefix = "openagent: waiting for approval at seq ";
+        let n: u64 = stderr
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .expect("the waiting-for-approval stderr line")[prefix.len()..]
+            .split(';')
+            .next()
+            .expect("the seq")
+            .parse()
+            .expect("a number");
+        assert_eq!(server.requests().len(), 1);
+
+        let output = spawn(
+            &env,
+            &[
+                "--resume",
+                "s3",
+                "--approve",
+                &n.to_string(),
+                "--max-steps",
+                "3",
+            ],
+        );
+        let stdout = stdout_of(&output);
+        let stderr = stderr_of(&output);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert!(stdout.contains("ok\n"), "{stdout}");
+        assert_eq!(
+            std::fs::read_to_string(env.work.join("a.txt")).expect("read a.txt"),
+            "hi"
+        );
+        assert_eq!(server.requests().len(), 2);
+        server.stop().assert_script_exactly_used();
+    }
+}
+
+#[test]
+fn loopback_ignores_proxy_env() {
+    let (_tmp, env) = prepare("loopback-ignores-proxy-env");
+    let server = FakeModelServer::start(vec![text_turn("Hello!")]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+
+    let output = Command::new(BIN)
+        .args(["-p", "hi"])
+        .current_dir(&env.work)
+        .env("OPEN_AGENT_HOME", &env.home)
+        .env("HOME", &env.user)
+        .env("USERPROFILE", &env.user)
+        .env("OPEN_AGENT_TEST_KEY", "test-key")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("DEEPSEEK_API_KEY")
+        .env("HTTP_PROXY", "http://127.0.0.1:9")
+        .env("HTTPS_PROXY", "http://127.0.0.1:9")
+        .env("ALL_PROXY", "http://127.0.0.1:9")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .output()
+        .expect("run openagent");
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert_eq!(server.requests().len(), 1);
     server.stop().assert_script_exactly_used();
 }

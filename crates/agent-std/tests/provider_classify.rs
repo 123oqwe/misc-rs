@@ -130,6 +130,16 @@ fn pattern_first() {
 }
 
 #[test]
+fn overflow_pattern_beats_error_words() {
+    let body = r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: x"}}"#;
+    assert_eq!(
+        classify(400, body, Some("(?i)prompt is too long")),
+        FailClass::ContextOverflow
+    );
+    assert_eq!(classify(400, body, None), FailClass::Invalid);
+}
+
+#[test]
 fn bad_pattern_ignored() {
     assert_eq!(classify(400, "x", Some("(")), FailClass::Invalid);
 }
