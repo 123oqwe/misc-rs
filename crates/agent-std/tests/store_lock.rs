@@ -86,6 +86,60 @@ async fn locked_two_stores() {
 }
 
 #[tokio::test]
+async fn locked_does_not_truncate_half_line() {
+    let temp = TempDir::new("locked-keeps-half-line");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let a = JsonlStore::new(dir.clone(), 16777216, 1073741824);
+    let b = JsonlStore::new(dir.clone(), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    fs::write(log_file(&dir, &s1), b"").expect("write the empty log");
+    let ga = a.lock(&s1).await.expect("a locks");
+    let l1 = encode_line(1, &[e1()]);
+    let mut with_half = l1;
+    with_half.extend_from_slice(b"{\"v\":1,\"fi");
+    let log = log_file(&dir, &s1);
+    fs::write(&log, &with_half).expect("write L1 + half line");
+    assert!(
+        matches!(
+            b.lock(&s1).await,
+            Err(StoreError::Locked { id }) if id == s1
+        ),
+        "b should get Locked"
+    );
+    assert_eq!(
+        fs::read(&log).expect("read the log"),
+        with_half,
+        "failed lock leaves the log untouched"
+    );
+    assert!(
+        matches!(
+            b.append(&s1, 1, &[e2()]).await,
+            Err(StoreError::Locked { id }) if id == s1
+        ),
+        "append without the lock is Locked"
+    );
+    assert_eq!(
+        fs::read(&log).expect("read the log"),
+        with_half,
+        "locked append leaves the log untouched"
+    );
+    drop(ga);
+
+    let g = a.lock(&s1).await.expect("a relocks");
+    assert!(
+        matches!(
+            a.lock(&s1).await,
+            Err(StoreError::Locked { id }) if id == s1
+        ),
+        "second lock on the same store is Locked"
+    );
+    a.append(&s1, 1, &[e2()])
+        .await
+        .expect("append while holding the guard succeeds");
+    drop(g);
+}
+
+#[tokio::test]
 async fn relock_after_drop() {
     let temp = TempDir::new("relock-after-drop");
     let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
