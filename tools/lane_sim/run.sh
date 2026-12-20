@@ -129,7 +129,7 @@ one s9-tries-used 9 3 merge=fail mergeable=UNKNOWN "+试了 3 次都没合进去
 one wf04-cubic-old-head 9 3 cubic=pass head=0000000000000000000000000000000000000000 "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0"
 one wf05-cubic-rerun-waits-new-attempt 8 0 cubic=fail "+重跑：rerun 21" "+cubic-review 通过" "+查询了 attempts/2/jobs：yes"
 one wf06-cubic-never-finishes 9 3 cubic=pending "+blocked：cubic-review 还没有通过" "+main：init" "+合并调用：0" "+超时等待：yes"
-one wf07-required-check-missing 7 3 checks=pass:fmt,clippy "+blocked：CI 等了"
+one wf07-required-check-missing 7 3 checks=pass:fmt,clippy "+blocked：CI 等了 8 秒还没跑完（或者没有登记上必过的检查）"
 
 if [ ${#ONLY[@]} -gt 0 ]; then
   unknown=0
