@@ -86,7 +86,7 @@
 | D1 | 内容块按会话放；read 只认本会话日志里引用过的 `blob:<hash>` | `crates/agent-std/tests/tools_read.rs` · `blob_path`；`crates/agent-std/tests/store_blobs.rs` · `per_session` | 工具测试；存储测试 | 1 | P1-S47、P1-S42 |
 | G13 | MCP 工具一律 `External` + `Exclusive`、不带路径；客户端不声明 roots、sampling、elicitation；服务器发来的请求一律答 method-not-found | `crates/agent-std/tests/mcp_tool.rs` · `inspect`；`crates/agent-std/tests/mcp_handshake.rs` · `legacy_fallback_on_any_error`；`crates/agent-std/tests/mcp_frame.rs` · `server_request_and_notification` | 扩展测试 | 1 | P1-S15、P1-S14、P1-S13 |
 | G15 | 批准提示显示工具名和完整的有效参数，不只是 `summary` | `crates/agent-cli/tests/print.rs` · `approval_prompt_text`；`crates/agent-cli/tests/run_oneshot.rs` · `approval_prompt_and_wrong_seq` | 命令行测试 | 1 | P1-C03、P1-C06 |
-| G16 | 全局目录和会话目录在 Unix 上新建时权限是 0700，已有的不改；已有的、别的用户能进的要报出来 | `crates/agent-std/tests/os_store_jsonl.rs` · `os_private_dir`；`crates/agent-runtime/tests/os_selfcheck.rs` · `os 自测`（里面的 `create_private_dir_gives_every_new_directory_mode_0700`、`create_private_dir_leaves_an_existing_directory_alone`、`dir_private_problem_reports_group_or_other_permission_bits_on_unix_only`） | 存储测试（只在 Unix 上）；os 自测 | 0、1 | P0-G03、P1-S41 |
+| G16 | 全局目录和会话目录在 Unix 上新建时权限是 0700，已有的不改；已有的、别的用户能进的要报出来 | `crates/agent-std/tests/os_store_jsonl.rs` · `os_private_dir`；`crates/agent-runtime/tests/os_selfcheck.rs` · `os 自测`（里面的 `create_private_dir_gives_every_new_directory_mode_0700`、`create_private_dir_leaves_an_existing_directory_alone`、`dir_private_problem_reports_group_or_other_permission_bits_on_unix_only`）；`crates/agent-cli/tests/os_doctor_private.rs` · `doctor_warns_on_open_home_and_sessions_dirs` | 存储测试（只在 Unix 上）；os 自测；命令行测试（只在 Unix 上） | 0、1 | P0-G03、P1-S41 |
 
 ### 1.4 PRD 五例 {#lights-prd}
 

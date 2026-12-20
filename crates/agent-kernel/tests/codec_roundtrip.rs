@@ -298,6 +298,37 @@ fn ended_roundtrip() -> TestResult {
 }
 
 #[test]
+fn malformed_known_or_untyped_events_are_rejected() {
+    for value in [json!({"text": "x"}), json!({"type": 7})] {
+        let error = serde_json::from_value::<Block>(value)
+            .expect_err("a block without a string type must be rejected");
+        assert!(
+            error.to_string().contains("missing field `type`"),
+            "unexpected block error: {error}"
+        );
+    }
+    for value in [json!({"x": 1}), json!({"type": 7})] {
+        let error = serde_json::from_value::<EventBody>(value)
+            .expect_err("an event body without a string type must be rejected");
+        assert!(
+            error.to_string().contains("missing field `type`"),
+            "unexpected event error: {error}"
+        );
+    }
+    for value in [json!({"type": "Text"}), json!({"type": "Text", "text": 5})] {
+        assert!(
+            serde_json::from_value::<Block>(value.clone()).is_err(),
+            "malformed known block must fail: {value}"
+        );
+    }
+    let value = json!({"type": "ToolResult", "call": "c1"});
+    assert!(
+        serde_json::from_value::<EventBody>(value.clone()).is_err(),
+        "malformed known event must fail: {value}"
+    );
+}
+
+#[test]
 fn unknown_event_kept_as_is() -> TestResult {
     let original = json!({
         "v": 1,
@@ -335,3 +366,4 @@ fn unknown_block_kept_as_is() -> TestResult {
     assert_eq!(serde_json::to_value(&event)?, original);
     Ok(())
 }
+
