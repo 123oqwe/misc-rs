@@ -177,7 +177,7 @@ async fn capture_limits() {
     assert_eq!(joined(&chunks), b"0123456789abcdef");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn timeout_kills() {
     let layout = Layout::new("timeout-kills");
     let t = layout.t.clone();
@@ -448,4 +448,97 @@ async fn stdin_forwarded() {
     assert_eq!(status.code, Some(0));
     assert_eq!(status.output.head, b"abc");
     assert_eq!(joined(&chunks), b"abc");
+}
+
+#[tokio::test]
+async fn boundary_exit_keeps_code() {
+    let layout = Layout::new("boundary-exit");
+    let env = layout.env(1048576, 1048576);
+    for _ in 0..20 {
+        let (sink, mut rx) = OutputSink::channel(64);
+        let source = CancelSource::new();
+        let reader = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let mut spec = shell_spec("sleep 0.8; exit 3");
+        spec.timeout_ms = Some(1000);
+        let exec = env.exec(spec, sink, source.token());
+        tokio::pin!(exec);
+        let block = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            std::thread::sleep(Duration::from_millis(3000));
+        };
+        let (result, ()) = tokio::join!(exec, block);
+        reader.await.expect("drain the output");
+        let status = result.expect("exec succeeds");
+        assert_eq!(status.code, Some(3));
+        assert!(!status.timed_out);
+    }
+}
+
+#[tokio::test]
+async fn cancel_and_timeout_act_when_receiver_stalls() {
+    let layout = Layout::new("receiver-stalls");
+    let env = layout.env(1048576, 1048576);
+
+    let (sink, _rx) = OutputSink::channel(1);
+    let source = CancelSource::new();
+    let token = source.token();
+    let canceller = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        source.cancel();
+    });
+    let spec = shell_spec("yes | head -c 10000000");
+    let result = tokio::time::timeout(Duration::from_secs(5), env.exec(spec, sink, token)).await;
+    assert!(result.is_ok(), "cancel must act while the receiver stalls");
+    let status = result.expect("timed out").expect("exec succeeds");
+    canceller.await.expect("the cancel task");
+    assert!(status.cancelled);
+    assert!(!status.timed_out);
+
+    let (sink, _rx) = OutputSink::channel(1);
+    let source = CancelSource::new();
+    let token = source.token();
+    let mut spec = shell_spec("yes | head -c 10000000");
+    spec.timeout_ms = Some(300);
+    let result = tokio::time::timeout(Duration::from_secs(5), env.exec(spec, sink, token)).await;
+    assert!(result.is_ok(), "timeout must act while the receiver stalls");
+    let status = result.expect("timed out").expect("exec succeeds");
+    assert!(status.timed_out);
+    assert!(!status.cancelled);
+}
+
+#[tokio::test]
+async fn exit_drain_keeps_all_delivered() {
+    let layout = Layout::new("exit-drain");
+    let env = layout.env(1048576, 1048576);
+    let (sink, mut rx) = OutputSink::channel(1);
+    let source = CancelSource::new();
+    let reader = tokio::spawn(async move {
+        let mut received: u64 = 0;
+        while let Some((_stream, bytes)) = rx.recv().await {
+            received += bytes.len() as u64;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        received
+    });
+    let total = 600_000u64;
+    let spec = shell_spec(&format!("yes | head -c {total}"));
+    let status = env
+        .exec(spec, sink, source.token())
+        .await
+        .expect("exec succeeds");
+    let received = reader.await.expect("the reader finishes");
+    assert_eq!(received, total);
+    assert_eq!(received, status.output.total_bytes);
+}
+
+#[tokio::test]
+async fn timeout_during_output_is_not_a_normal_exit() {
+    let layout = Layout::new("timeout-during-output");
+    let env = layout.env(1048576, 1048576);
+    let command = "i=0; while [ $i -lt 20 ]; do echo $i; sleep 0.1; i=$((i+1)); done";
+    let mut spec = shell_spec(command);
+    spec.timeout_ms = Some(300);
+    let status = run(&env, spec).await.expect("exec succeeds");
+    assert!(status.timed_out);
+    assert_eq!(status.code, None);
 }

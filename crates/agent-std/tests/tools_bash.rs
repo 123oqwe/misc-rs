@@ -300,3 +300,17 @@ async fn pre_cancelled() {
     );
     assert!(env.take_execs().is_empty());
 }
+
+#[tokio::test]
+async fn split_multibyte_char_without_omission() {
+    let env = base_env();
+    let store = Arc::new(MemStore::new());
+    let ctx = tool_ctx(env.clone(), store);
+    env.push_exec(status(Some(0), false, false, b"ab\xe4\xbd", b"\xa0cd", 7));
+    let tool = BashTool::new("desc".into());
+    assert_eq!(
+        tool.run(ctx, json!({"command": "x"})).await,
+        text_ok("ab你cd")
+    );
+    assert_eq!(env.remaining(), 0);
+}

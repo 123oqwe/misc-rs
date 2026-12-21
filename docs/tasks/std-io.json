@@ -1369,12 +1369,48 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_209",
-     "given": "这张卡的逐条用例写在 issue #209 里",
-     "when": "做 #209 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "boundary_exit_keeps_code",
+     "given": "LocalEnv；shell 命令 sleep 0.8; exit 3；spec.timeout_ms = 1000；#[tokio::test] 当前线程运行时，循环 20 次",
+     "when": "tokio::join! 同时跑 env.exec 和 async 块（先 tokio::time::sleep(300ms) 再 std::thread::sleep(3000ms)）",
+     "then": "每次都是 status.code == Some(3)、timed_out 为 false"
+    },
+    {
+     "name": "cancel_and_timeout_act_when_receiver_stalls",
+     "given": "LocalEnv；OutputSink::channel(1) 的接收端 _rx 留着一次都不读；命令 yes | head -c 10000000",
+     "when": "第一次不设 timeout，tokio::spawn 一个任务 200 毫秒（真实时钟）后 source.cancel()；第二次 spec.timeout_ms = Some(300)、不取消；每次都用 tokio::time::timeout(5 秒) 包住 env.exec",
+     "then": "两次都在 5 秒内返回；第一次 status.cancelled 为 true 且 timed_out 为 false；第二次 status.timed_out 为 true 且 cancelled 为 false"
+    },
+    {
+     "name": "exit_drain_keeps_all_delivered",
+     "given": "LocalEnv；OutputSink::channel(1)；接收任务每收一块睡 50 毫秒再收下一块；命令 yes | head -c 600000",
+     "when": "env.exec 跑完命令退出后再等接收任务结束",
+     "then": "收到的字节数等于 600000，也等于 status.output.total_bytes"
+    },
+    {
+     "name": "timeout_during_output_is_not_a_normal_exit",
+     "given": "LocalEnv；命令 i=0; while [ $i -lt 20 ]; do echo $i; sleep 0.1; i=$((i+1)); done；spec.timeout_ms = Some(300)",
+     "when": "调 env.exec 等它返回",
+     "then": "status.timed_out 为 true，status.code 是 None"
+    },
+    {
+     "name": "exec_reaps_leader_after_kill",
+     "given": "os_env_exec_reap.rs 第一行 #![cfg(unix)]；LocalEnv；命令 echo $$ > leader.pid; exec >/dev/null 2>&1; sleep 600；spec.timeout_ms = Some(300)；接收端丢掉；循环 20 次",
+     "when": "env.exec 返回后不 await，立刻从 env 根目录读 leader.pid，再用 std::process::Command::new(\"kill\") 传 -0 和 pid 同步查一次",
+     "then": "status.timed_out 为 true；kill -0 的退出码不是 0（领头进程已被回收）"
+    },
+    {
+     "name": "split_multibyte_char_without_omission",
+     "given": "MemEnv push_exec(status(Some(0), false, false, b\"ab\\xe4\\xbd\", b\"\\xa0cd\", 7))（「你」的字节 e4 bd a0 被切在 head 和 tail 两边）",
+     "when": "BashTool::run(ctx, json!({\"command\": \"x\"}))",
+     "then": "结果是 text_ok(\"ab你cd\")，env.remaining() == 0"
+    },
+    {
+     "name": "exec_output_1gb_notail",
+     "given": "perf.rs 的 full 档（OA_PERF=full）；LocalEnv capture_tail_bytes 为 0；命令 yes | head -c 1073741824",
+     "when": "env.exec 跑完并打出一行 PERF exec.output_1gb_notail",
+     "then": "status.code 是 Some(0)，total_bytes 是 1073741824；只在 full 档打那一行"
     }
-   ],
+    ],
    "red_cmd": "cargo test -p agent-std --test env_local --test tools_bash --test os_env_exec_reap",
    "green_cmd": "cargo test -p agent-std --test env_local --test tools_bash --test os_env_exec_reap",
    "reqs": [],

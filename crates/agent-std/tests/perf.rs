@@ -391,3 +391,37 @@ async fn exec_output_1gb() {
     assert_eq!(status.output.total_bytes, SIZE);
     println!("PERF exec.output_1gb ms={:.1}", ms(elapsed));
 }
+
+#[tokio::test]
+async fn exec_output_1gb_notail() {
+    if std::env::var_os("OA_PERF").is_none() {
+        return;
+    }
+    if tier() != Tier::Full {
+        return;
+    }
+    const SIZE: u64 = 1_073_741_824;
+    let temp = TempDir::new("exec-notail");
+    let root = os::real_path(&temp.path).expect("real path");
+    let env =
+        LocalEnv::new(root, Vec::new(), Vec::new(), None, 1_048_576, 0).expect("create local env");
+    let spec = ExecSpec {
+        command: ExecCommand::Shell {
+            command: format!("yes | head -c {SIZE}"),
+        },
+        cwd: None,
+        pass_env: Vec::new(),
+        timeout_ms: None,
+        stdin: None,
+    };
+    let (sink, mut rx) = OutputSink::channel(64);
+    let source = CancelSource::new();
+    let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let t = Instant::now();
+    let status = env.exec(spec, sink, source.token()).await.expect("exec");
+    let elapsed = t.elapsed();
+    drain.await.expect("drain the output");
+    assert_eq!(status.code, Some(0));
+    assert_eq!(status.output.total_bytes, SIZE);
+    println!("PERF exec.output_1gb_notail ms={:.1}", ms(elapsed));
+}
