@@ -10,7 +10,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::time::{sleep, timeout};
 
-use agent_kernel::{evolve, Compaction};
+use agent_kernel::{decide, evolve, Compaction, Step};
 use agent_runtime::effects::prepare::prepare;
 use agent_runtime::testkit::{
     effect_ctx, model_caller, CompactCall, FakeCompactor, FakeProvider, FakeReply, FixtureExt,
@@ -749,6 +749,97 @@ async fn cancel_grace() {
             usage: None,
         }
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_grace_keeps_compaction_usage() {
+    let log = vec![started(1), inbound(2, vec![text("hi")])];
+    let mut ctx = ctx_with_log(log.clone());
+    let epoch = ctx.state.epoch;
+    let u = Usage {
+        cost_micros: 30,
+        ..draft_usage()
+    };
+    let fc = Arc::new(FakeCompactor::new(vec![Ok(Some(CompactionDraft {
+        upto: 2,
+        summary: vec![text("s")],
+        usage: Some(u.clone()),
+    }))]));
+    ctx.compactor = fc.clone();
+    let e1 = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            hang: vec![HookPoint::BeforeModel],
+            ..FixturePlan::default()
+        },
+    ));
+    ctx.extensions = Arc::new(vec![slot("e1", e1.clone())]);
+    ctx.abort_grace_ms = 2000;
+    let source = CancelSource::new();
+    ctx.cancel = source.token();
+
+    let task = tokio::spawn(async move {
+        prepare(
+            ctx,
+            Effect::Prepare {
+                epoch,
+                force: false,
+                cuts: vec![2],
+            },
+        )
+        .await
+    });
+    for _ in 0..100 {
+        if e1.hook_calls().contains(&HookPoint::BeforeModel) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        e1.hook_calls().contains(&HookPoint::BeforeModel),
+        "hook 1 was called"
+    );
+
+    source.cancel();
+    sleep(Duration::from_millis(1999)).await;
+    assert!(
+        !task.is_finished(),
+        "prepare must not return within the grace window"
+    );
+    sleep(Duration::from_millis(1)).await;
+    for _ in 0..3 {
+        tokio::task::yield_now().await;
+    }
+    let result = timeout(SOON, task)
+        .await
+        .expect("prepare returns after the grace window")
+        .expect("prepare task did not panic");
+    assert_eq!(
+        result,
+        Input::PrepareFailed {
+            epoch,
+            message: "cancelled".to_string(),
+            usage: Some(u.clone()),
+        }
+    );
+    assert_eq!(fc.calls().len(), 1);
+
+    let state = fold(&log);
+    match decide(&state, result, 1_700_000_000_000) {
+        Step::Accepted { events, .. } => {
+            let usages: Vec<&Usage> = events
+                .iter()
+                .filter_map(|event| match &event.body {
+                    EventBody::Usage(usage) => Some(usage),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(usages.len(), 1);
+            assert_eq!(usages[0].cost_micros, 30);
+            assert_eq!(events.iter().fold(state, evolve).cost_micros, 30);
+        }
+        other => panic!("expected Accepted, got {other:?}"),
+    }
 }
 
 #[tokio::test]
