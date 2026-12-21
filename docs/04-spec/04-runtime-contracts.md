@@ -2188,7 +2188,7 @@ pub enum RuntimeError {
 | 4 `Session::send(inbound, request_id)` | 会话没停掉 | 钩子 3 → 交内核 T1；接受时消息已落盘、订阅方已收到、钩子 4 已调完才返回 `Ok(接受点)` | `Rejected(r)`、`Failed(Withheld)`、`Failed(Stopped)`、`Failed(Store)` |
 | 5 `Session::resume(cause)` | 会话没停掉 | 交内核 T6、T12、T13；接受时返回 `Ok(接受点)` | `Rejected(r)`、`Failed(Stopped)` |
 | 6 `Session::cancel(mode)` | 会话没停掉 | 交内核 T9–T11；`Now`、`End` 时驱动中止在途的事；接受时返回 `Ok(接受点)` | `Rejected(r)`、`Failed(Stopped)` |
-| 7 `Session::subscribe(from)` | 无 | 先补 `seq >= from` 的落盘事件，再接实时的；`from <= 1` 时先给装配警告（`Progress::Warning`），再给补发的事件；流上的 `head()`、`settled()` 是登记那一刻取的两个值（{#update}） | 流里给 `Err(Stopped)`（见 {#update}） |
+| 7 `Session::subscribe(from)` | 无 | 先补 `seq >= from` 的落盘事件，再接实时的；`from <= 1` 且驱动未停时先给装配警告（`Progress::Warning`），再给补发的事件；流上的 `head()`、`settled()` 是登记那一刻取的两个值（{#update}） | 流里给 `Err(Stopped)`（见 {#update}） |
 | `Session::status()` | 无 | 对外状态，不等、不出错；驱动停掉后是最后一次折叠出的状态 | 无 |
 
 - `send`、`resume`、`cancel` 的返回值是 `Result<Seq, CallError>`。`Ok(a)` 的 `a` 是接受点：这个输入被接受那一刻日志里最后一条已落盘事件的 seq（它自己落的事件算在内，也含因它落的 `hook_failed`（`05-runtime-driver.md#driver` 第 10.3 步）；一条没落，例如重复 `request_id` 的 `send`，就是原来的最后一条），见 `05-runtime-driver.md#driver` 第 10.4 步。等这条命令的结果只有一种等法：`05-runtime-driver.md#wait`（在订阅流上读，见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才算数）。

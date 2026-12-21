@@ -366,9 +366,11 @@ async fn legacy_handshake(conn: &Connection) -> Result<Generation, String> {
 }
 
 fn valid_tool_name(server: &str, tool: &str) -> bool {
+    if tool.is_empty() {
+        return false;
+    }
     let full = format!("{server}__{tool}");
-    !full.is_empty()
-        && full.len() <= 64
+    full.len() <= 64
         && full
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))

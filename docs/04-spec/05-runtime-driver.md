@@ -522,7 +522,7 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 2. 驱动已停（广播发送端已被取走，{#driver} 第 14.3 步）→ 返回 `UpdateStream::new(vec![], from, None, 停止原因, head, settled)`：`head`、`settled` 都照第 1 步取，`settled` 看标记（不欠是 `Some(状态)`，欠着是 `None`）。
 3. 否则：`backlog` = 快照日志里 `seq >= max(from, 1)` 的事件（克隆，`from` 大于 `head` 时是空的）；`live` = `sender.subscribe()`。返回 `UpdateStream::new(backlog, from, Some(live), 停止原因, head, settled)`；`from <= 1` 时先给装配警告（`Progress::Warning`），再给补发的事件。补发、登记接收端、取两个值在同一把锁里做，所以补的和接的之间不漏不重，两个值和登记是同一时刻。
 
-`UpdateStream::new(backlog: Vec<Event>, from: Seq, live: Option<broadcast::Receiver<Update>>, stopped: Arc<OnceLock<String>>, head: Seq, settled: Option<Status>)`：`next_from` 初值 `max(from, 1)`；`head`、`settled` 原样存下。另有一个包内方法把装配警告放到最前面（`Progress::Warning`），`next()` 在 `live` 不是 `None` 时先给这些警告，再给 `backlog`。
+`UpdateStream::new(backlog: Vec<Event>, from: Seq, live: Option<broadcast::Receiver<Update>>, stopped: Arc<OnceLock<String>>, head: Seq, settled: Option<Status>)`：`next_from` 初值 `max(from, 1)`；`head`、`settled` 原样存下。另有一个包内方法把装配警告放到最前面（`Progress::Warning`），`next()` 在 `live` 不是 `None` 且驱动没停时先给这些警告，再给 `backlog`；驱动已停时照旧先给 `Err(Stopped)`。
 
 `head(&self) -> Seq`：返回存下的 `head`。`settled(&self) -> Option<&Status>`：返回存下的 `settled` 的引用（`self.settled.as_ref()`）。两个值整个流的生命期里不变：读了多少条、收到 `Lagged`、流结束之后都一样。
 

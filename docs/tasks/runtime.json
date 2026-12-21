@@ -1606,8 +1606,8 @@
         },
         {
           "name": "failed_assembly_leaves_nothing",
-          "given": "同一个 Registry、同一个 FixtureExt；先 names(&[\"a\", \"b\"], &[])（同名 x）装配得到 Err，再 names(&[\"read\"], &[])（键 read、名字 read）",
-          "when": "装配 read，再装配一次 [\"a\", \"b\"]",
+          "given": "同一个 Registry、同一个 FixtureExt：工具 a、b 的 spec.name 都是 x，工具 read 的键和名字都是 read，扩展 e1",
+          "when": "先用 names(&[\"a\", \"b\"], &[]) 装配得到 Err；再用 names(&[\"read\"], &[]) 装配；再装配一次 [\"a\", \"b\"]",
           "then": "read 那次 Ok，assembled.tools.keys() 和 assembled.owners.keys() 都恰好 [\"read\"]；再装配 [\"a\", \"b\"] 仍是同一个 Err，没有残留"
         },
         {

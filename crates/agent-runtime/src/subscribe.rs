@@ -97,8 +97,14 @@ impl UpdateStream {
             self.finished = true;
             return Some(Err(Self::stopped_error(&self.stopped)));
         }
-        if let Some(warning) = self.warnings.pop_front() {
-            return Some(Ok(warning));
+        if !self.warnings.is_empty() {
+            if self.stopped.get().is_some() {
+                self.finished = true;
+                return Some(Err(Self::stopped_error(&self.stopped)));
+            }
+            if let Some(warning) = self.warnings.pop_front() {
+                return Some(Ok(warning));
+            }
         }
         if let Some(event) = self.backlog.pop_front() {
             self.next_seq = event.seq.saturating_add(1);
