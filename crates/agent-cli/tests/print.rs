@@ -1,4 +1,4 @@
-use agent_cli::print::{approval_prompt, human, json_line, list_table, sessions};
+use agent_cli::print::{approval_prompt, human, json_line, list_table, sessions, HumanPrinter};
 use agent_runtime::{
     Block, BudgetKind, CallId, Event, EventBody, FailClass, InterruptCause, Layer, Limits, Names,
     Origin, Progress, ResultStatus, SessionId, SessionMeta, Source, Status, StopCause, StopReason,
@@ -559,5 +559,91 @@ fn approval_prompt_plain_arguments_unchanged() {
     assert_eq!(
         text,
         "[approval] call c3_0 wants to run write\n  reason: write needs approval\n  args:\n    {\n      \"path\": \"目录\\\\文件\",\n      \"text\": \"你好\"\n    }\n"
+    );
+}
+
+fn delta(text: &str) -> Update {
+    Update::Progress {
+        progress: Progress::ModelDelta {
+            text: text.to_string(),
+            thinking: false,
+        },
+    }
+}
+
+fn assistant_text(text: &str) -> Update {
+    event(
+        4,
+        EventBody::AssistantMessage {
+            content: vec![Block::Text { text: text.to_string() }],
+            stop: StopReason::EndTurn,
+            model: "m".to_string(),
+            upto: 4,
+            labels: Default::default(),
+        },
+    )
+}
+
+fn printed(printer: &mut HumanPrinter, updates: &[Update]) -> String {
+    let mut screen = String::new();
+    for update in updates {
+        if let Some(text) = printer.print(update) {
+            screen.push_str(&text);
+        }
+    }
+    screen
+}
+
+#[test]
+fn no_deltas_prints_whole_message() {
+    let mut printer = HumanPrinter::new();
+    let screen = printed(&mut printer, &[assistant_text("The answer is 42.")]);
+    assert_eq!(screen.trim_end(), "The answer is 42.");
+    assert_eq!(screen.matches("The answer is 42.").count(), 1, "{screen:?}");
+}
+
+#[test]
+fn burst_of_deltas_then_message() {
+    let mut printer = HumanPrinter::new();
+    let mut updates: Vec<Update> = vec![
+        delta("The "),
+        delta("answer "),
+        delta("is "),
+        delta("42."),
+    ];
+    updates.extend((0..196).map(|_| delta("")));
+    updates.push(assistant_text("The answer is 42."));
+    let screen = printed(&mut printer, &updates);
+    assert!(screen.contains("The answer is 42."), "{screen:?}");
+    assert_eq!(screen.matches("The answer is 42.").count(), 1, "{screen:?}");
+}
+
+#[test]
+fn lagged_deltas_prints_the_rest() {
+    let mut printer = HumanPrinter::new();
+    let screen = printed(
+        &mut printer,
+        &[
+            delta("The "),
+            delta("answer "),
+            Update::Lagged { resume_from: 3 },
+            assistant_text("The answer is 42."),
+        ],
+    );
+    assert_eq!(screen.trim_end(), "The answer is 42.");
+    assert_eq!(screen.matches("The answer is 42.").count(), 1, "{screen:?}");
+}
+
+#[test]
+fn mismatched_prefix_prints_all_again() {
+    let mut printer = HumanPrinter::new();
+    let screen = printed(&mut printer, &[delta("Xhe answer"), assistant_text("The answer is 42.")]);
+    assert!(screen.contains("\n[full text]\n"), "{screen:?}");
+    let without_marker = screen.replace("[full text]\n", "");
+    assert!(without_marker.contains("The answer is 42."), "{screen:?}");
+    assert_eq!(
+        without_marker.matches("The answer is 42.").count(),
+        1,
+        "{screen:?}"
     );
 }

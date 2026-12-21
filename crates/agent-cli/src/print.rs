@@ -258,3 +258,22 @@ fn utc_timestamp(started_at_ms: u64) -> String {
     }
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
+
+/// 增量丢了以后补全正文的打印机（`11-cli.md#human-lines`）：非 `--json` 的 `Feed` 用它。
+pub struct HumanPrinter;
+
+#[allow(
+    clippy::new_without_default,
+    reason = "构造器只有 new 一个，不给别的入口"
+)]
+impl HumanPrinter {
+    /// 还没显示过文字。
+    pub fn new() -> HumanPrinter {
+        HumanPrinter
+    }
+
+    /// 打印一条更新：返回要写的文字；这条更新不用打印时返回 `None`。
+    pub fn print(&mut self, update: &Update) -> Option<String> {
+        human(update)
+    }
+}

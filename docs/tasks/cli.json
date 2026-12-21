@@ -1553,10 +1553,34 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_211",
-     "given": "这张卡的逐条用例写在 issue #211 里",
-     "when": "做 #211 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "lagged_after_stop_uses_settled",
+     "given": "FakeProvider 脚本 [tool_reply(\"burst\")、text_reply(\"done\")]；FakeTool burst 一次 run 交 1100 条 progress；Feed 的 Sink 用一个第一次 write 会等到 release 置位的 StallingOut（armed 在 Feed::start 之后才置 true）；#[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]",
+     "when": "tokio::spawn 里跑 feed.send(\"hi\")；主任务轮询 handle.subscribe(1) 直到 head() > 1 且 settled() 是 Some；store.fail_append(1)；handle.send(InboundDraft 文本 \"kick\")；确认它返回 Err 后把 release 置 true；等 feed.send 的任务结果",
+     "then": "feed.send 返回 Ok(Status::Idle)（修之前是 Err，退出码 6）；err 为空；provider.remaining() == 0；burst.remaining() == 0"
+    },
+    {
+     "name": "no_deltas_prints_whole_message",
+     "given": "HumanPrinter::new()；一条 AssistantMessage，content 是一个 Text 块，文字是 The answer is 42.",
+     "when": "对只含这一条更新的列表调 printer.print，把返回的 Some 文字按顺序拼成屏幕",
+     "then": "去掉结尾换行后屏幕是 The answer is 42.；完整文字只出现一次"
+    },
+    {
+     "name": "burst_of_deltas_then_message",
+     "given": "HumanPrinter::new()；200 个 ModelDelta 增量依次是 The 、answer 、is 、42. 和 196 个空串；随后同一条 AssistantMessage（文字 The answer is 42.）",
+     "when": "对这批更新依次调 printer.print，把返回的 Some 文字按顺序拼起来",
+     "then": "屏幕包含完整文字 The answer is 42.，且只出现一次，不重复"
+    },
+    {
+     "name": "lagged_deltas_prints_the_rest",
+     "given": "HumanPrinter::new()；只收到前两个增量 The 和 answer ，接着 Update::Lagged { resume_from: 3 }，再来 AssistantMessage（文字 The answer is 42.）",
+     "when": "对这串更新依次调 printer.print，把返回的 Some 文字按顺序拼起来（慢终端输出口写得慢是这种的变体，已显示的是完整文字的前缀，缺的部分同样由这一条补上）",
+     "then": "去掉结尾换行后屏幕是 The answer is 42.，前缀 The answer 没有重复，完整文字只出现一次"
+    },
+    {
+     "name": "mismatched_prefix_prints_all_again",
+     "given": "HumanPrinter::new()；收到的增量是 Xhe answer，随后 AssistantMessage（文字 The answer is 42.）",
+     "when": "对这两条更新依次调 printer.print，把返回的 Some 文字按顺序拼起来",
+     "then": "屏幕里换了一行、有一行 [full text]，其后是完整全文 The answer is 42.；去掉 [full text] 那一行后完整文字只出现一次"
     }
    ],
    "red_cmd": "cargo test -p agent-cli",
