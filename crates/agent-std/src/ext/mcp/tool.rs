@@ -331,13 +331,30 @@ impl Tool for McpTool {
             self.server.generation,
             serde_json::json!({"name": self.tool.name, "arguments": args}),
         );
-        let pending = match self.server.conn.send_request("tools/call", params).await {
-            Ok(pending) => pending,
-            Err(_) => {
-                return ToolOutcome::Error {
-                    content: vec![Block::Text {
-                        text: format!("mcp server {} is not running", self.server.name),
-                    }],
+        let timeout = tokio::time::sleep(Duration::from_millis(self.call_timeout_ms));
+        tokio::pin!(timeout);
+        let send = self.server.conn.send_request("tools/call", params);
+        tokio::pin!(send);
+        let pending = tokio::select! {
+            biased;
+            result = &mut send => match result {
+                Ok(pending) => pending,
+                Err(_) => {
+                    return ToolOutcome::Error {
+                        content: vec![Block::Text {
+                            text: format!("mcp server {} is not running", self.server.name),
+                        }],
+                    };
+                }
+            },
+            _ = ctx.cancel.cancelled() => {
+                return ToolOutcome::Unknown {
+                    note: "mcp call cancelled before the server answered".to_string(),
+                };
+            }
+            _ = &mut timeout => {
+                return ToolOutcome::Unknown {
+                    note: format!("mcp call timed out after {} ms", self.call_timeout_ms),
                 };
             }
         };
@@ -352,17 +369,19 @@ impl Tool for McpTool {
                 },
             },
             _ = ctx.cancel.cancelled() => {
-                let _ = self.server.conn
-                    .notify("notifications/cancelled", Some(serde_json::json!({"requestId": request_id, "reason": "cancelled"})))
-                    .await;
+                let _ = self.server.conn.try_notify(
+                    "notifications/cancelled",
+                    Some(serde_json::json!({"requestId": request_id, "reason": "cancelled"})),
+                );
                 ToolOutcome::Unknown {
                     note: "mcp call cancelled before the server answered".to_string(),
                 }
             }
-            _ = tokio::time::sleep(Duration::from_millis(self.call_timeout_ms)) => {
-                let _ = self.server.conn
-                    .notify("notifications/cancelled", Some(serde_json::json!({"requestId": request_id, "reason": "timeout"})))
-                    .await;
+            _ = &mut timeout => {
+                let _ = self.server.conn.try_notify(
+                    "notifications/cancelled",
+                    Some(serde_json::json!({"requestId": request_id, "reason": "timeout"})),
+                );
                 ToolOutcome::Unknown {
                     note: format!("mcp call timed out after {} ms", self.call_timeout_ms),
                 }
