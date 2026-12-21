@@ -1555,7 +1555,7 @@
     {
      "name": "lagged_after_stop_uses_settled",
      "given": "FakeProvider 脚本 [tool_reply(\"burst\")、text_reply(\"done\")]；FakeTool burst 一次 run 交 1100 条 progress；Feed 的 Sink 用一个第一次 write 会等到 release 置位的 StallingOut（armed 在 Feed::start 之后才置 true）；#[tokio::test(flavor = \"multi_thread\", worker_threads = 2)]",
-     "when": "tokio::spawn 里跑 feed.send(\"hi\")；主任务轮询 handle.subscribe(1) 直到 head() > 1 且 settled() 是 Some；store.fail_append(1)；handle.send(InboundDraft 文本 \"kick\")；确认它返回 Err 后把 release 置 true；等 feed.send 的任务结果",
+     "when": "tokio::spawn 里跑 feed.send(\"hi\")；主任务记下 Feed::start 之后的 head（h0），轮询 handle.subscribe(1) 直到 head() > h0 且 settled() 是 Some；store.fail_append(1)；handle.send(InboundDraft 文本 \"kick\")；确认它返回 Err 后把 release 置 true；等 feed.send 的任务结果",
      "then": "feed.send 返回 Ok(Status::Idle)（修之前是 Err，退出码 6）；err 为空；provider.remaining() == 0；burst.remaining() == 0"
     },
     {
