@@ -3,7 +3,9 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
 use agent_runtime::{Json, OutputSink, OutputStream};
-use agent_std::ext::mcp::frame::{meta, with_meta, Closed, Connection, Generation, Response};
+use agent_std::ext::mcp::frame::{
+    meta, with_meta, Closed, Connection, Generation, Response, MAX_LINE_BYTES,
+};
 
 fn connect() -> (Connection, mpsc::Receiver<Vec<u8>>, OutputSink) {
     let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
@@ -67,7 +69,7 @@ async fn error_and_empty_responses() {
     let p3 = conn.send_request("c", json!({})).await.unwrap();
     sink.output(
         OutputStream::Stdout,
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":\"x\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3}\n"
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":\"x\"}}\n{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":null}\n"
             .to_vec(),
     )
     .await;
@@ -86,6 +88,58 @@ async fn error_and_empty_responses() {
         })
     );
     assert_eq!(p3.response().await, Ok(Response::Result(Json::Null)));
+}
+
+#[tokio::test]
+async fn malformed_then_error_reply() {
+    let (conn, _rx, sink) = connect();
+    let p1 = conn.send_request("a", json!({})).await.unwrap();
+    sink.output(
+        OutputStream::Stdout,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"boom\"}}\n"
+            .to_vec(),
+    )
+    .await;
+    assert_eq!(
+        p1.response().await,
+        Ok(Response::Error {
+            code: -32000,
+            message: "boom".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn result_and_error_do_not_settle() {
+    let (conn, _rx, sink) = connect();
+    let p1 = conn.send_request("a", json!({})).await.unwrap();
+    sink.output(
+        OutputStream::Stdout,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{},\"error\":{\"code\":1,\"message\":\"m\"}}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":7}\n"
+            .to_vec(),
+    )
+    .await;
+    assert_eq!(p1.response().await, Ok(Response::Result(json!(7))));
+}
+
+#[tokio::test]
+async fn large_message_in_chunks() {
+    let body = "x".repeat(MAX_LINE_BYTES - 64);
+    let mut line =
+        format!("{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"s\":\"{body}\"}}}}").into_bytes();
+    line.push(b'\n');
+    let (conn1, _rx1, sink1) = connect();
+    let p1 = conn1.send_request("a", json!({})).await.unwrap();
+    for chunk in line.chunks(8192) {
+        sink1.output(OutputStream::Stdout, chunk.to_vec()).await;
+    }
+    assert_eq!(p1.response().await, Ok(Response::Result(json!({"s": body}))));
+    assert_eq!(conn1.closed(), None);
+    let (conn2, _rx2, sink2) = connect();
+    let p2 = conn2.send_request("a", json!({})).await.unwrap();
+    sink2.output(OutputStream::Stdout, line).await;
+    assert_eq!(p2.response().await, Ok(Response::Result(json!({"s": body}))));
+    assert_eq!(conn2.closed(), None);
 }
 
 #[tokio::test]
