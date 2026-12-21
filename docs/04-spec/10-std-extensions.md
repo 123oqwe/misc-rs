@@ -1060,7 +1060,7 @@ impl Tool for McpTool {
 | `ctx.cancel` 取消 | `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5,"reason":"cancelled"}}` | `Unknown{note: "mcp call cancelled before the server answered"}` |
 | 过了 `call_timeout_ms` | `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5,"reason":"timeout"}}` | `Unknown{note: "mcp call timed out after <call_timeout_ms> ms"}` |
 
-   - `requestId` 是这次请求的编号（`PendingRequest.id`）。通知发不出去（已断开）不管，照样返回。
+   - `requestId` 是这次请求的编号（`PendingRequest.id`）。通知发不出去（已断开，或出站通道满了写不进去）不管，照样返回；请求本身没写出去就不发通知。
    - `Unknown` 的调用不重跑（R17）。服务崩了之后同一次装配里再调它的工具走第 1 步；下一次装配重新起进程、重新握手。
 4. `outcome(response, blobs)`，按这个顺序：
    1. `Error{code, message}` → `Error{content: [Text("mcp error <code>: <message>")]}`。

@@ -1239,10 +1239,34 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_186",
-     "given": "这张卡的逐条用例写在 issue #186 里",
-     "when": "做 #186 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "call_timeout_when_stdin_full",
+     "given": "`mcp_tool.rs` 的 `connect_stdin_full` 造的连接：写给服务的通道容量 1 且已占满（先 `try_send(b\"{}\\n\".to_vec())`），不读接收端；服务不读标准输入；`call_timeout_ms = 50`",
+     "when": "用 `tokio::time::timeout(Duration::from_secs(5), t.run(ctx, json!({})))` 调一次 `McpTool::run`，`.await.expect(\"call_timeout_ms must bound the call\")`",
+     "then": "5 秒内返回 `ToolOutcome::Unknown{note: \"mcp call timed out after 50 ms\"}`；修之前一直等，5 秒上限报 `Elapsed(())`"
+    },
+    {
+     "name": "call_cancelled_when_stdin_full",
+     "given": "`connect_stdin_full` 造的连接（通道容量 1 且已占满）；`call_timeout_ms = 300000`；`ctx.cancel` 换成 `CancelSource::new().token()`；服务不读标准输入",
+     "when": "spawn 一次 `t.run(ctx, json!({}))`；10 毫秒后 `source.cancel()`；用 5 秒上限等这个任务",
+     "then": "5 秒内返回 `ToolOutcome::Unknown{note: \"mcp call cancelled before the server answered\"}`；修之前一直等，5 秒上限报 `Elapsed(())`"
+    },
+    {
+     "name": "cancel_notice_does_not_wait_for_stdin",
+     "given": "通道容量 1、一开始是空的，不读接收端；`call_timeout_ms = 300000`；`ctx.cancel` 换成 `CancelSource::new().token()`",
+     "when": "spawn 一次 `t.run(ctx, json!({}))`；10 毫秒后 `source.cancel()`（这时请求已经写进通道，通道满，`notifications/cancelled` 写不进去）；用 5 秒上限等这个任务",
+     "then": "5 秒内返回 `ToolOutcome::Unknown{note: \"mcp call cancelled before the server answered\"}`，不等写不进去的取消通知；修之前一直等，5 秒上限报 `Elapsed(())`"
+    },
+    {
+     "name": "pending_table_empties_after_timeouts",
+     "given": "通道容量 1（`mpsc::channel::<Vec<u8>>(1)`，不读 `rx`），服务不再读；`call_timeout_ms = 50`；`conn` 另留一份 `Arc<Connection>` 给测试读 `conn.pending_len()`",
+     "when": "连着做 20 次 `t.run(ctx.clone(), json!({}))`，每次都包在 `tokio::time::timeout(Duration::from_secs(5), ..)` 里并 `.expect(\"call_timeout_ms must bound the call\")`；第 1 次超时之后断言一次 `conn.pending_len() == 0`，20 次做完再断言一次",
+     "then": "每次都返回 `ToolOutcome::Unknown{note: \"mcp call timed out after 50 ms\"}`；第 1 次之后和 20 次之后 `conn.pending_len()` 都是 0；修之前第 1 次卡在 `notifications/cancelled` 上，红在 `expect(\"call_timeout_ms must bound the call\")` 上"
+    },
+    {
+     "name": "call_timeout_then_cancel_then_drop",
+     "given": "`mcp_handshake.rs` 的 `FakeEnv`，`fake.push_script(\"a\")`，`start(\"a\", ..)` 起服务；用 `server.tools[0]` 造 `call_timeout_ms = 50` 的 `McpTool`；`ctx.cancel` 换成 `CancelSource::new().token()`",
+     "when": "先调一次 `t.run(ctx.clone(), json!({}))` 等它超时；再 spawn 一次 `t.run`，10 毫秒后 `source.cancel()` 并等它返回；然后丢掉 `McpTool` 和 `Server`",
+     "then": "两次调用都返回 `ToolOutcome::Unknown`，note 依次是 `mcp call timed out after 50 ms`、`mcp call cancelled before the server answered`；`wait_for(|| fake.stdin_closed(\"a\") == 1)`；`fake.returned(\"a\") == 1`；`fake.cancelled(\"a\") == 0`；`fake.remaining() == 0`；`fake.received(\"a\")` 里两条 `notifications/cancelled` 的 `reason` 依次是 `timeout`、`cancelled`"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test mcp_tool --test mcp_handshake",

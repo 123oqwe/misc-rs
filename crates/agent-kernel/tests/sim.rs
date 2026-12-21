@@ -9,7 +9,7 @@ use agent_kernel::{
     Concurrency, Decision, Effect, EffectClass, Event, EventBody, FailClass, GateItem, GateOutcome,
     InboundDraft, Input, InterruptCause, Labels, Limits, Names, Origin, Phase, ResultStatus,
     ResumeCause, Seq, SessionId, State, Step, StopCause, StopReason, StopWhy, SuspendReason,
-    ToolOutcome, Usage, LOG_VERSION,
+    ToolOutcome, Usage, ViewEntry, LOG_VERSION,
 };
 use common::{fold, list_data, read_log, read_text};
 use serde_json::{json, Value};
@@ -1333,5 +1333,388 @@ fn i6_golden_placeholders() {
         if let Err(desc) = i6_verify(&log, 1_700_000_000_000) {
             panic!("{name}: I6: {desc}");
         }
+    }
+}
+
+/// 优化前的 `view`（3.8 的 VW1–VW7）：从 `view.rs` 原样复制，用来对照优化后的输出。
+fn old_view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
+    let evs: Vec<&Event> = log.iter().filter(|event| event.seq <= upto).collect();
+    let mut base: Seq = 0;
+    let mut summary_entry = None;
+    for event in evs.iter().rev() {
+        if let EventBody::Compacted {
+            upto: compacted_upto,
+            summary,
+            ..
+        } = &event.body
+        {
+            base = *compacted_upto;
+            summary_entry = Some(ViewEntry::Summary {
+                upto: *compacted_upto,
+                summary,
+            });
+            break;
+        }
+    }
+    let live: Vec<&Event> = evs
+        .into_iter()
+        .filter(|event| event.seq > base && !matches!(event.body, EventBody::Compacted { .. }))
+        .collect();
+    let mut results: BTreeMap<&CallId, &Event> = BTreeMap::new();
+    for event in &live {
+        if let EventBody::ToolResult { call, .. } = &event.body {
+            results.entry(call).or_insert(event);
+        }
+    }
+    let mut owner: BTreeMap<Seq, Seq> = BTreeMap::new();
+    for event in &live {
+        let EventBody::AssistantMessage {
+            content, upto: lo, ..
+        } = &event.body
+        else {
+            continue;
+        };
+        let mut ids: Vec<&CallId> = Vec::new();
+        for block in content {
+            if let Block::ToolCall { id, .. } = block {
+                ids.push(id);
+            }
+        }
+        let hi = if ids.is_empty() {
+            event.seq
+        } else if ids.iter().all(|id| results.contains_key(id)) {
+            ids.iter()
+                .filter_map(|id| results.get(id).map(|result| result.seq))
+                .max()
+                .unwrap_or(event.seq)
+        } else {
+            upto
+        };
+        for inbound in &live {
+            if let EventBody::Inbound { .. } = &inbound.body {
+                if *lo < inbound.seq && inbound.seq <= hi && !owner.contains_key(&inbound.seq) {
+                    owner.insert(inbound.seq, event.seq);
+                }
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    if let Some(summary) = summary_entry {
+        entries.push(summary);
+    }
+    for event in &live {
+        match &event.body {
+            EventBody::Inbound {
+                origin, content, ..
+            } => {
+                if !owner.contains_key(&event.seq) {
+                    entries.push(ViewEntry::Inbound {
+                        seq: event.seq,
+                        origin,
+                        content,
+                    });
+                }
+            }
+            EventBody::AssistantMessage { content, .. } => {
+                entries.push(ViewEntry::Assistant {
+                    seq: event.seq,
+                    content,
+                });
+                for block in content {
+                    if let Block::ToolCall { id, .. } = block {
+                        if let Some(result) = results.get(&id) {
+                            if let EventBody::ToolResult {
+                                status, content, ..
+                            } = &result.body
+                            {
+                                entries.push(ViewEntry::ToolResult {
+                                    seq: result.seq,
+                                    call: id,
+                                    status: *status,
+                                    content,
+                                });
+                            }
+                        }
+                    }
+                }
+                for inbound in &live {
+                    if owner.get(&inbound.seq) == Some(&event.seq) {
+                        if let EventBody::Inbound {
+                            origin, content, ..
+                        } = &inbound.body
+                        {
+                            entries.push(ViewEntry::Inbound {
+                                seq: inbound.seq,
+                                origin,
+                                content,
+                            });
+                        }
+                    }
+                }
+            }
+            EventBody::SessionStarted { .. }
+            | EventBody::ToolStarted { .. }
+            | EventBody::ToolResult { .. }
+            | EventBody::Suspended { .. }
+            | EventBody::Resumed { .. }
+            | EventBody::Compacted { .. }
+            | EventBody::Usage(_)
+            | EventBody::Custom { .. }
+            | EventBody::Ended {}
+            | EventBody::Unknown(_) => {}
+        }
+    }
+    entries
+}
+
+/// 一条日志的全部对照点：最后一条的 seq，加上每条 `AssistantMessage` 的 seq。
+fn view_uptos(log: &[Event]) -> Vec<Seq> {
+    let mut uptos = vec![log.last().map_or(0, |event| event.seq)];
+    for event in log {
+        if matches!(event.body, EventBody::AssistantMessage { .. }) {
+            uptos.push(event.seq);
+        }
+    }
+    uptos
+}
+
+/// 长日志的对照点：最后一条的 seq，加上从第 1 条起每隔 100 条 `AssistantMessage` 取一个的 seq。
+fn sampled_view_uptos(log: &[Event]) -> Vec<Seq> {
+    let mut uptos = vec![log.last().map_or(0, |event| event.seq)];
+    let assistants: Vec<Seq> = log
+        .iter()
+        .filter(|event| matches!(event.body, EventBody::AssistantMessage { .. }))
+        .map(|event| event.seq)
+        .collect();
+    for (i, seq) in assistants.iter().enumerate() {
+        if i.is_multiple_of(100) {
+            uptos.push(*seq);
+        }
+    }
+    uptos
+}
+
+/// 在各个 `upto` 上对照 `view` 和 `old_view`。
+fn assert_view_matches_old(log: &[Event], uptos: &[Seq], label: &str) {
+    for &upto in uptos {
+        assert_eq!(
+            view(log, upto),
+            old_view(log, upto),
+            "{label}: view differs from old_view at upto {upto}"
+        );
+    }
+}
+
+/// 长日志里的一步：`decide` 一次，要求被接受，把事件接进日志并折叠状态，返回发出去的 effect。
+fn long_step(state: &mut State, log: &mut Vec<Event>, now: &mut u64, input: Input) -> Vec<Effect> {
+    *now += 1;
+    match decide(state, input, *now) {
+        Step::Accepted { events, effects } => {
+            let mut next = state.clone();
+            for event in &events {
+                next = evolve(next, event);
+            }
+            *state = next;
+            log.extend(events);
+            effects
+        }
+        Step::Rejected(reject) => panic!("长日志的输入被拒：{reject:?}"),
+    }
+}
+
+/// `Prepared` 要回的 epoch：上一个 `Prepare` effect 带的。
+fn prepare_epoch(effects: &[Effect]) -> Seq {
+    match effects.first() {
+        Some(Effect::Prepare { epoch, .. }) => *epoch,
+        other => panic!("期待 Prepare，得到 {other:?}"),
+    }
+}
+
+/// `ModelDone` 要回的 `(epoch, upto)`：`CallModel` effect 带的。
+fn call_model_args(effects: &[Effect]) -> (Seq, Seq) {
+    match effects.first() {
+        Some(Effect::CallModel { epoch, upto }) => (*epoch, *upto),
+        other => panic!("期待 CallModel，得到 {other:?}"),
+    }
+}
+
+/// 一条文字回答的 `ModelDone`。
+fn text_model_done(epoch: Seq, upto: Seq, text_value: &str) -> Input {
+    Input::ModelDone {
+        epoch,
+        upto,
+        content: vec![text(text_value)],
+        stop: StopReason::EndTurn,
+        usage: usage(0),
+        model: "m".into(),
+        served_by: "m".into(),
+        labels: Labels::new(),
+    }
+}
+
+/// 造一条 2000 轮的长日志（`variant` 只改文字，输入顺序是写死的）。
+fn long_log(variant: u64) -> Vec<Event> {
+    let started = Event {
+        v: LOG_VERSION,
+        seq: 1,
+        at_ms: 1000,
+        body: EventBody::SessionStarted {
+            session: SessionId("s1".into()),
+            root: "/w".into(),
+            names: Names::default(),
+            limits: Limits::default(),
+            labels: Labels::new(),
+        },
+    };
+    let mut log = vec![started.clone()];
+    let mut state = evolve(State::new(), &started);
+    let mut now = 1000u64;
+
+    for turn in 0..2000usize {
+        let send = Input::Send {
+            inbound: InboundDraft {
+                origin: Origin::User,
+                content: vec![text(&format!("log {variant} turn {turn}"))],
+                labels: Labels::new(),
+            },
+            request_id: None,
+        };
+        let effects = long_step(&mut state, &mut log, &mut now, send);
+        let effects = long_step(
+            &mut state,
+            &mut log,
+            &mut now,
+            Input::Prepared {
+                epoch: prepare_epoch(&effects),
+                force: false,
+                injected: Vec::new(),
+                compaction: None,
+                usage: None,
+            },
+        );
+        let (model_epoch, model_upto) = call_model_args(&effects);
+        if (turn + 1).is_multiple_of(10) {
+            let effects = long_step(
+                &mut state,
+                &mut log,
+                &mut now,
+                Input::ModelDone {
+                    epoch: model_epoch,
+                    upto: model_upto,
+                    content: vec![Block::ToolCall {
+                        id: CallId(format!("pre-{variant}-{turn}")),
+                        name: "t".into(),
+                        args: json!({}),
+                        raw: None,
+                    }],
+                    stop: StopReason::ToolUse,
+                    usage: usage(0),
+                    model: "m".into(),
+                    served_by: "m".into(),
+                    labels: Labels::new(),
+                },
+            );
+            let (gate_epoch, gate_calls) = match effects.first() {
+                Some(Effect::Gate { epoch, calls, .. }) => (*epoch, calls.clone()),
+                other => panic!("期待 Gate，得到 {other:?}"),
+            };
+            let outcomes = gate_calls
+                .iter()
+                .map(|call| GateItem {
+                    call: call.clone(),
+                    outcome: GateOutcome::Allow {
+                        info: CallInfo {
+                            concurrency: Concurrency::Shared,
+                            effect: EffectClass::ReadOnly,
+                            paths: Vec::new(),
+                            summary: "t".into(),
+                        },
+                        reason: "ok".into(),
+                    },
+                })
+                .collect();
+            let effects = long_step(
+                &mut state,
+                &mut log,
+                &mut now,
+                Input::Gated {
+                    epoch: gate_epoch,
+                    outcomes,
+                },
+            );
+            assert!(
+                matches!(effects.as_slice(), [Effect::Exec { .. }]),
+                "Gated(Allow) 应发 Exec，得到 {effects:?}"
+            );
+            let mut last_effects = Vec::new();
+            for call in gate_calls {
+                last_effects = long_step(
+                    &mut state,
+                    &mut log,
+                    &mut now,
+                    Input::ToolDone {
+                        call,
+                        outcome: ToolOutcome::Ok {
+                            content: vec![text("r")],
+                            labels: Labels::new(),
+                        },
+                        usage: None,
+                    },
+                );
+            }
+            let effects = long_step(
+                &mut state,
+                &mut log,
+                &mut now,
+                Input::Prepared {
+                    epoch: prepare_epoch(&last_effects),
+                    force: false,
+                    injected: Vec::new(),
+                    compaction: None,
+                    usage: None,
+                },
+            );
+            let (model_epoch, model_upto) = call_model_args(&effects);
+            let reply = format!("log {variant} turn {turn} reply");
+            long_step(
+                &mut state,
+                &mut log,
+                &mut now,
+                text_model_done(model_epoch, model_upto, &reply),
+            );
+        } else {
+            let reply = format!("log {variant} turn {turn} reply");
+            long_step(
+                &mut state,
+                &mut log,
+                &mut now,
+                text_model_done(model_epoch, model_upto, &reply),
+            );
+        }
+    }
+    log
+}
+
+#[test]
+fn view_matches_old_view() {
+    for name in list_data("golden/v1", "jsonl") {
+        let rel = format!("golden/v1/{name}");
+        let text = read_text(&rel).unwrap_or_else(|err| panic!("{err}"));
+        let (log, problems) = read_log(&rel, &text);
+        assert!(problems.is_empty(), "{name}: {}", problems.join("\n"));
+        assert_view_matches_old(&log, &view_uptos(&log), &name);
+    }
+    for seed in 1u64..=300 {
+        let mut sim = Sim::new(seed);
+        sim.run();
+        assert_view_matches_old(&sim.log, &view_uptos(&sim.log), &format!("seed {seed}"));
+    }
+    for variant in 1u64..=3 {
+        let log = long_log(variant);
+        assert_view_matches_old(
+            &log,
+            &sampled_view_uptos(&log),
+            &format!("long log {variant}"),
+        );
     }
 }

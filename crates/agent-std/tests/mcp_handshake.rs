@@ -9,16 +9,17 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
-use agent_runtime::testkit::{ExecScript, MemEnv};
+use agent_runtime::testkit::{tool_ctx, ExecScript, MemEnv, MemStore};
 use agent_runtime::{
-    Access, CancelToken, DirEntry, Env, EnvError, ExecCommand, ExecSpec, ExecStatus, ExtError,
-    FileMeta, Json, OutputSink, OutputStream, Source, Table,
+    Access, CancelSource, CancelToken, DirEntry, Env, EnvError, ExecCommand, ExecSpec, ExecStatus,
+    ExtError, FileMeta, Json, OutputSink, OutputStream, Source, Store, Table, Tool, ToolOutcome,
 };
 use agent_std::config::mcp::McpServer;
 use agent_std::ext::mcp::frame::{meta, Connection, Generation};
 use agent_std::ext::mcp::handshake::{
     call_timeout_ms, handshake, list_tools, start, start_all, ToolDef,
 };
+use agent_std::ext::mcp::tool::McpTool;
 
 fn connect() -> (Arc<Connection>, mpsc::Receiver<Vec<u8>>, OutputSink) {
     let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
@@ -894,4 +895,65 @@ async fn handshake_timeout_then_forced_shutdown() {
     wait_for(|| fake.cancelled("slow") == 1).await;
     assert_eq!(fake.returned("slow"), 1);
     assert_eq!(fake.remaining(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn call_timeout_then_cancel_then_drop() {
+    let fake = Arc::new(FakeEnv::new());
+    let env: Arc<dyn Env> = fake.clone();
+    fake.push_script("a");
+    let server = start(
+        "a",
+        &McpServer {
+            command: "a".to_string(),
+            args: Vec::new(),
+            env: Vec::new(),
+        },
+        &env,
+    )
+    .await
+    .unwrap();
+    let tool_def = server.tools[0].clone();
+    let server = Arc::new(server);
+    let t = McpTool::new(server.clone(), tool_def, 50);
+    let store: Arc<dyn Store> = Arc::new(MemStore::new());
+    let mut ctx = tool_ctx(Arc::new(MemEnv::new(PathBuf::from("/w"))), store);
+    let source = CancelSource::new();
+    ctx.cancel = source.token();
+
+    let out = t.run(ctx.clone(), json!({})).await;
+    assert_eq!(
+        out,
+        ToolOutcome::Unknown {
+            note: "mcp call timed out after 50 ms".to_string(),
+        }
+    );
+
+    let task = tokio::spawn({
+        let ctx = ctx.clone();
+        async move { t.run(ctx, json!({})).await }
+    });
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    source.cancel();
+    let out = task.await.unwrap();
+    assert_eq!(
+        out,
+        ToolOutcome::Unknown {
+            note: "mcp call cancelled before the server answered".to_string(),
+        }
+    );
+
+    drop(server);
+    wait_for(|| fake.stdin_closed("a") == 1).await;
+    assert_eq!(fake.returned("a"), 1);
+    assert_eq!(fake.cancelled("a"), 0);
+    assert_eq!(fake.remaining(), 0);
+    let cancelled: Vec<Json> = fake
+        .received("a")
+        .into_iter()
+        .filter(|m| m.get("method").and_then(Json::as_str) == Some("notifications/cancelled"))
+        .collect();
+    assert_eq!(cancelled.len(), 2);
+    assert_eq!(cancelled[0]["params"]["reason"].as_str(), Some("timeout"));
+    assert_eq!(cancelled[1]["params"]["reason"].as_str(), Some("cancelled"));
 }

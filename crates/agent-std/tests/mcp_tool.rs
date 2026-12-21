@@ -622,3 +622,145 @@ async fn server_exits_during_and_after() {
     );
     assert!(rx.try_recv().is_err());
 }
+
+/// 服务不读标准输入：写给它的通道只有一格，并且已经占满。
+fn connect_stdin_full() -> (Arc<Connection>, mpsc::Receiver<Vec<u8>>, OutputSink) {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(1);
+    tx.try_send(b"{}\n".to_vec()).unwrap();
+    let (sink, out) = OutputSink::channel(64);
+    (Arc::new(Connection::new(tx, out)), rx, sink)
+}
+
+/// 服务不读标准输入时，`call_timeout_ms` 照样管住整个调用，包括把请求写出去。
+#[tokio::test(start_paused = true)]
+async fn call_timeout_when_stdin_full() {
+    let (conn, _rx, _sink) = connect_stdin_full();
+    let s = server("s", Generation::Modern, conn, vec![]);
+    let t = McpTool::new(
+        s,
+        ToolDef {
+            name: "t".to_string(),
+            raw: json!({"name": "t"}),
+        },
+        50,
+    );
+    let store: Arc<dyn Store> = Arc::new(MemStore::new());
+    let ctx = tool_ctx(Arc::new(MemEnv::new(PathBuf::from("/w"))), store);
+
+    let out = tokio::time::timeout(std::time::Duration::from_secs(5), t.run(ctx, json!({})))
+        .await
+        .expect("call_timeout_ms must bound the call");
+    assert_eq!(
+        out,
+        ToolOutcome::Unknown {
+            note: "mcp call timed out after 50 ms".to_string(),
+        }
+    );
+}
+
+/// 服务不读标准输入时，取消照样结束调用。
+#[tokio::test(start_paused = true)]
+async fn call_cancelled_when_stdin_full() {
+    let (conn, _rx, _sink) = connect_stdin_full();
+    let s = server("s", Generation::Modern, conn, vec![]);
+    let t = McpTool::new(
+        s,
+        ToolDef {
+            name: "t".to_string(),
+            raw: json!({"name": "t"}),
+        },
+        300_000,
+    );
+    let store: Arc<dyn Store> = Arc::new(MemStore::new());
+    let mut ctx = tool_ctx(Arc::new(MemEnv::new(PathBuf::from("/w"))), store);
+    let source = CancelSource::new();
+    ctx.cancel = source.token();
+
+    let task = tokio::spawn(async move { t.run(ctx, json!({})).await });
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    source.cancel();
+
+    let out = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("ctx.cancel must end the call")
+        .unwrap();
+    assert_eq!(
+        out,
+        ToolOutcome::Unknown {
+            note: "mcp call cancelled before the server answered".to_string(),
+        }
+    );
+}
+
+/// 请求写出去以后服务不再读：取消时的 `notifications/cancelled` 写不进去，调用照样结束，不等它。
+#[tokio::test(start_paused = true)]
+async fn cancel_notice_does_not_wait_for_stdin() {
+    let (tx, _rx) = mpsc::channel::<Vec<u8>>(1);
+    let (_sink, output) = OutputSink::channel(64);
+    let conn = Arc::new(Connection::new(tx, output));
+    let s = server("s", Generation::Modern, conn, vec![]);
+    let t = McpTool::new(
+        s,
+        ToolDef {
+            name: "t".to_string(),
+            raw: json!({"name": "t"}),
+        },
+        300_000,
+    );
+    let store: Arc<dyn Store> = Arc::new(MemStore::new());
+    let mut ctx = tool_ctx(Arc::new(MemEnv::new(PathBuf::from("/w"))), store);
+    let source = CancelSource::new();
+    ctx.cancel = source.token();
+
+    let task = tokio::spawn(async move { t.run(ctx, json!({})).await });
+    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    source.cancel();
+
+    let out = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("a blocked cancel notice must not hold the call")
+        .unwrap();
+    assert_eq!(
+        out,
+        ToolOutcome::Unknown {
+            note: "mcp call cancelled before the server answered".to_string(),
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_table_empties_after_timeouts() {
+    let (tx, _rx) = mpsc::channel::<Vec<u8>>(1);
+    let (_sink, out) = OutputSink::channel(64);
+    let conn = Arc::new(Connection::new(tx, out));
+    let s = server("s", Generation::Modern, conn.clone(), vec![]);
+    let t = McpTool::new(
+        s,
+        ToolDef {
+            name: "t".to_string(),
+            raw: json!({"name": "t"}),
+        },
+        50,
+    );
+    let store: Arc<dyn Store> = Arc::new(MemStore::new());
+    let ctx = tool_ctx(Arc::new(MemEnv::new(PathBuf::from("/w"))), store);
+
+    for i in 0..20 {
+        let out = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            t.run(ctx.clone(), json!({})),
+        )
+        .await
+        .expect("call_timeout_ms must bound the call");
+        assert_eq!(
+            out,
+            ToolOutcome::Unknown {
+                note: "mcp call timed out after 50 ms".to_string(),
+            }
+        );
+        if i == 0 {
+            assert_eq!(conn.pending_len(), 0);
+        }
+    }
+    assert_eq!(conn.pending_len(), 0);
+}
