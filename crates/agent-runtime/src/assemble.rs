@@ -24,6 +24,8 @@ pub struct Assembled {
     pub redacts: bool,
     /// 工具名 → 这个工具的 `Emitter` 的 `owner`：工具表里的工具是工具名，扩展交出的工具是那个扩展的名字。
     pub owners: BTreeMap<String, String>,
+    /// 装配时的警告。
+    pub warnings: Vec<String>,
 }
 
 /// 按名字装配（4.4）：名字找不到就报错不开；每个扩展拿到 `ext_config` 里自己的那张表（没有是 `Json::Null`）、
@@ -197,5 +199,6 @@ pub async fn assemble(
         extensions,
         redacts,
         owners,
+        warnings: Vec::new(),
     })
 }

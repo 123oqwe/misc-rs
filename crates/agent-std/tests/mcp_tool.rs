@@ -31,6 +31,7 @@ fn server(
         conn,
         tools,
         process: None,
+        skipped: Vec::new(),
     })
 }
 
@@ -147,6 +148,7 @@ async fn assembly_order() {
             },
         ],
         process: None,
+        skipped: Vec::new(),
     };
     let b = Server {
         name: "b".to_string(),
@@ -157,6 +159,7 @@ async fn assembly_order() {
             raw: json!({"name": "z"}),
         }],
         process: None,
+        skipped: Vec::new(),
     };
     let c = Server {
         name: "c".to_string(),
@@ -164,6 +167,7 @@ async fn assembly_order() {
         conn: conn_c,
         tools: vec![],
         process: None,
+        skipped: Vec::new(),
     };
     let assembly = assembly(vec![a, b, c], 50);
     let names: Vec<String> = assembly.tools.iter().map(|tool| tool.spec().name).collect();
@@ -809,4 +813,43 @@ async fn pending_table_empties_after_timeouts() {
         }
     }
     assert_eq!(conn.pending_len(), 0);
+}
+
+#[tokio::test]
+async fn assembly_carries_warnings() {
+    let (conn_a, _rxa, _sinka) = connect();
+    let (conn_b, _rxb, _sinkb) = connect();
+    let a = Server {
+        name: "a".to_string(),
+        generation: Generation::Modern,
+        conn: conn_a,
+        tools: vec![ToolDef {
+            name: "ok_1".to_string(),
+            raw: json!({"name": "ok_1"}),
+        }],
+        process: None,
+        skipped: vec![
+            "skipped tool has.dot: the name is not valid for model providers".to_string(),
+            "skipped tool bad: the name is not valid for model providers".to_string(),
+        ],
+    };
+    let b = Server {
+        name: "b".to_string(),
+        generation: Generation::Modern,
+        conn: conn_b,
+        tools: vec![],
+        process: None,
+        skipped: vec!["skipped tool nope: the name is not valid for model providers".to_string()],
+    };
+    let assembly = assembly(vec![a, b], 5000);
+    let names: Vec<String> = assembly.tools.iter().map(|tool| tool.spec().name).collect();
+    assert_eq!(names, vec!["a__ok_1".to_string()]);
+    assert_eq!(
+        assembly.warnings,
+        vec![
+            "skipped tool has.dot: the name is not valid for model providers".to_string(),
+            "skipped tool bad: the name is not valid for model providers".to_string(),
+            "skipped tool nope: the name is not valid for model providers".to_string(),
+        ]
+    );
 }

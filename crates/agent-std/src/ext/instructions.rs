@@ -70,6 +70,7 @@ impl Extension for Instructions {
             tools: Vec::new(),
             prompt: Some(format!("{HEADER}\n\n{body}")),
             redacts: false,
+            ..Assembly::default()
         })
     }
 }

@@ -1581,10 +1581,64 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_230",
-          "given": "这张卡的逐条用例写在 issue #230 里",
-          "when": "做 #230 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "static_tools_same_name",
+          "given": "Registry 里键 a、b 都是 fake_tool(\"x\")，names(&[\"a\", \"b\"], &[])",
+          "when": "用 run(..) 装配",
+          "then": "Err(RuntimeError::Assemble{name: \"a\", message: \"tool a reports a different name: x\"})"
+        },
+        {
+          "name": "static_key_differs_from_name",
+          "given": "Registry 里键 a 是 fake_tool(\"b\")，names(&[\"a\"], &[])",
+          "when": "用 run(..) 装配",
+          "then": "Err(RuntimeError::Assemble{name: \"a\", message: \"tool a reports a different name: b\"})"
+        },
+        {
+          "name": "static_reserved_and_invalid_names",
+          "given": "键和 spec().name 一致，名字依次 runtime、kernel、has.dot、has space、\"\"、\"x\".repeat(65)、读；以及合规的 \"x\".repeat(64)、a-b_c9",
+          "when": "对每个名字用 names(&[name], &[]) 装配",
+          "then": "runtime、kernel 报 Err(Assemble{message: \"tool name is reserved: <名>\"})；has.dot、has space、空、65 个 x、读报 Err(Assemble{message: \"tool name is not valid: <名>\"})；64 个 x 和 a-b_c9 装配 Ok"
+        },
+        {
+          "name": "extension_tool_checked_the_same",
+          "given": "扩展 e1 交一个名字 runtime 的工具，另一次交一个 has.dot 的工具",
+          "when": "各自用 names(&[], &[\"e1\"]) 装配",
+          "then": "分别 Err(Assemble{name: \"e1\", message: \"tool name is reserved: runtime\"}) 和 Err(Assemble{name: \"e1\", message: \"tool name is not valid: has.dot\"})"
+        },
+        {
+          "name": "failed_assembly_leaves_nothing",
+          "given": "同一个 Registry、同一个 FixtureExt；先 names(&[\"a\", \"b\"], &[])（同名 x）装配得到 Err，再 names(&[\"read\"], &[])（键 read、名字 read）",
+          "when": "装配 read，再装配一次 [\"a\", \"b\"]",
+          "then": "read 那次 Ok，assembled.tools.keys() 和 assembled.owners.keys() 都恰好 [\"read\"]；再装配 [\"a\", \"b\"] 仍是同一个 Err，没有残留"
+        },
+        {
+          "name": "spec_called_once_per_tool",
+          "given": "测试里写的 CountingTool，spec() 给一个 AtomicUsize 加一，作为键 c 注册进 Registry",
+          "when": "直接调 run(..) 助手装配",
+          "then": "装配结束后 AtomicUsize 计数是 1"
+        },
+        {
+          "name": "factory_checks_names_with_real_config",
+          "given": "register(&mut reg, &config(), Path::new(\"/s\")) 之后的 reg.tools",
+          "when": "对 reg.tools.names() 的每个键取 reg.tools.get(键).spec()",
+          "then": "spec.name 等于键、符合 ^[a-zA-Z0-9_-]{1,64}$、不是 runtime 或 kernel"
+        },
+        {
+          "name": "tools_list_skips_invalid_names",
+          "given": "服务名 a，假服务器 tools/list 回 ok_1、has.dot、\"y\".repeat(65)、\"z\".repeat(61)、\"z\".repeat(62)；另有一个回两个 ok_1 的服务",
+          "when": "start_all 起这两个服务",
+          "then": "第一个启动成功，tool_defs 只有 ok_1 和 \"z\".repeat(61)；server.skipped 恰好三条，按出现顺序是 skipped tool has.dot / <65 个 y> / <62 个 z> 的 the name is not valid for model providers；第二个仍失败 duplicate tool name ok_1"
+        },
+        {
+          "name": "assembly_carries_warnings",
+          "given": "server 带两条跳过记录和一个好工具；再加一个 tools 为空、skipped 有一条的服务",
+          "when": "assembly(vec![s1, s2], 5000)",
+          "then": "assembly.tools 只有好名字的那个工具；assembly.warnings 恰好是三条，前一个服务的两条在前，后一个服务的一条在后面，顺序同握手"
+        },
+        {
+          "name": "assembly_warning_reaches_subscribers",
+          "given": "FixtureExt 的 Assembly.warnings 是 vec![\"w1\"]，cfg.names.extensions 是 [\"e1\"]",
+          "when": "rt.start(cfg) 之后 session.subscribe(1) 读流",
+          "then": "第一条是 Update::Progress{progress: Progress::Warning{message: \"w1\"}}，之后才是补发的落盘事件；store.read 读回的日志里没有这条"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test assemble --test runtime && cargo test -p agent-std --features testkit --test mcp_handshake --test mcp_tool --test std_register",

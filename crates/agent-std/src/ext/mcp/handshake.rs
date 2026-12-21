@@ -63,6 +63,8 @@ pub struct Server {
     pub tools: Vec<ToolDef>,
     /// 服务的进程，由 `start` 造；丢掉它就关服务。`None` 表示这条连接后面没有进程（测试直接用内存通道造连接时）。
     pub process: Option<Process>,
+    /// 握手时跳过的工具名。
+    pub skipped: Vec<String>,
 }
 
 /// 一个 MCP 服务的进程（D4）：拿着这条连接（`Arc<Connection>`，关 stdin 用）、跑 `Env::exec` 的那个任务的句柄、
@@ -238,7 +240,7 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
     };
     let work = async {
         let generation = handshake(&conn).await?;
-        let tools = list_tools(&conn, generation).await?;
+        let (tools, _) = list_tools(&conn, generation, name).await?;
         Ok::<(Generation, Vec<ToolDef>), String>((generation, tools))
     };
     let outcome = tokio::time::timeout(total, work).await;
@@ -249,6 +251,7 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
             conn,
             tools,
             process: Some(process),
+            skipped: Vec::new(),
         }),
         Ok(Err(reason)) => {
             if reason == EXITED {
@@ -380,7 +383,12 @@ fn result_type_display(value: &Json) -> String {
 
 /// 列工具（D4）：`tools/list` 带游标翻页，最多 `MAX_LIST_PAGES` 页；新一代每页的 `params` 过 `with_meta`。
 /// 查工具名的格式和重名，返回按出现顺序（跨页接起来）的工具；失败返回原因。
-pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec<ToolDef>, String> {
+pub async fn list_tools(
+    conn: &Connection,
+    generation: Generation,
+    server: &str,
+) -> Result<(Vec<ToolDef>, Vec<String>), String> {
+    let _ = server;
     let mut tools: Vec<ToolDef> = Vec::new();
     let mut cursor: Option<String> = None;
     let mut pages = 0usize;
@@ -448,5 +456,5 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
             None => break,
         }
     }
-    Ok(tools)
+    Ok((tools, Vec::new()))
 }

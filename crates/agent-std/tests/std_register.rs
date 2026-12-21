@@ -184,3 +184,26 @@ fn twice_is_duplicate() {
         })
     );
 }
+
+#[test]
+fn factory_checks_names_with_real_config() {
+    let mut reg = Registry::new();
+    let cfg = config();
+    register(&mut reg, &cfg, Path::new("/s")).expect("register()");
+    for key in reg.tools.names() {
+        let spec = reg.tools.get(&key).expect("tool entry").spec();
+        assert_eq!(spec.name, key);
+        assert!(
+            !spec.name.is_empty()
+                && spec.name.len() <= 64
+                && spec
+                    .name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            "tool name {} does not match [a-zA-Z0-9_-]{{1,64}}",
+            spec.name
+        );
+        assert_ne!(spec.name, "runtime");
+        assert_ne!(spec.name, "kernel");
+    }
+}

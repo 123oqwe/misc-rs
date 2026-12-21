@@ -52,6 +52,7 @@ impl Extension for Skills {
             tools: Vec::new(),
             prompt: Some(format!("{HEADER}{}", lines.join("\n"))),
             redacts: false,
+            ..Assembly::default()
         })
     }
 }

@@ -426,6 +426,7 @@ async fn emit_owner_is_extension() {
                 tools: vec![handles.tool.clone() as Arc<dyn Tool>],
                 prompt: None,
                 redacts: false,
+                ..agent_runtime::Assembly::default()
             },
             ..FixturePlan::default()
         },

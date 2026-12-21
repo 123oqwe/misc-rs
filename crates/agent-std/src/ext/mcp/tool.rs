@@ -57,6 +57,7 @@ pub fn assembly(servers: Vec<Server>, call_timeout_ms: u64) -> Assembly {
         tools,
         prompt: None,
         redacts: false,
+        ..Assembly::default()
     }
 }
 

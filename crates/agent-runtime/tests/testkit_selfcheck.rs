@@ -1730,6 +1730,7 @@ async fn fixture_ext_answers_by_plan() {
                 tools: Vec::new(),
                 prompt: Some("extra prompt".to_string()),
                 redacts: true,
+                ..Assembly::default()
             },
             inject: inject.clone(),
             verdict: Some(Verdict::Deny {

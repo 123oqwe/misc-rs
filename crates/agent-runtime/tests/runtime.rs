@@ -1747,3 +1747,44 @@ async fn open_root_gone() {
     }
     assert_eq!(store.read(&s1(), 1).await.unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn assembly_warning_reaches_subscribers() {
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let ext = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            assembly: Assembly {
+                warnings: vec!["w1".to_string()],
+                ..Assembly::default()
+            },
+            ..FixturePlan::default()
+        },
+    ));
+    let mut registry = default_registry(store.clone(), provider.clone());
+    registry
+        .extensions
+        .add("e1", ext as Arc<dyn Extension>, code())
+        .unwrap();
+    let rt = build_runtime(registry, default_models(), clock);
+    let mut cfg = base_cfg();
+    cfg.names.extensions = vec!["e1".to_string()];
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    assert_eq!(
+        stream.next().await,
+        Some(Ok(Update::Progress {
+            progress: Progress::Warning {
+                message: "w1".to_string(),
+            },
+        }))
+    );
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(Update::Event { .. }))
+    ));
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert!(!serde_json::to_string(&log).unwrap().contains("w1"));
+}

@@ -316,7 +316,11 @@ async fn list_tools_paging() {
     let (conn, mut rx, sink) = connect();
     let task = tokio::spawn({
         let conn = conn.clone();
-        async move { list_tools(&conn, Generation::Modern).await }
+        async move {
+            list_tools(&conn, Generation::Modern, "s")
+                .await
+                .map(|(tools, _)| tools)
+        }
     });
     let first = rx.recv().await.unwrap();
     assert_eq!(parse_line(&first), modern_list_request(1, None));
@@ -362,7 +366,11 @@ async fn list_tools_paging() {
     let (conn2, mut rx2, sink2) = connect();
     let task2 = tokio::spawn({
         let conn = conn2.clone();
-        async move { list_tools(&conn, Generation::Legacy).await }
+        async move {
+            list_tools(&conn, Generation::Legacy, "s")
+                .await
+                .map(|(tools, _)| tools)
+        }
     });
     let first_legacy = rx2.recv().await.unwrap();
     assert_eq!(
@@ -382,11 +390,15 @@ async fn list_tools_paging() {
     assert_eq!(rx2.try_recv(), Err(TryRecvError::Empty));
 }
 
-async fn list_tools_with_response(response: Json) -> Result<Vec<ToolDef>, String> {
+async fn list_tools_with_response(
+    server: &str,
+    response: Json,
+) -> Result<(Vec<ToolDef>, Vec<String>), String> {
+    let server = server.to_string();
     let (conn, mut rx, sink) = connect();
     let task = tokio::spawn({
         let conn = conn.clone();
-        async move { list_tools(&conn, Generation::Modern).await }
+        async move { list_tools(&conn, Generation::Modern, &server).await }
     });
     let first = rx.recv().await.unwrap();
     assert_eq!(parse_line(&first), modern_list_request(1, None));
@@ -396,60 +408,78 @@ async fn list_tools_with_response(response: Json) -> Result<Vec<ToolDef>, String
 
 #[tokio::test]
 async fn list_tools_errors() {
-    let error = list_tools_with_response(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "error": {"code": -32603, "message": "x"},
-    }))
+    let error = list_tools_with_response(
+        "s",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": {"code": -32603, "message": "x"},
+        }),
+    )
     .await;
     assert_eq!(
         error,
         Err("tools/list failed: mcp error -32603: x".to_string())
     );
 
-    let bad_type = list_tools_with_response(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {"resultType": "incomplete", "tools": []},
-    }))
+    let bad_type = list_tools_with_response(
+        "s",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"resultType": "incomplete", "tools": []},
+        }),
+    )
     .await;
     assert_eq!(
         bad_type,
         Err("unexpected resultType incomplete in tools/list".to_string())
     );
 
-    let no_array = list_tools_with_response(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {},
-    }))
+    let no_array = list_tools_with_response(
+        "s",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {},
+        }),
+    )
     .await;
     assert_eq!(
         no_array,
         Err("tools/list returned no tools array".to_string())
     );
 
-    let bad_name = list_tools_with_response(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {"tools": [{"name": "a b"}]},
-    }))
+    let bad_name = list_tools_with_response(
+        "s",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"tools": [{"name": "a b"}]},
+        }),
+    )
     .await;
     assert_eq!(bad_name, Err("invalid tool name a b".to_string()));
 
-    let duplicate = list_tools_with_response(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {"tools": [{"name": "a"}, {"name": "a"}]},
-    }))
+    let duplicate = list_tools_with_response(
+        "s",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"tools": [{"name": "a"}, {"name": "a"}]},
+        }),
+    )
     .await;
     assert_eq!(duplicate, Err("duplicate tool name a".to_string()));
 
-    let nameless = list_tools_with_response(json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "result": {"tools": [{"title": "x"}]},
-    }))
+    let nameless = list_tools_with_response(
+        "s",
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {"tools": [{"title": "x"}]},
+        }),
+    )
     .await;
     assert_eq!(
         nameless,
@@ -462,7 +492,11 @@ async fn list_tools_page_limit() {
     let (conn, mut rx, sink) = connect();
     let task = tokio::spawn({
         let conn = conn.clone();
-        async move { list_tools(&conn, Generation::Modern).await }
+        async move {
+            list_tools(&conn, Generation::Modern, "s")
+                .await
+                .map(|(tools, _)| tools)
+        }
     });
     for _ in 0..1000 {
         let request = parse_line(&rx.recv().await.unwrap());
@@ -627,7 +661,7 @@ impl FakeEnv {
         let method = message.get("method").and_then(Json::as_str).unwrap_or("");
         let id = message.get("id").cloned().unwrap_or(Json::Null);
         match (program, method) {
-            ("a", "server/discover") => {
+            ("a" | "names" | "dup", "server/discover") => {
                 send(
                     out,
                     json!({
@@ -648,6 +682,34 @@ impl FakeEnv {
                         "jsonrpc": "2.0",
                         "id": id,
                         "result": {"tools": [{"name": "t"}]},
+                    }),
+                )
+                .await;
+            }
+            ("names", "tools/list") => {
+                send(
+                    out,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"tools": [
+                            {"name": "ok_1"},
+                            {"name": "has.dot"},
+                            {"name": "y".repeat(65)},
+                            {"name": "z".repeat(61)},
+                            {"name": "z".repeat(62)},
+                        ]},
+                    }),
+                )
+                .await;
+            }
+            ("dup", "tools/list") => {
+                send(
+                    out,
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"tools": [{"name": "ok_1"}, {"name": "ok_1"}]},
                     }),
                 )
                 .await;
@@ -726,7 +788,7 @@ impl Env for FakeEnv {
             }
         }
         match program.as_str() {
-            "a" | "b" => {
+            "a" | "b" | "names" | "dup" => {
                 self.mark_returned(&program);
                 Ok(ExecStatus {
                     code: Some(0),
@@ -956,4 +1018,68 @@ async fn call_timeout_then_cancel_then_drop() {
     assert_eq!(cancelled.len(), 2);
     assert_eq!(cancelled[0]["params"]["reason"].as_str(), Some("timeout"));
     assert_eq!(cancelled[1]["params"]["reason"].as_str(), Some("cancelled"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn tools_list_skips_invalid_names() {
+    let fake = Arc::new(FakeEnv::new());
+    let env: Arc<dyn Env> = fake.clone();
+    let server = McpServer {
+        command: "names".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    let mut table = Table::new();
+    table
+        .add(
+            "a",
+            server,
+            Source::Code {
+                package: "test".to_string(),
+            },
+        )
+        .unwrap();
+    fake.push_script("names");
+    let servers = start_all(&table, &env).await.expect("server starts");
+    assert_eq!(servers.len(), 1);
+    let names: Vec<String> = servers[0]
+        .tools
+        .iter()
+        .map(|tool| tool.name.clone())
+        .collect();
+    assert_eq!(names, vec!["ok_1".to_string(), "z".repeat(61)]);
+    let y = "y".repeat(65);
+    let z = "z".repeat(62);
+    assert_eq!(
+        servers[0].skipped,
+        vec![
+            "skipped tool has.dot: the name is not valid for model providers".to_string(),
+            format!("skipped tool {y}: the name is not valid for model providers"),
+            format!("skipped tool {z}: the name is not valid for model providers"),
+        ]
+    );
+    drop(servers);
+    wait_for(|| fake.returned("names") == 1).await;
+
+    let dup = McpServer {
+        command: "dup".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    let mut dup_table = Table::new();
+    dup_table
+        .add(
+            "a",
+            dup,
+            Source::Code {
+                package: "test".to_string(),
+            },
+        )
+        .unwrap();
+    fake.push_script("dup");
+    let result = start_all(&dup_table, &env).await;
+    assert_eq!(
+        result.err().map(|error| error.message),
+        Some("mcp server a: duplicate tool name ok_1".to_string())
+    );
 }

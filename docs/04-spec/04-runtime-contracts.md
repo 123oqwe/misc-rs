@@ -844,6 +844,8 @@ pub struct Assembly {
     pub prompt: Option<String>,
     /// 声明会遮盖内容；任何一个扩展为 true，运行时就不发工具输出的 `Progress`（R16）。
     pub redacts: bool,
+    /// 装配时的警告。
+    pub warnings: Vec<String>,
 }
 
 /// 钩子 2 的结论（4.1、R6、RT4）：多个扩展取最严，`Deny > Ask > Allow`。
