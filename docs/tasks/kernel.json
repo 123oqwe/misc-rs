@@ -719,10 +719,10 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_226",
-          "given": "这张卡的逐条用例写在 issue #226 里",
-          "when": "做 #226 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "compaction_cost_reaching_the_limit_stops",
+          "given": "照 t02_prepared.json 里 Model：T2.usage > T2.compacted > T2.call_model 的 given 写死的 5 条事件（SessionStarted limits max_steps 2、max_cost_micros 60；Inbound；AssistantMessage upto 2；Usage cost_micros 35；Inbound）；输入是 Input::Prepared{epoch: 1, force: false, injected: [], compaction: Some(Compaction{upto: 3, summary: [Text sum], labels: 空}), usage: Some(cost_micros 为 N 的用量)}，N 取 30、20、25",
+          "when": "对 N = 30、20、25 各调一次 decide(&common::fold(&given), input, 1_700_000_000_010)",
+          "then": "N = 30（合计 65）和 N = 25（合计正好 60）：Step::Accepted，事件依次是 Usage（cost_micros N）、Compacted{upto: 3}、Suspended{reason: Budget{kind: Cost}}，effects 为空；N = 20（合计 55）：事件依次是 Usage、Compacted，effects 恰好一个 CallModel{epoch: 1, upto: 7}"
         }
       ],
       "red_cmd": "cargo test -p agent-kernel --test decide_prepared",
