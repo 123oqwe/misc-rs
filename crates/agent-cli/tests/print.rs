@@ -450,3 +450,108 @@ fn sessions_year_end() {
     let metas = [meta("z9", 4102444799999, "/z")];
     assert_eq!(sessions(&metas), "z9  2099-12-31T23:59:59Z  /z\n");
 }
+
+#[test]
+fn approval_prompt_escapes_control_characters() {
+    let text = approval_prompt(
+        &call("c3_0"),
+        "write",
+        &json!({"path": "a\u{7f}b\u{9b}c"}),
+        "write needs approval",
+    );
+    assert!(
+        text.chars().all(|c| c == '\n' || !c.is_control()),
+        "control characters reached the approval prompt: {text:?}"
+    );
+    assert!(text.contains("a\\u{7f}b\\u{9b}c"), "{text:?}");
+}
+
+#[test]
+fn approval_prompt_escapes_reason_name_call() {
+    let text = approval_prompt(
+        &call("c\u{1b}0\n"),
+        "wri\tte",
+        &json!({"path": "a.txt"}),
+        "needs\napproval\u{1b}",
+    );
+    assert!(
+        text.lines().all(|line| !line.chars().any(char::is_control)),
+        "control characters reached the approval prompt: {text:?}"
+    );
+    assert_eq!(
+        text,
+        "[approval] call c\\u{1b}0\\n wants to run wri\\tte\n  reason: needs\\napproval\\u{1b}\n  args:\n    {\n      \"path\": \"a.txt\"\n    }\n"
+    );
+}
+
+#[test]
+fn tool_result_error_first_line_escaped() {
+    let update = event(
+        5,
+        EventBody::ToolResult {
+            call: call("c5_0"),
+            status: ResultStatus::Error,
+            content: vec![Block::Text {
+                text: "\u{1b}[31mboom\tthere\nmore".into(),
+            }],
+            labels: Default::default(),
+        },
+    );
+    let text = human(&update).expect("a result line");
+    assert!(
+        text.chars().all(|c| c == '\n' || !c.is_control()),
+        "control characters reached the result line: {text:?}"
+    );
+    assert_eq!(text, "[result c5_0] error: \\u{1b}[31mboom\\tthere\n");
+}
+
+#[test]
+fn failed_and_warning_escaped() {
+    let failed = event(
+        6,
+        EventBody::Suspended {
+            reason: SuspendReason::Interrupted {
+                cause: InterruptCause::Failed {
+                    class: FailClass::Auth,
+                    message: "invalid\u{1b}[31m key".into(),
+                },
+            },
+        },
+    );
+    assert_eq!(human(&failed).as_deref(), Some("[error Auth] invalid\\u{1b}[31m key\n"));
+    let warning = Update::Progress {
+        progress: Progress::Warning {
+            message: "slow\u{1b}[1m".into(),
+        },
+    };
+    assert_eq!(human(&warning).as_deref(), Some("[warning] slow\\u{1b}[1m\n"));
+}
+
+#[test]
+fn list_table_escaped() {
+    let mut t: Table<u8> = Table::new();
+    t.add(
+        "a\nb",
+        1,
+        Source::File {
+            layer: Layer::Builtin,
+            path: "x\u{1b}y".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(list_table(&t), "a\\nb  x\\u{1b}y\n");
+}
+
+#[test]
+fn approval_prompt_plain_arguments_unchanged() {
+    let text = approval_prompt(
+        &call("c3_0"),
+        "write",
+        &json!({"path": "目录\\文件", "text": "你好"}),
+        "write needs approval",
+    );
+    assert_eq!(
+        text,
+        "[approval] call c3_0 wants to run write\n  reason: write needs approval\n  args:\n    {\n      \"path\": \"目录\\\\文件\",\n      \"text\": \"你好\"\n    }\n"
+    );
+}

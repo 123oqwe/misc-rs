@@ -1301,10 +1301,52 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_188",
-     "given": "这张卡的逐条用例写在 issue #188 里",
-     "when": "做 #188 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "approval_prompt_escapes_control_characters",
+     "given": "call(\"c3_0\")、工具名 \"write\"、参数 json!({\"path\": \"a\\u{7f}b\\u{9b}c\"})、原因 \"write needs approval\"",
+     "when": "调 approval_prompt(&call(\"c3_0\"), \"write\", &args, \"write needs approval\")",
+     "then": "提示里除 \\n 外没有控制字符；提示包含转义后的 a\\u{7f}b\\u{9b}c"
+    },
+    {
+     "name": "approval_prompt_escapes_reason_name_call",
+     "given": "call 是 c\\u{1b}0\\n，name 是 wri\\tte，reason 是 needs\\napproval\\u{1b}，参数 json!({\"path\": \"a.txt\"})",
+     "when": "调 approval_prompt(&call, name, &args, reason)",
+     "then": "输出的每一行都没有控制字符；整段等于 call、name、reason 按 one_line 转义后的 [approval] 提示"
+    },
+    {
+     "name": "tool_result_error_first_line_escaped",
+     "given": "ToolResult 事件，status 是 ResultStatus::Error，content 一个 Text 块，文字是 \\u{1b}[31mboom\\tthere\\nmore",
+     "when": "调 human(&update)",
+     "then": "返回 \"[result c5_0] error: \\\\u{1b}[31mboom\\\\tthere\\n\"，除结尾换行外没有控制字符"
+    },
+    {
+     "name": "failed_and_warning_escaped",
+     "given": "一条 Suspended{reason: Interrupted{cause: Failed{class: Auth, message: \"invalid\\u{1b}[31m key\"}}} 事件；一条 Progress::Warning{message: \"slow\\u{1b}[1m\"}",
+     "when": "分别调 human(&update)",
+     "then": "失败那条返回 \"[error Auth] invalid\\\\u{1b}[31m key\\n\"；警告那条返回 \"[warning] slow\\\\u{1b}[1m\\n\""
+    },
+    {
+     "name": "list_table_escaped",
+     "given": "表里加一条名字 a\\nb、来源 Source::File{layer: Builtin, path: \"x\\u{1b}y\"}",
+     "when": "调 list_table(&t)",
+     "then": "输出是 \"a\\\\nb  x\\\\u{1b}y\\n\"，名字和路径都转义"
+    },
+    {
+     "name": "approval_prompt_plain_arguments_unchanged",
+     "given": "call(\"c3_0\")、工具名 \"write\"、参数 json!({\"path\": \"目录\\\\文件\", \"text\": \"你好\"})、原因 \"write needs approval\"",
+     "when": "调 approval_prompt(&call(\"c3_0\"), \"write\", &args, \"write needs approval\")",
+     "then": "等于 \"[approval] call c3_0 wants to run write\\n  reason: write needs approval\\n  args:\\n    {\\n      \\\"path\\\": \\\"目录\\\\\\\\文件\\\",\\n      \\\"text\\\": \\\"你好\\\"\\n    }\\n\"，参数没有二次转义"
+    },
+    {
+     "name": "usage_error_escapes_control_characters",
+     "given": "cost_micros(\"1\\n\\u{1b}[31m2\")；args::parse 传 --session-id 值 s\\u{1b}1；args::parse 传不认识的参数 --x\\u{7f}y",
+     "when": "分别调用 cost_micros 和 args::parse",
+     "then": "cost_micros 的 message 等于 \"openagent: --max-cost must be a decimal number such as 2.5: 1\\\\n\\\\u{1b}[31m2 (see 'openagent --help')\"；另两条返回 Err 且 message 里没有任何控制字符"
+    },
+    {
+     "name": "warning_with_control_characters_is_one_line",
+     "given": "全局目录下 skills/a\\u{1b}b/SKILL.md，内容字节 0xff；只在 unix 跑",
+     "when": "spawn(&env, &[\"list\", \"models\"])",
+     "then": "stderr 里以 openagent: warning: skill 开头的行恰好一行；整份 stderr 没有字节 0x1b"
     }
    ],
    "red_cmd": "cargo test -p agent-cli --test print --test args --test os_warning_escape",

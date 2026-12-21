@@ -300,3 +300,28 @@ fn structure_unchanged() {
     assert!(message.contains("--bogus"), "message {message:?}");
     assert!(!message.contains('\n'), "message {message:?}");
 }
+
+#[test]
+fn usage_error_escapes_control_characters() {
+    assert_eq!(
+        cost_micros("1\n\u{1b}[31m2"),
+        Err(ArgsError {
+            message:
+                "openagent: --max-cost must be a decimal number such as 2.5: 1\\n\\u{1b}[31m2 (see 'openagent --help')"
+                    .to_string(),
+        })
+    );
+
+    let message = err_message(&["--session-id", "s\u{1b}1"]);
+    assert!(
+        message.chars().all(|c| !c.is_control()),
+        "control characters in message: {message:?}"
+    );
+    assert!(message.contains("invalid session id"), "message {message:?}");
+
+    let message = err_message(&["--x\u{7f}y"]);
+    assert!(
+        message.chars().all(|c| !c.is_control()),
+        "control characters in message: {message:?}"
+    );
+}
