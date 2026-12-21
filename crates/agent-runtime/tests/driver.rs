@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -848,6 +848,230 @@ async fn abort_tool_grace_unknown() {
     assert_eq!(tool_results, 1);
     assert!(matches!(settled, Status::Interrupted { .. }));
     assert_eq!(fake.remaining(), 0);
+}
+
+/// 一开跑就发 `entered`，等 `release` 再返回（`dropped_session_keeps_in_flight_tool` 用）。
+struct HoldTool {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Tool for HoldTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "t".to_string(),
+            description: "t".to_string(),
+            parameters: json!({}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<CallInfo, String> {
+        Ok(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "t".to_string(),
+        })
+    }
+
+    async fn run(&self, _ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        self.entered.notify_one();
+        self.release.notified().await;
+        ToolOutcome::Ok {
+            content: vec![text("r")],
+            labels: Labels::new(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn dropped_session_keeps_in_flight_tool() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    ctx.provider = provider(vec![FakeReply::Respond {
+        deltas: vec![],
+        response: agent_runtime::ModelResponse {
+            content: vec![Block::ToolCall {
+                id: CallId("c3_0".to_string()),
+                name: "t".to_string(),
+                args: json!({}),
+                raw: None,
+            }],
+            stop: StopReason::ToolUse,
+            served_by: "fake".to_string(),
+            usage: fake_usage(),
+        },
+    }]);
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (emit, _log) = emitter();
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "t".to_string(),
+        ToolSlot {
+            tool: Arc::new(HoldTool {
+                entered: entered.clone(),
+                release: release.clone(),
+            }),
+            emit,
+        },
+    )]));
+
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    session.send(user_msg("hi"), None).await.unwrap();
+    entered.notified().await;
+    drop(session);
+    release.notify_one();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let logged = loop {
+        let log = store.read(&s1(), 1).await.unwrap();
+        let count = log
+            .iter()
+            .filter(|e| match &e.body {
+                EventBody::ToolResult { call, .. } => call.0 == "c3_0",
+                _ => false,
+            })
+            .count();
+        if count > 0 || tokio::time::Instant::now() >= deadline {
+            break count;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert_eq!(
+        logged, 1,
+        "the in-flight tool's result never reached the log"
+    );
+    match tokio::time::timeout(Duration::from_secs(5), store.lock(&s1())).await {
+        Ok(Ok(_held)) => {}
+        Ok(Err(error)) => panic!("store.lock failed: {error:?}"),
+        Err(_) => panic!("the writer lock was not released in time"),
+    }
+}
+
+/// 一开跑就发 `started`，等取消到了再置 `stopped` 并返回（`abort_not_blocked_by_slow_on_event` 用）。
+struct CancelWaitTool {
+    started: Arc<tokio::sync::Notify>,
+    stopped: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl Tool for CancelWaitTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "t".to_string(),
+            description: "t".to_string(),
+            parameters: json!({}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<CallInfo, String> {
+        Ok(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "t".to_string(),
+        })
+    }
+
+    async fn run(&self, ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        self.started.notify_one();
+        ctx.cancel.cancelled().await;
+        self.stopped.store(true, Ordering::SeqCst);
+        ToolOutcome::Ok {
+            content: vec![text("r")],
+            labels: Labels::new(),
+        }
+    }
+}
+
+/// 钩子 4 收到 `Suspended` 就卡住，别的事件立刻返回（`abort_not_blocked_by_slow_on_event` 用）。
+struct SuspendedHangExt {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait::async_trait]
+impl Extension for SuspendedHangExt {
+    fn name(&self) -> &str {
+        "suspended_hang"
+    }
+
+    async fn on_event(&self, _ctx: &HookCtx, event: &Event) -> Result<(), ExtError> {
+        if matches!(&event.body, EventBody::Suspended { .. }) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn abort_not_blocked_by_slow_on_event() {
+    let (_, lock, clock, mut ctx) = setup().await;
+    ctx.provider = provider(vec![FakeReply::Respond {
+        deltas: vec![],
+        response: agent_runtime::ModelResponse {
+            content: vec![Block::ToolCall {
+                id: CallId("c3_0".to_string()),
+                name: "t".to_string(),
+                args: json!({}),
+                raw: None,
+            }],
+            stop: StopReason::ToolUse,
+            served_by: "fake".to_string(),
+            usage: fake_usage(),
+        },
+    }]);
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    ctx.extensions = Arc::new(vec![ExtSlot {
+        name: "suspended_hang".to_string(),
+        ext: Arc::new(SuspendedHangExt {
+            entered: entered.clone(),
+            release: release.clone(),
+        }),
+        timeout_ms: 600000,
+    }]);
+    let started = Arc::new(tokio::sync::Notify::new());
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (emit, _log) = emitter();
+    ctx.tools = Arc::new(BTreeMap::from([(
+        "t".to_string(),
+        ToolSlot {
+            tool: Arc::new(CancelWaitTool {
+                started: started.clone(),
+                stopped: stopped.clone(),
+            }),
+            emit,
+        },
+    )]));
+
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(user_msg("hi"), None).await.unwrap();
+    started.notified().await;
+    let cancel_handle = tokio::spawn({
+        let session = session.clone();
+        async move { session.cancel(CancelMode::Now).await }
+    });
+    entered.notified().await;
+    wait_until(|| stopped.load(Ordering::SeqCst)).await;
+    release.notify_one();
+    let settled = loop {
+        match next_update(&mut stream).await {
+            Some(Ok(Update::Event { .. })) => {}
+            Some(Ok(Update::Settled { status })) => break status,
+            other => panic!("unexpected: {other:?}"),
+        }
+    };
+    assert!(matches!(settled, Status::Interrupted { .. }));
+    assert!(cancel_handle.await.unwrap().is_ok());
 }
 
 #[tokio::test]

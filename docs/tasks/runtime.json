@@ -1168,10 +1168,16 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_187",
-          "given": "这张卡的逐条用例写在 issue #187 里",
-          "when": "做 #187 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "dropped_session_keeps_in_flight_tool",
+          "given": "搭法：setup；模型脚本一条 ToolCall{id: c3_0, name: t}；工具 HoldTool 的 run 一开头就 entered.notify_one()，再 release.notified().await，最后返回 ToolOutcome::Ok",
+          "when": "send(user_msg(hi), None) 后等 entered；drop(session) 丢掉会话句柄；release.notify_one()；轮询 store.read 直到日志里有一条 ToolResult（套 5 秒超时）",
+          "then": "ToolResult 恰好落一次，失败信息是 the in-flight tool's result never reached the log；限定时间内 store.lock(&s1()) 能拿到（写锁释放）"
+        },
+        {
+          "name": "abort_not_blocked_by_slow_on_event",
+          "given": "搭法：setup；extensions 装 SuspendedHangExt（on_event 收到 EventBody::Suspended 时先 entered.notify_one() 再 release.notified().await，别的事件立刻返回），ExtSlot.timeout_ms = 600000；模型脚本调工具 t（CancelWaitTool 的 run 一开头 started.notify_one()，再 ctx.cancel.cancelled().await，之后把 Arc<AtomicBool> 置真并返回 Ok）",
+          "when": "send(user_msg(hi), None)；等 started；另一个任务里 session.cancel(CancelMode::Now)；等 entered；钩子的 release 还没通知时 wait_until(|| flag.load(Ordering::SeqCst))；之后 release.notify_one()，订阅流读到 Settled",
+          "then": "钩子还没放行时 flag 已经变真（wait_until 返回）；release 放行后订阅流读到 Settled，状态是 Status::Interrupted；取消命令返回 Ok"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test driver",
