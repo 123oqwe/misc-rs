@@ -2393,7 +2393,7 @@ pub enum Progress {
 | `Assemble{name, message}` | 装配失败：哪个扩展、原因 | `start`、`open` | 报给用户 |
 | `Stopped{message}` | 会话的驱动已停掉（落盘失败、驱动 panic、会话被丢掉），只能重新 `open` | 驱动停掉之后的 `send`、`resume`、`cancel`、订阅流；运行时已经没了的句柄 `start`、`open` | 重新 `open` |
 | `NotOpen{id}` | 会话没在本进程里打开 | 运行时句柄 | 先 `open` |
-| `WrongRoot{session_root, cwd_root}` | 日志里的会话根和调用方期望的项目根不一样（`open` 查） | `open` | 到 `session_root` 那个目录再跑 |
+| `WrongRoot{session_root, cwd_root}` | 日志里的会话根和调用方期望的项目根不一样，或日志里的根目录已经解析不了（`open` 查） | `open` | 到 `session_root` 那个目录再跑；目录不在就恢复它或新开会话 |
 | `Withheld{message}` | 钩子 3 在 `send` 进来的内容上出错，内容被扣下，什么都没落。`message` 是 `05-runtime-driver.md#hooks` 出错原文表里给 `Withheld` 的整句，三种之一：`extension <名字>: before_persist failed: <m>`、`extension <名字>: before_persist panicked: <m>`、`extension <名字>: before_persist timed out after <ms> ms` | `send`（经 `Failed(Withheld{message})`），句柄上的 `send` 同样 | 报给用户；这条消息没发出去，改了内容或扩展配置再发 |
 
 - 钩子 3 在 `send` 的消息上出错：`send` 返回 `Err(Failed(Withheld{message}))`（`05-runtime-driver.md#ingest`）。
