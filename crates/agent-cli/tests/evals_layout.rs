@@ -156,13 +156,34 @@ fn assert_task_entries(dir: &Path, label: &str) -> Vec<String> {
     entries
 }
 
-/// 第 1 部分的 6 道题的名字，按名字排序。
-const SCENARIOS: [&str; 6] = [
+/// 第二套评测 12 道题的名字，按名字排序。
+const SCENARIOS: [&str; 12] = [
     "collect-todos",
+    "edit-one-section",
     "extract-module",
     "fix-then-test",
+    "long-instructions",
     "merge-config",
+    "missing-input",
+    "multi-turn-constraint",
+    "preserve-format",
     "rename-function",
+    "retry-after-error",
+    "sum-csv-columns",
+];
+
+/// 有 `files/` 的 11 道题（multi-turn-constraint 没有输入文件）。
+const SCENARIO_WITH_FILES: [&str; 11] = [
+    "collect-todos",
+    "edit-one-section",
+    "extract-module",
+    "fix-then-test",
+    "long-instructions",
+    "merge-config",
+    "missing-input",
+    "preserve-format",
+    "rename-function",
+    "retry-after-error",
     "sum-csv-columns",
 ];
 
@@ -174,21 +195,25 @@ fn twenty_tasks() {
 #[test]
 fn scenarios_layout() {
     assert_eq!(task_dirs_in(&scenarios_dir()), SCENARIOS);
+    let mut with_files: Vec<&str> = Vec::new();
     for name in SCENARIOS {
         let dir = scenarios_dir().join(name);
         let label = format!("scenario {name}");
         let entries = assert_task_entries(&dir, &label);
-        assert!(
-            entries.iter().any(|e| e == "files"),
-            "scenario {name}: no files"
-        );
-        assert!(
-            has_file_recursive(&dir.join("files")),
-            "scenario {name}: files/ has no file"
-        );
+        if entries.iter().any(|e| e == "files") {
+            with_files.push(name);
+            assert!(
+                has_file_recursive(&dir.join("files")),
+                "scenario {name}: files/ has no file"
+            );
+        }
         assert_task_md_one_line(&dir.join("task.md"), &label);
         assert_check_sh(&dir.join("check.sh"), &label);
     }
+    let mut expected: Vec<&str> = SCENARIO_WITH_FILES.to_vec();
+    expected.sort();
+    with_files.sort();
+    assert_eq!(with_files, expected);
 }
 
 #[test]
