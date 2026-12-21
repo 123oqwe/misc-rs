@@ -319,7 +319,12 @@ impl Feed {
                     }
                     Some(Ok(Update::Settled { .. })) => {}
                     Some(Ok(_)) => {}
-                    Some(Err(error)) => return Err(errors::runtime(&error, Path::new(""))),
+                    Some(Err(error)) => {
+                        if self.stream.settled().is_none() {
+                            return Err(errors::runtime(&error, Path::new("")));
+                        }
+                        return Ok(());
+                    }
                     None => return Err(Failure::new("the session stopped", Exit::Interrupted)),
                 }
             }
