@@ -1400,7 +1400,7 @@
     },
     {
      "name": "exec_reaps_leader_after_kill",
-     "given": "os_env_exec_reap.rs 第一行 #![cfg(unix)]；LocalEnv；命令 echo $$ > leader.pid; exec >/dev/null 2>&1; sleep 600；spec.timeout_ms = Some(300)；接收端丢掉；循环 10 次",
+     "given": "os_env_exec_reap.rs 第一行 #![cfg(unix)]；LocalEnv；命令 echo $$ > leader.pid; exec >/dev/null 2>&1; sleep 600；spec.timeout_ms = Some(300)；接收端丢掉；循环 20 次",
      "when": "env.exec 返回后不 await，立刻从 env 根目录读 leader.pid，再用 std::process::Command::new(\"kill\") 传 -0 和 pid 同步查一次",
      "then": "status.timed_out 为 true；kill -0 的退出码不是 0（领头进程已被回收）"
     },
