@@ -74,6 +74,7 @@
 | `Stopped{message}` | 驱动循环已停（落盘失败、驱动 panic、会话被丢掉、运行时没了） | 驱动循环收尾（`05-runtime-driver.md#driver`）、`RuntimeHandle`（`the runtime is gone`） | 重新 `open`（走 `Recover`） | 6 | `openagent: the session stopped: <message>` |
 | `NotOpen{id}` | 运行时的表里没有这个会话 | `RuntimeHandle` 的各方法（`05-runtime-driver.md#links`） | 先 `open` | 6 | `openagent: session '<id>' is not open` |
 | `Withheld{message}` | `send` 的内容在钩子 3 出错，什么都没落 | `Session::send` 的内容入口（`05-runtime-driver.md#ingest`） | 看 `message`；修扩展，或换内容重发 | 1 | `openagent: message withheld: <message>` |
+| `WrongRoot{session_root, cwd_root}` | 日志里的会话根和调用方期望的项目根不一样，或日志里的根目录已经解析不了（例如被删除） | `open`（`05-runtime-driver.md#recover` 第 6 步） | 到 `session_root` 那个目录再跑；目录不在就恢复它，或新开会话 | 1 | `openagent: session <id> was started in <session_root>; run openagent from that directory (current: <cwd_root>)` |
 
 - `Stopped.message` 的几种原文：`could not write the session log: <StoreError 的 Debug>`、`the session driver panicked: <m>`（Store 的 panic 也是这一种，例如 `the session driver panicked: MemStore: injected append panic`）、`the session was dropped`、`the runtime is gone`。订阅流在驱动停了、又没有记下原因时给 `the session stopped`（`05-runtime-driver.md#subscribe`）。
 - 命令行另有一行不是 `RuntimeError`：订阅流没等到 `Settled` 就结束 → `openagent: the session stopped`，退出码 6（`Feed` 直接造，`11-cli.md#errors-runtime`）。

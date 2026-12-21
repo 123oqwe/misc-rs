@@ -1599,3 +1599,151 @@ async fn custom_events_restore_per_owner_across_reopens() {
         other => panic!("expected assembly Custom, got {other:?}"),
     }
 }
+
+fn real_tmp(label: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.subsec_nanos());
+    let dir =
+        std::env::temp_dir().join(format!("oa-runtime-{label}-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    agent_runtime::os::real_path(&dir).expect("real path")
+}
+
+#[tokio::test]
+async fn open_root_matches() {
+    let a = real_tmp("root-match");
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let rt = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        default_models(),
+        clock.clone(),
+    );
+    let mut cfg = base_cfg();
+    cfg.root = a.clone();
+    let session = rt.start(cfg).await.unwrap();
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+
+    let rt2 = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        default_models(),
+        clock,
+    );
+    let session = rt2
+        .open(
+            "mem",
+            &s1(),
+            Overrides {
+                root: Some(a.clone()),
+                ..Overrides::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(session.status(), Status::Idle);
+}
+
+#[tokio::test]
+async fn open_wrong_root() {
+    let a = real_tmp("wrong-root-a");
+    let b = real_tmp("wrong-root-b");
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let rt = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        default_models(),
+        clock.clone(),
+    );
+    let mut cfg = base_cfg();
+    cfg.root = a.clone();
+    let session = rt.start(cfg).await.unwrap();
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+
+    let rt2 = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        default_models(),
+        clock,
+    );
+    assert_eq!(
+        rt2.open(
+            "mem",
+            &s1(),
+            Overrides {
+                root: Some(b.clone()),
+                ..Overrides::default()
+            },
+        )
+        .await
+        .err(),
+        Some(RuntimeError::WrongRoot {
+            session_root: agent_runtime::os::display_path(&a),
+            cwd_root: agent_runtime::os::display_path(&b),
+        })
+    );
+    assert_eq!(store.read(&s1(), 1).await.unwrap().len(), 2);
+
+    let _session2 = rt2
+        .open(
+            "mem",
+            &s1(),
+            Overrides {
+                root: Some(a.clone()),
+                ..Overrides::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(store.read(&s1(), 1).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn open_root_gone() {
+    let a = real_tmp("root-gone");
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(vec![]));
+    let clock = Arc::new(FakeClock::new(1000));
+    let rt = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        default_models(),
+        clock.clone(),
+    );
+    let mut cfg = base_cfg();
+    cfg.root = a.clone();
+    let session = rt.start(cfg).await.unwrap();
+    drop(session);
+    drop_runtime(rt);
+    wait_lock_released(&store, &s1()).await;
+    std::fs::remove_dir_all(&a).expect("remove root");
+
+    let rt2 = build_runtime(
+        default_registry(store.clone(), provider.clone()),
+        default_models(),
+        clock,
+    );
+    let error = rt2
+        .open(
+            "mem",
+            &s1(),
+            Overrides {
+                root: Some(a.clone()),
+                ..Overrides::default()
+            },
+        )
+        .await
+        .err()
+        .expect("expected WrongRoot");
+    match error {
+        RuntimeError::WrongRoot { session_root, .. } => {
+            assert_eq!(session_root, agent_runtime::os::display_path(&a));
+        }
+        other => panic!("expected WrongRoot, got {other:?}"),
+    }
+    assert_eq!(store.read(&s1(), 1).await.unwrap().len(), 2);
+}

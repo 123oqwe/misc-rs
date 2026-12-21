@@ -186,6 +186,16 @@ fn withheld() {
 }
 
 #[test]
+fn wrong_root() {
+    let err = RuntimeError::WrongRoot {
+        session_root: "a".to_string(),
+        cwd_root: "b".to_string(),
+    };
+    assert_eq!(Exit::from_error(&err), Exit::Usage);
+    assert_eq!(Exit::from_error(&err).code(), 1);
+}
+
+#[test]
 fn never_three() {
     let allowed = [0, 1, 2, 4, 5, 6, 7, 8];
     let statuses = [

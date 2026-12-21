@@ -66,6 +66,7 @@ impl Exit {
             RuntimeError::Withheld { .. } => Exit::Usage,
             RuntimeError::Stopped { .. } => Exit::Interrupted,
             RuntimeError::NotOpen { .. } => Exit::Interrupted,
+            RuntimeError::WrongRoot { .. } => Exit::Usage,
         }
     }
 }

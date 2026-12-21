@@ -103,6 +103,12 @@ pub fn runtime(error: &RuntimeError, session_dir: &Path) -> Failure {
         RuntimeError::Withheld { message } => format!("message withheld: {message}"),
         RuntimeError::Stopped { message } => format!("the session stopped: {message}"),
         RuntimeError::NotOpen { id } => format!("session '{}' is not open", id.0),
+        RuntimeError::WrongRoot {
+            session_root,
+            cwd_root,
+        } => format!(
+            "the session was started in {session_root}; run openagent from that directory (current: {cwd_root})"
+        ),
     };
     Failure::new(line, Exit::from_error(error))
 }

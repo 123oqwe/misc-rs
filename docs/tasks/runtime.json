@@ -1443,10 +1443,46 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_222",
-          "given": "这张卡的逐条用例写在 issue #222 里",
-          "when": "做 #222 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "open_root_matches",
+          "given": "a = real_tmp(\"a\")（在 std::env::temp_dir() 下建唯一目录再取 real_path）；base_cfg() 的 root 改成 a；rt.start(cfg) 后丢掉会话和运行时、wait_lock_released",
+          "when": "新运行时 open(\"mem\", &s1(), Overrides { root: Some(a.clone()), ..Overrides::default() })",
+          "then": "返回 Ok；session.status() == Status::Idle"
+        },
+        {
+          "name": "open_wrong_root",
+          "given": "同用例 open_root_matches 的 given，另有 b = real_tmp(\"b\")",
+          "when": "open(.., Overrides { root: Some(b.clone()), ..Overrides::default() })",
+          "then": "返回 Err(RuntimeError::WrongRoot { session_root: display_path(&a), cwd_root: display_path(&b) })；store.read(&s1(), 1) 的条数和 start 之后一样（2）；紧接着 open(.., root: Some(a)) 成功且日志变 3 条"
+        },
+        {
+          "name": "open_root_gone",
+          "given": "同用例 open_root_matches 的 given；start 之后 std::fs::remove_dir_all(&a)",
+          "when": "open(.., Overrides { root: Some(a.clone()), ..Overrides::default() })",
+          "then": "返回 WrongRoot { session_root: display_path(&a), .. }；日志条数不变（2）"
+        },
+        {
+          "name": "resume_in_another_project_is_rejected",
+          "given": "work_a、work_b 两个真目录和 home；同一个 MemStore、FakeProvider；loaded(&home, &work_a, ..) 配 --session-id s1 起会话（opened.fresh）并 drop_opened",
+          "when": "loaded(&home, &work_b, ..) 分别配 Args { resume: Some(\"s1\") } 和 Args { session_id: Some(\"s1\") } 调 open::session；再用 loaded(&home, &work_a, ..) 配 resume 试一次",
+          "then": "前两次都是 Err(failure)，failure.exit == Exit::Usage，failure.line == session s1 was started in <display_path(work_a)>; run openagent from that directory (current: <display_path(work_b)>)；store.read 条数两次前后不变；第三次 Ok 且 !opened.fresh"
+        },
+        {
+          "name": "resume_through_a_symlinked_project_dir",
+          "given": "临时环境（home/user/work 真路径）写 models.toml 指向 FakeModelServer 脚本 text_turn(\"one\")、text_turn(\"two\")；<tmp>/link 软链到 env.work",
+          "when": "在 env.work 里跑 --session-id al1 -p go；再把 current_dir 换成 link 跑 --resume al1 -p again",
+          "then": "两次退出码 0；第二次 stderr 没有 was started in；server.requests().len() == 2"
+        },
+        {
+          "name": "resume_from_another_dir_leaves_the_log_untouched",
+          "given": "另建真目录 other；FakeModelServer 脚本一轮 text_turn(\"one\")",
+          "when": "在 env.work 里跑 --session-id al2 -p go 并记下 <home>/sessions/al2.jsonl 字节 before；在 other 里分别跑 --resume al2 -p hi 和 --session-id al2 -p hi",
+          "then": "两次退出码 1，stderr 最后一行等于 openagent: session al2 was started in <display_path(env.work)>; run openagent from that directory (current: <display_path(other)>)；日志字节仍等于 before；server.requests().len() == 1"
+        },
+        {
+          "name": "wrong_root",
+          "given": "RuntimeError::WrongRoot { session_root: \"a\", cwd_root: \"b\" }",
+          "when": "调 Exit::from_error(&err)",
+          "then": "返回 Exit::Usage，code() 是 1"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test runtime && cargo test -p agent-cli --test open",

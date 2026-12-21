@@ -187,6 +187,14 @@ fn runtime_other_lines() {
             "session 's1' is not open",
             Exit::Interrupted,
         ),
+        (
+            RuntimeError::WrongRoot {
+                session_root: "/a".to_string(),
+                cwd_root: "/b".to_string(),
+            },
+            "the session was started in /a; run openagent from that directory (current: /b)",
+            Exit::Usage,
+        ),
     ];
     for (error, line, exit) in cases {
         let failure = runtime(&error, dir);
