@@ -355,9 +355,13 @@ async fn lossy_sinks_clamp_a_huge_capacity_to_65536() {
         sink.delta(text_delta(&i.to_string()));
     }
     drop(sink);
-    let first = rx.recv().await;
+    let first = timeout(SOON, rx.recv()).await.expect("first delta");
     let mut kept = u32::from(first.is_some());
-    while rx.recv().await.is_some() {
+    while timeout(SOON, rx.recv())
+        .await
+        .expect("drain delta")
+        .is_some()
+    {
         kept += 1;
     }
     assert_eq!(
@@ -372,14 +376,18 @@ async fn lossy_sinks_clamp_a_huge_capacity_to_65536() {
         sink.output(&i.to_string());
     }
     drop(sink);
-    let first = rx.recv().await;
+    let first = timeout(SOON, rx.recv()).await.expect("first progress");
     let mut kept = u32::from(first.is_some());
     assert_eq!(
         first,
         Some("1".to_string()),
         "ProgressSink: capacity is clamped to 65536, so the oldest of 65537 is dropped"
     );
-    while rx.recv().await.is_some() {
+    while timeout(SOON, rx.recv())
+        .await
+        .expect("drain progress")
+        .is_some()
+    {
         kept += 1;
     }
     assert_eq!(kept, 65_536, "ProgressSink keeps exactly 65536");
@@ -502,17 +510,17 @@ async fn output_sink_keeps_order_and_ends() {
     .expect("capacity 4: second chunk fits");
     drop(sink);
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("first chunk recv"),
         Some((OutputStream::Stdout, b"a".to_vec())),
         "first chunk, in send order"
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("second chunk recv"),
         Some((OutputStream::Stderr, b"b".to_vec())),
         "a clone sends into the same receiver"
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("end recv"),
         None,
         "all sinks dropped and everything taken: recv gives None"
     );

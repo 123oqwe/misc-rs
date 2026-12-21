@@ -593,15 +593,19 @@ async fn gate_one_raw_edited_call_is_not_invalid() {
             },
         },
     ]);
-    let result = gate(
-        ctx,
-        Effect::Gate {
-            epoch: 3,
-            calls: vec![CallId("c3_0".to_string())],
-            approved: vec![CallId("c3_0".to_string())],
-        },
+    let result = timeout(
+        WAIT,
+        gate(
+            ctx,
+            Effect::Gate {
+                epoch: 3,
+                calls: vec![CallId("c3_0".to_string())],
+                approved: vec![CallId("c3_0".to_string())],
+            },
+        ),
     )
-    .await;
+    .await
+    .expect(name);
     match result {
         Input::Gated { outcomes, .. } => {
             assert_eq!(outcomes.len(), 1, "{name}");
@@ -633,15 +637,19 @@ async fn gate_summarize_delete_not_keeps_ask() {
         ext: e1,
         timeout_ms: 30000,
     }]);
-    let result = gate(
-        ctx,
-        Effect::Gate {
-            epoch: 3,
-            calls: vec![CallId("c3_0".to_string())],
-            approved: vec![],
-        },
+    let result = timeout(
+        WAIT,
+        gate(
+            ctx,
+            Effect::Gate {
+                epoch: 3,
+                calls: vec![CallId("c3_0".to_string())],
+                approved: vec![],
+            },
+        ),
     )
-    .await;
+    .await
+    .expect(name);
     match result {
         Input::Gated { outcomes, .. } => {
             assert!(
@@ -660,17 +668,47 @@ async fn gate_summarize_delete_not_keeps_ask() {
 #[tokio::test]
 async fn gate_find_call_missing_returns_none_fast() {
     let name = "gate_find_call_missing_returns_none_fast";
-    let ctx = gate_ctx();
-    let result = gate(
-        ctx,
-        Effect::Gate {
-            epoch: 3,
-            calls: vec![CallId("c3_0".to_string())],
-            approved: vec![],
-        },
+    let absent = timeout(
+        WAIT,
+        gate(
+            gate_ctx(),
+            Effect::Gate {
+                epoch: 3,
+                calls: vec![CallId("c9_9".to_string())],
+                approved: vec![],
+            },
+        ),
     )
-    .await;
-    match result {
+    .await
+    .expect(name);
+    match absent {
+        Input::Gated { outcomes, .. } => {
+            assert_eq!(outcomes.len(), 1, "{name}");
+            assert!(
+                matches!(
+                    &outcomes[0].outcome,
+                    GateOutcome::Invalid { error } if error == "unknown call: c9_9"
+                ),
+                "{name}: a missing call must be Invalid, got {:?}",
+                outcomes[0].outcome
+            );
+        }
+        other => panic!("{name}: expected Gated, got {other:?}"),
+    }
+    let present = timeout(
+        WAIT,
+        gate(
+            gate_ctx(),
+            Effect::Gate {
+                epoch: 3,
+                calls: vec![CallId("c3_0".to_string())],
+                approved: vec![],
+            },
+        ),
+    )
+    .await
+    .expect(name);
+    match present {
         Input::Gated { outcomes, .. } => {
             assert!(
                 matches!(outcomes[0].outcome, GateOutcome::Allow { .. }),
