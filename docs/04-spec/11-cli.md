@@ -773,12 +773,13 @@ impl Feed {
    - 流断了：照“流断了”。
    - 停止信号：照 {#signals-rules} 发 `cancel`。返回 `Ok(seq)` → `target = max(target, seq)`；被拒 → `target` 不变，不打印；接着读。
 
-`Lagged{resume_from}`（订阅方太慢，丢了更新）。照 `05-runtime-driver.md#wait` 第 4 步：
+`Lagged{resume_from}`（订阅方太慢，丢了更新）。结果照 `05-runtime-driver.md#wait` 第 4 步，Feed 另外要先把新流里补发的事件处理完：
 
 1. 丢掉旧的流，`stream = session.subscribe(resume_from)`；`seen = max(seen, stream.head())`；在等一条命令时，这时 `seen >= target` 一定成立（新订阅的 `head()` 不小于接受点）。
-2. 先看 `stream.settled()`：是 `Some(s)`，在等一条命令时，结果就是 `s`（丢掉的更新里就有那条 `Settled`）：当作收到了 `Settled{status: s}`，照“等停稳”第 3 步 `seen >= target` 那一条处理（`sink.json` 时打印 `Settled{status: s}` 这一行）。在 `start` 里：回到 `start` 第 4 步。
-3. 是 `None` → 回到“等停稳”第 3 步接着读：事件照“处理一条事件”（seq 处理过的丢掉）；`Progress` 照打印；又来 `Lagged` 就从第 1 步再来；读到的第一条 `Settled` 就是结果。
-4. 补读时读到 `Err(Stopped{..})`（驱动已停，新流没有补发的事件）：`stream.settled()` 是 `Some(s)` → 照第 2 步处理；是 `None` → 照“流断了”处理。
+2. 读，直到 `max >= stream.head()`：事件照“处理一条事件”（seq 处理过的丢掉）；`Progress` 照打印；又来 `Lagged` 就从第 1 步再来。
+3. 补读时读到 `Err(Stopped{..})`（驱动已停，新流没有补发的事件）：`stream.settled()` 是 `Some(s)` → 照第 4 步处理；是 `None` → 照“流断了”处理。
+4. 看 `stream.settled()`：是 `Some(s)`，在等一条命令时，结果就是 `s`（丢掉的更新里就有那条 `Settled`）：当作收到了 `Settled{status: s}`，照“等停稳”第 3 步 `seen >= target` 那一条处理（`sink.json` 时打印 `Settled{status: s}` 这一行）。在 `start` 里：回到 `start` 第 4 步。
+5. 是 `None` → 回到“等停稳”第 3 步接着读：读到的第一条 `Settled` 就是结果。
 
 不用 `Session::status` 判断停没停稳：它和订阅不是同一时刻取的，也说明不了还欠不欠一条 `Settled`（给暂停着的会话发消息，状态一直是 `Suspended{Paused}`，之后照样有一条 `Settled`）。
 

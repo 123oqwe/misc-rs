@@ -639,7 +639,10 @@ fn mismatched_prefix_prints_all_again() {
         &mut printer,
         &[delta("Xhe answer"), assistant_text("The answer is 42.")],
     );
-    assert!(screen.contains("\n[full text]\n"), "{screen:?}");
+    assert!(
+        screen.contains("\n[full text]\nThe answer is 42."),
+        "{screen:?}"
+    );
     let without_marker = screen.replace("[full text]\n", "");
     assert!(without_marker.contains("The answer is 42."), "{screen:?}");
     assert_eq!(
