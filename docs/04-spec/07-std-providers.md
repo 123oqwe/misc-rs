@@ -388,7 +388,7 @@ impl SseParser {
 ### 3.3 上限 {#sse-limit}
 
 - `max_event_bytes`：从上一次空行之后收到的字节数（含行尾、注释行、还没凑齐的半行）。超过它 → `Err(SseError::EventTooLarge{limit: max_event_bytes})`。空行把计数清零。
-- 出过一次错（`NotUtf8` 或 `EventTooLarge`）之后，解析器坏掉：`error()` 给出这个错误，之后每次 `push`、`finish` 都返回同一个错误，不再交出事件。
+- `error(&self) -> Option<SseError>`：解析器出过的错；还没出错是 `None`。出过一次错（`NotUtf8` 或 `EventTooLarge`）之后，解析器坏掉：之后每次 `push`、`finish` 都返回同一个错误，不再交出事件。
 - 两个 Provider 都用 `SseParser::new(16_777_216)`（16 MiB）。
 - Provider 把 SSE 的错误换成 `ModelError`：`EventTooLarge` → `Invalid`，信息 `stream event larger than 16777216 bytes`；`NotUtf8` → `Invalid`，信息 `stream is not valid UTF-8`。`usage` 是流解析到此为止的用量（`usage()`）。
 
@@ -624,7 +624,7 @@ where
    4. 要重试：`d = policy.wait_ms(n, f.retry_after_ms)`；先 `sink.delta(ModelDelta::Retry{attempt: n, class: f.error.class, delay_ms: d})`；再 `select!` 等 `tokio::time::sleep(d 毫秒)` 和 `cancel.cancelled()`：先取消 → 返回 `Cancelled`（同第 1 步的信息）。睡完 `n += 1`，回到第 1 步。
 5. Provider 什么时候把 `Failure.retry` 置 `false`：
    - 服务器回了 `x-should-retry: false`；
-   - 已经拿到 2xx 的响应头：之后的任何失败（流里的错误事件、空闲超时、连接中途断、没等到结束标记）都不重试。理由：增量可能已经交给了运行时、用量可能已经算钱；两个 SDK 也不重试流里的错误（https://platform.claude.com/docs/en/api/errors.md ）。这样失败的那次尝试都没有用量，重试不会丢账。
+   - 已经拿到 2xx 的响应头：之后的任何失败（流里的错误事件、空闲超时、连接中途断、没等到结束标记）都不重试。理由：增量可能已经交给了运行时、用量可能已经算钱；两个 SDK 也不重试流里的错误（https://platform.claude.com/docs/en/api/errors.md ）。不重试，所以失败的那次尝试的用量不会被下一次尝试覆盖或相加：返给调用方的错误自己带着流解析到那时的用量（{#sse-limit}、{#usage-steps}）。
    - 取消。
    `x-should-retry: true` 不让别的类变得可重试：只重试两类是 `docs/02-architecture.md` 第 5.7 节定的。
 6. 只在同一个条目内重试，不换条目（`docs/02-architecture.md` 第 5.7 节）。
