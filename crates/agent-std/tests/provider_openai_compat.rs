@@ -940,3 +940,52 @@ async fn n_must_be_one() {
     assert_eq!(got[0].body["n"], 1);
     server.stop().assert_script_exactly_used();
 }
+
+#[tokio::test]
+async fn cancel_during_error_body() {
+    let server = FakeModelServer::start(vec![
+        FakeTurn::json(400, "{\"type\":\"error\",").with_end(FakeEnd::StallAfter(1))
+    ])
+    .unwrap();
+    let (mut req, _log) = request(entry_of("doc_openai_compat_text"), &server.base_url());
+    req.entry.timeouts.idle_ms = 5000;
+    let source = CancelSource::new();
+    let token = source.token();
+    let handle = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        source.cancel();
+    });
+    let error = OpenAiCompat::new().stream(req, token).await.unwrap_err();
+    handle.await.unwrap();
+    assert_eq!(error.class, FailClass::Cancelled);
+    assert_eq!(error.message, "model call cancelled");
+    assert!(error.usage.is_none());
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn delta_kept_when_stream_breaks_in_the_same_chunk() {
+    let text = sse("doc_openai_compat_text");
+    let events = first_data_events(&text, 2);
+    let mut chunk: Vec<u8> = events.concat().into_bytes();
+    chunk.extend_from_slice(b"data: \xff\n\n");
+    let server = FakeModelServer::start(vec![FakeTurn::sse_bytes(&[chunk.as_slice()])]).unwrap();
+    let entry = entry_of("doc_openai_compat_text");
+    let (req, log) = request(entry, &server.base_url());
+
+    let error = OpenAiCompat::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap_err();
+    assert_eq!(error.class, FailClass::Invalid);
+    assert_eq!(error.message, "stream is not valid UTF-8");
+    assert_eq!(
+        log.lock().unwrap().clone(),
+        vec![ModelDelta::Text {
+            text: "Hello".to_string(),
+        }]
+    );
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}

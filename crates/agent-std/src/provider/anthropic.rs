@@ -529,6 +529,13 @@ impl Attempt {
         let body = reply
             .text(ERROR_BODY_LIMIT, self.entry.timeouts.idle_ms, &self.cancel)
             .await;
+        if self.cancel.is_cancelled() {
+            return Failure {
+                error: self.model_error(FailClass::Cancelled, "model call cancelled", None),
+                retry_after_ms: None,
+                retry: false,
+            };
+        }
         let class = classify(status, &body, self.entry.compat.overflow_pattern.as_deref());
         Failure {
             error: self.model_error(class, &http_error_message(status, &body), None),
@@ -557,6 +564,9 @@ impl Attempt {
                     }
                     if finished {
                         break;
+                    }
+                    if let Some(error) = parser.error() {
+                        return Err(self.sse_failure(error, &stream));
                     }
                 }
                 Ok(None) => {

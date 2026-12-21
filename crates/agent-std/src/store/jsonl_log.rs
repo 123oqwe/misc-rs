@@ -116,6 +116,7 @@ pub(crate) async fn append(
         .len();
     let write = async {
         file.write_all(&line).await?;
+        file.flush().await?;
         file.sync_data().await
     }
     .await;

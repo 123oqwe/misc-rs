@@ -215,6 +215,17 @@ impl Attempt {
             let retry_after_ms = reply.retry_after_ms;
             let should_retry = reply.should_retry;
             let text = reply.text(65536, idle_ms, cancel).await;
+            if cancel.is_cancelled() {
+                return Err(Failure {
+                    error: ModelError {
+                        class: FailClass::Cancelled,
+                        message: "model call cancelled".to_string(),
+                        usage: None,
+                    },
+                    retry_after_ms: None,
+                    retry: false,
+                });
+            }
             let class = classify(status, &text, self.overflow_pattern.as_deref());
             return Err(Failure {
                 error: ModelError {
@@ -249,6 +260,10 @@ impl Attempt {
                                 done = true;
                                 break;
                             }
+                        }
+                        let leftover = if done { None } else { parser.error() };
+                        if let Some(error) = leftover {
+                            return Err(stream_failure(sse_error(&error, stream.usage())));
                         }
                     }
                     Err(error) => {

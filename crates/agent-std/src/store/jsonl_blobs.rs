@@ -120,6 +120,7 @@ pub(crate) async fn put(
             .open(&tmp)
             .await?;
         file.write_all(bytes).await?;
+        file.flush().await?;
         file.sync_all().await?;
         drop(file);
         os::rename_replace(&tmp, &target).await?;

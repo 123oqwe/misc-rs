@@ -1473,10 +1473,10 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_223",
-          "given": "这张卡的逐条用例写在 issue #223 里",
-          "when": "做 #223 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "unknown_and_panic_text_is_redacted",
+          "given": "四个工具 t_ok、t_err、t_unknown（FakeTool，分别回 Ok/Error 带 text token hunter2 和 Unknown{note: lost token hunter2}）和 t_panic（PanicTool 里 panic token hunter2）；扩展 e1 = FixtureExt redact: true；FakeProvider 两轮：第一轮四个 ToolCall p0–p3 对应这四个工具，第二轮 respond_reply(done)；默认注册表加这四个工具和 e1，cfg.names.tools 是这四个名、extensions 是 [e1]",
+          "when": "subscribe(1) 边读边收集 Update::Event，send(draft_text(go)) 读到 Settled",
+          "then": "日志序列化里没有 hunter2；收集到的 Events 序列化里没有 hunter2；provider.requests()[1] 的 system 和 messages 的 Debug 里没有 hunter2；日志里四条 ToolResult 按调用 ID 找到工具名：t_ok、t_err 内容是 [Block::Gone{reason: Redacted}]，t_unknown、t_panic 状态 ResultStatus::Unknown 且内容是 [Block::Text{text: \"[content removed by a filter]\"}]；ext.persist_inputs() 里有 ContentSource::ToolResult name 为 t_unknown、t_panic 的各一条；provider.remaining() == 0"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test prd_safe03",

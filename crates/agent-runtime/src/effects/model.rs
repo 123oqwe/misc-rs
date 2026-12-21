@@ -260,7 +260,7 @@ fn replace_block(block: &Block) -> Block {
     }
 }
 
-fn gone_placeholder(reason: GoneReason) -> &'static str {
+pub(crate) fn gone_placeholder(reason: GoneReason) -> &'static str {
     match reason {
         GoneReason::Redacted => "[content removed by a filter]",
         GoneReason::NotKept => "[content was too large to keep]",
