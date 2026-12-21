@@ -77,14 +77,14 @@
 6. `step = decide(&state, input, clock.now_ms())`。
 7. `Rejected(r)`：命令回 `Err(CallError::Rejected(r))`（回报没有回复口）；写诊断 `input rejected <输入变体名>: <r 的 Debug>`。不碰标记，跳到第 12 步。命令被拒、回报被拒都一样。
 8. `Accepted{events, effects}`，`events` 不空：`store.append(id, state.last_seq, &events)`。失败 → 停，`message` = `could not write the session log: <StoreError 的 Debug>`；这个命令的回复口不回，随循环体丢掉，它的调用方等收尾做完后拿到 `Err(Failed(Stopped{message}))`（`send` 第 3 步）。理由：先回再收尾的话，调用方拿到错误就去重新 `open`，可能碰到还没放掉的锁和还没去掉的表项。`events` 空：不调 `append`，接着第 9 步。
-9. 折叠：`state = events` 依次 `evolve`（`events` 空时 `state` 不变）。
+9. 折叠：`state = events` 依次 `evolve`（`events` 空时 `state` 不变）。`effects` 里有 `Abort` 就在这里取消这一代、换一个新的 `CancelSource`、写诊断 `effect abort`。
 10. 发布，按这个顺序：
     1. 进快照锁，在同一个临界区里做完：把标记置成欠；`events` 不空时，把事件接到快照日志、快照状态换成 `state`、每条事件发一条 `Update::Event`（不等，没有订阅方就丢）。`events` 空（例如重复 `request_id` 的 `send`）也要进锁置标记。
     2. 钩子 4：按 seq 逐条事件，每条按扩展顺序逐个调、等它（{#hooks}）。失败收集起来。`events` 空时不调。
     3. 每个失败依次当一个内部输入 `CustomEmit{owner: "runtime", kind: "hook_failed", data}` 处理：第 6、8、9、10.1、10.2 步（它的钩子 4 失败只写诊断，不再记）。它被拒绝（会话已 `Ended`）只写诊断，不碰标记。
     4. 命令回 `Ok(state.last_seq)`：这时日志里最后一条已落盘事件的 seq，叫“接受点”。这个输入自己落的事件、第 10.3 步因它落的 `hook_failed` 都算在内；这个输入一条没落就是原来的最后一条。所以 `send` 返回时：事件已落盘、订阅方已收到、钩子 4 已调完。回报（`Done`）没有回复口，不回。
 11. 派发 effect，按 `effects` 的顺序：
-    1. `Abort`：取消这一代的 `CancelSource`，换一个新的；写诊断 `effect abort`。不回输入。
+    1. `Abort`：已经在第 9 步做过，这里跳过。不回输入。
     2. 别的：克隆 `ctx`，`log` = 快照里的日志、`state` = 当前状态、`cancel` = 这一代的信号；放进 `JoinSet` 跑：`guarded(执行器(ctx, effect), None)`，`Err(Panicked{m})` 换成 {#once} 表最后一列的输入，`Err(Cancelled)` 换成同一列、文字换成 `the runtime is shutting down` 的输入；把输入作为 `Done` 寄回信箱（任务开始时就拿好一个发送端：由驱动的弱发送端 `upgrade` 得到）。在途计数加 1。`upgrade` 升不上来（所有 `Session` 克隆和表项都没了，这时也没有别的在途任务）→ 这个 effect 和它后面的都不派发，接着第 12 步；下一次第 4 步收到 `None`，照“会话被丢掉”退出。日志停在半路，下次 `open` 由 `Recover` 收拾。
     3. 回收 `JoinSet` 里已经做完的任务（`try_join_next`）。
 12. 停稳检查：进快照锁，标记是欠、在途计数是 0、`inbox.is_empty()` 三条都成立 → 在同一个临界区里把标记置成不欠，并发 `Update::Settled{status: status(&state)}`。有一条不成立就什么都不做（标记原样留着，等之后哪封信处理完再查）。
@@ -96,7 +96,7 @@
 - 标记、事件、`Settled` 都在快照锁里改，`subscribe` 也在这把锁里读标记（{#subscribe}），所以订阅不会插在“已经停稳”和“发出那条 `Settled`”之间。
 
 规矩：
-- 信箱先进先出；命令和回报按到达的先后处理。钩子 4 跑着时不收别的信，取消也要等它。
+- 信箱先进先出；命令和回报按到达的先后处理。钩子 4 跑着时不收别的信；同一批里的 `Abort` 在钩子 4 之前就执行。
 - `Core` 分两半：信箱的发送端，和一个共享的 `Arc`（快照、停止原因、“收尾做完”的信号、广播发送端、`ctx`）。驱动任务只拿共享的那一半，不拿 `Core` 本身；信箱它只留弱发送端（`downgrade`），给 effect 任务派发时才 `upgrade` 一个。所以所有 `Session` 克隆和运行时的表都丢掉、也没有在途的事时，第 4 步收到 `None`，驱动退出。
 - `Ended` 之后不退出：之后的输入由内核拒成 `Ended`。
 - `Settled` 不带归属：同一个状态可能连着发几次（例如扩展在会话空闲时 `emit`，被接受就欠一条、随即发出）。调用方等命令的结果照 {#wait}。

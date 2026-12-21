@@ -372,6 +372,7 @@ async fn run_driver(
             &ctx,
             &mut state,
             vec![started],
+            None,
         )
         .await
         {
@@ -494,7 +495,12 @@ async fn handle_input(
             Ok(())
         }
         Step::Accepted { events, effects } => {
-            accept_batch(session, store, clock, shared, ctx, state, events).await?;
+            let abort = if effects.iter().any(|effect| matches!(effect, Effect::Abort)) {
+                Some(&mut *cancel_source)
+            } else {
+                None
+            };
+            accept_batch(session, store, clock, shared, ctx, state, events, abort).await?;
             if let Some(reply) = reply {
                 let _ = reply.send(Ok(state.last_seq));
             }
@@ -514,7 +520,11 @@ async fn handle_input(
     }
 }
 
-/// 接受一批事件：落盘、折叠、发布（10.1 + 10.2 + 10.3）。返回落盘失败。
+/// 接受一批事件：落盘、折叠、取消（有 `Abort` 时）、发布（第 8、9、10 步）。返回落盘失败。
+#[allow(
+    clippy::too_many_arguments,
+    reason = "接受一批事件要同时拿到会话、存储、时钟、快照、上下文、状态、事件和取消代，它们分别来自不同的上层；包成一个只管这次调用的结构体只会多造一个一次性类型"
+)]
 async fn accept_batch(
     session: &SessionId,
     store: &Arc<dyn Store>,
@@ -523,10 +533,18 @@ async fn accept_batch(
     ctx: &EffectCtx,
     state: &mut State,
     events: Vec<Event>,
+    abort: Option<&mut CancelSource>,
 ) -> Result<(), StoreError> {
     if !events.is_empty() {
         store.append(session, state.last_seq, &events).await?;
         fold(state, &events);
+    }
+    if let Some(cancel_source) = abort {
+        cancel_source.cancel();
+        *cancel_source = CancelSource::new();
+        if let Some(diagnostics) = &ctx.diagnostics {
+            diagnostics.line("effect abort");
+        }
     }
     publish(session, store, clock, shared, ctx, state, &events).await
 }
@@ -661,7 +679,7 @@ fn hook4_failed_diag(ctx: &EffectCtx, name: &str, began: tokio::time::Instant, r
     }
 }
 
-/// 派发 effect（11）：`Abort` 自己取消换新代；别的放进 `JoinSet`，回报当 `Done` 寄回信箱。
+/// 派发 effect（11）：`Abort` 已经在第 9 步做过；别的放进 `JoinSet`，回报当 `Done` 寄回信箱。
 #[allow(
     clippy::too_many_arguments,
     reason = "派发要同时读快照日志、当前状态、扩一份 ctx，还要动取消代、JoinSet 和在途计数"
@@ -678,19 +696,16 @@ async fn dispatch_effects(
 ) {
     for effect in effects {
         match effect {
-            Effect::Abort => {
-                cancel_source.cancel();
-                *cancel_source = CancelSource::new();
-                if let Some(diagnostics) = &ctx.diagnostics {
-                    diagnostics.line("effect abort");
-                }
-            }
+            Effect::Abort => {}
             other => {
+                let sender = match weak_mailbox.upgrade() {
+                    Some(sender) => sender,
+                    None => break,
+                };
                 let mut effect_ctx = ctx.clone();
                 effect_ctx.log = Arc::new(lock_unpoisoned(&shared.snap).log.clone());
                 effect_ctx.state = Arc::new(state.clone());
                 effect_ctx.cancel = cancel_source.token();
-                let weak = weak_mailbox.clone();
                 let panic_effect = other.clone();
                 *in_flight += 1;
                 joinset.spawn(async move {
@@ -706,9 +721,7 @@ async fn dispatch_effects(
                             unreachable!("driver: guarded has no timeout")
                         }
                     };
-                    if let Some(sender) = weak.upgrade() {
-                        let _ = sender.send(Mail::Done { input }).await;
-                    }
+                    let _ = sender.send(Mail::Done { input }).await;
                 });
             }
         }
