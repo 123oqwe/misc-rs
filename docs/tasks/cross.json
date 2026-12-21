@@ -2513,17 +2513,173 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "mutation_gap_tests",
-          "given": "main 上 #205 变异测试存活的真缺口（#283/#284/#285）",
-          "when": "cargo test -p agent-kernel -p agent-std -p agent-runtime --all-features --test mutation_gap_283 --test os_mutation_gap_284 --test mutation_gap_285 --test mutation_gap_285_runtime",
-          "then": "四条测试全部通过（只加测试，不改源码）"
+          "name": "compacted_keeps_only_cuts_after_upto",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 compacted_keeps_only_cuts_after_upto",
+          "then": "compacted_keeps_only_cuts_after_upto 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "truncate_head_line_exactly_at_head_bytes_allowed",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 truncate_head_line_exactly_at_head_bytes_allowed",
+          "then": "truncate_head_line_exactly_at_head_bytes_allowed 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "truncate_tail_line_exactly_at_tail_bytes_allowed",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 truncate_tail_line_exactly_at_tail_bytes_allowed",
+          "then": "truncate_tail_line_exactly_at_tail_bytes_allowed 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "truncate_head_and_tail_never_share_a_line",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 truncate_head_and_tail_never_share_a_line",
+          "then": "truncate_head_and_tail_never_share_a_line 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "owed_false_when_last_inbound_equals_last_upto",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 owed_false_when_last_inbound_equals_last_upto",
+          "then": "owed_false_when_last_inbound_equals_last_upto 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "put_blob_at_single_max_bytes_allowed",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 put_blob_at_single_max_bytes_allowed",
+          "then": "put_blob_at_single_max_bytes_allowed 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "put_repairs_existing_hash_file_with_wrong_content",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 put_repairs_existing_hash_file_with_wrong_content",
+          "then": "put_repairs_existing_hash_file_with_wrong_content 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "put_quota_ignores_non_hash_files_in_blobs_dir",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 put_quota_ignores_non_hash_files_in_blobs_dir",
+          "then": "put_quota_ignores_non_hash_files_in_blobs_dir 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "put_quota_boundary_with_absent_blob_dir",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 put_quota_boundary_with_absent_blob_dir",
+          "then": "put_quota_boundary_with_absent_blob_dir 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "put_returns_io_when_blobs_dir_unreadable",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 put_returns_io_when_blobs_dir_unreadable",
+          "then": "put_returns_io_when_blobs_dir_unreadable 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "get_returns_io_when_blob_unreadable",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 get_returns_io_when_blob_unreadable",
+          "then": "get_returns_io_when_blob_unreadable 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "create_returns_io_on_permission_error",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 create_returns_io_on_permission_error",
+          "then": "create_returns_io_on_permission_error 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "list_returns_io_when_sessions_dir_unreadable",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 list_returns_io_when_sessions_dir_unreadable",
+          "then": "list_returns_io_when_sessions_dir_unreadable 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "gate_before_tool_ok_diagnostic",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 gate_before_tool_ok_diagnostic",
+          "then": "gate_before_tool_ok_diagnostic 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "gate_before_tool_failed_diagnostic",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 gate_before_tool_failed_diagnostic",
+          "then": "gate_before_tool_failed_diagnostic 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "exec_before_persist_ok_diagnostic",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 exec_before_persist_ok_diagnostic",
+          "then": "exec_before_persist_ok_diagnostic 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "exec_before_persist_failed_diagnostic",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 exec_before_persist_failed_diagnostic",
+          "then": "exec_before_persist_failed_diagnostic 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "prepare_before_model_ok_and_done_diagnostic",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 prepare_before_model_ok_and_done_diagnostic",
+          "then": "prepare_before_model_ok_and_done_diagnostic 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "prepare_before_model_failed_and_done_diagnostic",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 prepare_before_model_failed_and_done_diagnostic",
+          "then": "prepare_before_model_failed_and_done_diagnostic 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "prepare_usage_skips_trailing_call_usage",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 prepare_usage_skips_trailing_call_usage",
+          "then": "prepare_usage_skips_trailing_call_usage 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "exec_forwards_progress_arrived_before_finish",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 exec_forwards_progress_arrived_before_finish",
+          "then": "exec_forwards_progress_arrived_before_finish 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "env_secrets_empty_value_is_not_set",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 env_secrets_empty_value_is_not_set",
+          "then": "env_secrets_empty_value_is_not_set 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "global_dir_reads_open_agent_home_env",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 global_dir_reads_open_agent_home_env",
+          "then": "global_dir_reads_open_agent_home_env 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "extension_default_before_persist_returns_content",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 extension_default_before_persist_returns_content",
+          "then": "extension_default_before_persist_returns_content 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "duplicate_start_returns_locked",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 duplicate_start_returns_locked",
+          "then": "duplicate_start_returns_locked 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "open_returns_opened_session_id",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 open_returns_opened_session_id",
+          "then": "open_returns_opened_session_id 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
+        },
+        {
+          "name": "open_ignores_foreign_model_switch_events",
+          "given": "main 924b8ca 上与 #205 存活变异对应的代码/边界（见各卡 issue #283/#284/#285）",
+          "when": "cargo test 跑对应的新测试函数 open_ignores_foreign_model_switch_events",
+          "then": "open_ignores_foreign_model_switch_events 通过（补测试/回归断言，不改源码；变异是否被抓住以 cargo mutants 结果为准）"
         }
       ],
-      "red_cmd": "cargo test -p agent-kernel --all-features --test mutation_gap_283",
-      "green_cmd": "cargo test -p agent-kernel --all-features --test mutation_gap_283",
+      "red_cmd": "cargo test -p agent-kernel -p agent-std -p agent-runtime --all-features --test mutation_gap_283 --test os_mutation_gap_284 --test mutation_gap_285 --test mutation_gap_285_runtime",
+      "green_cmd": "cargo test -p agent-kernel -p agent-std -p agent-runtime --all-features --test mutation_gap_283 --test os_mutation_gap_284 --test mutation_gap_285 --test mutation_gap_285_runtime",
       "reqs": [],
       "trunk": true,
-      "notes": "补测试卡，只加测试；#283 第 3 条与 #285 第 9 条为等价变异体；#285 第 10 条未覆盖。"
+      "notes": "补测试卡（只加测试、不改源码，无红提交；red_cmd 同 green_cmd）。#283 第 3 条 truncate.rs:84 与 #285 第 9 条 os.rs CurDir 是等价变异体；#285 第 10 条 SessionTable::reserve 未覆盖。"
     }
   ]
 }

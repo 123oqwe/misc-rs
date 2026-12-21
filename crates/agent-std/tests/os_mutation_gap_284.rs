@@ -136,6 +136,15 @@ mod unix_only {
 
     use super::TempDir;
 
+    fn is_root() -> bool {
+        std::process::Command::new("id")
+            .arg("-u")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .is_some_and(|s| s.trim() == "0")
+    }
+
     fn meta() -> BlobMeta {
         BlobMeta {
             media_type: "text/plain".to_string(),
@@ -144,6 +153,9 @@ mod unix_only {
 
     #[tokio::test]
     async fn put_returns_io_when_blobs_dir_unreadable() {
+        if is_root() {
+            return;
+        }
         let temp = TempDir::new("read-dir-io");
         let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
         let store = JsonlStore::new(dir.clone(), 5, 5);
@@ -164,6 +176,9 @@ mod unix_only {
 
     #[tokio::test]
     async fn get_returns_io_when_blob_unreadable() {
+        if is_root() {
+            return;
+        }
         let temp = TempDir::new("read-blob-io");
         let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
         let store = JsonlStore::new(dir.clone(), 5, 5);
@@ -185,6 +200,9 @@ mod unix_only {
 
     #[tokio::test]
     async fn create_returns_io_on_permission_error() {
+        if is_root() {
+            return;
+        }
         let temp = TempDir::new("create-io");
         let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
         let store = JsonlStore::new(dir.clone(), 5, 5);
@@ -200,6 +218,9 @@ mod unix_only {
 
     #[tokio::test]
     async fn list_returns_io_when_sessions_dir_unreadable() {
+        if is_root() {
+            return;
+        }
         let temp = TempDir::new("list-io");
         let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
         let store = JsonlStore::new(dir.clone(), 5, 5);

@@ -7,7 +7,7 @@ use agent_kernel::{
 #[test]
 fn compacted_keeps_only_cuts_after_upto() {
     let mut state = State::new();
-    state.cuts = vec![5, 9, 12];
+    state.cuts = vec![5, 7, 9, 12];
     let event = Event {
         v: 1,
         seq: 20,
@@ -22,7 +22,7 @@ fn compacted_keeps_only_cuts_after_upto() {
     assert_eq!(
         next.cuts,
         vec![9, 12],
-        "compacted_keeps_only_cuts_after_upto: cuts <= upto 要丢掉，> upto 要留"
+        "compacted_keeps_only_cuts_after_upto: cuts <= upto 要丢掉（含 upto 本身），> upto 要留"
     );
     assert_eq!(
         next.compacted_upto, 7,

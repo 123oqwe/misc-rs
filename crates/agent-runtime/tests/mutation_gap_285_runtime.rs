@@ -356,6 +356,16 @@ async fn open_ignores_foreign_model_switch_events() {
                         data: json!({"to": "m2"}),
                     },
                 },
+                Event {
+                    v: LOG_VERSION,
+                    seq: 3,
+                    at_ms: 1003,
+                    body: EventBody::Custom {
+                        owner: "runtime".to_string(),
+                        kind: "other".to_string(),
+                        data: json!({"to": "m2"}),
+                    },
+                },
             ],
         )
         .await
@@ -383,11 +393,11 @@ async fn open_ignores_foreign_model_switch_events() {
             EventBody::Custom { owner, kind, .. }
                 if owner == "runtime" && kind == "model_switch"
         )),
-        "open_ignores_foreign_model_switch_events: 别的 owner 的换模型事件要忽略（日志 {} 条）",
+        "open_ignores_foreign_model_switch_events: 别的 owner 或别的 kind 的换模型事件都要忽略（日志 {} 条）",
         log.len()
     );
     assert!(
-        log.len() <= 3,
+        log.len() <= 4,
         "open_ignores_foreign_model_switch_events: 不该多出换模型事件，日志 {} 条",
         log.len()
     );
