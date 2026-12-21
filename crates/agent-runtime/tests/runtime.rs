@@ -1604,7 +1604,8 @@ fn real_tmp(label: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.subsec_nanos());
-    let dir = std::env::temp_dir().join(format!("oa-runtime-{label}-{}-{nanos}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("oa-runtime-{label}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     agent_runtime::os::real_path(&dir).expect("real path")
 }

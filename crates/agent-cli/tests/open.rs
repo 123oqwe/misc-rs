@@ -1132,16 +1132,17 @@ async fn resume_in_another_project_is_rejected() {
         resume: Some("s1".to_string()),
         ..Args::default()
     };
-    let failure = match open::session(
+    let result = open::session(
         loaded(&home, &work_b, store.clone(), provider.clone(), None),
         &resume,
         None,
         None,
     )
-    .await
-    {
+    .await;
+    assert!(result.is_err(), "resume in another project must be rejected");
+    let failure = match result {
         Err(failure) => failure,
-        Ok(_) => panic!("expected Err for resume"),
+        Ok(_) => unreachable!("checked is_err"),
     };
     assert_eq!(failure.exit, Exit::Usage);
     assert_eq!(failure.line, expected);
@@ -1154,16 +1155,20 @@ async fn resume_in_another_project_is_rejected() {
         session_id: Some("s1".to_string()),
         ..Args::default()
     };
-    let failure = match open::session(
+    let result = open::session(
         loaded(&home, &work_b, store.clone(), provider.clone(), None),
         &reuse,
         None,
         None,
     )
-    .await
-    {
+    .await;
+    assert!(
+        result.is_err(),
+        "session-id reuse in another project must be rejected"
+    );
+    let failure = match result {
         Err(failure) => failure,
-        Ok(_) => panic!("expected Err for session-id reuse"),
+        Ok(_) => unreachable!("checked is_err"),
     };
     assert_eq!(failure.exit, Exit::Usage);
     assert_eq!(failure.line, expected);
