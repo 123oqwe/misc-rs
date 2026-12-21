@@ -508,9 +508,13 @@ async fn feed_start_waits_for_first_settled_when_running() {
         )
         .await
         .expect("accept the command");
-    while !started.load(Ordering::SeqCst) {
-        tokio::task::yield_now().await;
-    }
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !started.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("feed_start_waits_for_first_settled_when_running: provider must start");
     let release = tokio::spawn(async move {
         gate.notify_one();
     });
