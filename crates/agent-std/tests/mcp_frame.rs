@@ -133,12 +133,18 @@ async fn large_message_in_chunks() {
     for chunk in line.chunks(8192) {
         sink1.output(OutputStream::Stdout, chunk.to_vec()).await;
     }
-    assert_eq!(p1.response().await, Ok(Response::Result(json!({"s": body}))));
+    assert_eq!(
+        p1.response().await,
+        Ok(Response::Result(json!({"s": body})))
+    );
     assert_eq!(conn1.closed(), None);
     let (conn2, _rx2, sink2) = connect();
     let p2 = conn2.send_request("a", json!({})).await.unwrap();
     sink2.output(OutputStream::Stdout, line).await;
-    assert_eq!(p2.response().await, Ok(Response::Result(json!({"s": body}))));
+    assert_eq!(
+        p2.response().await,
+        Ok(Response::Result(json!({"s": body})))
+    );
     assert_eq!(conn2.closed(), None);
 }
 
