@@ -1593,6 +1593,12 @@
      "given": "临时环境写好 models.toml、config.toml；子进程的 stdin 是 Stdio::from(File::open(env.work))（一个目录）",
      "when": "起 openagent（不带参数，交互模式）等它退出",
      "then": "退出码 1；stderr 最后一行以 openagent: cannot read input: 开头"
+    },
+    {
+     "name": "doctor_closes_mcp_server_with_eof_hook",
+     "given": "os_doctor_mcp_close.rs 第一行 #![cfg(unix)]；临时目录里写好 config.toml 的 [mcp.x]：command = \"sh\"，args = ['-c', '<python3> <mcp_echo.py>; echo done > <标记文件>']；mcp_echo.py 是 tests/fixtures/mcp_echo.py，读到 stdin EOF 就退出",
+     "when": "跑 openagent doctor --json（子进程环境照 doctor_config 的 doctor 辅助函数）",
+     "then": "退出码 0；<标记文件> 存在（sh 在 python 收到 stdin EOF 退出后写了它；修之前整个进程组被 SIGKILL，标记不在）"
     }
    ],
    "red_cmd": "cargo test -p agent-cli",
