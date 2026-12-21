@@ -2680,6 +2680,35 @@
       "reqs": [],
       "trunk": true,
       "notes": "补测试卡（只加测试、不改源码，无红提交；red_cmd 同 green_cmd）。#283 第 3 条 truncate.rs:84 与 #285 第 9 条 os.rs CurDir 是等价变异体；#285 第 10 条 SessionTable::reserve 未覆盖。"
+    },
+    {
+      "id": "P1-X26",
+      "title": "补 #205 变异测试：35 条卡死路径改成快速失败",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-runtime/tests/fast_fail.rs",
+        "crates/agent-kernel/tests/fast_fail_bounds.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_286",
+          "given": "这张卡的逐条用例写在 issue #286 里",
+          "when": "做 #286 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-runtime --all-features --test fast_fail",
+      "green_cmd": "cargo test -p agent-runtime --all-features --test fast_fail",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波 #205 变异测试补测试：35 条卡死路径（driver/gate 13、runtime 12、kernel 2、testkit 8），补测试让变异立刻失败而不是 60s 超时；不改源码。"
     }
   ]
 }

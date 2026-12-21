@@ -78,7 +78,7 @@
 | phase | 卡数 | cheap | strong | 波次数 | 最宽一波 | 关键路径卡数 | 关键路径工作量 |
 |---|---|---|---|---|---|---|---|
 | 0 | 6 | 0 | 6 | 6 | 1 | 6 | 18 |
-| 1 | 127 | 65 | 62 | 11 | 48 | 11 | 28 |
+| 1 | 128 | 65 | 63 | 11 | 49 | 11 | 28 |
 | 2 | 17 | 7 | 10 | 8 | 7 | 8 | 18 |
 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- generated:end summary -->
@@ -191,6 +191,7 @@
 | 1 | P1-X23 | CLI 验收测试加严，加一道多步骤带一次失败的 | strong | M | — | — | — |
 | 1 | P1-X24 | 第二套评测，12 道有区分度的题 | strong | L | — | — | — |
 | 1 | P1-X25 | 补 #205 变异测试缺口的测试（#283/#284/#285，只加测试） | cheap | M | — | — | — |
+| 1 | P1-X26 | 补 #205 变异测试：35 条卡死路径改成快速失败 | strong | M | — | — | — |
 | 2 | P1-K02 | K1 的 Tx::emit、K3 step、K4 advance，连同用到它们的 T1 Send 和 T12、T13 继续 | strong | M | `crates/agent-kernel/src/tx.rs`、`crates/agent-kernel/src/decide/common.rs`、`crates/agent-kernel/src/decide/send.rs` 等 4 个 | P1-K01 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K13, P1-K14, P1-K16, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-R04 | CallModel 执行器：把视图换成发给模型的消息、转发增量和重试提示、调 Provider、回 ModelDone 或 ModelFailed | strong | M | `crates/agent-runtime/src/effects/model.rs` | P1-K11 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R07, P1-R09, P1-R10, P1-R11, P1-R20, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-R06 | Exec 执行器和内容入口：跑工具、转进度、遮盖 → 截断 → 存全文、改过参数加一句、回 ToolDone | strong | L | `crates/agent-runtime/src/effects/exec.rs`、`crates/agent-runtime/src/ingest.rs` | P1-K12, P1-R05 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R07, P1-R09, P1-R10, P1-R11, P1-R17, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
