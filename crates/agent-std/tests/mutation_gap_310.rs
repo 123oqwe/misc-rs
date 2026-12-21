@@ -337,6 +337,7 @@ async fn normal_exit_reports_exit_code() {
 async fn timeout_reports_no_exit_code() {
     let layout = Layout::new("timeout-code");
     let env = layout.env(1048576, 1048576);
+    let mut stopped = 0_u32;
     for attempt in 0..200_u64 {
         let mut spec = shell_spec("sleep 0.004; exit 7");
         spec.timeout_ms = Some(1 + attempt % 12);
@@ -344,6 +345,7 @@ async fn timeout_reports_no_exit_code() {
             .await
             .expect("timeout_reports_no_exit_code: exec succeeds");
         if status.timed_out || status.cancelled {
+            stopped += 1;
             assert_eq!(
                 status.code,
                 None,
@@ -351,6 +353,10 @@ async fn timeout_reports_no_exit_code() {
             );
         }
     }
+    assert!(
+        stopped > 0,
+        "timeout_reports_no_exit_code: at least one attempt must hit the timeout"
+    );
 }
 
 #[tokio::test]
