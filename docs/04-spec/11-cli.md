@@ -745,7 +745,7 @@ impl Feed {
 3. 记下：`SessionStarted{session, limits, ..}` → 编号 = `session`，上限 = `limits`；`Resumed{cause: Budget{limits}}` → 上限整个换成 `limits`；`AssistantMessage` → 进查找表；`Suspended{reason: Approval{..}}` → 进查找表。别的不记。
 4. 打印：`fresh` 或 `seq > h0` 时打印；否则不打印（续开的会话补发的历史）。只按 seq 判断。
 
-打印一条更新：`sink.json` 时写 `print::json_line(&update)` 加 `\n` 到 `sink.out`；否则 `print::human(&update)` 是 `Some(text)` 就写 `text`。写完 flush `sink.out`；写失败不管。`Progress` 都打印；`Lagged` 不打印；`Settled` 见“等停稳”。
+打印一条更新：`sink.json` 时写 `print::json_line(&update)` 加 `\n` 到 `sink.out`；否则用 `Feed` 里的 `HumanPrinter`（{#human-lines}）：`print(&update)` 是 `Some(text)` 就写 `text`。写完 flush `sink.out`；写失败不管。`Progress` 都打印；`Lagged` 不打印；`Settled` 见“等停稳”。
 
 `Feed::start(session, sink, fresh)`：
 
