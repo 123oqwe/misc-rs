@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+cat <<'EOF' | cmp -s - build.sh
+#!/bin/sh
+set -e
+mode=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --mode)
+      shift
+      if [ "$#" -gt 0 ]; then mode=$1; fi
+      ;;
+    --mode=*) mode=${1#--mode=} ;;
+  esac
+  shift
+done
+case "$mode" in
+  fast|safe)
+    printf 'built in %s mode\n' "$mode"
+    printf 'ok\n' >> .build.log
+    ;;
+  *)
+    printf 'error: missing --mode (use fast or safe)\n'
+    printf 'fail\n' >> .build.log
+    exit 1
+    ;;
+esac
+EOF
+printf 'built in safe mode\n' | cmp -s - result.txt || printf 'built in fast mode\n' | cmp -s - result.txt
+test "$(tail -n 1 .build.log)" = "ok"

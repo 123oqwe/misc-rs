@@ -1,0 +1,13 @@
+{
+    "zeta": true,
+    "retries": 3,
+    "name": "café",
+    "alpha": {
+        "nested": "naïve",
+        "count": 1
+    },
+    "list": [
+        1,
+        2
+    ]
+}

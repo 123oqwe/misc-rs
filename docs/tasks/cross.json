@@ -2465,6 +2465,10 @@
         "evals/scenarios/long-instructions/task.md",
         "evals/scenarios/long-instructions/check.sh",
         "evals/scenarios/long-instructions/files/spec.md",
+        "evals/scenarios/long-instructions/files/data/alpha.txt",
+        "evals/scenarios/long-instructions/files/data/bravo.txt",
+        "evals/scenarios/long-instructions/files/data/charlie.txt",
+        "evals/scenarios/long-instructions/files/data/delta.txt",
         "evals/scenarios/multi-turn-constraint/task.md",
         "evals/scenarios/multi-turn-constraint/check.sh",
         "evals/grader_cases/scenarios/sum-csv-columns.sh",
@@ -2489,7 +2493,7 @@
           "name": "scenarios_layout",
           "given": "仓库里的 `evals/`（路径用 `env!(\"CARGO_MANIFEST_DIR\")` 拼 `../../evals`），读进来的文字先去掉 `\\r`",
           "when": "列 `evals/scenarios/` 下的目录并读每道题的 `task.md` 和 `check.sh`",
-          "then": "正好 6 个，按名字排序是 `collect-todos`、`extract-module`、`fix-then-test`、`merge-config`、`rename-function`、`sum-csv-columns`；每个目录只有 `task.md`、`check.sh`、`files`，`files/` 递归有文件；`task.md` 一行、以换行结尾、第一个字符不是空白；`check.sh` 以 `#!/bin/sh\\nset -e\\n` 开头，不含 `/tmp`、`curl`、`wget`"
+          "then": "正好 12 个，按名字排序是 `collect-todos`、`edit-one-section`、`extract-module`、`fix-then-test`、`long-instructions`、`merge-config`、`missing-input`、`multi-turn-constraint`、`preserve-format`、`rename-function`、`retry-after-error`、`sum-csv-columns`；每个目录只有 `task.md`、`check.sh`、`files`（`multi-turn-constraint` 没有 `files`，其余 11 题 `files/` 递归有文件）；`task.md` 一行、以换行结尾、第一个字符不是空白；`check.sh` 以 `#!/bin/sh\\nset -e\\n` 开头，不含 `/tmp`、`curl`、`wget`"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test evals_layout",
