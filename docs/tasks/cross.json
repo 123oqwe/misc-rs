@@ -3190,10 +3190,370 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_300",
-          "given": "这张卡的逐条用例写在 issue #300 里",
-          "when": "做 #300 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "profile_names_valid_accepted",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 profile_names_valid_accepted",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "profile_name_too_long_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 profile_name_too_long_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "profile_name_invalid_characters_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 profile_name_invalid_characters_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "profile_non_toml_files_ignored",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 profile_non_toml_files_ignored",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "prompts_tools_as_file_ignored",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 prompts_tools_as_file_ignored",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "prompts_tools_dir_loaded",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 prompts_tools_dir_loaded",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "skill_md_exactly_1_mib_allowed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 skill_md_exactly_1_mib_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "load_config_toml_directory_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 load_config_toml_directory_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "load_models_toml_directory_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 load_models_toml_directory_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_empty_key_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_empty_key_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_invalid_key_character_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_invalid_key_character_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_key_underscore_and_hyphen_allowed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_key_underscore_and_hyphen_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_final_description_block_parsed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_final_description_block_parsed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_empty_name_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_empty_name_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_blank_description_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_blank_description_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_double_quoted_backslash_unescaped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_double_quoted_backslash_unescaped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_single_quoted_escape_pairs_unescaped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_single_quoted_escape_pairs_unescaped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_single_quoted_lone_apostrophe_preserved",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_single_quoted_lone_apostrophe_preserved",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_unterminated_double_quote_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_unterminated_double_quote_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_unterminated_single_quote_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_unterminated_single_quote_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_flow_prefix_ampersand_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_flow_prefix_ampersand_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_flow_prefix_asterisk_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_flow_prefix_asterisk_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "frontmatter_flow_prefix_bang_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frontmatter_flow_prefix_bang_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "gif_length_boundary",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 gif_length_boundary",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_outer_length_boundary_truncated",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_outer_length_boundary_truncated",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8_longer_than_30_parsed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8_longer_than_30_parsed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8_wrong_signature_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8_wrong_signature_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8l_longer_than_25_parsed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8l_longer_than_25_parsed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8l_wrong_signature_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8l_wrong_signature_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8x_longer_than_30_parsed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8x_longer_than_30_parsed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8x_high_byte_width",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8x_high_byte_width",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "webp_vp8l_high_bytes_packed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 webp_vp8l_high_bytes_packed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_marker_not_ff_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_marker_not_ff_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_trailing_ff_byte_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_trailing_ff_byte_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_skip_marker_01_allowed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_skip_marker_01_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_marker_00_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_marker_00_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_marker_d8_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_marker_d8_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_marker_d9_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_marker_d9_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_truncated_length_field_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_truncated_length_field_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_segment_length_two_followed_by_sof",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_segment_length_two_followed_by_sof",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_segment_length_one_at_sof_rejected",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_segment_length_one_at_sof_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "jpeg_sof_at_exact_end_allowed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 jpeg_sof_at_exact_end_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "png_high_bytes_width_height",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 png_high_bytes_width_height",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "plan_images_zero_width_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 plan_images_zero_width_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "plan_images_zero_height_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 plan_images_zero_height_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "plan_images_width_8000_allowed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 plan_images_width_8000_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "plan_images_height_8000_allowed",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 plan_images_height_8000_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "plan_images_height_8001_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 plan_images_height_8001_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "push_block_user_tool_call_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 push_block_user_tool_call_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "push_block_user_thinking_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 push_block_user_thinking_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "push_block_redacted_thinking_opaque_kept",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 push_block_redacted_thinking_opaque_kept",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "push_block_non_redacted_opaque_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 push_block_non_redacted_opaque_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "anthropic_client_reuses_cached_connection",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 anthropic_client_reuses_cached_connection",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "load_profiles_non_directory_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 load_profiles_non_directory_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "collect_prompts_non_directory_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 collect_prompts_non_directory_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "collect_prompts_metadata_symlink_loop_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 collect_prompts_metadata_symlink_loop_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "collect_prompts_dangling_symlink_skipped",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 collect_prompts_dangling_symlink_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "load_prompts_tools_metadata_symlink_loop_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 load_prompts_tools_metadata_symlink_loop_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "scan_skill_dir_non_directory_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 scan_skill_dir_non_directory_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "scan_skill_dir_skill_md_symlink_loop_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 scan_skill_dir_skill_md_symlink_loop_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "load_instructions_symlink_loop_returns_io",
+          "given": "#300 的补充变异探测缺口（provider/image、config/loader、config/skills、provider/anthropic）中该测试对应的变异点",
+          "when": "cargo test 跑测试 load_instructions_symlink_loop_returns_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
         }
       ],
       "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_300_config --test mutation_gap_300_provider --test os_mutation_gap_300_config",
