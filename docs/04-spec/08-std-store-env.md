@@ -1156,14 +1156,15 @@ Store 把 `Err(s)` 换成 `Corrupt{message: "session <id>: <s>"}`。
 `read(store, id, from)`
 1. {#jsonl-ids} 第 1 条；`tokio::fs::read` 整个日志，不存在 → `NotFound{id}`。
 2. `scan`；`Err(s)` → `Corrupt{message: "session <id>: <s>"}`。半行不算数，也不截（读的人不拿锁）。
-3. 留下 `seq >= from` 的事件（`from` 是 0 或 1 都是从头）。
-4. 版本闸（S6）：留下的事件按顺序，第一条 `v > agent_runtime::LOG_VERSION` 的 → `UnsupportedLogVersion{v}`。
-5. 返回。
+3. 第一条事件是 `SessionStarted` 时核对会话 ID：`session` 和文件名里的编号不一致 → `Corrupt{message: "session <id>: first event is for session <事件里的编号>"}`；第一条不是 `SessionStarted` 不核对。核对在按 `from` 过滤之前做。
+4. 留下 `seq >= from` 的事件（`from` 是 0 或 1 都是从头）。
+5. 版本闸（S6）：留下的事件按顺序，第一条 `v > agent_runtime::LOG_VERSION` 的 → `UnsupportedLogVersion{v}`。
+6. 返回。
 
 `list(store)`
 1. `tokio::fs::read_dir(&store.dir)`；目录不存在 → `Ok(空列表)`。
 2. 每一项：名字不是合法 UTF-8、不以 `.jsonl` 结尾、去掉后缀后 `is_session_id` 为假的，跳过。
-3. 读文件、`scan`；`Err(s)` → `Corrupt{message: "session <id>: <s>"}`。没有事件的跳过。
+3. 打开日志只读到第一个换行（最多 1048576 字节，超了 → `Corrupt{message: "session <id>: first line is longer than 1048576 bytes"}`），用 `scan` 对第一行的规则解析这一行：文件是空的、或者第一行还没写完（没有换行）→ 跳过不列；第一行不合法 → `Corrupt{message: "session <id>: <s>"}`；第一条是 `SessionStarted` 时核对会话 ID，和文件名不一致 → `Corrupt{message: "session <id>: first event is for session <事件里的编号>"}`；后面的行坏了 `list` 不再发现，照常列出，由 `read` 报。
 4. 第一条用 `SessionMeta::from_first_event`；`None` → `Corrupt{message: "session <id>: first event is not SessionStarted"}`（和 `MemStore` 同一句）。
 5. 按 `(started_at_ms, id)` 升序返回。
 

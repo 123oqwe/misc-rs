@@ -1337,10 +1337,16 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_207",
-     "given": "这张卡的逐条用例写在 issue #207 里",
-     "when": "做 #207 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "list_ignores_corrupt_later_line",
+     "given": "JsonlStore::new(<T>/sessions, 16777216, 1073741824)，create(s1)；log_file(<T>/sessions, s1) 写第一行 encode_line(1, &[started(\"s1\", 7)]) 再接 xyz\\n",
+     "when": "store.list().await；再 store.read(&s1, 1).await",
+     "then": "list 是 Ok，恰好列出 s1（started_at_ms = 7，不因第二行坏报错）；read 仍是 Err(StoreError::Corrupt{message})，message 以 session s1: line 2 is not a valid log line: 开头"
+    },
+    {
+     "name": "file_name_and_session_id_mismatch",
+     "given": "create(&a)（a = SessionId(\"a\")）；fs::write(log_file(&sessions, &a), encode_line(1, &[started(\"b\", 1)]))",
+     "when": "store.read(&a, 1).await；store.read(&a, 2).await；再 store.list().await",
+     "then": "两次 read 都是 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})（第二条证明核对在按 from 过滤之前）；list 是 Ok 时没有任何 meta.id == SessionId(\"b\")，或 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})，别的 Err 失败"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test store_jsonl",

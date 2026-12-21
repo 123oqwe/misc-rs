@@ -1,12 +1,13 @@
 //! jsonl 日志的建、追加、读、列（STD3、D2、R13、S6）。步骤和错误原文见 spec `08-std-store-env.md#jsonl-log`。
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::sync::PoisonError;
 
 use agent_runtime::{
-    is_session_id, os, Event, Seq, SessionId, SessionMeta, StoreError, LOG_VERSION,
+    is_session_id, os, Event, EventBody, Seq, SessionId, SessionMeta, StoreError, LOG_VERSION,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::jsonl::{JsonlLine, JsonlStore};
 use super::jsonl_line::{encode_line, log_file, scan};
@@ -164,6 +165,9 @@ pub(crate) async fn read(
     let scanned = scan(&bytes).map_err(|message| StoreError::Corrupt {
         message: format!("session {}: {message}", id.0),
     })?;
+    if let Some(first) = scanned.events.first() {
+        check_first_event(first, id)?;
+    }
     let events: Vec<Event> = scanned
         .events
         .into_iter()
@@ -199,17 +203,16 @@ pub(crate) async fn list(store: &JsonlStore) -> Result<Vec<SessionMeta>, StoreEr
         }
         let id = SessionId(stem.to_string());
         let log = log_file(&store.dir, &id);
-        let bytes = tokio::fs::read(&log)
-            .await
-            .map_err(|error| StoreError::Io {
-                message: format!("{}: {error}", os::display_path(&log)),
-            })?;
-        let scanned = scan(&bytes).map_err(|message| StoreError::Corrupt {
+        let Some(first_line) = read_first_line(&log, &id).await? else {
+            continue;
+        };
+        let scanned = scan(&first_line).map_err(|message| StoreError::Corrupt {
             message: format!("session {}: {message}", id.0),
         })?;
         let Some(first) = scanned.events.first() else {
             continue;
         };
+        check_first_event(first, &id)?;
         let Some(meta) = SessionMeta::from_first_event(first) else {
             return Err(StoreError::Corrupt {
                 message: format!("session {}: first event is not SessionStarted", id.0),
@@ -219,4 +222,63 @@ pub(crate) async fn list(store: &JsonlStore) -> Result<Vec<SessionMeta>, StoreEr
     }
     metas.sort_by_key(|meta| (meta.started_at_ms, meta.id.clone()));
     Ok(metas)
+}
+
+/// 第一条事件是 `SessionStarted` 时核对会话 ID 和文件名一致（`08-std-store-env.md#jsonl-log` 的 `read` 第 3 步）。
+fn check_first_event(first: &Event, id: &SessionId) -> Result<(), StoreError> {
+    let EventBody::SessionStarted { session, .. } = &first.body else {
+        return Ok(());
+    };
+    if session != id {
+        return Err(StoreError::Corrupt {
+            message: format!("session {}: first event is for session {}", id.0, session.0),
+        });
+    }
+    Ok(())
+}
+
+/// `list` 读第一行的上限：第一行比这长报 `Corrupt`（`08-std-store-env.md#jsonl-log` 的 `list` 第 3 步）。
+const FIRST_LINE_MAX_BYTES: usize = 1_048_576;
+
+/// 只读日志的第一行（含结尾的 `\n`）：文件空或者第一行还没写完（没有换行）返回 `None`；第一行超过上限报 `Corrupt`。
+async fn read_first_line(log: &Path, id: &SessionId) -> Result<Option<Vec<u8>>, StoreError> {
+    let mut file = tokio::fs::File::open(log)
+        .await
+        .map_err(|error| StoreError::Io {
+            message: format!("{}: {error}", os::display_path(log)),
+        })?;
+    let mut line = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = file
+            .read(&mut chunk)
+            .await
+            .map_err(|error| StoreError::Io {
+                message: format!("{}: {error}", os::display_path(log)),
+            })?;
+        if read == 0 {
+            return Ok(None);
+        }
+        if let Some(pos) = chunk[..read].iter().position(|&byte| byte == b'\n') {
+            if line.len() + pos + 1 > FIRST_LINE_MAX_BYTES {
+                return Err(StoreError::Corrupt {
+                    message: format!(
+                        "session {}: first line is longer than {FIRST_LINE_MAX_BYTES} bytes",
+                        id.0
+                    ),
+                });
+            }
+            line.extend_from_slice(&chunk[..=pos]);
+            return Ok(Some(line));
+        }
+        if line.len() + read > FIRST_LINE_MAX_BYTES {
+            return Err(StoreError::Corrupt {
+                message: format!(
+                    "session {}: first line is longer than {FIRST_LINE_MAX_BYTES} bytes",
+                    id.0
+                ),
+            });
+        }
+        line.extend_from_slice(&chunk[..read]);
+    }
 }
