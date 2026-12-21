@@ -487,7 +487,7 @@ pub fn scrub(message: &str, secrets: &[String]) -> String {
 | 连接失败、等响应头超时、流的空闲超时、连接中途断、流没等到结束标记、流里的事件不是合法 JSON | `Transient` | Anthropic SDK 重试连接错误和超时（https://platform.claude.com/docs/en/api/errors.md ） |
 | 取消信号 | `Cancelled` | R10：取消时 Provider 尽快返回 |
 | 密钥取不到 | `Auth` | 没有密钥就是认证失败 |
-| 建不出 HTTP 客户端、SSE 事件超限或不是 UTF-8、`options` 用了保留键 | `Invalid` | 重试也不会好 |
+| 建不出 HTTP 客户端、SSE 事件超限或不是 UTF-8、`options` 用了保留键、`options.n` 不是 1、流里有第二个候选 | `Invalid` | 重试也不会好 |
 | Anthropic `stop_reason = "model_context_window_exceeded"` | `ContextOverflow` | https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons.md |
 | DeepSeek `finish_reason = "insufficient_system_resource"` | `Overloaded` | https://api-docs.deepseek.com/api/create-chat-completion |
 | DeepSeek `finish_reason = "aborted"`（生成被打断：“aborted if the generation was interrupted”） | `Overloaded` | https://api-docs.deepseek.com/api/create-chat-completion ；半截回答不当正常结束交出去，和 `insufficient_system_resource` 一样处理 |

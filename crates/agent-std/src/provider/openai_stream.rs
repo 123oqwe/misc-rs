@@ -95,6 +95,11 @@ impl OpenAiStream {
         if let Some(model) = value.get("model").and_then(Value::as_str) {
             self.reported_id = Some(model.to_string());
         }
+        if let Some(usage) = value.get("usage") {
+            if usage.is_object() {
+                self.raw_usage = Some(usage.clone());
+            }
+        }
         let mut deltas = Vec::new();
         if let Some(choices) = value.get("choices").and_then(Value::as_array) {
             for choice in choices {
@@ -166,17 +171,7 @@ impl OpenAiStream {
                 self.finish_reason = Some(reason.to_string());
             }
         }
-        if let Some(usage) = value.get("usage") {
-            if usage.is_object() {
-                self.raw_usage = Some(usage.clone());
-            }
-        }
         Ok(deltas)
-    }
-
-    /// 收没收到 `data: [DONE]`。
-    pub fn done(&self) -> bool {
-        self.done
     }
 
     /// 到此为止的用量；还没收到带 `usage` 的块是 `None`。

@@ -313,7 +313,12 @@ impl AnthropicStream {
         };
         let mut content = Vec::new();
         let mut tool_index = 0usize;
-        let last_index = self.blocks.keys().next_back().copied();
+        let last_index = self
+            .blocks
+            .iter()
+            .rev()
+            .find(|(_, block)| !matches!(block, BlockState::Text(text) if text.is_empty()))
+            .map(|(index, _)| *index);
         for (index, block) in &self.blocks {
             match block {
                 BlockState::Text(text) => {
