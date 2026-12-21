@@ -3181,7 +3181,8 @@
       "owns": [],
       "tests": [
         "crates/agent-std/tests/mutation_gap_300_config.rs",
-        "crates/agent-std/tests/mutation_gap_300_provider.rs"
+        "crates/agent-std/tests/mutation_gap_300_provider.rs",
+        "crates/agent-std/tests/os_mutation_gap_300_config.rs"
       ],
       "read": [
         "docs/04-spec/16-ci-and-gates.md#ci"
