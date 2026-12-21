@@ -1139,7 +1139,10 @@ async fn resume_in_another_project_is_rejected() {
         None,
     )
     .await;
-    assert!(result.is_err(), "resume in another project must be rejected");
+    assert!(
+        result.is_err(),
+        "resume in another project must be rejected"
+    );
     let failure = match result {
         Err(failure) => failure,
         Ok(_) => unreachable!("checked is_err"),
