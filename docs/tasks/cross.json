@@ -2493,6 +2493,37 @@
       "reqs": [],
       "trunk": true,
       "notes": "第 3 波，第二套评测"
+    },
+    {
+      "id": "P1-X25",
+      "title": "补 #205 变异测试缺口的测试（#283/#284/#285，只加测试）",
+      "phase": 1,
+      "tier": "cheap",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-kernel/tests/mutation_gap_283.rs",
+        "crates/agent-std/tests/mutation_gap_284.rs",
+        "crates/agent-runtime/tests/mutation_gap_285.rs",
+        "crates/agent-runtime/tests/mutation_gap_285_runtime.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "mutation_gap_tests",
+          "given": "main 上 #205 变异测试存活的真缺口（#283/#284/#285）",
+          "when": "cargo test -p agent-kernel -p agent-std -p agent-runtime --all-features --test mutation_gap_283 --test mutation_gap_284 --test mutation_gap_285 --test mutation_gap_285_runtime",
+          "then": "四条测试全部通过（只加测试，不改源码）"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-kernel --all-features --test mutation_gap_283",
+      "green_cmd": "cargo test -p agent-kernel --all-features --test mutation_gap_283",
+      "reqs": [],
+      "trunk": true,
+      "notes": "补测试卡，只加测试；#283 第 3 条与 #285 第 9 条为等价变异体；#285 第 10 条未覆盖。"
     }
   ]
 }
