@@ -5,10 +5,14 @@ trap 'rm -rf "$tmp"' EXIT
 awk -v dir="$tmp" '
 /^## / {
   heading = substr($0, 4)
-  if (heading != "Install" && heading != "Usage" && heading != "FAQ") bad = 1
-  if (seen[heading]++) bad = 1
-  order = order heading "\n"
-  file = dir "/" heading
+  if (heading == "Install" || heading == "Usage" || heading == "FAQ") {
+    if (seen[heading]++) bad = 1
+    order = order heading "\n"
+    file = dir "/" heading
+  } else {
+    bad = 1
+    file = dir "/invalid"
+  }
   print >> file
   next
 }

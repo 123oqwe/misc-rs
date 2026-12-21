@@ -5,11 +5,11 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --mode)
       shift
-      if [ "$#" -gt 0 ]; then mode=$1; fi
+      if [ "$#" -gt 0 ]; then mode=$1; shift; fi
       ;;
-    --mode=*) mode=${1#--mode=} ;;
+    --mode=*) mode=${1#--mode=}; shift ;;
+    *) shift ;;
   esac
-  shift
 done
 case "$mode" in
   fast|safe)
