@@ -3736,7 +3736,8 @@
       "size": "M",
       "owns": [],
       "tests": [
-        "crates/agent-std/tests/mutation_gap_310.rs"
+        "crates/agent-std/tests/mutation_gap_310.rs",
+        "crates/agent-std/tests/os_mutation_gap_310.rs"
       ],
       "read": [
         "docs/04-spec/16-ci-and-gates.md#ci"
@@ -3744,10 +3745,154 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_310",
-          "given": "逐条用例写在 issue #310 里",
-          "when": "做 #310 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "program_single_component_resolves_via_path",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 program_single_component_resolves_via_path",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "program_relative_multi_component_under_root",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 program_relative_multi_component_under_root",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "normal_exit_finishes_without_hanging",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 normal_exit_finishes_without_hanging",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "cancel_returns_without_spinning",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 cancel_returns_without_spinning",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "normal_exit_reports_exit_code",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 normal_exit_reports_exit_code",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "timeout_reports_no_exit_code",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 timeout_reports_no_exit_code",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "cwd_outside_root_resets_to_root",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 cwd_outside_root_resets_to_root",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "capture_head_truncation_across_chunks",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 capture_head_truncation_across_chunks",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "capture_head_at_exact_limit_keeps_tail",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 capture_head_at_exact_limit_keeps_tail",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "capture_tail_at_exact_limit_kept",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 capture_tail_at_exact_limit_kept",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "capture_tail_zero_discards_output",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 capture_tail_zero_discards_output",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "cancel_drains_queued_chunks_into_capture",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 cancel_drains_queued_chunks_into_capture",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "edit_directory_rejected",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 edit_directory_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "edit_adjacent_blocks_allowed",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 edit_adjacent_blocks_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "edit_leading_newline_lf_kept",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 edit_leading_newline_lf_kept",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "negative_offset_is_range_error",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 negative_offset_is_range_error",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "read_blob_size_limit_boundary",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 read_blob_size_limit_boundary",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "read_file_size_limit_boundary",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 read_file_size_limit_boundary",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "summary_cut_excludes_later_assistant",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 summary_cut_excludes_later_assistant",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "summary_cut_excludes_later_tool_result",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 summary_cut_excludes_later_tool_result",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "project_trust_io_error_is_io",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 project_trust_io_error_is_io",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "lock_accepts_complete_readonly_log",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 lock_accepts_complete_readonly_log",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "write_failure_on_readonly_directory_enters_fallback",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 write_failure_on_readonly_directory_enters_fallback",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "next_chunk_waits_for_escaped_descendant_output",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 next_chunk_waits_for_escaped_descendant_output",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "delivered_output_keeps_all_chunks_after_exit",
+          "given": "#310 的变异探测缺口（env/local_exec、local_files、edit、read、summary、layers、jsonl_lock）中该测试对应的变异点",
+          "when": "cargo test 跑测试 delivered_output_keeps_all_chunks_after_exit",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
         }
       ],
       "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_310",
