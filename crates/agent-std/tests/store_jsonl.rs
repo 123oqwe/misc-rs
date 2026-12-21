@@ -860,6 +860,14 @@ async fn file_name_and_session_id_mismatch() {
         ),
         other => panic!("expected Corrupt from read, got {other:?}"),
     }
+    match store.read(&a, 2).await {
+        Err(StoreError::Corrupt { message }) => assert_eq!(
+            message,
+            "session a: first event is for session b".to_string(),
+            "read reports the mismatch before filtering by from"
+        ),
+        other => panic!("expected Corrupt from read(from=2), got {other:?}"),
+    }
     match store.list().await {
         Ok(metas) => assert!(
             metas
