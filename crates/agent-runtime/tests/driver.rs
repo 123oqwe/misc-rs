@@ -940,7 +940,10 @@ async fn dropped_session_keeps_in_flight_tool() {
         }
         tokio::task::yield_now().await;
     };
-    assert_eq!(logged, 1, "the in-flight tool's result never reached the log");
+    assert_eq!(
+        logged, 1,
+        "the in-flight tool's result never reached the log"
+    );
     match tokio::time::timeout(Duration::from_secs(5), store.lock(&s1())).await {
         Ok(Ok(_held)) => {}
         Ok(Err(error)) => panic!("store.lock failed: {error:?}"),
