@@ -1059,6 +1059,8 @@ async fn handshake_legacy_accepts_version_and_notifies() {
 #[tokio::test]
 async fn handshake_list_tools_returns_tools_and_skipped() {
     let name = "handshake_list_tools_returns_tools_and_skipped";
+    let allowed = "a".repeat(61);
+    let too_long = "b".repeat(62);
     let (conn, mut rx, sink) = connect();
     let task = tokio::spawn({
         let conn = conn.clone();
@@ -1083,7 +1085,13 @@ async fn handshake_list_tools_returns_tools_and_skipped() {
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "result": {"tools": [{"name": "ok"}, {"name": "bad name"}]},
+            "result": {"tools": [
+                {"name": "ok"},
+                {"name": "bad name"},
+                {"name": ""},
+                {"name": allowed},
+                {"name": too_long},
+            ]},
         }),
     )
     .await;
@@ -1094,11 +1102,21 @@ async fn handshake_list_tools_returns_tools_and_skipped() {
     assert_eq!(
         result,
         Ok((
-            vec![ToolDef {
-                name: "ok".to_string(),
-                raw: json!({"name": "ok"}),
-            }],
-            vec!["skipped tool bad name: the name is not valid for model providers".to_string()],
+            vec![
+                ToolDef {
+                    name: "ok".to_string(),
+                    raw: json!({"name": "ok"}),
+                },
+                ToolDef {
+                    name: allowed.clone(),
+                    raw: json!({"name": allowed}),
+                },
+            ],
+            vec![
+                "skipped tool bad name: the name is not valid for model providers".to_string(),
+                "skipped tool : the name is not valid for model providers".to_string(),
+                format!("skipped tool {too_long}: the name is not valid for model providers"),
+            ],
         )),
         "{name}: list_tools must return tools and skipped names"
     );
