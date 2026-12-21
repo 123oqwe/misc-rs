@@ -1,7 +1,8 @@
 # #205 一次性探测分支专用：只留一个 Linux 作业，不合并。
 # 触发：
 #   - PR：跑覆盖率（shard 只有 0）。
-#   - workflow_dispatch：task=coverage 跑覆盖率；task=mutants 按 group 1-4 跑变异测试，4 片并行。
+#   - workflow_dispatch：task=coverage 跑覆盖率；task=mutants 跑变异测试，4 片并行。
+#     group 1-4 按 #205 的分组；也可以直接给 globs（空格分隔的 -f / -e 参数）。
 name: ci
 
 on:
@@ -20,11 +21,21 @@ on:
         required: false
         type: string
         default: '1'
+      globs:
+        description: 覆盖 group 的文件过滤参数
+        required: false
+        type: string
+        default: ''
       shards:
         description: shard 编号列表（JSON 数组）
         required: false
         type: string
         default: '[0, 1, 2, 3]'
+      timeout_minutes:
+        description: 每个作业的超时分钟数
+        required: false
+        type: string
+        default: '120'
 
 permissions:
   contents: read
@@ -39,7 +50,7 @@ defaults:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: ${{ fromJSON(inputs.timeout_minutes || '120') }}
     strategy:
       fail-fast: false
       matrix:
@@ -69,16 +80,18 @@ jobs:
           import json
           d = json.load(open("cov.json"))
           data = d["data"][0]
+          def short(fn):
+              return fn[fn.find("crates/"):]
           files = [f for f in data["files"]
-                   if f["filename"].startswith("crates/") and "/src/" in f["filename"]]
+                   if "/crates/" in f["filename"] and "/src/" in f["filename"]]
           total_l = sum(f["summary"]["lines"]["count"] for f in files)
           cover_l = sum(f["summary"]["lines"]["covered"] for f in files)
-          print(f"TOTAL files={len(files)} lines={total_l} covered={cover_l} percent={cover_l*100.0/max(total_l,1):.1f}")
+          print(f"TOTAL files={len(files)} lines={total_l} covered={cover_l} percent={cover_l*100.0/max(total_l,1):.2f}")
           rows = []
-          lines_out = []
-          for f in sorted(files, key=lambda x: x["filename"]):
+          uncovered = []
+          for f in files:
               s = f["summary"]["lines"]
-              rows.append((f["filename"], s["covered"], s["count"], s["percent"]))
+              rows.append((short(f["filename"]), s["covered"], s["count"], s["percent"]))
               per = {}
               for seg in f.get("segments", []):
                   line, col, count, hasc, is_entry, is_gap = seg[:6]
@@ -87,11 +100,11 @@ jobs:
                   per[line] = max(per.get(line, 0), count)
               unc = sorted(ln for ln, c in per.items() if c == 0)
               if unc:
-                  lines_out.append((f["filename"], unc))
+                  uncovered.append((short(f["filename"]), unc))
           for fn, cov, cnt, pct in sorted(rows, key=lambda r: (r[3], r[0])):
               print(f"FILE {fn} {cov}/{cnt} {pct:.1f}%")
           print("=== uncovered lines (crates/*/src) ===")
-          for fn, unc in lines_out:
+          for fn, unc in sorted(uncovered):
               ranges = []
               start = prev = unc[0]
               for ln in unc[1:]:
@@ -105,7 +118,7 @@ jobs:
           PY
           {
             echo '```'
-            head -5 cov-report.txt
+            grep '^TOTAL' cov-report.txt || true
             echo '```'
             echo '### 未覆盖行'
             echo '```'
@@ -119,27 +132,33 @@ jobs:
           tool: cargo-mutants
       - name: mutants group ${{ inputs.group }} shard ${{ matrix.shard }}
         if: github.event_name == 'workflow_dispatch' && inputs.task == 'mutants'
+        env:
+          GLOBS: ${{ inputs.globs }}
         run: |
-          case "${{ inputs.group }}" in
-            1)
-              files='-f crates/agent-kernel/src/decide -f crates/agent-kernel/src/evolve.rs -f crates/agent-kernel/src/view.rs'
-              ;;
-            2)
-              files='-f crates/agent-runtime/src/driver.rs -f crates/agent-runtime/src/effects/gate.rs'
-              ;;
-            3)
-              files='-f crates/agent-std/src/store/jsonl_blobs.rs -f crates/agent-std/src/store/jsonl_line.rs -f crates/agent-std/src/store/jsonl_log.rs'
-              ;;
-            4)
-              files='-f crates/agent-kernel/src -f crates/agent-runtime/src -e crates/agent-kernel/src/decide -e crates/agent-kernel/src/evolve.rs -e crates/agent-kernel/src/view.rs -e crates/agent-runtime/src/driver.rs -e crates/agent-runtime/src/effects/gate.rs'
-              ;;
-            *)
-              echo "unknown group: ${{ inputs.group }}"
-              exit 1
-              ;;
-          esac
+          if [ -n "$GLOBS" ]; then
+            read -r -a extra <<< "$GLOBS"
+          else
+            case "${{ inputs.group }}" in
+              1)
+                extra=(-f 'crates/agent-kernel/src/decide/**/*.rs' -f crates/agent-kernel/src/evolve.rs -f crates/agent-kernel/src/view.rs)
+                ;;
+              2)
+                extra=(-f crates/agent-runtime/src/driver.rs -f crates/agent-runtime/src/effects/gate.rs)
+                ;;
+              3)
+                extra=(-f crates/agent-std/src/store/jsonl_blobs.rs -f crates/agent-std/src/store/jsonl_line.rs -f crates/agent-std/src/store/jsonl_log.rs)
+                ;;
+              4)
+                extra=(-f 'crates/agent-kernel/src/**/*.rs' -f 'crates/agent-runtime/src/**/*.rs' -e 'crates/agent-kernel/src/decide/**' -e crates/agent-kernel/src/evolve.rs -e crates/agent-kernel/src/view.rs -e crates/agent-runtime/src/driver.rs -e crates/agent-runtime/src/effects/gate.rs)
+                ;;
+              *)
+                echo "unknown group: ${{ inputs.group }}"
+                exit 1
+                ;;
+            esac
+          fi
           set +e
-          cargo mutants --all-features --timeout 60 --baseline=skip --shard "${{ matrix.shard }}/4" --cargo-arg=--locked $files --output mutants.out
+          cargo mutants --all-features --timeout 60 --baseline=skip --shard "${{ matrix.shard }}/4" --cargo-arg=--locked "${extra[@]}" --output "$PWD/mutants.out"
           rc=$?
           echo "cargo-mutants exit=$rc"
           python3 -I - <<'PY' | tee mutants-report.txt
