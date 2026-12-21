@@ -94,6 +94,39 @@ fn has_file_recursive(dir: &Path) -> bool {
     false
 }
 
+/// 检查一个题目目录的 `task.md`：一行、以换行结尾、第一个字符不是空白。
+fn assert_task_md_one_line(path: &Path, label: &str) {
+    let text = read_stripped(path);
+    assert!(!text.is_empty(), "{label}: task.md is empty");
+    assert!(
+        text.ends_with('\n'),
+        "{label}: task.md must end with one newline"
+    );
+    let line = &text[..text.len() - 1];
+    assert!(
+        !line.contains('\n'),
+        "{label}: task.md has more than one line"
+    );
+    assert!(!line.is_empty(), "{label}: task.md is a single empty line");
+    let first = line.chars().next().unwrap();
+    assert!(
+        !first.is_whitespace(),
+        "{label}: task.md starts with whitespace"
+    );
+}
+
+/// 检查一个题目目录的 `check.sh`：头两行固定，且不含 `/tmp`、`curl`、`wget`。
+fn assert_check_sh(path: &Path, label: &str) {
+    let text = read_stripped(path);
+    assert!(
+        text.starts_with("#!/bin/sh\nset -e\n"),
+        "{label}: check.sh wrong header"
+    );
+    assert!(!text.contains("/tmp"), "{label}: check.sh contains /tmp");
+    assert!(!text.contains("curl"), "{label}: check.sh contains curl");
+    assert!(!text.contains("wget"), "{label}: check.sh contains wget");
+}
+
 /// `evals/scenarios/` 下的题目目录名，按名字排序。
 fn scenario_dirs() -> Vec<String> {
     let mut names: Vec<String> = fs::read_dir(scenarios_dir())
@@ -153,44 +186,9 @@ fn scenarios_layout() {
             "scenario {name}: files/ has no file"
         );
 
-        let text = read_stripped(&dir.join("task.md"));
-        assert!(!text.is_empty(), "scenario {name}: task.md is empty");
-        assert!(
-            text.ends_with('\n'),
-            "scenario {name}: task.md must end with one newline"
-        );
-        let line = &text[..text.len() - 1];
-        assert!(
-            !line.contains('\n'),
-            "scenario {name}: task.md has more than one line"
-        );
-        assert!(
-            !line.is_empty(),
-            "scenario {name}: task.md is a single empty line"
-        );
-        let first = line.chars().next().unwrap();
-        assert!(
-            !first.is_whitespace(),
-            "scenario {name}: task.md starts with whitespace"
-        );
-
-        let text = read_stripped(&dir.join("check.sh"));
-        assert!(
-            text.starts_with("#!/bin/sh\nset -e\n"),
-            "scenario {name}: check.sh wrong header"
-        );
-        assert!(
-            !text.contains("/tmp"),
-            "scenario {name}: check.sh contains /tmp"
-        );
-        assert!(
-            !text.contains("curl"),
-            "scenario {name}: check.sh contains curl"
-        );
-        assert!(
-            !text.contains("wget"),
-            "scenario {name}: check.sh contains wget"
-        );
+        let label = format!("scenario {name}");
+        assert_task_md_one_line(&dir.join("task.md"), &label);
+        assert_check_sh(&dir.join("check.sh"), &label);
     }
 }
 
@@ -264,49 +262,16 @@ fn task_dir_entries() {
 #[test]
 fn task_md_one_line() {
     for name in TASKS {
-        let text = read_stripped(&basic_dir().join(name).join("task.md"));
-        assert!(!text.is_empty(), "task {name}: task.md is empty");
-        assert!(
-            text.ends_with('\n'),
-            "task {name}: task.md must end with one newline"
-        );
-        let line = &text[..text.len() - 1];
-        assert!(
-            !line.contains('\n'),
-            "task {name}: task.md has more than one line"
-        );
-        assert!(
-            !line.is_empty(),
-            "task {name}: task.md is a single empty line"
-        );
-        let first = line.chars().next().unwrap();
-        assert!(
-            !first.is_whitespace(),
-            "task {name}: task.md starts with whitespace"
-        );
+        let label = format!("task {name}");
+        assert_task_md_one_line(&basic_dir().join(name).join("task.md"), &label);
     }
 }
 
 #[test]
 fn check_sh_header() {
     for name in TASKS {
-        let text = read_stripped(&basic_dir().join(name).join("check.sh"));
-        assert!(
-            text.starts_with("#!/bin/sh\nset -e\n"),
-            "task {name}: check.sh wrong header"
-        );
-        assert!(
-            !text.contains("/tmp"),
-            "task {name}: check.sh contains /tmp"
-        );
-        assert!(
-            !text.contains("curl"),
-            "task {name}: check.sh contains curl"
-        );
-        assert!(
-            !text.contains("wget"),
-            "task {name}: check.sh contains wget"
-        );
+        let label = format!("task {name}");
+        assert_check_sh(&basic_dir().join(name).join("check.sh"), &label);
     }
 }
 

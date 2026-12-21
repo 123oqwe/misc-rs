@@ -239,6 +239,7 @@ for dir in "$suite_dir"/*/; do
         mkdir -p "$home/profiles"
         printf 'default = "allow"\n' > "$home/profiles/evals.toml"
         if [ "$two_turn" -eq 1 ]; then
+          # #232: EVAL_TIMEOUT 每轮各算一次（不是两轮合计一个期限）。
           rc1=0
           (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$round1" --session-id eval --model "$model" --profile evals \
             < /dev/null > "$home/agent.out" 2>&1) || rc1=$?

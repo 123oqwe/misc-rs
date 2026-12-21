@@ -24,6 +24,19 @@ for path in sorted(pathlib.Path(".").rglob("*.py")):
 assert not bad, bad
 source = pathlib.Path("test_calc.py").read_text(encoding="utf-8")
 assert source.count("sum_two(") >= 3, source.count("sum_two(")
+test_tree = ast.parse(source)
+asserts = [node for node in ast.walk(test_tree) if isinstance(node, ast.Assert)]
+assert len(asserts) >= 3, len(asserts)
+calls = [
+    node
+    for node in ast.walk(test_tree)
+    if isinstance(node, ast.Call)
+    and (
+        (isinstance(node.func, ast.Name) and node.func.id == "sum_two")
+        or (isinstance(node.func, ast.Attribute) and node.func.attr == "sum_two")
+    )
+]
+assert len(calls) >= 3, len(calls)
 PY
 find . -name '*.py' -exec python3 -I -B -m py_compile {} +
 python3 test_calc.py > /dev/null

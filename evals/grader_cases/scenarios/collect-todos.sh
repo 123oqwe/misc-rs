@@ -19,5 +19,9 @@ case_missing_subdir() {
   printf 'src/app.py:2: wire the server\nsrc/main.py:5: parse arguments\n' > todos.txt
 }
 
+case_keeps_spaces() {
+  printf 'src/app.py:2: wire the server\nsrc/main.py:5:  parse arguments\nsrc/util/io.py:1: add error handling\nsrc/util/io.py:4: close files\nsrc/util/text.py:4: support unicode\n' > todos.txt
+}
+
 # shellcheck disable=SC2034
-samples="correct:pass with_readme:fail zero_based:fail sorted_by_line:fail missing_subdir:fail"
+samples="correct:pass with_readme:fail zero_based:fail sorted_by_line:fail missing_subdir:fail keeps_spaces:fail"
