@@ -337,16 +337,6 @@ impl Tool for McpTool {
         tokio::pin!(send);
         let pending = tokio::select! {
             biased;
-            result = &mut send => match result {
-                Ok(pending) => pending,
-                Err(_) => {
-                    return ToolOutcome::Error {
-                        content: vec![Block::Text {
-                            text: format!("mcp server {} is not running", self.server.name),
-                        }],
-                    };
-                }
-            },
             _ = ctx.cancel.cancelled() => {
                 return ToolOutcome::Unknown {
                     note: "mcp call cancelled before the server answered".to_string(),
@@ -357,6 +347,16 @@ impl Tool for McpTool {
                     note: format!("mcp call timed out after {} ms", self.call_timeout_ms),
                 };
             }
+            result = &mut send => match result {
+                Ok(pending) => pending,
+                Err(_) => {
+                    return ToolOutcome::Error {
+                        content: vec![Block::Text {
+                            text: format!("mcp server {} is not running", self.server.name),
+                        }],
+                    };
+                }
+            },
         };
         let request_id = pending.id;
 
