@@ -1,27 +1,29 @@
 //! 同一个运行时里的多个会话互不影响（P1-R15）。
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::json;
-use tokio::sync::Notify;
+use tokio::sync::{Barrier, Notify};
 
 use agent_runtime::testkit::{
     FakeAction, FakeClock, FakeCompactor, FakeInspect, FakeProvider, FakeReply, FakeRun, FakeTool,
     FixedIds, FixtureExt, FixturePlan, MemEnv, MemStore,
 };
 use agent_runtime::{
-    AskMode, Block, BudgetKind, CallDecision, CallId, CallInfo, CancelMode, CancelToken, Caps,
-    Compat, Concurrency, Decision, EffectClass, Env, EnvError, Event, EventBody, InboundDraft,
-    Json, KeyRef, Labels, Limits, ModelEntry, ModelError, ModelRequest, ModelResponse, Names,
-    Origin, Price, Provider, Registry, ResultStatus, ResumeCause, Runtime, RuntimeError,
-    RuntimeOptions, RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, Status,
-    StopCause, StopReason, Store, SuspendKind, SuspendReason, Table, Timeouts, Tool, ToolCtx,
-    ToolOutcome, ToolSpec, TruncateLimits, Update, Usage, Verdict,
+    AskMode, BlobMeta, BlobRead, BlobRef, Block, BudgetKind, CallDecision, CallError, CallId,
+    CallInfo, CancelMode, CancelToken, Caps, Compat, Concurrency, Decision, EffectClass, Env,
+    EnvError, Event, EventBody, InboundDraft, Json, KeyRef, Labels, Limits, ModelEntry, ModelError,
+    ModelRequest, ModelResponse, Names, Origin, Overrides, Price, Provider, Registry, ResultStatus,
+    ResumeCause, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError, Secrets, Seq,
+    SessionConfig, SessionId, SessionMeta, Source, Status, StopCause, StopReason, Store, StoreError,
+    SuspendKind, SuspendReason, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec,
+    TruncateLimits, Update, Usage, Verdict, WriterLock,
 };
 
 fn code() -> Source {
@@ -170,7 +172,7 @@ fn default_models() -> Table<ModelEntry> {
     models
 }
 
-fn base_registry(store: Arc<MemStore>) -> Registry {
+fn base_registry(store: Arc<dyn Store>) -> Registry {
     let mut registry = Registry::new();
     registry.stores.add("mem", store, code()).unwrap();
     registry
@@ -227,6 +229,18 @@ fn build_runtime(registry: Registry, models: Table<ModelEntry>, clock: Arc<FakeC
         },
     };
     Runtime::new(parts)
+}
+
+fn drop_runtime(_rt: Runtime) {}
+
+async fn wait_lock_released(store: &Arc<MemStore>, id: &SessionId) {
+    for _ in 0..100_000 {
+        if store.lock(id).await.is_ok() {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("lock never released");
 }
 
 async fn wait_until(mut cond: impl FnMut() -> bool) {
@@ -716,4 +730,369 @@ async fn iso05_a_model_call_stuck_b_finishes() {
     assert_eq!(last_assistant_a, vec![text("a-done")]);
     assert_eq!(inner_a.remaining(), 0);
     assert_eq!(pb.remaining(), 0);
+}
+
+struct FailingStore {
+    inner: Arc<MemStore>,
+    fail_for: SessionId,
+    armed: AtomicBool,
+}
+
+#[async_trait]
+impl Store for FailingStore {
+    async fn create(&self, id: &SessionId) -> Result<(), StoreError> {
+        self.inner.create(id).await
+    }
+
+    async fn lock(&self, id: &SessionId) -> Result<WriterLock, StoreError> {
+        self.inner.lock(id).await
+    }
+
+    async fn append(
+        &self,
+        id: &SessionId,
+        expected: Seq,
+        batch: &[Event],
+    ) -> Result<(), StoreError> {
+        if self.armed.load(Ordering::SeqCst) && *id == self.fail_for {
+            return Err(StoreError::Io {
+                message: "injected for sa".to_string(),
+            });
+        }
+        self.inner.append(id, expected, batch).await
+    }
+
+    async fn read(&self, id: &SessionId, from: Seq) -> Result<Vec<Event>, StoreError> {
+        self.inner.read(id, from).await
+    }
+
+    async fn list(&self) -> Result<Vec<SessionMeta>, StoreError> {
+        self.inner.list().await
+    }
+
+    async fn put_blob(
+        &self,
+        id: &SessionId,
+        bytes: &[u8],
+        meta: BlobMeta,
+    ) -> Result<BlobRef, StoreError> {
+        self.inner.put_blob(id, bytes, meta).await
+    }
+
+    async fn get_blob(
+        &self,
+        id: &SessionId,
+        r: &BlobRef,
+        range: Option<Range<u64>>,
+    ) -> Result<BlobRead, StoreError> {
+        self.inner.get_blob(id, r, range).await
+    }
+}
+
+struct BarrierEcho {
+    barrier: Arc<Barrier>,
+}
+
+#[async_trait]
+impl Tool for BarrierEcho {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "echo".to_string(),
+            description: "echo".to_string(),
+            parameters: json!({"type": "object"}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<CallInfo, String> {
+        Ok(shared_info("echo"))
+    }
+
+    async fn run(&self, _ctx: ToolCtx, args: Json) -> ToolOutcome {
+        let _ = tokio::time::timeout(Duration::from_secs(5), self.barrier.wait())
+            .await
+            .expect("both calls must be in flight together");
+        ok_outcome(&format!("echo:{}", args["who"].as_str().unwrap()))
+    }
+}
+
+#[tokio::test]
+async fn iso06_append_failure_only_stops_a() {
+    let inner = Arc::new(MemStore::new());
+    let failing = Arc::new(FailingStore {
+        inner: inner.clone(),
+        fail_for: SessionId("sa".to_string()),
+        armed: AtomicBool::new(false),
+    });
+    let pa = Arc::new(FakeProvider::new(vec![]));
+    let pb = Arc::new(FakeProvider::new(vec![text_reply("b-done")]));
+    let mut registry = base_registry(failing.clone());
+    registry.providers.add("pa", pa.clone(), code()).unwrap();
+    registry.providers.add("pb", pb.clone(), code()).unwrap();
+    let rt = build_runtime(registry, default_models(), Arc::new(FakeClock::new(1000)));
+
+    let session_a = rt.start(cfg_a()).await.unwrap();
+    let session_b = rt.start(cfg_b()).await.unwrap();
+    let _stream_a = session_a.subscribe(1);
+    let mut stream_b = session_b.subscribe(1);
+    failing.armed.store(true, Ordering::SeqCst);
+    let ra = session_a.send(draft_text("hi"), None).await;
+    let _ = session_b.send(draft_text("hi"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream_b).await, Status::Idle);
+
+    match ra {
+        Err(CallError::Failed(RuntimeError::Stopped { message })) => {
+            assert_eq!(
+                message,
+                "could not write the session log: Io { message: \"injected for sa\" }"
+            );
+        }
+        other => panic!("expected Stopped, got {other:?}"),
+    }
+    let sa = SessionId("sa".to_string());
+    let sb = SessionId("sb".to_string());
+    assert_eq!(inner.read(&sa, 1).await.unwrap().len(), 2);
+    assert!(inner.lock(&sa).await.is_ok());
+    assert_eq!(session_b.status(), Status::Idle);
+    let log_b = inner.read(&sb, 1).await.unwrap();
+    assert_eq!(count(&log_b, |b| matches!(b, EventBody::Inbound { .. })), 1);
+    assert_eq!(
+        count(&log_b, |b| matches!(b, EventBody::AssistantMessage { .. })),
+        1
+    );
+    assert!(pa.requests().is_empty());
+}
+
+#[tokio::test]
+async fn iso07_same_call_id_results_not_mixed() {
+    let store = Arc::new(MemStore::new());
+    let pa = Arc::new(FakeProvider::new(vec![
+        tool_calls_reply_with(&["echo"], &json!({"who": "A"}), 0),
+        text_reply("a-done"),
+    ]));
+    let pb = Arc::new(FakeProvider::new(vec![
+        tool_calls_reply_with(&["echo"], &json!({"who": "B"}), 0),
+        text_reply("b-done"),
+    ]));
+    let echo = Arc::new(BarrierEcho {
+        barrier: Arc::new(Barrier::new(2)),
+    });
+    let mut registry = base_registry(store.clone());
+    registry.providers.add("pa", pa.clone(), code()).unwrap();
+    registry.providers.add("pb", pb.clone(), code()).unwrap();
+    registry.tools.add("echo", echo.clone(), code()).unwrap();
+    let rt = build_runtime(registry, default_models(), Arc::new(FakeClock::new(1000)));
+
+    let mut cfg_a = cfg_a();
+    cfg_a.names.tools = vec!["echo".to_string()];
+    let mut cfg_b = cfg_b();
+    cfg_b.names.tools = vec!["echo".to_string()];
+    let session_a = rt.start(cfg_a).await.unwrap();
+    let session_b = rt.start(cfg_b).await.unwrap();
+    let mut stream_a = session_a.subscribe(1);
+    let mut stream_b = session_b.subscribe(1);
+    let _ = session_a.send(draft_text("hi"), None).await.unwrap();
+    let _ = session_b.send(draft_text("hi"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream_a).await, Status::Idle);
+    assert_eq!(read_to_settled(&mut stream_b).await, Status::Idle);
+
+    let sa = SessionId("sa".to_string());
+    let sb = SessionId("sb".to_string());
+    let log_a = store.read(&sa, 1).await.unwrap();
+    let log_b = store.read(&sb, 1).await.unwrap();
+    assert_eq!(
+        count(&log_a, |b| matches!(b, EventBody::ToolResult { .. })),
+        1
+    );
+    assert_eq!(
+        count(&log_b, |b| matches!(b, EventBody::ToolResult { .. })),
+        1
+    );
+    let result_a = log_a
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolResult {
+                call,
+                status,
+                content,
+                ..
+            } => Some((call.clone(), *status, content.clone())),
+            _ => None,
+        })
+        .expect("a ToolResult");
+    assert_eq!(result_a.0, CallId("c4_0".to_string()));
+    assert_eq!(result_a.1, ResultStatus::Ok);
+    assert_eq!(result_a.2, vec![text("echo:A")]);
+    let result_b = log_b
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolResult {
+                call,
+                status,
+                content,
+                ..
+            } => Some((call.clone(), *status, content.clone())),
+            _ => None,
+        })
+        .expect("a ToolResult");
+    assert_eq!(result_b.0, CallId("c4_0".to_string()));
+    assert_eq!(result_b.1, ResultStatus::Ok);
+    assert_eq!(result_b.2, vec![text("echo:B")]);
+    let started_a = log_a
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolStarted { call, .. } => Some(call.clone()),
+            _ => None,
+        })
+        .expect("a ToolStarted");
+    let started_b = log_b
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolStarted { call, .. } => Some(call.clone()),
+            _ => None,
+        })
+        .expect("a ToolStarted");
+    assert_eq!(started_a, CallId("c4_0".to_string()));
+    assert_eq!(started_b, CallId("c4_0".to_string()));
+}
+
+#[tokio::test]
+async fn iso08_reopen_resend_same_request_no_rerun() {
+    let store = Arc::new(MemStore::new());
+    let pa = Arc::new(FakeProvider::new(vec![
+        tool_calls_reply(&["ta"]),
+        text_reply("done"),
+    ]));
+    let ta = fake_tool("ta", "ta", vec![return_run("r")]);
+    let mut registry = base_registry(store.clone());
+    registry.providers.add("pa", pa.clone(), code()).unwrap();
+    registry.tools.add("ta", ta.clone(), code()).unwrap();
+    let rt = build_runtime(registry, default_models(), Arc::new(FakeClock::new(1000)));
+
+    let mut cfg_a = cfg_a();
+    cfg_a.names.tools = vec!["ta".to_string()];
+    let sa = SessionId("sa".to_string());
+    let session_a = rt.start(cfg_a).await.unwrap();
+    let mut stream = session_a.subscribe(1);
+    assert!(session_a
+        .send(draft_text("hi"), Some("r1".to_string()))
+        .await
+        .is_ok());
+    assert_eq!(read_to_settled(&mut stream).await, Status::Idle);
+
+    drop(session_a);
+    drop_runtime(rt);
+    wait_lock_released(&store, &sa).await;
+
+    let mut registry2 = base_registry(store.clone());
+    registry2.providers.add("pa", pa.clone(), code()).unwrap();
+    registry2.tools.add("ta", ta.clone(), code()).unwrap();
+    let rt2 = build_runtime(registry2, default_models(), Arc::new(FakeClock::new(1000)));
+    let session_a2 = rt2.open("mem", &sa, Overrides::default()).await.unwrap();
+    let mut stream2 = session_a2.subscribe(1);
+    let resend = session_a2.send(draft_text("hi"), Some("r1".to_string())).await;
+    assert!(resend.is_ok());
+    assert_eq!(read_to_settled(&mut stream2).await, Status::Idle);
+
+    let log_a = store.read(&sa, 1).await.unwrap();
+    assert_eq!(count(&log_a, |b| matches!(b, EventBody::Inbound { .. })), 1);
+    assert_eq!(
+        count(&log_a, |b| matches!(b, EventBody::ToolStarted { .. })),
+        1
+    );
+    assert_eq!(ta.runs().len(), 1);
+    assert_eq!(pa.requests().len(), 2);
+    assert_eq!(pa.remaining(), 0);
+    assert_eq!(session_a2.status(), Status::Idle);
+}
+
+#[tokio::test]
+async fn iso09_per_session_tool_policy() {
+    let store = Arc::new(MemStore::new());
+    let pa = Arc::new(FakeProvider::new(vec![
+        tool_calls_reply(&["write"]),
+        text_reply("done"),
+    ]));
+    let pb = Arc::new(FakeProvider::new(vec![
+        tool_calls_reply(&["write"]),
+        text_reply("done"),
+    ]));
+    let write_tool = fake_tool("write", "write", vec![return_run("written")]);
+    let deny_write = Arc::new(FixtureExt::new(
+        "deny_write",
+        FixturePlan {
+            verdict: Some(Verdict::Deny {
+                reason: "profile a: write is not allowed".to_string(),
+            }),
+            ..FixturePlan::default()
+        },
+    ));
+    let allow_all = Arc::new(FixtureExt::new("allow_all", FixturePlan::default()));
+    let mut registry = base_registry(store.clone());
+    registry.providers.add("pa", pa.clone(), code()).unwrap();
+    registry.providers.add("pb", pb.clone(), code()).unwrap();
+    registry
+        .tools
+        .add("write", write_tool.clone(), code())
+        .unwrap();
+    registry
+        .extensions
+        .add("deny_write", deny_write.clone(), code())
+        .unwrap();
+    registry
+        .extensions
+        .add("allow_all", allow_all.clone(), code())
+        .unwrap();
+    let rt = build_runtime(registry, default_models(), Arc::new(FakeClock::new(1000)));
+
+    let mut cfg_a = cfg_a();
+    cfg_a.names.tools = vec!["write".to_string()];
+    cfg_a.names.extensions = vec!["deny_write".to_string()];
+    let mut cfg_b = cfg_b();
+    cfg_b.names.tools = vec!["write".to_string()];
+    cfg_b.names.extensions = vec!["allow_all".to_string()];
+    let session_a = rt.start(cfg_a).await.unwrap();
+    let session_b = rt.start(cfg_b).await.unwrap();
+    let mut stream_a = session_a.subscribe(1);
+    let mut stream_b = session_b.subscribe(1);
+    let _ = session_a.send(draft_text("hi"), None).await.unwrap();
+    let _ = session_b.send(draft_text("hi"), None).await.unwrap();
+    assert_eq!(read_to_settled(&mut stream_a).await, Status::Idle);
+    assert_eq!(read_to_settled(&mut stream_b).await, Status::Idle);
+
+    let sa = SessionId("sa".to_string());
+    let sb = SessionId("sb".to_string());
+    let log_a = store.read(&sa, 1).await.unwrap();
+    let log_b = store.read(&sb, 1).await.unwrap();
+    let result_a = log_a
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolResult {
+                status, content, ..
+            } => Some((*status, content.clone())),
+            _ => None,
+        })
+        .expect("a ToolResult");
+    assert_eq!(result_a.0, ResultStatus::Denied);
+    assert_eq!(result_a.1, vec![text("profile a: write is not allowed")]);
+    assert_eq!(
+        count(&log_a, |b| matches!(b, EventBody::ToolStarted { .. })),
+        0
+    );
+    let result_b = log_b
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::ToolResult {
+                status, content, ..
+            } => Some((*status, content.clone())),
+            _ => None,
+        })
+        .expect("a ToolResult");
+    assert_eq!(result_b.0, ResultStatus::Ok);
+    assert_eq!(result_b.1, vec![text("written")]);
+    assert_eq!(write_tool.runs().len(), 1);
+    assert_eq!(session_a.status(), Status::Idle);
+    assert_eq!(session_b.status(), Status::Idle);
+    assert_eq!(deny_write.tool_views().len(), 1);
+    assert_eq!(allow_all.tool_views().len(), 1);
 }
