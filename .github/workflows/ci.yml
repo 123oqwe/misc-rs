@@ -1,920 +1,178 @@
-# CI：每个 PR、每次合进 main 之后都跑（docs/04-spec/16-ci-and-gates.md#ci）。
-#
-# 没有在 CI 上实跑过。
-#
-# 作业名就是必过检查的名字：fmt、clippy、deny、rails、docs、plan、task-branch、model、offline、
-# test ubuntu-24.04、test macos-15、test windows-2025、cubic-review。改名要同时改 16-ci-and-gates.md#ci 的表、
-# docs/05-runbook.md 1.1 第 4 项和仓库设置里的必过检查。changes 不是必过检查，必过检查仍是上面 13 项。
-#
-# 规矩：
-#   - 不许设 RUSTFLAGS 环境变量：它会盖掉 .cargo/config.toml（Windows 的静态 C 运行库在那里）。
-#   - 工具链版本只看 rust-toolchain.toml，这里不写死。
-#   - 这个文件在 P0-G01 就是最终内容。后面骨架 PR 才有的文件的步骤以前会跳过，现在文件都在，条件去掉了
-#     （16-ci-and-gates.md#ci-start 写了每一项从哪个 PR 起跑）。
-#   - 需要读分支名和 PR 提交的两项（check_paths.py、check_tdd.py）只在 pull_request 上跑；main 上整个作业跳过。
-#   - main 上的那遍（push）是乐观合并的兜底：合并前不在最新的 main 上重跑，合并之后在这里跑；红了，跑道的第 7 步
-#     停下等它修好（tools/lane.sh 的 follow_main）。三个系统照样全跑只指 push 到 main：PR 上默认只跑 Linux，
-#     changes 作业说 os=true（改到它列出的路径，或者带 os-matrix 标签）时才跑 macOS、Windows。
-#   - 各 phase 的骨架卡可以改这个文件，只许加这个 phase 要的作业和参数。
-#
-# action 钉到完整的提交 SHA（行尾注释是版本号），2026-12-10 用 gh api 查的：
-#   actions/checkout v7.0.1：和 release.yml 同一个 SHA。
-#   taiki-e/install-action v2.90.19：gh api repos/taiki-e/install-action/git/ref/tags/v2.90.19 直接指向提交。
-#   Swatinem/rust-cache v2.9.3：那个 tag 是带注释的 tag，再用 gh api repos/Swatinem/rust-cache/git/tags/<sha> 取到提交。
-# 装的工具也钉版本：cargo-nextest 0.9.152、cargo-deny 0.22.3（cargo-deny 0.22 要 Rust 1.95 以上，钉的 1.100.1 够）。
-
+# #205 一次性探测分支专用：只留一个 Linux 作业，不合并。
+# 触发：
+#   - PR：跑覆盖率（shard 只有 0）。
+#   - workflow_dispatch：task=coverage 跑覆盖率；task=mutants 按 group 1-4 跑变异测试，4 片并行。
 name: ci
 
 on:
   pull_request: {}
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      task:
+        description: coverage 或 mutants
+        required: true
+        type: choice
+        options:
+          - coverage
+          - mutants
+      group:
+        description: 变异组 1-4
+        required: false
+        type: string
+        default: '1'
+      shards:
+        description: shard 编号列表（JSON 数组）
+        required: false
+        type: string
+        default: '[0, 1, 2, 3]'
 
 permissions:
   contents: read
-
-# 同一个 PR 推了新提交，取消还在跑的旧的那次；main 上的不取消。main 上连着合了几个：同一组里最多一遍在跑、
-# 一遍在等，等着的那遍被更新的提交顶掉（GitHub 的 concurrency 规则），所以只测最新的 main，不会一个合并跑一遍。
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: never
 
 defaults:
   run:
-    # Windows 上 bash 是 Git Bash。
     shell: bash
 
 jobs:
-  fmt:
+  probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal --component rustfmt
-          rustup run "$channel" rustc --version
-      - name: cargo fmt
-        run: cargo fmt --all -- --check
-
-  clippy:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal --component clippy
-          rustup run "$channel" rustc --version
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # 和 tools/lane.sh 的 LANE_CLIPPY_CMD 一字不差。不加 pedantic、nursery 这类 lint 组。
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  deny:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: cargo-deny@0.22.3
-      # 四项都查：advisories、bans、licenses、sources（配置在 deny.toml）。--locked 是 cargo-deny 的公共参数，写在子命令前面。
-      - name: cargo deny
-        run: cargo deny --locked check
-
-  rails:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      # 全部 grep 类的栏杆和内核依赖白名单对比；门槛 G1 的那几条不在这里（只在过门时跑 --gate g1）。
-      - name: check_rails.sh
-        run: sh tools/check_rails.sh
-      - name: rails_selftest.sh
-        run: sh tools/rails_selftest.sh
-      # 仓库里的全部 shell 脚本（含 tools/lane_sim/ 下的假命令）过 shellcheck -S warning。
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
-        with:
-          tool: shellcheck@0.12.0
-      - name: shellcheck
-        run: git ls-files '*.sh' 'tools/lane_sim/*' | xargs shellcheck -S warning
-      # .github/workflows/ 下全部工作流过 actionlint；PATH 上有上一步装的 shellcheck，run: 里的脚本顺带查。
-      - name: actionlint
-        run: |
-          dir="$RUNNER_TEMP/actionlint"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/actionlint_1.7.12_linux_amd64.tar.gz" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          curl -fsSL -o "$dir/actionlint_1.7.12_checksums.txt" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_checksums.txt
-          grep 'actionlint_1.7.12_linux_amd64.tar.gz' "$dir/actionlint_1.7.12_checksums.txt" > "$dir/sum"
-          (cd "$dir" && sha256sum -c sum)
-          tar -xzf "$dir/actionlint_1.7.12_linux_amd64.tar.gz" -C "$dir" actionlint
-          "$dir/actionlint"
-
-  docs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: python
-        run: python3 --version
-      - name: spec_include.py --check
-        run: python3 -I tools/spec_include.py --check
-      - name: check_elision.py
-        run: python3 -I tools/check_elision.py
-
-  plan:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: plan.py check
-        run: python3 -I tools/plan.py check
-      - name: plan.py write --check
-        run: python3 -I tools/plan.py write --check
-      - name: selftest.sh
-        run: sh tools/selftest.sh
-
-  task-branch:
-    # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      # 检出 PR 的最后一个提交本身（不是 GitHub 造的合并提交），拿全部历史，origin/<目标分支> 才在。
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      # 卡号取自分支名 task/<id>，也读 PR 标题：标题以 [P<n>-<X><nn>]（末尾可带一个小写后缀）开头、分支却不是 task/<同一个卡号> 时这一步失败。
-      - name: card id from branch and title
-        id: card
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
-      - name: check_paths.py
-        if: steps.card.outputs.id != ''
-        env:
-          TASK: ${{ steps.card.outputs.id }}
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
-      - name: check_tdd.py
-        if: steps.card.outputs.id != ''
-        env:
-          TASK: ${{ steps.card.outputs.id }}
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
-
-  model:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # 冒烟跑一次穷举器；再重新生成向量、golden 日志、两张表，和仓库里的逐字节相同（没有改动、没有多出来的文件）。
-      - name: explore.py --quick
-        working-directory: model
-        run: python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"
-      - name: regenerate vectors, tables, golden logs
-        working-directory: model
-        run: |
-          python3 -I -B gen_vectors.py
-          python3 -I -B gen_tables.py
-          python3 -I -B gen_golden.py
-      - name: generated files are up to date
-        run: |
-          changed=$(git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated)
-          if [ -n "$changed" ]; then
-            echo "$changed"
-            git diff --stat -- crates/agent-kernel/tests/data docs/04-spec/_generated
-            echo "::error::files generated by model/ differ from the repository; rerun the generators (model/README.md) and commit the result"
-            exit 1
-          fi
-
-  offline:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: toolchain
-        run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
-          rustup run "$channel" rustc --version
-      # runner 的盘只有几十 GB；全工作区编测试（target/debug）曾把盘写满（链接器 bus error、测试报 No space left on device）。
-      # 先删掉镜像里用不到的预装目录，再把 dev/test 的调试信息关掉（下面跑测试时的 CARGO_PROFILE_DEV_DEBUG=0、CARGO_PROFILE_TEST_DEBUG=0）。
-      - name: free disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # 先在有网的时候把全部依赖的源码拿下来。
-      - name: cargo fetch
-        run: cargo fetch --locked
-      # 再在没有网的网络命名空间里跑全部测试：里面先把回环网卡打开（测试要监听 127.0.0.1:0），
-      # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
-      - name: cargo test without network
-        run: |
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' \
-            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
-
-  changes:
-    # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
-    # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
-    # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
-    # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      os: ${{ steps.detect.outputs.os }}
-    steps:
-      # PR 上检出的是 GitHub 造的合并提交，HEAD^1 是目标分支，git diff HEAD^1 HEAD 就是这个 PR 改的文件。
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: detect os-matrix paths
-        id: detect
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          REPO: ${{ github.repository }}
-        run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "not a pull_request: os=true"
-            echo "os=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          labels=$(gh pr view "$PR" --repo "$REPO" --json labels --jq '.labels[].name')
-          if printf '%s\n' "$labels" | grep -x os-matrix >/dev/null; then
-            echo "label os-matrix: os=true"
-            echo "os=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          hit=$(git diff --name-only HEAD^1 HEAD -- \
-            ':(glob)crates/*/src/**/os.rs' \
-            ':(glob)crates/*/src/**/os_*.rs' \
-            ':(glob)crates/*/tests/os_*.rs' \
-            ':(glob)crates/agent-std/src/env/**' \
-            ':(glob)crates/agent-std/src/store/**' \
-            ':(glob)crates/agent-std/src/ext/mcp/**' \
-            ':(glob)crates/agent-cli/src/os_signals.rs' \
-            ':(glob)install/**' \
-            ':(glob)tools/package.sh' \
-            ':(glob).github/workflows/**' \
-            ':(glob).cargo/config.toml' \
-            ':(glob)rust-toolchain.toml' \
-            ':(glob)Cargo.lock')
-          if [ -n "$hit" ]; then
-            echo "$hit"
-            echo "os=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "os=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  test:
-    name: test ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-    steps: &test_steps
+        shard: ${{ github.event_name == 'pull_request' && fromJSON('[0]') || fromJSON(inputs.shards || '[0, 1, 2, 3]') }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: toolchain
         run: |
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "::error::no channel found in rust-toolchain.toml"
-            exit 1
-          fi
-          rustup toolchain install "$channel" --profile minimal
+          rustup toolchain install "$channel" --profile minimal --component llvm-tools-preview
           rustup run "$channel" rustc --version
-      # MCP 的验收测试要 Python 3：先用 runner 自带的（没在真的 CI 上核过，缺了就在这里加 actions/setup-python）。
-      - name: python
-        run: python3 --version || python --version
-      # 盘不够时编 debug 和 perf 的 release 会报 No space left on device；先删掉镜像里用不到的预装目录。
-      - name: free disk space
-        if: runner.os == 'Linux'
-        run: |
-          df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-nextest@0.9.152
-      # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
-      # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
-      - name: cargo nextest (linux)
-        if: runner.os == 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
-      - name: cargo nextest (macos, windows)
-        if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
-      - name: check_required_tests.py
-        if: runner.os == 'Linux'
-        run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
-      # nextest 不跑文档里的测试，单独跑。
-      - name: cargo test --doc
-        run: cargo test --workspace --doc --locked
-      # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
-      - name: testkit_selfcheck
-        run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
-      - name: os_selfcheck
-        run: cargo test -p agent-runtime --test os_selfcheck --locked
-      - name: fake_server_selfcheck
-        run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
-
-      # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
-      # 前提：上面已经跑过测试，target/debug/openagent(.exe) 已经编好；这里不再编。
-
-      # 1) 打包。目标三元组用本机的（Linux 上是 gnu，不是 musl）。
-      - name: deploy smoke - package
-        shell: bash
+          key: probe205
+      - name: install cargo-llvm-cov
+        if: github.event_name == 'pull_request' || inputs.task == 'coverage'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-llvm-cov
+      - name: line coverage
+        if: github.event_name == 'pull_request' || inputs.task == 'coverage'
         run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
-          exe=openagent
-          case "$host" in *windows*) exe=openagent.exe ;; esac
-          if [ ! -f "target/debug/$exe" ]; then
-            echo "::error::target/debug/$exe not found; run cargo test (or cargo build) before the deploy smoke"
-            exit 1
-          fi
-          bash tools/package.sh "target/debug/$exe" "$host" "$RUNNER_TEMP/smoke-pkg"
-          echo "SMOKE_HOST=$host" >> "$GITHUB_ENV"
-
-      # 2) macOS、Linux：用 install.sh 从包装进临时目录，再跑 --version 和 doctor。
-      #    OPEN_AGENT_HOME 指到临时目录，doctor 不碰 runner 的主目录。
-      - name: deploy smoke - install and run (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
-          mkdir -p "$OPEN_AGENT_HOME"
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          "$RUNNER_TEMP/smoke-bin/openagent" --version
-          "$RUNNER_TEMP/smoke-bin/openagent" doctor
-
-      # 3) Windows：用 Windows PowerShell 5.1（powershell.exe）跑 install.ps1。
-      #    -NoModifyPath：PR 里不改 runner 的 PATH（改 PATH 那段在 release.yml 里测）。
-      - name: deploy smoke - install and run (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          New-Item -ItemType Directory -Force -Path $env:OPEN_AGENT_HOME | Out-Null
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $bin -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 failed' }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed' }
-          & (Join-Path $bin 'openagent.exe') doctor
-          if ($LASTEXITCODE -ne 0) { throw 'openagent doctor failed' }
-
-      # 4) Windows，照用户的方式再装一次：执行策略设成 Restricted（Windows 客户端机器的默认值），
-      #    安装脚本当作文本执行（和 irm | iex 一样，只是为了传参数写成 scriptblock），不用 -File、不用 Bypass。
-      #    Restricted 不许加载脚本模块（.psm1）：安装脚本要是用了来自脚本模块的命令，这一步会失败。
-      #    先确认生效的策略真是 Restricted（否则这一步测不到要测的东西，退出码 2）。
-      #    字符串里的 `$LASTEXITCODE 加了反引号：要的是子进程里的值，不是这里的。
-      - name: deploy smoke - install under Restricted policy (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin-restricted'
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $env:OPEN_AGENT_HOME = Join-Path $env:RUNNER_TEMP 'smoke-home'
-          powershell.exe -NoProfile -ExecutionPolicy Restricted -Command "if ((Get-ExecutionPolicy) -ne 'Restricted') { Write-Output 'effective execution policy is not Restricted'; exit 2 }; & ([scriptblock]::Create((Get-Content -Raw install\install.ps1))) -From '$pkg' -Dir '$bin' -NoModifyPath; exit `$LASTEXITCODE"
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under the Restricted execution policy failed (exit $LASTEXITCODE)" }
-          & (Join-Path $bin 'openagent.exe') --version
-          if ($LASTEXITCODE -ne 0) { throw 'openagent --version failed (Restricted install)' }
-
-      # 5) 坏包：翻转包里一个字节，核对 sha256 必须拒绝，退出 1，stderr 恰好一行。
-      - name: deploy smoke - checksum mismatch rejected (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          bad="$RUNNER_TEMP/smoke-pkg-bad"
-          rm -rf "$bad"
-          cp -R "$RUNNER_TEMP/smoke-pkg" "$bad"
-          python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); i=len(b)//2; b[i]=b[i]^0xff; open(p,"wb").write(b)' "$bad/openagent-$SMOKE_HOST.tar.gz"
-          rm -rf "$RUNNER_TEMP/smoke-bad-bin"
-          set +e
-          sh install/install.sh --from "$bad" --dir "$RUNNER_TEMP/smoke-bad-bin" 2>"$RUNNER_TEMP/smoke-bad.err" >/dev/null
-          code=$?
-          set -e
-          if [ "$code" -ne 1 ]; then
-            echo "::error::expected exit 1 for a bad checksum, got $code"
-            cat "$RUNNER_TEMP/smoke-bad.err"
-            exit 1
-          fi
-          if [ "$(wc -l < "$RUNNER_TEMP/smoke-bad.err")" -ne 1 ] || ! grep -q '^error: checksum mismatch for ' "$RUNNER_TEMP/smoke-bad.err"; then
-            echo "::error::expected one checksum mismatch line on stderr"
-            cat "$RUNNER_TEMP/smoke-bad.err"
-            exit 1
-          fi
-          if [ -e "$RUNNER_TEMP/smoke-bad-bin/openagent" ]; then
-            echo "::error::a bad package installed openagent"
-            exit 1
-          fi
-
-      - name: deploy smoke - checksum mismatch rejected (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $bad = Join-Path $env:RUNNER_TEMP 'smoke-pkg-bad'
-          if (Test-Path $bad) { Remove-Item -Recurse -Force $bad }
-          Copy-Item -Recurse -Path $pkg -Destination $bad
-          $zip = Join-Path $bad ("openagent-" + $env:SMOKE_HOST + ".zip")
-          $b = [IO.File]::ReadAllBytes($zip)
-          $i = [int]($b.Length / 2)
-          $b[$i] = $b[$i] -bxor 0xFF
-          [IO.File]::WriteAllBytes($zip, $b)
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bad-bin'
-          if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
-          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-bad.out'
-          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-bad.err'
-          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $bad, '-Dir', $bin, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-          $code = $proc.ExitCode
-          if ($code -ne 1) { throw "expected exit 1 for a bad checksum, got ${code}" }
-          $lines = @(Get-Content -LiteralPath $errFile)
-          if ($lines.Count -ne 1 -or -not $lines[0].StartsWith('error: checksum mismatch for')) {
-            throw "expected one checksum mismatch line on stderr, got: $($lines -join ' | ')"
-          }
-          if (Test-Path (Join-Path $bin 'openagent.exe')) { throw 'a bad package installed openagent.exe' }
-          exit 0
-
-      # 6) 已有同名文件：自己的程序能升级；外来的、符号链接、目录没 --force 都拒绝。
-      - name: deploy smoke - existing installs (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          export OPEN_AGENT_HOME="$RUNNER_TEMP/smoke-home"
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          version=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
-          case "$version" in
-            "openagent "*) ;;
-            *) echo "::error::version output does not start with openagent: $version"; exit 1 ;;
-          esac
-          foreign="$RUNNER_TEMP/smoke-foreign"
-          rm -rf "$foreign"
-          mkdir -p "$foreign"
-          script="$foreign/openagent"
-          printf '#!/bin/sh\necho "other 1.0"\n' > "$script"
-          chmod 755 "$script"
-          hash_file() {
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$1" | cut -d' ' -f1
-            else
-              shasum -a 256 "$1" | cut -d' ' -f1
-            fi
-          }
-          before=$(hash_file "$script")
-          set +e
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$foreign" 2>"$RUNNER_TEMP/smoke-foreign.err" >/dev/null
-          code=$?
-          set -e
-          if [ "$code" -ne 1 ] || ! grep -q 'is not this program' "$RUNNER_TEMP/smoke-foreign.err"; then
-            echo "::error::expected a foreign openagent to be rejected"
-            cat "$RUNNER_TEMP/smoke-foreign.err"
-            exit 1
-          fi
-          if [ "$(hash_file "$script")" != "$before" ]; then
-            echo "::error::foreign script was changed without --force"
-            exit 1
-          fi
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$foreign" --force
-          version=$("$foreign/openagent" --version)
-          case "$version" in
-            "openagent "*) ;;
-            *) echo "::error::forced install did not replace the foreign file: $version"; exit 1 ;;
-          esac
-          linkdir="$RUNNER_TEMP/smoke-link"
-          rm -rf "$linkdir"
-          mkdir -p "$linkdir"
-          touch "$linkdir/target"
-          ln -s target "$linkdir/openagent"
-          set +e
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$linkdir" 2>"$RUNNER_TEMP/smoke-link.err" >/dev/null
-          code=$?
-          set -e
-          if [ "$code" -ne 1 ] || ! grep -q 'is a symlink' "$RUNNER_TEMP/smoke-link.err"; then
-            echo "::error::expected a symlink openagent to be rejected"
-            cat "$RUNNER_TEMP/smoke-link.err"
-            exit 1
-          fi
-          if [ ! -L "$linkdir/openagent" ]; then
-            echo "::error::symlink was replaced without --force"
-            exit 1
-          fi
-          dirdir="$RUNNER_TEMP/smoke-dir"
-          rm -rf "$dirdir"
-          mkdir -p "$dirdir/openagent"
-          set +e
-          sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$dirdir" 2>"$RUNNER_TEMP/smoke-dir.err" >/dev/null
-          code=$?
-          set -e
-          if [ "$code" -ne 1 ] || ! grep -q 'is a directory' "$RUNNER_TEMP/smoke-dir.err"; then
-            echo "::error::expected a directory openagent to be rejected"
-            cat "$RUNNER_TEMP/smoke-dir.err"
-            exit 1
-          fi
-
-      - name: deploy smoke - existing installs (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $pkg = Join-Path $env:RUNNER_TEMP 'smoke-pkg'
-          $dir = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win'
-          if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-          New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          $exe = Join-Path $dir 'openagent.exe'
-          Copy-Item -LiteralPath 'C:\Windows\System32\hostname.exe' -Destination $exe
-          $beforeHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win.out'
-          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-foreign-win.err'
-          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $pkg, '-Dir', $dir, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-          $code = $proc.ExitCode
-          $text = Get-Content -LiteralPath $errFile -Raw
-          if ($code -ne 1 -or $null -eq $text -or -not ($text -match 'is not this program')) {
-            throw "expected a foreign openagent.exe to be rejected, got exit ${code}: $text"
-          }
-          $afterHash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-          if ($afterHash -ne $beforeHash) { throw 'foreign openagent.exe changed without -Force' }
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $dir -NoModifyPath -Force
-          if ($LASTEXITCODE -ne 0) { throw 'install.ps1 -Force failed' }
-          $version = (& (Join-Path $dir 'openagent.exe') --version | Out-String).Trim()
-          $versionCode = $LASTEXITCODE
-          if ($versionCode -ne 0 -or -not $version.StartsWith('openagent ')) {
-            throw "openagent.exe --version did not report openagent: $version"
-          }
-          $old = Join-Path $dir 'openagent.exe.old'
-          Set-Content -LiteralPath $old -Value 'marker-before-third-install'
-          $markerHash = (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From $pkg -Dir $dir -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'third install.ps1 failed' }
-          if (-not (Test-Path -LiteralPath $old)) { throw 'openagent.exe.old is missing after the third install' }
-          $oldHash = (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
-          if ($oldHash -eq $markerHash) { throw 'openagent.exe.old still has the marker text' }
-
-      # 7) 坏包覆盖已装的版本：安装失败，原来的版本照旧能用。
-      - name: deploy smoke - corrupt package keeps installed version (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          before=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
-          pkg="$RUNNER_TEMP/smoke-pkg-bad-old"
-          rm -rf "$pkg"
-          cp -R "$RUNNER_TEMP/smoke-pkg" "$pkg"
-          python3 -I -c 'import sys; p=sys.argv[1]; b=bytearray(open(p,"rb").read()); i=len(b)//2; b[i]=b[i]^0xff; open(p,"wb").write(b)' "$pkg/openagent-$SMOKE_HOST.tar.gz"
-          set +e
-          sh install/install.sh --from "$pkg" --dir "$RUNNER_TEMP/smoke-bin" 2>"$RUNNER_TEMP/smoke-corrupt.err" >/dev/null
-          code=$?
-          set -e
-          if [ "$code" -ne 1 ] || ! grep -q 'checksum mismatch for' "$RUNNER_TEMP/smoke-corrupt.err"; then
-            echo "::error::expected checksum mismatch when overwriting an installed version"
-            cat "$RUNNER_TEMP/smoke-corrupt.err"
-            exit 1
-          fi
-          after=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
-          if [ "$before" != "$after" ]; then
-            echo "::error::installed version changed after a corrupt package"
-            exit 1
-          fi
-
-      - name: deploy smoke - corrupt package keeps installed version (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $before = (& (Join-Path $bin 'openagent.exe') --version | Out-String)
-          $bad = Join-Path $env:RUNNER_TEMP 'smoke-pkg-bad-old'
-          if (Test-Path $bad) { Remove-Item -Recurse -Force $bad }
-          Copy-Item -Recurse -Path (Join-Path $env:RUNNER_TEMP 'smoke-pkg') -Destination $bad
-          $zip = Join-Path $bad ("openagent-" + $env:SMOKE_HOST + ".zip")
-          $b = [IO.File]::ReadAllBytes($zip)
-          $i = [int]($b.Length / 2)
-          $b[$i] = $b[$i] -bxor 0xFF
-          [IO.File]::WriteAllBytes($zip, $b)
-          $outFile = Join-Path $env:RUNNER_TEMP 'smoke-corrupt.out'
-          $errFile = Join-Path $env:RUNNER_TEMP 'smoke-corrupt.err'
-          $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'install\install.ps1', '-From', $bad, '-Dir', $bin, '-NoModifyPath') -Wait -PassThru -NoNewWindow -RedirectStandardOutput $outFile -RedirectStandardError $errFile
-          $code = $proc.ExitCode
-          $text = Get-Content -LiteralPath $errFile -Raw
-          if ($code -ne 1 -or $null -eq $text -or -not ($text -match 'checksum mismatch for')) {
-            throw "expected checksum mismatch when overwriting an installed version, got exit ${code}: $text"
-          }
-          $after = (& (Join-Path $bin 'openagent.exe') --version | Out-String)
-          if ($after -ne $before) { throw 'installed version changed after a corrupt package' }
-
-      # 8) 升级不动用户数据：HOME 和 OPEN_AGENT_HOME 都指到新目录，装完三个文件的 sha256 不变。
-      - name: deploy smoke - upgrade keeps user data (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          export OPEN_AGENT_TARGET="$SMOKE_HOST"
-          home="$RUNNER_TEMP/keep-user"
-          data="$home/.open-agent"
-          rm -rf "$home"
-          mkdir -p "$data/sessions/keep.blobs"
-          printf '%s' '# keep' > "$data/config.toml"
-          printf '%s' '{"events":[]}' > "$data/sessions/keep.jsonl"
-          printf '%s' 'blob' > "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000"
-          hash_file() {
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum "$1" | cut -d' ' -f1
-            else
-              shasum -a 256 "$1" | cut -d' ' -f1
-            fi
-          }
-          cfg_hash=$(hash_file "$data/config.toml")
-          jsonl_hash=$(hash_file "$data/sessions/keep.jsonl")
-          blob_hash=$(hash_file "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000")
-          HOME="$home" OPEN_AGENT_HOME="$data" sh install/install.sh --from "$RUNNER_TEMP/smoke-pkg" --dir "$RUNNER_TEMP/smoke-bin"
-          if [ ! -f "$data/config.toml" ] || [ "$(hash_file "$data/config.toml")" != "$cfg_hash" ]; then
-            echo "::error::user data changed: $data/config.toml"
-            exit 1
-          fi
-          if [ ! -f "$data/sessions/keep.jsonl" ] || [ "$(hash_file "$data/sessions/keep.jsonl")" != "$jsonl_hash" ]; then
-            echo "::error::user data changed: $data/sessions/keep.jsonl"
-            exit 1
-          fi
-          if [ ! -f "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000" ] || [ "$(hash_file "$data/sessions/keep.blobs/0000000000000000000000000000000000000000000000000000000000000000")" != "$blob_hash" ]; then
-            echo "::error::user data changed: $data/sessions/keep.blobs"
-            exit 1
-          fi
-
-      - name: deploy smoke - upgrade keeps user data (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $homeDir = Join-Path $env:RUNNER_TEMP 'keep-user'
-          $data = Join-Path $homeDir '.open-agent'
-          if (Test-Path $homeDir) { Remove-Item -Recurse -Force $homeDir }
-          $sessions = Join-Path $data 'sessions'
-          $blobs = Join-Path $sessions 'keep.blobs'
-          New-Item -ItemType Directory -Force -Path $blobs | Out-Null
-          $blobName = '0' * 64
-          $cfg = Join-Path $data 'config.toml'
-          $jsonl = Join-Path $sessions 'keep.jsonl'
-          $blob = Join-Path $blobs $blobName
-          [IO.File]::WriteAllText($cfg, '# keep')
-          [IO.File]::WriteAllText($jsonl, '{"events":[]}')
-          [IO.File]::WriteAllText($blob, 'blob')
-          $cfgHash = (Get-FileHash -LiteralPath $cfg -Algorithm SHA256).Hash
-          $jsonlHash = (Get-FileHash -LiteralPath $jsonl -Algorithm SHA256).Hash
-          $blobHash = (Get-FileHash -LiteralPath $blob -Algorithm SHA256).Hash
-          $env:USERPROFILE = $homeDir
-          $env:OPEN_AGENT_HOME = $data
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 -From (Join-Path $env:RUNNER_TEMP 'smoke-pkg') -Dir $bin -NoModifyPath
-          if ($LASTEXITCODE -ne 0) { throw 'upgrade install.ps1 failed' }
-          foreach ($pair in @(@($cfg, $cfgHash), @($jsonl, $jsonlHash), @($blob, $blobHash))) {
-            $path = $pair[0]
-            $hash = $pair[1]
-            if (-not (Test-Path -LiteralPath $path)) { throw "user data missing: $path" }
-            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $hash) { throw "user data changed: $path" }
-          }
-
-      # 9) 装好的程序真的能干活：用装进 smoke-bin 的二进制跑一遍 A1。
-      - name: deploy smoke - run A1 with installed binary (unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          version=$("$RUNNER_TEMP/smoke-bin/openagent" --version)
-          case "$version" in
-            "openagent "*) ;;
-            *) echo "::error::smoke-bin version does not start with openagent: $version"; exit 1 ;;
-          esac
-          OA_BIN="$RUNNER_TEMP/smoke-bin/openagent" cargo nextest run -p agent-cli --test a1_finish_task --locked
-
-      - name: deploy smoke - run A1 with installed binary (windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:RUNNER_TEMP 'smoke-bin'
-          $env:OA_BIN = Join-Path $bin 'openagent.exe'
-          $version = (& $env:OA_BIN --version | Out-String).Trim()
-          $code = $LASTEXITCODE
-          if ($code -ne 0 -or -not $version.StartsWith('openagent ')) {
-            throw "smoke-bin version does not start with openagent: $version"
-          }
-          cargo nextest run -p agent-cli --test a1_finish_task --locked
-          if ($LASTEXITCODE -ne 0) { throw 'a1_finish_task with the installed binary failed' }
-
-      # 性能报告（docs/04-spec/16-ci-and-gates.md#perf）：只在 Linux 上跑 quick 档，先只报数。
-      - name: perf
-        if: runner.os == 'Linux'
-        run: |
-          set -o pipefail
-          OA_PERF=quick cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt
-      - name: perf summary
-        if: always() && runner.os == 'Linux'
-        run: |
-          { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
-  # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
-  # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
-  test-macos:
-    needs: changes
-    name: test macos-15
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
-    runs-on: macos-15
-    timeout-minutes: 90
-    steps: *test_steps
-
-  test-windows:
-    needs: changes
-    name: test windows-2025
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
-    runs-on: windows-2025
-    timeout-minutes: 90
-    steps: *test_steps
-
-  cubic-review:
-    # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
-    # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
-    # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论
-    # `@cubic-dev-ai review this PR`，完成后只重跑本 job（不要重跑整套 CI）。
-    # 没有这一版的真实 Cubic 审查 / 额度用完 / 审查失败：都红，不许合并。
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-      checks: read
-    steps:
-      - name: require real Cubic review and triaged findings
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 -I - <<'PY'
-          import json, os, re, subprocess, sys, time
-
-          repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
-          BOT = "cubic-dev-ai[bot]"
-
-          def api(path):
-              r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)
-              if r.returncode != 0:
-                  print(r.stderr, file=sys.stderr)
-                  sys.exit(1)
-              pages = json.loads(r.stdout) if r.stdout.strip() else []
-              out = []
-              for page in pages:
-                  out.extend(page if isinstance(page, list) else [page])
-              return out
-
-          def api_one(path):
-              r = subprocess.run(["gh", "api", f"repos/{repo}/{path}"], capture_output=True, text=True)
-              if r.returncode != 0:
-                  print(r.stderr, file=sys.stderr)
-                  sys.exit(1)
-              return json.loads(r.stdout) if r.stdout.strip() else {}
-
-          def roots_for():
-              inline = api(f"pulls/{pr}/comments?per_page=100")
-              return [c for c in inline if (c.get("user") or {}).get("login") == BOT
-                      and c.get("in_reply_to_id") is None
-                      and (c.get("original_commit_id") == head or c.get("commit_id") == head)]
-
-          def untriaged_for(roots):
-              inline = api(f"pulls/{pr}/comments?per_page=100")
-              bad = []
-              for root in roots:
-                  replies = [c for c in inline if c.get("in_reply_to_id") == root.get("id")]
-                  if not any((x.get("user") or {}).get("login") not in (BOT, "cubic-dev-ai") for x in replies):
-                      bad.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
-              return bad
-
-          def find_review():
-              rev = None
-              for r in api(f"pulls/{pr}/reviews?per_page=100"):
-                  u = (r.get("user") or {}).get("login")
-                  body = (r.get("body") or "")
-                  low = body.lower()
-                  if u == BOT and r.get("commit_id") == head and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
-                      rev = r
-              return rev
-
-          deadline = time.time() + 45
-          review = None
-          settled_at = None
-          while time.time() < deadline:
-              review = find_review()
-              if review is not None:
-                  body = review.get("body") or ""
-                  m = re.search(r"(\d+)\s+issues?\s+found", body, re.I)
-                  expected = int(m.group(1)) if m else 0
-                  roots = roots_for()
-                  if settled_at is None:
-                      settled_at = time.time() + 15
-                      deadline = max(deadline, settled_at + 15)
-                  if time.time() >= settled_at:
-                      untriaged = untriaged_for(roots)
-                      missing = max(0, expected - len(roots))
-                      if missing == 0 and not untriaged:
-                          print("Cubic 真实审查已完成；这一版没有未处理的 Cubic 行内发现。")
-                          sys.exit(0)
-              else:
-                  checks = api_one(f"commits/{head}/check-runs?per_page=100").get("check_runs", [])
-                  latest = None
-                  for c in checks:
-                      if (c.get("app") or {}).get("slug") == "cubic-dev-ai" and c.get("status") == "completed":
-                          if latest is None or c.get("id", 0) > latest.get("id", 0):
-                              latest = c
-                  if latest is not None and latest.get("conclusion") in ("failure", "cancelled", "timed_out"):
-                      out = latest.get("output") or {}
-                      text = (out.get("text") or "") + (out.get("summary") or "")
-                      print("::error::Cubic 没有在这一版上完成审查：\n" + text)
-                      sys.exit(1)
-              time.sleep(15)
-
-          if review is None:
-              print(f"::error::这一版（{head}）还没有 Cubic 真实审查。请先在 12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。")
-              sys.exit(1)
-
-          body = review.get("body") or ""
-          m = re.search(r"(\d+)\s+issues?\s+found", body, re.I)
-          expected = int(m.group(1)) if m else 0
-          roots = roots_for()
-          untriaged = untriaged_for(roots)
-          missing = max(0, expected - len(roots))
-          if missing:
-              print(f"::error::Cubic 审查说发现了问题，但这一版只看到 {expected - missing}/{expected} 条行内评论，继续等或重跑。")
-          if untriaged:
-              print("::error::这一版上还有没处理的 Cubic 行内评论：" + ", ".join(untriaged))
-          print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
-          sys.exit(1)
+          cargo llvm-cov --workspace --all-features --locked --json --output-path cov.json
+          python3 -I - <<'PY' | tee cov-report.txt
+          import json
+          d = json.load(open("cov.json"))
+          data = d["data"][0]
+          files = [f for f in data["files"]
+                   if f["filename"].startswith("crates/") and "/src/" in f["filename"]]
+          total_l = sum(f["summary"]["lines"]["count"] for f in files)
+          cover_l = sum(f["summary"]["lines"]["covered"] for f in files)
+          print(f"TOTAL files={len(files)} lines={total_l} covered={cover_l} percent={cover_l*100.0/max(total_l,1):.1f}")
+          rows = []
+          lines_out = []
+          for f in sorted(files, key=lambda x: x["filename"]):
+              s = f["summary"]["lines"]
+              rows.append((f["filename"], s["covered"], s["count"], s["percent"]))
+              per = {}
+              for seg in f.get("segments", []):
+                  line, col, count, hasc, is_entry, is_gap = seg[:6]
+                  if not hasc or not is_entry or line <= 0:
+                      continue
+                  per[line] = max(per.get(line, 0), count)
+              unc = sorted(ln for ln, c in per.items() if c == 0)
+              if unc:
+                  lines_out.append((f["filename"], unc))
+          for fn, cov, cnt, pct in sorted(rows, key=lambda r: (r[3], r[0])):
+              print(f"FILE {fn} {cov}/{cnt} {pct:.1f}%")
+          print("=== uncovered lines (crates/*/src) ===")
+          for fn, unc in lines_out:
+              ranges = []
+              start = prev = unc[0]
+              for ln in unc[1:]:
+                  if ln == prev + 1:
+                      prev = ln
+                      continue
+                  ranges.append(str(start) if start == prev else f"{start}-{prev}")
+                  start = prev = ln
+              ranges.append(str(start) if start == prev else f"{start}-{prev}")
+              print(f"UNCOVERED {fn} {','.join(ranges)}")
           PY
+          {
+            echo '```'
+            head -5 cov-report.txt
+            echo '```'
+            echo '### 未覆盖行'
+            echo '```'
+            grep '^UNCOVERED' cov-report.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: install cargo-mutants
+        if: github.event_name == 'workflow_dispatch' && inputs.task == 'mutants'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants
+      - name: mutants group ${{ inputs.group }} shard ${{ matrix.shard }}
+        if: github.event_name == 'workflow_dispatch' && inputs.task == 'mutants'
+        run: |
+          case "${{ inputs.group }}" in
+            1)
+              files='-f crates/agent-kernel/src/decide -f crates/agent-kernel/src/evolve.rs -f crates/agent-kernel/src/view.rs'
+              ;;
+            2)
+              files='-f crates/agent-runtime/src/driver.rs -f crates/agent-runtime/src/effects/gate.rs'
+              ;;
+            3)
+              files='-f crates/agent-std/src/store/jsonl_blobs.rs -f crates/agent-std/src/store/jsonl_line.rs -f crates/agent-std/src/store/jsonl_log.rs'
+              ;;
+            4)
+              files='-f crates/agent-kernel/src -f crates/agent-runtime/src -e crates/agent-kernel/src/decide -e crates/agent-kernel/src/evolve.rs -e crates/agent-kernel/src/view.rs -e crates/agent-runtime/src/driver.rs -e crates/agent-runtime/src/effects/gate.rs'
+              ;;
+            *)
+              echo "unknown group: ${{ inputs.group }}"
+              exit 1
+              ;;
+          esac
+          set +e
+          cargo mutants --all-features --timeout 60 --baseline=skip --shard "${{ matrix.shard }}/4" --cargo-arg=--locked $files --output mutants.out
+          rc=$?
+          echo "cargo-mutants exit=$rc"
+          python3 -I - <<'PY' | tee mutants-report.txt
+          import json, os
+          p = "mutants.out/outcomes.json"
+          if not os.path.exists(p):
+              print("NO outcomes.json")
+              raise SystemExit(0)
+          d = json.load(open(p))
+          o = d.get("outcomes", {})
+          for k in ("caught", "missed", "timeout", "unviable"):
+              print(f"COUNT {k} {len(o.get(k, []))}")
+          for m in o.get("missed", []):
+              print(f"MISSED {m.get('name', m)}")
+          for m in o.get("timeout", []):
+              print(f"TIMEOUT {m.get('name', m)}")
+          PY
+          {
+            echo '```'
+            cat mutants-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: upload artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: probe205-${{ inputs.task || 'coverage' }}-g${{ inputs.group || '0' }}-s${{ matrix.shard }}
+          path: |
+            cov.json
+            cov-report.txt
+            mutants.out/outcomes.json
+            mutants.out/missed.txt
+            mutants.out/timeout.txt
+            mutants.out/mutants.json
+            mutants-report.txt
+          if-no-files-found: ignore
