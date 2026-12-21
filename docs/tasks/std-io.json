@@ -1116,10 +1116,22 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_190",
-     "given": "这张卡的逐条用例写在 issue #190 里",
-     "when": "做 #190 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "quota_concurrent_puts",
+     "given": "JsonlStore::new(<T>, 100, 8)，create(s1)，先 put_blob(s1, b\"ab\", meta()) 成功（已用 2 字节）",
+     "when": "tokio::join! 同时 put_blob(s1, b\"11111\")、put_blob(s1, b\"22222\")、put_blob(s1, b\"33333\")（各 5 字节）",
+     "then": "三个结果里恰好一个 Ok（2 + 5 放得下，2 + 5 + 5 超过 8）；每个 Err 都是 Err(StoreError::BlobQuota{limit: 8})"
+    },
+    {
+     "name": "missing_and_tampered",
+     "given": "s1 存好 hello；把 <T>/s1.blobs/<hello 的 hash> 改写成同长的 jello，get 读回 Gone(NotKept)",
+     "when": "再 put_blob(s1, b\"hello\", meta())，紧接着 get_blob(s1, &hello, None)",
+     "then": "put 成功返回 hello 的引用；get 读回 BlobRead::Bytes(b\"hello\".to_vec())（损坏的同长块被覆盖修好）"
+    },
+    {
+     "name": "same_content_concurrent_puts",
+     "given": "JsonlStore::new(<T>, 100, 5)，create(s1)",
+     "when": "tokio::join! 同时 put_blob(s1, b\"hello\", meta()) 两次；再 put_blob(s1, b\"x\", meta())",
+     "then": "两次都是 Ok 且返回同一个引用；<T>/s1.blobs 下名字不以 .tmp- 开头的文件只有一个、长度是 5；再存的 1 字节是 Err(StoreError::BlobQuota{limit: 5})"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test store_blobs",

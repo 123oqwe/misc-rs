@@ -165,6 +165,73 @@ async fn quota() {
 }
 
 #[tokio::test]
+async fn quota_concurrent_puts() {
+    let temp = TempDir::new("quota-concurrent");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let store = JsonlStore::new(dir.clone(), 100, 8);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    store.put_blob(&s1, b"ab", meta()).await.expect("put ab");
+    let (first, second, third) = tokio::join!(
+        store.put_blob(&s1, b"11111", meta()),
+        store.put_blob(&s1, b"22222", meta()),
+        store.put_blob(&s1, b"33333", meta()),
+    );
+    let stored = [first.is_ok(), second.is_ok(), third.is_ok()]
+        .iter()
+        .filter(|ok| **ok)
+        .count();
+    assert_eq!(stored, 1, "2 + 5 fits the quota of 8, 2 + 5 + 5 does not");
+    for result in [first, second, third] {
+        if let Err(error) = result {
+            assert!(
+                matches!(error, StoreError::BlobQuota { limit: 8 }),
+                "every failed concurrent put is BlobQuota {{ limit: 8 }}, got {error:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn same_content_concurrent_puts() {
+    let temp = TempDir::new("same-content-concurrent");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let store = JsonlStore::new(dir.clone(), 100, 5);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let (first, second) = tokio::join!(
+        store.put_blob(&s1, b"hello", meta()),
+        store.put_blob(&s1, b"hello", meta()),
+    );
+    let first = first.expect("first hello");
+    let second = second.expect("second hello");
+    assert_eq!(first, second, "both puts return the same reference");
+    let files: Vec<_> = fs::read_dir(blob_dir(&dir, &s1))
+        .expect("read the blobs dir")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| !name.starts_with(".tmp-"))
+        })
+        .collect();
+    assert_eq!(files.len(), 1, "one stored blob");
+    assert_eq!(
+        fs::metadata(&files[0]).expect("metadata").len(),
+        5,
+        "the stored blob is 5 bytes"
+    );
+    assert!(
+        matches!(
+            store.put_blob(&s1, b"x", meta()).await,
+            Err(StoreError::BlobQuota { limit: 5 })
+        ),
+        "5 + 1 exceeds the quota of 5"
+    );
+}
+
+#[tokio::test]
 async fn missing_and_tampered() {
     let temp = TempDir::new("missing-tampered");
     let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
@@ -190,6 +257,15 @@ async fn missing_and_tampered() {
         store.get_blob(&s1, &hello, None).await.expect("get hello"),
         BlobRead::Gone(GoneReason::NotKept),
         "a mismatched sha256 reads Gone"
+    );
+    store
+        .put_blob(&s1, b"hello", meta())
+        .await
+        .expect("put hello again replaces the tampered blob");
+    assert_eq!(
+        store.get_blob(&s1, &hello, None).await.expect("get hello"),
+        BlobRead::Bytes(b"hello".to_vec()),
+        "re-putting hello repairs the tampered blob"
     );
 }
 

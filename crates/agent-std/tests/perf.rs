@@ -308,11 +308,15 @@ async fn store_put_blob_vs_count() {
         .count();
     assert_eq!(stored, blobs as usize);
     let tail_start = lat.len() - 100;
+    let first = avg_ms(&lat[..100]);
+    let last = avg_ms(&lat[tail_start..]);
     println!(
-        "PERF store.put_blob blobs={blobs} avg_first100_ms={:.3} avg_last100_ms={:.3} total_s={:.2}",
-        avg_ms(&lat[..100]),
-        avg_ms(&lat[tail_start..]),
+        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} total_s={:.2}",
         lat.iter().sum::<Duration>().as_secs_f64()
+    );
+    assert!(
+        last / first < 2.0,
+        "last-100 average {last:.3} ms should stay under 2x first-100 average {first:.3} ms"
     );
 }
 
