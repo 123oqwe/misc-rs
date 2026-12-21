@@ -158,6 +158,11 @@ impl Feed {
         self.stopping
     }
 
+    /// 这一次等待里收到过停止信号没有（`send`、`resume`、`cancel` 开头清零，等 `Settled` 收到信号时置 true）。
+    pub fn signaled_in_last_wait(&self) -> bool {
+        self.stopping
+    }
+
     /// 往哪儿写：一次性、交互的提示和批准提示都经它写。
     pub fn sink(&mut self) -> &mut Sink {
         &mut self.sink

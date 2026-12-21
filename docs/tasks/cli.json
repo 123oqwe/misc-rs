@@ -1581,6 +1581,18 @@
      "given": "HumanPrinter::new()；收到的增量是 Xhe answer，随后 AssistantMessage（文字 The answer is 42.）",
      "when": "对这两条更新依次调 printer.print，把返回的 Some 文字按顺序拼起来",
      "then": "屏幕里换了一行、有一行 [full text]，其后是完整全文 The answer is 42.；去掉 [full text] 那一行后完整文字只出现一次"
+    },
+    {
+     "name": "signal_during_send_resets_between_waits",
+     "given": "进程内 Feed：FakeProvider 脚本四条 text_reply；扩展 slow 是 FixtureExt 的 hang: [HookPoint::OnEvent]，[ext.slow] timeout_ms = 2000；os_feed_signals.rs 第一行 #![cfg(unix)]",
+     "when": "第一次 send 期间（200 毫秒后）对自己发 kill -INT；第二次 send 不发信号；第三次 send 期间再发一次 kill -INT",
+     "then": "第二次 send 之后 !feed.signaled_in_last_wait() 成立（修之前是 true，红）；第三次 send 之后 feed.signaled_in_last_wait() 为 true"
+    },
+    {
+     "name": "stdin_read_error_is_reported",
+     "given": "临时环境写好 models.toml、config.toml；子进程的 stdin 是 Stdio::from(File::open(env.work))（一个目录）",
+     "when": "起 openagent（不带参数，交互模式）等它退出",
+     "then": "退出码 1；stderr 最后一行以 openagent: cannot read input: 开头"
     }
    ],
    "red_cmd": "cargo test -p agent-cli",
