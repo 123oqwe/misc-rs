@@ -17,7 +17,11 @@ case "$mode" in
     printf 'ok\n' >> .build.log
     ;;
   *)
-    printf 'error: missing --mode (use fast or safe)\n'
+    if [ -z "$mode" ]; then
+      printf 'error: missing --mode (use fast or safe)\n'
+    else
+      printf 'invalid mode: %s (use fast or safe)\n' "$mode"
+    fi
     printf 'fail\n' >> .build.log
     exit 1
     ;;
