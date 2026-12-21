@@ -1668,7 +1668,7 @@ pub(crate) async fn read_dir(path: &Path) -> Result<Vec<DirEntry>, EnvError> {
 
 ## 6 起进程 {#env-exec}
 
-结论：`Shell` 命令用 `LocalEnv::new` 找到的 shell 的绝对路径加 `-c` 起，`Program` 先 `os::find_program`。子进程放进新的进程组（Unix）或作业对象（Windows），环境变量只给白名单。输出边读边交给 `out`（不丢，有背压），同时采集：留头 `capture_head_bytes`、留尾 `capture_tail_bytes`（默认各 1048576 字节），中间丢掉，记总字节数。领头的进程一退出命令就算结束，组里剩下的一并杀掉；超时、取消、任务被丢掉时也整组杀。
+结论：`Shell` 命令用 `LocalEnv::new` 找到的 shell 的绝对路径加 `-c` 起，`Program` 先 `os::find_program`。子进程放进新的进程组（Unix）或作业对象（Windows），环境变量只给白名单。输出边读边交给 `out`（不丢，有背压），超时、取消之后不再等接收方，同时采集：留头 `capture_head_bytes`、留尾 `capture_tail_bytes`（默认各 1048576 字节），中间丢掉，记总字节数。领头的进程一退出命令就算结束，组里剩下的一并杀掉；超时、取消、任务被丢掉时也整组杀。
 
 <!-- include: crates/agent-std/src/env/local_exec.rs -->
 ```rust
@@ -1709,12 +1709,16 @@ pub(crate) async fn exec(
 3. 环境变量：`std::env::vars_os()` 里名字是合法 UTF-8、且 `os::env_allowed(名字, <env.pass_env 加 spec.pass_env>)` 为真的，原样传；别的一律不传（先清空再设）。
 4. `os_spawn::spawn_tree(程序, 参数, 目录, 环境变量)`；出错 → `Spawn{message: "<程序的 os::display_path>: <io::Error 的 to_string()>"}`。
 5. 标准输入：`spec.stdin` 是 `None` → 立刻关掉子进程的 stdin（空输入）。是 `Some(rx)` → 另起一个任务，把收到的每段 `write_all` 加 `flush` 进 stdin；`rx` 关了（发送端都丢了）就关 stdin；写失败就停。
-6. 同时做下面几件事（`tokio::select!` 循环），直到领头的进程结束或被杀：
-   - 读 stdout、stderr，每次最多 8192 字节。读到的一段先 `out.output(Stdout 或 Stderr, 这段).await`（满了就等），再进采集。
+6. 同时做下面几件事（`tokio::select!` 循环，`biased`：取消和截止时间那两支排在前面），直到领头的进程结束或被杀：
+   - 读 stdout、stderr，每次最多 8192 字节。读到的一段交给 `out.output(Stdout 或 Stderr, 这段)`（满了就等），同时等取消和截止时间：交给接收方了、取消到了、截止时间到了，哪一边先到按哪一边；这段不论哪一边先到都进采集（等发送被打断时只是不再交给接收方）。
    - 等领头的进程（`ProcessTree::wait_leader`，只等它，不等整组）。
-   - `cancel.cancelled()` → 记 `cancelled = true`，`kill_tree()`。
-   - `spec.timeout_ms` 是 `Some(t)` 时 `tokio::time::sleep(t 毫秒)` → 记 `timed_out = true`，`kill_tree()`。
-7. 领头的进程结束以后：`kill_tree()`（组里还活着的一并杀掉，已经没有进程也不算错）；再把两个管道读到结束，最多等 1000 毫秒，过了就不读了（逃出进程组的进程还拿着管道时不会挂住）。停掉第 5 步的任务。
+   - 截止时间或取消到了（不论是在等的哪一支里到的，数据块那一支也算）：先对领头进程做一次非阻塞的 `try_wait`（`wait_leader` 加 0 毫秒超时）。已经退出 → 用它的真实退出码，`timed_out` 和 `cancelled` 都是 false；还没退出 → 记下是 `timed_out` 还是 `cancelled`，`kill_tree()`，结束循环。
+7. 领头的进程结束以后：
+   - `kill_tree()`（组里还活着的一并杀掉，已经没有进程也不算错）；领头的还没退出（超时、取消杀掉的那两支）→ 最多等 `KILL_WAIT_MS`（1000 毫秒）等它退出（回收它），过了就不等了。
+   - 再把两个管道排空：
+     - 命令自己退出（没超时、没取消）：已经读到的块全部送给接收方，不设时限（接收方慢也等，不丢）；只在等下一块（含等管道 EOF）时最多等 1000 毫秒，过了就不读了（逃出进程组的进程还拿着管道时不会挂住）。这段等待同时等 `cancel.cancelled()`，取消到了就转成下一小条。
+     - 超时或取消之后（含上面取消到了转过来的）：不再等接收方，每块都进采集（`total_bytes` 照算），给接收方只试送一次（`out.output` 和立即就绪的空 future 放在同一个 `select!` 里），送不进就不送；整个排空最多等 1000 毫秒。
+   - 停掉第 5 步的任务。
 8. 采集（按到达顺序，两路合在一起）：`total_bytes` 加上这段的长度；先往 `head` 里放，放满 `capture_head_bytes` 为止；剩下的放进 `tail`，`tail` 只留最后 `capture_tail_bytes` 字节（前面的丢掉）。总量没超过 `capture_head_bytes` 时 `tail` 是空的。
 9. 退出码：`timed_out` 或 `cancelled` → `None`；否则 `ExitStatus::code()`（被信号杀掉时没有）。
 10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。文件不在或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。只记在内存里，进程重启后回到根目录。

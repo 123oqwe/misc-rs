@@ -88,7 +88,9 @@ impl Tool for BashTool {
                 .saturating_sub(status.output.head.len() as u64)
                 .saturating_sub(status.output.tail.len() as u64);
             if omitted == 0 {
-                format!("{head}{tail}")
+                let mut all = status.output.head.clone();
+                all.extend_from_slice(&status.output.tail);
+                String::from_utf8_lossy(&all).into_owned()
             } else {
                 format!(
                     "{head}\n[output capture limit: {omitted} of {} bytes omitted]\n{tail}",

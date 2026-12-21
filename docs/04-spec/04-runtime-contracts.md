@@ -389,7 +389,7 @@ pub trait Env: Send + Sync {
     /// 返回规范路径；出了根目录就报错，除非是只读根且 `access = Read`（R14、G5）。
     fn resolve(&self, path: &str, access: Access) -> Result<PathBuf, EnvError>;
 
-    /// 起一个进程，输出边跑边交给 `out`（按值传，R1；不丢，满了就等），跑完返回状态；超时或取消时整组杀掉（STD2、D5）。
+    /// 起一个进程，输出边跑边交给 `out`（按值传，R1；不丢，满了就等），跑完返回状态；超时或取消时整组杀掉（STD2、D5）。超时、取消之后不再等接收方。
     async fn exec(
         &self,
         spec: ExecSpec,

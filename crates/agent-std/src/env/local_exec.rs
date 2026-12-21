@@ -14,12 +14,16 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use super::local::LocalEnv;
+use super::os_spawn::ProcessTree;
 
 /// 每次读管道最多读多少字节。
 const READ_CHUNK: usize = 8192;
 
 /// 领头进程结束后，再把两个管道读到结束最多等多久（毫秒）。
 const PIPE_DRAIN_TIMEOUT_MS: u64 = 1000;
+
+/// 杀掉领头进程之后，最多等它退出多久（毫秒）。
+const KILL_WAIT_MS: u64 = 1000;
 
 /// 探针文件名的进程内序号。
 static PROBE_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -118,15 +122,26 @@ pub(crate) async fn exec(
     let mut timed_out = false;
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut wait_error: Option<std::io::Error> = None;
-    let timeout_deadline =
-        timeout_ms.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
+    let deadline = timeout_ms.map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
 
     loop {
-        let mut escalate = false;
+        let mut cancel_now = false;
+        let mut timeout_now = false;
         tokio::select! {
+            biased;
+            _ = cancel.cancelled() => cancel_now = true,
+            _ = wait_for_timeout(deadline) => timeout_now = true,
             chunk = chunk_rx.recv(), if chunks_open => {
                 match chunk {
-                    Some((stream, bytes)) => deliver(&out, &mut capture, stream, bytes).await,
+                    Some((stream, bytes)) => {
+                        let delivered =
+                            deliver(&out, &mut capture, stream, bytes, &cancel, deadline).await;
+                        match delivered {
+                            DeliverOutcome::Done => {}
+                            DeliverOutcome::Cancelled => cancel_now = true,
+                            DeliverOutcome::TimedOut => timeout_now = true,
+                        }
+                    }
                     None => chunks_open = false,
                 }
             }
@@ -136,31 +151,69 @@ pub(crate) async fn exec(
                     Err(error) => wait_error = Some(error),
                 }
             }
-            _ = cancel.cancelled(), if !cancelled => {
-                cancelled = true;
-                escalate = true;
-            }
-            _ = wait_for_timeout(timeout_deadline), if !timed_out => {
-                timed_out = true;
-                escalate = true;
-            }
         }
         if exit_status.is_some() || wait_error.is_some() {
             break;
         }
-        if escalate {
+        if cancel_now || timeout_now {
+            // 截止或取消到了以后，先对领头进程做一次非阻塞的 try_wait；已经退出就记真实退出码。
+            if let Some(result) = try_wait_leader(&mut tree).await {
+                match result {
+                    Ok(status) => exit_status = Some(status),
+                    Err(error) => wait_error = Some(error),
+                }
+                break;
+            }
+            cancelled = cancel_now;
+            timed_out = timeout_now;
             tree.kill_tree();
             break;
         }
     }
 
     tree.kill_tree();
-    let drain = async {
-        while let Some((stream, bytes)) = chunk_rx.recv().await {
-            deliver(&out, &mut capture, stream, bytes).await;
+    if exit_status.is_none() && wait_error.is_none() {
+        let limit = Duration::from_millis(KILL_WAIT_MS);
+        if let Ok(result) = tokio::time::timeout(limit, tree.wait_leader()).await {
+            match result {
+                Ok(status) => exit_status = Some(status),
+                Err(error) => wait_error = Some(error),
+            }
         }
-    };
-    let _ = tokio::time::timeout(Duration::from_millis(PIPE_DRAIN_TIMEOUT_MS), drain).await;
+    }
+    if timed_out || cancelled {
+        drain_after_stop(&out, &mut capture, &mut chunk_rx).await;
+    } else {
+        let mut switched = false;
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    switched = true;
+                    None
+                }
+                chunk = next_chunk(&mut chunk_rx) => chunk,
+            };
+            match next {
+                Some((stream, bytes)) => {
+                    let sent = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => false,
+                        _ = out.output(stream, bytes.clone()) => true,
+                    };
+                    capture.push(&bytes);
+                    if !sent {
+                        switched = true;
+                        break;
+                    }
+                }
+                None => break,
+            }
+        }
+        if switched {
+            drain_after_stop(&out, &mut capture, &mut chunk_rx).await;
+        }
+    }
     for handle in [stdout_task, stderr_task].into_iter().flatten() {
         handle.abort();
         let _ = handle.await;
@@ -226,10 +279,73 @@ fn wrap_shell_command(command: &str, probe: &Path) -> String {
     )
 }
 
-/// 一边读一边把片段交给 `out`，同时按到达顺序进采集。
-async fn deliver(out: &OutputSink, capture: &mut Capture, stream: OutputStream, bytes: Vec<u8>) {
-    out.output(stream, bytes.clone()).await;
+/// 交一段输出时被打断的原因。
+enum DeliverOutcome {
+    /// 交给接收方了。
+    Done,
+    /// 等接收方的时候取消到了。
+    Cancelled,
+    /// 等接收方的时候截止时间到了。
+    TimedOut,
+}
+
+/// 把一段交给 `out`（满了就等），同时等取消和截止时间；这块总进采集。返回哪一边先到。
+async fn deliver(
+    out: &OutputSink,
+    capture: &mut Capture,
+    stream: OutputStream,
+    bytes: Vec<u8>,
+    cancel: &CancelToken,
+    deadline: Option<tokio::time::Instant>,
+) -> DeliverOutcome {
+    let outcome = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => DeliverOutcome::Cancelled,
+        _ = wait_for_timeout(deadline) => DeliverOutcome::TimedOut,
+        _ = out.output(stream, bytes.clone()) => DeliverOutcome::Done,
+    };
     capture.push(&bytes);
+    outcome
+}
+
+/// 等下一块，最多等 `PIPE_DRAIN_TIMEOUT_MS`；到时间或流结束给 `None`。
+async fn next_chunk(
+    chunk_rx: &mut mpsc::Receiver<(OutputStream, Vec<u8>)>,
+) -> Option<(OutputStream, Vec<u8>)> {
+    let limit = Duration::from_millis(PIPE_DRAIN_TIMEOUT_MS);
+    tokio::time::timeout(limit, chunk_rx.recv())
+        .await
+        .ok()
+        .flatten()
+}
+
+/// 非阻塞地看领头进程：已经退出给 `Some(结果)`，还在跑给 `None`。
+async fn try_wait_leader(
+    tree: &mut ProcessTree,
+) -> Option<std::io::Result<std::process::ExitStatus>> {
+    match tokio::time::timeout(Duration::ZERO, tree.wait_leader()).await {
+        Ok(result) => Some(result),
+        Err(_) => None,
+    }
+}
+
+/// 超时或取消之后的排空：不再等接收方，每块只试送一次，送不进就不送；总时长受 `PIPE_DRAIN_TIMEOUT_MS` 限制。
+async fn drain_after_stop(
+    out: &OutputSink,
+    capture: &mut Capture,
+    chunk_rx: &mut mpsc::Receiver<(OutputStream, Vec<u8>)>,
+) {
+    let drain = async {
+        while let Some((stream, bytes)) = chunk_rx.recv().await {
+            tokio::select! {
+                biased;
+                _ = out.output(stream, bytes.clone()) => {}
+                _ = std::future::ready(()) => {}
+            }
+            capture.push(&bytes);
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(PIPE_DRAIN_TIMEOUT_MS), drain).await;
 }
 
 /// 从管道读最多 `READ_CHUNK` 字节，交给 `chunk_tx`。
