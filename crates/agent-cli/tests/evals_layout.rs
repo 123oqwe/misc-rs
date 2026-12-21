@@ -22,15 +22,20 @@ fn read_stripped(path: &Path) -> String {
     fs::read_to_string(path).unwrap().replace('\r', "")
 }
 
-/// `evals/basic/` 下的题目目录名，按名字排序。
-fn task_dirs() -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(basic_dir())
+/// 给出 root 下的题目目录名，按名字排序。
+fn task_dirs_in(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| basic_dir().join(name).is_dir())
+        .filter(|name| root.join(name).is_dir())
         .collect();
     names.sort();
     names
+}
+
+/// `evals/basic/` 下的题目目录名，按名字排序。
+fn task_dirs() -> Vec<String> {
+    task_dirs_in(&basic_dir())
 }
 
 /// 20 道题的名字，按名字排序。
@@ -127,15 +132,28 @@ fn assert_check_sh(path: &Path, label: &str) {
     assert!(!text.contains("wget"), "{label}: check.sh contains wget");
 }
 
-/// `evals/scenarios/` 下的题目目录名，按名字排序。
-fn scenario_dirs() -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(scenarios_dir())
+/// 检查题目目录的条目只有 `task.md`、`check.sh`、`files`，且前两个一定在。
+fn assert_task_entries(dir: &Path, label: &str) -> Vec<String> {
+    let mut entries: Vec<String> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| scenarios_dir().join(name).is_dir())
         .collect();
-    names.sort();
-    names
+    entries.sort();
+    for entry in &entries {
+        assert!(
+            entry == "task.md" || entry == "check.sh" || entry == "files",
+            "{label}: unexpected entry {entry:?}"
+        );
+    }
+    assert!(
+        entries.iter().any(|e| e == "task.md"),
+        "{label}: no task.md"
+    );
+    assert!(
+        entries.iter().any(|e| e == "check.sh"),
+        "{label}: no check.sh"
+    );
+    entries
 }
 
 /// 第 1 部分的 6 道题的名字，按名字排序。
@@ -155,28 +173,11 @@ fn twenty_tasks() {
 
 #[test]
 fn scenarios_layout() {
-    assert_eq!(scenario_dirs(), SCENARIOS);
+    assert_eq!(task_dirs_in(&scenarios_dir()), SCENARIOS);
     for name in SCENARIOS {
         let dir = scenarios_dir().join(name);
-        let mut entries: Vec<String> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        entries.sort();
-        for entry in &entries {
-            assert!(
-                entry == "task.md" || entry == "check.sh" || entry == "files",
-                "scenario {name}: unexpected entry {entry:?}"
-            );
-        }
-        assert!(
-            entries.iter().any(|e| e == "task.md"),
-            "scenario {name}: no task.md"
-        );
-        assert!(
-            entries.iter().any(|e| e == "check.sh"),
-            "scenario {name}: no check.sh"
-        );
+        let label = format!("scenario {name}");
+        let entries = assert_task_entries(&dir, &label);
         assert!(
             entries.iter().any(|e| e == "files"),
             "scenario {name}: no files"
@@ -185,8 +186,6 @@ fn scenarios_layout() {
             has_file_recursive(&dir.join("files")),
             "scenario {name}: files/ has no file"
         );
-
-        let label = format!("scenario {name}");
         assert_task_md_one_line(&dir.join("task.md"), &label);
         assert_check_sh(&dir.join("check.sh"), &label);
     }
@@ -197,25 +196,7 @@ fn task_dir_entries() {
     let mut with_files: Vec<&str> = Vec::new();
     for name in TASKS {
         let dir = basic_dir().join(name);
-        let mut entries: Vec<String> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        entries.sort();
-        for entry in &entries {
-            assert!(
-                entry == "task.md" || entry == "check.sh" || entry == "files",
-                "task {name}: unexpected entry {entry:?}"
-            );
-        }
-        assert!(
-            entries.iter().any(|e| e == "task.md"),
-            "task {name}: no task.md"
-        );
-        assert!(
-            entries.iter().any(|e| e == "check.sh"),
-            "task {name}: no check.sh"
-        );
+        let entries = assert_task_entries(&dir, &format!("task {name}"));
         if entries.iter().any(|e| e == "files") {
             with_files.push(name);
         }

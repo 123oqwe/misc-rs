@@ -37,6 +37,14 @@ calls = [
     )
 ]
 assert len(calls) >= 3, len(calls)
+import subprocess
+import sys
+
+result = subprocess.run([sys.executable, "main.py"], capture_output=True, timeout=10)
+assert result.returncode == 0, result.stderr
+assert result.stdout == b"5\n", result.stdout
+code = 'import sys; sys.path.insert(0, "."); import report; assert report.total([1, 2, 3]) == 6; assert report.total([]) == 0'
+subprocess.run([sys.executable, "-c", code], check=True, timeout=10)
 PY
 find . -name '*.py' -exec python3 -I -B -m py_compile {} +
 python3 test_calc.py > /dev/null
