@@ -51,12 +51,11 @@ pub async fn run(mut feed: Feed) -> Exit {
             PromptResult::Again => {}
             PromptResult::Line(line) => {
                 let before = feed.status().clone();
-                let was_stopping = feed.stopping();
                 if let Err(failure) = feed.send(&line).await {
                     failure.write(&mut *feed.sink().err);
                     return failure.exit;
                 }
-                if (was_stopping || !feed.stopping())
+                if !feed.signaled_in_last_wait()
                     && matches!(
                         before,
                         Status::Suspended {
@@ -88,6 +87,7 @@ pub fn yes_no(line: &str) -> Option<bool> {
 
 enum LineRead {
     Eof,
+    Error(std::io::Error),
     Signal,
     Bytes(Vec<u8>),
 }
@@ -128,8 +128,9 @@ async fn read_line(feed: &mut Feed, reader: &mut BufReader<Stdin>) -> LineRead {
     let mut buf = Vec::new();
     tokio::select! {
         result = reader.read_until(b'\n', &mut buf) => match result {
-            Ok(0) | Err(_) => LineRead::Eof,
+            Ok(0) => LineRead::Eof,
             Ok(_) => LineRead::Bytes(buf),
+            Err(error) => LineRead::Error(error),
         },
         result = feed.stop_signal() => match result {
             Ok(_) | Err(_) => LineRead::Signal,
@@ -142,6 +143,11 @@ async fn prompt_and_read(feed: &mut Feed, reader: &mut BufReader<Stdin>) -> Prom
     let _ = feed.sink().out.flush();
     match read_line(feed, reader).await {
         LineRead::Eof | LineRead::Signal => PromptResult::Exit(Exit::from_status(feed.status())),
+        LineRead::Error(error) => {
+            Failure::new(format!("cannot read input: {error}"), Exit::Usage)
+                .write(&mut *feed.sink().err);
+            PromptResult::Exit(Exit::Usage)
+        }
         LineRead::Bytes(bytes) => {
             let raw = match std::str::from_utf8(&bytes) {
                 Ok(raw) => raw,
@@ -176,6 +182,11 @@ async fn approval(feed: &mut Feed, reader: &mut BufReader<Stdin>, of: Seq) -> Ap
             let _ = feed.sink().out.flush();
             match read_line(feed, reader).await {
                 LineRead::Eof | LineRead::Signal => return ApprovalResult::Exit(Exit::Approval),
+                LineRead::Error(error) => {
+                    Failure::new(format!("cannot read input: {error}"), Exit::Usage)
+                        .write(&mut *feed.sink().err);
+                    return ApprovalResult::Exit(Exit::Usage);
+                }
                 LineRead::Bytes(bytes) => {
                     let line = match std::str::from_utf8(&bytes) {
                         Ok(text) => strip_line_ending(text),
