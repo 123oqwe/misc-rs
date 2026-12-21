@@ -1185,7 +1185,7 @@ impl Compactor for SummaryCompactor {
 4. 要概括的消息 = `ctx.view` 里依次取：`Summary`（全取）、`Inbound`、`Assistant`、`ToolResult` 中 `seq <= cut` 的，保持原来的顺序。`ToolResult` 的内容里每个 `Text` 块换成 `agent_runtime::truncate(文字, &TruncateLimits{max_lines: 100, max_bytes: 4096}, TruncateMode::HeadTail).text`（留头留尾，和给模型看的截断是同一个函数；上限写死，不设键），别的块原样；只改发给压缩模型的这一份，日志和视图都不动。理由：上下文里大头是工具输出（每条最多 51200 字节），摘要只要它的要点和结尾的报错；不截的话，`force` 为真（已经超长）或 `[roles] small` 的窗口比会话的模型小时，压缩这一次自己就超长，会话卡在上下文超长上。末尾再加一条 `ModelMessage::Inbound{seq: cut, origin: Origin::User, content: [Text("Summarize the conversation above now, following your instructions.")]}`。
 5. 调模型：`ctx.model.call(small_model.as_deref(), prompt.clone(), 消息)`。不带工具。
 6. 调模型失败 `Err(e)` → `Err(CompactError{message: "compaction model call failed (<class>): <e.message>", usage: e.usage})`，`<class>` 是 `e.class` 经 `serde_json::to_value` 得到的字符串（例如 `Transient`）。
-7. 成功 `Ok(r)`：把 `r.content` 里所有 `Text` 块的文字用 `\n` 连起来，去掉首尾空白；别的块（思考、工具调用等）丢掉。结果是空的 → `Err(CompactError{message: "compaction model returned no text", usage: Some(r.usage)})`。
+7. 成功 `Ok(r)`：先看结束原因，不是 `EndTurn` → `Err(CompactError{message: "compaction model did not finish normally (<stop>)", usage: Some(r.usage)})`，`<stop>` 是 `r.stop` 经 `serde_json::to_value` 得到的字符串（例如 `MaxTokens`）；然后才是把 `r.content` 里所有 `Text` 块的文字用 `\n` 连起来，去掉首尾空白；别的块（思考、工具调用等）丢掉。结果是空的 → `Err(CompactError{message: "compaction model returned no text", usage: Some(r.usage)})`。
 8. 返回 `Ok(Some(CompactionDraft{upto: cut, summary: [Text(摘要)], usage: Some(r.usage)}))`。
 
 - 返回的 `upto` 一定是 `cuts` 里的一个；不是的话内核会落 `compaction cut <upto> is not a legal cut` 的中断（T2 第 2 种情况）。
