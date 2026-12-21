@@ -19,8 +19,8 @@ use agent_runtime::{
     EffectClass, Env, EnvError, Event, EventBody, ExecSpec, ExecStatus, ExtError, ExtSlot,
     Extension, FailClass, FileMeta, HookCtx, InboundDraft, Json, Labels, ModelError, ModelRequest,
     Names, Origin, OutputSink, PathAccess, Provider, Reject, ResultStatus, ResumeCause, Seq,
-    SessionId, Status, StopCause, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot, ToolSpec,
-    Update, Usage, WriterLock, LOG_VERSION,
+    SessionId, Status, StopCause, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot,
+    ToolSpec, Update, Usage, WriterLock, LOG_VERSION,
 };
 
 /// 会话编号。
