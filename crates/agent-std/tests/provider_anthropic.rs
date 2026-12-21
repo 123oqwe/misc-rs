@@ -1226,3 +1226,45 @@ async fn thinking_replay_after_base_url_change() {
         .any(|block| block == &json!({"type": "thinking", "thinking": "t", "signature": "s"})));
     server.stop().assert_script_exactly_used();
 }
+
+#[tokio::test]
+async fn cancel_during_error_body() {
+    let server = FakeModelServer::start(vec![
+        FakeTurn::json(400, "{\"type\":\"error\",").with_end(FakeEnd::StallAfter(1))
+    ])
+    .unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &json_of("doc_anthropic_text")), sink);
+    req.entry.timeouts.idle_ms = 5000;
+    let source = CancelSource::new();
+    let token = source.token();
+    let handle = tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        source.cancel();
+    });
+    let err = Anthropic::new().stream(req, token).await.unwrap_err();
+    handle.await.unwrap();
+    assert_eq!(err.class, FailClass::Cancelled);
+    assert_eq!(err.message, "model call cancelled");
+    assert_eq!(err.usage, None);
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn usage_kept_when_stream_breaks_in_the_same_chunk() {
+    let chunk: Vec<u8> = [EVENT_A.as_bytes(), b"data: \xff\n\n"].concat();
+    let server = FakeModelServer::start(vec![FakeTurn::sse_bytes(&[chunk.as_slice()])]).unwrap();
+    let (sink, _log) = delta_sink();
+    let req = request(base_entry(&server, &json_of("doc_anthropic_text")), sink);
+
+    let err = Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap_err();
+    assert_eq!(err.class, FailClass::Invalid);
+    assert_eq!(err.message, "stream is not valid UTF-8");
+    assert_eq!(err.usage, Some(error_usage()));
+    assert_eq!(server.requests().len(), 1);
+    server.stop().assert_script_exactly_used();
+}

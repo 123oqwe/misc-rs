@@ -1495,7 +1495,7 @@
           "then": "`n = 2` 和 `n = 0` 返回 `Err`，`class == FailClass::Invalid`，`message == \"options key n must be 1: only one candidate is supported\"`，`error.usage.is_none()`，`server.requests().is_empty()`；`n = 1` 不报这个错，回答正常，请求体里 `n` 是 1"
         }
       ],
-   "red_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
+      "red_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
       "green_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
       "reqs": [],
       "trunk": true,
@@ -1521,10 +1521,40 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_229",
-          "given": "这张卡的逐条用例写在 issue #229 里",
-          "when": "做 #229 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "cancel_during_error_body",
+          "given": "`provider_anthropic.rs`：`doc_anthropic_text` 的条目，服务器脚本 `[FakeTurn::json(400, \"{\\\"type\\\":\\\"error\\\",\").with_end(FakeEnd::StallAfter(1))]`（响应头和第一块发出去后卡住），`req.entry.timeouts.idle_ms = 5000`",
+          "when": "300 毫秒后 `source.cancel()`；`Anthropic::new().stream(req, token).await`",
+          "then": "`err.class == FailClass::Cancelled`，`err.message == \"model call cancelled\"`，`err.usage == None`，`server.requests().len() == 1`；修之前是 `Invalid`（取消被状态码盖掉）"
+        },
+        {
+          "name": "cancel_during_error_body",
+          "given": "`provider_openai_compat.rs`：`doc_openai_compat_text` 的条目，服务器脚本 `[FakeTurn::json(400, \"{\\\"type\\\":\\\"error\\\",\").with_end(FakeEnd::StallAfter(1))]`，`req.entry.timeouts.idle_ms = 5000`",
+          "when": "300 毫秒后 `source.cancel()`；`OpenAiCompat::new().stream(req, token).await`",
+          "then": "`error.class == FailClass::Cancelled`，`error.message == \"model call cancelled\"`，`error.usage.is_none()`，`server.requests().len() == 1`；修之前是 `Invalid`（取消被状态码盖掉）"
+        },
+        {
+          "name": "valid_frames_survive_a_later_error",
+          "given": "`provider_sse.rs`：`bytes = b\"data: 1\\n\\ndata: 2\\n\\ndata: 3\\n\\ndata: \\xff\\n\\n\"`；测试辅助 `run(chunks)` 新建 `SseParser::new(1024)`，依次 `push`，`Ok(v)` 收进 frames、`Err(e)` 记下并停，全喂完没出错再 `finish()`",
+          "when": "整串一次喂；对 `0..=bytes.len()` 的每个切点 `i` 喂 `&[&bytes[..i], &bytes[i..]]`；再每个字节一块",
+          "then": "每一种切法的 frames 都等于 `[ev(None, \"1\", None), ev(None, \"2\", None), ev(None, \"3\", None)]`，错误都是 `Some(SseError::NotUtf8)`；修之前整串一次喂的 frames 是空的"
+        },
+        {
+          "name": "usage_kept_when_stream_breaks_in_the_same_chunk",
+          "given": "`provider_anthropic.rs`：`FakeTurn::sse_bytes` 的唯一一块是 `[EVENT_A.as_bytes(), b\"data: \\xff\\n\\n\"].concat()`（`EVENT_A` 是带输入 token 的 `message_start`，和坏字节在同一块，没有 with_delays）",
+          "when": "`Anthropic::new().stream(req, CancelSource::new().token()).await.unwrap_err()`",
+          "then": "`err.class == FailClass::Invalid`，`err.message == \"stream is not valid UTF-8\"`，`err.usage == Some(error_usage())`，`server.requests().len() == 1`，`server.stop().assert_script_exactly_used()`；修之前 `err.usage` 是 `None`"
+        },
+        {
+          "name": "delta_kept_when_stream_breaks_in_the_same_chunk",
+          "given": "`provider_openai_compat.rs`：`first_data_events(&sse(\"doc_openai_compat_text\"), 2)` 拿的前两个数据帧（给出 `Hello`）拼上 `b\"data: \\xff\\n\\n\"`，作为 `FakeTurn::sse_bytes` 的唯一一块",
+          "when": "`OpenAiCompat::new().stream(req, CancelSource::new().token()).await.unwrap_err()`",
+          "then": "错误是 `FailClass::Invalid`、信息 `stream is not valid UTF-8`；`log` 等于 `vec![ModelDelta::Text { text: \"Hello\".to_string() }]`；修之前 `log` 是空的"
+        },
+        {
+          "name": "failed_attempt_usage_is_neither_lost_nor_doubled",
+          "given": "`provider_retry.rs`：`u1 = usage(10, 5)`、`u2 = usage(7, 3)`；子场景 (a) `attempt` 第 1 次返回 `Err(Failure { error: ModelError { class: Invalid, message: \"stream is not valid UTF-8\", usage: Some(u1) }, retry_after_ms: None, retry: false })`；子场景 (b) 第 1 次返回 `Err(failure(FailClass::Transient, \"t\", None, true))`，第 2 次返回 `Ok(response)`，`response.usage` 是 `u2`",
+          "when": "都用 `retry(&DEFAULT_RETRY, &src.token(), &sink, attempt)` 调",
+          "then": "(a) `retry` 返回 `Err(那个 ModelError)`，`usage == Some(u1)`，`attempt` 只被调了一次；(b) 返回的值的用量恰好是 `u2`（没有把第 1 次的任何东西加进去），`attempt` 调了两次；这两条在 main 上就应当绿，留作回归"
         }
       ],
       "red_cmd": "cargo test -p agent-std --features testkit --test provider_sse --test provider_anthropic --test provider_openai_compat --test provider_retry",

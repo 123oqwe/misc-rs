@@ -142,3 +142,51 @@ fn unfinished_half_line_counts_toward_limit() {
     assert_eq!(p.push(b": 0123456789abcd"), Ok(Vec::new()));
     assert_eq!(p.push(b"e"), Err(SseError::EventTooLarge { limit: 16 }));
 }
+
+fn run(chunks: &[&[u8]]) -> (Vec<SseEvent>, Option<SseError>) {
+    let mut parser = SseParser::new(1024);
+    let mut frames = Vec::new();
+    let mut error = None;
+    for chunk in chunks {
+        match parser.push(chunk) {
+            Ok(events) => frames.extend(events),
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
+    }
+    if error.is_none() {
+        match parser.finish() {
+            Ok(Some(event)) => frames.push(event),
+            Ok(None) => {}
+            Err(e) => error = Some(e),
+        }
+    }
+    (frames, error)
+}
+
+#[test]
+fn valid_frames_survive_a_later_error() {
+    let bytes: &[u8] = b"data: 1\n\ndata: 2\n\ndata: 3\n\ndata: \xff\n\n";
+    let want_frames = vec![
+        ev(None, "1", None),
+        ev(None, "2", None),
+        ev(None, "3", None),
+    ];
+
+    let (frames, error) = run(&[bytes]);
+    assert_eq!(frames, want_frames, "one chunk");
+    assert_eq!(error, Some(SseError::NotUtf8));
+
+    for cut in 0..=bytes.len() {
+        let (frames, error) = run(&[&bytes[..cut], &bytes[cut..]]);
+        assert_eq!(frames, want_frames, "cut at {cut}");
+        assert_eq!(error, Some(SseError::NotUtf8), "cut at {cut}");
+    }
+
+    let per_byte: Vec<&[u8]> = bytes.chunks(1).collect();
+    let (frames, error) = run(&per_byte);
+    assert_eq!(frames, want_frames, "one byte at a time");
+    assert_eq!(error, Some(SseError::NotUtf8));
+}

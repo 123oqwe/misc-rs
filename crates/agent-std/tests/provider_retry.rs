@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_runtime::testkit::delta_sink;
-use agent_runtime::{CancelSource, FailClass, ModelDelta, ModelError};
+use agent_runtime::{CancelSource, FailClass, ModelDelta, ModelError, Usage};
 use agent_std::provider::retry::{retry, retryable, Failure, DEFAULT_RETRY};
 
 fn failure(class: FailClass, message: &str, retry_after_ms: Option<u64>, retry: bool) -> Failure {
@@ -284,4 +284,72 @@ async fn cancelled_before_first() {
         })
     );
     assert_eq!(*calls.lock().unwrap(), 0);
+}
+
+fn usage(input_tokens: u64, output_tokens: u64) -> Usage {
+    Usage {
+        model: "m".to_string(),
+        served_by: "m".to_string(),
+        input_tokens,
+        output_tokens,
+        cache_read: 0,
+        cache_write: 0,
+        context_used: input_tokens + output_tokens,
+        context_window: 1000,
+        cost_micros: 0,
+        call: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn failed_attempt_usage_is_neither_lost_nor_doubled() {
+    let u1 = usage(10, 5);
+    let (sink, log) = delta_sink();
+    let src = CancelSource::new();
+    let calls = Arc::new(Mutex::new(0u32));
+    let calls2 = calls.clone();
+    let error = ModelError {
+        class: FailClass::Invalid,
+        message: "stream is not valid UTF-8".to_string(),
+        usage: Some(u1.clone()),
+    };
+    let want = error.clone();
+    let out: Result<Usage, ModelError> = retry(&DEFAULT_RETRY, &src.token(), &sink, move |_n| {
+        let calls = calls2.clone();
+        let error = error.clone();
+        async move {
+            *calls.lock().unwrap() += 1;
+            Err(Failure {
+                error,
+                retry_after_ms: None,
+                retry: false,
+            })
+        }
+    })
+    .await;
+    assert_eq!(out, Err(want));
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert!(log.lock().unwrap().is_empty());
+
+    let u2 = usage(7, 3);
+    let (sink, _log) = delta_sink();
+    let src = CancelSource::new();
+    let calls = Arc::new(Mutex::new(0u32));
+    let calls2 = calls.clone();
+    let second = u2.clone();
+    let out: Result<Usage, ModelError> = retry(&DEFAULT_RETRY, &src.token(), &sink, move |n| {
+        let calls = calls2.clone();
+        let usage = second.clone();
+        async move {
+            *calls.lock().unwrap() += 1;
+            if n == 1 {
+                Err(failure(FailClass::Transient, "t", None, true))
+            } else {
+                Ok(usage)
+            }
+        }
+    })
+    .await;
+    assert_eq!(out, Ok(u2));
+    assert_eq!(*calls.lock().unwrap(), 2);
 }
