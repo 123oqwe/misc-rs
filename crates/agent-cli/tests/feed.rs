@@ -1112,6 +1112,7 @@ async fn lagged_after_stop_uses_settled() {
         json: true,
     };
     let mut feed = Feed::start(session, sink, true).await.unwrap();
+    let h0 = handle.subscribe(1).head();
     armed.store(true, Ordering::SeqCst);
 
     let send_task = tokio::spawn(async move { feed.send("hi").await });
@@ -1119,7 +1120,7 @@ async fn lagged_after_stop_uses_settled() {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let probe = handle.subscribe(1);
-        if probe.head() > 1 && probe.settled().is_some() {
+        if probe.head() > h0 && probe.settled().is_some() {
             break;
         }
         assert!(
