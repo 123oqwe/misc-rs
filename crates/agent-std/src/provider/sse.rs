@@ -56,20 +56,29 @@ impl SseParser {
         }
     }
 
-    /// 喂一块字节，返回这块里凑齐的事件（D3）。
+    /// 喂一块字节，返回这块里凑齐的事件（D3）。这一块里出错之前已经凑齐了的事件先交出去，
+    /// 错误记在 `error()` 里。
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<SseEvent>, SseError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
         let mut out = Vec::new();
-        let result = self.push_inner(chunk, &mut out);
-        match result {
+        match self.push_inner(chunk, &mut out) {
             Ok(()) => Ok(out),
             Err(error) => {
                 self.failed = Some(error.clone());
-                Err(error)
+                if out.is_empty() {
+                    Err(error)
+                } else {
+                    Ok(out)
+                }
             }
         }
+    }
+
+    /// 解析器出过的错（`push` 先把这一块里凑齐的事件交出去、错存在这里）；还没出错是 `None`。
+    pub fn error(&self) -> Option<SseError> {
+        self.failed.clone()
     }
 
     /// 流结束：交出最后一条没以空行结尾的事件，有的话（D3）。
