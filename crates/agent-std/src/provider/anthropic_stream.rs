@@ -313,7 +313,8 @@ impl AnthropicStream {
         };
         let mut content = Vec::new();
         let mut tool_index = 0usize;
-        for block in self.blocks.values() {
+        let last_index = self.blocks.keys().next_back().copied();
+        for (index, block) in &self.blocks {
             match block {
                 BlockState::Text(text) => {
                     if !text.is_empty() {
@@ -333,7 +334,11 @@ impl AnthropicStream {
                 }
                 BlockState::ToolUse { name, json } => {
                     let (args, raw) = if json.is_empty() {
-                        (Json::Object(Default::default()), None)
+                        if stop == StopReason::MaxTokens && Some(*index) == last_index {
+                            (Json::Object(Default::default()), Some(String::new()))
+                        } else {
+                            (Json::Object(Default::default()), None)
+                        }
                     } else {
                         match serde_json::from_str::<Value>(json) {
                             Ok(Value::Object(map)) => {

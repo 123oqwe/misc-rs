@@ -426,6 +426,8 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | 读不到密钥 | `Auth` | `cannot read the API key: <SecretError.message>` | `07-std-providers.md#providers-flow` |
 | 读不到 `compat.headers` 里的秘密 | `Auth` | `cannot read the value of header <头名>: <SecretError.message>` | `07-std-providers.md#providers-flow` |
 | `options` 想盖 Provider 自己写的键 | `Invalid` | `options key <键> is set by the provider and cannot be overridden` | `07-std-providers.md#providers-flow` |
+| `options` 里 `n` 不是 1 | `Invalid` | `options key n must be 1: only one candidate is supported` | `07-std-providers.md#providers-flow` |
+| 流里有第二个候选 | `Invalid` | `the stream has more than one candidate: choice index <i> is not supported` | `07-std-providers.md#openai-stream` |
 | 建不出 HTTP 客户端 | `Invalid` | `cannot create the HTTP client: <reqwest 的错误>. <NO_ROOT_CERTS_HINT>` | `07-std-providers.md#http-rules` |
 | 连不上、发请求出错 | `Transient` | `connection failed: <reqwest 的错误>` | `07-std-providers.md#http-rules` |
 | 等响应头超时 | `Transient` | `no response headers within <headers_ms> ms` | `07-std-providers.md#http-rules` |

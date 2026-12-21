@@ -96,6 +96,20 @@ impl OpenAiStream {
             self.reported_id = Some(model.to_string());
         }
         let mut deltas = Vec::new();
+        if let Some(choices) = value.get("choices").and_then(Value::as_array) {
+            for choice in choices {
+                if let Some(index) = choice.get("index").and_then(Value::as_u64) {
+                    if index != 0 {
+                        return Err(self.error(
+                            FailClass::Invalid,
+                            format!(
+                                "the stream has more than one candidate: choice index {index} is not supported"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
         if let Some(choice) = value
             .get("choices")
             .and_then(Value::as_array)
@@ -240,7 +254,11 @@ impl OpenAiStream {
         for (k, call) in self.calls.values().enumerate() {
             let arguments = call.arguments.clone();
             let (args, raw) = if arguments.is_empty() {
-                (Json::Object(Default::default()), None)
+                if stop == StopReason::MaxTokens && k + 1 == self.calls.len() {
+                    (Json::Object(Default::default()), Some(String::new()))
+                } else {
+                    (Json::Object(Default::default()), None)
+                }
             } else {
                 match serde_json::from_str::<Value>(&arguments) {
                     Ok(Value::Object(map)) => {
