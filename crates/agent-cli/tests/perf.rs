@@ -149,6 +149,7 @@ fn cli_sessions_vs_log_size() {
     if std::env::var_os("OA_PERF").is_none() {
         return;
     }
+    let mut bests = Vec::new();
     for each in [10usize, 2000] {
         let temp = TempDir::new("cli-sessions");
         let root = os::real_path(&temp.path).expect("real path");
@@ -191,10 +192,17 @@ fn cli_sessions_vs_log_size() {
             expected.sort();
             assert_eq!(listed, expected);
         }
+        let best_ms = ms(best);
+        bests.push(best_ms);
         println!(
-            "PERF cli.sessions sessions=100 events_each={each} total_mb={:.1} best_ms={:.1} exit=0 stdout_lines=100",
+            "PERF cli.sessions sessions=100 events_each={each} total_mb={:.1} best_ms={best_ms:.1} exit=0 stdout_lines=100",
             bytes as f64 / 1e6,
-            ms(best)
         );
     }
+    assert!(
+        bests[1] / bests[0] < 3.0,
+        "2000-event sessions {:.1} ms should stay under 3x 10-event sessions {:.1} ms",
+        bests[1],
+        bests[0]
+    );
 }
