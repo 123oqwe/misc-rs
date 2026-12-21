@@ -374,14 +374,14 @@ async fn lossy_sinks_clamp_a_huge_capacity_to_65536() {
     drop(sink);
     let first = rx.recv().await;
     let mut kept = u32::from(first.is_some());
-    while rx.recv().await.is_some() {
-        kept += 1;
-    }
     assert_eq!(
         first,
         Some("1".to_string()),
         "ProgressSink: capacity is clamped to 65536, so the oldest of 65537 is dropped"
     );
+    while rx.recv().await.is_some() {
+        kept += 1;
+    }
     assert_eq!(kept, 65_536, "ProgressSink keeps exactly 65536");
 }
 
@@ -491,10 +491,15 @@ fn progress_sink_log_keeps_everything_in_order() {
 #[tokio::test]
 async fn output_sink_keeps_order_and_ends() {
     let (sink, mut rx) = OutputSink::channel(4);
-    sink.output(OutputStream::Stdout, b"a".to_vec()).await;
-    sink.clone()
-        .output(OutputStream::Stderr, b"b".to_vec())
-        .await;
+    timeout(SOON, sink.output(OutputStream::Stdout, b"a".to_vec()))
+        .await
+        .expect("capacity 4: first chunk fits");
+    timeout(
+        SOON,
+        sink.clone().output(OutputStream::Stderr, b"b".to_vec()),
+    )
+    .await
+    .expect("capacity 4: second chunk fits");
     drop(sink);
     assert_eq!(
         rx.recv().await,
@@ -2459,37 +2464,47 @@ async fn mem_env_exec_follows_the_script() {
     let cancelled = CancelSource::new();
     cancelled.cancel();
     assert_eq!(
-        env.exec(first, out.clone(), cancelled.token()).await,
+        timeout(SOON, env.exec(first, out.clone(), cancelled.token()))
+            .await
+            .expect("first exec must not block on output capacity"),
         Ok(loud),
         "first scripted result; cancel is ignored"
     );
     assert_eq!(
-        env.exec(
-            exec_spec("missing", &[]),
-            out.clone(),
-            CancelSource::new().token()
+        timeout(
+            SOON,
+            env.exec(
+                exec_spec("missing", &[]),
+                out.clone(),
+                CancelSource::new().token()
+            )
         )
-        .await,
+        .await
+        .expect("second exec must not block"),
         Err(spawn_error),
         "second scripted result is an error"
     );
     assert_eq!(
-        env.exec(exec_spec("false", &[]), out, CancelSource::new().token())
-            .await,
+        timeout(
+            SOON,
+            env.exec(exec_spec("false", &[]), out, CancelSource::new().token())
+        )
+        .await
+        .expect("third exec must not block"),
         Ok(quiet)
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("head recv timed out"),
         Some((OutputStream::Stdout, b"head".to_vec())),
         "head goes to out first"
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("tail recv timed out"),
         Some((OutputStream::Stdout, b"tail".to_vec())),
         "then tail"
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("end recv timed out"),
         None,
         "errors and empty output send nothing"
     );
@@ -2620,25 +2635,31 @@ async fn mem_env_exec_script_sends_stderr_and_can_wait_for_cancel() {
 
     let (out, mut rx) = OutputSink::channel(8);
     assert_eq!(
-        env.exec(
-            exec_spec("sh", &[]),
-            out.clone(),
-            CancelSource::new().token()
+        timeout(
+            SOON,
+            env.exec(
+                exec_spec("sh", &[]),
+                out.clone(),
+                CancelSource::new().token()
+            )
         )
-        .await,
+        .await
+        .expect("first script exec must not block on output capacity"),
         Ok(done)
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("out recv timed out"),
         Some((OutputStream::Stdout, b"out".to_vec()))
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv()).await.expect("err recv timed out"),
         Some((OutputStream::Stderr, b"err".to_vec())),
         "stderr segments are tagged Stderr"
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv())
+            .await
+            .expect("empty recv timed out"),
         Some((OutputStream::Stderr, Vec::new())),
         "an empty segment is sent as given"
     );
@@ -2656,7 +2677,9 @@ async fn mem_env_exec_script_sends_stderr_and_can_wait_for_cancel() {
         "UntilCancelled waits for the cancel signal"
     );
     assert_eq!(
-        rx.recv().await,
+        timeout(SOON, rx.recv())
+            .await
+            .expect("working recv timed out"),
         Some((OutputStream::Stderr, b"working".to_vec())),
         "segments are sent before it starts waiting"
     );
