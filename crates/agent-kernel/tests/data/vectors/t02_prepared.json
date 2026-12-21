@@ -7,11 +7,12 @@
   "T2.ended": 1,
   "T2.stale_phase": 6,
   "T2.stale_epoch": 1,
-  "T2.usage": 7,
+  "T2.usage": 9,
   "T2.bad_cut": 3,
   "T2.force_no_compaction": 3,
-  "T2.compacted": 2,
-  "T2.injected": 1,
+  "T2.compacted": 3,
+  "T2.injected": 2,
+  "T2.budget_cost": 4,
   "T2.call_model": 5
  },
  "vectors": [
@@ -333,7 +334,7 @@
    }
   },
   {
-   "name": "Model：T2.usage > T2.compacted > T2.call_model",
+   "name": "Model：T2.usage > T2.compacted > T2.budget_cost",
    "rule": "T2",
    "given": [
     {
@@ -497,6 +498,189 @@
         ],
         "labels": []
        }
+      },
+      {
+       "v": 1,
+       "seq": 8,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Budget",
+         "kind": "Cost"
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Model：T2.usage > T2.compacted > T2.call_model",
+   "rule": "T2",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       }
+      ],
+      "stop": "EndTurn",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    }
+   ],
+   "input": {
+    "type": "Prepared",
+    "epoch": 1,
+    "force": false,
+    "injected": [],
+    "compaction": {
+     "upto": 3,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ],
+     "labels": []
+    },
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 20
+    }
+   },
+   "now_ms": 1700000000005,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 20
+       }
+      },
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000005,
+       "body": {
+        "type": "Compacted",
+        "upto": 3,
+        "summary": [
+         {
+          "type": "Text",
+          "text": "sum"
+         }
+        ],
+        "labels": []
+       }
       }
      ],
      "effects": [
@@ -598,6 +782,198 @@
           "class": "ContextOverflow",
           "message": "context overflow: compaction produced no result"
          }
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
+   "name": "Model：T2.injected > T2.budget_cost",
+   "rule": "T2",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 4 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    }
+   ],
+   "input": {
+    "type": "Prepared",
+    "epoch": 7,
+    "force": false,
+    "injected": [
+     {
+      "origin": {
+       "type": "Extension",
+       "name": "ext"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "inj"
+       }
+      ],
+      "labels": []
+     }
+    ]
+   },
+   "now_ms": 1700000000007,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 9,
+       "at_ms": 1700000000007,
+       "body": {
+        "type": "Inbound",
+        "origin": {
+         "type": "Extension",
+         "name": "ext"
+        },
+        "content": [
+         {
+          "type": "Text",
+          "text": "inj"
+         }
+        ],
+        "labels": []
+       }
+      },
+      {
+       "v": 1,
+       "seq": 10,
+       "at_ms": 1700000000007,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Budget",
+         "kind": "Cost"
         }
        }
       }
@@ -710,6 +1086,165 @@
    }
   },
   {
+   "name": "Model：T2.budget_cost",
+   "rule": "T2",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Paused"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 4 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    }
+   ],
+   "input": {
+    "type": "Prepared",
+    "epoch": 7,
+    "force": false,
+    "injected": []
+   },
+   "now_ms": 1700000000007,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 9,
+       "at_ms": 1700000000007,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Budget",
+         "kind": "Cost"
+        }
+       }
+      }
+     ],
+     "effects": []
+    }
+   }
+  },
+  {
    "name": "Model：T2.call_model",
    "rule": "T2",
    "given": [
@@ -775,6 +1310,154 @@
        "upto": 2
       }
      ]
+    }
+   }
+  },
+  {
+   "name": "Model：T2.usage > T2.budget_cost（合成输入）",
+   "rule": "T2",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000002,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Interrupted",
+       "cause": {
+        "type": "Failed",
+        "class": "Prepare",
+        "message": "compaction cut 2 is not a legal cut"
+       }
+      }
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Resumed",
+      "cause": {
+       "type": "Continue"
+      }
+     }
+    }
+   ],
+   "input": {
+    "type": "Prepared",
+    "epoch": 5,
+    "force": false,
+    "injected": [],
+    "usage": {
+     "model": "m",
+     "served_by": "m",
+     "input_tokens": 10,
+     "output_tokens": 5,
+     "cache_read": 0,
+     "cache_write": 0,
+     "context_used": 15,
+     "context_window": 1000,
+     "cost_micros": 30
+    }
+   },
+   "now_ms": 1700000000004,
+   "expect": {
+    "accepted": {
+     "events": [
+      {
+       "v": 1,
+       "seq": 6,
+       "at_ms": 1700000000004,
+       "body": {
+        "type": "Usage",
+        "model": "m",
+        "served_by": "m",
+        "input_tokens": 10,
+        "output_tokens": 5,
+        "cache_read": 0,
+        "cache_write": 0,
+        "context_used": 15,
+        "context_window": 1000,
+        "cost_micros": 30
+       }
+      },
+      {
+       "v": 1,
+       "seq": 7,
+       "at_ms": 1700000000004,
+       "body": {
+        "type": "Suspended",
+        "reason": {
+         "type": "Budget",
+         "kind": "Cost"
+        }
+       }
+      }
+     ],
+     "effects": []
     }
    }
   },
@@ -1269,15 +1952,9 @@
        {
         "type": "Text",
         "text": "a"
-       },
-       {
-        "type": "ToolCall",
-        "id": "c3_0",
-        "name": "t",
-        "args": {}
        }
       ],
-      "stop": "ToolUse",
+      "stop": "EndTurn",
       "model": "m",
       "upto": 2,
       "labels": []
@@ -1305,14 +1982,17 @@
      "seq": 5,
      "at_ms": 1700000000004,
      "body": {
-      "type": "ToolStarted",
-      "call": "c3_0",
-      "grant": {
-       "by": {
-        "type": "Rule"
-       },
-       "reason": "ok"
-      }
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
      }
     },
     {
@@ -1329,8 +2009,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30,
-      "call": "c3_0"
+      "cost_micros": 30
      }
     },
     {
@@ -1338,13 +2017,12 @@
      "seq": 7,
      "at_ms": 1700000000005,
      "body": {
-      "type": "ToolResult",
-      "call": "c3_0",
-      "status": "Ok",
-      "content": [
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
        {
         "type": "Text",
-        "text": "r"
+        "text": "sum"
        }
       ],
       "labels": []

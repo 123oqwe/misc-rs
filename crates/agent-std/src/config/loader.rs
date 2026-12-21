@@ -5,7 +5,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use agent_runtime::os::{display_path, real_path};
+use agent_runtime::os::{display_path, path_starts_with, real_path};
 use agent_runtime::{Layer, ModelEntry, Source, Table};
 
 use super::layers::LayerDir;
@@ -331,7 +331,7 @@ fn scan_skill_dir(
         let dir_display = display_path(dir);
         let dir_real = real_path(dir).map_err(|err| io_error(dir, err))?;
         let md_real = real_path(&skill_md).map_err(|err| io_error(&skill_md, err))?;
-        if !md_real.starts_with(&dir_real) {
+        if !path_starts_with(&md_real, &dir_real) {
             warnings.push(format!(
                 "skill {md_display} skipped: it links outside {dir_display}"
             ));

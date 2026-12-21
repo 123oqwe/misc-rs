@@ -3,7 +3,7 @@
 use crate::prelude::*;
 
 /// K3：预算超了（`steps ≥ max_steps` 或 `cost_micros ≥ max_cost_micros`）落 `Suspended{Budget{kind}}`；
-/// 没超发 `Prepare{epoch, force=false, cuts}`。预算只在这里查。
+/// 没超发 `Prepare{epoch, force=false, cuts}`。预算在这里查，T2 压缩之后再查一次花费（T2.budget_cost）。
 pub(crate) fn step(tx: &mut Tx) {
     let s = tx.state();
     let steps = s.steps;

@@ -12,7 +12,7 @@
 6. 失败类别除 `Prepare`、`ContextOverflow` 外写成 `class`（`Transient`、`Overloaded` 等走同一个分支）。
 7. 规则 U：`Prepared`、`PrepareFailed`、`ModelDone`、`ModelFailed`、`ToolDone` 被规则以 `Stale` 拒绝、而它带着用量时，改为接受，只落一条 `Usage`（`ToolDone` 的带 `call`），不发事，阶段和 epoch 不动；别的拒绝原因（含 `Ended`）不变。总表里这些格子写成“`Stale`；带用量走 U”（`ModelDone` 一定带用量，所以它过期时总是走 U）。明细里走 U 的那一行，分支链以规则的拒绝分支加 `U.usage` 结尾，向量在 `vectors/u_stale_usage.json`。
 8. “合成”：运行时按规矩不会这样回报（没有对应的在途 effect），但内核必须照表处理；这样的结果在向量里名字带“（合成输入）”。
-9. 语料：20498 个状态，876734 次 decide，232 种（输入、阶段、分支链）。
+9. 语料：20442 个状态，874765 次 decide，236 种（输入、阶段、分支链）。
 
 ## 总表
 
@@ -26,7 +26,7 @@
 | `Cancel{Now}` | 拒 `NothingRunning` | 接受：T10.cancelled | 拒 `NothingRunning` | 接受：T10.cancelled | 接受：T10.cancelled | 拒 `AlreadyStopped` | 拒 `AlreadyStopped` | 拒 `Ended` |
 | `Cancel{End}` | 接受：T11.end | 接受：T11.end | 接受：T11.end | 接受：T11.end | 接受：T11.end | 接受：T11.end | 接受：T11.end | 拒 `Ended` |
 | `Recover` | 接受：T14.quiet | 接受：T14.crashed | 接受：T14.quiet | 接受：T14.crashed | 接受：T14.quiet | 接受：T14.quiet | 接受：T14.quiet | 拒 `Ended` |
-| `Prepared` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2.bad_cut、T2.force_no_compaction、T2.call_model | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
+| `Prepared` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2.bad_cut、T2.force_no_compaction、T2.budget_cost、T2.call_model | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `PrepareFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2b.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `ModelDone` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.tools、K3.prepare、K3.budget_cost、T3.idle | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.paused | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `ModelFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T4.force、T4.overflow、T4.cancelled、T4.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
@@ -171,6 +171,7 @@
 | Model | 接受 | T2.stale_epoch > U.usage | `Usage` | 无 | 真实 |
 | Model | 接受 | T2.usage（有的话） > T2.bad_cut | `Usage`、`Suspended{Interrupted{Failed{Prepare}}}` | 无 | 真实 |
 | Model | 接受 | T2.force_no_compaction | `Suspended{Interrupted{Failed{ContextOverflow}}}` | 无 | 真实 |
+| Model | 接受 | T2.usage（有的话） > T2.compacted（有的话） > T2.injected（有的话） > T2.budget_cost | `Usage`、`Compacted`、`Suspended{Budget{Cost}}` | 无 | 真实 |
 | Model | 接受 | T2.usage（有的话） > T2.compacted（有的话） > T2.injected（有的话） > T2.call_model | `Usage`、`Compacted` | `CallModel` | 真实 |
 | AwaitApproval | 拒 `Stale` | T2.stale_phase | 无 | 无 | 真实 |
 | AwaitApproval | 接受 | T2.stale_phase > U.usage | `Usage` | 无 | 真实 |
@@ -264,7 +265,7 @@
 | Exec | 接受 | T5.invalid（有的话） > T5.deny（有的话） > T5.none_left > K4.step > K3.budget_steps | `ToolResult{Denied}`、`ToolResult{Error}`、`Suspended{Budget{Steps}}` | 无 | 真实 |
 | Exec | 接受 | T5.invalid（有的话） > T5.deny（有的话） > T5.none_left > K4.step > K3.budget_cost | `ToolResult{Denied}`、`ToolResult{Error}`、`Suspended{Budget{Cost}}` | 无 | 真实 |
 | Stopped{Paused} | 拒 `Stale` | T5.stale_phase | 无 | 无 | 真实 |
-| Stopped{Budget} | 拒 `Stale` | T5.stale_phase | 无 | 无 | 合成 |
+| Stopped{Budget} | 拒 `Stale` | T5.stale_phase | 无 | 无 | 真实 |
 | Stopped{Interrupted} | 拒 `Stale` | T5.stale_phase | 无 | 无 | 真实 |
 | Ended | 拒 `Ended` | T5.ended | 无 | 无 | 真实 |
 
@@ -331,6 +332,7 @@
 | `T2.force_no_compaction` | T2 | force=true 却没带压缩结果：落 Suspended{Interrupted{Failed{ContextOverflow, "context overflow: compaction produced no result"}}}，到此为止，不调模型；注入的消息丢掉 | 否 |
 | `T2.compacted` | T2 | 带了压缩结果：落 Compacted | 是 |
 | `T2.injected` | T2 | 有注入：每条落一个 Inbound | 是 |
+| `T2.budget_cost` | T2 | limits 里有花费上限且 cost_micros ≥ 它：落 Suspended{Budget{Cost}}，不发 CallModel | 否 |
 | `T2.call_model` | T2 | 发 CallModel{epoch, upto=此刻最后一条 seq} | 否 |
 | `T2b.ended` | T2b | 已结束 | 否 |
 | `T2b.stale_phase` | T2b | 阶段不是 Model | 否 |

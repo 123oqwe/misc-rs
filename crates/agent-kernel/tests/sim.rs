@@ -264,6 +264,7 @@ impl Sim {
 
     /// 一次运行：造第一条事件，走随机步，收尾，做 I6。
     fn run(&mut self) {
+        // 模拟器每次运行都设了有限的步数和花费上限，对应 I13 里「设了步数上限就在有限步内停稳」那一句。
         let limits = Limits {
             max_steps: Some(2 + self.rng.below(4) as u32),
             max_cost_micros: Some(50 + self.rng.below(200)),
@@ -1181,6 +1182,7 @@ impl Sim {
     }
 
     /// 收尾（I13）：只回在途的事，有限步内停稳。
+    /// 模拟器每次运行都设了有限的步数和花费上限，对应 I13 里「设了步数上限就在有限步内停稳」那一句。
     fn normal_reply(&self, effect: &Effect) -> Input {
         match effect {
             Effect::Prepare { epoch, force, cuts } => {
