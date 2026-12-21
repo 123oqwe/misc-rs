@@ -323,10 +323,9 @@ async fn next_chunk(
 async fn try_wait_leader(
     tree: &mut ProcessTree,
 ) -> Option<std::io::Result<std::process::ExitStatus>> {
-    match tokio::time::timeout(Duration::ZERO, tree.wait_leader()).await {
-        Ok(result) => Some(result),
-        Err(_) => None,
-    }
+    tokio::time::timeout(Duration::ZERO, tree.wait_leader())
+        .await
+        .ok()
 }
 
 /// 超时或取消之后的排空：不再等接收方，每块只试送一次，送不进就不送；总时长受 `PIPE_DRAIN_TIMEOUT_MS` 限制。
