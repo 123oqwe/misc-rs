@@ -1021,7 +1021,6 @@ async fn lagged_during_turn_uses_settled() {
     assert_eq!(provider.remaining(), 0);
 }
 
-
 /// 第一次 `write` 会等到 `release` 置位的输出缓冲：让 `Feed` 在更新到达时不读流。
 struct StallingOut {
     buf: Buf,
@@ -1082,7 +1081,11 @@ async fn lagged_after_stop_uses_settled() {
         tool_reply("burst", serde_json::json!({})),
         text_reply("done"),
     ]));
-    let runtime = runtime(registry(store.clone(), provider.clone(), vec![burst.clone()]));
+    let runtime = runtime(registry(
+        store.clone(),
+        provider.clone(),
+        vec![burst.clone()],
+    ));
     let session = start(
         &runtime,
         &["burst"],

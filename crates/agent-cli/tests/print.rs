@@ -575,7 +575,9 @@ fn assistant_text(text: &str) -> Update {
     event(
         4,
         EventBody::AssistantMessage {
-            content: vec![Block::Text { text: text.to_string() }],
+            content: vec![Block::Text {
+                text: text.to_string(),
+            }],
             stop: StopReason::EndTurn,
             model: "m".to_string(),
             upto: 4,
@@ -605,12 +607,8 @@ fn no_deltas_prints_whole_message() {
 #[test]
 fn burst_of_deltas_then_message() {
     let mut printer = HumanPrinter::new();
-    let mut updates: Vec<Update> = vec![
-        delta("The "),
-        delta("answer "),
-        delta("is "),
-        delta("42."),
-    ];
+    let mut updates: Vec<Update> =
+        vec![delta("The "), delta("answer "), delta("is "), delta("42.")];
     updates.extend((0..196).map(|_| delta("")));
     updates.push(assistant_text("The answer is 42."));
     let screen = printed(&mut printer, &updates);
@@ -637,7 +635,10 @@ fn lagged_deltas_prints_the_rest() {
 #[test]
 fn mismatched_prefix_prints_all_again() {
     let mut printer = HumanPrinter::new();
-    let screen = printed(&mut printer, &[delta("Xhe answer"), assistant_text("The answer is 42.")]);
+    let screen = printed(
+        &mut printer,
+        &[delta("Xhe answer"), assistant_text("The answer is 42.")],
+    );
     assert!(screen.contains("\n[full text]\n"), "{screen:?}");
     let without_marker = screen.replace("[full text]\n", "");
     assert!(without_marker.contains("The answer is 42."), "{screen:?}");
