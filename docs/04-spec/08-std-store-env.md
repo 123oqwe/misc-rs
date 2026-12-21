@@ -228,6 +228,28 @@ pub fn real_path_or_new(path: &Path) -> io::Result<PathBuf> {
     Ok(real)
 }
 
+/// 一条真实路径在不在另一个真实路径下面（`config/loader.rs` 查 SKILL.md 有没有指向 skills 目录外）：`path` 等于 `base`
+/// 或在它下面。Windows 上 `real_path` 对能写成普通路径的去掉 `\\?\` 前缀、对长路径（整个路径超过 260 个字符）留着，
+/// 同一棵树里的两条真实路径前缀可能不一样，`Path::starts_with` 会把它们判成不同的盘；这里比较前把两条路径的前缀规范
+/// 成同一种形式再按分量比。
+pub fn path_starts_with(path: &Path, base: &Path) -> bool {
+    comparable_path(path).starts_with(comparable_path(base))
+}
+
+/// 比较用的路径：`\\?\C:\a` → `C:\a`；`\\?\UNC\server\share\a` → `\\server\share\a`；别的原样。
+fn comparable_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        if let Some(unc) = rest.strip_prefix(r"UNC\") {
+            return PathBuf::from(format!(r"\\{unc}"));
+        }
+        if starts_with_drive_root(rest) {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
+}
+
 /// Windows 上会话的根目录（或只读根）不能用。
 pub const ROOT_NOT_LOCAL: &str = r"the session root must be on a local drive and need no \\?\ prefix (no network shares or very long paths)";
 
