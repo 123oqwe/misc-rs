@@ -1355,10 +1355,34 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_216",
-          "given": "这张卡的逐条用例写在 issue #216 里",
-          "when": "做 #216 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "iso01_same_request_id_per_session",
+          "given": "搭法见此；pa、pb 脚本各一条 text_reply(\"hello\")",
+          "when": "启动 A、B；各自 subscribe(1)；tokio::join! 同时 send(draft_text(\"hi\"), Some(\"r1\"))；各自读到 Settled；再对 A 重发同一个 send(draft_text(\"hi\"), Some(\"r1\"))，读到 Settled",
+          "then": "两次首发都是 Ok；A、B 的日志里各恰好 1 条 Inbound；pa.requests().len() == 1、pb.requests().len() == 1；A 重发返回 Ok，日志里的 Inbound 仍然 1 条，pa.requests().len() 仍是 1；pa.remaining() == 0、pb.remaining() == 0"
+        },
+        {
+          "name": "iso02_cancel_a_while_b_runs_tool",
+          "given": "搭法见此；pa 脚本 [FakeReply::UntilCancelled]；pb 脚本 [tool_calls_reply(&[\"tb\"]), text_reply(\"done\")]；GateTool（entered、release 两个 Arc<Notify> 和 runs 一个 AtomicUsize）登记为 tb；cfg_b.names.tools = [\"tb\"]",
+          "when": "启动 A、B；各 subscribe(1)；A、B 各 send(draft_text(\"hi\"), None)；wait_until 等到 pa.requests().len() == 1；entered.notified().await；session_a.cancel(CancelMode::Now)；读 A 到 Settled；release.notify_one()；读 B 到 Settled",
+          "then": "A 的状态是 Status::Interrupted{cause: StopCause::Cancelled, of}，of 等于 A 的日志里那条 Suspended{reason: Interrupted{cause: Cancelled}} 的 seq（从日志里取出来比，不写死）；A 的日志里没有 ToolResult；B 的状态是 Status::Idle；B 的日志里恰好 1 条 ToolResult{call: c4_0, status: Ok, content: [Text \"b-out\"]}，恰好 1 条 ToolStarted；B 的日志里没有 Suspended；runs == 1；pb.remaining() == 0"
+        },
+        {
+          "name": "iso03_a_waits_approval_b_finishes",
+          "given": "搭法见此；registry.tools 登记 ta、tb 两个 fake_tool（脚本各一条 return_run(\"r\")）；registry.extensions 登记 ask（FixtureExt::new(\"ask\", FixturePlan{verdict: Some(Verdict::Ask{reason: \"check\".into()}), ..FixturePlan::default()})）；cfg_a.names.tools = [\"ta\"]、cfg_a.names.extensions = [\"ask\"]；cfg_b.names.tools = [\"tb\"]，B 不挂扩展；pa、pb 脚本都是 [tool_calls_reply(&[<工具名>]), text_reply(\"done\")]",
+          "when": "启动 A、B；各 send(draft_text(\"hi\"), None)；读 A、B 到 Settled；B 完成后再看 A 的状态；之后 session_a.resume(ResumeCause::Approval{of, decisions: vec![CallDecision{call: CallId(\"c4_0\".into()), decision: Decision::Approve{edited_args: None}}]})，再读 A 到 Settled",
+          "then": "A 先停在 Status::Suspended{reason: SuspendKind::Approval{of}}，ta.runs().is_empty()；B 是 Status::Idle，tb.runs().len() == 1；B 完成之后 A 的 status() 还是同一个 Approval{of}；批准后 A 是 Status::Idle，ta.runs().len() == 1；ask.tool_views() 里每一条的 name 都是 ta"
+        },
+        {
+          "name": "iso04_budget_per_session",
+          "given": "搭法见此；tool_calls_reply 和 text_reply 的带 cost_micros 版本；cfg_a.limits = Limits{max_steps: None, max_cost_micros: Some(100)}，cfg_b.limits = Limits{max_steps: None, max_cost_micros: Some(1000)}；pa 脚本 [带工具调用的回答（100）, 文字回答（100）]，pb 脚本同样；ta、tb 各一个 fake_tool",
+          "when": "启动 A、B；各 send；读到 Settled",
+          "then": "A 的状态是 Status::Suspended{reason: SuspendKind::Budget{kind: BudgetKind::Cost}}，A 的日志里有一条 Suspended{reason: Budget{kind: Cost}}，pa.requests().len() == 1；B 是 Status::Idle，B 的日志里没有 Suspended，pb.requests().len() == 2；A 的 Usage 事件的 cost_micros 之和是 100，B 的是 200；再把 A resume(ResumeCause::Budget{limits: Limits{max_steps: None, max_cost_micros: Some(1000)}})，读到 Settled，A 是 Status::Idle，pa.requests().len() == 2，pa.remaining() == 0，B 的日志条数和续上之前一样"
+        },
+        {
+          "name": "iso05_a_model_call_stuck_b_finishes",
+          "given": "搭法见此；GatedProvider（inner 一个 FakeProvider 脚本 [text_reply(\"a-done\")]、entered 和 release 两个 Arc<Notify>）登记为 pa；pb 是普通 FakeProvider，脚本 [text_reply(\"b-done\")]",
+          "when": "启动 A、B；各 subscribe(1)；先 session_a.send(draft_text(\"hi\"), None)；entered.notified().await；再 session_b.send(draft_text(\"hi\"), None)，读 B 到 Settled；此时看 A 的状态；release.notify_one()；读 A 到 Settled",
+          "then": "B 是 Status::Idle，B 的最后一条 AssistantMessage 的文字是 b-done；B 完成时 A 的 status() 是 Status::Running，A 的日志里还没有 AssistantMessage；放行后 A 是 Status::Idle，最后一条 AssistantMessage 的文字是 a-done；两个 FakeProvider 的 remaining() 都是 0"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test session_isolation",
