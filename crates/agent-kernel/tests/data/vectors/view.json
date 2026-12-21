@@ -1734,7 +1734,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30
+      "cost_micros": 20
      }
     },
     {
@@ -1882,7 +1882,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30
+      "cost_micros": 20
      }
     },
     {
@@ -3331,7 +3331,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30
+      "cost_micros": 20
      }
     },
     {
@@ -4868,7 +4868,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30
+      "cost_micros": 20
      }
     },
     {
@@ -5108,7 +5108,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30
+      "cost_micros": 20
      }
     },
     {

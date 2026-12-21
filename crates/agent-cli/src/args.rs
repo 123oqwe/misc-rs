@@ -74,14 +74,18 @@ pub struct Args {
     #[arg(long, help = "End the session")]
     pub end: bool,
     /// `--max-steps <整数>`：步数上限，绝对值；停在预算上时发 `Resume{Budget}`（C3、T13）。
-    #[arg(long, value_name = "N", help = "Step limit for the session")]
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Step limit for the session. On --resume it applies only if the session stopped at its budget, and then replaces the old limit"
+    )]
     pub max_steps: Option<u32>,
     /// `--max-cost <数>`：花费上限，绝对值，十进制的货币单位原文（例如 `2.5`）；用 `cost_micros` 换成
     /// `Limits.max_cost_micros` 的单位（C3、T13）。
     #[arg(
         long,
         value_name = "AMOUNT",
-        help = "Cost limit for the session in currency units, for example 2.5"
+        help = "Cost limit for the session in currency units, for example 2.5. Once the known cost reaches it, no new model call or compaction starts; a running call can still end above it. On --resume it applies only if the session stopped at its budget, and then replaces the old limit"
     )]
     pub max_cost: Option<String>,
     /// `--debug`：把运行时的诊断（每件事的开始和结束、重试、钩子耗时）按行写到 stderr；不改 stdout 和退出码。

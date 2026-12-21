@@ -1503,8 +1503,7 @@
         "text": "u"
        }
       ],
-      "labels": [],
-      "request_id": "r1"
+      "labels": []
      }
     },
     {
@@ -1517,15 +1516,9 @@
        {
         "type": "Text",
         "text": "a"
-       },
-       {
-        "type": "ToolCall",
-        "id": "c3_0",
-        "name": "t",
-        "args": {}
        }
       ],
-      "stop": "ToolUse",
+      "stop": "EndTurn",
       "model": "m",
       "upto": 2,
       "labels": []
@@ -1553,14 +1546,18 @@
      "seq": 5,
      "at_ms": 1700000000004,
      "body": {
-      "type": "ToolStarted",
-      "call": "c3_0",
-      "grant": {
-       "by": {
-        "type": "Rule"
-       },
-       "reason": "ok"
-      }
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": [],
+      "request_id": "r1"
      }
     },
     {
@@ -1577,8 +1574,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30,
-      "call": "c3_0"
+      "cost_micros": 30
      }
     },
     {
@@ -1586,13 +1582,12 @@
      "seq": 7,
      "at_ms": 1700000000005,
      "body": {
-      "type": "ToolResult",
-      "call": "c3_0",
-      "status": "Ok",
-      "content": [
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
        {
         "type": "Text",
-        "text": "r"
+        "text": "sum"
        }
       ],
       "labels": []
@@ -1693,15 +1688,9 @@
        {
         "type": "Text",
         "text": "a"
-       },
-       {
-        "type": "ToolCall",
-        "id": "c3_0",
-        "name": "t",
-        "args": {}
        }
       ],
-      "stop": "ToolUse",
+      "stop": "EndTurn",
       "model": "m",
       "upto": 2,
       "labels": []
@@ -1729,14 +1718,17 @@
      "seq": 5,
      "at_ms": 1700000000004,
      "body": {
-      "type": "ToolStarted",
-      "call": "c3_0",
-      "grant": {
-       "by": {
-        "type": "Rule"
-       },
-       "reason": "ok"
-      }
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
      }
     },
     {
@@ -1753,8 +1745,7 @@
       "cache_write": 0,
       "context_used": 15,
       "context_window": 1000,
-      "cost_micros": 30,
-      "call": "c3_0"
+      "cost_micros": 30
      }
     },
     {
@@ -1762,13 +1753,12 @@
      "seq": 7,
      "at_ms": 1700000000005,
      "body": {
-      "type": "ToolResult",
-      "call": "c3_0",
-      "status": "Ok",
-      "content": [
+      "type": "Compacted",
+      "upto": 3,
+      "summary": [
        {
         "type": "Text",
-        "text": "r"
+        "text": "sum"
        }
       ],
       "labels": []

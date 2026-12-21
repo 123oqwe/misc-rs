@@ -98,6 +98,27 @@ class LimitWorld(X.World):
         sim.log = (ev,)
         return sim
 
+    def actions(self, sim, rnd=False):
+        out = super().actions(sim, rnd)
+        if sim.env[X.CI['compact']] < self.caps['compact']:
+            for j, (kind, fx, _ab, _cur) in enumerate(sim.infl):
+                if kind == 'P' and fx['cuts']:
+                    out.append(('P', j, 'cut20'))
+        return out
+
+    def make_input(self, sim, act):
+        if act[0] == 'P' and act[2] == 'cut20':
+            j = act[1]
+            if j >= len(sim.infl) or sim.infl[j][0] != 'P':
+                return None
+            fx = sim.infl[j][1]
+            if not fx['cuts']:
+                return None
+            return ({'type': 'Prepared', 'epoch': fx['epoch'], 'force': fx['force'], 'injected': [],
+                     'compaction': {'upto': fx['cuts'][-1], 'summary': X.SUMMARY, 'labels': []},
+                     'usage': X.usage(20)}, j, 'compact')
+        return super().make_input(sim, act)
+
 
 class Corpus:
     def __init__(self):

@@ -569,7 +569,7 @@ pub struct Usage {
 
 | 写法 | 出处（文件，向量名） | JSON |
 |---|---|---|
-| `Usage` 带 `call`（工具报的用量） | `vectors/evolve.json`，“E.Suspended.Budget”的 `given` 第 6 条 | `{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":30,"call":"c3_0"}` |
+| `Usage` 带 `call`（工具报的用量） | `vectors/t05_gated.json`，“Exec：T5.invalid > T5.none_left > K4.step > K3.budget_cost”的 `given` 第 6 条 | `{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":30,"call":"c3_0"}` |
 | `ToolStarted` 的 `grant.by = Approval` | `vectors/t05_gated.json`，“grant.by 两种都有：一个批准过（Approval）、一个规则放行（Rule），同一波开始”的期望事件第 1 条 | `{"type":"ToolStarted","call":"c3_0","grant":{"by":{"type":"Approval"},"reason":"ask"}}` |
 | `Suspended{Approval}` | `vectors/evolve.json`，“E.Suspended.Approval”的 `given` 第 5 条 | `{"type":"Suspended","reason":{"type":"Approval","asks":[{"call":"c3_0","reason":"ask","summary":"s"}]}}` |
 | `Suspended{Interrupted{Failed}}` | `vectors/t02_prepared.json`，“事故：压缩切点不合法”的期望事件第 2 条 | `{"type":"Suspended","reason":{"type":"Interrupted","cause":{"type":"Failed","class":"Prepare","message":"compaction cut 5 is not a legal cut"}}}` |
