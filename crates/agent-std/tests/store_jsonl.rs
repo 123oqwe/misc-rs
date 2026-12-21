@@ -830,8 +830,7 @@ async fn list_ignores_corrupt_later_line() {
     assert_eq!(metas.len(), 1, "the session is listed");
     assert_eq!(metas[0].id, s1, "listed id is s1");
     assert_eq!(
-        metas[0].started_at_ms,
-        7,
+        metas[0].started_at_ms, 7,
         "started_at_ms comes from the first event"
     );
     match store.read(&s1, 1).await {
@@ -863,7 +862,9 @@ async fn file_name_and_session_id_mismatch() {
     }
     match store.list().await {
         Ok(metas) => assert!(
-            metas.iter().all(|meta| meta.id != SessionId("b".to_string())),
+            metas
+                .iter()
+                .all(|meta| meta.id != SessionId("b".to_string())),
             "list never reports b for a.jsonl: {metas:?}"
         ),
         Err(StoreError::Corrupt { message }) => assert_eq!(
