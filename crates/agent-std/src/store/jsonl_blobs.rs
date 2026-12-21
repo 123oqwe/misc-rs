@@ -4,6 +4,7 @@
 use std::io::ErrorKind;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use agent_runtime::{
     is_blob_hash, is_session_id, os, BlobMeta, BlobRead, BlobRef, GoneReason, SessionId, StoreError,
@@ -15,6 +16,11 @@ use super::jsonl_line::{blob_dir, log_file, sha256_hex};
 
 /// 临时文件名的进程内序号（spec `08-std-store-env.md#blobs` 第 8 步）。
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// 每个会话的内容块已用量：一把异步锁守着它（`None` 表示还没从目录扫过）。
+pub(crate) struct BlobUsage {
+    used: tokio::sync::Mutex<Option<u64>>,
+}
 
 /// 存一块内容（4.1 `put_blob`、D1）：临时文件 → 落盘 → 改名 → 同步目录；超了单块上限是 `BlobTooLarge`、超了总量上限是
 /// `BlobQuota`，什么都不存；查的顺序见 `Store::put_blob`（SEC12）。
@@ -45,63 +51,93 @@ pub(crate) async fn put(
     let hash = sha256_hex(bytes);
     let dir = blob_dir(&store.dir, id);
     let target = dir.join(&hash);
-    if let Ok(metadata) = tokio::fs::metadata(&target).await {
-        if metadata.is_file() && metadata.len() == bytes.len() as u64 {
-            return Ok(BlobRef {
-                hash,
-                len: bytes.len() as u64,
-                media_type: meta.media_type,
-            });
-        }
-    }
-    let dir_exists = match tokio::fs::read_dir(&dir).await {
-        Ok(mut entries) => {
-            let mut total = 0u64;
-            loop {
-                let entry = match entries.next_entry().await {
-                    Ok(Some(entry)) => entry,
-                    Ok(None) => break,
-                    Err(error) => {
-                        return Err(StoreError::Io {
-                            message: format!("{}: {error}", os::display_path(&dir)),
-                        })
-                    }
-                };
-                let name = entry.file_name();
-                let Some(name) = name.to_str() else {
-                    continue;
-                };
-                if !is_blob_hash(name) || name == hash.as_str() {
-                    continue;
-                }
-                let metadata = entry.metadata().await.map_err(|error| StoreError::Io {
-                    message: format!("{}: {error}", os::display_path(&dir)),
-                })?;
-                if metadata.is_file() {
-                    total = total.saturating_add(metadata.len());
-                }
-            }
-            if total.saturating_add(bytes.len() as u64) > store.blob_session_max_bytes {
-                return Err(StoreError::BlobQuota {
-                    limit: store.blob_session_max_bytes,
+    let session = {
+        let mut usage = store
+            .blob_usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(
+            usage
+                .entry(id.0.clone())
+                .or_insert_with(|| {
+                    Arc::new(BlobUsage {
+                        used: tokio::sync::Mutex::new(None),
+                    })
+                }),
+        )
+    };
+    let mut used_guard = session.used.lock().await;
+    let old_len = match tokio::fs::read(&target).await {
+        Ok(content) => {
+            if sha256_hex(&content) == hash {
+                return Ok(BlobRef {
+                    hash,
+                    len: bytes.len() as u64,
+                    media_type: meta.media_type,
                 });
             }
-            true
+            content.len() as u64
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            if bytes.len() as u64 > store.blob_session_max_bytes {
-                return Err(StoreError::BlobQuota {
-                    limit: store.blob_session_max_bytes,
-                });
-            }
-            false
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => 0,
         Err(error) => {
             return Err(StoreError::Io {
-                message: format!("{}: {error}", os::display_path(&dir)),
+                message: format!("{}: {error}", os::display_path(&target)),
             })
         }
     };
+    let used = if let Some(used) = *used_guard {
+        used
+    } else {
+        let total = match tokio::fs::read_dir(&dir).await {
+            Ok(mut entries) => {
+                let mut total = 0u64;
+                loop {
+                    let entry = match entries.next_entry().await {
+                        Ok(Some(entry)) => entry,
+                        Ok(None) => break,
+                        Err(error) => {
+                            return Err(StoreError::Io {
+                                message: format!("{}: {error}", os::display_path(&dir)),
+                            })
+                        }
+                    };
+                    let name = entry.file_name();
+                    let Some(name) = name.to_str() else {
+                        continue;
+                    };
+                    if !is_blob_hash(name) {
+                        continue;
+                    }
+                    let metadata = entry.metadata().await.map_err(|error| StoreError::Io {
+                        message: format!("{}: {error}", os::display_path(&dir)),
+                    })?;
+                    if metadata.is_file() {
+                        total = total.saturating_add(metadata.len());
+                    }
+                }
+                total
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => 0,
+            Err(error) => {
+                return Err(StoreError::Io {
+                    message: format!("{}: {error}", os::display_path(&dir)),
+                })
+            }
+        };
+        *used_guard = Some(total);
+        total
+    };
+    let after = used
+        .saturating_sub(old_len)
+        .saturating_add(bytes.len() as u64);
+    if after > store.blob_session_max_bytes {
+        return Err(StoreError::BlobQuota {
+            limit: store.blob_session_max_bytes,
+        });
+    }
+    let dir_exists = dir.try_exists().map_err(|error| StoreError::Io {
+        message: format!("{}: {error}", os::display_path(&dir)),
+    })?;
     if !dir_exists {
         os::create_private_dir(&dir).map_err(|error| StoreError::Io {
             message: format!("{}: {error}", os::display_path(&dir)),
@@ -133,6 +169,7 @@ pub(crate) async fn put(
             message: format!("{}: {error}", os::display_path(&target)),
         });
     }
+    *used_guard = Some(after);
     Ok(BlobRef {
         hash,
         len: bytes.len() as u64,

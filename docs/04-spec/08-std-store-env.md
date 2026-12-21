@@ -949,6 +949,8 @@ use agent_runtime::{
     BlobMeta, BlobRead, BlobRef, Event, Seq, SessionId, SessionMeta, Store, StoreError, WriterLock,
 };
 
+use super::jsonl_blobs::BlobUsage;
+
 /// jsonl 文件的一行（STD3、N12）：一批事件，所以一批要么都在要么都不在。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonlLine {
@@ -975,6 +977,8 @@ pub struct JsonlStore {
     pub(crate) blob_session_max_bytes: u64,
     /// 本进程拿着写锁的会话 → 日志里最后一条的 seq；锁守卫丢掉时去掉。
     pub(crate) tails: Arc<Mutex<HashMap<String, Seq>>>,
+    /// 每个会话内容块的状态：会话编号 → 一把异步锁守着的已用量（spec `08-std-store-env.md#blobs` 第 5、6 步）。
+    pub(crate) blob_usage: Arc<Mutex<HashMap<String, Arc<BlobUsage>>>>,
 }
 
 impl JsonlStore {
@@ -987,6 +991,7 @@ impl JsonlStore {
             blob_max_bytes,
             blob_session_max_bytes,
             tails: Arc::new(Mutex::new(HashMap::new())),
+            blob_usage: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -1164,7 +1169,7 @@ Store 把 `Err(s)` 换成 `Corrupt{message: "session <id>: <s>"}`。
 
 ### 1.6 四个文件的桩 {#jsonl-stubs}
 
-`jsonl.rs`（冻结，原文在 {#jsonl} 开头）：`JsonlStore` 有四个 `pub(crate)` 字段 `dir: PathBuf`、`blob_max_bytes: u64`、`blob_session_max_bytes: u64`、`tails: Arc<Mutex<HashMap<String, Seq>>>`（本进程拿着写锁的会话 → 日志里最后一条的 seq，锁守卫丢掉时去掉，{#lock}）；`new` 只是赋值（`tails` 是空表）；`impl Store` 的七个方法各一行转调：`create` → `jsonl_log::create(self, id)`，`lock` → `jsonl_lock::lock(self, id)`，`append` → `jsonl_log::append(self, id, expected, batch)`，`read` → `jsonl_log::read(self, id, from)`，`list` → `jsonl_log::list(self)`，`put_blob` → `jsonl_blobs::put(self, id, bytes, meta)`，`get_blob` → `jsonl_blobs::get(self, id, r, range)`，都是 `.await` 后原样返回。
+`jsonl.rs`（冻结，原文在 {#jsonl} 开头）：`JsonlStore` 有五个 `pub(crate)` 字段 `dir: PathBuf`、`blob_max_bytes: u64`、`blob_session_max_bytes: u64`、`tails: Arc<Mutex<HashMap<String, Seq>>>`（本进程拿着写锁的会话 → 日志里最后一条的 seq，锁守卫丢掉时去掉，{#lock}）、`blob_usage: Arc<Mutex<HashMap<String, Arc<jsonl_blobs::BlobUsage>>>>`（每个会话一个 `BlobUsage`，里面一把异步锁守着已用量 `Option<u64>`，{#blobs} 第 5、6 步）；`new` 只是赋值（`tails`、`blob_usage` 都是空表）；`impl Store` 的七个方法各一行转调：`create` → `jsonl_log::create(self, id)`，`lock` → `jsonl_lock::lock(self, id)`，`append` → `jsonl_log::append(self, id, expected, batch)`，`read` → `jsonl_log::read(self, id, from)`，`list` → `jsonl_log::list(self)`，`put_blob` → `jsonl_blobs::put(self, id, bytes, meta)`，`get_blob` → `jsonl_blobs::get(self, id, r, range)`，都是 `.await` 后原样返回。
 
 `jsonl_line.rs`（`pub mod`，函数体 `todo!()`）：
 
@@ -1371,8 +1376,8 @@ pub(crate) async fn get(
 2. {#jsonl-ids} 第 2 条：`NotFound`。
 3. `bytes.len() > store.blob_max_bytes` → `BlobTooLarge{limit: blob_max_bytes}`。
 4. `hash = sha256_hex(bytes)`，`target = blob_dir/<hash>`。
-5. `target` 已经是一个长度等于 `bytes.len()` 的文件 → 直接返回引用，不写，不占量。
-6. 总量：`blob_dir` 里名字合 `is_blob_hash` 的文件（`target` 自己除外）的长度加起来，再加 `bytes.len()`，大于 `store.blob_session_max_bytes` → `BlobQuota{limit: blob_session_max_bytes}`。`blob_dir` 不存在算 0。
+5. `target` 已经存在时，读出来核 sha256：对得上就返回引用，不写，不占量；对不上就照第 8 到 11 步覆盖，已用量减去旧文件的长度、加上新的长度。
+6. 每个会话一把异步锁，从查额度到写完都拿着；已用量记在内存里，第一次用时扫一遍（`blob_dir` 不存在算 0），之后每写成一个就加上它的大小。查额度：已用量（`target` 已经存在但对不上时先减去旧文件的长度）再加 `bytes.len()`，大于 `store.blob_session_max_bytes` → `BlobQuota{limit: blob_session_max_bytes}`。
 7. `blob_dir` 不存在：`os::create_private_dir(blob_dir)`，再 `os::sync_dir(&store.dir)`。
 8. 临时文件 `blob_dir/.tmp-<hash>-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`）：`create_new` 打开、`write_all(bytes)`、`sync_all()`。
 9. `os::rename_replace(临时文件, target)`（Windows 上被别的进程占着时按 10、20、40、80、160 毫秒重试）。

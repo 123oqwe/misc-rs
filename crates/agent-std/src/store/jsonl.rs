@@ -18,6 +18,8 @@ use agent_runtime::{
     BlobMeta, BlobRead, BlobRef, Event, Seq, SessionId, SessionMeta, Store, StoreError, WriterLock,
 };
 
+use super::jsonl_blobs::BlobUsage;
+
 /// jsonl 文件的一行（STD3、N12）：一批事件，所以一批要么都在要么都不在。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JsonlLine {
@@ -44,6 +46,8 @@ pub struct JsonlStore {
     pub(crate) blob_session_max_bytes: u64,
     /// 本进程拿着写锁的会话 → 日志里最后一条的 seq；锁守卫丢掉时去掉。
     pub(crate) tails: Arc<Mutex<HashMap<String, Seq>>>,
+    /// 每个会话内容块的状态：会话编号 → 一把异步锁守着的已用量（spec `08-std-store-env.md#blobs` 第 5、6 步）。
+    pub(crate) blob_usage: Arc<Mutex<HashMap<String, Arc<BlobUsage>>>>,
 }
 
 impl JsonlStore {
@@ -56,6 +60,7 @@ impl JsonlStore {
             blob_max_bytes,
             blob_session_max_bytes,
             tails: Arc::new(Mutex::new(HashMap::new())),
+            blob_usage: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
