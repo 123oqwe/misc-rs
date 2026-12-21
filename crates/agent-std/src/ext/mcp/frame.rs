@@ -269,6 +269,12 @@ impl Connection {
         self.inner.closed()
     }
 
+    /// 还在等回答的请求有几个。只在 `testkit` 特性下给测试读，只读状态。
+    #[cfg(feature = "testkit")]
+    pub fn pending_len(&self) -> usize {
+        lock(&self.inner.state).pending.len()
+    }
+
     /// 关 stdin（D4 关服务的第一步，`handshake.rs` 关服务时调）：丢掉写端，服务读到文件结束；连接随即算断开，原因
     /// `stdin closed`（已经断开的不改原因）。调多次和调一次一样。
     pub fn close_stdin(&self) {
