@@ -1584,8 +1584,8 @@
     },
     {
      "name": "signal_during_send_resets_between_waits",
-     "given": "进程内 Feed：FakeProvider 脚本四条 text_reply；扩展 slow 是 FixtureExt 的 hang: [HookPoint::OnEvent]，[ext.slow] timeout_ms = 2000；os_feed_signals.rs 第一行 #![cfg(unix)]",
-     "when": "第一次 send 期间（200 毫秒后）对自己发 kill -INT；第二次 send 不发信号；第三次 send 期间再发一次 kill -INT",
+     "given": "进程内 Feed：FakeProvider 脚本六条 text_reply；扩展 slow 是 FixtureExt 的 hang: [HookPoint::OnEvent]，[ext.slow] timeout_ms = 2000；os_feed_signals.rs 第一行 #![cfg(unix)]",
+     "when": "第一次 send 期间（200 毫秒后）对自己发 kill -INT；第一次 send 结束后 feed.resume(ResumeCause::Continue) 把会话续回 Idle；第二次 send 不发信号；第三次 send 期间再发一次 kill -INT",
      "then": "第二次 send 之后 !feed.signaled_in_last_wait() 成立（修之前是 true，红）；第三次 send 之后 feed.signaled_in_last_wait() 为 true"
     },
     {

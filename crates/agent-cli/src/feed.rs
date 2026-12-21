@@ -379,8 +379,9 @@ impl Feed {
                     }
                 };
                 tokio::select! {
-                    u = update => WaitItem::Update(Box::new(u)),
+                    biased;
                     s = signal => WaitItem::Signal(s),
+                    u = update => WaitItem::Update(Box::new(u)),
                 }
             };
             match item {

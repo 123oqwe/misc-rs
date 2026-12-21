@@ -14,8 +14,8 @@ use agent_runtime::testkit::{
 use agent_runtime::{
     AskMode, Block, Caps, Compat, Env, EnvError, EnvFactory, KeyRef, Labels, Limits, ModelDelta,
     ModelEntry, ModelResponse, Names, Price, Registry, ResumeCause, Runtime, RuntimeOptions,
-    RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, StopReason, Table,
-    Timeouts, TruncateLimits, Usage,
+    RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, Status, StopReason,
+    Table, Timeouts, TruncateLimits, Usage,
 };
 use agent_std::compact::none::NoneCompactor;
 
@@ -239,7 +239,8 @@ async fn signal_during_send_resets_between_waits() {
     let resumed = feed.resume(ResumeCause::Continue).await;
     assert!(resumed.is_ok(), "resume after interrupt: {resumed:?}");
 
-    let _ = feed.send("second").await;
+    let second = feed.send("second").await;
+    assert_eq!(second, Ok(Status::Idle));
     assert!(
         !feed.signaled_in_last_wait(),
         "a signal from the previous send must not leak into this one"
