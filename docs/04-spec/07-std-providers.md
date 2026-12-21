@@ -39,8 +39,8 @@
 4. 整形（`docs/02-architecture.md` 第 4.5 节第 5 步）：`shape::replay_thinking` 过滤思考块（{#thinking}），再按协议把消息换成请求 JSON（{#anthropic-request}、{#openai-request}），图片按 {#images} 处理。请求体只拼一次，重试时原样再发。
 5. 取客户端：每个 Provider 自己留一张表，键是 `<条目名>\n<base_url>\n<connect_ms>`，没有就用 `http::client` 建一个放进去（{#http}）。建不出来 → `Invalid`，不重试。
 6. 经 `retry::retry(&retry::DEFAULT_RETRY, &cancel, &req.sink, attempt)` 发（`attempt` 是一次尝试的闭包）：每次尝试是 `http::post` 到 `<base_url 去掉结尾的 />` 加协议路径（{#retry}）。
-7. 状态码不是 2xx：`Reply::text(65536, idle_ms, &cancel)` 读响应体，`classify::classify(status, &body, compat.overflow_pattern)` 归类，交给重试逻辑：`Failure{error, retry_after_ms: reply.retry_after_ms, retry: reply.should_retry != Some(false)}`，`error.usage` 是 `None`。信息：响应体是 JSON 且有 `error.message` → `HTTP <状态码>: <标签>: <error.message>`（标签是 `error.type`，没有就 `error.code`，都没有就省掉“`<标签>: `”）；否则响应体非空 → `HTTP <状态码>: <响应体的前 1000 个字符>`；空的 → `HTTP <状态码>`（{#failclass-message}）。
-8. 2xx：一块块读响应体，喂 `SseParser::new(16_777_216)`，每条事件交给本协议的流解析（`AnthropicStream` 或 `OpenAiStream`），它返回的增量按顺序交给 `req.sink.delta(delta)`。流解析报“结束标记已到”（`done()`）就不再读；连接正常关闭就 `SseParser::finish()` 把最后一条交过去。之后 `finish()` 得到整条回答。2xx 之后的任何失败都不重试（{#retry}）。读的时候出错（`Reply::chunk` 返回 `Err`），或者 SSE 解析器出错（`SseParser::push`、`SseParser::finish` 返回 `Err`，{#sse-limit}），就不再读，也不调流解析的 `finish()`，返回下表的 `ModelError`；`usage` 取流解析这时的 `usage()`（和流里别的出错一样，{#usage-steps}），已经交给 `sink` 的增量不收回：
+7. 状态码不是 2xx：`Reply::text(65536, idle_ms, &cancel)` 读响应体（读完响应体时已经取消，就返回 `Failure{error: {class: Cancelled, message: "model call cancelled", usage: None}, retry_after_ms: None, retry: false}`，不再归类），`classify::classify(status, &body, compat.overflow_pattern)` 归类，交给重试逻辑：`Failure{error, retry_after_ms: reply.retry_after_ms, retry: reply.should_retry != Some(false)}`，`error.usage` 是 `None`。信息：响应体是 JSON 且有 `error.message` → `HTTP <状态码>: <标签>: <error.message>`（标签是 `error.type`，没有就 `error.code`，都没有就省掉“`<标签>: `”）；否则响应体非空 → `HTTP <状态码>: <响应体的前 1000 个字符>`；空的 → `HTTP <状态码>`（{#failclass-message}）。
+8. 2xx：一块块读响应体，喂 `SseParser::new(16_777_216)`，每条事件交给本协议的流解析（`AnthropicStream` 或 `OpenAiStream`），它返回的增量按顺序交给 `req.sink.delta(delta)`。交完 `push` 返回的事件之后看 `error()`：`Some` 就按 SSE 出错处理（流已经 `done` 时不看）。流解析报“结束标记已到”（`done()`）就不再读；连接正常关闭就 `SseParser::finish()` 把最后一条交过去。之后 `finish()` 得到整条回答。2xx 之后的任何失败都不重试（{#retry}）。读的时候出错（`Reply::chunk` 返回 `Err`），或者 SSE 解析器出错（`SseParser::push`、`SseParser::finish` 返回 `Err`，{#sse-limit}），就不再读，也不调流解析的 `finish()`，返回下表的 `ModelError`；`usage` 取流解析这时的 `usage()`（和流里别的出错一样，{#usage-steps}），已经交给 `sink` 的增量不收回：
 
    | 出错 | `class` | `message` |
    |---|---|---|
@@ -383,12 +383,12 @@ impl SseParser {
    - `id`：值里没有 NUL 字符就 `id` 缓冲 = 值，有就不管。
    - `retry` 和别的字段名：不管。
 7. 交出：这个事件里至少出现过一行 `data` 才交出，否则什么都不交（只有 `event:` 的事件丢掉）。交出的 `SseEvent`：`event` 是缓冲里的值（没出现过 `event` 行是 `None`）；`data` 是缓冲去掉最后一个 `\n`；`id` 是这个事件里的 `id` 行的值（没有是 `None`，不沿用上一个事件的）。
-8. `push` 返回这一块里凑齐的事件，按出现的顺序；一个都没凑齐返回空列表。
+8. `push` 返回这一块里凑齐的事件，按出现的顺序；一个都没凑齐返回空列表；这一块里出错之前已经凑齐了事件，先返回它们，错误由 `error()` 给出，之后的 `push`、`finish` 返回这个错误。
 
 ### 3.3 上限 {#sse-limit}
 
 - `max_event_bytes`：从上一次空行之后收到的字节数（含行尾、注释行、还没凑齐的半行）。超过它 → `Err(SseError::EventTooLarge{limit: max_event_bytes})`。空行把计数清零。
-- 出过一次错（`NotUtf8` 或 `EventTooLarge`）之后，解析器坏掉：之后每次 `push`、`finish` 都返回同一个错误，不再交出事件。
+- 出过一次错（`NotUtf8` 或 `EventTooLarge`）之后，解析器坏掉：`error()` 给出这个错误，之后每次 `push`、`finish` 都返回同一个错误，不再交出事件。
 - 两个 Provider 都用 `SseParser::new(16_777_216)`（16 MiB）。
 - Provider 把 SSE 的错误换成 `ModelError`：`EventTooLarge` → `Invalid`，信息 `stream event larger than 16777216 bytes`；`NotUtf8` → `Invalid`，信息 `stream is not valid UTF-8`。`usage` 是流解析到此为止的用量（`usage()`）。
 
@@ -485,7 +485,7 @@ pub fn scrub(message: &str, secrets: &[String]) -> String {
 | 情况 | `FailClass` | 出处 |
 |---|---|---|
 | 连接失败、等响应头超时、流的空闲超时、连接中途断、流没等到结束标记、流里的事件不是合法 JSON | `Transient` | Anthropic SDK 重试连接错误和超时（https://platform.claude.com/docs/en/api/errors.md ） |
-| 取消信号 | `Cancelled` | R10：取消时 Provider 尽快返回 |
+| 取消信号（读错误体时也算） | `Cancelled` | R10：取消时 Provider 尽快返回 |
 | 密钥取不到 | `Auth` | 没有密钥就是认证失败 |
 | 建不出 HTTP 客户端、SSE 事件超限或不是 UTF-8、`options` 用了保留键、`options.n` 不是 1、流里有第二个候选 | `Invalid` | 重试也不会好 |
 | Anthropic `stop_reason = "model_context_window_exceeded"` | `ContextOverflow` | https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons.md |
