@@ -3,6 +3,7 @@
 
 use std::io::ErrorKind;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -72,6 +73,7 @@ pub(crate) async fn put(
                     media_type: meta.media_type,
                 });
             }
+            *used_guard = None;
             content.len() as u64
         }
         Err(error) if error.kind() == ErrorKind::NotFound => 0,
@@ -84,42 +86,7 @@ pub(crate) async fn put(
     let used = if let Some(used) = *used_guard {
         used
     } else {
-        let total = match tokio::fs::read_dir(&dir).await {
-            Ok(mut entries) => {
-                let mut total = 0u64;
-                loop {
-                    let entry = match entries.next_entry().await {
-                        Ok(Some(entry)) => entry,
-                        Ok(None) => break,
-                        Err(error) => {
-                            return Err(StoreError::Io {
-                                message: format!("{}: {error}", os::display_path(&dir)),
-                            })
-                        }
-                    };
-                    let name = entry.file_name();
-                    let Some(name) = name.to_str() else {
-                        continue;
-                    };
-                    if !is_blob_hash(name) {
-                        continue;
-                    }
-                    let metadata = entry.metadata().await.map_err(|error| StoreError::Io {
-                        message: format!("{}: {error}", os::display_path(&dir)),
-                    })?;
-                    if metadata.is_file() {
-                        total = total.saturating_add(metadata.len());
-                    }
-                }
-                total
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => 0,
-            Err(error) => {
-                return Err(StoreError::Io {
-                    message: format!("{}: {error}", os::display_path(&dir)),
-                })
-            }
-        };
+        let total = scan_used(&dir).await?;
         *used_guard = Some(total);
         total
     };
@@ -161,6 +128,7 @@ pub(crate) async fn put(
     .await;
     if let Err(error) = write {
         let _ = tokio::fs::remove_file(&tmp).await;
+        *used_guard = None;
         return Err(StoreError::Io {
             message: format!("{}: {error}", os::display_path(&target)),
         });
@@ -171,6 +139,44 @@ pub(crate) async fn put(
         len: bytes.len() as u64,
         media_type: meta.media_type,
     })
+}
+
+/// 扫 `blob_dir` 里名字合 `is_blob_hash` 的文件，加起来算已用量；目录不存在算 0。
+async fn scan_used(dir: &Path) -> Result<u64, StoreError> {
+    match tokio::fs::read_dir(dir).await {
+        Ok(mut entries) => {
+            let mut total = 0u64;
+            loop {
+                let entry = match entries.next_entry().await {
+                    Ok(Some(entry)) => entry,
+                    Ok(None) => break,
+                    Err(error) => {
+                        return Err(StoreError::Io {
+                            message: format!("{}: {error}", os::display_path(dir)),
+                        })
+                    }
+                };
+                let name = entry.file_name();
+                let Some(name) = name.to_str() else {
+                    continue;
+                };
+                if !is_blob_hash(name) {
+                    continue;
+                }
+                let metadata = entry.metadata().await.map_err(|error| StoreError::Io {
+                    message: format!("{}: {error}", os::display_path(dir)),
+                })?;
+                if metadata.is_file() {
+                    total = total.saturating_add(metadata.len());
+                }
+            }
+            Ok(total)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(StoreError::Io {
+            message: format!("{}: {error}", os::display_path(dir)),
+        }),
+    }
 }
 
 /// 读一块内容（4.1 `get_blob`、D1、G12）：读的时候核对 sha256，缺了或对不上读成 `Gone(NotKept)`；hash 格式不对是
