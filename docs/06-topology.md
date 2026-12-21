@@ -78,7 +78,7 @@
 | phase | 卡数 | cheap | strong | 波次数 | 最宽一波 | 关键路径卡数 | 关键路径工作量 |
 |---|---|---|---|---|---|---|---|
 | 0 | 6 | 0 | 6 | 6 | 1 | 6 | 18 |
-| 1 | 130 | 65 | 65 | 11 | 51 | 11 | 28 |
+| 1 | 133 | 65 | 68 | 11 | 54 | 11 | 28 |
 | 2 | 17 | 7 | 10 | 8 | 7 | 8 | 18 |
 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- generated:end summary -->
@@ -88,11 +88,11 @@
 | phase | 卡数 | strong | cheap | strong 占比 |
 |---|---|---|---|---|
 | 0 | 6 | 6 | 0 | 100.0% |
-| 1 | 130 | 65 | 65 | 50.0% |
+| 1 | 133 | 68 | 65 | 51.1% |
 | 2 | 17 | 10 | 7 | 58.8% |
-| 合计 | 153 | 81 | 72 | 52.9% |
+| 合计 | 156 | 84 | 72 | 53.8% |
 
-- Phase 0 全是骨架卡，Phase 2 的骨架、主干、集成卡多，所以占比高。Phase 1 的 65 张 strong 里，集成和门（`P1-X01` 到 `P1-X24` 里除 `P1-X17`、`P1-X18` 外的 22 张）占 22 张，其余 43 张。
+- Phase 0 全是骨架卡，Phase 2 的骨架、主干、集成卡多，所以占比高。Phase 1 的 68 张 strong 里，集成和门（`P1-X01` 到 `P1-X24` 里除 `P1-X17`、`P1-X18` 外的 22 张）占 22 张，其余 46 张。
 - `docs/02-architecture.md` 第 16 节说 strong 的卡数以第 4.0 节为准（那里写的 Phase 1 是 29/85，是骨架期的数；加上第 1 到 3 波的 41 张卡以后看上面的表），Phase 2 是 10/17。
 
 要花钱、owner 批准后才做的卡（`notes` 里写了 owner 批准的）：
@@ -194,6 +194,9 @@
 | 1 | P1-X26 | 补 #205 变异测试：35 条卡死路径改成快速失败 | strong | M | — | — | — |
 | 1 | P1-X27 | 第 1 波 #205 覆盖率盲区：wire.rs 和低覆盖文件补测试 | strong | M | — | — | — |
 | 1 | P1-X28 | 补充变异探测补测试：agent-std provider 和 config 的 83 个缺口 | strong | L | — | — | — |
+| 1 | P1-X29 | 补充变异探测补测试：agent-std provider 的 classify/http/sse 与流/整形缺口 | strong | M | — | — | — |
+| 1 | P1-X30 | 补充变异探测补测试：agent-std env/local_exec、tools、compact、config、jsonl_lock 缺口 | strong | M | — | — | — |
+| 1 | P1-X31 | 补充变异探测补测试：agent-std ext 的 48 个缺口 | strong | L | — | — | — |
 | 2 | P1-K02 | K1 的 Tx::emit、K3 step、K4 advance，连同用到它们的 T1 Send 和 T12、T13 继续 | strong | M | `crates/agent-kernel/src/tx.rs`、`crates/agent-kernel/src/decide/common.rs`、`crates/agent-kernel/src/decide/send.rs` 等 4 个 | P1-K01 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K13, P1-K14, P1-K16, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-R04 | CallModel 执行器：把视图换成发给模型的消息、转发增量和重试提示、调 Provider、回 ModelDone 或 ModelFailed | strong | M | `crates/agent-runtime/src/effects/model.rs` | P1-K11 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R07, P1-R09, P1-R10, P1-R11, P1-R20, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-R06 | Exec 执行器和内容入口：跑工具、转进度、遮盖 → 截断 → 存全文、改过参数加一句、回 ToolDone | strong | L | `crates/agent-runtime/src/effects/exec.rs`、`crates/agent-runtime/src/ingest.rs` | P1-K12, P1-R05 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R07, P1-R09, P1-R10, P1-R11, P1-R17, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |

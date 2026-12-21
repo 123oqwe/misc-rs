@@ -3561,6 +3561,90 @@
       "reqs": [],
       "trunk": true,
       "notes": "补充变异探测（#289）找到的 provider/image、config/loader、config/skills、provider/anthropic 缺口补测试；只加测试不改源码；每条变异本地放回验证 CAUGHT。"
+    },
+    {
+      "id": "P1-X29",
+      "title": "补充变异探测补测试：agent-std provider 的 classify/http/sse 与流/整形缺口",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-std/tests/mutation_gap_307_309.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_307_309",
+          "given": "逐条用例写在 issue #307 和 #309 里",
+          "when": "做 #307/#309 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_307_309",
+      "green_cmd": "cargo test -p agent-std --all-features --test mutation_gap_307_309",
+      "reqs": [],
+      "trunk": true,
+      "notes": "补 #307（provider classify/http/sse 13 缺口）与 #309（anthropic_stream/openai_compat/shape 16 真缺口）；只加测试不改源码；每条变异本地放回验证 CAUGHT。"
+    },
+    {
+      "id": "P1-X30",
+      "title": "补充变异探测补测试：agent-std env/local_exec、tools、compact、config、jsonl_lock 缺口",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-std/tests/mutation_gap_310.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_310",
+          "given": "逐条用例写在 issue #310 里",
+          "when": "做 #310 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_310",
+      "green_cmd": "cargo test -p agent-std --all-features --test mutation_gap_310",
+      "reqs": [],
+      "trunk": true,
+      "notes": "补 #310（local_exec 15、local_files、edit 4、read 4、summary 2、layers、jsonl_lock 等 28 真缺口）；只加测试不改源码；每条变异本地放回验证 CAUGHT。"
+    },
+    {
+      "id": "P1-X31",
+      "title": "补充变异探测补测试：agent-std ext 的 48 个缺口",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-std/tests/mutation_gap_311_ext.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_311",
+          "given": "逐条用例写在 issue #311 里",
+          "when": "做 #311 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_311_ext",
+      "green_cmd": "cargo test -p agent-std --all-features --test mutation_gap_311_ext",
+      "reqs": [],
+      "trunk": true,
+      "notes": "补 #311（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 的 48 缺口与 30 个超时路径）；只加测试不改源码；每条变异本地放回验证 CAUGHT。"
     }
   ]
 }
