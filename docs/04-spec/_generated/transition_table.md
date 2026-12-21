@@ -12,7 +12,7 @@
 6. 失败类别除 `Prepare`、`ContextOverflow` 外写成 `class`（`Transient`、`Overloaded` 等走同一个分支）。
 7. 规则 U：`Prepared`、`PrepareFailed`、`ModelDone`、`ModelFailed`、`ToolDone` 被规则以 `Stale` 拒绝、而它带着用量时，改为接受，只落一条 `Usage`（`ToolDone` 的带 `call`），不发事，阶段和 epoch 不动；别的拒绝原因（含 `Ended`）不变。总表里这些格子写成“`Stale`；带用量走 U”（`ModelDone` 一定带用量，所以它过期时总是走 U）。明细里走 U 的那一行，分支链以规则的拒绝分支加 `U.usage` 结尾，向量在 `vectors/u_stale_usage.json`。
 8. “合成”：运行时按规矩不会这样回报（没有对应的在途 effect），但内核必须照表处理；这样的结果在向量里名字带“（合成输入）”。
-9. 语料：20568 个状态，879447 次 decide，236 种（输入、阶段、分支链）。
+9. 语料：20442 个状态，874765 次 decide，236 种（输入、阶段、分支链）。
 
 ## 总表
 
@@ -28,8 +28,8 @@
 | `Recover` | 接受：T14.quiet | 接受：T14.crashed | 接受：T14.quiet | 接受：T14.crashed | 接受：T14.quiet | 接受：T14.quiet | 接受：T14.quiet | 拒 `Ended` |
 | `Prepared` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2.bad_cut、T2.force_no_compaction、T2.budget_cost、T2.call_model | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `PrepareFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2b.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
-| `ModelDone` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.tools、K3.prepare、K3.budget_steps、K3.budget_cost、T3.idle | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.paused | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
-| `ModelFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T4.force、T4.cancelled、T4.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
+| `ModelDone` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.tools、K3.prepare、K3.budget_cost、T3.idle | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.paused | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
+| `ModelFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T4.force、T4.overflow、T4.cancelled、T4.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `Gated` | 拒 `Stale` | 拒 `Stale` | 拒 `Stale` | 拒 `Stale`<br>拒 `Unexpected`<br>接受：T5.ask、T5.wave、K4.wait、K3.prepare、K3.budget_steps、K3.budget_cost | 拒 `Stale` | 拒 `Stale` | 拒 `Stale` | 拒 `Ended` |
 | `ToolDone` | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：K4.wait、K4.gate、K3.prepare、K3.budget_cost | `Stale`；带用量走 U<br>接受：T7.stopped | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T7.stopped | 拒 `Ended` |
 | `CustomEmit` | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 拒 `Ended` |
@@ -214,7 +214,6 @@
 | Model | 接受 | T3.stale_epoch > U.usage | `Usage` | 无 | 真实 |
 | Model | 接受 | T3.record > T3.tools | `AssistantMessage`、`Usage` | `Gate` | 真实 |
 | Model | 接受 | T3.record > T3.owed > K3.prepare | `AssistantMessage`、`Usage` | `Prepare` | 真实 |
-| Model | 接受 | T3.record > T3.owed > K3.budget_steps | `AssistantMessage`、`Usage`、`Suspended{Budget{Steps}}` | 无 | 真实 |
 | Model | 接受 | T3.record > T3.owed > K3.budget_cost | `AssistantMessage`、`Usage`、`Suspended{Budget{Cost}}` | 无 | 真实 |
 | Model | 接受 | T3.record > T3.idle | `AssistantMessage`、`Usage` | 无 | 真实 |
 | AwaitApproval | 接受 | T3.stale_phase > U.usage | `Usage` | 无 | 合成 |
@@ -235,6 +234,7 @@
 | Model | 拒 `Stale` | T4.stale_epoch | 无 | 无 | 真实 |
 | Model | 接受 | T4.stale_epoch > U.usage | `Usage` | 无 | 真实 |
 | Model | 接受 | T4.usage（有的话） > T4.force | `Usage` | `Prepare{force}` | 真实 |
+| Model | 接受 | T4.usage（有的话） > T4.overflow | `Usage`、`Suspended{Interrupted{Failed{ContextOverflow}}}` | 无 | 真实 |
 | Model | 接受 | T4.cancelled | `Suspended{Interrupted{Cancelled}}` | 无 | 真实 |
 | Model | 接受 | T4.usage（有的话） > T4.failed | `Usage`、`Suspended{Interrupted{Failed{class}}}` | 无 | 真实 |
 | AwaitApproval | 拒 `Stale` | T4.stale_phase | 无 | 无 | 合成 |

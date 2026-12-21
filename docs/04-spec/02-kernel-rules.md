@@ -817,7 +817,7 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 1. 每行是一条事件折叠时走的分支组合（`evolve` 里记下的标签，按走的先后）。
 2. “改的字段”是语料里这种组合真的改过的状态字段（折叠前后逐字段比）。`last_seq` 每条事件都改。
 3. 有的字段在样本里刚好没变（例如本来就是那个值），所以“改的字段”是见到的并集，规则以“说明”为准。
-4. 语料：20568 个状态。
+4. 语料：20442 个状态。
 
 ## 按分支组合
 
@@ -828,10 +828,10 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 | `Inbound` | `E.Inbound` + `E.Inbound.rid` | `last_seq`、`last_inbound`、`request_ids` | last_inbound=seq；带 request_id：记进 request_ids |
 | `Inbound` | `E.Inbound` + `E.Inbound.rid` + `E.Inbound.idle` | `last_seq`、`phase`、`last_inbound`、`request_ids` | last_inbound=seq；带 request_id：记进 request_ids；phase 是 Idle：变 Model |
 | `Inbound` | `E.Inbound` + `E.Inbound.idle` | `last_seq`、`phase`、`last_inbound` | last_inbound=seq；phase 是 Idle：变 Model |
-| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Model：变 resting() |
-| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`batch` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Stopped：不动 |
-| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`cuts` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Model：变 resting() |
-| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`cuts` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Stopped：不动 |
+| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Model：变 resting() |
+| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`batch`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Stopped：不动 |
+| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`cuts`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Model：变 resting() |
+| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`cuts`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Stopped：不动 |
 | `AssistantMessage` | `E.AM` + `E.AM.resting` | `last_seq`、`steps`、`last_msg`、`last_upto` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；phase 是 Model：变 resting() |
 | `AssistantMessage` | `E.AM` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；phase 是 Stopped：不动 |
 | `ToolStarted` | `E.ToolStarted` | `last_seq`、`batch` | 该调用 Running |
@@ -843,7 +843,7 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 | `Suspended` | `E.Suspended.Approval` | `last_seq`、`phase`、`epoch`、`batch` | phase=AwaitApproval{seq}；记 asks；epoch=seq；compacted_this_step=false |
 | `Suspended` | `E.Suspended.Paused` | `last_seq`、`phase` | phase=Stopped{Paused}；不动 epoch |
 | `Suspended` | `E.Suspended.Budget` | `last_seq`、`phase`、`epoch`、`compacted_this_step` | phase=Stopped{Budget{kind}}；epoch=seq；compacted_this_step=false |
-| `Suspended` | `E.Suspended.Interrupted` | `last_seq`、`phase`、`epoch` | phase=Stopped{Interrupted{cause 去掉 message}}（StopCause）；epoch=seq；compacted_this_step=false |
+| `Suspended` | `E.Suspended.Interrupted` | `last_seq`、`phase`、`epoch`、`compacted_this_step` | phase=Stopped{Interrupted{cause 去掉 message}}（StopCause）；epoch=seq；compacted_this_step=false |
 | `Resumed` | `E.Resumed.Approval` | `last_seq`、`phase`、`epoch`、`batch` | 批准的调用按批里的顺序追加进 approved；清 asks；epoch=seq；phase=Exec |
 | `Resumed` | `E.Resumed.Continue` | `last_seq`、`phase`、`epoch` | epoch=seq；phase=resting() |
 | `Resumed` | `E.Resumed.Budget` | `last_seq`、`limits`、`phase`、`epoch` | limits 换成新的；epoch=seq；phase=resting() |
@@ -859,7 +859,7 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 |---|---|
 | `SessionStarted` | `last_seq`、`session`、`names`、`limits`、`epoch` |
 | `Inbound` | `last_seq`、`phase`、`last_inbound`、`request_ids` |
-| `AssistantMessage` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch`、`cuts` |
+| `AssistantMessage` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch`、`cuts`、`compacted_this_step` |
 | `ToolStarted` | `last_seq`、`batch` |
 | `ToolResult` | `last_seq`、`phase`、`last_result`、`batch`、`cuts` |
 | `Suspended` | `last_seq`、`phase`、`epoch`、`batch`、`compacted_this_step` |
@@ -923,7 +923,7 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 6. 失败类别除 `Prepare`、`ContextOverflow` 外写成 `class`（`Transient`、`Overloaded` 等走同一个分支）。
 7. 规则 U：`Prepared`、`PrepareFailed`、`ModelDone`、`ModelFailed`、`ToolDone` 被规则以 `Stale` 拒绝、而它带着用量时，改为接受，只落一条 `Usage`（`ToolDone` 的带 `call`），不发事，阶段和 epoch 不动；别的拒绝原因（含 `Ended`）不变。总表里这些格子写成“`Stale`；带用量走 U”（`ModelDone` 一定带用量，所以它过期时总是走 U）。明细里走 U 的那一行，分支链以规则的拒绝分支加 `U.usage` 结尾，向量在 `vectors/u_stale_usage.json`。
 8. “合成”：运行时按规矩不会这样回报（没有对应的在途 effect），但内核必须照表处理；这样的结果在向量里名字带“（合成输入）”。
-9. 语料：20568 个状态，879447 次 decide，236 种（输入、阶段、分支链）。
+9. 语料：20442 个状态，874765 次 decide，236 种（输入、阶段、分支链）。
 
 ## 总表
 
@@ -939,8 +939,8 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 | `Recover` | 接受：T14.quiet | 接受：T14.crashed | 接受：T14.quiet | 接受：T14.crashed | 接受：T14.quiet | 接受：T14.quiet | 接受：T14.quiet | 拒 `Ended` |
 | `Prepared` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2.bad_cut、T2.force_no_compaction、T2.budget_cost、T2.call_model | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `PrepareFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T2b.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
-| `ModelDone` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.tools、K3.prepare、K3.budget_steps、K3.budget_cost、T3.idle | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.paused | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
-| `ModelFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T4.force、T4.cancelled、T4.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
+| `ModelDone` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.tools、K3.prepare、K3.budget_cost、T3.idle | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T3.paused | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
+| `ModelFailed` | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T4.force、T4.overflow、T4.cancelled、T4.failed | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | 拒 `Ended` |
 | `Gated` | 拒 `Stale` | 拒 `Stale` | 拒 `Stale` | 拒 `Stale`<br>拒 `Unexpected`<br>接受：T5.ask、T5.wave、K4.wait、K3.prepare、K3.budget_steps、K3.budget_cost | 拒 `Stale` | 拒 `Stale` | 拒 `Stale` | 拒 `Ended` |
 | `ToolDone` | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：K4.wait、K4.gate、K3.prepare、K3.budget_cost | `Stale`；带用量走 U<br>接受：T7.stopped | `Stale`；带用量走 U | `Stale`；带用量走 U<br>接受：T7.stopped | 拒 `Ended` |
 | `CustomEmit` | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 接受：T15.custom | 拒 `Ended` |
@@ -1125,7 +1125,6 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 | Model | 接受 | T3.stale_epoch > U.usage | `Usage` | 无 | 真实 |
 | Model | 接受 | T3.record > T3.tools | `AssistantMessage`、`Usage` | `Gate` | 真实 |
 | Model | 接受 | T3.record > T3.owed > K3.prepare | `AssistantMessage`、`Usage` | `Prepare` | 真实 |
-| Model | 接受 | T3.record > T3.owed > K3.budget_steps | `AssistantMessage`、`Usage`、`Suspended{Budget{Steps}}` | 无 | 真实 |
 | Model | 接受 | T3.record > T3.owed > K3.budget_cost | `AssistantMessage`、`Usage`、`Suspended{Budget{Cost}}` | 无 | 真实 |
 | Model | 接受 | T3.record > T3.idle | `AssistantMessage`、`Usage` | 无 | 真实 |
 | AwaitApproval | 接受 | T3.stale_phase > U.usage | `Usage` | 无 | 合成 |
@@ -1146,6 +1145,7 @@ T8 已撤回，见 `docs/02-architecture.md` 第 19 节（N39）。
 | Model | 拒 `Stale` | T4.stale_epoch | 无 | 无 | 真实 |
 | Model | 接受 | T4.stale_epoch > U.usage | `Usage` | 无 | 真实 |
 | Model | 接受 | T4.usage（有的话） > T4.force | `Usage` | `Prepare{force}` | 真实 |
+| Model | 接受 | T4.usage（有的话） > T4.overflow | `Usage`、`Suspended{Interrupted{Failed{ContextOverflow}}}` | 无 | 真实 |
 | Model | 接受 | T4.cancelled | `Suspended{Interrupted{Cancelled}}` | 无 | 真实 |
 | Model | 接受 | T4.usage（有的话） > T4.failed | `Usage`、`Suspended{Interrupted{Failed{class}}}` | 无 | 真实 |
 | AwaitApproval | 拒 `Stale` | T4.stale_phase | 无 | 无 | 合成 |

@@ -574,15 +574,9 @@
        {
         "type": "Text",
         "text": "a"
-       },
-       {
-        "type": "ToolCall",
-        "id": "c3_0",
-        "name": "t",
-        "args": {}
        }
       ],
-      "stop": "ToolUse",
+      "stop": "EndTurn",
       "model": "m",
       "upto": 2,
       "labels": []
@@ -610,86 +604,27 @@
      "seq": 5,
      "at_ms": 1700000000004,
      "body": {
-      "type": "ToolStarted",
-      "call": "c3_0",
-      "grant": {
-       "by": {
-        "type": "Rule"
-       },
-       "reason": "ok"
-      }
-     }
-    },
-    {
-     "v": 1,
-     "seq": 6,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 30,
-      "call": "c3_0"
-     }
-    },
-    {
-     "v": 1,
-     "seq": 7,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "ToolResult",
-      "call": "c3_0",
-      "status": "Ok",
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
       "content": [
        {
         "type": "Text",
-        "text": "r"
+        "text": "u"
        }
       ],
       "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 8,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Suspended",
-      "reason": {
-       "type": "Budget",
-       "kind": "Cost"
-      }
-     }
-    },
-    {
-     "v": 1,
-     "seq": 9,
-     "at_ms": 1700000000006,
-     "body": {
-      "type": "Resumed",
-      "cause": {
-       "type": "Budget",
-       "limits": {
-        "max_steps": 4,
-        "max_cost_micros": 260
-       }
-      }
      }
     }
    ],
    "input": {
     "type": "Prepared",
-    "epoch": 9,
+    "epoch": 1,
     "force": false,
     "injected": [],
     "compaction": {
-     "upto": 7,
+     "upto": 3,
      "summary": [
       {
        "type": "Text",
@@ -707,17 +642,17 @@
      "cache_write": 0,
      "context_used": 15,
      "context_window": 1000,
-     "cost_micros": 30
+     "cost_micros": 20
     }
    },
-   "now_ms": 1700000000007,
+   "now_ms": 1700000000005,
    "expect": {
     "accepted": {
      "events": [
       {
        "v": 1,
-       "seq": 10,
-       "at_ms": 1700000000007,
+       "seq": 6,
+       "at_ms": 1700000000005,
        "body": {
         "type": "Usage",
         "model": "m",
@@ -728,16 +663,16 @@
         "cache_write": 0,
         "context_used": 15,
         "context_window": 1000,
-        "cost_micros": 30
+        "cost_micros": 20
        }
       },
       {
        "v": 1,
-       "seq": 11,
-       "at_ms": 1700000000007,
+       "seq": 7,
+       "at_ms": 1700000000005,
        "body": {
         "type": "Compacted",
-        "upto": 7,
+        "upto": 3,
         "summary": [
          {
           "type": "Text",
@@ -751,8 +686,8 @@
      "effects": [
       {
        "type": "CallModel",
-       "epoch": 9,
-       "upto": 11
+       "epoch": 1,
+       "upto": 7
       }
      ]
     }

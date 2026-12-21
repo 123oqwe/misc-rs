@@ -364,7 +364,7 @@ evolve 表（spec 里照这张写成完整的表）：
 - 截断函数放在内核包（`agent-kernel/src/truncate.rs`，纯函数 `truncate(text, limits, mode) -> Truncated`；截断方式 `TruncateMode` 是封闭集合，只有 `HeadTail` 一种），由运行时的 `ingest.rs` 在落盘前调用（summary 压缩器给压缩模型的那份消息里，工具结果也用它截短，上限写死 100 行、4096 字节，见 `10-std-extensions.md#compact-summary` 第 4 步）。`decide`、`evolve` 仍不读内容。这是恢复用户 12-09 定的“截断放进内核”（撤回 N35，见 N48）。上限是配置 `[limits]` 的 `tool_output_max_lines`（默认 2000）和 `tool_output_max_bytes`（默认 51200），对应 `TruncateLimits` 的 `max_lines`、`max_bytes`（键表见第 9 节 SEC12）；留头留尾，中间放一句固定的说明。全文存成内容块，日志里是“截断后的文字 + 指向全文的 `Ref`”。模型要看全文，用 read 工具读 `blob:<hash>`。
 - 截断的测试期望也由参考模型生成：截断并进了参考模型（`model/` 里的函数，照 spec 的步骤另写了一遍，spec 的 15 个例子和任务卡的 12 个用例全部对上），由 `gen_vectors.py` 生成 `vectors/truncate.json`（54 条）；`view.json` 里视图 VW6、VW7、VW8 的 10 条也由它生成。两个文件归同一张骨架卡（P0-5），运行器 `run_truncate_vectors`。截断那张卡的用例和 `03-kernel-view.md` 的例子引用生成的向量。理由：别的规则的例子都是机器生成的，这两处原来是手算的，是全仓库唯一没有机器来源的测试期望。
   - 两个字面读法就此定下，不改算法：`max_lines = 1` 时没有头部（头部的字节额度不用）；`\r` 当普通字节（切点可以落在 `\r` 和 `\n` 之间）。
-- 预算两种：步数、花费。只在 `step()` 里查（K3）。
+- 预算两种：步数、花费。在 `step()`（K3）里查，花费还在 T2 压缩之后再查一次（T2.budget_cost）。
 
 ### 3.10 不变量（模拟测试逐条查）
 - I1 没有落盘的 `ToolStarted` 就没有执行。

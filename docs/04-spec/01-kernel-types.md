@@ -560,7 +560,7 @@ pub struct Usage {
 | `ToolResult` | `vectors/t05_gated.json`，“Exec：T5.invalid > T5.deny > T5.none_left > K4.step > K3.prepare”的期望事件第 1 条 | `{"v":1,"seq":5,"at_ms":1700000000004,"body":{"type":"ToolResult","call":"c3_0","status":"Error","content":[{"type":"Text","text":"bad"}],"labels":[]}}` |
 | `Suspended` | `vectors/t01_send.json`，“Idle：T1.inbound > T1.idle > K3.budget_steps”的期望事件第 2 条 | `{"v":1,"seq":9,"at_ms":1700000000007,"body":{"type":"Suspended","reason":{"type":"Budget","kind":"Steps"}}}` |
 | `Resumed` | `vectors/t06_resume_approval.json`，“AwaitApproval：T6.resumed > K4.gate”的期望事件 | `{"v":1,"seq":6,"at_ms":1700000000005,"body":{"type":"Resumed","cause":{"type":"Approval","of":5,"decisions":[{"call":"c3_0","decision":{"type":"Approve"}}]}}}` |
-| `Compacted` | `vectors/t02_prepared.json`，“Model：T2.usage > T2.compacted > T2.call_model”的期望事件第 2 条 | `{"v":1,"seq":11,"at_ms":1700000000007,"body":{"type":"Compacted","upto":7,"summary":[{"type":"Text","text":"sum"}],"labels":[]}}` |
+| `Compacted` | `vectors/t02_prepared.json`，“Model：T2.usage > T2.compacted > T2.call_model”的期望事件第 2 条 | `{"v":1,"seq":7,"at_ms":1700000000005,"body":{"type":"Compacted","upto":3,"summary":[{"type":"Text","text":"sum"}],"labels":[]}}` |
 | `Usage` | `vectors/t02_prepared.json`，“Model：T2.usage > T2.bad_cut”的期望事件第 1 条 | `{"v":1,"seq":3,"at_ms":1700000000002,"body":{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":30}}` |
 | `Custom` | `vectors/t15_custom_emit.json`，“Idle：T15.custom”的期望事件 | `{"v":1,"seq":2,"at_ms":1700000000001,"body":{"type":"Custom","owner":"ext","kind":"k","data":{}}}` |
 | `Ended` | `vectors/t11_cancel_end.json`，“Idle：T11.end”的期望事件 | `{"v":1,"seq":2,"at_ms":1700000000001,"body":{"type":"Ended"}}` |
@@ -569,7 +569,7 @@ pub struct Usage {
 
 | 写法 | 出处（文件，向量名） | JSON |
 |---|---|---|
-| `Usage` 带 `call`（工具报的用量） | `vectors/t02_prepared.json`，“Model：T2.usage > T2.compacted > T2.call_model”的 `given` 第 6 条 | `{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":30,"call":"c3_0"}` |
+| `Usage` 带 `call`（工具报的用量） | `vectors/t05_gated.json`，“Exec：T5.invalid > T5.none_left > K4.step > K3.budget_cost”的 `given` 第 6 条 | `{"type":"Usage","model":"m","served_by":"m","input_tokens":10,"output_tokens":5,"cache_read":0,"cache_write":0,"context_used":15,"context_window":1000,"cost_micros":30,"call":"c3_0"}` |
 | `ToolStarted` 的 `grant.by = Approval` | `vectors/t05_gated.json`，“grant.by 两种都有：一个批准过（Approval）、一个规则放行（Rule），同一波开始”的期望事件第 1 条 | `{"type":"ToolStarted","call":"c3_0","grant":{"by":{"type":"Approval"},"reason":"ask"}}` |
 | `Suspended{Approval}` | `vectors/evolve.json`，“E.Suspended.Approval”的 `given` 第 5 条 | `{"type":"Suspended","reason":{"type":"Approval","asks":[{"call":"c3_0","reason":"ask","summary":"s"}]}}` |
 | `Suspended{Interrupted{Failed}}` | `vectors/t02_prepared.json`，“事故：压缩切点不合法”的期望事件第 2 条 | `{"type":"Suspended","reason":{"type":"Interrupted","cause":{"type":"Failed","class":"Prepare","message":"compaction cut 5 is not a legal cut"}}}` |
@@ -985,7 +985,7 @@ pub enum Step {
 |---|---|---|
 | `Prepare` | `vectors/t01_send.json`，“Idle：T1.inbound > T1.idle > K3.prepare”的期望 effect | `{"type":"Prepare","epoch":1,"force":false,"cuts":[]}` |
 | `Prepare` 强制压缩 | `vectors/t04_model_failed.json`，“Model：T4.usage > T4.force”的期望 effect | `{"type":"Prepare","epoch":1,"force":true,"cuts":[]}` |
-| `CallModel` | `vectors/t02_prepared.json`，“Model：T2.usage > T2.compacted > T2.call_model”的期望 effect | `{"type":"CallModel","epoch":9,"upto":11}` |
+| `CallModel` | `vectors/t02_prepared.json`，“Model：T2.usage > T2.compacted > T2.call_model”的期望 effect | `{"type":"CallModel","epoch":1,"upto":7}` |
 | `Gate` | `vectors/t03_model_done.json`，“Model：T3.record > T3.tools”的期望 effect | `{"type":"Gate","epoch":1,"calls":["c3_0"],"approved":[]}` |
 | `Exec` | `vectors/t05_gated.json`，“Exec：T5.invalid > T5.wave”的期望 effect | `{"type":"Exec","call":"c3_0"}` |
 | `Abort` | `vectors/t10_cancel_now.json`，“Model：T10.cancelled”的期望 effect | `{"type":"Abort"}` |
