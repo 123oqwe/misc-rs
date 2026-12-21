@@ -13,15 +13,22 @@ pub struct CopyStats {
     pub dispatch_nanos: u64,
     /// 调用 `dispatch_effects` 并且派发了至少一个非 `Abort` effect 的次数。
     pub waves: u64,
+    /// `publish` 里 `Arc::make_mut` 真的发生拷贝的次数。
+    pub publish_copies: u64,
+    /// 这些拷贝的字节数（每次是日志条数 × `size_of::<Event>()`）。
+    pub publish_bytes: u64,
 }
 
 /// 读并清零 `driver.rs` 里累计的日志拷贝计数。
 pub fn take_copy_stats() -> CopyStats {
-    let (dispatch_copies, dispatch_bytes, dispatch_nanos, waves) = copy_stats::take();
+    let (dispatch_copies, dispatch_bytes, dispatch_nanos, waves, publish_copies, publish_bytes) =
+        copy_stats::take();
     CopyStats {
         dispatch_copies,
         dispatch_bytes,
         dispatch_nanos,
         waves,
+        publish_copies,
+        publish_bytes,
     }
 }

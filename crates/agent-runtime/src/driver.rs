@@ -692,6 +692,10 @@ pub(crate) mod copy_stats {
     static DISPATCH_NANOS: AtomicU64 = AtomicU64::new(0);
     /// `dispatch_effects` 派发了至少一个非 `Abort` effect 的次数。
     static WAVES: AtomicU64 = AtomicU64::new(0);
+    /// `publish` 里 `Arc::make_mut` 真的发生拷贝的次数。
+    static PUBLISH_COPIES: AtomicU64 = AtomicU64::new(0);
+    /// `publish` 里 `Arc::make_mut` 真的发生拷贝的字节数。
+    static PUBLISH_BYTES: AtomicU64 = AtomicU64::new(0);
 
     /// 记一次派发时的深拷贝。
     pub(crate) fn dispatch_copy(bytes: u64, nanos: u64) {
@@ -705,13 +709,15 @@ pub(crate) mod copy_stats {
         WAVES.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// 读并清零：派发深拷贝次数、字节数、耗时纳秒、波数。
-    pub(crate) fn take() -> (u64, u64, u64, u64) {
+    /// 读并清零：派发深拷贝次数、字节数、耗时纳秒、波数、发布真拷贝次数、字节数。
+    pub(crate) fn take() -> (u64, u64, u64, u64, u64, u64) {
         (
             DISPATCH_COPIES.swap(0, Ordering::Relaxed),
             DISPATCH_BYTES.swap(0, Ordering::Relaxed),
             DISPATCH_NANOS.swap(0, Ordering::Relaxed),
             WAVES.swap(0, Ordering::Relaxed),
+            PUBLISH_COPIES.swap(0, Ordering::Relaxed),
+            PUBLISH_BYTES.swap(0, Ordering::Relaxed),
         )
     }
 }
