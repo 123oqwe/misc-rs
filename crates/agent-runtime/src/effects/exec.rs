@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_kernel::{Block, CallId, Effect, Input, Progress, ToolOutcome, Update, Usage};
+use agent_kernel::{
+    Block, CallId, Effect, GoneReason, Input, Progress, ToolOutcome, Update, Usage,
+};
 use tokio::sync::broadcast;
 
 use crate::effect_ctx::EffectCtx;
@@ -124,7 +126,16 @@ pub async fn exec(ctx: EffectCtx, effect: Effect) -> Input {
             Ok(content) => ToolOutcome::Error { content },
             Err(error) => ingest_error(error),
         },
-        unknown @ ToolOutcome::Unknown { .. } => unknown,
+        ToolOutcome::Unknown { note } => {
+            match crate::ingest::redact(&ctx, &source, vec![Block::Text { text: note }]).await {
+                Ok(blocks) => ToolOutcome::Unknown {
+                    note: note_from_blocks(blocks),
+                },
+                Err(_) => ToolOutcome::Unknown {
+                    note: "output withheld".to_string(),
+                },
+            }
+        }
     };
 
     let outcome = if found.edited {
@@ -139,6 +150,21 @@ pub async fn exec(ctx: EffectCtx, effect: Effect) -> Input {
 
     let usage = lock_unpoisoned(&usage).clone();
     finish(&ctx, call, outcome, usage, start)
+}
+
+/// `redact` 回来的块换回 `Unknown` 的说明：`Text` 块原样连起来，`Gone` 块换成脱敏占位话，别的块跳过。
+fn note_from_blocks(blocks: Vec<Block>) -> String {
+    let mut note = String::new();
+    for block in blocks {
+        match block {
+            Block::Text { text } => note.push_str(&text),
+            Block::Gone { .. } => note.push_str(crate::effects::model::gone_placeholder(
+                GoneReason::Redacted,
+            )),
+            _ => {}
+        }
+    }
+    note
 }
 
 /// 内容入口报错换成 `Error` 内容块（spec `05-runtime-driver.md#ingest` 的调用方表）。

@@ -14,11 +14,11 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     AskMode, Block, CallError, CallId, CallInfo, Caps, Compat, Concurrency, ContentSource,
-    EffectClass, Env, EnvError, Event, EventBody, Extension, GoneReason, InboundDraft, KeyRef,
-    Labels, Limits, ModelEntry, ModelMessage, ModelResponse, Names, Origin, Price, Registry,
-    ResultStatus, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError, Secrets,
-    SessionConfig, SessionId, Source, Status, StopReason, Store, Table, Timeouts, Tool,
-    ToolOutcome, TruncateLimits, Update, Usage,
+    EffectClass, Env, EnvError, Event, EventBody, Extension, GoneReason, InboundDraft, Json,
+    KeyRef, Labels, Limits, ModelEntry, ModelMessage, ModelResponse, Names, Origin, Price,
+    Registry, ResultStatus, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError,
+    Secrets, SessionConfig, SessionId, Source, Status, StopReason, Store, Table, Timeouts, Tool,
+    ToolCtx, ToolOutcome, ToolSpec, TruncateLimits, Update, Usage,
 };
 
 fn s1() -> SessionId {
@@ -480,4 +480,247 @@ async fn withheld_when_hook_fails() {
         .any(|e| matches!(&e.body, EventBody::Inbound { .. })));
     assert!(provider.requests().is_empty());
     assert_eq!(session.status(), Status::Idle);
+}
+
+struct PanicTool;
+
+#[async_trait::async_trait]
+impl Tool for PanicTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "t_panic".to_string(),
+            description: "t_panic".to_string(),
+            parameters: json!({}),
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<CallInfo, String> {
+        Ok(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: vec![],
+            summary: "t_panic".to_string(),
+        })
+    }
+
+    async fn run(&self, _ctx: ToolCtx, _args: Json) -> ToolOutcome {
+        panic!("token hunter2")
+    }
+}
+
+fn run_tool(name: &str, outcome: ToolOutcome) -> Arc<FakeTool> {
+    Arc::new(FakeTool::new(
+        name,
+        json!({}),
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Shared,
+            effect: EffectClass::ReadOnly,
+            paths: vec![],
+            summary: name.to_string(),
+        }),
+        vec![FakeRun {
+            progress: vec![],
+            usage: None,
+            action: FakeAction::Return { outcome },
+        }],
+    ))
+}
+
+#[tokio::test]
+async fn unknown_and_panic_text_is_redacted() {
+    let store = Arc::new(MemStore::new());
+    let clock = Arc::new(FakeClock::new(1000));
+
+    let t_ok = run_tool(
+        "t_ok",
+        ToolOutcome::Ok {
+            content: vec![text("token hunter2")],
+            labels: Labels::new(),
+        },
+    );
+    let t_err = run_tool(
+        "t_err",
+        ToolOutcome::Error {
+            content: vec![text("token hunter2")],
+        },
+    );
+    let t_unknown = run_tool(
+        "t_unknown",
+        ToolOutcome::Unknown {
+            note: "lost token hunter2".to_string(),
+        },
+    );
+
+    let provider = Arc::new(FakeProvider::new(vec![
+        FakeReply::Respond {
+            deltas: vec![],
+            response: ModelResponse {
+                content: vec![
+                    Block::ToolCall {
+                        id: CallId("p0".to_string()),
+                        name: "t_ok".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("p1".to_string()),
+                        name: "t_err".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("p2".to_string()),
+                        name: "t_unknown".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                    Block::ToolCall {
+                        id: CallId("p3".to_string()),
+                        name: "t_panic".to_string(),
+                        args: json!({}),
+                        raw: None,
+                    },
+                ],
+                stop: StopReason::ToolUse,
+                served_by: "fake".to_string(),
+                usage: fake_usage(),
+            },
+        },
+        respond_reply("done"),
+    ]));
+
+    let ext = Arc::new(FixtureExt::new(
+        "e1",
+        FixturePlan {
+            redact: true,
+            ..FixturePlan::default()
+        },
+    ));
+
+    let mut registry = default_registry(store.clone(), provider.clone());
+    registry
+        .tools
+        .add("t_ok", t_ok as Arc<dyn Tool>, code())
+        .unwrap();
+    registry
+        .tools
+        .add("t_err", t_err as Arc<dyn Tool>, code())
+        .unwrap();
+    registry
+        .tools
+        .add("t_unknown", t_unknown as Arc<dyn Tool>, code())
+        .unwrap();
+    registry
+        .tools
+        .add("t_panic", Arc::new(PanicTool) as Arc<dyn Tool>, code())
+        .unwrap();
+    registry
+        .extensions
+        .add("e1", ext.clone() as Arc<dyn Extension>, code())
+        .unwrap();
+
+    let rt = build_runtime(registry, default_models(), clock);
+    let mut cfg = base_cfg();
+    cfg.names.tools = vec![
+        "t_ok".to_string(),
+        "t_err".to_string(),
+        "t_unknown".to_string(),
+        "t_panic".to_string(),
+    ];
+    cfg.names.extensions = vec!["e1".to_string()];
+
+    let session = rt.start(cfg).await.unwrap();
+    let mut stream = session.subscribe(1);
+    session.send(draft_text("go"), None).await.unwrap();
+    let mut seen: Vec<Event> = Vec::new();
+    let status = loop {
+        match tokio::time::timeout(Duration::from_secs(60), stream.next()).await {
+            Ok(Some(Ok(Update::Event { event }))) => seen.push(event),
+            Ok(Some(Ok(Update::Settled { status }))) => break status,
+            other => panic!("expected settled, got {other:?}"),
+        }
+    };
+    assert_eq!(status, Status::Idle);
+
+    let log = store.read(&s1(), 1).await.unwrap();
+    assert!(
+        !serde_json::to_string(&log).unwrap().contains("hunter2"),
+        "the log must not contain the secret"
+    );
+    assert!(
+        !serde_json::to_string(&seen).unwrap().contains("hunter2"),
+        "the updates must not contain the secret"
+    );
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[1].system.contains("hunter2"));
+    assert!(!format!("{:?}", requests[1].messages).contains("hunter2"));
+
+    let mut call_names: BTreeMap<CallId, String> = BTreeMap::new();
+    for event in &log {
+        if let EventBody::AssistantMessage { content, .. } = &event.body {
+            for block in content {
+                if let Block::ToolCall { id, name, .. } = block {
+                    call_names.insert(id.clone(), name.clone());
+                }
+            }
+        }
+    }
+    let mut results: BTreeMap<String, (ResultStatus, Vec<Block>)> = BTreeMap::new();
+    for event in &log {
+        if let EventBody::ToolResult {
+            call,
+            status,
+            content,
+            ..
+        } = &event.body
+        {
+            let name = call_names
+                .get(call)
+                .unwrap_or_else(|| panic!("no call named {call:?}"));
+            results.insert(name.clone(), (*status, content.clone()));
+        }
+    }
+    assert_eq!(results.len(), 4);
+    for name in ["t_ok", "t_err"] {
+        let (_, content) = results.get(name).expect(name);
+        assert_eq!(
+            content,
+            &vec![Block::Gone {
+                reason: GoneReason::Redacted
+            }],
+            "{name}: redacted blocks"
+        );
+    }
+    for name in ["t_unknown", "t_panic"] {
+        let (result_status, content) = results.get(name).expect(name);
+        assert_eq!(
+            result_status,
+            &ResultStatus::Unknown,
+            "{name}: still Unknown"
+        );
+        assert_eq!(
+            content,
+            &vec![Block::Text {
+                text: "[content removed by a filter]".to_string()
+            }],
+            "{name}: note redacted"
+        );
+    }
+
+    let sources: Vec<ContentSource> = ext
+        .persist_inputs()
+        .into_iter()
+        .map(|(source, _)| source)
+        .collect();
+    for name in ["t_unknown", "t_panic"] {
+        assert!(
+            sources.iter().any(
+                |source| matches!(source, ContentSource::ToolResult { name: n, .. } if n == name)
+            ),
+            "{name}: hook 3 saw this result"
+        );
+    }
+    assert_eq!(provider.remaining(), 0);
 }
