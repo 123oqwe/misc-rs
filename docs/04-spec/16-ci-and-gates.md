@@ -47,7 +47,7 @@
 | `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked` | `agent_runtime::os` 在这个系统上的行为不对 |
 | `fake_server_selfcheck` | `cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked` | 假模型服务器坏了 |
 | `deploy smoke` 各步骤 | 照 {#ci-files} 里 `ci.yml` 的原文：`tools/package.sh` 打包 → `install/install.sh --from`（Windows 是 `install\install.ps1 -From`）装进临时目录 → `openagent --version`、`openagent doctor`；Windows 另在 Restricted 执行策略下照用户的方式再装一次；另有坏包、外来同名程序、坏包覆盖安装和升级不动用户数据的反例 | 打包脚本、安装脚本或编出来的程序在这个系统上不能用；`doctor` 有 `fail`；安装反例没按预期拒绝或动了旧版本/用户数据 |
-| `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败。先只报数，没有耗时断言 |
+| `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败（第 2 波各修复卡打开的比例检查或正确性断言不过） |
 
 - 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。
 - 部署冒烟用的是 nextest 编出来的 `target/debug/openagent`（Windows 是 `openagent.exe`），不再编一次。
@@ -1493,7 +1493,7 @@ exit "$status"
   - quick 档：驱动 2000 轮，取样第 201–300、901–1000、1901–2000 轮的平均（记 `history_turns` 200、900、1900）；会话 1、8 个；日志 1 千、1 万条；`store.list` 和 `cli.sessions` 各 100 个会话 × 10 条、× 2000 条；流式 1 千条；`put_blob`（内容块）到 500 个（取前 100 个和第 401 到 500 个的平均）；派发在日志 1 千、1 万条时各量一次（一轮 8 个并行工具调用）；1 MB 工具结果 1 次；不带扩展和一个 `NoopExt`；取消只查对不对，不记耗时。
   - full 档：驱动历史 2000、4000 轮；会话 1、8、32 个；日志 10 万条；流式 5 万条；`put_blob`（内容块）到 2000 个（取前 100 个和最后 100 个的平均）；1 MB 工具结果连续 100 次；不带、`NoopExt`、`FixtureExt`（记录型扩展）、三个 `NoopExt`；取消耗时的 P50、P95、P99；读 100 MB 文件只要第 1 行的耗时和峰值内存；exec 输出 1 GB 的耗时。
 - 每个测试开头检查 `OA_PERF`，没设就立即返回；设了先断言测量本身是对的（`send` 被接受、最后状态是 `Idle`、最后一条助手消息文字和脚本一致、事件条数和顺序对；取消那一项断言 `cancel(CancelMode::Now)` 返回 `Ok(接受点)` 且 `Settled` 的状态是 `Status::Interrupted { cause: StopCause::Cancelled, .. }`），断言不过就不打 `PERF` 行。
-- 现在只报数：除了上面的正确性断言，不加任何耗时断言。
+- 现在报数，加上第 2 波各修复卡打开的比例检查（见下一条）；没打开比例检查的项目只有上面的正确性断言，没有耗时断言。
 - 比例检查怎么写（第 2 波各修复卡打开）：用同一次运行里的两行 `PERF` 算比值，不写绝对毫秒数（CI 机器快慢不一），并且只写在 quick 档有的规模上。例如 `PERF driver.turn` 的 `history_turns=1900` 的 `avg_turn_ms` ÷ `history_turns=200` 的 `avg_turn_ms`；`store.put_blob` 的 `avg_last100_ms` ÷ `avg_first100_ms`，quick 档是第 401–500 个 ÷ 前 100 个（阈值 < 2）；`store.list` 和 `cli.sessions` 的 `events_each=2000` 的 `best_ms` ÷ `events_each=10` 的 `best_ms`；`driver.dispatch` 的 `log_events=10000` 的 `ms` ÷ `log_events=1000` 的 `ms`（阈值 < 3）。
 
 ## 2 门槛 {#gates}

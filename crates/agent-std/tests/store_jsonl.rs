@@ -812,3 +812,74 @@ async fn reopen_after_rejected_append() {
     );
     drop(guard);
 }
+
+#[tokio::test]
+async fn list_ignores_corrupt_later_line() {
+    let temp = TempDir::new("list-ignores-corrupt-later-line");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let sessions = dir.join("sessions");
+    let store = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let l1 = encode_line(1, &[started("s1", 7)]);
+    let log = log_file(&sessions, &s1);
+    let mut bytes = l1;
+    bytes.extend_from_slice(b"xyz\n");
+    fs::write(&log, &bytes).expect("write a good first line and a corrupt second line");
+    let metas = store.list().await.expect("list reads only the first line");
+    assert_eq!(metas.len(), 1, "the session is listed");
+    assert_eq!(metas[0].id, s1, "listed id is s1");
+    assert_eq!(
+        metas[0].started_at_ms, 7,
+        "started_at_ms comes from the first event"
+    );
+    match store.read(&s1, 1).await {
+        Err(StoreError::Corrupt { message }) => assert!(
+            message.starts_with("session s1: line 2 is not a valid log line: "),
+            "read still reports the corrupt later line, got {message}"
+        ),
+        other => panic!("expected Corrupt from read, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn file_name_and_session_id_mismatch() {
+    let temp = TempDir::new("file-name-and-session-id-mismatch");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let sessions = dir.join("sessions");
+    let store = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let a = SessionId("a".to_string());
+    store.create(&a).await.expect("create a");
+    fs::write(log_file(&sessions, &a), encode_line(1, &[started("b", 1)]))
+        .expect("write a log whose first event is for session b");
+    match store.read(&a, 1).await {
+        Err(StoreError::Corrupt { message }) => assert_eq!(
+            message,
+            "session a: first event is for session b".to_string(),
+            "read reports the mismatch"
+        ),
+        other => panic!("expected Corrupt from read, got {other:?}"),
+    }
+    match store.read(&a, 2).await {
+        Err(StoreError::Corrupt { message }) => assert_eq!(
+            message,
+            "session a: first event is for session b".to_string(),
+            "read reports the mismatch before filtering by from"
+        ),
+        other => panic!("expected Corrupt from read(from=2), got {other:?}"),
+    }
+    match store.list().await {
+        Ok(metas) => assert!(
+            metas
+                .iter()
+                .all(|meta| meta.id != SessionId("b".to_string())),
+            "list never reports b for a.jsonl: {metas:?}"
+        ),
+        Err(StoreError::Corrupt { message }) => assert_eq!(
+            message,
+            "session a: first event is for session b".to_string(),
+            "list reports the mismatch"
+        ),
+        Err(other) => panic!("expected Ok or Corrupt from list, got {other:?}"),
+    }
+}

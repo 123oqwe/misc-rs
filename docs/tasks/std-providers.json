@@ -1447,13 +1447,55 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_224",
-          "given": "这张卡的逐条用例写在 issue #224 里",
-          "when": "做 #224 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "tool_args_zero_fragments",
+          "given": "`provider_openai_stream.rs`：用 `last_call(&[], \"length\")` 和 `last_call(&[], \"tool_calls\")`（一个带 `name` 的 `tool_calls` 块，没有任何 `arguments` 片段，再喂带 `finish_reason` 的块和 `[DONE]`）；另两个调用 `index` 0 和 1、都没有参数片段，配 `length`",
+          "when": "调 `last_call` 并取 `finish().unwrap().content` 里最后一个 `Block::ToolCall`；两个调用的情形逐个 `stream.event(..)` 后 `finish()`",
+          "then": "`length` 的零片调用是 `args {}`、`raw: Some(\"\")`（修之前是 `None`）；`tool_calls` 的零片调用是 `args {}`、`raw: None`；两个调用配 `length` 时第一个 `raw: None`、最后一个 `raw: Some(\"\")`"
+        },
+        {
+          "name": "tool_args_half",
+          "given": "`provider_openai_stream.rs`：`last_call(&[\"{\\\"a\\\":\"], \"length\")` 和 `last_call(&[\"{\\\"a\\\":\"], \"tool_calls\")`（片段 `{\"a\":`）",
+          "when": "调 `last_call` 并取最后一个 `Block::ToolCall`",
+          "then": "两种 finish_reason 都是 `args {}`、`raw: Some(\"{\\\"a\\\":\")`（修前修后都绿，钉住不变）"
+        },
+        {
+          "name": "tool_args_complete",
+          "given": "`provider_openai_stream.rs`：`last_call(&[\"{\\\"a\\\":1}\"], \"length\")` 和 `last_call(&[\"{\\\"a\\\":1}\"], \"tool_calls\")`（片段 `{\"a\":1}`）",
+          "when": "调 `last_call` 并取最后一个 `Block::ToolCall`",
+          "then": "两种 finish_reason 都是 `args {\"a\": 1}`、`raw: None`"
+        },
+        {
+          "name": "second_candidate_is_an_error",
+          "given": "`provider_openai_stream.rs`：一个块里 `choices` 有 `index` 0 和 `index` 1 两项；另一个块里只有 `index: 1` 一项",
+          "when": "调 `stream.event(..)`",
+          "then": "两个都返回 `Err(error)`，`error.class == FailClass::Invalid`，`error.message == \"the stream has more than one candidate: choice index 1 is not supported\"`"
+        },
+        {
+          "name": "tool_args_zero_fragments",
+          "given": "`provider_anthropic_stream.rs`：用 `tool_call(&[], true, \"max_tokens\")`、`tool_call(&[], false, \"max_tokens\")` 和 `tool_call(&[], true, \"tool_use\")`（`message_start`、`tool_use` 的 `content_block_start`（index 0）、无片段、`closed` 为真时发 `content_block_stop`、`message_delta`、`message_stop`）；另两个 `tool_use` 块（index 0 和 1，都没有片段，都发 `content_block_stop`）配 `max_tokens`",
+          "when": "调 `tool_call` 并取 `finish().unwrap().content` 里最后一个 `Block::ToolCall`；两个块的情形逐个 `stream.event(..)` 后 `finish()`",
+          "then": "`max_tokens` 的两个零片调用都是 `args {}`、`raw: Some(\"\")`（修之前是 `None`）；`tool_use` 的零片调用是 `args {}`、`raw: None`；两个块配 `max_tokens` 时第一个 `raw: None`、最后一个 `raw: Some(\"\")`"
+        },
+        {
+          "name": "tool_args_half",
+          "given": "`provider_anthropic_stream.rs`：`tool_call(&[\"{\\\"a\\\":\"], false, \"max_tokens\")` 和 `tool_call(&[\"{\\\"a\\\":\"], true, \"tool_use\")`",
+          "when": "调 `tool_call` 并取最后一个 `Block::ToolCall`",
+          "then": "两种组合都是 `args {}`、`raw: Some(\"{\\\"a\\\":\")`"
+        },
+        {
+          "name": "tool_args_complete",
+          "given": "`provider_anthropic_stream.rs`：`tool_call(&[\"{\\\"a\\\":1}\"], true, \"tool_use\")` 和 `tool_call(&[\"{\\\"a\\\":1}\"], true, \"max_tokens\")`",
+          "when": "调 `tool_call` 并取最后一个 `Block::ToolCall`",
+          "then": "两种组合都是 `args {\"a\": 1}`、`raw: None`"
+        },
+        {
+          "name": "n_must_be_one",
+          "given": "`provider_openai_compat.rs`：`doc_openai_compat_text` 的条目，`options` 里放 `n = 2`、`n = 0`、`n = 1`；前两个配 `FakeModelServer::start(vec![])`，`n = 1` 配一轮正常的 `FakeTurn` 回答",
+          "when": "调 `OpenAiCompat::new().stream(req, ..)`",
+          "then": "`n = 2` 和 `n = 0` 返回 `Err`，`class == FailClass::Invalid`，`message == \"options key n must be 1: only one candidate is supported\"`，`error.usage.is_none()`，`server.requests().is_empty()`；`n = 1` 不报这个错，回答正常，请求体里 `n` 是 1"
         }
       ],
-      "red_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
+   "red_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
       "green_cmd": "cargo test -p agent-std --features testkit --test provider_openai_stream --test provider_anthropic_stream --test provider_openai_compat",
       "reqs": [],
       "trunk": true,
