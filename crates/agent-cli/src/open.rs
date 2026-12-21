@@ -204,6 +204,7 @@ pub async fn session(
         model: args.model.clone(),
         ro_roots: ro_roots.clone(),
         ask,
+        root: None,
     };
 
     match (args.resume.as_deref(), args.session_id.as_deref()) {

@@ -1028,6 +1028,8 @@ pub struct Overrides {
     pub ro_roots: Vec<PathBuf>,
     /// 钩子 2 汇总是 `Ask` 时怎么办，不在日志里，重新打开时要重新给（G6、R11 第 4 步）。
     pub ask: AskMode,
+    /// 调用方期望的项目根（已经是真实路径）。`None` 不查，给嵌入的调用方。
+    pub root: Option<PathBuf>,
 }
 
 /// 钩子 2 汇总是 `Ask` 时怎么办（G6、R11 第 4 步）：`suspend | deny`，默认 `suspend`。
@@ -1086,5 +1088,12 @@ pub enum RuntimeError {
     Withheld {
         /// 原因。
         message: String,
+    },
+    /// 日志里的会话根和调用方期望的项目根不一样（`open`）。
+    WrongRoot {
+        /// 日志里的 `SessionStarted.root`，`os::display_path` 出来的文字。
+        session_root: String,
+        /// 调用方期望的根，`os::display_path` 出来的文字。
+        cwd_root: String,
     },
 }

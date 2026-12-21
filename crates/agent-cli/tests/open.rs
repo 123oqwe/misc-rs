@@ -184,7 +184,7 @@ fn loaded_inner(
     }
     open::Loaded {
         global: home.to_path_buf(),
-        project: work.to_path_buf(),
+        project: agent_runtime::os::real_path(work).unwrap(),
         trusted,
         session_dir: home.join("sessions"),
         cfg,
@@ -1088,4 +1088,102 @@ async fn ro_roots_git_dir() {
         );
         assert_eq!(provider.remaining(), 0);
     }
+}
+
+#[tokio::test]
+async fn resume_in_another_project_is_rejected() {
+    let tmp = TempDir::new("resume_another_project");
+    let home = tmp.path().join("home");
+    let work_a = tmp.path().join("a");
+    let work_b = tmp.path().join("b");
+    for dir in [&home, &work_a, &work_b] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    write_models(&home);
+    write_config_model_fake(&home);
+    let work_a = agent_runtime::os::real_path(&work_a).unwrap();
+    let work_b = agent_runtime::os::real_path(&work_b).unwrap();
+
+    let store = Arc::new(MemStore::new());
+    let provider = Arc::new(FakeProvider::new(Vec::new()));
+    let args = Args {
+        session_id: Some("s1".to_string()),
+        ..Args::default()
+    };
+    let opened = open::session(
+        loaded(&home, &work_a, store.clone(), provider.clone(), None),
+        &args,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(opened.fresh);
+    drop_opened(opened).await;
+
+    let expected = format!(
+        "session s1 was started in {}; run openagent from that directory (current: {})",
+        agent_runtime::os::display_path(&work_a),
+        agent_runtime::os::display_path(&work_b)
+    );
+    let before = store.read(&SessionId("s1".into()), 1).await.unwrap().len();
+
+    let resume = Args {
+        resume: Some("s1".to_string()),
+        ..Args::default()
+    };
+    let failure = match open::session(
+        loaded(&home, &work_b, store.clone(), provider.clone(), None),
+        &resume,
+        None,
+        None,
+    )
+    .await
+    {
+        Err(failure) => failure,
+        Ok(_) => panic!("expected Err for resume"),
+    };
+    assert_eq!(failure.exit, Exit::Usage);
+    assert_eq!(failure.line, expected);
+    assert_eq!(
+        store.read(&SessionId("s1".into()), 1).await.unwrap().len(),
+        before
+    );
+
+    let reuse = Args {
+        session_id: Some("s1".to_string()),
+        ..Args::default()
+    };
+    let failure = match open::session(
+        loaded(&home, &work_b, store.clone(), provider.clone(), None),
+        &reuse,
+        None,
+        None,
+    )
+    .await
+    {
+        Err(failure) => failure,
+        Ok(_) => panic!("expected Err for session-id reuse"),
+    };
+    assert_eq!(failure.exit, Exit::Usage);
+    assert_eq!(failure.line, expected);
+    assert_eq!(
+        store.read(&SessionId("s1".into()), 1).await.unwrap().len(),
+        before
+    );
+
+    let resume = Args {
+        resume: Some("s1".to_string()),
+        ..Args::default()
+    };
+    let opened = open::session(
+        loaded(&home, &work_a, store.clone(), provider.clone(), None),
+        &resume,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(!opened.fresh);
+    drop_opened(opened).await;
 }
