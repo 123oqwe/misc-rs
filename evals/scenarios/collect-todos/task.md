@@ -1,0 +1,1 @@
+List every line that contains TODO: in the files under src/ (not README.md) into todos.txt, one per line as <path>:<line>: <text>, where <path> is relative to the current directory (for example src/util/io.py) and <text> is what follows TODO: with the leading spaces removed, sorted by path and then line number.

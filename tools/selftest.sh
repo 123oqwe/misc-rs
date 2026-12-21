@@ -13,3 +13,4 @@ case "$out" in
   *) echo "run.sh unknown scenario: missing message: $out" >&2; exit 1 ;;
 esac
 sh evals/test_graders.sh
+sh evals/test_graders.sh scenarios

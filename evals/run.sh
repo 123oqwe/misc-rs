@@ -184,6 +184,16 @@ for dir in "$suite_dir"/*/; do
   [ -f "$dir/task.md" ] || continue
   name=$(basename "$dir")
   prompt=$(cat "$dir/task.md")
+  two_turn=0
+  round1=""
+  round2=""
+  case "$prompt" in
+    *'<<NEXT>>'*)
+      two_turn=1
+      round1=${prompt%%<<NEXT>>*}
+      round2=${prompt#*<<NEXT>>}
+      ;;
+  esac
   tasks=$((tasks + 1))
   has_allowed=0
   allowed_files=""
@@ -202,6 +212,7 @@ for dir in "$suite_dir"/*/; do
     done
   fi
   ok=0
+  ran=0
   i=0
   iterations=$runs
   if [ "$count" -gt 1 ]; then
@@ -212,6 +223,9 @@ for dir in "$suite_dir"/*/; do
     idx=$(((i - 1) % count + 1))
     one_agent=$(sed -n "${idx}p" "$names_file")
     run_no=$(((i - 1) / count + 1))
+    if [ "$two_turn" -eq 1 ] && [ "$one_agent" = pi ]; then
+      continue
+    fi
     work=$(mktemp -d)
     home=$(mktemp -d)
     if [ -d "$dir/files" ]; then cp -R "$dir/files/." "$work/"; fi
@@ -224,8 +238,22 @@ for dir in "$suite_dir"/*/; do
       openagent)
         mkdir -p "$home/profiles"
         printf 'default = "allow"\n' > "$home/profiles/evals.toml"
-        (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$prompt" --model "$model" --profile evals \
-          < /dev/null > "$home/agent.out" 2>&1) || rc=$?
+        if [ "$two_turn" -eq 1 ]; then
+          rc1=0
+          (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$round1" --session-id eval --model "$model" --profile evals \
+            < /dev/null > "$home/agent.out" 2>&1) || rc1=$?
+          if [ "$rc1" -eq 0 ]; then
+            rc2=0
+            (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" --resume eval -p "$round2" --model "$model" --profile evals \
+              < /dev/null >> "$home/agent.out" 2>&1) || rc2=$?
+            rc=$rc2
+          else
+            rc=$rc1
+          fi
+        else
+          (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$prompt" --model "$model" --profile evals \
+            < /dev/null > "$home/agent.out" 2>&1) || rc=$?
+        fi
         ;;
       pi)
         (cd "$work" && run_limited env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$home/pi" PI_OFFLINE=1 PI_TELEMETRY=0 \
@@ -270,6 +298,7 @@ for dir in "$suite_dir"/*/; do
       echo "cannot write $out" >&2
       exit 1
     fi
+    ran=$((ran + 1))
     if [ "$count" -gt 1 ]; then
       if [ "$run_pass" -eq 1 ]; then
         echo 1 >> "$results/count.$idx.$name"
@@ -291,8 +320,8 @@ for dir in "$suite_dir"/*/; do
       idx=$((idx + 1))
     done
   else
-    echo "$name $ok/$runs"
-    total=$((total + runs))
+    echo "$name $ok/$ran"
+    total=$((total + ran))
     passed=$((passed + ok))
   fi
 done
@@ -312,7 +341,7 @@ if [ "$count" -gt 1 ]; then
     idx=$((idx + 1))
   done
 else
-  [ "$total" -gt 0 ] || usage
+  [ "$tasks" -gt 0 ] || usage
   echo "total $passed/$total"
 fi
 rm -rf "$results"

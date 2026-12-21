@@ -1,40 +1,73 @@
 #!/bin/sh
-# Checks the graders under evals/basic: the initial state must fail, every
-# sample in evals/grader_cases must come out as expected, and the sample
-# files must line up with the tasks. Prints the task and sample on mismatch.
+# Checks the graders under evals/basic or evals/scenarios: the initial state
+# must fail, every sample in evals/grader_cases must come out as expected, and
+# the sample files must line up with the tasks. Prints the task and sample on
+# mismatch.
 set -u
 LC_ALL=C
 export LC_ALL
 
+usage() {
+  echo "usage: sh evals/test_graders.sh [basic|scenarios]" >&2
+  exit 2
+}
+
+[ "$#" -le 1 ] || usage
+suite=${1:-basic}
+case "$suite" in
+  basic|scenarios) ;;
+  *) usage ;;
+esac
+
 root=$(cd "$(dirname "$0")/.." && pwd)
 fail=0
+if [ "$suite" = basic ]; then
+  task_root="$root/evals/basic"
+  cases_root="$root/evals/grader_cases"
+  cases_label="evals/grader_cases"
+else
+  task_root="$root/evals/scenarios"
+  cases_root="$root/evals/grader_cases/scenarios"
+  cases_label="evals/grader_cases/scenarios"
+fi
 
 tasks=0
-for task_dir in "$root/evals/basic"/*/; do
+for task_dir in "$task_root"/*/; do
   [ -f "$task_dir/task.md" ] || continue
   tasks=$((tasks + 1))
   task=$(basename "$task_dir")
-  if [ ! -f "$root/evals/grader_cases/$task.sh" ]; then
-    echo "$task: missing evals/grader_cases/$task.sh"
+  if [ ! -f "$cases_root/$task.sh" ]; then
+    echo "$task: missing $cases_label/$task.sh"
     fail=1
   fi
 done
 files=0
-for file in "$root/evals/grader_cases"/*.sh; do
+for file in "$cases_root"/*.sh; do
   [ -f "$file" ] || continue
   files=$((files + 1))
   task=$(basename "$file" .sh)
-  if [ ! -d "$root/evals/basic/$task" ]; then
-    echo "$task: no task directory in evals/basic"
+  if [ ! -d "$task_root/$task" ]; then
+    echo "$task: no task directory in evals/$suite"
     fail=1
   fi
 done
-if [ "$tasks" -ne 20 ] || [ "$files" -ne 20 ]; then
-  echo "expected 20 tasks and 20 grader case files, got $tasks and $files"
-  fail=1
+if [ "$suite" = basic ]; then
+  if [ "$tasks" -ne 20 ] || [ "$files" -ne 20 ]; then
+    echo "expected 20 tasks and 20 grader case files, got $tasks and $files"
+    fail=1
+  fi
+else
+  if [ "$tasks" -eq 0 ]; then
+    echo "no tasks in evals/$suite"
+    fail=1
+  fi
+  if [ "$tasks" -ne "$files" ]; then
+    echo "expected $tasks tasks and $tasks grader case files, got $tasks and $files"
+    fail=1
+  fi
 fi
 
-for task_dir in "$root/evals/basic"/*/; do
+for task_dir in "$task_root"/*/; do
   [ -f "$task_dir/task.md" ] || continue
   task=$(basename "$task_dir")
   tmp=$(mktemp -d)
@@ -45,7 +78,7 @@ for task_dir in "$root/evals/basic"/*/; do
   fi
   rm -rf "$tmp"
 
-  file="$root/evals/grader_cases/$task.sh"
+  file="$cases_root/$task.sh"
   if [ ! -f "$file" ]; then
     continue
   fi

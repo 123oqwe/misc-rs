@@ -12,6 +12,11 @@ fn basic_dir() -> PathBuf {
     evals_root().join("basic")
 }
 
+/// `evals/scenarios/` 目录。
+fn scenarios_dir() -> PathBuf {
+    evals_root().join("scenarios")
+}
+
 /// 读文件的全部文字，去掉 `\r`。
 fn read_stripped(path: &Path) -> String {
     fs::read_to_string(path).unwrap().replace('\r', "")
@@ -89,9 +94,104 @@ fn has_file_recursive(dir: &Path) -> bool {
     false
 }
 
+/// `evals/scenarios/` 下的题目目录名，按名字排序。
+fn scenario_dirs() -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(scenarios_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| scenarios_dir().join(name).is_dir())
+        .collect();
+    names.sort();
+    names
+}
+
+/// 第 1 部分的 6 道题的名字，按名字排序。
+const SCENARIOS: [&str; 6] = [
+    "collect-todos",
+    "extract-module",
+    "fix-then-test",
+    "merge-config",
+    "rename-function",
+    "sum-csv-columns",
+];
+
 #[test]
 fn twenty_tasks() {
     assert_eq!(task_dirs(), TASKS);
+}
+
+#[test]
+fn scenarios_layout() {
+    assert_eq!(scenario_dirs(), SCENARIOS);
+    for name in SCENARIOS {
+        let dir = scenarios_dir().join(name);
+        let mut entries: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        entries.sort();
+        for entry in &entries {
+            assert!(
+                entry == "task.md" || entry == "check.sh" || entry == "files",
+                "scenario {name}: unexpected entry {entry:?}"
+            );
+        }
+        assert!(
+            entries.iter().any(|e| e == "task.md"),
+            "scenario {name}: no task.md"
+        );
+        assert!(
+            entries.iter().any(|e| e == "check.sh"),
+            "scenario {name}: no check.sh"
+        );
+        assert!(
+            entries.iter().any(|e| e == "files"),
+            "scenario {name}: no files"
+        );
+        assert!(
+            has_file_recursive(&dir.join("files")),
+            "scenario {name}: files/ has no file"
+        );
+
+        let text = read_stripped(&dir.join("task.md"));
+        assert!(!text.is_empty(), "scenario {name}: task.md is empty");
+        assert!(
+            text.ends_with('\n'),
+            "scenario {name}: task.md must end with one newline"
+        );
+        let line = &text[..text.len() - 1];
+        assert!(
+            !line.contains('\n'),
+            "scenario {name}: task.md has more than one line"
+        );
+        assert!(
+            !line.is_empty(),
+            "scenario {name}: task.md is a single empty line"
+        );
+        let first = line.chars().next().unwrap();
+        assert!(
+            !first.is_whitespace(),
+            "scenario {name}: task.md starts with whitespace"
+        );
+
+        let text = read_stripped(&dir.join("check.sh"));
+        assert!(
+            text.starts_with("#!/bin/sh\nset -e\n"),
+            "scenario {name}: check.sh wrong header"
+        );
+        assert!(
+            !text.contains("/tmp"),
+            "scenario {name}: check.sh contains /tmp"
+        );
+        assert!(
+            !text.contains("curl"),
+            "scenario {name}: check.sh contains curl"
+        );
+        assert!(
+            !text.contains("wget"),
+            "scenario {name}: check.sh contains wget"
+        );
+    }
 }
 
 #[test]

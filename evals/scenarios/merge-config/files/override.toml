@@ -1,0 +1,14 @@
+tags = ["x"]
+
+[server]
+port = 9090
+
+[server.tls]
+ca = "override-ca"
+
+[logging]
+level = "debug"
+
+[[workers]]
+name = "w2"
+threads = 2
