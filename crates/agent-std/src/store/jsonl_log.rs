@@ -241,15 +241,20 @@ const FIRST_LINE_MAX_BYTES: usize = 1_048_576;
 
 /// 只读日志的第一行（含结尾的 `\n`）：文件空或者第一行还没写完（没有换行）返回 `None`；第一行超过上限报 `Corrupt`。
 async fn read_first_line(log: &Path, id: &SessionId) -> Result<Option<Vec<u8>>, StoreError> {
-    let mut file = tokio::fs::File::open(log).await.map_err(|error| StoreError::Io {
-        message: format!("{}: {error}", os::display_path(log)),
-    })?;
+    let mut file = tokio::fs::File::open(log)
+        .await
+        .map_err(|error| StoreError::Io {
+            message: format!("{}: {error}", os::display_path(log)),
+        })?;
     let mut line = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
-        let read = file.read(&mut chunk).await.map_err(|error| StoreError::Io {
-            message: format!("{}: {error}", os::display_path(log)),
-        })?;
+        let read = file
+            .read(&mut chunk)
+            .await
+            .map_err(|error| StoreError::Io {
+                message: format!("{}: {error}", os::display_path(log)),
+            })?;
         if read == 0 {
             return Ok(None);
         }
