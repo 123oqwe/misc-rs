@@ -1184,7 +1184,7 @@ Store 把 `Err(s)` 换成 `Corrupt{message: "session <id>: <s>"}`。
    - `batch` 是空的 → `Ok(())`，什么都不写。
 4. `line = encode_line(batch[0].seq, batch)`。再用读日志时同一个解析器、同一个类型试读一遍：`serde_json::from_slice::<JsonlLine>(&line)` 失败 → 不写文件，返回 `Io{message: "the line is nested too deeply to store"}`（和 `scan` 同一个上限：存不进去的行读不回来，不进日志）。
 5. 用 `OpenOptions::new().read(true).append(true)` 打开日志（读 + 追加，D2），记下 `before = metadata().len()`。
-6. `write_all(&line)`，再 `sync_data()`。整批一次写完，所以一批要么都在、要么都不在（N12）。
+6. `write_all(&line)`，再 `flush()`，再 `sync_data()`。`write_all` 返回 `Ok` 只说明数据交给了后台线程，`flush` 才会把后台写的错误报出来。整批一次写完，所以一批要么都在、要么都不在（N12）。
 7. 第 6 步出错：先从 `tails` 里去掉这个会话（之后同一把锁上的 `append` 都是 `Locked{id}`；运行时在 `append` 失败后本来就停下这个会话）；再试着恢复原样（`OpenOptions::new().write(true)` 打开、`set_len(before)`、`sync_data()`，这一步的错误不管）；返回 `Io`。没恢复成功的半行由下一次 `lock` 截掉（{#lock} 第 4 步）。
 8. 成功：把 `tails` 里这个会话改成 `batch` 最后一条的 seq。
 9. 事件原样存，不查 `v`。
@@ -1416,7 +1416,7 @@ pub(crate) async fn get(
 5. `target` 已经存在时，读出来核 sha256：对得上就返回引用，不写，不占量；对不上就照第 8 到 11 步覆盖，已用量减去旧文件的长度、加上新的长度。
 6. 每个会话一把异步锁，从查额度到写完都拿着；已用量记在内存里，第一次用时扫一遍（`blob_dir` 不存在算 0），之后每写成一个就加上它的大小。查额度：已用量（`target` 已经存在但对不上时先减去旧文件的长度）再加 `bytes.len()`，大于 `store.blob_session_max_bytes` → `BlobQuota{limit: blob_session_max_bytes}`。
 7. `blob_dir` 不存在：`os::create_private_dir(blob_dir)`，再 `os::sync_dir(&store.dir)`。
-8. 临时文件 `blob_dir/.tmp-<hash>-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`）：`create_new` 打开、`write_all(bytes)`、`sync_all()`。
+8. 临时文件 `blob_dir/.tmp-<hash>-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`）：`create_new` 打开、`write_all(bytes)`、`flush()`、`sync_all()`。
 9. `os::rename_replace(临时文件, target)`（Windows 上被别的进程占着时按 10、20、40、80、160 毫秒重试）。
 10. `os::sync_dir(blob_dir)`。
 11. 第 8–10 步出错：删掉临时文件（错误不管），返回 `Io`。
