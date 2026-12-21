@@ -44,7 +44,7 @@ pub(crate) enum Mail {
 /// 快照锁后面的内容。`sender` 不是快照数据，但取走它、看它还在不在都在这把锁里做。
 struct Snapshot {
     /// 到现在为止发布过的全部事件。
-    log: Vec<Event>,
+    log: Arc<Vec<Event>>,
     /// 这份日志折叠出的 `State`。
     state: State,
     /// 欠一条停稳通知：有被接受的输入还没处理到停稳。
@@ -256,7 +256,7 @@ pub(crate) async fn spawn(start: DriverStart) -> Result<Session, RuntimeError> {
     let (done_tx, _) = watch::channel(false);
     let shared = Arc::new(Shared {
         snap: Mutex::new(Snapshot {
-            log: ctx.log.as_ref().clone(),
+            log: Arc::new(ctx.log.as_ref().clone()),
             state: (*ctx.state).clone(),
             owed: true,
             sender: Some(broadcast_tx),
@@ -564,7 +564,7 @@ async fn publish(
         let mut snap = lock_unpoisoned(&shared.snap);
         snap.owed = true;
         if !events.is_empty() {
-            snap.log.extend(events.iter().cloned());
+            extend_snap_log(&mut snap, events);
             snap.state = state.clone();
             if let Some(sender) = &snap.sender {
                 for event in events {
@@ -595,7 +595,7 @@ async fn publish(
                 {
                     let mut snap = lock_unpoisoned(&shared.snap);
                     if !events.is_empty() {
-                        snap.log.extend(events.iter().cloned());
+                        extend_snap_log(&mut snap, &events);
                         snap.state = state.clone();
                         if let Some(sender) = &snap.sender {
                             for event in &events {
@@ -697,11 +697,10 @@ pub(crate) mod copy_stats {
     /// `publish` 里 `Arc::make_mut` 真的发生拷贝的字节数。
     static PUBLISH_BYTES: AtomicU64 = AtomicU64::new(0);
 
-    /// 记一次派发时的深拷贝。
-    pub(crate) fn dispatch_copy(bytes: u64, nanos: u64) {
-        DISPATCH_COPIES.fetch_add(1, Ordering::Relaxed);
-        DISPATCH_BYTES.fetch_add(bytes, Ordering::Relaxed);
-        DISPATCH_NANOS.fetch_add(nanos, Ordering::Relaxed);
+    /// 记一次 `publish` 里 `Arc::make_mut` 真的拷贝。
+    pub(crate) fn publish_copy(bytes: u64) {
+        PUBLISH_COPIES.fetch_add(1, Ordering::Relaxed);
+        PUBLISH_BYTES.fetch_add(bytes, Ordering::Relaxed);
     }
 
     /// 记一波派发。
@@ -719,6 +718,19 @@ pub(crate) mod copy_stats {
             PUBLISH_COPIES.swap(0, Ordering::Relaxed),
             PUBLISH_BYTES.swap(0, Ordering::Relaxed),
         )
+    }
+}
+
+/// 把事件接到快照日志后面（`Arc::make_mut`）：没有 effect 拿着旧快照时原地追加，有就拷一次；
+/// `testkit` 下真的发生拷贝时累加计数。
+fn extend_snap_log(snap: &mut Snapshot, events: &[Event]) {
+    #[cfg(feature = "testkit")]
+    let copied = Arc::strong_count(&snap.log) > 1;
+    let log = Arc::make_mut(&mut snap.log);
+    log.extend(events.iter().cloned());
+    #[cfg(feature = "testkit")]
+    if copied {
+        copy_stats::publish_copy((log.len() * std::mem::size_of::<Event>()) as u64);
     }
 }
 
@@ -748,14 +760,7 @@ async fn dispatch_effects(
                     None => break,
                 };
                 let mut effect_ctx = ctx.clone();
-                #[cfg(feature = "testkit")]
-                let copy_began = std::time::Instant::now();
-                effect_ctx.log = Arc::new(lock_unpoisoned(&shared.snap).log.clone());
-                #[cfg(feature = "testkit")]
-                copy_stats::dispatch_copy(
-                    (effect_ctx.log.len() * std::mem::size_of::<Event>()) as u64,
-                    copy_began.elapsed().as_nanos() as u64,
-                );
+                effect_ctx.log = Arc::clone(&lock_unpoisoned(&shared.snap).log);
                 effect_ctx.state = Arc::new(state.clone());
                 effect_ctx.cancel = cancel_source.token();
                 let panic_effect = other.clone();
