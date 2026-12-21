@@ -548,3 +548,140 @@ fn tool_args_too_deep() {
         }
     }
 }
+
+fn tool_call(json_fragments: &[&str], closed: bool, stop_reason: &str) -> Block {
+    let expected = exp("doc_anthropic_text");
+    let entry = entry_of(&expected);
+    let mut events = vec![
+        ev(
+            r#"{"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1, "output_tokens": 0}}}"#,
+        ),
+        ev(
+            r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "t", "input": {}}}"#,
+        ),
+    ];
+    for fragment in json_fragments {
+        let delta = serde_json::json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "input_json_delta", "partial_json": *fragment}
+        });
+        events.push(ev(&delta.to_string()));
+    }
+    if closed {
+        events.push(ev(r#"{"type": "content_block_stop", "index": 0}"#));
+    }
+    let end = serde_json::json!({
+        "type": "message_delta",
+        "delta": {"stop_reason": stop_reason, "stop_sequence": null},
+        "usage": {"output_tokens": 0}
+    });
+    events.push(ev(&end.to_string()));
+    events.push(ev(r#"{"type": "message_stop"}"#));
+    let mut stream = AnthropicStream::new("m", &entry, Arc::new(Table::new()));
+    for event in &events {
+        let _ = stream.event(event).unwrap();
+    }
+    stream.finish().unwrap().content.last().cloned().unwrap()
+}
+
+#[test]
+fn tool_args_zero_fragments() {
+    for closed in [true, false] {
+        assert_eq!(
+            tool_call(&[], closed, "max_tokens"),
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: Json::Object(Default::default()),
+                raw: Some(String::new()),
+            },
+            "closed {closed}: a zero-fragment call cut off by max_tokens keeps raw = Some(\"\")"
+        );
+    }
+    assert_eq!(
+        tool_call(&[], true, "tool_use"),
+        Block::ToolCall {
+            id: CallId("p0".to_string()),
+            name: "t".to_string(),
+            args: Json::Object(Default::default()),
+            raw: None,
+        },
+        "a zero-fragment call that finished normally is a complete empty object"
+    );
+
+    let expected = exp("doc_anthropic_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1, "output_tokens": 0}}}"#,
+        ),
+        ev(
+            r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "t", "input": {}}}"#,
+        ),
+        ev(r#"{"type": "content_block_stop", "index": 0}"#),
+        ev(
+            r#"{"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_2", "name": "u", "input": {}}}"#,
+        ),
+        ev(r#"{"type": "content_block_stop", "index": 1}"#),
+        ev(
+            r#"{"type": "message_delta", "delta": {"stop_reason": "max_tokens", "stop_sequence": null}, "usage": {"output_tokens": 0}}"#,
+        ),
+        ev(r#"{"type": "message_stop"}"#),
+    ];
+    let mut stream = AnthropicStream::new("m", &entry, Arc::new(Table::new()));
+    for event in &events {
+        let _ = stream.event(event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: Json::Object(Default::default()),
+                raw: None,
+            },
+            Block::ToolCall {
+                id: CallId("p1".to_string()),
+                name: "u".to_string(),
+                args: Json::Object(Default::default()),
+                raw: Some(String::new()),
+            },
+        ],
+        "only the last block is the one cut off by max_tokens"
+    );
+}
+
+#[test]
+fn tool_args_half() {
+    for (closed, stop_reason) in [(false, "max_tokens"), (true, "tool_use")] {
+        assert_eq!(
+            tool_call(&["{\"a\":"], closed, stop_reason),
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: Json::Object(Default::default()),
+                raw: Some("{\"a\":".to_string()),
+            },
+            "closed {closed} stop {stop_reason}: a half-written argument stays raw"
+        );
+    }
+}
+
+#[test]
+fn tool_args_complete() {
+    for (closed, stop_reason) in [(true, "tool_use"), (true, "max_tokens")] {
+        assert_eq!(
+            tool_call(&["{\"a\":1}"], closed, stop_reason),
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: serde_json::json!({"a": 1}),
+                raw: None,
+            },
+            "closed {closed} stop {stop_reason}: complete arguments parse as usual"
+        );
+    }
+}
