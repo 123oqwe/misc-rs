@@ -3917,10 +3917,244 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_311",
-          "given": "逐条用例写在 issue #311 里",
-          "when": "做 #311 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "instructions_name",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 instructions_name",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "instructions_exact_cap_not_truncated",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 instructions_exact_cap_not_truncated",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "instructions_exact_cap_with_full_read_not_truncated",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 instructions_exact_cap_with_full_read_not_truncated",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "instructions_char_boundary_fallback_terminates",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 instructions_char_boundary_fallback_terminates",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "instructions_invalid_utf8_skipped_to_claude",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 instructions_invalid_utf8_skipped_to_claude",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "instructions_incomplete_utf8_without_full_read_skipped",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 instructions_incomplete_utf8_without_full_read_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "permissions_name",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 permissions_name",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "permissions_root_path_normalized_to_dot",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 permissions_root_path_normalized_to_dot",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "permissions_equal_strictness_keeps_first_path",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 permissions_equal_strictness_keeps_first_path",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "permissions_equal_strictness_keeps_first_rule",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 permissions_equal_strictness_keeps_first_rule",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "mcp_name",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 mcp_name",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "skills_assembly_fields",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 skills_assembly_fields",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_request_ids_increment_from_one",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_request_ids_increment_from_one",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_notify_writes_line",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_notify_writes_line",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_pending_len_tracks_requests",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_pending_len_tracks_requests",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_dispatch_resolves_pending",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_dispatch_resolves_pending",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_server_request_gets_method_not_found",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_server_request_gets_method_not_found",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_close_records_reason_and_fails_pending",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_close_records_reason_and_fails_pending",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_line_exact_max_size_allowed",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_line_exact_max_size_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_unterminated_buffer_exact_max_stays_open",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_unterminated_buffer_exact_max_stays_open",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_oversized_unterminated_buffer_closes",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_oversized_unterminated_buffer_closes",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_scanned_offset_across_chunks",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_scanned_offset_across_chunks",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "frame_chunked_scan_stays_linear",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 frame_chunked_scan_stays_linear",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "mcp_assemble_builds_tools_from_servers",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 mcp_assemble_builds_tools_from_servers",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_server_close_shuts_down_process",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_server_close_shuts_down_process",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_process_close_shuts_down_process",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_process_close_shuts_down_process",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_modern_error_codes_do_not_fall_back",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_modern_error_codes_do_not_fall_back",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_legacy_accepts_version_and_notifies",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_legacy_accepts_version_and_notifies",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_list_tools_returns_tools_and_skipped",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_list_tools_returns_tools_and_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_list_tools_follows_nonempty_cursor",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_list_tools_follows_nonempty_cursor",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "handshake_list_tools_page_limit",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 handshake_list_tools_page_limit",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_lowercase_digits_and_padding_decode",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_lowercase_digits_and_padding_decode",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_standard_alphabet_decodes",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_standard_alphabet_decodes",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_plus_slash_decode",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_plus_slash_decode",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_multiple_blocks_decode_exact",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_multiple_blocks_decode_exact",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_empty_input_decodes_to_empty",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_empty_input_decodes_to_empty",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_padded_input_terminates",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_padded_input_terminates",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_misplaced_padding_rejected",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_misplaced_padding_rejected",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_padding_count_boundaries",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_padding_count_boundaries",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
+        },
+        {
+          "name": "base64_length_mod_four_boundary",
+          "given": "#311 的变异探测缺口（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 及超时路径）中该测试对应的变异点",
+          "when": "cargo test 跑测试 base64_length_mod_four_boundary",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT），超时类变异数秒内失败而非挂 60s"
         }
       ],
       "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_311_ext",
