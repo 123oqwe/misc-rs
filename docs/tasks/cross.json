@@ -2503,7 +2503,7 @@
       "owns": [],
       "tests": [
         "crates/agent-kernel/tests/mutation_gap_283.rs",
-        "crates/agent-std/tests/mutation_gap_284.rs",
+        "crates/agent-std/tests/os_mutation_gap_284.rs",
         "crates/agent-runtime/tests/mutation_gap_285.rs",
         "crates/agent-runtime/tests/mutation_gap_285_runtime.rs"
       ],
@@ -2515,7 +2515,7 @@
         {
           "name": "mutation_gap_tests",
           "given": "main 上 #205 变异测试存活的真缺口（#283/#284/#285）",
-          "when": "cargo test -p agent-kernel -p agent-std -p agent-runtime --all-features --test mutation_gap_283 --test mutation_gap_284 --test mutation_gap_285 --test mutation_gap_285_runtime",
+          "when": "cargo test -p agent-kernel -p agent-std -p agent-runtime --all-features --test mutation_gap_283 --test os_mutation_gap_284 --test mutation_gap_285 --test mutation_gap_285_runtime",
           "then": "四条测试全部通过（只加测试，不改源码）"
         }
       ],
