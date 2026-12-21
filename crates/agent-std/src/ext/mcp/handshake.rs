@@ -63,6 +63,8 @@ pub struct Server {
     pub tools: Vec<ToolDef>,
     /// 服务的进程，由 `start` 造；丢掉它就关服务。`None` 表示这条连接后面没有进程（测试直接用内存通道造连接时）。
     pub process: Option<Process>,
+    /// 握手时跳过的工具名。
+    pub skipped: Vec<String>,
 }
 
 /// 一个 MCP 服务的进程（D4）：拿着这条连接（`Arc<Connection>`，关 stdin 用）、跑 `Env::exec` 的那个任务的句柄、
@@ -238,17 +240,18 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
     };
     let work = async {
         let generation = handshake(&conn).await?;
-        let tools = list_tools(&conn, generation).await?;
-        Ok::<(Generation, Vec<ToolDef>), String>((generation, tools))
+        let (tools, skipped) = list_tools(&conn, generation, name).await?;
+        Ok::<(Generation, Vec<ToolDef>, Vec<String>), String>((generation, tools, skipped))
     };
     let outcome = tokio::time::timeout(total, work).await;
     match outcome {
-        Ok(Ok((generation, tools))) => Ok(Server {
+        Ok(Ok((generation, tools, skipped))) => Ok(Server {
             name: name.to_string(),
             generation,
             conn,
             tools,
             process: Some(process),
+            skipped,
         }),
         Ok(Err(reason)) => {
             if reason == EXITED {
@@ -362,13 +365,15 @@ async fn legacy_handshake(conn: &Connection) -> Result<Generation, String> {
     }
 }
 
-fn valid_tool_name(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    !bytes.is_empty()
-        && bytes.len() <= 128
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+fn valid_tool_name(server: &str, tool: &str) -> bool {
+    if tool.is_empty() {
+        return false;
+    }
+    let full = format!("{server}__{tool}");
+    full.len() <= 64
+        && full
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 fn result_type_display(value: &Json) -> String {
@@ -380,8 +385,13 @@ fn result_type_display(value: &Json) -> String {
 
 /// 列工具（D4）：`tools/list` 带游标翻页，最多 `MAX_LIST_PAGES` 页；新一代每页的 `params` 过 `with_meta`。
 /// 查工具名的格式和重名，返回按出现顺序（跨页接起来）的工具；失败返回原因。
-pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec<ToolDef>, String> {
+pub async fn list_tools(
+    conn: &Connection,
+    generation: Generation,
+    server: &str,
+) -> Result<(Vec<ToolDef>, Vec<String>), String> {
     let mut tools: Vec<ToolDef> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
     let mut cursor: Option<String> = None;
     let mut pages = 0usize;
     loop {
@@ -421,8 +431,11 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
                 Some(name) => name,
                 None => return Err("tools/list returned a tool without a name".to_string()),
             };
-            if !valid_tool_name(name) {
-                return Err(format!("invalid tool name {name}"));
+            if !valid_tool_name(server, name) {
+                skipped.push(format!(
+                    "skipped tool {name}: the name is not valid for model providers"
+                ));
+                continue;
             }
             if tools.iter().any(|tool| tool.name.as_str() == name) {
                 return Err(format!("duplicate tool name {name}"));
@@ -448,5 +461,5 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
             None => break,
         }
     }
-    Ok(tools)
+    Ok((tools, skipped))
 }

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use agent_runtime::testkit::{
@@ -215,6 +216,7 @@ async fn extension_parts() {
                 tools: vec![fake_tool("grep")],
                 prompt: Some("Use grep.\n\n".to_string()),
                 redacts: true,
+                ..Assembly::default()
             },
             ..FixturePlan::default()
         },
@@ -429,6 +431,7 @@ async fn tool_name_taken() {
                         tools: vec![fake_tool("read")],
                         prompt: None,
                         redacts: false,
+                        ..Assembly::default()
                     },
                     ..FixturePlan::default()
                 },
@@ -656,4 +659,297 @@ async fn ro_roots_reach_extensions() {
     assert_eq!(roots, vec![a, b]);
     let empty = build_with_roots(&[]).await;
     assert!(empty.is_empty());
+}
+
+fn add_tool(registry: &mut agent_runtime::Registry, key: &str, name: &str) {
+    registry
+        .tools
+        .add(
+            key,
+            fake_tool(name),
+            Source::Code {
+                package: "t".to_string(),
+            },
+        )
+        .unwrap();
+}
+
+fn add_extension(registry: &mut agent_runtime::Registry, name: &str, tools: Vec<Arc<dyn Tool>>) {
+    registry
+        .extensions
+        .add(
+            name,
+            Arc::new(FixtureExt::new(
+                name,
+                FixturePlan {
+                    assembly: Assembly {
+                        tools,
+                        ..Assembly::default()
+                    },
+                    ..FixturePlan::default()
+                },
+            )),
+            Source::Code {
+                package: "t".to_string(),
+            },
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn static_tools_same_name() {
+    let mut registry = agent_runtime::Registry::new();
+    add_tool(&mut registry, "a", "x");
+    add_tool(&mut registry, "b", "x");
+    let got = run(
+        &registry,
+        &prompt_table(Some("S")),
+        &BTreeMap::new(),
+        &names(&["a", "b"], &[]),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(
+        got.err(),
+        Some(RuntimeError::Assemble {
+            name: "a".to_string(),
+            message: "tool a reports a different name: x".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn static_key_differs_from_name() {
+    let mut registry = agent_runtime::Registry::new();
+    add_tool(&mut registry, "a", "b");
+    let got = run(
+        &registry,
+        &prompt_table(Some("S")),
+        &BTreeMap::new(),
+        &names(&["a"], &[]),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(
+        got.err(),
+        Some(RuntimeError::Assemble {
+            name: "a".to_string(),
+            message: "tool a reports a different name: b".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn static_reserved_and_invalid_names() {
+    for name in ["runtime".to_string(), "kernel".to_string()] {
+        let mut registry = agent_runtime::Registry::new();
+        add_tool(&mut registry, &name, &name);
+        let got = run(
+            &registry,
+            &prompt_table(Some("S")),
+            &BTreeMap::new(),
+            &names(&[name.as_str()], &[]),
+            &[],
+            &[],
+        )
+        .await;
+        assert_eq!(
+            got.err(),
+            Some(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("tool name is reserved: {name}"),
+            })
+        );
+    }
+    for name in [
+        "has.dot".to_string(),
+        "has space".to_string(),
+        String::new(),
+        "x".repeat(65),
+        "读".to_string(),
+    ] {
+        let mut registry = agent_runtime::Registry::new();
+        add_tool(&mut registry, &name, &name);
+        let got = run(
+            &registry,
+            &prompt_table(Some("S")),
+            &BTreeMap::new(),
+            &names(&[name.as_str()], &[]),
+            &[],
+            &[],
+        )
+        .await;
+        assert_eq!(
+            got.err(),
+            Some(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("tool name is not valid: {name}"),
+            })
+        );
+    }
+    for name in ["x".repeat(64), "a-b_c9".to_string()] {
+        let mut registry = agent_runtime::Registry::new();
+        add_tool(&mut registry, &name, &name);
+        let got = run(
+            &registry,
+            &prompt_table(Some("S")),
+            &BTreeMap::new(),
+            &names(&[name.as_str()], &[]),
+            &[],
+            &[],
+        )
+        .await;
+        assert!(got.is_ok(), "valid name {name} should assemble");
+    }
+}
+
+#[tokio::test]
+async fn extension_tool_checked_the_same() {
+    let mut registry = agent_runtime::Registry::new();
+    add_extension(&mut registry, "e1", vec![fake_tool("runtime")]);
+    let got = run(
+        &registry,
+        &prompt_table(Some("S")),
+        &BTreeMap::new(),
+        &names(&[], &["e1"]),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(
+        got.err(),
+        Some(RuntimeError::Assemble {
+            name: "e1".to_string(),
+            message: "tool name is reserved: runtime".to_string(),
+        })
+    );
+    let mut registry = agent_runtime::Registry::new();
+    add_extension(&mut registry, "e1", vec![fake_tool("has.dot")]);
+    let got = run(
+        &registry,
+        &prompt_table(Some("S")),
+        &BTreeMap::new(),
+        &names(&[], &["e1"]),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(
+        got.err(),
+        Some(RuntimeError::Assemble {
+            name: "e1".to_string(),
+            message: "tool name is not valid: has.dot".to_string(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn failed_assembly_leaves_nothing() {
+    let mut registry = agent_runtime::Registry::new();
+    add_tool(&mut registry, "a", "x");
+    add_tool(&mut registry, "b", "x");
+    add_tool(&mut registry, "read", "read");
+    add_extension(&mut registry, "e1", Vec::new());
+    let prompts = prompt_table(Some("S"));
+    let expected = RuntimeError::Assemble {
+        name: "a".to_string(),
+        message: "tool a reports a different name: x".to_string(),
+    };
+    let first = run(
+        &registry,
+        &prompts,
+        &BTreeMap::new(),
+        &names(&["a", "b"], &[]),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(first.err(), Some(expected.clone()));
+    let assembled = run(
+        &registry,
+        &prompts,
+        &BTreeMap::new(),
+        &names(&["read"], &[]),
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        assembled.tools.keys().cloned().collect::<Vec<_>>(),
+        vec!["read".to_string()]
+    );
+    assert_eq!(
+        assembled.owners.keys().cloned().collect::<Vec<_>>(),
+        vec!["read".to_string()]
+    );
+    let third = run(
+        &registry,
+        &prompts,
+        &BTreeMap::new(),
+        &names(&["a", "b"], &[]),
+        &[],
+        &[],
+    )
+    .await;
+    assert_eq!(third.err(), Some(expected));
+}
+
+struct CountingTool {
+    calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl Tool for CountingTool {
+    fn spec(&self) -> agent_runtime::ToolSpec {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        agent_runtime::ToolSpec {
+            name: "c".to_string(),
+            description: "counted".to_string(),
+            parameters: Json::Null,
+            annotations: None,
+        }
+    }
+
+    fn inspect(&self, _args: &Json) -> Result<agent_runtime::CallInfo, String> {
+        Err("unused".to_string())
+    }
+
+    async fn run(&self, _ctx: agent_runtime::ToolCtx, _args: Json) -> agent_runtime::ToolOutcome {
+        agent_runtime::ToolOutcome::Ok {
+            content: Vec::new(),
+            labels: Labels::new(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn spec_called_once_per_tool() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut registry = agent_runtime::Registry::new();
+    registry
+        .tools
+        .add(
+            "c",
+            Arc::new(CountingTool {
+                calls: calls.clone(),
+            }),
+            Source::Code {
+                package: "t".to_string(),
+            },
+        )
+        .unwrap();
+    let got = run(
+        &registry,
+        &prompt_table(Some("S")),
+        &BTreeMap::new(),
+        &names(&["c"], &[]),
+        &[],
+        &[],
+    )
+    .await;
+    assert!(got.is_ok());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }

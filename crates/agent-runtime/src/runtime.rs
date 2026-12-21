@@ -357,6 +357,7 @@ impl Runtime {
             &[],
         )
         .await?;
+        let warnings = assembled.warnings.clone();
         // 12. 建会话。
         let existed = match store_impl.create(&id).await {
             Ok(()) => false,
@@ -453,6 +454,7 @@ impl Runtime {
         })
         .await?;
         // 18. 占位换成 Session，解除守卫。
+        session.core.record_warnings(warnings);
         {
             let mut table = lock_unpoisoned(&self.shared.sessions);
             table.replace(&id, gen, session.clone());
@@ -617,6 +619,7 @@ impl Runtime {
             &log,
         )
         .await?;
+        let warnings = assembled.warnings.clone();
         // 12. 装配记录的两个内容块。
         let system_blob = store_impl
             .put_blob(
@@ -694,6 +697,7 @@ impl Runtime {
             on_exit,
         })
         .await?;
+        session.core.record_warnings(warnings);
         {
             let mut table = lock_unpoisoned(&self.shared.sessions);
             table.replace(id, gen, session.clone());

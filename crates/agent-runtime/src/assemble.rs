@@ -9,7 +9,7 @@ use agent_kernel::{Event, EventBody, Json, Names, SessionId};
 use crate::guard::{guarded, GuardFail};
 use crate::registry::{Registry, Table};
 use crate::runtime::RuntimeError;
-use crate::traits::{AssembleCtx, Assembly, Env, Extension, Tool};
+use crate::traits::{AssembleCtx, Assembly, Env, Extension, Tool, ToolSpec};
 
 /// 一次装配的结果（4.4）：一次装配内固定不变（N17、SEC7）。`start`、`open` 用它造 `EffectCtx`；测试件重导出它，
 /// 装配卡的测试直接调 `assemble`。
@@ -24,6 +24,8 @@ pub struct Assembled {
     pub redacts: bool,
     /// 工具名 → 这个工具的 `Emitter` 的 `owner`：工具表里的工具是工具名，扩展交出的工具是那个扩展的名字。
     pub owners: BTreeMap<String, String>,
+    /// 装配时的警告。
+    pub warnings: Vec<String>,
 }
 
 /// 按名字装配（4.4）：名字找不到就报错不开；每个扩展拿到 `ext_config` 里自己的那张表（没有是 `Json::Null`）、
@@ -45,6 +47,7 @@ pub async fn assemble(
 ) -> Result<Assembled, RuntimeError> {
     let mut tools: BTreeMap<String, Arc<dyn Tool>> = BTreeMap::new();
     let mut owners: BTreeMap<String, String> = BTreeMap::new();
+    let mut specs: BTreeMap<String, ToolSpec> = BTreeMap::new();
     let mut listed_tools: Vec<String> = Vec::new();
     for name in &names.tools {
         if listed_tools.contains(name) {
@@ -58,14 +61,41 @@ pub async fn assemble(
                 table: "tools".to_string(),
                 name: name.clone(),
             })?;
-        let key = tool.spec().name;
+        let spec = tool.spec();
+        if &spec.name != name {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("tool {name} reports a different name: {}", spec.name),
+            });
+        }
+        if spec.name == "runtime" || spec.name == "kernel" {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("tool name is reserved: {}", spec.name),
+            });
+        }
+        if tools.contains_key(&spec.name) {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("tool name is already taken: {}", spec.name),
+            });
+        }
+        if !valid_tool_name(&spec.name) {
+            return Err(RuntimeError::Assemble {
+                name: name.clone(),
+                message: format!("tool name is not valid: {}", spec.name),
+            });
+        }
+        let key = spec.name.clone();
         tools.insert(key.clone(), tool.clone());
         owners.insert(key.clone(), key);
+        specs.insert(spec.name.clone(), spec);
     }
 
     let mut extensions: Vec<Arc<dyn Extension>> = Vec::new();
     let mut listed_extensions: Vec<String> = Vec::new();
     let mut extension_prompts: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     let mut redacts = false;
     for name in &names.extensions {
         let ext = registry
@@ -141,15 +171,29 @@ pub async fn assemble(
             }
         };
         for tool in assembly.tools {
-            let key = tool.spec().name;
+            let spec = tool.spec();
+            let key = spec.name.clone();
+            if key == "runtime" || key == "kernel" {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: format!("tool name is reserved: {key}"),
+                });
+            }
             if tools.contains_key(&key) {
                 return Err(RuntimeError::Assemble {
                     name: name.clone(),
                     message: format!("tool name is already taken: {key}"),
                 });
             }
+            if !valid_tool_name(&key) {
+                return Err(RuntimeError::Assemble {
+                    name: name.clone(),
+                    message: format!("tool name is not valid: {key}"),
+                });
+            }
             tools.insert(key.clone(), tool);
-            owners.insert(key, name.clone());
+            owners.insert(key.clone(), name.clone());
+            specs.insert(key, spec);
         }
         if let Some(prompt) = assembly.prompt {
             extension_prompts.push(prompt);
@@ -157,6 +201,7 @@ pub async fn assemble(
         if assembly.redacts {
             redacts = true;
         }
+        warnings.extend(assembly.warnings);
         extensions.push(ext.clone());
     }
 
@@ -179,8 +224,7 @@ pub async fn assemble(
     }
     if !tools.is_empty() {
         let mut lines: Vec<String> = Vec::new();
-        for (name, tool) in &tools {
-            let spec = tool.spec();
+        for (name, spec) in &specs {
             let first_line = spec.description.lines().next().unwrap_or("").trim();
             if first_line.is_empty() {
                 lines.push(format!("- {name}"));
@@ -197,5 +241,14 @@ pub async fn assemble(
         extensions,
         redacts,
         owners,
+        warnings,
     })
+}
+
+fn valid_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }

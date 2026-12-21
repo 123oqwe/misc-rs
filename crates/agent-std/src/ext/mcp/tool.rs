@@ -40,7 +40,9 @@ impl McpTool {
 /// 没有工具的服务随即丢掉，也就关掉了。
 pub fn assembly(servers: Vec<Server>, call_timeout_ms: u64) -> Assembly {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-    for server in servers {
+    let mut warnings: Vec<String> = Vec::new();
+    for mut server in servers {
+        warnings.extend(std::mem::take(&mut server.skipped));
         if server.tools.is_empty() {
             continue;
         }
@@ -57,6 +59,7 @@ pub fn assembly(servers: Vec<Server>, call_timeout_ms: u64) -> Assembly {
         tools,
         prompt: None,
         redacts: false,
+        warnings,
     }
 }
 
