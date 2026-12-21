@@ -105,6 +105,36 @@ impl Drop for Process {
     }
 }
 
+impl Server {
+    /// 在运行时里 await 关掉这个服务的进程（`11-cli.md#doctor-config` 第 3 步、D4 的关闭规矩）：关 stdin，最多等
+    /// `SHUTDOWN_WAIT_MS` 毫秒等它自己退，到时间还没完就取消。没有进程时什么都不做。
+    pub async fn close(mut self) {
+        if let Some(process) = self.process.take() {
+            process.close().await;
+        }
+    }
+}
+
+impl Process {
+    /// await 关掉这个进程（D4）：关 stdin，最多等 `SHUTDOWN_WAIT_MS` 毫秒等 exec 任务结束，到时间还没完就取消。
+    /// 关闭中途 future 被丢掉时，`Drop` 还拿着 exec 句柄和取消源，照原来的兜底接着关。
+    pub async fn close(mut self) {
+        self.conn.close_stdin();
+        let limit = Duration::from_millis(SHUTDOWN_WAIT_MS);
+        let finished = match self.exec.as_mut() {
+            Some(exec) => tokio::time::timeout(limit, exec).await,
+            None => return,
+        };
+        if finished.is_err() {
+            if let Some(cancel) = self.cancel.as_ref() {
+                cancel.cancel();
+            }
+        }
+        self.exec = None;
+        self.cancel = None;
+    }
+}
+
 fn invalid_call_timeout() -> ExtError {
     ExtError {
         message: "[ext.mcp] call_timeout_ms must be a positive integer".to_string(),
