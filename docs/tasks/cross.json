@@ -2913,6 +2913,36 @@
       "reqs": [],
       "trunk": true,
       "notes": "第 1 波 #205 变异测试补测试：35 条卡死路径（driver/gate 13、runtime 12、kernel 2、testkit 8），补测试让变异立刻失败而不是 60s 超时；不改源码。"
+    },
+    {
+      "id": "P1-X27",
+      "title": "第 1 波 #205 覆盖率盲区：wire.rs 和低覆盖文件补测试",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-kernel/tests/wire_json.rs",
+        "crates/agent-std/tests/coverage_gaps.rs",
+        "crates/agent-cli/tests/coverage_gaps.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_287",
+          "given": "这张卡的逐条用例写在 issue #287 里",
+          "when": "做 #287 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-kernel --all-features --test wire_json",
+      "green_cmd": "cargo test -p agent-kernel --all-features --test wire_json",
+      "reqs": [],
+      "trunk": true,
+      "notes": "第 1 波 #205 覆盖率盲区：wire.rs 0/9 与低覆盖文件（local_files/jsonl_lock/doctor/jsonl_log/instructions/jsonl_blobs/run/feed）补测试；assert_send.rs 不补，写进 #212；只加测试不改源码。"
     }
   ]
 }
