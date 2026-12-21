@@ -2195,7 +2195,7 @@ pub fn configured_shell() -> Option<String> {
 1. 建一个只给这次检查用的单线程 tokio 运行时（`Builder::new_current_thread().enable_all().build()`）；建不出来 → 这一项 `fail`，`cannot start the async runtime: <io 错误>`。
 2. `LocalEnv::new(project, vec![], cfg.file.env.local.pass_env.clone(), cfg.file.env.local.shell.clone(), cfg.file.limits.capture_head_bytes, cfg.file.limits.capture_tail_bytes)`；`Err(e)` → `fail`，`cannot set up the local environment: <e.to_string()>`（`EnvError` 的 `Display`，和 {#errors-runtime} 一样）。包成 `Arc<dyn Env>`。
 3. 在运行时里 `handshake::start(服务名, 服务, &env)`：
-   - `Ok(server)` → `ok`，`tools: <server.tools.len()>`；在运行时里把 `server` 丢掉（进程照 MCP 客户端的关闭规矩关掉）。
+   - `Ok(server)` → `ok`，`tools: <server.tools.len()>`；在运行时里 await 把 `server` 关掉（`handshake::Server::close`：关 stdin，最多等 `SHUTDOWN_WAIT_MS` 毫秒等它自己退，到时间还没完就取消；进程照 MCP 客户端的关闭规矩关掉，不靠 `Drop` 里分离的 spawn）。
    - `Err(原因)` → `fail`，说明是原因原文（例如 `handshake timed out after 10000 ms`，或以 `failed to start: ` 开头的一句）。
 4. `start` 自己有 10000 毫秒的总时限，这里不另设。
 

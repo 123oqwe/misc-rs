@@ -271,7 +271,7 @@ fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &Path) -> Ch
         match handshake::start(name, server, &env).await {
             Ok(server) => {
                 let detail = format!("tools: {}", server.tools.len());
-                drop(server);
+                server.close().await;
                 Check::new(&label, CheckStatus::Ok, detail)
             }
             Err(reason) => Check::new(&label, CheckStatus::Fail, reason),
