@@ -23,7 +23,8 @@ pub fn main(args: Args) -> Exit {
         Err(error) => {
             let _ = writeln!(
                 std::io::stderr(),
-                "openagent: cannot start the async runtime: {error}"
+                "openagent: cannot start the async runtime: {}",
+                crate::one_line(&error.to_string())
             );
             return Exit::Usage;
         }

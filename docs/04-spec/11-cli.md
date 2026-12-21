@@ -394,6 +394,7 @@ Phase 1 的 `Args` 里没有这三个字段；写了就是 clap 报的“不认�
 - “写了”：`Option` 是 `Some`，开关是 `true`。
 - 都过了返回 `Ok(Parsed::Run(args))`，`args` 原样（`max_cost` 仍是字符串；`open::session`、`oneshot::budget_limits` 再调 `cost_micros` 取数，这时不会出错）。
 - 子命令后面的开关由 clap 自己管（例如 `doctor --session-dir x` 是 clap 报的不认识的参数）。
+- 原因里插进的用户输入（`--session-id`、`--max-cost` 的值，clap 报的用法错里的参数）照 `one_line` 转义。
 - 例子：`openagent --json doctor` → `openagent: --json cannot be used with the doctor command (see 'openagent --help')`；`openagent -p x doctor` → `openagent: -p cannot be used with the doctor command (see 'openagent --help')`。
 
 ### 1.4 `--max-cost` 的换算（`cost_micros`） {#max-cost}
@@ -1341,6 +1342,7 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 
 - 每行以 `\n` 结尾。`args` 的每一行前面加 4 个空格（`to_string_pretty` 自己缩进 2 个空格）。
 - `<call>`、`<name>`、`<reason>` 里的控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。
+- `args` 的各行照 {#human-lines} 转义（每行先过 `human_text`，除 `\n`、`\t` 外每个控制字符换成 `escape_default()`）。
 - 例：`approval_prompt(&CallId("c3_0".into()), "write", &json!({"path":"a.txt","content":"hi"}), "write needs approval")` 返回
 
 ```text

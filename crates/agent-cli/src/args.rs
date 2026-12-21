@@ -166,6 +166,7 @@ pub fn parse(argv: &[String]) -> Result<Parsed, ArgsError> {
 
 /// 原因那一行：`openagent: <原因> (see 'openagent --help')`。
 fn fail(reason: &str) -> ArgsError {
+    let reason = crate::one_line(reason);
     ArgsError {
         message: format!("{PROGRAM}: {reason} (see '{PROGRAM} --help')"),
     }
@@ -304,7 +305,7 @@ fn present_flags(args: &Args) -> [(&'static str, bool); 14] {
 fn usage_message(error: &clap::Error) -> String {
     let rendered = error.to_string();
     let first = rendered.lines().next().unwrap_or_default();
-    let reason = first.strip_prefix("error: ").unwrap_or(first);
+    let reason = crate::one_line(first.strip_prefix("error: ").unwrap_or(first));
     format!("{PROGRAM}: {reason} (see '{PROGRAM} --help')")
 }
 
