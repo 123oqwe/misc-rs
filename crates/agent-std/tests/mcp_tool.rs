@@ -544,6 +544,52 @@ async fn call_timeout() {
 }
 
 #[tokio::test]
+async fn empty_content_is_ok() {
+    let store = Arc::new(MemStore::new());
+    let session = SessionId("test-session".to_string());
+    store.create(&session).await.unwrap();
+    let blobs = Blobs::new(store, session);
+    assert_eq!(
+        outcome(Response::Result(json!({"content": []})), &blobs).await,
+        ToolOutcome::Ok {
+            content: vec![],
+            labels: Labels::new(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn malformed_reply_waits_until_timeout() {
+    let (conn, mut rx, sink) = connect();
+    let s = server("s", Generation::Modern, conn, vec![]);
+    let t = McpTool::new(
+        s,
+        ToolDef {
+            name: "t".to_string(),
+            raw: json!({"name": "t"}),
+        },
+        50,
+    );
+    let store: Arc<dyn Store> = Arc::new(MemStore::new());
+    let ctx = tool_ctx(Arc::new(MemEnv::new(PathBuf::from("/w"))), store);
+    let task = tokio::spawn({
+        let ctx = ctx.clone();
+        async move { t.run(ctx, json!({})).await }
+    });
+    let line = rx.recv().await.unwrap();
+    let request = parse_line(&line);
+    let id = request["id"].as_u64().unwrap();
+    send(&sink, json!({"jsonrpc": "2.0", "id": id})).await;
+    let out = task.await.unwrap();
+    assert_eq!(
+        out,
+        ToolOutcome::Unknown {
+            note: "mcp call timed out after 50 ms".to_string(),
+        }
+    );
+}
+
+#[tokio::test]
 async fn call_cancelled() {
     let (conn, mut rx, _sink) = connect();
     let s = server("s", Generation::Modern, conn, vec![]);

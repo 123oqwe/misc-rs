@@ -17,9 +17,10 @@ use agent_runtime::testkit::{
 use agent_runtime::{
     Access, Block, CallId, CallInfo, CancelMode, CancelToken, Clock, Concurrency, DirEntry,
     EffectClass, Env, EnvError, Event, EventBody, ExecSpec, ExecStatus, ExtError, ExtSlot,
-    Extension, FailClass, FileMeta, HookCtx, InboundDraft, Json, Labels, Names, Origin, OutputSink,
-    PathAccess, Reject, ResultStatus, ResumeCause, Seq, SessionId, Status, StopCause, StopReason,
-    Store, Tool, ToolCtx, ToolOutcome, ToolSlot, ToolSpec, Update, Usage, WriterLock, LOG_VERSION,
+    Extension, FailClass, FileMeta, HookCtx, InboundDraft, Json, Labels, ModelError, ModelRequest,
+    Names, Origin, OutputSink, PathAccess, Provider, Reject, ResultStatus, ResumeCause, Seq,
+    SessionId, Status, StopCause, StopReason, Store, Tool, ToolCtx, ToolOutcome, ToolSlot,
+    ToolSpec, Update, Usage, WriterLock, LOG_VERSION,
 };
 
 /// 会话编号。
@@ -764,6 +765,101 @@ async fn cancel_now_settles_after_stale() {
         .iter()
         .any(|l| l == "input rejected ModelFailed: Stale"));
     assert_eq!(fake.remaining(), 0);
+}
+
+/// 模型调用先 `entered`、等 `release`（不看取消）再转给内部 `FakeProvider`（`cancel_with_returned_usage_counts_once` 用）。
+struct GatedProvider {
+    entered: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+    inner: Arc<FakeProvider>,
+}
+
+#[async_trait::async_trait]
+impl Provider for GatedProvider {
+    async fn stream(
+        &self,
+        req: ModelRequest,
+        cancel: CancelToken,
+    ) -> Result<agent_runtime::ModelResponse, ModelError> {
+        self.entered.notify_one();
+        self.release.notified().await;
+        self.inner.stream(req, cancel).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancel_with_returned_usage_counts_once() {
+    let (store, lock, clock, mut ctx) = setup().await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let mut usage = fake_usage();
+    usage.cost_micros = 40;
+    let fake = provider(vec![FakeReply::Respond {
+        deltas: vec![],
+        response: agent_runtime::ModelResponse {
+            content: vec![Block::Text {
+                text: "hello".to_string(),
+            }],
+            stop: StopReason::EndTurn,
+            served_by: "fake".to_string(),
+            usage,
+        },
+    }]);
+    ctx.provider = Arc::new(GatedProvider {
+        entered: entered.clone(),
+        release: release.clone(),
+        inner: fake.clone(),
+    });
+    ctx.abort_grace_ms = 2000;
+    let session = spawn_session(ctx, lock, Some(started_event(1)), vec![], clock)
+        .await
+        .unwrap();
+    let mut stream = session.subscribe(1);
+    let r = session.send(user_msg("hi"), Some("r1".to_string())).await;
+    assert!(r.is_ok());
+    entered.notified().await;
+    let c = session.cancel(CancelMode::Now).await;
+    assert!(c.is_ok());
+    release.notify_one();
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert!(matches!(status, Status::Interrupted { .. }));
+
+    let r2 = session.send(user_msg("hi"), Some("r1".to_string())).await;
+    assert!(r2.is_ok());
+    let (_events, status) = read_to_settled(&mut stream).await;
+    assert!(matches!(
+        status,
+        Status::Interrupted {
+            cause: StopCause::Cancelled,
+            ..
+        }
+    ));
+    assert_eq!(fake.requests().len(), 1);
+
+    let log = store.read(&s1(), 1).await.unwrap();
+    let usages: Vec<(Seq, &Usage)> = log
+        .iter()
+        .filter_map(|event| match &event.body {
+            EventBody::Usage(usage) => Some((event.seq, usage)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usages.len(), 1);
+    assert_eq!(usages[0].1.cost_micros, 40);
+    assert_eq!(usages[0].1.call, None);
+    let susp_seq = log
+        .iter()
+        .find_map(|event| match &event.body {
+            EventBody::Suspended {
+                reason:
+                    agent_runtime::SuspendReason::Interrupted {
+                        cause: agent_runtime::InterruptCause::Cancelled,
+                    },
+            } => Some(event.seq),
+            _ => None,
+        })
+        .expect("a Suspended{Interrupted{Cancelled}} event");
+    assert!(usages[0].0 > susp_seq);
 }
 
 #[tokio::test(start_paused = true)]

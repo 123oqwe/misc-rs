@@ -1,6 +1,18 @@
 //! 两种协议共用的整形（第 4.5 节第 5 步、D7、VW2）：思考块回放、来源标注、摘要、图片能不能发、base64。纯函数，不碰网络。
 
-use agent_runtime::{BlobRef, Block, ModelEntry, ModelMessage, Origin, ThinkingReplay};
+use agent_runtime::{BlobRef, Block, Json, ModelEntry, ModelMessage, Origin, ThinkingReplay};
+
+/// 工具参数进事件之前最多嵌套这么多层。
+pub(crate) const TOOL_ARGS_MAX_DEPTH: usize = 100;
+
+/// JSON 的嵌套层数：对象和数组各算一层，标量不算，最外层的对象或数组是第 1 层。
+pub(crate) fn json_depth(value: &Json) -> usize {
+    match value {
+        Json::Object(map) => 1 + map.values().map(json_depth).max().unwrap_or(0),
+        Json::Array(items) => 1 + items.iter().map(json_depth).max().unwrap_or(0),
+        _ => 0,
+    }
+}
 
 /// 发不出去的图片换成的一行字（第 4.5 节第 5 步）。
 pub const IMAGE_NOT_SENT: &str = "[An image was here but could not be sent to this model.]";

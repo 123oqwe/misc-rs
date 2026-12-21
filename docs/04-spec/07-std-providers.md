@@ -1259,7 +1259,7 @@ impl AnthropicStream {
 | `content_block_delta`，`signature_delta` | 签名追加到那个块 | 无 |
 | `content_block_delta`，`input_json_delta` | `partial_json` 追加到那个块（第一片可以是空串） | 无 |
 | `content_block_delta`，别的 `delta.type`（例如 `citations_delta`） | 不管，那个块不变（API 参考里 `RawContentBlockDelta` 还有 `citations_delta`，https://platform.claude.com/docs/en/api/messages/create ） | 无 |
-| `content_block_stop` | 工具调用块：拼好的串是空串 → `args = {}`、`raw = None`；能解析成 JSON 对象 → `args`、`raw = None`；否则 `args = {}`、`raw = Some(拼好的串)` | 无 |
+| `content_block_stop` | 工具调用块：拼好的串是空串 → `args = {}`、`raw = None`；能解析成 JSON 对象且按 `shape::json_depth` 算的层次不超 100 层（对象、数组各算一层，标量不算，最外层是第 1 层）→ `args`、`raw = None`；否则 `args = {}`、`raw = Some(拼好的串)` | 无 |
 | `message_delta` | `delta.stop_reason` 有值就记下；`usage` 里出现的键盖掉记下的值（累计值，不相加）；值是 `null` 的键当成没出现，不盖 | 无 |
 | `message_stop` | `done()` 变成 `true` | 无 |
 | `ping` | 不管 | 无 |
@@ -1479,7 +1479,7 @@ impl OpenAiStream {
 | SSE 注释（`: keep-alive`） | 解析器已经丢掉，到不了这里 | 无 |
 
 - `choices` 只看第一项（我们从不要多个候选）。`delta.reasoning` 这类别的字段名不看（D6 只认 `reasoning_content`）。
-- 回答的 `content`，按这个顺序：思考文字不空 → `Thinking{text, sig: None, provider: model}`；回答文字不空 → `Text{text}`；工具调用按 `index` 从小到大，第 k 个（k 从 0 数）→ `ToolCall{id: CallId("p<k>"), name, args, raw}`。`arguments` 拼好的串：空串 → `args = {}`、`raw = None`；能解析成 JSON 对象 → `args`、`raw = None`；否则 `args = {}`、`raw = Some(串)`（文档明说参数不一定是合法 JSON）。
+- 回答的 `content`，按这个顺序：思考文字不空 → `Thinking{text, sig: None, provider: model}`；回答文字不空 → `Text{text}`；工具调用按 `index` 从小到大，第 k 个（k 从 0 数）→ `ToolCall{id: CallId("p<k>"), name, args, raw}`。`arguments` 拼好的串：空串 → `args = {}`、`raw = None`；能解析成 JSON 对象且按 `shape::json_depth` 算的层次不超 100 层（对象、数组各算一层，标量不算，最外层是第 1 层）→ `args`、`raw = None`；否则 `args = {}`、`raw = Some(串)`（文档明说参数不一定是合法 JSON）。
 - 结束：`[DONE]` 之后、或者连接关了，调 `finish()`：记下过 `finish_reason` → 交回答（按 {#openai-stop}）；没记下过 → `Err{class: Transient, message: "stream ended before finish_reason", usage: usage()}`。有 `finish_reason` 却没等到 `[DONE]` 就关了连接也算完整。
 - 用量（{#usage} 第 1 步）：拼 `Tokens`：有 `usage.prompt_cache_miss_tokens` 时（DeepSeek）`input` = 它、`cache_read` = `prompt_cache_hit_tokens`；否则 `cache_read` = `usage.prompt_tokens_details.cached_tokens`（没有算 0）、`input` = `prompt_tokens − cache_read`（不够减算 0）。`cache_write` = 0。`output` = `completion_tokens`（含思考）。整个流都没有 `usage` → 四个数都是 0。`reported_id` = 最后一次记下的 `model`（一次都没有是 `None`）。然后调 `usage::usage(model, &entry, &models, reported_id, tokens)` 得到 `Usage`；`served_by`、选价、分档、算钱都在它里面，流解析不自己算。OpenAI 的流被打断时最后那块用量可能收不到（“If the stream is interrupted, you may not receive the final usage chunk”），有 `finish_reason`、没等到 `[DONE]` 的流按上一条算完整，这时用量按 0 记，花费少算（已知限制，{#unverified}）。出处：https://api-docs.deepseek.com/api/create-chat-completion （`prompt_tokens = prompt_cache_hit_tokens + prompt_cache_miss_tokens`）；OpenAI 的 `stream_options.include_usage`：https://developers.openai.com/api/reference/resources/chat 。
 

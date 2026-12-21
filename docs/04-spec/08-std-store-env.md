@@ -1146,7 +1146,7 @@ Store 把 `Err(s)` 换成 `Corrupt{message: "session <id>: <s>"}`。
    - `expected != tail` → `Conflict{expected, actual: tail}`。
    - `batch` 第 `i` 个的 `seq` 不等于 `expected + 1 + i`（加法溢出也算）→ `Conflict{expected, actual: tail}`。
    - `batch` 是空的 → `Ok(())`，什么都不写。
-4. `line = encode_line(batch[0].seq, batch)`。
+4. `line = encode_line(batch[0].seq, batch)`。再用读日志时同一个解析器、同一个类型试读一遍：`serde_json::from_slice::<JsonlLine>(&line)` 失败 → 不写文件，返回 `Io{message: "the line is nested too deeply to store"}`（和 `scan` 同一个上限：存不进去的行读不回来，不进日志）。
 5. 用 `OpenOptions::new().read(true).append(true)` 打开日志（读 + 追加，D2），记下 `before = metadata().len()`。
 6. `write_all(&line)`，再 `sync_data()`。整批一次写完，所以一批要么都在、要么都不在（N12）。
 7. 第 6 步出错：先从 `tails` 里去掉这个会话（之后同一把锁上的 `append` 都是 `Locked{id}`；运行时在 `append` 失败后本来就停下这个会话）；再试着恢复原样（`OpenOptions::new().write(true)` 打开、`set_len(before)`、`sync_data()`，这一步的错误不管）；返回 `Io`。没恢复成功的半行由下一次 `lock` 截掉（{#lock} 第 4 步）。

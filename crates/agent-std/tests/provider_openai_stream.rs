@@ -372,3 +372,57 @@ fn malformed_event() {
     assert!(error.message.starts_with("malformed stream event: "));
     assert!(error.usage.is_none());
 }
+
+fn nested_args_json(depth: usize) -> String {
+    let mut text = "1".to_string();
+    for _ in 0..depth {
+        text = format!("{{\"a\":{text}}}");
+    }
+    text
+}
+
+#[test]
+fn tool_args_too_deep() {
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    for (depth, rejected) in [(100usize, false), (101usize, true)] {
+        let arguments = nested_args_json(depth);
+        let first = serde_json::json!({
+            "choices": [{
+                "index": 0,
+                "delta": {"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "t", "arguments": arguments.clone()}}]},
+                "finish_reason": null
+            }]
+        });
+        let events = [
+            ev(&first.to_string()),
+            ev(r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#),
+            ev("[DONE]"),
+        ];
+        let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+        for event in events {
+            let _ = stream.event(&event).unwrap();
+        }
+        let response = stream.finish().unwrap();
+        assert_eq!(response.content.len(), 1);
+        let Block::ToolCall { args, raw, .. } = &response.content[0] else {
+            panic!("expected a ToolCall, got {:?}", response.content[0]);
+        };
+        if rejected {
+            assert_eq!(
+                args,
+                &Json::Object(Default::default()),
+                "depth {depth} falls back to empty args"
+            );
+            assert_eq!(
+                raw,
+                &Some(arguments.clone()),
+                "depth {depth} keeps the original text in raw"
+            );
+        } else {
+            let parsed: Json = serde_json::from_str(&arguments).unwrap();
+            assert_eq!(args, &parsed, "depth {depth} is kept as-is");
+            assert_eq!(raw, &None, "depth {depth} has no raw");
+        }
+    }
+}

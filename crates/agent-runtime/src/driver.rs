@@ -44,7 +44,7 @@ pub(crate) enum Mail {
 /// 快照锁后面的内容。`sender` 不是快照数据，但取走它、看它还在不在都在这把锁里做。
 struct Snapshot {
     /// 到现在为止发布过的全部事件。
-    log: Vec<Event>,
+    log: Arc<Vec<Event>>,
     /// 这份日志折叠出的 `State`。
     state: State,
     /// 欠一条停稳通知：有被接受的输入还没处理到停稳。
@@ -256,7 +256,7 @@ pub(crate) async fn spawn(start: DriverStart) -> Result<Session, RuntimeError> {
     let (done_tx, _) = watch::channel(false);
     let shared = Arc::new(Shared {
         snap: Mutex::new(Snapshot {
-            log: ctx.log.as_ref().clone(),
+            log: Arc::new(ctx.log.as_ref().clone()),
             state: (*ctx.state).clone(),
             owed: true,
             sender: Some(broadcast_tx),
@@ -564,7 +564,7 @@ async fn publish(
         let mut snap = lock_unpoisoned(&shared.snap);
         snap.owed = true;
         if !events.is_empty() {
-            snap.log.extend(events.iter().cloned());
+            extend_snap_log(&mut snap, events);
             snap.state = state.clone();
             if let Some(sender) = &snap.sender {
                 for event in events {
@@ -595,7 +595,7 @@ async fn publish(
                 {
                     let mut snap = lock_unpoisoned(&shared.snap);
                     if !events.is_empty() {
-                        snap.log.extend(events.iter().cloned());
+                        extend_snap_log(&mut snap, &events);
                         snap.state = state.clone();
                         if let Some(sender) = &snap.sender {
                             for event in &events {
@@ -679,6 +679,66 @@ fn hook4_failed_diag(ctx: &EffectCtx, name: &str, began: tokio::time::Instant, r
     }
 }
 
+/// 测试件（R19）：日志拷贝的计数，`testkit` feature 后面。`testkit::take_copy_stats` 读并清零。
+/// 计数按线程累计：每个测试在自己的线程上用 current_thread 运行时跑，同一个进程里并行跑多个测试也不串。
+#[cfg(feature = "testkit")]
+pub(crate) mod copy_stats {
+    use std::cell::Cell;
+
+    thread_local! {
+        // 派发时深拷贝 `effect_ctx.log` 的次数、字节数、耗时纳秒。
+        static DISPATCH: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
+        // `dispatch_effects` 派发了至少一个非 `Abort` effect 的次数。
+        static WAVES: Cell<u64> = const { Cell::new(0) };
+        // `publish` 里 `Arc::make_mut` 真的发生拷贝的次数、字节数。
+        static PUBLISH: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
+
+    /// 记一次 `publish` 里 `Arc::make_mut` 真的拷贝。
+    pub(crate) fn publish_copy(bytes: u64) {
+        PUBLISH.with(|cell| {
+            let (copies, total) = cell.get();
+            cell.set((copies + 1, total + bytes));
+        });
+    }
+
+    /// 记一波派发。
+    pub(crate) fn wave() {
+        WAVES.with(|cell| cell.set(cell.get() + 1));
+    }
+
+    /// 读并清零：派发深拷贝次数、字节数、耗时纳秒、波数、发布真拷贝次数、字节数。
+    pub(crate) fn take() -> (u64, u64, u64, u64, u64, u64) {
+        let (dispatch_copies, dispatch_bytes, dispatch_nanos) =
+            DISPATCH.with(|cell| cell.replace((0, 0, 0)));
+        let waves = WAVES.with(|cell| cell.replace(0));
+        let (publish_copies, publish_bytes) = PUBLISH.with(|cell| cell.replace((0, 0)));
+        (
+            dispatch_copies,
+            dispatch_bytes,
+            dispatch_nanos,
+            waves,
+            publish_copies,
+            publish_bytes,
+        )
+    }
+}
+
+/// 把事件接到快照日志后面（`Arc::make_mut`）：没有 effect 拿着旧快照时原地追加，有就拷一次；
+/// `testkit` 下真的发生拷贝时累加计数。
+fn extend_snap_log(snap: &mut Snapshot, events: &[Event]) {
+    #[cfg(feature = "testkit")]
+    let copied = Arc::strong_count(&snap.log) > 1;
+    let log = Arc::make_mut(&mut snap.log);
+    #[cfg(feature = "testkit")]
+    let copied_len = log.len();
+    log.extend(events.iter().cloned());
+    #[cfg(feature = "testkit")]
+    if copied {
+        copy_stats::publish_copy((copied_len * std::mem::size_of::<Event>()) as u64);
+    }
+}
+
 /// 派发 effect（11）：`Abort` 已经在第 9 步做过；别的放进 `JoinSet`，回报当 `Done` 寄回信箱。
 #[allow(
     clippy::too_many_arguments,
@@ -694,6 +754,8 @@ async fn dispatch_effects(
     in_flight: &mut usize,
     effects: Vec<Effect>,
 ) {
+    #[cfg(feature = "testkit")]
+    let mut dispatched = false;
     for effect in effects {
         match effect {
             Effect::Abort => {}
@@ -703,11 +765,15 @@ async fn dispatch_effects(
                     None => break,
                 };
                 let mut effect_ctx = ctx.clone();
-                effect_ctx.log = Arc::new(lock_unpoisoned(&shared.snap).log.clone());
+                effect_ctx.log = Arc::clone(&lock_unpoisoned(&shared.snap).log);
                 effect_ctx.state = Arc::new(state.clone());
                 effect_ctx.cancel = cancel_source.token();
                 let panic_effect = other.clone();
                 *in_flight += 1;
+                #[cfg(feature = "testkit")]
+                {
+                    dispatched = true;
+                }
                 joinset.spawn(async move {
                     let input = match guarded(run_effect(effect_ctx, other), None).await {
                         Ok(input) => input,
@@ -725,6 +791,10 @@ async fn dispatch_effects(
                 });
             }
         }
+    }
+    #[cfg(feature = "testkit")]
+    if dispatched {
+        copy_stats::wave();
     }
     while joinset.try_join_next().is_some() {}
 }

@@ -1,5 +1,6 @@
 //! `Prepare` 的执行器（3.5、T2、T2b、R7、R21）：跑钩子 1 和压缩器。
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_kernel::{
@@ -8,6 +9,7 @@ use agent_kernel::{
 
 use crate::effect_ctx::EffectCtx;
 use crate::guard::{guarded, GuardFail};
+use crate::handles::lock_unpoisoned;
 use crate::ingest::{ingest, IngestError};
 use crate::traits::{CompactCtx, ContentSource, HookCtx};
 
@@ -22,7 +24,8 @@ pub async fn prepare(ctx: EffectCtx, effect: Effect) -> Input {
     }
 
     let input = {
-        let work = run_work(&ctx, epoch, force, &cuts);
+        let known_usage: Arc<Mutex<Option<Usage>>> = Arc::new(Mutex::new(None));
+        let work = run_work(&ctx, epoch, force, &cuts, &known_usage);
         tokio::pin!(work);
         tokio::select! {
             input = &mut work => input,
@@ -32,7 +35,7 @@ pub async fn prepare(ctx: EffectCtx, effect: Effect) -> Input {
                     Err(_) => Input::PrepareFailed {
                         epoch,
                         message: "cancelled".to_string(),
-                        usage: None,
+                        usage: lock_unpoisoned(&known_usage).clone(),
                     },
                 }
             }
@@ -52,8 +55,15 @@ pub async fn prepare(ctx: EffectCtx, effect: Effect) -> Input {
     input
 }
 
-/// 第 3–7 步：压缩、钩子 1、注入的内容过内容入口。这份 future 丢掉时，`guarded` 会中止在跑的外来代码。
-async fn run_work(ctx: &EffectCtx, epoch: Seq, force: bool, cuts: &[Seq]) -> Input {
+/// 第 3–7 步：压缩、钩子 1、注入的内容过内容入口。这份 future 丢掉时，`guarded` 会中止在跑的外来代码；
+/// 压缩拿到的用量要先记到 `known_usage`，取消宽限到了也能带走。
+async fn run_work(
+    ctx: &EffectCtx,
+    epoch: Seq,
+    force: bool,
+    cuts: &[Seq],
+    known_usage: &Arc<Mutex<Option<Usage>>>,
+) -> Input {
     let cctx = CompactCtx {
         session: ctx.session.clone(),
         cuts: cuts.to_vec(),
@@ -68,6 +78,7 @@ async fn run_work(ctx: &EffectCtx, epoch: Seq, force: bool, cuts: &[Seq]) -> Inp
         Ok((compaction, usage)) => (compaction, usage),
         Err(failed) => return failed,
     };
+    *lock_unpoisoned(known_usage) = usage.clone();
 
     // 钩子 1（第 5 步）。
     let injected = match run_hooks(ctx, epoch, usage.clone()).await {

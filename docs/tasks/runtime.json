@@ -1329,10 +1329,10 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_208",
-          "given": "这张卡的逐条用例写在 issue #208 里",
-          "when": "做 #208 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "driver_dispatch",
+          "given": "quick 档日志 1 千、1 万条各跑一轮 8 个并行工具调用；testkit 的 take_copy_stats 数 dispatch_effects 里深拷贝 effect_ctx.log 的次数和字节数、派发了至少一个非 Abort effect 的波数，以及 publish 里 Arc::make_mut 真发生拷贝的次数和字节数（字节数按日志条数 × size_of::<Event>() 的槽位估算，不含事件里 String、Vec 的堆数据）",
+          "when": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf 跑 driver_dispatch，每档在 send 前清零计数、settle 后读",
+          "then": "先照常打印 PERF driver.dispatch 和 PERF driver.dispatch_copy log_events=<n> waves=<n> copies_per_wave=<n> copy_bytes_per_wave=<n> copy_ms_per_wave=<x>，再断言 copies_per_wave（两处拷贝次数之和 除以 waves）<= 1；失败信息写上 copies_per_wave 的值和日志条数"
         }
       ],
       "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
@@ -1501,10 +1501,16 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_227",
-          "given": "这张卡的逐条用例写在 issue #227 里",
-          "when": "做 #227 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "cancel_grace_keeps_compaction_usage",
+          "given": "日志是 started(1)、inbound(2, [text hi])；FakeCompactor 只有一条 Ok(Some(CompactionDraft{upto: 2, summary: [text s], usage: Some(Usage{cost_micros: 30, ..draft_usage()})}))；FixtureExt e1 的 hang 是 [HookPoint::BeforeModel]；ctx.abort_grace_ms = 2000，ctx.cancel 是 CancelSource 的 token",
+          "when": "tokio::spawn 调 prepare(ctx, Prepare{epoch, force: false, cuts: vec![2]})；yield 到 e1.hook_calls() 里有 BeforeModel；source.cancel()；sleep 1999 ms 后 sleep 1 ms；timeout(SOON) 取结果",
+          "then": "结果是 Input::PrepareFailed{epoch, message: \"cancelled\", usage: Some(u)}（u 的 cost_micros 是 30）；fc.calls().len() == 1；decide(&fold(&log), result) 是 Step::Accepted，events 里 EventBody::Usage 恰好一条且 cost_micros == 30，折叠后 cost_micros == 30"
+        },
+        {
+          "name": "cancel_with_returned_usage_counts_once",
+          "given": "GatedProvider 的 stream 先 entered.notify_one() 再 release.notified().await（不看取消），然后转给内部 FakeProvider（一条 Respond，usage.cost_micros = 40，不带工具调用）；setup 起会话，ctx.abort_grace_ms = 2000，start_paused 时钟",
+          "when": "send(user_msg(hi), Some(r1))；等 entered；cancel(CancelMode::Now)；不推进时钟，release.notify_one()，读订阅流到 Settled；再 send(user_msg(hi), Some(r1)) 重发，再读到 Settled",
+          "then": "日志里 EventBody::Usage 恰好一条（cost_micros == 40，call 是 None），它的 seq 在 Suspended{Interrupted{Cancelled}} 之后；fake.requests().len() == 1；最后状态是 Status::Interrupted{cause: StopCause::Cancelled, ..}"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_prepare --test driver",

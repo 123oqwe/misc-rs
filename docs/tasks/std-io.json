@@ -1088,10 +1088,46 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_189",
-     "given": "这张卡的逐条用例写在 issue #189 里",
-     "when": "做 #189 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "deep_args_read_back",
+     "given": "`store_jsonl.rs` 的 `deep_event()`：一条 `AssistantMessage` 事件（seq 3），工具参数是 127 层数组嵌套；日志里已有 `e1()`、`e2()`",
+     "when": "追加 `deep_event()`；不管追加成功还是失败，都 `read(&s1, 1)` 读回全部事件",
+     "then": "追加成功时读回 `[e1(), e2(), deep_event()]`（不能 append 成功却读不回来）；追加失败时读回 `[e1(), e2()]`（被拒绝的追加不改日志）；修之前在 main 上读回报 `Corrupt{message: \"session s1: line 2 is not a valid log line: recursion limit exceeded ...\"}`"
+    },
+    {
+     "name": "append_depth_boundary",
+     "given": "参数嵌套层数从 90 起，每层新开一个会话（`s90`、`s91`、...），追加一条参数嵌套该层数的 `AssistantMessage`（对象嵌套，最外层是第 1 层）",
+     "when": "逐层往上加，直到第一次得到 `StoreError::Io`；每层追加前记下日志文件的全部字节，成功的一层都 `read` 回来和写进去的事件比对",
+     "then": "append 成功的最深那一层的 `read` 回来和写进去的相等；再深一层得到 `StoreError::Io`，日志文件的字节和追加前逐字节相同、`read` 是空；最深成功层不小于 90，失败层恰好是它加 1（不写死外面包了几层）"
+    },
+    {
+     "name": "rejected_append_leaves_log_unchanged",
+     "given": "`s1` 已追加 `[e1(), e2()]`，记下日志文件的全部字节",
+     "when": "再追加一条参数嵌套 130 层的 `AssistantMessage`（seq 3），然后 `read(&s1, 1)`",
+     "then": "得到 `StoreError::Io`；日志文件的字节和之前逐字节相同；`read` 回来还是 `[e1(), e2()]`，逐条和写进去的相等"
+    },
+    {
+     "name": "deep_object_roundtrips",
+     "given": "`s1` 已追加 `e1()`",
+     "when": "追加参数嵌套 99 层的 `AssistantMessage`（seq 2），再 `read(&s1, 1)`",
+     "then": "追加成功；`read` 读回的事件和 `[e1(), 这条]` 逐条相等"
+    },
+    {
+     "name": "reopen_after_rejected_append",
+     "given": "`s1` 已追加 `e1()`；随后追加参数嵌套 130 层的事件被拒（`StoreError::Io`）",
+     "when": "丢掉写锁和 Store，用同一个目录重新 `JsonlStore::new`，`lock` 之后再追加正常的 `e2()`（seq 2），然后 `read(&s1, 1)`",
+     "then": "追加成功；`read` 读回的事件恰好是 `[e1(), e2()]`，没有残留"
+    },
+    {
+     "name": "tool_args_too_deep",
+     "given": "`provider_openai_stream.rs`：`doc_openai_compat_text` 的条目，一个 `tool_calls` 块的 `function.arguments` 是 `nested_args_json` 拼的嵌套 JSON 串，分别取 100 层和 101 层",
+     "when": "逐个 `stream.event(..)` 再 `finish()`，取回答里唯一的 `Block::ToolCall`",
+     "then": "100 层时 `args` 等于那段 JSON 解析出来的对象、`raw` 是 `None`；101 层时 `args` 是 `{}`、`raw` 是 `Some(原串)`"
+    },
+    {
+     "name": "tool_args_too_deep",
+     "given": "`provider_anthropic_stream.rs`：`doc_anthropic_text` 的条目，`tool_use` 块的一个 `input_json_delta` 的 `partial_json` 是 `nested_args_json` 拼的嵌套 JSON 串，分别取 100 层和 101 层",
+     "when": "逐个 `stream.event(..)` 再 `finish()`，取回答里唯一的 `Block::ToolCall`",
+     "then": "100 层时 `args` 等于那段 JSON 解析出来的对象、`raw` 是 `None`；101 层时 `args` 是 `{}`、`raw` 是 `Some(原串)`"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test store_jsonl",
