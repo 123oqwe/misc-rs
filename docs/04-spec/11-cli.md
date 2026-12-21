@@ -604,6 +604,7 @@ pub async fn session(
   - `limits` = `Limits{max_steps: --max-steps, max_cost_micros: --max-cost 经 args::cost_micros 换算}`，没写的那一项是 `None`（新会话还没有上限可沿用，没写就是不限）。
 - 续会话的 `Overrides`：`{model: --model, ro_roots, ask, root: Some(project)}`。
 - `start` 的错误 → `errors::runtime(&e, &session_dir)`，退出码 `Exit::from_error(&e)`。
+- 续会话的 `runtime.open` 返回 `WrongRoot` 时 `open.rs` 自己拼 `Failure`：`session <id> was started in <session_root>; run openagent from that directory (current: <cwd_root>)`，退出码 1；别的错误才交给 `errors::runtime`（8.2 的 `WrongRoot` 说明）。
 - 成功返回 `Opened{runtime, session, id, fresh}`。`openagent: session <id>` 那一行由 `run.rs` 打（{#modes-pick} 第 6 步）；停止信号由 `Feed::start` 登记（{#updates}）。
 
 ### 2.3 读更新的规矩（`Feed`） {#updates}
@@ -1654,6 +1655,7 @@ pub fn reject(reject: &Reject, id: &SessionId, status: &Status) -> Failure {
 - `Withheld{message}` 只会从 `Feed::send` 来：`Session::send` 的钩子 3 在这条消息的内容上出错，消息一条事件都没落，命令返回 `Failed(Withheld{message})`；`Feed` 照“等停稳”第 2 步的 `Failed` 返回 `errors::runtime(&e, Path::new(""))`。
 - `<message>` 等插进去的文字里的控制字符由 `Failure::new` 转义（`\n`、`\t` 也转），保证一行。
 - `Feed` 里的错误传的会话目录是 `Path::new("")`：会话已经开着，不会是 `NotFound`。
+- `WrongRoot` 那一行带会话 ID：`open.rs` 的两处续会话 `open` 对 `RuntimeError::WrongRoot` 自己拼成上表那一行（`openagent: session <id> was started in <session_root>; run openagent from that directory (current: <cwd_root>)`，退出码 1）；`errors::runtime` 对它的兜底句不带 ID，是 `openagent: the session was started in <session_root>; run openagent from that directory (current: <cwd_root>)`（给别的调用方）。
 
 ### 8.3 命令被拒（`CallError::Rejected`） {#errors-reject}
 
