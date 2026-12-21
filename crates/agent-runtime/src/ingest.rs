@@ -43,7 +43,7 @@ pub(crate) async fn ingest(
 }
 
 /// 钩子 3：按扩展顺序遮盖；出错、panic、超时、被取消都算 `Withheld`，不再调后面的。
-async fn redact(
+pub(crate) async fn redact(
     ctx: &EffectCtx,
     src: &ContentSource,
     content: Vec<Block>,

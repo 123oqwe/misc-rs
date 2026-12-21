@@ -247,7 +247,7 @@
    - `Withheld` → `Error{content: [Text "output withheld"]}`。
    - `Store(BlobQuota{limit})` → `Error{content: [Text "the session's blob quota (<limit> bytes) is used up"]}`。
    - `Store(e)` 别的 → `Error{content: [Text "storage error: <e 的 Debug>"]}`。
-   - `Unknown{note}` 不过内容入口。
+   - `Unknown{note}` 的说明文字也过 `redact`（{#ingest} 的钩子 3）：`note` 当成一个 `Text` 块送进去，被遮盖的块换成 `[content removed by a filter]`；钩子 3 出错 → `note` 是 `output withheld`；不截断、不存内容块。
 6. 改过参数（`edited`）：加一句 `[The approver changed the arguments to: <json>]`，`<json>` = `serde_json::to_string(&有效参数)`（紧凑、键按字典序）：
    - `Ok`、`Error`：在 `content` 最前面加一个 `Text` 块。
    - `Unknown{note}`：`note` 是空串 → `note` = 这一句；否则 `note` = 这一句 + `\n` + 原来的 `note`。
@@ -360,7 +360,7 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 | `Prepare` | `Prepared{epoch, force, injected, compaction, usage}` | 压缩器 `Err` → `PrepareFailed{"compaction failed: <m>", e.usage}`；钩子 1 `Err` → `PrepareFailed{"extension <n>: before_model failed: <m>", 压缩的 usage}`；注入的内容被扣 → `PrepareFailed{<Withheld 原文>}` | 钩子 1 → `PrepareFailed{"extension <n>: before_model timed out after <ms> ms"}`；压缩器不设时限 | 照常（`Prepared` 或 `PrepareFailed`） | `PrepareFailed{"cancelled", 压缩已拿到的用量或 None}` | 压缩器 → `PrepareFailed{"the compactor panicked: <m>"}`；钩子 1 → `PrepareFailed{"extension <n>: before_model panicked: <m>"}` | `PrepareFailed{"the runtime panicked: <m>", None}` |
 | `CallModel` | `ModelDone{epoch, upto, content, stop, usage, model, served_by, labels}` | `ModelFailed{epoch, class, message, usage}` | 运行时不设 | 照常（`ModelDone` 或 `ModelFailed{Cancelled}`） | `ModelFailed{Cancelled, "cancelled", None}` | `ModelFailed{Invalid, "the provider panicked: <m>"}` | `ModelFailed{Invalid, "the runtime panicked: <m>", None}` |
 | `Gate` | `Gated{epoch, outcomes}`，每个调用一项 | 该项 `Invalid{..}` 或 `Deny{..}` | 钩子 2 → 该项 `Deny{"extension <n>: before_tool timed out after <ms> ms"}` | 照常 | 每项 `Invalid{"cancelled"}` | `inspect` → 该项 `Invalid{"the tool panicked while checking the arguments: <m>"}`；钩子 2 → 该项 `Deny{"extension <n>: before_tool panicked: <m>"}` | 每项 `Invalid{"the runtime panicked: <m>"}` |
-| `Exec` | `ToolDone{call, outcome, usage}` | 工具的 `Error` 原样；钩子 3 出错 → `Error["output withheld"]`；`BlobQuota` → `Error["the session's blob quota (<limit> bytes) is used up"]` | `run` 运行时不设；钩子 3 超时 → `Error["output withheld"]` | 照常 | `ToolDone{Unknown{"the tool did not stop within <n> ms after it was cancelled"}, 已报的用量}` | `ToolDone{Unknown{"the tool panicked: <m>"}}` | `ToolDone{Unknown{"the runtime panicked: <m>"}, None}` |
+| `Exec` | `ToolDone{call, outcome, usage}` | 工具的 `Error` 原样；钩子 3 出错 → `Error["output withheld"]`；`BlobQuota` → `Error["the session's blob quota (<limit> bytes) is used up"]` | `run` 运行时不设；钩子 3 超时 → `Error["output withheld"]` | 照常 | `ToolDone{Unknown{"the tool did not stop within <n> ms after it was cancelled"}, 已报的用量}`，`note` 也过钩子 3 遮盖 | `ToolDone{Unknown{"the tool panicked: <m>"}}`，`note` 也过钩子 3 遮盖 | `ToolDone{Unknown{"the runtime panicked: <m>"}, None}` |
 | `Abort` | 驱动自己做：取消这一代、换新的一代。不回输入 | 无 | 无 | 无 | 无 | 无 | 无 |
 
 - 改过参数的调用，`Exec` 这一行的每一种 `ToolDone` 都按 {#exec} 第 6 步加那一句。
@@ -404,6 +404,8 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
    - `Err(BlobTooLarge{..})` → 换成 `[Text{text: 截断后的}, Gone{reason: NotKept}]`。
    - 别的错（含 `BlobQuota`）→ `Err(IngestError::Store(e))`。
 4. 返回处理过的块。事件由调用方造：`send` 交给内核成 `Inbound`，`Prepare` 放进 `injected`，`Exec` 放进 `ToolDone`。
+
+- `Exec` 的 `Unknown{note}` 的说明也过 `redact`：只做第 1 步遮盖，不截断、不存内容块；`note` 当成一个 `Text` 块送进去，被遮盖的块换成 `[content removed by a filter]`，钩子 3 出错 → `note` 是 `output withheld`。
 
 上限：截断按 `[limits] tool_output_max_lines`（默认 2000）、`tool_output_max_bytes`（默认 51200），即 `ctx.truncate`；内容块的单块上限 `blob_max_bytes`（默认 16777216）、每会话总量 `blob_session_max_bytes`（默认 1073741824）由 Store 查。
 
