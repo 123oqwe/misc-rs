@@ -278,7 +278,7 @@ enum ImagePlan {
 
 fn plan_images(req: &ModelRequest, messages: &[ModelMessage]) -> Vec<ImagePlan> {
     let mut plans: Vec<ImagePlan> = Vec::new();
-    let mut candidates: Vec<(usize, &'static str, String, u64)> = Vec::new();
+    let mut candidates: Vec<(usize, &'static str, &[u8], u64)> = Vec::new();
     for message in messages {
         let assistant = matches!(message, ModelMessage::Assistant { .. });
         for block in blocks_of(message) {
@@ -308,14 +308,17 @@ fn plan_images(req: &ModelRequest, messages: &[ModelMessage]) -> Vec<ImagePlan> 
             if info.width > IMAGE_MAX_SIDE_PX || info.height > IMAGE_MAX_SIDE_PX {
                 continue;
             }
-            candidates.push((index, info.media_type, base64(bytes), bytes.len() as u64));
+            candidates.push((index, info.media_type, bytes.as_slice(), bytes.len() as u64));
         }
     }
     let sizes: Vec<u64> = candidates.iter().map(|(_, _, _, len)| *len).collect();
     let keep = pick_images(&sizes);
-    for ((index, media_type, data, _), send) in candidates.into_iter().zip(keep) {
+    for ((index, media_type, bytes, _), send) in candidates.into_iter().zip(keep) {
         if send {
-            plans[index] = ImagePlan::Send { media_type, data };
+            plans[index] = ImagePlan::Send {
+                media_type,
+                data: base64(bytes),
+            };
         }
     }
     plans

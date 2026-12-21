@@ -1037,7 +1037,7 @@ pub struct CompactCtx {
 | `system` | 系统提示词，一次装配内不变 |
 | `tools` | 工具说明，按名字排序；经 `CompactCtx.model` 调时为空 |
 | `messages` | 历史：内核视图截到 `CallModel.upto`。`Ref`、`Gone` 已换成文字，非 `Ok` 的工具结果最前面已加固定的一行（`05-runtime-driver.md#model` 第 3 步）。`Image` 块原样 |
-| `images` | `BTreeMap<String, Arc<Vec<u8>>>`：图片的字节，键是内容块的 hash。运行时在调 `stream` 之前填好（`CallModel` 执行器和 `CompactCtx.model` 用同一个函数 `load_images`，`05-runtime-driver.md#model`）：`entry.caps.images` 为真时，`messages` 里每个 `Image{blob}` 经 `Blobs::get` 读出字节放进去，读不到的不放；为假是空表。Provider 只看这张表、不读存储；表里没有这个 hash 的图片换成一行占位文字，不让调用失败（`07-std-providers.md#images`） |
+| `images` | `BTreeMap<String, Arc<Vec<u8>>>`：图片的字节，键是内容块的 hash。运行时在调 `stream` 之前填好（`CallModel` 执行器和 `CompactCtx.model` 用同一个函数 `load_images`，`05-runtime-driver.md#model`）：`entry.caps.images` 为真时，`messages` 里每个 `Image{blob}` 经 `Blobs` 读出字节（一次调模型只读一遍日志）放进去，读不到的不放；为假是空表。Provider 只看这张表、不读存储；表里没有这个 hash 的图片换成一行占位文字，不让调用失败（`07-std-providers.md#images`） |
 
 - `cancel`：取消信号。被取消时可以返回已经得到的回答，也可以返回 `class = Cancelled` 的错误；两种都因 epoch 作废，带的用量照记（R10）。
 - 返回 `Ok(ModelResponse{content, stop, served_by, usage})`：
@@ -1093,7 +1093,7 @@ pub struct CompactCtx {
 | `read(id, 1)` | `open` 第 5 步，读整份日志；`start` 第 13.2 步（`create` 报了 `Exists` 时查是不是空会话） | 返回 `Store(e)`（`start` 先放锁） |
 | `list()` | `Runtime::list` | 返回 `Store(e)` |
 | `put_blob(id, bytes, meta)` | 内容入口存被截断的全文（`05-runtime-driver.md#ingest`）；装配存系统提示词和工具说明；工具经 `Blobs::put` | 见各处 |
-| `get_blob(id, r, range)` | 只经 `Blobs::get` 调：工具读内容块；模型调用前读图片的字节（`load_images`，`05-runtime-driver.md#model`） | 工具：结果原样交给工具；`load_images`：出错和 `Gone` 都当读不到，这张图不放进 `images` |
+| `get_blob(id, r, range)` | 只经 `Blobs` 调（`get`、`get_ref`）：工具读内容块；模型调用前读图片的字节（`load_images`，`05-runtime-driver.md#model`） | 工具：结果原样交给工具；`load_images`：出错和 `Gone` 都当读不到，这张图不放进 `images` |
 
 - 不许做：运行时不包 `guarded` 调 Store（Store panic 就是驱动任务 panic，`05-runtime-driver.md#driver` 第 13 步）；没拿 `WriterLock` 不调 `append`（没拿锁就调，行为不保证；文件实现的做法是拒绝（`Locked`），内存替身照常追加）。
 - 超时和取消：运行时不设；Store 的方法要快。
@@ -1185,6 +1185,7 @@ pub struct CompactCtx {
 //! 三个 `channel` 的 `capacity`：先夹在 1 到 65536 之间（0 按 1 算，大于 65536 按 65536 算）。两个可丢的出口再向上取到
 //! 2 的幂（3 按 4 算，5 按 8 算），能攒的条数就是取完的数。`OutputSink` 不取整，能攒的段数就是夹完的数。
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -1477,15 +1478,27 @@ impl Blobs {
     /// 3. 找到了：用那个块里的 `BlobRef` 调 `Store::get_blob(session, blob, range)`，结果原样返回：缺了或对不上是
     ///    `Gone(NotKept)`；`range` 的规矩就是 `get_blob` 的。
     ///
-    /// 每次都从 Store 读一遍日志来查引用；read 工具读内容块不频繁，Phase 1 够用。
+    /// 每次调用都读一遍日志，要读很多块时用 `refs` 一次查完（`load_images` 就是这样）。
     pub async fn get(&self, hash: &str, range: Option<Range<u64>>) -> Result<BlobRead, StoreError> {
         if !is_blob_hash(hash) {
             return Err(StoreError::BadBlobHash {
                 hash: hash.to_string(),
             });
         }
+        let refs = self.refs().await?;
+        match refs.get(hash) {
+            Some(blob) => self.get_ref(blob, range).await,
+            None => Ok(BlobRead::Gone(GoneReason::NotKept)),
+        }
+    }
+
+    /// 读一遍本会话的日志（`read(session, 1)`，出错原样返回），把每个 hash 第一次被引用时的 `BlobRef` 收成表：
+    /// 只看 `Inbound.content`、`AssistantMessage.content`、`ToolResult.content`、`Compacted.summary` 里的
+    /// `Block::Ref{blob}` 和 `Block::Image{blob}`，按 seq 从小到大取第一个。
+    pub(crate) async fn refs(&self) -> Result<BTreeMap<String, BlobRef>, StoreError> {
         let events = self.store.read(&self.session, 1).await?;
-        let found = events.iter().find_map(|event| {
+        let mut refs = BTreeMap::new();
+        for event in &events {
             let blocks: &[Block] = match &event.body {
                 EventBody::Inbound { content, .. }
                 | EventBody::AssistantMessage { content, .. }
@@ -1493,17 +1506,23 @@ impl Blobs {
                 EventBody::Compacted { summary, .. } => summary,
                 _ => &[],
             };
-            blocks.iter().find_map(|block| match block {
-                Block::Ref { blob, .. } | Block::Image { blob } if blob.hash == hash => {
-                    Some(blob.clone())
+            for block in blocks {
+                if let Block::Ref { blob, .. } | Block::Image { blob } = block {
+                    refs.entry(blob.hash.clone())
+                        .or_insert_with(|| blob.clone());
                 }
-                _ => None,
-            })
-        });
-        match found {
-            Some(blob) => self.store.get_blob(&self.session, &blob, range).await,
-            None => Ok(BlobRead::Gone(GoneReason::NotKept)),
+            }
         }
+        Ok(refs)
+    }
+
+    /// 直接读一个已经找到引用的内容块：`Store::get_blob(session, blob, range)`，结果原样返回。
+    pub(crate) async fn get_ref(
+        &self,
+        blob: &BlobRef,
+        range: Option<Range<u64>>,
+    ) -> Result<BlobRead, StoreError> {
+        self.store.get_blob(&self.session, blob, range).await
     }
 }
 

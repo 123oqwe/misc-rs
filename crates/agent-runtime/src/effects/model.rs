@@ -1,6 +1,6 @@
 //! `CallModel` 的执行器（3.5、T3、T4、4.5、R10）：按视图拼请求，调 Provider。
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -304,8 +304,7 @@ pub(crate) async fn load_images(
     if !entry.caps.images {
         return BTreeMap::new();
     }
-    let mut images = BTreeMap::new();
-    let mut seen = BTreeSet::new();
+    let mut hashes: Vec<String> = Vec::new();
     for message in messages {
         let blocks: &[Block] = match message {
             ModelMessage::Summary { summary, .. } => summary,
@@ -317,12 +316,24 @@ pub(crate) async fn load_images(
             let Block::Image { blob } = block else {
                 continue;
             };
-            if !seen.insert(blob.hash.clone()) {
-                continue;
+            if !hashes.contains(&blob.hash) {
+                hashes.push(blob.hash.clone());
             }
-            if let Ok(BlobRead::Bytes(bytes)) = blobs.get(&blob.hash, None).await {
-                images.insert(blob.hash.clone(), Arc::new(bytes));
-            }
+        }
+    }
+    if hashes.is_empty() {
+        return BTreeMap::new();
+    }
+    let Ok(refs) = blobs.refs().await else {
+        return BTreeMap::new();
+    };
+    let mut images = BTreeMap::new();
+    for hash in hashes {
+        let Some(blob) = refs.get(&hash) else {
+            continue;
+        };
+        if let Ok(BlobRead::Bytes(bytes)) = blobs.get_ref(blob, None).await {
+            images.insert(hash, Arc::new(bytes));
         }
     }
     images
