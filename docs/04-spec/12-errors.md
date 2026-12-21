@@ -544,7 +544,10 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `extension is listed twice` | `Assemble{message}` |
 | `the extension reports a different name: <name>` | `Assemble{message}` |
 | `the extension panicked: <m>` | `Assemble{message}` |
+| `tool <键> reports a different name: <名>` | `Assemble{message}` |
+| `tool name is reserved: <名>` | `Assemble{message}` |
 | `tool name is already taken: <name>` | `Assemble{message}` |
+| `tool name is not valid: <名>` | `Assemble{message}` |
 | `the session root is not valid UTF-8: <path>` | `Env(Unavailable{message})` |
 | `the session has no SessionStarted event` | `Store(Corrupt{message})` |
 | `environment variable <名字> is not set`、`environment variable <名字> is not valid UTF-8` | `SecretError{message}` |
@@ -579,7 +582,8 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `[ext.mcp] call_timeout_ms must be a positive integer` | `ExtError{message}` | `10-std-extensions.md#mcp-config-keys` |
 | `handshake timed out after 10000 ms`、`server exited during the handshake`、`failed to start: <EnvError 的 Debug 写法>` | 握手失败的原因 | `10-std-extensions.md#mcp-handshake` |
 | `no common protocol version (server supports: <列表>)`、`server/discover failed: mcp error <code>: <message>`、`unsupported protocol version <版本>`、`initialize failed: mcp error <code>: <message>` | 握手失败的原因 | `10-std-extensions.md#mcp-handshake` |
-| `tools/list failed: mcp error <code>: <message>`、`unexpected resultType <值> in tools/list`、`tools/list returned no tools array`、`tools/list returned a tool without a name`、`invalid tool name <name>`、`duplicate tool name <name>`、`tools/list returned more than 1000 pages` | 取工具清单失败的原因 | `10-std-extensions.md#mcp-handshake` |
+| `tools/list failed: mcp error <code>: <message>`、`unexpected resultType <值> in tools/list`、`tools/list returned no tools array`、`tools/list returned a tool without a name`、`duplicate tool name <name>`、`tools/list returned more than 1000 pages` | 取工具清单失败的原因 | `10-std-extensions.md#mcp-handshake` |
+| `skipped tool <工具名>: the name is not valid for model providers` | 跳过记录（`Server.skipped`、装配警告 `Progress::Warning`） | `10-std-extensions.md#mcp-handshake` |
 | `invalid message from server: <serde_json 错误的 to_string()>`、`message from server is larger than 16777216 bytes`、`server exited`、`stdin closed` | MCP 连接关掉的原因 `Closed{reason}` | `10-std-extensions.md#mcp-frame` |
 | `compaction model call failed (<class>): <e.message>` | `CompactError{message}` | `10-std-extensions.md#compact-summary` |
 | `compaction model did not finish normally (<stop>)` | `CompactError{message}` | `10-std-extensions.md#compact-summary` |

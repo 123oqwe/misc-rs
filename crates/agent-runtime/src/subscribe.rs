@@ -36,6 +36,7 @@ use crate::runtime::RuntimeError;
 /// 3. `subscribe` 仍然不补发 `Settled`：补发的只有落盘的事件。
 #[non_exhaustive]
 pub struct UpdateStream {
+    warnings: std::collections::VecDeque<Update>,
     backlog: std::collections::VecDeque<Event>,
     live: Option<broadcast::Receiver<Update>>,
     stopped: Arc<OnceLock<String>>,
@@ -63,6 +64,7 @@ impl UpdateStream {
             .filter(|event| event.seq >= next_seq)
             .collect();
         UpdateStream {
+            warnings: std::collections::VecDeque::new(),
             backlog,
             live,
             stopped,
@@ -71,6 +73,11 @@ impl UpdateStream {
             next_seq,
             finished: false,
         }
+    }
+
+    /// 把装配警告放到最前面（`05-runtime-driver.md#subscribe` 第 3 步）：`next` 先给这些，再给补发的事件。
+    pub(crate) fn prepend_warnings(&mut self, warnings: Vec<Update>) {
+        self.warnings.extend(warnings);
     }
 
     fn stopped_error(stopped: &Arc<OnceLock<String>>) -> RuntimeError {
@@ -89,6 +96,9 @@ impl UpdateStream {
         if self.live.is_none() {
             self.finished = true;
             return Some(Err(Self::stopped_error(&self.stopped)));
+        }
+        if let Some(warning) = self.warnings.pop_front() {
+            return Some(Ok(warning));
         }
         if let Some(event) = self.backlog.pop_front() {
             self.next_seq = event.seq.saturating_add(1);

@@ -830,7 +830,7 @@ pub struct Assembly {
     pub prompt: Option<String>,
     /// 声明会遮盖内容；任何一个扩展为 true，运行时就不发工具输出的 `Progress`（R16）。
     pub redacts: bool,
-    /// 装配时的警告。
+    /// 装配时记下的警告（`05-runtime-driver.md#assemble`），按扩展顺序；不落盘，订阅时补发。
     pub warnings: Vec<String>,
 }
 

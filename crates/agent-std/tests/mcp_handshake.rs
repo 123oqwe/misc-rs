@@ -459,7 +459,13 @@ async fn list_tools_errors() {
         }),
     )
     .await;
-    assert_eq!(bad_name, Err("invalid tool name a b".to_string()));
+    assert_eq!(
+        bad_name,
+        Ok((
+            Vec::new(),
+            vec!["skipped tool a b: the name is not valid for model providers".to_string()],
+        ))
+    );
 
     let duplicate = list_tools_with_response(
         "s",

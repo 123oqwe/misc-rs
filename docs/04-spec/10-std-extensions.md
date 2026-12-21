@@ -942,7 +942,7 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
    - 连接断开（含发通知时）→ 失败，原因 `server exited during the handshake`。
    - 客户端不声明 roots、sampling、elicitation（`capabilities` 是空对象）。
 
-`list_tools(conn, generation)`：发 `tools/list`，第一页 `params` 是 `{}`，之后每页是 `{"cursor": <上一页的 nextCursor>}`；新一代每页的 `params` 都过 `with_meta(Modern, ..)`，旧一代不带 `_meta`。等回答本身不设时限。
+`list_tools(conn, generation, server)`：发 `tools/list`，第一页 `params` 是 `{}`，之后每页是 `{"cursor": <上一页的 nextCursor>}`；新一代每页的 `params` 都过 `with_meta(Modern, ..)`，旧一代不带 `_meta`。返回 `(工具有序表, 跳过记录)`。等回答本身不设时限。
 
 ```json
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"open-agent","version":"<版本>"},"io.modelcontextprotocol/clientCapabilities":{}}}}
@@ -959,7 +959,7 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
 1. `error` → `tools/list failed: mcp error <code>: <message>`。
 2. 新一代：`result.resultType` 有值且不是 `"complete"` → `unexpected resultType <值> in tools/list`（`<值>` 是字符串时原样，别的写 JSON 文字）；没有这个键按 `"complete"` 算。旧一代不看这个键。
 3. `result` 里没有 `tools` 数组 → `tools/list returned no tools array`。
-4. `tools` 逐项按顺序：不是对象或没有字符串 `name` → `tools/list returned a tool without a name`；`name` 不合 `[A-Za-z0-9_.-]{1,128}` → `invalid tool name <name>`；和前面（含前面几页）的重名 → `duplicate tool name <name>`。过了的记成 `ToolDef{name, raw: <这一项原样>}`。
+4. `tools` 逐项按顺序：不是对象或没有字符串 `name` → `tools/list returned a tool without a name`；全名 `<服务名>__<工具名>` 不合 `[A-Za-z0-9_-]{1,64}`（工具名不空、只含 `[A-Za-z0-9_-]`，且服务名长度 + 2 + 工具名长度 <= 64）→ 跳过这一个，记一条 `skipped tool <工具名>: the name is not valid for model providers`，放进跳过记录（`Server.skipped`）；和前面（含前面几页）的重名 → `duplicate tool name <name>`。过了的记成 `ToolDef{name, raw: <这一项原样>}`。
 5. `nextCursor` 是非空字符串 → 翻下一页；否则结束。第 1000 页的回答里还有 `nextCursor` → `tools/list returned more than 1000 pages`，不再发第 1001 页。
 6. 连接断开 → `server exited during the handshake`。
 

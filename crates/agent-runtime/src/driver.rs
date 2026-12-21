@@ -12,8 +12,8 @@ use tokio::task::JoinSet;
 
 use agent_kernel::{
     decide, evolve, status, CancelMode, Effect, Event, FailClass, GateItem, GateOutcome,
-    InboundDraft, Input, Reject, ResumeCause, Seq, SessionId, State, Status, Step, ToolOutcome,
-    Update,
+    InboundDraft, Input, Progress, Reject, ResumeCause, Seq, SessionId, State, Status, Step,
+    ToolOutcome, Update,
 };
 
 use crate::effect_ctx::EffectCtx;
@@ -51,6 +51,8 @@ struct Snapshot {
     owed: bool,
     /// 会话自己的广播发送端；驱动收尾（14.3）取走并丢掉。`None` 表示驱动已停。
     sender: Option<broadcast::Sender<Update>>,
+    /// 装配时的警告；`from <= 1` 的订阅先收到它们。
+    warnings: Vec<String>,
 }
 
 /// `Core` 共享的那一半（4.3）。
@@ -149,6 +151,15 @@ impl Core {
         self.command(Input::Cancel { mode }).await
     }
 
+    /// 把装配警告记进快照（`05-runtime-driver.md#assemble` 第 8 步）。
+    pub(crate) fn record_warnings(&self, warnings: Vec<String>) {
+        if warnings.is_empty() {
+            return;
+        }
+        let mut snap = lock_unpoisoned(&self.shared.snap);
+        snap.warnings = warnings;
+    }
+
     /// 订阅（RT8）：在快照锁里取补发的事件、`head`、`settled` 并登记接收端。
     pub(crate) fn subscribe(&self, from: Seq) -> UpdateStream {
         let snap = lock_unpoisoned(&self.shared.snap);
@@ -159,7 +170,7 @@ impl Core {
             Some(status(&snap.state))
         };
         let stopped = Arc::clone(&self.shared.stopped);
-        match &snap.sender {
+        let mut stream = match &snap.sender {
             None => UpdateStream::new(Vec::new(), from, None, stopped, head, settled),
             Some(sender) => {
                 let backlog = snap
@@ -171,7 +182,20 @@ impl Core {
                 let live = sender.subscribe();
                 UpdateStream::new(backlog, from, Some(live), stopped, head, settled)
             }
+        };
+        if from <= 1 && !snap.warnings.is_empty() {
+            let warnings = snap
+                .warnings
+                .iter()
+                .map(|message| Update::Progress {
+                    progress: Progress::Warning {
+                        message: message.clone(),
+                    },
+                })
+                .collect();
+            stream.prepend_warnings(warnings);
         }
+        stream
     }
 
     /// 快照里的状态折出的对外状态；不等、不出错，停掉之后是最后一次折叠出的状态。
@@ -260,6 +284,7 @@ pub(crate) async fn spawn(start: DriverStart) -> Result<Session, RuntimeError> {
             state: (*ctx.state).clone(),
             owed: true,
             sender: Some(broadcast_tx),
+            warnings: Vec::new(),
         }),
         stopped: Arc::clone(&stopped),
         done: done_tx,

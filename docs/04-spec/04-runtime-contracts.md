@@ -844,7 +844,7 @@ pub struct Assembly {
     pub prompt: Option<String>,
     /// 声明会遮盖内容；任何一个扩展为 true，运行时就不发工具输出的 `Progress`（R16）。
     pub redacts: bool,
-    /// 装配时的警告。
+    /// 装配时记下的警告（`05-runtime-driver.md#assemble`），按扩展顺序；不落盘，订阅时补发。
     pub warnings: Vec<String>,
 }
 
@@ -1137,7 +1137,7 @@ pub struct CompactCtx {
 | 方法 | 什么时候调 | 参数 | 返回 | 出错（`Err`、panic、超时） |
 |---|---|---|---|---|
 | `name()` | 装配时 | 无 | 必须等于名字表里的键；不等是装配失败 | 无 |
-| `assemble(ctx)` | 每次装配（`start`、`open`）一次 | `ctx.config` 是 `[ext.<名字>]` 原样，没写是 `Json::Null`；`ctx.own_events` 是它自己以前落过的 `Custom` | `Assembly{tools, prompt, redacts}` | 装配失败，会话不开：`RuntimeError::Assemble{name, message}`。运行时不设超时 |
+| `assemble(ctx)` | 每次装配（`start`、`open`）一次 | `ctx.config` 是 `[ext.<名字>]` 原样，没写是 `Json::Null`；`ctx.own_events` 是它自己以前落过的 `Custom` | `Assembly{tools, prompt, redacts, warnings}` | 装配失败，会话不开：`RuntimeError::Assemble{name, message}`。运行时不设超时 |
 | `before_model(ctx)`（钩子 1） | 每次 `Prepare`，在压缩之后 | `ctx.state` 是发这个 `Prepare` 时的状态 | 要注入的消息；`origin` 由运行时改成 `Extension{name}` | 这次 `Prepare` 回 `PrepareFailed` |
 | `before_tool(ctx, call)`（钩子 2） | 闸门每次过每个调用 | `call.args` 是有效参数；`call.info.paths` 已是规范路径；没有“是否已批准”这个信息 | `Allow{reason}`、`Ask{reason}`、`Deny{reason}` | 算 `Deny` |
 | `before_persist(ctx, src, content)`（钩子 3） | 每段从外面进来的内容落盘前：`send` 的消息、钩子 1 注入的消息、工具结果 | `src` 是来源；`content` 是前面的扩展处理过的 | 只许删块或把块换成 `Gone{Redacted}` | 工具结果记 `Error`、内容 `output withheld`；`send` 失败；注入的消息让 `Prepare` 失败 |
@@ -2188,7 +2188,7 @@ pub enum RuntimeError {
 | 4 `Session::send(inbound, request_id)` | 会话没停掉 | 钩子 3 → 交内核 T1；接受时消息已落盘、订阅方已收到、钩子 4 已调完才返回 `Ok(接受点)` | `Rejected(r)`、`Failed(Withheld)`、`Failed(Stopped)`、`Failed(Store)` |
 | 5 `Session::resume(cause)` | 会话没停掉 | 交内核 T6、T12、T13；接受时返回 `Ok(接受点)` | `Rejected(r)`、`Failed(Stopped)` |
 | 6 `Session::cancel(mode)` | 会话没停掉 | 交内核 T9–T11；`Now`、`End` 时驱动中止在途的事；接受时返回 `Ok(接受点)` | `Rejected(r)`、`Failed(Stopped)` |
-| 7 `Session::subscribe(from)` | 无 | 先补 `seq >= from` 的落盘事件，再接实时的；流上的 `head()`、`settled()` 是登记那一刻取的两个值（{#update}） | 流里给 `Err(Stopped)`（见 {#update}） |
+| 7 `Session::subscribe(from)` | 无 | 先补 `seq >= from` 的落盘事件，再接实时的；`from <= 1` 时先给装配警告（`Progress::Warning`），再给补发的事件；流上的 `head()`、`settled()` 是登记那一刻取的两个值（{#update}） | 流里给 `Err(Stopped)`（见 {#update}） |
 | `Session::status()` | 无 | 对外状态，不等、不出错；驱动停掉后是最后一次折叠出的状态 | 无 |
 
 - `send`、`resume`、`cancel` 的返回值是 `Result<Seq, CallError>`。`Ok(a)` 的 `a` 是接受点：这个输入被接受那一刻日志里最后一条已落盘事件的 seq（它自己落的事件算在内，也含因它落的 `hook_failed`（`05-runtime-driver.md#driver` 第 10.3 步）；一条没落，例如重复 `request_id` 的 `send`，就是原来的最后一条），见 `05-runtime-driver.md#driver` 第 10.4 步。等这条命令的结果只有一种等法：`05-runtime-driver.md#wait`（在订阅流上读，见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才算数）。

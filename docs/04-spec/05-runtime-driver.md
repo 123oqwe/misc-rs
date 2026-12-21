@@ -462,24 +462,24 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 
 `assemble.rs`：`assemble(registry, prompts, ext_config, session, names, env, ro_roots, log) -> Result<Assembled, RuntimeError>`。`start`、`open` 各调一次；结果一次装配内不变。
 
-1. 工具表的工具：按 `names.tools` 的顺序，`registry.tools.get(名字)`，查不到 → `UnknownName{table: "tools", name}`。键 = `tool.spec().name`，发 `emit` 时的 `owner` = 这个键。`names.tools` 里重复的名字只算一次。
+1. 工具表的工具：按 `names.tools` 的顺序，`registry.tools.get(名字)`，查不到 → `UnknownName{table: "tools", name}`。每个工具的 `spec()` 只调一次、存下来复用。按顺序查四条，第一处不过就返回 `Assemble{name: 工具表的键, message}`：① 注册键等于 `spec().name`，不等 → `tool <键> reports a different name: <名>`；② 名字不是保留名 `runtime`、`kernel`，是 → `tool name is reserved: <名>`；③ 名字没被占，被占 → `tool name is already taken: <名>`；④ 名字合 `^[a-zA-Z0-9_-]{1,64}$`，不合 → `tool name is not valid: <名>`。键 = `spec().name`，发 `emit` 时的 `owner` = 这个键。`names.tools` 里重复的名字只算一次。
 2. 扩展：按 `names.extensions` 的顺序，`registry.extensions.get(名字)`：
    - 查不到 → `UnknownName{table: "extensions", name}`。
    - 名字是 `runtime` 或 `kernel` → `Assemble{name, message: "extension name is reserved"}`。
    - 列了两次 → `Assemble{name, message: "extension is listed twice"}`。
    - `ext.name()` 和名字不同 → `Assemble{name, message: "the extension reports a different name: <ext.name()>"}`。
 3. 每个扩展按顺序装配：`AssembleCtx{session, config: ext_config.get(名字) 的克隆，没有是 Json::Null, env, ro_roots: ro_roots.to_vec(), own_events: log 里 Custom 且 owner == 名字 的事件，按 seq}`（`ro_roots` 原样，顺序不变），`guarded(ext.assemble(&ctx), None)`：
-   - `Ok(Ok(a))` → 收下 `a.tools`（`owner` = 扩展名）、`a.prompt`、`a.redacts`。
+   - `Ok(Ok(a))` → 收下 `a.tools`（`owner` = 扩展名）、`a.prompt`、`a.redacts`、`a.warnings`（按扩展顺序收进 `Assembled.warnings`）。
    - `Ok(Err(e))` → `Assemble{name, message: e.message}`。
    - `Err(Panicked{m})` → `Assemble{name, message: "the extension panicked: <m>"}`。
    - `Err(Cancelled)` → `Assemble{name, message: "the runtime is shutting down"}`。
-4. 扩展交出的工具：键 = `spec().name`；键已被占 → `Assemble{name: 扩展名, message: "tool name is already taken: <工具名>"}`。
+4. 扩展交出的工具：每个工具的 `spec()` 只调一次、存下来复用；按顺序查 ② 保留名（`tool name is reserved: <名>`）、③ 重名（`tool name is already taken: <名>`）、④ 格式（`tool name is not valid: <名>`），第一处不过 → `Assemble{name: 扩展名, message}`。键 = `spec().name`，`owner` = 扩展名。
 5. 系统提示词：
    1. `prompts.get("system")`，没有 → `UnknownName{table: "prompts", name: "system"}`。
    2. 各段按顺序：`system`；每个扩展的 `prompt`（`Some` 的，按扩展顺序）；工具一节（有工具时）= `# Tools\n\n` 加每个工具一行 `- <名字>: <description 的第一行>`（按名字排序；第一行去掉首尾空白后为空就只写 `- <名字>`），行之间用 `\n`。
    3. 每段 `trim_end()`，空段跳过，段之间用 `\n\n` 连起来。
 6. `redacts` = 任何一个扩展的 `a.redacts` 为真。
-7. 返回 `Assembled{system, tools, extensions, redacts}`，外加每个工具的 `owner`。
+7. 返回 `Assembled{system, tools, extensions, redacts, warnings}`，外加每个工具的 `owner`。
 
 `Runtime::new(parts)`：把 `parts` 放进一个共享部分（`Arc`），外加会话表（编号 → 占位或 `Session`，一把同步锁，不跨 `.await` 拿着）。不做别的检查，不出错。
 
@@ -512,7 +512,7 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 18. 表里这个编号的表项还是第 3 步放的那一项（代号一样）→ 换成这个 `Session`，代号不变；已经不是了（驱动在这之前就停了，`on_exit` 已经把它去掉）→ 不放回去。两种情况都返回这个 `Session`（后一种它的 `send`、`resume`、`cancel` 回 `Failed(Stopped{message})`）。判断和替换在表的同一个临界区里做；做完解除守卫（两种情况都解除）。
 
 - 第 13 步的做法让同一编号只有一个 `start` 成功：两个进程同时 `start` 同一个编号，先拿到锁的那个接着做；另一个在第 13.1 步拿到 `Locked`，或者等它拿到锁时对方已经落了事件、放了锁，在第 13.2 步拿到 `Exists`。Store 接口和一致性套件不变。
-- `assemble`、`Assembled`（含 `owners: BTreeMap<String, String>`，工具名 → `emit` 的 `owner`）是 `pub`，testkit 经 `pub use crate::assemble::{assemble, Assembled}` 给装配卡的测试用。
+- `assemble`、`Assembled`（含 `owners: BTreeMap<String, String>`，工具名 → `emit` 的 `owner`；`warnings: Vec<String>`，装配时的警告，按扩展顺序）是 `pub`，testkit 经 `pub use crate::assemble::{assemble, Assembled}` 给装配卡的测试用。
 
 ## 12 订阅 {#subscribe}
 
@@ -520,9 +520,9 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 
 1. 取两个值：`head` = 快照里状态的 `last_seq`（就是快照日志最后一条事件的 seq）；`settled` = 标记是不欠 → `Some(agent_kernel::status(&快照里的状态))`，欠 → `None`。驱动停没停都照这一步取（驱动停了以后快照还在，照常读）。
 2. 驱动已停（广播发送端已被取走，{#driver} 第 14.3 步）→ 返回 `UpdateStream::new(vec![], from, None, 停止原因, head, settled)`：`head`、`settled` 都照第 1 步取，`settled` 看标记（不欠是 `Some(状态)`，欠着是 `None`）。
-3. 否则：`backlog` = 快照日志里 `seq >= max(from, 1)` 的事件（克隆，`from` 大于 `head` 时是空的）；`live` = `sender.subscribe()`。返回 `UpdateStream::new(backlog, from, Some(live), 停止原因, head, settled)`。补发、登记接收端、取两个值在同一把锁里做，所以补的和接的之间不漏不重，两个值和登记是同一时刻。
+3. 否则：`backlog` = 快照日志里 `seq >= max(from, 1)` 的事件（克隆，`from` 大于 `head` 时是空的）；`live` = `sender.subscribe()`。返回 `UpdateStream::new(backlog, from, Some(live), 停止原因, head, settled)`；`from <= 1` 时先给装配警告（`Progress::Warning`），再给补发的事件。补发、登记接收端、取两个值在同一把锁里做，所以补的和接的之间不漏不重，两个值和登记是同一时刻。
 
-`UpdateStream::new(backlog: Vec<Event>, from: Seq, live: Option<broadcast::Receiver<Update>>, stopped: Arc<OnceLock<String>>, head: Seq, settled: Option<Status>)`：`next_from` 初值 `max(from, 1)`；`head`、`settled` 原样存下。
+`UpdateStream::new(backlog: Vec<Event>, from: Seq, live: Option<broadcast::Receiver<Update>>, stopped: Arc<OnceLock<String>>, head: Seq, settled: Option<Status>)`：`next_from` 初值 `max(from, 1)`；`head`、`settled` 原样存下。另有一个包内方法把装配警告放到最前面（`Progress::Warning`），`next()` 在 `live` 不是 `None` 时先给这些警告，再给 `backlog`。
 
 `head(&self) -> Seq`：返回存下的 `head`。`settled(&self) -> Option<&Status>`：返回存下的 `settled` 的引用（`self.settled.as_ref()`）。两个值整个流的生命期里不变：读了多少条、收到 `Lagged`、流结束之后都一样。
 
@@ -544,7 +544,7 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 两个取值给调用方的三条保证（RT7、RT8）：
 1. `settled()` 是 `Some(s)`：登记那一刻会话停稳着，登记之前接受的输入该发的 `Settled` 都已经发过；所以这个订阅之后收到的每条 `Settled` 都属于登记之后才被接受的输入。`s` 是那一刻的对外状态。
 2. `settled()` 是 `None`：有已经接受的输入还没处理到停稳；这一轮的 `Settled` 一定会到这个订阅上（除非先收到 `Lagged`，或驱动停掉、流先结束）。
-3. `subscribe` 不补发 `Settled`：补发的只有落盘的事件（不补 `Progress`）。`head()` 分开补发的和新的：这次补发的事件 seq 都不大于它，seq 比它大的都是登记之后才落盘的。
+3. `subscribe` 不补发 `Settled`：补发的只有落盘的事件（不补 `Progress`），例外是 `from <= 1` 时的装配警告（`Progress::Warning`）。`head()` 分开补发的和新的：这次补发的事件 seq 都不大于它，seq 比它大的都是登记之后才落盘的。
 
 不用对外状态是不是 `Running` 判断还欠不欠：给暂停着的会话发消息只是排队（内核 T1），状态一直是 `Suspended{Paused}`，可这条消息被接受后仍欠一条 `Settled`。
 
@@ -704,6 +704,6 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 | `extension <名字>: <钩子> failed: <m>`、`extension <名字>: <钩子> panicked: <m>`、`extension <名字>: <钩子> timed out after <ms> ms` | {#hooks} |
 | `could not write the session log: <e>`、`the session driver panicked: <m>`、`the session was dropped`、`the session stopped` | {#driver}、{#subscribe} |
 | `the runtime is gone` | {#links} |
-| `extension name is reserved`、`extension is listed twice`、`the extension reports a different name: <name>`、`the extension panicked: <m>`、`tool name is already taken: <name>` | {#assemble} |
+| `extension name is reserved`、`extension is listed twice`、`the extension reports a different name: <name>`、`the extension panicked: <m>`、`tool <键> reports a different name: <名>`、`tool name is reserved: <名>`、`tool name is already taken: <name>`、`tool name is not valid: <名>` | {#assemble} |
 | `the session root is not valid UTF-8: <path>`、`the session has no SessionStarted event` | {#assemble}、{#recover} |
 | `environment variable <名字> is not set`、`environment variable <名字> is not valid UTF-8` | {#links} |
