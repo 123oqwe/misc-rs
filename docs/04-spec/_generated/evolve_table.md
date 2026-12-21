@@ -7,7 +7,7 @@
 1. 每行是一条事件折叠时走的分支组合（`evolve` 里记下的标签，按走的先后）。
 2. “改的字段”是语料里这种组合真的改过的状态字段（折叠前后逐字段比）。`last_seq` 每条事件都改。
 3. 有的字段在样本里刚好没变（例如本来就是那个值），所以“改的字段”是见到的并集，规则以“说明”为准。
-4. 语料：20498 个状态。
+4. 语料：20568 个状态。
 
 ## 按分支组合
 
@@ -18,10 +18,10 @@
 | `Inbound` | `E.Inbound` + `E.Inbound.rid` | `last_seq`、`last_inbound`、`request_ids` | last_inbound=seq；带 request_id：记进 request_ids |
 | `Inbound` | `E.Inbound` + `E.Inbound.rid` + `E.Inbound.idle` | `last_seq`、`phase`、`last_inbound`、`request_ids` | last_inbound=seq；带 request_id：记进 request_ids；phase 是 Idle：变 Model |
 | `Inbound` | `E.Inbound` + `E.Inbound.idle` | `last_seq`、`phase`、`last_inbound` | last_inbound=seq；phase 是 Idle：变 Model |
-| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Model：变 resting() |
-| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`batch`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Stopped：不动 |
-| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`cuts`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Model：变 resting() |
-| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`cuts`、`compacted_this_step` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Stopped：不动 |
+| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Model：变 resting() |
+| `AssistantMessage` | `E.AM` + `E.AM.batch` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`batch` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；有 ToolCall 块：开一批（msg=seq，都 Pending，asks、approved 为空）；phase 是 Stopped：不动 |
+| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.resting` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`cuts` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Model：变 resting() |
+| `AssistantMessage` | `E.AM` + `E.AM.cut` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto`、`cuts` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；没有 ToolCall 且 last_inbound ≤ upto：seq 加进 cuts；phase 是 Stopped：不动 |
 | `AssistantMessage` | `E.AM` + `E.AM.resting` | `last_seq`、`steps`、`last_msg`、`last_upto` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；phase 是 Model：变 resting() |
 | `AssistantMessage` | `E.AM` + `E.AM.stopped` | `last_seq`、`steps`、`last_msg`、`last_upto` | steps+=1；last_msg=seq；last_upto=upto；compacted_this_step=false；phase 是 Stopped：不动 |
 | `ToolStarted` | `E.ToolStarted` | `last_seq`、`batch` | 该调用 Running |
@@ -33,7 +33,7 @@
 | `Suspended` | `E.Suspended.Approval` | `last_seq`、`phase`、`epoch`、`batch` | phase=AwaitApproval{seq}；记 asks；epoch=seq；compacted_this_step=false |
 | `Suspended` | `E.Suspended.Paused` | `last_seq`、`phase` | phase=Stopped{Paused}；不动 epoch |
 | `Suspended` | `E.Suspended.Budget` | `last_seq`、`phase`、`epoch`、`compacted_this_step` | phase=Stopped{Budget{kind}}；epoch=seq；compacted_this_step=false |
-| `Suspended` | `E.Suspended.Interrupted` | `last_seq`、`phase`、`epoch`、`compacted_this_step` | phase=Stopped{Interrupted{cause 去掉 message}}（StopCause）；epoch=seq；compacted_this_step=false |
+| `Suspended` | `E.Suspended.Interrupted` | `last_seq`、`phase`、`epoch` | phase=Stopped{Interrupted{cause 去掉 message}}（StopCause）；epoch=seq；compacted_this_step=false |
 | `Resumed` | `E.Resumed.Approval` | `last_seq`、`phase`、`epoch`、`batch` | 批准的调用按批里的顺序追加进 approved；清 asks；epoch=seq；phase=Exec |
 | `Resumed` | `E.Resumed.Continue` | `last_seq`、`phase`、`epoch` | epoch=seq；phase=resting() |
 | `Resumed` | `E.Resumed.Budget` | `last_seq`、`limits`、`phase`、`epoch` | limits 换成新的；epoch=seq；phase=resting() |
@@ -49,7 +49,7 @@
 |---|---|
 | `SessionStarted` | `last_seq`、`session`、`names`、`limits`、`epoch` |
 | `Inbound` | `last_seq`、`phase`、`last_inbound`、`request_ids` |
-| `AssistantMessage` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch`、`cuts`、`compacted_this_step` |
+| `AssistantMessage` | `last_seq`、`phase`、`steps`、`last_msg`、`last_upto`、`batch`、`cuts` |
 | `ToolStarted` | `last_seq`、`batch` |
 | `ToolResult` | `last_seq`、`phase`、`last_result`、`batch`、`cuts` |
 | `Suspended` | `last_seq`、`phase`、`epoch`、`batch`、`compacted_this_step` |

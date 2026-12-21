@@ -617,6 +617,11 @@ def t2_prepared(tx, epoch, force, injected, compaction, usage):
     for d in injected:
         tx.note('T2.injected')
         tx.emit(inbound_body(d))
+    s = tx.state()
+    if s.limits[1] is not None and s.cost_micros >= s.limits[1]:
+        tx.note('T2.budget_cost')
+        tx.emit(suspended({'type': 'Budget', 'kind': 'Cost'}))
+        return
     tx.note('T2.call_model')
     s = tx.state()
     tx.effect({'type': 'CallModel', 'epoch': s.epoch, 'upto': s.last_seq})
@@ -1017,6 +1022,7 @@ BRANCHES = {
     'T2.force_no_compaction': ('T2', 'force=true 却没带压缩结果：落 Suspended{Interrupted{Failed{ContextOverflow, "context overflow: compaction produced no result"}}}，到此为止，不调模型；注入的消息丢掉', False),
     'T2.compacted': ('T2', '带了压缩结果：落 Compacted', True),
     'T2.injected': ('T2', '有注入：每条落一个 Inbound', True),
+    'T2.budget_cost': ('T2', 'limits 里有花费上限且 cost_micros ≥ 它：落 Suspended{Budget{Cost}}，不发 CallModel', False),
     'T2.call_model': ('T2', '发 CallModel{epoch, upto=此刻最后一条 seq}', False),
     'T2b.ended': ('T2b', '已结束', False),
     'T2b.stale_phase': ('T2b', '阶段不是 Model', False),

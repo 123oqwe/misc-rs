@@ -8,7 +8,9 @@ use crate::prelude::*;
 ///    `message` 是 `compaction cut <upto> is not a legal cut`（`<upto>` 写十进制数）。到此为止。
 /// 3. `force=true` 却没带压缩结果：落 `Suspended{Interrupted{Failed{ContextOverflow, message}}}`，
 ///    `message` 是 `context overflow: compaction produced no result`。到此为止。
-/// 4. 落 `Compacted`（有的话）、注入的 `Inbound(origin=Extension)`，发 `CallModel{epoch, upto=此刻最后一条 seq}`。
+/// 4. 落 `Compacted`（有的话）、注入的 `Inbound(origin=Extension)`。
+/// 5. `limits.max_cost_micros` 是 `Some(m)` 且草稿的 `cost_micros >= m`：落 `Suspended{Budget{Cost}}`，不发 `CallModel`，到此为止（`T2.budget_cost`）。
+/// 6. 发 `CallModel{epoch, upto=此刻最后一条 seq}`。
 ///
 /// 第 2、3 种情况下，注入的消息和压缩结果都丢掉。
 pub(crate) fn prepared(
@@ -71,6 +73,16 @@ pub(crate) fn prepared(
             labels: draft.labels,
             request_id: None,
         });
+    }
+    let max_cost = tx.state().limits.max_cost_micros;
+    let cost = tx.state().cost_micros;
+    if max_cost.is_some_and(|m| cost >= m) {
+        tx.emit(EventBody::Suspended {
+            reason: SuspendReason::Budget {
+                kind: BudgetKind::Cost,
+            },
+        });
+        return Ok(());
     }
     let draft_epoch = tx.state().epoch;
     let upto = tx.state().last_seq;

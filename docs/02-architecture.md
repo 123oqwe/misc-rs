@@ -309,14 +309,15 @@ evolve 表（spec 里照这张写成完整的表）：
 - K1 `decide` 的写法：用一个小工具一边产生事件（分配 seq、填 `at_ms=now_ms`）一边在草稿状态上折叠 `evolve`；规则只读这份草稿状态。这样 `decide` 看到的和重放看到的永远一样。
   - 小工具叫 `Tx`（`tx.rs`）。`decide/mod.rs` 是真实现，只做分派（按输入种类交给一条规则）和分派之后的规则 U。每条规则的函数形状是 `fn(&mut Tx, <这个输入的各个字段>) -> Result<(), Reject>`；返回 `Err` 就整体拒绝，不产生任何事件。
 - K2 **epoch**：最近一条“让在途的事作废”的事件的 seq。会改它的事件：`SessionStarted`、`Suspended`（`Paused` 除外）、`Resumed`（全部）。`Prepare`、`CallModel`、`Gate` 带着发出时的 epoch，回报原样带回，对不上就拒绝（`Stale`），不落事件。
-- K3 `step()`（公共）：预算超了（`steps ≥ max_steps` 或 `cost_micros ≥ max_cost_micros`）落 `Suspended{Budget{kind}}`（两种都超，报 `Steps`）；没超发 `Prepare{epoch, force=false, cuts}`。预算只在这里查。一步 = 一条 `AssistantMessage`。
+- K3 `step()`（公共）：预算超了（`steps ≥ max_steps` 或 `cost_micros ≥ max_cost_micros`）落 `Suspended{Budget{kind}}`（两种都超，报 `Steps`）；没超发 `Prepare{epoch, force=false, cuts}`。预算在这里查，T2 压缩之后再查一次花费（T2.budget_cost）。一步 = 一条 `AssistantMessage`。
 - K4 `advance()`（公共）：批没收尾时，有 `Running` 的就什么都不发（等它们回来），否则发 `Gate{epoch, 所有 Pending, approved}`（`approved` 是整个 `batch.approved`）；批已收尾时，`owed` 就 `step()`，否则回 `Idle`。
 - T1 `Send`：`request_id` 见过，接受但不产生事件。否则落 `Inbound`。之前是 `Idle` 就接着 `step()`。别的阶段只落这一条。停着的时候来消息不会自己继续（R1-4），要调用方再发 `Resume{Continue}`（停在预算上是 `Resume{Budget}`，见 T12、T13）。
 - T2 `Prepared`：`phase=Model` 且 epoch 对得上才收，否则 `Stale`。按这个顺序：
   1. 落 `Usage`（有的话）。
   2. 带了压缩结果但 `upto` 不在 `cuts` 里 → 落 `Suspended{Interrupted{Failed{Prepare, message}}}`，`message` 是 `compaction cut <upto> is not a legal cut`（`<upto>` 写十进制数）。到此为止。
   3. `force=true` 却没带压缩结果 → 落 `Suspended{Interrupted{Failed{ContextOverflow, message}}}`，`message` 是 `context overflow: compaction produced no result`。到此为止，不调模型。
-  4. 落 `Compacted`（有的话）、注入的 `Inbound(origin=Extension)`，发 `CallModel{epoch, upto=此刻最后一条 seq}`。
+  4. 落 `Compacted`（有的话）、注入的 `Inbound(origin=Extension)`。
+  5. `limits.max_cost_micros` 是 `Some(m)` 且 `cost_micros >= m` → 落 `Suspended{Budget{Cost}}`，不发 `CallModel`（T2.budget_cost）；否则发 `CallModel{epoch, upto=此刻最后一条 seq}`。
   - 第 2、3 种情况下，注入的消息和压缩结果都丢掉。
 - T2b `PrepareFailed`：`phase=Model` 且 epoch 对得上才收。先落 `Usage`（有的话），再落 `Suspended{Interrupted{Failed{Prepare, message}}}`。
 - T3 `ModelDone`：epoch 对得上、`owed`、`phase` 是 `Model` 或 `Stopped{Paused}` 才收，否则 `Stale`。落 `AssistantMessage`（分配 CallId）和 `Usage`。之前是 `Stopped{Paused}`：到此为止。否则：有工具调用就发 `Gate{epoch, 全部调用, approved=[]}`；没有工具调用，`owed` 就 `step()`，否则回 `Idle`。
@@ -378,7 +379,7 @@ evolve 表（spec 里照这张写成完整的表）：
 - I10 落了 `Suspended` 或 `Ended` 之后、对应的 `Resumed` 之前，不发新的 `Prepare`、`CallModel`、`Gate`、`Exec`（`Abort` 不算，它是叫停在途的；`Paused` 时已经在途的照常收尾）。
 - I11 `Compacted.upto` 一定是当时的合法切点。
 - I12 发给模型的视图不以助手消息结尾，也没有“有调用没结果”的助手消息。
-- I13 不卡死：任何可达状态，不再给调用方的输入、只等在途的回报，有限步内停稳。停稳分两类：好状态（`Idle`、等批准、`Stopped{Budget}`、`Stopped{Interrupted{Failed}}`、`Ended`）和被叫停的状态（`Stopped{Paused}`、`Stopped{Interrupted{Cancelled}}`、`Stopped{Interrupted{Crashed}}`）。没有 `Cancel`、没有崩溃的运行只会停在好状态；被叫停的状态再给一个 `Resume{Continue}`，只等回报又能走到好状态。
+- I13 不卡死：没有死锁；任何可达状态，不再给调用方的输入、只等在途的回报时，设了步数上限就在有限步内停稳；只设花费上限时，只有每一步都记到正的花费才保证停稳；两个都没设时，停不停取决于模型。停稳分两类：好状态（`Idle`、等批准、`Stopped{Budget}`、`Stopped{Interrupted{Failed}}`、`Ended`）和被叫停的状态（`Stopped{Paused}`、`Stopped{Interrupted{Cancelled}}`、`Stopped{Interrupted{Crashed}}`）。没有 `Cancel`、没有崩溃的运行只会停在好状态；被叫停的状态再给一个 `Resume{Continue}`，只等回报又能走到好状态。
   - 边界：参考模型的穷举里，被状态数上限截住的状态没展开过。v2.1 加一项抽样检查：从被截住的状态里按固定种子抽一批，只让在途的事按“正常结果”回来、不再发调用方输入，看能不能有限步内停稳；停在被叫停的状态的再给一个 `Resume{Continue}`，只等回报，看能不能走到好状态；抽多少、覆盖到哪一层，写进模型的 README。
 - I14 会话没 `Ended` 时，每个带用量的回报恰好落一条 `Usage`（U）。两种情况记不到：`Ended` 之后才回来的；进程崩溃时还在途的。
 

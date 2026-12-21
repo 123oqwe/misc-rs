@@ -1616,320 +1616,6 @@
    ]
   },
   {
-   "name": "视图：VW1.summary + VW5.skip",
-   "given": [
-    {
-     "v": 1,
-     "seq": 1,
-     "at_ms": 1700000000000,
-     "body": {
-      "type": "SessionStarted",
-      "session": "s1",
-      "root": "/work",
-      "names": {
-       "model": "m",
-       "env": "local",
-       "compactor": "summary",
-       "tools": [
-        "read",
-        "edit"
-       ],
-       "extensions": [],
-       "profile": "default"
-      },
-      "limits": {
-       "max_steps": 2,
-       "max_cost_micros": 60
-      },
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 2,
-     "at_ms": 1700000000001,
-     "body": {
-      "type": "Inbound",
-      "origin": {
-       "type": "User"
-      },
-      "content": [
-       {
-        "type": "Text",
-        "text": "u"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 3,
-     "at_ms": 1700000000003,
-     "body": {
-      "type": "AssistantMessage",
-      "content": [
-       {
-        "type": "Text",
-        "text": "a"
-       },
-       {
-        "type": "ToolCall",
-        "id": "c3_0",
-        "name": "t",
-        "args": {}
-       }
-      ],
-      "stop": "ToolUse",
-      "model": "m",
-      "upto": 2,
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 4,
-     "at_ms": 1700000000003,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 35
-     }
-    },
-    {
-     "v": 1,
-     "seq": 5,
-     "at_ms": 1700000000004,
-     "body": {
-      "type": "ToolResult",
-      "call": "c3_0",
-      "status": "Denied",
-      "content": [
-       {
-        "type": "Text",
-        "text": "no"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 6,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 30
-     }
-    },
-    {
-     "v": 1,
-     "seq": 7,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Compacted",
-      "upto": 5,
-      "summary": [
-       {
-        "type": "Text",
-        "text": "sum"
-       }
-      ],
-      "labels": []
-     }
-    }
-   ],
-   "upto": 7,
-   "expect_view": [
-    {
-     "type": "Summary",
-     "upto": 5,
-     "summary": [
-      {
-       "type": "Text",
-       "text": "sum"
-      }
-     ]
-    }
-   ]
-  },
-  {
-   "name": "视图：VW1.summary + VW5.skip + VW5.skip",
-   "given": [
-    {
-     "v": 1,
-     "seq": 1,
-     "at_ms": 1700000000000,
-     "body": {
-      "type": "SessionStarted",
-      "session": "s1",
-      "root": "/work",
-      "names": {
-       "model": "m",
-       "env": "local",
-       "compactor": "summary",
-       "tools": [
-        "read",
-        "edit"
-       ],
-       "extensions": [],
-       "profile": "default"
-      },
-      "limits": {
-       "max_steps": 2,
-       "max_cost_micros": 60
-      },
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 2,
-     "at_ms": 1700000000001,
-     "body": {
-      "type": "Inbound",
-      "origin": {
-       "type": "User"
-      },
-      "content": [
-       {
-        "type": "Text",
-        "text": "u"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 3,
-     "at_ms": 1700000000003,
-     "body": {
-      "type": "AssistantMessage",
-      "content": [
-       {
-        "type": "Text",
-        "text": "a"
-       }
-      ],
-      "stop": "EndTurn",
-      "model": "m",
-      "upto": 2,
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 4,
-     "at_ms": 1700000000003,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 35
-     }
-    },
-    {
-     "v": 1,
-     "seq": 5,
-     "at_ms": 1700000000004,
-     "body": {
-      "type": "Inbound",
-      "origin": {
-       "type": "User"
-      },
-      "content": [
-       {
-        "type": "Text",
-        "text": "u"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 6,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 30
-     }
-    },
-    {
-     "v": 1,
-     "seq": 7,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Compacted",
-      "upto": 3,
-      "summary": [
-       {
-        "type": "Text",
-        "text": "sum"
-       }
-      ],
-      "labels": []
-     }
-    }
-   ],
-   "upto": 7,
-   "expect_view": [
-    {
-     "type": "Summary",
-     "upto": 3,
-     "summary": [
-      {
-       "type": "Text",
-       "text": "sum"
-      }
-     ]
-    },
-    {
-     "type": "Inbound",
-     "seq": 5,
-     "origin": {
-      "type": "User"
-     },
-     "content": [
-      {
-       "type": "Text",
-       "text": "u"
-      }
-     ]
-    }
-   ]
-  },
-  {
    "name": "视图：VW3.incomplete + VW4.after_answer + VW5.skip + VW5.skip + VW5.skip",
    "given": [
     {
@@ -3207,6 +2893,171 @@
    ]
   },
   {
+   "name": "视图：VW1.summary + VW5.skip + VW5.skip",
+   "given": [
+    {
+     "v": 1,
+     "seq": 1,
+     "at_ms": 1700000000000,
+     "body": {
+      "type": "SessionStarted",
+      "session": "s1",
+      "root": "/work",
+      "names": {
+       "model": "m",
+       "env": "local",
+       "compactor": "summary",
+       "tools": [
+        "read",
+        "edit"
+       ],
+       "extensions": [],
+       "profile": "default"
+      },
+      "limits": {
+       "max_steps": 2,
+       "max_cost_micros": 60
+      },
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 2,
+     "at_ms": 1700000000001,
+     "body": {
+      "type": "Inbound",
+      "origin": {
+       "type": "User"
+      },
+      "content": [
+       {
+        "type": "Text",
+        "text": "u"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 3,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "AssistantMessage",
+      "content": [
+       {
+        "type": "Text",
+        "text": "a"
+       },
+       {
+        "type": "ToolCall",
+        "id": "c3_0",
+        "name": "t",
+        "args": {}
+       }
+      ],
+      "stop": "ToolUse",
+      "model": "m",
+      "upto": 2,
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 4,
+     "at_ms": 1700000000003,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 35
+     }
+    },
+    {
+     "v": 1,
+     "seq": 5,
+     "at_ms": 1700000000004,
+     "body": {
+      "type": "ToolResult",
+      "call": "c3_0",
+      "status": "Denied",
+      "content": [
+       {
+        "type": "Text",
+        "text": "no"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 6,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Usage",
+      "model": "m",
+      "served_by": "m",
+      "input_tokens": 10,
+      "output_tokens": 5,
+      "cache_read": 0,
+      "cache_write": 0,
+      "context_used": 15,
+      "context_window": 1000,
+      "cost_micros": 30
+     }
+    },
+    {
+     "v": 1,
+     "seq": 7,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Compacted",
+      "upto": 5,
+      "summary": [
+       {
+        "type": "Text",
+        "text": "sum"
+       }
+      ],
+      "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
+     }
+    }
+   ],
+   "upto": 8,
+   "expect_view": [
+    {
+     "type": "Summary",
+     "upto": 5,
+     "summary": [
+      {
+       "type": "Text",
+       "text": "sum"
+      }
+     ]
+    }
+   ]
+  },
+  {
    "name": "视图：VW1.summary + VW5.skip + VW5.skip + VW5.skip",
    "given": [
     {
@@ -3311,17 +3162,6 @@
      "seq": 6,
      "at_ms": 1700000000005,
      "body": {
-      "type": "Custom",
-      "owner": "ext",
-      "kind": "k",
-      "data": {}
-     }
-    },
-    {
-     "v": 1,
-     "seq": 7,
-     "at_ms": 1700000000006,
-     "body": {
       "type": "Usage",
       "model": "m",
       "served_by": "m",
@@ -3336,8 +3176,8 @@
     },
     {
      "v": 1,
-     "seq": 8,
-     "at_ms": 1700000000006,
+     "seq": 7,
+     "at_ms": 1700000000005,
      "body": {
       "type": "Compacted",
       "upto": 3,
@@ -3348,6 +3188,18 @@
        }
       ],
       "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 8,
+     "at_ms": 1700000000005,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
      }
     }
    ],
@@ -4755,224 +4607,6 @@
    ]
   },
   {
-   "name": "视图：VW1.summary + VW3.incomplete + VW5.skip + VW5.skip + VW5.skip",
-   "given": [
-    {
-     "v": 1,
-     "seq": 1,
-     "at_ms": 1700000000000,
-     "body": {
-      "type": "SessionStarted",
-      "session": "s1",
-      "root": "/work",
-      "names": {
-       "model": "m",
-       "env": "local",
-       "compactor": "summary",
-       "tools": [
-        "read",
-        "edit"
-       ],
-       "extensions": [],
-       "profile": "default"
-      },
-      "limits": {
-       "max_steps": 2,
-       "max_cost_micros": 60
-      },
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 2,
-     "at_ms": 1700000000001,
-     "body": {
-      "type": "Inbound",
-      "origin": {
-       "type": "User"
-      },
-      "content": [
-       {
-        "type": "Text",
-        "text": "u"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 3,
-     "at_ms": 1700000000003,
-     "body": {
-      "type": "AssistantMessage",
-      "content": [
-       {
-        "type": "Text",
-        "text": "a"
-       }
-      ],
-      "stop": "EndTurn",
-      "model": "m",
-      "upto": 2,
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 4,
-     "at_ms": 1700000000003,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 35
-     }
-    },
-    {
-     "v": 1,
-     "seq": 5,
-     "at_ms": 1700000000004,
-     "body": {
-      "type": "Inbound",
-      "origin": {
-       "type": "User"
-      },
-      "content": [
-       {
-        "type": "Text",
-        "text": "u"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 6,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 30
-     }
-    },
-    {
-     "v": 1,
-     "seq": 7,
-     "at_ms": 1700000000005,
-     "body": {
-      "type": "Compacted",
-      "upto": 3,
-      "summary": [
-       {
-        "type": "Text",
-        "text": "sum"
-       }
-      ],
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 8,
-     "at_ms": 1700000000006,
-     "body": {
-      "type": "AssistantMessage",
-      "content": [
-       {
-        "type": "Text",
-        "text": "a"
-       },
-       {
-        "type": "ToolCall",
-        "id": "c8_0",
-        "name": "t",
-        "args": {}
-       }
-      ],
-      "stop": "ToolUse",
-      "model": "m",
-      "upto": 7,
-      "labels": []
-     }
-    },
-    {
-     "v": 1,
-     "seq": 9,
-     "at_ms": 1700000000006,
-     "body": {
-      "type": "Usage",
-      "model": "m",
-      "served_by": "m",
-      "input_tokens": 10,
-      "output_tokens": 5,
-      "cache_read": 0,
-      "cache_write": 0,
-      "context_used": 15,
-      "context_window": 1000,
-      "cost_micros": 35
-     }
-    }
-   ],
-   "upto": 9,
-   "expect_view": [
-    {
-     "type": "Summary",
-     "upto": 3,
-     "summary": [
-      {
-       "type": "Text",
-       "text": "sum"
-      }
-     ]
-    },
-    {
-     "type": "Inbound",
-     "seq": 5,
-     "origin": {
-      "type": "User"
-     },
-     "content": [
-      {
-       "type": "Text",
-       "text": "u"
-      }
-     ]
-    },
-    {
-     "type": "Assistant",
-     "seq": 8,
-     "content": [
-      {
-       "type": "Text",
-       "text": "a"
-      },
-      {
-       "type": "ToolCall",
-       "id": "c8_0",
-       "name": "t",
-       "args": {}
-      }
-     ]
-    }
-   ]
-  },
-  {
    "name": "视图：VW1.summary + VW5.skip + VW5.skip + VW5.skip + VW5.skip",
    "given": [
     {
@@ -5077,27 +4711,16 @@
      "seq": 6,
      "at_ms": 1700000000005,
      "body": {
-      "type": "Suspended",
-      "reason": {
-       "type": "Paused"
-      }
+      "type": "Custom",
+      "owner": "ext",
+      "kind": "k",
+      "data": {}
      }
     },
     {
      "v": 1,
      "seq": 7,
      "at_ms": 1700000000006,
-     "body": {
-      "type": "Resumed",
-      "cause": {
-       "type": "Continue"
-      }
-     }
-    },
-    {
-     "v": 1,
-     "seq": 8,
-     "at_ms": 1700000000007,
      "body": {
       "type": "Usage",
       "model": "m",
@@ -5113,8 +4736,8 @@
     },
     {
      "v": 1,
-     "seq": 9,
-     "at_ms": 1700000000007,
+     "seq": 8,
+     "at_ms": 1700000000006,
      "body": {
       "type": "Compacted",
       "upto": 3,
@@ -5125,6 +4748,18 @@
        }
       ],
       "labels": []
+     }
+    },
+    {
+     "v": 1,
+     "seq": 9,
+     "at_ms": 1700000000006,
+     "body": {
+      "type": "Suspended",
+      "reason": {
+       "type": "Budget",
+       "kind": "Cost"
+      }
      }
     }
    ],
