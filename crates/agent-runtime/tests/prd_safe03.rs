@@ -14,11 +14,11 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     AskMode, Block, CallError, CallId, CallInfo, Caps, Compat, Concurrency, ContentSource,
-    EffectClass, Env, EnvError, Event, EventBody, Extension, GoneReason, InboundDraft, Json, KeyRef,
-    Labels, Limits, ModelEntry, ModelMessage, ModelResponse, Names, Origin, Price, Registry,
-    ResultStatus, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError, Secrets,
-    SessionConfig, SessionId, Source, Status, StopReason, Store, Table, Timeouts, Tool, ToolCtx,
-    ToolOutcome, ToolSpec, TruncateLimits, Update, Usage,
+    EffectClass, Env, EnvError, Event, EventBody, Extension, GoneReason, InboundDraft, Json,
+    KeyRef, Labels, Limits, ModelEntry, ModelMessage, ModelResponse, Names, Origin, Price,
+    Registry, ResultStatus, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError,
+    Secrets, SessionConfig, SessionId, Source, Status, StopReason, Store, Table, Timeouts, Tool,
+    ToolCtx, ToolOutcome, ToolSpec, TruncateLimits, Update, Usage,
 };
 
 fn s1() -> SessionId {
@@ -695,7 +695,11 @@ async fn unknown_and_panic_text_is_redacted() {
     }
     for name in ["t_unknown", "t_panic"] {
         let (result_status, content) = results.get(name).expect(name);
-        assert_eq!(result_status, &ResultStatus::Unknown, "{name}: still Unknown");
+        assert_eq!(
+            result_status,
+            &ResultStatus::Unknown,
+            "{name}: still Unknown"
+        );
         assert_eq!(
             content,
             &vec![Block::Text {
@@ -712,9 +716,9 @@ async fn unknown_and_panic_text_is_redacted() {
         .collect();
     for name in ["t_unknown", "t_panic"] {
         assert!(
-            sources
-                .iter()
-                .any(|source| matches!(source, ContentSource::ToolResult { name: n, .. } if n == name)),
+            sources.iter().any(
+                |source| matches!(source, ContentSource::ToolResult { name: n, .. } if n == name)
+            ),
             "{name}: hook 3 saw this result"
         );
     }
