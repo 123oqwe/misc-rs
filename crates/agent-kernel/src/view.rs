@@ -1,5 +1,7 @@
 //! 视图（3.8 的 VW1–VW8）：发给模型的那串消息，由日志算出。
 
+use core::ops::Bound;
+
 use crate::prelude::*;
 
 /// 视图里的一条（VW1–VW3、VW5）：只有摘要、用户一侧的消息、助手消息、工具结果四种。
@@ -78,7 +80,14 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
             results.entry(call).or_insert(event);
         }
     }
-    let mut owner: BTreeMap<Seq, Seq> = BTreeMap::new();
+    let mut inbounds: BTreeMap<Seq, &Event> = BTreeMap::new();
+    for event in &live {
+        if matches!(event.body, EventBody::Inbound { .. }) {
+            inbounds.insert(event.seq, event);
+        }
+    }
+    let mut unowned: BTreeSet<Seq> = inbounds.keys().copied().collect();
+    let mut owner: BTreeMap<Seq, Vec<Seq>> = BTreeMap::new();
     for event in &live {
         let EventBody::AssistantMessage {
             content, upto: lo, ..
@@ -102,13 +111,18 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
         } else {
             upto
         };
-        for inbound in &live {
-            if let EventBody::Inbound { .. } = &inbound.body {
-                if *lo < inbound.seq && inbound.seq <= hi && !owner.contains_key(&inbound.seq) {
-                    owner.insert(inbound.seq, event.seq);
-                }
-            }
+        let taken: Vec<Seq> = if *lo < hi {
+            unowned
+                .range((Bound::Excluded(*lo), Bound::Included(hi)))
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for seq in &taken {
+            unowned.remove(seq);
         }
+        owner.insert(event.seq, taken);
     }
     let mut entries = Vec::new();
     if let Some(summary) = summary_entry {
@@ -119,7 +133,7 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
             EventBody::Inbound {
                 origin, content, ..
             } => {
-                if !owner.contains_key(&event.seq) {
+                if unowned.contains(&event.seq) {
                     entries.push(ViewEntry::Inbound {
                         seq: event.seq,
                         origin,
@@ -149,17 +163,19 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
                         }
                     }
                 }
-                for inbound in &live {
-                    if owner.get(&inbound.seq) == Some(&event.seq) {
-                        if let EventBody::Inbound {
-                            origin, content, ..
-                        } = &inbound.body
-                        {
-                            entries.push(ViewEntry::Inbound {
-                                seq: inbound.seq,
-                                origin,
-                                content,
-                            });
+                if let Some(seqs) = owner.get(&event.seq) {
+                    for seq in seqs {
+                        if let Some(inbound) = inbounds.get(seq) {
+                            if let EventBody::Inbound {
+                                origin, content, ..
+                            } = &inbound.body
+                            {
+                                entries.push(ViewEntry::Inbound {
+                                    seq: *seq,
+                                    origin,
+                                    content,
+                                });
+                            }
                         }
                     }
                 }

@@ -372,6 +372,7 @@ async fn driver_turn_vs_history() {
     assert_seq_order(&events);
     assert_eq!(events.len(), 1 + 3 * turns);
     assert_eq!(last_assistant_text(&events).as_deref(), Some("ok"));
+    let mut avgs: Vec<(usize, f64)> = Vec::new();
     for &end in windows {
         let window = &per_turn[end - 100..end];
         let avg = window.iter().sum::<Duration>() / 100;
@@ -380,12 +381,26 @@ async fn driver_turn_vs_history() {
             end - 100,
             ms(avg)
         );
+        avgs.push((end - 100, ms(avg)));
     }
     println!(
         "PERF driver.turns turns={turns} events={} total_s={:.2} peak_rss_mb={}",
         events.len(),
         total.as_secs_f64(),
         peak_rss_mb()
+    );
+    let avg_200 = match avgs.iter().find(|(history, _)| *history == 200) {
+        Some((_, avg)) => *avg,
+        None => panic!("missing PERF driver.turn history_turns=200"),
+    };
+    let avg_1900 = match avgs.iter().find(|(history, _)| *history == 1900) {
+        Some((_, avg)) => *avg,
+        None => panic!("missing PERF driver.turn history_turns=1900"),
+    };
+    let ratio = avg_1900 / avg_200;
+    assert!(
+        ratio < 20.0,
+        "ratio 1900/200 = {ratio:.1} >= 20 (avg_turn_ms 200 turns = {avg_200:.3}, 1900 turns = {avg_1900:.3})"
     );
 }
 

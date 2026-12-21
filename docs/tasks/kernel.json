@@ -681,10 +681,16 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_206",
-          "given": "这张卡的逐条用例写在 issue #206 里",
-          "when": "做 #206 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "driver_turn_vs_history",
+          "given": "quick 档跑 2000 轮（full 档 4000 轮），每轮后段的平均耗时按 history_turns=200、900、1900（full 档再加 3900）打印 PERF driver.turn history_turns=<n> avg_turn_ms=<x>",
+          "when": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf 跑 driver_turn_vs_history",
+          "then": "先照常打印全部 PERF 行，再断言 history_turns=1900 的 avg_turn_ms 除以 history_turns=200 的 avg_turn_ms 小于 20；失败信息写两个数和比值，形如 ratio 1900/200 = 41.2 >= 20"
+        },
+        {
+          "name": "view_matches_old_view",
+          "given": "sim.rs 里原样复制的 old_view（view.rs 优化前的 view）；golden/v1 的全部 jsonl 日志、Sim::new(seed) 种子 1 到 300 跑完的日志、三条 2000 轮长日志（decide 喂输入折叠成日志；文字轮依次喂 Send、Prepared{compaction: None}、ModelDone 文字回答；每隔 10 轮一个工具轮 ModelDone 带一个 ToolCall、Gated Allow、ToolDone 后再 Prepared、ModelDone；SessionStarted 不设 limits）",
+          "when": "每条 golden 和 Sim 日志在最后一条的 seq 和每条 AssistantMessage 的 seq 上，三条长日志在最后一条的 seq 和从第 1 条起每隔 100 条 AssistantMessage 取一个的 seq 上，分别调 view(&log, upto) 和 old_view(&log, upto)",
+          "then": "每个 upto 上 view(&log, upto) == old_view(&log, upto)（ViewEntry 的 PartialEq），不相等就坐实差异"
         }
       ],
       "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",
