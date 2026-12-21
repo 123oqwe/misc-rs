@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use agent_runtime::{
     truncate, Block, CompactCtx, CompactError, CompactionDraft, Compactor, ModelMessage, Origin,
-    TruncateLimits, TruncateMode,
+    StopReason, TruncateLimits, TruncateMode,
 };
 
 /// summary 压缩器（STD6）：默认到窗口的 75% 触发，用 `[roles] small` 指的小模型（D12）；切点只从 `ctx.cuts` 里选，`cuts` 为空不压（R21、N44）。
@@ -126,6 +126,16 @@ impl Compactor for SummaryCompactor {
                 });
             }
         };
+        if response.stop != StopReason::EndTurn {
+            let stop = match serde_json::to_value(response.stop) {
+                Ok(serde_json::Value::String(name)) => name,
+                Ok(_) | Err(_) => String::new(),
+            };
+            return Err(CompactError {
+                message: format!("compaction model did not finish normally ({stop})"),
+                usage: Some(response.usage),
+            });
+        }
         let mut lines: Vec<&str> = Vec::new();
         for block in &response.content {
             if let Block::Text { text } = block {

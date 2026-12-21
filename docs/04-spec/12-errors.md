@@ -578,6 +578,7 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `tools/list failed: mcp error <code>: <message>`、`unexpected resultType <值> in tools/list`、`tools/list returned no tools array`、`tools/list returned a tool without a name`、`invalid tool name <name>`、`duplicate tool name <name>`、`tools/list returned more than 1000 pages` | 取工具清单失败的原因 | `10-std-extensions.md#mcp-handshake` |
 | `invalid message from server: <serde_json 错误的 to_string()>`、`message from server is larger than 16777216 bytes`、`server exited`、`stdin closed` | MCP 连接关掉的原因 `Closed{reason}` | `10-std-extensions.md#mcp-frame` |
 | `compaction model call failed (<class>): <e.message>` | `CompactError{message}` | `10-std-extensions.md#compact-summary` |
+| `compaction model did not finish normally (<stop>)` | `CompactError{message}` | `10-std-extensions.md#compact-summary` |
 | `compaction model returned no text` | `CompactError{message}` | `10-std-extensions.md#compact-summary` |
 
 ### 10.6 测试替身写的（testkit，`04-runtime-contracts.md#testkit`） {#strings-testkit}
