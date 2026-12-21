@@ -583,3 +583,232 @@ async fn append_after_lock_truncates() {
     );
     drop(guard);
 }
+
+/// 一条事件，里面的工具参数嵌套 127 层（模型给的参数解析得出来的最深）。
+fn deep_event() -> Event {
+    let mut args = serde_json::json!(0);
+    for _ in 0..127 {
+        args = serde_json::Value::Array(vec![args]);
+    }
+    let mut event = e2();
+    event.seq = 3;
+    event.body = EventBody::AssistantMessage {
+        content: vec![agent_runtime::Block::ToolCall {
+            id: agent_runtime::CallId("c3_0".into()),
+            name: "t".into(),
+            args,
+            raw: None,
+        }],
+        stop: agent_runtime::StopReason::ToolUse,
+        model: "m".into(),
+        upto: 2,
+        labels: Default::default(),
+    };
+    event
+}
+
+/// 存进去的就得读得回来：存不下就报错、日志不变。
+#[tokio::test]
+async fn deep_args_read_back() {
+    let temp = TempDir::new("deep-args");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let store = JsonlStore::new(dir.join("sessions"), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let guard = store.lock(&s1).await.expect("lock");
+    store
+        .append(&s1, 0, &[e1(), e2()])
+        .await
+        .expect("append first batch");
+    let appended = store.append(&s1, 2, &[deep_event()]).await;
+    let back = store
+        .read(&s1, 1)
+        .await
+        .expect("the log stays readable after any append");
+    if appended.is_ok() {
+        assert_eq!(
+            back,
+            vec![e1(), e2(), deep_event()],
+            "append accepted a line it cannot read back"
+        );
+    } else {
+        assert_eq!(
+            back,
+            vec![e1(), e2()],
+            "a rejected append leaves the log unchanged"
+        );
+    }
+    drop(guard);
+}
+
+/// 工具参数嵌套 `depth` 层（对象各算一层，最外层的参数对象是第 1 层）。
+fn nested_args(depth: usize) -> agent_runtime::Json {
+    let mut args = serde_json::json!({"x": 1});
+    for _ in 1..depth {
+        args = serde_json::json!({"a": args});
+    }
+    args
+}
+
+fn message_event(seq: u64, args: agent_runtime::Json) -> Event {
+    let mut event = e2();
+    event.seq = seq;
+    event.body = EventBody::AssistantMessage {
+        content: vec![agent_runtime::Block::ToolCall {
+            id: agent_runtime::CallId("c3_0".into()),
+            name: "t".into(),
+            args,
+            raw: None,
+        }],
+        stop: agent_runtime::StopReason::ToolUse,
+        model: "m".into(),
+        upto: seq - 1,
+        labels: Default::default(),
+    };
+    event
+}
+
+#[tokio::test]
+async fn append_depth_boundary() {
+    let temp = TempDir::new("depth-boundary");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let sessions = dir.join("sessions");
+    let store = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let mut deepest_ok: Option<(usize, Event)> = None;
+    let mut first_rejected: Option<usize> = None;
+    for depth in 90..=160 {
+        let id = SessionId(format!("s{depth}"));
+        store.create(&id).await.expect("create");
+        let guard = store.lock(&id).await.expect("lock");
+        let log = log_file(&sessions, &id);
+        let before = fs::read(&log).expect("read the log bytes");
+        let event = message_event(1, nested_args(depth));
+        match store.append(&id, 0, std::slice::from_ref(&event)).await {
+            Ok(()) => {
+                let back = store.read(&id, 1).await.expect("read");
+                assert_eq!(
+                    back,
+                    vec![event.clone()],
+                    "depth {depth}: an accepted event reads back as written"
+                );
+                deepest_ok = Some((depth, event));
+            }
+            Err(StoreError::Io { .. }) => {
+                assert_eq!(
+                    fs::read(&log).expect("read the log bytes"),
+                    before,
+                    "depth {depth}: a rejected append leaves the log bytes unchanged"
+                );
+                assert_eq!(
+                    store.read(&id, 1).await.expect("read"),
+                    Vec::<Event>::new(),
+                    "depth {depth}: nothing is left in the log"
+                );
+                first_rejected = Some(depth);
+                break;
+            }
+            other => panic!("depth {depth}: unexpected append result {other:?}"),
+        }
+        drop(guard);
+    }
+    let (depth, _) = deepest_ok.expect("some depth is accepted");
+    assert!(
+        depth >= 90,
+        "the boundary is above the starting depth (deepest accepted {depth})"
+    );
+    assert_eq!(
+        first_rejected,
+        Some(depth + 1),
+        "the next depth above the deepest accepted is rejected"
+    );
+}
+
+#[tokio::test]
+async fn rejected_append_leaves_log_unchanged() {
+    let temp = TempDir::new("rejected-append");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let sessions = dir.join("sessions");
+    let store = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let guard = store.lock(&s1).await.expect("lock");
+    store
+        .append(&s1, 0, &[e1(), e2()])
+        .await
+        .expect("append normal events");
+    let log = log_file(&sessions, &s1);
+    let before = fs::read(&log).expect("read the log bytes");
+    let rejected = store
+        .append(&s1, 2, &[message_event(3, nested_args(130))])
+        .await;
+    assert!(
+        matches!(rejected, Err(StoreError::Io { .. })),
+        "deep args are rejected with Io, got {rejected:?}"
+    );
+    assert_eq!(
+        fs::read(&log).expect("read the log bytes"),
+        before,
+        "a rejected append leaves the log bytes unchanged"
+    );
+    assert_eq!(
+        store.read(&s1, 1).await.expect("read"),
+        vec![e1(), e2()],
+        "every accepted event reads back as written"
+    );
+    drop(guard);
+}
+
+#[tokio::test]
+async fn deep_object_roundtrips() {
+    let temp = TempDir::new("deep-object");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let store = JsonlStore::new(dir.join("sessions"), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let guard = store.lock(&s1).await.expect("lock");
+    store.append(&s1, 0, &[e1()]).await.expect("append e1");
+    let deep = message_event(2, nested_args(99));
+    store
+        .append(&s1, 1, std::slice::from_ref(&deep))
+        .await
+        .expect("99 nested layers fit");
+    assert_eq!(
+        store.read(&s1, 1).await.expect("read"),
+        vec![e1(), deep],
+        "a valid deep object reads back as written"
+    );
+    drop(guard);
+}
+
+#[tokio::test]
+async fn reopen_after_rejected_append() {
+    let temp = TempDir::new("reopen-after-rejected");
+    let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+    let sessions = dir.join("sessions");
+    let store = JsonlStore::new(sessions.clone(), 16777216, 1073741824);
+    let s1 = SessionId("s1".to_string());
+    store.create(&s1).await.expect("create s1");
+    let guard = store.lock(&s1).await.expect("lock");
+    store.append(&s1, 0, &[e1()]).await.expect("append e1");
+    let rejected = store
+        .append(&s1, 1, &[message_event(2, nested_args(130))])
+        .await;
+    assert!(
+        matches!(rejected, Err(StoreError::Io { .. })),
+        "deep args are rejected with Io, got {rejected:?}"
+    );
+    drop(guard);
+    drop(store);
+    let store = JsonlStore::new(sessions, 16777216, 1073741824);
+    let guard = store.lock(&s1).await.expect("lock again");
+    store
+        .append(&s1, 1, &[e2()])
+        .await
+        .expect("append after reopen");
+    assert_eq!(
+        store.read(&s1, 1).await.expect("read"),
+        vec![e1(), e2()],
+        "read returns the first normal event plus the one appended after reopen, with nothing left over"
+    );
+    drop(guard);
+}

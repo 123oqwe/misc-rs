@@ -119,6 +119,7 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `line <n>: expected first = <want>, found <first>` | 扫描出错，包成 `Corrupt{message: "session <id>: <文字>"}` | `08-std-store-env.md#jsonl-scan` |
 | `line <n>: event <i> has seq <seq>, expected <first + i>` | 扫描出错，包成 `Corrupt{message: "session <id>: <文字>"}` | `08-std-store-env.md#jsonl-scan` |
 | `session <id>: first event is not SessionStarted` | `list` 的 `Corrupt{message}` | `08-std-store-env.md#jsonl-log` |
+| `the line is nested too deeply to store` | `append` 试读不过、不写文件时的 `Io{message}` | `08-std-store-env.md#jsonl-log` |
 | `<display_path>: <io::Error 的 to_string()>` | `Io{message}` | `08-std-store-env.md` |
 | `MemStore: injected append failure` | testkit 的 `MemStore::fail_append` 注入的 `Io{message}` | `04-runtime-contracts.md#testkit` |
 | `MemStore: injected append panic` | testkit 的 `MemStore::panic_append` 注入的 panic 文字 | `04-runtime-contracts.md#testkit` |

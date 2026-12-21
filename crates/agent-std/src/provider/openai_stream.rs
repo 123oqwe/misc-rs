@@ -11,6 +11,7 @@ use agent_runtime::{
 use serde_json::Value;
 
 use crate::provider::classify::classify;
+use crate::provider::shape::{json_depth, TOOL_ARGS_MAX_DEPTH};
 use crate::provider::sse::SseEvent;
 use crate::provider::usage::{usage as build_usage, Tokens};
 
@@ -242,7 +243,14 @@ impl OpenAiStream {
                 (Json::Object(Default::default()), None)
             } else {
                 match serde_json::from_str::<Value>(&arguments) {
-                    Ok(Value::Object(map)) => (Json::Object(map), None),
+                    Ok(Value::Object(map)) => {
+                        let args = Json::Object(map);
+                        if json_depth(&args) > TOOL_ARGS_MAX_DEPTH {
+                            (Json::Object(Default::default()), Some(arguments))
+                        } else {
+                            (args, None)
+                        }
+                    }
                     _ => (Json::Object(Default::default()), Some(arguments)),
                 }
             };

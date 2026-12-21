@@ -487,3 +487,64 @@ fn message_delta_null_keeps_usage() {
     assert_eq!(usage.cache_read, 100);
     assert_eq!(usage.cache_write, 50);
 }
+
+fn nested_args_json(depth: usize) -> String {
+    let mut text = "1".to_string();
+    for _ in 0..depth {
+        text = format!("{{\"a\":{text}}}");
+    }
+    text
+}
+
+#[test]
+fn tool_args_too_deep() {
+    let expected = exp("doc_anthropic_text");
+    let entry = entry_of(&expected);
+    for (depth, rejected) in [(100usize, false), (101usize, true)] {
+        let arguments = nested_args_json(depth);
+        let delta = serde_json::json!({
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "input_json_delta", "partial_json": arguments.clone()}
+        });
+        let events = [
+            ev(
+                r#"{"type": "message_start", "message": {"model": "claude-opus-5-5", "usage": {"input_tokens": 1, "output_tokens": 0}}}"#,
+            ),
+            ev(
+                r#"{"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "t", "input": {}}}"#,
+            ),
+            ev(&delta.to_string()),
+            ev(r#"{"type": "content_block_stop", "index": 0}"#),
+            ev(
+                r#"{"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": null}, "usage": {"output_tokens": 0}}"#,
+            ),
+            ev(r#"{"type": "message_stop"}"#),
+        ];
+        let mut stream = AnthropicStream::new("m", &entry, Arc::new(Table::new()));
+        for event in &events {
+            let _ = stream.event(event).unwrap();
+        }
+        let response = stream.finish().unwrap();
+        assert_eq!(response.content.len(), 1);
+        let Block::ToolCall { args, raw, .. } = &response.content[0] else {
+            panic!("expected a ToolCall, got {:?}", response.content[0]);
+        };
+        if rejected {
+            assert_eq!(
+                args,
+                &Json::Object(Default::default()),
+                "depth {depth} falls back to empty args"
+            );
+            assert_eq!(
+                raw,
+                &Some(arguments.clone()),
+                "depth {depth} keeps the original text in raw"
+            );
+        } else {
+            let parsed: Json = serde_json::from_str(&arguments).unwrap();
+            assert_eq!(args, &parsed, "depth {depth} is kept as-is");
+            assert_eq!(raw, &None, "depth {depth} has no raw");
+        }
+    }
+}
