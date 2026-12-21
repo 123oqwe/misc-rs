@@ -13,9 +13,9 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     AskMode, Block, Caps, Compat, Env, EnvError, EnvFactory, KeyRef, Labels, Limits, ModelDelta,
-    ModelEntry, ModelResponse, Names, Price, Registry, Runtime, RuntimeOptions, RuntimeParts,
-    SecretError, Secrets, SessionConfig, SessionId, Source, StopReason, Table, Timeouts,
-    TruncateLimits, Usage,
+    ModelEntry, ModelResponse, Names, Price, Registry, ResumeCause, Runtime, RuntimeOptions,
+    RuntimeParts, SecretError, Secrets, SessionConfig, SessionId, Source, StopReason, Table,
+    Timeouts, TruncateLimits, Usage,
 };
 use agent_std::compact::none::NoneCompactor;
 
@@ -204,6 +204,8 @@ async fn signal_during_send_resets_between_waits() {
         text_reply("two"),
         text_reply("three"),
         text_reply("four"),
+        text_reply("five"),
+        text_reply("six"),
     ]));
     let mut registry = registry(store, provider.clone());
     registry
@@ -233,6 +235,9 @@ async fn signal_during_send_resets_between_waits() {
     });
     let _ = feed.send("first").await;
     first.await.expect("the signal task");
+
+    let resumed = feed.resume(ResumeCause::Continue).await;
+    assert!(resumed.is_ok(), "resume after interrupt: {resumed:?}");
 
     let _ = feed.send("second").await;
     assert!(
