@@ -216,6 +216,24 @@ fn classify_invalid_status_400_to_499() {
     }
 }
 
+fn backlogged_listener() -> (TcpListener, std::net::SocketAddr, Vec<TcpStream>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind backlog listener");
+    let addr = listener.local_addr().expect("local addr");
+    let mut held = Vec::new();
+    let mut filled = false;
+    for _ in 0..1024 {
+        match TcpStream::connect_timeout(&addr, Duration::from_millis(30)) {
+            Ok(stream) => held.push(stream),
+            Err(_) => {
+                filled = true;
+                break;
+            }
+        }
+    }
+    assert!(filled, "listener backlog must fill before connect hangs");
+    (listener, addr, held)
+}
+
 #[tokio::test]
 async fn http_client_connect_timeout_and_loopback_no_proxy() {
     let timeouts = Timeouts {
@@ -235,55 +253,68 @@ async fn http_client_connect_timeout_and_loopback_no_proxy() {
         remote_debug.contains("proxies"),
         "http_client_connect_timeout_and_loopback_no_proxy: remote keeps system proxy: {remote_debug}"
     );
+    let (listener, addr, held) = backlogged_listener();
     let short = Timeouts {
         connect_ms: 250,
         headers_ms: 2000,
         idle_ms: 2000,
     };
-    let timed = client("http://192.0.2.1:80", &short).expect("build timed client");
+    let timed = client(&format!("http://{addr}/"), &short).expect("build timed client");
     let outcome = tokio::time::timeout(
         Duration::from_millis(1200),
-        timed.get("http://192.0.2.1:80").send(),
+        timed.get(format!("http://{addr}/")).send(),
     )
     .await;
+    let is_timeout = matches!(&outcome, Ok(Err(error)) if {
+        let debug = format!("{error:?}");
+        debug.contains("TimedOut") || debug.contains("timed out")
+    });
+    drop(held);
+    drop(listener);
     assert!(
-        matches!(outcome, Ok(Err(_))),
-        "http_client_connect_timeout_and_loopback_no_proxy: connect_ms bounds the TCP connect: {outcome:?}"
+        is_timeout,
+        "http_client_connect_timeout_and_loopback_no_proxy: connect_ms must time out the TCP connect: {outcome:?}"
     );
 }
 
 #[tokio::test]
 async fn http_client_skips_connect_timeout_when_zero() {
+    let (listener, addr, held) = backlogged_listener();
     let zero = Timeouts {
         connect_ms: 0,
         headers_ms: 2000,
         idle_ms: 2000,
     };
-    let unlimited = client("http://192.0.2.1:80", &zero).expect("build client");
+    let unlimited = client(&format!("http://{addr}/"), &zero).expect("build client");
     let outcome = tokio::time::timeout(
         Duration::from_millis(300),
-        unlimited.get("http://192.0.2.1:80").send(),
+        unlimited.get(format!("http://{addr}/")).send(),
     )
     .await;
-    let unreachable = matches!(&outcome, Ok(Err(error)) if format!("{error:?}").contains("NetworkUnreachable") || format!("{error:?}").contains("Network is unreachable"));
     assert!(
-        outcome.is_err() || unreachable,
+        outcome.is_err(),
         "http_client_skips_connect_timeout_when_zero: connect_ms 0 leaves the connect unbounded: {outcome:?}"
     );
     let nonzero = Timeouts {
-        connect_ms: 1,
+        connect_ms: 50,
         headers_ms: 2000,
         idle_ms: 2000,
     };
-    let bounded = client("http://192.0.2.1:80", &nonzero).expect("build client");
+    let bounded = client(&format!("http://{addr}/"), &nonzero).expect("build client");
     let outcome = tokio::time::timeout(
         Duration::from_millis(1200),
-        bounded.get("http://192.0.2.1:80").send(),
+        bounded.get(format!("http://{addr}/")).send(),
     )
     .await;
+    let is_timeout = matches!(&outcome, Ok(Err(error)) if {
+        let debug = format!("{error:?}");
+        debug.contains("TimedOut") || debug.contains("timed out")
+    });
+    drop(held);
+    drop(listener);
     assert!(
-        matches!(outcome, Ok(Err(_))),
-        "http_client_skips_connect_timeout_when_zero: connect_ms 1 sets a connect bound: {outcome:?}"
+        is_timeout,
+        "http_client_skips_connect_timeout_when_zero: connect_ms 50 must time out the connect: {outcome:?}"
     );
 }
 
