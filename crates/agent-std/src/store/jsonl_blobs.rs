@@ -56,15 +56,11 @@ pub(crate) async fn put(
             .blob_usage
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(
-            usage
-                .entry(id.0.clone())
-                .or_insert_with(|| {
-                    Arc::new(BlobUsage {
-                        used: tokio::sync::Mutex::new(None),
-                    })
-                }),
-        )
+        Arc::clone(usage.entry(id.0.clone()).or_insert_with(|| {
+            Arc::new(BlobUsage {
+                used: tokio::sync::Mutex::new(None),
+            })
+        }))
     };
     let mut used_guard = session.used.lock().await;
     let old_len = match tokio::fs::read(&target).await {
