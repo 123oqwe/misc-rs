@@ -679,44 +679,47 @@ fn hook4_failed_diag(ctx: &EffectCtx, name: &str, began: tokio::time::Instant, r
     }
 }
 
-/// 测试件（R19）：派发时日志深拷贝的计数，`testkit` feature 后面。`testkit::take_copy_stats` 读并清零。
+/// 测试件（R19）：日志拷贝的计数，`testkit` feature 后面。`testkit::take_copy_stats` 读并清零。
+/// 计数按线程累计：每个测试在自己的线程上用 current_thread 运行时跑，同一个进程里并行跑多个测试也不串。
 #[cfg(feature = "testkit")]
 pub(crate) mod copy_stats {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::cell::Cell;
 
-    /// 派发时深拷贝 `effect_ctx.log` 的次数。
-    static DISPATCH_COPIES: AtomicU64 = AtomicU64::new(0);
-    /// 派发时深拷贝 `effect_ctx.log` 的字节数。
-    static DISPATCH_BYTES: AtomicU64 = AtomicU64::new(0);
-    /// 派发时深拷贝 `effect_ctx.log` 的累计耗时（纳秒）。
-    static DISPATCH_NANOS: AtomicU64 = AtomicU64::new(0);
-    /// `dispatch_effects` 派发了至少一个非 `Abort` effect 的次数。
-    static WAVES: AtomicU64 = AtomicU64::new(0);
-    /// `publish` 里 `Arc::make_mut` 真的发生拷贝的次数。
-    static PUBLISH_COPIES: AtomicU64 = AtomicU64::new(0);
-    /// `publish` 里 `Arc::make_mut` 真的发生拷贝的字节数。
-    static PUBLISH_BYTES: AtomicU64 = AtomicU64::new(0);
+    thread_local! {
+        // 派发时深拷贝 `effect_ctx.log` 的次数、字节数、耗时纳秒。
+        static DISPATCH: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
+        // `dispatch_effects` 派发了至少一个非 `Abort` effect 的次数。
+        static WAVES: Cell<u64> = const { Cell::new(0) };
+        // `publish` 里 `Arc::make_mut` 真的发生拷贝的次数、字节数。
+        static PUBLISH: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
 
     /// 记一次 `publish` 里 `Arc::make_mut` 真的拷贝。
     pub(crate) fn publish_copy(bytes: u64) {
-        PUBLISH_COPIES.fetch_add(1, Ordering::Relaxed);
-        PUBLISH_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        PUBLISH.with(|cell| {
+            let (copies, total) = cell.get();
+            cell.set((copies + 1, total + bytes));
+        });
     }
 
     /// 记一波派发。
     pub(crate) fn wave() {
-        WAVES.fetch_add(1, Ordering::Relaxed);
+        WAVES.with(|cell| cell.set(cell.get() + 1));
     }
 
     /// 读并清零：派发深拷贝次数、字节数、耗时纳秒、波数、发布真拷贝次数、字节数。
     pub(crate) fn take() -> (u64, u64, u64, u64, u64, u64) {
+        let (dispatch_copies, dispatch_bytes, dispatch_nanos) =
+            DISPATCH.with(|cell| cell.replace((0, 0, 0)));
+        let waves = WAVES.with(|cell| cell.replace(0));
+        let (publish_copies, publish_bytes) = PUBLISH.with(|cell| cell.replace((0, 0)));
         (
-            DISPATCH_COPIES.swap(0, Ordering::Relaxed),
-            DISPATCH_BYTES.swap(0, Ordering::Relaxed),
-            DISPATCH_NANOS.swap(0, Ordering::Relaxed),
-            WAVES.swap(0, Ordering::Relaxed),
-            PUBLISH_COPIES.swap(0, Ordering::Relaxed),
-            PUBLISH_BYTES.swap(0, Ordering::Relaxed),
+            dispatch_copies,
+            dispatch_bytes,
+            dispatch_nanos,
+            waves,
+            publish_copies,
+            publish_bytes,
         )
     }
 }
@@ -727,10 +730,12 @@ fn extend_snap_log(snap: &mut Snapshot, events: &[Event]) {
     #[cfg(feature = "testkit")]
     let copied = Arc::strong_count(&snap.log) > 1;
     let log = Arc::make_mut(&mut snap.log);
+    #[cfg(feature = "testkit")]
+    let copied_len = log.len();
     log.extend(events.iter().cloned());
     #[cfg(feature = "testkit")]
     if copied {
-        copy_stats::publish_copy((log.len() * std::mem::size_of::<Event>()) as u64);
+        copy_stats::publish_copy((copied_len * std::mem::size_of::<Event>()) as u64);
     }
 }
 

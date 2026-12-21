@@ -7,7 +7,7 @@ use crate::driver::copy_stats;
 pub struct CopyStats {
     /// `dispatch_effects` 里给 `effect_ctx.log` 深拷贝的次数。
     pub dispatch_copies: u64,
-    /// 这些深拷贝的字节数（每次是日志条数 × `size_of::<Event>()`）。
+    /// 这些深拷贝的字节数（每次是日志条数 × `size_of::<Event>()` 的槽位估算，不含事件里 `String`、`Vec` 的堆数据）。
     pub dispatch_bytes: u64,
     /// 这些深拷贝的累计耗时（纳秒）。
     pub dispatch_nanos: u64,
@@ -15,7 +15,7 @@ pub struct CopyStats {
     pub waves: u64,
     /// `publish` 里 `Arc::make_mut` 真的发生拷贝的次数。
     pub publish_copies: u64,
-    /// 这些拷贝的字节数（每次是日志条数 × `size_of::<Event>()`）。
+    /// 这些拷贝的字节数（每次是日志条数 × `size_of::<Event>()` 的槽位估算，不含事件里 `String`、`Vec` 的堆数据）。
     pub publish_bytes: u64,
 }
 
