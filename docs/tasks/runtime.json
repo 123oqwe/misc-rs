@@ -1383,6 +1383,30 @@
           "given": "搭法见此；GatedProvider（inner 一个 FakeProvider 脚本 [text_reply(\"a-done\")]、entered 和 release 两个 Arc<Notify>）登记为 pa；pb 是普通 FakeProvider，脚本 [text_reply(\"b-done\")]",
           "when": "启动 A、B；各 subscribe(1)；先 session_a.send(draft_text(\"hi\"), None)；entered.notified().await；再 session_b.send(draft_text(\"hi\"), None)，读 B 到 Settled；此时看 A 的状态；release.notify_one()；读 A 到 Settled",
           "then": "B 是 Status::Idle，B 的最后一条 AssistantMessage 的文字是 b-done；B 完成时 A 的 status() 是 Status::Running，A 的日志里还没有 AssistantMessage；放行后 A 是 Status::Idle，最后一条 AssistantMessage 的文字是 a-done；两个 FakeProvider 的 remaining() 都是 0"
+        },
+        {
+          "name": "iso06_append_failure_only_stops_a",
+          "given": "搭法见此；pa 脚本 []；pb 脚本 [text_reply(\"b-done\")]；FailingStore（inner 一个 Arc<MemStore>、fail_for 是 sa、armed 一个 AtomicBool）登记成 stores 的 mem，测试另留一份 inner",
+          "when": "启动 A、B（此时没武装）；各 subscribe(1)；armed.store(true)；session_a.send(draft_text(\"hi\"), None)；session_b.send(draft_text(\"hi\"), None)，读 B 到 Settled",
+          "then": "A 的 send 返回 Err(CallError::Failed(RuntimeError::Stopped{message}))，message == \"could not write the session log: Io { message: \\\"injected for sa\\\" }\"；inner.read(sa, 1) 只有 2 条（SessionStarted 和 assembly）；A 的写锁已放：inner.lock(&sa).await.is_ok()；B 是 Status::Idle，B 的日志有 Inbound 和 AssistantMessage 各 1 条；pa.requests() 为空"
+        },
+        {
+          "name": "iso07_same_call_id_results_not_mixed",
+          "given": "搭法见此；BarrierEcho（barrier 一个 Arc<Barrier>，Barrier::new(2)）登记为 echo，两个会话的 names.tools 都是 [\"echo\"]；pa 脚本 [回答带一个 echo 调用 args {\"who\":\"A\"}, text_reply(\"a-done\")]，pb 脚本 [回答带一个 echo 调用 args {\"who\":\"B\"}, text_reply(\"b-done\")]",
+          "when": "启动 A、B；各 send；读到 Settled",
+          "then": "两个会话都是 Status::Idle；A 的日志里恰好 1 条 ToolResult，call == c4_0、content == [Text \"echo:A\"]；B 的日志里恰好 1 条 ToolResult，call == c4_0、content == [Text \"echo:B\"]；两个日志里的 ToolStarted.call 都是 c4_0"
+        },
+        {
+          "name": "iso08_reopen_resend_same_request_no_rerun",
+          "given": "搭法见此，只用会话 A；ta 是 fake_tool（脚本一条 return_run(\"r\")）；pa 脚本 [tool_calls_reply(&[\"ta\"]), text_reply(\"done\")]",
+          "when": "启动 A；send(draft_text(\"hi\"), Some(\"r1\"))，读到 Settled；drop(session_a)、drop_runtime(rt)、wait_lock_released；用同一个 store、pa、ta 新造 registry2、rt2；rt2.open(\"mem\", &sa, Overrides::default())；send(draft_text(\"hi\"), Some(\"r1\"))，读到 Settled",
+          "then": "重发返回 Ok；A 的日志里 Inbound 恰好 1 条、ToolStarted 恰好 1 条；ta.runs().len() == 1；pa.requests().len() == 2；pa.remaining() == 0；状态是 Status::Idle"
+        },
+        {
+          "name": "iso09_per_session_tool_policy",
+          "given": "搭法见此；registry.tools 登记一个 write（fake_tool(\"write\", \"write\", vec![return_run(\"written\")])）；两个 FixtureExt 当两种档：deny_write（verdict: Some(Verdict::Deny{reason: \"profile a: write is not allowed\".into()})）和 allow_all（默认放行）；cfg_a.names.tools = [\"write\"]、cfg_a.names.extensions = [\"deny_write\"]；cfg_b.names.tools = [\"write\"]、cfg_b.names.extensions = [\"allow_all\"]；pa、pb 脚本都是 [tool_calls_reply(&[\"write\"]), text_reply(\"done\")]",
+          "when": "启动 A、B；各 send；读到 Settled",
+          "then": "A 的日志里恰好 1 条 ToolResult{status: Denied, content: [Text \"profile a: write is not allowed\"]}，没有 ToolStarted；B 的日志里恰好 1 条 ToolResult{status: Ok, content: [Text \"written\"]}；write 工具一共只跑了 1 次（runs().len() == 1），那次是 B 的；两个会话最后都是 Status::Idle；deny_write.tool_views().len() == 1、allow_all.tool_views().len() == 1"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test session_isolation",
