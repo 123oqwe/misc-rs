@@ -111,10 +111,14 @@ pub fn view(log: &[Event], upto: Seq) -> Vec<ViewEntry<'_>> {
         } else {
             upto
         };
-        let taken: Vec<Seq> = unowned
-            .range((Bound::Excluded(*lo), Bound::Included(hi)))
-            .copied()
-            .collect();
+        let taken: Vec<Seq> = if *lo < hi {
+            unowned
+                .range((Bound::Excluded(*lo), Bound::Included(hi)))
+                .copied()
+                .collect()
+        } else {
+            Vec::new()
+        };
         for seq in &taken {
             unowned.remove(seq);
         }
