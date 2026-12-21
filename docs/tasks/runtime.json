@@ -1576,10 +1576,34 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_231",
-          "given": "这张卡的逐条用例写在 issue #231 里",
-          "when": "做 #231 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "images_cost_one_log_read",
+          "given": "`exec_model.rs` 的 `CountingStore`（包一个 `MemStore`，只在 `read` 里给 `AtomicUsize` 加一）；`store.create(&session())` 之后日志是 `started(1)` 加一条不含图片的 `inbound(2, [])`，`store.append(&session(), 0, &events)`；`ctx.store = store`、`ctx.log = Arc::new(events)`、`ctx.entry.caps.images = true`、`FakeProvider` 脚本一条 `Respond`，计数器在调 `model` 之前清零",
+          "when": "对每个 n 调一次 `model(ctx, Effect::CallModel { epoch: 2, upto: 2 })`",
+          "then": "`matches!(result, Input::ModelDone { .. })`；`provider.requests()[0].images.len() == 0`；`store.reads()` 恰好是 0（没有图就不读日志）"
+        },
+        {
+          "name": "images_cost_one_log_read",
+          "given": "`exec_model.rs` 的 `CountingStore`（包一个 `MemStore`，只在 `read` 里给 `AtomicUsize` 加一）；`store.create(&session())` 之后用 `Blobs::new(store.clone(), session()).put(format!(\"PNG{i}\").as_bytes(), \"image/png\")` 存 1 张内容不同的图，日志是 `started(1)` 加一条 `inbound(2, [Block::Image { blob }; 1])`，`store.append(&session(), 0, &events)`；`ctx.store = store`、`ctx.log = Arc::new(events)`、`ctx.entry.caps.images = true`、`FakeProvider` 脚本一条 `Respond`，计数器在调 `model` 之前清零",
+          "when": "对每个 n 调一次 `model(ctx, Effect::CallModel { epoch: 2, upto: 2 })`",
+          "then": "`matches!(result, Input::ModelDone { .. })`；`provider.requests()[0].images.len() == 1`；`store.reads()` 恰好是 1（修前也绿，留作防改过头）"
+        },
+        {
+          "name": "images_cost_one_log_read",
+          "given": "`exec_model.rs` 的 `CountingStore`（包一个 `MemStore`，只在 `read` 里给 `AtomicUsize` 加一）；`store.create(&session())` 之后用 `Blobs::new(store.clone(), session()).put(format!(\"PNG{i}\").as_bytes(), \"image/png\")` 存 20 张内容不同的图，日志是 `started(1)` 加一条 `inbound(2, [Block::Image { blob }; 20])`，`store.append(&session(), 0, &events)`；`ctx.store = store`、`ctx.log = Arc::new(events)`、`ctx.entry.caps.images = true`、`FakeProvider` 脚本一条 `Respond`，计数器在调 `model` 之前清零",
+          "when": "对每个 n 调一次 `model(ctx, Effect::CallModel { epoch: 2, upto: 2 })`",
+          "then": "`matches!(result, Input::ModelDone { .. })`；`provider.requests()[0].images.len() == 20`；`store.reads()` 恰好是 1；修之前是 20 次"
+        },
+        {
+          "name": "images_cost_one_log_read",
+          "given": "`exec_model.rs` 的 `CountingStore`（包一个 `MemStore`，只在 `read` 里给 `AtomicUsize` 加一）；`store.create(&session())` 之后用 `Blobs::new(store.clone(), session()).put(format!(\"PNG{i}\").as_bytes(), \"image/png\")` 存 100 张内容不同的图，日志是 `started(1)` 加一条 `inbound(2, [Block::Image { blob }; 100])`，`store.append(&session(), 0, &events)`；`ctx.store = store`、`ctx.log = Arc::new(events)`、`ctx.entry.caps.images = true`、`FakeProvider` 脚本一条 `Respond`，计数器在调 `model` 之前清零",
+          "when": "对每个 n 调一次 `model(ctx, Effect::CallModel { epoch: 2, upto: 2 })`",
+          "then": "`matches!(result, Input::ModelDone { .. })`；`provider.requests()[0].images.len() == 100`；`store.reads()` 恰好是 1；修之前是 100 次"
+        },
+        {
+          "name": "images",
+          "given": "`crates/agent-std/tests/provider_anthropic.rs` 的 `images`：`doc_anthropic_text` 的条目；一条 `Inbound` 里有 4 个图块，`h1` 是合法 PNG（24 字节），`h2` 是不在名单里的 `image/bmp`，`h3` 超过单张上限（7500001 字节），`h4` 的字节不在 `images` 表里；第一轮 `entry.caps.images = true`，第二轮 `entry.caps.images = false`",
+          "when": "两轮各 `Anthropic::new().stream(req, CancelSource::new().token()).await` 一次",
+          "then": "第一轮请求体 `messages[0].content` 是 `[png_1x1_image(), placeholder(), placeholder(), placeholder()]`，第二轮全是 `placeholder()`；只对 `send` 为真的候选图调 `base64(bytes)`，发出去的请求内容不变"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --features testkit --test exec_model",

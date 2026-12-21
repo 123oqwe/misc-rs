@@ -2,7 +2,9 @@
 //! 转发的增量和诊断、回给内核的输入。不联网、不读真实时间（超时和宽限用暂停时钟）。
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,10 +17,11 @@ use agent_runtime::testkit::{
     effect_ctx, emitter, DiagLog, FakeInspect, FakeProvider, FakeReply, FakeTool, MemEnv, MemStore,
 };
 use agent_runtime::{
-    BlobRef, Blobs, Block, CallId, CancelSource, CancelToken, Effect, EffectCtx, Env, Event,
-    EventBody, FailClass, GoneReason, Input, Labels, Limits, ModelDelta, ModelError, ModelMessage,
-    ModelRequest, ModelResponse, Names, Origin, Progress, Provider, ResultStatus, Seq, SessionId,
-    StopReason, Store, ToolSlot, Update, Usage, LOG_VERSION,
+    BlobMeta, BlobRead, BlobRef, Blobs, Block, CallId, CancelSource, CancelToken, Effect,
+    EffectCtx, Env, Event, EventBody, FailClass, GoneReason, Input, Labels, Limits, ModelDelta,
+    ModelError, ModelMessage, ModelRequest, ModelResponse, Names, Origin, Progress, Provider,
+    ResultStatus, Seq, SessionId, SessionMeta, StopReason, Store, StoreError, ToolSlot, Update,
+    Usage, WriterLock, LOG_VERSION,
 };
 
 /// 不该等的操作的上限（虚拟时间）。
@@ -654,6 +657,115 @@ async fn tools_sorted() {
         .collect();
     assert_eq!(descriptions, vec!["fake tool a", "fake tool b"]);
     assert_eq!(provider.remaining(), 0);
+}
+
+/// 包一个 `MemStore`，记下 `read` 被调了几次。
+struct CountingStore {
+    inner: Arc<MemStore>,
+    reads: Arc<AtomicUsize>,
+}
+
+impl CountingStore {
+    fn new() -> CountingStore {
+        CountingStore {
+            inner: Arc::new(MemStore::new()),
+            reads: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    fn reads(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+
+    fn reset_reads(&self) {
+        self.reads.store(0, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl Store for CountingStore {
+    async fn create(&self, id: &SessionId) -> Result<(), StoreError> {
+        self.inner.create(id).await
+    }
+
+    async fn lock(&self, id: &SessionId) -> Result<WriterLock, StoreError> {
+        self.inner.lock(id).await
+    }
+
+    async fn append(&self, id: &SessionId, from: Seq, batch: &[Event]) -> Result<(), StoreError> {
+        self.inner.append(id, from, batch).await
+    }
+
+    async fn read(&self, id: &SessionId, from: Seq) -> Result<Vec<Event>, StoreError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.read(id, from).await
+    }
+
+    async fn list(&self) -> Result<Vec<SessionMeta>, StoreError> {
+        self.inner.list().await
+    }
+
+    async fn put_blob(
+        &self,
+        id: &SessionId,
+        bytes: &[u8],
+        meta: BlobMeta,
+    ) -> Result<BlobRef, StoreError> {
+        self.inner.put_blob(id, bytes, meta).await
+    }
+
+    async fn get_blob(
+        &self,
+        id: &SessionId,
+        r: &BlobRef,
+        range: Option<Range<u64>>,
+    ) -> Result<BlobRead, StoreError> {
+        self.inner.get_blob(id, r, range).await
+    }
+}
+
+#[tokio::test]
+async fn images_cost_one_log_read() {
+    for n in [0usize, 1, 20, 100] {
+        let store = Arc::new(CountingStore::new());
+        store.create(&session()).await.expect("create test-session");
+        let blobs = Blobs::new(store.clone(), session());
+        let mut content = Vec::new();
+        for i in 0..n {
+            let blob = blobs
+                .put(format!("PNG{i}").as_bytes(), "image/png")
+                .await
+                .expect("put image");
+            content.push(Block::Image { blob });
+        }
+        let events = vec![started(1), inbound(2, content)];
+        store
+            .append(&session(), 0, &events)
+            .await
+            .expect("append log");
+        let (mut ctx, _) = model_ctx();
+        ctx.store = store.clone();
+        ctx.log = Arc::new(events);
+        ctx.entry.caps.images = true;
+        let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+            deltas: vec![],
+            response: respond("ok"),
+        }]));
+        ctx.provider = provider.clone();
+        store.reset_reads();
+
+        let result = model(ctx, Effect::CallModel { epoch: 2, upto: 2 }).await;
+        assert!(matches!(result, Input::ModelDone { .. }), "n = {n}");
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1, "n = {n}");
+        assert_eq!(requests[0].images.len(), n, "n = {n}");
+        if n == 0 {
+            assert_eq!(store.reads(), 0, "n = 0: no log read without images");
+        } else {
+            assert_eq!(store.reads(), 1, "n = {n}: the log is read once per call");
+        }
+        assert_eq!(provider.remaining(), 0, "n = {n}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
