@@ -2932,10 +2932,238 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_287",
-          "given": "这张卡的逐条用例写在 issue #287 里",
-          "when": "做 #287 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "command_send_branches_convert_to_input_send",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 command_send_branches_convert_to_input_send",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "command_resume_branches_convert_to_input_resume",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 command_resume_branches_convert_to_input_resume",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "command_cancel_branches_convert_to_input_cancel",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 command_cancel_branches_convert_to_input_cancel",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "update_progress_json_roundtrip",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 update_progress_json_roundtrip",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "update_event_settled_lagged_json_roundtrip",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 update_event_settled_lagged_json_roundtrip",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "local_files_write_rejects_paths_without_parent_or_name",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 local_files_write_rejects_paths_without_parent_or_name",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "local_files_write_over_readonly_directory_hits_make_writable",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 local_files_write_over_readonly_directory_hits_make_writable",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "local_files_metadata_reports_other_kind_for_device",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 local_files_metadata_reports_other_kind_for_device",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_lock_try_exists_error_when_store_dir_is_file",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_lock_try_exists_error_when_store_dir_is_file",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_lock_recover_log_is_directory",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_lock_recover_log_is_directory",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_lock_open_lock_file_is_directory",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_lock_open_lock_file_is_directory",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_lock_readonly_half_line_fails_to_open_for_write",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_lock_readonly_half_line_fails_to_open_for_write",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_create_dir_error",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_create_dir_error",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_append_try_exists_error_when_store_dir_is_file",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_append_try_exists_error_when_store_dir_is_file",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_append_open_error_when_log_readonly",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_append_open_error_when_log_readonly",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_read_log_is_directory",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_read_log_is_directory",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_list_corrupt_first_line",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_list_corrupt_first_line",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_list_first_line_too_long_with_newline",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_list_first_line_too_long_with_newline",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_list_first_line_too_long_without_newline",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_list_first_line_too_long_without_newline",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_log_list_first_line_unreadable",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_log_list_first_line_unreadable",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_blobs_put_try_exists_error_when_store_dir_is_file",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_blobs_put_try_exists_error_when_store_dir_is_file",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_blobs_get_try_exists_error_when_store_dir_is_file",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_blobs_get_try_exists_error_when_store_dir_is_file",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "jsonl_blobs_scan_used_skips_directory_named_like_hash",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 jsonl_blobs_scan_used_skips_directory_named_like_hash",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "instructions_resolve_io_error_is_reported",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 instructions_resolve_io_error_is_reported",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "instructions_metadata_io_error_is_reported",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 instructions_metadata_io_error_is_reported",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "instructions_non_file_metadata_is_skipped",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 instructions_non_file_metadata_is_skipped",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "instructions_read_io_error_is_reported",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 instructions_read_io_error_is_reported",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "list_all_tables_exit_ok",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 list_all_tables_exit_ok",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "run_global_dir_error_is_reported",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 run_global_dir_error_is_reported",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "sessions_list_error_for_file_session_dir",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 sessions_list_error_for_file_session_dir",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "doctor_home_is_file_reports_io_detail",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 doctor_home_is_file_reports_io_detail",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "doctor_sessions_is_file_reports_io_detail",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 doctor_sessions_is_file_reports_io_detail",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "doctor_text_escapes_control_characters_in_paths",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 doctor_text_escapes_control_characters_in_paths",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "doctor_shell_probe_failure_is_reported",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 doctor_shell_probe_failure_is_reported",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "feed_start_waits_for_first_settled_when_running",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 feed_start_waits_for_first_settled_when_running",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "feed_tool_call_ignores_non_tool_blocks",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 feed_tool_call_ignores_non_tool_blocks",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "feed_send_reports_failed_call",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 feed_send_reports_failed_call",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "feed_resume_reports_failed_call",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 feed_resume_reports_failed_call",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
+        },
+        {
+          "name": "feed_cancel_reports_failed_call",
+          "given": "#205 覆盖率盲区（main 30cf3ba 基线的未覆盖行，新 main 8c01d21 复测仍缺）中该测试覆盖的行",
+          "when": "cargo test 跑测试 feed_cancel_reports_failed_call",
+          "then": "通过并覆盖对应未覆盖行；不改源码"
         }
       ],
       "red_cmd": "cargo test -p agent-kernel --all-features --test wire_json",
