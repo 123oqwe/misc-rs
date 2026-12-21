@@ -63,6 +63,8 @@ pub struct Feed {
     approval: BTreeMap<Seq, Vec<Ask>>,
     /// 收到过停止信号没有。
     stopping: bool,
+    /// 这一次等待里收到过停止信号没有。
+    signaled_in_last_wait: bool,
     /// 这次等待里发过的取消：没有、`Graceful`、`Now`。
     cancel_sent: Option<CancelMode>,
     /// 给人看的输出用的打印机（`11-cli.md#human-lines`）。
@@ -103,6 +105,7 @@ impl Feed {
             assistant: BTreeMap::new(),
             approval: BTreeMap::new(),
             stopping: false,
+            signaled_in_last_wait: false,
             cancel_sent: None,
             printer: print::HumanPrinter::new(),
         };
@@ -158,6 +161,11 @@ impl Feed {
         self.stopping
     }
 
+    /// 这一次等待里收到过停止信号没有（`send`、`resume`、`cancel` 开头清零，等 `Settled` 收到信号时置 true）。
+    pub fn signaled_in_last_wait(&self) -> bool {
+        self.signaled_in_last_wait
+    }
+
     /// 往哪儿写：一次性、交互的提示和批准提示都经它写。
     pub fn sink(&mut self) -> &mut Sink {
         &mut self.sink
@@ -166,6 +174,7 @@ impl Feed {
     /// 发一条消息（`Send`，内容是一个 `Text` 块，`text` 原样；`request_id` 是 `None`），再按 `11-cli.md#updates` 的等法读到
     /// 这条命令对应的那条 `Settled`，返回它的状态。被拒、出错、停止信号同 `resume`。
     pub async fn send(&mut self, text: &str) -> Result<Status, Failure> {
+        self.signaled_in_last_wait = false;
         let inbound = InboundDraft {
             origin: Origin::User,
             content: vec![Block::Text {
@@ -186,6 +195,7 @@ impl Feed {
     /// 发 `Resume{cause}`，再按 `11-cli.md#updates` 的等法读到这条命令对应的那条 `Settled`，返回它的状态；被拒、出错、
     /// 停止信号同 `send`。
     pub async fn resume(&mut self, cause: ResumeCause) -> Result<Status, Failure> {
+        self.signaled_in_last_wait = false;
         match self.session.resume(cause).await {
             Ok(seq) => {
                 self.target = seq;
@@ -199,6 +209,7 @@ impl Feed {
     /// 发 `Cancel{mode}`，再按 `11-cli.md#updates` 的等法读到这条命令对应的那条 `Settled`，返回它的状态；被拒、出错、
     /// 停止信号同 `send`。
     pub async fn cancel(&mut self, mode: CancelMode) -> Result<Status, Failure> {
+        self.signaled_in_last_wait = false;
         match self.session.cancel(mode).await {
             Ok(seq) => {
                 self.target = seq;
@@ -368,8 +379,9 @@ impl Feed {
                     }
                 };
                 tokio::select! {
-                    u = update => WaitItem::Update(Box::new(u)),
+                    biased;
                     s = signal => WaitItem::Signal(s),
+                    u = update => WaitItem::Update(Box::new(u)),
                 }
             };
             match item {
@@ -415,6 +427,7 @@ impl Feed {
                 },
                 WaitItem::Signal(Ok(signal)) => {
                     self.stopping = true;
+                    self.signaled_in_last_wait = true;
                     self.handle_signal(signal).await?;
                 }
                 WaitItem::Signal(Err(_)) => {

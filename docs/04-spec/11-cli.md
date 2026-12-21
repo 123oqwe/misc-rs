@@ -1617,6 +1617,7 @@ pub fn reject(reject: &Reject, id: &SessionId, status: &Status) -> Failure {
 | 异步运行时建不了 | `openagent: cannot start the async runtime: <io 错误>` | 1 | `run.rs` |
 | 停止信号登记不了 | `openagent: cannot listen for stop signals: <io 错误>` | 1 | `Feed::start` |
 | 交互里读到的不是 UTF-8 | `openagent: input is not valid UTF-8`（不退出） | 无 | `interactive.rs` |
+| 交互里读 stdin 出错 | `openagent: cannot read input: <io 错误>` | 1 | `interactive.rs` |
 
 - `<io 错误>` 是 `std::io::Error` 的 `to_string()`。
 - 配置错误的三行就是 `06-registry-config.md#errors` 那张表的原文前面加 `openagent: `。`doctor` 的 `config`、`profile` 两项把同样的原文放在说明一栏里，不加 `openagent: `（{#doctor-config}）。

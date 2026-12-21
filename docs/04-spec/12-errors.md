@@ -344,6 +344,7 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | 异步运行时建不了 | `openagent: cannot start the async runtime: <io 错误>` | 1 |
 | 停止信号登记不了 | `openagent: cannot listen for stop signals: <io 错误>` | 1 |
 | 交互里读到的不是 UTF-8 | `openagent: input is not valid UTF-8`（不退出） | 无 |
+| 交互里读 stdin 出错 | `openagent: cannot read input: <io 错误>` | 1 |
 | Phase 0 的包里还没做的命令 | `openagent: this command is not available in this build yet (available: --version, --help, doctor)`（`run.rs` 的 `NOT_IN_THIS_BUILD`，门槛 G1 之前删掉） | 1 |
 
 ### 7.3 运行时和命令被拒 {#exit-runtime}
