@@ -683,7 +683,7 @@ async fn append_depth_boundary() {
         let log = log_file(&sessions, &id);
         let before = fs::read(&log).expect("read the log bytes");
         let event = message_event(1, nested_args(depth));
-        match store.append(&id, 0, &[event.clone()]).await {
+        match store.append(&id, 0, std::slice::from_ref(&event)).await {
             Ok(()) => {
                 let back = store.read(&id, 1).await.expect("read");
                 assert_eq!(
@@ -769,7 +769,7 @@ async fn deep_object_roundtrips() {
     store.append(&s1, 0, &[e1()]).await.expect("append e1");
     let deep = message_event(2, nested_args(99));
     store
-        .append(&s1, 1, &[deep.clone()])
+        .append(&s1, 1, std::slice::from_ref(&deep))
         .await
         .expect("99 nested layers fit");
     assert_eq!(
