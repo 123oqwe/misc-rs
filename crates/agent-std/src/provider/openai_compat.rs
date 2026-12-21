@@ -174,6 +174,15 @@ fn check_options(options: &BTreeMap<String, Json>) -> Result<(), ModelError> {
             });
         }
     }
+    if let Some(n) = options.get("n") {
+        if n.as_u64() != Some(1) {
+            return Err(ModelError {
+                class: FailClass::Invalid,
+                message: "options key n must be 1: only one candidate is supported".to_string(),
+                usage: None,
+            });
+        }
+    }
     Ok(())
 }
 #[derive(Clone)]

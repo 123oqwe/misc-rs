@@ -31,7 +31,7 @@
 | I10 | 落了 `Suspended` 或 `Ended` 之后、`Resumed` 之前，不发新的 `Prepare`、`CallModel`、`Gate`、`Exec` | `crates/agent-kernel/tests/sim.rs` · `sim_fixed_seeds`（用例 `I10`）；`crates/agent-kernel/tests/decide_cancel.rs` · `cancel_graceful`、`cancel_now`、`cancel_end`；`crates/agent-kernel/tests/decide_model.rs` · `model_done`（T3.paused）；`crates/agent-kernel/tests/decide_tool_done.rs` · `tool_done`（T7.stopped） | 模拟；向量 | 1 | P1-K14、P1-K08、P1-K04、P1-K07 |
 | I11 | `Compacted.upto` 一定是当时的合法切点 | `crates/agent-kernel/tests/sim.rs` · `sim_fixed_seeds`（用例 `I11`）；`crates/agent-kernel/tests/decide_prepared.rs` · `prepared`（T2.bad_cut） | 模拟；向量 | 1 | P1-K14、P1-K03 |
 | I12 | 发给模型的视图不以助手消息结尾，也没有“有调用没结果”的助手消息 | `crates/agent-kernel/tests/sim.rs` · `sim_fixed_seeds`（用例 `I7、I9、I12`）；`crates/agent-kernel/tests/view.rs` · `view` | 模拟；向量 | 1 | P1-K14、P1-K11 |
-| I13 | 不卡死：只等在途的回报，有限步内停稳 | `crates/agent-kernel/tests/sim.rs` · `sim_fixed_seeds`（用例 `I13`） | 模拟 | 1 | P1-K14 |
+| I13 | 不卡死：没有死锁；只等在途的回报时，设了步数上限就在有限步内停稳；只设花费上限时，每一步都记到正的花费才保证停稳；两个都没设时，停不停取决于模型 | `crates/agent-kernel/tests/sim.rs` · `sim_fixed_seeds`（用例 `I13`） | 模拟 | 1 | P1-K14 |
 | I14 | 会话没 `Ended` 时，每个带用量的回报恰好落一条 `Usage` | `crates/agent-kernel/tests/sim.rs` · `sim_fixed_seeds`（用例 `I14`）；`crates/agent-kernel/tests/table.rs` · `stale_usage`（`vectors/u_stale_usage.json`）；`crates/agent-kernel/tests/golden_log.rs` · `stale_usage` | 模拟；向量；golden | 1 | P1-K14、P1-K13、P1-X01 |
 
 ### 1.2 运行时、存储、命令行的规矩 {#lights-runtime}

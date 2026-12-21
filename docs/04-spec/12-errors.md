@@ -344,6 +344,7 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | 异步运行时建不了 | `openagent: cannot start the async runtime: <io 错误>` | 1 |
 | 停止信号登记不了 | `openagent: cannot listen for stop signals: <io 错误>` | 1 |
 | 交互里读到的不是 UTF-8 | `openagent: input is not valid UTF-8`（不退出） | 无 |
+| 交互里读 stdin 出错 | `openagent: cannot read input: <io 错误>` | 1 |
 | Phase 0 的包里还没做的命令 | `openagent: this command is not available in this build yet (available: --version, --help, doctor)`（`run.rs` 的 `NOT_IN_THIS_BUILD`，门槛 G1 之前删掉） | 1 |
 
 ### 7.3 运行时和命令被拒 {#exit-runtime}
@@ -426,6 +427,8 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | 读不到密钥 | `Auth` | `cannot read the API key: <SecretError.message>` | `07-std-providers.md#providers-flow` |
 | 读不到 `compat.headers` 里的秘密 | `Auth` | `cannot read the value of header <头名>: <SecretError.message>` | `07-std-providers.md#providers-flow` |
 | `options` 想盖 Provider 自己写的键 | `Invalid` | `options key <键> is set by the provider and cannot be overridden` | `07-std-providers.md#providers-flow` |
+| `options` 里 `n` 不是 1 | `Invalid` | `options key n must be 1: only one candidate is supported` | `07-std-providers.md#providers-flow` |
+| 流里有第二个候选 | `Invalid` | `the stream has more than one candidate: choice index <i> is not supported` | `07-std-providers.md#openai-stream` |
 | 建不出 HTTP 客户端 | `Invalid` | `cannot create the HTTP client: <reqwest 的错误>. <NO_ROOT_CERTS_HINT>` | `07-std-providers.md#http-rules` |
 | 连不上、发请求出错 | `Transient` | `connection failed: <reqwest 的错误>` | `07-std-providers.md#http-rules` |
 | 等响应头超时 | `Transient` | `no response headers within <headers_ms> ms` | `07-std-providers.md#http-rules` |

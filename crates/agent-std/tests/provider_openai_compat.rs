@@ -902,3 +902,41 @@ async fn cancel_during_retryable_error_body() {
     assert_eq!(server.requests().len(), 1);
     server.stop().assert_script_exactly_used();
 }
+
+#[tokio::test]
+async fn n_must_be_one() {
+    for n in [2, 0] {
+        let server = FakeModelServer::start(vec![]).unwrap();
+        let mut entry = entry_of("doc_openai_compat_text");
+        entry.options.insert("n".to_string(), json!(n));
+        let (req, _log) = request(entry, &server.base_url());
+
+        let error = OpenAiCompat::new()
+            .stream(req, CancelSource::new().token())
+            .await
+            .unwrap_err();
+        assert_eq!(error.class, FailClass::Invalid, "n = {n}");
+        assert_eq!(
+            error.message,
+            "options key n must be 1: only one candidate is supported"
+        );
+        assert!(error.usage.is_none());
+        assert!(server.requests().is_empty());
+        server.stop().assert_script_exactly_used();
+    }
+
+    let expected = exp("doc_openai_compat_text");
+    let text = sse("doc_openai_compat_text");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let mut entry = entry_of("doc_openai_compat_text");
+    entry.options.insert("n".to_string(), json!(1));
+    let (req, _log) = request(entry, &server.base_url());
+    let result = OpenAiCompat::new()
+        .stream(req, CancelSource::new().token())
+        .await;
+    assert_eq!(serde_json::to_value(&result).unwrap(), expected["result"]);
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["n"], 1);
+    server.stop().assert_script_exactly_used();
+}

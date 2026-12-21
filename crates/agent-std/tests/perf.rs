@@ -152,6 +152,7 @@ async fn store_list_vs_log_size() {
     if std::env::var_os("OA_PERF").is_none() {
         return;
     }
+    let mut bests = Vec::new();
     for each in [10usize, 2000] {
         let temp = TempDir::new("list");
         let dir = os::real_path(&temp.path).expect("real path");
@@ -176,12 +177,19 @@ async fn store_list_vs_log_size() {
                 assert!(metas.iter().any(|meta| meta.id.0 == id), "missing {id}");
             }
         }
+        let best_ms = ms(best);
+        bests.push(best_ms);
         println!(
-            "PERF store.list sessions=100 events_each={each} total_mb={:.1} best_ms={:.1}",
+            "PERF store.list sessions=100 events_each={each} total_mb={:.1} best_ms={best_ms:.1}",
             bytes as f64 / 1e6,
-            ms(best)
         );
     }
+    assert!(
+        bests[1] / bests[0] < 3.0,
+        "2000-event list {:.1} ms should stay under 3x 10-event list {:.1} ms",
+        bests[1],
+        bests[0]
+    );
 }
 
 async fn read_case(events: usize) {

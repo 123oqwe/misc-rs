@@ -1337,10 +1337,16 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_207",
-     "given": "这张卡的逐条用例写在 issue #207 里",
-     "when": "做 #207 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "list_ignores_corrupt_later_line",
+     "given": "JsonlStore::new(<T>/sessions, 16777216, 1073741824)，create(s1)；log_file(<T>/sessions, s1) 写第一行 encode_line(1, &[started(\"s1\", 7)]) 再接 xyz\\n",
+     "when": "store.list().await；再 store.read(&s1, 1).await",
+     "then": "list 是 Ok，恰好列出 s1（started_at_ms = 7，不因第二行坏报错）；read 仍是 Err(StoreError::Corrupt{message})，message 以 session s1: line 2 is not a valid log line: 开头"
+    },
+    {
+     "name": "file_name_and_session_id_mismatch",
+     "given": "create(&a)（a = SessionId(\"a\")）；fs::write(log_file(&sessions, &a), encode_line(1, &[started(\"b\", 1)]))",
+     "when": "store.read(&a, 1).await；store.read(&a, 2).await；再 store.list().await",
+     "then": "两次 read 都是 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})（第二条证明核对在按 from 过滤之前）；list 是 Ok 时没有任何 meta.id == SessionId(\"b\")，或 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})，别的 Err 失败"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test store_jsonl",
@@ -1438,10 +1444,16 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_210",
-     "given": "这张卡的逐条用例写在 issue #210 里",
-     "when": "做 #210 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "overwrite_keeps_hard_link_readonly",
+     "given": "`os_env_local_files.rs`：临时目录（`os::real_path` 过）下的 a.txt 内容 `old`、权限设成只读，用 `std::fs::hard_link` 建 b.txt 指到 a.txt；`LocalEnv` 的根是临时目录",
+     "when": "`env.resolve(\"a.txt\", Access::Write)` 之后 `env.write(&p, b\"new\")`",
+     "then": "write 成功；a.txt 内容是 `new` 且仍是只读；b.txt 仍是只读、内容仍是 `old`；最后把 a.txt、b.txt 的权限恢复成原来的权限好删临时目录；修之前 Windows 上 b.txt 不再只读"
+    },
+    {
+     "name": "long_skill_path_loaded",
+     "given": "`os_config_skills.rs`：`os::real_path` 过的临时目录下 `home/.open-agent/skills`，往下多套几层目录让 skills 目录全路径 200 到 250 个字符；里面一个 55 到 60 个字符、只用小写字母和连字符的 skill 目录，`SKILL.md` 的 `name` 和目录名相同，全路径超过 260 个字符",
+     "when": "`load(&[layer(Layer::Global, &g)], None)`",
+     "then": "这个 skill 被加载（`config.skills.names()` 是它的名字）；`config.warnings` 里没有 `links outside`；修之前 Windows 上 SKILL.md 的长路径带 `\\\\?\\` 前缀、skills 目录不带，被当成 links outside 跳过"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test os_env_local_files --test os_config_skills",

@@ -56,7 +56,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -226,6 +226,42 @@ pub fn real_path_or_new(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(real)
+}
+
+/// 一条真实路径在不在另一个真实路径下面（`config/loader.rs` 查 SKILL.md 有没有指向 skills 目录外）：`path` 等于 `base`
+/// 或在它下面。Windows 上 `real_path` 对能写成普通路径的去掉 `\\?\` 前缀、对长路径（整个路径超过 260 个字符）留着，
+/// 同一棵树里的两条真实路径前缀可能不一样，`Path::starts_with` 会把它们判成不同的盘；这里按分量比，前缀只差
+/// `\\?\`（`VerbatimDisk` 对 `Disk`、`VerbatimUNC` 对 `UNC`）算一样。分量用 `Component::as_os_str()` 比，不转成
+/// 字符串，带非法 Unicode 的名字不会因为替换字符而被当成同一个。
+pub fn path_starts_with(path: &Path, base: &Path) -> bool {
+    let mut path_parts = path.components();
+    base.components().all(|base_part| match path_parts.next() {
+        Some(path_part) => same_component(path_part, base_part),
+        None => false,
+    })
+}
+
+/// 两个分量是不是同一个：前缀允许一边带 `\\?\`、另一边不带，其余原样比 `OsStr`。
+fn same_component(path: Component<'_>, base: Component<'_>) -> bool {
+    match (path, base) {
+        (Component::Prefix(path_prefix), Component::Prefix(base_prefix)) => {
+            same_prefix(path_prefix.kind(), base_prefix.kind())
+        }
+        (Component::Prefix(_), _) | (_, Component::Prefix(_)) => false,
+        _ => path.as_os_str() == base.as_os_str(),
+    }
+}
+
+fn same_prefix(path: Prefix<'_>, base: Prefix<'_>) -> bool {
+    match (path, base) {
+        (Prefix::VerbatimDisk(path_drive), Prefix::Disk(base_drive))
+        | (Prefix::Disk(path_drive), Prefix::VerbatimDisk(base_drive)) => path_drive == base_drive,
+        (Prefix::VerbatimUNC(path_server, path_share), Prefix::UNC(base_server, base_share))
+        | (Prefix::UNC(path_server, path_share), Prefix::VerbatimUNC(base_server, base_share)) => {
+            path_server == base_server && path_share == base_share
+        }
+        _ => path == base,
+    }
 }
 
 /// Windows 上会话的根目录（或只读根）不能用。
@@ -1156,14 +1192,15 @@ Store 把 `Err(s)` 换成 `Corrupt{message: "session <id>: <s>"}`。
 `read(store, id, from)`
 1. {#jsonl-ids} 第 1 条；`tokio::fs::read` 整个日志，不存在 → `NotFound{id}`。
 2. `scan`；`Err(s)` → `Corrupt{message: "session <id>: <s>"}`。半行不算数，也不截（读的人不拿锁）。
-3. 留下 `seq >= from` 的事件（`from` 是 0 或 1 都是从头）。
-4. 版本闸（S6）：留下的事件按顺序，第一条 `v > agent_runtime::LOG_VERSION` 的 → `UnsupportedLogVersion{v}`。
-5. 返回。
+3. 第一条事件是 `SessionStarted` 时核对会话 ID：`session` 和文件名里的编号不一致 → `Corrupt{message: "session <id>: first event is for session <事件里的编号>"}`；第一条不是 `SessionStarted` 不核对。核对在按 `from` 过滤之前做。
+4. 留下 `seq >= from` 的事件（`from` 是 0 或 1 都是从头）。
+5. 版本闸（S6）：留下的事件按顺序，第一条 `v > agent_runtime::LOG_VERSION` 的 → `UnsupportedLogVersion{v}`。
+6. 返回。
 
 `list(store)`
 1. `tokio::fs::read_dir(&store.dir)`；目录不存在 → `Ok(空列表)`。
 2. 每一项：名字不是合法 UTF-8、不以 `.jsonl` 结尾、去掉后缀后 `is_session_id` 为假的，跳过。
-3. 读文件、`scan`；`Err(s)` → `Corrupt{message: "session <id>: <s>"}`。没有事件的跳过。
+3. 打开日志只读到第一个换行（最多 1048576 字节，超了 → `Corrupt{message: "session <id>: first line is longer than 1048576 bytes"}`），用 `scan` 对第一行的规则解析这一行：文件是空的、或者第一行还没写完（没有换行）→ 跳过不列；第一行不合法 → `Corrupt{message: "session <id>: <s>"}`；第一条是 `SessionStarted` 时核对会话 ID，和文件名不一致 → `Corrupt{message: "session <id>: first event is for session <事件里的编号>"}`；后面的行坏了 `list` 不再发现，照常列出，由 `read` 报。
 4. 第一条用 `SessionMeta::from_first_event`；`None` → `Corrupt{message: "session <id>: first event is not SessionStarted"}`（和 `MemStore` 同一句）。
 5. 按 `(started_at_ms, id)` 升序返回。
 

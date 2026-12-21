@@ -11,7 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -181,6 +181,42 @@ pub fn real_path_or_new(path: &Path) -> io::Result<PathBuf> {
         }
     }
     Ok(real)
+}
+
+/// 一条真实路径在不在另一个真实路径下面（`config/loader.rs` 查 SKILL.md 有没有指向 skills 目录外）：`path` 等于 `base`
+/// 或在它下面。Windows 上 `real_path` 对能写成普通路径的去掉 `\\?\` 前缀、对长路径（整个路径超过 260 个字符）留着，
+/// 同一棵树里的两条真实路径前缀可能不一样，`Path::starts_with` 会把它们判成不同的盘；这里按分量比，前缀只差
+/// `\\?\`（`VerbatimDisk` 对 `Disk`、`VerbatimUNC` 对 `UNC`）算一样。分量用 `Component::as_os_str()` 比，不转成
+/// 字符串，带非法 Unicode 的名字不会因为替换字符而被当成同一个。
+pub fn path_starts_with(path: &Path, base: &Path) -> bool {
+    let mut path_parts = path.components();
+    base.components().all(|base_part| match path_parts.next() {
+        Some(path_part) => same_component(path_part, base_part),
+        None => false,
+    })
+}
+
+/// 两个分量是不是同一个：前缀允许一边带 `\\?\`、另一边不带，其余原样比 `OsStr`。
+fn same_component(path: Component<'_>, base: Component<'_>) -> bool {
+    match (path, base) {
+        (Component::Prefix(path_prefix), Component::Prefix(base_prefix)) => {
+            same_prefix(path_prefix.kind(), base_prefix.kind())
+        }
+        (Component::Prefix(_), _) | (_, Component::Prefix(_)) => false,
+        _ => path.as_os_str() == base.as_os_str(),
+    }
+}
+
+fn same_prefix(path: Prefix<'_>, base: Prefix<'_>) -> bool {
+    match (path, base) {
+        (Prefix::VerbatimDisk(path_drive), Prefix::Disk(base_drive))
+        | (Prefix::Disk(path_drive), Prefix::VerbatimDisk(base_drive)) => path_drive == base_drive,
+        (Prefix::VerbatimUNC(path_server, path_share), Prefix::UNC(base_server, base_share))
+        | (Prefix::UNC(path_server, path_share), Prefix::VerbatimUNC(base_server, base_share)) => {
+            path_server == base_server && path_share == base_share
+        }
+        _ => path == base,
+    }
 }
 
 /// Windows 上会话的根目录（或只读根）不能用。
