@@ -117,18 +117,21 @@ impl Server {
 
 impl Process {
     /// await 关掉这个进程（D4）：关 stdin，最多等 `SHUTDOWN_WAIT_MS` 毫秒等 exec 任务结束，到时间还没完就取消。
+    /// 关闭中途 future 被丢掉时，`Drop` 还拿着 exec 句柄和取消源，照原来的兜底接着关。
     pub async fn close(mut self) {
         self.conn.close_stdin();
-        let Some(exec) = self.exec.take() else {
-            return;
+        let limit = Duration::from_millis(SHUTDOWN_WAIT_MS);
+        let finished = match self.exec.as_mut() {
+            Some(exec) => tokio::time::timeout(limit, exec).await,
+            None => return,
         };
-        let cancel = self.cancel.take();
-        let finished = tokio::time::timeout(Duration::from_millis(SHUTDOWN_WAIT_MS), exec).await;
         if finished.is_err() {
-            if let Some(cancel) = cancel {
+            if let Some(cancel) = self.cancel.as_ref() {
                 cancel.cancel();
             }
         }
+        self.exec = None;
+        self.cancel = None;
     }
 }
 

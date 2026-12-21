@@ -110,13 +110,14 @@ fn doctor_closes_mcp_server_with_eof_hook() {
     let marker = os::real_path(&dirs.work)
         .expect("real work")
         .join("closed.marker");
-    let script = format!(
-        "{} {}; echo done > {}",
+    let script = "\"$1\" \"$2\"; echo done > \"$3\"";
+    let config = format!(
+        "[mcp.x]\ncommand = \"sh\"\nargs = ['-c', '{}', 'sh', '{}', '{}', '{}']\n",
+        script,
         python.display(),
         fixture.display(),
         marker.display()
     );
-    let config = format!("[mcp.x]\ncommand = \"sh\"\nargs = ['-c', '{}']\n", script);
     std::fs::write(dirs.home.join("config.toml"), config).expect("write config.toml");
 
     let output = doctor(&dirs);
