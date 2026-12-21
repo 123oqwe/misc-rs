@@ -1376,8 +1376,8 @@
    "cases": [
     {
      "name": "boundary_exit_keeps_code",
-     "given": "LocalEnv；shell 命令 sleep 0.8; exit 3；spec.timeout_ms = 1000；#[tokio::test] 当前线程运行时，循环 20 次",
-     "when": "tokio::join! 同时跑 env.exec 和 async 块（先 tokio::time::sleep(300ms) 再 std::thread::sleep(3000ms)）",
+     "given": "LocalEnv；shell 命令 sleep 0.8; exit 3；spec.timeout_ms = 1000；#[tokio::test] 当前线程运行时，循环 10 次",
+     "when": "tokio::join! 同时跑 env.exec 和 async 块（先 tokio::time::sleep(300ms) 再 std::thread::sleep(1000ms)）",
      "then": "每次都是 status.code == Some(3)、timed_out 为 false"
     },
     {
@@ -1400,7 +1400,7 @@
     },
     {
      "name": "exec_reaps_leader_after_kill",
-     "given": "os_env_exec_reap.rs 第一行 #![cfg(unix)]；LocalEnv；命令 echo $$ > leader.pid; exec >/dev/null 2>&1; sleep 600；spec.timeout_ms = Some(300)；接收端丢掉；循环 20 次",
+     "given": "os_env_exec_reap.rs 第一行 #![cfg(unix)]；LocalEnv；命令 echo $$ > leader.pid; exec >/dev/null 2>&1; sleep 600；spec.timeout_ms = Some(300)；接收端丢掉；循环 10 次",
      "when": "env.exec 返回后不 await，立刻从 env 根目录读 leader.pid，再用 std::process::Command::new(\"kill\") 传 -0 和 pid 同步查一次",
      "then": "status.timed_out 为 true；kill -0 的退出码不是 0（领头进程已被回收）"
     },

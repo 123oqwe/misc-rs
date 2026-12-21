@@ -1746,7 +1746,7 @@ pub(crate) async fn exec(
 3. 环境变量：`std::env::vars_os()` 里名字是合法 UTF-8、且 `os::env_allowed(名字, <env.pass_env 加 spec.pass_env>)` 为真的，原样传；别的一律不传（先清空再设）。
 4. `os_spawn::spawn_tree(程序, 参数, 目录, 环境变量)`；出错 → `Spawn{message: "<程序的 os::display_path>: <io::Error 的 to_string()>"}`。
 5. 标准输入：`spec.stdin` 是 `None` → 立刻关掉子进程的 stdin（空输入）。是 `Some(rx)` → 另起一个任务，把收到的每段 `write_all` 加 `flush` 进 stdin；`rx` 关了（发送端都丢了）就关 stdin；写失败就停。
-6. 同时做下面几件事（`tokio::select!` 循环，`biased`：取消和截止时间那两支排在前面），直到领头的进程结束或被杀：
+6. 同时做下面几件事（`tokio::select!` 循环，`biased`：取消和截止时间那两支排在前面），直到领头的进程结束或被杀（`spec.timeout_ms` 是 `Some(t)` 时，截止时间在起进程前算一次 `Instant::now() + t 毫秒`，收到输出不重置它）：
    - 读 stdout、stderr，每次最多 8192 字节。读到的一段交给 `out.output(Stdout 或 Stderr, 这段)`（满了就等），同时等取消和截止时间：交给接收方了、取消到了、截止时间到了，哪一边先到按哪一边；这段不论哪一边先到都进采集（等发送被打断时只是不再交给接收方）。
    - 等领头的进程（`ProcessTree::wait_leader`，只等它，不等整组）。
    - 截止时间或取消到了（不论是在等的哪一支里到的，数据块那一支也算）：先对领头进程做一次非阻塞的 `try_wait`（`wait_leader` 加 0 毫秒超时）。已经退出 → 用它的真实退出码，`timed_out` 和 `cancelled` 都是 false；还没退出 → 记下是 `timed_out` 还是 `cancelled`，`kill_tree()`，结束循环。
