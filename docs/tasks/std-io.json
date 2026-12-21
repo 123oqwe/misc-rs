@@ -1346,7 +1346,7 @@
      "name": "file_name_and_session_id_mismatch",
      "given": "create(&a)（a = SessionId(\"a\")）；fs::write(log_file(&sessions, &a), encode_line(1, &[started(\"b\", 1)]))",
      "when": "store.read(&a, 1).await；再 store.list().await",
-     "then": "read 是 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})；list 是 Ok 时没有任何 meta.id == SessionId(\"b\")，是 Err(StoreError::Corrupt{..}) 也通过，别的 Err 失败"
+     "then": "read 是 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})；list 是 Ok 时没有任何 meta.id == SessionId(\"b\")，或 Err(StoreError::Corrupt{message: \"session a: first event is for session b\"})，别的 Err 失败"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test store_jsonl",
