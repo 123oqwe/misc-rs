@@ -1607,7 +1607,7 @@ G1 不冻结。
 - `oneshot::run` 等 `-p` 那条消息的结果，`cancel` 是测试从另一个句柄发的，不算 `Feed` 自己的命令。`Feed` 等结果照这条规矩（原话同 `11-cli.md#updates`），所以拿到的是 `cancel` 之后停下的状态：
   - 等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。
   - 等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。
-  - `Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。
+  - `Lagged{resume_from}`：丢掉旧流，从 `resume_from` 重新订阅，见过的最大 seq 取大（新订阅的 `head()` 一定不小于接受点）；先看新订阅的 `settled()`：`Some(状态)` → 结果就是它；是 `None` → 回到上面接着读（处理过的 seq 跳过），读到的第一条 `Settled` 就是结果。
 - 只在 Unix 上另有 `tests/os_a2_stop_resume.rs`（{#test-conventions} 第 2 条）：第一段换成真程序加真信号。起 `openagent -p "start" --session-id a2`，等服务器收到 1 个请求，用 `std::process::Command::new("kill").args(["-INT", &child.id().to_string()])` 发 SIGINT（`11-cli.md` 第 6 节：`Interrupt` → `cancel(Now)`；这是直接起 `kill` 程序，不经 shell，{#test-conventions} 第 6 条管的是 shell 命令；Rust 标准库没有发 SIGINT 的安全接口，`Child::kill()` 发的是 SIGKILL），子进程退出码 6；第二段和 `a2_stop_resume.rs` 一样。
 - 期望：
   1. 停下后状态是 `Interrupted{cause: Cancelled}`；`a2_stop_resume.rs` 里 `oneshot::run` 返回 `Exit::Interrupted`（退出码 6），`os_a2_stop_resume.rs` 里子进程退出码 6。

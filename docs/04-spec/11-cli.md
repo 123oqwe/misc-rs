@@ -732,7 +732,7 @@ impl Feed {
 
 - 等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。
 - 等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。
-- `Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。
+- `Lagged{resume_from}`：丢掉旧流，从 `resume_from` 重新订阅，见过的最大 seq 取大（新订阅的 `head()` 一定不小于接受点）；先看新订阅的 `settled()`：`Some(状态)` → 结果就是它；是 `None` → 回到上面接着读（处理过的 seq 跳过），读到的第一条 `Settled` 就是结果。
 
 为什么不能只等“发完命令之后的下一条 `Settled`”：`Settled` 不带归属，命令之外的输入也会引出它。扩展的工具在会话空闲时用留下的出口 `emit`，会话接受它、落一条 `Custom`、停稳了再发一条 `Settled`；`Feed` 那时不在读，这条 `Settled` 留在流里，下一条命令一读就读到它，会把上一轮的状态当成这一轮的结果。收到停止信号时 `Feed` 自己发的 `cancel` 被接受，也会让流里多出一条 `Settled`。接受点之后才落盘的事件都在这条命令被接受之后，所以“见过的最大 seq 不小于接受点”之前读到的 `Settled` 都属于更早的输入。一条事件都没落的命令，接受点就是它被接受之前最后一条事件的 seq，可能拿到它被接受之前的那条 `Settled`：那时状态没变（状态只由事件决定），结果一样。来龙去脉见 `05-runtime-driver.md#wait`。
 
@@ -773,12 +773,12 @@ impl Feed {
    - 流断了：照“流断了”。
    - 停止信号：照 {#signals-rules} 发 `cancel`。返回 `Ok(seq)` → `target = max(target, seq)`；被拒 → `target` 不变，不打印；接着读。
 
-`Lagged{resume_from}`（订阅方太慢，丢了更新）。四步：
+`Lagged{resume_from}`（订阅方太慢，丢了更新）。照 `05-runtime-driver.md#wait` 第 4 步：
 
-1. 丢掉旧的流，`stream = session.subscribe(resume_from)`；`seen = max(seen, stream.head())`。
-2. 读，直到 `max >= stream.head()`：事件照“处理一条事件”（seq 处理过的丢掉）；`Progress` 照打印；又来 `Lagged` 就从第 1 步再来。
-3. 在等一条命令时，这时 `seen >= target` 一定成立（新订阅的 `head()` 不小于接受点）。`stream.settled()` 是 `Some(s)` → 结果就是 `s`（丢掉的更新里就有那条 `Settled`）：当作收到了 `Settled{status: s}`，照“等停稳”第 3 步 `seen >= target` 那一条处理（`sink.json` 时打印 `Settled{status: s}` 这一行）。在 `start` 里：回到 `start` 第 4 步。
-4. 是 `None` → 回到“等停稳”第 3 步接着读：下一条 `Settled` 就是结果。
+1. 丢掉旧的流，`stream = session.subscribe(resume_from)`；`seen = max(seen, stream.head())`；在等一条命令时，这时 `seen >= target` 一定成立（新订阅的 `head()` 不小于接受点）。
+2. 先看 `stream.settled()`：是 `Some(s)`，在等一条命令时，结果就是 `s`（丢掉的更新里就有那条 `Settled`）：当作收到了 `Settled{status: s}`，照“等停稳”第 3 步 `seen >= target` 那一条处理（`sink.json` 时打印 `Settled{status: s}` 这一行）。在 `start` 里：回到 `start` 第 4 步。
+3. 是 `None` → 回到“等停稳”第 3 步接着读：事件照“处理一条事件”（seq 处理过的丢掉）；`Progress` 照打印；又来 `Lagged` 就从第 1 步再来；读到的第一条 `Settled` 就是结果。
+4. 补读时读到 `Err(Stopped{..})`（驱动已停，新流没有补发的事件）：`stream.settled()` 是 `Some(s)` → 照第 2 步处理；是 `None` → 照“流断了”处理。
 
 不用 `Session::status` 判断停没停稳：它和订阅不是同一时刻取的，也说明不了还欠不欠一条 `Settled`（给暂停着的会话发消息，状态一直是 `Suspended{Paused}`，之后照样有一条 `Settled`）。
 
@@ -1329,6 +1329,17 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 - 转义：打印的文字里，除了 `\n`、`\t`，每个控制字符（`char::is_control`）换成它的 `escape_default()`（`\u{1b}` 写成 `\u{1b}` 这 8 个字符）。模型的回答里带终端控制码也不会到终端上。
 - `[tool`、`[result`、`[error` 开头的这几行里，`<args>`、`<message>`、第一行文字里的 `\n`、`\t` 也转义，保证一行：这些地方用 `agent_cli::one_line`（{#cli-lib}）。
 - 紧凑 JSON：`serde_json::to_string(args)`。
+
+`HumanPrinter`（非 `--json` 的 `Feed` 用它；`print(update) -> Option<String>` 返回要写的文字）：把已经显示的增量记成前缀，`AssistantMessage` 到了补全正文，增量通道落后丢了增量时屏幕上也不少字。
+
+- `new()` 造一个，前缀是空串。
+- 收到非 thinking 的 `ModelDelta{text}`：`text` 不空时把 `text` 追加进前缀，返回 `human` 的同一段文字（`human_text(text)`）；空串和 thinking 的返回 `None`，不加前缀。
+- 收到 `AssistantMessage{content}`：完整文字是 `content` 里所有 `Text` 块的 `text` 按顺序直接拼起来。
+  - 前缀是完整文字的开头：返回 `human_text(完整文字去掉前缀的部分)`，有 `Text` 块时再接一个 `\n`，再接每个 `ToolCall` 的 `[tool` 行（同 `human`）。
+  - 对不上（增量丢过，或顺序乱了）：返回 `\n[full text]\n`，接 `human_text(完整文字)`，接 `\n`，再接每个 `ToolCall` 的 `[tool` 行。
+  - 处理完清空前缀。
+- 别的更新照 `human` 返回。
+- 屏幕上的字是这一路返回的字符串按顺序拼起来；零增量时也打出完整正文。
 
 ### 5.2 `approval_prompt(call, name, args, reason)` {#approval-prompt}
 
