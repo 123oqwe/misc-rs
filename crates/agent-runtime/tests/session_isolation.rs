@@ -21,8 +21,8 @@ use agent_runtime::{
     EnvError, Event, EventBody, InboundDraft, Json, KeyRef, Labels, Limits, ModelEntry, ModelError,
     ModelRequest, ModelResponse, Names, Origin, Overrides, Price, Provider, Registry, ResultStatus,
     ResumeCause, Runtime, RuntimeError, RuntimeOptions, RuntimeParts, SecretError, Secrets, Seq,
-    SessionConfig, SessionId, SessionMeta, Source, Status, StopCause, StopReason, Store, StoreError,
-    SuspendKind, SuspendReason, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec,
+    SessionConfig, SessionId, SessionMeta, Source, Status, StopCause, StopReason, Store,
+    StoreError, SuspendKind, SuspendReason, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec,
     TruncateLimits, Update, Usage, Verdict, WriterLock,
 };
 
@@ -990,7 +990,9 @@ async fn iso08_reopen_resend_same_request_no_rerun() {
     let rt2 = build_runtime(registry2, default_models(), Arc::new(FakeClock::new(1000)));
     let session_a2 = rt2.open("mem", &sa, Overrides::default()).await.unwrap();
     let mut stream2 = session_a2.subscribe(1);
-    let resend = session_a2.send(draft_text("hi"), Some("r1".to_string())).await;
+    let resend = session_a2
+        .send(draft_text("hi"), Some("r1".to_string()))
+        .await;
     assert!(resend.is_ok());
     assert_eq!(read_to_settled(&mut stream2).await, Status::Idle);
 
