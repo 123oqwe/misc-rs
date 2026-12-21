@@ -3578,10 +3578,148 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_307_309",
-          "given": "逐条用例写在 issue #307 和 #309 里",
-          "when": "做 #307/#309 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "classify_transient_words_beat_error_status",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 classify_transient_words_beat_error_status",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "classify_invalid_status_400_404_422",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 classify_invalid_status_400_404_422",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "classify_invalid_status_400_to_499",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 classify_invalid_status_400_to_499",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "http_client_connect_timeout_and_loopback_no_proxy",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 http_client_connect_timeout_and_loopback_no_proxy",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "http_client_skips_connect_timeout_when_zero",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 http_client_skips_connect_timeout_when_zero",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "http_retry_after_zero_header_allowed",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 http_retry_after_zero_header_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "http_should_retry_true_header",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 http_should_retry_true_header",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "http_text_exact_max_bytes_stops_without_waiting",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 http_text_exact_max_bytes_stops_without_waiting",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "http_text_truncation_room_uses_subtraction",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 http_text_truncation_room_uses_subtraction",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "sse_parser_error_reports_stored_failure",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 sse_parser_error_reports_stored_failure",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "sse_finish_flushes_partial_bom_prefix",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 sse_finish_flushes_partial_bom_prefix",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "anthropic_stream_content_block_stop_ignored",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 anthropic_stream_content_block_stop_ignored",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_client_caches_keep_alive_connection",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_client_caches_keep_alive_connection",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_replay_thinking_requires_deepseek_format",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_replay_thinking_requires_deepseek_format",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_forced_off_disables_replay_thinking",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_forced_off_disables_replay_thinking",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_replay_thinking_requires_effort_not_off",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_replay_thinking_requires_effort_not_off",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_plan_images_zero_dimension_skipped",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_plan_images_zero_dimension_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_plan_images_side_8000_allowed",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_plan_images_side_8000_allowed",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_plan_images_side_8001_skipped",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_plan_images_side_8001_skipped",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_assistant_history_text_kept",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_assistant_history_text_kept",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_assistant_history_image_placeholder_kept",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_assistant_history_image_placeholder_kept",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "openai_compat_assistant_thinking_guard_follows_replay_thinking",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 openai_compat_assistant_thinking_guard_follows_replay_thinking",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "anthropic_stream_tool_args_array_depth_limit",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 anthropic_stream_tool_args_array_depth_limit",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
+        },
+        {
+          "name": "replay_thinking_last_turn_boundary_index",
+          "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
+          "when": "cargo test 跑测试 replay_thinking_last_turn_boundary_index",
+          "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
         }
       ],
       "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_307_309",
