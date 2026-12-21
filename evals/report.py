@@ -121,8 +121,11 @@ def table(rows):
                 for row in rows
                 if row["task"] == task and row["agent"] == agent
             ]
-            ok = sum(1 for row in mine if passed(row))
-            cells.append(f"{ok}/{len(mine)}")
+            if not mine:
+                cells.append("unknown")
+            else:
+                ok = sum(1 for row in mine if passed(row))
+                cells.append(f"{ok}/{len(mine)}")
         out.append(f"| {task} | {cells[0]} | {cells[1]} |")
     out.append("")
     out.append(summary_table(rows))

@@ -12,20 +12,30 @@ fn basic_dir() -> PathBuf {
     evals_root().join("basic")
 }
 
+/// `evals/scenarios/` 目录。
+fn scenarios_dir() -> PathBuf {
+    evals_root().join("scenarios")
+}
+
 /// 读文件的全部文字，去掉 `\r`。
 fn read_stripped(path: &Path) -> String {
     fs::read_to_string(path).unwrap().replace('\r', "")
 }
 
-/// `evals/basic/` 下的题目目录名，按名字排序。
-fn task_dirs() -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(basic_dir())
+/// 给出 root 下的题目目录名，按名字排序。
+fn task_dirs_in(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(root)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| basic_dir().join(name).is_dir())
+        .filter(|name| root.join(name).is_dir())
         .collect();
     names.sort();
     names
+}
+
+/// `evals/basic/` 下的题目目录名，按名字排序。
+fn task_dirs() -> Vec<String> {
+    task_dirs_in(&basic_dir())
 }
 
 /// 20 道题的名字，按名字排序。
@@ -89,9 +99,96 @@ fn has_file_recursive(dir: &Path) -> bool {
     false
 }
 
+/// 检查一个题目目录的 `task.md`：一行、以换行结尾、第一个字符不是空白。
+fn assert_task_md_one_line(path: &Path, label: &str) {
+    let text = read_stripped(path);
+    assert!(!text.is_empty(), "{label}: task.md is empty");
+    assert!(
+        text.ends_with('\n'),
+        "{label}: task.md must end with one newline"
+    );
+    let line = &text[..text.len() - 1];
+    assert!(
+        !line.contains('\n'),
+        "{label}: task.md has more than one line"
+    );
+    assert!(!line.is_empty(), "{label}: task.md is a single empty line");
+    let first = line.chars().next().unwrap();
+    assert!(
+        !first.is_whitespace(),
+        "{label}: task.md starts with whitespace"
+    );
+}
+
+/// 检查一个题目目录的 `check.sh`：头两行固定，且不含 `/tmp`、`curl`、`wget`。
+fn assert_check_sh(path: &Path, label: &str) {
+    let text = read_stripped(path);
+    assert!(
+        text.starts_with("#!/bin/sh\nset -e\n"),
+        "{label}: check.sh wrong header"
+    );
+    assert!(!text.contains("/tmp"), "{label}: check.sh contains /tmp");
+    assert!(!text.contains("curl"), "{label}: check.sh contains curl");
+    assert!(!text.contains("wget"), "{label}: check.sh contains wget");
+}
+
+/// 检查题目目录的条目只有 `task.md`、`check.sh`、`files`，且前两个一定在。
+fn assert_task_entries(dir: &Path, label: &str) -> Vec<String> {
+    let mut entries: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    for entry in &entries {
+        assert!(
+            entry == "task.md" || entry == "check.sh" || entry == "files",
+            "{label}: unexpected entry {entry:?}"
+        );
+    }
+    assert!(
+        entries.iter().any(|e| e == "task.md"),
+        "{label}: no task.md"
+    );
+    assert!(
+        entries.iter().any(|e| e == "check.sh"),
+        "{label}: no check.sh"
+    );
+    entries
+}
+
+/// 第 1 部分的 6 道题的名字，按名字排序。
+const SCENARIOS: [&str; 6] = [
+    "collect-todos",
+    "extract-module",
+    "fix-then-test",
+    "merge-config",
+    "rename-function",
+    "sum-csv-columns",
+];
+
 #[test]
 fn twenty_tasks() {
     assert_eq!(task_dirs(), TASKS);
+}
+
+#[test]
+fn scenarios_layout() {
+    assert_eq!(task_dirs_in(&scenarios_dir()), SCENARIOS);
+    for name in SCENARIOS {
+        let dir = scenarios_dir().join(name);
+        let label = format!("scenario {name}");
+        let entries = assert_task_entries(&dir, &label);
+        assert!(
+            entries.iter().any(|e| e == "files"),
+            "scenario {name}: no files"
+        );
+        assert!(
+            has_file_recursive(&dir.join("files")),
+            "scenario {name}: files/ has no file"
+        );
+        assert_task_md_one_line(&dir.join("task.md"), &label);
+        assert_check_sh(&dir.join("check.sh"), &label);
+    }
 }
 
 #[test]
@@ -99,25 +196,7 @@ fn task_dir_entries() {
     let mut with_files: Vec<&str> = Vec::new();
     for name in TASKS {
         let dir = basic_dir().join(name);
-        let mut entries: Vec<String> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        entries.sort();
-        for entry in &entries {
-            assert!(
-                entry == "task.md" || entry == "check.sh" || entry == "files",
-                "task {name}: unexpected entry {entry:?}"
-            );
-        }
-        assert!(
-            entries.iter().any(|e| e == "task.md"),
-            "task {name}: no task.md"
-        );
-        assert!(
-            entries.iter().any(|e| e == "check.sh"),
-            "task {name}: no check.sh"
-        );
+        let entries = assert_task_entries(&dir, &format!("task {name}"));
         if entries.iter().any(|e| e == "files") {
             with_files.push(name);
         }
@@ -164,49 +243,16 @@ fn task_dir_entries() {
 #[test]
 fn task_md_one_line() {
     for name in TASKS {
-        let text = read_stripped(&basic_dir().join(name).join("task.md"));
-        assert!(!text.is_empty(), "task {name}: task.md is empty");
-        assert!(
-            text.ends_with('\n'),
-            "task {name}: task.md must end with one newline"
-        );
-        let line = &text[..text.len() - 1];
-        assert!(
-            !line.contains('\n'),
-            "task {name}: task.md has more than one line"
-        );
-        assert!(
-            !line.is_empty(),
-            "task {name}: task.md is a single empty line"
-        );
-        let first = line.chars().next().unwrap();
-        assert!(
-            !first.is_whitespace(),
-            "task {name}: task.md starts with whitespace"
-        );
+        let label = format!("task {name}");
+        assert_task_md_one_line(&basic_dir().join(name).join("task.md"), &label);
     }
 }
 
 #[test]
 fn check_sh_header() {
     for name in TASKS {
-        let text = read_stripped(&basic_dir().join(name).join("check.sh"));
-        assert!(
-            text.starts_with("#!/bin/sh\nset -e\n"),
-            "task {name}: check.sh wrong header"
-        );
-        assert!(
-            !text.contains("/tmp"),
-            "task {name}: check.sh contains /tmp"
-        );
-        assert!(
-            !text.contains("curl"),
-            "task {name}: check.sh contains curl"
-        );
-        assert!(
-            !text.contains("wget"),
-            "task {name}: check.sh contains wget"
-        );
+        let label = format!("task {name}");
+        assert_check_sh(&basic_dir().join(name).join("check.sh"), &label);
     }
 }
 

@@ -2432,6 +2432,10 @@
         "evals/scenarios/collect-todos/task.md",
         "evals/scenarios/collect-todos/check.sh",
         "evals/scenarios/collect-todos/files/README.md",
+        "evals/scenarios/collect-todos/files/src/app.py",
+        "evals/scenarios/collect-todos/files/src/main.py",
+        "evals/scenarios/collect-todos/files/src/util/io.py",
+        "evals/scenarios/collect-todos/files/src/util/text.py",
         "evals/scenarios/rename-function/task.md",
         "evals/scenarios/rename-function/check.sh",
         "evals/scenarios/rename-function/files/calc.py",
@@ -2482,10 +2486,10 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_232",
-          "given": "这张卡的逐条用例写在 issue #232 里",
-          "when": "做 #232 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "scenarios_layout",
+          "given": "仓库里的 `evals/`（路径用 `env!(\"CARGO_MANIFEST_DIR\")` 拼 `../../evals`），读进来的文字先去掉 `\\r`",
+          "when": "列 `evals/scenarios/` 下的目录并读每道题的 `task.md` 和 `check.sh`",
+          "then": "正好 6 个，按名字排序是 `collect-todos`、`extract-module`、`fix-then-test`、`merge-config`、`rename-function`、`sum-csv-columns`；每个目录只有 `task.md`、`check.sh`、`files`，`files/` 递归有文件；`task.md` 一行、以换行结尾、第一个字符不是空白；`check.sh` 以 `#!/bin/sh\\nset -e\\n` 开头，不含 `/tmp`、`curl`、`wget`"
         }
       ],
       "red_cmd": "cargo test -p agent-cli --test evals_layout",
