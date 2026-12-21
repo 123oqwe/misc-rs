@@ -586,7 +586,7 @@ fn panic_text(payload: Box<dyn Any + Send>) -> String {
 3. `registry.stores.get(store)` → 查不到 `UnknownName{table: "stores"}`。
 4. `lock = store.lock(id)` → `Store(e)`（不存在 `NotFound`，别的进程开着 `Locked`）。
 5. `log = store.read(id, 1)` → `Store(e)`。
-6. 日志为空或第一条不是 `SessionStarted` → `Store(Corrupt{message: "the session has no SessionStarted event"})`。
+6. 日志为空或第一条不是 `SessionStarted` → `Store(Corrupt{message: "the session has no SessionStarted event"})`；`over.root` 是 `Some(want)` 时：`real_path(SessionStarted.root)` 出错或不等于 `want` → `WrongRoot{session_root, cwd_root}`，什么都不落。
 7. 折叠：`State::new()` 依次 `evolve` 每条事件。
 8. 当前条目：日志里最后一条 `Custom{owner: "runtime", kind: "model_switch"}` 的 `data.to`；没有就是 `names.model`。`over.model` 是 `Some(m)` 且 `m` 不等于当前条目：`models.get(m)` 查不到 → `UnknownName{table: "models", name: m}`；查到就换成 `m`，记下要落 `model_switch{from: 旧, to: m}`。
 9. 用当前条目和 `SessionStarted.names` 做 `start` 的第 5–9 步。

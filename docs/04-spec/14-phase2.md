@@ -75,7 +75,7 @@ pub struct Parent {
 1. `start(cfg)`：`cfg.parent` 原样写进第一条事件的 `parent`。
 2. `open(..)`：从日志的第一条事件取 `parent`，在内存里记住。
 3. 每次调钩子 1、2、3、4，`HookCtx.parent` 填第 1、2 步得到的值。
-4. `Overrides` 不加字段：`parent` 只在开会话时给，之后不能改。
+4. `Overrides` 不加 `parent` 字段：`parent` 只在开会话时给，之后不能改（`root` 是 Phase 1 加的）。
 5. `P2-G01` 顺手改：工作区里每个 `SessionConfig { .. }` 字面量补 `parent: None`；`testkit::hook_ctx` 造的 `HookCtx` 补 `parent: None`（测试要别的值就在拿到之后改这个公开字段）；工作区里别的 `HookCtx { .. }` 字面量（Phase 1 的运行时自己造的：driver、effects、ingest，文件见 {#p2-skeleton} 16.2 第 4 条）也先补 `parent: None`，骨架合并时才编得过，由 `P2-R01` 换成第 3 条的真值。
 
 ### 1.3 运行时：工具发的 `Custom` 归谁 {#p2-emit-owner}
@@ -738,7 +738,7 @@ The parent session was paused, so sub-agent session <C> was paused after its cur
 2. `agents` 扩展装配时从 `own_events` 看到这个子会话有 `child_started`、没有 `child_done`，算“待续”。下一次钩子 1 注入 {#agents-ext} 第 3 条的提示。
 3. 模型照提示调 `agent`，带 `resume`。`run` 的步骤：
    1. 第 {#agent-start} 的第 1–3 步照做（要父会话的流和深度）。
-   2. 总是重新打开（每次调用停稳后子会话都关掉了，{#agent-result} 第 4 条）：`ctx.rt.open(<配置的 store>, &R, Overrides{model: None, ro_roots: <父会话备忘里的 ro_roots>, ask: AskMode::Deny})`。
+   2. 总是重新打开（每次调用停稳后子会话都关掉了，{#agent-result} 第 4 条）：`ctx.rt.open(<配置的 store>, &R, Overrides{model: None, ro_roots: <父会话备忘里的 ro_roots>, ask: AskMode::Deny, root: None})`。
       - `Err(Store(Locked{..}))`：这个子会话正被另一个调用用着（本进程里的另一个 `agent` 调用，或别的进程）。返回 `Error`，原文 `sub-agent session <R> is in use by another agent call; resume it after that call returns`。不发 `child_started`，不收尾，不关（不是这次打开的）。
       - 别的错误 → `Error` `no sub-agent session '<R>': <RuntimeError 的 Debug 写法>`。
       - `open` 会让子会话自己 `Recover`；返回时 `Recover` 那一步已经整个处理完（{#p2-runtime-behavior} 第 3 条）。
