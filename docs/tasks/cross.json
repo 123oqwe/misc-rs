@@ -2698,10 +2698,214 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_286",
-          "given": "这张卡的逐条用例写在 issue #286 里",
-          "when": "做 #286 的 PR",
-          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+          "name": "driver_core_send_returns_real_acceptance_seq",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_core_send_returns_real_acceptance_seq（并在变异放回时）",
+          "then": "driver_core_send_returns_real_acceptance_seq 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_core_resume_returns_real_acceptance_seq",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_core_resume_returns_real_acceptance_seq（并在变异放回时）",
+          "then": "driver_core_resume_returns_real_acceptance_seq 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_core_command_returns_real_result",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_core_command_returns_real_result（并在变异放回时）",
+          "then": "driver_core_command_returns_real_result 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_handle_input_stub_does_not_hang_send",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_handle_input_stub_does_not_hang_send（并在变异放回时）",
+          "then": "driver_handle_input_stub_does_not_hang_send 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_accept_batch_stub_persists_inbound",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_accept_batch_stub_persists_inbound（并在变异放回时）",
+          "then": "driver_accept_batch_stub_persists_inbound 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_publish_stub_publishes_to_subscriber",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_publish_stub_publishes_to_subscriber（并在变异放回时）",
+          "then": "driver_publish_stub_publishes_to_subscriber 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_publish_delete_not_keeps_hook_failed_custom_event",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_publish_delete_not_keeps_hook_failed_custom_event（并在变异放回时）",
+          "then": "driver_publish_delete_not_keeps_hook_failed_custom_event 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_dispatch_effects_stub_runs_model_effect",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_dispatch_effects_stub_runs_model_effect（并在变异放回时）",
+          "then": "driver_dispatch_effects_stub_runs_model_effect 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_settle_stub_emits_settled",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_settle_stub_emits_settled（并在变异放回时）",
+          "then": "driver_settle_stub_emits_settled 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "driver_settle_delete_not_marks_subscription_settled",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 driver_settle_delete_not_marks_subscription_settled（并在变异放回时）",
+          "then": "driver_settle_delete_not_marks_subscription_settled 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "gate_one_raw_edited_call_is_not_invalid",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 gate_one_raw_edited_call_is_not_invalid（并在变异放回时）",
+          "then": "gate_one_raw_edited_call_is_not_invalid 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "gate_summarize_delete_not_keeps_ask",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 gate_summarize_delete_not_keeps_ask（并在变异放回时）",
+          "then": "gate_summarize_delete_not_keeps_ask 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "gate_find_call_missing_returns_none_fast",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 gate_find_call_missing_returns_none_fast（并在变异放回时）",
+          "then": "gate_find_call_missing_returns_none_fast 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "handles_clamp_capacity_keeps_two_output_slots",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 handles_clamp_capacity_keeps_two_output_slots（并在变异放回时）",
+          "then": "handles_clamp_capacity_keeps_two_output_slots 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "handles_lossy_capacity_never_zero",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 handles_lossy_capacity_never_zero（并在变异放回时）",
+          "then": "handles_lossy_capacity_never_zero 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "handles_output_sink_output_delivers_chunk",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 handles_output_sink_output_delivers_chunk（并在变异放回时）",
+          "then": "handles_output_sink_output_delivers_chunk 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "handles_progress_recv_returns_actual_not_empty",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 handles_progress_recv_returns_actual_not_empty（并在变异放回时）",
+          "then": "handles_progress_recv_returns_actual_not_empty 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "handles_progress_recv_returns_actual_not_xyzzy",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 handles_progress_recv_returns_actual_not_xyzzy（并在变异放回时）",
+          "then": "handles_progress_recv_returns_actual_not_xyzzy 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "runtime_session_send_returns_real_acceptance_seq",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 runtime_session_send_returns_real_acceptance_seq（并在变异放回时）",
+          "then": "runtime_session_send_returns_real_acceptance_seq 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "runtime_session_resume_returns_real_acceptance_seq",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 runtime_session_resume_returns_real_acceptance_seq（并在变异放回时）",
+          "then": "runtime_session_resume_returns_real_acceptance_seq 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "exec_recv_progress_forwards_real_text_not_none",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 exec_recv_progress_forwards_real_text_not_none（并在变异放回时）",
+          "then": "exec_recv_progress_forwards_real_text_not_none 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "exec_recv_progress_forwards_real_text_not_empty",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 exec_recv_progress_forwards_real_text_not_empty（并在变异放回时）",
+          "then": "exec_recv_progress_forwards_real_text_not_empty 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "exec_recv_progress_forwards_real_text_not_xyzzy",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 exec_recv_progress_forwards_real_text_not_xyzzy（并在变异放回时）",
+          "then": "exec_recv_progress_forwards_real_text_not_xyzzy 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "prepare_run_hooks_returns_injected_drafts",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 prepare_run_hooks_returns_injected_drafts（并在变异放回时）",
+          "then": "prepare_run_hooks_returns_injected_drafts 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "prepare_ingest_injected_keeps_redacted_draft",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 prepare_ingest_injected_keeps_redacted_draft（并在变异放回时）",
+          "then": "prepare_ingest_injected_keeps_redacted_draft 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_store_sha256_padding_modulo_not_division",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_store_sha256_padding_modulo_not_division（并在变异放回时）",
+          "then": "mem_store_sha256_padding_modulo_not_division 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_store_sha256_padding_modulo_not_addition",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_store_sha256_padding_modulo_not_addition（并在变异放回时）",
+          "then": "mem_store_sha256_padding_modulo_not_addition 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_store_fail_append_injects_io_error",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_store_fail_append_injects_io_error（并在变异放回时）",
+          "then": "mem_store_fail_append_injects_io_error 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_store_fail_append_positive_n_still_injects",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_store_fail_append_positive_n_still_injects（并在变异放回时）",
+          "then": "mem_store_fail_append_positive_n_still_injects 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_store_append_stub_persists_events",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_store_append_stub_persists_events（并在变异放回时）",
+          "then": "mem_store_append_stub_persists_events 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_env_push_exec_delete_not_keeps_nonempty_segments",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_env_push_exec_delete_not_keeps_nonempty_segments（并在变异放回时）",
+          "then": "mem_env_push_exec_delete_not_keeps_nonempty_segments 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "mem_env_send_segments_delivers_scripted_segments",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 mem_env_send_segments_delivers_scripted_segments（并在变异放回时）",
+          "then": "mem_env_send_segments_delivers_scripted_segments 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "fixture_ext_before_model_returns_planned_inject",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 fixture_ext_before_model_returns_planned_inject（并在变异放回时）",
+          "then": "fixture_ext_before_model_returns_planned_inject 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "truncate_head_char_boundary_fallback_decrements_limit",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 truncate_head_char_boundary_fallback_decrements_limit（并在变异放回时）",
+          "then": "truncate_head_char_boundary_fallback_decrements_limit 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
+        },
+        {
+          "name": "truncate_tail_char_boundary_fallback_increments_start",
+          "given": "#286 的变异体（该测试对应的变异点）让测试套件卡住 60 秒超时；main 上原有代码正确但测试缺少快速失败断言",
+          "when": "cargo test 跑测试 truncate_tail_char_boundary_fallback_increments_start（并在变异放回时）",
+          "then": "truncate_tail_char_boundary_fallback_increments_start 在正常代码上通过；把对应变异放回源码后立即失败（<几秒），不是 60s 超时"
         }
       ],
       "red_cmd": "cargo test -p agent-runtime --all-features --test fast_fail",
