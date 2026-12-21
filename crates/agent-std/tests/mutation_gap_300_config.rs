@@ -92,7 +92,7 @@ fn profile_name_too_long_rejected() {
     let temp = TempDir::new("profile-name-too-long");
     let g = temp.path.join("global");
     let name = "a".repeat(65);
-    let path = g.join(format!("profiles/{name}.toml"));
+    let path = g.join("profiles").join(format!("{name}.toml"));
     write(&path, profile_ok());
     let expected = format!("profile file name must match [A-Za-z0-9_-]{{1,64}}: {name}.toml");
     assert_eq!(
@@ -110,7 +110,7 @@ fn profile_name_invalid_characters_rejected() {
     for name in ["bad.name", "bad name", "bad!name"] {
         let temp = TempDir::new("profile-name-invalid");
         let g = temp.path.join("global");
-        let path = g.join(format!("profiles/{name}.toml"));
+        let path = g.join("profiles").join(format!("{name}.toml"));
         write(&path, profile_ok());
         let expected = format!("profile file name must match [A-Za-z0-9_-]{{1,64}}: {name}.toml");
         assert_eq!(
