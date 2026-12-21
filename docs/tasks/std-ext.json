@@ -1426,10 +1426,28 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_228",
-     "given": "这张卡的逐条用例写在 issue #228 里",
-     "when": "做 #228 的 PR",
-     "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+     "name": "summary_max_tokens_with_text",
+     "given": "假模型服务一条回答，content 是 [text(\"half a sen\")]，stop 是 StopReason::MaxTokens，用量是 u = response_usage(4)；SummaryCompactor::new(\"P\", None)，compact_ctx(vec![3], true, vec![inbound(1, vec![text(\"q\")])], None, model_caller)",
+     "when": "调 maybe_compact(&ctx)",
+     "then": "Err(CompactError{message: \"compaction model did not finish normally (MaxTokens)\", usage: Some(u)})；provider.remaining() == 0"
+    },
+    {
+     "name": "summary_refusal_with_text",
+     "given": "假模型服务一条回答，content 是 [text(\"I cannot help with that\")]，stop 是 StopReason::Refusal，用量是 u = response_usage(4)；SummaryCompactor::new(\"P\", None)，compact_ctx(vec![3], true, vec![inbound(1, vec![text(\"q\")])], None, model_caller)",
+     "when": "调 maybe_compact(&ctx)",
+     "then": "Err(CompactError{message: \"compaction model did not finish normally (Refusal)\", usage: Some(u)})；provider.remaining() == 0"
+    },
+    {
+     "name": "summary_end_turn_empty_text",
+     "given": "假模型服务一条回答，content 是 [text(\"   \")]，stop 是 StopReason::EndTurn，用量是 u = response_usage(4)；SummaryCompactor::new(\"P\", None)，compact_ctx(vec![3], true, vec![inbound(1, vec![text(\"q\")])], None, model_caller)",
+     "when": "调 maybe_compact(&ctx)",
+     "then": "Err(CompactError{message: \"compaction model returned no text\", usage: Some(u)})；provider.remaining() == 0"
+    },
+    {
+     "name": "summary_end_turn_with_text",
+     "given": "假模型服务一条回答，content 是 [text(\"  S  \")]，stop 是 StopReason::EndTurn，用量是 u = response_usage(4)；SummaryCompactor::new(\"P\", None)，compact_ctx(vec![3], true, vec![inbound(1, vec![text(\"q\")])], None, model_caller)",
+     "when": "调 maybe_compact(&ctx)",
+     "then": "Ok(Some(CompactionDraft{upto: 3, summary: vec![text(\"S\")], usage: Some(u)}))；provider.remaining() == 0"
     }
    ],
    "red_cmd": "cargo test -p agent-std --features testkit --test compact",

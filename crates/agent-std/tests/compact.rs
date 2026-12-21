@@ -359,3 +359,124 @@ async fn summary_no_text() {
     );
     assert_eq!(provider.remaining(), 0);
 }
+
+#[tokio::test]
+async fn summary_max_tokens_with_text() {
+    let u = response_usage(4);
+    let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+        deltas: Vec::new(),
+        response: ModelResponse {
+            content: vec![text("half a sen")],
+            stop: StopReason::MaxTokens,
+            served_by: "fake".to_string(),
+            usage: u.clone(),
+        },
+    }]));
+    let compactor = SummaryCompactor::new("P".to_string(), None);
+    let ctx = compact_ctx(
+        vec![3],
+        true,
+        vec![inbound(1, vec![text("q")])],
+        None,
+        model_caller(provider.clone()),
+    );
+    assert_eq!(
+        compactor.maybe_compact(&ctx).await,
+        Err(CompactError {
+            message: "compaction model did not finish normally (MaxTokens)".to_string(),
+            usage: Some(u),
+        })
+    );
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn summary_refusal_with_text() {
+    let u = response_usage(4);
+    let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+        deltas: Vec::new(),
+        response: ModelResponse {
+            content: vec![text("I cannot help with that")],
+            stop: StopReason::Refusal,
+            served_by: "fake".to_string(),
+            usage: u.clone(),
+        },
+    }]));
+    let compactor = SummaryCompactor::new("P".to_string(), None);
+    let ctx = compact_ctx(
+        vec![3],
+        true,
+        vec![inbound(1, vec![text("q")])],
+        None,
+        model_caller(provider.clone()),
+    );
+    assert_eq!(
+        compactor.maybe_compact(&ctx).await,
+        Err(CompactError {
+            message: "compaction model did not finish normally (Refusal)".to_string(),
+            usage: Some(u),
+        })
+    );
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn summary_end_turn_empty_text() {
+    let u = response_usage(4);
+    let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+        deltas: Vec::new(),
+        response: ModelResponse {
+            content: vec![text("   ")],
+            stop: StopReason::EndTurn,
+            served_by: "fake".to_string(),
+            usage: u.clone(),
+        },
+    }]));
+    let compactor = SummaryCompactor::new("P".to_string(), None);
+    let ctx = compact_ctx(
+        vec![3],
+        true,
+        vec![inbound(1, vec![text("q")])],
+        None,
+        model_caller(provider.clone()),
+    );
+    assert_eq!(
+        compactor.maybe_compact(&ctx).await,
+        Err(CompactError {
+            message: "compaction model returned no text".to_string(),
+            usage: Some(u),
+        })
+    );
+    assert_eq!(provider.remaining(), 0);
+}
+
+#[tokio::test]
+async fn summary_end_turn_with_text() {
+    let u = response_usage(4);
+    let provider = Arc::new(FakeProvider::new(vec![FakeReply::Respond {
+        deltas: Vec::new(),
+        response: ModelResponse {
+            content: vec![text("  S  ")],
+            stop: StopReason::EndTurn,
+            served_by: "fake".to_string(),
+            usage: u.clone(),
+        },
+    }]));
+    let compactor = SummaryCompactor::new("P".to_string(), None);
+    let ctx = compact_ctx(
+        vec![3],
+        true,
+        vec![inbound(1, vec![text("q")])],
+        None,
+        model_caller(provider.clone()),
+    );
+    assert_eq!(
+        compactor.maybe_compact(&ctx).await,
+        Ok(Some(CompactionDraft {
+            upto: 3,
+            summary: vec![text("S")],
+            usage: Some(u),
+        }))
+    );
+    assert_eq!(provider.remaining(), 0);
+}
