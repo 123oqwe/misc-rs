@@ -204,7 +204,7 @@ pub async fn session(
         model: args.model.clone(),
         ro_roots: ro_roots.clone(),
         ask,
-        root: None,
+        root: Some(project.clone()),
     };
 
     match (args.resume.as_deref(), args.session_id.as_deref()) {
@@ -213,7 +213,19 @@ pub async fn session(
             let session = runtime
                 .open("jsonl", &id, overrides)
                 .await
-                .map_err(|error| errors::runtime(&error, &session_dir))?;
+                .map_err(|error| match error {
+                    RuntimeError::WrongRoot {
+                        session_root,
+                        cwd_root,
+                    } => Failure::new(
+                        format!(
+                            "session {} was started in {session_root}; run openagent from that directory (current: {cwd_root})",
+                            id.0
+                        ),
+                        Exit::Usage,
+                    ),
+                    other => errors::runtime(&other, &session_dir),
+                })?;
             Ok(Opened {
                 runtime,
                 session,
@@ -230,6 +242,16 @@ pub async fn session(
                     id,
                     fresh: false,
                 }),
+                Err(RuntimeError::WrongRoot {
+                    session_root,
+                    cwd_root,
+                }) => Err(Failure::new(
+                    format!(
+                        "session {} was started in {session_root}; run openagent from that directory (current: {cwd_root})",
+                        id.0
+                    ),
+                    Exit::Usage,
+                )),
                 Err(RuntimeError::Store(StoreError::NotFound { .. })) => {
                     let cfg = session_config(
                         SessionCfg {

@@ -526,6 +526,19 @@ impl Runtime {
                 message: "the session has no SessionStarted event".to_string(),
             }));
         };
+        // 6 的后半句：调用方期望的根和日志里的根不一样（或日志里的目录已经不在）就不开。
+        if let Some(want) = &over.root {
+            let logged = Path::new(root);
+            match crate::os::real_path(logged) {
+                Ok(real) if real == *want => {}
+                _ => {
+                    return Err(RuntimeError::WrongRoot {
+                        session_root: crate::os::display_path(logged),
+                        cwd_root: crate::os::display_path(want),
+                    });
+                }
+            }
+        }
         // 7. 折叠。
         let mut state = State::new();
         for event in &log {
