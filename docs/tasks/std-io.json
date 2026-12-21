@@ -1455,7 +1455,7 @@
      "name": "blob_write_failure_is_not_published",
      "given": "<work>/big.txt 写 600000 个 x（不带换行）；假模型服务两轮 tool_turn(\"read\", {\"path\":\"big.txt\"})、text_turn(\"done\")；config.toml 写 model=\"fake\" 和 profile=\"wf\"，<home>/profiles/wf.toml 写 default=\"allow\"",
      "when": "用 sh -c 包装 ulimit -f 200 跑 --session-id wf2 -p go",
-     "then": "<home>/sessions/wf2.blobs/ 里每个名字不以 .tmp- 开头的文件，sha256_hex(内容) 等于文件名（目录不存在也算过）；read_events 里每个 ToolResult 的内容块中 type 是 Ref 的 blob.hash 对应文件存在且哈希对得上；server.requests().len() == 2"
+     "then": "<home>/sessions/wf2.blobs/ 里每个名字不以 .tmp- 开头的文件，sha256_hex(内容) 等于文件名（目录不存在也算过）；read_events 里恰好一条 ToolResult 是 Error 且内容 Text 以 storage error: 开头；每个 ToolResult 的内容块中 type 是 Ref 的 blob.hash 对应文件存在且哈希对得上；server.requests().len() == 2"
     }
    ],
    "red_cmd": "cargo test -p agent-cli --test os_write_failure",

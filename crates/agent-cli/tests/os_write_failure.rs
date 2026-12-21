@@ -278,9 +278,23 @@ fn blob_write_failure_is_not_published() {
         Err(error) => panic!("blob_write_failure_is_not_published: read blobs dir: {error}"),
     }
     let events = read_events(&env, "wf2");
+    let mut storage_errors = 0;
     for event in &events {
         if event["body"]["type"] != "ToolResult" {
             continue;
+        }
+        if event["body"]["status"] == "Error" {
+            let blocks = event["body"]["content"]
+                .as_array()
+                .expect("ToolResult content is an array");
+            if blocks.iter().any(|block| {
+                block["type"] == "Text"
+                    && block["text"]
+                        .as_str()
+                        .is_some_and(|text| text.starts_with("storage error: "))
+            }) {
+                storage_errors += 1;
+            }
         }
         let Some(content) = event["body"]["content"].as_array() else {
             continue;
@@ -305,6 +319,10 @@ fn blob_write_failure_is_not_published() {
             );
         }
     }
+    assert_eq!(
+        storage_errors, 1,
+        "blob_write_failure_is_not_published: one ToolResult reports the storage error"
+    );
     assert_eq!(
         server.requests().len(),
         2,
