@@ -174,6 +174,11 @@ impl OpenAiStream {
         Ok(deltas)
     }
 
+    /// 收没收到 `data: [DONE]`。
+    pub fn done(&self) -> bool {
+        self.done
+    }
+
     /// 到此为止的用量；还没收到带 `usage` 的块是 `None`。
     pub fn usage(&self) -> Option<Usage> {
         let raw = self.raw_usage.as_ref()?;
