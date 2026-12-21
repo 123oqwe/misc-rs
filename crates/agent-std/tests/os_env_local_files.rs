@@ -150,3 +150,44 @@ async fn os_symlink_kinds() {
     assert_eq!(kind_of("l"), FileKind::Symlink);
     assert_eq!(kind_of("t.txt"), FileKind::File);
 }
+
+#[tokio::test]
+async fn overwrite_keeps_hard_link_readonly() {
+    let layout = Layout::new("hard-link-readonly");
+    let env = layout.env();
+    let a = layout.t.join("a.txt");
+    let b = layout.t.join("b.txt");
+    fs::write(&a, b"old").expect("write a.txt");
+    fs::hard_link(&a, &b).expect("hard link b.txt to a.txt");
+    let original = fs::metadata(&a).expect("metadata").permissions();
+    let mut readonly = original.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&a, readonly).expect("mark a.txt read-only");
+
+    let p = env
+        .resolve("a.txt", agent_runtime::Access::Write)
+        .expect("resolve a.txt");
+    assert_eq!(env.write(&p, b"new").await, Ok(()));
+    assert_eq!(fs::read(&a).expect("read a.txt"), b"new");
+    assert!(
+        fs::metadata(&a)
+            .expect("metadata a.txt")
+            .permissions()
+            .readonly(),
+        "a.txt keeps its read-only mode"
+    );
+    assert!(
+        fs::metadata(&b)
+            .expect("metadata b.txt")
+            .permissions()
+            .readonly(),
+        "b.txt is still read-only after overwriting a.txt"
+    );
+    assert_eq!(
+        fs::read(&b).expect("read b.txt"),
+        b"old",
+        "b.txt keeps the old content"
+    );
+    fs::set_permissions(&a, original.clone()).expect("restore a.txt");
+    fs::set_permissions(&b, original).expect("restore b.txt");
+}
