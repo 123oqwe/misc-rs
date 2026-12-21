@@ -8,7 +8,7 @@ use agent_runtime::{
 };
 use tokio::io::AsyncWriteExt;
 
-use super::jsonl::JsonlStore;
+use super::jsonl::{JsonlLine, JsonlStore};
 use super::jsonl_line::{encode_line, log_file, scan};
 
 /// 建会话的日志文件（4.1 `create`、D2）：编号查 G12；会话目录不存在就建；文件已存在是 `Exists{id}`；新建后同步目录。
@@ -93,6 +93,11 @@ pub(crate) async fn append(
         return Ok(());
     }
     let line = encode_line(batch[0].seq, batch);
+    if serde_json::from_slice::<JsonlLine>(&line).is_err() {
+        return Err(StoreError::Io {
+            message: "the line is nested too deeply to store".to_string(),
+        });
+    }
     let mut file = tokio::fs::OpenOptions::new()
         .read(true)
         .append(true)
