@@ -98,29 +98,29 @@ taskpolicy -b nice -n 19 python3 -I -B gen_golden.py          # 不到 1 秒
 3. 随机运行：186538 次（种子 1 起，每次长 10–70 步），落盘事件 2329890 条，399.9 秒，0 违规。随机运行的次数由剩下的时间定，机器忙时少一些。
 4. 冒烟（`--quick`）：30001 个状态，完整到第 6 层，抽查 200 个（129 个好、71 个被叫停，给 `Resume{Continue}` 后全好），随机 400 次，0 违规，4.1 秒，62MB。
 
-向量（`gen_vectors.py`）：22 个文件共 755 条。语料：广度搜索展开 20442 个状态（见到 100003 个，停因状态数上限），decide 874765 次，236 种（输入、阶段、分支链）。
+向量（`gen_vectors.py`）：22 个文件共 750 条。语料：广度搜索展开 20498 个状态（见到 100003 个，停因状态数上限），decide 876734 次，232 种（输入、阶段、分支链）。
 
 | 文件 | 条数 | 文件 | 条数 |
 |---|---|---|---|
 | `t01_send.json` | 20 | `t11_cancel_end.json` | 15 |
-| `t02_prepared.json` | 23 | `t12_resume_continue.json` | 17 |
+| `t02_prepared.json` | 19 | `t12_resume_continue.json` | 17 |
 | `t02b_prepare_failed.json` | 11 | `t13_resume_budget.json` | 9 |
 | `t03_model_done.json` | 8 | `t14_recover.json` | 14 |
 | `t04_model_failed.json` | 16 | `t15_custom_emit.json` | 8 |
 | `t05_gated.json` | 37 | `u_stale_usage.json` | 51 |
 | `t06_resume_approval.json` | 14 | `prd.json` | 6 |
 | `t07_tool_done.json` | 23 | `table.json` | 120 |
-| `t09_cancel_graceful.json` | 8 | `random.json` | 208 |
+| `t09_cancel_graceful.json` | 8 | `random.json` | 207 |
 | `t10_cancel_now.json` | 10 | `evolve.json` | 28 |
 | | | `view.json` | 55 |
 | | | `truncate.json` | 54 |
 
-1. 规则文件（`t*.json` 和 `u_stale_usage.json`）共 284 条：语料的每个桶一条（236 条），外加点名的事故场景 48 条；模型的全部 93 个分支标签（第 3.7 节的规则各步，含 U）都有向量；“输入 × 阶段”120 格都有向量，其中 11 格只有合成输入（运行时按规矩不会这样回报）：`Gated × Idle`、`ModelDone × AwaitApproval`、`ModelDone × Stopped{Budget}`、`ModelFailed × AwaitApproval`、`ModelFailed × Stopped{Budget}`、`PrepareFailed × Stopped{Budget}`、`Prepared × Stopped{Budget}`、`ToolDone × AwaitApproval`、`ToolDone × Idle`、`ToolDone × Model`、`ToolDone × Stopped{Budget}`。
+1. 规则文件（`t*.json` 和 `u_stale_usage.json`）共 280 条：语料的每个桶一条（232 条），外加点名的事故场景 48 条；模型的全部 92 个分支标签（第 3.7 节的规则各步，含 U）都有向量；“输入 × 阶段”120 格都有向量，其中 12 格只有合成输入（运行时按规矩不会这样回报）：`Gated × Idle`、`Gated × Stopped{Budget}`、`ModelDone × AwaitApproval`、`ModelDone × Stopped{Budget}`、`ModelFailed × AwaitApproval`、`ModelFailed × Stopped{Budget}`、`PrepareFailed × Stopped{Budget}`、`Prepared × Stopped{Budget}`、`ToolDone × AwaitApproval`、`ToolDone × Idle`、`ToolDone × Model`、`ToolDone × Stopped{Budget}`。
 2. `u_stale_usage.json`：U 管的五种回报（`Prepared`、`PrepareFailed`、`ModelDone`、`ModelFailed`、`ToolDone`）过期又带用量的，都只落一条 `Usage`；能不带用量的四种各有一条不带用量的，仍是 `Stale`（`ModelDone` 一定带用量，没有这一条）；`Ended` 之后带用量的仍是 `Ended`。
 3. `prd.json`：PRD 里内核能测的四例，名字以例的编号开头：`PROOF-02` 两条（有 `Running` 的调用时 `Recover`；之后 `Resume{Continue}` 不发那个调用的 `Exec`）、`AUTH-07` 一条（旧的 `susp_seq` 是 `StaleApproval`）、`TASK-08` 两条（`Stopped{Paused}`、`Stopped{Interrupted}` 时 `Send` 只落 `Inbound`）、`9.4` 一条（等批准时 `Send` 一句“可以”只落 `Inbound`，阶段不变）。
 4. `random.json`：从带种子的随机运行（种子 1–600，跑法和穷举器的随机运行一样：`random.Random(种子)`，长度 `randint(10, 70)`）里抽第 12 层及更深的步（比两种配置完整展开的层都深），按“输入 × 阶段”的格子轮流取，每格里接受走到的分支和拒绝码轮流取，日志短的先取；和别的向量文件里（状态、输入）相同的不要（去掉 4014 条）。207 条，铺到 85 格（每格 1–3 条），110 条接受、97 条拒绝。每条向量单独一行，文件 593866 字节；条数受“文件不超过约 600 KB”限制。重跑逐字节相同。
 5. `evolve.json` 28 条：evolve 的分支除 `E.Unknown`（只有将来版本的未知事件才走，样本里造不出来）外都有。`view.json` 55 条：前 45 条覆盖 `VW1.summary`、`VW3.incomplete`、`VW3.reorder`、`VW4.after_answer`、`VW4.after_batch`、`VW5.skip`；最后 10 条是 VW6（用户消息和工具结果里的 `Ref`、四种 `Gone` 原样留着；`Denied`、`Unknown`、`Skipped` 的结果不加文字）、VW7（同一份日志每次调模型各一条，生成时查前一条是后一条的前缀；压缩那一次不是）、VW8（改过参数的 `Ok` 和 `Unknown` 结果，那句话在内容里）。`truncate.json` 54 条：原来 spec 的 15 个例子（名字以“例”开头），加上边界（每个上限正好、少一、多一，多字节字符里的每个切点，CRLF，没有换行，空串）；`truncate` 的 6 个分支（`TR.*`）都有向量，缺了退出码 1。
-6. 全部 755 条向量和 11 段 golden 在模型上回放：0 条不一致。生成两遍，逐字节相同。
+6. 全部 750 条向量和 11 段 golden 在模型上回放：0 条不一致。生成两遍，逐字节相同。
 
 golden（`gen_golden.py`，11 段，每段 `.jsonl` 加 `.expect.json`，期望里有 `status`）：`chat_plain`、`tools_two_waves`、`approval_exec`、`approval_edited_reject`、`stop_graceful_continue`、`stop_now_continue`、`crash_recover`、`budget_raise`、`compaction`、`end`、`stale_usage`。`approval_edited_reject` 里改过参数的结果以 `[The approver changed the arguments to: {"x":1}]` 开头；`stale_usage` 有三条只由 U 落的 `Usage`，最终对外状态是 `{"type":"Interrupted","cause":{"type":"Failed","class":"Transient"},"of":15}`。
 
