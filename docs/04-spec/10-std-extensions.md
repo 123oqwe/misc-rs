@@ -738,16 +738,16 @@ impl PendingRequest {
    - 键的先后不要求：`serde_json` 不开 `preserve_order`，写出来按键名排序；测试一律解析成 JSON 值再比，不比字节。
 3. 读：读任务循环 `out.recv()`：
    1. `(Stderr, _)`：丢掉（服务的日志，不算错误，不交给模型）。
-   2. `(Stdout, 片段)`：接到缓冲后面；缓冲里每有一个 `\n` 就切出一行，去掉行尾的 `\r`；去掉首尾空白后为空的行跳过；别的行用 `serde_json::from_slice` 解析。解析失败 → 连接断开，原因 `invalid message from server: <serde_json 错误的 to_string()>`。
+   2. `(Stdout, 片段)`：接到缓冲后面；只在新到的字节里找 `\n`，缓冲里每有一个 `\n` 就切出一行，去掉行尾的 `\r`；去掉首尾空白后为空的行跳过；别的行用 `serde_json::from_slice` 解析。解析失败 → 连接断开，原因 `invalid message from server: <serde_json 错误的 to_string()>`。
    3. 切出来的一行（不含 `\n`）超过 16777216 字节，或切完之后缓冲里剩下的超过 16777216 字节 → 连接断开，原因 `message from server is larger than 16777216 bytes`。正好 16777216 字节的行照常解析。
    4. `recv()` 返回 `None`（进程退出、输出关了）→ 连接断开，原因 `server exited`。
    5. 断开以后照样收输出、丢掉，直到 `recv()` 返回 `None`：免得服务写满管道卡住、退不了。
 4. 分派一条解析好的消息：
-   1. 是对象、有 `id`、有 `result` 或 `error` → 回答：交给等这个编号的请求（`id` 是等于编号的整数才算）；没人等（例如探测超时之后才回来的、或 `PendingRequest` 已经丢掉的）→ 丢掉。
+   1. 是对象、有 `id`、没有 `method`，且 `result` 和 `error` 恰好有一个 → 回答：交给等这个编号的请求（`id` 是等于编号的整数才算）；没人等（例如探测超时之后才回来的、或 `PendingRequest` 已经丢掉的）→ 丢掉。两个都有或都没有的帧丢掉，不结算 pending。
    2. 是对象、有 `method`、有 `id` → 服务发来的请求：一律回 `{"jsonrpc":"2.0","id":<原样的 id>,"error":{"code":-32601,"message":"Method not found"}}`；回不出去（已断开）就算了。
    3. 是对象、有 `method`、没有 `id` → 通知：丢掉（含 `notifications/tools/list_changed`：工具清单在一次装配内固定）。
    4. 别的 → 丢掉。
-5. 回答怎么变成 `Response`：有 `error` 键 → `Error{code, message}`，`code` 是 `error.code`（不是整数时是 0），`message` 是 `error.message`（不是字符串时是空串）；没有 `error` 键 → `Result(<result 的值，没有就是 null>)`。
+5. 回答怎么变成 `Response`：有 `error` 键 → `Error{code, message}`，`code` 是 `error.code`（不是整数时是 0），`message` 是 `error.message`（不是字符串时是空串）；有 `result` 键 → `Result(<result 的值>)`（`result: null` 是 `Result(Null)`）。
 6. 断开：第一次断开的原因记下，之后不变。断开时所有在等的请求都收到 `Closed{reason}`；之后 `send_request`、`notify` 直接返回它；`closed()` 返回它。断开时写端随之丢掉，服务读到文件结束。
 7. `close_stdin()`：丢掉写端；连接随即算断开，原因 `stdin closed`（已经断开的不改原因）；调多次和调一次一样。
 8. `_meta`：`meta()` 是一个对象，正好三个键：
@@ -763,6 +763,7 @@ impl PendingRequest {
 | 服务那头 | 连接这头 |
 |---|---|
 | 收到第一个请求，回 `{"jsonrpc":"2.0","id":1,"result":{"x":1}}` | 第一个 `PendingRequest` 的 `response()` 是 `Ok(Result({"x":1}))` |
+| 服务回 `{"jsonrpc":"2.0","id":1}`（没有 `result` 也没有 `error`） | 帧丢掉，`response()` 继续等 |
 | 同一条回答分两个片段到，中间切在 JSON 里面，行尾是 `\r\n` | 照常拼成一行，`response()` 也是 `Ok(Result({"x":1}))` |
 | 先回编号 2 再回编号 1 | 各自等到各自的 |
 | 发 `{"jsonrpc":"2.0","id":"a","method":"roots/list"}` | 写出 `{"jsonrpc":"2.0","id":"a","error":{"code":-32601,"message":"Method not found"}}` |

@@ -59,7 +59,7 @@ pub fn with_meta(generation: Generation, params: Json) -> Json {
 /// 服务对一个请求的回答（D4）。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
-    /// 回答里没有 `error` 键：`result` 的值原样（没有 `result` 键是 `Json::Null`）。
+    /// 回答里没有 `error` 键：`result` 的值原样。
     Result(Json),
     /// 回答里有 `error` 键。
     Error {
@@ -171,6 +171,9 @@ impl Inner {
         };
         let id = obj.get("id");
         if !obj.contains_key("method") && id.is_some() {
+            if obj.contains_key("result") == obj.contains_key("error") {
+                return;
+            }
             let Some(num) = id.and_then(Json::as_u64) else {
                 return;
             };
@@ -313,18 +316,24 @@ impl Connection {
 
 async fn read_loop(inner: Arc<Inner>, mut out: OutputReceiver) {
     let mut buf: Vec<u8> = Vec::new();
+    let mut scanned = 0usize;
     loop {
         match out.recv().await {
             Some((OutputStream::Stdout, chunk)) => {
                 buf.extend_from_slice(&chunk);
                 let mut disconnect = false;
-                while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                while let Some(pos) = buf[scanned..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map(|off| scanned + off)
+                {
                     if pos > MAX_LINE_BYTES {
                         inner.close("message from server is larger than 16777216 bytes");
                         disconnect = true;
                         break;
                     }
                     let mut line: Vec<u8> = buf.drain(..=pos).collect();
+                    scanned = 0;
                     line.pop();
                     if line.last() == Some(&b'\r') {
                         line.pop();
@@ -340,6 +349,9 @@ async fn read_loop(inner: Arc<Inner>, mut out: OutputReceiver) {
                             break;
                         }
                     }
+                }
+                if !disconnect {
+                    scanned = buf.len();
                 }
                 if !disconnect && buf.len() > MAX_LINE_BYTES {
                     inner.close("message from server is larger than 16777216 bytes");
