@@ -518,13 +518,19 @@ fn failed_and_warning_escaped() {
             },
         },
     );
-    assert_eq!(human(&failed).as_deref(), Some("[error Auth] invalid\\u{1b}[31m key\n"));
+    assert_eq!(
+        human(&failed).as_deref(),
+        Some("[error Auth] invalid\\u{1b}[31m key\n")
+    );
     let warning = Update::Progress {
         progress: Progress::Warning {
             message: "slow\u{1b}[1m".into(),
         },
     };
-    assert_eq!(human(&warning).as_deref(), Some("[warning] slow\\u{1b}[1m\n"));
+    assert_eq!(
+        human(&warning).as_deref(),
+        Some("[warning] slow\\u{1b}[1m\n")
+    );
 }
 
 #[test]

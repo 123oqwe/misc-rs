@@ -317,7 +317,10 @@ fn usage_error_escapes_control_characters() {
         message.chars().all(|c| !c.is_control()),
         "control characters in message: {message:?}"
     );
-    assert!(message.contains("invalid session id"), "message {message:?}");
+    assert!(
+        message.contains("invalid session id"),
+        "message {message:?}"
+    );
 
     let message = err_message(&["--x\u{7f}y"]);
     assert!(

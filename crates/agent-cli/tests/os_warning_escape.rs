@@ -20,7 +20,10 @@ impl TempDir {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.subsec_nanos());
         let count = TEMP_COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("os-warning-escape-{label}-{}-{count}-{nanos}", std::process::id());
+        let name = format!(
+            "os-warning-escape-{label}-{}-{count}-{nanos}",
+            std::process::id()
+        );
         let path = std::env::temp_dir().join(name);
         std::fs::create_dir(&path).expect("create the temporary directory");
         TempDir { path }
@@ -97,5 +100,9 @@ fn warning_with_control_characters_is_one_line() {
         .lines()
         .filter(|line| line.starts_with("openagent: warning: skill "))
         .collect();
-    assert_eq!(warning_lines.len(), 1, "expected exactly one skill warning line, got {text:?}");
+    assert_eq!(
+        warning_lines.len(),
+        1,
+        "expected exactly one skill warning line, got {text:?}"
+    );
 }
