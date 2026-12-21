@@ -679,6 +679,43 @@ fn hook4_failed_diag(ctx: &EffectCtx, name: &str, began: tokio::time::Instant, r
     }
 }
 
+/// 测试件（R19）：派发时日志深拷贝的计数，`testkit` feature 后面。`testkit::take_copy_stats` 读并清零。
+#[cfg(feature = "testkit")]
+pub(crate) mod copy_stats {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// 派发时深拷贝 `effect_ctx.log` 的次数。
+    static DISPATCH_COPIES: AtomicU64 = AtomicU64::new(0);
+    /// 派发时深拷贝 `effect_ctx.log` 的字节数。
+    static DISPATCH_BYTES: AtomicU64 = AtomicU64::new(0);
+    /// 派发时深拷贝 `effect_ctx.log` 的累计耗时（纳秒）。
+    static DISPATCH_NANOS: AtomicU64 = AtomicU64::new(0);
+    /// `dispatch_effects` 派发了至少一个非 `Abort` effect 的次数。
+    static WAVES: AtomicU64 = AtomicU64::new(0);
+
+    /// 记一次派发时的深拷贝。
+    pub(crate) fn dispatch_copy(bytes: u64, nanos: u64) {
+        DISPATCH_COPIES.fetch_add(1, Ordering::Relaxed);
+        DISPATCH_BYTES.fetch_add(bytes, Ordering::Relaxed);
+        DISPATCH_NANOS.fetch_add(nanos, Ordering::Relaxed);
+    }
+
+    /// 记一波派发。
+    pub(crate) fn wave() {
+        WAVES.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 读并清零：派发深拷贝次数、字节数、耗时纳秒、波数。
+    pub(crate) fn take() -> (u64, u64, u64, u64) {
+        (
+            DISPATCH_COPIES.swap(0, Ordering::Relaxed),
+            DISPATCH_BYTES.swap(0, Ordering::Relaxed),
+            DISPATCH_NANOS.swap(0, Ordering::Relaxed),
+            WAVES.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+
 /// 派发 effect（11）：`Abort` 已经在第 9 步做过；别的放进 `JoinSet`，回报当 `Done` 寄回信箱。
 #[allow(
     clippy::too_many_arguments,
@@ -694,6 +731,8 @@ async fn dispatch_effects(
     in_flight: &mut usize,
     effects: Vec<Effect>,
 ) {
+    #[cfg(feature = "testkit")]
+    let mut dispatched = false;
     for effect in effects {
         match effect {
             Effect::Abort => {}
@@ -703,11 +742,22 @@ async fn dispatch_effects(
                     None => break,
                 };
                 let mut effect_ctx = ctx.clone();
+                #[cfg(feature = "testkit")]
+                let copy_began = std::time::Instant::now();
                 effect_ctx.log = Arc::new(lock_unpoisoned(&shared.snap).log.clone());
+                #[cfg(feature = "testkit")]
+                copy_stats::dispatch_copy(
+                    (effect_ctx.log.len() * std::mem::size_of::<Event>()) as u64,
+                    copy_began.elapsed().as_nanos() as u64,
+                );
                 effect_ctx.state = Arc::new(state.clone());
                 effect_ctx.cancel = cancel_source.token();
                 let panic_effect = other.clone();
                 *in_flight += 1;
+                #[cfg(feature = "testkit")]
+                {
+                    dispatched = true;
+                }
                 joinset.spawn(async move {
                     let input = match guarded(run_effect(effect_ctx, other), None).await {
                         Ok(input) => input,
@@ -725,6 +775,10 @@ async fn dispatch_effects(
                 });
             }
         }
+    }
+    #[cfg(feature = "testkit")]
+    if dispatched {
+        copy_stats::wave();
     }
     while joinset.try_join_next().is_some() {}
 }

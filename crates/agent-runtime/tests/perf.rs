@@ -11,8 +11,8 @@ use serde_json::json;
 
 use agent_kernel::{evolve, State};
 use agent_runtime::testkit::{
-    effect_ctx, emitter, spawn_session, FakeAction, FakeClock, FakeInspect, FakeProvider,
-    FakeReply, FakeRun, FakeTool, FixtureExt, FixturePlan, MemEnv, MemStore,
+    effect_ctx, emitter, spawn_session, take_copy_stats, FakeAction, FakeClock, FakeInspect,
+    FakeProvider, FakeReply, FakeRun, FakeTool, FixtureExt, FixturePlan, MemEnv, MemStore,
 };
 use agent_runtime::{
     Block, CallId, CallInfo, CancelMode, CancelToken, Clock, Concurrency, EffectClass, EffectCtx,
@@ -474,6 +474,7 @@ async fn driver_dispatch() {
         ctx.tools = Arc::new(BTreeMap::from([("t".to_string(), tool_slot(tool.clone()))]));
         let session = spawn_session(ctx, lock, None, vec![], clock).await.unwrap();
         let mut stream = session.subscribe(log_events as u64 + 1);
+        let _ = take_copy_stats();
         let t = Instant::now();
         let accept = session.send(user_msg("go"), None).await.unwrap();
         let status = wait_settled(&session, &mut stream, accept).await;
@@ -504,6 +505,15 @@ async fn driver_dispatch() {
         println!(
             "PERF driver.dispatch log_events={log_events} calls=8 ms={:.1}",
             ms(elapsed)
+        );
+        let stats = take_copy_stats();
+        let waves = stats.waves.max(1) as f64;
+        println!(
+            "PERF driver.dispatch_copy log_events={log_events} waves={} copies_per_wave={:.2} copy_bytes_per_wave={:.0} copy_ms_per_wave={:.3}",
+            stats.waves,
+            stats.dispatch_copies as f64 / waves,
+            stats.dispatch_bytes as f64 / waves,
+            stats.dispatch_nanos as f64 / 1e6 / waves
         );
     }
 }
