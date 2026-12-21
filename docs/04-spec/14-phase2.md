@@ -141,7 +141,7 @@ pub struct Parent {
    - `subscribe` 补完落盘事件之后不补发 `Settled`。`Settled` 不带归属：扩展在会话空闲时 `emit`、调用方自己发的 `cancel` 都会多出一条，所以不能只等“发完命令之后的下一条 `Settled`”。等命令的结果照 `05-runtime-driver.md#wait`，摘要（和 `11-cli.md#updates` 逐字相同）是：
      - 等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。
      - 等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。
-     - `Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。
+     - `Lagged{resume_from}`：丢掉旧流，从 `resume_from` 重新订阅，见过的最大 seq 取大（新订阅的 `head()` 一定不小于接受点）；先看新订阅的 `settled()`：`Some(状态)` → 结果就是它；是 `None` → 回到上面接着读（处理过的 seq 跳过），读到的第一条 `Settled` 就是结果。
    - 命令的返回值：`Session::send`、`resume`、`cancel` 和 `RuntimeHandle` 的 `send`、`continue_`、`cancel` 返回 `Result<Seq, CallError>`，`Ok(seq)` 的 `seq` 就是接受点：这个输入被接受那一刻日志里最后一条已落盘事件的 seq（它自己落的事件算在内；一条没落就是原来的最后一条）。
 4. 对已经打开的会话再 `open`：不管是本进程还是别的进程打开着，都返回 `Store(Locked)`。一个会话同一时刻只有一个驱动循环。运行时先查自己的表，查到就直接返回，不去碰锁文件。`Overrides` 只在真正打开时生效。
 5. 驱动循环退出有三种情况：落盘失败；驱动任务自己 panic（Store 的 panic 就是这种）；这个会话的 `Session` 克隆和运行时的表都丢掉了、也没有在途的事（`message` 是 `the session was dropped`）。`Ended` 之后驱动循环不退出，之后的输入照常由内核拒绝成 `Ended`。三种情况走同一套收尾、同一个顺序：中止在途的事 → 放掉写锁、关掉这个会话装配出来的东西（MCP 服务的进程等）、从本进程的表里去掉 → 订阅流收到 `Err(Stopped{message})`（`message` 带原因）然后结束。订阅流一结束就可以立刻重新 `open`。
@@ -680,7 +680,7 @@ Call <call>'s sub-agent session <child> was interrupted before it returned. Call
    - 子会话的流（{#agent-start} 第 10 步的订阅；续跑时是 {#agent-resume} 第 3 步的）：`ctx.rt.send`、`continue_`、`cancel` 返回接受点（`Seq`）。这次调用给子会话发了几条命令（先 `send` 再 `continue_`、之后又 `cancel`）时，接受点取最后被接受的那条返回的；被拒的、出错的不算。照 `05-runtime-driver.md#wait` 等到见过的最大 seq 不小于接受点之后的第一条 `Settled{status}`，摘要（和 `11-cli.md#updates` 逐字相同）是：
      - 等一条命令的结果（`05-runtime-driver.md#wait`）：命令返回接受点（`Seq`）；在订阅流上读，记“见过的最大 seq”（这条订阅的 `head()` 和读到的每条事件的 seq 里最大的）；见过的最大 seq 不小于接受点之后读到的第一条 `Settled` 才是结果，在它之前读到的 `Settled` 丢掉。
      - 等的时候又发了命令：被接受 → 接受点取两者里大的；被拒 → 接受点不变。
-     - `Lagged{resume_from}`：从 `resume_from` 重新订阅，读到新订阅的 `head()`（处理过的 seq 跳过），见过的最大 seq 取大，这时它一定不小于接受点；新订阅的 `settled()` 是 `Some(状态)` → 结果就是它；是 `None` → 接着读，下一条 `Settled` 就是结果。
+     - `Lagged{resume_from}`：丢掉旧流，从 `resume_from` 重新订阅，见过的最大 seq 取大（新订阅的 `head()` 一定不小于接受点）；先看新订阅的 `settled()`：`Some(状态)` → 结果就是它；是 `None` → 回到上面接着读（处理过的 seq 跳过），读到的第一条 `Settled` 就是结果。
 
      重新订阅是 `ctx.rt.subscribe(&C, resume_from)`（续跑时是 R）。读到的事件照常记下（`<回答>`、用量用 seq 大于 `base` 的那些）。`base` 是 {#agent-start} 第 10 步那条订阅的 `head()`，只用来收集回答和用量，不用来判断哪条 `Settled` 算数。
    - `ctx.cancel` 取消了：见 {#agent-cancel}。

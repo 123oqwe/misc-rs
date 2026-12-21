@@ -121,6 +121,17 @@ fn assistant_message(content: &[Block]) -> Option<String> {
     {
         out.push('\n');
     }
+    out.push_str(&tool_lines(content));
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 助手消息里的 `[tool` 行：每个 `ToolCall` 一行。
+fn tool_lines(content: &[Block]) -> String {
+    let mut out = String::new();
     for block in content {
         if let Block::ToolCall { id, name, args, .. } = block {
             let json = serde_json::to_string(args).unwrap_or_else(|_| "null".to_string());
@@ -132,11 +143,7 @@ fn assistant_message(content: &[Block]) -> Option<String> {
             ));
         }
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    out
 }
 
 fn tool_result(call: &CallId, status: ResultStatus, content: &[Block]) -> String {
@@ -257,4 +264,74 @@ fn utc_timestamp(started_at_ms: u64) -> String {
         year += 1;
     }
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// 增量丢了以后补全正文的打印机（`11-cli.md#human-lines`）：非 `--json` 的 `Feed` 用它。
+pub struct HumanPrinter {
+    /// 已经经 `ModelDelta` 显示出来的文字。
+    shown: String,
+}
+
+#[allow(
+    clippy::new_without_default,
+    reason = "构造器只有 new 一个，不给别的入口"
+)]
+impl HumanPrinter {
+    /// 还没显示过文字。
+    pub fn new() -> HumanPrinter {
+        HumanPrinter {
+            shown: String::new(),
+        }
+    }
+
+    /// 打印一条更新：返回要写的文字；这条更新不用打印时返回 `None`。
+    pub fn print(&mut self, update: &Update) -> Option<String> {
+        match update {
+            Update::Progress {
+                progress: Progress::ModelDelta { text, thinking },
+            } if !*thinking => {
+                if text.is_empty() {
+                    return None;
+                }
+                self.shown.push_str(text);
+                Some(human_text(text))
+            }
+            Update::Event { event } => match &event.body {
+                EventBody::AssistantMessage { content, .. } => {
+                    Some(self.assistant_message(content))
+                }
+                _ => human(update),
+            },
+            _ => human(update),
+        }
+    }
+
+    /// 一条 `AssistantMessage`：补全完整文字，再打换行和 `[tool` 行；处理完清空前缀。
+    fn assistant_message(&mut self, content: &[Block]) -> String {
+        let full: String = content
+            .iter()
+            .filter_map(|block| match block {
+                Block::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut out = String::new();
+        if full.starts_with(self.shown.as_str()) {
+            out.push_str(&human_text(&full[self.shown.len()..]));
+            if content
+                .iter()
+                .any(|block| matches!(block, Block::Text { .. }))
+            {
+                out.push('\n');
+            }
+            out.push_str(&tool_lines(content));
+        } else {
+            out.push_str("\n[full text]\n");
+            out.push_str(&human_text(&full));
+            out.push('\n');
+            out.push_str(&tool_lines(content));
+        }
+        self.shown.clear();
+        out
+    }
 }

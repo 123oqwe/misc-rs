@@ -65,6 +65,8 @@ pub struct Feed {
     stopping: bool,
     /// 这次等待里发过的取消：没有、`Graceful`、`Now`。
     cancel_sent: Option<CancelMode>,
+    /// 给人看的输出用的打印机（`11-cli.md#human-lines`）。
+    printer: print::HumanPrinter,
 }
 
 /// 等停稳时 `select!` 两边各自的结果。
@@ -102,6 +104,7 @@ impl Feed {
             approval: BTreeMap::new(),
             stopping: false,
             cancel_sent: None,
+            printer: print::HumanPrinter::new(),
         };
         feed.catch_up().await?;
         match feed.stream.settled().cloned() {
@@ -263,12 +266,12 @@ impl Feed {
         }
     }
 
-    /// 打印一条更新：`--json` 写一行 `json_line` 加换行，否则写 `human` 的文字；写完 flush，写失败不管。
+    /// 打印一条更新：`--json` 写一行 `json_line` 加换行，否则写 `HumanPrinter` 的文字；写完 flush，写失败不管。
     fn print_update(&mut self, update: &Update) {
         if self.sink.json {
             let line = print::json_line(update);
             let _ = writeln!(self.sink.out, "{line}");
-        } else if let Some(text) = print::human(update) {
+        } else if let Some(text) = self.printer.print(update) {
             let _ = write!(self.sink.out, "{text}");
         }
         let _ = self.sink.out.flush();
@@ -316,7 +319,12 @@ impl Feed {
                     }
                     Some(Ok(Update::Settled { .. })) => {}
                     Some(Ok(_)) => {}
-                    Some(Err(error)) => return Err(errors::runtime(&error, Path::new(""))),
+                    Some(Err(error)) => {
+                        if self.stream.settled().is_none() {
+                            return Err(errors::runtime(&error, Path::new("")));
+                        }
+                        return Ok(());
+                    }
                     None => return Err(Failure::new("the session stopped", Exit::Interrupted)),
                 }
             }

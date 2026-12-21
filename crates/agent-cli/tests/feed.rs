@@ -18,12 +18,12 @@ use agent_runtime::testkit::{
 };
 use agent_runtime::{
     AskMode, Block, BudgetKind, CallId, CallInfo, CancelMode, Caps, Compat, Concurrency,
-    EffectClass, Emitter, Env, EnvError, EnvFactory, Event, EventBody, FailClass, Json, KeyRef,
-    Labels, Limits, ModelDelta, ModelEntry, ModelError, ModelResponse, Names, Overrides, Price,
-    Registry, ResumeCause, Runtime, RuntimeOptions, RuntimeParts, SecretError, Secrets, Session,
-    SessionConfig, SessionId, Source, Status, StopCause, StopReason, Store, SuspendKind, Table,
-    Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec, TruncateLimits, Update, UpdateStream, Usage,
-    Verdict,
+    EffectClass, Emitter, Env, EnvError, EnvFactory, Event, EventBody, FailClass, InboundDraft,
+    Json, KeyRef, Labels, Limits, ModelDelta, ModelEntry, ModelError, ModelResponse, Names, Origin,
+    Overrides, Price, Registry, ResumeCause, Runtime, RuntimeOptions, RuntimeParts, SecretError,
+    Secrets, Session, SessionConfig, SessionId, Source, Status, StopCause, StopReason, Store,
+    SuspendKind, Table, Timeouts, Tool, ToolCtx, ToolOutcome, ToolSpec, TruncateLimits, Update,
+    UpdateStream, Usage, Verdict,
 };
 use agent_std::compact::none::NoneCompactor;
 
@@ -1019,4 +1019,136 @@ async fn lagged_during_turn_uses_settled() {
     }
     assert_eq!(err.text(), "");
     assert_eq!(provider.remaining(), 0);
+}
+
+/// 第一次 `write` 会等到 `release` 置位的输出缓冲：让 `Feed` 在更新到达时不读流。
+struct StallingOut {
+    buf: Buf,
+    armed: Arc<AtomicBool>,
+    release: Arc<AtomicBool>,
+    stalled: bool,
+}
+
+impl Write for StallingOut {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.armed.load(Ordering::SeqCst)
+            && !self.stalled
+            && !self.release.load(Ordering::SeqCst)
+        {
+            self.stalled = true;
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !self.release.load(Ordering::SeqCst) {
+                if Instant::now() >= deadline {
+                    panic!("release was not set within 10 seconds");
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.buf.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.buf.flush()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lagged_after_stop_uses_settled() {
+    let store = Arc::new(MemStore::new());
+    let burst = Arc::new(FakeTool::new(
+        "burst",
+        serde_json::json!({"type": "object"}),
+        FakeInspect::Info(CallInfo {
+            concurrency: Concurrency::Exclusive,
+            effect: EffectClass::ReadOnly,
+            paths: Vec::new(),
+            summary: "burst".to_string(),
+        }),
+        vec![FakeRun {
+            progress: (0..1100).map(|i| format!("p{i}")).collect(),
+            usage: None,
+            action: FakeAction::Return {
+                outcome: ToolOutcome::Ok {
+                    content: vec![Block::Text {
+                        text: "done".to_string(),
+                    }],
+                    labels: Labels::new(),
+                },
+            },
+        }],
+    ));
+    let provider = Arc::new(FakeProvider::new(vec![
+        tool_reply("burst", serde_json::json!({})),
+        text_reply("done"),
+    ]));
+    let runtime = runtime(registry(
+        store.clone(),
+        provider.clone(),
+        vec![burst.clone()],
+    ));
+    let session = start(
+        &runtime,
+        &["burst"],
+        &[],
+        Limits {
+            max_steps: None,
+            max_cost_micros: None,
+        },
+    )
+    .await;
+    let handle = session.clone();
+    let buf = Buf::default();
+    let err = Buf::default();
+    let armed = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(AtomicBool::new(false));
+    let sink = Sink {
+        out: Box::new(StallingOut {
+            buf: buf.clone(),
+            armed: armed.clone(),
+            release: release.clone(),
+            stalled: false,
+        }),
+        err: Box::new(err.clone()),
+        json: true,
+    };
+    let mut feed = Feed::start(session, sink, true).await.unwrap();
+    let h0 = handle.subscribe(1).head();
+    armed.store(true, Ordering::SeqCst);
+
+    let send_task = tokio::spawn(async move { feed.send("hi").await });
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let probe = handle.subscribe(1);
+        if probe.head() > h0 && probe.settled().is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the session did not settle within 10 seconds"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    store.fail_append(1);
+    let kick = handle
+        .send(
+            InboundDraft {
+                origin: Origin::User,
+                content: vec![Block::Text {
+                    text: "kick".to_string(),
+                }],
+                labels: Labels::new(),
+            },
+            None,
+        )
+        .await;
+    assert!(kick.is_err(), "the kick should fail after the append error");
+
+    release.store(true, Ordering::SeqCst);
+    let result = send_task.await.expect("the feed task");
+    assert_eq!(result, Ok(Status::Idle));
+    assert_eq!(err.text(), "");
+    assert_eq!(provider.remaining(), 0);
+    assert_eq!(burst.remaining(), 0);
 }
