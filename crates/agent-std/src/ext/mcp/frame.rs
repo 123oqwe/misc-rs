@@ -123,7 +123,7 @@ impl Inner {
         }
     }
 
-    async fn write_message(&self, value: &Json) -> Result<(), Closed> {
+    fn outgoing(&self, value: &Json) -> Result<(mpsc::Sender<Vec<u8>>, Vec<u8>), Closed> {
         let mut bytes = match serde_json::to_vec(value) {
             Ok(v) => v,
             Err(_) => {
@@ -131,26 +131,38 @@ impl Inner {
             }
         };
         bytes.push(b'\n');
-        let tx = {
-            let st = lock(&self.state);
-            if let Some(c) = &st.closed {
-                return Err(c.clone());
-            }
-            match &st.write {
-                Some(tx) => tx.clone(),
-                None => {
-                    return Err(st
-                        .closed
-                        .clone()
-                        .unwrap_or_else(|| closed_err("server exited")));
-                }
-            }
-        };
+        let st = lock(&self.state);
+        if let Some(c) = &st.closed {
+            return Err(c.clone());
+        }
+        match &st.write {
+            Some(tx) => Ok((tx.clone(), bytes)),
+            None => Err(st
+                .closed
+                .clone()
+                .unwrap_or_else(|| closed_err("server exited"))),
+        }
+    }
+
+    async fn write_message(&self, value: &Json) -> Result<(), Closed> {
+        let (tx, bytes) = self.outgoing(value)?;
         if tx.send(bytes).await.is_err() {
             self.close("server exited");
             return Err(self.closed().unwrap_or_else(|| closed_err("server exited")));
         }
         Ok(())
+    }
+
+    /// 不阻塞的写：队列满就放弃（返回 `Ok(())`），断开时记断开。
+    fn try_write_message(&self, value: &Json) -> Result<(), Closed> {
+        let (tx, bytes) = self.outgoing(value)?;
+        match tx.try_send(bytes) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                self.close("server exited");
+                Err(self.closed().unwrap_or_else(|| closed_err("server exited")))
+            }
+        }
     }
 
     fn dispatch(self: &Arc<Self>, value: Json) {
@@ -237,6 +249,11 @@ impl Connection {
             }
             st.pending.insert(id, tx);
         }
+        let guard = PendingGuard {
+            inner: Arc::clone(&self.inner),
+            id,
+            armed: true,
+        };
         let value = serde_json::json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -244,9 +261,10 @@ impl Connection {
             "params": params,
         });
         self.inner.write_message(&value).await?;
+        guard.disarm();
         Ok(PendingRequest {
             id,
-            rx,
+            rx: Some(rx),
             inner: Arc::clone(&self.inner),
         })
     }
@@ -255,18 +273,25 @@ impl Connection {
     /// 没有 `params` 这个键。
     /// 已经断开，或者写的时候发现断开：`Err(Closed)`。
     pub async fn notify(&self, method: &str, params: Option<Json>) -> Result<(), Closed> {
-        let mut map = serde_json::Map::new();
-        map.insert("jsonrpc".to_string(), Json::String("2.0".to_string()));
-        map.insert("method".to_string(), Json::String(method.to_string()));
-        if let Some(p) = params {
-            map.insert("params".to_string(), p);
-        }
-        self.inner.write_message(&Json::Object(map)).await
+        self.inner
+            .write_message(&notification(method, params))
+            .await
+    }
+
+    /// 发一个通知，不等：队列满就丢掉它（返回 `Ok(())`）；已经断开或发现断开：`Err(Closed)`。
+    pub(crate) fn try_notify(&self, method: &str, params: Option<Json>) -> Result<(), Closed> {
+        self.inner.try_write_message(&notification(method, params))
     }
 
     /// 断开了没有：断开了给第一次断开时的原因，没断开是 `None`。不等。
     pub fn closed(&self) -> Option<Closed> {
         self.inner.closed()
+    }
+
+    /// 还在等回答的请求有几个。只在 `testkit` 特性下给测试读，只读状态。
+    #[cfg(feature = "testkit")]
+    pub fn pending_len(&self) -> usize {
+        lock(&self.inner.state).pending.len()
     }
 
     /// 关 stdin（D4 关服务的第一步，`handshake.rs` 关服务时调）：丢掉写端，服务读到文件结束；连接随即算断开，原因
@@ -334,19 +359,62 @@ async fn read_loop(inner: Arc<Inner>, mut out: OutputReceiver) {
     while out.recv().await.is_some() {}
 }
 
+fn notification(method: &str, params: Option<Json>) -> Json {
+    let mut map = serde_json::Map::new();
+    map.insert("jsonrpc".to_string(), Json::String("2.0".to_string()));
+    map.insert("method".to_string(), Json::String(method.to_string()));
+    if let Some(p) = params {
+        map.insert("params".to_string(), p);
+    }
+    Json::Object(map)
+}
+
+/// `send_request` 里的守卫：请求写不出去、那个 future 被丢掉时，把刚登记的编号从 pending 表里删掉。
+struct PendingGuard {
+    inner: Arc<Inner>,
+    id: u64,
+    armed: bool,
+}
+
+impl PendingGuard {
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            lock(&self.inner.state).pending.remove(&self.id);
+        }
+    }
+}
+
 /// 一个发出去、还在等回答的请求（D4）。丢掉它就不再等：之后才到的这个编号的回答丢掉。私有字段由本文件的卡定。
 pub struct PendingRequest {
     /// 请求的编号（`notifications/cancelled` 的 `requestId` 写它）。
     pub id: u64,
-    rx: oneshot::Receiver<Result<Response, Closed>>,
+    rx: Option<oneshot::Receiver<Result<Response, Closed>>>,
     inner: Arc<Inner>,
+}
+
+impl Drop for PendingRequest {
+    fn drop(&mut self) {
+        lock(&self.inner.state).pending.remove(&self.id);
+    }
 }
 
 impl PendingRequest {
     /// 等回答（D4）：收到这个编号的回答就是 `Ok(Response)`；连接先断开就是 `Err(Closed)`。本身不设时限，时限由调用方
     /// 包在外面（探测 3 秒、整个握手 10 秒、`call_timeout_ms`）。
-    pub async fn response(self) -> Result<Response, Closed> {
-        match self.rx.await {
+    pub async fn response(mut self) -> Result<Response, Closed> {
+        let Some(rx) = self.rx.take() else {
+            return Err(self
+                .inner
+                .closed()
+                .unwrap_or_else(|| closed_err("server exited")));
+        };
+        match rx.await {
             Ok(r) => r,
             Err(_) => Err(self
                 .inner
