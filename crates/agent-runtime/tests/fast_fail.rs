@@ -1065,7 +1065,9 @@ async fn mem_store_fail_append_injects_io_error() {
     let id = s1();
     store.create(&id).await.unwrap();
     store.fail_append(1);
-    let result = store.append(&id, 0, &[started_event()]).await;
+    let result = timeout(WAIT, store.append(&id, 0, &[started_event()]))
+        .await
+        .expect(name);
     match result {
         Err(StoreError::Io { message }) => assert_eq!(
             message, "MemStore: injected append failure",
@@ -1083,12 +1085,14 @@ async fn mem_store_fail_append_positive_n_still_injects() {
     store.create(&id).await.unwrap();
     store.fail_append(0);
     assert_eq!(
-        store.append(&id, 0, &[started_event()]).await,
+        timeout(WAIT, store.append(&id, 0, &[started_event()]))
+            .await
+            .expect(name),
         Ok(()),
         "{name}: fail_append(0) must disable injection"
     );
     store.fail_append(1);
-    let result = store.append(&id, 1, &[]).await;
+    let result = timeout(WAIT, store.append(&id, 1, &[])).await.expect(name);
     assert!(
         matches!(&result, Err(StoreError::Io { message }) if message == "MemStore: injected append failure"),
         "{name}: fail_append(1) must inject, got {result:?}"
@@ -1103,11 +1107,16 @@ async fn mem_store_append_stub_persists_events() {
     store.create(&id).await.unwrap();
     let event = started_event();
     assert_eq!(
-        store.append(&id, 0, std::slice::from_ref(&event)).await,
+        timeout(WAIT, store.append(&id, 0, std::slice::from_ref(&event)))
+            .await
+            .expect(name),
         Ok(()),
         "{name}"
     );
-    let log = store.read(&id, 1).await.unwrap();
+    let log = timeout(WAIT, store.read(&id, 1))
+        .await
+        .expect(name)
+        .unwrap();
     assert_eq!(
         log,
         vec![event],
@@ -1209,7 +1218,7 @@ async fn fixture_ext_before_model_returns_planned_inject() {
         },
     );
     let hook = hook_ctx(State::new(), Arc::new(MemEnv::new(PathBuf::from("/w"))));
-    let got = ext.before_model(&hook).await;
+    let got = timeout(WAIT, ext.before_model(&hook)).await.expect(name);
     assert_eq!(
         got,
         Ok(planned),
