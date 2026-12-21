@@ -3171,6 +3171,36 @@
       "reqs": [],
       "trunk": true,
       "notes": "第 1 波 #205 覆盖率盲区：wire.rs 0/9 与低覆盖文件（local_files/jsonl_lock/doctor/jsonl_log/instructions/jsonl_blobs/run/feed）补测试；assert_send.rs 不补，写进 #212；只加测试不改源码。"
+    },
+    {
+      "id": "P1-X28",
+      "title": "补充变异探测补测试：agent-std provider 和 config 的 83 个缺口",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-std/tests/mutation_gap_300_config.rs",
+        "crates/agent-std/tests/mutation_gap_300_provider.rs",
+        "crates/agent-std/tests/os_mutation_gap_300_config.rs"
+      ],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_300",
+          "given": "这张卡的逐条用例写在 issue #300 里",
+          "when": "做 #300 的 PR",
+          "then": "这一条换成逐条用例，一个测试函数一条，name 就是函数名"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --all-features --test mutation_gap_300_config --test mutation_gap_300_provider --test os_mutation_gap_300_config",
+      "green_cmd": "cargo test -p agent-std --all-features --test mutation_gap_300_config --test mutation_gap_300_provider --test os_mutation_gap_300_config",
+      "reqs": [],
+      "trunk": true,
+      "notes": "补充变异探测（#289）找到的 provider/image、config/loader、config/skills、provider/anthropic 缺口补测试；只加测试不改源码；每条变异本地放回验证 CAUGHT。"
     }
   ]
 }
