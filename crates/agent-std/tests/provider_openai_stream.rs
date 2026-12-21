@@ -426,3 +426,152 @@ fn tool_args_too_deep() {
         }
     }
 }
+
+fn last_call(arguments: &[&str], finish_reason: &str) -> Block {
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    let first_fragment = arguments.first().copied().unwrap_or("");
+    let first = serde_json::json!({
+        "choices": [{
+            "index": 0,
+            "delta": {"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "t", "arguments": first_fragment}}]},
+            "finish_reason": null
+        }]
+    });
+    let _ = stream.event(&ev(&first.to_string())).unwrap();
+    for fragment in arguments.iter().skip(1) {
+        let next = serde_json::json!({
+            "choices": [{
+                "index": 0,
+                "delta": {"tool_calls": [{"index": 0, "function": {"arguments": fragment}}]},
+                "finish_reason": null
+            }]
+        });
+        let _ = stream.event(&ev(&next.to_string())).unwrap();
+    }
+    let finish = serde_json::json!({
+        "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]
+    });
+    let _ = stream.event(&ev(&finish.to_string())).unwrap();
+    let _ = stream.event(&ev("[DONE]")).unwrap();
+    let response = stream.finish().unwrap();
+    response.content.last().cloned().unwrap()
+}
+
+#[test]
+fn tool_args_zero_fragments() {
+    assert_eq!(
+        last_call(&[], "length"),
+        Block::ToolCall {
+            id: CallId("p0".to_string()),
+            name: "t".to_string(),
+            args: Json::Object(Default::default()),
+            raw: Some(String::new()),
+        },
+        "a zero-fragment call cut off by length keeps raw = Some(\"\")"
+    );
+    assert_eq!(
+        last_call(&[], "tool_calls"),
+        Block::ToolCall {
+            id: CallId("p0".to_string()),
+            name: "t".to_string(),
+            args: Json::Object(Default::default()),
+            raw: None,
+        },
+        "a zero-fragment call that finished normally is a complete empty object"
+    );
+
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"t","arguments":""}},{"index":1,"id":"call_2","function":{"name":"u","arguments":""}}]},"finish_reason":null}]}"#,
+        ),
+        ev(r#"{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"#),
+        ev("[DONE]"),
+    ];
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    for event in events {
+        let _ = stream.event(&event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: Json::Object(Default::default()),
+                raw: None,
+            },
+            Block::ToolCall {
+                id: CallId("p1".to_string()),
+                name: "u".to_string(),
+                args: Json::Object(Default::default()),
+                raw: Some(String::new()),
+            },
+        ],
+        "only the last call is the one cut off by length"
+    );
+}
+
+#[test]
+fn tool_args_half() {
+    for finish_reason in ["length", "tool_calls"] {
+        assert_eq!(
+            last_call(&["{\"a\":"], finish_reason),
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: Json::Object(Default::default()),
+                raw: Some("{\"a\":".to_string()),
+            },
+            "finish_reason {finish_reason}: a half-written argument stays raw"
+        );
+    }
+}
+
+#[test]
+fn tool_args_complete() {
+    for finish_reason in ["length", "tool_calls"] {
+        assert_eq!(
+            last_call(&["{\"a\":1}"], finish_reason),
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: serde_json::json!({"a": 1}),
+                raw: None,
+            },
+            "finish_reason {finish_reason}: complete arguments parse as usual"
+        );
+    }
+}
+
+#[test]
+fn second_candidate_is_an_error() {
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    let error = stream
+        .event(&ev(
+            r#"{"choices":[{"index":0,"delta":{"content":"a"},"finish_reason":null},{"index":1,"delta":{"content":"b"},"finish_reason":null}]}"#,
+        ))
+        .unwrap_err();
+    assert_eq!(error.class, FailClass::Invalid);
+    assert_eq!(
+        error.message,
+        "the stream has more than one candidate: choice index 1 is not supported"
+    );
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    let error = stream
+        .event(&ev(
+            r#"{"choices":[{"index":1,"delta":{},"finish_reason":null}]}"#,
+        ))
+        .unwrap_err();
+    assert_eq!(error.class, FailClass::Invalid);
+    assert_eq!(
+        error.message,
+        "the stream has more than one candidate: choice index 1 is not supported"
+    );
+}
