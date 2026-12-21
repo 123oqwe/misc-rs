@@ -166,8 +166,8 @@
 
    第 5 步要用的 `load_images(blobs, entry, messages)`，按这个顺序：
    1. `entry.caps.images` 为假 → 返回空表，一个内容块都不读。
-   2. 为真：按 `messages` 的顺序、每条消息里块的顺序，找出每个 `Block::Image{blob}`（`Summary.summary`、`Inbound.content`、`Assistant.content`、`ToolResult.content` 里的都算）。同一个 `blob.hash` 只处理第一次遇到的那个，后面的跳过（同一个 hash 只读一次）。
-   3. 每个要处理的：`blobs.get(&blob.hash, None).await`。`Ok(BlobRead::Bytes(b))` → 表里放 `blob.hash.clone() → Arc::new(b)`；`Ok(BlobRead::Gone(_))`、`Err(_)` → 不放，不报错，接着处理下一个。
+   2. 为真：按 `messages` 的顺序、每条消息里块的顺序，找出每个 `Block::Image{blob}`（`Summary.summary`、`Inbound.content`、`Assistant.content`、`ToolResult.content` 里的都算）。同一个 `blob.hash` 只处理第一次遇到的那个，后面的跳过（同一个 hash 只读一次）。收出来的表是空的就返回空表，不读日志。
+   3. 先调一次 `blobs.refs().await` 读一遍日志，出错就返回空表；然后对每个 hash 从 `refs` 里取引用，调 `blobs.get_ref(&blob, None).await`。`Ok(BlobRead::Bytes(b))` → 表里放 `hash → Arc::new(b)`；`Ok(BlobRead::Gone(_))`、`Err(_)` → 不放，不报错，接着处理下一个。
    4. 返回这张表。读不到的图片不让调用失败：Provider 见表里没有这个 hash，就把这张图换成占位行（`07-std-providers.md#images`）。
 4. `tools` = `ctx.tools` 按键的顺序，每个 `slot.tool.spec()`。
 5. `(sink, rx) = DeltaSink::channel(256)`。`images = load_images(&Blobs::new(ctx.store.clone(), ctx.session.clone()), &ctx.entry, &messages).await`。`req = ModelRequest{sink, model: ctx.model, entry: ctx.entry, models: ctx.models, secrets: ctx.secrets, effort: ctx.effort, system: ctx.system, tools, messages, images}`。

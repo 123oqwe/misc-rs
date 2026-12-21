@@ -18,6 +18,7 @@
 //! 三个 `channel` 的 `capacity`：先夹在 1 到 65536 之间（0 按 1 算，大于 65536 按 65536 算）。两个可丢的出口再向上取到
 //! 2 的幂（3 按 4 算，5 按 8 算），能攒的条数就是取完的数。`OutputSink` 不取整，能攒的段数就是夹完的数。
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -310,15 +311,27 @@ impl Blobs {
     /// 3. 找到了：用那个块里的 `BlobRef` 调 `Store::get_blob(session, blob, range)`，结果原样返回：缺了或对不上是
     ///    `Gone(NotKept)`；`range` 的规矩就是 `get_blob` 的。
     ///
-    /// 每次都从 Store 读一遍日志来查引用；read 工具读内容块不频繁，Phase 1 够用。
+    /// 每次调用都读一遍日志，要读很多块时用 `refs` 一次查完（`load_images` 就是这样）。
     pub async fn get(&self, hash: &str, range: Option<Range<u64>>) -> Result<BlobRead, StoreError> {
         if !is_blob_hash(hash) {
             return Err(StoreError::BadBlobHash {
                 hash: hash.to_string(),
             });
         }
+        let refs = self.refs().await?;
+        match refs.get(hash) {
+            Some(blob) => self.get_ref(blob, range).await,
+            None => Ok(BlobRead::Gone(GoneReason::NotKept)),
+        }
+    }
+
+    /// 读一遍本会话的日志（`read(session, 1)`，出错原样返回），把每个 hash 第一次被引用时的 `BlobRef` 收成表：
+    /// 只看 `Inbound.content`、`AssistantMessage.content`、`ToolResult.content`、`Compacted.summary` 里的
+    /// `Block::Ref{blob}` 和 `Block::Image{blob}`，按 seq 从小到大取第一个。
+    pub(crate) async fn refs(&self) -> Result<BTreeMap<String, BlobRef>, StoreError> {
         let events = self.store.read(&self.session, 1).await?;
-        let found = events.iter().find_map(|event| {
+        let mut refs = BTreeMap::new();
+        for event in &events {
             let blocks: &[Block] = match &event.body {
                 EventBody::Inbound { content, .. }
                 | EventBody::AssistantMessage { content, .. }
@@ -326,17 +339,23 @@ impl Blobs {
                 EventBody::Compacted { summary, .. } => summary,
                 _ => &[],
             };
-            blocks.iter().find_map(|block| match block {
-                Block::Ref { blob, .. } | Block::Image { blob } if blob.hash == hash => {
-                    Some(blob.clone())
+            for block in blocks {
+                if let Block::Ref { blob, .. } | Block::Image { blob } = block {
+                    refs.entry(blob.hash.clone())
+                        .or_insert_with(|| blob.clone());
                 }
-                _ => None,
-            })
-        });
-        match found {
-            Some(blob) => self.store.get_blob(&self.session, &blob, range).await,
-            None => Ok(BlobRead::Gone(GoneReason::NotKept)),
+            }
         }
+        Ok(refs)
+    }
+
+    /// 直接读一个已经找到引用的内容块：`Store::get_blob(session, blob, range)`，结果原样返回。
+    pub(crate) async fn get_ref(
+        &self,
+        blob: &BlobRef,
+        range: Option<Range<u64>>,
+    ) -> Result<BlobRead, StoreError> {
+        self.store.get_blob(&self.session, blob, range).await
     }
 }
 
