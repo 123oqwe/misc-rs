@@ -219,6 +219,7 @@ pi 的 compat 里不收的（理由）：`supportsStore`、`supportsDeveloperRol
 9. `Reply.should_retry`：响应头 `x-should-retry` 是 `true` → `Some(true)`，`false` → `Some(false)`，别的或没有 → `None`。出处：https://platform.claude.com/docs/en/api/errors.md 。
 10. `Reply::chunk`：读下一块；读完是 `Ok(None)`；空闲超时 `Idle{ms}`；连接断了或读出错 `Broken{message: <reqwest 的错误>}`；收到取消 `Cancelled`。
 11. `Reply::text(max_bytes, idle_ms, cancel)`：读完响应体，只留前 `max_bytes` 字节，按 UTF-8 解（不合法的字节换成 U+FFFD）；中途出错就返回已经读到的部分。只用来读出错的响应体（Provider 传 65536）。
+12. 不跟重定向走：建客户端时设 `.redirect(reqwest::redirect::Policy::none())`（第 2 条里 `.build()` 之前）。3xx 走现有的非 2xx 路径，按 `Invalid` 报错（{#failclass-order} 的 `status_class` 默认），不重试；不另加提示文字。理由：reqwest 默认会跟随跳转，跳到别的主机时会把整段请求体发过去；`Authorization` 会被 reqwest 去掉，但 Anthropic 用的 `x-api-key` 不会。
 
 ### 2.2 代码 {#http-code}
 

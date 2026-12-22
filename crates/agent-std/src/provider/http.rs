@@ -35,9 +35,9 @@ pub fn is_loopback(base_url: &str) -> bool {
     false
 }
 
-/// 给一个模型条目建客户端（D5）：建连接超时用 `timeouts.connect_ms`；回环地址 `no_proxy()`；其余用 reqwest 的默认。
+/// 给一个模型条目建客户端（D5）：建连接超时用 `timeouts.connect_ms`；回环地址 `no_proxy()`；不跟着跳转走；其余用 reqwest 的默认。
 pub fn client(base_url: &str, timeouts: &Timeouts) -> Result<reqwest::Client, ModelError> {
-    let mut builder = reqwest::Client::builder();
+    let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
     if timeouts.connect_ms != 0 {
         builder = builder.connect_timeout(Duration::from_millis(timeouts.connect_ms));
     }
