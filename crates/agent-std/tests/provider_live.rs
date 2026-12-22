@@ -258,6 +258,87 @@ async fn anthropic_tools_and_replay() {
 
 #[tokio::test]
 #[ignore]
+async fn anthropic_compact_shape() {
+    let models = models_table();
+    let entry = models
+        .get("claude-sonnet-5-5")
+        .expect("claude-sonnet-5-5")
+        .clone();
+    let key = env_key("ANTHROPIC_API_KEY", "anthropic_compact_shape");
+    let question = "What is the weather in Paris and in Tokyo?";
+
+    let mut first = request(
+        "claude-sonnet-5-5",
+        entry.clone(),
+        models.clone(),
+        Arc::new(OneKey(key.clone())),
+    );
+    first.effort = Some(Effort::Low);
+    first.tools = vec![weather_tool()];
+    first.messages = vec![inbound(2, question)];
+
+    let resp1 = Anthropic::new()
+        .stream(first, CancelSource::new().token())
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "anthropic_compact_shape: first call: {:?}: {}",
+                e.class, e.message
+            )
+        });
+    assert_eq!(
+        resp1.stop,
+        StopReason::ToolUse,
+        "anthropic_compact_shape: first stop"
+    );
+    let calls: Vec<&Block> = resp1
+        .content
+        .iter()
+        .filter(|b| matches!(b, Block::ToolCall { .. }))
+        .collect();
+    assert!(
+        !calls.is_empty(),
+        "anthropic_compact_shape: first call has no ToolCall"
+    );
+
+    let mut second = request("claude-sonnet-5-5", entry, models, Arc::new(OneKey(key)));
+    second.effort = Some(Effort::Low);
+    second.system = include_str!("../prompts/compact.md").to_string();
+    second.messages = vec![
+        inbound(2, question),
+        ModelMessage::Assistant {
+            seq: 3,
+            content: renumber_calls(&resp1.content, 3),
+        },
+    ];
+    second.messages.extend(weather_results(&resp1.content, 3));
+    second.messages.push(inbound(
+        8,
+        "Summarize the conversation above now, following your instructions.",
+    ));
+
+    let resp2 = Anthropic::new()
+        .stream(second, CancelSource::new().token())
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "anthropic_compact_shape: second call: {:?}: {}",
+                e.class, e.message
+            )
+        });
+    assert_eq!(
+        resp2.stop,
+        StopReason::EndTurn,
+        "anthropic_compact_shape: stop"
+    );
+    assert!(
+        !response_text(&resp2).trim().is_empty(),
+        "anthropic_compact_shape: response_text is empty"
+    );
+}
+
+#[tokio::test]
+#[ignore]
 async fn anthropic_bad_key() {
     let models = models_table();
     let entry = models
@@ -396,6 +477,121 @@ async fn deepseek_tools_and_replay() {
         .unwrap_or_else(|e| {
             panic!(
                 "deepseek_tools_and_replay: second call (reasoning replayed) should be Ok, got {:?}: {}",
+                e.class, e.message
+            )
+        });
+}
+
+#[tokio::test]
+#[ignore]
+async fn deepseek_compact_shape() {
+    let models = models_table();
+    let entry = models
+        .get("deepseek-flash")
+        .expect("deepseek-flash")
+        .clone();
+    let key = env_key("DEEPSEEK_API_KEY", "deepseek_compact_shape");
+    let question = "What is the weather in Paris and in Tokyo?";
+
+    let mut first = request(
+        "deepseek-flash",
+        entry.clone(),
+        models.clone(),
+        Arc::new(OneKey(key.clone())),
+    );
+    first.tools = vec![weather_tool()];
+    first.messages = vec![inbound(2, question)];
+
+    let resp1 = OpenAiCompat::new()
+        .stream(first, CancelSource::new().token())
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "deepseek_compact_shape: first call: {:?}: {}",
+                e.class, e.message
+            )
+        });
+    assert_eq!(
+        resp1.stop,
+        StopReason::ToolUse,
+        "deepseek_compact_shape: first stop"
+    );
+    let calls: Vec<&Block> = resp1
+        .content
+        .iter()
+        .filter(|b| matches!(b, Block::ToolCall { .. }))
+        .collect();
+    assert!(
+        !calls.is_empty(),
+        "deepseek_compact_shape: first call has no ToolCall"
+    );
+
+    let mut second = request("deepseek-flash", entry, models, Arc::new(OneKey(key)));
+    second.system = include_str!("../prompts/compact.md").to_string();
+    second.messages = vec![
+        inbound(2, question),
+        ModelMessage::Assistant {
+            seq: 3,
+            content: renumber_calls(&resp1.content, 3),
+        },
+    ];
+    second.messages.extend(weather_results(&resp1.content, 3));
+    second.messages.push(inbound(
+        8,
+        "Summarize the conversation above now, following your instructions.",
+    ));
+
+    let resp2 = OpenAiCompat::new()
+        .stream(second, CancelSource::new().token())
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "deepseek_compact_shape: second call: {:?}: {}",
+                e.class, e.message
+            )
+        });
+    assert_eq!(
+        resp2.stop,
+        StopReason::EndTurn,
+        "deepseek_compact_shape: stop"
+    );
+    assert!(
+        !response_text(&resp2).trim().is_empty(),
+        "deepseek_compact_shape: response_text is empty"
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn deepseek_thinking_only_replay() {
+    let models = models_table();
+    let entry = models
+        .get("deepseek-flash")
+        .expect("deepseek-flash")
+        .clone();
+    let key = env_key("DEEPSEEK_API_KEY", "deepseek_thinking_only_replay");
+    let mut req = request("deepseek-flash", entry, models, Arc::new(OneKey(key)));
+    req.effort = None;
+    req.tools = vec![weather_tool()];
+    req.messages = vec![
+        inbound(2, "What is 2+2?"),
+        ModelMessage::Assistant {
+            seq: 3,
+            content: vec![Block::Thinking {
+                text: "The user asked 2+2.".to_string(),
+                sig: None,
+                provider: "deepseek-flash".to_string(),
+            }],
+        },
+        inbound(4, "Reply with the single word: pong"),
+    ];
+
+    OpenAiCompat::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap_or_else(|e| {
+            panic!(
+                "deepseek_thinking_only_replay: expected Ok, got {:?}: {}",
                 e.class, e.message
             )
         });

@@ -343,6 +343,99 @@ async fn history_mapping() {
 }
 
 #[tokio::test]
+async fn bad_tool_name_in_history_is_cleaned() {
+    let expected = json_of("doc_anthropic_text");
+    let text = sse("doc_anthropic_text");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &expected), sink);
+    req.messages = vec![
+        ModelMessage::Inbound {
+            seq: 2,
+            origin: Origin::User,
+            content: vec![Block::Text {
+                text: "q".to_string(),
+            }],
+        },
+        ModelMessage::Assistant {
+            seq: 3,
+            content: vec![
+                Block::ToolCall {
+                    id: CallId("c3_0".to_string()),
+                    name: "functions.read".to_string(),
+                    args: json!({"path": "a.txt"}),
+                    raw: None,
+                },
+                Block::ToolCall {
+                    id: CallId("c3_1".to_string()),
+                    name: String::new(),
+                    args: json!({"path": "b.txt"}),
+                    raw: None,
+                },
+            ],
+        },
+        ModelMessage::ToolResult {
+            seq: 5,
+            call: CallId("c3_0".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![Block::Text {
+                text: "a".to_string(),
+            }],
+        },
+        ModelMessage::ToolResult {
+            seq: 6,
+            call: CallId("c3_1".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![Block::Text {
+                text: "b".to_string(),
+            }],
+        },
+    ];
+
+    Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap();
+
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        got[0].body["messages"],
+        json!([
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "q"}],
+            },
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "c3_0", "name": "functions_read", "input": {"path": "a.txt"}},
+                    {"type": "tool_use", "id": "c3_1", "name": "unknown_tool", "input": {"path": "b.txt"}},
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "c3_0",
+                        "content": [{"type": "text", "text": "a"}],
+                        "is_error": false,
+                    },
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "c3_1",
+                        "content": [{"type": "text", "text": "b"}],
+                        "is_error": false,
+                    },
+                ],
+            },
+        ])
+    );
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
 async fn images() {
     let expected = json_of("doc_anthropic_text");
     let text = sse("doc_anthropic_text");

@@ -264,6 +264,90 @@ async fn deepseek_history() {
 }
 
 #[tokio::test]
+async fn bad_tool_name_in_history_is_cleaned() {
+    let text = sse("doc_openai_compat_text");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let entry = entry_of("doc_openai_compat_text");
+    let (mut req, _log) = request(entry, &server.base_url());
+    req.system = String::new();
+    req.messages = vec![
+        ModelMessage::Inbound {
+            seq: 2,
+            origin: Origin::User,
+            content: vec![Block::Text {
+                text: "q".to_string(),
+            }],
+        },
+        ModelMessage::Assistant {
+            seq: 3,
+            content: vec![
+                Block::ToolCall {
+                    id: CallId("c3_0".to_string()),
+                    name: "functions.read".to_string(),
+                    args: json!({"path": "a.txt"}),
+                    raw: None,
+                },
+                Block::ToolCall {
+                    id: CallId("c3_1".to_string()),
+                    name: String::new(),
+                    args: json!({"path": "b.txt"}),
+                    raw: None,
+                },
+            ],
+        },
+        ModelMessage::ToolResult {
+            seq: 5,
+            call: CallId("c3_0".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![Block::Text {
+                text: "a".to_string(),
+            }],
+        },
+        ModelMessage::ToolResult {
+            seq: 6,
+            call: CallId("c3_1".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![Block::Text {
+                text: "b".to_string(),
+            }],
+        },
+    ];
+
+    assert!(OpenAiCompat::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .is_ok());
+
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        got[0].body["messages"],
+        json!([
+            {"role": "user", "content": "q"},
+            {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [
+                    {
+                        "id": "c3_0",
+                        "type": "function",
+                        "function": {"name": "functions_read", "arguments": "{\"path\":\"a.txt\"}"}
+                    },
+                    {
+                        "id": "c3_1",
+                        "type": "function",
+                        "function": {"name": "unknown_tool", "arguments": "{\"path\":\"b.txt\"}"}
+                    }
+                ]
+            },
+            {"role": "tool", "tool_call_id": "c3_0", "content": "a"},
+            {"role": "tool", "tool_call_id": "c3_1", "content": "b"},
+        ])
+    );
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
 async fn deepseek_foreign_history() {
     let text = sse("doc_openai_compat_thinking");
     let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
