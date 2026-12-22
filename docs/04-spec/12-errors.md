@@ -254,6 +254,7 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `write` | `Successfully wrote to <path>` | `Ok` |
 | `edit` | `edits must be an array`、`edits must contain at least one replacement`、`edits[<i>] must be an object`、`missing required argument: edits[<i>].oldText`、`edits[<i>].oldText must be a string`、`edits[<i>].newText must be a string` | `inspect` 的 `Err` |
 | `edit` | `oldText must not be empty in <path>.`、`edits[<i>].oldText must not be empty in <path>.` | `Error` |
+| `edit` | `file is too large to edit: <path> is <len> bytes and the limit is <read_max_bytes> bytes; use bash to change it, for example with sed` | `Error` |
 | `edit` | `cannot edit <path>: the file is not valid UTF-8` | `Error` |
 | `edit` | `Could not find the exact text in <path>. The old text must match exactly including all whitespace and newlines.` | `Error` |
 | `edit` | `Could not find edits[<i>] in <path>. The oldText must match exactly including all whitespace and newlines.` | `Error` |
