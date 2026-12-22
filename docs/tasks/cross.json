@@ -4170,6 +4170,95 @@
       "reqs": [],
       "trunk": true,
       "notes": "补 #311（ext/mcp/tool base64、instructions、permissions、frame、handshake、mod、skills 的 48 缺口与 30 个超时路径）；只加测试不改源码；每条变异本地放回验证 CAUGHT。"
+    },
+    {
+      "id": "P1-X32",
+      "title": "四处小修（edit 大小上限、终端显示、存储用量缓存、只读位还原）",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/09-std-tools.md#edit",
+        "docs/04-spec/08-std-store-env.md#blobs",
+        "docs/04-spec/08-std-store-env.md#env-files",
+        "docs/04-spec/11-cli.md#human-lines"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/tools/edit.rs",
+        "crates/agent-std/src/store/jsonl_blobs.rs",
+        "crates/agent-std/src/env/local_files.rs",
+        "crates/agent-cli/src/print.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_325",
+          "given": "issue #325 写明的初始状态",
+          "when": "照 issue #325 的「测试」一节逐条做",
+          "then": "issue #325 的「测试」一节写的断言全部成立"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std -p agent-cli --test tools_edit --test store_blobs --test print",
+      "green_cmd": "cargo test -p agent-std -p agent-cli --test tools_edit --test store_blobs --test print",
+      "reqs": [],
+      "trunk": true,
+      "notes": "收尾修复，四处小修"
+    },
+    {
+      "id": "P1-X33",
+      "title": "CI 的门补上绕得过去的口子",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci",
+        "docs/04-spec/16-ci-and-gates.md#ci-rails",
+        "docs/04-spec/16-ci-and-gates.md#test-conventions"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_320",
+          "given": "issue #320 写明的初始状态",
+          "when": "照 issue #320 的「测试」一节逐条做",
+          "then": "issue #320 的「测试」一节写的断言全部成立"
+        }
+      ],
+      "red_cmd": "sh tools/selftest.sh",
+      "green_cmd": "sh tools/selftest.sh",
+      "reqs": [],
+      "trunk": true,
+      "notes": "收尾修复，门的口子"
+    },
+    {
+      "id": "P1-X34",
+      "title": "三个会抖的测试改稳，CI 少花机时",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci",
+        "docs/04-spec/16-ci-and-gates.md#perf"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "cases_in_issue_321",
+          "given": "issue #321 写明的初始状态",
+          "when": "照 issue #321 的「测试」一节逐条做",
+          "then": "issue #321 的「测试」一节写的断言全部成立"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std -p agent-cli --test env_local --test os_feed_signals",
+      "green_cmd": "cargo test -p agent-std -p agent-cli --test env_local --test os_feed_signals",
+      "reqs": [],
+      "trunk": true,
+      "notes": "收尾修复，抖动和 CI 机时"
     }
   ]
 }

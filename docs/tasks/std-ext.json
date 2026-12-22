@@ -1509,6 +1509,40 @@
    "reqs": [],
    "trunk": true,
    "notes": "第 2 波，摘要的结束原因"
+  },
+  {
+   "id": "P1-S68",
+   "title": "CLI 正常退出时等 MCP 服务收尾，回服务的请求不再堆任务",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_exit_mcp_close.rs"
+   ],
+   "read": [
+    "docs/04-spec/10-std-extensions.md#mcp-lifecycle",
+    "docs/04-spec/10-std-extensions.md#mcp-frame",
+    "docs/04-spec/11-cli.md#modes-pick"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-cli/src/run.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_324",
+     "given": "issue #324 写明的初始状态",
+     "when": "照 issue #324 的「测试」一节逐条做",
+     "then": "issue #324 的「测试」一节写的断言全部成立"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std -p agent-cli --test mcp_frame --test mcp_handshake --test os_exit_mcp_close",
+   "green_cmd": "cargo test -p agent-std -p agent-cli --test mcp_frame --test mcp_handshake --test os_exit_mcp_close",
+   "reqs": [],
+   "trunk": true,
+   "notes": "收尾修复，MCP 关闭"
   }
  ]
 }

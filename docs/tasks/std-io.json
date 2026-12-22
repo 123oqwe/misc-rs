@@ -1499,6 +1499,69 @@
    "reqs": [],
    "trunk": true,
    "notes": "第 2 波，存储先 flush 再 sync"
+  },
+  {
+   "id": "P1-S66",
+   "title": "命令退出以后的收尾有总上限，采集尾部改用环形缓冲",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/os_env_exec_drain.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-exec"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/local_exec.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_322",
+     "given": "issue #322 写明的初始状态",
+     "when": "照 issue #322 的「测试」一节逐条做",
+     "then": "issue #322 的「测试」一节写的断言全部成立"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test os_env_exec_drain --test env_local",
+   "green_cmd": "cargo test -p agent-std --test os_env_exec_drain --test env_local",
+   "reqs": [],
+   "trunk": true,
+   "notes": "收尾修复，exec 的收尾上限"
+  },
+  {
+   "id": "P1-S67",
+   "title": "Windows 长路径在根目录判断和权限规则里一致",
+   "phase": 1,
+   "tier": "strong",
+   "size": "S",
+   "owns": [],
+   "tests": [
+    "crates/agent-std/tests/os_long_paths.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-resolve",
+    "docs/04-spec/08-std-store-env.md#env-exec"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/local.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-runtime/src/os.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_323",
+     "given": "issue #323 写明的初始状态",
+     "when": "照 issue #323 的「测试」一节逐条做",
+     "then": "issue #323 的「测试」一节写的断言全部成立"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-std --test os_long_paths --test ext_permissions",
+   "green_cmd": "cargo test -p agent-std --test os_long_paths --test ext_permissions",
+   "reqs": [],
+   "trunk": true,
+   "notes": "收尾修复，Windows 长路径"
   }
  ]
 }
