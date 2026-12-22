@@ -265,15 +265,7 @@ pub(crate) async fn exec(
     };
 
     if let Some(probe) = probe {
-        let contents = match std::fs::symlink_metadata(&probe) {
-            Ok(meta) if meta.file_type().is_file() && meta.len() <= PROBE_MAX_BYTES => {
-                std::fs::read_to_string(&probe)
-            }
-            _ => Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "the probe is not a regular file within the limit",
-            )),
-        };
+        let contents = read_probe(&probe);
         let _ = std::fs::remove_file(&probe);
         if let Ok(text) = contents {
             let trimmed = text.strip_suffix('\n').unwrap_or(text.as_str());
@@ -303,6 +295,30 @@ pub(crate) async fn exec(
 }
 
 /// 探针文件名：`std::env::temp_dir()` 下的 `openagent-cwd-<进程号>-<序号>`。
+/// 读探针文件：先打开，再看已打开的那个文件的元数据（必须是普通文件、不超过 `PROBE_MAX_BYTES`），
+/// 读也最多读 `PROBE_MAX_BYTES + 1` 字节（查完以后文件变大也不多读，超了就当中没有内容）。
+fn read_probe(path: &Path) -> Result<String, std::io::Error> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() || meta.len() > PROBE_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the probe is not a regular file within the limit",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(PROBE_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > PROBE_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the probe is not a regular file within the limit",
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "the probe is not UTF-8"))
+}
+
 fn probe_path() -> PathBuf {
     let seq = PROBE_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("openagent-cwd-{}-{seq}", std::process::id()))
