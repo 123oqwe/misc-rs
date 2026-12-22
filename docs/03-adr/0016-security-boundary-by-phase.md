@@ -43,7 +43,7 @@
 - G6 权限档的 `ask = "suspend" | "deny"`，默认 `suspend`；子会话强制 `deny`（SEC11）。
 
 ### 3 路径和符号链接（R14、G4、G5、G7）
-1. `Env::resolve(path, access)` 返回规范路径；出了根目录就报错，除非是只读根（`SessionConfig.ro_roots`）且 `access=Read`；只读根放在根目录里面时只读根优先，对它的写一律回 `ReadOnly`（SEC1）。顺序（4.1 的 R14）：`os::user_path` → `os::path_problem` → 相对路径接到会话根目录后面 → `os::real_path_or_new` → `os::real_path_problem` → 和会话根目录、只读根按路径段比。还不存在的路径由 `os::real_path_or_new` 取最深的已存在的那一段的真实路径、再接上后面各段，其中出现 `..` 或那一段是悬空的符号链接都是错。这个函数在冻结的 `os.rs` 里，由强模型写、带测试。
+1. `Env::resolve(path, access)` 返回规范路径；出了根目录就报错，除非是只读根（`SessionConfig.ro_roots`）且 `access=Read`；只读根放在根目录里面时只读根优先，对它的写一律回 `ReadOnly`（SEC1）。顺序（4.1 的 R14）：`os::expand_home` → `os::user_path` → `os::path_problem` → 相对路径接到会话根目录后面 → `os::real_path_or_new` → `os::real_path_problem` → 和会话根目录、只读根按路径段比。还不存在的路径由 `os::real_path_or_new` 取最深的已存在的那一段的真实路径、再接上后面各段，其中出现 `..` 或那一段是悬空的符号链接都是错。这个函数在冻结的 `os.rs` 里，由强模型写、带测试。
 2. 闸门第 1 步把 `CallInfo.paths` 的每一项换成 `resolve` 之后的规范路径，报错的调用是 `Invalid`；钩子 2、内核、批准时给人看的都是规范路径；工具执行时再 `resolve` 一次（4.1 的 R14、R11，见 ADR-0006）。符号链接可以走，只看解析后的真实路径在不在允许的根里。
    - 已知限制：批准的是根里的甲，执行前有人把路上的目录换成了链接、落到根里的乙，Phase 1–2 挡不住。权限是护栏不是沙箱，要挡住得靠 Phase 3 的沙箱用户和虚拟机（P3-13、P3-I）。
    - 原来写的是“运行时发现规范路径和 `inspect` 报的路径不一样（中间有符号链接），这次调用直接 `Error`”，已删。理由：`inspect` 报的是字面写法，在不分大小写的文件系统、macOS 的 `/tmp`、Windows 的三种写法下，规范路径本来就和字面不同，照字面比会把正常的调用全拒掉；闸门改用规范路径做决定以后，那句话要防的事（看着是甲、实际是乙）已经防住了（N121）。

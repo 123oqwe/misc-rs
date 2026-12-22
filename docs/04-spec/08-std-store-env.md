@@ -39,7 +39,7 @@
 
 ### 0.2 os 函数原文 {#os}
 
-本文件用到的 `agent_runtime::os` 函数和常量都在这里，以源码为准：`create_private_dir`、`real_path`、`real_path_or_new`、`root_problem`、`real_path_problem`、`display_path`、`user_path`、`path_problem`、`find_shell`、`no_shell_message`、`CONFIGURED_SHELL_NOT_FOUND`、`find_program`、`shell_cwd_probe`、`sync_dir`、`rename_replace`、`env_allowed`、`UNIX_ENV`、`WINDOWS_ENV`。
+本文件用到的 `agent_runtime::os` 函数和常量都在这里，以源码为准：`create_private_dir`、`real_path`、`real_path_or_new`、`root_problem`、`real_path_problem`、`display_path`、`expand_home`、`user_path`、`path_problem`、`find_shell`、`no_shell_message`、`CONFIGURED_SHELL_NOT_FOUND`、`find_program`、`shell_cwd_probe`、`sync_dir`、`rename_replace`、`env_allowed`、`UNIX_ENV`、`WINDOWS_ENV`。
 
 <!-- include: crates/agent-runtime/src/os.rs -->
 ```rust
@@ -362,6 +362,24 @@ pub fn user_path(text: &str) -> PathBuf {
         }
     }
     PathBuf::from(text)
+}
+
+/// 把开头的 `~` 换成 `home`：正好是 `~`，或者以 `~/`（Windows 上还认 `~\`）开头时给换好的文字；别的写法、没有 `home`、
+/// `home` 不是 UTF-8 都给 `None`。
+pub fn expand_home(text: &str, home: Option<&Path>) -> Option<String> {
+    let home = home?.to_str()?;
+    if text == "~" {
+        return Some(home.to_string());
+    }
+    let rest = if let Some(rest) = text.strip_prefix("~/") {
+        rest
+    } else if cfg!(windows) {
+        text.strip_prefix("~\\")?
+    } else {
+        return None;
+    };
+    let separator = &text[1..2];
+    Some(format!("{home}{separator}{rest}"))
 }
 
 /// Git Bash 的路径写法换成 Windows 的（纯函数，每个系统都编译）：第一段是单个英文字母时，它就是盘符。
@@ -1444,7 +1462,7 @@ pub(crate) async fn get(
 
 ## 4 路径解析 {#env-path}
 
-结论：`LocalEnv::new` 先把根目录、只读根换成真实路径并查能不能用、找到 shell；`resolve` 按六步把路径换成真实路径再按路径段比根目录。符号链接可以走，只看真实路径落在哪。
+结论：`LocalEnv::new` 先把根目录、只读根换成真实路径并查能不能用、找到 shell；`resolve` 按七步把路径换成真实路径再按路径段比根目录。符号链接可以走，只看真实路径落在哪。
 
 <!-- include: crates/agent-std/src/env/local.rs -->
 ```rust
@@ -1574,22 +1592,23 @@ impl Env for LocalEnv {
 
 `LocalEnv` 的八个 `pub(crate)` 字段：`root: PathBuf`、`ro_roots: Vec<PathBuf>`、`pass_env: Vec<String>`、`shell: PathBuf`、`capture_head_bytes: u64`、`capture_tail_bytes: u64`、`cwd: std::sync::Mutex<PathBuf>`、`program_dir: Option<PathBuf>`。`impl Env for LocalEnv` 写全七个方法（`Env` 没有默认实现，`04-runtime-contracts.md#env`）：`root`、`resolve` 由 P1-S44 写；`exec` 一行转调 `local_exec::exec(self, spec, out, cancel).await`，函数体归 P1-S46；`read`、`write`、`metadata`、`read_dir` 各一行转调 `local_files` 的同名函数（`local_files::read(path, range).await`、`local_files::write(path, bytes).await`、`local_files::metadata(path).await`、`local_files::read_dir(path).await`），四个函数体都归 P1-S45。转调的那几行骨架里已经写好。
 
-### 4.2 resolve 的六步 {#env-resolve}
+### 4.2 resolve 的七步 {#env-resolve}
 
 `resolve(path: &str, access)`，错误里的 `path` 一律是传进来的原文：
 
-1. `p = os::user_path(path)`（Windows 上把 Git Bash 写法 `/c/x` 换成 `C:\x`；Unix 上原样）。
-2. `os::path_problem(path)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
-3. `p` 是相对路径 → `full = self.root.join(p)`；绝对路径 → `full = p`。空串和 `.` 就是根目录。
-4. `real = os::real_path_or_new(&full)`：还不存在的路径取最深的、已经存在的那一段的真实路径，后面各段原样接上。出错：`ErrorKind::NotFound`（例如悬空的符号链接）→ `NotFound{path}`；别的（例如不存在的那几段里有 `..`）→ `Io{message: "<path>: <io::Error 的 to_string()>"}`。
-5. `os::real_path_problem(&real)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
-6. 按路径段比（`/work2` 不在 `/work` 下面；读只读根和根目录用 `os::path_starts_with`，两边的前缀写法可以不一样）：
+1. `text = os::expand_home(path, std::env::home_dir().as_deref()).unwrap_or_else(|| path.to_string())`：正好是 `~` 或以 `~/` 开头（Windows 上也认 `~\`）时把 `~` 换成主目录，别的写法、没有主目录或主目录不是 UTF-8 就用 `path` 原文。后面各步都用 `text`，包括 `path_problem`。
+2. `p = os::user_path(text)`（Windows 上把 Git Bash 写法 `/c/x` 换成 `C:\x`；Unix 上原样）。
+3. `os::path_problem(text)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
+4. `p` 是相对路径 → `full = self.root.join(p)`；绝对路径 → `full = p`。空串和 `.` 就是根目录。
+5. `real = os::real_path_or_new(&full)`：还不存在的路径取最深的、已经存在的那一段的真实路径，后面各段原样接上。出错：`ErrorKind::NotFound`（例如悬空的符号链接）→ `NotFound{path}`；别的（例如不存在的那几段里有 `..`）→ `Io{message: "<path>: <io::Error 的 to_string()>"}`。
+6. `os::real_path_problem(&real)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
+7. 按路径段比（`/work2` 不在 `/work` 下面；读只读根和根目录用 `os::path_starts_with`，两边的前缀写法可以不一样）：
    - `Write`：`os::path_starts_with` 成立，或者和只读根逐段比不分大小写（两段各自的 `to_string_lossy().to_uppercase()` 相等）成立，都算落在只读根下面（含只读根本身）→ `ReadOnly{path}`。
    - `Read`：和每个只读根逐段严格比（`os::path_starts_with`）；落在某个只读根下面（含只读根本身）→ `Ok(real)`。
    - 都没落在只读根下面：落在根目录下面（含根目录本身，按 `os::path_starts_with`）→ `Ok(real)`；都不是 → `OutsideRoot{path}`。
    只读根放在根目录里面时，只读根优先（写的时候不分大小写的比较也算对上）。
 
-Windows 上第 2 步拒绝的原文（`os.rs` 的常量，逐字）：
+Windows 上第 3 步拒绝的原文（`os.rs` 的常量，逐字）：
 
 | 常量 | 原文 | 例子 |
 |---|---|---|
@@ -1642,6 +1661,7 @@ Windows 上第 2 步拒绝的原文（`os.rs` 的常量，逐字）：
 | 31 | `/tmp/x` | Read | Windows | `Io{message: "/tmp/x: ` 加 `PATH_ROOT_RELATIVE` 的原文 `"}` |
 | 32 | `<R>` 的 Git Bash 写法加 `/src/a.rs`（`/` + 小写盘符 + 其余部分，`\` 换成 `/`） | Read | Windows | `Ok(<R>/src/a.rs)` |
 | 33 | `SRC/A.RS` | Read | Windows | `Ok(<R>/src/a.rs)`（真实路径取盘上的大小写） |
+| 34 | `~/openagent-no-such-file.txt` | Write | 全部 | `OutsideRoot{path: "~/openagent-no-such-file.txt"}`（`~` 换成主目录，主目录在根目录外；根目录下没有名叫 `~` 的东西） |
 
 “全部”的行放在 `tests/env_local_path.rs`；只在一个系统上成立的行放在 `tests/os_env_local_path.rs`，用 `#[cfg(unix)]`、`#[cfg(windows)]` 分开（X26 允许 `os_*.rs` 写 `cfg`）。
 

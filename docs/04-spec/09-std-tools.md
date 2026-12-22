@@ -35,6 +35,7 @@
 2. 有不认识的键 → `unknown argument: <键>`（按键的字节序报第一个）。
 3. 必填的键没有 → `missing required argument: <键>`（按 Schema 里 `required` 的顺序报第一个）。
 4. 按 Schema 里 `properties` 的顺序逐个查有的键：
+   - 可选的键值是 `null` 就当没写（跳过，不查类型）；必填的键是 `null` 照旧报错。
    - 要字符串不是字符串（含 `null`）→ `<键> must be a string`。
    - 要整数：JSON 数是整数（`is_i64()` 或 `is_u64()`）才算，不然（小数、字符串、`null`）→ `<键> must be an integer`；超出范围 → `<键> must be between <下限> and <上限>`。
 
