@@ -1479,7 +1479,7 @@ impl OpenAiStream {
 | JSON，`model` | 记下（就是 {#usage} 的 `reported_id`，最后一次的为准） | 无 |
 | JSON，`choices[0].delta.content` 是非空串 | 追加到回答文字 | `Text{text}` |
 | JSON，`choices[0].delta.reasoning_content` 是非空串 | 追加到思考文字 | `Thinking{text}` |
-| JSON，`choices[0].delta.tool_calls[]` | 按每项的 `index` 找（没有就新开）一个工具调用：`id`、`function.name` 出现时记下（第一次的为准），`function.arguments` 追加 | 无 |
+| JSON，`choices[0].delta.tool_calls[]` | 每项按 `index` 找（没有就新开）一个工具调用；没有 `index` 时按 `id` 定：`id` 不是空串且和已有的某个调用相同 → 那个调用；不是空串、没见过 → 新开一个，编号是现有最大编号加 1（一个都没有就是 0）；没有 `id` 或是空串 → 编号最大的那个（一个都没有就新开第 0 个）。`id`、`function.name` 出现时记下（第一次的为准），`function.arguments` 追加 | 无 |
 | JSON，`choices[0].finish_reason` 非 `null` | 记下 | 无 |
 | JSON，`usage` 是对象 | 记下（盖掉之前的） | 无 |
 | JSON，别的键、`choices` 为空 | 不管 | 无 |
@@ -1509,7 +1509,7 @@ impl OpenAiStream {
 ### 9.5 调用编号 {#openai-callid}
 
 - 发出去：历史里的 `ToolCall.id` 原样当 `tool_calls[].id`；`ToolResult.call` 原样当 `tool_call_id`。
-- 回来：厂商给的 `call_` 开头的编号丢掉，回答里按顺序放占位 `p0`、`p1`、`p2`（第 k 个是 `p<k>`），由内核换成正式编号（`docs/02-architecture.md` 第 3.1 节）。`tool_calls[].index` 只用来把分片对到同一个调用上。
+- 回来：厂商给的 `call_` 开头的编号丢掉，回答里按顺序放占位 `p0`、`p1`、`p2`（第 k 个是 `p<k>`），由内核换成正式编号（`docs/02-architecture.md` 第 3.1 节）。`tool_calls[].index` 用来把分片对到同一个调用上（没有时按 `id`，见 {#openai-stream} 的表）。
 
 ## 10 样板流和期望结果 {#samples}
 
