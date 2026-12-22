@@ -86,9 +86,7 @@ fn padded_path(head: &str, name: &str) -> String {
     if !head.is_empty() {
         parts.push(head);
     }
-    for _ in 0..PADDING_DEPTH {
-        parts.push(PADDING);
-    }
+    parts.extend(std::iter::repeat_n(PADDING, PADDING_DEPTH));
     parts.push(name);
     parts.join("/")
 }

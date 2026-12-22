@@ -196,6 +196,15 @@ pub fn path_starts_with(path: &Path, base: &Path) -> bool {
     })
 }
 
+/// `path` 在 `base` 下面（按 `path_starts_with` 判断）时，给出去掉 `base` 以后剩下的部分；不在就是 `None`。
+/// 两边相等时是空路径。
+pub fn path_strip_prefix(path: &Path, base: &Path) -> Option<PathBuf> {
+    if !path_starts_with(path, base) {
+        return None;
+    }
+    Some(path.components().skip(base.components().count()).collect())
+}
+
 /// 两个分量是不是同一个：前缀允许一边带 `\\?\`、另一边不带，其余原样比 `OsStr`。
 fn same_component(path: Component<'_>, base: Component<'_>) -> bool {
     match (path, base) {

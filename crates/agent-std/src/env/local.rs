@@ -138,7 +138,11 @@ impl Env for LocalEnv {
                 message: format!("{path}: {problem}"),
             });
         }
-        if self.ro_roots.iter().any(|ro| real.starts_with(ro)) {
+        if self
+            .ro_roots
+            .iter()
+            .any(|ro| os::path_starts_with(&real, ro))
+        {
             if access == Access::Write {
                 return Err(EnvError::ReadOnly {
                     path: path.to_string(),
@@ -146,7 +150,7 @@ impl Env for LocalEnv {
             }
             return Ok(real);
         }
-        if real.starts_with(&self.root) {
+        if os::path_starts_with(&real, &self.root) {
             return Ok(real);
         }
         Err(EnvError::OutsideRoot {
