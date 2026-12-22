@@ -118,10 +118,17 @@ pub(crate) async fn exec(
         })
         .collect();
 
-    let mut tree = super::os_spawn::spawn_tree(&program_path, &args, &workdir, &child_env)
-        .map_err(|error| EnvError::Spawn {
-            message: format!("{}: {error}", os::display_path(&program_path)),
-        })?;
+    let mut tree = match super::os_spawn::spawn_tree(&program_path, &args, &workdir, &child_env) {
+        Ok(tree) => tree,
+        Err(error) => {
+            if let Some(probe) = &probe {
+                let _ = std::fs::remove_file(probe);
+            }
+            return Err(EnvError::Spawn {
+                message: format!("{}: {error}", os::display_path(&program_path)),
+            });
+        }
+    };
 
     let stdin_task = match (stdin, tree.take_stdin()) {
         (Some(rx), Some(child_stdin)) => Some(tokio::spawn(forward_stdin(rx, child_stdin))),
@@ -294,7 +301,6 @@ pub(crate) async fn exec(
     })
 }
 
-/// 探针文件名：`std::env::temp_dir()` 下的 `openagent-cwd-<进程号>-<序号>`。
 /// 读探针文件：先打开，再看已打开的那个文件的元数据（必须是普通文件、不超过 `PROBE_MAX_BYTES`），
 /// 读也最多读 `PROBE_MAX_BYTES + 1` 字节（查完以后文件变大也不多读，超了就当中没有内容）。
 fn read_probe(path: &Path) -> Result<String, std::io::Error> {
@@ -326,6 +332,7 @@ fn read_probe(path: &Path) -> Result<String, std::io::Error> {
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "the probe is not UTF-8"))
 }
 
+/// 探针文件名：`std::env::temp_dir()` 下的 `openagent-cwd-<进程号>-<序号>`。
 fn probe_path() -> PathBuf {
     let seq = PROBE_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("openagent-cwd-{}-{seq}", std::process::id()))
