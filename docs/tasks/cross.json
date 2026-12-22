@@ -4778,6 +4778,62 @@
       ],
       "trunk": true,
       "notes": "只放宽这两处。数字写成字符串、小数、不认识的键照旧报错。不改参数 Schema 和 prompts/tools 下的文件。"
+    },
+    {
+      "id": "P1-X37",
+      "title": "评测记下多出来的文件、Pi 的步数和过程记录",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/16-ci-and-gates.md#ci"
+      ],
+      "needs_real": [],
+      "cases": [
+        {
+          "name": "allowed_changes_lists_every_task",
+          "given": "evals/allowed_changes.txt 的文字",
+          "when": "按行拆开，取每行第一个词",
+          "then": "正好 32 行；前 20 行的第一个词依次等于 TASKS，后 12 行的第一个词依次等于 evals/scenarios 的 12 个题名；每行至少有一个文件名"
+        },
+        {
+          "name": "run_sh_writes_jsonl_fields",
+          "given": "evals/run.sh 全文",
+          "when": "读全文，查每个 JSONL 字段名以加双引号的形式出现",
+          "then": "原有的 14 个字段名都在，另外有 \"outside_paths\""
+        },
+        {
+          "name": "run_sh_outside_paths",
+          "given": "evals/test_graders.sh 里的临时目录，题是 create-hello；假 agent 写出正确的 hello.txt，另外写 extra.py 和 __pycache__/a.pyc，退出 0",
+          "when": "EVAL_AGENT=openagent、EVAL_RUNS=1 跑 evals/run.sh basic",
+          "then": "结果行的 check 是 pass，outside_changes 是 1，outside_paths 是 [\"added extra.py\"]"
+        },
+        {
+          "name": "run_sh_fake_pi_fields",
+          "given": "同一个临时目录；PI 指向假 pi，它写出正确的 hello.txt，并在 --session-dir 指的目录里写一份 .jsonl，有两条 assistant 消息（usage 依次是 input 100、output 10、cost.total 0.0001 和 input 200、output 20、cost.total 0.0002），第一条的 content 有一个 toolCall 块",
+          "when": "EVAL_AGENT=pi、EVAL_RUNS=1 跑 evals/run.sh basic",
+          "then": "结果行的 model_calls 是 2，tool_calls 是 1，input_tokens 是 300，output_tokens 是 30，cost_micros 是 300，provider_error 是 null"
+        },
+        {
+          "name": "run_sh_trace_keeps_passing_runs",
+          "given": "同一个临时目录；假 agent 写出正确的 hello.txt，并在 $OPEN_AGENT_HOME/sessions/ 里写一份 a.jsonl，内容是一行 {\"events\":[]}",
+          "when": "设 EVAL_TRACE 为一个新目录，EVAL_AGENT=openagent、EVAL_RUNS=1 跑 evals/run.sh basic",
+          "then": "结果行的 check 是 pass；$EVAL_TRACE/create-hello/openagent-1/sessions/a.jsonl 存在；$EVAL_TRACE 下没有名叫 agent.out 的文件"
+        },
+        {
+          "name": "run_sh_missing_system_prompt",
+          "given": "同一个临时目录；EVAL_SYSTEM_PROMPT 指向不存在的文件",
+          "when": "EVAL_AGENT=openagent、EVAL_RUNS=1 跑 evals/run.sh basic",
+          "then": "退出码是 2，EVAL_OUT 指的文件没有任何结果行，假 agent 一次都没被调用"
+        }
+      ],
+      "red_cmd": "sh evals/test_graders.sh && cargo test -p agent-cli --test evals_layout",
+      "green_cmd": "sh evals/test_graders.sh && sh evals/test_graders.sh scenarios && cargo test -p agent-cli --test evals_layout --test nightly_workflow",
+      "reqs": [],
+      "trunk": true,
+      "notes": "只动 evals/、manual.yml、测试和 spec。EVAL_TRACE 的目录必须进 manual.yml 扫密钥那一步的 targets，和上传写在同一个提交里。"
     }
   ]
 }

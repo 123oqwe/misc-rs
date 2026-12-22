@@ -18,3 +18,15 @@ shell-script greet.sh
 sort-names sorted.txt
 sum-numbers sum.txt
 unique-lines unique.txt
+collect-todos todos.txt
+edit-one-section guide.md
+extract-module utils.py textlib.py
+fix-then-test inventory.py
+long-instructions report.txt
+merge-config merged.toml
+missing-input count.txt
+multi-turn-constraint notes.txt
+preserve-format settings.json
+rename-function calc.py main.py report.py test_calc.py
+retry-after-error result.txt .build.log
+sum-csv-columns total.txt

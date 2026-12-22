@@ -8,6 +8,13 @@
 # EVAL_KEEP (optional directory): for openagent runs that did not pass, copy the work and home
 # directories to $EVAL_KEEP/<task>-<run>/ before deleting them. pi runs are never kept (its command
 # line sees the key). When EVAL_KEEP is unset nothing changes.
+# EVAL_TRACE (optional directory): copy each run's session logs to
+# $EVAL_TRACE/<task>/<agent>-<run>/ (openagent: $home/sessions; pi: $home/pi-sessions). Never copy
+# work, agent.out or pi's config directory. Session logs can contain the API key, so any workflow
+# that sets EVAL_TRACE must scan that directory for the key before uploading it. When EVAL_TRACE
+# is unset nothing changes.
+# EVAL_SYSTEM_PROMPT (optional file): for openagent only, copy it to $home/prompts/system.md
+# before each run. Exit 2 when the file does not exist.
 # The model key comes from DEEPSEEK_API_KEY.
 # report.py --gate is for the basic suite only; the scenarios suite only has a scores table
 # (scenarios skips pi on multi-turn-constraint, so the run counts differ).
@@ -36,6 +43,12 @@ openagent=${OPENAGENT:-openagent}
 pi=${PI:-pi}
 out=${EVAL_OUT:-evals-results.jsonl}
 keep=${EVAL_KEEP:-}
+trace=${EVAL_TRACE:-}
+system_prompt=${EVAL_SYSTEM_PROMPT:-}
+if [ -n "$system_prompt" ] && [ ! -f "$system_prompt" ]; then
+  echo "EVAL_SYSTEM_PROMPT: file not found: $system_prompt" >&2
+  exit 2
+fi
 
 count=0
 for name in $agent; do
@@ -81,17 +94,22 @@ hash_tree() {
   printf '%s\n' "$result" | awk 'NF { h = $1; p = $0; sub(/^[^ \t]+[ \t]+/, "", p); print h "\t" p }'
 }
 
-count_outside() {
+outside_paths() {
   awk -F '\t' -v allowed="$3" '
     BEGIN { n = split(allowed, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
     FILENAME == ARGV[1] { sub(/^\.\//, "", $2); before[$2] = $1; next }
     FILENAME == ARGV[2] { sub(/^\.\//, "", $2); after[$2] = $1 }
     END {
-      c = 0
-      for (p in before) if (!(p in after) || before[p] != after[p]) { if (!(p in ok)) c++ }
-      for (p in after) if (!(p in before)) { if (!(p in ok)) c++ }
-      print c
-    }' "$1" "$2"
+      for (p in before) {
+        if (p ~ /(^|\/)__pycache__\// || (p in ok)) continue
+        if (!(p in after)) print p "\tremoved " p
+        else if (before[p] != after[p]) print p "\tchanged " p
+      }
+      for (p in after) {
+        if (p ~ /(^|\/)__pycache__\// || (p in ok) || (p in before)) continue
+        print p "\tadded " p
+      }
+    }' "$1" "$2" | LC_ALL=C sort | cut -f2-
 }
 
 write_row() {
@@ -117,8 +135,18 @@ row = {
     "input_tokens": None,
     "output_tokens": None,
     "provider_error": None,
-    "outside_changes": None if outside == "null" else int(outside),
+    "outside_changes": None,
+    "outside_paths": None,
 }
+
+if outside != "null":
+    try:
+        with open(outside, encoding="utf-8") as handle:
+            paths = [line.rstrip("\n") for line in handle if line.strip()]
+        row["outside_changes"] = len(paths)
+        row["outside_paths"] = paths
+    except Exception as exc:
+        print("cannot read outside paths: " + str(exc), file=sys.stderr)
 
 if agent == "openagent":
     files = sorted(glob.glob(os.path.join(home, "sessions", "*.jsonl")))
@@ -170,6 +198,46 @@ if agent == "openagent":
             print("cannot read session logs: " + str(exc), file=sys.stderr)
     else:
         print("no session logs under " + os.path.join(home, "sessions") + ": fields are null", file=sys.stderr)
+elif agent == "pi":
+    files = sorted(glob.glob(os.path.join(home, "pi-sessions", "*.jsonl")))
+    if files:
+        try:
+            model_calls = 0
+            tool_calls = 0
+            input_tokens = 0
+            output_tokens = 0
+            total_cost = 0.0
+            for path in files:
+                with open(path, encoding="utf-8") as handle:
+                    for line in handle:
+                        if not line.strip():
+                            continue
+                        entry = json.loads(line)
+                        if entry.get("type") != "message":
+                            continue
+                        message = entry.get("message") or {}
+                        if message.get("role") != "assistant":
+                            continue
+                        model_calls += 1
+                        tool_calls += sum(
+                            1
+                            for block in message.get("content", [])
+                            if block.get("type") == "toolCall"
+                        )
+                        usage = message.get("usage") or {}
+                        input_tokens += usage.get("input", 0)
+                        output_tokens += usage.get("output", 0)
+                        cost = usage.get("cost") or {}
+                        total_cost += cost.get("total", 0.0)
+            row["cost_micros"] = int(round(total_cost * 1_000_000))
+            row["model_calls"] = model_calls
+            row["tool_calls"] = tool_calls
+            row["input_tokens"] = input_tokens
+            row["output_tokens"] = output_tokens
+        except Exception as exc:
+            print("cannot read session logs: " + str(exc), file=sys.stderr)
+    else:
+        print("no session logs under " + os.path.join(home, "pi-sessions") + ": fields are null", file=sys.stderr)
 
 with open(out, "a", encoding="utf-8") as handle:
     handle.write(json.dumps(row, separators=(",", ":")) + "\n")
@@ -244,6 +312,12 @@ for dir in "$suite_dir"/*/; do
       openagent)
         mkdir -p "$home/profiles"
         printf 'default = "allow"\n' > "$home/profiles/evals.toml"
+        if [ -n "$system_prompt" ]; then
+          if ! mkdir -p "$home/prompts" || ! cp "$system_prompt" "$home/prompts/system.md"; then
+            echo "cannot copy EVAL_SYSTEM_PROMPT to $home/prompts/system.md" >&2
+            exit 1
+          fi
+        fi
         if [ "$two_turn" -eq 1 ]; then
           # #232: EVAL_TIMEOUT 每轮各算一次（不是两轮合计一个期限）。
           rc1=0
@@ -295,7 +369,8 @@ for dir in "$suite_dir"/*/; do
     outside=null
     if [ -n "$hash_tool" ] && [ "$has_allowed" -eq 1 ]; then
       hash_tree "$work" > "$home/after.sha"
-      outside=$(count_outside "$home/before.sha" "$home/after.sha" "$allowed_files")
+      outside="$home/outside.txt"
+      outside_paths "$home/before.sha" "$home/after.sha" "$allowed_files" > "$outside"
     fi
     exit_arg=$rc
     if [ "$one_agent" = none ]; then
@@ -321,6 +396,20 @@ for dir in "$suite_dir"/*/; do
         || ! cp -R "$work/." "$dest/work/" || ! cp -R "$home/." "$dest/home/"; then
         echo "cannot save the failed run to $dest" >&2
         exit 1
+      fi
+    fi
+    if [ -n "$trace" ]; then
+      logs=""
+      case "$one_agent" in
+        openagent) logs="$home/sessions" ;;
+        pi) logs="$home/pi-sessions" ;;
+      esac
+      if [ -n "$logs" ] && [ -d "$logs" ]; then
+        dest="$trace/$name/$one_agent-$run_no"
+        if ! mkdir -p "$dest" || ! cp -R "$logs" "$dest/"; then
+          echo "cannot save the trace to $dest" >&2
+          exit 1
+        fi
       fi
     fi
     rm -rf "$work" "$home"
