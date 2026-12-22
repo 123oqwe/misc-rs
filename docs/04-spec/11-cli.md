@@ -2403,7 +2403,7 @@ data: [DONE]
 
 ### 11.3 测纯函数 {#cli-tests-pure}
 
-P1-C01 到 P1-C04、P1-C08 的测试直接调库里的函数（`agent_cli::args`、`agent_cli::exit`、`agent_cli::print`、`agent_cli::os_signals`、`agent_cli::errors`），不起子进程，不搭运行时（{#cli-lib}）。`tests/os_signals.rs` 里 `stop_signals` 一个 `#[tokio::test]` 按顺序跑它的用例；`hangup_is_terminate_when_enabled` 另写一个 `#[cfg(unix)]` 的 `#[tokio::test]`，只用 SIGHUP，和 SIGINT、SIGTERM 的用例不重叠（信号是整个进程的，几个测试并行时会互相收到）。
+P1-C01 到 P1-C04、P1-C08 的测试直接调库里的函数（`agent_cli::args`、`agent_cli::exit`、`agent_cli::print`、`agent_cli::os_signals`、`agent_cli::errors`），不起子进程，不搭运行时（{#cli-lib}）。`agent_cli::os_signals` 那两组例外：信号是整个进程的，用 `#[tokio::test]` 的运行时起监听，并起 `kill` 子进程给本进程发信号。`tests/os_signals.rs` 里 `stop_signals` 一个 `#[tokio::test]` 按顺序跑它的用例；`hangup_is_terminate_when_enabled` 另写一个 `#[cfg(unix)]` 的 `#[tokio::test]`，只用 SIGHUP，和 SIGINT、SIGTERM 的用例不重叠（信号是整个进程的，几个测试并行时会互相收到）。
 
 - `errors` 的测试造好 `ConfigError`、`RuntimeError`、`Reject` 的每个变体，逐行比 `Failure.line`、`Failure.exit`；`Failure::write` 写进一个 `Vec<u8>` 再比。
 - `one_line` 冻结在 `lib.rs`，各卡只调不测；`errors`、`print` 的用例里带 `\n`、`\t`、`\u{1b}` 的输入就是在测它被调到了。
