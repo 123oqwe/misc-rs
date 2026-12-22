@@ -1518,10 +1518,28 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_322",
-     "given": "issue #322 写明的初始状态",
-     "when": "照 issue #322 的「测试」一节逐条做",
-     "then": "issue #322 的「测试」一节写的断言全部成立"
+     "name": "slow_background_writer_does_not_hold_exec",
+     "given": "新文件 crates/agent-std/tests/os_env_exec_drain.rs 里带 #![cfg(unix)] 的测试；LocalEnv 的根是新建临时目录，capture_head_bytes 和 capture_tail_bytes 都是 1048576；Shell 命令先用 python3 -c 在后台起写手，写手先 os.setsid() 离开进程组、建好 drain-marker 文件，然后每 300 毫秒往 stdout 写一行 tick，写满 20 秒退出；前台 shell 等 drain-marker 出现后 echo done 并退出 0；接收方是一个不断取走输出块的 tokio 任务",
+     "when": "调用 env.exec，ExecSpec.timeout_ms 和 stdin 都是 None，外面用 tokio::time::timeout 包住，限 10 秒",
+     "then": "10 秒内返回，status.code 是 Some(0)，status.output.head 去掉 \\r 后含有 done"
+    },
+    {
+     "name": "flooding_background_writer_does_not_hold_exec",
+     "given": "新文件 crates/agent-std/tests/os_env_exec_drain.rs 里带 #![cfg(unix)] 的测试；LocalEnv 的根是新建临时目录，capture_head_bytes 和 capture_tail_bytes 都是 1048576；Shell 命令先用 python3 -c 在后台起写手，写手先 os.setsid() 离开进程组、建好 drain-marker 文件、睡 0.3 秒（让前台的 echo done 先写进去，不然 1 MiB 的头缓冲区先被写满，done 进不了 head），然后不停地用 os.write 往 stdout 写 8 KiB 的块，写满 20 秒退出，管道写失败就提前停；前台 shell 等 drain-marker 出现后 echo done 并退出 0；接收方是一个不断取走输出块的 tokio 任务",
+     "when": "调用 env.exec，ExecSpec.timeout_ms 和 stdin 都是 None，外面用 tokio::time::timeout 包住，限 10 秒",
+     "then": "10 秒内返回，status.code 是 Some(0)，status.output.head 去掉 \\r 后含有 done"
+    },
+    {
+     "name": "slow_receiver_gets_everything_after_exit",
+     "given": "新文件 crates/agent-std/tests/os_env_exec_drain.rs 里带 #![cfg(unix)] 的测试；没有后台写手；LocalEnv 的根是新建临时目录，capture_head_bytes 和 capture_tail_bytes 都是 1048576；Shell 命令用 python3 -c 往 stdout 写 307200 个字节 x（300 KiB）后立刻退出；OutputSink::channel(1) 的接收方任务每收一块先 tokio::time::sleep(20 毫秒) 再收下一块，同时统计收到的总字节数",
+     "when": "调用 env.exec，ExecSpec.timeout_ms 和 stdin 都是 None，等 exec 返回后再等接收方任务结束",
+     "then": "接收方收到的总字节数正好是 307200，status.output.total_bytes 也正好是 307200"
+    },
+    {
+     "name": "capture_tail_unchanged",
+     "given": "新文件 crates/agent-std/tests/os_env_exec_drain.rs 里带 #![cfg(unix)] 的测试；LocalEnv 的根是新建临时目录，capture_head_bytes 和 capture_tail_bytes 都是 65536（各 64 KiB）；Shell 命令用 python3 -c 把 16 字节的 0123456789abcdef 重复 196608 次（共 3145728 字节，3 MiB）写到 stdout 后退出 0；接收方是一个不断取走输出块的 tokio 任务",
+     "when": "调用 env.exec，ExecSpec.timeout_ms 和 stdin 都是 None",
+     "then": "status.output.head 逐字节等于前 65536 字节（0123456789abcdef 重复 4096 次），status.output.tail 逐字节等于最后 65536 字节，status.output.total_bytes 等于 3145728"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test os_env_exec_drain --test env_local",
