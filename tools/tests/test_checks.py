@@ -164,7 +164,7 @@ class ChecksTest(unittest.TestCase):
             self.commit(tmp, "crates/a/src/a.rs")
             git(tmp, "checkout", "-b", "feature/move")
             git(tmp, "mv", "crates/a/src/a.rs", "docs/a.rs")
-            self.commit(tmp, "crates/a/src/a.rs", "docs/a.rs")
+            git(tmp, "commit", "-m", "rename")
             r = self.check_no_card(tmp)
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 1, out)
