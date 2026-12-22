@@ -362,9 +362,6 @@ fn build_messages(messages: &[ModelMessage], plans: &[ImagePlan]) -> Value {
                 for block in content {
                     push_block(&mut out, block, true, plans, &mut cursor);
                 }
-                if out.is_empty() {
-                    continue;
-                }
                 ("assistant", out)
             }
             ModelMessage::ToolResult {
@@ -390,6 +387,9 @@ fn build_messages(messages: &[ModelMessage], plans: &[ImagePlan]) -> Value {
                 ("user", vec![Value::Object(object)])
             }
         };
+        if blocks.is_empty() {
+            continue;
+        }
         match merged.last_mut() {
             Some((last_role, last_blocks)) if *last_role == role => last_blocks.extend(blocks),
             _ => merged.push((role, blocks)),
@@ -428,7 +428,7 @@ fn push_block(
                 out.push(text_block(IMAGE_NOT_SENT));
             }
         }
-        Block::Text { text } if !text.is_empty() => out.push(text_block(text)),
+        Block::Text { text } if !text.trim().is_empty() => out.push(text_block(text)),
         Block::ToolCall { id, name, args, .. } if assistant => {
             out.push(json!({"type": "tool_use", "id": id.0, "name": sent_tool_name(name), "input": args}));
         }

@@ -575,3 +575,74 @@ fn second_candidate_is_an_error() {
         "the stream has more than one candidate: choice index 1 is not supported"
     );
 }
+
+#[test]
+fn tool_calls_without_index() {
+    let expected = exp("doc_openai_compat_text");
+    let entry = entry_of(&expected);
+    let events = [
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","function":{"name":"t","arguments":"{\"a\":"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"1}"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_2","function":{"name":"u","arguments":"{\"b\":"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"2}"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#),
+        ev("[DONE]"),
+    ];
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    for event in &events {
+        let _ = stream.event(event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![
+            Block::ToolCall {
+                id: CallId("p0".to_string()),
+                name: "t".to_string(),
+                args: serde_json::json!({"a": 1}),
+                raw: None,
+            },
+            Block::ToolCall {
+                id: CallId("p1".to_string()),
+                name: "u".to_string(),
+                args: serde_json::json!({"b": 2}),
+                raw: None,
+            },
+        ],
+        "two calls without an index become two calls"
+    );
+
+    let repeated = [
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","function":{"name":"t","arguments":"{\"a\":"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_1","function":{"arguments":"1}"}}]},"finish_reason":null}]}"#,
+        ),
+        ev(r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#),
+        ev("[DONE]"),
+    ];
+    let mut stream = OpenAiStream::new("m", &entry, Arc::new(Table::new()));
+    for event in &repeated {
+        let _ = stream.event(event).unwrap();
+    }
+    let response = stream.finish().unwrap();
+    assert_eq!(
+        response.content,
+        vec![Block::ToolCall {
+            id: CallId("p0".to_string()),
+            name: "t".to_string(),
+            args: serde_json::json!({"a": 1}),
+            raw: None,
+        }],
+        "a repeated id on every fragment stays one call"
+    );
+}

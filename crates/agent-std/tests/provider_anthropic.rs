@@ -1361,3 +1361,69 @@ async fn usage_kept_when_stream_breaks_in_the_same_chunk() {
     assert_eq!(server.requests().len(), 1);
     server.stop().assert_script_exactly_used();
 }
+
+#[tokio::test]
+async fn blank_text_blocks_are_not_sent() {
+    let expected = json_of("doc_anthropic_text");
+    let text = sse("doc_anthropic_text");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let (sink, _log) = delta_sink();
+    let mut req = request(base_entry(&server, &expected), sink);
+    req.messages = vec![
+        ModelMessage::Inbound {
+            seq: 2,
+            origin: Origin::User,
+            content: vec![Block::Text {
+                text: "  hello  ".to_string(),
+            }],
+        },
+        ModelMessage::Assistant {
+            seq: 3,
+            content: vec![
+                Block::Text {
+                    text: "\n\n".to_string(),
+                },
+                Block::ToolCall {
+                    id: CallId("c3_0".to_string()),
+                    name: "read".to_string(),
+                    args: json!({"path": "a.txt"}),
+                    raw: None,
+                },
+            ],
+        },
+        ModelMessage::Inbound {
+            seq: 4,
+            origin: Origin::User,
+            content: vec![Block::Text {
+                text: "   ".to_string(),
+            }],
+        },
+    ];
+
+    Anthropic::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .unwrap();
+
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        got[0].body["messages"],
+        json!([
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": "  hello  "}],
+            },
+            {
+                "role": "assistant",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "c3_0",
+                    "name": "read",
+                    "input": {"path": "a.txt"},
+                }],
+            },
+        ])
+    );
+    server.stop().assert_script_exactly_used();
+}

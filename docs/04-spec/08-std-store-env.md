@@ -1565,7 +1565,7 @@ impl Env for LocalEnv {
 | 1 | `real = os::real_path(&root)` | `cannot use the session root <os::display_path(root)>: <io::Error 的 to_string()>` |
 | 2 | `real` 是目录：`std::fs::metadata(&real)`，成功再看 `is_dir()` | 取元数据出错：`cannot use the session root <os::display_path(root)>: <io::Error 的 to_string()>`（和第 1 步同一句）；不是目录：`the session root is not a directory: <os::display_path(root)>` |
 | 3 | `os::root_problem(&real)` | 它给的原文（Windows 上是 `os::ROOT_NOT_LOCAL`：`the session root must be on a local drive and need no \\?\ prefix (no network shares or very long paths)`） |
-| 4 | 每个只读根按 1–3 步做一遍 | `cannot use the read-only root <os::display_path(r)>: <io::Error 的 to_string()>`（第 1 步和第 2 步取元数据出错都是这一句）、`the read-only root is not a directory: <os::display_path(r)>`、`os::root_problem` 的原文 |
+| 4 | 每个只读根：`real = os::real_path_or_new(r)`（不存在或是文件都照收，不查是不是目录）；`os::root_problem(&real)` | `os::real_path_or_new` 出错：`cannot use the read-only root <os::display_path(r)>: <io::Error 的 to_string()>`；`os::root_problem` 的原文 |
 | 5 | `shell = os::find_shell(shell.as_deref())` | 配置了 `shell`：`os::CONFIGURED_SHELL_NOT_FOUND` 的原文 `the shell set in [env.local] shell was not found; use a program name that is on PATH or an absolute path`；没配置：`os::no_shell_message()`（Unix `no shell found; install bash, or set [env.local] shell in the config file`；Windows `no shell found; install Git for Windows (https://gitforwindows.org), or set [env.local] shell in the config file`） |
 
 成功：字段存真实路径的根目录、真实路径的只读根、`pass_env`、shell 的绝对路径、两个采集上限、记住的当前目录（`cwd`）初值是根目录、`program_dir` 初值是 `None`。`root()` 返回真实路径的根目录。
@@ -1583,10 +1583,11 @@ impl Env for LocalEnv {
 3. `p` 是相对路径 → `full = self.root.join(p)`；绝对路径 → `full = p`。空串和 `.` 就是根目录。
 4. `real = os::real_path_or_new(&full)`：还不存在的路径取最深的、已经存在的那一段的真实路径，后面各段原样接上。出错：`ErrorKind::NotFound`（例如悬空的符号链接）→ `NotFound{path}`；别的（例如不存在的那几段里有 `..`）→ `Io{message: "<path>: <io::Error 的 to_string()>"}`。
 5. `os::real_path_problem(&real)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
-6. 按路径段比（`os::path_starts_with`，`/work2` 不在 `/work` 下面）：
-   - 落在某个只读根下面（含只读根本身）：`Read` → `Ok(real)`；`Write` → `ReadOnly{path}`。只读根放在根目录里面时，只读根优先。
-   - 否则落在根目录下面（含根目录本身）→ `Ok(real)`。
-   - 都不是 → `OutsideRoot{path}`。
+6. 按路径段比（`/work2` 不在 `/work` 下面；读只读根和根目录用 `os::path_starts_with`，两边的前缀写法可以不一样）：
+   - `Write`：`os::path_starts_with` 成立，或者和只读根逐段比不分大小写（两段各自的 `to_string_lossy().to_uppercase()` 相等）成立，都算落在只读根下面（含只读根本身）→ `ReadOnly{path}`。
+   - `Read`：和每个只读根逐段严格比（`os::path_starts_with`）；落在某个只读根下面（含只读根本身）→ `Ok(real)`。
+   - 都没落在只读根下面：落在根目录下面（含根目录本身，按 `os::path_starts_with`）→ `Ok(real)`；都不是 → `OutsideRoot{path}`。
+   只读根放在根目录里面时，只读根优先（写的时候不分大小写的比较也算对上）。
 
 Windows 上第 2 步拒绝的原文（`os.rs` 的常量，逐字）：
 
@@ -1748,15 +1749,15 @@ pub(crate) async fn exec(
    - 其余 `None` → 记住的当前目录（`env.cwd` 的克隆）。`ExecCommand::Shell` 不看 `program_dir`。
    - 这个目录不是已存在的目录 → `Spawn{message: "the working directory does not exist: <os::display_path(目录)>"}`。
 2. 起什么：
-   - `Shell{command}` → 程序是 `env.shell`，参数是 `["-c", <包好的命令>]`。包好的命令是三段用 `\n` 连起来：
-     1. `__oa_cwd_file='<探针文件>'`：探针文件 = `std::env::temp_dir()` 下的 `openagent-cwd-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`），写成 `os::display_path` 的文字，文字里的每个 `'` 换成 `'\''`。
+   - `Shell{command}` → 程序是 `env.shell`，参数是 `["-c", <包好的命令>]`。起命令前先用 `OpenOptions::new().write(true).create_new(true)` 建探针文件：探针文件 = `std::env::temp_dir()` 下的 `openagent-cwd-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`）；`AlreadyExists` 就换下一个序号再试，最多试 100 次；别的错误或试满 100 次都给 `None`，拿不到探针（这次不记目录），包好的命令就是 `command` 原文。拿到探针文件时，包好的命令是三段用 `\n` 连起来：
+     1. `__oa_cwd_file='<探针文件>'`：写成 `os::display_path` 的文字，文字里的每个 `'` 换成 `'\''`。
      2. `trap '<os::shell_cwd_probe()> > "$__oa_cwd_file" 2>/dev/null' EXIT`（Unix 上是 `trap 'pwd -P > "$__oa_cwd_file" 2>/dev/null' EXIT`）。
      3. `command` 原文。
      
-     理由：`EXIT` 的 trap 在命令自己 `exit` 时也跑，shell 的退出码不变；目录写进文件，不混进输出。
+     理由：`EXIT` 的 trap 在命令自己 `exit` 时也跑，shell 的退出码不变；目录写进文件，不混进输出；先 `create_new` 建好，别人预先在临时目录放的符号链接就撞上 `AlreadyExists`，不会顺着链接覆盖用户文件。
    - `Program{program, args}` → `Path::new(&program)` 不止一段又不是绝对路径（`tools/npx`、`./run.sh`）时先接在 `env.program_dir` 后面（有值时），没有值才接在 `env.root` 后面；再 `os::find_program(<名字>, std::env::var_os("PATH").as_deref(), std::env::var_os("PATHEXT").as_deref())`；`None` → `Spawn{message: "program not found: <program>"}`。参数是 `args` 原样。
 3. 环境变量：`std::env::vars_os()` 里名字是合法 UTF-8、且 `os::env_allowed(名字, <env.pass_env 加 spec.pass_env>)` 为真的，原样传；别的一律不传（先清空再设）。
-4. `os_spawn::spawn_tree(程序, 参数, 目录, 环境变量)`；出错 → `Spawn{message: "<程序的 os::display_path>: <io::Error 的 to_string()>"}`。
+4. `os_spawn::spawn_tree(程序, 参数, 目录, 环境变量)`；出错 → 先删掉探针文件（有的话，错误不管），再给 `Spawn{message: "<程序的 os::display_path>: <io::Error 的 to_string()>"}`。
 5. 标准输入：`spec.stdin` 是 `None` → 立刻关掉子进程的 stdin（空输入）。是 `Some(rx)` → 另起一个任务，把收到的每段 `write_all` 加 `flush` 进 stdin；`rx` 关了（发送端都丢了）就关 stdin；写失败就停。
 6. 同时做下面几件事（`tokio::select!` 循环，`biased`：取消和截止时间那两支排在前面），直到领头的进程结束或被杀（`spec.timeout_ms` 是 `Some(t)` 时，截止时间在起进程前算一次 `Instant::now() + t 毫秒`，收到输出不重置它）：
    - 读 stdout、stderr，每次最多 8192 字节。读到的一段交给 `out.output(Stdout 或 Stderr, 这段)`（满了就等），同时等取消和截止时间：交给接收方了、取消到了、截止时间到了，哪一边先到按哪一边；这段不论哪一边先到都进采集（等发送被打断时只是不再交给接收方）。
@@ -1770,7 +1771,7 @@ pub(crate) async fn exec(
    - 停掉第 5 步的任务。
 8. 采集（按到达顺序，两路合在一起）：`total_bytes` 加上这段的长度；先往 `head` 里放，放满 `capture_head_bytes` 为止；剩下的放进 `tail`，`tail` 只留最后 `capture_tail_bytes` 字节（前面的丢掉）。总量没超过 `capture_head_bytes` 时 `tail` 是空的。
 9. 退出码：`timed_out` 或 `cancelled` → `None`；否则 `ExitStatus::code()`（被信号杀掉时没有）。
-10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。文件不在或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。Windows 上长路径目录带 `\\?\` 前缀，比不中根目录（带前缀的目录不能当子进程的工作目录），退回根目录。只记在内存里，进程重启后回到根目录。
+10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。先用 `symlink_metadata` 看（不打开，管道和符号链接在这一步就退掉），再打开探针文件、对已打开的那个文件再看一次 `metadata`，必须是普通文件（不是符号链接、管道等）而且不超过 131072 字节，读也最多读 131072 字节（多读一个字节判断有没有超），不满足就当作没有内容；文件不在、不是普通文件、超过 131072 字节或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变，探针文件照样删掉（探针路径被换成目录时 `remove_file` 删不掉，就留着）。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。Windows 上长路径目录带 `\\?\` 前缀，比不中根目录（带前缀的目录不能当子进程的工作目录），退回根目录。只记在内存里，进程重启后回到根目录。
 11. 返回 `Ok(ExecStatus{code, timed_out, cancelled, output: Captured{head, tail, total_bytes}})`。
 
 环境变量白名单（`os::env_allowed`；结尾是 `*` 的按前缀比）：

@@ -189,8 +189,8 @@ pub async fn session(
         }
     }
     if loaded.trusted {
-        add_ro_root(&mut ro_roots, &loaded.project.join(".open-agent"));
-        add_ro_root(&mut ro_roots, &loaded.project.join(".agents"));
+        add_project_ro_root(&mut ro_roots, &loaded.project, ".open-agent");
+        add_project_ro_root(&mut ro_roots, &loaded.project, ".agents");
     }
     if let Some(git) = git_ro_root(&loaded.project).filter(|git| !ro_roots.contains(git)) {
         ro_roots.push(git);
@@ -314,20 +314,30 @@ pub async fn session(
     }
 }
 
-/// 项目的 `.git` 能不能当只读根：是目录，真实路径在项目里面，又不是项目本身。
+/// 项目的 `.git` 能不能当只读根：是目录，真实路径在项目里面，又不是项目本身；不存在或是文件时用 `<项目真实路径>/.git`。
+/// 链接到项目外或项目本身、悬空的链接都是 `None`。
 pub fn git_ro_root(project: &Path) -> Option<PathBuf> {
     let real_project = agent_runtime::os::real_path(project).ok()?;
-    let real_git = agent_runtime::os::real_path(&project.join(".git")).ok()?;
-    if !real_git.is_dir() {
-        return None;
+    let git = project.join(".git");
+    match agent_runtime::os::real_path(&git) {
+        Ok(real_git) => {
+            if !agent_runtime::os::path_starts_with(&real_git, &real_project) {
+                return None;
+            }
+            if real_git == real_project {
+                return None;
+            }
+            Some(real_git)
+        }
+        Err(_) => match std::fs::symlink_metadata(&git) {
+            Ok(meta) if meta.file_type().is_symlink() => None,
+            Ok(_) => Some(real_project.join(".git")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Some(real_project.join(".git"))
+            }
+            Err(_) => None,
+        },
     }
-    if !agent_runtime::os::path_starts_with(&real_git, &real_project) {
-        return None;
-    }
-    if real_git == real_project {
-        return None;
-    }
-    Some(real_git)
 }
 
 /// 把一个候选目录放进只读根：取真实路径，不是目录或和前面重复就跳过。
@@ -338,6 +348,29 @@ fn add_ro_root(ro_roots: &mut Vec<PathBuf>, candidate: &Path) {
     if !real.is_dir() {
         return;
     }
+    if !ro_roots.contains(&real) {
+        ro_roots.push(real);
+    }
+}
+
+/// 把项目里的一个条目放进只读根：是目录就用真实路径；不存在或者是文件时用 `<项目真实路径>/<名字>`，这样写文件的工具既建不出
+/// 这个目录，也改不了这个文件。
+fn add_project_ro_root(ro_roots: &mut Vec<PathBuf>, project: &Path, name: &str) {
+    let Ok(real_project) = agent_runtime::os::real_path(project) else {
+        return;
+    };
+    let candidate = project.join(name);
+    let real = match agent_runtime::os::real_path(&candidate) {
+        Ok(real) if real.is_dir() => real,
+        Ok(_) => real_project.join(name),
+        Err(_) => {
+            if matches!(std::fs::symlink_metadata(&candidate), Ok(meta) if meta.file_type().is_symlink())
+            {
+                return;
+            }
+            real_project.join(name)
+        }
+    };
     if !ro_roots.contains(&real) {
         ro_roots.push(real);
     }

@@ -149,7 +149,6 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `cannot use the session root <p>: <io 错误>` | `Unavailable` | `08-std-store-env.md#env-new` |
 | `the session root is not a directory: <p>` | `Unavailable` | `08-std-store-env.md#env-new` |
 | `cannot use the read-only root <p>: <io 错误>` | `Unavailable` | `08-std-store-env.md#env-new` |
-| `the read-only root is not a directory: <p>` | `Unavailable` | `08-std-store-env.md#env-new` |
 | `os::ROOT_NOT_LOCAL` 的原文 | `Unavailable` | `08-std-store-env.md#env-new` |
 | `os::CONFIGURED_SHELL_NOT_FOUND`、`os::no_shell_message()` 的原文 | `Unavailable` | `08-std-store-env.md#env-new` |
 | `the session root is not valid UTF-8: <path>` | `Unavailable`（运行时） | `05-runtime-driver.md#assemble` |

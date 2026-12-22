@@ -219,6 +219,7 @@ pi 的 compat 里不收的（理由）：`supportsStore`、`supportsDeveloperRol
 9. `Reply.should_retry`：响应头 `x-should-retry` 是 `true` → `Some(true)`，`false` → `Some(false)`，别的或没有 → `None`。出处：https://platform.claude.com/docs/en/api/errors.md 。
 10. `Reply::chunk`：读下一块；读完是 `Ok(None)`；空闲超时 `Idle{ms}`；连接断了或读出错 `Broken{message: <reqwest 的错误>}`；收到取消 `Cancelled`。
 11. `Reply::text(max_bytes, idle_ms, cancel)`：读完响应体，只留前 `max_bytes` 字节，按 UTF-8 解（不合法的字节换成 U+FFFD）；中途出错就返回已经读到的部分。只用来读出错的响应体（Provider 传 65536）。
+12. 不跟重定向走：建客户端时设 `.redirect(reqwest::redirect::Policy::none())`（第 2 条里 `.build()` 之前）。3xx 走现有的非 2xx 路径，按 `Invalid` 报错（{#failclass-order} 的 `status_class` 默认），不重试；不另加提示文字。理由：reqwest 默认会跟随跳转，跳到别的主机时会把整段请求体发过去；`Authorization` 会被 reqwest 去掉，但 Anthropic 用的 `x-api-key` 不会。
 
 ### 2.2 代码 {#http-code}
 
@@ -1135,7 +1136,7 @@ impl Provider for Anthropic {
 
 | 块 | 在 `user` 一侧 | 在 `assistant` 一侧 |
 |---|---|---|
-| `Text{text}` | `{"type":"text","text":text}`；`text` 是空串的不发 | 同左 |
+| `Text{text}` | `{"type":"text","text":text}`；`text.trim()` 是空串的不发（只有空白的不发），发的仍是原文、不去掉首尾空白 | 同左 |
 | `Image{blob}` | 能发（{#images}）→ `{"type":"image","source":{"type":"base64","media_type":info.media_type,"data":base64}}`（`info` 是 {#images} 第 4 步 `image_info` 的结果）；不能发 → `{"type":"text","text":IMAGE_NOT_SENT}` | 换成 `{"type":"text","text":IMAGE_NOT_SENT}` |
 | `ToolCall{id, name, args}` | 不发 | `{"type":"tool_use","id":id,"name":sent_tool_name(name),"input":args}`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`；`raw` 有值时 `args` 已经是 `{}`，照发 `{}`） |
 | `Thinking`、`Opaque` | 不发 | 见 {#thinking-vendors} |
@@ -1144,7 +1145,7 @@ impl Provider for Anthropic {
 
 拼法：
 
-1. 按顺序换成 `(角色, 块列表)`；`assistant` 一侧块列表为空的消息不发。
+1. 按顺序换成 `(角色, 块列表)`；块列表为空的消息不发（`user`、`assistant` 都算；`ToolResult` 总有一块）。
 2. 相邻的同角色消息合成一条（块列表首尾相接）。所以工具结果和紧跟的用户消息在同一条 `user` 消息里，工具结果在前（`docs/02-architecture.md` 第 3.8 节 VW3 保证结果紧跟助手消息）。
 3. `is_error`：非 `Ok` 的四种状态（`Error`、`Denied`、`Skipped`、`Unknown`）都是 `true`；最前面的那行固定的话由运行时加好了（`docs/02-architecture.md` 第 4.5 节第 4 步），这里不加。
 
@@ -1478,7 +1479,7 @@ impl OpenAiStream {
 | JSON，`model` | 记下（就是 {#usage} 的 `reported_id`，最后一次的为准） | 无 |
 | JSON，`choices[0].delta.content` 是非空串 | 追加到回答文字 | `Text{text}` |
 | JSON，`choices[0].delta.reasoning_content` 是非空串 | 追加到思考文字 | `Thinking{text}` |
-| JSON，`choices[0].delta.tool_calls[]` | 按每项的 `index` 找（没有就新开）一个工具调用：`id`、`function.name` 出现时记下（第一次的为准），`function.arguments` 追加 | 无 |
+| JSON，`choices[0].delta.tool_calls[]` | 每项按 `index` 找（没有就新开）一个工具调用；没有 `index` 时按 `id` 定：`id` 不是空串且和已有的某个调用相同 → 那个调用；不是空串、没见过 → 新开一个，编号是现有最大编号加 1（一个都没有就是 0）；没有 `id` 或是空串 → 编号最大的那个（一个都没有就新开第 0 个）。`id`、`function.name` 出现时记下（第一次的为准），`function.arguments` 追加 | 无 |
 | JSON，`choices[0].finish_reason` 非 `null` | 记下 | 无 |
 | JSON，`usage` 是对象 | 记下（盖掉之前的） | 无 |
 | JSON，别的键、`choices` 为空 | 不管 | 无 |
@@ -1508,7 +1509,7 @@ impl OpenAiStream {
 ### 9.5 调用编号 {#openai-callid}
 
 - 发出去：历史里的 `ToolCall.id` 原样当 `tool_calls[].id`；`ToolResult.call` 原样当 `tool_call_id`。
-- 回来：厂商给的 `call_` 开头的编号丢掉，回答里按顺序放占位 `p0`、`p1`、`p2`（第 k 个是 `p<k>`），由内核换成正式编号（`docs/02-architecture.md` 第 3.1 节）。`tool_calls[].index` 只用来把分片对到同一个调用上。
+- 回来：厂商给的 `call_` 开头的编号丢掉，回答里按顺序放占位 `p0`、`p1`、`p2`（第 k 个是 `p<k>`），由内核换成正式编号（`docs/02-architecture.md` 第 3.1 节）。`tool_calls[].index` 用来把分片对到同一个调用上（没有时按 `id`，见 {#openai-stream} 的表）。
 
 ## 10 样板流和期望结果 {#samples}
 

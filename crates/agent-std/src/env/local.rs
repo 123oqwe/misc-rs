@@ -51,7 +51,7 @@ impl LocalEnv {
         let real_root = checked_root(&root, "session")?;
         let mut real_ro_roots = Vec::with_capacity(ro_roots.len());
         for ro_root in &ro_roots {
-            real_ro_roots.push(checked_root(ro_root, "read-only")?);
+            real_ro_roots.push(checked_ro_root(ro_root)?);
         }
         let configured = shell.is_some();
         let shell = os::find_shell(shell.as_deref()).ok_or_else(|| EnvError::Unavailable {
@@ -81,7 +81,7 @@ impl LocalEnv {
     }
 }
 
-/// 把一个根目录换成真实路径，查它存在、是目录、在当前系统上能用（`new` 的第 1–3 步；只读根也走这里）。
+/// 把一个根目录换成真实路径，查它存在、是目录、在当前系统上能用（`new` 的第 1–3 步）。
 fn checked_root(root: &Path, kind: &str) -> Result<PathBuf, EnvError> {
     let shown = os::display_path(root);
     let unavailable = |message: String| EnvError::Unavailable { message };
@@ -98,6 +98,30 @@ fn checked_root(root: &Path, kind: &str) -> Result<PathBuf, EnvError> {
         return Err(unavailable(problem.to_string()));
     }
     Ok(real)
+}
+
+/// 只读根：路径用 `real_path_or_new` 算，不存在或是文件都照收；仍然过 `root_problem`（`new` 的第 4 步）。
+fn checked_ro_root(root: &Path) -> Result<PathBuf, EnvError> {
+    let shown = os::display_path(root);
+    let unavailable = |message: String| EnvError::Unavailable { message };
+    let real = os::real_path_or_new(root)
+        .map_err(|error| unavailable(format!("cannot use the read-only root {shown}: {error}")))?;
+    if let Some(problem) = os::root_problem(&real) {
+        return Err(unavailable(problem.to_string()));
+    }
+    Ok(real)
+}
+
+/// 两条路径按路径段比，不比大小写（两段各自转成大写再比）。
+fn starts_with_ignore_case(path: &Path, base: &Path) -> bool {
+    let mut path_parts = path.components();
+    base.components().all(|base_part| match path_parts.next() {
+        Some(path_part) => {
+            path_part.as_os_str().to_string_lossy().to_uppercase()
+                == base_part.as_os_str().to_string_lossy().to_uppercase()
+        }
+        None => false,
+    })
 }
 
 #[async_trait]
@@ -138,11 +162,11 @@ impl Env for LocalEnv {
                 message: format!("{path}: {problem}"),
             });
         }
-        if self
-            .ro_roots
-            .iter()
-            .any(|ro| os::path_starts_with(&real, ro))
-        {
+        let in_ro = self.ro_roots.iter().any(|ro| match access {
+            Access::Write => os::path_starts_with(&real, ro) || starts_with_ignore_case(&real, ro),
+            Access::Read => os::path_starts_with(&real, ro),
+        });
+        if in_ro {
             if access == Access::Write {
                 return Err(EnvError::ReadOnly {
                     path: path.to_string(),

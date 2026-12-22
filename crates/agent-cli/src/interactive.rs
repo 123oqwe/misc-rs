@@ -2,7 +2,8 @@
 //!
 //! 读更新、发命令、停止信号都经 `Feed`；提示和批准提示经 `feed.sink()` 写。标准输入由这里自己读。
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
+use std::time::{Duration, Instant};
 
 use agent_runtime::{
     BudgetKind, CallDecision, Decision, Json, ResumeCause, Seq, SessionId, Status, SuspendKind,
@@ -83,6 +84,11 @@ pub fn yes_no(line: &str) -> Option<bool> {
         "n" | "no" => Some(false),
         _ => None,
     }
+}
+
+/// 这一行算不算对批准提示的回答。终端上，提示刚出来就读到的是提前打的字。
+pub fn counts_as_answer(is_terminal: bool, since_prompt: Duration) -> bool {
+    !is_terminal || since_prompt >= Duration::from_millis(100)
 }
 
 enum LineRead {
@@ -168,6 +174,7 @@ async fn prompt_and_read(feed: &mut Feed, reader: &mut BufReader<Stdin>) -> Prom
 
 async fn approval(feed: &mut Feed, reader: &mut BufReader<Stdin>, of: Seq) -> ApprovalResult {
     let asks = feed.asks(of).to_vec();
+    let is_terminal = std::io::stdin().is_terminal();
     let mut decisions = Vec::with_capacity(asks.len());
     for ask in &asks {
         let (name, args) = match feed.tool_call(&ask.call) {
@@ -180,6 +187,7 @@ async fn approval(feed: &mut Feed, reader: &mut BufReader<Stdin>, of: Seq) -> Ap
         let approved = loop {
             let _ = write!(feed.sink().out, "approve? [y/n] ");
             let _ = feed.sink().out.flush();
+            let prompted = Instant::now();
             match read_line(feed, reader).await {
                 LineRead::Eof | LineRead::Signal => return ApprovalResult::Exit(Exit::Approval),
                 LineRead::Error(error) => {
@@ -197,8 +205,10 @@ async fn approval(feed: &mut Feed, reader: &mut BufReader<Stdin>, of: Seq) -> Ap
                         }
                     };
                     match yes_no(line) {
-                        Some(value) => break value,
-                        None => continue,
+                        Some(value) if counts_as_answer(is_terminal, prompted.elapsed()) => {
+                            break value
+                        }
+                        _ => continue,
                     }
                 }
             }

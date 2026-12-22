@@ -34,6 +34,12 @@ const KILL_WAIT_MS: u64 = 1000;
 /// 探针文件名的进程内序号。
 static PROBE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// 建探针文件最多试多少个序号。
+const PROBE_TRIES: u32 = 100;
+
+/// 探针文件最多读多少字节，超过当作没有内容。
+const PROBE_MAX_BYTES: u64 = 131_072;
+
 /// 起一条命令并等它结束（4.1 `exec`）：`Shell` 命令用 `env.shell` 加 `-c` 起，`Program` 先 `os::find_program` 找到绝对
 /// 路径；经 `os_spawn::spawn_tree` 起成一棵进程树，领头的进程一退出就整组杀掉；超时、取消也整组杀。
 pub(crate) async fn exec(
@@ -74,13 +80,12 @@ pub(crate) async fn exec(
 
     let (program_path, args, probe) = match command {
         ExecCommand::Shell { command } => {
-            let probe = probe_path();
-            let wrapped = wrap_shell_command(&command, &probe);
-            (
-                env.shell.clone(),
-                vec!["-c".to_string(), wrapped],
-                Some(probe),
-            )
+            let probe = create_probe_file();
+            let wrapped = match &probe {
+                Some(probe) => wrap_shell_command(&command, probe),
+                None => command,
+            };
+            (env.shell.clone(), vec!["-c".to_string(), wrapped], probe)
         }
         ExecCommand::Program { program, args } => {
             let path = Path::new(&program);
@@ -113,10 +118,17 @@ pub(crate) async fn exec(
         })
         .collect();
 
-    let mut tree = super::os_spawn::spawn_tree(&program_path, &args, &workdir, &child_env)
-        .map_err(|error| EnvError::Spawn {
-            message: format!("{}: {error}", os::display_path(&program_path)),
-        })?;
+    let mut tree = match super::os_spawn::spawn_tree(&program_path, &args, &workdir, &child_env) {
+        Ok(tree) => tree,
+        Err(error) => {
+            if let Some(probe) = &probe {
+                let _ = std::fs::remove_file(probe);
+            }
+            return Err(EnvError::Spawn {
+                message: format!("{}: {error}", os::display_path(&program_path)),
+            });
+        }
+    };
 
     let stdin_task = match (stdin, tree.take_stdin()) {
         (Some(rx), Some(child_stdin)) => Some(tokio::spawn(forward_stdin(rx, child_stdin))),
@@ -260,7 +272,7 @@ pub(crate) async fn exec(
     };
 
     if let Some(probe) = probe {
-        let contents = std::fs::read_to_string(&probe);
+        let contents = read_probe(&probe);
         let _ = std::fs::remove_file(&probe);
         if let Ok(text) = contents {
             let trimmed = text.strip_suffix('\n').unwrap_or(text.as_str());
@@ -289,10 +301,58 @@ pub(crate) async fn exec(
     })
 }
 
-/// 探针文件：`std::env::temp_dir()` 下的 `openagent-cwd-<进程号>-<序号>`。
+/// 读探针文件：先打开，再看已打开的那个文件的元数据（必须是普通文件、不超过 `PROBE_MAX_BYTES`），
+/// 读也最多读 `PROBE_MAX_BYTES + 1` 字节（查完以后文件变大也不多读，超了就当中没有内容）。
+fn read_probe(path: &Path) -> Result<String, std::io::Error> {
+    use std::io::Read;
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.file_type().is_file() || before.len() > PROBE_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the probe is not a regular file within the limit",
+        ));
+    }
+    let file = std::fs::File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() || meta.len() > PROBE_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the probe is not a regular file within the limit",
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(PROBE_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > PROBE_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the probe is not a regular file within the limit",
+        ));
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "the probe is not UTF-8"))
+}
+
+/// 探针文件名：`std::env::temp_dir()` 下的 `openagent-cwd-<进程号>-<序号>`。
 fn probe_path() -> PathBuf {
     let seq = PROBE_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("openagent-cwd-{}-{seq}", std::process::id()))
+}
+
+/// 建探针文件：先以 `create_new` 建好；`AlreadyExists` 换下一个序号，最多试 100 次；别的错误或试满都给 `None`。
+fn create_probe_file() -> Option<PathBuf> {
+    for _ in 0..PROBE_TRIES {
+        let probe = probe_path();
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe)
+        {
+            Ok(_) => return Some(probe),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// 包好一条 shell 命令：先设探针文件变量，装 `EXIT` trap 把最后所在目录写进去，再跑原命令。

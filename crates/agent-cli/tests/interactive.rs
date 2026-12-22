@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_std::testkit::{FakeModelServer, FakeTurn};
 
@@ -243,6 +243,26 @@ fn yes_no() {
     assert_eq!(agent_cli::interactive::yes_no("maybe"), None);
     assert_eq!(agent_cli::interactive::yes_no("ye"), None);
     assert_eq!(agent_cli::interactive::yes_no("yess"), None);
+}
+
+#[test]
+fn typed_ahead_line_is_not_an_answer() {
+    assert!(!agent_cli::interactive::counts_as_answer(
+        true,
+        Duration::from_millis(0)
+    ));
+    assert!(!agent_cli::interactive::counts_as_answer(
+        true,
+        Duration::from_millis(99)
+    ));
+    assert!(agent_cli::interactive::counts_as_answer(
+        true,
+        Duration::from_millis(100)
+    ));
+    assert!(agent_cli::interactive::counts_as_answer(
+        false,
+        Duration::from_millis(0)
+    ));
 }
 
 #[test]
