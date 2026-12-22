@@ -4574,6 +4574,109 @@
       "reqs": [],
       "trunk": true,
       "notes": "收尾修复，长会话和重试"
+    },
+    {
+      "id": "P1-X39",
+      "title": "edit 精确找不到时宽松再找一次，只动真正要换的字节",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/09-std-tools.md#edit",
+        "docs/04-spec/09-std-tools.md#tools-common"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/tools/edit.rs"
+      ],
+      "cases": [
+        {
+          "name": "loose_match_keeps_unchanged_characters",
+          "given": "MemEnv 根目录 /work，a.txt 是 他说：“你好”，然后走了。 加一个换行",
+          "when": "run：oldText 是同一句但用半角冒号、直引号、半角逗号，newText 只把 你好 换成 再见",
+          "then": "文件变成 他说：“再见”，然后走了。 加换行，全角标点和弯引号不变；Ok 的文字是 Successfully replaced 1 block(s) in a.txt. 后面接 edits[0] matched only after ignoring trailing whitespace and look-alike characters such as quotes, dashes and full-width forms."
+        },
+        {
+          "name": "loose_match_ignores_trailing_whitespace",
+          "given": "MemEnv 根目录 /work，a.txt 是 a  \\nb\\t\\nc\\n",
+          "when": "run：oldText a\\nb\\nc，newText a\\nB\\nc",
+          "then": "文件变成 a  \\nB\\t\\nc\\n，两行的行尾空白都还在；Ok 带宽松那一句"
+        },
+        {
+          "name": "loose_match_joins_lines_with_the_given_spaces",
+          "given": "MemEnv 根目录 /work，a.txt 是 a \\t\\nb\\n",
+          "when": "run：oldText 是 a、两个空格、换行、b，newText 是 a、两个空格、b",
+          "then": "文件变成 a、两个空格、b、换行，空格不少"
+        },
+        {
+          "name": "loose_match_expands_one_character_to_many",
+          "given": "MemEnv 根目录 /work，a.txt 是 wait、U+2026、空格、the、空格、U+FB01、le、换行；第二次是 a、U+2026、b、换行",
+          "when": "第一次 oldText 用三个点和 fi，newText 多一个词 new；第二次 oldText 是 a、三个点、b，newText 是 a、两个点、b",
+          "then": "第一次 U+2026 和 U+FB01 都不变，只多出 new 和一个空格；第二次变成 a、两个点、b、换行"
+        },
+        {
+          "name": "loose_match_never_splits_a_character",
+          "given": "MemEnv 根目录 /work，a.txt 是 a、U+2026、b、换行",
+          "when": "run：oldText 是 a 和两个点，newText x",
+          "then": "Error \"Could not find the exact text in a.txt. The old text must match exactly including all whitespace and newlines.\"；文件不变"
+        },
+        {
+          "name": "loose_match_keeps_crlf",
+          "given": "MemEnv 根目录 /work，a.txt 是 “a”\\r\\nb\\r\\n",
+          "when": "run：oldText \"a\"\\nb，newText \"a\"\\nc\\nd",
+          "then": "文件变成 “a”\\r\\nc\\r\\nd\\r\\n"
+        },
+        {
+          "name": "exact_match_wins_over_loose",
+          "given": "MemEnv 根目录 /work，a.txt 是 say “hi”\\nsay \"hi\"\\n",
+          "when": "run：oldText say \"hi\"，newText say \"yo\"",
+          "then": "只改第二行；Ok \"Successfully replaced 1 block(s) in a.txt.\"，没有宽松那一句"
+        },
+        {
+          "name": "loose_match_must_be_unique",
+          "given": "MemEnv 根目录 /work，a.txt 是 “a”\\n„a“\\n",
+          "when": "run：oldText \"a\"，newText b",
+          "then": "Error \"Found 2 occurrences of the text in a.txt. The text must be unique. Please provide more context to make it unique.\"；文件不变"
+        },
+        {
+          "name": "loose_match_refuses_blank_text_and_other_indent",
+          "given": "MemEnv 根目录 /work，a.txt 是 a\\n；第二次是四个空格、a、换行",
+          "when": "第一次 oldText 是两个空格加换行；第二次 oldText 是制表符加 a",
+          "then": "两次都是 Error \"Could not find the exact text in a.txt. The old text must match exactly including all whitespace and newlines.\"；文件不变"
+        },
+        {
+          "name": "loose_and_exact_edits_in_one_call",
+          "given": "MemEnv 根目录 /work，a.txt 是 one\\n“two”\\nthree – four\\n；第二次是 “ab”\\n",
+          "when": "第一次三个编辑：three - four、one、\"two\"，第二个精确、另两个宽松；第二次两个编辑 \"ab 和 b\"",
+          "then": "第一次文件变成 1\\n“2”\\nthree – 4\\n，Ok 的文字里点名 edits[0], edits[2]；第二次 Error \"edits[0] and edits[1] overlap in a.txt. Merge them into one edit or target disjoint regions.\"，文件不变"
+        },
+        {
+          "name": "mixed_line_endings_kept",
+          "given": "MemEnv 根目录 /work，a.txt 是 a\\r\\nb\\nc\\r\\nd\\n；第二次是 a\\rb\\r",
+          "when": "第一次 edits [{b→1\\n2},{c→3\\n4}]；第二次 [{b→1\\n2}]",
+          "then": "第一次变成 a\\r\\n1\\n2\\n3\\r\\n4\\r\\nd\\n，没改到的行换行符不变；第二次变成 a\\r1\\r2\\r"
+        },
+        {
+          "name": "odd_argument_shapes_accepted",
+          "given": "MemEnv 根目录 /work，a.txt 是 one\\n",
+          "when": "五种参数各跑一次：edits 是 JSON 数组的文字、JSON 对象的文字、单个对象；oldText 和 newText 写在最外层；edits 是 [] 而 oldText、newText 在最外层。再把 path 换成 ../a.txt 各调一次 inspect 和 run",
+          "then": "都把文件改成 1\\n，Ok \"Successfully replaced 1 block(s) in a.txt.\"；path 是 ../a.txt 时 inspect 报 LocalWrite 和这个路径，run 返回 resolve 的错误"
+        },
+        {
+          "name": "argument_errors_after_repair",
+          "given": "tool = EditTool::new(\"desc\".into(), 10485760)",
+          "when": "inspect 依次给 edits \"3\"、edits \"[]\"、edits {\"oldText\":\"a\"}、最外层只有 oldText、edits \"x\" 加最外层的 oldText 和 newText",
+          "then": "Err 依次 \"edits must be an array\"、\"edits must contain at least one replacement\"、\"missing required argument: edits[0].newText\"、\"unknown argument: oldText\"、\"unknown argument: newText\""
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --features testkit --test tools_edit",
+      "green_cmd": "cargo test -p agent-std --features testkit --test tools_edit",
+      "reqs": [
+        "STD4"
+      ],
+      "trunk": true,
+      "notes": "照 pi 1.9.0 的宽松匹配和参数修补，和它不同的四处见 N143。不改 prompts/tools/edit.md 和参数 Schema。"
     }
   ]
 }

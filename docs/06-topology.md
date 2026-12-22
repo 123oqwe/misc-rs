@@ -78,7 +78,7 @@
 | phase | 卡数 | cheap | strong | 波次数 | 最宽一波 | 关键路径卡数 | 关键路径工作量 |
 |---|---|---|---|---|---|---|---|
 | 0 | 6 | 0 | 6 | 6 | 1 | 6 | 18 |
-| 1 | 143 | 65 | 78 | 11 | 56 | 11 | 28 |
+| 1 | 144 | 65 | 79 | 11 | 56 | 11 | 28 |
 | 2 | 17 | 7 | 10 | 8 | 7 | 8 | 18 |
 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- generated:end summary -->
@@ -164,7 +164,7 @@
 | 1 | P1-S04 | SKILL.md 开头字段的手写解析 | cheap | M | `crates/agent-std/src/config/skills.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S06, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S05 | 内置提示词表 | cheap | S | `crates/agent-std/src/config/prompts.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S06, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-C01 | 参数组合的规矩和 --max-cost 的换算（args::parse 的第二步、cost_micros） | cheap | M | `crates/agent-cli/src/args.rs` | — | P1-C06, P1-C07, P1-C09, P1-C11, P1-C12, P1-K16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 1 | P1-S49 | edit 工具：精确替换多处、唯一和不重叠、保留 CRLF 和 BOM、pi 的报错原文 | cheap | M | `crates/agent-std/src/tools/edit.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X32 |
+| 1 | P1-S49 | edit 工具：精确替换多处、唯一和不重叠、保留 CRLF 和 BOM、pi 的报错原文 | cheap | M | `crates/agent-std/src/tools/edit.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X32, P1-X39 |
 | 1 | P1-S50 | bash 工具：Shell 命令、输出转进度、超时和取消、退出码、采集标记 | cheap | S | `crates/agent-std/src/tools/bash.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-S59, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-C04 | 停止信号：StopSignals::new、next（os_signals.rs） | cheap | S | `crates/agent-cli/src/os_signals.rs` | — | P1-C06, P1-C07, P1-C10, P1-C11, P1-C16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S08 | 说明文件扩展：找 AGENTS.md 拼成提示词一段 | cheap | S | `crates/agent-std/src/ext/instructions.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
@@ -218,6 +218,7 @@
 | 2 | P1-X12 | nightly.yml：每晚穷举参考模型；仓库变量 NIGHTLY_LIVE 是 true 时再跑 A1 真模型版和对 pi 的成绩表 | strong | M | — | P1-X11 | P1-X13 |
 | 2 | P1-K15 | view() 是平方复杂度，长会话每轮越来越慢 | strong | S | — | P1-K11 | — |
 | 2 | P1-S63 | MCP 的畸形回复不当成功；长消息不重复扫描 | strong | S | — | P1-S13 | — |
+| 2 | P1-X39 | edit 精确找不到时宽松再找一次，只动真正要换的字节 | strong | M | — | P1-S49 | — |
 | 3 | P1-K03 | T2、T2b：准备的回报（Prepared、PrepareFailed） | cheap | S | `crates/agent-kernel/src/decide/prepared.rs` | P1-K01, P1-K02 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K13, P1-K14, P1-K16, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-K04 | T3、T4：模型的回报（ModelDone 分配调用编号、ModelFailed 强制压缩或停下） | cheap | M | `crates/agent-kernel/src/decide/model.rs` | P1-K01, P1-K02 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K13, P1-K14, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-K05 | T5 闸门回报和 W 分波：落不合法和拒绝的结果、整批去等批准、或开始一波 | cheap | M | `crates/agent-kernel/src/decide/gated.rs`、`crates/agent-kernel/src/wave.rs` | P1-K01, P1-K02 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K13, P1-K14, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
