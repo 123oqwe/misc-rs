@@ -1120,7 +1120,7 @@ pub(crate) fn load(layers: &[LayerDir], home: Option<&Path>) -> Result<Config, C
 5. 可信层的 `profiles/*.toml`：按文件名排序，每个文件查名字格式、读、`profiles::parse`，`overlay`。
 6. 可信层的 `prompts/*.md`、`prompts/tools/*.md`：按名字排序，`overlay`。
 7. 每一层（可信和不可信都做）的 skills：照 {#skill-md} 的“loader 怎么用它”。跳过的 skill 各记一条警告。
-8. 不可信的项目层：第 3–6 步一概不做，不报错。层目录下的 `config.toml`、`models.toml`、`profiles`、`prompts`，按这个顺序，存在的（`symlink_metadata` 成功）各记一条警告 `<路径> ignored: the project is not trusted`，`<路径>` 是 `<dir>/<名字>` 经 `agent_runtime::os::display_path` 的文字。`layers` 里有 `Layer::Project{trusted: false}` 时，`program_dir` 是 `layers` 里 `Layer::Global` 那一项的 `dir`；其余情况是 `None`。
+8. 不可信的项目层：第 3–6 步一概不做，不报错。层目录下的 `config.toml`、`models.toml`、`profiles`、`prompts`，按这个顺序，存在的（`symlink_metadata` 成功）各记一条警告 `<路径> ignored: the project is not trusted`，`<路径>` 是 `<dir>/<名字>` 经 `agent_runtime::os::display_path` 的文字。`layers` 里有 `Layer::Project{trusted: false}` 时，`program_dir` 是 `layers` 里 `Layer::Global` 那一项的 `dir`（`layers` 里没有 `Global` 层时它也是 `None`）；其余情况是 `None`。
 9. 全局层的说明文件（G4）：`layers` 里 `layer` 是 `Global` 的那一项（`layers::standard` 只给一项），按 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 的顺序试 `<dir>/<文件名>`，取第一个能用的：
    1. 不存在，或不是普通文件（跟着符号链接看）→ 试下一个名字。
    2. 存在而读不了 → `Io{path, message}`，`path` 是 `<dir>/<文件名>` 的原样文字。
