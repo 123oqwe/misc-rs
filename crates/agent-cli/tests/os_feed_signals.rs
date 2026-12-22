@@ -223,7 +223,7 @@ async fn signal_during_send_resets_between_waits() {
         )
         .unwrap();
     let mut ext = BTreeMap::new();
-    ext.insert("slow".to_string(), serde_json::json!({"timeout_ms": 2000}));
+    ext.insert("slow".to_string(), serde_json::json!({"timeout_ms": 250}));
     let runtime = runtime(registry, ext);
     let session = start(&runtime, &["slow"]).await;
     let (sink, _out, _err) = sink();
