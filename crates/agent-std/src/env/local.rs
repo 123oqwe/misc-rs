@@ -163,7 +163,7 @@ impl Env for LocalEnv {
             });
         }
         let in_ro = self.ro_roots.iter().any(|ro| match access {
-            Access::Write => starts_with_ignore_case(&real, ro),
+            Access::Write => os::path_starts_with(&real, ro) || starts_with_ignore_case(&real, ro),
             Access::Read => os::path_starts_with(&real, ro),
         });
         if in_ro {

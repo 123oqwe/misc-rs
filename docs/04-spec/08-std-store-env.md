@@ -1584,7 +1584,7 @@ impl Env for LocalEnv {
 4. `real = os::real_path_or_new(&full)`：还不存在的路径取最深的、已经存在的那一段的真实路径，后面各段原样接上。出错：`ErrorKind::NotFound`（例如悬空的符号链接）→ `NotFound{path}`；别的（例如不存在的那几段里有 `..`）→ `Io{message: "<path>: <io::Error 的 to_string()>"}`。
 5. `os::real_path_problem(&real)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
 6. 按路径段比（`/work2` 不在 `/work` 下面；读只读根和根目录用 `os::path_starts_with`，两边的前缀写法可以不一样）：
-   - `Write`：和每个只读根逐段比，不分大小写（两段各自的 `to_string_lossy().to_uppercase()` 相等）；落在某个只读根下面（含只读根本身）→ `ReadOnly{path}`。
+   - `Write`：`os::path_starts_with` 成立，或者和只读根逐段比不分大小写（两段各自的 `to_string_lossy().to_uppercase()` 相等）成立，都算落在只读根下面（含只读根本身）→ `ReadOnly{path}`。
    - `Read`：和每个只读根逐段严格比（`os::path_starts_with`）；落在某个只读根下面（含只读根本身）→ `Ok(real)`。
    - 都没落在只读根下面：落在根目录下面（含根目录本身，按 `os::path_starts_with`）→ `Ok(real)`；都不是 → `OutsideRoot{path}`。
    只读根放在根目录里面时，只读根优先（写的时候不分大小写的比较也算对上）。
