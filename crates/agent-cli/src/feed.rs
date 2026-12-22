@@ -363,6 +363,9 @@ impl Feed {
                 Some(Ok(Update::Lagged { resume_from })) => {
                     self.resubscribe(resume_from).await?;
                     if let Some(status) = self.stream.settled().cloned() {
+                        let _ = self.printer.print(&Update::Settled {
+                            status: status.clone(),
+                        });
                         return Ok(status);
                     }
                 }

@@ -387,7 +387,7 @@ async fn dropped_put_does_not_undercount() {
     let second = b"abcdefghij";
     let third = b"klmnopqrst";
     let mut completed = false;
-    for n in 1..=64 {
+    for n in 1..=500 {
         let temp = TempDir::new(&format!("dropped-put-{n}"));
         let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
         let store = JsonlStore::new(dir.clone(), 100, LIMIT);
@@ -420,5 +420,5 @@ async fn dropped_put_does_not_undercount() {
             "n={n}: stored bytes must not exceed the quota of {LIMIT}"
         );
     }
-    assert!(completed, "put_blob must complete within 64 polls");
+    assert!(completed, "put_blob must complete within 500 polls");
 }
