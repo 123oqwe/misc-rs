@@ -270,6 +270,9 @@ jobs:
         run: |
           sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' \
             sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
+      - name: disk after tests
+        if: always()
+        run: df -h /
 
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
@@ -783,6 +786,9 @@ jobs:
         if: always() && runner.os == 'Linux'
         run: |
           { echo '```'; grep -E '^PERF' perf.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: disk after tests
+        if: always() && runner.os == 'Linux'
+        run: df -h /
 
   # 同一套步骤，跑 macOS / Windows（步骤和 test 作业是同一份，YAML 锚点 test_steps）。
   # PR 上只在 changes 输出 os=true 时跑（macos-15 按 10x 计费、windows-2025 按 2x），否则跳过。
