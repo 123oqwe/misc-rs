@@ -3,9 +3,8 @@ use agent_runtime::{
     ResultStatus, SessionId, ThinkingReplay, Timeouts,
 };
 use agent_std::provider::shape::{
-    base64, every_assistant_has_thinking as has_thinking, image_fits,
-    origin_prefix as origin_prefix_of, replay_thinking, sent_tool_name, IMAGE_NOT_SENT,
-    SUMMARY_PREFIX,
+    base64, image_fits, origin_prefix as origin_prefix_of, replay_thinking, sent_tool_name,
+    IMAGE_NOT_SENT, SUMMARY_PREFIX,
 };
 use std::collections::BTreeMap;
 
@@ -257,17 +256,6 @@ fn empty_message_kept() {
         replay(messages, "m", &current, &lookup),
         vec![assistant(3, Vec::new())]
     );
-}
-
-#[test]
-fn every_assistant_has_thinking() {
-    let a = vec![assistant(3, vec![thinking("t", "m"), text("x")])];
-    let mut b = a.clone();
-    b.push(assistant(5, vec![text("y")]));
-    let c = vec![inbound(2, vec![text("q")])];
-    assert!(has_thinking(&a));
-    assert!(!has_thinking(&b));
-    assert!(has_thinking(&c));
 }
 
 #[test]

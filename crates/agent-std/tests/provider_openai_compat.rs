@@ -400,14 +400,72 @@ async fn deepseek_foreign_history() {
 
     let got = server.requests();
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].body["thinking"], json!({"type": "disabled"}));
+    assert_eq!(got[0].body["thinking"], json!({"type": "enabled"}));
+    assert_eq!(got[0].body["reasoning_effort"], json!("high"));
+    let messages = got[0].body["messages"].as_array().unwrap();
+    let assistant = messages
+        .iter()
+        .find(|message| message["role"].as_str() == Some("assistant"))
+        .unwrap();
+    assert_eq!(assistant["reasoning_content"], json!(""));
+    server.stop().assert_script_exactly_used();
+}
+
+#[tokio::test]
+async fn deepseek_reply_without_thinking_keeps_thinking_on() {
+    let text = sse("doc_openai_compat_thinking");
+    let server = FakeModelServer::start(vec![FakeTurn::sse(&[text.as_str()])]).unwrap();
+    let entry = entry_of("doc_openai_compat_thinking");
+    let (mut req, _log) = request(entry, &server.base_url());
+    req.system = String::new();
+    req.tools = vec![read_tool()];
+    req.messages = vec![
+        ModelMessage::Inbound {
+            seq: 2,
+            origin: Origin::User,
+            content: vec![Block::Text {
+                text: "q".to_string(),
+            }],
+        },
+        ModelMessage::Assistant {
+            seq: 3,
+            content: vec![
+                Block::Text {
+                    text: "a".to_string(),
+                },
+                Block::ToolCall {
+                    id: CallId("c3_0".to_string()),
+                    name: "read".to_string(),
+                    args: json!({"path": "a.txt"}),
+                    raw: None,
+                },
+            ],
+        },
+        ModelMessage::ToolResult {
+            seq: 5,
+            call: CallId("c3_0".to_string()),
+            status: ResultStatus::Ok,
+            content: vec![Block::Text {
+                text: "x".to_string(),
+            }],
+        },
+    ];
+
+    assert!(OpenAiCompat::new()
+        .stream(req, CancelSource::new().token())
+        .await
+        .is_ok());
+
+    let got = server.requests();
+    assert_eq!(got.len(), 1);
+    assert!(got[0].body.get("thinking").is_none());
     assert!(got[0].body.get("reasoning_effort").is_none());
     let messages = got[0].body["messages"].as_array().unwrap();
     let assistant = messages
         .iter()
         .find(|message| message["role"].as_str() == Some("assistant"))
         .unwrap();
-    assert!(assistant.get("reasoning_content").is_none());
+    assert_eq!(assistant["reasoning_content"], json!(""));
     server.stop().assert_script_exactly_used();
 }
 

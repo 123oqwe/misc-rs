@@ -78,7 +78,7 @@
 | phase | 卡数 | cheap | strong | 波次数 | 最宽一波 | 关键路径卡数 | 关键路径工作量 |
 |---|---|---|---|---|---|---|---|
 | 0 | 6 | 0 | 6 | 6 | 1 | 6 | 18 |
-| 1 | 144 | 65 | 79 | 11 | 56 | 11 | 28 |
+| 1 | 145 | 65 | 80 | 11 | 56 | 11 | 28 |
 | 2 | 17 | 7 | 10 | 8 | 7 | 8 | 18 |
 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- generated:end summary -->
@@ -88,11 +88,11 @@
 | phase | 卡数 | strong | cheap | strong 占比 |
 |---|---|---|---|---|
 | 0 | 6 | 6 | 0 | 100.0% |
-| 1 | 144 | 79 | 65 | 54.9% |
+| 1 | 145 | 80 | 65 | 55.2% |
 | 2 | 17 | 10 | 7 | 58.8% |
-| 合计 | 167 | 95 | 72 | 56.9% |
+| 合计 | 168 | 96 | 72 | 57.1% |
 
-- Phase 0 全是骨架卡，Phase 2 的骨架、主干、集成卡多，所以占比高。Phase 1 的 79 张 strong 里，集成和门（`P1-X01` 到 `P1-X24` 里除 `P1-X17`、`P1-X18` 外的 22 张）占 22 张，其余 57 张。
+- Phase 0 全是骨架卡，Phase 2 的骨架、主干、集成卡多，所以占比高。Phase 1 的 80 张 strong 里，集成和门（`P1-X01` 到 `P1-X24` 里除 `P1-X17`、`P1-X18` 外的 22 张）占 22 张，其余 58 张。
 - `docs/02-architecture.md` 第 16 节说 strong 的卡数以第 4.0 节为准（那里写的 Phase 1 是 29/85，是骨架期的数；加上第 1 到 3 波的 41 张卡以后看上面的表），Phase 2 是 10/17。
 
 要花钱、owner 批准后才做的卡（`notes` 里写了 owner 批准的）：
@@ -149,10 +149,10 @@
 | 1 | P1-K12 | 截断 truncate：过长的工具输出留头留尾，中间放固定的标记 | cheap | M | `crates/agent-kernel/src/truncate.rs` | — | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R06, P1-R09, P1-R10, P1-R11, P1-S11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-R05 | Gate 执行器：找调用、查工具和参数、inspect、解析路径、换 Keyed 键、过钩子 2 取最严、回 Gated | strong | M | `crates/agent-runtime/src/effects/gate.rs` | — | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R06, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-R03 | 订阅流 UpdateStream：先交补的、再接实时的，去重，慢了发 Lagged，停了发 Err(Stopped) 后结束 | cheap | S | `crates/agent-runtime/src/subscribe.rs` | — | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R09, P1-R10, P1-R11, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 1 | P1-S44 | 本地 Env 建立和路径解析：根目录查验、找 shell、resolve 六步（例子表当用例） | cheap | M | `crates/agent-std/src/env/local.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S45, P1-S46, P1-S67, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35 |
 | 1 | P1-S20 | SSE 解析器：按块喂字节、凑齐事件、单条事件上限、结尾不完整 | cheap | S | `crates/agent-std/src/provider/sse.rs` | — | P1-C06, P1-C07, P1-C09, P1-S24, P1-S25, P1-S26, P1-S27, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S21 | 出错归类：状态码和错误体到 FailClass 的固定表，overflow_pattern，抹掉密钥 | cheap | S | `crates/agent-std/src/provider/classify.rs` | — | P1-C06, P1-C07, P1-C09, P1-S24, P1-S25, P1-S26, P1-S27, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 1 | P1-S28 | 思考块回放（D7 的三条）和两种协议共用的整形：来源标注、摘要、图片能不能发、base64 | cheap | M | `crates/agent-std/src/provider/shape.rs` | — | P1-S25, P1-S27, P1-S52, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36 |
+| 1 | P1-S44 | 本地 Env 建立和路径解析：根目录查验、找 shell、resolve 六步（例子表当用例） | cheap | M | `crates/agent-std/src/env/local.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S45, P1-S46, P1-S67, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35 |
+| 1 | P1-S28 | 思考块回放（D7 的三条）和两种协议共用的整形：来源标注、摘要、图片能不能发、base64 | cheap | M | `crates/agent-std/src/provider/shape.rs` | — | P1-S25, P1-S27, P1-S52, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36, P1-X40 |
 | 1 | P1-S22 | 重试：退避的纯函数、retry-after、只重试两类、报 ModelDelta::Retry、退避中认取消 | cheap | S | `crates/agent-std/src/provider/retry.rs` | — | P1-C06, P1-C07, P1-C09, P1-S25, P1-S27, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36 |
 | 1 | P1-S23 | HTTP 客户端：唯一的建客户端函数、回环地址不走代理、三个超时、retry-after、读响应体 | cheap | M | `crates/agent-std/src/provider/http.rs` | — | P1-S25, P1-S27, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35 |
 | 1 | P1-S30 | 图片：从文件头认类型和宽高（image_info）、一次请求里挑哪几张发（pick_images）、三个常量 | cheap | S | `crates/agent-std/src/provider/image.rs` | — | P1-S25, P1-S27, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
@@ -239,8 +239,8 @@
 | 3 | P1-S64 | 摘要不是正常结束的不算数 | strong | S | — | P1-S11 | — |
 | 3 | P1-S66 | 命令退出以后的收尾有总上限，采集尾部改用环形缓冲 | strong | S | — | P1-S46 | — |
 | 4 | P1-R09 | 驱动循环：Core、spawn、收信 → decide → 落盘 → 折叠 → 发布（订阅方、钩子 4）→ 派发 effect → 停稳，落盘失败和 panic 时收尾 | strong | L | `crates/agent-runtime/src/driver.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R10, P1-R11, P1-R12, P1-R13, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
+| 4 | P1-S27 | openai_compat 的 Provider：拼请求、思考参数和 DeepSeek 回放、图片、发、重试、出错信息 | cheap | L | `crates/agent-std/src/provider/openai_compat.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S26, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-S12, P1-S29, P1-S62, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36, P1-X40 |
 | 4 | P1-S25 | anthropic 的 Provider：拼请求、发、流解析、重试、出错信息、图片和思考块的整形 | cheap | L | `crates/agent-std/src/provider/anthropic.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-R20, P1-S12, P1-S29, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35, P1-X36 |
-| 4 | P1-S27 | openai_compat 的 Provider：拼请求、思考参数和 DeepSeek 回放、图片、发、重试、出错信息 | cheap | L | `crates/agent-std/src/provider/openai_compat.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S26, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-S12, P1-S29, P1-S62, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36 |
 | 4 | P1-S42 | jsonl 内容块：按会话放、临时文件落盘改名再同步目录、两个上限、读时核对 sha256；过 Store 一致性套件 | cheap | M | `crates/agent-std/src/store/jsonl_blobs.rs` | P1-S40, P1-S41, P1-S43 | P1-C06, P1-C07, P1-S53, P1-S61, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X32 |
 | 4 | P1-C05 | doctor 里和配置有关的检查：配置、模型、权限档、密钥、MCP 服务、tls；configured_shell（doctor_config.rs） | cheap | M | `crates/agent-cli/src/doctor_config.rs` | P1-R01, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S13, P1-S14, P1-S44, P1-S45, P1-S46 | P1-C15, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 4 | P1-K13 | 全表、规则 U、深层随机向量和 PRD 四例：全部规则接好之后整体跑一遍 | strong | S | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10 | P1-X13 |
@@ -263,6 +263,7 @@
 | 5 | P1-S65 | SSE 先交完整的帧再报错 | strong | S | — | P1-S20, P1-S25, P1-S27 | — |
 | 5 | P1-X32 | 四处小修（edit 大小上限、终端显示、存储用量缓存、只读位还原） | strong | M | — | P1-C03, P1-S42, P1-S45, P1-S49 | — |
 | 5 | P1-X36 | 压缩对真模型跑通，工具名清理，重试等久一点 | strong | M | — | P1-S22, P1-S25, P1-S27, P1-S28 | — |
+| 5 | P1-X40 | DeepSeek 有一条回答没带思考时，不再把之后的思考全关掉 | strong | S | — | P1-S27, P1-S28 | — |
 | 6 | P1-R11 | Emitter、ModelCaller 背后的 LiveEmitLink、LiveModelLink，以及 SystemClock、RandomIds、EnvSecrets | cheap | M | `crates/agent-runtime/src/links.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 6 | P1-R19 | 工具名在装配时查全 | strong | M | — | P1-R03, P1-R08, P1-R09, P1-R10, P1-S14, P1-S15 | — |
 | 7 | P1-C10 | 读更新：订阅、查找表、打印、发命令读到停稳、Lagged、停止信号（feed.rs） | strong | L | `crates/agent-cli/src/feed.rs` | P1-C02, P1-C03, P1-C04, P1-C08, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S11, P1-S45 | P1-C06, P1-C07, P1-C11, P1-C15, P1-C16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |

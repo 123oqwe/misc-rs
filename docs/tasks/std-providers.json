@@ -851,7 +851,7 @@
           "name": "deepseek_foreign_history",
           "given": "照 deepseek_history，只是 Thinking 的 provider 是 \"claude-opus-5-5\"（不在空表里）",
           "when": "stream(..)",
-          "then": "body.thinking = {\"type\":\"disabled\"}；没有 reasoning_effort 键；助手消息没有 reasoning_content 键；以 assert_script_exactly_used() 结尾"
+          "then": "body.thinking = {\"type\":\"enabled\"}、body.reasoning_effort = \"high\"；助手消息的 reasoning_content 是空串；以 assert_script_exactly_used() 结尾"
         },
         {
           "name": "thinking_params",
@@ -996,12 +996,6 @@
           "then": "[Inbound{2, User, [Text \"q\"]}]"
         },
         {
-          "name": "every_assistant_has_thinking",
-          "given": "a = [Assistant{3, [Thinking \"t\", Text \"x\"]}]；b = a 加上 Assistant{5, [Text \"y\"]}；c = [Inbound{2, User, [Text \"q\"]}]",
-          "when": "every_assistant_has_thinking(&a)、(&b)、(&c)",
-          "then": "true、false、true"
-        },
-        {
           "name": "origin_prefix",
           "given": "无",
           "when": "origin_prefix(o)，o 依次取 User、Extension{name: \"e\"}、Assistant{session: \"s1\"}、Trigger{name: \"daily\"}、External{source: \"mail\"}",
@@ -1092,10 +1086,10 @@
           "then": "第二次 Ok（reasoning_content 全部回放，没有 400）；把一次回答里的工具调用个数写进测试输出"
         },
         {
-          "name": "deepseek_forced_thinking_off",
-          "given": "内置条目 deepseek-flash，effort None；tools [get_weather]；messages = [Inbound{seq: 2, origin: User, content: [Text \"What is 2+2?\"]}, Assistant{seq: 3, content: [Text \"4\"]}, Inbound{seq: 4, origin: User, content: [Text \"Reply with the single word: pong\"]}]（这条 Assistant 里没有 Thinking，和别家条目产生、回放时去掉了思考块的消息一样）",
-          "when": "OpenAiCompat::new().stream(..)（07#thinking-vendors 的强制关闭：发 \"thinking\": {\"type\": \"disabled\"}，不发 reasoning_effort，助手消息不加 reasoning_content）",
-          "then": "Ok；stop EndTurn；content 里没有 Thinking 块，文字转小写后含 \"pong\"。回的是 400 时测试失败，把状态码和响应体原文写进测试输出"
+          "name": "deepseek_replay_without_thinking",
+          "given": "内置条目 deepseek-flash，effort Some(High)；tools [get_weather]；messages = [Inbound{seq: 2, origin: User, content: [Text \"What is 2+2?\"]}, Assistant{seq: 3, content: [Text \"4\"]}, Inbound{seq: 4, origin: User, content: [Text \"Reply with the single word: pong\"]}]",
+          "when": "OpenAiCompat::new().stream(..)",
+          "then": "Ok；stop EndTurn；文字转小写后含 \"pong\"。不断言有没有 Thinking 块，只把有没有写进测试输出。回的是 400 时测试失败，把响应体原文写进测试输出"
         },
         {
           "name": "deepseek_overflow",
