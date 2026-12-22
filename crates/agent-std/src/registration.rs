@@ -20,6 +20,7 @@ use crate::tools::bash::BashTool;
 use crate::tools::edit::EditTool;
 use crate::tools::read::ReadTool;
 use crate::tools::write::WriteTool;
+use crate::Shutdown;
 
 /// 登记 agent-std 的默认实现（5.2）：模型协议 `openai_compat`、`anthropic`；工具 `read`、`write`、`edit`、`bash`
 /// （说明取 `cfg.prompts` 里对应的工具说明，G3）；扩展 `instructions`、`skills`、`permissions`、`mcp`；执行环境 `local`
@@ -30,7 +31,7 @@ pub(crate) fn register(
     reg: &mut Registry,
     cfg: &Config,
     session_dir: &Path,
-) -> Result<(), RegistryError> {
+) -> Result<Shutdown, RegistryError> {
     let source = Source::Code {
         package: "agent-std".to_string(),
     };
@@ -85,11 +86,9 @@ pub(crate) fn register(
         Arc::new(Permissions::new(copy_table(&cfg.profiles)?)),
         source.clone(),
     )?;
-    reg.extensions.add(
-        "mcp",
-        Arc::new(Mcp::new(copy_table(&cfg.mcp)?)),
-        source.clone(),
-    )?;
+    let mcp = Mcp::new(copy_table(&cfg.mcp)?);
+    let shutdown = Shutdown { mcp: mcp.live() };
+    reg.extensions.add("mcp", Arc::new(mcp), source.clone())?;
 
     let pass_env = cfg.file.env.local.pass_env.clone();
     let shell = cfg.file.env.local.shell.clone();
@@ -133,7 +132,7 @@ pub(crate) fn register(
     reg.compactors
         .add("none", Arc::new(NoneCompactor), source)?;
 
-    Ok(())
+    Ok(shutdown)
 }
 
 /// 提示词表里的正文（G3）：查不到用空串。

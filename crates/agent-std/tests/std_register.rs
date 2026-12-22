@@ -179,8 +179,8 @@ fn twice_is_duplicate() {
     register(&mut reg, &cfg, Path::new("/s")).expect("first register()");
     let second = register(&mut reg, &cfg, Path::new("/s"));
     assert_eq!(
-        second,
-        Err(RegistryError::Duplicate {
+        second.err(),
+        Some(RegistryError::Duplicate {
             name: "openai_compat".to_string()
         })
     );

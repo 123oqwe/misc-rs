@@ -2,15 +2,18 @@
 //! 读配置和开会话在 `open.rs`，读更新在 `feed.rs`，两种对话方式在 `oneshot.rs`、`interactive.rs`。
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agent_runtime::{Diagnostics, ResumeCause, Status, SuspendKind, Table};
+use agent_std::Shutdown;
 
 use crate::args::{Args, Sub};
 use crate::errors::{self, Failure};
 use crate::exit::Exit;
 use crate::feed::{Feed, Sink};
+use crate::os_signals::StopSignals;
 use crate::{interactive, oneshot, open, print};
 
 /// 跑一次（第 7 节、C1–C5、`11-cli.md#modes-pick`）：建 tokio 运行时，在里面读环境、分派、打印报错；返回前关运行时。
@@ -61,11 +64,19 @@ async fn run(args: Args) -> Exit {
     };
     let home = std::env::home_dir();
 
-    // 读配置、打警告（`11-cli.md#modes-pick` 第 3 步）。
+    // 读配置（`11-cli.md#modes-pick` 第 3 步）。
     let loaded = match open::load(&global, &project, &cwd, home.as_deref(), &args) {
         Ok(loaded) => loaded,
         Err(failure) => return fail(failure),
     };
+    let shutdown = loaded.shutdown.clone();
+    let exit = run_loaded(loaded, &args, home).await;
+    wait_shutdown(&shutdown).await;
+    exit
+}
+
+/// 读完配置以后的部分（`11-cli.md#modes-pick` 第 3 到 8 步）；返回时 `Feed`、`Session`、`Runtime` 都已经丢掉。
+async fn run_loaded(loaded: open::Loaded, args: &Args, home: Option<PathBuf>) -> Exit {
     for warning in &loaded.cfg.warnings {
         let _ = writeln!(
             std::io::stderr(),
@@ -97,7 +108,7 @@ async fn run(args: Args) -> Exit {
         || args.end;
 
     // 开会话（`11-cli.md#modes-pick` 第 6 步）。
-    let opened = match open::session(loaded, &args, home, diagnostics).await {
+    let opened = match open::session(loaded, args, home, diagnostics).await {
         Ok(opened) => opened,
         Err(failure) => return fail(failure),
     };
@@ -115,7 +126,7 @@ async fn run(args: Args) -> Exit {
     };
 
     if oneshot {
-        return oneshot::run(feed, &args, opened.fresh).await;
+        return oneshot::run(feed, args, opened.fresh).await;
     }
 
     // 交互模式续预算（`11-cli.md#modes-pick` 第 7 步）。
@@ -124,7 +135,7 @@ async fn run(args: Args) -> Exit {
             reason: SuspendKind::Budget { .. },
         } = feed.status()
         {
-            if let Some(limits) = oneshot::budget_limits(&args, feed.limits()) {
+            if let Some(limits) = oneshot::budget_limits(args, feed.limits()) {
                 if let Err(failure) = feed.resume(ResumeCause::Budget { limits }).await {
                     return fail(failure);
                 }
@@ -133,6 +144,20 @@ async fn run(args: Args) -> Exit {
     }
 
     interactive::run(feed).await
+}
+
+/// 等 MCP 服务收尾，最多 5 秒；等的时候来了停止信号就不等了。
+async fn wait_shutdown(shutdown: &Shutdown) {
+    let limit = Duration::from_secs(5);
+    match StopSignals::new() {
+        Ok(mut signals) => {
+            tokio::select! {
+                _ = shutdown.wait(limit) => {}
+                _ = signals.next() => {}
+            }
+        }
+        Err(_) => shutdown.wait(limit).await,
+    }
 }
 
 /// `openagent list <表>`（`11-cli.md#list`）。

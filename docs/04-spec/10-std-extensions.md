@@ -500,7 +500,7 @@ A skill is a folder of instructions for one kind of task. When a task matches a 
 | `ext/mcp/tool.rs` | `McpTool`、`assembly`、调用、结果换算、取消和超时（{#mcp-tools}、{#mcp-call}） | 一张卡，在 `frame.rs` 之后，和 `handshake.rs` 那张并行 | `frame.rs`；`handshake.rs` 只用 `Server`、`ToolDef` 两个类型（骨架里已经定好） |
 
 - 各卡只改自己的文件，谁也不改 `mod.rs`。`tool.rs` 的测试不经 `start`：直接用 `Connection::new` 接内存通道，造 `Server{process: None, ..}`，所以不等 `handshake.rs` 的卡。
-- `Mcp` 登记在名字表里，所有会话共用一个，自己不拿任何服务的连接；连接只由这次装配交出的 `McpTool` 拿着（{#mcp-lifecycle}）。
+- `Mcp` 登记在名字表里，所有会话共用一个，自己不拿任何服务的连接；连接只由这次装配交出的 `McpTool` 拿着（{#mcp-lifecycle}）。`Mcp` 另存一份 `LiveServers`，`register()` 返回的 `Shutdown` 拿着它的克隆（`06-registry-config.md#register`）。
 - 公开路径照旧：`agent_std::ext::mcp::Mcp`、`agent_std::ext::mcp::McpTool`（`mod.rs` 里 `pub use tool::McpTool`）。
 
 入口文件：
@@ -533,12 +533,20 @@ pub use tool::McpTool;
 pub struct Mcp {
     /// 只从可信层读的 MCP 服务表（5.3 规矩 6）。
     servers: Table<McpServer>,
+    live: handshake::LiveServers,
 }
 
 impl Mcp {
     /// 新建；`servers` 是只从可信层读的 MCP 服务表（5.3 规矩 6）。只存下，不起进程。
     pub fn new(servers: Table<McpServer>) -> Mcp {
-        Mcp { servers }
+        Mcp {
+            servers,
+            live: handshake::LiveServers::new(),
+        }
+    }
+
+    pub(crate) fn live(&self) -> handshake::LiveServers {
+        self.live.clone()
     }
 }
 
@@ -553,7 +561,7 @@ impl Extension for Mcp {
     /// （`handshake::start_all`），每个工具交成一个 `McpTool`（`tool::assembly`）。
     async fn assemble(&self, ctx: &AssembleCtx) -> Result<Assembly, ExtError> {
         let call_timeout_ms = handshake::call_timeout_ms(&ctx.config)?;
-        let servers = handshake::start_all(&self.servers, &ctx.env).await?;
+        let servers = handshake::start_all(&self.servers, &ctx.env, &self.live).await?;
         Ok(tool::assembly(servers, call_timeout_ms))
     }
 }
@@ -583,7 +591,7 @@ pub struct McpServer {
 ```
 
 ### 5.3 方法和配置 {#mcp-config-keys}
-- `Mcp`：`name()` 返回 `mcp`；`assemble()` 按这个顺序：`handshake::call_timeout_ms(&ctx.config)`，`handshake::start_all(&self.servers, &ctx.env)`，`tool::assembly(servers, call_timeout_ms)`。前两步的 `Err` 原样返回。别的方法用默认实现。
+- `Mcp`：`name()` 返回 `mcp`；`assemble()` 按这个顺序：`handshake::call_timeout_ms(&ctx.config)`，`handshake::start_all(&self.servers, &ctx.env, &self.live)`，`tool::assembly(servers, call_timeout_ms)`。前两步的 `Err` 原样返回。别的方法用默认实现。
 - `McpTool`：实现 `Tool` 的三个方法（{#mcp-tools}、{#mcp-call}）。
 - 配置键 `[ext.mcp]`：
 
@@ -744,7 +752,7 @@ impl PendingRequest {
    5. 断开以后照样收输出、丢掉，直到 `recv()` 返回 `None`：免得服务写满管道卡住、退不了。
 4. 分派一条解析好的消息：
    1. 是对象、有 `id`、没有 `method`，且 `result` 和 `error` 恰好有一个 → 回答：交给等这个编号的请求（`id` 是等于编号的整数才算）；没人等（例如探测超时之后才回来的、或 `PendingRequest` 已经丢掉的）→ 丢掉。两个都有或都没有的帧丢掉，不结算 pending。
-   2. 是对象、有 `method`、有 `id` → 服务发来的请求：一律回 `{"jsonrpc":"2.0","id":<原样的 id>,"error":{"code":-32601,"message":"Method not found"}}`；回不出去（已断开）就算了。
+   2. 是对象、有 `method`、有 `id` → 服务发来的请求：一律回 `{"jsonrpc":"2.0","id":<原样的 id>,"error":{"code":-32601,"message":"Method not found"}}`；直接调 `try_write_message`，不另起任务，回不出去（已断开或者写队列满了）就算了。
    3. 是对象、有 `method`、没有 `id` → 通知：丢掉（含 `notifications/tools/list_changed`：工具清单在一次装配内固定）。
    4. 别的 → 丢掉。
 5. 回答怎么变成 `Response`：有 `error` 键 → `Error{code, message}`，`code` 是 `error.code`（不是整数时是 0），`message` 是 `error.message`（不是字符串时是空串）；有 `result` 键 → `Result(<result 的值>)`（`result: null` 是 `Result(Null)`）。
@@ -862,16 +870,22 @@ pub fn call_timeout_ms(config: &Json) -> Result<u64, ExtError> {
 pub async fn start_all(
     servers: &Table<McpServer>,
     env: &Arc<dyn Env>,
+    live: &LiveServers,
 ) -> Result<Vec<Server>, ExtError> {
-    let _ = (servers, env);
+    let _ = (servers, env, live);
     todo!()
 }
 
 /// 起一个服务（D4）：`env.exec` 起进程（`ExecCommand::Program`，不经 shell）、接上 `Connection`、造 `Process`，
 /// 再 `handshake`、`list_tools`，造 `Server`。从起进程到列完工具不超过 `HANDSHAKE_TIMEOUT_MS`。失败返回原因（不带
 /// `mcp server <服务名>: ` 前缀，由 `start_all` 加）；这时 `Process` 随之丢掉，进程照常关掉。
-pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result<Server, String> {
-    let _ = (name, server, env);
+pub async fn start(
+    name: &str,
+    server: &McpServer,
+    env: &Arc<dyn Env>,
+    live: &LiveServers,
+) -> Result<Server, String> {
+    let _ = (name, server, env, live);
     todo!()
 }
 
@@ -890,18 +904,18 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
 }
 ```
 
-`start_all(servers, env)`：
+`start_all(servers, env, live)`：
 1. 表是空的 → `Ok` 空清单，不起任何进程。`Mcp::assemble` 随后交 `Assembly{tools: [], prompt: None, redacts: false}`。
-2. 按服务名的顺序，每个服务 `tokio::spawn` 一个任务跑 `start`，全部同时跑；再按服务名的顺序逐个等完。
+2. 按服务名的顺序，每个服务 `tokio::spawn` 一个任务跑 `start`（`live` 克隆进去），全部同时跑；再按服务名的顺序逐个等完。
 3. 有失败的：起来了的 `Server` 全部丢掉（随即照 {#mcp-lifecycle} 关掉）；按服务名的顺序取第一个失败的，返回 `ExtError{message: "mcp server <服务名>: <原因>"}`。运行时把它报成装配失败，会话不开始（`docs/02-architecture.md` 第 8 节：服务起不来、握手超时、对方回新规范定义的错误，都只有这一种处理）。
 4. 都成功 → 按服务名的顺序返回。
 
-`start(name, server, env)`（单个服务；从起进程开始计时，到列完工具，总共不超过 10000 毫秒）：
+`start(name, server, env, live)`（单个服务；从起进程开始计时，到列完工具，总共不超过 10000 毫秒）：
 1. 起进程：
    - `(tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64)`；`(sink, out) = OutputSink::channel(64)`；这个进程自己的 `CancelSource::new()`。
    - `spec = ExecSpec{command: ExecCommand::Program{program: server.command, args: server.args}, cwd: None, pass_env: server.env, timeout_ms: None, stdin: Some(rx)}`。不经 shell；`cwd: None` 用 Env 记住的当前目录，`Env` 设了 `program_dir`（不可信项目里是全局目录）时用 `program_dir`；`command` 是带分隔符的相对路径时也接在 `program_dir` 后面、没有才接在会话根后面（`08-std-store-env.md#env-exec`）；`command` 不带路径时由本地 Env 按 `PATH` 找（`agent_runtime::os::find_program`，Windows 上按 `PATHEXT` 补扩展名）。子进程的环境变量走 Env 的白名单（`agent_runtime::os::env_allowed`，按系统分）加 `server.env` 列的名字。已知限制：全局目录自己就在这个项目里面时（`11-cli.md#open` 第 10 步第 3 项那种），`npx` 往上找仍会找到项目，这种放法由用户自己负责。
-   - `tokio::spawn` 一个任务跑 `env.exec(spec, sink, <CancelSource 的 token()>)`（`Arc<dyn Env>` 克隆进去）。
-   - `Connection::new(tx, out)` 包进 `Arc`；造 `Process`（拿着这条连接、exec 任务的句柄、`CancelSource`）。
+   - `tokio::spawn` 一个任务跑 `env.exec(spec, sink, <CancelSource 的 token()>)`（`Arc<dyn Env>` 克隆进去）；起这个任务的同时调 `live.enter()` 占一个名额，`LiveGuard` 交给 `Process` 拿着。
+   - `Connection::new(tx, out)` 包进 `Arc`；造 `Process`（拿着这条连接、exec 任务的句柄、`CancelSource`、`LiveGuard`）。
 2. 在总时限里依次 `handshake(&conn)`、`list_tools(&conn, generation)`。
 3. 超过总时限 → 原因 `handshake timed out after 10000 ms`。
 4. 第 2 步的原因是 `server exited during the handshake` 时，在总时限剩下的时间里等 exec 任务结束：它返回 `Err(e)`（例如程序找不到）→ 原因换成 `failed to start: <EnvError 的 Debug 写法>`；别的情况原因不变。等不到也不变。
@@ -1091,13 +1105,15 @@ impl Tool for McpTool {
 ### 5.8 关闭和崩溃（`Process` 的 `Drop`） {#mcp-lifecycle}
 1. 一个 `Server` 被所有 `McpTool` 放掉时（最后一个 `Arc` 丢掉，例如会话结束、重新装配、驱动任务 panic 时随任务丢掉），它的 `Process` 跟着丢掉，`Drop` 关服务：
    1. `close_stdin()`：服务读到文件结束，在等的请求收到 `Closed{reason: "stdin closed"}`。
-   2. 当前线程在 tokio 运行时里：另起一个任务，最多等 exec 任务 2000 毫秒；到时还没结束 → 调这个进程的 `CancelSource::cancel()`。不在运行时里 → 直接 `cancel()`。
+   2. 当前线程在 tokio 运行时里：另起一个任务，最多等 exec 任务 2000 毫秒；到时还没结束 → 调这个进程的 `CancelSource::cancel()`，再等 exec 任务结束最多 2000 毫秒；之后才放掉这个进程占的 `LiveGuard`。不在运行时里 → 直接 `cancel()`（`LiveGuard` 随 `Process` 一起丢掉）。
    3. `Env` 在取消时整组杀进程（`08-std-store-env.md#env-exec`）：Unix 上杀进程组（先 `SIGTERM` 再 `SIGKILL`）；Windows 上用作业对象整个结束，没有温和的信号。
    4. `Drop` 不阻塞、不 panic。
-2. 装配失败时，已经起来的服务马上照第 1 条关掉（`start_all` 丢掉它们）。
-3. 服务在两次调用之间退出：读任务看到输出关了，连接记成断开；之后的调用返回 {#mcp-call} 第 1 步的 `Error`。
-4. 不自动重启：harness 对外部进程只保证两件事——调用途中它崩了，这次调用记 `Unknown`、不重跑；下一次装配重新握手。
-5. 本地 MCP 服务器是完全可信的代码（G13）；它经 `Env` 起，和 bash 起的进程同等对待。
+2. `Process::close`（`doctor` 等显式 await 的关闭）：关 stdin，最多等 2000 毫秒，到时间还没完就取消，再等 exec 任务结束最多 2000 毫秒；然后才放掉 `LiveGuard`。
+3. `LiveServers`（可克隆，`handshake.rs`）：还没收完的 MCP 服务进程数。`Process` 从造出来到收尾做完都占一个（`start` 在起 exec 任务的同时 `enter()` 占上，`LiveGuard` 丢掉时减一）。`wait_empty(limit)`：数已经是 0 就立刻返回，否则等到 0 或者到时间。`Mcp` 存一份 `LiveServers`，`assemble` 时传给 `start_all`；`register` 返回的 `Shutdown` 拿着同一份，命令行等会话都丢掉以后调 `Shutdown::wait`。`start`、`start_all` 各多一个 `live: &LiveServers` 参数。
+4. 装配失败时，已经起来的服务马上照第 1 条关掉（`start_all` 丢掉它们）。
+5. 服务在两次调用之间退出：读任务看到输出关了，连接记成断开；之后的调用返回 {#mcp-call} 第 1 步的 `Error`。
+6. 不自动重启：harness 对外部进程只保证两件事——调用途中它崩了，这次调用记 `Unknown`、不重跑；下一次装配重新握手。
+7. 本地 MCP 服务器是完全可信的代码（G13）；它经 `Env` 起，和 bash 起的进程同等对待。
 
 ### 5.9 不做什么 {#mcp-limits}
 - 不做远程 MCP（HTTP）、OAuth：Phase 3。

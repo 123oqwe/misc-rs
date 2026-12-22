@@ -12,7 +12,7 @@ use agent_runtime::{Env, KeyRef, Timeouts};
 use agent_std::config::mcp::McpServer;
 use agent_std::config::{self, layers, models, profiles, Config};
 use agent_std::env::local::LocalEnv;
-use agent_std::ext::mcp::handshake;
+use agent_std::ext::mcp::handshake::{self, LiveServers};
 use agent_std::provider::http;
 
 use crate::doctor::{Check, CheckStatus};
@@ -270,7 +270,7 @@ fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &Path) -> Ch
     };
     let env: Arc<dyn Env> = Arc::new(env);
     runtime.block_on(async {
-        match handshake::start(name, server, &env).await {
+        match handshake::start(name, server, &env, &LiveServers::new()).await {
             Ok(server) => {
                 let detail = format!("tools: {}", server.tools.len());
                 server.close().await;

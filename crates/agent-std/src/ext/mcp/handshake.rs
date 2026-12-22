@@ -67,35 +67,101 @@ pub struct Server {
     pub skipped: Vec<String>,
 }
 
+/// 还没收完的 MCP 服务进程数。`Process` 从造出来到收尾做完都占一个。
+#[derive(Clone, Debug)]
+pub struct LiveServers {
+    count: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+/// `LiveServers` 里占的一个名额：造出来时加一，丢掉时减一。
+#[derive(Debug)]
+pub struct LiveGuard {
+    count: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+impl LiveServers {
+    /// 新建：一个服务都没有在收尾。
+    pub fn new() -> LiveServers {
+        let (count, _receiver) = tokio::sync::watch::channel(0);
+        LiveServers {
+            count: Arc::new(count),
+        }
+    }
+
+    /// 占一个：还没收完的服务数加一；`LiveGuard` 丢掉时减一。
+    pub fn enter(&self) -> LiveGuard {
+        self.count.send_modify(|count| *count += 1);
+        LiveGuard {
+            count: Arc::clone(&self.count),
+        }
+    }
+
+    /// 数已经是 0 就立刻返回，否则等到 0 或者到 `limit`。
+    pub async fn wait_empty(&self, limit: Duration) {
+        let mut receiver = self.count.subscribe();
+        if *receiver.borrow() == 0 {
+            return;
+        }
+        let wait = async {
+            loop {
+                if receiver.changed().await.is_err() {
+                    return;
+                }
+                if *receiver.borrow() == 0 {
+                    return;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(limit, wait).await;
+    }
+}
+
+impl Default for LiveServers {
+    fn default() -> LiveServers {
+        LiveServers::new()
+    }
+}
+
+impl Drop for LiveGuard {
+    fn drop(&mut self) {
+        self.count
+            .send_modify(|count| *count = count.saturating_sub(1));
+    }
+}
+
 /// 一个 MCP 服务的进程（D4）：拿着这条连接（`Arc<Connection>`，关 stdin 用）、跑 `Env::exec` 的那个任务的句柄、
-/// 这个进程自己的 `CancelSource`（它的 `token()` 就是交给 `exec` 的取消信号）。私有字段由本文件的卡定；
+/// 这个进程自己的 `CancelSource`（它的 `token()` 就是交给 `exec` 的取消信号）、还有收尾前占的名额。私有字段由本文件的卡定；
 /// 只有 `start` 造它。
 pub struct Process {
     conn: Arc<Connection>,
     exec: Option<JoinHandle<Result<ExecStatus, EnvError>>>,
     cancel: Option<CancelSource>,
+    live: Option<LiveGuard>,
 }
 
 impl Drop for Process {
     /// 关服务（D4）：先 `close_stdin()`；当前线程在 tokio 运行时里（`tokio::runtime::Handle::try_current()`
-    /// 成功）就另起一个任务，最多等 exec 任务 `SHUTDOWN_WAIT_MS` 毫秒，到时还没结束就 `cancel()`；
-    /// 不在运行时里就直接 `cancel()`。不阻塞、不 panic。
+    /// 成功）就另起一个任务，最多等 exec 任务 `SHUTDOWN_WAIT_MS` 毫秒，到时还没结束就 `cancel()`，
+    /// 再等 exec 任务结束最多 `SHUTDOWN_WAIT_MS` 毫秒，然后放掉名额；不在运行时里就直接 `cancel()`。
+    /// 不阻塞、不 panic。
     fn drop(&mut self) {
         self.conn.close_stdin();
-        let Some(exec) = self.exec.take() else {
+        let Some(mut exec) = self.exec.take() else {
             return;
         };
         let cancel = self.cancel.take();
+        let live = self.live.take();
+        let wait = Duration::from_millis(SHUTDOWN_WAIT_MS);
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
                 handle.spawn(async move {
-                    let finished =
-                        tokio::time::timeout(Duration::from_millis(SHUTDOWN_WAIT_MS), exec).await;
-                    if finished.is_err() {
+                    if tokio::time::timeout(wait, &mut exec).await.is_err() {
                         if let Some(cancel) = cancel {
                             cancel.cancel();
                         }
+                        let _ = tokio::time::timeout(wait, exec).await;
                     }
+                    drop(live);
                 });
             }
             Err(_) => {
@@ -118,18 +184,19 @@ impl Server {
 }
 
 impl Process {
-    /// await 关掉这个进程（D4）：关 stdin，最多等 `SHUTDOWN_WAIT_MS` 毫秒等 exec 任务结束，到时间还没完就取消。
-    /// 关闭中途 future 被丢掉时，`Drop` 还拿着 exec 句柄和取消源，照原来的兜底接着关。
+    /// await 关掉这个进程（D4）：关 stdin，最多等 `SHUTDOWN_WAIT_MS` 毫秒等 exec 任务结束，到时间还没完就取消，
+    /// 再等 exec 任务结束最多 `SHUTDOWN_WAIT_MS` 毫秒。关闭中途 future 被丢掉时，`Drop` 还拿着 exec 句柄和取消源，
+    /// 照原来的兜底接着关。
     pub async fn close(mut self) {
         self.conn.close_stdin();
         let limit = Duration::from_millis(SHUTDOWN_WAIT_MS);
-        let finished = match self.exec.as_mut() {
-            Some(exec) => tokio::time::timeout(limit, exec).await,
-            None => return,
-        };
-        if finished.is_err() {
-            if let Some(cancel) = self.cancel.as_ref() {
-                cancel.cancel();
+        if let Some(exec) = self.exec.as_mut() {
+            let timed_out = tokio::time::timeout(limit, &mut *exec).await.is_err();
+            if timed_out {
+                if let Some(cancel) = self.cancel.as_ref() {
+                    cancel.cancel();
+                }
+                let _ = tokio::time::timeout(limit, &mut *exec).await;
             }
         }
         self.exec = None;
@@ -165,6 +232,7 @@ pub fn call_timeout_ms(config: &Json) -> Result<u64, ExtError> {
 pub async fn start_all(
     servers: &Table<McpServer>,
     env: &Arc<dyn Env>,
+    live: &LiveServers,
 ) -> Result<Vec<Server>, ExtError> {
     let names = servers.names();
     if names.is_empty() {
@@ -177,7 +245,9 @@ pub async fn start_all(
         };
         let env = Arc::clone(env);
         let task_name = name.clone();
-        let handle = tokio::spawn(async move { start(&task_name, &server, &env).await });
+        let task_live = live.clone();
+        let handle =
+            tokio::spawn(async move { start(&task_name, &server, &env, &task_live).await });
         tasks.push((name, handle));
     }
     let mut started = Vec::new();
@@ -213,7 +283,12 @@ pub async fn start_all(
 /// 起一个服务（D4）：`env.exec` 起进程（`ExecCommand::Program`，不经 shell）、接上 `Connection`、造 `Process`，
 /// 再 `handshake`、`list_tools`，造 `Server`。从起进程到列完工具不超过 `HANDSHAKE_TIMEOUT_MS`。失败返回原因（不带
 /// `mcp server <服务名>: ` 前缀，由 `start_all` 加）；这时 `Process` 随之丢掉，进程照常关掉。
-pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result<Server, String> {
+pub async fn start(
+    name: &str,
+    server: &McpServer,
+    env: &Arc<dyn Env>,
+    live: &LiveServers,
+) -> Result<Server, String> {
     let began = tokio::time::Instant::now();
     let total = Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
     let (tx, rx) = mpsc::channel::<Vec<u8>>(64);
@@ -230,6 +305,7 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
         timeout_ms: None,
         stdin: Some(rx),
     };
+    let live_guard = live.enter();
     let exec_env = Arc::clone(env);
     let exec = tokio::spawn(async move { exec_env.exec(spec, sink, token).await });
     let conn = Arc::new(Connection::new(tx, out));
@@ -237,6 +313,7 @@ pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result
         conn: Arc::clone(&conn),
         exec: Some(exec),
         cancel: Some(cancel),
+        live: Some(live_guard),
     };
     let work = async {
         let generation = handshake(&conn).await?;

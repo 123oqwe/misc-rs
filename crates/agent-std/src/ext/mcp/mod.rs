@@ -24,12 +24,20 @@ pub use tool::McpTool;
 pub struct Mcp {
     /// 只从可信层读的 MCP 服务表（5.3 规矩 6）。
     servers: Table<McpServer>,
+    live: handshake::LiveServers,
 }
 
 impl Mcp {
     /// 新建；`servers` 是只从可信层读的 MCP 服务表（5.3 规矩 6）。只存下，不起进程。
     pub fn new(servers: Table<McpServer>) -> Mcp {
-        Mcp { servers }
+        Mcp {
+            servers,
+            live: handshake::LiveServers::new(),
+        }
+    }
+
+    pub(crate) fn live(&self) -> handshake::LiveServers {
+        self.live.clone()
     }
 }
 
@@ -44,7 +52,7 @@ impl Extension for Mcp {
     /// （`handshake::start_all`），每个工具交成一个 `McpTool`（`tool::assembly`）。
     async fn assemble(&self, ctx: &AssembleCtx) -> Result<Assembly, ExtError> {
         let call_timeout_ms = handshake::call_timeout_ms(&ctx.config)?;
-        let servers = handshake::start_all(&self.servers, &ctx.env).await?;
+        let servers = handshake::start_all(&self.servers, &ctx.env, &self.live).await?;
         Ok(tool::assembly(servers, call_timeout_ms))
     }
 }

@@ -188,10 +188,7 @@ impl Inner {
                     "id": id_val.clone(),
                     "error": {"code": -32601, "message": "Method not found"},
                 });
-                let inner = Arc::clone(self);
-                tokio::spawn(async move {
-                    let _ = inner.write_message(&reply).await;
-                });
+                let _ = self.try_write_message(&reply);
             }
         }
     }

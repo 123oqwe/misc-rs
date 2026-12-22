@@ -182,6 +182,9 @@ fn loaded_inner(
             .add(name, Arc::new(FixtureExt::new(name, plan)), code())
             .unwrap();
     }
+    let mut scratch = Registry::new();
+    let shutdown =
+        agent_std::register(&mut scratch, &cfg, &home.join("sessions")).expect("register shutdown");
     open::Loaded {
         global: home.to_path_buf(),
         project: agent_runtime::os::real_path(work).unwrap(),
@@ -189,6 +192,7 @@ fn loaded_inner(
         session_dir: home.join("sessions"),
         cfg,
         registry,
+        shutdown,
     }
 }
 

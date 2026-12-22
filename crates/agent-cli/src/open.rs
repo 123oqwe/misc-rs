@@ -13,6 +13,7 @@ use agent_runtime::{
     SessionId, StoreError, SystemClock, TruncateLimits,
 };
 use agent_std::config::Config;
+use agent_std::Shutdown;
 
 use crate::args::{cost_micros, Args};
 use crate::errors::{self, Failure};
@@ -32,6 +33,8 @@ pub struct Loaded {
     pub cfg: Config,
     /// 名字表，`agent_std::register` 已经填好。
     pub registry: Registry,
+    /// 进程退出前要收的东西，`agent_std::register` 交出来的。
+    pub shutdown: Shutdown,
 }
 
 /// 开或续会话的结果（`11-cli.md#open` 第 12 步）。
@@ -76,14 +79,15 @@ pub fn load(
         ));
     }
     let mut registry = Registry::new();
-    if let Err(RegistryError::Duplicate { name }) =
-        agent_std::register(&mut registry, &cfg, &session_dir)
-    {
-        return Err(Failure::new(
-            format!("duplicate registration of '{name}'"),
-            Exit::Usage,
-        ));
-    }
+    let shutdown = match agent_std::register(&mut registry, &cfg, &session_dir) {
+        Ok(shutdown) => shutdown,
+        Err(RegistryError::Duplicate { name }) => {
+            return Err(Failure::new(
+                format!("duplicate registration of '{name}'"),
+                Exit::Usage,
+            ))
+        }
+    };
     Ok(Loaded {
         global: global.to_path_buf(),
         project: project.to_path_buf(),
@@ -91,6 +95,7 @@ pub fn load(
         session_dir,
         cfg,
         registry,
+        shutdown,
     })
 }
 

@@ -1532,10 +1532,40 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_324",
-     "given": "issue #324 写明的初始状态",
-     "when": "照 issue #324 的「测试」一节逐条做",
-     "then": "issue #324 的「测试」一节写的断言全部成立"
+     "name": "oneshot_waits_for_mcp_close",
+     "given": "`os_exit_mcp_close.rs`：临时目录下的 `home`（`OPEN_AGENT_HOME`）、`user`（`HOME`、`USERPROFILE`）、`work`（当前目录，取真实路径）；`work/closed.marker` 尚不存在；`models.toml` 的模型 `fake` 指向一个回一句文字 `ok` 的 `FakeModelServer`；`config.toml` 写 `model = \"fake\"` 和 `[mcp.x]`，`command = \"sh\"`，`args = ['-c', '\"$1\" \"$2\"; sleep 0.5; echo done > \"$3\"', 'sh', <找到的 Python 3 绝对路径>, <tests/fixtures/mcp_echo.py 的绝对路径>, <work/closed.marker 的绝对路径>]`；环境变量只设在子进程上，带 `OPEN_AGENT_TEST_KEY=test-key`",
+     "when": "跑 `openagent -p hi`，等它退出",
+     "then": "退出码是 `Some(0)`；`work/closed.marker` 存在；假模型服务器的一轮脚本正好用完"
+    },
+    {
+     "name": "interactive_eof_waits_for_mcp_close",
+     "given": "`os_exit_mcp_close.rs`：临时目录下的 `home`、`user`、`work`（`work` 取真实路径）；`work/closed.marker` 尚不存在；`models.toml` 的模型 `fake` 的 `base_url` 是 `http://127.0.0.1:9`；`config.toml` 写 `model = \"fake\"` 和 `[mcp.x]`，`command = \"sh\"`，`args = ['-c', '\"$1\" \"$2\"; sleep 0.5; echo done > \"$3\"', 'sh', <找到的 Python 3 绝对路径>, <tests/fixtures/mcp_echo.py 的绝对路径>, <work/closed.marker 的绝对路径>]`；子进程的 stdin 接到空设备，读到直接文件结束",
+     "when": "不带参数跑 `openagent`（交互模式），等它退出",
+     "then": "`work/closed.marker` 存在"
+    },
+    {
+     "name": "stuck_mcp_server_does_not_block_exit",
+     "given": "`os_exit_mcp_close.rs`：临时目录下的 `home`、`user`、`work`（`work` 取真实路径）；`work/server.pid` 尚不存在；`models.toml` 的模型 `fake` 指向一个回一句文字 `ok` 的 `FakeModelServer`；`config.toml` 写 `model = \"fake\"` 和 `[mcp.x]`，`command = \"sh\"`，`args = ['-c', 'echo $$ > \"$3\"; \"$1\" \"$2\"; sleep 60', 'sh', <找到的 Python 3 绝对路径>, <tests/fixtures/mcp_echo.py 的绝对路径>, <work/server.pid 的绝对路径>]`",
+     "when": "跑 `openagent -p hi`，用 `try_wait` 轮询最多 20 秒等子进程退出",
+     "then": "程序在 20 秒内退出且退出码是 `Some(0)`；`work/server.pid` 里记的进程号已经不存在（`kill -0` 返回不成功）"
+    },
+    {
+     "name": "live_servers_reaches_zero_after_close",
+     "given": "`mcp_handshake.rs`：新建 `LiveServers::new()`，测试里的假 `Env` 准备了一个叫 `a` 的服务脚本，`command = \"a\"`；`start` 起它、握手、列工具都能成功",
+     "when": "用 `start(\"a\", &server, &env, &live).await` 得到 `Server`，把它丢掉，再调 `live.wait_empty(Duration::from_secs(5)).await`",
+     "then": "`wait_empty` 返回时假 `Env` 的 `exec` 已经结束：`returned(\"a\")` 是 1，`stdin_closed(\"a\")` 是 1，`remaining()` 是 0"
+    },
+    {
+     "name": "live_servers_empty_returns_at_once",
+     "given": "`mcp_handshake.rs`：暂停时钟的 tokio 测试；新建 `LiveServers::new()`，没有起过任何服务，记下 `tokio::time::Instant::now()`",
+     "when": "调 `live.wait_empty(Duration::from_secs(3600)).await`",
+     "then": "它立刻返回，返回后 `tokio::time::Instant::now().duration_since(开始时)` 是 `Duration::ZERO`（暂停的时钟没有往前走）"
+    },
+    {
+     "name": "server_requests_with_full_queue_do_not_pile_up",
+     "given": "`mcp_frame.rs`：用容量 1 的写通道 `tokio::sync::mpsc::channel::<Vec<u8>>(1)` 和 `OutputSink::channel(64)` 建 `Connection::new`，写通道的接收端留着不读；连接刚建好时用 `tokio::runtime::Handle::current().metrics().num_alive_tasks()` 记下任务数",
+     "when": "从服务的输出端一次喂入 1000 条带 `id`、`method = \"roots/list\"` 的请求行，每次让出任务 32 次，再取一次 `num_alive_tasks()`",
+     "then": "前后的任务数相等（没有多出来的任务）；`conn.closed()` 是 `None`（连接没有断开）"
     }
    ],
    "red_cmd": "cargo test -p agent-std -p agent-cli --test mcp_frame --test mcp_handshake --test os_exit_mcp_close",
