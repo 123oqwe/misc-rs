@@ -482,6 +482,36 @@ async fn loose_match_never_splits_a_character() {
 }
 
 #[tokio::test]
+async fn loose_match_counts_matches_next_to_a_split_character() {
+    let (outcome, after) = edit_once(
+        "a.…b\n",
+        json!({"edits": [{"oldText": "...", "newText": "X"}]}),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        text_ok(&format!(
+            "Successfully replaced 1 block(s) in a.txt.{}",
+            loose_note("edits[0]")
+        ))
+    );
+    assert_eq!(after, "a.Xb\n");
+    assert_eq!(
+        edit_once(
+            "a.…b\n…c\n",
+            json!({"edits": [{"oldText": "...", "newText": "X"}]})
+        )
+        .await,
+        (
+            text_error(
+                "Found 2 occurrences of the text in a.txt. The text must be unique. Please provide more context to make it unique."
+            ),
+            "a.…b\n…c\n".to_string()
+        )
+    );
+}
+
+#[tokio::test]
 async fn loose_match_keeps_crlf() {
     let (_, after) = edit_once(
         "“a”\r\nb\r\n",

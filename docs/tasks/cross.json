@@ -4622,6 +4622,12 @@
           "then": "Error \"Could not find the exact text in a.txt. The old text must match exactly including all whitespace and newlines.\"；文件不变"
         },
         {
+          "name": "loose_match_counts_matches_next_to_a_split_character",
+          "given": "MemEnv 根目录 /work，a.txt 是 a、一个点、U+2026、b、换行；第二次后面再多一行 U+2026、c",
+          "when": "两次都 run：oldText 是三个点，newText X",
+          "then": "第一次文件变成 a.Xb 加换行；第二次 Error \"Found 2 occurrences of the text in a.txt. The text must be unique. Please provide more context to make it unique.\"，文件不变"
+        },
+        {
           "name": "loose_match_keeps_crlf",
           "given": "MemEnv 根目录 /work，a.txt 是 “a”\\r\\nb\\r\\n",
           "when": "run：oldText \"a\"\\nb，newText \"a\"\\nc\\nd",

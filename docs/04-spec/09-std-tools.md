@@ -335,7 +335,7 @@ Common errors:
 5. 开头是 U+FEFF（BOM）→ 去掉，记下。
 6. 正文换行尾，得到只用来比的 `base`：`\r\n` 换成 `\n`，再把剩下的 `\r` 换成 `\n`。记着每一处换过的位置，`base` 里的位置能换回正文里的位置；写回去的内容从正文拼，不从 `base` 拼。
 7. 宽松用的 `loose`（有编辑在 `base` 里出现 0 次时才做）：在 `base` 的基础上去掉每个换行符前面的空白（最后一行没有换行符，不去），ASCII 以外的每个字符按 NFKD 拆开，再把 U+2018 到 U+201B 换成 `'`、U+201C 到 U+201F 换成 `"`、U+2010 到 U+2015 和 U+2212 换成 `-`。同样记着位置。
-8. 每个编辑（`i` 从 0 数）先在 `base` 里精确找。出现 0 次时，把 `oldText` 按第 7 步换过再到 `loose` 里找；换过之后只剩空白的算 0 次，开头或结尾落在正文一个字符中间的不算（例如 `..` 对上 U+2026 拆成的三个点的前两个）。按最后找的那一次数：
+8. 每个编辑（`i` 从 0 数）先在 `base` 里精确找。出现 0 次时，把 `oldText` 按第 7 步换过再到 `loose` 里找；换过之后只剩空白的算 0 次，开头或结尾落在正文一个字符中间的不算（例如 `..` 对上 U+2026 拆成的三个点的前两个），从下一个字符起接着找，和它重叠的有效的一处要算进次数。按最后找的那一次数：
    - 出现 0 次 → `Error`：`k = 1` 时 `Could not find the exact text in <path>. The old text must match exactly including all whitespace and newlines.`；`k > 1` 时 `Could not find edits[<i>] in <path>. The oldText must match exactly including all whitespace and newlines.`。
    - 出现 `m > 1` 次（不重叠地数，`str::matches(..).count()`）→ `Error`：`k = 1` 时 `Found <m> occurrences of the text in <path>. The text must be unique. Please provide more context to make it unique.`；`k > 1` 时 `Found <m> occurrences of edits[<i>] in <path>. Each oldText must be unique. Please provide more context to make it unique.`。
    - 出现 1 次 → 记下对上的整段，再缩成真正要换的那一段：`oldText` 和 `newText` 开头相同的部分、剩下的里结尾相同的部分都不动，文件里那几段（包括它的弯引号、全角标点、行尾空白、换行符）保持原样。切的地方不能落在一个字符中间，也不能紧跟在 `oldText` 里被忽略的行尾空白后面，落在那里就往相同部分里退。

@@ -313,15 +313,25 @@ fn locate<'a>(file: &View, edit: &'a Edit, index: usize, loose: bool) -> Result<
     if loose && view.text.trim().is_empty() {
         return Err(0);
     }
-    let mut found = file.text.match_indices(&view.text).filter_map(|(at, _)| {
-        let end = file.source_at(at + view.text.len())?;
-        Some((at, file.source_at(at)?..end))
-    });
-    let (at, whole) = found.next().ok_or(0usize)?;
-    let more = found.count();
-    if more > 0 {
-        return Err(more + 1);
+    let mut first = None;
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(i) = file.text[from..].find(&view.text) {
+        let at = from + i;
+        let end = at + view.text.len();
+        if let (Some(start), Some(stop)) = (file.source_at(at), file.source_at(end)) {
+            first.get_or_insert((at, start..stop));
+            count += 1;
+            from = end;
+        } else {
+            // 切开了一个字符，不算。只往后挪一个字符接着找：和它重叠的下一处可能是对的，漏数了会把两处当成一处。
+            from = at + view.text.chars().next().map_or(1, char::len_utf8);
+        }
     }
+    let (at, whole) = match first {
+        Some(first) if count == 1 => first,
+        _ => return Err(count),
+    };
     let place = |n: usize| {
         let at = at + view.shown_at(n)?;
         old.is_char_boundary(n).then(|| file.source_at(at))?
