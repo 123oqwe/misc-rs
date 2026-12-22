@@ -340,3 +340,30 @@ fn meta_and_with_meta() {
         json!({"name": "t"})
     );
 }
+
+#[tokio::test]
+async fn server_requests_with_full_queue_do_not_pile_up() {
+    let (tx, _rx) = mpsc::channel::<Vec<u8>>(1);
+    let (sink, out) = OutputSink::channel(64);
+    let conn = Connection::new(tx, out);
+    let mut requests = Vec::new();
+    for id in 1..=1000u64 {
+        let line = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"roots/list\"}}\n");
+        requests.extend_from_slice(line.as_bytes());
+    }
+    let before = tokio::runtime::Handle::current()
+        .metrics()
+        .num_alive_tasks();
+    sink.output(OutputStream::Stdout, requests).await;
+    for _ in 0..32 {
+        tokio::task::yield_now().await;
+    }
+    let after = tokio::runtime::Handle::current()
+        .metrics()
+        .num_alive_tasks();
+    assert_eq!(after, before, "server requests spawned tasks");
+    assert!(
+        conn.closed().is_none(),
+        "the connection closed while the write queue was full"
+    );
+}
