@@ -23,7 +23,9 @@ use agent_std::ext::instructions::Instructions;
 use agent_std::ext::mcp::frame::{
     meta, Closed, Connection, Generation, Response, MAX_LINE_BYTES, MODERN_VERSION,
 };
-use agent_std::ext::mcp::handshake::{handshake, list_tools, start, ToolDef, MAX_LIST_PAGES};
+use agent_std::ext::mcp::handshake::{
+    handshake, list_tools, start, LiveServers, ToolDef, MAX_LIST_PAGES,
+};
 use agent_std::ext::mcp::tool::outcome;
 use agent_std::ext::mcp::Mcp;
 use agent_std::ext::permissions::{evaluate, Permissions};
@@ -901,6 +903,7 @@ async fn handshake_server_close_shuts_down_process() {
             env: Vec::new(),
         },
         &env_dyn,
+        &LiveServers::new(),
     )
     .await
     .expect("start server");
@@ -936,6 +939,7 @@ async fn handshake_process_close_shuts_down_process() {
             env: Vec::new(),
         },
         &env_dyn,
+        &LiveServers::new(),
     )
     .await
     .expect("start server");
