@@ -5,7 +5,7 @@ use agent_runtime::{
     SuspendReason, Table, Update,
 };
 
-use crate::one_line;
+use crate::{is_unsafe_for_terminal, one_line};
 
 /// `--json` 的一行（第 7 节）：一个 `Update`，带 `"v":1`；`Settled` 那一行带完整状态，含失败的 `class`（C4）。
 pub fn json_line(update: &Update) -> String {
@@ -213,7 +213,7 @@ fn fail_class_name(class: FailClass) -> &'static str {
 fn human_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() && c != '\n' && c != '\t' {
+        if is_unsafe_for_terminal(c) && c != '\n' && c != '\t' {
             out.extend(c.escape_default());
         } else {
             out.push(c);
@@ -302,6 +302,10 @@ impl HumanPrinter {
                 }
                 _ => human(update),
             },
+            Update::Settled { .. } => {
+                self.shown.clear();
+                None
+            }
             _ => human(update),
         }
     }

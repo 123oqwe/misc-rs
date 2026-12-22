@@ -302,7 +302,9 @@ impl Feed {
                 Some(Ok(Update::Lagged { resume_from })) => {
                     self.resubscribe(resume_from).await?;
                 }
-                Some(Ok(Update::Settled { .. })) => {}
+                Some(Ok(Update::Settled { status })) => {
+                    let _ = self.printer.print(&Update::Settled { status });
+                }
                 Some(Ok(_)) => {}
                 Some(Err(error)) => return Err(errors::runtime(&error, Path::new(""))),
                 None => return Err(Failure::new("the session stopped", Exit::Interrupted)),
@@ -328,7 +330,9 @@ impl Feed {
                         from = resume_from;
                         break;
                     }
-                    Some(Ok(Update::Settled { .. })) => {}
+                    Some(Ok(Update::Settled { status })) => {
+                        let _ = self.printer.print(&Update::Settled { status });
+                    }
                     Some(Ok(_)) => {}
                     Some(Err(error)) => {
                         if self.stream.settled().is_none() {
@@ -350,7 +354,12 @@ impl Feed {
                 Some(Ok(Update::Progress { progress })) => {
                     self.print_update(&Update::Progress { progress });
                 }
-                Some(Ok(Update::Settled { status })) => return Ok(status),
+                Some(Ok(Update::Settled { status })) => {
+                    let _ = self.printer.print(&Update::Settled {
+                        status: status.clone(),
+                    });
+                    return Ok(status);
+                }
                 Some(Ok(Update::Lagged { resume_from })) => {
                     self.resubscribe(resume_from).await?;
                     if let Some(status) = self.stream.settled().cloned() {
@@ -395,11 +404,9 @@ impl Feed {
                     Some(Ok(Update::Settled { status })) => {
                         if self.seen >= self.target {
                             self.status = status.clone();
-                            if self.sink.json {
-                                self.print_update(&Update::Settled {
-                                    status: status.clone(),
-                                });
-                            }
+                            self.print_update(&Update::Settled {
+                                status: status.clone(),
+                            });
                             self.cancel_sent = None;
                             return Ok(status);
                         }
@@ -408,11 +415,9 @@ impl Feed {
                         self.resubscribe(resume_from).await?;
                         if let Some(status) = self.stream.settled().cloned() {
                             self.status = status.clone();
-                            if self.sink.json {
-                                self.print_update(&Update::Settled {
-                                    status: status.clone(),
-                                });
-                            }
+                            self.print_update(&Update::Settled {
+                                status: status.clone(),
+                            });
                             self.cancel_sent = None;
                             return Ok(status);
                         }
