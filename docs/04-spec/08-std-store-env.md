@@ -1858,11 +1858,11 @@ pub fn spawn_tree(
 
 做法（process-wrap 11.1.0，特性 `tokio1`、`process-group`、`job-object`、`kill-on-drop`；照本机源码核过）：
 1. `CommandWrap::with_new(program, |c| { c.args(args).current_dir(cwd).env_clear().envs(env).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true); })`。
-2. Unix：`.wrap(ProcessGroup::leader())`；Windows：`.wrap(JobObject)`。只包这一层。
+2. Unix：`.wrap(ProcessGroup::leader())`；Windows：先 `.wrap(KillOnDrop)` 再 `.wrap(JobObject)`。`KillOnDrop` 不实现 `wrap_child`，只有 `JobObject` 会包一层，`inner_mut()` 还是 tokio 的 `Child`。
 3. `.spawn()` 得到 `Box<dyn ChildWrapper>`，放进 `ProcessTree`。
 4. `wait_leader`：`child.inner_mut().wait()`。只包了一层，`inner_mut()` 就是 tokio 的 `Child`，等的只是领头的进程。不用 `child.wait()`：`ProcessGroupChild::wait` 会接着等整组（`waitpid(-pgid)`），`JobObjectChild::wait` 会等作业对象空了。
 5. `kill_tree`：`child.start_kill()`，结果不管。Unix 上是给进程组发 `SIGKILL`（`killpg`）；Windows 上是 `TerminateJobObject`（Windows 没有温和的信号）。
-6. `Drop`：调 `kill_tree`。理由：process-wrap 的 `KillOnDrop` 只杀直接的子进程，孙进程活着；Windows 上作业对象的句柄关掉时也会结束整个作业（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）。
+6. `Drop`：调 `kill_tree`。理由：process-wrap 的 `KillOnDrop` 只杀直接的子进程，孙进程活着；Windows 上作业对象的句柄关掉时会结束整个作业（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），靠的是 `KillOnDrop` 这个包装：`JobObject` 包一层时看到有 `KillOnDrop` 才给作业对象设这个标志。
 7. 不许用 `unsafe`（工作区 `unsafe_code = "forbid"`），所以不用 `try_inner_child_mut`。
 
 ## 7 测试的共同规矩 {#store-env-tests}

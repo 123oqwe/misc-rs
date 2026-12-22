@@ -1426,51 +1426,157 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 ```rust
 //! 停止信号（C1）。和系统有关的写法只在这个文件里（X26）。
 //!
-//! - Unix：SIGINT（Ctrl-C）、SIGTERM，用 tokio 的 `signal::unix`。
+//! - Unix：SIGINT（Ctrl-C）、SIGTERM、SIGHUP，用 tokio 的 `signal::unix`。SIGHUP 只在 stderr 是终端时登记
+//!   （`nohup` 会改掉 stderr 并让 SIGHUP 被忽略），收到等同 SIGTERM。
 //! - Windows：Ctrl-C 等同 SIGINT；Ctrl-Break、关控制台窗口、注销、关机等同 SIGTERM，用 tokio 的 `signal::windows`
 //!   （`ctrl_c`、`ctrl_break`、`ctrl_close`、`ctrl_logoff`、`ctrl_shutdown`）。
 //!
 //! 收到以后怎么办由调用方定（C1）：SIGINT = `Cancel{Now}`，再来一次直接退出；SIGTERM = `Cancel{Graceful}`，再来一次 =
-//! `Cancel{Now}`；停稳后按正常退出码退出。归卡，骨架里方法体是 `todo!()`；形状（`StopSignals::new`、`next`）定了，
+//! `Cancel{Now}`；停稳后按正常退出码退出。归卡；形状（`StopSignals::new`、`next`）定了，
 //! 字段由写卡的人加。
 
 use std::io;
+use std::io::IsTerminal;
+
+#[cfg(unix)]
+use tokio::signal::unix::{signal, Signal, SignalKind};
+
+#[cfg(windows)]
+use tokio::signal::windows::{
+    ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown, CtrlBreak, CtrlC, CtrlClose,
+    CtrlLogoff, CtrlShutdown,
+};
 
 /// 收到的是哪种停止信号（C1）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopSignal {
     /// SIGINT：Ctrl-C。
     Interrupt,
-    /// SIGTERM；Windows 上是 Ctrl-Break、关控制台窗口、注销、关机。
+    /// SIGTERM、SIGHUP；Windows 上是 Ctrl-Break、关控制台窗口、注销、关机。
     Terminate,
 }
 
 /// 登记好的停止信号（C1）：`new` 时登记，之后一直留着，直到这个值被丢掉，所以两次 `next` 之间到的信号不会丢。
-/// 字段是私有的，写卡的人换成 tokio 的监听：Unix 上 SIGINT、SIGTERM 各一个；Windows 上文件开头那五种各一个。
+/// 字段是私有的：Unix 上 SIGINT、SIGTERM 各一个，还有可选听 SIGHUP 的 `hangup`；Windows 上文件开头那五种各一个。
 pub struct StopSignals {
-    /// 占位：写卡时换成真的字段。
-    _todo: (),
+    #[cfg(unix)]
+    interrupt: Signal,
+    #[cfg(unix)]
+    terminate: Signal,
+    #[cfg(unix)]
+    hangup: Option<Signal>,
+    #[cfg(windows)]
+    ctrl_c: CtrlC,
+    #[cfg(windows)]
+    ctrl_break: CtrlBreak,
+    #[cfg(windows)]
+    ctrl_close: CtrlClose,
+    #[cfg(windows)]
+    ctrl_logoff: CtrlLogoff,
+    #[cfg(windows)]
+    ctrl_shutdown: CtrlShutdown,
 }
 
 impl StopSignals {
-    /// 登记全部停止信号。在 tokio 运行时里调（登记要用运行时的信号驱动）；登记失败是 `Err`。
+    /// 登记全部停止信号；Unix 上只在 stderr 是终端时登记 SIGHUP。在 tokio 运行时里调（登记要用运行时的信号驱动）；
+    /// 登记失败是 `Err`。
     pub fn new() -> io::Result<StopSignals> {
-        todo!()
+        StopSignals::with_hangup(std::io::stderr().is_terminal())
+    }
+
+    /// `hangup`：要不要听 SIGHUP。Windows 上不看它（关窗口本来就在听）。
+    pub fn with_hangup(hangup: bool) -> io::Result<StopSignals> {
+        #[cfg(unix)]
+        {
+            let interrupt = signal(SignalKind::interrupt())?;
+            let terminate = signal(SignalKind::terminate())?;
+            let hangup = if hangup {
+                Some(signal(SignalKind::hangup())?)
+            } else {
+                None
+            };
+            Ok(StopSignals {
+                interrupt,
+                terminate,
+                hangup,
+            })
+        }
+        #[cfg(windows)]
+        {
+            let _ = hangup;
+            Ok(StopSignals {
+                ctrl_c: ctrl_c()?,
+                ctrl_break: ctrl_break()?,
+                ctrl_close: ctrl_close()?,
+                ctrl_logoff: ctrl_logoff()?,
+                ctrl_shutdown: ctrl_shutdown()?,
+            })
+        }
     }
 
     /// 等下一个停止信号，说是哪一种。调用方在循环里一次次地等；可以放在 `select!` 里：没等到就被丢掉的那次调用不会
     /// 吞掉信号。监听断了（运行时在关）是 `Err`。
     pub async fn next(&mut self) -> io::Result<StopSignal> {
-        todo!()
+        #[cfg(unix)]
+        {
+            tokio::select! {
+                received = self.interrupt.recv() => match received {
+                    Some(()) => Ok(StopSignal::Interrupt),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.terminate.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = hangup_signal(&mut self.hangup) => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+            }
+        }
+        #[cfg(windows)]
+        {
+            tokio::select! {
+                received = self.ctrl_c.recv() => match received {
+                    Some(()) => Ok(StopSignal::Interrupt),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_break.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_close.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_logoff.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = self.ctrl_shutdown.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn hangup_signal(hangup: &mut Option<Signal>) -> Option<()> {
+    match hangup {
+        Some(signal) => signal.recv().await,
+        None => std::future::pending().await,
     }
 }
 ```
 
 ### 6.1 `StopSignals` {#signals-impl}
 
-- 字段：Unix 上 `tokio::signal::unix::signal(SignalKind::interrupt())`、`signal(SignalKind::terminate())` 各一个；Windows 上 `tokio::signal::windows::ctrl_c()`、`ctrl_break()`、`ctrl_close()`、`ctrl_logoff()`、`ctrl_shutdown()` 各一个。这些写法只在这个文件里，用 `#[cfg(unix)]`、`#[cfg(windows)]` 分开。
-- `new()`：按上面的顺序登记，任何一个出错返回那个 `io::Error`。
-- `next()`：`tokio::select!` 同时等全部监听。SIGINT、Ctrl-C → `Ok(Interrupt)`；SIGTERM、Ctrl-Break、关窗口、注销、关机 → `Ok(Terminate)`。某个监听返回 `None`（驱动关了）→ `Err(io::Error::other("signal listener closed"))`。
+- 字段：Unix 上 `tokio::signal::unix::signal(SignalKind::interrupt())`、`signal(SignalKind::terminate())` 各一个，还有 `hangup: Option<Signal>`（要听 SIGHUP 时是 `Some(signal(SignalKind::hangup())?)`，不听是 `None`）；Windows 上 `tokio::signal::windows::ctrl_c()`、`ctrl_break()`、`ctrl_close()`、`ctrl_logoff()`、`ctrl_shutdown()` 各一个。这些写法只在这个文件里，用 `#[cfg(unix)]`、`#[cfg(windows)]` 分开。
+- `new()`：`with_hangup(std::io::stderr().is_terminal())`。
+- `with_hangup(hangup: bool)`：`hangup` 要不要听 SIGHUP；Windows 上不看它（关窗口本来就在听）。Unix 上要听就登记 `SignalKind::hangup()`；按顺序登记，任何一个出错返回那个 `io::Error`。
+- `next()`：`tokio::select!` 同时等全部监听，`hangup` 是 `None` 时那一支不参与。SIGINT、Ctrl-C → `Ok(Interrupt)`；SIGTERM、SIGHUP、Ctrl-Break、关窗口、注销、关机 → `Ok(Terminate)`。某个监听返回 `None`（驱动关了）→ `Err(io::Error::other("signal listener closed"))`。
 - 这些监听都可以放进 `select!`：没等到就丢掉的那次 `next()` 不会吞掉信号（tokio 的监听在两次 `recv` 之间收到的信号会留着）。
 
 ### 6.2 收到之后怎么办 {#signals-rules}
@@ -1489,6 +1595,7 @@ impl StopSignals {
 - “直接退出”：flush `sink.out` 和 `sink.err`，`std::process::exit(6)`。不等 `Settled`。会话锁随进程退出释放。进程内的测试不测这条（会把测试进程退掉），由 `tests/os_run_signals.rs` 起子进程测。
 - 停止信号在 `Feed::start` 第 1 步才登记（{#open} 第 12 步拿到 `Session` 之后）；之前（读配置、起 MCP 服务时）按系统默认处理。
 - 退出前要等的：这条命令的结果（{#updates} 的等法）。等到了才按状态退出。`Interrupt` 一般得到 `Interrupted{cause: Cancelled}`（退出码 6）；`Terminate` 做完这一步后停在 `Suspended{Paused}`（退出码 4）。
+- Unix 上 SIGHUP 和 SIGTERM 一样（第一次 `Cancel{Graceful}`，再来一次 `Cancel{Now}`）。`nohup` 靠启动前把 SIGHUP 设成忽略，所以只在 stderr 是终端时登记 SIGHUP（{#signals-impl}）：stderr 不是终端时按系统默认，不改它的处置。
 
 ## 7 批准 {#approval}
 
@@ -2296,7 +2403,7 @@ data: [DONE]
 
 ### 11.3 测纯函数 {#cli-tests-pure}
 
-P1-C01 到 P1-C04、P1-C08 的测试直接调库里的函数（`agent_cli::args`、`agent_cli::exit`、`agent_cli::print`、`agent_cli::os_signals`、`agent_cli::errors`），不起子进程，不搭运行时（{#cli-lib}）。`tests/os_signals.rs` 里只写一个 `#[tokio::test]`，按顺序跑全部用例：信号是整个进程的，几个测试并行时会互相收到。
+P1-C01 到 P1-C04、P1-C08 的测试直接调库里的函数（`agent_cli::args`、`agent_cli::exit`、`agent_cli::print`、`agent_cli::os_signals`、`agent_cli::errors`），不起子进程，不搭运行时（{#cli-lib}）。`tests/os_signals.rs` 里 `stop_signals` 一个 `#[tokio::test]` 按顺序跑它的用例；`hangup_is_terminate_when_enabled` 另写一个 `#[cfg(unix)]` 的 `#[tokio::test]`，只用 SIGHUP，和 SIGINT、SIGTERM 的用例不重叠（信号是整个进程的，几个测试并行时会互相收到）。
 
 - `errors` 的测试造好 `ConfigError`、`RuntimeError`、`Reject` 的每个变体，逐行比 `Failure.line`、`Failure.exit`；`Failure::write` 写进一个 `Vec<u8>` 再比。
 - `one_line` 冻结在 `lib.rs`，各卡只调不测；`errors`、`print` 的用例里带 `\n`、`\t`、`\u{1b}` 的输入就是在测它被调到了。

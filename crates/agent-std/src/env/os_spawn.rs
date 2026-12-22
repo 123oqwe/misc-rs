@@ -12,11 +12,11 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::Stdio;
 
-#[cfg(windows)]
-use process_wrap::tokio::JobObject;
 #[cfg(unix)]
 use process_wrap::tokio::ProcessGroup;
 use process_wrap::tokio::{ChildWrapper, CommandWrap};
+#[cfg(windows)]
+use process_wrap::tokio::{JobObject, KillOnDrop};
 
 /// 一棵进程树：领头的进程加它的进程组（Unix）或作业对象（Windows）（STD2、D5）。丢掉时整组杀掉。
 pub struct ProcessTree {
@@ -81,7 +81,10 @@ pub fn spawn_tree(
     #[cfg(unix)]
     command.wrap(ProcessGroup::leader());
     #[cfg(windows)]
-    command.wrap(JobObject);
+    {
+        command.wrap(KillOnDrop);
+        command.wrap(JobObject);
+    }
     let child = command.spawn()?;
     Ok(ProcessTree { child })
 }

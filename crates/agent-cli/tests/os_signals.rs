@@ -57,3 +57,17 @@ async fn stop_signals() {
         assert_signal(got, StopSignal::Interrupt, "unix_dropped_next_keeps_signal");
     }
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hangup_is_terminate_when_enabled() {
+    let mut signals = StopSignals::with_hangup(true)
+        .expect("hangup_is_terminate_when_enabled: register stop signals");
+    kill("-HUP", "hangup_is_terminate_when_enabled");
+    let got = tokio::time::timeout(Duration::from_secs(5), signals.next()).await;
+    assert_signal(
+        got,
+        StopSignal::Terminate,
+        "hangup_is_terminate_when_enabled",
+    );
+}

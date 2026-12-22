@@ -800,10 +800,11 @@ options = { }                              # 原样带给厂商
     - 停在 `Budget`：带了 `--max-steps` 或 `--max-cost` 就发 `Resume{Budget}`（值是新的上限，绝对值），没带就退出码 5。只带了一个时，另一个沿用会话现在的上限（命令行从补发的事件里算：`SessionStarted.limits` 和之后每条 `Resumed{Budget}`）；命令行没有去掉上限的开关。
     - 在等批准：带了 `--approve`/`--reject` 就发批准，没带就退出码 2。
   - C4 `--end`：发 `Cancel{End}`。
-- C1 进程收到 SIGINT、SIGTERM 时：
+- C1 进程收到 SIGINT、SIGTERM（Unix 还听 SIGHUP）时：
   - SIGINT = `Cancel{Now}`，再来一次直接退出。
   - SIGTERM = `Cancel{Graceful}`，再来一次 = `Cancel{Now}`。
   - 停稳后按正常退出码退出。
+  - Unix 上 SIGHUP 等同 SIGTERM；只在 stderr 是终端时登记（`nohup` 靠启动前忽略 SIGHUP，会把 stderr 改到别处，程序自己再登记会盖掉它）。
   - Windows 上：Ctrl-C 等同 SIGINT；Ctrl-Break、关窗口、注销、关机等同 SIGTERM。信号的接法写在 `agent-cli/src/os_signals.rs`（X26）。
 - 子命令 `openagent list <表>`、`openagent sessions`、`openagent doctor [--json]`。`--continue`、`list`、`sessions` 和 `-p` 的其余细节由命令行 spec 定。子命令前面写了只对对话有意义的开关，是用法错（退出码 1）；Phase 1 的卡照这个做，写进 `11-cli.md`。
 - `openagent --version` 输出一行 `openagent <版本号> (<系统> <CPU>[, <提交>])`：提交由发布作业经环境变量 `OPEN_AGENT_BUILD_COMMIT` 在编译时给，没有就不显示。版本号的规则见第 16 节 P0-6。
@@ -917,6 +918,7 @@ options = { }                              # 原样带给厂商
 - R14 `Env` 不降级：指定的 Env 起不来，会话就不开；本地 Env 找不到 shell 也算（STD2），Windows 上根目录不在本机盘符下也算（G7）。`Env::resolve(path, access)` 出了根目录就报错，除非是只读根（G5）且 `access=Read`；只读根在根目录里面时只读根优先，写回 `ReadOnly`（SEC1）。闸门第 1 步把每个路径换成 `resolve` 之后的规范路径，报错的调用是 `Invalid`（4.1 的 R14、R11）。路径检查一律对解析后的真实路径做；符号链接可以走，指到允许的根之外就拒绝（4.1 的 R14）。工具执行时再 `resolve` 一次。
   - 已知限制：批准的是根里的甲，执行前有人把路上的目录换成了链接，落到了根里的乙，Phase 1–2 挡不住。权限是护栏不是沙箱，要挡住得靠 Phase 3 的沙箱用户和虚拟机（P3-13、P3-I）。
 - D5 已知缺口：子进程自己 `setsid` 逃出进程组，超时或取消时整组杀进程杀不到它。Phase 1 不支持命令结束后留后台进程（STD2 的 D5）。
+- 已知缺口：macOS、Linux 上 openagent 被 `kill -9`，正在跑的命令会留在后台。
 - G7 Windows 专有的路径处理从 Phase 0 起就做（5.6 的 G7）：用户和模型给的路径只收三种写法（相对路径、盘符加分隔符、Git Bash 写法），别的开头都拒绝（两个分隔符开头的，含 UNC 和设备路径；盘符后面不跟分隔符的；一个分隔符开头的）；会话的根目录和只读根必须在本机盘符下；规范路径不带 `\\?\` 前缀；路径的每一段都查名字合法性（结尾的点或空格、`< > : " | ? *`、控制字符、保留设备名），规范化的结果再查一遍，不合法的直接拒绝。
 - G16 全局目录和会话目录在 Unix 上新建时权限是 0700（已有的不改；已有的、别的用户能进的，`doctor` 报 `warn`，第 7 节）；Windows 靠用户目录自带的访问控制，把全局目录指到共享位置是用户自己的事（已知限制，第 16 节 P0-6）。
 

@@ -1,2 +1,8 @@
 [profile.ci.junit]
 path = "junit.xml"
+
+# openagent 被强杀以后不许有进程还拿着测试的管道。Windows 上没修之前会标 LEAK。
+[[profile.default.overrides]]
+filter = 'test(a5_kill_mid_batch)'
+platform = 'cfg(windows)'
+leak-timeout = { period = "500ms", result = "fail" }
