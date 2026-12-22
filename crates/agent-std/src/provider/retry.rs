@@ -111,7 +111,7 @@ where
                     () = tokio::time::sleep(Duration::from_millis(delay)) => {}
                     () = cancel.cancelled() => return Err(cancelled_error()),
                 }
-                if n + 1 >= ALWAYS_ATTEMPTS && started.elapsed() >= EXTRA_ATTEMPTS_WITHIN {
+                if n + 1 > ALWAYS_ATTEMPTS && started.elapsed() >= EXTRA_ATTEMPTS_WITHIN {
                     return Err(failure.error);
                 }
                 n += 1;
