@@ -644,7 +644,7 @@ async fn openai_compat_replay_thinking_requires_deepseek_format() {
 }
 
 #[tokio::test]
-async fn openai_compat_forced_off_disables_replay_thinking() {
+async fn openai_compat_missing_thinking_keeps_replay() {
     let mut entry = openai_entry();
     entry.caps.thinking = true;
     entry.compat.thinking_format = Some(ThinkingFormat::Deepseek);
@@ -656,15 +656,26 @@ async fn openai_compat_forced_off_disables_replay_thinking() {
         assistant(3, vec![thinking_block("secret"), text_block("a")]),
         assistant(5, vec![text_block("b")]),
     ];
-    let body = sent_body("openai_compat_forced_off_disables_replay_thinking", req).await;
+    let body = sent_body("openai_compat_missing_thinking_keeps_replay", req).await;
     assert_eq!(
         body["thinking"],
-        json!({"type": "disabled"}),
-        "openai_compat_forced_off_disables_replay_thinking: forced off disables thinking"
+        json!({"type": "enabled"}),
+        "openai_compat_missing_thinking_keeps_replay: thinking stays enabled"
     );
-    assert!(
-        body["messages"][1].get("reasoning_content").is_none(),
-        "openai_compat_forced_off_disables_replay_thinking: forced off drops reasoning_content"
+    assert_eq!(
+        body["reasoning_effort"],
+        json!("high"),
+        "openai_compat_missing_thinking_keeps_replay: effort stays high"
+    );
+    assert_eq!(
+        body["messages"][1]["reasoning_content"],
+        json!("secret"),
+        "openai_compat_missing_thinking_keeps_replay: first assistant replays thinking"
+    );
+    assert_eq!(
+        body["messages"][2]["reasoning_content"],
+        json!(""),
+        "openai_compat_missing_thinking_keeps_replay: second assistant gets empty reasoning_content"
     );
 }
 

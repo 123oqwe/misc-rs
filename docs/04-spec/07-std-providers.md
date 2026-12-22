@@ -734,13 +734,13 @@ pub fn usage(
 | 协议 | 怎么存 | 怎么回 | 出处 |
 |---|---|---|---|
 | anthropic | `thinking` 块 → `Thinking{text, sig: Some(签名), provider}`；`display` 是 `omitted` 时 `text` 是空串，签名照存。`redacted_thinking` 块 → `Opaque{provider, data: 那个块的 JSON 原样}` | 留下的 `Thinking` → `{"type":"thinking","thinking":text,"signature":sig}`；`sig` 是 `None` 的 `Thinking` 整块不发（不是只省掉 `signature` 键）；留下的 `Opaque` 且 `data.type == "redacted_thinking"` → `data` 原样；都在原来的位置 | https://platform.claude.com/docs/en/build-with-claude/thinking.md 、https://platform.claude.com/docs/en/build-with-claude/streaming.md |
-| openai_compat，`thinking_format = "deepseek"` | `delta.reasoning_content` → `Thinking{text, sig: None, provider}` | 助手消息加 `"reasoning_content": <这条消息里留下的 Thinking 的 text 按顺序直接连起来>`（为空不加） | https://api-docs.deepseek.com/guides/thinking_mode |
+| openai_compat，`thinking_format = "deepseek"` | `delta.reasoning_content` → `Thinking{text, sig: None, provider}` | `effort` 不是 `Some(Off)` 时助手消息加 `"reasoning_content": <这条消息里留下的 Thinking 的 text 按顺序直接连起来>`，没有思考块就写空串；`effort = Some(Off)` 时不加 | https://api-docs.deepseek.com/guides/thinking_mode |
 | openai_compat，`openai` 或 `none` | 服务器给了 `delta.reasoning_content` 就存成 `Thinking{text, sig: None, provider}` | 不回：Chat Completions 的助手消息没有思考字段 | https://developers.openai.com/api/reference/resources/chat |
 
 - Anthropic 带签名的块要求：工具调用那一轮的思考块必须原样回传，最新助手消息里连续的思考块不能重排、编辑、部分丢弃（含 `redacted_thinking`），否则 400。同一个条目产生的 `Thinking`、`Opaque` 判断结果一样，所以不会只丢一半。
 - 同一家换模型：Anthropic 文档说目标模型读不了的思考块会被悄悄丢掉、不报错（https://platform.claude.com/docs/en/build-with-claude/thinking.md ），所以同 `protocol`、同 `base_url` 的回放是安全的。DeepSeek 两个模型之间互相收不收对方的 `reasoning_content`：未核实，记进 `docs/00-assumptions.md`。
 - DeepSeek：请求带 `tools` 时，此前所有轮次的 `reasoning_content` 必须全部回传（包括没有工具调用的轮次），否则 400；不带 `tools` 时回传会被忽略（https://api-docs.deepseek.com/guides/thinking_mode ）。所以内置的 DeepSeek 条目写 `thinking_replay = "all"`。
-- 换了厂商、对方又要求每一轮都有它自己的思考块（只有 `thinking_format = "deepseek"`）：请求带工具、思考没被关掉、过滤后有一条 `Assistant` 消息里一个 `Thinking` 都没有（`shape::every_assistant_has_thinking` 返回 `false`）→ 这一次请求关掉思考：发 `"thinking": {"type": "disabled"}`，不发 `reasoning_effort`，所有助手消息都不加 `reasoning_content`（{#openai-request}）。
+- 换了厂商、对方要求每一轮都有它自己的思考块（只有 `thinking_format = "deepseek"`）：缺 `Thinking` 的 `Assistant` 消息补一个空的 `reasoning_content`，思考照常开着（{#openai-request}）；`effort = Some(Off)` 仍然不发 `reasoning_content`。
 
 ### 7.3 思考块的前缀检查 {#thinking-prefix}
 
@@ -980,12 +980,6 @@ pub fn replay_thinking(
     lookup: &dyn Fn(&str) -> Option<ModelEntry>,
 ) -> Vec<ModelMessage> {
     let _ = (messages, current_name, current, lookup);
-    todo!()
-}
-
-/// 每条 `Assistant` 消息里都至少有一个 `Thinking` 块；没有 `Assistant` 消息也是 `true`。
-pub fn every_assistant_has_thinking(messages: &[ModelMessage]) -> bool {
-    let _ = messages;
     todo!()
 }
 
@@ -1368,7 +1362,7 @@ impl Provider for OpenAiCompat {
 | 思考参数 | 见下表 | 见下表 |
 | `options` 的其他键 | 原样放在顶层，盖掉同名的 | 有的时候；保留键 `model`、`messages`、`tools`、`stream` → `Invalid` |
 
-- 最大输出不发（DeepSeek 不设时思考模式默认 64K、`reasoning_effort = "max"` 时 128K，关掉思考时只有 8K——含 `effort = Some(Off)` 和 {#thinking-vendors} 的强制关闭，长回答会以 `length` 截断，https://api-docs.deepseek.com/api/create-chat-completion ）；要设就写 `options`，例如 `options = { max_tokens = 8192 }` 或 `options = { max_completion_tokens = 8192 }`（OpenAI 推荐后者）。
+- 最大输出不发（DeepSeek 不设时思考模式默认 64K、`reasoning_effort = "max"` 时 128K，`effort = Some(Off)` 关掉思考时只有 8K，长回答会以 `length` 截断，https://api-docs.deepseek.com/api/create-chat-completion ）；要设就写 `options`，例如 `options = { max_tokens = 8192 }` 或 `options = { max_completion_tokens = 8192 }`（OpenAI 推荐后者）。
 - 系统提示用 `system` 角色，不用 `developer`（DeepSeek 不收 `developer`，见本机 pi 的 DeepSeek compat）。
 
 思考参数（`caps.thinking` 是 `false` 时一律不发）：
@@ -1381,8 +1375,7 @@ impl Provider for OpenAiCompat {
 
 - `openai` 写法的 `Some(Off)` 发 `"reasoning_effort": "low"`：不发时服务器的默认是 `medium`（参考页里这个字段写的是 `reasoning_effort: optional ReasoningEffort or null (default: "medium")`，https://developers.openai.com/api/reference/resources/chat ），比 `Low` 还高；`Off` 取能发的最低档，和 Anthropic 的 `Off` 一个办法（{#anthropic-request}）。`"none"` 不是每个模型都收（同一页：“Not all reasoning models support every value”），所以不发它。
 - DeepSeek 的取值和映射（minimal/low→low，medium/high/xhigh→high，max→max）出处：https://api-docs.deepseek.com/guides/thinking_mode 。我们的 `High` 取 `max`，因为 `high` 已经是服务器的默认。
-- `deepseek` 的强制关闭（{#thinking-vendors} 最后一条）：请求带工具、`effort` 不是 `Some(Off)`、过滤后 `every_assistant_has_thinking` 是 `false` → 不管上表，发 `"thinking": {"type": "disabled"}`，不发 `reasoning_effort`。
-- 思考是开着的（`deepseek` 且没被关掉）时，助手消息才加 `reasoning_content`。
+- `replay_thinking` 为真（`caps.thinking` 是 `true`、`thinking_format = "deepseek"`、`effort` 不是 `Some(Off)`）时，助手消息一定写 `reasoning_content`；没有思考块就写空串（{#thinking-vendors}）。
 
 消息（先 {#thinking-replay} 过滤）：
 
@@ -1395,7 +1388,7 @@ impl Provider for OpenAiCompat {
 | `ToolResult{call, content}` | `{"role": "tool", "tool_call_id": call, "content": <文字>}` |
 
 - 用户一侧的“内容”：没有能发的图片时是一个字符串，各段文字用 `"\n\n"` 连起来；有能发的图片时是数组，文字段 `{"type": "text", "text": ..}`、图片 `{"type": "image_url", "image_url": {"url": "data:<media_type>;base64,<base64>"}}`，按块的顺序。发不出去的图片是一段文字 `IMAGE_NOT_SENT`。
-- 助手消息：`content` 是所有 `Text` 用 `"\n\n"` 连起来，一个都没有时是 `null`；`tool_calls` 是 `[{"id": id, "type": "function", "function": {"name": sent_tool_name(name), "arguments": <args 序列化成紧凑的 JSON 串>}}]`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`），没有工具调用时不写这个键；`reasoning_content` 见上。`content` 是 `null`、没有 `tool_calls`、没有 `reasoning_content` 的助手消息不发。助手消息里的 `Image` 换成一段 `IMAGE_NOT_SENT` 文字。
+- 助手消息：`content` 是所有 `Text` 用 `"\n\n"` 连起来，一个都没有时是 `null`；`tool_calls` 是 `[{"id": id, "type": "function", "function": {"name": sent_tool_name(name), "arguments": <args 序列化成紧凑的 JSON 串>}}]`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`），没有工具调用时不写这个键；`reasoning_content` 见上。没有文字、没有工具调用、也没有思考的助手消息不发。助手消息里的 `Image` 换成一段 `IMAGE_NOT_SENT` 文字。
 - 工具结果：`Text` 用 `"\n\n"` 连起来，`Image` 换成 `IMAGE_NOT_SENT`，没有内容是空串。协议里没有 `is_error`；非 `Ok` 的四种状态，运行时已经在最前面加了固定的话（`docs/02-architecture.md` 第 4.5 节第 4 步）。
 - 相邻的同角色消息不合并（OpenAI 兼容的服务收连续的 `user` 消息）。
 - `Ref`、`Gone`、`Unknown` 不发；`Thinking`、`Opaque` 只按上面的 `reasoning_content` 用。
@@ -2978,14 +2971,14 @@ async fn openai_429_then_ok() {
 | `invalid_api_key`、`server_error` 两个错误词的出处（OpenAI 的错误码页没有这个 code，也没写 500 的 `type`） | 分别归 `Auth`、`Transient`；按状态码也落在同一类，结果不变 | 文档 |
 | OpenAI、DeepSeek 的 Chat Completions 在流里出错时发什么（Chat 参考只给了正常块的结构） | 一块只有 `error` 对象的数据（`doc_openai_compat_error.sse`） | 暂不确认：真机上没法有意让流在中途出错，P1-S29 不测 |
 | DeepSeek 两个模型之间收不收对方的 `reasoning_content`（思考模式页、API 参考、工具调用页都没写） | 同 `protocol`、`base_url` 就回放 | 记进 `docs/00-assumptions.md` |
-| DeepSeek 带工具、关掉思考的请求里，历史缺 `reasoning_content` 会不会被放行（{#thinking-vendors} 的强制关闭靠它） | 缺了就关掉思考再发 | P1-S29 的 `deepseek_forced_thinking_off` |
+| DeepSeek 历史里 `reasoning_content` 是空串、思考开着，会不会被放行（{#thinking-vendors} 补空串靠它） | 缺思考的助手消息补一个空的 `reasoning_content`，思考照常开着（照 pi 1.9.0 的做法；我们自己的真机测试还没跑） | P1-S29 的 `deepseek_replay_without_thinking` |
 | DeepSeek 的 `parallel_tool_calls` 参数（API 参考里没有它） | 只在 `caps.parallel_tools = false` 时发；内置 DeepSeek 条目是 `true`，不发 | 文档 |
 | DeepSeek 关掉思考时 `max_tokens` 能设多大（默认 8K 已核实，上限没核实） | 不发最大输出，要长输出在条目的 `options` 里设 `max_tokens` | 记进 `docs/00-assumptions.md` |
 | OpenAI 单张图片的大小上限（文档只给了整个请求 512 MB） | 定为 20 MiB | 文档 |
 
 已核实、这一版照样不改的（记进 `docs/00-assumptions.md`）：
 
-- DeepSeek 关掉思考（`effort = Some(Off)`，或 {#thinking-vendors} 的强制关闭）时默认的最大输出只有 8K，长回答会以 `length` 截断（“the default is 8K in non-thinking mode”，https://api-docs.deepseek.com/api/create-chat-completion ）。
+- DeepSeek 关掉思考（`effort = Some(Off)`）时默认的最大输出只有 8K，长回答会以 `length` 截断（“the default is 8K in non-thinking mode”，https://api-docs.deepseek.com/api/create-chat-completion ）。
 - OpenAI 的流被打断时，最后那块用量可能收不到（“If the stream is interrupted, you may not receive the final usage chunk”，https://developers.openai.com/api/reference/resources/chat ）；{#openai-stream} 把有 `finish_reason`、没有 `[DONE]` 的流算完整，这时用量记 0，花费少算。
 - Anthropic 现在主要的认证方式是 `Authorization: Bearer`，`x-api-key` 是旧的兜底写法、仍可用；组织范围的密钥要另带 `anthropic-workspace-id` 头，用 `compat.headers` 配（https://platform.claude.com/docs/en/api/overview ）。
 - `prefix_mismatch_behavior = "drop_block"` 时厂商丢掉的思考块不计费（“You aren't billed for those blocks”），但丢块会让后面的提示缓存失效、可能多花输出 token（https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks 、https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/fix-bound-to-a-different-conversation ）。

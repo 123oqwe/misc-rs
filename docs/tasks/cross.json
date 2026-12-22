@@ -3670,9 +3670,9 @@
           "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
         },
         {
-          "name": "openai_compat_forced_off_disables_replay_thinking",
+          "name": "openai_compat_missing_thinking_keeps_replay",
           "given": "#307/#309 的变异探测缺口（provider classify/http/sse、anthropic_stream/openai_compat/shape）中该测试对应的变异点",
-          "when": "cargo test 跑测试 openai_compat_forced_off_disables_replay_thinking",
+          "when": "cargo test 跑测试 openai_compat_missing_thinking_keeps_replay",
           "then": "通过；把对应变异放回源码后立即失败（CAUGHT）"
         },
         {
@@ -4683,6 +4683,48 @@
       ],
       "trunk": true,
       "notes": "照 pi 1.9.0 的宽松匹配和参数修补，和它不同的四处见 N143。不改 prompts/tools/edit.md 和参数 Schema。"
+    },
+    {
+      "id": "P1-X40",
+      "title": "DeepSeek 有一条回答没带思考时，不再把之后的思考全关掉",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/07-std-providers.md#thinking-vendors",
+        "docs/04-spec/07-std-providers.md#openai-request"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/provider/openai_compat.rs",
+        "crates/agent-std/src/provider/shape.rs"
+      ],
+      "cases": [
+        {
+          "name": "deepseek_reply_without_thinking_keeps_thinking_on",
+          "given": "条目用 doc_openai_compat_thinking 样板的（caps.thinking 是 true，thinking_format 是 deepseek）；effort None；tools [read]；messages 依次是 Inbound{2, User, [Text \"q\"]}、Assistant{3, [Text \"a\", ToolCall c3_0]}、ToolResult{5, c3_0, Ok, [Text \"x\"]}，那条 Assistant 里没有 Thinking",
+          "when": "OpenAiCompat::new().stream(..)",
+          "then": "请求体没有 thinking 键，也没有 reasoning_effort 键；助手消息的 reasoning_content 等于空串；以 assert_script_exactly_used() 结尾"
+        },
+        {
+          "name": "openai_compat_missing_thinking_keeps_replay",
+          "given": "thinking_format 是 deepseek、caps.thinking 是 true 的条目；effort Some(Medium)；tools [read]；messages 依次是 Inbound{2, [Text \"q\"]}、Assistant{3, [Thinking \"secret\", Text \"a\"]}、Assistant{5, [Text \"b\"]}",
+          "when": "OpenAiCompat::new().stream(..)",
+          "then": "thinking 等于 {\"type\":\"enabled\"}，reasoning_effort 等于 \"high\"；第一条助手消息的 reasoning_content 等于 \"secret\"，第二条的等于空串"
+        },
+        {
+          "name": "deepseek_replay_without_thinking",
+          "given": "真机环境里设了 DEEPSEEK_API_KEY；内置条目 deepseek-flash，effort Some(High)；tools [get_weather]；messages 依次是 Inbound{2, User, [Text \"What is 2+2?\"]}、Assistant{3, [Text \"4\"]}、Inbound{4, User, [Text \"Reply with the single word: pong\"]}",
+          "when": "OpenAiCompat::new().stream(..)",
+          "then": "Ok；stop EndTurn；文字转小写后含 \"pong\"。不断言有没有 Thinking 块，只把有没有写进测试输出。回的是 400 时测试失败，把响应体原文写进测试输出"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std --features testkit --test provider_openai_compat --test provider_shape --test mutation_gap_307_309",
+      "green_cmd": "cargo test -p agent-std --features testkit --test provider_openai_compat --test provider_shape --test mutation_gap_307_309",
+      "reqs": [],
+      "trunk": true,
+      "notes": "照 pi 1.9.0，历史里缺思考的助手消息补一个空的 reasoning_content。旧规则写在 P1-S27、P1-S28、P1-S29、P1-X29 的四条用例里，同一个 PR 里改。"
     }
   ]
 }

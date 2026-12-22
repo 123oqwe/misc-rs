@@ -606,17 +606,16 @@ async fn deepseek_thinking_only_replay() {
 
 #[tokio::test]
 #[ignore]
-async fn deepseek_forced_thinking_off() {
+async fn deepseek_replay_without_thinking() {
     let models = models_table();
     let entry = models
         .get("deepseek-flash")
         .expect("deepseek-flash")
         .clone();
-    let key = env_key("DEEPSEEK_API_KEY", "deepseek_forced_thinking_off");
+    let key = env_key("DEEPSEEK_API_KEY", "deepseek_replay_without_thinking");
     let mut req = request("deepseek-flash", entry, models, Arc::new(OneKey(key)));
-    req.effort = None;
+    req.effort = Some(Effort::High);
     req.tools = vec![weather_tool()];
-    // 这条 Assistant 里没有 Thinking 块（像别家条目产生、回放时去掉了思考块的消息）。
     req.messages = vec![
         inbound(2, "What is 2+2?"),
         ModelMessage::Assistant {
@@ -635,35 +634,34 @@ async fn deepseek_forced_thinking_off() {
         .await
     {
         Ok(resp) => {
+            println!(
+                "deepseek_replay_without_thinking: content has a Thinking block: {}",
+                resp.content
+                    .iter()
+                    .any(|b| matches!(b, Block::Thinking { .. }))
+            );
             assert_eq!(
                 resp.stop,
                 StopReason::EndTurn,
-                "deepseek_forced_thinking_off: stop"
-            );
-            assert!(
-                !resp
-                    .content
-                    .iter()
-                    .any(|b| matches!(b, Block::Thinking { .. })),
-                "deepseek_forced_thinking_off: content has a Thinking block"
+                "deepseek_replay_without_thinking: stop"
             );
             let text = response_text(&resp).to_lowercase();
             assert!(
                 text.contains("pong"),
-                "deepseek_forced_thinking_off: text {text:?} does not contain pong"
+                "deepseek_replay_without_thinking: text {text:?} does not contain pong"
             );
         }
         Err(e) => {
             if let Some(body) = proxy.captured().into_iter().last() {
                 println!(
-                    "deepseek_forced_thinking_off: raw response body: {}",
+                    "deepseek_replay_without_thinking: raw response body: {}",
                     String::from_utf8_lossy(&body)
                 );
             } else {
-                println!("deepseek_forced_thinking_off: no response body captured");
+                println!("deepseek_replay_without_thinking: no response body captured");
             }
             panic!(
-                "deepseek_forced_thinking_off: expected Ok, got {:?}: {}",
+                "deepseek_replay_without_thinking: expected Ok, got {:?}: {}",
                 e.class, e.message
             )
         }

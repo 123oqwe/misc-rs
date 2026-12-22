@@ -851,7 +851,7 @@
           "name": "deepseek_foreign_history",
           "given": "照 deepseek_history，只是 Thinking 的 provider 是 \"claude-opus-5-5\"（不在空表里）",
           "when": "stream(..)",
-          "then": "body.thinking = {\"type\":\"disabled\"}；没有 reasoning_effort 键；助手消息没有 reasoning_content 键；以 assert_script_exactly_used() 结尾"
+          "then": "body.thinking = {\"type\":\"enabled\"}、body.reasoning_effort = \"high\"；助手消息的 reasoning_content 是空串；以 assert_script_exactly_used() 结尾"
         },
         {
           "name": "thinking_params",
@@ -996,12 +996,6 @@
           "then": "[Inbound{2, User, [Text \"q\"]}]"
         },
         {
-          "name": "every_assistant_has_thinking",
-          "given": "a = [Assistant{3, [Thinking \"t\", Text \"x\"]}]；b = a 加上 Assistant{5, [Text \"y\"]}；c = [Inbound{2, User, [Text \"q\"]}]",
-          "when": "every_assistant_has_thinking(&a)、(&b)、(&c)",
-          "then": "true、false、true"
-        },
-        {
           "name": "origin_prefix",
           "given": "无",
           "when": "origin_prefix(o)，o 依次取 User、Extension{name: \"e\"}、Assistant{session: \"s1\"}、Trigger{name: \"daily\"}、External{source: \"mail\"}",
@@ -1092,10 +1086,10 @@
           "then": "第二次 Ok（reasoning_content 全部回放，没有 400）；把一次回答里的工具调用个数写进测试输出"
         },
         {
-          "name": "deepseek_forced_thinking_off",
-          "given": "内置条目 deepseek-flash，effort None；tools [get_weather]；messages = [Inbound{seq: 2, origin: User, content: [Text \"What is 2+2?\"]}, Assistant{seq: 3, content: [Text \"4\"]}, Inbound{seq: 4, origin: User, content: [Text \"Reply with the single word: pong\"]}]（这条 Assistant 里没有 Thinking，和别家条目产生、回放时去掉了思考块的消息一样）",
-          "when": "OpenAiCompat::new().stream(..)（07#thinking-vendors 的强制关闭：发 \"thinking\": {\"type\": \"disabled\"}，不发 reasoning_effort，助手消息不加 reasoning_content）",
-          "then": "Ok；stop EndTurn；content 里没有 Thinking 块，文字转小写后含 \"pong\"。回的是 400 时测试失败，把状态码和响应体原文写进测试输出"
+          "name": "deepseek_replay_without_thinking",
+          "given": "内置条目 deepseek-flash，effort Some(High)；tools [get_weather]；messages = [Inbound{seq: 2, origin: User, content: [Text \"What is 2+2?\"]}, Assistant{seq: 3, content: [Text \"4\"]}, Inbound{seq: 4, origin: User, content: [Text \"Reply with the single word: pong\"]}]",
+          "when": "OpenAiCompat::new().stream(..)",
+          "then": "Ok；stop EndTurn；文字转小写后含 \"pong\"。不断言有没有 Thinking 块，只把有没有写进测试输出。回的是 400 时测试失败，把响应体原文写进测试输出"
         },
         {
           "name": "deepseek_overflow",
@@ -1118,7 +1112,7 @@
       ],
       "red_cmd": "cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture",
       "green_cmd": "cargo test -p agent-std --features testkit --test provider_live -- --ignored --nocapture",
-      "notes": "要花钱，owner 批准后才做。测试都标 `#[ignore]`（这是 AGENTS.md 第 37 条的唯一例外，只用于本卡的真机测试）：在 GitHub Actions 手动触发 `.github/workflows/manual.yml` 的 `provider-live` 作业（该工作流先合进 main；在发版/卡分支上手动触发 `gh workflow run manual.yml --ref <分支> -f job=provider-live`；密钥 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 放要求 owner 批准的 `g1-manual` environment 的 Secrets（workflow 把它们映射成测试用的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），不放仓库级 secrets，也不要用仓库级 `DEEPSEEK_API_KEY` 名字），录下的 `crates/agent-std/tests/data/sse/` 从该次运行的日志（`--nocapture` 输出）和 artifact `provider-live-sse` 取回。核实到的结论更新 `07-std-providers.md#unverified`、内置 `models.toml` 的 `overflow_pattern`（照 `deepseek_overflow` 写出的原文）、`docs/00-assumptions.md`；`deepseek_forced_thinking_off` 回 400 时，照实写进 `07-std-providers.md#unverified` 的那一行，强制关闭的办法另提主干 PR 改；改冻结的 `models.toml` 要走主干 PR。`record_streams` 的 `.json` 由强模型用已合并的 SSE 解析器逐项回放/核对生成，不做人工核对。测试录下的 `crates/agent-std/tests/data/sse/anthropic_text.{sse,json}`、`anthropic_parallel_tools.{sse,json}`、`openai_compat_text.{sse,json}`、`openai_compat_parallel_tools.{sse,json}` 这 8 个路径以标题 `[P1-S29]` 的后续主干 PR 进入（写法同 P0-G06 的修复 PR）；该 PR 里同时加离线回放测试：把 4 份 .sse 喂给对应的流解析器，断言两次工具调用的名字、参数逐字、用量的四个数都等于同名 .json 里记的值（依据 PR #140、#128 的建议）。写法：Anthropic 的两份加在 `crates/agent-std/tests/provider_anthropic_stream.rs`，测试名 `live_text`、`live_parallel_tools`，参照同文件的 `doc_text`、`doc_parallel_tools`（它们调 `assert_sample`，这里再加断言）；OpenAI 兼容的两份加在 `crates/agent-std/tests/provider_openai_stream.rs`，同名，参照同文件的 `doc_text`、`doc_parallel_tools`。给定 `assert_sample(\"anthropic_parallel_tools\")` 之类，整块一次喂、一个字节一个字节喂都跑；做：解析出 `ModelResponse`；断言：`content` 里正好两个 `ToolCall`，每个的 `name` 等于 .json 里 `result.Ok.content` 对应那项的 `name`，`args` 序列化成字符串后和 .json 里那项逐字相同，`usage` 的 `input_tokens`、`output_tokens`、`cache_read`、`cache_write` 四个数分别等于 .json 里 `result.Ok.usage` 的值；`live_text` 那两份不查工具调用，只查文字和同样四个用量数。"
+      "notes": "要花钱，owner 批准后才做。测试都标 `#[ignore]`（这是 AGENTS.md 第 37 条的唯一例外，只用于本卡的真机测试）：在 GitHub Actions 手动触发 `.github/workflows/manual.yml` 的 `provider-live` 作业（该工作流先合进 main；在发版/卡分支上手动触发 `gh workflow run manual.yml --ref <分支> -f job=provider-live`；密钥 `G1_ANTHROPIC_API_KEY`、`G1_DEEPSEEK_API_KEY` 放要求 owner 批准的 `g1-manual` environment 的 Secrets（workflow 把它们映射成测试用的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），不放仓库级 secrets，也不要用仓库级 `DEEPSEEK_API_KEY` 名字），录下的 `crates/agent-std/tests/data/sse/` 从该次运行的日志（`--nocapture` 输出）和 artifact `provider-live-sse` 取回。核实到的结论更新 `07-std-providers.md#unverified`、内置 `models.toml` 的 `overflow_pattern`（照 `deepseek_overflow` 写出的原文）、`docs/00-assumptions.md`；`deepseek_replay_without_thinking` 回 400 时，照实写进 `07-std-providers.md#unverified` 的那一行；改冻结的 `models.toml` 要走主干 PR。`record_streams` 的 `.json` 由强模型用已合并的 SSE 解析器逐项回放/核对生成，不做人工核对。测试录下的 `crates/agent-std/tests/data/sse/anthropic_text.{sse,json}`、`anthropic_parallel_tools.{sse,json}`、`openai_compat_text.{sse,json}`、`openai_compat_parallel_tools.{sse,json}` 这 8 个路径以标题 `[P1-S29]` 的后续主干 PR 进入（写法同 P0-G06 的修复 PR）；该 PR 里同时加离线回放测试：把 4 份 .sse 喂给对应的流解析器，断言两次工具调用的名字、参数逐字、用量的四个数都等于同名 .json 里记的值（依据 PR #140、#128 的建议）。写法：Anthropic 的两份加在 `crates/agent-std/tests/provider_anthropic_stream.rs`，测试名 `live_text`、`live_parallel_tools`，参照同文件的 `doc_text`、`doc_parallel_tools`（它们调 `assert_sample`，这里再加断言）；OpenAI 兼容的两份加在 `crates/agent-std/tests/provider_openai_stream.rs`，同名，参照同文件的 `doc_text`、`doc_parallel_tools`。给定 `assert_sample(\"anthropic_parallel_tools\")` 之类，整块一次喂、一个字节一个字节喂都跑；做：解析出 `ModelResponse`；断言：`content` 里正好两个 `ToolCall`，每个的 `name` 等于 .json 里 `result.Ok.content` 对应那项的 `name`，`args` 序列化成字符串后和 .json 里那项逐字相同，`usage` 的 `input_tokens`、`output_tokens`、`cache_read`、`cache_write` 四个数分别等于 .json 里 `result.Ok.usage` 的值；`live_text` 那两份不查工具调用，只查文字和同样四个用量数。"
     },
     {
       "id": "P1-S30",

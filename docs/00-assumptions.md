@@ -47,7 +47,7 @@
 | 3.1 | DeepSeek 上下文超长时的 HTTP 状态码、`error.code` 和文案（错误码页没有这一条） | `overflow_pattern = "(?i)context length\|too long"` | 真机发一个超长请求，看回的错误 | `P1-S29` 的 `deepseek_overflow` |
 | 3.2 | OpenAI 兼容服务里的错误词 `context_length_exceeded`（OpenAI 的错误码页、Chat 参考、OpenAPI 文件里都没有） | 错误词表里有它，归 `ContextOverflow` | 真机（只测 DeepSeek） | `P1-S29` 的 `deepseek_overflow` |
 | 3.3 | DeepSeek 两个模型 `deepseek-flash` 和 `deepseek-v4-pro` 之间，能不能收对方的 `reasoning_content`（思考模式页、API 参考、工具调用页都没写） | 同 `protocol`、同 `base_url` 就回放（D7） | 真机：一个会话中途换模型 | 试跑时（第 2 节 2.9）；`P1-S29` 不测 |
-| 3.4 | DeepSeek 带工具、关掉思考的请求里，历史缺 `reasoning_content` 会不会被放行（强制关闭思考靠它） | 缺了就关掉思考再发 | 真机 | `P1-S29` 的 `deepseek_forced_thinking_off` |
+| 3.4 | DeepSeek 历史里 `reasoning_content` 是空串、思考开着，会不会被放行（缺思考的助手消息补空串靠它） | 缺思考的助手消息补一个空的 `reasoning_content`，思考照常开着 | 真机 | `P1-S29` 的 `deepseek_replay_without_thinking` |
 | 3.5 | OpenAI 兼容服务、DeepSeek 在流里出错时发什么（Chat 参考只给了正常块的结构） | 一块只有 `error` 对象的数据（`doc_openai_compat_error.sse` 是按错误体的形状推的） | 真机上没法有意让流在中途出错 | 暂不确认；`P1-S29` 不测 |
 | 3.6 | 错误词 `content_policy_violation`、作为错误词的 `content_filter`、HTTP 451（三家文档里都没有） | 归 `Refused` | 读文档 | 厂商文档更新时 |
 | 3.7 | 错误词 `invalid_api_key`、`server_error` 的出处（OpenAI 错误码页没有这个 code，也没写 500 的 `type`） | 分别归 `Auth`、`Transient`；按状态码也落在同一类，结果不变 | 读文档 | 厂商文档更新时 |
@@ -66,7 +66,7 @@
 
 | 编号 | 是什么 | 现在按什么做 | 出处 |
 |---|---|---|---|
-| 3.16 | DeepSeek 关掉思考（`effort = Some(Off)` 或强制关闭）时默认最大输出只有 8K，长回答会以 `length` 截断 | 不发最大输出；要长输出在 `options` 里设 `max_tokens` | https://api-docs.deepseek.com/api/create-chat-completion |
+| 3.16 | DeepSeek 关掉思考（`effort = Some(Off)`）时默认最大输出只有 8K，长回答会以 `length` 截断 | 不发最大输出；要长输出在 `options` 里设 `max_tokens` | https://api-docs.deepseek.com/api/create-chat-completion |
 | 3.17 | OpenAI 的流被打断时，最后那块用量可能收不到 | 有 `finish_reason`、没有 `[DONE]` 的流算完整，这时用量记 0，花费少算 | https://developers.openai.com/api/reference/resources/chat |
 | 3.18 | Anthropic 主要的认证方式是 `Authorization: Bearer`，`x-api-key` 是旧的兜底写法、仍可用；组织范围的密钥要另带 `anthropic-workspace-id` 头 | 照现在的写法；`anthropic-workspace-id` 用 `compat.headers` 配 | https://platform.claude.com/docs/en/api/overview |
 | 3.19 | `prefix_mismatch_behavior = "drop_block"` 时厂商丢掉的思考块不计费，但丢块会让后面的提示缓存失效、可能多花输出 token | 照现在的写法 | https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks |
