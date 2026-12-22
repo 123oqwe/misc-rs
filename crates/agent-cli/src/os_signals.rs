@@ -1,6 +1,7 @@
 //! 停止信号（C1）。和系统有关的写法只在这个文件里（X26）。
 //!
-//! - Unix：SIGINT（Ctrl-C）、SIGTERM，用 tokio 的 `signal::unix`。
+//! - Unix：SIGINT（Ctrl-C）、SIGTERM、SIGHUP，用 tokio 的 `signal::unix`。SIGHUP 只在 stderr 是终端时登记
+//!   （`nohup` 会改掉 stderr 并让 SIGHUP 被忽略），收到等同 SIGTERM。
 //! - Windows：Ctrl-C 等同 SIGINT；Ctrl-Break、关控制台窗口、注销、关机等同 SIGTERM，用 tokio 的 `signal::windows`
 //!   （`ctrl_c`、`ctrl_break`、`ctrl_close`、`ctrl_logoff`、`ctrl_shutdown`）。
 //!
@@ -9,6 +10,7 @@
 //! 字段由写卡的人加。
 
 use std::io;
+use std::io::IsTerminal;
 
 #[cfg(unix)]
 use tokio::signal::unix::{signal, Signal, SignalKind};
@@ -24,17 +26,19 @@ use tokio::signal::windows::{
 pub enum StopSignal {
     /// SIGINT：Ctrl-C。
     Interrupt,
-    /// SIGTERM；Windows 上是 Ctrl-Break、关控制台窗口、注销、关机。
+    /// SIGTERM、SIGHUP；Windows 上是 Ctrl-Break、关控制台窗口、注销、关机。
     Terminate,
 }
 
 /// 登记好的停止信号（C1）：`new` 时登记，之后一直留着，直到这个值被丢掉，所以两次 `next` 之间到的信号不会丢。
-/// 字段是私有的，写卡的人换成 tokio 的监听：Unix 上 SIGINT、SIGTERM 各一个；Windows 上文件开头那五种各一个。
+/// 字段是私有的：Unix 上 SIGINT、SIGTERM 各一个，还有可选听 SIGHUP 的 `hangup`；Windows 上文件开头那五种各一个。
 pub struct StopSignals {
     #[cfg(unix)]
     interrupt: Signal,
     #[cfg(unix)]
     terminate: Signal,
+    #[cfg(unix)]
+    hangup: Option<Signal>,
     #[cfg(windows)]
     ctrl_c: CtrlC,
     #[cfg(windows)]
@@ -48,17 +52,32 @@ pub struct StopSignals {
 }
 
 impl StopSignals {
-    /// 登记全部停止信号。在 tokio 运行时里调（登记要用运行时的信号驱动）；登记失败是 `Err`。
+    /// 登记全部停止信号；Unix 上只在 stderr 是终端时登记 SIGHUP。在 tokio 运行时里调（登记要用运行时的信号驱动）；
+    /// 登记失败是 `Err`。
     pub fn new() -> io::Result<StopSignals> {
+        StopSignals::with_hangup(std::io::stderr().is_terminal())
+    }
+
+    /// `hangup`：要不要听 SIGHUP。Windows 上不看它（关窗口本来就在听）。
+    pub fn with_hangup(hangup: bool) -> io::Result<StopSignals> {
         #[cfg(unix)]
         {
+            let interrupt = signal(SignalKind::interrupt())?;
+            let terminate = signal(SignalKind::terminate())?;
+            let hangup = if hangup {
+                Some(signal(SignalKind::hangup())?)
+            } else {
+                None
+            };
             Ok(StopSignals {
-                interrupt: signal(SignalKind::interrupt())?,
-                terminate: signal(SignalKind::terminate())?,
+                interrupt,
+                terminate,
+                hangup,
             })
         }
         #[cfg(windows)]
         {
+            let _ = hangup;
             Ok(StopSignals {
                 ctrl_c: ctrl_c()?,
                 ctrl_break: ctrl_break()?,
@@ -80,6 +99,10 @@ impl StopSignals {
                     None => Err(io::Error::other("signal listener closed")),
                 },
                 received = self.terminate.recv() => match received {
+                    Some(()) => Ok(StopSignal::Terminate),
+                    None => Err(io::Error::other("signal listener closed")),
+                },
+                received = hangup_signal(&mut self.hangup) => match received {
                     Some(()) => Ok(StopSignal::Terminate),
                     None => Err(io::Error::other("signal listener closed")),
                 },
@@ -110,5 +133,13 @@ impl StopSignals {
                 },
             }
         }
+    }
+}
+
+#[cfg(unix)]
+async fn hangup_signal(hangup: &mut Option<Signal>) -> Option<()> {
+    match hangup {
+        Some(signal) => signal.recv().await,
+        None => std::future::pending().await,
     }
 }
