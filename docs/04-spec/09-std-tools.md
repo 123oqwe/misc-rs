@@ -316,6 +316,11 @@ Common errors:
 {"type":"object","properties":{"path":{"type":"string","description":"File to edit, relative to the project root."},"edits":{"type":"array","minItems":1,"description":"Replacements, each matched against the file as it was before this call.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text to replace; it must appear exactly once."},"newText":{"type":"string","description":"Text to put in its place."}},"required":["oldText","newText"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}
 ```
 
+解析之前先照 pi 认三种走样的写法（`inspect` 和 `run` 用同一个函数，看到的路径和编辑一样）：
+- `edits` 是字符串，内容是 JSON 数组或对象 → 换成解析出来的值；解析不出数组或对象 → 参数原样往下走，由下面的检查报错。
+- `edits` 是单个对象 → 换成只有它一项的数组。
+- 最外层有 `oldText`、`newText`，都是字符串，`edits` 没有或者是数组 → 挪成 `edits` 的最后一项。
+
 `inspect`：先按 {#tools-args} 查 `path`、`edits` 两个键，再查 `edits`，第一处不过就是 `Err(原文)`：
 1. 不是数组 → `edits must be an array`。
 2. 空数组 → `edits must contain at least one replacement`。
@@ -328,17 +333,17 @@ Common errors:
 3. `real = ctx.env.resolve(path, Access::Write)`；`ctx.env.metadata(&real)`，种类不是 `File` → `Error` `not a regular file: <path>`；长度 `len > read_max_bytes` → `Error` `file is too large to edit: <path> is <len> bytes and the limit is <read_max_bytes> bytes; use bash to change it, for example with sed`（`read_max_bytes` 是构造时给的 `[limits] read_max_bytes`，默认 10485760 字节）；再 `ctx.env.read(&real, None)`。`EnvError` 按 {#tools-rules} 第 6 条（内容是 `e.to_string()`）。
 4. 按 UTF-8 严格地解；解不了 → `Error` `cannot edit <path>: the file is not valid UTF-8`。
 5. 开头是 U+FEFF（BOM）→ 去掉，记下。
-6. 认行尾（照 pi 的 `detectLineEnding`）：没有 `\n` → LF；第一个 `\n` 前面紧挨着 `\r` → CRLF；否则 LF。
-7. 正文换行尾：`\r\n` 换成 `\n`，再把剩下的 `\r` 换成 `\n`，得到 `base`。
-8. 每个编辑（`i` 从 0 数）在 `base` 里找（只做精确匹配，不做 pi 的模糊匹配）：
+6. 正文换行尾，得到只用来比的 `base`：`\r\n` 换成 `\n`，再把剩下的 `\r` 换成 `\n`。记着每一处换过的位置，`base` 里的位置能换回正文里的位置；写回去的内容从正文拼，不从 `base` 拼。
+7. 宽松用的 `loose`（有编辑在 `base` 里出现 0 次时才做）：在 `base` 的基础上去掉每个换行符前面的空白（最后一行没有换行符，不去），ASCII 以外的每个字符按 NFKD 拆开，再把 U+2018 到 U+201B 换成 `'`、U+201C 到 U+201F 换成 `"`、U+2010 到 U+2015 和 U+2212 换成 `-`。同样记着位置。
+8. 每个编辑（`i` 从 0 数）先在 `base` 里精确找。出现 0 次时，把 `oldText` 按第 7 步换过再到 `loose` 里找；换过之后只剩空白的算 0 次，开头或结尾落在正文一个字符中间的不算（例如 `..` 对上 U+2026 拆成的三个点的前两个），从下一个字符起接着找，和它重叠的有效的一处要算进次数。按最后找的那一次数：
    - 出现 0 次 → `Error`：`k = 1` 时 `Could not find the exact text in <path>. The old text must match exactly including all whitespace and newlines.`；`k > 1` 时 `Could not find edits[<i>] in <path>. The oldText must match exactly including all whitespace and newlines.`。
    - 出现 `m > 1` 次（不重叠地数，`str::matches(..).count()`）→ `Error`：`k = 1` 时 `Found <m> occurrences of the text in <path>. The text must be unique. Please provide more context to make it unique.`；`k > 1` 时 `Found <m> occurrences of edits[<i>] in <path>. Each oldText must be unique. Please provide more context to make it unique.`。
-   - 出现 1 次 → 记下 `(i, 起点, 长度, newText)`。
-9. 按起点排序；相邻两个里前一个的终点大于后一个的起点 → `Error` `edits[<前一个的 i>] and edits[<后一个的 i>] overlap in <path>. Merge them into one edit or target disjoint regions.`。
-10. 从后往前替换，得到 `new`。`new == base` → `Error`：`k = 1` 时 `No changes made to <path>. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.`；`k > 1` 时 `No changes made to <path>. The replacements produced identical content.`。
-11. 还原：CRLF 时把 `new` 里每个 `\n` 换成 `\r\n`；有 BOM 时在最前面加回 U+FEFF。
+   - 出现 1 次 → 记下对上的整段，再缩成真正要换的那一段：`oldText` 和 `newText` 开头相同的部分、剩下的里结尾相同的部分都不动，文件里那几段（包括它的弯引号、全角标点、行尾空白、换行符）保持原样。切的地方不能落在一个字符中间，也不能紧跟在 `oldText` 里被忽略的行尾空白后面，落在那里就往相同部分里退。
+9. 按整段的起点排序；相邻两个里前一个的终点大于后一个的起点 → `Error` `edits[<前一个的 i>] and edits[<后一个的 i>] overlap in <path>. Merge them into one edit or target disjoint regions.`。
+10. 在正文上从后往前替换，得到 `new`。换上去的文字里每个 `\n` 换成那一处所在行的换行符：往后找第一个 `\n`，没有就往前找，它前面紧挨着 `\r` 的是 `\r\n`，否则是 `\n`；整个文件没有 `\n`、有 `\r` 的是 `\r`；都没有的是 `\n`。`new` 和正文相同 → `Error`：`k = 1` 时 `No changes made to <path>. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.`；`k > 1` 时 `No changes made to <path>. The replacements produced identical content.`。
+11. 有 BOM 时在最前面加回 U+FEFF。
 12. `ctx.env.write(&real, 结果的 UTF-8 字节)`；`EnvError` 按 {#tools-rules} 第 6 条。
-13. `Ok{content: [Text{"Successfully replaced <k> block(s) in <path>."}]}`。
+13. `Ok{content: [Text{"Successfully replaced <k> block(s) in <path>."}]}`。有编辑是宽松找到的，后面接一个空格和一句 `edits[<i>] matched only after ignoring trailing whitespace and look-alike characters such as quotes, dashes and full-width forms.`；几个都是，用 `, ` 隔开（`edits[0], edits[2]`，按 `i` 从小到大）。
 
 例子（文件 `a.txt`）：
 
@@ -352,6 +357,9 @@ Common errors:
 | `abcdef` | `[{"oldText":"ab","newText":"1"},{"oldText":"ef","newText":"2"}]` | 文件变成 `1cd2`；`Ok` `Successfully replaced 2 block(s) in a.txt.` |
 | `abc` | `[{"oldText":"zz","newText":"y"}]` | `Error` `Could not find the exact text in a.txt. The old text must match exactly including all whitespace and newlines.` |
 | `abc` | `[{"oldText":"b","newText":"b"}]` | `Error` `No changes made to a.txt. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.` |
+| `他说：“你好”，然后走了。\n` | `[{"oldText":"他说:\"你好\",然后走了。","newText":"他说:\"再见\",然后走了。"}]` | 文件变成 `他说：“再见”，然后走了。\n`；`Ok` `Successfully replaced 1 block(s) in a.txt. edits[0] matched only after ignoring trailing whitespace and look-alike characters such as quotes, dashes and full-width forms.` |
+| `a\r\nb\nc\r\nd\n` | `[{"oldText":"b","newText":"1\n2"},{"oldText":"c","newText":"3\n4"}]` | 文件变成 `a\r\n1\n2\n3\r\n4\r\nd\n` |
+| `a`、U+2026、`b\n` | `[{"oldText":"a..","newText":"x"}]` | `Error` `Could not find the exact text in a.txt. The old text must match exactly including all whitespace and newlines.` |
 
 ## 4 bash {#bash}
 

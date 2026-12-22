@@ -262,7 +262,7 @@ JSONL 实现写进 `message` 的固定文字（`08-std-store-env.md`）：
 | `edit` | `edits[<前一个的 i>] and edits[<后一个的 i>] overlap in <path>. Merge them into one edit or target disjoint regions.` | `Error` |
 | `edit` | `No changes made to <path>. The replacement produced identical content. This might indicate an issue with special characters or the text not existing as expected.` | `Error` |
 | `edit` | `No changes made to <path>. The replacements produced identical content.` | `Error` |
-| `edit` | `Successfully replaced <k> block(s) in <path>.` | `Ok` |
+| `edit` | `Successfully replaced <k> block(s) in <path>.`；有宽松找到的，后面接一个空格和 `<edits[i]，几个用 ", " 隔开> matched only after ignoring trailing whitespace and look-alike characters such as quotes, dashes and full-width forms.` | `Ok` |
 | `bash` | `could not start a process: <message>`（`EnvError::Spawn` 的 `Display`） | `Error` |
 | `bash` | `\n[output capture limit: <omitted> of <total_bytes> bytes omitted]\n`（夹在留下的头尾之间） | 照常 |
 | `bash` | `Command timed out after <timeout> seconds` | `Error` |
