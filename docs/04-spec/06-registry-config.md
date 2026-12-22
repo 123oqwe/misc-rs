@@ -393,6 +393,8 @@ pub struct Config {
     pub profiles: Table<Profile>,
     /// MCP 服务表（5.2、第 8 节）：本地进程；由各可信层 `config.toml` 的 `[mcp.<名字>]` 叠成，带来源（`openagent list mcp` 用）。
     pub mcp: Table<McpServer>,
+    /// 不经 shell 起的程序从哪个目录启动，`None` 是会话的当前目录。
+    pub program_dir: Option<PathBuf>,
     /// skills 表（5.2、G5）。
     pub skills: Table<Skill>,
     /// 全局目录里那一份说明文件的原文（G4）：按 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 的顺序取第一个能用的；
@@ -1118,7 +1120,7 @@ pub(crate) fn load(layers: &[LayerDir], home: Option<&Path>) -> Result<Config, C
 5. 可信层的 `profiles/*.toml`：按文件名排序，每个文件查名字格式、读、`profiles::parse`，`overlay`。
 6. 可信层的 `prompts/*.md`、`prompts/tools/*.md`：按名字排序，`overlay`。
 7. 每一层（可信和不可信都做）的 skills：照 {#skill-md} 的“loader 怎么用它”。跳过的 skill 各记一条警告。
-8. 不可信的项目层：第 3–6 步一概不做，不报错。层目录下的 `config.toml`、`models.toml`、`profiles`、`prompts`，按这个顺序，存在的（`symlink_metadata` 成功）各记一条警告 `<路径> ignored: the project is not trusted`，`<路径>` 是 `<dir>/<名字>` 经 `agent_runtime::os::display_path` 的文字。
+8. 不可信的项目层：第 3–6 步一概不做，不报错。层目录下的 `config.toml`、`models.toml`、`profiles`、`prompts`，按这个顺序，存在的（`symlink_metadata` 成功）各记一条警告 `<路径> ignored: the project is not trusted`，`<路径>` 是 `<dir>/<名字>` 经 `agent_runtime::os::display_path` 的文字。`layers` 里有 `Layer::Project{trusted: false}` 时，`program_dir` 是 `layers` 里 `Layer::Global` 那一项的 `dir`；其余情况是 `None`。
 9. 全局层的说明文件（G4）：`layers` 里 `layer` 是 `Global` 的那一项（`layers::standard` 只给一项），按 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 的顺序试 `<dir>/<文件名>`，取第一个能用的：
    1. 不存在，或不是普通文件（跟着符号链接看）→ 试下一个名字。
    2. 存在而读不了 → `Io{path, message}`，`path` 是 `<dir>/<文件名>` 的原样文字。
@@ -1126,7 +1128,7 @@ pub(crate) fn load(layers: &[LayerDir], home: Option<&Path>) -> Result<Config, C
    4. 能用：原文（不去空白）就是 `instructions`，不再试后面的名字。
    - 三个都不能用、或 `layers` 里没有 `Global` 项 → `instructions = None`。项目里的说明文件 loader 不读（由 instructions 扩展装配时经 `Env` 读，`10-std-extensions.md#instructions`）。
 10. 合并表反序列化成 `ConfigFile` 放进 `Config.file`（合并表是空的时候就是 `ConfigFile::default()`）。
-11. 返回 `Config{file, models, prompts, profiles, mcp, skills, instructions, warnings}`。
+11. 返回 `Config{file, models, prompts, profiles, mcp, program_dir, skills, instructions, warnings}`。
 
 - 层内去重：一层只有一个 `config.toml`、一个 `models.toml`；`profiles/`、`prompts/` 里文件名就是名字，不会重；skills 见 {#skill-md} 第 6 步。
 - `warnings` 的顺序：层按 `layers` 的顺序；同一层里先第 7 步的 skill 警告（按 {#skill-md} 的先后），再第 8 步的忽略警告。没有警告是空数组。
@@ -1282,7 +1284,7 @@ pub(crate) fn register(
 | 8 | `extensions` | `skills` | `Arc::new(Skills::new(<cfg.skills 的副本>))` |
 | 9 | `extensions` | `permissions` | `Arc::new(Permissions::new(<cfg.profiles 的副本>))` |
 | 10 | `extensions` | `mcp` | `Arc::new(Mcp::new(<cfg.mcp 的副本>))` |
-| 11 | `envs` | `local` | 一个 `EnvFactory`：`move \|root, ro_roots\| LocalEnv::new(root.to_path_buf(), ro_roots.to_vec(), pass_env.clone(), shell.clone(), head, tail)`，成功时包成 `Arc<dyn Env>`；`pass_env` = `cfg.file.env.local.pass_env`，`shell` = `cfg.file.env.local.shell`，`head`、`tail` = `cfg.file.limits.capture_head_bytes`、`capture_tail_bytes` |
+| 11 | `envs` | `local` | 一个 `EnvFactory`：`move \|root, ro_roots\| LocalEnv::new(root.to_path_buf(), ro_roots.to_vec(), pass_env.clone(), shell.clone(), head, tail).with_program_dir(program_dir.clone())`，成功时包成 `Arc<dyn Env>`；`pass_env` = `cfg.file.env.local.pass_env`，`shell` = `cfg.file.env.local.shell`，`head`、`tail` = `cfg.file.limits.capture_head_bytes`、`capture_tail_bytes`，`program_dir` = `cfg.program_dir` |
 | 12 | `stores` | `jsonl` | `Arc::new(JsonlStore::new(session_dir.to_path_buf(), cfg.file.limits.blob_max_bytes, cfg.file.limits.blob_session_max_bytes))` |
 | 13 | `compactors` | `summary` | `Arc::new(SummaryCompactor::new(<prompts 的 compact>, cfg.file.roles.small.clone()))` |
 | 14 | `compactors` | `none` | `Arc::new(NoneCompactor)` |

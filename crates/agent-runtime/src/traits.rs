@@ -406,7 +406,8 @@ pub type EnvFactory =
 pub struct ExecSpec {
     /// 起什么：直接起一个程序，还是把一行命令交给这个环境的 shell（见 `ExecCommand`）。
     pub command: ExecCommand,
-    /// 工作目录，相对根目录；`None` 是 Env 记住的目录（D12：`Shell` 命令跑完后记下的那个，还没记过就是根目录）。
+    /// 工作目录，相对根目录；`None` 是 Env 记住的目录（D12：`Shell` 命令跑完后记下的那个，还没记过就是根目录）；本地 Env 设了
+    /// `program_dir` 时，`Program` 命令的 `None` 用 `program_dir`（`08-std-store-env.md#env-exec`）。
     pub cwd: Option<String>,
     /// 白名单之外还要传的环境变量名（G11 的 `pass_env`、第 8 节 MCP 服务逐个写明的变量）。
     pub pass_env: Vec<String>,
@@ -430,7 +431,7 @@ pub enum ExecCommand {
     },
     /// 把一行命令交给这个环境的 shell 去跑；用哪个 shell 是 Env 的事。bash 工具用这种。只有这种命令会改 Env 记住的目录
     /// （D12）：本地环境在命令跑完后取 shell 最后所在的目录，还在根目录里就记下，出了根目录就回到根目录；之后 `cwd` 为
-    /// `None` 的命令就在记下的目录里跑。
+    /// `None` 的 `Shell` 命令就在记下的目录里跑（`Program` 命令的 `None` 见 `ExecSpec.cwd`）。
     Shell {
         /// 一行命令，原样交给 shell。
         command: String,

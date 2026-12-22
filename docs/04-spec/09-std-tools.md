@@ -428,7 +428,7 @@ To look at or change files, prefer read, write and edit over cat, echo or sed.
 `run`：
 1. 先照 {#tools-rules} 第 4 条查取消，再照第 3 条解析参数。
 2. `let (sink, mut rx) = OutputSink::channel(64)`。
-3. `spec = ExecSpec{command: ExecCommand::Shell{command}, cwd: None, pass_env: vec![], timeout_ms: Some(timeout.unwrap_or(600) * 1000), stdin: None}`。`cwd: None` 用 Env 记住的当前目录（D12）。没给 `timeout` 按 600 秒（10 分钟），第 7 步报超时的秒数也是它。这一条和 pi 不同（pi 没给就不限时）：没人看着跑的时候（`openagent -p`、跑道），一条不会自己结束的命令（起了服务、等输入的程序）会让会话一直挂着，步数和花费的上限都管不到它；要更久，模型自己给 `timeout`。
+3. `spec = ExecSpec{command: ExecCommand::Shell{command}, cwd: None, pass_env: vec![], timeout_ms: Some(timeout.unwrap_or(600) * 1000), stdin: None}`。`cwd: None` 用 Env 记住的当前目录（D12；`Shell` 不看 `program_dir`，`08-std-store-env.md#env-exec`）。没给 `timeout` 按 600 秒（10 分钟），第 7 步报超时的秒数也是它。这一条和 pi 不同（pi 没给就不限时）：没人看着跑的时候（`openagent -p`、跑道），一条不会自己结束的命令（起了服务、等输入的程序）会让会话一直挂着，步数和花费的上限都管不到它；要更久，模型自己给 `timeout`。
 4. 同时做两件事，两件都完才往下（`tokio::join!`）：
    - `ctx.env.exec(spec, sink, ctx.cancel.clone())`（`sink` 按值交出去，`exec` 返回时就丢了）。
    - 从 `rx` 一段段取，取一段就 `ctx.progress.output(&String::from_utf8_lossy(&段))`，取到 `None` 为止。

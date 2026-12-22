@@ -256,7 +256,9 @@ fn mcp_check(name: &str, server: &McpServer, cfg: &Config, project: &Path) -> Ch
         cfg.file.env.local.shell.clone(),
         cfg.file.limits.capture_head_bytes,
         cfg.file.limits.capture_tail_bytes,
-    ) {
+    )
+    .map(|env| env.with_program_dir(cfg.program_dir.clone()))
+    {
         Ok(env) => env,
         Err(error) => {
             return Check::new(

@@ -14,6 +14,7 @@ use serde_json::Value;
 const BIN: &str = env!("CARGO_BIN_EXE_openagent");
 
 /// 项目外 `key.txt` 的内容；不该出现在任何发给模型的请求里。
+#[cfg(unix)]
 const SECRET: &str = "P1-S69-OUTSIDE-SECRET";
 
 /// 本进程里已经建过几个临时目录（拼进名字，免得重名）。
@@ -142,6 +143,7 @@ fn text_turn(text: &str) -> FakeTurn {
 }
 
 /// 调一个工具 `name`、参数 `args`（JSON 文字）的一轮。
+#[cfg(unix)]
 fn tool_turn(name: &str, args: &str) -> FakeTurn {
     let escaped = args.replace('\\', "\\\\").replace('"', "\\\"");
     let chunks = [
@@ -204,6 +206,7 @@ fn find_check<'a>(report: &'a Value, name: &str) -> &'a Value {
 }
 
 /// 读会话日志，把每批里的事件按顺序摊平。
+#[cfg(unix)]
 fn read_events(env: &Env, id: &str) -> Vec<Value> {
     let path = env.home.join("sessions").join(format!("{id}.jsonl"));
     let text = std::fs::read_to_string(&path).expect("read the session log");
@@ -218,6 +221,7 @@ fn read_events(env: &Env, id: &str) -> Vec<Value> {
 }
 
 /// 一条 `ToolResult` 里的文字块拼起来。
+#[cfg(unix)]
 fn tool_text(event: &Value) -> String {
     event["body"]["content"]
         .as_array()
@@ -405,4 +409,39 @@ fn git_link_outside_is_not_readable() {
         );
     }
     server.stop().assert_script_exactly_used();
+}
+
+#[cfg(unix)]
+#[test]
+fn git_ro_root_cases() {
+    let (_tmp, env) = prepare("git-ro-root");
+    let base = env.work.parent().expect("work has a parent").to_path_buf();
+
+    let normal = base.join("normal");
+    std::fs::create_dir_all(normal.join(".git")).expect("create normal git dir");
+    let expected = os::real_path(&normal.join(".git")).expect("real git dir");
+    assert_eq!(agent_cli::open::git_ro_root(&normal), Some(expected));
+
+    let link_in = base.join("link-in");
+    let target = link_in.join("target");
+    std::fs::create_dir_all(&target).expect("create link target");
+    std::os::unix::fs::symlink(&target, link_in.join(".git")).expect("link .git inside");
+    let expected = os::real_path(&target).expect("real link target");
+    assert_eq!(agent_cli::open::git_ro_root(&link_in), Some(expected));
+
+    let outside = base.join("outside-ro");
+    std::fs::create_dir_all(&outside).expect("create outside dir");
+    let link_out = base.join("link-out");
+    std::fs::create_dir_all(&link_out).expect("create link-out project");
+    std::os::unix::fs::symlink(&outside, link_out.join(".git")).expect("link .git outside");
+    assert_eq!(agent_cli::open::git_ro_root(&link_out), None);
+
+    let link_dot = base.join("link-dot");
+    std::fs::create_dir_all(&link_dot).expect("create link-dot project");
+    std::os::unix::fs::symlink(".", link_dot.join(".git")).expect("link .git to dot");
+    assert_eq!(agent_cli::open::git_ro_root(&link_dot), None);
+
+    let missing = base.join("missing");
+    std::fs::create_dir_all(&missing).expect("create missing project");
+    assert_eq!(agent_cli::open::git_ro_root(&missing), None);
 }

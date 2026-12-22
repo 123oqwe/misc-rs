@@ -519,6 +519,17 @@ pub(crate) fn load(layers: &[LayerDir], home: Option<&Path>) -> Result<Config, C
     }
 
     let instructions = load_instructions(layers)?;
+    let program_dir = if layers
+        .iter()
+        .any(|layer| matches!(layer.layer, Layer::Project { trusted: false }))
+    {
+        layers
+            .iter()
+            .find(|layer| matches!(layer.layer, Layer::Global))
+            .map(|layer| layer.dir.clone())
+    } else {
+        None
+    };
 
     let file: ConfigFile = if merged.is_empty() {
         ConfigFile::default()
@@ -534,6 +545,7 @@ pub(crate) fn load(layers: &[LayerDir], home: Option<&Path>) -> Result<Config, C
         prompts: prompts_table,
         profiles: profiles_table,
         mcp: mcp_table,
+        program_dir,
         skills: skills_table,
         instructions,
         warnings,

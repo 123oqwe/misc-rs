@@ -92,6 +92,7 @@ pub(crate) fn register(
     let shell = cfg.file.env.local.shell.clone();
     let capture_head_bytes = cfg.file.limits.capture_head_bytes;
     let capture_tail_bytes = cfg.file.limits.capture_tail_bytes;
+    let program_dir = cfg.program_dir.clone();
     let factory: EnvFactory = Arc::new(
         move |root: &Path, ro_roots: &[PathBuf]| -> Result<Arc<dyn Env>, EnvError> {
             let env = LocalEnv::new(
@@ -101,7 +102,8 @@ pub(crate) fn register(
                 shell.clone(),
                 capture_head_bytes,
                 capture_tail_bytes,
-            )?;
+            )?
+            .with_program_dir(program_dir.clone());
             Ok(Arc::new(env) as Arc<dyn Env>)
         },
     );
