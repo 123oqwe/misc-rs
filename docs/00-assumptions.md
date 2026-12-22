@@ -59,6 +59,8 @@
 | 3.13 | 价格最多两档（`Price` 加 `above`：提示超过门槛时整次按高价算）；按时段打折（DeepSeek 非高峰半价）不建模 | 按不打折算，花费多算，在安全一侧 | 看厂商账单 | 要算准时加按时段的价格（写 ADR） |
 | 3.14 | 手写的 SSE 样板：anthropic 的第二个 `tool_use` 和缓存字段、`redacted_thinking` 块、thinking 样板里的用量数字；openai 样板里的 DeepSeek 问答和数字 | 照文档格式手写，没有真机录制（`doc_` 前缀） | 真机录制，加文件，不替换 `doc_` 样板 | `P1-S29`；Phase 1 第 5 步 |
 | 3.15 | DeepSeek 的模型 id `deepseek-v4-pro`（pi 两个版本的内置目录里都有；DeepSeek 定价页那一条没有亲自打开） | 内置条目照这个 id 写 | 真机调一次 | 试跑时 |
+| 3.20 | Anthropic 的历史里有 `tool_use` / `tool_result`、请求里没有 `tools` 时会不会回 400（官方文档没写这条规则；Portkey 的错误库收了 `Requests which include tool_use or tool_result blocks must define tools`） | 照现在的写法：`links.rs` 调压缩模型时 `tools: Vec::new()`，不补占位工具。已核实（2026-12-22）：真机 `anthropic_compact_shape` 通过，没回 400 | 真机：`provider_live.rs` 的 `anthropic_compact_shape` | 已核实（2026-12-22，https://github.com/123oqwe/openagent/actions/runs/50998068598 ，`P1-X36`） |
+| 3.21 | DeepSeek 的历史里只有思考内容、`content: null` 加 `reasoning_content` 的回答（没有文字也没有工具调用）会不会回 400（文档只写 `content` 可以是 `null`） | 照现在的写法：`content` 仍发 `null`。已核实（2026-12-22）：真机 `deepseek_thinking_only_replay` 通过，没回 400 | 真机：`provider_live.rs` 的 `deepseek_thinking_only_replay` | 已核实（2026-12-22，https://github.com/123oqwe/openagent/actions/runs/50998068598 ，`P1-X36`） |
 
 已核实、照样不改的（不是没核实，列在这里提醒用的人）：
 
