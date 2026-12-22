@@ -136,6 +136,7 @@ async fn flooding_background_writer_does_not_hold_exec() {
     let command = r#"python3 -c 'import os,time
 os.setsid()
 open("drain-marker","w").close()
+time.sleep(0.3)
 end=time.time()+20
 chunk=b"x"*8192
 while time.time()<end:
