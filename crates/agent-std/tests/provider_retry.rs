@@ -152,8 +152,8 @@ async fn attempts_exhausted() {
     .await;
     let err = out.unwrap_err();
     assert_eq!(err.class, FailClass::Overloaded);
-    assert_eq!(err.message, "o3");
-    assert_eq!(*calls.lock().unwrap(), 3);
+    assert_eq!(err.message, "o6");
+    assert_eq!(*calls.lock().unwrap(), 6);
     assert_eq!(
         *log.lock().unwrap(),
         vec![
@@ -167,8 +167,99 @@ async fn attempts_exhausted() {
                 class: FailClass::Overloaded,
                 delay_ms: 1000,
             },
+            ModelDelta::Retry {
+                attempt: 3,
+                class: FailClass::Overloaded,
+                delay_ms: 2000,
+            },
+            ModelDelta::Retry {
+                attempt: 4,
+                class: FailClass::Overloaded,
+                delay_ms: 4000,
+            },
+            ModelDelta::Retry {
+                attempt: 5,
+                class: FailClass::Overloaded,
+                delay_ms: 8000,
+            },
         ]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn five_failures_then_ok() {
+    let (sink, log) = delta_sink();
+    let src = CancelSource::new();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let start = tokio::time::Instant::now();
+    let calls2 = calls.clone();
+    let out = retry(&DEFAULT_RETRY, &src.token(), &sink, |n| {
+        let calls = calls2.clone();
+        async move {
+            calls.lock().unwrap().push(n);
+            if n < 6 {
+                Err(failure(FailClass::Overloaded, "o", None, true))
+            } else {
+                Ok(7)
+            }
+        }
+    })
+    .await;
+    assert_eq!(out, Ok(7));
+    assert_eq!(*calls.lock().unwrap(), vec![1, 2, 3, 4, 5, 6]);
+    assert_eq!(
+        *log.lock().unwrap(),
+        vec![
+            ModelDelta::Retry {
+                attempt: 1,
+                class: FailClass::Overloaded,
+                delay_ms: 500,
+            },
+            ModelDelta::Retry {
+                attempt: 2,
+                class: FailClass::Overloaded,
+                delay_ms: 1000,
+            },
+            ModelDelta::Retry {
+                attempt: 3,
+                class: FailClass::Overloaded,
+                delay_ms: 2000,
+            },
+            ModelDelta::Retry {
+                attempt: 4,
+                class: FailClass::Overloaded,
+                delay_ms: 4000,
+            },
+            ModelDelta::Retry {
+                attempt: 5,
+                class: FailClass::Overloaded,
+                delay_ms: 8000,
+            },
+        ]
+    );
+    assert!(start.elapsed() >= Duration::from_millis(15500));
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_failures_stop_after_three() {
+    let (sink, log) = delta_sink();
+    let src = CancelSource::new();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let calls2 = calls.clone();
+    let out: Result<u32, ModelError> = retry(&DEFAULT_RETRY, &src.token(), &sink, |n| {
+        let calls = calls2.clone();
+        async move {
+            calls.lock().unwrap().push(n);
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Err(failure(FailClass::Overloaded, &format!("o{n}"), None, true))
+        }
+    })
+    .await;
+    let err = out.unwrap_err();
+    assert_eq!(err.class, FailClass::Overloaded);
+    assert_eq!(err.message, "o3");
+    assert_eq!(*calls.lock().unwrap(), vec![1, 2, 3]);
+    assert_eq!(log.lock().unwrap().len(), 2);
 }
 
 #[tokio::test(start_paused = true)]

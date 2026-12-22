@@ -4425,10 +4425,64 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_331",
-          "given": "issue #331 写明的初始状态",
-          "when": "照 issue #331 里各条的测试逐条做",
-          "then": "issue #331 里各条测试写的断言全部成立"
+          "name": "anthropic_compact_shape",
+          "given": "真机环境里设了 ANTHROPIC_API_KEY；内置模型表里有 claude-sonnet-5-5；weather_tool() 是 get_weather 工具",
+          "when": "第一次用 Anthropic Provider 调 claude-sonnet-5-5（effort 是 Some(Low)，tools 带 weather_tool()，用户消息是 What is the weather in Paris and in Tokyo?），拿到工具调用；第二次不带工具，system 是 crates/agent-std/prompts/compact.md 的原文，messages 依次是第一问、renumber_calls 处理过的第一次回答、weather_results 的结果、最后一条内容是 Summarize the conversation above now, following your instructions. 的用户消息，再调 Anthropic Provider",
+          "then": "第二次调用返回 Ok，stop 是 StopReason::EndTurn，response_text 去掉首尾空白后不是空串"
+        },
+        {
+          "name": "deepseek_compact_shape",
+          "given": "真机环境里设了 DEEPSEEK_API_KEY；内置模型表里有 deepseek-flash；weather_tool() 是 get_weather 工具",
+          "when": "第一次用 OpenAiCompat Provider 调 deepseek-flash（tools 带 weather_tool()，用户消息是 What is the weather in Paris and in Tokyo?），拿到带思考块的工具调用；第二次不带工具，system 是 crates/agent-std/prompts/compact.md 的原文，messages 依次是第一问、renumber_calls 处理过的第一次回答、weather_results 的结果、最后一条内容是 Summarize the conversation above now, following your instructions. 的用户消息，再调 OpenAiCompat Provider",
+          "then": "第二次调用返回 Ok，stop 是 StopReason::EndTurn，response_text 去掉首尾空白后不是空串"
+        },
+        {
+          "name": "sent_tool_name_cases",
+          "given": "crates/agent-std/src/provider/shape.rs 的 sent_tool_name 可用",
+          "when": "依次对 read、a.b、x@y、读、空串、100 个 a 调用 sent_tool_name",
+          "then": "返回依次是 read、a_b、x_y、_、unknown_tool、64 个 a"
+        },
+        {
+          "name": "bad_tool_name_in_history_is_cleaned",
+          "given": "crates/agent-std/tests/provider_anthropic.rs 的假 Anthropic 模型服务器；请求的 tools 为空，历史是 Inbound{seq: 2, 文字 q}、Assistant{seq: 3} 里两个 ToolCall（id c3_0 名字 functions.read 参数 {\"path\":\"a.txt\"}，id c3_1 名字空串 参数 {\"path\":\"b.txt\"}），后面是两条对应的 ToolResult（c3_0 文字 a，c3_1 文字 b）",
+          "when": "用 Anthropic Provider 发这次请求，读服务器收到的请求体 messages",
+          "then": "两个 tool_use 的 name 依次是 functions_read 和 unknown_tool；id 仍是 c3_0、c3_1，input 仍是 {\"path\":\"a.txt\"}、{\"path\":\"b.txt\"}；两条 tool_result 的 tool_use_id、content、is_error 不变"
+        },
+        {
+          "name": "bad_tool_name_in_history_is_cleaned",
+          "given": "crates/agent-std/tests/provider_openai_compat.rs 的假 OpenAI 兼容模型服务器；请求的 system 和 tools 为空，历史是 Inbound{seq: 2, 文字 q}、Assistant{seq: 3} 里两个 ToolCall（id c3_0 名字 functions.read 参数 {\"path\":\"a.txt\"}，id c3_1 名字空串 参数 {\"path\":\"b.txt\"}），后面是两条对应的 ToolResult（c3_0 文字 a，c3_1 文字 b）",
+          "when": "用 OpenAiCompat Provider 发这次请求，读服务器收到的请求体 messages",
+          "then": "助手消息两个 tool_calls 的 function.name 依次是 functions_read 和 unknown_tool，id 仍是 c3_0、c3_1，function.arguments 仍是 {\"path\":\"a.txt\"}、{\"path\":\"b.txt\"}；两条 tool 消息的 tool_call_id 和 content 不变"
+        },
+        {
+          "name": "five_failures_then_ok",
+          "given": "暂停时钟的 tokio 测试，DEFAULT_RETRY，假的 attempt 前 5 次返回 Failure{class: Overloaded, message: o, retry_after_ms: None, retry: true}，第 6 次返回 Ok(7)",
+          "when": "调 retry(&DEFAULT_RETRY, &src.token(), &sink, attempt)",
+          "then": "返回 Ok(7)，attempt 依次收到 1、2、3、4、5、6，ModelDelta::Retry 的 delay_ms 依次是 500、1000、2000、4000、8000，总等待不少于 15500 毫秒"
+        },
+        {
+          "name": "slow_failures_stop_after_three",
+          "given": "暂停时钟的 tokio 测试，DEFAULT_RETRY，假的 attempt 每次先 tokio::time::sleep(30 秒) 再返回 Failure{class: Overloaded, message: o<n>, retry_after_ms: None, retry: true}",
+          "when": "调 retry(&DEFAULT_RETRY, &src.token(), &sink, attempt)",
+          "then": "一共只试了 3 次（attempt 收到 1、2、3），返回 Err(Overloaded)，message 是 o3，ModelDelta::Retry 有 2 条（attempt 1 和 2，delay_ms 是 500 和 1000）"
+        },
+        {
+          "name": "attempts_exhausted",
+          "given": "暂停时钟的 tokio 测试，DEFAULT_RETRY，假的 attempt 每次都返回 Failure{class: Overloaded, message: o<n>, retry_after_ms: None, retry: true}",
+          "when": "调 retry(&DEFAULT_RETRY, &src.token(), &sink, attempt)",
+          "then": "返回 Err(Overloaded)，message 是 o6，attempt 调了 6 次，ModelDelta::Retry 有 5 条（attempt 1 到 5，delay_ms 依次是 500、1000、2000、4000、8000）"
+        },
+        {
+          "name": "ten_processes_share_one_home",
+          "given": "临时目录的全局目录里有 models.toml（模型 fake 指向假模型服务器，脚本是 10 个一样的文字回答 ok）和 config.toml（model = fake），全局目录下还没有 sessions 目录；work 目录为空",
+          "when": "先同时 spawn 10 个 openagent -p hi 进程（不等待），全部起完以后逐个 wait_with_output；再跑 openagent sessions；再读每个 home/sessions/<id>.jsonl",
+          "then": "10 个进程退出码都是 0；openagent sessions 退出码 0 并列出 10 个不同的会话编号；每个日志文件的每一行都能解析成 JSON，事件 seq 从 1 开始连续递增；假模型服务器收到 10 个请求且 stop().assert_script_exactly_used() 通过"
+        },
+        {
+          "name": "deepseek_thinking_only_replay",
+          "given": "真机环境里设了 DEEPSEEK_API_KEY；内置模型表里有 deepseek-flash；请求 effort 是 None、tools 带 weather_tool()，历史是用户消息 What is 2+2?、只含一个 Thinking{text, sig: None, provider: deepseek-flash} 块的 Assistant 消息、用户消息 Reply with the single word: pong",
+          "when": "用 OpenAiCompat Provider 调 deepseek-flash",
+          "then": "调用返回 Ok"
         }
       ],
       "red_cmd": "cargo test -p agent-std -p agent-cli --test provider_shape --test provider_anthropic --test provider_openai_compat --test provider_retry --test run_oneshot",

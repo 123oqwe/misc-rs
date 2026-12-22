@@ -611,7 +611,7 @@ fn assistant_message(content: &[Block], replay_thinking: bool) -> Option<Value> 
                 tool_calls.push(json!({
                     "id": id.0.clone(),
                     "type": "function",
-                    "function": {"name": name.clone(), "arguments": arguments},
+                    "function": {"name": shape::sent_tool_name(name), "arguments": arguments},
                 }));
             }
             Block::Thinking { text, .. } if replay_thinking => thinking.push_str(text),

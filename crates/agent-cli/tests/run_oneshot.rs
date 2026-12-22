@@ -922,3 +922,58 @@ fn loopback_ignores_proxy_env() {
     assert_eq!(server.requests().len(), 1);
     server.stop().assert_script_exactly_used();
 }
+
+#[test]
+fn ten_processes_share_one_home() {
+    let (_tmp, env) = prepare("ten-processes-share-one-home");
+    let turn = text_turn("ok");
+    let server = FakeModelServer::start(vec![turn; 10]).expect("start server");
+    write_models(&env, &server);
+    write_config(&env, "fake");
+    assert!(
+        !env.home.join("sessions").exists(),
+        "sessions directory must not exist before the run"
+    );
+
+    let mut children: Vec<Child> = (0..10).map(|_| spawn_child(&env, &["-p", "hi"])).collect();
+    let mut outputs = Vec::new();
+    for child in children.drain(..) {
+        outputs.push(child.wait_with_output().expect("wait openagent"));
+    }
+    for (i, output) in outputs.iter().enumerate() {
+        let stderr = stderr_of(output);
+        assert_eq!(output.status.code(), Some(0), "process {i}: {stderr}");
+    }
+
+    let output = spawn(&env, &["sessions"]);
+    let stdout = stdout_of(&output);
+    let stderr = stderr_of(&output);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let ids: Vec<&str> = stdout
+        .lines()
+        .map(|line| line.split("  ").next().expect("session id"))
+        .collect();
+    assert_eq!(ids.len(), 10, "{stdout}");
+    let mut distinct = ids.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 10, "{stdout}");
+
+    for id in &ids {
+        let path = env.home.join("sessions").join(format!("{id}.jsonl"));
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let mut seqs: Vec<u64> = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            let value: Value = serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("{id} line {i} is not JSON: {line}: {e}"));
+            for event in value["events"].as_array().expect("events is an array") {
+                seqs.push(event["seq"].as_u64().expect("event.seq"));
+            }
+        }
+        let want: Vec<u64> = (1..=seqs.len() as u64).collect();
+        assert_eq!(seqs, want, "session {id} seq is not continuous from 1");
+    }
+    assert_eq!(server.requests().len(), 10);
+    server.stop().assert_script_exactly_used();
+}

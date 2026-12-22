@@ -4,7 +4,8 @@ use agent_runtime::{
 };
 use agent_std::provider::shape::{
     base64, every_assistant_has_thinking as has_thinking, image_fits,
-    origin_prefix as origin_prefix_of, replay_thinking, IMAGE_NOT_SENT, SUMMARY_PREFIX,
+    origin_prefix as origin_prefix_of, replay_thinking, sent_tool_name, IMAGE_NOT_SENT,
+    SUMMARY_PREFIX,
 };
 use std::collections::BTreeMap;
 
@@ -327,4 +328,16 @@ fn image_fits_and_texts() {
         "[An image was here but could not be sent to this model.]"
     );
     assert_eq!(SUMMARY_PREFIX, "Summary of the earlier conversation:");
+}
+
+#[test]
+fn sent_tool_name_cases() {
+    assert_eq!(sent_tool_name("read").as_ref(), "read");
+    assert_eq!(sent_tool_name("a.b").as_ref(), "a_b");
+    assert_eq!(sent_tool_name("x@y").as_ref(), "x_y");
+    assert_eq!(sent_tool_name("读").as_ref(), "_");
+    assert_eq!(sent_tool_name("").as_ref(), "unknown_tool");
+    let long = "a".repeat(100);
+    let want = "a".repeat(64);
+    assert_eq!(sent_tool_name(&long).as_ref(), want.as_str());
 }

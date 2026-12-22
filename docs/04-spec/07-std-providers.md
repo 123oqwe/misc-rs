@@ -522,6 +522,8 @@ pub fn scrub(message: &str, secrets: &[String]) -> String {
 
 ### 5.1 代码 {#retry-code}
 
+`DEFAULT_RETRY` 的 `max_attempts` 是 6，前 3 次尝试不看总时间，第 4 次起从第一次尝试开始算不满 60 秒才接着试（{#retry-rules} 第 4 条）；数字见 {#retry-numbers}。
+
 <!-- include: crates/agent-std/src/provider/retry.rs -->
 ```rust
 //! 重试（STD1）：在 Provider 里做，退避，认取消；重试完还不行才交给内核（T4）。
@@ -605,10 +607,12 @@ where
 
 | 项 | 值 | 出处 |
 |---|---|---|
-| `DEFAULT_RETRY.max_attempts` | 3（第一次加两次重试） | 两个 SDK 的 `DEFAULT_MAX_RETRIES = 2` |
+| `DEFAULT_RETRY.max_attempts` | 6（第一次加五次重试） | 这里定的：让断网或过载时多等一会儿（总共 15.5 秒）；两个 SDK 的 `DEFAULT_MAX_RETRIES = 2` |
 | `DEFAULT_RETRY.base_delay_ms` | 500 | 两个 SDK 的 `INITIAL_RETRY_DELAY = 0.5` |
 | `DEFAULT_RETRY.max_delay_ms` | 8000 | 两个 SDK 的 `MAX_RETRY_DELAY = 8.0` |
 | `MAX_RETRY_AFTER_MS` | 120000 | 这里定的：比它长的 `retry-after` 不认，改用退避（不让一次调用卡太久） |
+| `ALWAYS_ATTEMPTS` | 3 | 这里定的：前 3 次尝试不看总时间 |
+| `EXTRA_ATTEMPTS_WITHIN` | 60 秒 | 这里定的：第 4 次起，从第一次尝试开始算满这么久就不再试（等响应头的上限是 10 分钟，不加这条上限最坏等得翻倍） |
 
 两个 SDK 的常量在 https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/_constants.py 和 https://github.com/openai/openai-python/blob/main/src/openai/_constants.py 。SDK 的退避带随机抖动，这里不带（测试要能算出确切的数）。
 
@@ -620,8 +624,8 @@ where
 4. `retry(policy, cancel, sink, attempt)`：
    1. `n` 从 1 起。每次调 `attempt(n)` 之前先看 `cancel.is_cancelled()`：已取消 → 返回 `ModelError{class: Cancelled, message: "model call cancelled", usage: None}`，不调。
    2. `attempt(n)` 返回 `Ok(v)` → 返回 `Ok(v)`。
-   3. 返回 `Err(f)`：`f.retry && retryable(f.error.class) && n < policy.max_attempts` 才重试，否则返回 `Err(f.error)`。
-   4. 要重试：`d = policy.wait_ms(n, f.retry_after_ms)`；先 `sink.delta(ModelDelta::Retry{attempt: n, class: f.error.class, delay_ms: d})`；再 `select!` 等 `tokio::time::sleep(d 毫秒)` 和 `cancel.cancelled()`：先取消 → 返回 `Cancelled`（同第 1 步的信息）。睡完 `n += 1`，回到第 1 步。
+   3. 返回 `Err(f)`：`f.retry && retryable(f.error.class) && n < policy.max_attempts`，并且 `n < ALWAYS_ATTEMPTS`（前 3 次尝试不看总时间）或从第一次尝试开始算（`tokio::time::Instant`）不满 `EXTRA_ATTEMPTS_WITHIN`（60 秒）才重试，否则返回 `Err(f.error)`。
+   4. 要重试：`d = policy.wait_ms(n, f.retry_after_ms)`；先 `sink.delta(ModelDelta::Retry{attempt: n, class: f.error.class, delay_ms: d})`；再 `select!` 等 `tokio::time::sleep(d 毫秒)` 和 `cancel.cancelled()`：先取消 → 返回 `Cancelled`（同第 1 步的信息）。睡完再看一次：`n + 1 > ALWAYS_ATTEMPTS`（前 3 次尝试不受它挡）且从第一次尝试开始算已满 `EXTRA_ATTEMPTS_WITHIN`（60 秒）→ 返回 `Err(f.error)`，不再调 `attempt(n + 1)`（`retry-after` 让这一次等待跨过了期限时就这样停）。不然 `n += 1`，回到第 1 步。
 5. Provider 什么时候把 `Failure.retry` 置 `false`：
    - 服务器回了 `x-should-retry: false`；
    - 已经拿到 2xx 的响应头：之后的任何失败（流里的错误事件、空闲超时、连接中途断、没等到结束标记）都不重试。理由：增量可能已经交给了运行时、用量可能已经算钱；两个 SDK 也不重试流里的错误（https://platform.claude.com/docs/en/api/errors.md ）。不重试，所以失败的那次尝试的用量不会被下一次尝试覆盖或相加：返给调用方的错误自己带着流解析到那时的用量（{#sse-limit}、{#usage-steps}）。
@@ -953,6 +957,8 @@ Summary of the earlier conversation:
 
 ### 7.6 代码 {#shape-code}
 
+`shape::sent_tool_name(name)`：历史里的工具名发出去之前的样子。不是 ASCII 字母、数字、`_`、`-` 的字符各换成一个 `_`，再截到 64 字节，空名字换成 `unknown_tool`；合规的原样返回。限制和 `crates/agent-runtime/src/assemble.rs` 的 `valid_tool_name` 一样，所以真的工具名一个都不会变。日志里仍存原名，给模型看的 `unknown tool: <名字>` 也不变。
+
 <!-- include: crates/agent-std/src/provider/shape.rs -->
 ```rust
 //! 两种协议共用的整形（第 4.5 节第 5 步、D7、VW2）：思考块回放、来源标注、摘要、图片能不能发、base64。纯函数，不碰网络。
@@ -1131,7 +1137,7 @@ impl Provider for Anthropic {
 |---|---|---|
 | `Text{text}` | `{"type":"text","text":text}`；`text` 是空串的不发 | 同左 |
 | `Image{blob}` | 能发（{#images}）→ `{"type":"image","source":{"type":"base64","media_type":info.media_type,"data":base64}}`（`info` 是 {#images} 第 4 步 `image_info` 的结果）；不能发 → `{"type":"text","text":IMAGE_NOT_SENT}` | 换成 `{"type":"text","text":IMAGE_NOT_SENT}` |
-| `ToolCall{id, name, args}` | 不发 | `{"type":"tool_use","id":id,"name":name,"input":args}`（`raw` 有值时 `args` 已经是 `{}`，照发 `{}`） |
+| `ToolCall{id, name, args}` | 不发 | `{"type":"tool_use","id":id,"name":sent_tool_name(name),"input":args}`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`；`raw` 有值时 `args` 已经是 `{}`，照发 `{}`） |
 | `Thinking`、`Opaque` | 不发 | 见 {#thinking-vendors} |
 | `Ref`、`Gone` | 不发（运行时在`docs/02-architecture.md` 第 4.5 节第 4 步已经换成文字） | 不发 |
 | `Unknown` | 不发 | 不发 |
@@ -1388,7 +1394,7 @@ impl Provider for OpenAiCompat {
 | `ToolResult{call, content}` | `{"role": "tool", "tool_call_id": call, "content": <文字>}` |
 
 - 用户一侧的“内容”：没有能发的图片时是一个字符串，各段文字用 `"\n\n"` 连起来；有能发的图片时是数组，文字段 `{"type": "text", "text": ..}`、图片 `{"type": "image_url", "image_url": {"url": "data:<media_type>;base64,<base64>"}}`，按块的顺序。发不出去的图片是一段文字 `IMAGE_NOT_SENT`。
-- 助手消息：`content` 是所有 `Text` 用 `"\n\n"` 连起来，一个都没有时是 `null`；`tool_calls` 是 `[{"id": id, "type": "function", "function": {"name": name, "arguments": <args 序列化成紧凑的 JSON 串>}}]`，没有工具调用时不写这个键；`reasoning_content` 见上。`content` 是 `null`、没有 `tool_calls`、没有 `reasoning_content` 的助手消息不发。助手消息里的 `Image` 换成一段 `IMAGE_NOT_SENT` 文字。
+- 助手消息：`content` 是所有 `Text` 用 `"\n\n"` 连起来，一个都没有时是 `null`；`tool_calls` 是 `[{"id": id, "type": "function", "function": {"name": sent_tool_name(name), "arguments": <args 序列化成紧凑的 JSON 串>}}]`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`），没有工具调用时不写这个键；`reasoning_content` 见上。`content` 是 `null`、没有 `tool_calls`、没有 `reasoning_content` 的助手消息不发。助手消息里的 `Image` 换成一段 `IMAGE_NOT_SENT` 文字。
 - 工具结果：`Text` 用 `"\n\n"` 连起来，`Image` 换成 `IMAGE_NOT_SENT`，没有内容是空串。协议里没有 `is_error`；非 `Ok` 的四种状态，运行时已经在最前面加了固定的话（`docs/02-architecture.md` 第 4.5 节第 4 步）。
 - 相邻的同角色消息不合并（OpenAI 兼容的服务收连续的 `user` 消息）。
 - `Ref`、`Gone`、`Unknown` 不发；`Thinking`、`Opaque` 只按上面的 `reasoning_content` 用。
