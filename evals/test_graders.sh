@@ -211,4 +211,99 @@ else
   echo "timeout not found: skipping the run.sh timeout fake-agent case"
 fi
 
+fake_agent_case "outside-paths" "printf 'Hello, world!\\n' > hello.txt
+printf 'x\\n' > extra.py
+mkdir -p __pycache__ && printf 'x\\n' > __pycache__/a.pyc" 600 \
+  "create-hello 1/1" "total 1/1" '{"exit": 0, "check": "pass", "timed_out": false, "outside_changes": 1, "outside_paths": ["added extra.py"]}'
+
+fake_pi_case() {
+  tmp=$(mktemp -d)
+  mkdir -p "$tmp/evals/basic"
+  cp "$root/evals/run.sh" "$tmp/evals/run.sh"
+  cp "$root/evals/allowed_changes.txt" "$tmp/evals/allowed_changes.txt"
+  cp -R "$root/evals/basic/create-hello" "$tmp/evals/basic/create-hello"
+  fake="$tmp/fake-pi"
+  cat > "$fake" <<'SH'
+#!/bin/sh
+dir=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--session-dir" ]; then
+    dir=$2
+    shift 2
+    continue
+  fi
+  shift
+done
+printf 'Hello, world!\n' > hello.txt
+mkdir -p "$dir"
+printf '%s\n' '{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash","arguments":{}}],"usage":{"input":100,"output":10,"cost":{"total":0.0001}}}}' > "$dir/s.jsonl"
+printf '%s\n' '{"type":"message","message":{"role":"assistant","content":[],"usage":{"input":200,"output":20,"cost":{"total":0.0002}}}}' >> "$dir/s.jsonl"
+SH
+  chmod +x "$fake"
+  EVAL_AGENT=pi EVAL_RUNS=1 PI="$fake" EVAL_OUT="$tmp/out.jsonl" \
+    sh "$tmp/evals/run.sh" basic > "$tmp/stdout.txt" 2> "$tmp/stderr.txt"
+  if ! check_json "$tmp/out.jsonl" '{"check": "pass", "model_calls": 2, "tool_calls": 1, "input_tokens": 300, "output_tokens": 30, "cost_micros": 300, "provider_error": null}'; then
+    echo "run.sh fake pi: JSONL fields mismatch"
+    fail=1
+  fi
+  rm -rf "$tmp"
+}
+fake_pi_case
+
+tmp=$(mktemp -d)
+mkdir -p "$tmp/evals/basic"
+cp "$root/evals/run.sh" "$tmp/evals/run.sh"
+cp "$root/evals/allowed_changes.txt" "$tmp/evals/allowed_changes.txt"
+cp -R "$root/evals/basic/create-hello" "$tmp/evals/basic/create-hello"
+fake="$tmp/fake-agent"
+cat > "$fake" <<'SH'
+#!/bin/sh
+printf 'Hello, world!\n' > hello.txt
+mkdir -p "$OPEN_AGENT_HOME/sessions"
+printf '%s\n' '{"events":[]}' > "$OPEN_AGENT_HOME/sessions/a.jsonl"
+SH
+chmod +x "$fake"
+trace="$tmp/trace"
+EVAL_TRACE="$trace" EVAL_AGENT=openagent EVAL_RUNS=1 OPENAGENT="$fake" \
+  EVAL_OUT="$tmp/out.jsonl" sh "$tmp/evals/run.sh" basic > "$tmp/stdout.txt" 2> "$tmp/stderr.txt"
+if ! check_json "$tmp/out.jsonl" '{"check": "pass"}'; then
+  echo "run.sh trace: JSONL fields mismatch"
+  fail=1
+fi
+if [ ! -f "$trace/create-hello/openagent-1/sessions/a.jsonl" ]; then
+  echo "run.sh trace: passing run session log not copied to $trace/create-hello/openagent-1/sessions/a.jsonl"
+  fail=1
+fi
+if find "$trace" -type f -name agent.out | grep -q .; then
+  echo "run.sh trace: agent.out must not be copied"
+  fail=1
+fi
+rm -rf "$tmp"
+
+tmp=$(mktemp -d)
+mkdir -p "$tmp/evals/basic"
+cp "$root/evals/run.sh" "$tmp/evals/run.sh"
+cp "$root/evals/allowed_changes.txt" "$tmp/evals/allowed_changes.txt"
+cp -R "$root/evals/basic/create-hello" "$tmp/evals/basic/create-hello"
+called="$tmp/called"
+fake="$tmp/fake-agent"
+printf '#!/bin/sh\n: > "%s"\n' "$called" > "$fake"
+chmod +x "$fake"
+rc=0
+EVAL_SYSTEM_PROMPT="$tmp/missing.md" EVAL_AGENT=openagent EVAL_RUNS=1 OPENAGENT="$fake" \
+  EVAL_OUT="$tmp/out.jsonl" sh "$tmp/evals/run.sh" basic > "$tmp/stdout.txt" 2> "$tmp/stderr.txt" || rc=$?
+if [ "$rc" -ne 2 ]; then
+  echo "run.sh missing system prompt: expected exit 2, got $rc"
+  fail=1
+fi
+if [ -f "$tmp/out.jsonl" ] && grep -q . "$tmp/out.jsonl"; then
+  echo "run.sh missing system prompt: expected no result rows"
+  fail=1
+fi
+if [ -e "$called" ]; then
+  echo "run.sh missing system prompt: fake agent was called"
+  fail=1
+fi
+rm -rf "$tmp"
+
 exit "$fail"

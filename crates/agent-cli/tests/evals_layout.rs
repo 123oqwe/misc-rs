@@ -317,6 +317,7 @@ fn run_sh_writes_jsonl_fields() {
         r#""output_tokens""#,
         r#""provider_error""#,
         r#""outside_changes""#,
+        r#""outside_paths""#,
     ] {
         assert!(text.contains(needle), "run.sh missing {needle}");
     }
@@ -326,8 +327,13 @@ fn run_sh_writes_jsonl_fields() {
 fn allowed_changes_lists_every_task() {
     let text = read_stripped(&evals_root().join("allowed_changes.txt"));
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 20);
-    for (line, task) in lines.iter().zip(TASKS) {
+    assert_eq!(lines.len(), 32);
+    for (line, task) in lines.iter().take(20).zip(TASKS) {
+        let mut words = line.split_whitespace();
+        assert_eq!(words.next(), Some(task), "first word of {line:?}");
+        assert!(words.next().is_some(), "line {line:?} has no file");
+    }
+    for (line, task) in lines.iter().skip(20).zip(SCENARIOS) {
         let mut words = line.split_whitespace();
         assert_eq!(words.next(), Some(task), "first word of {line:?}");
         assert!(words.next().is_some(), "line {line:?} has no file");
