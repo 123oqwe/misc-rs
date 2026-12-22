@@ -62,7 +62,7 @@ impl OpenAiStream {
 
     /// 没有 `index` 的工具调用分片按 `id` 定序号：非空 `id` 和已有调用相同就归它；没见过就新开，编号是现有最大编号加 1；
     /// 没有 `id` 或是空串就归编号最大的调用；一个都没有时新开第 0 个。
-    fn call_index(&self, call: &Value) -> u64 {
+    fn call_index(&self, call: &Value) -> Option<u64> {
         let id = call
             .get("id")
             .and_then(Value::as_str)
@@ -73,10 +73,14 @@ impl OpenAiStream {
                 .iter()
                 .find(|(_, partial)| partial.id.as_deref() == Some(id))
             {
-                Some((index, _)) => *index,
-                None => self.calls.keys().next_back().map_or(0, |max| *max + 1),
+                Some((index, _)) => Some(*index),
+                None => self
+                    .calls
+                    .keys()
+                    .next_back()
+                    .map_or(Some(0), |max| max.checked_add(1)),
             },
-            None => self.calls.keys().next_back().copied().unwrap_or(0),
+            None => Some(self.calls.keys().next_back().copied().unwrap_or(0)),
         }
     }
 
@@ -159,10 +163,19 @@ impl OpenAiStream {
                 }
                 if let Some(tool_calls) = delta.get("tool_calls").and_then(Value::as_array) {
                     for call in tool_calls {
-                        let index = call
+                        let index = match call
                             .get("index")
                             .and_then(Value::as_u64)
-                            .unwrap_or_else(|| self.call_index(call));
+                            .or_else(|| self.call_index(call))
+                        {
+                            Some(index) => index,
+                            None => {
+                                return Err(self.error(
+                                    FailClass::Transient,
+                                    "tool call index overflowed".to_string(),
+                                ));
+                            }
+                        };
                         let partial = self.calls.entry(index).or_insert_with(|| PartialCall {
                             id: None,
                             name: None,

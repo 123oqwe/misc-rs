@@ -362,7 +362,14 @@ fn add_project_ro_root(ro_roots: &mut Vec<PathBuf>, project: &Path, name: &str) 
     let candidate = project.join(name);
     let real = match agent_runtime::os::real_path(&candidate) {
         Ok(real) if real.is_dir() => real,
-        _ => real_project.join(name),
+        Ok(_) => real_project.join(name),
+        Err(_) => {
+            if matches!(std::fs::symlink_metadata(&candidate), Ok(meta) if meta.file_type().is_symlink())
+            {
+                return;
+            }
+            real_project.join(name)
+        }
     };
     if !ro_roots.contains(&real) {
         ro_roots.push(real);

@@ -121,16 +121,22 @@ async fn fifo_probe_does_not_hang() {
     let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
     let mut handle = tokio::spawn(async move {
         let source = CancelSource::new();
-        env.exec(
-            shell_spec(
-                r#"echo "$__oa_cwd_file" > name.txt; trap - EXIT; rm -f "$__oa_cwd_file"; mkfifo "$__oa_cwd_file""#,
-            ),
-            sink,
-            source.token(),
-        )
-        .await
+        let first = env
+            .exec(
+                shell_spec(
+                    r#"echo "$__oa_cwd_file" > name.txt; trap - EXIT; rm -f "$__oa_cwd_file"; mkfifo "$__oa_cwd_file""#,
+                ),
+                sink,
+                source.token(),
+            )
+            .await;
+        let (sink2, mut rx2) = OutputSink::channel(64);
+        let drain2 = tokio::spawn(async move { while rx2.recv().await.is_some() {} });
+        let pwd = env.exec(shell_spec("pwd"), sink2, source.token()).await;
+        drain2.await.expect("drain the output");
+        (first, pwd)
     });
-    let result = match tokio::time::timeout(Duration::from_secs(30), &mut handle).await {
+    let (result, pwd) = match tokio::time::timeout(Duration::from_secs(30), &mut handle).await {
         Ok(joined) => joined.expect("the exec task does not panic"),
         Err(_) => {
             if let Ok(text) = fs::read_to_string(root.join("name.txt")) {
@@ -156,8 +162,7 @@ async fn fifo_probe_does_not_hang() {
         "the FIFO probe file is removed"
     );
 
-    let next = layout.env();
-    let pwd = run(&next, shell_spec("pwd")).await;
+    let pwd = pwd.expect("pwd succeeds");
     assert_eq!(pwd.code, Some(0));
     let printed = String::from_utf8_lossy(&pwd.output.head)
         .replace('\r', "")
