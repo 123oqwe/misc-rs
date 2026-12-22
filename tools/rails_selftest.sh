@@ -95,7 +95,12 @@ new_worktree
 printf 'use std::env::{\n    set_var,\n};\n' >>"$wt/crates/agent-std/src/env/local.rs"
 check set_var_imported_multiline 1 "violation [no-set-var]"
 
-# 10. 干净副本全过。
+# 10. 块注释里提到 set_var 不算违反。
+new_worktree
+printf '%s\n' '/* set_var is forbidden in crates/ */' >>"$wt/crates/agent-std/src/env/local.rs"
+check set_var_in_block_comment_ok 0 "check_rails: all checks passed"
+
+# 11. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"
 

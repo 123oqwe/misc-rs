@@ -4269,6 +4269,12 @@
           "then": "退出码 1，输出里有 violation [no-set-var]"
         },
         {
+          "name": "set_var_in_block_comment_ok",
+          "given": "tools/rails_selftest.sh 在 HEAD 的临时 worktree 里往 crates/agent-std/src/env/local.rs 末尾加一行 /* set_var is forbidden in crates/ */",
+          "when": "在 worktree 里跑 sh tools/check_rails.sh",
+          "then": "退出码 0，输出里有 check_rails: all checks passed"
+        },
+        {
           "name": "set_var_imported_multiline",
           "given": "tools/rails_selftest.sh 在 HEAD 的临时 worktree 里往 crates/agent-std/src/env/local.rs 末尾追加三行 use std::env::{ / set_var, / };",
           "when": "在 worktree 里跑 sh tools/check_rails.sh",
