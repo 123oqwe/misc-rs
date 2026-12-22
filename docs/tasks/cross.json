@@ -4193,10 +4193,40 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_325",
-          "given": "issue #325 写明的初始状态",
-          "when": "照 issue #325 的「测试」一节逐条做",
-          "then": "issue #325 的「测试」一节写的断言全部成立"
+          "name": "file_over_limit_is_refused",
+          "given": "MemEnv 根目录 /work 里的 a.txt 内容是 17 个字节 0123456789abcdefg，EditTool::new(\"desc\".into(), 16) 的上限是 16 字节",
+          "when": "用 edits [{\"oldText\":\"a\",\"newText\":\"b\"}] 调用 edit 工具的 run，路径 a.txt",
+          "then": "返回 Error，文字逐字是 file is too large to edit: a.txt is 17 bytes and the limit is 16 bytes; use bash to change it, for example with sed；a.txt 的字节仍是 0123456789abcdefg，没有被改"
+        },
+        {
+          "name": "file_at_limit_is_edited",
+          "given": "MemEnv 根目录 /work 里的 a.txt 内容正好 16 个字节 0123456789abcdef，EditTool::new(\"desc\".into(), 16) 的上限是 16 字节",
+          "when": "用 edits [{\"oldText\":\"abc\",\"newText\":\"XYZ\"}] 调用 edit 工具的 run，路径 a.txt",
+          "then": "返回 Ok，文字是 Successfully replaced 1 block(s) in a.txt.；a.txt 的字节变成 0123456789XYZdef"
+        },
+        {
+          "name": "approval_prompt_escapes_bidi",
+          "given": "approval_prompt 的 call 是 c3_0，工具名是 write，reason 是 write needs approval，args 是 {\"path\":\"a\\u{202e}b\\u{2066}c\"}",
+          "when": "调用 approval_prompt，检查返回的文字",
+          "then": "返回的文字里没有 U+202E 和 U+2066 这两个字符，并且含有转义后的文字 \\u{202e} 和 \\u{2066}"
+        },
+        {
+          "name": "emoji_zwj_is_kept",
+          "given": "approval_prompt 的 call 是 c3_0，工具名是 write，reason 是 write needs approval，args 的 path 是带零宽连接符 U+200D 的表情 👨‍👩‍👧",
+          "when": "调用 approval_prompt，检查返回的文字",
+          "then": "返回的文字原样包含 👨‍👩‍👧，没有把 U+200D 转义成 \\u{200d}"
+        },
+        {
+          "name": "settled_clears_shown_prefix",
+          "given": "新建一个 HumanPrinter，依次交给它 4 条更新：ModelDelta(text=\"par\", thinking=false)、Settled{status: Idle}、ModelDelta(text=\"hello\", thinking=false)、AssistantMessage(content=[Text{text:\"hello\"}])",
+          "when": "把 4 条更新依次交给 HumanPrinter::print，把每次返回的 Some 文字按顺序拼成屏幕文字",
+          "then": "屏幕文字里 hello 只出现 1 次，并且不含 [full text]"
+        },
+        {
+          "name": "dropped_put_does_not_undercount",
+          "given": "单块上限 100、每会话总量上限 20 的 JsonlStore，每轮新建一个会话；n 从 1 往上加，对第 1 块 10 字节内容手工轮询 put_blob 返回的 future n 次后丢掉",
+          "when": "丢掉第 1 块的 future 以后，接着对同一个会话依次 put_blob 第 2 块 10 字节和第 3 块 10 字节；n 一直加到某一次 future 自己完成为止",
+          "then": "每个被丢掉的 n 之后，磁盘上该会话内容块目录里按 hash 命名文件的总字节数都不超过 20；最后 put_blob 确实能自己完成"
         }
       ],
       "red_cmd": "cargo test -p agent-std -p agent-cli --test tools_edit --test store_blobs --test print",

@@ -2,11 +2,15 @@
 //! （`08-std-store-env.md#blobs`）。
 
 use std::fs;
+use std::future::Future;
 use std::path::PathBuf;
+use std::task::{Context, Poll};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_runtime::os;
-use agent_runtime::{BlobMeta, BlobRead, BlobRef, GoneReason, SessionId, Store, StoreError};
+use agent_runtime::{
+    is_blob_hash, BlobMeta, BlobRead, BlobRef, GoneReason, SessionId, Store, StoreError,
+};
 use agent_std::store::jsonl::JsonlStore;
 use agent_std::store::jsonl_line::{blob_dir, sha256_hex};
 
@@ -357,4 +361,64 @@ async fn put_check_order() {
         ),
         "missing session is checked before the single-blob limit"
     );
+}
+
+fn stored_bytes(dir: &std::path::Path, id: &SessionId) -> u64 {
+    let Ok(entries) = fs::read_dir(blob_dir(dir, id)) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str()?;
+            if !is_blob_hash(name) {
+                return None;
+            }
+            Some(entry.metadata().ok()?.len())
+        })
+        .sum()
+}
+
+#[tokio::test]
+async fn dropped_put_does_not_undercount() {
+    const LIMIT: u64 = 20;
+    let first = b"0123456789";
+    let second = b"abcdefghij";
+    let third = b"klmnopqrst";
+    let mut completed = false;
+    for n in 1..=64 {
+        let temp = TempDir::new(&format!("dropped-put-{n}"));
+        let dir = os::real_path(&temp.path).expect("resolve the temporary directory");
+        let store = JsonlStore::new(dir.clone(), 100, LIMIT);
+        let sid = SessionId("s1".to_string());
+        store.create(&sid).await.expect("create s1");
+        let mut future = Box::pin(store.put_blob(&sid, first, meta()));
+        let mut ready = None;
+        for _ in 0..n {
+            let mut cx = Context::from_waker(std::task::Waker::noop());
+            if let Poll::Ready(result) = future.as_mut().poll(&mut cx) {
+                ready = Some(result);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        if let Some(result) = ready {
+            result.expect("the first blob eventually completes");
+            completed = true;
+            break;
+        }
+        drop(future);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        store
+            .put_blob(&sid, second, meta())
+            .await
+            .expect("the second blob fits the quota");
+        let _ = store.put_blob(&sid, third, meta()).await;
+        assert!(
+            stored_bytes(&dir, &sid) <= LIMIT,
+            "n={n}: stored bytes must not exceed the quota of {LIMIT}"
+        );
+    }
+    assert!(completed, "put_blob must complete within 64 polls");
 }

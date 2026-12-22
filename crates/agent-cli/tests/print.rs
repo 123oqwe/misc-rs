@@ -651,3 +651,57 @@ fn mismatched_prefix_prints_all_again() {
         "{screen:?}"
     );
 }
+
+#[test]
+fn approval_prompt_escapes_bidi() {
+    let text = approval_prompt(
+        &call("c3_0"),
+        "write",
+        &json!({"path": "a\u{202e}b\u{2066}c"}),
+        "write needs approval",
+    );
+    assert!(
+        !text.contains('\u{202e}'),
+        "bidi control reached the prompt: {text:?}"
+    );
+    assert!(
+        !text.contains('\u{2066}'),
+        "bidi control reached the prompt: {text:?}"
+    );
+    assert!(text.contains("\\u{202e}"), "{text:?}");
+    assert!(text.contains("\\u{2066}"), "{text:?}");
+}
+
+#[test]
+fn emoji_zwj_is_kept() {
+    let emoji = "👨\u{200d}👩\u{200d}👧";
+    let text = approval_prompt(
+        &call("c3_0"),
+        "write",
+        &json!({"path": emoji}),
+        "write needs approval",
+    );
+    assert!(
+        text.contains(emoji),
+        "the emoji should be kept as is: {text:?}"
+    );
+    assert!(!text.contains("\\u{200d}"), "{text:?}");
+}
+
+#[test]
+fn settled_clears_shown_prefix() {
+    let mut printer = HumanPrinter::new();
+    let screen = printed(
+        &mut printer,
+        &[
+            delta("par"),
+            Update::Settled {
+                status: Status::Idle,
+            },
+            delta("hello"),
+            assistant_text("hello"),
+        ],
+    );
+    assert_eq!(screen.matches("hello").count(), 1, "{screen:?}");
+    assert!(!screen.contains("[full text]"), "{screen:?}");
+}

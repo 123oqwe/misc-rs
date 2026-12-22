@@ -490,7 +490,7 @@ async fn edit_directory_rejected() {
     let env = mem_env();
     let ctx = mem_ctx(env.clone());
     env.insert_file("dir/file.txt", b"abc".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     let outcome = tool
         .run(
             ctx,
@@ -514,7 +514,7 @@ async fn edit_adjacent_blocks_allowed() {
     let env = mem_env();
     let ctx = mem_ctx(env.clone());
     env.insert_file("a.txt", b"abcd".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     let outcome = tool
         .run(
             ctx,
@@ -538,7 +538,7 @@ async fn edit_leading_newline_lf_kept() {
     let env = mem_env();
     let ctx = mem_ctx(env.clone());
     env.insert_file("a.txt", b"\nabc".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     let outcome = tool
         .run(
             ctx,

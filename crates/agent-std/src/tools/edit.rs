@@ -10,12 +10,20 @@ use agent_runtime::{
 /// edit 工具（STD4）：`inspect` 报 `Exclusive` / `LocalWrite` 加路径（Phase 2 改报 `Keyed{key=路径}`，P2-4）。
 pub struct EditTool {
     description: String,
+    #[allow(
+        dead_code,
+        reason = "红提交只加 read_max_bytes 参数，大小上限检查在修复提交里实现"
+    )]
+    _read_max_bytes: u64,
 }
 
 impl EditTool {
-    /// 新建；`description` 是提示词表里这个工具的说明（5.2、G3）。
-    pub fn new(description: String) -> EditTool {
-        EditTool { description }
+    /// 新建；`description` 是提示词表里这个工具的说明（5.2、G3）；`read_max_bytes` 是 `[limits] read_max_bytes`，比这大的文件直接返回 `Error`（G14、SEC12）。
+    pub fn new(description: String, read_max_bytes: u64) -> EditTool {
+        EditTool {
+            description,
+            _read_max_bytes: read_max_bytes,
+        }
     }
 }
 
