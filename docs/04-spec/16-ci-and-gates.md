@@ -2,7 +2,7 @@
 
 结论：
 - CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 14 个作业，其中 13 个是必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows。
-- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}），`evals-scenarios` 用真模型跑一遍 12 道 `scenarios` 题并把成绩表和失败时留下的 openagent 目录上传；见 {#ci-nightly} 后的手动工作流说明。
+- 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}），`evals-scenarios` 用真模型跑一遍 12 道 `scenarios` 题，成绩表写进该次运行的 Summary，结果 JSONL 和失败时留下的 openagent 目录作为 artifact 上传；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。

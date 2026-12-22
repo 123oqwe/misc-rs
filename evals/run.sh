@@ -317,9 +317,11 @@ for dir in "$suite_dir"/*/; do
     fi
     if [ -n "$keep" ] && [ "$one_agent" = openagent ] && [ "$run_pass" -eq 0 ]; then
       dest="$keep/$name-$run_no"
-      mkdir -p "$dest/work" "$dest/home"
-      cp -R "$work/." "$dest/work/"
-      cp -R "$home/." "$dest/home/"
+      if ! rm -rf "$dest" || ! mkdir -p "$dest/work" "$dest/home" \
+        || ! cp -R "$work/." "$dest/work/" || ! cp -R "$home/." "$dest/home/"; then
+        echo "cannot save the failed run to $dest" >&2
+        exit 1
+      fi
     fi
     rm -rf "$work" "$home"
   done

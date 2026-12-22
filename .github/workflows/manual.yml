@@ -166,7 +166,7 @@ jobs:
               sys.exit(1)
           PY
       - name: upload results
-        if: always() && steps.key_scan.outcome != 'failure'
+        if: always() && steps.key_scan.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: evals-scenarios
