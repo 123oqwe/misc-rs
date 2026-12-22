@@ -270,13 +270,7 @@ async fn long_cwd_falls_back_to_root() {
         !first.timed_out && !first.cancelled,
         "the first command finishes"
     );
-    if !cfg!(windows) {
-        assert_eq!(
-            first.code,
-            Some(0),
-            "cd into the long directory succeeds on Unix"
-        );
-    }
+    assert_eq!(first.code, Some(0), "cd into the long directory succeeds");
 
     let second = run(&env, shell_spec("pwd"))
         .await
