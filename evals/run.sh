@@ -5,6 +5,9 @@
 # like "openagent pi" (run them alternately, one group of output per agent).
 # EVAL_MODEL (default deepseek-flash), EVAL_RUNS (default 3), EVAL_TIMEOUT in seconds (default 600),
 # OPENAGENT (default openagent), PI (default pi), EVAL_OUT (default evals-results.jsonl).
+# EVAL_KEEP (optional directory): for openagent runs that did not pass, copy the work and home
+# directories to $EVAL_KEEP/<task>-<run>/ before deleting them. pi runs are never kept (its command
+# line sees the key). When EVAL_KEEP is unset nothing changes.
 # The model key comes from DEEPSEEK_API_KEY.
 # report.py --gate is for the basic suite only; the scenarios suite only has a scores table
 # (scenarios skips pi on multi-turn-constraint, so the run counts differ).
@@ -32,6 +35,7 @@ limit=${EVAL_TIMEOUT:-600}
 openagent=${OPENAGENT:-openagent}
 pi=${PI:-pi}
 out=${EVAL_OUT:-evals-results.jsonl}
+keep=${EVAL_KEEP:-}
 
 count=0
 for name in $agent; do
@@ -310,6 +314,12 @@ for dir in "$suite_dir"/*/; do
       fi
     else
       ok=$((ok + run_pass))
+    fi
+    if [ -n "$keep" ] && [ "$one_agent" = openagent ] && [ "$run_pass" -eq 0 ]; then
+      dest="$keep/$name-$run_no"
+      mkdir -p "$dest/work" "$dest/home"
+      cp -R "$work/." "$dest/work/"
+      cp -R "$home/." "$dest/home/"
     fi
     rm -rf "$work" "$home"
   done
