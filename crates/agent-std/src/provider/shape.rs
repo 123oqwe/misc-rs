@@ -1,5 +1,7 @@
 //! 两种协议共用的整形（第 4.5 节第 5 步、D7、VW2）：思考块回放、来源标注、摘要、图片能不能发、base64。纯函数，不碰网络。
 
+use std::borrow::Cow;
+
 use agent_runtime::{BlobRef, Block, Json, ModelEntry, ModelMessage, Origin, ThinkingReplay};
 
 /// 工具参数进事件之前最多嵌套这么多层。
@@ -123,6 +125,33 @@ pub fn every_assistant_has_thinking(messages: &[ModelMessage]) -> bool {
             .any(|block| matches!(block, Block::Thinking { .. })),
         _other => true,
     })
+}
+
+/// 历史里的工具名发出去之前的样子：不是 ASCII 字母、数字、`_`、`-` 的字符各换成一个 `_`，
+/// 再截到 64 字节，空名字换成 `unknown_tool`。合规的原样返回。
+pub fn sent_tool_name(name: &str) -> Cow<'_, str> {
+    if name.is_empty() {
+        return Cow::Borrowed("unknown_tool");
+    }
+    if name.len() <= 64
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Cow::Borrowed(name);
+    }
+    let mut cleaned: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    cleaned.truncate(64);
+    Cow::Owned(cleaned)
 }
 
 /// `Inbound` 的来源标注（VW2）；不加是 `None`。

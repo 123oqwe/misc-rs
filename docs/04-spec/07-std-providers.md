@@ -953,6 +953,8 @@ Summary of the earlier conversation:
 
 ### 7.6 代码 {#shape-code}
 
+`shape::sent_tool_name(name)`：历史里的工具名发出去之前的样子。不是 ASCII 字母、数字、`_`、`-` 的字符各换成一个 `_`，再截到 64 字节，空名字换成 `unknown_tool`；合规的原样返回。限制和 `crates/agent-runtime/src/assemble.rs` 的 `valid_tool_name` 一样，所以真的工具名一个都不会变。日志里仍存原名，给模型看的 `unknown tool: <名字>` 也不变。
+
 <!-- include: crates/agent-std/src/provider/shape.rs -->
 ```rust
 //! 两种协议共用的整形（第 4.5 节第 5 步、D7、VW2）：思考块回放、来源标注、摘要、图片能不能发、base64。纯函数，不碰网络。
@@ -1131,7 +1133,7 @@ impl Provider for Anthropic {
 |---|---|---|
 | `Text{text}` | `{"type":"text","text":text}`；`text` 是空串的不发 | 同左 |
 | `Image{blob}` | 能发（{#images}）→ `{"type":"image","source":{"type":"base64","media_type":info.media_type,"data":base64}}`（`info` 是 {#images} 第 4 步 `image_info` 的结果）；不能发 → `{"type":"text","text":IMAGE_NOT_SENT}` | 换成 `{"type":"text","text":IMAGE_NOT_SENT}` |
-| `ToolCall{id, name, args}` | 不发 | `{"type":"tool_use","id":id,"name":name,"input":args}`（`raw` 有值时 `args` 已经是 `{}`，照发 `{}`） |
+| `ToolCall{id, name, args}` | 不发 | `{"type":"tool_use","id":id,"name":sent_tool_name(name),"input":args}`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`；`raw` 有值时 `args` 已经是 `{}`，照发 `{}`） |
 | `Thinking`、`Opaque` | 不发 | 见 {#thinking-vendors} |
 | `Ref`、`Gone` | 不发（运行时在`docs/02-architecture.md` 第 4.5 节第 4 步已经换成文字） | 不发 |
 | `Unknown` | 不发 | 不发 |
@@ -1388,7 +1390,7 @@ impl Provider for OpenAiCompat {
 | `ToolResult{call, content}` | `{"role": "tool", "tool_call_id": call, "content": <文字>}` |
 
 - 用户一侧的“内容”：没有能发的图片时是一个字符串，各段文字用 `"\n\n"` 连起来；有能发的图片时是数组，文字段 `{"type": "text", "text": ..}`、图片 `{"type": "image_url", "image_url": {"url": "data:<media_type>;base64,<base64>"}}`，按块的顺序。发不出去的图片是一段文字 `IMAGE_NOT_SENT`。
-- 助手消息：`content` 是所有 `Text` 用 `"\n\n"` 连起来，一个都没有时是 `null`；`tool_calls` 是 `[{"id": id, "type": "function", "function": {"name": name, "arguments": <args 序列化成紧凑的 JSON 串>}}]`，没有工具调用时不写这个键；`reasoning_content` 见上。`content` 是 `null`、没有 `tool_calls`、没有 `reasoning_content` 的助手消息不发。助手消息里的 `Image` 换成一段 `IMAGE_NOT_SENT` 文字。
+- 助手消息：`content` 是所有 `Text` 用 `"\n\n"` 连起来，一个都没有时是 `null`；`tool_calls` 是 `[{"id": id, "type": "function", "function": {"name": sent_tool_name(name), "arguments": <args 序列化成紧凑的 JSON 串>}}]`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`），没有工具调用时不写这个键；`reasoning_content` 见上。`content` 是 `null`、没有 `tool_calls`、没有 `reasoning_content` 的助手消息不发。助手消息里的 `Image` 换成一段 `IMAGE_NOT_SENT` 文字。
 - 工具结果：`Text` 用 `"\n\n"` 连起来，`Image` 换成 `IMAGE_NOT_SENT`，没有内容是空串。协议里没有 `is_error`；非 `Ok` 的四种状态，运行时已经在最前面加了固定的话（`docs/02-architecture.md` 第 4.5 节第 4 步）。
 - 相邻的同角色消息不合并（OpenAI 兼容的服务收连续的 `user` 消息）。
 - `Ref`、`Gone`、`Unknown` 不发；`Thinking`、`Opaque` 只按上面的 `reasoning_content` 用。

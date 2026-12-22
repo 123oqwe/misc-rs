@@ -18,7 +18,8 @@ use crate::provider::http::{self, ReadError, Reply};
 use crate::provider::image::{image_info, pick_images, IMAGE_MAX_SIDE_PX};
 use crate::provider::retry::{self, Failure, DEFAULT_RETRY};
 use crate::provider::shape::{
-    base64, image_fits, origin_prefix, replay_thinking, IMAGE_NOT_SENT, SUMMARY_PREFIX,
+    base64, image_fits, origin_prefix, replay_thinking, sent_tool_name, IMAGE_NOT_SENT,
+    SUMMARY_PREFIX,
 };
 use crate::provider::sse::{SseError, SseEvent, SseParser};
 
@@ -429,7 +430,7 @@ fn push_block(
         }
         Block::Text { text } if !text.is_empty() => out.push(text_block(text)),
         Block::ToolCall { id, name, args, .. } if assistant => {
-            out.push(json!({"type": "tool_use", "id": id.0, "name": name, "input": args}));
+            out.push(json!({"type": "tool_use", "id": id.0, "name": sent_tool_name(name), "input": args}));
         }
         Block::Thinking {
             text,
