@@ -30,6 +30,8 @@ pub struct LocalEnv {
     pub(crate) capture_tail_bytes: u64,
     /// 记住的当前目录（D12），初值是根目录。
     pub(crate) cwd: Mutex<PathBuf>,
+    /// 不经 shell 起的程序从哪个目录启动，`None` 是会话的当前目录。
+    pub(crate) program_dir: Option<PathBuf>,
 }
 
 impl LocalEnv {
@@ -68,7 +70,14 @@ impl LocalEnv {
             capture_head_bytes,
             capture_tail_bytes,
             cwd: Mutex::new(real_root),
+            program_dir: None,
         })
+    }
+
+    /// 设置不经 shell 起的程序从哪个目录启动。只存值，不检查目录在不在：第一次用的人还没有全局目录，会话照样要能开。
+    pub fn with_program_dir(mut self, dir: Option<PathBuf>) -> LocalEnv {
+        self.program_dir = dir;
+        self
     }
 }
 

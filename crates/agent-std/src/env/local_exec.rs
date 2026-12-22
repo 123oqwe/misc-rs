@@ -44,9 +44,14 @@ pub(crate) async fn exec(
         stdin,
     } = spec;
 
-    let workdir = match cwd {
-        Some(c) => env.resolve(&c, Access::Read)?,
-        None => match env.cwd.lock() {
+    let program_dir = match &command {
+        ExecCommand::Program { .. } => env.program_dir.clone(),
+        ExecCommand::Shell { .. } => None,
+    };
+    let workdir = match (&cwd, program_dir) {
+        (Some(c), _) => env.resolve(c.as_str(), Access::Read)?,
+        (None, Some(dir)) => dir,
+        (None, None) => match env.cwd.lock() {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         },
@@ -74,7 +79,12 @@ pub(crate) async fn exec(
         ExecCommand::Program { program, args } => {
             let path = Path::new(&program);
             let name = if path.components().count() > 1 && !path.is_absolute() {
-                env.root.join(path).to_string_lossy().into_owned()
+                match &env.program_dir {
+                    Some(dir) => dir.join(path),
+                    None => env.root.join(path),
+                }
+                .to_string_lossy()
+                .into_owned()
             } else {
                 program.clone()
             };

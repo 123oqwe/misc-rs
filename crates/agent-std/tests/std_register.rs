@@ -16,6 +16,7 @@ fn config() -> Config {
         prompts: Table::new(),
         profiles: Table::new(),
         mcp: Table::new(),
+        program_dir: None,
         skills: Table::new(),
         instructions: None,
         warnings: Vec::new(),

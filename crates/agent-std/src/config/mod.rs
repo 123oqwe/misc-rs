@@ -36,6 +36,8 @@ pub struct Config {
     pub profiles: Table<Profile>,
     /// MCP 服务表（5.2、第 8 节）：本地进程；由各可信层 `config.toml` 的 `[mcp.<名字>]` 叠成，带来源（`openagent list mcp` 用）。
     pub mcp: Table<McpServer>,
+    /// 不经 shell 起的程序从哪个目录启动，`None` 是会话的当前目录。
+    pub program_dir: Option<PathBuf>,
     /// skills 表（5.2、G5）。
     pub skills: Table<Skill>,
     /// 全局目录里那一份说明文件的原文（G4）：按 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 的顺序取第一个能用的；

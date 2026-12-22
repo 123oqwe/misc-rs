@@ -4331,6 +4331,81 @@
       "reqs": [],
       "trunk": true,
       "notes": "收尾修复，抖动和 CI 机时"
+    },
+    {
+      "id": "P1-X35",
+      "title": "五处加固和两个模型协议的 bug",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [
+        "crates/agent-std/tests/os_env_probe.rs"
+      ],
+      "read": [
+        "docs/04-spec/07-std-providers.md#anthropic-request",
+        "docs/04-spec/07-std-providers.md#openai-stream",
+        "docs/04-spec/08-std-store-env.md#env-resolve",
+        "docs/04-spec/08-std-store-env.md#env-exec",
+        "docs/04-spec/11-cli.md#open"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/env/local.rs",
+        "crates/agent-std/src/env/local_exec.rs",
+        "crates/agent-std/src/provider/http.rs",
+        "crates/agent-std/src/provider/anthropic.rs",
+        "crates/agent-std/src/provider/openai_stream.rs",
+        "crates/agent-cli/src/open.rs",
+        "crates/agent-cli/src/interactive.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_330",
+          "given": "issue #330 写明的初始状态",
+          "when": "照 issue #330 里各条的「测试」逐条做",
+          "then": "issue #330 里各条「测试」写的断言全部成立"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std -p agent-cli --test env_local_path --test os_env_probe --test provider_http --test provider_anthropic --test provider_openai_stream --test open --test interactive",
+      "green_cmd": "cargo test -p agent-std -p agent-cli --test env_local_path --test os_env_probe --test provider_http --test provider_anthropic --test provider_openai_stream --test open --test interactive",
+      "reqs": [],
+      "trunk": true,
+      "notes": "收尾修复，加固和模型协议"
+    },
+    {
+      "id": "P1-X36",
+      "title": "压缩对真模型跑通，工具名清理，重试等久一点",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/07-std-providers.md#anthropic-request",
+        "docs/04-spec/07-std-providers.md#openai-request",
+        "docs/04-spec/07-std-providers.md#retry-rules",
+        "docs/04-spec/07-std-providers.md#shape-code",
+        "docs/04-spec/10-std-extensions.md#compact-summary"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/provider/anthropic.rs",
+        "crates/agent-std/src/provider/openai_compat.rs",
+        "crates/agent-std/src/provider/shape.rs",
+        "crates/agent-std/src/provider/retry.rs"
+      ],
+      "cases": [
+        {
+          "name": "cases_in_issue_331",
+          "given": "issue #331 写明的初始状态",
+          "when": "照 issue #331 里各条的测试逐条做",
+          "then": "issue #331 里各条测试写的断言全部成立"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std -p agent-cli --test provider_shape --test provider_anthropic --test provider_openai_compat --test provider_retry --test run_oneshot",
+      "green_cmd": "cargo test -p agent-std -p agent-cli --test provider_shape --test provider_anthropic --test provider_openai_compat --test provider_retry --test run_oneshot",
+      "reqs": [],
+      "trunk": true,
+      "notes": "收尾修复，长会话和重试"
     }
   ]
 }

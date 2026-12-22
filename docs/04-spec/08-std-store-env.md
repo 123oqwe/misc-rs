@@ -1559,9 +1559,11 @@ impl Env for LocalEnv {
 | 4 | 每个只读根按 1–3 步做一遍 | `cannot use the read-only root <os::display_path(r)>: <io::Error 的 to_string()>`（第 1 步和第 2 步取元数据出错都是这一句）、`the read-only root is not a directory: <os::display_path(r)>`、`os::root_problem` 的原文 |
 | 5 | `shell = os::find_shell(shell.as_deref())` | 配置了 `shell`：`os::CONFIGURED_SHELL_NOT_FOUND` 的原文 `the shell set in [env.local] shell was not found; use a program name that is on PATH or an absolute path`；没配置：`os::no_shell_message()`（Unix `no shell found; install bash, or set [env.local] shell in the config file`；Windows `no shell found; install Git for Windows (https://gitforwindows.org), or set [env.local] shell in the config file`） |
 
-成功：字段存真实路径的根目录、真实路径的只读根、`pass_env`、shell 的绝对路径、两个采集上限，记住的当前目录（`cwd`）初值是根目录。`root()` 返回真实路径的根目录。
+成功：字段存真实路径的根目录、真实路径的只读根、`pass_env`、shell 的绝对路径、两个采集上限、记住的当前目录（`cwd`）初值是根目录、`program_dir` 初值是 `None`。`root()` 返回真实路径的根目录。
 
-`LocalEnv` 的七个 `pub(crate)` 字段：`root: PathBuf`、`ro_roots: Vec<PathBuf>`、`pass_env: Vec<String>`、`shell: PathBuf`、`capture_head_bytes: u64`、`capture_tail_bytes: u64`、`cwd: std::sync::Mutex<PathBuf>`。`impl Env for LocalEnv` 写全七个方法（`Env` 没有默认实现，`04-runtime-contracts.md#env`）：`root`、`resolve` 由 P1-S44 写；`exec` 一行转调 `local_exec::exec(self, spec, out, cancel).await`，函数体归 P1-S46；`read`、`write`、`metadata`、`read_dir` 各一行转调 `local_files` 的同名函数（`local_files::read(path, range).await`、`local_files::write(path, bytes).await`、`local_files::metadata(path).await`、`local_files::read_dir(path).await`），四个函数体都归 P1-S45。转调的那几行骨架里已经写好。
+`LocalEnv::with_program_dir(mut self, dir: Option<PathBuf>) -> LocalEnv` 只把 `program_dir` 存成 `dir`，不检查目录在不在：第一次用的人还没有全局目录，会话照样要能开。
+
+`LocalEnv` 的八个 `pub(crate)` 字段：`root: PathBuf`、`ro_roots: Vec<PathBuf>`、`pass_env: Vec<String>`、`shell: PathBuf`、`capture_head_bytes: u64`、`capture_tail_bytes: u64`、`cwd: std::sync::Mutex<PathBuf>`、`program_dir: Option<PathBuf>`。`impl Env for LocalEnv` 写全七个方法（`Env` 没有默认实现，`04-runtime-contracts.md#env`）：`root`、`resolve` 由 P1-S44 写；`exec` 一行转调 `local_exec::exec(self, spec, out, cancel).await`，函数体归 P1-S46；`read`、`write`、`metadata`、`read_dir` 各一行转调 `local_files` 的同名函数（`local_files::read(path, range).await`、`local_files::write(path, bytes).await`、`local_files::metadata(path).await`、`local_files::read_dir(path).await`），四个函数体都归 P1-S45。转调的那几行骨架里已经写好。
 
 ### 4.2 resolve 的六步 {#env-resolve}
 
@@ -1733,7 +1735,8 @@ pub(crate) async fn exec(
 
 1. 工作目录：
    - `spec.cwd` 是 `Some(c)` → `env.resolve(&c, Access::Read)`，错误原样返回（`OutsideRoot` 等）。
-   - `None` → 记住的当前目录（`env.cwd` 的克隆）。
+   - `None` 且是 `ExecCommand::Program`、`env.program_dir` 是 `Some(dir)` → `dir` 原样用（不调用 `resolve`）。
+   - 其余 `None` → 记住的当前目录（`env.cwd` 的克隆）。`ExecCommand::Shell` 不看 `program_dir`。
    - 这个目录不是已存在的目录 → `Spawn{message: "the working directory does not exist: <os::display_path(目录)>"}`。
 2. 起什么：
    - `Shell{command}` → 程序是 `env.shell`，参数是 `["-c", <包好的命令>]`。包好的命令是三段用 `\n` 连起来：
@@ -1742,7 +1745,7 @@ pub(crate) async fn exec(
      3. `command` 原文。
      
      理由：`EXIT` 的 trap 在命令自己 `exit` 时也跑，shell 的退出码不变；目录写进文件，不混进输出。
-   - `Program{program, args}` → `Path::new(&program)` 不止一段又不是绝对路径（`tools/npx`、`./run.sh`）时先接到 `env.root` 后面；再 `os::find_program(<名字>, std::env::var_os("PATH").as_deref(), std::env::var_os("PATHEXT").as_deref())`；`None` → `Spawn{message: "program not found: <program>"}`。参数是 `args` 原样。
+   - `Program{program, args}` → `Path::new(&program)` 不止一段又不是绝对路径（`tools/npx`、`./run.sh`）时先接在 `env.program_dir` 后面（有值时），没有值才接在 `env.root` 后面；再 `os::find_program(<名字>, std::env::var_os("PATH").as_deref(), std::env::var_os("PATHEXT").as_deref())`；`None` → `Spawn{message: "program not found: <program>"}`。参数是 `args` 原样。
 3. 环境变量：`std::env::vars_os()` 里名字是合法 UTF-8、且 `os::env_allowed(名字, <env.pass_env 加 spec.pass_env>)` 为真的，原样传；别的一律不传（先清空再设）。
 4. `os_spawn::spawn_tree(程序, 参数, 目录, 环境变量)`；出错 → `Spawn{message: "<程序的 os::display_path>: <io::Error 的 to_string()>"}`。
 5. 标准输入：`spec.stdin` 是 `None` → 立刻关掉子进程的 stdin（空输入）。是 `Some(rx)` → 另起一个任务，把收到的每段 `write_all` 加 `flush` 进 stdin；`rx` 关了（发送端都丢了）就关 stdin；写失败就停。

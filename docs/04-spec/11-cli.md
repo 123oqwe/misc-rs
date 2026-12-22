@@ -586,7 +586,7 @@ pub async fn session(
     2. `home` 下的 `.agents/skills`（`home` 是 `None` 就跳过这一项）；
     3. `global` 本身，条件是它在 `project` 里面（两边都做 `real_path` 之后，按路径段比，`global` 以 `project` 开头）；
     4. 项目被列为可信时（`loaded.trusted` 为真）：`project.join(".open-agent")`、`project.join(".agents")`。
-    5. `project.join(".git")`，可信不可信都放。理由：下一次跑 git 命令时，git 会执行 `.git` 里的钩子和 `config` 里的 `core.hooksPath`、`core.fsmonitor`、过滤器，跑的人是用户或跑道，不经过审批；模型不该能用写文件的工具在那里埋命令。工作树里 `.git` 是文件不是目录，照“每一项都要是目录”跳过；它指的 git 目录本来就在根目录外面，写文件的工具够不着。
+    5. `project.join(".git")`，可信不可信都放，条件是 `open::git_ro_root(project)` 给了值：它是目录，两边都做 `os::real_path` 后用 `os::path_starts_with` 比，真实路径在项目里面，又不是项目本身。理由：下一次跑 git 命令时，git 会执行 `.git` 里的钩子和 `config` 里的 `core.hooksPath`、`core.fsmonitor`、过滤器，跑的人是用户或跑道，不经过审批；模型不该能用写文件的工具在那里埋命令。链接到项目外的目录时，外面的目录会整个变成只读根，默认权限档的 `read` 不用审批就能读；链接到项目本身会把整个项目变成只读。工作树里 `.git` 是文件不是目录，照“每一项都要是目录”跳过；它指的 git 目录本来就在根目录外面，写文件的工具够不着。
     - 第 3、4 项的理由：这些目录里的东西下次打开时带着权限生效（`config.toml` 里要启动的进程、权限档、角色）。它们本来就在根目录里面，读得到；列进只读根只多一个效果：`Env::resolve` 对它们的写一律回 `ReadOnly`（`08-std-store-env.md#env-resolve`：只读根放在根目录里面时只读根优先），模型不能用写文件的工具给自己加权限。不可信项目的 `.open-agent` 不列：那一层本来就带不了权限。bash 能写这些目录，那是 `10-std-extensions.md` 里写明的边界。
 11. 建运行时：`runtime(loaded, diagnostics)`，就是 `Runtime::new(RuntimeParts{registry, models: cfg.models, prompts: cfg.prompts, clock: Arc::new(SystemClock), ids: Arc::new(RandomIds), secrets: Arc::new(EnvSecrets), diagnostics, options})`。
     - `options` = `RuntimeOptions{ext: cfg.file.ext.clone(), abort_grace_ms: 2000, truncate: TruncateLimits{max_lines: cfg.file.limits.tool_output_max_lines, max_bytes: cfg.file.limits.tool_output_max_bytes}}`。
@@ -2197,7 +2197,7 @@ pub fn configured_shell() -> Option<String> {
 `mcp.<服务名>` 一项怎么查：
 
 1. 建一个只给这次检查用的单线程 tokio 运行时（`Builder::new_current_thread().enable_all().build()`）；建不出来 → 这一项 `fail`，`cannot start the async runtime: <io 错误>`。
-2. `LocalEnv::new(project, vec![], cfg.file.env.local.pass_env.clone(), cfg.file.env.local.shell.clone(), cfg.file.limits.capture_head_bytes, cfg.file.limits.capture_tail_bytes)`；`Err(e)` → `fail`，`cannot set up the local environment: <e.to_string()>`（`EnvError` 的 `Display`，和 {#errors-runtime} 一样）。包成 `Arc<dyn Env>`。
+2. `LocalEnv::new(project, vec![], cfg.file.env.local.pass_env.clone(), cfg.file.env.local.shell.clone(), cfg.file.limits.capture_head_bytes, cfg.file.limits.capture_tail_bytes).with_program_dir(cfg.program_dir.clone())`；`Err(e)` → `fail`，`cannot set up the local environment: <e.to_string()>`（`EnvError` 的 `Display`，和 {#errors-runtime} 一样）。包成 `Arc<dyn Env>`。`with_program_dir` 接上 `cfg.program_dir`：不可信项目里的 MCP 服务从全局目录启动，可信项目照旧从项目目录启动（`08-std-store-env.md#env-exec`）。
 3. 在运行时里 `handshake::start(服务名, 服务, &env)`：
    - `Ok(server)` → `ok`，`tools: <server.tools.len()>`；在运行时里 await 把 `server` 关掉（`handshake::Server::close`：关 stdin，最多等 `SHUTDOWN_WAIT_MS` 毫秒等它自己退，到时间还没完就取消；进程照 MCP 客户端的关闭规矩关掉，不靠 `Drop` 里分离的 spawn）。
    - `Err(原因)` → `fail`，说明是原因原文（例如 `handshake timed out after 10000 ms`，或以 `failed to start: ` 开头的一句）。

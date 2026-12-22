@@ -899,7 +899,7 @@ pub async fn list_tools(conn: &Connection, generation: Generation) -> Result<Vec
 `start(name, server, env)`（单个服务；从起进程开始计时，到列完工具，总共不超过 10000 毫秒）：
 1. 起进程：
    - `(tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64)`；`(sink, out) = OutputSink::channel(64)`；这个进程自己的 `CancelSource::new()`。
-   - `spec = ExecSpec{command: ExecCommand::Program{program: server.command, args: server.args}, cwd: None, pass_env: server.env, timeout_ms: None, stdin: Some(rx)}`。不经 shell；`command` 不带路径时由本地 Env 按 `PATH` 找（`agent_runtime::os::find_program`，Windows 上按 `PATHEXT` 补扩展名）。子进程的环境变量走 Env 的白名单（`agent_runtime::os::env_allowed`，按系统分）加 `server.env` 列的名字。
+   - `spec = ExecSpec{command: ExecCommand::Program{program: server.command, args: server.args}, cwd: None, pass_env: server.env, timeout_ms: None, stdin: Some(rx)}`。不经 shell；`cwd: None` 用 Env 记住的当前目录，`Env` 设了 `program_dir`（不可信项目里是全局目录）时用 `program_dir`；`command` 是带分隔符的相对路径时也接在 `program_dir` 后面、没有才接在会话根后面（`08-std-store-env.md#env-exec`）；`command` 不带路径时由本地 Env 按 `PATH` 找（`agent_runtime::os::find_program`，Windows 上按 `PATHEXT` 补扩展名）。子进程的环境变量走 Env 的白名单（`agent_runtime::os::env_allowed`，按系统分）加 `server.env` 列的名字。已知限制：全局目录自己就在这个项目里面时（`11-cli.md#open` 第 10 步第 3 项那种），`npx` 往上找仍会找到项目，这种放法由用户自己负责。
    - `tokio::spawn` 一个任务跑 `env.exec(spec, sink, <CancelSource 的 token()>)`（`Arc<dyn Env>` 克隆进去）。
    - `Connection::new(tx, out)` 包进 `Arc`；造 `Process`（拿着这条连接、exec 任务的句柄、`CancelSource`）。
 2. 在总时限里依次 `handshake(&conn)`、`list_tools(&conn, generation)`。

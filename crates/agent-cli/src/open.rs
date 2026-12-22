@@ -187,7 +187,9 @@ pub async fn session(
         add_ro_root(&mut ro_roots, &loaded.project.join(".open-agent"));
         add_ro_root(&mut ro_roots, &loaded.project.join(".agents"));
     }
-    add_ro_root(&mut ro_roots, &loaded.project.join(".git"));
+    if let Some(git) = git_ro_root(&loaded.project).filter(|git| !ro_roots.contains(git)) {
+        ro_roots.push(git);
+    }
 
     let project = loaded.project.clone();
     let session_dir = loaded.session_dir.clone();
@@ -305,6 +307,22 @@ pub async fn session(
             })
         }
     }
+}
+
+/// 项目的 `.git` 能不能当只读根：是目录，真实路径在项目里面，又不是项目本身。
+pub fn git_ro_root(project: &Path) -> Option<PathBuf> {
+    let real_project = agent_runtime::os::real_path(project).ok()?;
+    let real_git = agent_runtime::os::real_path(&project.join(".git")).ok()?;
+    if !real_git.is_dir() {
+        return None;
+    }
+    if !agent_runtime::os::path_starts_with(&real_git, &real_project) {
+        return None;
+    }
+    if real_git == real_project {
+        return None;
+    }
+    Some(real_git)
 }
 
 /// 把一个候选目录放进只读根：取真实路径，不是目录或和前面重复就跳过。
