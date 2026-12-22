@@ -1623,8 +1623,8 @@ async fn hangup_signal(hangup: &mut Option<Signal>) -> Option<()> {
 对每个 `ask`，按顺序：
 
 1. 往 `feed.sink().out` 写 `approval_prompt(&ask.call, 工具名, 参数, &ask.reason)`（{#approval-prompt}）。
-2. 写 `approve? [y/n] `（不换行，flush），读一行（去掉行尾的 `\r\n` 或 `\n`）；同时等 `feed.stop_signal()`。
-3. `yes_no(行)`：`Some(true)` → 这个调用 `Approve{edited_args: None}`；`Some(false)` → `Reject{note: None}`；`None` → 回到第 2 步（只重写问句，不重写提示）。
+2. 记下标准输入是不是终端（`std::io::IsTerminal`），写 `approve? [y/n] `（不换行，flush），记下写出去的时刻，读一行（去掉行尾的 `\r\n` 或 `\n`）；同时等 `feed.stop_signal()`。读到结尾、停止信号、读出错照旧马上返回，不看下面那 100 毫秒。
+3. `yes_no(行)`：`Some(true)` → 这个调用 `Approve{edited_args: None}`；`Some(false)` → `Reject{note: None}`；`None` → 回到第 2 步（只重写问句，不重写提示）。标准输入是终端时，从 `approve? [y/n] ` 刷出去到读到这一行不满 100 毫秒的回答不算回答：这一行照样消费掉，回到第 2 步重写问句（`counts_as_answer(is_terminal, since_prompt)` 是 `false`；终端加 0 和 99 毫秒是 `false`，终端加 100 毫秒是 `true`，不是终端加 0 毫秒是 `true`）。不是终端时照旧。
 4. 读到结尾（EOF）→ 什么都不发，返回 `Exit::Approval`（2）。等输入时收到停止信号 → 同样返回 2。
 
 全部问完：`feed.resume(ResumeCause::Approval{of, decisions})`，`decisions` 按 `asks` 的顺序，每项 `CallDecision{call, decision}`；它照 {#updates} 的等法等到结果才返回。
