@@ -103,10 +103,10 @@ async fn write_failure_on_readonly_directory_enters_fallback() {
         matches!(result, Err(EnvError::Io { .. })),
         "write_failure_on_readonly_directory_enters_fallback: writing over a directory must fail with Io, got {result:?}"
     );
-    assert_ne!(
+    assert_eq!(
         mode & 0o200,
         0,
-        "write_failure_on_readonly_directory_enters_fallback: the readonly fallback must make the directory writable before failing, mode {mode:o}"
+        "write_failure_on_readonly_directory_enters_fallback: a failed open must put the read-only bit back, mode {mode:o}"
     );
 }
 
