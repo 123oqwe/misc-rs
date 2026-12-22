@@ -522,6 +522,8 @@ pub fn scrub(message: &str, secrets: &[String]) -> String {
 
 ### 5.1 代码 {#retry-code}
 
+`DEFAULT_RETRY` 的 `max_attempts` 是 6，前 3 次尝试不看总时间，第 4 次起从第一次尝试开始算不满 60 秒才接着试（{#retry-rules} 第 4 条）；数字见 {#retry-numbers}。
+
 <!-- include: crates/agent-std/src/provider/retry.rs -->
 ```rust
 //! 重试（STD1）：在 Provider 里做，退避，认取消；重试完还不行才交给内核（T4）。
@@ -605,10 +607,12 @@ where
 
 | 项 | 值 | 出处 |
 |---|---|---|
-| `DEFAULT_RETRY.max_attempts` | 3（第一次加两次重试） | 两个 SDK 的 `DEFAULT_MAX_RETRIES = 2` |
+| `DEFAULT_RETRY.max_attempts` | 6（第一次加五次重试） | 这里定的：让断网或过载时多等一会儿（总共 15.5 秒）；两个 SDK 的 `DEFAULT_MAX_RETRIES = 2` |
 | `DEFAULT_RETRY.base_delay_ms` | 500 | 两个 SDK 的 `INITIAL_RETRY_DELAY = 0.5` |
 | `DEFAULT_RETRY.max_delay_ms` | 8000 | 两个 SDK 的 `MAX_RETRY_DELAY = 8.0` |
 | `MAX_RETRY_AFTER_MS` | 120000 | 这里定的：比它长的 `retry-after` 不认，改用退避（不让一次调用卡太久） |
+| `ALWAYS_ATTEMPTS` | 3 | 这里定的：前 3 次尝试不看总时间 |
+| `EXTRA_ATTEMPTS_WITHIN` | 60 秒 | 这里定的：第 4 次起，从第一次尝试开始算满这么久就不再试（等响应头的上限是 10 分钟，不加这条上限最坏等得翻倍） |
 
 两个 SDK 的常量在 https://github.com/anthropics/anthropic-sdk-python/blob/main/src/anthropic/_constants.py 和 https://github.com/openai/openai-python/blob/main/src/openai/_constants.py 。SDK 的退避带随机抖动，这里不带（测试要能算出确切的数）。
 
@@ -620,7 +624,7 @@ where
 4. `retry(policy, cancel, sink, attempt)`：
    1. `n` 从 1 起。每次调 `attempt(n)` 之前先看 `cancel.is_cancelled()`：已取消 → 返回 `ModelError{class: Cancelled, message: "model call cancelled", usage: None}`，不调。
    2. `attempt(n)` 返回 `Ok(v)` → 返回 `Ok(v)`。
-   3. 返回 `Err(f)`：`f.retry && retryable(f.error.class) && n < policy.max_attempts` 才重试，否则返回 `Err(f.error)`。
+   3. 返回 `Err(f)`：`f.retry && retryable(f.error.class) && n < policy.max_attempts`，并且 `n < ALWAYS_ATTEMPTS`（前 3 次尝试不看总时间）或从第一次尝试开始算（`tokio::time::Instant`）不满 `EXTRA_ATTEMPTS_WITHIN`（60 秒）才重试，否则返回 `Err(f.error)`。
    4. 要重试：`d = policy.wait_ms(n, f.retry_after_ms)`；先 `sink.delta(ModelDelta::Retry{attempt: n, class: f.error.class, delay_ms: d})`；再 `select!` 等 `tokio::time::sleep(d 毫秒)` 和 `cancel.cancelled()`：先取消 → 返回 `Cancelled`（同第 1 步的信息）。睡完 `n += 1`，回到第 1 步。
 5. Provider 什么时候把 `Failure.retry` 置 `false`：
    - 服务器回了 `x-should-retry: false`；
