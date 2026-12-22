@@ -176,10 +176,11 @@ fn read_events(env: &Env) -> Vec<Value> {
 /// 轮询直到 `path` 出现（每 20 毫秒一次，最多 10 秒）。
 fn wait_for_marker(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !path.exists() {
+    while std::fs::metadata(path).map_or(0, |meta| meta.len()) == 0 {
         assert!(
             Instant::now() < deadline,
-            "timed out waiting for marker.txt to appear"
+            "timed out waiting for {} to be written",
+            path.display()
         );
         std::thread::sleep(Duration::from_millis(20));
     }
