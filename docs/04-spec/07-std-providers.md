@@ -625,7 +625,7 @@ where
    1. `n` 从 1 起。每次调 `attempt(n)` 之前先看 `cancel.is_cancelled()`：已取消 → 返回 `ModelError{class: Cancelled, message: "model call cancelled", usage: None}`，不调。
    2. `attempt(n)` 返回 `Ok(v)` → 返回 `Ok(v)`。
    3. 返回 `Err(f)`：`f.retry && retryable(f.error.class) && n < policy.max_attempts`，并且 `n < ALWAYS_ATTEMPTS`（前 3 次尝试不看总时间）或从第一次尝试开始算（`tokio::time::Instant`）不满 `EXTRA_ATTEMPTS_WITHIN`（60 秒）才重试，否则返回 `Err(f.error)`。
-   4. 要重试：`d = policy.wait_ms(n, f.retry_after_ms)`；先 `sink.delta(ModelDelta::Retry{attempt: n, class: f.error.class, delay_ms: d})`；再 `select!` 等 `tokio::time::sleep(d 毫秒)` 和 `cancel.cancelled()`：先取消 → 返回 `Cancelled`（同第 1 步的信息）。睡完 `n += 1`，回到第 1 步。
+   4. 要重试：`d = policy.wait_ms(n, f.retry_after_ms)`；先 `sink.delta(ModelDelta::Retry{attempt: n, class: f.error.class, delay_ms: d})`；再 `select!` 等 `tokio::time::sleep(d 毫秒)` 和 `cancel.cancelled()`：先取消 → 返回 `Cancelled`（同第 1 步的信息）。睡完再看一次：`n + 1 >= ALWAYS_ATTEMPTS` 且从第一次尝试开始算已满 `EXTRA_ATTEMPTS_WITHIN`（60 秒）→ 返回 `Err(f.error)`，不再调 `attempt(n + 1)`（`retry-after` 让这一次等待跨过了期限时就这样停）。不然 `n += 1`，回到第 1 步。
 5. Provider 什么时候把 `Failure.retry` 置 `false`：
    - 服务器回了 `x-should-retry: false`；
    - 已经拿到 2xx 的响应头：之后的任何失败（流里的错误事件、空闲超时、连接中途断、没等到结束标记）都不重试。理由：增量可能已经交给了运行时、用量可能已经算钱；两个 SDK 也不重试流里的错误（https://platform.claude.com/docs/en/api/errors.md ）。不重试，所以失败的那次尝试的用量不会被下一次尝试覆盖或相加：返给调用方的错误自己带着流解析到那时的用量（{#sse-limit}、{#usage-steps}）。

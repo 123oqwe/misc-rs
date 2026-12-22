@@ -525,6 +525,13 @@ async fn deepseek_compact_shape() {
         !calls.is_empty(),
         "deepseek_compact_shape: first call has no ToolCall"
     );
+    assert!(
+        resp1
+            .content
+            .iter()
+            .any(|b| matches!(b, Block::Thinking { .. })),
+        "deepseek_compact_shape: first call has no Thinking block"
+    );
 
     let mut second = request("deepseek-flash", entry, models, Arc::new(OneKey(key)));
     second.system = include_str!("../prompts/compact.md").to_string();
