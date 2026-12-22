@@ -734,7 +734,7 @@ pub fn usage(
 | 协议 | 怎么存 | 怎么回 | 出处 |
 |---|---|---|---|
 | anthropic | `thinking` 块 → `Thinking{text, sig: Some(签名), provider}`；`display` 是 `omitted` 时 `text` 是空串，签名照存。`redacted_thinking` 块 → `Opaque{provider, data: 那个块的 JSON 原样}` | 留下的 `Thinking` → `{"type":"thinking","thinking":text,"signature":sig}`；`sig` 是 `None` 的 `Thinking` 整块不发（不是只省掉 `signature` 键）；留下的 `Opaque` 且 `data.type == "redacted_thinking"` → `data` 原样；都在原来的位置 | https://platform.claude.com/docs/en/build-with-claude/thinking.md 、https://platform.claude.com/docs/en/build-with-claude/streaming.md |
-| openai_compat，`thinking_format = "deepseek"` | `delta.reasoning_content` → `Thinking{text, sig: None, provider}` | 助手消息加 `"reasoning_content": <这条消息里留下的 Thinking 的 text 按顺序直接连起来>`（为空不加） | https://api-docs.deepseek.com/guides/thinking_mode |
+| openai_compat，`thinking_format = "deepseek"` | `delta.reasoning_content` → `Thinking{text, sig: None, provider}` | `effort` 不是 `Some(Off)` 时助手消息加 `"reasoning_content": <这条消息里留下的 Thinking 的 text 按顺序直接连起来>`，没有思考块就写空串；`effort = Some(Off)` 时不加 | https://api-docs.deepseek.com/guides/thinking_mode |
 | openai_compat，`openai` 或 `none` | 服务器给了 `delta.reasoning_content` 就存成 `Thinking{text, sig: None, provider}` | 不回：Chat Completions 的助手消息没有思考字段 | https://developers.openai.com/api/reference/resources/chat |
 
 - Anthropic 带签名的块要求：工具调用那一轮的思考块必须原样回传，最新助手消息里连续的思考块不能重排、编辑、部分丢弃（含 `redacted_thinking`），否则 400。同一个条目产生的 `Thinking`、`Opaque` 判断结果一样，所以不会只丢一半。
