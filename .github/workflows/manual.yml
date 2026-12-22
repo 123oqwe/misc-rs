@@ -118,6 +118,7 @@ jobs:
           [ -n "$DEEPSEEK_API_KEY" ] || { echo 'G1_DEEPSEEK_API_KEY is not set: the run is invalid' >&2; exit 1; }
           EVAL_AGENT="openagent pi" EVAL_RUNS=1 OPENAGENT="$GITHUB_WORKSPACE/target/release/openagent" \
             EVAL_OUT="$RUNNER_TEMP/evals-scenarios.jsonl" EVAL_KEEP="$RUNNER_TEMP/evals-keep" \
+            EVAL_TRACE="$RUNNER_TEMP/evals-trace" \
             sh evals/run.sh scenarios
       - name: scores table
         if: always()
@@ -141,7 +142,7 @@ jobs:
           if not key:
               sys.exit(0)
           temp = pathlib.Path(os.environ["RUNNER_TEMP"])
-          targets = [temp / "evals-scenarios.jsonl", temp / "evals-keep"]
+          targets = [temp / "evals-scenarios.jsonl", temp / "evals-keep", temp / "evals-trace"]
           found = False
           for target in targets:
               if target.is_file():
@@ -173,6 +174,7 @@ jobs:
           path: |
             ${{ runner.temp }}/evals-scenarios.jsonl
             ${{ runner.temp }}/evals-keep/
+            ${{ runner.temp }}/evals-trace/
           if-no-files-found: warn
           retention-days: 14
 
