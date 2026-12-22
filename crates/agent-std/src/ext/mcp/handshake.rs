@@ -191,12 +191,12 @@ impl Process {
         self.conn.close_stdin();
         let limit = Duration::from_millis(SHUTDOWN_WAIT_MS);
         if let Some(exec) = self.exec.as_mut() {
-            let timed_out = tokio::time::timeout(limit, exec).await.is_err();
+            let timed_out = tokio::time::timeout(limit, &mut *exec).await.is_err();
             if timed_out {
                 if let Some(cancel) = self.cancel.as_ref() {
                     cancel.cancel();
                 }
-                let _ = tokio::time::timeout(limit, exec).await;
+                let _ = tokio::time::timeout(limit, &mut *exec).await;
             }
         }
         self.exec = None;
