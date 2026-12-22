@@ -414,3 +414,38 @@ async fn timeouts_zero_unlimited() {
     assert_eq!(body, b"data: a\n\ndata: b\n\n".to_vec());
     server.stop().assert_script_exactly_used();
 }
+
+#[tokio::test]
+async fn redirect_is_not_followed() {
+    let second = FakeModelServer::start(Vec::new()).expect("start the second fake server");
+    let location = format!("{}/x", second.base_url());
+    let first = FakeModelServer::start(vec![
+        FakeTurn::json(307, "").with_header("location", &location)
+    ])
+    .expect("start the first fake server");
+    let timeouts = Timeouts {
+        connect_ms: 1000,
+        headers_ms: 2000,
+        idle_ms: 2000,
+    };
+    let c = client(&first.base_url(), &timeouts).expect("build the HTTP client");
+    let source = CancelSource::new();
+    let token = source.token();
+    let r = post(
+        &c,
+        &(first.base_url() + "/x"),
+        &[],
+        b"{}".to_vec(),
+        &timeouts,
+        &token,
+    )
+    .await
+    .expect("post returns the 307 reply");
+    assert_eq!(r.status, 307);
+    assert!(
+        second.requests().is_empty(),
+        "the redirect target got a request"
+    );
+    first.stop().assert_script_exactly_used();
+    second.stop().assert_script_exactly_used();
+}

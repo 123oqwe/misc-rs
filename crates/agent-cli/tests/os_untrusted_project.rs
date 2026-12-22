@@ -443,5 +443,14 @@ fn git_ro_root_cases() {
 
     let missing = base.join("missing");
     std::fs::create_dir_all(&missing).expect("create missing project");
-    assert_eq!(agent_cli::open::git_ro_root(&missing), None);
+    let expected = os::real_path(&missing)
+        .expect("real missing project")
+        .join(".git");
+    assert_eq!(agent_cli::open::git_ro_root(&missing), Some(expected));
+
+    let dangling = base.join("dangling");
+    std::fs::create_dir_all(&dangling).expect("create dangling project");
+    std::os::unix::fs::symlink(base.join("no-such-target"), dangling.join(".git"))
+        .expect("link .git dangling");
+    assert_eq!(agent_cli::open::git_ro_root(&dangling), None);
 }

@@ -243,30 +243,95 @@ fn new_root_is_file() {
 }
 
 #[test]
-fn new_bad_ro_root() {
-    let layout = Layout::new("bad-ro");
-    let missing = layout.t.join("nope");
-    let err = match LocalEnv::new(
+fn missing_ro_root_refuses_write() {
+    let layout = Layout::new("missing-ro");
+    let missing = layout.t.join("missing");
+    let env = LocalEnv::new(
         layout.r.clone(),
         vec![missing.clone()],
         Vec::new(),
         None,
         1048576,
         1048576,
-    ) {
-        Ok(_) => panic!("expected an error"),
-        Err(err) => err,
-    };
-    match err {
-        EnvError::Unavailable { message } => {
-            let prefix = format!(
-                "cannot use the read-only root {}: ",
-                os::display_path(&missing)
-            );
-            assert!(message.starts_with(&prefix), "{message}");
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
+    )
+    .expect("create the local env");
+    let target = layout.absolute(&missing.join("f.txt"));
+    assert_eq!(
+        env.resolve(&target, Access::Write),
+        Err(EnvError::ReadOnly { path: target })
+    );
+}
+
+#[test]
+fn file_ro_root_refuses_write() {
+    let layout = Layout::new("file-ro");
+    let file = layout.t.join("outside.txt");
+    let env = LocalEnv::new(
+        layout.r.clone(),
+        vec![file.clone()],
+        Vec::new(),
+        None,
+        1048576,
+        1048576,
+    )
+    .expect("create the local env");
+    let target = layout.absolute(&file);
+    assert_eq!(
+        env.resolve(&target, Access::Write),
+        Err(EnvError::ReadOnly {
+            path: target.clone()
+        })
+    );
+    assert_eq!(env.resolve(&target, Access::Read), Ok(file));
+}
+
+#[test]
+fn ro_root_write_check_ignores_case() {
+    let layout = Layout::new("ro-case-write");
+    let env = LocalEnv::new(
+        layout.r.clone(),
+        vec![layout.r.join(".open-agent")],
+        Vec::new(),
+        None,
+        1048576,
+        1048576,
+    )
+    .expect("create the local env");
+    assert_eq!(
+        env.resolve(".Open-Agent/config.toml", Access::Write),
+        Err(EnvError::ReadOnly {
+            path: ".Open-Agent/config.toml".to_string()
+        })
+    );
+    assert_eq!(
+        env.resolve(".open-agent2/x", Access::Write),
+        Ok(layout.r.join(".open-agent2").join("x"))
+    );
+    assert_eq!(
+        env.resolve(".gitignore", Access::Write),
+        Ok(layout.r.join(".gitignore"))
+    );
+}
+
+#[test]
+fn ro_root_read_check_keeps_case() {
+    let layout = Layout::new("ro-case-read");
+    let ro = layout.t.join("ro");
+    fs::remove_dir_all(&ro).expect("remove the ro directory");
+    let env = LocalEnv::new(
+        layout.r.clone(),
+        vec![ro],
+        Vec::new(),
+        None,
+        1048576,
+        1048576,
+    )
+    .expect("create the local env");
+    let target = layout.absolute(&layout.t.join("RO").join("f"));
+    assert_eq!(
+        env.resolve(&target, Access::Read),
+        Err(EnvError::OutsideRoot { path: target })
+    );
 }
 
 #[test]

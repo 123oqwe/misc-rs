@@ -4390,10 +4390,94 @@
       ],
       "cases": [
         {
-          "name": "cases_in_issue_330",
-          "given": "issue #330 写明的初始状态",
-          "when": "照 issue #330 里各条的「测试」逐条做",
-          "then": "issue #330 里各条「测试」写的断言全部成立"
+          "name": "missing_ro_root_refuses_write",
+          "given": "`crates/agent-std/tests/env_local_path.rs` 的 Layout：临时目录 <T> 下 <T>/root 是会话根目录，<T>/missing 不存在；用 LocalEnv::new(<T>/root, vec![<T>/missing], Vec::new(), None, 1048576, 1048576) 建本地 Env",
+          "when": "对 <T>/missing/f.txt 的绝对路径字符串调 env.resolve(路径, Access::Write)",
+          "then": "LocalEnv::new 返回 Ok；resolve 返回 Err(EnvError::ReadOnly { path: <输入的绝对路径原文> })"
+        },
+        {
+          "name": "file_ro_root_refuses_write",
+          "given": "`crates/agent-std/tests/env_local_path.rs` 的 Layout：临时目录 <T> 下 <T>/root 是会话根目录，<T>/outside.txt 是内容 out 的普通文件；只读根是 <T>/outside.txt；用 LocalEnv::new(<T>/root, vec![<T>/outside.txt], Vec::new(), None, 1048576, 1048576) 建本地 Env",
+          "when": "对 <T>/outside.txt 的绝对路径字符串分别调 env.resolve(路径, Access::Write) 和 env.resolve(路径, Access::Read)",
+          "then": "LocalEnv::new 返回 Ok；写返回 Err(EnvError::ReadOnly { path: <输入的绝对路径原文> })；读返回 Ok(<T>/outside.txt 的真实路径)"
+        },
+        {
+          "name": "ro_root_write_check_ignores_case",
+          "given": "`crates/agent-std/tests/env_local_path.rs` 的 Layout：临时目录 <T> 下 <T>/root 是会话根目录，只读根是还不存在的 <T>/root/.open-agent；用 LocalEnv::new(<T>/root, vec![<T>/root/.open-agent], Vec::new(), None, 1048576, 1048576) 建本地 Env",
+          "when": "依次调 env.resolve(\".Open-Agent/config.toml\", Access::Write)、env.resolve(\".open-agent2/x\", Access::Write)、env.resolve(\".gitignore\", Access::Write)",
+          "then": "依次返回 Err(EnvError::ReadOnly { path: \".Open-Agent/config.toml\" })、Ok(<T>/root/.open-agent2/x)、Ok(<T>/root/.gitignore)"
+        },
+        {
+          "name": "ro_root_read_check_keeps_case",
+          "given": "`crates/agent-std/tests/env_local_path.rs` 的 Layout：临时目录 <T> 下 <T>/root 是会话根目录；删掉 Layout 建好的 <T>/ro 目录，只读根是还不存在的 <T>/ro；用 LocalEnv::new(<T>/root, vec![<T>/ro], Vec::new(), None, 1048576, 1048576) 建本地 Env",
+          "when": "对 <T>/RO/f 的绝对路径字符串调 env.resolve(路径, Access::Read)",
+          "then": "LocalEnv::new 返回 Ok；resolve 返回 Err(EnvError::OutsideRoot { path: <输入的绝对路径原文> })"
+        },
+        {
+          "name": "ro_roots_trusted_project_dirs",
+          "given": "`crates/agent-cli/tests/open.rs`：临时目录下建 <home>、<user>、<work>，都过 agent_runtime::os::real_path；<home>/models.toml 是模型 fake（protocol openai_compat，base_url http://127.0.0.1:9，key 用环境变量 OPEN_AGENT_TEST_KEY）；<home>/config.toml 写 model = \"fake\" 和 [trust] projects = ['<work>']；建好目录 <home>/skills、<user>/.agents/skills、<work>/.open-agent、<work>/.agents；<work>/.git 不存在；loaded 的 local 环境工厂把收到的 ro_roots 原样记进 Arc<Mutex<Vec<Vec<PathBuf>>>> 后再建 MemEnv::with_ro_roots；provider 的脚本为空",
+          "when": "调 open::session(loaded, &Args::default(), Some(<user>), None)",
+          "then": "Ok；工厂正好被调一次；收到的 ro_roots 依次是 <home>/skills、<user>/.agents/skills、<work>/.open-agent、<work>/.agents、<work>/.git（前四项是 real_path 的结果，第五项是还不存在的 <work>/.git 路径）；provider.remaining() == 0"
+        },
+        {
+          "name": "ro_roots_untrusted_project_not_listed",
+          "given": "`crates/agent-cli/tests/open.rs`：临时目录下建 <home>、<user>、<work>，都过 agent_runtime::os::real_path；<home>/models.toml 是模型 fake（protocol openai_compat，base_url http://127.0.0.1:9，key 用环境变量 OPEN_AGENT_TEST_KEY）；<home>/config.toml 只写 model = \"fake\"（项目不可信）；建好目录 <home>/skills、<user>/.agents/skills、<work>/.open-agent、<work>/.agents；<work>/.git 不存在；loaded 的 local 环境工厂把收到的 ro_roots 原样记进 Arc<Mutex<Vec<Vec<PathBuf>>>> 后再建 MemEnv::with_ro_roots；provider 的脚本为空",
+          "when": "调 open::session(loaded, &Args::default(), Some(<user>), None)",
+          "then": "Ok；工厂正好被调一次；收到的 ro_roots 依次是 <home>/skills、<user>/.agents/skills、<work>/.git（前两项是 real_path 的结果，第三项是还不存在的 <work>/.git 路径；没有 <work>/.open-agent 和 <work>/.agents）；provider.remaining() == 0"
+        },
+        {
+          "name": "ro_roots_global_inside_project",
+          "given": "`crates/agent-cli/tests/open.rs`：临时目录下建 <work>，过 agent_runtime::os::real_path；(a) 全局目录 <g> = <work>/g；(b) 全局目录 <g> = <work> 的路径字符串后面接 -g（和 <work> 同级）；两次都写 <g>/models.toml（模型 fake，protocol openai_compat，base_url http://127.0.0.1:9，key 用环境变量 OPEN_AGENT_TEST_KEY）和 <g>/config.toml（model = \"fake\"，项目不可信），建好目录 <g>/skills；<work>/.git 不存在；loaded 的 local 环境工厂把收到的 ro_roots 原样记进 Arc<Mutex<Vec<Vec<PathBuf>>>> 后再建 MemEnv::with_ro_roots；provider 的脚本为空",
+          "when": "两次各调 open::session(loaded, &Args::default(), None, None)",
+          "then": "都 Ok，工厂各被调一次；(a) 收到的 ro_roots 依次是 <g>/skills、<g>、<work>/.git；(b) 收到的 ro_roots 依次是 <g>/skills、<work>/.git；两项的 <work>/.git 都是还不存在的路径；provider.remaining() == 0"
+        },
+        {
+          "name": "ro_roots_git_dir",
+          "given": "`crates/agent-cli/tests/open.rs`：(a) 建好 <home>、<user>、<work>（都过 real_path），<home>/models.toml 是模型 fake，<home>/config.toml 写 model = \"fake\" 和 [trust] projects = ['<work>']，建好 <home>/skills、<user>/.agents/skills、<work>/.open-agent、<work>/.agents 和目录 <work>/.git；(b) 建好 <home>、<user>、<work>（都过 real_path），<home>/models.toml 是模型 fake，<home>/config.toml 只写 model = \"fake\"，建好 <home>/skills、<user>/.agents/skills 和目录 <work>/.git；(c) 同 (b)，但把 <work>/.git 换成内容 gitdir: x\n 的普通文件；三次的 loaded 都把 local 环境工厂收到的 ro_roots 记进 Arc<Mutex<Vec<Vec<PathBuf>>>>，provider 的脚本为空",
+          "when": "三次各调 open::session(loaded, &Args::default(), Some(<user>), None)",
+          "then": "都 Ok，工厂各被调一次；(a) 收到的 ro_roots 依次是 <home>/skills、<user>/.agents/skills、<work>/.open-agent、<work>/.agents、<work>/.git；(b) 收到的 ro_roots 依次是 <home>/skills、<user>/.agents/skills、<work>/.git；(c) 收到的 ro_roots 依次是 <home>/skills、<user>/.agents/skills、<work>/.git；provider.remaining() == 0"
+        },
+        {
+          "name": "git_ro_root_cases",
+          "given": "`crates/agent-cli/tests/os_untrusted_project.rs`（#[cfg(unix)]）：临时目录下建六个项目目录 normal、link-in、link-out、link-dot、dangling、missing；normal 里有目录 .git；link-in 里的 .git 是指向项目内目录 target 的符号链接；link-out 里的 .git 是指向项目外目录 outside-ro 的符号链接；link-dot 里的 .git 是指向 . 的符号链接；dangling 里的 .git 是指向不存在的 no-such-target 的符号链接；missing 里没有 .git",
+          "when": "对每个项目调 agent_cli::open::git_ro_root(项目路径)",
+          "then": "normal 返回 Some(normal/.git 的真实路径)；link-in 返回 Some(target 的真实路径)；link-out、link-dot、dangling 都返回 None；missing 返回 Some(missing 的真实路径/.git)"
+        },
+        {
+          "name": "typed_ahead_line_is_not_an_answer",
+          "given": "`crates/agent-cli/tests/interactive.rs`：agent_cli::interactive::counts_as_answer(is_terminal, since_prompt) 可用",
+          "when": "依次调 counts_as_answer(true, Duration::from_millis(0))、counts_as_answer(true, Duration::from_millis(99))、counts_as_answer(true, Duration::from_millis(100))、counts_as_answer(false, Duration::from_millis(0))",
+          "then": "依次返回 false、false、true、true"
+        },
+        {
+          "name": "redirect_is_not_followed",
+          "given": "`crates/agent-std/tests/provider_http.rs`：两个 FakeModelServer，第二个脚本为空，第一个脚本是一条状态码 307 的 FakeTurn::json，响应头 location 是第二个服务器的 base_url 加 /x；用第一个服务器的 base_url 和 Timeouts{connect_ms: 1000, headers_ms: 2000, idle_ms: 2000} 建 http::client",
+          "when": "对第一个服务器的 base_url 加 /x 调 post，体是 {}，不带额外请求头",
+          "then": "返回 Ok，Reply.status 是 307；第二个服务器的 requests() 是空的；first.stop().assert_script_exactly_used() 通过"
+        },
+        {
+          "name": "huge_probe_file_is_ignored",
+          "given": "新文件 `crates/agent-std/tests/os_env_probe.rs`（整个文件 #![cfg(unix)]）；LocalEnv 的根是临时目录 <T>（过 os::real_path），<T>/sub 已存在",
+          "when": "先用 Shell 命令 cd sub 调 env.exec，再用 Shell 命令 trap - EXIT; head -c 200000 /dev/zero | tr '\\0' a > \"$__oa_cwd_file\" 调 env.exec，最后用 Shell 命令 pwd 调 env.exec",
+          "then": "三次 exec 都返回 Ok 且退出码是 Some(0)；第三次的 stdout 去掉 \\r 和结尾换行后等于 <T>/sub，记住的当前目录没有变"
+        },
+        {
+          "name": "fifo_probe_does_not_hang",
+          "given": "`crates/agent-std/tests/os_env_probe.rs`（整个文件 #![cfg(unix)]）；LocalEnv 的根是临时目录 <T>（过 os::real_path）；多线程 tokio 运行时，worker_threads 是 2",
+          "when": "把 Shell 命令 echo \"$__oa_cwd_file\" > name.txt; trap - EXIT; rm -f \"$__oa_cwd_file\"; mkfifo \"$__oa_cwd_file\" 的 env.exec 放进单独任务，外面用 tokio::time::timeout 等 30 秒；超时就读 <T>/name.txt，打开那个管道的写端再关掉，等任务结束后报失败",
+          "then": "30 秒内返回，status.code 是 Some(0)；name.txt 里那个探针文件已被删掉；随后再跑 Shell 命令 pwd，stdout 去掉 \\r 和结尾换行后等于 <T>，记住的当前目录仍是根目录"
+        },
+        {
+          "name": "blank_text_blocks_are_not_sent",
+          "given": "`crates/agent-std/tests/provider_anthropic.rs` 的假 Anthropic 模型服务器；请求的 tools 和 system 都是空的，历史依次是 Inbound{seq: 2, origin: User} 里一个文字块 两个 首尾空格加 hello、Assistant{seq: 3} 里一个文字块 两个换行 加一个 ToolCall{id: c3_0, name: read, args: {path: a.txt}}、Inbound{seq: 4, origin: User} 里一个文字块 三个空格",
+          "when": "用 Anthropic Provider 发这次请求，读服务器收到的请求体 messages",
+          "then": "messages 等于一条 user 消息（content 只有 {type: text, text: \"  hello  \"}，首尾空格原样）+一条 assistant 消息（content 只有 {type: tool_use, id: c3_0, name: read, input: {path: a.txt}}）；没有两个换行的文字块和三个空格的文字块，也没有 content 是空数组的消息"
+        },
+        {
+          "name": "tool_calls_without_index",
+          "given": "`crates/agent-std/tests/provider_openai_stream.rs` 的 OpenAiStream（条目取自 doc_openai_compat_text）。第一组事件的 delta.tool_calls 依次是：{id: call_1, function: {name: t, arguments: {\\\"a\\\":}}（不带 index）；{function: {arguments: 1}}（不带 index、不带 id）；{id: call_2, function: {name: u, arguments: {\\\"b\\\":}}（不带 index）；{function: {arguments: 2}}（不带 index、不带 id）；各自前面是 {index:0, delta: {...}, finish_reason:null}，流最后是 finish_reason 为 tool_calls 的事件和 [DONE]。第二组事件只有 id 为 call_1 的前两片，每片都重复同一个 id call_1。",
+          "when": "两组事件分别喂给两个新的 OpenAiStream，各调 finish() 取回答的 content",
+          "then": "第一组得到两个 ToolCall：p0 名 t、参数 {a: 1}、raw 是 None，p1 名 u、参数 {b: 2}、raw 是 None；第二组得到一个 ToolCall：p0 名 t、参数 {a: 1}、raw 是 None"
         }
       ],
       "red_cmd": "cargo test -p agent-std -p agent-cli --test env_local_path --test os_env_probe --test provider_http --test provider_anthropic --test provider_openai_stream --test open --test interactive",

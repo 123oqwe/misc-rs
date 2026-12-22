@@ -816,6 +816,7 @@ async fn ro_roots_trusted_project_dirs() {
             agent_runtime::os::real_path(&user.join(".agents/skills")).unwrap(),
             agent_runtime::os::real_path(&work.join(".open-agent")).unwrap(),
             agent_runtime::os::real_path(&work.join(".agents")).unwrap(),
+            work.join(".git"),
         ]
     );
     assert_eq!(provider.remaining(), 0);
@@ -864,6 +865,7 @@ async fn ro_roots_untrusted_project_not_listed() {
         vec![
             agent_runtime::os::real_path(&home.join("skills")).unwrap(),
             agent_runtime::os::real_path(&user.join(".agents/skills")).unwrap(),
+            work.join(".git"),
         ]
     );
     assert_eq!(provider.remaining(), 0);
@@ -903,6 +905,7 @@ async fn ro_roots_global_inside_project() {
             vec![
                 agent_runtime::os::real_path(&g.join("skills")).unwrap(),
                 agent_runtime::os::real_path(&g).unwrap(),
+                work.join(".git"),
             ]
         );
         assert_eq!(provider.remaining(), 0);
@@ -934,7 +937,10 @@ async fn ro_roots_global_inside_project() {
         assert_eq!(captured.len(), 1);
         assert_eq!(
             captured[0],
-            vec![agent_runtime::os::real_path(&g.join("skills")).unwrap()]
+            vec![
+                agent_runtime::os::real_path(&g.join("skills")).unwrap(),
+                work.join(".git"),
+            ]
         );
         assert_eq!(provider.remaining(), 0);
     }
@@ -1088,6 +1094,7 @@ async fn ro_roots_git_dir() {
             vec![
                 agent_runtime::os::real_path(&home.join("skills")).unwrap(),
                 agent_runtime::os::real_path(&user.join(".agents/skills")).unwrap(),
+                work.join(".git"),
             ]
         );
         assert_eq!(provider.remaining(), 0);
