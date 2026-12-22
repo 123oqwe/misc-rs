@@ -3157,7 +3157,6 @@
         "IMAGE_NOT_SENT",
         "SUMMARY_PREFIX",
         "base64",
-        "every_assistant_has_thinking",
         "image_fits",
         "origin_prefix",
         "replay_thinking"

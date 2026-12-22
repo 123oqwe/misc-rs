@@ -355,15 +355,8 @@ fn build_body(req: &ModelRequest, messages: &[ModelMessage]) -> Value {
         .thinking_format
         .unwrap_or(ThinkingFormat::Openai);
     let caps_thinking = entry.caps.thinking;
-    let forced_off = caps_thinking
-        && format == ThinkingFormat::Deepseek
-        && !req.tools.is_empty()
-        && req.effort != Some(Effort::Off)
-        && !shape::every_assistant_has_thinking(messages);
-    let replay_thinking = caps_thinking
-        && format == ThinkingFormat::Deepseek
-        && !forced_off
-        && req.effort != Some(Effort::Off);
+    let replay_thinking =
+        caps_thinking && format == ThinkingFormat::Deepseek && req.effort != Some(Effort::Off);
 
     let sent = plan_images(req, messages);
 
@@ -388,31 +381,25 @@ fn build_body(req: &ModelRequest, messages: &[ModelMessage]) -> Value {
                     );
                 }
             }
-            ThinkingFormat::Deepseek => {
-                if forced_off {
+            ThinkingFormat::Deepseek => match req.effort {
+                None => {}
+                Some(Effort::Off) => {
                     body.insert("thinking".to_string(), json!({"type": "disabled"}));
-                } else {
-                    match req.effort {
-                        None => {}
-                        Some(Effort::Off) => {
-                            body.insert("thinking".to_string(), json!({"type": "disabled"}));
-                        }
-                        Some(effort) => {
-                            let value = match effort {
-                                Effort::Low => "low",
-                                Effort::Medium => "high",
-                                Effort::High => "max",
-                                Effort::Off => "low",
-                            };
-                            body.insert("thinking".to_string(), json!({"type": "enabled"}));
-                            body.insert(
-                                "reasoning_effort".to_string(),
-                                Value::String(value.to_string()),
-                            );
-                        }
-                    }
                 }
-            }
+                Some(effort) => {
+                    let value = match effort {
+                        Effort::Low => "low",
+                        Effort::Medium => "high",
+                        Effort::High => "max",
+                        Effort::Off => "low",
+                    };
+                    body.insert("thinking".to_string(), json!({"type": "enabled"}));
+                    body.insert(
+                        "reasoning_effort".to_string(),
+                        Value::String(value.to_string()),
+                    );
+                }
+            },
             ThinkingFormat::None => {}
         }
     }
@@ -629,7 +616,7 @@ fn assistant_message(content: &[Block], replay_thinking: bool) -> Option<Value> 
     let mut message = Map::new();
     message.insert("role".to_string(), Value::String("assistant".to_string()));
     message.insert("content".to_string(), content_value);
-    if !thinking.is_empty() {
+    if replay_thinking {
         message.insert("reasoning_content".to_string(), Value::String(thinking));
     }
     if !tool_calls.is_empty() {

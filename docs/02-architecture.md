@@ -31,7 +31,7 @@
 | P3-H | Phase 2→3 的交接和步骤依赖 | 第 14 节 |
 | A1–A8 | 验收 | 第 14 节 |
 | M1–M13 | 验证方式 | 第 15 节 |
-| N1–N143 | 各版新定的 | 第 19 节 |
+| N1–N144 | 各版新定的 | 第 19 节 |
 | O1–O16 | 未决项；后来定了的留号不删，标“已定” | 第 20 节 |
 | 评审编号（KM、KR、OE、SEC、CF 加条目号，“使用方评审 C 几”） | 设计阶段 10 份评审的发现；只说明一条是为什么改的，执行时用不到 | 评审记录随方案交付，不进仓库；只在第 19 节的理由里出现 |
 | Q-G1-数字 | Anchor 产品 PRD 里还没定的问题 | Anchor 产品 PRD（另一份文档，不在仓库里） |
@@ -710,7 +710,7 @@ options = { }                              # 原样带给厂商
   - 退避：服务器给的 `retry-after` 传到重试逻辑；退避时长的计算是纯函数，用暂停的时钟、不经套接字单测。经假模型服务器的测试只用真实时间和很小的数（D9）。
   - G11 Provider 把密钥从任何出错信息里抹掉。测试两种协议各用自己的头（`authorization`、`x-api-key`）：假服务器把这个头原样回显，日志和 `--json` 输出里不许出现密钥。
   - D6 DeepSeek：走 OpenAI 格式的端点；模型名 `deepseek-flash`、`deepseek-v4-pro`；每条助手消息的 `reasoning_content` 存成 `Thinking` 块，请求里带工具时全部带回（`thinking_replay = "all"`）。一次回答可以带多个工具调用（对着官方文档核过，所以 `caps.parallel_tools = true`）。还有一件事没核实，试跑时确认：上下文超长的报错长什么样（先用 `overflow_pattern` 兜）。
-  - D7 思考块：`Thinking.provider` 和 `Opaque.provider` 记产生它的模型条目名。发请求时三条都满足才回放：记下的条目在现在的模型表里还查得到；它和当前条目的 `protocol`、`base_url` 都相同；当前条目的 `thinking_replay` 允许。否则这个块不发（整块丢掉，不转成文字）。Anthropic 的 `redacted_thinking` 存成 `Opaque`（3.2），也按这三条判断回放，回放时原样发回、在消息里的位置不变。同一家换了一个模型：Anthropic 的官方文档写明，目标模型读不了的思考块由厂商自己丢掉，不报错、不计费，所以照发、不在我们这边删；DeepSeek 两个模型之间收不收对方的没核实，记在 `docs/00-assumptions.md`。思考块前面的内容变了的情况另见 G8 的 `prefix_mismatch`。换了厂商、对方又要求历史里每一轮都有它自己的思考块时，这一次请求关掉思考再发。
+  - D7 思考块：`Thinking.provider` 和 `Opaque.provider` 记产生它的模型条目名。发请求时三条都满足才回放：记下的条目在现在的模型表里还查得到；它和当前条目的 `protocol`、`base_url` 都相同；当前条目的 `thinking_replay` 允许。否则这个块不发（整块丢掉，不转成文字）。Anthropic 的 `redacted_thinking` 存成 `Opaque`（3.2），也按这三条判断回放，回放时原样发回、在消息里的位置不变。同一家换了一个模型：Anthropic 的官方文档写明，目标模型读不了的思考块由厂商自己丢掉，不报错、不计费，所以照发、不在我们这边删；DeepSeek 两个模型之间收不收对方的没核实，记在 `docs/00-assumptions.md`。思考块前面的内容变了的情况另见 G8 的 `prefix_mismatch`。换了厂商、对方又要求历史里每一轮都有它自己的思考块时，缺思考块的助手消息补一个空的 `reasoning_content`，思考照常开着（N144）。
   - 模型因为上下文窗口用完而中断（Claude 的 `stop_reason = "model_context_window_exceeded"`；别家对应的报错或 `overflow_pattern` 命中）：Provider 一律报 `FailClass::ContextOverflow`，这次不完整的输出不落日志，用量照记。内核按 `ContextOverflow` 的规则强制压缩再重试（T4）。`StopReason` 不加新值；输出长度到顶（`max_tokens`、`length`）仍是 `MaxTokens`。
 - STD2 `env/local`：根目录 + 起进程 + 四个文件方法（`env/local_files.rs` 放四个函数，`LocalEnv` 各一行转调，R1）。
   - shell：三个系统的 `bash` 工具都跑 bash，提示词和工具说明只有一套。本地 Env 建的时候按下面的顺序找 shell（查找写在 `os.rs`，X26）；起 shell 一律用找到的绝对路径。理由：`Command::new("bash")` 在 Windows 上先搜 System32，会找到 WSL 的启动器。
@@ -1949,6 +1949,7 @@ N141 Phase 0 在 owner 的 Mac 上做，本机不跑 cargo（X1、X8、第 15 �
 
 N142 不可信项目里不跑对方的代码、不读项目外的文件（第 9 节 SEC1、G5、STD2、STD5、5.2、5.3、`08-std-store-env.md#env-new`、`#env-exec`、`10-std-extensions.md#mcp-handshake`、`11-cli.md#open`、`#doctor-config`、`06-registry-config.md#register`）。定了什么：`Config` 加 `program_dir: Option<PathBuf>`，`config::load` 在 `layers` 里有 `Layer::Project{trusted: false}` 时填全局层的 `dir`、其余是 `None`；`LocalEnv` 加 `pub(crate) program_dir` 和 `with_program_dir`，`registration` 的环境工厂和 `doctor` 的 `mcp_check` 都接上；`local_exec::exec` 只对 `ExecCommand::Program` 用 `program_dir`：`cwd` 是 `None` 且有值时工作目录用它，带分隔符的相对路径有值时接在它后面、没有才接在会话根后面；`open.rs` 加 `git_ro_root(project)`，`session` 只在 `.git` 的真实路径在项目里、又不是项目本身时放进只读根（目录用真实路径，不存在或是文件时用 `<项目真实路径>/.git`，悬空的链接不列；N129 的说法为准）；`docs` 同步。理由：不可信项目的目录里起 `npx`、`python -m` 会读对方的 `.npmrc`、`node_modules` 或模块，以用户的全部权限跑对方的代码；`.git` 链接到项目外时，外面的目录会整个变成只读根，默认权限档的 `read` 不用审批就能读。已知限制：全局目录自己就在这个项目里面时（`11-cli.md#open` 第 10 步第 3 项那种），`npx` 往上找仍会找到项目，这种放法由用户自己负责。卡 `P1-S69`。
 N143 edit 精确找不到时照 pi 宽松地再找一次，写进文件的只有真正要换的那几个字节（STD4、`09-std-tools.md#edit`、`12-errors.md`）。定了什么：先精确找，出现一次就用它；一次都没有才宽松找，比之前两边都去掉换行符前面的空白，按 NFKD 拆开（全角变半角、特殊空格变空格、U+2026 变三个点），再把弯引号和各种横线换成 ASCII 的。宽松找到的也必须正好一处，不许切开一个字符，`oldText` 只有空白时不算；开头的缩进不忽略。`oldText` 和 `newText` 开头、结尾相同的部分不动，文件里那几段保持原样；没改到的行保留自己的换行符，插进去的换行用所在那一行的（原来是照文件的第一个换行符把整个文件统一换掉）。用了宽松匹配，结果里多说一句是哪几个。参数照 pi 认三种走样的写法，`inspect` 和 `run` 用同一个解析函数，批准的和执行的是同一个路径。路径检查、`LocalWrite`、大小上限、UTF-8、不重叠、出错不动文件都不变；给模型看的说明和参数 Schema 不变，仍要求它照抄原文。和 pi 不同的四处：pi 宽松匹配时把碰到的整行换成比较用的样子写回去，这里不换（中文文件里的“”和全角逗号会被改成英文的）；pi 数重复时按宽松的数，这里精确找到一处就用；最后一行行尾的空白 pi 也忽略，这里不忽略（忽略了会让后面的缩进多出一份）；用了宽松匹配 pi 不说，这里说。理由：owner 要 edit 和 pi 一样宽松好用、安全不降；这个工具要给通用 agent 用，改的不只是代码，还有文档。改的是 N131 里“edit 找不到原文就报错”那半句的前一步，找不到仍然报错。卡 `P1-X39`。
+N144 DeepSeek 有一条助手回答没带思考时，之后的思考不再全关掉（STD1、D6、D7、`07-std-providers.md#thinking-vendors`、`#openai-request`、`00-assumptions.md` 3.4、3.16）。定了什么：`build_body` 删掉缺思考就关掉思考的分支；`replay_thinking` 只看 `caps.thinking` 为真、`thinking_format = "deepseek"`、`effort` 不是 `Some(Off)`，思考参数只按 `effort` 发；`replay_thinking` 为真时助手消息一定写 `reasoning_content`，没有思考就写空串，没有文字、工具调用和思考的消息照旧不发；`shape.rs` 里检查每条助手消息有没有思考的函数连同它的测试删掉。从别家换到 DeepSeek 的会话走同一条路，不留特例；`effort = Some(Off)` 仍然不发 `reasoning_content`。改了（先写原来的说法）：`#thinking-vendors` 最后一条和 `#openai-request` 的关掉思考那条原来是“缺思考就这一次请求关掉思考”，第 13 节“没核实的”那一行和 `00-assumptions.md` 3.4 原来是“历史缺 `reasoning_content` 会不会被放行，缺了就关掉思考再发”，3.16 和 `#openai-request` 最大输出那条的 8K 原来写着含关掉思考的情况。理由：DeepSeek 经常不带思考直接回答，关掉之后回答更没有思考，下一次还成立，到会话结束也不会再打开；修法照 pi 1.9.0（`requiresReasoningContentOnAssistantMessages`），缺思考的助手消息补一个空 `reasoning_content`，思考照常开着；DeepSeek 收不收空串还没真机验证，记在 `00-assumptions.md`。卡 `P1-X40`。
 
 **恢复的清单（CF7、CF8、CF9）**
 

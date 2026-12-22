@@ -73,7 +73,7 @@ options = { }                              # 原样带给厂商
 - `Thinking { text, sig, provider }` 只存有明文的思考块；Anthropic 的 `redacted_thinking` 存成 `Opaque { provider, data }`，`data` 是厂商给的那个对象原样（3.2）。两种块的 `provider` 都记产生它的模型条目名。
 - 发请求时三条都满足才回放（D7）：记下的条目在现在的模型表里还查得到；它和当前条目的 `protocol`、`base_url` 都相同；当前条目的 `thinking_replay` 允许。否则这个块不发（整块丢掉，不转成文字）。`Opaque` 也按这三条判断，回放时原样发回、在消息里的位置不变。
 - 同一家换了一个模型，厂商收不收别的模型的思考块：写 `07-std-providers.md` 的人按官方文档核实，核实不了的记进 `docs/00-assumptions.md`。
-- 换了厂商、对方又要求历史里每一轮都有它自己的思考块：这一次请求关掉思考再发。
+- 换了厂商、对方又要求历史里每一轮都有它自己的思考块：缺思考块的助手消息补一个空的 `reasoning_content`，思考照常开着（D7）。
 - DeepSeek：走 OpenAI 格式的端点；模型名 `deepseek-flash`、`deepseek-v4-pro`；每条助手消息的 `reasoning_content` 存成 `Thinking` 块；请求里带工具时全部带回（`thinking_replay = "all"`）。
 
 ### 6 思考块的前缀检查（G8 的 `prefix_mismatch`）

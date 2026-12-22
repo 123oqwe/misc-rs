@@ -709,7 +709,7 @@ pub enum Update { Event { event: Event }, Progress { progress: Progress }, Settl
 |---|---|---|
 | 4a 思考块怎么存 | `Thinking { text, sig: Option<String>, provider }`，只存有明文的思考块；`provider` 记产生它的模型条目名；`sig` 存签名 | 3.2、D7 |
 | 4b 换厂商后回不回 | 发请求时三条都满足才回放：记下的条目在现在的模型表里还查得到；它和当前条目的 `protocol`、`base_url` 都相同；当前条目的 `thinking_replay` 允许。否则这个块不发（整块丢掉，不转成文字）。`thinking_replay = "all" \| "last_turn" \| "none"` 写在模型条目的 `compat` 里。同一家换了一个模型、厂商收不收别的模型的思考块，由写 `07-std-providers.md` 的人按官方文档核实，核实不了的记进 `docs/00-assumptions.md` | D7、G8、4.5 第 5 步 |
-| 4c 对方要求历史每轮都有它自己的思考块 | 这一次请求关掉思考再发 | D7 |
+| 4c 对方要求历史每轮都有它自己的思考块 | 缺思考块的助手消息补一个空的 `reasoning_content`，思考照常开着 | D7 |
 | 4d 别家特有的块 | `Opaque { provider, data }`：Anthropic 的 `redacted_thinking` 存成它，`data` 是厂商给的那个对象原样；回放按 4b 的三条判断，回放时原样发回、在消息里的位置不变。不认识的块种类留成 `Unknown(Json)` 原样写回 | 3.2、D7、S5 |
 | 4d2 思考块绑着前缀 | 模型条目的 `compat.prefix_mismatch = "drop_block" \| "error"`，只有 `anthropic` 协议看，不写就什么都不发；写了并且 `caps.thinking` 为真时，请求带 `anthropic-beta: thinking-binding-controls-2026-08-01` 和 `thinking.block_binding.prefix_mismatch_behavior`。内置的三个 Claude 条目写 `"drop_block"`：前缀对不上的思考块由厂商丢掉，请求照常成功；`"error"` 给测试用。会变前缀的情况：压缩、图片窗口滑动、内容被擦除或读不到、重新打开会话时系统提示词或工具表变了。没有采用“自己算出压缩前的思考块不回放”：要动内核的视图、参考模型和向量，而且只管得了压缩一种情况 | G8、4.5 第 5 步、§19 N122 |
 | 4e 换模型留痕 | 运行时落 `Custom{owner="runtime"}` 记下；`Usage.served_by` 记实际应答的模型 | N22、R12 |

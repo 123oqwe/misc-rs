@@ -117,16 +117,6 @@ pub fn replay_thinking(
         .collect()
 }
 
-/// 每条 `Assistant` 消息里都至少有一个 `Thinking` 块；没有 `Assistant` 消息也是 `true`。
-pub fn every_assistant_has_thinking(messages: &[ModelMessage]) -> bool {
-    messages.iter().all(|message| match message {
-        ModelMessage::Assistant { content, .. } => content
-            .iter()
-            .any(|block| matches!(block, Block::Thinking { .. })),
-        _other => true,
-    })
-}
-
 /// 历史里的工具名发出去之前的样子：不是 ASCII 字母、数字、`_`、`-` 的字符各换成一个 `_`，
 /// 再截到 64 字节，空名字换成 `unknown_tool`。合规的原样返回。
 pub fn sent_tool_name(name: &str) -> Cow<'_, str> {
