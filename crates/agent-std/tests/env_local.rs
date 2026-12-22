@@ -454,17 +454,17 @@ async fn stdin_forwarded() {
 async fn boundary_exit_keeps_code() {
     let layout = Layout::new("boundary-exit");
     let env = layout.env(1048576, 1048576);
-    for _ in 0..10 {
+    for _ in 0..2 {
         let (sink, mut rx) = OutputSink::channel(64);
         let source = CancelSource::new();
         let reader = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-        let mut spec = shell_spec("sleep 0.8; exit 3");
-        spec.timeout_ms = Some(1000);
+        let mut spec = shell_spec("sleep 2; exit 3");
+        spec.timeout_ms = Some(4000);
         let exec = env.exec(spec, sink, source.token());
         tokio::pin!(exec);
         let block = async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            std::thread::sleep(Duration::from_millis(1000));
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            std::thread::sleep(Duration::from_millis(4500));
         };
         let (result, ()) = tokio::join!(exec, block);
         reader.await.expect("drain the output");

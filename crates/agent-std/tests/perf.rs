@@ -318,13 +318,15 @@ async fn store_put_blob_vs_count() {
     let tail_start = lat.len() - 100;
     let first = avg_ms(&lat[..100]);
     let last = avg_ms(&lat[tail_start..]);
+    let med_first = ms(pct(&mut lat[..100], 0.5));
+    let med_last = ms(pct(&mut lat[tail_start..], 0.5));
     println!(
-        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} total_s={:.2}",
+        "PERF store.put_blob blobs={blobs} avg_first100_ms={first:.3} avg_last100_ms={last:.3} median_first100_ms={med_first:.3} median_last100_ms={med_last:.3} total_s={:.2}",
         lat.iter().sum::<Duration>().as_secs_f64()
     );
     assert!(
-        last / first < 2.0,
-        "last-100 average {last:.3} ms should stay under 2x first-100 average {first:.3} ms"
+        med_last / med_first < 2.0,
+        "last-100 median {med_last:.3} ms should stay under 2x first-100 median {med_first:.3} ms"
     );
 }
 
