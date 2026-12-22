@@ -1136,7 +1136,7 @@ impl Provider for Anthropic {
 
 | 块 | 在 `user` 一侧 | 在 `assistant` 一侧 |
 |---|---|---|
-| `Text{text}` | `{"type":"text","text":text}`；`text` 是空串的不发 | 同左 |
+| `Text{text}` | `{"type":"text","text":text}`；`text.trim()` 是空串的不发（只有空白的不发），发的仍是原文、不去掉首尾空白 | 同左 |
 | `Image{blob}` | 能发（{#images}）→ `{"type":"image","source":{"type":"base64","media_type":info.media_type,"data":base64}}`（`info` 是 {#images} 第 4 步 `image_info` 的结果）；不能发 → `{"type":"text","text":IMAGE_NOT_SENT}` | 换成 `{"type":"text","text":IMAGE_NOT_SENT}` |
 | `ToolCall{id, name, args}` | 不发 | `{"type":"tool_use","id":id,"name":sent_tool_name(name),"input":args}`（`name` 发出去前过 {#shape-code} 的 `shape::sent_tool_name(name)`；`raw` 有值时 `args` 已经是 `{}`，照发 `{}`） |
 | `Thinking`、`Opaque` | 不发 | 见 {#thinking-vendors} |
@@ -1145,7 +1145,7 @@ impl Provider for Anthropic {
 
 拼法：
 
-1. 按顺序换成 `(角色, 块列表)`；`assistant` 一侧块列表为空的消息不发。
+1. 按顺序换成 `(角色, 块列表)`；块列表为空的消息不发（`user`、`assistant` 都算；`ToolResult` 总有一块）。
 2. 相邻的同角色消息合成一条（块列表首尾相接）。所以工具结果和紧跟的用户消息在同一条 `user` 消息里，工具结果在前（`docs/02-architecture.md` 第 3.8 节 VW3 保证结果紧跟助手消息）。
 3. `is_error`：非 `Ok` 的四种状态（`Error`、`Denied`、`Skipped`、`Unknown`）都是 `true`；最前面的那行固定的话由运行时加好了（`docs/02-architecture.md` 第 4.5 节第 4 步），这里不加。
 
