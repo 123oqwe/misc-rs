@@ -16,6 +16,7 @@
 - 每个作业的步骤都用 bash（Windows 上是 Git Bash），部署冒烟里 Windows 专用的步骤用 `pwsh`。
 - 工具链：每个跑 cargo 的作业（fmt、clippy、deny、rails、offline 和三个系统的 test；docs、plan、task-branch、model 不用 Rust 工具链）先读 `rust-toolchain.toml` 的 `channel`，`rustup toolchain install "$channel" --profile minimal`（fmt 加 `--component rustfmt`，clippy 加 `--component clippy`）。只在这一个版本上编：根 `Cargo.toml` 的 `rust-version` 是 `1.100`，只承诺仓库钉的 1.100.1，CI 不另在更老的版本上编。理由：原来的 1.95 来由只是本机原来的 rustc 是 1.95，没有任何使用方要它；没人要的兼容承诺会一直卡住内核和运行时能用的写法，还多一个执行模型要过的作业。
 - 不设 `RUSTFLAGS` 环境变量：它会盖掉 `.cargo/config.toml`，Windows 的静态 C 运行库在那里。
+- 三个 `test` 作业（`test`、`test-macos`、`test-windows`）在作业级设 `CARGO_PROFILE_DEV_DEBUG: line-tables-only` 和 `CARGO_PROFILE_TEST_DEBUG: line-tables-only`：target 小得多，panic 回溯仍有文件和行号。`offline` 作业的 `cargo test` 走的是 `0`，早就是这么设的。
 
 | 作业名（必过检查的名字） | 什么时候跑 | 系统 | 命令原文 | 红了说明什么 |
 |---|---|---|---|---|
@@ -27,7 +28,7 @@
 | `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
 | `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的不查。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
-| `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`、`/opt/ghc`、`/usr/local/.ghcup`、`/opt/hostedtoolcache/CodeQL`、`/usr/local/share/boost`）；`cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多） | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
+| `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`，清理前剩 12G，清理后剩 29G，要求至少 20G）；`cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多） | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
 | `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
 | `test ubuntu-24.04` | 每个 PR 都跑 | `ubuntu-24.04` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
@@ -38,14 +39,14 @@
 
 | 步骤名 | 命令原文 | 红了说明什么 |
 |---|---|---|
-| `free disk space` | Linux 上先删掉镜像里用不到的预装目录（`/usr/local/lib/android`、`/usr/share/dotnet`、`/opt/ghc`、`/usr/local/.ghcup`、`/opt/hostedtoolcache/CodeQL`、`/usr/local/share/boost`），前后打印 `df -h /` | 盘被预装工具占满时编 debug 和 perf 的 release 报 `No space left on device` |
+| `free disk space` | Linux 上先删掉镜像里用不到的两个预装目录（`/usr/local/lib/android`、`/usr/share/dotnet`，清理前剩 12G，清理后剩 29G），前后打印 `df -h /`。只看这两个，因为实测 `/opt/ghc`、`/usr/local/share/boost` 是空的（不到 0.01 秒、一个字节都没删），`/usr/local/.ghcup` 和 `/opt/hostedtoolcache/CodeQL` 只腾 4G 和 1G | 盘被预装工具占满时编 debug 和 perf 的 release 报 `No space left on device` |
 | `cargo nextest (linux)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci` | 有测试失败，或者一个测试都没有（`--no-tests=fail`）。`--profile ci` 把 JUnit 写到 `target/nextest/ci/junit.xml`（`.config/nextest.toml`） |
 | `cargo nextest (macos, windows)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 有测试失败，或者一个测试都没有（`--no-tests=fail`） |
 | `check_required_tests.py` | `python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml` | 关键测试的名单（`docs/04-spec/13-invariants.md` 总表第 3 列 + `tools/required_tests.txt`）里有项没在 JUnit 里出现或者不是通过：被改名、删掉、`#[cfg]` 挡掉、特性没合上没编进去，或者被跳过 |
 | `cargo test --doc` | `cargo test --workspace --doc --locked` | 文档注释里的代码例子编不过或跑不过（nextest 不跑这些） |
-| `testkit_selfcheck` | `cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked` | 运行时的测试件（假件、内存 Store、Store 套件）坏了 |
-| `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked` | `agent_runtime::os` 在这个系统上的行为不对 |
-| `fake_server_selfcheck` | `cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked` | 假模型服务器坏了 |
+| `testkit_selfcheck` | `cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked`（只在 macOS、Windows 上跑：Linux 上全量 nextest 已经跑过它，`tools/required_tests.txt` 的三行 `*` 保证它真的跑了） | 运行时的测试件（假件、内存 Store、Store 套件）坏了 |
+| `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked`（只在 macOS、Windows 上跑：Linux 上全量 nextest 已经跑过它，`tools/required_tests.txt` 的三行 `*` 保证它真的跑了） | `agent_runtime::os` 在这个系统上的行为不对 |
+| `fake_server_selfcheck` | `cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked`（只在 macOS、Windows 上跑：Linux 上全量 nextest 已经跑过它，`tools/required_tests.txt` 的三行 `*` 保证它真的跑了） | 假模型服务器坏了 |
 | `deploy smoke` 各步骤 | 照 {#ci-files} 里 `ci.yml` 的原文：`tools/package.sh` 打包 → `install/install.sh --from`（Windows 是 `install\install.ps1 -From`）装进临时目录 → `openagent --version`、`openagent doctor`；Windows 另在 Restricted 执行策略下照用户的方式再装一次；另有坏包、外来同名程序、坏包覆盖安装和升级不动用户数据的反例 | 打包脚本、安装脚本或编出来的程序在这个系统上不能用；`doctor` 有 `fail`；安装反例没按预期拒绝或动了旧版本/用户数据 |
 | `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败（第 2 波各修复卡打开的比例检查或正确性断言不过） |
 
@@ -200,6 +201,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 - 价钱（GitHub 文档 “Actions runner pricing”，https://docs.github.com/en/billing/reference/actions-runner-pricing ，2026-12-10 查的）：标准 runner 每分钟 Linux 2 核 x64 $0.006，Windows 2 核 x64 $0.010，macOS 3 核或 4 核 $0.062。按 Linux 折算的倍率：Windows 约 1.7 倍，macOS 约 10.3 倍。这一页没有写“倍率”这个词，倍率是按单价算出来的。
 - 私有仓库用套餐里的分钟数，超出按上面的价钱计费。公开仓库用标准 runner 不计费：这一页没写，没核实。
 - PR 上默认只跑 Linux（`test ubuntu-24.04`）；改到 `changes` 作业列出的跨平台路径、或者带 `os-matrix` 标签时才跑 `test macos-15`、`test windows-2025`。`push` 到 `main` 的那遍三个系统都跑全套测试。按上面两条的倍率，PR 上默认只跑 Linux 就是省分钟的主要开关。
+- 省机时的三处（#321，实测在 PR https://github.com/123oqwe/openagent/pull/327）：两个作业的 `free disk space` 只删实测又大又快的两个目录（一遍 `test ubuntu-24.04` 加 `offline` 一共少删 5 个目录，其中两个是空的）；`test` 三个作业的调试信息降到 `line-tables-only`；Linux 上不再重复跑三个自测点名步骤（全量 nextest 已经跑过，`tools/required_tests.txt` 的三行 `*` 守着）。
 - 一遍 CI 和各 phase 大概花多少的估算见 `docs/05-runbook.md` 1.5。
 
 ### 1.7 长期保留的 lint 例外 {#lint-exceptions}
@@ -530,12 +532,8 @@ jobs:
       - name: free disk space
         run: |
           df -h /
-          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost; do
-            echo "=== $d"
-            time sudo rm -rf "$d"
-            df -h /
-          done
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # 先在有网的时候把全部依赖的源码拿下来。
       - name: cargo fetch
@@ -636,12 +634,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           df -h /
-          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost; do
-            echo "=== $d"
-            time sudo rm -rf "$d"
-            df -h /
-          done
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
