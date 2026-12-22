@@ -530,9 +530,12 @@ jobs:
       - name: free disk space
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
+          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost; do
+            echo "=== $d"
+            time sudo rm -rf "$d"
+            df -h /
+          done
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # 先在有网的时候把全部依赖的源码拿下来。
       - name: cargo fetch
@@ -605,6 +608,9 @@ jobs:
     name: test ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     strategy:
       fail-fast: false
       matrix:
@@ -630,9 +636,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           df -h /
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
+          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost; do
+            echo "=== $d"
+            time sudo rm -rf "$d"
+            df -h /
+          done
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
@@ -652,11 +661,15 @@ jobs:
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
       # 两个包的测试件自测点名各跑一次（它们要 testkit 特性；上面的全量跑里特性是靠 dev-dependencies 合上的）。
+      # Linux 上全量跑已经跑过它们，`tools/required_tests.txt` 的三行 `*` 保证它们真的跑了；macOS、Windows 没有这个检查，留着。
       - name: testkit_selfcheck
+        if: runner.os != 'Linux'
         run: cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked
       - name: os_selfcheck
+        if: runner.os != 'Linux'
         run: cargo test -p agent-runtime --test os_selfcheck --locked
       - name: fake_server_selfcheck
+        if: runner.os != 'Linux'
         run: cargo test -p agent-std --features testkit --test fake_server_selfcheck --locked
 
       # ---- 部署冒烟：打包 → 用安装脚本装进临时目录 → --version、doctor ----
@@ -1059,6 +1072,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     runs-on: macos-15
     timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps: *test_steps
 
   test-windows:
@@ -1067,6 +1083,9 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps: *test_steps
 
   cubic-review:

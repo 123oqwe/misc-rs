@@ -4248,10 +4248,22 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_321",
-          "given": "issue #321 写明的初始状态",
-          "when": "照 issue #321 的「测试」一节逐条做",
-          "then": "issue #321 的「测试」一节写的断言全部成立"
+          "name": "boundary_exit_keeps_code",
+          "given": "命令 `sleep 2; exit 3`，timeout_ms 4000，接收方先异步睡 1000 毫秒再用 std::thread::sleep 堵 4500 毫秒（堵到 5.5 秒，过了截止），循环 2 次",
+          "when": "cargo test -p agent-std --test env_local 跑 boundary_exit_keeps_code",
+          "then": "两次都拿到 status.code == Some(3) 且 !status.timed_out"
+        },
+        {
+          "name": "store_put_blob_vs_count",
+          "given": "设了 OA_PERF，往一个会话连续 put_blob 500 块（full 档 2000 块），记下每次耗时",
+          "when": "cargo test -p agent-std --test perf 跑 store_put_blob_vs_count",
+          "then": "最后 100 次的中位数耗时不到最前 100 次中位数的 2 倍；PERF 行除原来的 avg_first100_ms、avg_last100_ms 外还打印 median_first100_ms、median_last100_ms"
+        },
+        {
+          "name": "signal_during_send_resets_between_waits",
+          "given": "slow 扩展的 timeout_ms 是 250 毫秒，信号在 send 后 200 毫秒时发",
+          "when": "cargo test -p agent-cli --test os_feed_signals 跑 signal_during_send_resets_between_waits",
+          "then": "resume 返回 Ok，第二次 send 返回 Ok(Status::Idle)，且 !feed.signaled_in_last_wait()"
         }
       ],
       "red_cmd": "cargo test -p agent-std -p agent-cli --test env_local --test os_feed_signals",
