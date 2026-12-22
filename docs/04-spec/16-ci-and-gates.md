@@ -113,10 +113,10 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    cargo tree -p consumer-check -e normal,features --locked | grep 'feature "testkit"'
    ```
-11. `no-set-var`：`crates/` 下的 `.rs` 里没有 `env::set_var`、`env::remove_var`，也没有 `use std::env::{` 引进这两个名字（整行是注释的不算）。对应 {#test-conventions} 第 5 条；同一个进程里并行跑的别的测试会受影响。
+11. `no-set-var`：`crates/` 下的 `.rs` 里不出现 `set_var`、`remove_var` 这两个名字（直接调、`env::set_var`、`use std::env` 的单行或跨行导入、改名导入都算），也没有 `use std::env::*` 的通配导入。带下划线的标识符（例如 `my_set_var`）不算；整行是注释的不算。对应 {#test-conventions} 第 5 条；同一个进程里并行跑的别的测试会受影响。
    ```sh
-   grep -rnE --include='*.rs' 'env::(set_var|remove_var)' crates | grep -vE ':[0-9]+: *//'
-   grep -rnE --include='*.rs' 'use std::env::\{' crates | grep -E 'set_var|remove_var' | grep -vE ':[0-9]+: *//'
+   grep -rnE --include='*.rs' '(^|[^A-Za-z0-9_])(set_var|remove_var)([^A-Za-z0-9_]|$)' crates | grep -vE ':[0-9]+: *//'
+   grep -rnE --include='*.rs' 'use std::env::\*' crates | grep -vE ':[0-9]+: *//'
    ```
 
 `--gate g1` 另加的五条（只搜源码；文档里可以引用这两句）：
@@ -140,10 +140,11 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 | 栏杆 `kernel-lints` | `rails` | P0-G02 | 脚本里：`crates/agent-kernel/src/lib.rs` 还是一行占位就跳过 |
 | 栏杆 `frozen-stubs` | `rails` | P0-G05 | 脚本里：`docs/tasks/frozen.json` 不在就跳过 |
 | 栏杆 `consumer-no-testkit` | `rails` | P1-X21 | 不挡 |
+| 栏杆 `no-set-var` | `rails` | P1-X33 | 不挡 |
 | `shellcheck`、`actionlint` | `rails` | P1-X15 | 不挡 |
 | `spec_include.py --check`、`check_elision.py` | `docs` | P0-G01 | 不挡 |
 | `plan.py check`、`plan.py write --check` | `plan` | P0-G05 | 不挡 |
-| `check_paths.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
+| `check_paths.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时不跳过，改跑 `check_paths.py --no-card`（E） |
 | `check_tdd.py` | `task-branch` | P0-G05 | 不挡；`push` 到 `main` 时整个作业跳过；`tools/card_id.sh` 算不出卡号（既不是 `task/<id>` 分支，标题也不带 `[P<n>-<X><nn>]` 卡号，可带一个小写后缀）时这一步跳过 |
 | 参考模型三步 | `model` | P0-G05 | 不挡 |
 | 断网测试 | `offline` | P0-G01 | 不挡 |
@@ -1469,15 +1470,15 @@ else
   broken consumer-no-testkit "cargo tree -p consumer-check -e normal,features --locked failed"
 fi
 
-# 11. 测试不改自己进程的环境变量：crates/ 下的 .rs 里没有 env::set_var、env::remove_var，
-#     也没有在 use std::env:: 的花括号导入里引进这两个名字（整行是注释的不算）。
-#     同一个进程里并行跑的别的测试会受影响。
+# 11. 测试不改自己进程的环境变量：crates/ 下的 .rs 里不出现 set_var、remove_var 这两个名字（直接调、
+#     env::set_var、use std::env 的单行或跨行导入、改名导入都算），也没有 use std::env::* 的通配导入。
+#     带下划线的标识符（例如 my_set_var）不算；整行是注释的不算。同一个进程里并行跑的别的测试会受影响。
 : >"$tmp/hits"
 if [ -d crates ]; then
-  grep -rnE --include='*.rs' 'env::(set_var|remove_var)' crates | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
-  grep -rnE --include='*.rs' 'use std::env::\{' crates | grep -E 'set_var|remove_var' | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
+  grep -rnE --include='*.rs' '(^|[^A-Za-z0-9_])(set_var|remove_var)([^A-Za-z0-9_]|$)' crates | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
+  grep -rnE --include='*.rs' 'use std::env::\*' crates | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
 fi
-report no-set-var "crates/ must not call env::set_var or env::remove_var, nor import them in a use std::env:: brace list (docs/04-spec/16-ci-and-gates.md#test-conventions)" "$tmp/hits"
+report no-set-var "crates/ must not name set_var or remove_var (call, full path, use import on one line or several, renamed import) nor use std::env::* (docs/04-spec/16-ci-and-gates.md#test-conventions)" "$tmp/hits"
 
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then

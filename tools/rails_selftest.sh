@@ -90,7 +90,12 @@ new_worktree
 printf '%s\n' 'use std::env::{remove_var, set_var};' >>"$wt/crates/agent-std/src/env/local.rs"
 check set_var_imported 1 "violation [no-set-var]"
 
-# 9. 干净副本全过。
+# 9. 跨行 use 导入 set_var。
+new_worktree
+printf 'use std::env::{\n    set_var,\n};\n' >>"$wt/crates/agent-std/src/env/local.rs"
+check set_var_imported_multiline 1 "violation [no-set-var]"
+
+# 10. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"
 

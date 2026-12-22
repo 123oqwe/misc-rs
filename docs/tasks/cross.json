@@ -4269,6 +4269,12 @@
           "then": "退出码 1，输出里有 violation [no-set-var]"
         },
         {
+          "name": "set_var_imported_multiline",
+          "given": "tools/rails_selftest.sh 在 HEAD 的临时 worktree 里往 crates/agent-std/src/env/local.rs 末尾追加三行 use std::env::{ / set_var, / };",
+          "when": "在 worktree 里跑 sh tools/check_rails.sh",
+          "then": "退出码 1，输出里有 violation [no-set-var]"
+        },
+        {
           "name": "dispatch_copy_is_counted",
           "given": "同一个线程里先调用 testkit::take_copy_stats 清零，snap 是一个 Arc<Vec<Event>>",
           "when": "先调 testkit::dispatch_log(&Arc::clone(&snap), &snap)，再调 testkit::dispatch_log(&Arc::new(snap 的内容克隆), &snap)，每次之后调 take_copy_stats",
