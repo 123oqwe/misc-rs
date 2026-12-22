@@ -1,6 +1,7 @@
 //! 本地 Env 的起进程（STD2、G11、D5、D12、G14）：找程序、环境变量白名单、边读边交输出并采集、超时、取消、记住当前目录。
 //! 步骤见 spec `08-std-store-env.md#env-exec`。
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -21,6 +22,11 @@ const READ_CHUNK: usize = 8192;
 
 /// 领头进程结束后，再把两个管道读到结束最多等多久（毫秒）。
 const PIPE_DRAIN_TIMEOUT_MS: u64 = 1000;
+
+/// 领头进程退出后的排空阶段最多再收多少字节。领头进程退出的那一刻，它写过、还没收到的最多是通道 64 块乘
+/// 8 KiB（512 KiB），加两条管道和两个读缓冲，不到 700 KiB，所以命令自己的输出不会被截；这一条防的是逃出去的
+/// 进程不停地写，每次都不用等。
+const DRAIN_MAX_BYTES: u64 = 1_048_576;
 
 /// 杀掉领头进程之后，最多等它退出多久（毫秒）。
 const KILL_WAIT_MS: u64 = 1000;
@@ -195,15 +201,19 @@ pub(crate) async fn exec(
         drain_after_stop(&out, &mut capture, &mut chunk_rx).await;
     } else {
         let mut switched = false;
+        let mut budget = Duration::from_millis(PIPE_DRAIN_TIMEOUT_MS);
+        let mut drained: u64 = 0;
         loop {
+            let wait_started = tokio::time::Instant::now();
             let next = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
                     switched = true;
                     None
                 }
-                chunk = next_chunk(&mut chunk_rx) => chunk,
+                chunk = next_chunk(&mut chunk_rx, budget) => chunk,
             };
+            budget = budget.saturating_sub(wait_started.elapsed());
             match next {
                 Some((stream, bytes)) => {
                     let sent = tokio::select! {
@@ -212,8 +222,12 @@ pub(crate) async fn exec(
                         _ = out.output(stream, bytes.clone()) => true,
                     };
                     capture.push(&bytes);
+                    drained += bytes.len() as u64;
                     if !sent {
                         switched = true;
+                        break;
+                    }
+                    if drained >= DRAIN_MAX_BYTES {
                         break;
                     }
                 }
@@ -318,12 +332,12 @@ async fn deliver(
     outcome
 }
 
-/// 等下一块，最多等 `PIPE_DRAIN_TIMEOUT_MS`；到时间或流结束给 `None`。
+/// 等下一块，最多等 `budget`；到时间或流结束给 `None`。
 async fn next_chunk(
     chunk_rx: &mut mpsc::Receiver<(OutputStream, Vec<u8>)>,
+    budget: Duration,
 ) -> Option<(OutputStream, Vec<u8>)> {
-    let limit = Duration::from_millis(PIPE_DRAIN_TIMEOUT_MS);
-    tokio::time::timeout(limit, chunk_rx.recv())
+    tokio::time::timeout(budget, chunk_rx.recv())
         .await
         .ok()
         .flatten()
@@ -400,7 +414,7 @@ struct Capture {
     head_limit: u64,
     tail_limit: u64,
     head: Vec<u8>,
-    tail: Vec<u8>,
+    tail: VecDeque<u8>,
     total: u64,
 }
 
@@ -410,7 +424,7 @@ impl Capture {
             head_limit,
             tail_limit,
             head: Vec::new(),
-            tail: Vec::new(),
+            tail: VecDeque::new(),
             total: 0,
         }
     }
@@ -427,7 +441,7 @@ impl Capture {
         if rest.is_empty() || self.tail_limit == 0 {
             return;
         }
-        self.tail.extend_from_slice(rest);
+        self.tail.extend(rest.iter().copied());
         let limit = self.tail_limit as usize;
         if self.tail.len() > limit {
             let excess = self.tail.len() - limit;
@@ -438,7 +452,7 @@ impl Capture {
     fn finish(self) -> Captured {
         Captured {
             head: self.head,
-            tail: self.tail,
+            tail: self.tail.into_iter().collect(),
             total_bytes: self.total,
         }
     }
