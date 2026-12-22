@@ -151,6 +151,24 @@ async fn offset_limit_table() {
 }
 
 #[tokio::test]
+async fn null_offset_and_limit_mean_not_given() {
+    let env = base_env();
+    let store = base_store();
+    let ctx = tool_ctx(env.clone(), store);
+    env.insert_file("a.txt", b"l1\nl2\nl3\nl4\nl5".to_vec());
+    let tool = ReadTool::new("desc".to_string(), DEFAULT_LIMIT);
+    assert_eq!(
+        tool.inspect(&json!({"path": "a.txt", "offset": null, "limit": null})),
+        tool.inspect(&json!({"path": "a.txt"}))
+    );
+    assert_eq!(
+        tool.run(ctx, json!({"path": "a.txt", "offset": null, "limit": null}))
+            .await,
+        text_ok("l1\nl2\nl3\nl4\nl5")
+    );
+}
+
+#[tokio::test]
 async fn offset_beyond_end() {
     let env = base_env();
     let store = base_store();

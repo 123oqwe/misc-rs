@@ -319,6 +319,13 @@ pub fn user_path(text: &str) -> PathBuf {
     PathBuf::from(text)
 }
 
+/// 把开头的 `~` 换成 `home`：正好是 `~`，或者以 `~/`（Windows 上还认 `~\`）开头时给换好的文字；别的写法、没有 `home`、
+/// `home` 不是 UTF-8 都给 `None`。
+pub fn expand_home(text: &str, home: Option<&Path>) -> Option<String> {
+    let _ = (text, home);
+    None
+}
+
 /// Git Bash 的路径写法换成 Windows 的（纯函数，每个系统都编译）：第一段是单个英文字母时，它就是盘符。
 /// `/c` 和 `/c/` → `C:\`；`/c/Users/x` → `C:\Users\x`（盘符大写，其余的 `/` 换成 `\`）。
 /// 不是这种写法的（`/cc/x`、`/1/x`、`c:`、`C:/a`、`/`、`//server`、相对路径）给 `None`。

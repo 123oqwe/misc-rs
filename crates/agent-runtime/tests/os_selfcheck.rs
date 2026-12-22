@@ -20,15 +20,15 @@ use std::os::unix::fs::PermissionsExt;
 
 use agent_runtime::os::{
     create_private_dir, dir_private_problem, display_path, env_allowed, env_allowed_in,
-    find_program, find_shell, find_windows_shell, global_dir_from, is_windows_device_name,
-    msys_to_windows, name_problem, no_shell_message, path_problem, path_strip_prefix,
-    program_candidates, real_path, real_path_or_new, real_path_problem, rename_replace,
-    root_problem, shell_cwd_probe, sync_dir, user_path, windows_display_path, windows_name_problem,
-    windows_path_problem, windows_real_path_problem, windows_rename_should_retry,
-    windows_root_problem, DIR_NOT_PRIVATE, HOME_NOT_ABSOLUTE, HOME_NOT_FOUND, NAME_CONTROL_CHAR,
-    NAME_DEVICE, NAME_FORBIDDEN_CHAR, NAME_TRAILING_DOT_OR_SPACE, NO_SHELL_UNIX, NO_SHELL_WINDOWS,
-    PATH_DOUBLE_SEPARATOR, PATH_DRIVE_RELATIVE, PATH_ROOT_RELATIVE, ROOT_NOT_LOCAL, UNIX_ENV,
-    WINDOWS_ENV,
+    expand_home, find_program, find_shell, find_windows_shell, global_dir_from,
+    is_windows_device_name, msys_to_windows, name_problem, no_shell_message, path_problem,
+    path_strip_prefix, program_candidates, real_path, real_path_or_new, real_path_problem,
+    rename_replace, root_problem, shell_cwd_probe, sync_dir, user_path, windows_display_path,
+    windows_name_problem, windows_path_problem, windows_real_path_problem,
+    windows_rename_should_retry, windows_root_problem, DIR_NOT_PRIVATE, HOME_NOT_ABSOLUTE,
+    HOME_NOT_FOUND, NAME_CONTROL_CHAR, NAME_DEVICE, NAME_FORBIDDEN_CHAR,
+    NAME_TRAILING_DOT_OR_SPACE, NO_SHELL_UNIX, NO_SHELL_WINDOWS, PATH_DOUBLE_SEPARATOR,
+    PATH_DRIVE_RELATIVE, PATH_ROOT_RELATIVE, ROOT_NOT_LOCAL, UNIX_ENV, WINDOWS_ENV,
 };
 
 // ───────────────────────────── 小工具 ─────────────────────────────
@@ -1624,6 +1624,31 @@ fn env_allowed_uses_the_running_systems_list_and_case_rule() {
 }
 
 // ───────────────────────────── 改名和落盘 ─────────────────────────────
+
+#[test]
+fn expand_home_table() {
+    let home = Path::new("/h");
+    let cases = [
+        ("~", Some("/h")),
+        ("~/a/b", Some("/h/a/b")),
+        ("~x/a", None),
+        ("a/~", None),
+        ("./~/a", None),
+        ("", None),
+    ];
+    for (index, (input, expected)) in cases.iter().enumerate() {
+        assert_eq!(
+            expand_home(input, Some(home)),
+            expected.map(str::to_string),
+            "row {}",
+            index + 1
+        );
+    }
+    assert_eq!(expand_home("~/a", None), None);
+    if cfg!(windows) {
+        assert_eq!(expand_home("~\\a", Some(home)), Some("/h\\a".to_string()));
+    }
+}
 
 #[test]
 fn windows_rename_retries_access_denied_sharing_and_lock_violations_only() {

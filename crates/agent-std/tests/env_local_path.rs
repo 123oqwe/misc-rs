@@ -128,6 +128,19 @@ fn table_outside_rows() {
 }
 
 #[test]
+fn home_path_is_outside_root() {
+    let layout = Layout::new("home");
+    let env = layout.env();
+    assert_eq!(
+        env.resolve("~/openagent-no-such-file.txt", Access::Write),
+        Err(EnvError::OutsideRoot {
+            path: "~/openagent-no-such-file.txt".to_string()
+        })
+    );
+    assert!(!layout.r.join("~").exists());
+}
+
+#[test]
 fn table_ro_rows() {
     let layout = Layout::new("ro");
     let env = layout.env();
