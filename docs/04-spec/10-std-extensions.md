@@ -870,16 +870,22 @@ pub fn call_timeout_ms(config: &Json) -> Result<u64, ExtError> {
 pub async fn start_all(
     servers: &Table<McpServer>,
     env: &Arc<dyn Env>,
+    live: &LiveServers,
 ) -> Result<Vec<Server>, ExtError> {
-    let _ = (servers, env);
+    let _ = (servers, env, live);
     todo!()
 }
 
 /// 起一个服务（D4）：`env.exec` 起进程（`ExecCommand::Program`，不经 shell）、接上 `Connection`、造 `Process`，
 /// 再 `handshake`、`list_tools`，造 `Server`。从起进程到列完工具不超过 `HANDSHAKE_TIMEOUT_MS`。失败返回原因（不带
 /// `mcp server <服务名>: ` 前缀，由 `start_all` 加）；这时 `Process` 随之丢掉，进程照常关掉。
-pub async fn start(name: &str, server: &McpServer, env: &Arc<dyn Env>) -> Result<Server, String> {
-    let _ = (name, server, env);
+pub async fn start(
+    name: &str,
+    server: &McpServer,
+    env: &Arc<dyn Env>,
+    live: &LiveServers,
+) -> Result<Server, String> {
+    let _ = (name, server, env, live);
     todo!()
 }
 
