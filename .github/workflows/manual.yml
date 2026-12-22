@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: both, provider-live, rails-g1, compat-gen, or perf-full'
+        description: 'Job to run: both, provider-live, rails-g1, compat-gen, perf-full, or evals-scenarios'
         type: choice
         options:
           - both
@@ -20,6 +20,7 @@ on:
           - rails-g1
           - compat-gen
           - perf-full
+          - evals-scenarios
         default: both
 
 permissions:
@@ -72,6 +73,106 @@ jobs:
         with:
           name: provider-live-sse
           path: crates/agent-std/tests/data/sse/
+          if-no-files-found: warn
+          retention-days: 14
+
+  evals-scenarios:
+    if: ${{ inputs.job == 'evals-scenarios' }}
+    environment: g1-manual
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: require the DeepSeek key
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
+        run: |
+          if [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "::error::evals-scenarios needs G1_DEEPSEEK_API_KEY in the g1-manual environment"
+            exit 1
+          fi
+      - name: install the pinned toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: build openagent
+        run: cargo build --release --locked -p agent-cli
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: install pi
+        run: |
+          npm install -g @earendil-works/pi-coding-agent@1.9.0
+          pi --version
+      - name: every check fails before an agent runs
+        run: |
+          EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh scenarios | tee "$RUNNER_TEMP/none.txt"
+          grep -Eqx 'total 0/12' "$RUNNER_TEMP/none.txt"
+      - name: openagent and pi on evals/scenarios
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
+        run: |
+          [ -n "$DEEPSEEK_API_KEY" ] || { echo 'G1_DEEPSEEK_API_KEY is not set: the run is invalid' >&2; exit 1; }
+          EVAL_AGENT="openagent pi" EVAL_RUNS=1 OPENAGENT="$GITHUB_WORKSPACE/target/release/openagent" \
+            EVAL_OUT="$RUNNER_TEMP/evals-scenarios.jsonl" EVAL_KEEP="$RUNNER_TEMP/evals-keep" \
+            sh evals/run.sh scenarios
+      - name: scores table
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/evals-scenarios.jsonl" ]; then
+            python3 -I evals/report.py "$RUNNER_TEMP/evals-scenarios.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: scan artifacts for the API key
+        id: key_scan
+        if: always()
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.G1_DEEPSEEK_API_KEY }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import pathlib
+          import sys
+
+          key = os.environ.get("DEEPSEEK_API_KEY", "").encode()
+          if not key:
+              sys.exit(0)
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          targets = [temp / "evals-scenarios.jsonl", temp / "evals-keep"]
+          found = False
+          for target in targets:
+              if target.is_file():
+                  if key in target.read_bytes():
+                      found = True
+              elif target.is_dir():
+                  for path in target.rglob("*"):
+                      if path.is_file() and key in path.read_bytes():
+                          found = True
+          if found:
+              print("::error::the DeepSeek API key appears in the eval artifacts; not uploading")
+              for target in targets:
+                  if target.is_file():
+                      target.unlink()
+                  elif target.is_dir():
+                      for path in sorted(target.rglob("*"), reverse=True):
+                          if path.is_file():
+                              path.unlink()
+                          else:
+                              path.rmdir()
+                      target.rmdir()
+              sys.exit(1)
+          PY
+      - name: upload results
+        if: always() && steps.key_scan.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: evals-scenarios
+          path: |
+            ${{ runner.temp }}/evals-scenarios.jsonl
+            ${{ runner.temp }}/evals-keep/
           if-no-files-found: warn
           retention-days: 14
 
