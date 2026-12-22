@@ -299,6 +299,13 @@ pub(crate) async fn exec(
 /// 读也最多读 `PROBE_MAX_BYTES + 1` 字节（查完以后文件变大也不多读，超了就当中没有内容）。
 fn read_probe(path: &Path) -> Result<String, std::io::Error> {
     use std::io::Read;
+    let before = std::fs::symlink_metadata(path)?;
+    if !before.file_type().is_file() || before.len() > PROBE_MAX_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "the probe is not a regular file within the limit",
+        ));
+    }
     let file = std::fs::File::open(path)?;
     let meta = file.metadata()?;
     if !meta.file_type().is_file() || meta.len() > PROBE_MAX_BYTES {
