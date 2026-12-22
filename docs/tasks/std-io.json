@@ -1569,10 +1569,40 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_323",
-     "given": "issue #323 写明的初始状态",
-     "when": "照 issue #323 的「测试」一节逐条做",
-     "then": "issue #323 的「测试」一节写的断言全部成立"
+     "name": "long_path_inside_root_reads_and_writes",
+     "given": "`os_long_paths.rs`：临时目录下 `os::real_path` 过的会话根目录（短路径）；根目录下用 12 层 `padding-directory-name` 目录建一个全路径超过 260 个字符的文件，初始内容是 `old`；用 `LocalEnv::new(根目录, Vec::new(), Vec::new(), None, 1048576, 1048576)` 建本地 Env",
+     "when": "对相对根目录的长路径调 `env.resolve(长路径, Access::Write)`，再对返回的路径调 `env.read(路径, None)` 和 `env.write(路径, b\"new\")`",
+     "then": "`resolve` 返回 `Ok`；读返回 `old`；写返回 `Ok(())`；再读返回 `new`，磁盘上同一个文件也是 `new`"
+    },
+    {
+     "name": "long_path_in_ro_root_is_read_only",
+     "given": "`os_long_paths.rs`：会话根目录是临时目录下的短路径，只读根是根目录下面的 `ro`；只读根里用 12 层 `padding-directory-name` 目录建一个全路径超过 260 个字符的文件，内容 `doc`；`LocalEnv::new(根目录, vec![只读根], Vec::new(), None, 1048576, 1048576)`",
+     "when": "对同一相对路径 `ro/` 加 12 层 `padding-directory-name/` 加 `doc.md` 分别调 `env.resolve(路径, Access::Read)` 和 `env.resolve(路径, Access::Write)`，再对读的那份返回值调 `env.read(路径, None)`",
+     "then": "读的 `resolve` 返回 `Ok`，`env.read` 返回 `doc`；写的 `resolve` 返回 `Err(EnvError::ReadOnly { path: <输入原文> })`"
+    },
+    {
+     "name": "long_path_outside_root_is_refused",
+     "given": "`os_long_paths.rs`：临时目录下建两个平级目录 `work`（会话根）和 `work2`（名字以根目录名开头）；`work2` 里用 12 层 `padding-directory-name` 目录建一个全路径超过 260 个字符的文件；`LocalEnv::new(work, Vec::new(), Vec::new(), None, 1048576, 1048576)`",
+     "when": "调 `env.resolve(work2 里那个文件的绝对路径字符串, Access::Read)`",
+     "then": "返回 `Err(EnvError::OutsideRoot { path: <输入的那个绝对路径原文> })`"
+    },
+    {
+     "name": "deny_rule_matches_long_path",
+     "given": "`os_long_paths.rs`：权限档 `default = \"allow\"`，一条规则是 `tools = [\"*\"]`、`paths = [\"secrets/**\"]`、`verdict = \"deny\"`；会话根目录的 `secrets` 目录下用 12 层 `padding-directory-name` 目录建一个全路径超过 260 个字符的文件 `note.txt`；用这个 LocalEnv 和权限档建 `Permissions` 扩展",
+     "when": "调 `env.resolve(\"secrets/\" 加 12 层 `padding-directory-name/` 加 `note.txt`, Access::Read)`，把返回的长路径放进 `CallView` 的 `PathAccess`（工具名 `read`，`EffectClass::ReadOnly`），带 `names.profile` 是这份权限档的 `State` 调 `Permissions::before_tool(&ctx, &view)`",
+     "then": "返回 `Verdict::Deny { reason: \"profile rule 1 denies this call (path secrets/ 加 12 层 padding-directory-name/ 加 note.txt)\" }`"
+    },
+    {
+     "name": "long_cwd_falls_back_to_root",
+     "given": "`os_long_paths.rs`：会话根目录是临时目录下的短路径，根目录下用 12 层 `padding-directory-name` 目录建一个全路径超过 260 个字符的目录 `leaf-directory`；`LocalEnv::new(根目录, Vec::new(), Vec::new(), None, 1048576, 1048576)`；第一条 Shell 命令是 `cd '<长目录的 os::display_path>'`，第二条 Shell 命令是 `pwd`",
+     "when": "先后调 `env.exec` 跑这两条 Shell 命令",
+     "then": "第一条命令没有超时也没有取消（Unix 上退出码是 `Some(0)`）；第二条命令退出码是 `Some(0)`；它打印的当前目录经 `os::user_path` 和 `os::real_path` 后，Windows 上是会话根目录，Unix 上是那个长目录"
+    },
+    {
+     "name": "path_strip_prefix_cases",
+     "given": "`os_selfcheck.rs`：四组固定路径 `work/src/a.rs` 对 `work`、`work` 对 `work`、`other/a.rs` 对 `work`、`work2/a.rs` 对 `work`；Windows 上另有两组 `\\\\?\\C:\\a\\b` 对 `C:\\a` 和 `\\\\?\\UNC\\s\\h\\a` 对 `\\\\s\\h`",
+     "when": "对每组的路径和基路径调 `agent_runtime::os::path_strip_prefix(路径, 基路径)`",
+     "then": "前四组依次返回 `Some(PathBuf::from(\"src/a.rs\"))`、`Some(PathBuf::new())`、`None`、`None`；Windows 上后两组依次返回 `Some(PathBuf::from(\"b\"))`、`Some(PathBuf::from(\"a\"))`"
     }
    ],
    "red_cmd": "cargo test -p agent-std --test os_long_paths --test ext_permissions",

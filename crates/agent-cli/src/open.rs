@@ -179,7 +179,7 @@ pub async fn session(
         agent_runtime::os::real_path(&loaded.global),
         agent_runtime::os::real_path(&loaded.project),
     ) {
-        if global.starts_with(&project) {
+        if agent_runtime::os::path_starts_with(&global, &project) {
             add_ro_root(&mut ro_roots, &global);
         }
     }

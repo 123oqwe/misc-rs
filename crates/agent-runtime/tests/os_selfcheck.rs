@@ -21,13 +21,14 @@ use std::os::unix::fs::PermissionsExt;
 use agent_runtime::os::{
     create_private_dir, dir_private_problem, display_path, env_allowed, env_allowed_in,
     find_program, find_shell, find_windows_shell, global_dir_from, is_windows_device_name,
-    msys_to_windows, name_problem, no_shell_message, path_problem, program_candidates, real_path,
-    real_path_or_new, real_path_problem, rename_replace, root_problem, shell_cwd_probe, sync_dir,
-    user_path, windows_display_path, windows_name_problem, windows_path_problem,
-    windows_real_path_problem, windows_rename_should_retry, windows_root_problem, DIR_NOT_PRIVATE,
-    HOME_NOT_ABSOLUTE, HOME_NOT_FOUND, NAME_CONTROL_CHAR, NAME_DEVICE, NAME_FORBIDDEN_CHAR,
-    NAME_TRAILING_DOT_OR_SPACE, NO_SHELL_UNIX, NO_SHELL_WINDOWS, PATH_DOUBLE_SEPARATOR,
-    PATH_DRIVE_RELATIVE, PATH_ROOT_RELATIVE, ROOT_NOT_LOCAL, UNIX_ENV, WINDOWS_ENV,
+    msys_to_windows, name_problem, no_shell_message, path_problem, path_strip_prefix,
+    program_candidates, real_path, real_path_or_new, real_path_problem, rename_replace,
+    root_problem, shell_cwd_probe, sync_dir, user_path, windows_display_path, windows_name_problem,
+    windows_path_problem, windows_real_path_problem, windows_rename_should_retry,
+    windows_root_problem, DIR_NOT_PRIVATE, HOME_NOT_ABSOLUTE, HOME_NOT_FOUND, NAME_CONTROL_CHAR,
+    NAME_DEVICE, NAME_FORBIDDEN_CHAR, NAME_TRAILING_DOT_OR_SPACE, NO_SHELL_UNIX, NO_SHELL_WINDOWS,
+    PATH_DOUBLE_SEPARATOR, PATH_DRIVE_RELATIVE, PATH_ROOT_RELATIVE, ROOT_NOT_LOCAL, UNIX_ENV,
+    WINDOWS_ENV,
 };
 
 // ───────────────────────────── 小工具 ─────────────────────────────
@@ -602,6 +603,36 @@ fn display_path_uses_the_running_systems_rule() {
     let want = if cfg!(windows) { "C:/a/b" } else { r"C:\a\b" };
     assert_eq!(display_path(Path::new(r"C:\a\b")), want);
     assert_eq!(display_path(Path::new("plain")), "plain");
+}
+
+#[test]
+fn path_strip_prefix_cases() {
+    assert_eq!(
+        path_strip_prefix(Path::new("work/src/a.rs"), Path::new("work")),
+        Some(PathBuf::from("src/a.rs"))
+    );
+    assert_eq!(
+        path_strip_prefix(Path::new("work"), Path::new("work")),
+        Some(PathBuf::new())
+    );
+    assert_eq!(
+        path_strip_prefix(Path::new("other/a.rs"), Path::new("work")),
+        None
+    );
+    assert_eq!(
+        path_strip_prefix(Path::new("work2/a.rs"), Path::new("work")),
+        None
+    );
+    if cfg!(windows) {
+        assert_eq!(
+            path_strip_prefix(Path::new(r"\\?\C:\a\b"), Path::new(r"C:\a")),
+            Some(PathBuf::from("b"))
+        );
+        assert_eq!(
+            path_strip_prefix(Path::new(r"\\?\UNC\s\h\a"), Path::new(r"\\s\h")),
+            Some(PathBuf::from("a"))
+        );
+    }
 }
 
 #[test]

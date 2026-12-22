@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use globset::GlobBuilder;
 use unicode_normalization::UnicodeNormalization;
 
-use agent_runtime::os::display_path;
+use agent_runtime::os::{display_path, path_strip_prefix};
 use agent_runtime::{Access, CallView, ExtError, Extension, HookCtx, PathAccess, Table, Verdict};
 
 use crate::config::profiles::{Profile, Rule, RuleAccess, RuleVerdict};
@@ -42,10 +42,10 @@ impl Extension for Permissions {
         let mut view = call.clone();
         for entry in &mut view.info.paths {
             let path = Path::new(&entry.path);
-            entry.path = match path.strip_prefix(root) {
-                Ok(rest) if rest.as_os_str().is_empty() => display_path(Path::new(".")),
-                Ok(rest) => display_path(rest),
-                Err(_) => display_path(path),
+            entry.path = match path_strip_prefix(path, root) {
+                Some(rest) if rest.as_os_str().is_empty() => display_path(Path::new(".")),
+                Some(rest) => display_path(&rest),
+                None => display_path(path),
             };
         }
         Ok(evaluate(profile, &view))

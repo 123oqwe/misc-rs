@@ -268,6 +268,7 @@ pub(crate) async fn exec(
             if !trimmed.is_empty() {
                 let remembered = os::user_path(trimmed);
                 let new_cwd = match os::real_path(&remembered) {
+                    // 带 `\\?\` 前缀的长路径比不中根目录，但也不能当子进程的工作目录（R14、D12）：退回根目录。
                     Ok(real) if real.starts_with(&env.root) => real,
                     _ => env.root.clone(),
                 };

@@ -241,6 +241,15 @@ pub fn path_starts_with(path: &Path, base: &Path) -> bool {
     })
 }
 
+/// `path` 在 `base` 下面（按 `path_starts_with` 判断）时，给出去掉 `base` 以后剩下的部分；不在就是 `None`。
+/// 两边相等时是空路径。
+pub fn path_strip_prefix(path: &Path, base: &Path) -> Option<PathBuf> {
+    if !path_starts_with(path, base) {
+        return None;
+    }
+    Some(path.components().skip(base.components().count()).collect())
+}
+
 /// 两个分量是不是同一个：前缀允许一边带 `\\?\`、另一边不带，其余原样比 `OsStr`。
 fn same_component(path: Component<'_>, base: Component<'_>) -> bool {
     match (path, base) {
@@ -1574,7 +1583,7 @@ impl Env for LocalEnv {
 3. `p` 是相对路径 → `full = self.root.join(p)`；绝对路径 → `full = p`。空串和 `.` 就是根目录。
 4. `real = os::real_path_or_new(&full)`：还不存在的路径取最深的、已经存在的那一段的真实路径，后面各段原样接上。出错：`ErrorKind::NotFound`（例如悬空的符号链接）→ `NotFound{path}`；别的（例如不存在的那几段里有 `..`）→ `Io{message: "<path>: <io::Error 的 to_string()>"}`。
 5. `os::real_path_problem(&real)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
-6. 按路径段比（`Path::starts_with`，`/work2` 不在 `/work` 下面）：
+6. 按路径段比（`os::path_starts_with`，`/work2` 不在 `/work` 下面）：
    - 落在某个只读根下面（含只读根本身）：`Read` → `Ok(real)`；`Write` → `ReadOnly{path}`。只读根放在根目录里面时，只读根优先。
    - 否则落在根目录下面（含根目录本身）→ `Ok(real)`。
    - 都不是 → `OutsideRoot{path}`。
@@ -1761,7 +1770,7 @@ pub(crate) async fn exec(
    - 停掉第 5 步的任务。
 8. 采集（按到达顺序，两路合在一起）：`total_bytes` 加上这段的长度；先往 `head` 里放，放满 `capture_head_bytes` 为止；剩下的放进 `tail`，`tail` 只留最后 `capture_tail_bytes` 字节（前面的丢掉）。总量没超过 `capture_head_bytes` 时 `tail` 是空的。
 9. 退出码：`timed_out` 或 `cancelled` → `None`；否则 `ExitStatus::code()`（被信号杀掉时没有）。
-10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。文件不在或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。只记在内存里，进程重启后回到根目录。
+10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。文件不在或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。Windows 上长路径目录带 `\\?\` 前缀，比不中根目录（带前缀的目录不能当子进程的工作目录），退回根目录。只记在内存里，进程重启后回到根目录。
 11. 返回 `Ok(ExecStatus{code, timed_out, cancelled, output: Captured{head, tail, total_bytes}})`。
 
 环境变量白名单（`os::env_allowed`；结尾是 `*` 的按前缀比）：
