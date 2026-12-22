@@ -475,7 +475,7 @@ pub fn main(args: Args) -> Exit {
 
 1. 建 tokio 运行时：`tokio::runtime::Builder::new_multi_thread().enable_all().build()`；建不出来 → stderr `openagent: cannot start the async runtime: <io 错误的 to_string()>`，退出码 1。后面都在它里面跑（`block_on`）；返回前调 `shutdown_timeout(Duration::from_millis(2000))`。
 2. 读环境：全局目录、当前目录和项目目录、主目录（{#open} 第 1 到 3 步）。
-3. `open::load(&global, &project, &cwd, home.as_deref(), &args)`（{#open} 第 4 到 7 步）。`loaded.cfg.warnings` 每条打一行 stderr：`openagent: warning: <one_line(原文)>`。
+3. `open::load(&global, &project, &cwd, home.as_deref(), &args)`（{#open} 第 4 到 7 步），取出 `loaded.shutdown` 的克隆。`loaded.cfg.warnings` 每条打一行 stderr：`openagent: warning: <one_line(原文)>`。
 4. `--debug`：造诊断出口，记作 `diagnostics`；没写是 `None`。诊断出口是 `run.rs` 里的私有类型，实现 `Diagnostics`：`line(text)` 锁住 stderr，写 `one_line(text)` 加 `\n`，写失败不管（{#debug}）。
 5. 按下表选，第一行条件成立的算：
 
@@ -486,9 +486,11 @@ pub fn main(args: Args) -> Exit {
 | 写了 `-p`、`--continue`、`--approve`、`--reject`、`--end` 之一 | 第 6 步，再 `oneshot::run(feed, &args, opened.fresh).await`（{#oneshot}）；带 `--json` 时输出照 {#json} |
 | 别的 | 第 6、7 步，再 `interactive::run(feed).await`（{#interactive}） |
 
-6. 开会话：`open::session(loaded, &args, home, diagnostics).await` 得到 `opened`。人看的方式（没写 `--json`）打一行 stderr：`openagent: session <id>`。再 `Feed::start(opened.session, sink, opened.fresh).await`，`sink` = `Sink{out: Box::new(std::io::stdout()), err: Box::new(std::io::stderr()), json: args.json}`。`opened.runtime` 留到 `run::main` 返回前才丢。
+6. 开会话：`open::session(loaded, &args, home, diagnostics).await` 得到 `opened`。人看的方式（没写 `--json`）打一行 stderr：`openagent: session <id>`。再 `Feed::start(opened.session, sink, opened.fresh).await`，`sink` = `Sink{out: Box::new(std::io::stdout()), err: Box::new(std::io::stderr()), json: args.json}`。`opened.runtime` 留到内层 `async fn` 返回时才丢（在那之后外层才等收尾）。
 7. 只在交互模式：会话是续开的（`!opened.fresh`）、`feed.status()` 是 `Suspended{reason: Budget{..}}`、`oneshot::budget_limits(&args, feed.limits())` 是 `Some(limits)` → 先 `feed.resume(ResumeCause::Budget{limits}).await`（打印照 {#human}）。一次性模式不在这里做，{#oneshot} 自己做。
 8. 上面任何一步返回 `Err(failure)`：`failure.write(&mut std::io::stderr())`，返回 `failure.exit`，后面的不做。
+
+读完配置以后（第 3 步打警告到第 8 步）放在一个内层 `async fn` 里，它返回时 `Feed`、`Session`、`Runtime` 都已经丢掉；开会话失败的那条路也经过它。外层接着调 `shutdown.wait(5 秒)`（`agent_std::Shutdown`：等服务自己退 2 秒，取消后等 exec 收尾最多 2 秒，留 1 秒余量；各服务同时收，不累加），再返回退出码。等的时候又来一个停止信号就不等了：`tokio::select!` 里另一支是 `StopSignals::new()` 的 `next()`；登记失败就只等 `wait`。第 1 步的 `shutdown_timeout` 留着。
 
 ### 2.2 读配置、开或续会话（`open.rs`） {#open}
 
@@ -584,7 +586,7 @@ pub async fn session(
 4. 项目可不可信：`trusted = agent_std::config::layers::project_trusted(global, project)`，`Err(e)` → `errors::config(&e)`。层：`layers::standard(global, project, trusted)`。
 5. 读配置：`agent_std::config::load(&layers, home)`；`Err(e)` → `errors::config(&e)`（退出码 1）。`cfg.warnings` 原样留在结果里，由 `run.rs` 打印（{#modes-pick} 第 3 步）。
 6. 会话目录：写了 `--session-dir` 就用它（相对路径接在 `cwd` 后面，不取真实路径）；没写就是 `global.join("sessions")`。调 `agent_runtime::os::create_private_dir`；出错 → `cannot create the session directory <display_path(目录)>: <io 错误>`，退出码 1。
-7. 名字表：`Registry::new()`，再 `agent_std::register(&mut registry, &cfg, &session_dir)`。`Err(RegistryError::Duplicate{name})` → `duplicate registration of '<name>'`，退出码 1。返回 `Loaded{global, project, trusted, session_dir, cfg, registry}`（`trusted` 是第 4 步算出的）。
+7. 名字表：`Registry::new()`，再 `agent_std::register(&mut registry, &cfg, &session_dir)`。`Err(RegistryError::Duplicate{name})` → `duplicate registration of '<name>'`，退出码 1。成功时 `register` 返回 `Shutdown`，放进 `Loaded.shutdown`。返回 `Loaded{global, project, trusted, session_dir, cfg, registry, shutdown}`（`trusted` 是第 4 步算出的）。
 
 `list`、`sessions` 只用到这里：不查权限档，不查模型。理由：配置里权限档写错、还没选模型的人，也要能跑 `openagent list profiles`、`openagent sessions` 找原因。
 

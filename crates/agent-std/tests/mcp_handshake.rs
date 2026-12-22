@@ -17,7 +17,7 @@ use agent_runtime::{
 use agent_std::config::mcp::McpServer;
 use agent_std::ext::mcp::frame::{meta, Connection, Generation};
 use agent_std::ext::mcp::handshake::{
-    call_timeout_ms, handshake, list_tools, start, start_all, ToolDef,
+    call_timeout_ms, handshake, list_tools, start, start_all, LiveServers, ToolDef,
 };
 use agent_std::ext::mcp::tool::McpTool;
 
@@ -542,7 +542,7 @@ async fn start_spec_and_failed_to_start() {
         args: vec!["--stdio".to_string()],
         env: vec!["TOKEN".to_string()],
     };
-    let result = start("s1", &server, &env).await;
+    let result = start("s1", &server, &env, &LiveServers::new()).await;
     assert_eq!(
         result.err(),
         Some("failed to start: Spawn { message: \"no such program\" }".to_string())
@@ -879,7 +879,7 @@ async fn start_all_order_and_failure() {
         )
         .unwrap();
     fake.push_script("a");
-    let servers = start_all(&only_a, &env).await.unwrap();
+    let servers = start_all(&only_a, &env, &LiveServers::new()).await.unwrap();
     assert_eq!(servers.len(), 1);
     assert_eq!(servers[0].name, "a");
     assert_eq!(servers[0].generation, Generation::Modern);
@@ -915,7 +915,7 @@ async fn start_all_order_and_failure() {
     .unwrap();
     fake.push_script("a");
     fake.push_script("b");
-    let result = start_all(&both, &env).await;
+    let result = start_all(&both, &env, &LiveServers::new()).await;
     assert_eq!(
         result.err(),
         Some(ExtError {
@@ -929,7 +929,7 @@ async fn start_all_order_and_failure() {
     assert_eq!(fake.received("b").len(), 1);
 
     let empty: Table<McpServer> = Table::new();
-    let none = start_all(&empty, &env).await.unwrap();
+    let none = start_all(&empty, &env, &LiveServers::new()).await.unwrap();
     assert!(none.is_empty());
     assert_eq!(fake.exec_count(), 3);
     assert_eq!(fake.remaining(), 0);
@@ -946,7 +946,7 @@ async fn handshake_timeout_then_forced_shutdown() {
         env: Vec::new(),
     };
     let began = tokio::time::Instant::now();
-    let result = start("slow", &server, &env).await;
+    let result = start("slow", &server, &env, &LiveServers::new()).await;
     assert_eq!(
         result.err(),
         Some("handshake timed out after 10000 ms".to_string())
@@ -978,6 +978,7 @@ async fn call_timeout_then_cancel_then_drop() {
             env: Vec::new(),
         },
         &env,
+        &LiveServers::new(),
     )
     .await
     .unwrap();
@@ -1046,7 +1047,9 @@ async fn tools_list_skips_invalid_names() {
         )
         .unwrap();
     fake.push_script("names");
-    let servers = start_all(&table, &env).await.expect("server starts");
+    let servers = start_all(&table, &env, &LiveServers::new())
+        .await
+        .expect("server starts");
     assert_eq!(servers.len(), 1);
     let names: Vec<String> = servers[0]
         .tools
@@ -1083,9 +1086,42 @@ async fn tools_list_skips_invalid_names() {
         )
         .unwrap();
     fake.push_script("dup");
-    let result = start_all(&dup_table, &env).await;
+    let result = start_all(&dup_table, &env, &LiveServers::new()).await;
     assert_eq!(
         result.err().map(|error| error.message),
         Some("mcp server a: duplicate tool name ok_1".to_string())
     );
+}
+
+#[tokio::test]
+async fn live_servers_reaches_zero_after_close() {
+    let fake = Arc::new(FakeEnv::new());
+    let env: Arc<dyn Env> = fake.clone();
+    let live = LiveServers::new();
+    fake.push_script("a");
+    let server = start(
+        "a",
+        &McpServer {
+            command: "a".to_string(),
+            args: Vec::new(),
+            env: Vec::new(),
+        },
+        &env,
+        &live,
+    )
+    .await
+    .unwrap();
+    drop(server);
+    live.wait_empty(Duration::from_secs(5)).await;
+    assert_eq!(fake.returned("a"), 1);
+    assert_eq!(fake.stdin_closed("a"), 1);
+    assert_eq!(fake.remaining(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_servers_empty_returns_at_once() {
+    let live = LiveServers::new();
+    let began = tokio::time::Instant::now();
+    live.wait_empty(Duration::from_secs(3600)).await;
+    assert_eq!(began.elapsed(), Duration::ZERO);
 }

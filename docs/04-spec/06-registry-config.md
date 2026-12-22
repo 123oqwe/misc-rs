@@ -1184,6 +1184,7 @@ pub(crate) fn load(layers: &[LayerDir], home: Option<&Path>) -> Result<Config, C
 //! `tools/`、`ext/` 里不许直接用 `std::fs`、`tokio::fs`、`std::process`，都走 `Env`（D10，CI 的 grep 脚本查）。
 
 use std::path::Path;
+use std::time::Duration;
 
 use agent_runtime::{Registry, RegistryError};
 
@@ -1233,6 +1234,19 @@ pub mod compact {
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+/// 默认实现里要在进程退出前收尾的东西。`register` 返回它，会话都丢掉以后调 `wait`。
+#[derive(Clone, Debug)]
+pub struct Shutdown {
+    mcp: ext::mcp::handshake::LiveServers,
+}
+
+impl Shutdown {
+    /// 等收尾做完，最多等 `limit`。没有要收的立刻返回。
+    pub async fn wait(&self, limit: Duration) {
+        self.mcp.wait_empty(limit).await;
+    }
+}
+
 /// 把 agent-std 的默认实现登记进 6 张代码类的表（5.3 规矩 2、5.2 的 Phase 1 一列）：
 /// 模型协议 `openai_compat`、`anthropic`；工具 `read`、`write`、`edit`、`bash`；
 /// 扩展 `instructions`、`skills`、`permissions`、`mcp`；执行环境 `local`；存储 `jsonl`（会话目录 `session_dir`）；压缩器 `summary`、`none`。
@@ -1240,7 +1254,7 @@ pub fn register(
     reg: &mut Registry,
     cfg: &config::Config,
     session_dir: &Path,
-) -> Result<(), RegistryError> {
+) -> Result<Shutdown, RegistryError> {
     registration::register(reg, cfg, session_dir)
 }
 ```
@@ -1270,7 +1284,7 @@ pub(crate) fn register(
 }
 ```
 
-`register(reg, cfg, session_dir)` 按这个顺序登记，每一个都用 `Table::add(name, value, Source::Code{package: "agent-std"})`；第一个 `Err` 原样返回，后面的不再登记：
+`register(reg, cfg, session_dir)` 按这个顺序登记，每一个都用 `Table::add(name, value, Source::Code{package: "agent-std"})`；第一个 `Err` 原样返回，后面的不再登记；成功返回 `Shutdown{mcp}`：
 
 | 顺序 | 表 | 名字 | 值 |
 |---|---|---|---|
@@ -1283,7 +1297,7 @@ pub(crate) fn register(
 | 7 | `extensions` | `instructions` | `Arc::new(Instructions::new(cfg.instructions.clone()))`（全局那一份说明文件，{#loader} 第 9 步） |
 | 8 | `extensions` | `skills` | `Arc::new(Skills::new(<cfg.skills 的副本>))` |
 | 9 | `extensions` | `permissions` | `Arc::new(Permissions::new(<cfg.profiles 的副本>))` |
-| 10 | `extensions` | `mcp` | `Arc::new(Mcp::new(<cfg.mcp 的副本>))` |
+| 10 | `extensions` | `mcp` | `Arc::new(Mcp::new(<cfg.mcp 的副本>))`；`Mcp` 里存一份 `LiveServers`，`register` 返回的 `Shutdown` 拿着它的克隆 |
 | 11 | `envs` | `local` | 一个 `EnvFactory`：`move \|root, ro_roots\| LocalEnv::new(root.to_path_buf(), ro_roots.to_vec(), pass_env.clone(), shell.clone(), head, tail).with_program_dir(program_dir.clone())`，成功时包成 `Arc<dyn Env>`；`pass_env` = `cfg.file.env.local.pass_env`，`shell` = `cfg.file.env.local.shell`，`head`、`tail` = `cfg.file.limits.capture_head_bytes`、`capture_tail_bytes`，`program_dir` = `cfg.program_dir` |
 | 12 | `stores` | `jsonl` | `Arc::new(JsonlStore::new(session_dir.to_path_buf(), cfg.file.limits.blob_max_bytes, cfg.file.limits.blob_session_max_bytes))` |
 | 13 | `compactors` | `summary` | `Arc::new(SummaryCompactor::new(<prompts 的 compact>, cfg.file.roles.small.clone()))` |
@@ -1291,6 +1305,7 @@ pub(crate) fn register(
 
 - “提示词表里的 X”：`cfg.prompts.get("X")` 的克隆；查不到用空串（内置层总有这 6 项，正常不会查不到）。
 - “表的副本”：`Table` 不能克隆。新建一张空表，按 `names()` 的顺序，对每个名字取 `entry(name)`，调 `add(name, entry.value.clone(), entry.source.clone())`。副本里没有 `shadowed`、`ignored`（扩展用不到）。
+- `Shutdown{mcp: LiveServers}`（`10-std-extensions.md#mcp-lifecycle`）：`Mcp` 装配时用同一个 `LiveServers` 记还没收完的服务进程数；命令行等会话都丢掉以后调 `Shutdown::wait`。以后 agent-std 里再有要收尾的进程，加进 `Shutdown` 就行，命令行不用再改。
 - `EnvFactory` 只登记，不调用：`register()` 不碰会话根目录。
 - 同一个 `Registry` 上调两次 `register()`：第二次第一步就报 `Duplicate{name: "openai_compat"}`。
 - 测试只查“每张表里登记了哪些名字”（`names()`）和重名报错，不调用被登记东西的方法。

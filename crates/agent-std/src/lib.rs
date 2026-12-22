@@ -5,6 +5,7 @@
 //! `tools/`、`ext/` 里不许直接用 `std::fs`、`tokio::fs`、`std::process`，都走 `Env`（D10，CI 的 grep 脚本查）。
 
 use std::path::Path;
+use std::time::Duration;
 
 use agent_runtime::{Registry, RegistryError};
 
@@ -54,6 +55,19 @@ pub mod compact {
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+/// 默认实现里要在进程退出前收尾的东西。`register` 返回它，会话都丢掉以后调 `wait`。
+#[derive(Clone, Debug)]
+pub struct Shutdown {
+    mcp: ext::mcp::handshake::LiveServers,
+}
+
+impl Shutdown {
+    /// 等收尾做完，最多等 `limit`。没有要收的立刻返回。
+    pub async fn wait(&self, limit: Duration) {
+        self.mcp.wait_empty(limit).await;
+    }
+}
+
 /// 把 agent-std 的默认实现登记进 6 张代码类的表（5.3 规矩 2、5.2 的 Phase 1 一列）：
 /// 模型协议 `openai_compat`、`anthropic`；工具 `read`、`write`、`edit`、`bash`；
 /// 扩展 `instructions`、`skills`、`permissions`、`mcp`；执行环境 `local`；存储 `jsonl`（会话目录 `session_dir`）；压缩器 `summary`、`none`。
@@ -61,6 +75,6 @@ pub fn register(
     reg: &mut Registry,
     cfg: &config::Config,
     session_dir: &Path,
-) -> Result<(), RegistryError> {
+) -> Result<Shutdown, RegistryError> {
     registration::register(reg, cfg, session_dir)
 }
