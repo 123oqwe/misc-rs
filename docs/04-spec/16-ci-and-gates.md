@@ -26,7 +26,7 @@
 | `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh`；`sh tools/rails_selftest.sh`；`git ls-files '*.sh' 'tools/lane_sim/*' \| xargs shellcheck -S warning`；`"$RUNNER_TEMP/actionlint/actionlint"` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2；`rails_selftest.sh` 报 `FAIL <用例>` 是栏杆本身抓不到该抓的违规；`shellcheck` 报的是仓库里 shell 脚本的告警（`-S warning` 起），`actionlint` 报工作流文件或 `run:` 里脚本的问题 |
 | `docs` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/spec_include.py --check`；`python3 -I tools/check_elision.py` | 指向冻结文件的 include 代码块和源码不一致（骨架卡、主干卡里跑不带参数的那条重写）。指向归卡文件（某张卡 `owns` 里的文件）的代码块是骨架那一刻的桩，实现合进来之后不跟着变，`--check` 只查文件在、代码块在，不比内容，最后打一行跳过了几个（`docs/04-spec/00-readme.md` 的 include 规矩）；`docs/`、`crates/` 下的 `.md`、`.rs` 文件里有省略写法 |
 | `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
-| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的不查。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节） |
+| `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的 PR 只跑 `python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD`（改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出：没有卡号的 PR 不许改 `crates/`，发版改版本号也要有卡；不按分支名前缀做白名单）。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节）；没有卡号的 PR 改了 `crates/` |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
 | `offline` | 每个 PR 都跑 | `ubuntu-24.04` | 先清理 runner 上不用的预装目录（`free disk space` 一步：`/usr/local/lib/android`、`/usr/share/dotnet`，实测清理后剩 29G 到 33G，要求至少 20G；跑完测试后剩 26G）；`cargo fetch --locked`；然后 `sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"`（`CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_PROFILE_TEST_DEBUG=0` 不生成调试信息，test 档也关，target 小得多）；最后一步 `disk after tests` 打印 `df -h /`（`if: always()`） | 没有网时测试失败：测试或代码偷偷联网（假模型服务器之外），或者有依赖不在锁文件里；链接器 bus error 或 `No space left on device` 是 runner 盘满 |
 | `changes` | PR 上每次都跑（`push` 到 `main` 时也跑）；不是必过检查 | `ubuntu-24.04` | 内联脚本：`push` 到 `main` 时输出 `os=true`；PR 上用 `gh pr view` 读标签，有 `os-matrix` 就输出 `os=true`，否则 `git diff --name-only HEAD^1 HEAD --` 对 13 条 glob 路径（`crates/*/src/**/os.rs`、`crates/*/src/**/os_*.rs`、`crates/*/tests/os_*.rs`、`crates/agent-std/src/env/**`、`crates/agent-std/src/store/**`、`crates/agent-std/src/ext/mcp/**`、`crates/agent-cli/src/os_signals.rs`、`install/**`、`tools/package.sh`、`.github/workflows/**`、`.cargo/config.toml`、`rust-toolchain.toml`、`Cargo.lock`），命中就输出 `os=true` 并把命中的文件打印到日志，否则 `os=false` | 这一步失败不算红（不是必过检查）；`test-macos`、`test-windows` 的条件里有 `needs.changes.result != 'success'`，所以它失败时两个系统照样跑 |
@@ -112,6 +112,11 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
 10. `consumer-no-testkit`：`tests/consumer` 只用各包的公开接口，不开任何 crate 的 `testkit` 特性：`cargo tree -p consumer-check -e normal,features --locked` 的输出里没有 `feature "testkit"`。
    ```sh
    cargo tree -p consumer-check -e normal,features --locked | grep 'feature "testkit"'
+   ```
+11. `no-set-var`：`crates/` 下的 `.rs` 里没有 `env::set_var`、`env::remove_var`，也没有 `use std::env::{` 引进这两个名字（整行是注释的不算）。对应 {#test-conventions} 第 5 条；同一个进程里并行跑的别的测试会受影响。
+   ```sh
+   grep -rnE --include='*.rs' 'env::(set_var|remove_var)' crates | grep -vE ':[0-9]+: *//'
+   grep -rnE --include='*.rs' 'use std::env::\{' crates | grep -E 'set_var|remove_var' | grep -vE ':[0-9]+: *//'
    ```
 
 `--gate g1` 另加的五条（只搜源码；文档里可以引用这两句）：
@@ -225,7 +230,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 2. 只在一个系统上有意义的测试放进 `tests/os_*.rs`（例如 `crates/agent-runtime/tests/os_selfcheck.rs`），只有这种文件里能写 `cfg(unix)`、`cfg(windows)`。别的测试文件不许用 `cfg` 在某个系统上关掉或跳过测试。
 3. 测试都在各包的 `tests/` 目录里，源码里不写 `#[cfg(test)]`。
 4. 路径用临时目录拼，不写死 `/tmp`、`/home`、盘符；比较路径前先过 `agent_runtime::os::real_path`。比较子进程输出前去掉 `\r`。
-5. 测试不改自己进程的环境变量（不调 `std::env::set_var`、`remove_var`）；要变的值当参数传，或者只设在子进程的 `Command` 上。
+5. 测试不改自己进程的环境变量（不调 `std::env::set_var`、`remove_var`）；要变的值当参数传，或者只设在子进程的 `Command` 上。由 {#ci-rails} 的 `no-set-var` 检查。
 6. 测试里要跑 shell 命令，只用 `echo printf cat sleep exit true false pwd cd mkdir`，并且只经 `ExecCommand::Shell` 交给 Env。
 7. 用假件的测试结束时断言脚本正好用完（`remaining() == 0`），或断言调用次数；用假模型服务器的以 `server.stop().assert_script_exactly_used()` 结尾。
 8. `-p agent-runtime`、`-p agent-std` 的测试命令都带 `--features testkit`；`-p agent-kernel`、`-p agent-cli` 的不带（agent-cli 经 dev-dependencies 拿到 `agent-std/testkit`）。
@@ -478,6 +483,12 @@ jobs:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
+      # 没有卡号的 PR 不许改 crates/（issue #320）：看改了什么文件，不按分支名前缀做白名单。
+      - name: check_paths.py (no card)
+        if: steps.card.outputs.id == ''
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
         if: steps.card.outputs.id != ''
         env:
@@ -1457,6 +1468,16 @@ else
   cat "$tmp/ctree.err" >&2
   broken consumer-no-testkit "cargo tree -p consumer-check -e normal,features --locked failed"
 fi
+
+# 11. 测试不改自己进程的环境变量：crates/ 下的 .rs 里没有 env::set_var、env::remove_var，
+#     也没有在 use std::env:: 的花括号导入里引进这两个名字（整行是注释的不算）。
+#     同一个进程里并行跑的别的测试会受影响。
+: >"$tmp/hits"
+if [ -d crates ]; then
+  grep -rnE --include='*.rs' 'env::(set_var|remove_var)' crates | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
+  grep -rnE --include='*.rs' 'use std::env::\{' crates | grep -E 'set_var|remove_var' | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
+fi
+report no-set-var "crates/ must not call env::set_var or env::remove_var, nor import them in a use std::env:: brace list (docs/04-spec/16-ci-and-gates.md#test-conventions)" "$tmp/hits"
 
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then

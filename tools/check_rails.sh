@@ -172,6 +172,16 @@ else
   broken consumer-no-testkit "cargo tree -p consumer-check -e normal,features --locked failed"
 fi
 
+# 11. 测试不改自己进程的环境变量：crates/ 下的 .rs 里没有 env::set_var、env::remove_var，
+#     也没有在 use std::env:: 的花括号导入里引进这两个名字（整行是注释的不算）。
+#     同一个进程里并行跑的别的测试会受影响。
+: >"$tmp/hits"
+if [ -d crates ]; then
+  grep -rnE --include='*.rs' 'env::(set_var|remove_var)' crates | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
+  grep -rnE --include='*.rs' 'use std::env::\{' crates | grep -E 'set_var|remove_var' | grep -vE ':[0-9]+: *//' >>"$tmp/hits"
+fi
+report no-set-var "crates/ must not call env::set_var or env::remove_var, nor import them in a use std::env:: brace list (docs/04-spec/16-ci-and-gates.md#test-conventions)" "$tmp/hits"
+
 # 门槛 G1 另加的五条。
 if [ "$gate" = g1 ]; then
   : >"$tmp/hits"

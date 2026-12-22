@@ -80,7 +80,17 @@ new_worktree
 sed -i.bak 's|^agent-runtime = { workspace = true }$|agent-runtime = { workspace = true, features = ["testkit"] }|' "$wt/tests/consumer/Cargo.toml"
 check consumer_enables_testkit 1 "violation [consumer-no-testkit]"
 
-# 7. 干净副本全过。
+# 7. 测试直接调 set_var。
+new_worktree
+printf '%s\n' 'fn bad() { std::env::set_var("OA_SETVAR_SELFTEST", "1"); }' >>"$wt/crates/agent-std/src/env/local.rs"
+check set_var_called 1 "violation [no-set-var]"
+
+# 8. use 引进 set_var 再调用。
+new_worktree
+printf '%s\n' 'use std::env::{remove_var, set_var};' >>"$wt/crates/agent-std/src/env/local.rs"
+check set_var_imported 1 "violation [no-set-var]"
+
+# 9. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"
 

@@ -6,6 +6,8 @@
 # EVAL_MODEL (default deepseek-flash), EVAL_RUNS (default 3), EVAL_TIMEOUT in seconds (default 600),
 # OPENAGENT (default openagent), PI (default pi), EVAL_OUT (default evals-results.jsonl).
 # The model key comes from DEEPSEEK_API_KEY.
+# report.py --gate is for the basic suite only; the scenarios suite only has a scores table
+# (scenarios skips pi on multi-turn-constraint, so the run counts differ).
 set -u
 LC_ALL=C
 export LC_ALL

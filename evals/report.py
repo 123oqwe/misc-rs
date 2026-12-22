@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Build the Markdown scores table from eval JSONL rows, or gate the nightly run."""
+"""Build the Markdown scores table from eval JSONL rows, or gate the nightly run.
+
+--gate requires both agents to have the same number of runs, so use it for the basic suite only;
+the scenarios suite skips pi on the two-turn task multi-turn-constraint and only its scores table is meaningful.
+"""
 import json
 import sys
 

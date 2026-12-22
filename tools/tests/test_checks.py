@@ -50,6 +50,23 @@ class ChecksTest(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def check_no_card(self, root):
+        return subprocess.run(
+            [sys.executable, "-I", str(TOOLS / "check_paths.py"), "--no-card",
+             "--base", "main", "--head", "HEAD", "--root", str(root)],
+            capture_output=True, text=True,
+        )
+
+    def run_required(self, tmp, invariants, junit_xml):
+        write(tmp, "docs/04-spec/13-invariants.md", invariants)
+        write(tmp, "tools/required_tests.txt", "")
+        junit = pathlib.Path(tmp) / "junit.xml"
+        junit.write_text(junit_xml, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-I", str(TOOLS / "check_required_tests.py"), str(junit), "--root", tmp],
+            capture_output=True, text=True,
+        )
+
     def card_id(self, branch, title):
         return subprocess.run(
             ["sh", str(TOOLS / "card_id.sh"), branch, title],
@@ -118,6 +135,72 @@ class ChecksTest(unittest.TestCase):
                     self.assertIn("不许改 README.md", out)
                 else:
                     self.assertEqual(r.returncode, 0, out)
+
+    def test_no_card_rejects_crates_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [K98])
+            git(tmp, "checkout", "-b", "feature/change")
+            write(tmp, "crates/a/src/a.rs")
+            self.commit(tmp, "crates/a/src/a.rs")
+            r = self.check_no_card(tmp)
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("没有卡号的 PR 不许改 crates/a/src/a.rs", out)
+            self.assertIn("没有卡号的 PR 不许改 crates/，请开 task/<卡号> 分支", out)
+
+    def test_no_card_accepts_docs_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [K98])
+            git(tmp, "checkout", "-b", "feature/docs")
+            write(tmp, "docs/a.md", "new\n")
+            self.commit(tmp, "docs/a.md")
+            r = self.check_no_card(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_no_card_rejects_rename_out_of_crates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.make_repo(tmp, [K98])
+            write(tmp, "crates/a/src/a.rs")
+            self.commit(tmp, "crates/a/src/a.rs")
+            git(tmp, "checkout", "-b", "feature/move")
+            git(tmp, "mv", "crates/a/src/a.rs", "docs/a.rs")
+            self.commit(tmp, "crates/a/src/a.rs", "docs/a.rs")
+            r = self.check_no_card(tmp)
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("没有卡号的 PR 不许改 crates/a/src/a.rs", out)
+
+    def test_required_missing_file_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_required(
+                tmp,
+                "| I1 | x | `crates/a/tests/gone.rs` · `t1` | y |\n",
+                '<testsuites><testsuite name="s"><testcase classname="a::t" name="t1"/></testsuite></testsuites>',
+            )
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("a::gone", out)
+
+    def test_required_unknown_segment_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_required(
+                tmp,
+                "| I1 | x | 这一段不是测试 | y |\n",
+                '<testsuites><testsuite name="s"><testcase classname="a::t" name="t1"/></testsuite></testsuites>',
+            )
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 2, out)
+            self.assertIn("这一段不是测试", out)
+
+    def test_required_empty_table_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r = self.run_required(
+                tmp,
+                "# 总表一行都没有\n",
+                '<testsuites><testsuite name="s"><testcase classname="a::t" name="t1"/></testsuite></testsuites>',
+            )
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 2, out)
 
     def test_card_id_rejects_title_card_on_other_branch(self):
         r = self.card_id("claude/x", "[P1-S29] x")
