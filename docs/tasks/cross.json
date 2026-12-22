@@ -4221,10 +4221,58 @@
       "needs_real": [],
       "cases": [
         {
-          "name": "cases_in_issue_320",
-          "given": "issue #320 写明的初始状态",
-          "when": "照 issue #320 的「测试」一节逐条做",
-          "then": "issue #320 的「测试」一节写的断言全部成立"
+          "name": "test_no_card_rejects_crates_change",
+          "given": "临时目录里 git init -b main 一个最小仓库，docs/tasks/x.json 只有卡 P1-K98，切到分支 feature/change",
+          "when": "在分支上改 crates/a/src/a.rs 并提交，跑 python3 -I tools/check_paths.py --no-card --base main --head HEAD --root <临时仓库>",
+          "then": "退出码 1，输出里有「没有卡号的 PR 不许改 crates/a/src/a.rs」和「没有卡号的 PR 不许改 crates/，请开 task/<卡号> 分支」"
+        },
+        {
+          "name": "test_no_card_accepts_docs_change",
+          "given": "同样的最小仓库，切到分支 feature/docs",
+          "when": "在分支上只加 docs/a.md 并提交，跑 python3 -I tools/check_paths.py --no-card --base main --head HEAD --root <临时仓库>",
+          "then": "退出码 0"
+        },
+        {
+          "name": "test_no_card_rejects_rename_out_of_crates",
+          "given": "同样的最小仓库，先在 main 上提交 crates/a/src/a.rs，再切到分支 feature/move",
+          "when": "git mv crates/a/src/a.rs docs/a.rs 并提交，跑 python3 -I tools/check_paths.py --no-card --base main --head HEAD --root <临时仓库>",
+          "then": "退出码 1，输出里有「没有卡号的 PR 不许改 crates/a/src/a.rs」"
+        },
+        {
+          "name": "test_required_missing_file_fails",
+          "given": "13-invariants.md 的总表只有一行 `| I1 | x | \\`crates/a/tests/gone.rs\\` · \\`t1\\` | y |`，实际没有 crates/a/tests/gone.rs，JUnit 里有 a::t 的 t1 通过",
+          "when": "跑 python3 -I tools/check_required_tests.py <junit> --root <临时目录>",
+          "then": "退出码 1，输出里有 a::gone"
+        },
+        {
+          "name": "test_required_unknown_segment_fails",
+          "given": "13-invariants.md 的总表只有一行 `| I1 | x | 这一段不是测试 | y |`",
+          "when": "跑 python3 -I tools/check_required_tests.py <junit> --root <临时目录>",
+          "then": "退出码 2，输出里有「这一段不是测试」"
+        },
+        {
+          "name": "test_required_empty_table_fails",
+          "given": "13-invariants.md 里一条 `| I<数字> |` 的总表行都没有",
+          "when": "跑 python3 -I tools/check_required_tests.py <junit> --root <临时目录>",
+          "then": "退出码 2"
+        },
+        {
+          "name": "set_var_called",
+          "given": "tools/rails_selftest.sh 在 HEAD 的临时 worktree 里往 crates/agent-std/src/env/local.rs 末尾加一行 std::env::set_var 调用",
+          "when": "在 worktree 里跑 sh tools/check_rails.sh",
+          "then": "退出码 1，输出里有 violation [no-set-var]"
+        },
+        {
+          "name": "set_var_imported",
+          "given": "tools/rails_selftest.sh 在 HEAD 的临时 worktree 里往 crates/agent-std/src/env/local.rs 末尾加一行 use std::env::{remove_var, set_var};",
+          "when": "在 worktree 里跑 sh tools/check_rails.sh",
+          "then": "退出码 1，输出里有 violation [no-set-var]"
+        },
+        {
+          "name": "dispatch_copy_is_counted",
+          "given": "同一个线程里先调用 testkit::take_copy_stats 清零，snap 是一个 Arc<Vec<Event>>",
+          "when": "先调 testkit::dispatch_log(&Arc::clone(&snap), &snap)，再调 testkit::dispatch_log(&Arc::new(snap 的内容克隆), &snap)，每次之后调 take_copy_stats",
+          "then": "第一次 dispatch_copies 是 0，第二次是 1"
         }
       ],
       "red_cmd": "sh tools/selftest.sh",

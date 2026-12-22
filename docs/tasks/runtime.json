@@ -1332,7 +1332,7 @@
           "name": "driver_dispatch",
           "given": "quick 档日志 1 千、1 万条各跑一轮 8 个并行工具调用；testkit 的 take_copy_stats 数 dispatch_effects 里深拷贝 effect_ctx.log 的次数和字节数、派发了至少一个非 Abort effect 的波数，以及 publish 里 Arc::make_mut 真发生拷贝的次数和字节数（字节数按日志条数 × size_of::<Event>() 的槽位估算，不含事件里 String、Vec 的堆数据）",
           "when": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf 跑 driver_dispatch，每档在 send 前清零计数、settle 后读",
-          "then": "先照常打印 PERF driver.dispatch 和 PERF driver.dispatch_copy log_events=<n> waves=<n> copies_per_wave=<n> copy_bytes_per_wave=<n> copy_ms_per_wave=<x>，再断言 copies_per_wave（两处拷贝次数之和 除以 waves）<= 1；失败信息写上 copies_per_wave 的值和日志条数"
+          "then": "先照常打印 PERF driver.dispatch 和 PERF driver.dispatch_copy log_events=<n> waves=<n> copies_per_wave=<n> copy_bytes_per_wave=<n>，再断言 copies_per_wave（两处拷贝次数之和 除以 waves）<= 1；失败信息写上 copies_per_wave 的值和日志条数"
         }
       ],
       "red_cmd": "OA_PERF=quick cargo test --release -p agent-runtime --features testkit --test perf",

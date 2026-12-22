@@ -21,10 +21,10 @@ use tokio::time::{sleep, timeout};
 
 use agent_kernel::LOG_VERSION;
 use agent_runtime::testkit::{
-    assemble_ctx, compact_ctx, delta_sink, emitter, hook_ctx, model_caller, progress_sink,
-    run_store_suite, tool_ctx, tool_usage, CompactCall, DiagLog, ExecScript, FakeAction, FakeClock,
-    FakeCompactor, FakeInspect, FakeProvider, FakeReply, FakeRun, FakeTool, FixedIds, FixtureExt,
-    FixturePlan, HookPoint, MemEnv, MemStore,
+    assemble_ctx, compact_ctx, delta_sink, dispatch_log, emitter, hook_ctx, model_caller,
+    progress_sink, run_store_suite, take_copy_stats, tool_ctx, tool_usage, CompactCall, DiagLog,
+    ExecScript, FakeAction, FakeClock, FakeCompactor, FakeInspect, FakeProvider, FakeReply,
+    FakeRun, FakeTool, FixedIds, FixtureExt, FixturePlan, HookPoint, MemEnv, MemStore,
 };
 use agent_runtime::{
     guarded, is_session_id, Access, AskMode, Assembly, BlobMeta, BlobRead, BlobRef, Blobs, Block,
@@ -3263,5 +3263,27 @@ async fn guarded_sync_call_that_panics() {
         guarded(async move { inspect(&args) }, None).await,
         Ok(Ok(1)),
         "the same sync call without a panic"
+    );
+}
+
+/// `dispatch_log` 只在不是同一个 `Arc`（`Arc::ptr_eq` 不成立）时记一次拷贝：
+/// 给它 `Arc::clone` 的计数是 0，给它内容相同、另外新建的 `Arc` 的计数是 1。
+#[test]
+fn dispatch_copy_is_counted() {
+    let _ = take_copy_stats();
+    let snap: Arc<Vec<Event>> = Arc::new(Vec::new());
+    let shared = Arc::clone(&snap);
+    dispatch_log(&shared, &snap);
+    assert_eq!(
+        take_copy_stats().dispatch_copies,
+        0,
+        "dispatch_copy_is_counted: Arc::clone 的同一个 Arc 不该记拷贝"
+    );
+    let separate: Arc<Vec<Event>> = Arc::new(snap.as_ref().clone());
+    dispatch_log(&separate, &snap);
+    assert_eq!(
+        take_copy_stats().dispatch_copies,
+        1,
+        "dispatch_copy_is_counted: 内容相同、另外新建的 Arc 要记一次拷贝"
     );
 }

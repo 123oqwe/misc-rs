@@ -512,10 +512,9 @@ async fn driver_dispatch() {
         let bytes = stats.dispatch_bytes + stats.publish_bytes;
         let copies_per_wave = copies as f64 / waves;
         println!(
-            "PERF driver.dispatch_copy log_events={log_events} waves={} copies_per_wave={copies_per_wave:.2} copy_bytes_per_wave={:.0} copy_ms_per_wave={:.3}",
+            "PERF driver.dispatch_copy log_events={log_events} waves={} copies_per_wave={copies_per_wave:.2} copy_bytes_per_wave={:.0}",
             stats.waves,
-            bytes as f64 / waves,
-            stats.dispatch_nanos as f64 / 1e6 / waves
+            bytes as f64 / waves
         );
         assert!(
             copies_per_wave <= 1.0,
