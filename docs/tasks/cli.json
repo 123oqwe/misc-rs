@@ -1606,6 +1606,41 @@
    "reqs": [],
    "trunk": true,
    "notes": "第 2 波，CLI 的五个问题"
+  },
+  {
+   "id": "P1-C16",
+   "title": "openagent 被强杀或终端被关时，工具起的进程不留在后台",
+   "phase": 1,
+   "tier": "strong",
+   "size": "M",
+   "owns": [],
+   "tests": [
+    "crates/agent-cli/tests/os_kill_tree.rs"
+   ],
+   "read": [
+    "docs/04-spec/08-std-store-env.md#env-spawn",
+    "docs/04-spec/11-cli.md#signals",
+    "docs/04-spec/11-cli.md#signals-impl",
+    "docs/04-spec/11-cli.md#signals-rules"
+   ],
+   "needs_real": [
+    "crates/agent-std/src/env/os_spawn.rs",
+    "crates/agent-cli/src/os_signals.rs",
+    "crates/agent-cli/src/feed.rs"
+   ],
+   "cases": [
+    {
+     "name": "cases_in_issue_213",
+     "given": "issue #213 写明的初始状态",
+     "when": "照 issue #213 的「测试」一节逐条做",
+     "then": "issue #213 的「测试」一节写的断言全部成立"
+    }
+   ],
+   "red_cmd": "cargo test -p agent-cli --test os_kill_tree --test os_signals",
+   "green_cmd": "cargo test -p agent-cli --test os_kill_tree --test os_signals",
+   "reqs": [],
+   "trunk": true,
+   "notes": "收尾修复，进程树收尾"
   }
  ]
 }
