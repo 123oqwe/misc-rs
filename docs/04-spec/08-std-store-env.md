@@ -1749,12 +1749,12 @@ pub(crate) async fn exec(
    - 其余 `None` → 记住的当前目录（`env.cwd` 的克隆）。`ExecCommand::Shell` 不看 `program_dir`。
    - 这个目录不是已存在的目录 → `Spawn{message: "the working directory does not exist: <os::display_path(目录)>"}`。
 2. 起什么：
-   - `Shell{command}` → 程序是 `env.shell`，参数是 `["-c", <包好的命令>]`。包好的命令是三段用 `\n` 连起来：
-     1. `__oa_cwd_file='<探针文件>'`：探针文件 = `std::env::temp_dir()` 下的 `openagent-cwd-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`），写成 `os::display_path` 的文字，文字里的每个 `'` 换成 `'\''`。
+   - `Shell{command}` → 程序是 `env.shell`，参数是 `["-c", <包好的命令>]`。起命令前先用 `OpenOptions::new().write(true).create_new(true)` 建探针文件：探针文件 = `std::env::temp_dir()` 下的 `openagent-cwd-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`）；`AlreadyExists` 就换下一个序号再试，最多试 100 次；别的错误或试满 100 次都给 `None`，拿不到探针（这次不记目录），包好的命令就是 `command` 原文。拿到探针文件时，包好的命令是三段用 `\n` 连起来：
+     1. `__oa_cwd_file='<探针文件>'`：写成 `os::display_path` 的文字，文字里的每个 `'` 换成 `'\''`。
      2. `trap '<os::shell_cwd_probe()> > "$__oa_cwd_file" 2>/dev/null' EXIT`（Unix 上是 `trap 'pwd -P > "$__oa_cwd_file" 2>/dev/null' EXIT`）。
      3. `command` 原文。
      
-     理由：`EXIT` 的 trap 在命令自己 `exit` 时也跑，shell 的退出码不变；目录写进文件，不混进输出。
+     理由：`EXIT` 的 trap 在命令自己 `exit` 时也跑，shell 的退出码不变；目录写进文件，不混进输出；先 `create_new` 建好，别人预先在临时目录放的符号链接就撞上 `AlreadyExists`，不会顺着链接覆盖用户文件。
    - `Program{program, args}` → `Path::new(&program)` 不止一段又不是绝对路径（`tools/npx`、`./run.sh`）时先接在 `env.program_dir` 后面（有值时），没有值才接在 `env.root` 后面；再 `os::find_program(<名字>, std::env::var_os("PATH").as_deref(), std::env::var_os("PATHEXT").as_deref())`；`None` → `Spawn{message: "program not found: <program>"}`。参数是 `args` 原样。
 3. 环境变量：`std::env::vars_os()` 里名字是合法 UTF-8、且 `os::env_allowed(名字, <env.pass_env 加 spec.pass_env>)` 为真的，原样传；别的一律不传（先清空再设）。
 4. `os_spawn::spawn_tree(程序, 参数, 目录, 环境变量)`；出错 → `Spawn{message: "<程序的 os::display_path>: <io::Error 的 to_string()>"}`。
@@ -1771,7 +1771,7 @@ pub(crate) async fn exec(
    - 停掉第 5 步的任务。
 8. 采集（按到达顺序，两路合在一起）：`total_bytes` 加上这段的长度；先往 `head` 里放，放满 `capture_head_bytes` 为止；剩下的放进 `tail`，`tail` 只留最后 `capture_tail_bytes` 字节（前面的丢掉）。总量没超过 `capture_head_bytes` 时 `tail` 是空的。
 9. 退出码：`timed_out` 或 `cancelled` → `None`；否则 `ExitStatus::code()`（被信号杀掉时没有）。
-10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。文件不在或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。Windows 上长路径目录带 `\\?\` 前缀，比不中根目录（带前缀的目录不能当子进程的工作目录），退回根目录。只记在内存里，进程重启后回到根目录。
+10. 只对 `Shell` 命令，记住当前目录（D12）：读探针文件、随即删掉。读之前用 `symlink_metadata` 看，必须是普通文件（不是符号链接、管道等）而且不超过 131072 字节，不满足就当作没有内容；文件不在、不是普通文件、超过 131072 字节或是空的（命令被杀、命令自己改了 `trap`）→ 记住的目录不变，探针文件照样删掉。有内容：去掉结尾的 `\n`、`\r\n`，`os::user_path` 后 `os::real_path`；成功且落在根目录下面（按段比）→ 记下它；否则（出了根目录、取不到）→ 记成根目录。Windows 上长路径目录带 `\\?\` 前缀，比不中根目录（带前缀的目录不能当子进程的工作目录），退回根目录。只记在内存里，进程重启后回到根目录。
 11. 返回 `Ok(ExecStatus{code, timed_out, cancelled, output: Captured{head, tail, total_bytes}})`。
 
 环境变量白名单（`os::env_allowed`；结尾是 `*` 的按前缀比）：
