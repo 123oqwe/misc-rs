@@ -149,6 +149,7 @@ fn parse_args(args: &Json) -> Result<Args, String> {
         .to_string();
     let timeout = match obj.get("timeout") {
         None => None,
+        Some(value) if value.is_null() => None,
         Some(value) => {
             if let Some(n) = value.as_i64() {
                 if (1..=86400).contains(&n) {

@@ -4725,6 +4725,59 @@
       "reqs": [],
       "trunk": true,
       "notes": "照 pi 1.9.0，历史里缺思考的助手消息补一个空的 reasoning_content。旧规则写在 P1-S27、P1-S28、P1-S29、P1-X29 的四条用例里，同一个 PR 里改。"
+    },
+    {
+      "id": "P1-X41",
+      "title": "参数写 null 当没写，路径认开头的 ~",
+      "phase": 1,
+      "tier": "strong",
+      "size": "S",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/04-spec/09-std-tools.md#tools-args",
+        "docs/04-spec/08-std-store-env.md#env-path"
+      ],
+      "needs_real": [
+        "crates/agent-std/src/tools/read.rs",
+        "crates/agent-std/src/tools/bash.rs",
+        "crates/agent-std/src/env/local.rs",
+        "crates/agent-runtime/src/os.rs"
+      ],
+      "cases": [
+        {
+          "name": "null_offset_and_limit_mean_not_given",
+          "given": "MemEnv 根目录 /work，a.txt 是 l1 到 l5 五行",
+          "when": "inspect 和 run 都用 {\"path\":\"a.txt\",\"offset\":null,\"limit\":null}",
+          "then": "inspect 的结果和 {\"path\":\"a.txt\"} 的相等；run 返回整个文件的内容"
+        },
+        {
+          "name": "null_timeout_means_not_given",
+          "given": "MemEnv，脚本里有一条退出码是 0 的命令",
+          "when": "inspect 和 run 都用 {\"command\":\"x\",\"timeout\":null}",
+          "then": "inspect 的结果和 {\"command\":\"x\"} 的相等；交给 Env 的 ExecSpec 里的时限和不写 timeout 时一样"
+        },
+        {
+          "name": "expand_home_table",
+          "given": "home 是 /h",
+          "when": "expand_home 依次收 \"~\"、\"~/a/b\"、\"~x/a\"、\"a/~\"、\"./~/a\"、空串；再用 home None 收 \"~/a\"",
+          "then": "依次是 Some(\"/h\")、Some(\"/h/a/b\")、None、None、None、None；home None 时是 None。Windows 上另加一行 \"~\\\\a\"，给 Some"
+        },
+        {
+          "name": "home_path_is_outside_root",
+          "given": "真 LocalEnv，根目录是临时目录下新建的 root",
+          "when": "resolve(\"~/openagent-no-such-file.txt\", Write)",
+          "then": "Err(OutsideRoot{path: \"~/openagent-no-such-file.txt\"})；根目录下没有名叫 ~ 的东西"
+        }
+      ],
+      "red_cmd": "cargo test -p agent-std -p agent-runtime --features testkit --test tools_read --test tools_bash --test env_local_path --test os_selfcheck",
+      "green_cmd": "cargo test -p agent-std -p agent-runtime --features testkit --test tools_read --test tools_bash --test env_local_path --test os_selfcheck",
+      "reqs": [
+        "STD2",
+        "STD4"
+      ],
+      "trunk": true,
+      "notes": "只放宽这两处。数字写成字符串、小数、不认识的键照旧报错。不改参数 Schema 和 prompts/tools 下的文件。"
     }
   ]
 }

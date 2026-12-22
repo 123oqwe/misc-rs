@@ -178,12 +178,12 @@ fn parse_args(args: &Json) -> Result<Args, String> {
         .ok_or_else(|| "path must be a string".to_string())?
         .to_string();
     let offset = match obj.get("offset") {
-        Some(value) => Some(parse_line("offset", value)?),
-        None => None,
+        Some(value) if !value.is_null() => Some(parse_line("offset", value)?),
+        _ => None,
     };
     let limit = match obj.get("limit") {
-        Some(value) => Some(parse_line("limit", value)?),
-        None => None,
+        Some(value) if !value.is_null() => Some(parse_line("limit", value)?),
+        _ => None,
     };
     Ok(Args {
         path,

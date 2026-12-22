@@ -133,8 +133,10 @@ impl Env for LocalEnv {
 
     /// 规范化路径；出了根目录报错，只读根且 `access = Read` 除外（R14、G5）。
     fn resolve(&self, path: &str, access: Access) -> Result<PathBuf, EnvError> {
-        let p = os::user_path(path);
-        if let Some(problem) = os::path_problem(path) {
+        let expanded = os::expand_home(path, std::env::home_dir().as_deref());
+        let text = expanded.as_deref().unwrap_or(path);
+        let p = os::user_path(text);
+        if let Some(problem) = os::path_problem(text) {
             return Err(EnvError::Io {
                 message: format!("{path}: {problem}"),
             });

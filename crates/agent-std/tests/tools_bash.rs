@@ -236,6 +236,37 @@ async fn timeout_default() {
 }
 
 #[tokio::test]
+async fn null_timeout_means_not_given() {
+    let tool = BashTool::new("desc".into());
+    assert_eq!(
+        tool.inspect(&json!({"command": "x", "timeout": null})),
+        tool.inspect(&json!({"command": "x"}))
+    );
+    let env = base_env();
+    let store = Arc::new(MemStore::new());
+    let ctx = tool_ctx(env.clone(), store);
+    env.push_exec(status(Some(0), false, false, b"", b"", 0));
+    assert_eq!(
+        tool.run(ctx, json!({"command": "x", "timeout": null}))
+            .await,
+        text_ok("(no output)")
+    );
+    let execs = env.take_execs();
+    assert_eq!(execs.len(), 1);
+    let env_default = base_env();
+    let store_default = Arc::new(MemStore::new());
+    let ctx_default = tool_ctx(env_default.clone(), store_default);
+    env_default.push_exec(status(Some(0), false, false, b"", b"", 0));
+    assert_eq!(
+        tool.run(ctx_default, json!({"command": "x"})).await,
+        text_ok("(no output)")
+    );
+    let execs_default = env_default.take_execs();
+    assert_eq!(execs_default.len(), 1);
+    assert_eq!(execs[0].timeout_ms, execs_default[0].timeout_ms);
+}
+
+#[tokio::test]
 async fn cancel() {
     let env = base_env();
     let store = Arc::new(MemStore::new());
