@@ -1278,7 +1278,7 @@ pub(crate) fn register(
 | 2 | `providers` | `anthropic` | `Arc::new(Anthropic::new())` |
 | 3 | `tools` | `read` | `Arc::new(ReadTool::new(<prompts 的 tools/read>, cfg.file.limits.read_max_bytes))` |
 | 4 | `tools` | `write` | `Arc::new(WriteTool::new(<prompts 的 tools/write>))` |
-| 5 | `tools` | `edit` | `Arc::new(EditTool::new(<prompts 的 tools/edit>))` |
+| 5 | `tools` | `edit` | `Arc::new(EditTool::new(<prompts 的 tools/edit>, cfg.file.limits.read_max_bytes))` |
 | 6 | `tools` | `bash` | `Arc::new(BashTool::new(<prompts 的 tools/bash>))` |
 | 7 | `extensions` | `instructions` | `Arc::new(Instructions::new(cfg.instructions.clone()))`（全局那一份说明文件，{#loader} 第 9 步） |
 | 8 | `extensions` | `skills` | `Arc::new(Skills::new(<cfg.skills 的副本>))` |

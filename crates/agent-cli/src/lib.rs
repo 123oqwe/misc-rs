@@ -17,13 +17,27 @@ pub mod os_signals;
 pub mod print;
 pub mod run;
 
-/// 把一段文字变成一行（第 7 节：一条报错、一条诊断、表里的一格都是一行）：每个控制字符（`char::is_control`，含 `\n`、
-/// `\t`、`\r`）换成它的 `escape_default()`（`\n` 写成 `\n` 这两个字符，ESC 写成 `\u{1b}` 这 8 个字符），别的字符原样。
-/// `print.rs` 和 `errors.rs` 都调它。
+/// 终端显示不安全的字符：所有控制字符（`char::is_control`，含 `\n`、`\t`、`\r`），加上双向文本控制字符
+/// `U+061C`、`U+200E`、`U+200F`、`U+202A`–`U+202E`、`U+2066`–`U+2069`。零宽连接符 `U+200D` 不在里面（表情符号要用）。
+pub fn is_unsafe_for_terminal(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// 把一段文字变成一行（第 7 节：一条报错、一条诊断、表里的一格都是一行）：每个 `is_unsafe_for_terminal` 为真的字符
+/// （含 `\n`、`\t`、`\r` 和双向文本控制字符）换成它的 `escape_default()`（`\n` 写成 `\n` 这两个字符，ESC 写成 `\u{1b}` 这 8 个字符），
+/// 别的字符原样。`print.rs`、`errors.rs`、`doctor.rs` 都调它。
 pub fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        if is_unsafe_for_terminal(c) {
             out.extend(c.escape_default());
         } else {
             out.push(c);

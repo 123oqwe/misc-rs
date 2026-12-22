@@ -2,8 +2,8 @@
 //!
 //! 四项，按这个顺序，永远排在最前面：`version`、`home`（全局目录）、`sessions`（默认的会话目录）、`shell`；后面接
 //! `doctor_config::checks()` 的结果（以后各 phase 的卡往那里加）。检查的清单是数据（`Check`），以后的检查往清单后面加。
-//! - 文字输出：每项一行 `ok|warn|fail <名字>: <说明>`，打到 stdout。名字和说明里的控制字符写成转义（`\n`、`\u{1b}`），
-//!   所以每项正好一行。
+//! - 文字输出：每项一行 `ok|warn|fail <名字>: <说明>`，打到 stdout。名字和说明里的控制字符和双向文本控制字符写成转义
+//!   （`\n`、`\u{1b}`），所以每项正好一行。
 //! - `--json`：只打一行 `{"v":1,"ok":<布尔>,"checks":[{"name":"..","status":"ok|warn|fail","detail":".."}]}`（JSON 自己
 //!   转义控制字符，说明是原文）。
 //! - 有一项是 `fail` 退出码 1，否则 0；`ok` 也按这个算（`warn` 不算失败）。`fail` 只留给装坏了、跑不起来的情况。
@@ -24,6 +24,7 @@ use agent_runtime::os;
 use crate::args;
 use crate::doctor_config;
 use crate::exit::Exit;
+use crate::is_unsafe_for_terminal;
 
 /// 检查的名字：版本。
 const CHECK_VERSION: &str = "version";
@@ -138,7 +139,7 @@ fn all_ok(checks: &[Check]) -> bool {
     checks.iter().all(|check| check.status != CheckStatus::Fail)
 }
 
-/// 文字输出：每项一行，名字和说明里的控制字符写成转义（`one_line`）。
+/// 文字输出：每项一行，名字和说明里的 `is_unsafe_for_terminal` 字符写成转义（`one_line`）。
 fn text_lines(checks: &[Check]) -> String {
     checks
         .iter()
@@ -153,12 +154,13 @@ fn text_lines(checks: &[Check]) -> String {
         .collect()
 }
 
-/// 控制字符（`char::is_control`：U+0000–U+001F、U+007F–U+009F）写成 Rust 的转义（`\n`、`\t`、`\u{1b}`），别的原样。
+/// 控制字符（`char::is_control`：U+0000–U+001F、U+007F–U+009F）和双向文本控制字符（U+061C、U+200E、U+200F、
+/// U+202A–U+202E、U+2066–U+2069）写成 Rust 的转义（`\n`、`\t`、`\u{1b}`），别的原样。
 /// 例如 `OPEN_AGENT_HOME` 里带换行时，路径在说明里还是一行，插不进一行假的结果。
 fn one_line(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        if is_unsafe_for_terminal(c) {
             line.extend(c.escape_default());
         } else {
             line.push(c);

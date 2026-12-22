@@ -10,12 +10,16 @@ use agent_runtime::{
 /// edit 工具（STD4）：`inspect` 报 `Exclusive` / `LocalWrite` 加路径（Phase 2 改报 `Keyed{key=路径}`，P2-4）。
 pub struct EditTool {
     description: String,
+    read_max_bytes: u64,
 }
 
 impl EditTool {
-    /// 新建；`description` 是提示词表里这个工具的说明（5.2、G3）。
-    pub fn new(description: String) -> EditTool {
-        EditTool { description }
+    /// 新建；`description` 是提示词表里这个工具的说明（5.2、G3）；`read_max_bytes` 是 `[limits] read_max_bytes`，比这大的文件直接返回 `Error`（G14、SEC12）。
+    pub fn new(description: String, read_max_bytes: u64) -> EditTool {
+        EditTool {
+            description,
+            read_max_bytes,
+        }
     }
 }
 
@@ -68,12 +72,18 @@ impl Tool for EditTool {
             Ok(real) => real,
             Err(e) => return error(&e.to_string()),
         };
-        match ctx.env.metadata(&real).await {
-            Ok(meta) if meta.kind != FileKind::File => {
-                return error(&format!("not a regular file: {}", parsed.path));
-            }
-            Ok(_) => {}
+        let meta = match ctx.env.metadata(&real).await {
+            Ok(meta) => meta,
             Err(e) => return error(&e.to_string()),
+        };
+        if meta.kind != FileKind::File {
+            return error(&format!("not a regular file: {}", parsed.path));
+        }
+        if meta.len > self.read_max_bytes {
+            return error(&format!(
+                "file is too large to edit: {} is {} bytes and the limit is {} bytes; use bash to change it, for example with sed",
+                parsed.path, meta.len, self.read_max_bytes
+            ));
         }
         let bytes = match ctx.env.read(&real, None).await {
             Ok(bytes) => bytes,

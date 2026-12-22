@@ -325,7 +325,7 @@ Common errors:
 `run`（`k` = `edits` 的个数，下面的报错分 `k = 1` 和 `k > 1` 两种写法，照 pi）：
 1. 先照 {#tools-rules} 第 4 条查取消，再照第 3 条解析参数。
 2. 每个 `oldText`、`newText` 先换行尾：`\r\n` 换成 `\n`，再把剩下的 `\r` 换成 `\n`。换完 `oldText` 是空的 → `Error`：`k = 1` 时 `oldText must not be empty in <path>.`；`k > 1` 时 `edits[<i>].oldText must not be empty in <path>.`。
-3. `real = ctx.env.resolve(path, Access::Write)`；`ctx.env.metadata(&real)`，种类不是 `File` → `Error` `not a regular file: <path>`；`ctx.env.read(&real, None)`。`EnvError` 按 {#tools-rules} 第 6 条（内容是 `e.to_string()`）。
+3. `real = ctx.env.resolve(path, Access::Write)`；`ctx.env.metadata(&real)`，种类不是 `File` → `Error` `not a regular file: <path>`；长度 `len > read_max_bytes` → `Error` `file is too large to edit: <path> is <len> bytes and the limit is <read_max_bytes> bytes; use bash to change it, for example with sed`（`read_max_bytes` 是构造时给的 `[limits] read_max_bytes`，默认 10485760 字节）；再 `ctx.env.read(&real, None)`。`EnvError` 按 {#tools-rules} 第 6 条（内容是 `e.to_string()`）。
 4. 按 UTF-8 严格地解；解不了 → `Error` `cannot edit <path>: the file is not valid UTF-8`。
 5. 开头是 U+FEFF（BOM）→ 去掉，记下。
 6. 认行尾（照 pi 的 `detectLineEnding`）：没有 `\n` → LF；第一个 `\n` 前面紧挨着 `\r` → CRLF；否则 LF。

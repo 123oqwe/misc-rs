@@ -13,7 +13,7 @@
 | 文件 | 现在是什么 | 归谁 |
 |---|---|---|
 | `src/main.rs` | 真实现：取参数、解析、分派（`doctor` 给 `doctor.rs`，别的给 `run.rs`）；模块都从库里引用 | 冻结 |
-| `src/lib.rs` | 真实现：全部模块的 `pub mod`，和 `one_line`（控制字符转义，保证一行） | 冻结 |
+| `src/lib.rs` | 真实现：全部模块的 `pub mod`，`is_unsafe_for_terminal` 和 `one_line`（控制字符和双向文本控制字符转义，保证一行） | 冻结 |
 | `src/doctor.rs` | 真实现：`doctor` 的前四项检查和输出格式 | 冻结 |
 | `tests/deploy_smoke.rs` | 真实现：部署冒烟（每个 phase 都要过） | 冻结 |
 | `tests/fixtures/mcp_echo.py` | 真实现：MCP 测试服务器（{#mcp-echo}） | 冻结 |
@@ -117,13 +117,27 @@ pub mod os_signals;
 pub mod print;
 pub mod run;
 
-/// 把一段文字变成一行（第 7 节：一条报错、一条诊断、表里的一格都是一行）：每个控制字符（`char::is_control`，含 `\n`、
-/// `\t`、`\r`）换成它的 `escape_default()`（`\n` 写成 `\n` 这两个字符，ESC 写成 `\u{1b}` 这 8 个字符），别的字符原样。
-/// `print.rs` 和 `errors.rs` 都调它。
+/// 终端显示不安全的字符：所有控制字符（`char::is_control`，含 `\n`、`\t`、`\r`），加上双向文本控制字符
+/// `U+061C`、`U+200E`、`U+200F`、`U+202A`–`U+202E`、`U+2066`–`U+2069`。零宽连接符 `U+200D` 不在里面（表情符号要用）。
+pub fn is_unsafe_for_terminal(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
+/// 把一段文字变成一行（第 7 节：一条报错、一条诊断、表里的一格都是一行）：每个 `is_unsafe_for_terminal` 为真的字符
+/// （含 `\n`、`\t`、`\r` 和双向文本控制字符）换成它的 `escape_default()`（`\n` 写成 `\n` 这两个字符，ESC 写成 `\u{1b}` 这 8 个字符），
+/// 别的字符原样。`print.rs`、`errors.rs`、`doctor.rs` 都调它。
 pub fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        if is_unsafe_for_terminal(c) {
             out.extend(c.escape_default());
         } else {
             out.push(c);
@@ -133,7 +147,7 @@ pub fn one_line(text: &str) -> String {
 }
 ```
 
-`one_line(text)`：每个控制字符（`char::is_control`，含 `\n`、`\t`、`\r`）换成它的 `escape_default()`，别的字符原样。例：`one_line("a\nb\u{1b}c")` 是 `a\nb\u{1b}c` 这 11 个字符；`one_line("x y")` 是 `x y`。报错、诊断、表格里的一格都用它保证一行。
+`one_line(text)`：每个 `is_unsafe_for_terminal` 为真的字符换成它的 `escape_default()`，别的字符原样。`is_unsafe_for_terminal(c)` 在 `c.is_control()`（含 `\n`、`\t`、`\r`）为真，或 `c` 是 `U+061C`、`U+200E`、`U+200F`、`U+202A` 到 `U+202E`、`U+2066` 到 `U+2069` 之一时为真；零宽连接符 `U+200D` 不在里面。例：`one_line("a\nb\u{1b}c")` 是 `a\nb\u{1b}c` 这 11 个字符；`one_line("x y")` 是 `x y`。报错、诊断、表格里的一格都用它保证一行。
 
 ## 1 开关 {#flags}
 
@@ -753,7 +767,7 @@ impl Feed {
 1. 登记停止信号：`StopSignals::new()`；`Err(e)` → `Err(Failure::new(format!("cannot listen for stop signals: {e}"), Exit::Usage))`。在拿到 `Session` 之后才登记；之前（读配置、起 MCP 服务时）收到的信号照系统默认处理。
 2. `stream = session.subscribe(1)`；`h0 = stream.head()`；`seen = h0`。
 3. 读，直到 `max >= 当前订阅的 head()`：事件照“处理一条事件”；`Progress` 照打印；`Lagged{resume_from}` 照下面“`Lagged`”的第 1、2 步重订阅（`h0` 不变）；流断了照“流断了”。会话编号取自补发的第 1 条事件 `SessionStarted`。
-4. 开始的状态：最后一次订阅的 `settled()` 是 `Some(s)` → 状态 = `s`；是 `None`（刚 `open`、`start` 完不该有，也要处理）→ 接着读，直到第一条 `Settled{status}`，状态 = `status`（这一条不打印）。这时还没发过命令，目标当作 0：读到的第一条 `Settled` 就算数。中途的事件、`Progress`、`Lagged`、流断了照上面处理。
+4. 开始的状态：最后一次订阅的 `settled()` 是 `Some(s)` → 状态 = `s`；是 `None`（刚 `open`、`start` 完不该有，也要处理）→ 接着读，直到第一条 `Settled{status}`，状态 = `status`（这一条不打印；清空 `HumanPrinter` 的前缀）。这时还没发过命令，目标当作 0：读到的第一条 `Settled` 就算数。中途的事件、`Progress`、`Lagged`、流断了照上面处理。
 5. 返回 `Feed`。
 
 等停稳（`send`、`resume`、`cancel` 三个方法共用，照上面“等一条命令的结果”那条规矩）：
@@ -768,7 +782,7 @@ impl Feed {
    - `Err(CallError::Failed(e))` → 返回 `Err(errors::runtime(&e, Path::new("")))`（会话开着，不会是 `NotFound`，用不到目录）。
 3. 读，直到读到算数的 `Settled`；同时等停止信号（`tokio::select!`，规矩见 {#signals-rules}）：
    - 事件：照“处理一条事件”。`Progress`：打印。
-   - `Settled{status}`，`seen >= target`：这就是结果。状态 = `status`；`sink.json` 时打印这一行；清掉“这次等待里发过的取消”；返回 `Ok(status)`。
+   - `Settled{status}`，`seen >= target`：这就是结果。状态 = `status`；`sink.json` 时打印这一行，否则清空 `HumanPrinter` 的前缀（{#human-lines}）；清掉“这次等待里发过的取消”；返回 `Ok(status)`。
    - `Settled{status}`，`seen < target`：属于更早的输入。丢掉：不打印，不改状态，接着读。
    - `Lagged{resume_from}`：照下面“`Lagged`”。
    - 流断了：照“流断了”。
@@ -933,7 +947,7 @@ pub fn yes_no(line: &str) -> Option<bool> {
 ### 2.7 `--debug` {#debug}
 
 - 写了 `--debug`，`run.rs` 造一个 `Diagnostics` 的实现交给 `open::session`、`open::runtime`（{#open} 第 11 步）：`line(text)` 锁住 stderr，写 `one_line(text)` 加 `\n`，写错了不管。这个实现是 `run.rs` 里的私有类型。
-- 转义：`agent_cli::one_line`，每个控制字符（`char::is_control`）换成它的 `escape_default()`，保证一条诊断一行。别的不改，不加前缀，不加时间。每行写什么由运行时定，命令行原样转出。
+- 转义：`agent_cli::one_line`，每个 `is_unsafe_for_terminal` 为真的字符（控制字符和双向文本控制字符）换成它的 `escape_default()`，保证一条诊断一行。别的不改，不加前缀，不加时间。每行写什么由运行时定，命令行原样转出。
 - 不改 stdout、不改退出码。
 
 ## 3 退出码 {#exit}
@@ -1329,7 +1343,7 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 | `Settled`、`Lagged` | `None` |
 | `Update` 以后加的变体（它是 `#[non_exhaustive]`） | `None` |
 
-- 转义：打印的文字里，除了 `\n`、`\t`，每个控制字符（`char::is_control`）换成它的 `escape_default()`（`\u{1b}` 写成 `\u{1b}` 这 8 个字符）。模型的回答里带终端控制码也不会到终端上。
+- 转义：打印的文字里，除了 `\n`、`\t`，每个 `is_unsafe_for_terminal` 为真的字符（`char::is_control` 和双向文本控制字符 `U+061C`、`U+200E`、`U+200F`、`U+202A` 到 `U+202E`、`U+2066` 到 `U+2069`；零宽连接符 `U+200D` 不转）换成它的 `escape_default()`（`\u{1b}` 写成 `\u{1b}` 这 8 个字符）。模型的回答里带终端控制码也不会到终端上。
 - `[tool`、`[result`、`[error` 开头的这几行里，`<args>`、`<message>`、第一行文字里的 `\n`、`\t` 也转义，保证一行：这些地方用 `agent_cli::one_line`（{#cli-lib}）。
 - 紧凑 JSON：`serde_json::to_string(args)`。
 
@@ -1341,6 +1355,7 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
   - 前缀是完整文字的开头：返回 `human_text(完整文字去掉前缀的部分)`，有 `Text` 块时再接一个 `\n`，再接每个 `ToolCall` 的 `[tool` 行（同 `human`）。
   - 对不上（增量丢过，或顺序乱了）：返回 `\n[full text]\n`，接 `human_text(完整文字)`，接 `\n`，再接每个 `ToolCall` 的 `[tool` 行。
   - 处理完清空前缀。
+- 收到 `Settled`：清空前缀，返回 `None`；`Feed` 在停稳时也把 `Settled` 交给打印机清空前缀，上一次回答没收到 `AssistantMessage` 时下一次也不会整段重打。
 - 别的更新照 `human` 返回。
 - 屏幕上的字是这一路返回的字符串按顺序拼起来；零增量时也打出完整正文。
 
@@ -1355,8 +1370,8 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 ```
 
 - 每行以 `\n` 结尾。`args` 的每一行前面加 4 个空格（`to_string_pretty` 自己缩进 2 个空格）。
-- `<call>`、`<name>`、`<reason>` 里的控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。
-- `args` 的各行照 {#human-lines} 转义（每行先过 `human_text`，除 `\n`、`\t` 外每个控制字符换成 `escape_default()`）。
+- `<call>`、`<name>`、`<reason>` 里的控制字符和双向文本控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。
+- `args` 的各行照 {#human-lines} 转义（每行先过 `human_text`，除 `\n`、`\t` 外每个控制字符和双向文本控制字符换成 `escape_default()`）。
 - 例：`approval_prompt(&CallId("c3_0".into()), "write", &json!({"path":"a.txt","content":"hi"}), "write needs approval")` 返回
 
 ```text
@@ -1401,7 +1416,7 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 | `File{layer: Project{trusted: false}, path}` | `untrusted project <path>` |
 | `Process{server}` | `mcp server <server>` |
 
-- 名字和路径里的控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。
+- 名字和路径里的控制字符和双向文本控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。
 - 例：`openagent list profiles`（没有配置文件）打印 `default  builtin:profiles/default.toml\nreadonly  builtin:profiles/readonly.toml\n`。
 
 ### 5.4 `openagent sessions` {#sessions}
@@ -1417,7 +1432,7 @@ pub fn sessions(metas: &[SessionMeta]) -> String {
 ```
 
 - `<开始时间>`：`started_at_ms` 换成 UTC，写成 `YYYY-MM-DDTHH:MM:SSZ`，毫秒舍掉。自己算（从 1970-01-01 起的天数换年月日，公历），不加依赖。
-- `<id>`、`<root>` 里的控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。没有会话返回空串。
+- `<id>`、`<root>` 里的控制字符和双向文本控制字符照 {#human-lines} 转义（`\n`、`\t` 也转）。没有会话返回空串。
 - 例：`[{id: "s1", started_at_ms: 0, root: "/w"}, {id: "b2", started_at_ms: 1765366496123, root: "/x y"}]` → `s1  1970-01-01T00:00:00Z  /w\nb2  2025-12-10T11:34:56Z  /x y\n`。
 
 ## 6 信号 {#signals}
@@ -1795,8 +1810,8 @@ pub fn reject(reject: &Reject, id: &SessionId, status: &Status) -> Failure {
 //!
 //! 四项，按这个顺序，永远排在最前面：`version`、`home`（全局目录）、`sessions`（默认的会话目录）、`shell`；后面接
 //! `doctor_config::checks()` 的结果（以后各 phase 的卡往那里加）。检查的清单是数据（`Check`），以后的检查往清单后面加。
-//! - 文字输出：每项一行 `ok|warn|fail <名字>: <说明>`，打到 stdout。名字和说明里的控制字符写成转义（`\n`、`\u{1b}`），
-//!   所以每项正好一行。
+//! - 文字输出：每项一行 `ok|warn|fail <名字>: <说明>`，打到 stdout。名字和说明里的控制字符和双向文本控制字符写成转义
+//!   （`\n`、`\u{1b}`），所以每项正好一行。
 //! - `--json`：只打一行 `{"v":1,"ok":<布尔>,"checks":[{"name":"..","status":"ok|warn|fail","detail":".."}]}`（JSON 自己
 //!   转义控制字符，说明是原文）。
 //! - 有一项是 `fail` 退出码 1，否则 0；`ok` 也按这个算（`warn` 不算失败）。`fail` 只留给装坏了、跑不起来的情况。
@@ -1817,6 +1832,7 @@ use agent_runtime::os;
 use crate::args;
 use crate::doctor_config;
 use crate::exit::Exit;
+use crate::is_unsafe_for_terminal;
 
 /// 检查的名字：版本。
 const CHECK_VERSION: &str = "version";
@@ -1931,7 +1947,7 @@ fn all_ok(checks: &[Check]) -> bool {
     checks.iter().all(|check| check.status != CheckStatus::Fail)
 }
 
-/// 文字输出：每项一行，名字和说明里的控制字符写成转义（`one_line`）。
+/// 文字输出：每项一行，名字和说明里的 `is_unsafe_for_terminal` 字符写成转义（`one_line`）。
 fn text_lines(checks: &[Check]) -> String {
     checks
         .iter()
@@ -1946,12 +1962,13 @@ fn text_lines(checks: &[Check]) -> String {
         .collect()
 }
 
-/// 控制字符（`char::is_control`：U+0000–U+001F、U+007F–U+009F）写成 Rust 的转义（`\n`、`\t`、`\u{1b}`），别的原样。
+/// 控制字符（`char::is_control`：U+0000–U+001F、U+007F–U+009F）和双向文本控制字符（U+061C、U+200E、U+200F、
+/// U+202A–U+202E、U+2066–U+2069）写成 Rust 的转义（`\n`、`\t`、`\u{1b}`），别的原样。
 /// 例如 `OPEN_AGENT_HOME` 里带换行时，路径在说明里还是一行，插不进一行假的结果。
 fn one_line(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() {
+        if is_unsafe_for_terminal(c) {
             line.extend(c.escape_default());
         } else {
             line.push(c);
@@ -2273,7 +2290,7 @@ pub fn configured_shell() -> Option<String> {
 ### 9.1 已经定了的（`doctor.rs`，冻结） {#doctor-frozen}
 
 - 输出顺序：`version`、`home`、`sessions`、`shell` 永远在最前，后面接 `doctor_config::checks()` 的结果。
-- 每项一行 `ok|warn|fail <名字>: <说明>`，说明里的控制字符转义。`--json` 一行 `{"v":1,"ok":<布尔>,"checks":[{"name","status","detail"}]}`，`checks` 同序。
+- 每项一行 `ok|warn|fail <名字>: <说明>`，名字和说明里的控制字符和双向文本控制字符转义（规则同 {#human-lines}）。`--json` 一行 `{"v":1,"ok":<布尔>,"checks":[{"name","status","detail"}]}`，`checks` 同序。
 - 退出码只看有没有 `fail`：有是 1，没有是 0。没配密钥是 `warn`，不影响退出码。
 - `shell` 那一项调 `doctor_config::configured_shell()`：配置了的 shell 找不到 → `fail`，说明是 `os::CONFIGURED_SHELL_NOT_FOUND`。
 

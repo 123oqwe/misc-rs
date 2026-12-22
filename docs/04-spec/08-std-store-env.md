@@ -1414,7 +1414,7 @@ pub(crate) async fn get(
 3. `bytes.len() > store.blob_max_bytes` → `BlobTooLarge{limit: blob_max_bytes}`。
 4. `hash = sha256_hex(bytes)`，`target = blob_dir/<hash>`。
 5. `target` 已经存在时，读出来核 sha256：对得上就返回引用，不写，不占量；对不上就照第 8 到 11 步覆盖，已用量减去旧文件的长度、加上新的长度。
-6. 每个会话一把异步锁，从查额度到写完都拿着；已用量记在内存里，第一次用时扫一遍（`blob_dir` 不存在算 0），之后每写成一个就加上它的大小。查额度：已用量（`target` 已经存在但对不上时先减去旧文件的长度）再加 `bytes.len()`，大于 `store.blob_session_max_bytes` → `BlobQuota{limit: blob_session_max_bytes}`。
+6. 每个会话一把异步锁，从查额度到写完都拿着；已用量记在内存里，第一次用时扫一遍（`blob_dir` 不存在算 0），之后每写成一个就记下新的用量。开始写盘之前先把已用量清成“还没扫过”（中途 future 被丢掉时下一次会重新扫目录，不会少算），写完才记下新的用量。查额度：已用量（`target` 已经存在但对不上时先减去旧文件的长度）再加 `bytes.len()`，大于 `store.blob_session_max_bytes` → `BlobQuota{limit: blob_session_max_bytes}`。
 7. `blob_dir` 不存在：`os::create_private_dir(blob_dir)`，再 `os::sync_dir(&store.dir)`。
 8. 临时文件 `blob_dir/.tmp-<hash>-<std::process::id()>-<序号>`（序号是进程内递增的 `AtomicU64`）：`create_new` 打开、`write_all(bytes)`、`flush()`、`sync_all()`。
 9. `os::rename_replace(临时文件, target)`（Windows 上被别的进程占着时按 10、20、40、80、160 毫秒重试）。

@@ -163,11 +163,13 @@ async fn write_atomic(
             tokio::fs::set_permissions(path, make_writable(perms))
                 .await
                 .map_err(|error| io_error(path, error))?;
-            let handle = tokio::fs::OpenOptions::new()
-                .write(true)
-                .open(path)
-                .await
-                .map_err(|error| io_error(path, error))?;
+            let handle = match tokio::fs::OpenOptions::new().write(true).open(path).await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    let _ = tokio::fs::set_permissions(path, perms.clone()).await;
+                    return Err(io_error(path, error));
+                }
+            };
             if let Err(second_error) = rename_replace(temp_path, path).await {
                 let _ = handle.set_permissions(perms.clone()).await;
                 return Err(io_error(path, second_error));

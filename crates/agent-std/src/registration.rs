@@ -58,7 +58,10 @@ pub(crate) fn register(
     )?;
     reg.tools.add(
         "edit",
-        Arc::new(EditTool::new(prompt(cfg, "tools/edit"))),
+        Arc::new(EditTool::new(
+            prompt(cfg, "tools/edit"),
+            cfg.file.limits.read_max_bytes,
+        )),
         source.clone(),
     )?;
     reg.tools.add(

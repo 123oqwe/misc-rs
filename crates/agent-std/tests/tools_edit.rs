@@ -48,7 +48,7 @@ async fn read_file(env: &MemEnv, path: &str) -> Vec<u8> {
 
 #[test]
 fn spec_and_inspect() {
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     let spec = tool.spec();
     let expected: Json = serde_json::from_str(
         r#"{"type":"object","properties":{"path":{"type":"string","description":"File to edit, relative to the project root."},"edits":{"type":"array","minItems":1,"description":"Replacements, each matched against the file as it was before this call.","items":{"type":"object","properties":{"oldText":{"type":"string","description":"Exact text to replace; it must appear exactly once."},"newText":{"type":"string","description":"Text to put in its place."}},"required":["oldText","newText"],"additionalProperties":false}}},"required":["path","edits"],"additionalProperties":false}"#,
@@ -74,7 +74,7 @@ fn spec_and_inspect() {
 
 #[test]
 fn inspect_errors() {
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     let cases: [(Json, &str); 6] = [
         (
             json!({"path": "a.txt", "edits": []}),
@@ -111,7 +111,7 @@ async fn simple_replace() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"one\ntwo\nthree\n".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx,
@@ -128,7 +128,7 @@ async fn crlf_kept() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"a\r\nb\r\nc\r\n".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx,
@@ -147,7 +147,7 @@ async fn bom_kept() {
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
     bytes.extend_from_slice(b"hi\n");
     env.insert_file("a.txt", bytes);
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx,
@@ -166,7 +166,7 @@ async fn duplicate() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"x x\ny\n".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx.clone(),
@@ -194,7 +194,7 @@ async fn overlap_and_two_edits() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"abcdef".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx.clone(),
@@ -222,7 +222,7 @@ async fn not_found() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"abc".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx.clone(),
@@ -250,7 +250,7 @@ async fn no_change_and_empty() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"abc".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx.clone(),
@@ -284,7 +284,7 @@ async fn bad_file() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.bin", vec![0xFF, 0xFE, 0x00]);
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx.clone(),
@@ -314,7 +314,7 @@ async fn cancelled() {
     source.cancel();
     ctx.cancel = source.token();
     env.insert_file("a.txt", b"one".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx,
@@ -331,7 +331,7 @@ async fn file_untouched_on_error() {
     let env = base_env();
     let ctx = base_ctx(env.clone());
     env.insert_file("a.txt", b"abc".to_vec());
-    let tool = EditTool::new("desc".into());
+    let tool = EditTool::new("desc".into(), 10_485_760);
     assert_eq!(
         tool.run(
             ctx,
@@ -343,4 +343,42 @@ async fn file_untouched_on_error() {
         )
     );
     assert_eq!(read_file(&env, "a.txt").await, b"abc");
+}
+
+#[tokio::test]
+async fn file_over_limit_is_refused() {
+    let env = base_env();
+    let ctx = base_ctx(env.clone());
+    let content = b"0123456789abcdefg".to_vec();
+    assert_eq!(content.len(), 17);
+    env.insert_file("a.txt", content.clone());
+    let tool = EditTool::new("desc".into(), 16);
+    assert_eq!(
+        tool.run(
+            ctx,
+            json!({"path": "a.txt", "edits": [{"oldText": "a", "newText": "b"}]})
+        )
+        .await,
+        text_error(
+            "file is too large to edit: a.txt is 17 bytes and the limit is 16 bytes; use bash to change it, for example with sed"
+        )
+    );
+    assert_eq!(read_file(&env, "a.txt").await, content);
+}
+
+#[tokio::test]
+async fn file_at_limit_is_edited() {
+    let env = base_env();
+    let ctx = base_ctx(env.clone());
+    env.insert_file("a.txt", b"0123456789abcdef".to_vec());
+    let tool = EditTool::new("desc".into(), 16);
+    assert_eq!(
+        tool.run(
+            ctx,
+            json!({"path": "a.txt", "edits": [{"oldText": "abc", "newText": "XYZ"}]})
+        )
+        .await,
+        text_ok("Successfully replaced 1 block(s) in a.txt.")
+    );
+    assert_eq!(read_file(&env, "a.txt").await, b"0123456789XYZdef");
 }

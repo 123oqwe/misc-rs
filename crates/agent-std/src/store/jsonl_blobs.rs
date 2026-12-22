@@ -111,6 +111,7 @@ pub(crate) async fn put(
                 message: format!("{}: {error}", os::display_path(&store.dir)),
             })?;
     }
+    *used_guard = None;
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".tmp-{hash}-{}-{seq}", std::process::id()));
     let write = async {
@@ -129,7 +130,6 @@ pub(crate) async fn put(
     .await;
     if let Err(error) = write {
         let _ = tokio::fs::remove_file(&tmp).await;
-        *used_guard = None;
         return Err(StoreError::Io {
             message: format!("{}: {error}", os::display_path(&target)),
         });
