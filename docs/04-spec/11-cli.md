@@ -597,13 +597,13 @@ pub async fn session(
 9. 模型：
    - 写了 `--model`，`cfg.models.get(名字)` 是 `None` → `unknown model '<名字>' (see openagent list models)`，退出码 1。新开、续开都查。
    - 新会话的模型名 = `--model` > `cfg.file.model`。这一步只算，不报错：都没有记作“没选”；有但 `cfg.models` 里查不到记作“查不到”。到第 12 步真要 `start` 时才报：“没选” → `no model selected: pass --model or set model in config.toml`；“查不到” → `unknown model '<名字>' (see openagent list models)`；退出码都是 1，都不调 `start`。续开的会话用日志里记的模型，不要这一项。
-10. 只读根，按这个顺序放进 `ro_roots`（每一项都要是目录，各做 `agent_runtime::os::real_path`，出错就跳过；和前面放过的路径相同就不再放）：
+10. 只读根，按这个顺序放进 `ro_roots`（和前面放过的路径相同就不再放；前 3 项每一项都要是目录，各做 `agent_runtime::os::real_path`，出错就跳过；第 4、5 项是目录时取 `real_path` 的结果，不存在或是文件时用 `<project 的真实路径>/<名字>`）：
     1. `global.join("skills")`；
     2. `home` 下的 `.agents/skills`（`home` 是 `None` 就跳过这一项）；
     3. `global` 本身，条件是它在 `project` 里面（两边都做 `real_path` 之后，按路径段比，`global` 以 `project` 开头）；
-    4. 项目被列为可信时（`loaded.trusted` 为真）：`project.join(".open-agent")`、`project.join(".agents")`。
-    5. `project.join(".git")`，可信不可信都放，条件是 `open::git_ro_root(project)` 给了值：它是目录，两边都做 `os::real_path` 后用 `os::path_starts_with` 比，真实路径在项目里面，又不是项目本身。理由：下一次跑 git 命令时，git 会执行 `.git` 里的钩子和 `config` 里的 `core.hooksPath`、`core.fsmonitor`、过滤器，跑的人是用户或跑道，不经过审批；模型不该能用写文件的工具在那里埋命令。链接到项目外的目录时，外面的目录会整个变成只读根，默认权限档的 `read` 不用审批就能读；链接到项目本身会把整个项目变成只读。工作树里 `.git` 是文件不是目录，照“每一项都要是目录”跳过；它指的 git 目录本来就在根目录外面，写文件的工具够不着。
-    - 第 3、4 项的理由：这些目录里的东西下次打开时带着权限生效（`config.toml` 里要启动的进程、权限档、角色）。它们本来就在根目录里面，读得到；列进只读根只多一个效果：`Env::resolve` 对它们的写一律回 `ReadOnly`（`08-std-store-env.md#env-resolve`：只读根放在根目录里面时只读根优先），模型不能用写文件的工具给自己加权限。不可信项目的 `.open-agent` 不列：那一层本来就带不了权限。bash 能写这些目录，那是 `10-std-extensions.md` 里写明的边界。
+    4. 项目被列为可信时（`loaded.trusted` 为真）：`project.join(".open-agent")`、`project.join(".agents")`。是目录时取真实路径；不存在或者是文件时放进 `<project 的真实路径>/.open-agent`、`<project 的真实路径>/.agents`。
+    5. `project.join(".git")`，可信不可信都放，`open::git_ro_root(project)` 给了值就放：两边都做 `os::real_path` 后用 `os::path_starts_with` 比，是目录、真实路径在项目里面、又不是项目本身时返回它的真实路径；不存在或是文件时返回 `<project 的真实路径>/.git`；链接到项目外或项目本身、悬空的链接返回 `None`。理由：下一次跑 git 命令时，git 会执行 `.git` 里的钩子和 `config` 里的 `core.hooksPath`、`core.fsmonitor`、过滤器，跑的人是用户或跑道，不经过审批；模型不该能用写文件的工具在那里埋命令。链接到项目外的目录时，外面的目录会整个变成只读根，默认权限档的 `read` 不用审批就能读；链接到项目本身会把整个项目变成只读。工作树的 `.git` 是文件时自己也能被改写（能改成指向别的 git 目录），不存在时还能写一个带 `core.fsmonitor` 的 `.git/config`，所以这两种情况也列 `<project 的真实路径>/.git`；悬空的链接 `resolve` 本来就报错，不列。
+    - 第 3、4、5 项的理由：这些目录（或还没建出来的目录、能改写的 `.git` 文件）里的东西下次打开时带着权限生效（`config.toml` 里要启动的进程、权限档、角色、`.git` 里的钩子和配置）。它们本来就在根目录里面，读得到；列进只读根只多一个效果：`Env::resolve` 对它们的写一律回 `ReadOnly`（`08-std-store-env.md#env-resolve`：只读根放在根目录里面时只读根优先，写的时候和只读根比路径段不分大小写），模型不能用写文件的工具给自己加权限，也不能改写 `.git`。不可信项目的 `.open-agent` 不列：那一层本来就带不了权限。bash 能写这些目录，那是 `10-std-extensions.md` 里写明的边界。
 11. 建运行时：`runtime(loaded, diagnostics)`，就是 `Runtime::new(RuntimeParts{registry, models: cfg.models, prompts: cfg.prompts, clock: Arc::new(SystemClock), ids: Arc::new(RandomIds), secrets: Arc::new(EnvSecrets), diagnostics, options})`。
     - `options` = `RuntimeOptions{ext: cfg.file.ext.clone(), abort_grace_ms: 2000, truncate: TruncateLimits{max_lines: cfg.file.limits.tool_output_max_lines, max_bytes: cfg.file.limits.tool_output_max_bytes}}`。
     - `diagnostics`：`--debug` 时是 `run.rs` 造的写 stderr 的实现（{#debug}），否则 `None`。

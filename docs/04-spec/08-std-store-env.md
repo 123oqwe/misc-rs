@@ -1565,7 +1565,7 @@ impl Env for LocalEnv {
 | 1 | `real = os::real_path(&root)` | `cannot use the session root <os::display_path(root)>: <io::Error 的 to_string()>` |
 | 2 | `real` 是目录：`std::fs::metadata(&real)`，成功再看 `is_dir()` | 取元数据出错：`cannot use the session root <os::display_path(root)>: <io::Error 的 to_string()>`（和第 1 步同一句）；不是目录：`the session root is not a directory: <os::display_path(root)>` |
 | 3 | `os::root_problem(&real)` | 它给的原文（Windows 上是 `os::ROOT_NOT_LOCAL`：`the session root must be on a local drive and need no \\?\ prefix (no network shares or very long paths)`） |
-| 4 | 每个只读根按 1–3 步做一遍 | `cannot use the read-only root <os::display_path(r)>: <io::Error 的 to_string()>`（第 1 步和第 2 步取元数据出错都是这一句）、`the read-only root is not a directory: <os::display_path(r)>`、`os::root_problem` 的原文 |
+| 4 | 每个只读根：`real = os::real_path_or_new(r)`（不存在或是文件都照收，不查是不是目录）；`os::root_problem(&real)` | `os::real_path_or_new` 出错：`cannot use the read-only root <os::display_path(r)>: <io::Error 的 to_string()>`；`os::root_problem` 的原文 |
 | 5 | `shell = os::find_shell(shell.as_deref())` | 配置了 `shell`：`os::CONFIGURED_SHELL_NOT_FOUND` 的原文 `the shell set in [env.local] shell was not found; use a program name that is on PATH or an absolute path`；没配置：`os::no_shell_message()`（Unix `no shell found; install bash, or set [env.local] shell in the config file`；Windows `no shell found; install Git for Windows (https://gitforwindows.org), or set [env.local] shell in the config file`） |
 
 成功：字段存真实路径的根目录、真实路径的只读根、`pass_env`、shell 的绝对路径、两个采集上限、记住的当前目录（`cwd`）初值是根目录、`program_dir` 初值是 `None`。`root()` 返回真实路径的根目录。
@@ -1583,10 +1583,11 @@ impl Env for LocalEnv {
 3. `p` 是相对路径 → `full = self.root.join(p)`；绝对路径 → `full = p`。空串和 `.` 就是根目录。
 4. `real = os::real_path_or_new(&full)`：还不存在的路径取最深的、已经存在的那一段的真实路径，后面各段原样接上。出错：`ErrorKind::NotFound`（例如悬空的符号链接）→ `NotFound{path}`；别的（例如不存在的那几段里有 `..`）→ `Io{message: "<path>: <io::Error 的 to_string()>"}`。
 5. `os::real_path_problem(&real)` 给了原文 `m` → `Io{message: "<path>: <m>"}`（Unix 上总是没有）。
-6. 按路径段比（`os::path_starts_with`，`/work2` 不在 `/work` 下面）：
-   - 落在某个只读根下面（含只读根本身）：`Read` → `Ok(real)`；`Write` → `ReadOnly{path}`。只读根放在根目录里面时，只读根优先。
-   - 否则落在根目录下面（含根目录本身）→ `Ok(real)`。
-   - 都不是 → `OutsideRoot{path}`。
+6. 按路径段比（`/work2` 不在 `/work` 下面；读只读根和根目录用 `os::path_starts_with`，两边的前缀写法可以不一样）：
+   - `Write`：和每个只读根逐段比，不分大小写（两段各自的 `to_string_lossy().to_uppercase()` 相等）；落在某个只读根下面（含只读根本身）→ `ReadOnly{path}`。
+   - `Read`：和每个只读根逐段严格比（`os::path_starts_with`）；落在某个只读根下面（含只读根本身）→ `Ok(real)`。
+   - 都没落在只读根下面：落在根目录下面（含根目录本身，按 `os::path_starts_with`）→ `Ok(real)`；都不是 → `OutsideRoot{path}`。
+   只读根放在根目录里面时，只读根优先（写的时候不分大小写的比较也算对上）。
 
 Windows 上第 2 步拒绝的原文（`os.rs` 的常量，逐字）：
 
