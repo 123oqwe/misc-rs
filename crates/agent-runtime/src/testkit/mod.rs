@@ -21,7 +21,7 @@ mod mem_store;
 mod store_suite;
 
 pub use crate::assemble::{assemble, Assembled};
-pub use copy_stats::{take_copy_stats, CopyStats};
+pub use copy_stats::{dispatch_log, take_copy_stats, CopyStats};
 pub use ctx::{
     assemble_ctx, compact_ctx, delta_sink, effect_ctx, emitter, hook_ctx, model_caller,
     progress_sink, spawn_session, tool_ctx, tool_usage, update_stream, DeltaLog, EmitLog,

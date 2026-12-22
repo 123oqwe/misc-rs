@@ -3,7 +3,11 @@
 
 用法:
     python3 -I tools/check_paths.py --task P1-K05 --base origin/main [--head HEAD]
---task 省略时从当前分支名 task/<id> 里取。比较的是 git diff --name-only --no-renames base...head
+    python3 -I tools/check_paths.py --no-card --base origin/main [--head HEAD]
+--task 省略时从当前分支名 task/<id> 里取。
+--no-card 用于没有卡号的 PR：改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出
+（issue #320；以后没卡号的分支不能改 `crates/`）。不按分支名前缀做白名单，只看改了什么文件。
+比较的是 git diff --name-only --no-renames base...head
 （改名算“删旧的 + 加新的”，两边都要合规）。
 规则（docs/tasks/SCHEMA.md 第 4 节）:
     trunk: true 的卡 —— 主干卡，不查归属；
@@ -42,13 +46,22 @@ def find_card(root, tid):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查分支只改了本卡的文件")
-    ap.add_argument("--task")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--task")
+    group.add_argument("--no-card", action="store_true", help="没有卡号的 PR：不许改 crates/ 下的文件")
     ap.add_argument("--base", required=True)
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
     a = ap.parse_args()
     root = pathlib.Path(a.root).resolve()
     try:
+        if a.no_card:
+            changed = [p for p in git(root, "diff", "--name-only", "--no-renames", f"{a.base}...{a.head}").splitlines() if p]
+            bad = sorted(p for p in changed if p.startswith("crates/"))
+            for p in bad:
+                print(f"没有卡号的 PR 不许改 {p}")
+            print("没有卡号的 PR 不许改 crates/，请开 task/<卡号> 分支")
+            return 1 if bad else 0
         tid = a.task
         if not tid:
             m = BRANCH_RE.fullmatch(git(root, "rev-parse", "--abbrev-ref", "HEAD").strip())

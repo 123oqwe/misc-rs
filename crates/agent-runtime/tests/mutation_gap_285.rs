@@ -33,6 +33,28 @@ fn base_ctx() -> EffectCtx {
     effect_ctx(env(), store())
 }
 
+/// 起一个只跑 `test` 这一个测试本身的子进程（同一个测试程序，`--exact <测试名>`）。
+fn child_run(test: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(std::env::current_exe().expect("current exe"));
+    cmd.args(["--exact", test]);
+    cmd
+}
+
+/// 子进程要跑到了那个测试并且通过：退出码是 0，输出里有 `1 passed`（名字写错时一个测试没跑也算过）。
+fn assert_child_passed(out: &std::process::Output, test: &str) {
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "{test}: 子进程退出 {:?}：{stdout}{stderr}",
+        out.status.code()
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "{test}: 子进程没跑到这个测试：{stdout}"
+    );
+}
+
 fn text(s: &str) -> Block {
     Block::Text {
         text: s.to_string(),
@@ -475,36 +497,46 @@ async fn exec_forwards_progress_arrived_before_finish() {
     );
 }
 
-/// 7. EnvSecrets：环境变量是空串要当没设。
+/// 7. EnvSecrets：环境变量是空串要当没设。环境变量只设在子进程自己的 `Command` 上，不改本进程的。
 #[test]
 fn env_secrets_empty_value_is_not_set() {
     let name = "OPEN_AGENT_TEST_EMPTY_SECRET_285";
-    std::env::set_var(name, "");
-    let got = EnvSecrets.get(&KeyRef::Env(name.to_string()));
-    std::env::remove_var(name);
-    let err = got.expect_err("env_secrets_empty_value_is_not_set: 空串要当没设");
-    assert!(
-        err.message.contains("is not set"),
-        "env_secrets_empty_value_is_not_set: 实得 {err:?}"
-    );
+    if std::env::var_os("OA_285_CHILD_ENV_SECRETS").is_some() {
+        let got = EnvSecrets.get(&KeyRef::Env(name.to_string()));
+        let err = got.expect_err("env_secrets_empty_value_is_not_set: 空串要当没设");
+        assert!(
+            err.message.contains("is not set"),
+            "env_secrets_empty_value_is_not_set: 实得 {err:?}"
+        );
+        return;
+    }
+    let out = child_run("env_secrets_empty_value_is_not_set")
+        .env(name, "")
+        .env("OA_285_CHILD_ENV_SECRETS", "1")
+        .output()
+        .expect("rerun this test in a child process");
+    assert_child_passed(&out, "env_secrets_empty_value_is_not_set");
 }
 
-/// 8. os::global_dir 读环境变量的包装。
+/// 8. os::global_dir 读环境变量的包装。环境变量只设在子进程自己的 `Command` 上，不改本进程的。
 #[test]
 fn global_dir_reads_open_agent_home_env() {
-    let old = std::env::var_os("OPEN_AGENT_HOME");
     let want = std::env::temp_dir().join("oa-mut-285-home");
-    std::env::set_var("OPEN_AGENT_HOME", &want);
-    let got = os::global_dir();
-    match old {
-        Some(v) => std::env::set_var("OPEN_AGENT_HOME", v),
-        None => std::env::remove_var("OPEN_AGENT_HOME"),
+    if std::env::var_os("OA_285_CHILD_GLOBAL_DIR").is_some() {
+        let got = os::global_dir();
+        assert_eq!(
+            got,
+            Ok(want),
+            "global_dir_reads_open_agent_home_env: 要读 OPEN_AGENT_HOME"
+        );
+        return;
     }
-    assert_eq!(
-        got,
-        Ok(want),
-        "global_dir_reads_open_agent_home_env: 要读 OPEN_AGENT_HOME"
-    );
+    let out = child_run("global_dir_reads_open_agent_home_env")
+        .env("OPEN_AGENT_HOME", &want)
+        .env("OA_285_CHILD_GLOBAL_DIR", "1")
+        .output()
+        .expect("rerun this test in a child process");
+    assert_child_passed(&out, "global_dir_reads_open_agent_home_env");
 }
 
 /// 14. Extension::before_persist 的默认实现原样返回内容。

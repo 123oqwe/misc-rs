@@ -704,19 +704,34 @@ fn hook4_failed_diag(ctx: &EffectCtx, name: &str, began: tokio::time::Instant, r
     }
 }
 
-/// 测试件（R19）：日志拷贝的计数，`testkit` feature 后面。`testkit::take_copy_stats` 读并清零。
+/// 测试件（R13）：日志拷贝的计数，`testkit` feature 后面。`testkit::take_copy_stats` 读并清零。
 /// 计数按线程累计：每个测试在自己的线程上用 current_thread 运行时跑，同一个进程里并行跑多个测试也不串。
 #[cfg(feature = "testkit")]
 pub(crate) mod copy_stats {
     use std::cell::Cell;
+    use std::sync::Arc;
+
+    use agent_kernel::Event;
 
     thread_local! {
-        // 派发时深拷贝 `effect_ctx.log` 的次数、字节数、耗时纳秒。
-        static DISPATCH: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
+        // 派发时深拷贝 `effect_ctx.log` 的次数、字节数。
+        static DISPATCH: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
         // `dispatch_effects` 派发了至少一个非 `Abort` effect 的次数。
         static WAVES: Cell<u64> = const { Cell::new(0) };
         // `publish` 里 `Arc::make_mut` 真的发生拷贝的次数、字节数。
         static PUBLISH: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+    }
+
+    /// 记一次派发时 `effect_ctx.log` 的拷贝：它和快照日志不是同一个 `Arc`（`Arc::ptr_eq` 不成立）就记一次，
+    /// 字节数是快照日志条数 × `size_of::<Event>()` 的槽位估算。
+    pub(crate) fn dispatch_log(effect_log: &Arc<Vec<Event>>, snap_log: &Arc<Vec<Event>>) {
+        if !Arc::ptr_eq(effect_log, snap_log) {
+            let bytes = (snap_log.len() * std::mem::size_of::<Event>()) as u64;
+            DISPATCH.with(|cell| {
+                let (copies, total) = cell.get();
+                cell.set((copies + 1, total + bytes));
+            });
+        }
     }
 
     /// 记一次 `publish` 里 `Arc::make_mut` 真的拷贝。
@@ -732,16 +747,14 @@ pub(crate) mod copy_stats {
         WAVES.with(|cell| cell.set(cell.get() + 1));
     }
 
-    /// 读并清零：派发深拷贝次数、字节数、耗时纳秒、波数、发布真拷贝次数、字节数。
-    pub(crate) fn take() -> (u64, u64, u64, u64, u64, u64) {
-        let (dispatch_copies, dispatch_bytes, dispatch_nanos) =
-            DISPATCH.with(|cell| cell.replace((0, 0, 0)));
+    /// 读并清零：派发深拷贝次数、字节数、波数、发布真拷贝次数、字节数。
+    pub(crate) fn take() -> (u64, u64, u64, u64, u64) {
+        let (dispatch_copies, dispatch_bytes) = DISPATCH.with(|cell| cell.replace((0, 0)));
         let waves = WAVES.with(|cell| cell.replace(0));
         let (publish_copies, publish_bytes) = PUBLISH.with(|cell| cell.replace((0, 0)));
         (
             dispatch_copies,
             dispatch_bytes,
-            dispatch_nanos,
             waves,
             publish_copies,
             publish_bytes,
@@ -790,7 +803,12 @@ async fn dispatch_effects(
                     None => break,
                 };
                 let mut effect_ctx = ctx.clone();
-                effect_ctx.log = Arc::clone(&lock_unpoisoned(&shared.snap).log);
+                {
+                    let snap = lock_unpoisoned(&shared.snap);
+                    effect_ctx.log = Arc::clone(&snap.log);
+                    #[cfg(feature = "testkit")]
+                    copy_stats::dispatch_log(&effect_ctx.log, &snap.log);
+                }
                 effect_ctx.state = Arc::new(state.clone());
                 effect_ctx.cancel = cancel_source.token();
                 let panic_effect = other.clone();

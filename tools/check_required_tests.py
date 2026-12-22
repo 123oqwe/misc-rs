@@ -9,10 +9,15 @@
     测试，而且出现的每个都要通过。
 名单里每一项都要在 JUnit 里出现且状态是通过（没有 failure、error、skipped）。缺的逐条打印，退出 1。
 
+总表第 3 列里每一段都要能认出来（`crates/<包>/tests/<文件>.rs` · 加反引号里的名字）：
+- 文件不存在：`<包>::<文件>` 记进缺失，退出 1（名单不会跟着变短还绿）；
+- 写法对不上（不是上面那种写法，也不在 NON_TEST_SEGMENTS 里）：打印这一段，退出 2；
+- 一条 `| I<数字> |` 的总表行都没找到：退出 2（总表格式变了不能悄悄变成空名单）。
+
 用法:
     python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml [--root <目录>]
 仓库根目录：--root 或环境变量 REPO_ROOT，默认是本脚本的上一级目录。
-退出码：0 通过，1 有缺失或没通过，2 用法错或文件读不了。
+退出码：0 通过，1 有缺失或没通过，2 用法错、文件读不了或总表写法对不上。
 """
 import argparse
 import os
@@ -28,26 +33,41 @@ SEG_RE = re.compile(r"^`crates/([^`/]+)/tests/([^`]+)\.rs` · ")
 # 总表里写的不是函数名、只是用例标签的几条（issue #194 第 12 条核对过，I1 到 I14 里只有这四个）。
 # 别的名字如果在 .rs 里找不到 fn <名字>，照样算要求（改名或删掉会报缺失），不悄悄跳过。
 NON_FUNCTION_LABELS = {"approve_again_does_nothing", "one_started_one_unknown", "marker_written_once", "view"}
+# 总表第 3 列里不是「`路径` · 测试名」写法、也不指一个测试文件的段。现在只有 I8 的这一条：
+# 它说的是每个 decide 向量的期望事件（golden 和向量用例守着），不是一个 crates/*/tests/*.rs 里的函数。
+NON_TEST_SEGMENTS = {"每个 decide 向量的期望事件"}
 
 
 def invariants_requirements(root):
-    """从 13-invariants.md 的总表里抽 `<包>::<文件> <函数名>`。"""
+    """从 13-invariants.md 的总表里抽 `<包>::<文件> <函数名>`。
+
+    返回 (reqs, missing_files, unknown_segments, rows)：找不到的测试文件记进 missing_files
+    （`<包>::<文件>`），写法对不上的段记进 unknown_segments，rows 是找到的总表行数。
+    """
     text = (root / "docs" / "04-spec" / "13-invariants.md").read_text(encoding="utf-8")
     reqs = []
+    missing_files = []
+    unknown_segments = []
+    rows = 0
     for line in text.splitlines():
         if not re.match(r"^\| I\d+ \|", line):
             continue
+        rows += 1
         cells = line.split("|")
         if len(cells) < 4:
+            unknown_segments.append(line.strip())
             continue
         for seg in cells[3].strip().split("；"):
             seg = seg.strip()
             m = SEG_RE.match(seg)
             if not m:
+                if seg and seg not in NON_TEST_SEGMENTS:
+                    unknown_segments.append(seg)
                 continue
             pkg, fname = m.group(1), m.group(2)
             src = root / "crates" / pkg / "tests" / (fname + ".rs")
             if not src.exists():
+                missing_files.append(f"{pkg}::{fname}")
                 continue
             body = src.read_text(encoding="utf-8")
             rest = seg[m.end():]
@@ -69,7 +89,7 @@ def invariants_requirements(root):
                         reqs.append(f"{pkg}::{fname} {name}")
                     i = j
                 i += 1
-    return sorted(set(reqs))
+    return sorted(set(reqs)), sorted(set(missing_files)), unknown_segments, rows
 
 
 def manual_requirements(root):
@@ -112,12 +132,19 @@ def main() -> int:
         print(f"读不了 JUnit {a.junit}: {e}", file=sys.stderr)
         return 2
     try:
-        inv = invariants_requirements(root)
+        inv, missing_files, unknown_segments, rows = invariants_requirements(root)
         manual = manual_requirements(root)
     except (OSError, ValueError) as e:
         print(f"读不了名单: {e}", file=sys.stderr)
         return 2
-    missing = []
+    if rows == 0:
+        print("13-invariants.md 里一条 `| I<数字> |` 的总表行都没找到", file=sys.stderr)
+        return 2
+    if unknown_segments:
+        for seg in unknown_segments:
+            print(f"13-invariants.md 总表第 3 列的这一段写法对不上：{seg}", file=sys.stderr)
+        return 2
+    missing = list(missing_files)
     for item in inv:
         cls, name = item.split(" ", 1)
         if results.get((cls, name)) is not True:
