@@ -1630,10 +1630,22 @@
    ],
    "cases": [
     {
-     "name": "cases_in_issue_213",
-     "given": "issue #213 写明的初始状态",
-     "when": "照 issue #213 的「测试」一节逐条做",
-     "then": "issue #213 的「测试」一节写的断言全部成立"
+     "name": "windows_hard_kill_ends_tool_tree",
+     "given": "Windows 上，新文件 tests/os_kill_tree.rs 里的 #[cfg(windows)] 测试；临时目录里写好 models.toml（模型 fake 指向假模型服务器）和 config.toml（profile 为 killtree，killtree.toml 写 default = \"allow\"）；假模型脚本只有一轮：调 bash 工具，命令是 i=0; while [ $i -lt 300 ]; do echo tick >> heartbeat.txt; i=$((i+1)); sleep 0.2; done",
+     "when": "起 openagent -p go 不等它退出；轮询到 work/heartbeat.txt 非空后，child.kill() 再 child.wait()",
+     "then": "kill 之后 10 秒内心跳停下：隔 2 秒读两次 heartbeat.txt 的大小，两次相同；假模型服务器以 server.stop().assert_script_exactly_used() 结尾并通过"
+    },
+    {
+     "name": "nohup_run_survives_hangup",
+     "given": "Unix 上，新文件 tests/os_kill_tree.rs 里的 #[cfg(unix)] 测试；临时目录里写好 models.toml（模型 fake 指向假模型服务器）和 config.toml（profile 为 killtree，killtree.toml 写 default = \"allow\"）；假模型脚本是两轮：第一轮调 bash 工具跑 echo started > started.txt; sleep 3，第二轮回文字 done",
+     "when": "用 nohup 起 openagent -p go，stdout 丢进空设备、stderr 接管道；轮询到 work/started.txt 非空后，给子进程发 kill -HUP",
+     "then": "子进程在 10 秒内退出，退出码 0；假模型服务器收到 2 个请求，server.stop().assert_script_exactly_used() 通过"
+    },
+    {
+     "name": "hangup_is_terminate_when_enabled",
+     "given": "Unix 上，crates/agent-cli/tests/os_signals.rs 里的 #[cfg(unix)] 测试；用 StopSignals::with_hangup(true) 登记停止信号",
+     "when": "给自己发 kill -HUP，再 tokio::time::timeout(Duration::from_secs(5), signals.next())",
+     "then": "Ok(Ok(StopSignal::Terminate))"
     }
    ],
    "red_cmd": "cargo test -p agent-cli --test os_kill_tree --test os_signals",
