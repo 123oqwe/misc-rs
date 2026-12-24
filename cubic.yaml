@@ -11,6 +11,16 @@ reviews:
   auto_approve_behavior: disabled
   auto_approve: disabled
   ultrareview: disabled
+  # 给人看的提议、还没放开的卡、证据、脚本生成的文件：不审，也不算行数。
+  # Cubic 只读默认分支上的这份配置：这个改动进了 main，规划那个 PR 才审得动。
+  ignore:
+    files:
+      - "docs/proposals/**"
+      - "docs/tasks/_*.json"
+      - "docs/tasks/blocks.json"
+      - "docs/03-adr/evidence/**"
+      - "docs/06-topology.md"
+      - "Cargo.lock"
   custom_instructions: |
     # OpenAgent 的审查规则（从 .cursor/BUGBOT.md 移植；违反写“违反第 <n> 条”）
 
