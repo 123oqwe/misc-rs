@@ -1,0 +1,497 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "3",
+ "area": "skeleton",
+ "tasks": [
+  {
+   "id": "P15-G07",
+   "title": "批 3 骨架：触发、等待、流程文件",
+   "stage": "3",
+   "tier": "strong",
+   "size": "L",
+   "what": "这一批 141 个新文件的空壳、要加的类型和命令动作。新建 `db/v3.sql`：`arrivals triggers firings seen_files nodes`。发布过的迁移文件一个字不动。加两个新库：`croner hmac`。账本这一批的 `undo::{can, one, all, answered}` 和它们的类型（`ledger.md` 第 9 节）放空的。空函数 `channel::hook`（回 `None`），`/hook/<名字>` 这一批就先问它。`builtin()` 里登记 `ext:callback`、`ext:changed` 两个空执行器（回 `{}`），做法分别归 P15-W02、P15-W11。`v3.sql` 照 `auto.md` 第 1、3、4 节现在的样子抄，`triggers` 有一列 `origin TEXT NOT NULL`；`nodes` 照 `connect.md` 11.1。设备那几个文件（`connect.md` 11.1 到 11.4、`gateway.md` 13.1）先放类型和空函数：`node::check` 答 `Gone`，`openagent node` 打 `not built yet`；命令 `conn` 加 `pair`、`allow`，归“只有你能做”。开工前照上一批的实际再核一遍设计。各份设计点名要先放的（只做属于这一批、又在这张骨架管的包里的）：auto：第 1 批（G04）：`waits` 和它的两条索引进 `v1.sql`；8.2 节代码块里的 `WaitSpec On OnWhat NewWait WaitKind WaitError` 照抄，九个 `wait::*` 空函数。；第 2B 批（G06）：`flows` 和它的索引进 `v2.sql`。；第 3 批（G07）：`arrivals triggers firings seen_files` 和它们的索引进 `v3.sql`；第 1、4、7 节的类型；`builtin()` 里登记 `ext:callback`、`ext:changed`。约定第 15 节 W 那一行的别的函数，谁先用到，就在那一批放空的。 ‖ connect：`Notice`（含 `ways`）、`Press`、`OutId`、`channel::tell`（只记一条 `notice` 事件；同一个 `key` 记过的不再记，回空）、`notify::local`、`connect::saves_errors`（回假）、`channel::name`（回 `None`）。2A：第 1、2、2.1、3、5、6 节代码块里全部的类型和函数、`mcp/extras.rs`、`mcp/asks.rs`、`packs/connectors/known.toml`、`examples/temporal.toml`、`mcp/letter.rs`、`mcp/support.rs`（`rows` 回空）、`testkit/connector_suite.rs`、`tests/cells/` 里的空样本、表 `cursors synced`、`rmcp`、`reqwest` 的 `multipart`；`HostParts.pool` 和 `App` 的 `pool()`。2B：表 `outbox`（空着；验收、岗位、恢复那几处已经要读它）。3：C27 的样例文件；`exec/handover.rs` 的类型和空函数（`prior` 答空，`sheet` 答空的一张，`collect` 拼空的，`keep` 什么都不写），`Job.prior`，`TaskCmd::Retry` 的 `executor`、`fresh`；`channel::hook`（回 `None`，P15-S11 要用）；11.1、11.2、11.3 节代码块里的全部类型和函数，`node::{join, check, listed, line, cut}` 用 `seam!` 包好（空的 `check` 答 `Gone`），表 `nodes`，命令 `conn` 的 `pair`、`allow`，`docs/protocol/node.md` 和样例的空文件。4：第 12、13、14.1 节代码块里的、`channel::{send_all, receive_all}`、`TaskCmd::Resend { id, to? }`、`Outgoing { key /* outbox 的编号 */, text, buttons: Vec<{ label, data }>, file: Option<{ name, path, size }>, view: Option<View { kind, artifact }> /* 画布留的口子，C-153，1.5 自带的渠道都不画 */ }`、`FileRef { id, name, size }`、`Receipt ChannelCaps`（后者有 `buttons files edit find delivered read voice view edits removals threads max_text`）、`SendError{NotSent, Refused, Unsure}`、表 `peers inbound`、`channel::{on_ended, sweep, rebase, moved, said}`、`agent-cli/src/cmd/channel.rs`。 这一批的 49 条外环检查（《15》）名字全登记好，正文一律 `not built yet: <外环卡号>`。",
+   "owns": [],
+   "edits": [
+    "Cargo.lock",
+    "Cargo.toml",
+    "THIRD_PARTY.md",
+    "crates/agent-cli/src/cmd/mod.rs",
+    "crates/agent-cli/src/lib.rs",
+    "crates/agent-cli/tests/auto/main.rs",
+    "crates/agent-cli/tests/connect/main.rs",
+    "crates/agent-cli/tests/gateway/main.rs",
+    "crates/agent-cli/tests/runner/main.rs",
+    "crates/agent-client/src/cmd/conn.rs",
+    "crates/agent-client/src/cmd/flow.rs",
+    "crates/agent-client/src/cmd/task.rs",
+    "crates/agent-client/src/cmd/trigger.rs",
+    "crates/agent-client/src/lib.rs",
+    "crates/agent-gateway/src/lib.rs",
+    "crates/agent-gateway/tests/gateway/main.rs",
+    "crates/agent-runner/Cargo.toml",
+    "crates/agent-runner/src/action/mod.rs",
+    "crates/agent-runner/src/connect/mod.rs",
+    "crates/agent-runner/src/dispatch.rs",
+    "crates/agent-runner/src/drive/mod.rs",
+    "crates/agent-runner/src/exec/mod.rs",
+    "crates/agent-runner/src/extra.rs",
+    "crates/agent-runner/src/flow_file/mod.rs",
+    "crates/agent-runner/src/lib.rs",
+    "crates/agent-runner/src/ops/mod.rs",
+    "crates/agent-runner/src/tools/mod.rs",
+    "crates/agent-runner/src/wait/mod.rs",
+    "crates/agent-runner/tests/act/main.rs",
+    "crates/agent-runner/tests/auto/main.rs",
+    "crates/agent-runner/tests/connect/main.rs",
+    "crates/agent-runner/tests/ledger/main.rs",
+    "crates/agent-runner/tests/runner/main.rs",
+    "crates/agent-runner/tests/team/main.rs",
+    "crates/agent-runner/tests/tools/main.rs",
+    "crates/agent-std/src/config/mod.rs",
+    "crates/agent-std/src/mcp/mod.rs",
+    "crates/agent-std/src/script/mod.rs",
+    "crates/agent-std/tests/act/main.rs",
+    "crates/agent-std/tests/box/main.rs",
+    "crates/agent-std/tests/connect/main.rs",
+    "crates/agent-std/tests/tools/main.rs",
+    "deny.toml",
+    "docs/03-adr/README.md",
+    "docs/04-spec/00-readme.md",
+    "docs/04-spec/18-runner.md",
+    "docs/04-spec/19-ledger.md",
+    "docs/04-spec/20-box.md",
+    "docs/04-spec/21-actions.md",
+    "docs/04-spec/23-tools-packs.md",
+    "docs/04-spec/24-connect.md",
+    "docs/04-spec/25-team.md",
+    "docs/04-spec/27-auto.md",
+    "docs/04-spec/29-gateway.md",
+    "docs/06-topology.md"
+   ],
+   "tests": [],
+   "after": [
+    "P15-G06",
+    "P15-X06"
+   ],
+   "covers": [],
+   "read": [
+    "05-7-3",
+    "00-4",
+    "00-6"
+   ],
+   "creates": [
+    "crates/agent-cli/src/cmd/flow.rs",
+    "crates/agent-cli/src/cmd/node.rs",
+    "crates/agent-cli/src/cmd/rpc.rs",
+    "crates/agent-cli/src/cmd/trigger.rs",
+    "crates/agent-cli/src/node_tools.rs",
+    "crates/agent-cli/tests/auto/cmd_flow.rs",
+    "crates/agent-cli/tests/auto/cmd_trigger.rs",
+    "crates/agent-cli/tests/auto/task_show_waits.rs",
+    "crates/agent-cli/tests/connect/cmd_mcp.rs",
+    "crates/agent-cli/tests/connect/cmd_node.rs",
+    "crates/agent-cli/tests/connect/exec_remote.rs",
+    "crates/agent-cli/tests/connect/node_tools.rs",
+    "crates/agent-cli/tests/connect/os_remote_ssh.rs",
+    "crates/agent-cli/tests/connect/task_left.rs",
+    "crates/agent-cli/tests/gateway/rpc.rs",
+    "crates/agent-cli/tests/runner/cmd_gateway_once.rs",
+    "crates/agent-client/src/node.rs",
+    "crates/agent-client/src/node_files.rs",
+    "crates/agent-client/tests/connect/main.rs",
+    "crates/agent-client/tests/connect/node_line.rs",
+    "crates/agent-gateway/src/hook.rs",
+    "crates/agent-gateway/src/node.rs",
+    "crates/agent-gateway/src/testkit/mod.rs",
+    "crates/agent-gateway/src/testkit/node_suite.rs",
+    "crates/agent-gateway/tests/connect/main.rs",
+    "crates/agent-gateway/tests/connect/node_contract.rs",
+    "crates/agent-gateway/tests/gateway/http_hook.rs",
+    "crates/agent-gateway/tests/gateway/http_node.rs",
+    "crates/agent-runner/src/action/undo.rs",
+    "crates/agent-runner/src/connect/node.rs",
+    "crates/agent-runner/src/db/v3.sql",
+    "crates/agent-runner/src/drive/offline.rs",
+    "crates/agent-runner/src/drive/os_power.rs",
+    "crates/agent-runner/src/exec/acp.rs",
+    "crates/agent-runner/src/exec/external.rs",
+    "crates/agent-runner/src/exec/handover.rs",
+    "crates/agent-runner/src/exec/remote.rs",
+    "crates/agent-runner/src/exec/side.rs",
+    "crates/agent-runner/src/flow_file/check.rs",
+    "crates/agent-runner/src/flow_file/cmd.rs",
+    "crates/agent-runner/src/flow_file/diff.rs",
+    "crates/agent-runner/src/flow_file/guide.md",
+    "crates/agent-runner/src/flow_file/library/compare_quotes.toml",
+    "crates/agent-runner/src/flow_file/library/daily_research.toml",
+    "crates/agent-runner/src/flow_file/library/review_document.toml",
+    "crates/agent-runner/src/flow_file/library/weekly_report.toml",
+    "crates/agent-runner/src/flow_file/port.rs",
+    "crates/agent-runner/src/flow_file/sample.rs",
+    "crates/agent-runner/src/flow_file/trial.rs",
+    "crates/agent-runner/src/ops/schedule.rs",
+    "crates/agent-runner/src/tools/flow.rs",
+    "crates/agent-runner/src/tools/timer.rs",
+    "crates/agent-runner/src/trigger/cmd.rs",
+    "crates/agent-runner/src/trigger/events.rs",
+    "crates/agent-runner/src/trigger/files.rs",
+    "crates/agent-runner/src/trigger/fire.rs",
+    "crates/agent-runner/src/trigger/hook.rs",
+    "crates/agent-runner/src/trigger/look.rs",
+    "crates/agent-runner/src/trigger/mod.rs",
+    "crates/agent-runner/src/trigger/moved.rs",
+    "crates/agent-runner/src/trigger/rule.rs",
+    "crates/agent-runner/src/trigger/time.rs",
+    "crates/agent-runner/src/trigger/watch.rs",
+    "crates/agent-runner/src/wait/on.rs",
+    "crates/agent-runner/src/wait/view.rs",
+    "crates/agent-runner/tests/act/act_answered.rs",
+    "crates/agent-runner/tests/auto/crash_trigger.rs",
+    "crates/agent-runner/tests/auto/flow_check.rs",
+    "crates/agent-runner/tests/auto/flow_cmd.rs",
+    "crates/agent-runner/tests/auto/flow_library.rs",
+    "crates/agent-runner/tests/auto/flow_port.rs",
+    "crates/agent-runner/tests/auto/flow_trial.rs",
+    "crates/agent-runner/tests/auto/sayings.rs",
+    "crates/agent-runner/tests/auto/tool_flow.rs",
+    "crates/agent-runner/tests/auto/tool_timer.rs",
+    "crates/agent-runner/tests/auto/trigger_cmd.rs",
+    "crates/agent-runner/tests/auto/trigger_dedupe.rs",
+    "crates/agent-runner/tests/auto/trigger_events.rs",
+    "crates/agent-runner/tests/auto/trigger_fire.rs",
+    "crates/agent-runner/tests/auto/trigger_hook.rs",
+    "crates/agent-runner/tests/auto/trigger_look.rs",
+    "crates/agent-runner/tests/auto/trigger_moved.rs",
+    "crates/agent-runner/tests/auto/trigger_rule.rs",
+    "crates/agent-runner/tests/auto/trigger_time.rs",
+    "crates/agent-runner/tests/auto/trigger_watch.rs",
+    "crates/agent-runner/tests/auto/wait_on.rs",
+    "crates/agent-runner/tests/connect/conn_node.rs",
+    "crates/agent-runner/tests/connect/conn_review_pr.rs",
+    "crates/agent-runner/tests/connect/crash_carry.rs",
+    "crates/agent-runner/tests/connect/crash_handover.rs",
+    "crates/agent-runner/tests/connect/crash_node.rs",
+    "crates/agent-runner/tests/connect/crash_side.rs",
+    "crates/agent-runner/tests/connect/exec_acp.rs",
+    "crates/agent-runner/tests/connect/exec_carry.rs",
+    "crates/agent-runner/tests/connect/exec_codex.rs",
+    "crates/agent-runner/tests/connect/exec_external.rs",
+    "crates/agent-runner/tests/connect/exec_handover.rs",
+    "crates/agent-runner/tests/connect/exec_login.rs",
+    "crates/agent-runner/tests/connect/exec_side.rs",
+    "crates/agent-runner/tests/ledger/action_undo.rs",
+    "crates/agent-runner/tests/ledger/unattended_writes.rs",
+    "crates/agent-runner/tests/runner/offline.rs",
+    "crates/agent-runner/tests/runner/once.rs",
+    "crates/agent-runner/tests/runner/sleep.rs",
+    "crates/agent-runner/tests/team/agent_next_day.rs",
+    "crates/agent-runner/tests/tools/flow_as_tool.rs",
+    "crates/agent-std/src/mcp/node.rs",
+    "crates/agent-std/src/mcp/node_files.rs",
+    "crates/agent-std/src/script/process.rs",
+    "crates/agent-std/tests/act/act_stats.rs",
+    "crates/agent-std/tests/box/os_container_gvisor.rs",
+    "crates/agent-std/tests/connect/mcp_node.rs",
+    "crates/agent-std/tests/tools/packs_run_calls.rs",
+    "docs/gates/3.md",
+    "docs/protocol/examples/node_mini.py",
+    "docs/protocol/node.md",
+    "docs/protocol/server.md",
+    "evals/e2e/buyer.toml",
+    "evals/e2e/factory/flows/job_wait.toml",
+    "evals/e2e/factory/flows/land.toml",
+    "evals/e2e/factory/flows/two_jobs.toml",
+    "evals/make_flow.jsonl",
+    "evals/make_flow_judge.py",
+    "evals/test_make_flow.py",
+    "packs/connectors/agents/pr-reviewer.md",
+    "packs/connectors/checks/lines_in_diff.toml",
+    "packs/connectors/flows/review-pr.toml",
+    "packs/connectors/skills/review-pr/SKILL.md",
+    "packs/connectors/tests/make_diffs.py",
+    "packs/connectors/tools/lines_in_diff.py",
+    "tests/consumer/src/cloud.rs",
+    "tests/consumer/tests/outside_3.rs",
+    "tests/data/compat/v0.4.0/counts.json",
+    "tests/data/compat/v0.4.0/home.tar.gz",
+    "tests/data/compat/v0.4.0/requests.jsonl",
+    "tests/data/drill/executors/other.toml",
+    "tests/data/drill/triggers/from_shop.toml",
+    "tests/joint/tests/outer_x45.rs",
+    "tests/joint/tests/outer_x51.rs",
+    "tests/scenarios/tests/buyer.rs",
+    "tests/scenarios/tests/flow_bank.rs",
+    "tests/scenarios/tests/flow_scenes.rs",
+    "tests/scenarios/tests/load_scenes.rs",
+    "tests/scenarios/tests/outer_x45.rs",
+    "tests/scenarios/tests/outer_x51.rs",
+    "tests/scenarios/tests/trigger_scenes.rs"
+   ],
+   "cases": [
+    {
+     "name": "old_tests_untouched",
+     "given": "合并前后的 `crates/*/tests/*.rs`",
+     "when": "比对断言",
+     "then": "除了设计里点名要改的，一行没动；用例数只多不少",
+     "kind": "ok"
+    },
+    {
+     "name": "stubs_say_not_yet",
+     "given": "这张骨架放的每个空函数",
+     "when": "调一次",
+     "then": "编译得过，不 panic；点名要回空值的回那个空值，别的返回 `Err(\"not built yet: <卡号>\")`；还没做的命令先登记好：`--help` 里没有，敲到了只答这一句、退出码 1。设了 `OA_SEAM_LOG` 时，每碰到一个记一行 `stub <卡号>`，回空值的也记",
+     "kind": "ok"
+    },
+    {
+     "name": "creates_matches_cards",
+     "given": "`creates` 和这一批各卡的 `owns`",
+     "when": "跑 `plan.py check`",
+     "then": "每个新文件正好归一张卡，没有多也没有少",
+     "kind": "ok"
+    },
+    {
+     "name": "old_logs_still_read",
+     "given": "`tests/data/compat/v0.1.0/` 的样本",
+     "when": "新程序读",
+     "then": "全部能读；样本一个字节没动",
+     "kind": "ok"
+    },
+    {
+     "name": "upgraded_schema_equals_fresh_schema",
+     "given": "一份用上一版程序建的库；另一份新建的",
+     "when": "用这一版打开第一份，和第二份比 `sqlite_schema`",
+     "then": "表、索引、约束逐条相同；原来的数据一行没少",
+     "kind": "ok"
+    },
+    {
+     "name": "asked_types_exist",
+     "given": "`what` 里各份设计点名、又住在这张骨架管的包里的类型、字段、空函数（`GrantCmd` 住在 `agent-client`，归 P15-G04）",
+     "when": "写一个只 `use` 它们的测试文件，编译",
+     "then": "全都找得到，少一个就编译不过",
+     "kind": "ok"
+    },
+    {
+     "name": "outer_checks_are_registered_and_red",
+     "given": "《15》里批 3 的 49 条外环检查",
+     "when": "跑 `tests/joint`、`tests/scenarios`，再跑 `python3 -I tools/outer.py gate`",
+     "then": "49 个名字一个不少、一个不多，都红，写着 `not built yet: <外环卡号>`；`outer.py gate` 退出码 0，逐条列出在等哪几张卡",
+     "kind": "ok"
+    }
+   ],
+   "locks": [
+    "workspace-manifests",
+    "runner-schema"
+   ],
+   "red_cmd": "python3 -I tools/plan.py check",
+   "green_cmd": "python3 -I tools/plan.py check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo nextest run --workspace",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "evidence": [
+    "`openagent --version` 在三个系统上能跑",
+    "合并前对照 05 第 5.3 节的原子切换清单逐条打勾"
+   ],
+   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：规格 27 的其余。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`channel::hook` `trigger::{accept, clean}` `node::{join, check, listed, line, cut}` `Lines::pipe`。 `config/mod.rs` 的 `LATER` 里，后面写着第 3 批的那几行，这张卡删掉（`base.md` B-79）。",
+   "how": {
+    "say": "定时、等待、流程文件这一批的文件和接口就位；看着的文件记在库里，重启不会重放也不会漏。",
+    "use": [
+     {
+      "crate": "croner",
+      "for": "算“每周一九点”是几点，认时区和夏令时"
+     },
+     {
+      "crate": "hmac",
+      "for": "核对推送的签名"
+     },
+     {
+      "card": "P15-G04",
+      "name": "waits",
+      "for": "等待的表批 1 已经有了"
+     }
+    ],
+    "change": [
+     {
+      "file": "crates/agent-std/src/config/mod.rs",
+      "at": "+LATER",
+      "to": "名单第一批的骨架写好了，这里删掉写着这一批的那几行"
+     },
+     {
+      "file": "Cargo.toml",
+      "at": "+两个新库",
+      "to": "版本写死"
+     },
+     {
+      "file": "Cargo.lock",
+      "at": "+新库",
+      "to": "只在这一步变"
+     },
+     {
+      "file": "THIRD_PARTY.md",
+      "at": "+新库",
+      "to": "登记"
+     },
+     {
+      "file": "deny.toml",
+      "at": "+例外",
+      "to": "只加新库要的"
+     },
+     {
+      "file": "crates/agent-cli/src/cmd/mod.rs",
+      "at": "+新命令",
+      "to": "mod、use 各加一行，把新文件接上，不写逻辑"
+     },
+     {
+      "file": "crates/agent-client/src/cmd/*",
+      "at": "+新动作",
+      "to": "流程、触发、连接三组命令加动作"
+     },
+     {
+      "file": "crates/agent-client/src/lib.rs",
+      "at": "+mod",
+      "to": "接上设备那头的线"
+     },
+     {
+      "file": "crates/agent-cli/src/lib.rs",
+      "at": "+mod",
+      "to": "接上 `node_tools.rs`"
+     },
+     {
+      "file": "crates/agent-std/src/mcp/mod.rs",
+      "at": "+mod",
+      "to": "接上设备的线"
+     },
+     {
+      "file": "crates/agent-runner/Cargo.toml",
+      "at": "+croner hmac",
+      "to": "加上"
+     },
+     {
+      "file": "crates/agent-runner/src/extra.rs",
+      "at": "+两个执行器",
+      "to": "登记 `ext:callback`、`ext:changed` 的空执行器"
+     },
+     {
+      "file": "crates/agent-std/src/script/mod.rs",
+      "at": "+mod",
+      "to": "接上 `process.rs`"
+     },
+     {
+      "file": "crates/agent-runner/src/*",
+      "at": "+新文件、新动作",
+      "to": "接上新文件；新动作归哪一档写进 `dispatch.rs`"
+     },
+     {
+      "file": "crates/agent-gateway/src/lib.rs",
+      "at": "+mod",
+      "to": "接上新文件"
+     },
+     {
+      "file": "docs/03-adr/README.md",
+      "at": "+索引",
+      "to": "新的决定各加一行"
+     },
+     {
+      "file": "docs/04-spec/*",
+      "at": "+照抄的代码块、一起进的规格",
+      "to": "跑 `tools/spec_include.py`；这一批新进的规格把提议里那一节换成“已搬到”"
+     },
+     {
+      "file": "docs/06-topology.md",
+      "at": "+整份重出",
+      "to": "跑 `tools/plan.py write`"
+     }
+    ],
+    "write": [
+     {
+      "file": "crates/agent-cli/*",
+      "what": "流程、触发、远程命令的空壳和空测试"
+     },
+     {
+      "file": "crates/agent-runner/*",
+      "what": "触发、流程文件、外部 agent 的空壳和空测试"
+     },
+     {
+      "file": "crates/agent-gateway/*",
+      "what": "接收推送的空壳和空测试"
+     },
+     {
+      "file": "crates/agent-std/src/script/*",
+      "what": "`process.rs`：别的语言的脚本回头叫工具，空壳"
+     },
+     {
+      "file": "crates/agent-std/src/mcp/*",
+      "what": "设备的线，主程序这头的空壳"
+     },
+     {
+      "file": "crates/agent-client/*",
+      "what": "设备那头的线，空壳和空测试"
+     },
+     {
+      "file": "crates/agent-std/tests/*",
+      "what": "空的测试文件"
+     },
+     {
+      "file": "docs/gates/*",
+      "what": "批 3 的过门报告，先放空的"
+     },
+     {
+      "file": "docs/protocol/*",
+      "what": "推送的说明，先放空的"
+     },
+     {
+      "file": "evals/*",
+      "what": "把做法存成流程的题"
+     },
+     {
+      "file": "packs/*",
+      "what": "连接器多出来的模板"
+     },
+     {
+      "file": "tests/consumer/*",
+      "what": "演练四的空壳"
+     },
+     {
+      "file": "tests/data/*",
+      "what": "各家推送的真样本"
+     },
+     {
+      "file": "tests/scenarios/*",
+      "what": "空的场景文件"
+     },
+     {
+      "file": "tests/joint/*",
+      "what": "接缝检查的包：能依赖四个新包、`agent-std`、它们的测试件，和 `tests/scenarios` 的架子；批 1 起每批登记自己那几条的名字"
+     }
+    ],
+    "steps": [
+     {
+      "do": "新建 `db/v3.sql`：`arrivals triggers firings seen_files nodes`。拿上一版程序建的旧库升级上来，和新建的逐条比",
+      "green": [
+       "upgraded_schema_equals_fresh_schema",
+       "old_logs_still_read",
+       "old_tests_untouched"
+      ]
+     },
+     {
+      "do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；测试文件先放空的。`extra.rs` 登记两个空执行器",
+      "green": [
+       "stubs_say_not_yet",
+       "creates_matches_cards",
+       "asked_types_exist"
+      ]
+     },
+     {
+      "do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`",
+      "green": [
+       "outer_checks_are_registered_and_red"
+      ]
+     }
+    ],
+    "red": "骨架卡不要求先红（《06》第 5.4 节）：`upgraded_schema_equals_fresh_schema` 看的是旧库升上来和新建的一模一样。"
+   }
+  }
+ ]
+}

@@ -1,0 +1,285 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "4",
+ "area": "runner",
+ "tasks": [
+  {
+   "id": "P15-R35",
+   "title": "钱紧时省着花的接线",
+   "stage": "4",
+   "tier": "normal",
+   "size": "M",
+   "what": "R-147；R-144 的清单加上 `outbox`、`inbound`",
+   "owns": [],
+   "edits": [
+    "crates/agent-runner/src/drive/pass.rs",
+    "crates/agent-runner/src/drive/admit.rs",
+    "crates/agent-runner/src/tools/ext.rs",
+    "crates/agent-runner/src/task/scrub.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/runner/drive_thrift.rs"
+   ],
+   "after": [
+    "P15-L22",
+    "P15-M23",
+    "P15-R28",
+    "P15-R31",
+    "P15-R32",
+    "P15-R40"
+   ],
+   "covers": [
+    "BUD-08",
+    "RUN-03"
+   ],
+   "read": [
+    "runner-5-4",
+    "ledger-6",
+    "runner-5-2",
+    "runner-6-6",
+    "flow-8-1"
+   ],
+   "cases": [
+    {
+     "name": "optional_step_is_skipped_when_not_urgent",
+     "kind": "ok",
+     "rule": [
+      "R-147",
+      "L-38",
+      "L-40"
+     ],
+     "given": "`[budget] warn = 0.8`。两个任务各上限 5.00、已花 4.10，图都是必需的 `a` 和可选的 `b`，没有依赖；一个 `priority = 2`，一个 `priority = 1`；模型价格都是 0（不占预留）",
+     "when": "`pass()` 到没事做",
+     "then": "不急的那个：`b` 是 `skipped`，正好一条 `patched` 把它的 `when` 改成 `{\"any\": []}`，`thrift:` 流里正好一条，`path` 是 `b`、`key` 是 `when`、`was` 是空；`b` 没有 `started`、没有待办，`a` 照做，任务 `done`；平常的那个：`b` 的 `when` 没改，`b` 做完了"
+    },
+    {
+     "name": "optional_step_waits_for_required_ones",
+     "kind": "ok",
+     "rule": [
+      "R-147"
+     ],
+     "given": "已花 4.10 / 5.00，`priority = 1`：可选的 `b`（排在最前），必需的 `a`、`c`（`c` 依赖 `a`），步骤停着等信号；另一份同样的图是 `priority = 0`；模型价格都是 0（不占预留）",
+     "when": "`pass()`；放开 `a`，再 `pass()` 到没有新开的",
+     "then": "平常的那份：第一轮只有 `a` 开始，`b` 排着、原因 `budget`；`c` 开始过以后 `b` 才开始。0 级那份第一轮 `a`、`b` 都开始"
+    },
+    {
+     "name": "parallel_is_halved_when_tight",
+     "kind": "ok",
+     "rule": [
+      "R-147",
+      "L-38"
+     ],
+     "given": "`[run] parallel = 4`、`sessions = 20`；三个任务各 6 个能并行的必需步骤，已花都是 4.10 / 5.00，`priority` 依次 0、1、2；模型价格都是 0（不占预留）",
+     "when": "`pass()`",
+     "then": "同时开的步骤依次是 4、2、1 个"
+    },
+    {
+     "name": "running_sessions_are_told_once",
+     "kind": "ok",
+     "rule": [
+      "R-147",
+      "L-39"
+     ],
+     "given": "两个任务（`priority` 0 和 2）各上限 5.00、已花 4.10，各一步在跑，用价格 0 的模型（不占预留）",
+     "when": "每个会话再调两次模型；让它停下等批准满 10 分钟、会话关掉，批了重开再调一次",
+     "then": "每个会话只有第一次请求里多一句 `[budget] About $0.90 of this task's $5.00 is left. Finish the most important part first.`；之后的请求、重开后的请求都没有；日志里正好一条记着说过了的 `Custom`，这句话不在对话历史里"
+    },
+    {
+     "name": "reason_is_written_down",
+     "kind": "ok",
+     "rule": [
+      "R-147",
+      "L-40"
+     ],
+     "given": "已花 4.10 / 5.00；`[roles] small = \"m-small\"`，默认模型 `m-main`。甲：`priority = 1`，一步没写模型；乙：`priority = 2`，带一个可选步骤",
+     "when": "`pass()`",
+     "then": "甲：那一步用 `m-small`，它的 `chosen` 理由是 `budget is tight: 82% used`；乙：跳过可选步骤的那条 `patched`，`why` 是同一句"
+    },
+    {
+     "name": "small_model_only_replaces_the_default",
+     "kind": "benign",
+     "rule": [
+      "R-147",
+      "L-38"
+     ],
+     "given": "已花 4.10 / 5.00，`priority = 1`；`[roles] small = \"m-small\"`，默认 `m-main`；三步：什么都没写的、步骤写了 `who.model = \"m-big\"` 的、角色里写了模型 `m-role` 的；模型价格都是 0（不占预留）",
+     "when": "`pass()` 到没事做（`parallel` 减半，三步不会同一轮全开）",
+     "then": "三步的 `attempts.model` 依次是 `m-small`、`m-big`、`m-role`"
+    },
+    {
+     "name": "failed_step_gets_no_extra_retry_when_tight",
+     "kind": "ok",
+     "rule": [
+      "R-147",
+      "L-38"
+     ],
+     "given": "已花 4.10 / 5.00，`attempts` 上限 3，执行器每次都报 `Failed{transient}`。三步分在三个任务里：`priority = 1` 的可选步骤、`priority = 2` 的必需步骤、`priority = 1` 的必需步骤。第四步在另一个 `priority = 2` 的任务里，也是必需的，以前被 `release{Retry}` 重开过 30 次：尝试号到了 31，`bad` 是 0；模型价格都是 0（不占预留）",
+     "when": "时钟往前走，`pass()` 到没事做",
+     "then": "依次开过 1、2、3 次尝试，第四步也只开 2 次，它的 `tries` 改成 2，不是 32；前两步最后一次开工的那次提交里，同时有 `patched` 和 `started`，`patched` 把 `tries` 依次改成 1、2（已经失败的次数加一），每条 `patched` 配一条 `thrift:`（`key` 是 `tries`、`was` 是空），第三步两样都没有"
+    },
+    {
+     "name": "below_the_line_nothing_is_patched",
+     "kind": "benign",
+     "rule": [
+      "R-147"
+     ],
+     "given": "已花 3.95 / 5.00（79%）；三个任务 `priority` 0、1、2，每个有 6 个能并行的步骤，其中一个可选、第一次会失败一回；`[run] parallel = 4`、`sessions = 20`；模型价格都是 0（不占预留）",
+     "when": "`pass()` 到没事做",
+     "then": "没有一条 `patched`；每个任务同时开 4 个，可选步骤不用等必需的；用的是默认模型；失败的可选步骤照常开了第 2 次尝试；请求里没有 `[budget]`，日志里没有那条 `Custom`"
+    },
+    {
+     "name": "seventieth_day_still_uses_the_usual_model",
+     "kind": "benign",
+     "rule": [
+      "R-147",
+      "L-155",
+      "L-39"
+     ],
+     "given": "任务一份 5.00，天天重开，累计已花 21.00、累计上限 26.00（真的 `budget::reopen` 过）；`priority = 1`；`[roles] small = \"m-small\"`，默认 `m-main`；`[run] parallel = 4`，6 个能并行的步骤；`sum` 接着用昨天那个会话，它的日志里有昨天说过 `[budget]` 那句的 `Custom`；模型价格都是 0（不占预留）",
+     "when": "`pass()` 到没事做；再把这一份记到 4.10，让 `sum` 的会话再调两次模型",
+     "then": "记到 4.10 以前：同时开 4 个，用的都是 `m-main`，没有一条 `patched`，请求里没有 `[budget]`，`chosen` 的理由里没有 `budget is tight`。到 4.10 以后：第一次请求里多一句 `[budget] About $0.90 of this task's $5.00 is left. Finish the most important part first.`，第二次没有"
+    },
+    {
+     "name": "cut_around_the_patch_and_start",
+     "kind": "crash",
+     "rule": [
+      "R-147"
+     ],
+     "given": "已花 4.10 / 5.00，`priority = 1`，必需的步骤都开始过了，可选的 `b` 能开始",
+     "when": "派 `b` 的那次提交：①提交前（`db.commit.before`）断电；②提交后（`db.commit.after`）断电；各自重开再派",
+     "then": "①断电后没有 `patched`、没有 `thrift:` 那条、没有 `b` 的 `started`；重开后三样各一条。②两样都在，重开后同一个尝试接着做；两种最后改 `tries` 的 `patched` 都正好一条"
+    },
+    {
+     "name": "scrub_also_cleans_the_outbox",
+     "kind": "ok",
+     "rule": [
+      "R-144"
+     ],
+     "given": "结束了的 `r1`，`zebra-771` 在 `outbox`、`inbound` 的 `body` 里各一处；`r2` 同样各一处",
+     "when": "`task::scrub(r1, [\"zebra-771\"])`",
+     "then": "`r1` 的两处变成 `[erased]`，行数不变；`r2` 的两处一个字没变"
+    },
+    {
+     "name": "each_kind_that_runs_low_is_said_once",
+     "kind": "ok",
+     "rule": [
+      "R-147"
+     ],
+     "given": "上限 5000 步、72 小时，没有钱的上限；已走 4000 步，时长 50 小时；一个会话在跑",
+     "when": "再调两次模型；时长走到 58 小时，再调两次模型",
+     "then": "第一次请求里多一句 `[budget] About 1000 of this task's 5000 steps are left. Finish the most important part first.`，第二次没有；到 58 小时以后的第一次请求里多一句 `[budget] About 14 of this task's 72 hours are left. Finish the most important part first.`，再下一次没有"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner drive_thrift::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner drive_thrift::",
+   "benign": [
+    "small_model_only_replaces_the_default",
+    "below_the_line_nothing_is_patched"
+   ],
+   "evidence": [
+    "真的程序：交一个上限很小、带一个可选步骤、`priority` 为不急的任务，花过八成以后贴出 `openagent task show` 里那个跳过的步骤和理由那一句"
+   ],
+   "notes": "用真的 `budget::thrift`（P15-L22），钱直接记进账户。改 `tries`、`when` 走 `flow` 的 `patch`，不另发明命令。已花 4.10 / 5.00 只剩 0.90，几个会话一起开会先被预留拦住（原因也是 `budget`），分不清是谁拦的；所以这些用例的模型价格都写 0，花费靠直接记进账户。"
+  },
+  {
+   "id": "P15-R40",
+   "title": "项目搬走了，任务跟着走",
+   "stage": "4",
+   "tier": "strong",
+   "size": "S",
+   "what": "R-158 的 `task::rebase`：旧目录下的任务全换到新目录，在跑的停在安全点、换了目录再接着做",
+   "owns": [
+    "crates/agent-runner/src/task/rebase.rs"
+   ],
+   "edits": [
+    "crates/agent-runner/src/drive/pass.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/runner/task_rebase.rs"
+   ],
+   "after": [
+    "P15-R12",
+    "P15-R20",
+    "P15-R31"
+   ],
+   "covers": [
+    "RUN-08"
+   ],
+   "read": [
+    "runner-5-4",
+    "runner-2-4",
+    "runner-6-2",
+    "runner-12-1",
+    "memory-7-1"
+   ],
+   "cases": [
+    {
+     "name": "moved_project_continues_where_it_was",
+     "kind": "ok",
+     "rule": [
+      "R-158",
+      "R-18"
+     ],
+     "given": "任务 `r12` 的 `root` 是 `/a/b`：第一步做过，第二步停着等你；`/a/b` 已经整个搬到 `/a/x`；`bound.want` 里 `rw = [/a/b/out, /w/shared]`、`hide = [/a/b/keys]`",
+     "when": "`task::rebase(tx, /a/b, /a/x)`；回答第二步；`pass()`；再 `rebuild` 一次",
+     "then": "`runs.root` 是 `/a/x`；接的是原来那个会话，尝试数 1，任务做完，第一步没有重做；会话拿到的 `rw = [/a/x/out, /w/shared]`、`hide = [/a/x/keys]`：往 `/a/x/out` 写得进，读 `/a/x/keys` 读不到；`rebuild` 以后这几样都不变"
+    },
+    {
+     "name": "running_step_moves_at_a_safe_point",
+     "kind": "ok",
+     "rule": [
+      "R-158",
+      "R-90",
+      "R-55"
+     ],
+     "given": "一步正在跑一条本地命令，会话是在 `/a/b` 打开的，它占着写 `/a/b/out.txt`（`claims` 一行）；`/a/x` 是它的新位置",
+     "when": "`rebase`；`pass()`；命令跑完",
+     "then": "`rebase` 那次提交里 `claims` 那行的 `res` 换成 `/a/x/out.txt`，另一步要写 `/a/x/out.txt` 的仍排着、原因 `claims`；等那条命令回来才停；会话关掉，带着 `Overrides.moved` 在 `/a/x` 重开；还是同一个会话编号、同一次尝试；之后写的文件落在 `/a/x`，没有人再建 `/a/b`"
+    },
+    {
+     "name": "finished_task_follows_the_move_then_resumes",
+     "kind": "ok",
+     "rule": [
+      "R-158",
+      "R-18"
+     ],
+     "given": "任务 `r9` 在 `/a/b` 做完了；`/a/b` 搬到 `/a/x`",
+     "when": "`rebase`；再 `task retry r9 --path write`",
+     "then": "`r9` 的 `root` 也换了；重做的那一步在 `/a/x` 里跑，没有报目录不在"
+    },
+    {
+     "name": "crash_around_the_move",
+     "kind": "crash",
+     "rule": [
+      "R-158"
+     ],
+     "given": "三个任务在 `/a/b`，一个在跑",
+     "when": "`rebase` 那次提交前、提交后各断电一次，重开",
+     "then": "提交前：三个的 `root` 都还是 `/a/b`；提交后：三个都是 `/a/x`；没有一半换了一半没换；重开以后都接着做完，尝试数没变"
+    },
+    {
+     "name": "other_projects_are_not_touched",
+     "kind": "benign",
+     "rule": [
+      "R-158"
+     ],
+     "given": "任务分别在 `/a/b`、`/a/b/sub`、`/a/bc`、`/c`，都在跑",
+     "when": "`rebase(tx, /a/b, /a/x)`；`pass()`",
+     "then": "前两个换成 `/a/x`、`/a/x/sub`；`/a/bc`、`/c` 那两个的行一列没变，会话没有被关，也没有停过一下"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task_rebase::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task_rebase::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "other_projects_are_not_touched"
+   ],
+   "notes": "只换数据库里的行和在跑的会话，不碰文件；文件是你自己搬的。规则、岗位、手机上的聊天、存档点由各自的 `moved` 换（`memory.md` N-80）。"
+  }
+ ]
+}

@@ -1,0 +1,196 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "4",
+ "area": "find",
+ "tasks": [
+  {
+   "id": "P15-K08",
+   "title": "读过的网页",
+   "stage": "4",
+   "tier": "normal",
+   "size": "S",
+   "what": "K-29；借 P15-N07 扫日志的那一趟",
+   "owns": [
+    "crates/agent-runner/src/find/web.rs"
+   ],
+   "edits": [
+    "crates/agent-runner/src/memory/index.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/find/find_web.rs"
+   ],
+   "after": [
+    "P15-K07",
+    "P15-N07",
+    "P15-T08"
+   ],
+   "covers": [
+    "FIND-02"
+   ],
+   "read": [
+    "find-8-3",
+    "find-1-2",
+    "memory-5"
+   ],
+   "cases": [
+    {
+     "name": "read_page_is_found_again",
+     "kind": "ok",
+     "rule": [
+      "K-29"
+     ],
+     "given": "昨天的对话 `fetch` 过一篇英文网页；假向量让中文问句靠近它",
+     "when": "今天新开一个对话搜，再打开；看 `web` 的索引文件",
+     "then": "有那一条，引用是 `url:<网址>`，日期是昨天，带 `external`；打开给原文；索引文件里没有正文，只有切好的词和向量；假网站没有再收到请求"
+    },
+    {
+     "name": "only_good_pages_and_the_latest_are_kept",
+     "kind": "ok",
+     "rule": [
+      "K-29"
+     ],
+     "given": "同一个网址读过两次，内容变了；另有 `Gone(404)`、`Login` 各一条",
+     "when": "搜两版里各自独有的词",
+     "then": "只有新的那版搜得到；另两条没有进来"
+    },
+    {
+     "name": "page_goes_with_the_chat_that_read_it",
+     "kind": "err",
+     "rule": [
+      "K-29",
+      "K-37"
+     ],
+     "given": "甲、乙两个会话都读过 P1，只有甲读过 P2；另一个 `memory:off` 的会话读过 P3",
+     "when": "删掉甲；搜三页",
+     "then": "P1 还在；P2 没了，索引文件里没有它的词；P3 从来没有"
+    },
+    {
+     "name": "missing_page_text_is_dropped",
+     "kind": "err",
+     "rule": [
+      "K-29"
+     ],
+     "given": "一页的 `blob:` 被清掉了",
+     "when": "搜到它",
+     "then": "不给这一条，往下补一条；下一遍后台把它删了"
+    },
+    {
+     "name": "cut_while_collecting_pages",
+     "kind": "crash",
+     "rule": [
+      "K-29"
+     ],
+     "given": "日志里有 5 页，收到第 3 页时断在 `db.commit.after`",
+     "when": "重开，走完",
+     "then": "五页各一份，不多不少；旧对话的索引也不多不少"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test find find_web::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test find find_web::",
+   "notes": "不写 `runner.db`。借 P15-N07 扫日志的那一趟，`memory/index.rs` 只多叫一次 `web::take`，不另扫一遍。"
+  },
+  {
+   "id": "P15-K12",
+   "title": "重排、你自己的向量服务",
+   "stage": "4",
+   "tier": "normal",
+   "size": "S",
+   "what": "K-33；K-5 里写你自己的 `[media.*]` 条目那一种",
+   "owns": [],
+   "edits": [
+    "crates/agent-std/src/media.rs",
+    "crates/agent-std/src/find/embed.rs",
+    "crates/agent-runner/src/find/look.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/find/find_rerank.rs"
+   ],
+   "after": [
+    "P15-K07",
+    "P15-K09",
+    "P15-M37"
+   ],
+   "covers": [
+    "FIND-01"
+   ],
+   "read": [
+    "find-9",
+    "find-2-1",
+    "route-14"
+   ],
+   "cases": [
+    {
+     "name": "own_embedding_service_replaces_the_builtin",
+     "kind": "ok",
+     "rule": [
+      "K-5",
+      "K-10"
+     ],
+     "given": "`[media.vec] do = \"embed\"`，`[find] model = \"vec\"`；假服务，维数 1024",
+     "when": "重建、搜一次；再停掉服务搜一次；带 `local_only` 的一份、条目不是 `local`",
+     "then": "第一次按意思找得到，结果带 `by meaning only`（没有线），行上是它的编号；第二次按字照给；那份 `local_only` 的没有发出去过"
+    },
+    {
+     "name": "own_service_gets_800_ms_and_only_what_it_may",
+     "kind": "err",
+     "rule": [
+      "K-5"
+     ],
+     "given": "`[find] model = \"vec\"`，条目没写 `local`、`max_data = \"normal\"`；暂停的时钟；三份文件：普通、`private`、`local_only`，问句只有按意思才对得上普通那份",
+     "when": "后台补完；普通会话搜两次：服务 799 毫秒回、永远不回；带 `mark:local_only` 的会话搜一次；把 `max_data` 改成 `private` 重来",
+     "then": "服务只收到普通那份；第一次有那一段，第二次满 800 毫秒给按字的结果，不报错；`local_only` 会话的问句没有发出去，按字照给；改了以后多收到 `private` 那份，`local_only` 的始终没有"
+    },
+    {
+     "name": "rerank_down_keeps_the_order",
+     "kind": "benign",
+     "rule": [
+      "K-33"
+     ],
+     "given": "配了重排；服务第一次正常，第二次超时（假时钟），第三次少回两条，第四次编号越界",
+     "when": "各搜一次",
+     "then": "第一次照它的次序；后三次和没配重排时一个字节不差，各记一行诊断"
+    },
+    {
+     "name": "no_rerank_unless_you_ask",
+     "kind": "ok",
+     "rule": [
+      "K-33"
+     ],
+     "given": "`models.toml` 里有一个 `do = \"rerank\"` 的条目，`[find]` 没写 `rerank`",
+     "when": "搜一次",
+     "then": "它收到 0 次请求"
+    },
+    {
+     "name": "rerank_gets_only_what_it_may_see",
+     "kind": "err",
+     "rule": [
+      "K-33"
+     ],
+     "given": "35 条候选，其中 3 条私人级；重排条目 `max_data = \"normal\"`；另一次问句所在的会话带 `private`",
+     "when": "各搜一次，看它收到什么",
+     "then": "第一次收到 27 段（前 30 条里去掉那 3 条），那 3 条留在原来的名次上；第二次 0 次请求"
+    },
+    {
+     "name": "rerank_cost_is_recorded",
+     "kind": "ok",
+     "rule": [
+      "K-33"
+     ],
+     "given": "条目写了 `price`；另一条没写",
+     "when": "各搜一次，看 `openagent cost`",
+     "then": "第一次按价记进这个任务；第二次记不明"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test find find_rerank::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test find find_rerank::",
+   "benign": [
+    "rerank_down_keeps_the_order"
+   ],
+   "evidence": [
+    "接一个本机重排服务，拿 P15-K09 的题集跑一遍，把开、关两个数写进说明"
+   ],
+   "notes": "不写库。`media.rs` 只加 `rerank` 一个函数，`embed.rs` 只加“走 `Media::embed`”那一支，都等 P15-M37。"
+  }
+ ]
+}

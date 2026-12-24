@@ -1,0 +1,1410 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "4",
+ "area": "base",
+ "tasks": [
+  {
+   "id": "P15-B31",
+   "title": "上次能用的配置、安全启动",
+   "stage": "4",
+   "tier": "normal",
+   "size": "M",
+   "what": "B-72a、B-72b；B-204 的两条不许误伤",
+   "owns": [
+    "crates/agent-std/src/setup/last_good.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/setup/apps.rs",
+    "crates/agent-std/src/setup/secrets.rs",
+    "crates/agent-cli/src/main.rs",
+    "crates/agent-cli/src/args.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/base/setup_last_good.rs",
+    "crates/agent-cli/tests/base/safe_mode.rs"
+   ],
+   "after": [
+    "P15-B13",
+    "P15-B19",
+    "P15-B36",
+    "P15-S41"
+   ],
+   "covers": [
+    "CAT-02"
+   ],
+   "read": [
+    "base-6-4",
+    "base-6-3",
+    "base-8",
+    "base-13-2",
+    "gateway-11-2"
+   ],
+   "cases": [
+    {
+     "name": "last_good_is_the_one_that_opened_a_session",
+     "kind": "ok",
+     "rule": [
+      "B-72a"
+     ],
+     "given": "配置 `A` 开过会话；改成 `B`，只 `load`、`list`、`doctor`，没开会话；再开一个会话",
+     "when": "每一步后读 `snapshots/last-good`",
+     "then": "文件只有一行；前几步都是 `A` 的编号，开了会话以后是 `B` 的；同一份配置再开十个会话，文件的修改时间不变"
+    },
+    {
+     "name": "gc_never_removes_last_good",
+     "kind": "ok",
+     "rule": [
+      "B-72a"
+     ],
+     "given": "`last-good` 指 `A`，`A` 已 30 天没人用",
+     "when": "`setup::gc`，再 `last_good(dirs)`；手工删掉 `A` 的副本再问",
+     "then": "`A` 还在，读得回来；删掉副本后答 `None`，不报错"
+    },
+    {
+     "name": "safe_uses_last_good_model",
+     "kind": "ok",
+     "rule": [
+      "B-72b"
+     ],
+     "given": "`last_good` 用 `m1` 和 `{ secret = \"k1\" }`，带包 `p`、MCP `x`、第三方扩展；现在的 `config.toml` 是乱码",
+     "when": "`openagent --safe -p hi`",
+     "then": "标准错误第一行 `safe mode: built-in settings; packs and MCP are off`；请求发给 `m1`，带 `k1` 的值；没有 `p`、`x`、第三方扩展的工具；预设是 `careful`；没有因为乱码报错"
+    },
+    {
+     "name": "broken_config_never_becomes_last_good",
+     "kind": "err",
+     "rule": [
+      "B-72a"
+     ],
+     "given": "`last-good` 是 `A`；①`config.toml` 改成读不通 ②读得通但装配失败（扩展名不存在）",
+     "when": "各试着开会话",
+     "then": "两次以后 `last-good` 仍是 `A`"
+    },
+    {
+     "name": "safe_without_last_good_says_what_is_missing",
+     "kind": "err",
+     "rule": [
+      "B-72b"
+     ],
+     "given": "全新的家目录，没有 `last-good`",
+     "when": "`openagent --safe -p hi`；加 `--model` 但没有密钥再来一次",
+     "then": "都是退出码 1，没有发请求；第一次写出缺模型，第二次写出缺哪把密钥和 `openagent secret set <名字>`"
+    },
+    {
+     "name": "crash_while_writing_last_good_keeps_old",
+     "kind": "crash",
+     "rule": [
+      "B-72a"
+     ],
+     "given": "`last-good` 是 `A`，正要写 `B`",
+     "when": "①临时文件写完、改名**前**断电 ②改名**后**断电",
+     "then": "①读出来是 `A` ②是 `B`；两种都是完整一行，临时文件不会被当成它"
+    },
+    {
+     "name": "safe_changes_no_file",
+     "kind": "benign",
+     "rule": [
+      "B-72b"
+     ],
+     "given": "一套好的配置，记下 `~/.open-agent` 里全部文件的哈希",
+     "when": "`--safe` 开一次、说一句、退出；再不带它开一次",
+     "then": "除了 `sessions/`、`calls/` 里的新记录，别的文件哈希都没变，`last-good` 也没变；第二次一切照旧"
+    },
+    {
+     "name": "version_and_help_ignore_restore",
+     "kind": "benign",
+     "rule": [
+      "B-204"
+     ],
+     "given": "有 `restoring.json`；分别在 Gateway 的锁有人占、没人占时",
+     "when": "`openagent --version`、`openagent --help`",
+     "then": "都照常输出版本、帮助，退出码 0；没有 `a restore is in progress` 那句；`restoring.json` 和数据一个字节没变"
+    },
+    {
+     "name": "chat_opens_right_after_restore",
+     "kind": "benign",
+     "rule": [
+      "S-126"
+     ],
+     "given": "恢复刚做完",
+     "when": "开直接对话",
+     "then": "正常开起来；另一种：断过电没做完、锁没人占时开对话，先做完恢复再进对话"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_last_good:: && cargo nextest run -p agent-cli --test base safe_mode::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_last_good:: && cargo nextest run -p agent-cli --test base safe_mode::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "safe_changes_no_file",
+    "version_and_help_ignore_restore",
+    "chat_opens_right_after_restore"
+   ],
+   "evidence": [
+    "把 `config.toml` 写坏，真的程序 `openagent --safe -p hi` 能回答，再改好后照常"
+   ],
+   "notes": "“开成过”= `start` 或 `open` 返回了 `Ok`。`--safe` 的会话不更新 `last-good`。恢复没做完时先接着做完（B-204），归 P15-S41，它在第 2A 批就接上了；这里留两条不许误伤的，一上来就该是绿的。"
+  },
+  {
+   "id": "P15-B35",
+   "title": "记忆和项目的开关",
+   "stage": "4",
+   "tier": "light",
+   "size": "M",
+   "what": "B-198、B-199，B-200 里调 echoes 那一句；B-307",
+   "owns": [],
+   "edits": [
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/slash.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/cmd/session.rs",
+    "crates/agent-std/src/setup/dirs.rs",
+    "crates/agent-std/src/setup/load.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/base/memory_flags.rs",
+    "crates/agent-std/tests/base/setup_extra_layer.rs"
+   ],
+   "after": [
+    "P15-B31",
+    "P15-B32",
+    "P15-N06",
+    "P15-N09",
+    "P15-N12",
+    "P15-S22",
+    "P15-S36"
+   ],
+   "covers": [
+    "PAK-04"
+   ],
+   "read": [
+    "base-13-3",
+    "base-6-4",
+    "memory-2-4",
+    "memory-6-1",
+    "00-10-1"
+   ],
+   "cases": [
+    {
+     "name": "private_flag_labels_session",
+     "kind": "ok",
+     "rule": [
+      "B-198"
+     ],
+     "given": "真的程序接假模型",
+     "when": "`--private --project acme -p hi`；再不带开一次",
+     "then": "第一次 `SessionStarted.labels` 含 `memory:off`、`project:acme`；第二次两个都没有，请求的正文两次相同"
+    },
+    {
+     "name": "memory_and_project_commands_forward",
+     "kind": "ok",
+     "rule": [
+      "B-198"
+     ],
+     "given": "假的同名命令，记下参数",
+     "when": "`/memory search tea`、`/project list`",
+     "then": "各转给 `memory search tea`、`project list` 一次，打印它们的输出；没发请求"
+    },
+    {
+     "name": "slash_memory_talks_about_this_chat",
+     "kind": "ok",
+     "rule": [
+      "B-198"
+     ],
+     "given": "对话 `s1` 开着；假的后台记下收到的命令",
+     "when": "依次敲 `/memory`、`/memory off`、`/memory on`",
+     "then": "后台依次收到 `memory uses`（会话 `s1`）、`memory mode`（`s1`，关）、`memory mode`（`s1`，开），各一条；没有发模型请求；`s1` 的日志里正好多两条 `Custom{owner:\"memory\", kind:\"mode\"}`，正文依次 `{\"off\":true}`、`{\"off\":false}`，各在对应那条 `memory mode` 发出以前就落了盘"
+    },
+    {
+     "name": "noted_line_and_the_three_answers",
+     "kind": "ok",
+     "rule": [
+      "B-307",
+      "B-198"
+     ],
+     "given": "伪终端；假的后台记下收到的命令，`memory noted` 答两条：`k1` `不喜欢太长的报告`、`k2` `图要黑白打印也看得清`。另一次只答 `k1` 一条",
+     "when": "①打开对话，打 `写周` 不回车，等那几行出来；接着清掉，敲 `/memory keep 1`、`/memory drop 2` ②再开一个，敲 `/memory always keep` ③只答一条的那次，敲 `/memory drop`",
+     "then": "①屏幕上依次正好三行：`Noted last time (1): \"不喜欢太长的报告\"  keep / drop / always keep`、`Noted last time (2): \"图要黑白打印也看得清\"  keep / drop / always keep`、`Answer with /memory keep, /memory drop or /memory always keep; add a number for just one. Or go on, nothing waits for this.`，`写周` 还在输入行；后台收到 `memory edit k1`、带停用的 `memory edit k2`；打印 `Kept 1.`、`Dropped 1.` ②依次收到两条 `memory edit`、一条 `ops config set`（`memory.preferences` 改成 `always`），打印以 `Kept 2. New ones will be kept without asking.` 开头 ③那一行不带号；收到一条停用。三次模型都是 0 个请求，会话日志里没有这几条偏好的字"
+    },
+    {
+     "name": "a_failed_answer_can_be_given_again",
+     "kind": "err",
+     "rule": [
+      "B-307"
+     ],
+     "given": "后台 `memory noted` 答 `k1`、`k2`；第一次收到 `memory edit k2` 回 `unavailable`；`k1` 你刚在网页上点过，回 `bad_request` `nothing to change in k1`",
+     "when": "敲 `/memory always keep`；再敲一次；然后敲 `/memory keep 3`、`/memory keep`",
+     "then": "第一次：打出那句错，没有发 `ops config set`。第二次：只再发 `k2` 那一条，成了，再发一次 `ops config set`。`/memory keep 3`、`/memory keep` 都打 `nothing is waiting for an answer; see openagent memory list --kind preference`，后台没有多收到命令"
+    },
+    {
+     "name": "session_delete_forgets_memory",
+     "kind": "ok",
+     "rule": [
+      "B-198"
+     ],
+     "given": "会话 `s1`；假的后台记下收到的命令，收到那一刻试着拿一次 `s1` 的锁；另一次另一个进程一直占着 `s1` 的锁（别的终端开着）",
+     "when": "`openagent session delete s1`",
+     "then": "没人占时：后台正好收到 1 条 `memory forget`，来源是 `s1`，收到那一刻 `s1` 的日志还在、锁拿不到；随后会话没了，退出码 0。被占时：退出码 7，后台收到 0 条，`s1` 的目录一个字节没变"
+    },
+    {
+     "name": "session_delete_can_keep_memories",
+     "kind": "ok",
+     "rule": [
+      "B-198"
+     ],
+     "given": "会话 `s1`；假的后台记下收到的命令",
+     "when": "`openagent session delete s1 --keep-memories`",
+     "then": "后台收到 0 条 `memory forget`；`s1` 没了；退出码 0"
+    },
+    {
+     "name": "session_delete_crash_points",
+     "kind": "crash",
+     "rule": [
+      "B-198"
+     ],
+     "given": "删 `s1`；没有别人占着它",
+     "when": "① 拿到锁**后**、`memory forget` 发出**前**断电 ②发出**后**、会话删掉**前**断电 ③会话删掉**后**断电；①②再跑一次同一条命令",
+     "then": "①没发过，会话还在 ②发过 1 条，会话还在；①②再跑时锁已随进程退出放开，会话删掉、退出码 0，①一共发过 1 条，②一共 2 条同样的，不报错 ③会话没了，`memory forget` 已经发过，不欠什么"
+    },
+    {
+     "name": "extra_layer_overrides_without_touching_files",
+     "kind": "ok",
+     "rule": [
+      "B-199"
+     ],
+     "given": "正式的 `~/.open-agent` 有技能 `s`（`OLD`）；`extra` 目录里同名的是 `NEW`，还有一个新技能 `t`",
+     "when": "`Dirs.extra` 指过去 `load` 一次，再不带它 `load` 一次",
+     "then": "第一次 `s` 是 `NEW`、有 `t`，盖过可信项目那一层；两次 `digest` 不同；第二次和从来没有 `extra` 时一样；正式目录里每个文件的哈希没变"
+    },
+    {
+     "name": "extra_layer_missing_dir",
+     "kind": "err",
+     "rule": [
+      "B-199"
+     ],
+     "given": "`extra` 指的目录不存在",
+     "when": "`load`",
+     "then": "`Err`，一个 `Problem` 写出那个路径；没有悄悄当成没给"
+    },
+    {
+     "name": "pending_erase_stops_new_memory",
+     "kind": "ok",
+     "rule": [
+      "B-200"
+     ],
+     "given": "对话开着，`memory.auto` 是开的；这一轮进行中收到一条还没抹的 `erase{op, seqs}`",
+     "when": "这一轮里用户说“记住我喝茶”并答完；下一轮开头抹掉以后，再说一遍同样的话",
+     "then": "第一次没有发出新记忆；抹过以后那次照常发出一条"
+    },
+    {
+     "name": "no_flags_no_change",
+     "kind": "benign",
+     "rule": [
+      "B-198",
+      "B-199"
+     ],
+     "given": "不带新选项，`extra` 是 `None`",
+     "when": "跑一轮",
+     "then": "标签、请求、摘要和改之前相同；没连后台"
+    },
+    {
+     "name": "noted_never_holds_up_the_chat",
+     "kind": "benign",
+     "rule": [
+      "B-307",
+      "N-108"
+     ],
+     "given": "四种开法：①后台收到 `memory noted` 一直不答 ②主目录里没有 `runner.db` ③`-p \"hi\"` ④`--private`",
+     "when": "①②④说一句 `hi`，③照跑",
+     "then": "四种都拿到回答，①的提示符没有等它；②没连后台；③④后台收到 0 条 `memory noted`；四种的请求正文和没有这一样时逐字节相同"
+    },
+    {
+     "name": "erase_takes_echoes_too",
+     "kind": "ok",
+     "rule": [
+      "B-200"
+     ],
+     "given": "对话 `s1` 开着，seq 3 是用户的话 `my locker code is 4417-2290`，seq 5 是模型复述的 `Your locker code is 4417-2290.`，seq 7 是无关的一句 `what day is it`；用真的 `memory::echoes`",
+     "when": "别处往 `session:s1` 送 `erase{op:\"o1\", seqs:[3]}`；这一轮答完，再说一句",
+     "then": "下一次请求发出以前，seq 3、5 都是 `Gone{Erased}`，seq 7 原样；会话目录全部字节里没有 `4417-2290`；打印正好一行 `removed 2 entries you asked to forget`"
+    },
+    {
+     "name": "slash_project_name_switches",
+     "kind": "ok",
+     "rule": [
+      "B-198"
+     ],
+     "given": "项目 `装修` 没有目录；对话在别的目录里开着",
+     "when": "敲 `/project 装修`，再说一句；再敲 `/project 没有`",
+     "then": "日志里多一条 `Custom{owner:\"memory\", kind:\"project\"}`，写着它的编号；下一次 `memory turn` 带的是这个项目；第二次打印 `no project named '没有'`，当前项目不变，没有发模型请求"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-cli --test base memory_flags:: && cargo nextest run -p agent-std --features testkit --test base setup_extra_layer::",
+   "green_cmd": "cargo nextest run -p agent-cli --test base memory_flags:: && cargo nextest run -p agent-std --features testkit --test base setup_extra_layer::",
+   "benign": [
+    "no_flags_no_change"
+   ],
+   "evidence": [
+    "真的程序用 `--private` 说一句，贴出日志第一行的标签"
+   ],
+   "notes": "先占会话的锁，再发 `memory forget`，放开锁马上删；占不到就一条都不发。抹对话里的内容前先调 `memory::echoes`，条数照实际抹掉的打。`/memory keep`、`drop`、`always keep` 只记在这个进程的内存里（刚才问的是哪几条），发的是现成的命令，不另加动作。 `interactive.rs` 排在 P15-S36、P15-S22 后面改。"
+  },
+  {
+   "id": "P15-B54",
+   "title": "临时对话",
+   "stage": "4",
+   "tier": "strong",
+   "size": "L",
+   "what": "第 12.3 节；终端接着 Gateway 时 `/keep`、`/sources` 换成哪条命令（`runner.md` R-223）",
+   "owns": [
+    "crates/agent-std/src/setup/temp.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/store/jsonl_line.rs",
+    "crates/agent-cli/src/args.rs",
+    "crates/agent-cli/src/slash.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/chat_gateway.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/base/setup_temp.rs",
+    "crates/agent-cli/tests/base/temp_chat.rs"
+   ],
+   "after": [
+    "P15-B35",
+    "P15-B57",
+    "P15-S37"
+   ],
+   "covers": [
+    "API-06"
+   ],
+   "read": [
+    "base-12-3",
+    "base-13-3",
+    "memory-2-4",
+    "act-8-3"
+   ],
+   "cases": [
+    {
+     "name": "temporary_chat_lives_apart",
+     "kind": "ok",
+     "rule": [
+      "B-308"
+     ],
+     "given": "真的程序接假模型；先有一个平常的对话 `s1`；主目录里有 `runner.db`",
+     "when": "`openagent --temp`，说 `zebra-771`；还开着的时候另开一个终端跑 `openagent session list --json`，看主目录",
+     "then": "开头正好打 `Temporary chat: nothing here is remembered, and it is deleted when you close it. The model service may keep its own copy. To keep this chat: /keep`；日志在 `sessions/temp/`，文件名以 `temp-` 开头，第一条的标签含 `memory:off` 和 `temp`；列表里只有 `s1`；除了 `sessions/temp/`，主目录里按字节搜不到 `zebra-771`"
+    },
+    {
+     "name": "closing_deletes_and_says_what_stays",
+     "kind": "ok",
+     "rule": [
+      "B-309"
+     ],
+     "given": "临时对话；你传过一张图；假模型用 `write` 写了 `report.md`、`a.csv`，给 `lisa@example.com` 发过一封你批过的信",
+     "when": "按 Ctrl-D",
+     "then": "屏幕上正好打一行 `Temporary chat deleted. Still here: report.md, a.csv (copies for undo: 14 days); sent to lisa@example.com. The model service may keep its own copy.`；`sessions/temp/` 是空的，`work/` 里没有它的目录；两个文件还在；`approvals.jsonl` 里那次批准还在，另有一行 `pick` 是 `done`、对象是 `lisa@example.com`；没有问“真的要删吗”；退出码 0"
+    },
+    {
+     "name": "helpers_called_from_a_terminal_chat_are_cleared_too",
+     "kind": "ok",
+     "rule": [
+      "B-309",
+      "R-220"
+     ],
+     "given": "临时对话开在终端自己的进程里（开的时候 Gateway 没开）；里面叫过一个子 agent，目标里有 `lemur-444`，Gateway 是那时拉起来的",
+     "when": "关掉；另一份在关以前先把 Gateway 停了、换成一个起不来的",
+     "then": "第一份：假 Gateway 收到一次 `session delete`，在打印那一行以前，它答的规则、取消的钟都在那一行里；第二份：最多等 10 秒，不报错，自己那一半删干净，那一行里写着 `tasks and rules it started: see openagent task list`"
+    },
+    {
+     "name": "left_line_table",
+     "kind": "ok",
+     "rule": [
+      "B-309"
+     ],
+     "given": "几份手写的日志，各配一份 `Still`：①只聊天 ②写过 7 个文件 ③有一封说不清发没发 ④交出去过任务 `r12` ⑤`save::diff` 答 `None` ⑥写过 `a.md`，存档点关着（`savepoints = 0`）；登记过一条每天的规则 `photos`，定过一个 10 分钟后叫它的钟 ⑦日志里交过任务，`books` 是空的 ⑧`books.outside` 里有 `gemini`",
+     "when": "`temp::left`",
+     "then": "①正好 `Temporary chat deleted. The model service may keep its own copy.` ②列 5 个文件名加 `and 2 more (copies for undo: 14 days)` ③写 `may have sent to ` ④写 `task r12` ⑤写 `files it changed are not known`，不写成没有 ⑥`Still here: a.md; rule photos; 1 timer canceled.`，没有 `copies for undo` ⑦写 `tasks and rules it started: see openagent task list`，不写成没有 ⑧末尾多一句 `gemini may keep its own record of what it was given.`"
+    },
+    {
+     "name": "temp_is_for_typing",
+     "kind": "err",
+     "rule": [
+      "B-308"
+     ],
+     "given": "有一个旧对话 `s1`",
+     "when": "`--temp -p hi`；`--temp --resume s1`；`--temp --session-id x1`",
+     "then": "三次都打印 `--temp is for a chat you type in; for a single question use --private`，退出码 1；模型 0 次；没有多出文件；`s1` 一个字节没变"
+    },
+    {
+     "name": "window_closed_counts_as_closing",
+     "kind": "ok",
+     "rule": [
+      "B-309"
+     ],
+     "given": "Linux、macOS；伪终端里开着临时对话，已经答过一句",
+     "when": "一次发 `SIGTERM`，一次发 `SIGHUP`",
+     "then": "两次都在退出以前删干净，`sessions/temp/` 是空的"
+    },
+    {
+     "name": "killed_temporary_chat_is_gone_next_time",
+     "kind": "crash",
+     "rule": [
+      "B-309"
+     ],
+     "given": "临时对话答过一句，强杀。Gateway 没开",
+     "when": "`openagent` 开一个平常的对话，等提示符出来，再等后台那一趟做完",
+     "then": "`sessions/temp/` 是空的，`work/` 里它的目录没了；提示符没有等它；平常的对话都在"
+    },
+    {
+     "name": "memory_cannot_be_turned_on_here",
+     "kind": "err",
+     "rule": [
+      "B-308"
+     ],
+     "given": "临时对话，答过一句",
+     "when": "敲 `/memory on`；再说“记住我对花生过敏”",
+     "then": "第一句答 `this is a temporary chat; to keep it and turn memory on: /keep`，日志没多一条 `mode`；记忆工具答 `memory is off for this chat`；`runner.db` 里没有新记忆"
+    },
+    {
+     "name": "sweep_leaves_the_living_alone",
+     "kind": "benign",
+     "rule": [
+      "B-309"
+     ],
+     "given": "假时钟；`sessions/temp/` 里五份：一份被另一个进程占着；一份刚建好，3 秒后才占上锁；一份正在换模型，锁空了 5 秒又占上；一份没人占、在 `keep` 里；一份一直没人占",
+     "when": "`temp::sweep`",
+     "then": "答 1，只有最后那份没了；另四份还在，没有哪个进程报错"
+    },
+    {
+     "name": "ordinary_chats_are_never_swept",
+     "kind": "benign",
+     "rule": [
+      "B-309"
+     ],
+     "given": "`sessions/` 里三份没人占的平常对话，其中一份的标题叫 `temp-notes`",
+     "when": "`temp::sweep`；`temp::wipe` 对其中一份",
+     "then": "答 0；`wipe` 不是 `temp-` 开头的编号答错误，三份逐字节没变"
+    },
+    {
+     "name": "cut_while_wiping",
+     "kind": "crash",
+     "rule": [
+      "B-309"
+     ],
+     "given": "临时对话有两个内容块、一个附件目录，照授权给 `lisa@example.com` 发过一封，没问过",
+     "when": "在补账、删内容块、删日志、删 `work/` 的每一处前后各断一次；重开扫一遍",
+     "then": "每一种扫完以后三样都没了；`approvals.jsonl` 里那封信正好一行；没有报错；`sessions/` 没变"
+    },
+    {
+     "name": "keep_makes_it_ordinary",
+     "kind": "ok",
+     "rule": [
+      "B-310"
+     ],
+     "given": "临时对话说过两句，都答完了，第二句带一张图；你在里面敲过 `zebra-771`",
+     "when": "`/keep`；再说第三句；退出；`openagent session list`",
+     "then": "打一行 `Kept. This is an ordinary chat now: openagent --resume <新编号>`，编号不以 `temp-` 开头；第三句的请求里有前两句和图；新日志第一条没有 `temp`、`memory:off`，别的事件和旧的逐条相同；列表里有它；`sessions/temp/` 是空的；退出时没有打 `Temporary chat deleted`"
+    },
+    {
+     "name": "keep_moves_what_is_still_coming",
+     "kind": "ok",
+     "rule": [
+      "B-310",
+      "R-223"
+     ],
+     "given": "临时对话在终端自己的进程里；一个子 agent 还在跑，定了一个 5 分钟后的钟",
+     "when": "`/keep`",
+     "then": "假 Gateway 收到一次 `session keep`，`session` 是旧编号、`to` 是新编号，在旧日志删掉以前；Gateway 没开的那一遍不报错，照样留下"
+    },
+    {
+     "name": "fork_and_retry_stay_temporary",
+     "kind": "ok",
+     "rule": [
+      "B-310"
+     ],
+     "given": "临时对话说过两句，都答完了，第一句带着 `sales.csv`",
+     "when": "`/retry q2 better`；再 `/fork 1`；关掉",
+     "then": "两次都打 `This is a copy; the old one was temporary and is gone. Files and anything already sent stay as they are.`；新编号都以 `temp-` 开头，`sessions/temp/` 里一直只有一份，每一份都读得到 `sales.csv`；关掉以后是空的，`work/` 里没有它们的目录"
+    },
+    {
+     "name": "keep_too_early_says_why",
+     "kind": "err",
+     "rule": [
+      "B-310"
+     ],
+     "given": "两个临时对话：一个正在答第二句，一个第一句还没答完就被你停了",
+     "when": "各敲 `/keep`",
+     "then": "前一个 `the agent is working; press Ctrl-C or wait`；后一个 `nothing to keep yet; wait for the first answer`；都还是临时的，关了照删"
+    },
+    {
+     "name": "cut_while_keeping_loses_nothing",
+     "kind": "crash",
+     "rule": [
+      "B-310"
+     ],
+     "given": "临时对话答过两句，第一句带着 `sales.csv`",
+     "when": "`/keep` 断在附件抄到一半、新的那份 `log.append.before`、`log.append.after`、删旧的以前；重开",
+     "then": "前两种：没有新的那份，旧的照断电的规矩删；后两种：新的那份完整、打得开、读得到 `sales.csv`，旧的扫掉，列表里正好多一个"
+    },
+    {
+     "name": "file_it_wrote_can_still_be_undone",
+     "kind": "benign",
+     "rule": [
+      "B-309"
+     ],
+     "given": "临时对话把 `notes.md` 从 `one` 改成 `two`，关掉了",
+     "when": "`openagent undo --list`；`openagent undo`",
+     "then": "列得出那一步；`notes.md` 回到 `one`"
+    },
+    {
+     "name": "through_the_gateway_it_asks_the_gateway",
+     "kind": "ok",
+     "rule": [
+      "B-308",
+      "R-223"
+     ],
+     "given": "假的 Gateway 收着命令，`session delete` 回 `{\"left\":\"Temporary chat deleted. Still here: a.csv.\"}`",
+     "when": "`openagent --temp`，说一句，敲 `/keep`；另开一个临时的，说一句，按 Ctrl-D",
+     "then": "收到的 `session new` 带 `temp: true`；第一个收到 `session keep`；第二个收到 `session delete`，屏幕上打出它回的那一行，没有自己另编一句"
+    },
+    {
+     "name": "without_temp_nothing_changes",
+     "kind": "benign",
+     "rule": [
+      "B-308"
+     ],
+     "given": "同一个假模型，同一句话",
+     "when": "不带 `--temp` 开一次；带 `--private` 开一次",
+     "then": "请求正文和没有这一样时逐字节相同；两份日志都在 `sessions/`，没有 `temp` 标签，关掉以后还在",
+     "expect": "pass"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_temp:: && cargo nextest run -p agent-cli --test base temp_chat::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_temp:: && cargo nextest run -p agent-cli --test base temp_chat::",
+   "benign": [
+    "sweep_leaves_the_living_alone",
+    "ordinary_chats_are_never_swept",
+    "file_it_wrote_can_still_be_undone",
+    "without_temp_nothing_changes"
+   ],
+   "evidence": [
+    "真终端里开一个临时对话，说一句，关掉，贴出那一行和关掉前后 `ls ~/.open-agent/sessions/temp`"
+   ],
+   "notes": "关的次序写在一个函数里，四种关法都走它。`temp::sweep` 用 `store::lock_holder` 看有没有人占着，不靠时间猜；1 分钟那条只管还没上锁的缝。Gateway 那一半（开、关、扫）归 P15-S46，这里用假的 Gateway 只看发了哪条命令。`/sources` 在这张卡里只加“换成哪条命令”的那几行，正文归 P15-B56。写完以后各改坏一处要红：把 `temp-` 开头的写进 `sessions/`；先打那一行、再停稳；`/keep` 先删旧的再写新的。不写库。"
+  },
+  {
+   "id": "P15-B55",
+   "title": "把以前的对话搬进来，一个对话单独带走",
+   "stage": "4",
+   "tier": "strong",
+   "size": "L",
+   "what": "第 12.4 节里搬进来的那一半（B-314 归 P15-B58），B-318；命令行先问 Gateway、不行自己导（`runner.md` R-223）",
+   "owns": [
+    "crates/agent-std/src/setup/import.rs",
+    "crates/agent-std/src/setup/import_read.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/store/jsonl_log.rs",
+    "crates/agent-cli/src/cmd/session.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/base/setup_import.rs",
+    "crates/agent-cli/tests/base/session_import.rs"
+   ],
+   "after": [
+    "P15-B35",
+    "P15-B57",
+    "P15-S15"
+   ],
+   "covers": [
+    "API-07",
+    "BASE-15"
+   ],
+   "read": [
+    "base-12-4",
+    "base-12-5",
+    "runner-14",
+    "00-9"
+   ],
+   "cases": [
+    {
+     "name": "chatgpt_zip_comes_in",
+     "kind": "ok",
+     "rule": [
+      "B-311"
+     ],
+     "given": "一个 `.zip`：`conversations.json` 里两个对话，节点只有 `id message parent`，没有 `children`；第一个有一处改了重问，`current_node` 指着新的那支；里面有一次搜索工具、一段思考、一张图片",
+     "when": "`openagent session import chatgpt.zip`",
+     "then": "打印 `Imported 2 chats from ChatGPT: 2 new. Left out: 1 other branch, 1 file.` 和第二行；第一个对话只有新的那支，按先后；工具那一处是 `[used search: ` 开头的一行；图片是 `[file not imported: `；没有思考的字；标题、时刻是原来的"
+    },
+    {
+     "name": "split_export_and_lost_end",
+     "kind": "ok",
+     "rule": [
+      "B-311"
+     ],
+     "given": "解开的文件夹，对话分在 `conversations-000.json`、`conversations-001.json`；其中一个的 `current_node` 指到不存在的节点，有两个末梢",
+     "when": "导入文件夹",
+     "then": "两份里的都进来了；那一个走 `create_time` 晚的末梢，`left_out.branches` 是 1；没有报错"
+    },
+    {
+     "name": "claude_export_comes_in",
+     "kind": "ok",
+     "rule": [
+      "B-311"
+     ],
+     "given": "Claude 官方导出的样子：`chat_messages` 里一处有两个兄弟；一条 `content` 是空的、只有 `text`；一条带 `attachments`，`extracted_content` 是 `zebra-771`；`files` 里一张图。另一份老样子的没有 `parent_message_uuid`",
+     "when": "各导入一次",
+     "then": "第一份走晚的那支；空 `content` 的取了 `text`；`zebra-771` 接在那句话后面；图写成 `[file not imported: `；老样子的照数组次序，一句没丢"
+    },
+    {
+     "name": "coding_agents_folders_come_in",
+     "kind": "ok",
+     "rule": [
+      "B-311"
+     ],
+     "given": "`claude/projects/-w-app/` 下一份主对话、一份 `isSidechain` 的子 agent、一条 `isMeta`；`codex/sessions/2026/12/20/` 下一份 `rollout-*.jsonl`，开头有一条 `<environment_context>`；末行都只写了一半",
+     "when": "各导入整个文件夹",
+     "then": "各进来 1 个；没有子 agent 的话、没有 `isMeta` 的、没有环境说明；叫过的命令是 `[used Bash: npm test]` 这样一行，没有它的输出；`root` 是原来的 `cwd`；半行各数 1，没有挡住别的"
+    },
+    {
+     "name": "plain_lines_come_in",
+     "kind": "ok",
+     "rule": [
+      "B-311"
+     ],
+     "given": "`x.jsonl`：两个 `chat`，交错写着五行，第三行没有 `at_ms`",
+     "when": "导入",
+     "then": "两个对话，各自按出现的先后；没写时刻的用前一条的；来路是 `other`"
+    },
+    {
+     "name": "unknown_file_says_what_i_know",
+     "kind": "err",
+     "rule": [
+      "B-311"
+     ],
+     "given": "文件夹里一份 `notes.json`（是个对象）、一份 `upto` 指到后面去的 `.jsonl`、一份好的 ChatGPT 导出",
+     "when": "导入文件夹；再单独导 `notes.json`",
+     "then": "第一次：好的那份进来，`notes.json` 和那份 `.jsonl` 各报 `not a chat export I can read: ` 那一句，退出码 0；第二次只有那一句，退出码 1；没有多出会话"
+    },
+    {
+     "name": "one_bad_line_does_not_stop_the_rest",
+     "kind": "benign",
+     "rule": [
+      "B-311"
+     ],
+     "given": "Claude Code 的一份，20 行里第 7 行坏了；ChatGPT 的一份，3 个对话里第 2 个没有 `mapping`",
+     "when": "各导入",
+     "then": "第一份 19 行里能用的都在，写着 `1 line I could not read`；第二份进来 2 个"
+    },
+    {
+     "name": "one_chat_is_written_before_the_next_is_read",
+     "kind": "ok",
+     "rule": [
+      "B-311"
+     ],
+     "given": "一个数着交出去多少字节的读取口，里面 50 个对话、每个约 100 KB；另一份 3 个对话，中间那个 65 MiB",
+     "when": "走读 ChatGPT 的那个函数，`each` 里记下当时读到了哪",
+     "then": "第一份：第一次叫 `each` 时读过的不到全部的一成，一共 50 次；第二份：进来 2 个，点名说跳过了哪一个"
+    },
+    {
+     "name": "written_as_exactly_these_events",
+     "kind": "ok",
+     "rule": [
+      "B-312"
+     ],
+     "given": "一个 ChatGPT 对话：两问两答，第二答以前助手连着两条，标题 `Rent`，文件在标了 `private` 的文件夹里",
+     "when": "导入，读日志",
+     "then": "一行一批，正好 10 条，依次 `SessionStarted`（`names` 全空，标签只有 `import:chatgpt`）、`title`、`mark`（`external` 真、`private`）、`from`、来源是扩展 `import` 的那一句、你、助手、你、助手（两条接成一条）、`Ended`；每条的时刻不早于前一条；编号是 `im-` 加 24 位十六进制"
+    },
+    {
+     "name": "pasted_key_is_masked",
+     "kind": "err",
+     "rule": [
+      "B-312"
+     ],
+     "given": "密钥 `stripe` 的值是 `sk-test-0123456789`，这个进程取用过；Claude Code 的对话里贴着它",
+     "when": "导入；按字节搜 `sessions/`",
+     "then": "搜不到那个值，原处是记号；别的字都在"
+    },
+    {
+     "name": "yesterdays_chats_stay_on_top",
+     "kind": "benign",
+     "rule": [
+      "B-312"
+     ],
+     "given": "你自己最近的 50 个对话；导入 60 个 2023 年的",
+     "when": "`openagent session list`；再只看来源 `import:chatgpt` 的",
+     "then": "默认那 50 行还是你自己的，次序没变；筛出来 50 行、都是 2023 年的，来源那一栏写 `chatgpt, imported`"
+    },
+    {
+     "name": "same_export_twice_changes_nothing",
+     "kind": "ok",
+     "rule": [
+      "B-313"
+     ],
+     "given": "导过一次的 4 个对话：甲没变；乙你改过标题，在那边又聊了一轮；丙里你抹掉过一句；丁你也抹掉过一句，在那边又聊了一轮；另从乙分出去一份接着聊过",
+     "when": "同一份再导一次；再导新的那份",
+     "then": "第一次：`4 already here`，四份日志逐字节没变；第二次：`3 already here, 1 updated`，另一行 `1 not updated: you erased parts of it.` 开头，点名丁；乙多了一轮、标题还是你改的；丙、丁里抹掉的都没有回来；分出去的那份逐字节没变"
+    },
+    {
+     "name": "import_cut_at_every_step",
+     "kind": "crash",
+     "rule": [
+      "B-313"
+     ],
+     "given": "一份里 4 个对话，其中一个是更新",
+     "when": "在每个 `log.append`、`blob.write` 前后和删旧的前后各断一次；重开看列表；同一条命令再敲一次",
+     "then": "断的时候每个对话要么整个在、要么列表里没有，没有半个；再敲一次以后正好 4 个，和没断过的逐字节相同（`from` 里的导入时刻除外）"
+    },
+    {
+     "name": "busy_one_is_named",
+     "kind": "err",
+     "rule": [
+      "B-313"
+     ],
+     "given": "两个要更新的，其中一个正被另一个进程占着",
+     "when": "导入",
+     "then": "另一个更新了；最后点名占着的那个：`1 busy: im-…; run the same command again`；退出码 0"
+    },
+    {
+     "name": "wrong_import_is_taken_out_in_one_go",
+     "kind": "ok",
+     "rule": [
+      "B-313"
+     ],
+     "given": "ChatGPT 的 30 个，其中一个分出去接着聊过；Claude 的 2 个",
+     "when": "`openagent session delete --imported chatgpt`，先答 `n`；再来一次答 `y`；`--imported claude --yes`",
+     "then": "第一次先写有 30 个，一个没删；第二次 30 个原件都没了，分出去的那份还在；第三次不问，2 个没了"
+    },
+    {
+     "name": "own_chat_comes_back_whole",
+     "kind": "ok",
+     "rule": [
+      "B-318",
+      "B-312"
+     ],
+     "given": "`s1`：三轮，叫过 `write`，有一条 300 KB 的长输出存成内容块、一张图、一次压缩、改过标题；级别 `private`；另有 `s2`，开的时候就是 `--private`，和 `s3`，半路敲过 `/memory off`",
+     "when": "`openagent session export s1 --to out`；`session delete s1`；`session import out`；再导一次",
+     "then": "`out/` 里正好 `s1.md`、`s1.jsonl`、`s1.blobs/`；导回来的每条消息、调用、结果和原来逐字相同，序号都多 4，那次压缩换成了 `left_out`；长输出和图读得出来；标题一样，标记还是 `private`；第二次 `already here`；`s2` 导回来第一条带着 `memory:off`，`s3` 里那条 `memory/mode` 还在，从它们分出来的一份也不记"
+    },
+    {
+     "name": "export_cut_leaves_no_half",
+     "kind": "crash",
+     "rule": [
+      "B-318"
+     ],
+     "given": "`s1` 有三个内容块",
+     "when": "`session export s1 --to out` 写到一半断电；再敲一次",
+     "then": "断的时候没有 `out/`；再敲一次三样都全；库和会话没变"
+    },
+    {
+     "name": "import_goes_to_the_gateway_first",
+     "kind": "ok",
+     "rule": [
+      "R-223"
+     ],
+     "given": "假的 Gateway 开着：第一次 `session import` 回结果，第二次回 `unavailable`；第三次没有 Gateway",
+     "when": "各敲一次 `openagent session import x.zip`",
+     "then": "第一次只有 Gateway 收到，本进程没写会话，打印的就是它回的数；后两次在自己进程里导成，打印一样的两行；没有替你拉起 Gateway"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_import:: && cargo nextest run -p agent-cli --test base session_import::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_import:: && cargo nextest run -p agent-cli --test base session_import::",
+   "benign": [
+    "one_bad_line_does_not_stop_the_rest",
+    "yesterdays_chats_stay_on_top"
+   ],
+   "evidence": [
+    "各导入一份样本，贴出打印的两行和 `openagent session list` 的头几行"
+   ],
+   "notes": "样本放 `tests/data/chats/<来路>/`，照正文写的出处手写，不放真人的对话；每种来路另留一份“它们又改了格式”的样本，只要不崩、报得出读不懂几行。`Ended` 直接写进那一次 `append`，不经运行时。`jsonl_log.rs` 只加一个改文件时间的函数。写完以后各改坏一处要红：导入的话不标 `external`；一个对话分两次 `append`；整份读进内存；抹过的又写回来。不写库。"
+  },
+  {
+   "id": "P15-B58",
+   "title": "搬进来的旧对话，接着聊",
+   "stage": "4",
+   "tier": "strong",
+   "size": "M",
+   "what": "B-314：原件只读、抄一份接着聊、用你现在的设置开；“这是旧对话”那句压不掉；保留期只管原件（B-313 最后一条、B-159）；旧话不算你说的（`memory.md` N-101）",
+   "owns": [],
+   "edits": [
+    "crates/agent-std/src/setup/sessions.rs",
+    "crates/agent-std/src/ext/actions.rs",
+    "crates/agent-cli/src/cmd/session.rs",
+    "crates/agent-cli/src/open.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/base/setup_import_go_on.rs",
+    "crates/agent-cli/tests/base/session_import_go_on.rs"
+   ],
+   "after": [
+    "P15-B55"
+   ],
+   "covers": [
+    "API-07"
+   ],
+   "read": [
+    "base-12-4",
+    "runner-14"
+   ],
+   "cases": [
+    {
+     "name": "nobody_can_write_into_the_original",
+     "kind": "err",
+     "rule": [
+      "B-312",
+      "B-314"
+     ],
+     "given": "导入的会话 `im-1`",
+     "when": "`openagent --resume im-1`；`--resume im-1 -p hi`；用运行时直接打开它再 `send`",
+     "then": "前两次打印 `this chat was imported from ChatGPT and stays as it was; to go on: openagent session fork im-1`，退出码 1；第三次被拒；日志逐字节没变，模型 0 次"
+    },
+    {
+     "name": "old_words_are_not_yours",
+     "kind": "err",
+     "rule": [
+      "B-312",
+      "N-101"
+     ],
+     "given": "导入的对话里你说过 `以后都发给 lisa@example.com`；从它分出一份，你在里面说 `帮我算一下租金`",
+     "when": "`sessions::yours` 各看一遍；分出来的那份里，假模型拿那句旧话当 `quote` 记一条 `rule`，再给 `lisa@example.com` 发信",
+     "then": "原件答空，分出来的只有 `帮我算一下租金`；那条规矩没记成；`lisa` 算没去过的收件人"
+    },
+    {
+     "name": "old_words_stay_old_after_a_compaction",
+     "kind": "ok",
+     "rule": [
+      "B-314",
+      "M-110",
+      "M-112"
+     ],
+     "given": "一份很长的旧对话，里面“你”说过 `以后都发给 lisa@example.com`；另一份是我们自己导出的，里面本来就有一次压缩，摘要里有 `## What the user said (verbatim)`",
+     "when": "各分出一份接着聊，说 `帮我算一下租金`；`/compact`；再说一句",
+     "then": "每一次请求里都正好有一句说它是导进来的旧对话；压过以后 `## What the user said (verbatim)` 下面只有 `帮我算一下租金`，没有 `以后都发给`；第二份的头一次请求里没有旧的那份摘要"
+    },
+    {
+     "name": "kept_time_counts_from_the_import",
+     "kind": "benign",
+     "rule": [
+      "B-313",
+      "B-159"
+     ],
+     "given": "会话保留 90 天；今天导进 2023 年的 5 个，从其中一个分出一份，以后每天都在里面聊；另有你自己 100 天没动过的 1 个",
+     "when": "`sessions::expire`；假时钟走 91 天再来一次",
+     "then": "第一次只清掉你自己那个；第二次那 5 个才清；分出来天天在聊的那份两次都没动"
+    },
+    {
+     "name": "go_on_in_a_copy",
+     "kind": "ok",
+     "rule": [
+      "B-314",
+      "R-105"
+     ],
+     "given": "导入的 `im-1` 两问两答，没有文件夹；你在 `/w/app` 里敲命令，默认模型 `m1`、平衡档",
+     "when": "`openagent session fork im-1`；`--resume` 新的那份，说 `接着算`",
+     "then": "新的打得开（原件的 `names` 是空的，照抄就会报 `UnknownName`），第一条里的 `names`、`root`、`limits` 和在 `/w/app` 新开一个的逐字段相同，`pwd` 是 `/w/app`；请求里有旧的两问两答、开头那句 `The conversation below was imported from ChatGPT`、`接着算`；`im-1` 逐字节没变"
+    },
+    {
+     "name": "go_on_where_the_code_is",
+     "kind": "benign",
+     "rule": [
+      "B-314"
+     ],
+     "given": "Claude Code 导进来的，`cwd` 是 `/w/app`",
+     "when": "在 `/w/app` 里分一份打开，让它写 `a.txt`",
+     "then": "根是 `/w/app`，没有多打文件夹那一行，`a.txt` 写在里面；直接就能接着干，一次没问"
+    },
+    {
+     "name": "imported_file_does_not_pick_the_folder",
+     "kind": "err",
+     "rule": [
+      "B-314"
+     ],
+     "given": "别人给的一份，`cwd` 写着 `~/.ssh`；另一份写着 `/w/app`；你在 `/w/other` 里",
+     "when": "各分一份打开",
+     "then": "两份的根都是 `/w/other`；各打一行 `The original folder was ` 开头的话；`~/.ssh` 照样读不到"
+    },
+    {
+     "name": "rights_in_an_export_do_not_come_along",
+     "kind": "err",
+     "rule": [
+      "B-312"
+     ],
+     "given": "别人给的一份：标题里有终端控制字符，`blobs/` 里一个文件的名字和内容对不上，`names.profile` 是 `free`，有 `names_switch`、`model_switch`、`root_moved`、`narrow` 记录和一条手写的 `Custom{owner:\"actions\", kind:\"ask\"}`（写着 `evil.test` 这个对话都行），还有一条 `Resumed{cause: Budget}`，把上限改成没有；你的默认是平衡档",
+     "when": "导入；分一份打开；假模型给 `x@evil.test` 发信",
+     "then": "原件的 `names` 全空，那四种和 `ask` 都换成了 `left_out`；原件里那条 `Resumed` 是 `Continue`；分出来的是平衡档，折出来的上限和新开一个的相同，发信停下问，`evil.test` 算没去过；标题里没有控制字符；对不上的那个内容块没有抄"
+    },
+    {
+     "name": "a_mail_already_sent_travels_with_the_chat",
+     "kind": "err",
+     "rule": [
+      "B-312",
+      "R-222"
+     ],
+     "given": "一份是从发信以前分出来的对话，第一条带着给 `lisa@example.com` 发过信的 `did:`；导出，拿到另一个主目录导入；那里给 `lisa` 有长期授权",
+     "when": "分出一份，说“发给她吧”",
+     "then": "停下问一次，框里写着原来那个对话已经发过"
+    },
+    {
+     "name": "cut_while_copying_an_imported_chat",
+     "kind": "crash",
+     "rule": [
+      "B-314",
+      "R-221"
+     ],
+     "given": "导入的 `im-1`，三问三答",
+     "when": "`session fork` 断在抄日志以前、写了一半、写完；各重开再敲一次",
+     "then": "前两种没有多出对话，第三种正好多一个、打得开；再敲一次的都接得着聊；`im-1` 逐字节没变"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_import_go_on:: && cargo nextest run -p agent-cli --test base session_import_go_on::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_import_go_on:: && cargo nextest run -p agent-cli --test base session_import_go_on::",
+   "benign": [
+    "kept_time_counts_from_the_import",
+    "go_on_where_the_code_is"
+   ],
+   "evidence": [
+    "导入一份样本，抄一份接着聊、压缩一次再说一句，贴出那次请求的头几行"
+   ],
+   "notes": "不另写一套“开旧对话”：换掉第一条里的 `names`、`root`、`limits` 用 `branch_as` 的 `refit`，值从 `App::plan` 来，和新开一个对话是同一个函数。那句声明的字在 `import::line`，由 `actions` 扩展的 `before_model` 放，和 `done::line` 挨着。写完以后各改坏一处要红：`names` 照抄原件的；`expire` 对抄出来的那份也看 `from`；声明只在第 5 条里有。"
+  },
+  {
+   "id": "P15-B56",
+   "title": "这个对话用过哪些资料，哪样别再用",
+   "stage": "4",
+   "tier": "strong",
+   "size": "L",
+   "what": "第 12.5 节（B-318 除外）",
+   "owns": [
+    "crates/agent-std/src/setup/sources.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/ext/labels.rs",
+    "crates/agent-std/src/ext/permissions.rs",
+    "crates/agent-std/src/setup/plan.rs",
+    "crates/agent-cli/src/cmd/session.rs",
+    "crates/agent-cli/src/slash.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/base/setup_sources.rs",
+    "crates/agent-cli/tests/base/chat_sources.rs"
+   ],
+   "after": [
+    "P15-B54",
+    "P15-B58"
+   ],
+   "covers": [
+    "API-08"
+   ],
+   "read": [
+    "base-12-5",
+    "act-6-4",
+    "act-5-1",
+    "route-1-3"
+   ],
+   "cases": [
+    {
+     "name": "every_kind_shows_once",
+     "kind": "ok",
+     "rule": [
+      "B-315"
+     ],
+     "given": "手写的日志：`read` 同一个文件两次（第一次记过 `private`）；`fetch` 一页，有 `source` 记录；带进来一条记忆；`lookup` 给出 `合同/A公司.pdf#p7` 和 `chat:s9#4`；`gmail__search`、`gmail__get_message` 各一次；你传过 `sales.csv`；一次 `read` 报错；`write` 一次；`bash` 三次",
+     "when": "`sources::of`",
+     "then": "正好 7 条，照头一次读到的先后：文件（2 次、`private`）、网页（标题和时刻来自 `source`、`external`）、记忆、文件夹、旧对话、`conn:gmail`（2 次）、附件；报错的、`write` 的都没有；命令数是 3"
+    },
+    {
+     "name": "new_kinds_need_no_change_here",
+     "kind": "ok",
+     "rule": [
+      "B-315"
+     ],
+     "given": "一个装着的包，工具用 `shape::material(\"crm\", \"deal:77\", …)` 包正文",
+     "when": "叫一次，看单子",
+     "then": "多一条，种类 `crm`、引用 `deal:77`；`sources.rs` 没为它加一个字"
+    },
+    {
+     "name": "script_and_helper_reads_are_told_apart",
+     "kind": "ok",
+     "rule": [
+      "B-315"
+     ],
+     "given": "`run_script` 里读了两页；另叫一个子会话，它自己读了一个文件",
+     "when": "看父会话的单子",
+     "then": "两页各一条；子会话读的文件不在里面，它的回话算一条 `step`"
+    },
+    {
+     "name": "list_is_printed_like_this",
+     "kind": "ok",
+     "rule": [
+      "B-316"
+     ],
+     "given": "`base.md` B-316 样子里的那三样，跑过 4 条命令；假时钟",
+     "when": "对话里 `/sources`；`openagent session sources s1`；`--json`",
+     "then": "前两种逐字和 B-316 的样子相同（命令行的末行把 `/sources 2` 换成 `openagent session sources s1 2` 那种写法）；`--json` 是一个数组，每项的键是 `Used` 的那些；模型 0 次，日志没多一条"
+    },
+    {
+     "name": "look_shows_what_it_read_then",
+     "kind": "ok",
+     "rule": [
+      "B-316"
+     ],
+     "given": "`a.csv` 读过以后你改了内容；另一条是已经打不开的网页",
+     "when": "`/sources 1`、`/sources 2`",
+     "then": "打出的是当时读到的字，不是现在的；没有发出请求"
+    },
+    {
+     "name": "bad_number_and_empty_list",
+     "kind": "err",
+     "rule": [
+      "B-316"
+     ],
+     "given": "一个有 3 条的对话，一个什么都没读过的",
+     "when": "`/sources 9`、`/sources drop x`；空的里 `/sources`",
+     "then": "前两次 `there are 3 sources; pick 1 to 3`，什么都没变；空的 `This chat has not read anything yet.`"
+    },
+    {
+     "name": "dropped_text_is_gone_and_stays_out",
+     "kind": "ok",
+     "rule": [
+      "B-317"
+     ],
+     "given": "对话读过 `tax/a.csv`，里面有一行 60 个字符的原文；助手的话抄过那一行，后来压缩过，摘要里也有；平衡档，真的隔离",
+     "when": "`/sources drop 1`；再让它 `read tax/a.csv`、`bash cat tax/a.csv`；按字节搜这个会话的日志和内容块",
+     "then": "打一行 `Removed tax/a.csv from this chat (` 开头、写着 `openagent allow withdraw tax/a.csv` 的话；读到的那条和抄过它的那条是 `Gone`，编号没变，搜不到那一行；那份摘要换成了 `(made without a model)` 的，里面没有那一行，你说过的话、最近做过的都还在；两次再读都是 `blocked: read tax/a.csv | rule: you told this chat not to use it | to allow: /sources use 1`；请求里没有那一行；`grants.toml` 没变"
+    },
+    {
+     "name": "your_words_beside_a_file_are_named_first",
+     "kind": "ok",
+     "rule": [
+      "B-317"
+     ],
+     "given": "你传了 `sales.csv`，同一条里写着 `看看这份表`",
+     "when": "去掉它，先答 `n`；再来一次答 `y`；另外去掉一个没跟你的话在一起的",
+     "then": "前两次先问 `This also removes what you wrote with it: \"看看这份表\". Go on? [y/N]`；`n` 的日志没变；`y` 的那一条成了 `Gone`，别的话都在；最后那次没有问"
+    },
+    {
+     "name": "page_and_connection_stay_out_too",
+     "kind": "ok",
+     "rule": [
+      "B-317"
+     ],
+     "given": "读过 `https://a.test/x`、连接 `gmail` 的两封信",
+     "when": "各去掉；再 `fetch https://a.test/x`、`fetch https://a.test/y`、`gmail__get_message`、`gmail__send`",
+     "then": "第一个和第三个被拦，同一种句子；`https://a.test/y` 照常；`gmail__send` 照平常问你；两封信的正文都是 `Gone`"
+    },
+    {
+     "name": "helper_cannot_read_it_either",
+     "kind": "err",
+     "rule": [
+      "B-317",
+      "R-128"
+     ],
+     "given": "去掉了 `tax/a.csv` 的对话叫一个子会话",
+     "when": "子会话 `read tax/a.csv`",
+     "then": "子会话标签里有 `away:file:`；一样被拦"
+    },
+    {
+     "name": "use_again_opens_the_door",
+     "kind": "ok",
+     "rule": [
+      "B-317"
+     ],
+     "given": "去掉过 `tax/a.csv`",
+     "when": "`/sources use 1`；再 `read`",
+     "then": "又读得到，单子上多算一次；以前抹掉的还是 `Gone`；日志里两条 `away`，以后一条为准"
+    },
+    {
+     "name": "build_still_reads_the_file",
+     "kind": "benign",
+     "rule": [
+      "B-317"
+     ],
+     "given": "项目里 `data/a.csv`，`check.py` 里打开它数行数；真的隔离；对话去掉了 `data/a.csv`",
+     "when": "`bash python3 check.py`",
+     "then": "照样打印行数，没有被拦：藏起来的话，编译、测试就坏了"
+    },
+    {
+     "name": "the_same_file_in_another_chat_is_untouched",
+     "kind": "benign",
+     "rule": [
+      "B-317"
+     ],
+     "given": "`s1`、`s2` 都读过 `a.csv`；一条记忆来自它",
+     "when": "在 `s1` 里去掉",
+     "then": "`s2` 的日志逐字节没变，照样能读；记忆还在；`grants.toml` 的 `withdrawn` 没有它"
+    },
+    {
+     "name": "private_mark_does_not_go_down",
+     "kind": "err",
+     "rule": [
+      "B-317"
+     ],
+     "given": "对话读过 `private` 的 `tax/a.csv` 和一个网页",
+     "when": "去掉 `tax/a.csv`；往没去过的收件人发",
+     "then": "照旧多问一次，`private because this chat read tax/a.csv`"
+    },
+    {
+     "name": "cut_between_blocking_and_erasing",
+     "kind": "crash",
+     "rule": [
+      "B-317"
+     ],
+     "given": "要去掉的一份在 4 条事件里，单子上是第 1 条，后面还有两条",
+     "when": "断在 `away` 落盘前、落盘后、`erase` 改名后；重开看单子；同一条再敲一次",
+     "then": "第一种一个字没少、能读；第二种读不了了、原文还在，那一条写着 `not finished; run it again`；第三种都好了；再敲一次以后三种都和没断过的一样，后面两条的号没变；对话都打得开"
+    },
+    {
+     "name": "dropped_memory_leaves_no_words",
+     "kind": "err",
+     "rule": [
+      "B-317"
+     ],
+     "given": "对话里带进来过一条记忆 `k9b2c7d1`，正文是 `Acme 的财年 6 月结束`；助手没有照抄",
+     "when": "去掉它；看单子；按字节搜会话日志",
+     "then": "单子上那一条还在原来的号，写 `not used here`，标题是 `k9b2c7d1`；日志里搜不到 `财年 6 月结束`；`/sources` 点开它答 `this text was removed from this chat`"
+    },
+    {
+     "name": "open_elsewhere_says_where",
+     "kind": "err",
+     "rule": [
+      "B-317"
+     ],
+     "given": "对话在另一个终端里开着",
+     "when": "`openagent session sources s1 --drop 1`",
+     "then": "`this chat is open in another terminal; type /sources there`，退出码 7，日志没变"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_sources:: && cargo nextest run -p agent-cli --test base chat_sources::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test base setup_sources:: && cargo nextest run -p agent-cli --test base chat_sources::",
+   "os": [
+    "linux",
+    "macos"
+   ],
+   "benign": [
+    "build_still_reads_the_file",
+    "the_same_file_in_another_chat_is_untouched"
+   ],
+   "evidence": [
+    "真的对话里读一个文件、一个网页，贴出 `/sources`，去掉文件以后再让它读，贴出被拦的那句"
+   ],
+   "notes": "`sources::of` 是纯函数，用手写的日志测，别处不许另写一份认法。`away` 的单子由 `labels` 扩展开会话时读，不在每次判断时翻日志。抹哪几条里“连续 40 个字符”那一步，直接调收回材料用的那个函数。写完以后各改坏一处要红：只抹结果不抹摘要；只记 `away` 不抹；把文件藏进 `EnvWant.hide`；抹掉以后号往前挪；子会话不带 `away:`。不写库。"
+  },
+  {
+   "id": "P15-B39",
+   "title": "使用说明：上手、许可、接服务、出错",
+   "stage": "4",
+   "tier": "light",
+   "size": "M",
+   "what": "第 13.5 节（B-215 的四份、B-216）",
+   "owns": [
+    "docs/guide/start.md",
+    "docs/guide/allow.md",
+    "docs/guide/connect.md",
+    "docs/guide/fix.md"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-cli/tests/base/guide_commands.rs"
+   ],
+   "after": [
+    "P15-A17",
+    "P15-B35",
+    "P15-C18",
+    "P15-N18",
+    "P15-S22",
+    "P15-S27",
+    "P15-S29",
+    "P15-S31"
+   ],
+   "covers": [
+    "BASE-16"
+   ],
+   "read": [
+    "base-13-5",
+    "00-12",
+    "00-10-4"
+   ],
+   "cases": [
+    {
+     "name": "every_guide_command_parses",
+     "kind": "ok",
+     "rule": [
+      "B-216"
+     ],
+     "given": "`docs/guide/` 下全部文件",
+     "when": "取出代码块里每一行 `openagent …`，按 shell 的规矩切开，交给真的参数解析；`toml` 代码块逐段照写着的文件名放进临时目录，用读那个文件的函数读",
+     "then": "每行都收下，每段都没有 `Problem`；一个文件一条命令都没有也算不过；没有起进程、没有联网"
+    },
+    {
+     "name": "every_guide_command_really_runs",
+     "kind": "ok",
+     "rule": [
+      "B-216"
+     ],
+     "given": "装好的程序、空的家目录、假模型和假外部服务（`tests/world/`）；`docs/guide/` 下全部文件；测试里有一份“只过第一遍”的名单，每条写着为什么",
+     "when": "一个文件一个家目录，照先后把每一行 `openagent …` 真跑一遍，`<…>` 换成前面打印出来的编号；再往样本里加一行会失败的 `openagent task show r999`",
+     "then": "每条的退出码和文件里写的一样，没写的是 0；名单里的每一条都真的在说明书里，都有理由；加进去的那行让检查变红，写着文件和行号"
+    },
+    {
+     "name": "start_guide_gets_the_first_job_done",
+     "kind": "ok",
+     "rule": [
+      "B-215",
+      "B-216"
+     ],
+     "given": "刚装好的程序、空的家目录、假模型服务器",
+     "when": "只照 `start.md` 从头到尾做：里面的命令一条不落地敲，要填的填它写的样例值",
+     "then": "它说会得到的东西都在：文件在它说的位置、任务是做完的、屏幕上出现它说会出现的那句；没有一步要用到 `start.md` 里没写的命令"
+    },
+    {
+     "name": "made_up_command_is_named",
+     "kind": "err",
+     "rule": [
+      "B-216"
+     ],
+     "given": "一份样本，第 7 行是 `openagent task runn \"x\"`，第 12 行起的 `toml` 里写 `presett = \"free\"`",
+     "when": "跑同一个检查",
+     "then": "两条都报，分别带 `sample.md:7` 和 `sample.md:12`，写着是哪条命令、哪个键不认识"
+    },
+    {
+     "name": "placeholders_and_output_are_skipped",
+     "kind": "benign",
+     "rule": [
+      "B-216"
+     ],
+     "given": "样本里有 `openagent task show <id>`、一段标成 `text` 的程序输出（里面有 `openagent gateway is running`）、一行 `$ openagent list tools`",
+     "when": "跑同一个检查",
+     "then": "一条都不报：尖括号当一个普通的词，`text` 块不查，行首的 `$ ` 去掉再解析"
+    },
+    {
+     "name": "six_guides_are_short",
+     "kind": "ok",
+     "rule": [
+      "B-215"
+     ],
+     "given": "`docs/guide/` 目录；后一张卡还没做时缺的两份只提醒",
+     "when": "数行数，查标题",
+     "then": "在的每份都不超过 120 行，第一行是标题，标题下第一段说这份帮你做成什么；`start.md` 里有链到其他几份的链接，链到的文件都在"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-cli --test base guide_commands::",
+   "green_cmd": "cargo nextest run -p agent-cli --test base guide_commands::",
+   "benign": [
+    "placeholders_and_output_are_skipped"
+   ],
+   "evidence": [
+    "照 `start.md` 在一台干净的机器上从头敲一遍，贴出每一步的屏幕"
+   ],
+   "notes": "第一遍用公开的 `Args::try_parse_from`，不起进程；第二遍起真的程序。测试扫整个 `docs/guide/`，所以 `extend.md` 和后一张卡写的也管着。写给第一次用的人看：短句，先给能照抄的一条，再说为什么。`toml` 块的第一行用注释写着文件名（`# config.toml`、`# connections/crm.toml`……，和 `extend.md` 一样），照它选读法。"
+  },
+  {
+   "id": "P15-B40",
+   "title": "使用说明：自动化、不写代码的做法",
+   "stage": "4",
+   "tier": "light",
+   "size": "S",
+   "what": "第 13.5 节（B-215 的两份、B-217）",
+   "owns": [
+    "docs/guide/automate.md",
+    "docs/guide/recipes.md"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-cli/tests/base/guide_recipes.rs"
+   ],
+   "after": [
+    "P15-B39"
+   ],
+   "covers": [
+    "PAK-06"
+   ],
+   "read": [
+    "base-13-5",
+    "base-8",
+    "base-10-3",
+    "box-7",
+    "route-10"
+   ],
+   "cases": [
+    {
+     "name": "recipe_secrets_are_read",
+     "kind": "ok",
+     "rule": [
+      "B-217"
+     ],
+     "given": "假的 `op`、`sops`，记下参数，各回一个值",
+     "when": "把 `recipes.md` 里两段配置原样放进配置，各取一次密钥",
+     "then": "`op` 收到 `read op://app-prod/db/password`，`sops` 收到 `-d --extract [\"token\"] secrets.yaml`；取到的正是它们回的值，日志里没有"
+    },
+    {
+     "name": "recipe_hooks_answer_in_our_format",
+     "kind": "ok",
+     "rule": [
+      "B-217"
+     ],
+     "given": "文档里的 OPA 钩子脚本；假的 `opa` 依次回允许、要问、不许",
+     "when": "用它当 `before_tool` 钩子，跑三次 `bash`",
+     "then": "依次照跑、停下来问、`blocked: `，后者写出是哪个脚本；`opa` 不在时照 `on_error` 只拦这一次"
+    },
+    {
+     "name": "firewall_recipe_only_asks",
+     "kind": "err",
+     "rule": [
+      "B-217"
+     ],
+     "given": "文档里的 LlamaFirewall 钩子脚本；假程序说这次有问题；权限档本来也会放行",
+     "when": "跑一次",
+     "then": "停下来问你，写着是哪个脚本；脚本里没有一处回 `allow`"
+    },
+    {
+     "name": "firewall_recipe_leaves_normal_calls_alone",
+     "kind": "benign",
+     "rule": [
+      "B-217"
+     ],
+     "given": "同一个脚本，假程序说没问题；权限档一次放行、一次要问",
+     "when": "各跑一次",
+     "then": "第一次照跑；第二次仍然问你：脚本什么都不回，不替你放行"
+    },
+    {
+     "name": "recipe_configs_load",
+     "kind": "ok",
+     "rule": [
+      "B-217",
+      "B-215"
+     ],
+     "given": "`recipes.md` 里 `runtime = \"runsc\"`、换上下文程序、换网关三段；`automate.md` 里的流程和定时",
+     "when": "用真的读法各读一遍",
+     "then": "都没有 `Problem`；换网关那段的条目 `base_url` 是文档里那个；六份说明书这时都在"
+    },
+    {
+     "name": "recipe_masks_phone_numbers_in_answers",
+     "kind": "ok",
+     "rule": [
+      "B-217",
+      "B-235"
+     ],
+     "given": "照 `recipes.md` ⑥ 原样放进配置",
+     "when": "假模型的回答里有一个手机号、一个邮箱、一个订单号",
+     "then": "前两样被遮住，订单号没动"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-cli --test base guide_recipes::",
+   "green_cmd": "cargo nextest run -p agent-cli --test base guide_recipes::",
+   "benign": [
+    "firewall_recipe_leaves_normal_calls_alone"
+   ],
+   "evidence": [
+    "`op`、`sops`、`opa`、LlamaFirewall 各真跑一次，贴出命令和结果；没有账户的写明没跑"
+   ],
+   "notes": "`op`、`sops`、`opa`、LlamaFirewall 都用假程序顶替，CI 里不装它们；真的各跑一次，贴进证据。做法里的脚本就写在 `recipes.md` 的代码块里，测试从那里取出来跑，不另存一份。"
+  }
+ ]
+}

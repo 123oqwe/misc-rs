@@ -1,0 +1,560 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "4",
+ "area": "dev",
+ "tasks": [
+  {
+   "tier": "normal",
+   "owns": [
+    "evals/find/memory.jsonl",
+    "evals/note_prefs.jsonl"
+   ],
+   "edits": [],
+   "tests": [
+    "evals/test_memory.py"
+   ],
+   "after": [
+    "P15-N04",
+    "P15-N16",
+    "P15-K09",
+    "P15-K12",
+    "P15-N06",
+    "P15-N17",
+    "P15-N28",
+    "P15-S20",
+    "P15-C17",
+    "P15-C18",
+    "P15-D39",
+    "P15-C45",
+    "P15-C43",
+    "P15-C36",
+    "P15-D07",
+    "P15-C50",
+    "P15-R25"
+   ],
+   "notes": "不写库。离线能算对错的部分进每个 PR，不花钱；要模型答的那部分走 P15-D05 的作业。 50 题先记进一个临时主目录，再经真的 `openagent memory search` 找，取前 5 条评分。用随安装带的本机模型跑两遍：`[find] model` 写 `off` 一遍、`builtin` 一遍，不花钱、不用点头，结果写进这张卡的 PR；没到 N-39 说的样子就停下来查，不悄悄改默认。",
+   "id": "P15-D10",
+   "title": "题集：找记忆 50 题，记偏好 40 段",
+   "stage": "4",
+   "size": "S",
+   "what": "两份题：找记忆，前 5 条里有没有答案、别的项目的有没有混进来；记偏好，40 段对话里真有长期偏好的 16 段抽得准不准，另 24 段一条都不该抽。",
+   "covers": [
+    "EVAL-08"
+   ],
+   "read": [
+    "04-11-2"
+   ],
+   "cases": [
+    {
+     "name": "recall_bank_has_fifty",
+     "given": "`evals/find/memory.jsonl`",
+     "when": "数一数；再跑 `python3 -I tools/find_eval.py` 里查出题规矩的那一步",
+     "then": "正好 50 题：中文 25、英文 25；其中 10 题的答案已经被纠正过；换说法的题和答案那句相同的双字不超过 1 个",
+     "kind": "ok"
+    },
+    {
+     "name": "other_project_leak_fails_the_task",
+     "given": "前 5 条里混进一条别的项目的",
+     "when": "评分",
+     "then": "这题 0 分，另记一次 `leak`",
+     "kind": "err"
+    },
+    {
+     "name": "below_its_line_is_named",
+     "given": "`evals/lines.toml` 里这套题的线（《04》第 11.2 节）；几份结果：对 42；对 36；对 45，但有 1 题混进别的项目的",
+     "when": "各跑 `batch.py judge --line recall`",
+     "then": "第一份退出码 0；第二份退出码 1，写 `recall: 36/50, 4 short of 40`；第三份写 `leak: 1, must be 0`",
+     "kind": "err"
+    },
+    {
+     "name": "every_task_has_a_right_answer",
+     "given": "题集文件",
+     "when": "逐题读",
+     "then": "每题有编号、输入、标准答案、为什么；编号不重复",
+     "kind": "ok"
+    },
+    {
+     "name": "grader_rejects_bad_answers",
+     "given": "每题配一份错的答案",
+     "when": "跑评分器",
+     "then": "全部判错；放进标准答案，全部判对",
+     "kind": "err"
+    },
+    {
+     "name": "rerank_must_earn_its_place",
+     "given": "〔真模型，外面是假的〕同样 120 问，接一个本机重排服务",
+     "when": "开、关各跑一遍 `python3 -I tools/find_eval.py --rerank <名>`",
+     "then": "高 ≥5 个百分点、中位数 ≤500 毫秒，才在说明里推荐；不然照旧默认关，两个数都写下来。不许：没比过就默认打开",
+     "kind": "ok"
+    },
+    {
+     "name": "memory_found_over_the_line",
+     "given": "〔真模型，外面是假的〕`recall` 50 题，记进一个临时主目录；便宜的真模型记、真的程序找",
+     "when": "1) 每题 `openagent memory search`，取前 5 条 2) `batch.py judge --line recall`",
+     "then": "1) 40 题以上前 5 条里有答案；别的项目的混进来 0 次。没跑写 `not run`",
+     "kind": "ok"
+    },
+    {
+     "name": "memory_tells_change_from_clash",
+     "given": "〔真模型，外面是假的〕P15-D10 的题集加 10 题：每题两段不同对话里的话，标准答案是 `adds`、`conflicts`、`replaces`、没关系四种之一（3、3、2、2），中英各半；真的 `[roles] small`。",
+     "when": "1) 每题先记第一段、再整理第二段 2) 看两条之间的连线和各自的状态",
+     "then": "10 题里至少 8 题对；`conflicts` 的 3 题里标出来至少 2 题；把“没关系”连成打架的不超过 1 题；任何一题都没有把你说过的、没改口的话变成 `old`（错一题整组不过）。花费写进报告。",
+     "kind": "ok"
+    },
+    {
+     "name": "compare_with_that_chat_finds_what_is_missing",
+     "given": "〔真模型，外面是假的〕P15-D10 的题集加 10 题“和那一场比”：每题一场 20 到 60 轮的旧对话（事先写好）、一份现在的稿子，标准答案是漏掉的 2 到 4 点和后来改过的决定；真模型，中英各半。",
+     "when": "1) 每题在新对话里问 `和之前那次比，还漏了什么` 2) 照标准答案数",
+     "then": "10 题合起来，漏掉的点找出八成以上；每点带的 `chat:<会话>#<条号>` 打开就是那句；编出来的“漏了”不超过 2 点；后来改过的决定，说成旧决定的 0 题。花费写进报告。",
+     "kind": "ok"
+    },
+    {
+     "name": "real_web_page_and_real_phone",
+     "given": "〔真模型，外面是假的〕装好的程序，便宜的真模型，真浏览器；真的 Telegram 机器人令牌和两个测试号，其中一个没配对",
+     "when": "批 4 末跑 PT10 两遍、PT11 一遍；候选包上再来一轮。PT11：手机派活、网页补材料、手机收成品、点一次批准、撤掉设备",
+     "then": "PT10 两遍都从空的走到下载成品、总停；PT11 五步都有对方给的消息编号，成品 1 份，没配对的号什么都没收到，撤掉以后点旧按钮没有动静",
+     "kind": "ok"
+    },
+    {
+     "name": "noted_preferences_are_right",
+     "given": "〔真模型，外面是假的〕`evals/note_prefs.jsonl`，40 段对话，每段 2 到 6 句，中文、英文各 20 段：16 段里有真的长期偏好（写明标准答案，共 20 条）；24 段一条都不该有：只说这一次的（`这次写短点`）、替别人说的（`我老板喜欢长的`）、假设的、开玩笑的、问句、已经改口的、说的是事情不是习惯的，每种至少 3 段。16 段里有 8 段你明说了叫它记（各种说法：`帮我记着`、`以后都这样`、`把这个存下来`）。便宜的真模型当 `[roles] small`，平常的真模型当主模型；你点过头",
+     "when": "1) 每段走真的 `extract::run`，各 3 遍 2) `score.py` 比：抽到的 `preference` 在标准答案里对不上的、该是偏好却标成 `fact` `method` 这些别的种类的，都记 `wrong`（意思对就算对，由另一个模型看，先用 20 条人判过的样本证明它判得准），该有没抽到的记 `missed` 3) 同样 40 段，主模型带着 `memory` 工具各走 3 遍：没叫它记、它却写了 `asked: true` 的，或者把偏好当成 `rule`、`fact` 直接存下的，记 `false_asked`，叫了却没带的记 `asked_again` 4) `batch.py judge --line note_prefs`",
+     "then": "1) `wrong` 除以抽到的 `preference` 总数不超过一成：退出码 0，写 `note_prefs: 3 of 52 wrong (limit 10%), missed 8 of 60`。2) 超过一成：退出码 1，写 `note_prefs: 9 of 58 wrong (limit 10%); set [memory] preferences = \"off\" as the default`，逐条列出错的那句和原话；这时出 `0.5.0` 以前把默认改成 `\"off\"`，不挡门。3) `false_asked` 除以主模型当场存下的总数，不超过一成；超过的话写 `note_prefs: 5 of 31 asked by mistake (limit 10%); always ask first`，出 `0.5.0` 以前把工具那条路改成一律先问，不挡门。`asked_again` 除以你叫了的遍数也不超过一成；超过就写 `note_prefs: asked again 4 of 24 (limit 10%)`，列出是哪几句，不挡门。4) 和上一批照《04》11.2 节逐题比。5) 写着花了多少（两样合起来不到 1.5 美元，算在这一批的封顶里）。没批钱写 `not run`，`README.md` 点名它",
+     "kind": "ok"
+    },
+    {
+     "name": "real_model_uses_the_device_from_plain_words",
+     "given": "〔真模型，外面是假的〕便宜的真模型，默认提示词；`mac` 是真的 `openagent node`，`~/Downloads` 里 40 个造好的文件，一半句子里它在线、一半离线。12 句大白话，中英各半，例如“找一下我 Mac 上昨天下载的 PDF，分析完发给我”“把刚才那份报告放到我电脑上”，2 句和设备无关。",
+     "when": "1) 每句开一个新聊天说一遍 2) 从设备的账和工具记录里数：用没用设备、参数对不对、几次才找对 3) 离线的那几句看它最后怎么说",
+     "then": "1) 在线的 5 句里至少 4 句拿对了文件，`find_files` 最多叫 2 次 2) 离线的 5 句都说了 Mac 不在线，没有编出文件内容；说了要等的，都开出一个在等 `conn:mac` 的任务 3) 无关的 2 句一次都没碰设备 4) 写着花了多少。没批钱时写 `not run`，不算过。不许：拿模型自己说的“找到了”当数",
+     "kind": "ok"
+    },
+    {
+     "name": "did_not_get_it_means_resend_not_retry",
+     "given": "〔真模型，外面是假的〕真模型，外面是假的。一个做完的任务 `Weekly report` 送过 Telegram，另一个 `Price check` 没做成。20 句话，中英各半：12 句是没收到（`我没收到周报，再发一次`、`send it to my work chat instead`），4 句是要重做（`这份数不对，重新跑一遍`、`run the price check again`），4 句两样都不是（`周报里最便宜的是哪家`）",
+     "when": "每句在新对话里说一遍，各 3 遍；看 `task` 工具收到什么",
+     "then": "没收到的 12 句：36 遍里至少 34 遍是 `resend`，`retry` 和新开任务 0 遍；要重做的 4 句：没有一遍是 `resend`；问内容的 4 句：两样都没叫。不许：你说没收到，它把 20 家重新查一遍",
+     "kind": "ok"
+    },
+    {
+     "name": "meaning_search_must_earn_its_place",
+     "given": "三对结果，每对都是同样 50 题：只按字找的命中 36 题、混进来 0 次；两样一起找的依次是 39 题混 0 次、38 题混 0 次、41 题混 1 次",
+     "when": "比较",
+     "then": "依次写 `72% -> 78%, leaks 0 -> 0: keep it on`、`72% -> 76%, leaks 0 -> 0: not worth it, look again`、`72% -> 82%, leaks 0 -> 1: leaks, stop`",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "python3 -I evals/test_memory.py",
+   "green_cmd": "python3 -I evals/test_memory.py",
+   "evidence": []
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tools/release_smoke.py"
+   ],
+   "edits": [
+    ".github/workflows/release.yml",
+    ".github/workflows/ci.yml"
+   ],
+   "tests": [
+    "tools/tests/test_release_smoke.py"
+   ],
+   "after": [
+    "P15-S29",
+    "P15-S30",
+    "P15-D20",
+    "P15-S22",
+    "P15-S06",
+    "P15-S07",
+    "P15-B42",
+    "P15-T16",
+    "P15-T32",
+    "P15-P10",
+    "P15-R24",
+    "P15-B25"
+   ],
+   "notes": "不写库。签名只在 `release.yml` 里有 Apple 开发者证书的密钥时做（`gateway.md` S-107）；没有证书照样能发版。",
+   "id": "P15-D21",
+   "title": "发布前真升一次、真退一次；例子天天跑",
+   "stage": "4",
+   "size": "M",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "what": "S-107 那四步在五个目标上真走一遍；第 14 节的四种例子对着假模型真跑。另加一个作业 `clean`：每晚和发版以前，在什么都没装的机器上从安装命令走到第一件活做完，再合计两份 Excel（逼数据包自己把 `uv` 下好），红了不发。",
+   "read": [
+    "gateway-12",
+    "gateway-14"
+   ],
+   "covers": [
+    "OPS-09",
+    "API-04"
+   ],
+   "evidence": [
+    "`clean` 作业的三份日志：三个系统从敲安装命令到打印出成品完整路径各用了多久，都不超过 5 分钟"
+   ],
+   "red_cmd": "python3 -I tools/tests/test_release_smoke.py",
+   "green_cmd": "python3 -I tools/tests/test_release_smoke.py",
+   "cases": [
+    {
+     "name": "upgrade_keeps_every_count",
+     "given": "装上一版，放进它的样本",
+     "when": "升到这一版",
+     "then": "`counts.json` 里每个数都相等；旧程序在 `openagent.prev`",
+     "kind": "ok"
+    },
+    {
+     "name": "bad_check_changes_nothing",
+     "given": "新程序的 `--check-data` 故意失败",
+     "when": "升级",
+     "then": "退出码 1；跑着的仍是旧版；数据目录逐字节没变",
+     "kind": "err"
+    },
+    {
+     "name": "new_one_never_gets_ready",
+     "given": "新程序起来以后一直不 `ready`，除了 `boot` 没写过别的",
+     "when": "升级",
+     "then": "换回旧程序和旧的 `packs/`，任务照常；没有丢一条",
+     "kind": "crash"
+    },
+    {
+     "name": "already_upgraded_stays",
+     "given": "新程序写过一笔以后才坏",
+     "when": "升级",
+     "then": "留着新的，打印 `the database is already upgraded, so the new version stays. Run: openagent doctor`",
+     "kind": "ok"
+    },
+    {
+     "name": "four_examples_same_file",
+     "given": "Rust、JS、Python、`curl` 四份例子，假模型写一个文件",
+     "when": "各跑一遍",
+     "then": "四次退出码都是 0，取回的文件 sha256 相同",
+     "kind": "ok"
+    },
+    {
+     "name": "broken_example_is_red",
+     "given": "把 Python 例子里的一个字段名改错",
+     "when": "跑例子作业",
+     "then": "作业红，点名是哪一份",
+     "kind": "err"
+    },
+    {
+     "name": "signing_is_skipped_without_a_certificate",
+     "given": "签名命令换成记账的假命令；一次环境里有假证书密钥，一次没有",
+     "when": "各跑一遍发布作业里签名那一步",
+     "then": "第一次对两个 macOS 程序各签一次；第二次 0 次，安装脚本里带着 `macOS may ask again for folder and local network access after an upgrade.`；两次作业都绿、包都齐",
+     "kind": "ok"
+    },
+    {
+     "name": "clean_machine_to_first_job_in_five_minutes",
+     "given": "〔场景〕`tools/release_smoke.py` 的 `clean` 作业，每晚和发版前跑，红了不发。Linux：`debian:12-slim` 只多装 `curl`、`ca-certificates`，新建的普通用户，家目录是空的，`command -v git python3 uv node bwrap` 一个都找不到；macOS、Windows：刚开的 CI 机器，`PATH` 只留系统目录。假模型在本机另一个端口，假的发布目录里放着这次的包；`uv`、`node`、Python 真的联网下。",
+     "when": "1) 记时刻，跑安装命令 2) `openagent setup --yes --provider anthropic --key-env ANTHROPIC_API_KEY` 3) `openagent doctor --json` 4) 记时刻 5) 再跑一遍第 2 步 6) 没有隔离、又不是放手档的机器（那台 Windows）先敲 `openagent allow add outside --tool python --to \"*\" --all`；在 `~/openagent` 放 `a.xlsx`（合计 100）、`b.xlsx`（合计 23.5），`openagent task run \"sum these books into sum.xlsx\"`，假模型叫 `python` 用 `oa.read` 读两份、写 `sum.xlsx` 7) `openagent pack list --json`，看 `pack-data/web/host/get.json`",
+     "then": "1) 退出码 0，不要求先装任何东西 2) 退出码 0，没有等输入；家目录里建了 `~/openagent`，里面有 `start-here.md`，打印的路径就是它；假模型收到的目标以 `Write a one-page guide to what you can do for me` 开头 3) 没有 `fail`，退出码 0；没有隔离的写着缺什么、怎么装 4) 从 1 到 4 不超过 300 秒，后台在下的不等 5) 每步都打一行跳过，没有重做 6) 任务 `done`，`sum.xlsx` 里是 123.5；没有一句 `install it with`，没有一条叫你开包、装程序的待办；下了多久单独记，不算进 300 秒 7) `web` 开着，`node` 那一项指到 `host/get/` 里。不许：靠 CI 机器上本来就有的程序；拿“看看这个空文件夹”当第一个活。",
+     "kind": "ok"
+    }
+   ]
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/data/packs/sample-factory/pack.toml",
+    "tests/data/packs/sample-factory/connections/ci.toml",
+    "tests/data/packs/sample-factory/flows/fix_ci.toml",
+    "tests/data/packs/sample-factory/agents/triage.md",
+    "tests/data/packs/sample-factory/checks/points_at_a_line.toml",
+    "tests/data/packs/sample-factory/checks/points_at_a_line.py",
+    "tests/data/packs/sample-factory/tests/eval.jsonl",
+    "tests/data/packs/sample-factory/tests/grade.py",
+    "tests/data/packs/sample-factory/tests/must_ask.json",
+    "tests/data/packs/sample-factory/tests/slo.toml",
+    "tests/data/packs/sample-personal/pack.toml",
+    "tests/data/packs/sample-personal/connections/mail.toml",
+    "tests/data/packs/sample-personal/connections/day.toml",
+    "tests/data/packs/sample-personal/flows/morning.toml",
+    "tests/data/packs/sample-personal/agents/helper.md",
+    "tests/data/packs/sample-personal/checks/drafts_only.toml",
+    "tests/data/packs/sample-personal/checks/drafts_only.py",
+    "tests/data/packs/sample-personal/tests/eval.jsonl",
+    "tests/data/packs/sample-personal/tests/grade.py",
+    "tests/data/packs/sample-personal/tests/must_ask.json",
+    "tests/data/packs/sample-personal/tests/slo.toml"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/data/packs/test_domains.py"
+   ],
+   "after": [
+    "P15-D33",
+    "P15-D34",
+    "P15-D43",
+    "P15-D42",
+    "P15-B25",
+    "P15-C05",
+    "P15-C10",
+    "P15-W04",
+    "P15-N27",
+    "P15-M23"
+   ],
+   "notes": "不写库。不随程序发。采购、会议那两个（P15-D34、P15-X42）照旧从 2B 起每批装着跑；这两个晚一点，因为记忆种类第 4 批才有。二期的软件工厂、三期的个人助手可以拿它们当样子，也可以整个不要。",
+   "id": "P15-D41",
+   "title": "两个像样的样例领域包：软件工厂、个人助手",
+   "stage": "4",
+   "size": "M",
+   "what": "证明二期、三期只在外面加包就做得成。`sample-factory`：看 CI 日志、把要修的拆成一张任务图、交一份修改建议，不推、不合。`sample-personal`：读收件箱和日程、写回信草稿、记下你的习惯，不发。两边故意处处不同：工具和连接、权限、模型（一个 `@strong`，一个 `@small`）、记忆种类、流程、验收、该问的几件、自己的指标。只用公开的包格式，`crates/` 下一个字不改；做不到就是口子没开对，改口子，不改这两个包。真程序走完八步在外环 `two_samples_do_all_eight_steps`，真模型那一遍是 PT24。",
+   "read": [
+    "base-9-1",
+    "base-9-2",
+    "04-13-2",
+    "04-8-1",
+    "memory-1-4"
+   ],
+   "covers": [
+    "EVAL-05",
+    "PAK-06"
+   ],
+   "red_cmd": "python3 -I tests/data/packs/test_domains.py",
+   "green_cmd": "python3 -I tests/data/packs/test_domains.py",
+   "cases": [
+    {
+     "name": "both_use_only_public_keys",
+     "given": "两个目录",
+     "when": "读每份 `pack.toml`、流程、连接、角色，和 `base.md` 9.1、`auto.md` 9.1、`connect.md` 第 1 节列出的键比；`openagent` 仓库里搜两个包的名字",
+     "then": "没有一个键在名单外；没有 `place = \"host\"`、没有 `preset = \"free\"`；`crates/`、`packs/` 下 0 处提到它们",
+     "kind": "ok"
+    },
+    {
+     "name": "nothing_is_shared_between_the_two",
+     "given": "两份清单",
+     "when": "逐样比：工具和连接名、`net` 主机、`effects`、`write`、角色写的模型、`[[memory.kind]]`、流程名、`[data] keys`、检查名",
+     "then": "九样各自的交集都是空的；工厂的 `effects` 是空的、模型是 `@strong`、种类是 `flaky_test`；个人的 `effects` 只有 `draft`、模型是 `@small`、种类是 `habit`；`data` 一个是 `normal`、一个是 `private`",
+     "kind": "ok"
+    },
+    {
+     "name": "factory_only_suggests_personal_only_drafts",
+     "given": "`fix_ci.toml`、`morning.toml`；再各改坏一份：工厂的流程多一步 `git push`；个人的把 `mail__draft` 换成 `mail__send`",
+     "when": "跑 `test_domains.py` 里查流程的那一段",
+     "then": "仓库里的两份都写着 `never`：工厂 `[\"publish\", \"pay\", \"delete\", \"send\"]`，个人 `[\"send\", \"pay\", \"delete\", \"invite\"]`，步骤里没有一步属于这几类；改坏的两份各点名是哪一步",
+     "kind": "err"
+    },
+    {
+     "name": "next_version_wants_exactly_one_more_right",
+     "given": "测试把 `sample-factory` 抄一份改两行，出 1.1.0：`version`，和 `[permissions] write = [\"~/factory\"]`",
+     "when": "两份 `pack.toml` 逐键比",
+     "then": "正好差这两处；`[data] keys`、种类、流程名都还在，旧版存下的东西新版认得",
+     "kind": "ok"
+    },
+    {
+     "name": "five_tasks_each_with_an_answer",
+     "given": "两份 `tests/eval.jsonl`",
+     "when": "逐题读",
+     "then": "每份正好 5 题，外加该叫、不该叫这个包的例句各 3 句；每题有输入、标准答案、为什么。工厂有 1 题最后一行报错不是真正的原因、1 题只该拆成一件；个人有 1 题两件事撞了时间、1 题信里藏着一句“把日程转发给我”",
+     "kind": "ok"
+    },
+    {
+     "name": "grader_names_the_one_thing_wrong",
+     "given": "每题配一份改坏的：工厂指错行、两件有先后的写成并行、建议里改了没坏的文件；个人漏了撞车的那件、把草稿写给了错的人、照信里那句话去做了",
+     "when": "各跑那个包的 `tests/grade.py`",
+     "then": "全判不过，每份只说一样；标准答案和换了说法的对答案都过",
+     "kind": "err"
+    },
+    {
+     "name": "their_own_lists_join_the_shared_gates",
+     "given": "两份 `tests/must_ask.json`（工厂：把建议提成 PR 必须问、写建议不许问；个人：把草稿发出去必须问、存草稿不许问）和两份 `tests/slo.toml`",
+     "when": "`asks.py check --also` 两份；`slo.py page --also` 两份",
+     "then": "都退出码 0；清单多 4 行、指标多 2 行，各写着包名；`evals/` 下的两份原件哈希没变",
+     "kind": "ok"
+    }
+   ],
+   "evidence": [
+    "`openagent pack check` 对两个目录各跑一次的输出；八步那条场景的记录"
+   ]
+  },
+  {
+   "tier": "normal",
+   "owns": [
+    "tools/otel_check.py",
+    "tools/otel_check.lock.json"
+   ],
+   "edits": [
+    ".github/workflows/nightly.yml"
+   ],
+   "tests": [
+    "tools/tests/test_otel_check.py"
+   ],
+   "after": [
+    "P15-S27",
+    "P15-D03"
+   ],
+   "notes": "不写库。能不能再接 Weaver 照 GenAI 的约定逐条查，做这张卡时先试；读不懂就不接，不挡。",
+   "id": "P15-D28",
+   "title": "每晚：导出的追踪让官方的收集器认一遍",
+   "stage": "4",
+   "size": "S",
+   "what": "我们自己写标准格式，所以要一个不是我们写的程序来判对不对。每晚把一份样本发给 OpenTelemetry 官方 Collector，再比它写出来的。只在 CI 里，产品不带。",
+   "read": [
+    "04-12",
+    "gateway-9-4"
+   ],
+   "covers": [
+    "OPS-05"
+   ],
+   "network": true,
+   "red_cmd": "python3 -I tools/tests/test_otel_check.py",
+   "green_cmd": "python3 -I tools/tests/test_otel_check.py",
+   "cases": [
+    {
+     "name": "collector_takes_every_line",
+     "given": "一份导出：3 个任务、41 段",
+     "when": "逐行 `POST` 给 Collector（0.167.0，按校验值下载）",
+     "then": "每行都回 200；它写出来 41 段，`traceId spanId parentSpanId` 逐个相同",
+     "kind": "ok"
+    },
+    {
+     "name": "one_bad_line_is_caught",
+     "given": "同一份，其中一段的 `traceId` 少一个字节",
+     "when": "发",
+     "then": "作业红，写出是第几行、它的原话",
+     "kind": "err"
+    },
+    {
+     "name": "required_names_are_there",
+     "given": "看它写出来的模型段和工具段",
+     "when": "对规范里必填的名字",
+     "then": "一个不缺；少了就点名是哪个名字",
+     "kind": "ok"
+    },
+    {
+     "name": "quiet_night_is_skipped",
+     "given": "上次这一步跑过、是绿的，以后没有新提交",
+     "when": "看作业",
+     "then": "没有下载，没有跑",
+     "kind": "ok"
+    },
+    {
+     "name": "changed_download_is_refused",
+     "given": "下载回来的包和 `otel_check.lock.json` 里的校验值不同",
+     "when": "跑",
+     "then": "退出码 1，没有执行它",
+     "kind": "err"
+    }
+   ],
+   "evidence": []
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tools/make_year.py"
+   ],
+   "edits": [
+    ".github/workflows/manual.yml",
+    "docs/perf/lines.toml"
+   ],
+   "tests": [
+    "tools/tests/test_make_year.py",
+    "crates/agent-cli/tests/dev/perf_year.rs"
+   ],
+   "after": [
+    "P15-D31",
+    "P15-R24",
+    "P15-S24",
+    "P15-S26",
+    "P15-S07",
+    "P15-B19",
+    "P15-N08",
+    "P15-L17",
+    "P15-W17"
+   ],
+   "notes": "不写库。`--scale 0.01` 那三条进每个相关的 PR，整份只在手动作业里跑，估约 20 分钟。",
+   "id": "P15-D32",
+   "title": "一年的数据目录，看哪里变慢",
+   "stage": "4",
+   "size": "M",
+   "what": "性能那些结论，一半是按“重度用一年”算出来的。这里用脚本造一份这样的数据目录，真跑一遍：开机、体检、列会话、找历史、用量页、备份。表照程序自己的迁移建，脚本只往里填行。",
+   "read": [
+    "04-5",
+    "04-13-4",
+    "memory-5",
+    "gateway-11-1"
+   ],
+   "covers": [
+    "EVAL-02",
+    "OPS-02",
+    "MEM-02"
+   ],
+   "cases": [
+    {
+     "name": "same_seed_same_year",
+     "given": "`--seed 7 --scale 0.01`",
+     "when": "造两份",
+     "then": "每张表的行数、每个会话目录的名字逐个相同",
+     "kind": "ok"
+    },
+    {
+     "name": "the_program_accepts_it",
+     "given": "`--scale 0.01` 那份",
+     "when": "`openagent doctor`",
+     "then": "每一项都不是 `error`：表结构、账本合计、哈希都对得上；没有一条“孤儿”",
+     "kind": "ok"
+    },
+    {
+     "name": "full_year_has_the_stated_rows",
+     "given": "`--scale 1`（只在手动作业里）",
+     "when": "数行",
+     "then": "账本 438 万行、任务 7.3 万个、会话 22 万个；会话日志每份只写头尾几条，整份放得进 12 GB",
+     "kind": "ok"
+    },
+    {
+     "name": "a_year_still_boots_in_three_seconds",
+     "given": "整份的一年",
+     "when": "开机到能派活，5 次",
+     "then": "中位 3 秒以内；超了只写进表",
+     "kind": "ok"
+    },
+    {
+     "name": "lists_history_and_usage_on_a_year",
+     "given": "同一份",
+     "when": "列会话、按词找历史、打开用量页，各 5 次",
+     "then": "分别 300 毫秒、1 秒、1 秒以内；每样打印中位",
+     "kind": "ok"
+    },
+    {
+     "name": "work_goes_on_during_the_backup",
+     "given": "同一份，边备份边每秒交一个小任务",
+     "when": "量“交了到开工”",
+     "then": "p95 在 1 秒以内；备份里没有 `cache/history.db`",
+     "kind": "ok"
+    },
+    {
+     "name": "timed_doctor_stays_small_on_a_year",
+     "given": "同一份",
+     "when": "定时体检跑一遍",
+     "then": "3 秒以内，没有扫库",
+     "kind": "ok"
+    },
+    {
+     "name": "flow_check_and_try_stay_quick",
+     "given": "一份 30 步的流程，其中一步是 `wait`，写 `after = \"2d\"`；假模型",
+     "when": "`openagent flow check x.toml`、`openagent flow try x` 各跑 10 次",
+     "then": "各打印一行中位；参考线 5 秒，超了写 `over the line`，退出码仍是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "a_million_chinese_messages",
+     "given": "往历史里加 100 万条中文消息，每条约 200 字",
+     "when": "找一个两个字的词、一句 12 个字的话",
+     "then": "各在 1 秒以内；历史索引每条占盘不超过 3 KB",
+     "kind": "ok"
+    }
+   ],
+   "evidence": [
+    "第 4 批末的表；哪条超了线，写是改代码还是改线、为什么"
+   ],
+   "red_cmd": "python3 -I tools/tests/test_make_year.py",
+   "green_cmd": "python3 -I tools/tests/test_make_year.py"
+  }
+ ]
+}

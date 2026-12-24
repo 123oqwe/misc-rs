@@ -1,0 +1,1471 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "2B",
+ "area": "flow",
+ "tasks": [
+  {
+   "id": "P15-F15",
+   "title": "改图：删、换、改依赖",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "M",
+   "what": "F-73 里的 `remove replace rewire`、`switch`，F-83 其余的，F-124 的另外三种操作",
+   "owns": [],
+   "edits": [
+    "crates/agent-flow/src/decide/patch.rs",
+    "crates/agent-flow/tests/flow/patch.rs"
+   ],
+   "tests": [
+    "crates/agent-flow/tests/flow/patch_ops.rs"
+   ],
+   "after": [
+    "P15-F25"
+   ],
+   "covers": [
+    "GRA-06",
+    "GRA-08",
+    "GRA-10"
+   ],
+   "read": [
+    "flow-8-1",
+    "flow-8-2",
+    "flow-8-4",
+    "flow-8-5",
+    "flow-8-3"
+   ],
+   "cases": [
+    {
+     "name": "remove_keeps_order",
+     "kind": "ok",
+     "rule": [
+      "F-73"
+     ],
+     "given": "`a` → `b` → `c`，`b` 还没开始，`c` 没用到 `b` 的输出；另一份里 `c` 的提示词用到 `{{steps.b.output}}`",
+     "when": "`remove{ids: [\"b\"]}`",
+     "then": "第一份：`c.needs = [\"a\"]`，`nodes` 里没有 `b`，`tally` 不清；第二份：`Err(BadGraph)`，毛病在 `nodes.c.prompt`，图没变"
+    },
+    {
+     "name": "stale_base_table",
+     "kind": "err",
+     "rule": [
+      "F-75",
+      "F-76"
+     ],
+     "given": "我看到的是版本 2，图里有 `b c send`。别人在版本 3 做了一样：①改了 `b.title` ②删了 `b` ③给 `send.needs` 补了 `legal` ④加了名叫 `facts` 的步骤",
+     "when": "各交一份 `base = 2`：①`replace b`；`remove b` ②`remove b` ③`rewire send` ④`add facts`（内容不同）；四种情形下另交一份只动 `c` 的 `remove c`",
+     "then": "前五份都是 `Conflict`，点名的依次是 `/b /b /b /send /facts`，一个字没改；只动 `c` 的四份都是 `Ok`、版本 4，别人那一处改动都在"
+    },
+    {
+     "name": "switch_counts_once",
+     "kind": "ok",
+     "rule": [
+      "F-87"
+     ],
+     "given": "`b` 是 `failed`，没放弃，`switches 0`",
+     "when": "`patch{switch: true, set b.prompt = \"Try the API instead.\"}`；另一份 `switch: false`",
+     "then": "第一份 `switches` 是 1，`b` 是 `pending`、`gen 2`、`bad 0`；第二份 `switches` 是 0，`b` 一样重新打开"
+    },
+    {
+     "name": "patch_then_two_releases_in_one_tx",
+     "kind": "benign",
+     "rule": [
+      "F-109"
+     ],
+     "given": "任务 `done`；`write`、`note` 是两个不相干的分支，都做完",
+     "when": "一个草稿里依次 `patch{set write.who.model = kimi}`、`release{write, Retry}`、`release{note, Rework{note: \"Use the new number.\"}}`；另一份三次分开提交",
+     "then": "两份的事件（除了时刻）和最后的状态逐字段相同；最后是 `active`，`todo` 正好两条：`Start{path: \"note\", attempt: 1, same: true}`、`Start{path: \"write\", attempt: 2, same: false}`"
+    },
+    {
+     "name": "rewire_changes_only_what_is_written",
+     "kind": "ok",
+     "rule": [
+      "F-73"
+     ],
+     "given": "版本 1：`a`、`b` 没有上游；`c`（`needs: [\"a\"]`，`when = {ref: \"inputs.go\", eq: true}`）还没开始，三步的提示词都不引用别的步骤",
+     "when": "`patch{base: 1, why: \"wait for b instead\", ops: [rewire{id: \"c\", needs: [\"b\"], join: \"any\"}]}`；再 `patch{base: 2, why: \"loop\", ops: [rewire{id: \"b\", needs: [\"c\"]}]}`",
+     "then": "第一次：`c.needs = [\"b\"]`、`join = \"any\"`；`rest` 仍是 `cancel`，`when` 原样；`revision` 2。第二次：`Err(BadGraph)`，正好一条 `cycle: b -> c -> b`；`revision` 仍是 2，`b` 的 `needs` 仍是空"
+    },
+    {
+     "name": "replace_swaps_the_whole_step",
+     "kind": "ok",
+     "rule": [
+      "F-73",
+      "F-83"
+     ],
+     "given": "版本 1：任务只有一步 `write`（`who.model = \"glm\"`、`limits.usd = 1`、提示词 `Write it.`），已经 `done`，任务 `done`",
+     "when": "`user:cli` 发 `patch{base: 1, why: \"another way\", ops: [replace{node: {id: \"write\", kind: \"agent\", prompt: \"Write it shorter.\"}}]}`",
+     "then": "`write` 的提示词是 `Write it shorter.`，`who.model` 和 `limits.usd` 都空（整个换掉，没写的不留着）；`patched`：`revision 2`、`why = \"another way\"`、`by = user:cli`、`ops` 里是这条 `replace`；`write` 是 `pending`、`gen 2`，任务回到 `active`"
+    },
+    {
+     "name": "one_sample_reads_all_five_ops",
+     "kind": "ok",
+     "rule": [
+      "F-124"
+     ],
+     "given": "F-124 里那份 JSON 原文；一张对得上的图：`write` → `old_check` → `send`，另有 `map` `research` 20 项",
+     "when": "读进来、`decide`；把 `patched` 事件里的 `ops` 写回 JSON",
+     "then": "五条依次读成 `Add Remove Replace Rewire Set`，全部做成，版本加一；写回来的和原文逐键相同（没写的键不冒出来）"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow patch_ops:: patch::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow patch_ops:: patch::",
+   "benign": [
+    "patch_then_two_releases_in_one_tx"
+   ],
+   "notes": "不写库。`decide.json` 里 `patch` 标 `2B` 的格子由 `patch_ops.rs` 跑。"
+  },
+  {
+   "id": "P15-F26",
+   "title": "做到一半有新情况，问一次再接着走",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "M",
+   "what": "F-116、F-117；`news(state)` 写在 `todo.rs`",
+   "owns": [],
+   "edits": [
+    "crates/agent-flow/src/evolve.rs",
+    "crates/agent-flow/src/ready.rs",
+    "crates/agent-flow/src/decide/settle.rs",
+    "crates/agent-flow/src/todo.rs",
+    "crates/agent-flow/src/decide/patch.rs"
+   ],
+   "tests": [
+    "crates/agent-flow/tests/flow/news.rs"
+   ],
+   "after": [
+    "P15-F15",
+    "P15-F17"
+   ],
+   "covers": [
+    "GRA-06",
+    "GRA-07"
+   ],
+   "read": [
+    "flow-9-2",
+    "flow-6-1",
+    "flow-7",
+    "flow-8-1"
+   ],
+   "cases": [
+    {
+     "name": "news_holds_the_next_step_until_answered",
+     "kind": "ok",
+     "rule": [
+      "F-116"
+     ],
+     "given": "图 `find → write`，另有一个不相干的 `other` 还没开始；`find` 在跑，任务的 `parallel` 是 4",
+     "when": "`report{path: find, outcome: Ok{output: \"x\", news: \"Acme was bought by Bolt\"}}`；看 `todo`；再 `patch{news: [那条 reported 的 seq], ops: [], why: \"still fine\"}`；看 `todo`",
+     "then": "第一次：`find` 是 `done`，`todo` 正好两条：`Ask{path: \"find\", nth: 1, why: Replan}` 和 `Start{path: \"other\"}`，没有 `write`；`Ask` 里没有待办用的字，阶段一个没变。答了以后：`todo` 有 `Start{path: \"write\"}`、没有 `Ask`；`replans` 是 1，`switches` 是 0，`revision` 没变，`find` 没有重来"
+    },
+    {
+     "name": "one_question_for_a_whole_batch",
+     "kind": "ok",
+     "rule": [
+      "F-116"
+     ],
+     "given": "`research`（map 4 项，每项一步 `find`，`at_once` 2）→ `summary`；第 0 项和第 2 项交结果时带 `news`，别的不带",
+     "when": "一项一项 `report`，每次看 `todo` 和 `news(state)`；四项都做完以后再看一次",
+     "then": "前三次 `todo` 里都没有 `Ask`，第 0 项的 `news` 没有挡住第 3 项开始；四项都停稳以后正好一条 `Ask{path: \"research\", why: Replan}`，`news(state)` 正好两条、按路径排，文字各是交上来的那句；`summary` 没有 `started`"
+    },
+    {
+     "name": "news_inside_a_loop_or_a_two_step_item_does_not_stop_it",
+     "kind": "ok",
+     "rule": [
+      "F-116",
+      "F-54"
+     ],
+     "given": "四张图，后面都接一个根步骤 `sum`：①`map` 3 项，每项 `find → check`；②`loop{find, judge}`，第 3 轮才够，`max_rounds` 5；③子流程 `a → b`。每张都由第一步带 `news`：①第 0 项，②第 1 轮，③`a`。第四张也是 `loop{find, judge}` 后面接 `sum`，`max_rounds` 3，一直不够，最后两轮的 `find` 都带 `news`，换做法的那次 `Ask` 答 `release{GiveUp}`",
+     "when": "照 `todo` 做到收尾；`Ask` 来了就空着 `ops` 答",
+     "then": "第四张：一条 `Ask{NewWay}`，答完同一次提交里落 `ended`，`status` 是 `incomplete`，没有 `Ask{Replan}`。前三张：里层的第二步都照常 `started`，里层没做完以前 `todo` 里没有 `Ask{Replan}`；外层停稳以后正好一条，`news(state)` 正好一条、字是第一步交的那句（②的第 1 轮早就从状态里删了，也还在）；答以前 `sum` 没有 `started`，答了才有；任务 `done`，`replans` 是 1。每一步看完 `todo` 都有在跑的或者有一条能做的，没有一次两样都空"
+    },
+    {
+     "name": "patch_with_news_adds_two_branches",
+     "kind": "ok",
+     "rule": [
+      "F-117",
+      "F-78"
+     ],
+     "given": "同用例 `one_question_for_a_whole_batch` 的 given，四项都做完、`Ask` 已经给出",
+     "when": "`patch{base: 现在的版本, why: \"check the buyers\", news: 那两条的 seq, ops: [set research.over：第 0、2 项的值换成 {\"name\":…,\"bought_by\":…}，另两项逐字不变]}`；照 `todo` 做到收尾（新项不带 `news`）",
+     "then": "`replans` 1、`switches` 0、`revision` 加 1；第 1、3 项的 `find` 各只有一条 `started`；新的两项各一条；`summary` 一共只有一条 `started`，在两个新项做完以后；任务 `done`；`Ask{Replan}` 从头到尾只给过一次"
+    },
+    {
+     "name": "last_step_with_news_does_not_end_the_task",
+     "kind": "ok",
+     "rule": [
+      "F-116",
+      "F-67"
+     ],
+     "given": "图只有一步 `find`；它交结果时带 `news`",
+     "when": "`report`；看状态；再空着 `ops` 答一次",
+     "then": "`report` 以后任务还是 `active`，没有 `ended`，`todo` 正好一条 `Ask{why: Replan}`；答了那一次提交里就有 `ended`，任务 `done`"
+    },
+    {
+     "name": "failed_step_goes_the_other_way",
+     "kind": "err",
+     "rule": [
+      "F-116",
+      "F-87"
+     ],
+     "given": "`research`（map 3 项，`pass = all`）：第 0 项带 `news` 做完，第 1 项试满了没做成",
+     "when": "第 2 项也做完，看 `todo` 和 `left(state)`；再对没做成的那步 `release{GiveUp}`，看 `todo`；再对 `research` `release{GiveUp}`，看状态和 `todo`，重折一遍再看。另一份图是 `find`、`other` 两个根步骤：`find` 带 `news` 做完，`other` 在跑时整个任务 `cancel`，等它停稳",
+     "then": "先是正好一条 `Ask{path: \"research-1-find\", why: NewWay}`，没有 `Replan`：这一批还没停稳；`left` 的 `done` 里第 0 项带着那句 `news`。放弃以后 `research` 没做成，给的是 `Ask{path: \"research\", why: NewWay}`，仍没有 `Replan`；`research` 也放弃以后，同一次提交里落 `ended`，`status` 是 `incomplete`，`todo` 是空的，从头到尾没有 `Ask{Replan}`，第 0 项那句 `news` 还在事件里，重折出来一样。取消的那份停稳就落 `ended`，是 `canceled`，没有去问规划方"
+    },
+    {
+     "name": "empty_patch_needs_news",
+     "kind": "err",
+     "rule": [
+      "F-117"
+     ],
+     "given": "版本 3 的图，`find` 带着没答的 `news`",
+     "when": "`patch{ops: [], why: \"x\"}` 不带 `news`；带上 `news`、`base` 写 1",
+     "then": "第一次 `Err(BadGraph)`，文字 `ops: required`，什么都没变；第二次 `Ok`：空的不看 `base`，`patched` 一条，`revision` 仍是 3"
+    },
+    {
+     "name": "conflict_leaves_the_question_open",
+     "kind": "err",
+     "rule": [
+      "F-117",
+      "F-75"
+     ],
+     "given": "`Ask{Replan}` 给出以后，你把 `summary` 的提示词改了（版本加一）",
+     "when": "规划方拿旧的 `base` 交一份也改 `summary` 的补丁，带 `news`；再看 `todo`；带新版本重交",
+     "then": "第一次 `Err(Conflict)`，`replans` 仍是 0，`todo` 还给同一条 `Ask`、`nth` 仍是 1；第二次 `Ok`，`replans` 是 1"
+    },
+    {
+     "name": "fourth_news_does_not_stop_the_task",
+     "kind": "benign",
+     "rule": [
+      "F-116"
+     ],
+     "given": "四步一条线 `a → b → c → d`，每步交结果都带 `news`，前三次都答“不用改”；`settings.replans` 是 3。另一份 `replans` 是 0",
+     "when": "照 `todo` 做到收尾",
+     "then": "第一份 `Ask{Replan}` 正好 3 次；`d` 带着 `news` 做完就收尾，任务 `done`；四步各 1 次。第二份 0 次 `Ask`，一样 `done`"
+    },
+    {
+     "name": "answering_twice_changes_the_graph_once",
+     "kind": "crash",
+     "rule": [
+      "F-117"
+     ],
+     "given": "同用例 `patch_with_news_adds_two_branches` 的 given 和那份补丁",
+     "when": "①提交前断电，重折，看 `todo`，再交一次；②提交后断电，重折，看 `todo`，原样再交一次",
+     "then": "①`todo` 还给同一条 `Ask`；②`todo` 没有 `Ask`，再交是 `Ok(空)`。两种最后都是 `patched` 一条、`replans` 1、`research` 里多出来的正好两项"
+    },
+    {
+     "name": "no_news_changes_nothing",
+     "kind": "benign",
+     "rule": [
+      "F-116"
+     ],
+     "given": "同一张三步的图跑两遍：一遍 `outcome` 里没有 `news` 这个键，一遍是空文字",
+     "when": "照 `todo` 做到收尾",
+     "then": "两遍的事件除了时刻逐条相同，没有 `Ask`，`replans` 是 0"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow news::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow news::",
+   "os": [
+    "linux"
+   ],
+   "benign": [
+    "fourth_news_does_not_stop_the_task",
+    "no_news_changes_nothing"
+   ],
+   "evidence": [
+    "`cargo test -p agent-flow --test news` 的输出"
+   ],
+   "notes": "不写库。外面的世界是照剧本回答的小函数。类型里的字段由骨架放好，前面几张卡不看它们。这几条不进参考模型（F-104），期望值照规则手写；随机的那半在 P15-F23。"
+  },
+  {
+   "id": "P15-F17",
+   "title": "批量",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "L",
+   "what": "F-60 到 F-62、F-66；F-114 里 map 的那几条；F-42 里“点了名的先退给上游”那半句",
+   "owns": [
+    "crates/agent-flow/src/decide/expand.rs"
+   ],
+   "edits": [
+    "crates/agent-flow/src/decide/judge.rs",
+    "model/flow_model.py"
+   ],
+   "tests": [
+    "crates/agent-flow/tests/flow/map.rs"
+   ],
+   "after": [
+    "P15-F16"
+   ],
+   "covers": [
+    "GRA-02"
+   ],
+   "read": [
+    "flow-6-4",
+    "flow-6-1",
+    "flow-6-3",
+    "flow-5-5",
+    "flow-10-1"
+   ],
+   "cases": [
+    {
+     "name": "map_starts_every_item",
+     "kind": "ok",
+     "rule": [
+      "F-60"
+     ],
+     "given": "`plan` 刚做完，输出 `[\"x\",\"y\",\"z\"]`；map `research` 的 `over = \"{{steps.plan.output}}\"`，每项一步 `find`",
+     "when": "推导",
+     "then": "一条 `expanded{path: \"research\", order: [0,1,2]}`，`put` 三项、`item` 依次是 `\"x\" \"y\" \"z\"`；`todo` 正好三条 `Start`：`research-0-find`、`research-1-find`、`research-2-find`"
+    },
+    {
+     "name": "map_empty",
+     "kind": "ok",
+     "rule": [
+      "F-60"
+     ],
+     "given": "`over` 是 `[]`",
+     "when": "推导",
+     "then": "`research` 是 `done`，输出 `[]`，没有作用域；下游就绪"
+    },
+    {
+     "name": "map_over_must_be_a_list",
+     "kind": "err",
+     "rule": [
+      "F-60"
+     ],
+     "given": "`over` 换出来是 `\"a,b\"`、`null`、`{\"a\":1}`",
+     "when": "各推导一次",
+     "then": "都是 `GiveUp`、`bad_input`；说明依次是 `over is string, expected array`、`over is null, expected array`、`over is object, expected array`"
+    },
+    {
+     "name": "map_over_limit_holds",
+     "kind": "ok",
+     "rule": [
+      "F-60"
+     ],
+     "given": "240 项，`max_items = 100`；另一份正好 100 项",
+     "when": "推导；再折一条把 `max_items` 改成 240 的 `patched`，发 `release{Retry}`",
+     "then": "`Hold{max_items}`，说明 `240 items, max_items is 100`，一项都没开始；改大以后展开 240 项；100 项那份直接展开"
+    },
+    {
+     "name": "map_of_900_ok",
+     "kind": "benign",
+     "rule": [
+      "F-13",
+      "F-60"
+     ],
+     "given": "一步 map，900 项，每项 2 步；另一张图平铺 1000 步",
+     "when": "`check`，再展开、全部做完",
+     "then": "`check` 空列表；900 个作用域，1800 步都做完；任务 `done`，输出 900 项、次序和列表相同"
+    },
+    {
+     "name": "map_that_ends_in_one_go",
+     "kind": "ok",
+     "rule": [
+      "F-114",
+      "F-62"
+     ],
+     "given": "`plan` 交出 1000 项；`m` 是 map，`body` 只有一步 `choose`；`m` 写 `pass = {\"at_least\": 1000}`、`early = true`",
+     "when": "折好 `plan` 的 `reported{next: Done}`，`derive` 一次",
+     "then": "依次是：`expanded`、1000 条 `ended{next: Done}`、`m` 的 `ended{next: Done}`、任务的 `ended{status: done}`；没有 `cancel_asked`；`looked` 不超过 20040（1002 的 20 倍）"
+    },
+    {
+     "name": "map_one_failed_others_finish",
+     "kind": "ok",
+     "rule": [
+      "F-62"
+     ],
+     "given": "20 项，第 3、7 项已放弃，其余还有在跑的；`pass` 分别是 `all`、`any`、`{\"at_least\": 18}`、`{\"at_least\": 19}`",
+     "when": "其余都做完以后推导",
+     "then": "在跑的一项都没被叫停；`all`：`GiveUp`，说明 `2 of 20 items failed: research-3, research-7`；`any`、`18`：`Done`；`19`：`GiveUp`；四份都带 20 项的输出，第 3、7 个位置是 `null`"
+    },
+    {
+     "name": "map_early_stops_the_rest",
+     "kind": "ok",
+     "rule": [
+      "F-62",
+      "F-59"
+     ],
+     "given": "5 项，`pass = {\"at_least\": 2}`；第 1、4 项先做完，其余在跑；`early` 是真和假",
+     "when": "推导",
+     "then": "真：0、2、3 各一条 `cancel_asked{soft, not_needed}`，停稳后 `Done`，输出 `[null, r1, null, null, r4]`；假：没有 `cancel_asked`，等五项都停稳"
+    },
+    {
+     "name": "map_restart_matches_old_items",
+     "kind": "ok",
+     "rule": [
+      "F-61"
+     ],
+     "given": "旧列表 `[\"a\",\"b\",\"c\"]`（编号 0、1、2）都做完；`over` 改成 `[\"c\",\"a\",\"a\",\"d\"]`",
+     "when": "推导",
+     "then": "`expanded`：`order = [2,0,3,4]`，`put` 只有 3、4，`drop = [\"research-1\"]`；`research-2`、`research-0` 里没有新的 `started`；做完后输出的次序是 c、a、a、d"
+    },
+    {
+     "name": "map_body_change_keeps_edited_item",
+     "kind": "ok",
+     "rule": [
+      "F-61"
+     ],
+     "given": "3 项都做完；第 1 项单独改过提示词；现在改 `research.body` 的提示词",
+     "when": "推导",
+     "then": "`expanded.regraph = [0, 2]`；0、2 重做，第 1 项的图和结果原样"
+    },
+    {
+     "name": "map_over_max_nodes_pauses",
+     "kind": "ok",
+     "rule": [
+      "F-50"
+     ],
+     "given": "`max_nodes = 10`；`plan` 交出 20 项，每项一步；另一份 5 项",
+     "when": "`report plan`；再 `set_limits{max_nodes: 100}`、`resume`",
+     "then": "`reported{next: Done}` 照落，后面是 `paused{why: cap}`，没有 `expanded`；恢复后展开 20 项，`plan` 没有重来；5 项那份直接展开"
+    },
+    {
+     "name": "at_once_can_shrink_halfway",
+     "kind": "ok",
+     "rule": [
+      "F-69",
+      "F-60"
+     ],
+     "given": "`plan` 交出五项；map `m` 写 `at_once = 2`，每项一步 `x`",
+     "when": "推导，第 0、1 项的 `x` 开始；折一条把 `at_once` 改成 1 的 `patched`；然后依次交第 0、1、2 项的 `x`，每次看 `todo`",
+     "then": "改的那一刻没有 `voided`，`todo` 是两条 `Keep`、没有 `Stop`；第 0 项交了，没有新的 `Start`（第 1 项还在跑）；第 1 项交了，正好一条 `Start`，是第 2 项；第 2 项交了，正好一条，是第 3 项"
+    },
+    {
+     "name": "container_result_is_checked",
+     "kind": "ok",
+     "rule": [
+      "F-66"
+     ],
+     "given": "map 写了 `out = {\"type\":\"array\",\"minItems\":3}`；一份做完 2 项，一份 3 项；第三份 3 项又带 `checks`",
+     "when": "里面都停稳后推导",
+     "then": "`GiveUp`，说明 `output: length must be >= 3`；`Done`；`Check`，`todo` 是 `Check{path: \"research\"}`"
+    },
+    {
+     "name": "container_retry_redoes_only_failed",
+     "kind": "ok",
+     "rule": [
+      "F-47",
+      "F-90"
+     ],
+     "given": "map 20 项，第 3、7 项已放弃，`research` failed",
+     "when": "`release{Retry}`",
+     "then": "`todo` 正好是 `research-3-find`、`research-7-find` 两条 `Start`，18 项不动，都没有新的 `started`"
+    },
+    {
+     "name": "container_check_blames_inside",
+     "kind": "ok",
+     "rule": [
+      "F-43"
+     ],
+     "given": "map `research` 自己带 `checks`，没过；①`blame = [\"research-7-find\"]` ②`blame` 空",
+     "when": "`judge{path: \"research\"}`",
+     "then": "①`released{path: \"research-7-find\", next: Rework}` 一条，`research` 回到 `running` ②`research` 是 `GiveUp`"
+    },
+    {
+     "name": "a_step_that_blames_upstream_sends_only_those_back",
+     "kind": "ok",
+     "rule": [
+      "F-42",
+      "F-43",
+      "F-78"
+     ],
+     "given": "`work`（map 10 项）→ `wrap`（agent，自己带 `checks`，`fixes` 是 0）；都交过了。`judge{path: \"wrap\"}` 一条 `fail`，`blame` 是第 3、7 项里的 agent。另一份 `blame` 写的是不在上游的 `other`",
+     "when": "`judge`；照 `todo` 做到收尾",
+     "then": "第一份：`released` 正好两条，都是 `Rework`；`wrap` 被作废、`fixes` 还是 0；另外 8 项没有任何事件；两项补完以后 `wrap` 再做一次、再验一次，任务 `done`。第二份：`other` 不动，`wrap` 自己 `Rework`"
+    },
+    {
+     "name": "map_expand_across_crash",
+     "kind": "crash",
+     "rule": [
+      "F-60"
+     ],
+     "given": "`plan` 做完、map 展开成 3 项的那一批事件：①提交前断电 ②提交后断电",
+     "when": "重折，推导一次，看 `todo`",
+     "then": "①没有 `expanded`，再报一次 `plan` 得到同样的一批，`order` 是 `[0,1,2]` ②三个作用域都在，没有第二条 `expanded`；两份最后 `todo` 都正好三条 `Start`，`attempt` 都是 1"
+    },
+    {
+     "name": "map_items_write_their_own_files",
+     "kind": "benign",
+     "rule": [
+      "F-108",
+      "F-6",
+      "F-69"
+     ],
+     "given": "`over` 是 `[{\"name\":\"x\"},{\"name\":\"y\"},{\"name\":\"z\"}]`，每项 `find` 写 `writes = [\"out/{{item.name}}.md\"]`；另一份写死 `writes = [\"out/all.md\"]`",
+     "when": "`todo`，再对各项 `look` 出来的 `writes` 两两比 `claims::conflicts`",
+     "then": "第一份：换出来是 `out/x.md`、`out/y.md`、`out/z.md`，两两不撞，三条 `Start` 都在；第二份：两两都撞"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow map::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow map::",
+   "benign": [
+    "map_of_900_ok",
+    "map_items_write_their_own_files"
+   ],
+   "notes": "`a_step_that_blames_upstream_sends_only_those_back` 是 F-42 里“点了名的先退给上游”那半句：代码在 `decide/judge.rs`，这张卡加；P15-F10 先不写。参考模型（`model/flow_model.py`）一起加这一支，向量重出一遍，别的向量一条不许变。 改图的几条直接折 `patched`：F15 不在这张前面。loop、子流程在 P15-F24；`release{Retry}` 对 map 的那半在这里，对 loop 的那半在 P15-F24。"
+  },
+  {
+   "id": "P15-F24",
+   "title": "循环、子流程",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "L",
+   "what": "F-56、F-63、F-64；9.3 的 loop 那半；一步交出来的图 F-118，C27；流程的参数补默认值 F-119",
+   "owns": [
+    "crates/agent-flow/src/decide/round.rs"
+   ],
+   "edits": [
+    "crates/agent-flow/src/graph.rs",
+    "crates/agent-flow/src/schema.rs"
+   ],
+   "tests": [
+    "crates/agent-flow/tests/flow/loop_step.rs",
+    "crates/agent-flow/tests/flow/subflow.rs"
+   ],
+   "after": [
+    "P15-F17"
+   ],
+   "covers": [
+    "LOOP-03",
+    "GRA-03"
+   ],
+   "read": [
+    "flow-6-4",
+    "flow-6-1",
+    "flow-6-3",
+    "flow-9-3",
+    "flow-8-3"
+   ],
+   "cases": [
+    {
+     "name": "loop_order_round_failed",
+     "kind": "err",
+     "rule": [
+      "F-64"
+     ],
+     "given": "第 2 轮里有一步已放弃，而 `until` 这时也成立",
+     "when": "推导",
+     "then": "`GiveUp`，不是 `Done`；带第 2 轮的输出"
+    },
+    {
+     "name": "loop_order_until_met",
+     "kind": "ok",
+     "rule": [
+      "F-64",
+      "F-63"
+     ],
+     "given": "`until` 看 `judge.ok`；第 2 轮成立，这一轮的输出和上一轮一模一样，`stall = 1`，而且 `max_rounds = 2`",
+     "when": "推导",
+     "then": "`Done`，输出是第 2 轮的；没有第 3 轮"
+    },
+    {
+     "name": "loop_order_full_without_until",
+     "kind": "ok",
+     "rule": [
+      "F-64"
+     ],
+     "given": "没写 `until`，`max_rounds = 3`，三轮输出都一样，`stall` 默认",
+     "when": "第 1、2、3 轮停稳后各推导一次",
+     "then": "前两次是 `round_started`，第三次 `Done`：跑满排在“没进展”前面"
+    },
+    {
+     "name": "loop_order_stuck",
+     "kind": "ok",
+     "rule": [
+      "F-64",
+      "F-88"
+     ],
+     "given": "有 `until`，一直不成立，`max_rounds = 5`，每轮输出都一样",
+     "when": "逐轮推导",
+     "then": "第 1、2 轮后开下一轮，第 3 轮后 `GiveUp`，种类 `stuck`（`same` 是 2）；`stall = 1` 时第 2 轮后就停；`max_rounds = 3` 时第 3 轮后也是 `stuck`"
+    },
+    {
+     "name": "loop_order_full",
+     "kind": "err",
+     "rule": [
+      "F-64"
+     ],
+     "given": "有 `until`，一直不成立，`max_rounds = 3`，每轮输出都不同",
+     "when": "第 3 轮后推导",
+     "then": "`GiveUp`，说明 `until not met after 3 rounds`，带第 3 轮的输出"
+    },
+    {
+     "name": "loop_order_next_round",
+     "kind": "ok",
+     "rule": [
+      "F-64",
+      "F-63"
+     ],
+     "given": "`until` 不成立，还有轮数；第 1 轮输出 `{\"n\":1}`",
+     "when": "第 1 轮后推导，再到第 3 轮",
+     "then": "`round_started{round: 2}`；`fix-2-draft` 就绪，提示词里 `{{last.draft.output.n}}` 是 `1`、`{{round}}` 是 `2`；开第 3 轮后状态里没有 `fix-1` 的步骤，`fix-2` 的还在"
+    },
+    {
+     "name": "poll_loop_same_output_not_stuck",
+     "kind": "benign",
+     "rule": [
+      "F-88",
+      "F-64"
+     ],
+     "given": "`body` 是 `wait(after_ms = 1000)` → `look`，`until` 看 `look.done`，`max_rounds = 50`；`look` 前 40 轮都交 `{\"done\":false}`，第 41 轮交真",
+     "when": "逐轮推导",
+     "then": "跑到第 41 轮 `Done`，没有 `stuck`"
+    },
+    {
+     "name": "loop_reopened",
+     "kind": "ok",
+     "rule": [
+      "F-63"
+     ],
+     "given": "loop `fix` 第 2 轮跑到一半被作废；①`Input` 没变 ②上游换了输出",
+     "when": "重新就绪后推导",
+     "then": "①接着第 2 轮，没做完的那步继续，`round_started` 的 `put` 是空 ②`round_started{round: 3, base: 3}`，`{{last}}` 看得到第 2 轮；②再跑满 `max_rounds = 2` 轮才算完：第 3、4 轮"
+    },
+    {
+     "name": "loop_body_change_waits_next_round",
+     "kind": "ok",
+     "rule": [
+      "F-79"
+     ],
+     "given": "`fix` 第 2 轮的 `draft` 在跑；改 `fix.body` 里 `draft` 的提示词；另一份在第 2 轮跑着时只把 `until` 改成这一轮的输出就能成立",
+     "when": "重算；第 2 轮停稳后推导",
+     "then": "`fix`、`fix-2-draft` 都没有 `voided`，`fix-2-draft` 没停，用的还是旧提示词；第 3 轮的 `draft` 用新提示词；改 `until` 的那份：第 2 轮停稳就 `Done`，没有第 3 轮"
+    },
+    {
+     "name": "subflow_runs_and_returns",
+     "kind": "ok",
+     "rule": [
+      "F-56",
+      "F-65"
+     ],
+     "given": "`flow` 步骤 `sub`：`name = \"weekly\"`、`inputs = {\"t\": \"{{steps.plan.output}}\"}`；流程写了 `output = {\"r\": \"{{steps.w.output}}\"}`",
+     "when": "看 `todo`；`expand{path: \"sub\", got: 图和版本 4}`；`sub-w` 做完",
+     "then": "先是 `Expand{path: \"sub\"}`；`expanded.flow` 是 `weekly`、4，作用域 `sub` 的 `inputs.t` 是 `plan` 的输出；最后 `sub` 是 `done`，输出 `{\"r\": …}`"
+    },
+    {
+     "name": "subflow_that_cannot_run",
+     "kind": "err",
+     "rule": [
+      "F-56"
+     ],
+     "given": "`expand` 带来：①取不到，原因 `flow \"weekly\" is disabled` ②图里 `b` 要不存在的 `zz` ③嵌套到第 9 层",
+     "when": "各 `expand` 一次",
+     "then": "三个都是 `ended{path: \"sub\", next: GiveUp}`，种类 `bad_input`；说明里分别有 `flow \"weekly\" is disabled`、`no step \"zz\"`、`limit 8`；任务没有卡住，`todo` 是 `Ask{NewWay}`"
+    },
+    {
+     "name": "subflow_inputs_change_needs_no_fetch",
+     "kind": "ok",
+     "rule": [
+      "F-56"
+     ],
+     "given": "`sub` 已展开、`w` 做完、`x`（没用到 `inputs`）做完；①只改 `sub.inputs.t` ②改 `sub.version` 到 5，`w` 的提示词不同、`x` 相同",
+     "when": "推导；②还要 `expand`",
+     "then": "①`decide` 自己落 `expanded`，`todo` 没有 `Expand`；`sub-w` 作废，`sub-x` 不动 ②`todo` 有 `Expand{path: \"sub\"}`；取到以后也只作废 `sub-w`"
+    },
+    {
+     "name": "container_timeout_keeps_last_output",
+     "kind": "ok",
+     "rule": [
+      "F-66"
+     ],
+     "given": "loop `fix` 有 `limits.time_ms = 60000`，时刻 0 开始；第 1 轮输出 `\"v1\"`，第 2 轮的 `draft` 在跑",
+     "when": "时刻 60000 `tick`；`draft` 报 `Canceled`",
+     "then": "`cancel_asked{scope: \"fix\", mode: now, why: timeout}`；停稳后 `ended{path: \"fix\", next: GiveUp}`，手上输出 `\"v1\"`；第 2 轮开始时 `due` 没有重算，一直是 60000"
+    },
+    {
+     "name": "container_own_limit_asks",
+     "kind": "ok",
+     "rule": [
+      "F-59",
+      "F-70"
+     ],
+     "given": "loop `fix` 的 `limits.usd` 是 1.00，里面花到 1.00；①还有一步在跑 ②都停了",
+     "when": "推导；②之后折一条把上限改成 2.00 的 `patched`，发 `release{Rework}`",
+     "then": "①没有事件 ②`ended{path: \"fix\", next: Hold{limit}}`，`todo` 是 `Ask{path: \"fix\", why: limit}`；加了以后接着做，`round` 不变"
+    },
+    {
+     "name": "container_rework_keeps_its_round",
+     "kind": "benign",
+     "rule": [
+      "F-47"
+     ],
+     "given": "loop `fix` 停在 `held{limit}`，第 3 轮，`a` done、`b` pending",
+     "when": "`release{path: \"fix\", next: Rework}`",
+     "then": "`running`，仍是第 3 轮；`fix-3-a` 不重来，`todo` 有 `Start{path: \"fix-3-b\"}`；没有因为“没有会话”变成 `Retry`"
+    },
+    {
+     "name": "expand_twice_across_crash",
+     "kind": "crash",
+     "rule": [
+      "F-56"
+     ],
+     "given": "`sub` 等着取图；①`expand` 提交前断电 ②提交后断电",
+     "when": "重折，看 `todo`，再发同一条 `expand`",
+     "then": "①`todo` 仍是 `Expand`，再发得到同样的 `expanded` ②`todo` 没有 `Expand`，再发是 `Ok(空)`，`sub-w` 的 `attempt` 不变"
+    },
+    {
+     "name": "step_graph_opens_with_its_order",
+     "kind": "ok",
+     "rule": [
+      "F-118",
+      "F-56"
+     ],
+     "given": "图 `split`（agent）→ `build`（`flow`，`graph = \"{{steps.split.output}}\"`）→ `ship`；`split` 交出一张图：`api → ui`、`api → docs`，共三步。另一份里 `split` 交的 `docs` 用到 `{{inputs.x}}`，`build` 写了 `inputs = {\"x\": \"v1\"}`",
+     "when": "`split` 做完，看 `todo`；`expand{path: \"build\", got: 那张图}`；照 `todo` 做到收尾",
+     "then": "先是 `Expand{path: \"build\"}`；`expanded` 里三步，`flow` 是空的；`build-api` 先开始，它做完 `build-ui`、`build-docs` 才同时开始；`ship` 最后；任务 `done`。另一份 `docs` 的提示词里是 `v1`"
+    },
+    {
+     "name": "bad_step_graph_goes_back_to_its_maker",
+     "kind": "err",
+     "rule": [
+      "F-118",
+      "F-43"
+     ],
+     "given": "同用例 `step_graph_opens_with_its_order` 的图，`rounds` 2；`split` 第一次交的图里 `a`、`b` 互相要。另一份：交图的是一个 `tool` 步骤",
+     "when": "驱动器带着毛病清单 `expand`；`split` 重交一张好的，再 `expand`；另一份 `expand` 一次",
+     "then": "第一次：`split` 有一条 `released{Rework}`，说明以 `The graph you returned cannot be used:` 开头、有 `cycle: a -> b -> a`；`build` 还是 `pending`，没有失败记录；`split` 接着原会话（`same: true`、`attempt` 仍是 1）；重交以后展开正好一次，任务 `done`。另一份：`build` 是 `failed`，种类 `bad_input`，`todo` 是 `Ask{NewWay}`"
+    },
+    {
+     "name": "step_graph_is_not_opened_twice",
+     "kind": "crash",
+     "rule": [
+      "F-118",
+      "F-78"
+     ],
+     "given": "同用例 `step_graph_opens_with_its_order` 的图，展开了，`api` 做完、`ui` 试满了没做成",
+     "when": "①`expand` 提交后断电，重折，看 `todo`；②`release{path: \"build\", next: Retry}`；③`split` 被改了提示词，重做以后交的图只有 `docs` 的提示词不同",
+     "then": "①②`todo` 都没有 `Expand`，`expanded` 一共一条；②只有 `ui` 重来，`api` 的 `started` 仍是一条；③再 `expand` 一次以后只有 `docs` 作废，`api` 没有重来"
+    },
+    {
+     "name": "name_or_graph_exactly_one",
+     "kind": "err",
+     "rule": [
+      "F-118",
+      "F-110"
+     ],
+     "given": "四个 `flow` 步骤：两样都没写；`name`、`graph` 都写；`graph = \"use {{steps.a.output}}\"`；只写 `name`",
+     "when": "`graph::read` 一次",
+     "then": "正好三条毛病：前两个是 `nodes.<id>: write exactly one of \"name\", \"graph\"`，第三个是 `nodes.<id>.graph: expected one reference like {{steps.split.output}}`；第四个没有毛病"
+    },
+    {
+     "name": "subflow_inputs_are_filled_and_checked",
+     "kind": "ok",
+     "rule": [
+      "F-119",
+      "F-56"
+     ],
+     "given": "子流程声明 `n`（`integer`，`default = 5`）、`who`（`string`，没有默认）、`tags`（`array`，默认 `[]`）；三个 `flow` 步骤的 `inputs` 依次是 `{who: \"ann\"}`、`{who: \"ann\", n: \"7\"}`、`{n: \"abc\"}`",
+     "when": "各 `expand` 一次",
+     "then": "第一个作用域的 `inputs` 是 `{who: \"ann\", n: 5, tags: []}`；第二个 `n` 是数字 7；第三个 `GiveUp`，`bad_input`，说明正好两行：`inputs.n: expected integer, got string`、`inputs.who: missing`"
+    },
+    {
+     "name": "loop_retry_opens_a_new_round",
+     "kind": "ok",
+     "rule": [
+      "F-47",
+      "F-90",
+      "F-63"
+     ],
+     "given": "loop `fix`（`max_rounds = 5`）第 2 轮里一步已放弃，`fix` failed",
+     "when": "`release{path: \"fix\", next: Retry}`",
+     "then": "`round_started{round: 3, base: 3}`；第 2 轮的步骤没有新的 `started`；`{{last}}` 看得到第 2 轮"
+    },
+    {
+     "name": "retried_loop_gets_all_its_rounds_again",
+     "kind": "ok",
+     "rule": [
+      "F-47",
+      "F-64"
+     ],
+     "given": "loop `fix`（`max_rounds = 3`，有 `until`）：三轮都做完、`until` 一直不成立、每轮输出都不同，`fix` 是 `failed`（`until not met after 3 rounds`）",
+     "when": "`release{path: \"fix\", next: Retry}`，之后每一轮照样做完、输出照样每轮不同、`until` 一直不成立，逐轮推导",
+     "then": "先是 `round_started{round: 4, base: 4}`；第 4 轮停稳后是 `round_started{round: 5}`，第 5 轮停稳后是 `round_started{round: 6}`，都不是 `GiveUp`；第 6 轮停稳后才是 `GiveUp`，说明 `until not met after 3 rounds`（这次给的轮数，不是累计的 6），带第 6 轮的输出，没有第 7 轮"
+    },
+    {
+     "name": "retried_loop_gets_a_fresh_clock",
+     "kind": "ok",
+     "rule": [
+      "F-66",
+      "F-47"
+     ],
+     "given": "loop `fix`（`limits.time_ms = 60000`，`max_rounds = 5`）时刻 0 开始，时刻 60000 超时，停稳后是 `failed`、没放弃",
+     "when": "时刻 100000 `release{path: \"fix\", next: Retry}`；时刻 100001 `tick`；时刻 160000 `tick`",
+     "then": "`round_started` 以后 `fix.due_ms` 是 160000（不是 60000，也不是放弃时记的 86460000）；第一次 `tick` 是 `Ok(空)`；第二次才有 `cancel_asked{scope: \"fix\", mode: now, why: timeout}`"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow loop_step:: subflow::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow loop_step:: subflow::",
+   "benign": [
+    "poll_loop_same_output_not_stuck",
+    "container_rework_keeps_its_round"
+   ],
+   "notes": "改图的几条直接折 `patched`：F15 不在这张前面。`decide.json` 里 `expand` 的格子由 `subflow.rs` 跑，`loop_*`、`container_*` 放 `loop_step.rs`。`until` 用的是这一轮里各步的输出。map 的那半在 P15-F17。`tick` 到点看 5.5 的 F-49。"
+  },
+  {
+   "id": "P15-F19",
+   "title": "图检查：类型、名字、扩展",
+   "stage": "2B",
+   "tier": "normal",
+   "size": "M",
+   "what": "C11、C12、C17、C19 到 C21、C24，F-12；验收项的名字和参数（F-107）",
+   "owns": [],
+   "edits": [
+    "crates/agent-flow/src/check.rs"
+   ],
+   "tests": [
+    "crates/agent-flow/tests/flow/check_names.rs"
+   ],
+   "after": [
+    "P15-F06"
+   ],
+   "covers": [
+    "GRA-01",
+    "LOOP-03"
+   ],
+   "read": [
+    "flow-2-3",
+    "flow-2-1",
+    "flow-3",
+    "verify-1-1"
+   ],
+   "cases": [
+    {
+     "name": "unknown_names_reported",
+     "kind": "err",
+     "rule": [
+      "F-107",
+      "F-7"
+     ],
+     "given": "`CheckCtx.names` 每类只有一个 `good`；一张图里 `role agent model env[0] preset executor tools[1] skills[0] fallback[0]` 都写 `bad`，另有 tool 步骤、flow 步骤、`checks[0].use` 写 `bad`，ext 步骤 `use = \"bad\"`",
+     "when": "`check`",
+     "then": "一处一条，都是 `<位置>: no <类> \"bad\"`，例如 `nodes.a.who.role: no role \"bad\"`、`nodes.a.who.tools[1]: no tool \"bad\"`、`nodes.a.who.fallback[0]: no model \"bad\"`、`nodes.t.tool: no tool \"bad\"`、`nodes.f.name: no flow \"bad\"`、`nodes.a.checks[0].use: no checker \"bad\"`；ext 是 `nodes.x.use: no extension provides \"bad\"`"
+    },
+    {
+     "name": "names_not_given_are_not_checked",
+     "kind": "benign",
+     "rule": [
+      "F-7",
+      "F-108"
+     ],
+     "given": "同一张图；①`names` 是空表 ②`names` 有 Model 一类，map 的 `body` 里一步 `who.model = \"{{item.model}}\"`",
+     "when": "`check`",
+     "then": "①没有一条 `no <类>` ②模板写的名字不报；同一步改成 `who.model = \"bad\"` 就正好报一条"
+    },
+    {
+     "name": "ext_kind_registered_ok",
+     "kind": "benign",
+     "rule": [
+      "F-11"
+     ],
+     "given": "`ext` 步骤 `use = \"changed\"`，`names[Ext] = {\"changed\"}`",
+     "when": "`check`",
+     "then": "空列表；从表里拿掉 `changed` 就有一条"
+    },
+    {
+     "name": "no_output_field",
+     "kind": "err",
+     "rule": [
+      "F-12"
+     ],
+     "given": "`plan.out = {\"type\":\"object\",\"properties\":{\"items\":{\"type\":\"array\"},\"who\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}}}}}`；下游用到 `steps.plan.output.itemz`、`steps.plan.output.who.nme`、`steps.plan.output.who.name`",
+     "when": "`check`",
+     "then": "两条：`nodes.b.prompt: step \"plan\" has no output field \"itemz\"`、`nodes.b.prompt: step \"plan\" has no output field \"who.nme\"`"
+    },
+    {
+     "name": "wrong_output_type",
+     "kind": "err",
+     "rule": [
+      "F-12"
+     ],
+     "given": "`plan.out` 里 `n` 是 number、`ok` 是 boolean、`o` 是 object；map 的 `over` 用 `o`；`when` 写 `ok lt 3`；另一个 `when` 写 `n lt 3`",
+     "when": "`check`",
+     "then": "两条：`nodes.m.over: expected array, step \"plan\" gives object`、`nodes.b.when: expected number or string, step \"plan\" gives boolean`"
+    },
+    {
+     "name": "no_out_no_type_check",
+     "kind": "benign",
+     "rule": [
+      "F-12"
+     ],
+     "given": "①`plan` 没写 `out`，下游用 `steps.plan.output.anything`，`over` 也用它 ②`plan.out = {\"type\":\"object\"}`，没写 `properties`，下游用 `.x`",
+     "when": "`check`",
+     "then": "两张都是空列表；给①补上 `out = {\"type\":\"string\"}`，`over` 就报 `expected array, step \"plan\" gives string`"
+    },
+    {
+     "name": "out_with_unsupported_keyword",
+     "kind": "err",
+     "rule": [
+      "F-21"
+     ],
+     "given": "`write.out.properties.mail = {\"oneOf\":[]}`，另一个键 `code = {\"type\":\"string\",\"pattern\":\"^A\"}`",
+     "when": "`check`",
+     "then": "一条：`nodes.write.out.properties.mail: unsupported keyword \"oneOf\"`"
+    },
+    {
+     "name": "when_names_a_pick_that_never_comes",
+     "kind": "err",
+     "rule": [
+      "F-7"
+     ],
+     "given": "`way` 是 choose，`cases` 的 `pick` 是 `big`、`small`，`default = \"none\"`；`x` 的 `when` 是 `steps.way.output.pick eq \"bgi\"`，`y` 是 `in [\"big\",\"none\"]`",
+     "when": "`check`",
+     "then": "一条：`nodes.x.when: step \"way\" never picks \"bgi\"`；`y` 没有"
+    },
+    {
+     "name": "flow_calls_itself",
+     "kind": "err",
+     "rule": [
+      "F-7"
+     ],
+     "given": "`CheckCtx.flow = \"weekly\"`；`flow` 步骤 `s` 的 `name` 是 `weekly`，藏在 map 的 `body` 里；另一步的 `name` 是 `daily`",
+     "when": "`check`",
+     "then": "一条：`nodes.m.body.nodes.s.name: flow \"weekly\" calls itself`"
+    },
+    {
+     "name": "bad_check_args_reported",
+     "kind": "err",
+     "rule": [
+      "F-107"
+     ],
+     "given": "`CheckCtx.args[\"tests\"]` 要 `run`（字符串）、可选 `cwd`，不许别的键；`checks` 三条：`{\"use\":\"tests\"}`、`{\"use\":\"tests\",\"run\":7}`、`{\"use\":\"tests\",\"run\":\"x\",\"cwdd\":\"y\"}`",
+     "when": "`check`",
+     "then": "三条：`nodes.write.checks[0]: run: missing`、`nodes.write.checks[1]: run: expected string, got number`、`nodes.write.checks[2]: cwdd: not allowed`"
+    },
+    {
+     "name": "check_args_with_template_not_type_checked",
+     "kind": "benign",
+     "rule": [
+      "F-107"
+     ],
+     "given": "`args` 里 `count` 要 number；`checks = [{\"use\":\"rows\",\"count\":\"{{steps.plan.output.n}}\",\"file\":\"a.csv\"}]`，`file` 要字符串",
+     "when": "`check`；再把 `file` 改成 `3`",
+     "then": "第一次空列表；第二次只有 `file` 那一条：`nodes.write.checks[0]: file: expected string, got number`"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow check_names::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow check_names::",
+   "benign": [
+    "names_not_given_are_not_checked",
+    "ext_kind_registered_ok",
+    "no_out_no_type_check",
+    "check_args_with_template_not_type_checked"
+   ],
+   "notes": "位置里的列表写下标。`@small` 这类按用途的名字由给名单的一方放进 `names[Model]`，这里不认识它们。C24 去掉 `validate` 文字开头的 `output.`。",
+   "how": {
+    "say": "开跑以前就能发现：写错的角色、模型、工具名，上一步根本不会给的字段，验收参数写错，流程自己叫自己。",
+    "use": [
+     {
+      "card": "P15-F06",
+      "name": "check",
+      "for": "走图、按次序列模板位置、收毛病的架子都现成，只往里加检查"
+     },
+     {
+      "card": "P15-F05",
+      "name": "validate",
+      "for": "验收项的参数对着它的格式查，直接用"
+     },
+     {
+      "card": "P15-F05",
+      "name": "parse",
+      "for": "步骤的 `out` 用它读一遍，认不了的关键字它会点名"
+     },
+     {
+      "card": "P15-G03",
+      "name": "CheckCtx",
+      "for": "`names`、`args`、`flow` 三样是调用方给的名单；没给的那类不查"
+     }
+    ],
+    "change": [
+     {
+      "file": "crates/agent-flow/src/check.rs",
+      "at": "check",
+      "to": "每步多查四样：名字在不在名单里、上游给不给这个字段、`out` 和验收参数的格式、`when` 比的名字会不会出现；原来的次序不动"
+     }
+    ],
+    "write": [],
+    "steps": [
+     {
+      "do": "`check.rs` 加 `names_ok`：名单里有这一类才查，带 `{{` 的名字跳过；列表里的位置写下标。文字 `<位置>: no <类> \"<名字>\"`；`fallback` 按 model 查；`ext` 的写 `no extension provides \"<名字>\"`",
+      "green": [
+       "unknown_names_reported",
+       "names_not_given_are_not_checked",
+       "ext_kind_registered_ok"
+      ]
+     },
+     {
+      "do": "加 `out_type(步骤, 字段路径)`：照上游 `out` 的 `properties` 往里走，没写 `out` 或那层没写 `properties` 就算不知道、不报。走不到的报 `has no output field`；`over` 要 array，`lt le gt ge` 要数字或文字",
+      "green": [
+       "no_output_field",
+       "wrong_output_type",
+       "no_out_no_type_check"
+      ]
+     },
+     {
+      "do": "`check` 对每个 `out` 调 `schema::parse`，毛病前面接上 `nodes.<id>.out`。验收参数调 `validate`：带模板的键先从值和格式的必填里都拿掉；只报第一条，去掉开头的 `output.`",
+      "green": [
+       "out_with_unsupported_keyword",
+       "bad_check_args_reported",
+       "check_args_with_template_not_type_checked"
+      ]
+     },
+     {
+      "do": "`check` 再加两条：`when` 用 `eq` 或 `in` 比某个 `choose` 的 `pick`，值不在它的 `cases` 和 `default` 里，报 `never picks`；`flow` 步骤的名字等于 `ctx.flow`，藏在几层 `body` 里也报 `calls itself`",
+      "green": [
+       "when_names_a_pick_that_never_comes",
+       "flow_calls_itself"
+      ]
+     }
+    ],
+    "red": "`unknown_names_reported` 先红：P15-F06 做的 `check` 不看 `names`，满图写 `bad` 也回空清单。"
+   }
+  },
+  {
+   "id": "P15-F20",
+   "title": "从头到尾的例子",
+   "stage": "2B",
+   "tier": "normal",
+   "size": "M",
+   "what": "8.3 的 20 家，从 `news` 开始；迟到不覆盖；第二次验收过了就停；6.6 每种循环一张图",
+   "owns": [],
+   "edits": [],
+   "tests": [
+    "crates/agent-flow/tests/flow/cases_graph.rs",
+    "crates/agent-flow/tests/flow/cases_loops.rs"
+   ],
+   "after": [
+    "P15-F15",
+    "P15-F24",
+    "P15-F26"
+   ],
+   "covers": [
+    "GRA-06",
+    "GRA-07",
+    "GRA-09",
+    "LOOP-03"
+   ],
+   "read": [
+    "flow-6-6",
+    "flow-8-3",
+    "flow-9-2",
+    "flow-5-4",
+    "flow-6-4"
+   ],
+   "cases": [
+    {
+     "name": "keep_18_of_20",
+     "kind": "ok",
+     "rule": [
+      "F-61",
+      "F-78",
+      "F-116",
+      "F-117"
+     ],
+     "given": "`research`（map 20 项，值是公司名，每项 `find`）→ `summary` → `accept`（`check`）。外面的世界照剧本：第 4、11 家交结果时带 `news`（`Delta was bought by Bolt`、`Kite was bought by Orin`）；看到 `Ask{why: Replan}` 才交补丁：`set research.over`，这两家换成 `{\"name\":…,\"acquired_by\":…}`，其余逐字不变，带上那两条的 `seq`。没有 `Ask` 就没有人改图",
+     "when": "从头照 `todo` 做到收尾",
+     "then": "`Ask{Replan}` 正好一次，在 20 家都停稳以后；`expanded.order` 是 `0 1 2 3 20 5 6 7 8 9 10 21 12 … 19`，`drop` 是 `research-4`、`research-11`；18 家的 `find` 各只有一条 `started`；`research-20-find`、`research-21-find` 各一条；`summary`、`accept` 各只有一条 `started`，都在改图以后；任务 `done`，输出第 4、11 个位置是新查的"
+    },
+    {
+     "name": "blamed_two_redo_then_summary_once",
+     "kind": "ok",
+     "rule": [
+      "F-43",
+      "F-78"
+     ],
+     "given": "20 家都做完，`summary` 做完；`accept` 没过，点名 `research-7-find`、`research-12-find`；它们补完，输出变了",
+     "when": "照 `todo` 做到收尾",
+     "then": "两家各多一条 `started{same: true}`、`attempt` 仍是 1；`summary`、`accept` 各多一次；其余 18 家 `started` 仍是 1 次；第二次验收过，任务 `done`"
+    },
+    {
+     "name": "late_old_result_does_not_overwrite",
+     "kind": "err",
+     "rule": [
+      "F-40"
+     ],
+     "given": "`write` 第 1 次还没交，提示词被改，作废重来；第 2 次交了 `\"new\"` 并做完；第 1 次的 `\"old\"` 这时才到，花了 0.30",
+     "when": "`report`",
+     "then": "一条 `late`；`write` 的输出仍是 `\"new\"`；任务花费多 0.30；`late.body` 里有 `\"old\"` 和 `wrote`，运行器看 `wrote` 告诉你一声（`runner.md` R-76）"
+    },
+    {
+     "name": "second_check_passes_and_stops",
+     "kind": "ok",
+     "rule": [
+      "F-41"
+     ],
+     "given": "`write` 带 `checks`，第一轮不过、第二轮过，`rounds 5`",
+     "when": "照 `todo` 做到收尾",
+     "then": "模型被叫 2 次，验收 2 次；任务 `done`；没有第三轮"
+    },
+    {
+     "name": "tool_loop_is_one_agent_step",
+     "kind": "ok",
+     "rule": [
+      "F-35",
+      "F-38"
+     ],
+     "given": "6.6 第一行：一个 `agent` 步骤，`limits.steps = 40`；会话里自己转了 12 次工具",
+     "when": "照 `todo` 做到收尾",
+     "then": "事件正好五条：`created chosen started reported ended`；`started.limits` 里的步数是 40；会话里的 12 次没有一次进图的事件"
+    },
+    {
+     "name": "plan_then_map_then_wrap",
+     "kind": "ok",
+     "rule": [
+      "F-60"
+     ],
+     "given": "`plan` → `map(over = plan 的清单)` → `wrap`；清单 3 项",
+     "when": "照 `todo` 做到收尾",
+     "then": "开始的次序：`plan`；三项 `do` 同时；`wrap` 最后；5 次 `started`，`wrap` 的提示词里有三项的结果"
+    },
+    {
+     "name": "research_until_enough",
+     "kind": "ok",
+     "rule": [
+      "F-64",
+      "F-9"
+     ],
+     "given": "`loop { find, judge }`，`judge` 是 `check(of = find, on_fail = report)`，`find` 的提示词用到 `{{last.judge.output}}`，`until` 看 `judge.pass`，`max_rounds 4`；前两轮不够，第三轮够",
+     "when": "照 `todo` 做到收尾",
+     "then": "正好 3 轮；第 1 轮的提示词里是 `null`，第 2 轮的里面有上一轮没过的那条；`find` 没有被 `released`；任务 `done`"
+    },
+    {
+     "name": "draft_and_review_until_ok",
+     "kind": "ok",
+     "rule": [
+      "F-64"
+     ],
+     "given": "`loop { draft, review }`，`review` 交 `{\"ok\":…,\"issues\":[…]}`；一份第 2 轮 `ok`，一份永远不 `ok`、每次意见不同，`max_rounds 3`",
+     "when": "照 `todo` 做到收尾（没人答换做法，`switches 0`）",
+     "then": "第一份 2 轮 `done`；第二份 3 轮后 `incomplete`，`missing` 的原因是 `until not met after 3 rounds`，`fix` 手上留着第 3 轮的稿子"
+    },
+    {
+     "name": "monitor_until_changed",
+     "kind": "ok",
+     "rule": [
+      "F-64",
+      "F-46"
+     ],
+     "given": "`loop { wait(after_ms = 60000), look, act }`，`act` 的 `when` 看 `look.changed`，`until` 同样；第 3 次才变，`max_rounds 100`",
+     "when": "按 `next_due` 和等待推进",
+     "then": "3 轮，`look` 3 次，`act` 前两轮 `skipped`、第三轮 1 次；任务 `done`；等的时候 `todo` 里没有要跑的"
+    },
+    {
+     "name": "wait_then_continue",
+     "kind": "ok",
+     "rule": [
+      "F-46"
+     ],
+     "given": "`ask`（tool）→ `reply`（wait，`timeout_ms`）→ `read`；一份等到了，一份超时、`on_timeout = {use = null}`",
+     "when": "照 `todo` 做到收尾",
+     "then": "等到：`read` 的提示词里是回信；超时：`read` 照样跑，提示词里是 `null`；`ask` 都只做 1 次"
+    },
+    {
+     "name": "replan_after_failure",
+     "kind": "ok",
+     "rule": [
+      "F-87"
+     ],
+     "given": "`a` → `b` → `c`；`b` 三次都失败；规划方交 `patch{switch: true}`：`replace b` 成另一种做法",
+     "when": "照 `todo` 做到收尾",
+     "then": "`Ask{path: \"b\", why: NewWay}` 出现一次；`a` 只做 1 次，`b` 的尝试号到 4；任务 `done`，`switches 1`"
+    },
+    {
+     "name": "human_in_the_loop",
+     "kind": "ok",
+     "rule": [
+      "F-64",
+      "F-46"
+     ],
+     "given": "`loop { draft, ok }`，`ok` 是 `human`，`until` 看 `ok.output.pick eq \"good\"`；第一次答 `{\"pick\":\"redo\",\"note\":\"shorter\"}`，第二次 `good`；`max_rounds 5`",
+     "when": "照 `todo` 做到收尾",
+     "then": "2 轮；第 2 轮 `draft` 的提示词里有 `shorter`；`fix-1-ok`、`fix-2-ok` 的 `OpenWait` 各出现一次；任务 `done`"
+    },
+    {
+     "name": "all_2b_vectors_match",
+     "kind": "ok",
+     "rule": [
+      "F-105"
+     ],
+     "given": "`decide.json` 里 `stage` 是 `2B` 的每一条（`expand`、带 map、loop、flow 的图、`remove replace rewire`、`switch`）；`states.json` 里标 `2B` 的每个状态",
+     "when": "前一个文件逐条 `decide`；`states.json` 的折完问 `todo`、`next_due`",
+     "then": "都和期望相同，失败的一次列全；两个文件里标 `2B` 的条数和跑到的条数相等，没有一条被跳过"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow cases_graph:: cases_loops::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow cases_graph:: cases_loops::",
+   "notes": "外面的世界是一个照剧本回答的小函数：给它 `todo`，它回命令。读图用 `graph::read`，图写成 JSON。",
+   "kind": "tests"
+  },
+  {
+   "id": "P15-F22",
+   "title": "停下时交代清楚",
+   "stage": "2B",
+   "tier": "normal",
+   "size": "M",
+   "what": "F-91；9.2 每行一例，9.1 每类失败从头走到尾",
+   "owns": [
+    "crates/agent-flow/src/story.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-flow/tests/flow/story.rs",
+    "crates/agent-flow/tests/flow/rework_policy.rs"
+   ],
+   "after": [
+    "P15-F11",
+    "P15-F15",
+    "P15-F24",
+    "P15-F26"
+   ],
+   "covers": [
+    "WAIT-04",
+    "WAIT-05"
+   ],
+   "read": [
+    "flow-9-1",
+    "flow-9-2",
+    "flow-9-4",
+    "flow-9-3",
+    "flow-6-5"
+   ],
+   "cases": [
+    {
+     "name": "left_tells_the_whole_story",
+     "kind": "ok",
+     "rule": [
+      "F-91"
+     ],
+     "given": "任务 `incomplete`：`a` done（输出 `\"A\"`、交付物 `f1`）；`b` failed，两次 `fails`（`timeout`、`bad_output`）；`c` 因 `b` 跳过；另一份还没收尾，`d` 在等人",
+     "when": "`left`",
+     "then": "`status` incomplete；`done = [{a, \"A\", [f1]}]`；`missing` 有 `b`，原因是最后一条 `fails` 的话，`output` 是 `null`、`artifacts` 是空；`tried` 里 `b` 有两条，次序照发生的先后；`waiting` 空；`next` 里有对 `b` 的 `release{Retry}`；另一份的 `waiting` 是 `[{d, …}]`"
+    },
+    {
+     "name": "left_keeps_partial_output",
+     "kind": "ok",
+     "rule": [
+      "F-91",
+      "F-67"
+     ],
+     "given": "map 20 项，18 项做完，2 项已放弃；`summary` 没跑；另有一步没过验收但手上有稿子 `\"draft 3\"`",
+     "when": "收尾后 `left`",
+     "then": "18 家的结果都在 `done` 里，路径是 `research-<n>-find`；没过的那步在 `missing` 里，它的 `output` 是 `\"draft 3\"`；`missing` 点名那两家"
+    },
+    {
+     "name": "left_reads_only_the_state",
+     "kind": "crash",
+     "rule": [
+      "F-91"
+     ],
+     "given": "同用例 `left_keeps_partial_output` 的 given",
+     "when": "断电重折后再 `left`",
+     "then": "逐字段相同；状态没变"
+    },
+    {
+     "name": "first_fail_second_pass_ends",
+     "kind": "ok",
+     "rule": [
+      "F-85",
+      "F-41"
+     ],
+     "given": "`write` 带 `checks`；第 1 次尝试 `timeout`，第 2 次交了、验收过",
+     "when": "照 `todo` 做到收尾",
+     "then": "`started` 两条；`judged` 一条；任务 `done`；`fails` 一条，种类 `timeout`；没有第 3 次"
+    },
+    {
+     "name": "every_failure_kind_end_to_end",
+     "kind": "ok",
+     "rule": [
+      "F-85"
+     ],
+     "given": "一步 `write`，每次都以同一种失败告终，`spare 0`，时刻 0 开始，时间按 `next_due` 往前走，没人答话",
+     "when": "16 种各走 12 小时",
+     "then": "`transient tool env crash`：开始于 0、10000、50000，共 3 次，然后 `failed`、`Ask{NewWay}`；`overloaded`：0、30000、150000；`timeout too_long stuck bad_output`：都在 0，共 3 次；`missing_cap auth billing`：1 次，`held`；`bad_input refused denied`：1 次，`failed`；`quota`：每 900000 毫秒接着原来那次，`attempt` 一直是 1、`bad 0`"
+    },
+    {
+     "name": "quota_wait_does_not_use_tries",
+     "kind": "benign",
+     "rule": [
+      "F-85",
+      "F-90"
+     ],
+     "given": "`quota`，`until_ms` 是一小时后，连着 5 次；第 6 次做成；`attempts 3`",
+     "when": "照 `next_due` 推进",
+     "then": "5 次都是 `Wait{quota}`，`attempt` 一直是 1，`fails` 空；最后 `done`；中途断电重折，到点照样继续"
+    },
+    {
+     "name": "worst_case_is_27_trips",
+     "kind": "ok",
+     "rule": [
+      "F-85"
+     ],
+     "given": "`write` 带 `checks`，永远不过，每次的输出都不同；规划方每次都改 `write.prompt`，`switch: true`",
+     "when": "照 `todo` 做到收尾，数叫了几次模型",
+     "then": "正好 27 次（每次尝试 3 轮，3 次尝试，加 2 次换做法）；尝试号到 9；`switches 2`；任务 `incomplete`，手上最后一稿还在"
+    },
+    {
+     "name": "new_way_that_misses_is_asked_again",
+     "kind": "ok",
+     "rule": [
+      "F-87"
+     ],
+     "given": "`b` failed；规划方的补丁只改了 `z.title`，`switch: true`",
+     "when": "交一次；再交一次同样没碰到 `b` 的",
+     "then": "第一次后 `switches 1`，`todo` 仍是 `Ask{path: \"b\", why: NewWay}`；第二次后 `switches 2`，同一批里有 `released{path: \"b\", next: GiveUp, final: true}`"
+    },
+    {
+     "name": "one_branch_waits_others_go_on",
+     "kind": "ok",
+     "rule": [
+      "F-90"
+     ],
+     "given": "`a` 缺材料、`b` 失败到头、`c` → `d` 正常",
+     "when": "照 `todo` 推进，`a` 一直没人答",
+     "then": "`d` 做完；任务仍 `active`；`left` 的 `waiting` 有 `a`、`tried` 有 `b`；材料到了，只有 `a` 接着做，`d` 不重来"
+    },
+    {
+     "name": "giving_up_ends_with_what_there_is",
+     "kind": "ok",
+     "rule": [
+      "F-90",
+      "F-67"
+     ],
+     "given": "同用例 `one_branch_waits_others_go_on` 的 given；用户对 `a`、`b` 都发 `release{GiveUp}`",
+     "when": "推导",
+     "then": "`ended{status: incomplete}`，`missing` 是 `a`、`b`；`d` 的结果在 `left.done` 里；之后 `release{path: \"b\", next: Retry}` 任务重新打开，编号不变"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow story:: rework_policy::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow story:: rework_policy::",
+   "benign": [
+    "quota_wait_does_not_use_tries"
+   ],
+   "notes": "`left` 放在 `src/story.rs`。`next` 里装的是能直接发的命令，不是文字。 `left` 的 `done` 每条带上没答的 `news`（F-116）。"
+  },
+  {
+   "id": "P15-F23",
+   "title": "随机模拟：改图、批量、循环",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "M",
+   "what": "F-106 其余部分：带改图、map、loop 的图上再查 J1 到 J15，加 J16；F-114 的名单也在这里再比一遍",
+   "owns": [],
+   "edits": [
+    "crates/agent-flow/tests/common/world.rs"
+   ],
+   "tests": [
+    "crates/agent-flow/tests/flow/sim_graph.rs"
+   ],
+   "after": [
+    "P15-F15",
+    "P15-F21",
+    "P15-F24",
+    "P15-F26"
+   ],
+   "covers": [
+    "GRA-06",
+    "LOOP-03"
+   ],
+   "read": [
+    "flow-12",
+    "flow-8-3",
+    "flow-8-2",
+    "flow-6-4"
+   ],
+   "cases": [
+    {
+     "name": "sim_graph_300_seeds_hold",
+     "kind": "ok",
+     "rule": [
+      "F-106"
+     ],
+     "given": "种子 1 到 300；图里有 map、loop、flow、`check(on_fail = rework)`；外面多了：随机改图（五种操作，`base` 有新有旧）、换模型、改验收、map 的列表变了；交结果时有的带 `news`，规划方有时答补丁、有时答不用改、有时答完再重发一次",
+     "when": "每走一步查 J1 到 J16",
+     "then": "0 处违反，其中 `Ask{Replan}` 出现过的种子不少于 50 个，每个任务最多 3 次，没有一次在没答以前开始它的下游；失败的打印法同 F21"
+    },
+    {
+     "name": "untouched_done_steps_start_once",
+     "kind": "ok",
+     "rule": [
+      "F-106"
+     ],
+     "given": "同用例 `sim_graph_300_seeds_hold` 的 given；另记一本账：每步的依据（自己的定义、上游的结果、上游写没写文件）从头到尾变没变过",
+     "when": "跑完后比 `started`",
+     "then": "依据没变、已经做完的步骤，做完以后没有新的 `started`（J10；做完以前的重试和返工不算，被 `release`、被验收点名退回的不算）；这样的步骤总数不少于 1000"
+    },
+    {
+     "name": "done_steps_match_their_input",
+     "kind": "ok",
+     "rule": [
+      "F-106",
+      "F-24"
+     ],
+     "given": "同用例 `untouched_done_steps_start_once` 的 given",
+     "when": "每一步之后，对全部 `done` 的步骤重算 `Input`",
+     "then": "都和存着的一样（J11）；其中经历过改图的不少于 500 次"
+    },
+    {
+     "name": "worklist_equals_full_scan_with_loops",
+     "kind": "ok",
+     "rule": [
+      "F-114",
+      "F-106"
+     ],
+     "given": "同用例 `sim_graph_300_seeds_hold` 的 given；里面 map 带 `early` 的图不少于 50 张",
+     "when": "每条命令的推导都另用 F08 那个笨办法再推一遍",
+     "then": "每一次两边的事件逐条相同；一条命令里推出 10 条以上的不少于 100 次"
+    },
+    {
+     "name": "taken_stale_patch_equals_resubmitted",
+     "kind": "ok",
+     "rule": [
+      "F-106",
+      "F-75"
+     ],
+     "given": "每个 `base` 过时、照收了的补丁",
+     "when": "在收它以前那一版上，用最新的 `base` 把同一份补丁再交一遍",
+     "then": "两张图逐字段相同（J16）；照收的、撞上的各不少于 100 次；每一版都过 `check`，`revision` 每次加一（J14）"
+    },
+    {
+     "name": "crash_between_patch_and_redo",
+     "kind": "crash",
+     "rule": [
+      "F-106",
+      "F-78"
+     ],
+     "given": "改图的那条命令：提交前断、提交后断；`swap` 换到一半断；`expand` 取到图没提交就断",
+     "when": "重折，照 `todo` 补",
+     "then": "没有一次出现“版本变了，该作废的没作废”；最后的图和结果，与同一个种子不断电的那一遍一致（只比 `output` 和 `status`）"
+    },
+    {
+     "name": "losing_kept_turns_j10_red",
+     "kind": "err",
+     "rule": [
+      "F-106"
+     ],
+     "given": "包装 `evolve`：`voided{again}` 之后把 `kept` 改成假",
+     "when": "跑种子 1 到 50",
+     "then": "报出来的第一条属于 J10；不包装时 0 处违反"
+    },
+    {
+     "name": "stale_rules_broken_turn_red",
+     "kind": "err",
+     "rule": [
+      "F-106"
+     ],
+     "given": "另三个包装：①重算时漏掉第 4 条（上游没停稳）②旧版补丁打在旧图上，丢掉别人后来的改动 ③改图以后 `revision` 不加一",
+     "when": "各跑种子 1 到 50",
+     "then": "依次报出 J11、J16、J14"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-flow --test flow sim_graph::",
+   "green_cmd": "cargo nextest run -p agent-flow --test flow sim_graph::",
+   "evidence": [
+    "在 PR 里贴两次 CI：一次在 `evolve` 里临时去掉 `kept`，`sim_graph` 红，写着 J10；一次还原，绿"
+   ],
+   "notes": "接着用 F21 的 `common/world.rs`，要加的写进 `edits`。 随机的图里要有“map、loop 没做成又放弃、里面带着 `news`”的，不少于 20 个种子；去掉 F-116 里“不算没答”那一句，J7 必须红。",
+   "kind": "tests"
+  }
+ ]
+}

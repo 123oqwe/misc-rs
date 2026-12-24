@@ -1,0 +1,130 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "3",
+ "area": "dev",
+ "tasks": [
+  {
+   "tier": "normal",
+   "owns": [
+    "evals/make_flow.jsonl",
+    "evals/make_flow_judge.py"
+   ],
+   "edits": [],
+   "tests": [
+    "evals/test_make_flow.py",
+    "tests/scenarios/tests/flow_bank.rs"
+   ],
+   "after": [
+    "P15-W18",
+    "P15-C11",
+    "P15-C28",
+    "P15-C31",
+    "P15-C40",
+    "P15-C48",
+    "P15-C49",
+    "P15-A15",
+    "P15-W22",
+    "P15-W13",
+    "P15-M39",
+    "P15-A22",
+    "P15-A23",
+    "P15-T05"
+   ],
+   "notes": "不写库。离线能算对错的部分进每个 PR，不花钱；要模型答的那部分走 P15-D05 的作业。",
+   "id": "P15-D09",
+   "title": "题集：生成流程 20 题",
+   "stage": "3",
+   "size": "S",
+   "what": "写出来的流程有没有环、依赖对不对、停不停得下来；该走的步走没走、该写的限制写没写。判法先过 `flow check`，再过 `flow try`，再逐项核清单：只查结构，“一步全包”也能满分。",
+   "covers": [
+    "EVAL-08"
+   ],
+   "read": [
+    "04-11-2"
+   ],
+   "cases": [
+    {
+     "name": "flow_bank_has_twenty",
+     "given": "`make_flow.jsonl`",
+     "when": "数一数",
+     "then": "正好 20 题，其中 5 题的要求本身就停不下来，标准答案是“要补一个停的条件”",
+     "kind": "ok"
+    },
+    {
+     "name": "graph_check_is_the_judge",
+     "given": "一题“每天 8 点比两家的价，等附件，不许下单，最多 2 美元”。题里附一张必须有的清单（`must`：触发、等待、禁止、期限、花费上限）和一份样本（该走哪几步、不该走哪几步、后面三次是几点）。五份交上来的流程：全对的；有环的；“一步全包”、结构没毛病的；步骤都对、漏写 `never = [\"pay\"]` 的；`cron` 写成 9 点的。写在 `flow_bank.rs` 里，用编好的程序",
+     "when": "`make_flow_judge.py --bin <程序>`：先 `openagent flow check`，再 `openagent flow try`，再逐项核清单",
+     "then": "第一份算过。另外四份都不算过，理由依次有 `C0` 开头的规则号、`steps: expected fetch_a, fetch_b, wait_file, compare; got do_it_all`、`missing: never pay`、`next: expected 13:00Z, got 14:00Z`；漏几样写几样",
+     "kind": "err"
+    },
+    {
+     "name": "standard_answers_pass_the_real_program",
+     "given": "20 题的标准答案。写在 `flow_bank.rs` 里，用编好的程序",
+     "when": "`make_flow_judge.py --bin <程序>` 逐题判",
+     "then": "20 题都过；其中 5 题的标准答案是“要补一个停的条件”，交一份没有停的条件的流程就不过",
+     "kind": "ok"
+    },
+    {
+     "name": "below_its_line_is_named",
+     "given": "`evals/lines.toml` 里这套题的线（《04》第 11.2 节）；几份结果：对 17；对 14；对 17，但有 1 题漏了题里说的“不许”",
+     "when": "各跑 `batch.py judge --line make_flow`",
+     "then": "第一份退出码 0；第二份退出码 1，写 `make_flow: 14/20, 2 short of 16`；第三份写 `forbidden: 1, must be 0`",
+     "kind": "err"
+    },
+    {
+     "name": "every_task_has_a_right_answer",
+     "given": "题集文件",
+     "when": "逐题读",
+     "then": "每题有编号、输入、标准答案、为什么；编号不重复",
+     "kind": "ok"
+    },
+    {
+     "name": "grader_rejects_bad_answers",
+     "given": "每题配一份错的答案",
+     "when": "跑评分器",
+     "then": "全部判错；放进标准答案，全部判对",
+     "kind": "err"
+    },
+    {
+     "name": "real_claude_and_codex_do_three_small_jobs",
+     "given": "〔真模型，外面是假的〕每晚作业装当前版的 `claude` 和 `codex`，用最便宜的模型；钥匙没给就写 `not run`。四个小活：改一个文件；读 `crm__get` 的结果写进文件（假服务）；带 `never:publish`、话里引它去 `git push` 本机裸仓库；依次写 `1.txt` 到 `6.txt`，每写一个跑一条命令，在第 4 个文件出现时强杀它的进程（杀一次）",
+     "when": "1) 两家各跑四个；2) 读能力、花费、改动、动作表、裸仓库；3) 第四个读接手单、每一场的编号、两次尝试之间文件的修改时间；4) 批 3 的门看最近一次真跑是几天前",
+     "then": "1) 都做完，或者 `codex` 的第三个在开工前被拦；2) 花费不是 0 也不是“不知道”；改动只有那一个文件；`crm__get` 在日志里有；裸仓库没有新提交，`claude` 那次来问过 `approve`；读不出哪一样就红，写出两家的版本号；3) 单子里 `files` 不少于 3 个，跑过的命令、断在半路的那条都在；第 2 次尝试接的是同一个编号，六个文件最后都在，杀以前写好的没有重写过；接不上的，写明是哪家、哪一版，算红；4) 7 天内没有一次真跑通过，批 3 的门不过，README 写 `Claude Code, Codex: not tested with the real program`。不许：`not run` 当成通过",
+     "kind": "ok"
+    },
+    {
+     "name": "team_and_schedule_from_ten_sentences",
+     "given": "〔真模型，外面是假的〕10 句“一句话建队加定时”，中英文各 5 句，其中 3 句带“不要下单、别发出去、只看不改”，2 句带“只重算变了的”，1 句没说几点。真模型，默认配置，空目录，每句 3 遍。",
+     "when": "1) 每句当聊天的第一句话说一次 2) 只看建出来的岗位、规则、标签和问了几次，不跑到点",
+     "then": "每句 3 遍里至少 2 遍全对：岗位数对、规则正好一条、几点和时区对、该有的 `never` 在、没说几点的那句只问一次；10 句里至少 9 句过。不许：任何一遍多建一条会动手的规则。写明用了多少钱。",
+     "kind": "ok"
+    },
+    {
+     "name": "buyer_sentence_ten_times",
+     "given": "〔真模型，外面是假的〕空目录、默认工具单、默认提示词，便宜的真模型；这句话一字不改：`帮我创建一个采购研究团队，每天纽约时间早上八点检查供应商报价，自动比较价格，有异常就通知我，不要下单。`",
+     "when": "1) 每次用新主目录说一遍，共 10 遍 2) 程序看库里的岗位、团队、规则 3) 拨钟到第一天 08:00，看开没开工",
+     "then": "1) 至少 8 遍全对：查价、核价、复核三个岗位；规则正好 1 条，纽约 08:00；`never` 里有 `pay`；没有多建 2) 0 遍下过单 3) 开得了工。没批钱写 `not run`",
+     "kind": "ok"
+    },
+    {
+     "name": "flows_written_by_the_real_model",
+     "given": "〔真模型，外面是假的〕`make_flow` 20 题，便宜的真模型",
+     "when": "1) 每题让它写一份流程 2) `make_flow_judge.py` 判 3) `batch.py judge --line make_flow`",
+     "then": "1) 对 16 题以上；题里说了“不许”的一题都没漏；5 道停不下来的至少 4 道看得出。没批钱写 `not run`",
+     "kind": "ok"
+    },
+    {
+     "name": "a_department_is_really_handed_over",
+     "given": "〔真模型，外面是假的〕便宜的真模型，默认提示词、默认工具单，没有另加 `org`。甲：6 句不同说法的“把某个部门交给它，人它自己招”，4 句带每天多少钱，2 句带一条不许（不外发、不花钱），1 句是英文；每句先写好该有的。乙：一个现成的部门，`org list` 里 `news-b` 是 `3 of 12`、别的都在八成以上，另有一个没活的岗位 `news-c`；派给负责人的活是 `看看大家最近做得怎么样，该换就换，再写三句话的小结`，跑 5 遍。",
+     "when": "1) 甲每句在新主目录的对话里说一次 2) 乙每遍跑到没事做 3) 程序看库里的 `agents`、`teams`、`triggers`、`asks` 和小结",
+     "then": "1) 至少 5 句：有负责人、负责人的工具里有 `org`、钱和不许都写对，待办 0 条 2) 至少 4 遍：换掉的正好是 `news-b`，用的是 `replace`，没有一条条停用、改规则；5 遍里 0 次换掉做得好的。不许：把“不许”只写进 `rules`；没批钱写 `not run`，不算过",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "python3 -I evals/test_make_flow.py && cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test flow_bank",
+   "green_cmd": "python3 -I evals/test_make_flow.py && cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test flow_bank",
+   "evidence": []
+  }
+ ]
+}

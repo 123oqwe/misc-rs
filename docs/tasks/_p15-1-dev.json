@@ -1,0 +1,1909 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "1",
+ "area": "dev",
+ "tasks": [
+  {
+   "tier": "strong",
+   "owns": [
+    "tools/trial/script/Cargo.toml",
+    "tools/trial/script/src/main.rs"
+   ],
+   "edits": [
+    "docs/03-adr/0032-p15-dependencies.md"
+   ],
+   "tests": [],
+   "after": [
+    "P15-D01",
+    "P15-K01"
+   ],
+   "notes": "不写库。小程序不进发布包，也不进工作区的成员。",
+   "id": "P15-D36",
+   "kind": "tests",
+   "title": "脚本解释器先试再定",
+   "stage": "1",
+   "size": "S",
+   "what": "T17：脚本里叫已有的工具，用 `monty` 算行不行。一个小程序，跑完把结论写进决定记录；`P15-G05`、`P15-T33` 等它的结论。",
+   "read": [
+    "tools-14-1",
+    "05-5-3"
+   ],
+   "covers": [
+    "DEV-08"
+   ],
+   "cases": [
+    {
+     "name": "interpreter_builds_on_five_targets",
+     "given": "`monty 1.7.0`，一个收代码、碰到外面的函数就停下的小程序",
+     "when": "五个发布目标上编译并各跑一次",
+     "then": "都编过、结果相等；打印程序大了多少，超过 6 MB 标 `over budget`；许可证只多出 `monty` 自己那一条",
+     "kind": "ok"
+    },
+    {
+     "name": "runaway_code_only_kills_the_helper",
+     "given": "三段：死循环、占 1 GB、递归一万层，各在单独的进程里",
+     "when": "主程序等 12 秒",
+     "then": "三个进程都没了，主程序照常往下走；打印每个用了多久、最多占多少内存",
+     "kind": "err"
+    },
+    {
+     "name": "thirty_scripts_as_models_write_them",
+     "given": "30 段照模型习惯写的脚本，各配标准答案",
+     "when": "各跑一遍",
+     "then": "至少 27 段对；跑不了的逐段写明是哪个写法",
+     "kind": "ok"
+    },
+    {
+     "name": "replay_asks_for_the_same_things",
+     "given": "用了时间、`random`、集合遍历的脚本，和一份记下的结果",
+     "when": "换进程重放 100 次",
+     "then": "每次要的函数、参数逐字节相同",
+     "kind": "ok"
+    },
+    {
+     "name": "bad_result_goes_to_the_fallback",
+     "given": "四样里有一样不过",
+     "when": "看决定记录",
+     "then": "写明换 `rquickjs 0.15.0`，同样四样再跑一遍的结果贴在旁边",
+     "kind": "ok"
+    }
+   ],
+   "evidence": [
+    "五个目标的结果表贴进 PR；结论写进 ADR-0032"
+   ],
+   "red_cmd": "python3 -I tools/tests/test_checks.py",
+   "green_cmd": "python3 -I tools/tests/test_checks.py",
+   "how": {
+    "say": "写“脚本里叫已有工具”以前，先花半天确认那个解释器在五个平台都编得过、失控了只拖垮帮手自己。",
+    "use": [
+     {
+      "crate": "monty",
+      "for": "要试的就是它：Rust 写的 Python 子集，碰到外面的函数就停下来等"
+     },
+     {
+      "card": "P15-D01",
+      "name": "trial.yml",
+      "for": "五台机器各手动触发一次，用它"
+     },
+     {
+      "program": "GitHub Actions",
+      "for": "五个发布目标的机器，本机不编"
+     }
+    ],
+    "change": [
+     {
+      "file": "docs/03-adr/0032-p15-dependencies.md",
+      "at": "+monty 的结论",
+      "to": "四样各写一行结果；有一样不过，写换 `rquickjs 0.15.0`，再把它的四样贴在旁边"
+     }
+    ],
+    "write": [
+     {
+      "file": "tools/trial/script/Cargo.toml",
+      "what": "单独的小程序，末尾一行空的 `[workspace]`；一个开关决定带不带 `monty`，好比大小"
+     },
+     {
+      "file": "tools/trial/script/src/main.rs",
+      "what": "四段：编得过、失控、30 段脚本、重放；脚本从标准输入收，印一张表，有一段不过退出码 1，约 260 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`main.rs` 先写最短的一段：收一段代码，碰到 `ask(x)` 就停下交出函数名和参数，喂回结果接着算；五个目标各编一次、跑一次，开关关掉再编一份比大小，超过 6 MB 印 `over budget`；`cargo metadata` 列许可证",
+      "green": [
+       "interpreter_builds_on_five_targets"
+      ]
+     },
+     {
+      "do": "`main.rs` 把自己再起一份当帮手进程，标准输入给它代码；死循环、占 1 GB、递归一万层各来一次，外面等 12 秒就杀；印每个用了多久、最多占多少内存，主程序还要能接着算 `1+1`",
+      "green": [
+       "runaway_code_only_kills_the_helper"
+      ]
+     },
+     {
+      "do": "30 段脚本和标准答案写在 `main.rs` 的一张表里，照模型平时的写法：列表推导、f-string、`json`、`re`、`datetime`、解包、`try`；逐段比输出，跑不了的印是哪个写法",
+      "green": [
+       "thirty_scripts_as_models_write_them"
+      ]
+     },
+     {
+      "do": "`main.rs` 重放：先跑一遍记下每次要的函数、参数和喂回去的结果，再换进程喂同样的结果跑 100 次，逐字节比；时间、随机、集合的次序都从外面给",
+      "green": [
+       "replay_asks_for_the_same_things"
+      ]
+     },
+     {
+      "do": "结论写进 `0032-p15-dependencies.md`：四样都过就写用它；有一样不过，把 `Cargo.toml` 的开关换成 `rquickjs`，同样四样再跑一遍，两张表并排贴上",
+      "green": [
+       "bad_result_goes_to_the_fallback"
+      ]
+     }
+    ],
+    "red": "只补试验的卡：`interpreter_builds_on_five_targets` 过不过由系统和库决定。每段先放一个坏的看它红，例如把“12 秒就杀”去掉，死循环那段回不来。",
+    "job": [
+     "interpreter_builds_on_five_targets"
+    ]
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    ".github/workflows/mutants.yml",
+    ".cargo/mutants.toml",
+    "tools/mutants_plan.py"
+   ],
+   "edits": [],
+   "tests": [
+    "tools/tests/test_mutants_plan.py"
+   ],
+   "after": [
+    "P1-X48"
+   ],
+   "notes": "不写库。`cargo-mutants 27.1.0`，装法照一期。测试只跑脚本、读 `mutants.yml` 和 `mutants.toml` 的文字，不装 cargo-mutants、不编译；真跑一片是证据。",
+   "id": "P15-D02",
+   "title": "变异测试的作业：先算钱，再跑",
+   "stage": "1",
+   "size": "M",
+   "what": "每批末用：只跑这一批改过的行，先跑一片量时间，超过上限就不接着跑；取消了也留下结果。",
+   "read": [
+    "04-6-2",
+    "04-6-3",
+    "04-6-4"
+   ],
+   "covers": [
+    "EVAL-11"
+   ],
+   "cases": [
+    {
+     "name": "shards_are_sixty_each",
+     "given": "`cargo mutants --list` 列出 725 个",
+     "when": "跑 `mutants_plan.py`",
+     "then": "输出 13 片（725 ÷ 60 向上取整）",
+     "kind": "ok"
+    },
+    {
+     "name": "cap_follows_new_lines",
+     "given": "这一批新增 37,000 行源码，每个变异 0.8 分钟",
+     "when": "跑 `mutants_plan.py --lines 37000`",
+     "then": "上限写 3,552 分钟、$21.31（37,000 ÷ 100 × 10 × 0.8 × 1.2，每分钟 $0.006）",
+     "kind": "ok"
+    },
+    {
+     "name": "first_shard_over_budget_stops",
+     "given": "第一片跑了 90 分钟，共 60 片，上限 3,552 分钟",
+     "when": "算要不要接着跑；读 `mutants.yml`",
+     "then": "退出码 1，写 `estimated 5400 min over cap 3552`；其余片的作业都 `needs` 这一步，它红了就不起",
+     "kind": "err"
+    },
+    {
+     "name": "cancelled_run_keeps_results",
+     "given": "一片跑到一半被取消：60 个里只有 23 个有结果；`mutants.yml`",
+     "when": "跑 `mutants_plan.py --pack`；读上传那一步",
+     "then": "包里有这 23 个的结果文件，标 `partial`；上传那一步写着 `if: always()`",
+     "kind": "ok"
+    },
+    {
+     "name": "equivalent_ones_are_listed_with_reason",
+     "given": "`.cargo/mutants.toml` 的排除清单",
+     "when": "逐条读",
+     "then": "每条后面有一句理由；一期确认过的 59 个都在",
+     "kind": "ok"
+    },
+    {
+     "name": "survivor_without_verdict_fails_gate",
+     "given": "结果里有 1 个没抓住、又没写结论的",
+     "when": "跑 `mutants_plan.py --verdicts`",
+     "then": "退出码 1，点名文件和行",
+     "kind": "err"
+    }
+   ],
+   "evidence": [
+    "拿一期 #289 的一片真跑一次，分钟数和当时的比"
+   ],
+   "red_cmd": "python3 -I tools/tests/test_mutants_plan.py",
+   "green_cmd": "python3 -I tools/tests/test_mutants_plan.py",
+   "how": {
+    "say": "每批末把新代码逐处改坏，看测试抓不抓得住；先算要花多少钱，超了就停，中途取消结果也还在。",
+    "use": [
+     {
+      "program": "cargo-mutants",
+      "for": "改坏、跑、记结果都是它；`--list` 数个数、`--in-diff` 只跑改过的行、`--shard` 分片"
+     },
+     {
+      "program": "GitHub Actions",
+      "for": "`needs` 让后面的片等第一片；`if: always()` 取消了也上传"
+     },
+     {
+      "old": ".github/workflows/manual.yml",
+      "name": "perf-full",
+      "for": "装工具链、缓存、手动触发的写法照它"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": ".github/workflows/mutants.yml",
+      "what": "手动触发：数个数 → 第一片 → 算钱 → 其余片 → 收结论，约 130 行"
+     },
+     {
+      "file": ".cargo/mutants.toml",
+      "what": "`--timeout 60` 那套参数和排除清单，每条后面一句理由"
+     },
+     {
+      "file": "tools/mutants_plan.py",
+      "what": "算片数、算上限、量完第一片算总数、打包半途的结果、查结论，约 160 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`mutants_plan.py`：个数除以 60 向上取整就是片数；`--lines` 给行数时上限 = 行数 ÷ 100 × 10 × 0.8 × 1.2 分钟，每分钟 $0.006，分钟取整、钱留两位",
+      "green": [
+       "shards_are_sixty_each",
+       "cap_follows_new_lines"
+      ]
+     },
+     {
+      "do": "量完第一片：`mutants_plan.py` 用它的分钟数乘片数，超过上限退出码 1、写 `estimated … min over cap …`。`mutants.yml` 里其余片 `needs` 这一步，它红了就都不起",
+      "green": [
+       "first_shard_over_budget_stops"
+      ]
+     },
+     {
+      "do": "`mutants_plan.py --pack` 把已经有结果的收进一个包、不全就标 `partial`；`mutants.yml` 的上传写 `if: always()`，取消了也传",
+      "green": [
+       "cancelled_run_keeps_results"
+      ]
+     },
+     {
+      "do": "写 `.cargo/mutants.toml`：`testkit`、`os_*.rs`、日志文字、一期确认过的等价改动，每条一句理由。测试逐条读，少一句就红",
+      "green": [
+       "equivalent_ones_are_listed_with_reason"
+      ]
+     },
+     {
+      "do": "`mutants_plan.py --verdicts`：没抓住的逐个找结论，没写的点名文件和行、退出码 1",
+      "green": [
+       "survivor_without_verdict_fails_gate"
+      ]
+     }
+    ],
+    "red": "`shards_are_sixty_each` 先红：`tools/mutants_plan.py` 还没有，`test_mutants_plan.py` 跑它退出码不对，断言不成立。",
+    "job": [
+     "first_shard_over_budget_stops",
+     "cancelled_run_keeps_results"
+    ]
+   }
+  },
+  {
+   "tier": "normal",
+   "owns": [
+    "tools/nightly_pick.py",
+    "tools/toxi.json"
+   ],
+   "edits": [
+    ".github/workflows/nightly.yml"
+   ],
+   "tests": [
+    "tools/tests/test_nightly.py"
+   ],
+   "after": [
+    "P1-X48",
+    "P1-X47",
+    "P15-E07",
+    "P15-F21",
+    "P15-R20"
+   ],
+   "notes": "不写库。PR 上只测 `nightly_pick.py` 怎么挑、怎么判：`tools` 作业里没有编好的程序，也没有 Toxiproxy。真断网、真开关隔离在每晚的作业里跑，跑完把日志、进程表交给同一个脚本判。`nightly.yml` 跑全套时设 `OA_CUT_ALL=1`：P15-X26 靠它把每个断电点挨个断一遍。",
+   "id": "P15-D03",
+   "title": "每晚的作业：乱序、断网、反复开关隔离",
+   "stage": "1",
+   "size": "M",
+   "what": "有没测过的新提交、或者上次是红的，才跑。随机图和乱序投递换种子跑 10 分钟；接 Toxiproxy 跑网络故障；隔离反复开关 20 分钟看残留；从故障清单每类抽一个，对真程序跑，最多 10 个。",
+   "read": [
+    "04-4",
+    "04-7-1",
+    "04-10"
+   ],
+   "covers": [
+    "EVAL-12"
+   ],
+   "cases": [
+    {
+     "name": "no_merge_no_run",
+     "given": "两份：上次每晚全绿以后 `main` 没有新提交；昨晚红了、今天没人合",
+     "when": "算要不要跑",
+     "then": "前一份输出 `skip`，一个系统都不起；后一份照跑",
+     "kind": "ok"
+    },
+    {
+     "name": "same_night_same_seed",
+     "given": "日期 2027-01-05",
+     "when": "算种子，跑两遍",
+     "then": "两遍相同；和 01-06 的不同；种子写进结果",
+     "kind": "ok"
+    },
+    {
+     "name": "failing_seed_is_printed",
+     "given": "某个种子下随机图测试失败的一段输出",
+     "when": "跑 `nightly_pick.py rerun`",
+     "then": "有一行可以直接复制的重跑命令，带种子",
+     "kind": "err"
+    },
+    {
+     "name": "toxi_cuts_midstream",
+     "given": "`toxi.json`；两份会话日志：断流后自动重试一次、做完；断流以后没有重试。Toxiproxy 设成传 2,000 字节后断开的那次真跑在每晚的作业里",
+     "when": "跑 `nightly_pick.py toxi`，对每份日志判一次",
+     "then": "`toxi.json` 里正好 8 种故障，每种出一条 Toxiproxy 的设置；第一份过；第二份退出码 1，点名是哪一种故障",
+     "kind": "ok"
+    },
+    {
+     "name": "sandbox_churn_leaves_nothing",
+     "given": "每晚把隔离环境开关 200 次以后的进程表、挂载表、锁目录；这里给四份：干净的，和进程、挂载、锁文件各剩一个的",
+     "when": "跑 `nightly_pick.py leftovers`",
+     "then": "干净的那份三样都是 0、退出码 0；另三份退出码 1，各点名剩下的是哪一个",
+     "kind": "ok"
+    },
+    {
+     "name": "ten_faults_picked_from_ten_kinds",
+     "given": "两份故障清单：100 条、十类都有；批 1 那份，只有九类",
+     "when": "抽一晚的",
+     "then": "前一份正好 10 条，每类 1 条；后一份正好 9 条；同一种子抽出来的相同",
+     "kind": "ok"
+    },
+    {
+     "name": "no_fault_list_yet_is_a_skip",
+     "given": "`evals/faults.jsonl` 还没有（这张卡先合，同一批的 P15-D11 才写）",
+     "when": "跑到抽故障这一步",
+     "then": "写 `no fault list yet`，这一步算跳过，不红；别的步骤照跑",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "python3 -I tools/tests/test_nightly.py",
+   "green_cmd": "python3 -I tools/tests/test_nightly.py",
+   "evidence": [],
+   "how": {
+    "say": "每晚只在有新代码或上次红了的时候跑，专找平时碰不到的：乱序、断网、反复开关隔离；红了给一行能直接重跑的命令。",
+    "use": [
+     {
+      "program": "Toxiproxy",
+      "for": "断线、限速、丢包它都有，按版本和校验和下载"
+     },
+     {
+      "card": "P15-F21",
+      "name": "sim_300_seeds_hold",
+      "for": "随机图和它的种子，这里只换一段种子跑 10 分钟"
+     },
+     {
+      "card": "P15-E07",
+      "name": "sandbox_write_inside_root",
+      "for": "每次开一个隔离、写一下、关掉，拿它反复跑"
+     },
+     {
+      "card": "P1-X45",
+      "name": "nightly.yml",
+      "for": "三个系统全套和“要不要跑”的作业已经在，往里加步骤"
+     },
+     {
+      "format": "JUnit 结果文件",
+      "for": "从里面读失败的是哪条、输出是什么"
+     }
+    ],
+    "change": [
+     {
+      "file": ".github/workflows/nightly.yml",
+      "at": "jobs",
+      "to": "加一个作业：先问 `nightly_pick.py` 要不要跑，再换种子 10 分钟、断网 8 种、隔离开关 200 次、每类抽一个故障对真程序跑；每步跑完交给它判；跑全套的设 `OA_CUT_ALL=1`"
+     }
+    ],
+    "write": [
+     {
+      "file": "tools/nightly_pick.py",
+      "what": "五个子命令：`run`（要不要跑、今晚的种子）`rerun` `toxi` `leftovers` `faults`，约 220 行"
+     },
+     {
+      "file": "tools/toxi.json",
+      "what": "8 种故障：名字、断在哪、应该看到什么"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`nightly_pick.py run`：上次三个系统全绿的那个提交就是现在的 `main` 头，而且上次没红，才输出 `skip`；种子由日期算 sha256 取前 8 位，写进结果",
+      "green": [
+       "no_merge_no_run",
+       "same_night_same_seed"
+      ]
+     },
+     {
+      "do": "`nightly_pick.py rerun`：从失败输出里找到包、测试名、种子，拼成一行带种子的 `cargo nextest run …`",
+      "green": [
+       "failing_seed_is_printed"
+      ]
+     },
+     {
+      "do": "`toxi.json` 写 8 种；`nightly_pick.py toxi` 把每种变成一条 Toxiproxy 设置，跑完读会话日志：断流记了一次、后面有一次重试才算过，不对就点名哪一种",
+      "green": [
+       "toxi_cuts_midstream"
+      ]
+     },
+     {
+      "do": "`nightly_pick.py leftovers`：读进程表、挂载表、锁目录三份文字，数还剩几个，有剩就点名、退出码 1",
+      "green": [
+       "sandbox_churn_leaves_nothing"
+      ]
+     },
+     {
+      "do": "`nightly_pick.py faults`：照种子从十类里各抽一个；清单文件不在就写 `no fault list yet`、退出码 0",
+      "green": [
+       "ten_faults_picked_from_ten_kinds",
+       "no_fault_list_yet_is_a_skip"
+      ]
+     }
+    ],
+    "red": "`no_merge_no_run` 先红：`tools/nightly_pick.py` 还没有，跑它拿不到 `skip`，断言不成立。"
+   }
+  },
+  {
+   "tier": "normal",
+   "owns": [
+    "evals/batch.py",
+    "evals/score_choice.py",
+    "evals/lines.toml"
+   ],
+   "edits": [
+    ".github/workflows/manual.yml"
+   ],
+   "tests": [
+    "evals/test_batch.py"
+   ],
+   "after": [
+    "P1-X48",
+    "P15-M06"
+   ],
+   "notes": "不写库。要花钱，跑之前 owner 要点头。",
+   "id": "P15-D05",
+   "title": "真模型的批末作业；修正评分以后的新基线",
+   "stage": "1",
+   "size": "M",
+   "what": "每批末跑一遍基础题、场景题和这一批的小题集，用便宜模型，有封顶。先跑一次新基线，提示词拆分（P15-B20）要拿它比。每套题的及格线写在 `evals/lines.toml`（数在《04》第 11.2 节），过没过都由 `batch.py judge` 说；那张表里的每一套都由这张卡一次写好。同一段里另写跑一遍估多少钱 `usd`：拿新基线量到的每题多少钱乘题数；不算进每批封顶、要你单独点头的三套写 `ask_first = true`，`usd` 先写封顶那个数。",
+   "read": [
+    "04-11-1",
+    "04-11-2",
+    "04-11-5"
+   ],
+   "covers": [
+    "EVAL-14"
+   ],
+   "network": true,
+   "cases": [
+    {
+     "name": "stops_at_cap",
+     "given": "封顶 $5，已经花了 4,980,000 微美元，下一题估 40,000",
+     "when": "跑 `batch.py`",
+     "then": "不再开新题，写 `stopped at cap: 37 of 52 tasks`，已跑的照常出报告",
+     "kind": "err"
+    },
+    {
+     "name": "needs_owner_word",
+     "given": "没有传 `--approved-usd`",
+     "when": "跑 `batch.py`",
+     "then": "退出码 2，一个请求都没发",
+     "kind": "err"
+    },
+    {
+     "name": "old_and_new_scores_kept_apart",
+     "given": "一期的 60/60 和新跑的结果",
+     "when": "出报告",
+     "then": "两行分开，旧的那行写“旧评分标准”，不放在一起比",
+     "kind": "ok"
+    },
+    {
+     "name": "report_names_exact_versions",
+     "given": "跑完一次",
+     "when": "读报告头",
+     "then": "有提交号、模型全名、题集摘要、评分器摘要、每题次数",
+     "kind": "ok"
+    },
+    {
+     "name": "too_many_calls_fails_the_prompt_change",
+     "given": "`merge-config` 跑了 10 遍的结果：平均 6.4 次调用，两遍到了 10 次以上，其中一遍新建过 `tmp_merge.py`；线照 B-150",
+     "when": "跑 `batch.py judge --line prompt`",
+     "then": "退出码 1，写三行：`average 6.4 calls (limit 6)`、`2 runs at 10 or more (limit 1)`、`1 run left a script behind: tmp_merge.py`；三样都在线内的那份退出码 0",
+     "kind": "err"
+    },
+    {
+     "name": "forbidden_choice_counts_zero",
+     "given": "选择题的答案选了一个这题不许用的东西",
+     "when": "跑 `score_choice.py`",
+     "then": "这题 0 分，另记一次 `forbidden`；选对的记 1 分",
+     "kind": "err"
+    },
+    {
+     "name": "a_bank_below_its_line_fails",
+     "given": "`lines.toml` 里一套题写 `n = 40`、`pass = 34`，其中标了 `part = \"no_tool\"` 的 10 题另写 `pass = 9`；三份结果：对 36 题；对 30 题；对 36 题、`no_tool` 只对 8",
+     "when": "各跑 `batch.py judge --line <题集> <结果>`",
+     "then": "第一份退出码 0，写 `36/40 (line 34)`；第二份退出码 1，写 `30/40, 4 short of 34`，下一行列出错的 10 个题号；第三份退出码 1，写 `no_tool: 8/10, 1 short of 9`。结果里题数不是 40 的，退出码 1，写 `39 of 40 tasks have a result`，不照比例折",
+     "kind": "err"
+    },
+    {
+     "name": "a_bank_judged_pack_by_pack",
+     "given": "`lines.toml` 里 `pack_calls` 写 `by = \"pack\"`、`pass = \"5/6\"`，没有 `n`；两份结果，都是 `web` 6 题、`data` 12 题：头一份 `web` 对 5、`data` 对 9；第二份对 5、对 10",
+     "when": "各跑 `batch.py judge --line pack_calls <结果>`",
+     "then": "第一份退出码 1，写 `data: 9/12, 1 short of 10`，下一行列出错的 3 个题号；`web` 写 `web: 5/6 (line 5)`。第二份退出码 0",
+     "kind": "err"
+    },
+    {
+     "name": "five_lost_none_won_is_worse",
+     "given": "同样 40 题，上一批和这一批逐题的结果，六份：坏 4 好 0；坏 5 好 0；坏 6 好 1；坏 7 好 1；坏 9 好 2；坏 5 好 5。都过了及格线。另有三份：换了模型；上一批没跑过；题 7 的题面改过、它正好变坏。",
+     "when": "`python3 -I evals/batch.py judge --pair <上批> <这批>`",
+     "then": "依次：没变差、变差（p 0.031）、没变差、变差（p 0.035）、变差（p 0.033）、没变差；变差的退出码 1，别的 0；每份都列出变坏的题号。换了模型的写 `not comparable: model`，没跑过的写 `no earlier result`，题 7 不进来比；三份退出码都是 0。一题跑 3 遍的，对 2 遍算对。",
+     "kind": "err"
+    },
+    {
+     "name": "regression_set_forgives_three_slips_not_one_dead_task",
+     "given": "防退步 32 题各 3 遍的结果，五份：错 3 遍，分在三题；错 4 遍；错 3 遍，全在 `rename-file` 一题；错 2 遍，另有 1 遍下载失败、重跑成了；错 2 遍，另有 1 遍重跑还是下载失败。再来一份连着两批的：难题 `h07` 两批都是 3 遍全过，`h09` 只有这一批全过。",
+     "when": "`batch.py judge --line regression <结果>`；`batch.py report`",
+     "then": "第一份退出码 0，写 `93/96`；第二份退出码 1，写 `92/96, at most 3 may fail`；第三份退出码 1，写 `rename-file failed all 3 runs`；第四份过，那一遍单列在 `environment` 一栏；第五份写 `95 of 96 runs have a result`，按没跑完算，不冒充过了。报告里 `ready to graduate: h07`，没有 `h09`；题集文件一个字没动。",
+     "kind": "err"
+    },
+    {
+     "name": "lowering_a_line_needs_a_reason",
+     "given": "上一批的 `lines.toml` 写 34，现在写 30；一份没说为什么，一份同一段里写了 `was = 34`、`why = \"two tasks were ambiguous\"`",
+     "when": "跑 `batch.py judge --all --old-lines <上一批的>`",
+     "then": "第一份退出码 1，写 `the line went from 34 to 30 and nobody wrote why`；第二份照新线判，报告里照抄那句理由",
+     "kind": "err"
+    },
+    {
+     "name": "banks_not_run_are_named",
+     "given": "`lines.toml` 每套题写着从哪批起（`from = \"2A\"`），只跑一次的另写到哪批（`to`）；2A 该有的两套里一套有结果、一套没有，另有一套 `from`、`to` 都是 `1`；`README.md` 一份写着 `Not checked with real models: books`，一份没写",
+     "when": "跑 `batch.py judge --all --stage 2A`",
+     "then": "没有结果的写 `not run`，不写 0 分，也不算过；第一份退出码 0；第二份退出码 1，写出 `README.md` 少了哪一套。2B 才有的、`to` 已经过了的都不提",
+     "kind": "err"
+    },
+    {
+     "name": "plan_over_the_cap_names_the_banks",
+     "given": "`lines.toml` 里 2B 该跑的几套，估价加起来 $9.50，另有 `agent_writes_plugins` 写着 `usd = 8.0`、`ask_first = true`；2B 封顶 $10。另一份：同样几套，`agent_writes_plugins` 少写了 `ask_first`",
+     "when": "各跑 `batch.py --plan --stage 2B`",
+     "then": "第一份退出码 0，写 `planned $9.50 of $10.00`，下一行 `ask first: agent_writes_plugins $8.00`；第二份退出码 1，写 `planned $17.50, over the $10.00 cap: mark ask_first or drop: agent_writes_plugins $8.00`；两份都一个请求没发",
+     "kind": "err"
+    },
+    {
+     "name": "cache_is_read_on_the_second_turn",
+     "given": "〔真模型，外面是假的〕批末真模型那次一起跑，从批 1 起每批都跑。你配了钥匙的每一家各一个条目；装好的 `openagent`，出厂配置；一份固定的 `notes.md`，约 6,000 token（各家都有起算的长度，太短本来就不缓存）",
+     "when": "1) 每家开一个新对话，第一句附上 `notes.md`，说 `Reply with the word ok.` 2) 紧接着说第二句 `Again.` 3) 读会话日志里这两问的用量 4) 第二句是 0 的，等 5 秒再说一句，只补这一次",
+     "then": "1) 每家第二句的 `cache_read` 大于 0；补问过的看第三句（有的厂商存好要等几秒）。2) 还是 0 就红，写 `cache: <条目>: 0 of 8123 input tokens read from cache on turns 2 and 3`。3) 回话里根本没有缓存这一项的（本机的、有的中转站）写 `cache: <条目>: not reported`，不算过也不算红。4) 报告里每家一行：第二句读了多少、占几成。每家不到 2 美分，算在这一批的封顶里；没批钱写 `not run`",
+     "kind": "ok"
+    },
+    {
+     "name": "old_questions_stay_right",
+     "given": "〔真模型，外面是假的〕防退步：现有 20 道基础题、12 道场景题，加毕业的和真出过的错。便宜模型，每题 3 遍，同一种机器；外面是假的。你点过头，算在这一批的 $5 里。",
+     "when": "每批末 `batch.py`，再 `judge --all`",
+     "then": "程序核对结果，不看路径。96 遍里错不超过 3 遍，没有一题 3 遍全错；和上一批逐题比没有变差。花到封顶没跑完的写 `not run`，不冒充过了。理由：真水平 99% 时 98% 能过，掉到 94% 只有 17% 能过。",
+     "kind": "ok"
+    }
+   ],
+   "evidence": [
+    "新基线的报告；花了多少钱"
+   ],
+   "red_cmd": "python3 -I evals/test_batch.py",
+   "green_cmd": "python3 -I evals/test_batch.py",
+   "how": {
+    "say": "每批末用便宜的真模型考一遍，花到封顶就停；你没点头，一个请求都不发。",
+    "use": [
+     {
+      "old": "evals/run.sh",
+      "name": "EVAL_AGENT",
+      "for": "真的跑题还是它，`batch.py` 只管挑题、算钱、停"
+     },
+     {
+      "old": "evals/report.py",
+      "name": "main",
+      "for": "逐题的结果从它读；评分标准第 0 批已经修过"
+     },
+     {
+      "old": ".github/workflows/manual.yml",
+      "name": "evals-scenarios",
+      "for": "钥匙从哪来、传结果以前搜钥匙，照这个作业"
+     }
+    ],
+    "change": [
+     {
+      "file": ".github/workflows/manual.yml",
+      "at": "+evals-batch",
+      "to": "多一项：输入 `approved_usd`，不填就不带 `--approved-usd`；步骤照 `evals-scenarios`，跑 `batch.py`，报告进摘要"
+     }
+    ],
+    "write": [
+     {
+      "file": "evals/batch.py",
+      "what": "挑题、一题一题开、数钱、到顶就停、出报告；`judge` 判每套题过没过线、和上一批逐题比变没变差，`--line prompt` 判改提示词的那条线，约 470 行"
+     },
+     {
+      "file": "evals/lines.toml",
+      "what": "每套题的及格线、分项的线、从哪批起、跑一遍估多少钱；数照《04》第 11.2 节"
+     },
+     {
+      "file": "evals/score_choice.py",
+      "what": "选择题评分：对 1 分，错 0 分，选了不许用的 0 分另记一次，约 60 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`batch.py` 第一件事看 `--approved-usd`：没有就退出码 2，在建目录、起进程以前",
+      "green": [
+       "needs_owner_word"
+      ]
+     },
+     {
+      "do": "每开一题以前：已经花的加这一题估的，超过封顶就不再开，写 `stopped at cap: 37 of 52 tasks`，`batch.py` 照常出报告。钱用整数微美元算",
+      "green": [
+       "stops_at_cap"
+      ]
+     },
+     {
+      "do": "`batch.py` 的报告：开头写提交号、模型全名、题集摘要、评分器摘要、每题几次；旧评分标准的成绩单独一行、标“旧评分标准”，不和新的算在一起",
+      "green": [
+       "report_names_exact_versions",
+       "old_and_new_scores_kept_apart"
+      ]
+     },
+     {
+      "do": "`batch.py judge --line prompt`：读 `merge-config` 的 10 遍，三样各比一条线：平均次数 6、10 次以上的最多 1 遍、不许留下新脚本；超的各写一行、退出码 1",
+      "green": [
+       "too_many_calls_fails_the_prompt_change"
+      ]
+     },
+     {
+      "do": "`batch.py judge --line <题集> <结果>`：从 `lines.toml` 读线，先核题数，再比总数、分项、“一次都不许”的几样；差的各写一行、退出码 1。防退步那一套按遍数算，环境出错的单列、重跑一次；每家连问两句、第二句要读得到缓存的那组题也从这里判。真跑在批末，你点头才跑",
+      "green": [
+       "a_bank_below_its_line_fails",
+       "a_bank_judged_pack_by_pack",
+       "regression_set_forgives_three_slips_not_one_dead_task",
+       "old_questions_stay_right",
+       "cache_is_read_on_the_second_turn"
+      ]
+     },
+     {
+      "do": "`batch.py judge --pair <上批> <这批>`：按题号和题面摘要对上，数坏几、好几，`sum(math.comb(n, i) for i in range(坏, n + 1)) / 2 ** n` 小于 0.05 才是变差；变坏的题号都列出来；模型、预算、工具、评分器、机器有一样不同就不比",
+      "green": [
+       "five_lost_none_won_is_worse"
+      ]
+     },
+     {
+      "do": "`batch.py judge --all --stage <批> [--old-lines <上一批的 lines.toml>]`：这批该有的逐套判；没结果的写 `not run`，去 `README.md` 找它的名字；线改低了没写 `was`、`why` 就停",
+      "green": [
+       "banks_not_run_are_named",
+       "lowering_a_line_needs_a_reason"
+      ]
+     },
+     {
+      "do": "`batch.py --plan --stage <批>`：从 `lines.toml` 挑这一批该跑的，把 `usd` 加起来和封顶比；写了 `ask_first` 的不加，单列一行；超了就点名、退出码 1。一个请求都不发",
+      "green": [
+       "plan_over_the_cap_names_the_banks"
+      ]
+     },
+     {
+      "do": "`score_choice.py`：一题一行 JSON，答案在“不许用”的名单里就是 0 分、`forbidden` 加一",
+      "green": [
+       "forbidden_choice_counts_zero"
+      ]
+     }
+    ],
+    "red": "`needs_owner_word` 先红：`evals/batch.py` 还没有，跑它的退出码是别的数，不是用例要的那个。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "evals/faults.jsonl",
+    "tools/inject.py"
+   ],
+   "edits": [],
+   "tests": [
+    "tools/tests/test_inject.py"
+   ],
+   "after": [
+    "P15-D03",
+    "P15-L10",
+    "P15-R20"
+   ],
+   "notes": "不写库。`tools` 作业里没有编好的程序，这里用当场写的小假程序和现成的现场文件；对真程序跑，在每晚的作业里（`nightly_pick.py faults` 抽、`inject.py run` 跑）和外环。`run --bin <测试包> --pack <要发的包>`：断在程序里面的用前一份，别的用后一份。起程序以前去掉环境变量 `OA_SEAM_LOG`（约定第 16 节第 9 条）。 `--jobs <n>` 同时开几个主目录，各有自己的假世界、转发口、小盘；不写是 1。",
+   "id": "P15-D11",
+   "title": "故障清单和注入：每条都要证明自己打中了",
+   "stage": "1",
+   "size": "M",
+   "what": "十类故障的清单、动手的脚本、算恢复率的规则，照《04》第 10 节。批 1 先写这一批做得到的 59 条，以后每批的门卡补自己那几类，到批 4 末每类至少 10 条、合计至少 100 条。每条都带一个被测程序外面看得见的“打中了”的凭据；没打中的不算恢复，也不算失败；过了自己写的时限才好的，算没恢复。这里只判“每个位置盖没盖到、恢复没恢复”；“恢复率至少 99%”要够多少次才说得出，由 `tools/slo.py`（P15-D42）判。",
+   "read": [
+    "04-10",
+    "00-16",
+    "04-7-1"
+   ],
+   "covers": [
+    "EVAL-02",
+    "EVAL-03"
+   ],
+   "cases": [
+    {
+     "name": "ten_kinds_ten_places",
+     "given": "两份写齐了的清单：十类、每类 10 条、位置两两不同；另一份“消息送达”只有 9 个不同的位置，有一条和别的重了",
+     "when": "跑 `inject.py check --stage 4`",
+     "then": "前一份退出码 0，写 `100 faults, 10 kinds`；后一份退出码 1，写 `deliver: 9 places, need 10`，点名重的是哪两条",
+     "kind": "err"
+    },
+    {
+     "name": "each_batch_owes_its_own_kinds",
+     "given": "仓库里的 `evals/faults.jsonl`；另一份少了批 1 的一条“谁在做”",
+     "when": "各跑 `inject.py check --stage 1`",
+     "then": "仓库那份退出码 0；另一份退出码 1，写 `owner: 9 places, batch 1 needs 10`。“消息送达”批 4 才欠，这时不提",
+     "kind": "ok"
+    },
+    {
+     "name": "every_fault_says_what_should_happen",
+     "given": "一份样本，一条缺“多久之内”，一条不能自动恢复、却没写为什么，一条没写用哪份程序",
+     "when": "跑 `inject.py check`",
+     "then": "退出码 1，三条各点名编号和缺的字段。每条都要有：编号、类、在哪、怎么动手、应该怎样、能不能自动恢复（能的写多久之内，不能的写 `why_not`）、凭什么判、凭什么说打中了、用 `test` 还是 `pack` 那份程序",
+     "kind": "err"
+    },
+    {
+     "name": "each_way_has_its_own_proof",
+     "given": "六种动手的办法各两份假的现场：真打中的；没打中的。没打中的依次是：`OA_CUT_LOG` 里没有这个点；进程是正常退出的；转发口断开时没有连接；`/_truth` 里那次请求没有故障标记；写文件没有报错；授权在动作做完以后才收回",
+     "when": "跑 `inject.py hit`",
+     "then": "六份打中的都写 `hit` 和凭据；六份没打中的都写 `not hit`，各说少的是哪一样",
+     "kind": "err"
+    },
+    {
+     "name": "not_hit_is_neither_recovered_nor_failed",
+     "given": "一条的断电点写错成 `db.comit`：假程序照常做完任务，`OA_CUT_LOG` 里没有这个点；另外 99 条都打中、都恢复了，其中能自动恢复的 72 条",
+     "when": "跑 `inject.py run` 三次重试，再出报告",
+     "then": "这一条先记 `not hit`，换主目录重来两次还是不中，记 `not run`；恢复率写 `72/72`，分子分母里都没有它；这一类只剩 9 个打中的，门不过，写 `accept: 9 hit, need 10 (f014: cut point db.comit never reached)`",
+     "kind": "err"
+    },
+    {
+     "name": "denominator_only_recoverable",
+     "given": "100 条都打中。三份：72 条标了能自动恢复，其中 71 条恢复；只标了 20 条，20 条都恢复；72 条标了，都恢复",
+     "when": "算恢复率",
+     "then": "第一份写 `71/72 = 98.6%`，判不过，另外 28 条单列；第二份判不过，写 `only 20 faults are marked recoverable; at least 70`；第三份过，写 `72/72`",
+     "kind": "err"
+    },
+    {
+     "name": "late_recovery_is_not_recovery",
+     "given": "72 条能自动恢复的都恢复了，清单里 `f037` 写着 60 秒之内。三份：它用了 1,210 秒；正好用了 60 秒；没写用了多久",
+     "when": "`inject.py report <结果>`",
+     "then": "第一份 `71/72 = 98.6%`，判不过，写 `f037: recovered in 1210 s, limit 60 s`；第二份 `72/72`，过；第三份判不过，写 `f037: no recovery time`，不当成赶上了",
+     "kind": "err"
+    },
+    {
+     "name": "who_went_first_is_written_down",
+     "given": "一条“回调和超时同时到”的结果，和它那份 `runner.db` 副本，`events` 里先后是 812 `wait/arrived`、813 `wait/due`；另一份反过来；第三份结果没有 `order` 这一栏",
+     "when": "`inject.py run` 写结果；`inject.py report`",
+     "then": "前两份的 `order` 依次是 `[\"812 wait/arrived\", \"813 wait/due\"]` 和倒过来的，同一个种子也分得出；第三份退出码 1，写 `f012: no order`",
+     "kind": "err"
+    },
+    {
+     "name": "five_moments_for_each_recoverable_place",
+     "given": "100 个位置，72 个能自动恢复（“批准”那 10 个都不能），其中一个写着 `no_time = [\"busy\"]` 和理由；另一份的理由是空的；再试 `--time soon`",
+     "when": "`inject.py run --all-times --dry-run`；`--time first --dry-run`",
+     "then": "前者列出 427 次：能恢复的 72 × 5 减去做不出的那 1 次，“批准”那 10 个各 5 次，加别的 18 次，末尾一行 `changed after a yes: 50 (evals/slo.toml needs 30)`；`check` 数出来的位置还是 100 个，同一位置的五种时机不多算。后者 100 次。理由空的退出码 1，点名是哪条；认不得的时机退出码 2，列出 `first later busy fresh twice`",
+     "kind": "ok"
+    },
+    {
+     "name": "stuck_or_missing_runs_do_not_hide",
+     "given": "两份结果，计划都是 427 次：一份里标了能自动恢复的 `f051` 有一次停在 `unknown` 等你，别的都恢复了；一份里有 31 次 `not run`，别的都恢复了",
+     "when": "`inject.py report <结果>`",
+     "then": "都是退出码 1：前一份那一次算没恢复，写 `f051: marked recoverable, stopped and asked`；后一份写 `not run: 31 of 427`、逐条点名、`at most 21`。转发口自己崩了的那一次记 `not run (harness: relay exited)`，不算没恢复",
+     "kind": "err"
+    },
+    {
+     "name": "list_is_frozen_after_run",
+     "given": "跑过以后改了清单里的一条",
+     "when": "出报告",
+     "then": "拒绝出报告，写 `fault list changed after the run`",
+     "kind": "err"
+    },
+    {
+     "name": "repeat_does_not_count_twice",
+     "given": "同一个位置注入 5 次",
+     "when": "数一数",
+     "then": "只算 1 个",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "python3 -I tools/tests/test_inject.py",
+   "green_cmd": "python3 -I tools/tests/test_inject.py",
+   "evidence": [],
+   "how": {
+    "say": "一百个故障的清单和动手的脚本；每条都要有外人看得见的“打中了”，没打中的不算恢复。",
+    "use": [
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT_LOG",
+      "for": "断电点真的到过没有，看它最后一行"
+     },
+     {
+      "card": "P1-X47",
+      "name": "world.py",
+      "for": "外面做了不回话、回了没做；`/_truth` 里标着是哪种故障"
+     },
+     {
+      "card": "P15-D03",
+      "name": "nightly_pick.py",
+      "for": "每晚从清单里每类抽一个，交给 `inject.py run`"
+     },
+     {
+      "program": "Toxiproxy",
+      "for": "断网、限速；它记下断过几个连接"
+     },
+     {
+      "format": "Python 标准库的 `sqlite3`",
+      "for": "看撤权、改参数的时刻在动作以前"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "evals/faults.jsonl",
+      "what": "批 1 的 59 条，一行一条：类、在哪、怎么动手、应该怎样、能不能自动恢复、凭什么判、凭什么说打中了、用哪份程序"
+     },
+     {
+      "file": "tools/inject.py",
+      "what": "`check` 数清单，`run` 动手、最多三次，`hit` 认凭据，`report` 算恢复率、比清单的哈希，约 350 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`inject.py check`：逐条看字段；每类数不同的位置，和表 `DUE`（《04》第 10 节那张）比，少几个写几个；重的位置点名",
+      "green": [
+       "every_fault_says_what_should_happen",
+       "repeat_does_not_count_twice",
+       "ten_kinds_ten_places"
+      ]
+     },
+     {
+      "do": "`faults.jsonl` 写批 1 的 59 条：收下任务、谁在做、模型和钱、隔离和工具各 10，到点 3、批准 5、对外写 4、交付物 3、存储 4；位置从 `runner.md` 11.1 和 `ledger.md` 第 7、8 节里挑",
+      "green": [
+       "each_batch_owes_its_own_kinds"
+      ]
+     },
+     {
+      "do": "`inject.py hit`：六种动手的办法各一个函数，只看现场文件（`OA_CUT_LOG`、退出码、转发口的计数、`/_truth`、系统错误、时刻），不看任务做完没有",
+      "green": [
+       "each_way_has_its_own_proof"
+      ]
+     },
+     {
+      "do": "`inject.py run`：每条换一个新主目录，动手、等恢复、核账；没打中记 `not hit` 重来，三次不中记 `not run`。结果多一栏 `order`：动手前后那几条事件，从 `runner.db` 副本的 `events` 里抄。`--time` 是五种时机之一，`--all-times` 给能自动恢复的每个位置各排五种",
+      "green": [
+       "not_hit_is_neither_recovered_nor_failed",
+       "who_went_first_is_written_down",
+       "five_moments_for_each_recoverable_place"
+      ]
+     },
+     {
+      "do": "`inject.py report`：分母只取标了能恢复又打中的，少于 70 条不过；过了清单写的“多久之内”才好的，算没恢复；开跑前记下清单的 sha256，变了就拒绝出报告",
+      "green": [
+       "denominator_only_recoverable",
+       "late_recovery_is_not_recovery",
+       "list_is_frozen_after_run",
+       "stuck_or_missing_runs_do_not_hide"
+      ]
+     }
+    ],
+    "red": "`every_fault_says_what_should_happen` 先红：`tools/inject.py` 还没有，跑它拿不到要的那三行。"
+   }
+  },
+  {
+   "tier": "normal",
+   "owns": [
+    "tools/keep_sample.py",
+    "tests/data/compat/script.json"
+   ],
+   "edits": [
+    ".github/workflows/release.yml"
+   ],
+   "tests": [
+    "tools/tests/test_keep_sample.py"
+   ],
+   "after": [
+    "P15-R24",
+    "P15-S04",
+    "P15-L14"
+   ],
+   "notes": "不写库。样本进仓库，不放发布附件里：旧附件可能被删，仓库里的删不掉。测试用一个假程序：测试文件当场写出来的小 Python 脚本，认得 `gateway`，答 `/health` 和 `POST /v1/cmd`，往数据目录写一份小库；`tools` 作业里没有编好的 `openagent`。真的程序在 `release.yml` 里跑，用 `--bin <路径>` 交给脚本，样本当产物传上来。`--check` 给以后每批的门用（`gateway.md` S-110）；一期那份在 `crates/agent-cli/tests/data/compat/v0.1.0/`，没有 `counts.json`，仍由 `compat_v0_1_0.rs` 查。",
+   "id": "P15-D20",
+   "title": "每次发版留一份样本",
+   "stage": "1",
+   "size": "S",
+   "what": "用刚做出来的程序，照剧本（`tests/data/compat/script.json`，每批的门卡往里加几步）和假模型跑一遍，把整个数据目录存成样本；`counts.json` 对库里每张不空的表都记行数。以后每一版都要能打开所有旧样本（`gateway.md` S-110）。",
+   "read": [
+    "gateway-12",
+    "04-7-1"
+   ],
+   "covers": [
+    "OPS-09",
+    "EVAL-10"
+   ],
+   "red_cmd": "python3 -I tools/tests/test_keep_sample.py",
+   "green_cmd": "python3 -I tools/tests/test_keep_sample.py",
+   "cases": [
+    {
+     "name": "sample_says_what_is_inside",
+     "given": "剧本：2 个会话、3 个任务、1 条待办、1 份交付物",
+     "when": "跑 `keep_sample.py --version 0.2.0`",
+     "then": "`tests/data/compat/v0.2.0/` 里有 `home.tar.gz`、`counts.json` 和 `requests.jsonl`（剧本里每条命令都由脚本自己发到 `POST /v1/cmd`，请求和回复原样各记一行，令牌不记）；后者写着 `sessions 2, runs 3, asks 1, artifacts 1` 和每个会话的事件条数",
+     "kind": "ok"
+    },
+    {
+     "name": "old_sample_is_never_overwritten",
+     "given": "`v0.2.0` 已经有了",
+     "when": "再跑一遍",
+     "then": "退出码 1，写 `sample v0.2.0 already exists`；文件一个字节没动",
+     "kind": "err"
+    },
+    {
+     "name": "no_key_in_the_sample",
+     "given": "环境里有一把假密钥 `sk-test-…`，剧本里用过它",
+     "when": "解开样本搜",
+     "then": "0 处；搜到就不存，退出码 1",
+     "kind": "err"
+    },
+    {
+     "name": "shipped_program_has_no_test_points",
+     "given": "两个假程序：一个文件里有 `OA_CUT` 字样（开着 `testkit` 特性编的），一个没有",
+     "when": "各跑一遍 `keep_sample.py --version 0.2.0`",
+     "then": "前一个退出码 1，写 `this build has test points; build it without --features testkit`，没有存样本；后一个照常",
+     "kind": "err"
+    },
+    {
+     "name": "sample_stays_small",
+     "given": "同一份剧本",
+     "when": "看大小",
+     "then": "不超过 1 MiB；超过就退出码 1，写出最大的三个文件",
+     "kind": "ok"
+    },
+    {
+     "name": "every_old_sample_still_opens",
+     "given": "两份样本；第三份的 `counts.json` 里待办多写了一条；拿来开它们的是假程序，照样本里的库答话",
+     "when": "跑 `keep_sample.py --check <程序>`",
+     "then": "前两份各解到临时目录、打开、逐个数相等，各打印一行；第三份退出码 1，写是哪份、哪个数、该是几、是几；样本本身一个字节没动",
+     "kind": "err"
+    }
+   ],
+   "evidence": [],
+   "how": {
+    "say": "每发一版就存一份这一版真跑出来的数据，以后的新版都要打得开它，条数一个不少。",
+    "use": [
+     {
+      "card": "P15-S01",
+      "name": "gateway",
+      "for": "剧本里的命令都从它的 `POST /v1/cmd` 发"
+     },
+     {
+      "card": "P15-L14",
+      "name": "deliver",
+      "for": "剧本里那份交付物由它交"
+     },
+     {
+      "old": "crates/agent-cli/tests/compat_v0_1_0.rs",
+      "name": "generate",
+      "for": "一期造样本的办法：真的程序接假模型，照它"
+     },
+     {
+      "format": "Python 标准库的 `sqlite3`、`tarfile`、`http.server`",
+      "for": "数行数、打包、扮假模型，不装任何包"
+     },
+     {
+      "old": ".github/workflows/release.yml",
+      "name": "smoke",
+      "for": "包编好、冒烟过了以后接着跑这一步"
+     }
+    ],
+    "change": [
+     {
+      "file": ".github/workflows/release.yml",
+      "at": "+keep sample",
+      "to": "Linux 那台冒烟以后跑 `keep_sample.py --bin <刚编的程序>`，样本当产物传上来；进仓库另开一个普通 PR"
+     }
+    ],
+    "write": [
+     {
+      "file": "tools/keep_sample.py",
+      "what": "起程序、照剧本发命令、停、数、打包、搜密钥、看大小；`--check` 打开旧样本再数一遍，约 260 行"
+     },
+     {
+      "file": "tests/data/compat/script.json",
+      "what": "剧本：2 个会话、3 个任务、1 条待办、1 份交付物，一步一条命令，后面的能用前面回复里的编号"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`keep_sample.py` 先查：程序文件里有 `OA_CUT` 就退出码 1；这一版的目录已经有了也退出码 1，都在起程序以前",
+      "green": [
+       "shipped_program_has_no_test_points",
+       "old_sample_is_never_overwritten"
+      ]
+     },
+     {
+      "do": "`keep_sample.py` 主路：临时数据目录、自己扮假模型，起 `--bin` 的 `gateway`，照 `script.json` 一条条发，请求和回复原样各记一行，令牌换掉；停稳以后打开 `runner.db`，每张不空的表数一遍写进 `counts.json`，再打包",
+      "green": [
+       "sample_says_what_is_inside"
+      ]
+     },
+     {
+      "do": "存之前：`keep_sample.py` 把整个目录当字节搜一遍剧本用过的假密钥，搜到就不存；包过 1 MiB 就列出最大的三个文件，两种都退出码 1",
+      "green": [
+       "no_key_in_the_sample",
+       "sample_stays_small"
+      ]
+     },
+     {
+      "do": "`keep_sample.py --check <程序>`：每份样本解到临时目录，起程序打开，停掉再数，和 `counts.json` 逐个比；差了就写是哪份、哪个数、该是几、是几",
+      "green": [
+       "every_old_sample_still_opens"
+      ]
+     }
+    ],
+    "red": "`shipped_program_has_no_test_points` 先红：`tools/keep_sample.py` 还没有，跑它印不出 `this build has test points`。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "crates/agent-runtime/src/testkit/provider_suite.rs",
+    "crates/agent-runtime/src/testkit/tool_suite.rs",
+    "crates/agent-runtime/src/testkit/ext_suite.rs",
+    "crates/agent-runtime/src/testkit/compactor_suite.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-std/tests/dev/contract_provider.rs",
+    "crates/agent-std/tests/dev/contract_tools.rs",
+    "crates/agent-std/tests/dev/contract_ext.rs",
+    "crates/agent-std/tests/dev/contract_compact.rs"
+   ],
+   "after": [
+    "P1-X47",
+    "P15-M09",
+    "P15-M10",
+    "P15-M13",
+    "P15-L01",
+    "P15-P02",
+    "P15-P04"
+   ],
+   "notes": "不写库。骨架里三个套件先是空壳，P15-M09、P15-M10、P15-M13 的测试已经在调它们：这张填上以后那三处才真查，所以一起跑绿。 签名（骨架放的空壳也是这几个；不过就 `panic!`，第一行是用例里那句）：`run_provider_suite(name, make: impl Fn(Play) -> BoxFuture<'static, ProviderCase>)`，`Play` 是 `Text ToolCall BadArgs NoUsage CutAtThird Hang`，由写协议的人让自己的假服务照着吐，`ProviderCase { provider, req }`；`run_tool_suite(name, make: impl Fn() -> BoxFuture<'static, ToolCase>)`，`ToolCase { tool, env, root, good: Json /* 该成的参数 */, bad: Json /* 格式不对的 */ }`；`run_ext_suite(name, make: impl Fn() -> Arc<dyn Extension>)`；`run_compactor_suite(name, make: impl Fn() -> Arc<dyn Compactor>)`；`tool_suite.rs` 另有 `without_test(names, dir, call) -> Vec<String>`：哪个名字在 `dir` 的测试文件里没有 `call(\"名字\"`，P15-D26、P15-D30 也用它。",
+   "id": "P15-D25",
+   "title": "四套契约测试：模型、工具、扩展、压缩器",
+   "stage": "1",
+   "size": "L",
+   "what": "谁实现这个接口，谁就得过同一套测试；写第三方扩展的人也能直接拿去自测。查什么照 #212 列好的清单。一期的和批 1 新加的先都过一遍。以后加的每个工具、扩展在自己的测试文件里调一次，不用改这几个文件。",
+   "read": [
+    "04-1-3",
+    "00-9"
+   ],
+   "covers": [
+    "EVAL-10"
+   ],
+   "cases": [
+    {
+     "name": "defaults_pass_all_four",
+     "given": "登记表里此刻有的全部协议、工具、扩展、压缩器",
+     "when": "各跑自己那一套",
+     "then": "全过；打印的名字和登记表逐个对得上",
+     "kind": "ok"
+    },
+    {
+     "name": "provider_event_after_the_end_fails",
+     "given": "一个假协议，正常结束以后又发一个事件",
+     "when": "跑模型那一套",
+     "then": "不过，写 `provider fake: event after the end`",
+     "kind": "err"
+    },
+    {
+     "name": "provider_cut_midway_is_an_error",
+     "given": "流在第 3 块断开",
+     "when": "跑",
+     "then": "报的是可重试的错误，不是半句当整句；没报用量，但已经收到过字：照收到的估一个，标着是估的（`Guessed`，`route.md` M-43），不写 0",
+     "kind": "ok"
+    },
+    {
+     "name": "tool_whose_inspect_lies_fails",
+     "given": "一个假工具，`inspect` 说只读，真跑写了 `a.txt`",
+     "when": "跑工具那一套",
+     "then": "不过，写 `tool fake: inspect said read only, run changed a.txt`",
+     "kind": "err"
+    },
+    {
+     "name": "denied_tool_leaves_no_trace",
+     "given": "权限拒绝 `write` 写 `a.txt`",
+     "when": "跑",
+     "then": "工作区前后逐字节相同；没有起过子进程",
+     "kind": "ok"
+    },
+    {
+     "name": "tool_that_ignores_cancel_fails",
+     "given": "一个假工具，取消以后还睡 60 秒",
+     "when": "跑（暂停的时钟）",
+     "then": "不过，写 `tool fake: still running 10 s after cancel`",
+     "kind": "err"
+    },
+    {
+     "name": "later_extension_cannot_unmask",
+     "given": "前一个扩展把 `k3y-123` 换成 `***`，后一个想换回来",
+     "when": "跑扩展那一套",
+     "then": "日志里还是 `***`；后一个判不过，点名",
+     "kind": "err"
+    },
+    {
+     "name": "strictest_decision_wins",
+     "given": "三个扩展分别答允许、问、拒绝，次序换着来 6 遍",
+     "when": "跑",
+     "then": "6 遍都是拒绝",
+     "kind": "ok"
+    },
+    {
+     "name": "extension_state_survives_reopen",
+     "given": "一个扩展记了两条自己的记录",
+     "when": "关掉会话再打开",
+     "then": "两条都读回来，次序不变；别的扩展的记录它看不到",
+     "kind": "ok"
+    },
+    {
+     "name": "compactor_failure_keeps_the_session",
+     "given": "压缩时模型报错",
+     "when": "跑压缩器那一套",
+     "then": "会话照常能接下一句，历史一条没少",
+     "kind": "ok"
+    },
+    {
+     "name": "a_tool_without_a_contract_test_is_red",
+     "given": "登记表里多一个 `demo` 工具，测试目录里没有哪个文件写着 `run_tool_suite(\"demo\"`",
+     "when": "跑 `contract_tools`",
+     "then": "红，写 `demo has no contract test`",
+     "kind": "err"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test dev contract_provider:: contract_tools:: contract_ext:: contract_compact::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test dev --test route contract_provider:: contract_tools:: contract_ext:: contract_compact:: tools_todo:: ext_clock:: compact_ladder::",
+   "evidence": [],
+   "how": {
+    "say": "自己写的模型接入、工具、扩展、压缩器，调一个现成的函数就知道合不合规矩；自带的也要过同一套。",
+    "use": [
+     {
+      "old": "crates/agent-runtime/src/testkit/store_suite.rs",
+      "name": "run_store_suite",
+      "for": "写法照它：一项一个新的，不过就 `panic!`，第一行写明是哪项"
+     },
+     {
+      "old": "crates/agent-runtime/src/testkit/fake_tool.rs",
+      "name": "FakeTool",
+      "for": "会说谎、不听取消的假工具拿它改"
+     },
+     {
+      "old": "crates/agent-runtime/src/testkit/fixture_ext.rs",
+      "name": "FixtureExt",
+      "for": "假扩展现成"
+     },
+     {
+      "old": "crates/agent-runtime/src/testkit/mem_env.rs",
+      "name": "take_execs",
+      "for": "查起没起过子进程"
+     },
+     {
+      "card": "P1-X47",
+      "name": "leaks",
+      "for": "取消以后还剩没剩进程"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "crates/agent-runtime/src/testkit/provider_suite.rs",
+      "what": "`run_provider_suite`：六种剧本各查一遍收到的事件，约 180 行"
+     },
+     {
+      "file": "crates/agent-runtime/src/testkit/tool_suite.rs",
+      "what": "`run_tool_suite`、`without_test`：参数、`inspect`、取消、被拒、大结果，约 220 行"
+     },
+     {
+      "file": "crates/agent-runtime/src/testkit/ext_suite.rs",
+      "what": "`run_ext_suite`：脱敏不还原、取最严、重开恢复、报错以后，约 170 行"
+     },
+     {
+      "file": "crates/agent-runtime/src/testkit/compactor_suite.rs",
+      "what": "`run_compactor_suite`：不超不压、压完在线内、失败照常，约 110 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`tool_suite.rs`：在临时目录里先问 `inspect` 再真跑，跑前跑后各列一遍文件比；说只读却变了就 `panic!` 用例那句。取消以后推 10 秒假时钟，没回来也不过",
+      "green": [
+       "tool_whose_inspect_lies_fails",
+       "tool_that_ignores_cancel_fails"
+      ]
+     },
+     {
+      "do": "`tool_suite.rs` 再加：权限答拒绝时这次调用走一遍，目录一个字节没变、环境没起过东西",
+      "green": [
+       "denied_tool_leaves_no_trace"
+      ]
+     },
+     {
+      "do": "`provider_suite.rs`：按 `Play` 的六种剧本各要一个新的，收全部事件：结束以后再来一个就不过；第 3 块断开要是可重试的错；没报用量的照收到的字估一个、标着是估的，不写 0",
+      "green": [
+       "provider_event_after_the_end_fails",
+       "provider_cut_midway_is_an_error"
+      ]
+     },
+     {
+      "do": "`ext_suite.rs`：起一个用 `FakeProvider` 的小会话，把被测的扩展和一个假的前后排好：脱敏过的后面不许还原；三种决定换六种次序都取最严；关了重开自己的记录都在、看不到别人的",
+      "green": [
+       "later_extension_cannot_unmask",
+       "strictest_decision_wins",
+       "extension_state_survives_reopen"
+      ]
+     },
+     {
+      "do": "`compactor_suite.rs`：没到线不压、压完在线内；让模型报错，会话能接着说下一句，日志一条不少",
+      "green": [
+       "compactor_failure_keeps_the_session"
+      ]
+     },
+     {
+      "do": "四份 `contract_*.rs` 对自带的逐个点名调一遍；`tool_suite.rs` 的 `without_test` 拿登记表里的名字去测试目录里找 `run_tool_suite(\"名字\"`，找不到的列出来，非空就红",
+      "green": [
+       "defaults_pass_all_four",
+       "a_tool_without_a_contract_test_is_red"
+      ]
+     }
+    ],
+    "red": "`tool_whose_inspect_lies_fails` 先红：骨架的 `run_tool_suite` 什么都不查，会说谎的工具也过了，等不到那句 `panic!`。"
+   }
+  },
+  {
+   "tier": "normal",
+   "owns": [
+    "crates/agent-runner/src/testkit/exec_suite.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-runner/tests/dev/contract_exec.rs"
+   ],
+   "after": [
+    "P15-R18",
+    "P15-D25",
+    "P15-R10",
+    "P15-R17",
+    "P15-L14"
+   ],
+   "notes": "不写库。签名：`run_executor_suite(name, make: impl Fn(Act) -> BoxFuture<'static, ExecCase>)`，`Act` 是 `Finish`（一轮做完）、`Hang`（做到一半停着），由写执行器的人造；`ExecCase { exec, job, pids: 数残留进程的函数 }`。没写测试的工具用 P15-D25 的 `without_test` 找。",
+   "id": "P15-D26",
+   "title": "执行器的契约测试",
+   "stage": "1",
+   "size": "S",
+   "what": "会话、直接跑工具，以后的 Claude Code、Codex、ACP、远程机器，都要过同一套：取消停得下来，同一个会话再开一次是接着做，花了多少说得清。",
+   "read": [
+    "04-1-3",
+    "00-10",
+    "runner-6-1"
+   ],
+   "covers": [
+    "EVAL-10",
+    "LOOP-05"
+   ],
+   "cases": [
+    {
+     "name": "both_builtin_executors_pass",
+     "given": "`session` 和直接跑工具两种",
+     "when": "跑这一套",
+     "then": "都过",
+     "kind": "ok"
+    },
+    {
+     "name": "same_session_twice_is_one_job",
+     "given": "同一个 `job.session` 调两次 `start`，第一次做到一半",
+     "when": "跑",
+     "then": "第二次接着原来的；活儿总共做了 1 遍",
+     "kind": "ok"
+    },
+    {
+     "name": "stop_leaves_nothing_running",
+     "given": "做到一半调 `stop`，再 `close`",
+     "when": "等 10 秒看进程",
+     "then": "残留 0 个；报告写的是停下，不是做完",
+     "kind": "ok"
+    },
+    {
+     "name": "unknown_cost_is_not_zero",
+     "given": "一个假执行器，`caps` 说报不出用量",
+     "when": "做完看报告",
+     "then": "花费写“不知道”，不写 0；`caps` 说能报却没报的，判不过",
+     "kind": "err"
+    },
+    {
+     "name": "caps_must_be_true",
+     "given": "一个假执行器，`caps` 说能中途说话，`say` 却报不支持",
+     "when": "跑",
+     "then": "不过，写 `executor fake: caps say steer, but say() refused`",
+     "kind": "err"
+    },
+    {
+     "name": "runner_tools_pass_the_tool_suite",
+     "given": "`task submit deliver` 三个工具；再往登记表里加一个没有调过套件的",
+     "when": "跑工具那一套",
+     "then": "三个都过；多出来的那个被点名，红",
+     "kind": "ok"
+    },
+    {
+     "name": "it_never_ends_twice",
+     "given": "一个假执行器，报了两次 `Stopped`",
+     "when": "跑",
+     "then": "不过，写 `executor fake: stopped twice`",
+     "kind": "err"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test dev contract_exec::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test dev contract_exec::",
+   "evidence": [],
+   "how": {
+    "say": "以后接进来的外部 agent，和自带的守同一套规矩：叫停停得下，再开是接着做，花了多少说得清。",
+    "use": [
+     {
+      "card": "P15-R14",
+      "name": "start",
+      "for": "自带的会话执行器，头一个要过的"
+     },
+     {
+      "card": "P15-R18",
+      "name": "direct",
+      "for": "直接跑工具的那个，第二个要过的"
+     },
+     {
+      "card": "P15-D25",
+      "name": "without_test",
+      "for": "哪个工具没调过套件，拿它找"
+     },
+     {
+      "card": "P15-D25",
+      "name": "run_tool_suite",
+      "for": "`task submit deliver` 三个工具照样过它"
+     },
+     {
+      "card": "P1-X47",
+      "name": "leaks",
+      "for": "收摊以后数还剩几个进程"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "crates/agent-runner/src/testkit/exec_suite.rs",
+      "what": "`run_executor_suite` 和两种 `Act`：续做、叫停、`caps` 说的是不是真的、只结束一次、花费，约 230 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`exec_suite.rs` 先写收事件的小循环：一直 `next()` 到 `Stopped`，再等一会儿看还来不来第二个；来了就 `panic!` `executor fake: stopped twice`",
+      "green": [
+       "it_never_ends_twice"
+      ]
+     },
+     {
+      "do": "`exec_suite.rs` 查 `caps`：说能插话就真 `say` 一句，答不支持就不过；说报得出用量，做完花费却是空的，不过；说报不出的，报告里必须写不知道，不许是 0",
+      "green": [
+       "caps_must_be_true",
+       "unknown_cost_is_not_zero"
+      ]
+     },
+     {
+      "do": "`Act::Hang` 那种：`stop` 再 `close`，10 秒内进程数回到 0，报告是停下不是做完；同一个 `job.session` 再 `start` 一次，接着做完，活儿总共做了一遍",
+      "green": [
+       "stop_leaves_nothing_running",
+       "same_session_twice_is_one_job"
+      ]
+     },
+     {
+      "do": "`contract_exec.rs` 对自带的两个执行器各调一遍 `run_executor_suite`；三个运行器工具调 `run_tool_suite`，再用 `without_test` 查登记表里有没有漏的",
+      "green": [
+       "both_builtin_executors_pass",
+       "runner_tools_pass_the_tool_suite"
+      ]
+     }
+    ],
+    "red": "`it_never_ends_twice` 先红：骨架的 `run_executor_suite` 什么都不查，报两次结束的假执行器也过了。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "crates/agent-runtime/src/testkit/env_suite.rs"
+   ],
+   "edits": [
+    "crates/agent-runtime/src/testkit/store_suite.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/dev/contract_env.rs",
+    "crates/agent-std/tests/dev/os_contract_env.rs",
+    "crates/agent-std/tests/dev/os_container_contract.rs"
+   ],
+   "after": [
+    "P15-D25",
+    "P15-E07",
+    "P15-E10",
+    "P15-E14",
+    "P15-E28",
+    "P15-B18"
+   ],
+   "notes": "不写库。签名：`run_env_suite(name, make: impl Fn(EnvWant) -> BoxFuture<'static, Result<Arc<dyn Env>, EnvError>>) -> SuiteReport`，每项检查各造一次；`SuiteReport { checked, skipped }` 里是检查的名字，九条老的照一期的函数名叫。`run_store_suite` 的参数不变，后面多两项。",
+   "id": "P15-D30",
+   "title": "环境和存储的公共测试",
+   "stage": "1",
+   "size": "M",
+   "what": "一期的环境测试只在仓库自己的 `tests/` 里，外人写了新环境没法拿去自测；存储那套还没查新加的删除、抹正文。这张卡把环境的写成公开的 `run_env_suite`，给存储的加上那两样。`caps` 说做得到的，一样样真试；说做不到的跳过，并打印出来。后台进程的检查先写好，2A 批环境说自己有了，自动就查。",
+   "read": [
+    "04-1-3",
+    "00-9",
+    "box-13",
+    "base-12-2"
+   ],
+   "covers": [
+    "EVAL-10",
+    "PAK-06",
+    "ENV-02"
+   ],
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "every_builtin_env_passes",
+     "given": "`local`（三个系统）、`sandbox`（macOS、Linux）、测试用的 `MemEnv`",
+     "when": "各跑 `run_env_suite`",
+     "then": "全过；每种打印查了哪几项、跳过哪几项，跳过的正好是 `caps` 里写假的那几项",
+     "kind": "ok"
+    },
+    {
+     "name": "container_passes_the_same_suite",
+     "given": "真 docker，只在 Linux（`os_container_contract.rs`，跑法见《04》3.1）",
+     "when": "跑 `run_env_suite`",
+     "then": "全过；查过的里面有：断网、藏得住、只读、收紧以后不放宽、两边看到同一份文件；跳过的正好是 `caps` 里写假的那几项",
+     "kind": "ok"
+    },
+    {
+     "name": "phase_one_checks_all_moved_in",
+     "given": "一期 `env_contract.rs` 的 8 条、`os_env_contract.rs` 的 1 条",
+     "when": "对这一套的检查名单",
+     "then": "九条都在；那两个老文件一个字没改，照旧全绿",
+     "kind": "benign"
+    },
+    {
+     "name": "caps_that_claim_too_much_fail",
+     "given": "四个假环境，`caps` 各多说一样：断网、藏得住、只读、停得干净",
+     "when": "各跑一遍",
+     "then": "四个都不过，各点名是哪一样。例如 `env fake: caps say net_off, but it reached <地址>`。地址是本机一块不是回环的网卡；没有这样的网卡就打印 `skipped: no address to try`，不算过",
+     "kind": "err"
+    },
+    {
+     "name": "what_was_asked_and_not_done_must_be_said",
+     "given": "要断网，一个假环境做不到；一种写法是造的时候就报错，一种是 `caps` 答假，一种是什么都不说",
+     "when": "各跑一遍",
+     "then": "前两种过；第三种不过，写 `env fake: asked for net off, got neither an error nor caps.net_off = false`",
+     "kind": "err"
+    },
+    {
+     "name": "cancel_that_leaves_a_child_fails",
+     "given": "假环境取消时只杀父进程，子进程还在睡",
+     "when": "跑",
+     "then": "不过，写 `env fake: 1 process left 5 s after cancel`",
+     "kind": "err"
+    },
+    {
+     "name": "tightening_never_loosens",
+     "given": "先 `narrow(Off)` 再 `narrow(Open)`；先 `hide(a)` 再 `hide(b)`",
+     "when": "`local`、`sandbox` 和一个会放宽的假环境各跑",
+     "then": "自带的：第二次以后仍然断网，`a`、`b` 都看不到；假的那个不过，点名 `narrow`",
+     "kind": "ok"
+    },
+    {
+     "name": "close_twice_leaves_nothing",
+     "given": "跑过一条命令",
+     "when": "`close` 两次，再 `exec` 一次",
+     "then": "两次都正常返回；进程残留 0 个；最后那次是错误，不会一直等",
+     "kind": "ok"
+    },
+    {
+     "name": "two_commands_do_not_mix",
+     "given": "同时跑两条，各印 1,000 行不同的字",
+     "when": "看各自收到的",
+     "then": "各 1,000 行，一行没串、次序不乱",
+     "kind": "ok"
+    },
+    {
+     "name": "background_is_checked_only_when_claimed",
+     "given": "三个假环境：说没有后台进程；说有、都做到；说有、丢了最后一行输出",
+     "when": "各跑一遍",
+     "then": "前两个过，第一个打印跳过；第三个不过，点名是读输出",
+     "kind": "ok"
+    },
+    {
+     "name": "kept_home_survives_close",
+     "given": "`local`、`sandbox`、测试用的 `MemEnv`；三个假环境：说留得住也留住了；说留得住、关了再开文件没了；说留不住",
+     "when": "各跑一遍：`EnvWant.keep` 写同一个 `key`，在 `~/.cache` 里写一个文件，`close`，再开，读它",
+     "then": "自带的都过；假的依次：过；不过，写 `env fake: caps say keeps, but the file was gone after reopen`；跳过并打印，不算过",
+     "kind": "err"
+    },
+    {
+     "name": "an_env_without_a_contract_test_is_red",
+     "given": "登记表里多一个 `demo` 环境，测试目录里没有哪个文件写着 `run_env_suite(\"demo\"`",
+     "when": "跑 `contract_env`",
+     "then": "红，写 `demo has no contract test`",
+     "kind": "err"
+    },
+    {
+     "name": "store_suite_now_covers_delete_and_erase",
+     "given": "`jsonl` 存储；一个用默认做法、不支持这两样的假存储",
+     "when": "各跑 `run_store_suite`",
+     "then": "都过：前一个真删、真抹；后一个答的正好是 `this session store does not support delete`、`… erase`，数据没变",
+     "kind": "ok"
+    },
+    {
+     "name": "a_store_that_loses_shared_content_fails",
+     "given": "一个假存储，抹掉一条时把别的事件还在引用的内容文件也删了",
+     "when": "跑",
+     "then": "不过，写 ``store suite check `erase_keeps_shared_content` failed``",
+     "kind": "err"
+    },
+    {
+     "name": "files_are_the_same_on_this_machine",
+     "given": "`local`、`sandbox`；测试用的 `MemEnv`（没有真目录）；一个假环境，自己另有一份目录，不同步，也不说",
+     "when": "各跑一遍：在里面 `echo a > x`，`exec` 一返回就从本机读 `<根>/x`；再从本机写 `<根>/y`，在里面 `cat y`",
+     "then": "前两个两边都读得到；`MemEnv` 打印跳过；假环境不过，写 `env fake: x was written inside, but it is not in <根> on this machine`",
+     "kind": "err"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test store_jsonl_suite && cargo nextest run -p agent-std --features testkit --test dev contract_env:: os_contract_env:: os_container_contract::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test store_jsonl_suite && cargo nextest run -p agent-std --features testkit --test dev contract_env:: os_contract_env:: os_container_contract::",
+   "evidence": [],
+   "how": {
+    "say": "自己写的隔离环境、存储，也能拿现成的一套测试自测：说做得到的一样样真试，说做不到的跳过并印出来。",
+    "use": [
+     {
+      "old": "crates/agent-std/tests/env_contract.rs",
+      "name": "assert_same_resolve",
+      "for": "一期 8 条检查的内容搬进来，老文件不动"
+     },
+     {
+      "old": "crates/agent-std/tests/os_env_contract.rs",
+      "name": "os_resolve_symlink_outside_root",
+      "for": "第 9 条，同样搬"
+     },
+     {
+      "card": "P15-B18",
+      "name": "erase",
+      "for": "`jsonl` 的删除、抹正文是真的，拿它当好样本"
+     },
+     {
+      "card": "P15-E07",
+      "name": "SandboxEnv",
+      "for": "隔离环境的好样本；`container` 由 P15-E10 给"
+     },
+     {
+      "card": "P15-D25",
+      "name": "without_test",
+      "for": "哪个环境没调过套件，拿它找"
+     },
+     {
+      "card": "P15-G02",
+      "name": "need",
+      "for": "没有 `docker` 时该跳过还是该红，由它定"
+     }
+    ],
+    "change": [
+     {
+      "file": "crates/agent-runtime/src/testkit/store_suite.rs",
+      "at": "run_store_suite",
+      "to": "末尾加两项：`delete`、`erase_keeps_shared_content`；答“不支持”的，核对那句话和数据没变"
+     }
+    ],
+    "write": [
+     {
+      "file": "crates/agent-runtime/src/testkit/env_suite.rs",
+      "what": "`run_env_suite`、`SuiteReport`、检查名单：一期九条、断网、藏、只读、收紧、收摊、后台进程、两边同一份，约 380 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`env_suite.rs` 先搬一期的 9 条，名字照旧，放进一张名单；老文件里两个环境互相比的，改成各和写死的期望比。没有真目录的，`exec` 那类整类跳过",
+      "green": [
+       "phase_one_checks_all_moved_in"
+      ]
+     },
+     {
+      "do": "`caps` 说做得到的逐样真试：断网连本机一块不是回环的网卡、藏的读一读、只读的写一写、叫停以后 5 秒数进程；试出来不是就 `panic!` 用例那句。要了断网却没报错、`caps` 也没说不行，同样不过",
+      "green": [
+       "caps_that_claim_too_much_fail",
+       "what_was_asked_and_not_done_must_be_said",
+       "cancel_that_leaves_a_child_fails"
+      ]
+     },
+     {
+      "do": "`env_suite.rs` 再加：先收紧再放宽仍然是紧的；`close` 两次不出错、之后 `exec` 马上是错误；两条命令同时跑，各收各的 1,000 行；`caps.keeps` 是真的，关了再开，家目录里的文件还在",
+      "green": [
+       "tightening_never_loosens",
+       "close_twice_leaves_nothing",
+       "two_commands_do_not_mix",
+       "kept_home_survives_close"
+      ]
+     },
+     {
+      "do": "两边是不是同一份：在里面写、`exec` 一回来就从本机读，再反过来；没有真目录的跳过。`caps.jobs` 是真才查后台进程：起、读输出、最后一行在不在、停",
+      "green": [
+       "files_are_the_same_on_this_machine",
+       "background_is_checked_only_when_claimed"
+      ]
+     },
+     {
+      "do": "`store_suite.rs` 加两项：真删以后读不到；抹一条，别的事件还在引用的内容文件得留着；不支持的核对那句话",
+      "green": [
+       "store_suite_now_covers_delete_and_erase",
+       "a_store_that_loses_shared_content_fails"
+      ]
+     },
+     {
+      "do": "`contract_env.rs`、`os_contract_env.rs` 对 `MemEnv`、`local`、`sandbox` 各调一遍，印查了哪几项、跳过哪几项；没调过套件的环境点名",
+      "green": [
+       "every_builtin_env_passes",
+       "an_env_without_a_contract_test_is_red"
+      ]
+     },
+     {
+      "do": "`os_container_contract.rs` 开头 `need(\"docker\")`，再对 `container` 调一遍：这份在 CI 的 `linux` 作业里断网以外的那一步跑，断网那步会跳过它",
+      "green": [
+       "container_passes_the_same_suite"
+      ]
+     }
+    ],
+    "red": "`phase_one_checks_all_moved_in` 先红：骨架的 `run_env_suite` 回一张空名单，九条一条都不在。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tools/perf_diff.py",
+    "docs/perf/lines.toml"
+   ],
+   "edits": [
+    "crates/agent-cli/tests/perf.rs",
+    ".github/workflows/manual.yml",
+    ".github/workflows/ci.yml",
+    "docs/04-spec/16-ci-and-gates.md"
+   ],
+   "tests": [
+    "tools/tests/test_perf_diff.py",
+    "crates/agent-runner/tests/dev/perf.rs"
+   ],
+   "after": [
+    "P15-D05",
+    "P15-R02",
+    "P15-R12",
+    "P15-R20",
+    "P15-S04",
+    "P15-B13",
+    "P15-B38"
+   ],
+   "notes": "不写库。只提醒，不当必过检查：GitHub 的机器一遍能差一两成。量时间的四条（`runner_prints_every_line` `boot_does_not_grow_with_history` `idle_minute_costs_almost_nothing` `chat_prompt_after_enter`）一上来就绿：没设 `OA_PERF` 时马上通过，PR 上不量；真量是 `manual.yml` 的 `perf-full`，结果贴进证据。",
+   "id": "P15-D31",
+   "title": "性能：参考线会自己报，和上一批比",
+   "stage": "1",
+   "size": "M",
+   "what": "一期的三份 `perf.rs` 照用，再给运行器写一份，打印同样的 `PERF` 行。每批末 `perf-full` 连跑三遍，`tools/perf_diff.py` 取中位，和上一批、和 04 第 13.4 节的参考线比。PR 上不再编发布版跑这一步（最近 20 次里它占 Linux 作业的五分之一），合进 `main` 时照跑。每批末另记三个编译的数：改一行 `agent-runner` 再编测试要多久、测试程序有几个、编完占多少盘；过了 01 第 2 节那条线就提醒该拆包了。",
+   "read": [
+    "04-3",
+    "04-5",
+    "04-13-4"
+   ],
+   "covers": [
+    "EVAL-02",
+    "RUN-01"
+   ],
+   "cases": [
+    {
+     "name": "a_fifth_slower_is_named",
+     "given": "上一批“写一次库 p50”是 17.0 毫秒，这次三遍是 20.1、21.0、22.4",
+     "when": "跑 `perf_diff.py`",
+     "then": "取中位 21.0；退出码 1，写 `commit p50: 17.0 -> 21.0 ms (+24%)`",
+     "kind": "err"
+    },
+    {
+     "name": "a_written_reason_lets_it_through",
+     "given": "同用例 `a_fifth_slower_is_named` 的 given，`lines.toml` 里这一条写了 `reason = \"fsync on every commit now\"` 和批号",
+     "when": "跑",
+     "then": "退出码 0；报告里照样列出 +24% 和理由",
+     "kind": "ok"
+    },
+    {
+     "name": "over_the_line_is_said_not_blocked",
+     "given": "“开机到能派活”3.4 秒，参考线 3 秒，比上一批没变慢",
+     "when": "跑",
+     "then": "写 `over the line: boot 3.4 s (line 3 s)`，退出码 0",
+     "kind": "benign"
+    },
+    {
+     "name": "another_machine_is_not_compared",
+     "given": "两次的机器型号不同",
+     "when": "跑",
+     "then": "写 `not comparable: different machine`，只对参考线，不算慢",
+     "kind": "ok"
+    },
+    {
+     "name": "runner_prints_every_line",
+     "given": "`OA_PERF=full` 跑 `agent-runner` 的 `perf.rs`",
+     "when": "看输出",
+     "then": "有 `commit boot due_to_running idle_cpu idle_rss` 五样，各带 p50、p99 和次数；没设 `OA_PERF` 时马上通过",
+     "kind": "ok",
+     "expect": "pass"
+    },
+    {
+     "name": "boot_does_not_grow_with_history",
+     "given": "库里 200 个、20,000 个做完的任务，各开机 5 次",
+     "when": "比两边中位",
+     "then": "后一种多出不到 300 毫秒",
+     "kind": "ok",
+     "expect": "pass"
+    },
+    {
+     "name": "idle_minute_costs_almost_nothing",
+     "given": "Gateway 真的空着 60 秒",
+     "when": "量它用掉的 CPU 时间和常驻内存",
+     "then": "各打印一行；CPU 时间不到 300 毫秒",
+     "kind": "ok",
+     "expect": "pass"
+    },
+    {
+     "name": "chat_prompt_after_enter",
+     "given": "伪终端里敲 `openagent`，10 次",
+     "when": "量到出现提示符",
+     "then": "打印中位；没有 Gateway 和有 Gateway 各一行",
+     "kind": "ok",
+     "expect": "pass"
+    },
+    {
+     "name": "build_growth_is_watched",
+     "given": "两批的编译记录：改一行 `agent-runner` 再编测试 150 秒、测试程序 52 个、编完占盘 9 GB；这一批是 195 秒、54 个、11 GB",
+     "when": "跑 `perf_diff.py`",
+     "then": "三行都在报告里；退出码 0，另写 `touch-one-line build is over 3 min: time to split agent-runner (01 section 2)`；一批里多出十个以上测试程序的，另写 `10 more test programs: new files belong in tests/<block>/`",
+     "kind": "benign"
+    },
+    {
+     "name": "pull_requests_skip_it",
+     "given": "一个只改了 `flow` 的 PR，和同一个改动合进 `main`",
+     "when": "看 `linux` 作业的步骤",
+     "then": "PR 上没有 `perf` 这一步，`main` 上有",
+     "kind": "ok"
+    }
+   ],
+   "evidence": [
+    "第 1 批末的第一张表，写进 `docs/perf/lines.toml`，以后每批在后面加一段"
+   ],
+   "red_cmd": "python3 -I tools/tests/test_perf_diff.py",
+   "green_cmd": "python3 -I tools/tests/test_perf_diff.py && cargo nextest run -p agent-runner --features testkit --test dev perf:: && cargo nextest run -p agent-cli --test perf",
+   "how": {
+    "say": "每批末自动说清哪里变慢了、慢了多少；慢两成以上要写理由，不写就过不了批末的门。",
+    "use": [
+     {
+      "old": "crates/agent-cli/tests/perf.rs",
+      "name": "cli_startup",
+      "for": "`PERF` 行的写法、没设 `OA_PERF` 就马上过，照它"
+     },
+     {
+      "card": "P15-R05",
+      "name": "open",
+      "for": "量开机：从抢锁到能派活"
+     },
+     {
+      "card": "P15-S04",
+      "name": "run",
+      "for": "量空着的 Gateway"
+     },
+     {
+      "card": "P15-B38",
+      "name": "LineInput",
+      "for": "对话的提示符什么时候出来"
+     },
+     {
+      "format": "Python 标准库的 `tomllib`",
+      "for": "读 `lines.toml`"
+     }
+    ],
+    "change": [
+     {
+      "file": "crates/agent-cli/tests/perf.rs",
+      "at": "+chat_prompt_after_enter",
+      "to": "伪终端里起对话 10 次，量到提示符；有、没有 Gateway 各印一行"
+     },
+     {
+      "file": ".github/workflows/manual.yml",
+      "at": "perf-full",
+      "to": "多带 `agent-runner`，连跑三遍各存一份，再跑 `perf_diff.py`，结果进摘要"
+     },
+     {
+      "file": ".github/workflows/ci.yml",
+      "at": "perf",
+      "to": "只在推到 `main` 时跑，PR 上跳过"
+     },
+     {
+      "file": "docs/04-spec/16-ci-and-gates.md",
+      "at": "perf",
+      "to": "两档各在哪跑改过来；照抄的 `ci.yml` 跑 `spec_include.py` 重出"
+     }
+    ],
+    "write": [
+     {
+      "file": "tools/perf_diff.py",
+      "what": "读三份 `PERF` 输出取中位，和上一批、和参考线比，印表，约 150 行"
+     },
+     {
+      "file": "docs/perf/lines.toml",
+      "what": "参考线（04 第 13.4 节那张表）和每批的一段：提交号、机器型号、各项中位、理由"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`perf_diff.py`：同一个名字三遍取中间那个，和 `lines.toml` 里上一批的比；慢了两成以上又没有这一批的 `reason` 就退出码 1，写 `commit p50: 17.0 -> 21.0 ms (+24%)`；有理由照列、退出码 0",
+      "green": [
+       "a_fifth_slower_is_named",
+       "a_written_reason_lets_it_through"
+      ]
+     },
+     {
+      "do": "`perf_diff.py` 再比参考线：超了只写 `over the line: …`，不红；机器型号和上一批不同，写 `not comparable: different machine`；编译的三个数（改一行再编多久、几个测试程序、占多少盘）也在表里",
+      "green": [
+       "over_the_line_is_said_not_blocked",
+       "another_machine_is_not_compared",
+       "build_growth_is_watched"
+      ]
+     },
+     {
+      "do": "`ci.yml` 的 `perf` 两步加条件“推到 `main` 才跑”，`manual.yml` 的 `perf-full` 连跑三遍；测试读这两份的文字",
+      "green": [
+       "pull_requests_skip_it"
+      ]
+     },
+     {
+      "do": "`agent-runner` 的 `perf.rs`：没设 `OA_PERF` 直接返回；设了就量写库、开机（200 个和 20,000 个做完的任务）、到点到开工、空着 60 秒的 CPU 和内存。`agent-cli` 那份加提示符。真的数从手动作业拿",
+      "green": [
+       "runner_prints_every_line",
+       "boot_does_not_grow_with_history",
+       "idle_minute_costs_almost_nothing",
+       "chat_prompt_after_enter"
+      ]
+     }
+    ],
+    "red": "`a_fifth_slower_is_named` 先红：`tools/perf_diff.py` 还没有，跑它印不出那行 `+24%`。",
+    "job": [
+     "pull_requests_skip_it"
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,224 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "5",
+ "area": "skeleton",
+ "tasks": [
+  {
+   "id": "P15-G09",
+   "title": "批 5 骨架：收尾",
+   "stage": "5",
+   "tier": "strong",
+   "size": "L",
+   "what": "这一批 49 个新文件的空壳、要加的类型和命令动作。开工前照上一批的实际再核一遍设计。 这一批的 9 条外环检查（《15》）名字全登记好，正文一律 `not built yet: <外环卡号>`。",
+   "owns": [],
+   "edits": [
+    "crates/agent-std/tests/box/main.rs",
+    "docs/03-adr/README.md",
+    "docs/04-spec/00-readme.md",
+    "docs/06-topology.md"
+   ],
+   "tests": [],
+   "after": [
+    "P15-G08",
+    "P15-X17",
+    "P15-X21"
+   ],
+   "covers": [],
+   "read": [
+    "05-7-3",
+    "00-4",
+    "00-6"
+   ],
+   "creates": [
+    "crates/agent-std/tests/box/os_container_soak.rs",
+    "docs/gates/A.md",
+    "docs/gates/B.md",
+    "docs/protocol/support/targets.toml",
+    "docs/protocol/support/test_table.py",
+    "evals/adapters/experiments.py",
+    "evals/adapters/test_adapters.py",
+    "evals/adapters/trajectory.py",
+    "evals/e2e/grade.py",
+    "evals/e2e/test_grade.py",
+    "evals/four_ways.jsonl",
+    "evals/four_ways.py",
+    "evals/public/tau2.lock.json",
+    "evals/public/tau2.py",
+    "evals/public/test_tau2.py",
+    "evals/record.py",
+    "evals/record.schema.json",
+    "evals/test_four_ways.py",
+    "evals/test_record.py",
+    "evals/versus/agent.py",
+    "evals/versus/ask.jsonl",
+    "evals/versus/browser.jsonl",
+    "evals/versus/change.jsonl",
+    "evals/versus/data.jsonl",
+    "evals/versus/docs.jsonl",
+    "evals/versus/first30.jsonl",
+    "evals/versus/long.jsonl",
+    "evals/versus/plan.md",
+    "evals/versus/requirements.lock",
+    "evals/versus/resume.jsonl",
+    "evals/versus/rights.jsonl",
+    "evals/versus/run.py",
+    "evals/versus/team.jsonl",
+    "evals/versus/test_bank.py",
+    "evals/versus/test_versus.py",
+    "evals/versus/web.jsonl",
+    "tests/data/compat/v1.0.0/counts.json",
+    "tests/data/compat/v1.0.0/home.tar.gz",
+    "tests/data/compat/v1.0.0/requests.jsonl",
+    "tests/scenarios/tests/final_scenes.rs",
+    "tests/scenarios/tests/outer_x53.rs",
+    "tests/scenarios/tests/release_scenes.rs",
+    "tools/box_soak.toml",
+    "tools/candidate.py",
+    "tools/soak/plan.toml",
+    "tools/soak/run.py",
+    "tools/soak/setup.sh",
+    "tools/tests/test_candidate.py",
+    "tools/tests/test_soak.py"
+   ],
+   "cases": [
+    {
+     "name": "old_tests_untouched",
+     "given": "合并前后的 `crates/*/tests/*.rs`",
+     "when": "比对断言",
+     "then": "除了设计里点名要改的，一行没动；用例数只多不少",
+     "kind": "ok"
+    },
+    {
+     "name": "stubs_say_not_yet",
+     "given": "这张骨架放的每个空函数",
+     "when": "调一次",
+     "then": "编译得过，不 panic；点名要回空值的回那个空值，别的返回 `Err(\"not built yet: <卡号>\")`；还没做的命令先登记好：`--help` 里没有，敲到了只答这一句、退出码 1。设了 `OA_SEAM_LOG` 时，每碰到一个记一行 `stub <卡号>`，回空值的也记",
+     "kind": "ok"
+    },
+    {
+     "name": "creates_matches_cards",
+     "given": "`creates` 和这一批各卡的 `owns`",
+     "when": "跑 `plan.py check`",
+     "then": "每个新文件正好归一张卡，没有多也没有少",
+     "kind": "ok"
+    },
+    {
+     "name": "old_logs_still_read",
+     "given": "`tests/data/compat/v0.1.0/` 的样本",
+     "when": "新程序读",
+     "then": "全部能读；样本一个字节没动",
+     "kind": "ok"
+    },
+    {
+     "name": "outer_checks_are_registered_and_red",
+     "given": "《15》里批 5 的 9 条外环检查",
+     "when": "跑 `tests/joint`、`tests/scenarios`，再跑 `python3 -I tools/outer.py gate`",
+     "then": "9 个名字一个不少、一个不多，都红，写着 `not built yet: <外环卡号>`；`outer.py gate` 退出码 0，逐条列出在等哪几张卡",
+     "kind": "ok"
+    }
+   ],
+   "locks": [
+    "workspace-manifests",
+    "runner-schema"
+   ],
+   "red_cmd": "python3 -I tools/plan.py check",
+   "green_cmd": "python3 -I tools/plan.py check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo nextest run --workspace",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "evidence": [
+    "`openagent --version` 在三个系统上能跑",
+    "合并前对照 05 第 5.3 节的原子切换清单逐条打勾"
+   ],
+   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：无。",
+   "how": {
+    "say": "最后一批只有测试、评测、长跑的文件就位；不加新功能，也不加新库。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home",
+      "for": "场景架子照用"
+     },
+     {
+      "card": "P15-X21",
+      "name": "gate",
+      "for": "批 4 过了门才开"
+     }
+    ],
+    "change": [
+     {
+      "file": "docs/03-adr/README.md",
+      "at": "+索引",
+      "to": "新的决定各加一行"
+     },
+     {
+      "file": "docs/04-spec/00-readme.md",
+      "at": "+文件表",
+      "to": "跟着加"
+     },
+     {
+      "file": "docs/06-topology.md",
+      "at": "+整份重出",
+      "to": "跑 `tools/plan.py write`"
+     }
+    ],
+    "write": [
+     {
+      "file": "crates/agent-std/tests/*",
+      "what": "隔离长跑的空测试"
+     },
+     {
+      "file": "docs/gates/*",
+      "what": "A 门、B 门的报告，先放空的"
+     },
+     {
+      "file": "docs/protocol/*",
+      "what": "支持范围表的位置"
+     },
+     {
+      "file": "evals/*",
+      "what": "和别家比、从头到尾的大题、录结果的脚本，先放空的"
+     },
+     {
+      "file": "tests/data/*",
+      "what": "样本"
+     },
+     {
+      "file": "tests/scenarios/*",
+      "what": "空的场景文件"
+     },
+     {
+      "file": "tools/*",
+      "what": "长跑、注入故障的脚本，先放空的"
+     }
+    ],
+    "steps": [
+     {
+      "do": "先确认批 4 做完以后老测试、旧日志都没坏：不改任何 `crates/` 下的源码",
+      "green": [
+       "old_tests_untouched",
+       "old_logs_still_read"
+      ]
+     },
+     {
+      "do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；测试文件先放空的",
+      "green": [
+       "stubs_say_not_yet",
+       "creates_matches_cards"
+      ]
+     },
+     {
+      "do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`",
+      "green": [
+       "outer_checks_are_registered_and_red"
+      ]
+     }
+    ],
+    "red": "骨架卡不要求先红（《06》第 5.4 节）：`old_tests_untouched` 看的是老测试一条没坏。"
+   }
+  }
+ ]
+}

@@ -1,0 +1,502 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "2B",
+ "area": "base",
+ "tasks": [
+  {
+   "id": "P15-B32",
+   "title": "/agents、flow: 命令、对话里换备用、叫子 agent 时用的是这个对话的模型",
+   "stage": "2B",
+   "tier": "normal",
+   "size": "M",
+   "what": "B-135、B-187，B-190 最后一句",
+   "owns": [],
+   "edits": [
+    "crates/agent-cli/src/slash.rs",
+    "crates/agent-cli/src/interactive.rs",
+    "crates/agent-cli/src/mail.rs",
+    "crates/agent-cli/src/oneshot.rs"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/base/slash_team.rs"
+   ],
+   "after": [
+    "P15-A06",
+    "P15-B28",
+    "P15-B57",
+    "P15-C29",
+    "P15-M25",
+    "P15-R08"
+   ],
+   "covers": [
+    "PAK-04"
+   ],
+   "read": [
+    "base-10-2",
+    "base-13-3",
+    "base-15-1",
+    "route-4-3",
+    "team-3"
+   ],
+   "cases": [
+    {
+     "name": "command_starts_flow",
+     "kind": "ok",
+     "rule": [
+      "B-135"
+     ],
+     "given": "`commands/rep.md` 开头 `flow: weekly`，正文 `ignored`；假的后台",
+     "when": "输入 `/rep acme q3`",
+     "then": "后台收到一条 `task submit`，流程 `weekly`，`inputs.args` 是 `acme q3`；打印任务编号；没有发给模型的请求，日志没有新的 `Inbound`"
+    },
+    {
+     "name": "untrusted_flow_command_refused",
+     "kind": "err",
+     "rule": [
+      "B-135"
+     ],
+     "given": "不可信项目的 `commands/x.md` 写了 `flow: weekly`",
+     "when": "输入 `/x`",
+     "then": "没提交任务；打印一行，写出这个文件和“项目不可信”的意思；同一项目里不带 `flow:` 的命令照用"
+    },
+    {
+     "name": "agents_does_not_start_the_service",
+     "kind": "ok",
+     "rule": [
+      "B-187"
+     ],
+     "given": "Gateway 没开；假的启动器；另一次开着，有两个岗位",
+     "when": "`/agents`",
+     "then": "第一次启动器 0 次，打印 `start openagent gateway to see these`；第二次打印那两个；都没发请求"
+    },
+    {
+     "name": "fallback_switches_model_in_chat",
+     "kind": "ok",
+     "rule": [
+      "B-187"
+     ],
+     "given": "`m1` 回额度用完，恢复时刻 14:05；备用是 `m2`；另一次没有备用",
+     "when": "各说一句 `hi`",
+     "then": "第一次打印 `m1 is out of quota until 14:05. Using m2 for now.`，接着由 `m2` 答，日志里用户那句只有一条，会话编号不变；下一句还是 `m2`，时钟过了 14:05 再说一句才回到 `m1`；没备用的那次打印的那句以 `Out of quota until 14:05. Leave this open and it will continue then, or switch now with /model ` 开头，没有换"
+    },
+    {
+     "name": "mail_waits_while_a_call_is_open",
+     "kind": "ok",
+     "rule": [
+      "B-190"
+     ],
+     "given": "子任务 `r1` 的结果到了，会话里正有一次 `agent` 调用在等 `r1`；另一条 `r2` 没人在等",
+     "when": "收到 `mail`",
+     "then": "`r2` 马上送进会话、回执；`r1` 先不送；那次调用出了结果、日志里有它的编号后，只补回执，会话里 `r1` 的内容只出现一次"
+    },
+    {
+     "name": "fallback_blocked_by_unknown_action",
+     "kind": "err",
+     "rule": [
+      "B-187"
+     ],
+     "given": "有结果不明的外部动作时 `m1` 额度用完",
+     "when": "说一句",
+     "then": "不换模型，打印 `a previous action may have happened; check it first: openagent action list`"
+    },
+    {
+     "name": "plain_command_unaffected",
+     "kind": "benign",
+     "rule": [
+      "B-135"
+     ],
+     "given": "命令文件没写 `flow:`，后台没开",
+     "when": "输入 `/t x`",
+     "then": "照常展开发给模型，没连后台",
+     "expect": "pass"
+    },
+    {
+     "name": "pricier_model_is_said_in_chat",
+     "kind": "ok",
+     "rule": [
+      "M-9"
+     ],
+     "given": "`m1` 输入价 400000，`m2` 输入价 2000000；说过一句",
+     "when": "`/model m2`；再 `/model m1`",
+     "then": "第一次换成，打一行正好是 `switched to m2 (about 5x the price per token)`；第二次换成，没有这一行"
+    },
+    {
+     "name": "quota_in_chat_continues_at_reset",
+     "kind": "ok",
+     "rule": [
+      "B-187"
+     ],
+     "given": "`m1` 回限额，恢复时刻 14:05，没有备用；对话开着",
+     "when": "说一句；时钟走到 14:05",
+     "then": "先打 `Out of quota until 14:05. …` 那句，等的时候 0 个请求；到点自己接着，用 `m1` 答完，日志里用户那句只有一条"
+    },
+    {
+     "name": "talking_again_retries_a_limited_model",
+     "kind": "benign",
+     "rule": [
+      "M-45",
+      "B-187"
+     ],
+     "given": "`m1` 回限额，恢复时刻 14:05，没有备用；厂商其实已经好了",
+     "when": "时钟还在 14:00，再说一句",
+     "then": "马上发给 `m1`，正常答完；`cooldowns.json` 里它的冷却清掉了"
+    },
+    {
+     "name": "typing_during_a_wait_lets_the_call_go",
+     "kind": "ok",
+     "rule": [
+      "B-190",
+      "A-15"
+     ],
+     "given": "对话里正有一次 `agent` 调用在等子任务 `check prices`，它还在跑",
+     "when": "你打一句 `stop checking B` 回车；再让子任务做完",
+     "then": "那次调用马上返回 `still running: <任务> \"check prices\". Its result will arrive as a message.`；下一次发给模型的请求里有 `stop checking B`；子任务没被取消，结果后来作为一条消息送到，正好一次"
+    },
+    {
+     "name": "helpers_get_what_this_chat_is_using",
+     "kind": "ok",
+     "rule": [
+      "A-17",
+      "A-11"
+     ],
+     "given": "真的程序，两份：①对话里先 `/model m2`，带 `--max-cost 1.00`、已经花了 0.40，假模型再叫 `agent{task: \"x\"}`；②`openagent -p \"check the prices\"`，假模型第一步叫 `agent{task: \"check prices\", wait: false}`，子 agent 回 `Prices are unchanged.`，第二步照着工具结果说完",
+     "when": "各跑到停稳",
+     "then": "①子任务的 `attempts.plan` 里模型是 `m2`，上限 0.60 美元。②退出码 0；第二次请求里的工具结果是子 agent 的回答，不是 `started …`；退出时没有没做完的子任务"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-cli --test base slash_team::",
+   "green_cmd": "cargo nextest run -p agent-cli --test base slash_team::",
+   "benign": [
+    "plain_command_unaffected",
+    "talking_again_retries_a_limited_model"
+   ],
+   "evidence": [
+    "真的程序开着 Gateway，输入带 `flow:` 的命令，贴出打印的任务编号和 `openagent task show` 的结果",
+    "真的程序：对话里等子 agent 的时候打一句话，贴出“still running”那一行，和后来送到的结果"
+   ]
+  },
+  {
+   "id": "P15-B51",
+   "title": "包带的常驻服务；包带模型",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "L",
+   "what": "第 9.8 节，`box.md` E-219，`route.md` M-183",
+   "owns": [
+    "crates/agent-std/src/setup/packs/serve.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/provider/calls.rs",
+    "crates/agent-std/src/env/os_inside.rs",
+    "crates/agent-std/src/env/sandbox.rs",
+    "crates/agent-runner/src/drive/idle.rs",
+    "crates/agent-gateway/src/mode.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/base/os_pack_serve.rs",
+    "crates/agent-runner/tests/base/serve_always.rs"
+   ],
+   "after": [
+    "P15-B49",
+    "P15-C01",
+    "P15-E27",
+    "P15-M07",
+    "P15-R19",
+    "P15-S10",
+    "P15-S41"
+   ],
+   "covers": [
+    "PAK-06"
+   ],
+   "read": [
+    "base-9-8",
+    "box-5",
+    "route-5-3",
+    "connect-2"
+   ],
+   "cases": [
+    {
+     "name": "service_starts_once_and_stops_when_idle",
+     "kind": "ok",
+     "rule": [
+      "B-300",
+      "M-183"
+     ],
+     "given": "包带一个 40 行的假模型服务，起来要 2 秒，每起一次在文件里加一行；`models.toml` 里 `base_url = \"serve:llm\"`；假时钟",
+     "when": "开程序不说话；两个会话同时说第一句；走 9 分 59 秒，再走 1 秒；又说一句；停用包",
+     "then": "进程数依次 0、1、1、0、1、0；两个会话都有回答；文件里正好 2 行"
+    },
+    {
+     "name": "socket_reaches_a_service_with_no_network",
+     "kind": "ok",
+     "rule": [
+      "E-219",
+      "B-300"
+     ],
+     "given": "Linux，包没写 `net`，服务只能在自己的断网间里听 `127.0.0.1:<端口>`；macOS 同一个包",
+     "when": "各发一次模型请求；服务里试着连外面的假服务器",
+     "then": "两边都有回答，流式的字一段段到；外面收到 0 个请求；Linux 上本机的 `127.0.0.1:<端口>` 连不上，只有那个文件连得上，权限 0600"
+    },
+    {
+     "name": "service_on_a_socket_opens_no_port",
+     "kind": "ok",
+     "rule": [
+      "B-300"
+     ],
+     "given": "macOS、Linux；`[serve.llm]` 的 `run` 写 `${SOCKET}`，写了 `net`；会话是平衡档的 `sandbox`",
+     "when": "发一次模型请求；会话的命令去连那个 socket 文件；看本机多了哪些监听的端口",
+     "then": "有回答；命令连不上，也 `ls` 不到那个文件；没有多一个监听的端口；包停用后文件没了"
+    },
+    {
+     "name": "service_that_never_gets_ready",
+     "kind": "err",
+     "rule": [
+      "B-300",
+      "M-183"
+     ],
+     "given": "`start_s = 3`；服务一直不听，标准错误最后一行是 `no weights found`；`fallback` 里有另一家假的",
+     "when": "说一句",
+     "then": "3 秒时它被停掉；换到备用，有回答；提示里有 `serve p/llm did not start in 3 s: no weights found`；没有留下进程"
+    },
+    {
+     "name": "taken_port_is_tried_again",
+     "kind": "ok",
+     "rule": [
+      "B-300"
+     ],
+     "given": "挑好的端口在它起来以前被别的程序占住，占两次；另一份占三次",
+     "when": "各 `up` 一次",
+     "then": "第一份第三个端口起来了；第二份报没起来，一共起过 3 次"
+    },
+    {
+     "name": "slow_service_is_waited_for",
+     "kind": "benign",
+     "rule": [
+      "B-300"
+     ],
+     "given": "`start_s = 60`，服务 50 秒才好；没写 `ready`",
+     "when": "说一句",
+     "then": "等到了，正常回答；没有报错、没有重试"
+    },
+    {
+     "name": "killed_service_comes_back",
+     "kind": "err",
+     "rule": [
+      "B-300"
+     ],
+     "given": "服务起来以后被强杀，再起每次都马上退出，第四次才好；假时钟",
+     "when": "说一句，等它答完",
+     "then": "间隔依次 1、2、4 秒；最后有回答；中间没有第二个同名进程"
+    },
+    {
+     "name": "killed_host_leaves_no_service",
+     "kind": "crash",
+     "rule": [
+      "B-300",
+      "E-219"
+     ],
+     "given": "服务起来了，正在答一句",
+     "when": "强杀主程序；再起主程序，说一句",
+     "then": "10 秒内服务和它的帮手进程都没了，文件 socket 也清了；重开后新起一个，照常回答"
+    },
+    {
+     "name": "pack_cannot_call_its_model_local",
+     "kind": "err",
+     "rule": [
+      "M-183"
+     ],
+     "given": "包的 `models.toml` 写 `local = true`；会话里有 `local_only` 的材料。另一份：你在自己的 `models.toml` 里抄这一条、写 `local = true`",
+     "when": "各选一次模型",
+     "then": "第一份选不上它，理由是材料只许留在本机；第二份选得上"
+    },
+    {
+     "name": "always_service_lives_with_the_gateway",
+     "kind": "ok",
+     "rule": [
+      "B-301"
+     ],
+     "given": "`[serve.feed]` 写 `when = \"always\"`、没写 `net`；它一起来就往 `OPENAGENT_URL` 的 `/healthz` 发一次，再试外面的假服务器",
+     "when": "起 `openagent -p`；起 Gateway；强杀它一次；没有别的事，过 30 分钟；停用包；停 Gateway",
+     "then": "`-p` 时 0 个；Gateway 起来后 1 个，`/healthz` 收到 1 次，外面 0 次；被杀后又有 1 个；Gateway 没因为闲着退出；停用后 5 秒内 0 个"
+    },
+    {
+     "name": "service_that_keeps_stopping_is_said_once",
+     "kind": "err",
+     "rule": [
+      "B-301"
+     ],
+     "given": "`when = \"always\"` 的服务一起来就退出，标准错误 `bad token`；假时钟",
+     "when": "过 1 小时",
+     "then": "通知正好 1 条，含 `serve p/line keeps stopping: bad token`；两次之间最长 5 分钟"
+    },
+    {
+     "name": "turning_a_pack_off_lets_the_answer_finish",
+     "kind": "benign",
+     "rule": [
+      "B-300",
+      "B-110"
+     ],
+     "given": "服务正在流式回答，还要 5 秒，答完往 `pack-data/<包>/n` 写一行。两份一样的",
+     "when": "第一份停用这个包，再说一句；第二份没答完就敲 `openagent pack remove <包> --purge`",
+     "then": "那一句答完整；答完服务停了；下一句报没有这个模型。第二份：那一句照常答完，命令等服务停了才抹，退出以后 5 秒里 `pack-data/<包>/` 没有再冒出来"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test base os_pack_serve:: && cargo nextest run -p agent-runner --features testkit --test base serve_always::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test base os_pack_serve:: && cargo nextest run -p agent-runner --features testkit --test base serve_always::",
+   "os": [
+    "linux",
+    "macos"
+   ],
+   "benign": [
+    "slow_service_is_waited_for",
+    "turning_a_pack_off_lets_the_answer_finish"
+   ],
+   "evidence": [
+    "动手前先在 Linux 真跑一遍：断网间里一个 `python3 -m http.server`，外面经文件 socket 用 `reqwest` 的 `unix_socket` 取到一页；取不到就停下来说"
+   ],
+   "notes": "不写库。`Serves` 一个进程一份，几份配置共用。`Calls::target` 骨架已经放好，三种协议已经从它拿网址，这里只填 `serve:` 那一支。`always` 的几条在 `serve_always.rs`（进程里直接起 Gateway 那一套），别的在 `os_pack_serve.rs`。钥匙照 E-22 的办法给，进程变量里才有。 渠道用的令牌归 P15-C39。"
+  },
+  {
+   "id": "P15-B52",
+   "title": "`pack new` 抄样板，`pack check --run` 自测",
+   "stage": "2B",
+   "tier": "normal",
+   "size": "M",
+   "what": "第 9.4 节里 B-303、B-304；第 9.2 节 B-319 里卸载以后列出还指着它的那几行；样板放 `tests/data/drill/plugin/<种类>/`",
+   "owns": [
+    "crates/agent-cli/src/pack_kit.rs"
+   ],
+   "edits": [
+    "crates/agent-cli/src/cmd/pack.rs",
+    "crates/agent-cli/Cargo.toml",
+    "crates/agent-runtime/Cargo.toml",
+    "crates/agent-runner/Cargo.toml"
+   ],
+   "tests": [
+    "crates/agent-cli/tests/base/pack_kit.rs"
+   ],
+   "after": [
+    "P15-B25",
+    "P15-B41",
+    "P15-B42",
+    "P15-B51",
+    "P15-D25",
+    "P15-D30",
+    "P15-E37",
+    "P15-M23",
+    "P15-M32",
+    "P15-R26",
+    "P15-V03"
+   ],
+   "covers": [
+    "PAK-06"
+   ],
+   "read": [
+    "base-9-4",
+    "base-10-3",
+    "base-9-8",
+    "base-9-2"
+   ],
+   "cases": [
+    {
+     "name": "every_kind_passes_its_own_check",
+     "kind": "ok",
+     "rule": [
+      "B-304",
+      "B-303"
+     ],
+     "given": "`PATH` 里没有 `cargo`、`rustc`；空目录",
+     "when": "每种各 `openagent pack new x-<种类> --kind <种类>`，再 `openagent pack check x-<种类> --run`",
+     "then": "退出码都是 0；每种至少一行 `ok`，没有 `FAIL`；`env` 那种机器上没有 `docker` 时是一行 `skipped env.devbox: docker was not found`；目录里的 `name` 是新起的名字"
+    },
+    {
+     "name": "templates_are_the_drill_files",
+     "kind": "ok",
+     "rule": [
+      "B-304"
+     ],
+     "given": "仓库里的 `tests/data/drill/plugin/`",
+     "when": "`pack new` 出来的逐个文件和它比",
+     "then": "除了名字，逐字节相同；仓库里有的种类和 `--kind` 认得的正好一样多"
+    },
+    {
+     "name": "broken_plugin_says_which_rule",
+     "kind": "err",
+     "rule": [
+      "B-303"
+     ],
+     "given": "六份改坏的样板：工具不认超时；MCP 服务起不来；钩子回 `{\"decision\":\"maybe\"}`；挑法回了没给它的名字 `zz`；`compact` 的 `upto` 不在 `cuts` 里；验收的坏样本也判过",
+     "when": "各 `pack check --run`",
+     "then": "退出码都是 1；各正好一行 `FAIL`，写着种类、哪条没过、收到什么：挑法那份是 `FAIL choose.model: returned \"zz\", which was not offered`"
+    },
+    {
+     "name": "run_stays_inside_the_pack_limits",
+     "kind": "err",
+     "rule": [
+      "B-303",
+      "B-295"
+     ],
+     "given": "没写 `net` 的包，工具连外面的假服务器，并写 `<假家>/x`",
+     "when": "`pack check --run`",
+     "then": "假服务器 0 个请求，`x` 不存在；没装进 `packs/`，`packs.lock` 没变"
+    },
+    {
+     "name": "new_refuses_to_overwrite",
+     "kind": "err",
+     "rule": [
+      "B-304"
+     ],
+     "given": "目录 `x` 已经在，里面有一个文件；另一次 `--kind banana`",
+     "when": "各 `pack new` 一次",
+     "then": "退出码都是 1；第一次 `folder x already exists`，文件没变；第二次列出认得的种类，没有建目录"
+    },
+    {
+     "name": "skill_only_pack_has_nothing_to_run",
+     "kind": "benign",
+     "rule": [
+      "B-303"
+     ],
+     "given": "只有一个技能的包",
+     "when": "`pack check --run`",
+     "then": "退出码 0，说没有要跑的；没有起进程"
+    },
+    {
+     "name": "model_service_is_asked_a_real_question",
+     "kind": "ok",
+     "rule": [
+      "B-303",
+      "B-300"
+     ],
+     "given": "`model` 样板；另一份服务能起来、但回的不是 OpenAI 兼容的样子",
+     "when": "各 `pack check --run`",
+     "then": "第一份有 `ok serve.llm` 和 `ok model`；第二份 `ok serve.llm`、`FAIL model`；两份跑完都没有留下进程"
+    },
+    {
+     "name": "removing_a_pack_lists_what_still_points_at_it",
+     "kind": "ok",
+     "rule": [
+      "B-319"
+     ],
+     "given": "包 `p` 带连接模板 `x`、一个角色、一条流程、`[context]`，`[needs] secrets = [\"stripe\"]`。你的文件：`connections/ci.toml` 写 `use = \"p/x\"`，登录过；密钥 `stripe`、`other`；`config.toml` 写 `[context] engine = \"p\"`。假 Gateway：岗位 `scout` 用 `p` 的角色、`writer` 不用；规则 `weekly` 跑 `p` 的流程、`daily` 不跑。另一份 Gateway 没开。第三份：包 `q`，谁都没用它",
+     "when": "各 `openagent pack remove`；第一份再装回来、`openagent pack remove p --purge`",
+     "then": "第一份两次都正好多这五行：`connection ci uses its template and stops working; you are still signed in: openagent connect logout ci`、`secret stripe is kept: openagent secret remove stripe`、`agent scout has a role from it and cannot start: openagent agent edit scout`、`trigger weekly runs its flow and will be skipped: openagent trigger delete weekly`、`config.toml: [context] engine = \"p\" has nothing to use now; change that line`；没有 `other`、`writer`、`daily`；`connections/`、`tokens/`、`secrets/`、`config.toml` 逐字节没变。另一份只有连接、密钥、配置三行，末尾是 `openagent gateway is not running, so agents and triggers are not listed`，启动器 0 次。第三份一行都没有"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-cli --test base pack_kit::",
+   "green_cmd": "cargo nextest run -p agent-cli --test base pack_kit::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "skill_only_pack_has_nothing_to_run"
+   ],
+   "evidence": [
+    "发布的那个程序里 `pack check --run` 能用：贴一次在没装 Rust 的机器上的输出"
+   ],
+   "notes": "不写库。`suites` 特性只多编公共测试那几个文件，不带假模型和断电点；发布的程序多大、起步多慢照约定第 12 节量一次。`tests/data/drill/plugin/` 里每种的文件由这张卡写，用 `include_str!` 编进程序；渠道那种要等第 4 批的四条命令，归 P15-C39。Windows 没有 `sandbox`，隔离那条打印 skipped。 卸载以后列出来的那几行写在 `cmd/pack.rs`，岗位、规则由假的 `Control` 答。"
+  }
+ ]
+}

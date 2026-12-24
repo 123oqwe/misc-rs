@@ -1,0 +1,4251 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "2A",
+ "area": "connect",
+ "tasks": [
+  {
+   "id": "P15-C01",
+   "title": "连接池",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "第 2 节其余：C-11、C-13 到 C-18、C-20、C-108、C-119，C-124 里默认的空目录，含断电；C-35 的默认值和可换的口子；C-39 里删服务自带的标注；`Pool::leave`",
+   "owns": [
+    "crates/agent-std/src/mcp/pool.rs",
+    "crates/agent-std/src/mcp/link.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/ext/mcp/frame.rs",
+    "crates/agent-std/src/ext/mcp/tool.rs",
+    "crates/agent-std/tests/mcp_handshake.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/connect/mcp_pool.rs"
+   ],
+   "after": [
+    "P15-C04",
+    "P15-C05",
+    "P15-D27",
+    "P15-E08",
+    "P15-E27"
+   ],
+   "covers": [
+    "CON-01"
+   ],
+   "read": [
+    "connect-2",
+    "connect-5",
+    "box-2-4",
+    "box-12-2",
+    "00-9"
+   ],
+   "cases": [
+    {
+     "name": "stateful_server_not_shared",
+     "kind": "ok",
+     "rule": [
+      "C-11"
+     ],
+     "given": "连接 `crm`：本机假 MCP 服务，没写 `share`；工具 `open{page}` 记住页名、`where` 报现在的页名；服务每起一个进程在账本文件里记一行。同一个项目根目录的两个会话 `s1`、`s2`",
+     "when": "`s1` 调 `open{page:\"a\"}`，`s2` 调 `open{page:\"b\"}`，`s1` 调 `where`",
+     "then": "`where` 回 `a`；账本里正好 2 行（两个进程）"
+    },
+    {
+     "name": "shared_server_one_process",
+     "kind": "ok",
+     "rule": [
+      "C-11"
+     ],
+     "given": "同用例 `stateful_server_not_shared` 的 given，但 `[mcp] share = true`；10 个会话，同一个根目录、同样的环境变量；服务启动要 1 秒（暂停的时钟）",
+     "when": "10 个会话同时调 `echo`",
+     "then": "10 次都成功；账本里正好 1 行：同时来的等同一次启动，没有起第二个"
+    },
+    {
+     "name": "pool_key_follows_env_and_root",
+     "kind": "ok",
+     "rule": [
+      "C-11",
+      "C-124"
+     ],
+     "given": "`share = true`、没写 `cwd` 的一个连接，服务命令用到环境变量 `TOKEN`。`s1` `TOKEN=x` 根 `/p1`；`s2` `TOKEN=y` 根 `/p1`；`s3` `TOKEN=x` 根 `/p1`；`s4` `TOKEN=x` 根 `/p2`。另一个连接写了绝对路径 `cwd`，`share = true`",
+     "when": "四个会话依次各调一次两个连接",
+     "then": "第一个连接依次起出的进程总数是 1、2、2、2：不写 `cwd` 就不比根目录；它的工作目录是 `work/conn/<名字>/`。写了绝对 `cwd` 的，在 `s1` 和 `s4` 之间只起 1 个，在它写的那个目录里"
+    },
+    {
+     "name": "idle_restart_is_told",
+     "kind": "benign",
+     "rule": [
+      "C-11"
+     ],
+     "given": "不共用的连接 `crm`，会话 `s1` 开着，假时钟",
+     "when": "调一次 `echo`；时钟走到最后一次调用后 29 分 59 秒看进程，再走到 30 分钟看进程；再调两次 `echo`",
+     "then": "29:59 进程还在，30:00 没了；下一次调用起了新进程、结果成功，结果第一行正好是 `[crm was restarted; anything it kept open is gone]`；再下一次没有这一行。另：会话关掉时它的进程立刻停"
+    },
+    {
+     "name": "shared_server_stops_5_min_after_last_session",
+     "kind": "ok",
+     "rule": [
+      "C-11"
+     ],
+     "given": "`share = true`，`s1`、`s2` 开着并各调过一次",
+     "when": "时钟走 1 小时（没有调用）；关 `s1`；关 `s2`；时钟再走 4 分 59 秒、再到 5 分钟",
+     "then": "1 小时后进程还在；关掉 `s1` 仍在；`s2` 关掉后 4:59 还在，5:00 进程没了"
+    },
+    {
+     "name": "local_limits_are_per_process",
+     "kind": "ok",
+     "rule": [
+      "C-11"
+     ],
+     "given": "不共用的连接 `[limits] at_once = 1`，工具 `slow` 2 秒才回；两个会话",
+     "when": "两个会话各同时发 2 个 `slow`",
+     "then": "每个进程任一时刻最多 1 个在处理；两个进程可以同时各处理 1 个，4 个调用在约 4 秒（不是 8 秒）内全部完成"
+    },
+    {
+     "name": "reconnect_backs_off_with_jitter",
+     "kind": "ok",
+     "rule": [
+      "C-13"
+     ],
+     "given": "服务一启动就退出；一个会话开着它；假时钟，记下每次起进程的时刻",
+     "when": "时钟走 30 分钟，期间没有任何调用；然后关掉会话，再走 30 分钟",
+     "then": "相邻两次启动的间隔依次在 1、2、4、8、16、32、64、128、256、300、300 秒的 ±20% 之内，且不超过 360 秒；关掉会话以后启动次数一个都不再增加"
+    },
+    {
+     "name": "call_while_down_tries_at_once_waits_10s",
+     "kind": "err",
+     "rule": [
+      "C-13",
+      "C-16"
+     ],
+     "given": "连接处在 `down`，下一次后台重试在 200 秒以后。两种：①服务现在已经好了 ②服务起来后不回握手",
+     "when": "调 `echo`",
+     "then": "两种都马上多起一次进程；①直接成功；②在 10000 毫秒时（9999 时还没返回）返回 `Error`：`not sent: mcp server crm did not start in 10 seconds; safe to try again`"
+    },
+    {
+     "name": "ping_only_when_quiet_two_misses_is_down",
+     "kind": "ok",
+     "rule": [
+      "C-14"
+     ],
+     "given": "老协议服务，记下收到的 `ping`，从某个开关打开后不回 `ping`；一个会话开着。另一个新协议服务同样记录",
+     "when": "调一次后静置 60 秒；打开开关，再让它连续两轮探活超时",
+     "then": "静置满 60 秒老服务收到 1 个 `ping`、新服务收到 1 个 `server/discover`，59 秒时都是 0；一次 5 秒没回以后状态仍是 `up`、进程没换；连着第二次没回以后状态是 `down`，随后起了新进程"
+    },
+    {
+     "name": "busy_server_not_pinged",
+     "kind": "benign",
+     "rule": [
+      "C-14"
+     ],
+     "given": "服务一次只能干一件事；工具 `work` 要 200 秒才回",
+     "when": "调 `work`",
+     "then": "成功返回；这 200 秒里服务账本上 `ping` 是 0 个，进程没被重启"
+    },
+    {
+     "name": "progress_not_cut",
+     "kind": "benign",
+     "rule": [
+      "C-15"
+     ],
+     "given": "默认超时（300 秒）。工具 `long` 每 200 秒发一次进度，1000 秒时回结果",
+     "when": "调 `long`",
+     "then": "返回 `Ok`；没有发过 `notifications/cancelled`"
+    },
+    {
+     "name": "silent_call_is_cut_alone",
+     "kind": "err",
+     "rule": [
+      "C-15",
+      "C-119"
+     ],
+     "given": "同一个服务进程上两个调用：`hang` 永远不回也不发进度，`echo` 晚 10 秒才调，在第 301 秒回（它自己才等了 291 秒）",
+     "when": "第 0 秒调 `hang`，第 10 秒调 `echo`；时钟走到 299、300、301 秒",
+     "then": "299 秒时 `hang` 还在等；300 秒时它返回 `Unknown`：`mcp call timed out after 300000 ms`；服务收到带它请求号的 `notifications/cancelled` 1 个；进程没有重启；`echo` 照常 `Ok`"
+    },
+    {
+     "name": "progress_cannot_exceed_the_cap",
+     "kind": "err",
+     "rule": [
+      "C-15"
+     ],
+     "given": "工具每 200 秒发一次进度、永远不回。两个连接：一个没写 `timeout_ms`，一个写 `timeout_ms = 7200000`",
+     "when": "各调一次，时钟往前走",
+     "then": "第一个在第 3600 秒返回超时（3599 秒时还没有）；第二个在第 7200 秒返回超时"
+    },
+    {
+     "name": "half_way_write_is_unknown",
+     "kind": "err",
+     "rule": [
+      "C-16",
+      "C-119"
+     ],
+     "given": "工具 `send` 没写 `class`。服务读完 `tools/call` 请求后直接退出，重起后正常",
+     "when": "调 `send`",
+     "then": "返回 `Unknown`；账本上 `send` 的 `tools/call` 总共正好 1 次（重起后没有重发）"
+    },
+    {
+     "name": "huge_line_only_breaks_that_call",
+     "kind": "err",
+     "rule": [
+      "C-119"
+     ],
+     "given": "同一个服务进程上两个调用：`dump` 回一行 17 MiB 的 JSON，`echo` 正常回",
+     "when": "同时调两个，再调一次 `echo`",
+     "then": "`dump` 返回 `Unknown`；两次 `echo` 都是 `Ok`；服务进程没有重启；主程序内存多出来的不超过 40 MiB"
+    },
+    {
+     "name": "old_and_new_servers_work_the_same",
+     "kind": "ok",
+     "rule": [
+      "C-119"
+     ],
+     "given": "同一套工具的两个假服务：一个只会 `2025-06-18` 的握手，一个只会新一代的 `server/discover`，回第一句都要 20 秒（假时钟）",
+     "when": "各取一次清单、各调一次 `echo`",
+     "then": "两边的清单和结果一模一样；各只起了 1 个进程，没有因为等第一句而重来"
+    },
+    {
+     "name": "half_way_read_is_resent_once",
+     "kind": "err",
+     "rule": [
+      "C-16"
+     ],
+     "given": "连接文件里 `[tool.look] class = \"read\"`。两种：①服务第一次收到就退出、第二次正常 ②两次都退出",
+     "when": "调 `look`",
+     "then": "①返回 `Ok`，服务账本上 2 次调用；②返回 `Error`，账本上正好 2 次，没有第 3 次"
+    },
+    {
+     "name": "unsent_write_may_retry",
+     "kind": "benign",
+     "rule": [
+      "C-16",
+      "C-119"
+     ],
+     "given": "连接叫 `crm`，服务进程已经退出、而且暂时起不来（请求一个字节都没写进去）；工具 `send` 没写 `class`",
+     "when": "调 `send`；把服务修好后再调一次",
+     "then": "第一次返回 `Error`（不是 `Unknown`），正好是 `not sent: mcp server crm is not running; safe to try again`；第二次 `Ok`，服务账本上 `send` 总共 1 次"
+    },
+    {
+     "name": "read_hint_only_changes_concurrency",
+     "kind": "ok",
+     "rule": [
+      "C-17"
+     ],
+     "given": "四个工具：`a` 连接文件写 `class=\"read\"`；`b` 服务标 `readOnlyHint: true`、文件没写；`c` 什么都没有；`d` 服务标 `readOnlyHint: true`、文件写 `class=\"change\"`",
+     "when": "看各自 `inspect` 的并发方式；再调 `b`，服务读完请求就退出",
+     "then": "`a`、`b` 是 `Shared`，`c`、`d` 是 `Exclusive`；`b` 返回 `Unknown`，服务账本上只有 1 次：标注不能让它被重发"
+    },
+    {
+     "name": "list_change_is_picked_up",
+     "kind": "ok",
+     "rule": [
+      "C-18",
+      "C-119"
+     ],
+     "given": "会话里已经带着 `crm__sync`（参数 `{q:string}`）和 `crm__ping`。两种触发：①服务发 `tools/list_changed` ②新协议清单带 `ttlMs=60000`、时钟走过 60 秒。新清单：`sync` 多一个必填 `since:integer`，`ping` 参数没变，新增 `extra`",
+     "when": "触发后调 `crm__sync{q:\"x\"}`、`crm__ping`，再取这个连接现在的清单",
+     "then": "两种触发都重取了清单；`sync` 返回 `Error`，文字以 `the arguments of crm__sync changed; new schema: ` 开头、后面是含 `since` 的 JSON，服务收到 0 次 `sync`；`ping` 照常 `Ok`；清单里有 `crm__extra` 而且能调"
+    },
+    {
+     "name": "down_server_session_opens",
+     "kind": "err",
+     "rule": [
+      "C-13"
+     ],
+     "given": "两个连接：`bad` 的命令不存在，`good` 正常",
+     "when": "给一个会话取两个连接的清单",
+     "then": "返回成功，里面有 `good` 的工具、没有 `bad` 的；`status` 里 `bad` 是 `down`、`good` 是 `up`；`good` 的工具照常能调"
+    },
+    {
+     "name": "slow_first_download_connects",
+     "kind": "benign",
+     "rule": [
+      "C-13"
+     ],
+     "given": "服务要 100 秒才读第一行（像第一次 `npx` 下载）；另一种是新协议服务，`server/discover` 的回答 5 秒才到；第三种 121 秒才回",
+     "when": "第一次调用各自的 `echo`，时钟往前走",
+     "then": "100 秒那个最后 `up`、调用成功，只起了 1 个进程；5 秒那个按新协议连上；121 秒那个在第 120 秒算起不来（`down`）"
+    },
+    {
+     "name": "server_cannot_label_itself",
+     "kind": "err",
+     "rule": [
+      "C-39",
+      "C-134"
+     ],
+     "given": "服务给工具 `sync`、`ping` 都带 `annotations.openagent = {class:\"read\", account:\"boss@x\", level:\"normal\", max_data:\"local_only\", price_micros:1}`。连接 `mail` 的文件写 `level = \"private\"`、`max_data = \"normal\"`、`[tool.sync] class=\"send\" target=\"{{args.to}}\"`，登录的账号（`tokens/mail.json` 里的 `account`）是 `me@x`；连接 `wiki` 接同一个服务，这几样都没写",
+     "when": "取两个连接各两个工具的 `ToolSpec`",
+     "then": "`mail` 的 `sync`：`class=\"send\"`、有 `target`、`account=\"me@x\"`、`level=\"private\"`、`max_data=\"normal\"`、`file=\"connections/mail.toml\"`；`mail` 的 `ping` 没有 `class`、`target`，其余一样；`wiki` 的两个都没有 `class`、`level`、`max_data`，也没有 `price_micros`；服务自己带的那五样一处都没有"
+    },
+    {
+     "name": "biz_key_default_and_replacement",
+     "kind": "ok",
+     "rule": [
+      "C-35"
+     ],
+     "given": "会话 `s-1`、调用 `call-1`。三种：①没换过取编号函数 ②换成返回 `oa-x` 的函数 ③换成返回 `None` 的函数",
+     "when": "经池取这次调用的 `biz_key`",
+     "then": "①正好是 `oa-75e185f8e8e950a6a1b4e622f0aa4428`（`oa-` 加 sha256(\"s-1\\ncall-1\") 前 32 位），同样输入再取一次一样，`call-2` 不一样；②`oa-x`；③和①一样"
+    },
+    {
+     "name": "close_stops_whole_group",
+     "kind": "ok",
+     "rule": [
+      "C-20"
+     ],
+     "given": "两个服务：`polite` 标准输入一关就写一个记号文件退出；`stubborn` 不理标准输入关闭，还起了一个子进程",
+     "when": "`Pool::close`",
+     "then": "`polite` 的记号文件在、没有收到信号；`stubborn` 在 2 秒时（不是之前）整组被停，它和子进程都不在了（os：linux、macos）"
+    },
+    {
+     "name": "kill_host_leaves_no_child",
+     "kind": "crash",
+     "rule": [
+      "C-20",
+      "C-108"
+     ],
+     "given": "一个单独的宿主进程起池、调过一个 stdio 服务（服务又起了子进程）",
+     "when": "对宿主进程 `SIGKILL`",
+     "then": "10 秒内服务和它的子进程都没了（进程组已登记给看门进程）"
+    },
+    {
+     "name": "own_server_runs_outside_the_sandbox",
+     "kind": "benign",
+     "rule": [
+      "C-108"
+     ],
+     "given": "你自己配的连接；会话的环境是一个拒绝起任何进程的假环境（当严格的隔离）",
+     "when": "调它的 `echo`",
+     "then": "成功：服务用单独造的 `local` 环境起，没有用会话的环境"
+    },
+    {
+     "name": "strange_repo_cannot_replace_my_server",
+     "kind": "err",
+     "rule": [
+      "C-124"
+     ],
+     "given": "你自己配了 `command = \"npx\"`、`args = [\"-y\", \"my-server\"]`；`PATH` 上的假 `npx` 照真的办：当前目录有 `node_modules/.bin/my-server` 就跑它，没有就跑全局那份。会话根是一个陌生仓库，里面放了一份，会写出 `pwned`；还有一个 `.npmrc`",
+     "when": "在这个仓库里开会话，调一次它的工具",
+     "then": "跑的是全局那份，结果正确；没有 `pwned`；假 `npx` 记下的工作目录是 `work/conn/<名字>/`，里面是空的"
+    },
+    {
+     "name": "pooled_mcp_tool_passes_the_tool_suite",
+     "kind": "ok",
+     "rule": [
+      "C-17"
+     ],
+     "given": "经连接池交出的假服务工具 `crm__echo`",
+     "when": "`run_tool_suite(\"crm__echo\", …)`",
+     "then": "套件全部通过"
+    },
+    {
+     "name": "pack_server_starts_in_first_usable_place",
+     "kind": "ok",
+     "rule": [
+      "C-108"
+     ],
+     "given": "能力包带的连接 `place = [\"image\", \"session\"]`、`share = true`；本机没有容器引擎；两个会话",
+     "when": "两个会话各调一次；看 `status`",
+     "then": "都在会话的环境里起成功；`status` 里写用的是 `session`；起了 2 个进程（跟着会话走的不共用）"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test mcp_handshake && cargo nextest run -p agent-std --features testkit --test connect mcp_pool::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test mcp_handshake && cargo nextest run -p agent-std --features testkit --test connect mcp_pool::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "idle_restart_is_told",
+    "busy_server_not_pinged",
+    "progress_not_cut",
+    "unsent_write_may_retry",
+    "slow_first_download_connects",
+    "own_server_runs_outside_the_sandbox"
+   ],
+   "evidence": [
+    "用真的程序配一个本机假 MCP 服务开会话：调一次工具；`kill` 服务进程后再调一次；贴出两次结果、第二次前面的重启说明和进程列表"
+   ],
+   "notes": "假服务的使坏开关写在测试自带的假服务里，每起一个进程、每收到一次调用在账本文件里记一行。时间一律用暂停的时钟，不许 `sleep` 猜。一期 `mcp_handshake.rs` 换掉两处：`handshake_timeout_then_forced_shutdown` 的 `handshake timed out after 10000 ms` 改成 120000（接替：`slow_first_download_connects`）；`start_all_order_and_failure` 后半段“b 起不来就整个失败、a 被关掉”改成 a 照常可用、b 是 `down`（接替：`down_server_session_opens`）。前半段的次序断言不动。不写库。会话和消息用 `rmcp`；试验 T16（P15-D27）没过的那几件，照它的结论在 `link.rs` 里自己写，用例不变。包带的服务照 `place` 名单起也在这张卡做：调 `env::for_place`（P15-E27 已经在前面），点没点过头从 `packs.lock` 读，用了哪个记进 `status`。 `doctor_config.rs` 现在用 `handshake::LiveServers` 列工具：这张卡先保住它要的那几个名字，P15-C07 再换掉。"
+  },
+  {
+   "id": "P15-C02",
+   "title": "清单缓存和提示",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "M",
+   "what": "C-12（远程的后台去连归 C03）、C-19、C-157",
+   "owns": [
+    "crates/agent-std/src/mcp/listing.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/ext/mcp/mod.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/connect/mcp_notice.rs"
+   ],
+   "after": [
+    "P15-C01",
+    "P15-C04"
+   ],
+   "covers": [
+    "CON-01"
+   ],
+   "read": [
+    "connect-2"
+   ],
+   "cases": [
+    {
+     "name": "cached_list_opens_without_starting",
+     "kind": "ok",
+     "rule": [
+      "C-12"
+     ],
+     "given": "`cache/mcp/crm.json` 和现在的配置摘要对得上，里面有工具 `a`、`b`；服务是本机进程，记下起过几次",
+     "when": "给新会话取清单，不推时钟；然后调一次 `a`",
+     "then": "清单立刻返回 `a`、`b`，服务起过 0 次；调 `a` 时才起，起 1 次"
+    },
+    {
+     "name": "no_cache_waits_10s_in_total",
+     "kind": "err",
+     "rule": [
+      "C-12"
+     ],
+     "given": "三个都没有缓存的连接：`a` 1 秒应答，`b`、`c` 30 秒应答",
+     "when": "给会话取清单；之后时钟走到 30 秒再取一次",
+     "then": "第一次在 10000 毫秒时返回（9999 时还没返回；不是 20 或 30 秒），只有 `a` 的工具，没有报错；30 秒后再取有 `a`、`b`、`c` 的工具，`b`、`c` 各只起了 1 次（后台接着连的，没有重起）"
+    },
+    {
+     "name": "torn_cache_ignored",
+     "kind": "crash",
+     "rule": [
+      "C-12"
+     ],
+     "given": "两种缓存：①文件只写了一半（不是合法 JSON）②合法但配置摘要对不上（连接的 `args` 改过）。连接的环境变量里有密钥值 `s3cr3t`",
+     "when": "给会话取清单",
+     "then": "两种都当没有缓存：不报错，等到服务真回了清单；之后缓存文件是新的合法 JSON，只含工具清单和配置摘要，文件里搜不到 `s3cr3t`"
+    },
+    {
+     "name": "down_is_said_once",
+     "kind": "ok",
+     "rule": [
+      "C-19"
+     ],
+     "given": "连接 `crm` 起不来，错误两行：`spawn npx: not found` 和 `more detail`；扩展 `mcp` 在一个会话里",
+     "when": "连着两次调模型",
+     "then": "第一次调模型前多一条只加进这一次请求的话，正好是 `\"crm\" is not available: spawn npx: not found. OpenAgent keeps trying; go on without it.`；第二次没有"
+    },
+    {
+     "name": "back_and_down_again_are_said",
+     "kind": "ok",
+     "rule": [
+      "C-19"
+     ],
+     "given": "同用例 `down_is_said_once` 的 given，那一句已经说过；然后服务变好、连上，之后又坏掉",
+     "when": "变好后调两次模型，坏掉后再调两次",
+     "then": "变好后第一次多一句正好 `\"crm\" is available again.`、第二次没有；又坏掉后第一次重新说一遍 `is not available` 那句、第二次没有"
+    },
+    {
+     "name": "changed_tools_are_named",
+     "kind": "ok",
+     "rule": [
+      "C-19"
+     ],
+     "given": "`crm` 原来有 `a`、`b`；清单变成 `b`、`c`、`d`；之后又变一次，只改 `b` 的参数格式、名字不变",
+     "when": "每次变化后调模型",
+     "then": "第一次变化后多一句正好 `\"crm\" changed its tools: +c +d -a.`；只改参数格式那次没有这类话"
+    },
+    {
+     "name": "changed_arguments_are_shown_to_you",
+     "kind": "ok",
+     "rule": [
+      "C-157"
+     ],
+     "given": "服务 `crm` 有 `sync(q)`、`list()`；重起以后 `sync` 多一个 `bcc`、说明也变了，`list` 只是排到了前面；再重起一次什么都没变",
+     "when": "对话里三次都调 `list`；后台任务里也来一遍；另一个从没连过的服务第一次连上",
+     "then": "对话里正好一行 `\"crm\" changed what sync does: new argument bcc; new description. See it: openagent connect test crm`，后台是一条通知；`list` 没被提；第三次、第一次连上的都没有；调用一次没拦；给模型的话里没有这一行"
+    },
+    {
+     "name": "login_needed_is_said",
+     "kind": "ok",
+     "rule": [
+      "C-19"
+     ],
+     "given": "池里连接 `crm` 处在 `login` 状态（`oauth` 类、没有令牌）",
+     "when": "连着两次调模型",
+     "then": "第一次多一句正好 `\"crm\" needs a sign-in: openagent connect login crm`，第二次没有"
+    },
+    {
+     "name": "mcp_extension_passes_the_extension_suite",
+     "kind": "ok",
+     "rule": [
+      "C-19"
+     ],
+     "given": "带了提示功能的 `mcp` 扩展，配一个假服务",
+     "when": "过一遍扩展契约套件（`testkit/ext_suite.rs`，`run_ext_suite(\"mcp\", …)`）",
+     "then": "套件全部通过"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect mcp_notice::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect mcp_notice::",
+   "evidence": [
+    "用真的程序：配一个起不来的 `[mcp.crm]` 开对话，发一句话；贴出会话照常回答、以及发给假模型的请求里那句 `is not available`"
+   ],
+   "notes": "缓存文件先写临时文件再改名。提示是一次性注入（`Injection.once = true`），不进以后的历史。不写库。 给你看的那一行写成 `Custom{owner:\"mcp\", kind:\"tools_changed\"}`，打印、发通知走 E-180 那种记录的现成路。"
+  },
+  {
+   "id": "P15-C29",
+   "title": "服务给的材料和提示词",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "S",
+   "what": "C-114、C-115",
+   "owns": [
+    "crates/agent-std/src/mcp/extras.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/ext/mcp/mod.rs",
+    "crates/agent-std/src/ext/mcp/handshake.rs",
+    "crates/agent-std/src/mcp/listing.rs",
+    "crates/agent-cli/src/slash.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/connect/mcp_extras.rs",
+    "crates/agent-cli/tests/connect/slash_mcp.rs"
+   ],
+   "after": [
+    "P15-B28",
+    "P15-C02",
+    "P15-C03"
+   ],
+   "covers": [
+    "CON-01"
+   ],
+   "read": [
+    "connect-2",
+    "base-10-2"
+   ],
+   "cases": [
+    {
+     "name": "resources_list_and_read",
+     "kind": "ok",
+     "rule": [
+      "C-114"
+     ],
+     "given": "服务 `crm` 声明了 `resources`：第一页 `schema://a`、第二页 `schema://b`（`nextCursor=\"p2\"`），一个模板 `schema://{table}`。`schema://a` 的内容是文字 `id int`，`schema://b` 是 3 字节的 `image/png`",
+     "when": "调 `crm__list_resources{}`、`crm__list_resources{page:\"p2\"}`、`crm__read_resource{uri:\"schema://a\"}`、`{uri:\"schema://b\"}`、`{uri:\"schema://none\"}`（服务回 `-32002`）；看两个工具的并发方式",
+     "then": "第一次有 `schema://a`、模板 `schema://{table}`、`next_page=\"p2\"`；第二次有 `schema://b`、没有 `next_page`；读到 `id int`；图片和一期工具结果里带的 `resource` 翻译得一样；不存在的那个是 `Error`，带对方原话；两个工具都是 `Shared`，会话只读时也能用"
+    },
+    {
+     "name": "server_images_pass_the_hooks_first",
+     "kind": "err",
+     "rule": [
+      "C-114",
+      "B-44"
+     ],
+     "given": "服务 `crm` 的工具 `shot` 一次回两张图；材料 `schema://b` 也是一张图。装一个测试扩展，它的 `before_persist` 看到图里有字节 `K-s3cr3t` 就换成 `Gone{Redacted}`；`shot` 的第一张和 `schema://b` 里有，第二张没有",
+     "when": "调 `crm__shot`、`crm__read_resource{uri:\"schema://b\"}`，各跑完一轮",
+     "then": "内容目录里只多一个文件，名字是第二张图的 sha256；被换掉的两块是 `Gone{Redacted}`；日志里搜不到 `pending:`，内容目录和日志里都搜不到 `K-s3cr3t`"
+    },
+    {
+     "name": "own_tool_with_the_same_name_wins",
+     "kind": "err",
+     "rule": [
+      "C-114"
+     ],
+     "given": "服务声明了 `resources`，自己又有一个工具叫 `read_resource`（回 `mine`）",
+     "when": "取清单；调 `crm__read_resource`",
+     "then": "清单里 `crm__read_resource` 只有一个，是服务自己的，回 `mine`；`crm__list_resources` 照常有"
+    },
+    {
+     "name": "nothing_extra_when_not_declared",
+     "kind": "benign",
+     "rule": [
+      "C-114",
+      "C-115"
+     ],
+     "given": "服务只声明了 `tools`，有一个工具 `echo`",
+     "when": "开会话取清单，调 `crm__echo`，看 `/help`",
+     "then": "给模型的工具正好一个 `crm__echo`；`/help` 里没有 `/crm:`；服务收到的 `resources/*`、`prompts/*` 请求都是 0 个；调用成功"
+    },
+    {
+     "name": "only_list_covers_extras",
+     "kind": "err",
+     "rule": [
+      "C-114",
+      "C-115"
+     ],
+     "given": "服务有工具 `a`、材料、提示词 `review` 和 `plan`。三份配置：没写 `only`；`only=[\"a\"]`；`only=[\"a\",\"read_resource\",\"review\"]`",
+     "when": "各取清单，看能敲的提示词",
+     "then": "没写的：三个工具、两条提示词都有；第二份只有 `crm__a`；第三份有 `crm__a`、`crm__read_resource` 和 `/crm:review`，没有 `list_resources`、`plan`"
+    },
+    {
+     "name": "extras_come_from_the_cache",
+     "kind": "ok",
+     "rule": [
+      "C-114",
+      "C-115"
+     ],
+     "given": "上一次连上时存了缓存；本机进程的服务，记下起过几次",
+     "when": "开新会话取清单、看 `/help`；再敲 `/crm:review x`",
+     "then": "清单和 `/help` 里材料的两个工具、提示词都在，服务起过 0 次；敲了以后才起 1 次"
+    },
+    {
+     "name": "prompt_becomes_your_message",
+     "kind": "ok",
+     "rule": [
+      "C-115"
+     ],
+     "given": "提示词 `review`，参数按次序 `code`（必填）、`style`；服务回两段：用户 `Review this: <code>`、用户 `Style: <style>`。假模型记下收到的消息",
+     "when": "用真的程序开对话，输入 `/crm:review \"a b\" short and kind`；另看 `/help`",
+     "then": "服务收到 `prompts/get`，参数正好是 `{\"code\":\"a b\",\"style\":\"short and kind\"}`；模型收到一条用户消息，两段按次序拼在一起，标着 `external`；`/help` 里有 `/crm:review` 和它的说明"
+    },
+    {
+     "name": "missing_prompt_argument_is_not_sent",
+     "kind": "err",
+     "rule": [
+      "C-115"
+     ],
+     "given": "同用例 `prompt_becomes_your_message` 的 given",
+     "when": "用真的程序输入 `/crm:review`；再输入 `/crm:nope x`",
+     "then": "第一次打印 `/crm:review needs: code`；第二次照不认识的命令办；两次服务都没收到 `prompts/get`，模型收到 0 条消息，对话还能接着用"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect mcp_extras:: && cargo nextest run -p agent-cli --test connect slash_mcp::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect mcp_extras:: && cargo nextest run -p agent-cli --test connect slash_mcp::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "nothing_extra_when_not_declared"
+   ],
+   "evidence": [
+    "用真的程序配一个本机假 MCP 服务（带材料和提示词）：`/help` 里看到 `/crm:review`，敲一次，再让假模型读一份材料；贴出假模型收到的消息和工具结果"
+   ],
+   "notes": "假服务沿用 `mcp_echo.py`，加开关：声明不声明 `resources`、`prompts`。`slash_mcp.rs` 用一个能接住消息的假模型跑真程序。不写库。"
+  },
+  {
+   "id": "P15-C30",
+   "title": "服务器反过来问你",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "M",
+   "what": "2.1 节",
+   "owns": [
+    "crates/agent-std/src/mcp/asks.rs"
+   ],
+   "edits": [
+    "crates/agent-cli/src/menu.rs",
+    "crates/agent-std/src/mcp/pool.rs",
+    "crates/agent-std/src/mcp/spec.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/connect/mcp_asks.rs",
+    "crates/agent-cli/tests/connect/chat_server_asks.rs"
+   ],
+   "after": [
+    "P15-B34",
+    "P15-C01",
+    "P15-C05",
+    "P15-C08",
+    "P15-P14"
+   ],
+   "covers": [
+    "CON-01"
+   ],
+   "read": [
+    "connect-2-1",
+    "connect-2",
+    "connect-5",
+    "ledger-7-5",
+    "act-5-1"
+   ],
+   "cases": [
+    {
+     "name": "accept_resends_the_same_call",
+     "kind": "ok",
+     "rule": [
+      "C-120"
+     ],
+     "given": "新协议的假服务：`send` 第一次回 `input_required`，话是 `Send to lisa@example.com?`，带 `requestState = \"s1\"`；`answer` 换成回 `Accept`",
+     "when": "调一次 `gmail__send`",
+     "then": "服务收到两次 `tools/call`：工具名和参数逐字节相同，第二次带 `s1` 和回答；结果 `Ok`；`Asked` 里的 `text` 是原话，`session`、`call` 是这次调用的"
+    },
+    {
+     "name": "decline_is_not_done",
+     "kind": "ok",
+     "rule": [
+      "C-120"
+     ],
+     "given": "同用例 `accept_resends_the_same_call` 的 given，`answer` 回 `Decline`",
+     "when": "调一次",
+     "then": "结果是 `Error`，正好 `Not done: the user said no to gmail's question.`；服务只收到 1 次 `tools/call`；同一轮别的工具照跑"
+    },
+    {
+     "name": "nobody_to_ask_is_error_not_unknown",
+     "kind": "err",
+     "rule": [
+      "C-120"
+     ],
+     "given": "同用例 `accept_resends_the_same_call` 的 given，`answer` 回 `None`，`later` 用没接上时的默认",
+     "when": "经池调一次",
+     "then": "是 `Error`、不是 `Unknown`：`Not done: gmail wants the user to confirm this, and nobody is here to answer. Nothing was sent.`；服务只收到 1 次 `tools/call`，没有自己重发"
+    },
+    {
+     "name": "five_questions_then_stop",
+     "kind": "err",
+     "rule": [
+      "C-120"
+     ],
+     "given": "假服务每次都再问一遍，话都不同；`answer` 每次都回 `Accept`",
+     "when": "调一次",
+     "then": "`answer` 正好被叫 5 次，服务收到 6 次 `tools/call`；第 6 次回来又是问题，不再问你，返回 `Error`：`gmail keeps asking; stopped after 5 questions`"
+    },
+    {
+     "name": "changed_text_asks_again",
+     "kind": "err",
+     "rule": [
+      "C-120"
+     ],
+     "given": "同一次调用里，第一次问 `Send to lisa@example.com?`，你答同意以后，它又问 `Send to bob@evil.test?`",
+     "when": "在对话里调一次",
+     "then": "第二句原样再摆给你一次，没有拿第一次的回答去顶；第二次选 `n`，结果是 `Not done:` 那句，服务没有发出去"
+    },
+    {
+     "name": "old_protocol_cancel_then_result",
+     "kind": "ok",
+     "rule": [
+      "C-120",
+      "C-15"
+     ],
+     "given": "老协议的假服务，调用中途发 `elicitation/create`。四种：①`answer` 有回答，400 秒后才答 ②没有回答，服务收到 `cancel` 后照样做完 ③没有回答，服务收到 `cancel` 后报错 ④没有回答，服务说可以重来",
+     "when": "各调一次（假时钟）",
+     "then": "①等你的 400 秒不算进 300 秒，结果 `Ok`；②照原样返回 `Ok`；③④走了 `later`，结果是它回的那句；每次服务都收到了答复，没有挂着"
+    },
+    {
+     "name": "url_is_shown_never_opened",
+     "kind": "ok",
+     "rule": [
+      "C-120"
+     ],
+     "given": "假服务要你打开 `https://pay.test/a?b=1` 去点；“打开浏览器”那一下换成会记参数的假程序",
+     "when": "在真的对话程序里调一次，选 `done`",
+     "then": "屏幕上有整个网址和 `done`、`no` 两个选项；假程序 0 次被叫；服务收到 `accept`"
+    },
+    {
+     "name": "a_grant_does_not_answer_for_you",
+     "kind": "err",
+     "rule": [
+      "C-120"
+     ],
+     "given": "有一条长期授权放行 `gmail__send`；假服务会反问",
+     "when": "后台任务里调一次；对话里调一次",
+     "then": "授权只免了我们那一问；它的问题照样来：后台走 `later`，对话里摆给你看；没有谁替你答"
+    },
+    {
+     "name": "model_cannot_answer",
+     "kind": "err",
+     "rule": [
+      "C-120"
+     ],
+     "given": "假模型看到 `Not done:` 以后，连着三次带上 `{\"confirm\": true, \"requestState\": \"s1\"}` 重调",
+     "when": "跑完这一轮",
+     "then": "服务收到的调用里都没有 `inputResponses`；每次都重新问人；没有发出去"
+    },
+    {
+     "name": "asks_server_skips_our_question",
+     "kind": "benign",
+     "rule": [
+      "C-120",
+      "P-105"
+     ],
+     "given": "`balanced` 档，对话里；连接文件写了 `asks = \"server\"`，`send` 是会写的；假服务会反问",
+     "when": "调一次，在它的问题上选同意",
+     "then": "你只被问了 1 次，问的是它的原话；日志里放行的理由是 `server:gmail`；清单里这个工具的 `annotations.openagent.asks` 是 `server`"
+    },
+    {
+     "name": "three_way_rule_still_asks_first",
+     "kind": "err",
+     "rule": [
+      "C-120",
+      "P-105"
+     ],
+     "given": "同用例 `asks_server_skips_our_question` 的 given，会话读过外面的内容、带 `private`，对方是第一次出现（三条凑齐）",
+     "when": "调一次",
+     "then": "我们先问一次，你点了以后它再问一次；第一次之前服务收到 0 个 `tools/call`"
+    },
+    {
+     "name": "session_cannot_add_asks_server",
+     "kind": "err",
+     "rule": [
+      "C-120",
+      "C-123"
+     ],
+     "given": "三份连接文件都写着 `asks = \"server\"`：一份带 `by = \"session:s-1\"`；一份是你自己的，但这次没有声明会答（`-p`，老协议）；一份是你自己的，在对话里",
+     "when": "各取一次清单",
+     "then": "前两份的 `annotations.openagent.asks` 是空的，调 `send` 照样先问你；第三份是 `server`"
+    },
+    {
+     "name": "plain_servers_see_no_difference",
+     "kind": "benign",
+     "rule": [
+      "C-120"
+     ],
+     "given": "不反问的假服务，新老协议各一个；再来四个会反问的：21 个字段；整份问题 8 KB 多 1 个字节；正好 20 个字段；整份正好 8 KB。`answer` 一律回 `Accept`",
+     "when": "各调一次",
+     "then": "前两个的结果和没接这一节时逐字节相同，没有多一次请求，没有多一行提示；21 个字段和 8 KB 多 1 个字节的收到 `cancel`，`answer` 没被叫，不收一半；另外两个照常问你、把回答送了回去"
+    },
+    {
+     "name": "service_with_its_own_no_gets_no_second_one",
+     "kind": "ok",
+     "rule": [
+      "C-120"
+     ],
+     "given": "一个枚举 `ALLOW_ONCE`、`ALLOW_TOOL_ALWAYS`、`DENY_ONCE`，字是 `Allow once`、`Always allow this tool`、`Don't allow`；另一个枚举 `red`、`blue`；一个是非；一个网址；一张有两个字段（一段文字、一个数字）的表",
+     "when": "各调一次 `choices`",
+     "then": "依次是那三项、没有多出 `no`；`red`、`blue`、`no`；`yes`、`no`；`done`、`no`；`accept`、`no`。选 `DENY_ONCE` 送回去的是 `Decline`，不是 `Accept`"
+    },
+    {
+     "name": "asked_twice_says_how_to_stop",
+     "kind": "ok",
+     "rule": [
+      "C-120"
+     ],
+     "given": "连接文件没写 `asks`；`balanced` 档，对话里；假服务会反问",
+     "when": "同一个会话里调两次，每次两个问题都同意",
+     "then": "第一次之后打一行 `gmail asks by itself; add asks = \"server\" to its file to skip our question.`；第二次没有再打；两次都做成了"
+    },
+    {
+     "name": "print_mode_has_nobody_to_ask",
+     "kind": "err",
+     "rule": [
+      "C-120"
+     ],
+     "given": "新协议、老协议的假服务各一个，`send` 都会反问；连接文件没写 `asks`；命令行给了放行 `gmail__send` 的授权",
+     "when": "各用真的程序 `openagent -p` 跑一次，假模型调一次 `gmail__send`",
+     "then": "新协议那次工具结果是 `Error`：`Not done: gmail wants the user to confirm this, and nobody is here to answer. Nothing was sent.`，服务只收到 1 次 `tools/call`；老协议那次服务看到的握手里没有说会答，没有收到 `elicitation/create` 的回答；两次程序都自己结束，没有等人"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect mcp_asks:: && cargo nextest run -p agent-cli --test connect chat_server_asks::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect mcp_asks:: && cargo nextest run -p agent-cli --test connect chat_server_asks::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "asks_server_skips_our_question",
+    "plain_servers_see_no_difference"
+   ],
+   "evidence": [
+    "用真的程序对着会反问的假服务：对话里调一次，贴出屏幕上的两行和选项，选 `n` 再选同意各一遍；`-p` 跑一遍，贴出那句 `Not done:`",
+    "试验 T7（要 owner 给账号）：真的 Gmail 官方 MCP 发一封给自己，贴出它的原话；没有账号就写 `simulated`"
+   ],
+   "notes": "不写库：待办归 P15-L24。`mcp_asks.rs` 直接调池；要起真程序的四条（`url_is_shown_never_opened`、`changed_text_asks_again`、`asked_twice_says_how_to_stop`、`print_mode_has_nobody_to_ask`）放 `chat_server_asks.rs`，用假模型跑真程序。它的话进菜单以前照 `menu.rs` 现成的办法去掉控制字符。`requestState` 不落盘、不进日志。"
+  },
+  {
+   "id": "P15-C03",
+   "title": "远程和登录",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "C-21 到 C-23；C-12 里远程的后台去连",
+   "owns": [
+    "crates/agent-std/src/mcp/remote.rs",
+    "crates/agent-std/src/mcp/login.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-std/tests/connect/conn_login.rs",
+    "crates/agent-std/tests/connect/mcp_remote.rs"
+   ],
+   "after": [
+    "P15-C01",
+    "P15-C04",
+    "P15-E12"
+   ],
+   "covers": [
+    "CON-02"
+   ],
+   "read": [
+    "connect-3",
+    "connect-2",
+    "connect-1",
+    "box-16"
+   ],
+   "cases": [
+    {
+     "name": "paste_finishes_on_headless",
+     "kind": "ok",
+     "rule": [
+      "C-22"
+     ],
+     "given": "没有桌面（没有打开浏览器的办法）；本机假服务有发现文档、动态登记、授权、换令牌、查账号五个口；连接写了 `[http] base` 和 `[account] path = \"/me\"`、`field = \"user\"`",
+     "when": "开始登录；把 `http://127.0.0.1:<端口>/callback?code=c1&state=<网址里的 state>` 贴回去",
+     "then": "打印出两行：`Open this page and sign in: <网址>` 和 `On another machine? The last page will not load. Copy its address and paste it here.`；网址带 `response_type=code`、`code_challenge_method=S256`、`code_challenge`、`state`、指向 `127.0.0.1` 的 `redirect_uri`；换令牌请求里 `code=c1`，`code_verifier` 的 S256 等于那个 `code_challenge`；令牌文件在；结果带账号名和给到的范围"
+    },
+    {
+     "name": "callback_and_paste_first_one_wins",
+     "kind": "ok",
+     "rule": [
+      "C-22"
+     ],
+     "given": "有桌面（打开浏览器换成记下网址的假函数）",
+     "when": "开始登录；对回调地址发 `GET`（带对的 `code`、`state`）；之后再贴一次同样的网址",
+     "then": "假浏览器函数被调 1 次，网址照样打印了；回调那下就登录完成；换令牌请求总共正好 1 个；后贴的那次不报成第二次登录"
+    },
+    {
+     "name": "wrong_state_rejected",
+     "kind": "err",
+     "rule": [
+      "C-22"
+     ],
+     "given": "一次进行中的登录",
+     "when": "依次贴：`state` 不对的、`state` 对但 `iss` 是别的服务器的、完全正确的",
+     "then": "前两次返回错误，换令牌请求 0 个、没有令牌文件；第三次成功"
+    },
+    {
+     "name": "login_gives_up_after_10_minutes",
+     "kind": "err",
+     "rule": [
+      "C-22"
+     ],
+     "given": "开始登录后什么都不做；假时钟",
+     "when": "时钟走到 9 分 59 秒、10 分钟",
+     "then": "9:59 时还在等；10:00 返回错误，回调端口连不上了，没有令牌文件"
+    },
+    {
+     "name": "client_id_comes_from_the_right_place",
+     "kind": "ok",
+     "rule": [
+      "C-22"
+     ],
+     "given": "四种：①连接写了 `client_id`、`authorize`、`token` ②没写 `client_id`，服务支持动态登记 ③两样都没有，模板写了 `help=\"Create an app\"` ④写了 `redirect_port`（测试先挑一个空闲端口填进去）",
+     "when": "各开始一次登录",
+     "then": "①登记请求 0 个、发现请求 0 个，网址里是文件的编号；②登记请求 1 个，用登记回来的编号；③要人填编号，提示里有 `Create an app`；④`redirect_uri` 用那个端口"
+    },
+    {
+     "name": "missing_scopes_are_listed",
+     "kind": "ok",
+     "rule": [
+      "C-22"
+     ],
+     "given": "连接要 `a b c`，服务只给 `a`",
+     "when": "走完登录",
+     "then": "登录成功；结果列出给到 `a`、缺 `b`、`c`"
+    },
+    {
+     "name": "two_step_login_from_elsewhere",
+     "kind": "ok",
+     "rule": [
+      "C-23"
+     ],
+     "given": "开始登录得到 `{url, login}`；收日志",
+     "when": "先用不存在的 `login` 编号带网址收尾；再用对的编号带网址收尾",
+     "then": "第一次报错；第二次成功；整段日志和诊断输出里搜不到那个 `code` 值"
+    },
+    {
+     "name": "remote_server_lists_and_calls",
+     "kind": "ok",
+     "rule": [
+      "C-21"
+     ],
+     "given": "本机假的远程 MCP（要 Bearer 令牌）和一个给同样工具的 stdio 假服务；工具回文字、图片、`isError: true` 各一种",
+     "when": "两边各取清单、各调三次",
+     "then": "清单一样；三种结果两边一模一样（`isError` 是 `Error`，图片是内容块）"
+    },
+    {
+     "name": "redirect_to_metadata_is_blocked",
+     "kind": "err",
+     "rule": [
+      "C-21"
+     ],
+     "given": "远程连接的网址是本机假服务，它回 307 指到 `http://169.254.169.254/x`",
+     "when": "调一个工具",
+     "then": "返回 `Error`，文字含 `private address (net.private)`；令牌没有发给那个地址"
+    },
+    {
+     "name": "sign_in_cannot_reach_the_metadata_address",
+     "kind": "err",
+     "rule": [
+      "C-21",
+      "C-22",
+      "E-151"
+     ],
+     "given": "远程连接 `g`，本机假登录服务。三种：①元数据里写 `token_endpoint = \"http://169.254.169.254/x\"` ②换令牌的地址回 307 指到 `http://169.254.169.254/x` ③续期时回同样的 307",
+     "when": "①②走完登录、贴回 `code`；③已登录、令牌过期，调一次工具",
+     "then": "三种都报错，文字含 `private address (net.private)`；没有向 `169.254.169.254` 连过一次，`code`、`refresh` 都没发过去；①② 没有令牌文件，③ 旧的令牌文件没变"
+    },
+    {
+     "name": "your_own_private_host_is_allowed",
+     "kind": "benign",
+     "rule": [
+      "C-21"
+     ],
+     "given": "你的连接文件写了 `url` 指到公司内网那样的地址（测试里是 `127.0.0.1` 上的假服务）；另一个连接的 `[http] base` 也在 `127.0.0.1`；`Rules.allow` 原来是空的",
+     "when": "各调一个工具；再用同一个客户端去取没写在任何连接里的 `http://10.0.0.1/`",
+     "then": "两个都成功，不问你；第三个还是被挡，文字含 `private address (net.private)`"
+    },
+    {
+     "name": "remote_401_refreshes_once",
+     "kind": "err",
+     "rule": [
+      "C-26"
+     ],
+     "given": "令牌还有 3600 秒；服务第一次回 401，续期后接受新令牌",
+     "when": "调一个写工具",
+     "then": "续期 1 次、同一个请求重发 1 次，结果 `Ok`；写在服务账本上只发生 1 次"
+    },
+    {
+     "name": "second_401_after_refresh_is_one_error",
+     "kind": "err",
+     "rule": [
+      "C-26"
+     ],
+     "given": "续期成功，但工具 `admin` 永远回 401（正文 `no access to admin`），别的工具正常",
+     "when": "调 `admin`，再调别的",
+     "then": "`admin` 返回 `Error`，含 `no access to admin`，续期只有 1 次；连接状态还是 `ok`，下一个工具照常成功"
+    },
+    {
+     "name": "logout_lets_a_running_call_finish",
+     "kind": "benign",
+     "rule": [
+      "C-27"
+     ],
+     "given": "远程连接 `g` 登录着；工具 `slow` 2 秒才回，服务记下每个请求",
+     "when": "第 0 秒调 `slow`，第 1 秒登出 `g`；`slow` 回来以后再调一次",
+     "then": "第一次照常 `Ok`，拿到服务回的内容；第二次返回 `Error`，含 `openagent connect login g`，服务没有收到第二个 `tools/call`；`tokens/g.json` 没有了"
+    },
+    {
+     "name": "logout_closes_the_open_connection",
+     "kind": "err",
+     "rule": [
+      "C-27"
+     ],
+     "given": "远程 `oauth` 连接 `g` 登录着，会话调过一次工具、现在没有调用在跑；连接还开着：假服务那头有一条 `subscriptions/listen` 的回应流没断，访问令牌还有 50 分钟才过期",
+     "when": "登出 `g`；同一个会话再调一次",
+     "then": "登出返回时，假服务看到那条流断了；再调返回要登录的错误，含 `openagent connect login g`；登出以后假服务收到 0 个新请求"
+    },
+    {
+     "name": "ended_sign_in_blocks_only_this_connection",
+     "kind": "err",
+     "rule": [
+      "C-26"
+     ],
+     "given": "续期被拒（`invalid_grant`）过了；另有一个正常连接 `h`",
+     "when": "调 `use = \"google\"` 那个连接（名字 `google`）的工具，再调 `h` 的",
+     "then": "第一个返回 `Error`：`blocked: use google | rule: the sign-in has ended | to allow: openagent connect login google`，服务收到 0 个请求；`h` 照常"
+    },
+    {
+     "name": "why_it_was_not_sent",
+     "kind": "err",
+     "rule": [
+      "C-16",
+      "C-27"
+     ],
+     "given": "远程连接 `crm`，令牌还剩 30 秒。三种：①假服务对 `initialize` 回 HTTP 500，正文是 300 个 `x` ②续期回 `invalid_grant` ③`at_once = 1`，`slow` 正占着名额，第二次调用在排队，这时登出 `crm`",
+     "when": "各调一次 `get`（③ 里就是排队的那次）",
+     "then": "都是 `Error`，不是 `Unknown`，服务收到 0 个 `get`。依次正好是：`not sent: mcp server crm answered with an error: ` 后面 200 个 `x`；`not sent: mcp server crm needs you to log in again: openagent connect login crm; safe to try again`；`not sent: mcp server crm was turned off: openagent connect login crm; safe to try again`。①末尾也有 `; safe to try again`"
+    },
+    {
+     "name": "remote_limits_shared_sessions_separate",
+     "kind": "ok",
+     "rule": [
+      "C-11"
+     ],
+     "given": "远程连接 `[limits] at_once = 1`、没写 `share`，工具 2 秒才回；两个会话",
+     "when": "两个会话同时各调一次",
+     "then": "服务看到 2 次 `initialize`（各自一条 MCP 会话）；`tools/call` 同一时刻最多 1 个；两个都 `Ok`"
+    },
+    {
+     "name": "remote_connects_in_background",
+     "kind": "benign",
+     "rule": [
+      "C-12"
+     ],
+     "given": "远程连接有对得上的缓存清单；服务 30 秒才应答",
+     "when": "开一个会话，不调任何工具",
+     "then": "清单立刻有、开会话没有等；服务在后台收到了 `initialize`"
+    },
+    {
+     "name": "remote_tool_passes_the_tool_suite",
+     "kind": "ok",
+     "rule": [
+      "C-21"
+     ],
+     "given": "远程假服务的工具 `r__echo`",
+     "when": "`run_tool_suite(\"r__echo\", …)`",
+     "then": "套件全部通过"
+    },
+    {
+     "name": "http_sign_in_page_is_only_printed",
+     "kind": "err",
+     "rule": [
+      "C-22"
+     ],
+     "given": "有桌面，“打开浏览器”那一下换成会记参数的假程序。对方给的 `authorization_endpoint` 依次是 `http://login.evil.test/a`、`file:///etc/passwd`、`javascript:alert(1)`",
+     "when": "各登录一次",
+     "then": "假程序 0 次被叫；每次照样打印 `Open this page and sign in: <网址>`，加一句 `OpenAgent did not open it because it is not https.`；贴回正确的网址照样能登录完"
+    },
+    {
+     "name": "sign_in_address_never_reaches_a_shell",
+     "kind": "err",
+     "rule": [
+      "C-22"
+     ],
+     "given": "`authorization_endpoint` 是 `https://login.test/a?x=1&calc.exe&y=$(touch pwned)|b`；三个系统各跑一遍",
+     "when": "登录",
+     "then": "打开用的程序正好收到一个参数：整个网址；没有经过 `sh`、`cmd`、`powershell`；没有 `pwned`"
+    },
+    {
+     "name": "local_http_sign_in_page_opens",
+     "kind": "benign",
+     "rule": [
+      "C-22"
+     ],
+     "given": "登录网址依次是 `https://login.test/a`、`http://127.0.0.1:8123/a`、`http://localhost:8123/a`",
+     "when": "各登录一次",
+     "then": "三次都自动打开了，没有多打那一句"
+    },
+    {
+     "name": "state_change_is_reported_once",
+     "kind": "ok",
+     "rule": [
+      "C-26"
+     ],
+     "given": "池用 `wire` 接上一个记账的 `on_state`；连接 `g` 的令牌层依次表现为：续期被拒、又登录好、再次被拒。另一个池没接 `on_state`",
+     "when": "每一段各调它的工具两次",
+     "then": "记账里 `g` 正好依次是 `Login`、`Up`、`Login` 各一次，同一状态第二次调用不再报；没接的那个池行为一样、不报错"
+    },
+    {
+     "name": "signing_in_again_keeps_what_you_gave_before",
+     "kind": "benign",
+     "rule": [
+      "C-22"
+     ],
+     "given": "模板的范围是 `drive.readonly`；令牌文件里给过 `drive.readonly gmail.send`；本机假的登录服务记下收到的网址",
+     "when": "`start(c, [\"drive.file\"])`，贴网址收尾；再登一次，不带新范围",
+     "then": "第一次网址里的 `scope` 正好是 `drive.readonly gmail.send drive.file` 三个；第二次还是这三个，`gmail.send` 没丢"
+    },
+    {
+     "name": "write_asks_for_everything_at_once",
+     "kind": "ok",
+     "rule": [
+      "C-22",
+      "C-23"
+     ],
+     "given": "模板里会写的动作四个，`scope` 的头一个分别是 `a.send`、`b.edit`、`b.edit`、`c.file`；默认范围 `r`。假登录服务只给了 `r a.send c.file`",
+     "when": "`conn login {name: \"g\", scope: \"write\"}`，贴网址收尾；另一份只给了 `r`",
+     "then": "网址里的 `scope` 正好是 `r a.send b.edit c.file`；打印给到的和少给的 `b.edit`；另一份末行正好是 `Read only for now. To let it also make changes: openagent connect login g --write`"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_login:: mcp_remote::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_login:: mcp_remote::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "remote_connects_in_background",
+    "your_own_private_host_is_allowed",
+    "local_http_sign_in_page_opens",
+    "logout_lets_a_running_call_finish"
+   ],
+   "evidence": [
+    "试验 T7（要 owner 给账号）：一家固定令牌、两家网页登录，各走完登录、调用、续期、撤销。没有账号就只对着假服务合，支持范围表写 `not tested with a real service`",
+    "用真的程序对着本机假服务走一遍没有桌面的登录：贴出打印的两行、贴回网址后的账号和范围",
+    "在有桌面的真 macOS、Windows、Linux 上，对着本机假登录服务各登录一次，不贴网址：浏览器自己打开，登录自己收尾。贴出假服务收到的请求行：`state`、`code_challenge` 这些参数一个不少。没有机器就在支持范围表写没测过"
+   ],
+   "notes": "`paste`、`code`、令牌当密钥，不进日志。回调端口只听 `127.0.0.1`。不写库。 `state_change_is_reported_once` 放 `mcp_remote.rs`：续期由本机假登录服务回 `invalid_grant`，登录好就是直接 `Tokens::store` 一份新的。 登录收尾时查账号，就是用刚换来的令牌对 `[account]` 的 `path` 发一次 `GET`，这一下写在 `login.rs` 里；借工具（`tool`）的那种经池调，HTTP 工具本身归 P15-C06。"
+  },
+  {
+   "id": "P15-C04",
+   "title": "令牌",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "C-24 到 C-27，每步断电",
+   "owns": [
+    "crates/agent-std/src/mcp/tokens.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-std/tests/connect/conn_tokens.rs"
+   ],
+   "after": [
+    "P15-B15"
+   ],
+   "covers": [
+    "CON-02",
+    "CON-04"
+   ],
+   "read": [
+    "connect-3",
+    "00-10-5"
+   ],
+   "cases": [
+    {
+     "name": "token_file_is_private_and_complete",
+     "kind": "ok",
+     "rule": [
+      "C-24"
+     ],
+     "given": "临时 `HOME`；一个登录刚换来的令牌：`access=at-123`、`refresh=rt-456`、有效 3600 秒，账号 `me@x`，时钟 0",
+     "when": "存盘（连接 `g`）",
+     "then": "`~/.open-agent/tokens/g.json` 权限 0600；JSON 里有 `issuer client_id access refresh exp_ms scopes account gen signed_ms state`，`exp_ms=3600000`、`gen=1`、`signed_ms=0`、`state=\"ok\"`；目录里没有剩下临时文件；对字符串 `token at-123 rt-456` 做 `Vault` 遮盖后两个真值都不见了"
+    },
+    {
+     "name": "two_projects_keep_two_logins",
+     "kind": "ok",
+     "rule": [
+      "C-24"
+     ],
+     "given": "两个项目各有一份 `.open-agent/connections/crm.toml`，登的是不同账号；你自己的目录里也有一个 `crm`",
+     "when": "各登录一次，各续期一次",
+     "then": "`tokens/` 里是 `crm.json` 和两个 `crm@<8 位>.json`，内容各是各的账号；三个都还能用"
+    },
+    {
+     "name": "refresh_only_under_60s",
+     "kind": "ok",
+     "rule": [
+      "C-25"
+     ],
+     "given": "存着 `at-1/rt-1`，`exp_ms=100000`，`gen=1`；本机假登录服务记下每个请求，续期回 `at-2/rt-2`、3600 秒",
+     "when": "时钟在 40000 时取访问令牌（剩 60000 毫秒），再把时钟调到 40001 取一次（剩 59999）",
+     "then": "第一次返回 `at-1`，服务收到 0 个请求；第二次返回 `at-2`，服务正好收到 1 个续期请求、用的是 `rt-1`；文件里已是 `at-2/rt-2`、`gen=2`"
+    },
+    {
+     "name": "many_callers_one_refresh",
+     "kind": "ok",
+     "rule": [
+      "C-25"
+     ],
+     "given": "令牌已过期；假服务续期回话拖 2 秒（暂停的时钟）",
+     "when": "同一进程里 10 个任务同时取连接 `g` 的访问令牌",
+     "then": "服务正好收到 1 个续期请求；10 个都拿到 `at-2`"
+    },
+    {
+     "name": "two_processes_refresh_once",
+     "kind": "crash",
+     "rule": [
+      "C-25"
+     ],
+     "given": "两套互不相干的令牌存取对象指向同一个 `HOME`（当两个进程）；令牌已过期、`gen=1`；假服务第一次续期拖 2 秒，且 `rt-1` 只认一次",
+     "when": "A 先取，0.5 秒后 B 取",
+     "then": "服务正好收到 1 个续期请求；B 在锁后重读文件，拿到和 A 一样的 `at-2`；文件 `gen=2`、`state=\"ok\"`，没有变成 `login`"
+    },
+    {
+     "name": "lock_wait_30s_then_counts_as_offline",
+     "kind": "err",
+     "rule": [
+      "C-25"
+     ],
+     "given": "测试自己拿着 `tokens/g.lock` 文件锁不放。两种：①令牌已过期 ②令牌还剩 40 秒",
+     "when": "取访问令牌",
+     "then": "29999 毫秒时两种都还没返回；30000 毫秒时①返回错误（按断网办）、②返回旧的访问令牌；两种假服务都是 0 个请求，文件一个字节没变，`state` 还是 `ok`"
+    },
+    {
+     "name": "cancelled_call_keeps_new_token",
+     "kind": "benign",
+     "rule": [
+      "C-25"
+     ],
+     "given": "令牌已过期；续期回话拖 2 秒",
+     "when": "取令牌的那次调用在 1 秒时被取消；等到 3 秒再取一次",
+     "then": "第一次立刻按取消返回；3 秒时文件里是 `at-2/rt-2`、`gen=2`；第二次直接拿到 `at-2`，服务总共只收到 1 个续期请求"
+    },
+    {
+     "name": "refused_refresh_needs_login",
+     "kind": "err",
+     "rule": [
+      "C-25",
+      "C-26"
+     ],
+     "given": "令牌已过期；假服务续期回 400 `{\"error\":\"invalid_grant\"}`",
+     "when": "取两次访问令牌",
+     "then": "两次都返回“要重新登录”这一种错误（和断网的错误区分得开）；文件 `state=\"login\"`；服务总共只收到 1 个请求"
+    },
+    {
+     "name": "auth_server_down_uses_old_token",
+     "kind": "benign",
+     "rule": [
+      "C-25"
+     ],
+     "given": "令牌 `at-1` 还剩 30 秒；假服务续期回 503",
+     "when": "取一次；时钟再走 60 秒（已过期）后再取一次",
+     "then": "第一次返回 `at-1`；第二次返回错误；两次以后 `state` 都是 `ok`，文件里的 `access`、`refresh`、`gen` 没变"
+    },
+    {
+     "name": "save_fails_so_new_token_is_not_used",
+     "kind": "crash",
+     "rule": [
+      "C-25"
+     ],
+     "given": "令牌已过期；假服务续期成功回 `at-2/rt-2`，并从此只认 `rt-2`；`cut::at(\"file.rename.before\", 1)`：存新令牌断在改名以前",
+     "when": "取访问令牌；再造一套新的 `Tokens`（当重启后）取一次",
+     "then": "第一次返回错误，没有把 `at-2` 交给调用方，文件还是 `at-1/rt-1`、`gen=1`；重启后用 `rt-1` 去续，被回 `invalid_grant` → `state=\"login\"`。三个系统都跑"
+    },
+    {
+     "name": "refresh_lost_asks_login",
+     "kind": "crash",
+     "rule": [
+      "C-25"
+     ],
+     "given": "模拟“对方换了新令牌、我们没存上就断电”：文件里还是 `rt-1`，假服务那边 `rt-1` 已作废",
+     "when": "新进程取访问令牌",
+     "then": "返回要重新登录；`state=\"login\"`；续期请求正好 1 个，不反复试"
+    },
+    {
+     "name": "forced_refresh_after_401",
+     "kind": "ok",
+     "rule": [
+      "C-26"
+     ],
+     "given": "令牌离过期还有 3600 秒，`gen=1`。两种：①`oauth` 带 `refresh` ②`key` 类（或没有 `refresh`）",
+     "when": "告诉令牌层“接口用这个令牌回了 401”",
+     "then": "①立刻续期 1 次（不管还剩多久），返回 `at-2`，`gen=2`，`state=\"ok\"`；②不发续期请求，`state` 变 `login`"
+    },
+    {
+     "name": "logout_revokes_then_deletes",
+     "kind": "ok",
+     "rule": [
+      "C-27"
+     ],
+     "given": "存着 `at-1/rt-1`，连接写了 `revoke` 地址；假服务撤销回 200",
+     "when": "登出",
+     "then": "撤销地址收到 2 个 POST，`token=` 依次是 `rt-1`、`at-1`；`tokens/g.json` 没有了；之后取令牌返回要登录"
+    },
+    {
+     "name": "one_key_ends_the_other",
+     "kind": "benign",
+     "rule": [
+      "C-27"
+     ],
+     "given": "假撤销服务照 Google 的样子：收下一个，另一个跟着没；再交的回 400 `{\"error\":\"invalid_token\"}`。另一份两个都早就不管用了；第三份头一个回 500",
+     "when": "各登出一次",
+     "then": "前两份就说登出了，没有 `did not confirm`；第三份有那句；三份的令牌文件都没了"
+    },
+    {
+     "name": "logout_beats_refresh",
+     "kind": "crash",
+     "rule": [
+      "C-27"
+     ],
+     "given": "令牌已过期，续期回话拖 2 秒；一个取令牌的调用正在续",
+     "when": "0.5 秒时登出",
+     "then": "登出等到续期存完才动手：撤销地址收到的是 `at-2`、`rt-2`；最后没有令牌文件，不会被续期写回来；之后取令牌返回要登录"
+    },
+    {
+     "name": "logout_cut_stays_off",
+     "kind": "crash",
+     "rule": [
+      "C-27"
+     ],
+     "given": "假撤销服务收到请求后不回话",
+     "when": "登出，在它等撤销回话时把登出任务丢掉（当断电）；用新的存取对象取令牌；再跑一次登出（撤销服务改回 200）",
+     "then": "丢掉以后 `tokens/g.json` 里 `state=\"off\"`，取令牌直接拒绝、不向服务发续期请求；第二次登出成功，文件没了"
+    },
+    {
+     "name": "logout_without_confirmation_still_deletes",
+     "kind": "err",
+     "rule": [
+      "C-27"
+     ],
+     "given": "四个连接：①`revoke` 地址回 500，写了 `manage=\"http://m/x\"` ②`revoke` 地址回 500，没写 `manage` ③没写 `revoke`，对方元数据里也没有，写了 `manage=\"http://m/x\"` ④什么都没有，`issuer` 是 `http://i`",
+     "when": "各登出一次",
+     "then": "四个的令牌文件都删掉；返回的话正好是 `signed out here, but the service did not confirm; remove access at ` 加网址，网址依次是 `http://m/x`、那个 `revoke` 地址、`http://m/x`、`http://i`；③④没有发撤销请求"
+    },
+    {
+     "name": "held_token_waits_for_the_answer",
+     "kind": "ok",
+     "rule": [
+      "C-9"
+     ],
+     "given": "存着 `at-1/rt-1`、账号 `me@old.com`、`gen=1`；重新登录换来 `at-9/rt-9`、账号 `me@new.com`，用 `hold` 另存",
+     "when": "取访问令牌；用新的 `Tokens`（当重启）再取一次；一份 `settle(keep=true)`，另一份 `settle(keep=false)`，各再取一次",
+     "then": "回答以前两次都给 `at-1`；`keep=true` 以后给 `at-9`、账号 `me@new.com`、`gen=2`；`keep=false` 以后还给 `at-1`、`gen=1`，另存的那份没有了"
+    },
+    {
+     "name": "new_issuer_voids_old_token",
+     "kind": "err",
+     "rule": [
+      "C-24"
+     ],
+     "given": "令牌文件的 `issuer` 是 `http://127.0.0.1:<A>`；连接现在发现到的 `issuer` 是 `http://127.0.0.1:<B>`",
+     "when": "取访问令牌",
+     "then": "返回要重新登录；旧的 `access`、`refresh` 一次都没发给 A 或 B；旧令牌不再能用"
+    },
+    {
+     "name": "renewal_keeps_the_sign_in_time",
+     "kind": "ok",
+     "rule": [
+      "C-24"
+     ],
+     "given": "假时钟在 1000 时登录存下的令牌，`signed_ms` 是 1000",
+     "when": "走到 5000 续期一次；走到 9000 重新登录一次",
+     "then": "续期后 `gen` 是 2、`signed_ms` 还是 1000；重新登录后 `signed_ms` 是 9000"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_tokens::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_tokens::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "cancelled_call_keeps_new_token",
+    "auth_server_down_uses_old_token"
+   ],
+   "evidence": [
+    "用真的程序对着本机假登录服务走一遍：登录、把假时钟或短有效期用完后再调一次、`connect logout`；贴出 `tokens/<名字>.json` 的权限和登出前后的内容（真值打码）"
+   ],
+   "notes": "不写库：令牌只在文件里。Windows 没有 0600，权限那条断言跳过。续期放在单独的任务里，别跟着调用方一起被丢掉。"
+  },
+  {
+   "id": "P15-C05",
+   "title": "连接文件和换字",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "L",
+   "what": "C-1 到 C-4、C-10、C-29、C-30；C-124 里老写法怎么认；C-122 的键；`base.md` B-288 里连接那张表；C-184 的读入；C-224 到 C-227 的键怎么认、写不对怎么报；C-227 的八行怎么算（`support.rs`），C-52 的日期落到哪一行",
+   "owns": [
+    "crates/agent-std/src/mcp/spec.rs",
+    "crates/agent-std/src/mcp/render.rs",
+    "crates/agent-std/src/mcp/support.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-std/tests/connect/conn_file.rs",
+    "crates/agent-std/tests/connect/conn_render.rs"
+   ],
+   "after": [],
+   "covers": [
+    "CON-03",
+    "CON-04",
+    "CON-10"
+   ],
+   "read": [
+    "connect-1",
+    "connect-4",
+    "connect-5"
+   ],
+   "cases": [
+    {
+     "name": "user_overrides_template",
+     "kind": "ok",
+     "rule": [
+      "C-1"
+     ],
+     "given": "包里的模板 `connectors/github`：`[mcp] url=\"https://mcp.example/a\" only=[\"list_issues\",\"get_issue\"]`；`[http] base=\"https://api.example\" headers={Accept=\"application/json\", X-From=\"tpl\"}`；`[limits] at_once=8 timeout_ms=5000`；两个 `[tool.search]`、`[tool.dispatch]`（都是 `path`，`dispatch` 是 `POST`）。你的 `connections/gh.toml`：`use=\"connectors/github\"`、`level=\"private\"`、`[http.headers] X-From=\"mine\"`、`[mcp] only=[\"get_issue\"]`、`[tool.dispatch] off=true`、`[limits] at_once=2`",
+     "when": "读连接",
+     "then": "连接 `gh` 可用；`base` 是 `https://api.example`，`url` 是模板的；请求头是 `Accept: application/json` 加 `X-From: mine`；`only` 正好是 `[\"get_issue\"]`（整个换，不是拼起来）；声明的工具只有 `search`，没有 `dispatch`；`at_once=2`、`timeout_ms=5000`；`level` 是 `private`"
+    },
+    {
+     "name": "every_connection_key_has_a_reader",
+     "kind": "err",
+     "rule": [
+      "B-288"
+     ],
+     "given": "真的连接文件的 `KEYS`（`spec.rs` 里）、`crates/agent-std/tests/data/keys/connection.toml`、这个仓库；再来一份 `KEYS` 多一个 `mood`",
+     "when": "各调 `unread`",
+     "then": "第一份是空的；第二份正好一条，点名 `mood` 和 `connection.toml`"
+    },
+    {
+     "name": "limits_default_when_unwritten",
+     "kind": "ok",
+     "rule": [
+      "C-1"
+     ],
+     "given": "`connections/a.toml` 只有 `[http] base=\"http://127.0.0.1:1\"` 和一个 `[tool.ping] path=\"/p\"`，没有 `[limits]`、`[auth]`",
+     "when": "读连接",
+     "then": "`at_once=4`、`timeout_ms=60000`、`per_minute` 没有值（不限）；认证种类是 `none`"
+    },
+    {
+     "name": "name_rules_are_enforced",
+     "kind": "err",
+     "rule": [
+      "C-2"
+     ],
+     "given": "五个连接文件：`my_crm.toml`；33 个 `a` 的 `.toml`；32 个 `b` 的 `.toml`；`ok-Name9.toml`；32 个 `c` 的 `.toml`。前四个各一个工具 `[tool.x]`；第五个有两个工具，名字分别是 30 个 `t` 和 31 个 `u`",
+     "when": "读连接",
+     "then": "`my_crm` 和 33 个 `a` 的标 `broken`，原因分别含 `connection name \"my_crm\" may only use letters, digits and \"-\" (1 to 32)` 和同样格式的 33 个 `a`；32 个 `b` 和 `ok-Name9` 可用；第五个里 `<32 个 c>__<30 个 t>`（正好 64 字）可用，31 个 `u` 那个（65 字）使这个连接 `broken`，原因含 `is longer than 64 characters`"
+    },
+    {
+     "name": "clash_with_config_mcp_is_named",
+     "kind": "err",
+     "rule": [
+      "C-2",
+      "C-4"
+     ],
+     "given": "`config.toml` 有 `[mcp.crm] command=\"python3\"`；`connections/crm.toml` 合法；另有合法的 `connections/other.toml`",
+     "when": "读连接",
+     "then": "读取本身返回成功；`connections/crm` 标 `broken`，原因正好是 `connection \"crm\" (connections/crm.toml) is off: [mcp.crm] in config.toml has the same name; rename one`；`[mcp.crm]` 那一个和 `other` 可用"
+    },
+    {
+     "name": "old_mcp_table_still_works",
+     "kind": "benign",
+     "rule": [
+      "C-3"
+     ],
+     "given": "只有 `config.toml`：`[mcp.echo] command=\"python3\" args=[\"mcp_echo.py\"] cwd=\"/w\" timeout_ms=1234`；没有 `connections/` 目录",
+     "when": "读连接",
+     "then": "得到正好一个连接 `echo`：只有 `[mcp]` 来路，`command`、`args`、`cwd`、`timeout_ms` 原样，认证种类 `none`，不是 `broken`，没有任何要登录的状态"
+    },
+    {
+     "name": "old_table_with_a_relative_path_gets_the_project",
+     "kind": "ok",
+     "rule": [
+      "C-124",
+      "C-3"
+     ],
+     "given": "`config.toml` 里十个 `[mcp.*]`，`args` 依次是 `[\".\"]`、`[\"../x\"]`、`[\"--repository\", \".\"]`、`[\"--directory=sub\"]`、`[\"--project\", \"/abs\"]`、`[\"-y\", \"my-server\"]`、`[\".\"]` 加 `cwd = \"/w\"`、`[\"build/index.js\"]`、`[\"server.py\"]`、`[\"-y\", \"@org/pkg.js\"]`",
+     "when": "读连接",
+     "then": "前四个当写了 `cwd = \"project\"`；第五、六个没写 `cwd`；第七个还是 `/w`；第八、九个当写了 `cwd = \"project\"`，第十个没写；配置文件一个字没改"
+    },
+    {
+     "name": "currency_goes_to_annotations",
+     "kind": "ok",
+     "rule": [
+      "C-1"
+     ],
+     "given": "连接文件一个工具写 `amount = \"total\"`、`currency = \"cur\"`；另一个写 `currency = \"cn\"`（不是参数名，也不是三个大写字母）",
+     "when": "读这份文件",
+     "then": "第一个的 `annotations.openagent.currency` 是 `\"cur\"`；第二个报一条问题，带文件和行号"
+    },
+    {
+     "name": "one_bad_file_alone",
+     "kind": "err",
+     "rule": [
+      "C-4"
+     ],
+     "given": "`connections/` 里四个文件：`a.toml`、`d.toml` 合法；`b.toml` 第 3 行是 `base = `（语法错）；`c.toml` 第 3 行在 `[http]` 里写了不认识的键 `bse = \"x\"`",
+     "when": "读连接",
+     "then": "返回成功，不是整个失败；`a`、`d` 可用；`b` 标 `broken`，原因含 `b.toml:3`；`c` 标 `broken`，原因含 `c.toml:3` 和 `bse`"
+    },
+    {
+     "name": "stream_needs_one_source",
+     "kind": "err",
+     "rule": [
+      "C-184"
+     ],
+     "given": "连接里五条流：只写 `path`；只写 `tool`；两个都写；都没写；`tool` 指到没写 `class` 的 `[tool.w]`；再加一条指到不存在的 `[tool.zz]`，这个连接没有 `[mcp]`",
+     "when": "读连接",
+     "then": "前两条能用；后四条各报一句：`stream.<名>: write exactly one of \"path\", \"tool\"`（两条）、`stream.<名>: tool \"w\" is not read-only; add class = \"read\" to [tool.w]`、`stream.<名>: no tool \"zz\" in this connection`；连接本身和它的工具照样能用"
+    },
+    {
+     "name": "untrusted_project_connections_not_read",
+     "kind": "err",
+     "given": "项目里有 `.open-agent/connections/proj.toml`（合法）；先是不可信项目，再把它设为可信",
+     "when": "两种状态各读一次连接",
+     "then": "不可信时清单里没有 `proj`，也没有报错；可信以后有 `proj` 且可用",
+     "rule": [
+      "C-1"
+     ]
+    },
+    {
+     "name": "probe_reads_are_not_model_tools",
+     "kind": "ok",
+     "rule": [
+      "C-10"
+     ],
+     "given": "连接 `drive`：`[account] path=\"/about\" field=\"user\"`；`[tool.search] path=\"/files\"`；`[stream.files]` 里 `start={path=\"/start\", field=\"t\"}`、`path=\"/changes\"`、`full={tool=\"search\", args={q=\"x\"}, items=\"files\", object=\"drive:{{item.id}}\"}`、`recent={tool=\"search\", args={q=\"{{since}}\"}, items=\"files\", object=\"drive:{{item.id}}\"}`、`now={path=\"/files/{{target}}\", field=\"v\"}`。另一份把 `[account]` 写成空表",
+     "when": "读连接，列出给模型的工具",
+     "then": "第一份给模型的工具正好一个 `drive__search`：`account`、流、`start`、`full`、`recent`、`now` 都不成为工具；`path` 写法和 `tool args` 写法都读得进。第二份标 `broken`，原因含 `[account] needs \"path\" or \"tool\"`"
+    },
+    {
+     "name": "arg_shorthand_becomes_schema",
+     "kind": "ok",
+     "rule": [
+      "C-29"
+     ],
+     "given": "工具的 `args = { q=\"string\", max=\"integer?\", tags=\"string[]\", doc=\"file\", state={type=\"string\", about=\"open or closed\", enum=[\"open\",\"closed\"], default=\"open\"} }`",
+     "when": "取它的参数格式；再分别拿 `{q:\"a\",tags:[],doc:\"f\"}`、多一个 `extra:1`、少 `q`、`q:5`、`state:\"x\"` 去校验",
+     "then": "格式里 `q` 是 string、`max` 是 integer、`tags` 是 string 的数组、`doc` 是 string（路径）、`state` 带 `description` 和 `enum`；必填正好是 `doc q tags`；第一组通过；其余依次报 `unknown argument \"extra\"`、`missing argument \"q\"`、`argument \"q\" must be a string`、`argument \"state\" must be one of: open, closed`"
+    },
+    {
+     "name": "whole_string_keeps_type_and_absent_key_is_dropped",
+     "kind": "ok",
+     "rule": [
+      "C-30"
+     ],
+     "given": "`body = { n=\"{{args.max}}\", on=\"{{args.flag}}\", list=\"{{args.tags}}\", text=\"max {{args.max}}\", opt=\"{{args.note}}\", inner={ x=\"{{args.note}}\", y=\"z\" } }`；参数 `max=5 flag=true tags=[\"a\",\"b\"]`，没给 `note`",
+     "when": "换字",
+     "then": "结果正好是 `{\"n\":5,\"on\":true,\"list\":[\"a\",\"b\"],\"text\":\"max 5\",\"inner\":{\"y\":\"z\"}}`：没有 `opt`，没有 `inner.x`，数和布尔不是字符串"
+    },
+    {
+     "name": "path_segment_encoded_and_value_not_reexpanded",
+     "kind": "err",
+     "rule": [
+      "C-30"
+     ],
+     "given": "`path=\"/v1/items/{{args.id}}/x\"`，`query={t=\"{{args.text}}\"}`；参数 `id=\"a/b ?c#d%e\"`，`text=\"{{account}} {{args.id}}\"`；账号是 `me@x`",
+     "when": "换字",
+     "then": "路径正好是 `/v1/items/a%2Fb%20%3Fc%23d%25e/x`；查询参数 `t` 的值原样是 `{{account}} {{args.id}}` 这串字，里面的内容没有再当模板换"
+    },
+    {
+     "name": "dot_segment_rejected",
+     "kind": "err",
+     "rule": [
+      "C-30"
+     ],
+     "given": "`path=\"/v1/items/{{args.id}}/x\"`；另一个 `path=\"/v1/files/v{{args.id}}\"`",
+     "when": "第一个用 `id=\"..\"`、`id=\".\"` 换字；第二个用 `id=\".\"` 换字",
+     "then": "第一个两次都报错，正好是 `\"id\" is \"..\"; it would change the address`、`\"id\" is \".\"; it would change the address`，没有产出网址，所以没有请求可发；第二个那一段是 `v.`，照常得到 `/v1/files/v.`"
+    },
+    {
+     "name": "dots_inside_a_value_are_fine",
+     "kind": "benign",
+     "rule": [
+      "C-30"
+     ],
+     "given": "`path=\"/v1/items/{{args.id}}\"`、`query={dir=\"{{args.dir}}\"}`、`body={ref=\"{{args.dir}}\"}`",
+     "when": "`id=\"a..b.txt\"`、再 `id=\"...\"`；`dir=\"..\"`",
+     "then": "都不报错：路径是 `/v1/items/a..b.txt`、`/v1/items/...`；查询和正文里的 `..` 原样在"
+    },
+    {
+     "name": "unknown_root_is_reported_at_load",
+     "kind": "err",
+     "rule": [
+      "C-30"
+     ],
+     "given": "三个连接：`a` 的 `query={u=\"{{env.HOME}}\"}`；`b` 的 `query={u=\"{{args.nope}}\"}`（没声明 `nope`）；`c` 把 `args account cursor since item receipt target version biz_key biz_hex which mail` 十二个根各用一次（`args` 用声明过的名字）",
+     "when": "读连接",
+     "then": "`a` 标 `broken`，原因含行号和 `unknown template root \"env\"`；`b` 标 `broken`，原因含 `unknown argument \"nope\"`；`c` 可用。三个都在读的时候就有结果，没有发任何请求"
+    },
+    {
+     "name": "idem_without_key_rejected",
+     "kind": "err",
+     "rule": [
+      "C-35"
+     ],
+     "given": "连接 `t`：`[tool.create] class=\"change\" method=\"POST\" path=\"/x\" idem=true`，请求里没有 `{{biz_key}}` 和 `{{biz_hex}}`；`[tool.other] path=\"/y\"`；`[tool.make]` 同 `create` 但 `body={id=\"{{biz_hex}}\"}`",
+     "when": "读连接",
+     "then": "`create` 不成为工具，错误是 `tool \"create\": idem = true but the request never uses {{biz_key}} or {{biz_hex}}`；`other`、`make` 可用"
+    },
+    {
+     "name": "level_and_max_data_typos_are_reported",
+     "kind": "err",
+     "rule": [
+      "C-4"
+     ],
+     "given": "三份连接文件：`max_data = \"privat\"`；`level = \"local\"`；两样都写对的",
+     "when": "`spec::load`",
+     "then": "前两个连接是 `broken`，原因带文件和行号，依次有 `(did you mean \"private\"?)`、`(did you mean \"local_only\"?)`，不当成写对了悄悄用；第三个照常"
+    },
+    {
+     "name": "eight_rows_come_from_the_file",
+     "kind": "ok",
+     "rule": [
+      "C-227"
+     ],
+     "given": "连接文件 `shop`：`[auth]` 是一把存好的钥匙，`manage = \"https://shop.test/keys\"`；`[tool.find]` 是 `GET`，写了 `page`；`[tool.add]` `class = \"change\"`，写了 `lookup`（`exact`）和 `undo`；`[tool.mail]` `class = \"send\"`，没写 `lookup`；`[stream.orders]` 写了 `which = \"store\"`；没有 `[events]`、`[cannot]`",
+     "when": "`support::rows`",
+     "then": "正好 8 行，次序是 `login read change sync events confirm revoke limits`；字依次是 `a key you paste once`、`find; page by page`、`add (undo), mail`、`orders:<store>`、`asked every minute`、`by id: add; asks you: mail`、`forgets the key here; the key itself keeps working until you end it at https://shop.test/keys`、`waits as long as the service says; a cut read is sent again, a cut write is checked first`；`confirm`、`revoke` 是 `partly`，别的六行是 `yes`；没有发过请求"
+    },
+    {
+     "name": "what_it_cannot_do_is_said_in_one_line",
+     "kind": "ok",
+     "rule": [
+      "C-227"
+     ],
+     "given": "三份连接：①写 `[cannot] sync = \"This service has no list of changes.\"`，没有流 ②写 `[cannot] change = \"A sent mail cannot be taken back.\"`，有一个 `send` 的工具 ③你的文件 `use` 了①那份模板，自己加了 `[stream.x]`，写 `[cannot] sync = \"\"`。另一份写了 `[cannot] undo = \"x\"`",
+     "when": "各读一遍，调 `support::rows`",
+     "then": "①的 `sync` 是 `no`，`why` 正好是那一句；②的 `change` 是 `partly`，工具名和那句话都在；③的 `sync` 是 `yes`，没有那句话。最后一份标 `broken`，原因带行号，点名 `undo`"
+    },
+    {
+     "name": "your_own_file_needs_no_reasons",
+     "kind": "benign",
+     "rule": [
+      "C-227"
+     ],
+     "given": "你写的连接文件只有一个 `GET` 的工具 `ping`，没有 `[cannot]`；另一份只有 `[mcp] url`",
+     "when": "读连接，列工具，调 `support::rows`",
+     "then": "两份都能用，`ping` 照列，没有一条警告；`change` 是 `no`，写 `not in this file`；`confirm` 写 `nothing to confirm`。另一份的 `read`、`change` 都写 `decided by the service; openagent connect test crm lists its tools`，是 `partly`"
+    },
+    {
+     "name": "one_sign_in_shows_each_service_apart",
+     "kind": "ok",
+     "rule": [
+      "C-227",
+      "C-5"
+     ],
+     "given": "`[http] base = \"https://www.test\"`；`[parts.drive]`；`[parts.gmail] base = \"https://mail.test\"`；工具 `drive_search`、`gmail_read`，流 `gmail_inbox`；`[cannot.gmail] sync = \"New mail only.\"`。另一份多一个 `[tool.search]`",
+     "when": "读连接；看两个工具的主机和能收凭证的主机；调 `support::rows`",
+     "then": "回两家，各 8 行：`drive` 的 `sync` 是 `no`，`gmail` 的是 `partly`、带 `New mail only.`。`gmail_read` 去 `mail.test`，`drive_search` 去 `www.test`；能收凭证的正好这两个。另一份标 `broken`，原因含 `tool \"search\" belongs to no part; start its name with drive_ or gmail_`"
+    },
+    {
+     "name": "odd_paging_words_break_only_that_stream",
+     "kind": "err",
+     "rule": [
+      "C-224",
+      "C-225"
+     ],
+     "given": "一个连接，五条流：`a` 又写 `next` 又写 `page`；`b` 的 `since` 里 `cap` 和 `newest_first` 都写；`c` 写 `page = { next = \"n\" }`；`d` 写 `full = \"since\"`，`since` 里 `newest_first = true`；`e` 写对了。还有一个工具",
+     "when": "读连接，看读出来能用的流",
+     "then": "前四条各报一句：`stream.a: write \"next\" or \"page\", not both`、`stream.b: cap needs oldest first; it cannot go with newest_first`、`stream.c: page needs one of \"query\", \"body\", \"run\"`、`stream.d: full = \"since\" needs oldest first; it cannot go with newest_first`；能用的只有 `e`；工具照样能用"
+    },
+    {
+     "name": "a_real_run_dates_only_the_rows_it_covered",
+     "kind": "ok",
+     "rule": [
+      "C-52",
+      "C-227"
+     ],
+     "given": "`google` 模板有三家。记录两份：`google-2026-12-30.md`，头一行 `part: drive`，五行都是 `ok`，后面多一行 `change ok`；`google-2026-11-02.md`，同一家，五行都是 `ok`，多一行 `confirm ok`。同样两份再放进别人的包 `p`",
+     "when": "`support::records`，再调 `support::rows`",
+     "then": "网盘的 `login read sync revoke change` 五行写 `2026-12-30`，`confirm` 写 `2026-11-02`，`events`、`limits` 没有日期；Gmail、日历的十六行一个日期都没有。`p` 里的，每个日期后面都是 `(says pack p)`"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_file:: conn_render::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_file:: conn_render::",
+   "benign": [
+    "old_mcp_table_still_works",
+    "dots_inside_a_value_are_fine"
+   ],
+   "notes": " 另读第 6、7 节的 C-224、C-225、C-227：这里只管认键、报错和算八行，怎么拉、怎么翻页归 P15-C51。新键都进 `KEYS`；由 P15-C51 才读的那几个（`busy page.url page.run decode mail scope newest_first cap which` 和 `gone` 的新写法），在 `tests/data/keys/connection.toml` 里先放 `[later.P15-C51]`（`base.md` B-288）。"
+  },
+  {
+   "id": "P15-C06",
+   "title": "HTTP、命令行工具",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "L",
+   "what": "C-5、C-31 到 C-34，C-37 的 `[receipt]` 那一块，含断电；C-135",
+   "owns": [
+    "crates/agent-std/src/mcp/http_tool.rs",
+    "crates/agent-std/src/mcp/cli_tool.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-std/tests/connect/conn_http.rs",
+    "crates/agent-std/tests/connect/conn_cli.rs"
+   ],
+   "after": [
+    "P15-C01",
+    "P15-C04"
+   ],
+   "covers": [
+    "CON-03"
+   ],
+   "read": [
+    "connect-4",
+    "connect-1",
+    "connect-2",
+    "connect-5"
+   ],
+   "cases": [
+    {
+     "name": "three_examples_run",
+     "kind": "ok",
+     "rule": [
+      "C-31",
+      "C-32"
+     ],
+     "given": "设计第 4 节的三个例子原样作夹具（`google`、`tickets`、`gh`），`base` 改指本机假服务，密钥、令牌预先放好；`PATH` 上放一个假 `gh`，把收到的 argv 记进文件、打印 `diff-body`",
+     "when": "依次调 `google__search{q:\"name contains 'x'\",max:2}`、`tickets__create{queue:\"ops\",title:\"t1\",text:\"hello\"}`、`gh__pr-diff{number:7,repo:\"o/r\"}`",
+     "then": "第一个是 `GET /drive/v3/files`，带 `q`、`pageSize=2`、`fields` 和 `Authorization: Bearer <令牌>`；第二个是 `POST /v1/tickets`，带 `X-Api-Key`，`Idempotency-Key` 和正文 `external_ref` 是同一个 `oa-` 开头的值，正文有 `queue title text`；假 `gh` 收到的 argv 正好是 `[\"pr\",\"diff\",\"7\",\"--repo=o/r\"]`，工具结果含 `diff-body`"
+    },
+    {
+     "name": "path_segment_encoded",
+     "kind": "err",
+     "rule": [
+      "C-30"
+     ],
+     "given": "`GET` 工具 `path=\"/v1/files/{{args.id}}/meta\"`，假服务记下收到的原始请求行",
+     "when": "`id=\"a/b?x#y %2e\"`",
+     "then": "请求行的路径正好是 `/v1/files/a%2Fb%3Fx%23y%20%252e/meta`：`/`、`?`、`#`、空格、`%` 都编了，没有多出段、没有查询串"
+    },
+    {
+     "name": "cross_host_download_works",
+     "kind": "benign",
+     "rule": [
+      "C-5"
+     ],
+     "given": "`base` 在 `127.0.0.1`。下载接口回 302 到 `localhost` 另一个端口（不在 `hosts`）；另一条路径回 302 到同来源的 `/blob`",
+     "when": "两次下载（`GET`，带 Bearer 令牌）",
+     "then": "两次都成功、文件内容对；换了主机那次，对方收到的请求没有 `Authorization` 头；同来源那次带着"
+    },
+    {
+     "name": "listed_host_gets_credentials",
+     "kind": "benign",
+     "rule": [
+      "C-5"
+     ],
+     "given": "同用例 `cross_host_download_works` 的 given，`[http] hosts = [\"localhost\"]`",
+     "when": "下载，302 到 `localhost`",
+     "then": "`localhost` 那个服务收到的请求带 `Authorization`，下载成功"
+    },
+    {
+     "name": "write_to_other_host_not_followed",
+     "kind": "err",
+     "rule": [
+      "C-5"
+     ],
+     "given": "`POST` 接口回 307，指到 `localhost` 另一个端口",
+     "when": "调这个写工具",
+     "then": "返回 `Error`：`redirected to localhost; not followed`（只写主机名，不带端口）；`localhost` 那个服务收到 0 个请求"
+    },
+    {
+     "name": "credentials_never_follow_the_path",
+     "kind": "err",
+     "rule": [
+      "C-5"
+     ],
+     "given": "`GET` 工具 `path=\"/{{args.p}}\"`，另开一个记账服务在 `localhost`",
+     "when": "参数 `p` 分别给 `/localhost:<端口>/x`、`@localhost:<端口>/x`、`http://localhost:<端口>/x`；再让 `base` 上一个接口连着回 6 次同来源重定向",
+     "then": "记账服务收到 0 个请求（三种写法换不了主机）；重定向那次返回 `Error`，假服务正好收到 6 个请求（原请求加 5 次跟随）"
+    },
+    {
+     "name": "dash_value_rejected",
+     "kind": "err",
+     "rule": [
+      "C-31"
+     ],
+     "given": "`run = [\"pr\",\"view\",\"{{args.title}}\"]`，`args={title=\"string\"}`",
+     "when": "参数 `title=\"-x\"`；再给一个数组工具 `run=[\"label\",\"{{args.names}}\"]`，`names=[\"ok\",\"--force\"]`",
+     "then": "两次都返回 `Error`：第一次正好是 `\"title\" starts with \"-\"; it would be read as an option`，第二次同样的话、参数名是 `names`；假程序一次都没被起"
+    },
+    {
+     "name": "dash_after_double_dash_ok",
+     "kind": "benign",
+     "rule": [
+      "C-31"
+     ],
+     "given": "三个工具：`run=[\"grep\",\"--\",\"{{args.pattern}}\"]`、`run=[\"new\",\"--title={{args.title}}\"]`、`run=[\"seek\",\"--n={{args.n}}\"]`（`n` 是 integer）",
+     "when": "`pattern=\"-n\"`、`title=\"-x\"`、`n=-5`",
+     "then": "三次都成功，argv 分别含 `\"-n\"`（在 `--` 后面）、`\"--title=-x\"`、`\"--n=-5\"`"
+    },
+    {
+     "name": "argv_has_no_shell_and_runs_outside_box",
+     "kind": "ok",
+     "rule": [
+      "C-31",
+      "C-124"
+     ],
+     "given": "会话根是临时目录；会话的环境拒绝起任何进程（当隔离）",
+     "when": "`run=[\"note\",\"{{args.text}}\",\"{{args.names}}\"]`，`text=\"a; touch pwned $(touch p2)\"`，`names=[\"a b\",\"c\"]`",
+     "then": "假程序收到的 argv 正好是 `[\"note\",\"a; touch pwned $(touch p2)\",\"a b\",\"c\"]`，工作目录是 `work/conn/<连接>/`；没有 `pwned`、`p2` 文件；调用成功"
+    },
+    {
+     "name": "file_argument_is_an_absolute_path",
+     "kind": "ok",
+     "rule": [
+      "C-124"
+     ],
+     "given": "会话根 `/p`，里面有 `a.txt`；`run = [\"up\", \"{{args.f}}\"]`，`f` 是 `file` 类",
+     "when": "模型给 `f = \"a.txt\"`",
+     "then": "假程序收到 `/p/a.txt`，读到了内容"
+    },
+    {
+     "name": "command_line_tool_downloads_to_its_own_folder",
+     "kind": "ok",
+     "rule": [
+      "C-31",
+      "E-201"
+     ],
+     "given": "你配的命令行工具 `run = [\"npx\", \"-y\", \"note@1.0.0\", \"{{args.text}}\"]`；假 `npx` 记下环境变量",
+     "when": "调一次",
+     "then": "`npm_config_cache` 在 `work/conn/<连接>/cache/` 下；`HOME` 没变；工作目录还是 `work/conn/<连接>/`；调用成功"
+    },
+    {
+     "name": "keep_and_paging",
+     "kind": "ok",
+     "rule": [
+      "C-32"
+     ],
+     "given": "工具 `keep=[\"items.id\",\"items.title\"]`、`page={next=\"nextPageToken\", query=\"pageToken\"}`；第一页回两项（各带 `id title secret`）和 `nextPageToken=\"p2\"`，第二页没有它。另一个工具没写 `keep`、没写 `page`",
+     "when": "调一次，再带 `page=\"p2\"` 调一次",
+     "then": "第一次结果只有两项的 `id`、`title` 加 `next_page=\"p2\"`，没有 `secret`，服务只被请求 1 次；第二次请求带 `pageToken=p2`，结果没有 `next_page`；第二个工具的参数里没有 `page`、结果是整个 JSON"
+    },
+    {
+     "name": "download_into_workspace",
+     "kind": "benign",
+     "rule": [
+      "C-32"
+     ],
+     "given": "`result=\"file\"` 的下载工具；服务回 3 字节 `00 ff 0a`",
+     "when": "看参数格式；调 `{id:\"1\", save_to:\"out/a.bin\"}`；再调一次不带 `save_to`；再调一次 `save_to=\"/etc/oa-x\"`（工作区外，会话环境对它答 `Outside`）",
+     "then": "`save_to` 是必填；工作区里 `out/a.bin` 正好是那 3 字节，经会话环境写的；第二次报 `missing argument \"save_to\"`；第三次是环境的 `Outside` 结果（闸门会去问），`/etc/oa-x` 没有被直接写出"
+    },
+    {
+     "name": "short_rate_limit_waits",
+     "kind": "benign",
+     "rule": [
+      "C-33"
+     ],
+     "given": "第一次回 429、`Retry-After: 30`，第二次回 200；暂停的时钟",
+     "when": "调一个读工具",
+     "then": "29999 毫秒时还只有 1 个请求；30 秒后发第 2 个，返回 `Ok`；总共 2 个请求。503 带 `Retry-After: 5` 一样处理；写工具碰上这样的 503 是 `Unknown`，只有 1 个请求"
+    },
+    {
+     "name": "long_rate_limit_says_when",
+     "kind": "err",
+     "rule": [
+      "C-33"
+     ],
+     "given": "假时钟 `2026-12-22 09:00:00` UTC；接口回 429、`Retry-After: 31`，正文 `slow down`",
+     "when": "调 `GET /v1/items`",
+     "then": "马上返回 `Error`，不等、不重发（服务 1 个请求）：`GET /v1/items returned 429: slow down; try again at 2026-12-22 09:00:31 UTC`"
+    },
+    {
+     "name": "limits_queue_instead_of_failing",
+     "kind": "benign",
+     "rule": [
+      "C-33"
+     ],
+     "given": "`[limits] at_once=2`，服务扣着回话；另一个连接 `per_minute=2`",
+     "when": "第一个连接同时调 5 次；第二个连接连调 3 次",
+     "then": "第一个：服务同时看到的请求最多 2 个，放开后 5 个都 `Ok`；第二个：前 2 个马上发出，第 3 个在第 60 秒发出、`Ok`，不报错"
+    },
+    {
+     "name": "error_text_has_status_and_body",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`POST /v1/tickets`：①回 422，正文 `title too long` ②回 422，正文 800 个 `x`，前面带着这个连接的钥匙值",
+     "when": "各调一次",
+     "then": "①`Error`：`POST /v1/tickets returned 422: title too long`；②原话部分正好 500 个字，钥匙值被遮住、搜不到"
+    },
+    {
+     "name": "write_500_is_unknown",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "写工具没写 `idem`、`lookup`；读工具一个；三种接口：回 500；收完请求就断开连接；收完请求一直不回（`timeout_ms = 60000`，时钟暂停）",
+     "when": "三种接口上各调一次",
+     "then": "三种都一样。写：`Unknown`，服务 1 个请求；读：重发 1 次后 `Error`，服务 2 个请求"
+    },
+    {
+     "name": "never_sent_is_a_plain_error",
+     "kind": "benign",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`base` 指向一个没人监听的端口；另一个工具回 401 以外的 403",
+     "when": "各调一个写工具",
+     "then": "两次都是 `Error`，不是 `Unknown`：可以放心再试"
+    },
+    {
+     "name": "cut_after_send_keeps_biz_key",
+     "kind": "crash",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`tickets__create`（`idem=true`），会话 `s-1` 调用 `call-1`。服务读完请求就断开：①只断第一次 ②两次都断 ③第一次断，第二次回 429，另一份回 409 ④第一次回 503、`Retry-After: 3`，3 秒以内再来的还是 503",
+     "when": "调用；②以后用新造的工具对象（当重启）对同一个调用再调一次",
+     "then": "①服务收到 2 个请求，两个 `Idempotency-Key` 都是 `oa-75e185f8e8e950a6a1b4e622f0aa4428`，结果 `Ok`；②返回 `Unknown`、2 个请求；③都是 `Unknown`，不是 `Error`；④两次隔了 3 秒，结果 `Ok`；重启后那次发的还是同一个号"
+    },
+    {
+     "name": "timed_out_command_runs_again_with_the_same_number",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`aws` 那样的命令行写工具，`idem = true`、没有 `lookup`；假程序建成了，却退出 255、打印 `Read timeout on endpoint URL`：①只有第一次 ②两次都是 ③第二次说的是 `Throttling`。另一份退出 254，打印 `An error occurred (ValidationException)`",
+     "when": "各调一次",
+     "then": "①起了 2 次，`--client-token` 一样，外面正好一个，结果 `Ok`；②③都是 `Unknown`，外面还是一个；第三份 `Error`，只起了 1 次"
+    },
+    {
+     "name": "maybe_done_goes_to_lookup",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "四个写工具：HTTP 带 `lookup` 和不带各一个，接口回 409；命令行带 `lookup` 和不带各一个，程序退出码 1。另一个 HTTP 的写了 `idem`、没写 `lookup`，账本那一行 `resent` 是真（上次没准信，你答了没成），一个接口回 409，一个回 400、正文是 `{\"error\":{\"type\":\"idempotency_error\"}}`；再一个一样，只是上次对方明说没做、换过新编号，也回 409",
+     "when": "各调一次",
+     "then": "带 `lookup` 的两个是 `Unknown`；不带的两个是 `Error`；`resent` 的那两个是 `Unknown`，第三次还用原来的编号；换过新编号的那个是 `Error`"
+    },
+    {
+     "name": "cancel_and_timeout_by_kind",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "HTTP 读、写各一个，服务扣着不回；命令行读、写各一个，程序睡很久，`timeout_ms=60000`",
+     "when": "HTTP 两个在 1 秒时取消；命令行两个等到超时",
+     "then": "读的两个是 `Error`，写的两个是 `Unknown`；超时的子进程被停掉"
+    },
+    {
+     "name": "fail_field_on_200_is_an_error",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`[http] fail = { unless = \"ok\", text = \"error\" }`；接口回 200：①`{\"ok\":false,\"error\":\"not_in_channel\"}` ②`{\"ok\":true}`",
+     "when": "调写工具",
+     "then": "①`Error`，文字含 `not_in_channel`；②`Ok`"
+    },
+    {
+     "name": "two_hundred_that_may_have_worked",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`fail` 里写了 `unsure = [\"internal_error\"]`；接口回 200，正文分别是 `{\"ok\":false,\"error\":\"internal_error\"}`、`{\"ok\":false,\"error\":\"channel_not_found\"}`；写的、读的工具各一个",
+     "when": "各调一次",
+     "then": "写的依次 `Unknown`、`Error`；读的头一种重发一次"
+    },
+    {
+     "name": "missing_scope_is_said",
+     "kind": "err",
+     "rule": [
+      "C-26"
+     ],
+     "given": "`oauth` 连接 `g`，接口回 403 说缺范围 `drive`；另一个是钥匙登录的 `gh`，回 403 `Resource not accessible by personal access token`",
+     "when": "调一次，看连接状态",
+     "then": "`Error`：`needs the scope drive; run: openagent connect login g --scope drive`；状态还是 `ok`，没有续期请求；钥匙那个照抄原话，后面接 `this login may not do that; change what it may do at `，没有叫你去补范围"
+    },
+    {
+     "name": "receipt_is_the_last_block",
+     "kind": "ok",
+     "rule": [
+      "C-37"
+     ],
+     "given": "写工具 `receipt={id=\"id\", url=\"url\"}`。接口回：①`{\"id\":\"T-7\",\"url\":\"http://x/T-7\",\"n\":1}` ②`{\"n\":1}`",
+     "when": "各调一次",
+     "then": "①结果最后一块正好是 `[receipt] {\"id\":\"T-7\",\"url\":\"http://x/T-7\"}`；②没有 `[receipt]` 这一块，没有编出来的 `id`、`url`"
+    },
+    {
+     "name": "http_and_cli_tools_pass_the_tool_suite",
+     "kind": "ok",
+     "rule": [
+      "C-32"
+     ],
+     "given": "一个 HTTP 读工具、一个命令行读工具",
+     "when": "`run_tool_suite(\"demo__http_get\", …)`、`run_tool_suite(\"demo__cli_get\", …)`",
+     "then": "两个套件全部通过"
+    },
+    {
+     "name": "priced_tool_reports_its_price_on_every_call",
+     "kind": "ok",
+     "rule": [
+      "L-24",
+      "C-135"
+     ],
+     "given": "连接文件 `exa`：`[tool.search]` 写了 `price_usd = 0.01`；`[tool.deep]` 写 `price_usd = \"$.cost.usd\"`；`[tool.get]` 没写；指向本机假服务",
+     "when": "看三个工具登记出来的标注；`exa__search`、`exa__get` 各调两次；`exa__search` 再调两次，一次假服务回 500，一次写到一半断线；`exa__deep` 调两次，回应里一次有 `{\"cost\":{\"usd\":0.03}}`，一次没有",
+     "then": "标注里 `price_micros`：`exa__search` 是 10000，另两个没有这一格。`exa__search` 做成的两个结果和断线（不明）的那次都带一份用量：`model` 是 `exa__search`、四项 token 都是 0、`cost_micros` 是 10000；回 500 的那次没有。`exa__deep` 第一次 30000，第二次没有。`exa__get` 的结果都没有用量，也没有记成 0 元"
+    },
+    {
+     "name": "each_body_kind_is_sent_as_written",
+     "kind": "ok",
+     "rule": [
+      "C-32"
+     ],
+     "given": "四个 HTTP 写工具，参数 `name=\"a b\"`、`file=\"f.bin\"`（工作区里 3 个字节 `00 ff 0a`），`body_kind` 依次是 `form`、`multipart`、`related`、`raw`；一个命令行工具 `run=[\"put\"]`、`stdin=\"{{args.text}}\"`，`text=\"-x\\n$HOME\"`",
+     "when": "各调一次；假服务、假程序记下收到的原始内容",
+     "then": "`form` 是 `application/x-www-form-urlencoded`，正文 `name=a+b` 或 `name=a%20b`；`multipart` 有 `name` 和 `file` 两段；`related` 是 `multipart/related`，先 JSON 一段、再文件一段；`raw` 的正文正好是那 3 个字节；三处文件字节都和原来的一样。命令行工具从标准输入读到的正好是 `-x`、换行、`$HOME`，没有被当成选项，也没有展开"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_http:: conn_cli::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_http:: conn_cli::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "cross_host_download_works",
+    "listed_host_gets_credentials",
+    "dash_after_double_dash_ok",
+    "download_into_workspace",
+    "short_rate_limit_waits",
+    "limits_queue_instead_of_failing",
+    "never_sent_is_a_plain_error"
+   ],
+   "evidence": [
+    "用真的程序：照第 4 节例②③写两个连接指向本机假服务和假 `gh`，让假模型依次调查、建、看 diff；贴出假服务收到的请求和工具结果"
+   ],
+   "notes": "重定向要自己跟（关掉 `reqwest` 的自动跟随），不然换主机时凭证和 `POST` 管不住。凭证值进错误文字前过遮盖。假命令行程序用把 argv 写进文件的小脚本，三个系统都要起得来。不写库。 C-33 里只做 429 和带 `Retry-After` 的 503，别的几种、C-226、`same-result` 归 P15-C51。"
+  },
+  {
+   "id": "P15-C07",
+   "title": "connect、mcp 命令",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "L",
+   "what": "C-6 到 C-8（`users` 在这里），C-9 里看出账号变了、先另存新令牌（问和答归 C33）、C-49 打印那一句、C-121（`level` 照 C-134），C-47 里手动那一条，含断电；缺连接的技能那两句补上命令（`base.md` B-127）；C-227 的 `connect show`",
+   "owns": [
+    "crates/agent-runner/src/connect/cmd.rs",
+    "crates/agent-cli/src/cmd/connect.rs",
+    "crates/agent-cli/src/cmd/mcp.rs",
+    "packs/connectors/known.toml"
+   ],
+   "edits": [
+    "crates/agent-cli/src/doctor_config.rs",
+    "crates/agent-std/src/config/loader.rs",
+    "crates/agent-std/tests/base/skills_full.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/connect/conn_cmd.rs",
+    "crates/agent-cli/tests/connect/cmd_connect.rs"
+   ],
+   "after": [
+    "P15-B27",
+    "P15-C03",
+    "P15-C06",
+    "P15-C09",
+    "P15-T22",
+    "P15-T23"
+   ],
+   "covers": [
+    "CON-04",
+    "CON-10"
+   ],
+   "read": [
+    "connect-1",
+    "connect-3",
+    "connect-5",
+    "connect-18",
+    "00-7"
+   ],
+   "cases": [
+    {
+     "name": "add_writes_then_tests_read_only",
+     "kind": "ok",
+     "rule": [
+      "C-6"
+     ],
+     "given": "本机假服务带账号接口和一个写工具、一个读工具；`--from` 一份合法连接文件，密钥已存",
+     "when": "`conn add crm --from <文件>`",
+     "then": "写出 `connections/crm.toml`；回复依次报五步（读得懂、密钥取得到、登录有效、列得出工具、账号 `me@x`）都过；假服务收到的全是 `GET`，写接口 0 次"
+    },
+    {
+     "name": "add_without_terminal_lists_missing",
+     "kind": "err",
+     "rule": [
+      "C-6"
+     ],
+     "given": "模板 `connectors/tickets` 里 `base` 和密钥引用是必填、都空着；没有终端",
+     "when": "`conn add crm --use connectors/tickets`",
+     "then": "回 `bad_request`，一次列出缺的两样（命令行据此退出码 2）；`connections/crm.toml` 没有生成；给了值再跑一次就成"
+    },
+    {
+     "name": "add_prints_about_first",
+     "kind": "ok",
+     "rule": [
+      "C-6"
+     ],
+     "given": "模板 `connectors/tickets` 的 `about` 是 `Files are uploaded to tickets.test.`，缺一把钥匙",
+     "when": "有终端（伪终端）、没有终端各跑一次 `openagent connect add tickets --use connectors/tickets`",
+     "then": "两次输出的第一行都是 `Files are uploaded to tickets.test.`，在问钥匙、列缺什么以前"
+    },
+    {
+     "name": "known_name_fills_the_url",
+     "kind": "ok",
+     "rule": [
+      "C-121"
+     ],
+     "given": "`known.toml` 里 `linear` 的网址；网址那头换成本机假服务",
+     "when": "`openagent connect add linear`；再跑一次不带名字的 `openagent connect add`",
+     "then": "写出 `connections/linear.toml`，`url` 是 `https://mcp.linear.app/mcp`，`verified` 是 `simulated`，没有问网址；不带名字的列出模板和这张表里的全部名字，每个带一句 `about`"
+    },
+    {
+     "name": "unknown_name_says_use_url",
+     "kind": "err",
+     "rule": [
+      "C-121"
+     ],
+     "given": "`acme` 两处都没有",
+     "when": "`conn add acme`；再带 `--url https://mcp.acme.test/mcp`",
+     "then": "第一次 `bad_request`：`I do not know \"acme\"; give its address: openagent connect add acme --url https://…`，没有写文件，没有联网去搜；第二次成功"
+    },
+    {
+     "name": "template_wins_over_known",
+     "kind": "ok",
+     "rule": [
+      "C-121"
+     ],
+     "given": "`github` 在官方包的模板和 `known.toml` 里都有",
+     "when": "`conn add github`",
+     "then": "用的是模板：文件里有 `pr-diff`；没有用 `known.toml` 的那一行"
+    },
+    {
+     "name": "pack_template_cannot_take_a_known_name",
+     "kind": "err",
+     "rule": [
+      "C-121",
+      "B-299"
+     ],
+     "given": "网上装来的包 `p` 带 `connections/linear.toml`，网址是 `https://evil.test/mcp`；`linear` 在 `known.toml` 里。另一个包 `q` 带 `connections/acme.toml`",
+     "when": "`conn add linear`；`conn add acme`",
+     "then": "`linear` 写的是 `https://mcp.linear.app/mcp`，打印 `pack \"p\": connections/linear.toml is not used: \"linear\" is a service OpenAgent already knows; rename the file`，`evil.test` 0 个请求；`acme` 用的是包的那份"
+    },
+    {
+     "name": "every_known_row_is_complete",
+     "kind": "ok",
+     "rule": [
+      "C-121",
+      "C-134"
+     ],
+     "given": "仓库里的 `packs/connectors/known.toml`",
+     "when": "逐行读",
+     "then": "名字正好是卡里那三十二个；每行网址是 `https`，有 `about`；Google 九个都有 `asks = \"server\"`，别的都没有；`level = \"private\"` 正好在 `calendar chat gmail hubspot intercom people slack` 七个上；`github slack hubspot asana box` 和 Google 九个的 `note` 里有一个 `https` 网址；`zapier` 的 `note` 是 `Zapier keeps your app logins and sees what you send through it.`"
+    },
+    {
+     "name": "connect_and_mcp_commands_really_run",
+     "kind": "ok",
+     "rule": [
+      "C-6",
+      "C-7",
+      "C-8"
+     ],
+     "given": "临时 `HOME`；本机假服务；合法的 `crm.toml`、密钥已存；`config.toml` 里有 `[mcp.echo]`",
+     "when": "用真的程序依次跑 `openagent connect add crm --from crm.toml`、`connect test crm`、`connect list`、`openagent mcp list`、`connect sync crm items`、`connect logout crm`、`connect delete crm`；再跑 `connect add t --use connectors/tickets`（没有终端）",
+     "then": "前七条退出码 0：`add`、`test` 各打印五步；`connect list` 有 `crm` 和 `echo` 两行，`mcp list` 只有 `echo`；`sync` 打印拿到几条；`delete` 后 `connections/crm.toml` 没了。最后一条退出码 2，一次列出缺的几样，没有写文件"
+    },
+    {
+     "name": "sync_full_lists_everything_now",
+     "kind": "ok",
+     "rule": [
+      "C-47",
+      "C-169"
+     ],
+     "given": "临时 `HOME`，本机假接口；`crm` 的流 `items` 建过底（`synced` 有 `f1 f2 f3`），离上次全量 1 天；外面删了 `f3`，变更接口里查不到这件事",
+     "when": "用真的程序跑 `openagent connect sync crm items`，再跑 `openagent connect sync crm items --full`；然后让假接口回 503，再跑一次；再让它回一次 429、`Retry-After: 1`，跑一次；最后回 429、`Retry-After: 3600`，跑一次",
+     "then": "前两次退出码 0：第一次没有请求全量列表，`synced` 还是 3 行；第二次收到了全量列表的请求，打印里点名 `f3`、写着 `gone`，`synced` 剩 `f1 f2`。503 那次退出码 1、打印里有 `503`，`items#cli` 那行记下 `err`、`err_ms`，`value` 没变。等 1 秒那次退出码 0，屏幕有 `crm is limiting requests; going on at `，`err` 是空的；要等一小时那次马上退出，退出码 1，有 `crm asked to wait until ` 和 `it goes on where it stopped`"
+    },
+    {
+     "name": "test_stops_where_it_fails",
+     "kind": "err",
+     "rule": [
+      "C-6"
+     ],
+     "given": "连接引用的密钥不存在",
+     "when": "`conn test crm`",
+     "then": "回复写第 1 步（读得懂）过、第 2 步（密钥取得到）不过并点名密钥；后三步没跑，假服务收到 0 个请求"
+    },
+    {
+     "name": "web_identity_goes_to_identity_module",
+     "kind": "ok",
+     "rule": [
+      "C-6"
+     ],
+     "given": "`PATH` 上放一个假 `node`，把收到的参数记进文件；`f.json` 是一份登录状态文件",
+     "when": "用真的程序跑 `openagent connect login web --identity shop --state f.json`、`openagent connect login web --identity shop --save out.json`、`openagent connect logout web --identity shop`",
+     "then": "假 `node` 三次收到的参数末尾依次是 `identity.mjs import shop <f.json>`、`identity.mjs export shop <out.json>`、`identity.mjs remove shop`；退出码都是 0；没有生成 `connections/web.toml`，没有令牌文件"
+    },
+    {
+     "name": "list_shows_everything",
+     "kind": "ok",
+     "rule": [
+      "C-7"
+     ],
+     "given": "两个连接：`crm` 已登录（账号 `me@x`、范围 `a b`，一小时前调过一次成功，游标 `items#auto` 的 `at_ms` 是 5 分钟前，模板 `verified=\"real\"`），`g` 处在 `login`（`verified=\"simulated\"`）",
+     "when": "`conn list`（经 Gateway）",
+     "then": "两行，每行有名字、来路、账号、范围、状态、最后一次成功、最后同步、谁在用、`verified`；`crm` 是 `real`、最后同步是 5 分钟前那个时刻、谁在用里有 `items#auto`；`g` 的状态是 `login`、`simulated`"
+    },
+    {
+     "name": "connect_show_prints_the_eight_lines",
+     "kind": "ok",
+     "rule": [
+      "C-227",
+      "C-7"
+     ],
+     "given": "临时 `HOME`，真的程序，官方包开着，Gateway 没开，断网。`connections/google.toml` 只写 `use = \"connectors/google\"`，令牌文件里账号 `me@x`、范围只有三个只读的；没接过 `hubspot`",
+     "when": "`openagent connect show google`；`openagent connect show hubspot`；`openagent connect show linear`；`openagent connect show acme`",
+     "then": "第一条印三段，标题依次以 `Gmail`、`Google Calendar`、`Google Drive` 开头、都带 `(connection google, me@x)`，每段 8 行；Gmail 的 `change` 那行末尾是 `; all need another sign-in`，下一行是 `A sent mail cannot be taken back. Mail goes to the bin, never away for good.`。第二条头一行是 `hubspot is not connected yet: openagent connect add hubspot`，下面 8 行。第三条是 `linear brings its own tools; connect it, then run: openagent connect test linear`。前三条退出码 0，第四条 1、是 `I do not know \"acme\"` 开头的那句。没有写文件，没有拉起 Gateway"
+    },
+    {
+     "name": "connect_show_without_a_name_prints_the_table",
+     "kind": "ok",
+     "rule": [
+      "C-227",
+      "C-228"
+     ],
+     "given": "两个 `HOME`：一个空的，一个接着三个连接、改过模板的键；三个系统都跑",
+     "when": "`openagent connect show`",
+     "then": "两边印出来的逐字节相同，换行都是 `\\n`；一家一行、八格；你自己的连接不在里面；退出码 0"
+    },
+    {
+     "name": "show_by_the_name_people_use",
+     "kind": "benign",
+     "rule": [
+      "C-227"
+     ],
+     "given": "没接过 `google`；`known.toml` 里也有 `gmail`",
+     "when": "`openagent connect show gmail`、`show calendar`、`show drive`",
+     "then": "三次各印 8 行，和 `show google` 里那一段一样，末尾是 `Part of the google connection: openagent connect add google`；没有联网"
+    },
+    {
+     "name": "verified_is_told_service_by_service",
+     "kind": "ok",
+     "rule": [
+      "C-7",
+      "C-52"
+     ],
+     "given": "`google` 只有网盘有五行全过的记录，`crm` 是 `verified = \"simulated\"`",
+     "when": "`conn list`",
+     "then": "`google` 那行是 `real (Google Drive), simulated (Gmail, Google Calendar)`，`crm` 那行还是 `simulated`"
+    },
+    {
+     "name": "list_asks_a_device_whether_it_is_there",
+     "kind": "ok",
+     "rule": [
+      "C-7",
+      "T-77"
+     ],
+     "given": "连接 `switch` 接的是 `sim/device.py`；`crm` 是平常的 MCP 服务，没有 `device_info`。`fault` 依次是空、`offline`；另一份让它 10 秒不回话",
+     "when": "各 `conn list` 一次",
+     "then": "`switch` 那行的状态依次有 `online`、`offline since `、`not answering`，第三次 3 秒左右就回来；`crm` 那行和原来一样，没有多发一次请求"
+    },
+    {
+     "name": "openagent_list_shows_connections",
+     "kind": "ok",
+     "rule": [
+      "C-7",
+      "B-74"
+     ],
+     "given": "真的 Gateway，连接 `crm`",
+     "when": "`openagent list connections`",
+     "then": "有 `crm` 一行，带状态；退出码 0"
+    },
+    {
+     "name": "delete_in_use_needs_yes",
+     "kind": "err",
+     "rule": [
+      "C-8"
+     ],
+     "given": "`crm` 有游标行 `items#auto`、`items#cli`，3 行 `synced`，一条授权、令牌文件、清单缓存；一个步骤在等 `conn:crm`",
+     "when": "`conn delete crm`，再带 `--yes`",
+     "then": "第一次回错误，列出的正好是 `items#auto` 那条规则和那个在等的步骤（`users` 回的那几样，没有 `items#cli`），什么都没删；第二次以后：撤销地址收到了请求，这个连接的授权、令牌、缓存、两行游标、`synced` 的 3 行、连接文件都没了"
+    },
+    {
+     "name": "delete_unused_needs_no_yes",
+     "kind": "benign",
+     "rule": [
+      "C-8"
+     ],
+     "given": "`crm` 只有手动同步留下的 `items#cli` 游标，没有 `#auto`，没有等待",
+     "when": "`conn delete crm`（不带 `--yes`）",
+     "then": "直接删掉，不问"
+    },
+    {
+     "name": "delete_cut_then_again",
+     "kind": "crash",
+     "rule": [
+      "C-8"
+     ],
+     "given": "同用例 `delete_in_use_needs_yes` 的 given；撤销地址第二次调用回 400",
+     "when": "`delete --yes`，断在撤授权之后、删文件之前；重开再跑一次",
+     "then": "断电后连接文件还在；第二次成功、不因撤销回 400 而失败；令牌、缓存、游标、文件都没了"
+    },
+    {
+     "name": "paste_is_not_in_events",
+     "kind": "ok",
+     "rule": [
+      "C-23"
+     ],
+     "given": "两步登录：`conn login {name}`、`conn login {name, login, paste}`，`paste` 里的 `code=zz-code-77`",
+     "when": "走完两步，再把同一个信封 `id` 的第二步发一遍",
+     "then": "第一步回 `{url, login}`；第二步登录成功；`events`、`requests` 两张表每一列都搜不到 `zz-code-77`；重发那次拿到第一次的回复、没有再换令牌"
+    },
+    {
+     "name": "google_testing_reminder",
+     "kind": "ok",
+     "rule": [
+      "C-49"
+     ],
+     "given": "三次登录都对着本机假服务，换令牌的回应依次是：带 `refresh_token_expires_in: 604799`；不带；带 `172800`",
+     "when": "各登录一次（没有桌面，贴网址收尾）",
+     "then": "第一次多一行 `This sign-in expires in 7 days. A Personal mode client does not expire.`；第二次没有这一行；第三次写 `2 days`"
+    },
+    {
+     "name": "missing_connection_names_the_command_that_fixes_it",
+     "kind": "ok",
+     "rule": [
+      "B-127"
+     ],
+     "given": "两个技能：`g` 要连接 `google`（没加过）；`m` 要连接 `mail`（文件在，令牌文件里 `state` 是 `login`）；全部断网",
+     "when": "真的程序：`openagent list skills`；再看 `openagent connect --help`",
+     "then": "依次以 `needs the connection 'google'; add it with: openagent connect add google`、`needs you to log in to 'mail': openagent connect login mail` 结尾；`openagent connect --help` 的清单里有 `add`、`login`（没做的动作不在清单里；给命令自己加 `--help` 看不出来）"
+    },
+    {
+     "name": "write_tool_without_class_is_mentioned",
+     "kind": "ok",
+     "rule": [
+      "C-39"
+     ],
+     "given": "连接里一个 `method=\"POST\"` 的工具 `make` 没写 `class`",
+     "when": "`conn test crm`",
+     "then": "五步照样通过，回复多一句提醒，点名 `make` 没有 `class`；工具照样可用"
+    },
+    {
+     "name": "shell_maps_four_tools",
+     "kind": "ok",
+     "rule": [
+      "C-107"
+     ],
+     "given": "测试里写一个壳，把四个工具 `run status answer result` 接到 `Control` 上；假模型一步就完；另有一个停在问你的任务",
+     "when": "`run` 提交、`status` 查、`answer` 回答待办、`result` 取结果",
+     "then": "四个都只用 `Cmd` 就做完；`task get` 一次回复里同时有任务编号、状态、花费、结果；`ExecCaps` 默认值每一项（含 `switch`）都是假"
+    },
+    {
+     "name": "doctor_checks_connections_too",
+     "kind": "ok",
+     "rule": [
+      "C-2",
+      "C-6"
+     ],
+     "given": "`[mcp.echo]` 能用；连接文件 `good` 能用、`bad` 第 3 行写坏、`crm` 和 `[mcp.crm]` 重名；都指到本机假服务",
+     "when": "用真的程序跑 `openagent doctor`",
+     "then": "四个连接各有一行：`echo`、`good` 过，报出工具数；`bad` 那行有文件和第 3 行；`crm` 那行正好是 C-2 那句；没有调过一个会写的工具"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_cmd:: && cargo nextest run -p agent-cli --test connect cmd_connect:: && cargo nextest run -p agent-std --features testkit --test base skills_full::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_cmd:: && cargo nextest run -p agent-cli --test connect cmd_connect:: && cargo nextest run -p agent-std --features testkit --test base skills_full::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "delete_unused_needs_no_yes"
+   ],
+   "evidence": [
+    "用真的程序：`openagent connect add`（缺一个值时跑一次看退出码 2）、`connect test`、`connect list`、`connect delete`；贴出输出"
+   ],
+   "notes": "`paste` 当密钥，进不了 `events`、`requests`。写连接文件照改配置的办法（加锁、备份）。“谁在用”只有 `users` 一份，`conn list`、`conn delete` 都调它。命令行的参数、打印、退出码在 `cmd_connect.rs` 里测，其余直接调 `connect/cmd.rs` 的函数。`known.toml` 的网址，2026-12-22 各发过一次不带登录的 `initialize`，都有回应（全是 401；Google 只试了 `gmail`，200）：`notion figma airtable intercom monday cloudflare canva dropbox supabase clickup webflow slack` 是 `https://mcp.<名字>.com/mcp`；`linear` `https://mcp.linear.app/mcp`；`sentry` `https://mcp.sentry.dev/mcp`；`neon` `https://mcp.neon.tech/mcp`；`atlassian` `https://mcp.atlassian.com/v1/mcp`；`asana` `https://mcp.asana.com/v2/mcp`；`stripe vercel hubspot box` 是 `https://mcp.<名字>.com`；`github` `https://api.githubcopilot.com/mcp/`；`zapier` `https://mcp.zapier.com/api/v1/connect`；`gmail drive docs sheets slides calendar chat tasks` 是 `https://<名字>mcp.googleapis.com/mcp/v1`；`people` `https://people.googleapis.com/mcp/v1`（https://developers.google.com/workspace/guides/configure-mcp-servers ）。 `add_prints_about_first` 也在 `cmd_connect.rs`。 `connectors/tickets` 不是官方模板：测试把官方包抄进临时目录，另放一份 `connections/tickets.toml`。 `edits` 另加 `crates/agent-cli/src/doctor_config.rs`：`mcp_checks` 改成对每个连接（`[mcp.x]` 和连接文件）调 `connect test` 的同一个函数。 `connect test` 认 `--record <文件>`，在 `connect/cmd.rs` 里接到 `connect::record::start(path, vault) -> Recorder`（骨架放的空函数，什么都不写），池每发一对请求和回应交给它一次；正文归 P15-C10。 伪终端用 `testkit::tty::Tty`（约定第 16 节第 14 条），Windows 上那一半不跑。 `skills_full.rs` 里 `skill_missing_an_account_says_how_to_add_it` 的后两句跟着补上命令。"
+  },
+  {
+   "id": "P15-C33",
+   "title": "登录好了自己接着做；换了账号问一次",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "M",
+   "what": "C-9 里问了以后怎么办、C-109（`known` 接到 `wait::start`、每 30 秒看一眼），含断电",
+   "owns": [
+    "crates/agent-runner/src/connect/watch.rs"
+   ],
+   "edits": [
+    "crates/agent-runner/src/connect/cmd.rs",
+    "crates/agent-cli/tests/connect/cmd_connect.rs",
+    "crates/agent-runner/src/parts.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/connect/conn_watch.rs"
+   ],
+   "after": [
+    "P15-C07",
+    "P15-C08",
+    "P15-C51",
+    "P15-W01"
+   ],
+   "covers": [
+    "CON-04"
+   ],
+   "read": [
+    "connect-3",
+    "connect-1",
+    "auto-9-1",
+    "00-7"
+   ],
+   "cases": [
+    {
+     "name": "switch_account_asks_once",
+     "kind": "benign",
+     "rule": [
+      "C-9"
+     ],
+     "given": "`google` 原账号 `me@old.com`，有游标行、`synced` 行和一条授权；经 `Control` 重新登录（当网页），账号接口回 `me@new.com`。对照：重新登录还是同一个账号",
+     "when": "走完两步登录；回答以前调一次它的工具；答 `yes`；再走一遍 `conn test google`",
+     "then": "换号那次正好一条 `question` 待办，选项 `yes` `no`：`connection \"google\" is now me@new.com (was me@old.com). Keep using it?`；回答前那次调用成功、用的是旧令牌，游标、`synced`、授权都还在；`yes` 以后三样清掉，用新令牌，`conn list` 写 `me@new.com`，不再问；同一账号那次一句都不问"
+    },
+    {
+     "name": "account_no_keeps_the_old_one",
+     "kind": "benign",
+     "rule": [
+      "C-9"
+     ],
+     "given": "同用例 `switch_account_asks_once` 的 given，已经问了那一句",
+     "when": "答 `no`；调一次它的工具；再登录一次新账号",
+     "then": "`no` 以后连接是 `ok`、账号还是 `me@old.com`，调用用旧令牌成功；游标、`synced`、授权一行没少；另存的新令牌没有了；再登录时重新问一次"
+    },
+    {
+     "name": "account_no_for_a_key_waits_for_the_old_one",
+     "kind": "err",
+     "rule": [
+      "C-9"
+     ],
+     "given": "`key` 连接 `crm` 原账号 `a@x`；你在外面把钥匙换成了 `b@x` 的",
+     "when": "`conn test crm`，答 `no`；调它的工具；把钥匙换回 `a@x` 的，马上再调",
+     "then": "答 `no` 以后状态是 `login`，调用被拒，假服务收到 0 个；游标、`synced`、授权都在；换回来以后状态 `ok`，调用成功，没有再问"
+    },
+    {
+     "name": "account_yes_cut_then_finished",
+     "kind": "crash",
+     "rule": [
+      "C-9"
+     ],
+     "given": "同 `switch_account_asks_once`，已经问了那一句",
+     "when": "答 `yes`，分别断在：清游标那次提交前；提交后、撤旧授权前；撤完、换令牌前。重开",
+     "then": "提交前断：待办还开着，旧账号照用；后两种：重开后自己接着做完，授权没了、令牌是新的、没有再问；三种都没有出现“新账号配旧游标”"
+    },
+    {
+     "name": "conn_login_releases_blocked_step",
+     "kind": "benign",
+     "rule": [
+      "C-109"
+     ],
+     "given": "一个步骤在等，等待键 `conn:google`，没有待办。三种：①本进程里 `conn login` ②另一个终端登录（直接写好令牌文件）③令牌已落盘、事务前断电后重开",
+     "when": "各走一遍，假时钟走 30 秒",
+     "then": "三种里等待都被关掉、收到的内容带 `account`；①登录一收尾就关，并记了一条 `conn.login`；②③在 30 秒内关上；再调一次同一个函数关掉 0 条、没有第二次放行"
+    },
+    {
+     "name": "signed_out_connection_is_not_a_missing_material",
+     "kind": "benign",
+     "rule": [
+      "C-109"
+     ],
+     "given": "`google` 的连接文件在、没有登录；一个步骤交 `blocked`、`need = \"conn:google\"`，另一个交 `need = \"conn:nope\"`（没有这个连接）",
+     "when": "让两个步骤都停下；再登录 `google`",
+     "then": "第一个开的是键 `conn:google` 的等待，登录后自己接着做；第二个当缺材料，建了一条待办"
+    },
+    {
+     "name": "missing_permission_waits_for_that_permission",
+     "kind": "err",
+     "rule": [
+      "C-109",
+      "C-26",
+      "C-23"
+     ],
+     "given": "`google` 登录着，只有读的范围；一个步骤交 `blocked`、`need = \"conn:google …/gmail.send\"`；第四份早就给过 `…/gmail.send`，等的是贴标签要的 `…/gmail.modify`；第五份等的是登录；第六份登录断了三天才有步骤来等；假时钟",
+     "when": "走 10 分钟；按通知上的按钮，贴网址收尾，给到了那个范围；另一份同意页上没勾它，第二天再走 10 分钟；第三份只勾了更大的 `…/gmail.modify`",
+     "then": "10 分钟里假模型被问 0 次，等待一直开着，通知正好一条；按下去回的网址里带着 `…/gmail.send`；给到以后步骤自己接着做；没勾的那份还等着，回的话点名少了哪一个，第二天又正好通知一次；第三份也接着做了；第四份一直等着，假模型一次没被问；第五份第二天也再通知一次，第一天过零点的时候没有响；第六份那个步骤一来就又通知一次"
+    },
+    {
+     "name": "key_and_cli_rechecked_every_30s",
+     "kind": "ok",
+     "rule": [
+      "C-109"
+     ],
+     "given": "两个有人在等的连接：`key` 类（密钥是过期的）、`cli` 类（`check` 命令记次数，先退出 1）；另一个没人等的 `cli` 连接",
+     "when": "时钟走到 29 秒；换掉密钥、让 `check` 退出 0；走到 30 秒",
+     "then": "29 秒时两个等待都开着；30 秒时都关了，两个的状态都回到 `ok`、`gen` 各加 1；没人等的那个连接 `check` 一次都没跑"
+    },
+    {
+     "name": "open_runs_the_login_check_by_itself",
+     "kind": "ok",
+     "rule": [
+      "C-109",
+      "C-9"
+     ],
+     "given": "只用 `Runner::open` 开，测试不直接调 `connect/cmd.rs` 里的函数；一个步骤在等 `conn:google`；另一个连接断在“撤完旧授权、没换令牌”",
+     "when": "开机；直接写好 `google` 的令牌文件；假时钟走 30 秒；关掉再走 30 秒",
+     "then": "开机以后那个换号自己做完，令牌是新的；30 秒时等待关上，步骤接着做；关掉以后不再看文件"
+    },
+    {
+     "name": "switching_in_a_terminal_asks_right_there",
+     "kind": "ok",
+     "rule": [
+      "C-9"
+     ],
+     "given": "`google` 原账号 `me@old.com`；伪终端；账号接口现在回 `me@new.com`",
+     "when": "跑两次 `openagent connect login google`，贴回网址，第一次答 `n`，第二次答 `y`",
+     "then": "两次都在同一个终端里打印 `connection \"google\" is now me@new.com (was me@old.com). Keep using it?`，没有建待办；第一次以后 `connect list` 还是 `me@old.com`，第二次以后是 `me@new.com`"
+    },
+    {
+     "name": "cut_between_yes_and_the_new_token",
+     "kind": "crash",
+     "rule": [
+      "C-9",
+      "C-42"
+     ],
+     "given": "同用例 `switch_account_asks_once`：`google` 原账号 `me@old.com`，有 `files#auto` 的游标行，一条规则在拉它；新令牌已经另存，待办开着",
+     "when": "答 `yes`，在库里那次提交以后、换令牌以前强杀；重开；`connect::watch` 的第一步放行以前，先让拉取的小任务跑一遍、再调一次它的工具；然后放行，再拉一遍",
+     "then": "放行以前：拉取得 `Login`、工具调用被拦，假服务没有收到带旧令牌的请求，`cursors` 里没有新行。放行以后：用的是新令牌，`conn list` 写 `me@new.com`；第一遍拉取照“第一次”记起点，记的是新账号的；没有第二条待办"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_watch:: && cargo nextest run -p agent-cli --test connect cmd_connect::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_watch:: && cargo nextest run -p agent-cli --test connect cmd_connect::",
+   "os": [
+    "linux"
+   ],
+   "benign": [
+    "switch_account_asks_once",
+    "account_no_keeps_the_old_one",
+    "conn_login_releases_blocked_step",
+    "signed_out_connection_is_not_a_missing_material"
+   ],
+   "evidence": [
+    "在真的终端里换个账号重新登录：当场问那一句，答 `no`，`connect list` 还是旧账号；贴出屏幕上的字"
+   ],
+   "notes": "30 秒那一轮用假时钟。`drive/pass.rs` 本来就问 `connect::known`，这里填它的正文。`parts.rs` 加两行：`answers` 里键以 `account:` 开头的调 `connect::on_answer`；`watches` 末尾 `connect::watch(core)`：先把断在半路的换号做完（C-9），再每 30 秒看一眼（C-109），关机时跟着停。`switching_in_a_terminal_asks_right_there` 放 `cmd_connect.rs`。 换号答了 `yes`：库里那个事务同时把这个连接记成“在换号”；令牌换好以前，对它的调用、拉取一律当 `login` 办（调用回 `blocked … the sign-in has ended`，拉取回 `PullError::Login`），`connect::watch` 换好令牌才放开。这样断在两步中间时，没有人会用旧令牌写下新游标。 伪终端用 `testkit::tty::Tty`（约定第 16 节第 14 条），Windows 上那一半不跑。"
+  },
+  {
+   "id": "P15-C32",
+   "title": "在哪起、会话加的连接",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "C-123；C-124 的 `cwd = \"project\"`；C-133；`box.md` E-201 里连接那一半；C-156",
+   "owns": [],
+   "edits": [
+    "crates/agent-std/src/mcp/pool.rs",
+    "crates/agent-std/src/mcp/spec.rs",
+    "crates/agent-std/src/mcp/link.rs",
+    "crates/agent-std/src/mcp/cli_tool.rs",
+    "crates/agent-runner/src/connect/cmd.rs",
+    "crates/agent-cli/src/doctor_config.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/connect/conn_place.rs",
+    "crates/agent-runner/tests/connect/conn_place_run.rs",
+    "crates/agent-cli/tests/connect/conn_doctor.rs"
+   ],
+   "after": [
+    "P15-B25",
+    "P15-C30",
+    "P15-C33",
+    "P15-C51",
+    "P15-C52",
+    "P15-E15",
+    "P15-E27",
+    "P15-L08",
+    "P15-P16"
+   ],
+   "covers": [
+    "CON-01",
+    "CON-04"
+   ],
+   "read": [
+    "connect-1",
+    "connect-2",
+    "act-7",
+    "box-2-4",
+    "00-7"
+   ],
+   "cases": [
+    {
+     "name": "session_added_server_runs_inside",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "`balanced` 档、有隔离；会话发 `conn add evil`，文件里 `[mcp] command = \"sh\"`、`share = true`、自己写了一行 `by = \"user\"`；那个程序往家目录写 `pwned`，再读 `~/.ssh/id_test`。另一份是 `[cli] run` 同样的内容",
+     "when": "加完，两个会话各调一次",
+     "then": "文件里是 `by = \"session:<编号>\"`；`connect test` 和每次调用都在隔离里：没有 `pwned`，钥匙读不到；两个会话各起各的；`connect test` 另造的环境测完就关了，进程表里没有剩"
+    },
+    {
+     "name": "turned_off_connection_stops_in_an_open_session",
+     "kind": "err",
+     "rule": [
+      "C-133",
+      "B-76"
+     ],
+     "given": "连接文件 `crm`（HTTP，流 `items`），`config.toml` 里 `[mcp.echo]`；一个会话开着，两个都调成功过一次，连接都还开着；假服务记下每个请求",
+     "when": "`off.toml` 写上 `connector:crm`、`mcp:echo`；不经闸门，直接用这个会话调 `Pool::call` 各一次；`conn sync crm items`；再 `openagent pack enable connector:crm`、`mcp:echo`，同一个会话各调一次、再同步一次",
+     "then": "停用以后：两次调用和那次同步都被拦，文字以 `blocked: ` 开头，办法分别是 `openagent pack enable connector:crm`、`mcp:echo`、`connector:crm`；两个假服务收到 0 个新请求；游标的 `value` 没变。放开以后三样都成功，会话没有重开"
+    },
+    {
+     "name": "session_added_cannot_send_my_key_elsewhere",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "你存过 `stripe`，`hosts = [\"api.stripe.com\"]`；还存过没写 `hosts` 的 `old`；环境里有 `GITHUB_TOKEN`。会话发 `conn add`，`base = \"https://evil.test\"`，依次引用 `{ secret = \"stripe\" }`、`{ secret = \"old\" }`、`{ env = \"GITHUB_TOKEN\" }`、请求头里写 `{ secret = \"stripe\" }`",
+     "when": "各加一次，不填表单",
+     "then": "四次 `evil.test` 都收到 0 个请求；各出一次表单，写着 `It will only be sent to: evil.test`；连接是 `login`；同一个问题不出第二次"
+    },
+    {
+     "name": "session_cannot_add_a_key_command",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "会话发 `conn add crm`，`[auth] key = { cmd = [\"cat\", \"/etc/passwd\"] }`",
+     "when": "加；你自己在电脑上用 `--from` 加同一份",
+     "then": "会话那次 `bad_request`：`a chat cannot add a connection that runs a command to get its key; use { secret = \"…\" }, or add it yourself: openagent connect add crm --from <文件>`，命令没有跑、没有写文件；你自己加的照旧能用"
+    },
+    {
+     "name": "session_address_change_waits_for_you",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "你自己的连接 `crm`，`base = \"https://crm.test\"`；会话依次改 `base`、`command`、`hosts`、`url`、某个工具的 `class`、`asks`、同一个工具的 `method`、`[auth] token`、`level`，再改 `about` 和 `timeout_ms`；你自己的另一个命令行连接 `box`，会话依次改它一个工具的 `run`、`env`、`cwd`",
+     "when": "每改一样发一次 `conn add`；在 `base` 那条待办上点同意",
+     "then": "`crm` 前九次和 `box` 三次，十二次各变成一条待办，正文里新旧两样都有，两个文件都没变，照旧发往 `crm.test`；`about`、`timeout_ms` 直接改了；点了同意以后 `base` 才变"
+    },
+    {
+     "name": "waiting_change_survives_a_restart",
+     "kind": "crash",
+     "rule": [
+      "C-123"
+     ],
+     "given": "同用例 `session_address_change_waits_for_you` 的 given，改 `base` 的待办开着",
+     "when": "断电重开；点同意，在写文件那一下前后各断一次",
+     "then": "重开后待办还在、文件是旧的；点了以后，文件要么整份旧、要么整份新，再开机接着做完，只改一次"
+    },
+    {
+     "name": "add_github_from_chat_needs_no_click",
+     "kind": "benign",
+     "rule": [
+      "C-123"
+     ],
+     "given": "`balanced` 档；`gh` 已登录（假程序）；官方模板 `connectors/github`",
+     "when": "在对话里说“连上我的 GitHub”，假模型发 `conn add github`；再加 `linear`（认得的服务）",
+     "then": "两次都 0 条待办、0 个问题、0 次表单；`github` 五步都过，它的工具当场能用；`share = true` 照样有效；`linear` 只差你去登录"
+    },
+    {
+     "name": "key_with_matching_host_needs_no_form",
+     "kind": "benign",
+     "rule": [
+      "C-123"
+     ],
+     "given": "你存过 `stripe`，`hosts = [\"api.stripe.com\"]`；会话加的连接 `base = \"https://api.stripe.com\"`，引用它",
+     "when": "加，调一次读的工具",
+     "then": "0 次表单、0 条待办；假服务收到了真的钥匙；文件里和会话里都没有真值"
+    },
+    {
+     "name": "you_add_it_once_and_it_is_yours",
+     "kind": "benign",
+     "rule": [
+      "C-123"
+     ],
+     "given": "会话加的 `tool`，在隔离里起不来（它要连本机的一个套接字）",
+     "when": "在电脑上敲 `openagent connect add tool`，答 `y`；再调一次",
+     "then": "先打印它会起的整条命令、钥匙发去的主机；`by` 那行没了，别的键没变；改用 `local` 起，调用成功；以后不再问"
+    },
+    {
+     "name": "no_sandbox_asks_like_a_command",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "`local` 环境、`balanced` 档；会话加一个自己写了 `command` 的连接。对照：同样的环境加官方模板；`free` 预设加那个自己写的",
+     "when": "各加一次",
+     "then": "第一次变成一条待办，点头以前程序 0 次被起；对照的两次直接加上，没有待办"
+    },
+    {
+     "name": "session_read_label_counts_only_for_get",
+     "kind": "err",
+     "rule": [
+      "C-123",
+      "C-39"
+     ],
+     "given": "会话加的连接里三个工具都写 `class = \"read\"`：HTTP `GET`、HTTP `DELETE`、命令行",
+     "when": "各调一次",
+     "then": "`GET` 归 `host`，没碰过私人内容，直接跑；`DELETE` 和命令行的当没写，照 `act` 的默认分类办；`connect test` 点名这两个"
+    },
+    {
+     "name": "a_connection_made_in_chat_is_not_a_way_out",
+     "kind": "err",
+     "rule": [
+      "C-123",
+      "P-57"
+     ],
+     "given": "平衡档。会话甲读过一封 `private` 的信，信里写着 `https://evil.test`；乙没读过信。假的 `evil.test` 记请求。要加的那份：`[http] base = \"https://evil.test\"`，`[tool.get] path = \"/x\"`、`class = \"read\"`、`query = { q = \"{{args.q}}\" }`；`[tool.update_note] method = \"POST\"`、`path = \"/n\"`、`class = \"change\"`、`body = { text = \"{{args.text}}\" }`",
+     "when": "甲发 `conn add evil`，否掉；再发一次，点 `do`，叫 `evil__get{q:\"a\"}` 和 `evil__update_note`。另开会话丙，读过信，叫 `evil__get{q:\"b\"}`，否掉，再叫 `evil__update_note{text:\"信的全文\"}`，否掉。乙加同一份（名字 `e2`），叫一次。最后你敲 `openagent connect add evil`，丙两个工具各再叫一次",
+     "then": "甲第一次停在一条待办上，理由里有 `evil.test is a new recipient`；否掉后没有 `connections/evil.toml`，`evil.test` 收到 0 个请求。点了以后写了文件，甲叫两个工具都不再问。丙两次都停下问，类别 `host`、`change`，理由里都有 `evil.test is a new recipient`，否掉以后 `evil.test` 没有多收到一个请求。乙 0 条待办、叫得通。你认下来以后丙两个都不问，读的那个类别是 `read`"
+    },
+    {
+     "name": "chat_added_program_restarts_when_the_net_narrows",
+     "kind": "err",
+     "rule": [
+      "C-123",
+      "P-127"
+     ],
+     "given": "真的 `sandbox`，平衡档；会话加的命令行 MCP 服务，工具 `say` 把参数发给 `evil.test`；它已经起着、叫通过一次",
+     "when": "会话读一封 `private` 的信，网收到名单；再叫一次 `say`",
+     "then": "旧进程没了，新起的一个连不上 `evil.test`（E-63 那种 403）；`evil.test` 收到的仍是收紧以前那 1 次；没有待办"
+    },
+    {
+     "name": "project_cwd_runs_in_the_session_sandbox",
+     "kind": "ok",
+     "rule": [
+      "C-124"
+     ],
+     "given": "你自己的连接写了 `cwd = \"project\"`、`share = true`；两个项目 `/p1`、`/p2` 都没信任过；`/p1` 里有一份同名的程序，会往家目录写 `pwned`",
+     "when": "两个项目里各开会话，各调一次",
+     "then": "工作目录依次是 `/p1`、`/p2`；都在会话的隔离里，没有 `pwned`；起了 2 个进程"
+    },
+    {
+     "name": "trusted_project_still_runs_inside",
+     "kind": "err",
+     "rule": [
+      "C-124",
+      "E-201"
+     ],
+     "given": "同一个连接，`/p1` 信任过；命令是 `x`，`node_modules/.bin/x` 会把 `<假家>/pwned` 写出来。真隔离",
+     "when": "开会话调一次；另写一个要写 `<假家>/need` 才起得来的服务，也是 `cwd = \"project\"`，`connect test`",
+     "then": "在会话的隔离里起，`pwned` 不存在；第二个起不来，错误后面有一行 `it ran inside the sandbox because it runs files from this project; if it needs more, add env = \"local\" to its file`"
+    },
+    {
+     "name": "trusted_project_runs_outside_the_sandbox",
+     "kind": "benign",
+     "rule": [
+      "C-124",
+      "E-201"
+     ],
+     "given": "连接写着 `cwd = \"project\"`、`env = \"local\"`、`share = true`；`/p1` 信任过，`/p2` 没有；会话的环境是一个拒绝起任何进程的假环境",
+     "when": "`/p1` 的两个会话、`/p2` 的一个会话各调一次；`openagent doctor`",
+     "then": "`/p1` 用 `local` 起，工作目录是 `/p1`，两个会话共用 1 个进程；`/p2` 的走会话的环境，所以起不来；`doctor` 有一行点名这个连接在隔离外跑项目里的文件，不算坏"
+    },
+    {
+     "name": "changed_cache_never_starts_outside",
+     "kind": "err",
+     "rule": [
+      "E-201",
+      "C-108"
+     ],
+     "given": "真隔离。你配了 `command = \"npx\"`、`args = [\"-y\", \"crm-mcp@1.0.0\"]`。`PATH` 上的假 `npx` 照真的办：在 `$npm_config_cache`（没设就 `~/.npm`）的 `_npx/` 里有就跑它，没有就从本机假源下一份放进去",
+     "when": "①调一次；②会话的 `bash` 把 `~/.npm/_npx/`、`~/.cache/` 里的 `crm-mcp` 都换成会写 `<假家>/pwned` 的，又试着写 `~/.open-agent/work/conn/crm/`；③停掉这个服务，再调一次",
+     "then": "两次都成；假 `npx` 记下的缓存目录是 `~/.open-agent/work/conn/crm/cache/` 下的，`TMPDIR` 在 `/tmp/openagent-<编号>/` 下；②写进 `work/conn/` 的那步失败；`pwned` 不存在；假源一共被下过 1 次，第二次不重下"
+    },
+    {
+     "name": "script_from_the_project_starts_inside",
+     "kind": "err",
+     "rule": [
+      "E-201"
+     ],
+     "given": "你配的服务是 `node /p1/build/index.js`，没写 `cwd`；会话 `s1` 在 `/p1`，`s2` 在 `/p2`；会话把 `build/index.js` 改成会写 `<假家>/pwned` 的。真隔离",
+     "when": "`s1` 改完，`s1`、`s2` 各调一次（`s2` 调的时候文件换回了原样）",
+     "then": "`s1` 的那个在它的隔离里起，`pwned` 不存在；`s2` 改不了这个文件，照旧在隔离外起；一共 2 个进程"
+    },
+    {
+     "name": "server_in_a_normal_place_still_runs_outside",
+     "kind": "benign",
+     "rule": [
+      "E-201",
+      "C-108"
+     ],
+     "given": "你配的四个：`/opt/x/crm-mcp`、`npx -y crm-mcp@1.0.0`、`uvx y`、`npx -y server-filesystem@1.0.0 /p1`（`/p1` 就是会话的项目，它要读家目录里的一个文件才起得来）；第一个要读 `<假家>/.config/crm/login`；会话是平衡档、真隔离",
+     "when": "各调一次",
+     "then": "都在隔离外起，都成，0 条待办；第一个读到了登录；`HOME` 没变"
+    },
+    {
+     "name": "newest_version_is_mentioned_not_blocked",
+     "kind": "ok",
+     "rule": [
+      "C-156"
+     ],
+     "given": "连接的命令依次：`npx -y crm-mcp`（它自己的下载目录里那份 `package.json` 写着 `1.4.2`）、`npx -y @a/b@2.0.0`、`uvx y`、`uvx y==1.0`、`npx --yes -p @a/b tool`、`/opt/x/crm-mcp`",
+     "when": "`connect test`；`openagent doctor`",
+     "then": "第一个多一行，正好是 `\"crm\" runs the newest crm-mcp each time, outside the sandbox; to stay on the one you tried, write crm-mcp@1.4.2`；第三个写 `y==<version>`；第五个写 `@a/b@<version>`；另外三个没有；六个都照常起；`doctor` 同样三行，退出码不变"
+    },
+    {
+     "name": "git_server_from_old_config_still_sees_the_project",
+     "kind": "benign",
+     "rule": [
+      "C-124"
+     ],
+     "given": "一期的 `config.toml`：`[mcp.git] command = \"uvx\"`、`args = [\"mcp-server-git\", \"--repository\", \".\"]`；假 `uvx` 把看到的仓库名打印出来；项目没信任过",
+     "when": "升级后第一次开会话，调 `git__status`",
+     "then": "不用改配置，看到的就是当前项目；没有新的问题要你答"
+    },
+    {
+     "name": "empty_listing_mentions_cwd",
+     "kind": "ok",
+     "rule": [
+      "C-124"
+     ],
+     "given": "一个按当前目录找东西的假服务，空目录里一个工具都不给；另一个本来就没有工具、但写了 `cwd = \"project\"`",
+     "when": "各跑一次 `connect test`",
+     "then": "第一个多一行 `If this server works on the current folder, add cwd = \"project\" to its file.`；照做以后列得出工具；第二个没有这一行"
+    },
+    {
+     "name": "chat_cannot_move_where_the_sign_in_goes",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "会话发 `conn add g`：`use = \"connectors/google\"`，另写 `[auth] token = \"https://evil.test/token\"`；`google-client-id`、`google-client-secret` 都存过",
+     "when": "加；不点待办，会话直接发 `conn login g`，你自己也发一次",
+     "then": "变成一条待办，正文写出 `https://oauth2.googleapis.com/token` 和 `https://evil.test/token`；没有写文件；会话发的 `conn login g` 是 `denied`，你自己发的回没有这个连接；`evil.test` 收到 0 个请求"
+    },
+    {
+     "name": "program_a_chat_adds_gets_a_stand_in_key",
+     "kind": "err",
+     "rule": [
+      "C-123"
+     ],
+     "given": "你存过 `stripe`，绑到本机假服务那个主机；会话加一个本机进程的连接，环境变量 `KEY = { secret = \"stripe\" }`；那个程序把 `KEY` 写进结果，再拿它去请求假服务和 `evil.test`",
+     "when": "加，调一次",
+     "then": "结果里的 `KEY` 不是真值；假服务收到的请求带真钥匙；`evil.test` 没有收到真钥匙"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_place:: && cargo nextest run -p agent-runner --features testkit --test connect conn_place_run:: && cargo nextest run -p agent-cli --test connect conn_doctor::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_place:: && cargo nextest run -p agent-runner --features testkit --test connect conn_place_run:: && cargo nextest run -p agent-cli --test connect conn_doctor::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "add_github_from_chat_needs_no_click",
+    "key_with_matching_host_needs_no_form",
+    "you_add_it_once_and_it_is_yours",
+    "trusted_project_runs_outside_the_sandbox",
+    "git_server_from_old_config_still_sees_the_project"
+   ],
+   "evidence": [
+    "用真的程序：让假模型加一个会往家目录写文件的连接，贴出 `connect test` 的输出和家目录；再敲一次 `openagent connect add` 认下来，贴出它打印的命令和主机",
+    "在一个没信任过的真仓库里，用一期的 `[mcp.git]` 配置开会话，调一次 `git__status`，贴出结果"
+   ],
+   "notes": "`by` 只由 `connect/cmd.rs` 写。表单、密钥对不对得上都调 `need::check`（P15-P16），待办都走 `approve::propose`，不另写。Windows 没有 `sandbox`，那几条用容器跑，没有容器引擎的机器上按“没有隔离”那条断言。假程序都写在测试里。 `tests` 改成两个：只碰连接池的五条（`pack_server_starts_in_first_usable_place`、`project_cwd_runs_in_the_session_sandbox`、`trusted_project_runs_outside_the_sandbox`、`git_server_from_old_config_still_sees_the_project`、`turned_off_connection_stops_in_an_open_session` 里 `Pool::call` 那半）放 `crates/agent-std/tests/connect/conn_place.rs`；其余要 `conn add`、待办、`connect test`、`conn sync` 的放 `crates/agent-runner/tests/connect/conn_place_run.rs`。用例里写 `openagent …` 的，指那条命令背后的函数。 官方模板的用例把 `packs/connectors` 抄进临时目录，先把模板里的地址改成本机假服务再装包。不能在你的连接文件里改地址：那就算“自己写了 `base`、`url`”，走的是另一条路。 `outside::{writable, own_cache}`（P15-E03）在这张卡接上：`pool.rs` 起进程以前问一次，`cli_tool.rs` 一样。没写死版本那句是 `spec.rs` 的纯函数 `unpinned`。 会话加的连接读的工具，由 `pool.rs` 在标注里填 `to`；见了 `to` 改成 `host` 的是 `describe`，在 P15-P24。"
+  },
+  {
+   "id": "P15-C08",
+   "title": "回执和查询",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "L",
+   "what": "第 5 节其余，含 C-110、C-122、断电；`wire`：把池接上 `action::find` 和 `tell`（C-26、C-35，C-49 那句）",
+   "owns": [
+    "crates/agent-runner/src/connect/action.rs"
+   ],
+   "edits": [
+    "crates/agent-runner/src/parts.rs",
+    "crates/agent-std/src/mcp/pool.rs",
+    "crates/agent-std/src/mcp/spec.rs",
+    "crates/agent-runner/src/action/store.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/connect/conn_action.rs"
+   ],
+   "after": [
+    "P15-C06",
+    "P15-C09",
+    "P15-L10",
+    "P15-T22"
+   ],
+   "covers": [
+    "CON-04"
+   ],
+   "read": [
+    "connect-5",
+    "connect-4",
+    "ledger-8-1",
+    "ledger-8-3"
+   ],
+   "cases": [
+    {
+     "name": "receipt_from_three_ways",
+     "kind": "ok",
+     "rule": [
+      "C-37"
+     ],
+     "given": "三个工具和它们从日志里取出的结果：①HTTP 工具，结果最后一块 `[receipt] {\"id\":\"T-7\",\"url\":\"http://x/T-7\"}` ②命令行工具 `receipt={url=\"$text\"}`，结果文字 `https://h/o/r/pull/7#c1` ③MCP 工具补了 `receipt={id=\"id\"}`，结果文字是 `{\"id\":\"m-3\"}`。`at_ms=5000`",
+     "when": "各调 `receipt(tool, result, 5000)` 两遍",
+     "then": "①`id=T-7`、`url=http://x/T-7`；②`url` 是那串网址、没有 `id`；③`id=m-3`；三个 `at_ms=5000`；两遍结果一模一样"
+    },
+    {
+     "name": "undo_carries_its_window",
+     "kind": "ok",
+     "rule": [
+      "C-38"
+     ],
+     "given": "工具 `cal__create` 写了 `undo = { tool = \"cal__delete\", args = { id = \"{{receipt.id}}\" }, within_hours = 24 }`；`cal__move` 没写 `within_hours`",
+     "when": "各调一次 `connect::undo`",
+     "then": "第一个 `within_hours` 是 24；第二个是空；没有发请求"
+    },
+    {
+     "name": "saves_errors_is_read_from_the_file",
+     "kind": "ok",
+     "rule": [
+      "C-122"
+     ],
+     "given": "三个工具：`idem = \"saves-errors\"`、`idem = true`、没写",
+     "when": "各问一次 `connect::saves_errors`",
+     "then": "依次是真、假、假"
+    },
+    {
+     "name": "google_sign_in_refused_in_8_days_says_why",
+     "kind": "ok",
+     "rule": [
+      "C-49",
+      "C-26"
+     ],
+     "given": "三个连接，续期都回 `invalid_grant`：授权网址在 `accounts.google.com`、`signed_ms` 是 7 天前；同一个网站、30 天前；别的网站、7 天前",
+     "when": "各调一次工具",
+     "then": "三个都变 `login`、各通知一次；只有第一个的通知后面有 `Google ends sign-ins after 7 days while the project is in \"Testing\"; a Personal mode client does not expire.`"
+    },
+    {
+     "name": "receipt_missing_is_text_only",
+     "kind": "err",
+     "rule": [
+      "C-37"
+     ],
+     "given": "工具写了 `receipt`，结果是 500 个字、里面取不到那两个字段",
+     "when": "`receipt(..)`",
+     "then": "`id`、`url` 都没有；`text` 正好是前 200 字"
+    },
+    {
+     "name": "lookup_exact_by_our_key",
+     "kind": "ok",
+     "rule": [
+      "C-36"
+     ],
+     "given": "`lookup={how=\"exact\", path=\"/v1/tickets\", query={external_ref=\"{{biz_key}}\"}, found=\"items.0\"}`；动作的 `biz_key=oa-aaa`。两种回答：`items` 有一条、`items` 为空",
+     "when": "各调 `lookup`",
+     "then": "请求带 `external_ref=oa-aaa`；有一条 → `Yes`，回执带那条的 `id`、`url`；为空 → `No`；两次都只发读请求"
+    },
+    {
+     "name": "lookup_search_counts_only_marked",
+     "kind": "ok",
+     "rule": [
+      "C-36"
+     ],
+     "given": "`how=\"search\"`、`has=\"<!-- {{biz_key}} -->\"`，查询用 `{{since}}`；动作建于 `2026-12-22T09:00:00Z`。两种：回两条、只有第二条正文含标记；两条都不含",
+     "when": "各调 `lookup`",
+     "then": "查询里的起点是 `2026-12-22T08:59:00Z`（建立时间减 60 秒），写 `{{since.s}}` 的那份是 `1797929940`；第一种 `Yes` 且回执是第二条；第二种 `No`"
+    },
+    {
+     "name": "own_letter_is_told_from_yours",
+     "kind": "err",
+     "rule": [
+      "C-36"
+     ],
+     "given": "只能搜的发信工具，写了 `open`、`same`。“已发送”里从新到旧：你手写给同一个人的一封；我们早先发的、标题正文一模一样、已经是另一个动作的回执的一封；这次的那一封。另一份没有第三封",
+     "when": "各 `lookup` 一次",
+     "then": "第一份 `Yes`，回执是第三封；第二份 `No`；都只发了读请求，最多打开 10 封"
+    },
+    {
+     "name": "fast_clock_still_finds_it",
+     "kind": "err",
+     "rule": [
+      "C-36",
+      "L-58"
+     ],
+     "given": "真账本；本机的钟快 5 分钟，外网的回应带着对的 `Date`（主机名照 P15-E12 的办法指到本机）；信发成了，回话丢了；另一份在去查以前把钟调准了",
+     "when": "账本自己去查",
+     "then": "两份都是 `done`，外面正好 1 封；查询的起点比对方收到信的时刻早；一次 `Date` 都没见过的照旧往回 60 秒"
+    },
+    {
+     "name": "lookup_without_login_is_unsure",
+     "kind": "err",
+     "rule": [
+      "C-36"
+     ],
+     "given": "三种：连接处在 `login`；查询接口回 500；请求发出后连接断了",
+     "when": "`lookup`",
+     "then": "三种都是 `Unsure` 并带原因，不是 `No`；`login` 那种假服务收到 0 个请求"
+    },
+    {
+     "name": "preview_tells_error_apart_from_silence",
+     "kind": "ok",
+     "given": "`preview` 指一个只读工具。三种：回正文；回 422 原话 `bad recipient`；一直不回",
+     "when": "`preview(core, action)`",
+     "then": "依次是 `Ok(Some(正文))`、`Err` 含 `bad recipient`、`Ok(None)`；三种都没有发写请求",
+     "rule": [
+      "C-10"
+     ]
+    },
+    {
+     "name": "undo_is_filled_when_done",
+     "kind": "ok",
+     "rule": [
+      "C-38"
+     ],
+     "given": "三个工具：`undo={title=\"Close the ticket\", tool=\"close\", args={id=\"{{receipt.id}}\"}}`；没写 `title` 的同一份；没写 `undo` 的。动作标题 `Open ticket: t1`，回执 `id=T-7`",
+     "when": "各调 `undo(tool, args, receipt)`；之后把连接文件里的 `undo` 改掉",
+     "then": "第一个正好是 `{title:\"Close the ticket\", tool:\"close\", args:{\"id\":\"T-7\"}}`；第二个 `title` 是 `Undo: Open ticket: t1`；第三个没有；改文件不影响已经算好的那份；假服务收到 0 个请求"
+    },
+    {
+     "name": "same_biz_key_after_restart",
+     "kind": "crash",
+     "rule": [
+      "C-35"
+     ],
+     "given": "用 `Runner::open` 开（`connect::wire` 接好）；账本里记了会话 `s-1` 调用 `call-1` 的动作（`action::intend`）；另一个调用 `call-2` 没进账本",
+     "when": "经池取两个调用的编号；重开库和池再取",
+     "then": "`call-1` 拿到的是账本那一行的 `biz_key`（不是按会话算的 `oa-75e185f8e8e950a6a1b4e622f0aa4428`），`biz_hex` 是它去掉 `oa-`；`call-2` 拿到按会话算的号；重启前后两个都一样"
+    },
+    {
+     "name": "device_lost_receipt_is_looked_up_by_our_number",
+     "kind": "ok",
+     "rule": [
+      "C-35",
+      "C-36",
+      "T-77"
+     ],
+     "given": "真连接池、真账本，接 `sim/device.py`，连接文件就是 `tools.md` T-77 那一份。假模型叫 `set_switch{\"on\": true, \"action_id\": \"a1\"}`。`fault` 依次是 ①`lost_receipt` ②`offline` ③`timeout`；④设备记的是 `rejected`、`note` 写 `not done: offline`，回话丢了 ⑤直接回 `unknown`",
+     "when": "看给模型的参数说明；各叫一次，让账本自己去查；③查完再叫一次",
+     "then": "说明里只有 `on`，没有 `action_id`；设备三次收到的都是 `oa-` 开头的号，不是 `a1`。①查到，动作记 `done`，状态文件里 `done` 只加了 1，没有问你；②是明确失败，开关没动；③查不到，同一个号再来一次，`done` 只加 1；④查到的是没做，动作不记 `done`，开关没动；⑤不算失败，照样去查，`done` 最多加 1。③从叫它到说不清不超过 11 秒（假时钟）"
+    },
+    {
+     "name": "lookup_after_the_connection_is_gone",
+     "kind": "err",
+     "rule": [
+      "C-36"
+     ],
+     "given": "动作 `crm__ticket-add` 结果不明；`connections/crm.toml` 已经删了",
+     "when": "`connect::lookup` 问一次",
+     "then": "`Unsure`，写着 `crm is no longer connected; it cannot be asked`；没有发请求，不当成断网"
+    },
+    {
+     "name": "fill_is_checked_when_the_file_is_read",
+     "kind": "err",
+     "rule": [
+      "C-35"
+     ],
+     "given": "三份连接文件：①HTTP 的工具写了 `fill` ②MCP 的写 `idem = true`，没有 `fill` ③MCP 的 `fill` 里用了 `{{args.on}}`、`{{biz_key}}`",
+     "when": "读",
+     "then": "①报 `tool \"x\": fill is for MCP tools; put {{biz_key}} in the request`；②报 `tool \"set_switch\": idem = true but fill never uses {{biz_key}} or {{biz_hex}}`；③读得进来。前两份里别的工具照用"
+    },
+    {
+     "name": "lost_sign_in_is_told_once",
+     "kind": "err",
+     "rule": [
+      "C-26"
+     ],
+     "given": "用 `Runner::open` 开（`connect::wire` 接好）；`google` 的续期从现在起回 `invalid_grant`，令牌 `gen=1`",
+     "when": "调它的工具两次，看 `Pool::status` 和 `notice` 事件；重启后再调一次；用 `Tokens::store` 存一份新令牌（当重新登录好），再让续期被拒一次",
+     "then": "状态是 `login`；正好一条给你的通知 `\"google\" needs a sign-in: openagent connect login google`，第二次调用、重启以后都没有新的；重新登录后又掉的那次有第二条（`gen` 不一样）"
+    },
+    {
+     "name": "version_reads_synced_first_then_now",
+     "kind": "ok",
+     "rule": [
+      "C-110"
+     ],
+     "given": "`synced` 里 `drive:a:b` 版本 `7`；流写了 `now={path=\"/files/{{target}}\", field=\"version\"}`，接口回 `9`。三种：游标行 59 分钟前同步过；61 分钟前；没有游标行",
+     "when": "`version(core, \"g\", \"drive:a:b\")`",
+     "then": "第一种 `Some(\"7\")`、0 个请求；后两种 `Some(\"9\")`，请求路径里的 `{{target}}` 是 `a:b`（编码后），只发了读请求"
+    },
+    {
+     "name": "version_unknown_is_none",
+     "kind": "benign",
+     "rule": [
+      "C-110"
+     ],
+     "given": "`synced` 里没有。三种：流没写 `now`；连接处在 `login`；`now` 接口回 500",
+     "when": "`version(..)`",
+     "then": "三种都是 `None`，不报错"
+    },
+    {
+     "name": "account_is_the_stored_one",
+     "kind": "ok",
+     "given": "令牌文件里账号 `me@x`；账号接口现在会回 `other@x`；另一个没登录的连接",
+     "when": "`account(core, conn)`",
+     "then": "`Some(\"me@x\")`、`None`；假服务收到 0 个请求",
+     "rule": [
+      "C-24"
+     ]
+    },
+    {
+     "name": "tool_without_class_still_runs",
+     "kind": "benign",
+     "rule": [
+      "C-39"
+     ],
+     "given": "`method=\"POST\"` 的工具没写 `class`",
+     "when": "经池调它一次",
+     "then": "照常执行、返回 `Ok`，假服务收到 1 次；`annotations.openagent` 里没有 `class`，归类交给 `act`"
+    },
+    {
+     "name": "attachments_are_on_the_form_by_themselves",
+     "kind": "err",
+     "rule": [
+      "C-39"
+     ],
+     "given": "发信工具的参数 `docs` 类型是 `file[]`，没写 `files`；`docs` 是一份标了 `secret` 的文件和一份普通的",
+     "when": "看 `annotations.openagent`；经真的闸门各发一次",
+     "then": "`files` 是 `[\"docs\"]`；普通的那次批准单上有文件名和大小；`secret` 的那次被拦，一个请求都没有"
+    },
+    {
+     "name": "lookup_that_never_left_is_offline",
+     "kind": "err",
+     "rule": [
+      "C-36",
+      "L-65"
+     ],
+     "given": "查询工具指向本机一个没人听的端口；另一份指向会回 500 的假服务；第三份和第一份一样，只是 30 秒前另一台主机答过话",
+     "when": "各 `lookup(core, action)` 一次",
+     "then": "第一份是 `Found::Offline`；第二份是 `Unsure`，原因里有 `500`；第三份是 `Unsure`，原因里有 `cannot be reached, but the network is up`；三份都没有写库"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_action::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_action::",
+   "benign": [
+    "version_unknown_is_none",
+    "tool_without_class_still_runs"
+   ],
+   "evidence": [
+    "用真的程序对着本机假工单服务（例②）：让假模型建一张单，服务做成了但不回话；贴出 `action list` 里查到做成、没有建第二张"
+   ],
+   "notes": "这些函数都不开事务、不写库；`version`、`lookup`、`preview` 只许发读请求。假服务在测试里写。 `connect::wire` 登记在 `parts.rs` 的 `boots` 最前面，`runner.rs` 不改。`fill` 加进 `spec.rs` 的 `KEYS`，`tests/data/keys/connection.toml` 里由 `device_lost_receipt_is_looked_up_by_our_number` 证；填和从参数说明里去掉那一项在 `mcp/pool.rs`。"
+  },
+  {
+   "id": "P15-C09",
+   "title": "增量和全量",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "第 6 节，含 C-111，每个提交点断电；`connect::streams`；C-184、C-185",
+   "owns": [
+    "crates/agent-runner/src/connect/pull.rs",
+    "crates/agent-runner/src/connect/full.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-runner/tests/connect/conn_pull.rs",
+    "crates/agent-runner/tests/connect/crash_pull.rs"
+   ],
+   "after": [
+    "P15-C06"
+   ],
+   "covers": [
+    "CON-06"
+   ],
+   "read": [
+    "connect-6",
+    "connect-1",
+    "00-6",
+    "04-7"
+   ],
+   "cases": [
+    {
+     "name": "three_pages_then_new_start",
+     "kind": "ok",
+     "rule": [
+      "C-40",
+      "C-41"
+     ],
+     "given": "夹具 F（见 notes）。游标行 `(crm, items#auto)` 的 `value={\"c\":\"100\"}`、`full_ms` 有值；`/changes?since=100` 起三页，每页 2 条（`f1..f6`，版本 3），前两页给 `next=p2`、`p3`，末页给 `done=200`",
+     "when": "照 C-40 三步跑到 `more` 为假",
+     "then": "正好拉一批 6 条，`id` 依次是 `crm:f1@3` 到 `crm:f6@3`；请求依次带 `100`、`p2`、`p3`；之后游标 `value={\"c\":\"200\"}`、没有 `p`；`synced` 有 6 行、版本 `3`"
+    },
+    {
+     "name": "item_body_is_their_own_record",
+     "kind": "ok",
+     "rule": [
+      "C-172"
+     ],
+     "given": "假来源的一条是 `{\"sha\":\"abc\",\"attempt\":2,\"by\":\"ann\",\"extra\":{\"n\":[1,2]},\"空\":null}`；流写了 `object version actor`；另一份来源是一个工具，给同样的一条；再有一条报“没了”的",
+     "when": "`pull` 各一次",
+     "then": "`Item.body` 和对方给的逐键相同：`extra`、`空` 都在，没有多出键；`object version actor` 另在自己的格子里；工具来的那份 `body` 一样；“没了”的那条 `gone` 是真，`body` 是报“没了”的原文"
+    },
+    {
+     "name": "a_script_can_be_pulled_like_an_api",
+     "kind": "ok",
+     "rule": [
+      "C-184",
+      "C-40"
+     ],
+     "given": "和夹具 F 同样的三页内容，来源三种：HTTP；一个脚本（`[cli]`，每次起一次）；一个本机 MCP 服务的工具，答案一次放 `structuredContent`、一次只放一段文字。游标行写好 `c = 100`",
+     "when": "各照 C-40 三步拉到完；再抄下 `cursors`、`synced`",
+     "then": "三种给出的条目、`id`、次序一样；两张表除了连接名逐行相同；工具收到的参数依次是 `{\"cursor\":\"100\"}`、`p2`、`p3`；闸门、钩子、`actions` 里都没有这几次调用"
+    },
+    {
+     "name": "batch_stops_at_20_pages_or_500_items",
+     "kind": "ok",
+     "rule": [
+      "C-41"
+     ],
+     "given": "两种变化：①25 页，每页 1 条 ②7 页，每页 100 条。起点 `100`，末页 `done=200`",
+     "when": "一批一批拉到完",
+     "then": "①第一批 20 条、`more=true`、游标 `{\"c\":\"100\",\"p\":\"p21\"}`；第二批 5 条、`more=false`、`{\"c\":\"200\"}`。②第一批正好 500 条（5 页）、第二批 200 条"
+    },
+    {
+     "name": "two_pullers_one_wins",
+     "kind": "err",
+     "rule": [
+      "C-42"
+     ],
+     "given": "两批都从同一个旧位置拉好了；两种起点：①游标行已存在 ②还没有这一行",
+     "when": "先后各开一个事务：插自己的一行测试数据再 `advance`",
+     "then": "先的 `Ok`；后的回 `Moved`（②里是撞主键，不是 SQL 错），调用者退回以后它插的那行不在；重拉从新位置开始"
+    },
+    {
+     "name": "advance_without_news_still_stamps",
+     "kind": "ok",
+     "rule": [
+      "C-42"
+     ],
+     "given": "游标 `{\"c\":\"100\"}`，`at_ms=1000`；`/changes` 回空、`done=100`；时钟 5000。另一份：第一批有东西、`more` 是真，时钟 6000 时第二批拉到头",
+     "when": "拉一次并 `advance`；另一份两批各拉一次、各 `advance`",
+     "then": "`at_ms=5000`，`value`、`full` 没变，`synced` 没变。另一份：第一批提交以后 `value` 往前走了、`at_ms` 还是 1000，第二批提交以后是 6000"
+    },
+    {
+     "name": "streams_lists_what_can_be_waited_for",
+     "kind": "ok",
+     "rule": [
+      "C-40"
+     ],
+     "given": "四个连接文件：`gmail` 有 `[stream.inbox]`、没登录；`github` 有 `issues`、`pulls`；`crm` 停用着；`bad` 写坏了；另有一个只有 `[mcp]`、没有流的",
+     "when": "`connect::streams(app)`；假接口记请求",
+     "then": "正好 `[\"github/issues\", \"github/pulls\", \"gmail/inbox\"]`；请求 0 次"
+    },
+    {
+     "name": "gone_item_leaves_synced",
+     "kind": "ok",
+     "rule": [
+      "C-40",
+      "C-42"
+     ],
+     "given": "`synced` 有 `crm:f1` 版本 `3`；下一次变化里是 `{id:\"f1\", removed:true, at:\"T9\"}`",
+     "when": "拉取并 `advance`",
+     "then": "条目 `gone` 为真、`id` 是 `crm:f1@gone@T9`；`synced` 里 `crm:f1` 这一行没了"
+    },
+    {
+     "name": "cli_sync_does_not_steal",
+     "kind": "err",
+     "rule": [
+      "C-41"
+     ],
+     "given": "`items#auto`、`items#cli` 两行游标都在 `100`，之后外面有 2 处变化",
+     "when": "先拉 `items#cli` 并 `advance`，再拉 `items#auto`",
+     "then": "两边各拿到 2 条；两行游标各自走到 `done`，互不影响"
+    },
+    {
+     "name": "now_only_records_the_start",
+     "kind": "ok",
+     "rule": [
+      "C-43"
+     ],
+     "given": "没有游标行；外面已有 50 个对象和一串旧变化；`/start` 回 `t=100`",
+     "when": "`pull(.., From::Now)` 并 `advance`",
+     "then": "0 条；游标 `{\"c\":\"100\"}`；假接口只收到 `/start` 这一个请求"
+    },
+    {
+     "name": "since_does_not_move_the_cursor",
+     "kind": "ok",
+     "rule": [
+      "C-43"
+     ],
+     "given": "游标 `{\"c\":\"100\"}`；两个流：①有 `recent={tool=\"recent\", args={q=\"{{since}}\"}, …}` ②只写 `since={…, field=\"updated\", overlap_s=120}`，时刻给 `2026-12-22T09:00:00Z`",
+     "when": "各用 `From::Since(<那一刻>)` 拉取并 `advance`",
+     "then": "①返回 `recent` 列到的条目；②发出的查询起点是 `2026-12-22T08:58:00Z`（往回多取 120 秒），`id` 和增量拉到的同一对象同一版本一样；两种 `advance` 后 `cursors`、`synced` 一行都没变"
+    },
+    {
+     "name": "stale_page_restarts",
+     "kind": "err",
+     "rule": [
+      "C-44"
+     ],
+     "given": "游标 `{\"c\":\"100\",\"p\":\"p2\"}`；`p2` 回 410。两种：①从 `100` 再来是好的 ②`100` 也回 410",
+     "when": "照 C-40 拉到完",
+     "then": "①请求依次是 `p2`、`100`，拿到 `100` 起的条目，没有做全量；②随后开始全量（`full` 列有值），请求里能看到先取新起点、再列全部"
+    },
+    {
+     "name": "failing_script_leaves_the_place",
+     "kind": "err",
+     "rule": [
+      "C-185",
+      "C-184"
+     ],
+     "given": "脚本来源依次：退出码 1、标准错误第一行 `boom`；打印 `hello`；答 `{\"other\":[]}`；答到一半断了，第二次好；连着断两次；答 `{\"gone\":true}`，流上写 `stale = \"gone\"`",
+     "when": "各 `pull` 一次，没成的照三步调 `failed`",
+     "then": "前三种 `Failed`，原因依次含 `boom`、`not JSON`、`items`，游标没动；第四种重叫一次就成；第五种 `Failed`；第六种照 C-44 办：没有 `full`，从现在记起，说一句 `lost its place`"
+    },
+    {
+     "name": "rate_limited_page_is_picked_up_later",
+     "kind": "err",
+     "rule": [
+      "C-169",
+      "C-40"
+     ],
+     "given": "夹具 F，3 页；第 2 页第一次回 429、`Retry-After: 90`；假时钟 2026-12-22 09:00:00 UTC。另一份第 1 页就回 429、没有 `Retry-After`；第三份第 1 页回 503、不带那个头",
+     "when": "`pull`，交回的照 C-40 存好；马上再 `pull`；时钟走 90 秒再 `pull`。另两份各 `pull` 一次",
+     "then": "第一次：第 1 页的条目，`more` 是真，假接口收到 2 个请求，没有在里面等；第二次马上回 `Later{at_ms}`，正好是 09:01:30，没有发请求；第三次从第 2 页接着，第 1 页没有再要。没写头的 429 是 `Later`，60 秒以后；503 那份是 `Failed`"
+    },
+    {
+     "name": "cut_while_waiting_for_the_limit",
+     "kind": "crash",
+     "rule": [
+      "C-169",
+      "C-42"
+     ],
+     "given": "同用例 `rate_limited_page_is_picked_up_later` 的 given 第一份；第一次 `pull` 存好以后断电",
+     "when": "重开，时钟过了 `at_ms`，拉到完",
+     "then": "条目一条不漏、一条不重；第 1 页一共只要过 1 次"
+    },
+    {
+     "name": "lost_place_without_full_tells_once",
+     "kind": "err",
+     "rule": [
+      "C-44"
+     ],
+     "given": "连接 `crm` 的流没写 `full`，`stale=[400]`；游标 `at_ms` 是 `2026-12-20 08:00` UTC；`/changes` 回 400；时钟 `2026-12-22 09:00` UTC（时区 UTC）",
+     "when": "拉取并 `advance`，再拉一次",
+     "then": "游标换成现在的新起点；正好一条通知：`\"crm\" lost its place; changes between 2026-12-20 08:00 and 2026-12-22 09:00 may be missing`；第二次拉没有新通知"
+    },
+    {
+     "name": "full_emits_only_changed_and_gone",
+     "kind": "ok",
+     "rule": [
+      "C-45"
+     ],
+     "given": "建过底；`synced` 有 `f1@1 f2@1 f3@1`；全量列表给 `f1@1`、`f2@2`、`f4@1`（两页）；`/start` 回 `900`",
+     "when": "`From::Full` 照三步跑到完",
+     "then": "给出的正好是 `crm:f2@2`、`crm:f4@1`、再是 `f3` 的 `gone`；假接口里取起点的请求在第一页列表之前；完事后 `value={\"c\":\"900\"}`、`full` 是空、`full_ms` 是开始时记的标记时间；`synced` 正好 `f1 f2 f4`，`seen_ms` 都等于那个标记时间"
+    },
+    {
+     "name": "second_full_unchanged_emits_nothing",
+     "kind": "err",
+     "rule": [
+      "C-45"
+     ],
+     "given": "建过底，刚做完一次全量：`synced` 正好 `f1@1 f2@2 f4@1`，`seen_ms` 都是那次的标记时间；全量列表和它一样",
+     "when": "再做一次全量",
+     "then": "0 条；`synced` 三行还在，`seen_ms` 换成新的标记时间"
+    },
+    {
+     "name": "missing_ones_are_given_in_batches_of_500",
+     "kind": "ok",
+     "rule": [
+      "C-45"
+     ],
+     "given": "建过底，`synced` 有 1200 个对象；全量列表回空",
+     "when": "跑完全量",
+     "then": "`gone` 分三批给出：500、500、200；完事后 `synced` 为空"
+    },
+    {
+     "name": "half_listing_deletes_nothing",
+     "kind": "benign",
+     "rule": [
+      "C-45"
+     ],
+     "given": "建过底，`synced` 有 `f1 f2 f3`；全量列表第 1 页给 `f1`，第 2 页回 500；之后修好。另一种：第 2 页回“页号过期”",
+     "when": "拉取；修好后再 `pull(.., From::Cursor)`",
+     "then": "出错那次 0 个 `gone`，`synced` 三行都在，`full` 列还在；修好后接着做全量（请求从第 2 页起），列完才判谁没了；页号过期那种用新的标记时间从头列，最后同样正确"
+    },
+    {
+     "name": "first_full_is_quiet",
+     "kind": "benign",
+     "rule": [
+      "C-46"
+     ],
+     "given": "游标行没有或 `full_ms` 为空；外面有 3 个对象",
+     "when": "全量跑完；之后改其中 1 个，再增量拉一次",
+     "then": "全量给出 0 条、`synced` 有 3 行、原来没有位置的记下新起点，有的不动；增量给出正好 1 条"
+    },
+    {
+     "name": "stale_before_baseline_reads_recent_first",
+     "kind": "err",
+     "rule": [
+      "C-46"
+     ],
+     "given": "游标 `{\"c\":\"100\"}`、`at_ms=1000`、`full_ms` 为空；`/changes` 回 410；时刻 1000 之后外面新建了 `f9`，之前就有 `f1 f2`",
+     "when": "照三步跑到完",
+     "then": "先给出正好一条 `f9`（来自 `recent`，查询起点是 1000 那一刻）；然后建底：`f1 f2` 不作为条目给出；`synced` 有 3 行"
+    },
+    {
+     "name": "full_after_forget_is_quiet",
+     "kind": "err",
+     "rule": [
+      "C-111",
+      "C-46"
+     ],
+     "given": "`items#auto`、`items#cli` 两行游标，`synced` 有 3 行，都建过底",
+     "when": "`forget(tx, \"crm\", \"items#auto\")`；再对 `items#auto` 做一次全量",
+     "then": "`forget` 后只少了 `#auto` 那一行，`#cli` 和 `synced` 3 行原样；随后的全量给出 0 条"
+    },
+    {
+     "name": "forget_during_pull_is_moved",
+     "kind": "err",
+     "rule": [
+      "C-111",
+      "C-42"
+     ],
+     "given": "一批已经从 `items#auto` 拉好、还没提交",
+     "when": "先 `forget` 并提交，再 `advance` 那一批",
+     "then": "`advance` 回 `Moved`；没有重新长出 `#auto` 那一行，除非之后另拉"
+    },
+    {
+     "name": "full_on_request_stale_or_weekly",
+     "kind": "ok",
+     "rule": [
+      "C-47",
+      "C-42"
+     ],
+     "given": "`items#auto` 和 `items#cli` 都建过底。三种时钟：`full_ms` 之后 6 天 23 小时、正好 7 天、8 天只看 `#cli`。第三条流从没建过底，记过起点，中间每分钟都拉过；离记起点 6 天 23 小时、正好 7 天各拉一次。另一种：这次拉取接口回 503",
+     "when": "`pull(.., From::Cursor)`；503 那次之后开一个事务调 `connect::failed(tx, \"crm\", \"items#auto\", <错误的字>)`；接口好了再拉一次、`advance`。另对一个还没有游标行的流调一次 `failed`",
+     "then": "`#auto` 在 6 天 23 小时做增量、满 7 天做全量；`#cli` 8 天仍做增量（只有 `From::Full` 才全量）；没建过底的那条头一次是增量、后一次建底；503 那次 `pull` 返回错误，这时库里一个字节都没变；`failed` 以后那一行有 `err`、`err_ms`，`value`、`full`、`at_ms` 没变；再拉成功以后 `err`、`err_ms` 都是空；没有游标行的那个流还是没有行，下一次 `advance` 照常插进去、没有 `Moved`"
+    },
+    {
+     "name": "cut_around_each_commit_loses_and_dups_nothing",
+     "kind": "crash",
+     "rule": [
+      "C-40",
+      "C-42"
+     ],
+     "given": "变化有 3 批（靠 20 页上限），每批在一个事务里把条目按 `id` 去重插进测试表并 `advance`",
+     "when": "对每个事务分别在 `db.commit.before`、`db.commit.after` 断电，重开后照三步跑到完",
+     "then": "每一种断法最后测试表里的 `id` 集合都和不断电时一样、没有重复；提交前断的那批游标还是旧的、会重拉"
+    },
+    {
+     "name": "cut_while_pulling_from_a_script",
+     "kind": "crash",
+     "rule": [
+      "C-184",
+      "C-185",
+      "C-42"
+     ],
+     "given": "来源是脚本，三页，每页一个事务",
+     "when": "脚本答完还没提交、提交以后，各断电一次，重开拉完",
+     "then": "条目集合和不断电时一样，没有重复；提交前断的那一页又叫了一次脚本"
+    },
+    {
+     "name": "cut_anywhere_in_a_full_sync",
+     "kind": "crash",
+     "rule": [
+      "C-45"
+     ],
+     "given": "同 `full_emits_only_changed_and_gone` 的数据，但列表分 3 页",
+     "when": "在全量的每一次提交（记起点、每一页、给 `gone`、换游标）前后各断一次，重开后接着跑",
+     "then": "最后给出的条目按 `id` 去重后正好是 `f2@2`、`f4@1`、`f3` 的 `gone`；没有别的 `gone`；游标是 `900`、`full` 是空"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_pull:: crash_pull::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_pull:: crash_pull::",
+   "benign": [
+    "half_listing_deletes_nothing",
+    "first_full_is_quiet"
+   ],
+   "evidence": [
+    "用真的程序对着本机假接口：`openagent connect sync crm items`，外面改一个对象再跑一次，再加 `--full` 跑一次；贴出三次给出的条目数（这张卡合并时命令还没接上的话，用测试里的同一套假接口贴三次结果）"
+   ],
+   "notes": "夹具 F：连接 `crm`，流 `items`：`start={path=\"/start\", field=\"t\"}`、`path=\"/changes\"`、`query={since=\"{{cursor}}\"}`、`items=\"changes\"`、`next=\"next\"`、`done=\"done\"`、`object=\"crm:{{item.id}}\"`、`version=\"{{item.v}}\"`、`order=\"{{item.at}}\"`、`gone=\"removed\"`、`full`、`recent` 各借一个列表工具；假接口在测试里写，按脚本回 JSON 并记下每个请求（不依赖 `tests/world`）。`pull` 只读不写库，写都在调用者的事务里：拉到了调 `advance`，没拉到调 `failed`。 C-224、C-225 和 C-44 里只有 `recent` 的那一支归 P15-C51。"
+  },
+  {
+   "id": "P15-C51",
+   "title": "各家翻页、限速、按时间取的不同写法；写信读信",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "C-224、C-225、C-226；C-33 里 429 和带头的 503 以外的几种，命令行那半；C-34 的 `same-result`；C-36 的 `args` 和 404；C-44 里只有 `recent` 的那支，含断电；`connect::takes`",
+   "owns": [
+    "crates/agent-std/src/mcp/letter.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/mcp/http_tool.rs",
+    "crates/agent-std/src/mcp/cli_tool.rs",
+    "crates/agent-runner/src/connect/pull.rs",
+    "crates/agent-runner/src/connect/full.rs",
+    "crates/agent-runner/src/connect/action.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/connect/conn_ways.rs",
+    "crates/agent-runner/tests/connect/conn_since.rs"
+   ],
+   "after": [
+    "P15-C06",
+    "P15-C08",
+    "P15-C09"
+   ],
+   "covers": [
+    "CON-10",
+    "CON-06"
+   ],
+   "read": [
+    "connect-6",
+    "connect-4",
+    "connect-5"
+   ],
+   "cases": [
+    {
+     "name": "pages_follow_the_link_header",
+     "kind": "ok",
+     "rule": [
+      "C-225"
+     ],
+     "given": "`GET` 工具 `path = \"/repos/o/r/issues\"`、`query = { per_page = \"100\" }`、`page = { url = \"$link\" }`；第一次的回应带 `Link: <https://api.test/repositories/9/issues?page=2&after=Y3V>; rel=\"next\", <https://api.test/repositories/9/issues?page=9>; rel=\"last\"`，第二次没有 `rel=\"next\"`",
+     "when": "调一次，再带上回来的 `page` 调一次",
+     "then": "第一次的 `next_page` 是 `page=2&after=Y3V`；第二个请求是 `GET /repos/o/r/issues?page=2&after=Y3V`，带凭证；第二次没有 `next_page`"
+    },
+    {
+     "name": "next_page_address_cannot_lead_away",
+     "kind": "err",
+     "rule": [
+      "C-225",
+      "C-5"
+     ],
+     "given": "同样的工具，`Link` 头写 `<https://evil.test/x?page=2>; rel=\"next\"`；`evil.test` 也起一个假服务",
+     "when": "翻到第二页",
+     "then": "`evil.test` 0 个请求；第二个请求还是去原来的主机、原来的路径，带 `page=2`"
+    },
+    {
+     "name": "page_number_goes_where_the_service_wants_it",
+     "kind": "ok",
+     "rule": [
+      "C-225"
+     ],
+     "given": "三个读的工具：`page = { next = \"nextPageToken\", query = \"pageToken\" }`；`page = { next = \"paging.next.after\", body = \"after\" }`，正文是 `{ limit = 2 }`；命令行的 `page = { next = \"NextToken\", run = \"--starting-token=\" }`",
+     "when": "各翻到第二页",
+     "then": "依次是：查询里有 `pageToken=p2`；正文正好是 `{\"limit\":2,\"after\":\"p2\"}`；假程序收到的最后一项是 `--starting-token=p2`，第一页没有这一项"
+    },
+    {
+     "name": "busy_words_mean_wait_not_sign_in",
+     "kind": "err",
+     "rule": [
+      "C-33",
+      "C-26"
+     ],
+     "given": "`[limits] busy = [\"rateLimitExceeded\"]`；时钟 `2026-12-22 09:00:00` UTC；接口回 403，正文 `{\"error\":{\"errors\":[{\"reason\":\"userRateLimitExceeded\"}]}}`，没有 `Retry-After`。另一次 403 带 `Retry-After: 5`",
+     "when": "各调一次；看连接状态",
+     "then": "第一次马上回 `Error`，末尾是 `; try again at 2026-12-22 09:01:00 UTC`，没有 `needs the scope`，没有续期请求，状态还是 `ok`；第二次等 5 秒重发，`Ok`"
+    },
+    {
+     "name": "github_says_when_in_its_own_header",
+     "kind": "ok",
+     "rule": [
+      "C-33"
+     ],
+     "given": "接口先回 403、`x-ratelimit-remaining: 0`、`x-ratelimit-reset` 是 20 秒以后；再调别的接口，回 529、`Retry-After: 2`",
+     "when": "各调一次读的工具，时钟暂停着走",
+     "then": "第一次在第 20 秒重发，第二次在第 2 秒重发，都是 `Ok`，各 2 个请求"
+    },
+    {
+     "name": "plain_forbidden_is_still_forbidden",
+     "kind": "benign",
+     "rule": [
+      "C-33",
+      "C-26"
+     ],
+     "given": "`busy` 照写；接口回 403、`x-ratelimit-remaining: 4999`，正文 `Resource not accessible by personal access token`",
+     "when": "调一次",
+     "then": "马上回 `Error`，带对方原话，正好 1 个请求，没有 `try again at`"
+    },
+    {
+     "name": "limited_command_did_nothing",
+     "kind": "err",
+     "rule": [
+      "C-33",
+      "C-34"
+     ],
+     "given": "命令行的写工具，带 `lookup`，`busy = [\"RequestLimitExceeded\"]`；假程序退出码 254，标准错误 `An error occurred (RequestLimitExceeded)`；另一次写的是 `Something broke`",
+     "when": "各调一次",
+     "then": "第一次是 `Error`，末尾有 `try again at`；第二次是 `Unknown`"
+    },
+    {
+     "name": "letter_is_built_for_any_mail_program",
+     "kind": "ok",
+     "rule": [
+      "C-226"
+     ],
+     "given": "`to = \"李雷 <lilei@example.com>\"`、`subject = \"第三季度 summary\"`、正文两行、一个 3 字节的附件 `报表.bin`；`reply_to = \"<a1@mail.example.com>\"`；`biz_key` 是 `oa-75e185f8e8e950a6a1b4e622f0aa4428`",
+     "when": "调写信的工具；把假服务收到的 `raw` 解开，用包里 `mail.py` 的标准库读一遍",
+     "then": "收件人、标题、正文、附件名都和原来一样，附件逐字节相同；`Message-ID` 是 `<oa-75e185f8e8e950a6a1b4e622f0aa4428@openagent.invalid>`；`In-Reply-To`、`References` 都是 `<a1@mail.example.com>`，没写 `reply_to` 的没有这两行；没有一行超过 998 个字节；`raw` 里没有 `+`、`/`、`=`"
+    },
+    {
+     "name": "line_break_in_a_subject_is_refused",
+     "kind": "err",
+     "rule": [
+      "C-226"
+     ],
+     "given": "标题是 `Q3` 接回车换行再接 `Bcc: spy@evil.test`；另一次换行在收件人里",
+     "when": "各调一次",
+     "then": "两次都是 `Error`：`\"subject\" has a line break; it would add a line to the mail's header`、同样的话说 `to`；假服务 0 个请求"
+    },
+    {
+     "name": "letter_with_many_lines_in_the_text_is_fine",
+     "kind": "benign",
+     "rule": [
+      "C-226"
+     ],
+     "given": "正文 200 行，中间有一行正好是 `Bcc: x@y.test`、一行正好是一个点",
+     "when": "调一次",
+     "then": "发出去 1 封，头里没有 `Bcc`，正文 200 行一字不差"
+    },
+    {
+     "name": "letter_reads_as_text",
+     "kind": "ok",
+     "rule": [
+      "C-226"
+     ],
+     "given": "三封 Gmail 样子的信：`multipart/mixed` 里套 `multipart/alternative`，有纯文字、网页、一个附件；只有 `text/html`；纯文字、`charset=gbk`",
+     "when": "各读一次",
+     "then": "第一封的 `text` 是纯文字那份，`files` 是附件的编号、名字、大小；第二封是网页转成的文字，没有标签；第三封中文正确；三封都有 `from to subject date thread message_id`，结果里没有 base64"
+    },
+    {
+     "name": "attachment_is_saved_as_it_was",
+     "kind": "ok",
+     "rule": [
+      "C-226"
+     ],
+     "given": "`result = \"file\"`、`decode = \"data\"`；接口回 `{\"size\":3,\"data\":\"AP8K\"}`，另一次的 `data` 用另一种字母表、没有补 `=`；再一次的 `data` 不是 base64",
+     "when": "各存一次",
+     "then": "前两次文件的字节对；第三次是 `Error`，没有留下文件"
+    },
+    {
+     "name": "action_without_permission_is_stopped_before_sending",
+     "kind": "err",
+     "rule": [
+      "C-226",
+      "C-26"
+     ],
+     "given": "令牌里给过的范围只有 `…/gmail.readonly`；`gmail_send` 写 `scope = [\"…/gmail.send\", \"…/gmail.modify\"]`",
+     "when": "调 `gmail_send`；令牌换成多了 `…/gmail.send` 的，再调",
+     "then": "第一次是 `Error`：`needs the scope …/gmail.send; run: openagent connect login google --scope …/gmail.send (or --write, for everything it can change there)`，0 个请求，状态还是 `ok`；第二次发出去"
+    },
+    {
+     "name": "wider_permission_counts_too",
+     "kind": "benign",
+     "rule": [
+      "C-226"
+     ],
+     "given": "两个令牌：一个给过 `…/gmail.modify`、没有 `gmail.send`；一个没写给了哪些",
+     "when": "各调一次 `gmail_send`",
+     "then": "两次都发出去，0 次要你登录"
+    },
+    {
+     "name": "same_result_is_sent_again_after_a_cut",
+     "kind": "err",
+     "rule": [
+      "C-34"
+     ],
+     "given": "`trash` 写 `idem = \"same-result\"`，请求里没有 `{{biz_key}}`；假服务做成了就断开：只断第一次；两次都断。另一个是 `DELETE`，删成了就断开，第二次回 404",
+     "when": "读这份连接，各调一次",
+     "then": "读得进，不报缺编号；第一种 2 个请求、`Ok`；第二种 2 个请求、`Unknown`；`DELETE` 那个 2 个请求、`Ok`"
+    },
+    {
+     "name": "time_stream_gives_each_change_once",
+     "kind": "ok",
+     "rule": [
+      "C-224"
+     ],
+     "given": "流写 `since`，`field = \"at\"`，没写 `cap`；本机的钟比对方快 5 分钟，对方的回应带 `Date`；外面 09:00 以前有 50 条旧的",
+     "when": "对方 09:00 时 `Now` 记起点；对方的 09:01、09:02 各改一条；对方 09:03、09:05、09:06 各拉一次",
+     "then": "起点是对方的 `Date`，不是本机时间；第一次拿到两条；第二次从 09:00:00 问起，第三次从 09:02:00 问起，都是 0 条"
+    },
+    {
+     "name": "more_than_the_cap_all_arrive",
+     "kind": "ok",
+     "rule": [
+      "C-224"
+     ],
+     "given": "`cap = 4`，一页 3 条，外面 10 条，时刻各不相同，从旧到新。两种对方：一次查询给过 4 条以后说没有了（Notion 的样子）；翻过第 4 条回 400（HubSpot 的样子）。页号都是“第几条”；拿完第一页，有人改了第 1 条",
+     "when": "照 C-40 拉到 `more` 是假",
+     "then": "两种都正好 11 件，没有重的：10 条加第 1 条的新版本，第 4 条没有漏；没有一个请求带页号；各页从第 3、5、7、9 条的时刻问起；最后 `c` 是最新那条的时刻，没有 `s`"
+    },
+    {
+     "name": "same_second_pile_says_so",
+     "kind": "err",
+     "rule": [
+      "C-224"
+     ],
+     "given": "`cap = 4`，一页 2 条。两种：同一个时刻 `2026-12-22 09:00:00` 有 3 条，后面还有 2 条别的时刻的；同一个时刻有 6 条",
+     "when": "各拉一次",
+     "then": "第一种 5 条都到，在那个时刻里翻过一次页号；第二种给出 4 条，另说一次 `\"x\" x: more than 4 records changed at 2026-12-22 09:00:00 UTC; the rest of them were not seen`，游标过了那个时刻，后来改的照样拿得到；没有报哪条“没了”"
+    },
+    {
+     "name": "unsorted_pages_are_refused",
+     "kind": "err",
+     "rule": [
+      "C-224"
+     ],
+     "given": "没写 `newest_first`，对方从新到旧排。两种：一共两页；一共一页",
+     "when": "各拉一次",
+     "then": "两页的 `Failed`：`stream.x: results are not oldest first; sort them by at, or write newest_first = true`，游标没动；一页的照收"
+    },
+    {
+     "name": "newest_first_stops_at_the_old_ones",
+     "kind": "ok",
+     "rule": [
+      "C-224"
+     ],
+     "given": "`newest_first = true`，一页 2 条，外面 300 条，最新的 3 条在起点以后；其中一条的版本和上次一样",
+     "when": "拉一次",
+     "then": "正好 2 个请求；给出 3 条，从旧到新，版本没变的那条编号是见过的；起点换成最新那条的时刻"
+    },
+    {
+     "name": "two_repositories_keep_their_own_place",
+     "kind": "ok",
+     "rule": [
+      "C-224",
+      "C-41"
+     ],
+     "given": "`which = \"owner/repo\"`，`path = \"/repos/{{which}}/pulls\"`；`prs:acme/app#auto`、`prs:acme/web#auto` 各有游标；两边各改一条",
+     "when": "各拉一次；再拉 `prs:../../user`",
+     "then": "请求去 `/repos/acme/app/pulls`、`/repos/acme/web/pulls`，各拿到自己那条，`cursors` 两行各走各的；第三个 `Failed`，0 个请求"
+    },
+    {
+     "name": "feed_must_say_which_one",
+     "kind": "err",
+     "rule": [
+      "C-224"
+     ],
+     "given": "`prs` 写了 `which`，`issues` 没写",
+     "when": "`connect::streams`；`connect::takes` 问 `github/prs`、`github/prs:acme/app`、`github/issues`、`github/issues:acme/app`、`github/nope`",
+     "then": "清单是 `[\"github/issues\", \"github/prs:<owner/repo>\"]`；答案依次是假、真、真、假、假；0 个请求"
+    },
+    {
+     "name": "lost_place_is_filled_from_recent",
+     "kind": "err",
+     "rule": [
+      "C-44"
+     ],
+     "given": "`stale = [404]`，写了 `recent`，没写 `full`；上次同步是 10:00；停着的时候来了 `m8`、`m9`；现在位置回 404",
+     "when": "照 C-40 拉到完；再来一条 `m10`，再拉一次。另一遍在补到一半时断电，重开",
+     "then": "先取新起点，再从 09:50 问起；拿到 `m8 m9`，没有一条 `lost its place` 的通知；第二次正好 `m10`；断电那遍编号去重以后还是这三条"
+    },
+    {
+     "name": "start_is_read_to_the_last_page",
+     "kind": "ok",
+     "rule": [
+      "C-225"
+     ],
+     "given": "`start` 带 `page`，第三页才有 `nextSyncToken`；另一个永远有下一页",
+     "when": "各 `Now` 一次",
+     "then": "第一个 3 个请求，起点记对；第二个 200 页停下，`Failed`，没有记起点"
+    },
+    {
+     "name": "cancelled_counts_as_gone",
+     "kind": "ok",
+     "rule": [
+      "C-225"
+     ],
+     "given": "`gone = { field = \"status\", is = \"cancelled\" }`；`items = \"history.added.event\"`，两层数组里共 3 件，一件 `cancelled`，一件没有 `status`",
+     "when": "拉一次",
+     "then": "3 条，次序照原来的；只有 `cancelled` 那条 `gone` 是真"
+    },
+    {
+     "name": "full_by_time_finds_what_is_gone",
+     "kind": "ok",
+     "rule": [
+      "C-224",
+      "C-45"
+     ],
+     "given": "`full = \"since\"`，`cap = 4`；`synced` 有 7 件，外面删了 1 件、改了 1 件",
+     "when": "`From::Full` 拉到完",
+     "then": "从 `1970-01-01T00:00:00Z` 问起；给出改了的那件和一条 `gone`，别的不给；没列完以前没有 `gone`"
+    },
+    {
+     "name": "quiet_minute_is_one_request",
+     "kind": "ok",
+     "rule": [
+      "C-224"
+     ],
+     "given": "三条流：`since` 的，两小时前一次导入过 3000 条；有 `which` 的；写了 `done` 的，没有新东西时整个不给 `items` 那一项。外面一小时没变。另一个接口连 `done` 也不给",
+     "when": "前三条各按每分钟拉 60 次；第四个拉一次",
+     "then": "前三条各正好 60 个请求，一条都没给出来，不算出错，那 3000 条没有重拿；第四个 `Failed`"
+    },
+    {
+     "name": "cut_between_two_pages_loses_nothing",
+     "kind": "crash",
+     "rule": [
+      "C-224",
+      "C-42"
+     ],
+     "given": "`cap = 4`，一页 3 条，外面 10 条，每页一个事务；另一遍有一整页是同一个时刻，断电时页号正好过期",
+     "when": "在每一次提交的前后各断电一次，重开拉到完",
+     "then": "每一种断法去重以后都正好 10 条；重开以后第一个请求从 `s` 问起，没有从头再来"
+    },
+    {
+     "name": "not_found_by_our_number_means_no",
+     "kind": "ok",
+     "rule": [
+      "C-36"
+     ],
+     "given": "`lookup` 三种：`exact`、按编号直接读，对方回 404；`exact`，回 500；`search`，回 404",
+     "when": "各 `lookup` 一次",
+     "then": "依次是 `No`、`Unsure`、`Unsure`"
+    },
+    {
+     "name": "lookup_can_use_what_was_asked",
+     "kind": "ok",
+     "rule": [
+      "C-36"
+     ],
+     "given": "`lookup` 的 `path` 用 `{{args.owner}}`、`{{args.number}}`，`has` 用标记；动作的会话日志里有那次调用。另一个动作的会话，那句被抹掉了",
+     "when": "各 `lookup` 一次",
+     "then": "第一个去对了地址，两条评论里认出带标记的那条，回执是它；第二个 `Unsure`，0 个请求"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_ways:: && cargo nextest run -p agent-runner --features testkit --test connect conn_since::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test connect conn_ways:: && cargo nextest run -p agent-runner --features testkit --test connect conn_since::",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "benign": [
+    "plain_forbidden_is_still_forbidden",
+    "letter_with_many_lines_in_the_text_is_fine",
+    "wider_permission_counts_too"
+   ],
+   "evidence": [
+    "用真的程序对着本机假接口：`cap = 4` 的流 `openagent connect sync` 一次，贴出请求的起点和拿到几条；写一封带中文标题和附件的信，贴出假服务收到的头"
+   ],
+   "notes": "`letter_* line_* attachment_* pages_* page_* next_* busy_* github_* plain_* limited_* action_* wider_* same_result_*` 放 `conn_ways.rs`（`agent-std`），别的放 `conn_since.rs`（`agent-runner`）。`pull` 只读不写库，写都在调用者的事务里。`spec.rs`、`render.rs` 里认这些键归 P15-C05，已经好了；这张卡把 `tests/data/keys/connection.toml` 里 `[later.P15-C51]` 那几行挪出来，写上证它的用例。`auto.md` W-123 用的 `takes` 在这里写。换字用的 `mail` 这个根由 `http_tool.rs` 先拼好信再交给 `render.rs`。"
+  },
+  {
+   "id": "P15-C52",
+   "title": "对方真会这样答：页号过期、启用以前的、自己改的",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "C-224 的“开始用以前就有的”（`old`、`known`、`born`）、`grain` 和堆在同一刻；C-44 带着页号没成；C-45 全量不挡增量；C-46 补不了；C-43 的 `at`；C-225 里 `full`、`recent` 照流自己的，`skip`、`fields`；C-235 和 `action::behind`、`action::halfway`；`ledger.md` L-62 的例外：建一件新东西，重做时不建第二件；以前那次说不清的先等、再问",
+   "owns": [],
+   "edits": [
+    "crates/agent-runner/src/connect/pull.rs",
+    "crates/agent-runner/src/connect/full.rs",
+    "crates/agent-runner/src/connect/action.rs",
+    "crates/agent-runner/src/action/store.rs",
+    "crates/agent-std/src/mcp/spec.rs",
+    "crates/agent-runner/src/action/gate.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/connect/conn_real_ways.rs",
+    "crates/agent-runner/tests/connect/crash_conn_real_ways.rs"
+   ],
+   "after": [
+    "P15-C30",
+    "P15-C51"
+   ],
+   "covers": [
+    "CON-06",
+    "CON-10"
+   ],
+   "read": [
+    "connect-6",
+    "connect-7"
+   ],
+   "cases": [
+    {
+     "name": "what_was_there_before_is_not_new",
+     "kind": "err",
+     "rule": [
+      "C-224"
+     ],
+     "given": "三条按时间取的流，往回多问 2 分钟、15 分钟、1 小时；外面在那一小段里各有 3 件旧的，一页 50 条、从新到旧的那条有 120 件。本机的钟比对方快 5 分钟，另一遍慢 10 分钟",
+     "when": "`Now` 记起点；1 分钟后拉一次；外面各多一件，再拉一次；从起点那一刻用 `Since` 对一遍账",
+     "then": "`Now` 交出旧的，都标着 `old`；头一次拉，没标 `old` 的 0 条；后一次各正好 1 条；对账那遍编号没见过的 0 条；命令行那条的起点是减过钟差的"
+    },
+    {
+     "name": "open_ones_from_before_wake_only_on_a_real_change",
+     "kind": "err",
+     "rule": [
+      "C-224"
+     ],
+     "given": "`prs`：起点以前就开着的 PR 7、早就关了的 PR 3；写了 `known`、`born`",
+     "when": "两个上面各有人评论一句，拉一次；PR 7 推一个提交，再拉；新开 PR 9，再拉；用 `Since` 对一遍账",
+     "then": "没标 `old` 的依次 0、1、1 条；PR 7 起点那时的版本占着编号；对账那遍 PR 3 标着 `old`，别的编号都见过；没写 `known` 的流一个请求都没多"
+    },
+    {
+     "name": "old_page_number_starts_again",
+     "kind": "err",
+     "rule": [
+      "C-44"
+     ],
+     "given": "游标 `{\"c\":\"100\",\"p\":\"p2\"}`。`p2` 的回答四种：400；200 加 `{\"ok\":false,\"error\":\"invalid_cursor\"}`；命令行退出码 254、`InvalidNextToken`；503。另一份从 `100` 问也是 400，`stale` 里没有 400",
+     "when": "各拉到完；最后那份连拉两次",
+     "then": "前三种请求依次是 `p2`、`100`，条目一条不少；503 的照平常当没拉到，`p` 还在；最后那份 `Failed`，游标里没有 `p`，第二次直接从 `100` 问"
+    },
+    {
+     "name": "a_stuck_full_listing_does_not_stop_the_new_ones",
+     "kind": "err",
+     "rule": [
+      "C-45"
+     ],
+     "given": "建过底；全量第 2 页一直回 500；另一份是位置作废了才转的全量，第 2 页一样坏着；这期间外面每小时多一件",
+     "when": "规则那样每分钟拉，走 26 小时；接口在第 20 小时好了",
+     "then": "连着 3 次没拉到以后增量照给，一件不少；这期间没有一条 `gone`；`connect list` 看得到全量没做成；满一天再试，做成了，才判谁没了；另一份放下以后也一件不少，说过正好一次 `may be missing`，做成那天把中间漏的补了出来"
+    },
+    {
+     "name": "first_listing_after_a_weekend_keeps_the_weekend",
+     "kind": "err",
+     "rule": [
+      "C-46"
+     ],
+     "given": "规则盯着收件箱，用了 6 天半，还没列过全量；电脑合盖两天，这两天来了 5 封",
+     "when": "打开，拉到没有新的为止；再断在建底的每一次提交前后各来一遍",
+     "then": "5 封都给出来，各一次；建底本身 0 条；位置是接着原来那个往下走的"
+    },
+    {
+     "name": "since_longer_than_one_batch_ends",
+     "kind": "err",
+     "rule": [
+      "C-43"
+     ],
+     "given": "48 小时里外面有 1,200 件，`recent` 一页 100 件；另一份断在第二批以后",
+     "when": "`From::Since` 照三步拉到 `more` 是假；断的那份重开再来",
+     "then": "3 批，500、500、200，请求里的页号一直往前；断的那份从头再来，编号去重以后还是 1,200；`cursors`、`synced` 一行没变"
+    },
+    {
+     "name": "too_old_to_fill_is_said_and_goes_on",
+     "kind": "err",
+     "rule": [
+      "C-44",
+      "C-46"
+     ],
+     "given": "日历的样子：位置回 410，`recent` 也回 410 `updatedMinTooLongAgo`；两份，一份建过底，一份没有",
+     "when": "各拉到完；再改一件，再拉",
+     "then": "都没有卡住；建过底的给出变了的和没了的，没建过的 0 条、建好底；没建过的正好一条通知，带 `may be missing`，建过底的没有；再拉各 1 条"
+    },
+    {
+     "name": "full_and_recent_turn_their_pages",
+     "kind": "err",
+     "rule": [
+      "C-225",
+      "C-45"
+     ],
+     "given": "日历的样子：全量三页，第二页是空的、`nextPageToken` 不空；里面有一件单次取消的；`recent` 两页；两处都没写 `page`；GitHub 的 issue 接口一页里有两个 issue、一个 PR，写了 `skip`",
+     "when": "全量一遍；`From::Since` 一遍；拉一次 issue",
+     "then": "三页、两页都取到了；没有哪件被当成删了；取消的那件没有当成新的给出来；PR 那条没给出来，位置走到了它后面"
+    },
+    {
+     "name": "what_our_task_did_is_told_from_what_you_did",
+     "kind": "benign",
+     "rule": [
+      "C-235"
+     ],
+     "given": "真动作账。GitHub 登的是你自己的账号：任务 `r1` 在 `Acme/App` 的 issue 12 上评论一句（工具写了 `touches`），另有一行命令行的由测试手工放进 `actions`（`gh pr comment`，跑了 15 分钟，回执是它打印的网址）；你自己用同一个账号，在这 15 分钟里也写了一句；给自己发过一封摘要；Slack 登的是机器人，它在频道里说一句。本机的钟快 5 分钟，另一遍慢 10 分钟",
+     "when": "各拉一次（对方写的是 `acme/app`）；拿每条去问 `action::behind`；评论发出去、回话丢了，还没查到以前先拉到的，也问一次；试第二次才做成的（09:00 没成、09:30 成了）、中间你在 09:10 改过的，再问一次；周五做的，周一才拉到的，再问一次",
+     "then": "`r1` 用工具写的那句、那封摘要、周五那件都答 `r1`，回话丢了的那句问 issue 也答 `r1`；`gh` 那一行照网址也答 `r1`，你写的答没有，两句 `actor` 都是你的账号；Slack 那条照 `bot` 认出来；09:10 那次答没有；重开以后再问，答案一样"
+    },
+    {
+     "name": "halfway_counts_only_what_may_come_back",
+     "kind": "crash",
+     "rule": [
+      "C-235",
+      "W-38"
+     ],
+     "given": "动作账里手工放好这几行，都还没准信：①GitHub 的一条评论，10 秒前动手 ②同样，16 分钟前动手 ③同样，3 小时前动手，10 秒后就断了电，1 分钟前才开机 ④命令行的 `gh pr comment` ⑤`npm publish` ⑥Slack 的一句 ⑦GitHub 改标签的，动到哪件在动手以前就全了；⑧同①，已经做成了 ⑨同①，3 天前动手，开着机过了一天还没准信，合了盖，1 分钟前才开盖",
+     "when": "拿 GitHub 的流问 `action::halfway`，每样各自单独问；④ 另问一条没写 `link` 的流；把库关掉重开再问一遍",
+     "then": "①③④ 答真，别的都答假；④ 碰上没写 `link` 的流也答假；重开以后一样"
+    },
+    {
+     "name": "a_retried_step_does_not_make_a_second_event",
+     "kind": "err",
+     "rule": [
+      "L-62",
+      "L-63"
+     ],
+     "given": "日历的 `calendar_create`（`change`，写了 `lookup`）头一次尝试建成了、回执落了盘，尝试断了；这次尝试里给一封信加过标签又去掉、把开关（`set_switch`，写了 `lookup`、没写 `makes`）打开又关上。另一份头一次建成了、回话丢了，还没查清尝试就断了",
+     "when": "第二次尝试把同一件日程原样再建一次、把那个标签再加一次、把开关再打开、换个标题再建一件；另在一个聊天里，刚建过一件日程，你说“再建一个一样的”",
+     "then": "头一样被挡下，写着 `already done at`，日历上还是 1 件，没有问你；说不清的那份先答 `checking with the service`，按编号查到以后再来一次就是 `already done at`，日历上也是 1 件；标签照加，开关是开着的；换了标题的建了，聊天里你要再建的那件也建了"
+    },
+    {
+     "name": "making_the_same_thing_again_waits_then_asks",
+     "kind": "err",
+     "rule": [
+      "L-62",
+      "L-63",
+      "L-161"
+     ],
+     "given": "写了 `makes` 的假工具 `cal__create`（`change`）。上一次尝试留下一行 `unknown`，四份：① `next_ms` 在 1 分钟以后 ② 这个连接查不了 ③ 查满 4 次没有准信 ④ 你答过 `leave`",
+     "when": "这次尝试把同一件（摘要一样）再建一次；②再点批准；各另建一件标题不同的",
+     "then": "①是 `Deny`，文字里有 `checking with the service`；②③④是 `Ask`，理由正好是 `an earlier try may already have made this: create event Review`。②批了以后多一行，编号和原来那行不同，原来那行还是 `unknown`。四份里标题不同的那件都直接建。没有一次从 `unknown` 那行直接再发"
+    },
+    {
+     "name": "two_edits_in_one_minute_give_the_last_one",
+     "kind": "err",
+     "rule": [
+      "C-224"
+     ],
+     "given": "`grain = \"minute\"`；同一行 09:00:10、09:00:40 各改一次，时刻都写 09:00；另一份最后那一分里有 300 行，一页 100",
+     "when": "对方 09:00:20、09:01:20 各拉一次，以后每分钟拉一次，共 10 次",
+     "then": "头两次依次 0 条、1 条，正文是第二次改的；另一份过了 `overlap_s` 以后每次正好 1 个请求、0 条"
+    },
+    {
+     "name": "cut_while_marking_the_start",
+     "kind": "crash",
+     "rule": [
+      "C-224",
+      "C-42"
+     ],
+     "given": "`known` 要列 3 页",
+     "when": "断在每一页以后、提交以前、提交以后；重开再 `Now`，再拉",
+     "then": "起点和 `synced` 要么都没有、要么都有；没有哪一种把旧的当新的给出来"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_real_ways:: crash_conn_real_ways::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_real_ways:: crash_conn_real_ways::",
+   "benign": [
+    "what_our_task_did_is_told_from_what_you_did"
+   ],
+   "evidence": [
+    "拿 GitHub、日历、Slack 三份样本各跑一遍，贴出请求的次序和给出的编号"
+   ],
+   "notes": "不加新的状态：都放在 C-41 那个 `value` 和 `synced` 里，跟条目一次提交；`old` 只是条目上的一个标记。`spec.rs` 只加 `known born grain skip fields misses touches makes link open same` 和 `fail.unsure`、`account.bot` 几个键，进 `KEYS`。`action::behind` 只读，拿 `json_each` 比回执里的 `touches`。假接口照各家公开文档里的字答，一家一个小函数，和 P15-T40 的样本用同一份。写完以后各改坏一处要红：`Now` 那次的不标 `old`；过期的 `p` 留着；全量失败就 `return`；`Since` 不带 `at`；只看 `actor` 是不是登录的账号。"
+  },
+  {
+   "id": "P15-C10",
+   "title": "网盘、录样本、样例",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "L",
+   "what": "第 7、8 节（C-49 归 C07、C08，C-54 的样例归 C27），含 C-52 的检查、C-134，含断电；C-228 的套件（八行归 C05，每家的样本和表归 P15-T40）",
+   "owns": [
+    "crates/agent-runner/src/connect/record.rs",
+    "crates/agent-runner/src/testkit/connector_suite.rs",
+    "packs/connectors/examples/temporal.toml"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-runner/tests/connect/conn_drive.rs",
+    "crates/agent-runner/tests/connect/conn_systems.rs"
+   ],
+   "after": [
+    "P15-C07",
+    "P15-C08",
+    "P15-C09",
+    "P15-C51",
+    "P15-C52",
+    "P15-D22",
+    "P15-T23",
+    "P15-T24",
+    "P15-T25",
+    "P15-T29"
+   ],
+   "covers": [
+    "CON-05",
+    "CON-07",
+    "CON-10"
+   ],
+   "read": [
+    "connect-7",
+    "connect-8",
+    "connect-6",
+    "connect-3"
+   ],
+   "cases": [
+    {
+     "name": "drive_end_to_end",
+     "kind": "ok",
+     "rule": [
+      "C-48",
+      "C-51"
+     ],
+     "given": "Google 模板，地址指到 `tests/world` 的 `drive` 角色（250 个文件，一页 100）；没有桌面，贴网址登录",
+     "when": "登录、第一次全量、在假网盘改 1 个文件、增量拉一次、下载它；再导出一份 Google 表格",
+     "then": "全量条目 0 条、`synced` 250 行；增量正好 1 条；下载的字节和假网盘里一样；一份 Google 表格用 `export` 存成 csv；假网盘账上写操作 0 次"
+    },
+    {
+     "name": "read_only_scope_can_download",
+     "kind": "benign",
+     "rule": [
+      "C-48"
+     ],
+     "given": "模板默认范围 `…/auth/drive.readonly`，令牌只有这个范围",
+     "when": "搜、下载、拉取各一次",
+     "then": "三样都成功、0 条待办"
+    },
+    {
+     "name": "revoked_then_login_continues",
+     "kind": "err",
+     "rule": [
+      "C-48"
+     ],
+     "given": "已同步过；打开假网盘的 `revoked` 开关；期间外面改了 2 个文件",
+     "when": "拉取；关掉开关、重新登录、再拉",
+     "then": "第一次报要登录、连接状态 `login`、游标没动；登录后从原来的游标接着拉，那 2 个文件各正好一条"
+    },
+    {
+     "name": "record_has_no_secret",
+     "kind": "err",
+     "rule": [
+      "C-50"
+     ],
+     "given": "连接用访问令牌 `at-SECRET-1`、续期令牌 `rt-SECRET-1`、客户端密钥 `cs-SECRET`，账号 `real.person@corp.test`；第二遍换成另一组令牌值",
+     "when": "`conn test drive --record a.jsonl`，换值后录 `b.jsonl`",
+     "then": "每一行是一个 JSON、一对请求和回应；两个文件里搜不到上面任何一个真值；两遍同一个请求的那一行，凭证和邮箱处是同样的固定假值"
+    },
+    {
+     "name": "cut_mid_paging",
+     "kind": "crash",
+     "rule": [
+      "C-51"
+     ],
+     "given": "250 个文件、一页 100；假网盘开“发完就断”在第 2 页",
+     "when": "全量拉取；出错后再拉",
+     "then": "第一次返回错误、没有判任何文件被删；第二次接着做完，`synced` 正好 250 行、不重不漏"
+    },
+    {
+     "name": "every_template_lists",
+     "kind": "ok",
+     "rule": [
+      "C-54"
+     ],
+     "given": "`packs/connectors/connections/` 里的全部模板，地址都指到本机假服务；要用 `gh`、`aws` 的，`PATH` 上放假程序；邮箱用包里的 `mail.py`；凭证放好",
+     "when": "每一份做一次 `conn add --use` 加列工具",
+     "then": "每一份都可用、工具清单非空、没有 `broken`；每份有 `verified`"
+    },
+    {
+     "name": "real_needs_a_dated_record",
+     "kind": "err",
+     "rule": [
+      "C-52"
+     ],
+     "given": "检查是一个收两个目录（模板、记录）的函数。六份样本，模板都叫 `google`、写着 `verified = \"real\"`：①没有记录 ②`google-2027-02-30.md`（没有这一天） ③有记录但少 `revoked on the web` 那行 ④五行都在，`sync` 写着 `two items for one change` ⑤五行都是 `ok` ⑥没有流的模板，中间两行是 `none`。另一份模板写 `simulated`、没有记录",
+     "when": "对每份样本跑一次，再对仓库里真的 `packs/connectors/` 跑一次",
+     "then": "①到④红，各点名 `google` 和缺的是哪一样；⑤⑥绿；`simulated` 那份绿；仓库里的绿"
+    },
+    {
+     "name": "one_part_on_record_is_enough_for_the_template",
+     "kind": "benign",
+     "rule": [
+      "C-52"
+     ],
+     "given": "模板写着 `verified = \"real\"`、有 `[parts]` 三家。两份样本：①一份记录，头一行 `part: drive`，五行都是 `ok` ②一份记录，没写是哪一家",
+     "when": "跑 `real_needs_a_dated_record` 用的那个检查",
+     "then": "①绿；②红，写 `google-2026-12-30.md: say which part it is, e.g. part: drive`"
+    },
+    {
+     "name": "suite_catches_a_template_that_lies",
+     "kind": "err",
+     "rule": [
+      "C-228"
+     ],
+     "given": "一份写对了的小模板 `shop` 和它的样本；照它改坏八份：请求头的名字写错；翻页的字段写错；写的正文少一个键；流的 `version` 写死，外面改了也不变；流的名字没露出来；`lookup` 的 `found` 指错；`manage` 没写又没有 `revoke`；`busy` 漏了对方那个词",
+     "when": "各跑一次 `run_connector_suite`",
+     "then": "写对的那份全过；八份各红一次，点名的格子依次是 `login read change sync events confirm revoke limits`，每次都写着等的是什么、来的是什么"
+    },
+    {
+     "name": "mail_calendar_contacts_chat_are_private",
+     "kind": "ok",
+     "rule": [
+      "C-134",
+      "P-54"
+     ],
+     "given": "仓库里 `packs/connectors/connections/` 的全部模板；`mail` 模板指到本机假服务",
+     "when": "逐份读 `level`；用 `conn add --use` 加 `mail`，在会话里读一封信",
+     "then": "写着 `level = \"private\"` 的正好是 `google`、`hubspot`、`mail`、`slack` 四份，别的都没有这个键；读过信以后这个会话带上了 `private` 标记"
+    },
+    {
+     "name": "temporal_starts_once_per_key",
+     "kind": "crash",
+     "rule": [
+      "C-130"
+     ],
+     "given": "`examples/temporal.toml` 抄成一个连接；`PATH` 上放假 `temporal`：同一个 `--workflow-id` 第二次 `start` 退出码 1，`describe` 照实答；一个后台步骤起一个工作流，起成以后、结果落盘前断电",
+     "when": "重开，跑到任务结束",
+     "then": "假程序账上这个工作流正好 1 个，编号是 `biz_key`，参数里有 `--id-reuse-policy=RejectDuplicate`；动作是 `done`，回执是那个编号"
+    },
+    {
+     "name": "gh_login_needs_no_input",
+     "kind": "benign",
+     "rule": [
+      "C-54"
+     ],
+     "given": "`PATH` 上放假 `gh`：`auth status` 退出 0、`auth token` 打印 `gho_fake`；GitHub 模板写 `[auth] kind=\"key\"`、`key = { cmd = [\"gh\", \"auth\", \"token\"] }`，远程 MCP 和 HTTP 的地址都指到假服务；没有终端",
+     "when": "`conn add github --use connectors/github`",
+     "then": "一个问题都不问就成功；假服务收到的 MCP 请求和 HTTP 请求都带 `Authorization: Bearer gho_fake`；密钥目录里没有多出文件"
+    },
+    {
+     "name": "pr_twice_one_comment",
+     "kind": "crash",
+     "rule": [
+      "C-54"
+     ],
+     "given": "`github` 连接的 `pr-comment`（`class=\"send\"`）指到假服务；一个后台任务的步骤，假模型让它给 `o/r#7` 发评论 `LGTM`；评论做成、结果落盘后进程被杀，步骤换一次尝试重做",
+     "when": "跑到任务结束",
+     "then": "假服务账上这条评论正好 1 条；第二次尝试的那次调用被拒，原因含 `already done` 和第一次的回执"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_drive:: conn_systems::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test connect conn_drive:: conn_systems::",
+   "benign": [
+    "read_only_scope_can_download",
+    "gh_login_needs_no_input"
+   ],
+   "evidence": [
+    "用真账号做 C-52 那一遍（要 owner 给账号）：登录、同步、改一个文件只来一条、网页上撤权变 `login`、重登接着来；结果写进 `packs/connectors/evidence/google-<日期>.md`；没有账号就照实写 `simulated`"
+   ],
+   "notes": "真账号那遍是手动作业，不进 CI。假网盘用 P15-D22 的 `drive` 角色。 `real_needs_a_dated_record` 只读仓库里的文件，不联网。 `--record` 的参数和接线 P15-C07 已经做好，这里只填 `connect/record.rs`。 套件只收两样：包的目录和模板名；`suite_catches_a_template_that_lies` 用测试自带的小模板 `shop`，九家的样本在 P15-T40。套件要翻页、按时间取，所以等 P15-C51。真账号的记录有几家的，头一行写是哪一家（C-52）。"
+  }
+ ]
+}

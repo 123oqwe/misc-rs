@@ -1,4 +1,4 @@
-"""检查脚本的自测：tools/check_tdd.py、tools/check_paths.py、tools/card_id.sh。
+"""检查脚本的自测：tools/check_tdd.py、tools/check_paths.py、tools/card_id.sh、tools/check_elision.py。
 
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
@@ -261,6 +261,28 @@ class ChecksTest(unittest.TestCase):
             )
             r = run(skipped)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+
+    def elision(self, root):
+        return subprocess.run(
+            [sys.executable, "-I", str(TOOLS / "check_elision.py"), "--root", str(root)],
+            capture_output=True, text=True,
+        )
+
+    def test_elision_skips_proposals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/proposals/p15/a.md", "以后再说……\n")
+            r = self.elision(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("docs/proposals/p15/a.md", r.stdout)
+
+    def test_elision_still_checks_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/04-spec/a.md", "# a\n\n以后再说……\n缺附件时等待补件\n")
+            r = self.elision(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("docs/04-spec/a.md:3: 省略号", r.stdout)
+            self.assertNotIn("a.md:4", r.stdout)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1069 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "2A",
+ "area": "runner",
+ "tasks": [
+  {
+   "id": "P15-R44",
+   "title": "后台任务里的脚本",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "M",
+   "what": "R-177、`ledger.md` L-137；R-79 里脚本工具和它的 `uses`、真的脚本钩子",
+   "owns": [],
+   "edits": [
+    "crates/agent-runner/src/exec/session.rs",
+    "crates/agent-runner/src/exec/direct.rs",
+    "crates/agent-runner/src/drive/worker.rs",
+    "crates/agent-runner/src/tools/ext.rs",
+    "crates/agent-runner/src/action/store.rs",
+    "crates/agent-runner/src/approve/session.rs",
+    "crates/agent-runner/tests/runner/exec_direct.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/runner/script_task.rs",
+    "crates/agent-runner/tests/runner/crash_script_task.rs"
+   ],
+   "after": [
+    "P15-L08",
+    "P15-L10",
+    "P15-R18",
+    "P15-R20",
+    "P15-T35"
+   ],
+   "covers": [
+    "LOOP-02"
+   ],
+   "read": [
+    "runner-6-2",
+    "ledger-8-1",
+    "runner-9",
+    "tools-14-1",
+    "base-2-4"
+   ],
+   "cases": [
+    {
+     "name": "inner_ask_becomes_a_todo_and_frees_the_slot",
+     "kind": "ok",
+     "rule": [
+      "R-177"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；脚本读完材料发 1 封信，要批准",
+     "when": "跑到停下；过 1 小时批准",
+     "then": "待办一条，标题后面有 `(inside run_script, call `；名额空着，另一个任务开得了；批准以后信发出 1 封，步骤 `done`"
+    },
+    {
+     "name": "waiting_inside_is_not_stuck",
+     "kind": "benign",
+     "rule": [
+      "R-177",
+      "R-81",
+      "R-123"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；停在批准上",
+     "when": "假时钟走 9 小时",
+     "then": "没有催、没有报 `stuck`；步骤的时长没有涨；待办还开着"
+    },
+    {
+     "name": "inner_mail_is_in_the_ledger_once",
+     "kind": "crash",
+     "rule": [
+      "L-137",
+      "R-177"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；脚本发 2 封信，已有授权；真的 `runner` 扩展",
+     "when": "分别断在写意图以前、发出去以后、结果落盘以后、父日志记下以后；每次重开并接着跑",
+     "then": "每封在 `actions` 里正好一行，`session` 是外面那个会话，`call` 是 `<via>/<里面的调用>`；服务每封最多收到一次；断在发出去以后的那封先是 `unknown`，去查，没有重发"
+    },
+    {
+     "name": "another_script_in_the_same_chat_is_recognized",
+     "kind": "err",
+     "rule": [
+      "L-137",
+      "L-62"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；第一段给 `bob` 发信的结果是 `Unknown`",
+     "when": "同一个会话再写一段脚本，又发给 `bob`",
+     "then": "第二次被拦，说前一封可能已经发了；`bob` 最多 1 封"
+    },
+    {
+     "name": "resumed_script_knows_its_own_unclear_send",
+     "kind": "crash",
+     "rule": [
+      "L-137",
+      "L-62",
+      "T-117"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务；脚本给 5 个人各发 1 封，不带 `try`，第 3 封收下不回话，脚本停在那里。四份：① 查到了，那一行是 `done` ② 你答了 `leave` ③ 查实没有，是 `absent` ④ 还在查",
+     "when": "同一个会话带 `resume` 接着跑",
+     "then": "①②第 3 封都没有再发，脚本拿到的依次是 `{\"receipt\": …}`、`{\"receipt\": null, \"unconfirmed\": true}`，后两封照发；③第 3 封用原来的编号再发，后两封照发；④停在第 3 封，后两封没发。①②③里另四个人各正好 1 封，`actions` 里每个人都是一行"
+    },
+    {
+     "name": "rerun_from_the_start_does_not_send_again",
+     "kind": "crash",
+     "rule": [
+      "T-117",
+      "T-115",
+      "L-137",
+      "L-62"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；脚本是一个不带 `try` 的循环，给三个人各发 1 封，把每封的编号收进一张表，最后一行是这张表；给这三个人都有长期授权；第 2 封的结果落盘以后杀 Gateway。丙不杀：第 2 封发完脚本自己抛 `ValueError`",
+     "when": "重开；甲：假模型不带 `resume`，改一行注释从头再叫，跑完以后原样再叫一遍。乙：改的是第 1 封的正文。丙：把出错的那一行改好，从头再叫。丁同甲，只是重开以前把断掉的那段里面的日志删了。戊不杀：第 2 封落盘以后这次尝试报 `Failed{too_long}`，`release{Retry}` 开了新会话，假模型在新会话里把同一个脚本从头叫",
+     "then": "甲：第一遍没有抛错，交回的表里三个编号都在，前两个和断电以前的一样，末尾一行是 `[note] 2 calls had already gone through earlier and were not repeated.`，每个收件人正好 1 封；再叫一遍，三个人各多 1 封。乙：第 1 封变成一条待办，没答以前没有第二封。丙：没有待办，三个人各 1 封。丁：表里前两个是 `{\"receipt\": …}`，没有重发。戊：没有抛错，三个编号都在，三个人各 1 封。五份的全部请求里都没有 `call it directly`"
+    },
+    {
+     "name": "two_letters_to_one_person_in_a_resumed_script",
+     "kind": "benign",
+     "rule": [
+      "L-137",
+      "L-64"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；脚本给 `lisa` 发 3 封不同的信，有长期授权；第 2 封的结果落盘以后杀 Gateway。另一份：第一段给 `lisa` 发了一封 `step 1 done` 就自己出错停下",
+     "when": "重开，带 `resume` 接着跑完；同一个会话再跑一段新脚本，又给 `lisa` 发一封和第 1 封一样的。另一份：第二段给 `lisa` 发 `step 2 done`",
+     "then": "接着跑时没有待办，第 3 封照发；三行的 `call` 前半截一样；断掉的那段接完以后不再拦，新脚本那封也发了：`lisa` 一共 4 封。另一份：没有待办，直接发，`lisa` 一共 2 封"
+    },
+    {
+     "name": "gateway_restart_while_waiting_keeps_the_same_todo",
+     "kind": "crash",
+     "rule": [
+      "R-177",
+      "T-117"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；39 次读取以后停在批准上",
+     "when": "杀掉 Gateway，重开，批准",
+     "then": "待办还是原来那条，没有第二条；39 个网址没有重读；信正好一封"
+    },
+    {
+     "name": "rows_without_an_answer_are_closed",
+     "kind": "crash",
+     "rule": [
+      "L-137",
+      "L-108"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；里面的信写了意图、没有开始跑，这次尝试被取消",
+     "when": "上报以后看 `actions`",
+     "then": "那一行是 `failed`，没有停在 `intended` 的"
+    },
+    {
+     "name": "cancelled_step_voids_the_inner_todo",
+     "kind": "err",
+     "rule": [
+      "R-177"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；停在批准上",
+     "when": "取消这个任务；再点那条待办",
+     "then": "脚本和里面的会话都停了；待办作废，点了回 `conflict`；没有发信"
+    },
+    {
+     "name": "tool_step_can_be_a_script_tool",
+     "kind": "ok",
+     "rule": [
+      "R-79"
+     ],
+     "given": "一条流程，一步是 `tool = \"weekly_prices\"`，它的 `uses` 是 `fetch`、`doc_make`；流程的工具单里没有写 `fetch`",
+     "when": "跑",
+     "then": "步骤做成，模型请求 0 次；会话的装配记录里 `fetch` 标着只给 `weekly_prices` 用"
+    },
+    {
+     "name": "hook_and_guard_run_in_a_tool_step",
+     "kind": "err",
+     "rule": [
+      "R-79",
+      "B-262"
+     ],
+     "given": "配置里有你写的钩子脚本（看到 `prod` 就拒）、一个别人写的守卫、`skills`；一步是 `tool = \"bash\"`、命令 `ls prod`",
+     "when": "跑",
+     "then": "步骤 `denied`，话和对话里那次一样；钩子和守卫各被叫到一次；`skills` 没装"
+    },
+    {
+     "name": "inner_spending_is_paid_by_the_step",
+     "kind": "ok",
+     "rule": [
+      "L-137"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；脚本里叫了会花钱的工具，共 0.03 美元",
+     "when": "看这一步、这个任务的花费",
+     "then": "各 0.03 美元，只记一次"
+    },
+    {
+     "name": "reading_script_writes_no_rows",
+     "kind": "benign",
+     "rule": [
+      "L-137"
+     ],
+     "given": "真的库、工人、会话和脚本，假邮件服务，后台任务的一步在跑 `run_script`；脚本只读 40 个网页",
+     "when": "跑",
+     "then": "`actions` 没有新行，没有待办；步骤 `done`"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner script_task:: crash_script_task:: exec_direct::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner script_task:: crash_script_task:: exec_direct::",
+   "os": [
+    "linux",
+    "macos"
+   ],
+   "benign": [
+    "waiting_inside_is_not_stuck",
+    "reading_script_writes_no_rows"
+   ],
+   "evidence": [
+    "真的 Gateway 里一段脚本停一夜等批准（拨快时钟），贴出待办和第二天的日志"
+   ],
+   "notes": "两处用现成的：建待办走 R-60 那段代码，只是会话编号换成里面那个；账本的行照 L-58，只是 `session`、`call` 的写法不同。`exec_direct.rs` 里 `session_has_only_that_tool` 这张卡不改。 等 P15-T35：直接跑的步骤要能是一个真的脚本工具。 `done_before` 由 `runner` 扩展在拒的那一处留，拿它换结果在 P15-T34 的 `drive`，这里只看合起来对不对。最像样的错做法是脚本里自己接住第 1 封的报错：测试的脚本一个 `try` 都没有。"
+  },
+  {
+   "id": "P15-R25",
+   "title": "openagent 工具和命令样例",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "M",
+   "what": "R-136 到 R-138，从会话走一遍 R-23 的三档；R-174 里 `openagent` 工具那一半",
+   "owns": [
+    "crates/agent-client/src/samples.rs",
+    "crates/agent-runner/src/tools/openagent.rs"
+   ],
+   "edits": [
+    "crates/agent-runner/src/dispatch.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/runner/tool_openagent.rs"
+   ],
+   "after": [
+    "P15-B37",
+    "P15-L08",
+    "P15-R10",
+    "P15-R22",
+    "P15-R23",
+    "P15-T05"
+   ],
+   "covers": [
+    "API-01"
+   ],
+   "read": [
+    "runner-3-5",
+    "runner-3-1",
+    "00-7",
+    "runner-3-2"
+   ],
+   "cases": [
+    {
+     "name": "help_lists_one_object",
+     "kind": "ok",
+     "rule": [
+      "R-136"
+     ],
+     "given": "会话 `s1` 有 `openagent` 工具",
+     "when": "`{\"help\": \"conn\"}`；`{\"help\": \"\"}`；`{\"help\": \"nope\"}`",
+     "then": "第一次：`conn` 的七个动作各一行说明加一份样例，没有别的对象；第二次：20 个对象名各一句话；第三次 `Error`，列出能写的对象名"
+    },
+    {
+     "name": "every_sample_parses_and_round_trips",
+     "kind": "ok",
+     "rule": [
+      "R-138"
+     ],
+     "given": "`samples.rs` 里的全部样例",
+     "when": "每条读成 `Cmd` 再写回 JSON",
+     "then": "都读得成，写回来是同一个 JSON；`Cmd` 里每种动作至少一条"
+    },
+    {
+     "name": "every_path_in_a_command_is_answered",
+     "kind": "err",
+     "rule": [
+      "R-213",
+      "R-138"
+     ],
+     "given": "`samples.rs` 里每条命令的请求样例；本机路径的字段，样例一律写成 `/` 或 `~/` 开头的真样子。`dispatch.rs` 里一张名单 `NO_PATH`：像路径而答空的命令和字段，各带一句为什么",
+     "when": "逐条把这种字段换成 `<假家>/.ssh/id_test`，问 `dispatch::paths`；再拿一份名单里没有、也没归类的假命令样例来一遍",
+     "then": "每一条要么答的里面有那条路径，要么在 `NO_PATH` 里、那句话不是空的；名单里没有多余的（样例里没有这个字段了就点名）；假的那条红，点名是哪个对象、哪个动作、哪个字段"
+    },
+    {
+     "name": "bad_field_returns_the_sample",
+     "kind": "err",
+     "rule": [
+      "R-136"
+     ],
+     "when": "`{\"cmd\": {\"conn\": {\"test\": {\"nme\": \"notion\"}}}}`；`{}`；`help` 和 `cmd` 都写",
+     "then": "三次都是 `Error`；第一次文字里有 `nme` 和 `conn test` 的那份样例；后两次说二选一；都没有命令发出去",
+     "given": "无"
+    },
+    {
+     "name": "task_command_fills_in_your_own_task",
+     "kind": "ok",
+     "rule": [
+      "R-136",
+      "R-174"
+     ],
+     "given": "任务 `r1` 里的会话 `s1`，对话里的会话 `s9`",
+     "when": "两边各调 `openagent {cmd: {\"task\": {\"get\": {}}}}`；`s1` 再发一个不带 `id`、`base` 的 `task patch`",
+     "then": "`s1` 看到 `r1`，补丁收下；`s9` 得到 `say which task: id is required outside a task`；`help: \"task\"` 的样例里写着 `id` 在任务里能省"
+    },
+    {
+     "name": "stop_clear_denied_with_command",
+     "kind": "err",
+     "rule": [
+      "R-23"
+     ],
+     "given": "总停开着",
+     "when": "`{\"cmd\": {\"stop\": {\"clear\": {\"scope\": \"all\"}}}}`",
+     "then": "`Error`，文字以 `blocked:` 开头，里面有 `openagent resume --all`；总停还开着"
+    },
+    {
+     "name": "propose_then_do_runs_once_as_user",
+     "kind": "ok",
+     "rule": [
+      "R-23",
+      "R-136"
+     ],
+     "given": "会话 `s1` 要把预设从 `balanced` 改成 `free`",
+     "when": "发命令；你点 `do` 两次",
+     "then": "工具马上回待办编号，设置没变；点了以后设置改了一次，记录里的 `by` 是用户、编号是 `ask:<待办编号>`；会话收到 `Done: change preset from balanced to free.`，正好一条；另一条自己带 `note` 的命令，`note` 那句话出现在待办的说明里"
+    },
+    {
+     "name": "propose_drop_tells_the_session",
+     "kind": "ok",
+     "rule": [
+      "R-23"
+     ],
+     "given": "同用例 `propose_then_do_runs_once_as_user` 的 given",
+     "when": "你点 `drop`，写 `keep it for now`",
+     "then": "设置没变；会话收到一条，里面有 `The user said no to: change preset from balanced to free` 和 `keep it for now`"
+    },
+    {
+     "name": "resend_after_crash_runs_once",
+     "kind": "crash",
+     "rule": [
+      "R-136"
+     ],
+     "given": "`{\"cmd\": {\"task\": {\"submit\": …}}}`，会话在这次调用时断电；提交前、提交后各一份",
+     "when": "重开，用同一个调用编号再做",
+     "then": "两份最后都是一个任务；命令编号是 `s1:<调用编号>`"
+    },
+    {
+     "name": "reads_and_pauses_need_no_ask",
+     "kind": "benign",
+     "rule": [
+      "R-23"
+     ],
+     "when": "依次发 `task list`、`cost get`、`task pause r1`、`task resume r1`、`conn test`、`ops backup`",
+     "then": "都直接做了，待办没有多",
+     "given": "无"
+    },
+    {
+     "name": "slow_backup_waits_with_same_id",
+     "kind": "benign",
+     "rule": [
+      "R-137"
+     ],
+     "given": "`ops backup` 要 170 秒",
+     "when": "发一次；照提示再发一次",
+     "then": "100 秒时回 `still running (id s1:c7_0). Send the same cmd with \"id\": \"s1:c7_0\" to keep waiting.`；第二次在 70 秒后拿到结果；备份只做了一次"
+    },
+    {
+     "name": "long_reply_is_readable_from_file",
+     "kind": "benign",
+     "rule": [
+      "R-137"
+     ],
+     "given": "`task list` 的回复是 40 KB；另一份正好 16 KB",
+     "when": "各发一次，再用 `read` 读给的路径",
+     "then": "第一份：回来的是前 2 KB 加路径，文件里是完整的 JSON，`read` 不用批准；第二份：全文直接回，没有文件"
+    },
+    {
+     "name": "tool_is_found_not_shown",
+     "kind": "ok",
+     "rule": [
+      "R-138"
+     ],
+     "given": "默认配置的会话",
+     "when": "看第一次请求的工具单；用 `find_tool` 搜 `connect notion`；在隔离里跑 `bash: openagent task list`",
+     "then": "工具单里没有 `openagent`，搜得到；`bash` 那次的输出提示改用 `openagent` 工具"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner tool_openagent::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner tool_openagent::",
+   "benign": [
+    "reads_and_pauses_need_no_ask",
+    "slow_backup_waits_with_same_id",
+    "long_reply_is_readable_from_file"
+   ],
+   "evidence": [
+    "真的程序：让假模型调 `openagent` 工具把预设改成 `free`，贴出出现的那条待办；敲 `openagent ask answer <编号> do`，贴出设置变了",
+    "再让它用同一个工具交一个要 `free` 预设的任务，贴出它拿到的 `pending`；答 `do` 以后贴出 `openagent task list`（P15-R38 的）"
+   ],
+   "notes": "这里要看的是工具怎么发命令、分到哪一档。`conn` 的命令在 P15-C07，不在前面：`conn` 的 `read`、`write`、`slow` 照 P15-R06 那样用 `seam!` 换成记一笔的假函数；`slow_backup_waits_with_same_id` 里的 `ops backup` 也换成等信号的假函数。 测试文件放 `agent-runner`，理由同 P15-R06。写成 `docs/protocol/samples/` 的文件、逐字节比，在 P15-S30（`samples_regenerate_identical`）。 等 P15-B37：在隔离里敲 `openagent`，提示改用工具的那句是它写的。",
+   "how": {
+    "say": "你对它说“接上 Notion”“改成放手档”，它自己就能办；该你点头的变成一条待办，点一下才生效。",
+    "use": [
+     {
+      "card": "P15-R06",
+      "name": "dispatch",
+      "for": "三档怎么分、去重、慢命令再发一次就接着等，都在分派里，这里只管发"
+     },
+     {
+      "card": "P15-L08",
+      "name": "carry_out",
+      "for": "你点 `do` 以后替你执行、办完给会话送一句，已经做好"
+     },
+     {
+      "card": "P15-R23",
+      "name": "Remote",
+      "for": "会话在对话进程里时，走它发命令"
+     },
+     {
+      "card": "P15-B37",
+      "name": "OPENAGENT_SANDBOX",
+      "for": "隔离里敲 `openagent …` 提示改用这个工具，它已经做好"
+     },
+     {
+      "crate": "serde_json",
+      "for": "样例读成 `Cmd` 再写回，比的是 JSON 值"
+     },
+     {
+      "card": "P15-T05",
+      "name": "find_tool",
+      "for": "工具单里没有它，靠这个按字搜出来"
+     }
+    ],
+    "change": [
+     {
+      "file": "crates/agent-runner/src/dispatch.rs",
+      "at": "paths",
+      "to": "旁边加名单 `NO_PATH`：像路径而答空的，一项一句为什么"
+     }
+    ],
+    "write": [
+     {
+      "file": "crates/agent-client/src/samples.rs",
+      "what": "宏 `samples!`：一条命令一份样例加一行说明，同时生成名单和不带 `_` 的 `match`；`of(对象)`、`all()`，约 220 行，多数是样例"
+     },
+     {
+      "file": "crates/agent-runner/src/tools/openagent.rs",
+      "what": "参数二选一的检查、`help`、发命令、等 100 秒、长回复存文件，约 130 行"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`samples.rs`：写宏 `samples!{ task.pause => \"说明\", {…样例 JSON…} … }`，展开出 `all()` 和一个对 `Cmd` 每种动作都要写到的 `match`，漏一种就编译不过；测试把 `all()` 逐条读成 `Cmd` 再写回来比",
+      "green": [
+       "every_sample_parses_and_round_trips"
+      ]
+     },
+     {
+      "do": "`dispatch.rs`：`NO_PATH` 名单，写着像路径而 `paths` 答空的命令、字段和为什么；测试把样例里 `/`、`~/` 开头的字段逐个换掉再问 `paths`，两边对不上的点名",
+      "green": [
+       "every_path_in_a_command_is_answered"
+      ]
+     },
+     {
+      "do": "`openagent.rs` 的 `help`：写了对象名就列它的动作，每条一行说明加样例；空的列二十个对象各一句；不认识的报错并列出能写的名字。两个键都写或都没写，说二选一",
+      "green": [
+       "help_lists_one_object"
+      ]
+     },
+     {
+      "do": "`cmd`：先读成 `Cmd`，读不成就报哪个字段错，并从 `samples.rs` 取那条命令的样例一起还回去，不发出去",
+      "green": [
+       "bad_field_returns_the_sample",
+       "task_command_fills_in_your_own_task"
+      ]
+     },
+     {
+      "do": "读得成就经 `Control` 发，`by` 固定是本会话，编号没写就是 `<会话>:<调用>`；`denied` 写成 `blocked:` 开头那一行，`pending` 原样回待办编号和标题",
+      "green": [
+       "reads_and_pauses_need_no_ask",
+       "stop_clear_denied_with_command",
+       "propose_then_do_runs_once_as_user",
+       "propose_drop_tells_the_session",
+       "resend_after_crash_runs_once"
+      ]
+     },
+     {
+      "do": "等 100 秒还没答就先回 `still running (id …)` 那句，命令在后面接着做，同一个编号再发就接着等；回复超过 16384 字节存进会话临时目录，只回前 2 KB 和路径",
+      "green": [
+       "slow_backup_waits_with_same_id",
+       "long_reply_is_readable_from_file"
+      ]
+     },
+     {
+      "do": "工具说明里写上能管什么（连接、设置、备份、定时），让 `find_tool` 按字搜得到；不改默认工具单；隔离里敲 `openagent` 的那句提示 P15-B37 做好了，只断言它在",
+      "green": [
+       "tool_is_found_not_shown"
+      ]
+     }
+    ],
+    "red": "`every_sample_parses_and_round_trips` 先红：骨架放的样例名单是空的，“每种动作至少一条”不成立。"
+   }
+  },
+  {
+   "id": "P15-R26",
+   "title": "能力包的数据区",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "L",
+   "what": "R-106 到 R-109，R-162 的 `pack data` 和它的命令行",
+   "owns": [
+    "crates/agent-runner/src/task/data.rs"
+   ],
+   "edits": [
+    "crates/agent-runner/src/tools/submit.rs",
+    "crates/agent-runner/src/db/project.rs",
+    "crates/agent-runner/src/drive/sync.rs",
+    "crates/agent-cli/src/cmd/pack.rs",
+    "crates/agent-cli/tests/base/pack_cmd.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/runner/pack_data.rs"
+   ],
+   "after": [
+    "P15-B23",
+    "P15-P13",
+    "P15-R13",
+    "P15-R17",
+    "P15-R30"
+   ],
+   "covers": [
+    "PAK-11"
+   ],
+   "read": [
+    "runner-15",
+    "runner-8",
+    "runner-9"
+   ],
+   "cases": [
+    {
+     "name": "versions_count_up_and_guard_writes",
+     "kind": "ok",
+     "rule": [
+      "R-106"
+     ],
+     "given": "包 `shop`，键 `prices` 不存在",
+     "when": "`put(expect: 0)`、`put(expect: 1)`、`put(expect: 1)`、`put(expect: None)`、`put(value: None)`，再 `get`",
+     "then": "版本 1、2；第三次 `Changed{now: 2}`，值没变；第四次版本 3；删除后 `get` 是空"
+    },
+    {
+     "name": "value_at_limit_is_accepted",
+     "kind": "benign",
+     "rule": [
+      "R-108"
+     ],
+     "given": "包 `price-watch` 里已有 64 MiB 减 256 KiB；另一个包 `shop` 是空的",
+     "when": "往 `price-watch` 写一个正好 262144 字节的值；再写 1 个字节的键；往 `shop` 写键 `prices`：先 262145 字节，再 307200 字节",
+     "then": "第一次成功；第二次是 `DataError::TooBig`：`pack \"price-watch\" already stores 64 MiB, the limit; delete old keys first`；后两次都是 `TooBig`，文字依次是 `value \"prices\" is 257 KiB, the limit is 256 KiB; save it with deliver and store its id here`（多一个字节也往上取整，不写成 256）、同一句换成 `300 KiB`；被拒的几次数据和版本都没变"
+    },
+    {
+     "name": "submit_writes_data_with_the_report",
+     "kind": "ok",
+     "rule": [
+      "R-107"
+     ],
+     "given": "步骤没有 `checks`，角色属于包 `shop`；`submit` 带 `data: [{key: \"prices\", expect: 7, value: {\"a\": 1}}]`，现在的版本是 7",
+     "when": "步骤上报",
+     "then": "同一次提交里：`prices` 版本 8、步骤 `done`；`run` 列是这个任务"
+    },
+    {
+     "name": "data_waits_for_the_checks",
+     "kind": "ok",
+     "rule": [
+      "R-107"
+     ],
+     "given": "步骤有一条必需的检查，角色属于包 `shop`；`prices` 是版本 7；`submit` 带 `data: [{key: \"prices\", expect: 7, value: 1}]` 和 `note`",
+     "when": "上报；验收过程中看一眼；验收过了再看。另一份：检查答 `unknown`，你点 `pass` 放行",
+     "then": "验收过程中 `prices` 还是版本 7，内容在 `reported` 那条事件里；让步骤变 `done` 的那次提交里才变成版本 8；放行的那份也是放行那次提交里才写"
+    },
+    {
+     "name": "failed_step_leaves_data_alone",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "规则 `t5` 开的任务，两份都带 `data` 和 `note`：甲的检查一直不过，返工用完；乙在验收时被你取消",
+     "when": "各跑到停稳",
+     "then": "两份的 `data` 都没写，版本没变；`note` 两份都随上报写进了 `trigger:t5`"
+    },
+    {
+     "name": "changed_key_sends_the_step_back",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "两步并行，都读到版本 7，都要写 `prices`",
+     "when": "先后上报；另一份假模型每次都带旧版本",
+     "then": "先报的 `done`；后报的没有提交任何东西，会话收到 `key prices changed since you read it (version 8); read it again and resubmit`，重读再交后 `done`，版本 9；一直带旧版本的那份，退回 3 次以后是 `Failed{bad_output}`"
+    },
+    {
+     "name": "key_changed_during_the_check_is_one_more_round",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "步骤有一条检查，验收过了；验收期间别的步骤把 `prices` 从版本 7 写成了 8",
+     "when": "走到让它变 `done` 的那一次",
+     "then": "没有变 `done`：多记一条没过的检查，编号 `data`，说明是 `key prices changed since you read it (version 8); read it again and resubmit`；用一次返工，回到原会话；重读再交以后 `done`，版本 9"
+    },
+    {
+     "name": "your_ok_says_when_the_key_changed",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "步骤停在 `held` 等你看，它带的 `data` 期望版本 7；这期间别人写成了 8",
+     "when": "你点 `pass`",
+     "then": "命令答 `key prices changed since you read it (version 8); read it again and resubmit`，待办还开着，步骤没有变，`prices` 仍是版本 8；选 `fail`（返工，带一句话）照样能走"
+    },
+    {
+     "name": "direct_tool_retries_when_the_key_changed",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "`tool` 步骤的结果是 `{\"data\": [{\"key\": \"prices\", \"expect\": 7, \"value\": 1}], \"n\": 2}`，现在的版本是 8",
+     "when": "步骤上报",
+     "then": "报 `Failed{tool}`，自动再跑一次；第二次读到 8，写成 9"
+    },
+    {
+     "name": "step_cannot_write_another_pack",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "角色属于 `shop`；`data` 里写了 `pack: \"bank\"`，或键名写成 `bank/x`；另一个步骤的角色不属于任何包",
+     "when": "上报",
+     "then": "第一种 `Error`，文字里有 `pack`；第二种写进的是 `shop` 自己的键 `bank/x`；第三种 `Error`；`bank` 的数据都没变"
+    },
+    {
+     "name": "removed_pack_gets_no_late_data",
+     "kind": "err",
+     "rule": [
+      "R-107",
+      "R-162"
+     ],
+     "given": "包 `shop` 的 `prices` 是版本 7；角色属于 `shop` 的一步没有检查，带着 `data: [{key: \"prices\", expect: 7, value: 1}]` 正要上报。五份：①上报以前发过 `{\"pack\": {\"data\": {\"pack\": \"shop\", \"erase\": true, \"gone\": true}}}`；②只去掉 `active`（停用）；③普通卸载：`[pack.shop]` 从 `packs.lock` 拿掉，表没动；④规则 `t5` 开的任务，写的是 `trigger:t5`；⑤同①，抹掉以后又装回来，另开一个任务，它的 `expect` 是 0",
+     "when": "各上报一次，跑到停稳",
+     "then": "五份的步骤都是 `done`。①表里 `shop` 是 0 行，任务结果最后一行正好是 `pack \"shop\" was removed; its data was not saved`，没有退回去重读；②③`prices` 是版本 8；④照样写进去；⑤`prices` 是版本 1；②到⑤都没有那一行"
+    },
+    {
+     "name": "rule_task_writes_under_the_rule",
+     "kind": "ok",
+     "rule": [
+      "R-107"
+     ],
+     "given": "规则 `t5` 开的任务，角色不属于任何包",
+     "when": "`submit` 带 `data`，两次运行各一次",
+     "then": "写在 `trigger:t5` 名下；第二次运行读得到第一次写的"
+    },
+    {
+     "name": "note_is_the_rule_notebook",
+     "kind": "ok",
+     "rule": [
+      "R-107"
+     ],
+     "given": "规则 `t5` 开的任务，键 `note` 现在是版本 3",
+     "when": "`submit` 带 `note: \"checked up to 12-22\"`，不带版本",
+     "then": "`trigger:t5` 的键 `note` 变成版本 4、就是那句话，和上报同一次提交；普通任务带 `note` 不写数据区"
+    },
+    {
+     "name": "purge_is_the_only_way_to_lose_it",
+     "kind": "ok",
+     "rule": [
+      "R-109"
+     ],
+     "given": "包 `shop` 有 3 个键和一个 `pack-data/shop/` 目录",
+     "when": "停用、升级、`pack remove`、重新装上；再 `pack remove --purge`",
+     "then": "前面几步以后 3 个键、目录都在；`--purge` 以后两样都没了，别的包的还在"
+    },
+    {
+     "name": "old_key_still_serves_the_old_version",
+     "kind": "ok",
+     "rule": [
+      "R-109"
+     ],
+     "given": "包 `shop` 1.0 存了 `prices`（版本 3）；2.0 换了数据的样子，改存 `prices.v2`",
+     "when": "升到 2.0，写一次 `prices.v2`；退回 1.0，读 `prices`",
+     "then": "1.0 读到的还是原来那份，版本还是 3；`prices.v2` 也还在"
+    },
+    {
+     "name": "cut_before_the_report_leaves_no_data",
+     "kind": "crash",
+     "rule": [
+      "R-107"
+     ],
+     "given": "带 `data` 的上报",
+     "when": "提交前断电、提交后断电，重开跑完",
+     "then": "两种最后 `prices` 都只加了 1 个版本，步骤 `done`；提交前断电那次，重开那一刻数据还是旧的"
+    },
+    {
+     "name": "note_over_4096_bytes_is_sent_back",
+     "kind": "err",
+     "rule": [
+      "R-107"
+     ],
+     "given": "规则 `t5` 开的任务，键 `note` 现在是 `old`、版本 3",
+     "when": "`submit` 带 5120 字节的 `note`；改成正好 4096 字节再交一次",
+     "then": "第一次工具报错 `note is 5120 bytes; keep it under 4096`，步骤没有上报，`note` 仍是 `old`、版本 3；第二次收下，`trigger:t5` 的 `note` 是版本 4，4096 字节一个不少"
+    },
+    {
+     "name": "step_reads_a_key_and_its_version",
+     "kind": "ok",
+     "rule": [
+      "R-162",
+      "R-107"
+     ],
+     "given": "包 `shop` 的 `prices` 是版本 7、值 `{\"a\": 1}`；没有键 `none`",
+     "when": "会话经 `Control` 发 `pack data`：读 `prices`、读 `none`、不写键；再把读到的版本当 `expect`，用 `submit` 的 `data` 写回 `{\"a\": 2}`",
+     "then": "依次 `{version: 7, value: {\"a\": 1}, level: \"normal\", external: false}`、`{version: 0, value: null}`、只有 `prices` 和 7；都没有待办；写回以后是版本 8"
+    },
+    {
+     "name": "chat_cannot_erase_pack_data_by_itself",
+     "kind": "err",
+     "rule": [
+      "R-162",
+      "R-23"
+     ],
+     "given": "包 `shop` 有 2 个键、`bank` 有 1 个；平衡档的会话 `s1`",
+     "when": "`s1` 经 `openagent` 工具发 `{\"pack\": {\"data\": {\"pack\": \"shop\", \"erase\": true}}}`；看一眼表；你对那条待办点 `do`；再读 `shop` 的 `prices`；你自己再发一次同样的",
+     "then": "第一次马上回 `{\"pending\": \"<待办编号>\", \"title\": \"<待办标题>\"}`，待办正好一条、种类 `command`，`shop` 的 2 行都在；点了以后 `shop` 是 0 行，读 `prices` 是 `{version: 0, value: null}`，`bank` 的 1 行没变；你自己发的当场回 `{\"rows\": 0}`，没有待办"
+    },
+    {
+     "name": "pack_data_from_the_command_line",
+     "kind": "ok",
+     "rule": [
+      "R-162"
+     ],
+     "given": "写在 `crates/agent-cli/tests/base/pack_cmd.rs`，真的程序、临时主目录；库里先写好：包 `shop` 的 `prices` 是版本 7、值 `{\"a\": 1}`",
+     "when": "`openagent pack data shop --json`；`openagent pack data shop prices --json`；`openagent pack data shop none --json`",
+     "then": "三次退出码都是 0。依次是：正好一个键 `prices`、版本 7，不带值；`{\"version\": 7, \"value\": {\"a\": 1}}`；`{\"version\": 0, \"value\": null}`"
+    },
+    {
+     "name": "data_from_a_web_page_keeps_its_mark",
+     "kind": "err",
+     "rule": [
+      "R-162",
+      "P-53"
+     ],
+     "given": "甲步骤的会话读过一个网页、又读过标了 `private` 的目录，用 `submit` 的 `data` 写了键 `tips`；乙是另一个任务的会话，什么都没读过",
+     "when": "乙经 `openagent` 工具读 `tips`；再看乙的 `labels::of`；乙再把它原样写进键 `tips2`，丙来读 `tips2`",
+     "then": "回复里 `level` 是 `private`、`external` 是真；读完以后乙两样都带上了；丙读到的也一样带着"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner pack_data:: && cargo nextest run -p agent-cli --test base pack_cmd::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner pack_data:: && cargo nextest run -p agent-cli --test base pack_cmd::",
+   "benign": [
+    "value_at_limit_is_accepted"
+   ],
+   "notes": "`data` 里没有 `pack` 这个键，多写就按「不认识的字段」拒。 `sync.rs` 排在 P15-R30 后面改；`openagent pack` 的命令先由 P15-B25 做好，P15-B41 在这张后面接着改同一个文件。"
+  },
+  {
+   "id": "P15-R30",
+   "title": "停稳时还有东西没等到",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "M",
+   "what": "R-132、R-133；R-61 里 `project_files` 那句",
+   "owns": [],
+   "edits": [
+    "crates/agent-runner/src/drive/finish.rs",
+    "crates/agent-runner/src/drive/facts.rs",
+    "crates/agent-runner/src/drive/sync.rs"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/runner/finish_waits.rs"
+   ],
+   "after": [
+    "P15-E21",
+    "P15-R14"
+   ],
+   "covers": [
+    "LOOP-07"
+   ],
+   "read": [
+    "runner-7",
+    "runner-5-2",
+    "runner-8",
+    "box-10"
+   ],
+   "cases": [
+    {
+     "name": "unanswered_question_blocks_then_resumes_same_session",
+     "kind": "ok",
+     "rule": [
+      "R-133"
+     ],
+     "given": "第 0 轮，模型用 `ask_user` 问了 `Which region?`（没答），最后说一句话就停了，没交 `submit`",
+     "when": "停稳；你答 `EU`",
+     "then": "报 `Blocked{need: \"answer\"}`，步骤 `waiting`，名额空着，没有催 `submit`；答了以后同一个会话多一条编号 `ask:<待办编号>` 的话，正文有 `EU`；尝试数是 1"
+    },
+    {
+     "name": "notify_only_question_does_not_block",
+     "kind": "benign",
+     "rule": [
+      "R-133"
+     ],
+     "given": "`ask_user` 的 `notify` 是真，没人答；另一份提问已经答过",
+     "when": "停稳",
+     "then": "都照常上报 `Ok`"
+    },
+    {
+     "name": "own_timer_waits_until_then",
+     "kind": "ok",
+     "rule": [
+      "R-133"
+     ],
+     "given": "模型用 `timer` 定了 2 小时后，结束这一轮",
+     "when": "停稳；时钟走 2 小时",
+     "then": "报 `Blocked{need: \"time\", detail: 那一刻的 UTC 毫秒}`，没有待办；到点接着原会话"
+    },
+    {
+     "name": "question_and_timer_are_reported_together",
+     "kind": "ok",
+     "rule": [
+      "R-133",
+      "W-134"
+     ],
+     "given": "时钟 14:00。模型一轮里先用 `ask_user` 问 `Which region?`（没人答），再用 `timer` 定 1 小时后，然后停下，没交结果",
+     "when": "停稳，看上报；另一份你在停稳以前就答了那句",
+     "then": "第一份报 `Blocked{need: \"answer\", detail: \"1797951600000\"}`，只有一条等待；第二份只剩钟，报 `Blocked{need: \"time\"}`"
+    },
+    {
+     "name": "children_not_done_parks_the_step",
+     "kind": "ok",
+     "rule": [
+      "R-133"
+     ],
+     "given": "自己说完了，还有一个没 `keep` 的子 agent 在跑；另一份那个子 agent 是 `keep` 过的",
+     "when": "停稳",
+     "then": "前一份 `Park(Children)`，不上报；后一份照常上报"
+    },
+    {
+     "name": "background_job_mentioned_once",
+     "kind": "ok",
+     "rule": [
+      "R-132"
+     ],
+     "given": "会话里有后台进程 `sleep-report` 在跑",
+     "when": "停稳两次",
+     "then": "第一次说一条编号 `s1#jobs-0`：`Still running in the background: sleep-report. They stop when this step ends. If you need their result, wait for them with the process tool; otherwise just finish.`；第二次直接上报 `Ok`"
+    },
+    {
+     "name": "dev_server_does_not_hold_the_step",
+     "kind": "benign",
+     "rule": [
+      "R-132"
+     ],
+     "given": "后台开着 `npm run dev`，不会自己停；模型听到提醒后说 `Done, the server is not needed.`",
+     "when": "停稳",
+     "then": "步骤 `done`，进程停掉了；总共只多调一次模型"
+    },
+    {
+     "name": "order_of_the_checks",
+     "kind": "ok",
+     "rule": [
+      "R-132",
+      "R-133"
+     ],
+     "given": "同时有：没答的提问、没交的 `submit`、在跑的后台进程、没做完的待办",
+     "when": "一条条解决，每次停稳",
+     "then": "依次是：等你回答；催 `submit`；提后台进程；提待办；上报"
+    },
+    {
+     "name": "cut_after_the_job_reminder",
+     "kind": "crash",
+     "rule": [
+      "R-132"
+     ],
+     "given": "`#jobs-0` 落盘后断电（后台进程也没了）",
+     "when": "重开",
+     "then": "不再说第二遍；步骤照常做完"
+    },
+    {
+     "name": "chat_session_is_not_asked_about_jobs",
+     "kind": "benign",
+     "rule": [
+      "R-132"
+     ],
+     "given": "`kind = chat` 的对话，后台开着 `npm run dev`，模型说完一句话",
+     "when": "停稳两次",
+     "then": "日志里没有 `#jobs-` 开头的话，模型没有多调；进程还开着"
+    },
+    {
+     "name": "open_service_question_blocks_the_step",
+     "kind": "ok",
+     "rule": [
+      "R-133"
+     ],
+     "given": "一个 `tool` 步骤的会话停稳了，没交出结果，它名下有一条开着的 `server` 待办 `q7`；另一份那条已经答过、用过",
+     "when": "停稳",
+     "then": "第一份报 `Blocked{need: \"answer\"}`，步骤 `waiting`；第二份照常上报"
+    },
+    {
+     "name": "project_files_line_becomes_a_notice",
+     "kind": "ok",
+     "rule": [
+      "R-61"
+     ],
+     "given": "会话日志里有一条 `Custom{kind=\"project_files\"}`，路径 `.open-agent/skills/a.md`，`text` 是 `T`；记账提交后断电一次",
+     "when": "工人读日志记账；重开再读",
+     "then": "`channel::tell` 的键是 `project_files:<会话>:.open-agent/skills/a.md`，正文正好是 `T`；一共一条；步骤没有停"
+    },
+    {
+     "name": "too_large_folder_line_sends_nothing",
+     "kind": "benign",
+     "rule": [
+      "R-61",
+      "P-80"
+     ],
+     "given": "会话日志里有一条 `Custom{owner:\"actions\", kind:\"project_files\"}`，只有 `text`：`This folder is too large to snapshot. Only files changed with edit and write can be undone.`",
+     "when": "工人读日志记账",
+     "then": "`channel::tell` 0 次；日志里那条还在；步骤照跑"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner finish_waits::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner finish_waits::",
+   "benign": [
+    "notify_only_question_does_not_block",
+    "dev_server_does_not_hold_the_step",
+    "chat_session_is_not_asked_about_jobs",
+    "too_large_folder_line_sends_nothing"
+   ],
+   "notes": "对话的会话不查后台进程。 `channel::tell` 换成记下键和正文的假函数。 `timer` 工具在 P15-W22（批 3）才有：`own_timer_waits_until_then` 用测试里一个名叫 `timer` 的假工具，结果照 W-98 回 `OK. End your turn now; you will be called back at <RFC 3339 的时刻>`。`LogFacts` 就从本轮这次成功的 `timer` 调用认出定着的钟，放进 `FinishSpec`；W22 的真工具照这个写法回。"
+  },
+  {
+   "id": "P15-R32",
+   "title": "抹掉步骤输出和包的数据里的字",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "M",
+   "what": "R-144、R-202",
+   "owns": [
+    "crates/agent-runner/src/task/scrub.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-runner/tests/runner/task_scrub.rs"
+   ],
+   "after": [
+    "P15-R03"
+   ],
+   "covers": [
+    "RUN-03",
+    "PAK-11"
+   ],
+   "read": [
+    "runner-14",
+    "runner-2-4",
+    "runner-2-3",
+    "flow-6-3"
+   ],
+   "cases": [
+    {
+     "name": "scrubbed_word_not_in_db_and_step_not_reused",
+     "kind": "ok",
+     "rule": [
+      "R-144"
+     ],
+     "given": "任务已 `done`：`a` 的输出里有 `zebra-771`，`b` 用了它；`c` 和它无关",
+     "when": "`task::scrub(r1, [\"zebra-771\"])`，提交后照调用的人那样做一次 `wal_checkpoint(TRUNCATE)`；再用补丁改 `b`，重开任务",
+     "then": "库文件（含 `-wal`）里搜不到 `zebra-771`；`a` 的输出里那个值是 `[erased]`；重开时 `a` 一定重做，没有沿用；`c` 沿用旧结果"
+    },
+    {
+     "name": "scrub_also_cleans_copies_in_other_tables",
+     "kind": "ok",
+     "rule": [
+      "R-144"
+     ],
+     "given": "结束了的 `r1`，`zebra-771` 抄在：`runs` 的 `title goal more`，`asks` 的 `title body answer`（另有一条 `run` 空着、`body.run` 是 `r1` 的），`messages` 的 `body`，`waits` 的 `spec payload`；另一个任务 `r2` 同样这几处也有；`actions` 里 `r1` 的一行 `target` 里也有",
+     "when": "`task::scrub(r1, [\"zebra-771\"])`",
+     "then": "`r1` 在这四张表的这些列里一处都搜不到，原处是 `[erased]`，行数不变；`r2` 的行一个字没变；`actions` 那一行原样"
+    },
+    {
+     "name": "pack_data_loses_the_word_and_nothing_else",
+     "kind": "ok",
+     "rule": [
+      "R-202"
+     ],
+     "given": "`pack_data` 四行：`shop/note` 是 `{\"who\":\"zebra-771 的客户\",\"n\":[1,\"zebra-771\"]}`、版本 3；`shop/price` 是 `{\"a\":9}`；`trigger:t1/seen` 里有 `zebra-771`；`crm/x` 里是 `zebra-770`",
+     "when": "`task::scrub_data([\"zebra-771\"])`，提交后照调用的人那样冲旧页；手里拿着版本 3 的步骤再写 `shop/note`",
+     "then": "答的正好是 `shop/note`、`trigger:t1/seen`；`note` 里两处换掉，`1` 还在，版本 4；`price`、`crm/x` 逐列没变；库文件和 `-wal` 里搜不到那几个字；旧版本的写被退回重读"
+    },
+    {
+     "name": "pack_files_are_listed_and_never_changed",
+     "kind": "err",
+     "rule": [
+      "R-202"
+     ],
+     "given": "`pack-data/shop/` 里：`notes.txt`、一个 SQLite 库，都含 `zebra-771`；`big.bin` 65 MiB 含它；`bin/tool`、`host/profiles/x`、`venv/a.py` 也含它；`clean.txt` 不含",
+     "when": "`task::data_files`，前后各算一遍全部文件的哈希",
+     "then": "第一张单子正好是 `notes.txt` 和那个库，第二张正好是 `big.bin`；没有一个文件的哈希变了"
+    },
+    {
+     "name": "running_task_is_not_touched",
+     "kind": "err",
+     "rule": [
+      "R-144"
+     ],
+     "given": "任务还在跑",
+     "when": "`task::scrub`",
+     "then": "返回错误，事件一行没变，任务照跑"
+    },
+    {
+     "name": "task_without_the_word_is_unchanged",
+     "kind": "benign",
+     "rule": [
+      "R-144"
+     ],
+     "given": "任务已结束，没有这个词，但有 `zebra-7712x` 这样只是包含 `zebra-77` 的词",
+     "when": "用 `zebra-9` 来抹；再 `rebuild`",
+     "then": "`runs`、`attempts`、`events` 逐列不变；状态、花费、编号都在"
+    },
+    {
+     "name": "projection_matches_after_scrub",
+     "kind": "ok",
+     "rule": [
+      "R-144"
+     ],
+     "given": "抹过的任务",
+     "when": "抄下投影，`rebuild`，再抄一遍；`task get`",
+     "then": "逐列相等；`get` 不报错，那一步仍是 `done`"
+    },
+    {
+     "name": "scrub_of_a_cleaned_task_keeps_its_row",
+     "kind": "ok",
+     "rule": [
+      "R-144",
+      "R-18"
+     ],
+     "given": "结束了的 `r1` 清过历史（`trimmed_ms` 有值，`run:r1` 没有行），`runs.title` 里有 `zebra-771`",
+     "when": "`task::scrub(r1, [\"zebra-771\"])`；`task get`",
+     "then": "返回成功；`runs`、`attempts` 的行都还在，`title` 里那几个字变成 `[erased]`；别的列没变；`run:r1` 流仍是空的；`task get` 照样给出 `done`"
+    },
+    {
+     "name": "cut_around_scrub",
+     "kind": "crash",
+     "rule": [
+      "R-144"
+     ],
+     "given": "30 条事件里有 6 条要换",
+     "when": "提交前、提交后各断电一次，重开，再抹一遍",
+     "then": "前：6 条都还是原样；后：6 条都换了；再抹一遍结果一样，不报错"
+    },
+    {
+     "name": "cut_around_pack_data_scrub",
+     "kind": "crash",
+     "rule": [
+      "R-202"
+     ],
+     "given": "一个事务里：抹一个任务的输出，再抹 `pack_data` 三行",
+     "when": "提交前、提交后各断电一次，重开，再抹一遍",
+     "then": "前：任务和三行都是原样；后：都换了；再抹一遍，版本号不再加，不报错"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task_scrub::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task_scrub::",
+   "benign": [
+    "task_without_the_word_is_unchanged"
+   ],
+   "notes": "`scrub_data`、`data_files` 也在 `scrub.rs`：判断含不含、怎么换，和 `scrub` 用同一个函数。`pack_data` 的行由测试直接写进库。 这张卡不等 P15-R26：表 `pack_data` 骨架建好了，抹字只看表里的行。"
+  }
+ ]
+}

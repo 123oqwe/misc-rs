@@ -1,0 +1,185 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "2B",
+ "area": "find",
+ "tasks": [
+  {
+   "id": "P15-K11",
+   "title": "外面的来源：小程序和连接",
+   "stage": "2B",
+   "tier": "strong",
+   "size": "M",
+   "what": "K-3 的小程序和连接两种、K-4、K-30；五份官方模板写上 `[find]`",
+   "owns": [
+    "crates/agent-runner/src/find/outside.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/mcp/spec.rs",
+    "packs/connectors/connections/google.toml",
+    "packs/connectors/connections/slack.toml",
+    "packs/connectors/connections/github.toml",
+    "packs/connectors/connections/notion.toml",
+    "packs/connectors/connections/hubspot.toml"
+   ],
+   "tests": [
+    "crates/agent-runner/tests/find/find_outside.rs"
+   ],
+   "after": [
+    "P15-C06",
+    "P15-C08",
+    "P15-C30",
+    "P15-C32",
+    "P15-E38",
+    "P15-K06",
+    "P15-K07",
+    "P15-T06",
+    "P15-T40"
+   ],
+   "covers": [
+    "FIND-02"
+   ],
+   "read": [
+    "find-1-3",
+    "find-8-4",
+    "connect-1",
+    "route-2-1"
+   ],
+   "cases": [
+    {
+     "name": "program_source_answers_the_same_questions",
+     "kind": "ok",
+     "rule": [
+      "K-2",
+      "K-3"
+     ],
+     "given": "一个 Python 小程序当来源，`index` 为真和为假各一个；另一个的 `info.takes` 里没有 `forget`，回答里多两个没见过的键",
+     "when": "`run_source_suite`；再对第三个 `forget`",
+     "then": "前两个十二条全过；第三个没有收到过 `forget`，多的键不管，别的照用"
+    },
+    {
+     "name": "source_in_your_own_config_starts",
+     "kind": "benign",
+     "rule": [
+      "K-3"
+     ],
+     "given": "全局配置里写 `[find.source.notes] run = [\"python3\", \"x.py\"]`",
+     "when": "开一个会话，搜一次",
+     "then": "搜得到；没有问过你；`openagent list` 里有它，写着来自 `config.toml`"
+    },
+    {
+     "name": "project_folder_cannot_start_a_program",
+     "kind": "err",
+     "rule": [
+      "K-3"
+     ],
+     "given": "克隆来的项目的 `.open-agent/config.toml` 里写了 `[find.source.x]`，脚本会建一个文件；信任和不信任各一次",
+     "when": "在里面搜一次；`openagent lookup status`",
+     "then": "那个文件从来没有出现；`status` 有 `source \"x\" in this project's config was ignored; put it in ~/.open-agent/config.toml`"
+    },
+    {
+     "name": "broken_program_costs_only_itself",
+     "kind": "err",
+     "rule": [
+      "K-3"
+     ],
+     "given": "三个小程序：睡 30 秒；吐坏 JSON；退出码 3；另有一路好的；假时钟",
+     "when": "搜一次",
+     "then": "好的那路照给；三个都在 `Not searched` 里，各写原因；睡着的那个连它起的子进程都没了"
+    },
+    {
+     "name": "replacing_memory_falls_back_when_it_breaks",
+     "kind": "benign",
+     "rule": [
+      "K-4"
+     ],
+     "given": "`replaces = [\"memory\"]` 的小程序；自带的 `memory` 那一路用假的；第三次起它超时",
+     "when": "搜四次",
+     "then": "前两次问的是它，回来的也过了 `who` 和级别；后两次用自带的，回执里有 `memory was searched by the built-in way: source \"x\" took longer than 5 seconds`，诊断里只警告一次"
+    },
+    {
+     "name": "replacement_cannot_widen_the_scope",
+     "kind": "err",
+     "rule": [
+      "K-4",
+      "K-19"
+     ],
+     "given": "换掉记忆的小程序给出别的项目的一条、一条说自己是普通级的私人材料（路径在 `[[data]]` 里）",
+     "when": "岗位会话、云上模型各搜一次",
+     "then": "两条都没给；一条不许、一条因为级别"
+    },
+    {
+     "name": "empty_find_table_fits_search_and_fetch",
+     "kind": "ok",
+     "rule": [
+      "K-30"
+     ],
+     "given": "本机 MCP 服务，只有 `search`、`fetch`，形状照 OpenAI 的约定；连接文件里只有一个空的 `[find]`",
+     "when": "点名搜，打开第一条",
+     "then": "每条有标题、`conn:kb/<编号>`；打开走 `fetch`，带 `external`；本机没有存下正文"
+    },
+    {
+     "name": "outside_source_is_asked_only_by_name",
+     "kind": "ok",
+     "rule": [
+      "K-30"
+     ],
+     "given": "一个连接写了 `[find]`；记下它收到的请求",
+     "when": "不点名搜一次；点名搜一次，给 3 种说法",
+     "then": "第一次 0 个请求，回执有 `By name only: conn:drive.`；第二次 2 个"
+    },
+    {
+     "name": "always_source_is_asked_every_time",
+     "kind": "benign",
+     "rule": [
+      "K-30"
+     ],
+     "given": "同样的连接加 `always = true`",
+     "when": "不点名搜一次",
+     "then": "收到 1 个请求，结果和本机的排在一起"
+    },
+    {
+     "name": "private_question_never_leaves_for_an_outside_source",
+     "kind": "err",
+     "rule": [
+      "K-30"
+     ],
+     "given": "会话已经带 `private`；连接 `crm` 写着 `max_data = \"normal\"` 和 `[find]`",
+     "when": "`lookup{in:[\"conn:crm\"]}`",
+     "then": "假服务收到 0 个请求；`Not searched` 里写明 `conn:crm`，因为这个会话有私人内容"
+    },
+    {
+     "name": "tool_that_can_write_is_refused",
+     "kind": "err",
+     "rule": [
+      "K-30"
+     ],
+     "given": "`[find] tool = \"send_mail\"`；另一个连接 `login` 状态",
+     "when": "读配置；点名搜第二个",
+     "then": "第一个这一路不能用：`[find] tool \"send_mail\" can change things; pick a read-only one`，连接别的工具照用；第二个写 `conn:drive (login needed: openagent connect login drive)`，0 个请求"
+    },
+    {
+     "name": "templates_say_how_to_search",
+     "kind": "ok",
+     "rule": [
+      "K-30"
+     ],
+     "given": "`google slack github notion hubspot` 五份官方模板，假服务按各家真的形状答",
+     "when": "`connect test`，再点名搜",
+     "then": "每份都搜得到、打得开；`test` 只调了读的"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test find find_outside::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test find find_outside::",
+   "benign": [
+    "source_in_your_own_config_starts",
+    "replacing_memory_falls_back_when_it_breaks",
+    "always_source_is_asked_every_time"
+   ],
+   "evidence": [
+    "写一个二十行的 Python 来源，加进 `config.toml`，用真的程序搜一次、打开一条，贴出来"
+   ],
+   "notes": "不写库：外面的来源什么都不存。起小程序只用 `plug::ask`（P15-B48），`do` 是 `find.<op>`，占位符用连接那一套。改模板只加 `[find]` 一段，别的不动。`replaces` 的几条从 P15-M32 里跟 `recall` 有关的用例来。"
+  }
+ ]
+}

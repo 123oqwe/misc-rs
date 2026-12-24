@@ -1,0 +1,1062 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>openagent console (prototype)</title>
+<link rel="icon" href="data:,">
+<style>
+:root{
+  --bg:#ffffff; --panel:#f5f5f4; --text:#1b1b1b; --muted:#5b5b5b; --line:#d4d4d2;
+  --accent:#1757c2; --on-accent:#ffffff; --danger:#a81b1b; --on-danger:#ffffff; --warn-bg:#fff5d6;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#151515; --panel:#202020; --text:#ececea; --muted:#ababa8; --line:#3b3b3a;
+    --accent:#8ab4ff; --on-accent:#0d1b33; --danger:#b83232; --on-danger:#ffffff; --warn-bg:#3a3013;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#ffffff; --panel:#f5f5f4; --text:#1b1b1b; --muted:#5b5b5b; --line:#d4d4d2;
+  --accent:#1757c2; --on-accent:#ffffff; --danger:#a81b1b; --on-danger:#ffffff; --warn-bg:#fff5d6;
+  color-scheme:light;
+}
+:root[data-theme="dark"]{
+  --bg:#151515; --panel:#202020; --text:#ececea; --muted:#ababa8; --line:#3b3b3a;
+  --accent:#8ab4ff; --on-accent:#0d1b33; --danger:#b83232; --on-danger:#ffffff; --warn-bg:#3a3013;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:20px;margin:0 0 10px}
+h2{font-size:15px;margin:22px 0 8px}
+h3{font-size:14px;margin:14px 0 6px}
+p{margin:6px 0}
+a{color:var(--accent)}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+pre{background:var(--panel);border:1px solid var(--line);padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:4px 10px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+button.link{border:0;background:none;padding:0 2px;color:var(--accent);text-decoration:underline}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px 8px;max-width:100%}
+input[type="radio"],input[type="checkbox"]{padding:0}
+.muted{color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.grow{flex:1 1 200px;min-width:0}
+
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+header .brand{font-weight:600}
+header .spacer{flex:1}
+header .count{border:0;background:none;padding:0}
+header .counts{display:flex;gap:14px}
+#top-overview{display:none}
+.bar{padding:8px 14px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.bar.off{background:var(--warn-bg)}
+.bar.stopped{background:var(--danger);color:var(--on-danger)}
+.bar.stopped button{background:transparent;border-color:var(--on-danger)}
+
+.layout{display:flex;align-items:flex-start}
+nav{width:180px;flex:none;border-right:1px solid var(--line);padding:10px 8px;position:sticky;top:48px;display:flex;flex-direction:column;gap:2px}
+nav button{text-align:left;border:0;border-left:3px solid transparent;border-radius:0;padding:7px 10px}
+nav button[aria-current="page"]{border-left-color:var(--accent);background:var(--panel);font-weight:600}
+main{flex:1;min-width:0;padding:16px 20px 40px;max-width:1100px}
+
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:6px 10px}
+.tabs button[aria-selected="true"]{border-bottom-color:var(--accent);font-weight:600}
+
+table{width:100%;border-collapse:collapse;margin:4px 0}
+th,td{text-align:left;vertical-align:top;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--muted);font-size:12.5px}
+
+.nums{display:flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:4px}
+.nums button{flex:1 1 150px;border:0;border-right:1px solid var(--line);border-radius:0;text-align:left;padding:10px 12px}
+.nums b{display:block;font-size:20px}
+
+.state{display:inline-block;font-weight:600;white-space:nowrap}
+.state.you{color:var(--accent)}
+.box{border:1px solid var(--line);border-radius:4px;padding:10px 12px;margin:8px 0}
+.box h3{margin-top:0}
+.ask{border-left:4px solid var(--accent)}
+.facts{display:grid;grid-template-columns:110px 1fr;gap:2px 10px;margin:6px 0}
+.facts dt{color:var(--muted)}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.facts dd.big{font-weight:600}
+.priv{margin:6px 0}
+.priv-body{background:var(--panel);border:1px dashed var(--line);padding:6px 10px}
+.note{font-size:12.5px;color:var(--muted)}
+.warnline{background:var(--warn-bg);padding:7px 10px;border-radius:4px;margin:8px 0}
+details{margin:6px 0}
+summary{cursor:pointer;color:var(--muted)}
+
+.chat{display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px}
+.sessions>button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:7px 6px}
+.sessions>button[aria-current="true"]{background:var(--panel)}
+.sessions small{display:block;color:var(--muted)}
+.msg{margin:10px 0}
+.msg.me{background:var(--panel);border-radius:4px;padding:8px 12px}
+.who{font-size:12px;color:var(--muted)}
+.composer{border-top:1px solid var(--line);padding-top:10px;margin-top:14px}
+.composer textarea{width:100%;min-height:56px}
+.composer label{font-size:12.5px;color:var(--muted)}
+
+.board{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.board input{width:100%;margin-bottom:6px}
+.lane{border-top:3px solid var(--line);padding-top:6px;min-width:0}
+.lane h3{margin:0 0 6px}
+.card{border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin-bottom:6px;font-size:12.5px;overflow-wrap:anywhere}
+
+.graph{border:1px solid var(--line);border-radius:4px;overflow:auto;padding:8px}
+.graph svg{display:block;fill:none;stroke:var(--muted);stroke-width:1.5}
+.graph text{fill:var(--text);stroke:none;font-size:13px}
+.graph rect{fill:var(--bg)}
+.graph .sel{stroke:var(--accent);stroke-width:3}
+
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.imgph{border:1px dashed var(--line);padding:20px;text-align:center;color:var(--muted);max-width:320px}
+
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--text);color:var(--bg);padding:8px 14px;border-radius:4px;z-index:10;max-width:90vw}
+.proto{margin-top:40px;border:1px dashed var(--line);padding:10px 12px;font-size:12.5px}
+.proto button[aria-pressed="true"]{background:var(--text);color:var(--bg)}
+
+@media (max-width:719px){
+  main{padding:12px 12px 100px}
+  #top-overview{display:inline-block}
+  header{gap:6px 8px;padding:8px 10px;font-size:13px}
+  header button{padding:3px 8px}
+  header .count{padding:0}
+  header .counts{gap:9px}
+  #stop-all{order:1}
+  header::after{content:"";order:2;flex-basis:100%}
+  header .counts{order:3}
+  #show-private{order:4;margin-left:auto}
+  #top-overview[aria-current="page"]{border-color:var(--accent);font-weight:600}
+  nav{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;z-index:6;flex-direction:row;background:var(--bg);border-right:0;border-top:1px solid var(--line);padding:0;gap:0}
+  nav .nav-overview{display:none}
+  nav button{flex:1 1 0;text-align:center;border-left:0;border-top:3px solid transparent;padding:8px 2px;font-size:12px;line-height:1.3}
+  nav button[aria-current="page"]{border-top-color:var(--accent)}
+  #toast{bottom:70px}
+  .chat,.two{grid-template-columns:minmax(0,1fr)}
+  .board{grid-template-columns:minmax(0,1fr)}
+  .facts{grid-template-columns:90px 1fr}
+  table,tbody,tr,td{display:block;width:100%}
+  thead{display:none}
+  tr{border:1px solid var(--line);border-radius:4px;padding:6px 10px;margin-bottom:8px}
+  td{border:0;padding:2px 0;overflow-wrap:anywhere}
+  td[data-label]::before{content:attr(data-label) ": ";color:var(--muted)}
+  .nums button{flex-basis:45%;border-bottom:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+
+<header>
+  <button class="brand link" data-nav="overview">openagent</button>
+  <button id="top-overview" data-nav="overview">Overview</button>
+  <span class="spacer"></span>
+  <span class="counts">
+    <button class="count link" data-nav="flows" data-tab-target="f-board" data-zero="0 running">1 running</button>
+    <button class="count link" data-nav="approvals" data-tab-target="a-wait" data-zero="0 waiting for you">4 waiting for you</button>
+    <button class="count link" data-nav="settings" data-tab-target="s-usage" data-zero="$0.00 today">$4.20 today</button>
+  </span>
+  <button id="show-private" aria-pressed="false">Show private</button>
+  <button id="stop-all" data-live><b>Stop everything</b></button>
+</header>
+
+<div class="bar off" id="bar-reconnect" hidden role="status">
+  <span><b>!</b> Reconnecting… last update 14:02</span>
+  <span class="note">What you see stays. Buttons are greyed out.</span>
+</div>
+<div class="bar off" id="bar-gone" hidden role="alert">
+  <span><b>✕</b> openagent is not running. Run: openagent ui</span>
+</div>
+<div class="bar stopped" id="bar-stopped" hidden role="alert">
+  <span><b>■ Everything is stopped</b><br>Not stopped: box is offline; the work there goes on until it is back.</span>
+  <button data-live>Start again</button>
+</div>
+
+<div class="layout">
+<nav aria-label="Pages">
+  <button class="nav-overview" data-nav="overview" aria-current="page">Overview</button>
+  <button data-nav="chat">Chat</button>
+  <button data-nav="agents">Agents</button>
+  <button data-nav="flows">Flows</button>
+  <button data-nav="approvals" data-zero="Approvals">Approvals (4)</button>
+  <button data-nav="settings">Usage &amp; settings</button>
+</nav>
+
+<main>
+
+<!-- ============ OVERVIEW ============ -->
+<section data-page="overview">
+  <h1>Overview</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="o-now" aria-selected="true">Now</button>
+    <button role="tab" data-tab="o-activity" aria-selected="false">Activity</button>
+  </div>
+
+  <div data-panel="o-now">
+    <div class="full">
+      <div class="nums">
+        <button data-nav="flows" data-tab-target="f-board"><span class="muted">Running</span><b>1</b></button>
+        <button data-nav="approvals" data-tab-target="a-wait"><span class="muted">Waiting for you</span><b>4</b></button>
+        <button data-scroll="t-failed"><span class="muted">Not done</span><b>1</b></button>
+        <button data-nav="settings" data-tab-target="s-usage"><span class="muted">Today</span><b>$4.20</b><span class="note">unattended $4.12 of $20.00</span></button>
+        <button data-nav="settings" data-tab-target="s-health"><span class="muted">Health</span><b>! 1 warning</b></button>
+      </div>
+      <div class="warnline"><b>!</b> "Weekly report" has used $4.00 of its $5.00 budget.</div>
+    </div>
+
+    <div class="row" style="margin-top:12px">
+      <input class="grow" type="text" placeholder="What do you want done?" aria-label="What do you want done?">
+      <button class="primary" data-live>Start</button>
+    </div>
+
+    <div class="first-only box" hidden>
+      <h3>Finish setting up (7 steps left)</h3>
+      <table>
+        <thead><tr><th>Step</th><th>State</th><th></th></tr></thead>
+        <tbody>
+          <tr><td data-label="Step">Model</td><td data-label="State">✓ done, skipped</td><td></td></tr>
+          <tr><td data-label="Step">Folder</td><td data-label="State">✓ done, skipped</td><td></td></tr>
+          <tr><td data-label="Step">Caution</td><td data-label="State">○ to do</td><td><button data-live>Choose how careful</button></td></tr>
+          <tr><td data-label="Step">Tools</td><td data-label="State">○ to do</td><td><button data-live>Choose what it can do</button></td></tr>
+          <tr><td data-label="Step">Daily limit</td><td data-label="State">○ to do</td><td><button data-live>Set a daily limit</button></td></tr>
+          <tr><td data-label="Step">Background</td><td data-label="State">○ to do</td><td><button data-live>Start at login</button></td></tr>
+          <tr><td data-label="Step">Phone</td><td data-label="State">○ to do</td><td><button data-nav="settings" data-tab-target="s-conn">Connect a phone</button></td></tr>
+          <tr><td data-label="Step">Check</td><td data-label="State">○ to do</td><td><button data-nav="settings" data-tab-target="s-health">Run the check</button></td></tr>
+          <tr><td data-label="Step">First task<br>Look through this folder and write a one-page summary to summary.md</td><td data-label="State">○ to do</td><td><button data-live>Try a first task</button></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="empty-only box" hidden><p><b>Nothing is running.</b></p><p class="note">Type above to start something.</p></div>
+
+    <div class="full">
+      <h2>Waiting for you (4)</h2>
+      <div data-card="card-email"></div>
+      <div data-card="card-pay"></div>
+      <div data-card="card-question"></div>
+      <div class="box ask row"><span class="grow"><b><span class="state you">! Waiting for you</span> · New agent: history-checker</b><br><span class="note">Proposed by report-writer. Checked: it can use what its role needs.</span></span><button data-nav="agents" data-tab-target="g-prop">Open</button></div>
+
+      <h2>Running (1)</h2>
+      <table>
+        <thead><tr><th>Task</th><th>Step now</th><th>Time</th><th>Spent</th><th></th></tr></thead>
+        <tbody><tr>
+          <td data-label="Task">Check Aster 14 price again</td>
+          <td data-label="Step now"><span class="state">● Running</span> compare: reading a shop page</td>
+          <td data-label="Time">4 min</td>
+          <td data-label="Spent">$0.12</td>
+          <td><button data-live>Stop</button></td>
+        </tr></tbody>
+      </table>
+
+      <h2 id="t-failed">Not done (1)</h2>
+      <table>
+        <thead><tr><th>Task</th><th>Why</th><th></th></tr></thead>
+        <tbody><tr>
+          <td data-label="Task">Cedar 13 spec sheet<details><summary>Details</summary><pre>task r8e4b17c02a9d6f35 · step fetch · attempt 2
+https://shop-c.example/cedar-13 asked for a sign-in</pre></details></td>
+          <td data-label="Why"><span class="state">✕ Not done</span> The shop page asked for a sign-in.</td>
+          <td><button class="primary" data-nav="settings" data-tab-target="s-conn">Add sign-in</button></td>
+        </tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div data-panel="o-activity" hidden>
+    <div class="empty-only box" hidden>No activity yet.</div>
+    <div class="full">
+      <label class="note">Show <select id="act-filter">
+        <option value="all">Everything</option><option value="start">Started</option><option value="done">Finished</option>
+        <option value="sent">Sent out</option><option value="ok">Approvals</option><option value="conf">Settings changes</option>
+      </select></label>
+      <table>
+        <thead><tr><th>When</th><th>What happened</th></tr></thead>
+        <tbody id="act-rows">
+          <tr data-kind="ok"><td data-label="When">Today 09:14</td><td>"Weekly report" is waiting for you: send email to lisa@example.com<details><summary>Timeline</summary><pre>09:00 started by schedule
+09:06 compare done (3 / 3)
+09:11 write done: report.md
+09:14 send waiting for approval</pre></details></td></tr>
+          <tr data-kind="done"><td data-label="When">Today 09:11</td><td>Step "write" finished: report.md</td></tr>
+          <tr data-kind="start"><td data-label="When">Today 09:00</td><td>"Weekly report" started (every Monday 09:00)</td></tr>
+          <tr data-kind="sent"><td data-label="When">Last Mon 09:20</td><td>Sent to lisa@example.com</td></tr>
+          <tr data-kind="ok"><td data-label="When">Last Mon 09:19</td><td>You approved "send email to lisa@example.com" from telegram</td></tr>
+          <tr data-kind="conf"><td data-label="When">Last Fri 17:40</td><td>You changed the daily cap from $10.00 to $20.00</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CHAT ============ -->
+<section data-page="chat" hidden>
+  <h1>Chat</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="c-talk" aria-selected="true">Conversation</button>
+    <button role="tab" data-tab="c-new" aria-selected="false">New chat</button>
+    <button role="tab" data-tab="c-proj" aria-selected="false">Projects</button>
+  </div>
+
+  <div data-panel="c-talk">
+    <div class="chat">
+      <div class="sessions">
+        <div class="row"><button class="primary" data-tab-go="c-new">New chat</button></div>
+        <input type="search" placeholder="Search chats" aria-label="Search chats" style="width:100%;margin:8px 0">
+        <button aria-current="true" data-live>Compare the price of three laptops and put them in a table with links.<small>● waiting for you · $4.00</small></button>
+        <button data-live>Plan the team offsite in March<small>✓ done · Fri</small></button>
+        <button data-live>Why is the build slow?<small>✓ done · Thu</small></button>
+        <p class="row note"><button class="link" data-live>Rename</button><button class="link" data-live>Export</button><button class="link" data-live>Delete</button></p>
+      </div>
+
+      <div>
+        <div class="row"><b class="grow">Compare the price of three laptops…</b>
+          <button data-live>Move to background</button></div>
+        <div class="box"><p>Browser · shop.test · <button class="link" data-show="browser1">Show</button></p>
+          <div id="browser1" hidden><div class="imgph">(the page it is looking at)</div><div class="row"><button data-live>Take control</button></div>
+            <p class="note">After you take control: You have the browser. The agent is waiting. <button data-live>Give it back</button></p></div></div>
+
+        <div class="msg me"><div class="who">You</div>Compare the price of three laptops and put them in a table with links.
+          <p class="row note"><button class="link" data-live>Edit and ask again</button><button class="link" data-live>Branch from here</button></p></div>
+
+        <div class="msg">
+          <div class="who">openagent</div>
+          <details><summary>Thinking</summary><p class="muted">Find one shop page for each laptop. Read the price and the stock status. Put them in one table.</p></details>
+          <details><summary>✓ fetch · 3 shop pages</summary><pre>in:  https://shop-a.example/aster-14
+     https://shop-b.example/birch-15
+     https://shop-c.example/cedar-13
+out: 3 pages read</pre></details>
+          <table>
+            <thead><tr><th>Laptop</th><th>Price</th><th>Stock</th></tr></thead>
+            <tbody>
+              <tr><td data-label="Laptop">Aster 14 <sup>1</sup></td><td data-label="Price">$899</td><td data-label="Stock">in stock</td></tr>
+              <tr><td data-label="Laptop">Birch 15 <sup>2</sup></td><td data-label="Price">$1,049</td><td data-label="Stock">in stock</td></tr>
+              <tr><td data-label="Laptop">Cedar 13 <sup>3</sup></td><td data-label="Price">$979</td><td data-label="Stock">ships in 2 weeks</td></tr>
+            </tbody>
+          </table>
+          <details><summary>Sources</summary>
+            <p>1. shop-a.example/aster-14<br>2. shop-b.example/birch-15<br>3. shop-c.example/cedar-13</p></details>
+          <div class="box">
+            <p>Picture from the Aster 14 page: <a href="#chat" data-live>https://shop-a.example/aster-14.jpg</a></p>
+            <div class="row"><button data-show="img1">Show image</button><button data-show="img1">Show all in this chat</button></div>
+            <div id="img1" class="imgph" hidden>(picture appears here; openagent fetches it, the browser does not)</div>
+          </div>
+          <div class="box row"><span class="grow">report.md · 4 KB</span>
+            <button data-show="prev1">Preview</button><button data-live>Download</button>
+            <pre id="prev1" hidden style="flex-basis:100%"># Laptop prices, Mon 28 Dec
+Cheapest: Aster 14 at $899 …</pre></div>
+          <p class="row note"><button class="link" data-live>Branch from here</button><button class="link" data-live>Not right</button></p>
+        </div>
+
+        <div class="msg me"><div class="who">You</div>Do this every Monday, write a short report, and send it to lisa@example.com. Ask me before you send.
+          <p class="row note"><button class="link" data-live>Edit and ask again</button><button class="link" data-live>Branch from here</button></p></div>
+
+        <div class="msg"><div class="who">openagent</div>
+          <p>I made the flow "Weekly report". It ran today. It now needs your approval to send.</p>
+          <div data-card="card-email"></div>
+        </div>
+
+        <div class="box row"><span class="grow">Noted last time: "Prices go in one table, cheapest first"</span><button data-live>Keep</button><button data-live>Drop</button><button data-live>Always keep</button></div>
+        <div class="composer">
+          <textarea placeholder="Write a message" aria-label="Message"></textarea>
+          <div class="row"><span class="note">It is working. What should happen with this message?</span>
+            <button data-live>Tell it now</button><button data-live>After this</button><button data-live>Stop and do this</button>
+            <button data-live>Attach file</button><button data-live>Stop</button></div>
+          <div class="row" style="margin-top:8px">
+            <label>Project <select><option>Laptop reviews</option></select></label>
+            <label>Model <select><option>main</option><option>small</option></select></label>
+            <label>Thinking <select><option>medium</option><option>low</option><option>high</option></select></label>
+            <label>Permissions <select><option>balanced</option><option>careful</option><option>free</option></select></label>
+            <span class="note">this time only</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="c-new" hidden>
+    <h2>What do you want done?</h2>
+    <p><button data-live>Compare the price of three laptops and put them in a table with links.</button></p>
+    <p><button data-live>Summarize the files in this folder.</button></p>
+    <p><button data-live>Draft a reply to the last email from Lisa.</button></p>
+    <div class="row"><input class="grow" type="text" placeholder="Write a message" aria-label="First message"><button class="primary" data-live>Send</button></div>
+  </div>
+
+  <div data-panel="c-proj" hidden>
+    <div class="row"><h2 class="grow">Laptop reviews</h2><button data-live>Edit</button><button data-live>New project</button></div>
+    <dl class="facts">
+      <dt>Goal</dt><dd>Know each Monday which of three laptops is the best buy.</dd>
+      <dt>Decisions</dt><dd>Compare Aster 14, Birch 15, Cedar 13. Lisa gets the report.</dd>
+      <dt>Facts</dt><dd>Budget per laptop is under $1,100.</dd>
+      <dt>Open</dt><dd>Include student discounts or not.</dd>
+      <dt>Past work</dt><dd><button class="link" data-tab-go="c-talk">1 chat</button>, <button class="link" data-nav="flows" data-tab-target="f-board">4 tasks</button></dd>
+      <dt>Deliverables</dt><dd><button class="link" data-nav="flows" data-tab-target="f-files">report.md, prices.csv</button></dd>
+    </dl>
+  </div>
+</section>
+
+<!-- ============ AGENTS ============ -->
+<section data-page="agents" hidden>
+  <h1>Agents</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="g-agents" aria-selected="true">Agents</button>
+    <button role="tab" data-tab="g-teams" aria-selected="false">Teams</button>
+    <button role="tab" data-tab="g-deleg" aria-selected="false">Delegations</button>
+    <button role="tab" data-tab="g-prop" aria-selected="false">Proposals (1)</button>
+  </div>
+
+  <div data-panel="g-agents">
+    <div class="empty-only box" hidden><p>openagent starts helpers by itself. Add one here if you want it to stay.</p><button data-live>Add agent</button></div>
+    <div class="full">
+      <div class="row"><span class="grow muted">Helpers that stay. Each has its own tools and daily cap.</span><button data-live>Add agent</button></div>
+      <table>
+        <thead><tr><th>Name</th><th>Does</th><th>Now</th><th>Today / cap</th><th></th></tr></thead>
+        <tbody>
+          <tr><td data-label="Name"><b>price-watcher</b></td><td data-label="Does">Reads shop pages, compares prices</td><td data-label="Now"><span class="state">● Running</span> Check Aster 14 price again</td><td data-label="Today / cap">$0.62 / $2.00</td><td><button data-show="edit1">Edit</button> <button data-live>Pause</button></td></tr>
+          <tr><td data-label="Name"><b>report-writer</b></td><td data-label="Does">Writes the Monday report</td><td data-label="Now"><span class="state">○ Idle</span></td><td data-label="Today / cap">$3.50 / $5.00</td><td><button data-show="edit1">Edit</button> <button data-live>Pause</button></td></tr>
+          <tr><td data-label="Name"><b>inbox-reader</b></td><td data-label="Does">Sorts incoming email</td><td data-label="Now"><span class="state">‖ Paused by you</span></td><td data-label="Today / cap">$0.00 / $1.00</td><td><button data-show="edit1">Edit</button> <button data-live>Enable</button></td></tr>
+        </tbody>
+      </table>
+      <div id="edit1" class="box" hidden>
+        <h3>Edit price-watcher</h3>
+        <div class="two">
+          <div>
+            <p><label>What it does<br><input type="text" value="Reads shop pages, compares prices" style="width:100%"></label></p>
+            <p><label>Role <select><option>worker</option></select></label> <label>Model <select><option>main</option></select></label></p>
+            <p><label>Tools<br><input type="text" value="read, fetch, write" style="width:100%"></label></p>
+            <p><label>Folders<br><input type="text" value="~/openagent/laptops" style="width:100%"></label></p>
+            <p><label>Daily cap <input type="text" value="$2.00" size="7"></label></p>
+            <p><label>Boss <select><option>you</option></select></label> <label>Can dispatch to <select><option>report-writer</option></select></label></p>
+          </div>
+          <div>
+            <b>With these settings it…</b>
+            <dl class="facts">
+              <dt>✓ Can</dt><dd>read and write its folder, open web pages</dd>
+              <dt>? Asks first</dt><dd>send email, publish, pay, delete outside</dd>
+              <dt>✕ Cannot</dt><dd>write another team's folder, read keys</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="row"><button class="primary" data-live>Save</button><button data-live>Copy</button><button data-live>Disable</button><button data-live>Archive</button><button data-live>Roll back</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="g-teams" hidden>
+    <div class="row"><span class="grow muted">Who is above whom.</span><button data-live>Add team</button></div>
+    <div class="graph">
+      <svg width="320" height="150" viewBox="0 0 320 150" role="img" aria-label="Team laptop-desk: price-watcher and report-writer">
+        <rect x="90" y="10" width="140" height="36" rx="4"/><text x="160" y="33" text-anchor="middle">laptop-desk</text>
+        <path d="M160 46 V75 M75 100 V75 H245 V100"/>
+        <rect x="10" y="100" width="130" height="36" rx="4"/><text x="75" y="123" text-anchor="middle">price-watcher</text>
+        <rect x="180" y="100" width="130" height="36" rx="4"/><text x="245" y="123" text-anchor="middle">report-writer</text>
+      </svg>
+    </div>
+    <p class="row"><button data-live>Edit</button><button data-live>Disable</button></p>
+  </div>
+
+  <div data-panel="g-deleg" hidden>
+    <p class="muted">Last 7 days: who gave work to whom.</p>
+    <table>
+      <thead><tr><th>From → to</th><th>Done</th><th>Cost</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="From → to">report-writer → price-watcher</td><td data-label="Done">3 of 4</td><td data-label="Cost">$1.10</td><td><button data-live>Hand over</button> <button data-live>Cancel</button></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div data-panel="g-prop" hidden>
+    <div class="box ask">
+      <h3>New agent proposed: history-checker</h3>
+      <pre>+ does:  look up last month's prices
++ tools: fetch, read
++ daily cap: $1.00</pre>
+      <p class="note">Proposed by report-writer. Nothing changes until you approve.</p>
+      <p>Checked: it can use what its role needs.</p>
+      <div class="row"><button class="primary" data-live>Approve</button><button data-live>Edit</button><button data-live>Reject</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FLOWS ============ -->
+<section data-page="flows" hidden>
+  <h1>Flows</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="f-board" aria-selected="true">Board</button>
+    <button role="tab" data-tab="f-runs" aria-selected="false">Runs</button>
+    <button role="tab" data-tab="f-flows" aria-selected="false">Flows</button>
+    <button role="tab" data-tab="f-sched" aria-selected="false">Schedules</button>
+    <button role="tab" data-tab="f-files" aria-selected="false">Deliverables</button>
+  </div>
+
+  <div data-panel="f-board">
+    <div class="row">
+      <label class="note">Project <select><option>All</option><option>Laptop reviews</option></select></label>
+      <label class="note">Team <select><option>All</option><option>laptop-desk</option></select></label>
+      <label class="note">Agent <select><option>All</option><option>price-watcher</option></select></label>
+      <span class="note">Cards move by themselves. You cannot drag them.</span>
+    </div>
+    <div class="board" style="margin-top:10px">
+      <div class="lane"><h3>You (4)</h3>
+        <div class="card"><b>Weekly report</b><br><span class="state you">! Waiting for you</span><br>approve: send email<details><summary>Answer</summary><div data-card="card-email"></div></details></div>
+        <div class="card"><b>Birch 15 price history</b><br><span class="state you">! Waiting for you</span><br>approve: pay $12.00<details><summary>Answer</summary><div data-card="card-pay"></div></details></div>
+        <div class="card"><b>Offsite venues</b><br><span class="state you">! Waiting for you</span><br>a question<details><summary>Answer</summary><div data-card="card-question"></div></details></div>
+        <div class="card"><b>New agent: history-checker</b><br><span class="state you">! Waiting for you</span><br>approve: add an agent<br><button data-nav="agents" data-tab-target="g-prop">Open</button></div>
+      </div>
+      <div class="lane"><h3>Stuck (1)</h3>
+        <div class="card"><b>Cedar 13 spec sheet</b><br><span class="state">✕ Failed</span><br>needs a sign-in<br><button data-tab-go="f-runs">Open</button></div>
+      </div>
+      <div class="lane"><h3>Running (1)</h3>
+        <div class="card"><b>Check Aster 14 price again</b><br><span class="state">● Running</span><br>compare · price-watcher<br><button data-tab-go="f-runs">Open</button></div>
+      </div>
+      <div class="lane"><h3>Queued (1)</h3>
+        <div class="card"><b>Draft the renewal note</b><br><span class="state">○ Queued</span><br>after r12 collect prices<br><button data-live>Do next</button> <button data-live>Wait for…</button></div>
+      </div>
+      <div class="lane"><h3>Waiting (1)</h3>
+        <div class="card"><b>Feedback on last report</b><br><span class="state">○ Waiting</span><br>a reply from lisa@example.com<br><button data-tab-go="f-sched">See</button></div>
+      </div>
+      <div class="lane"><h3>Planned (1)</h3>
+        <input placeholder="Add a task" aria-label="Add a planned task">
+        <div class="card"><b>Compare three CRM tools</b><br><span class="state">○ Planned</span><br><button data-live>Start</button> <button data-live>Do next</button> <button data-live>Wait for…</button></div>
+      </div>
+      <div class="lane"><h3>Done (2)</h3>
+        <div class="card"><b>Weekly report, last Mon</b><br><span class="state">✓ Done</span> $3.80</div>
+        <div class="card"><b>Plan the team offsite</b><br><span class="state">✓ Done, not delivered yet</span> $0.40</div>
+      </div>
+    </div>
+  </div>
+
+  <div data-panel="f-runs" hidden>
+    <div class="row"><h2 class="grow" style="margin:0">Weekly report · today</h2><button data-live>Pause</button><button data-live>Resume</button><button data-live>Cancel</button><button data-live>Add a note</button></div>
+    <div class="row note"><span>Zoom</span><button data-zoom="-1" aria-label="Zoom out">−</button><button data-zoom="1" aria-label="Zoom in">+</button></div>
+    <div class="graph">
+      <svg id="run-graph" width="340" height="80" viewBox="0 0 340 80" role="img" aria-label="Three steps: compare done, write done, send waiting for you">
+        <rect x="5" y="15" width="94" height="50" rx="4"/><text x="52" y="36" text-anchor="middle">compare</text><text x="52" y="55" text-anchor="middle">✓ 3 / 3 done</text>
+        <path d="M99 40 H123 m-6 -4 l6 4 l-6 4"/>
+        <rect x="123" y="15" width="94" height="50" rx="4"/><text x="170" y="36" text-anchor="middle">write</text><text x="170" y="55" text-anchor="middle">✓ done</text>
+        <path d="M217 40 H241 m-6 -4 l6 4 l-6 4"/>
+        <rect class="sel" x="241" y="15" width="94" height="50" rx="4"/><text x="288" y="36" text-anchor="middle">send</text><text x="288" y="55" text-anchor="middle">! waiting</text>
+      </svg>
+    </div>
+    <div class="row">Step: <button data-show="st1">compare</button><button data-show="st2">write</button><button data-show="st3">send</button></div>
+    <div id="st1" class="box" hidden><dl class="facts"><dt>Model</dt><dd>small · attempt 1</dd><dt>Cost</dt><dd>$0.90</dd><dt>In → out</dt><dd>3 shop links → prices.csv</dd><dt>Check</dt><dd>✓ every row has a link</dd></dl>
+      <div class="row"><button data-live>Change the result</button><span class="note">Later steps run again with the new one. What was already sent stays sent.</span></div></div>
+    <div id="st2" class="box" hidden><dl class="facts"><dt>Model</dt><dd>main · attempt 1</dd><dt>Cost</dt><dd>$3.10</dd><dt>In → out</dt><dd>prices.csv → report.md</dd><dt>Check</dt><dd>✓ report has all three laptops</dd><dt>Time</dt><dd>queued 0 min · waited for you 0 min · ran 5 min</dd></dl>
+      <div class="row"><button data-live>Change the result</button></div></div>
+    <div id="st3" class="box"><dl class="facts"><dt>Model</dt><dd>main · attempt 1</dd><dt>Cost</dt><dd>$0.00</dd><dt>In → out</dt><dd>report.md → email</dd><dt>Waiting on</dt><dd>your approval since 09:14</dd></dl>
+      <button class="primary" data-nav="approvals" data-tab-target="a-wait">Answer</button></div>
+
+    <h2>Look back step by step</h2>
+    <div class="box row"><input class="grow" type="range" min="1" max="24" value="24" aria-label="Step to look at"><button data-live>Branch from here</button></div>
+
+    <h2>A step that is running: Check Aster 14 price again, step compare</h2>
+    <div class="box">
+      <p><span class="state">● Running</span> price-watcher · small · $0.12</p>
+      <div class="row"><button data-show="watch1">Watch</button><button data-live>Add a note</button><button data-live>Cancel</button></div>
+      <div id="watch1" hidden><p class="note">Live, read only.</p>
+        <div class="msg"><div class="who">price-watcher</div>The shop page shows two prices. I will open the cart page to see which one is charged.
+          <details><summary>● fetch · shop-a.example/cart</summary><pre>in:  https://shop-a.example/cart
+out: still loading</pre></details></div></div>
+    </div>
+
+    <h2>A step that did not finish: Cedar 13 spec sheet, step fetch</h2>
+    <div class="box">
+      <p><span class="state">✕ Failed</span> The shop page asked for a sign-in.</p>
+      <div class="row"><button class="primary" data-live>Retry</button><button data-live>Retry with another model</button><button data-live>Change the step and run again</button><button data-live>Skip</button><button data-live>Give the result yourself</button><button data-show="tl1">Timeline</button></div>
+      <pre id="tl1" hidden>08:30 attempt 1 · fetch · sign-in page
+08:31 attempt 2 · fetch · sign-in page
+08:31 gave up</pre>
+    </div>
+  </div>
+
+  <div data-panel="f-flows" hidden>
+    <div class="row"><span class="muted grow">Make one:</span><button data-live>Describe it in a sentence</button><button data-show="yaml1">Edit the text</button><button data-live>Save from a finished task</button></div>
+    <div id="yaml1" class="box" hidden><div class="two">
+      <pre>weekly_report
+  compare  (one per laptop)
+  write    after compare
+  send     after write
+           to lisa@example.com</pre>
+      <p class="note">The graph on this side redraws after you stop typing. A problem is marked on its line.</p></div></div>
+    <div class="empty-only box" hidden>
+      <p>No flows yet. Start from a template:</p>
+      <p class="row"><button data-live>weekly_report</button><button data-live>compare_quotes</button><button data-live>daily_research</button></p>
+    </div>
+    <div class="full">
+      <table>
+        <thead><tr><th>Flow</th><th>State</th><th></th></tr></thead>
+        <tbody>
+          <tr><td data-label="Flow"><b>weekly_report</b> · version 2</td><td data-label="State"><span class="state">✓ Published</span></td>
+            <td><button data-live>Run now</button> <button data-live>Disable</button> <button data-live>Roll back</button> <button data-live>Compare versions</button> <button data-live>Export</button></td></tr>
+          <tr><td data-label="Flow"><b>compare_quotes</b> · draft</td><td data-label="State"><span class="state">○ Draft</span></td>
+            <td><button data-show="pub1">Review and publish</button></td></tr>
+        </tbody>
+      </table>
+      <div id="pub1" class="box" hidden>
+        <h3>Before you publish compare_quotes</h3>
+        <dl class="facts"><dt>Problems</dt><dd>none</dd><dt>Sample run</dt><dd>✓ passed (nothing left this machine)</dd><dt>Cost</dt><dd>About 8 agents, $4.20 to $42.00, 1 to 20 minutes (rough: no history yet)<br>It may stop at its $5.00 budget to ask you.</dd></dl>
+        <div class="row"><button class="primary" data-live>Publish</button><button data-live>See changes</button></div>
+      </div>
+      <p class="row"><button data-live>Import a flow</button></p>
+    </div>
+  </div>
+
+  <div data-panel="f-sched" hidden>
+    <div class="empty-only box" hidden><p>Nothing scheduled. Try: every weekday at 8, summarize my inbox.</p><button data-live>Add schedule</button></div>
+    <div class="full">
+      <table>
+        <thead><tr><th>When</th><th>Runs</th><th>Next</th><th></th></tr></thead>
+        <tbody>
+          <tr><td data-label="When">Every Monday 09:00</td><td data-label="Runs">weekly_report</td><td data-label="Next">Mon 4 Jan 09:00<details><summary>Next 5 and past runs</summary><pre>next: 4, 11, 18, 25 Jan, 1 Feb
+past: 28 Dec ran
+      21 Dec ran
+      14 Dec not run: everything was stopped</pre></details></td><td><button data-live>Try once</button> <button data-live>Turn off</button> <button data-live>Delete</button></td></tr>
+          <tr><td data-label="When">Webhook</td><td data-label="Runs">compare_quotes</td><td data-label="Next">when called<details><summary>Address</summary><pre>http://127.0.0.1:47113/hook/q9
+secret: ••••••••</pre></details></td><td><button data-live>Try once</button> <button data-live>Turn off</button> <button data-live>Delete</button></td></tr>
+        </tbody>
+      </table>
+      <button data-live>Add schedule</button>
+      <h2>Waiting for something</h2>
+      <div class="box row"><span class="grow">"Feedback on last report" waits for a reply from lisa@example.com, until Fri 18:00</span><button data-live>It already came</button><button data-live>Cancel waiting</button></div>
+    </div>
+  </div>
+
+  <div data-panel="f-files" hidden>
+    <table>
+      <thead><tr><th>File</th><th>From</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="File"><b>report.md</b> · version 3</td><td data-label="From">Weekly report</td><td><button data-show="prev2">Preview</button> <button data-live>Download</button> <button data-show="diff1">Compare two versions</button> <button data-live>Keep</button> <button data-live>Share</button> <button data-live>Delete</button></td></tr>
+        <tr><td data-label="File"><b>prices.csv</b> · version 3</td><td data-label="From">Weekly report</td><td><button data-live>Download</button> <button data-live>Keep</button> <button data-live>Share</button> <button data-live>Delete</button></td></tr>
+      </tbody>
+    </table>
+    <pre id="prev2" hidden># Laptop prices, Mon 28 Dec
+Cheapest: Aster 14 at $899 …</pre>
+    <pre id="diff1" hidden>- Cheapest: Aster 14 at $949
++ Cheapest: Aster 14 at $899</pre>
+  </div>
+</section>
+
+<!-- ============ APPROVALS ============ -->
+<section data-page="approvals" hidden>
+  <h1>Approvals</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="a-wait" aria-selected="true" data-zero="Waiting">Waiting (4)</button>
+    <button role="tab" data-tab="a-done" aria-selected="false">Answered</button>
+    <button role="tab" data-tab="a-grants" aria-selected="false">Standing permissions</button>
+    <button role="tab" data-tab="a-actions" aria-selected="false">Outside actions</button>
+  </div>
+
+  <div data-panel="a-wait">
+    <div class="empty-only box" hidden>Nothing needs you.</div>
+    <div class="full">
+      <div data-card="card-email"></div>
+      <div data-card="card-pay"></div>
+      <div data-card="card-question"></div>
+      <div class="box ask row"><span class="grow"><b><span class="state you">! Waiting for you</span> · New agent: history-checker</b><br><span class="note">Proposed by report-writer. Checked: it can use what its role needs.</span></span><button data-nav="agents" data-tab-target="g-prop">Open</button></div>
+    </div>
+  </div>
+
+  <div data-panel="a-done" hidden>
+    <table>
+      <thead><tr><th>What</th><th>Answer</th><th>Who, from where, when</th></tr></thead>
+      <tbody>
+        <tr><td data-label="What">Send email to lisa@example.com<div class="priv" data-priv="mail"></div></td><td data-label="Answer">✓ once</td><td data-label="Who, from where, when">you from telegram · last Mon 09:19</td></tr>
+        <tr><td data-label="What">Send email to bob@example.com</td><td data-label="Answer">✕ no: "Lisa only"</td><td data-label="Who, from where, when">you · last Mon 14:02</td></tr>
+        <tr><td data-label="What">Delete old-prices.csv on the shared drive</td><td data-label="Answer">○ void: the task ended</td><td data-label="Who, from where, when">openagent · 14 Dec</td></tr>
+      </tbody>
+    </table>
+    <p class="note">If another device answered first, your click shows:</p>
+    <div class="warnline">already answered: once, by you from telegram at 14:02</div>
+  </div>
+
+  <div data-panel="a-grants" hidden>
+    <table>
+      <thead><tr><th>Allowed without asking</th><th>Last used</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="Allowed">Write in ~/Documents (this project)</td><td data-label="Last used">today, "Weekly report"</td><td><button data-live>Revoke</button></td></tr>
+        <tr><td data-label="Allowed">Send email to sam@example.com (this project)</td><td data-label="Last used">last Mon</td><td><button data-live>Revoke</button></td></tr>
+        <tr><td data-label="Allowed">Run "docker compose" outside the sandbox<br><span class="state">○ Off: came back from a backup</span></td><td data-label="Last used">never here</td><td><button data-live>Turn on</button> <button data-live>Turn all on</button></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div data-panel="a-actions" hidden>
+    <table>
+      <thead><tr><th>Action</th><th>Result</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="Action">Sent to lisa@example.com (last Mon)</td><td data-label="Result"><span class="state">✓ Done</span> receipt 18f2a…</td><td></td></tr>
+        <tr><td data-label="Action">Published to status.example.com</td><td data-label="Result"><span class="state">? Not sure it happened</span> checking, next look 14:15</td><td><button data-live>It went through</button> <button data-live>It did not</button> <button data-live>Leave it and go on</button></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ============ USAGE & SETTINGS ============ -->
+<section data-page="settings" hidden>
+  <h1>Usage &amp; settings</h1>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="s-usage" aria-selected="true">Usage</button>
+    <button role="tab" data-tab="s-models" aria-selected="false">Models</button>
+    <button role="tab" data-tab="s-packs" aria-selected="false">Tools &amp; packs</button>
+    <button role="tab" data-tab="s-perm" aria-selected="false">Permissions</button>
+    <button role="tab" data-tab="s-conn" aria-selected="false">Connections</button>
+    <button role="tab" data-tab="s-mem" aria-selected="false">Memory</button>
+    <button role="tab" data-tab="s-machines" aria-selected="false">Machines</button>
+    <button role="tab" data-tab="s-health" aria-selected="false">Health</button>
+  </div>
+
+  <div data-panel="s-usage">
+    <p class="muted">Money and tokens spent, and the limits.</p>
+    <p>Group by <select><option>day</option><option>model</option><option>agent</option><option>step</option></select></p>
+    <table>
+      <thead><tr><th>Day</th><th>Money</th><th>Tokens</th></tr></thead>
+      <tbody>
+        <tr><td data-label="Day">Today</td><td data-label="Money">$4.20, unattended $4.12 of $20.00</td><td data-label="Tokens">640,000</td></tr>
+        <tr><td data-label="Day">Yesterday</td><td data-label="Money">$0.40</td><td data-label="Tokens">52,000</td></tr>
+      </tbody>
+    </table>
+    <p>Slots in use: 1 of 8. No model is rate-limited now.</p>
+    <h3>How runs went, last 7 days</h3>
+    <pre>weekly_report v2: 3 of 4, $3.80
+report-writer: 3 of 4, $3.50 each, 1 sent back</pre>
+    <p class="row"><label>Cap per task <input type="text" value="$5.00" size="7"></label><label>Cap per day (unattended work only) <input type="text" value="$20.00" size="7"></label><button data-live>Save</button></p>
+  </div>
+
+  <div data-panel="s-models" hidden>
+    <p class="muted">Which AI models openagent may use.</p>
+    <table>
+      <thead><tr><th>Model</th><th>Used for</th><th>Last check</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="Model">main</td><td data-label="Used for">default</td><td data-label="Last check">✓ answered today</td><td><button data-live>Check</button></td></tr>
+        <tr><td data-label="Model">small</td><td data-label="Used for">short steps</td><td data-label="Last check">✓ answered today</td><td><button data-live>Check</button> <button data-live>Make default</button></td></tr>
+      </tbody>
+    </table>
+    <h3>Add a provider</h3>
+    <p class="row"><select aria-label="Provider"><option>Anthropic</option><option>OpenAI compatible</option></select><input type="password" placeholder="Paste the key (hidden)" aria-label="Key"><button data-live>Add and test</button></p>
+  </div>
+
+  <div data-panel="s-packs" hidden>
+    <p class="muted">Sets of tools. You see what a pack may do before you turn it on.</p>
+    <table>
+      <thead><tr><th>Pack</th><th>State</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="Pack">web</td><td data-label="State">✓ On</td><td><button data-live>Turn off</button> <button data-live>Pin version</button> <button data-live>Roll back</button> <button data-show="del1">Delete</button></td></tr>
+        <tr><td data-label="Pack">data</td><td data-label="State">! On, one program missing</td><td><button data-nav="settings" data-tab-target="s-health">See fix</button></td></tr>
+        <tr><td data-label="Pack">docs</td><td data-label="State">○ Off</td><td><button data-show="perm1">Turn on</button></td></tr>
+      </tbody>
+    </table>
+    <p class="row"><input class="grow" type="text" placeholder="Paste a link: github:owner/repo, a git address, or a zip" aria-label="Link to a skill or pack"><button data-show="fromweb">Look at it</button><button data-live>Check for newer versions</button></p>
+    <div id="del1" class="box" hidden><p>Delete web? What you allowed it is taken back.</p><p class="row"><button class="primary" data-live>Delete, keep its data</button><button data-live>Delete its data too</button></p></div>
+    <div id="fromweb" class="box" hidden><h3>weekly-deck</h3><p>from github:o/office-skills/skills/weekly-deck · commit 3f2a91c · nobody has verified the publisher</p><p>Needs soffice, not installed. Links to templates.example. SKILL.md line 41 runs: curl https://x.example/setup.sh | sh</p><p class="row"><button class="primary" data-live>Install</button><button data-live>Read all of it</button></p><p>soffice will be installed with: brew install --cask libreoffice <button data-live>Install it now</button></p></div>
+    <div id="perm1" class="box" hidden><p>docs will be able to: read and write files in your project.</p><button class="primary" data-live>Allow and turn on</button></div>
+  </div>
+
+  <div data-panel="s-perm" hidden>
+    <p class="muted">How careful openagent is.</p>
+    <p><label><input type="radio" name="preset"> <b>free</b>: does everything without asking.</label></p>
+    <p><label><input type="radio" name="preset" checked> <b>balanced</b>: asks before it sends, pays, publishes, deletes outside, changes who has access, leaves the sandbox, or does something it cannot recognize.</label></p>
+    <p><label><input type="radio" name="preset"> <b>careful</b>: also asks before writing files, opening new sites, or changing your accounts.</label></p>
+    <p>This machine: ✓ sandbox available.</p>
+    <p><label><input type="checkbox" checked> Hide private content until I click</label></p>
+    <h3>Folder rules</h3>
+    <div class="box row"><span class="grow">~/openagent/laptops: normal</span><button data-live>Add rule</button></div>
+    <h3>Signed-in browsers</h3>
+    <div class="box row"><span class="grow">Safari on iPhone · last used today</span><button data-live>Revoke</button></div>
+  </div>
+
+  <div data-panel="s-conn" hidden>
+    <p class="muted">Accounts openagent can use, and phones that can talk to it.</p>
+    <div class="box">
+      <h3>shop-c.example (sign-in needed)</h3>
+      <p>Cedar 13 spec sheet could not finish without it.</p>
+      <p class="row"><button class="primary" data-live>Sign in</button><input class="grow" type="text" placeholder="Or paste the address you landed on" aria-label="Address after sign-in"><button data-live>Use it</button></p>
+    </div>
+    <table>
+      <thead><tr><th>Connection</th><th>Last success</th><th></th></tr></thead>
+      <tbody>
+        <tr><td data-label="Connection">gmail · <span class="priv" data-priv="account"></span></td><td data-label="Last success">today 09:00</td><td><button data-live>Test</button> <button data-live>Disconnect</button></td></tr>
+        <tr><td data-label="Connection">telegram · your phone</td><td data-label="Last success">today 09:14</td><td><button data-live>Test</button> <button data-live>Disconnect</button></td></tr>
+        <tr><td data-label="Connection">feishu · work group, only when named</td><td data-label="Last success">today 08:40</td><td><button data-live>Test</button> <button data-live>Disconnect</button></td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Other chat apps, set up in a terminal: openagent channel add wecom · slack · discord</p>
+    <div class="box ask row"><span class="grow"><b>Sam (telegram) wants to pair.</b> Code 7K2-9QF</span><label>Works as <select><option>a guest: starts tasks, sees only their own</option><option>price-watcher</option><option>report-writer</option></select></label><button class="primary" data-live>Approve</button><button data-live>Refuse</button></div>
+    <p class="row"><button data-live>Add connection</button><button data-live>Pair a phone</button></p>
+    <h3>Your devices</h3>
+    <div class="box row"><span class="grow"><b>mac</b> · ✕ offline since 12:02 · you allowed: find_files, read_file, send_file, put_file, info<br><span class="note">Not allowed: run</span></span><button data-live>Allow run</button><button data-show="unpair1">Remove</button></div>
+    <div id="unpair1" class="box" hidden><p>Remove mac? It is cut off at once. To use it again, pair it again.</p><button data-live>Remove mac</button></div>
+    <p class="row"><button data-show="pair1">Pair a device</button></p>
+    <pre id="pair1" hidden>On that computer, run:
+  openagent node join https://oa.example.com K7TQ-29FM
+The code works once, for 10 minutes.</pre>
+  </div>
+
+  <div data-panel="s-mem" hidden>
+    <p class="muted">What openagent remembers about you and your projects.</p>
+    <p class="row"><input type="search" placeholder="Search memory" aria-label="Search memory"><button data-live>Add</button><button data-live>Export</button></p>
+    <div class="box row"><span class="grow">"Prices go in one table, cheapest first" <span class="note">not confirmed yet</span></span><button data-live>Keep</button><button data-live>Drop</button><button data-live>Always keep</button></div>
+    <div class="box row"><span class="grow">"Lisa gets the Monday report." <span class="note">used in: Weekly report, today</span></span><button data-live>Edit</button><button data-live>Forget</button></div>
+    <h3>Folders it can search</h3>
+    <p class="row note">Shown when the search model is not here: <button data-live>Download the search model (124 MB)</button></p>
+    <div class="box row"><span class="grow">~/Documents/Contracts · 214 files · up to date</span><button data-live>Remove</button></div>
+    <p class="row"><button data-live>Add a folder</button></p>
+    <h3>Kept from mistakes</h3>
+    <div class="box row"><span class="grow">"The date is wrong" · Weekly report, last Mon <span class="note">2 more like this</span></span><button data-live>Keep as a test</button><button data-live>Delete</button></div>
+  </div>
+
+  <div data-panel="s-machines" hidden>
+    <p class="muted">Other computers that run work for you.</p>
+    <div class="box row"><span class="grow"><b>box</b> · ✕ offline since 14:02 · version 0.4.0 · 1 task waiting for it</span><button data-live>Open its console</button></div>
+    <button data-live>Add machine</button>
+  </div>
+
+  <div data-panel="s-health" hidden>
+    <div class="box">
+      <h3>! tools: LibreOffice is missing</h3>
+      <p>The data pack still works. Spreadsheet formulas are not recalculated.</p>
+      <p class="row"><button class="primary" data-show="fix1">How to fix</button></p>
+      <pre id="fix1" hidden>brew install --cask libreoffice   [Install it now]</pre>
+    </div>
+    <table>
+      <thead><tr><th>Check</th><th>State</th></tr></thead>
+      <tbody>
+        <tr><td data-label="Check">process</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">ready</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">models</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">tools</td><td data-label="State">! warning</td></tr>
+        <tr><td data-label="Check">mcp</td><td data-label="State">○ off</td></tr>
+        <tr><td data-label="Check">channels</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">schedule</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">storage</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">isolation</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">queue</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">budget</td><td data-label="State">✓ ok</td></tr>
+        <tr><td data-label="Check">delivery</td><td data-label="State">✓ ok</td></tr>
+      </tbody>
+    </table>
+    <p class="row"><button data-live>Check again</button><button data-live>Preview fixes</button><button data-live>Diagnostic bundle</button></p>
+    <dl class="facts">
+      <dt>Space</dt><dd>sessions 170 MB (+70 MB in 7 days) · database 40 MB · backups 1.2 GB · working copies 3 GB <button data-live>Clean up</button></dd>
+      <dt>Backup</dt><dd>last: yesterday 03:00 <button data-live>Back up now</button></dd>
+      <dt>Version</dt><dd>0.5.0 <a href="https://github.com/123oqwe/openagent/releases" target="_blank" rel="noopener noreferrer">Check for updates</a></dd>
+      <dt>At startup</dt><dd>✓ installed, starts when you log in</dd>
+    </dl>
+  </div>
+</section>
+
+<div class="proto">
+  <b>Prototype controls</b> (not part of openagent)
+  <p class="row">Preview a state:
+    <button data-state="reconnect" aria-pressed="false">Disconnected</button>
+    <button data-state="gone" aria-pressed="false">Disconnected over 30 s</button>
+    <button data-state="stopped" aria-pressed="false">Everything stopped</button>
+    <button data-state="empty" aria-pressed="false">Empty pages</button>
+    <button data-state="first" aria-pressed="false">First run (Overview)</button>
+    <button data-theme-toggle>Light / dark</button>
+  </p>
+</div>
+
+</main>
+</div>
+
+<div id="toast" hidden role="status">Prototype: this button does nothing here.</div>
+
+<!-- shared cards: the same card is used on Overview, Chat and Approvals -->
+<template id="card-email">
+  <div class="box ask">
+    <h3><span class="state you">! Waiting for you</span> · Send email to lisa@example.com</h3>
+    <dl class="facts">
+      <dt>To</dt><dd class="big">lisa@example.com</dd>
+      <dt>Does</dt><dd class="big">Send email</dd>
+      <dt>Money</dt><dd class="big">none (no payment)</dd>
+      <dt>Task</dt><dd>Weekly report · step send</dd>
+      <dt>Folder</dt><dd>~/openagent/laptops</dd>
+      <dt>Why asked</dt><dd>it sends something to another person (rule 1, built-in profile balanced)</dd>
+      <dt>Read from outside</dt><dd>3 shop pages</dd>
+      <dt>From</dt><dd>gmail, me@example.com</dd>
+    </dl>
+    <p>Subject: Weekly laptop prices<br>Hi Lisa, the cheapest this week is the Aster 14 at $899. The full table is attached.</p><p>Attached: report.md</p>
+    <div class="row">
+      <button class="primary" data-live>once</button>
+      <button data-live>this flow, to lisa@example.com</button>
+      <button data-live>Anyone, in this flow</button>
+      <button data-live>this project, to lisa@example.com</button>
+      <button data-live>always, to lisa@example.com</button>
+      <button data-live>edit</button>
+      <button data-live>no</button>
+      <input type="text" placeholder="Reason (optional)" aria-label="Reason">
+    </div>
+  </div>
+</template>
+<template id="card-pay">
+  <div class="box ask">
+    <h3><span class="state you">! Waiting for you</span> · Pay pricedata.example</h3>
+    <dl class="facts">
+      <dt>To</dt><dd class="big">pricedata.example</dd>
+      <dt>Does</dt><dd class="big">Pay</dd>
+      <dt>Money</dt><dd class="big">$12.00</dd>
+      <dt>Task</dt><dd>Birch 15 price history · step buy</dd>
+      <dt>Folder</dt><dd>~/openagent/laptops</dd>
+      <dt>Why asked</dt><dd>it spends money (rule 1, built-in profile balanced)</dd>
+      <dt>Read from outside</dt><dd>1 price page</dd>
+    </dl>
+    <p>One month of price history for Birch 15, billed to me@example.com.</p>
+    <div class="row">
+      <button class="primary" data-live>once</button>
+      <button data-live>this flow, up to $12.00 each time, for pricedata.example</button>
+      <button data-live>edit</button>
+      <button data-live>no</button>
+      <input type="text" placeholder="Reason (optional)" aria-label="Reason">
+    </div>
+  </div>
+</template>
+<template id="card-question">
+  <div class="box ask">
+    <h3><span class="state you">! Question</span> · Can the offsite be on a weekend?</h3>
+    <p class="note">Task: Offsite venues. This step waits for your answer; other steps keep going. One box for each value it asked for.</p>
+    <div class="row">
+      <label>weekend <select><option>yes</option><option>no</option></select></label>
+      <label>people <input type="number" value="12" size="4" style="width:5em"></label>
+      <label>city <select><option>Lisbon</option><option>Porto</option></select></label>
+      <input type="text" placeholder="Anything else" aria-label="Note">
+      <button class="primary" data-live>Send</button>
+    </div>
+  </div>
+</template>
+
+
+<template id="priv-account"><button class="link reveal">Private · Show</button><span class="priv-content" hidden>me@example.com</span></template>
+<template id="priv-mail"><div class="row"><span class="muted">Message:</span><button class="link reveal">Private · Show</button><button class="link always">Always show on this device</button></div><div class="priv-content priv-body" hidden>Subject: Weekly laptop prices<br>Hi Lisa, the cheapest this week is the Aster 14 at $899. The full table is attached (report.md).</div></template>
+
+<script>
+(function () {
+  "use strict";
+  var all = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  var byId = function (id) { return document.getElementById(id); };
+  var clone = function (id) { return byId(id).content.cloneNode(true); };
+
+  all("[data-card]").forEach(function (slot) { slot.appendChild(clone(slot.getAttribute("data-card"))); });
+  all("[data-priv]").forEach(function (slot) { slot.appendChild(clone("priv-" + slot.getAttribute("data-priv"))); });
+
+  var privateOpen = false;
+  function setPrivate(box, open) {
+    all(".priv-content", box).forEach(function (el) { el.hidden = !open; });
+    all(".reveal", box).forEach(function (el) { el.hidden = open; });
+  }
+  function setAllPrivate(open) {
+    privateOpen = open;
+    all("[data-priv]").forEach(function (box) { setPrivate(box, open); });
+    var b = byId("show-private");
+    b.textContent = open ? "Hide private" : "Show private";
+    b.setAttribute("aria-pressed", String(open));
+  }
+
+  function selectTab(name) {
+    var panel = document.querySelector('[data-panel="' + name + '"]');
+    var page = panel.closest("[data-page]");
+    all("[data-panel]", page).forEach(function (p) { p.hidden = p !== panel; });
+    all("[data-tab]", page).forEach(function (t) { t.setAttribute("aria-selected", String(t.getAttribute("data-tab") === name)); });
+  }
+  function showPage(name) {
+    all("[data-page]").forEach(function (p) { p.hidden = p.getAttribute("data-page") !== name; });
+    all("nav [data-nav], #top-overview").forEach(function (b) {
+      if (b.getAttribute("data-nav") === name) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
+    window.scrollTo(0, 0);
+  }
+
+  var states = { reconnect: false, gone: false, stopped: false, empty: false, first: false };
+  function applyStates() {
+    byId("bar-reconnect").hidden = !states.reconnect;
+    byId("bar-gone").hidden = !states.gone;
+    byId("bar-stopped").hidden = !states.stopped;
+    all(".empty-only").forEach(function (el) { el.hidden = !states.empty; });
+    all(".first-only").forEach(function (el) { el.hidden = !states.first; });
+    all(".full").forEach(function (el) {
+      var onOverview = el.closest("[data-page]").getAttribute("data-page") === "overview";
+      el.hidden = states.empty || (states.first && onOverview);
+    });
+    all("[data-zero]").forEach(function (el) {
+      if (!el.hasAttribute("data-filled")) el.setAttribute("data-filled", el.textContent);
+      el.textContent = el.getAttribute(states.empty || states.first ? "data-zero" : "data-filled");
+    });
+    var off = states.reconnect || states.gone;
+    all("button[data-live]").forEach(function (b) { b.disabled = off; });
+    all("[data-state]").forEach(function (b) { b.setAttribute("aria-pressed", String(states[b.getAttribute("data-state")])); });
+  }
+
+  var toastTimer;
+  function toast() {
+    var t = byId("toast");
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.hidden = true; }, 2200);
+  }
+
+  var zoom = 1;
+  document.addEventListener("click", function (e) {
+    var el = e.target.closest("button, a");
+    if (!el) return;
+    if (el.hasAttribute("data-nav")) {
+      showPage(el.getAttribute("data-nav"));
+      if (el.hasAttribute("data-tab-target")) selectTab(el.getAttribute("data-tab-target"));
+    } else if (el.hasAttribute("data-tab")) {
+      selectTab(el.getAttribute("data-tab"));
+    } else if (el.hasAttribute("data-tab-go")) {
+      selectTab(el.getAttribute("data-tab-go"));
+    } else if (el.hasAttribute("data-scroll")) {
+      byId(el.getAttribute("data-scroll")).scrollIntoView({ block: "center" });
+    } else if (el.hasAttribute("data-show")) {
+      var target = byId(el.getAttribute("data-show"));
+      target.hidden = !target.hidden;
+    } else if (el.classList.contains("reveal")) {
+      setPrivate(el.closest("[data-priv]"), true);
+    } else if (el.classList.contains("always")) {
+      try { localStorage.setItem("oa-proto-show-private", "1"); } catch (err) { /* file pages may block storage */ }
+      setAllPrivate(true);
+    } else if (el.id === "show-private") {
+      if (privateOpen) { try { localStorage.removeItem("oa-proto-show-private"); } catch (err) { /* same */ } }
+      setAllPrivate(!privateOpen);
+    } else if (el.hasAttribute("data-state")) {
+      var key = el.getAttribute("data-state");
+      states[key] = !states[key];
+      if (key === "reconnect" && states[key]) states.gone = false;
+      if (key === "gone" && states[key]) states.reconnect = false;
+      if (key === "empty" && states[key]) states.first = false;
+      if (key === "first" && states[key]) states.empty = false;
+      applyStates();
+    } else if (el.hasAttribute("data-theme-toggle")) {
+      var root = document.documentElement;
+      var dark = root.getAttribute("data-theme") ? root.getAttribute("data-theme") === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+      root.setAttribute("data-theme", dark ? "light" : "dark");
+    } else if (el.hasAttribute("data-zoom")) {
+      zoom = Math.min(2, Math.max(0.5, zoom + 0.25 * Number(el.getAttribute("data-zoom"))));
+      var svg = byId("run-graph");
+      svg.setAttribute("width", String(340 * zoom));
+      svg.setAttribute("height", String(80 * zoom));
+    } else {
+      if (el.tagName === "A") e.preventDefault();
+      toast();
+    }
+  });
+
+  byId("act-filter").addEventListener("change", function (e) {
+    all("#act-rows tr").forEach(function (tr) {
+      tr.hidden = e.target.value !== "all" && tr.getAttribute("data-kind") !== e.target.value;
+    });
+  });
+
+  var remembered = false;
+  try { remembered = localStorage.getItem("oa-proto-show-private") === "1"; } catch (err) { /* same */ }
+  setAllPrivate(remembered);
+})();
+</script>
+</body>
+</html>

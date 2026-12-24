@@ -1,0 +1,377 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "2A",
+ "area": "route",
+ "tasks": [
+  {
+   "id": "P15-M14",
+   "title": "附件进上下文",
+   "stage": "2A",
+   "tier": "normal",
+   "size": "M",
+   "what": "M-60 的图片上限、M-125 到 M-127，含 catalog::seeing",
+   "owns": [
+    "crates/agent-std/src/provider/attach.rs"
+   ],
+   "edits": [
+    "crates/agent-std/src/provider/image.rs",
+    "crates/agent-std/src/provider/catalog.rs"
+   ],
+   "tests": [
+    "crates/agent-std/tests/route/provider_attach.rs",
+    "crates/agent-std/tests/provider_image.rs"
+   ],
+   "after": [
+    "P15-M05",
+    "P15-P14"
+   ],
+   "covers": [
+    "CTX-06"
+   ],
+   "read": [
+    "route-12-1",
+    "route-5-1",
+    "act-6-3",
+    "base-5-1",
+    "00-5"
+   ],
+   "cases": [
+    {
+     "name": "every_attachment_has_a_header_line",
+     "kind": "ok",
+     "rule": [
+      "M-125"
+     ],
+     "given": "`sales.csv`，2.1 MB，48210 行数据",
+     "when": "放进上下文",
+     "then": "这一份的第一行正好是 `[file: sales.csv, 2.1 MB, 48,210 rows]`"
+    },
+    {
+     "name": "dropped_files_reach_the_chat_request",
+     "kind": "ok",
+     "rule": [
+      "M-125",
+      "M-60"
+     ],
+     "given": "用 `build` 开的对话会话 `s1`，条目能看图、指向假服务器，`image_limits` 每边 8000；它的 `attachments/` 里有 `sales.csv`（`day,qty,shop`，100 行）、8001 像素宽的 `big.png`、100 像素的 `ok.png`",
+     "when": "`attach::blocks` 取这三份，和一句 `what sold best?` 一起送进 `s1`；看假服务器收到的请求正文",
+     "then": "最后一条用户消息里依次有：那句话；`[file: sales.csv, ` 开头的一行、列名 `day qty shop`、前 5 行数据；`big.png` 只有一行占位；`ok.png` 的图片数据，解出来和原文件逐字节相同。没有 `big.png` 的字节，没有第 6 行的数据"
+    },
+    {
+     "name": "small_file_is_whole",
+     "kind": "benign",
+     "rule": [
+      "M-125"
+     ],
+     "given": "`a.rs`，200 行、约 2000 token",
+     "when": "放进上下文",
+     "then": "全文逐字节在里面，没有省略标记"
+    },
+    {
+     "name": "long_text_keeps_head_and_tail",
+     "kind": "ok",
+     "rule": [
+      "M-125"
+     ],
+     "given": "`log.txt` 2000 行，每行 `line <n>` 后面跟一个空格和 30 个 `x`，约 20k token",
+     "when": "放进上下文",
+     "then": "有 `line 1`…`line 60` 和 `line 1981`…`line 2000`，没有 `line 61`、`line 1980`；写明总行数 2000 和文件路径"
+    },
+    {
+     "name": "csv_gets_a_table_summary",
+     "kind": "ok",
+     "rule": [
+      "M-125"
+     ],
+     "given": "`sales.csv` 三列 `day,qty,shop`，100 行数据，`qty` 从 3 到 97",
+     "when": "放进上下文",
+     "then": "有列名 `day qty shop`、行数 100、`qty` 是数字且最小 3 最大 97、前 5 行、最后 2 行、原件路径；第 6 行的数据不在"
+    },
+    {
+     "name": "office_and_audio_files_are_named_only",
+     "kind": "ok",
+     "rule": [
+      "M-125"
+     ],
+     "given": "`r.pdf`（3 页）、`b.xlsx`（表 `Q1`）、`v.mp3`",
+     "when": "放进上下文",
+     "then": "`r.pdf`：名字、大小、页数；`b.xlsx`：名字、大小、表名 `Q1`；两份都提示用 `view` 或能力包打开；`v.mp3` 那一份里有 `this version cannot read audio or video yet`；三份都没有原始字节"
+    },
+    {
+     "name": "broken_csv_still_attached",
+     "kind": "err",
+     "rule": [
+      "M-125"
+     ],
+     "given": "`bad.csv` 第 3 行引号没闭上、各行列数不一",
+     "when": "放进上下文",
+     "then": "不报错；有 `[file: bad.csv, …]` 那一行和路径"
+    },
+    {
+     "name": "images_over_the_limits_become_placeholders",
+     "kind": "ok",
+     "rule": [
+      "M-60",
+      "M-125"
+     ],
+     "given": "条目 `image_limits = { count = 600, edge = 8000, many = 20, many_edge = 3000 }`",
+     "when": "① 1 张 8001 像素宽；② 20 张 4000 像素；③ 21 张 4000 像素",
+     "then": "① 不发图片数据，换成一行占位；② 20 张都发；③ 21 张超过 `many`，每张都超过 3000，一张图片数据都不发，各有占位行"
+    },
+    {
+     "name": "model_without_eyes_is_told_about_view",
+     "kind": "ok",
+     "rule": [
+      "M-126"
+     ],
+     "given": "条目 `ds`，`caps.images = false`，附一张图",
+     "when": "放进上下文",
+     "then": "占位行是 `[image not shown: model 'ds' cannot see images; ask for a description or switch to a model with images]`，并提示 `view` 可以请能看图的模型描述；原图仍在日志里"
+    },
+    {
+     "name": "seeing_prefers_the_same_key_then_cheaper",
+     "kind": "ok",
+     "rule": [
+      "M-126"
+     ],
+     "given": "`near = ds`（`D_KEY`）。能看图的有：`ds-v`（`D_KEY`，贵）、`x-cheap`（别的钥匙，最便宜）、`x-dear`（别的钥匙，贵）",
+     "when": "`catalog::seeing(models, \"ds\", &have)`：① `have` 为空；② 去掉 `ds-v`；③ 也去掉 `ds-v`，`have` 是 `private` 而 `x-cheap` 的 `max_data = \"normal\"`，`x-dear` 点过名；④ 同③，谁都没点过名",
+     "then": "① `Some(\"ds-v\")`；② `Some(\"x-cheap\")`；③ `Some(\"x-dear\")`；④ `None`"
+    },
+    {
+     "name": "attachments_share_at_most_a_fifth",
+     "kind": "ok",
+     "rule": [
+      "M-127"
+     ],
+     "given": "用得上的窗口 100000 token；依次给 `a.txt b.txt c.txt`，每份约 7900 token（`estimate` 按字节算）",
+     "when": "放进上下文",
+     "then": "`a`、`b` 全放（共约 16000）；`c` 放不下（会超过 20000），只留它的那一行和路径"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-std --features testkit --test provider_image && cargo nextest run -p agent-std --features testkit --test route provider_attach::",
+   "green_cmd": "cargo nextest run -p agent-std --features testkit --test provider_image && cargo nextest run -p agent-std --features testkit --test route provider_attach::",
+   "benign": [
+    "small_file_is_whole"
+   ],
+   "notes": "`image_limits` 不写时沿用一期的上限。 `attach::blocks` 从一开始就写成 `async`：第 4 批 P15-M37 在音视频那一行接上转写，调用处不用再改。"
+  },
+  {
+   "id": "P15-M34",
+   "title": "ask_user",
+   "stage": "2A",
+   "tier": "strong",
+   "size": "M",
+   "what": "M-88 到 M-93、M-144",
+   "owns": [
+    "crates/agent-runner/src/tools/ask_user.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "crates/agent-runner/tests/route/ask_user.rs",
+    "crates/agent-runner/tests/route/crash_ask_user.rs"
+   ],
+   "after": [
+    "P15-L07",
+    "P15-L09",
+    "P15-R30"
+   ],
+   "covers": [
+    "GOAL-02"
+   ],
+   "read": [
+    "route-8-1",
+    "ledger-7-1",
+    "ledger-7-4",
+    "runner-6-5",
+    "00-8"
+   ],
+   "cases": [
+    {
+     "name": "ask_returns_at_once_and_files_one_question",
+     "kind": "ok",
+     "rule": [
+      "M-88",
+      "M-89"
+     ],
+     "given": "任务里的会话 `s1`",
+     "when": "`ask_user {question:\"Which region?\", options:[\"EU\",\"US\"]}`，调用号 `c1`",
+     "then": "马上返回 `Asked (<编号>). Keep going with everything that does not depend on it. The answer will arrive as a message.`；`asks` 多一行：`kind = question`、键 `s1:c1`、带两个选项；工具说明里有 `Ask only when a wrong guess would be costly. Not for permission or for more budget.`"
+    },
+    {
+     "name": "empty_question_rejected",
+     "kind": "err",
+     "rule": [
+      "M-88"
+     ],
+     "given": "任务里",
+     "when": "`ask_user {question:\"  \"}`",
+     "then": "错误结果，文字含 `question`；没有待办、没有发通知"
+    },
+    {
+     "name": "ask_user_yes_no_secret_has_no_input",
+     "kind": "ok",
+     "rule": [
+      "M-88"
+     ],
+     "given": "假的 `need::check` 回 `Ask`，`body` 带 `options = [\"yes\", \"no\"]`，键 `secret:k:0a1b2c3d`",
+     "when": "`ask_user{secret:{name:\"k\", why:\"x\", hosts:[\"a.test\"], real:true}}`",
+     "then": "建出一条种类 `secret` 的待办，键就是那个，选项正好 `yes`、`no`；`need::check` 收到的 `real` 是 `true`"
+    },
+    {
+     "name": "direct_chat_asks_without_a_database",
+     "kind": "ok",
+     "rule": [
+      "M-91"
+     ],
+     "given": "直接对话，没有 Gateway",
+     "when": "假模型调 `ask_user {question:\"Which region?\", options:[\"EU\"]}`，然后给出这一轮的回答",
+     "then": "工具不报错（印在屏幕上那一半在 P15-B28），模型接着做完这一轮；状态目录里没有新建 `runner.db`；你下一句原样进会话"
+    },
+    {
+     "name": "question_in_a_phone_chat_is_answered_by_the_next_line",
+     "kind": "ok",
+     "rule": [
+      "M-91"
+     ],
+     "given": "`kind = \"chat\"` 的任务；假模型调 `ask_user {question:\"When?\"}`，再答完这一轮",
+     "when": "你说 `tomorrow afternoon`",
+     "then": "库里没有新待办，也没有之后的催促；这句原样进会话，模型看得到自己问过什么"
+    },
+    {
+     "name": "notify_creates_no_ask",
+     "kind": "ok",
+     "rule": [
+      "M-144"
+     ],
+     "given": "任务里",
+     "when": "`ask_user {question:\"Skipped 2 rows\", notify:true, options:[\"a\"], default:\"a\"}`",
+     "then": "返回正好是 `Sent.`；`asks` 一行都没有；记下了一条事件，`task get` 看得到这句话"
+    },
+    {
+     "name": "notify_does_not_hold_the_step",
+     "kind": "benign",
+     "rule": [
+      "M-144"
+     ],
+     "given": "步骤里只发过 `notify`",
+     "when": "模型接着 `submit`",
+     "then": "步骤正常结束，没有 `Blocked`"
+    },
+    {
+     "name": "other_steps_run_while_waiting",
+     "kind": "ok",
+     "rule": [
+      "M-89"
+     ],
+     "given": "图里 `a`、`b` 两个互不依赖的步骤，总并发 1；`a` 调 `ask_user` 后停稳、没 `submit`",
+     "when": "驱动跑下去",
+     "then": "`a` 是 `Blocked{need:\"answer\"}`、不占名额；`b` 照常开始并做完"
+    },
+    {
+     "name": "answer_survives_compaction",
+     "kind": "ok",
+     "rule": [
+      "M-89"
+     ],
+     "given": "问题 `Which region?` 被答了 `EU`",
+     "when": "回答送进原会话后做一次压缩",
+     "then": "送进去的是 `Answer to \"Which region?\": EU`，编号 `ask:<编号>`；压缩后发给模型的内容里这句话逐字还在"
+    },
+    {
+     "name": "default_used_after_24_hours",
+     "kind": "ok",
+     "rule": [
+      "M-90"
+     ],
+     "given": "`default:\"EU\"`，时钟 `T`",
+     "when": "时钟走到 `T+24h-1ms`，再到 `T+24h`，跑一次到期扫描",
+     "then": "待办的 `due_ms = T+86400000`；前一刻什么都不发生；到点后会话收到 `No answer in 24 hours; using your default: EU`，步骤接着做，不是失败"
+    },
+    {
+     "name": "no_default_waits_seven_days",
+     "kind": "ok",
+     "rule": [
+      "M-90"
+     ],
+     "given": "不带 `default`",
+     "when": "读待办；时钟走到第 7 天扫描；再用 `[run] hold_days = 3` 做一遍",
+     "then": "`due_ms = T+7 天`；第 1、3、6 天各提醒一次，一共 3 次；到点会话收到 `No answer after 7 days. Finish what you can and mark this as open.`，步骤接着做；改成 3 天的写 `No answer after 3 days. …`"
+    },
+    {
+     "name": "question_survives_a_weekend",
+     "kind": "benign",
+     "rule": [
+      "M-90"
+     ],
+     "given": "周五 `18:00` 问的，不带 `default`",
+     "when": "时钟走到下周一 `09:00`",
+     "then": "待办还是 `open`，这一步没有自己往下猜，会话里没有多出任何回答"
+    },
+    {
+     "name": "yes_is_not_a_grant",
+     "kind": "benign",
+     "rule": [
+      "M-92"
+     ],
+     "given": "问 `Send the report to bob?`",
+     "when": "你答 `yes`，模型接着去发邮件",
+     "then": "`grants` 没有新增；发邮件那一步照样按权限要批准或被拦"
+    },
+    {
+     "name": "crash_after_ask_no_duplicate",
+     "kind": "crash",
+     "rule": [
+      "M-89"
+     ],
+     "given": "`approve::ask` 那次事务提交后、工具结果写进日志前断电",
+     "when": "重开，同一个调用再执行一次",
+     "then": "还是一条待办、同一个编号，通知只发过一次"
+    },
+    {
+     "name": "crash_after_answer_delivers_once",
+     "kind": "crash",
+     "rule": [
+      "M-89"
+     ],
+     "given": "① 回答提交后、送进会话前断电；② 送进会话后断电",
+     "when": "各自重开跑完",
+     "then": "两种情况会话里 `Answer to \"Which region?\": EU` 都正好出现 1 次"
+    },
+    {
+     "name": "ask_user_passes_the_tool_contract",
+     "kind": "ok",
+     "rule": [
+      "M-88"
+     ],
+     "given": "`ask_user` 工具",
+     "when": "`run_tool_suite(\"ask_user\", ..)`",
+     "then": "整套工具契约用例全过"
+    },
+    {
+     "name": "missing_ability_leaves_a_draft_and_says_what_is_missing",
+     "kind": "ok",
+     "rule": [
+      "M-93",
+      "M-28"
+     ],
+     "given": "两步：`a`（写一封信并寄给 lisa）、不靠它的 `b`；`a` 的工具只有 `read write`，没有接邮箱。假模型在 `a` 里先写好 `letter.md`，再交 `blocked`，`need = \"a mail connection\"`",
+     "when": "跑到没事做；看待办；你答 `connected, go on`；再跑到没事做",
+     "then": "`a` 的第一个请求的系统提示里有 `If something is missing, say exactly what, and finish what you can.`；`letter.md` 在；`b` 照常 `done`；待办正好一条，标题是 `Needs: a mail connection. Answer here.`；没有哪里说信已经寄出。答了以后还是同一个会话、同一次尝试号接着做，`letter.md` 没有重写"
+    }
+   ],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test route ask_user:: crash_ask_user::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test route ask_user:: crash_ask_user::",
+   "benign": [
+    "notify_does_not_hold_the_step",
+    "question_survives_a_weekend",
+    "yes_is_not_a_grant"
+   ],
+   "evidence": [
+    "起 Gateway 跑一个会提问的任务，贴出 `openagent ask list`（或界面）里的问题、你答了以后会话收到的那一行"
+   ],
+   "notes": "带 `secret` 的提问：本卡把参数读进来、交给 `need::check`，三种回答都接好（`Have` 回 ready 那句，`Ask` 建待办，`Bad` 当错误回）。骨架里的它是空壳；带 `secret` 的用例在 P15-P16。"
+  }
+ ]
+}

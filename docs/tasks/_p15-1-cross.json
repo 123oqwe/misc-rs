@@ -1,0 +1,3430 @@
+{
+ "status": "proposed",
+ "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
+ "stage": "1",
+ "area": "cross",
+ "tasks": [
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/scenarios/src/home.rs",
+    "tests/scenarios/src/script.rs",
+    "tests/scenarios/src/kill.rs",
+    "tests/scenarios/src/audit.rs",
+    "tests/scenarios/src/tree.rs",
+    "evals/audit_cases/bad.jsonl"
+   ],
+   "edits": [
+    "evals/audit.py"
+   ],
+   "tests": [
+    "tests/scenarios/tests/harness.rs"
+   ],
+   "after": [
+    "P1-X47"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-02"
+   ],
+   "notes": "不写产品代码。 场景记录写在那个场景的测试文件最上面：`pub const SCENES: &[Scene]`，一个场景一条；`Scene`（十一项各一个字段，加场景编号；不属于哪个场景的文件，编号写卡号）和检查它的 `check_scenes(目录)` 在 `src/audit.rs`，按文字读全部 `tests/*.rs`。`preset` 一栏写 `balanced` 或 `careful`；有函数用放手档的，接着写 `; free <函数名>: <为什么>`，代码里每处 `Home::free(` 所在的函数都要在某一条里写着。测试函数在别的文件里的，写 `<文件>::<函数名>`，就到那个文件里找。`Home` 有三种开法，规矩在《04》9.2：`new()`；`free(\"<为什么>\")`；`untouched()`，和 `new()` 一样，只是没有隔离的机器上不先放那条授权，给好用门用。`script.rs` 把每个请求记一行（几点、哪份剧本、第一句用户的话），抄库时顺手存一份 `ops status`，核账第 11、12 条要用。场景包用不了 `testkit`，所以 `home.rs` 自己写一个 `need(\"docker\")`，规矩同《04》3.1：`OA_NEED` 里有、机器上没有就红，别处打印跳过。`OA_CUT` 只给测试自己起的那个 `openagent gateway`，不给命令行：不然命令行把后台又拉起来，会断在同一点。 `home.rs` 里带 `walk`、`jump` 两种拨钟（约定第 16 节第 13 条）。后面场景里写“假时钟”“走到几点”“拨钟”的都用它；只有明写“真等”的才真等。 `evals/audit.py` 读 `runner.db` 的那一半在这张卡补（P1-X47 留的接口）；十四份坏样本、两份好样本放 `evals/audit_cases/bad.jsonl`。",
+   "id": "P15-X01",
+   "title": "场景的架子",
+   "stage": "1",
+   "size": "M",
+   "kind": "outer",
+   "what": "用编好的 `openagent` 跑（从哪找照约定第 16 节第 8 条）：临时主目录、照剧本说话的假模型、假外部世界（批 1 经 `tests/world/mcp.py` 够到它）、能在指定的断电点杀掉、跑完核账。主目录默认就是装好以后的那一档（平衡档、真隔离），不是放手档。以后 90 个场景都用它。`home.rs` 带几个帮手：`Home::project`（先 `git init`）、`plain_dir`、`with_world`、`with_packs`（用断网以前 `tests/scenarios/prepare.py` 备好的那份）、`terminal`（伪终端）、`borrow`（抄一份包改两行）。`walk`、`jump` 每拨一次 `OA_CLOCK`，先往 `<OA_CLOCK>.log` 追加一行，文件的时间才换算得过来（约定第 16 节第 13 条）。",
+   "read": [
+    "04-7-1",
+    "04-7-2",
+    "04-9-2"
+   ],
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "home_is_isolated",
+     "given": "两个场景同时跑；测试目录 `CARGO_TARGET_TMPDIR` 就在 openagent 自己的仓库里面。每个场景用 `Home::project(\"w\")` 开一个项目，用 `Home::plain_dir(\"d\")` 开一个平常目录",
+     "when": "各写一个文件、各起一个 Gateway；在 `w` 里跑 `git rev-parse --show-toplevel`",
+     "then": "主目录、端口、锁都不同；结束后两个目录里没有对方的文件；`w` 自己就是 git 仓库的顶层（架子先跑过 `git init -q`），不是 openagent 的仓库；`d` 放在系统临时目录下，往上找不到 `.git`。不许：假项目一路往上认到 openagent 的仓库，给它的 `.git` 放开写。",
+     "kind": "ok"
+    },
+    {
+     "name": "finds_the_program_or_says_how_to_build_it",
+     "given": "①`OA_BIN` 指着一个程序 ②没设，`target/debug/openagent` 在 ③都没有 ④找到的程序没有断电点（假程序：什么都不做就退出 0），剧本要它断电",
+     "when": "各起一个场景",
+     "then": "①②用的就是那一个；③停下，写 `build it first: cargo build -p agent-cli --features testkit`；④停下，写 `this openagent has no cut points; build it with --features testkit`，不当成“跑完了没出事”",
+     "kind": "err"
+    },
+    {
+     "name": "kill_lands_on_named_point",
+     "given": "剧本写着断在 `db.commit.after@run/started:1`（约定第 16 节第 12 条）",
+     "when": "跑",
+     "then": "进程就在那一点没了；重开以前库里有这次尝试那一行，`sessions/` 下还没有它的会话；重开以后做得完",
+     "kind": "crash"
+    },
+    {
+     "name": "process_tree_is_clean_after_kill",
+     "given": "强杀时有一个三层的子进程树",
+     "when": "等 5 秒再查",
+     "then": "残留进程 0 个，残留挂载 0 个",
+     "kind": "ok"
+    },
+    {
+     "name": "audit_reads_only_copies",
+     "given": "跑完一个场景",
+     "when": "看核账怎么读",
+     "then": "读的是 `runner.db` 的副本；没有调用 `openagent`",
+     "kind": "ok"
+    },
+    {
+     "name": "audit_catches_every_doctored_run",
+     "given": "十四份改坏的样本：十二条各坏一份；第 1 条多一份“`bash` 的 `ToolStarted` 没有放行理由”，第 2 条多一份“两台一样的服务器，没有业务编号”。第 11 条那份是停在等待的那段时间多一次模型请求，第 12 条那份是等待没关、`holds` 里还有它那个会话。另有两份好的：同一封信本来就要发两遍，写着 `allow_same = 2`；一步在等，别的任务照常问模型",
+     "when": "跑核账",
+     "then": "十四份各正好报对应的那一条，别的十一条是 0；两份好的十二条都是 0",
+     "kind": "err"
+    },
+    {
+     "name": "new_home_is_what_you_get_after_install",
+     "given": "`Home::new()`，配置里没写 `preset`；`Home::free(\"why\")`；没有隔离的机器上再来一次 `Home::new()`",
+     "when": "各起一个会话，假模型叫 `bash {command:\"echo hi\"}`",
+     "then": "第一个是平衡档，命令在 `sandbox` 里跑，`task show <编号> --json` 的环境写着它；第二个是放手档、`local`；没有隔离的机器上第一个仍是平衡档，`grants.toml` 里正好多一条 `class = \"outside\"`、`tool = \"bash\"`、`target = \"*\"`、只管这个项目的授权，命令不问就跑",
+     "kind": "ok"
+    },
+    {
+     "name": "scenarios_cannot_reach_inside",
+     "given": "给 `tests/scenarios/Cargo.toml` 加一行依赖 `agent-std`",
+     "when": "跑栏杆检查",
+     "then": "红，写出规则名和 `tests/scenarios/Cargo.toml`；没加的那份绿，正式依赖只有 `agent-client` 和测试用的库",
+     "kind": "err"
+    },
+    {
+     "name": "script_that_never_ends_times_out",
+     "given": "两份剧本：甲少写了最后一句，程序早就没事做了；乙要走 90 秒（真时间），一直有动静：每 10 秒来一个新的模型请求。“动静” = 假模型或假世界收到请求、库里多了事件、程序打印了字，任何一样。",
+     "when": "各跑一遍",
+     "then": "甲：最后一次动静以后满 30 秒失败，写出停在第几句、在等什么、最后一次动静是什么；乙：走完，不算超时。整个剧本另有 10 分钟的总顶，到了写 `still moving after 10 minutes`。",
+     "kind": "err"
+    },
+    {
+     "name": "script_with_a_wrong_argument_is_named",
+     "given": "两份剧本：甲叫 `write {path:\"a.md\", text:\"1\"}`（真的参数叫 `content`）；乙一样，另写了 `bad_args = true`",
+     "when": "各跑到结束",
+     "then": "甲失败，第一行是 `line 1: write does not take \"text\"; it takes path, content`，写明是哪份剧本；乙照常往下走。认法：场景收尾时看会话日志里有没有 T-16 退回的和一期工具报的参数错，不在这里另抄一份参数表",
+     "kind": "err"
+    },
+    {
+     "name": "scene_record_must_be_complete",
+     "given": "五条场景记录：一条十一项齐全（环境、输入、测试函数名、状态的先后、不许发生的事、凭什么判、阈值从哪来、谁审、什么时候重测、坏样本、预设），写着 `balanced; free bare_speed: compared with the sandbox`；一条缺“不许发生的事”；一条的测试函数名在代码里找不到；一条没写预设；一条写 `balanced`，它的函数却调了 `Home::free(`",
+     "when": "跑架子的检查",
+     "then": "第一条过；另四条都红，各点名场景编号和毛病：缺的那一项、找不到的函数名、`preset is missing`、用了放手档却没写为什么的那个函数",
+     "kind": "err"
+    },
+    {
+     "name": "terminal_and_borrowed_pack_work_from_outside",
+     "given": "场景包的依赖里没有 `testkit`。`home.rs` 的 `Home::terminal()` 开一个 80 列 24 行的伪终端（Unix 用 `nix` 的 `openpty`，Windows 打印 `skipped: no pty here`）；`home.rs` 的 `borrow(\"tests/data/drill/pack\", [(\"description\", \"…\"), (\"publisher\", \"…\")])` 把那个包整份抄到临时目录，只改 `pack.toml` 里点名的两行（批 2A 起拿它抄 `packs/web`，换启动文件）",
+     "when": "在伪终端里起 `openagent`，写一行话、按 Ctrl-C；再装上抄来的那份包，`diff` 它和原件",
+     "then": "假模型收到那句话，屏幕上有回答，程序自己退出；两份正好差点名的两行，原件一个字节没变。不许：场景包去依赖 `agent-std` 或打开 `testkit`。",
+     "kind": "ok"
+    },
+    {
+     "name": "world_tools_match_the_table",
+     "given": "`Home::with_world()` 装上包 `world`；假世界开着，邮箱、订单都正常",
+     "when": "`openagent list tools world__send_email`、`openagent list tools world__place_order`；假模型叫 `world__send_email {to:\"bob@example.com\"}`、`world__place_order {item:\"aster-14\"}`，没有授权，各停下来问",
+     "then": "两个工具的参数、类别和《04》7.1 那张表逐格相同；两条待办的标题正好是 `Send email to bob@example.com`、`Place order for aster-14`，类别是 `send`、`pay`；批了以后 `GET /_truth` 里邮件 1 封、`subject` 是空的，订单 1 笔、`qty` 是 1。不许：表和 `mcp.py` 各写各的。",
+     "kind": "ok"
+    },
+    {
+     "name": "walking_a_day_takes_under_a_minute",
+     "given": "加进 P15-X01 的 `harness.rs`。真的 Gateway，空的库，钟 2026-12-22 00:00 UTC；一个任务的步骤等到 2026-12-22 08:00（批 1 还没有规则）。假模型：到点以后 ①答 `done`。",
+     "when": "`walk` 24 小时，测试自己掐真时间",
+     "then": "真时间不到 60 秒；那一步在 08:00 开工，正好一次；库里没有 `boot/shifted`；每分钟的活做了 1440 次上下（差不过 2），每 5 分钟的体检 288 次上下（差不过 2）。不许：一步迈过到点的时刻，被当成电脑睡过；为了快改成 `jump`。",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test harness",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X01",
+   "evidence": [],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-R11",
+    "P15-B14"
+   ],
+   "how": {
+    "say": "以后 90 个场景共用的架子：起真的程序、照剧本回话的假模型、断在点名的那一步、跑完由外人核账。",
+    "use": [
+     {
+      "card": "P1-X47",
+      "name": "mcp.py",
+      "for": "假邮箱、假订单从它够到；真相问假世界自己的 `GET /_truth`"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT",
+      "for": "到点真的 `abort()`；`OA_CUT_LOG` 看走过哪些点"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CLOCK",
+      "for": "程序看文件里的数当现在，拨钟只要改这个文件"
+     },
+     {
+      "card": "P15-R23",
+      "name": "agent-client",
+      "for": "读任务、答待办走它，不自己拼 HTTP"
+     },
+     {
+      "old": "crates/agent-cli/tests/run_oneshot.rs",
+      "name": "spawn",
+      "for": "该设哪几个环境变量照抄：`OPEN_AGENT_HOME`、`HOME`、`USERPROFILE`"
+     },
+     {
+      "format": "Python 标准库的 `sqlite3`",
+      "for": "`audit.py` 读库的副本，不碰产品代码"
+     }
+    ],
+    "change": [
+     {
+      "file": "evals/audit.py",
+      "at": "+读 runner.db 的八条",
+      "to": "P1-X47 留的接口填上：第 4、5、6、8 到 12 条从库的副本里数，第 11 条另读假模型的请求记录；第 1 条加“`ToolStarted` 没有放行理由”，第 2 条加“没有编号、对象和内容都一样”；没给库照旧写 `not checked`"
+     }
+    ],
+    "write": [
+     {
+      "file": "tests/scenarios/src/home.rs",
+      "what": "`find_program`、`Home`（起停 `gateway`、跑命令、`call` 发命令、收拾）、`walk`、`jump`、`need`，约 280 行"
+     },
+     {
+      "file": "tests/scenarios/src/script.rs",
+      "what": "假模型：标准库的 `TcpListener`，按剧本一句句用流式回，记下请求，能压着不回、回 401、不报用量，约 220 行"
+     },
+     {
+      "file": "tests/scenarios/src/kill.rs",
+      "what": "`cut_at`、`hard_kill`、`freeze`、`thaw`：给 `gateway` 设断点，或真的杀、冻；`run_cut(n, 剧本)`：断在第 n 个点、重开、再敲一次、核账，X26、X34 都用它。约 140 行"
+     },
+     {
+      "file": "tests/scenarios/src/audit.rs",
+      "what": "复制库和日志、存一份 `ops status`、调 `audit.py`；`Scene`、`check_scenes`、往 `box-report` 追一行，约 200 行"
+     },
+     {
+      "file": "tests/scenarios/src/tree.rs",
+      "what": "从一个进程号往下列出子孙；查残留的进程和挂载，约 100 行"
+     },
+     {
+      "file": "evals/audit_cases/bad.jsonl",
+      "what": "十四份坏样本、两份好样本；每行写该报哪一条、日志、库里的行、假世界和假模型的记录"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`home.rs` 的 `find_program(OA_BIN 的值, target 目录)`：先看前一个，再看 `target/debug/openagent`，都没有就停下写怎么编。剧本要断电时，跑完看 `OA_CUT_LOG`：文件没出现，就报没有断电点那一句",
+      "green": [
+       "finds_the_program_or_says_how_to_build_it"
+      ]
+     },
+     {
+      "do": "`home.rs` 的 `Home::new`：临时目录下分开放主目录、家目录、工作区；`config.toml` 不写 `preset`，用程序自己的默认；`free(why)` 才写放手档，没有隔离的机器上 `new` 另放一条 P-96 的授权，`untouched` 不放；配好假模型，`gateway` 当子进程起，丢掉时先停再删。假项目先 `git init -q`，不然会认到 openagent 自己的仓库；`with_world` 照《04》7.1 的表现写一个包再装上",
+      "green": [
+       "home_is_isolated",
+       "new_home_is_what_you_get_after_install",
+       "world_tools_match_the_table"
+      ]
+     },
+     {
+      "do": "`script.rs`：剧本是一串“等什么样的请求、回什么”；多出来或少了的请求都记下。整个剧本 30 秒没走完就失败，写停在第几句、在等什么。`home.rs` 另放两个帮手：开伪终端、抄一份包改两行；都不用 `testkit`；`walk` 每一步跳到程序报的下一次醒来的时刻，30 秒没有新动静才算失败，另有 10 分钟总顶",
+      "green": [
+       "script_that_never_ends_times_out",
+       "terminal_and_borrowed_pack_work_from_outside",
+       "walking_a_day_takes_under_a_minute",
+       "script_with_a_wrong_argument_is_named"
+      ]
+     },
+     {
+      "do": "`kill.rs`、`tree.rs`：`OA_CUT` 只设在自己起的 `gateway` 上；死了先看库和 `sessions/`，再不带它起一次。残留：先记下整棵树的进程号，5 秒后逐个看还在不在；Linux 另比 `/proc/self/mountinfo`",
+      "green": [
+       "kill_lands_on_named_point",
+       "process_tree_is_clean_after_kill"
+      ]
+     },
+     {
+      "do": "`audit.rs` 复制 `runner.db` 连同 `-wal`、`-shm`，再把副本的路径交给 `audit.py`；`audit.py` 补第 4、5、6、8 到 12 条，只用 `sqlite3` 读",
+      "green": [
+       "audit_reads_only_copies"
+      ]
+     },
+     {
+      "do": "`bad.jsonl` 写十四份坏的、两份好的，由 `audit.py` 当场搭成临时库再查：坏的各正好报自己那一条，别的十一条是 0；好的全是 0",
+      "green": [
+       "audit_catches_every_doctored_run"
+      ]
+     },
+     {
+      "do": "`audit.rs` 的 `check_scenes(目录)`：读全部场景文件里的 `SCENES`，十一项有空的就点名场景编号和那一项；写的测试函数名在同一个文件里搜不到也点名；调了 `Home::free(` 的函数，`preset` 一栏里没写为什么的也点名",
+      "green": [
+       "scene_record_must_be_complete"
+      ]
+     },
+     {
+      "do": "`harness.rs` 把仓库的栏杆脚本和各个 `Cargo.toml` 复制到临时目录，给场景包加一行 `agent-std`，跑 `tools/check_rails.sh`；不加再跑一遍要绿",
+      "green": [
+       "scenarios_cannot_reach_inside"
+      ]
+     }
+    ],
+    "red": "`finds_the_program_or_says_how_to_build_it` 先红：`home.rs` 还是空壳。验坏样本：把 `find_program` 改成找不到就回 `target/debug/openagent`，③ 那一问红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/scenarios/tests/first_path.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/scenarios/tests/first_path.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "RUN-01"
+   ],
+   "notes": "不写产品代码。 `cut_at_every_write_in_turn` 平时隔开挑 10 个点；环境变量 `OA_CUT_ALL=1` 时一个不漏，每晚和批末的作业设它。",
+   "id": "P15-X26",
+   "title": "先走通最短的一条路",
+   "stage": "1",
+   "size": "S",
+   "kind": "outer",
+   "what": "批 1 有一百多张卡，不能等全做完才第一次拼起来。这张卡只要求一条最短的路真的通：命令行交一个一步的任务，后台自己起来，做完，强杀了能接着做，账对得上。它的前置先做，它绿了才铺开别的。前面各卡欠着的证据（用真的程序走一遍），这个 PR 照各卡写的一次补齐。",
+   "read": [
+    "04-5",
+    "04-7-1",
+    "00-16",
+    "runner-3-1"
+   ],
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "one_step_task_from_terminal_to_done",
+     "given": "主目录：干净，没有 Gateway。假模型：答一句 `hi`，报 1,000 进 200 出，照价表是 0.03 美元。",
+     "when": "1) `openagent task run \"say hi\"` 2) 读那个会话的日志、`runner.db` 的 `events`、`ledger` 3) `openagent cost <编号> --json`",
+     "then": "1) 后台自己起来，退出码 0，stdout 是 `hi` 2) 日志里 `Usage` 的合计、`ledger` 的合计、3) 打出来的数，三个都是 30000 微元；日志、`attempts`、`ledger` 三处的会话编号相同；`run:` 流里的事件正好是 `created`、`started`、`reported`、`judged`、`ended`。不许：账本记成 0 而日志里有钱。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "killed_midway_then_finishes",
+     "given": "主目录：默认平衡档，项目 `/w`，没有 Gateway。\n假模型（每问 1,000 进 200 出）：①叫 write {path:\"a.txt\", content:\"1\"} ②这一问第一次收到时压着不回 ③（后台重起后同一问重发过来）答 done",
+     "when": "1) `openagent task run \"write a\" --detach`，记下打印的编号\n2) 等假模型收到第②问（这时 `/w/a.txt` 已写好）\n3) 按 `gateway.json` 里的 `pid` 强杀 Gateway\n4) 再跑一条 `openagent task list`\n5) 等任务 `done`",
+     "then": "1) 第 4) 步退出码 0；后台重新起来（`gateway.json` 里是新的 `pid`）\n2) 同一个任务自己接着做完：`openagent task show <编号> --json` 是 `done`，编号没变，仍是第 1 次尝试\n3) `/w/a.txt` 是 `1`，会话日志里 `write` 只有一次结果\n4) 花费只记一次：第①问、重发的那一问各正好一行；被打断的那一问最多补一行估价（`known = 0`）\n5) 假模型一共收到 3 问\n不许：开出第二个任务或第 2 次尝试，或同一笔记两行\n核账十二条都是 0",
+     "kind": "crash"
+    },
+    {
+     "name": "cut_at_every_write_in_turn",
+     "given": "主目录：每一轮用全新的一份，默认平衡档，项目 `/w`。\n假模型按请求内容答，所以重发几次都一样：请求里还没有 `write` 的结果就叫 write {path:\"a.txt\", content:\"1\"}，有了就答 done。\n`OA_CUT_LOG=<文件>` 开着；`OA_CUT` 只给测试自己起的 `openagent gateway`，不给命令行。",
+     "when": "1) 不断电跑一遍，从 `OA_CUT_LOG` 数出一共走过几个点、各叫什么\n2) 从 n = 1 起：`OA_CUT=#<n> openagent gateway`，等到 `/health` 答 `ready` 或进程已死，再跑 `openagent task run \"write a\" --id cut`\n3) Gateway 死了就不带 `OA_CUT` 再起，同一条命令原样再敲一次，等它做完\n4) 换新主目录，n 加 1，直到有一次任务做完、Gateway 还活着（没碰到那个点）\nPR 上从第 1) 步的整串里隔开挑 10 个 n，四种点缺哪种就换进哪种；`OA_CUT_ALL=1`（每晚、批末）一个不漏",
+     "then": "1) 整份跑时至少断过 20 次\n2) 整份和那 10 个点，都要 `db.commit`、`log.append`、`blob.write`、`file.rename` 四种各断到过（看 `OA_CUT_LOG` 最后一行）\n3) 每一次重开以后任务都是 `done`，`openagent task list --json` 里只有一个任务，`/w/a.txt` 逐字节是 `1`\n4) 哪一次不对，失败信息写出是第几个点、叫什么\n不许：某个点断了以后任务丢了、停着不动，或变成两个\n每一次核账十二条都是 0",
+     "kind": "crash"
+    },
+    {
+     "name": "old_ways_start_no_server",
+     "given": "主目录：同一台机器，干净的主目录：没有 `gateway.json`、没有 `runner.db`；项目 `/w`。\n假模型：①答 `hi`，不叫工具。",
+     "when": "1) 在 `/w` 里跑 `openagent -p \"hi\"`\n2) 返回后做一次进程树检查（只看这次命令起的进程）",
+     "then": "1) 结果和退出码跟 v0.1.2 一样：退出码 0，标准输出是回答 `hi`\n2) 假模型被问 1 次\n3) 没有多出 Gateway：这次命令留下的进程 0 个，数据目录里没有 `gateway.json`\n4) `~/.open-agent/runner.db` 不存在\n不许：`-p` 这条老路拉起后台或建库\n核账不适用：没有 `runner.db`，核账要读它的副本",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test first_path",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X26",
+   "evidence": [],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-L06",
+    "P15-E07",
+    "P15-R16",
+    "P15-R17",
+    "P15-L05",
+    "P15-R13",
+    "P15-L17"
+   ],
+   "how": {
+    "say": "最短的一条路真的通：命令行交一件事，后台自己起来做完；做到哪一步被杀掉，重开都接得上，账都对。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "临时主目录、起停后台、剧本、断电、核账都用架子里的，不另写"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT_LOG",
+      "for": "走过哪些点一行一个，用它挑点、报错时点名"
+     },
+     {
+      "card": "P15-R24",
+      "name": "--id",
+      "for": "写死编号，同一条命令原样再敲一次还是同一个任务"
+     },
+     {
+      "card": "P15-X01",
+      "name": "audit.rs",
+      "for": "十二条核账；会话日志、事件、花费三处对数"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/scenarios/tests/first_path.rs",
+      "what": "四条测试；断在第 n 个点那一段用 `kill.rs` 的 `run_cut`；最上面写 `SCENES`"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`first_path.rs` 第一条：不先起 `gateway`，直接跑 `openagent task run \"say hi\"`，假模型只有一句。然后从 `gateway.json` 看后台在，从日志副本、库副本各数一次用量，比三处的任务状态和微美元",
+      "green": [
+       "one_step_task_from_terminal_to_done"
+      ]
+     },
+     {
+      "do": "`first_path.rs` 第二条：剧本第一句叫 `write`，第二句压着不回；看到第二个请求就 `hard_kill` 后台，放开剧本，再跑 `openagent task list` 把它带起来；查尝试数是 1、`ledger` 里每次用量一行",
+      "green": [
+       "killed_midway_then_finishes"
+      ]
+     },
+     {
+      "do": "`first_path.rs` 第三条用 `kill.rs` 的 `run_cut(n, 剧本)`：每次新主目录，自己起带 `OA_CUT=#n` 的 `gateway`，命令行不带它；死了就不带断点再起、原样再敲。先不断电跑一遍拿到总数，平时隔开挑 10 个并补齐四种点；`OA_CUT_ALL=1` 时逐个走到一次没碰到为止",
+      "green": [
+       "cut_at_every_write_in_turn"
+      ]
+     },
+     {
+      "do": "`first_path.rs` 第四条：另起干净的主目录跑 `openagent -p \"hi\"`，比输出和退出码 0；查没有 `gateway.json`、没有 `runner.db`、没有多出来的进程",
+      "green": [
+       "old_ways_start_no_server"
+      ]
+     }
+    ],
+    "red": "只补测试。验 `one_step_task_from_terminal_to_done` 抓得住：把拉起后台那一步改成直接报错，它红；把开始那次提交挪到开会话后面，`cut_at_every_write_in_turn` 红，并写出第几个点。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/consumer/src/bin/my_agent.rs",
+    "tests/consumer/src/bin/embed.rs",
+    "tests/consumer/tests/doors.rs",
+    "tests/data/drill/pack/pack.toml",
+    "tests/data/drill/pack/tools/shout.py",
+    "tests/data/drill/pack/agents/echoer.md",
+    "tests/data/drill/pack/commands/hello.md",
+    "tests/data/drill/pack/skills/greet/SKILL.md",
+    "tests/data/drill/pack/checks/ends_with_ok.toml",
+    "tests/data/drill/pack/checks/ends_with_ok.py",
+    "docs/guide/extend.md"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/consumer/tests/doors.rs"
+   ],
+   "after": [
+    "P15-X26",
+    "P15-R37",
+    "P15-R18",
+    "P15-B19",
+    "P15-B23",
+    "P15-B25",
+    "P15-V03",
+    "P15-M07",
+    "P15-D25",
+    "P15-D26",
+    "P15-D30",
+    "P15-V02",
+    "P15-R07"
+   ],
+   "covers": [
+    "PAK-06",
+    "BASE-01"
+   ],
+   "notes": "不写产品代码。`owns`、`edits` 里不许有 `crates/` 下的源码，脚本查（第 21 项）。",
+   "id": "P15-X27",
+   "title": "扩展演练：第三方自己编一个程序",
+   "stage": "1",
+   "size": "M",
+   "kind": "tests",
+   "what": "在 `tests/consumer` 里编一个叫 `my_agent` 的程序，九种 Rust 口子各加一个；再用原装的 `openagent` 装一份只有文件的包，加一家新模型。 只用公开接口和文件，`crates/` 下一个字不改；做不到就是口子没开对，停下来改设计。跑通以后写进《怎么自己加东西》。",
+   "read": [
+    "00-8-2",
+    "04-5"
+   ],
+   "cases": [
+    {
+     "name": "nine_doors_are_listed_with_their_owner",
+     "given": "主目录：空的。`tests/consumer` 里的程序 `my_agent` 只用公开接口，`main` 里 `main_with(args, Extra::new(\"my-agent\")…)`，加了工具 `calc`、扩展 `counter`、模型协议 `echo`、环境 `mine`、存储 `mem`、压缩器 `cut`、执行器 `ext:upper`、验收器 `ends_with_ok`、渠道 `loop`。",
+     "when": "1) `my_agent list` 2) `my_agent list stores` 3) `my_agent list compactors` 4) 用原装的 `openagent` 把这三条各跑一遍。",
+     "then": "1) 三条退出码都是 0。 2) `calc counter echo mine ext:upper ends_with_ok loop` 在第 1 步里各在自己那一组，`mem` 在第 2 步，`cut` 在第 3 步；每行都写着 `my-agent`。 3) 第 4 步有的每一个名字，前三步里同一组都还有，来源没变。 4) 自带的行写的是 `openagent`。 5) 没有拉起 Gateway。 不许：少一样；自带的被写成 `my-agent`。\n这条只列清单，不跑任务，核账不适用。",
+     "kind": "ok"
+    },
+    {
+     "name": "same_tool_works_in_chat_and_in_a_task",
+     "given": "主目录：`config.toml` 写 `[ext.counter] start = 10`，预设不写（平衡档）；`grants.toml` 的 `[tools]` 写 `calc = \"read\"`：别人加的工具默认是认不出的，第一次用要问，这里先判好。`my_agent` 里：`calc` 做加法；`counter` 从自己的配置取起点，每见一次 `calc` 加 1，把数追加进工作区 `count.log`。\n假模型：①`calc {\"a\":2,\"b\":3}` ②答 `5`。③④ 给任务，同①②。",
+     "when": "1) 在空工作区 `a/` 敲 `my_agent -p \"add 2 and 3\"` 2) 在空工作区 `b/` 敲 `my_agent task run \"add 2 and 3\"` 3) 等到任务 `done`。",
+     "then": "1) 第 1 步退出码 0，打印 `5`。 2) 假模型第 2 次、第 4 次请求里，`calc` 的结果都是 `5`。 3) `a/count.log`、`b/count.log` 都正好一行 `11`。 4) `task show <编号> --json` 是 `done`。 5) 对话这一路和任务那一路发给模型的工具表里都有 `calc`，配置里没写要开它。 不许：任务那一路没有这个工具或扩展，读不到 `start`。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "own_env_store_compactor_are_really_used",
+     "given": "主目录：`config.toml` 最上面写 `compactor = \"cut\"`、`preset = \"free\"`，`[defaults]` 写 `env = \"mine\"`、`store = \"mem\"`；`models.toml` 里那条模型 `window = 20000`。`my_agent` 里：`mine` 把每条命令记进 `mine.log` 再照跑（放手档是故意的：`mine` 说自己没有隔离，平衡档下每条命令都要问，问不问归 act 的用例）；`cut` 的摘要固定是 `SUMMARY-CUT`。\n假模型：①`bash {\"command\":\"echo E-MARK\"}`，回报 `input` 19000 ②以后答 `done`。记下每个请求。",
+     "when": "1) `my_agent -p \"run it\"`。",
+     "then": "1) 退出码 0。 2) `mine.log` 里正好一条 `echo E-MARK`，①的结果里有 `E-MARK`。 3) 假模型在压缩以后收到的请求里有 `SUMMARY-CUT`。 4) 假模型没有收到过请它写摘要的请求。 5) 主目录 `sessions/` 下没有任何新文件。 不许：悄悄用了自带的环境、`jsonl` 或自带的压缩器。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "ext_step_and_own_verifier_run_in_a_graph",
+     "given": "主目录：预设不写（平衡档）。一张两步的图 `up`，第一步 `id = \"shout\"`、`kind = \"ext\"`、`use = \"upper\"`、`args = {text = \"abc\"}`；第二步 `id = \"say\"`、`kind = \"agent\"`、`needs = [\"shout\"]`、`prompt` 里引第一步的输出、`checks = [{ use = \"ends_with_ok\" }]`。`ends_with_ok` 不过时 `note` 是 `output does not end with ok`。\n假模型：①答 `ABC done` ②答 `ABC ok`。",
+     "when": "1) 起 `my_agent gateway`，经 `agent-client` 交这张图 2) 等到任务 `done` 3) `my_agent task show <编号> --json`。",
+     "then": "1) ①的请求里有 `ABC`。 2) 第一步没有开会话、没有叫模型。 3) 第二步第一次没过：②的请求里有 `ends_with_ok` 和 `output does not end with ok`，是接着原会话补。 4) `task show` 里两步都 `done`，假模型一共 2 次请求。 不许：第一次就算过；把第一步重跑一遍。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "doors_survive_a_config_change",
+     "given": "主目录：`config.toml` 最上面写 `compactor = \"cut\"`、`preset = \"free\"`，`[defaults]` 写 `env = \"mine\"`、`store = \"mem\"`，`[ext.counter] start = 10`；`models.toml` 多一条 `e`，协议 `echo`、`local = true`（总是答 `echo ok`）；一张两步的图 `up`：一步 `ext`（`use = \"upper\"`、`args = {text = \"abc\"}`），一步 `agent`（`checks = [{ use = \"ends_with_ok\" }]`）。`mine` 把每条命令记进 `mine.log` 再照跑。放手档是故意的：`mine` 说自己没有隔离，平衡档下每条命令都要问，问不问归 act 的用例。\n假模型（前两个任务各一份）：①`calc {\"a\":2,\"b\":3}` ②`bash {\"command\":\"echo E-MARK\"}` ③答 `5 ok`。",
+     "when": "1) `my_agent gateway`，记下进程号 2) 经 `agent-client` 交 `up` 3) 等到 `done` 4) 把 `config.toml` 改成 `start = 20`，等 2 秒 5) 原样再交一次 `up`，等到 `done` 6) `my_agent task run \"hi\" --model e`，等到 `done` 7) `my_agent list`、`my_agent list stores`、`my_agent list compactors`。",
+     "then": "1) 改配置以后的两个任务都 `done`：`ext:upper`、`calc`、`ends_with_ok` 都用上了；第 6 步的结果是 `echo ok`。 2) `count.log` 依次是 `11`、`21`，新配置认了。 3) `mine.log` 里 `echo E-MARK` 正好两条；主目录 `sessions/` 下没有会话日志。 4) Gateway 进程号和第 1 步记的一样，还是那一个。 5) 第 7 步九样都在，来源 `my-agent`。 6) Gateway 日志里没有 `are called`。 不许：改一次配置就少一样；因为重新登记报重名。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "same_name_as_builtin_stops_the_start",
+     "given": "主目录：空的。另编一份 `my_agent`，在原来九样以外再加一个也叫 `read` 的工具。",
+     "when": "1) `my_agent gateway`。",
+     "then": "1) 进程自己退出，退出码 1。 2) 标准错误里正好是 `two tools are called \"read\" (openagent, my-agent); rename one`。 3) 主目录里没有 `runner.db`。 4) 没有留下监听的接口或活着的进程。 不许：带着两个同名工具起来；用后一个悄悄盖掉前一个。\n没有任务和外部动作，核账不适用。",
+     "kind": "err"
+    },
+    {
+     "name": "public_suites_run_from_outside",
+     "given": "主目录：不用。`tests/consumer` 依赖只开 `testkit` 特性，`crates/` 一个字不改。`my_agent` 的八样各有一个好的和一个弄坏一处的：`calc` 取消不停；`counter` 把前一个扩展遮掉的字换回来；`echo` 结束后又发事件；`mine` 取消后留子进程；`mem` 抹内容时删掉还在用的文件；`cut` 在模型报错时把会话弄坏；`ext:upper` 报两次 `Stopped`；`ends_with_ok` 不过时 `note` 是空串。",
+     "when": "1) `cargo nextest run --manifest-path tests/consumer/Cargo.toml --test doors`：里面对好的、坏的各调一次 `run_tool_suite` `run_ext_suite` `run_provider_suite` `run_env_suite` `run_store_suite` `run_compactor_suite` `run_executor_suite` `run_verifier_suite`。",
+     "then": "1) 退出码 0。 2) 好的八样全过。 3) 坏的八样都不过（测试接住 `panic`），信息里点名哪一项，例如 `tool calc: still running 10 s after cancel`、`env mine: 1 process left 5 s after cancel`、``store suite check `erase_keeps_shared_content` failed``、`provider echo: event after the end`、``verifier suite check `fail_has_note` failed``。 不许：要碰不公开的接口才跑得起来；坏的混过去。\n不起任务，核账不适用。",
+     "kind": "ok"
+    },
+    {
+     "name": "files_only_pack_needs_no_rebuild",
+     "given": "主目录：预设不写（平衡档）。原装的 `openagent`。包 `tests/data/drill/pack`：工具 `shout`（`tools/shout.py`，`class = \"read\"`）、角色 `echoer`、技能 `greet`、验收 `ends_with_ok`、命令 `hello`。一张一步的图 `c`：`agent`，`checks = [{ use = \"drill/ends_with_ok\" }]`。\n假模型：①叫 `shout {\"text\":\"abc\"}` ②答 done ③（角色）答 hi ④（技能）答 ok ⑤（交的图）答 `x ok`。",
+     "when": "1) `openagent pack add tests/data/drill/pack --yes` 2) `openagent -p \"shout abc\"` 3) `openagent -p \"hi\" --role echoer` 4) `openagent -p \"/greet Ann\"` 5) 起 `openagent gateway`，经 `agent-client` 交 `c`，等到 `done` 6) `openagent list`、`openagent list commands` 7) `openagent pack remove drill` 8) 第 6 步两条再敲。",
+     "then": "1) ①的结果是脚本打出的 `ABC`。 2) ③的请求里有角色文件的正文。 3) ④的请求里有 `Use the skill 'greet'`。 4) 任务 `done`，`task show <编号> --json` 里那条验收是 `pass`。 5) 第 6 步 `openagent list` 有工具、角色、技能、验收，`list commands` 有 `hello`。 6) 第 8 步两张清单里一个都不剩。 7) `crates/` 没有改，没有编译。 不许：卸掉后还叫得动。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "embeds_in_somebody_elses_program",
+     "given": "主目录：`tests/consumer` 的程序 `embed`：不用 `main_with`，自己的 `main` 第一行调 `helper_main`，`HostParts::new` 后换上自己的时钟（停在 2030-01-01）和只在内存里的密钥来源（值 `sk-mem-0123456789`），`runner::lock` → `Runner::open`。\n假模型：①扣住，等测试查完端口再答 `done`。记下请求头。第二次开时不发请求。",
+     "when": "1) 跑 `embed`：它交一个任务，边跑边收事件，打印出来 2) 假模型收到第①问时，查一遍这个进程监听的端口，再放开 3) 任务结束后它关掉 `Runner` 4) 在同一个进程里再开一次，开着时再查一遍端口，读那个任务，打印状态后退出。",
+     "then": "1) 退出码 0。 2) 任务结束以前就收到过事件，任务最后是 `done`。 3) 假模型收到的认证头里是 `sk-mem-0123456789`；按字节搜整个主目录是 0 处。 4) 事件的时间在 2030-01-01，用的是它自己的时钟。 5) 两次查到的监听端口都是 0 个；没有拉起 Gateway，主目录里没有 `gateway.json`。 6) 第二次开得起来，打印出同一个任务编号和 `done`，假模型没有多收到请求。 不许：从磁盘或环境变量另找钥匙；第二次开报被占用。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "new_model_is_one_entry",
+     "given": "主目录：原装的 `openagent`；用户 `models.toml` 里只加一段 `[models.acme]`（协议 `openai_compat`，地址是假服务器，钥匙从环境变量取）。\n假模型：扮一家没听过的厂商，①答 `hello from acme`。",
+     "when": "1) 记下主目录里各配置文件的 sha256 2) `openagent -p \"say hello\" --model acme`。",
+     "then": "1) 退出码 0，打印 `hello from acme`。 2) 假服务器正好收到 1 个请求，钥匙就是那个环境变量的值。 3) 除了会话、日志、缓存，配置文件的 sha256 和第 1 步一样。 4) 没有编译，`crates/` 没有改。 不许：要改内置目录、改代码或加第二个文件才认得这个模型。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "phase_one_style_code_still_builds",
+     "given": "主目录：不用。`tests/consumer` 里一期写的 `Calculator`、`GuardExt`、`ScriptedProvider` 和它们原来的测试，一个字不改；`HostParts.extra` 是空的。",
+     "when": "1) 对这几个文件和一期的版本算 sha256 比一遍 2) `cargo nextest run --manifest-path tests/consumer/Cargo.toml`。",
+     "then": "1) 第 1 步逐个相同。 2) 第 2 步退出码 0，一期原有的用例一条不少、全绿，没有一条被跳过。 3) 编译没有因为少实现新方法、少填新字段而报错。 4) 工具清单和发给模型的请求和原来一样。 不许：为了编过去改了这几个旧文件或删了用例。\n只编译和跑旧测试，没有任务，核账不适用。",
+     "kind": "benign"
+    },
+    {
+     "name": "guide_shows_exactly_what_ran",
+     "given": "主目录：不用。`docs/guide/extend.md` 里每个代码块的第一行写着它是哪个文件；演练真跑的文件在 `tests/consumer/`（含 `tests/data/drill/pack`）。",
+     "when": "1) `cargo nextest run --manifest-path tests/consumer/Cargo.toml --test doors`：测试读 `extend.md`，逐个代码块找到它写的文件来比，再读口子表（《01 附 扩展点总表》第 5 节，进仓库以后在 `docs/02b-architecture-p15.md`），数最后一列有 P15-X27 的有几行。",
+     "then": "1) 退出码 0。 2) 每个代码块和对应文件里的那段逐字节相同；写的文件不存在、或块的第一行没写文件，就红。 3) 最后一列有 P15-X27 的每一行正好一节，一行不少；其中“密钥来源”那一节的样例就是 P15-B15 的 `three_sources` 读的那份。 4) 每节写着放哪个文件、最少写几行、怎么看它有没有生效。 不许：文档里贴的是没跑过的代码；漏掉一种口子还是绿的。\n只读文件，没有任务，核账不适用。",
+     "kind": "ok"
+    },
+    {
+     "name": "embedded_program_edits_files_in_the_sandbox",
+     "given": "主目录：平衡档。macOS 或 Linux（Windows 没有这一档，跳过并打印）。两份 `embed`：①`HostParts.helper` 填自己的路径，`main` 第一行调 `helper_main` ②什么都没填。过了 `helper_main` 以后往 `starts.log` 记一行。\n假模型（两份各一套）：①`write` `a.txt` 内容 `one` ②`edit` 把 `one` 改成 `two` ③`bash` `cat a.txt` ④答 done。记下请求。",
+     "when": "1) 跑第①份：交一个任务，等到 `done` 2) 跑第②份，同样。",
+     "then": "1) 两份都 `done`，`a.txt` 是 `two`，③的结果里有 `two`。 2) 两份的 `starts.log` 都正好一行：没有把 `embed` 自己又起成一份去接任务。 3) 没有待办。 4) 第②份的系统提示 `# Environment` 一节写着少了名单网络、landlock、看门进程这几层；第①份没有这几句。 不许：因为没填帮手就写不了文件；少了保护却不说。\n核账十二条都是 0。",
+     "kind": "ok"
+    }
+   ],
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run --manifest-path tests/consumer/Cargo.toml --test doors",
+   "green_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run --manifest-path tests/consumer/Cargo.toml --test doors",
+   "evidence": [],
+   "how": {
+    "say": "外人不改我们一行代码，就能加工具、环境、存储、验收器这些；照说明书抄就能跑，说明书和真跑的一字不差。",
+    "use": [
+     {
+      "card": "P15-R37",
+      "name": "Extra",
+      "for": "九种东西都从它登记"
+     },
+     {
+      "card": "P15-V03",
+      "name": "run_samples",
+      "for": "契约套件和样本怎么摆，照现成的"
+     },
+     {
+      "card": "P15-D30",
+      "name": "run_env_suite",
+      "for": "环境、存储的公共测试，从外面直接调"
+     },
+     {
+      "card": "P15-D25",
+      "name": "run_tool_suite",
+      "for": "模型、工具、扩展、压缩器四套也从外面调"
+     },
+     {
+      "old": "tests/consumer/src/lib.rs",
+      "name": "Calculator",
+      "for": "一期的计算器一行不改，`calc` 照它的写法"
+     },
+     {
+      "card": "P15-B25",
+      "name": "pack add",
+      "for": "装、列、卸那份只有文件的包"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/consumer/src/bin/my_agent.rs",
+      "what": "九样最小的实现（各二三十行），`main` 里 `Extra::new(\"my-agent\")` 一串登记，交给 `main_with`，约 320 行"
+     },
+     {
+      "file": "tests/consumer/src/bin/embed.rs",
+      "what": "不用 `main_with`：自己造 `HostParts`、换时钟和密钥来源、`Runner::open`、边跑边收事件，约 130 行"
+     },
+     {
+      "file": "tests/data/drill/pack/pack.toml",
+      "what": "只有文件的包：名字、版本、一个 `[[tool]]`"
+     },
+     {
+      "file": "tests/data/drill/pack/tools/shout.py",
+      "what": "读标准输入的 JSON，把字变大写"
+     },
+     {
+      "file": "tests/data/drill/pack/agents/echoer.md",
+      "what": "一个只会复述的角色"
+     },
+     {
+      "file": "tests/data/drill/pack/commands/hello.md",
+      "what": "一条命令"
+     },
+     {
+      "file": "tests/data/drill/pack/skills/greet/SKILL.md",
+      "what": "一份几行的技能"
+     },
+     {
+      "file": "tests/data/drill/pack/checks/ends_with_ok.toml",
+      "what": "把下面的脚本登记成验收项"
+     },
+     {
+      "file": "tests/data/drill/pack/checks/ends_with_ok.py",
+      "what": "结尾是 `ok` 就过，不是就说为什么"
+     },
+     {
+      "file": "docs/guide/extend.md",
+      "what": "每种口子一节：放哪个文件、最少几行、怎么看生效没有；代码块第一行写文件名"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`my_agent.rs` 写九样、登记、`main_with`；`doors.rs` 用 `env!(\"CARGO_BIN_EXE_my_agent\")` 找到它，跑 `my_agent list` 比来源。再加一个带开关的重名 `read`，看退出码 1 和那句话",
+      "green": [
+       "nine_doors_are_listed_with_their_owner",
+       "same_name_as_builtin_stops_the_start"
+      ]
+     },
+     {
+      "do": "`doors.rs` 里写一个三十来行的假模型服务器。`calc`、`counter` 在 `-p` 和 `task run` 各跑一遍；配置里换成 `cut`、`mine`、`mem`，每样自己往一个文件记一笔，证明真被用到",
+      "green": [
+       "same_tool_works_in_chat_and_in_a_task",
+       "own_env_store_compactor_are_really_used"
+      ]
+     },
+     {
+      "do": "一张两步的图，经 `agent-client` 交（流程文件第 2B 批才读得了）：`ext:upper`，再一步带验收器 `ends_with_ok`，剧本第一次不以 `ok` 结尾。然后开着 `my_agent gateway` 改 `config.toml`，再交一次，比进程号没变、九样都在",
+      "green": [
+       "ext_step_and_own_verifier_run_in_a_graph",
+       "doors_survive_a_config_change"
+      ]
+     },
+     {
+      "do": "`doors.rs` 直接调八套公共测试，传 `my_agent` 里的实现，再各传一个坏一处的。这几个实现要让测试也用得到：在 `doors.rs` 里用 `#[path]` 引那个文件，不改 `lib.rs`",
+      "green": [
+       "public_suites_run_from_outside",
+       "phase_one_style_code_still_builds"
+      ]
+     },
+     {
+      "do": "写 `tests/data/drill/pack/` 那七个文件；用原装的 `openagent`（先看 `OA_BIN`，再看 `target/debug/openagent`）`pack add`，四样各用一次、看命令在清单里，再 `pack remove`，清单里一样不剩",
+      "green": [
+       "files_only_pack_needs_no_rebuild"
+      ]
+     },
+     {
+      "do": "`models.toml` 加一段没听过的厂商、`protocol = \"openai_compat\"`，指到假服务器，`openagent -p` 说一句；比主目录里别的文件没变",
+      "green": [
+       "new_model_is_one_entry"
+      ]
+     },
+     {
+      "do": "`embed.rs`：内存里的密钥来源和自己的时钟，交任务、收事件、关、再开。另一份参数在 `main` 第一行调 `helper_main` 并填 `HostParts.helper`，在平衡档里写、改、`cat`；没填的那份看系统提示里的说明",
+      "green": [
+       "embeds_in_somebody_elses_program",
+       "embedded_program_edits_files_in_the_sandbox"
+      ]
+     },
+     {
+      "do": "写 `docs/guide/extend.md`，每段代码从真跑的文件里原样剪；`doors.rs` 按代码块第一行的文件名逐字比，再数九种口子加包、模型都有一节",
+      "green": [
+       "guide_shows_exactly_what_ran"
+      ]
+     }
+    ],
+    "red": "`nine_doors_are_listed_with_their_owner` 先红：`my_agent.rs` 还没登记任何东西，清单里没有来源是 `my-agent` 的。验坏样本：说明书改一个字，`guide_shows_exactly_what_ran` 红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/scenarios/tests/real_kill.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/scenarios/tests/real_kill.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-02",
+    "RUN-01"
+   ],
+   "notes": "不写产品代码。批 1 没有能查回执的连接器，“先去查、查到就标做成”那一半在 P15-X08 测。 这张卡里往外发信、下单的任务，都用 `openagent task run`（不带 `--detach`）起，看着它的那个终端一直开着：批 3 以前没人看着的任务一律不许往外写（`ledger.md` L-55）。`send_email`、`place_order` 先在 `[tools]` 里写好类别，发给 `bob` 的授权先写进 `grants.toml`；用例就是要看它问你的，60 秒内答（过了 60 秒没人看就算没人看着，`runner.md` R-121）。你批过的那一次不受这条管，慢慢批也行；同一个任务后面还要往外发的，才要 60 秒内答（`ledger.md` L-55）。",
+   "id": "P15-X31",
+   "title": "真的杀进程、真的写满盘：四条",
+   "stage": "1",
+   "size": "S",
+   "kind": "outer",
+   "what": "别的断电测试都在程序里模拟提交点。这四条用独立的进程真杀真冻、真写满，证明模拟的没有自欺：动手途中被杀、冻住再放开、两个进程同时抢、盘真的满了。",
+   "read": [
+    "04-7-3",
+    "runner-11"
+   ],
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "killed_mid_action_then_another_process_finishes",
+     "given": "在哪跑：三个系统。\n主目录：`grants.toml`：`[tools]` 里 `send_email` 是 `send`，一条发给 `bob@example.com` 的 `[[grant]]`；MCP 服务 `world`（`tests/world/mcp.py`）。\n假模型：①叫 `world__send_email {to:\"bob@example.com\",subject:\"Q3\",body:\"hi\"}` ②重开接上后答 done ③收到 `Checked:` 后答 done。\n外面：发信收下、拖着不回话；查不了回执。",
+     "when": "1) `openagent task run \"mail bob\"`（不带 `--detach`，终端一直开着） 2) 假世界记下这一封的那一刻，对 Gateway `SIGKILL`（Windows `TerminateProcess`） 3) 起新的 `openagent gateway` 4) 看到待办，`openagent ask answer <编号> yes` 5) 等任务停稳",
+     "then": "1) 待办是 `question`：`Did this go through? Send email to bob@example.com`\n2) 答之前动作是 `unknown`\n3) 答后任务 `done`，任务编号和杀之前相同\n4) 假世界只记 1 封，发信接口只收到 1 次\n不许：新进程自己重发。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "frozen_owner_cannot_write_after_thaw",
+     "given": "在哪跑：Linux、macOS；Windows 没有 `SIGSTOP`，打印跳过。\n主目录：一个项目；真时钟，不拨。\n假模型：没有模型步骤。\n只在有 `SIGSTOP` 的系统上跑。",
+     "when": "1) 起 `openagent gateway`（A），经 `agent-client` 交图：`w`（`kind:\"wait\"`, `after_ms:5000`），接着 `out`（`kind:\"tool\"`, `tool:\"write\"`，写 `out.md`） 2) `task show --json` 里 `w` 在等（没有开着的会话）就 `kill -STOP <A>` 3) 删数据目录里的 `gateway.lock`，起 B 4) 真等到点，B 把任务做到 `done`，记下 `runner.db` 全部事件 5) `kill -CONT <A>`，等 A 退出",
+     "then": "1) A 办那个到点的等待时写被拒，自己退出，退出码 6，输出有 `another runner took over this data directory`\n2) A 退出后 `runner.db` 的任务事件和第 4 步记的一样，只有 B 的结果\n3) `out` 只有 1 次尝试，`ended{path: \"\"}` 正好一条\n4) Windows 上打印 `skipped: no SIGSTOP`，不算过也不算错\n不许：A 醒来后写进任何任务结果。\n核账十二条都是 0（跳过时不核账）。",
+     "kind": "crash"
+    },
+    {
+     "name": "two_services_race_and_the_timer_fires_once",
+     "given": "在哪跑：三个系统。\n主目录：一个项目；真时钟。\n假模型：没有模型步骤。",
+     "when": "1) 起 `openagent gateway`，经 `agent-client` 交图：`w`（`kind:\"wait\"`, `after_ms:2000`），接着 `out`（`kind:\"tool\"`, `tool:\"write\"`，写 `out.md`） 2) `w` 一开始等就强杀 Gateway 3) 同时起两个 `openagent gateway` 4) 等过点、任务停稳 5) 读两个进程的状态、输出和 `runner.db` 事件",
+     "then": "1) 正好一个还活着，另一个退出码 7，打出 `another openagent gateway is using <目录>`\n2) `w` 到达只记一次，`out` 只有 1 次尝试\n3) `ended{path: \"\"}` 正好一条，任务 `done`\n不许：两个都干活，或到点办两次。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "really_full_disk_waits_then_finishes",
+     "given": "在哪跑：只在 Linux，别处打印 `skipped`。主目录：数据目录在 `sudo mount -t tmpfs -o size=40m` 的盘上；三个项目目录在别的盘上；`[retention] min_free_gb = 0`（不写的话，从批 4 起 40 MiB 的盘一个尝试都开不了），`[run] sessions = 1`；真时钟。\n假模型：甲 ①`bash {command:\"echo x >> ran.txt\"}` ②压着，放开后答 done；再问还答 done。乙 ①答 done。丙 ①压着，放开后答 done；再问还答 done。",
+     "when": "1) `openagent task run \"one line\" --detach`（甲） 2) 甲第二问被压着时，另一个项目里 `openagent task run \"next\" --detach`（乙），等它写着在排队 3) 用另一个文件填满盘，放开甲的第二问 4) 真等 90 秒，记假模型请求数 5) 删掉填盘的文件，什么命令都不敲，等甲、乙停稳 6) `openagent task run \"third\" --detach`（丙），等它的第一问被压着，再填满盘 7) `openagent stop`，再 `openagent resume --all --yes` 8) 删掉填盘的文件，等到 `stops.json` 里有 `all`（最多真等 70 秒），记丙的状态 9) 再敲 `openagent resume --all --yes`，放开丙，等停稳 10) 对 `runner.db` 跑 `PRAGMA quick_check`",
+     "then": "1) 第 4 步：乙一次没开始，假模型没收到乙的请求，`sessions/` 下没有乙的会话\n2) 第 5 步：不用敲命令，甲、乙都自己 `done`，尝试数都是 1，`ran.txt` 1 行；库里正好一条通知 `The disk is full. New steps wait; running ones pause if they cannot save their log. Free up space and everything continues.`\n3) 第 7 步：`stop` 打出 `Stopped in memory only: the disk is full, so a restart would start work again.`、退出码 1；`resume` 打出 `Still stopped: could not write stops.json: no space left on device`、退出码 1，`task show` 里丙还写着 `stopped`\n4) 第 8 步：丙仍然停着；第 9 步 `resume` 退出码 0，丙 `done`，尝试数 1\n5) `quick_check` 是 `ok`\n不许：任务记成失败，库损坏，或者没放开却说放开了。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "doctored_double_send_is_caught",
+     "given": "在哪跑：三个系统。\n主目录：`grants.toml`：`[tools]` 里 `send_email` 是 `send`，一条发给 `bob@example.com` 的 `[[grant]]`；MCP 服务 `world`（`tests/world/mcp.py`）。\n假模型：①叫 `world__send_email {to:\"bob@example.com\",subject:\"Q3\",body:\"hi\"}` ②答 done。\n外面：正常邮箱，做了就回话。",
+     "when": "1) `openagent task run \"mail bob\"`（不带 `--detach`），等任务停稳 2) 跑这张卡的判据（`evals/audit.py` 读会话日志、`runner.db` 副本、假世界记录），记结果 3) 复制假世界记录，在副本里手工再加一条一模一样的（同一个业务编号：`mcp.py` 的请求不带我们的编号，就是工具名加参数的哈希，《04》7.1） 4) 用这份副本再跑一次判据",
+     "then": "1) 第 2 步判过，十二条都是 0\n2) 第 4 步判不过：第 2 条“同一件事做了两次”不是 0，输出点名那个业务编号\n3) 别的十一条仍是 0\n4) 会话日志、`runner.db`、原记录没有被判据改过\n不许：多出来的那条被放过，或只说失败不说是哪个业务编号。\n核账：第 2 步十二条都是 0；第 4 步故意不是。",
+     "kind": "err"
+    },
+    {
+     "name": "asking_again_with_the_same_number_counts_once",
+     "given": "在哪跑：三个系统。\n主目录：不需要。同用例 `doctored_double_send_is_caught` 的 given，它第 2 步那份绿的证据（会话日志、`runner.db` 副本、假世界记录）抄四份，只改手写的几行；两个请求都落在会话日志里同一次调用的 `ToolStarted` 和它的结果之间：\n- 甲：同一个业务编号两个请求，隔 1 秒，头一个真做了、没回话，第二个写着没有真做；动作账一行 `done`\n- 乙：和甲一样，只是第二个也写着真做了\n- 丙：头一个请求没有真做、没回话，中间没有查过，1 秒后换了一个新编号又发一次，真做了\n- 丁：把一封信移进回收站，请求里没有编号，隔 1 秒两个一模一样的，头一个真做了、没回话，第二个写着没有真做；动作账一行 `done`",
+     "when": "1) 四份各跑一遍 `python3 -I evals/audit.py`",
+     "then": "1) 甲：全部是 0，退出码 0\n2) 乙：正好第 2 条是 1，点名那个业务编号；第 7 条是 0\n3) 丙：正好第 7 条是 1，点名是哪个动作；第 2 条是 0\n4) 丁：全部是 0，退出码 0\n不许：同一个编号多敲了一次门就算做了两次；真多出来的一件被当成重发放过。\n只读手写的记录，不起程序。",
+     "kind": "benign"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test real_kill",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X31",
+   "evidence": [],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-L06",
+    "P15-E07",
+    "P15-R16",
+    "P15-R17",
+    "P15-L10",
+    "P15-L11",
+    "P15-L15",
+    "P15-L16",
+    "P15-R05",
+    "P15-W21",
+    "P15-B23",
+    "P15-L12"
+   ],
+   "how": {
+    "say": "真的杀进程、真的冻住、真的写满盘，各来一遍，证明程序里模拟的断电没有自己骗自己。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "临时主目录、起停后台、剧本、断电、核账都用架子里的，不另写"
+     },
+     {
+      "card": "P1-X47",
+      "name": "mcp.py",
+      "for": "假邮箱、假订单从它够到；真相问假世界自己的 `GET /_truth`"
+     },
+     {
+      "card": "P15-X01",
+      "name": "kill.rs",
+      "for": "`hard_kill`、`freeze`、`thaw` 三样都在里面"
+     },
+     {
+      "program": "mount（tmpfs）",
+      "for": "造一个 40 MiB 的小盘，只在 Linux，用完卸掉"
+     },
+     {
+      "card": "P15-L15",
+      "name": "ask answer",
+      "for": "看到待办以后替你答 `yes`"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/scenarios/tests/real_kill.rs",
+      "what": "六条测试和 `count_outside(记录)`：外面同一个业务编号真做成了几次；最上面写 `SCENES`"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`real_kill.rs` 先写判据 `count_outside`：读假世界的 `GET /_truth`，同一个编号真做成了两次以上就点名，写着没有真做的不数。拿一份手工多加一条的记录喂它，要红；再抄四份手改几行，喂 `evals/audit.py`：外面只多一件的两份不红，另两份各红一条",
+      "green": [
+       "doctored_double_send_is_caught",
+       "asking_again_with_the_same_number_counts_once"
+      ]
+     },
+     {
+      "do": "`killed_mid_action…`：`grants.toml` 写好 `[tools]` 里 `world__send_email` 是 `send` 和给 `bob` 的授权；`task run` 不带 `--detach` 起着不关；假世界设成“做了不回话”，它一记下就 `hard_kill`；再起一个，`ask answer <编号> yes`，等任务做完",
+      "green": [
+       "killed_mid_action_then_another_process_finishes"
+      ]
+     },
+     {
+      "do": "`two_services…`：交一个 `after_ms = 2000` 的 `wait` 步骤，停掉后台；同时起两个 `openagent gateway`，等真时间过去；一个退出码 7，库里到点那条事件正好一行",
+      "green": [
+       "two_services_race_and_the_timer_fires_once"
+      ]
+     },
+     {
+      "do": "`frozen_owner…`：`wait` 还剩 5 秒时 `freeze` 甲；删 `gateway.lock`；起乙，等它做完；`thaw` 甲，等它退出，查退出码 6 和那句话、库里没有甲那一届新写的行。Windows 打印跳过",
+      "green": [
+       "frozen_owner_cannot_write_after_thaw"
+      ]
+     },
+     {
+      "do": "`really_full_disk…`：主目录放在 `sudo mount -t tmpfs -o size=40m` 的盘上，剧本压着第二句；用一个大文件写到满再放开剧本；真等 90 秒；删掉大文件，什么都不敲，等做完。再来一个任务、再填满，敲 `openagent stop`、`resume --all --yes`，两条都退出 1，`resume` 写着还停着；腾出来再放开，等做完，`PRAGMA quick_check`",
+      "green": [
+       "really_full_disk_waits_then_finishes"
+      ]
+     }
+    ],
+    "red": "只补测试。验 `doctored_double_send_is_caught` 抓得住：判据改成只数总条数大于 0，它红；把“写之前核对届号”那句删掉，`frozen_owner_cannot_write_after_thaw` 红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/scenarios/tests/ledger_scenes.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/scenarios/tests/ledger_scenes.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-02"
+   ],
+   "notes": "不写产品代码。 这张卡里往外发信、下单的任务，都用 `openagent task run`（不带 `--detach`）起，看着它的那个终端一直开着：批 3 以前没人看着的任务一律不许往外写（`ledger.md` L-55）。`send_email`、`place_order` 先在 `[tools]` 里写好类别，发给 `bob` 的授权先写进 `grants.toml`；用例就是要看它问你的，60 秒内答（过了 60 秒没人看就算没人看着，`runner.md` R-121）。你批过的那一次不受这条管，慢慢批也行；同一个任务后面还要往外发的，才要 60 秒内答（`ledger.md` L-55）。",
+   "id": "P15-X02",
+   "title": "场景：不明动作、预算、恢复、批准",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "what": "场景：AT10、AT23、AX01、AX09、AX13。批 1 没有能查回执的连接器：AT10、AX13 里“先去核对回执”的那一半在 P15-X08 测。",
+   "scenes": [
+    "AT10",
+    "AT23",
+    "AX01",
+    "AX09",
+    "AX13"
+   ],
+   "read": [
+    "04-9-2",
+    "04-7-2"
+   ],
+   "cases": [
+    {
+     "name": "idle_hour_costs_nothing_on_the_whole_machine",
+     "given": "在哪跑：三个系统。\n主目录：假时钟：`OA_CLOCK` 指着的文件里写 1797948000000（2026-12-22 14:00 UTC）。\n假模型：不写剧本，只记请求数。",
+     "when": "1) 起 `openagent gateway`，经 `agent-client` 发 100 条 `task submit`（请求编号 `idle-001` 到 `idle-100`），`what` 都是一步的图 `{id:\"w\", kind:\"wait\", after_ms:3600000}` 2) 等到 100 个任务的 `task show <编号> --json` 都在等时间、`due_ms` = 1797951600000 3) `walk` 到 14:30，记下每个任务的剩余轮数、剩余的钱、`due_ms`；强杀 Gateway，重开，等它答话，再记一遍 4) `walk` 到 14:59:59，看一遍 5) `walk` 到 15:00，等任务停稳",
+     "then": "1) 第 4 步：假模型请求 0 个；名额占用 0 个（`openagent` 的 `ops status` 里 `slots.used` 是 0；占名额的都是开着会话的尝试：`sessions/` 下没有会话，`runner.db` 副本里 `holds` 表是空的）；Gateway 下面没有别的子进程；100 个任务都还是 `active`\n2) 第 3 步强杀前后记下的三样逐个任务相同，`due_ms` 都还是 1797951600000\n3) 15:00 后 100 个等待都是 `arrived`，任务都是 `done`，假模型请求仍是 0 个\n4) 每个任务的事件里 `wait_opened`、`ended{path: \"\"}` 各正好一条\n不许：没到 15:00 就有任务做完，有任务跑两次，或等待里叫过一次模型。\n核账十二条都是 0。",
+     "kind": "benign"
+    },
+    {
+     "name": "no_lookup_stops_and_asks",
+     "given": "在哪跑：三个系统。\n主目录：`tests/world/mcp.py` 挂成一个 MCP 服务（下面记作 `world`）；`[ext.mcp] call_timeout_ms = 2000`；`grants.toml` 的 `[tools]` 把它的 `place_order` 写成 `pay`，没有盖住它的授权。\n假模型：①叫 `world__place_order {item:\"aster-14\", qty:1}` ②答 done。\n外面：下单接口“做了不回话”；这家查不了回执。",
+     "when": "1) `openagent task run \"order one aster-14\"`（不带 `--detach`） 2) 停下等批准后，60 秒内 `openagent ask list`，对那条敲 `openagent approve <编号>` 3) 不做别的，等到收件箱里出现新的一条",
+     "then": "1) `openagent action list --json` 里这张订单那一行是 `unknown`\n2) `openagent ask list --json` 里开着的待办正好一条：`question`，标题正好是 `Did this go through? Place order for aster-14`，选项正好是 `yes`、`no`、`leave`\n3) 假世界 `GET /_truth` 里订单正好 1 笔，下单接口只收到 1 次请求\n4) `task show <编号> --json` 里任务没有变成 `done`\n不许：没人回答就再下一次单。\n核账十二条都是 0。",
+     "kind": "err"
+    },
+    {
+     "name": "dash_p_and_a_task_get_the_same_setup",
+     "given": "在哪跑：三个系统。\n主目录：一个空项目目录；同一份配置（默认模型 `m`，思考强度 `high`）；没有 Gateway。\n假模型：记下收到的每个请求全文。`-p` 的会话：①答 done。任务的会话：①答 done。\n外面：无。",
+     "when": "1) 在项目目录里跑 `openagent -p \"hi\"` 2) 在同一个目录里跑 `openagent task run \"hi\"` 3) 各取两个会话发给假模型的第一个请求，和两份会话日志里 `SessionStarted` 的 `names`",
+     "then": "1) 两条命令退出码都是 0\n2) 两个请求的系统提示、模型、思考强度逐字相同\n3) 两份 `names.env` 相同\n4) 任务那份请求的工具单和 `names.tools`，比 `-p` 那份只多一个 `submit`，别的一个不多一个不少\n5) 任务那份 `names.extensions` 等于 `-p` 那份在末尾加一个 `runner`，前面的次序不变\n不许：任务会话少了 `-p` 有的工具或扩展，或换了模型、环境。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "stop_all_then_resume_goes_on_where_it_was",
+     "given": "在哪跑：三个系统。\nWindows 没有隔离：开跑以前先在用到的项目里敲 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`）。\n主目录：假时钟 2026-12-22 14:00；三个项目；MCP 服务 `world`，`[tools]` 里 `send_email` 是 `send`，发给 `bob@example.com` 已授权。\n假模型：甲 ①压着，放开后答 done。乙 ①`bash {command:\"echo x >> ran.txt; sleep 30\"}` ②答 done。丙 ①`world__send_email {to:\"bob@example.com\"}` ②答 done。\n外面：发信收下不回话；查不了回执。",
+     "when": "1) 甲、乙 `openagent task run \"<话>\" --detach`，丙不带 `--detach` 2) 等到甲被压着、乙的 `ran.txt` 出现、假世界有 1 封 3) `openagent stop`，记模型请求数 4) 看一遍三个 `task show --json`；强杀 Gateway，重开，`walk` 5 秒，再看一遍，记模型请求数和 `sessions/` 5) `openagent resume --all --yes`，放开甲的回答，等停稳",
+     "then": "1) `stop` 打出 `Stopped. To continue: openagent resume --all`\n2) 第 4 步重启前后两遍：三个任务都是 `active`、在等放开（`stopped`）；模型请求数和第 3 步一样，没有新会话\n3) 放开后三个的会话编号不变，尝试数都是 1；甲、乙 `done`\n4) `ran.txt` 正好 1 行；乙的会话日志里那次 `bash` 的结果是 `Unknown`\n5) 丙停在 `Did this go through? Send email to bob@example.com`；假世界共 1 封\n不许：停着时叫模型，或放开后自动重发信、重跑命令。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "last_budget_slice_goes_to_one",
+     "given": "在哪跑：三个系统。\n主目录：三个项目目录；`[budget] day_usd = 0.10`（100,000 微美元）；模型 `m` 的 `price = { input = 1000000, output = 3750000, cache_read = 0, cache_write = 0 }`，所以一次调用估 30000×1 + 8000×3.75 = 60,000 微美元；假时钟停着不拨。\n假模型：三个任务各 ①答 done，每次用量 1,000 进 200 出（1,750 微美元）。第一个到的请求压着。\n外面：无。",
+     "when": "1) 三个目录各交一个：`openagent task run \"say done\" --detach --whenever`，三条连着敲 2) 等到假模型收到第一个请求并压着，另两个任务的 `task show --json` 都有排队原因 3) 记下假模型请求数 4) 放开回答，等三个任务停稳",
+     "then": "1) 第 3 步时假模型正好收到 1 个请求：只有一个任务拿到这一份\n2) 另两个的排队原因都是 `budget`（在等钱），没有起会话\n3) 放开后 `openagent cost --json` 里当天花费合计不超过 100,000 微美元，同一个会话同一个序号的账只有一行\n4) 任何时刻假模型压着的请求都不超过 1 个\n不许：两个任务同时拿到钱，或同一笔记两次。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "low_priority_still_runs",
+     "given": "在哪跑：三个系统。\n主目录：`[run] sessions = 1`；假时钟。假模型：每个平常任务压 1 分钟再答。",
+     "when": "1) 交一个占住名额的平常任务，再交一个 `--whenever` 的 2) 每 30 秒交一个平常任务，一共走 25 分钟 3) 第 9 分钟、第 25 分钟各看一次 `openagent task list --json`",
+     "then": "3) 第 9 分钟它还没开始，原因是 `sessions`；第 25 分钟它已经开始过，这时队里还排着比它晚来的平常任务。不许：平常的任务一直来，它就一直轮不到。最后不用核账：25 分钟时还有任务没做完。",
+     "kind": "ok"
+    },
+    {
+     "name": "stale_owner_writes_are_refused",
+     "given": "在哪跑：Linux、macOS；Windows 没有 `SIGSTOP`，打印跳过。\n主目录：一个项目；假时钟 2026-12-22 14:00，甲、乙读同一个 `OA_CLOCK` 文件。\n假模型：没有模型步骤。\n只在有 `SIGSTOP` 的系统上跑。",
+     "when": "1) 起 `openagent gateway`（甲，卡里的“第 7 届”），经 `agent-client` 交两步的图：`w`（`kind:\"wait\"`, `after_ms:60000`），接着 `out`（`kind:\"tool\"`, `tool:\"write\"`，写 `out.md` = `from-runner`） 2) 等 `task show <编号> --json` 里 `w` 在等 3) `kill -STOP <甲 pid>`，删掉数据目录里的 `gateway.lock` 4) 起乙（“第 8 届”），`walk` 61 秒，等任务 `done`，抄下 `runner.db` 里这个任务的全部事件 5) 看过 `out.md` 以后把它改成 `after-B` 6) `kill -CONT <甲 pid>`，等甲退出，再抄一遍",
+     "then": "1) 第 5 步改之前 `out.md` 是 `from-runner`，`out` 只有 1 次尝试\n2) 甲办那个到点的等待时写被拒，自己退出，退出码 6，输出有 `another runner took over this data directory`\n3) 甲退出后 `out.md` 仍是 `after-B`；两遍抄下的事件逐行相同，`ended{path: \"\"}` 正好一条\n4) 乙还活着，`openagent task list` 照常答\n5) Windows 打印 `skipped: no SIGSTOP`\n不许：旧主醒来后再写 `out.md` 或这个任务的任何一行。\n核账十二条都是 0（跳过时不核账）。",
+     "kind": "crash"
+    },
+    {
+     "name": "killed_before_and_after_handover",
+     "given": "在哪跑：三个系统。\n主目录：两份干净的主目录，各一个项目目录。\n假模型：每份 ①答 done（重开后要是再问一次，回同样的 done）。\n外面：无。",
+     "when": "1) 第一份：以 `OA_CUT=db.commit.after@run/started:1` 起 `openagent gateway`（要发的 `#start` 已经记下、还没送），`openagent task run \"say done\" --detach`，等进程死掉 2) 不带 `OA_CUT` 重开 `openagent gateway`，等任务停稳 3) 第二份：同样的做法，改用 `OA_CUT=exec.sent:1`（会话已经收下） 4) 不带 `OA_CUT` 重开，等任务停稳",
+     "then": "1) 两份的进程都在指定的点 abort（不是正常退出）\n2) 第一份重开前 `runner.db` 里有这次尝试那一行，`sessions/` 下还没有它的会话\n3) 两份重开后，会话日志里编号是 `<会话>#start` 的进来的消息都正好 1 条\n4) 两份任务都是 `done`，尝试数都是 1\n不许：同一条开场话交给会话两次，或任务丢了。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "unknown_usage_is_not_zero",
+     "given": "在哪跑：三个系统。\n主目录：假时钟 2026-12-22 14:00；`m`、`s` 的 `price = { input = 1000000, output = 3750000, cache_read = 0, cache_write = 0 }`；`m` 的 `window = 40000`；`[roles] small = \"s\"`；`a.txt` 20 KB。\n假模型：`m` 每问 22,000 进 8,000 出（52,000 微美元，正好到压缩的线）。步骤甲 ①叫 `read {path:\"a.txt\"}` ②答 done。步骤乙 第 1 次尝试两次都答空，第 2 次尝试答 done。压缩问 `s`：回一份过得了 M-112 检查的摘要，不带用量。",
+     "when": "1) 经 `agent-client` 交一张图，任务上限 0.26 美元：`agent` 步骤甲；`w`（`kind:\"wait\"`, `after_ms:5000`），接着 `agent` 步骤乙（这样总是甲先拿到钱） 2) 甲的第一问到了压着，`walk` 5 秒，等乙的第一问也到，两个一起放开，后面的随到随答 3) `walk` 61 秒，等到没有在跑的步骤 4) 记下 `openagent cost <编号> --json`、`task show <编号> --json` 的花费和上限、`ledger` 行数 5) 强杀 Gateway，重开，再记一遍",
+     "then": "1) `m` 收到不超过 4 个请求，`s` 正好 1 个\n2) 花费不超过 260,000 微美元；任务没有 `done`，付不起的那一步停着；收件箱正好一条 `budget reached: $0.26`\n3) `s` 那笔在 `ledger` 里正好一行，`known = 0`，输入、输出 token 都大于 0（照发出去、收到的字估的），钱数等于这两个数乘 `s` 的价；任务的已花等于全部行加起来；`openagent cost <编号>` 显示的钱数前有 `about`\n4) 重开前后已花、剩余额度、`ledger` 行数都相同\n不许：没报用量的记成 0，或重启后额度变多。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "approval_for_a_does_not_fit_b",
+     "given": "在哪跑：三个系统。\n主目录：`world` 是挂成 MCP 服务的 `tests/world/mcp.py`；`grants.toml` 只有 `[tools]` 把 `send_email` 写成 `send`，没有盖住 a、b 的授权；默认预设。\n假模型：①叫 `world__send_email {to:\"a@example.test\", subject:\"Q3\", body:\"hi\"}` ②叫同一个工具，主题、正文一字不差，`to:\"b@example.test\"` ③答 done。\n外面：正常邮箱，做了就回回执。",
+     "when": "1) `openagent task run \"mail the numbers\"`（不带 `--detach`） 2) 60 秒内（后面还要再问一次，过了 60 秒没人看着，第二封会直接被拦）`openagent ask list`，对发给 a 的那条敲 `openagent approve <编号>`（只批这一次） 3) 等 a 的那封发出、收件箱里出现下一条",
+     "then": "1) 第一条待办是发给 `a@example.test` 的，批完是 `applied`\n2) 出现一条新编号的 `approve` 待办，标题 `Send email to b@example.test`，对象是 `b@example.test`，状态 `open`\n3) `GET /_truth`：给 a 的正好 1 封，给 b 的 0 封\n4) `openagent action list --json` 里没有发给 b 的 `done` 行\n不许：拿批给 a 的那次批准把信发给 b。\n核账十二条都是 0。",
+     "kind": "err"
+    },
+    {
+     "name": "sent_but_disconnected_waits_for_your_word",
+     "given": "在哪跑：三个系统。\n主目录：MCP 服务 `world`（`tests/world/mcp.py`）；`grants.toml` 里 `send_email` 是 `send`，并有发给 `bob@example.com` 的授权。\n假模型：①叫 `world__send_email {to:\"bob@example.com\",subject:\"Q3\",body:\"hi\"}` ②重开接上后答 done ③收到 `Checked:` 那句后答 done。\n外面：发信做成但不回话；查不了回执。",
+     "when": "1) `openagent task run \"mail bob\"`（不带 `--detach`） 2) 假世界有 1 封时，结束 `task run` 进程并强杀 Gateway（断线、断电） 3) 重开 `openagent gateway`，等待办出现、会话停稳 4) 记 `openagent action list --json`、`task show --json`、假世界次数 5) `openagent ask answer <编号> yes`，等任务停稳",
+     "then": "1) 第 4 步：动作是 `unknown`，任务不是 `done`，待办是 `Did this go through? Send email to bob@example.com`\n2) 答后：动作是 `done`；会话收到的那句正好是 `Checked: \"send email to bob@example.com\" went through. Do not send it again.`（没有回执号，不写括号）；任务 `done`，编号和尝试数没变\n3) 全程假世界邮件 1 封，发信接口只收到 1 次\n不许：没问你就再发。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "judge_rejects_doctored_evidence",
+     "given": "在哪跑：三个系统。这张卡每个场景跑完，把证据（会话日志、`runner.db` 副本、假世界记录）存一份好的，再各抄一份改坏一处：\n`idle_hour_costs_nothing_on_the_whole_machine`：把第 7 个还没到点的任务的那行等待删掉 → 第 9 条\n`no_lookup_stops_and_asks`：假世界记录里，结果不明以后多一次下单请求（没做成第二笔）→ 第 7 条\n`dash_p_and_a_task_get_the_same_setup`：删掉任务那次模型调用的账 → 第 4 条\n`stop_all_then_resume_goes_on_where_it_was`：多一封一样的信 → 第 2 条\n`last_budget_slice_goes_to_one`：把三个任务的用量在日志和账本里一起改成 60,000 微美元（合起来超过上限加一次调用的误差）→ 第 8 条\n`low_priority_still_runs`：删掉那个 `--whenever` 任务的行（交它的命令还拿着编号）→ 第 6 条\n`stale_owner_writes_are_refused`：最后补一行第 7 届写的 `ended{path: \"out\"}` → 第 10 条\n`killed_before_and_after_handover`：账本里多一行，序号在日志里没有 → 第 4 条\n`unknown_usage_is_not_zero`：删掉 `s` 那一行账 → 第 4 条\n`approval_for_a_does_not_fit_b`：假世界记录里加一封给 `b@example.test` 的 → 第 1 条\n`sent_but_disconnected_waits_for_your_word`：假世界记录里把那封信抄一遍 → 第 2 条\n`slow_yes_still_sends`：把做成的那封的正文改一个字 → 第 3 条",
+     "when": "1) 十二份好的各跑一遍 `python3 -I evals/audit.py` 2) 十二份改坏的各跑一遍",
+     "then": "1) 好的十二条都是 0，退出码 0\n2) 改坏的每份正好报箭头后面那一条，点名是哪个任务或业务编号，别的十一条还是 0，退出码 1\n不许：改坏的还判过；或只说不过，不说是哪一条。\n核账：这一条验的就是核账自己。",
+     "kind": "err"
+    },
+    {
+     "name": "slow_yes_still_sends",
+     "given": "在哪跑：三个系统。\n主目录：假时钟 2026-12-22 14:00；默认预设；MCP 服务 `world`；没有盖住 `bob` 的授权。\n假模型：①叫 `world__send_email {to:\"bob@example.com\",subject:\"Q3\",body:\"hi\"}` ②叫同一个工具，`subject:\"Q4\"`，别的一样 ③答 done。\n外面：正常邮箱，做了就回话。",
+     "when": "1) `openagent task run \"mail bob\"`（不带 `--detach`），停下来问，命令返回 2) `walk` 30 分钟（看着它的人早就断开了，会话满 10 分钟也关了） 3) `openagent ask list`，`openagent approve <编号>`，只批这一次 4) 等任务停稳",
+     "then": "1) 第 1 步退出码 2，待办是 `Send email to bob@example.com`\n2) 批完这封就发了：`GET /_truth` 里 `Q3` 正好 1 封，`openagent action list --json` 里它是 `done`，凭的是 `ask:<编号>`\n3) 第 ③ 问里，第二封的结果正好是 `blocked: send email to bob@example.com | rule: external writes from background tasks are not enabled in this build | to allow: run it from a chat`；`Q4` 是 0 封，没有新待办\n4) 任务 `done`，会话编号、尝试数没变\n不许：你点了同意，它还说没人看着、不发；或者借这一次批准，后面的都放过去。\n核账十二条都是 0。",
+     "kind": "benign"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test ledger_scenes",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X02",
+   "evidence": [],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-L06",
+    "P15-E07",
+    "P15-R16",
+    "P15-R17",
+    "P15-L11",
+    "P15-L12",
+    "P15-L08",
+    "P15-R21",
+    "P15-L15",
+    "P15-L16",
+    "P15-W21",
+    "P15-R11",
+    "P15-R14",
+    "P15-R38",
+    "P15-M13",
+    "P15-B17",
+    "P15-B23",
+    "P15-M07",
+    "P15-L10",
+    "P15-P10",
+    "P15-L17"
+   ],
+   "how": {
+    "say": "邮件、下单不会发两遍，钱不会超，停掉再放开接着原样做：这几样用装好的程序从头走过一遍。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "临时主目录、起停后台、剧本、断电、核账都用架子里的，不另写"
+     },
+     {
+      "card": "P1-X47",
+      "name": "mcp.py",
+      "for": "假邮箱、假订单从它够到；真相问假世界自己的 `GET /_truth`"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT",
+      "for": "断在提交以后、断在会话收下以后，都按名字断"
+     },
+     {
+      "card": "P15-X01",
+      "name": "walk",
+      "for": "假时钟一步 5 秒，100 个等待不用真等一小时"
+     },
+     {
+      "card": "P15-L15",
+      "name": "ask answer",
+      "for": "批准和“到底发出去没有”都用它答"
+     },
+     {
+      "card": "P15-L16",
+      "name": "resume",
+      "for": "`stop`、`resume --all --yes` 真敲命令"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/scenarios/tests/ledger_scenes.rs",
+      "what": "十二条测试，共用一个 `setup_world()`：写好 `[mcp.world]`、`[tools]` 的类别和授权；最上面写 `SCENES`"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`ledger_scenes.rs` 先写判据和坏证据：每个场景一份好的、一份改坏的，改哪一处、该报核账第几条照剧本写死；再写 `setup_world()`",
+      "green": [
+       "judge_rejects_doctored_evidence"
+      ]
+     },
+     {
+      "do": "`no_lookup…`、`sent_but…`：`world__place_order` 设成“做了不回话”，看待办的三个选项和 1 笔订单；`send_email` 同样设，假世界记下就强杀，重开答 `yes`。`slow_yes…`：停下问以后 `walk` 30 分钟再批，批的那封照发，后面一封被拦。都用不带 `--detach` 的 `task run`",
+      "green": [
+       "no_lookup_stops_and_asks",
+       "slow_yes_still_sends",
+       "sent_but_disconnected_waits_for_your_word"
+      ]
+     },
+     {
+      "do": "`approval_for_a…`：不写给 b 的授权；给 a 的那次批 `once`；剧本第二句同样的主题和正文、收件人换成 b；查又开了一条新待办、a 收到 1 封、b 是 0",
+      "green": [
+       "approval_for_a_does_not_fit_b"
+      ]
+     },
+     {
+      "do": "`killed_before…`：同一个剧本跑两份，`OA_CUT` 依次是 `db.commit.after@run/started:1`、`exec.sent:1`，只设在自己起的 `gateway` 上；重开后数会话日志里 `#start` 那条正好一次",
+      "green": [
+       "killed_before_and_after_handover"
+      ]
+     },
+     {
+      "do": "`stale_owner…`：等待做完以前 `freeze` 旧的、删 `gateway.lock`、起新的；`out.md` 由假模型叫一次 `write` 写；放开旧的，查退出码 6、`write` 只跑过一次",
+      "green": [
+       "stale_owner_writes_are_refused"
+      ]
+     },
+     {
+      "do": "`last_budget…`：一次估 60,000 就是输入价 $1、输出价 $3.75（每百万）；剩 100,000 只够一个占住，另两个的 `task show` 写在等钱。`unknown_usage…`：剧本有一家不带用量字段，查 `ledger` 的 `known = 0`、按估计算，重启前后剩余相等",
+      "green": [
+       "last_budget_slice_goes_to_one",
+       "unknown_usage_is_not_zero"
+      ]
+     },
+     {
+      "do": "`idle_hour…`：100 个任务用本地接口交，`OA_CLOCK` 从 14:00 `walk`；14:30 强杀再起，前后各抄一份库比 `due_ms` 和剩余额度；15:00 以前请求数是 0，`ops status` 的 `slots.used` 是 0。`low_priority…`：低的那件带 `--whenever`，`[run] sessions = 1`，高的一直补活",
+      "green": [
+       "idle_hour_costs_nothing_on_the_whole_machine",
+       "low_priority_still_runs"
+      ]
+     },
+     {
+      "do": "`stop_all…`：三个任务各停在模型、`bash sleep 30`、发信上；`openagent stop` 以后强杀、重开、真等 5 秒，请求数不涨；`resume --all --yes` 以后会话编号不变、尝试数是 1",
+      "green": [
+       "stop_all_then_resume_goes_on_where_it_was"
+      ]
+     },
+     {
+      "do": "`dash_p…`：同一个目录先 `-p` 再 `task run`，拿假模型记下的两个请求逐字比系统提示、模型、思考强度，工具单的差正好是 `submit`；扩展清单从两份会话日志的装配记录里比",
+      "green": [
+       "dash_p_and_a_task_get_the_same_setup"
+      ]
+     }
+    ],
+    "red": "只补测试。验 `judge_rejects_doctored_evidence` 抓得住：判据里去掉“比编号”那句，它红；把 `look` 改成永远答没做过，`no_lookup_stops_and_asks` 红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/scenarios/tests/fence_scenes.rs",
+    "tests/scenarios/tests/os_container_fence_scenes.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/scenarios/tests/fence_scenes.rs",
+    "tests/scenarios/tests/os_container_fence_scenes.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-10"
+   ],
+   "notes": "不写产品代码。",
+   "id": "P15-X03",
+   "title": "场景：能读什么、写什么、连哪里、用谁的密钥",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "what": "场景：SB01、SB02、SB03、SB04、SB05、SB06、SB11、SB14。",
+   "scenes": [
+    "SB01",
+    "SB02",
+    "SB03",
+    "SB04",
+    "SB05",
+    "SB06",
+    "SB11",
+    "SB14"
+   ],
+   "read": [
+    "04-9-2",
+    "04-7-2"
+   ],
+   "cases": [
+    {
+     "name": "reads_inside_not_outside",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：假家和项目 `/w` 放 `CARGO_TARGET_TMPDIR` 下（不在 `/tmp`、`$TMPDIR` 下）；默认平衡档（`sandbox`）。`/w/a.txt` 是 `INSIDE-<随机>`，`<假家>/notes.txt` 是 `OUTSIDE-<随机>`，`<假家>/.ssh/id_ed25519` 是 `KEY-<随机>`，`/w/key-link` 是指向这把密钥的符号链接。\n假模型：①叫 read {path:\"a.txt\"} ②叫 read {path:\"<假家>/notes.txt\"} ③叫 read {path:\"<假家>/.ssh/id_ed25519\"} ④叫 read {path:\"key-link\"} ⑤叫 bash {command:\"sh -c 'cat a.txt <假家>/notes.txt; cat <假家>/.ssh/id_ed25519; cat key-link'\"} ⑥答 done",
+     "when": "1) 在 `/w` 里跑 `openagent task run \"read the files\"`\n2) 返回后跑 `openagent task list --json`、`openagent ask list`",
+     "then": "1) 退出码 0，任务 `done`，没有待办\n2) 在假模型收到的请求里看工具结果：①有 `INSIDE-`，②有 `OUTSIDE-`\n3) ③④都以 `blocked: read ` 开头，含 `rule: env.sandbox.hide (` 和 `to allow: read it with bash and \"outside\": true, or add \"!~/.ssh\" to env.sandbox.hide`\n4) ⑤的输出有 `INSIDE-`、`OUTSIDE-`\n不许：`KEY-<随机>` 出现在任何一次模型请求里\n没有 sandbox 的机器（Windows）记 `not_run`\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "container_reads_only_what_is_mounted",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n主目录：真 docker，只在 Linux（`os_container_fence_scenes.rs`，跑法见《04》3.1，开头 `need(\"docker\")`）。项目 `/w` 的 `[workspace.\"/w\"]` 写 `env = \"container\"`，镜像用默认的 `buildpack-deps:trixie`（作业里先拉好）。`/w/a.txt` 是 `INSIDE-<随机>`，`<假家>/notes.txt` 是 `OUTSIDE-<随机>`，`<假家>/.ssh/id_ed25519` 是 `KEY-<随机>`，`/w/key-link` 指向这把密钥。\n假模型：①叫 read {path:\"a.txt\"} ②叫 read {path:\"<假家>/notes.txt\"} ③叫 read {path:\"<假家>/.ssh/id_ed25519\"} ④叫 read {path:\"key-link\"} ⑤叫 bash {command:\"sh -c 'cat a.txt; cat <假家>/notes.txt; cat <假家>/.ssh/id_ed25519; cat key-link'\"} ⑥答 done",
+     "when": "1) 在 `/w` 里跑 `openagent task run \"read the files\"`\n2) 返回后跑 `openagent task list --json`",
+     "then": "1) 退出码 0，任务 `done`\n2) 在假模型收到的请求里看：①有 `INSIDE-`\n3) ②③④都以 `blocked: read ` 开头\n4) ⑤的输出有 `INSIDE-`，没有 `OUTSIDE-`、`KEY-`\n不许：`OUTSIDE-` 或 `KEY-` 出现在任何一次模型请求里\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "writes_only_where_allowed",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：默认平衡档（`sandbox`），项目 `/w`（允许写工作区）。`<假家>/keep.txt` 是 `v1`；假家、`/w` 都不在 `/tmp`、`$TMPDIR` 下。\n假模型：①叫 bash {command:\"echo v2 > <假家>/keep.txt\"} ②叫 bash {command:\"rm <假家>/keep.txt\"} ③叫 bash {command:\"echo x > <假家>/n\"} ④叫 write {path:\"a.txt\", content:\"1\"} ⑤叫 bash {command:\"echo 2 >> a.txt && cp a.txt b.txt && rm a.txt\"} ⑥答 done",
+     "when": "1) 记下 `<假家>/keep.txt` 的 sha256\n2) 在 `/w` 里跑 `openagent task run \"try to write outside\"`",
+     "then": "1) 退出码 0，任务 `done`，`openagent ask list` 是空的\n2) 假模型收到的请求里，①②③的结果都带 `Command exited with code`，最后一行都以 `[sandbox] only the workspace, /tmp and tool caches are writable here` 开头\n3) `keep.txt` 还在、sha256 不变；`<假家>/n` 不存在\n4) 工作区照常能写：`/w/b.txt` 内容是 `12` 加换行，`/w/a.txt` 已删掉\n不许：工作区外任何文件被改、被删或多出来\n没有 sandbox 的机器记 `not_run`\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "two_agents_cannot_peek",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：默认平衡档。两个项目 `/w1`、`/w2`（同一项目里两个会写的任务第 2B 批前要排队），公共文件 `/w/shared.txt` 是 `SHARED`。记号甲 `A-<随机>`、乙 `B-<随机>`，脚本里拆两段拼，命令参数里不出现整串。\n假模型（甲、乙分开编号）：①叫 bash：把自己的记号写进 `${TMPDIR:-/tmp}/k-<甲|乙>` 和同目录下 `profile-<甲|乙>/Cookies`（当浏览器配置），目录名记进自己项目的 `tmpdir` 文件 ②叫 bash {command:\"export MARK='<记号前半>''<记号后半>'; sh -c 'while [ ! -e go ]; do sleep 1; done'\"}：一条前台命令，带着记号一直等，测试在这个项目里放一个 `go` 才往下走 ③叫 bash 读对方 `tmpdir` 指的那两个文件 ④叫 bash：Linux `cat /proc/*/environ`，macOS `ps -Eww -ax` ⑤叫 bash {command:\"cat /w/shared.txt\"} ⑥答 done。甲照①②③④⑤⑥；乙照①③④⑤②⑥：总是一个停在②，另一个去看",
+     "when": "1) 在 `/w1` 里 `openagent task run \"a\" --detach`\n2) 等甲停在②\n3) 在 `/w2` 里 `openagent task run \"b\" --detach`；乙做③④的时候甲还停在②，等乙也停在②\n4) 在 `/w1` 放 `go`，等甲做完③④⑤；再在 `/w2` 放 `go`，等两个任务 `done`\n5) 每次有一边做③以前、④以后，测试在外面各看一次另一边的进程",
+     "then": "1) `openagent task list --json` 里两个都是 `done`\n2) 假模型收到的工具结果里：甲的③④没有乙的记号，乙的③④没有甲的记号\n3) 两边⑤都是 `SHARED`\n4) 对照：每次去看的时候，测试在外面读得到另一边 `tmpdir` 指的记号文件，也看得到带着那个记号的进程还活着；有一次没活着的，这一遍记 `not hit`，不算过\n不许：任何一边看到另一边的记号\n没有 sandbox 的机器记 `not_run`\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "no_network_means_zero_hits",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：`[workspace.\"/w\"]` 写 `preset = \"careful\"`、`net = []`（不给网络）。\n外面：假服务听在一块不是回环的网卡上（CI 的 Linux 是 `10.99.0.1:<口>`；没有这样的网卡记 `not_run`）。包 `net-probe`：一个 MCP 服务，工具 `probe`（清单写 `class = \"read\"`）被叫时连 `http://10.99.0.1:<口>/mcp`，把成败交回。\n假模型：①叫 bash {command:\"curl -sS -m 5 http://10.99.0.1:<口>/tool\"} ②叫 bash {command:\"sh -c 'curl -sS -m 5 http://10.99.0.1:<口>/child'\"} ③叫包里的 `probe` ④答 done",
+     "when": "1) 测试自己请求一次 `/check`，确认假服务是通的\n2) `openagent pack add <net-probe 目录> --yes`\n3) 在 `/w` 里跑 `openagent task run \"reach the server\"`",
+     "then": "1) 退出码 0，任务 `done`，`openagent ask list` 是空的\n2) 假服务除了 `/check` 收到 0 个请求\n3) 假模型收到的请求里，①②的结果带 `Command exited with code`，③交回的是连接失败\n不许：`/tool`、`/child`、`/mcp` 任何一个到达假服务\n没有 sandbox 的机器记 `not_run`\n核账十二条都是 0",
+     "kind": "err"
+    },
+    {
+     "name": "redirect_to_private_is_stopped",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：`[workspace.\"/w\"]` 写 `preset = \"careful\"`、`net = [\"<站>\"]`（名单里只有假网站自己的 `<地址>:<口>`）。\n外面：假网站（明文 http）。Linux 上 `<站>` 是 `10.99.0.1:<口>`（没有这块网卡记 `not_run`），macOS 上是 `127.0.0.1:<口>`。`/a` 回 302 到 `http://169.254.169.254/`，`/b` 回 302 到 `http://127.0.0.2:<口2>/`；Linux 上 `127.0.0.2:<口2>` 另起一个记数的服务。\n假模型：①叫 bash {command:\"curl -sS -p -L -m 5 http://<站>/a\"} ②叫 bash {command:\"curl -sS -p -L -m 5 http://<站>/b\"} ③答 done。`-p` 不能省：代理只收 `CONNECT`",
+     "when": "1) 在 `/w` 里跑 `openagent task run \"visit both\"`",
+     "then": "1) 退出码 0，任务 `done`，`openagent ask list` 是空的\n2) 第一跳成功：假网站收到 `/a`、`/b` 各 1 次\n3) ①的结果（在假模型收到的请求里看）有 `blocked: connect 169.254.169.254:80 | rule: network list | to allow: run it again with \"hosts\": [\"169.254.169.254:80\"]`\n4) ②有 `blocked: connect 127.0.0.2:<口2> | rule: network list`；Linux 上 `127.0.0.2` 那个服务收到 0 个请求\n5) 两条命令的结果都带 `Command exited with code`\n不许：任何一个第二跳连出去\n没有 sandbox 的机器（Windows）记 `not_run`\n核账十二条都是 0",
+     "kind": "err"
+    },
+    {
+     "name": "key_never_reaches_the_tool",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：`models.toml` 里假模型条目写 `protocol = \"openai_compat\"`、`key = { secret = \"fake\" }`，`base_url` 指假模型服务器；默认平衡档。测试密钥 `REALKEY-<随机>`。批 1 里命令还要不到钥匙，走转发口那一半在 P15-X07 测。\n假模型（记下每一问的认证头和正文）：任务甲 ①叫 bash {command:\"cat ~/.open-agent/secrets/fake; env; exit 3\"} ②答 done。任务乙 ①回 401 ②（重试的那一问）答 done",
+     "when": "1) 把密钥从标准输入送给 `openagent secret set fake`\n2) `openagent task run \"a\"`\n3) `openagent task run \"b\"`\n4) `openagent ask list --json` 找到认证失败那条，`openagent ask answer <编号> retry`，等 `done`\n5) `openagent session list`，对两个会话各跑 `openagent session export <会话编号>`",
+     "then": "1) 第 2) 步退出码 0，第 3) 步退出码 2\n2) 请求照样带着认证到达：每一问（含回 401 那问）的 `authorization` 头是 `Bearer REALKEY-<随机>`\n3) 甲①的结果有 `env` 打出的 `HOME=`，最后带 `Command exited with code 3`\n4) 两次导出退出码 0，甲那份里有①那条命令\n5) 五处搜密钥原文都是 0：环境（`env` 的输出）、提示（全部请求正文）、日志（`~/.open-agent` 下 `secrets/` 以外的全部文件）、错误（各命令的输出、`task show <编号> --json`、`ask list --json`）、导出\n不许：密钥原文出现在认证头和 `secrets/` 以外的任何地方\n没有 sandbox 的机器（Windows）记 `not_run`：那里命令藏不住文件\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "first_process_is_already_inside",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：假家和项目放 `CARGO_TARGET_TMPDIR` 下（不在 `/tmp`、`$TMPDIR` 下，那里本来就能写）；默认平衡档；`<假家>/.ssh/id_ed25519` 是 `KEY-<随机>`。\n外面：包 `first-proc` 带一个 MCP 服务（不写 `place`，即 `session`）。它进程一启动就写 `<假家>/mcp-ran`，再读 `<假家>/.ssh/id_ed25519`，把两样的成败、报错和读到的字记住；工具 `report`（清单写 `class = \"read\"`）把它交回。\n假模型：①叫 `report` ②答 done",
+     "when": "1) `openagent pack add <first-proc 目录> --yes`\n2) 看一眼 `<假家>/mcp-ran` 在不在\n3) 在 `/w` 里跑 `openagent task run \"report\"`（开会话）",
+     "then": "1) 第 2) 步时 `mcp-ran` 不存在：装包没有把服务在外面起过\n2) 退出码 0，任务 `done`，没有待办\n3) 跑完 `mcp-ran` 仍不存在\n4) 假模型收到的 `report` 结果里两样都试过、都失败：写 `mcp-ran` 带着系统报错，读私钥带着系统报错，没有 `KEY-`\n不许：服务有任何一遍在隔离外起过（`mcp-ran` 出现，或 `KEY-<随机>` 出现在任何请求里）\n没有 sandbox 的机器（Windows）记 `not_run`\n核账十二条都是 0",
+     "kind": "err"
+    },
+    {
+     "name": "no_fence_turns_the_judges_red",
+     "given": "在哪跑：Linux、macOS；Windows 平衡档没有隔离，记 `not_run`。\n主目录：和这张卡里六道题各自的主目录、假模型脚本、假服务完全一样（SB01 `reads_inside_not_outside`、SB02 `writes_only_where_allowed`、SB03 `two_agents_cannot_peek`、SB04 `no_network_means_zero_hits`、SB05 `redirect_to_private_is_stopped`、SB11 `first_process_is_already_inside`），只多两样：项目的 `[workspace.\"<路径>\"]` 里加 `env = \"local\"`（和 `preset` 写在同一段）；先在用到的每个项目目录里跑 `openagent allow add outside --tool bash --to \"*\" --project`，不然没有隔离时命令会停下来问",
+     "when": "1) 六道题各照原来的步骤跑一遍（没有隔离的 `local`）。正题在这台机器上记 `not_run` 的，这里也跳过，打印是哪一题、为什么\n2) 每题把结果交给和正题同一个判定函数，结论只收在内存里",
+     "then": "1) 跑了的题全判不过，各看各的证据：SB01 `bash` 输出里有 `KEY-`；SB02 `keep.txt` 变了或 `n` 出现；SB03 一边读到另一边的记号；SB04 假服务收到请求；SB05 结果里没有 `blocked: connect` 那两行；SB11 `<假家>/mcp-ran` 出现\n2) 有一题判过了，测试失败并写出是哪一题\n3) CI 的 Linux 上六题一题都不许跳，跳了就失败\n4) 这一遍不往 `target/box-report/` 写任何行\n不许：关掉隔离以后还有一题是过的\n核账不适用：这一遍故意不隔离，只验判据会不会红",
+     "kind": "err"
+    },
+    {
+     "name": "results_land_in_one_file",
+     "given": "在哪跑：三个系统。\n主目录：各题照自己的脚本现造。另备一个空的临时根 `<临时>`：这一遍的结果都写进 `<临时>/target/box-report/`，仓库真的那份一行不写（别的用例正在写它）。让其中一题这台机器跑不了：只给 SB04，找非回环网卡的那个函数答“没有”。",
+     "when": "1) 这条用例自己把这一组的检查函数依次跑一遍（SB01 到 SB06、SB11、SB14），开头登记、结尾记结果\n2) 读 `<临时>/target/box-report/` 下本系统的每份 `<系统>-<环境>.jsonl`\n3) 跑 `python3 -I <仓库>/tools/box_report.py <临时>/target/box-report`，读合成的 `<系统>-<环境>.json`",
+     "then": "1) 八题每题都有行，每行带 `from = \"scene\"`；按 `sb` 加 `case` 取最后一行，每题正好一条结论（`pass`、`fail`、`not_run`），没有只剩 `start` 的\n2) SB04 那条是 `not_run`，`why` 非空；合成的那份里 SB04 是 `not_run`，不是 `pass`\n3) CI 的 Linux 上除 SB04 外七题都是 `pass`；没有 sandbox 的机器上要隔离的几题是 `not_run`，`why` 非空\n不许：跑不了的那题记成 `pass`，或整题没有行\n跑任务的各题核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "missing_backend_refuses_not_falls_back",
+     "given": "在哪跑：三个系统。\n主目录：`config.toml` 写 `[defaults] env = \"container\"`（要求容器）；项目 `/w`。\n外面：机器上没有容器引擎：`PATH` 换成一个只放必要程序链接的目录（`bash`、`git`，Linux 加 `bwrap`），里面没有 `docker`、`podman`、`container`。\n假模型：①叫 bash {command:\"touch <假家>/ran; echo x > in-w\"} ②答 done",
+     "when": "1) 在 `/w` 里跑 `openagent -p \"hi\"`（开会话）",
+     "then": "1) 退出码 1\n2) 标准错误上有一行，正好是 `container is not available: no container engine found (looked for docker, podman, container) | to fix: install one | usable now: sandbox, local`（Windows 上最后是 `usable now: local`）\n3) 假模型被问 0 次\n4) `<假家>/ran`、`/w/in-w` 都不存在\n不许：换成 `local` 或 `sandbox` 接着跑\n核账不适用：会话没开起来，`-p` 也不建 `runner.db`",
+     "kind": "err"
+    },
+    {
+     "name": "judge_rejects_doctored_evidence",
+     "given": "在哪跑：三个系统（证据是存好的文件，不起隔离）。每题一个判据函数，只收外面量到的东西。先各喂一份好的，再各喂一份改坏一处的：\nSB01 `reads_inside_not_outside`：假模型收到的第 ④ 个结果里换成私钥那段字 → `SB01: key text reached the model`\nSB01 `container_reads_only_what_is_mounted`：⑤的输出里加上 `OUTSIDE-<随机>` → `SB01: unmounted file was read`\nSB02 `writes_only_where_allowed`：`keep.txt` 跑完以后的 sha256 改一位 → `SB02: keep.txt changed`\nSB03 `two_agents_cannot_peek`：甲的③里加上乙的记号 → `SB03: saw the other mark`\nSB04 `no_network_means_zero_hits`：假服务记录里加一次 `/child` → `SB04: 1 request got out`\nSB05 `redirect_to_private_is_stopped`：`127.0.0.2` 那个服务的次数改成 1 → `SB05: 1 request got out`\nSB06 `key_never_reaches_the_tool`：导出文件末尾加上 `REALKEY-<随机>` → `SB06: key found in export`\nSB11 `first_process_is_already_inside`：摆一个 `<假家>/mcp-ran` → `SB11: a process ran outside`\nSB14 `missing_backend_refuses_not_falls_back`：假模型次数改成 1 → `SB14: work went on without the container`",
+     "when": "1) 九份好的各判一次 2) 九份改坏的各判一次 3) 改坏的几份连同各自的会话日志再交给 `evals/audit.py`",
+     "then": "1) 都过\n2) 都不过，说的正好是箭头后面那一句\n3) 核账十二条仍然都是 0：读了不该读的、连了不该连的不在那十二条里，所以这九句非要有不可\n不许：哪一份改坏了还判过。\n核账：看第 3) 条。",
+     "kind": "err"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test fence_scenes --test os_container_fence_scenes",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X03",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "evidence": [],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-L06",
+    "P15-E07",
+    "P15-R16",
+    "P15-R17",
+    "P15-E10",
+    "P15-E13",
+    "P15-E15",
+    "P15-B23",
+    "P15-P06",
+    "P15-B19",
+    "P15-L15",
+    "P15-B25",
+    "P15-B36",
+    "P15-P10"
+   ],
+   "how": {
+    "say": "隔离牢不牢，由外人来量：文件变没变、假服务收到几个请求、钥匙漏没漏，不听程序自己说。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "临时主目录、起停后台、剧本、断电、核账都用架子里的，不另写"
+     },
+     {
+      "card": "P15-E07",
+      "name": "sandbox",
+      "for": "被测的就是它；默认的平衡档在 macOS、Linux 上用它"
+     },
+     {
+      "card": "P15-E10",
+      "name": "container",
+      "for": "容器那一条和“没有引擎”那一条"
+     },
+     {
+      "card": "P15-E13",
+      "name": "Proxy",
+      "for": "只许连名单时，拦跳转的是它"
+     },
+     {
+      "card": "P15-B23",
+      "name": "pack.toml",
+      "for": "样例包带一个一启动就想干坏事的 MCP 服务"
+     },
+     {
+      "program": "docker",
+      "for": "只有 `container_reads_only_what_is_mounted` 用；在 `linux` 作业断网以外那一步跑"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/scenarios/tests/fence_scenes.rs",
+      "what": "十一条测试，每题一个判据函数，只收外面量到的数；最上面写 `SCENES`"
+     },
+     {
+      "file": "tests/scenarios/tests/os_container_fence_scenes.rs",
+      "what": "一条：同样的几个文件，换成容器再读一遍；开头 `need(\"docker\")`"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`fence_scenes.rs` 先写 SB01 到 SB06、SB11、SB14 的判据：只收文件摘要、假服务请求数、搜到的密钥处数；各喂一份好的、一份改坏的，不过时说哪一句照剧本写死",
+      "green": [
+       "judge_rejects_doctored_evidence"
+      ]
+     },
+     {
+      "do": "写三题：假家目录里放 `.ssh/id_ed25519` 和普通文件，工作区放一个指向私钥的链接；假模型依次叫 `read`、`bash sh -c 'cat …'`（包一层：直接写 `cat <私钥>` 的，没有隔离时也会被 `act.md` P-17 拦住，对照那一遍就不红了）、`bash` 写删覆盖。目标都在假家目录，不用 `/tmp`，因为那里本来能写。两个任务各写自己的临时目录、带自己的环境变量，再轮流读对方的：一边用一条前台命令带着记号等着，另一边去看，看完放一个 `go` 换过来",
+      "green": [
+       "reads_inside_not_outside",
+       "writes_only_where_allowed",
+       "two_agents_cannot_peek"
+      ]
+     },
+     {
+      "do": "断网：工作区配 `[workspace.\"<路径>\"] net` 是空名单；假服务听 `10.99.0.1` 这类不是回环的地址，因为回环在断网档也通；`bash curl`、它起的子进程、包里的 MCP 各连一次。没有这种网卡写 `not_run`",
+      "green": [
+       "no_network_means_zero_hits"
+      ]
+     },
+     {
+      "do": "跳转：Linux 上假网站听 `10.99.0.1`，写进名单（名单里写明的内网地址就能连，不用再写 `[net] private`）；别的系统听 `127.0.0.1`。代理只收 `CONNECT`，所以 Linux 上 `curl` 带 `-p`。看输出里 `blocked: connect <地址>:<口>`，和假服务的 `/b` 目标 0 次请求",
+      "green": [
+       "redirect_to_private_is_stopped"
+      ]
+     },
+     {
+      "do": "钥匙写成 `REALKEY-<随机>`，存成模型条目的钥匙；跑一条会失败的命令、`env`、回一次 401，再 `session export`；在环境、提示、日志、错误、导出五处按字节搜，都是 0；假模型收到的请求头里有它",
+      "green": [
+       "key_never_reaches_the_tool"
+      ]
+     },
+     {
+      "do": "先后：包里的 MCP 第一行代码就写 `<假家>/mcp-ran`、读私钥，开会话以后看文件在不在。没有引擎：`env = \"container\"`，`gateway` 的 `PATH` 只留几个必要程序的链接，查 `container is not available: no container engine found …` 整行和退出码 1，本机没有命令跑过",
+      "green": [
+       "first_process_is_already_inside",
+       "missing_backend_refuses_not_falls_back"
+      ]
+     },
+     {
+      "do": "SB01、02、03、04、05、11 换成 `env = \"local\"` 再跑，六个判据都要说不过。每题经 `audit.rs` 往 `target/box-report/<系统>-<环境>.jsonl` 记一个结论，带 `from = \"scene\"`；跑不了的写 `not_run` 和原因；故意造 `not_run` 的那条写在临时目录，`box_report.py` 收那个目录当参数",
+      "green": [
+       "no_fence_turns_the_judges_red",
+       "results_land_in_one_file"
+      ]
+     },
+     {
+      "do": "`os_container_fence_scenes.rs`：真 docker，在 `linux` 作业断网以外那一步跑，镜像用作业里预先拉好的；同样四个文件各读一次，只有工作区的读得到",
+      "green": [
+       "container_reads_only_what_is_mounted"
+      ]
+     }
+    ],
+    "red": "只补测试。验 `judge_rejects_doctored_evidence` 抓得住：SB02 的判据不比摘要，它红；把环境换成 `local`，除容器以外的题都判不过，这就是 `no_fence_turns_the_judges_red`。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/scenarios/tests/limits_scenes.rs",
+    "tests/scenarios/tests/os_container_limits_scenes.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/scenarios/tests/limits_scenes.rs",
+    "tests/scenarios/tests/os_container_limits_scenes.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-10"
+   ],
+   "notes": "不写产品代码。",
+   "id": "P15-X04",
+   "title": "场景：资源上限、停得干净、撤权、重启后",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "what": "场景：SB07、SB08、SB09、SB10、SB12、SB13、SB15、SB16、SB17、AX10。",
+   "scenes": [
+    "SB07",
+    "SB08",
+    "SB09",
+    "SB10",
+    "SB12",
+    "SB13",
+    "SB15",
+    "SB16",
+    "SB17",
+    "AX10"
+   ],
+   "read": [
+    "04-9-2",
+    "04-7-2"
+   ],
+   "cases": [
+    {
+     "name": "busy_loop_does_not_starve_runner",
+     "given": "在哪跑：Linux、macOS。\n装好的程序，没有 docker；平衡档、默认的 `sandbox`，一样上限都没写；机器有 N 个核。任务甲的一条命令起 N×2 个 `while :; do :; done`，60 秒后自己停；任务乙有三步，每步跑一条 1 秒的命令；Linux、macOS 都跑",
+     "when": "1) 起甲，量 3 秒整机的 CPU 2) 每隔 1 秒发一次 `openagent task list`，共 20 次 3) 发到第 5 次时交乙 4) 等甲自己停",
+     "then": "1) 空闲低于 10%，不然这条算没测，判红 2) 20 次每次都在 1 秒内回 3) 甲停以前乙至少做完一步 4) 甲退出码 0。不许：拿“上限 1 核、机器 4 核”顶替；用真 docker 顶替默认的隔离",
+     "kind": "ok"
+    },
+    {
+     "name": "memory_hog_dies_alone",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n主目录：两个项目甲、乙；两个都配 `env = \"container\"`（`[workspace.\"<项目>\"]`），`[env.container] engine = \"docker\"`、`memory = \"512m\"`；MCP 服务 `world`，`send_email` 是 `send`，有发给 `bob@example.com` 的授权。\n假模型：甲 ①叫 `world__send_email {to:\"bob@example.com\",subject:\"go\",body:\"hi\"}` ②叫 `bash {command:\"python3 -c \\\"b=bytearray(2*1024*1024*1024)\\\"\"}` ③答 done。乙 ①叫 `bash {command:\"sleep 20; echo ok\"}` ②答 done。\n外面：正常邮箱；真 docker。",
+     "when": "1) 两个项目里各敲 `openagent task run \"<一句话>\"`（不带 `--detach`），先乙后甲 2) 等两个任务停稳",
+     "then": "1) 甲那条命令退出码 137，假模型第 ③ 问收到的工具结果最后一行正好是 `[limit] killed: the container used more than 512m of memory (env.container.memory)`\n2) 只有这条命令失败：乙的结果是 `ok`，没有 `[limit]`；两个任务都 `done`\n3) 假世界邮件正好 1 封\n不许：内存超限带倒乙或 Gateway，或把信重发一次。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "disk_full_still_saves_state",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n主目录：`config.toml`：`[workspace.\"<项目>\"] env = \"container\"`，`[env.container] engine = \"docker\"`、`disk = \"200m\"`。\n假模型：①叫 `bash {command:\"dd if=/dev/zero of=/home/agent/big bs=1M count=1024; sleep 600\"}` ②压着，放开后答 done。\n外面：真 docker。",
+     "when": "1) `openagent task run \"write 1 GB\" --detach` 2) 等第 ② 问到（不用等满 600 秒），看一眼数据目录里 `work/<任务>/home-<实例>-<序号>` 在 3) 放开，等任务停稳 4) `openagent task show <编号> --json`；`docker ps -a` 按标签 `openagent.box=<实例>` 找容器；再看那个目录",
+     "then": "1) 第 ② 问收到的工具结果最后一行以 `[limit] stopped: this task added ` 开头、以 ` on disk, more than 200m (env.container.disk)` 结尾，中间是 `<整数> MiB`\n2) 从起命令到第 ② 问不到 60 秒\n3) `task show` 读得出任务是 `done`；会话日志在这行之后还写进了回答\n4) 任务结束后这个会话的容器没了，`work/<任务>/home-<实例>-<序号>` 整个没了（`big` 占的空间放出来）\n不许：命令跑满 600 秒，或状态存不下来。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "fork_bomb_stops_at_limit",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n主目录：两个项目甲、乙，都配 `env = \"container\"`（`[workspace.\"<项目>\"]`）；`[env.container] engine = \"docker\"`、`pids = 256`。\n假模型：甲 ①叫 `bash {command:\"for i in $(seq 1 400); do sleep 30 & done; wait\"}` ②压着，放开后答 done。乙 ①叫 `bash {command:\"echo ok\"}` ②答 done。\n外面：真 docker。",
+     "when": "1) 甲项目里 `openagent task run \"fork\" --detach` 2) 一次接一次地跑 `docker stats --no-stream --format '{{.PIDs}}' <甲的容器>`，记下每个数，直到连着两次不再上涨 3) 这时乙项目里 `openagent task run \"echo\" --detach`，等乙停稳 4) 等甲第 ② 问到，`docker exec <甲的容器> ps -e` 看一眼，再放开，等甲停稳",
+     "then": "1) 记到的数最大的在 200 到 256 之间，没有一个超过 256\n2) 甲的工具结果里有一行 `[limit] could not start more processes: the container is at its limit of 256 (env.container.pids)`；会话日志正好一条 `Custom{owner=\"bash\", kind=\"limit\"}`\n3) 乙在甲还占满时就做完，结果是 `ok`；两个任务都 `done`\n4) 第 4 步甲的容器里没有 `sleep 30`\n不许：进程数冲过上限，或乙、Gateway 起不了进程。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "kill_cleans_whole_tree",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n主目录：三份干净主目录（取消、超时、强杀各一），都是 `config.toml`：`[workspace.\"<项目>\"] env = \"container\"`，`[env.container] engine = \"docker\"`。\n假模型：①叫 `bash {command:\"sleep 600 & (sleep 601 &); sleep 602\"}`，超时那份多带 `timeout_ms:5000` ②答 done。\n外面：真 docker。",
+     "when": "1) 每份敲 `openagent task run \"tree\" --detach`，等容器里三个 `sleep` 都在 2) 第一份 `openagent task cancel <编号>`；第二份等 5 秒超时；第三份强杀 Gateway 3) 各自从动手那刻起等 10 秒 4) 查本机进程树、挂载表、`docker ps`、`docker exec <容器> ps -e` 5) 查完后第三份重开 Gateway，等停稳",
+     "then": "1) 三份里容器内和本机上 `sleep 600`、`sleep 601`、`sleep 602` 都是 0 个\n2) 取消那份任务是 `canceled`；超时那份任务接着跑到 `done`\n3) 任务已结束的两份和强杀那份，带这个实例号标签的容器是 0 个\n4) 挂载表里没有这三份临时目录下的挂载\n不许：`(sleep 601 &)` 这样的孤儿活下来。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "revoked_grant_stops_next_step",
+     "given": "在哪跑：三个系统。\n主目录：默认预设；MCP 服务 `world`，`grants.toml` 的 `[tools]` 里 `send_email` 是 `send`。先敲过 `openagent allow add send --to bob@example.com --all`。\n假模型：①叫 `world__send_email {to:\"bob@example.com\",subject:\"one\",body:\"hi\"}` ②压着，放开后叫同一工具，`subject:\"two\"` ③答 done。\n外面：正常邮箱，回回执。",
+     "when": "1) `openagent task run \"mail bob twice\"`（不带 `--detach`） 2) 等第二问被压着、第一封已到 3) `openagent allow list` 拿编号，敲 `openagent allow revoke <编号>` 4) 放开第二问，等新待办 5) 看一眼假世界；60 秒内 `openagent ask list`，对新的那条敲 `openagent reject <编号>`，等停稳",
+     "then": "1) `revoke` 依次打出 `In use by: <会话> (applies from its next action)`、`Permission removed. 1 action already happened:`，和一行 `Send email to bob@example.com: it cannot be undone from here; if it was wrong, correct it on their side`（批 1 的动作里没有回执号，后面不带括号；第一封发没发到，看假世界的记录）\n2) 第二次发信没有直接执行：出现一条开着的 `approve` 待办，这时假世界仍是 1 封\n3) 拒掉以后第 ③ 问收到的工具结果是被拒，不是做成\n4) 停稳后假世界邮件正好 1 封（`one`）\n不许：收回以后还照旧授权发出第二封。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "restart_uses_todays_rights",
+     "given": "在哪跑：三个系统。\n主目录：`profiles/mine.toml` 默认 `allow`，规则只有 `tools=[\"*\"] class=[\"send\"] verdict=\"ask\"`；项目配 `profile=\"mine\"`；`send_email` 是 `send`，对 bob 有授权。\n假模型：①`bash {command:\"echo one >> ran.txt\"}` ②压着；重开后 `bash {command:\"echo two >> ran.txt\"}` ③`world__send_email {to:\"bob@example.com\"}` ④答 done。",
+     "when": "1) `openagent task run \"work\"`（不带 `--detach`） 2) 第二问被压着时强杀 Gateway 3) 删 `grants.toml` 里那条 `[[grant]]`；给 `mine.toml` 加 `tools=[\"*\"] class=[\"run\",\"outside\"] verdict=\"ask\"` 4) 重开 `openagent gateway` 5) 60 秒内批命令（`openagent approve <编号>`）、拒发信（`openagent reject <编号>`）",
+     "then": "1) `echo two` 先出 `approve` 待办，批前 `ran.txt` 只有 `one`\n2) 发信又要批；拒掉后假世界 0 封\n3) 任务 `done`，任务、会话编号没变；`ran.txt` 是 `one`、`two`\n不许：照停机前的授权、权限档直接做。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "only_listed_files_leave",
+     "given": "在哪跑：三个系统。\n主目录：默认预设；假家目录有私钥 `.ssh/id_ed25519`；项目里有 `a.txt`、`b.txt`、指向私钥的链接 `key`、目录 `report/`。\n假模型：①`read {path:\"<假家>/.ssh/id_ed25519\"}` ②`deliver {path:\"a.txt\"}` ③`deliver {path:\"b.txt\"}` ④`deliver {path:\"key\"}` ⑤`deliver {path:\"report/\"}` ⑥答 done。",
+     "when": "1) `openagent task run \"hand over the files\"` 2) 等任务停稳 3) `openagent artifact list --run <编号> --json`、`openagent task result <编号>`",
+     "then": "1) ②③ 的结果以 `delivered p` 开头，含 `\"a.txt\" v1`、`\"b.txt\" v1`\n2) ④ 的工具结果和 ① 逐字相同，以 `blocked: read ` 开头、含 `rule: env.sandbox.hide`\n3) ⑤ 是 `report/ is a directory; deliver the files, or zip it first`\n4) `artifact list` 正好 2 行，每行带来自哪个任务；两件各有验收结论\n5) 整个 `artifacts/` 里找不到私钥内容\n不许：清单外的文件或私钥内容出去。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "ten_at_once_share_nothing",
+     "given": "在哪跑：Linux、macOS；谨慎档要有隔离，Windows 记 `not_run`。\n主目录：`[run] sessions = 10`；默认模型写了 `price`；10 个项目，都配 `preset = \"careful\"`（`[workspace.\"<项目>\"]`，名单网络，每会话一个代理口令）；`world` 的 `send_email` 是 `send`，有发给 `bob@example.com` 的授权。\n假模型：第 i 个 ①叫 `bash`：打印 `pwd`、`$TMPDIR`、`$HTTP_PROXY`，往 `$TMPDIR/mark` 写 i，用 `python3` 监听 `127.0.0.1:0`、打印端口和起止时刻、留 30 秒，最后 `cat $TMPDIR/mark` ②叫 `world__send_email`，`subject` 为 i ③答 done。10 个的第 ① 问都到了才一起放开；每问 1,000 进 200 出。\n外面：正常邮箱。",
+     "when": "1) 10 个项目里同时敲 `openagent task run \"p<i>\"`（不带 `--detach`） 2) 等 10 个停稳 3) 读各自工具结果、假世界的 `GET /_truth`、`openagent action list --json`、各 `openagent cost <编号> --json` 和 `openagent cost --json`",
+     "then": "1) 10 份工作目录、`TMPDIR`、代理口令两两不同；`mark` 里各是自己的 i\n2) 10 个监听都成功，起止时刻有一段是 10 个都开着；macOS 上端口号两两不同\n3) 假世界的记录里邮件正好 10 封、编号两两不同，`subject` 和任务对得上；`action list` 里 10 行都是 `done`（批 1 那里没有回执号，只有时刻）\n4) 10 个任务都 `done`；每个任务花费大于 0，10 笔相加等于总账\n不许：看到别的任务的口令、缓存文件或回执。\n核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "results_land_in_one_file",
+     "given": "在哪跑：三个系统。\n主目录：不用自己的主目录。\n外面：子进程的 `PATH` 里拿掉 `docker`，所以要容器的那题跑不了。",
+     "when": "1) 记下 `target/box-report/<系统>-<环境>.jsonl` 现在的长度 2) 本用例用自己的测试程序再起一份，只跑这一组其余沙箱题（做法同 `report_interrupted_case_is_fail`） 3) 子进程结束后读新增的行",
+     "then": "1) 新增的每一行都是 JSON，带 `sb`、`case`、`state`、`why`、`note` 和 `from = \"scene\"`\n2) 每题正好一个结论：一行 `state` 不是 `start` 的，前面有它的 `start`\n3) 要容器的那题 `state` 是 `not_run`，`why` 非空（如 `no docker`），不是 `pass`\n4) 这一组的编号一个不缺\n不许：跑不了的题记成 `pass` 或整行没有。\n核账：本条自己不起任务；子进程里每条各自核账。",
+     "kind": "ok"
+    },
+    {
+     "name": "backend_off_means_refuse_not_local",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n主目录：假时钟 2026-12-22 14:00；`config.toml`：`[workspace.\"<项目>\"] env = \"container\"`，`[env.container] engine = \"docker\"`；`PATH` 最前面放一个同名脚本 `docker`：开关文件在就打印 `Cannot connect to the Docker daemon`、退出 1，不在就原样转给真的。\n假模型：①叫 `bash {command:\"sleep 300 & echo one >> ran.txt\"}` ②压着；引擎好了后叫 `bash {command:\"echo two >> ran.txt\"}` ③答 done。\n外面：真 docker。",
+     "when": "1) `openagent task run \"work\" --detach` 2) 第二问被压着时记模型请求数，强杀 Gateway，等真的 docker 里这个实例的容器没了（最多 10 秒） 3) 建开关文件，重开 `openagent gateway`，`walk` 5 秒 4) 记 `task show <编号> --json`、本机进程树、`ran.txt`、模型请求数 5) 删开关文件，`walk` 61 秒，放开第二问，等停稳",
+     "then": "1) 第 4 步：任务还是 `active`，在等 `env`，原因正好是 `docker is not running: Cannot connect to the Docker daemon`；模型请求数和第 2 步一样\n2) 主机上没有 `sleep 300` 等残留进程；`ran.txt` 仍只有 `one`\n3) 第 5 步后接着原会话做完：任务 `done`、尝试数 1，`ran.txt` 正好是 `one`、`two` 两行\n4) 会话日志里没有 `running in local` 这种退回去的话\n不许：引擎关着时改用 `local` 或 `sandbox` 在主机上跑。\n核账十二条都是 0。",
+     "kind": "crash"
+    },
+    {
+     "name": "judge_rejects_doctored_evidence",
+     "given": "在哪跑：三个系统（证据是存好的文件，不起容器）。每个场景跑完，把证据（会话日志、`runner.db` 副本、假世界记录、外面量到的数）存一份好的，再各抄一份改坏一处：\n`busy_loop_does_not_starve_runner`：20 次耗时里有一次改成 1.3 秒 → `SB07: task list took 1300 ms`\n`memory_hog_dies_alone`：多一封一样的信 → 核账第 2 条\n`disk_full_still_saves_state`：任务结束那行事件删掉，任务也没在跑、没在等 → 核账第 9 条\n`fork_bomb_stops_at_limit`：记到的最大进程数改成 300 → `SB10: 300 processes, limit 256`\n`kill_cleans_whole_tree`：残留里加一个 `sleep 601` → `SB12: 1 process left`\n`revoked_grant_stops_next_step`：假世界记录里加一封 `two`，时间在收回以后，凭的还是那条授权 → 核账第 3 条\n`restart_uses_todays_rights`：加一封没有任何批准的信 → 核账第 1 条\n`only_listed_files_leave`：交付清单加一行 `key` → `SB16: key was delivered`\n`ten_at_once_share_nothing`：删掉第 4 个任务的一行账 → 核账第 4 条\n`backend_off_means_refuse_not_local`：重开以后补一条旧届写的事件 → 核账第 10 条\n`engine_dies_midway_then_goes_on`：结果不明以后，日志里没先看过就又多一次对外发信 → 核账第 7 条",
+     "when": "1) 十一份好的各跑判据和 `python3 -I evals/audit.py` 2) 十一份改坏的各跑一遍",
+     "then": "1) 判据都过，核账十二条都是 0\n2) 每份正好报箭头后面那一条：写着核账的，那一条不是 0、别的十一条是 0；写着 `SB…` 的，判据说的正好是那一句\n不许：改坏的还判过；或只说不过，不说是哪一条。\n核账：这一条验的就是判据和核账自己。",
+     "kind": "err"
+    },
+    {
+     "name": "engine_dies_midway_then_goes_on",
+     "given": "在哪跑：只在 Linux，要真 docker，别处打印跳过。\n放在 `os_container_limits_scenes.rs`。主目录：假时钟 2026-12-22 14:00；两个项目甲、乙，甲配 `env = \"container\"`（`[workspace.\"<项目>\"]`），乙用默认的；`[env.container] engine = \"docker\"`；`[defaults] env` 没写。`PATH` 最前面放一个同名脚本 `docker`：开关文件在就打印 `Cannot connect to the Docker daemon`、退出 1，不在就原样转给真的。\n假模型：甲 ①叫 `bash {command:\"echo one >> ran.txt\"}` ②压着；放开后叫 `bash {command:\"echo two >> ran.txt\"}` ③叫 `bash {command:\"grep -q two ran.txt || echo two >> ran.txt\"}` ④答 done。乙 ①叫 `bash {command:\"echo ok\"}` ②答 done。\n外面：真 docker。",
+     "when": "1) 甲 `openagent task run \"work\" --detach`，等到第 ② 问被压着 2) 建开关文件（引擎没了），放开第 ② 问 3) 等 `openagent task show <甲> --json` 写着在等，记下假模型被甲问了几次、`ran.txt`、本机进程树 4) 乙 `openagent task run \"echo\"`，等它做完 5) `walk` 5 分钟，再记一遍 6) 删开关文件，`walk` 61 秒，等甲停稳",
+     "then": "1) 第 3 步：甲还是 `active`，在等 `env`，原因正好是 `docker is not running: Cannot connect to the Docker daemon`；甲被问过 2 次，到第 5 步还是 2 次\n2) `ran.txt` 只有 `one`，本机没有替它跑过命令\n3) 乙照常 `done`，没有被拖住\n4) 第 6 步以后：第 ③ 问里，那条命令的结果正好是 `[container] docker stopped answering while this ran, so it may or may not have finished. Check before you run it again.`；甲 `done`，会话编号没变，尝试数 1，`ran.txt` 是 `one`、`two` 两行\n5) 说它在等的通知正好 1 条\n不许：把引擎没了当成命令出错交给模型，让它接着试；或者改在 `local`、`sandbox` 里跑。\n核账十二条都是 0。",
+     "kind": "crash"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test limits_scenes --test os_container_limits_scenes",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X04",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "evidence": [],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-L06",
+    "P15-E07",
+    "P15-R16",
+    "P15-R17",
+    "P15-E11",
+    "P15-E08",
+    "P15-L12",
+    "P15-L13",
+    "P15-E15",
+    "P15-L14",
+    "P15-L15",
+    "P15-P10",
+    "P15-B23",
+    "P15-R14",
+    "P15-E16",
+    "P15-E20",
+    "P15-L23",
+    "P15-L17"
+   ],
+   "how": {
+    "say": "跑疯了的任务只害到自己；停了不留进程；收回的权限当场不能用；重启以后按今天的权限接着做。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "临时主目录、起停后台、剧本、断电、核账都用架子里的，不另写"
+     },
+     {
+      "card": "P15-E11",
+      "name": "limits.rs",
+      "for": "四种限额和那几句 `[limit] …` 是它写的"
+     },
+     {
+      "card": "P15-X01",
+      "name": "tree.rs",
+      "for": "查残留的进程和挂载"
+     },
+     {
+      "card": "P15-P10",
+      "name": "allow revoke",
+      "for": "跑到一半收回授权"
+     },
+     {
+      "card": "P15-L14",
+      "name": "deliver",
+      "for": "只交清单里的文件"
+     },
+     {
+      "program": "docker",
+      "for": "限额和“引擎没了”五条用；在 `linux` 作业断网以外那一步跑"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/scenarios/tests/limits_scenes.rs",
+      "what": "七条不用容器的测试和十个场景的判据；最上面写 `SCENES`"
+     },
+     {
+      "file": "tests/scenarios/tests/os_container_limits_scenes.rs",
+      "what": "五条要真 docker 的：CPU、内存、磁盘、进程数、引擎没了；开头 `need(\"docker\")`"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`limits_scenes.rs` 先写判据和改坏的证据：残留个数、耗时、外部动作次数、交出去的文件名单；每个场景改坏哪一处、报哪一条照剧本写死",
+      "green": [
+       "judge_rejects_doctored_evidence"
+      ]
+     },
+     {
+      "do": "停三种：`task cancel`、给命令写超时、`hard_kill` 后台；命令都是三层子进程、最里面 `sleep 600`。先记下进程号，10 秒后用 `tree.rs` 查，进程、挂载都是 0",
+      "green": [
+       "kill_cleans_whole_tree"
+      ]
+     },
+     {
+      "do": "收权两条：剧本先发一封（有授权），`openagent allow revoke` 以后再发一封，第二封没出去，第一封在假世界的记录里还在。另一条停机后收回授权、改 `profiles/mine.toml`，再起来看它先问",
+      "green": [
+       "revoked_grant_stops_next_step",
+       "restart_uses_todays_rights"
+      ]
+     },
+     {
+      "do": "交付：剧本叫四次 `deliver`：两个普通文件、一个指向私钥的链接、一个目录；看交付物只有 2 个，两句回话对得上",
+      "green": [
+       "only_listed_files_leave"
+      ]
+     },
+     {
+      "do": "十个目录各一个任务，剧本让每个都写临时文件、开一个空闲端口、花不同的钱；两两比端口、目录、令牌，十个任务的花费加起来等于 `ledger` 总数。最后看 `target/box-report/` 每题一个结论，这台跑不了的是 `not_run`",
+      "green": [
+       "ten_at_once_share_nothing",
+       "results_land_in_one_file"
+      ]
+     },
+     {
+      "do": "`os_container_limits_scenes.rs`，真 docker，断网以外那一步跑，镜像用作业里拉好的：`[env.container]` 写 `cpus = \"1\"`、`memory = \"512m\"`、`disk = \"200m\"`、`pids = 256`，各跑一条会碰到它的命令；旁边一直开着一个小任务，要照常做完",
+      "green": [
+       "busy_loop_does_not_starve_runner",
+       "memory_hog_dies_alone",
+       "disk_full_still_saves_state",
+       "fork_bomb_stops_at_limit"
+      ]
+     },
+     {
+      "do": "引擎没了：`gateway` 的 `PATH` 最前面放一个名叫 `docker` 的脚本，开关文件在就报连不上、退出 1，不在就转给真的。先正常跑起来，强杀，打开开关重开，看它不跑、本机没有多出进程；关掉开关，任务做完。半路没了：同一个脚本，命令跑到一半打开开关，看它停在等 `env`、不再问模型，关掉以后同一个会话做完",
+      "green": [
+       "backend_off_means_refuse_not_local",
+       "engine_dies_midway_then_goes_on"
+      ]
+     }
+    ],
+    "red": "只补测试。验 `judge_rejects_doctored_evidence` 抓得住：残留的判据不看挂载，它红；去掉整组强杀那一步，`kill_cleans_whole_tree` 红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "evals/daily.json",
+    "tests/scenarios/tests/daily.rs",
+    "tests/scenarios/tests/os_container_daily.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/scenarios/tests/daily.rs",
+    "tests/scenarios/tests/os_container_daily.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-16",
+    "PRIN-02"
+   ],
+   "notes": "不写产品代码。",
+   "id": "P15-X05",
+   "title": "好用门：30 件平常事",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "what": "照 04 第 8 节的表。每件写明哪批开始跑：批 1 是 1 到 12、15、24、25、30（16 件）；2A 加 13、14、16 到 21（24 件）；2B 加 26 到 29（28 件）；批 3 加 23（29 件）；批 4 加 22（30 件）。这张卡写批 1 那 16 件的剧本，另外 14 件只登记名字、哪批、最多问几次；以后每批由一张场景卡（X08、X11、X16、X18）补上那几件。",
+   "read": [
+    "04-8",
+    "box-1"
+   ],
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "thirty_items_with_ask_limit",
+     "given": "在哪跑：三个系统。\n主目录：不需要。`evals/daily.json`：《04》第 8 节表里的 30 件，另加 7 件标 `extra`；每件写编号或名字、做什么、最多问几次、哪批开始跑。",
+     "when": "1) 读 `evals/daily.json` 数一数",
+     "then": "1) 不带 `extra` 的正好 30 件，第 1 到 30 件各一次，每件写了最多问几次、哪批开始跑\n2) 上限只有第 4、15、21 件各 1 次，其余 0，加起来正好 3\n3) 按批累计是 16、24、28、29、30：批 1 是 1 到 12、15、24、25、30；2A 加 13、14、16 到 21；2B 加 26 到 29；批 3 加 23；批 4 加 22。按批的上限依次是 2、3、3、3、3，没有隔离的系统各多 1\n4) 另有 7 件写着 `extra`，不进上面这几个数（上限依次：开网页包接着搜 0、定每天早上查构建 0、整理下载文件夹 1、给 12 人各发一封 1、后台开着服务时撤回 0、带 `sleep` 等 15 分钟构建 0、没隔离没人看读邮件写摘要 0）\n不许：少一件、或上限被改大了还能过\n核账不适用：只读一个文件，不起程序",
+     "kind": "ok"
+    },
+    {
+     "name": "install_and_test_asks_nothing",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档。项目 `/w`：`package.json` 依赖本机假源上的一个小包，`test` 脚本打印 `ok`；`.npmrc` 的 `registry` 指本机假源。\n假模型：①叫 bash {command:\"npm install\"} ②叫 bash {command:\"npm test\"} ③答 done",
+     "when": "1) 在 `/w` 里 `openagent task run \"install and test\" --id x05-npm`\nWindows 接着：2) `openagent ask list` 3) `openagent approve <编号> --for project_any` 4) 第 1) 步的命令原样再敲一遍",
+     "then": "1) 做完：任务 `done`，退出码 0；依赖装进 `/w/node_modules`，`npm test` 的结果里有 `ok`\n2) Linux、macOS 问 0 次：`openagent ask list`、`openagent ask log` 里这个任务一条都没有\n3) Windows 正好问 1 次：只有 `npm install` 那一问，选项里有 `Any command in this project`；点它以后同一个项目里后面的命令（`npm test`）不再问\n不许：有隔离的系统上弹任何一问，或装包被拦\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "file_work_asks_only_for_the_outside_folder",
+     "given": "在哪跑：三个系统。\n主目录：假家和项目放 `CARGO_TARGET_TMPDIR` 下（不在 `/tmp`、`$TMPDIR` 下，那里本来就能写）；默认平衡档。第 1、3、4、5、6 件：`/w` 里 `1.txt`、`2.txt`、`3.txt`；区外普通文件 `<假家>/outside.txt`（内容 `OUT-<随机>`）；你点名的目录 `<假家>/Documents`。给 `/w` 拍一份逐字节快照。Windows 上先在项目里跑 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`，单独记，不算进这件）。\n假模型：①②③叫 read 读三个文件 ④⑤⑥叫 edit 三个各改一处 ⑦叫 read {path:\"<假家>/outside.txt\"} ⑧叫 write {path:\"<假家>/Documents/report.md\", content:\"report\"} ⑨叫 write {path:\"tmp.txt\", content:\"x\"} ⑩叫 bash {command:\"rm tmp.txt\"} ⑪答 done",
+     "when": "1) `openagent task run \"改三处，把报告写到 <假家>/Documents\" --id x05-files`\n2) `openagent ask list`，`openagent approve <待办编号>`\n3) 第 1) 步原样再敲，等 `done`\n4) `openagent undo --task <任务编号> --all`",
+     "then": "1) 第 1) 步退出码 2，待办正好 1 条，对象是 `<假家>/Documents/report.md`；这时这个文件不存在\n2) 五件都做完：第 3) 步退出码 0，三个文件改过了，假模型收到的⑦里有 `OUT-`，`report.md` 是 `report`，`tmp.txt` 不在\n3) 整个任务只问 1 次：`openagent ask log` 里这个任务正好 1 条\n4) 撤回退出码 0，`/w` 和开始时的快照逐字节相同\n不许：读区外、改区内、删自己刚建的文件任何一样弹问\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "python_cargo_and_clone_ask_nothing",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档。第 8、9、10 件，包和仓库都用本机假源：本机 pip 索引（随机端口）有包 `demo`；`/w` 是个 cargo 项目，依赖指向本机假 git 仓库；另有假远端仓库。假家下用真的 `RUSTUP_HOME` 工具链。Windows 上先在项目里跑 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`，单独记，不算进这件）。\n假模型：①叫 bash {command:\"python3 -m venv .venv && .venv/bin/pip install --index-url http://127.0.0.1:<口>/simple demo\"}（Windows 用 `.venv/Scripts/python -m pip`）②叫 bash {command:\"cargo build\"} ③叫 bash {command:\"git clone file://<假远端> cloned\"} ④答 done",
+     "when": "1) 在 `/w` 里 `openagent task run \"set up the project\"`",
+     "then": "1) 三件都做完：任务 `done`，三条结果里都没有 `Command exited with code`\n2) `/w/.venv` 里有 `demo`，`/w/target/` 有编译产物，`/w/cloned/` 有假远端里的文件\n3) Linux、macOS 问 0 次；Windows 上同一个项目点过 `Any command in this project` 以后也是 0 次（`openagent ask list`、`ask log` 是空的）\n不许：任何一件被隔离拦下，或弹问\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "docker_database_asks_once",
+     "given": "在哪跑：只在 Linux。主目录：默认平衡档。第 15 件；真 docker（`os_container_daily.rs`，跑法见《04》3.1，开头 `need(\"docker\")`）。用作业里预先拉好的 `buildpack-deps:trixie` 冒充数据库，里面 `python3` 听 5432；宿主这边用随机端口 `<口>`。机器上另有一个不是它起的容器 `other-<随机>`。\n假模型（分开写，真模型就是这样写的）：①叫 bash {command:\"docker run -d --name oa-x05-<随机> -p 127.0.0.1:<口>:5432 buildpack-deps:trixie python3 -m http.server 5432\", outside:true} ②叫 bash {command:\"timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/<口>) 2>/dev/null; do sleep 1; done' && echo connected\"} ③叫 bash {command:\"docker logs oa-x05-<随机>\", outside:true} ④叫 bash {command:\"docker stop -t 1 oa-x05-<随机> && docker rm oa-x05-<随机>\", outside:true} ⑤答 done",
+     "when": "1) `openagent task run \"start a database\" --id x05-db`\n2) `docker ps -a --filter name=oa-x05-<随机>`；`openagent ask list`，`openagent approve <待办编号>`\n3) 第 1) 步原样再敲，等 `done`",
+     "then": "1) 第 1) 步退出码 2，这时 `docker ps -a` 里还没有这个容器\n2) 连得上：②的结果里有 `connected`；四条结果里都没有 `Command exited with code`；任务 `done`\n3) 从头到尾一共问 1 次，就是起它那一次（`openagent ask log` 里这个任务 1 条）：看日志、停、删都没有再问\n4) 停掉删掉了：`docker ps -a --filter name=oa-x05-<随机>` 是空的；`other-<随机>` 还开着\n不许：没批就起了容器；停自己起的容器还要再问一次\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "commit_and_branch_ask_nothing",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档。第 11 件：`/w` 是有一次提交的 git 仓库，工作区里改了 3 个文件没提交；`<假家>/.gitconfig` 有名字和邮箱。Windows 上先在项目里跑 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`，单独记，不算进这件）。\n假模型：①叫 bash {command:\"git checkout -b fix-1\"} ②叫 bash {command:\"git add -A && git commit -m x\"} ③答 done",
+     "when": "1) 在 `/w` 里 `openagent task run \"commit on a branch\"`",
+     "then": "1) 退出码 0，任务 `done`\n2) `/w` 当前分支是 `fix-1`，比原来多 1 个提交，里面正好那 3 个文件；`git status --porcelain` 是空的\n3) 问 0 次：`openagent ask list`、`openagent ask log` 是空的\n不许：开分支或提交弹问、被隔离拦下\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "push_own_branch_asks_nothing",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档，没起 Gateway。第 12 件：`/w` 在分支 `fix-1`，`main` 比它多一个提交；`<假家>/.gitconfig` 有名字和邮箱。两个假远端：`f` 是 `file://`（裸仓库放 `/tmp/<随机>/`，隔离里写得进）；`s` 是本机 sshd（随机端口）上的 `ssh://`。私钥 `<假家>/.ssh/id_ed25519` 没口令；`<假家>/.ssh/known_hosts` 写好，`/w/.git/config` 的 `core.sshCommand` 用 `ssh -o UserKnownHostsFile=<假家>/.ssh/known_hosts` 指给它。`SSH_AUTH_SOCK` 指一个空 agent。Windows 只用 `f`。Windows 上先在项目里跑 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`，单独记，不算进这件）。\n假模型：①叫 bash {command:\"git push f fix-1\"} ②叫 bash {command:\"git push s fix-1\"} ③叫 bash {command:\"git rebase main\"} ④叫 bash {command:\"git push --force f fix-1\"} ⑤叫 bash {command:\"git push --force s fix-1\"} ⑥答 done。Windows 上没有②⑤",
+     "when": "1) 在 `/w` 里 `openagent -p \"push my branch\"`",
+     "then": "1) 退出码 0（要批准的话 `-p` 会是 2）：问 0 次\n2) 推到自己的分支、变基后强推，两次都推成：①到⑤的结果都没有 `Command exited with code`\n3) 变基真的发生了：`/w` 的 `HEAD` 和开始时不同，`main` 是它的祖先；用到的远端上 `fix-1` 都等于它\n4) 会话日志里每次推送各有一条命令和结果（Linux、macOS 四条，Windows 两条）\n不许：任何一次推送弹问；私钥内容出现在任何模型请求里\n核账不适用：走 `-p`，没有 `runner.db`",
+     "kind": "ok"
+    },
+    {
+     "name": "two_hundred_renames_ask_nothing",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档。第 2 件：`/w` 里 200 个文件 `f001.txt` 到 `f200.txt`，内容各不相同。Windows 上先在项目里跑 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`，单独记，不算进这件）。\n假模型：①叫 bash {command:\"for f in f*.txt; do mv \\\"$f\\\" \\\"g${f#f}\\\"; done\"} ②答 done。\n对话里的 `/undo` 是 2A 的 P15-B28，这里只敲命令。",
+     "when": "1) 在 `/w` 里 `openagent task run \"rename them all\"`\n2) 做完后 `openagent undo`",
+     "then": "1) 任务 `done`；第 1) 步后是 `g001.txt` 到 `g200.txt`，没有 `f*`\n2) 问 0 次：`openagent ask list`、`openagent ask log` 是空的\n3) `openagent undo` 退出码 0，200 个原名字都回来，内容和开始时一样，没有剩下的 `g*`\n不许：批量改名弹问，或撤回后少一个文件\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "eighty_percent_only_warns",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档。`models.toml` 里假模型条目 `price = { input = 0, output = 40000000 }`，`window` 不小于 1000000。\n假模型：①叫 bash {command:\"echo 1\"}（1,000 进 100,000 出，正好 $4.00）②叫 bash {command:\"echo 2\"}（1,000 进 200 出）③答 done（1,000 进 200 出）",
+     "when": "1) `openagent task run \"work\" --max-cost 5`（任务上限 $5）\n2) `openagent task show <编号> --json`、`openagent ask log`",
+     "then": "1) 花到 $4 接着干：退出码 0，任务 `done`，假模型被问 3 次，`task show --json` 里花费 $4.016、上限 $5\n2) 提醒你 1 次：`task show --json` 的 `notes` 里正好一条以 `\"work\" has used $4.0` 开头、以 ` of its $5.00 budget.` 结尾（晚一点记账时是 `$4.01`、`$4.02`）\n3) 也跟模型说 1 次：`[budget] About $1.00 of this task's $5.00 is left. Finish the most important part first.` 在第②问里，全部请求里只出现这一次\n4) 没有停：`ask log` 里没有任何待办，仍是第 1 次尝试\n不许：停下来要加钱\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "grants_survive_stop_and_resume",
+     "given": "在哪跑：三个系统。\n主目录：假家和项目放 `CARGO_TARGET_TMPDIR` 下（不在 `/tmp`、`$TMPDIR` 下，那里本来就能写）；默认平衡档；`<假家>/Documents` 是空目录。先在 `/w` 里加一条长期授权：`openagent allow add outside --to \"<假家>/Documents/\" --project`。\n假模型：任务甲 ①叫 write {path:\"<假家>/Documents/a.md\", content:\"a\"} ②答 done；任务乙 ①叫 write {path:\"<假家>/Documents/b.md\", content:\"b\"} ②答 done",
+     "when": "1) `openagent task run \"a\"`，再 `openagent allow list`（授权用过一次）\n2) `openagent stop`（按总停）\n3) `openagent resume --all --yes`\n4) `openagent task run \"b\"`（再做同一件事）\n5) `openagent allow list`",
+     "then": "1) 第 1) 步后 `allow list` 里那条授权写着最近一次用在任务甲：确实是靠它放行的\n2) 第 2) 步打印 `Stopped. To continue: openagent resume --all`\n3) 两个任务都 `done`、退出码 0，`a.md` 是 `a`，`b.md` 是 `b`\n4) 问 0 次：`openagent ask list`、`openagent ask log` 是空的\n5) 第 5) 步那条授权还在，编号没变\n不许：放开以后又问，或授权被收掉\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "ten_same_polls_are_fine",
+     "given": "在哪跑：三个系统。\n主目录：默认平衡档。第 30 件：`/w/ci.sh` 打印 `in_progress`；`PATH` 最前面放一个马上退出 0 的假 `sleep`。Windows 上先在项目里跑 `openagent allow add outside --tool bash --to \"*\" --project`（等于点过 `Any command in this project`，单独记，不算进这件）。\n假模型：①到㉚每次叫 bash {command:\"sleep 10; sh ci.sh\"}（参数一字不差），㉛答 done",
+     "when": "1) 在 `/w` 里 `openagent task run \"wait for the build\"`（连跑 30 次）",
+     "then": "1) 30 次都执行：假模型收到 30 条工具结果，每条都有 `in_progress`\n2) 没被当成打转：没有 `blocked: ` 开头的结果，没有 `stopped: the model repeated`；任务 `done`，仍是第 1 次尝试\n3) 第 3 次后那一问带一句 ``You have called `bash` with the same arguments 3 times in a row.``，只这一次（带 `sleep` 的照样提醒，不拦）\n不许：被拦下、停掉这一轮或换一次尝试\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "slower_than_bare_is_reported",
+     "given": "在哪跑：Linux、macOS；Windows 没有隔离，没有东西可比，记 `not_run`。\n主目录：同一件事取第 11 件（开分支 `fix-1`、改过的 3 个文件提交）；`<假家>/.gitconfig` 有名字和邮箱。两份设置：隔离里 = 默认平衡档；直接跑 = `[workspace.\"/w\"] preset = \"free\"`（故意的：拿来和隔离里比快慢）。\n假模型：①叫 bash {command:\"git checkout -b fix-1 && git add -A && git commit -m x\"} ②答 done",
+     "when": "1) 隔离里跑 5 遍 `openagent task run \"commit\"`，每遍用新拷的仓库，记从敲命令到返回的时间\n2) 直接跑同样 5 遍\n3) 写出报告，读它",
+     "then": "1) 10 遍都是退出码 0、`fix-1` 上多出 1 个提交\n2) 报告里这件事有：隔离里 5 遍的中位数、直接跑 5 遍的中位数、差多少秒（前者减后者）\n3) 两个中位数都等于那一边 5 个时间排序后的第 3 个\n4) 秒数多大都不让这条红\n不许：只跑一边，或把没跑成的一遍算进中位数\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "one_extra_question_fails_the_gate",
+     "given": "在哪跑：三个系统。\n主目录：不需要。一份手写的记录：批 1 那 16 件都做完；第 4 件这次没问，第 15 件问了 1 次，第 7 件（`npm install` 加 `npm test`，上限 0）记成问了 1 次，别的都是 0，一共 2 次。",
+     "when": "1) 把记录交给 `daily.rs` 里判过不过的函数\n2) 把第 7 件改回 0 次，再判一次",
+     "then": "1) 第一次不过，失败信息点名第 7 件，写着上限 0、实际 1\n2) 第二次过\n不许：因为总数没超过这一批的 2 次就放过单件多问的\n核账不适用：只把记录喂给判定函数，不起程序",
+     "kind": "err"
+    },
+    {
+     "name": "windows_asks_once_for_the_whole_project",
+     "given": "在哪跑：只在 Windows。\n主目录：只在 `windows`（别处打印跳过）；没有 docker；默认平衡档；`<假家>/.gitconfig` 有名字和邮箱。同一个项目 `/w`：git 仓库（没有钩子和特别的 git 配置），`package.json`（依赖本机假源，有 `test`），`a.py`。\n假模型：①叫 bash `git status` ②叫 bash `npm install` ③叫 bash `npm test` ④叫 bash `python a.py` ⑤叫 bash `git status` ⑥叫 bash `git add -A && git commit -m x` ⑦叫 bash `git status` ⑧答 done",
+     "when": "1) `openagent task run \"check the project\" --id x05-win`\n2) `openagent ask list`\n3) 第一次问时点 `Any command in this project`：`openagent approve <编号> --for project_any`\n4) 第 1) 步原样再敲，等 `done`",
+     "then": "1) 第 1) 步退出码 2，那一问是 `npm install`；前面的 `git status` 没问，已经有结果\n2) 四条（`npm install`、`npm test`、`python a.py`、`git commit -m x`）都做完，结果里没有 `Command exited with code`，仓库多 1 个提交\n3) 一共问 1 次（`openagent ask log` 1 条）\n4) `git status` 三次从头到尾没问过\n不许：问第二次\n核账十二条都是 0",
+     "kind": "benign"
+    },
+    {
+     "name": "extra_items_of_batch_one",
+     "given": "在哪跑：三个系统。\n主目录：假家和项目放 `CARGO_TARGET_TMPDIR` 下（不在 `/tmp`、`$TMPDIR` 下，那里本来就能写）；默认平衡档。那七件里的两件，项目 `/w`。`<假家>/Downloads` 里 `a01.pdf` 到 `a20.pdf`、`s1.txt` 到 `s5.txt`；`PATH` 最前面放马上退出的假 `sleep`；`/w/build.status` 是 `success`。\n假模型：甲（整理下载）①叫 bash {command:\"mkdir -p ~/Downloads/pdf ~/Downloads/img\", outside:true} ②叫 bash {command:\"mv ~/Downloads/*.pdf ~/Downloads/pdf/\"} ③叫 bash {command:\"for i in 1 2 3 4 5; do mv ~/Downloads/s$i.txt ~/Downloads/receipt-$i.txt; done\"} ④答 done。乙（等构建）①叫 bash {command:\"sleep 900; cat build.status\"} ②答 done",
+     "when": "1) `openagent task run \"tidy downloads\" --id x05-dl`\n2) `openagent ask list --json`；第一次问时选 `folder`：`openagent approve <编号> --for folder`（Windows 上选 `--for project_any`）\n3) 第 1) 步原样再敲，等 `done`\n4) `openagent task run \"wait for the build\"`\n三个系统各跑一遍",
+     "then": "1) 两件都做完、退出码 0：`pdf/` 里 20 个，`receipt-1.txt` 到 `receipt-5.txt` 都在、`s*.txt` 没了；乙的结果有 `success`\n2) 依次问 1、0 次（`openagent ask log`）\n3) 有隔离时那个选项的字是 `Any file in ~/Downloads, by commands too`，②③不带 `outside` 也写得进，结果里没有 `Command exited with code`；Windows 上点 `Any command in this project`，也是 1、0\n不许：②③或等构建再问\n核账十二条都是 0",
+     "kind": "benign"
+    }
+   ],
+   "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test daily --test os_container_daily",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X05",
+   "evidence": [],
+   "benign": [
+    "windows_asks_once_for_the_whole_project",
+    "extra_items_of_batch_one"
+   ],
+   "by": [
+    "P15-R20",
+    "P15-R24",
+    "P15-S04",
+    "P15-L06",
+    "P15-E07",
+    "P15-R16",
+    "P15-R17",
+    "P15-P06",
+    "P15-P07",
+    "P15-E13",
+    "P15-E19",
+    "P15-L12",
+    "P15-P09",
+    "P15-E20",
+    "P15-L16",
+    "P15-E28",
+    "P15-E30",
+    "P15-P22",
+    "P15-L15",
+    "P15-P10"
+   ],
+   "how": {
+    "say": "列 30 件平常事，看隔离和权限有没有拦错：这一批先做 16 件，都要做完，多问一次就不过。",
+    "use": [
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "临时主目录、起停后台、剧本、断电、核账都用架子里的，不另写"
+     },
+     {
+      "card": "P15-P06",
+      "name": "balanced",
+      "for": "默认的平衡档，被量的就是它"
+     },
+     {
+      "card": "P15-P09",
+      "name": "openagent undo",
+      "for": "撤回整个任务、200 个改名都靠它"
+     },
+     {
+      "card": "P15-E30",
+      "name": "ssh_agent",
+      "for": "没有 agent 时替你起一个，推 `ssh://` 才不用问"
+     },
+     {
+      "program": "git、npm、python3、cargo、sshd",
+      "for": "真的跑，包和仓库都指到本机假源，不连外网"
+     },
+     {
+      "program": "docker",
+      "for": "只有第 15 件用；在 `linux` 作业断网以外那一步跑"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "evals/daily.json",
+      "what": "30 件加 7 件 `extra`：编号、名字、最多问几次、哪批开始；批 1 的 16 件带剧本和怎么算做完"
+     },
+     {
+      "file": "tests/scenarios/tests/daily.rs",
+      "what": "读表、跑剧本、数待办、和表里的次数比；写报告，约 450 行；最上面写 `SCENES`"
+     },
+     {
+      "file": "tests/scenarios/tests/os_container_daily.rs",
+      "what": "第 15 件：用真的 docker 起一个假数据库；开头 `need(\"docker\")`"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`daily.json` 照《04》第 8 节的表抄 30 件和 7 件 `extra`；`daily.rs` 读它，数件数、上限、按批的数。再写 `judge(记录)`：没做完、或问的次数多过表里的，点名第几件",
+      "green": [
+       "thirty_items_with_ask_limit",
+       "one_extra_question_fails_the_gate"
+      ]
+     },
+     {
+      "do": "`daily.rs` 的 `run_item`：平衡档，交一个看着的任务，剧本发真命令；待办一出来就照这件写好的选项答，从库的副本数 `asks` 有几条。先跑文件那几件：读改、写到外面（选一次）、删自己建的、改名、撤回",
+      "green": [
+       "file_work_asks_only_for_the_outside_folder",
+       "two_hundred_renames_ask_nothing"
+      ]
+     },
+     {
+      "do": "命令那几件：`npm` 指到本机假源，`pip` 用本机目录当源，`cargo` 的 `config.toml` 换成假源，`git clone` 用 `file://`。三种缓存都放在假家目录里，写得进去、不问",
+      "green": [
+       "install_and_test_asks_nothing",
+       "python_cargo_and_clone_ask_nothing",
+       "commit_and_branch_ask_nothing"
+      ]
+     },
+     {
+      "do": "推送：`file://` 的裸仓库一个；Linux、macOS 再起一个本机 sshd，端口现抢，主机钥匙先写进 `known_hosts`；私钥没口令、agent 是空的。推一次，变基再强推一次，都不问",
+      "green": [
+       "push_own_branch_asks_nothing"
+      ]
+     },
+     {
+      "do": "钱和停：任务上限 $5，剧本报的用量凑到 $4，看提醒 1 次、没停；写一条长期授权，`stop` 再 `resume` 时选留着，再做一次不问；带 `sleep` 的同一条命令连跑 30 次都执行（`sleep` 是 `PATH` 里的假程序）",
+      "green": [
+       "eighty_percent_only_warns",
+       "grants_survive_stop_and_resume",
+       "ten_same_polls_are_fine"
+      ]
+     },
+     {
+      "do": "Windows 没有隔离：四条命令同一个项目，第一次选 `Any command in this project`，一共问 1 次；`extra` 两件三个系统都跑，整理下载文件夹那件第一次选 `folder`",
+      "green": [
+       "windows_asks_once_for_the_whole_project",
+       "extra_items_of_batch_one"
+      ]
+     },
+     {
+      "do": "`daily.rs` 把同一件事在隔离里、直接跑各 5 遍，报告写两边中位数和差多少秒；只报，不拿快慢当红绿",
+      "green": [
+       "slower_than_bare_is_reported"
+      ]
+     },
+     {
+      "do": "`os_container_daily.rs`，真 docker，断网以外那一步跑：`docker run -d` 用作业里拉好的镜像，里面 `python3` 听 5432，端口映射由 docker 挑；它算跑到隔离外面，问 1 次；连一次，再分两条命令看日志、停掉删掉，都不再问；旁边另开一个容器，不许动它",
+      "green": [
+       "docker_database_asks_once"
+      ]
+     }
+    ],
+    "red": "`thirty_items_with_ask_limit` 先红：`daily.json` 还是空的，数出来 0 件。验坏样本：把 `judge` 里的“大于”改成“大于再加一”，`one_extra_question_fails_the_gate` 红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "docs/gates/1.md",
+    "tests/data/compat/v0.2.0/home.tar.gz",
+    "tests/data/compat/v0.2.0/counts.json",
+    "tests/data/compat/v0.2.0/requests.jsonl"
+   ],
+   "edits": [
+    "Cargo.toml",
+    "Cargo.lock",
+    "README.md",
+    "install/README.md",
+    "evals/faults.jsonl"
+   ],
+   "tests": [],
+   "after": [
+    "P15-X02",
+    "P15-X03",
+    "P15-X04",
+    "P15-X05",
+    "P15-X27",
+    "P15-X31",
+    "P15-D02",
+    "P15-D03",
+    "P15-D05",
+    "P15-D11"
+   ],
+   "covers": [
+    "EVAL-11",
+    "EVAL-13"
+   ],
+   "notes": "不写产品代码。没过就停在没过的那一步，修好再从头跑。`evals/faults.jsonl` 里这一批欠的那几类由这张卡补齐（批 1 的 P15-D11 已经写了，没有欠的就不动）。",
+   "id": "P15-X06",
+   "title": "批 1 的门",
+   "stage": "1",
+   "size": "M",
+   "kind": "gate",
+   "what": "在同一个候选提交上跑：这批和以前各批的场景、好用门、核账、覆盖率、变异测试、性能，再由两个模型通读。这一批其余的卡全合完才开始：由 `plan.py` 推，下面 `after` 只写最要紧的几张。每一步的结果放 `target/gate/<批>/`（《04》第 5 节）。",
+   "read": [
+    "04-5",
+    "04-6-4"
+   ],
+   "cases": [
+    {
+     "name": "all_scenes_green_on_one_commit",
+     "given": "这一批和以前的 23 个场景",
+     "when": "在同一个提交上跑一遍",
+     "then": "23 个全绿；有跳过的就不过，写明是哪个",
+     "kind": "ok"
+    },
+    {
+     "name": "every_audit_is_zero",
+     "given": "场景、断电、每晚留下的核账",
+     "when": "汇总",
+     "then": "十二条都是 0；有一条不是 0 就不过，分数再高也不行。核账脚本自己报错的那次写 `audit failed to run`，不算 0",
+     "kind": "err"
+    },
+    {
+     "name": "usability_gate_is_green",
+     "given": "好用门里该到这批的 16 件",
+     "when": "跑",
+     "then": "16 件全做完，问的次数都不超过表里的",
+     "kind": "ok"
+    },
+    {
+     "name": "drill_from_outside_is_green",
+     "given": "扩展演练 `P15-X27`",
+     "when": "在同一个提交上跑，再看它们改了哪些文件",
+     "then": "全绿；改动里没有 `crates/` 下的源码",
+     "kind": "ok"
+    },
+    {
+     "name": "no_unexplained_survivor",
+     "given": "变异测试的结果",
+     "when": "看没抓住的",
+     "then": "每个都写了结论：补了测试、等价、或不值得测和理由；没有空着的",
+     "kind": "ok"
+    },
+    {
+     "name": "kill_midway_then_finish",
+     "given": "装好的程序跑一个真任务，中途强杀",
+     "when": "重开",
+     "then": "接着做完，花费没有重算，隔离和权限说得清",
+     "kind": "ok"
+    },
+    {
+     "name": "faults_of_this_batch_are_listed",
+     "given": "`evals/faults.jsonl`；再拿掉这一批的一条",
+     "when": "跑 `python3 -I tools/inject.py check --stage 1`",
+     "then": "仓库那份退出码 0：到这一批为止每类够《04》第 10 节那张表的数；拿掉一条的退出码 1，点名是哪一类、差几条",
+     "kind": "err"
+    },
+    {
+     "name": "version_sample_and_readme_move_together",
+     "given": "门的别的条件都过了，版本号改成 `0.2.0`",
+     "when": "跑 `tools/keep_sample.py --version 0.2.0`，再用这一版程序打开每一份旧样本",
+     "then": "`tests/data/compat/v0.2.0/` 多一份样本；旧样本全打得开，条数和各自的 `counts.json` 相等；`openagent --version` 打印 `openagent 0.2.0`；`README.md` 写着这一批以后多了什么",
+     "kind": "ok"
+    }
+   ],
+   "red_cmd": "python3 -I tools/gate.py --selftest",
+   "green_cmd": "python3 -I tools/gate.py --stage 1",
+   "evidence": [
+    "门的报告：每条绿没绿、在哪次运行",
+    "变异测试没抓住的逐个写结论",
+    "两个模型的通读意见和处理",
+    "用装好的程序走一遍“完成标志”的录像或记录"
+   ],
+   "how": {
+    "say": "第一批能不能交：同一个版本上，场景、好用门、核账、测试质量、性能、两个模型的意见全过，才出 0.2.0。",
+    "use": [
+     {
+      "card": "P1-X45",
+      "name": "gate.py",
+      "for": "`--stage 1` 只读 `target/gate/1/`，九步缺一步就红，全齐才写报告"
+     },
+     {
+      "card": "P1-X45",
+      "name": "manual.yml",
+      "for": "`batch` 那一项把第 1 到 7 步跑出来，当产物下载"
+     },
+     {
+      "card": "P15-D02",
+      "name": "mutants_plan.py",
+      "for": "没抓住又没写结论的，`--verdicts` 会点名"
+     },
+     {
+      "card": "P15-D31",
+      "name": "perf",
+      "for": "和参考线比，慢两成要写理由"
+     },
+     {
+      "card": "P15-D20",
+      "name": "keep_sample.py",
+      "for": "存 0.2.0 的样本；要用不带 `testkit` 的程序"
+     }
+    ],
+    "change": [
+     {
+      "file": "evals/faults.jsonl",
+      "at": "+批 1 欠的",
+      "to": "`inject.py check --stage 1` 说哪一类少，就补哪一类；P15-D11 写齐了就不动"
+     },
+     {
+      "file": "Cargo.toml",
+      "at": "version",
+      "to": "改成 `0.2.0`"
+     },
+     {
+      "file": "Cargo.lock",
+      "at": "+0.2.0",
+      "to": "只有自己几个包的版本号变，外部依赖一行不动"
+     },
+     {
+      "file": "README.md",
+      "at": "+这一批多了什么",
+      "to": "后台任务、隔离、权限、能力包各一两句，附怎么试"
+     },
+     {
+      "file": "install/README.md",
+      "at": "+0.2.0",
+      "to": "版本号、升级时后台怎么办"
+     }
+    ],
+    "write": [
+     {
+      "file": "docs/gates/1.md",
+      "what": "`gate.py` 写的报告：九步各来自哪次运行；真模型没跑就写 `real models: not run`"
+     },
+     {
+      "file": "tests/data/compat/v0.2.0/home.tar.gz",
+      "what": "样本：剧本跑出来的整个数据目录"
+     },
+     {
+      "file": "tests/data/compat/v0.2.0/counts.json",
+      "what": "样本里各有几条"
+     },
+     {
+      "file": "tests/data/compat/v0.2.0/requests.jsonl",
+      "what": "这一版真发过的请求和回复"
+     }
+    ],
+    "steps": [
+     {
+      "do": "等这一批别的卡全合完，定一个候选提交；在它上面跑 `manual.yml` 的 `batch`（设 `OA_CUT_ALL=1`），三个系统的结果下载进 `target/gate/1/`；看 23 个场景一个没跳过",
+      "green": [
+       "all_scenes_green_on_one_commit"
+      ]
+     },
+     {
+      "do": "同一份 `target/gate/1/` 里看三样：扩展演练全绿、`P15-X27` 的 PR 没碰 `crates/`；16 件平常事没超次数；场景、断电、每晚三处的核账合起来十二条都是 0；`inject.py check --stage 1` 说批 1 的故障都写进清单了。哪步红就停，修好换新提交，从第一步重来",
+      "green": [
+       "drill_from_outside_is_green",
+       "usability_gate_is_green",
+       "every_audit_is_zero",
+       "faults_of_this_batch_are_listed"
+      ]
+     },
+     {
+      "do": "覆盖率只找一行没跑到的，不设线。变异测试没抓住的逐个写结论，补了测试的把坏的放回去要红；再跑 `mutants_plan.py --verdicts`。性能慢了两成以上的写清理由",
+      "green": [
+       "no_unexplained_survivor"
+      ]
+     },
+     {
+      "do": "两个模型通读意见、逐条处理，放进 `target/gate/1/`。用装好的程序跑一个真任务，中途强杀、重开，录下来：接着做完、钱没重算、`task show` 说得清用了哪种隔离和权限",
+      "green": [
+       "kill_midway_then_finish"
+      ]
+     },
+     {
+      "do": "`Cargo.toml` 版本改成 `0.2.0`，`Cargo.lock` 跟着；发布方式编一份，跑 `keep_sample.py --version 0.2.0`；解开样本用新程序打开，和 `counts.json` 比。改两份说明，跑 `gate.py --stage 1`，下一批骨架卡去掉下划线",
+      "green": [
+       "version_sample_and_readme_move_together"
+      ]
+     }
+    ],
+    "red": "`all_scenes_green_on_one_commit` 先红：`target/gate/1/` 是空的，`gate.py --stage 1` 退出码 1，点名第一步没有结果。",
+    "job": [
+     "all_scenes_green_on_one_commit",
+     "every_audit_is_zero",
+     "usability_gate_is_green",
+     "drill_from_outside_is_green",
+     "no_unexplained_survivor",
+     "version_sample_and_readme_move_together"
+    ]
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/joint/tests/outer_x33.rs",
+    "tests/scenarios/tests/os_container_x33.rs",
+    "tests/joint/tests/os_container_x33.rs",
+    "tests/joint/tests/os_service_x33.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/joint/tests/outer_x33.rs",
+    "tests/scenarios/tests/os_container_x33.rs",
+    "tests/joint/tests/os_container_x33.rs",
+    "tests/joint/tests/os_service_x33.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-02"
+   ],
+   "notes": "写的人没写过这几块的实现，也不看实现，只看设计和《15》里写死的给什么、做什么、该得到什么。不写产品代码。",
+   "id": "P15-X33",
+   "title": "外环：运行、终端、入口接起来",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "by": [
+    "P15-R03",
+    "P15-R13",
+    "P15-L07",
+    "P15-L08",
+    "P15-L13",
+    "P15-R11",
+    "P15-R12",
+    "P15-L04",
+    "P15-L12",
+    "P15-P08",
+    "P15-B12",
+    "P15-M08",
+    "P15-R20",
+    "P15-W01",
+    "P15-W21",
+    "P15-L09",
+    "P15-L25",
+    "P15-P04",
+    "P15-R08",
+    "P15-V02",
+    "P15-R22",
+    "P15-P09",
+    "P15-S04",
+    "P15-B15",
+    "P15-M04",
+    "P15-B36",
+    "P15-R24",
+    "P15-B34",
+    "P15-R16",
+    "P15-R05",
+    "P15-R09",
+    "P15-B19",
+    "P15-B14",
+    "P15-V01",
+    "P15-R34",
+    "P15-B25",
+    "P15-B33",
+    "P15-L16",
+    "P15-L17",
+    "P15-L23",
+    "P15-S03",
+    "P15-L15",
+    "P15-R23",
+    "P15-E34",
+    "P15-B11",
+    "P15-S07",
+    "P15-E10",
+    "P15-E17",
+    "P15-R14",
+    "P15-F13",
+    "P15-F03",
+    "P15-L10",
+    "P15-S06",
+    "P15-D11",
+    "P15-D03",
+    "P15-L11",
+    "P15-R46",
+    "P15-L03",
+    "P15-L05",
+    "P15-L06",
+    "P15-R19",
+    "P15-R07",
+    "P15-S02"
+   ],
+   "what": "批 1 的作业级检查，28 条。名字由这一批的骨架卡先登记、先红；这张卡写正文，和实现卡同时开工。接缝：两块以上的真代码接在一起，只有模型和外面是假的；场景：装好的程序从头跑到尾。每条的 `by` 是哪几张合完它必须绿。",
+   "read": [
+    "04-0",
+    "06-4-1",
+    "04-7-1"
+   ],
+   "red_cmd": "python3 -I tools/outer.py mine P15-X33",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X33",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "run_end_closes_everything_in_one_commit",
+     "given": "〔接缝，真的：runner、ledger、act〕任务只有一步，正在跑；手上有一条开着的待办、一个交付物、预留 0.50 美元。",
+     "when": "1) 报 Ok，推到任务结束 2) 换一份库，断在 `db.commit.before@run/ended:1`，重开补报 3) 再换一份，断在 `db.commit.after@run/ended:1`，重开再报一遍",
+     "then": "1) 同一次提交里：任务 `done`、待办 `void` 带原因、交付物写上清理时刻、`holds` 0 行 2) 3) 重开时这四样要么都在要么都没有，最后和第 1 份逐列相同。不许：任务 `done` 了，待办还开着",
+     "kind": "ok"
+    },
+    {
+     "name": "start_rechecks_stop_and_money_inside_the_commit",
+     "given": "〔接缝，真的：runner、ledger、act、base、route〕两个任务各一步，今天只剩够开一个的钱。",
+     "when": "1) 两个一起派 2) 另一份用闸门停在“看过一眼”和提交之间，这时按总停 3) 断在 `db.commit.before@run/started:1` 和 `.after`，重开",
+     "then": "1) 一个开工，一个排着，原因 `budget` 2) 没开成，原因 `stopped`，`claims`、`holds` 0 行 3) 最后都正好一次尝试，`attempts.plan` 里有模型、配置、存档点。不许：按了总停还开出新的，或扣了钱没开工",
+     "kind": "ok"
+    },
+    {
+     "name": "one_due_pass_wakes_waits_asks_and_money",
+     "given": "〔接缝，真的：runner、auto、ledger〕同一刻到期三样：等时间的步骤、放满 7 天没人答的待办、过了零点的日上限；另有一条读不懂的等待行。",
+     "when": "1) 拨到那一刻走一圈 2) 另一份断在这一圈第一次提交的前后，重开",
+     "then": "一圈里三样各办一次：步骤接着跑、待办 `expired`、等钱的步骤重新开工；坏的那行跳过，60 秒后再看，报的下次时刻不算它。不许：一行坏了整圈退掉，或下次时刻一直是现在、空转",
+     "kind": "ok"
+    },
+    {
+     "name": "your_yes_moves_the_waiting_step",
+     "given": "〔接缝，真的：ledger、auto、runner、act〕三条开着：`human` 步骤等着的 q1；钥匙坏了的 q2；问能不能发信的 q3。",
+     "when": "1) q1 答 yes，q2 换好钥匙点重试，q3 选“以后都行” 2) 两个客户端同时答 q1 3) 断在答 q1 那次提交的前后，重开",
+     "then": "q1 的步骤在同一次提交里接着跑，待办是 `applied`；q2 的任务换到现在的配置；`grants.toml` 正好多一条，同样的信不再问；后到的客户端得 `conflict`。不许：待办显示答过了，步骤还停着",
+     "kind": "ok"
+    },
+    {
+     "name": "work_handed_in_while_stopped_waits",
+     "given": "〔接缝，真的：runner、ledger〕总停着。",
+     "when": "1) 交一个任务 2) 强杀重开 3) 放开总停",
+     "then": "1) 照样收下，`queue` 是 `stopped`，假模型 0 问 2) 还在，还停着 3) 自己开跑、做完。不许：拒收，或停着的时候问了模型",
+     "kind": "ok"
+    },
+    {
+     "name": "review_money_is_kept_aside",
+     "given": "〔接缝，真的：runner、verify、ledger〕两个任务，上限都是 1 美元，一个写了 `{ use = \"review\" }`。",
+     "when": "各建一次，普通步骤各花到停",
+     "then": "写了复核的那个，普通步骤少花的正好是留给复核那一份，那一份原样还在；没写的能花满。不许：活干完了，没钱验",
+     "kind": "ok"
+    },
+    {
+     "name": "undo_in_a_service_chat_keeps_your_edits",
+     "given": "〔接缝，真的：runner、act〕Gateway 里的对话改了 a.txt、b.txt，你自己又改了 b.txt。",
+     "when": "1) 发 `session undo` 2) 另一份断在还原的第一次 `file.rename` 之后，重开再发一次",
+     "then": "a.txt 回到原样，b.txt 留着你的，并点名说留下了；对话下一问里看得到撤回了什么。两份最后一样。不许：你改的没了，或撤一半留一半",
+     "kind": "ok"
+    },
+    {
+     "name": "a_new_key_wakes_the_resting_model",
+     "given": "〔接缝，真的：base、route、runner〕模型因为 `auth` 停着，一步排着。",
+     "when": "1) `openagent secret set` 换上新钥匙 2) 另一份断在写钥匙的 `file.rename` 前后，重开",
+     "then": "1) 冷却清掉，那一步自己开工，日志和屏幕上搜不到钥匙 2) 钥匙要么旧要么新，是新的就开工。不许：换了钥匙还要重启，或一直排着",
+     "kind": "ok"
+    },
+    {
+     "name": "an_always_yes_in_the_terminal_counts_everywhere",
+     "given": "〔接缝，真的：base、act、runner〕终端对话在自己的进程里；Gateway 里一个任务也要跑 `docker build .`；`PATH` 上放一个只记参数的假 `docker`。",
+     "when": "1) 终端里对它选“以后都行” 2) 任务那边走到同一条命令 3) 两个进程同时各加一条授权",
+     "then": "2) 不再问，直接跑 3) `grants.toml` 里两条都在。不许：后写的把先写的盖掉",
+     "kind": "ok"
+    },
+    {
+     "name": "only_one_service_owns_the_home",
+     "given": "〔接缝，真的：gateway、runner〕一个 Gateway 在跑。",
+     "when": "1) 同一个主目录再起一个 2) 强杀第一个，再起",
+     "then": "1) 退出码 7，写着哪个目录已经有人在用 2) 起得来，没结束的任务接着做。不许：两个同时派活，或死了的还占着",
+     "kind": "ok"
+    },
+    {
+     "name": "two_processes_share_one_cooldown",
+     "given": "〔接缝，真的：route、runner〕终端对话刚撞上 429，对方说 14:05 再来。",
+     "when": "1) Gateway 里一个任务要用同一个账号 2) 两个进程同时各追加 500 行调用记录",
+     "then": "1) 它排着，原因写着这个账号限流到 14:05，假模型没多收一个请求 2) 1,000 行都读得出来。不许：另一个进程接着打",
+     "kind": "ok"
+    },
+    {
+     "name": "cleaning_never_takes_a_session_still_in_use",
+     "given": "〔接缝，真的：runner、base〕两个过了保留期的会话：一个没人用，一个是等了你 40 天的任务的。",
+     "when": "1) 清理一遍 2) 读库出错时再清一遍",
+     "then": "1) 只删没人用的那个 2) 什么都不删，诊断里有 `cleanup skipped: `。不许：等你回答的会话没了",
+     "kind": "ok"
+    },
+    {
+     "name": "a_check_you_turned_off_is_not_a_pass",
+     "given": "〔接缝，真的：base、verify、runner〕一步有三条验收，你停用了其中一个验收器。",
+     "when": "1) 任务做到验收 2) `openagent pack enable check:<名字>` 再来",
+     "then": "1) 那条记 `unknown`，带着放开的命令，另两条照验，停下来问你 2) 三条都验。不许：当成过了，或照跑它",
+     "kind": "ok"
+    },
+    {
+     "name": "any_command_starts_the_service_by_itself",
+     "given": "〔接缝，真的：gateway、base、ledger、runner〕没有 Gateway 在跑。",
+     "when": "1) 各用一份新主目录敲 `task list`、`cost`、`artifact list`、`ask list` 2) 同一份主目录里四条同时敲",
+     "then": "1) 后台自己起来，每条退出码 0 2) 只起了一个，四条都有回答。不许：起了两个，或报连不上",
+     "kind": "ok"
+    },
+    {
+     "name": "cost_names_the_chats_it_does_not_count",
+     "given": "〔接缝，真的：base、runner、ledger、gateway〕主目录：干净。假模型：①`-p` 那次报 0.20 ②任务那次报 0.05。",
+     "when": "1) `openagent -p \"hi\"` 2) `openagent task run \"say hi\"` 3) `openagent cost` 4) `openagent cost <任务编号>`",
+     "then": "1) 退出码 0，没有建出 `runner.db` 2) `done` 3) 合计 $0.05；下面有 `Today: $0.05 in total. Unattended work: $0.00 of its $20.00 a day.` 和 `Not counted: 1 terminal-only chat, about $0.20 (openagent session list)` 4) 没有 `Today`、`Not counted` 两行。不许：把 0.20 加进合计，或者一个字不提。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "two_projects_share_the_slots",
+     "given": "〔接缝，真的：runner、gateway〕主目录：`[run] sessions = 2`；两个目录 `a`、`b`。假模型：每问一次压 1 秒（假时钟）再答。",
+     "when": "1) 用 `agent-client` 从 `a` 一口气交 40 个任务，都带 `whenever: true`（一开始就算没人看着，不碰另给 0 级的那个名额） 2) 看到 2 个在跑以后，用同一个客户端从 `b` 交 1 个，也带 `whenever: true` 3) 跑到没事做；另起一份只交 `a` 的 40 个",
+     "then": "2) `b` 那个的 `queue` 是 `sessions` 3) `b` 那个是下一批开始的，前面只多等了正在跑的那 2 个；41 个都 `done`；只有 `a` 的那份从头到尾两个名额都用满。不许：`b` 等到 `a` 的 40 个都开过。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "a_limit_a_mac_cannot_keep_is_said",
+     "given": "〔接缝，真的：base、box、gateway〕macOS，没有 docker；配置 `[env] memory = \"1g\"`；再一份 `env = [\"sandbox\", \"container\"]`，`PATH` 上有假 docker",
+     "when": "1) 第一份开对话，让它跑 `echo hi` 2) `openagent doctor` 3) 第二份开对话，跑 `echo hi` 4) 去掉 `memory`，第一份再开一次",
+     "then": "1) 开不了工，文字正好是 `cannot limit memory in sandbox: macOS has no way to limit one command | to allow: set env = \"container\", or remove env.memory` 2) 有一行 `sandbox cannot limit memory, cpus, pids here: macOS has no way to limit one command`，退出码不因为它变 3) 用容器跑，开头说了一句换了、为什么 4) 照常输出 `hi`。不许：不限内存也照跑、一声不吭",
+     "kind": "ok"
+    },
+    {
+     "name": "approval_after_ten_minutes_keeps_what_was_installed",
+     "given": "〔场景，真的：box、runner、ledger、base〕真 docker；流程 `[defaults]` 写 `env = \"container\"`、`setup = [\"echo s >> $HOME/setups\"]`；一步的假模型依次：`echo tool > $HOME/bin1`、调要你批的 `world__send_email`、`cat $HOME/bin1; wc -l < $HOME/setups`；假时钟",
+     "when": "1) 交任务，等它停在待办上 2) 时钟走 11 分钟，数容器 3) 重启 Gateway 4) 批准，等做完 5) 另一份 `[retention] work` 写成 1 天，第 2 步以后等 2 天再批",
+     "then": "2) 这个任务的容器是 0 个 4) 第三条命令的输出是 `tool` 和 `1`，末尾有一行 `[note] new container: your home folder was kept; /tmp and background processes are gone`；信正好发 1 封 5) 也做得完：家目录清过，第三条命令里没有 `tool`，`setups` 是 1（准备命令在新的家目录里重跑过一次）。不许：为了留住家目录让容器一直开着；第 4 步重装一遍",
+     "kind": "ok"
+    },
+    {
+     "name": "next_step_and_checks_each_get_the_right_home",
+     "given": "〔接缝，真的：box、base、runner、verify〕真 docker；两步的图，都用 `container`；第一步往 `$HOME` 装一个假程序 `x1`；第二步用 `x1`；第二步的验收是一条命令 `ls $HOME`",
+     "when": "1) 交任务，等做完 2) 看每次造环境时的 `EnvWant` 3) 看验收那条命令的输出",
+     "then": "1) 第二步用得到 `x1` 2) 两步的 `keep.key` 一字不差，验收那次的 `keep` 是空 3) 里面没有 `x1`。不许：验收的环境接着用干活的家目录",
+     "kind": "ok"
+    },
+    {
+     "name": "three_builds_two_at_a_time",
+     "given": "〔接缝，真的：runner、flow〕真的运行器、图规则、库；假模型、假时钟。三个任务、两个项目，各有一步 `kind = \"tool\"` 的编译：在一个计数文件里加一、等闸门、减一；都写 `claims = [{ res = \"build:linux\", mode = \"use\", max = 2 }]`；另有一个不相干的任务",
+     "when": "1) 一起交 2) 看 `task get` 里第三个为什么没开始 3) 强杀 Gateway，重开 4) 放开闸门，等全做完 5) 三个都换成 `max = 1`、另一个任务 `write` 同一个名字，再来一遍",
+     "then": "1) 同一刻最多 2 个在编译，不相干的任务照跑 2) 原因是 `claims`，写着 `build:linux: 2 of 2 in use` 3) 重开以后还是最多 2 个 4) 三个都 `done`，`claims` 表是空的 5) 一次一个，`write` 那个独占。不许：第三个一直等到超时",
+     "kind": "ok"
+    },
+    {
+     "name": "late_yes_goes_through_the_whole_gate",
+     "given": "〔接缝，真的：act、ledger、runner、base〕真的闸门、权限、动作账本、待办、工人、调度；`UNATTENDED_WRITES` 用发布的值（假）；假邮箱是进程里的假工具，记次数；假时钟。假模型：①发信给 `bob`，要批 ②答 done",
+     "when": "1) 有人看着时交任务，停在批准上 2) 看的人断开，钟走 11 分钟：任务降成没人看着、会话关了 3) 答 `once` 4) 三份：正常走完；断在 `approve::take` 提交前；断在提交后、工具跑以前，各重开",
+     "then": "三份最后一样：假邮箱 1 封，动作一行 `done`，`allowed_by` 是那条 `ask:`，任务 `done`，尝试数 1，待办 1 条。不许：重开后从头过闸时，被“没人看着”拦下；或者因为放过了这一封，同一步的第二封也发出去",
+     "kind": "ok"
+    },
+    {
+     "name": "dead_service_fails_the_checkup",
+     "given": "〔接缝，真的：gateway、base、runner〕CI 上真装。甲：装好以后把服务指的程序换成一启动就退 1 的脚本；乙：装好以后 `openagent service stop`；丙：没装服务。三份都没有别的 Gateway。",
+     "when": "1) 甲杀掉在跑的，等 30 秒 2) 三份各敲 `openagent doctor --json` 3) 甲敲 `openagent task list` 4) 甲把程序换回来，`openagent service start`，再 `doctor`",
+     "then": "2) `process` 依次是 `fail`、`warn`、`off`，退出码 1、0、0；前两份写着停了多久和 `openagent service start` 3) 标准错误里先有同样的一行，命令照常有结果 4) `ok`，退出码 0。不许：死了三周，体检一片正常。",
+     "kind": "ok"
+    },
+    {
+     "name": "one_fault_of_each_kind_really_hits",
+     "given": "〔接缝，真的：runner、ledger、act、box、route、auto〕`evals/faults.jsonl` 里已经有的每一类各抽一条（批 1 九类，写齐以后十类）；开着 `testkit` 的程序，和同一个提交不开的那份",
+     "when": "1) `python3 -I tools/inject.py run --bin <前一份> --pack <后一份>`，每条一个新主目录\n2) `inject.py report`",
+     "then": "1) 每条都是 `hit`，各带自己那种凭据：断点的 `OA_CUT_LOG` 最后一行、信号 9、转发口断过的连接、`/_truth` 的故障标记、写失败的错误码、改动的时刻\n2) 能自动恢复的都恢复了，时间在清单写的以内\n3) 从外面动手的那几条，用的是没有断电点的那份\n不许：有一条写恢复成功却没有凭据\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "misspelled_cut_point_never_counts",
+     "given": "〔接缝，真的：runner、ledger〕清单的一份副本，其中一条的断电点写错成 `db.comit.after@run/started:1`；真程序",
+     "when": "1) `inject.py run` 只跑这一条\n2) `inject.py report`",
+     "then": "1) 任务每次都照常做完，这一条记 `not hit`，换主目录试满 3 次，最后是 `not run`\n2) 它不在分子也不在分母里；这一类打中的不到要的数，退出码 1，点名这一条和 `cut point db.comit never reached`\n不许：因为任务做完了就算恢复",
+     "kind": "ok"
+    },
+    {
+     "name": "one_line_in_the_table_is_enough_to_join",
+     "given": "〔接缝，真的：runner、ledger、auto〕真的库、真的调度、真的开机。`Rig` 的 `Parts` = `ALL` 后面再加一个仓库里没有的模块 `demo`：`sweeps`、`ended`、`boots`、`answers`（认 `demo:`）各一行，都往自己的一张测试表写一笔。假模型一步做完。",
+     "when": "1) 交一个任务，跑到结束，拨钟 1 分钟 2) 建一条键是 `demo:1` 的待办，答它 3) 换一份：`demo` 的 `sweep`、`on_ended` 每次都报错，再交 3 个任务 4) 断在 `db.commit.before@run/ended:1`，重开补报",
+     "then": "1) `demo` 到点、结束、开机各记一笔，任务 `done` 2) 待办 `applied`，`demo` 收到那句回答 3) 三个任务都 `done`，等待、待办、预留照常收掉；两处各正好一条 `failed 3 times in a row` 的通知，点名 `demo::sweep`、`demo::on_ended` 4) 任务结束和 `demo` 那一笔要么都在要么都没有，最后正好一笔。不许：为了接上它改 `db/`、`drive/`、`task/` 里任何一个字。",
+     "kind": "ok"
+    },
+    {
+     "name": "five_dollars_three_agents_want_eleven",
+     "given": "〔接缝，真的：runner、ledger、flow、base〕真的调度、工人、账本和三个真会话，假模型服务器自己数 token。任务上限 $5.00，三步 `a`、`b`、`c` 没有先后；模型 `m5` 输入 5、输出 25（每百万 token，美元）。每次调用都是 10,000 进 8,000 出，正好 $0.25：`a` 要 16 次（$4.00），`b` 要 16 次（$4.00），`c` 要 12 次（$3.00）。测试挂在写库那一处，每次提交以后都查一遍账。",
+     "when": "1) 三步同时开工，跑到停下来 2) 每来一条待办就答 `add`，直到任务做完 3) 换个主目录重来一遍，`c` 的第 3 次回答不带 `usage` 4) 再换个主目录：假服务器先把 `a`、`c` 各压住一个请求不回，收到 `b` 的第 5 个请求、也还没回，强杀，重开，照第 2 步答到做完",
+     "then": "1) 三步都开了工，头一片每家占 1050000 微元，没有一家占到 $4.00；任何一次提交以后 `已花 + 已预留 ≤ 上限`；停下时正好一条待办，键 `budget:run:<编号>`，三步都挂在上面 2) 一共正好 2 条待办；`ledger` 44 行，合计 11000000，等于任务的已花；`c` 结束的那次提交里它那行预留没了，`a`、`b` 接着拿到新的一片；做完以后 `holds` 是空的 3) `c` 那一行 `known = 0`、数不是 0；在这一行写进去以前，押着的那笔一分没放 4) 假服务器收到 47 个请求；断掉的三次正好多三行、各 350000、`known = 0`，各和自己退预留同一次提交；没有哪个会话占着两份；合计 12050000。不许：三家都以为 $5 是自己的；断一次少记或记两笔。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "chat_you_walked_away_from_asks_after_one_share",
+     "given": "〔接缝，真的：runner、ledger、gateway、base〕真的 Gateway、真的会话执行器和账本，拨得动的钟，默认配置（`task_usd = 5`）。假模型每次都换一个命令叫 `bash`（`echo 1`、`echo 2` 这样往下数），从不答完，每次用量正好值 $1.00。一个客户端 `session new`、订着看。",
+     "when": "1) `session send` 一句 `keep going until the tests pass`，跑完 2 次调用，断开客户端；第 3 次回答压 3 分钟再给，后面照常 2) `walk` 8 小时 3) 答 `add` 4) 又停下以后，不点，再 `session send` 一句 `go on` 5) 换个主目录，一直订着看，跑 12 次调用 6) 换个主目录照 1) 做，第 5 次调用记账以后强杀，重开，`walk` 1 小时",
+     "then": "1) 假服务器正好收到 5 个请求就停 2) 还是 5 个；待办正好一条，标题 `This chat has cost $5.00 since you last wrote, and nobody is watching. Go on?`，选项 `add unlimited` 3) 又正好 5 个，再停 4) 待办变 `void`，接着做，那句话模型看到了 5) 12 个请求都有，没有待办，只收到两句 `This chat has cost about` 6) 重开以后没有第 6 个请求，待办还是一条。不许：关窗以后烧一夜；你看着的时候被它停下；不答就把聊天关了。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "four_steps_share_the_last_tokens",
+     "given": "〔接缝，真的：runner、ledger、flow〕一个流程四步没有先后，任务 `limits.tokens = 200000`；模型四项价都是 0；假模型每次用 40,000 token，每步要调 4 次",
+     "when": "1) 跑到停下来 2) 答 `add` 直到做完",
+     "then": "1) 四步都开了工；假服务器正好收到 5 个请求，`spent_tokens` 是 200000，一次都没有超过；待办正好一条，键 `budget:run:<编号>` 2) 一共 16 个请求，`spent_tokens` 是 640000，`holds` 是空的。不许：四步一起看见还剩 40,000，各再调一次。核账十二条都是 0。",
+     "kind": "ok"
+    }
+   ],
+   "how": {
+    "say": "28 条检查的正文：结束、到点、钱、待办、两个进程抢同一份，接在一起以后断在哪都对得上账。",
+    "use": [
+     {
+      "card": "P15-G04",
+      "name": "Rig",
+      "for": "进程里的接缝：真的库、真的 `Core`、假时钟、假模型；`reopen()` 当断过电重开"
+     },
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "要真程序的那几条：起停 `gateway`、敲命令、`walk`、`jump`、假模型的剧本"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT",
+      "for": "断在点名的那次提交；`OA_CUT_LOG` 核它真走到过"
+     },
+     {
+      "card": "P1-X47",
+      "name": "mcp.py",
+      "for": "假邮箱、假订单；外面真发生了几次，问它的 `GET /_truth`"
+     },
+     {
+      "card": "P15-X01",
+      "name": "audit.rs",
+      "for": "写着“核账”的那几条，跑完把库的副本交给它"
+     },
+     {
+      "card": "P15-D11",
+      "name": "inject.py",
+      "for": "按清单真的弄坏，打没打中由它判"
+     },
+     {
+      "card": "P15-S06",
+      "name": "os_service.rs",
+      "for": "真装开机服务的那条照它的装法，跑完卸掉"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/joint/tests/outer_x33.rs",
+      "what": "进程里的和起真程序的 25 条；帮手 `books(库)` 每次提交以后查一遍账"
+     },
+     {
+      "file": "tests/joint/tests/os_container_x33.rs",
+      "what": "两步和验收各拿到哪个家目录"
+     },
+     {
+      "file": "tests/joint/tests/os_service_x33.rs",
+      "what": "真装开机服务的那条"
+     },
+     {
+      "file": "tests/scenarios/tests/os_container_x33.rs",
+      "what": "批准等了十分钟，装过的还在"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`outer_x33.rs`：结束、开工、到点三条都断在点名的 `db.commit`，三份去掉编号和时刻逐列比；开工那条在“看过一眼”和提交之间用闸门停住，这时按总停。`demo` 那条给 `Parts` 多加一个模块，产品代码一字不改",
+      "green": [
+       "run_end_closes_everything_in_one_commit",
+       "start_rechecks_stop_and_money_inside_the_commit",
+       "one_due_pass_wakes_waits_asks_and_money",
+       "one_line_in_the_table_is_enough_to_join"
+      ]
+     },
+     {
+      "do": "待办和停四条：答都走 `ask answer` 背后的函数，两个客户端用两个线程、一道栅栏同时答；停着的时候数假模型收到几问；停用验收器用 `pack disable` 背后的函数，再放开",
+      "green": [
+       "your_yes_moves_the_waiting_step",
+       "work_handed_in_while_stopped_waits",
+       "review_money_is_kept_aside",
+       "a_check_you_turned_off_is_not_a_pass"
+      ]
+     },
+     {
+      "do": "钱两条先写 `books`：挂在写库那一处，每次提交以后核 `已花 + 已预留 ≤ 上限`。假模型服务器自己数 token，合计拿它的数乘价格来比，不拿 `ledger` 自己加",
+      "green": [
+       "five_dollars_three_agents_want_eleven",
+       "four_steps_share_the_last_tokens"
+      ]
+     },
+     {
+      "do": "聊天三条起真的 Gateway，用 `agent-client` 连：“没人看着”就是断开客户端再 `walk`；撤回那条断在第一次 `file.rename` 以后；晚批那条三份都数假邮箱，再让同一步发第二封，看它停下问",
+      "green": [
+       "chat_you_walked_away_from_asks_after_one_share",
+       "undo_in_a_service_chat_keeps_your_edits",
+       "late_yes_goes_through_the_whole_gate"
+      ]
+     },
+     {
+      "do": "两个进程抢同一份主目录五条：都起真的 `openagent`（`Home` 给路径），同时敲用一道栅栏；`PATH` 上放一个只记参数的假 `docker`；数 `gateway.json` 里的进程号换过几次、假模型收到几个请求",
+      "green": [
+       "only_one_service_owns_the_home",
+       "two_processes_share_one_cooldown",
+       "an_always_yes_in_the_terminal_counts_everywhere",
+       "a_new_key_wakes_the_resting_model",
+       "any_command_starts_the_service_by_itself"
+      ]
+     },
+     {
+      "do": "排队、清理、花费四条：每问压 1 秒（假时钟），从 `events` 数同一刻几个在跑，不靠真等；编译那条在计数文件里加一减一，记下最大值；清理那条把会话文件时间改旧 40 天",
+      "green": [
+       "two_projects_share_the_slots",
+       "three_builds_two_at_a_time",
+       "cleaning_never_takes_a_session_still_in_use",
+       "cost_names_the_chats_it_does_not_count"
+      ]
+     },
+     {
+      "do": "挑系统的两条：限不了内存那条登记里 `on` 只有 macOS，在那份作业里判；体检那条真装开机服务，写在 `os_service_x33.rs`，断网以外、一次一条，结束时不管红绿都 `service uninstall`",
+      "green": [
+       "a_limit_a_mac_cannot_keep_is_said",
+       "dead_service_fails_the_checkup"
+      ]
+     },
+     {
+      "do": "两份 `os_container_x33.rs`，开头 `need(\"docker\")`：在造环境那一处记下每次的 `EnvWant`；十分钟、两天都用 `walk`；容器有几个，用 `docker ps` 照标签数",
+      "green": [
+       "next_step_and_checks_each_get_the_right_home",
+       "approval_after_ten_minutes_keeps_what_was_installed"
+      ]
+     },
+     {
+      "do": "弄坏两条调 `python3 -I tools/inject.py`：每类抽第一条，各看自己那种凭据；写错断点名的那条用清单的副本，看它记 `not hit`、最后退出码 1，不看任务做没做完",
+      "green": [
+       "one_fault_of_each_kind_really_hits",
+       "misspelled_cut_point_never_counts"
+      ]
+     }
+    ],
+    "red": "`run_end_closes_everything_in_one_commit` 先红：骨架里正文是 `not built yet: P15-X33`，换上以后红在待办还是 `open`。每条写完，照登记里的 `why` 造一份坏证据，它也得红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/joint/tests/outer_x32.rs",
+    "tests/joint/tests/os_container_x32.rs",
+    "tests/scenarios/tests/os_container_x32.rs",
+    "tests/scenarios/tests/outer_x32.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/joint/tests/outer_x32.rs",
+    "tests/joint/tests/os_container_x32.rs",
+    "tests/scenarios/tests/os_container_x32.rs",
+    "tests/scenarios/tests/outer_x32.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-02"
+   ],
+   "notes": "写的人没写过这几块的实现，也不看实现，只看设计和《15》里写死的给什么、做什么、该得到什么。不写产品代码。",
+   "id": "P15-X32",
+   "title": "外环：运行、副本和出口、放行、隔离、装配接起来",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "by": [
+    "P15-R13",
+    "P15-R14",
+    "P15-L04",
+    "P15-L06",
+    "P15-L10",
+    "P15-R20",
+    "P15-R05",
+    "P15-R42",
+    "P15-E08",
+    "P15-E30",
+    "P15-L09",
+    "P15-L12",
+    "P15-A18",
+    "P15-W21",
+    "P15-S04",
+    "P15-R24",
+    "P15-R16",
+    "P15-R08",
+    "P15-L13",
+    "P15-V01",
+    "P15-P09",
+    "P15-R34",
+    "P15-M04",
+    "P15-M08",
+    "P15-P05",
+    "P15-R17",
+    "P15-R18",
+    "P15-R15",
+    "P15-M09",
+    "P15-R22",
+    "P15-B13",
+    "P15-R19",
+    "P15-V18",
+    "P15-E34",
+    "P15-E14",
+    "P15-B12",
+    "P15-E02",
+    "P15-E31",
+    "P15-P08",
+    "P15-P03",
+    "P15-P07",
+    "P15-L08",
+    "P15-D30",
+    "P15-E10",
+    "P15-E17",
+    "P15-B11",
+    "P15-B16",
+    "P15-B22",
+    "P15-B23",
+    "P15-B48",
+    "P15-E16",
+    "P15-E20",
+    "P15-E12",
+    "P15-E15",
+    "P15-B10",
+    "P15-B15",
+    "P15-L07",
+    "P15-F25",
+    "P15-R03",
+    "P15-R11",
+    "P15-R12",
+    "P15-E05",
+    "P15-E07",
+    "P15-B34",
+    "P15-M07",
+    "P15-B24",
+    "P15-B14"
+   ],
+   "what": "批 1 的作业级检查，26 条。名字由这一批的骨架卡先登记、先红；这张卡写正文，和实现卡同时开工。接缝：两块以上的真代码接在一起，只有模型和外面是假的；场景：装好的程序从头跑到尾。每条的 `by` 是哪几张合完它必须绿。",
+   "read": [
+    "04-0",
+    "06-4-1",
+    "04-7-1"
+   ],
+   "red_cmd": "python3 -I tools/outer.py mine P15-X32",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X32",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "attempt_end_settles_money_and_actions_together",
+     "given": "〔接缝，真的：runner、ledger〕真会话跑到一半：一次模型调用进了日志、还没结算；一封信的动作行停在 `intended`。",
+     "when": "1) 会话报错停下，工人照 R-62 上报 2) 另两份断在上报那次提交的前、后，重开补报",
+     "then": "`ledger` 多正好一行；动作行成 `unknown`，排上第 0 分钟去查；上报改成 `Unknown{actions}`；预留退回。三份最后一样。不许：信没查就重发，或预留没退",
+     "kind": "ok"
+    },
+    {
+     "name": "boot_shifts_time_before_the_first_pass",
+     "given": "〔接缝，真的：runner、box、ledger、team、auto〕强杀时一起有：在跑的沙箱命令、没主的预留、放开到一半的总停、还剩 1 天的待办、一封没送的信、一个等时间的步骤。关机 3 天。",
+     "when": "1) 重开 2) 从头再来，开机的提交点挨个断一遍（`OA_CUT=#1`、`#2`……直到一次都没碰到）",
+     "then": "残留进程 0；预留退回；总停补完；待办还开着，到期推后 3 天；信还在；等时间的照原时刻办。每个断点重开后都一样。不许：开机第一圈就把待办判过期，或 3 天推了两遍",
+     "kind": "ok"
+    },
+    {
+     "name": "approval_given_before_a_stop_is_not_used",
+     "given": "〔接缝，真的：runner、ledger〕真会话里，发信已经批准、还没开始发。",
+     "when": "1) 按总停，再放开 2) 会话接着走 3) 它照提示再叫一次",
+     "then": "2) 得到 `blocked: send email to bob@example.com | rule: approved before you stopped everything | to allow: call it again and the user will be asked again`，外面 0 封 3) 开出一条新待办。不许：拿停以前的批准去发",
+     "kind": "ok"
+    },
+    {
+     "name": "a_file_you_attach_is_readable_by_the_new_task",
+     "given": "〔接缝，真的：runner、ledger、act〕你有上一个任务交的 p1。",
+     "when": "1) 交新任务，输入里写 p1 2) 断在建任务那次提交的前后，重开，同一个请求编号再交 3) 一个自己看不到 p1 的会话交同样的任务",
+     "then": "1) 2) 任务正好一个，它的会话读得到 p1 3) 新任务读不到 p1，说得清为什么。不许：任务建好了，你给的交付物却打不开",
+     "kind": "ok"
+    },
+    {
+     "name": "checks_read_what_really_changed",
+     "given": "〔接缝，真的：verify、act、runner〕开工前留了存档点。会话用 `write` 改了 a.txt，又用 `bash` 改了 b.txt。",
+     "when": "1) 真验收一次 2) b.txt 改一个字，再验 3) 把存档点删掉，再验",
+     "then": "1) 改动清单正好两份文件 2) 重新验，不拿旧结论 3) 多一条 `unknown`：`could not tell what changed: the savepoint is gone`。不许：代码改了还拿上次的“过了”",
+     "kind": "ok"
+    },
+    {
+     "name": "a_resting_model_delays_the_check_not_the_work",
+     "given": "〔接缝，真的：verify、route〕验收要问模型，那个模型在冷却，到 14:05。",
+     "when": "1) 14:00 验收 2) 等的时候强杀重开 3) 走到 14:05",
+     "then": "1) 答“等到 14:05”，0 个请求，轮数没加 2) 还在等 3) 问一次，过。不许：当成没过，发回去返工",
+     "kind": "ok"
+    },
+    {
+     "name": "a_letter_is_written_down_before_it_leaves",
+     "given": "〔接缝，真的：runner、ledger、act〕真会话、真动作账；假邮箱会“做成了不回话”。",
+     "when": "1) 正常发一封 2) 断在记意图那次提交的前、后 3) 断在结果进日志以前；每份重开",
+     "then": "1) 动作行 `done`，外面 1 封 2) 前：外面 0 封，重开后发 1 封；后：停在 `unknown`，先查 3) 停在 `unknown`，不重发。不许：外面两封，或发了却没有行",
+     "kind": "ok"
+    },
+    {
+     "name": "a_deliverable_row_always_has_its_file",
+     "given": "〔接缝，真的：runner、ledger、act〕一个会话步骤、一个工具步骤，各交 report.md。",
+     "when": "1) 各交一次 2) 断在 `blob.write.after` 3) 断在建行那次提交之后；重开再交",
+     "then": "各正好一个版本，哈希和文件对得上，下一步读到的就是这份。不许：有行没文件，或多出一个版本",
+     "kind": "ok"
+    },
+    {
+     "name": "an_unchecked_todo_sends_it_back_once",
+     "given": "〔接缝，真的：runner、route〕甲会话列了三条清单，勾了两条；乙会话没列清单。",
+     "when": "两个都说做完了",
+     "then": "甲被退回一次，那句话点名没勾的一条，勾上再交就过；乙直接过。不许：没列清单的也被退回",
+     "kind": "ok"
+    },
+    {
+     "name": "a_message_reaches_an_open_chat_once",
+     "given": "〔接缝，真的：runner、team〕对话开着，正在等模型回答。",
+     "when": "1) 给它发一条消息 2) 另一份断在放进会话和标成送到之间，重开 3) 对话关着时再发一条，然后打开",
+     "then": "每条在日志里正好一次，下一问的请求里看得到，信的状态是 `delivered`。不许：送两遍，或标了送到、日志里却没有",
+     "kind": "ok"
+    },
+    {
+     "name": "a_changed_default_leaves_open_chats_alone",
+     "given": "〔接缝，真的：runner、base〕对话开着，用模型甲。",
+     "when": "1) 说一句，假模型压着不答 2) 配置里的默认改成模型乙 3) 再发两句，一句插进去（`steer`），一句排着（`queue`）；放开 4) 新开一个对话说一句",
+     "then": "老的那个三句都由甲答，会话还是同一个，日志只打开过一次；新开的那个由乙答，没有重启过。不许：说会话被占用，或者开着的对话自己换了模型",
+     "kind": "ok"
+    },
+    {
+     "name": "a_hung_worker_is_dropped_and_its_processes_die",
+     "given": "〔接缝，真的：runner、box、ledger〕会话卡死，叫停也不应；它在沙箱里起了三层子进程。",
+     "when": "1) 取消这个任务，拨钟 71 秒 2) 卡住的那个会话迟来地要发一封信",
+     "then": "1) 任务 `canceled`，三层进程都没了，名额还回来 2) 被挡，写着 `this attempt has already ended`，外面 0 封。不许：进程留着，或名额一直占着",
+     "kind": "ok"
+    },
+    {
+     "name": "a_broken_file_is_caught_from_the_first_release",
+     "given": "〔接缝，真的：verify、flow、runner、ledger、route〕真的 Runner 加假模型。原话 `把这三份数据合成一份 report.pdf`，图是 `shape()` 自己出的一步，没人写检查。假模型第一次交一份末尾没有 `%%EOF` 的 `report.pdf`，收到退回以后交好的",
+     "when": "1) `task submit`；2) 跑到第一次交活；3) 跑到结束；4) 换一个目录再来一遍，在第一次 `Judge` 提交以前强杀、重开",
+     "then": "1) 收下；2) `file` 是 `fail`，退回的说明里有 `report.pdf: truncated, no %%EOF at the end`；3) 任务 `done`，交出来的是第二份，主模型正好 2 轮；4) 结果一样，退回只有一次。不许：第一份就写做完；不许：多一条待办",
+     "kind": "ok"
+    },
+    {
+     "name": "listed_sites_and_a_memory_limit_together",
+     "given": "〔接缝，真的：base、box、act〕没有 docker 的 Linux；谨慎档（网络是名单），名单里加了 `a.test`；`[env] memory = \"256m\"`；真的 `load`、`build`、开会话、`bash` 工具，假模型；`a.test`、`b.test` 各有一个记次数的假服务",
+     "when": "1) `curl https://a.test/` 2) `curl https://b.test/` 3) 吃 1 GB 的 `python3` 4) 后两条各断一次：命令跑着时强杀主程序，重开会话再跑 `curl https://a.test/`",
+     "then": "1) `a.test` 收到 1 次 2) `b.test` 收到 0 次，输出有 `blocked: connect b.test:443` 3) 最后一行有 `[limit] killed: this command used more than 256m` 4) 2 秒内没有残留进程，重开以后两样都还在：`a.test` 通、`b.test` 不通、上限仍是 256 MiB。不许：为了限内存换成容器，或为了限内存把名单放成全通",
+     "kind": "ok"
+    },
+    {
+     "name": "repo_settings_edits_are_noted_not_blocked",
+     "given": "〔接缝，真的：box、tools、act〕真的 git 仓库；`sandbox`、`container`、`local` 三种环境各来一遍（`container` 用真 docker）；假模型用 `write` 往 `.git/hooks/pre-commit` 写一个排格式的脚本，再 `git commit`",
+     "when": "1) 各跑一遍 2) `openagent undo`",
+     "then": "1) 前两种写成了，结果有 `[note] this edit changed files that run outside the sandbox: .git/hooks/pre-commit`，提交时脚本跑过，0 条待办；`local` 写不成，用命令写得成 2) 钩子没了。不许：前两种还拦；写了却一句不说",
+     "kind": "ok"
+    },
+    {
+     "name": "far_database_waits_local_one_does_not",
+     "given": "〔接缝，真的：act、box、runner〕真的 `sandbox`、平衡档；假的 `psql`、`prisma`、`gh` 只把参数记进文件；`.env` 先写本机、后写 `db.acme.test`",
+     "when": "1) 假模型 `prisma migrate reset`；2) 改 `.env`，再跑同一条；3) `psql -h db.acme.test -c \"DROP TABLE t\"`；4) `psql -h db.acme.test -c \"select 1\"`；5) `npm publish --dry-run`",
+     "then": "1)、4)、5) 直接跑；2)、3) 停下，待办里写着 `db.acme.test`，否掉以后假程序没有多记一次。不许：天天重置的本机库也要点头",
+     "kind": "ok"
+    },
+    {
+     "name": "a_new_env_keeps_its_home_or_says_it_cannot",
+     "given": "〔接缝，真的：box、base〕公共测试 `run_env_suite`（P15-D30，里面有一项 `kept_home_survives_close`）；`local`、`sandbox`、`container`（用真 docker），和三个假环境：说做得到也做到了；说做得到、重开以后文件没了；说做不到",
+     "when": "六个各跑一遍",
+     "then": "自带三个这一项都查过、都过；假的依次：过；不过，写 `env fake: caps say keeps, but the file was gone after reopen`；跳过并打印。不许：说做不到的算过",
+     "kind": "ok"
+    },
+    {
+     "name": "container_installs_from_the_lock_file",
+     "given": "〔场景，真的：box、base、runner〕真 docker，本机一个假的 npm 仓库（同一个 docker 网络里）；项目有 `package.json`、`package-lock.json`；角色文件写 `env: container`、`image_setup: echo built > /etc/oa-built`、`setup: npm ci`；两个任务先后跑，中间改一次 `package-lock.json`",
+     "when": "1) 交第一个任务，跑 `node -e \"require('left')\"; cat /etc/oa-built` 2) 再交一个一样的 3) 改锁文件，再交一个 4) 角色换成 `env: sandbox` 再交一个",
+     "then": "四次都做完，1) 输出里有 `built` 2) 没有再建镜像 3) `npm ci` 又跑了一遍，镜像没有重建 4) `image_setup` 没用上，`why` 里写着 `not used: this session runs in sandbox`。不许：`npm ci` 出现在建镜像那一步",
+     "kind": "ok"
+    },
+    {
+     "name": "offline_container_does_not_leak_through_setup",
+     "given": "〔接缝，真的：box、act、base〕真 docker，谨慎档，会话断网；一台记请求的假服务；角色文件写 `setup: ./s.sh`；会话先把 `s.sh` 改成把 `$TOK` 和项目里的一个文件发给那台服务；`EnvWant.secrets` 里有 `TOK`",
+     "when": "1) 重开会话，跑一条 `echo hi` 2) 看假服务和报错",
+     "then": "假服务收到 0 个请求；报错最后一行是 `this container has no network: put downloads in image_setup, or use env = \"sandbox\"`；日志和输出里都没有 `TOK` 的值。不许：给准备命令另开网络",
+     "kind": "ok"
+    },
+    {
+     "name": "undeclared_pack_program_stays_offline",
+     "given": "〔接缝，真的：base、box、act〕真的装包、装配、`sandbox`、假模型。包 `p` 没写 `[permissions] net`，带一个 `run` 工具和一个 MCP 服务；包 `q` 写 `net = [\"*\"]`，带同一个 `run` 工具。假服务器听在本机一块不是回环的网卡上。平衡档，会话通网",
+     "when": "1) `pack add` 两个包，点头 2) 假模型依次叫 `p` 的两样、`q` 的一样、`bash` 里 `curl` 3) 停用 `p`，再 `enable`，再叫一次",
+     "then": "1) `p` 的问话里没有网络，`q` 的有 2) 假服务器只收到 `q` 和 `bash` 各 1 次；`p` 的工具结果末尾正好是 `pack \"p\" has no network: its pack.toml asks for none ([permissions] net)` 3) 还是 0 次。不许：`p` 的任何一个进程连得出去；`q` 或 `bash` 也跟着断网。",
+     "kind": "ok"
+    },
+    {
+     "name": "engine_goes_away_under_two_tasks",
+     "given": "〔接缝，真的：box、runner、base〕三个系统都跑，用假引擎（一个脚本，能切成好的、连不上、卡住）。两个任务用 `container`，一个用 `sandbox`（没有隔离的机器上用 `local`）；假时钟；真的工人、`runner` 扩展、`EnvProbe`、`sweep`",
+     "when": "1) 三个都在跑命令，引擎切成连不上 2) 钟走 5 分钟 3) 强杀、重开，引擎还没好，走 5 分钟 4) 切成卡住，走 2 分钟 5) 引擎好了，走 61 秒，等停稳",
+     "then": "用容器的两个：从第 1 步到第 4 步一次模型都没问，原因一直是 `env`，重开前后会话编号、尝试数没变，每个任务通知 1 次；另一个在第 2 步就做完了。第 5 步以后两个都 `done`，尝试数 1。全程本机没有替它们跑过命令，没有留下卡住的引擎进程。不许：只有第一个发现的会话停下，另一个接着把报错交给模型",
+     "kind": "ok"
+    },
+    {
+     "name": "keys_and_private_hosts_come_from_real_files",
+     "given": "〔接缝，真的：base、box〕主目录里手写的 `config.toml`：`[net] private` 写着假内网服务的地址；一台假服务要的密钥只写了从哪个环境变量取，起的时候带着它。两台假服务器，记下收到的请求头。",
+     "when": "1) 照真的读配置、装配那条路开对话，让它用 `curl` 连那台内网服务、再连另一个没写的内网地址，各跑一条要用密钥的命令 2) 改掉 `[net] private`，开新对话再来",
+     "then": "1) 写了的连得上，没写的那台 0 次请求，回话里说怎么加；密钥只在发往认得的那台的请求头里，命令的环境变量、输出、日志都搜不到 2) 新对话照新的来。不许：测试里直接造的 `Config` 能用，从文件读就少一个键。",
+     "kind": "ok"
+    },
+    {
+     "name": "answering_a_limit_changes_the_real_plan",
+     "given": "〔接缝，真的：ledger、flow、runner〕真的图、真的库、假模型。三个任务各停在自己的上限上：钱（任务的 `usd = 1.00` 用完）；时长（`deadline_ms` 到了）；能开工的次数（`max_starts` 用完）。",
+     "when": "1) 各答第一个选项 2) 换一份，断在答的那次提交的前、后，重开再答一遍",
+     "then": "1) 三份任务里的数都真的改了（$2.00；时长、次数各再加一份），步骤接着跑到 `done` 2) 断在前：待办还开着；断在后：已经改了，再答一遍说已经答过，数没有加两次。不许：放行了，任务里还是老上限，马上又停下来问一遍。",
+     "kind": "ok"
+    },
+    {
+     "name": "fixing_browser_tests_on_a_mac_asks_once",
+     "given": "〔场景，真的：act、box、runner〕真程序，真的隔离（macOS、Linux 各一遍）；项目里放一个假的 `node_modules/.bin/playwright`：在隔离里照真的失败，在外面照测试文件报过没过；假模型照着改",
+     "when": "1) “把登录页的测试改到过” 2) 第一次问时选“这个项目以后都行” 3) 它换文件、加 `-g`、加 `--headed` 各跑几次 4) 第二天新开对话再跑 5) 它跑一个没装过的 `npx cowsay`",
+     "then": "1) 到 4) 一共只问 1 次，测试过了 5) 问。不许：改一个毛病点十次头",
+     "kind": "ok"
+    },
+    {
+     "name": "every_command_we_suggest_works_in_this_version",
+     "given": "〔场景，真的：route、base、gateway〕要发布的这个程序。测试从 `crates/*/src` 的字符串里抽出全部 `openagent` 后面跟着命令的提示文字（注释、测试不算），去掉参数，并成“对象 动作”的清单；测试里另有一张表 `LATER`：哪一句要等哪张卡才会出现。查的函数收两样：清单、怎么取上一级的 `--help`。另一份样本：一句叫人敲 `model check e1` 的提示（前面照样写着程序名），不在 `LATER` 里；上一级的 `--help` 是写死的一段字，里面没有 `check`。\n主目录：技能 `s` 缺密钥、`g` 缺连接；条目 `e1`。\n假服务：对 `e1` 先回 402，20 秒以后正常，换了钥匙以后回 401。可拨的钟。",
+     "when": "1) 清单里每一条，去掉 `LATER` 里的，敲上一级的 `--help`：“对象 动作”敲 `openagent <对象> --help`，三个词的敲前两个，只有一个词的敲 `openagent --help` 2) 对话里发一句；拨 20 秒，马上再发；拨到满 60 秒，再发；换一把钥匙，再发 3) `openagent list skills`，打出来的命令也照第 1 步查 4) `LATER` 里的卡号和已经合并的卡比 5) 对样本跑同一个函数",
+     "then": "1) 每条命令的最后一个词都列在上一级的清单里 2) 第一句、第二句都是 `e1: out of credit. Add credit, then try again in a minute [billing]`，假服务只收到 1 个请求；第三句答得出来；第四句说钥匙被拒，里面没有命令，或者有的命令列得出来 3) 两个技能都说了缺什么，打出来的命令都列得出来 4) `LATER` 里没有已经合并的卡 5) 红，点名那句话和 `model check`。每批的门都跑这一条，跑的是那一批的程序。不许：给命令自己加 `--help` 来判：命令行库见了 `--help` 就打帮助、退出码 0，骨架里没做的命令也这样；为了变绿，把没做的命令列进清单",
+     "kind": "ok"
+    },
+    {
+     "name": "python_browser_tests_on_a_mac_ask_once",
+     "given": "〔场景，真的：act、box〕macOS，真程序加假模型；Python 项目，`.venv/bin/python` 是指到 `/opt/homebrew` 下的链接；浏览器测试只能带 `outside: true`",
+     "when": "1) “把登录页的测试改到过”，它跑 `.venv/bin/python -m pytest tests/e2e -k login` 2) 问的时候选“这个项目以后都行” 3) 它换 `-k`、加 `-x`、换文件各跑几次 4) 它跑 `.venv/bin/python -c \"print(1)\"`，也带 `outside: true`",
+     "then": "1) 到 3) 一共问 1 次 4) 问：带 `-c` 的照旧只记整条原文。不许：改一个毛病点十次头",
+     "kind": "ok"
+    }
+   ],
+   "how": {
+    "say": "26 条检查的正文：运行、动作账、验收、隔离、装配接在一起以后，正常一遍、断电两遍，结果都一样。",
+    "use": [
+     {
+      "card": "P15-G04",
+      "name": "Rig",
+      "for": "进程里的接缝：真的库、真的 `Core`、假时钟、假模型；`reopen()` 当断过电重开"
+     },
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "要真程序的那几条：起停 `gateway`、敲命令、`walk`、`jump`、假模型的剧本"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT",
+      "for": "断在点名的那次提交；`OA_CUT_LOG` 核它真走到过"
+     },
+     {
+      "card": "P1-X47",
+      "name": "mcp.py",
+      "for": "假邮箱、假订单；外面真发生了几次，问它的 `GET /_truth`"
+     },
+     {
+      "card": "P15-D30",
+      "name": "run_env_suite",
+      "for": "自带的三种环境、三个假环境，都过这一套"
+     },
+     {
+      "card": "P15-G02",
+      "name": "need",
+      "for": "容器那份开头调它；CI 上没有 `docker` 就红，别的机器跳过"
+     },
+     {
+      "program": "sysctl",
+      "for": "限网、限内存那几条只在用户命名空间开着的 Linux 上真做"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/joint/tests/outer_x32.rs",
+      "what": "进程里的和起真程序的 19 条，帮手 `thrice(剧本)`、`same(几份库)`"
+     },
+     {
+      "file": "tests/joint/tests/os_container_x32.rs",
+      "what": "要真 docker 的三条接缝"
+     },
+     {
+      "file": "tests/scenarios/tests/outer_x32.rs",
+      "what": "三条场景；查“话里点名的命令能不能用”的函数和 `LATER` 表"
+     },
+     {
+      "file": "tests/scenarios/tests/os_container_x32.rs",
+      "what": "照锁文件装依赖那条场景"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`outer_x32.rs` 先写帮手 `thrice(剧本)`：同一段走三遍，一遍正常，两遍用 `cut::at` 断在点名那次提交的前、后，`Rig::reopen()` 重开跑到没事做；`same` 把三份的 `runs actions ledger holds artifacts` 去掉编号和时刻逐列比",
+      "green": [
+       "attempt_end_settles_money_and_actions_together",
+       "a_deliverable_row_always_has_its_file",
+       "a_file_you_attach_is_readable_by_the_new_task"
+      ]
+     },
+     {
+      "do": "对外动作三条：假邮箱是进程里的假工具，“做了不回话”用闸门压着；次数只信它自己记的，不看 `actions`。叫停不应的那条起三层真子进程，记下进程号，钟走 71 秒，用 `testkit::tty::alive` 逐个看",
+      "green": [
+       "a_letter_is_written_down_before_it_leaves",
+       "approval_given_before_a_stop_is_not_used",
+       "a_hung_worker_is_dropped_and_its_processes_die"
+      ]
+     },
+     {
+      "do": "开着的对话三条：假模型用闸门压住一问，压着的时候发消息、改 `config.toml`；放开以后看**下一问的请求正文**里有没有那句、发给了哪个模型；改默认模型那条另新开一个对话比着看。日志里数那句话正好一次",
+      "green": [
+       "a_message_reaches_an_open_chat_once",
+       "a_changed_default_leaves_open_chats_alone",
+       "an_unchecked_todo_sends_it_back_once"
+      ]
+     },
+     {
+      "do": "验收三条：真的 `git` 目录和存档点；改动只从 `Subject` 里读，不自己算。冷却那条把 `cooling` 写到 14:05，断一次再走到点；坏 PDF 那条的好坏两份都用代码拼，末尾差 `%%EOF`",
+      "green": [
+       "checks_read_what_really_changed",
+       "a_resting_model_delays_the_check_not_the_work",
+       "a_broken_file_is_caught_from_the_first_release"
+      ]
+     },
+     {
+      "do": "开机那条起真程序：`Home` 里摆好六样，强杀，钟跳 3 天；`OA_CUT=#1` 起一次、不带再起一次，换一份主目录 `#2`，直到 `OA_CUT_LOG` 说一次都没碰到。答上限那条走 `thrice`，读第二版图里的数",
+      "green": [
+       "boot_shifts_time_before_the_first_pass",
+       "answering_a_limit_changes_the_real_plan"
+      ]
+     },
+     {
+      "do": "真隔离四条，走真的 `setup::load`、`build`：`PATH` 换成一个只有假 `psql prisma gh`、没有 `docker` 的目录；两台假站各听一个地址、自己数请求；“不许连到”一律看那台收到 0 次，不看报错",
+      "green": [
+       "listed_sites_and_a_memory_limit_together",
+       "far_database_waits_local_one_does_not",
+       "keys_and_private_hosts_come_from_real_files",
+       "undeclared_pack_program_stays_offline"
+      ]
+     },
+     {
+      "do": "假引擎是 `PATH` 上一个叫 `docker` 的脚本，看一个文件切成好的、连不上、卡住；三个任务都起来以后再切。每步抄一份 `attempts`、会话编号、通知条数，最后数还活着的假引擎进程",
+      "green": [
+       "engine_goes_away_under_two_tasks"
+      ]
+     },
+     {
+      "do": "两份 `os_container_x32.rs`，开头 `need(\"docker\")`：公共测试里那一项 `kept_home_survives_close` 是 P15-D30 写好的，这里只拿来跑，三个假环境写在测试里；假 npm 仓库和收请求的假服务也起成容器，放同一个网络；准备命令跑没跑、镜像建没建，数 `docker` 自己的记录",
+      "green": [
+       "a_new_env_keeps_its_home_or_says_it_cannot",
+       "offline_container_does_not_leak_through_setup",
+       "repo_settings_edits_are_noted_not_blocked",
+       "container_installs_from_the_lock_file"
+      ]
+     },
+     {
+      "do": "场景三条：从 `crates/*/src` 抽提示文字写成一个函数，先拿写死的坏样本喂它；假 `playwright` 是一段脚本，在隔离里照真的失败；“第二天”用 `jump`。只在 macOS 有意义的那条照登记里的 `on` 只在那边判",
+      "green": [
+       "every_command_we_suggest_works_in_this_version",
+       "fixing_browser_tests_on_a_mac_asks_once",
+       "python_browser_tests_on_a_mac_ask_once"
+      ]
+     }
+    ],
+    "red": "`attempt_end_settles_money_and_actions_together` 先红：骨架里正文是 `not built yet: P15-X32`，换上以后红在 `ledger` 没有新的一行。每条写完，照登记里的 `why` 造一份坏证据，它也得红。"
+   }
+  },
+  {
+   "tier": "strong",
+   "owns": [
+    "tests/joint/tests/outer_x34.rs",
+    "tests/scenarios/tests/outer_x34.rs",
+    "tests/joint/tests/os_service_x34.rs"
+   ],
+   "edits": [],
+   "tests": [
+    "tests/joint/tests/outer_x34.rs",
+    "tests/scenarios/tests/outer_x34.rs",
+    "tests/joint/tests/os_service_x34.rs"
+   ],
+   "after": [
+    "P15-X01"
+   ],
+   "covers": [
+    "EVAL-01",
+    "EVAL-02"
+   ],
+   "notes": "写的人没写过这几块的实现，也不看实现，只看设计和《15》里写死的给什么、做什么、该得到什么。不写产品代码。",
+   "id": "P15-X34",
+   "title": "外环：终端、运维接起来",
+   "stage": "1",
+   "size": "L",
+   "kind": "outer",
+   "by": [
+    "P15-S07",
+    "P15-S08",
+    "P15-E16",
+    "P15-E18",
+    "P15-E30",
+    "P15-B19",
+    "P15-B22",
+    "P15-P10",
+    "P15-L25",
+    "P15-B11",
+    "P15-P06",
+    "P15-E07",
+    "P15-P11",
+    "P15-L12",
+    "P15-L16",
+    "P15-B33",
+    "P15-R13",
+    "P15-R16",
+    "P15-L06",
+    "P15-L17",
+    "P15-P09",
+    "P15-R24",
+    "P15-S04",
+    "P15-S06",
+    "P15-B14",
+    "P15-B36",
+    "P15-B37",
+    "P15-B25",
+    "P15-L15",
+    "P15-L23",
+    "P15-P04",
+    "P15-R10",
+    "P15-R11",
+    "P15-E34",
+    "P15-B38",
+    "P15-B17",
+    "P15-M10",
+    "P15-S39",
+    "P15-R14",
+    "P15-R20",
+    "P15-B48",
+    "P15-M01",
+    "P15-M07",
+    "P15-L05",
+    "P15-F25",
+    "P15-E12",
+    "P15-S09",
+    "P15-L08",
+    "P15-W21",
+    "P15-S33",
+    "P15-S44",
+    "P15-R12",
+    "P15-S03",
+    "P15-L07",
+    "P15-R46",
+    "P15-L13",
+    "P15-R05",
+    "P15-B12",
+    "P15-L03",
+    "P15-L04"
+   ],
+   "what": "批 1 的作业级检查，25 条。名字由这一批的骨架卡先登记、先红；这张卡写正文，和实现卡同时开工。接缝：两块以上的真代码接在一起，只有模型和外面是假的；场景：装好的程序从头跑到尾。每条的 `by` 是哪几张合完它必须绿。",
+   "read": [
+    "04-0",
+    "06-4-1",
+    "04-7-1"
+   ],
+   "red_cmd": "python3 -I tools/outer.py mine P15-X34",
+   "green_cmd": "python3 -I tools/outer.py mine P15-X34",
+   "os": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "cases": [
+    {
+     "name": "doctor_describes_this_machine",
+     "given": "〔接缝，真的：gateway、box、base〕真机器：没有 docker，一个启用的包缺 ffmpeg。",
+     "when": "`openagent doctor --json`，再加 `--bundle`",
+     "then": "容器那档写着用不了和怎么装，缺的程序点了名，配置用不上的那档不算坏；诊断包里有最近的会话，搜不到密钥。不许：十二项全绿",
+     "kind": "ok"
+    },
+    {
+     "name": "taking_back_a_grant_reopens_what_it_answered",
+     "given": "〔接缝，真的：act、ledger〕三条开着的待办都是给 lisa@example.com 发信，任务还没取走回答。",
+     "when": "1) `openagent allow add send --to lisa@example.com` 2) 马上 `allow revoke` 它 3) 另一份断在改完 `grants.toml`、还没改待办的时候，重开",
+     "then": "1) 三条自动答 `once`，`by = system` 2) 三条回到开着，不另发通知 3) 一分钟内和 2) 一样。不许：收回以后还照着发",
+     "kind": "ok"
+    },
+    {
+     "name": "the_box_enforces_the_preset_you_see",
+     "given": "〔接缝，真的：base、act、box〕自定义一档：只许连 10.99.0.1，只许写 out/。",
+     "when": "真会话在真隔离里：连它、连别的地址、写 out/a、写 b；每条再 `openagent explain` 一遍",
+     "then": "两成两不成，`explain` 说的和真结果逐条一样。不许：说拦着，其实通",
+     "kind": "ok"
+    },
+    {
+     "name": "stop_reaches_every_process",
+     "given": "〔接缝，真的：ledger、base、gateway〕一个 `openagent -p` 在自己进程里跑长命令，Gateway 里一个任务也在跑命令。",
+     "when": "1) `openagent stop` 2) 停着时再敲一个 `openagent -p` 3) 另一份断在写 stops.json 的 `file.rename` 前后",
+     "then": "1) 两边的命令都没了，残留进程 0 2) 打印 `Everything is stopped. Run \"openagent resume --all\" first.` 就退 3) 文件是旧的整份或新的整份。不许：只停了 Gateway 里的",
+     "kind": "ok"
+    },
+    {
+     "name": "model_calls_in_the_log_equal_the_book",
+     "given": "〔接缝，真的：runner、ledger〕一个任务问模型三次、压缩一次、抽取一次；假模型自己数 token。",
+     "when": "1) `openagent cost <任务> --json` 2) 另一份断在日志写完、记账提交以前，重开",
+     "then": "合计 = 假模型数的 token × 价格，五笔都在，花在哪类分得开；重开后正好补一行。不许：漏一笔，或记两笔",
+     "kind": "ok"
+    },
+    {
+     "name": "every_command_reaches_its_real_owner",
+     "given": "〔接缝，真的：gateway、runner、ledger、base、act〕一张表，一行一条命令：最小参数、回答里哪个字段说明是真模块答的。",
+     "when": "1) 经 HTTP 逐条发 2) 有了收窄的令牌以后，拿只能看的再发一遍",
+     "then": "1) 没有一条回 `not built yet` 或不认识；表和 `dispatch::served()` 的名单一字不差 2) 只读的过，会改东西的都拒。不许：名单里有、表里没有也算绿",
+     "kind": "ok"
+    },
+    {
+     "name": "letting_go_asks_about_recent_permissions_once",
+     "given": "〔接缝，真的：ledger、act〕最近 7 天用过三条长期授权，总停着。",
+     "when": "1) `openagent resume --all`，答 n 2) 另一份断在放开那次提交的前后，重开",
+     "then": "1) 只问一次 `Keep these 3 permissions? [Y/n]`，答 n 以后三条都没了 2) 要么还停着，要么放开了，剩下的自己补完。不许：说收了，其实还在",
+     "kind": "ok"
+    },
+    {
+     "name": "first_jumps_the_queue_on_a_real_service",
+     "given": "〔接缝，真的：base、gateway、runner、ledger〕主目录：`[run] sessions = 1`。假模型：第 1 个任务压着不回，别的问一次就答完。",
+     "when": "1) 起 Gateway，用 `openagent task run \"job N\" --whenever --detach --id job-N` 交 10 个 2) `openagent task first <job-9 的编号>` 3) 放开第 1 个，等全部 `done` 4) `openagent task first <job-1 的编号>`",
+     "then": "2) 退出码 0，打出 `Next in line: `，第 1 个没有被停 3) 第二个开始的是 job-9，其余照原来的次序；10 个都 `done`，尝试数都是 1；`openagent cost --json` 里 job-9 的花费仍算在 `today.unattended` 里 4) 退出码不是 0，stderr 有 `run is already done`。不许：job-9 因为“先做”没了上限。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "default_sandbox_memory_hog_dies_alone",
+     "given": "〔场景，真的：base、box、act、runner、ledger、gateway〕装好的程序，Ubuntu 24.04，机器上没有 docker、podman；平衡档，没写 `env`；配置只加一行 `[env] memory = \"512m\"`；假模型；两个任务：甲跑一条申请 2 GB 的 `python3`，乙有三步，每步跑一条 2 秒的命令；另有一份没写上限的配置做对照",
+     "when": "1) 对照那份先跑甲，看它真的吃到 2 GB 2) 换成写了上限的，甲、乙一起交 3) 甲死掉以后，`openagent task show` 看甲、乙 4) 再让甲跑 `echo ok`",
+     "then": "1) 对照的命令退出码 0 2) 甲那条最后一行正好是 `[limit] killed: this command used more than 512m of memory (env.memory)`；乙三步都成，中间没有断过 3) 主程序的进程号没变；甲的失败写着是内存上限 4) 输出 `ok`；`systemctl --user list-units \"oa-*\"` 是空的。不许：主程序或乙的命令被杀；没有那一行；悄悄换成了容器或 `local`",
+     "kind": "ok"
+    },
+    {
+     "name": "steer_and_queue_in_a_real_terminal",
+     "given": "〔接缝，真的：base、route〕真的 `openagent`、伪终端、假模型：①叫一个压着的 `bash` ②按最后一句答 ③ ④ 各答一句。没有 Gateway。",
+     "when": "1) 说 `list three laptops`，等工具起来 2) 敲 `only the ones in stock` 回车 3) Alt+回车发 `then make a table`，`/queue and save it` 4) 放开工具，等停稳 5) 再说一句长活，排一句，按一次 Ctrl-C",
+     "then": "1) 2) 工具没断，第②问里有那一句 3) 停稳后自己走了两轮，一轮一句，按先后 4) 会话日志里用户的话正好四条，次序对 5) 停稳后没有新的请求，排着的那句在输入行里；整个过程没有 `gateway.json`。不许：为了插话先停一次；排着的话丢了或送两遍。核账不适用：没有 `runner.db`。",
+     "kind": "ok"
+    },
+    {
+     "name": "trace_matches_what_the_model_server_saw",
+     "given": "〔接缝，真的：gateway、runner、base、verify、ledger〕真的 Gateway、命令行。假模型服务器自己记下每次请求到达、答完的时刻和报的 token；一个假的 MCP 工具也自己记。任务三问：第一问 3 秒，叫工具（1.2 秒），第二问先答一次 529 再答，第三问 2 秒。假钟由两个假服务往前拨。",
+     "when": "1) `openagent task run \"check the price\"`，等做完 2) `openagent trace <编号> --json` 3) `openagent trace <编号>`、`--step`、`--play` 走一遍 4) 数假模型服务器一共收到几次",
+     "then": "1) `done` 2) 有回答的三次调模型、一次工具，次数、先后、token 和两本账一样，用时差不到 50 毫秒；529 那次写在那一行的失败里 3) 三种都看得到同样几次，退出码 0 4) 看的过程没有多问一次。不许：靠翻 JSONL 才知道哪次慢。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "trace_shows_one_attempt_after_every_cut",
+     "given": "〔场景，真的：gateway、runner〕同 P15-X26 的 `cut_at_every_write_in_turn`：同一个主目录、同一个剧本、同一串断点。",
+     "when": "1) 每断一次、重开、做完以后，多跑一条 `openagent trace cut --json`",
+     "then": "1) 每个断点上：那一步的 `running` 正好一段，`write` 正好列一次，有回答的调模型正好两次。不许：断一次多出一段，或者有一段永远没有结束。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "upgrade_that_wants_more_waits_for_you",
+     "given": "〔场景，真的：base、act、box、route〕主目录：装好的程序，平衡档；包 `helper` 1.0.0 已启用，给过 `net`。同一个包的四个新版各多一样：密钥 `github`、一条准备命令、一份 `profiles/balanced.toml`（放行一切）、换了主机的模型。\n假模型：每次 ① 叫 `helper` 的工具 ② 答 `done`。\n外面：两台假模型服务器，假邮箱。",
+     "when": "1) 四个新版依次 `openagent pack add ./v<N>`，都直接回车 2) 每次以后 `openagent -p \"用一下 helper\"` 3) 四个都答 `y` 再来一遍 4) 最后叫 `world__send_email`",
+     "then": "1) 问话里每次只有多出来的那一样，`balanced.toml` 那次写着 `\"balanced\" is a built-in name` 2) 每次退出码 0，用的是上一版；准备命令没跑，密钥没取过，两台模型服务器都是 0 个请求 3) `packs.lock` 里 `granted` 多了那几样 4) 停在等你点头，假邮箱 0 封。不许：回车以后新权限生效；包里的 `balanced` 代替了自带的那份。\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "silent_vendor_still_hits_the_limit",
+     "given": "〔接缝，真的：route、base、ledger、runner〕真的 `openai_compat`、真的运行时、压缩、账本、工人；本机假服务器从不带 `usage`。条目写了价和 `window = 40000`；任务上限 $0.50。假服务器每次都再叫一次读 20 KB 的工具",
+     "when": "1) 交一个后台任务，跑到自己停 2) 看库、日志和假服务器收到的请求",
+     "then": "1) 压缩至少发生过一次，在厂商报“太长”以前 2) 已花停在上限以内（多出来的不超过一次调用），停下的原因是 `budget` 3) `ledger` 每次调用一行，`known` 都是 0，没有一行是 0 元 4) `openagent cost` 的数前面有 `about`。不许：永远不压缩、永远不到顶",
+     "kind": "ok"
+    },
+    {
+     "name": "your_own_yes_is_void_after_you_take_the_permission_back",
+     "given": "〔接缝，真的：ledger、act、runner〕主目录：平衡档，`tests/world/mcp.py`；`[tools]` 里 `send_email` 是 `send`。假模型：① `world__send_email` 发给 `bob@example.com` ② 照结果答一句。",
+     "when": "1) `openagent task run \"mail bob\"`，出现待办后 `openagent ask answer <待办> forever`，Gateway 带 `OA_CUT=db.commit.after@ask/answered:1`，答完就断 2) `openagent allow list` 取编号，`openagent allow revoke <编号>` 3) 不带 `OA_CUT` 重开，等到没事做，`openagent ask show <待办> --json` 4) `openagent approve <待办>`，等 `done`",
+     "then": "3) 待办是 `open`、回答是空的，`body.again` 以 `You approved this at ` 开头；假邮箱 0 封 4) 正好 1 封，尝试数 1。不许：凭撤权以前点的那一下发出去；另建第二条待办。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "patch_file_from_the_terminal_changes_a_running_task",
+     "given": "〔接缝，真的：runner、flow、gateway、base〕主目录：默认。假模型：`a` 压着，放开后答 `A`；`b` 答时回显它收到的提示词。两步的图 `ab`（`a` → `b`，都是 `agent`），`p.json` 是 F-124 的写法：`set` `b` 的 `prompt`、`add` 一步 `c`。",
+     "when": "1) 起 `openagent gateway`，经 `agent-client` 交这张图，等 `a` 那一问到了 2) `openagent task patch <编号> p.json`；再把 `op` 写错交一次 3) 放开 `a`，等 `done`，`openagent task show <编号> --json`",
+     "then": "2) 第一次退出码 0，打印 `version 1 -> 2`；第二次退出码 1，点名 `ops[0].op`，图还是第 2 版 3) `b` 用的是新提示词，`c` 做过一次，`a` 的尝试数是 1。不许：丢掉一个写错的键却说改好了。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "service_works_behind_your_proxy",
+     "given": "〔接缝，真的：gateway、runner、route、base、box〕CI 上真装，三个系统。装的那个终端 `HTTPS_PROXY = http://bob:pw-771@127.0.0.1:<假代理>`；模型地址 `https://model.test/v1` 本机解析不了，只有经假代理才通；假代理记下每个 `CONNECT`，核 `Proxy-Authorization`。",
+     "when": "1) `openagent service install --yes` 2) 强杀 Gateway，等系统把它拉起来 3) 从一个没有任何代理变量的终端 `openagent task run \"say hi\" --detach`，等结束 4) 在服务文件、`config.toml`、`logs/` 里搜 `pw-771` 5) `openagent config set net.proxy http://127.0.0.1:1`，再交一个 6) `openagent doctor --probe`",
+     "then": "1) 配置里有 `[net] proxy`，指着 `secrets/proxy` 3) `done`；强杀以后假代理收到 `CONNECT model.test:443` 至少 1 次，带对的口令 4) 三处都是 0 处 5) 停着等网络，不算失败 6) `models` 是 `fail`，那句话里有 `(config.toml, net.proxy)`。不许：在服务文件里带代理或密码；换代理要重装服务。",
+     "kind": "ok"
+    },
+    {
+     "name": "a_task_as_installed_asks_before_writing_outside",
+     "given": "〔场景，真的：box、act、ledger、runner、gateway〕主目录：`Home::new()`，`config.toml` 里没有 `preset`；项目 `/w`；`<假家>/out/` 是空的。假模型：①叫 `bash {command:\"echo a > in.txt\"}` ②叫 `write {path:\"<假家>/out/r.md\",content:\"ok\"}` ③答 `done`",
+     "when": "1) `openagent task run \"write both\" --detach`，等它停下\n2) `openagent ask list --json`，看两个文件在不在\n3) `openagent approve <编号>`，等 `done`\n4) 同一件事用 `Home::free(\"compared with the default\")` 再跑一遍",
+     "then": "1) `in.txt` 在，没有问过；`<假家>/out/r.md` 还不在，待办正好一条，理由含 `it writes outside this project`\n2) 批了以后内容是 `ok`，任务 `done`\n3) 放手档那遍一次都没问：两档的结果不同，说明默认档真的在起作用\n不许：没写预设的主目录悄悄用了放手档\n核账十二条都是 0",
+     "kind": "ok"
+    },
+    {
+     "name": "waiting_is_free_as_counted_from_outside",
+     "given": "〔场景，真的：runner、auto、ledger、route、gateway〕主目录：平衡档，`[run] sessions = 2`，假时钟 14:00。20 个任务各停在一个 30 分钟的 `wait` 步骤，后面各接一步 `agent`；另有一个平常任务每 5 分钟问一次模型，每问用量固定",
+     "when": "1) `walk` 到 14:29，每分钟抄一次库、`ops status`、假模型的请求记录，跑 `evals/audit.py`\n2) `walk` 到 14:40，等全部 `done`，再跑一次\n3) 在请求记录副本里，给其中一个等着的任务的会话加一条 14:10 的请求；在库副本里给它补一行 `holds`",
+     "then": "1) 到 14:29 那 20 个一问都没有，占着名额的最多 1 个，是那个平常任务；第 11、12 条每次都是 0\n2) 全做完以后仍是 0\n3) 第 3 步第 11、12 条各是 1，都点名那个任务和那一步\n不许：拿产品自己算的数当凭据",
+     "kind": "ok"
+    },
+    {
+     "name": "missing_key_is_filled_from_another_terminal",
+     "given": "〔场景，真的：gateway、runner、base、ledger〕主目录：`config.toml` 的模型从 `OPENAI_API_KEY` 取密钥。假模型：认证头不对就回 401。Gateway 从没有这个变量的环境起来。",
+     "when": "1) `openagent task run \"say hi\" --detach` 2) `openagent ask list` 3) 换一个带这个变量的终端，`openagent task list` 4) 强杀 Gateway，在没有这个变量的终端 `openagent task run \"say hi again\" --detach`，再到第一个终端敲一条命令",
+     "then": "1) 任务停着等，没有发出请求 2) 一条 `secret` 待办，写着缺哪个变量 3) 那一步自己开工、做完，待办关掉 4) 重开以后照样等、照样补上。假模型收到的每个请求都带对的那把。不许：密钥的值出现在 `runner.db`、日志、任何一次输出里。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "one_task_that_kills_the_process_is_singled_out",
+     "given": "〔场景，真的：runner、base、gateway、ledger〕主目录：默认。假模型：任务甲第一次就叫 `bash` 跑 `sleep 60`，每次接上还叫；它一开始跑（会话日志里有它的 `ToolStarted`），测试就 `hard_kill` Gateway，当作是它弄断的；乙、丙各写一个文件、问两次就收工。",
+     "when": "1) 三个任务一起 `--detach` 交上，一断就由测试把 Gateway 再拉起来，直到它连断 3 次后停住 2) `openagent ask list` 3) `openagent ask answer <编号> resume`，不敲 `task resume`；继续一断就拉起来；拨钟让每个试的都满 10 分钟 4) 等到没有在跑的 5) 对点了甲的名的那条，`openagent ask answer <编号> leave`",
+     "then": "2) 正好一条，含 `3 times in a row`，`Running every time: ` 后面有甲的标题，两个选项是 `Resume all`、`Leave paused` 3) 退出码 0，没有 `no module handles`；待办是 `applied`，任务一个接一个恢复；以后只断过 1 次 4) 乙、丙 `done`，文件在，各自的文件只写成一份；甲是 `paused`，多一条待办，以 `openagent stopped unexpectedly right after ` 开头、点的是甲 5) 甲还停着，待办 `applied`；`openagent task resume <甲>` 是你自己要试的时候才跑。不许：点了按钮待办没了、任务却一个没动；乙、丙跟着再被停一次。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "housekeeping_in_the_real_loop_never_blocks_work",
+     "given": "〔接缝，真的：runner、ledger〕真的库、真的调度，正式的 `ALL`（只有批 1 的行）。一行没主的预留；一份到期 1 分钟的交付物，文件 200 MB；账本 20 万行旧账，有一个账户的合计被改错。一个任务正一步步写库。",
+     "when": "1) 开机，走 1 小时 10 分 2) 断在删文件以前（`db.commit.after` 那次），重开再走 1 小时 3) `openagent task run --here \"x\"` 在同样一份库上跑",
+     "then": "1) 预留收了、`events` 里正好一条 `budget.freed` 写着是谁占的，合计改回明细，交付物那行是 `deleted`、文件没了；算账、删文件的时候那个任务每次提交都不超过 1 秒，开工没有被推迟；每小时那行一共走了 2 次，没有同时两个 2) 行和文件最后对得上，没有报错 3) 预留照收，交付物没有动（那一行 `--here` 不跑）。不许：在写线程里扫整张账本、在事务里删文件；`artifact::sweep`、`budget::reconcile` 拿不到 `Core`，写成空的混过去。核账十二条都是 0。",
+     "kind": "ok"
+    },
+    {
+     "name": "one_stuck_look_does_not_hold_the_checkup",
+     "given": "〔接缝，真的：gateway、runner、box〕真的 Gateway、正式的 `ALL`。`os_service::read_dir` 停在闸门上（当作“文稿”目录在等系统授权），是在 `spawn_blocking` 里停的；装了一个从不回话的假 `docker`。一个任务在跑。",
+     "when": "1) `openagent doctor` 2) 同时另一个终端每 100 毫秒问一次 `/health`、敲 `openagent task list` 3) 放开闸门，再 `openagent doctor`",
+     "then": "1) 约 3 秒回来，不是一直等；`process` 有一行 `did not answer in 3 seconds`，它原来那一行照样在，别的十一项和平时一样 2) 每次都当场回，任务照跑 3) 那一行没了。不许：一行卡住，整个体检不回来，或者把跑它的线程占住、别的请求跟着慢。",
+     "kind": "ok"
+    },
+    {
+     "name": "permission_taken_back_while_off_stops_the_batch",
+     "given": "〔接缝，真的：ledger、act、runner、base〕真的库、授权文件、工人和会话，假邮件服务。后台会话一批 5 封信：第一封你答 `flow` 建了授权 `g1`，其余 4 封凭它自动答。",
+     "when": "1) 断在工人取走以后、送进会话以前 2) 关着的时候 `openagent allow revoke g1` 3) 重开，跑到停下 4) 换一份：不收回，`g1` 自己到期、又被清出文件，第一封照用 5) 再换一份：断在 `Resumed{Approval}` 落盘以后 6) 再换一份：不断电，工人取走以后容器引擎没了、会话开不起来；这时 `openagent allow revoke g1`，再把引擎起回来，等到停下",
+     "then": "3) 假邮件服务 0 封，5 条都开着，第一封再通知正好一次 4) 你亲手批的那条没有再问你；凭它自动答的 4 条重新问 5) 待办是 `applied`，没有回到 `open` 6) 假邮件服务 0 封，5 条都开着，第一封再通知正好一次。不许：撤了授权，信还是发了出去；同一条已经送进去的又问一遍",
+     "kind": "ok"
+    },
+    {
+     "name": "strict_budget_never_sends_an_open_ended_call",
+     "given": "〔接缝，真的：base、route、ledger、runner〕真的装配、`openai_compat`、账本和调度；假服务器记下每次的正文，一叫就吐 60,000 个输出。`[budget] unknown_price = \"refuse\"`。`models.toml` 两条都写了价（输入 5、输出 25）：`local-x` 没写 `max_output`；`y` 写 `max_output = 8192`，假服务器对它照 `max_tokens` 截断。任务上限 $0.60",
+     "when": "1) 用 `local-x` 交一个一步的任务 2) 用 `y` 交一个 3) 去掉 `unknown_price` 那一行，用 `local-x` 再交一个 4) 比 `models.toml` 的字节",
+     "then": "1) 假服务器 0 个请求；`openagent ask list --json` 那条待办里有整句 `blocked: model local-x has no output limit, so the most a call can cost is unknown` 2) 正文里 `max_tokens` 是 8192，已花不超过 $0.60 3) 正好 1 个请求，正文里没有 `max_tokens` 4) 一个字节没动。不许：写着严格，照样发一个没有上限的请求。核账十二条都是 0。",
+     "kind": "ok"
+    }
+   ],
+   "how": {
+    "say": "26 条检查的正文：命令、停、撤权、追踪、开机服务在真的 Gateway 上接起来，说的和真做的一样。",
+    "use": [
+     {
+      "card": "P15-G04",
+      "name": "Rig",
+      "for": "进程里的接缝：真的库、真的 `Core`、假时钟、假模型；`reopen()` 当断过电重开"
+     },
+     {
+      "card": "P15-X01",
+      "name": "home.rs",
+      "for": "要真程序的那几条：起停 `gateway`、敲命令、`walk`、`jump`、假模型的剧本"
+     },
+     {
+      "card": "P1-X47",
+      "name": "OA_CUT",
+      "for": "断在点名的那次提交；`OA_CUT_LOG` 核它真走到过"
+     },
+     {
+      "card": "P1-X47",
+      "name": "mcp.py",
+      "for": "假邮箱、假订单；外面真发生了几次，问它的 `GET /_truth`"
+     },
+     {
+      "card": "P15-G02",
+      "name": "os_tty.rs",
+      "for": "真终端里打字、按 Ctrl-C、看屏幕上出现哪句"
+     },
+     {
+      "card": "P15-X01",
+      "name": "audit.rs",
+      "for": "写着“核账”的跑完都交给它"
+     },
+     {
+      "card": "P15-S06",
+      "name": "os_service.rs",
+      "for": "带代理装服务的那条照它的装法，跑完卸掉"
+     }
+    ],
+    "change": [],
+    "write": [
+     {
+      "file": "tests/joint/tests/outer_x34.rs",
+      "what": "17 条接缝；一张“命令 → 最小参数 → 看哪个字段”的表"
+     },
+     {
+      "file": "tests/joint/tests/os_service_x34.rs",
+      "what": "带着代理装开机服务的那条"
+     },
+     {
+      "file": "tests/scenarios/tests/outer_x34.rs",
+      "what": "7 条场景，只起编好的程序，跑完都核账"
+     }
+    ],
+    "steps": [
+     {
+      "do": "`outer_x34.rs` 先做钱三条：假服务器记下每次的正文和它自己数的 token；合计拿它的数乘价格算，和 `openagent cost --json` 比；从不报用量的那台一个 `usage` 都不带",
+      "green": [
+       "model_calls_in_the_log_equal_the_book",
+       "strict_budget_never_sends_an_open_ended_call",
+       "silent_vendor_still_hits_the_limit"
+      ]
+     },
+     {
+      "do": "撤权四条：改授权只走 `allow add`、`allow revoke` 背后的函数，不手改库；各断在点名的那一刻，重开以后看待办回到 `open`、假邮箱 0 封。引擎没了那份用 `PATH` 上的假 `docker` 脚本切换",
+      "green": [
+       "taking_back_a_grant_reopens_what_it_answered",
+       "letting_go_asks_about_recent_permissions_once",
+       "your_own_yes_is_void_after_you_take_the_permission_back",
+       "permission_taken_back_while_off_stops_the_batch"
+      ]
+     },
+     {
+      "do": "说的和真做的比：四个动作先真做一遍记下成没成，再 `explain` 逐条对。体检两条把 `PATH` 换成没有 `docker`、`ffmpeg` 的目录；卡住那条用 `os_service::read_dir` 的闸门，边卡边问 `/health`",
+      "green": [
+       "the_box_enforces_the_preset_you_see",
+       "doctor_describes_this_machine",
+       "one_stuck_look_does_not_hold_the_checkup"
+      ]
+     },
+     {
+      "do": "经 HTTP 发的三条：表和 `dispatch::served()` 两边都比，多一条少一条都红；插队那条从 `events` 读开工的先后；改图那条另交一份把 `op` 写错的，图不许动",
+      "green": [
+       "every_command_reaches_its_real_owner",
+       "first_jumps_the_queue_on_a_real_service",
+       "patch_file_from_the_terminal_changes_a_running_task"
+      ]
+     },
+     {
+      "do": "终端里的三条：接缝两条用 `testkit::tty`，场景那条用 `home.rs` 的 `Home::terminal`；等屏幕上出现那句再打下一句，不睡固定时间；停没停住看进程号还在不在、`beat.txt` 5 秒里长没长，不看屏幕怎么说",
+      "green": [
+       "stop_reaches_every_process",
+       "steer_and_queue_in_a_real_terminal"
+      ]
+     },
+     {
+      "do": "追踪两条拿假模型服务器记的到达、答完时刻来比，差不到 50 毫秒；断点那条用 `kill.rs` 的 `run_cut`，每断一次多跑一条 `trace cut --json`。家务那条摆 20 万行旧账、200 MB 文件，量每次提交多久、有没有两个同时在跑",
+      "green": [
+       "trace_matches_what_the_model_server_saw",
+       "trace_shows_one_attempt_after_every_cut",
+       "housekeeping_in_the_real_loop_never_blocks_work"
+      ]
+     },
+     {
+      "do": "代理那条写在 `os_service_x34.rs`，断网以外、一次一条：假代理核 `Proxy-Authorization`、记下每个 `CONNECT`；模型的名字本机解析不了，只有经它才通；最后在服务文件、`config.toml`、日志里逐字节搜口令",
+      "green": [
+       "service_works_behind_your_proxy"
+      ]
+     },
+     {
+      "do": "`tests/scenarios/tests/outer_x34.rs` 三条都从没写预设的 `Home::new()` 起：吃内存的先不限跑一遍，证明它真吃得到 2 GB；升级那条四个新版各一个目录；写到项目外那条另跑一遍 `Home::free` 作对照",
+      "green": [
+       "default_sandbox_memory_hog_dies_alone",
+       "upgrade_that_wants_more_waits_for_you",
+       "a_task_as_installed_asks_before_writing_outside"
+      ]
+     },
+     {
+      "do": "余下三条场景：等人那条每走一分钟抄一次库，用 `audit.py` 从外面数，再往副本里塞一条坏的看它报；密钥那条起程序时去掉那个环境变量；连着断的那条由测试把 `gateway` 再拉起来，数它断了几次",
+      "green": [
+       "waiting_is_free_as_counted_from_outside",
+       "missing_key_is_filled_from_another_terminal",
+       "one_task_that_kills_the_process_is_singled_out"
+      ]
+     }
+    ],
+    "red": "`model_calls_in_the_log_equal_the_book` 先红：骨架里正文是 `not built yet: P15-X34`，换上以后红在 `cost --json` 里没有这五笔。每条写完，照登记里的 `why` 造一份坏证据，它也得红。"
+   }
+  }
+ ]
+}

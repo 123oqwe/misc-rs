@@ -543,6 +543,114 @@
   {
    "glob": "tools/package.sh",
    "by": "P0-G06"
+  },
+  {
+   "glob": "docs/03-adr/evidence/p15/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/proposals/p15/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/proposals/p15/adr/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/proposals/p15/design/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/proposals/p15/prototype/*",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/01-product-prd.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".claude/rules/pstack-models.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/workflows/trial.yml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/workflows/try.yml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "crates/agent-runtime/src/seam.rs",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/lead.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/outer.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/reviewer.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/writer.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/tasks/blocks.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "evals/audit.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "evals/audit_cases/good.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tests/world/mcp.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tests/world/test_world.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tests/world/world.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/gate.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/outer.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/pr.sh",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/red_check.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/review_gate.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_outer.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_pr.sh",
+   "by": "P0-G05"
   }
  ]
 }
