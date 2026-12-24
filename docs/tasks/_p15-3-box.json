@@ -1,165 +1,79 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "3",
  "area": "box",
  "tasks": [
-  {
-   "id": "P15-E25",
+  {"id": "P15-E25",
    "title": "更强隔离",
    "stage": "3",
    "tier": "normal",
    "size": "S",
    "what": "第 7 节",
    "owns": [],
-   "edits": [
-    "crates/agent-std/src/env/container_cli.rs",
-    "crates/agent-std/src/env/probe.rs",
-    ".github/actions/test-programs/action.yml"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/os_container_gvisor.rs"
-   ],
-   "after": [
-    "P15-E22"
-   ],
-   "covers": [
-    "ENV-05"
-   ],
-   "read": [
-    "box-7",
-    "box-6",
-    "box-13"
-   ],
+   "edits": ["crates/agent-std/src/env/container_cli.rs", "crates/agent-std/src/env/probe.rs", ".github/actions/test-programs/action.yml"],
+   "tests": ["crates/agent-std/tests/box/os_container_gvisor.rs"],
+   "after": [],
+   "covers": ["ENV-05"],
+   "read": ["box-7", "box-6", "box-13"],
    "cases": [
-    {
-     "name": "os_gvisor_dmesg_says_gvisor",
-     "kind": "ok",
-     "rule": [
-      "E-50"
-     ],
+    {"name": "os_gvisor_dmesg_says_gvisor", "kind": "ok", "rule": ["E-50"],
      "given": "`[env.container] runtime = \"runsc\"`，真 docker 装了 `runsc`",
      "when": "跑 `dmesg`，再跑 `echo x > a && cat a`",
-     "then": "`dmesg` 里有 `Starting gVisor`；第二条输出 `x`，退出码 0；建容器的参数里有 `--runtime=runsc`"
-    },
-    {
-     "name": "os_kata_is_a_virtual_machine",
-     "kind": "ok",
-     "rule": [
-      "E-50"
-     ],
-     "given": "只在能开 KVM、装了 Kata Containers 的 Linux 上跑，别处跳过并打印 `not tested: no kata here`；真 docker，`runtime = \"io.containerd.kata.v2\"`，工作区里有 `a.txt`",
-     "when": "跑 `uname -r; cat a.txt; echo x > b`；再把宿主强杀",
-     "then": "`uname -r` 和本机的不同；`a.txt` 读得到，本机看得到 `b`；强杀以后 10 秒内按标签找不到容器"
-    },
-    {
-     "name": "runsc_missing_names_fix",
-     "kind": "err",
-     "rule": [
-      "E-50"
-     ],
+     "then": "`dmesg` 里有 `Starting gVisor`；第二条输出 `x`，退出码 0；建容器的参数里有 `--runtime=runsc`"},
+    {"name": "runsc_missing_names_fix", "kind": "err", "rule": ["E-50"],
      "given": "假引擎，`Runtimes` 里只有 `runc`；`runtime` 依次是 `runsc`、`kata`、`crun`",
      "when": "各造一次环境",
-     "then": "都是 `Unavailable`，文字依次正好是 `runtime \"runsc\" is not installed for docker; see https://gvisor.dev/docs/user_guide/install/ or remove env.container.runtime`、`runtime \"kata\" is not installed for docker; use \"io.containerd.kata.v2\" if Kata Containers is installed, or remove env.container.runtime`、`runtime \"crun\" is not installed for docker; add it to /etc/docker/daemon.json or remove env.container.runtime`；没有 `run`，没有悄悄用 `runc`"
-    },
-    {
-     "name": "containerd_shim_name_is_passed_through",
-     "kind": "ok",
-     "rule": [
-      "E-50"
-     ],
+     "then": "都是 `Unavailable`，文字依次正好是 `runtime \"runsc\" is not installed for docker; see https://gvisor.dev/docs/user_guide/install/ or remove env.container.runtime`、`runtime \"kata\" is not installed for docker; use \"io.containerd.kata.v2\" if Kata Containers is installed, or remove env.container.runtime`、`runtime \"crun\" is not installed for docker; add it to /etc/docker/daemon.json or remove env.container.runtime`；没有 `run`，没有悄悄用 `runc`"},
+    {"name": "containerd_shim_name_is_passed_through", "kind": "ok", "rule": ["E-50"],
      "given": "假引擎，`Runtimes` 里只有 `runc`；`[env.container] runtime = \"io.containerd.kata.v2\"`",
      "when": "造环境，跑 `echo hi`",
-     "then": "造得出来，输出 `hi`；建容器的参数里正好一个 `--runtime=io.containerd.kata.v2`；没有去问 `Runtimes`"
-    },
-    {
-     "name": "containerd_shim_that_fails_says_why",
-     "kind": "err",
-     "rule": [
-      "E-50"
-     ],
+     "then": "造得出来，输出 `hi`；建容器的参数里正好一个 `--runtime=io.containerd.kata.v2`；没有去问 `Runtimes`"},
+    {"name": "containerd_shim_that_fails_says_why", "kind": "err", "rule": ["E-50"],
      "given": "假引擎：参数里有 `--runtime=io.containerd.kata.v2` 的 `run` 退出 125，标准错误两行，第一行是 `docker: Error response from daemon: failed to start shim`",
      "when": "跑 `echo hi`",
-     "then": "`Unavailable`，文字正好是 `could not start a container with runtime \"io.containerd.kata.v2\": docker: Error response from daemon: failed to start shim`；没有不带 `--runtime` 的第二次 `run`"
-    },
-    {
-     "name": "container_without_runtime_unchanged",
-     "kind": "benign",
-     "rule": [
-      "E-50"
-     ],
+     "then": "`Unavailable`，文字正好是 `could not start a container with runtime \"io.containerd.kata.v2\": docker: Error response from daemon: failed to start shim`；没有不带 `--runtime` 的第二次 `run`"},
+    {"name": "container_without_runtime_unchanged", "kind": "benign", "rule": ["E-50"], "expect": "pass",
      "given": "没写 `runtime`",
      "when": "拼建容器的参数",
-     "then": "和 `container_args_snapshot` 的样本逐字相同；没有去问 `Runtimes`"
-    },
-    {
-     "name": "apple_container_args",
-     "kind": "ok",
-     "rule": [
-      "E-51",
-      "E-47"
-     ],
+     "then": "和 `container_args_snapshot` 的样本逐字相同；没有去问 `Runtimes`"},
+    {"name": "apple_container_args", "kind": "ok", "rule": ["E-51", "E-47"],
      "given": "`engine = \"container\"`，其余同 `container_args_snapshot`，没写 `pids`",
      "when": "拼参数；看 `caps().limits`",
-     "then": "没有 `--security-opt`、`--pids-limit`、`--memory-swap`；`--memory 512m`、`--cpus 2` 还在；`limits.pids` 是假"
-    },
-    {
-     "name": "apple_container_refuses_pids",
-     "kind": "err",
-     "rule": [
-      "E-51"
-     ],
+     "then": "没有 `--security-opt`、`--pids-limit`、`--memory-swap`；`--memory 512m`、`--cpus 2` 还在；`limits.pids` 是假"},
+    {"name": "apple_container_refuses_pids", "kind": "err", "rule": ["E-51"],
      "given": "`engine = \"container\"`，`pids = 100`",
      "when": "造环境",
-     "then": "`Unavailable`，文字里有 `env.container.pids`、`docker`；换成 `engine = \"docker\"` 时成功"
-    },
-    {
-     "name": "no_stronger_option_is_said",
-     "kind": "err",
-     "rule": [
-      "E-52"
-     ],
+     "then": "`Unavailable`，文字里有 `env.container.pids`、`docker`；换成 `engine = \"docker\"` 时成功"},
+    {"name": "no_stronger_option_is_said", "kind": "err", "rule": ["E-52"],
      "given": "系统依次 Windows、英特尔 Mac、苹果芯片 macOS 26（装了 `container`）、装了 `runsc` 的 Linux、`runtime = \"io.containerd.kata.v2\"` 的 Linux",
      "when": "`probe` 后看 `doctor` 那一段",
-     "then": "前两个有 `no stronger isolation on this system`；后三个没有，分别有 `container (virtual machine)`、`runtime runsc (user-space kernel)`、`runtime io.containerd.kata.v2 (virtual machine)`"
-    },
-    {
-     "name": "gvisor_host_killed_is_cleaned",
-     "kind": "crash",
-     "rule": [
-      "E-50",
-      "E-102"
-     ],
+     "then": "前两个有 `no stronger isolation on this system`；后三个没有，分别有 `container (virtual machine)`、`runtime runsc (user-space kernel)`、`runtime io.containerd.kata.v2 (virtual machine)`"},
+    {"name": "gvisor_host_killed_is_cleaned", "kind": "crash", "rule": ["E-50", "E-102"],
      "given": "用 `runsc` 的容器跑着命令",
      "when": "在 `run` 返回**前**、**后**各强杀一次宿主",
-     "then": "10 秒内按标签找不到容器，也没有 `runsc` 的残留进程（只看带这个实例编号的）"
-    },
-    {
-     "name": "os_apple_container_really_runs",
-     "kind": "ok",
-     "rule": [
-      "E-51"
-     ],
-     "given": "只在苹果芯片加 macOS 26、装了 `container` 的机器上跑，别处跳过并打出原因；`engine = \"container\"`；工作区里有 `a.txt`",
-     "when": "两个会话各开一次，各跑 `cat a.txt && uname -s && cat /proc/sys/kernel/random/boot_id`；再把其中一个的宿主强杀",
-     "then": "两次都读到 `a.txt`、系统是 `Linux`、退出码 0；两个 `boot_id` 不同（各是一台自己的虚拟机）；强杀以后 10 秒内按标签找不到它的容器，另一个会话照常能跑命令"
-    }
-   ],
+     "then": "杀以前 `docker inspect` 写着这个容器的 `Runtime` 是 `runsc`；杀了以后 10 秒内按标签找不到容器，也没有 `runsc` 的残留进程（只看带这个实例编号的）"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box os_container_gvisor::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box os_container_gvisor::",
-   "os": [
-    "linux"
-   ],
-   "benign": [
-    "container_without_runtime_unchanged"
-   ],
-   "evidence": [
-    "苹果芯片的 macOS 26 上，用 `engine = \"container\"` 跑 `uname -a; id; echo x > a` 的输出",
-    "苹果 `container` 真机跑一遍：配置只加一行 `engine = \"container\"`，开会话跑 `echo hi`、在根目录写一个文件，退出码 0、本机看得到那个文件；输出贴进 PR",
-    "试验 T9：GitHub 的机器上照官方步骤装 gVisor，跑一个容器，内核信息显示是 gVisor；不过就改到自己的执行机上验",
-    "能开 KVM 的 Linux 上装 Kata Containers，跑一遍 `os_kata_is_a_virtual_machine`，贴两边的 `uname -r`；没有这样的机器就写 `not tested`，支持范围表照写"
-   ],
-   "notes": "`runsc` 按版本和校验值装：写进 `.github/actions/test-programs/action.yml` 的 `container` 那一组，登记成 docker 的一个 runtime（《04》3.1）。苹果 `container` 只比参数；真机那一遍由人跑，输出贴进证据。"
-  }
- ]
-}
+   "os": ["linux"],
+   "benign": ["container_without_runtime_unchanged"],
+   "evidence": ["试验 T9：GitHub 的机器上照官方步骤装 gVisor，跑一个容器，`dmesg` 里有 `Starting gVisor`，贴出来。装不了，就在租的那台 Linux 上装：`os_gvisor_dmesg_says_gvisor`、`gvisor_host_killed_is_cleaned` 两条先由改卡的小 PR 改成 `on: hand` 的外环，在那台上手动跑（《04》第 13.3 节），结果进 `target/gate/3/`。两处都不行，停下告诉 owner"],
+   "notes": "`runsc` 按版本和校验值装：写进 `.github/actions/test-programs/action.yml` 的 `container` 那一组，登记成 docker 的一个 runtime（《04》3.1）。苹果 `container`、Kata 在这里只比参数、只看报错。真机上的两遍是外环 `apple_container_is_a_real_virtual_machine`、`kata_is_a_real_virtual_machine`，写着 `on: hand`：在那台机器上手动跑（《04》第 13.3 节），挡批 3 的门，不挡这张卡。两台机器批 3 开工前定下来。 `container_without_runtime_unchanged` 动手前就绿：没写 `runtime` 时什么都不变；写完以后让它没写也去问 `Runtimes`，它要红。",
+   "how": {"say": "想要更硬的隔离，配置里改一行：Linux 上用 gVisor 或 Kata，苹果芯片上每个容器一台小虚拟机；没装就说清怎么装。",
+    "use": [
+     {"program": "runsc", "for": "gVisor 自己，按版本和校验值装，登记成 docker 的一个运行时"},
+     {"card": "P15-E09", "name": "run_args", "for": "拼建容器的参数，只多插一个 `--runtime=`"},
+     {"card": "P15-E10", "name": "container", "for": "建不起来的错从它那里出，加一句带运行时名字的"},
+     {"card": "P15-E08", "name": "reap", "for": "强杀以后按登记删容器，换了运行时也一样"}],
+    "change": [
+     {"file": "crates/agent-std/src/env/container_cli.rs", "at": "run_args", "to": "写了 `runtime` 就多一个 `--runtime=<名字>`；短名先对 `docker info` 的名单，`io.containerd.` 开头的不查；苹果那个引擎去掉三个参数"},
+     {"file": "crates/agent-std/src/env/probe.rs", "at": "note", "to": "说清是哪一种更强的隔离；Windows、英特尔 Mac 上说没有更强的一档"},
+     {"file": ".github/actions/test-programs/action.yml", "at": "+container 那一组", "to": "按版本和 sha256 下载 `runsc`，写进 docker 的运行时名单、重启 docker，`OA_NEED` 加上它"}],
+    "write": [],
+    "steps": [
+     {"do": "`action.yml` 装好 `runsc`；`container_cli.rs` 的 `run_args` 插 `--runtime=`。没写 `runtime` 的一个字不变，也不去问名单（这条动手前就绿）", "green": ["os_gvisor_dmesg_says_gvisor", "container_without_runtime_unchanged"]},
+     {"do": "短名先查 `docker info` 的 `Runtimes`，没有就照名字挑三句话之一，不起容器；`io.containerd.` 开头的原样传，`run` 失败把引擎报错第一行接上。两种都不换回默认的", "green": ["runsc_missing_names_fix", "containerd_shim_name_is_passed_through", "containerd_shim_that_fails_says_why"]},
+     {"do": "`container_cli.rs` 认苹果的引擎：去掉它没有的三个参数，`limits.pids` 答假；写了 `pids` 就报换 docker 或去掉这一项", "green": ["apple_container_args", "apple_container_refuses_pids"]},
+     {"do": "`probe.rs` 的说明：照名字分“用户态内核”“虚拟机”“认不出只写名字”三种，不能更强的系统写一句", "green": ["no_stronger_option_is_said"]},
+     {"do": "用 `runsc` 的容器跑着，在 `run` 返回前后各强杀一次宿主；只数带这个实例编号的容器和 `runsc` 进程，有剩就查 `reap` 的登记，不改 `runsc`", "green": ["gvisor_host_killed_is_cleaned"]}],
+    "red": "`os_gvisor_dmesg_says_gvisor` 先红：`runtime` 现在没人看，容器照旧用 `runc` 起，`dmesg` 里没有 `Starting gVisor`。"}}
+ ]}

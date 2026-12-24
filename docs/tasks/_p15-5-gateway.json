@@ -1,122 +1,65 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "5",
  "area": "gateway",
  "tasks": [
-  {
-   "id": "P15-S32",
+  {"id": "P15-S32",
    "title": "支持范围表：填真结果",
    "stage": "5",
    "tier": "normal",
    "size": "S",
    "what": "第 15 节：三个系统的 SB01 到 SB18、评测、发布冒烟的真结果",
-   "owns": [
-    "docs/protocol/support/targets.toml"
-   ],
-   "edits": [
-    "docs/protocol/support/SUPPORT.md"
-   ],
-   "tests": [
-    "docs/protocol/support/test_table.py"
-   ],
-   "after": [
-    "P15-D12",
-    "P15-D39",
-    "P15-E26",
-    "P15-S31"
-   ],
-   "covers": [
-    "OPS-10"
-   ],
-   "read": [
-    "gateway-15",
-    "box-14",
-    "box-15"
-   ],
+   "owns": ["docs/protocol/support/targets.toml"],
+   "edits": ["docs/protocol/support/SUPPORT.md"],
+   "tests": ["docs/protocol/support/test_table.py"],
+   "after": ["P15-D12", "P15-S31"],
+   "covers": ["OPS-10"],
+   "read": ["gateway-15", "box-14", "box-15"],
    "cases": [
-    {
-     "name": "every_tested_row_has_evidence",
-     "kind": "ok",
-     "rule": [
-      "S-119",
-      "S-120"
-     ],
+    {"name": "every_tested_row_has_evidence", "kind": "ok", "rule": ["S-119", "S-120"], "expect": "pass",
      "given": "仓库里的 `docs/protocol/support/SUPPORT.md`",
      "when": "逐行看",
-     "then": "凡是 `tested`、`older` 的行都能对上一份结果记录（文件和提交）；找不到记录的是 `not tested`"
-    },
-    {
-     "name": "rows_we_promised_must_be_tested",
-     "kind": "err",
-     "rule": [
-      "S-119",
-      "S-120"
-     ],
+     "then": "凡是 `tested`、`older` 的行都能对上一份结果记录（文件和提交）；找不到记录的是 `not tested`"},
+    {"name": "rows_we_promised_must_be_tested", "kind": "err", "rule": ["S-119", "S-120"],
      "given": "`targets.toml`：`linux-x64`、两个模型、`sandbox`、`container`、三类任务。三份表：都是 `tested`；第二个模型是 `older`；没有公司调研那一行。另有一份 `targets.toml` 是空的",
      "when": "各跑 `test_table.py` 的检查；`gate.py --stage B` 用的也是它",
-     "then": "第一份过；第二份不过，写 `model <名字> must be tested, it is older`；第三份写 `work company research must be tested, it is missing`；空名单也不过，写 `targets.toml names nothing`。名单以外的行是什么都不挡"
-    },
-    {
-     "name": "isolation_rows_cover_three_systems",
-     "kind": "ok",
-     "rule": [
-      "S-121"
-     ],
-     "given": "`SB01` 到 `SB18` 的结果记录",
+     "then": "第一份过；第二份不过，写 `model <名字> must be tested, it is older`；第三份写 `work company research must be tested, it is missing`；空名单也不过，写 `targets.toml names nothing`。名单以外的行是什么都不挡"},
+    {"name": "isolation_rows_cover_three_systems", "kind": "ok", "rule": ["S-121"], "expect": "pass",
+     "given": "仓库里 `evals/evidence/support/` 那份 `SB01` 到 `SB18` 的结果记录",
      "when": "对照表",
-     "then": "Linux、macOS、Windows 三个系统的行和记录一致；没有 18 条全绿的系统带 `Do not run code you do not trust here.`"
-    },
-    {
-     "name": "limits_and_rollback_sections_present",
-     "kind": "ok",
-     "rule": [
-      "S-121"
-     ],
+     "then": "Linux、macOS、Windows 三个系统的行和记录一致；没有 18 条全绿的系统带 `Do not run code you do not trust here.`"},
+    {"name": "limits_and_rollback_sections_present", "kind": "ok", "rule": ["S-121"], "expect": "pass",
      "given": "同一份文件",
      "when": "读",
-     "then": "有已知限制和怎么退回上一版两节，后者里有 `install.sh --rollback` 和 `openagent restore --before-upgrade`"
-    },
-    {
-     "name": "smoke_results_are_listed",
-     "kind": "ok",
-     "rule": [
-      "S-119"
-     ],
+     "then": "有已知限制和怎么退回上一版两节，后者里有 `install.sh --rollback` 和 `openagent restore --before-upgrade`"},
+    {"name": "smoke_results_are_listed", "kind": "ok", "rule": ["S-119"], "expect": "pass",
      "given": "三处 Linux、一处 macOS、一处 Windows 的冒烟记录",
      "when": "生成",
-     "then": "五行各有结果和日期"
-    },
-    {
-     "name": "check_passes_on_the_shipped_table",
-     "kind": "benign",
-     "rule": [
-      "S-119"
-     ],
+     "then": "五行各有结果和日期"},
+    {"name": "check_passes_on_the_shipped_table", "kind": "benign", "rule": ["S-119"], "expect": "pass",
      "given": "仓库现状",
      "when": "`build.py --check`",
-     "then": "退出码 0"
-    },
-    {
-     "name": "model_rows_come_from_real_records",
-     "kind": "ok",
-     "rule": [
-      "S-119"
-     ],
+     "then": "退出码 0"},
+    {"name": "model_rows_come_from_real_records", "kind": "ok", "rule": ["S-119"], "expect": "pass",
      "given": "用 `evals/record.py`（P15-D12）写出来的三行记录：模型 `m1` 在同一道题上跑 3 次、过 2 次",
      "when": "把它们放进 `evals/evidence/`，跑 `build.py`",
-     "then": "`m1` 那行写着这道题、`2 of 3`、日期和提交；不用手工改格式"
-    }
-   ],
+     "then": "`m1` 那行写着这道题、`2 of 3`、日期和提交；不用手工改格式"}],
    "red_cmd": "python3 -I docs/protocol/support/test_table.py",
    "green_cmd": "python3 -I docs/protocol/support/test_table.py",
-   "benign": [
-    "check_passes_on_the_shipped_table"
-   ],
-   "evidence": [
-    "发布记录里三处 Linux、一处 macOS、一处 Windows 的冒烟结果链接填进表里"
-   ],
-   "notes": "不写库。测的是填完以后的 `SUPPORT.md`。 `targets.toml` 开跑以前先写好、合并，跑完不许改低（《04》13.3）。你要是愿意在自己的 Mac 上从批 4 用起，加一行 `macos-arm64`。"
-  }
- ]
-}
+   "benign": ["check_passes_on_the_shipped_table"],
+   "evidence": ["发布记录里三处 Linux、一处 macOS、一处 Windows 的冒烟结果链接填进表里"],
+   "notes": "不写库。测的是填完以后的 `SUPPORT.md`。 `targets.toml` 开跑以前先写好、合并，跑完不许改低（《04》13.3）。你要是愿意在自己的 Mac 上从批 4 用起，加一行 `macos-arm64`。 只有 `rows_we_promised_must_be_tested` 先红：`targets.toml` 和查它的函数是这张卡写的。另外六条一上来就绿：表由 P15-S31 的 `build.py` 生成，批 4 的门已经填过一次，这里钉住它没被手改、没少一节；各改坏表里一行，要红。候选包的结果要到 B 门才有，名单上的行是不是都 `tested` 由 `gate.py --stage B` 查，不在这个 PR 上查。",
+   "how": {"say": "哪几行必须真的验过，开跑以前就写死；发生产版那道门照这份名单一行行对，少一行都发不出去。",
+    "use": [
+     {"card": "P15-S31", "name": "build.py", "for": "表怎么读、怎么重算都用它的函数，不另写一份"},
+     {"card": "P15-D12", "name": "record.py", "for": "每次运行留下的那一行，格式它定，这里只读"},
+     {"std": "tomllib", "for": "Python 自带的，读 `targets.toml`"}],
+    "change": [
+     {"file": "docs/protocol/support/SUPPORT.md", "at": "+真结果", "to": "用 `build.py --commit` 重出一次，不手改；哪一行没证据就还是 `not tested`"}],
+    "write": [
+     {"file": "docs/protocol/support/targets.toml", "what": "必须是 `tested` 的行：`linux-x64`、两个模型、`sandbox`、`container`、三类任务"}],
+    "steps": [
+     {"do": "写 `targets.toml`；`test_table.py` 里写 `missing(表, 名单) -> [句子]`：名单逐行找，不在、不是 `tested` 各一句，空名单也算不过；名单以外的不看。`gate.py --stage B` 引的就是这个函数", "green": ["rows_we_promised_must_be_tested"]},
+     {"do": "把发布冒烟、三个系统隔离场景的产物下到一个目录，`build.py --commit <候选提交> --from <目录>` 重出 `SUPPORT.md`。六条钉住这张表的，写完各改坏表里一行看它红", "green": ["every_tested_row_has_evidence", "isolation_rows_cover_three_systems", "limits_and_rollback_sections_present", "smoke_results_are_listed", "check_passes_on_the_shipped_table", "model_rows_come_from_real_records"]}],
+    "red": "`rows_we_promised_must_be_tested` 先红：没有 `targets.toml`，也没有拿名单对表的那个函数，第二份表照样算过。"}}
+ ]}

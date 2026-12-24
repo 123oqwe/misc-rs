@@ -1,242 +1,93 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "1",
  "area": "find",
  "tasks": [
-  {
-   "id": "P15-K01",
+  {"id": "P15-K01",
    "title": "小试验 T19：本机小模型跑不跑得动、许可证清不清楚",
    "stage": "1",
    "tier": "strong",
    "size": "M",
-   "what": "K-5 里怎么挑、K-6 的打包脚本；两个候选模型在五个平台真跑一遍；造一个运算种类一样的小号模型进仓库，CI 不联网靠它",
-   "owns": [
-    "tools/trial/embed/Cargo.toml",
-    "tools/trial/embed/src/main.rs",
-    "tools/make_search_model.py"
-   ],
-   "edits": [
-    "docs/03-adr/0032-p15-dependencies.md"
-   ],
-   "tests": [
-    "tools/tests/test_make_search_model.py",
-    "tests/data/find/tiny/model.onnx",
-    "tests/data/find/tiny/vectors.json",
-    "tests/data/find/tokens.jsonl"
-   ],
-   "after": [
-    "P15-D01"
-   ],
-   "covers": [
-    "FIND-01"
-   ],
-   "read": [
-    "find-2-1",
-    "find-2-2",
-    "04-12",
-    "00-3"
-   ],
+   "what": "K-5 里怎么挑、K-6 的打包脚本和测试用的样本；两个候选模型在五个平台真跑一遍；造一个运算种类一样的小号模型进仓库，CI 不联网靠它",
+   "owns": ["tools/trial/embed/Cargo.toml", "tools/trial/embed/Cargo.lock", "tools/trial/embed/src/main.rs", "tools/make_search_model.py"],
+   "edits": ["docs/03-adr/0032-p15-dependencies.md"],
+   "tests": ["tools/tests/test_make_search_model.py", "tests/data/find/tiny/model.onnx", "tests/data/find/tiny/tokens.bin", "tests/data/find/tiny/model.toml", "tests/data/find/tiny/LICENSE", "tests/data/find/tiny/vectors.json", "tests/data/find/tokens.jsonl", "tests/data/find/tokens.bin", "tests/data/find/vectors_real.json"],
+   "after": ["P15-D01"],
+   "covers": ["FIND-01"],
+   "read": ["find-2-1", "find-2-2", "04-12", "00-3"],
    "cases": [
-    {
-     "name": "five_targets_build_with_the_model_runner",
-     "kind": "ok",
-     "rule": [
-      "K-8"
-     ],
+    {"name": "five_targets_build_with_the_model_runner", "kind": "ok", "rule": ["K-8"], "run": "embed",
      "given": "小程序只依赖 `rten =0.28.0`，不开默认功能，只开 `onnx_format`；另编一份不带它的",
      "when": "用 P15-D01 的作业在五个发布目标上各编一次，跑 `cargo deny check`，比两份发布版的大小",
-     "then": "五个都编过，`cargo deny` 通过；打印多带了几个包（估 18 个）、每个目标大多少字节；大过 6,291,456 字节的标 `over budget`、退出码 1"
-    },
-    {
-     "name": "official_token_ids_are_reproduced",
-     "kind": "ok",
-     "rule": [
-      "K-8"
-     ],
-     "given": "`tests/data/find/tokens.jsonl` 200 句：中、英、混排、表情、连续空格、换行、全角、一万字没有空格的长串，旁边是官方切词器给的编号；两个候选模型各一份 `tokens.bin`",
+     "then": "五个都编过，`cargo deny` 通过；打印多带了几个包（估 18 个）、每个目标大多少字节；大过 6,291,456 字节的标 `over budget`、退出码 1"},
+    {"name": "official_token_ids_are_reproduced", "kind": "ok", "rule": ["K-8"], "run": "embed",
+     "given": "`tests/data/find/tokens.jsonl` 200 句：中、英、混排、表情、连续空格、换行、全角、一万字没有空格的长串，旁边是官方切词器给的编号，两个候选模型各一份；两个模型各自整份的 `tokens.bin`，和仓库里裁小的 `tests/data/find/tokens.bin`（选中的那个）",
      "when": "小程序逐句切",
-     "then": "两个模型都是 200 句编号一个不差；有一句不对就打印是哪一句、从第几个编号开始不同，退出码 1"
-    },
-    {
-     "name": "vectors_match_the_reference_run",
-     "kind": "ok",
-     "rule": [
-      "K-8",
-      "K-10"
-     ],
-     "given": "200 句，参考向量由官方运行库算好；两个候选模型",
-     "when": "小程序逐句算，再把长短不一的 16 句放一批算；最后压成 int8 再还原",
-     "then": "每句和参考的余弦不低于 0.999；一批里算的和单独算的相差不超过 0.0001；int8 还原以后不低于 0.995"
-    },
-    {
-     "name": "speed_and_memory_stay_inside_the_line",
-     "kind": "ok",
-     "rule": [
-      "K-8"
-     ],
+     "then": "两个模型都是 200 句编号一个不差，用裁小的那份切也一个不差；有一句不对就打印是哪一句、从第几个编号开始不同，退出码 1"},
+    {"name": "vectors_match_the_reference_run", "kind": "ok", "rule": ["K-8", "K-10"], "run": "embed",
+     "given": "200 句，参考向量由官方运行库算好，头 20 句的留在 `tests/data/find/vectors_real.json`；两个候选模型；仓库里的小号模型和它的 `vectors.json`",
+     "when": "小程序逐句算（小号模型用它自己目录里的 `tokens.bin` 切）；再把长短不一的 16 句放一批算；最后压成 int8 再还原",
+     "then": "每句和参考的余弦不低于 0.999，小号模型的 20 句不低于 0.9999；一批里算的和单独算的相差不超过 0.0001；int8 还原以后不低于 0.995"},
+    {"name": "speed_and_memory_stay_inside_the_line", "kind": "ok", "rule": ["K-8"], "run": "embed",
      "given": "五台机器；500 段、每段 1200 字节；另造 10 万段 int8 向量",
      "when": "两个线程，量每秒几段、问一句多少毫秒、第一次载入多少毫秒、载入前后的内存、10 万段逐条算一遍多久",
-     "then": "五台都要：每秒不少于 15 段，问一句不超过 50 毫秒，载入不超过 3000 毫秒，内存多用不超过 250 MB，10 万段一遍不超过 300 毫秒；哪台哪样不过就印出来、退出码 1；数全写进 ADR-0032"
-    },
-    {
-     "name": "license_and_origin_are_written_down",
-     "kind": "err",
-     "rule": [
-      "K-5",
-      "K-6"
-     ],
+     "then": "五台都要：每秒不少于 15 段，问一句不超过 50 毫秒，载入不超过 3000 毫秒，内存多用不超过 250 MB，10 万段一遍不超过 300 毫秒；哪台哪样不过就印出来、退出码 1；数全写进 ADR-0032"},
+    {"name": "a_target_where_both_are_too_slow_is_named", "kind": "err", "rule": ["K-5"],
+     "given": "两个模型在 `ubuntu-24.04-arm` 上每秒都只有 6 段，别的四台都过",
+     "when": "照结果写 ADR-0032，改 `tools/trial/embed/`，那一台再跑一遍；另一份：五台上两个都不过",
+     "then": "试验 T19 那一行写 `pick: <选中的模型>`，再写 `off on: aarch64-unknown-linux-musl (6 per second, needs 15)`；小程序里列上同一个目标，那一台只验不带模型的那份编得过、跑得起来，印 `off here`，四条的 `RESULT` 照这个判；别的四台一样不少。另一份不写 `pick:`，这张卡不合并，停下告诉 owner"},
+    {"name": "license_and_origin_are_written_down", "kind": "err", "rule": ["K-5", "K-6"],
      "given": "两个候选模型的说明页、许可证、词表各自的来处；一份假的说明，只写了模型的许可证、没写词表从哪来",
      "when": "`make_search_model.py --license` 照一张清单逐项填：模型的许可证、词表的许可证、词表从哪来、能不能随程序再分发",
-     "then": "四项都有出处网址的打印 `clear`；词表那两项空着的打印 `unclear: words`，退出码 1，不出包。只标了 MIT、词表来处说不清的也算 `unclear`"
-    },
-    {
-     "name": "clear_license_comes_before_a_better_score",
-     "kind": "ok",
-     "rule": [
-      "K-5"
-     ],
-     "given": "四种假结果：①两个都清楚，92 对 88 ②两个都清楚，90 对 89，第二个快一倍 ③第一个 `unclear`，92 对 85 ④两个都 `unclear`",
+     "then": "四项都有出处网址的打印 `clear`；词表那两项空着的打印 `unclear: words`，退出码 1，不出包。只标了 MIT、词表来处说不清的也算 `unclear`"},
+    {"name": "clear_license_comes_before_a_better_score", "kind": "ok", "rule": ["K-5"],
+     "given": "七种假结果：①两个都清楚，92 对 88，第二个快一倍 ②两个都清楚，90 对 89，第二个快一倍 ③第一个 `unclear`，92 对 85 ④两个都 `unclear` ⑤两个都清楚，90.1 对 88.1，第二个快一倍 ⑥两个都清楚，90 对 89，第一个快一倍 ⑦两个都清楚，85 对 91，第一个快一倍",
      "when": "`make_search_model.py --choose`",
-     "then": "依次选第一个、选第二个（差不到 2 个百分点取快的）、选第二个、退出码 1 并写 `no candidate may be shipped; search by meaning stays off`；没选上的写成 `spare`"
-    },
-    {
-     "name": "search_model_pack_can_be_rebuilt",
-     "kind": "ok",
-     "rule": [
-      "K-6"
-     ],
+     "then": "依次选第一个、选第二个（差不到 2 个百分点取快的）、选第二个、退出码 1 并写 `no candidate may be shipped: neither license is clear; ask the owner`、选第一个（正好差 2 个百分点，不算“差不到”）、选第一个、选第二个；没选上的写成 `spare`"},
+    {"name": "fewer_failed_targets_come_before_a_better_score", "kind": "ok", "rule": ["K-5"],
+     "given": "五份假结果，许可证都清楚，第一个 92 分、第二个 88 分，写着各在哪几个编译目标上不过：①第一个在 `x86_64-pc-windows-msvc`，第二个都过 ②第一个在 `x86_64-pc-windows-msvc`，第二个在 `x86_64-apple-darwin` ③第一个在两个上，第二个在另外一个上 ④两个都在 `aarch64-unknown-linux-musl` ⑤两个都在五个上",
+     "when": "`make_search_model.py --choose`",
+     "then": "依次：选第二个，没有 `off on:` 那一行；选第一个，写 `off on: x86_64-pc-windows-msvc`；选第二个，`off on:` 只有它自己不过的那一个；选第一个，写 `off on: aarch64-unknown-linux-musl`；退出码 1，写 `no candidate runs on any target; ask the owner`。没有一份给两个平台各选一个"},
+    {"name": "search_model_pack_can_be_rebuilt", "kind": "ok", "rule": ["K-6"],
      "given": "上游提交号写死；上游文件从缓存取",
-     "when": "`make_search_model.py --out` 跑两遍，再比 `sha256`",
-     "then": "两个包逐字节相同；里面正好 `model.onnx tokens.bin model.toml LICENSE` 四样；`model.onnx` 和上游逐字节相同；`LICENSE` 里模型的、词表的各一段"
-    },
-    {
-     "name": "changed_upstream_file_stops_the_build",
-     "kind": "err",
-     "rule": [
-      "K-6"
-     ],
+     "when": "`make_search_model.py --out <目录>` 往两个目录各跑一遍，再比 `sha256`",
+     "then": "每个目录里两样都有：拆开的 `model.onnx tokens.bin model.toml LICENSE`，和包 `openagent-search-model-<号>.tar.gz`；两个包逐字节相同；包里正好这四样，和拆开的逐字节相同；`model.onnx` 和上游逐字节相同；`LICENSE` 里模型的、词表的各一段"},
+    {"name": "changed_upstream_file_stops_the_build", "kind": "err", "rule": ["K-6"],
      "given": "上游那个提交里的 `tokenizer.json` 换了一个字节",
      "when": "`make_search_model.py --out`",
-     "then": "退出码 1：`tokenizer.json does not match the pinned checksum`；没有留下半个包"
-    },
-    {
-     "name": "tiny_model_uses_every_operator",
-     "kind": "ok",
-     "rule": [
-      "K-8"
-     ],
+     "then": "退出码 1：`tokenizer.json does not match the pinned checksum`；没有留下半个包"},
+    {"name": "tiny_model_uses_every_operator", "kind": "ok", "rule": ["K-8"],
      "given": "真模型的运算种类清单",
      "when": "`make_search_model.py --tiny`，再读 `tests/data/find/tiny/model.onnx`",
-     "then": "小号模型的运算种类和真的一种不差（现在是 30 种），文件不超过 600 KB，维数 384；`vectors.json` 里有 20 句的参考向量"
-    }
-   ],
+     "then": "小号模型的运算种类和真的一种不差（现在是 30 种），文件不超过 600 KB，维数 384；同一个目录里另有 `tokens.bin`、`model.toml`（维数也是 384，`id` 是 `tiny@0/384/i8`）、`LICENSE`，`vectors.json` 里有 20 句的参考向量；`tests/data/find/tokens.bin` 里每个词都是那 200 句里出现过的字串或单个字节，编号和整份里的一样"}],
    "red_cmd": "python3 -I tools/tests/test_make_search_model.py",
    "green_cmd": "python3 -I tools/tests/test_make_search_model.py",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "evidence": [
-    "五个目标、两个模型的结果表贴进 PR：大小、速度、内存、载入多久、许可证来处；选了谁、备选是谁写进 ADR-0032，P15-G05 照它钉依赖"
-   ],
-   "notes": "不写库。这是试验 T19，用 P15-D01 的手动作业跑（`trial.yml` 选 `embed`），小程序不进发布包、不进工作区。两个候选都要真跑，不许只跑第一个。过不了的次序：先换备选；两个都不过的那个平台，`[find] model` 默认写 `off`，只按字找，写进支持范围表。测试脚本用假的上游文件，不联网；真下载只在手动作业里。`tests/data/` 的文件要 owner 批准：PR 由机器账号提，全绿以后提醒 owner 点一次。题集分在 P15-K09 出好以后才有，这里先用公开分（Belebele、LongMemEval）比，P15-K06 合上那天用自己的题再比一次，要换就换包的号。",
-   "how": {
-    "say": "写检索以前先真跑两个小模型：五个平台跑不跑得动、多快多大、许可证说不说得清，挑好的那个，另一个留作备选。",
+   "os": ["linux", "macos", "windows"],
+   "evidence": ["五次手动运行，PR 正文一次一行 `trial: embed@<系统> <运行链接>`；两个模型的大小、速度、内存、载入多久、许可证来处，选了谁、备选是谁，写进 ADR-0032“不行怎么退”那张表的 试验 T19 那一行，P15-G05 照它钉依赖"],
+   "notes": "不写库。样本放哪、谁用哪一份照 K-6 那张表，缺一样 P15-K04 就做不完。这是试验 T19，用 P15-D01 的手动作业跑（`trial.yml` 选 `embed`），小程序不进发布包、不进工作区，它的 `Cargo.lock` 跟着提交。两个候选都要真跑，不许只跑第一个。有平台不过的，照 K-5 的次序挑：许可证、谁不过的平台少、分数、快慢；两个各在不同的平台上不过、个数一样，接着比分数。选中的那个不过的平台，默认只按字找，由 P15-K06 照 ADR-0032 的 `off on:` 把那个编译目标的默认写成 `off`，支持范围表照写；五个平台都不过，或者两个模型的许可证都说不清，这张卡不合并，停下告诉 owner。测试脚本用假的上游文件，不联网；真下载只在手动作业里。题集分在 P15-K09 出好以后才有，这里先用公开分（Belebele、LongMemEval）比，P15-K06 合上那天用自己的题再比一次，要换就换包的号。",
+   "runs": ["embed@macos-15", "embed@macos-15-intel", "embed@ubuntu-24.04", "embed@ubuntu-24.04-arm", "embed@windows-2025"],
+   "how": {"say": "写检索以前先真跑两个小模型：五个平台跑不跑得动、多快多大、许可证说不说得清，挑好的那个，另一个留作备选。",
     "use": [
-     {
-      "crate": "rten",
-      "for": "跑模型就靠它，不开默认功能，只开 `onnx_format`"
-     },
-     {
-      "card": "P15-D01",
-      "name": "trial.yml",
-      "for": "五台机器各跑一次，用它；脚本名写 `embed`"
-     },
-     {
-      "program": "Python 3",
-      "for": "打包脚本只用标准库；官方的编号和参考向量在手动作业里由官方库算好存下来"
-     },
-     {
-      "format": "ONNX",
-      "for": "两个候选模型都用上游发布的文件，原样不改"
-     }
-    ],
+     {"crate": "rten", "for": "跑模型就靠它，不开默认功能，只开 `onnx_format`"},
+     {"card": "P15-D01", "name": "trial.yml", "for": "五台机器各跑一次，用它；脚本名写 `embed`"},
+     {"program": "Python 3", "for": "打包脚本只用标准库；官方的编号和参考向量在手动作业里由官方库算好存下来"},
+     {"format": "ONNX", "for": "两个候选模型都用上游发布的文件，原样不改"}],
     "change": [
-     {
-      "file": "docs/03-adr/0032-p15-dependencies.md",
-      "at": "+本机小模型的结论",
-      "to": "选了谁、备选是谁；五个目标、两个模型的大小、速度、内存、载入多久；模型和词表的许可证各从哪来；没选的库和理由"
-     }
-    ],
+     {"file": "docs/03-adr/0032-p15-dependencies.md", "at": "+试验 T19 的结论", "to": "试验 T19 那一行写 `pick:` 和备选，选中的那个不过的目标写 `off on:`；五个目标、两个模型的大小、速度、内存、载入多久；模型和词表的许可证各从哪来；没选的库和理由"}],
     "write": [
-     {
-      "file": "tools/make_search_model.py",
-      "what": "下载时核校验值，把词表转成 `tokens.bin`，打包两遍一样；造小号模型；`--license` 逐项查许可证，`--choose` 照写死的次序挑，约 200 行"
-     },
-     {
-      "file": "tools/trial/embed/Cargo.toml",
-      "what": "单独的小程序，末尾一行空的 `[workspace]`；一个开关决定带不带 `rten`，好比大小"
-     },
-     {
-      "file": "tools/trial/embed/src/main.rs",
-      "what": "切 token、算向量、压 int8、量速度和内存四段，最后印一张表，有一样不过就退出码 1，约 300 行"
-     }
-    ],
+     {"file": "tools/make_search_model.py", "what": "下载时核校验值，把词表转成 `tokens.bin`，打包两遍一样；造小号模型；`--license` 逐项查许可证，`--choose` 照写死的次序挑，约 200 行"},
+     {"file": "tools/trial/embed/Cargo.toml", "what": "单独的小程序，末尾一行空的 `[workspace]`；一个开关决定带不带 `rten`，好比大小"},
+     {"file": "tools/trial/embed/Cargo.lock", "what": "跟着提交，五台机器用同一套版本"},
+     {"file": "tools/trial/embed/src/main.rs", "what": "切 token、算向量、压 int8、量速度和内存四段，一样印一行 `RESULT`，有一样不过就退出码 1，约 300 行"}],
     "steps": [
-     {
-      "do": "`make_search_model.py`：上游文件照写死的 sha256 核，不对就停、不留半个包；词表转成紧凑的一份；四样文件按固定次序、时间、权限打包，连打两遍比一比",
-      "green": [
-       "search_model_pack_can_be_rebuilt",
-       "changed_upstream_file_stops_the_build"
-      ]
-     },
-     {
-      "do": "`make_search_model.py --license` 照清单逐项填，模型、词表、词表来处、能不能随程序再分发，空一项就是 `unclear`；`--choose` 先看许可证，再看分，差不到 2 个百分点取快的",
-      "green": [
-       "license_and_origin_are_written_down",
-       "clear_license_comes_before_a_better_score"
-      ]
-     },
-     {
-      "do": "`make_search_model.py --tiny`：读出真模型用到的运算种类，搭一个层数最少、权重随机、种类一样的小模型，参考向量一起存进 `tests/data/find/tiny/`",
-      "green": [
-       "tiny_model_uses_every_operator"
-      ]
-     },
-     {
-      "do": "`main.rs` 先只载入模型、算一句，五个目标各编一次；关掉开关再编一份，比两份发布版的大小；数 `cargo tree` 多带几个包，`cargo deny` 过一遍",
-      "green": [
-       "five_targets_build_with_the_model_runner"
-      ]
-     },
-     {
-      "do": "`main.rs` 写切 token：先照词表和合并次序切，认不出的字拆成字节；拿 200 句逐个编号比，不对就印是哪一句、从第几个开始",
-      "green": [
-       "official_token_ids_are_reproduced"
-      ]
-     },
-     {
-      "do": "`main.rs` 把编号送进模型、取平均、归一化，和参考向量比余弦；再把长短不一的 16 句放一批算，压成 int8 还原，各比一次",
-      "green": [
-       "vectors_match_the_reference_run"
-      ]
-     },
-     {
-      "do": "`main.rs` 最后一段：两个线程算 500 段，量每秒几段、问一句多久、载入多久、内存涨多少；造 10 万段 int8 逐条算一遍；数全印出来",
-      "green": [
-       "speed_and_memory_stay_inside_the_line"
-      ]
-     }
-    ],
+     {"do": "`make_search_model.py`：上游文件照写死的 sha256 核，不对就停、不留半个包；词表转成紧凑的一份；四样文件按固定次序、时间、权限打包，连打两遍比一比；`--out` 的目录里拆开的四样和包都留着", "green": ["search_model_pack_can_be_rebuilt", "changed_upstream_file_stops_the_build"]},
+     {"do": "`make_search_model.py --license` 照清单逐项填，模型、词表、词表来处、能不能随程序再分发，空一项就是 `unclear`；`--choose` 先看许可证，再比谁不过的平台少，再看分，差不到 2 个百分点取快的；选中的那个不过的平台印成 `off on:` 一行", "green": ["license_and_origin_are_written_down", "clear_license_comes_before_a_better_score", "fewer_failed_targets_come_before_a_better_score"]},
+     {"do": "`make_search_model.py --tiny`：读出真模型用到的运算种类，搭一个层数最少、权重随机、种类一样的小模型，配上小词表、`model.toml`、`LICENSE` 和参考向量，存进 `tests/data/find/tiny/`；再从选中那个的词表裁出 `tests/data/find/tokens.bin`：200 句里出现得了的词和合并一个不少，编号不改", "green": ["tiny_model_uses_every_operator"]},
+     {"do": "`main.rs` 先只载入模型、算一句，五个目标各编一次；关掉开关再编一份，比两份发布版的大小；数 `cargo tree` 多带几个包，`cargo deny` 过一遍", "green": ["five_targets_build_with_the_model_runner"]},
+     {"do": "`main.rs` 写切 token：先照词表和合并次序切，认不出的字拆成字节；拿 200 句逐个编号比，整份词表、裁小的各一遍，不对就印是哪一句、从第几个开始", "green": ["official_token_ids_are_reproduced"]},
+     {"do": "`main.rs` 把编号送进模型、取平均、归一化，和参考向量比余弦，头 20 句的参考留进 `tests/data/find/vectors_real.json`；小号模型照样算一遍；再把长短不一的 16 句放一批算，压成 int8 还原，各比一次", "green": ["vectors_match_the_reference_run"]},
+     {"do": "`main.rs` 最后一段：两个线程算 500 段，量每秒几段、问一句多久、载入多久、内存涨多少；造 10 万段 int8 逐条算一遍；数全印出来", "green": ["speed_and_memory_stay_inside_the_line"]},
+     {"do": "照五次的结果写 `0032-p15-dependencies.md` 的 试验 T19 那一行：照 `--choose` 挑的写，选中的那个不过的目标写进 `off on:`，`main.rs` 里列上同一个目标，那一台只验不带模型的那份，再跑一遍。五台都不过、或者许可证都说不清，停下告诉 owner", "green": ["a_target_where_both_are_too_slow_is_named"]}],
     "red": "`search_model_pack_can_be_rebuilt` 先红：`tools/make_search_model.py` 还没有，测试跑它退出码不对。小程序那几段靠故意放坏证明看得出，例如补齐的空位也算进平均，向量就对不上。",
-    "job": [
-     "five_targets_build_with_the_model_runner",
-     "vectors_match_the_reference_run",
-     "speed_and_memory_stay_inside_the_line"
-    ]
-   }
-  }
- ]
-}
+    "job": ["five_targets_build_with_the_model_runner", "vectors_match_the_reference_run", "speed_and_memory_stay_inside_the_line"]}}
+ ]}

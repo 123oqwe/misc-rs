@@ -85,6 +85,14 @@ fn now(rd: &Reader, name: &str) -> Result<String, DbError>;  // 顺着 next 走�
 fn chain(rd: &Reader, name: &str) -> Result<Vec<String>, DbError>;  // 所在团队到最上级，L 算账、看总停要用
 fn find(rd: &Reader, app: &App, name: &str) -> Result<AgentPlan, ApiError>;  // 岗位层、角色层的 Want，加 root、rw、conns、memory、开头那段话；角色从 app 里取（A-42、A-83）
 fn moved(tx: &mut Tx, from: &Path, to: &Path) -> Result<(), DbError>;  // agent::moved，A-84
+// 写 agents、agent_versions、teams 只走这几个
+struct Stamp { by: By, request: String, allowed: String, from: Option<String>, trial: Option<Json> }  // A-7；会话、调用从 by 和 request 里拆
+fn add(tx: &mut Tx, name: &str, team: Option<&str>, spec: &AgentSpec, bound: &Bound, here: &Path, s: &Stamp) -> Result<u32, ApiError>;  // 没写 root、团队也没有的，把 here 写进 spec
+fn merged(rd: &Reader, name: &str, base: u32, set: &Json) -> Result<(AgentSpec, Option<String>), ApiError>;  // 只照 A-4 合，不写；第二个是团队
+fn edit(tx: &mut Tx, name: &str, base: u32, set: &Json, bound: Option<&Bound>, s: &Stamp) -> Result<u32, ApiError>;  // bound 空 = 照抄现在这一版的
+fn rollback(tx: &mut Tx, name: &str, to: u32, s: &Stamp) -> Result<u32, ApiError>;
+fn put_team(tx: &mut Tx, name: &str, spec: &TeamSpec) -> Result<(), ApiError>;  // 建、改是同一个
+fn set_state(tx: &mut Tx, name: &str /* 团队写 team:<名> */, to: Status, by: &By, why: Option<&str>) -> Result<(), DbError>;  // 只管写，不加版本；该不该写归 A-2、A-76
 ```
 
 - A-1 一个岗位只在一个团队里，成员就是 `agents.team` 等于它的那些。团队连自己最多 5 层，超了：`team 't6' cannot be under 't5': teams nest at most 5 levels`；成环：`team 'a' cannot be under 'b': 'b' is already under 'a'`。岗位的 `boss` 一样查：`agent 'a' cannot be under 'b': 'b' is already under 'a'`，写自己的是 `agent 'a' cannot be under 'a'`；建、改、抄、转正、换人都查。理由：“谁能改谁”沿 `boss` 往上走（A-45），绕成圈，手下就能改上级的权限。
@@ -148,9 +156,13 @@ Give a task to another agent. It does not see this conversation unless chat=true
 ```rust
 // agent/call.rs、agent/cmd.rs
 struct CallReq { task: String, id, to: Option<String>, want: Who, limits: Limits, out: Option<Json>, files: Vec<String> /* 先照发它的会话查过，存真实路径，runner.md R-213 */, chat, wait: bool, me: Option<Me> }
-struct Me { root: PathBuf, bound: Bound, who: Who, left_micros: Option<u64> }  // 只有对话带：Gateway 看不到对话的配置
+struct Me { root: PathBuf, bound: Json /* Bound 的 JSON */, who: Who, left_micros: Option<u64> }  // 只有对话带：Gateway 看不到对话的配置
+// 命令里用到的类型（AgentSpec TeamSpec CallReq Me Need BoardAsk 也算）都定义在 agent-client/src/cmd/，它只认得 agent-flow
+struct PostDef { name: String, team: Option<String>, spec: AgentSpec /* 和 name 平着写 */ }  // TeamDef { name, spec: TeamSpec } 一样
+enum TeamCmd { Add { teams: Vec<TeamDef>, agents: Vec<PostDef> }, Edit { name: String, set: Json }, Get { name }, List { all: bool }, Pause { name }, Resume { name }, Disable { name, why }, Archive { name } }
+enum MessageCmd { Send { to, kind, text: String, re, run: Option<String>, refs: Vec<String> }, List }
 struct Called { run: RunId, title: String, queue: Option<String>, notes: Vec<String> }
-enum AgentCmd { /* 约定第 7 节的 */ Edit { name: String, base: u32, set: Json }, Call(Box<CallReq>), Cancel { id: String }, Keep { id, to: String, budget_usd: f64, minutes: Option<u32> },
+enum AgentCmd { Add { agents: Vec<PostDef> }, Get { name: String }, List { all: bool /* 连归档的 */ }, Pause { name }, Resume { name }, Archive { name }, Edit { name: String, base: u32, set: Json }, Call(Box<CallReq>), Cancel { id: String }, Keep { id, to: Option<String>, budget_usd: Option<f64> /* 这两个少写由 A-38 那句答 */, minutes: Option<u32> },
     HandOver { id, to, was, note: String }, Find(Need), Disable { name, why: String }, Rollback { name: String, to: u32 },
     Copy { from, to: String, set: Json }, Promote { id, to: String, set: Json },
     Replace { old: String, new: Option<String> /* undo 时不写 */, undo: bool, why: Option<String> }, Board(BoardAsk),
@@ -159,7 +171,7 @@ enum AgentCmd { /* 约定第 7 节的 */ Edit { name: String, base: u32, set: Js
 
 - A-8 每次叫人建一个**子任务**：一个 `main` 步骤，`out` 写在步骤上，`budget_usd`、`minutes` 进 `NewRun.limits`，标题取 `task` 第一行前 60 个字。谁叫的、凭什么，写进 `task::Origin`（`runner.md` 第 4 节），由 `agent/call.rs` 自己填，不走 R-150 那一比（这里是收窄照开，A-12）：任务会话叫的写 `parent = (本任务, 本步)`，`hops` 跟父任务；对话叫的写 `chat_session`；`cause` 是 `Agent`；`priority` 照 A-34，`owner` 照 A-71，`bound` 照 A-27，`labels` 从叫它的会话带下来（材料标记是 `mark:`，R-128）。`chat = true` 的照 A-81 多带一份对话。
 - A-9 去重编号是 `call:<会话>:<调用编号>`，重发多少遍都是同一个子任务。`Call` 走 `slow`：先用快照合配置，再一个事务里查和建：`task::create(tx, new, from: Origin) -> Result<RunId, ApplyError>`。
-- A-81 `chat = true`：把叫它的会话到现在为止的内容导出成一个文件给它。先用 `sessions::export` 写到临时文件 `work/.chat/<A-9 那个编号的 sha256 前 16 位>.jsonl`（密钥照 `session export` 遮盖），建好任务、**提交以后**改名成 `work/<子任务>/in/chat.jsonl`（事务里不碰文件，A-83）；提交和改名放在一个单独起的小任务里，叫它的连接断了也做完。没提交成就删，重发会再导。`agent::tidy(core)`：断电断在提交和改名中间的，补上改名（开机时排在派活前面）；删掉库里查不到任务的、叫它的会话已经删了的那几份，和对不上任务、又过了 10 分钟的临时文件。开机（R-85 ⑥）、`session delete` 之后各调一次，再调一遍没事。它的开场话第一句是 `The conversation so far is in <路径>; read what you need.`。标签照带（A-27），权限该怎么收窄还怎么收窄。和 `id` 同写就换上新的一份，这句话写在追问前面。导不出来不建：`cannot export this conversation: <原因>`。理由：有时把前因后果重说一遍又长又漏。
+- A-81 `chat = true`：把叫它的会话到现在为止的内容导出成一个文件给它。先用 `sessions::export` 写到临时文件 `work/.chat/<A-9 那个编号的 sha256 前 16 位>.jsonl`（密钥照 `session export` 遮盖），建好任务、**提交以后**改名成 `work/<子任务>/in/chat.jsonl`（事务里不碰文件，A-83）；提交和改名放在一个单独起的小任务里，叫它的连接断了也做完。没提交成就删，重发会再导。`agent::tidy(core)`：断电断在提交和改名中间的，补上改名（开机时排在派活前面）；删掉库里查不到任务的、叫它的会话已经删了的那几份，和对不上任务、又过了 10 分钟的临时文件。开机（R-85 ⑥）、`session delete` 之后各调一次，再调一遍没事。它的开场话里，任务那段话的第一句是 `The conversation so far is in <路径>; read what you need.`。标签照带（A-27），权限该怎么收窄还怎么收窄。和 `id` 同写就换上新的一份，这句话写在追问前面。导不出来不建：`cannot export this conversation: <原因>`。理由：有时把前因后果重说一遍又长又漏。
 - A-10 依次查，第一条不过就回 `Error`，不建：
   1. `task must not be empty`；`id` 和 `role`、`to` 同写：`id continues an existing agent; leave out role and to`。
   2. `unknown role 'x'; available: general, planner, …`。项目里正好有这个角色但不可信，加 `this project defines it but is not trusted`。
@@ -188,7 +200,7 @@ enum AgentCmd { /* 约定第 7 节的 */ Edit { name: String, base: u32, set: Js
 
 **怎么做**
 
-- A-20 子任务结束的同一次提交里，R-19 调 `agent::on_ended` 写一条 `delivery` 消息，`key = result:<子任务>:<结束事件的 seq>`，`from`、`session` 都是子任务最后一次尝试的会话。文字由一个函数拼，工具返回和消息共用（不写的两种见 A-72）：
+- A-20 子任务结束的同一次提交里，R-19 调 `agent::on_ended` 写一条 `delivery` 消息，`key = result:<子任务>:<结束事件的 seq>`，`from`、`session` 都是子任务最后一次尝试的会话。收件人是叫它的那一步、那个对话；两样都断开了（`keep` 过，A-38）、`request_id` 是 `call:` 开头、负责人是岗位的，写给那个岗位。别的不写：你自己交的、你留给自己的，照 `connect.md` C-89 告诉你；岗位被信叫醒的那种（`wake:`）写了会一直叫醒自己。文字由一个函数拼，工具返回和消息共用（不写的两种见 A-72）：
 
 ```text
 [m3f… | r12… "check prices" | done | $0.12 | 3m | version 1]
@@ -202,14 +214,15 @@ files changed: src/a.rs, src/b.rs      deliverables: p7a… "prices.csv"      no
 
 ```rust
 struct Seen { open: BTreeSet<String> /* 还没出结果的调用 */, ids: BTreeSet<String> /* 日志里出现过的，和开场话里带进去的（A-73）消息编号 */ }
-impl Seen { fn fold(&mut self, e: &Event); }
+impl Seen { fn new(mail: &[String]) -> Seen; fn fold(&mut self, e: &Event); }
+impl Waits { fn here() -> &'static Waits /* 这个进程的那份 */; fn enter(&self, session: &SessionId, call: &str) -> Waiting; fn release(session: &SessionId); }  // Waiting：on(&run) 记下在等谁，released() 等人来放开，丢掉就算不等了
 enum Do { Ack, Later, Send(InboundDraft) }
 fn next(m: &Mail, seen: &Seen, waits: &Waits) -> Do;  // Waits：哪次 agent 调用在等哪个子任务，只在内存里；和 W 的 waits 表（步骤在等什么）是两回事
 ```
 
 | 日志里 | 做什么 |
 |---|---|
-| 有这条消息的编号（工具返回的首行里、`request_id = msg:<编号>`，或开场话已经带了） | `Ack`，不再送 |
+| 有这条消息的编号（`agent` 工具返回的首行里、`request_id = msg:<编号>`，或开场话已经带了） | `Ack`，不再送 |
 | 有一次 `agent` 调用还没出结果，它等的正是这个子任务，或者还没登记在等谁 | `Later`：工具正要返回它。那次调用一出结果再问一遍 |
 | 别的（调用被打断记成 `Unknown`、提前返回了、放后台的） | `Send`，`request_id = msg:<编号>`，送成功再 `Ack` |
 
@@ -242,7 +255,7 @@ fn next(m: &Mail, seen: &Seen, waits: &Waits) -> Do;  // Waits：哪次 agent �
 // agent/bound.rs，纯函数
 struct Bound {  // 最多能做到哪一步
     tools: Vec<Vec<String>>, profiles: Vec<String>,  // 每一层一份，全都要过；几份档取最严
-    env: String, want: EnvWant, conns: Option<Vec<String>>, labels: Labels, copy: bool /* 真 = 会写就在副本里写 */,
+    env: String, want: EnvWant, conns: Option<Vec<String>>, labels: Labels, copy: bool /* 真 = 会写就在副本里写 */,  // want.rw 连根目录一起写；一处都不许写的，want.read_only 是真
 }
 struct Ask { want: Want, rw: Vec<PathBuf>, hide: Vec<PathBuf>, net: Option<Net>, conns: Option<Vec<String>>, labels: Labels }  // 自己要的；Net 照约定第 9 节
 fn narrow(up: &Bound, ask: &Ask) -> (Bound, Vec<String>);  // 第二个：收窄了什么，一条一句
@@ -265,7 +278,7 @@ fn wider(new: &Bound, old: &Bound, names: &[String]) -> Vec<String>;  // new 多
 
 - A-28 `agent::bound(rd, run)` **每次开、重开会话都重算**：存着的那份，再和上面各级岗位现在的版本取一次交集。岗位收窄了，它叫出去的子 agent 在跑的当场换（`runner.md` R-66），没在跑的下次开就按新的来。
 - A-29 `wider`：多了工具、连接、能写的地方，环境或预设更松，自定义权限档不同名，都算宽。`Bound` 里没有预设这一栏：比以前先把预设换成同名的权限档放进 `profiles`，再按 `free > balanced > careful` 比。`message`、`lookup` 两个工具不算多：能说给谁、找得到什么，另有 `talk`、`memory` 管着（A-45），不然负责人每招一个规划都要问你。一样一句：`+ tool bash`、`+ connection gmail`、`+ can write docs/`、`env local (was sandbox)`、`preset free (was balanced)`、`profile x (was y)`、`network open (was off)`（名单写成 `a.com, b.com`）；自己断着网、新的多带了准备命令（`setup` 或 `image_setup`）：`package registries during setup (was off)`（`box.md` E-143）。
-- A-30 你在父会话里答过“这个会话以后都行”的，临时子 agent 也算，不再问；岗位不算。
+- A-30 你在父会话里答过“这个会话以后都行”的，临时子 agent 也算，不再问；岗位不算：交给岗位的任务，`root:` 标签从它自己的会话算起，`drive/admit.rs` 往上找最上层会话时到这里就停。
 - A-31 交给岗位：用岗位自己的 `Bound`，不和父取交集，材料标记照带。它要你批的，`asked by writer, for r12… (started by rivals-lead)` 这行由 L 的待办正文带上。
 - A-32 外部 agent 不一定认我们的工具单（`claude` 认，`connect.md` C-150）。能不能接这个活、拦的时候怎么说，只照 `connect.md` C-56 的 `fit(caps, dir, job, rules)`，由 P15-C11 接进 `agent/call.rs`；这里的 `narrow` 不看 `executor`。
 - A-33 钱沿 `parent_run` 记到父任务（L-1），`budget_usd` 只是多一道顶；交给岗位的再记到岗位和团队（`Origin.owner` 就是它）。对话里照 L-22：做完补报一次总花费，`--max-cost` 剩多少就写成子任务的上限。父任务到点取消，下面跟着取消。
@@ -273,8 +286,8 @@ fn wider(new: &Bound, old: &Bound, names: &[String]) -> Vec<String>;  // new 多
 - A-35 子任务的“换做法”次数是 0（R-143 的 `create` 置）：做不成马上告诉父会话，由它定。
 - A-36 会写的子 agent：父会话在等、而且只有它一个在写 → 直接在同一个目录里写；放后台的、同时有几个会写的 → `copy = true`，各拿副本，做完合回来。
 - A-37 **父任务结束，下属默认结束。** 两处触发，都在同一次提交里对没完的子任务 `Cancel{why: parent}`：那次尝试结束（`agent::left(tx, session)`，管重试、改图作废）；整个任务结束（`on_ended`，也管 `flow` 工具开的）。`keep` 过的不动。关掉对话不算结束，删除对话才算：R 的 `session delete` 也调 `agent::left(tx, session)`。
-- A-38 `keep`：`to`（`user` 或岗位名）和 `budget_usd` 必须写，缺了回 `say who owns it and how much it may spend: to, budget_usd`。一个事务里：`task::detach`（断开父任务、改负责人）；`budget::carve`（从父任务的上限里划出这么多，不够就 `only $0.80 is left in this task`；父没有上限就只给它设上限，L-112）；权限仍是原来那份 `Bound`；结果改送新负责人；在 `agent:` 流里记一条。
-- A-39 要留的已经结束了：`r12… already ended (canceled)`。对话叫的没有父任务可断：换负责人，上限设成 `已花 + 这次写的`，和父没有上限的一样。
+- A-38 `keep`：`to`（`user` 或岗位名）和 `budget_usd` 必须写，缺了回 `say who owns it and how much it may spend: to, budget_usd`。一个事务里：`task::detach`（断开父任务、改负责人）；`budget::carve`（从父任务的上限里划出这么多，不够就 `only $0.80 is left in this task`；父没有上限就只给它设上限，L-112）；权限仍是原来那份 `Bound`；结果改送新负责人（A-20）；在 `agent:` 流里记一条。
+- A-39 要留的已经结束了：`r12… already ended (canceled)`。对话叫的没有父任务，断开的是那个对话，以后删对话也不停它；换负责人，上限设成 `已花 + 这次写的`，和父没有上限的一样。
 
 **为什么**：权限档不合成一份：规则是通配写法，合成容易算错。收窄了照开：多数任务用不到。默认结束下属照 Temporal（“**Terminate** (default)”，https://docs.temporal.io/parent-close-policy ）；OpenClaw 相反（“Children keep running when their parent finishes”，https://docs.openclaw.ai/tools/subagents/operations.md ），没人认领的活还在花钱。C-56 那条来自它的漏洞：受限的子 agent 经外部 agent 再开一层，限制就丢了（https://github.com/openclaw/openclaw/security/advisories/GHSA-q3jj-46pq-826r ）。
 
@@ -304,10 +317,14 @@ fn wider(new: &Bound, old: &Bound, names: &[String]) -> Vec<String>;  // new 多
   `reviewer` 的后三个是网页包的只读工具（打开、快照、截图）：网页做得对不对，得打开看；包没开就跳过（B-18），角色照用。`reader` 的 `out` 是 `{facts:[{text,where}], asks_you_to:[string]}`；它没有命令行、记忆、检索、消息，也不能再叫人：里面的话指使不了它翻你的资料。规划、调查、复核都有 `lookup`（只读，范围不超过派它的那个，`find.md` K-20）；没有配好上网搜索的，`search` 照 B-62 跳过。交回来的带 `external` 标记。
 - A-42 岗位每一版存一份批过的权限上限（`Bound`，建它、改它那一刻由角色加岗位的写法合出来），不抄角色正文。开工时读当下的角色文件，再用 `narrow(存着的上限, 角色加岗位现在的写法)`：正文改了马上用上；文件变窄了跟着变窄；文件变宽了，多出来的不给。多出来的由 `drive/admit.rs` 在开工的事务里说，每个角色、每份内容只说一次（`channel::tell`，键 `role:<角色>:<摘要>`）：`Role worker now also asks for bash. Posts scout, dev still run without it. To allow it: openagent agent edit scout`；同一条通知带按钮，一个岗位一个（`Notice.ways`，`connect.md` C-131）：`Allow for scout`、`Allow for dev`，点了就是替你敲那条 `agent edit`。你自己敲 `agent edit`，不改别的键也会照当下的角色重算上限，加一版。角色没写 `tools` 的，上限里也不写，跟着默认的走。
 - A-43 临时子 agent 用当下的文件，但总和父取交集，改了也没用。
+- A-104 **岗位自己写的，开工时真的用上。** `drive/admit.rs` 拼那几层写法时（`runner.md` R-49；重开、半路换做法走同一处），这一步有岗位的（`auto` 挑中的、换过人的，都按最后定下的那个名字）调一次 `agent::find`：
+  - `post` 带上角色的名字，放进 `Level::Post`，选模型、合计划用同一串：模型、强度、环境、预设、执行器、技能照约定 10.2 盖。角色文件由 `plan` 自己读。
+  - 会话第一条用户消息最前面那一块是 `opening`，空一行接 `plan` 给的 `intro`。有岗位时 `intro` 里没有角色正文（`opening` 里已经有了），只剩点名技能的那一句和 `You do not have: …` 那一行（`base.md` B-130）。
+  - 断电：开着的会话重开时照 R-56，日志里有了就不再发；在跑的仍照开始时那一版（A-5）。理由：不交过去，岗位就只剩一个名字：你给它写的模型、说明、技能一样都不起作用，它自己也说不出来。
 
 **为什么**：不隔离时锁不住文件；“取交集”在 `free` 档也挡得住，岗位和临时子 agent 用同一个办法。`reviewer` 不用 `readonly` 档：那一档不许跑命令，测试就跑不了；命令改了文件，有存档点能撤回。专设 `reader`：手里没有能干坏事的东西，比叮嘱管用。**现有代码**：只有规格 `docs/04-spec/14-phase2.md:370`。**套用还是自己写**：自己写约 150 行。
 
-**怎么测**（`agent_role.rs`）：正常：角色只改正文，下一次开工就用新的，不加版本。出错：不可信项目的同名角色不生效；角色加了 `bash`，岗位的工具不变、只说一次；`reader` 的计划里没有 `bash message agent memory lookup`。断电不涉及：这一节不写库。不许误伤：`role_text_edit_needs_no_approval`。
+**怎么测**（`agent_role.rs`）：正常：`a_post_works_with_its_own_settings_and_words`；角色只改正文，下一次开工就用新的，不加版本。出错：不可信项目的同名角色不生效；角色加了 `bash`，岗位的工具不变、只说一次；`reader` 的计划里没有 `bash message agent memory lookup`。断电不涉及：这一节不写库。不许误伤：`role_text_edit_needs_no_approval`。
 
 ## 6 建、改、停、删岗位 {#team-6}
 
@@ -323,7 +340,7 @@ Create or change long-lived agents and teams, when the user wants something kept
 
 - A-44 模型只交提案，查和建都在 Gateway，一条命令一个事务，整批全成或全不成：
   1. 已有同名而内容一样 → 当成功：`already exists, unchanged (v1)`；不一样 → `agent 'x' already exists (v3); use edit, or pick another name`。
-  2. 角色、连接、目录、上级、团队都在；`memory` 里点名的资料也都在，写错的整批退掉：`agents.analyst.memory: no source called "folder:合同2"; you can search: folder:合同, files`（只列提的人自己搜得到的，`find.md` K-20）；临时岗位建的，`until_ms` 不晚于它自己的。
+  2. 角色、连接、目录、上级、团队都在；`memory` 里点名的资料也都在，写错的整批退掉：`agents.analyst.memory: no source called "folder:合同2"; you can search: files, folder:合同`（按字母排，只列提的人自己搜得到的，`find.md` K-20）；临时岗位建的，`until_ms` 不晚于它自己的。
   3. 照 A-45 和提的人自己比。
   4. 都没超 → 直接提交，是 `active`。有一个超 → 整批退掉，库里一行都不留，把原来那条命令交给 `approve::propose`（`ledger.md` L-114），正文里一条一句写多出来的是什么（`+ tool bash`），接着是试岗结果（A-47）、触发后面五次几点。第 1 到 3 步和建的动作本来就在一个保存点里真做了一遍，触发也在里面跑过 `trigger::add`，所以有毛病当场回，不等你点头才发现。触发这一步和第 5 步建触发都在 A15。
   5. 生效的那一次提交里（第 4 步直接提交，或你点了 `do`、照改过的 `edit`）才设上限（`budget::set_limit`；第一次设只会更紧，不算改预算）、建触发（`trigger::add`，谁能登记照 W-50；你点过头的算你登记的）。
@@ -379,7 +396,7 @@ Create or change long-lived agents and teams, when the user wants something kept
   - `openagent agent`：`add <名> --role --about`、`edit <名> --base <版本> --set 键=值`（往列表里加写 `键+=值`；不写 `--base` 就是现在这版）、`show`（对应 `Get`，只认 `show`）、`list`、`pause resume disable archive test <名>`（`disable` 能带 `--why`）、`copy <从> <到>`、`promote <编号> <新名字>`（能带 `--set`）、`replace <旧的> <新的>`（能带 `--why`）、`replace <旧的> --undo`、`rollback <名> <版本>`、`find "<事>"`、`call <名> "<事>"`（打印编号就回）、`cancel <编号>`、`keep <编号> --to --budget`、`hand_over <编号> --to --was --note`；第 4 批加 `board`。
   - `openagent team`：`add <名> --lead --about`、`edit show list pause resume disable archive`，写法一样。
 - `openagent list agents` 也走 `agent list` 这条命令，一行一个岗位（`base.md` B-74）。
-- 对话里的 `/agents` 调 `tools::agent::list_text(control)`：先列岗位，再列这个对话没做完的子任务；Gateway 没开时写 `start openagent gateway to see these`（`base.md` B-74）。
+- 对话里的 `/agents` 调 `tools::agent::list_text(control, session)`：先列岗位，再列这个对话没做完的子任务；Gateway 没开时写 `start openagent gateway to see these`（`base.md` B-74）。
 
 **为什么**：没超过自己就不用问：它本来就能自己干这些活。改自己的说明也不问，只在超过提的人自己时问：坏话写进说明，它能做的事一件不多；每改一句都问，你会闭着眼点。OpenClaw 出过受限的 agent 没经批准改长期配置的事（GHSA-pw3x-g8v8-fvj2，见 `业界资料/openclaw-agent.md`）。**现有代码**：没有。**套用还是自己写**：自己写约 1,000 行，其中转正和换人约 300 行。
 
@@ -438,6 +455,7 @@ Create or change long-lived agents and teams, when the user wants something kept
 struct Need { pin, role, from: Option<String>, tools, conns, skills: Vec<String>, paths: Vec<PathBuf>, text: String }
 fn pick(rd: &Reader, need: &Need, now: u64) -> Result<Choice, DbError>;  // 用 agent_flow::choose
 fn allowed(rd: &Reader, from: &By, to: &str) -> Result<(), ApiError>;  // A-55；叫人、转交先问它。叫人另查 A-56（要任务编号，在 `call.rs` 里查）；发消息照 A-65
+fn across(rd: &Reader, from: &By, to: &To) -> Result<(), ApiError>;  // 只管跨项目那一句，发消息只问它；`allowed` 先问它，再看团队的 `assign`
 // agent/record.rs，只读，A-98
 struct Record { of: u32, done: u32, avg_micros: u64, back: u32, misses: Vec<(RunId, String)> /* 哪个任务、那一回的一句话 */ }
 enum Span { Last(u32), Since(u64) }
@@ -446,7 +464,7 @@ fn records(rd: &Reader, names: Option<&[String]>, span: Span) -> Result<BTreeMap
 ```
 
 - A-53 必须都满足：`gate` 是 `Go`；工具、连接、技能都有；`paths` 都看得到；今天还剩钱；委托关系允许。要动外部系统的（`conns` 不空），没有那个连接的直接出局。
-- A-54 再依次比：同队；`about`、技能和 `text` 相同的词多；手上活少；最近 20 个任务做成得多（数从 `agent::records` 来，A-98）：`done` ÷（`done` + `incomplete` + `failed`），你取消的不算，一成一档地比（20 次里成 19 次和 18 次算一样，成 17 次就低一档），不满 5 次的当八成，新来的不吃亏也不占便宜（理由：便宜却老做砸的，不该排在前面）；最近 20 个任务平均花费低（天天重开的一天算一回，A-98：不然做了两个月每日比价的，一件就几十美元，永远排在最后）；名字。`pin` 了的不换人，不合格就说哪条不合格。挑中了，返回里写 `given to writer: <为什么>`。没人合格 → 开临时子 agent，返回里写 `no standing agent fits (writer: out of budget today; …); using a temporary one`。为什么挑它，建任务的同一个事务里写 `note("agent:<挑中的>", "picked", {run, why, others})`，没人合格的写在 `agent:auto` 流。
+- A-54 再依次比：同队；`about`、技能和 `text` 相同的词多；手上活少；最近 20 个任务做成得多（数从 `agent::records` 来，A-98）：`done` ÷（`done` + `incomplete` + `failed`），你取消的不算，一成一档地比（20 次里成 19 次和 18 次算一样，成 17 次就低一档），不满 5 次的当八成，新来的不吃亏也不占便宜（理由：便宜却老做砸的，不该排在前面）；最近 20 个任务平均花费低（天天重开的一天算一回，A-98：不然做了两个月每日比价的，一件就几十美元，永远排在最后；一个都没做过的，当作和候选里最低的一样）；名字。`pin` 了的不换人，不合格就说哪条不合格。挑中了，返回里写 `given to writer: <为什么>`。没人合格 → 开临时子 agent，返回里写 `no standing agent fits (writer: out of budget today; …); using a temporary one`。为什么挑它，建任务的同一个事务里写 `note("agent:<挑中的>", "picked", {run, why, others})`，没人合格的写在 `agent:auto` 流。
 - A-98 **每个岗位做得怎样，只有一处数**（`agent/record.rs`）：自动挑人（A-54）、`org list` 和 `get`、`agent list` 和 `show`、追踪报告（`gateway.md` S-85）都用它，几处的数永远一样。
   - 数哪些：任务结束的那次提交里，`agent::on_ended` 给负责人记一条 `note("agent:<名>", "finished", { run, since, status, micros, back, why })`，数的就是这些。`check`、`test` 两种和你取消的不记。`since` 是这一回从几点起（`action::since`，`ledger.md` L-154）：天天重开的，一天算一回；同一回里做完又被打回、再做完的，后一条顶掉前一条。谁做完的记在谁头上，后来换了人也不搬。`done` 是做成几个；`back` 是交的东西被退回重做几次：`reported`（格式不对）、`judged`（验收没过）里 `next` 是 `Rework` 的，加上这一步已经 `Done`、又被你或上级 `released{Rework}` 的；`micros` 是这一份花的（L-155），`avg_micros` 是平均；`misses` 是最近三个没做成的，新的在前，各带那一回的 `why`，就是 `verify::outcome` 的 `headline`，交上来的正文不带，里面可能是网页上的话。理由：数任务那一行，天天重开的一个月只有一行，没做成的那天又另开一个（W-124）：30 天做成 29 天的，会写成 `1 of 2`，负责人照着数会把最好的那个换掉。
   - 怎么写只有 `Record::line`：`15 of 19, $0.42 each, 3 sent back`；满 20 个写 `60% of 20, $0.10 each`；一个都没有写 `nothing finished yet`。名单里它下面接 `last misses: r31… Not complete: page did not finish (timeout).`。
@@ -455,7 +473,7 @@ fn records(rd: &Reader, names: Option<&[String]>, span: Span) -> Result<BTreeMap
 - A-55 委托关系：同项目（项目编号或工作目录相同）、同一棵团队树里默认都能派；团队写了 `assign` 就只认写明的边（一次建几个部门的，系统照上下级写好，A-88）；跨项目要在 `talk` 里。对话能派给任何岗位。拒绝写成 `blocked: give work to agent z | rule: assign list of team strict | to allow: add "z" under "x" with openagent team edit strict, or send it to your lead`；跨项目的照 A-65 那句，开头换成 `give work to agent p`。
 - A-56 不许绕圈：沿 `parent_run` 往上，已经在干这件事的岗位不能再被派：`rivals-lead is already working on this (r12…). Ask it with message instead`。agent 之间没有“授予权限”这个动作，只有 `org`，而它只能往窄里建，绕几圈也不会变宽。
 - A-86 **图里也能写“自动挑”**：步骤的 `who.agent = "auto"`，规划方画的、流程文件里的、`task patch` 的都行。关口里 `look` 之后（`runner.md` R-49），这一步还没挑过就 `pick`：`from` 是任务的负责人，`role tools skills` 照这一步写的，`tools` 里点到的连接（`notion__search`、`notion__*`）进 `conns`，`paths` 是它的目录，`text` 是标题加提示词。挑中的就当写了他的名字：权限、预算、记忆都用他的，记进这次尝试的 `using.agent`，理由照 A-54 写进 `plan.why`；`picked` 那条 `note` 和 `started` 同一个事务。没人合格就当没写，开临时的，理由也写上。下一次尝试还用他，`gate` 答 `Off` 才重挑。`auto` 不许拿来当岗位名：`"auto" is reserved; pick another name`；查图时名单里总有它。理由：规划方画图时不知道谁忙、谁今天没钱了，这几样要到开工才看得准。
-- A-87 `agent::roster(core, app, from: &Origin) -> Roster { posts, roles, conns, flows }`（`agent/roster.rs`），只读，给规划方看的名单（`route.md` M-163）：岗位要 `gate` 不是 `Off`、`allowed` 放行；有 `bound` 的，角色、连接只留它够得着的；你自己交的全列。岗位按 `about` 和这句话相同的词多少排，别的按名字排。
+- A-87 `async fn roster(core: &Core, app: &Arc<App>, from: &Origin, text: &str /* 要做的那句话 */) -> Result<Roster, DbError>`（`agent/roster.rs`），只读，给规划方看的名单（`route.md` M-163）。`Roster { posts, roles, conns, flows }` 四样都是 `Vec<Named>`，`Named { name: String, about: String, more: Vec<String> /* 连接：能等哪几条；流程：要哪几个参数 */ }`：岗位要 `gate` 不是 `Off`、`allowed` 放行；有 `bound` 的，角色、连接只留它够得着的；你自己交的全列。岗位按 `about` 和这句话相同的词多少排，别的按名字排。
 
 **为什么**：不叫模型：便宜、每次一样、说得清；语义上谁合适，派活的模型看名册自己点名。没引检索库：几十个岗位，数词够了。**现有代码**：没有，`choose` 用 F-103。**套用还是自己写**：自己写约 200 行。
 
@@ -493,6 +511,7 @@ struct Mail { id: String, key: Option<String>, kind: Kind, from: String, session
 fn post(tx: &mut Tx, m: NewMessage) -> Result<String, DbError>;  // 送去哪照 A-24，要叫人就写 note；键撞上 = 返回原来那条，什么都不改
 fn drain(rd: &Reader, session: &SessionId, max: usize) -> Result<Vec<Mail>, DbError>;  // 等着这个会话收的，按时间；只读
 fn ack(tx: &mut Tx, session: &SessionId, ids: &[String]) -> Result<(), DbError>;  // 会话日志里有了才调；重复调没事
+fn take_back(tx: &mut Tx, session: &SessionId, by: &By) -> Result<Vec<(String, String)>, DbError>;  // 撤回他排着没送的，回编号、原文；route.md M-95，P15-M35 写
 fn shift(tx: &mut Tx, slept_ms: u64) -> Result<(), DbError>;  // A-77
 ```
 
@@ -509,12 +528,12 @@ fn shift(tx: &mut Tx, slept_ms: u64) -> Result<(), DbError>;  // A-77
 - A-82 `message` 发出去就返回，谁也不占着会话等答复，所以两个岗位同时问对方也卡不死。提问 24 小时没人答，升级的同一个事务里给问的会话、岗位也回一封 `Note`，键 `quiet:<提问编号>`，走答复会走的那条路（它已经收工就唤醒）：`No answer from agent checker in 24 hours; its lead has been told. Go on without it if you can; a late answer will still arrive.`（没有上级的，中间写 `the user has been told`）。只回一次。理由：只告诉上级，问的人不知道该接着干还是接着等。
 - A-77 电脑关着、合着盖的时间不算：R 在开机（R-85 ②）和睡醒（R-93）时调 `message::shift(tx, slept_ms)`，合盖那一刻还没到期的 `due_ms`、`next_try_ms`（大于 `now - slept_ms` 的，睡着时才到期的也在内）往后推这么久。不然周一一开机，周五傍晚的提问全部升级一遍。岗位的 `until_ms` 是你写的日期，不推。
 - A-94 **转交时，已经收下的子结果也带上。** 那条 `delivery` 的材料里，这个任务每个做成的子任务一行：`Already done for this task: r8a… "check prices": Aster 14 $899 (files: p3… prices.csv)`，结果取前 500 个字，最多 20 行，多的写 `and 5 more: openagent task show r12…`；还没做完的写 `Still running: r9b… "check stock"; its result will come to you`。从库里照 `parent_run` 取，不管原负责人的会话 `Ack` 过没有；子任务的交付物在转交的同一个事务里 `artifact::share` 给新负责人。没有子任务就没有这几行。断电：和改负责人是同一次提交。理由：收下过的信不会再送第二遍，接手的人看不见，只能把花过钱的活重做一遍。
-- A-62 `hand_over{id, to, was, note}`：一个事务里比对 `was`，不对就 `r12… is owned by writer since 14:02`；对了：`Own{path: 空, owner: to}`，再把没做完的、`who.agent` 是原负责人的步骤改成新的（F 停旧会话、开新会话，旧会话晚交的只记账不算数；原来叫过的子任务的结果一起带上，A-94），发一条 `delivery` 带说明和材料。能交的：负责人、它的上级、叫它做的人、你。**没人做的活能自己领**：负责人是 `user`、还没有一步开过工的任务，同一个项目里的岗位可以把它交给自己（`to` 只许写自己），照样比 `was`，两个同时来只成一个；开过工的报 `r12… has already started; ask the user to hand it over`。理由：看板上空着的活，岗位得领得走；只许领给自己，就不会替别人派活。
+- A-62 `hand_over{id, to, was, note}`：一个事务里比对 `was`，不对就 `r12… is owned by writer since 14:02`；对了：`Own{path: 空, owner: to}`，再把没做完的、`who.agent` 是原负责人的步骤改成新的（F 停旧会话、开新会话，旧会话晚交的只记账不算数；原来叫过的子任务的结果一起带上，A-94），发一条 `delivery` 带说明和材料。能交的：负责人、它的上级、叫它做的人、你。**没人做的活能自己领**：负责人是 `user`、还没有一步开过工的任务，同一个项目里的岗位可以把它交给自己（`to` 只许写自己），照样比 `was`，两个同时来只成一个；开过工的报 `r12… has already started; ask the user to hand it over`。**负责人是 `user` 的，转交只换负责人**：步骤上写着别的岗位的，照旧由那个岗位做；要换人做，用 `task patch` 设那一步的 `who.agent`。理由：那一步给谁是你画图时点了名的，转交说的是以后谁管这件事；顺手把点过名的全换掉，专门找来做的人就没了。领活的理由：看板上空着的活，岗位得领得走；只许领给自己，就不会替别人派活。
 - 边界（批 4；8 跳、跨项目那句在批 2B）：
   - A-63 被消息唤醒的任务，`hops` 比发的人多 1；到 8 不再唤醒，信留着，给你一条待办（键 `agent:hops:<线>`）`writer and checker have gone back and forth 8 times on "…": [Let them go on] [Stop]`，引号里是这条线第一条消息的前 60 个字。同一条线 40 条你都没参与，一样处理。你说一句就重新数。答了走 A-48 的 `on_answer`：继续 → 也重新数，压着的信照 A-24 重新找一遍；停 → 这条线等着的信全部关掉（`why = stopped by the user`），两边各收一条 `Note`：`The user stopped this thread.`，不为它唤醒。
   - A-64 同一对收发一小时超过 60 条，后面的攒着，每 10 分钟放行一次，攒着的一起送，合起来最多唤醒一次。同一条线没读的 `progress` 只留最新一条。
   - A-65 同一个项目、同一棵团队树里随便说；跨项目、广播要写在 `talk` 里（跨项目这句和 `message` 工具一起在批 2B，用的就是 A-55 那个 `allowed`）：`blocked: message project p2 | rule: talk list of team rivals | to allow: add "project:p2" with openagent team edit rivals, or send it to your lead`。发给 `team:` 默认只到负责人，`talk` 里有 `everyone` 才到全队。岗位只听得到自己队和上级队的广播。
-  - A-66 判断权限的代码不读消息。收到什么都不改 `Bound`、工作目录、授权。`refs` 里没共享给它的交付物，只看得到名字。
+  - A-66 判断权限的代码不读消息。收到什么都不改 `Bound`、工作目录、授权。`refs` 里的交付物，信的末尾一样一行 `refs: p7… "prices.csv"`；没共享给它的，只看得到这一行，取内容照旧被拒。
 - 和记忆分开：交接、共享、授权归这里；存、找、改、失效归 N。消息不会自动变成记忆。
 
 **为什么**：转交不搞“你接不接”的握手：中间会有没人负责的空档；不想接，再转回去就是一条命令。不限谁和谁说话，只限次数和频率：烧钱才危险；超了是攒着和问你，一条都不丢。**现有代码**：没有。**套用还是自己写**：自己写约 600 行；用现成消息队列，要多对一次账。
@@ -528,7 +547,7 @@ fn shift(tx: &mut Tx, slept_ms: u64) -> Result<(), DbError>;  // A-77
 **怎么做**
 
 - A-67 只有最上层任务对你说话：`channel::on_ended` 只看 `parent_run` 为空的。子任务里 `message` 写 `to: "user"` → 送给它的上级，返回 `sent to your lead; only the top task speaks to the user`。要你批准的照常直接到你。
-- A-68 六件事分开记，`agent::trail(rd, run) -> Trail` 拼出来：子任务完成 = `runs.ended_ms`；上级收到 = `messages.acked_ms`；验收 = 上级那一步的 `judged`；结算 = `holds` 里没有它的预留；通知你 = `outbox.receipt`；回收资源 = `attempts.cleaned_ms`。通知发不出，只有 `outbox` 那一行重试。
+- A-68 六件事分开记，`agent::trail(rd, run) -> Result<Trail, DbError>` 拼出来，`Trail { ended_ms, acked_ms, judged_ms: Option<u64>, settled: bool, told_ms, cleaned_ms: Option<u64> }`：子任务完成 = `runs.ended_ms`；上级收到 = `messages.acked_ms`；验收 = 上级那一步的 `judged`；结算 = `holds` 里没有它的预留（库里不存是几点退的，所以只记真假）；通知你 = 最上层任务那条 `outbox` 的 `receipt.sent_ms`；回收资源 = `attempts.cleaned_ms`。通知发不出，只有 `outbox` 那一行重试。
 
 **为什么**：合成一个“完成”，就分不清该重做哪件。**现有代码**：没有。**套用还是自己写**：自己写约 120 行。
 
@@ -546,7 +565,8 @@ enum Lane { You, Stuck, Running, Queued, Waiting, Planned, Done }  // 按这个�
 struct Card { run: RunId, goal, owner: String, doing: Vec<Doing> /* 岗位或角色、步骤、会话 */, project, team, next, why: Option<String>, needs: Vec<String>,
     lane: Lane, status: RunStatus, spent: Spent, limits: Limits, next_ms: Option<u64>, artifacts: Vec<ArtifactRef>, asks: Vec<AskId>,
     tries: Option<(u32, String)>, trail: Trail, parent: Option<RunId>, after: Vec<(RunId, String)> /* 还在等哪几件、它们的标题，R-199 */, undelivered: bool }
-fn board(rd: &Reader, ask: &BoardAsk) -> Result<Board, DbError>;  // Board { cards, agents, total, after }；agents 一行一个岗位：状态、在跑、排队、今天花了和还剩、下次几点、上次失败
+fn board(rd: &Reader, ask: &BoardAsk) -> Result<Board, DbError>;  // Board { cards, agents: Vec<AgentLine>, total, after }；一行一个岗位：
+struct AgentLine { name, state: String, running, queued: u32, today_micros: u64, left_micros: Option<u64> /* 空 = 不限 */, next_ms: Option<u64> /* 指着它的规则下次几点 */, last_failed: Option<(RunId, String)> }
 ```
 
 - A-69 全是现算的，不存。一次最多 8 条 SQL，按任务编号成批取。`needs next why` 用 R 的 `task::brief(rd, ids)`。界面归 S。
@@ -600,7 +620,9 @@ fn board(rd: &Reader, ask: &BoardAsk) -> Result<Board, DbError>;  // Board { car
 
 ## 要别人提供
 
-骨架先放：第 1 节的表；`Bound Ask Me AgentSpec TeamSpec To Kind NewMessage Mail Seen Waits Trail Card`；空的 `AgentCmd TeamCmd MessageCmd`；空函数 `on_ended on_step left bound gate now chain find allowed on_answer tidy record records`、`Roster` 和 `roster`（第 2B 批，回空名单，A-87）、`post drain ack shift wake sweep`；`cmd.rs` 要接的 `hand::{keep, hand_over}`、`trial::test`、`find::pick`、`promote::promote`、`replace::replace`。
+骨架先放：第 1 节的表；`Bound Ask Me AgentSpec TeamSpec To Kind NewMessage Mail Seen Waits Trail Card`；空的 `AgentCmd TeamCmd MessageCmd`；空函数 `on_ended on_step left bound gate now chain find allowed on_answer tidy record records`、`Roster` 和 `roster`（第 2B 批，回空名单，A-87）、`post drain ack shift wake sweep`、`across`、`state::{set, nobody}`（`on_answer` 也放 `state.rs`，P15-A20 填）；`State Record Span Named` 四个类型；`builtin()` 里登记空的 `agent`、`message`、`org` 三个工具；第 4 批的 `trail`、`board` 和 `Board AgentLine Lane BoardAsk`；`cmd.rs` 要接的 `hand::{keep, hand_over}`、`trial::test`、`find::pick`、`promote::promote`、`replace::replace`。
+
+骨架第 2B 批另放：第 1 到第 4 节代码块里的全部类型和函数，P15-A03、A04、A06、A09、A11 说明里写着“骨架先放”的；`agent`、`team`、`message` 三个命令的动作照第 2 节写全，`dispatch.rs` 里先分好档，`paths` 先答空；`wake` 先答 `Ok(None)`。
 
 别的都已写在对方文件里（R-85、R-101、R-143、R-150、B-80、P-30、L-113、L-123 等）。还没人写的：
 
@@ -624,24 +646,24 @@ fn board(rd: &Reader, ask: &BoardAsk) -> Result<Board, DbError>;  // Board { car
 ```json
 [
 {"id":"P15-A01","title":"岗位、团队的存法和版本","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/spec.rs","crates/agent-runner/src/agent/store.rs"],"tests":["agent_store.rs","crash_agent.rs"],"after":["P15-R01","P15-L07"],"covers":["AGT-01","AGT-02","AGT-10"],"what":"第 1 节，含 A-84、A-89 里 `find` 那半；A-100 里 `now` 和 `gate` 答 `Next`；A-5 里写 `narrowed` 那条归 A10；A-83 归 A08、A10","benign":["paused_agent_finishes_current_attempt"]},
-{"id":"P15-A02","title":"权限上限：取交集、比宽窄","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/bound.rs"],"tests":["bound.rs"],"after":["P15-A01","P15-B11","P15-P05"],"covers":["AGT-06"],"what":"A-27 到 A-32","benign":["role_wants_extra_tool_still_starts","narrower_or_equal_is_not_wider"]},
+{"id":"P15-A02","title":"权限上限：取交集、比宽窄","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/bound.rs"],"tests":["bound.rs"],"after":["P15-A01","P15-B11"],"covers":["AGT-06"],"what":"A-27 到 A-32","benign":["role_wants_extra_tool_still_starts","narrower_or_equal_is_not_wider"]},
 {"id":"P15-A03","title":"送达判断和 message 命令","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/message/cmd.rs","crates/agent-runner/src/message/deliver.rs"],"edits":["crates/agent-runner/src/message/store.rs"],"tests":["deliver.rs","crash_message.rs"],"after":["P15-A18"],"covers":["AGT-06","MSG-02"],"what":"A-20 的文字，A-22 到 A-24，A-57，A-60，A-73；`post` 接上 `To` 的另外四种（A-52 归 A19）"},
 {"id":"P15-A18","title":"收件箱的存取","stage":"1","tier":"strong","size":"S","owns":["crates/agent-runner/src/message/store.rs"],"tests":["message_store.rs"],"after":["P15-R03"],"covers":["MSG-02"],"what":"A-77 的 `shift`、A-80：`post drain ack shift`，`to` 是 `Session`、`Run` 的；首行照 A-57；键撞上返回原来那条；断电前后各一例"},
-{"id":"P15-A04","title":"叫子 agent 落库","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-runner/src/agent/call.rs","crates/agent-runner/src/agent/cmd.rs"],"edits":["crates/agent-runner/src/dispatch.rs"],"tests":["agent_call.rs","crash_call.rs"],"after":["P15-A02","P15-A03","P15-R08","P15-B53"],"covers":["AGT-06","AGT-07"],"what":"A-8 到 A-13（委托检查和 `Others that fit` 归 A13），A-19，A-31 到 A-36，A-81；建 `cmd.rs`，动作各接到自己文件里的函数，还没到的是骨架的空函数","benign":["narrowed_call_still_runs","map_of_100_is_one_child","call_without_chat_carries_nothing"]},
-{"id":"P15-A05","title":"子任务结束、卡住，父任务结束","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/end.rs"],"tests":["agent_end.rs","crash_deliver.rs","crash_end.rs"],"after":["P15-A04","P15-R31"],"covers":["AGT-06","AGT-08"],"what":"A-20、A-21、A-25、A-26（提醒归 A08）、A-37、A-72"},
-{"id":"P15-A06","title":"agent 工具","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/tools/agent.rs"],"tests":["tool_agent.rs"],"after":["P15-A05","P15-R23","P15-A07"],"covers":["AGT-06","AGT-07"],"what":"第 2 节，A-14 到 A-18，/agents"},
-{"id":"P15-A07","title":"留下和转交","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/hand.rs"],"tests":["agent_hand.rs","crash_hand.rs"],"after":["P15-A05","P15-R31","P15-L03"],"covers":["AGT-08","MSG-01"],"what":"A-38、A-39、A-62、A-94"},
-{"id":"P15-A08","title":"唤醒、到期、升级","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-runner/src/message/wake.rs"],"edits":["crates/agent-runner/src/agent/end.rs"],"tests":["message_wake.rs","crash_wake.rs"],"after":["P15-A05","P15-A07"],"covers":["MSG-01","MSG-02"],"what":"第 9 节的表，A-24 第 4 条和 A-26 的提醒，A-58、A-59、A-61、A-78、A-82，A-83 里唤醒那句，A-63 的 8 跳（答了怎样归 A10），A-100 里来信那行","benign":["ten_quick_questions_all_answered","closed_lid_does_not_escalate","user_reply_resets_hops","request_started_in_time_is_never_chased"]},
-{"id":"P15-A19","title":"message 工具和送达规则","stage":"2B","tier":"normal","size":"S","owns":["crates/agent-runner/src/tools/message.rs"],"edits":["crates/agent-runner/src/message/cmd.rs","crates/agent-runner/src/message/store.rs"],"tests":["tool_message.rs","crash_climb.rs"],"after":["P15-A08","P15-A13"],"covers":["MSG-02","MSG-03"],"what":"`message` 工具，A-52、A-67；A-65 里跨项目那句（用 P15-A13 的 `allowed`）","benign":["top_task_message_to_user_reaches_you"]},
-{"id":"P15-A09","title":"五个角色、角色改了岗位怎么跟","stage":"2B","tier":"normal","size":"S","owns":["crates/agent-runner/src/agent/role.rs"],"edits":["crates/agent-runner/src/drive/admit.rs"],"tests":["agent_role.rs"],"after":["P15-A02","P15-B16","P15-R31","P15-K07"],"covers":["AGT-04","AGT-10"],"what":"第 5 节：`agent::role::limits(上限, 角色, 写法) -> (Bound, 多出来的)`，和开工时说一次多出来的","benign":["role_text_edit_needs_no_approval"]},
-{"id":"P15-A10","title":"建岗位：没超的直接建，超了的等你点","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-runner/src/agent/propose.rs"],"edits":["crates/agent-runner/src/agent/cmd.rs","crates/agent-runner/src/message/wake.rs"],"tests":["agent_propose.rs","crash_propose.rs"],"after":["P15-A09","P15-L07","P15-A08","P15-A13"],"covers":["AGT-03"],"what":"A-5 写 `narrowed`，A-6，A-44（触发归 A15）、A-45、A-48、A-74，A-83 里点头那句；A-63 的待办答了怎样","benign":["create_within_rights_asks_nothing","boss_edits_member_at_once","self_edit_text_takes_effect","self_edit_after_web_page_notifies_with_undo","narrow_edit_keeps_session"]},
-{"id":"P15-A20","title":"停用、暂停、归档、复制、接着开","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/state.rs"],"edits":["crates/agent-runner/src/agent/cmd.rs","crates/agent-runner/src/agent/propose.rs","crates/agent-runner/src/agent/end.rs"],"tests":["agent_state.rs","crash_state.rs"],"after":["P15-A10"],"covers":["AGT-03"],"what":"A-46（列出触发归 A15）、A-49、A-75、A-76，岗位和团队一样；`on_answer` 接上 `agent:nobody:`；已经更严的状态不改（A-2）；A-100 里打开旧的、停下的那一步归谁、按旧名字停用改它多说一句","benign":["enable_again_releases_held_steps","agent_resumes_what_it_paused_itself","stopping_by_the_old_name_says_who_goes_on"]},
-{"id":"P15-A11","title":"试岗","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/agent/trial.rs"],"edits":["crates/agent-runner/src/agent/propose.rs","crates/agent-runner/src/agent/end.rs"],"tests":["agent_trial.rs"],"after":["P15-A10","P15-V01","P15-A20"],"covers":["AGT-03"],"what":"A-47"},
+{"id":"P15-A04","title":"叫子 agent 落库","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-runner/src/agent/call.rs","crates/agent-runner/src/agent/cmd.rs"],"edits":["crates/agent-runner/src/dispatch.rs"],"tests":["agent_call.rs","crash_call.rs"],"after":["P15-A02","P15-A18","P15-B53","P15-R08","P15-R38"],"covers":["AGT-06","AGT-07"],"what":"A-8 到 A-13（委托检查和 `Others that fit` 归 A13），A-19，A-31 到 A-36，A-81；建 `cmd.rs`，动作各接到自己文件里的函数，还没到的是骨架的空函数","benign":["narrowed_call_still_runs","map_of_100_is_one_child","call_without_chat_carries_nothing"]},
+{"id":"P15-A05","title":"子任务结束、卡住，父任务结束","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/end.rs"],"edits":["crates/agent-runner/src/drive/admit.rs"],"tests":["agent_end.rs","crash_deliver.rs","crash_end.rs"],"after":["P15-A04","P15-R31","P15-R36"],"covers":["AGT-06","AGT-08"],"what":"A-20、A-21、A-25、A-26（提醒归 A08）、A-37、A-72"},
+{"id":"P15-A06","title":"agent 工具","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/tools/agent.rs"],"tests":["tool_agent.rs"],"after":["P15-A04","P15-A05","P15-A07"],"covers":["AGT-06","AGT-07"],"what":"第 2 节，A-14 到 A-18，/agents"},
+{"id":"P15-A07","title":"留下和转交","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/hand.rs"],"tests":["agent_hand.rs","crash_hand.rs"],"after":["P15-A04","P15-L03","P15-R31"],"covers":["AGT-08","MSG-01"],"what":"A-38、A-39、A-62、A-94"},
+{"id":"P15-A08","title":"唤醒、到期、升级","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-runner/src/message/wake.rs"],"edits":["crates/agent-runner/src/agent/end.rs"],"tests":["message_wake.rs","crash_wake.rs"],"after":["P15-A04","P15-A05","P15-A07"],"covers":["MSG-01","MSG-02"],"what":"第 9 节的表，A-24 第 4 条和 A-26 的提醒，A-58、A-59、A-61、A-78、A-82，A-83 里唤醒那句，A-63 的 8 跳（答了怎样归 A20），A-100 里来信那行","benign":["ten_quick_questions_all_answered","closed_lid_does_not_escalate","user_reply_resets_hops","request_started_in_time_is_never_chased"]},
+{"id":"P15-A19","title":"message 工具和送达规则","stage":"2B","tier":"normal","size":"S","owns":["crates/agent-runner/src/tools/message.rs"],"edits":["crates/agent-runner/src/message/cmd.rs","crates/agent-runner/src/message/store.rs"],"tests":["tool_message.rs","crash_climb.rs"],"after":["P15-A13"],"covers":["MSG-02","MSG-03"],"what":"`message` 工具，A-52、A-67；A-65 里跨项目那句（用 P15-A13 的 `allowed`）","benign":["top_task_message_to_user_reaches_you"]},
+{"id":"P15-A09","title":"五个角色、角色改了岗位怎么跟","stage":"2B","tier":"normal","size":"S","owns":["crates/agent-runner/src/agent/role.rs"],"edits":["crates/agent-runner/src/drive/admit.rs"],"tests":["agent_role.rs"],"after":["P15-A02","P15-B16","P15-R31"],"covers":["AGT-04","AGT-10"],"what":"第 5 节：`agent::role::limits(上限, 角色, 写法) -> (Bound, 多出来的)`，和开工时说一次多出来的；岗位自己写的交给会话（A-104）","benign":["role_text_edit_needs_no_approval"]},
+{"id":"P15-A10","title":"建岗位：没超的直接建，超了的等你点","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-runner/src/agent/propose.rs"],"edits":["crates/agent-runner/src/agent/cmd.rs"],"tests":["agent_propose.rs","crash_propose.rs"],"after":["P15-A09","P15-A13","P15-L07"],"covers":["AGT-03"],"what":"A-5 写 `narrowed`，A-6，A-44（触发归 A15）、A-45、A-74，A-48 里你点头、点 `edit` 那半（`on_answer` 归 A20），A-83 里点头那句","benign":["create_within_rights_asks_nothing","boss_edits_member_at_once","self_edit_text_takes_effect","self_edit_after_web_page_notifies_with_undo","narrow_edit_keeps_session"]},
+{"id":"P15-A20","title":"停用、暂停、归档、复制、接着开","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/state.rs"],"edits":["crates/agent-runner/src/agent/cmd.rs","crates/agent-runner/src/agent/propose.rs","crates/agent-runner/src/agent/end.rs","crates/agent-runner/src/message/wake.rs","crates/agent-runner/src/stop/active.rs"],"tests":["agent_state.rs","crash_state.rs"],"after":["P15-A08","P15-A10"],"covers":["AGT-03"],"what":"A-46（列出触发归 A15）、A-49、A-75、A-76，岗位和团队一样；A-48 的 `on_answer`：`agent:nobody:` 和 `agent:hops:` 两种（A-63 的待办答了怎样）；已经更严的状态不改（A-2）；A-100 里打开旧的、停下的那一步归谁、按旧名字停用改它多说一句","benign":["enable_again_releases_held_steps","agent_resumes_what_it_paused_itself","stopping_by_the_old_name_says_who_goes_on"]},
+{"id":"P15-A11","title":"试岗","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/agent/trial.rs"],"edits":["crates/agent-runner/src/agent/propose.rs","crates/agent-runner/src/agent/end.rs"],"tests":["agent_trial.rs"],"after":["P15-A10","P15-V01"],"covers":["AGT-03"],"what":"A-47"},
 {"id":"P15-A12","title":"团队和 org 工具，一次建整队","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/team.rs","crates/agent-runner/src/tools/org.rs"],"edits":["crates/agent-runner/src/agent/store.rs","crates/agent-runner/src/artifact/store.rs"],"tests":["team_build.rs","crash_team.rs"],"after":["P15-L13","P15-A20","P15-A11"],"covers":["AGT-03","AGT-09"],"what":"第 7 节（A-52 归 A19），第 6 节的工具说明和参数，A-88；`triggers` 和带触发的测试在 A15"},
-{"id":"P15-A22","title":"临时帮手转正；名单里带成绩；人数到顶先问你","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/promote.rs"],"edits":["crates/agent-runner/src/agent/cmd.rs","crates/agent-runner/src/agent/propose.rs"],"tests":["agent_promote.rs"],"after":["P15-A12"],"covers":["AGT-11","AGT-03"],"what":"A-97；A-95 里没写就照提的岗位填的几样、A-96 的人数（都在 `propose.rs`）；`List`、`Get` 带上 A-98 的成绩，谁看不到","benign":["running_helper_goes_on_after_promotion","your_own_posts_are_not_filled_in","you_can_build_as_many_as_you_like","planner_for_the_team_asks_nothing"]},
-{"id":"P15-A23","title":"换人一步到位","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/replace.rs"],"edits":[],"tests":["agent_replace.rs"],"after":["P15-A12","P15-A21"],"covers":["AGT-11","AGT-03"],"what":"A-99（定时规则归 A15）、A-103；A-100 从头到尾走一遍","benign":["swap_within_your_team_asks_nothing","you_can_swap_any_two_without_a_question","swap_after_reading_outside_tells_you_with_undo","your_own_work_moves_without_a_question"]},
-{"id":"P15-A13","title":"找合适的 agent","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/agent/find.rs","crates/agent-runner/src/agent/record.rs"],"edits":["crates/agent-runner/src/agent/call.rs","crates/agent-runner/src/agent/hand.rs","crates/agent-runner/src/agent/end.rs"],"tests":["agent_find.rs"],"after":["P15-A04","P15-F18","P15-A07"],"covers":["AGT-05"],"what":"第 8 节，含 A-98 的 `record.rs`（名单里带上它归 A22）、`on_ended` 里记的那条 `finished`；把 `allowed` 和 `Others that fit` 接进 A-10；A-100 里叫人、转交那行","benign":["same_agent_twice_in_parallel_ok","child_can_question_lead"]},
-{"id":"P15-A21","title":"图里也能自动挑岗位；给规划方的名单","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/agent/roster.rs"],"edits":["crates/agent-runner/src/drive/admit.rs"],"tests":["agent_roster.rs"],"after":["P15-A13","P15-A09","P15-W04"],"covers":["AGT-05"],"what":"A-86、A-87；A-100 里名单不列旧的"},
+{"id":"P15-A22","title":"临时帮手转正；名单里带成绩；人数到顶先问你","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/promote.rs"],"edits":["crates/agent-runner/src/agent/cmd.rs","crates/agent-runner/src/agent/propose.rs","crates/agent-runner/src/agent/state.rs","crates/agent-runner/src/agent/team.rs","crates/agent-runner/src/tools/org.rs"],"tests":["agent_promote.rs"],"after":["P15-A12"],"covers":["AGT-11","AGT-03"],"what":"A-97；A-95 里没写就照提的岗位填的几样、A-96 的人数（都在 `propose.rs`）；`List`、`Get` 带上 A-98 的成绩，谁看不到","benign":["running_helper_goes_on_after_promotion","your_own_posts_are_not_filled_in","you_can_build_as_many_as_you_like","planner_for_the_team_asks_nothing"]},
+{"id":"P15-A23","title":"换人一步到位","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/agent/replace.rs"],"edits":["crates/agent-runner/src/agent/store.rs"],"tests":["agent_replace.rs"],"after":["P15-A12","P15-W04"],"covers":["AGT-11","AGT-03"],"what":"A-99（定时规则归 A15）、A-103；A-100 从头到尾走一遍","benign":["swap_within_your_team_asks_nothing","you_can_swap_any_two_without_a_question","swap_after_reading_outside_tells_you_with_undo","your_own_work_moves_without_a_question"]},
+{"id":"P15-A13","title":"找合适的 agent","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/agent/find.rs","crates/agent-runner/src/agent/record.rs"],"edits":["crates/agent-runner/src/agent/call.rs","crates/agent-runner/src/agent/hand.rs","crates/agent-runner/src/agent/end.rs"],"tests":["agent_find.rs"],"after":["P15-A04","P15-A07","P15-F18"],"covers":["AGT-05"],"what":"第 8 节，含 A-98 的 `record.rs`（名单里带上它归 A22）、`on_ended` 里记的那条 `finished`；把 `allowed` 和 `Others that fit` 接进 A-10；A-100 里叫人、转交那行","benign":["same_agent_twice_in_parallel_ok","child_can_question_lead"]},
+{"id":"P15-A21","title":"图里也能自动挑岗位；给规划方的名单","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/agent/roster.rs"],"edits":["crates/agent-runner/src/drive/admit.rs","crates/agent-runner/src/task/create.rs"],"tests":["agent_roster.rs"],"after":["P15-A13","P15-F19","P15-W04"],"covers":["AGT-05"],"what":"A-86、A-87；A-100 里名单不列旧的"},
 {"id":"P15-A14","title":"agent、team 命令行","stage":"2B","tier":"light","size":"M","owns":["crates/agent-cli/src/cmd/agent.rs","crates/agent-cli/src/cmd/team.rs"],"tests":["crates/agent-cli/tests/cmd_agent.rs"],"after":["P15-A11","P15-A12","P15-R23","P15-S03","P15-A22","P15-A23"],"covers":["AGT-03","AGT-09"],"what":"第 6 节的命令行（`board` 归 A17）；A-85、A-93"},
 {"id":"P15-A15","title":"整队带定时：建之前先试，第二天找对岗位","stage":"3","tier":"strong","size":"M","owns":[],"edits":["crates/agent-runner/src/agent/propose.rs","crates/agent-runner/src/agent/team.rs","crates/agent-runner/src/agent/state.rs","crates/agent-runner/src/agent/replace.rs","crates/agent-runner/src/tools/org.rs","crates/agent-runner/tests/team_build.rs"],"tests":["agent_next_day.rs"],"after":["P15-A12","P15-W13","P15-A23","P15-W24"],"covers":["AGT-09","AGT-10"],"what":"`org` 加 `triggers`；A-44 第 3 步在保存点里试跑触发、第 5 步建触发，A-48 点头时一起建；A-46 停用时列出触发；A-99 里定时规则跟着换；第 7 节带触发走一遍；岗位在、停用、归档、回滚过，重启后各一次"},
 {"id":"P15-A16","title":"消息的边界","stage":"4","tier":"normal","size":"M","owns":["crates/agent-runner/src/message/limits.rs"],"edits":["crates/agent-runner/src/message/store.rs","crates/agent-runner/src/message/wake.rs"],"tests":["message_limits.rs"],"after":["P15-A08"],"covers":["MSG-04"],"what":"A-63、A-64、A-66，A-65 里广播那半","benign":["cross_team_same_project_ok","burst_of_100_all_delivered"]},

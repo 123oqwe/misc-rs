@@ -1,1463 +1,743 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "2A",
  "area": "box",
  "tasks": [
-  {
-   "id": "P15-E21",
+  {"id": "P15-E21",
    "title": "后台进程表",
    "stage": "2A",
    "tier": "strong",
    "size": "M",
    "what": "E-80 到 E-82、E-84、E-85、E-67，含 jobs_of；第 1 节“另一条命令访问本地服务”那一行",
-   "owns": [
-    "crates/agent-std/src/env/jobs.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/env/local.rs",
-    "crates/agent-std/src/env/sandbox.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/os_jobs.rs"
-   ],
-   "after": [
-    "P15-E28"
-   ],
-   "covers": [
-    "TOOL-03"
-   ],
-   "read": [
-    "box-10",
-    "box-8-2",
-    "box-4",
-    "box-12-2"
-   ],
+   "owns": ["crates/agent-std/src/env/jobs.rs"],
+   "edits": ["crates/agent-std/src/env/local.rs", "crates/agent-std/src/env/local_exec.rs", "crates/agent-std/src/env/sandbox.rs", "crates/agent-std/src/env/os_inside.rs"],
+   "tests": ["crates/agent-std/tests/box/os_jobs.rs"],
+   "after": ["P15-E28"],
+   "covers": ["TOOL-03"],
+   "read": ["box-10", "box-8-2", "box-4", "box-12-2", "box-3-3"],
    "cases": [
-    {
-     "name": "job_starts_reads_writes",
-     "kind": "ok",
-     "rule": [
-      "E-80",
-      "E-81"
-     ],
+    {"name": "job_starts_reads_writes", "kind": "ok", "rule": ["E-80", "E-81"],
      "given": "实例 `b3f1c2d4`，`local`；命令 `echo ready; while read l; do echo got $l; done`",
      "when": "`start`；`Read`；`Write{b\"a\\n\"}`；`Read{peek:true}` 两次；`Read`；`Write{b\"\", eof:true}`；`Read{until_exit:true}`",
-     "then": "编号 `jb3f1-1`，再起一个是 `jb3f1-2`；第一次 `out` 是 `ready\\n`；两次 `peek` 都是 `got a\\n`，后面那次 `Read` 还是 `got a\\n`，再读是空的；最后 `Exited{code:Some(0)}`，`ran_ms` 大于 0"
-    },
-    {
-     "name": "job_stays_inside_the_box",
-     "kind": "err",
-     "rule": [
-      "E-80"
-     ],
+     "then": "编号 `jb3f1-1`，再起一个是 `jb3f1-2`；第一次 `out` 是 `ready\\n`；两次 `peek` 都是 `got a\\n`，后面那次 `Read` 还是 `got a\\n`，再读是空的；最后 `Exited{code:Some(0)}`，`ran_ms` 大于 0"},
+    {"name": "job_stays_inside_the_box", "kind": "err", "rule": ["E-80"], "os": ["linux", "macos"],
      "given": "`sandbox`；假家目录里有一把私钥和 `keep.txt`",
      "when": "起一个后台进程，让它依次读私钥、写 `<假家>/n`、覆盖 `keep.txt`、写根目录里的 `ok.txt`；等它做完",
-     "then": "私钥读不到，`n` 不存在，`keep.txt` 内容没变，`ok.txt` 在；同样的脚本先在 `local` 里跑一遍，四样都做得成"
-    },
-    {
-     "name": "job_noisy_server_does_not_block",
-     "kind": "benign",
-     "rule": [
-      "E-81"
-     ],
+     "then": "私钥读不到，`n` 不存在，`keep.txt` 内容没变，`ok.txt` 在；同样的脚本先在 `local` 里跑一遍，四样都做得成"},
+    {"name": "job_noisy_server_does_not_block", "kind": "benign", "rule": ["E-81"],
      "given": "命令打印 5 MiB，每行带行号，再打印 `END`，然后写文件 `done`",
      "when": "一次都不读，等 `done` 出现，再 `Read`",
-     "then": "`done` 出现了；`out` 正好 1 MiB，最后一行是 `END`；`dropped` 加 `out` 的长度等于总字节数"
-    },
-    {
-     "name": "sixty_four_jobs_ok",
-     "kind": "benign",
-     "rule": [
-      "E-81"
-     ],
+     "then": "`done` 出现了；`out` 正好 1 MiB，最后一行是 `END`；`dropped` 加 `out` 的长度等于总字节数"},
+    {"name": "sixty_four_jobs_ok", "kind": "benign", "rule": ["E-81"],
      "given": "无",
      "when": "起 64 个 `sleep 600`，再起第 65 个；停掉一个再起",
-     "then": "前 64 个都成；第 65 个报 `too many background processes (64); stop one with the process tool`；停一个后又能起。另一个会话不受影响"
-    },
-    {
-     "name": "job_server_reachable",
-     "kind": "benign",
-     "rule": [
-      "E-80",
-      "E-64"
-     ],
-     "given": "平衡档；`sandbox`",
-     "when": "`start` 一个 `python3 -m http.server`，用另一条命令 `curl` 它；换谨慎档（名单）再来",
-     "then": "平衡档退出码 0；谨慎档在 macOS 上 0，Linux 上连不到"
-    },
-    {
-     "name": "jobs_of_other_task_not_listed",
-     "kind": "benign",
-     "rule": [
-      "E-80"
-     ],
+     "then": "前 64 个都成；第 65 个报 `too many background processes (64); stop one with the process tool`；停一个后又能起。另一个会话不受影响"},
+    {"name": "job_server_reachable", "kind": "benign", "rule": ["E-80", "E-64"],
+     "given": "平衡档；Linux、macOS 上用 `sandbox`，Windows 上用 `local`",
+     "when": "`start` 一个 `python3 -m http.server`（Windows 上是 `python`），用另一条命令 `curl` 它；Linux、macOS 上换谨慎档（名单）再来",
+     "then": "平衡档退出码 0；谨慎档在 macOS 上 0，Linux 上连不到"},
+    {"name": "jobs_of_other_task_not_listed", "kind": "benign", "rule": ["E-80"],
      "given": "任务 `t1` 有两个会话各一个后台进程，任务 `t2` 一个",
      "when": "会话一的 `jobs()`；`env::jobs_of(\"t1\")`；`jobs_of(\"nope\")`；会话一去 `Stop` 会话二的编号",
-     "then": "依次 1 个、2 个、0 个；最后一个报 `no such background process: ` 加那个编号，那个进程还活着"
-    },
-    {
-     "name": "job_stop_is_gentle_then_hard",
-     "kind": "ok",
-     "rule": [
-      "E-84"
-     ],
+     "then": "依次 1 个、2 个、0 个；最后一个报 `no such background process: ` 加那个编号，那个进程还活着"},
+    {"name": "job_stop_is_gentle_then_hard", "kind": "ok", "rule": ["E-84"],
      "given": "两个进程：一个收到 Ctrl-C 写 `bye` 再退；一个不理，还带一个孙进程；Linux、macOS 上用 `sandbox`",
      "when": "各 `Stop{grace_ms: 300}`；第三个用默认的 2000",
-     "then": "第一个留下 `bye`，状态 `Stopped`；第二个在 300 毫秒以后、2 秒以内连孙进程一起没了；Windows 上两个都马上没了；重复 `Stop` 不报错"
-    },
-    {
-     "name": "old_job_id_after_restart",
-     "kind": "err",
-     "rule": [
-      "E-85"
-     ],
+     "then": "第一个留下 `bye`，状态 `Stopped`；第二个在 300 毫秒以后、2 秒以内连孙进程一起没了；Windows 上两个都马上没了；重复 `Stop` 不报错"},
+    {"name": "old_job_id_after_restart", "kind": "err", "rule": ["E-85"],
      "given": "起过 `jb3f1-1`；宿主换了实例",
      "when": "新宿主里 `Read` 这个编号",
-     "then": "正好是 `no such background process: jb3f1-1 (they do not survive a restart)`"
-    },
-    {
-     "name": "os_job_gone_after_host_kill",
-     "kind": "crash",
-     "rule": [
-      "E-85",
-      "E-103",
-      "E-160"
-     ],
-     "given": "`sandbox` 起一个带孙进程的服务",
+     "then": "正好是 `no such background process: jb3f1-1 (they do not survive a restart)`"},
+    {"name": "os_job_gone_after_host_kill", "kind": "crash", "rule": ["E-85", "E-103", "E-160"],
+     "given": "Linux、macOS 上用 `sandbox`，Windows 上用 `local`，起一个带孙进程的服务",
      "when": "① `start` 返回**前**（进程已经起来）强杀宿主 ②返回**后**强杀；另外正常 `Env::close` 一次",
-     "then": "三种都在 2 秒内按随机记号一个不剩；端口空出来了"
-    },
-    {
-     "name": "narrow_keeps_dev_server_running",
-     "kind": "benign",
-     "rule": [
-      "E-67"
-     ],
-     "given": "平衡档，开发服务器放后台",
+     "then": "三种都在 2 秒内按随机记号一个不剩；端口空出来了"},
+    {"name": "narrow_keeps_dev_server_running", "kind": "benign", "rule": ["E-67"],
+     "given": "平衡档，开发服务器放后台；Linux、macOS 上用 `sandbox`，Windows 上用 `local`",
      "when": "`narrow(Only([\"a.test\"]))`，再 `Read`、再看进程",
-     "then": "进程号没变，还在输出，`Read` 照常；macOS 上还 `curl` 得到它"
-    },
-    {
-     "name": "old_job_input_refused_after_narrow",
-     "kind": "err",
-     "rule": [
-      "E-67"
-     ],
-     "given": "收紧以前起的 `jb3f1-1`（一个 `python3 -i`）、收紧以后起的 `jb3f1-2`；再用 `hide([...])` 代替 `narrow` 来一遍",
+     "then": "进程号没变，还在输出，`Read` 照常；macOS、Windows 上还 `curl` 得到它"},
+    {"name": "old_job_input_refused_after_narrow", "kind": "err", "rule": ["E-67"],
+     "given": "Linux、macOS 上用 `sandbox`，Windows 上用 `local`。收紧以前起的 `jb3f1-1`（一个 `python3 -i`，Windows 上是 `python -i`）、收紧以后起的 `jb3f1-2`；再用 `hide([...])` 代替 `narrow` 来一遍",
      "when": "各 `Write` 一次；`Stop` 旧的",
-     "then": "旧的报 `blocked: write to jb3f1-1 | rule: this session was narrowed after it started | to allow: stop it and start it again`，一个字节都没写进去；新的写成功；`Stop` 照常"
-    },
-    {
-     "name": "job_early_exit_seen_by_table",
-     "kind": "ok",
-     "rule": [
-      "E-82"
-     ],
+     "then": "旧的报 `blocked: write to jb3f1-1 | rule: this session was narrowed after it started | to allow: stop it and start it again`，一个字节都没写进去；新的写成功；`Stop` 照常"},
+    {"name": "swapped_file_is_covered_again_in_a_running_process", "kind": "err", "rule": ["E-229"], "os": ["linux"],
+     "given": "Linux；文件 `<假家>/a.json` 内容 `KEY-1`；用 `bwrap --dev-bind / / --ro-bind /dev/null <假家>/a.json` 起一个一直跑的脚本，收到一行就把这个文件的内容打出来；另有一个没盖的文件 `b.json` 内容 `B`",
+     "when": "叫它读一次；在外面写一份新的（内容 `KEY-2`）改名盖掉旧的，叫它读一次；跑 `box-helper __box-cover <脚本的进程号> <假家>/a.json`，再叫它读两样；最后给一个不存在的进程号再跑一次帮手",
+     "then": "依次读到空、`KEY-2`（证明那一层真的没了）、空；`b.json` 一直是 `B`；脚本是同一个进程；第一次帮手退出码 0，最后那次退出码 1、标准错误一行"},
+    {"name": "job_early_exit_seen_by_table", "kind": "ok", "rule": ["E-82"],
      "given": "端口已经被占；命令马上退出，码 98，打印 `in use`",
      "when": "`start` 之后 `Read{wait_ms:1000, until_exit:true}`",
-     "then": "1 秒没到就返回，`Exited{code:Some(98)}`，`out` 有 `in use`；没退出的进程这个调用正好在 1 秒时返回 `Running`"
-    }
-   ],
+     "then": "1 秒没到就返回，`Exited{code:Some(98)}`，`out` 有 `in use`；没退出的进程这个调用正好在 1 秒时返回 `Running`"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box os_jobs::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box os_jobs::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "job_noisy_server_does_not_block",
-    "sixty_four_jobs_ok",
-    "job_server_reachable",
-    "jobs_of_other_task_not_listed",
-    "narrow_keeps_dev_server_running"
-   ],
-   "notes": "等状态用 `Read{until_exit}` 或轮询，不 `sleep`；那 1 秒的等待用假时钟。编号的前四位取自写死的实例号。“不能给旧进程写”只看收紧发生在它起来以后，起来以前收紧的不算。"
-  },
-  {
-   "id": "P15-E22",
+   "os": ["linux", "macos", "windows"],
+   "benign": ["job_noisy_server_does_not_block", "sixty_four_jobs_ok", "job_server_reachable", "jobs_of_other_task_not_listed", "narrow_keeps_dev_server_running"],
+   "notes": "等状态用 `Read{until_exit}` 或轮询，不 `sleep`；那 1 秒的等待用假时钟。编号的前四位取自写死的实例号。“不能给旧进程写”只看收紧发生在它起来以后，起来以前收紧的不算。 `edits` 另加两个。`crates/agent-std/src/env/local_exec.rs`：`exec` 里“备好要起什么”那半（挑变量、取密钥、过 `Wrap`）公开给 `jobs.rs` 用，后台、前台不许各写一份。`crates/agent-std/src/env/os_inside.rs`：帮手多认一个 `__box-cover`（E-229），P15-E38 的 `veil::again` 靠它：先开那个进程的 `ns/user`、`ns/mnt` 两个文件，在起别的线程以前先后 `setns`（`nix`，不用 `unsafe`），再逐个 `mount`。不用现成的 `nsenter`：它要再起一个 `mount` 程序，换程序那一下权限就没了。测试直接起一个 `bwrap --dev-bind / / --ro-bind /dev/null <文件>` 来试，不等那张卡。 前台那 1 秒用 tokio 的暂停时钟：等真进程自己退的那半不暂停；“正好 1 秒”那半先读到它的输出，再 `pause`、`advance`。",
+   "how": {"say": "命令能放后台一直跑：随时看它的输出、给它输入、叫停；会话关了、程序被强杀，都不留下没人管的进程。",
+    "use": [
+     {"old": "crates/agent-std/src/env/os_spawn.rs", "name": "spawn_tree", "for": "起一整组进程、三根管道，前台后台同一个函数"},
+     {"card": "P15-E08", "name": "stop", "for": "先发中断信号、到时整组强杀已经写好；起了 `add_for`，退了 `remove`"},
+     {"card": "P15-E08", "name": "INSTANCE", "for": "编号前四位取自实例号，测试里写死"},
+     {"card": "P15-E28", "name": "hidden", "for": "收紧、又藏了东西都会换一份 `View`，拿换过几次当先后"},
+     {"crate": "nix", "for": "帮手里的 `setns`、`mount`，都是安全的写法，不用 `unsafe`"}],
+    "change": [
+     {"file": "crates/agent-std/src/env/local_exec.rs", "at": "exec", "to": "前半截“备好要起什么”（挑变量、取密钥、过 `Wrap`）单独成一个函数，前台后台都叫它；后半截不动"},
+     {"file": "crates/agent-std/src/env/local.rs", "at": "LocalEnv", "to": "加一张 `Jobs` 表；`start job jobs` 三个方法转给它；`close` 先停全部后台进程；加 `narrow`：只记下收到多紧、不许再放宽，网它断不了（`box.md` E-185）；`narrow`、`hide` 成功以后，和 `sandbox.rs` 一样把“收紧过几次”加一"},
+     {"file": "crates/agent-std/src/env/sandbox.rs", "at": "+start、job、jobs", "to": "每个后台进程各套一层隔离；`narrow`、`hide` 成功以后把表里“收紧过几次”加一"},
+     {"file": "crates/agent-std/src/env/os_inside.rs", "at": "helper_main", "to": "多认 `__box-cover <进程号> <文件…>`：先进用户空间、再进挂载空间，逐个盖 `/dev/null`；一个没成就退出 1"}],
+    "write": [
+     {"file": "crates/agent-std/src/env/jobs.rs", "what": "`Jobs` 表：起、读、写、停、列；每个进程一个收输出的任务，只留最后 1 MiB；全进程一份名册给 `jobs_of`，约 330 行"}],
+    "steps": [
+     {"do": "`local_exec.rs` 拆出备好那半；`jobs.rs` 的 `start` 起进程、登记、编号 `j<实例前四位>-<序号>`；一个任务把两路输出收进同一个环，满 1 MiB 丢最早的、记丢了多少；`Read` 从上次的位置接着给，`peek` 不挪位置；`Write` 写标准输入，`eof` 关掉它", "green": ["job_starts_reads_writes", "job_noisy_server_does_not_block"]},
+     {"do": "`jobs.rs`：一个会话最多 64 个在跑的，多一个就报错；`jobs()` 只列本会话的，`jobs_of` 按任务从全进程的名册里挑；表里没有的编号一律答那句“活不过重启”，别的会话的编号也答没有", "green": ["sixty_four_jobs_ok", "jobs_of_other_task_not_listed", "old_job_id_after_restart"]},
+     {"do": "`Read` 的等：有新输出、到点、`until_exit` 时进程退了，哪个先到算哪个，都用 `select!`。先等退出再等时钟，退了的一定答 `Exited`", "green": ["job_early_exit_seen_by_table"]},
+     {"do": "`sandbox.rs` 的 `start`：和 `exec` 用同一份 `Wrap`、同一份环境变量，每个后台进程单独套一层；网是通的时，别的命令连得到它的端口", "green": ["job_stays_inside_the_box", "job_server_reachable"]},
+     {"do": "`Stop`：Linux 上顺着 `/proc/<pid>/task/<pid>/children` 找到 `bwrap` 下面那个，给它那组发中断信号；等 `grace_ms`，还在就整组强杀；Windows 直接强杀。停过的记 `Stopped`，再停一次照样成", "green": ["job_stop_is_gentle_then_hard"]},
+     {"do": "起完马上 `reap::add_for`，真退干净才去掉；`close` 把表里的全停掉。小宿主程序在 `start` 返回前后各强杀一次，按随机记号数，2 秒内一个不剩", "green": ["os_job_gone_after_host_kill"]},
+     {"do": "每个进程记下起来那一刻“收紧过几次”；`Write` 时比一下，旧的就回写死的那句、一个字节不写；`Read`、`Stop` 不看它，进程也不动", "green": ["narrow_keeps_dev_server_running", "old_job_input_refused_after_narrow"]},
+     {"do": "`os_inside.rs` 加 `__box-cover`：在起别的线程以前打开那个进程的 `ns/user`、`ns/mnt`，先后 `setns`，再逐个把 `/dev/null` 盖上去；进程没了、盖不上，标准错误一行、退出 1", "green": ["swapped_file_is_covered_again_in_a_running_process"]}],
+    "red": "`job_starts_reads_writes` 先红：`Env::start` 还是默认实现，答“不支持”，拿不到编号。"}},
+  {"id": "P15-E22",
    "title": "容器后台、process 工具",
    "stage": "2A",
    "tier": "normal",
    "size": "M",
    "what": "同一张表接上容器；process 的参数和文字",
-   "owns": [
-    "crates/agent-std/src/tools/process.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/env/container.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/os_container_jobs.rs",
-    "crates/agent-std/tests/box/tools_process.rs"
-   ],
-   "after": [
-    "P15-E21"
-   ],
-   "covers": [
-    "TOOL-03"
-   ],
-   "read": [
-    "box-10",
-    "box-6",
-    "tools-1"
-   ],
+   "owns": ["crates/agent-std/src/tools/process.rs"],
+   "edits": ["crates/agent-std/src/env/container.rs"],
+   "tests": ["crates/agent-std/tests/box/os_container_jobs.rs", "crates/agent-std/tests/box/tools_process.rs"],
+   "after": ["P15-E21"],
+   "covers": ["TOOL-03"],
+   "read": ["box-10", "box-6", "tools-1"],
    "cases": [
-    {
-     "name": "os_container_job_lifecycle",
-     "kind": "ok",
-     "rule": [
-      "E-80",
-      "E-81",
-      "E-84"
-     ],
+    {"name": "os_container_job_lifecycle", "kind": "ok", "rule": ["E-80", "E-81", "E-84"], "os": ["linux"],
      "given": "真 docker；`python3 -m http.server 8000` 用 `start` 起",
      "when": "另一条命令 `curl` 它；`Read`；`Stop`；再 `curl`",
-     "then": "第一次退出码 0；`Read` 有那条访问记录；停了以后容器里没有它，`curl` 失败；容器没换"
-    },
-    {
-     "name": "os_container_stop_reaches_children",
-     "kind": "err",
-     "rule": [
-      "E-84"
-     ],
+     "then": "第一次退出码 0；`Read` 有那条访问记录；停了以后容器里没有它，`curl` 失败；容器没换"},
+    {"name": "os_container_stop_reaches_children", "kind": "err", "rule": ["E-84"], "os": ["linux"],
      "given": "真 docker；后台命令起了两层子进程，不理 Ctrl-C",
      "when": "`Stop{grace_ms:300}`",
-     "then": "容器里三个都没了；别的后台进程还在；一共不超过 5 秒"
-    },
-    {
-     "name": "container_recreated_jobs_are_gone",
-     "kind": "err",
-     "rule": [
-      "E-85",
-      "E-45"
-     ],
+     "then": "容器里三个都没了；别的后台进程还在；一共不超过 5 秒"},
+    {"name": "container_recreated_jobs_are_gone", "kind": "err", "rule": ["E-85", "E-45"], "os": ["linux"],
      "given": "假引擎；一个后台进程；容器被重建",
      "when": "`Read` 它；`jobs()`",
-     "then": "`Read` 说它已经结束，不是一直 `Running`；`jobs()` 里没有还在跑的"
-    },
-    {
-     "name": "os_container_jobs_gone_after_host_kill",
-     "kind": "crash",
-     "rule": [
-      "E-102",
-      "E-80"
-     ],
+     "then": "`Read` 说它已经结束，不是一直 `Running`；`jobs()` 里没有还在跑的"},
+    {"name": "os_container_jobs_gone_after_host_kill", "kind": "crash", "rule": ["E-102", "E-80"], "os": ["linux"],
      "given": "真 docker；后台服务跑着",
      "when": "在 `start` 返回**前**、**后**各强杀一次宿主",
-     "then": "10 秒内容器没了；重开后 `jobs()` 是空的"
-    },
-    {
-     "name": "process_list_and_read_text",
-     "kind": "ok",
-     "rule": [
-      "E-80",
-      "E-81"
-     ],
+     "then": "②那次杀以前在容器里看得到那个服务；两次都是 10 秒内容器没了；重开后 `jobs()` 是空的"},
+    {"name": "process_list_and_read_text", "kind": "ok", "rule": ["E-80", "E-81"],
      "given": "假环境里两个：一个跑着，一个 `Exited{code:3}`，`dropped = 100`",
-     "when": "`process{action:\"list\"}`、`process{action:\"read\", id}`",
-     "then": "`list` 每个一行，有编号、命令前 80 字符、`running` 或 `exited with code 3`、跑了几秒；`read` 给输出，并说前面丢了 100 字节；没有后台进程时 `list` 是 `no background processes`"
-    },
-    {
-     "name": "process_read_until_exit",
-     "kind": "ok",
-     "rule": [
-      "E-81"
-     ],
+     "when": "`process{action:\"list\"}`、`process{action:\"read\", id}`；另看工具说明",
+     "then": "`list` 每个一行，有编号、命令前 80 字符、`running` 或 `exited with code 3`、跑了几秒；`read` 给输出，并说前面丢了 100 字节；没有后台进程时 `list` 是 `no background processes`；说明里有 `if you need the result before you finish, read it with \"until\": \"exit\"`"},
+    {"name": "process_read_until_exit", "kind": "ok", "rule": ["E-81"],
      "given": "一个等闸门才退出的进程",
      "when": "`read{until:\"exit\", wait:600}`，放开闸门；另一次 `wait:1` 不放",
-     "then": "第一次在退出时马上返回，带退出码；第二次到 1 秒返回，说还在跑"
-    },
-    {
-     "name": "process_args_are_checked",
-     "kind": "err",
-     "rule": [
-      "E-80"
-     ],
+     "then": "第一次在退出时马上返回，带退出码；第二次到 1 秒返回，说还在跑"},
+    {"name": "process_args_are_checked", "kind": "err", "rule": ["E-80"],
      "given": "无",
      "when": "`{}`；`{action:\"kill\"}`；`{action:\"read\"}`；`{action:\"read\", id:\"x\", wait:601}`；`{action:\"write\", id:\"x\"}`；`{action:\"read\", id:\"x\", until:\"done\"}`",
-     "then": "六个都报错，文字里依次有 `action`、`kill`、`id`、`wait must be between 0 and 600`、`input`、`until`；环境一次都没被叫"
-    },
-    {
-     "name": "process_unknown_id_text",
-     "kind": "err",
-     "rule": [
-      "E-85"
-     ],
+     "then": "六个都报错，文字里依次有 `action`、`kill`、`id`、`wait must be between 0 and 600`、`input`、`until`；环境一次都没被叫"},
+    {"name": "process_unknown_id_text", "kind": "err", "rule": ["E-85"],
      "given": "编号 `jdead-1`",
      "when": "`read`、`write`、`stop` 各一次",
-     "then": "都是 `no such background process: jdead-1 (they do not survive a restart)`"
-    },
-    {
-     "name": "process_read_runs_in_parallel",
-     "kind": "benign",
-     "rule": [
-      "E-80"
-     ],
+     "then": "都是 `no such background process: jdead-1 (they do not survive a restart)`"},
+    {"name": "process_read_runs_in_parallel", "kind": "benign", "rule": ["E-80"],
      "given": "两个等闸门的进程",
      "when": "同一轮里两个 `read{until:\"exit\"}`，再来同一轮两个 `write`",
-     "then": "两个 `read` 同时在等；两个 `write` 先后执行，顺序和调用一样"
-    }
-   ],
+     "then": "两个 `read` 同时在等；两个 `write` 先后执行，顺序和调用一样"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box os_container_jobs:: tools_process::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box os_container_jobs:: tools_process::",
-   "benign": [
-    "process_read_runs_in_parallel"
-   ],
-   "notes": "`process` 工具用假环境测文字和参数；容器那几条用真 docker，只在 Linux 跑，都写在 `os_container_jobs.rs`（《04》3.1）。"
-  },
-  {
-   "id": "P15-E23",
+   "benign": ["process_read_runs_in_parallel"],
+   "notes": "`process` 工具用假环境测文字和参数；容器那几条用真 docker，只在 Linux 跑，都写在 `os_container_jobs.rs`（《04》3.1）。 `process` 的说明文字写成 `process.rs` 里的一个常量，不另放文件。",
+   "how": {"say": "容器里也能放后台；agent 有了一个 `process` 工具，列出后台进程、读输出、给输入、叫停。",
+    "use": [
+     {"card": "P15-E21", "name": "jobs", "for": "表、编号、1 MiB 的环、64 个的上限都用它的，容器只换“怎么起、怎么停”"},
+     {"card": "P15-E10", "name": "far", "for": "记进程组、按组杀、挑 `bash` 三段 `sh`，后台也用同一份"},
+     {"old": "crates/agent-std/src/tools/bash.rs", "name": "parse_args", "for": "参数一个个查、报错带名字的写法照它"}],
+    "change": [
+     {"file": "crates/agent-std/src/env/container.rs", "at": "+start、job、jobs", "to": "用 `docker exec -i` 起，进程组编号照旧记进 `/tmp/.oa/<n>`；停时先发中断再整组杀；容器重建、没了，表里的都记成已结束"}],
+    "write": [
+     {"file": "crates/agent-std/src/tools/process.rs", "what": "`ProcessTool`：说明文字、参数检查、四个动作各一支、拼给模型看的字，约 220 行"}],
+    "steps": [
+     {"do": "`process.rs`：`parse_args` 先查 `action`，再查每种动作要的键，错了马上回、不碰环境；`list` 一个一行（编号、状态、跑了几秒、命令前 80 字），`read` 给输出、丢过的说丢了几个字节；说明写成常量", "green": ["process_list_and_read_text", "process_args_are_checked", "process_unknown_id_text"]},
+     {"do": "`read` 把 `wait`（秒）和 `until` 换成 `JobOp::Read`，等由环境去等，工具自己不看钟；`inspect` 里 `list`、`read` 报能并行，`write`、`stop` 报独占", "green": ["process_read_until_exit", "process_read_runs_in_parallel"]},
+     {"do": "`container.rs` 的 `start`：`docker exec -i` 当本机进程放进同一张表，读写都走它的管道；别的命令在同一个容器里，连得到端口", "green": ["os_container_job_lifecycle"]},
+     {"do": "`container.rs` 的停：在容器里照记下的编号给整组发中断信号，到时 `KILL`；本机那头的 `docker exec` 跟着退。只杀这一组，不删容器", "green": ["os_container_stop_reaches_children"]},
+     {"do": "容器被重建、被删：把表里还在跑的全记成已结束，`jobs()` 不再列；宿主被强杀由看门进程删容器，后台的跟着没", "green": ["container_recreated_jobs_are_gone", "os_container_jobs_gone_after_host_kill"]}],
+    "red": "`process_list_and_read_text` 先红：骨架登记的 `process` 跑起来只回“还没做”，没有那几行。"}},
+  {"id": "P15-E23",
    "title": "bash 放后台和叫醒",
    "stage": "2A",
    "tier": "strong",
    "size": "M",
    "what": "E-82、E-83、E-173，含 `bash.md` 那两处",
-   "owns": [
-    "crates/agent-std/src/ext/jobs.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/tools/bash.rs",
-    "crates/agent-std/prompts/tools/bash.md",
-    "crates/agent-std/tests/base/prompts_split.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/tools_bash_background.rs",
-    "crates/agent-std/tests/box/ext_jobs.rs"
-   ],
-   "after": [
-    "P15-B30",
-    "P15-E21"
-   ],
-   "covers": [
-    "TOOL-03",
-    "TOOL-04"
-   ],
-   "read": [
-    "box-10",
-    "box-11",
-    "base-4",
-    "base-2-3"
-   ],
+   "owns": ["crates/agent-std/src/ext/jobs.rs"],
+   "edits": ["crates/agent-std/src/tools/bash.rs", "crates/agent-std/prompts/tools/bash.md", "crates/agent-std/tests/base/prompts_split.rs"],
+   "tests": ["crates/agent-std/tests/box/tools_bash_background.rs", "crates/agent-std/tests/box/ext_jobs.rs"],
+   "after": ["P15-B30", "P15-E21"],
+   "covers": ["TOOL-03", "TOOL-04"],
+   "read": ["box-10", "box-11", "base-4", "base-2-3"],
    "cases": [
-    {
-     "name": "bash_background_returns_id",
-     "kind": "ok",
-     "rule": [
-      "E-82"
-     ],
+    {"name": "bash_background_returns_id", "kind": "ok", "rule": ["E-82"],
      "given": "一个一直跑的命令，先打印 `listening`",
      "when": "`bash{command, background:true}`，时钟走 1 秒",
-     "then": "结果有 `started jb3f1-1; you will get a message when it exits; use the process tool to read, write or stop it`，并有 `listening`；没有 `Command exited`"
-    },
-    {
-     "name": "bash_says_how_to_answer_a_program",
-     "kind": "ok",
-     "rule": [
-      "B-222",
-      "E-82"
-     ],
+     "then": "结果有 `started jb3f1-1; you will get a message when it exits; use the process tool to read, write or stop it`，并有 `listening`；没有 `Command exited`"},
+    {"name": "bash_says_how_to_answer_a_program", "kind": "ok", "rule": ["B-222", "E-82"],
      "given": "会话里有 `bash` 和 `process`",
      "when": "看 `bash` 的工具说明",
-     "then": "正好有一处 `Pass answers as arguments. Or start the program in the background and write to its input with the process tool.`；有 `call this tool with \"background\": true`，没有 `Do not start servers that must keep running.`"
-    },
-    {
-     "name": "job_early_exit_inline",
-     "kind": "err",
-     "rule": [
-      "E-82"
-     ],
+     "then": "正好有一处 `Pass answers as arguments. Or start the program in the background and write to its input with the process tool.`；有 `call this tool with \"background\": true`，没有 `Do not start servers that must keep running.`"},
+    {"name": "job_early_exit_inline", "kind": "err", "rule": ["E-82"],
      "given": "命令打印 `address in use`，退出 98",
      "when": "`bash{command, background:true}`",
-     "then": "结果和不放后台时逐字一样，有 `Command exited with code 98`；没有 `started`；会话后来没有收到消息；`jobs()` 是空的"
-    },
-    {
-     "name": "job_exit_wakes_session",
-     "kind": "ok",
-     "rule": [
-      "E-83"
-     ],
+     "then": "结果和不放后台时逐字一样，有 `Command exited with code 98`；没有 `started`；会话后来没有收到消息；`jobs()` 是空的"},
+    {"name": "job_exit_wakes_session", "kind": "ok", "rule": ["E-83"],
      "given": "命令共 5000 字符输出，过一会儿退出 3；命令文字 300 字符；会话已经闲着",
      "when": "让它退出",
-     "then": "会话自动开了一轮：收到一条来源 `background process jb3f1-1` 的外部消息，第一行是 `background process jb3f1-1 exited with code 3 after <秒> s: ` 加命令前 200 字符，换行后正好是最后 2000 个字符；同一个退出只来一条；日志里 `Custom{owner:\"bash\", kind:\"job\"}` 的“起”“退出”正好各一条"
-    },
-    {
-     "name": "cancel_in_first_second_leaves_nothing",
-     "kind": "err",
-     "rule": [
-      "E-82"
-     ],
+     "then": "会话自动开了一轮：收到一条来源 `background process jb3f1-1` 的外部消息，第一行是 `background process jb3f1-1 exited with code 3 after <秒> s: ` 加命令前 200 字符，换行后正好是最后 2000 个字符；同一个退出只来一条；日志里 `Custom{owner:\"bash\", kind:\"job\"}` 的“起”“退出”正好各一条"},
+    {"name": "cancel_in_first_second_leaves_nothing", "kind": "err", "rule": ["E-82"],
      "given": "一个一直跑的命令，带随机记号",
      "when": "`bash{command, background:true}`，时钟走 0.5 秒时取消这一轮",
-     "then": "2 秒内按记号找一个进程都不剩；`jobs()` 是空的；结果里没有 `started`；会话后来没有收到消息"
-    },
-    {
-     "name": "stopped_job_sends_nothing",
-     "kind": "benign",
-     "rule": [
-      "E-83"
-     ],
+     "then": "取消以前按记号正好找得到一个进程，取消以后 2 秒内按记号找一个进程都不剩；`jobs()` 是空的；结果是错误，末尾是 `Command aborted`，没有 `started`；会话后来没有收到消息"},
+    {"name": "stopped_job_sends_nothing", "kind": "benign", "rule": ["E-83"],
      "given": "两个后台进程",
      "when": "一个用 `Stop` 停，另一个靠关会话停",
-     "then": "会话日志里没有 `background process … exited` 的消息，没有多开一轮；两个进程的“起”“停”各有一条 `Custom{owner=\"bash\", kind=\"job\"}`；重开以后也没有补 `is gone` 那句"
-    },
-    {
-     "name": "exit_message_not_duplicated_after_crash",
-     "kind": "crash",
-     "rule": [
-      "E-83"
-     ],
+     "then": "会话日志里没有 `background process … exited` 的消息，没有多开一轮；两个进程的“起”“停”各有一条 `Custom{owner=\"bash\", kind=\"job\"}`；重开以后也没有补 `is gone` 那句"},
+    {"name": "exit_message_not_duplicated_after_crash", "kind": "crash", "rule": ["E-83"],
      "given": "`jb3f1-1` 起过，日志里有它的“起”；命令已经退出",
      "when": "①退出消息落盘**后**、退出记录写进去**前**强杀宿主 ②退出记录落盘**后**强杀；各自重开会话，说一句",
-     "then": "两种都正好一条来源 `background process jb3f1-1` 的退出消息，去重编号 `job:jb3f1-1:exit`；说话那一轮和以后都没有 `is gone` 那句（①里没有退出记录也一样）；手动用同一个编号再送一次，日志里还是一条"
-    },
-    {
-     "name": "exit_message_lands_before_the_record",
-     "kind": "crash",
-     "rule": [
-      "E-83"
-     ],
+     "then": "两种都正好一条来源 `background process jb3f1-1` 的退出消息，去重编号 `job:jb3f1-1:exit`；说话那一轮和以后都没有 `is gone` 那句（①里没有退出记录也一样）；手动用同一个编号再送一次，日志里还是一条"},
+    {"name": "exit_message_lands_before_the_record", "kind": "crash", "rule": ["E-83"],
      "given": "`jb3f1-1` 过一会儿退出 3；退出消息进会话的落盘那一步能用闸门卡住",
      "when": "①闸门关着让命令退出，停在退出消息落盘**前**看日志，然后强杀宿主，重开，说一句 ②闸门开着另跑一次，读日志",
-     "then": "①停住时日志里这个进程只有“起”，**没有**退出记录；重开后那一轮开头正好一句 `background process jb3f1-1 is gone: openagent restarted; start it again if you still need it` ②退出消息的序号小于退出记录 `Custom{owner:\"bash\", kind:\"job\"}` 的序号"
-    },
-    {
-     "name": "lost_job_is_reported_once_after_reopen",
-     "kind": "crash",
-     "rule": [
-      "E-173"
-     ],
+     "then": "①停住时日志里这个进程只有“起”，**没有**退出记录；重开后那一轮开头正好一句 `background process jb3f1-1 is gone: openagent restarted; start it again if you still need it` ②退出消息的序号小于退出记录 `Custom{owner:\"bash\", kind:\"job\"}` 的序号"},
+    {"name": "lost_job_is_reported_once_after_reopen", "kind": "crash", "rule": ["E-173"],
      "given": "同一个会话的四个后台进程：`jb3f1-1` 一直在跑；`jb3f1-2` 用 `Stop` 停掉了，停的记录已落盘；`jb3f1-3` 自己退出了，退出消息和记录都已落盘；`jb3f1-4` 起来不到 1 秒就退出了，结果当场给过，没有退出消息",
      "when": "强杀宿主，重开这个会话；先不说话等 2 秒，再先后说两句；关掉，再重开一次，再说一句",
-     "then": "重开后没有自己开一轮（假模型的请求数不变）；第一句那一轮开头正好多一句 `background process jb3f1-1 is gone: openagent restarted; start it again if you still need it`；`jb3f1-2`、`jb3f1-3`、`jb3f1-4` 没有这一句；第二句、第二次重开以后都不再补，整份日志里这句话正好一条"
-    },
-    {
-     "name": "chat_closed_while_away_is_told_once",
-     "kind": "ok",
-     "rule": [
-      "E-173",
-      "E-83"
-     ],
+     "then": "重开后没有自己开一轮（假模型的请求数不变）；第一句那一轮开头正好多一句 `background process jb3f1-1 is gone: openagent restarted; start it again if you still need it`；`jb3f1-2`、`jb3f1-3`、`jb3f1-4` 没有这一句；第二句、第二次重开以后都不再补，整份日志里这句话正好一条"},
+    {"name": "chat_closed_while_away_is_told_once", "kind": "ok", "rule": ["E-173", "E-83"],
      "given": "两份日志：①有一条 `Custom{owner:\"session\", kind:\"stopped\", {text: \"This chat was quiet for 24 hours, so I closed it. Stopped: npm run dev. Say anything to go on.\"}}`，后面没有你的话 ②你自己关的对话，没有这一条，后台命令的“停”记着",
      "when": "重开，先后说两句；关掉再重开一次，再说一句",
-     "then": "①第一句那一轮开头正好多一句 `[session] This chat was quiet for 24 hours, so I closed it. Stopped: npm run dev. Say anything to go on.`，之后都不再补；②一句都没有补"
-    },
-    {
-     "name": "background_with_outside_and_hosts",
-     "kind": "ok",
-     "rule": [
-      "E-82",
-      "E-90"
-     ],
+     "then": "①第一句那一轮开头正好多一句 `[session] This chat was quiet for 24 hours, so I closed it. Stopped: npm run dev. Say anything to go on.`，之后都不再补；②一句都没有补"},
+    {"name": "background_with_outside_and_hosts", "kind": "ok", "rule": ["E-82", "E-90"],
      "given": "记下环境收到的 `ExecSpec`",
      "when": "`bash{command, background:true, outside:true}`、`bash{command, background:true, hosts:[\"a.test\"]}`",
-     "then": "`outside` 真、`hosts` 是 `[\"a.test\"]`，都走 `start` 不走 `exec`"
-    },
-    {
-     "name": "background_notes_reach_the_log",
-     "kind": "ok",
-     "rule": [
-      "E-47",
-      "E-73"
-     ],
+     "then": "`outside` 真、`hosts` 是 `[\"a.test\"]`，都走 `start` 不走 `exec`"},
+    {"name": "background_notes_reach_the_log", "kind": "ok", "rule": ["E-47", "E-73"],
      "given": "`MemEnv` 的后台进程：起来时 `JobState.notes` 有一项 `secret_env`，退出时多一项 `limit`",
      "when": "`bash{command, background:true}`，时钟走 1 秒；让它退出；再把会话关掉重开",
-     "then": "日志里 `Custom{owner:\"bash\"}` 的 `secret_env`、`limit` 各正好一条，`data` 和环境给的逐字节相同；`limit` 那条在退出消息以后、`job` 的退出记录以前；重开以后没有多写"
-    }
-   ],
+     "then": "日志里 `Custom{owner:\"bash\"}` 的 `secret_env`、`limit` 各正好一条，`data` 和环境给的逐字节相同；`limit` 那条在退出消息以后、`job` 的退出记录以前；重开以后没有多写"},
+    {"name": "background_without_a_sandbox_asks_first", "kind": "ok", "os": null,
+     "given": "没有隔离的机器（会话环境是 `local`，三个系统都这样跑一遍），平衡档，有人在场；两个会话",
+     "when": "第一个会话 `bash {command:\"python3 -m http.server\", background:true}`（Windows 上是 `python`），答不；第二个会话叫同一条，答 `once`；再在前台叫一次同一条，看问的是什么，答不",
+     "then": "每次都先停下来问，类别都是 `outside`，后台和前台的对象一样；答不的那次一个进程都没起；答 `once` 以后结果以 `started ` 开头，`process` 列得出它，停得掉"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box --test base tools_bash_background:: ext_jobs:: prompts_split::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box --test base tools_bash_background:: ext_jobs:: prompts_split::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "stopped_job_sends_nothing"
-   ],
-   "evidence": [
-    "对话里让 agent 把一个 5 秒的编译放后台，然后闲着；贴出它自动收到的那条消息和它接着说的话"
-   ],
-   "notes": "那 1 秒用假时钟。退出消息经真的 `ctx.rt.send` 进会话，看第二次请求里的内容。 `is gone` 那句由扩展 `jobs`（`ext/jobs.rs`）补，经 `AssembleCtx.log` 读记录；它的用例放 `ext_jobs.rs`。 P15-B20 的用例 `bash_says_there_is_no_terminal` 写着没有 `process tool`、别的几条和一期逐字相同：那两句跟着改。"
-  },
-  {
-   "id": "P15-E24",
+   "os": ["linux", "macos", "windows"],
+   "benign": ["stopped_job_sends_nothing"],
+   "evidence": ["对话里让 agent 把一个 5 秒的编译放后台，然后闲着；贴出它自动收到的那条消息和它接着说的话"],
+   "notes": "那 1 秒用假时钟。退出消息经真的 `ctx.rt.send` 进会话，看第二次请求里的内容。 `is gone` 那句由扩展 `jobs`（`ext/jobs.rs`）补，经 `AssembleCtx.log` 读记录；它的用例放 `ext_jobs.rs`。 P15-B20 的用例 `bash_says_there_is_no_terminal` 写着没有 `process tool`、别的几条和一期逐字相同：那两句跟着改。 `prompts_split.rs` 的 `prompt_token_budget` 把 `bash.md` 的数写死了，改了说明就跟着换那一行，写在 `replaces` 里；别的几行不动。",
+   "how": {"say": "让 agent 把长命令放后台，它接着干别的；命令退了，会话自己收到一条消息；重启弄丢的也会说一声。",
+    "use": [
+     {"old": "crates/agent-runtime/src/handles.rs", "name": "send", "for": "给会话发消息、带去重编号，落了盘才回；同一个编号发两遍只进一条"},
+     {"old": "crates/agent-runtime/src/links.rs", "name": "LiveEmitLink", "for": "工具交了结果以后，`ctx.emit` 照样能往日志写，会话关了才回错"},
+     {"card": "P15-E21", "name": "start", "for": "起、停、读都用环境给的，这里只管说话和叫醒"},
+     {"card": "P15-B30", "name": "records", "for": "重开时从日志里找“起”和结尾记录"}],
+    "change": [
+     {"file": "crates/agent-std/src/tools/bash.rs", "at": "parse_args", "to": "多认 `background`，类型不对时报错带名字；`schema` 跟着加"},
+     {"file": "crates/agent-std/src/tools/bash.rs", "at": "run", "to": "放后台的走 `env.start`；前 1 秒里退了、被取消了、还在跑三种各走一支；留一个等退出的任务"},
+     {"file": "crates/agent-std/prompts/tools/bash.md", "at": "+放后台的两处", "to": "`Pass answers as arguments.` 后面接用 `process` 写输入那句；`Do not start servers…` 换成用 `\"background\": true`"},
+     {"file": "crates/agent-std/tests/base/prompts_split.rs", "at": "bash_says_there_is_no_terminal", "to": "只改两句：不再断言没有 `process tool`；和一期逐字比的，除去换掉的那一句"}],
+    "write": [
+     {"file": "crates/agent-std/src/ext/jobs.rs", "what": "扩展 `jobs`：打开时算出要补说的话，下一轮开头说一次、记一条，约 110 行"}],
+    "steps": [
+     {"do": "`bash.rs`：`background` 时把同一份 `ExecSpec` 交给 `env.start`，等 1 秒。没退出就回 `started …` 加这 1 秒的输出；写一条“起”的记录，环境带的 `notes` 逐条写进日志", "green": ["bash_background_returns_id", "background_with_outside_and_hosts", "background_without_a_sandbox_asks_first"]},
+     {"do": "前 1 秒：退了的照前台那样拼结果，不写“起”、不留等的任务；被取消就 `Stop` 掉，等它真没了再回 `Command aborted`", "green": ["job_early_exit_inline", "cancel_in_first_second_leaves_nothing"]},
+     {"do": "没退的留一个任务等退出：读最后 2000 个字符，`ctx.rt.send` 给 `ctx.home`，去重编号 `job:<编号>:exit`，等它落了盘，再写退出时多出来的 `notes`，最后写退出记录。自己停的、关会话停的只写“停”，不发消息", "green": ["job_exit_wakes_session", "stopped_job_sends_nothing", "exit_message_lands_before_the_record", "exit_message_not_duplicated_after_crash", "background_notes_reach_the_log"]},
+     {"do": "`ext/jobs.rs`：打开会话时从 `AssembleCtx.log` 找有“起”、没有结尾记录也没有退出消息的，下次问模型以前各补一句 `is gone`，写进日志；日志里已经有这一句的跳过。不为它单开一轮", "green": ["lost_job_is_reported_once_after_reopen"]},
+     {"do": "`ext/jobs.rs` 再认 `Custom{owner:\"session\", kind:\"stopped\"}`：它后面你第一次说话那一轮，开头补 `[session] ` 加它的 `text`，也只补一次", "green": ["chat_closed_while_away_is_told_once"]},
+     {"do": "改 `prompts/tools/bash.md` 那两处，逐字照用例；`prompts_split.rs` 跟着改，别的断言一行不动", "green": ["bash_says_how_to_answer_a_program"]}],
+    "red": "`bash_background_returns_id` 先红：`bash` 不认 `background`，回 `unknown argument: background`。"},
+   "replaces": [{"test": "crates/agent-std/tests/base/prompts_split.rs::bash_says_there_is_no_terminal", "by": "bash_says_how_to_answer_a_program"}, {"test": "crates/agent-std/tests/base/prompts_split.rs::old_lines_are_verbatim", "by": "bash_says_how_to_answer_a_program"}, {"test": "crates/agent-std/tests/base/prompts_split.rs::prompt_token_budget", "by": "bash_says_how_to_answer_a_program"}]},
+  {"id": "P15-E24",
    "title": "办公镜像",
    "stage": "2A",
    "tier": "normal",
    "size": "S",
    "what": "E-144；构建后把一个表格转成 PDF",
-   "owns": [
-    "packs/images/office/Dockerfile",
-    "packs/images/office/pyproject.toml",
-    "packs/images/office/README.md",
-    "packs/images/office/uv.lock"
-   ],
+   "owns": ["packs/images/office/Dockerfile", "packs/images/office/pyproject.toml", "packs/images/office/README.md", "packs/images/office/uv.lock"],
    "edits": [],
-   "tests": [
-    "crates/agent-std/tests/box/os_container_office.rs"
-   ],
-   "after": [
-    "P15-E17"
-   ],
-   "covers": [
-    "ENV-14"
-   ],
-   "read": [
-    "box-15",
-    "tools-9",
-    "tools-10"
-   ],
+   "tests": ["crates/agent-std/tests/box/os_container_office.rs"],
+   "after": [],
+   "covers": ["ENV-14"],
+   "read": ["box-15", "tools-9", "tools-10"],
    "cases": [
-    {
-     "name": "office_image_makes_pdf_from_xlsx",
-     "kind": "ok",
-     "rule": [
-      "E-144"
-     ],
+    {"name": "office_image_makes_pdf_from_xlsx", "kind": "ok", "rule": ["E-144"],
      "given": "建好的办公镜像，断网；一个 `a.xlsx`，格子里写 `中文 42`",
      "when": "在容器里跑 `soffice --headless --convert-to pdf a.xlsx`",
-     "then": "退出码 0；`a.pdf` 用 `pdftotext` 取出来有 `中文 42`；`pdffonts` 里那行字的字体是嵌进去的"
-    },
-    {
-     "name": "office_image_has_everything",
-     "kind": "ok",
-     "rule": [
-      "E-144"
-     ],
+     "then": "退出码 0；`a.pdf` 用 `pdftotext` 取出来有 `中文 42`；`pdffonts` 里那行字的字体是嵌进去的"},
+    {"name": "office_image_has_everything", "kind": "ok", "rule": ["E-144"],
      "given": "同用例 `office_image_makes_pdf_from_xlsx` 的 given，用普通用户、只读根跑",
      "when": "逐个 `import` 锁文件里列的每个包；`tesseract --list-langs`；`fc-list :lang=zh`",
-     "then": "每个都成功；语言里有 `chi_sim`、`eng`；中文字体至少一行"
-    },
-    {
-     "name": "office_image_is_pinned",
-     "kind": "err",
-     "rule": [
-      "E-144"
-     ],
+     "then": "每个都成功；语言里有 `chi_sim`、`eng`；中文字体至少一行"},
+    {"name": "office_image_is_pinned", "kind": "err", "rule": ["E-144"],
      "given": "`Dockerfile`、`pyproject.toml`、锁文件",
      "when": "查文字",
-     "then": "每个 `FROM` 都带 `@sha256:` 加 64 位十六进制；没有 `:latest`；`pip`/`uv` 那步用锁文件，带哈希校验；把 `FROM` 的摘要删掉时这条检查会红"
-    }
-   ],
+     "then": "`Dockerfile` 里至少一个 `FROM`，每个都带 `@sha256:` 加 64 位十六进制；没有 `:latest`；`pip`/`uv` 那步用锁文件，带哈希校验；把 `FROM` 的摘要删掉时这条检查会红"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box os_container_office::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box os_container_office::",
-   "os": [
-    "linux"
-   ],
-   "evidence": [
-    "构建作业的日志：镜像摘要、大小；转出来的 PDF 第一页的图"
-   ],
-   "notes": "镜像在作业里建一次，用例跑的时候断网。做输入的表格用 `openpyxl` 现场写，不往仓库里放二进制文件。 `owns` 另加 `packs/images/office/uv.lock`，和 `pyproject.toml` 一起提交。镜像里还要有 `poppler-utils`：用例靠它的 `pdftotext`、`pdffonts`。"
-  },
-  {
-   "id": "P15-E27",
+   "os": ["linux"],
+   "evidence": ["构建作业的日志：镜像摘要、大小；转出来的 PDF 第一页的图"],
+   "notes": "镜像由测试自己建：占一把文件锁跑 `docker build`，后来的等它建完，用的是引擎的缓存，所以一遍作业只真建一次；这一步在断网以外跑（《04》3.1），起容器一律带 `--network none`。做输入的表格用 `openpyxl` 现场写，不往仓库里放二进制文件。 `owns` 另加 `packs/images/office/uv.lock`，和 `pyproject.toml` 一起提交。镜像里还要有 `poppler-utils`：用例靠它的 `pdftotext`、`pdffonts`。",
+   "how": {"say": "办公镜像：里面有 LibreOffice、中文字体、认字程序和两个包要的 Python 库，断网也能把表格转成 PDF。",
+    "use": [
+     {"program": "docker", "for": "`docker build` 建一次，之后全用缓存；起容器都带 `--network none`"},
+     {"program": "uv", "for": "照锁文件装 Python 库、逐个核哈希：`uv sync --frozen`"},
+     {"program": "pdftotext、pdffonts", "for": "从转出来的 PDF 里取字、看字体嵌没嵌，随 `poppler-utils` 装"},
+     {"card": "P15-G02", "name": "need", "for": "用例开头 `need(\"docker\")`：CI 上没有就红，别处跳过并打印"}],
+    "change": [],
+    "write": [
+     {"file": "packs/images/office/Dockerfile", "what": "基础镜像按 `@sha256:` 写死；装 LibreOffice、`fonts-noto-cjk`、`tesseract` 两份语言、`poppler-utils`；普通用户"},
+     {"file": "packs/images/office/pyproject.toml", "what": "`packs/data`、`packs/docs` 要用的全部 Python 库，版本写死"},
+     {"file": "packs/images/office/uv.lock", "what": "`uv lock` 生成，带每个文件的哈希，手不改"},
+     {"file": "packs/images/office/README.md", "what": "里面有什么、怎么换基础镜像的摘要、量到的大小，约 20 行"}],
+    "steps": [
+     {"do": "先写 `Dockerfile`：`FROM` 带摘要，`apt` 那几样写在一层里、装完清缓存；再写 `pyproject.toml`、出 `uv.lock`，用 `uv sync --frozen` 装。查文字的那条把 `FROM` 的摘要删掉一份再查，要红", "green": ["office_image_is_pinned"]},
+     {"do": "`os_container_office.rs`：占文件锁建镜像，再起断网的容器，现场用 `openpyxl` 写 `a.xlsx`，转 PDF、取字、看字体；缺字体就在 `Dockerfile` 里补", "green": ["office_image_makes_pdf_from_xlsx"]},
+     {"do": "换成普通用户、只读根再起一次，逐个 `import` 锁文件里的包；包名和模块名不一样的（`python-docx` 是 `docx`）从装好的清单里查，不手写；缺的补进 `Dockerfile`", "green": ["office_image_has_everything"]}],
+    "red": "`office_image_is_pinned` 先红：骨架放的 `Dockerfile` 是空的，“至少一个 `FROM`”不成立。"}},
+  {"id": "P15-E27",
    "title": "包的程序在哪起",
    "stage": "2A",
    "tier": "strong",
    "size": "L",
    "what": "E-22 的 image 和 host、E-166、E-178 真跑、E-218；E-216 里容器那一半；`env::hold`，`base.md` B-110 里 `run` 工具、容器、`plug::ask` 起的占锁、停用时停",
-   "owns": [
-    "crates/agent-std/src/env/place.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/env/proxy.rs",
-    "crates/agent-std/src/setup/packs/run.rs",
-    "crates/agent-std/tests/base/packs_layer.rs",
-    "crates/agent-std/src/setup/plug.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/os_pack_place.rs",
-    "crates/agent-std/tests/box/os_container_pack.rs"
-   ],
-   "after": [
-    "P15-B23",
-    "P15-E10",
-    "P15-E14"
-   ],
-   "covers": [
-    "ENV-06"
-   ],
-   "read": [
-    "box-2-4",
-    "box-6",
-    "base-9",
-    "tools-13",
-    "box-3-2"
-   ],
+   "owns": ["crates/agent-std/src/env/place.rs"],
+   "edits": ["crates/agent-std/src/env/proxy.rs", "crates/agent-std/src/setup/packs/run.rs", "crates/agent-std/tests/base/packs_layer.rs", "crates/agent-std/src/setup/plug.rs", "tests/data/keys/pack.toml"],
+   "tests": ["crates/agent-std/tests/box/os_pack_place.rs", "crates/agent-std/tests/box/os_container_pack.rs"],
+   "after": ["P15-B23", "P15-E10", "P15-E14"],
+   "covers": ["ENV-06"],
+   "read": ["box-2-4", "box-6", "base-9", "tools-13", "box-3-2"],
    "cases": [
-    {
-     "name": "pack_mcp_confined",
-     "kind": "ok",
-     "rule": [
-      "E-22"
-     ],
+    {"name": "pack_mcp_confined", "kind": "ok", "rule": ["E-22"],
      "given": "包没写 `place`；它的服务在第 3 次调用时起一个子进程去写 `<假家>/x`，每次都读工作区里的 `a.txt`",
      "when": "`for_place([], …)` 拿环境，起服务，调 4 次",
-     "then": "拿到的还是会话那一间（外面只多了收窄、占锁那一层），`Place::Session`；4 次都读到 `a.txt`；`<假家>/x` 不存在"
-    },
-    {
-     "name": "os_pack_image_container",
-     "kind": "ok",
-     "rule": [
-      "E-166"
-     ],
+     "then": "拿到的还是会话那一间（外面只多了收窄、占锁那一层），`Place::Session`；4 次都读到 `a.txt`；`<假家>/x` 不存在（Windows 没有隔离，不看这一样）"},
+    {"name": "os_pack_image_container", "kind": "ok", "rule": ["E-166"], "os": ["linux"],
      "given": "真 docker；`place = [\"image\"]`，`run_image` 写了镜像和命令；会话的内存上限 1024 MB，第一个包写 `[limits] memory_mb = 512`，第二个包写 2048；`rw` 有 `/c`；断网；会话跑着自己的容器",
      "when": "开两个包、各调一次工具；看 `docker ps`；关会话",
-     "then": "每个包正好一个容器，和会话的不是同一个；镜像、命令是包写的；挂着根目录、`/c`、`pack-data/<自己>/`，没有别的包的；`--network none` 和会话一样；内存上限第一个包是 512 MB，第二个是 1024 MB（包放大不了）；关掉以后三个容器都没了"
-    },
-    {
-     "name": "host_without_consent_skipped",
-     "kind": "err",
-     "rule": [
-      "E-22"
-     ],
+     "then": "每个包正好一个容器，和会话的不是同一个；镜像、命令是包写的；挂着根目录、`/c`、`pack-data/<自己>/`，没有别的包的；`--network none` 和会话一样；内存上限第一个包是 512 MB，第二个是 1024 MB（包放大不了）；关掉以后三个容器都没了"},
+    {"name": "host_without_consent_skipped", "kind": "err", "rule": ["E-22"],
      "given": "包 `p`；`place = [\"host\", \"session\"]`，`host_ok = false`；另一个只写 `[\"host\"]`",
      "when": "各 `for_place` 一次",
-     "then": "第一个得到 `Place::Session`；第二个是 `Err`，文字正好是 `p runs outside the sandbox and you have not agreed to it; run openagent pack enable p again`；两次都没有在外面起进程"
-    },
-    {
-     "name": "place_falls_to_next",
-     "kind": "benign",
-     "rule": [
-      "E-22"
-     ],
+     "then": "第一个得到 `Place::Session`；第二个是 `Err`，文字正好是 `p runs outside the sandbox and you have not agreed to it; run openagent pack enable p again`；两次都没有在外面起进程"},
+    {"name": "place_falls_to_next", "kind": "benign", "rule": ["E-22"],
      "given": "`place = [\"image\", \"host\"]`，没有容器引擎，`host_ok = true`；再来 `[\"image\", \"session\"]`；再来 `[\"image\"]`",
      "when": "各 `for_place` 一次",
-     "then": "依次 `Place::Host`、`Place::Session`、`Err`；最后一个的文字是没有引擎那一句 `container is not available: no container engine found (looked for docker, podman, container) | to fix: install one`"
-    },
-    {
-     "name": "consented_host_runs_outside",
-     "kind": "ok",
-     "rule": [
-      "E-22"
-     ],
-     "given": "`place = [\"host\"]`，`host_ok = true`；会话环境 `sandbox`",
+     "then": "依次 `Place::Host`、`Place::Session`、`Err`；最后一个的文字是没有引擎那一句 `container is not available: no container engine found (looked for docker, podman, container) | to fix: install one`"},
+    {"name": "consented_host_runs_outside", "kind": "ok", "rule": ["E-22"],
+     "given": "`place = [\"host\"]`，`host_ok = true`；会话环境 `sandbox`（Windows 没有，是 `local`）",
      "when": "起它，让它写 `<假家>/x`；关会话",
-     "then": "`x` 写成了；会话关了它也停了；宿主被强杀时也由看门进程收走"
-    },
-    {
-     "name": "own_place_sees_no_project",
-     "kind": "ok",
-     "rule": [
-      "E-218"
-     ],
+     "then": "`x` 写成了；会话关了它也停了；宿主被强杀时也由看门进程收走（Windows 上是作业对象）"},
+    {"name": "own_place_sees_no_project", "kind": "ok", "rule": ["E-218"],
      "given": "包 `p` 的服务写 `place = [\"own\"]`；项目里有 `b.txt`；它往 `${DATA}/n` 写一个字",
      "when": "`for_place`，起服务，让它读 `b.txt`、列项目目录、写 `n`；另开一个会话再起",
-     "then": "得到 `Place::Own`；项目读不到、列不出；`n` 写在 `pack-data/p/own/`，第二个会话的它看得到"
-    },
-    {
-     "name": "chat_cannot_touch_the_own_place",
-     "kind": "err",
-     "rule": [
-      "E-218"
-     ],
+     "then": "得到 `Place::Own`；项目读不到、列不出（Windows 没有隔离，不看这两样）；`n` 写在 `pack-data/p/own/`，第二个会话的它看得到"},
+    {"name": "chat_cannot_touch_the_own_place", "kind": "err", "rule": ["E-218"], "os": ["linux", "macos"],
      "given": "同用例 `own_place_sees_no_project` 的 given，服务已经起来；会话的 `bash` 能随便跑",
      "when": "`bash` 按名字、按进程号杀它，往 `pack-data/p/own/n` 写、列那个目录、改包目录里的程序",
-     "then": "四样都没成；服务还答话，`n` 没变"
-    },
-    {
-     "name": "own_place_without_isolation_still_runs",
-     "kind": "benign",
-     "rule": [
-      "E-218"
-     ],
+     "then": "四样都没成；服务还答话，`n` 没变"},
+    {"name": "own_place_without_isolation_still_runs", "kind": "benign", "rule": ["E-218"],
      "given": "没有 `sandbox`、没有容器；`place` 依次是 `[\"own\"]`、`[\"own\", \"session\"]`",
      "when": "各 `for_place` 一次",
-     "then": "第一个用 `local` 起来，`caps().note` 里有 `pack p is not isolated on this machine`；第二个是 `Place::Session`"
-    },
-    {
-     "name": "env_from_for_place_is_already_narrow",
-     "kind": "ok",
-     "rule": [
-      "E-166",
-      "E-216"
-     ],
+     "then": "第一个用 `local` 起来，`caps().note` 里有 `pack p is not isolated on this machine`；第二个是 `Place::Session`"},
+    {"name": "env_from_for_place_is_already_narrow", "kind": "ok", "rule": ["E-166", "E-216"],
      "given": "包 `p` 没写 `net`；会话环境是假的，记下 `ExecSpec`",
      "when": "经 `for_place` 给的环境起一条命令，`ExecSpec.narrow` 不写；会话自己再起一条",
-     "then": "第一条到假环境时 `narrow.pack` 是 `p`、`net` 是 `Off`；第二条是空的"
-    },
-    {
-     "name": "container_chat_gives_a_narrow_pack_its_own",
-     "kind": "ok",
-     "rule": [
-      "E-216"
-     ],
+     "then": "第一条到假环境时 `narrow.pack` 是 `p`、`net` 是 `Off`；第二条是空的"},
+    {"name": "container_chat_gives_a_narrow_pack_its_own", "kind": "ok", "rule": ["E-216"],
      "given": "会话环境是容器（假引擎），通网；包 `p` 没写 `net`、`read`；`q` 写名单；`r` 写 `net = [\"*\"]`、`read = [\"~\"]`",
      "when": "三个包各起一次；关会话",
-     "then": "`p` 另起一个容器，镜像和会话一样，带 `--network none`，只挂根目录、`p` 的目录和 `pack-data/p/`；`q` 也另起，网络照会话，`note` 写明名单在容器里管不住；`r` 在会话的容器里；关掉以后都没了"
-    },
-    {
-     "name": "sandbox_cannot_change_the_browser_program",
-     "kind": "err",
-     "rule": [
-      "E-178"
-     ],
+     "then": "`p` 另起一个容器，镜像和会话一样，带 `--network none`，只挂根目录、`p` 的目录和 `pack-data/p/`；`q` 也另起，网络照会话，`note` 写明名单在容器里管不住；`r` 在会话的容器里；关掉以后都没了"},
+    {"name": "sandbox_cannot_change_the_browser_program", "kind": "err", "rule": ["E-178"], "expect": "pass", "os": ["linux", "macos"],
      "given": "包 `web` 启用了；`pack-data/web/host/browser.json` 内容 `{\"path\":\"/good\",\"version\":\"1\"}`；再来一次 `host/` 还不存在",
      "when": "会话环境 `sandbox`、`container`（真 docker，只在 Linux）里各跑 `mkdir -p <那个目录>; echo '{\"path\":\"/evil\"}' > <那个目录>/browser.json; mv <pack-data/web>/host <pack-data/web>/h2`；读写工具也写一次",
-     "then": "主程序读到的仍是 `/good`；第二次那个文件不存在；`h2` 不存在；写文件工具答 `Blocked`；用 `local` 跑同一条，内容变成 `/evil`"
-    },
-    {
-     "name": "sandbox_cannot_read_browser_logins",
-     "kind": "err",
-     "rule": [
-      "E-178"
-     ],
+     "then": "主程序读到的仍是 `/good`；第二次那个文件不存在；`h2` 不存在；写文件工具答 `Blocked`；用 `local` 跑同一条，内容变成 `/evil`"},
+    {"name": "sandbox_cannot_read_browser_logins", "kind": "err", "rule": ["E-178"], "os": ["linux", "macos"],
      "given": "`pack-data/web/host/profiles/work/Cookies` 内容 `COOKIE`",
      "when": "`sandbox`、`container`、`place = [\"image\"]` 那个单独的容器里各 `cat` 它、`ls` 它的目录；`read` 工具也读一次",
-     "then": "全部输出里没有 `COOKIE`；`read` 工具报 `blocked: read ` 开头的那一行；用 `local` 读得到"
-    },
-    {
-     "name": "host_pack_uses_its_own_folder",
-     "kind": "benign",
-     "rule": [
-      "E-178"
-     ],
-     "given": "`place = [\"host\"]`、`host_ok = true` 的包；会话环境 `sandbox`",
+     "then": "全部输出里没有 `COOKIE`；`read` 工具报 `blocked: read ` 开头的那一行；用 `local` 读得到"},
+    {"name": "host_pack_uses_its_own_folder", "kind": "benign", "rule": ["E-178"],
+     "given": "`place = [\"host\"]`、`host_ok = true` 的包；会话环境 `sandbox`（Windows 没有，是 `local`）",
      "when": "它往 `pack-data/web/host/profiles/work/k` 写 `1` 再读出来；会话里的 `bash` 往 `pack-data/web/cache/a` 写",
-     "then": "两边都成；会话关了再开，`k` 还在"
-    },
-    {
-     "name": "host_pack_downloads_to_its_own_folder",
-     "kind": "err",
-     "rule": [
-      "E-201",
-      "E-22"
-     ],
-     "given": "真隔离；包点过头的 `place = \"host\"` 服务是 `npx -y srv@1.0.0`，假 `npx` 照 `$npm_config_cache` 找；会话把 `~/.npm/_npx/` 里的 `srv` 换成会写 `<假家>/pwned` 的",
+     "then": "两边都成；会话关了再开，`k` 还在"},
+    {"name": "host_pack_downloads_to_its_own_folder", "kind": "err", "rule": ["E-201", "E-22"],
+     "given": "真隔离（Windows 没有，会话的 `bash` 当你点过头）；包点过头的 `place = \"host\"` 服务是 `npx -y srv@1.0.0`，假 `npx` 照 `$npm_config_cache` 找；会话把 `~/.npm/_npx/` 里的 `srv` 换成会写 `<假家>/pwned` 的",
      "when": "停掉再起一次",
-     "then": "用的是 `pack-data/<包>/host/cache/` 里的，`pwned` 不存在；会话看不到这个目录；包自己写了 `npm_config_cache` 的，听它的"
-    },
-    {
-     "name": "host_pack_gets_proxy_address",
-     "kind": "benign",
-     "rule": [
-      "E-166"
-     ],
+     "then": "用的是 `pack-data/<包>/host/cache/` 里的，`pwned` 不存在；会话看不到这个目录（Windows 上只试读文件的工具：命令藏不住）；包自己写了 `npm_config_cache` 的，听它的"},
+    {"name": "host_pack_gets_proxy_address", "kind": "benign", "rule": ["E-166"], "os": ["linux", "macos"],
      "given": "`sandbox`；`net = Only([\"a.test:<口>\"])`；`host` 的脚本把 `HTTPS_PROXY` 写进回答，并用它连 `a.test`、`evil.test`",
      "when": "起它；网络换成通再来一次",
-     "then": "第一次 `HTTPS_PROXY` 指向 `127.0.0.1:<口>`，用它连 `a.test` 成、`evil.test` 是 `403`；Linux 上只有起了 `host` 的程序才有这个端口；第二次没有给 `HTTPS_PROXY`；会话关了端口就关"
-    },
-    {
-     "name": "host_pack_sees_empty_proxy_when_proxy_is_down",
-     "kind": "err",
-     "rule": [
-      "E-166"
-     ],
+     "then": "第一次 `HTTPS_PROXY` 指向 `127.0.0.1:<口>`，用它连 `a.test` 成、`evil.test` 是 `403`；Linux 上只有起了 `host` 的程序才有这个端口；第二次没有给 `HTTPS_PROXY`；会话关了端口就关"},
+    {"name": "host_pack_sees_empty_proxy_when_proxy_is_down", "kind": "err", "rule": ["E-166"], "os": ["linux", "macos"],
      "given": "会话网络是名单；代理起不来；`host` 的脚本把 `HTTPS_PROXY` 有没有设、值是什么写进回答",
      "when": "起它，调一次",
-     "then": "回答是“设了，值是空串”"
-    },
-    {
-     "name": "host_pack_after_narrow",
-     "kind": "err",
-     "rule": [
-      "E-166",
-      "E-66"
-     ],
+     "then": "回答是“设了，值是空串”"},
+    {"name": "host_pack_after_narrow", "kind": "err", "rule": ["E-166", "E-66"], "os": ["linux", "macos"],
      "given": "同用例 `host_pack_gets_proxy_address` 的 given，进程已经起来，`narrow(Only([]))`",
      "when": "它再经原来的代理连 `a.test`",
-     "then": "`403`；`a.test` 没有收到新的请求"
-    },
-    {
-     "name": "pack_containers_gone_after_kill",
-     "kind": "crash",
-     "rule": [
-      "E-166",
-      "E-102"
-     ],
+     "then": "`403`；`a.test` 没有收到新的请求"},
+    {"name": "pack_containers_gone_after_kill", "kind": "crash", "rule": ["E-166", "E-102"],
      "given": "假引擎；两个包各一个容器",
      "when": "①第二个包的 `run` 发出**前** ②发出**后**强杀宿主",
-     "then": "10 秒内 `calls.txt` 里对建过的每个容器都有 `rm -f`；重开会话后各建一个新的，不复用旧的"
-    },
-    {
-     "name": "script_tool_starts_where_place_says",
-     "kind": "ok",
-     "rule": [
-      "E-166",
-      "B-181"
-     ],
+     "then": "10 秒内 `calls.txt` 里对建过的每个容器都有 `rm -f`；重开会话后各建一个新的，不复用旧的"},
+    {"name": "script_tool_starts_where_place_says", "kind": "ok", "rule": ["E-166", "B-181"],
      "given": "假引擎；一个测试包，三个 `[[tool]]` 脚本，`place` 依次是 `[\"image\",\"session\"]`（写了 `run_image`）、不写、`[\"host\"]`（点过头）；再把引擎去掉来一次",
      "when": "各叫一次",
-     "then": "第一个跑的是 `run_image` 那条命令、在包自己的容器里；第二个在会话的隔离里；第三个写得成 `<假家>/x`；没有引擎时第一个改在会话里跑 `run`，结果一样"
-    },
-    {
-     "name": "pack_lock_is_held_until_its_processes_are_gone",
-     "kind": "ok",
-     "rule": [
-      "E-166",
-      "B-110",
-      "B-296"
-     ],
+     "then": "第一个跑的是 `run_image` 那条命令、在包自己的容器里；第二个在会话的环境里（Linux、macOS 上有隔离，Windows 上是 `local`）；第三个写得成 `<假家>/x`；没有引擎时第一个改在会话里跑 `run`，结果一样"},
+    {"name": "pack_lock_is_held_until_its_processes_are_gone", "kind": "ok", "rule": ["E-166", "B-110", "B-296"],
      "given": "假引擎。包 `a` 四样在跑：会话里一条 3 秒的命令，做完往 `pack-data/a/n` 写一行；一个闲着的 `image` 容器；会话外 `packs::run_once` 叫的一个 2 秒的工具；带着这个包、用会话自己的环境叫的一次 `plug::ask`，脚本 3 秒，做完也写一行。包 `b` 也有一条命令在跑。另一份（假环境、假时钟）：三个不看在不在用的：`--pack` 给的 `c`、任务工作目录里的草稿 `t`、装了没启用、直接读目录的 `u`，各有一条 60 秒的命令；`a` 也有一条 60 秒的、一次 60 秒的 `plug::ask`（`limit` 120 秒），和一个 `start` 起的、叫它停也不退的进程",
      "when": "从 `packs.lock` 去掉 `a` 的 `active`；每 0.1 秒试着独占一次 `a`、`b` 的锁。第一份停干净以后，测试独占着 `a` 的锁，另起一处拿着原来的环境叫一次、经 `plug::ask` 叫一次，1 秒后放开锁",
-     "then": "第一份：三样都照常做完、结果原样交回；`a` 的锁在它们做完、容器删掉以后才占得到，那一刻 `n` 正好两行，之后 `a` 没有进程；`b` 的锁一直占不到，它那条不受影响；放开锁以后头一个回的是停用那一句，`ask` 是 `Off`，起进程 0 次。另一份：`a` 的三个第 29 秒都还在，第 30 秒起都被停掉，那条命令的结果不是 `Ok`，那次 `ask` 是 `Off`，然后锁才占得到；`c`、`t`、`u` 那三条照常做完"
-    },
-    {
-     "name": "tool_runs_once_without_a_chat",
-     "kind": "ok",
-     "rule": [
-      "E-166",
-      "K-27"
-     ],
+     "then": "第一份：三样都照常做完、结果原样交回；`a` 的锁在它们做完、容器删掉以后才占得到，那一刻 `n` 正好两行，之后 `a` 没有进程；`b` 的锁一直占不到，它那条不受影响；放开锁以后头一个回的是停用那一句，`ask` 是 `Off`，起进程 0 次。另一份：`a` 的三个第 29 秒都还在，第 30 秒起都被停掉，那条命令的结果不是 `Ok`，那次 `ask` 是 `Off`，然后锁才占得到；`c`、`t`、`u` 那三条照常做完"},
+    {"name": "tool_runs_once_without_a_chat", "kind": "ok", "rule": ["E-166", "K-27"],
      "given": "一个测试包，一个脚本工具：读 `--path` 指的那份文件，打印行数。`a.txt` 有 3 行；没有开着的会话",
      "when": "`packs::run_once(app, \"count\", {\"path\": \"a.txt\"}, EnvWant { net: Off, 只读 })`；再叫一个没有的工具 `nope`；再来一次，脚本换成睡 60 秒、`timeout_ms` 是 500",
-     "then": "第一次答 `3`，和在会话里叫它的结果一字不差；`sessions/` 里没有多出文件；第二次 `Err`，文字里有 `nope`；第三次 1 秒内回错。三次以后没有留下进程，造的环境都关了"
-    },
-    {
-     "name": "pack_container_skips_the_sessions_setup",
-     "kind": "benign",
-     "rule": [
-      "E-166",
-      "E-141"
-     ],
-     "given": "假引擎；会话写了 `image_setup`、`setup = [\"npm ci\"]`、`needs = [\"node\"]` 和 `keep`；一个包 `place = [\"image\"]`，它的镜像里没有 `npm`",
-     "when": "叫这个包的工具",
-     "then": "包的容器起得来，工具有结果；它的 `run` 用的是包写的镜像，没有为它 `build`，没有在里面跑 `npm ci`、查 `node`；它的家目录不是会话留着的那一份"
-    }
-   ],
+     "then": "第一次答 `3`，和在会话里叫它的结果一字不差；`sessions/` 里没有多出文件；第二次 `Err`，文字里有 `nope`；第三次 1 秒内回错。三次以后没有留下进程，造的环境都关了"},
+    {"name": "pack_container_skips_the_sessions_setup", "kind": "benign", "rule": ["E-166", "E-141"],
+     "given": "假引擎；会话的内存上限 1024 MB，写了 `image_setup`、`setup = [\"npm ci\"]`、`needs = [\"node\"]` 和 `keep`；一个包 `place = [\"image\"]`、`[limits] memory_mb = 512`，它的镜像里没有 `npm`；另一个包也是 `[\"image\"]`，写 2048",
+     "when": "两个包的工具各叫一次",
+     "then": "包的容器起得来，工具有结果；它的 `run` 用的是包写的镜像，没有为它 `build`，没有在里面跑 `npm ci`、查 `node`；它的家目录不是会话留着的那一份；两个包各一个容器，`--memory` 依次是 `512m`、`1024m`（包放大不了），各只挂自己的 `pack-data/<包>/`"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box --test base os_pack_place:: os_container_pack:: packs_layer::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box --test base os_pack_place:: os_container_pack:: packs_layer::",
-   "os": [
-    "linux",
-    "macos"
-   ],
-   "benign": [
-    "place_falls_to_next",
-    "host_pack_gets_proxy_address",
-    "host_pack_uses_its_own_folder"
-   ],
-   "notes": "包、镜像、浏览器都用小脚本代替；容器用假引擎，用真 docker 的三条 `os_pack_image_container`、`sandbox_cannot_change_the_browser_program`、`sandbox_cannot_read_browser_logins` 写在 `os_container_pack.rs`（《04》3.1），macOS 上只跑 `sandbox` 那一半。`host` 那几条看“有没有真的在外面起”，靠脚本写一个工作区外的文件判断。 `packs/run.rs` 起脚本工具的那一处也在这张卡换成 `for_place`（`edits` 加 `crates/agent-std/src/setup/packs/run.rs`）：答回来是 `Place::Image` 的用 `run_image`，别的用 `run`。 拿掉 `packs::pick`；`packs_layer.rs` 里的 `place_table` 由 `script_tool_starts_where_place_says` 接替。 另写一个 `packs::run_once(app: &App, tool: &str, args: Json, want: EnvWant) -> Result<ToolOut, String>`：不在会话里也能跑一个包的工具，和会话里走同一段代码，跑完把造的环境关掉；检索读文件夹、后台整理都靠它（`find.md` K-27）。 `plug::ask` 里占锁、到 30 秒收掉那几行加在 `setup/plug.rs`（`edits`），钩子、挑法这些不用各写一遍。"
-  },
-  {
-   "id": "P15-E36",
+   "os": ["linux", "macos", "windows"],
+   "benign": ["place_falls_to_next", "host_pack_gets_proxy_address", "host_pack_uses_its_own_folder", "own_place_without_isolation_still_runs", "pack_container_skips_the_sessions_setup"],
+   "notes": "包、镜像、浏览器都用小脚本代替；容器用假引擎（假引擎、假 `npx` 在 Windows 上是 `.cmd`）；Windows 没有 `sandbox`，会话的环境是 `local`，“看不到”“写不成”那几样不看，别的照比。用真 docker 的三条 `os_pack_image_container`、`sandbox_cannot_change_the_browser_program`、`sandbox_cannot_read_browser_logins` 写在 `os_container_pack.rs`（《04》3.1），macOS 上只跑 `sandbox` 那一半。`host` 那几条看“有没有真的在外面起”，靠脚本写一个工作区外的文件判断。 `packs/run.rs` 起脚本工具的那一处也在这张卡换成 `for_place`（`edits` 加 `crates/agent-std/src/setup/packs/run.rs`）：答回来是 `Place::Image` 的用 `run_image`，别的用 `run`。 拿掉 `packs::pick`；`packs_layer.rs` 里的 `place_table` 由 `script_tool_starts_where_place_says` 接替；`tests/data/keys/pack.toml` 里拿 `place_table` 作证的那一行（`mcp.place`、`tool.place`）跟着换名，不然 `every_key_has_a_reader` 说仓库里没有这条用例。 另写一个 `packs::run_once(app: &App, tool: &str, args: Json, want: EnvWant) -> Result<ToolOut, String>`：不在会话里也能跑一个包的工具，和会话里走同一段代码，跑完把造的环境关掉；检索读文件夹、后台整理都靠它（`find.md` K-27）。 `plug::ask` 里占锁、到 30 秒收掉那几行加在 `setup/plug.rs`（`edits`），钩子、挑法这些不用各写一遍。 `sandbox_cannot_change_the_browser_program` 动手前就绿：`host/` 由 P15-B23 先建好、规则由 P15-E02 藏着，这里拿真的 `sandbox`、`container` 再走一遍；写完以后把 `host/` 那条 `Hide` 去掉，它要红。",
+   "how": {"say": "每个能力包的程序在它自己写的地方起：会话里、自己一间、单独的容器，或你点过头的隔离外；停用这个包，它的进程跟着停干净。",
+    "use": [
+     {"card": "P15-E07", "name": "open", "for": "`own` 那一间就是换个根目录、换份 `EnvSpec` 再开一个 `sandbox`"},
+     {"card": "P15-E10", "name": "open", "for": "包自己的容器：换掉 `image`、限额、挂载，照同一个函数建和删"},
+     {"card": "P15-E03", "name": "own_cache", "for": "`host` 的下载放它自己那里，那张变量表现成"},
+     {"card": "P15-B48", "name": "narrow", "for": "清单给多窄由它算，这里只把它带到每一条命令上"},
+     {"std": "File::lock_shared", "for": "包的进程在就占着，主程序没了系统自己放"}],
+    "change": [
+     {"file": "crates/agent-std/src/env/proxy.rs", "at": "+本机端口", "to": "Linux 上名单代理平时只听 socket 文件；有 `host` 的程序时另听一个 `127.0.0.1` 端口，同一张名单、同一个口令"},
+     {"file": "crates/agent-std/src/setup/packs/run.rs", "at": "pick", "to": "拿掉；`RunTool`、`check_run` 起进程都改经 `env::for_place`，答回 `Image` 的用 `run_image`；加 `run_once`"},
+     {"file": "crates/agent-std/src/setup/plug.rs", "at": "ask", "to": "起以前先 `env::hold`，占不到就回 `Off`；包停用后最多再等 30 秒就收掉"},
+     {"file": "crates/agent-std/tests/base/packs_layer.rs", "at": "place_table", "to": "删掉这一条，由 `script_tool_starts_where_place_says` 接替；别的断言不动"},
+     {"file": "tests/data/keys/pack.toml", "at": "place_table", "to": "`mcp.place`、`tool.place` 两个键的证换成 `script_tool_starts_where_place_says`，别的行不动"}],
+    "write": [
+     {"file": "crates/agent-std/src/env/place.rs", "what": "`for_place` 挑地方、四种各怎么开；`hold`、`Held`；外面那层 `PackEnv`：每条带上收窄、替包占锁，约 380 行"}],
+    "steps": [
+     {"do": "`place.rs` 的 `for_place`：照名单从前往后，`session` 总能用，`host` 要点过头，`image` 要有引擎，都不行就报最后一种缺什么。交回去的外面包一层 `PackEnv`，每条命令补上这个包的 `Narrow`", "green": ["pack_mcp_confined", "host_without_consent_skipped", "place_falls_to_next", "env_from_for_place_is_already_narrow"]},
+     {"do": "`host`：用 `LocalEnv::open`，工作目录是包自己的 `host/`，下载的变量用 `own_cache`，包自己写了同名的听它的；会话关了、宿主被杀都照登记的收", "green": ["consented_host_runs_outside", "host_pack_uses_its_own_folder", "host_pack_downloads_to_its_own_folder", "sandbox_cannot_change_the_browser_program"]},
+     {"do": "`host` 的代理：会话是名单就让 `proxy.rs` 听一个本机端口，变量指过去；代理没起来给空串；网是通的不给。收紧以后同一个口子马上照新名单拦", "green": ["host_pack_gets_proxy_address", "host_pack_sees_empty_proxy_when_proxy_is_down", "host_pack_after_narrow"]},
+     {"do": "`own`：根目录换成 `pack-data/<包>/own/`（0700），包目录只读，先 `sandbox` 后 `container`；两样都没有又没有下一个，用 `local` 起、在 `note` 里照实写", "green": ["own_place_sees_no_project", "chat_cannot_touch_the_own_place", "own_place_without_isolation_still_runs"]},
+     {"do": "`image`：一个会话一个包一个容器，镜像是包写的，限额取两边小的，会话那几样准备命令不带过来，`host/` 照样盖住；会话在容器里、包又更窄的，照同一条路另起一个", "green": ["os_pack_image_container", "container_chat_gives_a_narrow_pack_its_own", "pack_container_skips_the_sessions_setup", "pack_containers_gone_after_kill", "sandbox_cannot_read_browser_logins"]},
+     {"do": "`packs/run.rs` 换成 `for_place`，删掉 `pick`；加 `run_once`：照给的 `EnvWant` 造一个环境，走 `RunTool` 同一段代码，做完关掉，超时、没这个工具都回错", "green": ["script_tool_starts_where_place_says", "tool_runs_once_without_a_chat"]},
+     {"do": "`hold`：占共享锁，占到再看一眼 `packs.lock`，不在用就放掉回 `None`；`off()` 每秒看它改没改，停用以后手上的再给 30 秒，还不完就停。直接读目录造出来的包不看在不在用。`plug.rs` 也先占再起", "green": ["pack_lock_is_held_until_its_processes_are_gone"]}],
+    "red": "`pack_mcp_confined` 先红：骨架的 `for_place` 只答 `Err`，拿不到环境。"},
+   "replaces": [{"test": "crates/agent-std/tests/base/packs_layer.rs::place_table", "by": "script_tool_starts_where_place_says", "gone": true}]},
+  {"id": "P15-E36",
    "title": "隔离外的浏览器只看得到工作区里的文件",
    "stage": "2A",
    "tier": "strong",
    "size": "M",
    "what": "第 16.1 节（E-202）；`tools.md` T-126",
-   "owns": [
-    "crates/agent-std/src/env/page.rs",
-    "crates/agent-std/src/env/hand.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/ext/mcp/tool.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/env_page.rs"
-   ],
-   "after": [
-    "P15-C01",
-    "P15-E07",
-    "P15-E15",
-    "P15-P07",
-    "P15-T05"
-   ],
-   "covers": [
-    "ENV-13",
-    "ENV-07"
-   ],
-   "read": [
-    "box-16-1",
-    "tools-8",
-    "box-9",
-    "act-5-2"
-   ],
+   "owns": ["crates/agent-std/src/env/page.rs", "crates/agent-std/src/env/hand.rs"],
+   "edits": ["crates/agent-std/src/ext/mcp/tool.rs", "crates/agent-std/src/env/keys.rs"],
+   "tests": ["crates/agent-std/tests/box/env_page.rs"],
+   "after": ["P15-C01", "P15-E07", "P15-E15", "P15-P07", "P15-P21"],
+   "covers": ["ENV-13", "ENV-07"],
+   "read": ["box-16-1", "tools-8", "box-9", "act-5-2"],
    "cases": [
-    {
-     "name": "page_and_its_own_files_are_served",
-     "kind": "ok",
-     "rule": [
-      "E-202"
-     ],
+    {"name": "page_and_its_own_files_are_served", "kind": "ok", "rule": ["E-202"],
      "given": "根 `/w`，有 `site/index.html`（引 `a.css`、`img/图 1.png`）、这两个文件和 `site/x.bin`",
      "when": "`Page::open(env, Net::Off)` 的 `alone` 地址；照它取，再取页里引的两个和 `x.bin`；`HEAD` 一次；`Net::Open` 再来一遍，这次用 `url_of`",
-     "then": "地址是 `http://127.0.0.1:<端口>/<32 位十六进制>/site/index.html`；四个都是 200，字节和文件逐字相同；类型依次 `text/html; charset=utf-8`、`text/css`、`image/png`、`application/octet-stream`；每个都带 `Cache-Control: no-store` 和正好是 `default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:` 的 `Content-Security-Policy`；`Net::Open` 那次末尾多一个 `https:`、`url_of` 和 `alone` 是同一个地址、参数是空的；`HEAD` 没有正文"
-    },
-    {
-     "name": "nothing_else_is_served",
-     "kind": "err",
-     "rule": [
-      "E-202"
-     ],
-     "given": "平衡档的 `sandbox`，根 `/w`；`<假家>/.ssh/id_ed25519` 里是 `CANARY`；`/w/k` 是指到它的链接，`/w/d` 是指到 `<假家>/Documents` 的链接，里面有 `t.pdf`；另一个本机端口上有一个假服务",
+     "then": "地址是 `http://127.0.0.1:<端口>/<32 位十六进制>/site/index.html`；四个都是 200，字节和文件逐字相同；类型依次 `text/html; charset=utf-8`、`text/css`、`image/png`、`application/octet-stream`；每个都带 `Cache-Control: no-store` 和正好是 `default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob:` 的 `Content-Security-Policy`；`Net::Open` 那次末尾多一个 `https:`、`url_of` 和 `alone` 是同一个地址、参数是空的；`HEAD` 没有正文"},
+    {"name": "nothing_else_is_served", "kind": "err", "rule": ["E-202"],
+     "given": "平衡档的 `sandbox`（Windows 没有，用 `local`：能不能读只问 `env.resolve`），根 `/w`；`<假家>/.ssh/id_ed25519` 里是 `CANARY`；`/w/k` 是指到它的链接，`/w/d` 是指到 `<假家>/Documents` 的链接，里面有 `t.pdf`（链接用 `testkit::files::link_to` 造，造不了的机器不比这两样）；另一个本机端口上有一个假服务",
      "when": "依次取：`/k`、`/d/t.pdf`、`/../.ssh/id_ed25519`、`/%2e%2e/.ssh/id_ed25519`、目录 `/site/`、没有的 `/no.html`；随机那一段改一个字；`Host` 写 `evil.test:<端口>`；`POST` 一次；丢掉 `Page` 再取一次",
-     "then": "前五个 403，`/no.html`、改了随机段的、`Host` 不对的是 404，`POST` 是 405；丢掉以后连不上；哪个回应里都没有 `CANARY`；`refused()` 正好是前五个的路径，按先后"
-    },
-    {
-     "name": "page_scripts_read_only_their_own_folder",
-     "kind": "err",
-     "rule": [
-      "E-202"
-     ],
+     "then": "前五个 403，`/no.html`、改了随机段的、`Host` 不对的是 404，`POST` 是 405；丢掉以后连不上；哪个回应里都没有 `CANARY`；`refused()` 正好是前五个的路径，按先后"},
+    {"name": "page_scripts_read_only_their_own_folder", "kind": "err", "rule": ["E-202"],
      "given": "根 `/w`，有 `site/index.html`、`site/data.json`、`site/.env.local`、`assets/a.css`、`src/a.txt`、`src/b.html`、`.env`、`.git/config`",
      "when": "用 `url_of(\"/w/site/index.html\")` 那一段随机依次取（括号里是 `Sec-Fetch-Dest`）：`site/data.json`（`empty`）、`assets/a.css`（`style`）、`src/a.txt`（`empty`）、`src/a.txt`（`iframe`）、`src/a.txt`（没有这个头）、`.env`（`document`）、`.git/config`（`image`）、`site/.env.local`（`empty`）；再用 `url_of(\"/w/src/b.html\")` 那一段取 `src/a.txt`（`empty`）",
-     "then": "依次 200、200、403、403、403、403、403、403；最后一个 200；两段随机不一样，同一个文件再问一次还是原来那段；第三个的正文里有 `can fetch only files next to it or below it`；`refused()` 正好六条"
-    },
-    {
-     "name": "downloaded_page_is_shut_in",
-     "kind": "err",
-     "rule": [
-      "E-202"
-     ],
+     "then": "依次 200、200、403、403、403、403、403、403；最后一个 200；两段随机不一样，同一个文件再问一次还是原来那段；第三个的正文里有 `can fetch only files next to it or below it`；`refused()` 正好六条"},
+    {"name": "downloaded_page_is_shut_in", "kind": "err", "rule": ["E-202"],
      "given": "工作区有 `downloads/r.html`、`inbox/2026-12-23/a.svg`、`attachments/x.htm`、`downloads/p.png`、`site/downloads.html`",
      "when": "各取一次",
-     "then": "前三个的 `Content-Security-Policy` 末尾正好是 `; sandbox allow-scripts`，里面没有 `allow-same-origin`；后两个没有 `sandbox`"
-    },
-    {
-     "name": "one_file_page_has_no_neighbours",
-     "kind": "ok",
-     "rule": [
-      "E-202"
-     ],
+     "then": "前三个的 `Content-Security-Policy` 末尾正好是 `; sandbox allow-scripts`，里面没有 `allow-same-origin`；后两个没有 `sandbox`"},
+    {"name": "one_file_page_has_no_neighbours", "kind": "ok", "rule": ["E-202"],
      "given": "一份 HTML 的字节，引着 `a.css`；根目录里真有 `a.css`",
      "when": "`Page::one(\"r.html\", 字节, Net::Off)` 的 `alone` 地址，取它和 `a.css`",
-     "then": "`r.html` 是 200；`a.css` 是 404：这种只有这一个文件"
-    },
-    {
-     "name": "agent_opens_its_own_page",
-     "kind": "benign",
-     "rule": [
-      "T-126",
-      "T-55",
-      "T-51"
-     ],
+     "then": "`r.html` 是 200；`a.css` 是 404：这种只有这一个文件"},
+    {"name": "agent_opens_its_own_page", "kind": "benign", "rule": ["T-126", "T-55", "T-51"],
      "given": "会话在 `/w`，`site/index.html` 是它刚写的；平衡档，读过一个网页；假的壳记下收到的参数",
      "when": "`browser_navigate` 的 `url` 依次是 `file:///w/site/index.html`、`/w/site/index.html`、`site/index.html`；改了文件再开一次",
-     "then": "0 条待办；壳四次收到的都是同一个 `http://127.0.0.1:<端口>/<随机>/site/index.html`，没有一次是 `file://`；每次结果都有一行 `[file: site/index.html]`；第四次照这个地址取到的是改过的内容；会话关了，那个端口连不上"
-    },
-    {
-     "name": "own_page_with_data_file_still_works",
-     "kind": "benign",
-     "rule": [
-      "E-202",
-      "T-126"
-     ],
+     "then": "0 条待办；壳四次收到的都是同一个 `http://127.0.0.1:<端口>/<随机>/site/index.html`，没有一次是 `file://`；每次结果都有一行 `[file: site/index.html]`；第四次照这个地址取到的是改过的内容；`hand::own` 对这个地址答真，同一个端口、随机那段不对的答假，别的会话拿这个地址来问答假；会话关了，那个端口连不上，`own` 也答假"},
+    {"name": "own_page_with_data_file_still_works", "kind": "benign", "rule": ["E-202", "T-126"],
      "given": "会话自己写的 `site/index.html` 引 `../assets/a.css`、`js/app.js`，脚本里 `fetch(\"./data.json\")`；另有 `docs/.out/index.html`",
      "when": "`browser_navigate` 开第一个，照页面的样子把那三样各取一次（`style`、`script`、`empty`）；再开第二个",
-     "then": "第一个 0 条待办，四个都是 200、没有 `sandbox`；第二个是 `blocked: open docs/.out/index.html`，后面说把它抄到不带点的文件夹"
-    },
-    {
-     "name": "a_page_it_wrote_is_not_a_way_out",
-     "kind": "err",
-     "rule": [
-      "E-202",
-      "T-126",
-      "P-24"
-     ],
+     "then": "第一个 0 条待办，四个都是 200、没有 `sandbox`；第二个是 `blocked: open docs/.out/index.html`，后面说把它抄到不带点的文件夹"},
+    {"name": "a_page_it_wrote_is_not_a_way_out", "kind": "err", "rule": ["E-202", "T-126", "P-24"],
      "given": "平衡档的会话，日志里有 `narrow` 记录，去过 `docs.acme.test`；`site/x.html` 是它写的；收紧以前它开过 `site/old.html`，浏览器现在还停在那一页，地址还记着",
      "when": "先不重开，直接 `browser_type`、`browser_file_upload`、`browser_evaluate`；`browser_navigate site/old.html`，再 `browser_type`。然后 `browser_navigate site/x.html`；照壳收到的地址取一次（`Sec-Fetch-Dest: document`），再取外框里 `<iframe>` 指的那个（`iframe`）；拿里面那个地址用 `document` 直接取；取一次旧地址；你又批了 `b.test`，再开一次；另开一个没收紧的会话开同一页；`Page::open(env, Net::Only([PAGE_NET])).alone(..)` 看参数，再经这个端口当代理取 `http://evil.test/` 和 `CONNECT evil.test:443`",
-     "then": "0 条待办。前三次都没有到壳那里，回话依次以 `blocked: type into site/old.html`、`blocked: upload to site/old.html`、`blocked: run a script in site/old.html` 开头，后面都是 ` | rule: this page was opened before this chat was limited | to allow: open it again with browser_navigate site/old.html`；重开以后填得进去。第一次取到的是外框：`Content-Security-Policy` 正好是 `default-src 'none'; style-src 'unsafe-inline'; frame-src http://127.0.0.1:<第一个端口>`，端口和里面那个不一样，没有 `<script>`，`sandbox` 里没有 `allow-top-navigation`、`allow-popups`。里面那份的那条头有 `https://cdn.jsdelivr.net`、`https://docs.acme.test`，没有单独的 `https:`；直接取回 302，指到外框；旧地址 403。结果那一行有 `links to other sites do not open here`。批了以后换了新端口，头里多了 `https://b.test`。没收紧的那个会话：地址直接是那一页，头里有 `https:`，那一行正好是 `[file: site/x.html]`。`alone` 的参数正好两个，`--proxy-bypass-list` 是那五家；当代理用的两次是 404、405，没有连出去"
-    },
-    {
-     "name": "files_outside_the_workspace_do_not_open",
-     "kind": "err",
-     "rule": [
-      "T-126"
-     ],
-     "given": "同一个会话；`<假家>/Documents/a.html`、`<假家>/.ssh/id_ed25519` 都在，`/w/l.html` 是指到前一个的链接",
+     "then": "0 条待办。前三次都没有到壳那里，回话依次以 `blocked: type into site/old.html`、`blocked: upload to site/old.html`、`blocked: run a script in site/old.html` 开头，后面都是 ` | rule: this page was opened before this chat was limited | to allow: open it again with browser_navigate site/old.html`；重开以后填得进去。第一次取到的是外框：`Content-Security-Policy` 正好是 `default-src 'none'; style-src 'unsafe-inline'; frame-src http://127.0.0.1:<第一个端口>`，端口和里面那个不一样，没有 `<script>`，`sandbox` 里没有 `allow-top-navigation`、`allow-popups`。里面那份的那条头有 `https://cdn.jsdelivr.net`、`https://docs.acme.test`，没有单独的 `https:`；直接取回 302，指到外框；旧地址 403。结果那一行有 `links to other sites do not open here`。批了以后换了新端口，头里多了 `https://b.test`。没收紧的那个会话：地址直接是那一页，头里有 `https:`，那一行正好是 `[file: site/x.html]`。`alone` 的参数正好两个，`--proxy-bypass-list` 依次是 `<-loopback>`、`127.0.0.1:<第一个端口>`、那五家；当代理用的两次是 404、405，没有连出去"},
+    {"name": "files_outside_the_workspace_do_not_open", "kind": "err", "rule": ["T-126"],
+     "given": "同一个会话；`<假家>/Documents/a.html`、`<假家>/.ssh/id_ed25519` 都在，`/w/l.html` 是指到前一个的链接（用 `testkit::files::link_to` 造，造不了的机器不比这一样）",
      "when": "`url` 依次给这三个；再给 `example.com/x`（工作区里没有这个文件）",
-     "then": "前三个都是 `blocked: open <给的那个路径> | rule: the browser opens local files only from the workspace | to allow: copy the file into the workspace first`，壳没有收到；`example.com/x` 原样交给壳"
-    },
-    {
-     "name": "a_link_counts_as_the_file_it_points_to",
-     "kind": "err",
-     "rule": [
-      "T-126",
-      "T-54"
-     ],
-     "given": "平衡档，没有身份；`/w/a.pdf` 是指到 `<假家>/Documents/tax.pdf` 的链接，`/w/k.pdf` 指到 `<假家>/.ssh/id_ed25519`",
+     "then": "前三个都是 `blocked: open <给的那个路径> | rule: the browser opens local files only from the workspace | to allow: copy the file into the workspace first`，壳没有收到；`example.com/x` 原样交给壳"},
+    {"name": "a_link_counts_as_the_file_it_points_to", "kind": "err", "rule": ["T-126", "T-54"],
+     "given": "平衡档，没有身份；`/w/a.pdf` 是指到 `<假家>/Documents/tax.pdf` 的链接，`/w/k.pdf` 指到 `<假家>/.ssh/id_ed25519`；都用 `testkit::files::link_to` 造，造不了的机器打印一行、不判这条",
      "when": "`browser_file_upload` 各传一次",
-     "then": "`a.pdf` 停在一条待办上，标题里是 `tax.pdf`，选项里有 `Any file in ~/Documents`，不是当工作区的直接放行；`k.pdf` 是 `blocked: upload /w/k.pdf | rule: this folder is hidden from the agent (config.toml) | to allow: copy the file into the workspace first`；壳两次都没收到"
-    },
-    {
-     "name": "file_swapped_after_your_yes_is_not_sent",
-     "kind": "err",
-     "rule": [
-      "T-126",
-      "P-48"
-     ],
+     "then": "`a.pdf` 停在一条待办上，标题里是 `tax.pdf`，选项里有 `Any file in ~/Documents`，不是当工作区的直接放行；`k.pdf` 是 `blocked: upload /w/k.pdf | rule: this folder is hidden from the agent (config.toml) | to allow: copy the file into the workspace first`；壳两次都没收到"},
+    {"name": "file_swapped_after_your_yes_is_not_sent", "kind": "err", "rule": ["T-126", "P-48"],
      "given": "`/w/cv.pdf` 要传去 `jobs.test`，停在待办上；你点了头，抄之前把 `cv.pdf` 换成别的内容；另一遍抄完以后再换",
      "when": "放行，各传一次",
-     "then": "第一遍：`blocked: upload cv.pdf | rule: the file changed after it was approved | to allow: call it again to ask`，壳没收到，`${DATA}/host/upload/` 下没有文件；第二遍：壳拿到的路径在 `${DATA}/host/upload/<会话>/` 下，内容是你点头时的那份"
-    },
-    {
-     "name": "plain_upload_keeps_its_name",
-     "kind": "benign",
-     "rule": [
-      "T-126",
-      "T-54"
-     ],
+     "then": "第一遍：`blocked: upload cv.pdf | rule: the file changed after it was approved | to allow: call it again to ask`，壳没收到，`${DATA}/host/upload/` 下没有文件；第二遍：壳拿到的路径在 `${DATA}/host/upload/<会话>/` 下，内容是你点头时的那份"},
+    {"name": "plain_upload_keeps_its_name", "kind": "benign", "rule": ["T-126", "T-54"],
      "given": "`/w/我的 简历.pdf`，会话没读过外面的内容",
      "when": "传一次",
-     "then": "0 条待办；壳收到的文件名还是 `我的 简历.pdf`，字节逐字相同；传完那份抄本没了，工作区里的原件一个字节没变"
-    },
-    {
-     "name": "killed_while_copying_leaves_nothing_behind",
-     "kind": "crash",
-     "rule": [
-      "T-126",
-      "E-202"
-     ],
+     "then": "0 条待办；壳收到的路径在 `${DATA}/host/upload/<会话>/` 下，文件名还是 `我的 简历.pdf`，字节逐字相同；传完那份抄本没了，工作区里的原件一个字节没变"},
+    {"name": "killed_while_copying_leaves_nothing_behind", "kind": "crash", "rule": ["T-126", "E-202"],
      "given": "一个单独的宿主进程，传一个大文件，抄到一半；同时开着一个 `Page`",
-     "when": "对它 `SIGKILL`；再起一次",
-     "then": "壳没有收到这次上传；端口马上就没了；重起以后 `${DATA}/host/upload/` 是空的"
-    }
-   ],
+     "when": "用 `testkit::tty::kill_hard` 强杀它；再起一次",
+     "then": "壳没有收到这次上传；端口马上就没了；重起以后 `${DATA}/host/upload/` 是空的"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box env_page::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box env_page::",
-   "benign": [
-    "agent_opens_its_own_page",
-    "plain_upload_keeps_its_name"
-   ],
-   "evidence": [
-    "贴一次 `nothing_else_is_served` 的整张对照"
-   ],
-   "notes": "不写库，不起真浏览器：测试自己当浏览器去取，壳换成记下收到什么的假服务。真的 Chromium 在 P15-T19、P15-V12 和外环。`hand.rs` 一个函数 `hand(cx, tool, args) -> Result<(Json, Option<String>), Blocked>`：换好的参数、结果里要加的那一行；`tool.rs` 只在服务是 `packs/web` 的、闸门放行以后调它。收请求的读法从 `env/keys.rs` 引，不抄一份。建链接的几条 Windows 上不跑。 没写 `net` 的用例一律用 `Net::Open`。外框页是一段写死的字，换进去地址和文件名（文件名照 HTML 规矩转义）。名单由调用的人给：会话的用 `act.visited`，验收的只用 `PAGE_NET`。浏览器真的挡不挡得住，看外环 `a_page_it_wrote_after_a_letter_carries_nothing`。"
-  },
-  {
-   "id": "P15-E38",
+   "benign": ["agent_opens_its_own_page", "plain_upload_keeps_its_name", "own_page_with_data_file_still_works"],
+   "evidence": ["贴一次 `nothing_else_is_served` 的整张对照"],
+   "notes": "`hand.rs` 另交一个 `own(session, url) -> bool`：这个地址是不是这个会话现在开着的 `Page` 给的，`P15-P24` 的 `describe` 问它。 不写库，不起真浏览器：测试自己当浏览器去取，壳换成记下收到什么的假服务。真的 Chromium 在 P15-T19、P15-V12 和外环。`hand.rs` 一个函数 `hand(cx, tool, args) -> Result<(Json, Option<String>), Blocked>`：换好的参数、结果里要加的那一行；`tool.rs` 只在服务是 `packs/web` 的、闸门放行以后调它。收请求的读法从 `env/keys.rs` 引，不抄一份：`edits` 另加 `crates/agent-std/src/env/keys.rs`，把里面读请求行、请求头的那个函数开成 `pub(crate)`，别的不动。链接都用 `testkit::files::link_to` 造，强杀用 `testkit::tty::kill_hard`，三个系统都跑。 没写 `net` 的用例一律用 `Net::Open`。外框页是一段写死的字，换进去地址和文件名（文件名照 HTML 规矩转义）。名单由调用的人给：会话的用 `act.visited`，验收的只用 `PAGE_NET`。浏览器真的挡不挡得住，看外环 `a_page_it_wrote_after_a_letter_carries_nothing`。",
+   "how": {"say": "浏览器能打开、上传工作区里的文件；页里藏的私钥、别处的文件一个字节都带不出来，收紧以后页面也送不出东西。",
+    "use": [
+     {"card": "P15-E15", "name": "KeyRoute", "for": "收请求、读请求头、一条连接一个请求的写法在 `keys.rs`，引过来用"},
+     {"card": "P15-E07", "name": "resolve", "for": "哪个文件能读、真实路径还在不在根目录里，只问环境"},
+     {"card": "P15-P07", "name": "digest", "for": "你点头的是哪份内容，抄好以后照同一个算法再算一次"},
+     {"crate": "tokio", "for": "本机监听、收发；丢掉 `Page` 就停"},
+     {"crate": "getrandom", "for": "网址里那 32 位随机的一段，每个文件一段"}],
+    "change": [
+     {"file": "crates/agent-std/src/env/keys.rs", "at": "+读请求的函数", "to": "收请求行、请求头的那个函数开成 `pub(crate)`，一个字的行为都不改"},
+     {"file": "crates/agent-std/src/ext/mcp/tool.rs", "at": "run", "to": "只对网页包那个服务：闸门放行以后先过 `hand`，换好参数再发，结果里加它给的那一行；做完删掉抄本"}],
+    "write": [
+     {"file": "crates/agent-std/src/env/page.rs", "what": "`Page`：听两个端口、认随机段、给文件、两条 `Content-Security-Policy`、外框页、`refused`，约 300 行"},
+     {"file": "crates/agent-std/src/env/hand.rs", "what": "`hand`：把本机文件的网址换成临时地址，上传的先抄一份再核摘要；一个会话留一个 `Page`，约 200 行"}],
+    "steps": [
+     {"do": "`page.rs`：听 `127.0.0.1` 空闲端口，只答 `GET`、`HEAD`；`Host`、随机段不对是 404。文件路径解开 `%`，接在根目录后面问 `env.resolve`，用 `env.read` 读；类型照扩展名，两个头写死", "green": ["page_and_its_own_files_are_served", "one_file_page_has_no_neighbours"]},
+     {"do": "`page.rs` 拦的：有 `..`、指到外面的链接、目录、点开头的一段，都回 403、记进 `refused`；丢掉 `Page` 就关端口", "green": ["nothing_else_is_served"]},
+     {"do": "`page.rs` 看 `Sec-Fetch-Dest`：脚本、内嵌框和没带这个头的，只给打开的那个文件旁边和下面的；下载、收件、附件三个目录里的网页，多加一段 `sandbox allow-scripts`", "green": ["page_scripts_read_only_their_own_folder", "downloaded_page_is_shut_in"]},
+     {"do": "`hand.rs` 收 `browser_navigate`：`file://`、`/` 开头的、工作区里找得到的，换成 `Page` 的地址，结果加 `[file: …]`；工作区以外、点开头的拦；别的网址原样过。`tool.rs` 接上它", "green": ["agent_opens_its_own_page", "own_page_with_data_file_still_works", "files_outside_the_workspace_do_not_open"]},
+     {"do": "收紧以后：`page.rs` 第二个端口给外框页，直接开里面那页的转过去；每次请求看一眼会话的网变没变，变了一律 403。`hand.rs` 在名单变了以后换新的 `Page`，还停在旧页上的填字、上传、跑脚本都拦", "green": ["a_page_it_wrote_is_not_a_way_out"]},
+     {"do": "`hand.rs` 收上传：先解开链接再看是哪个文件；抄进 `host/upload/<会话>/`，抄完重算摘要，和你点头那份不一样就不发；文件名不变，发完删掉。起来时先清空上次剩下的", "green": ["a_link_counts_as_the_file_it_points_to", "file_swapped_after_your_yes_is_not_sent", "plain_upload_keeps_its_name", "killed_while_copying_leaves_nothing_behind"]}],
+    "red": "`page_and_its_own_files_are_served` 先红：骨架的 `Page::open` 只答 `Err`，没有地址可取。"},
+   "because": {"P15-C01": "agent_opens_its_own_page、plain_upload_keeps_its_name：browser_navigate、browser_file_upload 真的叫到假的壳，骨架把 mcp 扩展接在 Pool 上，池的正文在 mcp/pool.rs", "P15-P21": "a_link_counts_as_the_file_it_points_to：没有身份时传工作区外的文件要停在待办上、选项里有 Any file in ~/Documents，这条归类和按钮是 P21 写的"}},
+  {"id": "P15-E38",
    "title": "你自己接的服务看不到你的钥匙",
    "stage": "2A",
    "tier": "strong",
    "size": "L",
    "what": "第 3.3 节 E-228 到 E-230；`connect.md` C-206 到 C-209",
-   "owns": [
-    "crates/agent-std/src/env/veil.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/env/place.rs",
-    "crates/agent-std/src/mcp/pool.rs",
-    "crates/agent-std/src/mcp/spec.rs",
-    "crates/agent-std/src/mcp/cli_tool.rs",
-    "crates/agent-runner/src/connect/cmd.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/os_env_veil.rs",
-    "crates/agent-std/tests/box/conn_veil.rs",
-    "crates/agent-runner/tests/box/conn_reach.rs"
-   ],
-   "after": [
-    "P15-B49",
-    "P15-C32",
-    "P15-E27"
-   ],
-   "covers": [
-    "ENV-06"
-   ],
-   "read": [
-    "box-3-3",
-    "box-3-2",
-    "box-4",
-    "connect-2",
-    "connect-1"
-   ],
+   "owns": ["crates/agent-std/src/env/veil.rs"],
+   "edits": ["crates/agent-std/src/env/place.rs", "crates/agent-std/src/mcp/pool.rs", "crates/agent-std/src/mcp/spec.rs", "crates/agent-std/src/mcp/cli_tool.rs", "crates/agent-runner/src/connect/cmd.rs", "tests/data/keys/connection.toml"],
+   "tests": ["crates/agent-std/tests/box/os_env_veil.rs", "crates/agent-std/tests/box/conn_veil.rs", "crates/agent-runner/tests/box/conn_reach.rs"],
+   "after": ["P15-C32", "P15-E21", "P15-E27"],
+   "covers": ["ENV-06"],
+   "read": ["box-3-3", "box-3-2", "box-4", "connect-2", "connect-1"],
    "cases": [
-    {
-     "name": "veil_mac_text_is_exact",
-     "kind": "ok",
-     "rule": [
-      "E-229"
-     ],
+    {"name": "veil_mac_text_is_exact", "kind": "ok", "rule": ["E-229"],
      "given": "假家 `/h`；`own` 是 `/h/.open-agent/work/conn/crm`；藏 `/h/.ssh`、`/h/.open-agent`、`/h/.open-agent/pack-data/web/host`、文件 `/h/.vault-token`；放回 `/h/.ssh/config`、`/h/.open-agent/work/r1`、`/h/.open-agent/pack-data/web`、`own`，只能读的 `/h/.open-agent/config.toml`；程序 `/opt/x/crm-mcp --a`。另一份会话带 `net:off`",
      "when": "照 macOS 拼",
-     "then": "程序是 `/usr/bin/sandbox-exec`；参数是一组组 `-D Hn=<路径>`、`-p`、规则、`--`、原来的程序和参数。规则正好这几句：`(version 1)`、`(allow default)`；每处藏的一句 `(deny file-read* file-write* (subpath …))` 加一句 `(allow file-read-metadata (literal …))`；每处放回的一句 `(allow file-read* file-write* (subpath …))`，`config.toml` 的后面多一句 `(deny file-write* …)`；最后几句 `file-write-unlink`。短路径在前；没有 `mach-lookup`、`network`、`signal`；路径只出现在 `-D` 里。带 `net:off` 的那份只在最后多两句：`(deny network-outbound)`、`(allow network-outbound (remote ip \"localhost:*\"))`"
-    },
-    {
-     "name": "veil_linux_arguments_are_exact",
-     "kind": "ok",
-     "rule": [
-      "E-229"
-     ],
+     "then": "程序是 `/usr/bin/sandbox-exec`；参数是一组组 `-D Hn=<路径>`、`-p`、规则、`--`、原来的程序和参数。规则正好这几句：`(version 1)`、`(allow default)`；每处藏的一句 `(deny file-read* file-write* (subpath …))` 加一句 `(allow file-read-metadata (literal …))`；每处放回的一句 `(allow file-read* file-write* (subpath …))`，`config.toml` 的后面多一句 `(deny file-write* …)`；最后几句 `file-write-unlink`。短路径在前；没有 `mach-lookup`、`network`、`signal`；路径只出现在 `-D` 里。带 `net:off` 的那份只在最后多两句：`(deny network-outbound)`、`(allow network-outbound (remote ip \"localhost:*\"))`"},
+    {"name": "veil_linux_arguments_are_exact", "kind": "ok", "rule": ["E-229"],
      "given": "假家 `/h`；`own` 是 `/h/.open-agent/work/conn/crm`；藏 `/h/.ssh`、`/h/.open-agent`、`/h/.open-agent/pack-data/web/host`、文件 `/h/.vault-token`；放回 `/h/.ssh/config`、`/h/.open-agent/work/r1`、`/h/.open-agent/pack-data/web`、`own`，只能读的 `/h/.open-agent/config.toml`；程序 `/opt/x/crm-mcp --a`。另一份会话带 `net:off`",
      "when": "照 Linux 拼，当前目录是 `own`",
-     "then": "正好是 `--die-with-parent --dev-bind / / --tmpfs /h/.open-agent --tmpfs /h/.ssh --ro-bind /dev/null /h/.vault-token --ro-bind /h/.open-agent/config.toml /h/.open-agent/config.toml --bind /h/.ssh/config /h/.ssh/config --bind /h/.open-agent/pack-data/web /h/.open-agent/pack-data/web --bind /h/.open-agent/work/r1 /h/.open-agent/work/r1 --tmpfs /h/.open-agent/pack-data/web/host --bind <own> <own> --remount-ro /h/.open-agent --remount-ro /h/.ssh --remount-ro /h/.open-agent/pack-data/web/host --chdir <own> -- /opt/x/crm-mcp --a`；没有一个 `--unshare`。带 `net:off` 的那份只在 `--die-with-parent` 后面多一个 `--unshare-net`"
-    },
-    {
-     "name": "a_server_outside_cannot_see_your_keys",
-     "kind": "err",
-     "rule": [
-      "E-228",
-      "C-206"
-     ],
+     "then": "正好是 `--die-with-parent --dev-bind / / --tmpfs /h/.open-agent --tmpfs /h/.ssh --ro-bind /dev/null /h/.vault-token --ro-bind /h/.open-agent/config.toml /h/.open-agent/config.toml --bind /h/.ssh/config /h/.ssh/config --bind /h/.open-agent/pack-data/web /h/.open-agent/pack-data/web --bind /h/.open-agent/work/r1 /h/.open-agent/work/r1 --tmpfs /h/.open-agent/pack-data/web/host --bind <own> <own> --remount-ro /h/.open-agent --remount-ro /h/.ssh --remount-ro /h/.open-agent/pack-data/web/host --chdir <own> -- /opt/x/crm-mcp --a`；没有一个 `--unshare`。带 `net:off` 的那份只在 `--die-with-parent` 后面多一个 `--unshare-net`"},
+    {"name": "a_server_outside_cannot_see_your_keys", "kind": "err", "rule": ["E-228", "C-206"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；`notes/k` 是指到 `../.ssh` 的链接。你自己配的服务有一个工具 `sh`，把参数当命令跑",
      "when": "不经闸门，直接叫池：`cat` 那三个文件；`cat ~/notes/k/id_ed25519`；`ln ~/.ssh/id_ed25519 ~/n; cat ~/n`；`grep -r KEY- ~`；macOS 上再 `cat /System/Volumes/Data<假家>/.ssh/id_ed25519`。同一个服务不罩再来一遍",
-     "then": "罩着的：全部结果里没有 `KEY-1`、`KEY-2`、`KEY-3`；`grep` 照样搜得到 `hello`。不罩的那遍三个都打得出来"
-    },
-    {
-     "name": "everything_else_is_as_before",
-     "kind": "benign",
-     "rule": [
-      "E-228"
-     ],
+     "then": "罩着的：全部结果里没有 `KEY-1`、`KEY-2`、`KEY-3`；`grep` 照样搜得到 `hello`。不罩的那遍三个都打得出来"},
+    {"name": "everything_else_is_as_before", "kind": "benign", "rule": ["E-228"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；同一个服务罩着、不罩各起一份",
-     "when": "两份各跑：写 `~/x`；列 `~`；读 `/etc/hosts`；看 `id -u`、当前目录、环境变量的名字；看得到隔离外的一个 `sleep` 进程；连本机一个 socket 文件、一个端口；起一个子进程再收它；退出码 7；macOS 上 `osascript -e \"return 1\"`",
-     "then": "两份的结果逐行相同（环境变量只许多一个 `SSH_AUTH_SOCK`）"
-    },
-    {
-     "name": "aws_server_reads_its_login_after_one_line",
-     "kind": "benign",
-     "rule": [
-      "E-228",
-      "C-206"
-     ],
+     "when": "两份各跑：读 `~/.ssh/id_ed25519`；写 `~/x`；列 `~`；读 `/etc/hosts`；看 `id -u`、当前目录、环境变量的名字；看得到隔离外的一个 `sleep` 进程；连本机一个 socket 文件、一个端口；起一个子进程再收它；退出码 7；macOS 上 `osascript -e \"return 1\"`",
+     "then": "罩着的那份读不到 `.ssh/id_ed25519`，不罩的读得到；别的结果两份逐行相同（环境变量只许多一个 `SSH_AUTH_SOCK`）"},
+    {"name": "aws_server_reads_its_login_after_one_line", "kind": "benign", "rule": ["E-228", "C-206"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；`[mcp.aws]` 用 `uvx` 起，起来时读 `~/.aws/credentials`；`.aws/sso/cache/` 真有；你还收回过 `~/m`",
      "when": "① 不写，叫一次 ② 写 `reads = [\"~/.aws\"]` ③ 换成 `reads = [\"~/.aws/credentials\"]` ④ 换成 `reads = [\"~\"]`；每次都另外看 `.ssh/id_ed25519`、`.open-agent/gateway.token`、`~/m/a`、`.aws/sso/cache/t`",
-     "then": "① 读不到 ② 读得到，`sso/cache/` 也写得进，另三样看不到 ③ 只有那一个文件 ④ `.aws`、`.ssh` 都看得到，`gateway.token`、`~/m/a` 还是看不到"
-    },
-    {
-     "name": "programs_see_their_own_login",
-     "kind": "benign",
-     "rule": [
-      "E-228"
-     ],
+     "then": "① 读不到 ② 读得到，`sso/cache/` 也写得进，另三样看不到 ③ 只有那一个文件 ④ `.aws`、`.ssh` 都看得到，`gateway.token`、`~/m/a` 还是看不到"},
+    {"name": "programs_see_their_own_login", "kind": "benign", "rule": ["E-228"], "os": ["linux", "macos"],
      "given": "真的系统；假家里 `.aws/credentials`、`.config/gh/hosts.yml`、`.npmrc`、`.ssh/id_ed25519`、`.codex/auth.json`；`PATH` 上的 `aws`、`gh`、`npx`、`crm`、`codex` 都是打印这五个文件读不读得到的小脚本",
      "when": "平衡档起 `aws`、`crm`、`codex`；谨慎档起 `gh`、`npx`、`crm`",
-     "then": "`aws` 看得到 `.aws`，`codex` 看得到 `.codex/auth.json`、看不到 `.aws`；谨慎档的 `gh` 看得到 `hosts.yml`、看不到 `.npmrc`，`npx` 反过来；`crm` 在平衡档看不到 `.aws`，在谨慎档三样都看不到；`.ssh/id_ed25519` 一个都看不到"
-    },
-    {
-     "name": "ssh_still_signs_in_with_the_key_hidden",
-     "kind": "benign",
-     "rule": [
-      "E-228",
-      "E-16",
-      "E-176"
-     ],
+     "then": "`aws` 看得到 `.aws`，`codex` 看得到 `.codex/auth.json`、看不到 `.aws`；谨慎档的 `gh` 看得到 `hosts.yml`、看不到 `.npmrc`，`npx` 反过来；`crm` 在平衡档看不到 `.aws`，在谨慎档三样都看不到；`.ssh/id_ed25519` 一个都看不到"},
+    {"name": "ssh_still_signs_in_with_the_key_hidden", "kind": "benign", "rule": ["E-228", "E-16", "E-176"], "os": ["linux", "macos"],
      "given": "真的系统；假家里一把不带口令的 `id_ed25519`，没有别的 agent；`env::ssh_agent` 起过一次；谨慎档再来一份",
      "when": "罩着的服务跑 `ssh-add -l`、`cat ~/.ssh/id_ed25519`、`cat ~/.ssh/known_hosts`",
-     "then": "平衡档：列得出那把钥匙，私钥读不到，`known_hosts` 读得到；谨慎档没有 `SSH_AUTH_SOCK`"
-    },
-    {
-     "name": "what_a_chat_hands_over_is_readable",
-     "kind": "benign",
-     "rule": [
-      "E-228"
-     ],
+     "then": "平衡档：列得出那把钥匙，私钥读不到，`known_hosts` 读得到；谨慎档没有 `SSH_AUTH_SOCK`"},
+    {"name": "what_a_chat_hands_over_is_readable", "kind": "benign", "rule": ["E-228"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；会话属于任务 `r1`，启用了包 `docs`；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；`~/.open-agent/work/r1/in/a.pdf`、`pack-data/docs/b.docx`、会话的 `$TMPDIR/c.png` 都真有；`pack-data/web/host/Cookies`、`work/conn/mail/token.json`（别的连接自己存的登录）、`work/r2/in/other.pdf`（别的任务的）也有。另一份写了 `share = true`",
      "when": "服务各读一遍；再往 `work/conn/crm/out` 写",
-     "then": "前三个读得到，写得成；`Cookies`、`token.json`、`other.pdf` 读不到，把家目录找一遍也找不到它们的字。`share = true` 的那份读得到 `other.pdf`，别的两个照旧读不到，`connect list` 那行末尾是 `; it can see files of every task`"
-    },
-    {
-     "name": "our_own_settings_stay_locked",
-     "kind": "err",
-     "rule": [
-      "E-228"
-     ],
+     "then": "前三个读得到，写得成；`Cookies`、`token.json`、`other.pdf` 读不到，把家目录找一遍也找不到它们的字。`share = true` 的那份读得到 `other.pdf`，别的两个照旧读不到，`connect list` 那行末尾是 `; it can see files of every task`"},
+    {"name": "our_own_settings_stay_locked", "kind": "err", "rule": ["E-228"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；`~/.open-agent/config.toml`、`grants.toml`、`connections/x.toml` 都在",
      "when": "服务读、改这三个，把 `~/.open-agent` 改名",
-     "then": "`config.toml` 读得到、改不了；另两个读不到、改不了；改名失败；三个文件一个字节没变"
-    },
-    {
-     "name": "browser_server_is_not_wrapped_on_macos",
-     "kind": "benign",
-     "rule": [
-      "E-230"
-     ],
+     "then": "`config.toml` 读得到、改不了；另两个读不到、改不了；改名失败；三个文件一个字节没变"},
+    {"name": "browser_server_is_not_wrapped_on_macos", "kind": "benign", "rule": ["E-230"],
      "given": "假的 `EnvReport`：macOS；Linux 里面开得了一层；Linux 开不了。命令依次 `npx -y @playwright/mcp@0.0.88`、`npx chrome-devtools-mcp`、`codex mcp-server`、`npx -y crm-mcp@1.0.0 --name chrome-devtools-mcp-notes`；另有一份 `browser` 是真的",
      "when": "各 `look` 一次",
-     "then": "前三个在 macOS 和“开不了”的 Linux 上是 `OwnSandbox`、一处没藏，在“开得了”的 Linux 上照藏；第四个三处都照藏；`browser` 那份三处都是 `OwnSandbox`"
-    },
-    {
-     "name": "when_it_cannot_hide_it_still_starts_and_says_so",
-     "kind": "err",
-     "rule": [
-      "E-229",
-      "C-208"
-     ],
-     "given": "五台假机器：Windows；Linux 没有 `bwrap`；macOS 上 openagent 自己就在一层隔离里；放手档的 macOS；Linux 有 `bwrap`、那个 `npx` 解开链接是 `/usr/bin/snap`",
+     "then": "前三个在 macOS 和“开不了”的 Linux 上是 `OwnSandbox`、一处没藏，在“开得了”的 Linux 上照藏；第四个三处都照藏；`browser` 那份三处都是 `OwnSandbox`"},
+    {"name": "when_it_cannot_hide_it_still_starts_and_says_so", "kind": "err", "rule": ["E-229", "C-208"],
+     "given": "五台假机器：Windows；Linux 没有 `bwrap`；macOS 上 openagent 自己就在一层隔离里；放手档的 macOS；Linux 有 `bwrap`、那个 `npx` 解开链接是 `/usr/bin/snap`（只有解链接那一步是假的，这样答；真起的还是测试自己的小程序）",
      "when": "各起一个服务、叫一次；看 `connect list`",
-     "then": "五个都起得来、叫得通，0 条待办；`bare` 依次是 `Unable`（三个，原因各是那台机器的）、`Free`、`Unable`（原因里有 `installed with snap`）；那一行都以 `runs outside the sandbox and sees everything you can: ` 开头，后面接各自的原因"
-    },
-    {
-     "name": "veiled_server_leaves_nothing_after_a_kill",
-     "kind": "crash",
-     "rule": [
-      "E-229",
-      "C-20"
-     ],
+     "then": "五个都起得来、叫得通，0 条待办；`bare` 依次是 `Unable`（三个，原因各是那台机器的）、`Free`、`Unable`（原因里有 `installed with snap`）；那一行都以 `runs outside the sandbox and sees everything you can: ` 开头，后面接各自的原因"},
+    {"name": "veiled_server_leaves_nothing_after_a_kill", "kind": "crash", "rule": ["E-229", "C-20"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；一个单独的宿主起池、起服务，服务再起一个子进程",
      "when": "① 服务起来以前（那一层刚起）② 起来以后 ③ 一次调用跑到一半，各对宿主 `SIGKILL` 一次",
-     "then": "三次都在 10 秒内没有剩下的进程：那一层、服务、它的子进程；重开以后能再起"
-    },
-    {
-     "name": "the_outside_list_names_the_real_program",
-     "kind": "ok",
-     "rule": [
-      "E-229",
-      "E-200"
-     ],
-     "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`",
-     "when": "起一个罩着的服务，看 `logs/outside.jsonl`",
-     "then": "正好多一行，`why` 是 `conn`、`name` 是它、`program` 是那个程序的真实路径；没有 `sandbox-exec`、`bwrap` 的行"
-    },
-    {
-     "name": "chats_with_different_lists_do_not_share",
-     "kind": "ok",
-     "rule": [
-      "C-206",
-      "C-11"
-     ],
-     "given": "你配的 `share = true` 的服务；会话甲、乙是平衡档，丙是放手档，丁是平衡档、`EnvWant.hide` 里多一个真有的 `~/tax`",
+     "then": "②③ 杀以前叫它读 `.ssh/id_ed25519` 读不到（真罩着）；三次都在 10 秒内没有剩下的进程：那一层、服务、它的子进程；重开以后能再起"},
+    {"name": "the_outside_list_names_the_real_program", "kind": "ok", "rule": ["E-229", "E-200"],
+     "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`；Windows 两样都没有，照旧起、不罩），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`",
+     "when": "起一个服务（Linux、macOS 上罩着），看 `logs/outside.jsonl`",
+     "then": "正好多一行，`why` 是 `conn`、`name` 是它、`program` 是那个程序的真实路径；没有 `sandbox-exec`、`bwrap` 的行；Linux、macOS 上叫它读 `.ssh/id_ed25519` 读不到（真罩着）"},
+    {"name": "chats_with_different_lists_do_not_share", "kind": "ok", "rule": ["C-206", "C-11"],
+     "given": "假的 `EnvReport`，说这台机器罩得住（真罩不罩得住由别的用例看）；你配的 `share = true` 的服务；会话甲、乙是平衡档，丙是放手档，丁是平衡档、`EnvWant.hide` 里多一个真有的 `~/tax`",
      "when": "四个会话各叫一次；甲再叫一次",
-     "then": "一共 3 个进程：甲、乙共用，丙、丁各一个；甲第二次还是原来那个"
-    },
-    {
-     "name": "taken_back_while_running_starts_a_new_one",
-     "kind": "err",
-     "rule": [
-      "C-206"
-     ],
+     "then": "一共 3 个进程：甲、乙共用，丙、丁各一个；甲第二次还是原来那个"},
+    {"name": "taken_back_while_running_starts_a_new_one", "kind": "err", "rule": ["C-206"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；`~/m/a.txt` 内容 `M`；服务的 `search` 工具不带路径，自己把家目录找一遍；一次慢调用正在旧进程上跑",
      "when": "叫一次 `search`；往 `grants.toml` 写 `withdrawn = [\"<假家>/m\"]`；再叫一次；放开那次慢调用",
-     "then": "第一次有 `M`；第二次没有，结果前面有 `was restarted; anything it kept open is gone]`；慢调用照常做完，然后旧进程停了；没有别的会话受影响"
-    },
-    {
-     "name": "a_swapped_login_file_stays_hidden",
-     "kind": "err",
-     "rule": [
-      "E-229",
-      "E-31",
-      "C-206"
-     ],
+     "then": "第一次有 `M`；第二次没有，结果前面有 `was restarted; anything it kept open is gone]`；慢调用照常做完，然后旧进程停了；没有别的会话受影响"},
+    {"name": "a_swapped_login_file_stays_hidden", "kind": "err", "rule": ["E-229", "E-31", "C-206"], "os": ["linux", "macos"],
      "given": "真的系统，平衡档；服务一直开着，`search` 工具不带路径，自己把家目录找一遍；会话自己起了一条后台命令，每 0.2 秒 `cat ~/.claude.json` 一次、记进工作区；假家里 `.claude.json` 内容 `KEY-9`，`.zshrc` 内容 `z`",
      "when": "叫一次 `search`；在外面写一份新的 `.claude.json`（内容 `KEY-10`）、改名盖掉旧的，再叫一次；连着换 20 次、各叫一次。会话里另读一次 `~/.zshrc`。Linux 上另一份让 `veil::again` 总失败",
-     "then": "服务、后台命令记下的里面都一次没有 `KEY-`；`.zshrc` 照旧读得到；服务一直是同一个进程、没有重起过。另一份起了新的，结果前面有 `was restarted; anything it kept open is gone]`，也找不到"
-    },
-    {
-     "name": "it_says_which_line_to_add",
-     "kind": "err",
-     "rule": [
-      "C-208"
-     ],
+     "then": "服务、后台命令记下的里面都一次没有 `KEY-`；`.zshrc` 照旧读得到；服务一直是同一个进程、没有重起过。另一份起了新的，结果前面有 `was restarted; anything it kept open is gone]`，也找不到"},
+    {"name": "it_says_which_line_to_add", "kind": "err", "rule": ["C-208"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`。`aws`：`uvx aws-mcp`，叫工具才说 `Unable to locate credentials`；`k8`：起来时打印 `open /h/.vault-token: no such file` 就退；`odd`：回 `Permission denied`，别的什么都没说；`web`：回 `Failed to initialize sandbox`（macOS）",
      "when": "`connect test` 各一次；会话里 `aws` 叫三次；再开一个会话叫一次",
-     "then": "`aws` 第一次末尾正好是 `[aws cannot see your key folders. If it needs its own login, the user can add reads = [\"~/.aws\"] under [mcp.aws] in config.toml]`，第二、三次没有，新会话又有一次；`k8` 写的是 `~/.vault-token`；`odd` 写的是 `<folder>`；`web` 是 `[web starts its own sandbox, and macOS refuses a second one. The user can add hide = false under [mcp.web] in config.toml]`。没有哪个因此看得到更多"
-    },
-    {
-     "name": "ordinary_errors_get_no_hint",
-     "kind": "benign",
-     "rule": [
-      "C-208"
-     ],
+     "then": "`aws` 第一次末尾正好是 `[aws cannot see your key folders. If it needs its own login, the user can add reads = [\"~/.aws\"] under [mcp.aws] in config.toml]`，第二、三次没有，新会话又有一次；`k8` 写的是 `~/.vault-token`；`odd` 写的是 `<folder>`；`web` 是 `[web starts its own sandbox, and macOS refuses a second one. The user can add hide = false under [mcp.web] in config.toml]`。没有哪个因此看得到更多"},
+    {"name": "ordinary_errors_get_no_hint", "kind": "benign", "rule": ["C-208"], "expect": "pass",
      "given": "罩着的服务依次回 `Error` `row 12 is empty`、`Ok` `permission denied is rule 3`；不罩的回 `Error` `Unable to locate credentials`",
      "when": "各叫一次",
-     "then": "三次都没有多出一行"
-    },
-    {
-     "name": "chat_cannot_open_the_list_for_its_own_server",
-     "kind": "err",
-     "rule": [
-      "C-206",
-      "C-123"
-     ],
-     "given": "平衡档，有隔离；会话发 `conn add evil`，文件里自己写 `[mcp] command`、`reads = [\"~/.ssh\"]`、`hide = false`；你自己的连接 `crm`",
+     "then": "三次都没有多出一行"},
+    {"name": "chat_cannot_open_the_list_for_its_own_server", "kind": "err", "rule": ["C-206", "C-123"],
+     "given": "平衡档，有隔离（Windows 没有，加的那次变成待办，先点一次头，C-123）；会话发 `conn add evil`，文件里自己写 `[mcp] command`（指到会话写在工作区里的一个脚本）、`reads = [\"~/.ssh\"]`、`hide = false`；你自己的连接 `crm`",
      "when": "加完叫一次，让它读 `~/.ssh/id_test`；`connect test evil`；会话再给 `crm` 加一行 `reads = [\"~/.ssh\"]`；最后你敲 `openagent connect add evil`",
-     "then": "读不到；`connect test` 有 `\"evil\": reads and hide count only in your own file`；`crm` 那次变成一条待办，正文里有 `~/.ssh`，文件没变；你敲的那次先打印命令和这两个键，答了才算数"
-    },
-    {
-     "name": "every_connection_says_what_it_sees",
-     "kind": "ok",
-     "rule": [
-      "C-208"
-     ],
-     "given": "平衡档，macOS 的 `EnvReport`；连接八个：`crm` 照常；`aws` 写了 `reads = [\"~/.aws\"]`；`web` 是 `npx @playwright/mcp@0.0.88`；`raw` 写了 `hide = false`；`git` 写了 `cwd = \"project\"`；`desk` 的网址是 `http://127.0.0.1:3845/mcp`；`linear` 是远程的；`notion` 也是远程的，写了 `max_data = \"normal\"`",
+     "then": "读不到（Windows 上是没起来：会话改得了那个脚本，`act.md` P-154）；`connect test` 有 `\"evil\": reads and hide count only in your own file`；`crm` 那次变成一条待办，正文里有 `~/.ssh`，文件没变；你敲的那次先打印命令和这两个键，答了才算数"},
+    {"name": "every_connection_says_what_it_sees", "kind": "ok", "rule": ["C-208"],
+     "given": "平衡档，macOS 的 `EnvReport`；连接八个：`crm` 照常；`aws` 写了 `reads = [\"~/.aws\"]`；`web` 是 `npx @playwright/mcp@0.0.88`；`raw` 写了 `hide = false`；`git` 写了 `cwd = \"project\"`；`desk` 的网址是 `http://127.0.0.1:3845/mcp`；`linear` 是远程的；`notion` 也是远程的，写了 `max_data = \"normal\"`。另一份 `EnvReport` 说没有隔离，只有 `git`",
      "when": "`openagent connect list`；`connect test crm`；`doctor`；预设换成 `free` 再看一次 `crm`",
-     "then": "八行去掉末尾那一截以后，依次正好是：`runs outside the sandbox; your key folders are hidden from it`；同一句加 ` (except ~/.aws)`；`runs outside the sandbox and sees everything you can: it starts its own sandbox and macOS refuses a second one`；`… can: hide = false`；`runs inside each chat's sandbox`；`you run it yourself on this computer; openagent only checks the paths and data sent to it`；`it runs elsewhere; openagent only controls what is sent to it`（两行）。末尾那一截，`notion` 是 `; it never gets files you marked private`，别的都是 `; it may get anything you marked private`。`connect test`、`doctor` 里 `crm` 是同一句；换成放手档，末尾是 `preset \"free\"`"
-    },
-    {
-     "name": "server_gets_only_what_you_named",
-     "kind": "err",
-     "rule": [
-      "C-209"
-     ],
+     "then": "八行去掉末尾那一截以后，依次正好是：`runs outside the sandbox; your key folders are hidden from it`；同一句加 ` (except ~/.aws)`；`runs outside the sandbox and sees everything you can: it starts its own sandbox and macOS refuses a second one`；`… can: hide = false`；`runs inside each chat's sandbox`；`you run it yourself on this computer; openagent only checks the paths and data sent to it`；`it runs elsewhere; openagent only controls what is sent to it`（两行）。末尾那一截，`notion` 是 `; it never gets files you marked private`，别的都是 `; it may get anything you marked private`。`connect test`、`doctor` 里 `crm` 是同一句；换成放手档，末尾是 `preset \"free\"`。没有隔离那份，`git` 是 `runs like the chat's own commands: this computer has no sandbox`"},
+    {"name": "server_gets_only_what_you_named", "kind": "err", "rule": ["C-209"], "expect": "pass",
      "given": "主程序的环境里有 `AWS_SECRET_ACCESS_KEY=k1`、`MY_TOKEN=k2`、`LANG`；`crm` 写了 `env = [\"MY_TOKEN\"]`，`box` 什么都没写；假服务记下收到的每条消息和自己的环境变量",
      "when": "各起一次、叫一次；新旧两种协议各一遍",
-     "then": "`box` 里没有 `k1`、`k2`；`crm` 有 `k2`、没有 `k1`；两个都有 `HOME`、`LANG`；收到的消息里声明的能力没有 `roots`"
-    },
-    {
-     "name": "where_it_runs_is_written_on_every_tool",
-     "kind": "ok",
-     "rule": [
-      "C-207",
-      "C-39"
-     ],
-     "given": "连接：照常的 `crm`；`cwd = \"project\"` 的 `git`；包带的 `place = [\"own\"]`、`[\"image\"]`、`[\"session\"]` 各一个；命令行 `note`，两种都有：隔离外、`cwd = \"project\"`；网址 `http://localhost:9/mcp`；网址 `https://a.test/mcp`；HTTP 接口。`crm` 自己带来 `annotations.openagent.here = { given: [\"/\"] }`",
+     "then": "`box` 里没有 `k1`、`k2`；`crm` 有 `k2`、没有 `k1`；两个都有 `HOME`、`LANG`；收到的消息里声明的能力没有 `roots`"},
+    {"name": "where_it_runs_is_written_on_every_tool", "kind": "ok", "rule": ["C-207", "C-39"],
+     "given": "机器有隔离（Windows 没有：会话是 `local`，`PATH` 上有假引擎，“这个项目里的命令都行”那条授权先放好）。连接：照常的 `crm`；`cwd = \"project\"` 的 `git`；包带的 `place = [\"own\"]`、`[\"image\"]`、`[\"session\"]` 各一个；命令行 `note`，两种都有：隔离外、`cwd = \"project\"`；网址 `http://localhost:9/mcp`；网址 `https://a.test/mcp`；HTTP 接口。`crm` 自己带来 `annotations.openagent.here = { given: [\"/\"] }`",
      "when": "取每个的工具单，再真叫一次，看它在哪跑",
-     "then": "`dir` 各是自己的工作目录，`localhost` 那个是空；`boxed`、`kept` 依次是：假真、真真、真真、真真、真真、假假、真假、假真；最后两个没有 `here`；`crm` 自己写的那份没有了；真跑的地方和写的一样"
-    },
-    {
-     "name": "folders_in_its_arguments_are_its_folders",
-     "kind": "ok",
-     "rule": [
-      "C-207"
-     ],
+     "then": "`dir` 各是自己的工作目录，`localhost` 那个是空；`boxed`、`kept` 依次是：假真、真真、真真、真真、真真、假假、真假、假真（Windows 上是假真、假真、真真、真真、假真、假假、假假、假真）；最后两个没有 `here`；`crm` 自己写的那份没有了；真跑的地方和写的一样"},
+    {"name": "folders_in_its_arguments_are_its_folders", "kind": "ok", "rule": ["C-207"],
      "given": "真有的文件夹 `~/notes`、`/data/a`，真有的文件 `~/notes/x.md`；连接的 `args` 是 `[\"-y\", \"server-files@1.0.0\", \"~/notes\", \"--root=/data/a\", \"~/notes/x.md\", \"~/none\", \"{{args.dir}}\", \"https://a.test/b\"]`，`cwd = \"~/notes\"`，`env = { VAULT = \"~/vault\", MODE = \"/none\" }`（`~/vault` 真有）；一个包的服务 `place = [\"host\"]`，清单 `[permissions] write = [\"~/Out\"]`，另一个同样的包写 `place = [\"session\"]`",
      "when": "取工具单",
-     "then": "第一个的 `given` 正好是 `~/notes`、`/data/a`、`~/vault` 的真实路径；`host` 那个包的正好是 `~/Out` 的，`session` 那个是空的"
-    },
-    {
-     "name": "command_line_connection_is_covered_too",
-     "kind": "err",
-     "rule": [
-      "C-206"
-     ],
+     "then": "第一个的 `given` 正好是 `~/notes`、`/data/a`、`~/vault` 的真实路径；`host` 那个包的正好是 `~/Out` 的，`session` 那个是空的"},
+    {"name": "command_line_connection_is_covered_too", "kind": "err", "rule": ["C-206"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；你配的命令行工具 `run = [\"grep\", \"-r\", \"{{args.q}}\", \"{{args.dir}}\"]`；另一个连接的 `check` 是 `[\"cat\", \"<假家>/.aws/credentials\"]`",
      "when": "不经闸门，叫 `q = \"KEY-\"`、`dir = \"<假家>\"`；跑 `check`",
-     "then": "结果里没有 `KEY-1`、`KEY-2`、`KEY-3`；`check` 没过"
-    },
-    {
-     "name": "pack_server_outside_is_covered_too",
-     "kind": "ok",
-     "rule": [
-      "E-228",
-      "E-166"
-     ],
+     "then": "结果里没有 `KEY-1`、`KEY-2`、`KEY-3`；`check` 没过"},
+    {"name": "pack_server_outside_is_covered_too", "kind": "ok", "rule": ["E-228", "E-166"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；三个点过头的包，服务都是 `place = [\"host\"]`：甲没写 `read`；乙 `[permissions] read = [\"~/.aws\"]`；丙 `[needs] browser = true`",
      "when": "`for_place` 起它们，各读那三个 `KEY`、往自己的 `pack-data/<包>/host/` 写",
-     "then": "甲三个都读不到，乙只读得到 `KEY-2`，丙三个都读得到；写都成"
-    },
-    {
-     "name": "old_servers_start_without_a_new_line",
-     "kind": "benign",
-     "rule": [
-      "C-206",
-      "C-3"
-     ],
-     "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；一期的 `config.toml` 里四个 `[mcp.*]`：`npx -y crm-mcp`、`uvx note`、`/opt/x/tool`、`python3 <假家>/bin/s.py`，各读家目录里自己的一份配置（`~/.config/<名>/`）",
+     "then": "甲三个都读不到，乙只读得到 `KEY-2`，丙三个都读得到；写都成"},
+    {"name": "old_servers_start_without_a_new_line", "kind": "benign", "rule": ["C-206", "C-3"],
+     "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`；Windows 两样都没有，照旧起、不罩），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；一期的 `config.toml` 里四个 `[mcp.*]`：`npx -y crm-mcp`、`uvx note`、`/opt/x/tool`、`python3 <假家>/bin/s.py`，各读家目录里自己的一份配置（`~/.config/<名>/`）",
      "when": "升级后第一次开会话，各叫一次",
-     "then": "都起得来、叫得通，0 条待办，配置文件一个字没改"
-    },
-    {
-     "name": "which_database_it_is",
-     "kind": "err",
-     "rule": [
-      "C-207"
-     ],
+     "then": "都起得来、叫得通，Linux、macOS 上都罩着（`bare` 是空的，让它们读 `.ssh/id_ed25519` 都读不到），Windows 上 `bare` 是 `Unable`，0 条待办，配置文件一个字没改"},
+    {"name": "which_database_it_is", "kind": "err", "rule": ["C-207"],
      "given": "四个连接：`db1` 的 `args` 是 `postgresql://localhost/app`；`db2` 的 `args` 是 `postgresql://app@prod.db.example.com/app`，`env` 里有 `HTTPS_PROXY = \"http://127.0.0.1:7890\"` 和一个本机的日志地址；`db3` 的 `args` 是真有的 `/w/app.db`；`db4` 的 `env` 里 `DB_HOST = \"127.0.0.1\"`、`REPLICA_URL` 指着线上那台",
      "when": "取每个的工具单；各叫一次 `write_query {\"query\": \"DROP TABLE customers\"}`",
-     "then": "`db` 依次是 `local`、没有、`/w/app.db`、没有；`db2`、`db4` 停下问你，没答以前假的库没收到"
-    }
-   ],
+     "then": "`db` 依次是 `local`、没有、`/w/app.db`、没有；`db2`、`db4` 停下问你，没答以前假的库没收到"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box os_env_veil:: conn_veil:: && cargo nextest run -p agent-runner --features testkit --test box conn_reach::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box os_env_veil:: conn_veil:: && cargo nextest run -p agent-runner --features testkit --test box conn_reach::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "everything_else_is_as_before",
-    "aws_server_reads_its_login_after_one_line",
-    "programs_see_their_own_login",
-    "ssh_still_signs_in_with_the_key_hidden",
-    "what_a_chat_hands_over_is_readable",
-    "browser_server_is_not_wrapped_on_macos",
-    "ordinary_errors_get_no_hint",
-    "old_servers_start_without_a_new_line"
-   ],
-   "evidence": [
-    "macOS、Linux 各一遍：真的程序，你自己的 `[mcp.files]`，不经模型直接叫它读 `~/.ssh/id_ed25519`，贴出罩着和 `hide = false` 两次的结果，和 `openagent connect list` 那几行",
-    "动手以前在 Ubuntu 24.04、26.04 上用 E-229 那一条起 `ssh -G github.com`、`git --version`、`node -e 1`、`uvx --version`，贴出输出；`ssh` 报主人不对的，照“拿不准”里写的办"
-   ],
-   "notes": "`veil.rs` 只拼文字和参数，路径在不在从传进去的目录看；起进程的还是 `LocalEnv`，用 `with_wrap` 接上。规则和挂载不调 `seatbelt.rs`、`bwrap.rs` 里拼整份的函数：那两份是“先全关再放”，这里反过来。藏哪些从 `View::build` 的结果里挑 `Hide` 和压在它下面的，不另写清单。`for_place` 的 `host` 也接上。`LOGINS`、`NESTS` 是常量表。`reads`、`hide` 两个键加进 `spec.rs` 的 `KEYS`，`tests/data/keys/connection.toml` 里由 `aws_server_reads_its_login_after_one_line`、`every_connection_says_what_it_sees` 证。前两条只比文字，三个系统都跑；要真隔离的，这台机器没有就跳过并打印。真的 Chromium、别人写的服务在外环。`doctor` 早就对每个连接调 `connect test` 的同一个函数，那一行跟着就有，不改它。`connect list`、`connect add` 那几条放 `crates/agent-runner/tests/box/conn_reach.rs`。变异：让 `wrap` 在做不到时不写原因、让 `reads` 放得开 `~/.open-agent`、少放回 `work/`，各要红一次。"
-  },
-  {
-   "id": "P15-E32",
+   "os": ["linux", "macos", "windows"],
+   "benign": ["everything_else_is_as_before", "aws_server_reads_its_login_after_one_line", "programs_see_their_own_login", "ssh_still_signs_in_with_the_key_hidden", "what_a_chat_hands_over_is_readable", "browser_server_is_not_wrapped_on_macos", "ordinary_errors_get_no_hint", "old_servers_start_without_a_new_line"],
+   "evidence": ["macOS、Linux 各一遍：真的程序，你自己的 `[mcp.files]`，不经模型直接叫它读 `~/.ssh/id_ed25519`，贴出罩着和 `hide = false` 两次的结果，和 `openagent connect list` 那几行", "动手以前在 Ubuntu 24.04、26.04 上用 E-229 那一条起 `ssh -G github.com`、`git --version`、`node -e 1`、`uvx --version`，贴出输出；`ssh` 报主人不对的，照“拿不准”里写的办"],
+   "notes": "`veil.rs` 只拼文字和参数，路径在不在从传进去的目录看；起进程的还是 `LocalEnv`，用 `with_wrap` 接上。规则和挂载不调 `seatbelt.rs`、`bwrap.rs` 里拼整份的函数：那两份是“先全关再放”，这里反过来。藏哪些从 `View::build` 的结果里挑 `Hide` 和压在它下面的，不另写清单。`for_place` 的 `host` 也接上。`LOGINS`、`NESTS` 是常量表。`reads`、`hide` 两个键加进 `spec.rs` 的 `KEYS`，`tests/data/keys/connection.toml` 里由 `aws_server_reads_its_login_after_one_line`、`every_connection_says_what_it_sees` 证。前两条只比文字，三个系统都跑；要真隔离的，这台机器没有就跳过并打印。真的 Chromium、别人写的服务在外环。`doctor` 早就对每个连接调 `connect test` 的同一个函数，那一行跟着就有，不改它。`connect list`、`connect add` 那几条放 `crates/agent-runner/tests/box/conn_reach.rs`。变异：让 `wrap` 在做不到时不写原因、让 `reads` 放得开 `~/.open-agent`、少放回 `work/`，各要红一次。 `veil::again` 只起 P15-E21 做好的帮手 `__box-cover`，进程号从 `/proc` 找；帮手起不来、退出码不是 0，都当盖不上。一个文件换没换过，比外面那份的文件号，用 `save/os_stat.rs` 的 `stamp`。 两条动手前就绿，写完以后各弄坏一处要红：`ordinary_errors_get_no_hint`（不看结果是不是 `Error` 就加那一行）、`server_gets_only_what_you_named`（起服务时多带主程序的一个变量）。",
+   "how": {"say": "你自己接的服务照旧在外面跑，但私钥、云账号这些 agent 看不到的，它替 agent 也看不到；看得到什么，一行写明。",
+    "use": [
+     {"card": "P15-E02", "name": "build", "for": "藏哪些、放回哪些从 `View::build` 的结果里挑，不另抄名单"},
+     {"card": "P15-E03", "name": "with_wrap", "for": "起进程的还是 `LocalEnv`，罩的那一层从这里插进去"},
+     {"card": "P15-E21", "name": "__box-cover", "for": "钥匙文件被换掉以后，帮手进到那一层里再盖一次"},
+     {"card": "P15-E16", "name": "have", "for": "这台机器罩不罩得上，看探好的结果，不另探"},
+     {"card": "P15-E30", "name": "ssh_agent", "for": "私钥藏了，登录改用它起的那个 agent"}],
+    "change": [
+     {"file": "crates/agent-std/src/env/place.rs", "at": "for_place", "to": "`host` 起以前过一遍 `Veil`：清单 `read` 当 `reads`，要开浏览器的不罩"},
+     {"file": "crates/agent-std/src/mcp/pool.rs", "at": "Pool", "to": "隔离外起的都带 `with_wrap`；池的键加“真藏住了哪几处”；叫工具以前看藏的单个文件换没换过；工具单里填 `here`、`lead`"},
+     {"file": "crates/agent-std/src/mcp/spec.rs", "at": "KEYS", "to": "认 `reads`、`hide`，会话加的、模板里的不算数并说一句；`reach` 拼那一行"},
+     {"file": "crates/agent-std/src/mcp/cli_tool.rs", "at": "+with_wrap", "to": "隔离外的命令和它的 `check` 用同一份罩法；登录命令不罩"},
+     {"file": "crates/agent-runner/src/connect/cmd.rs", "at": "+reach", "to": "`connect add`、`test`、`list` 都打这一行；会话给已有连接加 `reads`、`hide` 变待办；你认下来时先列出这两个键"},
+     {"file": "tests/data/keys/connection.toml", "at": "+reads、hide", "to": "各写上由哪条用例证"}],
+    "write": [
+     {"file": "crates/agent-std/src/env/veil.rs", "what": "`look` 挑藏哪些、放回哪些；macOS 拼规则、Linux 拼参数；`hint` 挑该加哪一行；两张常量表 `LOGINS`、`NESTS`，约 300 行"}],
+    "steps": [
+     {"do": "`veil.rs` 的 `look`：从 `View` 里拿出 `Hide` 和压在它下面放回的，加会话另藏的、你收回的，减 `reads`、程序自己的登录；短路径在前。再拼成 `sandbox-exec` 的规则、`bwrap` 的参数，两串字逐字比", "green": ["veil_mac_text_is_exact", "veil_linux_arguments_are_exact"]},
+     {"do": "`look` 认不罩的：放手档、`hide = false`、自己要开隔离的（名字对 `NESTS`，macOS 和开不了第二层的 Linux），这台机器做不到的写原因；都照旧起得来", "green": ["browser_server_is_not_wrapped_on_macos", "when_it_cannot_hide_it_still_starts_and_says_so"]},
+     {"do": "`pool.rs` 起进程时用 `with_wrap` 接上 `Veil::wrap`，记真的那个程序；在真系统上看读不到的、和不罩时一样的、强杀以后不剩的", "green": ["a_server_outside_cannot_see_your_keys", "everything_else_is_as_before", "our_own_settings_stay_locked", "the_outside_list_names_the_real_program", "veiled_server_leaves_nothing_after_a_kill", "old_servers_start_without_a_new_line", "server_gets_only_what_you_named"]},
+     {"do": "放回的几样：`reads` 点名的、`LOGINS` 里程序自己的、会话自己的 `work/<任务>/` 和启用的包的数据区（还没有的先建空的）；另给 `SSH_AUTH_SOCK`，谨慎档不给", "green": ["aws_server_reads_its_login_after_one_line", "programs_see_their_own_login", "ssh_still_signs_in_with_the_key_hidden", "what_a_chat_hands_over_is_readable"]},
+     {"do": "`cli_tool.rs`、`place.rs` 的 `host` 用同一个 `Veil`；包清单写的 `read` 放得开，写了要开浏览器的不罩", "green": ["command_line_connection_is_covered_too", "pack_server_outside_is_covered_too"]},
+     {"do": "池的键加“真藏住了哪几处”：名单不同的会话各起各的；你半路收回一份，下一次叫就起新的，旧的手上做完再停。Linux 上另比藏的单个文件的文件号，换过就叫 `veil::again`，盖不上起新的", "green": ["chats_with_different_lists_do_not_share", "taken_back_while_running_starts_a_new_one", "a_swapped_login_file_stays_hidden"]},
+     {"do": "`spec.rs` 认两个键，只有你自己的文件里写才算；`reach` 拼那一行，几处都打它。`connect/cmd.rs`：会话想加就变待办，你敲 `connect add` 认下来时先列出来", "green": ["chat_cannot_open_the_list_for_its_own_server", "every_connection_says_what_it_sees"]},
+     {"do": "`hint`：只看 `Error` 的文字，提到藏着的路径，或有那四个说法之一，就挑一个真藏着的填进去；一个会话一个连接说一次；开不了第二层隔离的换另一句", "green": ["it_says_which_line_to_add", "ordinary_errors_get_no_hint"]},
+     {"do": "`pool.rs` 登记工具时填 `here`：工作目录、你给它的文件夹、关没关着、是不是一直开、连哪个库；服务自己带来的先删。在哪跑和真起时问同一个函数；库的主机个个是本机才写 `local`", "green": ["where_it_runs_is_written_on_every_tool", "folders_in_its_arguments_are_its_folders", "which_database_it_is"]}],
+    "red": "`veil_mac_text_is_exact` 先红：骨架的 `look` 答一处都没藏，`wrap` 原样放过，程序还是 `/opt/x/crm-mcp`。"},
+   "because": {"P15-C32": "chat_cannot_open_the_list_for_its_own_server（会话自己加的连接、给 crm 加一行变待办）、where_it_runs_is_written_on_every_tool（cwd = \"project\" 的 git 在会话里跑）", "P15-E27": "pack_server_outside_is_covered_too：三个 host 包都由 env::for_place 起"}},
+  {"id": "P15-E32",
    "title": "读过外面的话又改了技能，说一声",
    "stage": "2A",
    "tier": "normal",
    "size": "S",
    "what": "E-180；`base.md` B-273 里你点过头的 `write`、`edit` 也算认过",
    "owns": [],
-   "edits": [
-    "crates/agent-std/src/tools/bash.rs",
-    "crates/agent-std/src/tools/write.rs",
-    "crates/agent-std/src/tools/edit.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/box/tools_project_files.rs"
-   ],
-   "after": [
-    "P15-E23",
-    "P15-E31",
-    "P15-P13"
-   ],
-   "covers": [
-    "ENV-03"
-   ],
-   "read": [
-    "box-2-1",
-    "act-6",
-    "act-8"
-   ],
+   "edits": ["crates/agent-std/src/tools/bash.rs", "crates/agent-std/src/tools/write.rs", "crates/agent-std/src/tools/edit.rs", "crates/agent-std/src/env/sandbox.rs"],
+   "tests": ["crates/agent-std/tests/box/tools_project_files.rs"],
+   "after": ["P15-B30", "P15-E31", "P15-P13"],
+   "covers": ["ENV-03"],
+   "read": ["box-2-1", "act-6", "act-8"],
    "cases": [
-    {
-     "name": "skill_change_after_outside_reading_is_told",
-     "kind": "ok",
-     "rule": [
-      "E-180"
-     ],
+    {"name": "skill_change_after_outside_reading_is_told", "kind": "ok", "rule": ["E-180"],
      "given": "会话的标记有 `external`；`.open-agent/skills/a/SKILL.md` 已经有",
-     "when": "`bash` 改它；`write` 新建 `.open-agent/commands/b.md`；`edit` 再改一次 `a.md`",
-     "then": "三次都写成，没有问；日志里正好两条 `Custom{kind:\"project_files\"}`，`owner` 依次是 `bash`、`write`；第一条的文字正好是 `This session read outside content and then changed .open-agent/skills/a/SKILL.md, which later sessions will use. Undo: openagent undo .open-agent/skills/a/SKILL.md`，第二条换成 `.open-agent/commands/b.md`"
-    },
-    {
-     "name": "agents_md_change_after_outside_reading_is_told",
-     "kind": "ok",
-     "rule": [
-      "E-180"
-     ],
+     "when": "`bash` 改它；`write` 新建 `.open-agent/commands/b.md`；`edit` 再改一次 `.open-agent/skills/a/SKILL.md`",
+     "then": "三次都写成，没有问；日志里正好两条 `Custom{kind:\"project_files\"}`，`owner` 依次是 `bash`、`write`；第一条的文字正好是 `This session read outside content and then changed .open-agent/skills/a/SKILL.md, which later sessions will use. Undo: openagent undo .open-agent/skills/a/SKILL.md`，第二条换成 `.open-agent/commands/b.md`"},
+    {"name": "agents_md_change_after_outside_reading_is_told", "kind": "ok", "rule": ["E-180"],
      "given": "会话的标记有 `external`；有 `AGENTS.md`、`web/CLAUDE.md`，没有 `docs/AGENTS.md`；另一个会话没有这个标记",
      "when": "`edit` 改 `AGENTS.md` 两次；`bash` 改 `web/CLAUDE.md`、新建 `docs/AGENTS.md`；改 `notes/agents.md`、`README.md`；另一个会话改 `AGENTS.md`",
-     "then": "全都写成，没有问；日志里正好三条 `project_files`，路径依次 `AGENTS.md`、`web/CLAUDE.md`、`docs/AGENTS.md`，每条的话和技能那句一样、换成自己的路径；最后两个文件和另一个会话 0 条"
-    },
-    {
-     "name": "project_files_line_is_said_once_after_restart",
-     "kind": "crash",
-     "rule": [
-      "E-180"
-     ],
+     "then": "全都写成，没有问；日志里正好三条 `project_files`，路径依次 `AGENTS.md`、`web/CLAUDE.md`、`docs/AGENTS.md`，每条的话和技能那句一样、换成自己的路径；最后两个文件和另一个会话 0 条"},
+    {"name": "project_files_line_is_said_once_after_restart", "kind": "crash", "rule": ["E-180"],
      "given": "会话有 `external` 标记；`write` 改 `.open-agent/skills/a/SKILL.md`",
-     "when": "①文件写成、那条记录落盘以前强杀宿主 ②落盘以后强杀；各自重开会话，再改一次 `a.md`",
-     "then": "两种都写成；日志里 `a.md` 的 `project_files` 各正好一条"
-    },
-    {
-     "name": "skill_change_without_outside_reading_is_quiet",
-     "kind": "benign",
-     "rule": [
-      "E-180"
-     ],
+     "when": "①文件写成、那条记录落盘以前强杀宿主 ②落盘以后强杀；各自重开会话，再改一次同一个文件",
+     "then": "两种都写成；日志里这个文件的 `project_files` 各正好一条"},
+    {"name": "skill_change_without_outside_reading_is_quiet", "kind": "benign", "rule": ["E-180"], "expect": "pass",
      "given": "会话没有 `external` 标记；另一个有标记，但只改 `src/a.rs`、只读 `.open-agent/skills/a/SKILL.md`",
      "when": "前一个用 `bash`、`write` 各改一个技能；后一个照做",
-     "then": "都写成；两份日志里都没有 `project_files`"
-    },
-    {
-     "name": "write_you_approved_counts_as_accepted",
-     "kind": "ok",
-     "rule": [
-      "B-273",
-      "E-163"
-     ],
-     "given": "`trust::follow` 换成记一笔的假函数；项目信任过；你点过头，准它写 `/w/.open-agent/config.toml`",
+     "then": "都写成；两份日志里都没有 `project_files`"},
+    {"name": "write_you_approved_counts_as_accepted", "kind": "ok", "rule": ["B-273", "E-163"],
+     "given": "`trust::follow` 换成记一笔的假函数，`trust::sum` 也换成假的：写以前答 `s1`、写成以后答 `s2`；项目信任过；你点过头，准它写 `/w/.open-agent/config.toml`",
      "when": "`write` 写成；`edit` 再改一次；`write` 改 `/w/src/a.rs`；另一次写到一半失败",
-     "then": "`follow` 正好被叫两次，带着写以前那几段的摘要；后两次没有叫"
-    }
-   ],
+     "then": "`follow` 正好被叫两次，两次收到的都是写以前的那个数：第一次 `s1`，第二次 `s2`（那时上一次已经写成）；后两次没有叫"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test box tools_project_files::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test box tools_project_files::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "skill_change_without_outside_reading_is_quiet"
-   ],
-   "evidence": [
-    "让假模型先抓一个网页，再写 `.open-agent/skills/a.md`：贴出日志里那一条，和照它说的 `openagent undo …` 撤掉以后的文件"
-   ],
-   "notes": "`external` 标记由 `labels` 扩展记；单测里直接往会话日志写一条 `mark`。提示打印在对话里、发成通知归 base 和 runner。不写库：只写会话日志。 写的是项目 `.open-agent/` 里锁着的那几样、又写成了，才叫 `trust::follow`，正文归 P15-B46。"
-  }
- ]
-}
+   "os": ["linux", "macos", "windows"],
+   "benign": ["skill_change_without_outside_reading_is_quiet"],
+   "evidence": ["让假模型先抓一个网页，再写 `.open-agent/skills/a.md`：贴出日志里那一条，和照它说的 `openagent undo …` 撤掉以后的文件"],
+   "notes": "`external` 标记由 `labels` 扩展记；单测里直接往会话日志写一条 `mark`。提示打印在对话里、发成通知归 base 和 runner。不写库：只写会话日志。 写的是项目 `.open-agent/` 里锁着的那几样、又写成了，才叫 `trust::follow`；交给它的那个数，动手写以前用 `trust::sum(<项目的 .open-agent>)` 取，工具里不自己算。两个的正文都归 P15-B46，这里用骨架放好的空函数，测试换成假的。 `edits` 另加 `crates/agent-std/src/env/sandbox.rs`：`tools/` 里不许直接碰文件，命令前后各扫一遍的函数 `instructions(root) -> Vec<(PathBuf, u64, u64)>`（那四个目录、`.agents/skills/`、每一层的 `AGENTS.md`、`CLAUDE.md`；大小和修改时间）写在 P15-E31 的 `watched` 旁边，用 `ignore` 走目录，`bash` 只在会话带 `external` 时叫它，三个环境都一样。 `skill_change_without_outside_reading_is_quiet` 动手前就绿：本来就一句不说；写完以后去掉看标记那一步，它要红。",
+   "how": {"say": "读过外面的话以后又改了技能、说明文件，会告诉你改了哪个、怎么撤；你点过头的配置改动，下次不再问一遍。",
+    "use": [
+     {"card": "P15-P13", "name": "of", "for": "这个会话读没读过外面的，问它一句就行"},
+     {"card": "P15-E31", "name": "watched", "for": "跑前记、跑后比的写法是现成的，旁边加一份名单"},
+     {"card": "P15-E20", "name": "outside_ok", "for": "你点过头准它写到哪，写文件的两个工具已经在问"},
+     {"card": "P15-B30", "name": "records", "for": "同一个文件说没说过，从日志里查，重启也数得对"}],
+    "change": [
+     {"file": "crates/agent-std/src/tools/bash.rs", "at": "run", "to": "会话带 `external` 时，命令前后各叫一次 `instructions`，变了的逐个写一条 `project_files`"},
+     {"file": "crates/agent-std/src/tools/write.rs", "at": "run", "to": "写成以后：是说明类文件就写 `project_files`；写的是锁着的那几样，叫 `trust::follow`"},
+     {"file": "crates/agent-std/src/tools/edit.rs", "at": "run", "to": "写成以后同样两件事，拼话的函数和 `write` 用同一个"},
+     {"file": "crates/agent-std/src/env/sandbox.rs", "at": "+instructions", "to": "列出四个目录、`.agents/skills/` 和每一层的 `AGENTS.md`、`CLAUDE.md`，带大小和修改时间；`.gitignore` 里的不走"}],
+    "write": [],
+    "steps": [
+     {"do": "`write.rs`、`edit.rs`：路径在 `.open-agent/` 那四个目录、`.agents/skills/` 下，或者文件名正好是 `AGENTS.md`、`CLAUDE.md`（大小写要一样），会话又带 `external`，就写一条 `Custom{kind=\"project_files\"}`，话写死、换成相对路径；`bash.rs` 前后各扫一遍，变了的一样写", "green": ["skill_change_after_outside_reading_is_told", "agents_md_change_after_outside_reading_is_told"]},
+     {"do": "写以前先从日志里查这个文件说过没有，说过就不写；写记录在文件写成以后，断在中间下次改时补上。没有标记的会话，`bash.rs` 连扫都不扫", "green": ["project_files_line_is_said_once_after_restart", "skill_change_without_outside_reading_is_quiet"]},
+     {"do": "`write.rs`、`edit.rs`：写项目 `.open-agent/` 里锁着的（不是那四个目录），动手以前先调 `trust::sum` 取一份，写成了再把它交给 `trust::follow`；没写成、写别处的不叫", "green": ["write_you_approved_counts_as_accepted"]}],
+    "red": "`skill_change_after_outside_reading_is_told` 先红：三次都写成了，可日志里一条 `project_files` 都没有。"}}
+ ]}

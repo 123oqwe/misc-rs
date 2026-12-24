@@ -10,7 +10,7 @@
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
 import copy, glob, json, os, re, sys
-P = os.path.expanduser('~/Documents/OpenAgent_Phase1.5_规划_2026-12-22/')
+P = (os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + '/')
 S = os.environ.get('OA_SNAP') or open(P + '工作底稿/快照在哪.txt', encoding='utf-8').read().strip()
 sys.dont_write_bytecode = True
 sys.path.insert(0, P + '工作底稿')
@@ -19,7 +19,7 @@ CARDS, _ = T.load(P + '07_任务卡/phase15')
 BY = {c['id']: c for c in CARDS}
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
-LOCK = set(re.findall(r'^name = "([^"]+)"', open(S + 'Cargo.lock', encoding='utf-8').read(), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit'.split())
+LOCK = set(re.findall(r'^name = "([^"]+)"', open(S + 'Cargo.lock', encoding='utf-8').read(), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
 DOC = {os.path.basename(f)[:-3]: open(f, encoding='utf-8').read() for f in glob.glob(P + '03_怎么做/*.md')}
 DOC['04'] = open(P + '04_怎么测.md', encoding='utf-8').read(); DOC['06'] = open(P + '06_执行流程.md', encoding='utf-8').read()
 ALLDOC = '\n'.join(DOC.values())
@@ -74,7 +74,7 @@ def check(i, s):
     for x in s['write']:
         if set(x) != {'file', 'what'}: e('write 每条要正好有 file、what'); continue
         f = x['file']; lim('write ' + os.path.basename(f), x['what'], 150)
-        if f not in owns and not (f.endswith('*') and any(o.startswith(f[:-1]) for o in owns)): e(f'write 的 {f} 不归这张卡新建')
+        if f not in owns and f not in c['tests'] and not (f.endswith('*') and any(o.startswith(f[:-1]) for o in owns)): e(f'write 的 {f} 不归这张卡新建')
     got = [x['file'] for x in s['write'] if 'file' in x]
     for f in owns - tests:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in got): e(f'要新建的 {f} 没写在 write 里')
@@ -92,6 +92,7 @@ def check(i, s):
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
         k = next((k for k in KINDS if k in x), None)
+        late = x.get('wait') is False and k == 'card'; x = {a: b for a, b in x.items() if a != 'wait'} if late else x
         if not k or set(x) != KINDS[k] | {k}: e(f'use 的格式不对：{json.dumps(x, ensure_ascii=False)[:90]}'); continue
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
@@ -100,7 +101,8 @@ def check(i, s):
             elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
-            if x['card'] not in BEFORE[i]: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
+            if x['card'] not in BEFORE[i] and not late: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
+            if x['card'] in BEFORE[i] and late: e(f'use：{x["card"]} 已经排在 {i} 前面，去掉 wait')
             w = word(x['name'])
             if w and not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', CTEXT[x['card']] + ALLDOC): e(f'use：设计和 {x["card"]} 里都搜不到 {x["name"]}')
         elif k == 'crate' and x['crate'].split('::')[0].replace('_', '-') not in LOCK and x['crate'].split('::')[0] not in LOCK: e(f'use：{x["crate"]} 不在锁文件，也不在约定第 3 节的单子里')
@@ -118,6 +120,7 @@ def selftest():
     broke(lambda s: s['write'].pop(), '没写在 write 里')
     broke(lambda s: s['write'].append({'file': 'crates/agent-runner/src/runner.rs', 'what': 'x'}), '不归这张卡新建')
     broke(lambda s: s['use'].append({'card': 'P15-X25', 'name': 'Tx', 'for': 'x'}), '用不上')
+    broke(lambda s: next(u for u in s['use'] if u.get('card')).update(wait=False), '去掉 wait')
     broke(lambda s: s['use'].append({'crate': 'diesel', 'for': 'x'}), '不在锁文件')
     broke(lambda s: s['use'].append({'old': 'crates/agent-kernel/src/event.rs', 'name': 'Nope', 'for': 'x'}), '搜不到')
     broke(lambda s: s['steps'][0].update(do='照设计做，写 `chain`，把它做完'), '空话')

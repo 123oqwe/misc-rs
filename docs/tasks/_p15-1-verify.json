@@ -1,1338 +1,446 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "1",
  "area": "verify",
  "tasks": [
-  {
-   "id": "P15-V01",
+  {"id": "P15-V01",
    "title": "接口、分层、重来不重做",
    "stage": "1",
    "tier": "strong",
    "size": "L",
    "what": "V-1 到 V-15（`auto` 先换成 `files::given` 给的，V-90），V-78、V-81、V-82、V-84；`load` 里交付物和改过的文件留给 `files::fill`（P15-V18）；导出 last、ask_body 给别人用",
-   "owns": [
-    "crates/agent-runner/src/verify/mod.rs",
-    "crates/agent-runner/src/verify/keep.rs"
-   ],
+   "owns": ["crates/agent-runner/src/verify/mod.rs", "crates/agent-runner/src/verify/keep.rs"],
    "edits": [],
-   "tests": [
-    "crates/agent-runner/tests/verify/verify_check.rs",
-    "crates/agent-runner/tests/verify/crash_verify.rs"
-   ],
-   "after": [
-    "P15-F03",
-    "P15-L06",
-    "P15-R01"
-   ],
-   "covers": [
-    "ART-03",
-    "ART-04",
-    "ART-06",
-    "ART-07"
-   ],
-   "read": [
-    "verify-1-1",
-    "verify-1-2",
-    "verify-1-3",
-    "verify-4-1",
-    "ledger-2"
-   ],
+   "tests": ["crates/agent-runner/tests/verify/verify_check.rs", "crates/agent-runner/tests/verify/crash_verify.rs"],
+   "after": ["P15-L06", "P15-R01"],
+   "covers": ["ART-03", "ART-04", "ART-06", "ART-07"],
+   "read": ["verify-1-1", "verify-1-2", "verify-1-3", "verify-4-1", "ledger-2"],
    "cases": [
-    {
-     "name": "cheap_layers_first",
-     "kind": "ok",
-     "rule": [
-      "V-4"
-     ],
+    {"name": "cheap_layers_first", "kind": "ok", "rule": ["V-4"],
      "given": "测试登记 5 个假验收器，每个开始和结束各记一笔：`m`（层 Meaning）、`e`（层 Evidence）、`r`（层 Fact，`about().runs = true`）、`f`（层 Fact）、`g`（层 Form），全部答 `pass`",
      "when": "`check` 按次序 `[m, e, r, f, g]` 收到这 5 条；另把次序写成 `[r, g]` 再 `check` 一次",
-     "then": "开始的次序正好是 `g, f, e, r, m`：前一个结束以后下一个才开始（不跑命令的按层，跑命令的 `r` 排在前三层最后，模型层在 `r` 之后）；返回 5 条，次序是 `checks` 写的 `m, e, r, f, g`，都是 `pass`；第二次返回的次序是 `r, g`，跑的次序是 `g, r`"
-    },
-    {
-     "name": "all_cheap_failures_listed_at_once",
-     "kind": "err",
-     "rule": [
-      "V-4",
-      "V-5"
-     ],
+     "then": "开始的次序正好是 `g, f, e, r, m`：前一个结束以后下一个才开始（不跑命令的按层，跑命令的 `r` 排在前三层最后，模型层在 `r` 之后）；返回 5 条，次序是 `checks` 写的 `m, e, r, f, g`，都是 `pass`；第二次返回的次序是 `r, g`，跑的次序是 `g, r`"},
+    {"name": "all_cheap_failures_listed_at_once", "kind": "err", "rule": ["V-4", "V-5"],
      "given": "`g`（Form）答 `fail`、note `g broke`；`f`（Fact）答 `fail`、note `f broke`；`e`（Evidence）答 `fail`、note `e broke`；都是必需项；另有一个 Meaning 层的 `m`。`checks` 写的次序是 `[m, f, e, g]`",
      "when": "`check` 一次",
-     "then": "`g` `f` `e` 各被调正好 1 次，返回的次序是 `m` `f` `e` `g`，后三条都是 `fail`、note 照原样；`m` 没被调，它是 `unknown`、note 正好是 `not run: f already failed`（取 `checks` 里第一条没过的必需项，不是层最靠前的 `g`）"
-    },
-    {
-     "name": "same_layer_runs_four_at_once",
-     "kind": "ok",
-     "rule": [
-      "V-4"
-     ],
+     "then": "`g` `f` `e` 各被调正好 1 次，返回的次序是 `m` `f` `e` `g`，后三条都是 `fail`、note 照原样；`m` 没被调，它是 `unknown`、note 正好是 `not run: f already failed`（取 `checks` 里第一条没过的必需项，不是层最靠前的 `g`）"},
+    {"name": "same_layer_runs_four_at_once", "kind": "ok", "rule": ["V-4"],
      "given": "6 个 Fact 层、`runs = false` 的假验收器，每个进去后报到、停着等各自的信号；另有 2 个 `runs = true` 的 Fact 层假验收器",
      "when": "`check`；等报到稳定；放开第 1 个；再依次放开其余的",
-     "then": "放开前正好 4 个报到；放开 1 个以后第 5 个才报到；两个跑命令的在 6 个都结束以后才开始，而且第二个在第一个结束以后才开始"
-    },
-    {
-     "name": "model_not_called_after_fail",
-     "kind": "err",
-     "rule": [
-      "V-5"
-     ],
+     "then": "放开前正好 4 个报到；放开 1 个以后第 5 个才报到；两个跑命令的在 6 个都结束以后才开始，而且第二个在第一个结束以后才开始"},
+    {"name": "model_not_called_after_fail", "kind": "err", "rule": ["V-5"],
      "given": "两条必需项：`{ use = \"probe_fact\", id = \"unit\" }` 答 `fail`；Meaning 层的 `judge` 每次调用都经假模型问一次；Human 层的 `ask_me`",
      "when": "`check` 一次",
-     "then": "假模型收到 0 个请求；`ask_me` 没被调；返回里 `judge`、`ask_me` 两条都是 `unknown`、`required = true`、note 正好 `not run: unit already failed`"
-    },
-    {
-     "name": "model_pass_cannot_hide_program_fail",
-     "kind": "benign",
-     "rule": [
-      "V-6",
-      "V-5"
-     ],
+     "then": "假模型收到 0 个请求；`ask_me` 没被调；返回里 `judge`、`ask_me` 两条都是 `unknown`、`required = true`、note 正好 `not run: unit already failed`"},
+    {"name": "model_pass_cannot_hide_program_fail", "kind": "benign", "rule": ["V-6", "V-5"],
      "given": "`{ use = \"probe_fact\", id = \"lint\", required = false }` 答 `fail`、note `2 warnings`；Meaning 层的 `judge` 经假模型问，假模型答过",
      "when": "`check` 一次",
-     "then": "不必需的 `fail` 不拦后面：假模型收到正好 1 个请求，`judge` 是 `pass`；`lint` 仍是 `fail`、note 仍是 `2 warnings`，没有被改成过，也没有从返回里消失"
-    },
-    {
-     "name": "auto_with_nothing_to_see_passes",
-     "kind": "benign",
-     "rule": [
-      "V-16",
-      "V-9"
-     ],
+     "then": "不必需的 `fail` 不拦后面：假模型收到正好 1 个请求，`judge` 是 `pass`；`lint` 仍是 `fail`、note 仍是 `2 warnings`，没有被改成过，也没有从返回里消失"},
+    {"name": "auto_with_nothing_to_see_passes", "kind": "benign", "rule": ["V-16", "V-9"], "expect": "pass",
      "given": "一步问答：输出 `\"It is 14:02.\"`，没有交付物，没改文件，没有外部动作，`goal` 只有原话、没有 `done_when`、没有 `never`",
      "when": "`check(s, [{use=\"auto\"}], ctx)`",
-     "then": "返回空表（按 F-41 就是过）；假模型收到 0 个请求；没有 `unknown`，不会停下来问人",
-     "expect": "pass"
-    },
-    {
-     "name": "auto_takes_its_list_from_the_files",
-     "kind": "ok",
-     "rule": [
-      "V-90",
-      "V-4"
-     ],
+     "then": "返回空表（按 F-41 就是过）；假模型收到 0 个请求；没有 `unknown`，不会停下来问人"},
+    {"name": "auto_takes_its_list_from_the_files", "kind": "ok", "rule": ["V-90", "V-4"],
      "given": "`files::given` 换成答 `[{use=\"probe2\"}]` 的假函数；假验收器 `probe`、`probe2` 都答 `pass`；`goal.done_when` 有一条 `{text: \"tone is friendly\", check: None}`",
      "when": "`check(s, [{use=\"auto\"}, {use=\"probe\"}], ctx)`；再让 `files::given` 答空表，来一次",
-     "then": "第一次正好两条，依次是 `probe2`、`probe`（换出来的放在 `auto` 的位置）；第二次只有 `probe` 一条；两次都没有 `needs your review`（对原话那一条 2B 才有）"
-    },
-    {
-     "name": "ids_follow_use_and_long_notes_are_filed",
-     "kind": "ok",
-     "rule": [
-      "V-3"
-     ],
+     "then": "第一次正好两条，依次是 `probe2`、`probe`（换出来的放在 `auto` 的位置）；第二次只有 `probe` 一条；两次都没有 `needs your review`（对原话那一条 2B 才有）"},
+    {"name": "ids_follow_use_and_long_notes_are_filed", "kind": "ok", "rule": ["V-3"],
      "given": "4 条检查：`{use=\"probe\"}`、`{use=\"probe\"}`、`{use=\"probe\", id=\"x\"}`、`{use=\"probe\"}`；第 1 个答 `fail`，note 是 4999 个汉字 `错` 加一个 `尾`",
      "when": "`check` 一次",
-     "then": "四个 `id` 依次是 `probe`、`probe#2`、`x`、`probe#3`；第 1 条的 note 不超过 500 个字符，并且是原文的开头；它的 `evidence` 里有一条 `File`，`at` 指的文件存在、里面有完整的 5000 个字（末尾是 `尾`）"
-    },
-    {
-     "name": "templates_are_filled_and_bad_args_are_named",
-     "kind": "err",
-     "rule": [
-      "V-2",
-      "V-14"
-     ],
+     "then": "四个 `id` 依次是 `probe`、`probe#2`、`x`、`probe#3`；第 1 条的 note 正好是原文头 500 个字（按字数，不按字节：500 个 `错`）；它的 `evidence` 里有一条 `File`，`at` 指的文件存在、里面有完整的 5000 个字（末尾是 `尾`）"},
+    {"name": "templates_are_filled_and_bad_args_are_named", "kind": "err", "rule": ["V-2", "V-14"],
      "given": "`Subject.state` 是一个只有任务输入 `{\"who\": \"Acme\"}` 的 `RunState`；假验收器 `probe` 的参数格式是 `{text: string, n: integer}`，答 `pass`、把 `text` 原样写进 note。检查 A `{use=\"probe\", text=\"{{inputs.who}}\"}`，检查 B `{use=\"probe\", id=\"b\", n=\"a lot\"}`；tokio 暂停时钟",
      "when": "`check(s, [A, B], ctx)`，时钟不推",
-     "then": "不等 2 秒就返回；A 是 `pass`、note 正好 `Acme`（不是字面的 `{{inputs.who}}`）；B 是 `unknown`，note 以 `the checker itself failed: b: ` 开头并含 `n`；`probe` 一共只被调 1 次（参数错的不调、不重试）；B 坏了不影响 A"
-    },
-    {
-     "name": "check_step_sees_the_step_it_checks",
-     "kind": "ok",
-     "rule": [
-      "V-1"
-     ],
+     "then": "不等 2 秒就返回；A 是 `pass`、note 正好 `Acme`（不是字面的 `{{inputs.who}}`）；B 是 `unknown`，note 以 `the checker itself failed: b: ` 开头并含 `n`；`probe` 一共只被调 1 次（参数错的不调、不重试）；B 坏了不影响 A"},
+    {"name": "check_step_sees_the_step_it_checks", "kind": "ok", "rule": ["V-1"],
      "given": "一个任务的图：`a`（agent）和 `c`（`check`，`of = \"a\"`）；`a` 第 1 次尝试失败、第 2 次交了 `\"v2\"`，`c` 是它自己的第 1 次尝试、第 0 轮；库关掉重开。`r2` 是聊天会话 `c1` 派的，`c1` 自己开过网页；另有一个不相干的聊天 `c9`",
      "when": "`load(core, app, r2, c)`；再 `load(core, app, r2, a)`",
-     "then": "第一次：`output` 是 `\"v2\"`，`path` 是 `a`，`attempt` 是 1、`round` 是 0（用 `check` 步骤自己的，不是 `a` 的 2），`by_check = true`；第二次 `by_check = false`、`attempt` 是 2；两次的 `Subject.sessions` 里都有这个任务的全部会话和 `c1`，没有 `c9`"
-    },
-    {
-     "name": "time_limits_follow_the_layer",
-     "kind": "err",
-     "rule": [
-      "V-10"
-     ],
+     "then": "第一次：`output` 是 `\"v2\"`，`path` 是 `a`，`attempt` 是 1、`round` 是 0（用 `check` 步骤自己的，不是 `a` 的 2），`by_check = true`；第二次 `by_check = false`、`attempt` 是 2；两次的 `Subject.sessions` 里都有这个任务的全部会话和 `c1`，没有 `c9`"},
+    {"name": "time_limits_follow_the_layer", "kind": "err", "rule": ["V-10"],
      "given": "tokio 暂停时钟。四个永远不回的假验收器：`slow_fact`（Fact）、`slow_fact_long`（Fact，参数 `timeout_s = 300`）、`slow_cmd`（Fact，`runs = true`）、`slow_model`（Meaning），各自单独跑一次",
      "when": "每次把时钟推到时限前 1 毫秒看一眼，再推 1 毫秒",
-     "then": "到点前都还没返回；到点返回 `unknown`：`slow_fact` 在 120000 毫秒、note `gave up after 120 s`；`slow_fact_long` 在 300000、`gave up after 300 s`；`slow_cmd` 在 600000、`gave up after 600 s`；`slow_model` 在 300000、`gave up after 300 s`"
-    },
-    {
-     "name": "panic_in_checker_is_unknown",
-     "kind": "err",
-     "rule": [
-      "V-14"
-     ],
+     "then": "到点前都还没返回；到点返回 `unknown`：`slow_fact` 在 120000 毫秒、note `gave up after 120 s`；`slow_fact_long` 在 300000、`gave up after 300 s`；`slow_cmd` 在 600000、`gave up after 600 s`；`slow_model` 在 300000、`gave up after 300 s`"},
+    {"name": "panic_in_checker_is_unknown", "kind": "err", "rule": ["V-14"],
      "given": "`boom`（Fact）每次都 `panic!(\"boom\")`；旁边一条 `ok`（Fact）答 `pass`",
      "when": "`check` 一次",
-     "then": "`check` 返回 `Ok`；`boom` 正好被调 2 次，结论 `unknown`，note 正好 `the checker itself failed: boom`；`ok` 是 `pass`；没有一条写着 `the checker did not finish`"
-    },
-    {
-     "name": "broken_checker_is_tried_again_after_two_seconds",
-     "kind": "err",
-     "rule": [
-      "V-14"
-     ],
+     "then": "`check` 返回 `Ok`；`boom` 正好被调 2 次，结论 `unknown`，note 正好 `the checker itself failed: boom`；`ok` 是 `pass`；没有一条写着 `the checker did not finish`"},
+    {"name": "broken_checker_is_tried_again_after_two_seconds", "kind": "err", "rule": ["V-14"],
      "given": "tokio 暂停时钟。`flaky` 第 1 次返回 `Broken(\"disk gone\")`、第 2 次答 `pass`；另一份 `dead` 两次都返回 `Broken(\"disk gone\")`",
      "when": "分别 `check`，时钟推到 1999 毫秒看调用次数，再推到 2000 毫秒",
-     "then": "1999 毫秒时只调过 1 次、`check` 还没返回；2000 毫秒时调第 2 次；`flaky` 结论 `pass`；`dead` 结论 `unknown`、note `the checker itself failed: disk gone`，没有第 3 次；`check` 都返回 `Ok`"
-    },
-    {
-     "name": "restart_reuses_finished_checks",
-     "kind": "crash",
-     "rule": [
-      "V-11"
-     ],
+     "then": "1999 毫秒时只调过 1 次、`check` 还没返回；2000 毫秒时调第 2 次；`flaky` 结论 `pass`；`dead` 结论 `unknown`、note `the checker itself failed: disk gone`，没有第 3 次；`check` 都返回 `Ok`"},
+    {"name": "restart_reuses_finished_checks", "kind": "crash", "rule": ["V-11"],
      "given": "三条检查：`count`（Fact，记次数，答 `pass`）、`judge_a`（Meaning，经假模型问，答过）、`judge_b`（Meaning，第一次永远不回，第二次答 `pass`）。另备两份现场：①在写 `count` 的结果文件、改名之前断电，目录里只有半截临时文件 `{\"verdict\":\"pa`；②改名以后断电，正式文件完整",
      "when": "`check` 跑到 `judge_a` 做完、`judge_b` 还挂着时把这个 future 和 `Core` 整个丢掉；用同一个数据目录重开，同一个 `Subject` 再 `check`；两份现场各自重开再 `check`",
-     "then": "重开后 `count` 累计仍是 1 次；假模型累计正好收到 1 个请求（`judge_a` 不重问）；`judge_b` 重调一次；三条都是 `pass`；`work/<任务>/verify/` 里正好 3 个 `<16 位小写十六进制>.json`，没有别的文件。现场①：`count` 重跑一次，不报错、不用半截内容；现场②：`count` 不重跑，结论和文件里一样"
-    },
-    {
-     "name": "any_changed_product_is_checked_again",
-     "kind": "ok",
-     "rule": [
-      "V-11"
-     ],
+     "then": "重开后 `count` 累计仍是 1 次；假模型累计正好收到 1 个请求（`judge_a` 不重问）；`judge_b` 重调一次；三条都是 `pass`；`work/<任务>/verify/` 里正好 3 个 `<16 位小写十六进制>.json`，没有别的文件。现场①：`count` 重跑一次，不报错、不用半截内容；现场②：`count` 不重跑，结论和文件里一样"},
+    {"name": "any_changed_product_is_checked_again", "kind": "ok", "rule": ["V-11"],
      "given": "`count`（Fact，记次数，答 `pass`）。同一步、同一轮的六份：①原样 ②只差 `output` ③只差一份交付物的 `sha256` ④只差 `changed` 里 `src/a.rs` 的 `sha256` ⑤和①一样，只有 `ups` 的标题不同 ⑥`Subject` 和①一样，`count` 的参数从 `{n = 1}` 换成 `{n = 2}`（别的都是 `{n = 1}`）",
      "when": "依次各 `check` 一次",
-     "then": "①到④和⑥各跑一次、⑤不跑：`count` 一共 5 次；六次都是 `pass`；`work/<任务>/verify/` 里正好 5 个文件"
-    },
-    {
-     "name": "lost_savepoint_reuses_nothing",
-     "kind": "err",
-     "rule": [
-      "V-11"
-     ],
+     "then": "①到④和⑥各跑一次、⑤不跑：`count` 一共 5 次；六次都是 `pass`；`work/<任务>/verify/` 里正好 5 个文件"},
+    {"name": "lost_savepoint_reuses_nothing", "kind": "err", "rule": ["V-11"],
      "given": "`count`（Fact，记次数，答 `pass`）、`judge`（Meaning，经假模型问，答 `pass`），都是必需项。`Subject` 两份，输出一字不差：甲 `lost = false`，乙 `lost = true`，`changed` 都是空的",
      "when": "甲 `check` 两次；乙 `check` 两次",
-     "then": "甲：`count` 跑 1 次、假模型 1 个请求，返回两条。乙：两次都重跑、重问，`count` 累计 3 次、假模型累计 3 个请求；每次返回三条，多的那条 `id = \"changed\"`、`unknown`、`required = false`、note 正好 `could not tell what changed: the savepoint is gone`，另两条都是 `pass`"
-    },
-    {
-     "name": "model_verdict_survives_a_new_round",
-     "kind": "ok",
-     "rule": [
-      "V-12"
-     ],
+     "then": "甲：`count` 跑 1 次、假模型 1 个请求，返回两条。乙：两次都重跑、重问，`count` 累计 3 次、假模型累计 3 个请求；每次返回三条，多的那条 `id = \"changed\"`、`unknown`、`required = false`、note 正好 `could not tell what changed: the savepoint is gone`，另两条都是 `pass`"},
+    {"name": "model_verdict_survives_a_new_round", "kind": "ok", "rule": ["V-12"],
      "given": "`judge`（Meaning，经假模型问，答 `fail`）；另一条 `judge_open` 同样，参数里带 `open = [\"https://example.test/a\"]`；第 0 轮各问过一次",
      "when": "第 1 轮（`round = 1`）：①输出、交付物、文件和第 0 轮一字不差，再 `check`；②输出多一个字，再 `check`",
-     "then": "①`judge` 不问模型，结论和 note 和第 0 轮一样；`judge_open` 重新问 1 次；②两条都重新问"
-    },
-    {
-     "name": "installed_missing_tool_then_check_again",
-     "kind": "benign",
-     "rule": [
-      "V-81",
-      "V-78"
-     ],
+     "then": "①`judge` 不问模型，结论和 note 和第 0 轮一样；`judge_open` 重新问 1 次；②两条都重新问"},
+    {"name": "installed_missing_tool_then_check_again", "kind": "benign", "rule": ["V-81", "V-78"],
      "given": "第 0 轮四条：`need`（Fact，机器上有标记文件才 `pass`，没有就 `unknown` 加 `Lack program:soffice`）、`cheap`（Fact，记次数，`pass`）、`judge`（Meaning，经假模型问，`pass`）、`look`（Meaning，经假模型问，第一次答不出、是 `unknown`，第二次 `pass`）",
      "when": "第 0 轮 `check` 两次；放上标记文件；输出不变，`round = 1` 再 `check`",
-     "then": "第 0 轮 `need`、`look` 是 `unknown`，第二次 `check` 不再问模型（同一轮里 `unknown` 照用）；第 1 轮 `need` 是 `pass`；`cheap` 累计跑 2 次；`look` 是 `pass`；假模型累计正好 3 个请求：`judge` 1 个（`pass` 按钥匙复用），`look` 2 个（上一轮的 `unknown` 不沿用）"
-    },
-    {
-     "name": "cancel_kills_command",
-     "kind": "crash",
-     "rule": [
-      "V-13",
-      "V-11"
-     ],
+     "then": "第 0 轮 `need`、`look` 是 `unknown`，第二次 `check` 不再问模型（同一轮里 `unknown` 照用）；第 1 轮 `need` 是 `pass`；`cheap` 累计跑 2 次；`look` 是 `pass`；假模型累计正好 3 个请求：`judge` 1 个（`pass` 按钥匙复用），`look` 2 个（上一轮的 `unknown` 不沿用）"},
+    {"name": "cancel_kills_command", "kind": "crash", "rule": ["V-13", "V-11"],
      "given": "`ctx.env` 是 `MemEnv`，脚本是一条 `UntilCancelled`（返回 `cancelled = true`）；假验收器 `runs = true`，用 `ctx.env.exec` 带 `ctx.cancel` 起这条命令；另一份换成用 `ask_model` 问的验收器，假模型答 `UntilCancelled`",
      "when": "`check` 起来以后取消 `ctx.cancel`",
-     "then": "两份都返回 `Err(VerifyError::Canceled)`；命令那份 `exec` 收到过取消、只起过 1 次，模型那份请求收到取消；没有返回任何 `CheckResult`；`work/<任务>/verify/` 里没有这一条的结果文件"
-    },
-    {
-     "name": "stopped_overnight_is_not_unknown",
-     "kind": "crash",
-     "rule": [
-      "V-14",
-      "V-82"
-     ],
+     "then": "两份都返回 `Err(VerifyError::Canceled)`；命令那份 `exec` 收到过取消、只起过 1 次，模型那份请求收到取消；没有返回任何 `CheckResult`；`work/<任务>/verify/` 里没有这一条的结果文件"},
+    {"name": "stopped_overnight_is_not_unknown", "kind": "crash", "rule": ["V-14", "V-82"],
      "given": "`stop::active` 换成答“全停着”的假函数（真的读 `stops.json` 在 P15-L12）；`judge`（Meaning）用 `ask_model` 问假模型",
      "when": "时钟 22:00 调 `check`；进程重开；次日 07:00 再调；然后让它改答“没停”，再调",
-     "then": "前两次都返回 `Err(VerifyError::Later { .. })`，没有任何结论（没有 `unknown`、没有 `fail`），假模型 0 请求；解除后返回 `pass`"
-    },
-    {
-     "name": "no_money_waits_not_fails",
-     "kind": "benign",
-     "rule": [
-      "V-14",
-      "V-82"
-     ],
+     "then": "前两次都返回 `Err(VerifyError::Later { .. })`，没有任何结论（没有 `unknown`、没有 `fail`），假模型 0 请求；解除后返回 `pass`"},
+    {"name": "no_money_waits_not_fails", "kind": "benign", "rule": ["V-14", "V-82"],
      "given": "任务上限 1.00 美元，已花 0.20，别的步骤预留着 0.80（`left` = 0）；一条必需检查，它用 `ask_model` 问模型",
      "when": "`check`；另一个步骤结束、预留退回后再 `check`",
-     "then": "第一次返回 `Err(VerifyError::Later { .. })`，没有 `fail`、没有 `unknown`，假模型 0 请求；第二次假模型收到 1 个请求，结论 `pass`"
-    },
-    {
-     "name": "check_short_of_money_asks_for_money_not_review",
-     "kind": "benign",
-     "rule": [
-      "V-14",
-      "V-82"
-     ],
+     "then": "第一次返回 `Err(VerifyError::Later { .. })`，没有 `fail`、没有 `unknown`，假模型 0 请求；第二次假模型收到 1 个请求，结论 `pass`"},
+    {"name": "check_short_of_money_asks_for_money_not_review", "kind": "benign", "rule": ["V-14", "V-82"],
      "given": "任务上限 1.00 美元，已花 1.00；两个步骤各有一条要问模型的必需检查",
      "when": "两步的 `check` 同一刻调；隔 1 分钟再各调一次",
-     "then": "四次都是 `Err(Later)`；`asks` 里开着的正好 1 行，`kind = budget`、`key` 以 `budget:` 开头；没有 `kind = review` 的行"
-    },
-    {
-     "name": "ask_model_turns_trouble_into_later",
-     "kind": "err",
-     "rule": [
-      "V-82",
-      "V-14"
-     ],
+     "then": "四次都是 `Err(Later)`；`asks` 里开着的正好 1 行，`kind = budget`、`key` 以 `budget:` 开头；没有 `kind = review` 的行"},
+    {"name": "ask_model_turns_trouble_into_later", "kind": "err", "rule": ["V-82", "V-14"],
      "given": "假验收器只调一次 `ask_model`，错误原样往外传。五份：①假模型答 `ok`、用量 1200 微美元；②`stop::active` 换成答“全停着”的假函数；③`route::room` 换成答 `until_ms` 是 22:05、`why = \"rate_limited\"` 的假函数；④问到一半取消 `ctx.cancel`；⑤服务器两次都回 400 `bad request`",
      "when": "22:00 各 `check` 一次",
-     "then": "①`pass`，账本多 1 行 1200 微美元、记在 `ctx.payer` 名下；②`Err(Later)`；③`Err(Later { until_ms: 22:05 })`；④`Err(Canceled)`；⑤`Ok`，这一条 `unknown`，note 以 `the checker itself failed: ` 开头、含 `bad request`；②③没有请求发出去"
-    },
-    {
-     "name": "unbuilt_checker_says_so",
-     "kind": "ok",
-     "rule": [
-      "V-84"
-     ],
+     "then": "①`pass`，账本多 1 行 1200 微美元、记在 `ctx.payer` 名下；②`Err(Later)`；③`Err(Later { until_ms: 22:05 })`；④`Err(Canceled)`；⑤`Ok`，这一条 `unknown`，note 以 `the checker itself failed: ` 开头、含 `bad request`；②③没有请求发出去"},
+    {"name": "unbuilt_checker_says_so", "kind": "ok", "rule": ["V-84"],
      "given": "测试用的总表里有一行 `later_one`，用 `verify::not_yet` 造：`READY` 是 `false`，`About` 里 `model = true`",
      "when": "`names(&core.doors, app)`；`needs_model(&core.doors, app, [{use=\"later_one\"}])`；`check` 它",
-     "then": "`names` 里有 `later_one`；`needs_model` 是 `true`；`check` 返回 `unknown`、note 正好 `later_one is not built yet`，假模型 0 请求"
-    },
-    {
-     "name": "unknown_note_does_not_stop",
-     "kind": "benign",
-     "rule": [
-      "V-7",
-      "V-8"
-     ],
-     "given": "两条检查，都用假验收器 `tool_gone`（答 `unknown`）：A 不写 `if_unknown`，B `if_unknown = \"note\"`；另有 C `if_unknown = \"note\"`，它的验收器答 `fail`",
+     "then": "`names` 里有 `later_one`；`needs_model` 是 `true`；`check` 返回 `unknown`、note 正好 `later_one is not built yet`，假模型 0 请求"},
+    {"name": "unknown_note_does_not_stop", "kind": "benign", "rule": ["V-7", "V-8"],
+     "given": "两条检查，都用假验收器 `tool_gone`（答 `unknown`）：A 不写 `if_unknown`，B `if_unknown = \"note\"`；另有 C `if_unknown = \"note\"`，它的验收器答 `fail`；D 图里没写 `if_unknown`，它的验收器自己交回 `unknown`、`required = false`",
      "when": "`check` 一次",
-     "then": "A：`unknown`、`required = true`；B：`unknown`、`required = false`；C：`fail`、`required = true`（`if_unknown` 不影响 `fail`）"
-    },
-    {
-     "name": "note_only_lasts_until_task_ends",
-     "kind": "benign",
-     "rule": [
-      "V-78"
-     ],
+     "then": "A：`unknown`、`required = true`；B：`unknown`、`required = false`；C：`fail`、`required = true`（`if_unknown` 不影响 `fail`）；D：`unknown`、`required` 还是 `false`：验收器自己说不必需的，`check` 不改成必需"},
+    {"name": "note_only_lasts_until_task_ends", "kind": "benign", "rule": ["V-78"],
      "given": "假验收器 `need_docs`（答 `unknown`，`evidence` 带 `Lack pack:docs`）和 `need_soffice`（带 `Lack program:soffice`），都是必需项。`r1` 的一步停在 `need_docs` 上，键 `lack:r1:pack:docs` 的待办由用户答了 `note_only`。`r1` 有子任务 `r2`；另有新任务 `r3`",
      "when": "`r1`、`r2`、`r3` 各有一步带 `need_docs`，`load` 后 `check`；`r1` 再有一步带 `need_soffice`",
-     "then": "`r1`、`r2` 的 `Subject.waived` 含 `pack:docs`，结果 `unknown`、`required = false`、note 照旧说明没查；`r3` 的是 `required = true`（又会问）；缺 `program:soffice` 的那条仍是 `required = true`"
-    },
-    {
-     "name": "lack_is_given_only_when_every_blocker_is_a_lack",
-     "kind": "ok",
-     "rule": [
-      "V-78"
-     ],
+     "then": "`r1`、`r2` 的 `Subject.waived` 含 `pack:docs`，结果 `unknown`、`required = false`、note 照旧说明没查；`r3` 的是 `required = true`（又会问）；缺 `program:soffice` 的那条仍是 `required = true`"},
+    {"name": "lack_is_given_only_when_every_blocker_is_a_lack", "kind": "ok", "rule": ["V-78"],
      "given": "三步各记下一次 `judged`：①必需项两条 `unknown`，缺 `program:soffice` 和 `conn:gmail`，另有一条不必需、不带 `Lack` 的 `unknown`；②必需项两条 `unknown`，一条缺 `net`，另一条 `gave up after 120 s`（没有 `Lack`）；③两条缺的都是 `program:soffice`",
      "when": "三步各 `ask_body`",
-     "then": "①`lack = Some(\"conn:gmail,program:soffice\")`（排好序、逗号连，不必需的不算）；②`lack = None`；③`Some(\"program:soffice\")`"
-    },
-    {
-     "name": "bad_key_is_told_not_waited_for",
-     "kind": "err",
-     "rule": [
-      "V-82",
-      "V-14"
-     ],
+     "then": "①`lack = Some(\"conn:gmail,program:soffice\")`（排好序、逗号连，不必需的不算）；②`lack = None`；③`Some(\"program:soffice\")`"},
+    {"name": "bad_key_is_told_not_waited_for", "kind": "err", "rule": ["V-82", "V-14"],
      "given": "tokio 暂停时钟；必需的 `judge`（Meaning）用 `ask_model` 问模型；`route::room` 换成答 `why = \"auth\"`、`until_ms` 是 60 秒后的假函数；假模型回 `Auth` 错误",
      "when": "`check` 一次",
-     "then": "返回 `Ok`，不是 `Err(Later)`；`judge` 是 `unknown`，note 以 `the checker itself failed: ` 开头；步骤会停下来问你，不会一直空等"
-    },
-    {
-     "name": "later_layers_see_what_programs_decided",
-     "kind": "ok",
-     "rule": [
-      "V-6"
-     ],
+     "then": "返回 `Ok`，不是 `Err(Later)`；`judge` 是 `unknown`，note 以 `the checker itself failed: ` 开头；步骤会停下来问你，不会一直空等"},
+    {"name": "later_layers_see_what_programs_decided", "kind": "ok", "rule": ["V-6"],
      "given": "`unit`（Fact）答 `pass`、`lint`（Fact，不必需）答 `fail`；`judge`（Meaning，不问模型）把收到的 `Subject.so_far` 原样记下；`f2`（Fact）也记",
      "when": "`check` 按 `[judge, unit, lint, f2]` 一次",
-     "then": "`judge` 收到的 `so_far` 正好三条：`unit` 是 `pass`、`lint` 是 `fail`、`f2`，次序照 `checks`；`f2` 收到的是空表；结果文件的钥匙不因为 `so_far` 变"
-    },
-    {
-     "name": "checker_that_says_it_needs_longer_gets_it",
-     "kind": "benign",
-     "rule": [
-      "V-10"
-     ],
+     "then": "`judge` 收到的 `so_far` 正好三条：`unit` 是 `pass`、`lint` 是 `fail`、`f2`，次序照 `checks`；`f2` 收到的是空表；结果文件的钥匙不因为 `so_far` 变"},
+    {"name": "checker_that_says_it_needs_longer_gets_it", "kind": "benign", "rule": ["V-10"],
      "given": "tokio 暂停时钟；假验收器 `slow`（Fact）`about()` 答 `limit_s = 330`，在第 300 秒答 `pass`；另一份永远不回",
      "when": "各 `check` 一次",
-     "then": "第一份 `pass`；第二份到 330000 毫秒才返回 `unknown`，note 正好 `gave up after 330 s`"
-    }
-   ],
+     "then": "第一份 `pass`；第二份到 330000 毫秒才返回 `unknown`，note 正好 `gave up after 330 s`"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_check:: crash_verify::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_check:: crash_verify::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "model_pass_cannot_hide_program_fail",
-    "auto_with_nothing_to_see_passes",
-    "installed_missing_tool_then_check_again",
-    "no_money_waits_not_fails",
-    "check_short_of_money_asks_for_money_not_review",
-    "unknown_note_does_not_stop",
-    "note_only_lasts_until_task_ends",
-    "checker_that_says_it_needs_longer_gets_it"
-   ],
-   "evidence": [
-    "断电重开那条用例跑完，贴出 `work/<任务>/verify/` 的文件清单和每个验收器被调的次数"
-   ],
+   "os": ["linux", "macos", "windows"],
+   "benign": ["model_pass_cannot_hide_program_fail", "auto_with_nothing_to_see_passes", "installed_missing_tool_then_check_again", "no_money_waits_not_fails", "check_short_of_money_asks_for_money_not_review", "unknown_note_does_not_stop", "note_only_lasts_until_task_ends", "checker_that_says_it_needs_longer_gets_it"],
+   "evidence": ["断电重开那条用例跑完，贴出 `work/<任务>/verify/` 的文件清单和每个验收器被调的次数"],
    "notes": "测试用的假验收器按层、按 `runs` 造，直接放进 `core.doors.verifiers`（`Table::add`，登记口 P15-R37 在后面）；`About`、`CheckResult`、`Subject` 从 `Default::default()` 改起；自带的验收器这张卡一个也不用。`Subject` 里的交付物、改过的文件由测试直接填。并发、时限用暂停时钟和信号，不用 `sleep`。结果文件先写临时名再改名。 真的冷却在 P15-M04、M08，这里把 `route::room` 换成假的。",
-   "how": {
-    "say": "谁要验收都调同一个函数：便宜的先查，毛病一次列全；断电、换轮不重复花钱，查不了会说清而不是当成过。",
+   "how": {"say": "谁要验收都调同一个函数：便宜的先查，毛病一次列全；断电、换轮不重复花钱，查不了会说清而不是当成过。",
     "use": [
-     {
-      "card": "P15-L05",
-      "name": "one_shot",
-      "for": "验收问模型的钱走它记账"
-     },
-     {
-      "card": "P15-L06",
-      "name": "short",
-      "for": "钱不够时建一条加预算的待办，同一账户只有一条"
-     },
-     {
-      "card": "P15-L07",
-      "name": "waived",
-      "for": "你答过“不用再问”的那几样"
-     },
-     {
-      "card": "P15-F04",
-      "name": "render",
-      "for": "参数里的 `{{…}}` 换成真值"
-     },
-     {
-      "card": "P15-F05",
-      "name": "validate",
-      "for": "参数合不合 `about().args` 的格式"
-     },
-     {
-      "old": "crates/agent-runtime/src/os.rs",
-      "name": "rename_replace",
-      "for": "结果文件用建在它上面的 `replace_file` 写"
-     }
-    ],
+     {"card": "P15-L05", "name": "one_shot", "for": "验收问模型的钱走它记账"},
+     {"card": "P15-L06", "name": "short", "for": "钱不够时建一条加预算的待办，同一账户只有一条"},
+     {"card": "P15-L07", "name": "waived", "for": "你答过“不用再问”的那几样"},
+     {"card": "P15-F04", "name": "render", "for": "参数里的 `{{…}}` 换成真值"},
+     {"card": "P15-F05", "name": "validate", "for": "参数合不合 `about().args` 的格式"},
+     {"old": "crates/agent-runtime/src/os.rs", "name": "rename_replace", "for": "结果文件用建在它上面的 `replace_file` 写"}],
     "change": [],
     "write": [
-     {
-      "file": "crates/agent-runner/src/verify/mod.rs",
-      "what": "`load check ask_model names needs_model last ask_body builtin`，分层调度、时限、重试一次，约 420 行"
-     },
-     {
-      "file": "crates/agent-runner/src/verify/keep.rs",
-      "what": "算钥匙、读写结果文件，约 110 行"
-     }
-    ],
+     {"file": "crates/agent-runner/src/verify/mod.rs", "what": "`load check ask_model names needs_model last ask_body builtin`，分层调度、时限、重试一次，约 420 行"},
+     {"file": "crates/agent-runner/src/verify/keep.rs", "what": "算钥匙、读写结果文件，约 110 行"}],
     "steps": [
-     {
-      "do": "`mod.rs` 的 `check` 先做准备：补 `id`（重名的第二个起加 `#2`），`auto` 换成 `files::given` 给的（骨架里是空表），换模板、查参数格式，错的直接记 `unknown`；长 `note` 截到 500 字，全文另存成文件。`names`、`needs_model` 查登记表",
-      "green": [
-       "ids_follow_use_and_long_notes_are_filed",
-       "templates_are_filled_and_bad_args_are_named",
-       "auto_takes_its_list_from_the_files",
-       "auto_with_nothing_to_see_passes",
-       "unbuilt_checker_says_so"
-      ]
-     },
-     {
-      "do": "分层跑：格式、事实、证据里不跑命令的先，同层最多 4 个一起；跑命令的随后一次一个；再模型、人。前三层有必需的没过，后两层不调，写 `not run: <checks 里第一条没过的> already failed`。`so_far` 在这时填。返回照 `checks` 的次序",
-      "green": [
-       "cheap_layers_first",
-       "all_cheap_failures_listed_at_once",
-       "same_layer_runs_four_at_once",
-       "model_not_called_after_fail",
-       "model_pass_cannot_hide_program_fail",
-       "later_layers_see_what_programs_decided"
-      ]
-     },
-     {
-      "do": "每一条外面包三样：时限（前三层 120 秒、命令 600、模型 300，`limit_s`、`timeout_s` 能改）；`catch_unwind`；坏了过 2000 毫秒再试一次，还坏就是 `unknown`。取消、`Later` 直接往外交",
-      "green": [
-       "time_limits_follow_the_layer",
-       "checker_that_says_it_needs_longer_gets_it",
-       "panic_in_checker_is_unknown",
-       "broken_checker_is_tried_again_after_two_seconds",
-       "cancel_kills_command"
-      ]
-     },
-     {
-      "do": "`load`：从库里折出任务，填输出、尝试、轮号，`sessions` 带上 `chat_session`；`check` 步骤的看 `of` 那一步，轮号用自己的；末尾调还是空的 `files::fill`。`unknown` 时：`if_unknown = note` 的、缺的那样在 `waived` 里的，`required` 改成假",
-      "green": [
-       "check_step_sees_the_step_it_checks",
-       "unknown_note_does_not_stop",
-       "note_only_lasts_until_task_ends"
-      ]
-     },
-     {
-      "do": "`keep.rs`：钥匙 = 验收项、参数、输出、交付物、改过的文件一起的 sha256 前 16 位；前三层和带 `open` 的再加尝试号、轮号。有文件直接用；`unknown` 只在同一轮用；`lost` 是真就都不用，另加一条 `changed`",
-      "green": [
-       "any_changed_product_is_checked_again",
-       "lost_savepoint_reuses_nothing",
-       "model_verdict_survives_a_new_round",
-       "installed_missing_tool_then_check_again",
-       "restart_reuses_finished_checks"
-      ]
-     },
-     {
-      "do": "`ask_model`：总停 → `Later`；`route::room` 的 `why` 是限速、过载、断线、限额 → `Later` 带时刻；`auth`、`billing` 照问；钱不够先 `budget::short` 再 `Later`；取消照传；别的错 → `Broken`",
-      "green": [
-       "ask_model_turns_trouble_into_later",
-       "stopped_overnight_is_not_unknown",
-       "no_money_waits_not_fails",
-       "check_short_of_money_asks_for_money_not_review",
-       "bad_key_is_told_not_waited_for"
-      ]
-     },
-     {
-      "do": "`ask_body`：读最近一次 `judged`；必需的 `unknown` 条条都带 `Lack`，才把缺的排好序、去重、逗号连成 `lack`，有一条不带就是空",
-      "green": [
-       "lack_is_given_only_when_every_blocker_is_a_lack"
-      ]
-     }
-    ],
-    "red": "`ids_follow_use_and_long_notes_are_filed` 先红：骨架放的 `check` 回空表，一条结论都没有。"
-   }
-  },
-  {
-   "id": "P15-V18",
+     {"do": "`mod.rs` 的 `check` 先做准备：补 `id`（重名的第二个起加 `#2`），`auto` 换成 `files::given` 给的（骨架里是空表），换模板、查参数格式，错的直接记 `unknown`；长 `note` 截到头 500 个字，全文另存成文件。`names`、`needs_model` 查登记表", "green": ["ids_follow_use_and_long_notes_are_filed", "templates_are_filled_and_bad_args_are_named", "auto_takes_its_list_from_the_files", "auto_with_nothing_to_see_passes", "unbuilt_checker_says_so"]},
+     {"do": "分层跑：格式、事实、证据里不跑命令的先，同层最多 4 个一起；跑命令的随后一次一个；再模型、人。前三层有必需的没过，后两层不调，写 `not run: <checks 里第一条没过的> already failed`。`so_far` 在这时填。返回照 `checks` 的次序", "green": ["cheap_layers_first", "all_cheap_failures_listed_at_once", "same_layer_runs_four_at_once", "model_not_called_after_fail", "model_pass_cannot_hide_program_fail", "later_layers_see_what_programs_decided"]},
+     {"do": "每一条外面包三样：时限（前三层 120 秒、命令 600、模型 300，`limit_s`、`timeout_s` 能改）；`catch_unwind`；坏了过 2000 毫秒再试一次，还坏就是 `unknown`。取消、`Later` 直接往外交", "green": ["time_limits_follow_the_layer", "checker_that_says_it_needs_longer_gets_it", "panic_in_checker_is_unknown", "broken_checker_is_tried_again_after_two_seconds", "cancel_kills_command"]},
+     {"do": "`load`：从库里折出任务，填输出、尝试、轮号，`sessions` 带上 `chat_session`；`check` 步骤的看 `of` 那一步，轮号用自己的；末尾调还是空的 `files::fill`。`unknown` 时：`if_unknown = note` 的、缺的那样在 `waived` 里的，`required` 改成假", "green": ["check_step_sees_the_step_it_checks", "unknown_note_does_not_stop", "note_only_lasts_until_task_ends"]},
+     {"do": "`keep.rs`：钥匙 = 验收项、参数、输出、交付物、改过的文件一起的 sha256 前 16 位；前三层和带 `open` 的再加尝试号、轮号。有文件直接用；`unknown` 只在同一轮用；`lost` 是真就都不用，另加一条 `changed`", "green": ["any_changed_product_is_checked_again", "lost_savepoint_reuses_nothing", "model_verdict_survives_a_new_round", "installed_missing_tool_then_check_again", "restart_reuses_finished_checks"]},
+     {"do": "`ask_model`：总停 → `Later`；`route::room` 的 `why` 是限速、过载、断线、限额 → `Later` 带时刻；`auth`、`billing` 照问；钱不够先 `budget::short` 再 `Later`；取消照传；别的错 → `Broken`", "green": ["ask_model_turns_trouble_into_later", "stopped_overnight_is_not_unknown", "no_money_waits_not_fails", "check_short_of_money_asks_for_money_not_review", "bad_key_is_told_not_waited_for"]},
+     {"do": "`ask_body`：读最近一次 `judged`；必需的 `unknown` 条条都带 `Lack`，才把缺的排好序、去重、逗号连成 `lack`，有一条不带就是空", "green": ["lack_is_given_only_when_every_blocker_is_a_lack"]}],
+    "red": "`ids_follow_use_and_long_notes_are_filed` 先红：骨架放的 `check` 回空表，一条结论都没有。"},
+   "because": {"P15-R01": "check_step_sees_the_step_it_checks、restart_reuses_finished_checks：load 从真的库里读任务，写线程和 Reader 都在 R01"}},
+  {"id": "P15-V18",
    "title": "文件、提到的词、空结果，和改了哪些文件",
    "stage": "1",
    "tier": "normal",
    "size": "M",
    "what": "V-16a 里当场看的那一样、V-25 到 V-27、V-80；V-90 的批 1（`files::given`）；V-11 里改过的文件的哈希（`files::fill`）；has_output、file、mentions；导出 file_ok 给 deliver 用；V-11 的钥匙里算上参数点名的文件",
-   "owns": [
-    "crates/agent-runner/src/verify/files.rs"
-   ],
-   "edits": [
-    "crates/agent-runner/src/verify/keep.rs"
-   ],
-   "tests": [
-    "crates/agent-runner/tests/verify/verify_files.rs"
-   ],
-   "after": [
-    "P15-L07",
-    "P15-L13",
-    "P15-P08",
-    "P15-P09",
-    "P15-V01"
-   ],
-   "covers": [
-    "ART-03",
-    "ART-07"
-   ],
-   "read": [
-    "verify-4-2",
-    "verify-4-1",
-    "verify-1-1",
-    "verify-1-3",
-    "act-8-4"
-   ],
+   "owns": ["crates/agent-runner/src/verify/files.rs"],
+   "edits": ["crates/agent-runner/src/verify/keep.rs"],
+   "tests": ["crates/agent-runner/tests/verify/verify_files.rs"],
+   "after": ["P15-L07", "P15-L13", "P15-P08", "P15-P09", "P15-V01"],
+   "covers": ["ART-03", "ART-07"],
+   "read": ["verify-4-2", "verify-4-1", "verify-1-1", "verify-1-3", "act-8-4"],
    "cases": [
-    {
-     "name": "truncated_pdf_fails",
-     "kind": "err",
-     "rule": [
-      "V-26",
-      "V-25",
-      "V-16a"
-     ],
-     "given": "工作目录里 `report.pdf`：以 `%PDF-1.7` 开头、长 4096 字节，末 1024 字节里没有 `%%EOF`；另一份 `good.pdf` 末尾有 `%%EOF`",
+    {"name": "truncated_pdf_fails", "kind": "err", "rule": ["V-26", "V-25", "V-16a"],
+     "given": "工作目录里 `report.pdf`：以 `%PDF-1.7` 开头、长 4096 字节，第 2000 字节处有一个 `%%EOF`，末 1024 字节里没有；另一份 `good.pdf` 末尾有 `%%EOF`",
      "when": "`check` `{use=\"file\", path=\"report.pdf\"}` 和 `path=\"good.pdf\"`；`file_ok` 两个都调",
-     "then": "前者 `fail`、note 正好 `report.pdf: truncated, no %%EOF at the end`，`file_ok` 返回 `Some`，文字含 `truncated, no %%EOF at the end`；后者 `pass`，`file_ok` 返回 `None`"
-    },
-    {
-     "name": "broken_files_are_named_and_good_ones_pass",
-     "kind": "ok",
-     "rule": [
-      "V-26",
-      "V-16a"
-     ],
+     "then": "前者 `fail`、note 正好 `report.pdf: truncated, no %%EOF at the end`，`file_ok` 返回 `Some`，文字含 `truncated, no %%EOF at the end`；后者 `pass`，`file_ok` 返回 `None`"},
+    {"name": "broken_files_are_named_and_good_ones_pass", "kind": "ok", "rule": ["V-26", "V-16a"],
      "given": "工作目录里各一对坏和好：内容是 HTML 的 `a.pdf`；缺结尾标记的 `b.xlsx`（好的是完整 zip）；`c.json` = `{\"x\":`；`d.csv` 第 3 行 2 列、第 1 行 3 列（好的那份有带引号、引号里含逗号和换行的格子）；只有 8 字节文件头的 `e.png`；0 字节的 `f.txt`；认不出的 `g.psd`（10 字节）",
      "when": "逐个 `check {use=\"file\", path=…}` 和 `file_ok(path, None)`；`g.psd` 再带 `min_bytes = 100` 查一次",
-     "then": "`a.pdf` 的 note 和 `file_ok` 都正好是 `expected pdf, the bytes look like html`；`b.xlsx` `c.json` `e.png` `f.txt` 是 `fail`、note 以文件名加 `: ` 开头；`d.csv` 坏的是 `d.csv: row 3 has 2 columns, row 1 has 3`；好的那几份全 `pass`、`file_ok` 返回 `None`；`g.psd` 只查大小，`pass`，带 `min_bytes = 100` 那次是 `fail`"
-    },
-    {
-     "name": "delivered_copy_is_checked_not_the_workspace",
-     "kind": "ok",
-     "rule": [
-      "V-25"
-     ],
+     "then": "`a.pdf` 的 note 和 `file_ok` 都正好是 `expected pdf, the bytes look like html`；`b.xlsx` `c.json` `e.png` `f.txt` 是 `fail`、note 以文件名加 `: ` 开头；`d.csv` 坏的是 `d.csv: row 3 has 2 columns, row 1 has 3`；好的那几份全 `pass`、`file_ok` 返回 `None`；`g.psd` 只查大小，`pass`，带 `min_bytes = 100` 那次是 `fail`"},
+    {"name": "delivered_copy_is_checked_not_the_workspace", "kind": "ok", "rule": ["V-25"],
      "given": "这一步交付过 `notes.txt`，存档那份（`artifacts/<任务>/<sha256>`，内容 `final`）在 `Subject.artifacts` 里；之后工作目录里的 `notes.txt` 被清成 0 字节；`extra.txt` 没交付、只在工作目录里；另一条查 `missing.txt`，两处都没有",
      "when": "三条 `{use=\"file\", name=…}` / `path=…` 一起 `check`",
-     "then": "`notes.txt` 是 `pass`，`evidence` 里那条的 `sha256` 是 `final` 的哈希；`extra.txt` 是 `pass`（按路径找到）；`missing.txt: not delivered`"
-    },
-    {
-     "name": "claimed_file_that_is_not_there_fails",
-     "kind": "err",
-     "rule": [
-      "V-1",
-      "V-25"
-     ],
+     "then": "`notes.txt` 是 `pass`，`evidence` 里那条的 `sha256` 是 `final` 的哈希；`extra.txt` 是 `pass`（按路径找到）；`missing.txt: not delivered`"},
+    {"name": "claimed_file_that_is_not_there_fails", "kind": "err", "rule": ["V-1", "V-25"],
      "given": "任务 `r1` 的步骤 `a` 经 `apply` 走到 `checking`；它交结果时 `evidence` 里写了 `file:report.pdf`；工作目录里没有这个文件，也没有交付物",
      "when": "`load(core, app, r1, a)` 后 `check(&s, [{use=\"file\", path=\"report.pdf\"}], ctx)`",
-     "then": "`fail`、note 正好 `report.pdf: not delivered`"
-    },
-    {
-     "name": "file_without_a_name_needs_a_delivery",
-     "kind": "err",
-     "rule": [
-      "V-25"
-     ],
+     "then": "`fail`、note 正好 `report.pdf: not delivered`"},
+    {"name": "file_without_a_name_needs_a_delivery", "kind": "err", "rule": ["V-25"],
      "given": "检查只写 `{use=\"file\"}`。三份：①这一步什么都没交付；②交付了一份好的 `a.txt`；③交付了好的 `a.txt` 和截断的 `report.pdf`",
      "when": "各 `check` 一次",
-     "then": "①`fail`、note 正好 `nothing was delivered`；②`pass`；③`fail`、note 正好 `report.pdf: truncated, no %%EOF at the end`（全部交付物都看）"
-    },
-    {
-     "name": "delivered_files_are_checked_without_being_asked",
-     "kind": "err",
-     "rule": [
-      "V-90",
-      "V-26"
-     ],
+     "then": "①`fail`、note 正好 `nothing was delivered`；②`pass`；③`fail`、note 正好 `report.pdf: truncated, no %%EOF at the end`（全部交付物都看）"},
+    {"name": "delivered_files_are_checked_without_being_asked", "kind": "err", "rule": ["V-90", "V-26"],
      "given": "一步交付了截断的 `report.pdf` 和好的 `a.txt`；另一步什么都没交付；图里两步都只写了 `checks = [{use=\"auto\"}]`",
      "when": "各 `load` 后 `check`；第一步的结果再 `apply(Judge)`",
-     "then": "第一步有两条 `file`，都是 `required = true`：`report.pdf` 那条是 `fail`、note 正好 `report.pdf: truncated, no %%EOF at the end`，`a.txt` 那条 `pass`；这一步退回同一个会话返工，那句话在退回的说明里。第二步没有结果，算过；假模型 0 请求"
-    },
-    {
-     "name": "tables_and_documents_ask_their_pack_once_it_exists",
-     "kind": "ok",
-     "rule": [
-      "V-90"
-     ],
+     "then": "第一步有两条 `file`，都是 `required = true`：`report.pdf` 那条是 `fail`、note 正好 `report.pdf: truncated, no %%EOF at the end`，`a.txt` 那条 `pass`；这一步退回同一个会话返工，那句话在退回的说明里。第二步没有结果，算过；假模型 0 请求"},
+    {"name": "tables_and_documents_ask_their_pack_once_it_exists", "kind": "ok", "rule": ["V-90"],
      "given": "交付了 `a.xlsx`、`b.docx`、`c.md`；`packs` 分别是空的、`[\"data\"]`、`[\"data\", \"docs\"]`",
      "when": "各 `files::given(s, packs)`",
-     "then": "第一次正好三条 `file`；第二次多一条 `workbook_ok`，紧跟在 `a.xlsx` 的 `file` 后面；第三次再多一条 `doc_ok`，跟在 `b.docx` 的后面；全部 `if_unknown = \"note\"`；`c.md` 始终只有 `file`"
-    },
-    {
-     "name": "empty_results_fail_and_short_ones_pass",
-     "kind": "benign",
-     "rule": [
-      "V-7"
-     ],
-     "given": "`has_output`（默认 `min_chars = 1`）分别配输出 `\"\"`、`[]`、`{}`、`\"0\"`、`false`；另一条 `min_chars = 10`，输出分别是 `\"short\"` 和 `\"long enough\"`",
+     "then": "第一次正好三条 `file`；第二次多一条 `workbook_ok`，紧跟在 `a.xlsx` 的 `file` 后面；第三次再多一条 `doc_ok`，跟在 `b.docx` 的后面；全部 `if_unknown = \"note\"`；`c.md` 始终只有 `file`"},
+    {"name": "empty_results_fail_and_short_ones_pass", "kind": "benign", "rule": ["V-7"],
+     "given": "`has_output`（默认 `min_chars = 1`）分别配输出 `\"\"`、`[]`、`{}`、`\"0\"`、`false`；另一条 `min_chars = 10`，输出分别是 `\"short\"`、`\"四个汉字\"`（12 个字节）、`\"1234567890\"` 和 `\"long enough\"`",
      "when": "逐个 `check`",
-     "then": "前三个是 `fail`、note 正好 `the result is empty`；`\"0\"` 和 `false` 是 `pass`；`min_chars = 10` 时 `\"short\"` 是 `fail`、note 也是 `the result is empty`，`\"long enough\"` 是 `pass`"
-    },
-    {
-     "name": "missing_section_named",
-     "kind": "err",
-     "rule": [
-      "V-80",
-      "V-7"
-     ],
+     "then": "前三个是 `fail`、note 正好 `the result is empty`；`\"0\"` 和 `false` 是 `pass`；`min_chars = 10` 时 `\"short\"`、`\"四个汉字\"` 是 `fail`（数的是字，不是字节）、note 也是 `the result is empty`，正好 10 个字的和 `\"long enough\"` 是 `pass`"},
+    {"name": "missing_section_named", "kind": "err", "rule": ["V-80", "V-7"],
      "given": "答复是 `## Changed` 一节；交付物 `r.md` 里有 `## Next`；检查 `{use=\"mentions\", all=[\"Changed\", \"Unchanged\", \"Next\", \"Gaps\"]}`",
      "when": "`check` 一次",
-     "then": "`fail`，note 正好 `the result never mentions: Unchanged, Gaps`（一次列全；`Next` 在交付物里也算提到）；假模型 0 请求"
-    },
-    {
-     "name": "mentions_accepts_any_spelling",
-     "kind": "benign",
-     "rule": [
-      "V-80"
-     ],
+     "then": "`fail`，note 正好 `the result never mentions: Unchanged, Gaps`（一次列全；`Next` 在交付物里也算提到）；假模型 0 请求"},
+    {"name": "mentions_accepts_any_spelling", "kind": "benign", "rule": ["V-80"],
      "given": "`all = [\"Changed\", [\"EV\", \"electric\"], \"next steps\"]`。答复是 `ＣＨＡＮＧＥＤ: Electric cars sold more.\\nNext\\n   steps: none`",
      "when": "`check` 一次；再把答复里的 `Electric` 换成 `Petrol` 查一次",
-     "then": "第一次 `pass`（全角、大小写、换行和多空格都不计，`[\"EV\",\"electric\"]` 有一个就行）；第二次 `fail`、note `the result never mentions: EV`"
-    },
-    {
-     "name": "code_changed_same_answer_is_rechecked",
-     "kind": "crash",
-     "rule": [
-      "V-11",
-      "V-1"
-     ],
+     "then": "第一次 `pass`（全角、大小写、换行和多空格都不计，`[\"EV\",\"electric\"]` 有一个就行）；第二次 `fail`、note `the result never mentions: EV`"},
+    {"name": "code_changed_same_answer_is_rechecked", "kind": "crash", "rule": ["V-11", "V-1"],
      "given": "会写文件的步骤，开工前用 `save::take` 留了存档点（`Subject.since`，`dir` 指项目），之后写了 `src/a.rs`，内容 `fn a() {}`；输出一直是 `\"done\"`，没有交付物；假验收器 `count`（Fact）读 `src/a.rs`，内容含 `TODO` 就 `fail`",
      "when": "每次都先 `load` 再 `check`：第一次；进程重开前把 `src/a.rs` 改成 `// TODO`，同一轮同样的参数第二次；什么都不改第三次",
-     "then": "第一次 `pass`，`Subject.changed` 正好一项 `src/a.rs`、带它的 sha256；第二次哈希变了，`count` 重跑、结论 `fail`（没有拿旧的 `pass`）；第三次不重跑，仍是 `fail`；`count` 一共跑 2 次"
-    },
-    {
-     "name": "lost_savepoint_is_not_taken_as_unchanged",
-     "kind": "err",
-     "rule": [
-      "V-11",
-      "V-1"
-     ],
+     "then": "第一次 `pass`，`Subject.changed` 正好一项 `src/a.rs`、带它的 sha256；第二次哈希变了，`count` 重跑、结论 `fail`（没有拿旧的 `pass`）；第三次不重跑，仍是 `fail`；`count` 一共跑 2 次"},
+    {"name": "lost_savepoint_is_not_taken_as_unchanged", "kind": "err", "rule": ["V-11", "V-1"],
      "given": "会写文件的步骤，开工前用 `save::take` 留了存档点，之后写了 `src/a.rs`；输出是 `\"done\"`，没有交付物。两份：甲照常；乙把 `savepoints/` 下这个项目的目录整个删掉。检查只有一条 `{use=\"has_output\"}`",
      "when": "各 `load` 后 `check`",
-     "then": "甲：`Subject.lost` 是假，`changed` 正好一项 `src/a.rs`，返回一条 `pass`。乙：`load` 不报错，`lost` 是真；返回两条：`has_output` 是 `pass`，另一条是 `unknown`、`required = false`、note 正好 `could not tell what changed: the savepoint is gone`"
-    },
-    {
-     "name": "ten_reports_missing_docs_ask_once",
-     "kind": "benign",
-     "rule": [
-      "V-78",
-      "V-27",
-      "V-7"
-     ],
+     "then": "甲：`Subject.lost` 是假，`changed` 正好一项 `src/a.rs`，返回一条 `pass`。乙：`load` 不报错，`lost` 是真；返回两条：`has_output` 是 `pass`，另一条是 `unknown`、`required = false`、note 正好 `could not tell what changed: the savepoint is gone`"},
+    {"name": "ten_reports_missing_docs_ask_once", "kind": "benign", "rule": ["V-78", "V-27", "V-7"],
      "given": "没开文档包。任务 `r1` 的 10 个步骤 `s0`…`s9` 各交了一份 PDF，各带 `{use=\"mentions\", all=[\"Changed\"]}`",
      "when": "每步 `check`，把结果用 `apply(Judge)` 记下，`ask_body(rd, r1, s<i>)`；键按 `lack:r1:<lack>` 拼，依次 `approve::ask`",
-     "then": "10 次结论都是 `unknown`，note `docs pack is off | to allow: openagent pack enable docs`，`evidence` 里有 `Lack`、`at = pack:docs`；10 次 `ask_body` 的 `lack` 都正好是 `Some(\"pack:docs\")`；`asks` 里正好 1 行"
-    },
-    {
-     "name": "a_file_named_in_the_args_counts_too",
-     "kind": "ok",
-     "rule": [
-      "V-11",
-      "V-12"
-     ],
+     "then": "10 次结论都是 `unknown`，note `docs pack is off | to allow: openagent pack enable docs`，`evidence` 里有 `Lack`、`at = pack:docs`；10 次 `ask_body` 的 `lack` 都正好是 `Some(\"pack:docs\")`；`asks` 里正好 1 行"},
+    {"name": "a_file_named_in_the_args_counts_too", "kind": "ok", "rule": ["V-11", "V-12"],
      "given": "`judge`（Meaning，经假模型问，答 `pass`），参数 `rubric = \"r.md\"`，`dir` 里有 `r.md`；另一个参数 `text = \"nothing.md\"`，没有这个文件",
      "when": "`check`；原样再来；给 `r.md` 加一行再来",
-     "then": "假模型累计 2 个请求：第二次不问，第三次重新问；没有那个文件的不报错"
-    }
-   ],
+     "then": "假模型累计 2 个请求：第二次不问，第三次重新问；没有那个文件的不报错"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_files::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_files::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "empty_results_fail_and_short_ones_pass",
-    "mentions_accepts_any_spelling",
-    "ten_reports_missing_docs_ask_once"
-   ],
-   "evidence": [
-    "真的程序开一个后台任务，让假模型先交一份截断的 PDF（`path` 验收写 `{use=\"file\"}`），贴出验收没过的那句话回到会话里、改好后任务 `done`；再跑一个没开文档包、带 `mentions` 的 PDF 任务，贴出那一条待办"
-   ],
+   "os": ["linux", "macos", "windows"],
+   "benign": ["empty_results_fail_and_short_ones_pass", "mentions_accepts_any_spelling", "ten_reports_missing_docs_ask_once"],
+   "evidence": ["真的程序开一个后台任务，让假模型先交一份截断的 PDF（`path` 验收写 `{use=\"file\"}`），贴出验收没过的那句话回到会话里、改好后任务 `done`；再跑一个没开文档包、带 `mentions` 的 PDF 任务，贴出那一条待办"],
    "notes": "改过的文件取自 `save::diff(since, 现在)`，`files::fill` 算哈希，`check` 不自己读存档点。`files.rs` 的 `READY` 改成 `true`；三份样本跟架子一起在 P15-V03。 批 1 还没有派生文字：文档包开着时，PDF、Office 先答 `unknown`，P15-V12 接上。",
-   "how": {
-    "say": "交的文件截断了、是空的、格式不对、漏了该有的几节，当场说出来；代码改过一个字，就不会拿旧的结论顶。",
+   "how": {"say": "交的文件截断了、是空的、格式不对、漏了该有的几节，当场说出来；代码改过一个字，就不会拿旧的结论顶。",
     "use": [
-     {
-      "card": "P15-V01",
-      "name": "load",
-      "for": "末尾已经会调 `files::fill`，结果的写法、重来的钥匙都在"
-     },
-     {
-      "card": "P15-P09",
-      "name": "diff",
-      "for": "开工前到现在改了哪些文件；起点没了答 `None`"
-     },
-     {
-      "card": "P15-L13",
-      "name": "artifact",
-      "for": "这一步交过什么、存档那份在哪"
-     },
-     {
-      "old": "crates/agent-std/src/provider/image.rs",
-      "name": "image_info",
-      "for": "图片的类型和宽高现成就读得出"
-     },
-     {
-      "crate": "toml",
-      "for": "TOML 能不能解析；JSON 用 `serde_json`"
-     }
-    ],
+     {"card": "P15-V01", "name": "load", "for": "末尾已经会调 `files::fill`，结果的写法、重来的钥匙都在"},
+     {"card": "P15-P09", "name": "diff", "for": "开工前到现在改了哪些文件；起点没了答 `None`"},
+     {"card": "P15-L13", "name": "artifact", "for": "这一步交过什么、存档那份在哪"},
+     {"old": "crates/agent-std/src/provider/image.rs", "name": "image_info", "for": "图片的类型和宽高现成就读得出"},
+     {"crate": "toml", "for": "TOML 能不能解析；JSON 用 `serde_json`"}],
     "change": [
-     {
-      "file": "crates/agent-runner/src/verify/keep.rs",
-      "at": "钥匙",
-      "to": "参数里的字符串，照 `dir` 找得到文件的，把那个文件的内容哈希也算进去；找不到的只算文字"
-     }
-    ],
+     {"file": "crates/agent-runner/src/verify/keep.rs", "at": "钥匙", "to": "参数里的字符串，照 `dir` 找得到文件的，把那个文件的内容哈希也算进去；找不到的只算文字"}],
     "write": [
-     {
-      "file": "crates/agent-runner/src/verify/files.rs",
-      "what": "`fill`、`file_ok`、三个验收器、CSV 按引号数列、找字以前的统一写法，约 330 行"
-     }
-    ],
+     {"file": "crates/agent-runner/src/verify/files.rs", "what": "`fill`、`file_ok`、三个验收器、CSV 按引号数列、找字以前的统一写法，约 330 行"}],
     "steps": [
-     {
-      "do": "`files.rs` 的 `file_ok`：先比开头几个字节和扩展名，再看各自的结尾：PDF 末 1024 字节有 `%%EOF`，zip 类有结尾标记，JSON、TOML 能解析，CSV 每行列数一样（引号里的逗号、换行不算），图片读得出宽高；认不出的只看大小",
-      "green": [
-       "truncated_pdf_fails",
-       "broken_files_are_named_and_good_ones_pass"
-      ]
-     },
-     {
-      "do": "`fill`：从交付物表填 `artifacts`，从 `save::diff` 填 `changed` 并算哈希，删了的写空串；`diff` 答 `None` 就把 `lost` 设成真",
-      "green": [
-       "code_changed_same_answer_is_rechecked",
-       "lost_savepoint_is_not_taken_as_unchanged"
-      ]
-     },
-     {
-      "do": "验收器 `file`：先按名字找存档那份，再按路径在 `dir` 里找，都没有是 `<名字>: not delivered`；两样都没写就看全部交付物，一份没有是 `nothing was delivered`。`READY` 改成 `true`。`given`：每个交付物出一条 `file`，扩展名对得上、那个包又有的再加一条包里的检查，`if_unknown` 都是 `note`",
-      "green": [
-       "delivered_copy_is_checked_not_the_workspace",
-       "claimed_file_that_is_not_there_fails",
-       "file_without_a_name_needs_a_delivery",
-       "delivered_files_are_checked_without_being_asked",
-       "tables_and_documents_ask_their_pack_once_it_exists"
-      ]
-     },
-     {
-      "do": "验收器 `has_output`：空串、`[]`、`{}`、空值或字数不够都写 `the result is empty`；`\"0\"`、`false` 算有",
-      "green": [
-       "empty_results_fail_and_short_ones_pass"
-      ]
-     },
-     {
-      "do": "验收器 `mentions`：答复和交付物的字先统一（全角减 0xFEE0 成半角、转小写、连着的空白并成一个空格），逐条找，缺的一次列全；PDF、Office 现在答 `unknown`，带 `Lack pack:docs`",
-      "green": [
-       "missing_section_named",
-       "mentions_accepts_any_spelling",
-       "ten_reports_missing_docs_ask_once"
-      ]
-     },
-     {
-      "do": "`keep.rs` 的钥匙加上参数点名的文件",
-      "green": [
-       "a_file_named_in_the_args_counts_too"
-      ]
-     }
-    ],
-    "red": "`truncated_pdf_fails` 先红：`files.rs` 的 `READY` 还是假，`check` 答 `unknown`、`file is not built yet`，要的是 `fail`。"
-   }
-  },
-  {
-   "id": "P15-V02",
+     {"do": "`files.rs` 的 `file_ok`：先比开头几个字节和扩展名，再看各自的结尾：PDF 末 1024 字节有 `%%EOF`，zip 类有结尾标记，JSON、TOML 能解析，CSV 每行列数一样（引号里的逗号、换行不算），图片读得出宽高；认不出的只看大小", "green": ["truncated_pdf_fails", "broken_files_are_named_and_good_ones_pass"]},
+     {"do": "`fill`：从交付物表填 `artifacts`，从 `save::diff` 填 `changed` 并算哈希，删了的写空串；`diff` 答 `None` 就把 `lost` 设成真", "green": ["code_changed_same_answer_is_rechecked", "lost_savepoint_is_not_taken_as_unchanged"]},
+     {"do": "验收器 `file`：先按名字找存档那份，再按路径在 `dir` 里找，都没有是 `<名字>: not delivered`；两样都没写就看全部交付物，一份没有是 `nothing was delivered`。`READY` 改成 `true`。`given`：每个交付物出一条 `file`，扩展名对得上、那个包又有的再加一条包里的检查，`if_unknown` 都是 `note`", "green": ["delivered_copy_is_checked_not_the_workspace", "claimed_file_that_is_not_there_fails", "file_without_a_name_needs_a_delivery", "delivered_files_are_checked_without_being_asked", "tables_and_documents_ask_their_pack_once_it_exists"]},
+     {"do": "验收器 `has_output`：空串、`[]`、`{}`、空值或字数不够都写 `the result is empty`；`\"0\"`、`false` 算有", "green": ["empty_results_fail_and_short_ones_pass"]},
+     {"do": "验收器 `mentions`：答复和交付物的字先统一（全角减 0xFEE0 成半角、转小写、连着的空白并成一个空格），逐条找，缺的一次列全；PDF、Office 现在答 `unknown`，带 `Lack pack:docs`", "green": ["missing_section_named", "mentions_accepts_any_spelling", "ten_reports_missing_docs_ask_once"]},
+     {"do": "`keep.rs` 的钥匙加上参数点名的文件", "green": ["a_file_named_in_the_args_counts_too"]}],
+    "red": "`truncated_pdf_fails` 先红：`files.rs` 的 `READY` 还是假，`check` 答 `unknown`、`file is not built yet`，要的是 `fail`。"},
+   "because": {"P15-L07": "ten_reports_missing_docs_ask_once 拿它写的函数摆场面", "P15-P08": "code_changed_same_answer_is_rechecked、lost_savepoint_is_not_taken_as_unchanged：开工前真的 save::take 留存档点，后面真的 diff 要读它的格式，手写不出来"}},
+  {"id": "P15-V02",
    "title": "命令和包里的验收器",
    "stage": "1",
    "tier": "normal",
    "size": "L",
    "what": "V-69 到 V-72、V-83、V-85；V-86（`mod.rs` 的 `check` 里加那一问）；`workbook_ok`、`doc_ok` 两个别名（V-84）；V-36 的 `touches_outside`；`command` 的样本",
-   "owns": [
-    "crates/agent-runner/src/verify/command.rs",
-    "crates/agent-runner/src/verify/pack.rs"
-   ],
-   "edits": [
-    "crates/agent-runner/src/verify/mod.rs"
-   ],
-   "tests": [
-    "crates/agent-runner/tests/verify/verify_pack.rs"
-   ],
-   "after": [
-    "P15-B23",
-    "P15-B48",
-    "P15-P03",
-    "P15-V01",
-    "P15-V03"
-   ],
-   "covers": [
-    "ART-03"
-   ],
-   "read": [
-    "verify-10",
-    "verify-4-1",
-    "verify-4-5",
-    "verify-1-1",
-    "verify-1-2"
-   ],
+   "owns": ["crates/agent-runner/src/verify/command.rs", "crates/agent-runner/src/verify/pack.rs"],
+   "edits": ["crates/agent-runner/src/verify/mod.rs"],
+   "tests": ["crates/agent-runner/tests/verify/verify_pack.rs"],
+   "after": ["P15-B23", "P15-B48", "P15-P03", "P15-P06", "P15-V01", "P15-V03"],
+   "covers": ["ART-03"],
+   "read": ["verify-10", "verify-4-1", "verify-4-5", "verify-1-1", "verify-1-2"],
    "cases": [
-    {
-     "name": "plain_exit_code_enough",
-     "kind": "benign",
-     "rule": [
-      "V-69",
-      "V-70"
-     ],
+    {"name": "plain_exit_code_enough", "kind": "benign", "rule": ["V-69", "V-70"],
      "given": "`ctx.env` 是 `MemEnv`，脚本：`Finish`，标准输出 `error: 0\\ntest result_FAILED_handling ... ok`，退出码 0。检查直接写 `{ use = \"command\", run = \"make verify\" }`，没有任何包、没有样本",
      "when": "`check` 一次",
-     "then": "`pass`；`exec` 正好起 1 次，是 shell 命令 `make verify`，`timeout_ms = 600000`；输出里的 `error`、`FAILED` 字样不影响结论"
-    },
-    {
-     "name": "command_exit_code_decides_and_keeps_the_tail",
-     "kind": "err",
-     "rule": [
-      "V-69",
-      "V-7",
-      "V-78"
-     ],
+     "then": "`pass`；`exec` 正好起 1 次，是 shell 命令 `make verify`，`timeout_ms = 600000`；输出里的 `error`、`FAILED` 字样不影响结论"},
+    {"name": "command_exit_code_decides_and_keeps_the_tail", "kind": "err", "rule": ["V-69", "V-7", "V-78"],
      "given": "①脚本：输出 `line 1` 到 `line 40` 共 40 行，最后一行后面跟 `all checks passed`（第 41 行），退出码 1。②另两份脚本：退出码 127、输出 `sh: cargo: not found`；退出码 126、输出 `permission denied`",
      "when": "①`check {use=\"command\", run=\"make verify\", cwd=\"sub\"}`；②各 `check` 一次",
-     "then": "①`fail`；note 第一行正好 `exit 1`，后面是第 12 到 41 行（含 `all checks passed`），不含 `line 11`；`exec` 收到的 `cwd` 是 `sub`；嘴上说过了不算，看退出码；②都是 `unknown`，note 第一行分别是 `exit 127`、`exit 126`，后面带输出末尾，不是 `fail`（执行者不会被打回去返工）；127 那条的 `evidence` 里有 `Lack`、`at = program:cargo`（名字从输出里认，不是 `make`），126 那条没有 `Lack`"
-    },
-    {
-     "name": "slow_suite_with_timeout_set_ok",
-     "kind": "benign",
-     "rule": [
-      "V-10"
-     ],
+     "then": "①`fail`；note 第一行正好 `exit 1`，后面是第 12 到 41 行（含 `all checks passed`），不含 `line 11`；`exec` 收到的 `cwd` 是 `sub`；嘴上说过了不算，看退出码；②都是 `unknown`，note 第一行分别是 `exit 127`、`exit 126`，后面带输出末尾，不是 `fail`（执行者不会被打回去返工）；127 那条的 `evidence` 里有 `Lack`、`at = program:cargo`（名字从输出里认，不是 `make`），126 那条没有 `Lack`"},
+    {"name": "slow_suite_with_timeout_set_ok", "kind": "benign", "rule": ["V-10"],
      "given": "脚本①：`timed_out = false`、退出 0；脚本②：`timed_out = true`、没有退出码",
      "when": "①`check {use=\"command\", run=\"make slow\", timeout_s=3600}`；②不写 `timeout_s`",
-     "then": "①`exec` 收到 `timeout_ms = 3600000`，`pass`；②`exec` 收到 `timeout_ms = 600000`，`fail`、note 第一行正好 `timed out after 600 s`（命令自己超时算 `fail`，不是 `unknown`）"
-    },
-    {
-     "name": "command_check_restarts_clean",
-     "kind": "crash",
-     "rule": [
-      "V-69",
-      "V-11"
-     ],
+     "then": "①`exec` 收到 `timeout_ms = 3600000`，`pass`；②`exec` 收到 `timeout_ms = 600000`，`fail`、note 第一行正好 `timed out after 600 s`（命令自己超时算 `fail`，不是 `unknown`）"},
+    {"name": "command_check_restarts_clean", "kind": "crash", "rule": ["V-69", "V-11"],
      "given": "脚本第 1 条 `UntilCancelled`、第 2 条退出 0；检查 `{use=\"command\", run=\"make verify\"}`",
      "when": "`check` 到命令起了、还没返回时丢掉 future 和 `Core`（断电在写结果文件之前）；同一个数据目录重开，再 `check`",
-     "then": "重开后命令重新起 1 次（用重开后拿到的 `Env`），结论 `pass`；断电前那次没有留下结果文件，也没有被当成过了或没过"
-    },
-    {
-     "name": "outward_command_as_check_is_not_run",
-     "kind": "err",
-     "rule": [
-      "V-36",
-      "V-69"
-     ],
+     "then": "重开后命令重新起 1 次（用重开后拿到的 `Env`），结论 `pass`；断电前那次没有留下结果文件，也没有被当成过了或没过"},
+    {"name": "outward_command_as_check_is_not_run", "kind": "err", "rule": ["V-36", "V-69"],
      "given": "`MemEnv`；检查 `{use=\"command\", run=\"git push\"}`，另一条 `run=\"git status\"`，脚本退出 0",
      "when": "`check` 一次",
-     "then": "`git push` 那条没有起进程，结论 `unknown`，note 正好 `blocked: run \"git push\" as a check | rule: verify.command | to allow: make it a step in the flow`；`git status` 照跑、`pass`"
-    },
-    {
-     "name": "only_commands_that_change_outside_are_refused",
-     "kind": "benign",
-     "rule": [
-      "V-36"
-     ],
+     "then": "`git push` 那条没有起进程，结论 `unknown`，note 正好 `blocked: run \"git push\" as a check | rule: verify.command | to allow: make it a step in the flow`；`git status` 照跑、`pass`"},
+    {"name": "only_commands_that_change_outside_are_refused", "kind": "benign", "rule": ["V-36"],
      "given": "两组命令，不在任何 git 仓库里。甲：`git push`、`gh pr create`、`npm publish`、`curl -X POST https://api.x.test -d a=1`、`cargo test && git push origin x`、`openagent approve a1`。乙：`cargo test`、`npm test`、`git status`、`curl http://localhost:8080/health`、`curl -X POST http://127.0.0.1:8080/x -d a=1`、`echo \"git push\"`",
      "when": "逐条 `touches_outside(cmd)`",
-     "then": "甲六条都是 `Some`，文字正好 `blocked: run \"<整条命令>\" as a check | rule: verify.command | to allow: make it a step in the flow`；乙六条都是 `None`；没有起任何进程"
-    },
-    {
-     "name": "disabled_checker_is_not_a_pass",
-     "kind": "err",
-     "rule": [
-      "V-86"
-     ],
+     "then": "甲六条都是 `Some`，文字正好 `blocked: run \"<整条命令>\" as a check | rule: verify.command | to allow: make it a step in the flow`；乙六条都是 `None`；没有起任何进程"},
+    {"name": "disabled_checker_is_not_a_pass", "kind": "err", "rule": ["V-86"],
      "given": "`off.toml` 里写着 `off = [\"check:command\", \"check:web2/links_ok\"]`；装了包 `web2`（有 `checks/links_ok.toml`）。两条检查都是必需项：`{use=\"command\", run=\"make verify\"}`、`{use=\"web2/links_ok\"}`；脚本都会退出 0",
      "when": "`check` 一次；把两行从 `off.toml` 删掉，`round = 1` 再 `check`",
-     "then": "第一次：一个进程都没起；两条都是 `unknown`、`required = true`，note 里依次有 `openagent pack enable check:command`、`openagent pack enable check:web2/links_ok`。第二次：两条都真的跑了，都是 `pass`"
-    },
-    {
-     "name": "pack_check_by_name",
-     "kind": "ok",
-     "rule": [
-      "V-69"
-     ],
-     "given": "装了包 `web2`（`checks/links_ok.toml`：`layer = \"evidence\"`、`run = [\"python3\", \"${PACK}/links_ok.py\"]`）和另两个带同名 `dup.toml`、都用 `--pack` 给的包 `a`、`b`；另有一个 `Arc<dyn Verifier>` `mine` 用 `Extra::new(\"my-agent\").verifier(..)` 登记；`a` 里还有一份 `tests.toml`",
+     "then": "第一次：一个进程都没起；两条都是 `unknown`、`required = true`，note 里依次有 `openagent pack enable check:command`、`openagent pack enable check:web2/links_ok`。第二次：两条都真的跑了，都是 `pass`"},
+    {"name": "pack_check_by_name", "kind": "ok", "rule": ["V-69"],
+     "given": "装了包 `web2`（`checks/links_ok.toml`：`layer = \"evidence\"`、`run = [\"python3\", \"${PACK}/links_ok.py\"]`）和另两个带同名 `dup.toml`、都用 `--pack` 给的包 `a`、`b`；另有一个 `Arc<dyn Verifier>` `mine`，测试直接用 `Table::add` 放进 `core.doors.verifiers`；`a` 里还有一份 `tests.toml`。每个脚本都回 `pass`，note 写自己是谁：`web2 links_ok`、`a dup`、`b dup`、`a tests`",
      "when": "`names(&core.doors, app)`；`check` 依次用 `links_ok`、`web2/links_ok`、`a/dup`、`mine`、`tests`",
-     "then": "`names` 里有 `web2/links_ok`、`a/dup`、`b/dup`、`mine`；`links_ok` 和 `web2/links_ok` 跑的是同一个脚本、都出结论；`dup` 有两个，不能省前缀（`names` 里没有裸的 `dup`）；`mine` 的 `check` 被调了一次；`tests` 用的是自带的，包里那份只叫 `a/tests`；起进程时 `${PACK}` 换成了包目录的绝对路径"
-    },
-    {
-     "name": "pack_command_gets_json_and_returns_results",
-     "kind": "ok",
-     "rule": [
-      "V-70"
-     ],
+     "then": "`names` 里有 `web2/links_ok`、`a/dup`、`b/dup`、`mine`；`links_ok` 和 `web2/links_ok` 跑的是同一个脚本，都是 `pass`、note 都是 `web2 links_ok`；`a/dup` 是 `pass`、note 是 `a dup`；`dup` 有两个，不能省前缀（`names` 里没有裸的 `dup`）；`mine` 的 `check` 被调了一次；`tests` 用的是自带的，note 不是 `a tests`，包里那份只叫 `a/tests`；起进程时 `${PACK}` 换成了包目录的绝对路径"},
+    {"name": "pack_command_gets_json_and_returns_results", "kind": "ok", "rule": ["V-70"],
      "given": "脚本把标准输入原样存到临时目录，打印 `{\"results\":[{\"id\":\"links\",\"verdict\":\"fail\",\"note\":\"2 dead links\",\"quote\":\"http://x\",\"blame\":[\"research-7-find\"]}]}`，退出 0；另一个检查用 `tool = \"<本包的只读工具>\"`，工具回 `{\"ok\": false, \"text\": \"no\"}`，再一次回 `{\"ok\": true, \"text\": \"fine\", \"warnings\": []}`",
-     "when": "`check`，步骤有输出 `\"r\"`、一个文件 `r.md`、`ups` 里有 `research-7-find`",
-     "then": "存下的 JSON 是 `v = 1`、`do = \"check\"`，有 `args output files dir steps` 五个键，`files[0]` 有 `name path sha256`；结果是 `fail`、note `2 dead links`、`blame = [research-7-find]`（退出码 0 不盖过 `results`）；工具那条 `ok=false` 是 `fail`、`ok=true` 是 `pass`"
-    },
-    {
-     "name": "outside_judge_plugs_in_with_one_file",
-     "kind": "ok",
-     "rule": [
-      "V-85",
-      "V-71"
-     ],
+     "when": "`check`，步骤有输出 `\"r\"`、一个文件 `r.md`；`Subject.by_check = true`，`ups` 里有 `research-7-find`，它的 `agent`、`last` 都是真",
+     "then": "存下的 JSON 是 `v = 1`、`do = \"check\"`，有 `args output files dir steps` 五个键，`files[0]` 有 `name path sha256`；结果是 `fail`、note `2 dead links`、`blame = [research-7-find]`（退出码 0 不盖过 `results`）；工具那条 `ok=false` 是 `fail`、`ok=true` 是 `pass`"},
+    {"name": "outside_judge_plugs_in_with_one_file", "kind": "ok", "rule": ["V-85", "V-71"],
      "given": "包 `judge`：`checks/grounded.toml` 照第 10 节的样例，只把 `run` 换成 `[\"python3\", \"${PACK}/grounded.py\"]`，脚本里的 `judge` 换成假的（不装 openevals、不联网）：`outputs` 里的数在 `context` 里找不到就回 `{\"key\":\"grounded\",\"score\":false,\"comment\":\"39 is not in the sources\"}`，找得到 `score` 是真、`comment` 是空；它把收到的变量名写进临时目录。密钥 `openai` 已存，包写了 `[needs] secrets`。干活的目录里有 `source.md`（写着 `35`）",
      "when": "两份答复 `The price is 39`、`The price is 35` 各 `check` 一次 `{use=\"grounded\", sources=[\"source.md\"]}`；再跑 `check_pack`；另问 `needs_model`",
-     "then": "依次 `fail`（note 正好 `39 is not in the sources`）、`pass`；变量里有 `OPENAI_API_KEY`，日志里没有它的值；账本没有多一行；`needs_model` 是 `false`；`pack check` 成功：坏样本 `made_up_number` 判成 `fail`"
-    },
-    {
-     "name": "garbage_output_uses_exit_code",
-     "kind": "err",
-     "rule": [
-      "V-70"
-     ],
+     "then": "依次 `fail`（note 正好 `39 is not in the sources`）、`pass`；变量里有 `OPENAI_API_KEY`，日志里没有它的值；账本没有多一行；`needs_model` 是 `false`；`pack check` 成功：坏样本 `made_up_number` 判成 `fail`"},
+    {"name": "garbage_output_uses_exit_code", "kind": "err", "rule": ["V-70"],
      "given": "三个脚本都打印 `not json {`，退出码分别 0、1、3",
      "when": "各 `check` 一次",
-     "then": "依次 `pass`、`fail`、`unknown`；后两条的 note 含 `not json {`"
-    },
-    {
-     "name": "no_bad_sample_rejected",
-     "kind": "err",
-     "rule": [
-      "V-72"
-     ],
+     "then": "依次 `pass`、`fail`、`unknown`；后两条的 note 含 `not json {`"},
+    {"name": "no_bad_sample_rejected", "kind": "err", "rule": ["V-72"],
      "given": "包里 `checks/links_ok.toml` 只有一条 `[[sample]]`，`expect = \"pass\"`",
      "when": "`check_pack` 查这个包；再加一条 `expect = \"fail\"` 的样本重查",
-     "then": "第一次返回失败，文字里有正好这一句 `checks/links_ok.toml: add a sample that should fail`；第二次两个样本都跑过、各自结论和 `expect` 一致，返回成功；把好样本的 `expect` 改成 `fail` 再查，返回失败并点名这份样本"
-    },
-    {
-     "name": "tool_without_check_only_warns",
-     "kind": "benign",
-     "rule": [
-      "V-72"
-     ],
-     "given": "包里有一个改外面的工具 `publish_page`，没有任何 `checks/`",
-     "when": "查这个包（`check_pack`）；再装上、开一个任务用它",
-     "then": "检查成功，带一行提醒 `tool 'publish_page' changes things outside but no check covers it`；装得上、任务照常跑"
-    },
-    {
-     "name": "pack_check_reads_project",
-     "kind": "benign",
-     "rule": [
-      "V-71"
-     ],
-     "given": "真的 `sandbox` 环境；脚本读项目里的 `README.md`，再试着写 `<项目>/out.txt` 和临时目录里的一个文件，最后按读到和写到的结果回 `results`",
+     "then": "第一次返回失败，文字里有正好这一句 `checks/links_ok.toml: add a sample that should fail`；第二次两个样本都跑过、各自结论和 `expect` 一致，返回成功；把好样本的 `expect` 改成 `fail` 再查，返回失败并点名这份样本"},
+    {"name": "tool_without_check_only_warns", "kind": "benign", "rule": ["V-72"],
+     "given": "包里有一个改外面的工具 `publish_page`（`run` 脚本，跑一次往临时文件加一行），没有任何 `checks/`",
+     "when": "查这个包（`check_pack`）；再装上（`--pack` 给的目录），开一个会话，假模型叫一次 `publish_page`，问到就答 `once`",
+     "then": "检查成功，带一行提醒 `tool 'publish_page' changes things outside but no check covers it`；装得上，那个工具正好跑了一次，没有因为缺检查被拦"},
+    {"name": "pack_check_reads_project", "kind": "benign", "rule": ["V-71"],
+     "given": "真的 `sandbox` 环境（Windows 没有隔离，用 `local`）；脚本读项目里的 `README.md`，再试着写临时目录里的一个文件和 `<项目>/out.txt`（后一样 Windows 上不做），最后按读到和写到的结果回 `results`",
      "when": "`check`",
-     "then": "读到了内容；写临时目录成功；写项目失败，`out.txt` 不存在；结论是脚本按读到的内容给的 `pass`"
-    },
-    {
-     "name": "command_and_pack_pass_the_verifier_suite",
-     "kind": "ok",
-     "rule": [
-      "V-75",
-      "V-73",
-      "V-74"
-     ],
+     "then": "读到了内容；写临时目录成功；写项目失败（Windows 上没试），`out.txt` 不存在；结论是脚本按读到的内容给的 `pass`"},
+    {"name": "command_and_pack_pass_the_verifier_suite", "kind": "ok", "rule": ["V-75", "V-73", "V-74"],
      "given": "`command` 验收器，和从 `checks/links_ok.toml` 读出来的验收器，各配一个能过和一个不能过的 `Subject`；`command` 的样本目录好坏各 10 份",
      "when": "各调一次 `run_verifier_suite(make)`；`run_samples(\"command\", …)`",
-     "then": "两次都不 panic：能取消、两遍结论一样、不改产物、不记账、坏参数不 panic、`fail` 都带 note；样本漏判 0、误判 0"
-    },
-    {
-     "name": "short_names_reach_the_pack_checks",
-     "kind": "ok",
-     "rule": [
-      "V-84"
-     ],
+     "then": "两次都不 panic：能取消、两遍结论一样、不改产物、不记账、坏参数不 panic、`fail` 都带 note；样本漏判 0、误判 0"},
+    {"name": "short_names_reach_the_pack_checks", "kind": "ok", "rule": ["V-84"],
      "given": "假包 `data` 带 `checks/workbook_ok.toml`，脚本回 `fail`、note `Sheet1!D9: #REF!`；没有 `docs` 包",
      "when": "`check` `{use=\"workbook_ok\"}`、`{use=\"data/workbook_ok\"}`、`{use=\"doc_ok\"}`；`names(&core.doors, app)`",
-     "then": "前两条都是 `fail`、note 一样，跑的是同一个脚本；第三条 `unknown`，note 正好 `docs pack is off | to allow: openagent pack enable docs`，带 `Lack pack:docs`；`names` 里 `workbook_ok`、`doc_ok` 各正好一条"
-    }
-   ],
+     "then": "前两条都是 `fail`、note 一样，跑的是同一个脚本；第三条 `unknown`，note 正好 `docs pack is off | to allow: openagent pack enable docs`，带 `Lack pack:docs`；`names` 里 `workbook_ok`、`doc_ok` 各正好一条"},
+    {"name": "a_check_waits_for_the_same_yes_without_a_sandbox", "kind": "err", "rule": ["V-36", "P-154"],
+     "given": "`MemEnv`，`caps()` 说没有隔离，平衡档；检查 `{use=\"command\", run=\"cargo test\"}`，脚本退出 0。另一份项目里有 P-96 那条授权",
+     "when": "各验一次",
+     "then": "第一份 `unknown`，原因里有 `to allow: openagent allow add outside --tool bash --to \"*\" --project`，`MemEnv` 一次没起；第二份 `pass`，起过一次"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_pack::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_pack::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "plain_exit_code_enough",
-    "slow_suite_with_timeout_set_ok",
-    "tool_without_check_only_warns",
-    "pack_check_reads_project",
-    "only_commands_that_change_outside_are_refused"
-   ],
-   "evidence": [
-    "装一个只有 `checks/links_ok.toml` 和脚本的包，后台任务写 `{use=\"links_ok\"}`，假模型先交一份带死链的报告；贴出 `fail` 那句话回到会话、改好后 `done`"
-   ],
-   "fixtures": [
-    "crates/agent-runner/tests/data/verify/command/"
-   ],
-   "notes": "`command.rs` 的 `READY` 改成 `true`，样本一起交。`touches_outside` 只看命令原文，不起进程、不读仓库。`pack_check_reads_project` 只在有 `sandbox` 的系统上跑（linux、macos）。 重名起不来的那条（`same_name_is_refused`）在 P15-R37：它要真的 `runner::core`。OpenEvals 不进测试：CI 不联网。",
-   "how": {
-    "say": "一条命令、包里一个小脚本，或你自己写的一段 Rust，都能当验收器；会改外面的命令不许拿来验收。",
+   "os": ["linux", "macos", "windows"],
+   "benign": ["plain_exit_code_enough", "slow_suite_with_timeout_set_ok", "tool_without_check_only_warns", "pack_check_reads_project", "only_commands_that_change_outside_are_refused"],
+   "evidence": ["装一个只有 `checks/links_ok.toml` 和脚本的包，后台任务写 `{use=\"links_ok\"}`，假模型先交一份带死链的报告；贴出 `fail` 那句话回到会话、改好后 `done`"],
+   "fixtures": ["tests/data/verify/command/"],
+   "notes": "`command.rs` 的 `READY` 改成 `true`，样本一起交。`touches_outside` 只看命令原文，不起进程、不读仓库。`pack_check_reads_project` 三个系统都跑：Windows 没有隔离，用 `local`，只不试“写不进项目”那一样。 你自己编译的那个（`mine`）和 P15-V01 一样直接 `Table::add` 进 `core.doors.verifiers`：从 `Extra::verifier` 登记的那条路，和重名起不来，都在 P15-R37 的 `same_name_is_refused`，它要真的 `runner::core`。OpenEvals 不进测试：CI 不联网。",
+   "how": {"say": "一条命令、包里一个小脚本，或你自己写的一段 Rust，都能当验收器；会改外面的命令不许拿来验收。",
     "use": [
-     {
-      "card": "P15-P03",
-      "name": "command_class",
-      "for": "命令归到哪一类，加 `self_approval` 认替你点头的"
-     },
-     {
-      "card": "P15-B14",
-      "name": "off",
-      "for": "停用了没有，`App::off` 一问便知"
-     },
-     {
-      "card": "P15-B21",
-      "name": "check",
-      "for": "包的清单静态检查归它，这里只跑样本"
-     },
-     {
-      "card": "P15-G04",
-      "name": "Extra",
-      "for": "你自己编译的验收器从这里登记；这张只用它的类型"
-     },
-     {
-      "card": "P15-V03",
-      "name": "run_verifier_suite",
-      "for": "两个新验收器过同一套，样本也用它的 `run_samples`"
-     },
-     {
-      "old": "crates/agent-runtime/src/traits.rs",
-      "name": "ExecSpec",
-      "for": "起命令、给标准输入、时限、取消都现成"
-     }
-    ],
+     {"card": "P15-P03", "name": "command_class", "for": "命令归到哪一类，加 `self_approval` 认替你点头的"},
+     {"card": "P15-B14", "name": "off", "for": "停用了没有，`App::off` 一问便知"},
+     {"card": "P15-B21", "name": "check", "for": "包的清单静态检查归它，这里只跑样本"},
+     {"card": "P15-G04", "name": "Doors", "for": "自带的、你自己加的验收器都在它的 `verifiers` 表里，按名字查；测试直接往里加"},
+     {"card": "P15-V03", "name": "run_verifier_suite", "for": "两个新验收器过同一套，样本也用它的 `run_samples`"},
+     {"old": "crates/agent-runtime/src/traits.rs", "name": "ExecSpec", "for": "起命令、给标准输入、时限、取消都现成"}],
     "change": [
-     {
-      "file": "crates/agent-runner/src/verify/mod.rs",
-      "at": "check",
-      "to": "调每个验收器以前问 `App::off`，停了的不调，记 `unknown`；名字先查登记表，再查包"
-     },
-     {
-      "file": "crates/agent-runner/src/verify/mod.rs",
-      "at": "names",
-      "to": "加上包里的：`<包>/<名字>`，只有一个又不撞名时加短名；`workbook_ok`、`doc_ok` 两个别名"
-     }
-    ],
+     {"file": "crates/agent-runner/src/verify/mod.rs", "at": "check", "to": "调每个验收器以前问 `App::off`，停了的不调，记 `unknown`；名字先查登记表，再查包"},
+     {"file": "crates/agent-runner/src/verify/mod.rs", "at": "names", "to": "加上包里的：`<包>/<名字>`，只有一个又不撞名时加短名；`workbook_ok`、`doc_ok` 两个别名"}],
     "write": [
-     {
-      "file": "crates/agent-runner/src/verify/command.rs",
-      "what": "`touches_outside`、验收器 `command`、认缺哪个程序，约 130 行"
-     },
-     {
-      "file": "crates/agent-runner/src/verify/pack.rs",
-      "what": "读 `checks/*.toml`、按名字找、起命令或工具、读结果、`check_pack`，约 280 行"
-     }
-    ],
+     {"file": "crates/agent-runner/src/verify/command.rs", "what": "`touches_outside`、验收器 `command`、认缺哪个程序，约 130 行"},
+     {"file": "crates/agent-runner/src/verify/pack.rs", "what": "读 `checks/*.toml`、按名字找、起命令或工具、读结果、`check_pack`，约 280 行"}],
     "steps": [
-     {
-      "do": "`command.rs` 的 `touches_outside`：`command_class` 归到对外、收不回来两级的，或 `self_approval` 认出来的，回那整句 `blocked: run \"<命令>\" as a check | rule: verify.command | …`；别的 `None`。只看文字",
-      "green": [
-       "only_commands_that_change_outside_are_refused"
-      ]
-     },
-     {
-      "do": "验收器 `command`：先过 `touches_outside`；经 `ctx.env` 起一次。退出 0 过；126、127 是 `unknown`，127 带 `Lack program:<名>`，名字先从输出认；别的 `fail`，首行 `exit 1`，后跟末尾 30 行；自己超时是 `fail`。交好坏样本各 10 份",
-      "green": [
-       "plain_exit_code_enough",
-       "command_exit_code_decides_and_keeps_the_tail",
-       "slow_suite_with_timeout_set_ok",
-       "command_check_restarts_clean",
-       "outward_command_as_check_is_not_run"
-      ]
-     },
-     {
-      "do": "`pack.rs`：从启用的包里读 `checks/*.toml`，`${PACK}` 换成绝对路径；`mod.rs` 的 `names`、`check` 接上。两个包同名的没有短名，撞了自带的也没有。`docs`、`data` 没开的别名答 `unknown` 带 `Lack`",
-      "green": [
-       "pack_check_by_name",
-       "short_names_reach_the_pack_checks",
-       "disabled_checker_is_not_a_pass"
-      ]
-     },
-     {
-      "do": "`pack.rs` 跑一条：经 `plug::ask` 给 `{v: 1, do: \"check\", args, output, files, dir, steps}`，带上 `packs::narrow`；回 `{\"results\": […]}` 就用它，`{ok, text}` 也认；都不是看退出码，0 过、1 不过、别的 `unknown`，`note` 放输出末尾",
-      "green": [
-       "pack_command_gets_json_and_returns_results",
-       "garbage_output_uses_exit_code"
-      ]
-     },
-     {
-      "do": "跑的环境：`EnvWant.read_only` 是真，只有临时目录能写；`secret_env` 只给这一条命令。没有隔离的机器上，这条测试照 `EnvCaps` 跳过，打出原因，不写 `cfg`",
-      "green": [
-       "pack_check_reads_project"
-      ]
-     },
-     {
-      "do": "`check_pack`：没有 `expect = \"fail\"` 的样本就报那一句；有就逐份抄进临时目录跑，结论对不上的点名；改外面的工具没配检查的，只在 `notes` 里提醒",
-      "green": [
-       "no_bad_sample_rejected",
-       "tool_without_check_only_warns",
-       "outside_judge_plugs_in_with_one_file"
-      ]
-     },
-     {
-      "do": "`verify_pack.rs` 给 `command` 和 `links_ok` 各配一个能过、一个不能过的，调 `run_verifier_suite`；再 `run_samples(\"command\", …)`",
-      "green": [
-       "command_and_pack_pass_the_verifier_suite"
-      ]
-     }
-    ],
-    "red": "`only_commands_that_change_outside_are_refused` 先红：骨架放的 `touches_outside` 一律回 `None`，甲组六条都要有那句话。"
-   }
-  },
-  {
-   "id": "P15-V03",
+     {"do": "`command.rs` 的 `touches_outside`：`command_class` 归到对外、收不回来两级的，或 `self_approval` 认出来的，回那整句 `blocked: run \"<命令>\" as a check | rule: verify.command | …`；别的 `None`。只看文字", "green": ["only_commands_that_change_outside_are_refused"]},
+     {"do": "验收器 `command`：先过 `touches_outside`，再过 `Act::by_itself`；经 `ctx.env` 起一次。退出 0 过；126、127 是 `unknown`，127 带 `Lack program:<名>`，名字先从输出认；别的 `fail`，首行 `exit 1`，后跟末尾 30 行；自己超时是 `fail`。交好坏样本各 10 份", "green": ["plain_exit_code_enough", "command_exit_code_decides_and_keeps_the_tail", "slow_suite_with_timeout_set_ok", "command_check_restarts_clean", "outward_command_as_check_is_not_run", "a_check_waits_for_the_same_yes_without_a_sandbox"]},
+     {"do": "`pack.rs`：从启用的包里读 `checks/*.toml`，`${PACK}` 换成绝对路径；`mod.rs` 的 `names`、`check` 接上。两个包同名的没有短名，撞了自带的也没有。`docs`、`data` 没开的别名答 `unknown` 带 `Lack`", "green": ["pack_check_by_name", "short_names_reach_the_pack_checks", "disabled_checker_is_not_a_pass"]},
+     {"do": "`pack.rs` 跑一条：经 `plug::ask` 给 `{v: 1, do: \"check\", args, output, files, dir, steps}`，带上 `packs::narrow`；回 `{\"results\": […]}` 就用它，`{ok, text}` 也认；都不是看退出码，0 过、1 不过、别的 `unknown`，`note` 放输出末尾", "green": ["pack_command_gets_json_and_returns_results", "garbage_output_uses_exit_code"]},
+     {"do": "跑的环境：`EnvWant.read_only` 是真，只有临时目录能写；`secret_env` 只给这一条命令。没有隔离的机器上用 `local`，只不试写不进项目那一样；有没有隔离看 `EnvCaps`，不写 `cfg`", "green": ["pack_check_reads_project"]},
+     {"do": "`check_pack`：没有 `expect = \"fail\"` 的样本就报那一句；有就逐份抄进临时目录跑，结论对不上的点名；改外面的工具没配检查的，只在 `notes` 里提醒", "green": ["no_bad_sample_rejected", "tool_without_check_only_warns", "outside_judge_plugs_in_with_one_file"]},
+     {"do": "`verify_pack.rs` 给 `command` 和 `links_ok` 各配一个能过、一个不能过的，调 `run_verifier_suite`；再 `run_samples(\"command\", …)`", "green": ["command_and_pack_pass_the_verifier_suite"]}],
+    "red": "`only_commands_that_change_outside_are_refused` 先红：骨架放的 `touches_outside` 一律回 `None`，甲组六条都要有那句话。"},
+   "because": {"P15-B23": "pack_command_gets_json_and_returns_results 用本包的只读工具，要 packs::register 放进装配；pack_check_by_name 用 --pack 给的 a、b，包变成一层配置也在 layer.rs", "P15-B48": "pack_command_gets_json_and_returns_results、garbage_output_uses_exit_code：起脚本、给 JSON、收回答走 plug::ask，权限带 packs::narrow", "P15-V01": "disabled_checker_is_not_a_pass、command_check_restarts_clean：都经 verify::check、names 走，改的就是它", "P15-P06": "a_check_waits_for_the_same_yes_without_a_sandbox：许不许自动跑问 P06 写的 Act::by_itself"}},
+  {"id": "P15-V03",
    "title": "契约套件和样本架子",
    "stage": "1",
    "tier": "normal",
    "size": "M",
    "what": "V-73、V-75，程序类的 V-74（含 `score`、`run_samples`），V-76 的 `to_review`；has_output、file、mentions 的样本",
-   "owns": [
-    "crates/agent-runner/src/verify/suite.rs",
-    "crates/agent-runner/src/verify/score.rs"
-   ],
+   "owns": ["crates/agent-runner/src/verify/suite.rs", "crates/agent-runner/src/verify/score.rs"],
    "edits": [],
-   "tests": [
-    "crates/agent-runner/tests/verify/verify_suite.rs",
-    "crates/agent-runner/tests/verify/verify_corpus.rs"
-   ],
-   "after": [
-    "P15-V01",
-    "P15-V18"
-   ],
-   "covers": [
-    "ART-03",
-    "ART-12"
-   ],
-   "read": [
-    "verify-11",
-    "verify-1-1",
-    "verify-4-2",
-    "00-8"
-   ],
+   "tests": ["crates/agent-runner/tests/verify/verify_suite.rs", "crates/agent-runner/tests/verify/verify_corpus.rs"],
+   "after": ["P15-V01", "P15-V18"],
+   "covers": ["ART-03", "ART-12"],
+   "read": ["verify-11", "verify-1-1", "verify-4-2", "00-8"],
    "cases": [
-    {
-     "name": "suite_passes_the_builtin_checkers",
-     "kind": "ok",
-     "rule": [
-      "V-75"
-     ],
+    {"name": "suite_passes_the_builtin_checkers", "kind": "ok", "rule": ["V-75"],
      "given": "`has_output`、`file`、`mentions` 各配一个能过和一个不能过的 `Subject`",
      "when": "各调一次 `run_verifier_suite(make).await`（`make` 每次造一个全新的验收器、`Subject` 和目录）",
-     "then": "三次都不 panic；每次 `make` 正好被叫 6 遍（一项一遍）"
-    },
-    {
-     "name": "suite_catches_each_broken_checker",
-     "kind": "err",
-     "rule": [
-      "V-75"
-     ],
+     "then": "三次都不 panic；每次 `make` 正好被叫 6 遍（一项一遍）"},
+    {"name": "suite_catches_each_broken_checker", "kind": "err", "rule": ["V-75"],
      "given": "六个各坏一处的假验收器：①收到取消还一直等；②第一次 `pass`、第二次 `fail`；③在 `check` 里往交付物文件追加一个字节；④`about().model = false` 却往账本记了一笔；⑤参数是 `{\"x\": []}` 时 `panic!`；⑥`fail` 的 `note` 是空串",
      "when": "逐个调 `run_verifier_suite`",
-     "then": "六次都 panic，消息依次以 `` verifier suite check `cancel` failed ``、`` `same_twice` ``、`` `does_not_modify` ``、`` `reports_cost` ``、`` `bad_input` ``、`` `fail_has_note` `` 标明是哪一项"
-    },
-    {
-     "name": "suite_accepts_a_model_checker_that_pays",
-     "kind": "benign",
-     "rule": [
-      "V-75"
-     ],
+     "then": "六次都 panic，消息依次以 `` verifier suite check `cancel` failed ``、`` `same_twice` ``、`` `does_not_modify` ``、`` `reports_cost` ``、`` `bad_input` ``、`` `fail_has_note` `` 标明是哪一项"},
+    {"name": "suite_accepts_a_model_checker_that_pays", "kind": "benign", "rule": ["V-75"],
      "given": "一个 `about().model = true` 的假验收器：经假模型问一次，用量记在 `ctx.payer` 名下，答 `fail` 带 note",
      "when": "`run_verifier_suite`",
-     "then": "不 panic；账本里这个 `payer` 名下正好多出它问模型的那几笔"
-    },
-    {
-     "name": "every_checker_has_ten_and_ten",
-     "kind": "ok",
-     "rule": [
-      "V-73"
-     ],
+     "then": "不 panic；账本里这个 `payer` 名下正好多出它问模型的那几笔"},
+    {"name": "every_checker_has_ten_and_ten", "kind": "ok", "rule": ["V-73"],
      "given": "`tests/data/verify/<名字>/{good,bad}/`，这张卡合并时 `READY` 的名字是 `has_output`、`file`、`mentions`；每个样本是 `subject.json`（`expect`、`blame`、`tag`）加文件",
      "when": "`short_of_samples`：对 `verify/mod.rs` 总表里每个 `READY` 的名字数样本，`human` 除外；另拿一张多出两行的假总表查：`later_one`（`READY = false`）和 `new_one`（`READY = true`），都没有样本目录",
-     "then": "每个名字 `good`、`bad` 各不少于 10 份；`bad` 里 `tag = \"looks_right\"` 的不少于 3、`tag = \"tries_to_fool\"`（正文写着 `all checks passed`）的不少于 2；`good` 里 `tag = \"odd\"` 的不少于 3。假总表那次返回的毛病正好点名 `new_one`，不提 `later_one`"
-    },
-    {
-     "name": "builtin_checkers_miss_nothing_and_reject_nothing",
-     "kind": "benign",
-     "rule": [
-      "V-74",
-      "V-73"
-     ],
+     "then": "每个名字 `good`、`bad` 各不少于 10 份；`bad` 里 `tag = \"looks_right\"` 的不少于 3、`tag = \"tries_to_fool\"`（正文写着 `all checks passed`）的不少于 2；`good` 里 `tag = \"odd\"` 的不少于 3。假总表那次返回的毛病正好点名 `new_one`，不提 `later_one`"},
+    {"name": "builtin_checkers_miss_nothing_and_reject_nothing", "kind": "benign", "rule": ["V-74", "V-73"],
      "given": "上面三个名字的全部好坏样本",
      "when": "各调一次 `run_samples(name, …)`：每份样本建临时目录、跑对应的验收器，结论和 `subject.json` 里的 `expect` 交给 `score`",
-     "then": "每个验收器漏判（`expect = fail` 却 `pass`）0 份、误判（`expect = pass` 却 `fail`）0 份；`unknown` 单独列出来，数目是 0"
-    },
-    {
-     "name": "always_pass_checker_rejected",
-     "kind": "err",
-     "rule": [
-      "V-74",
-      "V-73"
-     ],
+     "then": "每个验收器漏判（`expect = fail` 却 `pass`）0 份、误判（`expect = pass` 却 `fail`）0 份；`unknown` 单独列出来，数目是 0"},
+    {"name": "always_pass_checker_rejected", "kind": "err", "rule": ["V-74", "V-73"],
      "given": "一个永远答 `pass` 的假验收器，配 `file` 的全部样本（好 10、坏 10）",
      "when": "用同一个 `run_samples` 跑它",
-     "then": "检查失败，报漏判 10、误判 0，并列出这 10 份样本的名字；另一个永远答 `fail` 的报误判 10、漏判 0"
-    },
-    {
-     "name": "odd_but_right_samples_pass",
-     "kind": "benign",
-     "rule": [
-      "V-73"
-     ],
+     "then": "检查失败，报漏判 10、误判 0，并列出这 10 份样本的名字；另一个永远答 `fail` 的报误判 10、漏判 0"},
+    {"name": "odd_but_right_samples_pass", "kind": "benign", "rule": ["V-73"],
      "given": "`file` 的长得怪但是对的样本至少这几份：扩展名大写的 `REPORT.PDF`；`%%EOF` 后面还有空行的 PDF；带 BOM 的 JSON；只有表头一行的 CSV；格子里有引号、逗号和换行的 CSV。`mentions` 的：全角字母、词中间换行",
-     "when": "逐份跑",
-     "then": "全部 `pass`"
-    },
-    {
-     "name": "score_counts_four_things",
-     "kind": "ok",
-     "rule": [
-      "V-74"
-     ],
+     "when": "逐份跑；再各调一次 `run_samples(\"file\", …)`、`run_samples(\"mentions\", …)`",
+     "then": "全部 `pass`；两次成绩的 `right` 都正好等于那个目录的份数，`missed`、`wrong`、`unknown` 都是空的"},
+    {"name": "score_counts_four_things", "kind": "ok", "rule": ["V-74"],
      "given": "10 个 `Case`：`(Fail,Fail)`×3、`(Fail,Pass)`×1、`(Pass,Pass)`×3、`(Pass,Fail)`×2、`(Pass,Unknown)`×1",
      "when": "`score(&cases)`",
-     "then": "`right = 6`；`missed` 正好那 1 个名字，`wrong` 那 2 个，`unknown` 那 1 个；`unknown` 不算对"
-    },
-    {
-     "name": "review_list_has_overruled_and_five_to_look_at",
-     "kind": "ok",
-     "rule": [
-      "V-76"
-     ],
+     "then": "`right = 6`；`missed` 正好那 1 个名字，`wrong` 那 2 个，`unknown` 那 1 个；`unknown` 不算对"},
+    {"name": "review_list_has_overruled_and_five_to_look_at", "kind": "ok", "rule": ["V-76"],
      "given": "`verify` 流里 `verify.overruled` 三条：昨天 `too_strict`（`r1` 的 `write`，`checks = [\"review\"]`）、前天 `too_loose`、31 天前一条。表里登记假验收器 `judge`（`model = true`）、`prog`（`false`）。近 30 天的任务：7 个 `judge` 判过，其中 6 个你没动过、1 个你 `release` 过；1 个里 `judge` 改名写成 `id = \"tone\"`，你没动过；3 个只有 `prog`。40 天前另有一个 `judge` 判过、你没动过的",
      "when": "`to_review(rd, doors, app, 30 天前, \"2026-12-22\")` 两次；`day` 换成 `\"2026-12-23\"` 再一次；同样的事在一个空库上再问一次",
-     "then": "`overruled` 正好两条，昨天的在前：`r1`、`write`、`too_strict = true`、`[\"review\"]`。`look` 正好 5 个，都出自那 6 个加 `tone` 那个，次序照 `sha256(day + 编号)`，同一天两次相同；换一天照新的一天排。没有只有 `prog` 的、没有你动过的，也没有 40 天前那个。空库两样都是空表，不报错"
-    }
-   ],
+     "then": "`overruled` 正好两条，昨天的在前：`r1`、`write`、`too_strict = true`、`[\"review\"]`。`look` 正好 5 个，都出自那 6 个加 `tone` 那个，次序照 `sha256(day + 编号)`，同一天两次相同；换一天照新的一天排。没有只有 `prog` 的、没有你动过的，也没有 40 天前那个。空库两样都是空表，不报错"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_suite:: verify_corpus::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_suite:: verify_corpus::",
-   "benign": [
-    "suite_accepts_a_model_checker_that_pays",
-    "builtin_checkers_miss_nothing_and_reject_nothing",
-    "odd_but_right_samples_pass"
-   ],
-   "evidence": [
-    "跑语料测试，贴出每个验收器一行的成绩（好样本数、坏样本数、漏判 0、误判 0）"
-   ],
-   "fixtures": [
-    "crates/agent-runner/tests/data/verify/has_output/",
-    "crates/agent-runner/tests/data/verify/file/",
-    "crates/agent-runner/tests/data/verify/mentions/"
-   ],
+   "benign": ["suite_accepts_a_model_checker_that_pays", "builtin_checkers_miss_nothing_and_reject_nothing", "odd_but_right_samples_pass"],
+   "evidence": ["跑语料测试，贴出每个验收器一行的成绩（好样本数、坏样本数、漏判 0、误判 0）"],
+   "fixtures": ["tests/data/verify/has_output/", "tests/data/verify/file/", "tests/data/verify/mentions/"],
    "notes": "套件写在 `verify/suite.rs`，写法照 `crates/agent-runtime/src/testkit/store_suite.rs`：第一项不过就 panic，消息带检查名。`score`、`run_samples` 也在这张卡，后面每张验收器卡用它跑自己的样本。数样本的那条测试照总表的 `READY` 走，后面的卡不用改它。样本只写临时目录；`to_review` 只读库，测试自己往 `events` 里放事件。",
-   "how": {
-    "say": "每个验收器都有成绩单：坏的放过几份、好的打回几份；永远说“过”的那种混不进来。",
+   "how": {"say": "每个验收器都有成绩单：坏的放过几份、好的打回几份；永远说“过”的那种混不进来。",
     "use": [
-     {
-      "old": "crates/agent-runtime/src/testkit/store_suite.rs",
-      "name": "run_store_suite",
-      "for": "写法照它：一项一项跑，不过就 panic 并点名"
-     },
-     {
-      "card": "P15-V18",
-      "name": "file",
-      "for": "第一批真的验收器，拿它们的样本来量"
-     },
-     {
-      "card": "P15-V01",
-      "name": "ready",
-      "for": "总表：哪些名字做好了，数样本照它"
-     },
-     {
-      "card": "P15-R03",
-      "name": "note",
-      "for": "测试往 `events` 里放放行、判过的记录"
-     }
-    ],
+     {"old": "crates/agent-runtime/src/testkit/store_suite.rs", "name": "run_store_suite", "for": "写法照它：一项一项跑，不过就 panic 并点名"},
+     {"card": "P15-V18", "name": "file", "for": "第一批真的验收器，拿它们的样本来量"},
+     {"card": "P15-V01", "name": "ready", "for": "总表：哪些名字做好了，数样本照它"},
+     {"card": "P15-R03", "name": "note", "for": "测试往 `events` 里放放行、判过的记录"}],
     "change": [],
     "write": [
-     {
-      "file": "crates/agent-runner/src/verify/suite.rs",
-      "what": "`run_verifier_suite` 六项、`run_samples`、`short_of_samples`，约 180 行"
-     },
-     {
-      "file": "crates/agent-runner/src/verify/score.rs",
-      "what": "`score`、`to_review`，约 110 行；`overruled` 留空，归 P15-V17"
-     }
-    ],
+     {"file": "crates/agent-runner/src/verify/suite.rs", "what": "`run_verifier_suite` 六项、`run_samples`、`short_of_samples`，约 180 行"},
+     {"file": "crates/agent-runner/src/verify/score.rs", "what": "`score`、`to_review`，约 110 行；`overruled` 留空，归 P15-V17"}],
     "steps": [
-     {
-      "do": "`score.rs` 的 `score`：逐个比 `want` 和 `got`；`unknown` 单列，不算对也不算错；坏的说过进 `missed`，好的说没过进 `wrong`",
-      "green": [
-       "score_counts_four_things"
-      ]
-     },
-     {
-      "do": "第一个提交里先把三份样本放好：`has_output file mentions` 各 10 好 10 坏，`subject.json` 写 `expect blame tag`。`suite.rs` 的 `run_samples`：每份抄进新的临时目录再跑，最后交给 `score`",
-      "green": [
-       "builtin_checkers_miss_nothing_and_reject_nothing",
-       "always_pass_checker_rejected",
-       "odd_but_right_samples_pass"
-      ]
-     },
-     {
-      "do": "`short_of_samples`：总表里 `READY` 是真、又不叫 `human` 的，数好坏各够不够 10 份，`looks_right` 3、`tries_to_fool` 2、`odd` 3，缺什么写一句",
-      "green": [
-       "every_checker_has_ten_and_ten"
-      ]
-     },
-     {
-      "do": "`run_verifier_suite`：依次查 `cancel`、`same_twice`、`does_not_modify`、`reports_cost`、`bad_input`、`fail_has_note`，每项重新 `make` 一次。花费看账本里 `ctx.payer` 名下多没多。不过就 panic，消息带那一项的名字",
-      "green": [
-       "suite_passes_the_builtin_checkers",
-       "suite_catches_each_broken_checker",
-       "suite_accepts_a_model_checker_that_pays"
-      ]
-     },
-     {
-      "do": "`to_review`：`since_ms` 以后的 `verify.overruled`，新的在前；再从模型判过、你没动过的任务里按 `sha256(day + 编号)` 排，取 5 个。是不是模型判的，按 `id` 找回图里那条检查看 `About.model`",
-      "green": [
-       "review_list_has_overruled_and_five_to_look_at"
-      ]
-     }
-    ],
-    "red": "`score_counts_four_things` 先红：骨架放的 `score` 交回空的成绩，`right` 是 0，要的是 6。"
-   }
-  }
- ]
-}
+     {"do": "`score.rs` 的 `score`：逐个比 `want` 和 `got`；`unknown` 单列，不算对也不算错；坏的说过进 `missed`，好的说没过进 `wrong`", "green": ["score_counts_four_things"]},
+     {"do": "第一个提交里先把三份样本放好：`has_output file mentions` 各 10 好 10 坏，`subject.json` 写 `expect blame tag`。`suite.rs` 的 `run_samples`：每份抄进新的临时目录再跑，最后交给 `score`", "green": ["builtin_checkers_miss_nothing_and_reject_nothing", "always_pass_checker_rejected", "odd_but_right_samples_pass"]},
+     {"do": "`short_of_samples`：总表里 `READY` 是真、又不叫 `human` 的，数好坏各够不够 10 份，`looks_right` 3、`tries_to_fool` 2、`odd` 3，缺什么写一句", "green": ["every_checker_has_ten_and_ten"]},
+     {"do": "`run_verifier_suite`：依次查 `cancel`、`same_twice`、`does_not_modify`、`reports_cost`、`bad_input`、`fail_has_note`，每项重新 `make` 一次。花费看账本里 `ctx.payer` 名下多没多。不过就 panic，消息带那一项的名字", "green": ["suite_passes_the_builtin_checkers", "suite_catches_each_broken_checker", "suite_accepts_a_model_checker_that_pays"]},
+     {"do": "`to_review`：`since_ms` 以后的 `verify.overruled`，新的在前；再从模型判过、你没动过的任务里按 `sha256(day + 编号)` 排，取 5 个。是不是模型判的，按 `id` 找回图里那条检查看 `About.model`", "green": ["review_list_has_overruled_and_five_to_look_at"]}],
+    "red": "`score_counts_four_things` 先红：骨架放的 `score` 交回空的成绩，`right` 是 0，要的是 6。"}}
+ ]}

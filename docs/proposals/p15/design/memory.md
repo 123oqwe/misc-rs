@@ -31,7 +31,7 @@
 
 ### 1.1 建表 {#memory-1-1}
 
-`runner.db` 里的，随 0.5.0 进 `v4.sql`：
+`runner.db` 里的，随 0.5.0 进 `v5.sql`：
 
 ```sql
 CREATE TABLE projects (
@@ -58,6 +58,7 @@ CREATE TABLE settles (of TEXT PRIMARY KEY, upto INTEGER NOT NULL DEFAULT 0, at_m
 CREATE INDEX settles_at ON settles (at_ms);
 CREATE INDEX settles_todo ON settles (at_ms) WHERE done_ms IS NULL;
 CREATE VIRTUAL TABLE memories_fts USING fts5(terms, tokenize = 'unicode61');
+INSERT INTO memories_fts(memories_fts, rank) VALUES('secure-delete', 1);  -- N-4；这个文件合了就不许再改，漏了后面的卡补不上
 CREATE TABLE memory_vecs (of TEXT PRIMARY KEY, model TEXT NOT NULL, scale REAL NOT NULL, v BLOB NOT NULL) STRICT;
 CREATE TABLE proposals (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('skill','prompt','rule','flow')), topic TEXT NOT NULL, project TEXT,
   from_runs TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL CHECK (state IN ('draft','scored','live','reverted')),
@@ -109,7 +110,7 @@ CREATE TABLE history_vecs (n INTEGER PRIMARY KEY, model TEXT NOT NULL, scale REA
 | `conflicts` | 两条互指 | 带进对话时写在一起，标出哪条新（N-92） |
 | `improves` | 失败 → 方法 | 失败反过来改进方法 |
 
-指向出处的两种（`source`、`uses`），`mark` 存当时的内容哈希、原句，和是哪个会话看到的。
+指向出处的两种（`source`、`uses`），`mark` 存当时的内容哈希、原句，和是哪个会话看到的，是一段 JSON：`{"sum", "quotes", "session"}`（`kept` 见 N-94）。
 `extra` 按种类：`decision` 有 `why`；`open` 有 `owner due done`（`done` 有字就是关了：搜得到，简报、项目卡、`Gaps` 都不再列）；`failure` 有 `tried why lesson class`；`evidence` 有 `applies_to`（适用范围）和 `quote`；`deliverable` 有 `artifact version`；`rule` 有 `quote`；登记的种类是它自己写明的那几个。
 
 ### 1.4 自己加种类和关系 {#memory-1-4}
@@ -132,7 +133,7 @@ to = ["person"]
 
   - 存、改、搜、忘、备份、导出，和自带的十种是同一套，不另建表。`auto`、`confirm` 都不写，就和 `fact` 一样。
   - 名单是 `Kinds`（`config/kinds.rs`），自带的十种、六种关系也写成同样的结构排在最前。自带的里只有 `episode` 写着 `auto = false`：它的标题是你当时说的整句话，没点头的、说过不要的偏好会从这里又带进对话；以前做过什么，`lookup` 搜得到，最近的在项目卡里，说“继续”走第 7 节。`gate::check` 照它查：没登记的回 `bad_request`：`unknown kind "crm:persn"; kinds here: crm:person, decision, …`（按字母排，全列）；`extra` 多一个键照 N-72 点名。`confirm = true` 的，2.1 那张表里只有 `said` 落成 `live`，N-6 里只有“你确认”那条管它。`auto = false` 的，自动带的那次查找第一步就滤掉。
-  - 工具说明里只列名字和字段，`crm:person{phone,city}`，一种都没登记时一个字不多。收工的自动抽取（N-15）只抽自带的：小模型不知道你的字段是什么意思，登记的由 agent 叫 `add` 记。
+  - 工具说明里一种一行，名字、字段、那句 `about`：`crm:person{phone,city}: Someone the user deals with`；关系也一行：`crm:owes person -> person: Who owes whom an answer`。模型靠它知道有这一种、什么时候用；一种都没登记时一个字不多。收工的自动抽取（N-15）只抽自带的：小模型不知道你的字段是什么意思，登记的由 agent 叫 `add` 记。
   - 包停用、删掉以后：记过的照样搜得到、忘得掉、备份带着；要新记、换版，回 `kind "crm:person" comes from pack "crm": ` 加 `App::off` 给的那句（`base.md` B-76：停着的叫你 `pack enable`，卸了的叫你 `pack add`），不另写一份。
   - 理由：人、关系、客户、病人，要的出处、改版、忘记、备份都一样；各建一张表，忘记时一定漏掉一处。
 - N-89 **连线也能自己写**。`add`、`edit` 多收 `links: [{rel, to}]`（命令行 `--link crm:owes=k77b0d1e4`，可以写几次），从这一条指到 `to`。能写的是 `conflicts`（两个方向一起写）、`improves` 和登记的；别的由系统连：`relation "made_by" is set by the system; you can write: conflicts, crm:owes, improves`。`to` 要是自己范围里的 `live` 或候选，不然 `no memory with id 'k77b0d1e4'`；种类对不上回 `crm:owes goes from crm:person to crm:person; k77b0d1e4 is fact`。和条目同一个事务写。
@@ -154,7 +155,7 @@ to = ["person"]
 
 ### 2.1 把关 {#memory-2-1}
 
-`gate::check(core, new, by).await -> Checked` 读日志、查依据，然后 `memory::learn(tx, checked)` 写库。别的领域也只能这么写。
+`gate::check(core, new, by).await -> Result<Checked, ApiError>` 读日志、查依据，然后 `memory::learn(tx, &checked)` 写库。别的领域也只能这么写。
 
 | 怎么来的 | 要带什么、怎么核 | 落成 |
 |---|---|---|
@@ -177,7 +178,7 @@ to = ["person"]
 - N-9 写之前过 `Secrets::mask`；换掉了几处就在回答里说几处。标记取 `labels::of(session)`，跟着这一条，只升不降。岗位只能写进自己 `memory` 范围里的那几处，超出的回 `denied`：`blocked: save to user | rule: this agent's memory scope | to allow: openagent agent edit <名> --set memory+=user`。
 - N-10 召回来的内容、扩展注入的话、助手自己的话，都不能当 `quote`。给了 `quote` 又找不到，不写也不降级，回 `"quote" is not in the user's messages in this chat`，让它重引；`rule` 的回 N-8 那句。
 - N-101 **开场话不一定是你说的。** 拿来核原话的字只由一处取：`sessions::yours(events) -> Vec<String>`（和比对用的 `said` 放在一起，在 `agent-std/src/setup/sessions.rs`，`auto.md` W-116 也用这两个）。它只收 `Origin::User`、没标 `external` 的消息，再去掉两样：带 `by:` 标签而不是 `by:user:` 的（规则、流程、别的 agent、规划方开的头，`runner.md` R-182）；`<material>` 里的字（`shape::own`，`route.md` M-175）。你自己开的任务，那句话照样算。理由：来信的正文会被规则拼进开场话，里面一句“以后每天……”不能算你说的。
-- N-111 **偏好要你开口叫它记，才当场算数。** 只管会话记的、改的和收工时抽的（N-15），你自己敲的照 2.1。都要带 `quote`，没带的回 `a preference needs the user's own words in "quote"`。再带 `asked: true` 是说这句就是在叫它记（“记住……”“那条改成……”）：是不是，由主模型判断，`quote` 由代码核，和 N-8 一样 → `said`、`live`，回 `Saved: "…". To undo: openagent memory edit k3fa91c02 --off`；只管这个项目的，回 `Saved: "…" for this project. Say "everywhere" to use it in all projects. To undo: …`。没带的、收工时抽的放进 `noted` 等你点头（N-108）；`edit` 没带的回 `not changed: the user did not ask for it`。`preferences` 是 `always` 的不用带；是 `off` 的只收带了的：`not saved: the user did not ask to keep it (memory.preferences is "off")`。理由：拿字认两头错，“你怎么每次都写这么长”里有“每次”，“帮我记着”里没有“记住”，别的语言一个也认不出。主模型看错，那句回答你看得见（N-114）；错多少由题量（N-109）。
+- N-111 **偏好要你开口叫它记，才当场算数。** 只管会话记的、改的和收工时抽的（N-15），你自己敲的照 2.1。都要带 `quote`，没带的回 `a preference needs the user's own words in "quote"`。再带 `asked: true` 是说这句就是在叫它记（“记住……”“那条改成……”）：是不是，由主模型判断，`quote` 由代码核，和 N-8 一样 → `said`、`live`，回 `Saved: "…". To undo: openagent memory edit k3fa91c02 --off`；只管这个项目的，回 `Saved: "…" for this project. Say "everywhere" to use it in all projects. To undo: …`。没带的、收工时抽的放进 `noted` 等你点头（N-108）；`edit` 没带的回 `not changed: the user did not ask for it`。`preferences` 是 `always` 的不用带；是 `off` 的只收带了的，别的 `check` 回 `denied`：`not saved: the user did not ask to keep it (memory.preferences is "off")`。理由：拿字认两头错，“你怎么每次都写这么长”里有“每次”，“帮我记着”里没有“记住”，别的语言一个也认不出。主模型看错，那句回答你看得见（N-114）；错多少由题量（N-109）。
 - N-114 **存了什么，你要看得见，一点就退。** 只管会话带着原话、当场算数的 `rule` 和 `preference`（新记的、换版的都算）：
   - 工具回的那句 `Saved…` 由界面原样打出来，不折、不截：终端看 `base.md` B-228，网页看 `gateway.md` 4.3。
   - 会话开在手机上的（看不到工具回了什么），或者带着 `external` 标记的（读过外面的内容），同一个事务里另 `channel::tell` 一条 `Note`：写存进去的整句、管到哪，带一个按钮 `Undo`，键 `memory:<编号>`。断电：存和说一起成、一起不成。
@@ -192,10 +193,10 @@ to = ["person"]
 
 ### 2.3 自动记 {#memory-2-3}
 
-- N-14 任务收工（N-115 说的那种除外）、对话闲 10 分钟或关掉，各做一次 `settle`（按编号去重，断了重来），不调模型：补历史索引；写一条 `episode`（任务是目标、结果、花费、交付物；对话是标题、改过的文件、没勾完的 `todo`）；最后没成的步骤各写一条 `failure`（这两种都是 `observed`、`live`、by `system`；范围是当前项目，没有项目的是 `user`，岗位的是 `agent:<名>`；标记跟会话）；步骤读过的出处连成 `uses`（来自会话里的 `source` 记录、`submit` 的 `evidence`、`memory_uses`）；交付物连上 `made_by`、`uses`。
-- N-76 谁来做：`on_ended`、`sweep` 在写线程的事务里跑，只改库（在 `settles` 里记一行“没整理”、关掉到期的；任务重新打开又结束的，再标一次）。要读日志、抹会话、问模型的，都由 `memory::watch(core)` 做：开机起的一个常驻小任务，一次一件，依次是没忘完的（`forget::resume`）、没整理的（`settle`，连带 `extract::run`）、没索引的、没算向量的（`vecs::fill`）、候选该往前走一步的（`learned::step`，第 8 节）。断了重来，靠编号去重。对话闲了多久，看 `settles.at_ms` 和日志的修改时间，取晚的那个。关没关，看它的日志锁：`watch` 每分钟给没整理的对话试一下锁，没人占、本进程也没开着（`Apps::session`）的就是关了，马上整理。
+- N-14 任务收工（N-115 说的那种除外）、对话闲 10 分钟或关掉，各做一次 `settle`（按编号去重，断了重来），不调模型：补历史索引；写一条 `episode`（任务是目标、结果、花费、交付物；对话是标题、改过的文件、没勾完的 `todo`）；最后没成的步骤各写一条 `failure`（这两种都是 `observed`、`live`、by `system`；范围是当前项目（N-116），没有项目的是 `user`，岗位的是 `agent:<名>`；标记跟会话）；步骤读过的出处连成 `uses`（来自会话里的 `source` 记录、`submit` 的 `evidence`、`memory_uses`）；交付物连上 `made_by`、`uses`。
+- N-76 谁来做：`on_ended`、`sweep` 在写线程的事务里跑，只改库（在 `settles` 里记一行“没整理”、关掉到期的；任务重新打开又结束的，再标一次）。要读日志、抹会话、问模型的，都由 `memory::watch` 做：开机起的一个常驻小任务，一次一件，依次是没忘完的（`forget::resume`）、没整理的（`settle`，连带 `extract::run`）、没索引的、没算向量的（`vecs::fill`）、候选该往前走一步的（`learned::step`，第 8 节）。断了重来，靠编号去重。抽到哪由 `settles.upto` 记着；`extract::run` 答还不能抽的（N-73），这一次不记 `done_ms`。对话闲了多久，看 `settles.at_ms` 和日志的修改时间，取晚的那个。关没关，看它的日志锁：`watch` 每分钟给没整理的对话试一下锁，没人占、本进程也没开着（`Apps::session`）的就是关了，马上整理。`extract::run` 只交东西、不写库：`settle` 先备好不问模型的那些，再调它，然后一个事务连同抽到的、`upto`、`done_ms` 一起写：断在提交以前，重来再问一次；提交以后不再问。
 - N-15 再调一次 `[roles] small`（`extract.rs`，`what = memory`），只抽，不总结；抽到的和“做过了”同一个事务写；问模型没问成（没配好、报错、没钱、停着），这一次也记 `done_ms`，`upto` 不动，诊断里一行，下次它再有动静时从 `upto` 接着抽，不原地重试：
-  - 对话：只从你的话里抽 `preference fact decision open method`（`method` 是你自己说的做法；你说了原因的决定带上 `why`，说了谁、到几号的未决带上 `owner due`；没说就空着，不猜），前一句助手的话只供看懂；每条必须带 `quote`，代码核不到就丢。最多 5 条，**一条没有也对**。抽到的 `preference` 照 N-111，别的照 2.1 直接算数；都放进当前项目，没有项目的放 `user`。只补最近 7 天的对话。
+  - 对话：只从你的话里抽 `preference fact decision open method`（`method` 是你自己说的做法；你说了原因的决定带上 `why`，说了谁、到几号的未决带上 `owner due`；没说就空着，不猜），前一句助手的话只供看懂；每条必须带 `quote`，代码核不到就丢。最多 5 条，**一条没有也对**。抽到的 `preference` 照 N-111，别的照 2.1 直接算数；都放进当前项目（N-116），没有项目的放 `user`。只补最近 7 天的对话。
   - 项目任务：从验收过的步骤输出里抽 `fact decision open method`，每条指明步骤；照 N-6 核得到才算 `verified`，否则候选。最多 20 条。
   - `rule` 永远不自动产生。小模型收不了这一份的级别（`route.md` M-186），就换一个收得了的，没有就不抽；带 `local_only` 的因此只会给本机模型。
 - N-91 **打不打架，在同一次调用里顺便问**，不多花一次。问小模型以前，拿对话里你的每一句（任务是每个验收过的步骤的输出）在它要写进的那个范围里找最像的 5 条（`recall`，主动搜那种写法；`rule episode failure` 不算，这个模型收不了的级别不算），合起来去重，最多 20 条，每条截到 200 字，带编号放进同一个请求，叫它：已经记着的不用再抽。回的是 `{"items": […], "links": [{"from": "#1", "rel": "conflicts", "to": "k3fa91c02"}]}`：`#1` 是第几条新抽的，`from` 也可以是给它看的编号（这个对话里已经用工具记下的那条）。没关系的不写。
@@ -234,9 +235,9 @@ to = ["person"]
 | 对话里 `/memory off` | 从现在起不读不写，并去掉这个对话已建的索引；已记的列出来，问要不要一起忘掉。`/memory on` 恢复 |
 | 说一句“这事别记”（手机上也行） | 模型用 `memory` 工具的 `off`：从现在起不记，去掉已建的索引，列出已记的；**以前记的照用**，你立过的规矩、项目约定都还在。要连用也不用，敲 `/memory off`。只能关：要开回来，你敲 `/memory on` |
 
-前者是会话标签 `memory:off`，后者记一条 `Custom{owner: "memory", kind: "mode"}`，正文 `{"off": true}`（工具关的多一格 `"read": true`，只停记）或 `{"off": false}`，以最后一条为准，问的都是 `mode::off_at(events, upto) -> Off { write, read }`；子会话都跟着。谁占着这个会话的日志谁写：对话开着，由对话自己先写进日志，再发 `memory mode` 让后台去索引、列出已记的，后台见到最后一条已经是这样就不再写；没人占着的，`mode::set` 经 `session::aside` 写。从别处关一个开着的对话，回 `conflict`：`this chat is open in another terminal; type /memory off there`。关着的时候用工具，回 `memory is off for this chat`。闲聊不会变规矩：靠 N-8 和 N-15 的最后一条。
+前者是会话标签 `memory:off`，后者记一条 `Custom{owner: "memory", kind: "mode"}`，正文 `{"off": true}`（工具关的多一格 `"read": true`，只停记）或 `{"off": false}`，以最后一条为准，问的都是 `mode::off_at(events, upto) -> Off { write, read }`（`write` 真 = 不记，`read` 真 = 也不带、不搜；工具关的只有前一样；日志里一条都没有就看标签）；子会话都跟着。谁占着这个会话的日志谁写：对话开着，由对话自己先写进日志，再发 `memory mode` 让后台去索引、列出已记的，后台见到最后一条已经是这样就不再写；没人占着的，`mode::set` 经 `session::aside` 写。从别处关一个开着的对话，回 `conflict`：`this chat is open in another terminal; type /memory off there`。关着的时候用工具，回 `memory is off for this chat`。闲聊不会变规矩：靠 N-8 和 N-15 的最后一条。
 
-- N-115 **隐私对话派出去的活，也不记。** 标签里有 `memory:off` 的任务（从那个对话带下来的，`runner.md` R-150；`--temp` 的也是），判断只有一个函数 `task::quiet(rd, run) -> Result<bool, DbError>`。你说“别记”以前就交出去、还没收工的也算：后台收到关的那一刻，在同一个事务里给它们贴上这个标签（`task::hush(tx, session)`）。收工时不记 `settles`：不写 `episode`、`failure`，不抽取，不存样本；数“同样的活做过几次”（`route.md` M-172）、别的任务的 `Similar work`（M-98）、拿来重放的（N-65），都不算它。它自己的记录、花费、交付物照旧看得到、删得掉。断电：标签在库里，现算。理由：你说“别记”的那件事，派给后台去查，第二天换个对话就搜得到，等于没说。
+- N-115 **隐私对话派出去的活，也不记。** 标签里有 `memory:off` 的任务（从那个对话带下来的，`runner.md` R-150；`--temp` 的也是），判断只有一个函数 `task::quiet(rd, run) -> Result<bool, DbError>`。你说“别记”以前就交出去、还没收工的也算：后台收到关的那一刻，在同一个事务里给它们（连它们叫出去的）贴上这个标签（`task::hush(tx, session)`），已经进了历史索引的一起去掉。收工时不记 `settles`：不写 `episode`、`failure`，不抽取，不存样本；数“同样的活做过几次”（`route.md` M-172）、别的任务的 `Similar work`（M-98）、拿来重放的（N-65），都不算它。它自己的记录、花费、交付物照旧看得到、删得掉。断电：标签在库里，现算。理由：你说“别记”的那件事，派给后台去查，第二天换个对话就搜得到，等于没说。
 
 ### 2.5 岗位和团队 {#memory-2-5}
 
@@ -263,7 +264,7 @@ to = ["person"]
 
 扩展 `memory`（`memory/ext.rs`）默认装上，走 `Control`，对话进程和 Gateway 用同一份。
 
-- N-17 `before_model` 里看 `view`：最后一条你的消息还没处理过，就发一次 `memory turn { session, seq, text, seen, root, label_max }`；带到了，这一轮后面的工具往返就不再发。**超时没带到的，下一次调模型以前再发一次同一个**（后台按会话加 `seq` 认重复），带到为止：后台冷启动要几秒，不补的话这一整轮都没有你的长期指令。`seen` 是 `view` 里已有的编号（认 `[k` 加 8 位十六进制）。后台收到 `turn`，顺手把这个对话在 `settles` 里记成刚动过、没整理（N-42 靠它知道看哪些）。
+- N-17 `before_model` 里看 `view`：最后一条你的消息还没处理过，就发一次 `memory turn { session, seq, text, seen, root, label_max, away?, project? }`（`away` 看 N-113，`project` 看 N-116，没有就不写这个键）；带到了，这一轮后面的工具往返就不再发。**超时没带到的，下一次调模型以前再发一次同一个**（后台按会话加 `seq` 认重复），带到为止：后台冷启动要几秒，不补的话这一整轮都没有你的长期指令。`seen` 是 `view` 里已有的编号（认 `[k` 加 8 位十六进制）。后台收到 `turn`，顺手把这个对话在 `settles` 里记成刚动过、没整理（N-42 靠它知道看哪些）。
 - N-18 一次往返带回四样，合成一条注入，`once = false`，接在你的消息后面，进历史、能走缓存：
 
 ```text
@@ -279,7 +280,7 @@ Possibly relevant. What the user says now wins.
 </material>
 ```
 
-  `ref` 写块里各条编号的前 8 位，空格隔开。括号里先写依据：`user said`、`checked`（验过）、`seen`（见过）、`guessed`（推断）；候选再加 `unconfirmed`；出处是网址的加 `from …`；最后是日期。
+  `ref` 写块里各条编号的前 8 位，空格隔开。括号里先写依据：`user said`、`checked`（验过）、`seen`（见过）、`guessed`（推断）；候选再加 `unconfirmed`；出处是网址的加 `from …`；出处变了、没了的加 `source changed`、`source gone`（4.2 第 4 步）；最后是日期。
 - N-19 默认最多 5 条（`[memory] inject`，0 = 不带）、不超过 600 token（字节数除以 4），每条截到 200 字；项目卡不超过 300 token，只在会话第一条和压缩之后（`view` 里没有了）给，项目里没目标、没未决、没做完的、也没有用了旧数的（N-94），就不给。没有够像的什么都不加：按字的照 4.2 第 2 步，只靠意思像的要过 `floor_auto`（`find.md` K-17）。
 - N-20 **更正会追过来**，压缩器不用改：这个会话用过的、或者出处就在这个会话里的记忆，如果现在有新版，而新版编号不在 `seen` 里，就给一行 `Updated`。只看 `view`，所以压缩、重启后旧日期还在摘要里时，它会自己再来一次。
 - N-92 **打架的写在一起**。要给出去的一条连着 `conflicts`，对方也还算数（`live` 或候选、没过期、在范围里、对方收得了），就把对方带上，按说的时刻（`from_ms`，没有就 `at_ms`）旧的在前：
@@ -294,19 +295,20 @@ Possibly relevant. What the user says now wins.
 - N-21 外面来的条目注入时，给会话补 `external` 标记，出处写记忆编号；私人的同理。`turn` 的回复是 `{text, label, from}`（`from` 是带着标记的那几条编号），由扩展在注入以前调 `labels::mark`。`turn` 只给 `label_max` 收得了的。
 - N-22 `runner.db` 不存在就不连，不为它建库；第一次记、搜或用后台任务时才建，旧对话那时补进历史索引。打开对话时并行去连；第一轮最多等 2 秒，以后每轮 1 秒。超时、报错都当“没有”，这一次不带（下一次再问，N-17），记一行诊断，**绝不挡对话**。钩子报错会让整轮失败（`crates/agent-runtime/src/effects/prepare.rs:152-262`），所以扩展自己吞掉所有错。
 - N-23 你说的“新消息提到某事就提醒我”也在这一趟：调 `trigger::heard`，命中的 `notify` 作为一行带回。
-- N-113 **这个对话说了别再用的，也不带进来、搜不出来**（`base.md` B-317）。扩展发 `memory turn` 时多带 `away`：这个会话 `away:` 标签和 `away` 记录里现在还算数的引用。后台拼的时候去掉这几条记忆，长期指令也算，它们的旧版、新版一起；`lookup` 在给出去以前那一步（`find.md` K-19 第 2 条）同样去掉，回执写 `Not shown: 1 match you told this chat not to use.`。只管这一个对话和它叫的子 agent，记忆本身不动，别的对话照给。断电：单子在会话日志里，不另存。理由：抹了原文，下一句话又被自动带回来，等于没说。
+- N-113 **这个对话说了别再用的，也不带进来、搜不出来**（`base.md` B-317）。扩展发 `memory turn` 时多带 `away`：这个会话 `away:` 标签和 `away` 记录里现在还算数的引用。后台拼的时候去掉这几条记忆，长期指令也算，它们的旧版、新版一起；`lookup` 在给出去以前那一步（`find.md` K-19 第 2 条）同样去掉，回执写 `Not shown: 1 match you told this chat not to use.`。子 agent 的材料包照任务上的 `away:` 标签，同样去掉。只管这一个对话和它叫的子 agent，记忆本身不动，别的对话照给。断电：单子在会话日志里，不另存。理由：抹了原文，下一句话又被自动带回来，等于没说。
+- N-116 **你点过名的项目，就是这个对话的当前项目。** 问法只有一个：`mode::project_at(events: &[Event]) -> Option<String>`，答日志里最后一条 `Custom{owner:"memory", kind:"project"}` 的正文（编号，`/project 装修` 记下的，`base.md` B-198）；一条都没有，答标签 `project:` 后面那截（`--project 装修` 贴的是名字）。用它的有四处：发 `memory turn` 时；工具的 `add` 没写 `scope`、`resume` 没写哪个时（N-72）；记对话的 `episode` 时（N-14）；从对话里抽时（N-15）。拿到了过一遍 `project::find`；找不到（项目删了）、没点过名的，照目录认（N-54）。断电：记录在会话日志里，现算。理由：你说了 `/project 装修`，接着说的话却记进目录那个项目，下一句按 `装修` 带，就带不回来。
 - N-24 任务里的步骤不走 `turn`：材料包由 M 拼，`memory::rules` 进 `Must`，`project::brief` 进 `Known`，`memory::recall` 进 `Memory`；跟在任务会话里再说话时才走 `turn`。
 
 ### 3.2 长期指令 {#memory-3-2}
 
 - N-25 “以后报告都用这个模板”：agent 调 `memory add { kind: "rule", quote, text, until? }`；带文件的，文件先 `deliver` 并标保留，正文写编号。范围没说清：在项目里就是这个项目，否则是全部；回一句 `Saved for this project. Say "everywhere" to use it in all projects.` 能带到期日（“到年底都用这个”），到那天 `memory::sweep` 把它停掉，告诉你一次：`Stopped today, as you asked: [k3fa91c02] Weekly reports use template p81…`；开着的会话照 N-27 收到一行。
-- N-26 范围对得上的**每次都给**，不靠像不像。总共 2 KB；超了，和这句话最像的先放，末尾写 `3 more: lookup in=["memory:rule"]`。撞了 `AGENTS.md`，以后说的为准。
+- N-26 范围对得上的**每次都给**，不靠像不像。总共 2 KB（开头、末尾那两行都算）；超了，和这句话最像的先放，一样像的新的先放，放不下的整条不放，末尾写 `3 more: lookup in=["memory:rule"]`。撞了 `AGENTS.md`，以后说的为准。
 - N-27 `memory list --kind rule` 看；`memory edit <编号> --off|--on|--undo|--until <日期>` 停用、退回上一版（N-114）、到期；`memory forget` 撤。停用、到期就是把 `state` 改成 `retired`（列表里写“停用”），`--on` 等于 `--restore`：不另记一个标记，也不占着“同名只许一条活的”。会话来的 `--on`：agent 停的直接开，别的变成一条待办；会话来的 `--off` 和 `forget` 一样，照 N-50。这期间又记了同名的，`--on` 不盖掉它，回 `conflict`：`k77b0d1e4 "…" is in use under the same key; turn it off first: openagent memory edit k77b0d1e4 --off`。停用、撤掉、忘掉后，开着的会话下一轮收到 `No longer applies: [k…]`，只说一次：说的时候记一行 `memory_uses`，`how = off`，以后这个会话更大的 `seq` 不再说，同一个 `seq` 再问照给。
 - N-28 它是说给模型听的，不是闸门：“别发给任何人”这类要靠得住的，由 P 的权限管。回答里带一句：`This is told to the model; it is not enforced. To enforce it, set a permission rule in your profile.`。
 
 ### 3.3 查用了哪几条 {#memory-3-3}
 
-- N-29 `turn`、材料包、`lookup`（搜到的、打开的）给出去的每一条记忆都记 `memory_uses(memory, session, seq, how)`，`how` 是 `turn brief search`；会话发来的 `lookup` 由 `find/cmd.rs` 在回答以前记，只记真给出去的，不记被挡下、被截掉的；另有一种不算给过：`off`（N-27）记的是“说过它不算数了”；N-30 列的、N-14 连 `uses` 的都跳过它。都经 `memory::used(tx, session, seq, ids, how)`；材料包的在开场话发出去的那个事务里记，`seq` 是开场话那一条，P15-N05 在 route 的材料包那里接上。
+- N-29 `turn`、材料包、`lookup`（搜到的、打开的）给出去的每一条记忆都记 `memory_uses(memory, session, seq, how)`，`how` 是 `turn brief search`；会话发来的 `lookup` 由 `find/cmd.rs` 在回答以前记，只记真给出去的，不记被挡下、被截掉的；另有一种不算给过：`off`（N-27）记的是“说过它不算数了”；N-30 列的、N-14 连 `uses` 的都跳过它。都经 `memory::used(tx, session, seq, ids, how)`；`lookup` 的 `seq` 是会话日志里最后一条 `Inbound` 的条号，和那一轮的 `turn` 一样；材料包的在开场话发出去的那个事务里记，`seq` 是开场话那一条，P15-N05 在 route 的材料包那里接上。
 - N-30 对话里 `/memory` 列上一次回答给过的：编号、正文、依据、来源、怎么改怎么删；`openagent memory uses <会话> [--seq n]` 看任何一次。模型心里用没用看不见，所以写 `given`。
 
 **为什么**：放在消息后面，缓存不失效。没选“写进系统提示”：改一条，整段缓存作废。长期指令和 `CLAUDE.md` 一样，“They aren't enforced configuration.”（https://code.claude.com/docs/en/memory ），所以有 N-28。
@@ -336,14 +338,17 @@ Possibly relevant. What the user says now wins.
 ```rust
 // memory/find.rs：只读，不联网，不等
 pub struct Recall { pub who: Who /* find::who 给的；自动带的再照 N-34 收窄 */, pub query: Vec<String>, pub vecs: Vec<Vec8> /* 调它的在开读事务以前算好；没有模型是空的 */,
-    pub kinds: Vec<String>, pub after: Option<i64>, pub before: Option<i64>, pub max: Sens, pub auto: bool /* 自动带进来 */, pub limit: u32 }
-pub fn recall(rd: &Reader, r: &Recall) -> Result<Vec<Hit>, DbError>;
+    pub kinds: Vec<String>, pub after: Option<i64>, pub before: Option<i64>, pub max: Sens, pub auto: bool /* 自动带进来 */, pub limit: u32, pub withdrawn: Vec<String> /* 收回了的出处，调它的填 */,
+    pub model: String /* 问句的向量是哪个模型算的，别的模型的行不比；没有模型是空串 */, pub line: Option<f32> /* 只靠意思找到的要过的线。这两格从哪拿看 N-37 */ }
+pub fn recall(rd: &Reader, r: &Recall) -> Result<Vec<Hit>, DbError>;   // Hit 是 find.md 1.2 的，at 是整个编号
+pub async fn fresh(core: &Core, hits: Vec<Hit>) -> Vec<Hit>;   // 第 4 步，读事务结束以后做
 ```
 
 1. **先过滤**，写进 SQL 的 `WHERE`：范围、种类、时间、状态、`sens` 不高于对方能收的、出处不在 `withdrawn` 里、没过期。
 2. **几路各取 50 条**：精确（编号、`key`、引号里的字、路径、带单位的数字）；全文 `bm25`；按意思（4.3）。全文索引只放正文，`key` 只走精确那一路，不然一个词算两份。你主动搜：先 `strict`，不到 3 条再 `loose`。自动带进来：直接 `loose`，要有两个不同的词命中，消息本身不足两个词的一个就行。
-3. **合起来排**，调 `find::fuse::merge`，不另写：每路第 n 名得 `1/(60+n)`，相加；精确那路算两份；候选乘 0.5；同分，新的在前。只靠意思找到的，过不了线就扔（`find.md` K-17）。
-4. **给出去之前复查**：`file:` 出处的哈希变了标 `source changed`；交付物、会话没了标 `source gone`；授权再核一遍。只查要给的这几条。
+3. **合起来排**，调 `find::fuse::merge`，不另写：每路第 n 名得 `1/(60+n)`，相加；精确那路算两份；候选乘 0.5；同分，新的在前。只靠意思找到的，过不了 `line` 就扔（`find.md` K-17）；`line` 是 `None` 的，主动搜照给，`auto` 是真的一条都不给。
+4. **给出去之前复查**：`file:` 出处的哈希变了标 `source changed`；交付物、会话没了标 `source gone`；授权再核一遍。只查要给的这几条。做这一步的是 `fresh`，给出去的三处各调一次：`MemorySource::find`（`lookup`）、`turn`（N-18）、材料包（N-24）；抽取时的比对（N-91）只给自己看，不调；打架带来的那条（N-92）不另查。一次一共最多等 200 毫秒，没算完的不标、照给：每轮只有 1 秒（N-22），一个读不动的文件不能把长期指令也拖没了。
+5. **每条带什么**：`title` 是种类，`project:` 的后面接 ` in <项目名>`，`agent:`、`team:` 的接范围；`at_ms` 是 `from_ms`，没有就是记下的时刻；候选 `half` 是真。`note` 依次是 `unconfirmed`、`from <网址>`、`expired`、`source changed`、`source gone`、`disagrees with …`（N-92）、`by meaning only`（没有线、只靠意思找到的），有哪样写哪样，用 `; ` 隔开。
 
 - N-34 自动带的范围：先取 `find::who`，再收窄成 `user` 加当前项目；岗位用它的 `AgentSpec.memory`（默认见 N-90，`project`、`team` 由 `gate::scopes` 展开）。消息里出现别的项目名字，就把那个项目加进来。不是你本人的聊天照 N-100。
 - N-35 **主动搜的范围只在 `find::who` 一处算**（`find.md` K-20），`recall` 照它滤，不另判。你在对话里让它搜，默认搜你的全部范围，每条标项目；只要一个项目的，写 `in: ["project:<名>"]`；`private` 团队要写 `in: ["team:<名>"]` 点名才搜。岗位和它的子 agent 只有自己的范围，点了范围以外的回 `denied`：`blocked: search project:<名> | rule: this agent's memory scope | to allow: openagent agent edit <名> --set memory+=project:<名>`。你在 `[workspace."<这里>"] hide` 里藏起来的别的项目，在这里聊时它的记忆、旧对话、资料也不带、不搜，在它自己里面照常：文件看不到，转个弯从记忆里翻出来，就白藏了。它的任务、会话、交付物也一样，由分派那一处查（`runner.md` R-181）。
@@ -353,8 +358,9 @@ pub fn recall(rd: &Reader, r: &Recall) -> Result<Vec<Hit>, DbError>;
 ### 4.3 按意思找（默认开） {#memory-4-3}
 
 - N-37 开不开、用哪个模型，只看 `[find] model`（`find.md` K-5），记忆不另设开关。写完由后台补（`vecs::fill`）：一批 16 段，算法、int8 存法、模型编号都照 `find.md` K-8、K-10；记忆的放 `memory_vecs`，历史的放 `cache/history.db` 的 `history_vecs`（只算 20 字以上的对话）。问句的向量由调用的人算一次，`lookup`、`turn`、材料包共用 `App` 的 `embedder()`；拿不到就只用按字的结果。逐条算余弦，先过 4.2 第 1 步，所以只算范围里的。
+  - **`Recall` 的 `model`、`line` 只有一种拿法**，调 `recall` 的几处都照它，从算问句向量的同一份 `embedder()` 拿：`model` 是 `id()`，没有模型写空串；`line` 从 `floors()` 拿，主动搜（`MemorySource`、N-91 的比对）用 `floor`，没人搜、自己带进去的（`turn`、材料包）用高一些的 `floor_auto`；`floors()` 答 `None`，`line` 就是 `None`。旧对话那一路的 `near_history` 同样，线用 `floor`。理由：你自己搜的，看得到搜出了什么；自己带进去的你没问过，拿错线，不相干的记忆就悄悄进了对话。
 - N-38 内置模型就在本机，三级材料都能算。你自己接的向量服务，写了 `local = true` 的才收 `local_only`，`private` 看那个条目的 `max_data`，查询那句话按会话的标记算：都先问 `Embedder::takes`，收不了的不发，那一条只按字找。换了模型：`model` 对不上的行不用，后台重算。
-- N-39 默认开。要不要改回默认关，由 `find.md` K-34 的 120 题说；记忆自己的 50 题（P15-D10）是跟着跑的，两样一起找比只按字差、或者多混进了别的项目，就在 PR 里写明并停下来查。理由：照抄原词的题，只按字就能满分，永远证明不了要不要开。
+- N-39 默认开。要不要改回默认关，由 `find.md` K-34 的 120 题说；记忆自己的 50 题（P15-D10）在批 4 的门 P15-X21 里跟着跑，两样一起找没比只按字高出 5 个百分点、或者多混进了别的项目（`score_memory.py compare` 退出码 1），门就停在那里查，在报告里写明，不悄悄改默认。理由：照抄原词的题，只按字就能满分，永远证明不了要不要开。
 
 ### 4.4 留口 {#memory-4-4}
 
@@ -367,7 +373,7 @@ pub fn recall(rd: &Reader, r: &Recall) -> Result<Vec<Hit>, DbError>;
 
 **现有代码**：没有。**套用还是自己写**：FTS5 随 rusqlite 来；切词、合并、算向量用 `find` 的；查找约 280 行、补向量约 80 行（估计）。
 
-**怎么测**（`memory_find.rs`、`memory_vecs.rs`；切词的在 `find_terms.rs`，P15-K03）：正常 `fifty_chinese_questions`（50 题的答案都排第一）、`memory_is_found_by_other_words`；出错 `embed_down_falls_back`；断电 `vecs_resume_after_crash`；不许误伤 `named_project_is_included`、`single_char_query_works`、`other_project_not_injected`。
+**怎么测**（`memory_find.rs`、`memory_vecs.rs`；切词的在 `find_terms.rs`，P15-K03）：正常 `fifty_chinese_questions`（50 题的答案都排第一）、`memory_is_found_by_other_words`、`meaning_alone_must_pass_the_line`、`brought_in_by_meaning_uses_the_higher_line`；出错 `embed_down_falls_back`；断电 `vecs_resume_after_crash`；不许误伤 `named_project_is_included`、`single_char_query_works`、`other_project_not_injected`。
 
 ## 5 找回以前的对话和文件 {#memory-5}
 
@@ -376,7 +382,7 @@ pub fn recall(rd: &Reader, r: &Recall) -> Result<Vec<Hit>, DbError>;
 **怎么做**
 
 - N-40 索引什么：你和助手的文字（每条消息一行）；压缩摘要（`who = summary`）；交付物、附件、agent 写过的文本文件（名字加前 64 KB）；任务计划的每一版（`plan:<任务>@<版本>`，内容是步骤标题和改的理由）。**不索引**工具输出、思考、注入的话。
-- N-41 `history` 存指针和标题（前 80 字），`history_fts` 存切好的词，正文永远从日志和交付物现取。`memory:off` 的会话，内容不进。
+- N-41 `history` 存指针和标题（前 80 字），`history_fts` 存切好的词，正文永远从日志和交付物现取。`memory:off` 的会话，内容不进；`task::quiet` 答真的任务（N-115），会话、计划、交付物都不进。
 - N-78 **历史索引自己一个文件** `cache/history.db`。要用时 `index::open` 开一条自己的连接（设置照 `runner.md` R-7），用完就关；**不用 `ATTACH`**：挂上去会跟着主库的事务一起锁。没有就建；结构版本对不上、查着报坏了，删掉重建，诊断里记一行（Windows 上别处还开着、删不掉的，下次再删）。备份不带它（`gateway.md` S-99）。重建在后台从日志补，约 0.4 毫秒一条，一年的量约 10 分钟（估计）；这期间记忆照常搜，历史先给补好的。`user_version` 建好是 0，第一遍全补完才写成 1。理由：它一年能长到几 GB，放主库里，每份备份都要带一遍。
 - N-42 增量：`logs` 记着每个会话读到第几条，只读新的；一批最多 500 行。接不上的（文件变短了，或者下一条不是第 `seq + 1` 条：日志被抹过），这个会话的行全删，从头读；导进来的长度一变就从头读（N-112）。看哪些：
   - **每次搜之前，只看最近 24 小时动过的**：对话认 `settles.at_ms`，看一眼文件的长度和修改时间；任务的会话不看文件，拿 `attempts.log_seq` 和 `logs.seq` 比，只比没结束、没整理完的任务。第一遍还没补完的，剩下的时间接着补，从新的往旧的补。总共最多 1 秒，由 `ChatSource::ready` 做（`find.md` K-15 第 2 步），没补完的写进回执：`Still reading 3 chats`。
@@ -388,7 +394,7 @@ pub fn recall(rd: &Reader, r: &Recall) -> Result<Vec<Hit>, DbError>;
 // memory/index.rs
 pub fn open(paths: &Paths) -> Result<rusqlite::Connection, DbError>;
 pub async fn catch_up(core: &Core, look: Look) -> Result<Caught, ApiError>;
-pub enum Look { Recent /* 搜以前 */, One(SessionId), All }
+pub enum Look { Recent /* 搜以前 */, One(SessionId), All }   // 每读一份日志以前走一次 core.faults.hit("index.log")
 pub struct Caught { pub looked: u32 /* 去看过文件的有几个会话 */, pub added: u32 /* 多了几行 */, pub left: u32 /* 还没补完几个会话 */ }
 ```
 
@@ -430,7 +436,7 @@ pub struct Caught { pub looked: u32 /* 去看过文件的有几个会话 */, pub
 fn echoes(log: &[Event], seqs: &[u64]) -> Vec<u64>;  // 从这几条里读出原文，连同复述它的一起回；B-200 抹以前也先调它
 ```
 
-- N-46 断在哪一步都从 `begin` 重来。一个 `op` 最后一行 `begin` 后面没有 `done`，就是没做完；`more` 全都算，`waiting` 只认最后一行（重写时带上上一行里还没抹掉的）。开机先把没做完的重做一遍（`forget::resume`），再收命令；`restore:` 开头的见 6.3。
+- N-46 断在哪一步都从 `begin` 重来（`begin` 落盘以后走一次 `core.faults.hit("forget.begun")`，测试在这里断电、插东西）。一个 `op` 最后一行 `begin` 后面没有 `done`，就是没做完；`more` 全都算，`waiting` 只认最后一行（重写时带上上一行里还没抹掉的）。开机先把没做完的重做一遍（`forget::resume`），再收命令；`restore:` 开头的见 6.3。
 
 | 断在 | 留下什么 | 重来时 |
 |---|---|---|
@@ -500,7 +506,7 @@ fn echoes(log: &[Event], seqs: &[u64]) -> Vec<u64>;  // 从这几条里读出原
 
 ### 7.1 项目 {#memory-7-1}
 
-- N-54 一个工作目录（git 的副本算主目录）第一次有任务或项目记忆时，自动成为项目，名字是目录名，重名加上级目录名（`y/web`）；`project::find(rd, x)` 收名字、编号或目录，答 `(编号, 名字)`，费用、停止、交付物那几条命令写 `project:<名字>` 都靠它；目录搬了用 `project edit --root`（N-80）。家目录、`/`、临时目录不算；前后两个从 `Paths` 取。没有目录的项目：`openagent project add "<名字>"`，同名的回 `conflict`；用 `openagent --project <名字>` 或对话里 `/project <名字>` 切过去。
+- N-54 一个工作目录（git 的副本算主目录）第一次有任务或项目记忆时，自动成为项目，名字是目录名，重名加上级目录名（`y/web`）；`project::find(rd, x)` 收名字、编号或目录，答 `(编号, 名字)`，费用、停止、交付物那几条命令写 `project:<名字>` 都靠它；目录搬了用 `project edit --root`（N-80）。家目录、`/`、临时目录、数据目录里头的（手机聊天自己那间，`connect.md` C-132）不算；除了 `/` 都从 `Paths` 取。认副本不跑 `git`：`<目录>/.git` 是文件的，照它的 `gitdir:` 和那边的 `commondir` 找到主目录；`of` 在事务里只读这两个小文件，别的都不读。没有目录的项目：`openagent project add "<名字>"`，同名的回 `conflict`；用 `openagent --project <名字>` 或对话里 `/project <名字>` 切过去。
 - N-80 **搬家** `project edit --root <新位置>`：跟着目录走的一次都换掉，搬以前的事搬完照样能接着做、能撤回。
   - **一个事务里**，旧目录自己和它下面的都换：`projects.root`（自动建的子项目也在内）；`task::rebase`（R-158：全部任务，做完的也换，以后还能重开、继续）；`memory_links` 的 `file:`；定时规则 `trigger::moved`（`auto.md` W-118）、岗位和团队 `agent::moved`（`team.md` A-84）、手机上的聊天 `channel::moved`（`connect.md` C-132）。参数都是 `(tx, 旧, 新)`。原来没有目录的项目，只写 `projects.root`。旧位置记进 `project:<编号>` 流的 `moved` 事件。理由：漏换哪一样，哪一样以后就停着；漏了 `file:`，说“继续”时每个文件都像是删了。
   - **提交以后**调 `save::moved(paths, 旧, 新)`（`act.md` P-76），存档点也挪过去，搬家以前的改动照样能撤。挪不成只记一条，不算搬家失败；同一条命令再敲一次会补，旧位置从那条 `moved` 事件里取。
@@ -548,7 +554,7 @@ fn echoes(log: &[Event], seqs: &[u64]) -> Vec<u64>;  // 从这几条里读出原
 
    没受影响、但正等着刚作废的那条待办的，不能干等：`approve::void_open` 在同一个事务里就让它们重来，会重新问（`ledger.md` L-111）；会话停在批准上的，工人照 R-60 按 `(session, of)` 再建一条。任务自己回到 `active`（F-30），没变的步骤连同版本和引用原样留着。上限调 `budget::reopen(tx, run)`（`ledger.md` L-29），改成已花的加一整份（写了 2.00、花了 1.90，就是 3.90），不按重做了几步细算：算少了做到一半又来问你，算多了有 80% 提醒和总停管着。
 6. **重新确认**：旧批准一概不沿用，靠的是第 5 步那次作废：`release{Rework}` 不加代，不作废的话 L-47 会拿两个月前的批准直接发出去。过期的授权在第 4 步就列出来，给一条续期的命令，不等做到一半才问。
-7. **写差异**：`project::delta(run, from_revision)` 由代码出四段，存成交付物 `changes.md`，也放进最后汇总那步的材料：`Changed`、`Corrected`、`Unchanged (kept from v1)`、`Gaps`（从哪来见 N-110）。汇总那步的验收里自动加一条 `{ use = "mentions", all = ["Changed", "Corrected", "Unchanged", "Gaps"] }`（V）。
+7. **写差异**：`project::delta(run, from_revision)` 由代码出四段，存成交付物 `changes.md`，也放进最后汇总那步的材料（`route/brief.rs` 给最外层没有下游的 agent 步骤拼材料那一刻才算，这时别的步骤都停稳了；内容没变，交付物不出新版）：`Changed`、`Corrected`、`Unchanged (kept from v1)`、`Gaps`（从哪来见 N-110）。汇总那步的验收里自动加一条 `{ use = "mentions", all = ["Changed", "Corrected", "Unchanged", "Gaps"] }`（V），跟着第 5 步的补丁一起加；核出处时就看出有变、或者你点了名的才加：规则到点只是重跑一遍看看的，加了就要把昨天的报告重验一遍，没变的一天也得花钱。
 8. **收尾**：做完后，这些步骤名下的 `open` 条目，解决了的由 agent 用 `memory edit <编号> --done "<怎么解决的>"` 关掉；还开着的必须出现在 `Gaps`。
 
 - N-58 原任务的事件已经被清理掉的：改成新任务，旧交付物、简报和有效的事实当材料，并说明 `the earlier task was cleaned up; every step runs again`。
@@ -563,6 +569,18 @@ fn echoes(log: &[Event], seqs: &[u64]) -> Vec<u64>;  // 从这几条里读出原
 
 - N-95 **来源没了，昨天的结果留着**。404、410、文件删了的：那一步不重做，规则到点来接的也一样（它是只读的工具也不重跑），输出、版本、引用一个字不动；列进 `gone`，`changes.md` 的 `Gaps` 里写 `source gone: <出处>; kept the result of 2026-12-21 (research-7). To look for another source: openagent project resume --run r5d… --update "research-7: find another source, <出处> is gone" --go`。你点了名（`updates`）才重做，给那一步的话末尾加一句 `If you find no other source, keep your earlier result and say so.`。同一步还有别的依据真的变了，照常重做，话里写明哪个来源没了。只没了来源、别的都没变：什么都不重做，不出新版，回答里说一声。只有你收回的一定重做：收回就是不许再用。
   - 理由：页面删了再查一遍，多半什么都找不到，昨天查好的就被换成“没找到”，越更新越少。
+
+```rust
+// project/resume.rs；命令、规则（auto.md W-125）、工具都调它
+#[derive(Default)] pub struct Resume { pub project: Option<String>, pub run: Option<String>, pub updates: Vec<String>, pub go: bool, pub keep: bool,
+    pub look: bool /* 规则到点来接的，命令里没有 */, pub id: String /* 信封编号，N-59 靠它去重；空 = 不去重 */ }
+pub type Also = Box<dyn FnOnce(&mut Tx, &Went) -> Result<(), DbError> + Send>;
+#[derive(Default)] pub struct Went { pub run: Option<String>, pub fresh: bool /* N-58 开了新任务 */, pub changed: Vec<Moved>, pub redo: Vec<Redo>, pub kept: u32, pub gone: Vec<Gap>, pub unchecked: Vec<Gap>,
+    pub open: Vec<String>, pub expired: Vec<String>, pub affected: Vec<Used>, pub about_usd: Option<f64>, pub others: Vec<(String, String)> /* 编号、标题 */, pub chat: Option<Last> /* 只在对话里做过事的 */, pub note: Option<String> }
+pub struct Redo { pub path: String, pub why: String }   pub struct Last { pub at: String /* chat:… */, pub episode: String, pub said: String, pub changed: Vec<PathBuf> }
+```
+
+  动了手的回答只从 `resumed` 那条事件拼（`run redo kept gone unchecked`）：断在提交以后，同一个编号再来，拿到的逐字一样。
 
 ### 7.3 两天走一遍（PT08） {#memory-7-3}
 
@@ -697,8 +715,8 @@ Turns:
 别的领域调的（`recall` 见 4.2，`brief` `delta` 见第 7 节）：
 
 ```rust
-fn learn(tx: &mut Tx, new: &Checked) -> Result<String, ApiError>;  // 回编号，放进 `noted` 的回空串；2.1
-fn edit(tx: &mut Tx, by: &By, e: &Edit) -> Result<String, ApiError>;  // store::edit，回新编号；Edit = N-11 那几样加 off（真 = `retired`，假 = `live`，N-27）、done（7.2 第 8 步），和 `gate::check` 算好的依据、标记
+fn learn(tx: &mut Tx, new: &Checked) -> Result<String, ApiError>;  // 回编号，放进 `noted` 的回空串；2.1。类型的字段见 P15-N02 的说明
+fn edit(tx: &mut Tx, by: &By, e: &Edit) -> Result<String, ApiError>;  // store::edit，回新编号；Edit = N-11 那几样加 turn（`Off` = `retired`，`On` = `live`，`Undo` = 退回上一版，N-27、N-114）、done（7.2 第 8 步）、links（N-89），和 `gate::check` 算好的依据、标记
 fn promote(tx: &mut Tx, run: &RunId) -> Result<u32, DbError>;  // gate::promote，N-6，回转正几条
 async fn forget(core: &Core, what: &Forget) -> Result<Reply, ApiError>;  // Forget = 6.1 那行命令的参数；回的是第 6 步那几句；变成待办的回 {"pending", "title"}
 async fn resume(core: &Core) -> Result<u32, ApiError>;  // forget::resume，N-46：做完了几个 op；开机、watch 都调
@@ -710,17 +728,17 @@ fn missing_list(paths: &Paths, backup: &Path) -> Option<String>;  // N-53：忘�
 async fn settle(core: &Core, of: &str) -> Result<(), ApiError>;  // of 是 run:… 或 chat:…；N-14
 fn of(tx: &mut Tx, root: &Path) -> Result<Option<String>, DbError>;  // project::of，没有就建；家目录这类是 None（N-54）
 fn find(rd: &Reader, x: &str) -> Result<Option<(String, String)>, DbError>;  // project::find：名字、编号、目录都行，答（编号, 名字）；没有是 None
-async fn resume(core: &Core, r: &Resume, also: Option<Also>) -> Result<Went, ApiError>;  // project::resume，7.2。Resume = 命令的参数加 look；also 在第 5 步那个事务里顺带调，规则接上一次用它记账（auto.md W-125）
+async fn resume(core: &Core, r: &Resume, also: Option<Also>) -> Result<Went, ApiError>;  // project::resume，7.2。Resume = 命令的参数加 look；also 在第 5 步那个事务里顺带调，一步都不用重来时单开一个事务只调它；规则接上一次用它记账（auto.md W-125）
 fn on_ended(tx: &mut Tx, run: &RunId) -> Result<(), DbError>;  // R-19，N-76
 fn sweep(tx: &mut Tx) -> Result<Option<u64>, DbError>;  // R-39，N-76：到期的规则、30 天没转正的候选、没答的偏好
 fn settling(rd: &Reader) -> Result<bool, DbError>;  // memory::settling，runner 的 R-100 问：还有没有整理到一半的
-async fn watch(core: Core);  // N-76：开机起
-fn rules(rd: &Reader, scopes: &[String], about: &str) -> Result<String, DbError>;  // 3.2，2 KB 以内
+async fn watch(core: Core, stop: CancelToken);  // N-76：开机起
+fn rules(rd: &Reader, scopes: &[String], about: &str) -> Result<Rules, DbError>;  // 3.2；Rules { text: String, ids: Vec<String> }，一条都没有时 text 是空的
 async fn noted(core: &Core, by: &By, session: &str, root: &Path) -> Result<Vec<Noted>, ApiError>;  // extract::noted，N-108。Noted = {id, text, level}
 async fn reapply(core: &Core) -> Result<u32, ApiError>;  // R-85 ⑥、S-103 ⑥：补做了几个 op
 async fn apply(core: &Core, id: &str, by: &By) -> Result<Reply, ApiError>;  // learned::apply：`memory learned apply`，N-68
 // memory/history.rs：命令、工具的 search、open 走它们
-pub struct MemorySource; pub struct ChatSource;  // 都实现 FindSource，在 builtin() 里登记成 memory、chats；memory/find.rs、memory/history.rs，N-43 到 N-45
+pub struct MemorySource { pub core: CoreCell } pub struct ChatSource { pub core: CoreCell }  // 都实现 FindSource，在 builtin() 里登记成 memory、chats；core 就是 Extra::core() 给的那份，读库、取 App 都从它（runner.md R-149）；memory/find.rs、memory/history.rs，N-43 到 N-45
 // learned/cases.rs：N-75、N-71。Sample = 编号、材料、期望、错在哪
 fn list(rd: &Reader, project: Option<&str>) -> Result<Vec<Row>, DbError>;  // Row 是一份样本，或者 proposals 的一行：编号、种类、state、修好几个坏几个；scores 里有 need_usd 的带上 N-67 那句
 async fn keep(core: &Core, id: &str) -> Result<PathBuf, ApiError>;  // 回写出的那个目录
@@ -729,11 +747,11 @@ async fn export(core: &Core, dir: &Path) -> Result<u32, ApiError>;  // 回导出
 
 - 命令：`memory` 是 `add list get edit forget export turn noted uses mode learned`；`openagent memory search <词>`、`openagent memory open <引用>` 照旧能敲，`cmd/memory.rs` 把它们转成 `find` 的 `look`（`in` 是 `memory chats`）和 `open`，等于 `openagent lookup --in memory,chats <词>`、`openagent lookup open <引用>`；`project` 是 `add edit list get note resume`（`note` 就是往这个项目 `add`）。命令行同名，`turn` 只给扩展用、`noted` 只给界面用，不列；`cmd/memory.rs`、`cmd/project.rs` 只读参数、调一次、打印。
 - 分派的四个函数（`runner.md` 3.1）在 `memory/cmd.rs` 和 `project/store.rs`，动作各接到自己文件里的函数，还没到的是骨架的空函数。`cmd.rs` 自己只做三件：短编号补全（没有就回 `no memory with id 'k3fa91c02'`；项目、样本是 `no project named 'x'`、`no sample with id 'x'`）、范围检查（N-35）、拼回答。
-- N-72 工具 `memory`（对话、任务都默认带，说明 150 token 内，写明“要找先用 `lookup`”）只管记、改、忘、项目：`{action: add|edit|forget|off|project|resume, text?, kind?, key?, scope?, quote?, asked?, evidence?, until?, extra?, id?, ref?, updates?, go?}`（`extra` 只收 1.3 节那一种 `kind` 自己有的键，例如 `{why: "…"}`、`{applies_to: "…"}`、`{owner, due}`、`{done: "…"}`；多一个别的键就回 `bad_request`，点名那个键）。`scope` 没写就是当前项目，没有项目的是 `user`；说明里写明：换个项目也用得上的（名字、忌口、时区）写 `user`。编号收前 8 位，撞了列出来让它给全。`turn noted mode learned export` 不给模型；`mode` 只给它关的那一半，就是 `off`：说明里写 `When the user says not to remember something, use "off" right away.`，回话是 `Memory is off for this chat from now on. Already saved here: k3fa91c02 "…". Ask the user whether to forget it too. To turn it back on, the user types /memory on.`。理由：关是收紧，骗它关，最多少记几句，看得见、一敲就开；你开口说了别记，收工又从这段话里抽出来，等于没听见。任务里的会话没有 `off`。理由：读和写分开，只读的角色（规划、调查、复核）才拿得到检索。
+- N-72 工具 `memory`（对话、任务都默认带，说明 150 token 内，写明“要找先用 `lookup`”）只管记、改、忘、项目：`{action: add|edit|forget|off|project|resume, text?, kind?, key?, scope?, quote?, asked?, evidence?, until?, extra?, id?, ref?, updates?, go?}`（`extra` 只收 1.3 节那一种 `kind` 自己有的键，例如 `{why: "…"}`、`{applies_to: "…"}`、`{owner, due}`、`{done: "…"}`；多一个别的键就回 `bad_request`，点名那个键）。`scope` 没写就是当前项目（N-116），没有项目的是 `user`；说明里写明：换个项目也用得上的（名字、忌口、时区）写 `user`。编号收前 8 位，撞了列出来让它给全。`turn noted mode learned export` 不给模型；`mode` 只给它关的那一半，就是 `off`：说明里写 `When the user says not to remember something, use "off" right away.`，回话是 `Memory is off for this chat from now on. Already saved here: k3fa91c02 "…". Ask the user whether to forget it too. To turn it back on, the user types /memory on.`。理由：关是收紧，骗它关，最多少记几句，看得见、一敲就开；你开口说了别记，收工又从这段话里抽出来，等于没听见。任务里的会话没有 `off`。理由：读和写分开，只读的角色（规划、调查、复核）才拿得到检索。
 - 命令行：`add "<正文>" [--kind --key --until --set 键=值]`（不写是 `fact`；`--set` 就是 `extra`，例如 `--kind decision --set why=不想多装服务`；`--link 关系=编号` 就是 `links`，N-89），`edit <编号> "<新正文>"`，`mode <会话> on|off`，`project edit <名> [--base n] --set 键=值`（不写 `--base` 就是现在这版），`project edit <名> --close`、`--open`（关掉的不自动带、候选由 `sweep` 退掉，记忆都还在；在它的目录里再开工自己重新打开），`project note <名> "<正文>"`，`project resume [<项目>] [--run r…] [--update "<要改什么>"] [--keep] [--go]`。对话里 `/memory off|on` 就是对本会话发 `mode`，单写 `/memory` 就是 `uses`。
 - `memory list [--project x] [--kind y] [--new 7d]`；网页走同一套命令，每条带 `level`（就是 `sens`），界面照它先遮住（S-38）。`export` 出一份 JSON Lines（全部列和连线）加一份 Markdown。
-- `learned` 下面是 `list new score apply keep revert export`。
-- **怎么测**（`tool_memory.rs`、`crates/agent-cli/tests/cmd_memory.rs`、`cmd_project.rs`）：每个子命令用真的程序跑一遍，`every_memory_command_runs`、`every_project_command_runs`；断电 `add_retried_with_same_id_saves_once`。
+- `learned` 下面是 `list add new score apply keep revert export`（`add` 是 N-87）。
+- **怎么测**（`tool_memory.rs`、`crates/agent-cli/tests/cmd_memory.rs`、`cmd_project.rs`）：每个子命令用真的程序跑一遍，`every_memory_command_runs`、`every_project_command_runs`；断电 `add_retried_with_same_id_saves_once`；不许误伤 `export_keeps_what_an_off_pack_saved`。
 - 工具 `memory` 的参数再加三个：`links?`（`add edit`，N-89）、`run?`、`keep?`（`resume`，N-94）。
 - 配置：`[[memory.kind]]`、`[[memory.rel]]`（1.4）；`[memory] auto = true`、`preferences = "ask"`（N-109）、`inject = 5`、`learn_usd = 1.0`、`keep_after = 3`（N-97）。按意思找开不开看 `[find] model`，指文件夹写 `[[find.folder]]`（`find.md` K-5、K-27）。
 
@@ -759,7 +777,7 @@ async fn export(core: &Core, dir: &Path) -> Result<u32, ApiError>;  // 回导出
 
 ## 要别人提供
 
-骨架卡先放：1.1 里 `runner.db` 那段的表和索引进 `v4.sql`，`cache/history.db` 那段不进（P15-N07 自己建）；`Recall Hit Checked NewMemory Brief` 类型；空函数 `recall rules brief learn forget settle reapply`，第 2A 批骨架就要有：act 的 P15-P15、route 的材料包先接空的。`project::find` 第 1 批骨架就要有（回 `None`）：费用、停止、交付物的命令从第 1 批起就调它。第 4 批骨架再加：`memory/store.rs` 的 `LOOKUPS`（先放空表）；`builtin()` 里登记空的 `memory` 扩展和 `memory` 工具，名字加进默认清单；`Edit Sample Link Used Noted` 类型，`Checked`、`Edit` 带 `links`；`config/kinds.rs` 的 `Kinds KindDef RelDef`（先只有自带的）和 `App.kinds`；`missing_list`（回 `None`）；`memory/cmd.rs` 要接的 `turn`、`extract::noted`、`mode::set`、`learned::{list, new, score, apply, keep, revert, export}`，`project/store.rs` 要接的 `project::resume`；`settle.rs` 要接的 `forget::resume`、`extract::run`、`vecs::fill`、`learned::step`；查找要接的 `vecs::{near, near_history}`（先回空）；`MemorySource`、`ChatSource` 两个空壳（`find`、`ready` 都答空），在 `builtin()` 里登记好。`Recall` 的字段照 4.2 节，里面的 `Who`、`Vec8` 第 2A 批就有。
+骨架卡先放：P15-N02、N03、N05、N06、N07、N09、N12 说明里写的签名（类型写全，函数放空的；第 2A 批只放下面那几个空函数用得到的，其余第 4 批）；1.1 里 `runner.db` 那段的表和索引进 `v5.sql`，`cache/history.db` 那段不进（P15-N07 自己建）；`Recall Checked NewMemory Brief Rules` 类型；空函数 `recall rules brief learn forget settle reapply`，第 2A 批骨架就要有：act 的 P15-P15、route 的材料包先接空的。`project::find` 第 1 批骨架就要有（回 `None`）：费用、停止、交付物的命令从第 1 批起就调它。第 4 批骨架再加：`memory/store.rs` 的 `LOOKUPS`（先放空表）；`builtin()` 里登记空的 `memory` 扩展和 `memory` 工具，名字加进默认清单；`Edit Sample Link Used Noted` 类型，`Checked`、`Edit` 带 `links`；`config/kinds.rs` 的 `Kinds KindDef RelDef`（先只有自带的）和 `App.kinds`；`missing_list`（回 `None`）；`memory/cmd.rs` 要接的 `turn`、`extract::noted`、`mode::set`、`learned::{list, add, new, score, apply, keep, revert, export}`，`project/store.rs` 要接的 `project::resume`；`settle.rs` 要接的 `forget::resume`、`extract::run`、`vecs::fill`、`learned::step`（这四个答“没有要做的”，不答 `not built yet`，不然一次都整理不完）；查找要接的 `vecs::{near, near_history}`（先回空）；`MemorySource`、`ChatSource` 两个空壳（各带一份 `CoreCell`；`find`、`ready` 都答空），在 `builtin()` 里登记好，后面两张卡只填正文，不再动那处登记；P15-N14 到 P15-N29 说明里写着“骨架先放”的类型和空函数，和 7.2 末尾代码块里的；`MemoryCmd::Turn` 收的是 `TurnAsk`（P15-N05 的说明），里面 `away: Vec<String>`、`project: Option<String>` 可以不给，没写这两个键就是空的；`MemoryCmd::Edit` 和 `store::edit` 收的 `Edit` 都带 `turn: Option<Switch>`（`Off On Undo`，同一个类型）、`done`、`links`；`MemoryCmd::Learned` 八个动作 `List Add New Score Apply Keep Revert Export`，各带哪几格照 P15-N18 的说明，`Add` 是 `{ at, what }`；`learned/mod.rs` 的 `step` 写全：依次叫 `draft::step`、`score::step`、`live::step`，三个空函数各在自己文件里，答假；`mode::set` 用 `seam!` 包好。`Recall` 的字段照 4.2 节，里面的 `Who`、`Vec8` 第 2A 批就有。
 
 别的都已写在对方文件里，正文用到的地方带着编号。还没人写的：
 
@@ -784,29 +802,29 @@ async fn export(core: &Core, dir: &Path) -> Result<u32, ApiError>;  // 回导出
 [
 {"id":"P15-N02","title":"存、改、连线","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/store.rs","crates/agent-runner/src/memory/noted.rs"],"tests":["memory_store.rs"],"after":["骨架4","P15-K03"],"covers":["MEM-01","MEM-02","MSG-05"],"what":"第 1 节（`cache/history.db` 归 N07，1.4 归 N27），N-11 到 N-13，N-77、N-79；`store::{links, rivals}`；N-108 那张表"},
 {"id":"P15-N03","title":"写入把关","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/gate.rs"],"edits":["crates/agent-runner/src/memory/store.rs"],"tests":["memory_gate.rs"],"after":["P15-N02","P15-P13","P15-A01","P15-B53"],"covers":["MEM-03"],"what":"2.1；2.5（N-90）：范围、确认；`learn` 里第二个出处的转正；`method` 又成一次的转正（N-6）"},
-{"id":"P15-N27","title":"自己加种类和关系","stage":"4","tier":"strong","size":"M","owns":["crates/agent-std/src/config/kinds.rs"],"edits":["crates/agent-std/src/config/keys.rs","crates/agent-std/src/setup/packs/manifest.rs","crates/agent-std/src/setup/load.rs","crates/agent-runner/src/memory/gate.rs","crates/agent-runner/src/memory/store.rs"],"tests":["memory_kinds.rs","crates/agent-std/tests/config_kinds.rs"],"after":["P15-N03"],"covers":["MEM-02"],"what":"1.4（N-88、N-89），`base.md` B-270"},
+{"id":"P15-N27","title":"自己加种类和关系","stage":"4","tier":"strong","size":"M","owns":["crates/agent-std/src/config/kinds.rs"],"edits":["crates/agent-std/src/config/keys.rs","crates/agent-std/src/setup/packs/manifest.rs","crates/agent-std/src/setup/load.rs","crates/agent-runner/src/memory/gate.rs","crates/agent-runner/src/memory/store.rs"],"tests":["crates/agent-runner/tests/memory_kinds.rs","crates/agent-std/tests/config_kinds.rs"],"after":["P15-N03","P15-N04","P15-N09"],"covers":["MEM-02"],"what":"1.4（N-88、N-89），`base.md` B-270"},
 {"id":"P15-N04","title":"记忆这一路：查找和排序","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/find.rs"],"edits":["crates/agent-runner/src/find/cmd.rs"],"tests":["memory_find.rs"],"after":["P15-N02","P15-K07"],"covers":["MEM-04"],"what":"4.2：`recall`、`MemorySource`（`find.md` K-31）；N-29 里 `lookup` 给出去的记一笔；50 个中文题"},
-{"id":"P15-N23","title":"记忆扩展和超时","stage":"4","tier":"strong","size":"M","owns":["crates/agent-runner/src/memory/ext.rs"],"tests":["memory_ext.rs"],"after":["骨架4","P15-B04"],"covers":["MEM-07"],"what":"N-17、N-22，2.4 里不读那一半；对面用假的 `Control`"},
-{"id":"P15-N05","title":"拼出带进对话的内容","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/turn.rs"],"edits":["crates/agent-runner/src/route/brief.rs","crates/agent-runner/src/exec/session.rs"],"tests":["memory_turn.rs"],"after":["P15-N04","P15-N11","P15-W08","P15-N12","P15-N23","P15-N24","P15-K11"],"covers":["MEM-07","GOAL-10"],"what":"N-18 到 N-21、N-23、N-24、N-29，N-92；团队的条目带进来、负责人那一行（N-90）；退掉的偏好说一声（N-108）"},
-{"id":"P15-N24","title":"memory 工具和命令那一层","stage":"4","tier":"normal","size":"M","owns":["crates/agent-runner/src/tools/memory.rs","crates/agent-runner/src/memory/cmd.rs"],"tests":["tool_memory.rs"],"after":["P15-N08","P15-N12","P15-N25","P15-N27"],"covers":["MEM-07","MEM-03"],"what":"N-72，第 9 节的四个函数（`list get uses export` 归 N06），N-25、N-28 的回话；搜和打开归 P15-N04、P15-N08"},
-{"id":"P15-N06","title":"memory 命令行","stage":"4","tier":"normal","size":"M","owns":["crates/agent-cli/src/cmd/memory.rs"],"edits":["crates/agent-runner/src/memory/cmd.rs"],"tests":["crates/agent-cli/tests/cmd_memory.rs"],"after":["P15-N24","P15-N17"],"covers":["MEM-07","MEM-03"],"what":"第 9 节的命令行，N-30；`cmd.rs` 里的 `list get uses export`"},
-{"id":"P15-N07","title":"历史索引和收工整理","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/memory/index.rs","crates/agent-runner/src/memory/settle.rs"],"edits":["crates/agent-runner/src/task/origin.rs"],"tests":["history_index.rs"],"after":["P15-N02","P15-N03","P15-N11"],"covers":["MEM-05"],"what":"N-14、N-40 到 N-42、N-76、N-78、N-115；`sweep` 里 30 天退候选（N-7）、到期停规矩（N-25）；收工时调 `gate::promote`"},
+{"id":"P15-N23","title":"记忆扩展和超时","stage":"4","tier":"strong","size":"M","owns":["crates/agent-runner/src/memory/ext.rs"],"tests":["memory_ext.rs"],"after":["骨架4","P15-B04"],"covers":["MEM-07"],"what":"N-17、N-22，2.4 里不读那一半，N-113、N-116 里扩展带 `away`、`project` 那两句；对面用假的 `Control`"},
+{"id":"P15-N05","title":"拼出带进对话的内容","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/turn.rs"],"edits":["crates/agent-runner/src/route/brief.rs","crates/agent-runner/src/exec/session.rs"],"tests":["memory_turn.rs"],"after":["P15-K11","P15-N04","P15-N11","P15-N12","P15-N23","P15-N24","P15-W08"],"covers":["MEM-07","GOAL-10"],"what":"N-18 到 N-21、N-23、N-24、N-29，N-92；团队的条目带进来、负责人那一行（N-90）；退掉的偏好说一声（N-108）"},
+{"id":"P15-N24","title":"memory 工具和命令那一层","stage":"4","tier":"normal","size":"M","owns":["crates/agent-runner/src/tools/memory.rs","crates/agent-runner/src/memory/cmd.rs"],"edits":["crates/agent-runner/src/memory/store.rs"],"tests":["tool_memory.rs"],"after":["P15-N04","P15-N11","P15-N12","P15-N25","P15-N27"],"covers":["MEM-07","MEM-03"],"what":"N-72，第 9 节的四个函数（`list get uses export` 归 N06），N-25、N-28 的回话；搜和打开归 P15-N04、P15-N08"},
+{"id":"P15-N06","title":"memory 命令行","stage":"4","tier":"normal","size":"M","owns":["crates/agent-cli/src/cmd/memory.rs"],"edits":["crates/agent-runner/src/memory/cmd.rs","docs/guide/fix.md"],"tests":["crates/agent-cli/tests/cmd_memory.rs"],"after":["P15-N24","P15-N17","P15-N08"],"covers":["MEM-07","MEM-03"],"what":"第 9 节的命令行，N-30；`cmd.rs` 里的 `list get uses export`"},
+{"id":"P15-N07","title":"历史索引和收工整理","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/memory/index.rs","crates/agent-runner/src/memory/settle.rs"],"edits":["crates/agent-runner/src/task/origin.rs"],"tests":["history_index.rs"],"after":["P15-N02","P15-N03"],"covers":["MEM-05"],"what":"N-14、N-40 到 N-42、N-76、N-78、N-115；`sweep` 里 30 天退候选（N-7）、到期停规矩（N-25）；收工时调 `gate::promote`；`runner.md` R-150 里 `memory:off` 看此刻那一折"},
 {"id":"P15-N08","title":"旧对话这一路：找历史、打开原文","stage":"4","tier":"normal","size":"M","owns":["crates/agent-runner/src/memory/history.rs"],"tests":["history_find.rs"],"after":["P15-N04","P15-N07","P15-K07"],"covers":["MEM-05"],"what":"N-43 到 N-45：`ChatSource`（`find.md` K-31），`ready` 补索引"},
 {"id":"P15-N09","title":"忘记：删库、抹会话","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/forget.rs"],"tests":["memory_forget.rs"],"after":["P15-N07","P15-B18","P15-R22","P15-R32","P15-S24","P15-K08","P15-B53"],"covers":["MEM-06"],"what":"6.1（`waiting`、重来归 N25）、6.2，N-46、N-48 到 N-50、N-106、N-107"},
 {"id":"P15-N25","title":"忘记：没抹完的、断电","stage":"4","tier":"strong","size":"M","owns":[],"edits":["crates/agent-runner/src/memory/forget.rs","crates/agent-runner/src/memory/store.rs","crates/agent-runner/src/memory/index.rs","crates/agent-runner/src/memory/settle.rs"],"tests":["memory_forget_wait.rs","crash_memory_forget.rs"],"after":["P15-N09"],"covers":["MEM-06"],"what":"`waiting`、`forget::resume` 和 6.1 的断电表，N-47、N-51、N-73"},
 {"id":"P15-N10","title":"恢复备份后重做忘记","stage":"4","tier":"strong","size":"M","owns":["crates/agent-runner/src/memory/reapply.rs"],"edits":[],"tests":["memory_reapply.rs"],"after":["P15-N09","P15-N25"],"covers":["MEM-06"],"what":"6.3，N-52、N-53、N-74"},
-{"id":"P15-N11","title":"长期指令","stage":"4","tier":"normal","size":"S","owns":["crates/agent-runner/src/memory/rules.rs"],"tests":["memory_rules.rs"],"after":["P15-N03"],"covers":["MEM-09"],"what":"3.2"},
+{"id":"P15-N11","title":"长期指令","stage":"4","tier":"normal","size":"S","owns":["crates/agent-runner/src/memory/rules.rs"],"tests":["memory_rules.rs"],"after":["P15-N02"],"covers":["MEM-09"],"what":"3.2"},
 {"id":"P15-N12","title":"项目和简报","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/project/store.rs","crates/agent-runner/src/project/brief.rs","crates/agent-cli/src/cmd/project.rs"],"tests":["project_store.rs","crates/agent-cli/tests/cmd_project.rs"],"after":["P15-N04","P15-N03","P15-R12","P15-A01","P15-R40","P15-W24"],"covers":["MEM-01","MSG-05"],"what":"7.1（含 N-80）；`project` 的四个函数，`resume` 只接线；`of`、`find`"},
-{"id":"P15-N14","title":"核出处变没变","stage":"4","tier":"normal","size":"M","owns":["crates/agent-runner/src/project/check.rs"],"tests":["project_check.rs"],"after":["P15-N07","P15-T07","P15-T08","P15-C08"],"covers":["MEM-08"],"what":"7.2 第 2 步，来源没了的判断（N-95）"},
-{"id":"P15-N15","title":"接着干、写差异","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/project/resume.rs","crates/agent-runner/src/project/delta.rs"],"edits":["crates/agent-cli/tests/cmd_project.rs","crates/agent-flow/src/evolve.rs","crates/agent-flow/src/decide/release.rs","crates/agent-flow/src/decide/report.rs"],"tests":["project_resume.rs","crash_resume.rs"],"after":["P15-N12","P15-N14","P15-F15","P15-L07"],"covers":["MEM-08"],"what":"7.2 其余各步，N-95、N-103、N-110；`flow.md` F-129；`ledger.md` L-154 里给 `runs.turn` 加一"},
-{"id":"P15-N28","title":"旧数还在谁那里、整场对话的目录","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/project/affected.rs","crates/agent-runner/src/memory/outline.rs"],"edits":["crates/agent-runner/src/project/resume.rs","crates/agent-runner/src/project/brief.rs","crates/agent-runner/src/memory/history.rs","crates/agent-runner/src/memory/cmd.rs","crates/agent-cli/tests/cmd_project.rs"],"tests":["project_affected.rs","memory_outline.rs"],"after":["P15-N05","P15-N06","P15-N07","P15-N08","P15-N09","P15-N15","P15-N24"],"covers":["MEM-05","MEM-08"],"what":"7.4、7.5（N-93、N-94、N-96）"},
-{"id":"P15-N29","title":"搬进来的旧对话搜得到；说了别再用的不带进来","stage":"4","tier":"strong","size":"M","owns":[],"edits":["crates/agent-runner/src/memory/index.rs","crates/agent-runner/src/memory/settle.rs","crates/agent-runner/src/memory/history.rs","crates/agent-runner/src/memory/turn.rs","crates/agent-runner/src/memory/ext.rs","crates/agent-runner/src/find/look.rs"],"tests":["crates/agent-runner/tests/memory_imported.rs","crates/agent-runner/tests/crash_memory_imported.rs"],"after":["P15-N05","P15-N08","P15-N18","P15-N25","P15-N28","P15-K08","P15-K12","P15-B56"],"covers":["API-07","API-08"],"what":"N-112、N-113；`find.md` K-19 第 2 条里“这个对话说过别再用”"},
+{"id":"P15-N14","title":"核出处变没变","stage":"4","tier":"normal","size":"M","owns":["crates/agent-runner/src/project/check.rs"],"tests":["project_check.rs"],"after":["P15-C08","P15-N02","P15-N07","P15-T07","P15-T08"],"covers":["MEM-08"],"what":"7.2 第 2 步，来源没了的判断（N-95）"},
+{"id":"P15-N15","title":"接着干、写差异","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/project/resume.rs","crates/agent-runner/src/project/delta.rs"],"edits":["crates/agent-cli/tests/cmd_project.rs","crates/agent-flow/src/evolve.rs","crates/agent-flow/src/decide/release.rs","crates/agent-flow/src/decide/report.rs","crates/agent-runner/src/route/brief.rs"],"tests":["project_resume.rs","crash_resume.rs"],"after":["P15-F15","P15-L07","P15-N07","P15-N12","P15-N14"],"covers":["MEM-08"],"what":"7.2 其余各步，N-95、N-103、N-110；`flow.md` F-129；`ledger.md` L-154 里给 `runs.turn` 加一"},
+{"id":"P15-N28","title":"旧数还在谁那里、整场对话的目录","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/project/affected.rs","crates/agent-runner/src/memory/outline.rs"],"edits":["crates/agent-runner/src/project/resume.rs","crates/agent-runner/src/project/brief.rs","crates/agent-runner/src/memory/history.rs","crates/agent-runner/src/memory/cmd.rs","crates/agent-cli/tests/cmd_project.rs"],"tests":["project_affected.rs","memory_outline.rs"],"after":["P15-N05","P15-N07","P15-N08","P15-N09","P15-N15","P15-N24"],"covers":["MEM-05","MEM-08"],"what":"7.4、7.5（N-93、N-94、N-96）"},
+{"id":"P15-N29","title":"搬进来的旧对话搜得到；说了别再用的不带进来","stage":"4","tier":"strong","size":"M","owns":[],"edits":["crates/agent-runner/src/memory/index.rs","crates/agent-runner/src/memory/settle.rs","crates/agent-runner/src/memory/history.rs","crates/agent-runner/src/memory/turn.rs","crates/agent-runner/src/route/brief.rs","crates/agent-runner/src/find/look.rs"],"tests":["crates/agent-runner/tests/memory_imported.rs","crates/agent-runner/tests/crash_memory_imported.rs"],"after":["P15-B56","P15-N05","P15-N06","P15-N08","P15-N17"],"covers":["API-07","API-08"],"what":"N-112、N-113；`find.md` K-19 第 2 条里“这个对话说过别再用”"},
 {"id":"P15-N16","title":"记忆、旧对话按意思找","stage":"4","tier":"normal","size":"S","owns":["crates/agent-runner/src/memory/vecs.rs"],"tests":["memory_vecs.rs"],"after":["P15-N04","P15-N07","P15-N08","P15-K05"],"covers":["MEM-04"],"what":"4.3：只给两张表补向量、逐条比，算向量全用 P15-K04 的"},
-{"id":"P15-N17","title":"抽取、这个对话别记","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/memory/extract.rs","crates/agent-runner/src/memory/mode.rs"],"tests":["memory_extract.rs"],"after":["P15-N03","P15-N07","P15-N25","P15-N04"],"covers":["MEM-03"],"what":"N-15、N-16、N-91、2.4；听出来的偏好（N-108 里抽取和 `noted`、N-109）"},
-{"id":"P15-N18","title":"失败样本和归类","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/memory/learned/cases.rs"],"edits":["crates/agent-runner/src/memory/settle.rs","crates/agent-std/src/save/point.rs","crates/agent-cli/src/cmd/memory.rs","crates/agent-cli/tests/cmd_memory.rs","crates/agent-runner/src/approve/propose.rs","crates/agent-runner/src/route/way.rs","crates/agent-runner/tests/flow_cmd.rs"],"tests":["learned_cases.rs"],"after":["P15-N07","P15-V01","P15-N06","P15-M21"],"covers":["MEM-10"],"what":"8.1（含 N-75，N-97 里问那一次）、N-71；样本留住当时的文件（`act.md` P-119）；`learned` 七个子命令的命令行；`ledger.md` L-114 的 `extra.or`、`extra.quiet`"},
+{"id":"P15-N17","title":"抽取、这个对话别记","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/memory/extract.rs","crates/agent-runner/src/memory/mode.rs"],"edits":["crates/agent-runner/src/memory/settle.rs"],"tests":["memory_extract.rs"],"after":["P15-N03","P15-N07","P15-N25","P15-N04"],"covers":["MEM-03"],"what":"N-15、N-16、N-91、2.4；听出来的偏好（N-108 里抽取和 `noted`、N-109）"},
+{"id":"P15-N18","title":"失败样本和归类","stage":"4","tier":"normal","size":"L","owns":["crates/agent-runner/src/memory/learned/cases.rs"],"edits":["crates/agent-runner/src/memory/settle.rs","crates/agent-std/src/save/point.rs","crates/agent-cli/src/cmd/memory.rs","crates/agent-cli/tests/cmd_memory.rs","crates/agent-runner/src/approve/propose.rs","crates/agent-runner/src/route/way.rs","crates/agent-runner/tests/flow_cmd.rs"],"tests":["learned_cases.rs"],"after":["P15-N07","P15-V01","P15-N06","P15-M21"],"covers":["MEM-10"],"what":"8.1（含 N-75，N-97 里问那一次）、N-71；样本留住当时的文件（`act.md` P-119）；`learned` 八个子命令的命令行；`ledger.md` L-114 的 `extra.or`、`extra.quiet`"},
 {"id":"P15-N19","title":"出候选、查形状","stage":"4","tier":"strong","size":"M","owns":["crates/agent-runner/src/memory/learned/draft.rs"],"tests":["learned_draft.rs"],"after":["P15-N18"],"covers":["MEM-10"],"what":"N-63、N-64，N-97 的候选"},
-{"id":"P15-N20","title":"重放和评分","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/learned/score.rs"],"tests":["learned_score.rs"],"after":["P15-N19","P15-P05","P15-V14","P15-V17"],"covers":["MEM-10"],"what":"N-65 到 N-67，N-97 的过线"},
-{"id":"P15-N21","title":"点头、上线、退回","stage":"4","tier":"strong","size":"M","owns":["crates/agent-runner/src/memory/learned/live.rs"],"edits":["crates/agent-cli/tests/cmd_memory.rs"],"tests":["learned_live.rs"],"after":["P15-N20","P15-W04"],"covers":["MEM-10"],"what":"8.3"},
+{"id":"P15-N20","title":"重放和评分","stage":"4","tier":"strong","size":"L","owns":["crates/agent-runner/src/memory/learned/score.rs"],"tests":["learned_score.rs"],"after":["P15-B35","P15-N18","P15-N19","P15-P05","P15-V14"],"covers":["MEM-10"],"what":"N-65 到 N-67，N-97 的过线"},
+{"id":"P15-N21","title":"点头、上线、退回","stage":"4","tier":"strong","size":"M","owns":["crates/agent-runner/src/memory/learned/live.rs"],"edits":["crates/agent-cli/tests/cmd_memory.rs"],"tests":["learned_live.rs"],"after":["P15-N19","P15-N20","P15-W04"],"covers":["MEM-10"],"what":"8.3"},
 {"id":"P15-N22","title":"从头走到尾的场景","stage":"4","tier":"normal","size":"M","kind":"tests","owns":[],"tests":["crates/agent-cli/tests/memory_scenes.rs"],"after":["P15-N05","P15-N06","P15-N10","P15-N15","P15-B35","P15-N17","P15-N28"],"covers":["MEM-05","MEM-06","MEM-08","GOAL-10"],"what":"AX15、PT08、PT09；五种说法的第 4 句“以后都用这个模板”"}
 ]
 ```

@@ -90,7 +90,7 @@ struct Payer<'a> { session: &'a str, run: &'a RunId, path: &'a str, attempt: u32
 enum Take { Eighth /* 自带的会话、一次性调用 */, Half, Own /* 后两个给外部 agent，L-8 */ }
 struct Meter { used: u64, steps: u32, context: u64, waiting_since: Option<u64> } // 从会话日志折出：已花、步数、最近一次 context_used；最后一个是从几点起在等钱
 enum Hold { Go { limits: Limits }, Wait { until_ms: u64 }, Short(Short) } // limits 是绝对值，直接交给内核
-struct Short { account: String, kind: ShortKind, why: Option<Blocked> } // Money Tokens Steps Hours Retries Price；why 只有 Price 有，price_blocked 给的
+struct Short { account: String, kind: ShortKind, need: u64 /* 再调一次要多少：钱是那个 n（微元），token 是一次估的数，别的写 1 */, why: Option<Blocked> } // Money Tokens Steps Hours Retries Price；why 只有 Price 有，price_blocked 给的
 fn hold(tx: &mut Tx, who: &Payer, model: &ModelEntry, m: &Meter, keep: Option<u64>) -> Result<Hold, DbError>;
 fn close(tx: &mut Tx, session: &str) -> Result<(), DbError>; // 会话停着等人、尝试结束：退掉剩的，删这一行；没有这一行就什么都不做
 fn check(rd: &Reader, who: &Payer, model: &ModelEntry, m: &Meter, now: u64) -> Result<(), Halt>; // 只读；调模型前那个钩子用
@@ -98,7 +98,7 @@ fn check(rd: &Reader, who: &Payer, model: &ModelEntry, m: &Meter, now: u64) -> R
 enum Halt { Stopped(Stop), Refill, Short(Short) }
 ```
 
-- L-6 一次调用大概多少钱（`one_call(price: Option<&Price>, risk: &Price, context: u64, out: u64) -> u64`，在 `budget/price.rs`，选模型时 M 也用它）：`n = max(最近一次上下文, 30000) × 输入价 + out × 输出价`，`out` 平常是 8000，严格模式见 L-158；按这个模型的价格算，向上取整。提示超过分档门槛就用高的那一档。
+- L-6 一次调用大概多少钱（`one_call(price: Option<&Price>, risk: &Price, context: u64, out: u64) -> u64`，在 `budget/price.rs`，选模型时 M 也用它）：`n = max(最近一次上下文, 30000) × 输入价 + out × 输出价`，`out` 平常是 8000，严格模式见 L-158；按这个模型的价格算，两项加起来以后只向上取整一次，各自取整会多算。提示超过分档门槛就用高的那一档。
 - L-7 还剩多少：对这组账户里每个设了钱上限的，算 `上限 − 已花 − 已预留 − 留给审查的`，取最小，记作 `left`。都没设上限就是“不限”。“已预留”不另存：把 `holds` 整张读出来（只有在跑的会话和一次性调用，平常十几行），`accounts` 里带这个账户的加起来。
 - L-8 给一片：`片 = min(max(left ÷ 8, 2n), left − n)`；“不限”时片是 `8n`。外部 agent 一次占得大（`connect.md` C-234），看 `Payer.take`：`Half` 把 `÷ 8` 换成 `÷ 2`，“不限”时片是一份 `task_usd`，写了 `"none"` 的不设；`Own` 先拿这一步自己那个账户剩下的全部，别的账户照 `Half` 算，取小的，别的都不限就是自己那份全部；所以它自己那个账户上，`已花 + 已预留` 会比上限多一个 `n`（本来就许它多花一次回答），别的账户照旧不超。预留 = 片 + n。交给内核的上限 = `已花 + max(片, 1)`。多出来的那个 `n` 就是内核在每一步**之间**才查上限、所以可能多花的那一次。
 - L-9 `left < n` 就是不够。卡住的那个账户还有别的会话占着预留、而且等了不到 60 秒 → `Wait`；满了 60 秒，**再看钱是花掉了，还是只被占着**：`上限 − 已花 ≥ n`，占着的会话里又有一个在真跑（停在 `agent` 里等子 agent 的不算，算法同 `runner.md` R-122）→ 还是 `Wait`，不建待办，`task show` 写 `waiting for money another step is holding`；它停稳就退（L-12），下一轮 `sweep` 放行。别的 → `Short`。占着的只剩下在等子 agent 的，也是 `Short`：不然父等子、子等钱，谁都不动。理由：四步并行、一步交给 claude，它先占走一半，第四步一分钟后就来问你加钱，其实才花了几毛。另有一种 `Wait` 不管 60 秒：这个任务有开着的“开工前先问一句”（L-36），等你点了才往下算。
@@ -138,7 +138,7 @@ enum Halt { Stopped(Stop), Refill, Short(Short) }
 
 - L-16 `budget::reconcile(core: &Core, boot: bool) -> Result<Option<u64>, DbError>`（不占写线程；平常由 `parts.rs` 的 `chores` 那一行起，答一小时后，`runner.md` R-219；开机那次 R-85 ④ 直接调）分两档，都先用读连接核对，有不对的才开写事务改那几个：
   - **开机和每小时**：只收没主的预留（下面第 1 件）。
-  - **一天一次**（开机时今天还没算过的也算）：核对每个账户的已花（第 2 件），扫整张表，另起一个小任务在后台算，不挡开工。今天算过没有，记在 `all@日期` 那行 `noted` 的 `checked`。
+  - **一天一次**（开机时今天还没算过的也算）：核对每个账户的已花（第 2 件），扫整张表，另起一个小任务在后台算，不挡开工。那句汇总跑完、还没比以前，在跑它的同一个线程上、读事务还没放时走一次 `core.faults.hit("budget.checked")`：测试在这里停住它，看别的写入照不照走。今天算过没有，记在 `all@日期` 那行 `noted` 的 `checked`。
   两件事：
   1. 每行预留：尝试已经结束或不存在 → 退掉、删掉，同一个事务里记一条 `note("budget:run:<任务>", "budget.freed", {session, path, attempt, micros, tokens})`：平常不该有，有就是哪条路忘了退，要查得到。一次性调用（会话号以 `call:` 开头，见 L-20）：开机时全收，平时只收一小时以前的；按预留时估的数记一行 `known = 0`，再退掉。
   2. 每个账户：`已花` 和 `ledger` 里带这个账户的行加起来比，不等就以明细为准，加减差额（两个数在同一次读里取，核对时新记的账不会被盖掉），写一条 `note("budget:<账户>", "budget.fixed", {account, was, now})`。一句 SQL：`SELECT value, SUM(micros) FROM ledger, json_each('["'||replace(accounts,' ','","')||'"]') GROUP BY value`。
@@ -175,7 +175,7 @@ async fn one_shot(core: &Core, app: &App, who: &Payer, what: What, have: &Label 
 ```
 
 - L-18 一笔一行，主键是 `(会话, 日志里的序号)`，`INSERT OR IGNORE`。插进去了才动账户：每个账户 `已花 += 数`，这个会话的预留扣掉同样多，扣到 0 为止。没有预留行时（停下以后才到的用量）用当时算出的那组账户。同一段日志读几遍结果一样。
-- L-19 `close`（停着等人、尝试结束）以前，重启接上会话以前，都从日志重新扫一遍。
+- L-19 `close`（停着等人、尝试结束）以前，重启接上会话以前，都从日志重新扫一遍。分出来的会话（`runner.md` R-105）抄来的那一段不记：第一条的标签里有 `copied:<停在第几条>`，`spends` 跳过序号不大于它的。理由：账本按（会话、序号）去重，会话号换了，原来花过的会整段再记一遍，`cost` 和当天的上限都多算。
 - L-20 `one_shot`：先查总停，再用会话号 `call:<16 位十六进制>` 预留一次调用的钱（`left < n` 就返回 `OneShotError::Short`），调完记一行 `seq = 1`，退预留；请求发出去以后被掐断、又没有用量的，照 `n` 记一行 `known = 0`，和退预留同一次提交。断在中间就由 L-16 收尾。`what` 是 `memory` 的（做完以后抽记忆 N-15、重开以前核出处，`memory.md` 7.2），不看 `run:` 开头的账户够不够，花的照记在它头上，别的上限照看：那时任务这一份多半用完了，新的一份还没给，差几分钱问不成，20 家就全当变了重做。
 - L-21 断在半路的调用要补一笔估价。日志里出现 `Suspended{Interrupted{Crashed}}` 或 `{Cancelled}`，并且当时正欠一次模型调用、前后又没有对应的 `Usage`：用那条 `Suspended` 的序号记一行，数就是 L-6 的 `n`（`max(最近一次上下文, 30000)` 的输入加 `out` 的输出），`known = 0`；和退预留同一个事务，押着的那笔不会先放开。只在会话已经关上时算（`closed = true`），不会记重。判断方法：从上一条 `AssistantMessage` 往后，有过 `Inbound`、`ToolResult`、`Resumed` 之一；它的每个调用都有了结果，而且没有一个是 `Unknown`、`Skipped`；没有不带 `call` 的 `Usage`。拿不准就不记。
 - L-22 不许记两遍：子任务的钱由子会话记，`agent`、`task`、`flow` 这几个工具在 Gateway 的会话里**不许** `add_usage`。直接对话反过来：它不进账本，等子 agent 做完时要把那笔花费 `add_usage` 一次，对话自己的 `--max-cost` 才管得住。
@@ -267,14 +267,15 @@ async fn one_shot(core: &Core, app: &App, who: &Payer, what: What, have: &Label 
   - 累计在两处看得到：`openagent cost r1`（L-37，写了任务的算全部）；`task show` 的 `total so far:` 那一行（`runner.md` R-36）。
   - 断电：`base` 和上限在同一行、同一次提交里，要么都是旧的，要么都是新的。
 - L-30 记账后某个账户的某一样（钱、token、步数、时长、重试），这一份（L-155）用到八成，而且 `noted` 里这一样记的不是现在的上限 → `channel::tell` 一条，`noted` 记下现在的上限。加了额度、重新给了一份，上限变了，下一个八成会再提醒。文字：`"Weekly report" has used $4.00 of its $5.00 budget.`，开头写是谁：任务写带引号的标题，别的写 `Today`、`Agent reviewer`、`Role writer`、`Team site-crew`、`Project web`；别的几样换后半句：`4000 of its 5000 steps`、`58 of its 72 hours`、`160 of its 200 retries`、`1600000 of its 2000000 tokens`。
-  - **花得比估的多，说一声**（第 2B 批）：`budget::watch(tx, run, micros)` 记一条线，存在 `noted` 的 `watch`。给一句话的任务换上图的那次提交里调（`runner.md` R-146），线是 `budget::estimate` 高值的 2 倍，改了图就照新的估价重记。记账后这一份花的（L-155）过了线 → `channel::tell` 一次：`"Weekly report" has spent $4.20, more than twice its estimate (up to $2.00). It keeps going. To stop it: openagent task cancel r12…`，`watch` 去掉，不再说。只提醒：不停、不建待办，上限照旧。理由：默认上限 5 美元对“总结一封邮件”太松，等到八成才说已经花多了；估得不准，所以不能拿它拦。
+  - **写出来的数怎么收**（L-35、L-39 也照它）：钱四舍五入到分，用整数算，`{:.2}` 碰上正好半分会往下；已经过去的时间去零头，没到就不说到了；还剩多久往上取整，剩半小时写成 0 像是已经用完。
+  - **花得比估的多，说一声**（第 2B 批）：`budget::mark(tx, run, micros)` 记一条线，存在 `noted` 的 `watch`。给一句话的任务换上图的那次提交里调（`runner.md` R-146），线是 `budget::estimate` 高值的 2 倍，改了图就照新的估价重记。记账后这一份花的（L-155）过了线 → `channel::tell` 一次：`"Weekly report" has spent $4.20, more than twice its estimate (up to $2.00). It keeps going. To stop it: openagent task cancel r12…`，`watch` 去掉，不再说。只提醒：不停、不建待办，上限照旧。理由：默认上限 5 美元对“总结一封邮件”太松，等到八成才说已经花多了；估得不准，所以不能拿它拦。
 - L-31 到顶（`Short`）：
   1. 这一步等着，不算失败，不耗尝试次数。还没开始的不起会话（`runner.md` R-50），跑到一半的停在原地、预留已退。**别的步骤照跑**。
   2. `budget::short(tx, who, &short) -> Result<Option<AskId>, DbError>`：同一个账户只有一条待办，几步都挂在这一条上。不急的任务不建待办，直接收尾，回 `None`（L-38）。
-  3. 标题是 `budget reached: ` 加这一份的上限（L-155）：钱 `$5.00`，别的 `2000000 tokens`、`5000 model calls`、`72 hours`、`200 retries`；因为价格停下的（`Short{Price}`）没有数可写，标题用 `why` 的头一段，例如 `model local-x has no price`，正文是整句，选项只有 `retry`（放行，不加钱；还没价格的又停在同一句）、`finish`（L-26）。别的选项：`add`（再加一份，排第一；加多少写在选项里：任务账户用提交时的上限，没写用 `task_usd`，别的账户用现在这一份的上限，L-155）、`amount`（自己填）、`unlimited`（不限）、`finish`（就到这里，把已有的交给我）。`body` 里记下至少还要多少；规则到点重开过的任务（`action::since` 不是 0，L-154），正文末尾多一行 `This changes only this run. For every run: openagent cost limit run:r5d… --usd 10`，数是这一份加上 `add` 那么多：不说，天天要 8 美元的活天天早上问一次。
+  3. 标题是 `budget reached: ` 加这一份的上限（L-155）：钱 `$5.00`，别的 `2000000 tokens`、`5000 model calls`、`72 hours`、`200 retries`；因为价格停下的（`Short{Price}`）没有数可写，标题用 `why` 的头一段，例如 `model local-x has no price`，正文是整句，选项只有 `retry`（放行，不加钱；还没价格的又停在同一句）、`finish`（L-26）。别的选项：`add`（再加一份，排第一；加多少写在选项里：任务账户用提交时的上限，没写用 `task_usd`，别的账户用现在这一份的上限，L-155）、`amount`（自己填）、`unlimited`（不限）、`finish`（就到这里，把已有的交给我）。`body` 里记下至少还要多少，等着的一步记一份：哪一步、几点起等、`need`；规则到点重开过的任务（`action::since` 不是 0，L-154），正文末尾多一行 `This changes only this run. For every run: openagent cost limit run:r5d… --usd 10`，数是这一份加上 `add` 那么多：不说，天天要 8 美元的活天天早上问一次。
   4. 答了加额度 → `raise` 加放行等着的步骤（照 L-33 的次序），一个事务；步骤、容器的账户要先 `patch` 图里的 `limits`，不然下次抄过来又变回去。收回答的是 `fn on_answer(tx: &mut Tx, id: &AskId, key: &str, a: &Answer, by: &By) -> Result<(), ApiError>`（`budget/sweep.rs`）：`approve::answer` 碰到 `budget:`、`start:`（L-36）开头的键就在同一个事务里调它（`answers` 表的一行，L-152）。`finish` → `task::finish`（`runner.md` R-131）：不取消整个任务，自然得出 `incomplete`，做完的都交出来。
 - L-32 当天的额度用完：待办多一句 `Work continues by itself after midnight.`，过了零点自动接着做，不用你点。
-- L-33 `budget::sweep(tx)` 每分钟看一遍等钱的步骤：账户有余钱了（别人退了、过了零点、你用命令改了上限），按等的先后放：剩的减掉这一遍已经放出去的，够一步放一步。停在 `checking`、验收因为没钱答了 `Later` 的步骤也算在等。还有等着的，待办就留着；全放完才标成不用答。因为价格停下的（`Short{Price}`）不看余钱：这里不放行，也不作废它的待办，等你点 `retry`，或者价格填好、`runner.md` R-124 开工时一起作废；不然每分钟放一次、停一次、通知一次。
+- L-33 `budget::sweep(tx)` 每分钟看一遍等钱的步骤：账户有余钱了（别人退了、过了零点、你用命令改了上限），从最早等的一个个问：剩的减掉这一遍已经放出去的，够它的 `need` 就放，不够就跳过它、接着问后面的；每次有钱回来都从最早等的问起。理由：停在它那里，便宜的活也跟着干等；它要的钱本来就得你加。停在 `checking`、验收因为没钱答了 `Later` 的步骤也算在等。还有等着的，待办就留着；全放完才标成不用答。因为价格停下的（`Short{Price}`）不看余钱：这里不放行，也不作废它的待办，等你点 `retry`，或者价格填好、`runner.md` R-124 开工时一起作废；不然每分钟放一次、停一次、通知一次。
 
 **为什么**
 
@@ -294,10 +295,10 @@ async fn one_shot(core: &Core, app: &App, who: &Payer, what: What, have: &Label 
 **怎么做**
 
 - L-34 `budget::estimate(rd, graph, picks, now, sub) -> Estimate { agents: (u32,u32), micros: (u64,u64), ms: (u64,u64), dearest: Vec<(Path, u64)>, rough: bool }`。`picks` 是 M 给每步选好的模型；`sub: &dyn Fn(&str, Option<u32>) -> Option<Graph>` 照名字和版本交回子流程的图（接线处包 `flow_file::get`），回空就不展开、标 `rough`。逐步算再加：
-  - 这个角色加这个模型做过的，取最近 20 次尝试花费的中位数当低、第九成的数当高；不到 3 次就用默认：低 = 3 次调用，高 = 30 次调用，每次 `n × 0.5`（前文大多走缓存），`rough = true`。
+  - 这个角色加这个模型做过的，取最近 20 次尝试的花费（不到 20 次就是那几次）从小到大排，第 ⌈n/2⌉ 个当低、第 ⌈0.9n⌉ 个当高，不插值：每个数都是真花过的，自己数得出来；用时（停着的不算）也这样取。不到 3 次就用默认：低 = 3 次调用，高 = 30 次调用，每次 `n × 0.5`（前文大多走缓存），`rough = true`。
   - 工具步骤、等待、`choose`：0 元。`map`：列表已知就乘个数，不知道就 1 到最多几个。`loop`：1 到 `max_rounds`。带条件或可选的：低算 0。要返工的验收：高乘 `1 + 轮数`。子流程照样展开，最多 3 层。
   - 时间：沿依赖最长的那条路加，并行的取最大。没有历史时低 20 秒、高 5 分钟一步。
-- L-35 只有一个 agent 的任务不显示。这几句由 `fn estimate_line(est: &Estimate, limit_micros: Option<u64>) -> Option<String>`（`budget/estimate.rs`）拼，空 = 不显示。显示时写一行：`About 8 agents, $4.20 to $42.00, 1 to 20 minutes (rough: no history yet)`，不是 `rough` 就没有括号。估的高值超过这个任务这一份的上限（L-155）时多一句 `It may stop at its $5.00 budget to ask you.`。
+- L-35 只有一个 agent 的任务不显示。这几句由 `fn estimate_line(est: &Estimate, limit_micros: Option<u64>) -> Option<String>`（`budget/estimate.rs`）拼，空 = 不显示。显示时写一行：`About 8 agents, $4.20 to $42.00, 1 to 20 minutes (rough: no history yet)`，不是 `rough` 就没有括号。分钟低的去零头（不到 1 写 1）、高的往上取整，不把范围说窄了。估的高值超过这个任务这一份的上限（L-155）时多一句 `It may stop at its $5.00 budget to ask you.`。
 - L-36 设了 `[budget] ask_over_usd` 而且高值超过它，才先问一句再开：任务照收，待办种类 `budget`，键 `start:<任务>`，选项 `start`、`cancel`，由 `ask_first(tx, run, est: &Estimate, review: bool) -> Result<Option<AskId>, DbError>` 建（不用问回 `None`）。它开着的时候 `budget::hold` 对这个任务一律答 `Wait`（L-9），步骤留在排队里，不起会话、不花钱；点了 `start` 下一轮就开。默认没设，从来不问。
 - L-120 `task run --review`：不管估价多少，先给你看一遍，点了才开工；默认不开。和 L-36 是同一条待办，两样都有也只有一条。正文是目标、验收标准、还不清楚的（`runs.goal` 的 `open`，一条一行 `Not clear yet: 没说从哪出发`，没有就不写）、每一步做什么、估价那一行。想好怎么做、换上那张图的同一个事务里调 `ask_first`（`runner.md` R-146），没有哪一步能抢在前面。做法是先列清单再分头做的，先跑完只读的 `plan` 那一步，清单出来再问。开着时改了图（`task patch`），再调一次，同一条待办换成新的正文。理由：先看计划再跑，Deep Agents、LangGraph 都有，我们只在超预算时有。
 - L-37 `cost get` 直接从 `ledger` 汇总（按步骤、agent、模型、花在哪类、哪天），从贵到便宜排；岗位从 `accounts` 那一列里拆，没有岗位的写 `(none)`。没写任务也没写从哪天起的，只算最近 30 天，头一行写 `Last 30 days (use --since for more)`；写了任务的算全部。界面开着时、`openagent cost <任务> --watch` 时隔一会儿问一次，隔多久取 2 秒和“上一次用时的 10 倍”里大的。
@@ -335,7 +336,7 @@ fn say(kind: ShortKind, left: u64, limit: u64) -> String; // L-39 那句
 | 到顶时 | 问你 | 问你 | 不问，交出已有的，标 `incomplete` |
 
 - 谁来用：到顶时那一行归这里的 `budget::short`（不急的不建待办，直接 `task::finish`）；别的由运行器接（`runner.md` R-147）。
-- L-39 钱、token、步数、时长哪样先到 `warn` 就对正在跑的会话说哪样，各说一次（只进这一次请求），三档都说：`[budget] About $1.00 of this task's $5.00 is left. Finish the most important part first.`，别的几样是 `About 1000 of this task's 5000 steps are left.`、`About 400000 of this task's 2000000 tokens are left.`、`About 14 of this task's 72 hours are left.`，后半句一样（剩的 = 上限减已花，不扣预留：预留多半就是它自己这一次的）
+- L-39 钱、token、步数、时长哪样先到 `warn` 就对正在跑的会话说哪样，各说一次（只进这一次请求），三档都说：`[budget] About $1.00 of this task's $5.00 is left. Finish the most important part first.`，别的几样是 `About 1000 of this task's 5000 steps are left.`、`About 400000 of this task's 2000000 tokens are left.`、`About 14 of this task's 72 hours are left.`，后半句一样，数照 L-30 收（剩的 = 上限减已花，不扣预留：预留多半就是它自己这一次的）
 - L-40 每次因为省钱换了模型、跳了步骤，都写进 `chosen` 事件的理由 `budget is tight: 82% used`，`explain` 能查到。
 
 **五个问题各归哪条**：值得用贵模型的、用小模型就行的 → `route.md` 2.2 的用途表，钱紧时 L-38；根本不用模型的 → M-29 第 3 行；重复的合并 → 图里 M-34，同一个外部对象 `auto.md` 第 5 节，输入没变不重跑 `flow.md` F-80；不值得再试的 → `flow.md` 9.1，钱紧时 L-38。
@@ -399,7 +400,7 @@ async fn carry_out(core: &Core, id: &AskId) -> Result<Reply, ApiError>; // 执�
 | `open` | `applied` | 你在没接进 Gateway 的终端里打开那个聊天，在对话里答了（L-110） |
 | `answered` | `applied` | 用上了：会话收下了批准、步骤放行了、额度加了、命令做成了 |
 | `answered` | `open` | `command`：执行失败，原因写在正文最前面，你可以再点或不要（L-114）；`approve`：是凭一条授权自动答的，那条授权收回了（L-45） |
-| `open` `answered` | `void` | 不用答了：那次尝试结束（L-110）、任务结束（L-116）、步骤已经不在等它、钱自己回来了、停过再放开（L-86）、你说了“继续”（`memory.md` 7.2）、恢复了备份 |
+| `open` `answered` | `void` | 不用答了：那次尝试结束（L-110）、任务结束（L-116）、步骤已经不在等它、钱自己回来了、停过再放开（L-86）、你说了“继续”（`memory.md` 7.2）、恢复了备份、点头时要跑的那条已经变了（`base.md` B-241） |
 | `open` | `expired` | 到期没人答（L-50） |
 
 - L-41 同一个键已经有 `open` 或 `answered` 的 → 返回那一条的编号，不新建、不再通知。
@@ -417,7 +418,7 @@ async fn carry_out(core: &Core, id: &AskId) -> Result<Reply, ApiError>; // 执�
 - L-47 不重复问，两条：
   - 同一个任务里你否过的（天天重开的只算这一回的，L-154）同一个 `digest` 又提：同一个会话里由 P 在过闸时拦（`act.md` P-45），不会到这里；**换了会话的**（新的尝试、别的步骤）这里自动答 `reject`，附同一句话：`blocked: send email to bob@example.com | rule: you rejected this at 14:02 | to allow: explain why it is needed and ask in your reply`。你在任务里发过新消息以后，这条失效。到期没人答的不算你否过。
   - 换了新尝试，同一步又提同一个 `digest`，而上一条已经答过还没用上：沿用那个回答，旧的标 `applied`。
-- L-48 `body` 放给你看的东西：做什么、发给谁、预览、完整参数、哪条规则在哪个文件，还有 `level`（这个会话的敏感级别，`labels::of`；答完以后界面照它遮住，`gateway.md` S-39）。岗位在任务里要的，多一行谁为了什么要的：`asked by writer, for r12… (started by rivals-lead)`，岗位名是那次尝试的 `who.agent`，括号里是把这个任务派下来的岗位（建任务那条事件的 `by`）；你自己发起的没有括号，对话里直接要的没有这一行。了结后只留标题、目标、摘要哈希、类别、连接（后两样给 L-159 数打扰用），原文还在会话日志里。`secret` 的值不进这张表：先写 `secrets/<名字>`，再答一个空值；手机上不让填，只提示去电脑上填。只有 `yes`、`no` 的那种没有值：答 `yes` 由 P-109 把项目记上。
+- L-48 `body` 放给你看的东西：做什么、发给谁、预览、完整参数、哪条规则在哪个文件，还有 `level`（这个会话的敏感级别，`labels::of`；答完以后界面照它遮住，`gateway.md` S-39）。岗位在任务里要的，多一行谁为了什么要的：`asked by writer, for r12… (started by rivals-lead)`，岗位名是那次尝试的 `who.agent`，括号里是把这个任务派下来的岗位（建任务那条事件的 `by`）；你自己发起的没有括号，对话里直接要的没有这一行。了结后只留标题、目标、摘要哈希、类别、连接（后两样给 L-159 数打扰用），原文还在会话日志里。`secret` 的值不进这张表：先写 `secrets/<名字>`，再答一个空值；带着值来答的，`answer` 不收，回 `bad_request`：`secrets are not taken here; on your computer: openagent secret set <名字>`，待办还开着（收了就进了库，再也擦不干净）；手机上不让填，只提示去电脑上填。只有 `yes`、`no` 的那种没有值：答 `yes` 由 P-109 把项目记上。
 - L-109 步骤或任务停下来等你说话（`flow` 的 `Ask`；`Replan` 不是等你，照 `runner.md` R-164），驱动器照这张表建待办，键 `<任务>:<路径>:<nth>`，第一个选项是默认，带 * 的要写一句话。选了就在 `answer` 的同一个事务里发右边的命令，标 `applied`；命令被拒看为什么：步骤已经走了 → 标 `void`，回 `conflict`：`this step has already moved on`；别的原因（数不对、图不合法）→ 整个回滚，待办还开着，原因当场给你看（L-113）。键是 `lack:<任务>:<缺什么>` 的（`verify.md` V-78）：别的步骤缺同一样，路径并进 `body.steps`，不新建；答一次，对每一步各发一条命令，已经走掉的跳过，一步都没成才算 `conflict`。
 
 | `why` | 种类 | 选项 → 命令 |
@@ -458,7 +459,7 @@ async fn carry_out(core: &Core, id: &AskId) -> Result<Reply, ApiError>; // 执�
 
 **命令也能变成待办**（`approve/propose.rs`）
 
-- L-114 会话发来约定第 7 节中间那一档的命令，分派时不拒，改调 `propose`（`runner.md` R-23），马上回 `{"pending": "<待办编号>", "title": "Change preset from balanced to free"}`，会话接着做别的。标题由 `title(&cmd)` 按命令生成，不用 agent 写的话；`memory forget` 的是 `Forget 11 memories`（一条是 `Forget 1 memory`），不带记忆原文：了结后标题还留着，带了就忘不干净。正文放整条命令、谁提的、现在的值和改后的值。同一条命令再提一次，返回原来那条（L-41），提的会话都记下。**改了再提，旧的那条收掉**：同一个会话（系统提的算一家）对同一样东西又提了一条（命令的种类、名字都一样，例如都是 `trigger add build`），还开着的旧那条标 `void`，原因写 `replaced by <新编号>`，再点它回 `conflict`：`this was replaced by a newer request: <新编号>`；别的会话提的不动。理由：你说“改成 9 点”，不该 8 点和 9 点两条都开着。你点 `do`：以你的身份执行（`By::User`，`via` 是你在哪点的），请求编号 `ask:<待办编号>`；成了标 `applied`，回答里就带结果。失败 → 回到 `open`，原因写在正文最前面，你可以改好再点。做成了、没做成、你点了 `drop`，都给提它的会话送一条消息（走 `runner.md` R-101 那条路）：`Done: change preset from balanced to free.`、`Not done yet: … <原因>`、`The user said no to: … <你写的话>`。没有期限（`extra` 带了 `due_ms` 的，到点当 `drop`），第 1、3 天各提醒一次；`extra.quiet = true` 的（第 4 批，只有 `memory.md` N-97 用）只在提的时候说一次：建的时候 `asks.remind_ms` 写空，`approve::sweep` 只照这一列提醒，不用改。理由：可要可不要的建议，不答也不耽误事，一件说三遍就是打扰。**二选一的**（也只有 N-97 用）：`extra.or = { id, label, cmd }`，`do` 和 `drop` 中间多这一项，选了就执行它那条命令，编号、权限、断电、回话都和 `do` 一样。**岗位、团队、规则**先在保存点里真做一遍再退掉（`Tx::scoped`）：有毛病当场回给它，不等你点了才发现；没多要权限的就直接提交，不建待办。正文里另存着提它的那一刻的来历（会话的 `labels`、`bound`、原话），执行时照 `team.md` A-7、`auto.md` W-51 记进去，不因为是你点的就变成“你敲的、什么都能做”。理由：不给它们各造一套“等你点头”的半成品状态，断电、改了再批、重复提都用这一条。
+- L-114 会话发来约定第 7 节中间那一档的命令，分派时不拒，改调 `propose`（`runner.md` R-23），马上回 `{"pending": "<待办编号>", "title": "Change preset from balanced to free"}`，会话接着做别的。标题由 `title(&cmd)` 按命令生成，不用 agent 写的话；`memory forget` 的是 `Forget 11 memories`（一条是 `Forget 1 memory`），不带记忆原文：了结后标题还留着，带了就忘不干净。正文放整条命令、谁提的、现在的值和改后的值。同一条命令再提一次，返回原来那条（L-41），提的会话都记下。**改了再提，旧的那条收掉**：同一个会话（系统提的算一家）对同一样东西又提了一条（命令的种类、名字都一样，例如都是 `trigger add build`），还开着的旧那条标 `void`，原因写 `replaced by <新编号>`，再点它回 `conflict`：`this was replaced by a newer request: <新编号>`；别的会话提的不动。理由：你说“改成 9 点”，不该 8 点和 9 点两条都开着。你点 `do`：以你的身份执行（`By::User`，`via` 是你在哪点的），请求编号 `ask:<待办编号>`；成了标 `applied`，回答里就带结果。失败 → 还停在 `answered` 的才回到 `open`（改的那句带 `WHERE state = 'answered'`），原因写在正文最前面，你可以改好再点；执行途中自己被作废了的（点头那一刻再读一遍，内容变了，收掉旧的、照新的另提一条，`base.md` B-241）留着 `void`，不又开着。做成了、没做成、你点了 `drop`，都给提它的会话送一条消息（走 `runner.md` R-101 那条路）：`Done: change preset from balanced to free.`、`Not done yet: … <原因>`、`The user said no to: … <你写的话>`。没有期限（`extra` 带了 `due_ms` 的，到点当 `drop`），第 1、3 天各提醒一次；`extra.quiet = true` 的（第 4 批，只有 `memory.md` N-97 用）只在提的时候说一次：建的时候 `asks.remind_ms` 写空，`approve::sweep` 只照这一列提醒，不用改。理由：可要可不要的建议，不答也不耽误事，一件说三遍就是打扰。**二选一的**（也只有 N-97 用）：`extra.or = { id, label, cmd }`，`do` 和 `drop` 中间多这一项，选了就执行它那条命令，编号、权限、断电、回话都和 `do` 一样。**岗位、团队、规则**先在保存点里真做一遍再退掉（`Tx::scoped`）：有毛病当场回给它，不等你点了才发现；没多要权限的就直接提交，不建待办。正文里另存着提它的那一刻的来历（会话的 `labels`、`bound`、原话），执行时照 `team.md` A-7、`auto.md` W-51 记进去，不因为是你点的就变成“你敲的、什么都能做”。理由：不给它们各造一套“等你点头”的半成品状态，断电、改了再批、重复提都用这一条。
 - L-140 **从聊天软件点头办一条命令，另要那条命令自己那一项**（第 4 批，C-73）。和你写的程序同一个说法（`gateway.md` S-150）：`do`、`edit` 先拿里面那条命令问 `rights::of`。
   - 别人：那一项他没有就不办，回 C-73 那句，待办不动；会记下授权的那几个选项（`act.md` P-97 的 `session flow flow_any project project_any folder forever as_read as_change`）另要 `config`。
   - 你本人的手机少要一点：规则、岗位、团队、流程、项目、记忆、任务，有 `approve` 就行，多要了什么权限待办上一条条写着；`ops config`、`grant`、`pack`、改和删连接、调高花费上限要 `config`，`channel pair` 只写了码或地址的要 `pair`。只有你本人能做的那一行（换号、改别人能做什么也在里面），谁的手机上都点不了，你的也一样：待办留着，你的手机回下面那句的前两句，别人回 `you can view tasks here but not do this; ask the owner`。没有的回 `this changes settings, and this chat may not. On your computer: openagent ask answer <编号> do. To allow it from here: openagent channel pair <地址> --allow task,approve,config`。`drop`、`reject` 都有 `approve` 就行。
@@ -496,7 +497,7 @@ async fn carry_out(core: &Core, id: &AskId) -> Result<Reply, ApiError>; // 执�
 
 - L-51 等批准的只是那一步，图里别的步骤照跑。
 - L-52 **先排队，后办**（批 2B）。一个后台会话要批的是“发给别人、发布、付钱、删外部的东西、邀请别人”这几类，它不用停在那等：
-  1. 工人调 `approve::later(tx, …)`，往图的**最外层**加一个 `tool` 步骤（原来那步在 map、loop 里也一样），工具和参数照抄，角色、预设、环境、工作目录抄原来那一步。不写 `optional`：批了却没做成，任务要算 `incomplete` 并点名。最外层没写 `output` 的，同一个补丁把现在的结果写明（flow F-65）。编号是 `later_` + `sha256(原来那一步的路径, 工具, 连接, 目标, 本会话里同类的第几次)`（规则到点重开的再拼一项第几回，L-154）前 8 位（几项用换行连，里面的换行先换成空格），所以断电重来、换了新尝试再提，都落在同一个步骤上：没批的、和批了还没开始做的（待办停在 `answered`、工人还没取走，这一步还没有动作行）换成新内容（代加一，旧待办 `void`，重新问你；内容一字没变的照 L-47 第二条沿用回答）；在做的、做过的不动，并告诉模型。**排它的那一步正在重做时，批了也不送**：`approve::take`（7.2 第 5 步）多看一眼，那一步的代或尝试号和排它的时候不一样了、又还没停稳，就当还没答全，接着等（R-60 每分钟看一眼）；那一步第一次还没跑完的不算，批了马上发。停稳以后：又提了，照上面换成新内容；真重做过、没再提，那一步上报的事务里把它从图里删掉（`approve::dropped(tx, run, 那一步, 第几次)`，在 `approve/later.rs`）；照旧结果沿用、没有重跑的（`flow.md` 6.3），你批过的原样有效，不再问一次。理由：不作废、不重建，就没有“信没人管了”和“旧稿又摆出来问你”这两种。
+  1. 工人调 `approve::later(tx, …)`，往图的**最外层**加一个 `tool` 步骤（原来那步在 map、loop 里也一样），工具和参数照抄，角色、预设、环境、工作目录抄原来那一步。不写 `optional`：批了却没做成，任务要算 `incomplete` 并点名。最外层没写 `output` 的，同一个补丁把现在的结果写明（flow F-65）。编号是 `later_` + `sha256(原来那一步的路径, 工具, 连接, 目标, 本会话里同一类事的第几次)`（同一类连目标都一样，L-62：重做时少发一封给别人的，编号也不错开；规则到点重开的再拼一项第几回，L-154）前 8 位（几项用换行连，里面的换行先换成空格），所以断电重来、换了新尝试再提，都落在同一个步骤上：没批的、和批了还没开始做的（待办停在 `answered`、工人还没取走，这一步还没有动作行）换成新内容（代加一，旧待办 `void`，重新问你；内容一字没变的照 L-47 第二条沿用回答）；在做的、做过的不动，并告诉模型。**排它的那一步正在重做时，批了也不送**：`approve::take`（7.2 第 5 步）多看一眼，那一步的代或尝试号和排它的时候不一样了、又还没停稳，就当还没答全，接着等（R-60 每分钟看一眼）；那一步第一次还没跑完的不算，批了马上发。停稳以后：又提了，照上面换成新内容；真重做过、没再提，那一步上报的事务里把它从图里删掉（`approve::dropped(tx, run, 那一步, 第几次)`，在 `approve/later.rs`）；照旧结果沿用、没有重跑的（`flow.md` 6.3），你批过的原样有效，不再问一次。理由：不作废、不重建，就没有“信没人管了”和“旧稿又摆出来问你”这两种。
   2. 原来那条待办建出来就标成已答（`by = system`，`Reject{note}`，`body.later` 写新步骤的编号），所以断电重来不会再排一次。`note`：`Not done yet. It is queued as step later_3fa2b1c0 and will run exactly as written once the user approves it. Continue with work that does not need its result. If nothing is left, finish and say it is waiting.`
   3. 新步骤照 7.2 自己停下等批。五封信一次批完，一起发。你拒绝的，同一个事务里 `set optional = true`：是你不要，不算没做成。
   - 照旧停下等的：命令行、写文件、跑出隔离这几类（后面的活要用它的结果）；直接跑工具的 `tool` 步骤（它就这一下，没有别的可先做，L-122）；直接下游里有 `wait` 步骤的（等的就是它换来的回音，信没发就开始等，等到超时也等不来）；有人在等的任务；`later_` 步骤自己。
@@ -583,7 +584,7 @@ fn server(core: &Core) -> (AnswerFn, LaterFn);
   3. 工具跑。要幂等键的接口从 `action::find(session, call)` 拿 `biz_key`。
   4. 工具结果落进会话日志，工人 `action::settle` 从日志结算：`Ok` → `done`，`Error` → `failed`，`Unknown` → `unknown`；回执的编号和链接由 `connect::receipt` 从结果里取。写了 `touches` 的（`connect.md` C-235），第 2 步先记下参数里就有的那几件和从几点开始，这一步、或者 L-65 查到以后，补上带回执编号的那几件和做到几点。
 - L-108 `intended` 活不过这次尝试停稳。每次上报的事务里（`runner.md` R-62，含代停、丢句柄）`action::close(tx, session, log) -> Result<Vec<ActionId>, DbError>`，交回这个会话收工时还要等的（`final` 级、`unknown`、`next_ms` 不空；`change`、`draft` 的不在里面，L-68），R-62 拿它决定报不报 `Unknown{actions}`：日志里有它的 `ToolStarted`、没有结果 → `unknown`，去查；没有 `ToolStarted`，或结果是 `Error Denied Skipped`（执行前被挡下）→ `failed`。外部 agent 自己跑的命令，看它报没报结果，照 `connect.md` C-212。
-- L-59 `biz_key` = `oa-` + `sha256(任务, 路径, 工具, 连接, 目标, 第几次)` 的前 32 位十六进制；几项用换行连，目标里的换行先换成空格。规则到点重开的，末尾再拼一项第几回（L-154）。**不含尝试编号、代、正文**，所以重试、重启、返工都不换号，只有对方明确说没做的才换（L-62）。`目标` 认不出来时用参数摘要的前 16 位。
+- L-59 `biz_key` = `oa-` + `sha256(任务, 路径, 工具, 连接, 目标, 第几次)` 的前 32 位十六进制，第几次照 L-62 数；几项用换行连，目标里的换行先换成空格。规则到点重开的，末尾再拼一项第几回（L-154）。**不含尝试编号、代、正文**，所以重试、重启、返工都不换号，只有对方明确说没做的才换（L-62）。`目标` 认不出来时用参数摘要的前 16 位。
 
 ```rust
 // action/store.rs
@@ -605,7 +606,7 @@ fn told(head: &str, acts: &[Action], now_ms: u64) -> String; // L-74 那一段�
 fn next_step(a: &Action, now_ms: u64) -> String; // L-74 那半句，六种
 // action/gate.rs（`unattended` 见 L-55，`preview` 见 L-61）
 fn verdict(rd: &Reader, d: &ActionDesc, look: &Look) -> Result<Option<Verdict>, DbError>; // L-63：空 = 放行，交给别的扩展；Verdict 是运行时现有的
-struct Receipt { at_ms: u64, id: Option<String>, url: Option<String>, text: String /* 最多 200 字 */ }
+struct Receipt { at_ms: u64, id: Option<String>, url: Option<String>, text: String /* 最多 200 个字符（不是字节，不然中文只剩六十几个） */ }
 ```
 
 状态怎么变，表只有一份，在 `flow.md` 10.3（`agent-flow::action::step`）：做成了 `done`，明确没做成 `failed`，没回音、断电 `unknown`，查实没做 `absent`，撤掉了 `undone`。
@@ -617,7 +618,7 @@ struct Receipt { at_ms: u64, id: Option<String>, url: Option<String>, text: Stri
 
 模型重试时会换个说法重写同一封信，所以不能只靠内容认。
 
-- L-62 只有 `final` 级（`send publish pay delete invite other`）才认“以前做过没有”。`change`、`draft` 只记一行，照做，`look` 一律 `New`：重标一次邮件、改两回日历，你自己改得回来，不值得拦。例外一种：`change` 里连接文件写了 `makes = true` 的，叫一次多一件新东西（日程、工单、传上去的文件；开关、改状态的不写，设备上的工具也不算：开了又关、再开，是第三件事），只认摘要也一样的两种：以前的尝试做成过 → 照下面第 3 条回 `already done`，不再建第二件；本会话或以前的尝试里有一次还说不清 → `Unsure`，不盲目再建，怎么答看 L-63。别的几条不看。理由：断了以后接着做的那次又照单子来一遍，你的日历上就多一个一样的会；从说不清的那一行直接再发，就是 L-60 不许的盲目重发。只认摘要一样的：同一个日历上连着建五个不同的会，有一个没等到回话，不该把另外四个也拦下。“同一类事”= 任务、路径、工具、连接、目标都一样；规则天天重开的任务，下面五条都只看这一回的（L-154）。`later_` 步骤的路径按排它的那一步记。“以前的尝试”：普通步骤看自己以前的尝试和它们排出去的 `later_`；`later_` 步骤只看自己以前的（内容定死了，你也看过了）。`look` 照这个顺序，第一条成立就停：
+- L-62 只有 `final` 级（`send publish pay delete invite other`）才认“以前做过没有”。`change`、`draft` 只记一行，照做，`look` 一律 `New`：重标一次邮件、改两回日历，你自己改得回来，不值得拦。例外一种：`change` 里连接文件写了 `makes = true` 的，叫一次多一件新东西（日程、工单、传上去的文件；开关、改状态的不写，设备上的工具也不算：开了又关、再开，是第三件事），只认摘要也一样的两种：以前的尝试做成过 → 照下面第 3 条回 `already done`，不再建第二件；本会话或以前的尝试里有一次还说不清 → `Unsure`，不盲目再建，怎么答看 L-63。别的几条不看。理由：断了以后接着做的那次又照单子来一遍，你的日历上就多一个一样的会；从说不清的那一行直接再发，就是 L-60 不许的盲目重发。只认摘要一样的：同一个日历上连着建五个不同的会，有一个没等到回话，不该把另外四个也拦下。“同一类事”= 任务、路径、工具、连接、目标都一样，“第几次”就在同一类里从 1 数；规则天天重开的任务，下面五条都只看这一回的（L-154）。`later_` 步骤的路径按排它的那一步记。“以前的尝试”：普通步骤看自己以前的尝试和它们排出去的 `later_`；`later_` 步骤只看自己以前的（内容定死了，你也看过了）。`look` 照这个顺序，第一条成立就停：
   1. 本会话有同类的 `unknown` → `Unsure`。
   2. 本会话有同类的 `failed`、`absent` → `New`，沿用这一行。
   3. **以前的尝试**做成过、摘要也一样 → `Done{same: true}`，不管那一行认没认领；一律改记成被这个调用认领，`action::find` 靠它从这个调用找到那一行。
@@ -644,7 +645,7 @@ struct Receipt { at_ms: u64, id: Option<String>, url: Option<String>, text: Stri
   - **数这一回做过什么的，都从 `action::since` 那一刻数起**：最上层任务的 `resume:<任务>` 流里，最后一条 `look` 是真的 `resumed` 的 `at_ms`（`memory.md` N-110，和加一是同一次提交），没有就是 0。它和用它的几处各在自己那一批就写好，第 4 批以前总是 0。用它的：`of_step`、`approve::later_of`（L-117）、“你否过的”（L-47 第一条）、验收的 `sent` 和 `kept`（`verify.md` V-41、V-50；从会话日志里数的那半也是）。理由：不分的话，天天发给老板的那封，第二天起天天是 `sent 2 times, expected 1`，停下等你看；反过来今天忘了发，昨天那一行还在，就判成发过了。
   - `biz_key` 和 `later_` 的编号在末尾多拼一项 `turn`；是 0 就不拼，以前算过的号一个不变。
   - 上一回留着说不清的照旧去查、照旧提醒你，不挡今天这封。
-  - 落库：`db/v4.sql` 里两句 `ALTER TABLE runs ADD COLUMN turn INTEGER NOT NULL DEFAULT 0;`、`ALTER TABLE actions ADD COLUMN turn INTEGER NOT NULL DEFAULT 0;`，旧行都是 0。加一和重开同一次提交，断在哪都是要么都有要么都没有。
+  - 落库：`db/v5.sql` 里两句 `ALTER TABLE runs ADD COLUMN turn INTEGER NOT NULL DEFAULT 0;`、`ALTER TABLE actions ADD COLUMN turn INTEGER NOT NULL DEFAULT 0;`，旧行都是 0。加一和重开同一次提交，断在哪都是要么都有要么都没有。
   - 理由：不分回，第二天起每天早上都停下来问，长期授权也盖不住；内容碰巧和以前某天一样的，不发却记成做完。
 - L-137 **脚本里面做的，算外面那个会话的**：`actions` 的 `session` 记 `ctx.home`，`call` 记 `<via>/<里面的调用>`（`base.md` B-261），L-62 的“本会话”因此把整段对话算在一起。结算照父日志的 `script_call`（`tools.md` T-116）去读里面那份日志的结果；这次尝试停稳时，`action::close` 把里面没有结论的一起收掉。里面花的钱经 `add_usage` 记到外面那次调用上。断电四处照 L-58。理由：不这样，换一段脚本再发，账本就认不出已经发过。
   - **没跑到最后的那几段里做成过的也认。** 父会话日志里没跑到最后的 `run_script` 有两种：断掉、后来没有接完的，因为一个动作说不清当场停下的也算这种；自己出错停下的。`runner` 扩展把它们的编号交给 `look` 的 `cut`。同一个会话里后来的脚本再做，`cut` 那几段里 `done` 的 `final` 级动作算“以前的尝试”（L-62 第 3、4 条）。
@@ -755,7 +756,7 @@ fn who(rd: &Reader, run: &RunId, agent: Option<&str>) -> Result<Who, DbError>;
 fn active(home: &Path, who: &Who) -> Option<Stop>; // 内存那份是进程里照 home 分的一张表，不在 Core 里；比 said_ms 早的停不算
 fn over(home: &Path, who: &Who) -> Option<Stop>; // 同上，不看 said_ms：`runner` 扩展拦 L-83 那三样用
 fn since(rd: &Reader, who: &Who) -> Result<Option<u64>, DbError>;
-async fn set(core: &Core, scope: &str, mode: Mode, why: &str, by: &By) -> Result<Reply, ApiError>; // {saved, why, left: Vec<String> /* L-160 里停不到的，一样一句；没有就空 */}
+async fn set(core: &Core, scope: &str, mode: Mode, why: &str, by: &By) -> Result<Reply, ApiError>; // {saved, why, left: Vec<String> /* L-160 里停不到的、换了人还接着干的（team.md A-100），一样一句；没有就空 */}
 async fn clear(core: &Core, scope: &str, drop_grants: &[String], by: &By) -> Result<bool, ApiError>; // 假 = 没停过
 async fn watch(core: Core);
 async fn catch_up(core: &Core) -> Result<(), ApiError>; // 先清掉内存那份：重启以后不算数
@@ -831,7 +832,10 @@ async fn catch_up(core: &Core) -> Result<(), ApiError>; // 先清掉内存那份
 - L-90 每件外部动作的 `allowed_by` 必须有值：`ask:<编号>`、`grant:<编号>`、`rule:<档>#<第几条>`、`rule:<档>#default`、`server:<连接>`（它自己会问你，我们没再问，`act.md` P-105），和 `act.md` P-46 同一个字。空的不许 `intend`：`rule: no approval or rule was recorded for it`，办法是 `call it again; if it repeats, run openagent doctor`。
 - L-91 `by` 照约定第 7 节存成一段文字：`user:<从哪>`（`cli` `chat` `web` `telegram`；配对的人带编号，`user:telegram:222`）、`session:<编号>`、`trigger:<编号>`、`agent:<名字>`、`system`。没有另一列记“从哪”。
 - L-92 `events` 的种类固定：`ask.opened answered applied void expired`、`action.intended done failed unknown absent undone`、`stop.set cleared`、`limit.changed`、`budget.warned short fixed freed`、`artifact.added shared deleted`。`body` 只放编号、种类、目标、数、摘要哈希。要给人、给规则看标题和回执号的，照编号现取：`approve::brief(rd, id)`、`action::brief(rd, id) -> Option<Brief>`（`Brief { title, class, target, receipt }`，只读）。
-- L-93 `openagent ask log [--since 7d] [--run …] [--actions]`：一行一件，谁答的用 L-123 那个函数写（`--json` 里是原样的 `by`），例 `12-22 14:02  you from telegram  approved  send email -> bob@example.com  gmail(work)  done 18f2a…`。加 `--show` 才去会话日志里取当时的完整参数。
+- L-93 `openagent ask log [--since 7d] [--run …] [--actions]`：一行一件，谁答的用 L-123 那个函数写（`--json` 里是原样的 `by`）。
+  - 不带 `--actions`，只列三样：答过、到期的待办（对话里点的也算，L-94），停和放开，改上限。例 `12-22 14:02  you from telegram  approved  send email -> bob@example.com`。
+  - 带上 `--actions`，批过的那行后面接着写办成了什么：连接、账号、回执，例 `…  gmail(work)  done 18f2a…`；再列没问就放行的外部动作，写明凭哪条授权、哪条规则。理由：没问就放行的一天可能几十条，混在一起就看不清自己点过哪些头。
+  - 加 `--show` 才去会话日志里取当时的完整参数。
 - L-94 直接对话里的批准不在库里：`ask log` 顺带扫最近的会话日志，把 `Resumed{Approval}` 也列出来，标 `chat`。
 - L-95 注入环境变量的密钥：`attempts.plan` 里记用了哪几个引用名（R 写），`ask log --run` 一并列出。
 
@@ -910,7 +914,7 @@ pub const LOOKUPS: &[&str]; // 按任务找的几句，list、on_ended 只从它
 
 命令行：`ask list | show <编号> | answer <编号> [<选项>] [--set k=v …] [--note …] | log`、`approve <编号…> [--for <L-44 的选项>]`（`command` 的就是点 `do`）、`reject <编号…> [--note]`、`action list | resolve <编号> yes|no|leave|undo`（在 `cmd/ask.rs`）；`stop [范围] [--drain]`、`resume <范围>|--all [--yes]`（在 `cmd/stop.rs`）；`cost [任务] [--by …] [--since 90d] [--watch]`、`cost limit <账户> [--usd 10] [--tokens 200000] [--steps 50] [--day]`，至少写一样，`none` 是不限；`--steps` 用在不带 `--day` 的岗位、团队、角色、项目上当场报错：`steps can only be limited per day here; add --day`（在 `cmd/cost.rs`）；`artifact list [--run …] [--project …] [--agent …] | get <编号> [--to <路径>] | diff <编号> <编号> | share <编号> <给谁> | keep <编号> | delete <编号>`（在 `cmd/artifact.rs`）。`approve` 不带编号：只有一条就批那条，多于一条列出来让你选。
 
-- L-125 `ask answer` 的 `--set`：要填几个值的待办，`Ask Get` 的回答里带 `form`（`human` 步骤是它的 `out`，外部服务的问题是它要的格式）。命令行照它把字变成数、是非、枚举、文字，合成一份 `value`；没写选项就用第一个。填错当场说、不发命令、退出码不是 0：`amount must be a number`、`color must be one of red, blue`、`no field named amuont; fields: amount, note`。理由：不用手写 JSON。
+- L-125 `ask answer` 的 `--set`：要填几个值的待办，`Ask Get` 的回答里带 `form`（`human` 步骤是它的 `out`，外部服务的问题是它要的格式）。照它把字变成数、是非、枚举、文字，合成一份 `value`，只有一个函数：`pub fn fill(form: &Json, pairs: &[(String, String)]) -> Result<Json, String>`，在 `agent-runner/src/approve/cmd.rs`；命令行的 `cmd/ask.rs`、手机上回一行的（`connect.md` C-116）都只切 `=`，再调它。没写选项就用第一个。填错当场说、不发命令、退出码不是 0：先逐个看写了的，`amount must be a number`、`color must be one of red, blue`、`no field named amuont; fields: amount, note`；再看必填的少了哪个，`still needed: note`。理由：不用手写 JSON。
 
 **表**（约定 6.2 里标 L 的，全文在这里；没有 `stops` 表）。没写 `NOT NULL` 的可以空。
 
@@ -987,7 +991,7 @@ CREATE INDEX artifacts_run ON artifacts (run);
 
 ## 要别人提供
 
-骨架卡先放：第 14 节的表和五个 `XxxCmd`；本文的全部类型和空函数（四个 `LOOKUPS` 先放空表；文件晚一批才建的，跟着那一批）；`cmd/{ask,stop,cost,artifact}.rs` 的入口；`approve/server.rs` 的空壳进第 2B 批（`answer` 回 `None`）。第 1 批里别人的空函数这样答，本文的测试都另注入假的：`agent::chain` 回空，`connect::preview` 回 `Ok(None)`，`connect::lookup` 当 `None` 型，`connect::receipt` 只填 `at_ms`，`labels::of` 回 `normal`，`channel::name` 回 `None`。
+骨架卡先放：第 14 节的表和五个 `XxxCmd`；本文的全部类型和空函数（四个 `LOOKUPS` 先放空表；文件晚一批才建的，跟着那一批）；`cmd/{ask,stop,cost,artifact}.rs` 的入口；`approve/server.rs` 的空壳进第 2B 批（`answer` 回 `None`）。第 1 批里别人的空函数这样答，本文的测试都另注入假的：`agent::chain` 回空，`connect::preview` 回 `Ok(None)`，`connect::lookup` 当 `None` 型，`connect::receipt` 只填 `at_ms`，`labels::of` 回 `normal`，`channel::name` 回 `None`。`stop::who` 的空函数答 `Ok`：`runs` 里只有这个任务自己，别的都空；`stop::{active, over, since}` 答没停：第 1 批好几张卡只换掉后三个，前一个答 `not built yet`，换了也走不到。`approve::by_text` 也用 `seam!`、`via!` 包好：P15-R09 的测试第 1 批就要换它。
 
 | 归谁 | 要什么 |
 |---|---|
@@ -1022,29 +1026,29 @@ CREATE INDEX artifacts_run ON artifacts (run);
 ```json
 [
 {"id":"P15-L01","title":"重复调用刹车","stage":"1","tier":"normal","size":"M","owns":["crates/agent-std/src/ext/breaker.rs"],"tests":["crates/agent-std/tests/ext_breaker_repeat.rs"],"after":["P15-B04"],"covers":["LOOP-09"],"what":"L-102 到 L-107、L-129"},
-{"id":"P15-L02","title":"总停文件","stage":"1","tier":"strong","size":"M","owns":[],"edits":["crates/agent-std/src/ext/breaker.rs","crates/agent-std/src/save/state.rs"],"tests":["crates/agent-std/tests/ext_breaker_stop.rs"],"after":["P15-L01","P15-B06","P15-P02","P15-P04"],"covers":["BUD-05"],"what":"L-75、L-76；L-82 到 L-84 只出 read_stops、edit_stops、reset_stops 和扩展里的拦截，对话那半归 P15-B33；L-83 那三样的判断 `breaker::waits_for_resume`"},
+{"id":"P15-L02","title":"总停文件","stage":"1","tier":"strong","size":"M","owns":[],"edits":["crates/agent-std/src/ext/breaker.rs","crates/agent-std/src/save/state.rs"],"tests":["crates/agent-std/tests/ext_breaker_stop.rs"],"after":["P15-P02"],"covers":["BUD-05"],"what":"L-75、L-76；L-82 到 L-84 只出 read_stops、edit_stops、reset_stops 和扩展里的拦截，对话那半归 P15-B33；L-83 那三样的判断 `breaker::waits_for_resume`"},
 {"id":"P15-L03","title":"账户、默认上限、价格","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/budget/accounts.rs","crates/agent-runner/src/budget/price.rs"],"tests":["budget_accounts.rs"],"after":["P15-R01"],"covers":["BUD-01","BUD-03","BUD-07"],"what":"L-1 到 L-5a、L-112、L-25 到 L-29、L-155、one_call"},
-{"id":"P15-L04","title":"预留、续片、退回","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/budget/hold.rs"],"tests":["budget_hold.rs","crash_budget.rs"],"after":["P15-L02","P15-L03","P15-F14"],"covers":["BUD-01","BUD-03","BUD-07"],"what":"L-6 到 L-15、L-118；L-156、L-157 里停下那一眼、L-158 里 `hold` 那半"},
+{"id":"P15-L04","title":"预留、续片、退回","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/budget/hold.rs"],"tests":["budget_hold.rs","crash_budget.rs"],"after":["P15-F14","P15-L03","P15-M01"],"covers":["BUD-01","BUD-03","BUD-07"],"what":"L-6 到 L-15、L-118；L-156、L-157 里停下那一眼、L-158 里 `hold` 那半"},
 {"id":"P15-L05","title":"同一个记账点","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/budget/spend.rs"],"tests":["budget_spend.rs"],"after":["P15-L04","P15-B07","P15-M01"],"covers":["BUD-02","BUD-03"],"what":"L-18 到 L-24、L-121，L-26 里厂商报了实际花费的那句，第 3 节五条红测试；L-156 里记账那半"},
-{"id":"P15-L06","title":"对账、提醒、到顶","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/budget/sweep.rs"],"edits":["crates/agent-runner/src/budget/spend.rs"],"tests":["budget_sweep.rs","budget_limits.rs"],"after":["P15-L05","P15-L07"],"covers":["BUD-01","BUD-07"],"what":"L-16、L-17、L-30 到 L-33；L-157"},
-{"id":"P15-L07","title":"待办","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/approve/cmd.rs"],"tests":["approve_store.rs"],"after":["P15-R01","P15-W01","P15-P04","P15-A18","P15-P07","P15-R46"],"covers":["ACT-10","ACT-12"],"what":"L-41 到 L-43、L-48、L-109、L-111 里作废待办那句、L-113、L-116、L-119、L-123、L-128"},
+{"id":"P15-L06","title":"对账、提醒、到顶","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/budget/sweep.rs"],"edits":["crates/agent-runner/src/budget/spend.rs"],"tests":["budget_sweep.rs","budget_limits.rs"],"after":["P15-F25","P15-L05","P15-L07"],"covers":["BUD-01","BUD-07"],"what":"L-16、L-17、L-30 到 L-33；L-157"},
+{"id":"P15-L07","title":"待办","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/approve/cmd.rs"],"tests":["approve_store.rs"],"after":["P15-P07","P15-R01","P15-R46","P15-W01"],"covers":["ACT-10","ACT-12"],"what":"L-41 到 L-43、L-48、L-109、L-111 里作废待办那句、L-113、L-116、L-119、L-123、L-128"},
 {"id":"P15-L25","title":"点头以后：授权、改判、不重复问","stage":"1","tier":"strong","size":"M","owns":["crates/agent-runner/src/approve/grant.rs"],"edits":["crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/approve/cmd.rs"],"tests":["approve_grant.rs"],"after":["P15-L07","P15-P04"],"covers":["ACT-10"],"what":"L-44 到 L-47，L-148"},
-{"id":"P15-L08","title":"会话批准一去一回、命令变成待办","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/approve/session.rs","crates/agent-runner/src/approve/propose.rs"],"edits":["crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/approve/cmd.rs"],"tests":["approve_session.rs","approve_propose.rs","crash_ask.rs"],"after":["P15-L04","P15-L07","P15-P07","P15-R06","P15-A18","P15-L25"],"covers":["ACT-10"],"what":"7.2 节、L-47、L-48 里谁要的那一行、L-51、L-110；命令变成待办 L-114、L-115；L-45 里的 `body.once`"},
+{"id":"P15-L08","title":"会话批准一去一回、命令变成待办","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/approve/session.rs","crates/agent-runner/src/approve/propose.rs"],"edits":["crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/approve/cmd.rs"],"tests":["approve_session.rs","approve_propose.rs","crash_ask.rs"],"after":["P15-L04","P15-L07","P15-L25","P15-P07","P15-R06"],"covers":["ACT-10"],"what":"7.2 节、L-47、L-48 里谁要的那一行、L-51、L-110；命令变成待办 L-114、L-115；L-45 里的 `body.once`"},
 {"id":"P15-L09","title":"到期和再提醒","stage":"1","tier":"light","size":"M","owns":["crates/agent-runner/src/approve/sweep.rs"],"tests":["approve_sweep.rs"],"after":["P15-L07","P15-W21","P15-L25","P15-L08"],"covers":["ACT-10"],"what":"L-50、L-127（`shift`、`clock`）"},
-{"id":"P15-L10","title":"外部动作账本","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/action/store.rs","crates/agent-runner/src/action/gate.rs","crates/agent-runner/src/action/cmd.rs"],"tests":["action_store.rs","crash_action.rs"],"after":["P15-R01","P15-F14","P15-P02"],"covers":["ACT-04","ACT-12"],"what":"L-55、L-57 到 L-64、of_step、L-74、L-90、L-108、L-111；L-154 里的 `action::since`"},
-{"id":"P15-L11","title":"不明的动作去查","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/action/lookup.rs"],"edits":["crates/agent-runner/src/action/cmd.rs","crates/agent-runner/src/parts.rs"],"tests":["action_lookup.rs"],"after":["P15-L07","P15-L10"],"covers":["ACT-04"],"what":"L-65 到 L-69；L-62 里换新号那一种"},
+{"id":"P15-L10","title":"外部动作账本","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/action/store.rs","crates/agent-runner/src/action/gate.rs","crates/agent-runner/src/action/cmd.rs"],"tests":["action_store.rs","crash_action.rs"],"after":["P15-F14","P15-P02","P15-R01","P15-R03"],"covers":["ACT-04","ACT-12"],"what":"L-55、L-57 到 L-64、of_step、L-74、L-90、L-108、L-111；L-154 里的 `action::since`"},
+{"id":"P15-L11","title":"不明的动作去查","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/action/lookup.rs"],"edits":["crates/agent-runner/src/action/cmd.rs","crates/agent-runner/src/parts.rs"],"tests":["action_lookup.rs"],"after":["P15-A18","P15-L07","P15-L10"],"covers":["ACT-04"],"what":"L-65 到 L-69；L-62 里换新号那一种"},
 {"id":"P15-L12","title":"Gateway 里的总停和放开","stage":"1","tier":"strong","size":"L","owns":["crates/agent-runner/src/stop/active.rs","crates/agent-runner/src/stop/cmd.rs"],"tests":["stop_active.rs"],"after":["P15-L02","P15-L07"],"covers":["BUD-05"],"what":"L-77 到 L-81、L-85 到 L-88、L-124，L-83 里 `who` 的 `said_ms` 和 `over`"},
-{"id":"P15-L13","title":"交付物","stage":"1","tier":"normal","size":"M","owns":["crates/agent-runner/src/artifact/store.rs"],"tests":["artifact_store.rs"],"after":["P15-R01"],"covers":["ART-01"],"what":"L-96 到 L-100，ArtifactCmd"},
+{"id":"P15-L13","title":"交付物","stage":"1","tier":"normal","size":"M","owns":["crates/agent-runner/src/artifact/store.rs"],"tests":["artifact_store.rs"],"after":["P15-R01","P15-R47"],"covers":["ART-01"],"what":"L-96 到 L-100，ArtifactCmd"},
 {"id":"P15-L14","title":"deliver 工具","stage":"1","tier":"light","size":"S","owns":["crates/agent-runner/src/tools/deliver.rs"],"edits":["crates/agent-runner/src/artifact/store.rs"],"tests":["tool_deliver.rs"],"after":["P15-L13","P15-V18","P15-R06"],"covers":["ART-01"],"what":"L-101"},
-{"id":"P15-L15","title":"ask、approve、action 命令和审计","stage":"1","tier":"normal","size":"M","owns":["crates/agent-cli/src/cmd/ask.rs","crates/agent-runner/src/approve/log.rs"],"edits":["crates/agent-runner/src/approve/cmd.rs"],"tests":["crates/agent-cli/tests/cmd_ask.rs","approve_log.rs"],"after":["P15-L08","P15-L10","P15-R23","P15-B36"],"covers":["ACT-04","ACT-10","ACT-12"],"what":"第 14 节命令行、L-54、L-89 到 L-95、L-125"},
-{"id":"P15-L16","title":"stop、resume 命令","stage":"1","tier":"normal","size":"S","owns":["crates/agent-cli/src/cmd/stop.rs"],"tests":["crates/agent-cli/tests/cmd_stop.rs"],"after":["P15-L12","P15-R23"],"covers":["BUD-05"],"what":"L-78、L-86 的确认、L-124 的命令行那半"},
-{"id":"P15-L17","title":"花费汇总和 cost 命令","stage":"1","tier":"normal","size":"M","owns":["crates/agent-runner/src/budget/report.rs","crates/agent-cli/src/cmd/cost.rs"],"tests":["cost_report.rs","crates/agent-cli/tests/cmd_cost.rs"],"after":["P15-L05","P15-R23","P15-L03","P15-B53"],"covers":["BUD-02","BUD-10"],"what":"L-37、L-130、L-131，CostCmd"},
-{"id":"P15-L18","title":"开工前估价","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/budget/estimate.rs"],"edits":["crates/agent-runner/src/budget/hold.rs","crates/agent-runner/src/budget/sweep.rs","crates/agent-runner/src/budget/spend.rs"],"tests":["budget_estimate.rs"],"after":["P15-M08"],"covers":["BUD-10"],"what":"L-34 到 L-36、L-120，L-9 里等你点的那种 Wait；L-30 里花得比估的多、说一声（`budget::watch`）"},
-{"id":"P15-L19","title":"先排队后办","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/approve/later.rs"],"edits":["crates/agent-runner/src/approve/session.rs","crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/drive/worker.rs"],"tests":["approve_later.rs"],"after":["P15-L08","P15-L10","P15-F15","P15-F17","P15-R36","P15-R31"],"covers":["ACT-10"],"what":"L-49、L-52、L-53、L-117"},
+{"id":"P15-L15","title":"ask、approve、action 命令和审计","stage":"1","tier":"normal","size":"M","owns":["crates/agent-cli/src/cmd/ask.rs","crates/agent-runner/src/approve/log.rs"],"edits":["crates/agent-runner/src/approve/cmd.rs"],"tests":["crates/agent-cli/tests/cmd_ask.rs","approve_log.rs"],"after":["P15-B36","P15-L07","P15-L10"],"covers":["ACT-04","ACT-10","ACT-12"],"what":"第 14 节命令行、L-54、L-89 到 L-95、L-125"},
+{"id":"P15-L16","title":"stop、resume 命令","stage":"1","tier":"normal","size":"S","owns":["crates/agent-cli/src/cmd/stop.rs"],"tests":["crates/agent-cli/tests/cmd_stop.rs"],"after":["P15-L02","P15-P04"],"covers":["BUD-05"],"what":"L-78、L-86 的确认、L-124 的命令行那半"},
+{"id":"P15-L17","title":"花费汇总和 cost 命令","stage":"1","tier":"normal","size":"M","owns":["crates/agent-runner/src/budget/report.rs","crates/agent-cli/src/cmd/cost.rs"],"tests":["cost_report.rs","crates/agent-cli/tests/cmd_cost.rs"],"after":["P15-B53","P15-L03","P15-L04"],"covers":["BUD-02","BUD-10"],"what":"L-37、L-130、L-131，CostCmd"},
+{"id":"P15-L18","title":"开工前估价","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-runner/src/budget/estimate.rs"],"edits":["crates/agent-runner/src/budget/hold.rs","crates/agent-runner/src/budget/sweep.rs","crates/agent-runner/src/budget/spend.rs"],"tests":["budget_estimate.rs"],"after":["P15-M08"],"covers":["BUD-10"],"what":"L-34 到 L-36、L-120，L-9 里等你点的那种 Wait；L-30 里花得比估的多、说一声（`budget::mark`）"},
+{"id":"P15-L19","title":"先排队后办","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/approve/later.rs"],"edits":["crates/agent-runner/src/approve/session.rs","crates/agent-runner/src/approve/store.rs","crates/agent-runner/src/drive/worker.rs"],"tests":["approve_later.rs"],"after":["P15-F15","P15-F17","P15-L08","P15-L10"],"covers":["ACT-10"],"what":"L-49、L-52、L-53、L-117"},
 {"id":"P15-L24","title":"服务器的问题在后台怎么等","stage":"2B","tier":"strong","size":"M","owns":["crates/agent-runner/src/approve/server.rs"],"edits":["crates/agent-runner/src/connect/action.rs","crates/agent-runner/src/approve/sweep.rs","crates/agent-runner/src/parts.rs"],"tests":["ask_server.rs"],"after":["P15-L19","P15-C30","P15-R18","P15-R30"],"covers":["ACT-10"],"what":"7.5 节 L-122、L-126；在 `connect::wire` 里接上"},
-{"id":"P15-L20","title":"撤销和补偿","stage":"3","tier":"normal","size":"M","owns":["crates/agent-runner/src/action/undo.rs"],"edits":["crates/agent-runner/src/action/store.rs","crates/agent-runner/src/action/cmd.rs","crates/agent-runner/src/parts.rs"],"tests":["action_undo.rs"],"after":["P15-L11","P15-C08"],"covers":["ACT-05"],"what":"L-70 到 L-73"},
-{"id":"P15-L21","title":"放开无人看管的外部写入","stage":"3","tier":"strong","size":"S","owns":[],"edits":["crates/agent-runner/src/action/gate.rs","crates/agent-runner/tests/action_store.rs","crates/agent-runner/tests/ext.rs","docs/04-spec/19-ledger.md"],"tests":["unattended_writes.rs"],"after":["P15-L06","P15-L11","P15-L12","P15-L19","P15-W07","P15-W08","P15-W09"],"covers":["ACT-10"],"what":"L-56 的五份证据，然后改常量"},
-{"id":"P15-L22","title":"钱紧时怎么取舍","stage":"4","tier":"normal","size":"S","owns":["crates/agent-runner/src/budget/thrift.rs"],"edits":["crates/agent-runner/src/budget/sweep.rs"],"tests":["budget_thrift.rs"],"after":["P15-L06","P15-M08"],"covers":["BUD-08"],"what":"L-38 的表和到顶那一行、L-39 的句子；别的接线归 P15-R35"},
-{"id":"P15-L23","title":"artifact 命令","stage":"1","tier":"light","size":"S","owns":["crates/agent-cli/src/cmd/artifact.rs"],"tests":["crates/agent-cli/tests/cmd_artifact.rs"],"after":["P15-L13","P15-R23"],"covers":["ART-01"],"what":"第 14 节 artifact 命令行"}
+{"id":"P15-L20","title":"撤销和补偿","stage":"3","tier":"normal","size":"M","owns":["crates/agent-runner/src/action/undo.rs"],"edits":["crates/agent-runner/src/action/store.rs","crates/agent-runner/src/action/cmd.rs","crates/agent-runner/src/parts.rs"],"tests":["action_undo.rs"],"after":["P15-C08","P15-L11","P15-R08"],"covers":["ACT-05"],"what":"L-70 到 L-73"},
+{"id":"P15-L21","title":"放开无人看管的外部写入","stage":"3","tier":"strong","size":"S","owns":[],"edits":["crates/agent-runner/src/action/gate.rs","crates/agent-runner/tests/action_store.rs","crates/agent-runner/tests/ext.rs","tests/scenarios/tests/ledger_scenes.rs","docs/04-spec/19-ledger.md"],"tests":["unattended_writes.rs"],"after":["P15-L06","P15-L11","P15-L12","P15-W07","P15-W09"],"covers":["ACT-10"],"what":"L-56 的五份证据，然后改常量"},
+{"id":"P15-L22","title":"钱紧时怎么取舍","stage":"4","tier":"normal","size":"S","owns":["crates/agent-runner/src/budget/thrift.rs"],"edits":["crates/agent-runner/src/budget/sweep.rs"],"tests":["budget_thrift.rs"],"after":["P15-L06"],"covers":["BUD-08"],"what":"L-38 的表和到顶那一行、L-39 的句子；别的接线归 P15-R35"},
+{"id":"P15-L23","title":"artifact 命令","stage":"1","tier":"light","size":"S","owns":["crates/agent-cli/src/cmd/artifact.rs"],"tests":["crates/agent-cli/tests/cmd_artifact.rs"],"after":[],"covers":["ART-01"],"what":"第 14 节 artifact 命令行"}
 ]
 ```

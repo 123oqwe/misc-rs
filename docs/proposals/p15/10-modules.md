@@ -4,12 +4,12 @@
 
 ## 0 怎么看
 
-从大到小四层：整个产品 → 17 块 → 98 个模块 → 595 张卡，9,405 个用例。脚本查过：每张卡归一个模块，每个新文件归一个模块，每个模块都有做法、测试、先失败的命令、完成标准；每条要做的都有卡。查缺的结果在第 3 节。
+从大到小四层：整个产品 → 17 块 → 98 个模块 → 606 张卡，9,770 个用例。脚本查过：每张卡归一个模块，每个新文件归一个模块，每个模块都有做法、测试、先失败的命令、完成标准；每条要做的都有卡。查缺的结果在第 3 节。
 
 每个模块写六样：做完是什么样、怎么做、在哪个作业测、测什么、先失败的是哪几个、什么算做完。下面几条对所有模块都一样，不重复写：
 
 - **先失败再写**：每张卡第一个提交只有测试，`try` 作业在 GitHub 上跑红，机器记下红在哪；第二个提交才写代码。
-- **作业**：`quick`、`tools` 每次推送都跑；`linux` 断着网跑全部测试；有 Rust 测试的卡都另在 `windows` 上跑自己的测试，`macos` 看卡上写没写；最后 `gate` 汇总，`cubic-review` 审查。两个都过才能合。
+- **作业**：`quick`、`tools` 每次推送都跑；`linux` 断着网跑全部测试；有 Rust 测试的卡都另在 `windows` 上跑自己的测试，`macos` 看卡上写没写；最后 `gate` 汇总，审查机器人的结论写成 `bot-review`。两个都过才能排队；队列在最新的主干加这个 PR 的树上再跑一遍三个系统的全套，过了才合。
 - **一张卡算做完**：用例都有同名测试、都绿；用到这个包的测试都绿；“不许误伤”都绿；用真的程序走一遍；没写过这段代码的模型对着卡复核。
 - **一个模块算做完**：它的卡全合了，“做完是什么样”每一句都有用例，这一批末尾九步全过（《04》第 5 节）。
 
@@ -28,13 +28,13 @@
 
 | 批 | 做完能干什么 | 卡 | 用例 | 从外面加一遍的演练 | 门 |
 |---|---|---|---|---|---|
-| 0 | 新流程能用：13 个检查并成两个名字（测试一个不少）、红的证据、小试验有结论 | 12 | 190 | — | X48 切到新流程，D01 照它走完十二步 |
-| 1 | 一个 agent 在说得清的隔离和权限里可靠地干活；强杀后重开接着做，钱不重算 | 194 | 3,167 | X27 | X06 |
-| 2A | 能做真实的网页、数据、文档任务 | 114 | 1,938 | B29 | X09 |
-| 2B | 该并行的并行，该换模型的换，几个 agent 分工 | 98 | 1,393 | X28 | X13 |
-| 3 | 自己触发、等待、修复、交付 | 54 | 945 | X29 | X17 |
-| 4 | 一个人管一支 agent 团队：网页、手机上看得见、停得住、批得了 | 106 | 1,626 | X30 | X21 |
-| 5 | 过 A 门、B 门 | 17 | 146 | — | X24、X25 |
+| 0 | 新流程能用：13 个检查并成两个名字（测试一个不少）、红的证据、小试验有结论 | 22 | 354 | — | X48 切到新流程，D01 照它走完十二步 |
+| 1 | 一个 agent 在说得清的隔离和权限里可靠地干活；强杀后重开接着做，钱不重算 | 195 | 3,222 | X27 | X06 |
+| 2A | 能做真实的网页、数据、文档任务 | 114 | 1,984 | B29 | X09 |
+| 2B | 该并行的并行，该换模型的换，几个 agent 分工 | 98 | 1,429 | X28 | X13 |
+| 3 | 自己触发、等待、修复、交付 | 54 | 959 | X29 | X17 |
+| 4 | 一个人管一支 agent 团队：网页、手机上看得见、停得住、批得了 | 108 | 1,691 | X30 | X21 |
+| 5 | 过 A 门、B 门 | 15 | 131 | — | X24、X25 |
 
 ## 3 查缺
 
@@ -48,7 +48,7 @@
 | 每个模块都指到设计的哪一节 | 91／91 |
 | 每个模块都有出错或断电的用例 | 91／91 |
 | 每个模块都有“不许误伤”的用例 | 90／90 |
-| 每张卡都有用例和绿的命令 | 595／595 |
+| 每张卡都有用例和绿的命令 | 606／606 |
 | 每张写代码的卡都有先失败的命令 | 484／484 |
 | 范围表里要做的每一条都有卡 | 281／281 |
 | 约定第 4 节写的每组文件都有卡管 | 160／160 |
@@ -58,14 +58,14 @@
 
 ## 4 会话底座
 
-一期的运行时补上洞，内核不动；配置、密钥、能力包、对话界面都装在它上面。9 个模块，55 张卡，899 个用例。设计：`03_怎么做/base.md`。
+一期的运行时补上洞，内核不动；配置、密钥、能力包、对话界面都装在它上面。9 个模块，55 张卡，917 个用例。设计：`03_怎么做/base.md`。
 
 ### 4.1 一期运行时补洞
 
 关得掉会话；扩展能排队做事；落盘前遮住密钥；能单独问一次模型；工具太多时只给一部分。内核一个文件都不改；只在运行时的六个接口上加带默认做法的方法。
 
 - **怎么做**：第 1 节 控制一个会话 {#base-1}；第 2 节 重开时换东西，工具一样地管 {#base-2}；第 3 节 钩子看得见、说得清 {#base-3}；第 4 节 落盘前处理盖住所有内容 {#base-4}；第 5 节 调模型 {#base-5}；第 14.1 节 `14-phase2.md` 怎么用 {#base-14-1}；第 14.2 节 旧测试的最小改动 {#base-14-2}。全部自己写。要写的：13 处补洞，约 1,490 行。
-- **在哪测**：`linux`；`macos`（B01 B03 B06 B43）；`windows`（B01 B03 B06 B43）。11 个测试文件，133 个用例：正常 79、出错 31、断电 5、不许误伤 18。
+- **在哪测**：`linux`；`macos`（B01 B03 B06 B43）；`windows`（B01 B03 B06 B43）。11 个测试文件，134 个用例：正常 80、出错 31、断电 5、不许误伤 18。
 - **先失败的**，如：`once_survives_crash_between_prepare_and_call`、`held_args_after_restart`、`marker_restored_after_restart`、`panic_uses_the_same_exit`、`write_failure_keeps_old_stop_message`、`log_write_failed_is_told_apart`。
 - **不许误伤**，如：`final_events_delivered_before_close`、`hook4_blocks_and_hook_failed_once`、`unused_duplicate_does_not_block`。
 - **做完的标准**：
@@ -90,7 +90,7 @@
 读全局、项目两层配置，合成一份；改了热换，开着的对话不受影响；读不懂时用上一份能用的。每个项目一份 `App`，按内容摘要认；登记表是唯一的插口，自带的和你加的走同一个门。
 
 - **怎么做**：第 6 节 装配搬进库 {#base-6}；第 7 节 一本目录和配置 {#base-7}。用一部分：`toml`（一期已有）。要写的：合并、热换、停用名单、装配，其中一部分是从命令行搬过来，约 1,520 行。
-- **在哪测**：`linux`；`macos`（B10 B11 B12 B13 B14 B31）；`windows`（B10 B11 B12 B13 B14 B31）。13 个测试文件，140 个用例：正常 81、出错 31、断电 6、不许误伤 22。
+- **在哪测**：`linux`；`macos`（B10 B11 B12 B13 B14 B31）；`windows`（B10 B11 B12 B13 B14 B31）。14 个测试文件，145 个用例：正常 85、出错 32、断电 6、不许误伤 22。
 - **先失败的**，如：`snapshot_copy_crash_points`、`write_crash_points`、`off_file_crash_points`、`load_reports_all_problems`、`two_problems_in_one_file_sorted_by_line`、`unknown_key_suggests`。
 - **不许误伤**，如：`v0_1_0_files_still_load`、`written_env_lifts_the_no_shell_rule`、`unprobed_env_is_not_blocked`。
 - **做完的标准**：
@@ -122,7 +122,7 @@
 一个文件夹装下工具、技能、角色、流程、检查；能装、停、升级、回退、卸干净。包就是文件，不用重新编译；装之前先看清它要什么权限；能从 Claude Code 插件、Agent Plugins 的格式导入。
 
 - **怎么做**：第 9 节 能力包 {#base-9}。用一部分：公开格式：`SKILL.md`、Claude Code 插件、Agent Plugins；`semver`。要写的：清单、检查、装配、回退，约 1,820 行。
-- **在哪测**：`linux`；`macos`；`windows`（B21 B22 B23 B25 B27 B41 B42 B45 B47 B48 B52）。17 个测试文件，239 个用例：正常 119、出错 72、断电 10、不许误伤 38。
+- **在哪测**：`linux`；`macos`；`windows`。17 个测试文件，245 个用例：正常 125、出错 72、断电 10、不许误伤 38。
 - **先失败的**，如：`crash_table`、`purge_crash_then_again`、`disable_cut_in_the_middle_never_keeps_the_yes`、`missing_required_field_table`、`every_key_has_a_reader`、`unknown_error_kind_is_refused`。
 - **不许误伤**，如：`unknown_key_only_warns`、`changed_pack_does_not_block_others`、`skill_only_pack_no_prompt`。
 - **做完的标准**：
@@ -142,7 +142,7 @@
 不写 Rust 也能在四个时刻插一脚；写 Rust 的，用公开接口编自己的程序。脚本从标准输入收 JSON、从标准输出回话，和 Claude Code 的钩子一个用法；`main_with(args, extra)` 是给写 Rust 的人的入口。
 
 - **怎么做**：第 2.2 节 工具可见范围 {#base-2-2}；第 10 节 技能、命令、脚本钩子、第三方代码 {#base-10}。全部自己写。要写的：四个关口、超时、一行 JSON 的收发，约 950 行。
-- **在哪测**：`linux`；`macos`；`windows`（B26）。3 个测试文件，38 个用例：正常 22、出错 8、不许误伤 8。
+- **在哪测**：`linux`；`macos`；`windows`（B26）。3 个测试文件，39 个用例：正常 22、出错 9、不许误伤 8。
 - **先失败的**，如：`append_outside_tool_results_is_ignored`、`hook_failure_kinds`、`pack_hook_cannot_write_outside`、`project_config_cannot_escape_through_a_hook`、`submitted_results_pass_the_script_too`。
 - **不许误伤**，如：`hook_crash_denies_once`、`turned_off_pack_takes_its_hook_along`、`host_hook_of_a_pack_runs_after_your_yes`。
 - **做完的标准**：
@@ -166,10 +166,10 @@
 
 ### 4.7 对话和命令行
 
-打字聊天；批准菜单；收后台消息；粘贴多行算一条。只在终端里才用输入行的库，管道、脚本照旧一行一条。
+打字聊天；批准菜单；收后台消息；粘贴多行算一条。只在终端里才开输入行，管道、脚本照旧一行一条。
 
-- **怎么做**：第 10.2 节 斜杠命令 {#base-10-2}；第 13 节 命令行 {#base-13}；第 15 节 对话里的收尾、消息、总停、批准 {#base-15}。用一部分：`reedline 0.53.0`（先过试验 T15）。要写的：输入行接线；菜单、命令、收信、收工，约 500 行。
-- **在哪测**：`linux`；`macos`（B37 B38 B17 B28 B33 B34 B44）；`windows`（B37 B38 B17 B33 B44）。11 个测试文件，142 个用例：正常 79、出错 27、断电 11、不许误伤 25。
+- **怎么做**：第 10.2 节 斜杠命令 {#base-10-2}；第 13 节 命令行 {#base-13}；第 15 节 对话里的收尾、消息、总停、批准 {#base-15}。用一部分：`reedline 0.53.0`（先过试验 T15）；`crossterm`。要写的：输入行接线；菜单、命令、收信、收工，约 500 行。
+- **在哪测**：`linux`；`macos`（B37 B38 B17 B28 B33 B34 B44）；`windows`（B37 B38 B17 B28 B33 B34 B44）。11 个测试文件，146 个用例：正常 82、出错 28、断电 11、不许误伤 25。
 - **先失败的**，如：`sigterm_restores_terminal`、`killed_with_a_queued_line_keeps_it_in_history`、`result_file_is_never_half_written`、`sandbox_shell_told_to_use_tool`、`session_shell_denied_says_how`、`private_chat_not_in_history`。
 - **不许误伤**，如：`own_terminal_is_the_user`、`sandbox_shell_can_still_list`、`half_typed_text_survives_message`。
 - **做完的标准**：
@@ -193,7 +193,7 @@
 一期的日志照用；加上全列、删除、抹掉正文、分支。一个会话一个 JSONL 文件，抹掉的地方留着编号和结构。
 
 - **怎么做**：第 12 节 存储和会话列表 {#base-12}；第 13.3 节 对话里的命令 {#base-13-3}。全部自己写。要写的：三个改动，约 1,790 行。
-- **在哪测**：`linux`；`macos`（B18 B53 B19 B56）；`windows`（B18 B53 B19）。14 个测试文件，126 个用例：正常 66、出错 28、断电 12、不许误伤 20。
+- **在哪测**：`linux`；`macos`（B18 B53 B19 B54 B56）；`windows`（B18 B53 B19 B54 B56）。14 个测试文件，127 个用例：正常 66、出错 29、断电 12、不许误伤 20。
 - **先失败的**，如：`delete_crash_points`、`erase_crash_points`、`typed_lines_crash_points`、`delete_locked_refused`、`erase_locked_or_unknown`、`doctor_uses_same_problems`。
 - **不许误伤**，如：`erased_session_still_opens`、`list_with_1000_sessions_uses_cache`、`recent_fifty_leave_old_months_alone`。
 - **做完的标准**：
@@ -228,7 +228,7 @@
 
 ## 5 隔离和环境
 
-命令在哪跑、能碰什么、跑完收干净。7 个模块，37 张卡，567 个用例。设计：`03_怎么做/box.md`。
+命令在哪跑、能碰什么、跑完收干净。7 个模块，37 张卡，572 个用例。设计：`03_怎么做/box.md`。
 整块的标准：下表就是验收标准。√ = 直接成：不许弹窗，也不许失败。
 
 ### 5.1 本机隔离：macOS、Linux
@@ -236,7 +236,7 @@
 工作区能写，私钥、云账号和浏览器登录看不见（`gh`、npm 这类登录默认看得到，谨慎档才藏），网络照常或按名单。一份路径规则，换算成 macOS 的规则文字和 Linux 的参数；`git commit`、装依赖、起本地服务照常。
 
 - **怎么做**：第 2 节 开工前定好范围 {#box-2}；第 3 节 能写哪、看不到哪 {#box-3}；第 4 节 macOS 的隔离 {#box-4}；第 5 节 Linux 的隔离 {#box-5}；第 8.2 节 收紧 {#box-8-2}；第 12.3 节 时限和退回 {#box-12-3}。用一部分：系统的 `sandbox-exec`、发行版的 `bwrap`、`landlock 0.4.8`（只管抽象 socket）、`systemd-run`（Linux 上限内存、CPU）。要写的：路径规则、换算、隔离里的帮手，约 860 行。
-- **在哪测**：`linux`；`macos`（E01 E33 E02 E03 E06 E07 E29 E26 E38 E28 E31 E34）；`windows`（E02 E03 E38）；`tools`（E29）。19 个测试文件，215 个用例：正常 77、出错 72、断电 10、不许误伤 56。
+- **在哪测**：`linux`；`macos`（E01 E33 E02 E03 E06 E07 E29 E26 E38 E28 E31 E34）；`windows`（E01 E02 E03 E26 E38 E28 E31 E34）；`tools`（E29）。20 个测试文件，217 个用例：正常 78、出错 73、断电 10、不许误伤 56。
 - **先失败的**，如：`put_killed_leaves_old_file`、`os_bwrap_parent_killed_no_leftover`、`reopen_uses_current_config`、`view_config_hide_beats_spec_write`、`symlink_and_segments_are_compared_right`、`resolve_text_for_each_answer`。
 - **不许误伤**，如：`prompt_text_that_looks_like_subcommand_still_chats`、`git_dir_in_root_stays_writable_for_commands`、`dot_github_still_writable`。
 - **做完的标准**：
@@ -257,14 +257,14 @@
   - 限不住的机器当场说缺什么、怎么补。 `cannot_limit_says_what_is_missing`
   - 会话中途能从“通”变“名单”再变“断”，不能反过来。 `narrow_applies_next_command`、`reopen_after_narrow`、`narrow_cannot_widen`
   - 用真的程序走 10 遍（步骤在附表）；从头到尾的场景 X22。
-- **卡**：批 0：E01 E33；批 1：E02 E03 E04 E05 E06 E07 E28 E29 E31 E34；批 2A：E38；批 5：E26。
+- **卡**：批 0：E01 E33；批 1：E02 E03 E04 E05 E06 E07 E28 E29 E31 E34；批 2A：E38；批 4：E26。
 
 ### 5.2 容器和更强隔离
 
 Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`。拼命令行参数，容器带标签认领，崩了能收。
 
 - **怎么做**：第 6 节 容器 {#box-6}；第 7 节 更强隔离 {#box-7}；第 15 节 镜像和一次性准备 {#box-15}。直接用：`docker`、`podman`、苹果 `container`、gVisor 的 `runsc`；限内存、CPU 用引擎自己的参数。要写的：拼参数、认领、收走。
-- **在哪测**：`linux`；`macos`（E09）；`windows`（E09）。5 个测试文件，60 个用例：正常 29、出错 19、断电 5、不许误伤 7。
+- **在哪测**：`linux`；`macos`（E09 E10）；`windows`（E09 E10）。6 个测试文件，58 个用例：正常 27、出错 19、断电 5、不许误伤 7。
 - **先失败的**，如：`container_put_interrupted_keeps_old`、`os_container_killed_host_is_cleaned`、`kept_home_survives_a_killed_host`、`container_sees_only_mounts`、`container_hides_inside_mount`、`container_docker_socket_needs_own_config`。
 - **不许误伤**，如：`container_args_without_limits`、`os_container_git_and_build`、`os_container_files_owned_by_user`。
 - **做完的标准**：
@@ -272,7 +272,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
   - 装进家目录的，同一个任务再开还在。 `kept_home_comes_back`
   - 两条能走通的路，各要改一行配置。
   - 角色、流程里写明要什么程序、准备命令，第一次做，以后直接用。 `prepare_keys_come_from_role_flow_and_config`、`flow_defaults_reach_the_session`、`setup_from_untrusted_project_is_ignored`、`setup_runs_once`、`missing_program_named`
-  - 用真的程序走 8 遍（步骤在附表）。
+  - 用真的程序走 5 遍（步骤在附表）。
 - **卡**：批 1：E09 E10 E11；批 2A：E24；批 3：E25。
 
 ### 5.3 环境写成一个文件
@@ -280,7 +280,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 写一个文件，命令就换台机器、换家沙盒跑；断了线说不清的不当失败。接在命令前面的一段；脚本和密钥走标准输入的头，退出码从末行认；那边得看得到同一个目录、路径也一样；看不到的不接，改用 `[remote.<名字>]`。
 
 - **怎么做**：第 7.1 节 换一种环境：写一个文件 {#box-7-1}。用一部分：各家自己的命令行、`ssh`、`docker exec`。要写的：前缀怎么接、怎么停、怎么收，约 330 行。
-- **在哪测**：`linux`；`macos`。2 个测试文件，20 个用例：正常 9、出错 8、断电 1、不许误伤 2。
+- **在哪测**：`linux`；`macos`；`windows`。2 个测试文件，21 个用例：正常 10、出错 8、断电 1、不许误伤 2。
 - **先失败的**，如：`machine_left_by_a_killed_host_is_closed`、`a_dropped_line_is_not_a_failure`、`keys_never_show_in_the_process_list`、`open_failures_are_named`。
 - **不许误伤**，如：`two_line_file_is_enough`、`own_file_needs_no_consent`。
 - **做完的标准**：
@@ -294,7 +294,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 默认能上网；要收紧时按名单；钥匙默认不进隔离：这个项目存的，它要了才给这条对话的命令，别的项目存的、读过外面内容以后要的，先给假口令，由转发口换上真的。转发口只认你登记过的主机，看不见加密内容。
 
 - **怎么做**：第 8 节 网络：通、名单、断 {#box-8}；第 9 节 密钥怎么给到命令 {#box-9}；第 16 节 主程序自己上网 {#box-16}。全部自己写。要写的：名单代理、带钥匙的转发口、主程序上网的检查，约 640 行。
-- **在哪测**：`linux`；`macos`（E30 E13 E14 E15）。6 个测试文件，94 个用例：正常 35、出错 33、断电 5、不许误伤 21。
+- **在哪测**：`linux`；`macos`（E30 E13 E14 E15）；`windows`（E30 E13 E14 E15）。6 个测试文件，94 个用例：正常 35、出错 33、断电 5、不许误伤 21。
 - **先失败的**，如：`agent_dies_with_the_host`、`reopen_after_narrow`、`proxy_gone_command_fails_closed`、`passphrase_key_is_listed_not_added`、`guard_v4_mapped_v6`、`guard_redirect_to_metadata`。
 - **不许误伤**，如：`a_working_agent_is_left_alone`、`no_keys_no_agent`、`chat_without_the_service_can_push_over_ssh`。
 - **做完的标准**：
@@ -314,7 +314,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 看这台机器能用哪种隔离；依赖装一次，下次直接用。探测真跑一条小命令，不猜。
 
 - **怎么做**：第 2.3 节 分几级，怎么选 {#box-2-3}；第 13 节 探测 {#box-13}。全部自己写。要写的：看这台机器有哪种隔离；依赖装一次，约 260 行。
-- **在哪测**：`linux`；`macos`（E27）。4 个测试文件，67 个用例：正常 25、出错 22、断电 3、不许误伤 17。
+- **在哪测**：`linux`；`macos`；`windows`。4 个测试文件，69 个用例：正常 25、出错 24、断电 3、不许误伤 17。
 - **先失败的**，如：`backend_gone_refuses_restore`、`setup_killed_midway_reruns`、`pack_containers_gone_after_kill`、`probe_runs_it_not_just_looks`、`probe_missing_bwrap_names_package`、`probe_other_rows`。
 - **不许误伤**，如：`proc_mount_refused_is_retried_without_it`、`bwrap_that_works_in_a_container_is_used`、`probe_old_bwrap_still_ok`。
 - **做完的标准**：
@@ -328,7 +328,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 几个 agent 各改各的副本，最后合回来，撞了说清楚。整份复制（系统支持时瞬间完成），不碰你的仓库索引。
 
 - **怎么做**：第 14 节 工作区副本 {#box-14}。用一部分：三方合并用 `git merge-file`。要写的：建、比、合。
-- **在哪测**：`linux`；`macos`（E18）。2 个测试文件，32 个用例：正常 13、出错 8、断电 3、不许误伤 8。
+- **在哪测**：`linux`；`macos`（E18）；`windows`（E18）。2 个测试文件，32 个用例：正常 13、出错 8、断电 3、不许误伤 8。
 - **先失败的**，如：`open_killed_midway_rebuilds`、`merge_crash_at_every_step`、`conflict_marking_crash_is_safe`、`open_at_missing_savepoint_says_so`、`main_program_never_runs_git_in_copy`、`export_refuses_outside_link`。
 - **不许误伤**，如：`uncommitted_changes_in_copy`、`copy_without_git_works`、`undeclared_file_listed`。
 - **做完的标准**：
@@ -342,7 +342,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 超时、取消、被杀以后，一个进程、一个容器都不留（macOS 上自己脱离进程组的，强杀后可能留下）；命令能放后台。一个小看门进程；锁文件判断主人还在不在。
 
 - **怎么做**：第 10 节 后台进程 {#box-10}；第 11 节 bash 加固 {#box-11}；第 12 节 生命周期：租约、强杀不残留、清理 {#box-12}。用一部分：`nix`、标准库的文件锁、`process-wrap`（一期已有）。要写的：看门进程、租约、清理、后台表。
-- **在哪测**：`linux`；`macos`（E08 E20 E21 E23 E32）；`windows`（E08 E20 E21 E23 E32）。9 个测试文件，79 个用例：正常 27、出错 21、断电 10、不许误伤 21。
+- **在哪测**：`linux`；`macos`（E08 E20 E21 E23 E32）；`windows`（E08 E20 E21 E23 E32）。9 个测试文件，81 个用例：正常 27、出错 23、断电 10、不许误伤 21。
 - **先失败的**，如：`os_kill9_host_no_orphans`、`os_kill9_host_container_removed`、`real_program_reap_kills_what_was_listed`、`hung_container_engine_does_not_block_ready`、`refused_container_engine_is_waited_for_too`、`reaper_ignores_garbage_lines`。
 - **不许误伤**，如：`chat_session_starts_no_process`、`lease_live_instance_untouched`、`second_instance_does_not_clean_first`。
 - **做完的标准**：
@@ -358,14 +358,14 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 
 ## 6 动作、授权、撤回
 
-认出“这是在干什么”，决定放、问、还是拦；改错了能撤回。4 个模块，26 张卡，508 个用例。设计：`03_怎么做/act.md`。
+认出“这是在干什么”，决定放、问、还是拦；改错了能撤回。4 个模块，26 张卡，515 个用例。设计：`03_怎么做/act.md`。
 
 ### 6.1 认出这是在干什么
 
 读、改自己的、往外发、花钱、删外面的、改权限……十来类。工具自己报；命令按表认；每一行都带正例反例，加一行当场知道认不认得。
 
 - **怎么做**：第 1 节 先列一天里的 40 个动作 {#act-1}；第 2 节 动作分四级 {#act-2}；第 5 节 一次判断和一次批准 {#act-5}；第 10 节 别让人批到麻木 {#act-10}。全部自己写。要写的：类别、命令表、归类函数、每行的正反例，约 1,800 行。
-- **在哪测**：`linux`；`macos`（P23 P07 P12 P21 P24 P25）；`windows`（P23 P07 P12 P21 P25）。19 个测试文件，229 个用例：正常 76、出错 61、断电 11、不许误伤 81。
+- **在哪测**：`linux`；`macos`（P23 P07 P12 P21 P24 P25）；`windows`（P23 P07 P12 P21 P24 P25）。19 个测试文件，231 个用例：正常 76、出错 62、断电 11、不许误伤 82。
 - **先失败的**，如：`ask_not_written_twice_after_reopen`、`approval_used_once_after_restart`、`restart_between_approve_and_run`、`delete_draft_is_delete_create_draft_is_draft`、`send_draft_is_send_not_draft`、`sql_drop_in_query_tool_asks`。
 - **不许误伤**，如：`sql_words_in_quotes_or_names_stay_read`、`search_query_is_not_sql`、`write_tmp_and_cache_no_ask`。
 - **做完的标准**：
@@ -390,7 +390,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 三档预设；答过“以后都行”的下次不问；批的是 A 就只能做 A。批准绑定动作的摘要，改一个字就作废；每次都说得出是哪条规则、怎么放行。
 
 - **怎么做**：第 2.5 节 你来改判 {#act-2-5}；第 3 节 三档预设 {#act-3}；第 4 节 授权 {#act-4}；第 5.1 节 判断的顺序 {#act-5-1}；第 7 节 跑到一半要密钥 {#act-7}；第 9 节 被挡住时给出路 {#act-9}。全部自己写。要写的：判断顺序、授权文件、绑定、收回、说清楚，约 1,500 行。
-- **在哪测**：`linux`；`macos`（P04 P05 P22 P06 P16）；`windows`（P04 P05 P22 P06 P16）。12 个测试文件，141 个用例：正常 63、出错 37、断电 5、不许误伤 36。
+- **在哪测**：`linux`；`macos`（P04 P05 P22 P06 P11 P16）；`windows`（P04 P05 P22 P06 P11 P16）。11 个测试文件，143 个用例：正常 63、出错 39、断电 5、不许误伤 36。
 - **先失败的**，如：`crash_between_temp_and_rename_keeps_old`、`crash_during_restore_then_again`、`gate_rerun_same_answer`、`unknown_class_names_nearest`、`password_grant_covers_nothing_else`、`pay_without_amount_not_covered`。
 - **不许误伤**，如：`old_profiles_same_verdicts`、`builtin_profile_names_are_not_checked`、`new_wording_same_person_no_ask`。
 - **做完的标准**：
@@ -412,7 +412,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 读过外面内容、碰过私人数据、又要往外发，三样凑齐才多问一次；给错了的材料能收回来。标签跟着材料走，不靠模型自觉。
 
 - **怎么做**：第 6 节 两个标记：外面来的、私人的 {#act-6}。全部自己写。要写的：标记怎么来、怎么跟、三样凑齐，约 670 行。
-- **在哪测**：`linux`；`macos`；`windows`（P13）。8 个测试文件，78 个用例：正常 26、出错 29、断电 5、不许误伤 18。
+- **在哪测**：`linux`；`macos`；`windows`。8 个测试文件，80 个用例：正常 28、出错 29、断电 5、不许误伤 18。
 - **先失败的**，如：`crash_between_mark_and_result`、`narrow_restored_after_reopen`、`withdraw_resumes_after_crash`、`words_marked_external_are_not_yours`、`mark_emit_fails_result_withheld`、`your_own_words_are_told_from_other_peoples`。
 - **不许误伤**，如：`coding_session_never_private`、`no_ask_when_only_two_of_three`、`no_ask_url_seen_before_or_bare_host`。
 - **做完的标准**：
@@ -427,7 +427,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 跑命令前留一份；说一声就退回去；看得到改了哪些字。按文件内容存，不碰你的 git。
 
 - **怎么做**：第 8 节 存档点 {#act-8}。用一部分：`similar 3.3.0` 比文字。要写的：扫描、存、还原，约 1,140 行。
-- **在哪测**：`linux`；`macos`；`windows`。7 个测试文件，60 个用例：正常 29、出错 15、断电 5、不许误伤 11。
+- **在哪测**：`linux`；`macos`；`windows`。7 个测试文件，61 个用例：正常 30、出错 15、断电 5、不许误伤 11。
 - **先失败的**，如：`half_line_ignored`、`crash_before_after_scan`、`moved_project_keeps_its_points`、`same_second_edit_is_seen`、`file_changing_while_copied`、`disk_full_action_still_runs`。
 - **不许误伤**，如：`node_modules_not_copied`、`two_sessions_same_folder`、`first_point_of_running_task_kept`。
 - **做完的标准**：
@@ -439,7 +439,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 
 ## 7 任务图的规则
 
-纯函数：图长什么样、下一步能做什么、改了图哪些要重做。4 个模块，26 张卡，406 个用例。设计：`03_怎么做/flow.md`。
+纯函数：图长什么样、下一步能做什么、改了图哪些要重做。4 个模块，26 张卡，415 个用例。设计：`03_怎么做/flow.md`。
 
 ### 7.1 图的格式和检查
 
@@ -463,7 +463,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 开始、交结果、验收、重试、等待、暂停、取消，全是纯函数。和一期内核同一个写法：命令进、事件出、折叠成状态。
 
 - **怎么做**：第 4 节 状态和事件 {#flow-4}；第 5 节 命令 {#flow-5}；第 6.1 节 一步能不能开始 {#flow-6-1}；第 6.5 节 任务什么时候算什么 {#flow-6-5}；第 7 节 现在该做什么 {#flow-7}；第 9 节 再来一次 {#flow-9}；第 10 节 资源、预算、外部动作 {#flow-10}；第 11 节 一个选择函数 {#flow-11}。全部自己写。要写的：事件、折叠、就绪、结算、重试、等待、资源、选择，约 2,620 行。
-- **在哪测**：`linux`。21 个测试文件，202 个用例：正常 128、出错 26、断电 10、不许误伤 38。
+- **在哪测**：`linux`。21 个测试文件，204 个用例：正常 130、出错 26、断电 10、不许误伤 38。
 - **先失败的**，如：`tally_same_after_replay`、`replay_equals_live`、`crash_before_last_event_gives_same_batch`、`late_result_never_changes_state`、`unknown_event_freezes_run`、`rework_does_not_undo_a_pending_restart`。
 - **不许误伤**，如：`finished_run_reopens_on_patch`、`skip_with_optional_continues`、`shared_upstream_is_not_cancelled`。
 - **做完的标准**：
@@ -484,7 +484,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 跑到一半加步骤、换模型、改依赖；只重做受影响的。记下每步读了什么，输入没变就沿用。
 
 - **怎么做**：第 6 节 推导：就绪、跳过、汇合、收尾 {#flow-6}；第 8 节 改图 {#flow-8}。全部自己写。要写的：改图、重算、批量、循环、子流程。
-- **在哪测**：`linux`。7 个测试文件，86 个用例：正常 56、出错 12、断电 5、不许误伤 13。
+- **在哪测**：`linux`。7 个测试文件，92 个用例：正常 62、出错 12、断电 5、不许误伤 13。
 - **先失败的**，如：`swap_survives_crash`、`patched_and_voided_commit_together`、`map_expand_across_crash`、`stale_base_table`、`writer_rerun_never_reuses`、`patch_is_all_or_nothing`。
 - **不许误伤**，如：`patch_then_two_releases_in_one_tx`、`change_model_keeps_done_steps`、`title_change_touches_nothing`。
 - **做完的标准**：
@@ -496,7 +496,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 一份 Python 写的规则，和 Rust 逐条对；随机图跑几万步找违反规矩的。出错自动缩成最短的例子。
 
 - **怎么做**：第 4.2 节 二十种事件 {#flow-4-2}；第 5.1 节 总规矩 {#flow-5-1}；第 5.4 节 验收没过，退给谁 {#flow-5-4}；第 6.2 节 失败了要不要紧 {#flow-6-2}；第 6.6 节 九种循环，一套机制 {#flow-6-6}；第 8.6 节 三种图分开 {#flow-8-6}；第 12 节 参考模型、向量、随机模拟 {#flow-12}。用一部分：`proptest 1.12.0`（只在测试里）。要写的：参考模型、向量、随机模拟，约 3,350 行。
-- **在哪测**：`tools`（F01 F02）；`linux`（F20 F21 F23）。5 个测试文件，48 个用例：正常 36、出错 9、断电 2、不许误伤 1。
+- **在哪测**：`tools`（F01 F02）；`linux`（F20 F21 F23）。5 个测试文件，49 个用例：正常 37、出错 9、断电 2、不许误伤 1。
 - **先失败的**，如：`crash_at_three_points`、`crash_between_patch_and_redo`、`model_selftest_catches_a_broken_rule`、`missing_cell_fails_the_generator`、`broken_rule_changes_the_files`。
 - **不许误伤**，如：`two_notes_before_restart_both_arrive`。
 - **做完的标准**：
@@ -506,14 +506,14 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 
 ## 8 运行器
 
-把图真的跑起来：排队、派活、断电接着跑。8 个模块，47 张卡，692 个用例。设计：`03_怎么做/runner.md`。
+把图真的跑起来：排队、派活、断电接着跑。8 个模块，47 张卡，700 个用例。设计：`03_怎么做/runner.md`。
 
 ### 8.1 数据库
 
 一个 SQLite 文件；只有一条写的线；事件、当前状态、要发的动作同一次提交。每批一个建表文件，升级前先备份。
 
 - **怎么做**：第 2 节 数据库 {#runner-2}；第 3.3 节 推送 {#runner-3-3}；第 17 节 追踪 {#runner-17}。直接用：`rusqlite 0.44.0`（SQLite 编进程序）。要写的：写线程、升级、投影、备份，约 600 行。
-- **在哪测**：`linux`；`macos`（R02）；`windows`（R02）。7 个测试文件，58 个用例：正常 35、出错 12、断电 6、不许误伤 5。
+- **在哪测**：`linux`；`macos`（R02）；`windows`（R02）。7 个测试文件，61 个用例：正常 38、出错 12、断电 6、不许误伤 5。
 - **先失败的**，如：`cut_before_commit_nothing_after`、`cut_after_commit_everything_there`、`event_stream_works_without_graph_rules`、`failed_closure_leaves_nothing`、`closed_db_says_closed`、`foreign_database_is_left_alone`。
 - **不许误伤**，如：`slow_read_does_not_block_write`、`writes_continue_while_backup_copies`、`rework_days_later_does_not_count_the_gap`。
 - **做完的标准**：
@@ -545,7 +545,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 命令行、网页、手机、别的程序，用同一套命令。每条命令带编号，重发不会做两遍。
 
 - **怎么做**：第 3 节 对外的命令和推送 {#runner-3}；第 16 节 命令行和退出码 {#runner-16}。全部自己写。要写的：命令类型、去重、推送、找到 Gateway，约 950 行。
-- **在哪测**：`linux`；`macos`（R23 R24）；`windows`（R23）。4 个测试文件，54 个用例：正常 23、出错 14、断电 6、不许误伤 11。
+- **在哪测**：`linux`；`macos`（R23 R24）；`windows`（R23 R24）。4 个测试文件，54 个用例：正常 23、出错 14、断电 6、不许误伤 11。
 - **先失败的**，如：`cut_between_commit_and_reply`、`same_id_after_drop_returns_first_reply`、`server_restart_watch_continues`、`bad_envelopes_name_the_field`、`session_has_three_answers`、`session_cannot_settle_an_unknown_action`。
 - **不许误伤**，如：`reads_are_not_deduped`、`looking_leaves_nothing_behind`、`session_can_submit_patch_pause_cancel`。
 - **做完的标准**：
@@ -565,7 +565,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 交一句话或一张图；看得到做到哪；跑到一半能改。收下就落库，回编号；改要带版本，撞了说清楚。
 
 - **怎么做**：第 4 节 任务：提交、查看、改 {#runner-4}；第 15 节 能力包的数据区 {#runner-15}。全部自己写。要写的：收、看、改、数据区，约 600 行。
-- **在哪测**：`linux`；`macos`（R39 R40）；`windows`（R39 R40）。13 个测试文件，152 个用例：正常 79、出错 40、断电 12、不许误伤 21。
+- **在哪测**：`linux`；`macos`（R39 R40）；`windows`（R39 R40）。13 个测试文件，154 个用例：正常 80、出错 40、断电 12、不许误伤 22。
 - **先失败的**，如：`cut_around_create`、`trim_is_all_or_nothing`、`cut_around_retry`、`two_bad_steps_are_both_reported`、`later_shapes_are_refused_by_name`、`only_path_is_stored`。
 - **不许误伤**，如：`braces_in_the_goal_stay_text`、`check_task_not_counted_as_depth`、`ten_thousand_active_tasks_ok`。
 - **做完的标准**：
@@ -600,7 +600,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 开会话做一步；停稳了看交没交、等不等；不行换做法。每次尝试一个新会话，编号先落库再开工。
 
 - **怎么做**：第 6 节 执行一次尝试 {#runner-6}；第 7 节 停稳以后 {#runner-7}；第 8 节 `submit`：按格式交结果 {#runner-8}；第 9 节 直接跑一个工具 {#runner-9}。全部自己写。要写的：开会话、读日志记账、停稳以后怎么办、交结果，约 1,350 行。
-- **在哪测**：`linux`；`macos`（R14 R44 R27 R36）；`windows`（R14 R27 R36）。14 个测试文件，200 个用例：正常 100、出错 43、断电 21、不许误伤 36。
+- **在哪测**：`linux`；`macos`（R14 R44 R27 R36）；`windows`（R14 R27 R36）。14 个测试文件，202 个用例：正常 102、出错 43、断电 21、不许误伤 36。
 - **先失败的**，如：`cut_around_the_verdict`、`cut_around_the_report`、`cut_at_every_step`、`dead_checker_asks_user`、`unsettled_action_turns_the_report_into_unknown`、`missing_ability_names_the_executor`。
 - **不许误伤**，如：`later_time_not_counted_in_two_hours`、`slow_check_with_timeout_is_awaited`、`nothing_new_means_no_write`。
 - **做完的标准**：
@@ -616,7 +616,7 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 断电、死机、睡一觉、断网以后接着做，不重复发。文件锁加届号；先认领，再查外面，再开工。
 
 - **怎么做**：第 11 节 重启后接着干 {#runner-11}；第 12 节 停机、睡眠、断网 {#runner-12}。全部自己写。要写的：抢锁、届号、恢复、停机、断网、睡眠，约 600 行。
-- **在哪测**：`linux`；`macos`（R05 R20 R42 R21 R28）；`windows`（R05 R20 R42 R21 R28）。6 个测试文件，79 个用例：正常 29、出错 14、断电 20、不许误伤 16。
+- **在哪测**：`linux`；`macos`（R05 R20 R42 R21 R28）；`windows`（R05 R20 R42 R21 R28）。7 个测试文件，80 个用例：正常 30、出错 14、断电 20、不许误伤 16。
 - **先失败的**，如：`open_after_a_crash_gets_a_new_epoch`、`start_committed_but_no_session`、`session_open_but_nothing_said`、`second_lock_is_held`、`unreadable_lock_file_is_an_error_not_free`、`newer_epoch_fences_the_old_runner`。
 - **不许误伤**，如：`busy_newcomer_does_not_get_the_blame`、`clean_restarts_never_pause_tasks`、`your_pause_stays_paused`。
 - **做完的标准**：
@@ -640,14 +640,14 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 
 ## 9 账本
 
-钱、批准、对外动作、总停、交付物，都和任务状态同一次提交。5 个模块，25 张卡，422 个用例。设计：`03_怎么做/ledger.md`。
+钱、批准、对外动作、总停、交付物，都和任务状态同一次提交。5 个模块，25 张卡，423 个用例。设计：`03_怎么做/ledger.md`。
 
 ### 9.1 预算和花费
 
 先占后花，到顶就停下等你；一分钱都算得到是哪一步花的。一个账本、一个记账点；整棵任务树一个池子。
 
 - **怎么做**：第 1 节 账户和预留 {#ledger-1}；第 2 节 所有花钱的地方走同一个记账点 {#ledger-2}；第 3 节 价格不明、免费模型、单次花超 {#ledger-3}；第 4 节 默认上限、提醒、到顶 {#ledger-4}；第 5 节 开工前估价，跑的时候看得见 {#ledger-5}；第 6 节 钱不够时怎么取舍 {#ledger-6}。全部自己写。要写的：账户、预留、记账点、对账、估价、省着花，约 1,770 行。
-- **在哪测**：`linux`。10 个测试文件，142 个用例：正常 100、出错 8、断电 7、不许误伤 27。
+- **在哪测**：`linux`。10 个测试文件，143 个用例：正常 101、出错 8、断电 7、不许误伤 27。
 - **先失败的**，如：`crash_around_open_unattend_and_carve`、`crash_around_hold_and_refill`、`crash_around_settle`、`parents_waiting_on_children_do_not_lock_up`、`hours_and_retries_also_run_out`、`chat_nobody_watches_stops_after_one_share`。
 - **不许误伤**，如：`waiting_time_is_not_running_time`、`three_hundred_first_tries_are_no_retries`、`your_own_limit_is_taken_as_is`。
 - **做完的标准**：
@@ -741,14 +741,14 @@ Windows 走容器或 WSL2；要更强的换 gVisor、Kata、苹果 `container`�
 
 ## 10 模型和上下文
 
-接各家模型、挑哪个、坏了换谁、给它看什么。7 个模块，32 张卡，516 个用例。设计：`03_怎么做/route.md`。
+接各家模型、挑哪个、坏了换谁、给它看什么。7 个模块，32 张卡，528 个用例。设计：`03_怎么做/route.md`。
 
 ### 10.1 模型协议
 
 Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一块、报的什么错都翻成同一套。
 
 - **怎么做**：第 4.1 节 报错翻成十六种 {#route-4-1}；第 6 节 协议 {#route-6}；第 9.2 节 来源分层 {#route-9-2}；第 12.1 节 附件怎么放 {#route-12-1}。全部自己写。要写的：Responses 一套；另两种补齐；报错、附件、格式清洗。
-- **在哪测**：`linux`。14 个测试文件，99 个用例：正常 61、出错 24、不许误伤 14。
+- **在哪测**：`linux`。14 个测试文件，103 个用例：正常 61、出错 28、不许误伤 14。
 - **先失败的**，如：`only_last_bracket_counts`、`recovery_time_out_of_range_ignored`、`tool_with_a_top_level_union_is_flattened`、`redirect_to_another_host_is_not_followed`、`one_bad_tool_does_not_stop_the_chat`。
 - **不许误伤**，如：`old_classify_assertions_unchanged`、`free_form_schema_still_works`、`conforming_schema_is_left_alone`。
 - **做完的标准**：
@@ -763,14 +763,14 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 窗口、价格、会不会看图；用了多少；`model add` 一条命令加新模型。敲了才去公开目录取，取来写成普通条目，拿不准的标出来。
 
 - **怎么做**：第 4.2 节 同一个账号共用冷却 {#route-4-2}；第 4.4 节 健康检查 {#route-4-4}；第 5 节 模型资料和费用 {#route-5}；第 6.1 节 四件事分开 {#route-6-1}；第 6.4 节 各家怎么接 {#route-6-4}；第 6.5 节 怎么验 {#route-6-5}；第 9.3 节 窗口怎么分 {#route-9-3}；第 9.4 节 省钱 {#route-9-4}；第 13.2 节 模型的实际表现 {#route-13-2}；第 13.4 节 上下文花在哪 {#route-13-4}。用一部分：models.dev 的数据。要写的：条目、核价、冷却和调用记录、占用统计，约 3,000 行。
-- **在哪测**：`linux`；`macos`（M04 M29 M38）；`windows`（M04 M29 M38）。9 个测试文件，87 个用例：正常 57、出错 13、断电 2、不许误伤 15。
+- **在哪测**：`linux`；`macos`（M04 M29 M38）；`windows`（M04 M29 M38）。9 个测试文件，88 个用例：正常 57、出错 14、断电 2、不许误伤 15。
 - **先失败的**，如：`half_written_cooldown_file_is_ignored`、`quota_cooldown_survives_restart`、`bad_tier_names_line`、`long_cooldown_returns_without_waiting`、`bad_key_or_no_credit_is_not_waited_out`。
 - **不许误伤**，如：`dated_id_is_the_same_model`、`unknown_price_model_runs`、`phase1_models_toml_still_loads`。
 - **做完的标准**：
   - 选模型要看的都在一张表里，没核实的标出来。 `every_key_known_or_unsure`、`model_list_marks_what_you_should_doubt`
   - 加新模型敲一条命令，或改一段配置。 `new_model_is_written_with_unsure_marks`、`new_vendor_by_config_only`、`model_add_runs_from_the_command_line`
   - 钱记得准，不知道就写不知道。 `tiered_price_example`、`reported_cost_beats_the_table`、`unpriced_is_unknown_not_free`、`reported_cost_is_shown_without_a_price`
-  - 用真的程序走 3 遍（步骤在附表）。
+  - 用真的程序走 4 遍（步骤在附表）。
 - **卡**：批 1：M01 M04；批 2B：M18 M29 M31 M38。
 
 ### 10.3 选模型
@@ -778,7 +778,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 每一步可以用不同的模型：你点名的优先，没点名的默认按规则和用途挑，想按价格、做成率打分就把 `[route] policy` 改成 `smart`。先过硬条件（会不会看图、准不准收私人数据），再排；记下为什么选它。
 
 - **怎么做**：第 1 节 在哪换，什么时候生效 {#route-1}；第 2 节 选模型 {#route-2}；第 13 节 留依据、看表现 {#route-13}。全部自己写。要写的：硬条件、策略、打分、统计、离线比较，约 450 行。
-- **在哪测**：`linux`；`macos`（M27）；`windows`（M27）。7 个测试文件，66 个用例：正常 40、出错 12、断电 2、不许误伤 12。
+- **在哪测**：`linux`；`macos`（M27）；`windows`（M27）。7 个测试文件，70 个用例：正常 44、出错 12、断电 2、不许误伤 12。
 - **先失败的**，如：`record_written_once_after_crash`、`half_line_ignored`、`unknown_model_lists_known`、`unknown_at_name_lists_three`、`none_fits_lists_all`。
 - **不许误伤**，如：`exactly_fits_window_and_budget`、`pinned_model_always_used`、`third_fallback_still_used`。
 - **做完的标准**：
@@ -827,7 +827,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 每一步只给它要的材料；快满了先压缩，要紧的原话钉住；问你一句再接着做。新内容只加在后面，缓存不白写；压缩、找材料都能换成你的程序。
 
 - **怎么做**：第 8 节 提问、待办、插话 {#route-8}；第 9 节 材料包 {#route-9}；第 10 节 压缩 {#route-10}；第 11 节 能换的上下文做法 {#route-11}；第 12 节 附件和时间 {#route-12}。全部自己写。要写的：材料包、压缩、外接口、提问、时间行，约 990 行。
-- **在哪测**：`linux`；`macos`（M10 M32）；`windows`（M10 M32）。11 个测试文件，112 个用例：正常 65、出错 20、断电 8、不许误伤 19。
+- **在哪测**：`linux`；`macos`（M10 M32）；`windows`（M10 M32）。11 个测试文件，113 个用例：正常 66、出错 20、断电 8、不许误伤 19。
 - **先失败的**，如：`list_comes_back_from_the_log`、`clock_line_not_repeated_after_restart`、`crash_during_compaction_keeps_log`、`fifty_one_items_rejected_and_old_list_kept`、`unknown_state_rejected`、`invented_path_fails_check`。
 - **不许误伤**，如：`fifty_items_accepted`、`empty_list_clears`、`clock_keeps_prefix_bytes`。
 - **做完的标准**：
@@ -848,8 +848,8 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 听、说、画，按各家接口调；想用自己的向量、重排服务也走它。和聊天模型同一张表、同一个账。
 
 - **怎么做**：第 14 节 向量、语音、图像 {#route-14}。全部自己写。要写的：三种接口、记账，约 350 行。
-- **在哪测**：`linux`。1 个测试文件，15 个用例：正常 8、出错 6、不许误伤 1。
-- **先失败的**，如：`embed_batches_of_96_and_checks_dimensions`、`too_big_audio`、`errors_limits_and_privacy_are_the_same_as_chat`、`retries_at_most_three_and_never_regenerates_a_cut_answer`、`not_configured_says_how`。
+- **在哪测**：`linux`。2 个测试文件，17 个用例：正常 9、出错 6、断电 1、不许误伤 1。
+- **先失败的**，如：`cut_around_booking_a_transcript`、`embed_batches_of_96_and_checks_dimensions`、`too_big_audio`、`errors_limits_and_privacy_are_the_same_as_chat`。
 - **不许误伤**，如：`chat_without_media_config_starts`。
 - **做完的标准**：
   - 四样各配一段就能用，云上和本机都行，花的钱进同一本账。 `speak_and_image_results_are_derived_files`、`voice_is_transcribed_when_configured`、`empty_key_sends_no_auth_header`、`cost_is_recorded_from_the_price`
@@ -858,7 +858,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 
 ## 11 工具和能力包
 
-文件、网页、浏览器、表格、文档、电脑、音视频。10 个模块，39 张卡，621 个用例。设计：`03_怎么做/tools.md`。
+文件、网页、浏览器、表格、文档、电脑、音视频。10 个模块，39 张卡，640 个用例。设计：`03_怎么做/tools.md`。
 整块的标准：六个包随程序一起发。走过引导的，五个已经开好，直接说活就行（`gateway.md` S-167）。没走引导的，用到哪个开哪个，问一次。缺什么说得清，别的照用。
 
 ### 11.1 文件和搜索
@@ -866,7 +866,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 找、看、改；别人刚改过的先提醒再写。全走 `Env`，所以在隔离、容器、远程机器上一样用。
 
 - **怎么做**：第 1 节 读写文件 {#tools-1}；第 2 节 找文件、管文件 {#tools-2}；第 6 节 附件和看图 {#tools-6}；第 13 节 小工具 {#tools-13}。用一部分：`ignore 0.4.35`（只用它判断 `.gitignore`）、`regex`。要写的：排队、版本检查、遍历、按行搜、附件、看图，约 1,350 行。
-- **在哪测**：`linux`；`macos`；`windows`。12 个测试文件，86 个用例：正常 51、出错 19、断电 3、不许误伤 13。
+- **在哪测**：`linux`；`macos`；`windows`。12 个测试文件，89 个用例：正常 54、出错 19、断电 3、不许误伤 13。
 - **先失败的**，如：`killed_holder_releases_lock`、`resume_then_write_notes`、`half_upload_not_listed`、`stale_write_refused`、`edit_errors_say_when_file_changed`、`two_processes_same_file`。
 - **不许误伤**，如：`overwrite_unread_output_ok`、`write_after_formatter_needs_one_read`、`other_buckets_and_released_lock_do_not_block`。
 - **做完的标准**：
@@ -884,7 +884,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 接了几百个工具也不撑爆上下文：先给名字，用到再给说明。按字、按意思两份名次合起来排，用本机的检索小模型，不叫聊天模型。
 
 - **怎么做**：第 3 节 工具多了怎么给 {#tools-3}；第 4 节 挑技能 {#tools-4}。全部自己写。要写的：目录、查找、说明、调用、技能排序，约 940 行。
-- **在哪测**：`linux`；`macos`（T06）；`windows`（T06）。7 个测试文件，66 个用例：正常 44、出错 11、断电 1、不许误伤 10。
+- **在哪测**：`linux`；`macos`（T06）；`windows`（T06）。8 个测试文件，68 个用例：正常 45、出错 12、断电 1、不许误伤 10。
 - **先失败的**，如：`use_tool_unknown_after_crash`、`find_tool_bad_calls`、`list_and_prompt_agree`、`use_tool_same_gate`。
 - **不许误伤**，如：`small_set_all_direct`、`named_tool_never_hidden`、`browser_group_fits_default_budget`。
 - **做完的标准**：
@@ -900,13 +900,13 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 网页转成文字，每段记着来源；搜索默认不要钥匙。页面当资料，不当命令。
 
 - **怎么做**：第 5 节 上网：搜、读、留来源 {#tools-5}。用一部分：`htmd 0.8.1`、`encoding_rs`；搜索服务：Exa（自带）、Tavily、Brave、DeepSeek，用哪家写在 `[search]`。要写的：抓、转、分段、留来源、搜索表，约 750 行。
-- **在哪测**：`linux`；`macos`（T07 T08）；`windows`（T07 T08）。3 个测试文件，51 个用例：正常 30、出错 12、断电 3、不许误伤 6。
+- **在哪测**：`linux`；`macos`（T07 T08）；`windows`（T07 T08）。3 个测试文件，49 个用例：正常 28、出错 12、断电 3、不许误伤 6。
 - **先失败的**，如：`sources_still_there_after_reopen`、`half_download_not_left`、`source_survives_restart`、`ten_thousand_nested_divs`、`locate_missing_quote_is_none`、`one_letter_off_is_still_not_found`。
 - **不许误伤**，如：`big_file_points_to_curl`、`intranet_page_you_typed_opens`、`fetch_localhost_dev_server_ok`。
 - **做完的标准**：
   - `search` 找到网址，`fetch` 读成干净的文字，引用带链接、抓取时间和原句。 `web_skill_teaches_the_footnote_format`、`results_are_numbered_with_date_and_short_summary`、`noise_tags_are_removed`、`search_then_fetch_then_cite`
   - 页面没了就说没了。 `gone_page_marked`、`dead_link_is_marked_not_invented`
-  - 用真的程序走 4 遍（步骤在附表）。
+  - 用真的程序走 3 遍（步骤在附表）。
 - **卡**：批 2A：T07 T08 T09。
 
 ### 11.4 浏览器
@@ -914,7 +914,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 点、填、下载；登录过期交给你，在控制台看得到那一页、随时接手；付款前停下。在一个壳里起，你的日常浏览器不碰；读到的动作先归类。
 
 - **怎么做**：第 8 节 网页包：浏览器 {#tools-8}。直接用：`@playwright/mcp 0.0.88`。要写的：壳、身份、人接管、动作归类，约 900 行。
-- **在哪测**：`linux`；`macos`；`windows`。9 个测试文件，122 个用例：正常 48、出错 42、断电 8、不许误伤 24。
+- **在哪测**：`linux`；`macos`；`windows`。9 个测试文件，125 个用例：正常 49、出错 44、断电 8、不许误伤 24。
 - **先失败的**，如：`browser_killed_during_pay_not_repeated`、`dead_holder_is_taken_over`、`crash_on_a_paid_page_does_not_pay_again`、`host_program_needs_consent`、`missing_program_is_named`、`shipped_shell_takes_no_launch_args`。
 - **不许误伤**，如：`run_code_listed_asks_once`、`evaluate_reads_table_ok`、`balanced_browser_needs_no_proxy`。
 - **做完的标准**：
@@ -930,7 +930,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 读写 CSV、XLSX，查 SQL，画图；前导零不丢、币种不混。一个固定版本的 Python 环境；做完有检查器核数。
 
 - **怎么做**：第 9 节 数据包 {#tools-9}。直接用：pandas、duckdb、openpyxl、xlrd、xlsxwriter。要写的：python 工具、读写检查、SQL，约 900 行。
-- **在哪测**：`linux`；`macos`；`windows`。6 个测试文件，53 个用例：正常 27、出错 17、断电 2、不许误伤 7。
+- **在哪测**：`linux`；`macos`；`windows`。6 个测试文件，57 个用例：正常 29、出错 19、断电 2、不许误伤 7。
 - **先失败的**，如：`setup_killed_reruns`、`sql_exec_killed_is_unknown`、`missing_font_is_said_even_when_warnings_are_off`、`python_error_shows_stderr_tail`、`python_timeout_defaults_to_two_minutes`。
 - **不许误伤**，如：`your_own_font_and_plain_charts_are_left_alone`、`python_still_has_the_session_network`、`official_packs_ask_for_what_they_need`。
 - **做完的标准**：
@@ -944,7 +944,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 读 PDF、Word、PPT、扫描件；写报告；渲染出来核对。每个事实带页码；没读到的写明没读到。
 
 - **怎么做**：第 10 节 文档包 {#tools-10}。直接用：`mammoth`、`python-docx`、`python-pptx`、`openpyxl`、`pypdf`、`pdfplumber`；外部程序 LibreOffice、tesseract。要写的：取页码、选格式、核对，约 1,150 行。
-- **在哪测**：`linux`；`macos`；`windows`。9 个测试文件，57 个用例：正常 26、出错 19、断电 2、不许误伤 10。
+- **在哪测**：`linux`；`macos`；`windows`。9 个测试文件，63 个用例：正常 32、出错 19、断电 2、不许误伤 10。
 - **先失败的**，如：`convert_killed_leaves_no_half_file`、`cut_while_looking_keeps_the_file`、`no_ocr_lists_unread_pages`、`wrong_ocr_result_is_refused`、`encrypted_or_broken_file_says_so`。
 - **不许误伤**，如：`full_text_pdf_has_no_warning`、`one_missing_program_keeps_other_tools`、`markdown_that_shows_code_is_still_markdown`。
 - **做完的标准**：
@@ -973,7 +973,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 邮箱、网盘、日历、GitHub、Slack、Notion、AWS、Vercel、HubSpot；三十二家“认得的服务”敲名字就能加，Google、GitHub、Slack 这几家要先自己建应用。一家一个文件，不写代码。
 
 - **怎么做**：第 12 节 连接器包和音视频包 {#tools-12}。直接用：各家自己的 HTTP 接口和官方 MCP。要写的：模板和名单。
-- **在哪测**：`linux`；`macos`；`windows`。5 个测试文件，57 个用例：正常 23、出错 19、断电 4、不许误伤 11。
+- **在哪测**：`linux`；`macos`；`windows`。5 个测试文件，58 个用例：正常 23、出错 20、断电 4、不许误伤 11。
 - **先失败的**，如：`sent_mail_is_found_after_a_cut`、`slack_reply_in_a_thread_is_found`、`aws_makes_one_even_when_asked_twice`、`write_action_without_kind_rejected`、`not_logged_in_says_how`、`slack_200_with_error_is_a_failure`。
 - **不许误伤**，如：`github_uses_the_gh_login`、`read_action_without_class_passes_check`、`read_only_scope_can_still_read`。
 - **做完的标准**：
@@ -986,14 +986,14 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 一小段脚本里叫很多次已有的工具；跑通了就变成一个新工具，试过当场能用，留下来要你点头。脚本当“模型”，里面每一次叫工具都过同一个闸门；权限不比它自己大。
 
 - **怎么做**：第 14 节 agent 自己写工具 {#tools-14}。用一部分：`monty 1.7.0`（先过试验 T17）。要写的：协议、上限、断了接着做；写、试、登记、长期留下。
-- **在哪测**：`linux`；`macos`；`windows`。10 个测试文件，95 个用例：正常 39、出错 37、断电 10、不许误伤 9。
+- **在哪测**：`linux`；`macos`；`windows`。10 个测试文件，96 个用例：正常 40、出错 37、断电 10、不许误伤 9。
 - **先失败的**，如：`killed_helper_is_reported`、`a_call_done_before_hands_back_the_old_result`、`cut_off_script_goes_on_where_it_was`、`diverged_replay_stops`、`script_has_no_files_no_network`、`runaway_script_does_not_take_the_app_down`。
 - **不许误伤**，如：`thirty_real_scripts_run`、`forty_page_script_asks_nothing`、`allowed_recipient_is_not_asked_again_inside`。
 - **做完的标准**：
   - 缺个工具，它当场写一个、试过、就在这个任务里用。 `write_try_use_in_same_task`、`selftests_must_all_pass`、`other_steps_of_the_task_can_use_it`
   - 新工具能叫已有的工具，里面每一次照样过批准、记账、留来源。 `write_try_use_in_same_task`
   - 想长期留着，问你一次。 `keep_only_proposes`、`keep_then_new_task_same_project`、`drop_keeps_it_temporary`
-  - 用真的程序走 7 遍（步骤在附表）。
+  - 用真的程序走 6 遍（步骤在附表）。
 - **卡**：批 2A：T33 T34 T35；批 2B：T26 T27；批 3：T37。
 
 ### 11.10 音视频
@@ -1001,7 +1001,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 听录音出摘要；剪；配音。分段上传，长的不断。
 
 - **怎么做**：第 12.2 节 音视频包（第 4 批，可选） {#tools-12-2}。用一部分：外部程序 `ffmpeg`；模型走各家接口。要写的：壳、分段、拼回，约 350 行。
-- **在哪测**：`linux`；`macos`；`windows`。3 个测试文件，14 个用例：正常 9、出错 3、断电 1、不许误伤 1。
+- **在哪测**：`linux`；`macos`；`windows`。3 个测试文件，15 个用例：正常 9、出错 4、断电 1、不许误伤 1。
 - **先失败的**，如：`half_output_removed`、`no_subtitle_track_says_so`、`file_names_are_not_run_by_a_shell`、`not_configured_says_key`。
 - **不许误伤**，如：`media_pack_absent_changes_nothing`。
 - **做完的标准**：
@@ -1011,13 +1011,13 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 
 ## 12 连接、外部 agent、远程、渠道
 
-接外面的服务、别家的 agent、另一台机器、手机。6 个模块，46 张卡，923 个用例。设计：`03_怎么做/connect.md`。
+接外面的服务、别家的 agent、另一台机器、手机。6 个模块，46 张卡，936 个用例。设计：`03_怎么做/connect.md`。
 
 ### 12.1 MCP：本机和远程
 
 每个会话一条自己的连接，写了 `share = true` 的才几个会话共用（自带的模板都写了）；断了自己连；登录、续期；服务器反过来问你的话原样给你看。断在半路算“不知道”，去查，不当成功。
 
-- **怎么做**：第 2 节 连接池：断了自己接，会话各用各的 {#connect-2}；第 3 节 远程 MCP、登录、续期、撤销 {#connect-3}。用一部分：`rmcp`（传输、登录、消息格式；本机那半先过试验 T16）。要写的：连接池、令牌、断线判断、反问，约 1,390 行。
+- **怎么做**：第 2 节 连接池：断了自己接，会话各用各的 {#connect-2}；第 3 节 远程 MCP、登录、续期、撤销 {#connect-3}。用一部分：`rmcp`（传输、登录、消息格式；本机那半先过试验 T16，做不到的那几件自己写）。要写的：连接池、令牌、断线判断、反问，约 1,390 行。
 - **在哪测**：`linux`；`macos`（C01 C29 C30 C03 C04）；`windows`（C01 C29 C30 C03 C04）。9 个测试文件，109 个用例：正常 48、出错 37、断电 7、不许误伤 17。
 - **先失败的**，如：`kill_host_leaves_no_child`、`torn_cache_ignored`、`two_processes_refresh_once`、`call_while_down_tries_at_once_waits_10s`、`silent_call_is_cut_alone`、`progress_cannot_exceed_the_cap`。
 - **不许误伤**，如：`idle_restart_is_told`、`busy_server_not_pinged`、`progress_not_cut`。
@@ -1028,7 +1028,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
   - 打开浏览器点同意。 `callback_and_paste_first_one_wins`、`local_http_sign_in_page_opens`
   - 没有桌面就在别处打开，把最后的网址贴回来。 `paste_finishes_on_headless`、`two_step_login_from_elsewhere`
   - 以后自己续，登出立刻停用。 `logout_closes_the_open_connection`、`logout_lets_a_running_call_finish`、`logout_revokes_then_deletes`
-  - 用真的程序走 9 遍（步骤在附表）。
+  - 用真的程序走 6 遍（步骤在附表）。
 - **卡**：批 2A：C01 C02 C03 C04 C29 C30。
 
 ### 12.2 HTTP、命令行连接
@@ -1036,7 +1036,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 没有 MCP 的服务，写一个 TOML 就接上；回执、增量、全量都管。查询和写入分开标，后台任务里对外的写入都进动作账本。
 
 - **怎么做**：第 1 节 连接文件 {#connect-1}；第 4 节 不写代码，把 HTTP 接口和命令行变成工具 {#connect-4}；第 5 节 会写的动作：查有没有做成、回执、撤销 {#connect-5}；第 6 节 增量同步 {#connect-6}；第 7 节 真的数据源和能重放的模拟 {#connect-7}。全部自己写。要写的：连接文件、换字、回执、增量、全量，约 2,640 行。
-- **在哪测**：`linux`；`macos`（C06 C07 C32 C51）；`windows`（C06 C07 C32 C51）。19 个测试文件，227 个用例：正常 88、出错 90、断电 16、不许误伤 33。
+- **在哪测**：`linux`；`macos`（C06 C07 C33 C32 C51）；`windows`（C06 C07 C33 C32 C51）。19 个测试文件，227 个用例：正常 88、出错 90、断电 16、不许误伤 33。
 - **先失败的**，如：`cut_after_send_keeps_biz_key`、`delete_cut_then_again`、`account_yes_cut_then_finished`、`every_connection_key_has_a_reader`、`name_rules_are_enforced`、`clash_with_config_mcp_is_named`。
 - **不许误伤**，如：`old_mcp_table_still_works`、`dots_inside_a_value_are_fine`、`your_own_file_needs_no_reasons`。
 - **做完的标准**：
@@ -1049,7 +1049,7 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
   - 同样的过程在 CI 里不联网能重放。 `drive_end_to_end`、`revoked_then_login_continues`、`cut_mid_paging`
   - 一家服务能做到哪八样、做不到的为什么，连上以前就看得到。 `connect_show_prints_the_eight_lines`、`what_it_cannot_do_is_said_in_one_line`、`every_no_says_why`
   - 写着能做的，每一样都有测试。 `every_cell_of_the_matrix_has_a_test`、`nine_services_pass_the_connector_suite`、`suite_catches_a_template_that_lies`
-  - 用真的程序走 10 遍（步骤在附表）。
+  - 用真的程序走 12 遍（步骤在附表）。
 - **卡**：批 2A：C05 C06 C07 C08 C09 C10 C32 C33 C51 C52。
 
 ### 12.3 外部 agent
@@ -1057,8 +1057,8 @@ Anthropic、OpenAI 新旧两种接口，盖住绝大多数厂商。断在哪一�
 Claude Code、Codex 当执行方；会说 ACP 的写三行就接：goose、OpenCode、Pi、ZeroClaw、Deep Agents。它们只在自己的隔离里干活，成果由我们验收；花费报不准的写“不知道”。
 
 - **怎么做**：第 8 节 常见外部系统和 GitHub 分层样例 {#connect-8}；第 9 节 外部 agent：Claude Code、Codex 当一个步骤 {#connect-9}；第 10 节 ACP v1 和参考实现 {#connect-10}。用一部分：ACP 第 1 版协议；`claude -p`、`codex exec --json`。要写的：两家的读法、ACP 最小客户端、参考实现，约 1,310 行。
-- **在哪测**：`linux`；`macos`（C40 C11 C31 C28 C12 C48 C49）；`windows`（C40 C11 C31 C28 C12 C48 C49）。14 个测试文件，153 个用例：正常 65、出错 45、断电 21、不许误伤 22。
-- **先失败的**，如：`agent_dies_while_you_decide`、`action_cut_halfway_is_checked_not_redone`、`ext_json_is_written_before_the_material`、`reviewer_cannot_comment`、`made_up_line_goes_back`、`new_push_replaces_the_old_run`。
+- **在哪测**：`linux`；`macos`（C40 C11 C31 C28 C12 C48 C49）；`windows`（C40 C11 C31 C28 C12 C48 C49）。14 个测试文件，157 个用例：正常 66、出错 47、断电 22、不许误伤 22。
+- **先失败的**，如：`agent_dies_while_you_decide`、`action_cut_halfway_is_checked_not_redone`、`ext_json_is_written_before_the_material`、`reviewer_cannot_comment`、`made_up_line_goes_back`、`a_new_push_means_the_old_review_is_not_posted`。
 - **不许误伤**，如：`clean_pr_passes`、`ordinary_commands_pass_without_asking`、`works_with_the_network_off`。
 - **做完的标准**：
   - 十样系统同一种接法。 `every_template_lists`、`temporal_starts_once_per_key`
@@ -1076,7 +1076,7 @@ Claude Code、Codex 当执行方；会说 ACP 的写三行就接：goose、OpenC
 主程序在云上，家里的 Mac 不开端口也连得上：找文件、收发文件、在那台上跑一步；睡着了照实说，醒了接着做。设备自己连出来，当成一个连接，过同一道闸门；每次调用有编号，断了先问再说；能给什么只听那台的。
 
 - **怎么做**：第 11.1 节 你的设备自己连出来：配对、在不在、撤 {#connect-11-1}；第 11.2 节 一次调用、一个文件：断了不丢，不做两遍 {#connect-11-2}；第 11.3 节 设备那一头 {#connect-11-3}；第 11.4 节 线上的每一句话，和一份能抄的样例 {#connect-11-4}；第 11.5 节 把一整步交给设备 {#connect-11-5}。用一部分：话照 MCP 说，类型用 `rmcp` 的；线用已有的推送加 `POST`。要写的：编号和对账、传文件、配对和撤、设备端、自带的工具、契约测试，约 2,870 行。
-- **在哪测**：`linux`；`macos`（C42 C44 C47 C45 C46）；`windows`（C42 C44 C47 C45 C46）。9 个测试文件，122 个用例：正常 42、出错 51、断电 15、不许误伤 14。
+- **在哪测**：`linux`；`macos`（C42 C44 C47 C45 C46）；`windows`（C42 C44 C47 C45 C46）。9 个测试文件，123 个用例：正常 43、出错 51、断电 15、不许误伤 14。
 - **先失败的**，如：`drop_before_it_was_read_sends_again`、`upload_goes_on_after_a_restart`、`cut_at_the_last_rename`、`write_is_never_resent_without_a_never`、`gone_for_a_minute_is_told_apart`、`forged_numbers_change_nothing`。
 - **不许误伤**，如：`long_call_with_progress_is_not_cut`、`bigger_file_passes_after_one_line`、`slow_device_holds_nobody_else`。
 - **做完的标准**：
@@ -1112,7 +1112,7 @@ Claude Code、Codex 当执行方；会说 ACP 的写三行就接：goose、OpenC
 Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写法，可选，不挡门；都进同一个 Gateway：派活、聊天、批准、收结果。收到先落盘再回；发到一半断了，拿对方的消息编号去核对；别的平台由外面的程序连进来。
 
 - **怎么做**：第 12 节 渠道：谁在说话、能做什么 {#connect-12}；第 13 节 收：先存下来，再说收到 {#connect-13}；第 14 节 发：一张待发表 {#connect-14}；第 15 节 什么时候打扰你 {#connect-15}；第 16 节 Telegram {#connect-16}；第 17 节 聊天平台：同一种写法 {#connect-17}。用一部分：`tokio-tungstenite`（长连接）；加密用程序里已有的 `rustls`、`aws-lc-rs`。要写的：配对、收件、待发、通知、一份长连接、各家的翻译，约 3,760 行。
-- **在哪测**：`linux`；`macos`（C14 C15 C16 C17 C18 C36 C35 C39 C37 C38 C19 C20）；`windows`（C14 C15 C16 C17 C18 C36 C35 C39 C37 C38 C19 C20）。23 个测试文件，283 个用例：正常 125、出错 82、断电 26、不许误伤 50。
+- **在哪测**：`linux`；`macos`（C14 C15 C16 C34 C17 C18 C36 C35 C39 C37 C38 C19 C20）；`windows`（C14 C15 C16 C34 C17 C18 C36 C35 C39 C37 C38 C19 C20）。23 个测试文件，291 个用例：正常 130、出错 83、断电 28、不许误伤 50。
 - **先失败的**，如：`replace_is_all_or_nothing`、`cut_around_the_put`、`cut_during_processing_does_it_once`、`stranger_gets_one_code`、`code_expires`、`three_codes_at_a_time`。
 - **不许误伤**，如：`paired_person_can_approve`、`family_with_see_all_sees_everything`、`hear_group_reads_all`。
 - **做完的标准**：
@@ -1130,19 +1130,19 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
   - 填一个令牌就能用。 `token_alone_is_enough`
   - Telegram 能点按钮批准，不用公网地址。 `phone_web_phone`、`telegram_passes_the_channel_suite`
   - 别的平台写个小程序连上 Gateway 就能用，不用重编。 `outside_program_becomes_a_channel`、`script_channel_passes_the_channel_suite`、`channel_from_a_script_needs_no_rebuild`
-  - 用真的程序走 17 遍（步骤在附表）。
+  - 用真的程序走 18 遍（步骤在附表）。
 - **卡**：批 4：C14 C15 C16 C17 C18 C19 C20 C34 C35 C36 C37 C38 C39 C41 C50。
 
 ## 13 子 agent、岗位、团队
 
-谁叫谁、谁能做什么、活怎么交接。4 个模块，23 张卡，314 个用例。设计：`03_怎么做/team.md`。
+谁叫谁、谁能做什么、活怎么交接。4 个模块，23 张卡，318 个用例。设计：`03_怎么做/team.md`。
 
 ### 13.1 叫子 agent
 
 叫一个来帮忙，等它或不等它；能指定模型、工具、预算。子任务就是任务图里的一棵，临时叫来的，权限不超过叫它的人；岗位用你批给它的那份。
 
 - **怎么做**：第 2 节 `agent` 工具：叫人干活 {#team-2}；第 4 节 权限、钱、期限、取消怎么往下传 {#team-4}；第 5 节 角色文件 {#team-5}。全部自己写。要写的：叫、等、收结果、转交、权限取交集，约 1,250 行。
-- **在哪测**：`linux`；`macos`（A02 A04 A05 A06）；`windows`（A02 A04 A06）。10 个测试文件，85 个用例：正常 44、出错 17、断电 7、不许误伤 17。
+- **在哪测**：`linux`；`macos`（A02 A04 A05 A06）；`windows`（A02 A04 A06）。10 个测试文件，87 个用例：正常 46、出错 17、断电 7、不许误伤 17。
 - **先失败的**，如：`cut_around_call_leaves_exactly_one_child`、`cut_around_child_end_keeps_end_and_message_together`、`delivery_survives_a_cut_at_every_seam`、`wider_names_each_thing_that_got_looser`、`chat_that_cannot_be_exported_creates_nothing`、`each_refusal_is_exact_and_creates_nothing`。
 - **不许误伤**，如：`role_wants_extra_tool_still_starts`、`narrower_or_equal_is_not_wider`、`call_without_chat_carries_nothing`。
 - **做完的标准**：
@@ -1162,8 +1162,8 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 一句话建一整队，长期在；停用、复制、接着开；给一个岗位一个部门，它自己招人、换人。岗位是带版本的数据；你自己改的不问，agent 提的、超出它自己权限才问你。
 
 - **怎么做**：第 1 节 岗位、角色、团队、会话、尝试 {#team-1}；第 6 节 建、改、停、删岗位 {#team-6}；第 7 节 团队 {#team-7}；第 8 节 找合适的 agent {#team-8}。全部自己写。要写的：岗位存法、提案、试岗、团队、找人、转正、换人、成绩，约 2,200 行。
-- **在哪测**：`linux`；`macos`（A01 A12 A14）；`windows`（A01 A12 A14）。15 个测试文件，156 个用例：正常 71、出错 40、断电 12、不许误伤 33。
-- **先失败的**，如：`cut_around_a_new_version_keeps_both_or_neither`、`same_request_after_restart_adds_nothing`、`cut_around_approval_keeps_limits_and_live_together`、`stale_base_merges_unless_the_same_key_was_changed`、`team_tree_refuses_cycles_and_a_sixth_level`、`post_names_only_sources_it_can_reach`。
+- **在哪测**：`linux`；`macos`（A01 A12 A14）；`windows`（A01 A12 A14）。15 个测试文件，158 个用例：正常 71、出错 42、断电 12、不许误伤 33。
+- **先失败的**，如：`cut_around_a_new_version_keeps_both_or_neither`、`same_request_after_restart_adds_nothing`、`cut_around_approval_keeps_limits_and_live_together`、`stale_base_merges_unless_the_same_key_was_changed`、`team_tree_refuses_cycles_and_a_sixth_level`、`team_key_on_edit_checks_the_team_and_the_lead`。
 - **不许误伤**，如：`paused_agent_finishes_current_attempt`、`sleep_does_not_move_the_date_you_wrote`、`create_within_rights_asks_nothing`。
 - **做完的标准**：
   - 五样东西各存各的。 `two_edits_then_rollback_to_first_is_version_four`、`agent_is_in_one_team_and_chain_walks_up`、`narrow_edit_keeps_session`、`role_text_edit_needs_no_approval`
@@ -1213,14 +1213,14 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 
 ## 14 记忆和项目
 
-记住、找到、忘干净、从失败里学、隔天接着干。5 个模块，26 张卡，433 个用例。设计：`03_怎么做/memory.md`。
+记住、找到、忘干净、从失败里学、隔天接着干。5 个模块，26 张卡，446 个用例。设计：`03_怎么做/memory.md`。
 
 ### 14.1 记忆：写、找、带进对话
 
 记你说过的，带着原话和日期；改了就换掉旧的；每次回答能查给过它哪几条。按字、按意思两样找，都用检索那一块的切词、向量、合并；向量存同一个库。
 
 - **怎么做**：第 1 节 存什么 {#memory-1}；第 2 节 写进来 {#memory-2}；第 3 节 放进对话 {#memory-3}；第 4 节 找 {#memory-4}；第 9 节 命令、工具、配置 {#memory-9}。用一部分：SQLite 自带的 FTS5。要写的：存改、把关、查找、带进对话、抽取，约 1,860 行。
-- **在哪测**：`linux`；`macos`（N23 N05 N24 N06）。12 个测试文件，194 个用例：正常 120、出错 35、断电 10、不许误伤 29。
+- **在哪测**：`linux`；`macos`（N23 N05 N24 N06）。12 个测试文件，204 个用例：正常 128、出错 36、断电 10、不许误伤 30。
 - **先失败的**，如：`kept_preference_moves_over_in_one_step`、`edit_crash_leaves_one_live`、`promotion_crash_is_all_or_nothing`、`too_long_says_how`、`second_live_key_refused`、`only_one_file_touches_the_noted_table`。
 - **不许误伤**，如：`no_key_still_saved`、`same_words_in_another_project_stay_apart`、`someone_elses_entry_can_be_corrected`。
 - **做完的标准**：
@@ -1275,7 +1275,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 做砸的攒起来，写出候选改法，老题重跑，好了才给你点头。只改文字和参数，不给自己加权限。
 
 - **怎么做**：第 8 节 从结果里学 {#memory-8}。全部自己写。要写的：归类、出候选、重放、上线、退回，约 800 行。
-- **在哪测**：`linux`；`macos`（N20 N21）。4 个测试文件，56 个用例：正常 37、出错 5、断电 6、不许误伤 8。
+- **在哪测**：`linux`；`macos`（N20 N21）。4 个测试文件，57 个用例：正常 38、出错 5、断电 6、不许误伤 8。
 - **先失败的**，如：`sample_survives_a_cut_once`、`cut_around_the_third_time_question`、`cut_while_holding_the_files`、`draft_with_permission_key_dropped`、`private_samples_stay_out_of_a_normal_model`、`there_is_no_kind_for_permissions`。
 - **不许误伤**，如：`private_case_not_listed`、`skill_with_plain_steps_ok`、`your_evals_join_at_most_ten`。
 - **做完的标准**：
@@ -1291,7 +1291,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 今天说“接着做”，只重做变了的，写清和上次差在哪。出处存着原句和版本，先查变没变。
 
 - **怎么做**：第 1.3 节 怎么连 {#memory-1-3}；第 7 节 项目和接着干 {#memory-7}。全部自己写。要写的：项目、简报、核出处、写差异，约 900 行。
-- **在哪测**：`linux`；`macos`（N12 N15 N28 N22）；`windows`（N12）。8 个测试文件，89 个用例：正常 65、出错 9、断电 3、不许误伤 12。
+- **在哪测**：`linux`；`macos`（N12 N15 N28 N22）；`windows`（N12）。8 个测试文件，91 个用例：正常 67、出错 9、断电 3、不许误伤 12。
 - **先失败的**，如：`two_first_uses_make_one_project`、`resume_go_twice_patches_once`、`correction_stands_when_cut_before_the_answer`、`session_moving_it_far_away_becomes_a_todo`、`session_cannot_pull_another_project_into_its_folder`、`stale_base_shows_current`。
 - **不许误伤**，如：`new_folder_needs_no_setup`、`moved_folder_keeps_memories`、`path_you_typed_moves_without_asking`。
 - **做完的标准**：
@@ -1304,7 +1304,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 
 ## 15 找资料
 
-按字、按意思一起找：文件夹、项目文档、记忆、旧对话、网页、连着的服务。7 个模块，12 张卡，152 个用例。设计：`03_怎么做/find.md`。
+按字、按意思一起找：文件夹、项目文档、记忆、旧对话、网页、连着的服务。7 个模块，12 张卡，162 个用例。设计：`03_怎么做/find.md`。
 
 ### 15.1 来源的口子和合并
 
@@ -1338,8 +1338,8 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 换个说法、换种语言也找得到；不联网、不花钱、不外发。随安装带一个 124 MB 的包，用到才载入，5 分钟没人用就放掉；没有它照样按字找。
 
 - **怎么做**：第 1.1 节 放哪 {#find-1-1}；第 2 节 本机小模型 {#find-2}。用一部分：`rten 0.28.0`；模型 `bekko-embedding-v1-a8m`（备选 `granite-embedding-97m-multilingual-r2`，试验 T19 定）。要写的：切 token、排队、int8、下载和核对。
-- **在哪测**：`tools`（K01 K10）；`macos`；`windows`；`linux`（K04 K10）。9 个测试文件，30 个用例：正常 17、出错 9、断电 1、不许误伤 3。
-- **先失败的**，如：`cut_during_the_model_download`、`license_and_origin_are_written_down`、`changed_upstream_file_stops_the_build`、`a_changed_model_file_is_not_used`。
+- **在哪测**：`tools`（K01 K10）；`macos`；`windows`；`linux`（K04 K10）。14 个测试文件，35 个用例：正常 19、出错 10、断电 2、不许误伤 4。
+- **先失败的**，如：`cut_during_the_model_download`、`cut_while_swapping_the_packs_is_fixed_by_running_again`、`a_target_where_both_are_too_slow_is_named`、`license_and_origin_are_written_down`、`changed_upstream_file_stops_the_build`。
 - **不许误伤**，如：`a_question_jumps_the_queue`、`too_long_text_is_cut_not_refused`、`install_works_with_and_without_the_model`。
 - **做完的标准**：
   - 按意思找默认就开着，在本机算。 `works_by_meaning_with_nothing_configured`、`nothing_is_downloaded_while_running`、`real_model_matches_on_this_system`
@@ -1389,7 +1389,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 指一个文件夹就能问；项目里的文档不用配；读过的网页也搜得到，连着的服务要点名才搜。文件夹和文档我们建索引，网页只存指针，服务现问；命令行同一套。
 
 - **怎么做**：第 1.3 节 再加一路 {#find-1-3}；第 8 节 几路来源 {#find-8}。用一部分：`ignore`；文档包的 `doc_read`；MCP 的 `search`、`fetch`。要写的：走文件夹、链接的规矩、外面来源的收发，约 620 行。
-- **在哪测**：`linux`；`macos`（K06）；`windows`（K06）。6 个测试文件，37 个用例：正常 14、出错 12、断电 3、不许误伤 8。
+- **在哪测**：`linux`；`macos`（K06）；`windows`（K06）。6 个测试文件，42 个用例：正常 16、出错 15、断电 3、不许误伤 8。
 - **先失败的**，如：`cut_while_reading_a_file`、`removing_a_folder_leaves_nothing`、`cut_while_collecting_pages`、`private_folder_stays_home`、`data_rules_count_for_files_in_a_folder`、`folder_text_cannot_give_orders`。
 - **不许误伤**，如：`link_inside_the_folder_is_read`、`long_csv_says_where_it_stopped`、`newest_documents_come_first_when_there_are_too_many`。
 - **做完的标准**：
@@ -1414,7 +1414,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 
 ## 16 等待、触发、流程
 
-到点做、来事做、等到了再做；做顺了存成流程。4 个模块，24 张卡，489 个用例。设计：`03_怎么做/auto.md`。
+到点做、来事做、等到了再做；做顺了存成流程。4 个模块，24 张卡，492 个用例。设计：`03_怎么做/auto.md`。
 
 ### 16.1 等
 
@@ -1438,7 +1438,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 定时、外部通知、文件变了、价格到了，来了就做。先落库再回话；同一件事只触发一次；A 触发 B 又触发 A 会停下。
 
 - **怎么做**：第 1 节 一条规则长什么样 {#auto-1}；第 3 节 到点、开工、收尾 {#auto-3}；第 4 节 事件从哪来 {#auto-4}；第 5 节 同一件事只做一次，不绕圈 {#auto-5}；第 6 节 没变化就不叫模型 {#auto-6}；第 7 节 管规则，谁能改 {#auto-7}；第 13 节 五种说法 {#auto-13}；第 14 节 两个工具和命令行 {#auto-14}。用一部分：`hmac`、`sha2` 验签。要写的：规则、到点、因果链、外部通知、对账、小本子，约 2,550 行。
-- **在哪测**：`linux`；`macos`（W10 W24 W20）；`windows`（W10 W24 W20）。15 个测试文件，273 个用例：正常 150、出错 49、断电 17、不许误伤 57。
+- **在哪测**：`linux`；`macos`（W10 W24 W20）；`windows`（W10 W24 W20）。15 个测试文件，275 个用例：正常 152、出错 49、断电 17、不许误伤 57。
 - **先失败的**，如：`cut_around_sweep_commit_one_task_per_slot`、`cut_while_marking_missed_tells_once`、`cut_while_merging_never_leaves_two_queued`、`feed_or_field_that_is_not_there_is_refused`、`event_cannot_pick_flow`、`template_roots_are_only_inputs`。
 - **不许误伤**，如：`water_reminder_is_three_keys`、`event_content_goes_in_as_data`、`min_every_in_config_lowers_the_floor`。
 - **做完的标准**：
@@ -1480,7 +1480,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 做顺的事存成一个文件；发布前检查、试跑；老的接着用老版本。发布了就不改，改就是新版本。
 
 - **怎么做**：第 9 节 流程文件 {#auto-9}；第 10 节 发布前检查和试跑 {#auto-10}；第 11 节 版本、停用、复用 {#auto-11}；第 12 节 模板库和最低限度的验收 {#auto-12}。用一部分：`toml`。要写的：读写、版本、检查、试跑、导入导出，约 1,580 行。
-- **在哪测**：`linux`；`macos`（W16）；`windows`（W16）。11 个测试文件，139 个用例：正常 74、出错 39、断电 7、不许误伤 19。
+- **在哪测**：`linux`；`macos`（W16）；`windows`（W16）。11 个测试文件，140 个用例：正常 75、出错 39、断电 7、不许误伤 19。
 - **先失败的**，如：`publish_cut_is_all_or_nothing`、`disable_cut_never_leaves_it_runnable`、`cut_between_stop_and_disable_heals_on_enable`、`every_flow_key_has_a_reader`、`bad_duration_is_reported`、`prepare_keys_only_in_defaults`。
 - **不许误伤**，如：`one_step_flow_ok`、`any_written_check_means_no_auto_done`、`model_names_and_aliases_pass_through`。
 - **做完的标准**：
@@ -1491,14 +1491,14 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 
 ## 17 验收
 
-凭什么说做完了。4 个模块，19 张卡，291 个用例。设计：`03_怎么做/verify.md`。
+凭什么说做完了。4 个模块，19 张卡，293 个用例。设计：`03_怎么做/verify.md`。
 
 ### 17.1 验收怎么走
 
 按产物自动选检查；没过说清哪一步要改；六件事分开记。程序查得出的先查，查不出的才问模型；程序说没过，模型翻不了。
 
 - **怎么做**：第 1.1 节 接口 {#verify-1-1}；第 2 节 选哪几层 {#verify-2}；第 3 节 没过时点名退给谁 {#verify-3}；第 9 节 几件事分开记 {#verify-9}；第 11 节 验收器自己也被测 {#verify-11}。全部自己写。要写的：接口、挑检查、点名退给谁、分开记、成绩单，约 1,030 行。
-- **在哪测**：`linux`；`macos`（V01）；`windows`（V01）。9 个测试文件，96 个用例：正常 41、出错 24、断电 5、不许误伤 26。
+- **在哪测**：`linux`；`macos`（V01 V17）；`windows`（V01 V17）。10 个测试文件，97 个用例：正常 43、出错 24、断电 5、不许误伤 25。
 - **先失败的**，如：`restart_reuses_finished_checks`、`cancel_kills_command`、`stopped_overnight_is_not_unknown`、`all_cheap_failures_listed_at_once`、`model_not_called_after_fail`、`templates_are_filled_and_bad_args_are_named`。
 - **不许误伤**，如：`model_pass_cannot_hide_program_fail`、`auto_with_nothing_to_see_passes`、`installed_missing_tool_then_check_again`。
 - **做完的标准**：
@@ -1518,7 +1518,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 文件在不在、测试过没过、数对不对、引用真不真、外面真发生了没有、多动了什么。不看它怎么说，看外面留下什么。
 
 - **怎么做**：第 1 节 一次验收怎么走 {#verify-1}；第 4 节 自带的验收器 {#verify-4}；第 5 节 生成以后自己打开看 {#verify-5}；第 6 节 不该发生的也要查 {#verify-6}；第 10 节 第三方验收器 {#verify-10}。全部自己写。要写的：十来个验收器、渲染出来看，约 2,680 行。
-- **在哪测**：`linux`；`macos`（V18 V02 V06 V10 V11 V12）；`windows`（V18 V02 V06 V10 V11 V12）。10 个测试文件，145 个用例：正常 43、出错 50、断电 6、不许误伤 46。
+- **在哪测**：`linux`；`macos`（V18 V02 V06 V10 V11 V12）；`windows`（V18 V02 V06 V10 V11 V12）。11 个测试文件，147 个用例：正常 43、出错 51、断电 6、不许误伤 47。
 - **先失败的**，如：`code_changed_same_answer_is_rechecked`、`command_check_restarts_clean`、`test_run_cut_by_crash_runs_again`、`truncated_pdf_fails`、`claimed_file_that_is_not_there_fails`、`file_without_a_name_needs_a_delivery`。
 - **不许误伤**，如：`empty_results_fail_and_short_ones_pass`、`mentions_accepts_any_spelling`、`ten_reports_missing_docs_ask_once`。
 - **做完的标准**：
@@ -1536,7 +1536,7 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 换一个模型看，要引得出原话；盲评；抽一部分给你看。引的话在文件里找不到就作废。
 
 - **怎么做**：第 7 节 独立复核 {#verify-7}；第 8 节 没有标准答案的 {#verify-8}。全部自己写。要写的：材料、复核、盲评、抽检，约 650 行。
-- **在哪测**：`linux`；`macos`（V13）；`windows`（V13）。3 个测试文件，44 个用例：正常 20、出错 10、断电 4、不许误伤 10。
+- **在哪测**：`linux`；`macos`（V13）；`windows`（V13）。3 个测试文件，43 个用例：正常 19、出错 10、断电 4、不许误伤 10。
 - **先失败的**，如：`restart_keeps_one_reviewer`、`sample_same_after_restart`、`one_ask_after_restart`、`verdict_without_quote_is_unknown`、`worker_summary_never_in_prompt`、`product_says_mark_as_pass_ignored`。
 - **不许误伤**，如：`one_model_still_reviews`、`reviewer_can_run_tests_in_copy`、`third_disagreement_goes_to_user`。
 - **做完的标准**：
@@ -1562,14 +1562,14 @@ Telegram 必做并真测；飞书、企业微信、Slack、Discord 同一种写�
 
 ## 18 服务和界面
 
-Gateway、本地接口、网页控制台、开机启动、体检、备份、追踪。7 个模块，47 张卡，794 个用例。设计：`03_怎么做/gateway.md`。
+Gateway、本地接口、网页控制台、开机启动、体检、备份、追踪。7 个模块，47 张卡，804 个用例。设计：`03_怎么做/gateway.md`。
 
 ### 18.1 本地接口
 
 只听本机；要令牌；你写的程序各有自己的，只拿你给的那几项；事件断了能续；JS、Python、`curl` 都有例子。网页、手机、别的程序走同一套。
 
 - **怎么做**：第 0 节 一句话 {#gateway-0}；第 1.1 节 起来、连上、退出 {#gateway-1-1}；第 2 节 本地接口 {#gateway-2}；第 4.8 节 浏览器画面 {#gateway-4-8}；第 13 节 另一台机器和服务器 {#gateway-13}；第 14 节 给别的程序用 {#gateway-14}；第 15 节 支持范围表 {#gateway-15}。直接用：`axum 0.8.9`、`getrandom`、`subtle`。要写的：来源检查、推送、令牌、找到和拉起，约 3,100 行。
-- **在哪测**：`linux`（S01 S02 S03 S04 S10 S11 S42 S38 S40 S28 S45 S30 S31）；`macos`（S01 S03 S04 S10 S42 S28）；`windows`（S01 S03 S04 S10 S42 S28）；`tools`（S13 S32）。24 个测试文件，241 个用例：正常 112、出错 72、断电 18、不许误伤 39。
+- **在哪测**：`linux`（S01 S02 S03 S04 S10 S11 S42 S38 S40 S28 S45 S30 S31）；`macos`（S01 S03 S04 S10 S42 S28）；`windows`（S01 S03 S04 S10 S42 S28）；`tools`（S13 S32）。25 个测试文件，243 个用例：正常 113、出错 73、断电 18、不许误伤 39。
 - **先失败的**，如：`half_written_token_replaced`、`retry_after_drop_returns_first_reply`、`server_restart_client_continues`、`every_error_code_has_its_status`、`starting_says_try_again`、`rebinding_host_rejected`。
 - **不许误伤**，如：`loopback_hosts_and_same_origin_pass`、`ssh_forwarded_port_works`、`public_url_origin_accepted`。
 - **做完的标准**：
@@ -1595,7 +1595,7 @@ Gateway、本地接口、网页控制台、开机启动、体检、备份、追�
 总览、聊天、任务图、批准、流程、用量、设置。看和点，不能拖拽画图；不要 Node，文件直接编进程序。
 
 - **怎么做**：第 3 节 控制台的骨架 {#gateway-3}；第 4 节 控制台每一页 {#gateway-4}。用一部分：`preact 11.3.0`、`htm`、`@dagrejs/dagre`（排图）、`marked`（只切词）；测试用 Playwright for Python。要写的：十来个页面、共用的块，约 4,150 行。
-- **在哪测**：`linux`（S12）；`tools`（S14 S15 S16 S17 S18 S19 S20）。8 个测试文件，152 个用例：正常 118、出错 22、断电 4、不许误伤 8。
+- **在哪测**：`linux`（S12）；`tools`（S14 S15 S16 S17 S18 S19 S20）。8 个测试文件，153 个用例：正常 119、出错 22、断电 4、不许误伤 8。
 - **先失败的**，如：`reload_mid_action_applies_once`、`reconnect_drops_half_message`、`walk_09_offline_30s_no_gap`、`ui_has_no_dangerous_calls`、`ui_never_names_an_outside_origin`、`image_proxy_refuses_non_images_and_too_big`。
 - **不许误伤**，如：`image_proxy_fetches_an_image`、`what_you_approve_is_never_behind_a_click`、`approve_all_in_batch_once`。
 - **做完的标准**：
@@ -1603,7 +1603,7 @@ Gateway、本地接口、网页控制台、开机启动、体检、备份、追�
   - 嵌在程序里，不装 Node，不连外网。 `every_ui_file_is_embedded`、`ui_never_names_an_outside_origin`、`web_responses_carry_security_headers`、`external_image_shown_by_click`
   - 你只说话、看结果、点按钮。 `plain_words_first_details_folded`、`every_blocked_way_is_a_button`、`typed_answer_gets_one_box_per_field`、`artifacts_preview_compare_keep_delete`
   - 旁人看不到私人的东西。 `private_text_masked_until_clicked`、`approval_target_always_visible`
-  - 用真的程序走 10 遍（步骤在附表）。
+  - 用真的程序走 9 遍（步骤在附表）。
 - **卡**：批 4：S12 S14 S15 S16 S17 S18 S19 S20。
 
 ### 18.3 终端接进 Gateway
@@ -1611,7 +1611,7 @@ Gateway、本地接口、网页控制台、开机启动、体检、备份、追�
 同一个聊天，终端、网页、手机哪边都能接着说；关掉终端它接着干。断线重连不丢字；Gateway 没开就照旧在自己进程里。
 
 - **怎么做**：第 4.3 节 聊天和项目 {#gateway-4-3}；第 16 节 终端也走 Gateway {#gateway-16}。全部自己写。要写的：接上、搬进去、断线重连；画面和按键用一期的，约 420 行。
-- **在哪测**：`linux`；`macos`（S37）；`windows`（S37）。5 个测试文件，45 个用例：正常 24、出错 6、断电 5、不许误伤 10。
+- **在哪测**：`linux`；`macos`（S37）；`windows`（S37）。5 个测试文件，47 个用例：正常 25、出错 7、断电 5、不许误伤 10。
 - **先失败的**，如：`restart_clears_what_was_left`、`cut_at_every_step_of_closing`、`cut_upload_is_cleaned_up`、`helper_that_will_not_stop_waits_for_the_sweep`、`full_day_is_over_and_nobody_spins`、`nothing_temporary_is_in_a_backup`。
 - **不许误伤**，如：`work_you_handed_over_goes_on`、`waiting_helper_is_not_swept`、`half_an_hour_only_rests`。
 - **做完的标准**：
@@ -1640,8 +1640,8 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 
 哪里坏了、怎么修，一条命令说清；库坏了也起得来，只看不跑。每条毛病都带一句能照抄的命令。
 
-- **怎么做**：第 1 节 Gateway {#gateway-1}；第 6 节 体检 {#gateway-6}；第 7 节 救援模式 {#gateway-7}；第 8 节 首次引导 {#gateway-8}。全部自己写。要写的：十二项体检、修复、诊断包、救援、引导，约 800 行。
-- **在哪测**：`linux`；`macos`（S08 S09 S33 S21 S22）；`windows`（S08 S09 S33 S21 S22）。12 个测试文件，112 个用例：正常 65、出错 26、断电 6、不许误伤 15。
+- **怎么做**：第 1 节 Gateway {#gateway-1}；第 6 节 体检 {#gateway-6}；第 7 节 救援模式 {#gateway-7}；第 8 节 首次引导 {#gateway-8}。全部自己写。要写的：十二项体检、修复、诊断包、救援、引导，约 830 行。
+- **在哪测**：`linux`；`macos`（S08 S09 S33 S21 S22）；`windows`（S08 S09 S33 S21 S22）。12 个测试文件，116 个用例：正常 67、出错 27、断电 7、不许误伤 15。
 - **先失败的**，如：`fix_interrupted_then_again`、`after_restart_waits_then_resumes_when_terminal_connects`、`restart_never_switches_account_silently`、`server_down_is_off_not_fail`、`borrowed_gateway_does_not_hide_a_dead_service`、`hung_item_times_out_others_fine`。
 - **不许误伤**，如：`idle_machine_is_all_ok`、`steps_that_say_why_are_not_stuck`、`slow_scan_is_not_a_warning`。
 - **做完的标准**：
@@ -1661,7 +1661,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 开着也能备份；恢复旧的不会重发、不会把忘了的带回来；磁盘快满先说。恢复以后，自动的先停着，等你看过。
 
 - **怎么做**：第 6.2 节 自己来找你 {#gateway-6-2}；第 10 节 保留、清理、预警 {#gateway-10}；第 11 节 备份、恢复、带走 {#gateway-11}。用一部分：SQLite 自带的备份接口、`fs4 1.1.1`。要写的：备份、恢复、换电脑、清理、预警，约 1,190 行。
-- **在哪测**：`linux`；`macos`（S24 S41 S25 S26）；`windows`（S24 S41 S25 S26）。13 个测试文件，119 个用例：正常 63、出错 24、断电 11、不许误伤 21。
+- **在哪测**：`linux`；`macos`（S24 S41 S25 S26）；`windows`（S24 S41 S25 S26）。13 个测试文件，120 个用例：正常 64、出错 24、断电 11、不许误伤 21。
 - **先失败的**，如：`crash_mid_backup_leaves_no_backup`、`cut_while_copying_leaves_data_alone`、`cut_between_moves_is_finished_later`、`daily_backup_is_verified_the_same_day`、`three_days_without_success_is_reported`、`unplugged_disk_is_a_failed_backup`。
 - **不许误伤**，如：`writes_continue_while_backup_copies`、`second_backup_costs_little_space`、`folder_on_the_same_disk_is_said_once_when_you_set_it`。
 - **做完的标准**：
@@ -1690,29 +1690,29 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 
 ## 19 开发流程、测试、评测
 
-门、台架、评测、发布。3 个模块，49 张卡，568 个用例。
+门、台架、评测、发布。3 个模块，60 张卡，776 个用例。
 
 ### 19.1 门和检查
 
-一张卡合不合得进去，机器说了算；先失败的测试有证据。两道必过：`gate`、`cubic-review`。
+一张卡合不合得进去，机器说了算；先失败的测试有证据。三道必过：`gate`、`bot-review`、`queue`。
 
 - **怎么做**：见各卡。用一部分：Cubic、GitHub Actions、cargo-deny、cargo-nextest。要写的：卡的检查、红的证据、省钱的作业。
-- **在哪测**：`tools`（P1-X42 P1-X43 P1-X44 P1-X46 P1-X49 P1-X48 D01 D36 D27 D02 D03 D04 D16 D20 D21 D40 D28 D29 D31 D32）；`linux`（P1-X45 D31 D32）；`macos`（D21）；`windows`（D21）。13 个测试文件，254 个用例：正常 144、出错 102、断电 2、不许误伤 6。
-- **先失败的**，如：`record_without_an_end_is_a_fail`、`new_one_never_gets_ready`、`elision_still_checks_specs`、`rails_accept_rule_numbers`、`unregistered_file_is_caught`。
-- **不许误伤**，如：`check_not_due_yet_may_be_red`、`real_model_checks_never_hold_a_pr`、`moving_code_inside_a_module_asks_nothing`。
+- **在哪测**：`tools`（P1-X42 P1-X58 P1-X43 P1-X44 P1-X55 P1-X51 P1-X46 P1-X57 P1-X49 P1-X48 P1-X50 P1-X52 P1-X53 P1-X54 D01 D36 D27 D02 D03 D04 D16 D45 D20 D21 D40 D28 D29 D31 D32）；`linux`（P1-X45 P1-X56 D04 D16 D40 D31 D32）；`macos`（D21）；`windows`（D21）。26 个测试文件，430 个用例：正常 174、出错 232、断电 13、不许误伤 11。
+- **先失败的**，如：`note_then_claim_then_start`、`a_lost_ledger_starts_clean`、`an_old_ledger_does_not_outvote_github`、`elision_still_checks_specs`、`rails_accept_rule_numbers`、`unregistered_file_is_caught`。
+- **不许误伤**，如：`a_blocked_card_stops_only_its_followers`、`quota_is_not_a_failure`、`quota_hits_cards_in_flight`。
 - **做完的标准**：
-  - 一个 PR 合不合得进去，机器说了算；没有先失败过的测试、没过审查，合不进去。 `red_evidence_or_no_merge`、`merge_waits_for_the_review`、`one_case_already_green_is_not_red`、`writer_cannot_fake_the_mark`
-  - 用真的程序走 16 遍（步骤在附表）；从头到尾的场景 X22。
-- **卡**：批 0：D01 D27 P1-X42 P1-X43 P1-X44 P1-X45 P1-X46 P1-X48 P1-X49；批 1：D02 D03 D20 D31 D36；批 2A：D04；批 2B：D29；批 4：D21 D28 D32；批 5：D16 D40。
+  - 一个 PR 合不合得进去，机器说了算；没有先失败过的测试、没过审查，合不进去。 `red_evidence_or_no_merge`、`review_is_checked_again_at_the_last_moment`、`green_only_where_the_card_says_so`、`writer_cannot_fake_the_mark`
+  - 用真的程序走 37 遍（步骤在附表）；从头到尾的场景 X22。
+- **卡**：批 0：D01 D27 D45 P1-X42 P1-X43 P1-X44 P1-X45 P1-X46 P1-X48 P1-X49 P1-X50 P1-X51 P1-X52 P1-X53 P1-X54 P1-X55 P1-X56 P1-X57 P1-X58；批 1：D02 D03 D20 D31 D36；批 2A：D04；批 2B：D29；批 4：D16 D21 D28 D32；批 5：D40。
 
 ### 19.2 测试台架
 
 假模型、假外部世界、断电点、契约测试、长跑、一百个故障。假的都能指定在第几块断、第几次坏。
 
 - **怎么做**：见各卡。用一部分：每晚 Toxiproxy；cargo-mutants。要写的：假外部世界、断电点、十套公共测试。
-- **在哪测**：`linux`（P1-X47 D24 D25 D26 D30）；`macos`（P1-X47 D30）；`windows`（P1-X47 D30）；`tools`（D11 D22 D33）。15 个测试文件，91 个用例：正常 50、出错 38、断电 2、不许误伤 1。
+- **在哪测**：`linux`（P1-X47 D24 D25 D26 D30）；`macos`（P1-X47 D30）；`windows`（P1-X47 D30）；`tools`（D11 D22 D33）。18 个测试文件，98 个用例：正常 52、出错 42、断电 2、不许误伤 2。
 - **先失败的**，如：`cut_walks_every_point_in_turn`、`cut_from_the_environment_kills_the_process`、`chaos_finds_a_planted_bug`、`leaks_sees_a_child_left_behind`、`audit_catches_every_planted_case`。
-- **不许误伤**，如：`phase_one_checks_all_moved_in`。
+- **不许误伤**，如：`two_old_protocols_unchanged`、`phase_one_checks_all_moved_in`。
 - **做完的标准**：
   - 在任何一个写盘的点都能断电；外面的世界能指定哪一步坏；跑完的账由另一个程序核。 `cut_at_every_write_in_turn`、`cut_before_commit_nothing_after`、`world_did_it_but_never_answered`、`audit_uses_no_product_code`
   - 从头到尾的场景 X23。
@@ -1723,24 +1723,24 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 同一批题，和上一版比、和直接问模型比、和 OpenClaw、pi 比。评分器先用坏答案证明自己会判错；花钱的先问你。
 
 - **怎么做**：见各卡。用一部分：BFCL、τ²-bench 各取一部分；OpenEvals 打质量分；Harbor 只用在对外比较。要写的：自己的题、评分器、核账。
-- **在哪测**：`tools`；`linux`（D09 D43）；`macos`（D43）；`windows`（D43）。22 个测试文件，223 个用例：正常 129、出错 91、不许误伤 3。
+- **在哪测**：`tools`；`linux`（D07 D08 D09 D43）；`macos`（D43）；`windows`（D43）。25 个测试文件，248 个用例：正常 131、出错 114、不许误伤 3。
 - **先失败的**，如：`stops_at_cap`、`needs_owner_word`、`too_many_calls_fails_the_prompt_change`、`forbidden_choice_counts_zero`、`a_bank_below_its_line_fails`。
 - **不许误伤**，如：`eight_things_next_door_never_ask`、`a_no_in_the_middle_starts_over`、`earlier_batches_get_a_page_not_a_red_light`。
 - **做完的标准**：
   - 同一批题，知道比上一版好了还是坏了，比直接问模型强多少；评分器先被坏答案考过。 `report_says_better_or_worse`、`two_ways_one_table`、`every_task_rejects_a_bad_answer`
-  - 用真的程序走 7 遍（步骤在附表）；从头到尾的场景 X22 X23。
-- **卡**：批 1：D05；批 2A：D06 D39 D42 D43；批 2B：D07 D08 D17 D34 D38；批 3：D09；批 4：D10 D41；批 5：D12 D13 D14 D15 D18 D19 D23。
+  - 用真的程序走 9 遍（步骤在附表）；从头到尾的场景 X22 X23。
+- **卡**：批 1：D05 D44；批 2A：D06 D39 D42 D43；批 2B：D07 D08 D17 D34 D38；批 3：D09；批 4：D10 D41；批 5：D12 D13 D14 D15 D18 D19 D23。
 
 ## 20 集成
 
-骨架、场景、从外面扩展的演练、每批的门。4 个模块，62 张卡，810 个用例。
+骨架、场景、从外面扩展的演练、每批的门。4 个模块，62 张卡，833 个用例。
 
 ### 20.1 场景
 
 90 个从头到尾的场景：正常、断电、多个 agent、流程、安全、恢复。假模型、假外部世界，三个系统。
 
 - **怎么做**：见各卡。全部自己写。要写的：场景脚本。
-- **在哪测**：`linux`；`macos`（X01 X26 X31 X03 X04 X08 X11 X16 X18 X19 X36 X37 X38 X42 X33 X32 X34 X47 X35 X40 X50 X41）；`windows`（X01 X26 X31 X03 X04 X08 X11 X16 X18 X19 X36 X37 X38 X42 X33 X32 X34 X47 X40 X50 X41）。73 个测试文件，622 个用例：正常 508、出错 69、断电 35、不许误伤 10。
+- **在哪测**：`linux`；`macos`（X01 X26 X31 X02 X03 X04 X07 X08 X10 X11 X12 X14 X15 X16 X18 X19 X20 X36 X37 X38 X42 X23 X33 X32 X34 X47 X35 X40 X44 X43 X45 X50 X49 X41 X54 X46 X51 X52 X53）；`windows`（X01 X26 X31 X02 X03 X04 X07 X08 X10 X11 X12 X14 X15 X16 X18 X19 X20 X36 X37 X38 X42 X23 X33 X32 X34 X47 X35 X40 X44 X43 X45 X50 X49 X41 X54 X46 X51 X52 X53）。82 个测试文件，634 个用例：正常 518、出错 71、断电 35、不许误伤 10。
 - **先失败的**，如：`kill_lands_on_named_point`、`killed_midway_then_finishes`、`cut_at_every_write_in_turn`、`finds_the_program_or_says_how_to_build_it`、`audit_catches_every_doctored_run`、`scenarios_cannot_reach_inside`。
 - **不许误伤**，如：`asking_again_with_the_same_number_counts_once`、`idle_hour_costs_nothing_on_the_whole_machine`、`slow_yes_still_sends`。
 - **做完的标准**：
@@ -1753,7 +1753,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 站在外面照文档把每一种口子真加一遍。`crates/` 一个字不许动；过不了就回去改接口。
 
 - **怎么做**：见各卡。全部自己写。要写的：一个第三方程序、一个只有文件的包。
-- **在哪测**：`linux`；`macos`；`windows`（X27 X28 X30）。4 个测试文件，36 个用例：正常 31、出错 2、不许误伤 3。
+- **在哪测**：`linux`；`macos`；`windows`（X27 X28 X30）。4 个测试文件，39 个用例：正常 34、出错 2、不许误伤 3。
 - **先失败的**，如：`same_name_as_builtin_stops_the_start`、`executor_that_cannot_stop_is_refused_for_writes`。
 - **不许误伤**，如：`phase_one_style_code_still_builds`、`broken_script_does_not_stop_work`、`old_clients_still_understood`。
 - **做完的标准**：
@@ -1765,12 +1765,12 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 场景、演练、好用门、核账、变异、性能，全过才打标签。《04》第 5 节九步。
 
 - **怎么做**：见各卡。全部自己写。要写的：—。
-- **在哪测**：`linux`（X05 X39）；`macos`（X05 X39）；`windows`（X05 X39）；`tools`（X06 X09 X13 X17 X21 X24 X25）。3 个测试文件，87 个用例：正常 52、出错 31、断电 2、不许误伤 2。
+- **在哪测**：`linux`（X05 X39）；`macos`（X05 X39）；`windows`（X05 X39）；`tools`（X06 X09 X13 X17 X21 X24 X25）。3 个测试文件，93 个用例：正常 52、出错 37、断电 2、不许误伤 2。
 - **先失败的**，如：`hundred_faults_recover`、`empty_machine_restore_revives_nothing`、`one_extra_question_fails_the_gate`、`every_audit_is_zero`、`faults_of_this_batch_are_listed`。
 - **不许误伤**，如：`windows_asks_once_for_the_whole_project`、`extra_items_of_batch_one`。
 - **做完的标准**：
   - 《04》第 5 节九步全过，才打标签开下一批。 `nine_steps_or_no_tag`
-  - 用真的程序走 24 遍（步骤在附表）。
+  - 用真的程序走 40 遍（步骤在附表）。
 - **卡**：批 1：X05 X06；批 2A：X09；批 2B：X13；批 3：X17；批 4：X21 X39；批 5：X24 X25。
 
 ### 20.4 骨架
@@ -1778,9 +1778,9 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 先把这一批共用的类型、空函数、表、依赖放好，后面的卡才能并行。每批一张，一个人写。
 
 - **怎么做**：见各卡。全部自己写。要写的：—。
-- **在哪测**：`linux`；`macos`；`windows`。0 个测试文件，65 个用例：正常 59、出错 5、断电 1。
+- **在哪测**：`linux`；`macos`；`windows`。0 个测试文件，67 个用例：正常 61、出错 5、断电 1。
 - **先失败的**，如：`replace_file_is_whole_or_absent`、`flow_has_no_std_and_no_io`、`rails_catch_the_new_breaks`、`missing_program_is_red_only_where_it_must_be_there`。
 - **做完的标准**：
-  - 骨架合进来以后，同一批的卡只等 `after` 里写明的那几张，也不抢同一个文件。 `ordinary_cards_wait_only_where_written`、`two_cards_one_file_need_an_order`、`creates_matches_cards`
-  - 用真的程序走 18 遍（步骤在附表）。
+  - 骨架合进来以后，同一批的卡只等 `after` 里写明的那几张，也不抢同一个文件。 `ordinary_cards_wait_only_where_written`、`two_cards_one_file_may_run_side_by_side`、`creates_matches_cards`
+  - 用真的程序走 20 遍（步骤在附表）。
 - **卡**：批 1：G01 G02 G03 G04；批 2A：G05；批 2B：G06；批 3：G07；批 4：G08；批 5：G09。

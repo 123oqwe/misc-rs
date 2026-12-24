@@ -569,7 +569,23 @@
    "by": "P0-G05"
   },
   {
+   "glob": "docs/gates/*-log.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/gates/*-review-*.md",
+   "by": "P0-G05"
+  },
+  {
    "glob": ".claude/rules/pstack-models.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/workflows/queue.yml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/workflows/suite.yml",
    "by": "P0-G05"
   },
   {
@@ -581,15 +597,51 @@
    "by": "P0-G05"
   },
   {
+   "glob": ".github/workflows/warm.yml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": ".github/workflows/watch.yml",
+   "by": "P0-G05"
+  },
+  {
    "glob": "crates/agent-runtime/src/seam.rs",
    "by": "P0-G05"
   },
   {
-   "glob": "docs/prompts/lead.md",
+   "glob": "docs/gates/0-drill.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/gates/0-sessions.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/gates/README.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/accept.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/diagnose.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/duty.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/fix.md",
    "by": "P0-G05"
   },
   {
    "glob": "docs/prompts/outer.md",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "docs/prompts/replan.md",
    "by": "P0-G05"
   },
   {
@@ -605,11 +657,19 @@
    "by": "P0-G05"
   },
   {
+   "glob": "docs/tasks/protection.json",
+   "by": "P0-G05"
+  },
+  {
    "glob": "evals/audit.py",
    "by": "P0-G05"
   },
   {
    "glob": "evals/audit_cases/good.jsonl",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "install/dispatch.service",
    "by": "P0-G05"
   },
   {
@@ -625,7 +685,43 @@
    "by": "P0-G05"
   },
   {
+   "glob": "tools/accept.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/break_check.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/check_challenges.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/dispatch.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/dispatch.toml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/dispatch_io.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/drill.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/drill.py",
+   "by": "P0-G05"
+  },
+  {
    "glob": "tools/gate.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/old_ci_steps.json",
    "by": "P0-G05"
   },
   {
@@ -637,6 +733,10 @@
    "by": "P0-G05"
   },
   {
+   "glob": "tools/queue.py",
+   "by": "P0-G05"
+  },
+  {
    "glob": "tools/red_check.py",
    "by": "P0-G05"
   },
@@ -645,11 +745,79 @@
    "by": "P0-G05"
   },
   {
+   "glob": "tools/reviewers.toml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/shadow.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/suite.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/suite.toml",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/ci_real.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/data/ci_replay.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/data/one_red_each.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/data/reviews.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_accept.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_dispatch.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_dispatch_io.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_drill.py",
+   "by": "P0-G05"
+  },
+  {
    "glob": "tools/tests/test_outer.py",
    "by": "P0-G05"
   },
   {
    "glob": "tools/tests/test_pr.sh",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_proofs.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_queue.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/tests/test_sessions.py",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/trial/sessions.json",
+   "by": "P0-G05"
+  },
+  {
+   "glob": "tools/trial/sessions.sh",
    "by": "P0-G05"
   }
  ]

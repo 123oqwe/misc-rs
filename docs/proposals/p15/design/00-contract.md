@@ -31,7 +31,7 @@
 - **“当前配置”要说是哪个项目的**（第 10.1 节）：一个 Gateway 管好几个项目，各用各的。
 - 事务里拿得到配置，单条失败只退它自己写的（第 6.3 节）。
 - 会话开任务时，原因、上限、标签由我们填，不由它写；要的权限比它自己多，就变成一条待办（第 7 节）。
-- 第一版库只建第 1 批的表，后面每个版本一个迁移文件（第 6 节）。
+- 第一版库只建第 1 批的表，后面一张骨架一个迁移文件（第 6 节）。
 - 真跑程序的测试只放 `crates/agent-cli/tests/`（第 16 节）。
 
 **1.5 版（12-22 晚）改了什么**：六份“现成的能不能直接用”和两份反方都看完了（`接口裁决_五个方面.md` 第八部分）。约定里动的只有几处：
@@ -112,12 +112,12 @@
 | `agent-flow`（新，`no_std`） | 无，连内核也不依赖 | `serde`（加开 `rc`：状态里有 `Arc`）、`serde_json`（都是现有版本）；测试用 `proptest =1.12.0`，只开 `std`，不进发布程序 |
 | `agent-runtime` | kernel | 无 |
 | `agent-client`（新） | flow | 无（`reqwest`、`serde`、`tokio`、`sha2` 都是现有的） |
-| `agent-std` | runtime | `ignore =0.4.35`、`similar =3.3.0`、`htmd =0.8.1`、`rmcp`（落地那天满两周、不低于 3.17.0 的版本；不开默认功能；远程一定用它，本机也用它，但先过试验 T16，不过就本机照旧用一期自己的）、`landlock =0.4.8`（只在 Linux）、`getrandom =0.4.4`、`semver =1.0.28`（锁文件里已有）、`encoding_rs =0.8.44`（读 GBK 的网页）、`jiff =1.1.1`、`fs4 =1.1.1`（留第一份存档点以前看剩余空间，`act.md` P-80）；`reqwest` 加开 `multipart`（传音频和文件）；第 2A 批加 `zip`（只开 `deflate`，MIT）、`tar`、`flate2`（MIT 或 Apache-2.0，都取落地那天满两周的版本）：从网址装技能和包（`base.md` 9.6），和 `monty =1.7.0`（Rust 写的 Python 子集，脚本里叫工具用，`tools.md` T-114；MIT 加 Python-2.0.1，`deny.toml` 只给它一个开例外；先过试验 T17，不过就换 `rquickjs =0.15.0`），和 `rten =0.28.0`（在本机跑检索的小模型，`find.md` K-8；不开默认功能，只开 `onnx_format`，多 18 个包，全是 Rust；MIT 或 Apache-2.0；先过试验 T19） |
-| `agent-runner`（新） | flow、runtime、std、client | `rusqlite =0.44.0`（只开 `bundled`、`backup`）、`croner =5.1.0`（只开 `jiff`）、`jiff =1.1.1`、`hmac =0.13.0`、`fs4 =1.1.1`（同一版，也只用它查剩余空间）；`futures-util`、`ignore`、`subtle`、`base64`、`regex`（都已在依赖图里） |
-| `agent-gateway`（新） | runner | `axum =0.8.9`（只开 `http1`、`tokio`）、`getrandom`；第 4 批加 `tokio-tungstenite =0.30.0`（只开 `handshake`，四家聊天平台的长连接；加密走已有的 `tokio-rustls`）、`aws-lc-rs`（已在依赖图里，解企业微信的文件） |
-| `agent-cli` | std、flow、client、runner、gateway | `reedline =0.53.0`（对话的输入行；试验 T15 不过就留一期的读法）；`crossterm` 用它带进来的那一版，读密钥时关回显 |
+| `agent-std` | runtime | `ignore =0.4.35`、`similar =3.3.0`、`htmd =0.8.1`（先过试验 T6，不过就换 `legible`）、`rmcp`（落地那天满两周、不低于 3.17.0 的版本；不开默认功能；远程、本机都用它；本机那半先过试验 T16，它做不到的那几件在 `mcp/link.rs` 里自己写）、`landlock =0.4.8`（只在 Linux）、`getrandom =0.4.4`、`semver =1.0.28`（锁文件里已有）、`encoding_rs =0.8.44`（读 GBK 的网页）、`jiff =1.1.1`、`fs4 =1.1.1`（留第一份存档点以前看剩余空间，`act.md` P-80）；`reqwest` 加开 `multipart`（传音频和文件）；第 2A 批加 `zip`（只开 `deflate`，MIT）、`tar`、`flate2`（MIT 或 Apache-2.0，都取落地那天满两周的版本）：从网址装技能和包（`base.md` 9.6），和 `monty =1.7.0`（Rust 写的 Python 子集，脚本里叫工具用，`tools.md` T-114；MIT 加 Python-2.0.1，`deny.toml` 只给它一个开例外；先过试验 T17，不过就换 `rquickjs =0.15.0`），和 `rten =0.28.0`（在本机跑检索的小模型，`find.md` K-8；不开默认功能，只开 `onnx_format`，多 18 个包，全是 Rust；MIT 或 Apache-2.0；先过试验 T19） |
+| `agent-runner`（新） | flow、runtime、std、client | `rusqlite =0.44.0`（只开 `bundled`、`backup`；`testkit` 特性另开 `trace`，数语句用，不进发布程序）、`croner =5.1.0`（只开 `jiff`）、`jiff =1.1.1`、`hmac =0.13.0`、`fs4 =1.1.1`（同一版，也只用它查剩余空间）；`futures-util`、`ignore`、`subtle`、`base64`、`regex`（都已在依赖图里） |
+| `agent-gateway`（新） | runner | `axum =0.8.9`（只开 `http1`、`tokio`）、`getrandom`；第 4 批加 `tokio-tungstenite =0.30.0`（只开 `handshake`，四家聊天平台的长连接；加密走已有的 `tokio-rustls`）、`aws-lc-rs`（已在依赖图里，解企业微信的文件）；测试另用 `agent-client`（第 3 批起，设备的契约测试直接调它的 `node::run`） |
+| `agent-cli` | std、flow、client、runner、gateway | `crossterm`（读键、读密钥时关回显；自己的直接依赖，和选不选 `reedline` 无关）；`reedline =0.53.0`（对话的输入行；试验 T15 有一段不过就不加它，输入行用 `crossterm` 自己写）。选了 `reedline`，`crossterm` 就和它用同一版；没选，用试验里跑过的那一版；第 3 批加 `jiff`、`encoding_rs`、`getrandom`（上面几行里的同一版：当设备用时算那台的“昨天”、读 GBK、造令牌） |
 
-- 上面共 20 个新库。`base64`、`subtle`、`regex`、`sha2`、`nix`（特性 `process signal user fs resource term`；`term` 只有测试件开伪终端用；`resource` 只有 `agent-cli/src/os_limits.rs` 用，改能同时打开的文件数，`gateway.md` S-131）、`semver`、`futures-util` 已经在依赖图里，`crossterm` 跟着 `reedline` 进来，都改成直接依赖，不多带包。`landlock` 换掉了原来选的 `seccompiler`：拦本机 socket 会弄坏 Python 3.14 的多进程和 `tsx`（`box.md` 第 5 节）。`rustls` 也在批 1 骨架改成直接依赖，`agent-std` 的 `tokio` 同时开 `net`：“谨慎”档的出网代理（P15-E13）要听端口、看第一个包。出处和没选谁：`工作底稿/Rust选型/_裁决.md`。
+- 上面共 20 个新库；要先过试验的，用哪个、哪一版照决定 0032 的 `pick:` 那几行，和这张表不一样时，由加它的那张骨架卡一起改这张表。`base64`、`subtle`、`regex`、`sha2`、`nix`（特性 `process signal user fs resource term`，第 2A 批起再加 `sched mount`，只有 `agent-std/src/env/os_inside.rs` 用：帮手换进别的隔离间、在里面挂目录；`term` 只有测试件开伪终端用；`resource` 只有 `agent-cli/src/os_limits.rs` 用，改能同时打开的文件数，`gateway.md` S-131）、`semver`、`futures-util` 已经在依赖图里，都改成直接依赖，不多带包；`crossterm` 也写成直接依赖，选了 `reedline` 就不多带包。`landlock` 换掉了原来选的 `seccompiler`：拦本机 socket 会弄坏 Python 3.14 的多进程和 `tsx`（`box.md` 第 5 节）。`rustls` 也在批 1 骨架改成直接依赖，`agent-std` 的 `tokio` 同时开 `net`：“谨慎”档的出网代理（P15-E13）要听端口、看第一个包。出处和没选谁：`工作底稿/Rust选型/_裁决.md`。
 - 走 `sqlx` 的 SQLite 库（duroxide、apalis、fang 都是）眼下和 `rusqlite` 编不进同一个程序：两边都要链接 `sqlite3`，Cargo 只许有一份，而两边要的版本范围不重叠。这是读依赖声明得来的，试验 T1 里让 Cargo 真解一次。以后有人想加这类库，先看这一条（`工作底稿/框架能不能用/工作流和长任务.md` 3.8）。
 - `agent-flow` 不依赖内核。理由：它只认“这次尝试成功、失败、不明”，不认会话事件。二期、三期也能单独拿它用。
 - 每加一个库，按 ADR-0022 记：为什么要、多带几个包、不要它的话自己写多少行。上面这张表之外的，写进“要改约定”。每个模块用现成的哪一家、不用谁、怎么退，总表在 `11_现成的用哪些.md`。
@@ -166,7 +166,7 @@
 
 两条规矩：
 
-- 一个新文件只由一张卡建。别的卡要改它，写进自己的 `edits`：`plan.py` 保证同一个文件同一时间只有一张卡在动，晚一批的等早一批的。要对方加一个函数、一个字段，写进“要别人提供”，由对方的卡加。理由：两条并行的线同时动一个文件就会撞车，这是一期反复吃亏的地方。
+- 一个新文件只由一张卡建。别的卡要改它，写进自己的 `edits`。两张卡同时改一个文件不用排先后：各自只动自己那几个函数，合并队列在拼好的树上跑全套，真撞了行后一张退回来改；`plan.py next` 有得挑时会错开。要对方加一个函数、一个字段，写进“要别人提供”，由对方的卡加。理由：试排过，只为同一个文件排先后，工期多出三天多；一期两边改过同一个文件的合并有 32 次，真撞行的只有 2 次。
 - `agent-cli` 每组命令一个文件 `cmd/<名字>.rs`，对外只有一个函数。理由：十几个领域都要加命令，挤在一个文件里没法并行。
 
 ## 5 `agent-flow`：规则怎么分 {#00-5}
@@ -303,7 +303,7 @@ pub struct NodeState {
 | `expand` | 驱动器取到子流程的图 | `expanded` |
 | `start { path, attempt, gen, plan }` | 驱动器，已经过了预算、名额、资源三关 | `chosen`（为什么选它）、`started` |
 | `replan { path, attempt, plan }` | 驱动器：在跑的尝试换了模型或别的 | `chosen` |
-| `report { path, attempt, gen, round, outcome, spent, wrote }` | 执行器；`spent` 是这次尝试的总数，不是增量 | `reported { .., next }`；代或尝试对不上的记 `late`，不改状态 |
+| `report { path, attempt, gen, round, outcome, spent, wrote, back }` | 执行器；`spent` 是这次尝试的总数，不是增量；`back` 可省，是交上来还得改的那几行（`flow.md` F-38） | `reported { .., next }`；代或尝试对不上的记 `late`，不改状态 |
 | `judge { path, attempt, round, results }` | 验收 | `judged { .., next }` |
 | `open_wait` / `close_wait` | 等待模块 | `wait_opened` / `wait_closed` |
 | `pause` / `resume` / `cancel { scope, mode, why }`（`why` 是 `user` 或 `parent`，没写是 `user`） | 人、预算、总停 | `paused` / `resumed` / `cancel_asked` |
@@ -354,7 +354,7 @@ pub enum Todo {
 
 ## 6 运行器的数据库 {#00-6}
 
-一个文件 `~/.open-agent/runner.db`，一个写线程。建表语句的全文在 `runner.md` 2.2 节和 `ledger.md` 第 14 节，别的领域的表由各自文档写全，**每批的骨架卡只合这一批用得上的**：`v1.sql` 随 0.2.0（第 1 批），`v2.sql` 随 0.3.0（2A、2B），`v3.sql` 随 0.4.0（第 3 批），`v4.sql` 随 0.5.0（第 4 批）。没发布的文件还能改，发布过的一个字不动。
+一个文件 `~/.open-agent/runner.db`，一个写线程。建表语句的全文在 `runner.md` 2.2 节和 `ledger.md` 第 14 节，别的领域的表由各自文档写全，**一张骨架一个号，只放它管的那些卡用得上的**：`v1.sql` 随 0.2.0（第 1 批），`v2.sql`（2A）、`v3.sql`（2B）随 0.3.0，`v4.sql` 随 0.4.0（第 3 批），`v5.sql` 随 0.5.0（第 4 批）。合进 `main` 的一个字不动，没发布过的也一样；要加表、加列，加下一个号（`runner.md` R-8）。
 
 - 理由：先把后面几批的表建了，等真做到那批要改列，就得在用户的库上改；现在加一个空文件，不花什么。
 - 用例 `upgraded_schema_equals_fresh_schema`：一路升上来的库和新建的库，表、索引逐条相同。
@@ -425,7 +425,7 @@ impl Tx {
 }
 ```
 
-- **闭包里不许读写文件，不许调 `Apps::current()`**：全部写入排在这一个线程后面，一处慢全都慢。总停、停用名单、授权各有内存缓存，照常现问。
+- **闭包里不许读写文件，不许调 `Apps::current()`**：全部写入排在这一个线程后面，一处慢全都慢。只有一处例外：`project::of` 认 git 副本，要读 `<目录>/.git` 和它指到的 `commondir` 两个小文件（`memory.md` N-54），别的都不读。总停、停用名单、授权各有内存缓存，照常现问。
 - 一次处理多条的（到点的、挂接的），每条包一层 `scoped`：坏的那条 `tx.skipped(函数, 编号, 原因)`，跳过，不拖住别的。约束错算这条自己的错；只有库满、库坏、被别人接手才整个回滚。
 - `tx.app` 答 `None` = 这个项目还没装过：这条退回，写线程外面装好以后马上再走一轮。
 
@@ -631,10 +631,11 @@ pub enum ToolChoice { Auto, None, Named(String) }
 
 // ── 钩子和工具 ──
 pub struct HookCtx { /* 现有的 */, pub labels: Labels, pub view: Option<Arc<Vec<ModelMessage>>>,   // 只有调模型前那个钩子有；每条带着序号和是谁说的
+                     pub log: LogView,                                                     // 四个钩子都有；那一条自己带的标签（external、mark:）用 log.labels(序号) 取
                      pub emit: Emitter, pub model: ModelCaller, pub blobs: Blobs }
 //   ToolCtx 也多一个 model。ModelCaller 多一个 ask(OneShot)；在工具里、钩子里调的，用量自动记，不用再报
 //   ToolCtx、HookCtx 都多 home（最外面那个会话）和 via（从最外面那次调用起的编号）：按会话记的一律用 home 当键（base.md B-261）。RuntimeHandle 多一个 inside：在工具里面再开一个小会话（B-260）
-//   ToolCtx、AssembleCtx 都多一个 log: LogView，只读本会话已落盘的记录：range 给消息，records(owner, kind) 给某个工具、扩展写的 Custom（base.md B-175）
+//   ToolCtx、AssembleCtx、CompactCtx 也都多一个 log: LogView，只读本会话已落盘的记录：range 给消息，records(owner, kind) 给某个工具、扩展写的 Custom，labels(seq) 给那一条自己带的标签（base.md B-175）
 pub struct Injection { pub draft: InboundDraft, pub once: bool }              // once = 只加进这一次请求，日志里留一条 Custom，不进以后的历史
 //   before_model 改成返回 Vec<Injection>
 pub struct CallView { /* 现有的 */, pub spec: Arc<ToolSpec>, pub recheck: bool }                        // true = 批准过了、马上要跑，这一遍只认 Deny；扩展的 rechecks() 答真才会被再问一遍
@@ -659,6 +660,7 @@ pub struct EnvSpec { pub session: SessionId, pub root: PathBuf, pub ro: Vec<Path
 pub struct EnvWant {
     pub rw: Vec<PathBuf>,                     // 根目录以外还能写哪
     pub hide: Vec<PathBuf>,                   // 看不到哪：密钥目录、令牌文件
+    pub hide_why: BTreeMap<PathBuf, Blocked>, // hide 里哪几个不是“照配置藏的”、那句话怎么说（rule 和办法）；键和 hide 里的写法一样，没有的照平常说（box.md E-10）。由 plan 填
     pub hide_set: HideSet,                    // 默认藏哪一份：None（放手档不藏）| Normal（默认）| Strict（谨慎档多藏几处）
     pub net: Net,                             // Open（默认）| Only(Vec<String>) | Off
     pub limits: EnvLimits,                    // memory_mib disk_mib: Option<u64>，cpu_milli pids: Option<u32>；没写 = 不限
@@ -672,6 +674,7 @@ pub struct EnvWant {
     pub needs: Vec<String>,                   // 环境里要有的程序（python3、uv…）；缺了就说清缺什么。做不到的保护由 net、limits 自己报
     pub keys: Vec<KeyRoute>,                  // 哪个主机用哪把钥匙：真钥匙不进隔离，由外面的代理加上（box.md 第 9 节）
     pub owner: String,                        // 哪个任务的，清理残留时用
+    pub project: String, pub preset: String,  // 归哪个项目（副本写原来的目录）、开会话时的权限档，由 App::plan 填。没有隔离时，准备命令拿这两样去问（act.md P-154）
     pub read_only: bool,                      // 整个根只读：验收、只读调查用
     pub not_root: bool,                       // 自己是 root 时，隔离里换成普通用户（connect.md C-129）；别的时候不起作用
 }
@@ -737,7 +740,7 @@ impl Media {
 - 默认的向量不走这里：检索用随安装带的本机小模型（`find.md` 第 2 节），`embed` 只给 `[find] model` 点了名、用自己向量服务的人；重排也在这个文件（`find.md` K-33）。
 - 每样在 `models.toml` 里配一个条目：地址、模型名、密钥引用、单价。走兼容 OpenAI 的地址，所以云端服务和本机服务（Ollama、whisper.cpp 之类）都能接。没配就答“没配”，用到它的功能照实说缺什么。
 - 不进 `ModelProvider`。理由：那个接口是“流式对话”，四样都是“发一次、收一次”，硬塞进去两边都难看。
-- 花费和模型调用走同一条记账路。
+- 花费和模型调用走同一条记账路：用以前先 `Media::at(blobs, have, spent)`，说清字节从哪取、材料什么级别、花的钱交给谁（`route.md` 第 14 节）。
 
 ## 10 装配（归 `base`） {#00-10}
 
@@ -750,6 +753,7 @@ pub fn build(snap: Arc<Snapshot>, host: HostParts) -> Result<App, BuildError>;  
 impl App {
     pub fn digest(&self) -> &str;
     pub fn runtime(&self) -> &Runtime;
+    pub fn snap(&self) -> &Arc<Snapshot>;                                       // 手里这份快照：要读配置、包清单的工具从这里拿（tools.md 的 find_tool、fetch、search）
     pub fn act(&self) -> Arc<Act>;                                              // 权限、标记、存档点共用的那一份
     pub fn plan(&self, want: &SessionWant) -> Result<SessionPlan, PlanError>;   // 合并出每一项，并记下为什么是它
     pub fn probe_list(&self, want: &SessionWant) -> Vec<String>;                // 开会话以前探哪几种环境，不多探（base.md B-219）
@@ -757,7 +761,7 @@ impl App {
 /// 每个项目现在的那份，和还在用的几份旧的。热换在这里面
 impl Apps {
     pub fn new(home: &Path, host: HostParts) -> Apps;                              // 存着 host，每造一个 App 都用它从头登记一遍
-    pub fn current(&self, root: &Path) -> Arc<App>;                                // 看一眼文件，变了就重读；同一个项目一秒内不看第二次（两层的 config.toml、packs.lock 每次都看）
+    pub fn current(&self, root: &Path) -> Arc<App>;                                // 看一眼文件，变了就重读；同一个项目一秒内不看第二次（两层的 config.toml、packs.lock、缺着东西的技能每次都看）
     pub fn latest(&self, root: &Path) -> Option<Arc<App>>;                         // 只看内存，写线程里用
     pub fn reopen(&self, root: &Path, digest: &str) -> (Arc<App>, Option<String>); // 第二个是“读不回来，用了现在这份”那句话
     pub fn session(&self, id: &SessionId) -> Option<(Arc<App>, Session)>;          // 换过配置以后，开着的会话还找得到
@@ -896,7 +900,7 @@ pub struct Why { pub what: String, pub value: String, pub from: String, pub reas
 | `trusted/<项目哈希>/` | 你信任过的项目，那几段会跑程序、会放宽的设置认到哪一份（`base.md` B-273）；不备份 | B |
 | `stops.json` | 总停 | L |
 | `grants.toml`、`grants.used`、`approvals.jsonl` | 授权（还有认过的工具类别、每个项目认得的远端、收回的材料、备份里待确认的）；每条授权最近用在哪（不备份）；直接对话里批过什么。改写时加锁、先写临时文件再改名 | P |
-| `runner.db`、`artifacts/`、`work/`、`savepoints/`、`gateway.json`、`gateway.token`、`logins.json`、`logs/`、`boots.json`、`restoring.json`、`backups/auto/` | 运行时的数据 | R、L、E、P、S |
+| `runner.db`、`artifacts/`、`work/`（其中 `work/peers/` 是手机聊天自己那间，文件只有这一份，要备份，`connect.md` C-132）、`savepoints/`、`gateway.json`、`gateway.token`、`logins.json`、`logs/`、`boots.json`、`restoring.json`、`backups/auto/` | 运行时的数据 | R、L、E、P、S |
 
 **库里存路径**：数据目录下面的一律存相对的，进出只走 `Paths::{rel, abs}`；项目目录存绝对的，搬了用 `project edit --root`。理由：换了用户名、搬了家目录，库还能用。
 
@@ -995,7 +999,7 @@ pub struct Why { pub what: String, pub value: String, pub from: String, pub reas
 | `make_tool` | 写一个新工具（能叫已有的工具）、试跑、当场用 | T | runner |
 | `openagent` | 管 openagent 自己：看状态、接连接、改设置、备份、清理、管定时。就是第 7 节的命令，三档照旧 | R | runner |
 
-- 工具说明进固定开头，越多越贵。默认只带：`read write edit bash process grep find ls lookup fetch todo agent ask_user task memory timer find_tool view run_script`（`lookup`、`run_script` 从第 2A 批起；`run_script` 评测不过线，就改成有连接或网页包时才带），配好搜索的（或网页包开着的）再加 `search`；其余由角色、能力包或 `find_tool` 带进来。固定开头的 token 数写进测试，涨了要说明理由（一期约 1700–1800）；数法一律是字节数除以 4、向上取整，测试不联网；工具说明写短：说明不超过 150 token，连参数表不超过 350；`agent org task` 三个参数多，不超过 500。
+- 工具说明进固定开头，越多越贵。默认只带：`read write edit bash process grep find ls lookup fetch todo agent ask_user task memory timer find_tool view run_script`（`lookup`、`run_script` 从第 2A 批起；`run_script` 评测不过线，就改成有连接或网页包时才带），配好搜索的（或网页包开着的）再加 `search`；其余由角色、能力包或 `find_tool` 带进来。固定开头的 token 数写进测试，涨了要说明理由（一期约 1700–1800；第 4 批做完最多约 7900：正文和两段 655，新加的 15 样照上限 5550，老四样现在约 1500，另给它们这一期新加的参数留 200；照写好的几份说明估，实际约 6500。原来写的 3300 是错的：到第 2A 批就多 12 样，照它每样连参数表只剩 129 个）；数法一律是字节数除以 4、向上取整，测试不联网；工具说明写短：新加的，说明不超过 150 token，连参数表不超过 350（一期那四样 167 到 329，照旧）；`agent org task` 三个参数多，不超过 500。
 - 名字、参数一旦发布就不改，要改就加新的。理由：旧会话的日志里有旧名字。
 - runner 包里的工具都只经 `Control` 干活（第 7 节）。对话进程里的 `Control` 是走 HTTP 的那个，第一次用到时拉起 Gateway。
 - 一次性运行（`-p`）里，`agent` 默认一直等到做完。理由：跑完就退出，没有下一轮来收后台结果。
@@ -1064,7 +1068,7 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
 
 照 `12-errors.md` 的规矩：短、英文、不带密钥。写进自己文档的错误文字就是最终文字，测试按字比对。
 
-**话里点名的命令，发出去的这一版要能用。** 还没做的，先只说缺什么、怎么办；命令那半句由做这条命令的那张卡加上。这一版根本出不来的话（例如还没有岗位，提到岗位的那句）不用改，在 `every_command_we_suggest_works_in_this_version` 的表 `LATER` 里记一行：哪句、等哪张卡；那张卡合了还留着就红。这一条每批的门都跑（P15-X32），认的是上一级的清单：`openagent <对象> --help` 里要列着那个动作，只有一个词的看 `openagent --help`；给命令自己加 `--help` 认不出来，命令行库见了它就打帮助、退出码 0，没做的也一样。理由：照着敲只得到 `not built yet`，比不说还糟；只说一次的话，等命令做好，它已经用掉了。
+**话里点名的命令，发出去的这一版要能用。** 还没做的，先只说缺什么、怎么办；命令那半句由做这条命令的那张卡加上。这一版根本出不来的话（例如还没有岗位，提到岗位的那句）不用改：那条命令先登记着，敲了答 `not built yet: <卡号>`，`every_command_we_suggest_works_in_this_version` 看那张卡的批次比这个程序的版本晚，就放过；发到那一版还这样答就红。不手写放过的名单：名单会过期，删它又要改别的卡的文件。这一条每批的门都跑（P15-X32），先认上一级的清单：`openagent <对象> --help` 里要列着那个动作，只有一个词的看 `openagent --help`；给命令自己加 `--help` 认不出来，命令行库见了它就打帮助、退出码 0，没做的也一样。理由：照着敲只得到 `not built yet`，比不说还糟；只说一次的话，等命令做好，它已经用掉了。
 
 ## 15 谁提供什么 {#00-15}
 
@@ -1072,19 +1076,19 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
 
 | 归谁 | 函数 | 谁用 |
 |---|---|---|
-| B | `setup::{load, build, env_names, gc}`、`App::{plan, act, calls, pool, probe_list, off}`（最后一个：这样东西停用了没有，用之前问一句）、`Apps`、`agent_runtime::{hook_error, log_write_failed}`、`agent_runtime::os::replace_file`（整份换掉一个文件，第 16 节第 11 条）、`packs::{add, enable, on, ready, narrow, …}`（`on`：现在启用着哪些包；`ready`：没跑过的准备命令补跑；`narrow`：这个包的进程该收到多窄）、`plug::ask`（问别人的程序一句，`base.md` B-296）、`Snapshot`、`doctor::all_checks`、`sessions::{seen_at, expire, forget_typed}`（最后一个：把你打过的某几句从输入历史和会话目录里去掉）、`temp::{is_temp, left, wipe, sweep}`、`import::chats`、`sources::{of, seqs}`、`done::{of, line}`、`Vault::hide`、`store::lock_holder`（哪个进程占着这个会话） | 全部 |
+| B | `setup::{load, build, env_names, gc}`、`App::{plan, act, calls, pool, probe_list, off}`（最后一个：这样东西停用了没有，用之前问一句）、`Apps`、`agent_runtime::{hook_error, log_write_failed}`、`agent_runtime::os::replace_file`（整份换掉一个文件，第 16 节第 11 条）、`trust::{sum, follow}`（工具写了你点过头的项目配置，写以前取一份、写成以后交回去，`base.md` B-273）、`packs::get::download`（下一个文件并核 `sha256`，`base.md` B-242）、`packs::{add, enable, on, ready, narrow, …}`（`on`：现在启用着哪些包；`ready`：没跑过的准备命令补跑；`narrow`：这个包的进程该收到多窄）、`plug::ask`（问别人的程序一句，`base.md` B-296）、`Snapshot`、`doctor::all_checks`、`sessions::{seen_at, expire, forget_typed}`（最后一个：把你打过的某几句从输入历史和会话目录里去掉）、`temp::{is_temp, left, wipe, sweep}`、`import::chats`、`sources::{of, seqs}`、`done::{of, line}`、`Vault::hide`、`store::lock_holder`（哪个进程占着这个会话） | 全部 |
 | E | 三个环境 `local` `sandbox` `container`；`env::probe(&BoxConfig).await -> Vec<EnvReport>`、`env::missing(..)`、`env::socket_notes(&BoxConfig)`（放开了 docker 的提醒）、`env::sweep(&BoxConfig) -> Swept { waiting }`（清残留，靠锁判断谁还在用；`waiting` 是容器引擎没答话、没开的那句原因）；`env::ssh_agent(&BoxConfig) -> SshAgent { socket, locked }`；`env::autorun(&Path) -> bool`（是不是开机、开终端自己跑的文件）；`env::jobs_of(任务)`；`env::for_place(..)`（包的程序在哪起）；`env::hold(d, 包)`（它的进程在，锁就占着）；`env::veil`（隔离外起的服务，看不到藏起来的那份名单）；`env::reap::{add, remove, stop}(pgid)`、`env::reap::give_up(会话)`；`env::{keep_files, files}`（主程序把能同时打开的文件数提上去以后，命令照旧用原来的数）；`workspace::can_clone(&Path) -> bool`；`workspace::{open, merge, drop}`（副本；`open`、`merge` 都收 `&Act`、`&MakeEnv`：按存档点铺、合之前先留一点；git 在后一个造的环境里跑）；`net::guard::{client(rules), skew_ms, others_up}`（主程序自己上网用；这台机器的钟和对方差多少；别的外网主机还通不通） | B、P、R、T、C、S |
-| P | `grants::{check, add, revoke, list, scopes}`（`scopes`：这个会话对得上哪些范围，起网页包时传给它）；`labels::{of, join, mark, expect, fits, outside_this_round}`；`would(..)`（不执行，只说会怎样）；`preset::resolve(name, attended, have)`、`preset::first_usable(names, have)`（`env` 写了好几个时挑哪个）、`Preset::fits`；`save::{take, restore, list, diff, written, checkout, hold, at_start, outside_of, moved}`（`diff`：起点那份没了答 `None`，不答空表；`outside_of`：上一次尝试已经在外面跑过哪些命令；`moved`：项目搬了家，存档点跟着挪）；`actions::{describe, recorded, picked, answered, pick_label, paths, local_paths, command_class}`（按钮上的字只有 `pick_label` 这一处；`paths`：这次调用碰哪些本机路径；最后一个只看命令原文归类）；`need::{check, given}`（跑到一半要密钥）；扩展 `permissions` `actions` `labels`（没有叫 `grants` 的扩展，授权由 `permissions` 自己查） | B、R、S、V、M |
+| P | `grants::{check, add, revoke, list, scopes, withdrawn}`（`scopes`：这个会话对得上哪些范围，起网页包时传给它；`withdrawn`：收回了哪些材料，自己不解析 `grants.toml`）；`labels::{of, join, mark, expect, fits, level_of, outside_this_round}`（`level_of`：这个路径现在算哪一级）；`would(..)`（不执行，只说会怎样）；`preset::resolve(name, attended, have)`、`preset::first_usable(names, have)`（`env` 写了好几个时挑哪个）、`Preset::fits`；`save::{take, restore, list, diff, written, checkout, hold, at_start, outside_of, moved}`（`diff`：起点那份没了答 `None`，不答空表；`outside_of`：上一次尝试已经在外面跑过哪些命令；`moved`：项目搬了家，存档点跟着挪）；`actions::{describe, recorded, picked, answered, pick_label, paths, local_paths, command_class}`（按钮上的字只有 `pick_label` 这一处；`paths`：这次调用碰哪些本机路径；最后一个只看命令原文归类）；`need::{check, given}`（跑到一半要密钥）；扩展 `permissions` `actions` `labels`（没有叫 `grants` 的扩展，授权由 `permissions` 自己查） | B、R、S、V、M |
 | F | 第 5.1 节 | R、W、A、V、M |
 | R | `task::{create, detach, brief, reach, finish, in_use, trim, trim_loose, one_off, scrub, scrub_all, scrub_data, data_files, repin, rebase}`（`trim_loose`、`one_off`：不归哪个任务的旧事件、一次性的旧会话；`rebase`：项目目录搬了家）；`task::fork::{branch, branch_as}`（抄一段会话日志，不要库）；`chats::leave_out`（备份的那份里抹掉临时对话的字）；`session::aside`；`Tx::{apply, note, app, paths, rd, doors, watched, scoped, skipped}`；`events::page`；`requests::clean(tx, before_ms)`；`runner::core`（只开库）；`Extra`、`builtin`（第 8.2 节）；`Core`；`Control`；`Remote`；`runner::lock`；`Db::{backup_to, epoch}`；接口 `Executor` | 全部 runner 里的领域 |
 | L | `approve::{ask, answer, void, void_open, still_open, rebody, propose, carry_out, on_ended, take, untake, dropped, later_of, waived, by_text, server, shift, clock}`（`shift(tx, run, slept_ms)`：关机、暂停多久，待办的期限就推多久，`run` 空 = 全部；`rebody`：开着的那条补一段正文，编号不变；`clock`：最早还有哪个钟没走完；`by_text`：谁答的，用人话写；`server`：外部服务反过来问你，接到 C 的 `Wire`）；`budget::{open, reopen, share, hold, close, short, settle, left, carve, raises, estimate, ask_first, watch, say, thrift, reconcile, sweep, on_answer, one_call, one_shot, outside}`（`outside`：不属于任何任务的花费也进账；`ask_first`：开工前先给你看一眼；`watch`：花得比估的多一倍，说一声；`say`：钱紧时对会话说的那句）（运行器里问模型一次都走 `one_shot`，钱才记得上）；`approve::brief`、`action::{brief, look, intend, settle, find, of_step, since, under, preview, unattended, behind, halfway}`（`behind`：外面这一下是不是自己的任务做的；`halfway`：有没有动了手、还没准信的；`since`：天天重开的任务，这一回从几点起；`under`：凭这条授权、在这个任务里办过什么；`preview`：不真做，先看一眼）；`artifact::{put, get, list}`；`stop::{set, clear, active, since, catch_up}`（`since`：最近一次盖住它的停是几点；`catch_up`：开机把没补完的停和放开补完）。签名以 `ledger.md` 为准 | R、W、A、C、N、V、M、S |
-| M | `route::pick(..) -> Result<Picked, NoModel>`；`route::room(app, entry)`；`route::after_fail(..) -> Failed`（下一步由 flow 算）；`route::brief(..) -> Brief`（材料包）；`route::goal`、`route::ask_json`（按格式问模型一次，不合格再问一次）；`route::fallback::{next, may_switch, price_note, say}`（换备用，和给你看的那几句）；`calls::key_changed`（钥匙换了，因为它停着的都算清）；`way::choose`（先用什么方式做）；`way::near`、`goal::same`（这句话是不是已有的那条流程）；`planner::{plan, replan}`；`todo::open`；`record::{finish, kind, steps}`（`steps`：每一步用了谁、没选谁、花了多少；第 1 批先是空的）；`way::hint`（做过三次了，提一句存成流程；只在第 3 批说，M-38）；`way::alike`（同一种活做成过哪几次，M-172）；`agent_std::compact::note`（压缩完给人看的那句）；`attach::blocks`（附件变成请求里的内容块，对话、任务共用；存和取归 T）；`shape::system`（写新协议时拼系统提示）；`usage::{charged, basis}`（厂商报的实际花费；这笔钱是照表算的、厂商报的，还是不明）；`Media`（第 9.2 节）。签名以 `route.md` 为准 | R、W、A、V、N、T、L |
+| M | `route::pick(..) -> Result<Picked, NoModel>`；`route::room(app, entry)`；`route::after_fail(..) -> Failed`（下一步由 flow 算）；`route::brief(..) -> Brief`（材料包）；`route::goal`、`route::ask_json`（按格式问模型一次，不合格再问一次）；`route::fallback::{next, may_switch, retell, price_note, say, why_wait}`（换备用，和给你看的那几句；`retell` 照 `fallback_on` 把拒答、欠费改成能换的，问 `next` 以前先过它）；`calls::key_changed`（钥匙换了，因为它停着的都算清）；`way::{choose, decide}`（先用什么方式做；`decide` 多问一次你写的程序，R 用它）；`policy::ask`（调 `pick` 以前先问你写的程序，填进 `PickCtx.chosen`）；`goal::ruled_out`（“不许做”的回给你看的那句）；`way::near`、`goal::same`（这句话是不是已有的那条流程）；`planner::{plan, replan}`；`todo::open`；`record::{finish, kind, steps}`（`steps`：每一步用了谁、没选谁、花了多少；第 1 批先是空的）；`way::hint`（做过三次了，提一句存成流程；只在第 3 批说，M-38）；`way::alike`（同一种活做成过哪几次，M-172）；`agent_std::compact::note`（压缩完给人看的那句）；`attach::blocks`（附件变成请求里的内容块，对话、任务共用；存和取归 T）；`shape::system`（写新协议时拼系统提示）；`usage::{charged, basis}`（厂商报的实际花费；这笔钱是照表算的、厂商报的，还是不明）；`Media`（第 9.2 节）。签名以 `route.md` 为准 | R、W、A、V、N、T、L |
 | T | 工具表；五个官方包；`tools::make::{draft, trial, keep}`；`attach::{take, derive}`；`net::text::{Source, locate, sources}`；`browser::{classify, digest, changed, page}` | B、R、S、C、V、P、N |
 | C | `mcp::Pool`；`channel::tell(tx, Notice)`（写进待发表）；`notify::local(text)`（不开库的本机通知）；`connect::{pull, streams, advance, failed, forget, lookup, preview, version, receipt, undo, users, wire, account, saves_errors, known, on_answer, watch}`（`failed`：这次没拉成，记下为什么；`known`：配置里有没有这个连接，等登录的不算没有）；`channel::{send_all, receive_all, rebase, moved, name, hook, enabled, on_answer, press, said, not_right}`（`hook`：别的平台推到 `/hook/<渠道名>` 的先问它；`said`：聊天的一条回答好了，送回手机）；`node::{join, check, listed, line, cut}`（你的设备来配对、每次来先问让不让进、它报了哪几样、接上了和不在了、断干净）；外部执行器；`exec::handover::{collect, keep, prior, sheet}`（一次没做完的尝试留下什么，接手的怎么接） | B、R、W、L、P、N、S |
 | A | `agent::{find, gate, now, chain, bound, on_step, left, tidy, on_answer, on_ended, board, moved, roster, record, records}`（`roster`：给规划方看的名单，有谁、有什么；`now`：换了人的，现在是谁；`record`：一个岗位近来的成绩）；`message::{post, drain, ack, sweep, shift}` | R、L、W、C、S、M |
 | K | `find::{look, open, who, for_step, forget, line, replaced}`（`who`：这个会话能搜哪些，自动带记忆也问它；`forget`：收回、忘记时按出处删索引，答没确认的来源）；`agent_std::find::{terms, chunk, fuse, Embedder}`（切词、切段、合并名次、算向量，全仓库各一份）。签名以 `find.md` 为准 | B、N、T、M、P、A、V、C |
 | N | `memory::{recall, learn, forget, rules, used, settle, settling, sweep, on_ended, reapply, watch, echoes, missing_list}`；`project::{of, find, brief, resume, delta}`（`find`：名字、编号、目录写哪个都行，答编号和名字） | M、R、A、P、S、L |
-| W | `wait::{start, open, arrive, on_events, sweep, shift, view, watching, conns, check_on}`（`check_on`：步骤自己要等的，等不等得到；`shift` 同 `approve::shift`；`view` 第 1 批先是空的）；`trigger::{enabled, outside, pending, sweep, on_ended, add, accept, offer, heard, watch, clean, rebase, moved, reassign, chat_gone, full}`（`chat_gone`：临时对话关掉时它登记过的怎么办）；`flow_file::{parse, get, off, publish, publish_tested, missing, names}` | R、L、C、A、N、S |
+| W | `wait::{start, open, arrive, on_events, sweep, shift, view, watching, conns, check_on, outside}`（`check_on`：步骤自己要等的，等不等得到；`outside`：这一步等来的是不是外来的字；`shift` 同 `approve::shift`；`view` 第 1 批先是空的）；`trigger::{enabled, outside, pending, sweep, on_ended, add, accept, offer, heard, watch, clean, rebase, moved, reassign, chat_gone, full}`（`chat_gone`：临时对话关掉时它登记过的怎么办；同一处还有一个 `shut`，答这个连接的门为什么没开，签名在 P15-W09 的说明里）；`flow_file::{parse, get, off, enable, disable, publish, publish_tested, missing, names}` | R、L、C、A、N、S |
 | V | `verify::{load, check, names, for_kind, needs_model, ask_body, outcome, score, last, file_ok, on_deliver, touches_outside, builtin, to_review, overruled}`（`outcome`：给人看的一句结论，第 1 批先是空的；最后两个：你盖过它结论的记下来、挑几个请你抽看）；`artifact::{diff, render}`。签名以 `verify.md` 1.1 为准 | R、W、L、M、N、A、S |
 | S | `ops::{doctor, backup, clean, bundle, finish_restore}`；`trace::parts`；`gateway::here`（`task run --here` 时把自己写进 `gateway.json`）；HTTP | 命令行 |
 
@@ -1110,10 +1114,10 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
 
 1. 先写会失败的测试，在 CI 上跑“老源码 + 新测试”留下红的证据，再写实现（《06》第 5 节）。工具卡也一样。
 2. 每条拦截规则配两个测试：该拦的拦住了；**不该拦的照常能做**（卡片里写在 `benign`）。
-3. 不许用真实时间等待，不许用固定端口，不许连外网。平台专用的放 `os_*.rs`。新测试文件一律放 `crates/<包>/tests/<块>/`，一块一个测试程序，`main.rs` 的 `mod` 行由骨架写全（理由见《04》第 2 节）。
+3. 不许用真实时间等待，不许用固定端口，不许连外网。平台专用的放 `os_*.rs`。新测试文件一律放 `crates/<包>/tests/<块>/`，一块一个测试程序，`main.rs` 的 `mod` 行由骨架写全（`agent-cli` 的 `box` 这一个由 P15-E01 先建，骨架在它后面加；理由见《04》第 2 节）。
 4. 期望值由写卡的人给，不由写实现的模型给。
 5. 改了行为，把同类的写法全仓搜一遍，一次改完。
-6. 现有测试只允许补构造处多出来的字段，断言一行都不许动。要动断言的，单独说明。1.5 里前一批明说是临时的行为（`takes effect at the next attempt` 这种），由换掉它的那张卡把那个测试文件写进 `edits`，在 `notes` 里点名换哪一条、由哪一条接替。
+6. 现有测试只允许补构造处多出来的字段，断言一行都不许动。要动断言的，单独说明。1.5 里前一批明说是临时的行为（`takes effect at the next attempt` 这种），由换掉它的那张卡把那个测试文件写进 `edits`，在卡的 `replaces` 里点名换哪一条、由哪一条接替；一期的老断言也一样（名单在 `base.md` B-173）。没列的，一行 `assert` 都不许少、不许改。点名的测试调到的、同一个文件里不是测试的函数也许改；那个函数还被没点名的测试调到，就把那条也点名。外环检查一样：后面的批改了行为，前面批里已经到期的检查看的正是它，就把那个场景文件写进 `edits`、那一条写进 `replaces`，不然它的 PR 必红，另开一个只改测试的 PR 也必红。
 7. 会写数据库、会对外动手的卡，必须有断电用例；有限制的卡，必须有 `benign`。这两条由脚本查。
 8. **跑真程序的测试只能放在 `crates/agent-cli/tests/`**：别的包拿不到编好的 `openagent`。新建或改 `crates/agent-cli/src/` 的卡，`tests` 或 `edits` 里必须有一个这里的文件，把它加的每个子命令真跑一遍：参数读对、打印对、退出码对。用例的 `when` 写 `openagent …` 而测试不在这里的，指那条命令背后的函数：`cmd/*.rs` 只读参数、调一个函数、打印，不放逻辑。例外三处：`tests/consumer` 有自己的程序 `my_agent`；`tests/scenarios`、`tests/joint` 和 `tests/consumer` 里要用原装 `openagent` 的，自己找：先看 `OA_BIN`，没有就用 `target/debug/openagent`，都没有就停下，写 `build it first: cargo build -p agent-cli --features testkit`（`P15-X01` 的 `home.rs`；`tests/joint` 依赖 `tests/scenarios`，接缝里要起真程序、拨真程序的钟、断真程序的电，都用它）。CI 的 `linux` 作业一次编完：`cargo nextest run --workspace --all-targets --features agent-cli/testkit`；`agent-cli` 的 `testkit` 特性就是把四个包的同名特性打开，发布时不开。
 9. **要把别的领域的函数换成假的，只有一种换法。** 用例里写“换成假的”，都是指这个：
@@ -1130,12 +1134,12 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
    ```
 
    - 名字写错、参数对不上都编译不过。异步函数的假实现交回一个 `BoxFuture`，能停在闸门上。
-   - 换上的只在这一条测试里有效：测试用 `nextest` 跑，它 “runs each test in a separate process”（https://nexte.st/docs/design/why-process-per-test/ ），不会串到别的测试。
+   - 换上的只在这一条测试里有效：测试用 `nextest` 跑，它 “runs each test in a separate process”（https://nexte.st/docs/design/why-process-per-test/ ），不会串到别的测试。没有 `NEXTEST` 这个环境变量还去换、去点断点，当场 panic，写 `fakes need cargo nextest`：`cargo test` 把一个文件的用例挤在一个进程里，会悄悄串。
    - 哪些函数要这两行，由骨架卡铺空函数时一起写好，名单在骨架卡的 `notes` 里；后面填正文的卡不许删这两行。要多加一个，写进自己那张卡的 `notes`。
    - `parts.rs` 那几张表里的函数不用这个：测试给自己的 `Parts`，写哪几行就跑哪几行（`runner.md` R-207）。
    - 理由：没有它，一张卡要测“库忙的时候怎么办”，只能等对方那张卡先做完；给每个函数单开一个接口又太重。
    - 起真程序的测试换不了，那里用的都是真的。
-   - **真的接过没有，看记录，不看名单。** 别的模块会调的函数，正文第一行要么是上面的 `via!(…)`，要么是 `mark!("budget::close")`（不能换假的，只记一笔）；同步的再加一行 `#[cfg_attr(feature = "testkit", track_caller)]`。设了 `OA_SEAM_LOG=<目录>`，每条测试往自己的文件（`<NEXTEST_BINARY_ID>__<NEXTEST_TEST_NAME>.log`）里记，同样的只记一次：
+   - **真的接过没有，看记录，不看名单。** 别的模块会调的函数，正文第一行要么是上面的 `via!(…)`，要么是 `mark!("budget::close")`（不能换假的，只记一笔）；同步的再加一行 `#[cfg_attr(feature = "testkit", track_caller)]`。设了 `OA_SEAM_LOG=<目录>`，每条测试往自己的文件（`<NEXTEST_BINARY_ID>__<NEXTEST_TEST_NAME>.log`，里面的 `::`、`/` 换成 `.`：Windows 的文件名不许有）里记，同样的只记一次：
 
      ```
      fn budget::close real crates/agent-runner/src/db/end.rs:88
@@ -1146,6 +1150,16 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
      ```
 
      `want` 是测试点名要断在哪（`cut::at`、`OA_CUT`），真断在那儿再记一行 `cut`；`OA_CUT=#3` 那种挨个走的不记 `want`，走到头本来就碰不到。`stub` 是碰到了骨架放的空函数：正文写 `stub!("P15-R12")`，答 `not built yet: P15-R12`；要回空值的写 `stub!("P15-R12", 值)`，回那个值；都先记一笔。填正文的那张卡把它换掉，合了还留着的，`outer.py scan` 就红。外环靠这一行分清“还没轮到”和“坏了”（《06》4.1）。异步函数拿不到是谁调的，写 `?`。起出来的真程序也往同一个目录里记；`inject.py` 起的除外，它去掉这个变量：打没打中由它自己判，故意写错的断点不该算在这里。没开 `testkit` 时全是空的。骨架卡铺空函数时把头上这一两行一起写好。
+   - **`agent-flow`、`agent-client` 换一种记法。** 前一个不许有 `std`、不许写文件、只许依赖 `serde` `serde_json`；后一个不依赖运行时。上面那几个宏它们用不了，所以各放一份 `probe.rs`（`P1-X47` 写好的那一份，一字不差地抄过去，只用 `core`）：
+
+     ```rust
+     // 没开 testkit 特性时两个宏是空的。crate::PROBED 是这个包里别人会调的函数名，一次写全
+     hit!("next");                          // 填好的函数，正文第一行：数一下
+     stub!("P15-F03") / stub!("P15-F03", 空值)   // 空函数：另记住是哪张卡，答 not built yet: P15-F03，或者回那个空值
+     pub fn hits(name: &str) -> u32; pub fn last_stub() -> Option<(char, u32)>;
+     ```
+
+     它只数数，不写记录。记录由调它的那一层写：`agent-runner`、`agent-cli` 里写成 `seen!(flow::next(&graph, &state))`，宏在前后各读一次数。多了一次，记 `fn flow::next real <自己的文件:行>`；碰到空函数，再记一行 `stub P15-F03`；一次都没多，记 `fake`：没真走到，写记录的人说了不算。`seen!` 一次只放一个进去数，两个线程不会互相算错；没开 `testkit` 时它就是那次调用本身。
    - 一个模块调另一个模块，写成 `模块::函数(`，不把函数名单独 `use` 进来。这样 `tools/outer.py scan` 从源码就能算出谁调了谁，名单不用手写，也不会过期（《06》4.1）。
    - 理由：只看“这个函数有没有被真的跑过”会假绿：主人自己的用例就在调它；三家都用同一个函数，一家测过，另两家也跟着算过。要知道是**谁**调的。
 10. 断电不只在程序里模拟：第 1 批末另有四条用独立进程真做的（动手途中被杀、冻住再放开、两个进程同时抢、盘真的写满），见《04》第 7.3 节。
@@ -1160,7 +1174,7 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
     - 断在这四处以外的（删了一半、外面的命令跑到一半），测试把目录摆成那时的样子再重开，不另加点。
     - 理由：不用猜哪里会坏，挨个断一遍就知道。SQLite 自己就这么测：“Crash tests run in a loop. On each iteration of the loop, the point at which a snapshot is made is advanced until the SQLite operations being tested run to completion without ever hitting a snapshot.”（https://www.sqlite.org/testing.html ）
     - 它查不出“写了、没落盘”：进程死了，系统的缓存还在。这一种靠两样：落盘只有上面四处在做；发布门前在租的机器上不落盘硬重启（《04》第 7.3 节，`P15-D16`）。
-13. **真程序的钟也能拨：环境变量 `OA_CLOCK=<文件>`**，只在开了 `testkit` 特性时认。文件里一个数：现在的毫秒数。给了它，`Clock::now` 就读这个文件；凡是“等到几点”的等待（调度循环、触发、到期、看门狗、每分钟和每天的活）都经 `agent_runtime::seam::wait_until(&clock, ms)`：平时就是照常睡，给了 `OA_CLOCK` 就每 20 毫秒看一眼文件，到了就醒。网络超时、停机的 45 秒这类“等多久”照旧用真时间。每次睡下以前，它把这个进程里最早要醒的时刻写进 `<OA_CLOCK>.next`。两种拨法，由 `tests/scenarios/src/home.rs` 给：`walk(毫秒)` 一步走到 `.next` 写的那一刻，最多 60 秒，等程序看过再走下一步；`jump(毫秒)` 一下跳过去，程序会当成合过盖（`runner.md` R-93）。跨天的场景至少有一段用 `walk`：天天开着的机器和合过盖的机器走的是两条路。网页测试也用它（`gateway.md` S-43）。检索另有两个，也只在 `testkit` 里认：`OA_FIND_ONLY`（只按字、只按意思、去掉段落头，题集对照用）、`OA_SEARCH_MODEL`（模型放在哪个目录）。配置有一个，也只在 `testkit` 里认：`OA_DROP_KEY=<键>`，这个进程当它不认识这个键，拿来扮“比新版少一个键的旧版”（`gateway.md` S-174）。
+13. **真程序的钟也能拨：环境变量 `OA_CLOCK=<文件>`**，只在开了 `testkit` 特性时认。文件里一个数：现在的毫秒数。给了它，`Clock::now` 就读这个文件；凡是“等到几点”的等待（调度循环、触发、到期、看门狗、每分钟和每天的活）都经 `agent_runtime::seam::wait_until(&clock, ms)`：平时就是照常睡，给了 `OA_CLOCK` 就每 20 毫秒看一眼文件，到了就醒。网络超时、停机的 45 秒这类“等多久”照旧用真时间。每次睡下以前，它把这个进程里最早要醒的时刻写进 `<OA_CLOCK>.next`。两种拨法，由 `tests/scenarios/src/home.rs` 给：`walk(毫秒)` 一步走到 `.next` 写的那一刻，最多 60 秒，等程序看过再走下一步；`jump(毫秒)` 一下跳过去，程序会当成合过盖（`runner.md` R-93）。跨天的场景至少有一段用 `walk`：天天开着的机器和合过盖的机器走的是两条路。网页测试也用它（`gateway.md` S-43）。检索另有两个，也只在 `testkit` 里认：`OA_FIND_ONLY`（只按字、只按意思、去掉段落头，题集对照用；`cos` 是算线用的，只按意思、不过线）、`OA_SEARCH_MODEL`（模型放在哪个目录）。配置有一个，也只在 `testkit` 里认：`OA_DROP_KEY=<键>`，这个进程当它不认识这个键，拿来扮“比新版少一个键的旧版”（`gateway.md` S-174）。
     - **文件的时间也换算**：拿文件的修改、创建时间和任务时刻比的地方，都经 `agent_runtime::seam::file_ms(真的毫秒) -> u64`。平时原样交回；给了 `OA_CLOCK`，就看 `<OA_CLOCK>.log`：`walk`、`jump` 每写一次钟，先往里追加一行 `<真的毫秒> <拨到的毫秒>`，取真时刻不晚于这个文件的最后一行，交回拨到的那个数；比第一行还早的，早多少还早多少，旧文件还是旧的。钟是拨的，盘上的时间是真的，不换算，任务自己写的文件会被当成你改的，凡是“看文件”的场景都只能真等。
     - 理由：场景、网页测试起的都是真程序，进程里的 `FakeClock` 够不着；不给一个口子，每条“等一小时”的场景要么真等，要么写不出来。一步走固定的 5 秒不行：走一天要一万七千步，光等就近 6 分钟。
 
@@ -1181,8 +1195,18 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
     ```
 
     - 做不到的系统上它们答 `None` 或假：断言写成“有就比”，那条用例别的部分照样查。
+    - 从头跑到尾的用例要数“问了模型几次”，只数干活那个模型的，不数 `[roles]` 里小模型的：以后加一道自动检查，就会多问它一次，跟这条要证的事无关。
     - 整份只在某个系统上有意义的测试文件，才叫 `os_*.rs`。
     - 理由：批 1 逐张预演查出来的。三十来张卡的测试会在这一条上红，卡里又不许另建文件，写手只能停下来问。
+
+15. **放在 `PATH` 里、包里的假程序，写成哪种看谁叫它。** 正文是一份 Python 脚本，外面套一个同名的壳，参数原样转过去。Linux、macOS 上壳是 0755 的 `sh`。Windows 上：
+
+    | 谁叫它 | 壳 | 为什么 |
+    |---|---|---|
+    | `bash` 里敲名字（`command -v` 也算） | 没有扩展名，头一行是 `#!/bin/sh` | 那边是 Git Bash，不会替你补 `.cmd`：只放 `.cmd`，它绕过去叫到机器上真的那个，或者说没有这个命令 |
+    | 我们的程序直接起（`os::find_program`），Python 脚本起（先过 `shutil.which`） | `.cmd` | 照 `PATHEXT` 找到全路径再起，没有扩展名的起不来。Python 光写名字去起，Windows 只替它补 `.exe`，找不到 `.cmd`（https://docs.python.org/3/library/subprocess.html ） |
+    | 两头都叫得到，或者拿不准 | 两份都放 | 各认各的，不会串 |
+    | Node 起 | 真的 `.exe`，测试当场用 `rustc` 编一个十来行的，写法照 `P15-T32` | 从 18.20.2、20.12.2 起，不带 shell 起 `.bat`、`.cmd` 一律报 `EINVAL`（https://nodejs.org/en/blog/vulnerability/april-2024-security-releases-2 ） |
 
 ## 17 任务卡 {#00-17}
 
@@ -1191,24 +1215,30 @@ pub enum Way { Once, Session, Flow, Project, Forever, Edit { file: String, line:
 | 字段 | 写什么 |
 |---|---|
 | `stage` | 批次：`0` `1` `2A` `2B` `3` `4` `5` |
-| `kind` | 不写 = 普通卡；`tests` = 只补测试；`docs` = 只改文档 |
-| `edits` | 要改哪些**已有**文件（`owns` 只写新建的）。同时改一个文件的两张卡要排先后；只有 `agent-runner/src/parts.rs` 不用：每张卡只加自己那一行，`plan.py` 照旧不让两张同时在动，撞了照 `runner.md` R-205 的次序排 |
-| `how` | 施工单：`say` 做完多了什么，`use` 直接用哪些现成的，`change` 改哪些文件的哪个函数，`write` 新写哪些，`steps` 一步步怎么做、每步让哪几条用例变绿，`red` 第一条为什么先红，`job` 哪几条是作业级的。由那一批开工前的预演写出来（《06》第 9 节），脚本核：每条用例正好归一步，点名的文件在这张卡里，点名的老函数搜得到，用到的卡排在前面。和规则说法不一样时，以规则为准 |
-| `after` | 要等它合并才能开工的卡。许等的只有四种：改同一个文件；要对方真的状态机或事务；发布的门；要跑它那条命令。只要对方的类型，不等，骨架里有；能用 `seam!` 换假的，也不等，由外环检查证明以后接得上。下面的包不许等只有上面的包代码的卡：它用不到。要提前开工叠在没合的上面，由 `plan.py next` 自己算（《06》第 8 节），卡上不写 |
+| `kind` | 不写 = 普通卡；`tests` = 只补测试；`outer` = 写外环检查的正文；`gate` = 门卡；`docs` = 只改文档；`fix` = 阶段验收、主干红了多出来的修复卡，只等自己 `after` 里写的，不等骨架（它常常正挡着那张骨架） |
+| `edits` | 要改哪些**已有**文件（`owns` 只写新建的）。`fixtures` 写这张卡交哪些样本，写到目录：新样本放仓库根的 `tests/data/<领域>/`，不放 `crates/*/tests/data/`（那里归 `CODEOWNERS`，放一个就要 owner 点一次头，夜里会停）；合进 `main` 以后谁都不许改，要改的 PR 带 `golden-ok` 标签，那个标签要 owner 点头。两张卡改同一个文件，不排先后：各写各的，合以前在拼好的树上跑全套，真撞了行，后一张退回来改；`plan.py next` 只提醒错开。`agent-runner/src/parts.rs`、`tests/data/keys/*.toml` 每张卡只加自己那一行，撞了照 `runner.md` R-205 的次序排。只有一种要等：文件是别的卡新建的，骨架又没先放 |
+| `how` | 施工单：`say` 做完多了什么，`use` 直接用哪些现成的，`change` 改哪些文件的哪个函数，`write` 新写哪些，`steps` 一步步怎么做、每步让哪几条用例变绿，`red` 第一条为什么先红，`job` 哪几条是作业级的。由那一批开工前的预演写出来（《06》第 9 节），脚本核：每条用例正好归一步，点名的文件在这张卡里，点名的老函数搜得到，用到的卡排在前面。`use` 里写着 `"wait": false` 的，是还没合也能动手的：测试里它是假的，或者只照它的写法；真接上由外环查。和规则说法不一样时，以规则为准 |
+| `after` | 要等它合并才能合的卡。许等的只有四种：自己有一条用例会跑到对方的正文；要改的文件是对方新建的、骨架没放；要跑它那条命令；发布的门。只是都改同一个文件，不等；只要对方的类型，不等，骨架里有；能用 `seam!` 换假的，也不等，由外环检查证明以后接得上。下面的包不许等只有上面的包代码的卡：它用不到。前置没合也能先写，由 `plan.py next` 自己算（《06》第 8 节），卡上不写 |
+| `because` | 等一张卡是为了什么：`{"P15-B32": "run_tool_protocol 要它的 short_of"}`。施工单的 `use` 点了名的不用写；同一版里两处都没有，`plan.py check` 报错。全部卡 12-24 逐条判过一遍，说不出用例的都去掉了 |
 | `locks` | 不能并行的共用东西（库表结构、固定开头、`Cargo.toml`） |
 | `os` | 红的证据和 PR 上要在哪几个系统跑；不写 = Linux（Rust 测试在 PR 上另跑一遍 Windows，《04》第 2 节） |
-| `benign` | 不许误伤的用例 |
-| `evidence` | 合并前要附的证据：用真的程序走一遍什么。第 1 批排在 `P15-X26` 前面的卡，那时还没有能跑的命令：先不挡合并，`P15-X26` 合了以后由它的写手照各卡写的一次补齐，一张卡一段，贴进那个 PR |
+| `benign` | 不许误伤的用例。用例的 `kind` 写着 `benign` 的自动算在里面，另许多写几条 |
+| `evidence` | 合并前要附的证据：用真的程序走一遍什么。第 1 批排在 `P15-X26` 前面的卡，那时还没有能跑的命令：先不挡合并，`P15-X26` 合了以后由它的写手照各卡写的一次补齐，一张卡一段，贴进那个 PR。要真机、真账号、要花钱，而手上没有、没点头的，写 `not tested` 或 `not run`，记进支持范围表，不挡这张卡合并；明写着要它的门，照旧当没过。理由：缺的是一台机器，不是一段代码。有 `runs` 的由 `gate.py` 核，不靠贴表 |
+| `runs` | 只有试验卡写：要手动跑哪几次，一串 `<脚本>@<系统>[+<开关>]`，例如 `line@windows-2025`、`box@ubuntu-24.04+locked`。PR 正文里每个配一行 `trial: <脚本>@<系统>[+<开关>] <运行链接>`，`gate.py` 核：结论是成功，跑的是这个 PR 的提交，那以后脚本没再变，产物里该有的用例一条一行 `RESULT <用例名> ok`。理由：贴上来的表，看不出少跑了哪台、是不是改代码以前的那一遍 |
+| `freezes` | 只有编候选包的那张写 `true`：同一批里除了门卡和 `optional` 的，都要排在它前面，`plan.py check` 查。理由：包编好以后才合的，包里没有，发布说明却会写上 |
 | `covers` | 对应范围表的哪几条 |
-| 用例里的 `rule` | 这条用例证明设计里的哪几条规则，例如 `["E-12"]`。每条规则至少要有一个用例，脚本查；真没法测的写进 `_不测`，带理由，不超过一成 |
+| 用例里的 `rule` | 这条用例证明设计里的哪几条规则，例如 `["E-12"]`。每条规则至少要有一个用例，脚本查；真没法测的写进 `_不测`（仓库里是 `_p15-scope.json` 的 `untested`），带理由，不超过一成 |
 | 用例里的 `kind` | `ok` 正常、`err` 出错、`crash` 断电、`benign` 不许误伤 |
-| 用例里的 `expect: "pass"` | 这条在写实现之前就该是绿的（例如“老行为不变”），不算进“必须先红” |
+| 用例里的 `run` | 只在有 `runs` 的卡上写：这条看哪次手动运行。写脚本名（`line`），它的每一次都要有；写全（`box@ubuntu-24.04+locked`），只看那一次。不写的不看手动运行 |
+| 用例里的 `expect: "pass"` | 这条在写实现之前就该是绿的（例如“老行为不变”），不算进“必须先红”；写完以后由复核出补丁弄坏一次，机器跑，看它红（《06》5.6） |
+| 用例里的 `os` | 只在这几个系统上编、上跑，例如 `["macos"]`；卡的 `os` 要盖得住。不写就是卡上每个系统都要绿。外环检查登记里的 `on` 也是这个规矩（《06》4.1） |
+| 用例里的 `where` | 没有测试文件的卡必须写（写了 `run` 的除外）：到哪里找这条的结果。五种写法：`test:<文件>`，测试结果里这个文件的同名那条是绿的，没跳过；`self:<命令>`，`quick`、`tools` 作业每次都跑的一条命令（`tools/plan.py check`、`model/flow_model.py --selftest`），输出里有一行 `ok <用例名>`；`run:<工作流>/<作业>/<步骤>`，这条说的就是“这一步要过”，这个提交上那一步的结论是 `success`，跳过不算；`gate:<第几步>`，那一步的结果文件里这条是 `pass`；`batch:<批>`，真模型的题，批末在候选提交上才跑，到那一批的门的目录里找，没跑写 `not run`，PR 上单列一行、不挡。没有一张卡可以只看“作业是绿的” |
 
 - 编号 `P15-<字母><两位数>`，字母见第 4 节。阶段顺序 0、1、15、2、3。第 0 批沿用老编号 `P1-X…`，因为认识新编号的工具就是这一批做出来的。
 - 一张卡一件说得清的事：1–3 个源文件，实现一般不超过 300 行，5–30 个用例（超过 20 个多半能拆，同一个文件里的事除外）。
 - 一个新文件只归一张卡建；后面的卡要改它，写进 `edits`。
 - 扩展演练卡（P15-B29、X27–X30）的 `owns`、`edits` 里不许有 `crates/` 下的源码文件，脚本查。
-- 不用 `trunk: true` 跳过先红后绿；难的卡写 `tier: strong`，规矩一样。
+- 不用 `trunk: true` 跳过先红后绿；难的卡写 `tier: strong`，规矩一样。每张卡在 `docs/tasks/_p15-challenges.json` 里另有挑战，防止只对着样例写；`strong` 的至少另出一道（《06》5.7）。
 - 批次：`0` 工具和 CI；`1` 地基；`2A` 能力；`2B` 图、选择、团队、验收；`3` 自动化；`4` 记忆、服务、界面、渠道；`5` 收尾和总验收。每批先由一张骨架卡把接口、文件、测试资产建好，后面的并行。
 
 ## 18 每份设计怎么写 {#00-18}

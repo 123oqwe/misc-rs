@@ -11,6 +11,7 @@
 | `02_要做什么.md` | `docs/proposals/p15/02-scope.md` |
 | `02附_全部条目.md` | `docs/proposals/p15/02a-items.md` |
 | `04_怎么测.md` | `docs/proposals/p15/04-testing.md` |
+| `05附_开工前你要点的几下.md` | `docs/proposals/p15/owner-setup.md` |
 | `05_规划文档怎么改.md` | `docs/proposals/p15/05-docs-change.md` |
 | `06_执行流程.md` | `docs/proposals/p15/06-workflow.md` |
 | `06附_开工前预演.md` | `docs/proposals/p15/06a-rehearse.md` |
@@ -23,7 +24,10 @@
 | `11_现成的用哪些.md` | `docs/proposals/p15/11-build-or-reuse.md` |
 | `旧编号对照.json` | `docs/proposals/p15/old-ids.json` |
 | `19_追溯表.md` | `docs/proposals/p15/14-traceability.md` |
+| `20_开工前复核.md` | `docs/proposals/p15/review-2026-12-24.md` |
 | `工作底稿/查任务卡.py` | `docs/proposals/p15/check_cards.py` |
+| `工作底稿/演练开工.py` | `docs/proposals/p15/rehearse.py` |
+| `工作底稿/查挑战.py` | `docs/proposals/p15/check_challenges.py` |
 | `07_任务卡/blocks.json` | `docs/proposals/p15/blocks.json` |
 | `08_原型/00_怎么看.md` | `docs/proposals/p15/prototype/00-readme.md` |
 | `08_原型/命令行.md` | `docs/proposals/p15/prototype/cli.md` |
@@ -65,7 +69,7 @@
 | `五层/4_工程要求.html` | `docs/proposals/p15/02a-items.md` |
 | `五层/5_验收与评测.html` | `docs/proposals/p15/04-testing.md` |
 | `15_分块_依赖_外环检查.html` | `docs/proposals/p15/blocks.json` |
-| `07_任务卡/phase15/` | `docs/tasks/_p15-*.json`，开到哪一批去掉哪一批的下划线 |
+| `07_任务卡/phase15/` | `docs/tasks/_p15-*.json`，`P1-X44` 起一次去掉下划线 |
 | `工作底稿/业界资料/` | `docs/03-adr/evidence/p15/` |
 
 《12》《13》《16》《17》《18》是给人看的网页，不进仓库：它们的内容都在卡、范围表和 `blocks.json` 里。

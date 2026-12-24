@@ -1,140 +1,77 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "3",
  "area": "tools",
  "tasks": [
-  {
-   "id": "P15-T37",
+  {"id": "P15-T37",
    "title": "流程当工具、别的语言的脚本也能叫工具",
    "stage": "3",
    "tier": "normal",
    "size": "M",
    "what": "T-122 的 `flow:` 和 `run` 加 `uses`",
-   "owns": [
-    "crates/agent-std/src/script/process.rs"
-   ],
-   "edits": [
-    "crates/agent-std/src/script/named.rs",
-    "crates/agent-std/src/setup/packs/run.rs",
-    "crates/agent-runner/src/tools/flow.rs"
-   ],
-   "tests": [
-    "crates/agent-std/tests/tools/packs_run_calls.rs",
-    "crates/agent-runner/tests/tools/flow_as_tool.rs"
-   ],
-   "after": [
-    "P15-A04",
-    "P15-T35",
-    "P15-W17",
-    "P15-W18"
-   ],
-   "covers": [
-    "PAK-08"
-   ],
-   "read": [
-    "tools-14-2",
-    "tools-14-1",
-    "auto-11"
-   ],
+   "owns": ["crates/agent-std/src/script/process.rs"],
+   "edits": ["crates/agent-std/src/script/named.rs", "crates/agent-std/src/setup/packs/run.rs", "crates/agent-runner/src/tools/flow.rs"],
+   "tests": ["crates/agent-std/tests/tools/packs_run_calls.rs", "crates/agent-runner/tests/tools/flow_as_tool.rs"],
+   "after": ["P15-T35", "P15-W17", "P15-W18"],
+   "covers": ["PAK-08"],
+   "read": ["tools-14-2", "tools-14-1", "auto-11"],
    "cases": [
-    {
-     "name": "published_flow_is_called_like_a_tool",
-     "kind": "ok",
-     "rule": [
-      "T-122"
-     ],
+    {"name": "published_flow_is_called_like_a_tool", "kind": "ok", "rule": ["T-122"],
      "given": "发布过的流程 `triage`，两步；包的清单 `from = \"flow:triage\"`",
      "when": "对话里叫 `triage {\"repo\": \"acme/app\"}`",
-     "then": "开了一个任务，做完以后结果就是流程的输出；进度看得到；父会话的日志里有任务编号"
-    },
-    {
-     "name": "flow_that_waits_for_you_keeps_its_own_way",
-     "kind": "ok",
-     "rule": [
-      "T-122"
-     ],
+     "then": "开了一个任务，做完以后结果就是流程的输出；进度看得到；父会话的日志里有任务编号"},
+    {"name": "flow_that_waits_for_you_keeps_its_own_way", "kind": "ok", "rule": ["T-122"],
      "given": "流程里有一步要你点头",
      "when": "叫它；你在待办里点",
-     "then": "待办照流程原来的样子，只有一条；点了以后工具拿到结果"
-    },
-    {
-     "name": "unpublished_flow_is_refused",
-     "kind": "err",
-     "rule": [
-      "T-122"
-     ],
+     "then": "待办照流程原来的样子，只有一条；点了以后工具拿到结果"},
+    {"name": "unpublished_flow_is_refused", "kind": "err", "rule": ["T-122"],
      "given": "`from = \"flow:draft\"`，只有草稿",
      "when": "叫它",
-     "then": "说清没有发布、怎么发布；没有开任务"
-    },
-    {
-     "name": "outside_program_calls_back_through_the_gate",
-     "kind": "err",
-     "rule": [
-      "T-122",
-      "T-121"
-     ],
+     "then": "说清没有发布、怎么发布；没有开任务"},
+    {"name": "outside_program_calls_back_through_the_gate", "kind": "err", "rule": ["T-122", "T-121"],
      "given": "一个别的语言写的包工具，`run` 加 `uses = [\"bash\"]`；你的钩子脚本拒绝 `rm`",
      "when": "它按一行一个 JSON 先后要 `ls`、`rm`",
-     "then": "`ls` 的结果回到它手里；`rm` 被拒，它收到那句话；两次都在父会话的日志里"
-    },
-    {
-     "name": "outside_program_cannot_leave_its_list",
-     "kind": "err",
-     "rule": [
-      "T-118",
-      "T-122"
-     ],
+     "then": "`ls` 的结果回到它手里；`rm` 被拒，它收到那句话；两次都在父会话的日志里"},
+    {"name": "outside_program_cannot_leave_its_list", "kind": "err", "rule": ["T-118", "T-122"],
      "given": "同一个程序要 `mail__send`，不在 `uses` 里",
      "when": "跑",
-     "then": "和内置脚本同一句 `blocked: …`；邮件服务收到 0 封"
-    },
-    {
-     "name": "bad_line_from_the_program_ends_it",
-     "kind": "err",
-     "rule": [
-      "T-122"
-     ],
+     "then": "和内置脚本同一句 `blocked: …`；邮件服务收到 0 封"},
+    {"name": "bad_line_from_the_program_ends_it", "kind": "err", "rule": ["T-122"],
      "given": "它打出一行不是 JSON 的字；另一次写了 5 MiB 一行",
      "when": "跑",
-     "then": "都报读不懂，带前 200 字；进程收掉了"
-    },
-    {
-     "name": "killed_program_starts_over",
-     "kind": "crash",
-     "rule": [
-      "T-122"
-     ],
-     "given": "它做完 2 次、第 3 次时主程序被杀",
+     "then": "都报读不懂，带前 200 字；进程收掉了"},
+    {"name": "killed_program_starts_over", "kind": "crash", "rule": ["T-122"],
+     "given": "它做完 2 次（第 2 次是给 `bob` 发信，做成了）、第 3 次时主程序被杀；测试自己的守卫叫 `runner`，对再来的同一封信答 `Deny`、留一条 `done_before`",
      "when": "重开，再叫一次",
-     "then": "说清上次做到第 2 次、有没有不明的；从头来，里面已经发过的信照账本拦下"
-    },
-    {
-     "name": "plain_run_tool_is_unchanged",
-     "kind": "benign",
-     "rule": [
-      "T-122"
-     ],
-     "given": "没写 `uses` 的 `run` 工具",
-     "when": "跑一期和批 1 的用例",
-     "then": "标准输入、输出和以前一样"
-    }
-   ],
+     "then": "说清上次做到第 2 次、有没有不明的；从头来，第 1 次重做，那封信没有再发，程序拿到的是当初的结果；邮件服务一共 1 封"},
+    {"name": "plain_run_tool_is_unchanged", "kind": "benign", "rule": ["T-122"], "expect": "pass",
+     "given": "没写 `uses` 的 `run` 工具，脚本把收到的标准输入原样写进文件，打印 `{\"a\":1}`",
+     "when": "叫它 `{\"x\":\"你好\"}`",
+     "then": "文件里正好是参数那个 JSON，没有多一行 `start`；结果就是 `{\"a\":1}`；父会话的日志里没有 `script_call`"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test tools packs_run_calls:: && cargo nextest run -p agent-runner --features testkit --test tools flow_as_tool::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test tools packs_run_calls:: && cargo nextest run -p agent-runner --features testkit --test tools flow_as_tool::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "plain_run_tool_is_unchanged"
-   ],
-   "evidence": [
-    "用 Go 或 Node 写一个 30 行的包工具，回头叫 `fetch`，贴出代码和日志"
-   ],
-   "notes": "`flow:` 走现成的 `flow run`，不写库。进程的输入输出就是 `wire.rs` 那套，多一种 `Engine`。 `tools/flow.rs` 由 P15-W18 建，这张接着改。"
-  }
- ]
-}
+   "os": ["linux", "macos", "windows"],
+   "benign": ["plain_run_tool_is_unchanged"],
+   "evidence": ["用 Go 或 Node 写一个 30 行的包工具，回头叫 `fetch`，贴出代码和日志"],
+   "notes": "`flow:` 走现成的 `flow run`，不写库。进程的输入输出就是 `wire.rs` 那套，多一种 `Engine`。 `tools/flow.rs` 由 P15-W18 建，这张接着改。 `flow:` 的工具用 `Tool::forward` 换成 `flow` 工具的 `run`（多一个 `wait`，等它做完），所以批准、记账都是那边的，`agent-std` 不用认识流程。 别的语言的程序用 `node` 写，CI 三个系统都有。 账本在 `agent-runner`，这里用测试自己的守卫顶替，写法同 P15-T34。 `plain_run_tool_is_unchanged` 一上来就绿：老用法本来就对；弄坏的办法是给每个 `run` 都先发 `start` 那一行。",
+   "how": {"say": "发布过的流程能当一个工具叫；用别的语言写的包工具，也能回头叫已有的工具，一样过批准。",
+    "use": [
+     {"card": "P15-W18", "name": "flow", "for": "`run` 已经会开任务，`flow:` 的工具转给它"},
+     {"card": "P15-T34", "name": "drive", "for": "叫工具的唯一口子，这里只多一种 `Engine`"},
+     {"card": "P15-T33", "name": "wire", "for": "一行一个 JSON 的读写、长度上限现成"},
+     {"card": "P15-T35", "name": "uses", "for": "能叫哪些、拦名单外的那句话"},
+     {"card": "P15-E27", "name": "for_place", "for": "包的进程在哪起、怎么收"}],
+    "change": [
+     {"file": "crates/agent-std/src/script/named.rs", "at": "+flow:", "to": "`from = \"flow:<名>\"` 的工具：`forward` 换成 `flow` 的 `run`，带上 `wait`"},
+     {"file": "crates/agent-std/src/setup/packs/run.rs", "at": "+uses", "to": "`run` 写了 `uses` 的走 `drive`，没写的一行不动"},
+     {"file": "crates/agent-runner/src/tools/flow.rs", "at": "+wait", "to": "`run` 带 `wait` 的等到任务停下，结果就是流程的输出；等的时候报进度"}],
+    "write": [
+     {"file": "crates/agent-std/src/script/process.rs", "what": "把包的进程包成一种 `Engine`：送 `start`、收 `calls`、还 `results`，坏一行就收掉，约 170 行"}],
+    "steps": [
+     {"do": "`process.rs`：起包的命令，标准输入送 `start`，每收到一行 `calls` 交给 `drive`，结果写回去，直到 `done`。`run.rs` 只在写了 `uses` 时走这条路；名单外的回和内置脚本一样的那句", "green": ["outside_program_calls_back_through_the_gate", "outside_program_cannot_leave_its_list"]},
+     {"do": "读不懂的一行、超过 4 MiB 的一行，`process.rs` 当场停：整组收掉进程，错误里带前 200 个字", "green": ["bad_line_from_the_program_ends_it"]},
+     {"do": "进程没法接着跑：重开以后 `process.rs` 从父会话的 `script_call` 数出上次做到第几次、有没有不明的，写在结果开头，从头再来；做过的信由守卫认出来，`drive` 给回当初的结果", "green": ["killed_program_starts_over"]},
+     {"do": "`named.rs` 的 `flow:`：参数原样当流程的输入，`forward` 到 `flow`。`tools/flow.rs` 的 `wait` 等到任务停稳再回，停在你点头上就一直等；没发布的不开任务，说清怎么发布", "green": ["published_flow_is_called_like_a_tool", "flow_that_waits_for_you_keeps_its_own_way", "unpublished_flow_is_refused"]}],
+    "red": "`outside_program_calls_back_through_the_gate` 先红：现在的 `run` 工具只送一次参数，程序打出来的 `calls` 被当成结果。"},
+   "because": {"P15-W17": "published_flow_is_called_like_a_tool、flow_that_waits_for_you_keeps_its_own_way：flow 工具的 run 转成 flow run 命令，正文在 W17 的 flow_file/cmd.rs"}}
+ ]}

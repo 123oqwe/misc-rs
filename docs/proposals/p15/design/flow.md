@@ -175,7 +175,7 @@ pub fn fill(decl: &BTreeMap<String, Json>, given: Json) -> Result<Json, Vec<Prob
 
 **为什么**：只取值、不算，图才能在跑之前查完。没选现成的模板和表达式库：只用得到一点点，却要跟着处理爆栈（<https://github.com/mitsuhiko/minijinja/issues/1075>）和 panic（<https://github.com/cel-rust/cel-rust/issues/473>）。没选 `jsonschema`：多带 35 个包，默认还会联网取引用。
 
-**现有代码**：没有。**套用还是自己写**：`value.rs` 约 220 行，`schema.rs` 约 220 行（估计）。测试数据用 JSON Schema 官方测试集里对应这些关键字的样例（MIT，<https://github.com/json-schema-org/JSON-Schema-Test-Suite>），骨架卡放进 `tests/data/json_schema/`，在 `THIRD_PARTY.md` 登记。
+**现有代码**：没有。**套用还是自己写**：`value.rs` 约 220 行，`schema.rs` 约 220 行（估计）。测试数据用 JSON Schema 官方测试集里对应这些关键字的样例（MIT，<https://github.com/json-schema-org/JSON-Schema-Test-Suite>），骨架卡放进 `tests/data/flow/json_schema/`，在 `THIRD_PARTY.md` 登记。
 
 **怎么测**：`whole_ref_keeps_type`、`value_with_braces_not_rendered`、`missing_is_null`、`inner_name_wins`、`flow_is_a_wall`、`compare_mismatch_false`、`schema_official_cases`、`schema_error_text`、`depth_65_reported`；不许误伤：`quote_roundtrip`（带 `{{` 的用户原话进出一字不差）、`nullable_type_list_ok`。
 
@@ -277,7 +277,7 @@ pub enum From { Open, Got { made: u64, files: u64 } }  // Open = 开始时它还
 | `late` | 只记钱 |
 | `judged` | 记 `results same mark`，带 `output` 的也记下，再照 `next` |
 | `wait_opened` | `waiting`，记 `wait.id due_ms` |
-| `wait_closed` | `wait` 清空；`next` 是 Done、Check 就把 `payload` 记成 `output`；再照 `next`；`dropped` 只清空，回 `pending` |
+| `wait_closed` | `wait` 清空。`arrived`、`due`：`next` 是 Done、Check 就把 `payload` 记成 `output`，再照 `next`。`time`：回 `pending`。`dropped`：**只清 `wait`**，阶段、代、`nth` 都不动，去哪由紧跟着的那条事件定（F-45） |
 | `paused` | 状态 `paused`；原来没停着才记 `paused_ms`（停着又换原因，恢复时照第一次算）；**步骤的阶段一个不动** |
 | `resumed` | 状态 `active`，`paused` 清空；`running stopping held failed` 的 `due_ms` 往后推 `shift_ms`（不然周五暂停、周一恢复，停着待查的马上过期）；任务的 `deadline_ms` 不推，它是你写的“几点以前”。带 `path` 的只推这一步（在 `running` 时）和包着它的 map、loop、flow |
 | `cancel_asked` | 见 F-29 |
@@ -301,7 +301,7 @@ pub enum From { Open, Got { made: u64, files: u64 } }  // Open = 开始时它还
 | `Stopped{then}` | Fresh：`pending`，`again=Fresh`。Again：`pending`，`gen+1`，`bad=fixes=0`，`again=Fresh`；这次交的是 Ok、又没有 `checks` 的，`kept=true`。Cancel：`canceled`。Drop：删掉这一条 |
 
 - F-28 `fails` 每条是 `Fail { attempt, round, kind, note, using, switch, at_ms }`（`switch` = 下次要换备用），每步最多留最近 20 条，作废不清。`kind`、`note` 折的时候不重新判断：`outcome` 是 `Failed` 的用它带的；别的（不合 `out`、验收没过、打转、超时、`Unknown`、没人叫停的 `Canceled`、缺能力、`decide` 自己落的放弃）由 `decide` 算好，写在 `reported judged released wait_closed ended` 的 `fail: {kind, note}` 里，没有失败就省掉。
-- F-29 命令是 `cancel{scope, mode, why}`：`why` 只收 `user`（没写就是它）和 `parent`（父任务结束带下来的，`team.md` A-37），原样写进事件；`not_needed timeout overdue` 是 `decide` 自己落的。`cancel_asked` 管 `scope` 自己和它下面的全部步骤（空 = 全部，另记 `cancel`）。`why=timeout` 时，`scope` 自己的 `then` 是 `Fail(timeout)`，里面的是 `Cancel`：
+- F-29 命令是 `cancel{scope, mode, why}`：`why` 只收 `user`（没写就是它）和 `parent`（父任务结束带下来的，`team.md` A-37），原样写进事件；`not_needed timeout overdue` 是 `decide` 自己落的。`cancel_asked` 管 `scope` 自己和它下面的全部步骤（空 = 全部，另记 `cancel`）；这里面在等、带着等待编号的，落 `cancel_asked` 以前先各落一条 `wait_closed{dropped}`（F-45）。`why=timeout` 时，`scope` 自己的 `then` 是 `Fail(timeout)`，里面的是 `Cancel`：
 
 | 阶段 | 变成 |
 |---|---|
@@ -314,12 +314,13 @@ pub enum From { Open, Got { made: u64, files: u64 } }  // Open = 开始时它还
 - F-30 已经结束的任务，折完一条后只要根作用域里有步骤没停稳（6.2），或者这条是 `released` 的 Done，状态就回 `active`，`cancel missing output` 清空，`switches=0`、`replans=0`、`starts=0`：同一个任务天天重开（`auto.md` W-124），不清的话，头几周问满 3 次以后再有新情况就不问了，每小时一次的约 40 天撞上 `max_starts`。只改标题不会重新打开，不会再通知一遍。
 - F-31 不认识的事件类型或更大的 `v`：只记 `unread = 类型名`。之后 `decide` 一律拒，`todo` 为空。理由：旧程序猜不出新事件的意思。
 - F-115 `evolve` 动 `scopes`、`nodes` 里的东西，一律走 `Arc::make_mut`，没动到的连指针都不变；推导、重算、`todo` 只读。为什么：每条命令都在副本上改，提交成功才换上去（`runner.md` R-21）；两万步整份抄一遍约 75 毫秒（估计），只抄动到的那一步就不占写线程。
+- F-131 **`wait` 只在 `waiting` 时有。** 折完一条事件，这一步不在 `waiting`，`wait` 就清空，编号和 `spec` 都清。为什么：`reported{Blocked}` 先记下 `spec` 再照 `next` 走，正在停的步骤（F-39）会带着它回 `pending`；还没开出编号的缺材料步骤被作废，也带着它回 `pending`。留着的话，这一步下次退避进 `waiting`，`todo` 会照这份旧 `spec` 开一条没人要的等待，退避到点也回不来（F-49 只放 `wait` 空着的）。
 
 **为什么**：“步骤完成”用 `ended` 带路径表示，种类仍是约定的 20 种。
 
 **现有代码**：写法照 `crates/agent-kernel/src/tx.rs:46`（在草稿上落一条、折一条）、`crates/agent-kernel/src/codec.rs:154`（不认识的整条留着）。**套用还是自己写**：自己写，`event.rs` 加 `state.rs` 约 350 行、`evolve.rs` 约 400 行（估计）；没有现成的库能让图在运行中改、又不另起服务（`Rust选型/flow.md`）。
 
-**怎么测**：向量文件 `states.json` 每种事件乘每种会遇到的阶段；`report_twice_counts_once`；`unknown_event_freezes_run`；`fold_on_a_copy_shares_the_rest`；断电：`replay_equals_live`（任意长度的前缀重折，和当时的状态逐字段相同）；不许误伤：`finished_run_reopens_on_patch`。
+**怎么测**：向量文件 `states.json` 每种事件乘每种会遇到的阶段；`report_twice_counts_once`；`unknown_event_freezes_run`；`fold_on_a_copy_shares_the_rest`；`dropped_only_clears_the_wait`（F-131，`dropped` 不改阶段）；断电：`replay_equals_live`（任意长度的前缀重折，和当时的状态逐字段相同）；不许误伤：`finished_run_reopens_on_patch`。
 
 ## 5 命令 {#flow-5}
 
@@ -387,6 +388,7 @@ pub enum From { Open, Got { made: u64, files: u64 } }  // Open = 开始时它还
 |---|---|
 | Ok，结果超过 262144 字节 | 当 `bad_output`：`output is <n> bytes, limit 262144; save it to a file and return the path`；事件里不存正文，`outcome.output` 换成 `null`。`tool`、`ext` 步骤走不到这里：运行器上报以前已经把大结果存成交付物、换成编号（`runner.md` R-80） |
 | Ok，不合 `out`（`state = no_change` 又没带输出的不查） | agent：`fixes < rounds` 就 `Rework{错误清单}`，否则照 9.1 的 `bad_output`；tool、ext：带 `state = attention` 的照下一行（事情做成了、结果丢了，`runner.md` R-80），别的 `GiveUp` |
+| Ok，带 `back`（没有 `checks` 的步骤写到清单外、合并撞了，`runner.md` R-122、R-173） | 照“不合 `out`”那一行，清单换成 `back`：agent 是 `Rework{back}` 或 `bad_output`，tool、ext 是 `GiveUp` |
 | Ok，`state = attention`（自己说要你看一眼） | `Hold{attention}`；输出已经记下，你点头就用它 |
 | Ok | 有 `checks` 是 `Check`，没有是 `Done` |
 | Blocked，`need = cap` | 当 `Failed{missing_cap}` |
@@ -425,13 +427,31 @@ pub enum From { Open, Got { made: u64, files: u64 } }  // Open = 开始时它还
 
 ### 5.5 等待、释放、暂停、总闸、时间 {#flow-5-5}
 
-- F-45 步骤不是因为等到了而离开 `waiting` 的（取消、改图、释放），`decide` 先落一条 `wait_closed{dropped}`，等待模块据此收掉那条。`open_wait{path, wait, kind, due_ms}`：wait、human 步骤就绪时；或阶段已是 `waiting`（`blocked`）还没有编号时。`kind` 是 `auto.md` 等待表那九种之一，原样存，不看。编号相同再来一次是空，不同是拒。
-- F-46 `close_wait{path, wait, how, payload}`：编号对得上。`arrived` 而 `payload` 不合 `out`：human 回 `Invalid`，等你改；wait 是 `GiveUp`。wait、human：`arrived` → `payload` 当输出，有 `checks` 就 `Check`，否则 `Done`；`due` → `wait` 没写 `timeout_ms` 是 `Done`（输出 `null`）；写了的，和 `human` 不管写没写，都照 `on_timeout`：`fail`（没写就是它）是 `GiveUp`，`use` 当等到了。理由：`human` 没写期限也有默认的 7 天，到期当成等到了，就等于没人点头也放行。`blocked` 的步骤：`arrived` → `Rework{payload 的文字}`，回到同一个会话接着做；`due` → `GiveUp`。**回来时重新过三关**，等的时候都放掉了：等你答复两天，不该把项目的写锁也占两天。
-- F-47 `release{path, next, output}`：人、对账说了算，都是 `final`。`Done` 用给的 `output`，没给就用手上的，都没有就 `null`；叶子步骤的 `Rework` 要有过会话，没有就按 `Retry`；因 `check_unknown` 停着的，`Rework` 就是“没过”，照 F-42、F-43 退，不看次数；`Check` 只收因 `check_unknown` 停着的：缺的装好了，原样再验一遍，直接回 `checking`，不重做、不开会话，工具步骤、`check` 步骤、map 都一样；`check` 步骤的 `Done` 没给输出就记 `{pass: true}`。**已经做完的也收 `Done`**：给了 `output`、和手上的不一样，就换掉，下游照“依据变了”重算（8.3）；没给，或者给的一样，什么都不变，回空。理由：结果只差一点，你改两个字就行，不用叫它重做。`held` 里留着 `then` 的（Cancel Again Fresh Fail），放行一律照 `then` 走，不看 `next`，`final` 记假：超时的放行以后算失败一次，不从头数。**还没开始的（`pending`）也收**：agent 步骤的 `Rework` 把话接在 `note` 后面，其余的和 `Retry` 一样，改成开新会话；两种都不再拿旧结果顶；什么都不用变的回空。理由：你一口气给上下游都提了意见，先放的上游会让下游作废成 `pending`，它那句话不能丢。map、loop、flow 自己没有会话，`Rework` 照 F-27 回到 `running`，接着原来那一轮，里面的不动（到顶、加了额度就是这样接着做）；`Retry`：里面没成的步骤一起重来，成了的留着；loop 是开新一轮，`base` 也挪到这一轮，重新给满 `max_rounds` 轮，不然一开就又到顶。
+- F-45 `open_wait{path, wait, kind, due_ms}`：wait、human 步骤就绪时；或阶段已是 `waiting`（`blocked`）还没有编号时。`kind` 是 `auto.md` 等待表那九种之一，原样存，不看。编号相同再来一次是空，不同是拒。
+  **半路走开，先收等待。** 步骤在 `waiting`、手上有等待编号，只有它自己那条 `close_wait`（等到了、到期了）算等完。别的事件要让它离开 `waiting`，或者连它一起删掉，不管是哪一种，都照下面这一条办，没有例外：
+  1. **谁落、排在哪**：落那条事件的那段 `decide` 自己先落 `wait_closed{path, wait, how: dropped}`：每个这样的步骤一条，按路径从小到大，**紧挨在那条事件前面**，同一批、同一个事务。那条事件最后没落（命令被拒；过了总闸换成 `paused{cap}`，F-50），`dropped` 也不落：单独一条 `dropped` 会留下一个在 `waiting`、却什么都没在等的步骤。
+  2. **怎么折、代怎么动**：`dropped` 只清 `wait`，阶段、代、`nth` 都不动（4.3）。去哪、代加不加，全由紧跟着的那条事件照它自己的表、按 `waiting` 那一格折：`cancel_asked` 是 `canceled`，代不变；`released` 照 `next`，代不变；`voided{again}` 是 `pending`，代加一；`drop` 是删掉。
+  3. **哪些事件算**，一共五种，都调同一个函数，不各写各的：
+
+  | 让它走开的事件 | 从哪来 | 先给谁落 `dropped` | 调 |
+  |---|---|---|---|
+  | `cancel_asked{scope}` | 命令 `cancel`；推导第 2、3 条（汇合够数、`early` 够数、跳过的 map、loop、flow）；`tick` 的 `timeout`、`overdue` | `scope` 自己和它下面的全部步骤 | `drops(scope, true)` |
+  | `released{path}` | 命令 `release`（验收退回、`tick`、推导第 1 条落的 `released` 都落在 `done held failed` 上，碰不到在等的） | 这一步自己；map、loop、flow 里面的不动，不落 | `drops(path, false)` |
+  | `voided` | 重算（8.3） | `again`、`recheck` 的那一步自己；`drop` 的那一步和它下面的全部 | 逐条 `drops(path, 是不是 drop)` |
+  | `expanded`，`drop` 不空 | map 重新开始（F-61） | `drop` 掉的每一项下面的全部 | 逐项 `drops(项, true)` |
+  | `round_started`，`put` 不空 | loop 开新一轮（F-63、F-47 的 `Retry`） | 上一轮里的全部 | `drops(上一轮, true)` |
+
+  `drops` 写在 `decide/settle.rs`，签名在 6.3 的代码块里。
+
+  4. **晚到的货**：`close_wait` 的编号和步骤手上的不一样（手上没有编号也算不一样），落 `late{what: wait}`，步骤一点不变，`payload` 不算到谁头上。只比编号，不比代：编号是等待表按（任务、路径、`nth`）给的，步骤再回来等，`nth` 加一，是新的一行、新的编号（第 7 节），旧编号再也对不上。等待表那边，那一行已经是 `dropped`，到货改不到行，照旧留在 `arrivals` 里；以后同一个键新开的等待认不认它，由 `auto.md` W-58 定，不归这里。
+  5. **不带编号的等待**（退避、等限额、缺材料还没开出编号的）没有行要收，不落 `dropped`；后面那条事件照 `waiting` 那一格折，和带编号的走同一格。
+  **为什么这样定**。排在前面：后面那条可能把步骤删掉（`drop`）或者停稳（`canceled`），`dropped` 排在后面就得对着一个已经没有、或者已经停稳的步骤折，`evolve` 要加特例。不改阶段：后面那条事件是照 `waiting` 判的，也得照 `waiting` 折。要是 `dropped` 先把步骤放回 `pending`，`voided{again}` 走的就是 `pending` 那一格、代不变，带编号的等待和不带编号的等待作废以后代不一样，`ledger.md` L-52 写的“换成新内容，代加一，旧待办作废”也落空；`release{Rework}` 在 5.2 是照 `waiting` 那一格收的，折的时候却成了 `pending` 那一格（话接在旧 `note` 后面、`again` 不变）。函数放 `settle.rs`：最早要用它的是推导（P15-F08），重算、取消、放行、`tick`、map、loop 都排在它后面，不用谁回头等谁。没选“`decide` 末尾统一补”：那要把事件插回一批的中间、再折一遍。没选“不落事件、让等待表自己比状态”：等待表只看事件（`runner.md` R-19），而且 `ask:` 的待办要在同一个事务里作废。
+- F-46 `close_wait{path, wait, how, payload}`：编号对得上；对不上照 F-45 第 4 条落 `late`。`arrived` 而 `payload` 不合 `out`：human 回 `Invalid`，等你改；wait 是 `GiveUp`。wait、human：`arrived` → `payload` 当输出，有 `checks` 就 `Check`，否则 `Done`；`due` → `wait` 没写 `timeout_ms` 是 `Done`（输出 `null`）；写了的，和 `human` 不管写没写，都照 `on_timeout`：`fail`（没写就是它）是 `GiveUp`，`use` 当等到了。理由：`human` 没写期限也有默认的 7 天，到期当成等到了，就等于没人点头也放行。`blocked` 的步骤：`arrived` → `Rework{payload 的文字}`，回到同一个会话接着做；`due` → `GiveUp`。**回来时重新过三关**，等的时候都放掉了：等你答复两天，不该把项目的写锁也占两天。
+- F-47 `release{path, next, output, keep}`（`keep` 可省，见 F-129）：人、对账说了算，都是 `final`。这一步在等、带着等待编号的，`released` 前面先落一条 `wait_closed{dropped}`（F-45）。`Done`、`GiveUp` 落在 map、loop、flow 上，里面还没停稳的由推导第 3 条接着叫停，`release` 自己不用管。`Done` 用给的 `output`，没给就用手上的，都没有就 `null`；叶子步骤的 `Rework` 要有过会话，没有就按 `Retry`；因 `check_unknown` 停着的，`Rework` 就是“没过”，照 F-42、F-43 退，不看次数；`Check` 只收因 `check_unknown` 停着的：缺的装好了，原样再验一遍，直接回 `checking`，不重做、不开会话，工具步骤、`check` 步骤、map 都一样；`check` 步骤的 `Done` 没给输出就记 `{pass: true}`。**已经做完的也收 `Done`**：给了 `output`、和手上的不一样，就换掉，下游照“依据变了”重算（8.3）；没给，或者给的一样，什么都不变，回空。理由：结果只差一点，你改两个字就行，不用叫它重做。`held` 里留着 `then` 的（Cancel Again Fresh Fail），放行一律照 `then` 走，不看 `next`，`final` 记假：超时的放行以后算失败一次，不从头数。**还没开始的（`pending`）也收**：agent 步骤的 `Rework` 把话接在 `note` 后面，其余的和 `Retry` 一样，改成开新会话；两种都不再拿旧结果顶；什么都不用变的回空。理由：你一口气给上下游都提了意见，先放的上游会让下游作废成 `pending`，它那句话不能丢。map、loop、flow 自己没有会话，`Rework` 照 F-27 回到 `running`，接着原来那一轮，里面的不动（到顶、加了额度就是这样接着做）；`Retry`：里面没成的步骤一起重来，成了的留着（P15-F17：先给里面 `failed`、`canceled` 的各落 `released{Retry}`，再落自己；loop 里的不落）；loop 是开新一轮，`base` 也挪到这一轮，重新给满 `max_rounds` 轮，不然一开就又到顶。
 - F-109 任务结束以后，做完的步骤照样收 `release{Rework}`（你在记忆里改了一条事实，用到它的那步要重写）和换输出的 `release{Done}`，任务照 F-30 重新打开。一个事务里能先 `patch` 再发几条 `release`，一条折完折下一条，和分开提交的结果一样；先放上游还是先放下游，效果一样；中间折出来又收尾、又打开的，运行器只按这个事务最后的样子通知（`runner.md` R-19）。
 - F-48 `pause{why}`、`resume`。暂停只让 `todo` 变空，驱动器就把在跑的停在安全点，**不上报**；恢复后 `todo` 又给 `Keep`，接着原会话。**暂停期间到的结果照收**，能收尾的收尾，只是不开新的。总停不写进任务状态，由 `ledger` 现算。
-- F-49 `tick{slept_ms, path, parked}`：`slept_ms > 0` 且没暂停，先落 `resumed{shift_ms, path}`（只推 `due_ms`）：合盖、停机不带 `path`；一步等人、断网回来带 `path`。然后看 `due_ms` 到了的，`parked`（运行器给：在 `running`、但正停着等的）和包着它们的不看，它们的钟停着：`waiting` 且 `wait` 是空的（退避、等限额）→ `wait_closed{time}`，回 `pending`；`running` → `cancel_asked{now, timeout}`；`stopping` 等安全点超过 30 分钟 → `cancel_asked{now, overdue}`；`held`、`failed` → `released{GiveUp, final}`。到点的步骤按路径从小到大一个一个看，每落一条就折进草稿再看下一个：外层超时了，里面的已经跟着停，不再各落一条。`deadline_ms` 到了 → `paused{time}`；它只在你写了“几点以前”时才有，累计跑多久归 `ledger`。暂停时只做第一种。
-- F-50 **总闸**：`starts` 到了 `max_starts`、展开后步骤总数要过 `max_nodes`，`start`、`expand` 改落一条 `paused{cap}`（`start` 的回答里就没有 `started`，不起工人），不报错也不算失败。别的命令推出来的展开和新一轮过了总闸：前面的事件照落，刚交的结果不丢，只把 `expanded`、`round_started` 换成 `paused{cap}`。你加大数字、恢复，接着跑。
+- F-49 `tick{slept_ms, path, parked}`：`slept_ms > 0` 且没暂停，先落 `resumed{shift_ms, path}`（只推 `due_ms`）：合盖、停机不带 `path`；一步等人、断网回来带 `path`。然后看 `due_ms` 到了的，`parked`（运行器给：在 `running`、但正停着等的）和包着它们的不看，它们的钟停着：`waiting` 且 `wait` 是空的（退避、等限额）→ `wait_closed{time}`，回 `pending`；`running` → `cancel_asked{now, timeout}`（它是 map、loop、flow 而里面有在等、带着编号的，先照 F-45 各落一条 `wait_closed{dropped}`）；`stopping` 等安全点超过 30 分钟 → `cancel_asked{now, overdue}`；`held`、`failed` → `released{GiveUp, final}`。到点的步骤按路径从小到大一个一个看，每落一条就折进草稿再看下一个：外层超时了，里面的已经跟着停，不再各落一条。`deadline_ms` 到了 → `paused{time}`；它只在你写了“几点以前”时才有，累计跑多久归 `ledger`。暂停时只做第一种。
+- F-50 **总闸**：`starts` 到了 `max_starts`、展开后步骤总数要过 `max_nodes`，`start`、`expand` 改落一条 `paused{cap}`（`start` 的回答里就没有 `started`，不起工人），不报错也不算失败。别的命令推出来的展开和新一轮过了总闸：前面的事件照落，刚交的结果不丢，只把 `expanded`、`round_started` 换成 `paused{cap}`；为这两条先落的 `wait_closed{dropped}`（F-45）跟着一起不落，里面在等的照旧等着。你加大数字、恢复，接着跑。
 - F-111 会话编号里尝试号只有三位。一步用完 999 次，再 `start` 就落 `ended{GiveUp}`：`"<path>" has been tried 999 times; replace it with a step that has a new id`，照常去换做法。
 - F-51 `set_limits`：给什么改什么。`parallel` 改小，在跑的跑完。
 - F-52 `own`：只改记录的负责人，在跑的不停；要换人做，用 `set who.agent`（8.5）。
@@ -440,7 +460,7 @@ pub enum From { Open, Got { made: u64, files: u64 } }  // Open = 开始时它还
 
 **现有代码**：分发和“先查完再落”照 `crates/agent-kernel/src/decide/mod.rs:22`。**套用还是自己写**：自己写，`decide/` 约 900 行（估计）。
 
-**怎么测**：`decide.json` 里上面两张表每格至少一条；`cancel_vs_finish_first_commit_wins`；`result_during_pause_kept`；`late_result_never_changes_state`；`blame_two_of_twenty`；`check_of_tool_goes_back_to_agent`；`pass_on_second_check_ends_now`；断电：每条命令提交前后各断一次再重发，状态相同；不许误伤：`cap_pauses_not_fails`、`ok_after_soft_stop_is_kept`、`unknown_local_command_continues`、`parked_step_does_not_time_out`、`attention_accept_keeps_output`、`released_hold_follows_then`（Cancel Again Fresh Fail 各一）、`container_rework_keeps_its_round`、`done_step_reworked_after_run_ended`、`done_output_can_be_replaced`、`patch_then_two_releases_in_one_tx`、`note_on_a_step_that_has_not_started`、`two_notes_before_restart_both_arrive`、`bad_answer_can_be_corrected`。
+**怎么测**：`decide.json` 里上面两张表每格至少一条；`cancel_vs_finish_first_commit_wins`；`result_during_pause_kept`；半路走开先收等待（F-45）：`leaving_a_wait_drops_it_first`（取消一步、取消全部、放行、换上游输出，晚到的是 `late`）；`late_result_never_changes_state`；`blame_two_of_twenty`；`check_of_tool_goes_back_to_agent`；`pass_on_second_check_ends_now`；断电：每条命令提交前后各断一次再重发，状态相同；不许误伤：`cap_pauses_not_fails`、`ok_after_soft_stop_is_kept`、`unknown_local_command_continues`、`parked_step_does_not_time_out`、`attention_accept_keeps_output`、`released_hold_follows_then`（Cancel Again Fresh Fail 各一）、`container_rework_keeps_its_round`、`done_step_reworked_after_run_ended`、`done_output_can_be_replaced`、`patch_then_two_releases_in_one_tx`、`note_on_a_step_that_has_not_started`、`two_notes_before_restart_both_arrive`、`bad_answer_can_be_corrected`。
 
 ## 6 推导：就绪、跳过、汇合、收尾 {#flow-6}
 
@@ -485,6 +505,8 @@ pub fn input(state: &RunState, path: &Path) -> Input;  // ready.rs；现在开�
 pub fn derive(draft: &mut RunState, now_ms: u64) -> Derived;  // decide/settle.rs；每落一条就折进 draft
 pub struct Derived { pub events: Vec<Body>, pub looked: u64 }  // looked = 看过多少次步骤，只给测试用
 pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这一步现在第一条能用的：第几条、落什么
+pub(crate) fn drops(state: &RunState, top: &Path, below: bool) -> Vec<Body>;  // 半路走开先收等待，F-45；推导、重算、取消、放行、tick、map、loop 都调这一个
+// top 是一步或一个作用域，空 = 整个任务。top 自己（below 为真：再加它下面的全部步骤）里，`waiting` 而且 `wait.id` 不空的，各一条 `wait_closed{how: dropped}`，按路径从小到大；一个都没有就是空的。只读，不折
 ```
 
 - F-59 从上往下找第一条能用的，用一次，再从头来，直到都用不上。同一条里按路径从小到大。实现不真的从头扫，见 F-114。
@@ -492,8 +514,8 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 | 次序 | 什么时候 | 落什么 |
 |---|---|---|
 | 1 | 失败、没放弃，而且不要紧，或者换做法次数用完 | `released{GiveUp, final}` |
-| 2 | 汇合够数、`rest=cancel`，有多余又没停稳的上游；map 写了 `early` 且够数，还有没停稳的项 | 每个一条 `cancel_asked{soft, not_needed}`；`rest=keep` 不落，让它跑完，结果留档，不改已经开始的下游 |
-| 3 | 6.1 判为跳过 | `skipped`；里面还有没停稳的（作废后没再开始的 map、loop、flow），再加一条 `cancel_asked{soft, not_needed}` |
+| 2 | 汇合够数、`rest=cancel`，有多余又没停稳的上游；map 写了 `early` 且够数，还有没停稳的项 | 每个一条 `cancel_asked{soft, not_needed}`，它和它下面在等、带着等待编号的，先各落一条 `wait_closed{dropped}`（F-45）；`rest=keep` 不落，让它跑完，结果留档，不改已经开始的下游 |
+| 3 | 6.1 判为跳过；或者 map、loop、flow 自己已经停稳，里面还有没停稳、又不在 `stopping` 的步骤 | 前一种落 `skipped`。后一种落一条 `cancel_asked{scope: 这一步, soft, not_needed}`，前面先落里面的 `wait_closed{dropped}`（F-45）。跳过的 map、loop、flow 里面还有东西的，就是先一条 `skipped`、再这一条 |
 | 4 | 就绪、`kept` 为真、现在的 `Input` 和当时一样 | `ended{Done, reuse}`：直接用旧结果，不跑、不花钱。`checks` 后来改过的不算 |
 | 5 | 就绪，`who`、`writes`、`claims` 里的模板换出来不能用（F-108） | `ended{GiveUp}`，`bad_input` |
 | 6 | `choose` 就绪 | `ended{Done, {pick}}` |
@@ -501,6 +523,8 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 | 8 | map、loop、flow 里面都停稳 | 见 6.4 |
 | 9 | map、loop、flow 里面花的钱到了它自己的 `limits`，且没有在跑的 | `ended{Hold{limit}}`，问你加不加；和 `ledger` 的到顶是同一条待办 |
 | 10 | 整个任务停稳 | 见 6.5 |
+
+  第 3 条后一半管的是：外层已经有了结局，里面却还有活着的步骤。四条路会走到这里：作废后没再开始就被跳过；作废后重新就绪、依据没变，用旧结果收掉（第 4 条）；停在自己的上限上（第 9 条），你选了收尾（`release{GiveUp}`）或直接放行（`release{Done}`）；停着等人到期放弃（F-49）。为什么要叫停：里面在等的步骤等待还开着，F-67 要哪里都没有在等的才收尾，一条没写期限的等待就能让任务永远收不了；不看 `stopping` 的，是因为它们已经被叫停过，再落一条什么都不变，推导会转不出来。
 
   暂停时不做 7，也不开新一轮。取消时步骤都已变成 `canceled`、`stopping`，3 到 7 自然用不上。`skipped{when}` 的 `by` 是空的。
 
@@ -515,9 +539,9 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 ### 6.4 map、loop、子流程 {#flow-6-4}
 
 - F-60 **map 开始**：`over` 取值。不是列表 → `GiveUp`（`bad_input`，`over is <类型>, expected array`）；空列表 → `Done`，输出 `[]`；超过 `max_items` → `Hold{max_items}`（`240 items, max_items is 100`），不悄悄截断。否则落 `expanded`，每项一个作用域。
-- F-61 **map 重新开始**（列表变了、内容改了）：新列表的每一项，按次序找一个值相等、还没被认领的旧项，找到就**原样留着**（编号不变）；找不到就用没用过的新编号；没人认领的旧项 `drop`。`order` 按新列表排。`body` 改了，留下的项也换成新的（单独改过的那几项不换，进 `regraph` 的才换）。然后对留下的作用域跑重算（8.3）。
+- F-61 **map 重新开始**（列表变了、内容改了）：新列表的每一项，按次序找一个值相等、还没被认领的旧项，找到就**原样留着**（编号不变）；找不到就用没用过的新编号；没人认领的旧项 `drop`，里面在等、带着等待编号的，`expanded` 前面先各落一条 `wait_closed{dropped}`（F-45）。`order` 按新列表排。`body` 改了，留下的项也换成新的（单独改过的那几项不换，进 `regraph` 的才换）。然后对留下的作用域跑重算（8.3）。
 - F-62 **map 结束**：每项都停稳。成的项数 `ok`，`pass=all` 要全部，`any`、`at_least(n)` 要 1、n。够 → `Done`，不够 → `GiveUp`，说明 `<x> of <n> items failed: research-3, research-7`。两种都带输出。**一项失败不影响别的项**；`early=true` 时够数就停掉其余的，它们的位置是 `null`。
-- F-63 **loop 开始**：第一次开第 1 轮；作废后 `Input` 没变 → 接着原来那一轮；变了 → 开新一轮，`base` = 新轮号，`{{last}}` 看得到上一轮。
+- F-63 **loop 开始**：第一次开第 1 轮；作废后 `Input` 没变 → 接着原来那一轮；变了 → 开新一轮，`base` = 新轮号，`{{last}}` 看得到上一轮；上一轮里还在等、带着等待编号的，`round_started` 前面先各落一条 `wait_closed{dropped}`（F-45）。
 - F-64 **loop 一轮停稳后**，从上往下第一条：①这一轮没成 → `GiveUp`；②`until` 成立 → `Done`；③没写 `until`、跑满 `max_rounds` → `Done`；④没进展（9.3）→ `GiveUp`（`stuck`）；⑤跑满 → `GiveUp`（`until not met after <n> rounds`，n 是这次给的轮数）；⑥开下一轮。都带最后一轮的输出。取消和时长到顶不等一轮跑完，由 F-29、F-49 直接停。
 - F-65 作用域的结果：写了 `output` 就替换后用它；没写就看没有下游的步骤，一个就是它的输出，多个是 `{步骤名: 输出}`。
 - F-66 外层步骤有 `out` 就查结果的格式，不合是 `GiveUp`；有 `checks` 是 `Check`。外层是 `stopping` 的，里面都停稳后：`then=Cancel` 落 `Stopped`，`Fail(timeout)` 落 `GiveUp`，留最后一份输出。`limits` 里的时长从第一次开始算，跨轮不清；容器回到 `pending`（作废、`Retry`、`reset`、`Stopped`）时 `due_ms` 清空，下次开始从那一刻重新算。
@@ -555,7 +579,7 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 
 **现有代码**：没有。**套用还是自己写**：`ready.rs` 约 250 行、`decide/settle.rs` 约 200 行、`decide/expand.rs`（map 和容器收尾）加 `decide/round.rs`（loop、子流程）约 350 行（估计）。
 
-**怎么测**：`fast_branch_does_not_wait`；`join_after_choose_runs`；一步交出来的图：`step_graph_opens_with_its_order`、`bad_step_graph_goes_back_to_its_maker`、`step_graph_is_not_opened_twice`；`optional_failure_is_null`；`any_cancels_rest_and_its_upstream`、`rest_keep_finishes`；`map_one_failed_others_finish`、`map_empty`、`map_over_limit_holds`；`loop_order_*` 每条一个；`incomplete_lists_missing`；`held_blocks_finish`；名单（F-114）：`worklist_equals_full_scan`（300 个种子）、`worklist_finds_the_far_ones`、`thousand_items_looks_at_most_twenty_times`、`map_that_ends_in_one_go`；断电：一批里最后一条之前断，重来得到同一批；不许误伤：`skip_with_optional_continues`、`poll_loop_same_output_not_stuck`、`five_way_any_one_failure_is_not_asked`。
+**怎么测**：`fast_branch_does_not_wait`；`join_after_choose_runs`；一步交出来的图：`step_graph_opens_with_its_order`、`bad_step_graph_goes_back_to_its_maker`、`step_graph_is_not_opened_twice`；`optional_failure_is_null`；`any_cancels_rest_and_its_upstream`、`rest_keep_finishes`、`spare_branch_gives_up_its_wait_before_it_is_cancelled`；`map_restart_gives_up_waits_of_items_that_left`、`new_round_and_timeout_give_up_waits_inside`；`map_one_failed_others_finish`、`map_empty`、`map_over_limit_holds`；`loop_order_*` 每条一个；`incomplete_lists_missing`；`held_blocks_finish`；名单（F-114）：`worklist_equals_full_scan`（300 个种子）、`worklist_finds_the_far_ones`、`thousand_items_looks_at_most_twenty_times`、`map_that_ends_in_one_go`；断电：一批里最后一条之前断，重来得到同一批；不许误伤：`skip_with_optional_continues`、`poll_loop_same_output_not_stuck`、`five_way_any_one_failure_is_not_asked`。
 
 ## 7 现在该做什么 {#flow-7}
 
@@ -566,7 +590,7 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 | 步骤的样子 | `todo` 给 |
 |---|---|
 | `pending`，就绪，agent、tool、ext、check | `Start{path, gen, attempt, same}`：`same` 为真是接着原会话 |
-| `pending`，就绪，wait、human；`waiting` 且 `wait` 里还没有编号 | `OpenWait{path, spec}` |
+| `pending`，就绪，wait、human；`waiting`，`wait` 里有 `spec`、还没有编号 | `OpenWait{path, spec}` |
 | `pending`，就绪，flow | `Expand{path}` |
 | `running`（叶子） | 有 `note` 是 `Nudge{.., swap}`，没有是 `Keep{.., swap}` |
 | `checking` | `Check{path, attempt, round}` |
@@ -576,7 +600,7 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 | 根作用域里的一步 `done`，自己或里面有没答的 `news` | `Ask{path, why: Replan}`，整个任务只给一条（F-116） |
 | 其余 | 没有 |
 
-`OpenWait`、`Ask` 都带 `nth`（还没停下来过的，是 `tally.nth+1`），等待和待办按（任务、路径、`nth`）去重：同一步第二次停下来，是新的一条。
+`OpenWait`、`Ask` 都带 `nth`：已经停着的（`waiting held failed`）是它自己的 `nth`；还在 `pending` 的 wait、human 步骤是 `tally.nth+1`，以前停没停过都一样。等待和待办按（任务、路径、`nth`）去重：同一步第二次停下来，是新的一条。等着 `w1` 的步骤被作废、取消以后再就绪，给的是 `nth` 加一的 `OpenWait`；照旧给原来那个 `nth`，等待表会回那条已经 `dropped` 的旧行、不开新的（`auto.md` W-57 ①），这一步就永远停在 `pending`。
 
 - F-68 任务暂停：只给 `Stop`；`time`、`cap` 再加一条 `Ask{根, why}`，`nth` 用 `paused_ms` 的秒数；`crash_loop` 的待办由运行器建一条总的（R-88）。每种 `why` 问什么、能选什么、选了发什么命令，只在 `ledger.md` L-109 写一份。结束了、`unread`：空。
 - F-69 每个 map 里，有步骤在 `running checking stopping` 的项最多 `at_once` 个；先给开了头的项，再按 `order` 开新的。任务的 `parallel`、名额、资源、预算归驱动器，`todo` 不替它砍：不然后面能跑的看不见。
@@ -633,7 +657,7 @@ pub fn first(state: &RunState, path: &Path) -> Option<(u8, Vec<Body>)>;  // 这�
 ```rust
 pub fn redo(before: &RunState, draft: &mut RunState, landed: &[Body], now_ms: u64) -> Vec<Body>;  // stale.rs
 // before = 这条命令以前的状态，和 draft 比才知道这一版动了哪些键；landed = 刚落的事件，`apply` 从 `patched.ops` 里看
-// 最多回一条 `voided`，回来时已经折进 draft
+// 回的是：要先收掉的等待各一条 `wait_closed{dropped}`（F-45），最后最多一条 `voided`；回来时都已经折进 draft
 ```
 
 - F-78 改图、退回、换输出（F-47）、map 重开、子流程换版之后，从动过的作用域开始，按先后看每一步，第一条对上的算：
@@ -661,6 +685,8 @@ pub fn redo(before: &RunState, draft: &mut RunState, landed: &[Body], now_ms: u6
 | `recheck` | `kept=false` | 不会 | `checking` | `checking`，`round+1` | 不动 | `checking`，`round+1`，`kept=false` |
 | `reopen` | `kept=false` | 不会 | `running` | | | 同左 |
 | `drop` | 删 | `stopping`，`then=Drop` | 连里面一起 | 删 | `then=Drop`；`held` 删 | 删 |
+
+在等、带着等待编号的步骤被 `again`、`recheck`、`drop`（连 `drop` 掉的 map、loop、flow 里面的）：`redo` 先照 F-45 给它们各落一条 `wait_closed{dropped}`，都排在那条 `voided` 前面，再折 `voided`。所以上表 `checking waiting` 那一列，带编号的等待和不带编号的等待走的是同一格：`again` 都是 `pending`、代加一，重新就绪时开的是 `nth` 加一的新等待，旧编号的到货是 `late`。map、loop、flow 被 `again` 时里面的不动：里面在等的照旧等着，等待也还开着，到了货照收；到它重开、真要 `drop` 掉哪几步时（F-61、F-63）才落。
 
 - F-112 被改图叫停的都是 `soft`，`due = 现在 + 30 分钟`，过了点照 F-49 催。
 - F-80 `again` 之后重新就绪时，6.3 第 4 条再比一次：上游重跑出来一模一样，这一步就直接沿用。上游**写过文件**的，`files` 一定变，不会沿用。话一样，文件可能不一样。
@@ -704,7 +730,7 @@ pub fn redo(before: &RunState, draft: &mut RunState, landed: &[Body], now_ms: u6
 
 **现有代码**：没有。**套用还是自己写**：`stale.rs` 约 250 行、`decide/patch.rs` 约 400 行（估计）。
 
-**怎么测**：`keep_18_of_20`；`two_branches_only_changed_one_reruns`；`stale_base_table`；`stale_base_on_another_step_is_taken`；`swap_survives_crash`；`rerun_same_output_reuses_downstream`、`writer_rerun_never_reuses`；三个形状：`diamond_redoes_the_meeting_step_once`、`middle_rerun_same_output_stops_there`、`reading_another_upstream_redoes_only_it`；`remove_keeps_order`；`patch_during_stop`；断电：`patched` 和 `voided` 同一批，不会只有一半；不许误伤：`change_model_keeps_done_steps`、`title_change_touches_nothing`。
+**怎么测**：`keep_18_of_20`；`two_branches_only_changed_one_reruns`；`stale_base_table`；`stale_base_on_another_step_is_taken`；`swap_survives_crash`；`rerun_same_output_reuses_downstream`、`writer_rerun_never_reuses`；三个形状：`diamond_redoes_the_meeting_step_once`、`middle_rerun_same_output_stops_there`、`reading_another_upstream_redoes_only_it`；`remove_keeps_order`；`patch_during_stop`；`changed_or_removed_step_gives_up_its_wait_first`、`spare_branch_that_was_waiting_comes_back_with_a_new_wait`；断电：`patched` 和 `voided` 同一批，不会只有一半；不许误伤：`change_model_keeps_done_steps`、`title_change_touches_nothing`。
 
 ## 9 再来一次 {#flow-9}
 
@@ -766,7 +792,7 @@ pub fn stuck(same: u32, limit: u32) -> bool;  // limit>0 且 same>=limit
 ### 9.4 隔离区 {#flow-9-4}
 
 - F-90 不另建队列。`failed`、`incomplete` 的任务和里面没成的步骤就是隔离区，编号、业务编号、历史都不变。看原因用 `left`；重放用 `release{Retry}`，只重做没成的；放弃用 `release{GiveUp}` 或取消。
-- F-91 `left(state) -> Left { status, done:[{path, output, artifacts}], missing:[{path, why, output, artifacts}], tried:[{path, fails}], waiting:[{path, why}], next:[..] }`（`story.rs`），停下时交给你、换做法时交给规划方，是同一份。`next` 是现在能做的命令。`missing` 里的 `output`、`artifacts` 是没过、但手上有的稿子。
+- F-91 `left(state) -> Left { status, done:[{path, output, artifacts, news}], missing:[{path, why, output, artifacts}], tried:[{path, fails}], waiting:[{path, why}], next:[..] }`（`story.rs`），停下时交给你、换做法时交给规划方，是同一份。`next` 是现在能做的命令。`missing` 里的 `output`、`artifacts` 是没过、但手上有的稿子。
 
 **为什么**：混在一起会误事：Claude Code 的流程里 agent 失败只回 `null`，分不清原因（<https://github.com/anthropics/claude-code/issues/114990>）。备用模型是你点名写的，先换它不算替你做主。
 
@@ -861,10 +887,10 @@ pub fn choose(need: &Need, cands: &[Cand]) -> Choice;
 **怎么做**
 
 - F-104 `model/flow_model.py`：只用标准库；规则不算注释和空行不超过 600 行，文件末尾的自测不算在内。写：6.1、6.2 的判断，6.3 的推导，5.2 的两张表，8.2 的“动过没有”，8.3 的重算，9.1 的表，`todo`、`next_due`。简化：模板不替换，`refs` 直接给值；`out`、`checks` 用“合不合格”一个真假代替。第 3、10、11 节、2.3、9.3 和 F-116 到 F-118、F-129 不写进模型，用写卡人手写的例子。
-- F-105 `model/gen_flow.py`：从小图（最多 5 步，含一个 map 或 loop）做有上限的广度搜索，每种（命令、阶段、走到的分支）留一个最短的样本。写两个文件到 `crates/agent-flow/tests/data/`：`decide.json`（给状态、命令、时间，要事件或拒绝；5.2 两张表每格至少一条，生成器自己数，缺一格就报错）、`states.json`（给事件，要状态、`todo`、`next_due`）。向量里的图不写模板和 `out`；`Rework` 的 `note`、`judged.mark` 两样不比：模型里它们只有合不合格一个真假，Rust 这边另有手写的用例。每条都带 `name cmd phase branch stage`：各测试按 `cmd` 取自己那几条，`stage` 是 `2B` 的等那一批。跑两次结果一样，CI 重新生成再比。
+- F-105 `model/gen_flow.py`：从小图（最多 5 步，含一个 map 或 loop）做有上限的广度搜索，每种（命令、阶段、走到的分支）留一个最短的样本。写两个文件到 `tests/data/flow/`：`decide.json`（给状态、命令、时间，要事件或拒绝；5.2 两张表每格至少一条，生成器自己数，缺一格就报错）、`states.json`（给事件，要状态、`todo`、`next_due`）。向量里的图不写模板和 `out`；`Rework` 的 `note`、`judged.mark` 两样不比：模型里它们只有合不合格一个真假，Rust 这边另有手写的用例。每条都带 `name cmd phase branch stage`：各测试按 `cmd` 取自己那几条，`stage` 是 `2B` 的等那一批。跑两次结果一样，CI 重新生成再比。
 - F-106 `crates/agent-flow/tests/sim.rs`：Rust 随机模拟。种子 1 到 300，每个种子随机一张 3 到 12 步的图，外面的世界随机：乱序、重复、迟到、各种失败、改图、暂停、取消、加上限、合盖、你给做完的步骤换输出、交结果时带 `news`（第 2B 批）。每一步在三个地方随机断电：提交前、提交后动手前、动手后没回音；断电后只从事件重建，再照 `todo` 补。
   - **每个随机选择都从一串 `Vec<u32>` 里按次序取，取完给 0**：图长什么样、下一件事是什么、在哪断电都算。0 永远是最平常的那个（正常做完、不断电、不改图），所以串越短，故事越简单。
-  - 这串数（0 到 2000 个）由 `proptest` 生成，每个种子开一个 `TestRunner`（`rng_seed = Fixed(种子)`，不存回归文件），走 `run_one`：出错就自动缩到最短，**缩的时候只认还违反同一条不变量的**。打印种子、缩完的串、第几步、哪条不变量、前 5 条事件；照着补成一条有名字的用例。
+  - 这串数（0 到 2000 个）由 `proptest` 生成，每个种子开一个 `TestRunner`（`rng_seed = Fixed(种子)`，不存回归文件；`max_shrink_iters` 写 10000，默认只有用例数的四倍，长的串缩到一半就停，https://docs.rs/proptest/latest/proptest/test_runner/struct.Config.html ），走 `run_one`：出错就自动缩到最短，**缩的时候只认还违反同一条不变量的**。打印种子、缩完的串、第几步、哪条不变量、前 5 条事件；照着补成一条有名字的用例。
   - 同一个种子跑两遍，日志（命令、事件、断电的地方）逐字节一样。每晚换一段种子，打印出来。
 
 ```rust
@@ -918,12 +944,12 @@ pub fn seeds(range: RangeInclusive<u64>, f: impl Fn(&mut Choices) -> Result<(), 
 
 ## 要别人提供
 
-骨架卡先放（批次 1）：`lib.rs` 的栏杆照 `crates/agent-kernel/src/lib.rs:8-10`；第 1、2、4 节的全部类型；约定 5.1 的函数和 `graph::read`、`look`、`left` 的空函数；`decide/mod.rs` 的分发；`deps.allow`；`tests/common/mod.rs` 的向量跑法和 `Choices Broken Shrunk seeds`（F-106，写好，不是空的）；`agent-flow` 的 `Cargo.toml`：`serde` 加开 `rc`（状态里有 `Arc`，向量才读得进来），`[dev-dependencies]` 加 `proptest`（`=1.12.0`，只开 `std`）。还有 `state.rs`、`settle::{derive, first}` 和 `Derived`、`ready::{ready, input}` 和 `Ready`、`stale::redo`、`value::find`、`Path::{node, item, scope}`、`progress::step` 的空函数、第 3 节和第 11 节的类型、`tests/data/json_schema/`（F-21 每个关键字一份官方样例，`THIRD_PARTY.md` 登记 MIT）。批次 2B 的 `decide/expand.rs`、`decide/round.rs`、`story.rs` 先放空函数，返回“什么都没有”。`model/` 两个脚本的壳：`--selftest` 没有用例就退出 0；CI 的 `model` 作业跑两个 `--selftest`，再跑 `gen_flow.py` 并比对。
+骨架卡先放（批次 1）：`lib.rs` 的栏杆照 `crates/agent-kernel/src/lib.rs:8-10`；第 1、2、4 节的全部类型，`report` 命令带可省的 `back`（F-38）；约定 5.1 的函数和 `graph::read`、`look`、`left` 的空函数；`decide/mod.rs` 的分发；`deps.allow`；`tests/common/mod.rs` 的向量跑法和 `Choices Broken Shrunk seeds`（F-106，写好，不是空的）；`agent-flow` 的 `Cargo.toml`：`serde` 加开 `rc`（状态里有 `Arc`，向量才读得进来），`[dev-dependencies]` 加 `proptest`（`=1.12.0`，只开 `std`）。还有 `state.rs`、`settle::{derive, first}` 和 `Derived`、`ready::{ready, input}` 和 `Ready`、`stale::redo`、`value::find`、`Path::{node, item, scope}`、`progress::step` 的空函数、第 3 节和第 11 节的类型、`tests/data/flow/json_schema/`（F-21 每个关键字一份官方样例，`THIRD_PARTY.md` 登记 MIT）。批次 2B 的 `decide/expand.rs`、`decide/round.rs`、`story.rs` 先放空函数，返回“什么都没有”。`model/` 两个脚本的壳：`--selftest` 没有用例就退出 0；CI 的 `model` 作业跑两个 `--selftest`，再跑 `gen_flow.py` 并比对。
 
 | 归谁 | 要什么 |
 |---|---|
 | R | 用户原话先过 `value::quote`；第一条消息用 `started.body`；`Start{same}` 接着原会话，也要过三关；`Keep{swap}` 换完发 `replan`；`stopping` 的有限时间内一定报 `Canceled`，杀不掉也报；离开 `running checking stopping` 就放掉 `claims`；`writes` 定实、`report` 带 `wrote`；资源名先换成真实路径；`Ask{NewWay}`：阶段是 `failed` 就叫规划方，带 `left`，它没办法就发 `release{Hold{new_way}}`；阶段是 `held` 就建待办；`Ask{Replan}`：叫规划方，用带 `news` 的 `patch` 答，怎么都要答（R-164）；`map` 里每项的 `who` 用 `look` 换好的；断网不报失败；会话里的工具不能对“外部动作不明”的步骤 `release` |
-| W | `wait_closed{dropped}` 时收掉那条等待；早到的先存着 |
+| W | `wait_closed{dropped}` 时收掉那条等待，`ask:` 的待办同一个事务里作废（哪五种事件前面会有这一条，见 F-45）；早到的先存着 |
 | V | `CheckResult.blame`；`check` 能重复做；换了 `checks` 会带新的 `round` 再来一次；`names()` 给出每个验收器的参数格式 |
 | L | `actions`、预算用 10.2、10.3 的函数 |
 | M | 报错翻成 16 种；知道几点恢复就填 `until_ms`；`Plan.spare` |
@@ -948,30 +974,30 @@ pub fn seeds(range: RangeInclusive<u64>, f: impl Fn(&mut Choices) -> Result<(), 
 ```json
 [
 {"id":"P15-F01","title":"参考模型","stage":"1","tier":"strong","size":"L","kind":"tests","owns":["model/flow_model.py"],"tests":[],"after":[],"covers":["GRA-04"],"what":"F-104；自查用 `--selftest`"},
-{"id":"P15-F02","title":"生成向量","stage":"1","tier":"strong","size":"M","kind":"tests","owns":["model/gen_flow.py","crates/agent-flow/tests/data/decide.json","crates/agent-flow/tests/data/states.json"],"tests":[],"after":["P15-F01"],"covers":["RUN-02"],"what":"F-105；改坏模型里一条规则，生成的文件要变"},
+{"id":"P15-F02","title":"生成向量","stage":"1","tier":"strong","size":"M","kind":"tests","owns":["model/gen_flow.py","tests/data/flow/decide.json","tests/data/flow/states.json"],"tests":[],"after":["P15-F01"],"covers":["RUN-02"],"what":"F-105；改坏模型里一条规则，生成的文件要变"},
 {"id":"P15-F03","title":"编号、读图","stage":"1","tier":"normal","size":"L","owns":["crates/agent-flow/src/graph.rs"],"tests":["graph_read.rs"],"after":["P15-F04"],"covers":["RUN-02","GRA-03","GRA-08"],"what":"F-4 到 F-11、F-107 的类型和读入、F-108 的读入；C03、C04、C05、C25、C26、C28（F-128）；读完调 `check`（F-4）"},
 {"id":"P15-F04","title":"取值和条件","stage":"1","tier":"normal","size":"M","owns":["crates/agent-flow/src/ids.rs","crates/agent-flow/src/value.rs"],"tests":["ids.rs","value.rs"],"after":[],"covers":["GRA-01"],"what":"F-1 到 F-3 的路径；F-14 到 F-20"},
 {"id":"P15-F05","title":"输出格式","stage":"1","tier":"normal","size":"M","owns":["crates/agent-flow/src/schema.rs"],"tests":["schema.rs","schema_official.rs"],"after":[],"covers":["GRA-01"],"what":"F-21、F-22"},
 {"id":"P15-F06","title":"图检查：结构","stage":"1","tier":"normal","size":"L","owns":["crates/agent-flow/src/check.rs"],"edits":["crates/agent-flow/src/graph.rs"],"tests":["check_shape.rs"],"after":["P15-F03","P15-F04","P15-F13"],"covers":["GRA-01"],"what":"2.3 的 C01、C02、C06 到 C10、C13 到 C16、C18、C22、C23，F-110；模板查到 who、on、checks、writes 里（F-6、F-8、F-107）；读坏了的也一起报（F-4）"},
-{"id":"P15-F07","title":"事件和折叠","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/event.rs","crates/agent-flow/src/evolve.rs"],"tests":["evolve.rs","event_codec.rs"],"after":["P15-F02","P15-F03"],"covers":["RUN-02"],"what":"F-23 到 F-31、F-115，8.3 第二张表"},
-{"id":"P15-F08","title":"就绪和推导","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/ready.rs","crates/agent-flow/src/decide/settle.rs"],"tests":["ready.rs","settle.rs"],"after":["P15-F04","P15-F07","P15-F13"],"covers":["GRA-02","GRA-04"],"what":"F-53 到 F-55、F-57 到 F-59、F-65、F-67；F-114 的名单"},
-{"id":"P15-F09","title":"开始、现在该做什么","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/start.rs","crates/agent-flow/src/todo.rs"],"edits":["crates/agent-flow/src/decide/mod.rs"],"tests":["start.rs","todo.rs"],"after":["P15-F08"],"covers":["GRA-04"],"what":"F-35、F-50、F-111、第 7 节；look 换好 who、on、writes、claims（F-8、F-108）"},
+{"id":"P15-F07","title":"事件和折叠","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/event.rs","crates/agent-flow/src/evolve.rs"],"tests":["evolve.rs","event_codec.rs"],"after":["P15-F02","P15-F04"],"covers":["RUN-02"],"what":"F-23 到 F-31、F-115、F-131，8.3 第二张表"},
+{"id":"P15-F08","title":"就绪和推导","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/ready.rs","crates/agent-flow/src/decide/settle.rs"],"tests":["ready.rs","settle.rs"],"after":["P15-F04","P15-F07","P15-F13"],"covers":["GRA-02","GRA-04"],"what":"F-53 到 F-55、F-57 到 F-59、F-65、F-67；F-114 的名单；F-45 的 `drops`，推导第 2、3 条用它先收等待"},
+{"id":"P15-F09","title":"开始、现在该做什么","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/start.rs","crates/agent-flow/src/todo.rs"],"edits":["crates/agent-flow/src/decide/mod.rs"],"tests":["start.rs","todo.rs"],"after":["P15-F08","P15-F03"],"covers":["GRA-04"],"what":"F-35、F-50、F-111、第 7 节；look 换好 who、on、writes、claims（F-8、F-108）"},
 {"id":"P15-F10","title":"交结果、验收","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/report.rs","crates/agent-flow/src/decide/judge.rs"],"tests":["report.rs","judge.rs"],"after":["P15-F05","P15-F08","P15-F12","P15-F16"],"covers":["ART-11","GRA-07","WAIT-04"],"what":"F-36 到 F-44"},
 {"id":"P15-F11","title":"暂停、取消、释放、等待、到点","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/run.rs","crates/agent-flow/src/decide/release.rs","crates/agent-flow/src/wait.rs"],"tests":["run.rs","release.rs","wait.rs","table.rs"],"after":["P15-F08","P15-F09","P15-F10","P15-F12","P15-F16","P15-F06"],"covers":["RUN-06","GRA-09"],"what":"F-34、F-45 到 F-52、F-86、F-87 的 release{Hold}、F-90、F-109；5.2 全表的测试"},
 {"id":"P15-F12","title":"重试、打转","stage":"1","tier":"normal","size":"S","owns":["crates/agent-flow/src/retry.rs","crates/agent-flow/src/progress.rs"],"tests":["retry.rs","progress.rs"],"after":[],"covers":["RUN-06","WAIT-05"],"what":"9.1 的表、F-85、F-88、F-89"},
 {"id":"P15-F13","title":"资源撞不撞","stage":"1","tier":"normal","size":"M","owns":["crates/agent-flow/src/claims.rs"],"tests":["claims.rs"],"after":[],"covers":["GRA-05"],"what":"F-92 到 F-95，F-127"},
 {"id":"P15-F14","title":"预算和外部动作的算式","stage":"1","tier":"normal","size":"S","owns":["crates/agent-flow/src/budget.rs","crates/agent-flow/src/action.rs"],"tests":["budget.rs","action.rs"],"after":[],"covers":["WAIT-05"],"what":"10.2、10.3"},
 {"id":"P15-F15","title":"改图：删、换、改依赖","stage":"2B","tier":"strong","size":"M","owns":[],"edits":["crates/agent-flow/src/decide/patch.rs","crates/agent-flow/tests/patch.rs"],"tests":["crates/agent-flow/tests/patch_ops.rs"],"after":["P15-F25"],"covers":["GRA-06","GRA-08","GRA-10"],"what":"F-73 里的 `remove replace rewire`、`switch`，F-83 其余的，F-124 的另外三种操作"},
-{"id":"P15-F26","title":"做到一半有新情况，问一次再接着走","stage":"2B","tier":"strong","size":"M","owns":[],"edits":["crates/agent-flow/src/evolve.rs","crates/agent-flow/src/ready.rs","crates/agent-flow/src/decide/settle.rs","crates/agent-flow/src/todo.rs","crates/agent-flow/src/decide/patch.rs"],"tests":["news.rs"],"after":["P15-F15","P15-F17"],"covers":["GRA-06","GRA-07"],"what":"F-116、F-117；`news(state)` 写在 `todo.rs`"},
-{"id":"P15-F16","title":"重算哪些还算数","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/stale.rs"],"tests":["stale.rs","swap.rs"],"after":["P15-F08","P15-F09"],"covers":["GRA-06","ART-11","GRA-10"],"what":"F-78 到 F-82、F-112；菱形、重跑没变、换了上游三个形状都要测"},
+{"id":"P15-F26","title":"做到一半有新情况，问一次再接着走","stage":"2B","tier":"strong","size":"M","owns":[],"edits":["crates/agent-flow/src/evolve.rs","crates/agent-flow/src/ready.rs","crates/agent-flow/src/decide/settle.rs","crates/agent-flow/src/todo.rs","crates/agent-flow/src/decide/patch.rs"],"tests":["news.rs"],"after":["P15-F17","P15-F24","P15-F25"],"covers":["GRA-06","GRA-07"],"what":"F-116、F-117；`news(state)` 写在 `todo.rs`"},
+{"id":"P15-F16","title":"重算哪些还算数","stage":"1","tier":"strong","size":"L","owns":["crates/agent-flow/src/stale.rs"],"tests":["stale.rs","swap.rs"],"after":["P15-F08","P15-F09"],"covers":["GRA-06","ART-11","GRA-10"],"what":"F-78 到 F-82、F-112；菱形、重跑没变、换了上游三个形状都要测；在等的步骤被作废、删掉，先收等待（F-45）"},
 {"id":"P15-F25","title":"改图：改几个键、加步骤","stage":"1","tier":"strong","size":"M","owns":["crates/agent-flow/src/decide/patch.rs"],"tests":["patch.rs"],"after":["P15-F06","P15-F16","P15-F09"],"covers":["GRA-06","GRA-08","GRA-10"],"what":"F-75、F-76、F-113、F-124；F-73、F-77、F-81、F-83 里 `set` 和 `add` 用到的"},
-{"id":"P15-F17","title":"批量","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/expand.rs"],"edits":["crates/agent-flow/src/decide/judge.rs","model/flow_model.py"],"tests":["map.rs"],"after":["P15-F16"],"covers":["GRA-02"],"what":"F-60 到 F-62、F-66；F-114 里 map 的那几条；F-42 里“点了名的先退给上游”那半句"},
-{"id":"P15-F24","title":"循环、子流程","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/round.rs"],"edits":["crates/agent-flow/src/graph.rs","crates/agent-flow/src/schema.rs"],"tests":["loop_step.rs","subflow.rs"],"after":["P15-F17"],"covers":["LOOP-03","GRA-03"],"what":"F-56、F-63、F-64；9.3 的 loop 那半；一步交出来的图 F-118，C27；流程的参数补默认值 F-119"},
+{"id":"P15-F17","title":"批量","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/expand.rs"],"edits":["crates/agent-flow/src/decide/judge.rs","crates/agent-flow/src/decide/release.rs","model/flow_model.py","tests/data/flow/decide.json","tests/data/flow/states.json"],"tests":["map.rs"],"after":["P15-F16"],"covers":["GRA-02"],"what":"F-60 到 F-62、F-66；F-114 里 map 的那几条；F-42 里“点了名的先退给上游”那半句；`drop` 掉的项先收等待（F-45）"},
+{"id":"P15-F24","title":"循环、子流程","stage":"2B","tier":"strong","size":"L","owns":["crates/agent-flow/src/decide/round.rs"],"edits":["crates/agent-flow/src/graph.rs","crates/agent-flow/src/schema.rs"],"tests":["loop_step.rs","subflow.rs"],"after":["P15-F17"],"covers":["LOOP-03","GRA-03"],"what":"F-56、F-63、F-64；9.3 的 loop 那半；一步交出来的图 F-118，C27；流程的参数补默认值 F-119；开新一轮先收上一轮的等待（F-45）"},
 {"id":"P15-F18","title":"选择函数","stage":"1","tier":"normal","size":"S","owns":["crates/agent-flow/src/choose.rs"],"tests":["choose.rs"],"after":["P15-F04"],"covers":["GOAL-08"],"what":"第 11 节"},
 {"id":"P15-F19","title":"图检查：类型、名字、扩展","stage":"2B","tier":"normal","size":"M","owns":[],"edits":["crates/agent-flow/src/check.rs"],"tests":["check_names.rs"],"after":["P15-F06"],"covers":["GRA-01","LOOP-03"],"what":"C11、C12、C17、C19 到 C21、C24，F-12；验收项的名字和参数（F-107）"},
 {"id":"P15-F20","title":"从头到尾的例子","stage":"2B","tier":"normal","size":"M","kind":"tests","owns":[],"tests":["cases_graph.rs","cases_loops.rs"],"after":["P15-F15","P15-F24","P15-F26"],"covers":["GRA-06","GRA-07","GRA-09","LOOP-03"],"what":"8.3 的 20 家，从 `news` 开始；迟到不覆盖；第二次验收过了就停；6.6 每种循环一张图"},
 {"id":"P15-F21","title":"随机模拟：基础","stage":"1","tier":"strong","size":"L","kind":"tests","owns":[],"tests":["sim.rs","common/world.rs"],"after":["P15-F09","P15-F10","P15-F11"],"covers":["RUN-06"],"what":"F-106，不含改图、map、loop；查 J1 到 J15；出错自动缩短。证据：漏掉 kept 时 J10 变红"},
-{"id":"P15-F22","title":"停下时交代清楚","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-flow/src/story.rs"],"tests":["story.rs","rework_policy.rs"],"after":["P15-F11","P15-F15","P15-F24","P15-F26"],"covers":["WAIT-04","WAIT-05"],"what":"F-91；9.2 每行一例，9.1 每类失败从头走到尾"},
+{"id":"P15-F22","title":"停下时交代清楚","stage":"2B","tier":"normal","size":"M","owns":["crates/agent-flow/src/story.rs"],"tests":["story.rs","rework_policy.rs"],"after":["P15-F11","P15-F15","P15-F26"],"covers":["WAIT-04","WAIT-05"],"what":"F-91；9.2 每行一例，9.1 每类失败从头走到尾"},
 {"id":"P15-F23","title":"随机模拟：改图、批量、循环","stage":"2B","tier":"strong","size":"M","kind":"tests","owns":[],"edits":["crates/agent-flow/tests/common/world.rs"],"tests":["sim_graph.rs"],"after":["P15-F15","P15-F21","P15-F24","P15-F26"],"covers":["GRA-06","LOOP-03"],"what":"F-106 其余部分：带改图、map、loop 的图上再查 J1 到 J15，加 J16；F-114 的名单也在这里再比一遍"}
 ]
 ```

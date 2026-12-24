@@ -1,0 +1,433 @@
+"""开工演练：全部任务卡照规矩派、写、合一遍，看会不会卡住、会不会把坏的合进去。只算次序，不编译、不联网：过了只说明规划自己对得上，不说明代码能跑。
+用法：python3 -I 演练开工.py [规划文件夹]    全演一遍，有一处不对退出 1
+     python3 -I 演练开工.py 自测           先证明每种错都抓得住：把老规矩、写错的登记放回去，它得报
+进了仓库叫 docs/proposals/p15/rehearse.py，读 docs/tasks 里的卡和检查登记。改合并规矩以前，先拿它走一遍。
+演的是这几件：编号；每张卡轮流合不进去；两张各自绿的 PR 先后合；几个写手同时干，前置没合先叠着写、一趟合三张，会话断、写错、机器坏、没额度、调度台死掉、换了一台、你说停、卡写错了要改、卡在中途改了、主干红了、阶段验收查出问题；候选包冻结以后又改了东西。
+每条规矩另拿掉一次，看演练报不报得出：报不出，说明这条规矩没被演到。"""
+import collections, copy, glob, heapq, importlib.util, itertools, json, os, random, re, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); IN_REPO = HERE.endswith('/docs/proposals/p15'); sys.dont_write_bytecode = True
+ROOT = next((os.path.abspath(a) for a in sys.argv[1:] if os.path.isdir(a)), HERE[:-len('/docs/proposals/p15')] if IN_REPO else os.path.dirname(HERE))
+def module(path):
+    s = importlib.util.spec_from_file_location('cards', path); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+T = module(f'{HERE}/check_cards.py' if IN_REPO else f'{ROOT}/工作底稿/查任务卡.py')
+ID = re.compile(r'P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?|P1-X(?:4[2-9]|5[0-8])'); VERSION = {'0': 0, '1': 1, '2A': 2, '2B': 2, '3': 3, '4': 4, '5': 5}; AT = {s: n for n, s in enumerate(T.STAGES)}
+WROTE = {'held', 'ci', 'review', 'queue', 'trip'}                                       # 写完、复核过，只是还没合
+OWNISH = lambda c: set(c.get('owns') or []) | set(c.get('edits') or []) | set(c.get('tests') or [])
+
+
+REAL = {'P1-X42': 60, 'P1-X54': 330, 'P15-D45': 180}                                                                 # 故障演练真打两遍、再没人碰地跑到底，真要这么多分钟
+SQL = re.compile(r'crates/agent-runner/src/db/v(\d+)\.sql')
+
+
+def read():
+    if IN_REPO:
+        cards = [c for c in T.load(ROOT + '/docs/tasks')[0]]; reg = next(f for f in ('/docs/tasks/blocks.json', '/docs/proposals/p15/blocks.json') if os.path.exists(ROOT + f))
+        zero = {x for c in cards for x in c['after'] if x.startswith('P1-')} | {f'P1-X{n}' for n in range(42, 59)}
+        old = {t['id']: t for t in json.load(open(ROOT + '/docs/tasks/cross.json', encoding='utf-8'))['tasks'] if t['id'] in zero}
+        cards += [dict(id=i, stage='0', size='M', title=t.get('title', ''), after=[x for x in t['after'] if x in old], owns=[], edits=[], tests=[], cases=t['cases'], kind='') for i, t in old.items()]
+        outer = json.load(open(ROOT + reg, encoding='utf-8'))['outer']
+    else: cards = T.load(ROOT + '/07_任务卡/phase15')[0]; outer = module(ROOT + '/工作底稿/外环清单.py').every({c['id']: c for c in cards})
+    return cards, [o for o in outer if o.get('card') and o['by']]
+
+
+class World:
+    def __init__(s, cards, outer):
+        s.C = {c['id']: c for c in cards}; s.D = {i: set(v) for i, v in T.deps(cards).items()}; s.O = {o['name']: o for o in outer}; s.outer = outer
+        s.gate = {i for i, c in s.C.items() if c.get('kind') == 'gate'}; s.skel = {i for i in s.C if i.startswith('P15-G')}
+        s.need = {o['name']: {o['card'], *o['by']} for o in outer}; s.of = collections.defaultdict(list)
+        for o in outer:
+            for i in s.need[o['name']]: s.of[i].append(o)
+        s.judged = lambda o: o.get('level') != 'eval' and not set(o.get('on') or []) & {'nightly', 'hand'}
+        s.tail = {}; nxt = collections.defaultdict(set)
+        for i, v in s.D.items():
+            for j in v: nxt[j].add(i)
+        def go(i):
+            if i not in s.tail: s.tail[i] = 0; s.tail[i] = dict(S=1, M=2, L=3)[s.C[i].get('size', 'M')] + max([go(n) for n in nxt[i]] or [0])
+            return s.tail[i]
+        s.nxt = nxt; sys.setrecursionlimit(9999); [go(i) for i in s.D]
+
+    def waits_for_body(s, i, main):
+        """正文没合的检查：`by` 里别的都合了，只剩手上这张，它又和检查同一批，就等正文。`late` 的名字和正文一起来，不用等。"""
+        return next((o['card'] for o in s.of[i] if not o.get('late') and i in o['by'] and i != o['card'] and o['card'] not in main and s.judged(o) and set(o['by']) - main <= {i} and s.C[i]['stage'] == o['stage'] and i not in s.skel), None)
+
+    def newly_due(s, i, base, main):
+        """那遍绿是和 base 合着跑的，现在主干是 main：和 i 有关的，哪几条是这中间才到期的。"""
+        return [o['name'] for o in s.of[i] if s.judged(o) and s.need[o['name']] <= main | {i} and not s.need[o['name']] <= base | {i}]
+
+    def ran(s, i, base, main, queue=True):
+        """合进去以前，和 i 有关、到期的检查里真的跑过的：排队的在“现在的主干加 i”上跑；不排队的只有 PR 那遍，拿的是 base。"""
+        tree = (main if queue else base) | {i}
+        return {o['name'] for o in s.of[i] if s.judged(o) and s.need[o['name']] <= tree}
+
+
+def loops(D):
+    """先后绕成圈的，印一圈出来。"""
+    left = {i: set(v) & set(D) for i, v in D.items()}
+    while True:
+        free = [i for i, v in left.items() if not v]
+        if not free: break
+        for i in free: del left[i]
+        for v in left.values(): v -= set(free)
+    if not left: return []
+    i = min(left); path = []
+    while i not in path: path.append(i); i = min(left[i])
+    return path[path.index(i):]
+
+
+def settle(w, dead=()):
+    """不管时间，能合的一直合下去；`dead` 里的永远合不进去。返回合进去的。"""
+    main = set(); left = {i: len(v) for i, v in w.D.items()}; ready = [i for i, n in left.items() if not n]; held = set()
+    while ready:
+        i = ready.pop()
+        if i in dead: continue
+        if w.waits_for_body(i, main): held.add(i); continue
+        main.add(i)
+        for n in w.nxt[i]:
+            left[n] -= 1
+            if not left[n]: ready.append(n)
+        if held: ready += held; held = set()
+    return main
+
+
+class Run:
+    """整套执行方式照真的卡图跑一遍，时间按分钟。`off` 里拿掉哪条规矩，就照没有它的样子跑：
+    队列：在拼好的树上重跑，绿了才合。前缀：一趟里前面的没合成，后面的回去重排。重算：合以前再看证据过没过期。代次：换人就换分支。先查：对外动作做以前先看做过没有。
+    修先派：队里压得再多，修复卡照派。归谁：两份调度台只认后起的那份。说停：你改了 STOP，就不合、不起新的。同时生效：验收放行和挡住谁在同一个 PR 里。红停：主干红着只收修它的。"""
+    RULES = ('队列', '前缀', '重算', '代次', '先查', '归谁', '说停', '修先派', '同时生效', '红停')
+    def __init__(s, w, seed, writers=0, off=(), dead=(), train=3, ahead=6):
+        s.w, s.rnd, s.off, s.dead, s.writers, s.train, s.ahead = w, random.Random(seed), set(off), set(dead), writers, train, ahead; s.used = s.new = 0
+        s.D = {i: set(v) for i, v in w.D.items()}; s.C = dict(w.C); s.tail = dict(w.tail); s.main, s.order, s.bad, s.log = set(), [], [], collections.Counter()
+        s.st = {i: 'wait' for i in s.D}; s.e = collections.Counter(); s.live = {}; s.tries = collections.Counter(); s.did = collections.Counter(); s.known = set(); s.depth = {}; s.under = {}; s.tree = {}
+        s.ver = collections.Counter(); s.proof = {}; s.base = {}; s.ready = []; s.t = 0.0; s.ev = []; s.no = itertools.count(); s.busy = False; s.red = None; s.broken = {}; s.verdict = {}; s.asked = {}; s.fixes = 0; s.dry = [(s.rnd.uniform(500, 9000), s.rnd.uniform(200, 700)) for _ in range(3)]
+        s.halt = 0.0; s.two = -1.0
+        for _ in range(3): s.put(s.rnd.uniform(300, 11000), 'stop'); s.put(s.rnd.uniform(300, 11000), 'other')
+    def put(s, dt, kind, *a): heapq.heappush(s.ev, (s.t + dt, next(s.no), kind, a))
+    def oops(s, text): s.bad.append(text)
+    def cap(s): return s.writers or (3 if s.new < 10 else 6 if s.new < 30 else 8)        # 写手照表加（《06》9.4）
+    def halted(s): return s.t < s.halt
+    def act(s, kind, key):
+        """对外的一个动作。调度台可能死在“做了、没记下”那一刻，起来以后先查做过没有；拿掉“先查”，就再做一遍。换了一台机器，旧的那份还醒着：不看归谁，两份一起做。"""
+        if s.halted(): s.oops(f'你说了停，还在{kind}：{key}')
+        if (kind, key) in s.known: return
+        s.did[(kind, key)] += 1
+        if s.rnd.random() < .03: s.log['调度台断开'] += 1; s.did[(kind, key)] += '先查' in s.off
+        if s.t < s.two: s.did[(kind, key)] += '归谁' in s.off
+        s.known.add((kind, key))
+        if s.did[(kind, key)] > 1: s.oops(f'{kind}做了 {s.did[(kind, key)]} 遍：{key}')
+    def write(s, i, share=1.0, fix=False):
+        """起一个会话。fix：红了、有意见，原写手接着改。"""
+        if s.used >= s.cap(): return False
+        s.used += 1
+        if not fix or '代次' not in s.off and s.live.get(i) == 'gone': s.e[i] += 1
+        k = (i, s.e[i])
+        if not fix: s.act('建分支', k); s.under[i] = {j for j in s.D[i] - s.main if j not in s.w.gate}; s.depth[i] = 1 + max((s.depth.get(j, 0) for j in s.under[i]), default=-1)
+        s.live[i] = k; s.st[i] = 'write'; long = 40 * dict(S=1, M=2, L=3)[s.C[i].get('size', 'M')] * s.rnd.uniform(.6, 1.6) * share + REAL.get(i, 0) * (share == 1)
+        if s.rnd.random() < .06: s.log['会话断了'] += 1; s.put(45, 'silent', i, s.e[i], share)
+        else: s.put(long, 'written', i, s.e[i])
+        return True
+    def fail(s, i, why):
+        """写手的错：同一档第二次先诊断再升档；最高一档也没过就停住。每一档两次，一共六次。诊断出来是卡写错了，当场派改卡的，改完换一代重来。"""
+        s.tries[i] += 1; s.log[why] += 1
+        if s.tries[i] == 2 and i not in s.dead and s.rnd.random() < .2: s.st[i] = 'replan'; s.log['卡写错了，改卡'] += 1; s.put(s.rnd.uniform(60, 150), 'replan', i); return
+        if s.tries[i] >= 6: s.st[i] = 'blocked'; s.log['停住'] += 1; return
+        s.ver[i] += 1; s.st[i] = 'fix'
+    def sure(s, i): return i not in s.dead and s.tries[i] >= 4                       # 不该停住的卡，后面几次一定过
+    def bug(s, i, p): return i in s.dead or not s.sure(i) and s.rnd.random() < p
+    def may(s, i):
+        """能不能先写着：没合的前置都写完、复核过，往下数不超过六层。只差上一版的门，也先写着。"""
+        miss = [j for j in s.D[i] if j not in s.main and j not in s.w.gate]
+        if any(s.st[j] not in WROTE for j in miss): return False
+        if miss: return max(s.depth.get(j, 0) for j in miss) < s.ahead
+        return not (i in s.w.C and s.w.waits_for_body(i, s.main))
+    def opened(s, i):                                                                 # 开 PR、排队的条件：前置齐、正文在、上一版的门和验收过了
+        if s.D[i] - s.main or i in s.w.C and s.w.waits_for_body(i, s.main): return False
+        return i != 'P15-G01' or s.accepted('0')
+    def accepted(s, stage):
+        """这一批的阶段验收。批 0 挡 G01，别的挡门卡。一个提交只叫一次。"""
+        if stage in s.verdict: return True
+        cand = len(s.main)
+        if stage not in s.asked and not s.halted() and all(j in s.main for j, c in s.C.items() if c['stage'] == stage and c.get('kind') != 'gate' and not c.get('optional') and j not in s.w.gate): s.asked[stage] = cand; s.act('叫 Claude 验收', (stage, cand)); s.put(180, 'accept', stage)      # 前五步 40 分钟，读改动两小时，结论自己合进去 20 分钟
+        return False
+    def accept(s, stage):
+        x = s.rnd.random(); del s.asked[stage]; merged = [j for j in s.order if s.C[j]['stage'] == stage and j not in s.w.gate and j not in s.w.skel and not j.startswith('FX')]
+        if x < .15 and s.fixes < 40: s.add(stage, set()); s.log['验收：先修'] += 1; return      # 先修：卡算在这一批里，修完再叫一次
+        if x < .5 and merged:                                                         # 挡一部分：直接等着那张、或者要改同一个文件的，先停
+            j = s.rnd.choice(merged); mine = OWNISH(s.C[j]); later = {i for i in s.D if i not in s.main and i not in s.w.gate and (j in s.w.C.get(i, {}).get('after', []) or mine & OWNISH(s.C[i]))}
+            nxt = next((k for k in T.STAGES if AT[k] == AT[stage] + 1), stage); f = s.add(nxt, set(), kind='fix'); s.broken[j] = (f, later); s.log['验收：挡一部分'] += 1
+            if '同时生效' in s.off: s.put(600, 'late_block', f, later)
+            else: s.block(f, later)
+        s.verdict[stage] = True
+    def block(s, f, later):
+        for i in later:
+            if i in s.D and i not in s.main and i != f: s.D[i] = s.D[i] | {f}
+    def add(s, stage, after, kind='fix'):
+        """验收、主干红了，多出来的修复卡：只等自己写的前置，不等骨架；算在哪一批，那一批的门就等它。"""
+        s.fixes += 1; f = f'FX{s.fixes:02d}'; s.C[f] = dict(id=f, stage=stage, size='S', after=[], owns=[], edits=[], tests=[], kind=kind); s.D[f] = set(after); s.st[f] = 'wait'; s.tail[f] = 999
+        for g in s.w.gate:
+            if s.C[g]['stage'] == stage and g not in s.main: s.D[g] = s.D[g] | {f}
+        return f
+    def fill(s):
+        """先收口，再开新的：要修的先修；排着队的过了 8 个，不派新卡。"""
+        if s.used >= s.cap() or s.halted() and '说停' not in s.off: return
+        for i in sorted((i for i, x in s.st.items() if x == 'fix'), key=lambda i: (i != s.red, -s.tail[i], i)):
+            if not s.write(i, .3, True): return
+        many = len(s.ready) > 8                                                       # 修复卡不受这条管：主干红着、队里又压了一堆，它也不派，就谁都动不了
+        for i in sorted((i for i, x in s.st.items() if x == 'wait' and (not many or s.C[i]['kind' if 'kind' in s.C[i] else 'id'] in ('fix', 'main') and '修先派' not in s.off) and s.may(i)), key=lambda i: (i != s.red, -s.tail[i], i)):
+            if not s.write(i): return
+    def ci(s, i):
+        """前置全合了：搬到最新主干，开 PR。叠着写的，搬过去证据和 CI 一起重来。"""
+        s.st[i] = 'ci'; s.act('开 PR', i)
+        if s.under.get(i) and i not in s.base: s.ver[i] += 1
+        s.base[i] = set(s.main); s.put(22, 'ci', i, s.ver[i])
+    def trip(s):
+        """合并队列：同时一趟，一趟最多三张，一张叠一张，每一棵都跑全套。"""
+        if s.busy or s.halted() and '说停' not in s.off: return
+        pick = []
+        for i in sorted(s.ready, key=lambda i: (i != s.red, -s.tail[i], i)):
+            if s.red and i != s.red and '红停' not in s.off: continue
+            if not s.opened(i) or i in s.w.gate and not s.accepted(s.C[i]['stage']): continue
+            pick.append(i)
+            if len(pick) == s.train: break
+        if not pick: return
+        s.busy = True; on = set(s.main)
+        for i in pick: on.add(i); s.tree[i] = frozenset(on); s.st[i] = 'trip'
+        s.put(16, 'trip', tuple(pick), tuple(s.ver[i] for i in pick))
+    def land(s, i, v):
+        """一趟跑完，轮到这一张：条件现在还成立、它那棵树是绿的，才合。合了答真。"""
+        s.ready.remove(i); s.st[i] = 'queue'
+        if not s.opened(i) or s.red and i != s.red and '红停' not in s.off: s.ready.append(i); s.log['跑着的时候不够格了'] += 1; return False
+        if s.rnd.random() < .02 and s.tries[('p', i)] < 2: s.tries[('p', i)] += 1; s.ver[i] += 1; s.log['卡在中途改了，证据过期'] += 1
+        if s.proof.get(i) != s.ver[i] and '重算' not in s.off: s.st[i] = 'proof'; s.put(8, 'proof', i, s.ver[i]); return False
+        if s.bug(i, .04) and '队列' not in s.off: s.fail(i, '队列里红'); return False
+        if s.rnd.random() < .02 and s.tries[('m', i)] < 2: s.tries[('m', i)] += 1; s.ver[i] += 1; s.log['和主干真冲突'] += 1; s.st[i] = 'fix'; return False
+        s.merge(i); return True
+    def merge(s, i):
+        w = s.w
+        if i in s.main: return s.oops(f'{i} 合了两次')
+        if s.halted(): s.oops(f'你说了停，{i} 还是合进去了')
+        if s.D[i] - s.main: s.oops(f'{i} 的前置没合就进了主干：{sorted(s.D[i] - s.main)[0]}')
+        if s.red and i != s.red: s.oops(f'主干红着，{i} 还是合进去了')
+        if s.proof.get(i) != s.ver[i]: s.oops(f'{i} 的证据过期了还是合进去了')
+        if '队列' not in s.off and s.tree.get(i) != frozenset(s.main | {i}): s.oops(f'{i} 合进去的那棵树没测过')
+        if i in w.C:
+            for n in w.newly_due(i, s.base.get(i, set()), s.main):
+                if n not in w.ran(i, s.base.get(i, set()), s.main, '队列' not in s.off): s.oops(f'{i} 合的时候 {n} 刚到期，没有一遍跑过')
+        for j, (f, later) in s.broken.items():
+            if i in later and f not in s.main: s.oops(f'{j} 还没修好，{i} 就站在它上面合了')
+        if i in w.gate: [s.oops(f'{i} 过门时主干上已经有下一版的 {x}') for x in s.main if VERSION[s.C[x]['stage']] > VERSION[s.C[i]['stage']] and not x.startswith('FX')]
+        s.main.add(i); s.order.append(i); s.st[i] = 'done'; s.new += s.C[i]['stage'] != '0'; s.act('合并', i)
+        if i == s.red: s.red = None
+        elif s.rnd.random() < .01 and not s.red: s.log['主干红了'] += 1; s.red = s.add(s.C[i]['stage'] if not any(g in s.main for g in w.gate if s.C[g]['stage'] == s.C[i]['stage']) else next((k for k in T.STAGES if not any(g in s.main for g in w.gate if s.C[g]['stage'] == k)), '5'), set(), 'main'); s.tail[s.red] = 9999
+    def step(s, kind, a):
+        rnd = s.rnd
+        if s.halted() and kind in ('proof', 'ci', 'review', 'trip', 'accept', 'late_block', 'replan') and '说停' not in s.off: s.put(s.halt - s.t + .1, kind, *a); return       # 停着：在跑的让它跑完，结果先放着
+        if kind == 'written':
+            i, e = a
+            if e != s.e[i] or s.st[i] != 'write': s.log['旧会话的话没听'] += 1; return
+            s.used -= 1; s.st[i] = 'proof'; s.live[i] = 'idle'; s.put(8, 'proof', i, s.ver[i])
+        elif kind == 'silent':
+            i, e, share = a; s.used -= 1; s.st[i] = 'fix'; s.live[i] = 'gone'
+            if '代次' in s.off: s.oops(f'{i} 换了人还用原来的分支：两个会话写同一条 wip/{i}/e{e}') if rnd.random() < .5 else None
+            else: s.put(rnd.uniform(5, 90), 'written', i, e)                          # 旧的那个后来又醒了，推了它自己那一代的分支
+        elif kind == 'proof':
+            i, v = a
+            if v != s.ver[i] or s.st[i] != 'proof': return
+            if s.bug(i, .15): return s.fail(i, '证据那一步没过')
+            if rnd.random() < .05: s.log['复核的补丁不行，重做'] += 1; s.put(8, 'proof', i, v); return
+            s.proof[i] = s.ver[i]; s.st[i] = 'held'
+        elif kind == 'ci':
+            i, v = a
+            if rnd.random() < .03: s.log['机器坏了，只重跑那个作业'] += 1; s.put(10, 'ci', i, v); return
+            if s.proof.get(i) != v:                                                   # 叠着写的，刚搬过来
+                if rnd.random() < min(.5, .15 * len(s.under.get(i, ()))) and not s.tries[('b', i)]: s.tries[('b', i)] += 1; s.log['搬过去第一次红，不记失败'] += 1; s.put(25, 'ci', i, v); return
+                if '重算' not in s.off: s.proof[i] = v
+            if s.bug(i, .15): return s.fail(i, 'CI 红')
+            s.st[i] = 'review'; s.act('请审', (i, s.ver[i])); s.put(rnd.uniform(5, 20), 'review', i, v)
+        elif kind == 'review':
+            i, v = a; dry = next((b + n - s.t for b, n in s.dry if b <= s.t < b + n), 0)
+            if dry: s.log['没额度，等着'] += 1; s.put(dry, 'review', i, v); return
+            if rnd.random() < .35 and s.tries[('r', i)] < 3: s.tries[('r', i)] += 1; s.log['意见改了再审'] += 1; s.ver[i] += 1; s.proof[i] = s.ver[i]; s.put(25, 'ci', i, s.ver[i]); return
+            s.st[i] = 'queue'; s.ready.append(i)
+        elif kind == 'trip':
+            line, vers = a; s.busy = False
+            if rnd.random() < .03: s.log['队列里机器坏了'] += 1; [s.st.update({i: 'queue'}) for i in line]; return
+            for n, i in enumerate(line):
+                if s.land(i, vers[n]) or '前缀' in s.off: continue
+                for j in line[n + 1:]: s.st[j] = 'queue'
+                s.log['前面的没合成，回去重排'] += len(line) - n - 1; break
+        elif kind == 'replan': i = a[0]; s.tries[i] = 0; s.ver[i] += 1; s.st[i] = 'wait'; s.base.pop(i, None)       # 改卡的 PR 合了：换一代，从头写
+        elif kind == 'stop':
+            if not s.halted() and len(s.main) < len(s.C): s.halt = s.t + rnd.uniform(30, 300); s.log['你说了停'] += 1; s.put(s.halt - s.t + .2, 'resume')
+        elif kind == 'other': s.two = s.t + 30; s.log['换了一台调度台'] += 1
+        elif kind == 'accept': s.accept(*a)
+        elif kind == 'late_block': s.block(*a)
+    def go(s, limit=400000):
+        s.fill()
+        while s.ev and limit:
+            limit -= 1; s.t, _, kind, a = heapq.heappop(s.ev); s.step(kind, a)
+            if s.halted() and '说停' not in s.off: continue
+            for i in [i for i, x in s.st.items() if x == 'held']:
+                if s.opened(i) and (i not in s.w.gate or s.accepted(s.C[i]['stage'])): s.ci(i)
+            s.trip(); s.fill()
+        s.stuck = {i for i, x in s.st.items() if x not in ('done', 'blocked')}; s.blocked = {i for i, x in s.st.items() if x == 'blocked'}; s.hours = s.t / 60
+        alive = collections.Counter(k[1] for k in s.did if k[0] == '建分支'); s.bad += [f'同一代的分支建了 {n} 次：{k}' for k, n in alive.items() if n > 1]
+        return s
+
+
+def pairs(w):
+    """每条在 PR 上判的检查：谁都可能排最后的，两两拿出来，两种先后各合一遍；两张各自跑的时候对方都还没合。"""
+    up = {}
+    def far(i):
+        if i not in up: up[i] = set().union(*[{j} | far(j) for j in w.D[i]])
+        return up[i]
+    out = []
+    for o in w.outer:
+        if not w.judged(o): continue
+        need = w.need[o['name']]; last = [i for i in need if not any(i in far(j) for j in need if j != i)]
+        for a, b in itertools.permutations(sorted(last), 2): out.append((o['name'], a, b, frozenset(x for i in need for x in far(i) | {i}) - {a, b}))
+    return out
+
+
+def candidate(rule='新', depth=9):
+    """候选包：把每一种先后都走一遍（改进包的文件、只改文档、冻结、跑满 72 和 168 小时、过门、发布、作废重来），找发出去的不是跑过的那份。返回最短的一条坏路。"""
+    start = dict(pack=0, batch=False, cand=None, tag=None, hours=0, A=None, B=None, faults=None, out=None); seen, line = set(), collections.deque([(start, ())]); new = rule == '新'
+    def step(s):
+        yield '这一批的卡合齐', dict(s, batch=True) if not s['batch'] else None
+        yield '改了进包的文件', dict(s, pack=s['pack'] + 1) if s['pack'] < 2 else None
+        ok = (s['batch'] and s['faults'] == s['pack'] and s['cand'] is None) if new else True
+        yield '故障清单整套跑一遍', dict(s, faults=s['pack'])
+        yield '编候选包', dict(s, cand=s['pack'], hours=0, A=None if new else s['A'], B=None if new else s['B']) if ok else None
+        for h in (72, 168):
+            yield f'跑满 {h} 小时', dict(s, hours=max(s['hours'], h)) if s['cand'] is not None else None
+        for g, h in (('A', 72), ('B', 168)):
+            good = s['cand'] is not None and s['hours'] >= h and s['cand'] == s['pack'] and (g == 'A' or s['A'] == s['cand'])
+            yield f'{g} 门写报告', dict(s, **{g: s['cand'] if good else 'fail'})             # 没过也有一份文件
+        real = lambda g: s[g] == s['cand'] and s['cand'] is not None if new else s[g] is not None
+        yield '标预发布', dict(s, out='pre', tag=s['cand'] if s['tag'] is None else s['tag']) if s['cand'] is not None and s['out'] is None and real('A') else None
+        yield '转正式', dict(s, out='final') if s['out'] == 'pre' and real('B') and (not new or real('A') and s['tag'] == s['cand']) else None
+        if new: yield '作废：发布和标签一起删', dict(s, cand=None, tag=None, hours=0, A=None, B=None, faults=None, out=None) if s['cand'] not in (None, s['pack']) and s['out'] != 'final' else None
+    while line:
+        s, path = line.popleft(); key = tuple(sorted((k, str(v)) for k, v in s.items()))
+        if key in seen or len(path) > depth: continue
+        seen.add(key)
+        for what, n in step(s):
+            if n is None: continue
+            p = path + (what,)
+            if n['out'] in ('pre', 'final') and s['out'] != n['out']:
+                bad = [x for x, wrong in (('这一批没合齐就发了', not n['batch']), ('报告是没过的', n['A'] in (None, 'fail') or n['out'] == 'final' and n['B'] in (None, 'fail')), ('没跑满小时', n['hours'] < (72 if n['out'] == 'pre' else 168)),
+                                           ('标签挂在另一份上', n['tag'] != n['cand']), ('报告说的是另一份包', n['A'] != n['cand'] or n['out'] == 'final' and n['B'] != n['cand'])) if wrong]
+                if bad: return len(seen), p, bad
+            line.append((n, p))
+    return len(seen), None, []
+
+
+def look(cards, outer, seeds=4, log=print, rule='新', off=()):
+    """全演一遍，返回问题。"""
+    bad = []; w = World(cards, outer); C = w.C
+    ids = [c['id'] for c in cards]; bad += [f'编号不认得：{i}' for i in ids if not ID.fullmatch(i)] + [f'编号重复：{i}' for i, n in collections.Counter(ids).items() if n > 1]
+    bad += [f'{c["id"]} 等的 {x} 不存在' for c in cards for x in c['after'] if x not in C]
+    log(f'编号：{len(ids)} 张卡、{len(outer)} 条外环检查，{len(bad)} 个不认得、重复或者指错')
+    for o in outer:                                                   # 登记
+        n, by = o['name'], [x for x in o['by'] if x in C]; early = lambda x: AT[C[x]['stage']] < AT[o['stage']]
+        bad += [f'{n} 的 by 里 {x} 不存在' for x in o['by'] if x not in C] + [f'{n} 等着可做可不做的 {x}' for x in by if C[x].get('optional')] + [f'{n}（批 {o["stage"]}）等着后面批次的 {x}' for x in by if AT[C[x]['stage']] > AT[o['stage']]]
+        if by and w.judged(o) and all(early(x) for x in by): bad.append(f'{n}：by 全是早批的卡，登记那一刻就到期，没有卡来翻绿它')
+    maker, far = {}, {}                                               # 库的迁移文件：一张骨架一个号，合进主干就谁都不许再改
+    for c in cards:
+        for f in (c.get('creates') or []) + c['owns']:
+            m = SQL.fullmatch(f)
+            if m: bad += [f'{f} 有两张卡建：{maker[int(m[1])]}、{c["id"]}'] if maker.get(int(m[1]), c['id']) != c['id'] else []; maker[int(m[1])] = c['id']
+    bad += [f'{c["id"]} 要改 {f}：号没变、里面变了，用过前一份的库不会再升级' for c in cards for f in c['edits'] if SQL.fullmatch(f)]
+    if maker and sorted(maker) != list(range(1, len(maker) + 1)): bad.append(f'迁移文件的号不连着：{sorted(maker)}')
+    ring = loops(w.D)
+    if ring: return bad + [f'先后绕成圈：{" → ".join(ring)}']
+    def up(i):
+        if i not in far: far[i] = set().union(*[{j} | up(j) for j in w.D[i]])
+        return far[i]
+    bad += [f'v{k}.sql 的 {maker[k]} 不等 v{k - 1}.sql 的 {maker[k - 1]}' for k in maker if k - 1 in maker and maker[k - 1] not in up(maker[k])]
+    for g in sorted(w.gate, key=lambda i: AT[C[i]['stage']]):         # 每道门过的时候，库里正好是这一版以前的那几号
+        last = max((k for k in maker if VERSION[C[maker[k]]['stage']] <= VERSION[C[g]['stage']]), default=0); have = {k for k in maker if maker[k] in up(g)}
+        if maker and C[g]['stage'] != '2A' and have != set(range(1, last + 1)): bad.append(f'{g} 过门时库里是 v{sorted(have)}，该是 1 到 {last}')
+    if maker: log('迁移文件：' + '、'.join(f'v{k}.sql 归 {maker[k]}（批 {C[maker[k]]["stage"]}）' for k in sorted(maker)))
+    whole = settle(w); bad += [f'谁都没出事，{i} 也合不进去' for i in sorted(set(C) - whole)]
+    # 每张卡轮流合不进去：不相干的照样做完
+    cost, left = {}, {}
+    for i in C:
+        got = settle(w, {i}); down, st = {i}, [i]
+        while st:
+            x = st.pop(); more = w.nxt[x] | {b for o in w.of[x] if o['card'] == x for b in o['by'] if C[b]['stage'] == o['stage']}      # 等它写检查正文的，也是等着它
+            for n in more - down: down.add(n); st.append(n)
+        cost[i] = len(whole) - len(got); extra = whole - got - down
+        if extra: bad.append(f'{i} 合不进去，连不相干的 {"、".join(sorted(extra)[:5])} 也停了')
+        mates = {x for x in C if VERSION[C[x]['stage']] == VERSION[C[i]['stage']]}; left[i] = len(mates & got) / len(mates)
+    top = sorted(cost, key=lambda i: -cost[i]); plain = sorted(left[i] for i in C if i not in w.skel and i not in w.gate and not i.startswith('P1-'))
+    log(f'轮流失败：{len(cost)} 种，每种都只停下等着它的卡；停得最多的：' + '、'.join(f'{i} 停 {cost[i]}' for i in top[:3]) + f'；普通的卡失败一张，同一版里照样做得完的，中间值 {plain[len(plain) // 2]:.0%}，最少 {plain[0]:.0%}' if plain else '')
+    trial = [i for i, c in C.items() if c.get('runs')]
+    if trial: log('试验两种做法都不过，各停几张：' + '、'.join(f'{i} {cost[i]}' for i in sorted(trial)))
+    # 两张各自绿的，先后合
+    ps = pairs(w); slip = [(n, a, b) for n, a, b, rest in ps if n in w.newly_due(b, set(rest), set(rest) | {a}) and n not in w.ran(b, set(rest), set(rest) | {a}, '队列' not in off)]
+    bad += [f'{n}：{a}、{b} 各自是绿的，先合 {a} 再合 {b}，没人再跑就进了主干' for n, a, b in slip[:20]]; log(f'并发合并：{len({p[0] for p in ps})} 条检查有几张都可能排最后，{len(ps)} 种先后，漏过 {len(slip)} 种')
+    # 整套执行方式：断、错、坏、没额度、改卡、主干红、验收，都随机来
+    for writers in (0, 3):
+        runs = [Run(w, s, writers, off).go() for s in range(1, seeds + 1)]; seen = [x for r in runs for x in r.bad]; name = f'{writers} 个写手' if writers else '写手照表加到 8 个'; bad += [f'{name}：{x}' for x in dict.fromkeys(seen)][:10]
+        for r in runs:
+            if r.stuck or r.blocked: bad.append(f'{name}，卡住 {len(r.stuck | r.blocked)} 张：{"、".join(sorted(r.stuck | r.blocked)[:6])}'); break
+        why = sum((r.log for r in runs), collections.Counter()); log(f'{name}，{seeds} 种走法：全部做完 {sum(not r.stuck and not r.blocked for r in runs)}/{seeds}，约 {sum(r.hours for r in runs) / seeds:.0f} 小时；路上平均遇到 ' + '、'.join(f'{k} {v / seeds:.0f}' for k, v in why.most_common()) + f'；做重了、合错了 {len(seen)} 次')
+    rnd = random.Random(7); picks = rnd.sample(sorted(i for i in C if i not in w.skel and i not in w.gate and C[i]['stage'] in ('1', '2A', '2B', '3', '4')), 3) if len(C) > 50 else []
+    for s, i in enumerate(picks, 1):                                  # 一张卡怎么都做不出来：只停它和等着它的
+        r = Run(w, s, 0, off, {i}).go(); down, st = {i}, [i]
+        while st:
+            x = st.pop(); more = {n for n in r.D if x in r.D[n]} | {b for o in w.of.get(x, []) if o['card'] == x for b in o['by'] if C[b]['stage'] == o['stage']}
+            for n in more - down: down.add(n); st.append(n)
+        extra = (r.stuck | r.blocked) - down; bad += [f'{i} 做不出来，连不相干的 {"、".join(sorted(extra)[:5])} 也停了'] if extra else []; bad += [f'{i} 做不出来时：{x}' for x in dict.fromkeys(r.bad)][:5]
+    if picks: log(f'随便挑 {len(picks)} 张怎么都做不出来（{"、".join(picks)}）：都只停下等着它的，别的照样做完')
+    # 冻结
+    for c in cards:
+        if c.get('freezes'):
+            late = sorted(x['id'] for x in cards if x['stage'] == c['stage'] and x['id'] != c['id'] and x.get('kind') != 'gate' and not x.get('optional') and x['id'] in settle(w, {c['id']}) and c['id'] in settle(w, {x['id']}))
+            bad += [f'{c["id"]} 不等 {x} 就编候选包' for x in late]
+    n, path, why = candidate(rule); log(f'候选包：{n} 种状态，' + ('没有一条路能发出没跑过的包' if not path else '有坏路')); bad += [f'候选包：{" → ".join(path)}：{"、".join(why)}'] if path else []
+    return bad
+
+
+def selftest():
+    quiet = lambda *a: None; n = 0
+    def mk(i, stage='1', after=(), **k): return dict(id=i, stage=stage, after=list(after), size='M', owns=[], edits=[], tests=[], cases=[], **k)
+    zero = [mk('P1-X48', '0')]; g1 = mk('P15-G01', '1', ['P1-X48']); a, b, c = mk('P15-R08'), mk('P15-L13'), mk('P15-X33', kind='outer', by=['P15-R08', 'P15-L13'])
+    good = [*zero, g1, a, b, c, mk('P15-B38'), mk('P15-X06', kind='gate'), mk('P15-G05', '2A'), mk('P15-T01', '2A'), mk('P15-X09', '2A', kind='gate')]
+    reg = [dict(name='file_reaches_the_next_task', stage='1', card='P15-X33', by=['P15-R08', 'P15-L13'], level='joint')]
+    assert look(copy.deepcopy(good), copy.deepcopy(reg), 4, quiet) == [], look(copy.deepcopy(good), copy.deepcopy(reg), 4, quiet)
+    def hit(word, change, rule='新', off=(), seeds=4):
+        nonlocal n
+        g, r = copy.deepcopy(good), copy.deepcopy(reg); out = change({x['id']: x for x in g}, r, g); got = look(g, r, seeds, quiet, rule, off); n += 1; assert any(word in x for x in got), (word, got)
+    hit('编号不认得', lambda C, r, g: g.append(mk('P15-Q01')))                                  # K 组就是这样漏掉的：字母表里少一个
+    hit('不存在', lambda C, r, g: C['P15-B38']['after'].append('P15-B99'))
+    hit('绕成圈', lambda C, r, g: C['P15-R08']['after'].append('P15-B38') or C['P15-B38']['after'].append('P15-R08'))
+    for off, word in (('队列', '没人再跑就进了主干'), ('队列', '刚到期，没有一遍跑过')): hit(word, lambda C, r, g: None, off=(off,), seeds=30)   # 两张各自绿的，后合的那张拿着旧的绿进去
+    hit('登记那一刻就到期', lambda C, r, g: r.append(dict(name='due_at_birth', stage='2A', card='P15-T01', by=['P15-R08'], level='joint')))
+    hit('可做可不做的', lambda C, r, g: C['P15-B38'].update(optional=True) or r[0]['by'].append('P15-B38'))
+    hit('后面批次的', lambda C, r, g: r[0]['by'].append('P15-T01'))
+    v = 'crates/agent-runner/src/db/v%d.sql'
+    hit('号没变、里面变了', lambda C, r, g: C['P15-G01']['owns'].append(v % 1) or C['P15-G05']['edits'].append(v % 1))   # 两张骨架改同一个号：先用过前一份的库，缺的表永远补不上
+    hit('不等 v1.sql', lambda C, r, g: C['P15-R08']['owns'].append(v % 1) or C['P15-B38']['owns'].append(v % 2)); hit('不连着', lambda C, r, g: C['P15-G05']['owns'].append(v % 2))
+    hit('不等 P15-B38 就编候选包', lambda C, r, g: C['P15-R08'].update(freezes=True))
+    keep = T.deps
+    try:                                                                                       # 老规矩：下一版的骨架只等前一批的骨架
+        T.deps = lambda cs: {i: sorted(set(v) - {'P15-X06'} | {'P15-G01'}) if i == 'P15-G05' else v for i, v in keep(cs).items()}
+        hit('过门时主干上已经有下一版的', lambda C, r, g: None)
+    finally: T.deps = keep
+    big, reg2 = copy.deepcopy(good), copy.deepcopy(reg)                                       # 别的几条规矩各拿掉一条：放一张大点的图，多跑几种走法，总得报出来
+    big += [mk(f'P15-S{k:02d}', '1', [f'P15-S{k - 1:02d}'] if k % 3 else []) for k in range(10, 40)] + [mk(f'P15-T{k:02d}', '2A', [f'P15-S{k:02d}']) for k in range(10, 40)]; w2 = World(big, reg2)
+    for off, word in (('重算', '证据过期了'), ('前缀', '那棵树没测过'), ('代次', '还用原来的分支'), ('先查', '做了 2 遍'), ('归谁', '做了 2 遍'), ('说停', '你说了停'), ('同时生效', '还没修好'), ('红停', '主干红着')):
+        got = [x for s in range(1, 41) for x in Run(w2, s, 6, (off,)).go().bad]; assert any(word in x for x in got), (off, word, got[:3]); n += 1
+    runs = [Run(w2, s, 6).go() for s in range(1, 41)]; clean = [x for z in runs for x in z.bad + sorted(z.stuck | z.blocked)]; assert clean == [], clean[:3]
+    wide = [*zero, g1] + [mk(f'P15-S{k:02d}', '1', ['P15-G01']) for k in range(10, 70)]; w3 = World(wide, [])        # 一大片都能同时写：主干一红，队里很快压过 8 个
+    assert any(Run(w3, s, 12, ('修先派',)).go().stuck for s in range(1, 41)), '队里压满、主干红着，修复卡不派：该锁死'; n += 1
+    assert not any(Run(w3, s, 12).go().stuck for s in range(1, 41))
+    s, path, why = candidate('老'); assert path and why, '老规矩：报告在就算过，该找得到坏路'; n += 1
+    print(f'自测通过：好样本 0 个问题，{n} 个坏样本全抓到；老规矩发错包的最短一条路：{" → ".join(path)}（{"、".join(why)}）')
+
+
+if __name__ == '__main__':
+    if '自测' in sys.argv[1:]: selftest(); sys.exit()
+    bad = look(*read())
+    print('\n'.join('  - ' + x for x in bad[:60]) + ('\n' if bad else '') + f'开工演练：{len(bad)} 个问题'); sys.exit(bool(bad))

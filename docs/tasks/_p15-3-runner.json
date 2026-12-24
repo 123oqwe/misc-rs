@@ -1,473 +1,252 @@
-{
- "status": "proposed",
+{"status": "proposed",
  "baseline": "e0562671a6d7af73dcbc477547bf53ee9fbbdb30",
  "stage": "3",
  "area": "runner",
  "tasks": [
-  {
-   "id": "P15-R43",
+  {"id": "P15-R43",
    "title": "办完就退；几点醒、为什么不能停",
    "stage": "3",
    "tier": "normal",
    "size": "M",
    "what": "R-170、R-171；`gateway.md` S-145、S-146",
    "owns": [],
-   "edits": [
-    "crates/agent-runner/src/runner.rs",
-    "crates/agent-runner/src/drive/idle.rs",
-    "crates/agent-runner/src/drive/pass.rs",
-    "crates/agent-runner/src/ops/status.rs",
-    "crates/agent-cli/src/cmd/gateway.rs",
-    "docs/protocol/server.md"
-   ],
-   "tests": [
-    "crates/agent-runner/tests/runner/once.rs",
-    "crates/agent-cli/tests/runner/cmd_gateway_once.rs"
-   ],
-   "after": [
-    "P15-R19",
-    "P15-R21",
-    "P15-R28",
-    "P15-R42",
-    "P15-S07",
-    "P15-S09",
-    "P15-S28",
-    "P15-W13",
-    "P15-W24"
-   ],
-   "covers": [
-    "RUN-01",
-    "RUN-09"
-   ],
-   "read": [
-    "runner-13",
-    "runner-5-1",
-    "gateway-1-1",
-    "gateway-2-5",
-    "00-16"
-   ],
+   "edits": ["crates/agent-runner/src/runner.rs", "crates/agent-runner/src/drive/idle.rs", "crates/agent-runner/src/drive/pass.rs", "crates/agent-runner/src/ops/status.rs", "crates/agent-cli/src/cmd/gateway.rs", "docs/protocol/server.md"],
+   "tests": ["crates/agent-runner/tests/runner/once.rs", "crates/agent-cli/tests/runner/cmd_gateway_once.rs"],
+   "after": ["P15-R19", "P15-R21", "P15-S07", "P15-S09", "P15-W07", "P15-W10", "P15-W13"],
+   "covers": ["RUN-01", "RUN-09"],
+   "read": ["runner-13", "runner-5-1", "gateway-1-1", "gateway-2-5", "00-16"],
    "cases": [
-    {
-     "name": "once_does_what_is_due_then_leaves",
-     "kind": "ok",
-     "rule": [
-      "R-170"
-     ],
+    {"name": "once_does_what_is_due_then_leaves", "kind": "ok", "rule": ["R-170"],
      "given": "假时钟 08:00。一条 `every = \"1h\"` 的 `goal` 规则正好到点；一个任务有一步排着（`sessions = 1`，要等前一个做完）；假模型每次答完要 20 秒",
      "when": "`Runner::run(Until::Once)`；再开一份常驻的 `Until::Stopped` 跑同样的东西",
-     "then": "两个任务都 `done` 以后才退，码 0，`boot` 流最后一行是 `clean_stop`；规则的 `next_ms` 是 09:00；两份的 `run:` 流里事件的种类和先后、`firings`、`ledger` 的行数都一样（时刻不比）"
-    },
-    {
-     "name": "once_pulls_and_scans_before_it_leaves",
-     "kind": "ok",
-     "rule": [
-      "R-170"
-     ],
+     "then": "两个任务都 `done` 以后才退，码 0，`boot` 流最后一行是 `clean_stop`；规则的 `next_ms` 是 09:00；两份的 `run:` 流里事件的种类和先后、`firings`、`ledger` 的行数都一样（时刻不比）"},
+    {"name": "once_pulls_and_scans_before_it_leaves", "kind": "ok", "rule": ["R-170"],
      "given": "一条 `feed = \"crm/items\"` 的规则、一条 `file = [\"inbox/**\"]` 的规则都开着；上次停了以后外面来了 1 条、`inbox/` 多了 1 个文件；别的什么都没有",
      "when": "`Runner::run(Until::Once)`",
-     "then": "流拉过正好一次、文件扫过正好一遍；两条规则各开了一个任务、都做完了才退；没有新东西再跑一次：拉一次、扫一遍就退，模型请求 0 次"
-    },
-    {
-     "name": "once_finishes_the_backup_it_started",
-     "kind": "ok",
-     "rule": [
-      "R-170",
-      "R-219"
-     ],
+     "then": "流拉过正好一次、文件扫过正好一遍；两条规则各开了一个任务、都做完了才退；没有新东西再跑一次：拉一次、扫一遍就退，模型请求 0 次"},
+    {"name": "once_finishes_the_backup_it_started", "kind": "ok", "rule": ["R-170", "R-219"],
      "given": "`chores` 两行：备份那一行上一次在 25 小时前，要 3 分钟；另一行答“2 小时后”。别的什么活都没有；假时钟",
      "when": "`Runner::run(Until::Once)`；5 分钟以后再跑一次",
-     "then": "第一次等那一行做完才退，备份正好一份，没有等另一行的 2 小时；第二次几圈就退，没有第二份备份"
-    },
-    {
-     "name": "once_does_not_wait_for_people_or_the_outside",
-     "kind": "benign",
-     "rule": [
-      "R-170"
-     ],
+     "then": "第一次等那一行做完才退，备份正好一份，没有等另一行的 2 小时；第二次几圈就退，没有第二份备份"},
+    {"name": "once_does_not_wait_for_people_or_the_outside", "kind": "benign", "rule": ["R-170"],
      "given": "五个任务，各有一步停着：等你批准（会话开着）、等回调、等 3 天后到点、没钱（待办开着）、账号限速到 14:05",
      "when": "`Runner::run(Until::Once)`，假时钟；之后你批准第一个，再跑一次",
-     "then": "第一次没有等，几圈就退了，五个任务都还是 `active`，尝试数没变；第二次第一个接着原来那个会话做完"
-    },
-    {
-     "name": "cut_during_once_goes_on_next_time",
-     "kind": "crash",
-     "rule": [
-      "R-170",
-      "R-171"
-     ],
+     "then": "第一次没有等，几圈就退了，五个任务都还是 `active`，尝试数没变；第二次第一个接着原来那个会话做完"},
+    {"name": "cut_during_once_goes_on_next_time", "kind": "crash", "rule": ["R-170", "R-171"],
      "given": "`Until::Once` 正做着一个任务的第 2 步",
      "when": "强行断电；再 `Until::Once` 跑一次",
-     "then": "任务做完，尝试数是 1，第 1 步没有重做，`ledger` 没有重复的行；再跑一次马上退，什么都没多"
-    },
-    {
-     "name": "next_wake_is_the_real_moment",
-     "kind": "ok",
-     "rule": [
-      "R-171"
-     ],
+     "then": "任务做完，尝试数是 1，第 1 步没有重做，`ledger` 没有重复的行；再跑一次马上退，什么都没多"},
+    {"name": "next_wake_is_the_real_moment", "kind": "ok", "rule": ["R-171"],
      "given": "假时钟 08:00；四份库：规则下一次 09:00；一步的等待 08:30 到期、规则 09:00；一条待办 08:10 要提醒；什么都没有",
      "when": "各 `pass()` 一圈，看 `Core.next_wake` 和 `pass()` 交回的数",
-     "then": "`next_wake` 依次是 09:00、08:30、08:10、空；`pass()` 交回的都不晚于 08:01；每小时的对账、清交付物、每分钟量磁盘这些家务都没有算进去"
-    },
-    {
-     "name": "holding_names_each_reason_in_order",
-     "kind": "ok",
-     "rule": [
-      "R-171",
-      "R-195"
-     ],
+     "then": "`next_wake` 依次是 09:00、08:30、08:10、空；`pass()` 交回的都不晚于 08:01；每小时的对账、清交付物、每分钟量磁盘这些家务都没有算进去"},
+    {"name": "holding_names_each_reason_in_order", "kind": "ok", "rule": ["R-171", "R-195"],
      "given": "九份库：有一步在跑；开着一条 `hook` 规则；有回调等待；有启用的渠道；有没发的消息；收工整理没做完；有人连着；一个开着的会话还有后台命令在跑；八样都有（渠道、消息、整理三样由假的 `others` 答）",
      "when": "各调 `idle::holding`",
-     "then": "前八份各只有一个，依次是 `work` `rule` `callback` `channel` `send` `memory` `client` `chat`；第九份八个都在，次序就是这样"
-    },
-    {
-     "name": "a_clock_or_a_question_does_not_hold_the_machine",
-     "kind": "benign",
-     "rule": [
-      "R-171",
-      "R-100"
-     ],
+     "then": "前八份各只有一个，依次是 `work` `rule` `callback` `channel` `send` `memory` `client` `chat`；第九份八个都在，次序就是这样"},
+    {"name": "a_clock_or_a_question_does_not_hold_the_machine", "kind": "benign", "rule": ["R-171", "R-100"],
      "given": "只有一条 `cron` 规则、一条 7 天到期的提问、一步因为缺模型排着",
      "when": "`idle::holding`；另起一个自动拉起的（`idle_minutes = 10`）走 20 分钟",
-     "then": "`holding` 是空的，`next_wake_ms` 有值；自动拉起的那个照旧不退"
-    },
-    {
-     "name": "once_from_the_command_line_says_when_to_come_back",
-     "kind": "ok",
-     "rule": [
-      "S-145"
-     ],
+     "then": "`holding` 是空的，`next_wake_ms` 有值；自动拉起的那个照旧不退"},
+    {"name": "once_from_the_command_line_says_when_to_come_back", "kind": "ok", "rule": ["S-145"],
      "given": "真的程序，假模型；一条每天 08:00 的规则刚到点，另有一条开着的 `hook` 规则",
      "when": "`openagent gateway --once`；删掉两条规则再来一次",
-     "then": "第一次：做完一个任务，退出码 0，标准输出有一行以 `Done for now. Next wake: ` 开头、是明天 08:00 带时区的写法，下一行正好是 `Not covered while this is off: rule.`；第二次只有 `Done for now. Nothing is scheduled.`；退了以后 `gateway.json` 的 `pid` 是 0"
-    },
-    {
-     "name": "once_next_to_a_running_gateway_is_quiet",
-     "kind": "benign",
-     "rule": [
-      "S-145"
-     ],
+     "then": "第一次：做完一个任务，退出码 0，标准输出有一行以 `Done for now. Next wake: ` 开头、是明天 08:00 带时区的写法，下一行正好是 `Not covered while this is off: rule.`；第二次只有 `Done for now. Nothing is scheduled.`；退了以后 `gateway.json` 的 `pid` 是 0"},
+    {"name": "once_next_to_a_running_gateway_is_quiet", "kind": "benign", "rule": ["S-145"],
      "given": "`openagent gateway` 开着",
      "when": "`openagent gateway --once`；再敲一次不带 `--once` 的；再敲 `openagent gateway --once --replace`",
-     "then": "第一次打 `another openagent gateway is already running; nothing to do`，退出码 0，开着的那个没受影响；第二次退出码 7；第三次退出码 1，文字里有 `--replace`"
-    },
-    {
-     "name": "status_tells_an_outside_manager_when_to_wake_it",
-     "kind": "ok",
-     "rule": [
-      "S-146",
-      "R-171"
-     ],
+     "then": "第一次打 `another openagent gateway is already running; nothing to do`，退出码 0，开着的那个没受影响；第二次退出码 7；第三次退出码 1，文字里有 `--replace`"},
+    {"name": "status_tells_an_outside_manager_when_to_wake_it", "kind": "ok", "rule": ["S-146", "R-171"],
      "given": "真的 Gateway；一条每天 08:00 的规则、一个正等回调的任务",
-     "when": "`ops status`；让回调到、任务做完，再问一次；删掉规则再问",
-     "then": "第一次 `holding` 是 `[\"callback\"]`，`next_wake_ms` 是下一个 08:00 的毫秒数；第二次 `holding` 是 `[]`；第三次 `next_wake_ms` 是空；别的字段和以前一样"
-    }
-   ],
+     "when": "`ops status`；敲 `openagent trigger arrive <那条等待的编号>` 当回调来了（`/hook/…` 那条路在 `P15-S11`，不靠它），任务做完，再问一次；删掉规则再问",
+     "then": "第一次 `holding` 是 `[\"callback\"]`，`next_wake_ms` 是下一个 08:00 的毫秒数；第二次 `holding` 是 `[]`；第三次 `next_wake_ms` 是空；别的字段和以前一样"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner once:: && cargo nextest run -p agent-cli --test runner cmd_gateway_once::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner once:: && cargo nextest run -p agent-cli --test runner cmd_gateway_once::",
-   "benign": [
-    "once_does_not_wait_for_people_or_the_outside",
-    "a_clock_or_a_question_does_not_hold_the_machine",
-    "once_next_to_a_running_gateway_is_quiet"
-   ],
-   "evidence": [
-    "真的程序：写一条 `*/5 * * * *` 的 crontab（或 systemd timer）叫 `openagent gateway --once`，挂 15 分钟，贴出三次的输出、`task list` 和 `trigger show`"
-   ],
-   "notes": "不建新文件：`Until::Once` 在 `runner.rs`，什么时候算办完、`holding` 都在 `idle.rs`，`next_wake` 由 `pass.rs` 在压到 60 秒以前写。`trigger::watch` 走没走完一遍，看它自己记的那次时刻。`channel` 三样这一批还是空函数，照 `idle.rs` 里那个 `others` 换成假的。命令行的几条跑真的程序，写在 `cmd_gateway_once.rs`。`docs/protocol/server.md` 加 crontab、systemd timer 两段。 `trigger::outside` 是 P15-W07 写的。"
-  },
-  {
-   "id": "P15-R28",
+   "benign": ["once_does_not_wait_for_people_or_the_outside", "a_clock_or_a_question_does_not_hold_the_machine", "once_next_to_a_running_gateway_is_quiet"],
+   "evidence": ["真的程序：写一条 `*/5 * * * *` 的 crontab（或 systemd timer）叫 `openagent gateway --once`，挂 15 分钟，贴出三次的输出、`task list` 和 `trigger show`"],
+   "notes": "不建新文件：`Until::Once` 在 `runner.rs`，什么时候算办完、`holding` 都在 `idle.rs`，`next_wake` 由 `pass.rs` 在压到 60 秒以前写。`trigger::watch` 走没走完一遍，看它自己记的那次时刻。`channel` 三样这一批还是空函数，照 `idle.rs` 里那个 `others` 换成假的。命令行的几条跑真的程序，写在 `cmd_gateway_once.rs`。`docs/protocol/server.md` 加 crontab、systemd timer 两段。 `trigger::outside` 是 P15-W07 写的。 签名（`drive/idle.rs`）：`pub async fn holding(core: &Core) -> Result<Vec<&'static str>, DbError>`；`pub async fn once_done(core: &Core) -> Result<bool, DbError>`（R-170 五样都成立没有，每圈问一次）。`work` 那一项和它问的是同一个 `working(core)`。",
+   "how": {"say": "不想一直开着的机器，用系统自带的定时叫它一次：该办的办完就退，说好下一次几点来；也说得出现在为什么不能停。",
+    "use": [
+     {"card": "P15-R19", "name": "others", "for": "渠道、没发的消息、收工整理三样还问它，测试换假的"},
+     {"card": "P15-R21", "name": "drain", "for": "办完以后照停机那一串退"},
+     {"card": "P15-R46", "name": "busy", "for": "家务还在做的，等它做完"},
+     {"card": "P15-W07", "name": "outside", "for": "有没有要靠外面叫醒的规则"},
+     {"card": "P15-W21", "name": "watching", "for": "有没有在等回调、等文件的步骤"},
+     {"card": "P15-S07", "name": "status", "for": "`ops status` 的回话现成，只多两格"},
+     {"card": "P15-S04", "name": "run", "for": "`gateway` 命令怎么抢锁、怎么印，照它的"}],
+    "change": [
+     {"file": "crates/agent-runner/src/runner.rs", "at": "run", "to": "认 `Until::Once`：每圈之后问 `idle::once_done`，成立了就走停机，码 0"},
+     {"file": "crates/agent-runner/src/drive/idle.rs", "at": "watch", "to": "旁边加 `working once_done holding`；`watch` 自己也改问 `working`，几处说法一样"},
+     {"file": "crates/agent-runner/src/drive/pass.rs", "at": "pass", "to": "压到 60 秒以前，把任务到点、到点表（`memory::sweep`、`boot::trial` 除外）、账号恢复里最早的写进 `next_wake`"},
+     {"file": "crates/agent-runner/src/ops/status.rs", "at": "status", "to": "多两格 `next_wake_ms`、`holding`，别的不动"},
+     {"file": "crates/agent-cli/src/cmd/gateway.rs", "at": "run", "to": "加 `--once`：和 `--auto`、`--replace` 一起写报参数错；锁被占打那一句、码 0；退以前印下一次几点和没盖住哪几样"},
+     {"file": "docs/protocol/server.md", "at": "+用系统自带的定时叫它", "to": "加两段照抄能用的：crontab 一行、一份 systemd timer"}],
+    "write": [],
+    "steps": [
+     {"do": "`pass.rs` 写 `next_wake`：家务整张表和那两行不算进去；没有就写 0，给外面看时是空。交回的数照旧最多 60 秒", "green": ["next_wake_is_the_real_moment"]},
+     {"do": "`idle.rs` 的 `holding`：八样依次问，次序写死 `work rule callback channel send memory client chat`；有的才放名字。有步骤在跑、或排着的原因是会自己轮到的那六种，算 `work`", "green": ["holding_names_each_reason_in_order", "a_clock_or_a_question_does_not_hold_the_machine"]},
+     {"do": "`once_done`：`trigger::watch` 走完过一遍、到点表没有已经到点的、`working` 答假、没有要发的和没整理完的、没人连着，五样都成立才答真。`runner.rs` 每圈问一次，成立了就 `drain`", "green": ["once_does_what_is_due_then_leaves", "once_pulls_and_scans_before_it_leaves", "once_does_not_wait_for_people_or_the_outside", "cut_during_once_goes_on_next_time"]},
+     {"do": "`runner.rs`：五样成立以后，`core.chores.busy()` 还有的等它做完再 `drain`；没到点的家务不等", "green": ["once_finishes_the_backup_it_started"]},
+     {"do": "`status.rs` 填两格。`cmd/gateway.rs` 的 `--once`：退以前读 `next_wake`，照本机时区印 `Done for now. Next wake: …`，没有就印 `Nothing is scheduled.`；`holding` 里有那三样再印一行。锁被占时码 0", "green": ["status_tells_an_outside_manager_when_to_wake_it", "once_from_the_command_line_says_when_to_come_back", "once_next_to_a_running_gateway_is_quiet"]}],
+    "red": "`next_wake_is_the_real_moment` 先红：`pass` 现在只交回压到 60 秒以内的数，`Core.next_wake` 一直是 0。"},
+   "because": {"P15-W10": "once_pulls_and_scans_before_it_leaves 要 trigger::watch 真拉、真扫", "P15-W13": "once_from_the_command_line_says_when_to_come_back、status_tells_an_outside_manager_when_to_wake_it 拿它写的函数摆场面"}},
+  {"id": "P15-R28",
    "title": "不让睡",
    "stage": "3",
    "tier": "normal",
    "size": "S",
    "what": "R-94",
-   "owns": [
-    "crates/agent-runner/src/drive/os_power.rs"
-   ],
-   "edits": [
-    "crates/agent-runner/src/drive/pass.rs"
-   ],
-   "tests": [
-    "crates/agent-runner/tests/runner/sleep.rs"
-   ],
-   "after": [
-    "P15-R11"
-   ],
-   "covers": [
-    "RUN-11"
-   ],
-   "read": [
-    "runner-12-2",
-    "runner-10"
-   ],
+   "owns": ["crates/agent-runner/src/drive/os_power.rs"],
+   "edits": ["crates/agent-runner/src/drive/pass.rs"],
+   "tests": ["crates/agent-runner/tests/runner/sleep.rs", "crates/agent-cli/tests/runner/os_keep_awake.rs"],
+   "after": ["P15-R11"],
+   "covers": ["RUN-11"],
+   "read": ["runner-12-2", "runner-10"],
    "cases": [
-    {
-     "name": "keeps_awake_only_while_working",
-     "kind": "ok",
-     "rule": [
-      "R-94"
-     ],
+    {"name": "keeps_awake_only_while_working", "kind": "ok", "rule": ["R-94"],
      "given": "假的起进程函数，记下命令",
      "when": "一步开始调模型；全部停下来等批准；又开始",
-     "then": "开始时起一个，命令是（macOS）`caffeinate -i -w <本进程号>`、（Linux）`systemd-inhibit --what=idle:sleep --who=openagent --why=tasks --mode=block tail --pid=<本进程号> -f /dev/null`、（Windows）`powershell`，脚本里有 `ES_CONTINUOUS`、`ES_SYSTEM_REQUIRED`；都在等的时候那个进程停了；再开始又起一个；任何时候最多一个"
-    },
-    {
-     "name": "background_build_keeps_awake_on_mains",
-     "kind": "ok",
-     "rule": [
-      "R-94",
-      "R-195"
-     ],
+     "then": "开始时起一个，命令是（macOS）`caffeinate -i -w <本进程号>`、（Linux）`systemd-inhibit --what=idle:sleep --who=openagent --why=tasks --mode=block tail --pid=<本进程号> -f /dev/null`、（Windows）`powershell`，脚本里有 `ES_CONTINUOUS`、`ES_SYSTEM_REQUIRED`；都在等的时候那个进程停了；再开始又起一个；任何时候最多一个"},
+    {"name": "background_build_keeps_awake_on_mains", "kind": "ok", "rule": ["R-94", "R-195"],
      "given": "没有任务在跑；一个会话因为后台命令没跑完留着（R-195）。问电源的函数换成假的：①接着 ②用电池 ③问不出来",
      "when": "各过一轮；① 里后台命令做完，再过一轮；② 里另起一步，正在调模型，再过一轮",
-     "then": "① 起了一个不让睡的子进程，命令做完那轮就停了；② 一个都没起，有步骤在干活以后照样起；③ 和 ② 一样当没接电源"
-    },
-    {
-     "name": "keep_awake_off_starts_nothing",
-     "kind": "benign",
-     "rule": [
-      "R-94"
-     ],
-     "given": "`[run] keep_awake = false`",
-     "when": "跑一步",
-     "then": "没有起任何进程，步骤照跑"
-    },
-    {
-     "name": "missing_helper_only_leaves_a_line",
-     "kind": "err",
-     "rule": [
-      "R-94"
-     ],
-     "given": "`caffeinate`、`systemd-inhibit` 都不在 `PATH` 里",
+     "then": "① 起了一个不让睡的子进程，命令做完那轮就停了；② 一个都没起，有步骤在干活以后照样起；③ 和 ② 一样当没接电源"},
+    {"name": "closed_after_a_day_lets_the_machine_sleep", "kind": "ok", "rule": ["R-94", "R-195"],
+     "given": "和 `P15-R22` 的用例 `step_waiting_a_day_with_a_running_command_is_closed` 同一个场面：一步起了一个一直跑的命令 `npm run dev`（测试环境答的后台命令），接着停在一个要批的动作上，没人答。没有别的活。问电源的函数换成假的，答接着；起进程的函数换成假的，记下哪个起了、哪个停了",
+     "when": "停下来以后过一轮；时钟走到 23 小时 59 分，过一轮；走到 25 小时，过一轮",
+     "then": "前两轮以后不让睡的子进程都在，从头到尾只起过这一个；25 小时那轮以后会话关了、`npm run dev` 没了，不让睡的子进程也停了，没有再起；待办一直是 `open`"},
+    {"name": "keep_awake_off_starts_nothing", "kind": "benign", "rule": ["R-94"],
+     "given": "`[run] keep_awake = false`；另一份写 `true`",
+     "when": "各跑一步",
+     "then": "写 `false` 的没有起任何进程，步骤照跑；写 `true` 的起了一个"},
+    {"name": "missing_helper_only_leaves_a_line", "kind": "err", "rule": ["R-94"],
+     "given": "`caffeinate`（macOS）、`systemd-inhibit`（Linux）、`powershell`（Windows）都不在 `PATH` 里",
      "when": "跑三步",
-     "then": "步骤照跑；诊断里正好一行，写着起不来的是哪个命令"
-    },
-    {
-     "name": "real_helper_goes_away_with_us",
-     "kind": "ok",
-     "rule": [
-      "R-94"
-     ],
+     "then": "步骤照跑；诊断里正好一行，写着起不来的是哪个命令"},
+    {"name": "real_helper_goes_away_with_us", "kind": "ok", "rule": ["R-94"],
      "given": "真的系统，真的程序。Linux 的 CI 机器没有登录着的人，`inhibit-block-sleep` 要管理员点头（[默认 `auth_admin_keep`](https://github.com/systemd/systemd/blob/main/src/login/org.freedesktop.login1.policy)），那里改看“起不来只写一行”",
      "when": "跑一步，期间查进程；然后 `SIGKILL` 本进程",
-     "then": "跑的时候有那个子进程；本进程没了以后 5 秒内它也没了"
-    },
-    {
-     "name": "the_system_lists_our_request",
-     "kind": "ok",
-     "rule": [
-      "R-94"
-     ],
-     "given": "真的系统，不用假函数，macOS、Windows；一步停在假模型的闸门上",
-     "when": "跑着时问系统一次（macOS `pmset -g assertions`，Windows `powercfg /requests`）；放开闸门，做完再问一次",
-     "then": "第一次的单子里有我们起的那个子进程；第二次没有了"
-    }
-   ],
-   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner sleep::",
-   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner sleep::",
-   "os": [
-    "linux",
-    "macos",
-    "windows"
-   ],
-   "benign": [
-    "keep_awake_off_starts_nothing"
-   ],
-   "evidence": [
-    "macOS 真机：跑一个 3 分钟的任务，贴出 `pmset -g assertions` 里 `caffeinate` 那一行；任务做完再贴一次，没有了"
-   ],
-   "notes": "不写库：只起停一个子进程。"
-  },
-  {
-   "id": "P15-R29",
+     "then": "跑的时候有那个子进程；本进程没了以后 5 秒内它也没了"},
+    {"name": "the_system_lists_our_request", "kind": "ok", "rule": ["R-94"],
+     "given": "真的系统，不用假函数；一步停在假模型的闸门上。Linux 的 CI 机器没有登录着的人（同用例 `real_helper_goes_away_with_us`），这一条的 `openagent` 用 `sudo -n` 起，不用谁另外点头；主目录单独给它一个，做完用 `sudo -n` 删",
+     "when": "跑着时问系统一次（macOS `pmset -g assertions`，Windows `powercfg /requests`，Linux `systemd-inhibit --list`）；放开闸门，做完再问一次",
+     "then": "第一次的单子里有我们起的那个子进程；第二次没有了"}],
+   "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner sleep:: && cargo nextest run -p agent-cli --test runner os_keep_awake::",
+   "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner sleep:: && cargo nextest run -p agent-cli --test runner os_keep_awake::",
+   "os": ["linux", "macos", "windows"],
+   "benign": ["keep_awake_off_starts_nothing"],
+   "evidence": ["macOS 真机：跑一个 3 分钟的任务，贴出 `pmset -g assertions` 里 `caffeinate` 那一行；任务做完再贴一次，没有了"],
+   "notes": "不写库：只起停一个子进程。 `os_power.rs` 公开 `plugged()`、`hold()`，都用 `seam!`、`via!` 包好：这里和 P15-C45 的测试把它们换成假的，假的 `Awake` 用 `Awake::fake(放开时叫的闭包)` 造（`testkit` 特性才有）。什么时候该拿着归 `pass.rs`，`os_power.rs` 不判。 签名（`drive/os_power.rs`）：`pub struct Awake`；`impl Awake { pub fn new() -> Awake; pub fn set(&mut self, on: bool); }`（重复设同一个值什么都不做）；`pub fn command(pid: u32) -> (String, Vec<String>)`；`pub fn on_mains() -> Option<bool>`；三种系统的回答各一个只认文字的函数：`from_pmset`、`from_sys_class`、`from_power_status`（`fn(&str) -> Option<bool>`）。起进程、问电源各包一层 `seam!`。 最后两条要真的程序、真的系统，写在 `crates/agent-cli/tests/runner/os_keep_awake.rs`（约定第 16 节第 8 条）。 满 24 小时关会话、停命令是 P15-R22 第 1 批就做好的，这里只看关了以后子进程跟着停。",
+   "how": {"say": "有活在做的时候电脑不会自己睡过去，做完马上放开；只是后台命令没跑完的，接着电源才算。",
+    "use": [
+     {"program": "caffeinate（Linux 上是 systemd-inhibit，Windows 上是 powershell）", "for": "三个系统自带的，起一个子进程就行，跟着我们一起没"},
+     {"card": "P15-R11", "name": "used", "for": "有没有步骤正占着会话名额，名额簿数得出"},
+     {"card": "P15-R14", "name": "session_is_idle", "for": "会话是不是因为后台命令留着，只问它"}],
+    "change": [
+     {"file": "crates/agent-runner/src/drive/pass.rs", "at": "pass", "to": "每圈末尾算一次“要不要不让睡”，交给 `Awake::set`；停机时 `Driver` 丢掉它，子进程跟着停"}],
+    "write": [
+     {"file": "crates/agent-runner/src/drive/os_power.rs", "what": "`Awake`、`command`、`on_mains` 和三个只认文字的函数、起进程和问电源两层 `seam!`，约 150 行"}],
+    "steps": [
+     {"do": "`os_power.rs` 的 `command` 按系统拼那条命令，进程号填进去；`Awake::set` 从假变真起一个、从真变假停掉，值没变什么都不做。`pass.rs` 每圈看有没有步骤占着名额，在等批准的不算", "green": ["keeps_awake_only_while_working", "keep_awake_off_starts_nothing"]},
+     {"do": "`pass.rs`：没有步骤在干活、只有会话因为后台命令留着的，再问 `on_mains`：`pmset -g batt` 第一行有 `AC Power`、`online` 里有 `1` 或一个文件都没有、`GetSystemPowerStatus` 说接着，才算；问不出来当没接", "green": ["background_build_keeps_awake_on_mains", "closed_after_a_day_lets_the_machine_sleep"]},
+     {"do": "`Awake::set` 起不来就记一行诊断、写命令名，这一次进程里不再试；起来以后自己很快退了的（没有登录着的人）也算起不来，同样只写一行", "green": ["missing_helper_only_leaves_a_line"]},
+     {"do": "真的系统上跑：命令里都带着本进程号，本进程被强杀，它几秒内自己退；不靠 `os_power.rs` 去收。测试在 `os_keep_awake.rs`，起的是真的 `openagent`", "green": ["real_helper_goes_away_with_us", "the_system_lists_our_request"]}],
+    "red": "`keeps_awake_only_while_working` 先红：骨架放的 `Awake::set` 什么都不起，记下的命令是空的。"}},
+  {"id": "P15-R29",
    "title": "断网和厂商故障",
    "stage": "3",
    "tier": "strong",
    "size": "M",
    "what": "R-95 到 R-97、R-152；外部 agent 连不上它那家（`connect.md` C-232）",
-   "owns": [
-    "crates/agent-runner/src/drive/offline.rs"
-   ],
-   "edits": [
-    "crates/agent-runner/src/drive/worker.rs",
-    "crates/agent-runner/src/drive/admit.rs",
-    "crates/agent-runner/src/drive/plan.rs",
-    "crates/agent-runner/src/drive/judge.rs"
-   ],
-   "tests": [
-    "crates/agent-runner/tests/runner/offline.rs"
-   ],
-   "after": [
-    "P15-C49",
-    "P15-R27"
-   ],
-   "covers": [
-    "RUN-11"
-   ],
-   "read": [
-    "runner-12-3",
-    "runner-6-5",
-    "runner-5-2"
-   ],
+   "owns": ["crates/agent-runner/src/drive/offline.rs"],
+   "edits": ["crates/agent-runner/src/drive/worker.rs", "crates/agent-runner/src/drive/admit.rs", "crates/agent-runner/src/drive/plan.rs", "crates/agent-runner/src/drive/judge.rs"],
+   "tests": ["crates/agent-runner/tests/runner/offline.rs"],
+   "after": ["P15-C49", "P15-R27"],
+   "covers": ["RUN-11"],
+   "read": ["runner-12-3", "runner-6-5", "runner-5-2"],
    "cases": [
-    {
-     "name": "one_hour_offline_costs_no_try",
-     "kind": "ok",
-     "rule": [
-      "R-95",
-      "R-96"
-     ],
-     "given": "两家云端模型 `m1`、`m2`，步骤用 `m1`；网断了一小时，之后恢复",
+    {"name": "one_hour_offline_costs_no_try", "kind": "ok", "rule": ["R-95", "R-96"],
+     "given": "两家云端模型 `m1`、`m2`，步骤用 `m1`；网断了一小时，之后恢复；断着的时候 `m1` 报的那句话是 `proxy http://***@proxy.test:8080 (config.toml, net.proxy): connection refused`",
      "when": "假时钟走完",
-     "then": "`m1` 的 `Transient` 以后，先问 `m1` 的地址，再问 `m2` 的，都不通；没有 `reported`；步骤一直 `running`，原因 `offline`，名额让出来；在 5、15、35、75、135、195 秒各试一次，以后每 60 秒；通了以后 `Resumed{Continue}`，尝试数是 1，`idle_ms` 约一小时，做完"
-    },
-    {
-     "name": "probe_sends_no_key",
-     "kind": "ok",
-     "rule": [
-      "R-95"
-     ],
+     "then": "`m1` 的 `Transient` 以后，先问 `m1` 的地址，再问 `m2` 的，都不通；没有 `reported`；步骤一直 `running`，原因 `offline`，`detail` 里有 `m1` 报的那句原话和下一次试的时刻，名额让出来；在 5、15、35、75、135、195 秒各试一次，以后每 60 秒；通了以后 `Resumed{Continue}`，尝试数是 1，`idle_ms` 约一小时，做完"},
+    {"name": "probe_sends_no_key", "kind": "ok", "rule": ["R-95"],
      "given": "假服务当 `m1` 的地址，对 `HEAD` 答 401；配置了代理的另一份",
      "when": "会话因 `Transient` 停下",
-     "then": "请求是 `HEAD`，头里没有密钥；401 也算通，照常报失败；配了代理的走代理"
-    },
-    {
-     "name": "one_provider_down_is_not_offline",
-     "kind": "benign",
-     "rule": [
-      "R-95",
-      "R-152"
-     ],
+     "then": "请求是 `HEAD`，头里没有密钥；401 也算通，照常报失败；配了代理的走代理"},
+    {"name": "one_provider_down_is_not_offline", "kind": "benign", "rule": ["R-95", "R-152"],
      "given": "`m1` 不通，`m2` 通，写了备用 `m2`；另一份没写备用",
      "when": "跑",
-     "then": "有备用的：同一个会话换成 `m2`，做完；没写的：没有 `reported`，步骤一直 `running`，原因 `provider`，名额让出来；都没有 `offline`"
-    },
-    {
-     "name": "local_model_works_offline",
-     "kind": "benign",
-     "rule": [
-      "R-96"
-     ],
+     "then": "有备用的：同一个会话换成 `m2`，做完；没写的：没有 `reported`，步骤一直 `running`，原因 `provider`，名额让出来；都没有 `offline`"},
+    {"name": "local_model_works_offline", "kind": "benign", "rule": ["R-96"],
      "given": "全断网；一个任务用本地模型（地址是本机），一个用云端",
      "when": "派活",
-     "then": "本地的照跑、做完；云端的不开新的，原因 `offline`"
-    },
-    {
-     "name": "ten_minutes_offline_tells_you_once",
-     "kind": "ok",
-     "rule": [
-      "R-97"
-     ],
+     "then": "本地的照跑、做完；云端的不开新的，原因 `offline`"},
+    {"name": "ten_minutes_offline_tells_you_once", "kind": "ok", "rule": ["R-97"],
      "given": "断网 3 小时",
      "when": "时钟走 9 分、10 分、3 小时",
-     "then": "9 分时没有通知；10 分时一条本机通知；到 3 小时还是一条"
-    },
-    {
-     "name": "flapping_network_still_finishes",
-     "kind": "ok",
-     "rule": [
-      "R-96"
-     ],
+     "then": "9 分时没有通知；10 分时一条本机通知；到 3 小时还是一条"},
+    {"name": "flapping_network_still_finishes", "kind": "ok", "rule": ["R-96"],
      "given": "通 10 秒、断 1 分钟，来回 5 次",
      "when": "跑一步需要 30 秒的回答",
-     "then": "最后做完，尝试数是 1；每次断开都重新从 5 秒开始试；断够 10 分钟才通知"
-    },
-    {
-     "name": "cut_while_offline",
-     "kind": "crash",
-     "rule": [
-      "R-96"
-     ],
+     "then": "最后做完，尝试数是 1；每次断开都重新从 5 秒开始试；断够 10 分钟才通知"},
+    {"name": "cut_while_offline", "kind": "crash", "rule": ["R-96"],
      "given": "断网等着时断电；重开时网还断着，2 分钟后通",
      "when": "重开",
-     "then": "没有报失败，没有加尝试；通了以后同一个会话接着做完"
-    },
-    {
-     "name": "half_hour_outage_costs_no_try",
-     "kind": "ok",
-     "rule": [
-      "R-152",
-      "R-97"
-     ],
+     "then": "没有报失败，没有加尝试；通了以后同一个会话接着做完"},
+    {"name": "half_hour_outage_costs_no_try", "kind": "ok", "rule": ["R-152", "R-97"],
      "given": "只有一家，没写备用；假模型连着 30 分钟回 503，之后恢复；一步在跑，一步还没开始",
      "when": "假时钟走 45 分钟",
-     "then": "两步都自己做完，尝试数都是 1；没有 `reported{Failed}`；停着时原因是 `provider`；满 10 分钟时正好一条本机通知"
-    },
-    {
-     "name": "day_long_outage_is_reported",
-     "kind": "err",
-     "rule": [
-      "R-152"
-     ],
+     "then": "两步都自己做完，尝试数都是 1；没有 `reported{Failed}`；停着时原因是 `provider`；满 10 分钟时正好一条本机通知"},
+    {"name": "day_long_outage_is_reported", "kind": "err", "rule": ["R-152"],
      "given": "同用例 `half_hour_outage_costs_no_try` 的 given，但一直不恢复",
      "when": "假时钟走 24 小时",
-     "then": "满 24 小时报 `Failed{transient}`，以前一次都没报；照平常的失败办"
-    },
-    {
-     "name": "outage_does_not_use_up_new_ways",
-     "kind": "ok",
-     "rule": [
-      "R-152",
-      "R-146",
-      "R-125"
-     ],
+     "then": "满 24 小时报 `Failed{transient}`，以前一次都没报；照平常的失败办"},
+    {"name": "outage_does_not_use_up_new_ways", "kind": "ok", "rule": ["R-152", "R-146", "R-125"],
      "given": "30 分钟回 503，只有一家；三份：一句话的任务正要想怎么做；一步失败了正要 `replan`；一步交了结果正要模型验收",
      "when": "走 45 分钟",
-     "then": "三份都等到恢复再做；没有 `new_way` 待办，没有一条检查被记成 `unknown`，没有退回成 `Solo`；恢复后各做完"
-    },
-    {
-     "name": "offline_hour_costs_claude_no_try",
-     "kind": "ok",
-     "rule": [
-      "C-232",
-      "R-96"
-     ],
+     "then": "三份都等到恢复再做；没有 `new_way` 待办，没有一条检查被记成 `unknown`，没有退回成 `Solo`；恢复后各做完"},
+    {"name": "offline_hour_costs_claude_no_try", "kind": "ok", "rule": ["C-232", "R-96"],
      "given": "步骤 `executor = \"claude\"`，在副本里干。假 `claude` 做到一半断网：先吐几条 `api_retry`，再交 `is_error: true` 的 `result` 退出；网断了一小时。另一份是 `codex`，那家连着 20 分钟回 503",
      "when": "假时钟走完",
-     "then": "两份都没有 `reported`，步骤一直 `running`，原因依次是 `offline`、`provider`，名额让出来；隔 30 秒、1 分、2 分、4 分、8 分、10 分、10 分……各起一次；通了以后 argv 接的是原来的编号，副本里做过的都在；尝试数是 1，`cuts` 是 0，做完；`idle_ms` 约等于断网的时长"
-    },
-    {
-     "name": "a_wrong_key_is_not_waited_for",
-     "kind": "benign",
-     "rule": [
-      "C-232",
-      "C-231"
-     ],
+     "then": "两份都没有 `reported`，步骤一直 `running`，原因依次是 `offline`、`provider`，名额让出来；隔 30 秒、1 分、2 分、4 分、8 分、10 分、10 分……各起一次；通了以后 argv 接的是原来的编号，副本里做过的都在；尝试数是 1，`cuts` 是 0，做完；`idle_ms` 约等于断网的时长"},
+    {"name": "a_wrong_key_is_not_waited_for", "kind": "benign", "rule": ["C-232", "C-231"],
      "given": "假 `claude` 收场时说钥匙不对；另一份说了一句表里没有的；第三份那家连着 24 小时不通",
      "when": "跑一步",
-     "then": "第一份马上归 `auth`，第二份马上归 `crash`，都没有等；第三份满 24 小时报 `Failed{transient}`，以前一次没报"
-    },
-    {
-     "name": "cut_while_claude_waits",
-     "kind": "crash",
-     "rule": [
-      "C-232"
-     ],
+     "then": "第一份马上归 `auth`，第二份马上归 `crash`，都没有等；第三份满 24 小时报 `Failed{transient}`，以前一次没报"},
+    {"name": "cut_while_claude_waits", "kind": "crash", "rule": ["C-232"],
      "given": "断网等着、还没到下一次起的时候断电；重开时网还断着，3 分钟后通",
      "when": "重开",
-     "then": "没有报失败，没有加尝试；通了以后接原来那场做完；任何时刻最多一个外部进程"
-    },
-    {
-     "name": "bad_request_still_fails_at_once",
-     "kind": "benign",
-     "rule": [
-      "R-95",
-      "R-152"
-     ],
+     "then": "没有报失败，没有加尝试；通了以后接原来那场做完；任何时刻最多一个外部进程"},
+    {"name": "bad_request_still_fails_at_once", "kind": "benign", "rule": ["R-95", "R-152"], "expect": "pass",
      "given": "假模型回 400；再来两份：401、余额不够",
      "when": "跑一步",
-     "then": "三份都马上照平常报失败，没有一份的原因是 `provider`"
-    }
-   ],
+     "then": "三份都马上照平常报失败，没有一份的原因是 `provider`"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner offline::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner offline::",
-   "benign": [
-    "one_provider_down_is_not_offline",
-    "local_model_works_offline",
-    "bad_request_still_fails_at_once"
-   ],
-   "notes": "`HEAD` 的假服务用本机端口。时间全用 tokio 暂停时钟。外部 agent 那三条：认是不是断网用 P15-C28 的 `ended`，这里只管等和再起。"
-  }
- ]
-}
+   "benign": ["one_provider_down_is_not_offline", "local_model_works_offline", "bad_request_still_fails_at_once", "a_wrong_key_is_not_waited_for"],
+   "notes": "`HEAD` 的假服务用本机端口。时间全用 tokio 暂停时钟。外部 agent 那三条：认是不是断网用 P15-C28 的 `ended`，这里只管等和再起。 签名（`drive/offline.rs`）：`pub async fn probe(app: &App, entry: &str) -> bool`（一个 `HEAD`，5 秒）；`pub enum Down { Net, Provider { until_ms: Option<u64> }, No }`；`pub async fn look(core: &Core, app: &App, entry: &str) -> Down`；`pub fn wait_ms(tries: u32, why: &Down) -> u64`（断网 5 10 20 40 60 60……秒；厂商 30 秒起翻倍、最多 10 分钟）。 发请求的客户端从 `Calls::target` 拿（代理、证书跟着它走），这里不另造。 `bad_request_still_fails_at_once` 动手前就绿；把 `Invalid`、`Auth` 也当成厂商坏了，要红。",
+   "how": {"say": "断网、厂商坏了几分钟到几小时，步骤原地等着，通了自己接着做，不算失败、不花重试次数；真的写错了、钥匙坏了照旧马上说。",
+    "use": [
+     {"card": "P15-M08", "name": "room", "for": "这个账号加模型在不在冷却、到几点，问它"},
+     {"card": "P15-G02", "name": "target", "for": "地址、代理、证书都跟着厂商客户端走，探一下也用它"},
+     {"card": "P15-R27", "name": "again", "for": "有备用、备用又通的，照换模型那一串换"},
+     {"card": "P15-R11", "name": "park", "for": "让出名额、写原因、停着不算时长，都是现成的"},
+     {"card": "P15-C28", "name": "ended", "for": "外部 agent 是不是因为断网停的，由它认"},
+     {"card": "P15-C49", "name": "cuts", "for": "外部 agent 接原来那场再起，写法在那张卡"},
+     {"card": "P15-G04", "name": "notify::local", "for": "满 10 分钟那一条本机通知"}],
+    "change": [
+     {"file": "crates/agent-runner/src/drive/worker.rs", "at": "select", "to": "报失败以前先问 `offline::look`：断网或厂商坏了就 `park`，照 `wait_ms` 再试；内置的 `Resume{Continue}`，外部的再 `start` 一次"},
+     {"file": "crates/agent-runner/src/drive/admit.rs", "at": "admit", "to": "断网时用云端模型的不开新的，原因 `offline`；要用的厂商坏着、没有备用的，原因 `provider`；本机地址的照开"},
+     {"file": "crates/agent-runner/src/drive/plan.rs", "at": "think", "to": "小模型、规划方因为厂商坏了没调成的，这次什么都不存，等它好了再想"},
+     {"file": "crates/agent-runner/src/drive/judge.rs", "at": "ask", "to": "`replan` 答模型没调成的，不算没办法，照厂商坏了等；模型验收答 `Later` 的照旧再来"}],
+    "write": [
+     {"file": "crates/agent-runner/src/drive/offline.rs", "what": "`probe`（一个 `HEAD`）、`look`（断网还是哪家坏了）、`wait_ms`、满 10 分钟说一次的小账，约 210 行"}],
+    "steps": [
+     {"do": "`offline.rs` 的 `probe`：用 `Calls::target` 给的客户端发 `HEAD`，不带密钥，5 秒，有任何回应算通。`look`：先探这一家，不通再逐个探别的云端条目，全不通是断网，有通的是这家坏了；`Overloaded` 不探", "green": ["probe_sends_no_key", "one_provider_down_is_not_offline"]},
+     {"do": "`worker.rs`：断网就让出名额、原因 `offline`、`detail` 写那句原话和下次几点试，照 5 10 20 40 60 60…… 秒再探，通了 `Resume{Continue}`；再断从 5 秒数起。这一段不上报、不加尝试，时长也不算", "green": ["one_hour_offline_costs_no_try", "flapping_network_still_finishes", "cut_while_offline"]},
+     {"do": "`admit.rs`：断着网，云端的排着，本机地址的照开。`offline.rs` 记这一回从几点断的，满 10 分钟 `notify::local` 一次，通过又断的重新数", "green": ["local_model_works_offline", "ten_minutes_offline_tells_you_once"]},
+     {"do": "厂商坏了：`worker.rs` 到 `until_ms` 再接着，没给就 30 秒起翻倍、最多 10 分钟；从第一次坏算起满 24 小时才报 `Failed{transient}`。请求写错、钥匙坏、欠费不走这条", "green": ["half_hour_outage_costs_no_try", "day_long_outage_is_reported", "bad_request_still_fails_at_once"]},
+     {"do": "`plan.rs`、`judge.rs`：问模型得到的是“没调成”，照同一张等待表等，不存、不建待办、不记 `unknown`；恢复以后从头再问一次", "green": ["outage_does_not_use_up_new_ways"]},
+     {"do": "`worker.rs` 对外部 agent：`ended` 说是断网或厂商坏了，隔 30 秒、翻倍、最多 10 分钟再 `start`，接原来那场；说是钥匙或认不出的照旧马上报。等着时没有外部进程，断电重开照 `ext.json` 接着等", "green": ["offline_hour_costs_claude_no_try", "a_wrong_key_is_not_waited_for", "cut_while_claude_waits"]}],
+    "red": "`probe_sends_no_key` 先红：骨架放的 `offline::probe` 答假、没有发请求，假服务一个 `HEAD` 都没收到。"}}
+ ]}
