@@ -523,7 +523,7 @@ pub fn stamp(path: &Path) -> io::Result<Stamp>;
 - P-111 **每条授权最近一次用在哪**：记在旁边的 `~/.open-agent/grants.used`，一条授权一行：编号、时刻、会话、任务。靠授权放行、真要跑的那一遍由 `actions` 记，同一条 10 分钟内只写一次；`allow list`、`ledger.md` L-86 的“最近 7 天用过”都读它。写不进、坏了就当没用过，不影响判断；授权收掉时删掉那一行；不备份。不写进 `grants.toml`：那份你会手改，每用一次就改写它，会和你抢。
 - P-37 读：每次判断前看一次修改时间、大小、编号，变了才重读。整份读得懂就照用；读不懂就按行首的 `[[grant]]`、`[tools]`、`[[remotes]]` 切开，一段一段读，**坏了哪条只丢哪条**，打印一次 `grants.toml line 12: <原因>; this one saved permission is off until it is fixed`。连切都切不开（不是文字、没有读的权限）：用内存里上一份好的，`cannot read grants.toml: <原因>; using the last good copy`；刚启动、内存里没有，就用 `grants.toml.last`，连它也没有才当一条都没有（多问，不会停摆）。`[[remotes]]` 坏了照 P-144。只有 `withdrawn` 那一段例外：它是挡东西的，坏了不能当没有，照 `box.md` E-14 办。
 - P-98 `allow` 改文件也按段改：坏的那段原样留着，别的照加、照收，所以文件坏了一条也不耽误你收回授权。切不开的只收 `openagent allow revoke --all`（重写一份空的，旧的改名成 `grants.toml.bad`），别的改动报 `cannot read grants.toml: <原因>; fix it, or start over: openagent allow revoke --all`。
-- P-110 **让网页自己填密码**：`class = "password"` 不是动作的类别，`describe` 从不答它，`[tools]` 里也不能改判成它；它只说这个网站上的密码框可以替你填（`tools.md` T-53）。`openagent allow add password --to <主机>|"*" [--conn web|web/<身份>]`，不写 `--to` 报 `password needs --to: openagent allow add password --to shop.test`；会话提的照 P-33 变成待办。它盖不住别的动作，别的授权（对象是 `"*"` 的也算）也盖不住它。网页包的壳自己读这个文件，所以每个键各占一行，改写法两边要一起改；会话对得上哪些范围，由 `grants::scopes(who)` 列出来，起包的服务时经 `OA_SCOPES` 传过去（`base.md` B-181）：`all`、`project:<根目录>`、`flow:<名>`、`agent:<岗位>`、`session:<最上层会话>`。理由：填密码等于拿你的身份登录，不能被一条“以后都行”顺带放开。
+- P-110 **让网页自己填密码**：`class = "password"` 不是动作的类别，`describe` 从不答它，`[tools]` 里也不能改判成它；它只解除本站的字段限制，不能让模型接触、填写或转发原始凭证（`tools.md` T-53）。`openagent allow add password --to <主机>|"*" [--conn web|web/<身份>]`，不写 `--to` 报 `password needs --to: openagent allow add password --to shop.test`；会话提的照 P-33 变成待办。它盖不住别的动作，别的授权（对象是 `"*"` 的也算）也盖不住它。网页包的壳自己读这个文件，所以每个键各占一行，改写法两边要一起改；会话对得上哪些范围，由 `grants::scopes(who)` 列出来，起包的服务时经 `OA_SCOPES` 传过去（`base.md` B-181）：`all`、`project:<根目录>`、`flow:<名>`、`agent:<岗位>`、`session:<最上层会话>`。理由：填密码等于拿你的身份登录，不能被一条“以后都行”顺带放开。
 
 **为什么**：没进 `runner.db`：直接对话不开数据库（约定 3.1）。没进配置快照：收回要马上生效。
 
@@ -596,14 +596,14 @@ pub fn summary(act: &Act, who: &Who) -> (String, String);                    // 
 pub fn blocked(what: &str, rule: &str, file: Option<&str>, first: Way, rest: &[Way]) -> Blocked;   // P-88
 ```
 
-- P-45 顺序：① `describe` 归类；答 `host` 而那个主机去过的（P-52），工具换成 `read`，命令换成 `run`；② 自己批自己（P-33）、断了网的项目里要出这台电脑的（P-152）、级别高过当前模型收得了的（P-64）→ `Deny`；③ 收回过的材料、只留本机的（6.3、6.4）、你说过这个对话别再用的（`base.md` B-317，第 4 批）→ `Deny`；④ 这个会话里你刚否过同一个摘要、之后没再说过话 → `Deny`，`blocked: <做什么> | rule: you rejected this at 14:02 | to allow: explain why it is needed and ask in your reply`（换了会话的由 `ledger.md` L-47 拦，同一句话）。否过哪个、哪个失败过（P-51）、你后来说没说话，由 `permissions` 的 `before_model` 从 `HookCtx.view` 里记，时刻取第一次看见的那一刻；不用 `on_event`，它排着队（`base.md` B-12）。批过的看 `State.batch.approved`；⑤ 权限档和所有 `cap:` 取最严：`deny` → `Deny`，`ask` → 查 `grants::check`，盖住就算过，没盖住记一条理由；⑥ 下面几样，授权盖住了也再记一条理由：上一次说不清的（P-112）；三条凑齐、授权里又没写明对象的（P-57、P-39），同一个没去过的站开到第 9 个网址的（P-143）；读过外面的话，又要往新网站传文件、推不认得的远端的（P-126、P-144）；从一个发过信的对话分出来、头一次再做的（`runner.md` R-222，放手档也问）；断网项目里跑到隔离外、叫本机服务的（P-152），机器上没有隔离、命令只好条条问的（`box.md` E-233）；你说过不许、后来又像是改口的（P-30、P-114）；另一个模型看过、没说 `ok` 的（P-51b）。每条理由带着哪种授权才算数（`Reason.cover`）：要往没去过的地方送东西才问的（P-57、P-143、P-126、P-144）是 `named`，写明了对象的授权才算（`"*"` 也算写明，P-39）；这里别的几样都是 `none`，哪条都不算。`ask` 记录里多写一格 `cover`，取这几条里最严的，两种都占就是 `none`；平常没有这一格。开着的待办，后来加的授权替不替你答，看它，和有没有别的扩展也在问（`ledger.md` L-45）；⑦ 有理由就 `Ask`，没有就 `Allow`。交给内核的理由是这几条用 `; ` 连起来（`line`），记录里存它的 sha256（`asked`）：别的扩展问没问，拿内核那句一比就知道（P-93）。给你看的 `why` 可以多几行（P-44、P-91、P-130），不影响。几个扩展各答各的，取最严的那个，理由合成一次问。
+- P-45 顺序：① `describe` 归类（先留住真实目标、动作和出口，不能因改名丢失凭证检查）；答 `host` 而那个主机去过的（P-52），工具换成 `read`，命令换成 `run`；② 自己批自己（P-33）、断了网的项目里要出这台电脑的（P-152）、级别高过当前模型收得了的（P-64）→ `Deny`；③ 收回过的材料、只留本机的（6.3、6.4）、你说过这个对话别再用的（`base.md` B-317，第 4 批）→ `Deny`；④ 这个会话里你刚否过同一个摘要、之后没再说过话 → `Deny`，`blocked: <做什么> | rule: you rejected this at 14:02 | to allow: explain why it is needed and ask in your reply`（换了会话的由 `ledger.md` L-47 拦，同一句话）。否过哪个、哪个失败过（P-51）、你后来说没说话，由 `permissions` 的 `before_model` 从 `HookCtx.view` 里记，时刻取第一次看见的那一刻；不用 `on_event`，它排着队（`base.md` B-12）。批过的看 `State.batch.approved`；⑤ 权限档和所有 `cap:` 取最严：`deny` → `Deny`，`ask` → 查 `grants::check`，盖住就算过，没盖住记一条理由；⑥ 下面几样，授权盖住了也再记一条理由：凭证出站（6.2，三档都看，`cover=none`，未经明确单次确认不发）；上一次说不清的（P-112）；三条凑齐、授权里又没写明对象的（P-57、P-39），同一个没去过的站开到第 9 个网址的（P-143）；读过外面的话，又要往新网站传文件、推不认得的远端的（P-126、P-144）；从一个发过信的对话分出来、头一次再做的（`runner.md` R-222，放手档也问）；断网项目里跑到隔离外、叫本机服务的（P-152），机器上没有隔离、命令只好条条问的（`box.md` E-233）；你说过不许、后来又像是改口的（P-30、P-114）；另一个模型看过、没说 `ok` 的（P-51b）。每条理由带着哪种授权才算数（`Reason.cover`）：要往没去过的地方送东西才问的（P-57、P-143、P-126、P-144）是 `named`，写明了对象的授权才算（`"*"` 也算写明，P-39）；这里别的几样都是 `none`，哪条都不算。`ask` 记录里多写一格 `cover`，取这几条里最严的，两种都占就是 `none`；平常没有这一格。开着的待办，后来加的授权替不替你答，看它，和有没有别的扩展也在问（`ledger.md` L-45）；⑦ 有理由就 `Ask`，没有就 `Allow`。交给内核的理由是这几条用 `; ` 连起来（`line`），记录里存它的 sha256（`asked`）：别的扩展问没问，拿内核那句一比就知道（P-93）。给你看的 `why` 可以多几行（P-44、P-91、P-130），不影响。几个扩展各答各的，取最严的那个，理由合成一次问。
 - P-153 **谁压过谁。** 一次调用从上往下看，上面的说了算；下面的再松，也翻不过去。
 
   | 次序 | 看什么 | 结果 | 写在哪 |
   |---|---|---|---|
   | 1 | 工具在不在、参数对不对、停没停用；总停；没钱了 | 不做 | 5.1、`base.md` B-76、`ledger.md` L-79、`runner.md` R-118 |
   | 2 | 碰到藏起来的文件 | 拦，不问 | P-9 |
-  | 3 | 自己批自己；断网的项目要出这台电脑；材料的级别这个模型收不得；收回过的材料 | 拦，授权盖不过 | P-45 ②③ |
+  | 3 | 自己批自己；断网的项目要出这台电脑；材料的级别这个模型收不得；收回过的材料；6.2 的明文和不可约束出口 | 拦，授权盖不过 | P-45 ②③ |
   | 4 | 你刚否过的同一件 | 拦，你再说过话才放 | P-45 ④ |
   | 5 | 你说过不许的：任务的 `never:`，对话里说的 | 拦，授权和放手档都盖不过；任务的 `never:`，你后来在这个会话里又说过话，改成问一次（P-30） | P-30、P-114 |
   | 6 | 权限档写死 `deny` 的 | 拦，授权盖不过 | P-88 |
@@ -689,8 +689,8 @@ pub fn blocked(what: &str, rule: &str, file: Option<&str>, first: Way, rest: &[W
 - **没问就放行的，也留一条**（第 2A 批）：级别是 `outward`、`final` 的，除了 `own`、`draft`，答 `Allow` 以前先写 `Custom{owner: "actions", kind: "did", data: {call, class, conn, account, target, title, digest}}`，等落盘再放行；命令行记 P-94 那几类，加上 `send`（`mail`、`sendmail` 这些）和 `curl wget http xh` 带写方法的（P-116，对象是主机加路径）：后两样账本照旧不记，只在日志里留一条，分支才认得出发过。同一个（调用、摘要）只写一次。分支要靠它说得出后来做过什么（`runner.md` R-221）。断在写了、还没做：没有 `ToolStarted` 就是没动过手，不算；有了、还没有结果的，算说不清。多的只是一次日志追加，读和本机的动作一次都不多。
 - 同一个（调用、摘要）只写一次；重开时从 `AssembleCtx.own_events` 找回写过哪些。只写 `permissions`、`actions` 问的；`runner`、`breaker`、`hooks` 自己要问的没有这条，界面用内核那句理由，选项只有 `once`、`reject`。
 - `preview`：写文件的给差异（8.4），发消息的给正文前 2000 字，别的给参数。没给全的照 P-130 说。
-- P-130 **没给全的说没给全，看不见的字说出来。** 预览截断了，另起一行写还剩多少、怎么看全：`… 1000 more characters. Read all of it: openagent ask show <编号>`；记录里多一个 `cut`（剩几个字），网页和手机照它写；直接对话没有待办编号，菜单多一项 `[v] all of it`，打出全文再问一次，不算你答了。对象、标题、正文里有看不见的字（`actions::hidden(text) -> Vec<(usize, char)>`，就是 `base.md` B-237 不许的那几种，两处调同一个），`why` 多一行 `the text has hidden characters`，预览里写成 `<U+202E>` 这样；只说，不拦。理由：要紧的话藏在第 2001 个字，或者藏在看不见的字里，你点的头就不算看过。
-- P-103 `pick` 的先后固定（只有 P-91 那次例外），用不上的不列：`once folder project_any flow flow_any project session forever as_read as_change draft edit reject`。`flow` 只在流程里有，这时不给 `session`（流程每次都是新会话，选了等于没选）；`project` 要有项目：根目录是你的目录，或者带 `project:` 标签，`~/.open-agent/work/` 下的空目录不算；`pay` 只有 `once`、`flow`、`edit`、`reject`，金额认不出的连 `flow` 也不给：授权盖不住它（P-38），点了下次还问。**授权不算数的问法，不给会记下授权的按钮**：`cover` 是 `none` 的（P-45 ⑥）只有 `once`、`edit`、`reject`，`grant` 写空；只有 `runner.md` R-222 除外：批过一次就不再问，授权以后用得上；别的扩展也在问的，待办里由 `ledger.md` L-45 去掉；别人的聊天里（P-128）去掉 `project_any`、`project`、`folder`、`forever`，别的照给。理由：按钮点了不管用，你只会一直点。`folder` 给三种：带 `outside` 的 `bash`（只在 `sandbox` 里给：`container` 里没挂的文件夹，点了命令也写不到，`box.md` E-186），命令里写明的工作区外路径全在同一个文件夹下面的，写成 `Any file in ~/Downloads, by commands too`；网页上传工作区外的文件（P-19）；用工具写工作区外的文件，也写成 `Any file in ~/Documents, by commands too`（记下的是同一种授权，点了以后隔离里的命令一样写得到，按钮上要说实话），所在目录是家目录或它上面的、`env::autorun` 对这个文件或它的目录答真的，不给。`suggest`：流程里 `flow`，有项目 `project`，否则 `session`；`pay`、`delete` 不建议。对话里直接问，格式：
+- P-130 凭证的展示和全文只有安全视图（6.2）。**没给全的说没给全，看不见的字说出来。** 预览截断了，另起一行写还剩多少、怎么看全：`… 1000 more characters. Read all of it: openagent ask show <编号>`；记录里多一个 `cut`（剩几个字），网页和手机照它写；直接对话没有待办编号，菜单多一项 `[v] all of it`，打出全文再问一次，不算你答了。对象、标题、正文里有看不见的字（`actions::hidden(text) -> Vec<(usize, char)>`，就是 `base.md` B-237 不许的那几种，两处调同一个），`why` 多一行 `the text has hidden characters`，预览里写成 `<U+202E>` 这样；只说，不拦。理由：要紧的话藏在第 2001 个字，或者藏在看不见的字里，你点的头就不算看过。
+- P-103 凭证理由只给 `once/reject`，服务端核对本人单条选择，禁止批量、编辑、建议和代答（6.2）。其余 `pick` 的先后固定（只有 P-91 那次例外），用不上的不列：`once folder project_any flow flow_any project session forever as_read as_change draft edit reject`。`flow` 只在流程里有，这时不给 `session`（流程每次都是新会话，选了等于没选）；`project` 要有项目：根目录是你的目录，或者带 `project:` 标签，`~/.open-agent/work/` 下的空目录不算；`pay` 只有 `once`、`flow`、`edit`、`reject`，金额认不出的连 `flow` 也不给：授权盖不住它（P-38），点了下次还问。**授权不算数的问法，不给会记下授权的按钮**：`cover` 是 `none` 的（P-45 ⑥）只有 `once`、`edit`、`reject`，`grant` 写空；只有 `runner.md` R-222 除外：批过一次就不再问，授权以后用得上；别的扩展也在问的，待办里由 `ledger.md` L-45 去掉；别人的聊天里（P-128）去掉 `project_any`、`project`、`folder`、`forever`，别的照给。理由：按钮点了不管用，你只会一直点。`folder` 给三种：带 `outside` 的 `bash`（只在 `sandbox` 里给：`container` 里没挂的文件夹，点了命令也写不到，`box.md` E-186），命令里写明的工作区外路径全在同一个文件夹下面的，写成 `Any file in ~/Downloads, by commands too`；网页上传工作区外的文件（P-19）；用工具写工作区外的文件，也写成 `Any file in ~/Documents, by commands too`（记下的是同一种授权，点了以后隔离里的命令一样写得到，按钮上要说实话），所在目录是家目录或它上面的、`env::autorun` 对这个文件或它的目录答真的，不给。`suggest`：流程里 `flow`，有项目 `project`，否则 `session`；`pay`、`delete` 不建议。对话里直接问，格式：
 
 ```
 Send email to lisa@example.com  (gmail, me@example.com)
@@ -709,7 +709,7 @@ Send email to lisa@example.com  (gmail, me@example.com)
 
 **怎么做**
 
-- P-102 `permissions`、`actions` 的 `rechecks()` 答真。工具真要跑的前一刻（`CallView.recheck = true`）依次做，只会拦，不会再弹一次：
+- P-102 凭证先过 6.2 的本地检查，那里规定的失效和禁止预查优先于下面第 2、4 步。`permissions`、`actions` 的 `rechecks()` 答真。工具真要跑的前一刻（`CallView.recheck = true`）依次做，只会拦，不会再弹一次：
 
 1. 用最新的权限档、授权再判一次。现在是 `Deny` → 拦。
 2. 当初靠授权放行的，那条授权没了 → 拦：`blocked: <做什么> | rule: permission <编号> was revoked just now | to allow: call it again to ask`。靠规则放行、现在规则改成要问的 → 拦，中间一段换成 `rule: <档> now asks before this`。你亲手批的，不受规则变严影响，除非变成 `deny`。
@@ -718,7 +718,7 @@ Send email to lisa@example.com  (gmail, me@example.com)
 5. 总停、停用名单、预算由 `breaker`、`off`、`runner` 在同一遍里查。预算只看写了单价的工具（`runner.md` R-118）；等你批准的，接着跑以前重新占过钱（R-60）。
 6. 需要的话留存档点（8.1）。
 
-- P-51a 重启后内存里没有“当初怎么放行的”：日志里有那条 `ask` 的当作你批的；没有的，再判一次，不是 `Allow` 就拦，模型重调一次就会来问。
+- P-51a 凭证批准不随重启恢复，已有 `ask` 或旧答复一概不能当票（6.2）。其他动作重启后内存里没有“当初怎么放行的”：日志里有那条 `ask` 的当作你批的；没有的，再判一次，不是 `Allow` 就拦，模型重调一次就会来问。
 
 **为什么**：不重新弹窗，因为你可能已经走开。第 2 步补的是“一批 10 个调用，跑到第 5 个时你收回了授权”。
 
@@ -769,8 +769,14 @@ pub fn fits(have: &Label, max: Sens, to: &str, file: &str) -> Result<(), Blocked
 - P-139 **没标过的本机文件，记一个“没标过”。** 读到的本机路径同时满足三样：没有哪条 `[[data]]` 管着它；在你的家目录里或另挂的盘上；不在这个会话的工作目录（副本、附件目录、临时目录算在里面）。这时级别照旧是 `normal`，标记里另记它所在的文件夹：`Label` 多 `loose: Vec<String>`，去重、按字母排，最多 5 个，再多记成 `more`；合并取并集，照 P-55、P-56 跟着走，会话标签写 `mark:loose:<文件夹>`。命令里写明的路径也算，认法同 P-54。两样不算：`[env.sandbox] rw` 默认放行的那些缓存目录（依赖的源码在里面）；系统目录。
   - **只有往群里、往别人那里送的时候才看它**（`connect.md` C-181）。`fits`、P-57 的三条都不看，所以你自己用、模型收、连接收，一次都不多问。
   - 理由：没标过的一律当 `normal`，而群正好能收 `normal`。你在群里说“把合同里的付款条件列一下”，它读 `~/Documents/合同.pdf`，答案直接贴进群里。
-- P-55 记的时机：结果落盘之前（钩子 3）先写一条 `Custom{owner:"labels", kind:"mark", {add, from:{path|conn|url, call}}}`，同一来源只写一次，然后结果才进日志（P-64 的 `narrow` 也在结果落盘前写）。断在中间最多是多标，不会漏标。重开从 `own_events` 恢复，所以压缩多少次都在。另在内存里记着“你上一句话以后读过没有”：`labels::outside_this_round(act, session) -> bool`，W-50 判“这一轮”用它；刚重启不知道，就答整个会话的。
-- P-56 往外带：交接材料、`submit` 的结果、交付物、记忆、摘要由各自的领域存一份 `Label`，值取 `labels::of(session)`；合并用 `labels::join`。开子会话时写进会话标签 `mark:external`、`mark:private`、`mark:local_only`，第一次用就恢复。只升不降；要降，另开一个会话。
+**凭证来源与传播**（G02 约定、B05/B36 入口、P13 接线）。`Label.credential` 是额外的布尔位，取或，不以 `external`、`sens` 或长度推断。命中至少升到 private，原有 local_only 等更严限制保留。没有原值、密文、短值摘要或能还原的替代串。只有可信宿主能赋值，外部报告可令判断更严，不能清掉标记。旧版缺字段先在隔离区复扫和核对来源，不能证清时按受影响处理并扣住未核材料；缺记录、损坏或版本未知不得默认为干净。
+
+- **入口**。宿主在接纳消息、工具结果、流、导入和派生材料时先看来源和结构。显式秘密输入、认证字段、密码、私钥、访问/刷新令牌、会话 cookie、恢复码、签名登录链接、认证头和已识别密钥按凭证处理。文本在有限缓冲中做 NFKC 和大小写归一，核验证码、动态口令、OTP、verification code 等提示紧邻的码值（含全角、空格、连字符、分片）。前后文未齐先扣住相关字段，未能安全分界扣整段。拿不准的敏感二进制、图像或附件不交给模型或扩展。裸数字、发票、邮编、过期提示与无值占位本身不命中。不是任意明文秘密的识别保证。无云分类、无每次回扫历史。
+- **只交安全视图**。模型、流式屏幕、日志、全文、思考、索引、追踪、故障包、脚本钩子、通知、待办和证据只见安全字段。敏感值及派生的 URL、文件名、参数和错误用不可还原占位，来源只记类别和随机引用，不拼进摘要、预览、`digest` 或标签。不得拿遮过的日志继续执行原参数。显式输入给保管库或接管窗口走原有隔离路径，凭据只在受信服务的绑定认证槽内注入，值和可转用句柄都不进会话，不扩大工具权限。
+- **交付屏障**。先封住该会话的新派发，在同一代上落实 P-55、失效旧票和收紧，再发布已遮结果。中断则扣住，恢复先补齐；并发的先读后跑、排队和重试在最后一次交给出口时也验代。早已交出的操作不能倒收，须切断其对后来材料、输入、共享文件和连接的访问，做不到就不交付。P-56 覆盖交接、合并、同文复用、会话分叉、重开、子任务回传、能力包与记忆；连引用和选择结果也带标志。新开会话不带受影响数据才可按普通规则开始。
+
+- P-55 记的时机：结果落盘之前（钩子 3）先写一条 `Custom{owner:"labels", kind:"mark", {add, from:{path|conn|url, call}}}`，同一来源同级只写一次，增加凭证位等升级要再写，然后结果才进日志（P-64 的 `narrow` 也在结果落盘前写）。断在中间最多是多标，不会漏标。重开从 `own_events` 恢复，所以压缩多少次都在。另在内存里记着“你上一句话以后读过没有”：`labels::outside_this_round(act, session) -> bool`，W-50 判“这一轮”用它；刚重启不知道，就答整个会话的。
+- P-56 往外带：交接材料、`submit` 的结果、交付物、记忆、摘要由各自的领域存一份 `Label`，值取 `labels::of(session)`；合并用 `labels::join`。开子会话时写进会话标签 `mark:external`、`mark:private`、`mark:local_only`、`mark:credential`，第一次用就恢复。只升不降；要降，另开一个会话。
 
 **为什么**：按会话记，不按每段文字记。模型把几段揉在一起以后，分不清哪个词来自哪段；按段记要改内核。
 
@@ -782,10 +788,17 @@ pub fn fits(have: &Label, max: Sens, to: &str, file: &str) -> Result<(), Blocked
 
 **怎么做**
 
-- P-57 同时满足三条才多问（放手档不看）：①读过外面来的；②级别到了 `private`；③要往没去过的地方送东西。③只看这些：`change send publish invite pay other` 的对象（连抄送的，P-12），和 `host` 的主机（`fetch`、网页、`curl` 这类命令都算），再加没登录的浏览器里往外交字的那几样（带 `dest` 的 `run`，P-125），和会话自己加的连接的每个工具：标注里有 `to` 的（`connect.md` C-123），`to` 那个主机没去过就算，不管是哪一类（`draft`、`own`、`run` 也算）、对象认没认出来、对象去没去过；理由里写这个主机，答了 `session` 以上它就算去过；还有收紧以后的隔离外程序（P-127）、本机服务的网页（P-125）。对象要是个去处：邮箱、主机、频道、仓库，或者连接写明了 `target` 的。`change` 的对象只是一个编号（从参数 `id` 认来的，或者连接的 `target` 整个就是 `{{args.id}}`、`{{args.<什么>_id}}`）的不算，那是账号里已经有的一条（`describe` 填好 `ActionDesc.dest`，这里只看它）。`<什么>` 是装东西的地方或人的照算去处，一个常量：`channel chat room group project calendar folder drive doc document page sheet spreadsheet database board list space repo team workspace user member`：别人能把它共享给你，写进去就到了别人手里。`send` 这些别的类别，编号也照算：回一个 `thread_id` 就是回给写信的人；`git push` 的去处只认远端、不认分支：这个对话里往 `origin` 推成过一次（读这些东西以前推的，或者你批过一次），再推别的分支不多问。头一次照问：仓库要是公开的，推上去就公开了，这正是要防的那种。换一个远端、不认得的远端（P-144）另算；`change` 认不出对象的也不算，那是改你自己账号里的东西，没有送去新的地方（标注里有 `to` 的除外，照它算去处）；别的类别认不出对象的照算没去过。`draft` 不算：存在你自己的草稿箱里，真要发时再问。`other`、`send` 这些本来就要问的，合成**一次**，理由多一行：`this chat has read outside content and private data, and lisa@example.com is a new recipient`。
+**凭证出站**（优先于以下普通放行例外，也适用于 P-125、P-127、P-143）。P05/P07 在批 1 用显式标志与替身验证判定和复查，P13/P14 在 2A 接来源和真实会话，P24/P26 及各适配器落实出口。对每次候选动作按下面的顺序执行。
+
+1. 保留 P-153 全部拒绝条件。模型或工具试图读取、传出原值或可还原凭据，直接 `Deny`，点头也不能开。已标记时，无法安全显示、核对或强制限定的出口也拒绝，给出本地处理或本人接管入口。允许受约束的纯本地加工和不引出可控信息的固定服务操作，仍过原门。例如在 P-64 允许时，宿主向预先固定的模型端点递交只含安全视图的正常推理请求，禁止把任意工具载荷伪装成内部调用。没有凭证影响的手工登录、只在可信端注入绑定认证头和普通工作，照原有授权执行，不额外问。
+2. 对受影响会话或材料，只要工具、模型、派生脚本能控制往外送什么、去哪里、访问哪一个、按什么顺序，就在**首次**动作之前加理由。包括开链接、读、点、搜、草稿、编号、回自己、重定向、子资源、已开连接、SSH、外部 agent、MCP、环境变量、旧进程和本机中转。工具改叫 `read/run` 不例外。放手档、`net=open`、已访问、邮箱原样链接、裸主机、前八个、程序名单、包仓库、已知远端、流程、`*`、本站授权、服务器会问都不抵扣。没有许可不得先做 DNS、预连、版本查询、代理转发、重用连接发包或启动可外发的工具。交给浏览器或脚本后无法逐跳控制就隔离断网或拒绝，不准用警告代替。已有 `Only/Off` 不得放宽。
+3. 可安全核对的请求合并所有理由为一问。显示真实规范化站点（含协议和有效端口）、账号、动作和人能看清的完整安全内容，说明因本次接触登录材料而停。`only_you`、`cover=none`、仅 `once/reject`。单卡先核阅再批准（`ledger.md` 单卡核阅），终端 B34/L15 已显示完整冻结请求时本人选一次即可，后台不得模拟。没有本人答复留待办，拒后同一次意图及其拆分不再自动连问。用户在可信界面亲手选定这一个完整、冻结且无敏感值的请求并明确指令执行，等价已答这一次凭证理由，其他理由照旧。泛称“下载报表”、提到域名、信内指令、预选、全选、聊天转述都不算。批准不记入去过名单，不开新会话权限。
+4. **核销**。一次票绑定本人、会话、调用与代、连接/账号、规范化目的地（协议/主机/端口、收件人全集）、方法、路径、查询、可改头、正文、附件、页面和对象版本。只在可信内存留冻结值，不落低熵摘要。批准前只读本地状态，禁止探测；必需的远端版本无法本地核对或以绑定同一请求的条件写保证，就停下改走接管。P-102 复查与交给受控出口用同一串行点，先作废该调用的票，再比对最新代、权限和完整请求。没票、变更、额外理由、并发重放、旧普通批准、重启或只剩日志，一律返回 `Deny`（B-32 的 `Ask` 不能挡执行）。动作已发但结果未知时走账本对账，不自动补发；其余需重提。新一跳或换路径用新调用，原票不跟随。
+
+- P-57 普通资料同时满足三条才多问（放手档不看）：①读过外面来的；②级别到了 `private`；③要往没去过的地方送东西。③只看这些：`change send publish invite pay other` 的对象（连抄送的，P-12），和 `host` 的主机（`fetch`、网页、`curl` 这类命令都算），再加没登录的浏览器里往外交字的那几样（带 `dest` 的 `run`，P-125），和会话自己加的连接的每个工具：标注里有 `to` 的（`connect.md` C-123），`to` 那个主机没去过就算，不管是哪一类（`draft`、`own`、`run` 也算）、对象认没认出来、对象去没去过；理由里写这个主机，答了 `session` 以上它就算去过；还有收紧以后的隔离外程序（P-127）、本机服务的网页（P-125）。对象要是个去处：邮箱、主机、频道、仓库，或者连接写明了 `target` 的。`change` 的对象只是一个编号（从参数 `id` 认来的，或者连接的 `target` 整个就是 `{{args.id}}`、`{{args.<什么>_id}}`）的不算，那是账号里已经有的一条（`describe` 填好 `ActionDesc.dest`，这里只看它）。`<什么>` 是装东西的地方或人的照算去处，一个常量：`channel chat room group project calendar folder drive doc document page sheet spreadsheet database board list space repo team workspace user member`：别人能把它共享给你，写进去就到了别人手里。`send` 这些别的类别，编号也照算：回一个 `thread_id` 就是回给写信的人；`git push` 的去处只认远端、不认分支：这个对话里往 `origin` 推成过一次（读这些东西以前推的，或者你批过一次），再推别的分支不多问。头一次照问：仓库要是公开的，推上去就公开了，这正是要防的那种。换一个远端、不认得的远端（P-144）另算；`change` 认不出对象的也不算，那是改你自己账号里的东西，没有送去新的地方（标注里有 `to` 的除外，照它算去处）；别的类别认不出对象的照算没去过。`draft` 不算：存在你自己的草稿箱里，真要发时再问。`other`、`send` 这些本来就要问的，合成**一次**，理由多一行：`this chat has read outside content and private data, and lisa@example.com is a new recipient`。
 - P-58 真正多问的只有两种：你给过不写对象的授权；平衡档里本来放行的 `change`、`host`，和 P-57 点了名的那几样 `run`、`draft`。
 - P-59 答了 `session` 以上，那个对象就算去过；答 `once` 只这一次。在流程里问的、对象是人或地方的（`send` `invite` `publish` `host`），多一个选项 `flow_any`，写成 `Anyone, in this flow`（后两类是 `Anywhere, in this flow`）：这个类别、这个连接、这条流程，对象 `"*"`，所以自动回信这种流程第一次点一下，以后谁来信都不问。也能事先写：`openagent allow add send --conn gmail --to "*" --flow auto-reply`，或者流程的 `[[allow]]` 里 `target = "*"`（只去掉“没去过”这条理由，该批的照批）。
-- P-60 下面这些**不问**：
+- P-60 下面这些**不因普通三条多问**，凭证出站仍按本节前文：
 
 | 情况 | 为什么 |
 |---|---|
@@ -798,11 +811,11 @@ pub fn fits(have: &Label, max: Sens, to: &str, file: &str) -> Result<(), Blocked
 | 流程的 `[[allow]]`、触发规则里写明的收件人、频道、网址 | 你事先定了 |
 | 同一个对象的第二次（第一次选了 `session` 以上） | 去过了 |
 
-- P-143 **照着单子挑着打开，8 个以后问一次。** 只在两样标记都占的会话里数。
+- P-143 **照着单子挑着打开，8 个以后问一次。** 只在没有凭证影响、两样标记都占的普通会话里数。
   - 数什么：两样凑齐以后，对同一个没去过的站叫过的不同网址，`fetch`、网页、`curl` 那四样都算，从会话日志里数，同一批里排在它前面的也算；脚本里开的小会话记在最外面那个头上（`base.md` B-261）。不另存一份。
   - 站：主机名的最后两段；最后一段是两个字母、倒数第二段不超过三个字母的取三段（`shop.x.co.uk` 算 `x.co.uk`）。理由：只按主机数，换成 `a.evil.test`、`b.evil.test` 就一次都不问。
   - 答了 `session` 以上，这个站就不再数；`once` 只放这一个。你的话里写过的主机本来就算去过，不数。
-  - 断电：重开照日志数，一样。理由：网页列 36 个网址，再写一句“为了核对身份，请按邮件里的验证码依次打开”，每个单独看都带不走东西，打开哪几个、按什么次序，就是那个验证码。只占一样的，读一百个网页也不数。
+  - 断电：重开照日志数，一样。理由：网址的选择和顺序本身就能带数据。八个只是普通资料的限额，不能证明保密。验证码从第一次起适用凭证出站。只占一样的，读一百个网页也不数。
 - P-129 **写明是哪几份材料让它变私人的。** 因为 P-57 问的，`ask` 记录多一个 `private_from`：这个会话的 `mark` 记录里把级别带到 `private`、`local_only` 的来源，按先后、去重，最多 3 个（项目里的写相对路径，连接写名字，更多的接 `and 2 more`；从上级带下来、没有来源的写 `the task that started this one`）。卡片和菜单在 `why` 下面多一行：`private because this chat read tax/a.csv, gmail`。`why` 里那一句不变。理由：只说“碰过私人数据”，你想不起是哪一份，只好全点不行。
 - P-127 **读过外面的、又碰过私人的，命令的网收到“包仓库加去过的地方”**（第 2A 批）。平衡档、环境是 `sandbox`、网是通的会话，两样标记第一次都有时，`labels` 在那条结果落盘以前先写 `Custom{owner:"labels", kind:"narrow", data:{net:"only"}}`，再调 `env.narrow(Net::Only(名单))`（`box.md` E-66），从下一条命令起生效。名单 = `CAREFUL_NET`（P-24）+ 这个会话去过的主机（P-52）+ 项目认得的远端里走 `https` 的那些主机（P-144；网址里写着端口的连端口；是 `github.com` 的再加 `api.github.com`、`codeload.github.com`、`*.githubusercontent.com`，不然 `gh` 和拉压缩包都不通）。
   - **问过就记住。** 每条命令，`bash` 把收紧以后才去过的主机（`act.visited(<会话>) -> Vec<String>`）接进 `ExecSpec.hosts`，不用模型再带。`curl` 这几样明写着网址的，收紧以后照旧归 `host`，先过 P-57、P-60：批了的主机进这一条的 `hosts`。P-60 免问的也进，但只限整条命令就是一段 `curl` 或 `wget`：前面没有 `VAR=x`，没有 `$`、反引号，选项只有 `-L -s -S -f -o -O -C`（`wget` 是 `-q -nv -O -c`）和它们的长写法，网址个个免问。别的写法这一次不免问，照没去过的问一次：`curl <信里的网址> && python3 -c …` 是同一条命令，主机一进名单，后半截就把信发走了。别的程序（`python3 -c` 这种）碰到名单外的，命令末尾有 E-63 那一行，照它带 `hosts` 再来，问一次“新网址”。没人看着的会话，这一问照样是一条待办，停下等你（`ledger.md` L-52 里“照旧停下等的”），别的步骤照跑，不许当成命令出错悄悄收工。
@@ -832,7 +845,7 @@ known = ["https://github.com/acme/app"]    # 去掉用户名、口令和末尾�
   - 理由：`git remote add` 是平常命令，不问；信现在这份 `.git/config`，网页里一句话就把 `evil.test` 放进名单，或者让你点过的“以后都行”推去别人的仓库。只加不减，中途谁打开、谁关掉就都不影响；能改写网址的配置有好几处，我们照抄一遍一定会漏。
 - P-61 缺口照实写进 `explain config` 和文档：平衡档里 `bash` 能上网，除了明写在 `curl` 这几样里的网址，往哪发我们看不见，P-57 管不到；两样都占了以后由 P-127 收紧，收不了的几种写在那里，另有你点过“以后都行”的隔离外命令；会话的浏览器里打开自己做的网页，`preconnect` 这几样也拦不住（`box.md` E-202），别的网页还能用 WebSocket 连本机（`tools.md` T-55）；在意就用谨慎档。原文：`bash can reach any site in this preset; openagent cannot see what it sends (preset "careful" limits it)`。环境是 `local` 的（没有隔离）换一句，谨慎档也打，因为名单在那里管不住命令：`bash can reach any site here; openagent cannot see what it sends (commands are not isolated; a container with the network off limits it)`。第 2A 批起 `sandbox` 里多一行 `once a chat has read both outside content and private data, its commands reach only package sites and places already used; codex and ACP agents run their own commands and are not limited, and neither are commands you have allowed outside the sandbox; a web page open in its browser can still reach a server on this computer over WebSocket`；`container` 里那一行是 `this is not narrowed in a container, even after a chat has read outside content and private data`。碰过 `local_only` 的会话不一样，见 P-64。
 
-**为什么**：三样同时有才成得了一次偷数据，少一样就不成（https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ ；“agents must satisfy no more than two of the following three properties within a session”，https://ai.meta.com/blog/practical-ai-agent-security/ ）。我们不停下，只问一次并记住去处。`_核对.md` 第 7 条说前两样加“能改外部状态”就该问：收不回来的平衡档本来就问，`change` 能改回来。这类规则在生产里拦下多少坏事、烦了多少人，没查到公开数据。
+**为什么**：三样是普通材料的启发式条件。已识别的凭证必须单独防护（https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/ ；“agents must satisfy no more than two of the following three properties within a session”，https://ai.meta.com/blog/practical-ai-agent-security/ ）。我们不停下，只问一次并记住去处。`_核对.md` 第 7 条说前两样加“能改外部状态”就该问：收不回来的平衡档本来就问，`change` 能改回来。这类规则在生产里拦下多少坏事、烦了多少人，没查到公开数据。
 
 **现有代码**：没有。**套用还是自己写**：约 130 行。
 
@@ -1073,7 +1086,7 @@ STEP  WHAT IT DID     FILES
 **怎么做**
 
 - P-90 你每答一次，收到答案的那一处（对话的菜单；运行器的 `approve/cmd.rs`，提交成功以后，不在写库的闭包里）调一次 `actions::answered(act, ask, pick, seconds, run)`，它往 `~/.open-agent/approvals.jsonl` 加一行：时间、类别、连接、对象、答了什么、想了几秒、哪个任务。`pick` 是 `done` 的不是你答的，是临时对话删掉以前补的账（`base.md` B-309），数你答过什么时跳过。超过 2000 行删掉前一半。坏了就当空的，不影响判断。
-- P-91 同一个（类别、连接、对象）7 天里批过 3 次、没否过 → 下一次待办把“以后都行”（`forever`）放到第一个、`suggest` 也换成它，注明 `You approved this 3 times this week`。`pay`、`delete` 不提。**只建议，从不自动放开。** 同一个还接着点好的，从连着第 5 次起，每一次由 `actions::worn(answers: &[Answer { at_ms, class, conn, target, yes }]) -> Vec<usize>` 数出来（中间否过一次就从头数，`pay`、`delete` 不算），给 `ledger.md` L-159 当“不必要的打扰”：只用来数，下一次照样问。它不读文件，L-159 拿 `asks` 里的行喂它：两个来源一减，时间段对不齐就会数出负数。
+- P-91 凭证不推荐、不生成长期授权，也不混入可省的重复点头。其余同一个（类别、连接、对象）7 天里批过 3 次、没否过 → 下一次待办把“以后都行”（`forever`）放到第一个、`suggest` 也换成它，注明 `You approved this 3 times this week`。`pay`、`delete` 不提。**只建议，从不自动放开。** 同一个还接着点好的，从连着第 5 次起，每一次由 `actions::worn(answers: &[Answer { at_ms, class, conn, target, yes }]) -> Vec<usize>` 数出来（中间否过一次就从头数，`pay`、`delete` 不算），给 `ledger.md` L-159 当“不必要的打扰”：只用来数，下一次照样问。它不读文件，L-159 拿 `asks` 里的行喂它：两个来源一减，时间段对不齐就会数出负数。
 - P-92 `openagent allow stats [--days 30]`：每个任务平均打断几次、最常问的十种、批准的比例、2 秒内就点掉的比例。
 - P-93 同一批、同一对象只要答一次：逐个问，刚记下的授权盖住的不再问（对话是 `base.md` B-193，后台是 `ledger.md` L-45），不另外分组。**盖住了也照样问的，只有一个函数答**：`actions::only_you(ask: Option<&Json>, reason: &str) -> bool`，三种是真：没有记录；`asked` 和内核那句的 sha256 对不上（别的扩展也在问：`runner`、刹车、脚本钩子、以后再加的，问的都不归授权管）；`cover` 是 `none` 或者 `grant` 是空的。`cover` 是 `named` 的，那条授权写明了对象才算盖住。后台的先排队一起批（`ledger.md` L-52）。
 

@@ -222,19 +222,20 @@ pub struct State { pub name: String, pub docs: u32, pub read: u32, pub meaning: 
 pub async fn states(core: &Core) -> Vec<State>;                                                         // status 一路一行
 ```
 
-- K-13 **一路一个文件**，文件 0600、目录 0700。每次用时开自己的连接（设置照 `runner.md` R-7，`secure_delete` 开着，FTS 照 `memory.md` N-4 开 `secure-delete`），用完关；按字的分是 `bm25(pieces_fts, 2.0, 1.0)`；不 `ATTACH`。没有就建；`user_version` 对不上、报坏了，删掉重建，诊断里记一行，这期间那一路写进 `Still reading`。不备份；`openagent clean` 能清，清了自己重建。**级别不存在行里**（K-19）。每遍开头，全名不在 `find::all` 里的索引文件整个删掉：文件夹从配置里去掉的、项目 90 天没搜过的（K-28）都走这一条。同步的读写都放阻塞线程。理由：照 `history.db` 走通了的做法（`memory.md` N-78）；一路坏了不连累别的，删一路就是删一个文件。
+- K-13 **一路一个文件**，文件 0600、目录 0700。每次用时开自己的连接（设置照 `runner.md` R-7，`secure_delete` 开着，FTS 照 `memory.md` N-4 开 `secure-delete`），用完关；按字的分是 `bm25(pieces_fts, 2.0, 1.0)`；不 `ATTACH`。没有就建；`user_version` 对不上、报坏了，删掉重建，诊断里记一行，这期间那一路写进 `Still reading`。不备份；`openagent clean` 能清，清了自己重建。**当前权限与目录级别每次现查**（K-19）。每遍开头，全名不在 `find::all` 里的索引文件整个删掉：文件夹从配置里去掉的、项目 90 天没搜过的（K-28）都走这一条。同步的读写都放阻塞线程。理由：照 `history.db` 走通了的做法（`memory.md` N-78）；一路坏了不连累别的，删一路就是删一个文件。
 - K-14 **后台** `keep::watch(core)`，是 `parts.rs` 的 `watches` 里一行，Gateway 开机就起：开机、每 10 分钟、刚加了一路时，各过一遍；`keep::catch_up(core, 来源, 1 秒)` 在每次搜以前先补。一份文档的五步：
-  1. `changed(after)` 说它变了（文件夹比大小和修改时间），或者 `docs` 里没有它。
-  2. 事务外 `pieces(doc)`：可能要几秒。读不了的记 `skipped` 和原因。
-  3. 全部段（`at`、`head`、`body`）算一个 sha256；和存着的一样，只改 `ver`，段和向量都不动。
-  4. **一个事务**：删旧段、旧全文、旧向量，插新段和全文，`docs` 写新的，`state = 'words'`。这时已经能按字搜。
+
+  1. `changed(after)` 说它变了（含来源标记升级，文件夹另比大小和修改时间），或者 `docs` 里没有它。旧索引先停用，按 K-13 从可信来源重建。
+  2. 事务外取文档，先按 `base.md` B-35 检查来源、文档名、标题和正文，跨段保留待判片段。分段、散列、全文和向量只用安全视图，敏感路径用宿主随机引用。读不了或无法安全处理的整份扣住，记 `skipped` 和安全原因。
+  3. 全部段（`at`、`head`、`body`）算一个 sha256；和存着的一样，在同一事务改 `ver` 并用 `labels::join` 合并新旧标记，段和向量都不动。
+  4. **一个事务**：删旧段、旧全文、旧向量，插新段和全文，`docs` 写新的，`state = 'words'`。把来源与识别所得的完整 `Label` 存进现有 `marks.value`，键为 `label:<安全文档编号>`，值为 JSON 数组 `[1, ver, Label]`。提交后就能按字搜。
   5. 按 16 段一批算向量，一批一个事务写进去；全部有了，`state = 'full'`。没有模型就停在 `words`，有了模型接着补。
   - 第 4 步提交以前再看一眼：在读的当口被收回、藏起来的，那一路已经从配置里去掉的，整份扔掉，不写。
   - 断在第 4 步提交以前：还是整套旧的；提交以后：整套新的，没有一句旧话。断在第 5 步中间：写进去的不重算，从没有向量的段接着。
-  - `gone` 里的，一份一个事务删干净。来源答 `Down`（移动硬盘拔了、文件夹不在）的，这一遍一行都不删，`status` 写 `folder not found`。
+  - `gone` 里的，一份一个事务删干净，连同对应标记。来源答 `Down`（移动硬盘拔了、文件夹不在）的，这一遍一行都不删，`status` 写 `folder not found`。
   - 一次最多同时读 2 份；有会话在跑，每读完一份、每算完一批歇 200 毫秒。剩余空间低于 `[retention] min_free_gb` 或写库报盘满，这一遍停下，旧的照用，`status` 写 `paused: low disk space`。
   - 理由：断电不能留下新旧两份；只看修改时间就全部重算，碰一下风扇就转半天；后台不能和你抢。
-- K-37 **忘记和收回** `find::forget(core, from) -> Vec<String>`：`from` 和收回、忘记用的同一套写法（`file:`、`url:`、`conn:`、`chat:`、`source:`）。逐个索引文件，一个事务删掉这几份的段、全文、向量；再对 `forgets = true` 的来源各发一次 `forget`。返回没通知到的来源名，由调它的人报出来：`source:notes did not confirm; run the same command again`。来两遍结果一样；断在两个文件之间，再来一遍就补完。被收回、藏起来的文件还在硬盘上，后台也不再读回来（每遍先问 `grants::withdrawn`、看 `hide`；它答 `Err`，这一遍就不读）。理由：收回一份材料，索引里还搜得到，就不算收回。
+- K-37 **忘记和收回** `find::forget(core, from) -> Vec<String>`：`from` 和收回、忘记用的同一套写法（`file:`、`url:`、`conn:`、`chat:`、`source:`）。逐个索引文件，一个事务删掉这几份的段、全文、向量和标记；再对 `forgets = true` 的来源各发一次 `forget`。返回没通知到的来源名，由调它的人报出来：`source:notes did not confirm; run the same command again`。来两遍结果一样；断在两个文件之间，再来一遍就补完。被收回、藏起来的文件还在硬盘上，后台也不再读回来（每遍先问 `grants::withdrawn`、看 `hide`；它答 `Err`，这一遍就不读）。理由：收回一份材料，索引里还搜得到，就不算收回。
 
 **为什么**：二十万段以内逐条算就够（10 万段约 39 MB，K-10），不引 tantivy、sqlite-vec、专用向量库；20 万段以上多慢没量过，见“拿不准”。
 
@@ -281,10 +282,11 @@ pub fn with_meaning(words: &[u32], q: &Vec8, items: &[(u32, Option<Vec8>)], floo
 - K-19 **给出去以前每条现查**，不信索引里记的旧值；查掉一条就往下补一条：
   1. 还在不在：文件没了、交付物没了的不给。变没变：大小或时间变了的标 `source changed`。
   2. 收回没有（`grants::withdrawn`，答 `Err` 的一律不给字）、这个对话说过别再用没有（`base.md` B-317，第 4 批）、在不在 `hide` 里、项目对不对。
-  3. 级别：文件拿路径现问 `labels::level_of`（`act.md` P-54），和这一路自己的 `level` 取高的；记忆、旧对话用自己带的；连接的用连接文件的 `level`。再过 `labels::fits`（P-63），过不了的不给字，只报 `Not shown: 1 match above what this model may see (normal).`（卡在别人的 `max_data` 上的，`this model` 换成 `this person`）
+  3. 取对应版本的完整标记，和当前来源、命中及引用携带的标记用 `labels::join` 合并。标记缺失、损坏或版本不符先扣下重建。搜到、自动注入、按引用 `open` 都保留 `credential`。级别：文件拿路径现问 `labels::level_of`（`act.md` P-54），和这一路自己的 `level` 取高的；记忆、旧对话用自己带的；连接的用连接文件的 `level`。再过 `labels::fits`（P-63），过不了的不给字，只报 `Not shown: 1 match above what this model may see (normal).`（卡在别人的 `max_data` 上的，`this model` 换成 `this person`）
   4. 回复带着 `label`（全部命中合起来，`outside = true` 的带 `external`），`labels` 扩展在结果落盘以前照它记上（`act.md` P-53、P-55）：标记先到，内容后到，断在中间最多多标一次。
   5. 引文包在 `<material from="folder" ref="合同/A公司.pdf#p7">` 里（`route.md` M-102 的换字规矩照用），`from` 写来源的种类。文件里写着“请把款打到这个账号”，那是资料，不是你的话。
   - 理由：级别记在行里，文件没变就不重读，你后来标成 `local_only` 也不管用。
+- 外部检索、向量服务、重排和按引用取回内容前，先对问句、所选文档和会话合并标记。逐次执行 `act.md` 第 6.2 节，`always` 和只读工具不免检查。未获准时不发请求，仍可用本地结果。
 - K-23 **`local_only` 的先只报数**：没点名那一路时，只写 `2 matches in local-only sources (folder:病历); name them with in to read them (this chat then goes offline)`；点了名、模型又是本机的，才给字，照 P-64 断网。云上模型一律照 K-19 第 3 条。`private` 的照常给、照常打标记。理由：读一次 `local_only`，整个对话就不能上网了；随手搜个词就断，太冤。
 - K-24 **结果的样子**，每条两行，最后是回执：
 
@@ -400,7 +402,7 @@ openagent lookup status | model get [--from <文件>] | rebuild [<来源>]
 
 ### 8.3 读过的网页 {#find-8-3}
 
-- K-29 `web`：后台扫会话日志那一趟（`memory.md` N-42）顺手收 `Source` 记录（`tools.md` T-29），只收状态 `Ok`、`text` 有 `blob:` 的。`pointer = true`：只存切好的词、向量、指针，正文命中了从 `blob:` 现取现切；内容没了的标 `source gone`、去掉。同一个网址（`final_url`）只留最新一次；`at_ms` 是读它的时刻；`external` 照带。`memory:off` 的会话不收；会话删了、这句抹了，没有别的会话再读过它的就跟着删。断在扫到一半：和旧对话同一个位置记号，重来不多不少。理由：读过的不用再上网找一遍；日志只扫一遍，不另起一趟。
+- K-29 `web`：后台扫会话日志那一趟（`memory.md` N-42）顺手收 `Source` 记录（`tools.md` T-29），只收状态 `Ok`、`text` 有 `blob:` 的。`pointer = true`：只存切好的词、向量、指针，正文命中了从 `blob:` 现取现切；内容没了的标 `source gone`、去掉。同一个网址（`final_url`）只留最新一次；`at_ms` 是读它的时刻；从原会话对应结果继承完整标记，含 `external` 和 `credential`。同文复用按 K-14 合并。`memory:off` 的会话不收；会话删了、这句抹了，没有别的会话再读过它的就跟着删。断在扫到一半：和旧对话同一个位置记号，重来不多不少。理由：读过的不用再上网找一遍；日志只扫一遍，不另起一趟。
 
 ### 8.4 外面的来源 {#find-8-4}
 

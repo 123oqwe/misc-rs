@@ -691,7 +691,8 @@ impl Proxy { pub async fn start(net: watch::Receiver<Net>, own_ports: Vec<u16> /
   - `local`：不管，三样都答假。
   - 断电：每次起命令现拼，没有自己的状态；多起的容器照 E-102 收。
 - E-66 `narrow(net)`：顺序是 `Open` 到 `Only` 到 `Off`；`Only` 到 `Only` 必须是子集。反方向报 `the network can only be narrowed`。从下一条命令起生效，正在跑的不动。调它的人先把收紧写进日志再调（`act.md` 6.3）：断在中间，重开只会更严。重开会话时先照开始时的 `want.net` 造，再照日志里记的收紧一次，然后才跑命令；所以中途收到名单的容器（E-68）也重开得起来。
-- E-67 收紧（网络，或 E-164 又藏了东西）以前起的后台进程继续跑，但不许再给它写输入：`blocked: write to <job> | rule: this session was narrowed after it started | to allow: stop it and start it again`。
+  - 凭证标记生效前，先暂停相关新调用，按 `act.md` 第 6.2 节限制网络，隔离能接触这些材料的旧进程、共享文件、回环服务和已建连接。不能隔离就拒绝交付或执行。重开缺少收紧记录也先按标记补齐。单次批准不改会话名单，不能放宽 `Only` 或 `Off`。E-185、`outside`、容器、无隔离或上级代理受限时，照实际能力判，只有提示不能放行。脚本目的地不可见就限在能强制执行的范围内，不能先试连。
+- E-67 收紧（网络，或 E-164 又藏了东西）以前起的后台进程符合 E-66 时继续跑，但不许再给它写输入：`blocked: write to <job> | rule: this session was narrowed after it started | to allow: stop it and start it again`。
 - E-68 容器：收到 `Off` 或 `Only`，都断开容器的网络（`docker network disconnect -f`）；断不了的引擎就删掉容器，用 `--network none` 重建。`caps().net` 从此答“断”。
 
 **为什么**：E-67 堵一个绕法：先开一个能上网的解释器，读到私人数据后再写给它。不直接杀：正常开发中也会收紧。
@@ -969,6 +970,7 @@ pub fn others_up(host: &str) -> bool;
 ```
 
 - E-150 `reqwest` 的客户端只有四处能造：这里、发模型请求的 `provider/http.rs`、带钥匙的转发口 `env/keys.rs`、连本机 Gateway 和设备那条线（`connect.md` 11.2）的 `agent-client/src/remote.rs`；测试按源码查。换令牌、回调、下载都从这里拿客户端。只许 `http`、`https`。每次请求、每次跳转都查网址里写的地址和解析出来的每一个地址。不许的剔掉，全剔光就拦；只连留下的。
+  - 凭证会话可控出站的每一跳都先按 `act.md` 第 6.2 节核对实际去处。已有禁止先执行，未获准前不发 DNS 查询、不预连、不转给上级代理。批准后仍须检查解析结果和 E-151。代理、带钥匙的转发口和复用连接同样执行，不能核对就不发。
 - E-236 **顺手记两样**，只在内存里：每台主机的钟和本机差多少，它最后一次答话是几点。回应一到就记，模型那边 `provider/http.rs` 也调 `guard::note(host, headers, addr)`，`addr` 是真连上的那个地址（`reqwest` 的 `remote_addr()`），走代理的给空。网址写的是本机的（`127.0.0.1`、`localhost`、`[::1]`）不记：本机模型的钟就是本机的，记了会把真的差盖成 0。带 `Age` 的只算答过话，它的 `Date` 不用：那是中间存着的旧回应，能差几个小时。最多 64 台，满了丢最久没答话的。
   - `guard::skew_ms(host) -> i64`：本机比它快多少，慢了是负的；它没答过，用最近答过话的外网主机的；都没有答 0。理由：按主机分开，内网一台钟错了的机器，只影响问它自己的那几次。
   - `guard::others_up(host) -> bool`：除了它，最近 2 分钟有没有别的主机答过话；问的是外网的，只数外网的，问内网的都数。有，就不是断网，是它自己连不上。是不是外网，看 `addr_class(addr)` 是不是 `Public`，走代理的、没答过话的当外网：家里的模型机一直答话，不说明外面通。
@@ -1000,6 +1002,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
 ```
 
 - E-202 **隔离外的浏览器看本机文件，只经一个临时的本机只读地址。** 出 PDF（`tools.md` T-70）、截图验收（`verify.md` V-44）、会话看自己做的网页（`tools.md` T-126）都走它，**没有一处把 `file://` 交给浏览器**。
+  - 凭证会话另按 `tools.md` T-57 检查网页实际出站。`PAGE_NET` 和本机只读地址都不授予信任。预连等通道无法限制时不把这份材料交给页面。
   - 只听 `127.0.0.1` 上一个空闲端口。只答 `GET`、`HEAD`；`Host` 不是 `127.0.0.1:<端口>`、随机那一段不对，都是 404。一条连接一个请求，读法用 `env/keys.rs` 收请求的那一份，不带 `axum`。
   - 给哪个文件：路径解开 `%` 以后不许有 `..`；接在 `env.root()` 后面问 `env.resolve(<它>, Read)`，真实路径还在根目录里的才给，用 `env.read` 读（读完再比一次真实路径，E-9）。藏着的、指到外面的链接、目录，还有相对路径里有一段以 `.` 开头的（`.env`、`.git/config`），一律 403，记进 `refused`。单个文件不超过 200 MiB。
   - **页里的脚本只读得到自己旁边的。** `url_of` 给每个打开的文件一段自己的随机（同一个文件一直是同一段），服务照这一段知道打开的是谁。请求头 `Sec-Fetch-Dest` 是 `empty iframe frame object embed` 的，或者没带这个头的，只给打开的那个文件所在的文件夹和它下面的，别的 403，正文写 `a page opened this way can fetch only files next to it or below it; to see the whole site, start a local server`。样式、图片、脚本、字体、点链接过去的整页，照旧整个工作区都给。

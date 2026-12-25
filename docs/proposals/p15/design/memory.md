@@ -43,7 +43,7 @@ CREATE TABLE memories (
   key TEXT NOT NULL, body TEXT NOT NULL, extra TEXT NOT NULL,    -- extra 见 1.3
   basis TEXT NOT NULL CHECK (basis IN ('said','verified','observed','inferred')),
   state TEXT NOT NULL CHECK (state IN ('live','candidate','old','retired')),
-  external INTEGER NOT NULL, sens TEXT NOT NULL, from_ms INTEGER, until_ms INTEGER, by TEXT NOT NULL, at_ms INTEGER NOT NULL) STRICT;
+  external INTEGER NOT NULL, credential INTEGER CHECK (credential IN (0, 1)), sens TEXT NOT NULL, from_ms INTEGER, until_ms INTEGER, by TEXT NOT NULL, at_ms INTEGER NOT NULL) STRICT;
 CREATE UNIQUE INDEX memories_key ON memories (scope, kind, key) WHERE state = 'live';
 CREATE INDEX memories_wait ON memories (at_ms) WHERE state = 'candidate';
 CREATE INDEX memories_until ON memories (until_ms) WHERE kind = 'rule' AND state = 'live' AND until_ms IS NOT NULL;
@@ -175,7 +175,7 @@ to = ["person"]
   - 转正时同 `key` 已有活着的：转正后的依据比它硬，或者是你说的，才换掉它（它变 `old`，连 `replaces`）；不然还当候选。理由：网页再多，也不该盖掉你说过的。
 - N-7 `user agent team` 范围的候选 30 天没转正就 `retired`。项目里的留到项目关闭：隔两个月说“继续”，材料还得在。
 - N-8 `rule` 只收带得出原话的，是不是长期的意思由模型判断，`quote` 由代码核。没有就回 `a standing instruction needs the user's own words in "quote"`。网页、别的 agent 的话当不了原话；借你一句真话夹带别的，看 N-114。
-- N-9 写之前过 `Secrets::mask`；换掉了几处就在回答里说几处。标记取 `labels::of(session)`，跟着这一条，只升不降。岗位只能写进自己 `memory` 范围里的那几处，超出的回 `denied`：`blocked: save to user | rule: this agent's memory scope | to allow: openagent agent edit <名> --set memory+=user`。
+- N-9 写入和建立全文、向量、历史索引前先按 `base.md` B-35 遮盖凭证，无法安全处理的内容不收。`credential` 和其他标记随记忆保存，编辑、候选转正、合并同一事实时都与原记录取并集。再过 `Secrets::mask`；换掉了几处就在回答里说几处。标记取 `labels::of(session)`，跟着这一条，只升不降。岗位只能写进自己 `memory` 范围里的那几处，超出的回 `denied`：`blocked: save to user | rule: this agent's memory scope | to allow: openagent agent edit <名> --set memory+=user`。
 - N-10 召回来的内容、扩展注入的话、助手自己的话，都不能当 `quote`。给了 `quote` 又找不到，不写也不降级，回 `"quote" is not in the user's messages in this chat`，让它重引；`rule` 的回 N-8 那句。
 - N-101 **开场话不一定是你说的。** 拿来核原话的字只由一处取：`sessions::yours(events) -> Vec<String>`（和比对用的 `said` 放在一起，在 `agent-std/src/setup/sessions.rs`，`auto.md` W-116 也用这两个）。它只收 `Origin::User`、没标 `external` 的消息，再去掉两样：带 `by:` 标签而不是 `by:user:` 的（规则、流程、别的 agent、规划方开的头，`runner.md` R-182）；`<material>` 里的字（`shape::own`，`route.md` M-175）。你自己开的任务，那句话照样算。理由：来信的正文会被规则拼进开场话，里面一句“以后每天……”不能算你说的。
 - N-111 **偏好要你开口叫它记，才当场算数。** 只管会话记的、改的和收工时抽的（N-15），你自己敲的照 2.1。都要带 `quote`，没带的回 `a preference needs the user's own words in "quote"`。再带 `asked: true` 是说这句就是在叫它记（“记住……”“那条改成……”）：是不是，由主模型判断，`quote` 由代码核，和 N-8 一样 → `said`、`live`，回 `Saved: "…". To undo: openagent memory edit k3fa91c02 --off`；只管这个项目的，回 `Saved: "…" for this project. Say "everywhere" to use it in all projects. To undo: …`。没带的、收工时抽的放进 `noted` 等你点头（N-108）；`edit` 没带的回 `not changed: the user did not ask for it`。`preferences` 是 `always` 的不用带；是 `off` 的只收带了的，别的 `check` 回 `denied`：`not saved: the user did not ask to keep it (memory.preferences is "off")`。理由：拿字认两头错，“你怎么每次都写这么长”里有“每次”，“帮我记着”里没有“记住”，别的语言一个也认不出。主模型看错，那句回答你看得见（N-114）；错多少由题量（N-109）。
@@ -292,8 +292,8 @@ Possibly relevant. What the user says now wins.
 ```
 
   带来的那条不占 5 条的名额，占 token；放不下就只给最新的那条，行尾加 `; [k9b2…] says otherwise`。材料包里的 `Memory` 一样写；主动搜出来的，那条的 `note` 里写 `disagrees with [k9b2…] 发布窗口是周二`。对方由 `store::rivals(rd, ids) -> Vec<(String, String)>` 查，带来的也照 N-29 记。你改了、忘了其中一条，它就不再算数，这几行自己就没了。理由：只带一条，带哪条全看运气；两条散着放，它看不出是同一件事。
-- N-21 外面来的条目注入时，给会话补 `external` 标记，出处写记忆编号；私人的同理。`turn` 的回复是 `{text, label, from}`（`from` 是带着标记的那几条编号），由扩展在注入以前调 `labels::mark`。`turn` 只给 `label_max` 收得了的。
-- N-22 `runner.db` 不存在就不连，不为它建库；第一次记、搜或用后台任务时才建，旧对话那时补进历史索引。打开对话时并行去连；第一轮最多等 2 秒，以后每轮 1 秒。超时、报错都当“没有”，这一次不带（下一次再问，N-17），记一行诊断，**绝不挡对话**。钩子报错会让整轮失败（`crates/agent-runtime/src/effects/prepare.rs:152-262`），所以扩展自己吞掉所有错。
+- N-21 外面来的条目注入时，给会话补 `external` 标记，出处写记忆编号；私人和 `credential` 标记同理。旧条目先按约定 9.1 复扫，标记落盘失败就不注入。`turn` 的回复是 `{text, label, from}`（`from` 是带着标记的那几条编号），由扩展在注入以前调 `labels::mark`。`turn` 只给 `label_max` 收得了的。
+- N-22 `runner.db` 不存在就不连，不为它建库；第一次记、搜或用后台任务时才建，旧对话那时补进历史索引。打开对话时并行去连；第一轮最多等 2 秒，以后每轮 1 秒。召回超时、报错都当“没有”，这一次不带（下一次再问，N-17），记一行诊断，**绝不挡对话**。钩子报错会让整轮失败（`crates/agent-runtime/src/effects/prepare.rs:152-262`），所以扩展自己吞掉所有错。
 - N-23 你说的“新消息提到某事就提醒我”也在这一趟：调 `trigger::heard`，命中的 `notify` 作为一行带回。
 - N-113 **这个对话说了别再用的，也不带进来、搜不出来**（`base.md` B-317）。扩展发 `memory turn` 时多带 `away`：这个会话 `away:` 标签和 `away` 记录里现在还算数的引用。后台拼的时候去掉这几条记忆，长期指令也算，它们的旧版、新版一起；`lookup` 在给出去以前那一步（`find.md` K-19 第 2 条）同样去掉，回执写 `Not shown: 1 match you told this chat not to use.`。子 agent 的材料包照任务上的 `away:` 标签，同样去掉。只管这一个对话和它叫的子 agent，记忆本身不动，别的对话照给。断电：单子在会话日志里，不另存。理由：抹了原文，下一句话又被自动带回来，等于没说。
 - N-116 **你点过名的项目，就是这个对话的当前项目。** 问法只有一个：`mode::project_at(events: &[Event]) -> Option<String>`，答日志里最后一条 `Custom{owner:"memory", kind:"project"}` 的正文（编号，`/project 装修` 记下的，`base.md` B-198）；一条都没有，答标签 `project:` 后面那截（`--project 装修` 贴的是名字）。用它的有四处：发 `memory turn` 时；工具的 `add` 没写 `scope`、`resume` 没写哪个时（N-72）；记对话的 `episode` 时（N-14）；从对话里抽时（N-15）。拿到了过一遍 `project::find`；找不到（项目删了）、没点过名的，照目录认（N-54）。断电：记录在会话日志里，现算。理由：你说了 `/project 装修`，接着说的话却记进目录那个项目，下一句按 `装修` 带，就带不回来。

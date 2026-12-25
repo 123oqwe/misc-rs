@@ -70,7 +70,7 @@ times = 3
 `flow`、`goal` 旁边还能写 `whenever = true`（W-115）、`again = "last"`（W-124）。其余的键：`object version order settle gap own per_hour`（第 5 节）、`catch_up`（第 3 节）、`tell mute_until`（第 7 节）、`root`，以及和步骤一样的 `model effort role agent tools preset usd time never`。
 
 - W-1 `{{…}}` 用 `agent_flow::value::render` 换，根只有 `inputs`：`event`、`slot`（计划的时刻）、`late_ms`、`now` `last`（第 6 节）、`note`（小本子）。换进来的内容不再当模板（F-17）。
-- W-2 **做什么只由规则定**：`do` 的种类、流程名、会话、角色、工具、目录不许写 `{{…}}`，写了报 `do.flow: must be a fixed name; event content cannot choose what runs`。`inputs goal say notify wake` 里可以写，任务带上 `external` 标记。进 `goal`、`say` 的包成资料（`route.md` M-175），模型知道那是来信里的字，不是你的要求；`inputs` 原样当参数，用到提示词里时再包；`notify`、`wake` 只是给你看的字、一把钥匙，原样。
+- W-2 **做什么只由规则定**：`do` 的种类、流程名、会话、角色、工具、目录不许写 `{{…}}`，写了报 `do.flow: must be a fixed name; event content cannot choose what runs`。`inputs goal say notify wake` 里可以写，任务带上事件的完整 `Label`（第 4 节），外来内容加 `external`。进 `goal`、`say` 的包成资料（`route.md` M-175），模型知道那是来信里的字，不是你的要求；`inputs` 原样当参数，用到提示词里时再包；`notify`、`wake` 只是给你看的字、一把钥匙，原样。
 - W-3 时间类最短 1 分钟，再短报 `every: the shortest interval is 1m; use a loop step, or set [auto] min_every`。
 - W-4 最多 8 个 `when`，`do` 正好一个。毛病一次列全。`feed` 没有这个来源的当场报，连能用的一起列出来：`when[0].feed: no feed "github/prs"; feeds you can use: github/issues, github/prs:<owner/repo>`；条件、`{{…}}` 里点到 `inputs.event.body.` 后面没有的那一格，也报：`google/gmail_inbox has no field "thread"; it has: id, threadId, labelIds`。能用的来源、各有哪几格，由调用方拿 `connect::streams`、`takes`、`fields` 传进来；流没写有哪几格的不查。理由：名字打错一个字母，登记照样成功，头一天什么都没发生，你以为它在盯。毛病的 `at` 是键路径（`do.flow`），写出来是 `<at>: <msg>`；`msg` 自己已经用那个键名开头的（`every: …`、`cron: …`、`at: …`），只写 `msg`。
 - W-102 `goal` 旁边能写 `out`（写法同步骤的 `out`），规定这次要交回哪几个字段；开任务时放进 `What::Goal` 的 `out`。写了 `end.when` 就必须写，登记时查 `inputs.result.*` 的每条路径都在 `out` 里：`end.when: inputs.result.coverage is not in do.out; add it there`。`do` 是 `flow` 的，查那条流程的 `output`，它没写 `out` 就只提醒。理由：没有格式，结果只是一段话，条件永远取不到值。
@@ -227,13 +227,18 @@ pub fn prune(tx: &mut Tx) -> Result<u32, DbError>;   // W-18，删了几行
 
 ## 4 事件从哪来 {#auto-4}
 
-所有来源变成同一种事件，用同一个函数：
+所有来源变成同一种事件，用同一个函数。以下规则同样适用于拉取补录、早到、重试和重启后的重放。
+
+- **先验签，再保护内容。** 需要签名时只在受信入口用原始字节验签。解析后，在提取字段、去重、记日志和写库前按 `base.md` B-35 检查正文、链接及元数据。宿主把识别结果和来源的完整 `Label` 用 `labels::join` 合并，`external` 只表示是否来自外部。外部传来的同名字段没有授权作用。凭证只留安全视图，编号、键、摘要和错误也不留原值或短码散列。匹配必须用到被遮字段，或受影响事件缺少安全稳定编号而 W-23 无法可靠去重时，拒收并提示补安全编号或改匹配字段。普通事件的去重不变。
+- G07 在 W05 的 `Vars`、`Filled` 各加 `pub label: Label`，旧 `external` 只是投影。W08 的 `Ev.label` 由 W07 入队、解封后带到 `Vars.label`、`Filled.label`、`Origin.labels` 和各条通知，模板没引用正文也一样。禁止用外来 JSON 填受信字段。
+- **存储和交付。** `land` 在原有 `arrivals.body` 存前缀 `L1`、换行和 JSON 数组 `[Label, 安全正文]`。前缀在 JSON 外，只有宿主写，来自外面的对象一律只作正文。读时先解封，规则和步骤照原结构取值。清掉的正文仍为 NULL。旧行按约定 9.1 隔离复扫，标记不明就扣住。排队的 `firings.arrival` 仍引用原行，内部事件从来源任务和交付物取标记。去重、合并时同一事务取并集，不重复触发。缺来源不得当作干净。排队释放和补跑前恢复标记，随 `Origin.labels`、消息、通知和唤醒信号传递，连选择的结果也带上 `credential`。可控出站先过 `act.md` 第 6.2 节。
+
 
 ```rust
 // trigger/events.rs
 pub struct Ev { pub source: String /* event hook feed file signal callback mention */, pub kind: String /* 里面的事件是它的名字，别的和 source 一样 */, pub id: String, pub seq: u64,
                 pub key: Option<String> /* 门、流、信号的名字；回调是 <任务>:<键>；文件是哪条规则、哪条等待在看 */, pub conn: Option<String> /* 哪个连接来的，问动作账用 */, pub subject: Option<String>,
-                pub actor: Option<String>, pub link: Option<String>, pub their_ms: Option<u64> /* 它自己的时刻，对方的钟 */, pub body: Json, pub run: Option<RunId>, pub at_ms: u64, pub external: bool,
+                pub actor: Option<String>, pub link: Option<String>, pub their_ms: Option<u64> /* 它自己的时刻，对方的钟 */, pub body: Json, pub run: Option<RunId>, pub at_ms: u64, pub external: bool, pub label: Label,
                 pub away_ms: Option<u64> /* 回来以后头一遍带进来的才填，W-135 */ }
 pub fn offer(tx: &mut Tx, ev: &Ev) -> Result<Offered, DbError>;   // 对规则：enqueue；对开着的等待：wait::try_match。Offered { rules: u32 /* 新排了几行 */, waits: usize }
 pub struct Named { pub name: &'static str, pub run: Option<RunId> /* 哪个任务引出来的，W-38 */, pub body: Json }
@@ -276,7 +281,7 @@ if = { ref = "inputs.event.body.workflow_run.conclusion", eq = "failure" }
 `trigger/hook.rs` 的 `accept(core, name, req: HookReq) -> HookReply`（两个类型见约定 8.2），`agent-gateway` 先问同名的渠道，没人接才把原样的请求交过来；回调的 `?key=` 从 `req.query` 取。按这个顺序：
 
 1. 是 `POST`（别的回 405 `use POST`）→ 大小（默认 1 MiB，`max_kb` 可改，最大 10240）→ 有没有这个门、开没开 → 签名（比较用 `subtle`，固定时间）→ 时间戳 → 解析（JSON 或表单，别的文字放进 `{text}`）。
-2. 一个事务：插进 `arrivals`；`(source, dedupe)` 撞了就是重发，什么都不做；没撞就 `offer`。
+2. 一个事务：插进 `arrivals`；`(source, dedupe)` 撞了就是重发，只合并新增标记；没撞就 `offer`。
 3. 提交成功才回。
 
 回什么：新的 202 `{"id":"m…"}`；收过的 200，多一个 `"duplicate":true`；签名不对 401 `bad signature`；太旧 401 `timestamp is 9m off; check the sender's clock`；没这个门（没有一条开着的规则、也没有启用着的连接写着它）404 `no active hook named 'ci'`；太大 413 `body is 3 MiB, limit 1 MiB`；读不懂 400 `body is not valid JSON`；存不进 503 `could not save it; send it again`。
@@ -289,7 +294,7 @@ if = { ref = "inputs.event.body.workflow_run.conclusion", eq = "failure" }
 | `slack` | `v0:时间戳:正文` | 正文的 `event_id` |
 | `token` | 只比 `Authorization: Bearer` | 规则写的 `id = "/id"`，或头 `Idempotency-Key` |
 
-- W-23 时间戳差**超过** 300 秒（`skew` 可改）才拒，正好 300 秒的收。`max_kb` 写过 10240 的，读规则时报 `max_kb can be at most 10240`：服务那边收到 10 MiB 就断，写大了也没用。没有编号的，10 分钟以内（含）一模一样的正文当同一条。
+- W-23 时间戳差**超过** 300 秒（`skew` 可改）才拒，正好 300 秒的收。`max_kb` 写过 10240 的，读规则时报 `max_kb can be at most 10240`：服务那边收到 10 MiB 就断，写大了也没用。普通事件没有编号的，10 分钟以内（含）一模一样的正文当同一条。正文含凭证的用安全事件编号，回调可带独立的 `Idempotency-Key`，不把正文散列写入 `digest`，只记随机引用。
 - W-24 几条规则用同一个门，`sign secret` 必须一样，不然报错；连接也开着这个门的（W-25），和它比，报 `hook '<门>' is already open with another sign or secret (connection <名字>)`。
 - W-25 **新来源只交一张表**：怎么验（上表五种，或者 W-121 的 `hmac` 连它那几个键）、`object version order actor link` 取哪个字段（`link` 可省：那件东西的网址，认得出是不是自己用命令行做的，`connect.md` C-235）、能不能拉（`connect::pull` 认得的流）。写在连接文件的 `[events]` 里（能力包的模板写了，你的文件就不用再写），规则里也不用写。
   - 另有两个键：`hook = "forge"`（开哪个门）、`secret = "forge_hook"`（`secrets/` 里的名字）。写了的，连接启用着，这个门就开着，不用再写规则；规则、`wait` 步骤的 `on = { hook = "forge" }` 都能用。连接停用、文件坏了、密钥还没存，门就关着（404），`connect list` 写为什么。项目自己的连接文件不开门：门名全机器共用。
@@ -325,7 +330,7 @@ actor = "{{inputs.event.body.by}}"
 link = "{{inputs.event.body.url}}"   # 可省
 ```
 
-  规则里只剩 `when = [{ hook = "forge" }, { feed = "forge/runs" }]` 和 `do`。`inputs.event.body` 两边一样，就是对方那条原文（`connect.md` C-172）。多出来的键照 W-25 报，点名 `events.<键>`；`feed` 写的流不存在：`events.feed: no stream "runs" in this connection`。理由：没有样例，写连接的人和写测试的人各猜各的键。
+  规则里只剩 `when = [{ hook = "forge" }, { feed = "forge/runs" }]` 和 `do`。`inputs.event.body` 两边一样，只给按第 4 节处理后的安全正文，普通字段原样保留（`connect.md` C-172）。多出来的键照 W-25 报，点名 `events.<键>`；`feed` 写的流不存在：`events.feed: no stream "runs" in this connection`。理由：没有样例，写连接的人和写测试的人各猜各的键。
 - W-121 **第六种 `sign = "hmac"`，头的名字自己填**：`header = "X-Shop-Hmac"`（必填）、`encode = "hex"`（默认）或 `"base64"`、`prefix = "sha256="`（可省，比以前去掉）、`id = "/id"` 或 `id = "header:X-Delivery"`（去重编号，没有就照 W-23 看正文）。算的是 `HMAC-SHA256(密钥, 原样的正文)`，比较同样用固定时间。带时间戳、要拼字的，仍用上面五种。理由：多数服务只差一个头的名字，不该为它写代码。
 - W-26 正文 7 天后清空（任务没完的回调不清；`waits.payload` 从关掉那天算，步骤的输出另在任务事件里，不受影响），编号和摘要留 90 天，重放照样认得出。`trigger::clean(tx)` 每天由 S 调一次，清这些，和 W-18、W-46 的。
 
@@ -585,7 +590,7 @@ pub fn conns(rd) -> Result<Vec<String>, DbError>;   // 有人等着登录的连�
 
 - W-64 等待就是表里的一行：会话关掉，名额、资源锁、预留的钱都放掉，没有进程和线程。`sweep` 按最早的 `due_ms` 睡。
 - W-65 醒来不直接接着跑：步骤重新过三关（R-49），总停、授权、流程停没停用、环境还在不在、钱够不够。等的时候目标或上游改了，改图那边已经把它作废重来。
-- W-66 接着原会话时，第一句由 W 写：`You waited 2d 3h for "client reply". It arrived: <内容>. Files may have changed since; check before you go on.` 引号里是步骤标题，没写就是编号；写了 `on` 自己等的（W-123）是 `need`；等了多久写天、时、分里最大的两个，是零的不写。关等待时就把这一句当 `payload` 交给 `CloseWait`（只管自己停下来的步骤，`wait` `human` 步骤的 `payload` 是输出，不加字；`answer` 的答案早送进去了，照旧）；没有内容的（登录好了）是 `It arrived. Files may …`。外面来的内容（`wait::outside` 答真）先过 `shape::material` 再放进这一句：`from="event"`，`ref` 是等的那一样，流的名字、回调的键、信号名或文件路径（`route.md` M-175）；`exec/session.rs` 拼 `#r<n>` 那句的标签时也问它，是真就加 `mark:external`。
+- W-66 接着原会话时，第一句由 W 写：`You waited 2d 3h for "client reply". It arrived: <内容>. Files may have changed since; check before you go on.` 引号里是步骤标题，没写就是编号；写了 `on` 自己等的（W-123）是 `need`；等了多久写天、时、分里最大的两个，是零的不写。关等待时就把这一句当 `payload` 交给 `CloseWait`（只管自己停下来的步骤，`wait` `human` 步骤的 `payload` 是输出，不加字；`answer` 的答案早送进去了，照旧）；没有内容的（登录好了）是 `It arrived. Files may …`。外面来的内容（`wait::outside` 答真）先过 `shape::material` 再放进这一句：`from="event"`，`ref` 是等的那一样，流的名字、回调的键、信号名或文件路径（`route.md` M-175）；在 `CloseWait` 生效的同一事务把完整 `Label` 与 `runs.more` 里的 `labels` 合并，失败一并回滚。只把安全正文交作输出。后续步骤和恢复的会话先读合并后的任务标记再交付，不能只靠 `wait::outside` 或复扫已遮正文。
 
 **为什么**：早到要接住：Inngest 不接（https://www.inngest.com/docs-markdown/durable-execution/primitives/step-waitforevent ）。回调网址带验证码，不然谁都能叫醒它。没选“把会话挂着等”：ADR-0008 撤掉了内核的 Park/Wake。
 

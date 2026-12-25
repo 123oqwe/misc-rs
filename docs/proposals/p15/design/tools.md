@@ -55,7 +55,7 @@ pub fn file_lock(path: &Path) -> io::Result<Option<File>>;   // save/state.rs：
 - T-5 比对和写入之间拿一把跨进程的文件锁：`~/.open-agent/locks/files/<00–3f>`，编号 = 规范路径小写的 sha256 首字节除以 64 的余数。每 20 毫秒试一次，10 秒拿不到报 `another session is writing <path>; try again`。进程死了系统自动放锁。锁文件建不了就只锁本进程，不拦写。
 - T-92 `edit` 也收 `files: [{path, edits}]`（`act.md` 8.5）。超过 50 个：`files must contain at most 50 entries`；和 `path` 一起给，或者两样都没给：`give either path or files`。参数表多一个 `files`，`required` 拿掉，`crates/agent-std/tests/tools_edit.rs:53-59` 的期望跟着改。报 `Exclusive`，锁去重后按编号从小到大拿。全在内存里对上才写，一处对不上一个都不写；写到一半出错，用旧内容写回。`write`、`edit` 各留一个纯函数 `after(旧内容, 参数) -> 新内容`，待办的预览用它。
 - T-93 `read` 收 `#120-135`：本会话日志的那几条，原样给。同一范围再读（读文件是同一个 `path`、`offset`、`limit`；读日志是同一段 `#起-止`），内容没变，上次的结果又还在这次发给模型的消息里（`pick` 的 `before_model` 把还在的调用编号记进 `Seen`，按会话分开记：编号在两个会话里会重），只回 `unchanged since you read it above`。
-- T-103 `write`、`edit` 的 `restores_secrets()` 答真，别的工具不写（`base.md` B-37）：参数里的 `[secret:x]` 进工具前换回真值，日志里仍是记号。理由：不写的话，改一个含密钥的文件，会把 `[secret:x]` 这串字写进去。
+- T-103 `write`、`edit` 的 `restores_secrets()` 答真，别的工具不写（`base.md` B-37）：只对 B-37 原位保留，在文件锁内重验来源、版本与原槽，不可凭标签跨文件还原，日志里仍是记号。理由：不写的话，改一个含密钥的文件，会把 `[secret:x]` 这串字写进去。
 - 写工作区以外：`write`、`edit` 查 `act.outside_ok(<会话>, <调用编号>)`（`act.md` P-95），有就用 `box.md` E-163 的 `write_outside` 写。接线归 `P15-E20`，这里不重复做。
 
 **为什么**：比内容不比时间：`FileMeta` 没有修改时间，`read` 本来就读了全文。没读过也让写：重出报告是日常，旧版能撤。`edit` 改的是当前内容，别人的改动丢不了，Claude Code 也这样：“can still be edited when `old_string` matches the current content exactly and unambiguously”（https://code.claude.com/docs/en/tools-reference.md ）。
@@ -178,7 +178,7 @@ pub fn file_lock(path: &Path) -> io::Result<Option<File>>;   // save/state.rs：
 | 图片 | 图片块，规矩同 `read` |
 | 其余（PDF、表格、压缩包，上限 64 MB） | 按附件存下（第 6 节，来源写网址），不碰工作区，所以仍报 `ReadOnly`；回 `saved <路径> (<类型>, <大小>)`。更大的，和超过 5 MB 的 HTML：`this file is <大小>; download it with bash: curl -L -o <名字> <url>` |
 
-- T-27 文字页的回法：全文存成内容块（结果里带 `Block::Ref`），正文只给前 40000 字节、1800 行，用 `shape::material`（M-103）包住，后面的用 `read` 读 `blob:<hash>`。`ref` 写最后的网址；不是 HTML 的，标题用网址最后一段，没有就用主机名：
+- T-27 处理整份响应和来源网址时，先按 `base.md` B-35 识别、标记和遮盖凭证，再截断、取标题、存内容块或附件。不能安全处理的内容不交付。文字页的回法：处理后的全文存成内容块（结果里带 `Block::Ref`），正文只给前 40000 字节、1800 行，用 `shape::material`（M-103）包住，后面的用 `read` 读 `blob:<hash>`。`ref` 写最后的网址；不是 HTML 的，标题用网址最后一段，没有就用主机名：
 
 ```text
 [source s-3fa91c] <标题>
@@ -371,15 +371,15 @@ pub fn changed(old: &str, new: &str) -> Vec<&'static str>;   // 两个 digest �
   - 点以前，壳再看一眼现在是第几张网页，和最近给出去的不一样就不点，回 `the page changed since your last snapshot; nothing was clicked` 加新的整快照。断电、浏览器死了照 T-56。
   - 理由：编号是跟着网页走的，拿旧的那张去认新的编号，付款会被当成翻页。顺带省字：每次动作不再把整页塞进对话。
 - T-52 “这个网站以后都行”记一条授权：`conn = "web/<身份>"`（没用身份是 `web`）、对象是主机。身份放进连接名：给 `work` 的不会盖住 `home`。批准绑定 `digest`，执行前再算一次，变了就不做：`blocked: click "Place order" on shop.test (form changed) | rule: the page changed after it was approved | to allow: take a new snapshot, then call it again to ask`。括号里是 `changed` 给的，几样就用逗号隔开。
-- T-53 密码框、验证码框（名字里有 `captcha`、`verification code`、`one-time code`、验证码，或在 reCAPTCHA、hCaptcha、Turnstile 的框里）不替你填：`blocked: fill a password field | rule: passwords stay with the user (web pack) | to allow: call browser_handoff, or ask the user to run openagent allow add password --conn web --to shop.test`。`localhost` 和内网地址不管。密码存过、又绑了这个主机的，拦的又是密码框（验证码框不算，壳也不填它），末尾在最前面多一样 `call browser_fill_secret with "shop_test"`（T-104）。
-  - 你敲了那条命令，这两种框在**这个主机**上就照普通输入框填；别的主机、别的身份照旧拦（用着 `work` 时命令里是 `--conn web/work`）。主机按那个框所在的那层网页算，同 T-104。和“点按钮以后都行”是两条，`publish`、`send` 的授权不顶用（`act.md` 4.1，类别名 `password`，只能由你加）。
+- T-53 密码框、验证码框（名字里有 `captcha`、`verification code`、`one-time code`、验证码，或在 reCAPTCHA、hCaptcha、Turnstile 的框里）不替你填：`blocked: fill a password field | rule: passwords stay with the user (web pack) | to allow: call browser_handoff, or ask the user to run openagent allow add password --conn web --to shop.test`。验证码框只显示上述提示到 `call browser_handoff` 为止，永远不建议加密码授权。`localhost` 和内网仅免普通的字段限制。密码存过、又绑了这个主机的，拦的又是密码框（验证码框不算，壳也不填它），末尾在最前面多一样 `call browser_fill_secret with "shop_test"`（T-104）。
+  - 你敲了那条命令，这两种框在**这个主机**上只解除字段限制。P-110（含星号）、内网和本机都不能解除凭证规则。受信界面允许本人在隔离窗口填入，工具只能传字段选择，拒绝从模型参数、邮件和工具结果回填密码或验证码；自动登录只走 T-104 的受信密码槽，验证码交还本人；别的主机、别的身份照旧拦（用着 `work` 时命令里是 `--conn web/work`）。主机按那个框所在的那层网页算，同 T-104。和“点按钮以后都行”是两条，`publish`、`send` 的授权不顶用（`act.md` 4.1，类别名 `password`，只能由你加）。
   - 壳每次要填时自己读 `~/.open-agent/grants.toml`，读它的小函数在 `identity.mjs` 里。有哪些键、怎么写，只在 `act.md` 4.1 的样例里定（P-36 写的，一键一行）；这里只认五个：`class` 是 `password`、`target` 是这个主机或 `"*"`、`conn` 没写或对得上、`until` 没写或没到、`scope` 在环境变量 `OA_SCOPES`（这个会话算在哪些范围里，一行一个，`base` 给）里。所以加了、收回都马上算数；读不懂的那条当没有。
-- T-104 **存过的密码由壳填**：`browser_fill_secret{ref, name}`，模型只给名字，看不到真值。你存一次：`openagent secret set shop_test --host shop.test`。壳直接读 `~/.open-agent/secrets/`，这把钥匙的 `hosts` 里有**那个框所在那层网页**的主机才填（问浏览器，不信快照；嵌进来的框架算它自己的主机），回 `filled "Password" with [secret:shop_test]`。验证码框照 T-53，仍交给你。
+- T-104 **存过的密码由壳填**。可信壳只向绑定站点注入，凭证没有暴露给会话时仍按原规则办。回显、截图和快照在交出或写盘前先按 `base.md` B-35 遮盖，不能遮就不保留。`browser_fill_secret{ref, name}`，模型只给名字，看不到真值。你存一次：`openagent secret set shop_test --host shop.test`。壳直接读 `~/.open-agent/secrets/`，这把钥匙的 `hosts` 里有**那个框所在那层网页**的主机才填（问浏览器，不信快照；嵌进来的框架算它自己的主机），还要用浏览器实际状态核实为密码字段、站点与身份绑定、可信安全源及最终表单送达的协议/主机/端口。仅绑定主机时限同源 HTTPS 默认端口，其他端口须显式绑定，测试用受控本地假站的随机端口由夹具明确指定。填前和提交时核对同一页面代、框架及实际提交地址，禁止跨源跳转携值。模型先前注入脚本、提交处理程序不可约束、目标改变或无法保证隔离时，不给真值或立即清空并中止，换干净页由本人接管。不能仅靠事后清框。成功回 `filled "Password" with [secret:shop_test]`。验证码框照 T-53，仍交给你。
   - 没绑，或绑的是别处：`blocked: fill a password field | rule: secret "shop_test" is not bound to evil.test | to allow: call browser_handoff, or run openagent secret set shop_test --host evil.test`。本机地址也要绑：不然它自己起一个网页就把值骗走了。没有这个名字：`no secret named "x"; saved for this site: shop_test`，一把都没有写 `none`。
-  - 真值不出壳：回给模型的文字里换成 `[secret:shop_test]`；不足 8 个字符的只换输入框那几行，免得把普通字也换掉。填过以后要跑 `browser_evaluate`、`browser_run_code_unsafe`，先把那个框清空再跑，结果加一行 `the password box was cleared before this script ran; fill it again before signing in`。
-  - **它存到盘上的也换**：Playwright 自己会往 `host/out/<会话>/` 存快照、控制台输出，那几份没经过壳。填过以后，每次交回结果以前，壳看一遍这个目录，上次看过以后新写、改过的文字文件照上面同一个办法换掉（先写临时文件再改名）；关浏览器时再看一遍。图片里没有字，不管；下载来的文件是你的，照 T-54 挪走，一个字不改。理由：不换的话，密码会明文留在盘上。
+  - 真值不出壳：回给模型的文字里换成 `[secret:shop_test]`；不足 8 个字符的遮输入框和回显，原有无关订单号不动，不能确定的新增片段扣住。填过以后要跑 `browser_evaluate`、`browser_run_code_unsafe`，先把那个框清空再跑，结果加一行 `the password box was cleared before this script ran; fill it again before signing in`。
+  - **壳管住文件输出**。Playwright 的快照、控制台和截图只把检查过的版本写进 `host/out/<会话>/`。不能在写盘前接管的自动留存要关掉。用户下载文件照 T-54 原样移交，交给会话前另过 B-35。
   - 填不用问你；点提交照旧过 T-51。包清单写 `[needs] secrets = ["*"]`，只取绑了当前主机的。
-  - 理由：测试账号不用每次等你；比 T-53 的授权严，那样模型手里要有真密码。
+  - 理由：测试账号不用每次等你；不用把密码交给模型。
 - T-54 下载先进会话临时目录，下完挪到工作区 `downloads/`，文件名只取最后一段（Chromium 交过来以前已经去掉开头的点、把 `/` 换成了 `_`，所以 `../../x.csv` 到手是 `_.._x.csv` 这样的，照存，不去还原）。没用身份时，上传工作区、附件目录、临时目录里的不问（读过外面的话、又是没去过的网站，问一次，`act.md` P-126；你说过这个文件或这个网站的不问）；别处的文件问一次，写明哪个文件、传到哪个网站，两个选项：这个文件；这个目录以后都行（授权的对象是 `<目录>/`）。用着身份时，上传本来就一律按 `send` 问（`act.md` P-19），两件事合成这一次。算哪个文件，都看解开链接以后的那个（T-126）。隔离里看不到的目录（`box.md` E-14：私钥、登录状态）照旧拦：`blocked: upload <路径> | rule: this folder is hidden from the agent (config.toml) | to allow: copy the file into the workspace first`。
 - T-55 不开云元数据地址、我们自己的端口。`file://` 壳一律不开；工作区里的文件由主程序换成一个临时的本机地址再交给它（T-126），所以它看得到自己做的网页。
   - **收紧以后（`act.md` P-127），别的网页领不到本机。** 主程序每次叫壳都带 `_meta["openagent/local"]`：许去的本机端口（T-126 那个临时地址的），或者 `"all"`（P-125 那一问你答过，还管着）。收紧的那一刻浏览器开着的，主程序自己先带着这一项叫壳一次，叫完那条结果才落盘：坏网页可以早就开着，等着取。壳收到它，就给每个标签、每个框开 CDP 的 `Fetch`，去本机的请求（认法同 P-125）不许去的一律掐掉（WebSocket 不经过它，拦不住，照实写进 P-61）；整页跳过去的，结果里另加一行 `blocked: open http://localhost:8000/x.html | rule: a page sent the browser to a server on this computer | to allow: call browser_navigate with that address`。没收紧的不带这一项，壳什么都不多开；断电重开照日志里的 `narrow` 记录接着带。理由：信里的网址回一个 302，页上放一个链接、一句 `<script src>`，会话自己起的本机网页就被带了出去，一次都没问你；Playwright 的 `route` 看不到跳转后的那一跳，CDP 看得到。
@@ -389,7 +389,8 @@ pub fn changed(old: &str, new: &str) -> Vec<&'static str>;   // 两个 digest �
   - 断电：抄到一半的没有交给壳，什么都没传出去；留下的那份下次启动删。
   - 理由：工作区里的 `a.pdf` 可以是一个指到 `~/Documents/tax.pdf` 的链接，照名字看是“工作区里的不问”；会话碰不到抄出来的那一份，你点头以后也换不掉。看自己做的网页是最平常的事，原来一律不开。
 - T-56 浏览器死了：重开一次，回 `the browser was restarted; the page state is gone, take a new snapshot`。正在做的那一下**不重做**，加一句 `it may or may not have gone through; check the page first`；属 3 到 6 类的按“结果不明”记账。
-- T-57 项目写了断网的，当名单是空的（`box.md` E-233）。开会话时网络就是名单的（半路被 `act.md` P-127 收紧的不算：壳起得再晚也不设 `HTTPS_PROXY`，网页归 P-57、P-125 管，不然你点了头的网站，图片样式一样也出不来），`box.md` E-166 起壳时给代理地址（`HTTPS_PROXY`），壳把它交给浏览器的 `--proxy-server`，下载也走它。隔离管不住这个进程，所以认代理由壳保证。拿不到地址就不起：`blocked: start the browser | rule: this session may only reach listed sites, and the proxy that checks this is not running (config.toml) | to allow: run openagent doctor, or switch to the balanced preset`。
+- T-57 项目写了断网的，当名单是空的（`box.md` E-233）。凭证会话无论何时收紧，都在交出材料前让已开和新开的标签页、框架和后台连接受 `act.md` 第 6.2 节约束。每次导航、跳转、子请求、表单、上传、脚本、预连和 WebSocket 都核对实际去处，批准前零出站。仅靠 T-55 的 CDP 拦截不够，无法约束时拒绝这条路径，交还用户。T-126 的星号和常用站点名单不能覆盖此规则。
+  - 其余会话按原网络模式启动。开会话时网络就是名单的（半路被 `act.md` P-127 收紧的不算：壳起得再晚也不设 `HTTPS_PROXY`，网页归 P-57、P-125 管，不然你点了头的网站，图片样式一样也出不来），`box.md` E-166 起壳时给代理地址（`HTTPS_PROXY`），壳把它交给浏览器的 `--proxy-server`，下载也走它。隔离管不住这个进程，所以认代理由壳保证。拿不到地址就不起：`blocked: start the browser | rule: this session may only reach listed sites, and the proxy that checks this is not running (config.toml) | to allow: run openagent doctor, or switch to the balanced preset`。
 - T-58 没有屏幕的机器（认法同 `connect.md` C-22 第 4 步：Linux 上没有 `DISPLAY`、`WAYLAND_DISPLAY`，或者哪个系统都算的，是 ssh 连进来的）：`this machine has no screen; sign in on another machine, then: openagent connect login web --identity <名字> --state <文件>`。命令归 C（`connect.md`），它把文件转给身份模块：`node identity.mjs import <名字> <文件>`；有屏幕的那台用 `export <名字> <文件>` 导出。文件是 Playwright 的 storage state（cookies、localStorage），0600；导入先写临时目录 `profiles/.<名字>.new-<进程号>/` 再改名，成了提醒你删掉文件。已有同名的先改成 `.<名字>.old-<进程号>`，换好再删；断在半路的，下次用身份、列身份以前先收拾。没用身份的，句子里的名字照 T-135 起。`remove <名字>` 删掉一个身份的整个目录，正被会话用着的照 T-47 回。第 4 批起那句话前面多一条路：`this machine has no screen; open this chat in the web console and press "Take control", or sign in on another machine, then: …`（T-140）。
 - T-94 **隔离外要跑的都放 `${DATA}/host/`**，会话里的命令看不到、换不掉（`base.md` B-212）。装它的是 `[needs] setup` 里的 `{ run = ["node", "${PACK}/tools/setup.mjs"], place = "host" }`，开包提问时单独列一行，点了头才跑。`node` 和 `npm`：机器上有 20 以上的就用它，没有就照 `[[needs.get]]` 下到 `host/get/`（`base.md` B-242，`whole = true`，`npm` 在里面）；`setup.mjs`、`browser.mjs`、`identity.mjs` 都由这一个起。四步：① 把 `package.json` 和锁文件抄进 `host/`，在那里 `npm ci --ignore-scripts`；② 机器上有 Chrome 就用它，没有就把 Chromium 下到 `host/browsers/`；③ 照 T-110 真起一次，定下用哪层隔离；④ 最后写 `host/browser.json`：`{path, version, sandbox}`，先临时文件再改名。断在半路就没有这个文件，再开一次包接着做。
   `browser::program(dirs: &Dirs) -> Option<PathBuf>` 读 `browser.json`。出 PDF（T-70）、渲染和看网页（`verify.md` V-39、V-44）都用这一个。回 `None` 就是网页包没开：`the web pack is off | to allow: openagent pack enable web`。
@@ -432,13 +433,13 @@ pub fn held(session: &str) -> bool; // 你正拿着这个会话的浏览器吗
   - 理由：它在后台或服务器上干活时，你只看得到一行行工具调用；下单前看一眼、过个验证码，都得换机器、导文件。每次截一张，比常开一条画面流简单，断了没有要收拾的。
 - T-140（第 4 批）**你接手，它就停手。** `Take` 给一个新的 `hold`（16 字节随机），以后 `Input`、`Give` 都要带；再有一次 `Take`（你换到手机上），旧的作废，回 `taken over from another window`。
   - 拿着时 `browser_*` 一律回 `the user has the browser; it comes back when they press "Give it back"`。它正在做的那一下，等它做完再交到你手里，最多 10 秒；还不完就停掉，结果照 T-56 写 `it may or may not have gone through; check the page first`。
-  - `Give` 时依次：密码框里还有字的先清空；这期间往密码框里打过字、又没用身份的，照 T-135 建一个身份、导进去、换过去开同一页；再照 T-49 收回来（重读网址和账号，`epoch` 加一，以前批的作废）。没登录、只点了几下的，浏览器不重开，也不建身份。最后放开 `browser::held`：你按的、10 分钟到了替你还的都走这一处；忘了放开，这个会话就永远不关。
+  - `Give` 时依次：密码框和验证码框里还有字的先清空，人工输入不记入日志或交回模型；这期间往密码框里打过字、又没用身份的，照 T-135 建一个身份、导进去、换过去开同一页；再照 T-49 收回来（重读网址和账号，`epoch` 加一，以前批的作废）。没登录、只点了几下的，浏览器不重开，也不建身份。最后放开 `browser::held`：你按的、10 分钟到了替你还的都走这一处；忘了放开，这个会话就永远不关。
   - 10 分钟里没有一次 `Input`、也没有一次 `Look`，就当你还了。理由：你直接关了网页，它不能永远等着；不设得更短，是因为手机切去看短信验证码时，网页是停着的。拿着时会话不关（`runner.md` R-195）。
   - 不能 `Take` 的两种：没开，`the browser is not open in this chat yet`；普通窗口开着，`the browser is open in a window on your computer; close it first`。
   - T-48 的普通窗口留着：有的网站不让自动化的浏览器登录，那种仍要普通窗口。
   - 理由：在同一个浏览器里接手，填了一半的表单、验证码后面那一页都还在；关一次再开就没了。
 
-**为什么**：交接时不接控制通道，程序就**读不到**密码和验证码；在画面里接手时（T-140）键鼠经过壳，所以写死不记、还之前清空密码框。分类看真按钮：网页能骗模型说“这是搜索按钮”。官方写着 “Playwright MCP is **not** a security boundary”，持久目录 “can only be used by one browser instance at a time”（https://github.com/microsoft/playwright-mcp ），所以身份、文件、地址由壳来管。
+**为什么**：交接时不接控制通道，程序就**读不到**密码和验证码；在画面里接手时（T-140）键鼠经过壳，所以写死不记、还之前清空密码框和验证码框。分类看真按钮：网页能骗模型说“这是搜索按钮”。官方写着 “Playwright MCP is **not** a security boundary”，持久目录 “can only be used by one browser instance at a time”（https://github.com/microsoft/playwright-mcp ），所以身份、文件、地址由壳来管。
 
 **现有代码**：`crates/agent-std/src/ext/mcp/handshake.rs` 照用。**套用还是自己写**：不写浏览器驱动；壳约 600 行、分类约 300 行。
 
@@ -1026,7 +1027,7 @@ pages = await asyncio.gather(*[fetch(url=u) for u in args["urls"]])
 | 搜索、网页正文的长度 | 撑爆上下文 | 长文章、大文件 | 100 条；40000 字节；64 MB | `limit`；`read blob:`；`curl` | `big_file_points_to_curl` |
 | 附件 200 MB | 磁盘塞满 | 长视频 | 开 | 放进工作区，给路径 | `workspace_file_no_size_limit` |
 | 付款、发布、删除、用账号发要问 | 花钱、丢东西、替你说话 | 按钮碰巧像 | 平衡、谨慎 | 批一次；发布、删除、发送能选这个网站以后都行，付款不能（`act.md` P-34）；放手档 | `submit_without_identity_no_prompt`、`site_allowed_once_never_asks_again` |
-| 密码框、验证码框不代填 | 采集密码 | 你自己的测试站 | 开，本机和内网不管 | 密码存过、绑了这个主机的由壳填；交给你填；`openagent allow add password --conn web --to <主机>` | `localhost_password_ok`、`saved_password_is_filled_by_the_shell`、`password_grant_lets_that_site_be_filled` |
+| 密码框、验证码框不代填 | 采集密码 | 你自己的测试站 | 开，本机和内网只免普通字段限制；验证码由本人输入 | 密码存过、绑了这个主机的由壳填；交给你填；`openagent allow add password --conn web --to <主机>` | `localhost_password_ok`、`saved_password_is_filled_by_the_shell`、`password_grant_lets_that_site_be_filled` |
 | 存过的密码只填进绑了的主机（T-104） | 假网页、嵌进来的框架骗走密码 | 换了域名；本机的测试站 | 开 | `openagent secret set <名字> --host <主机>`；交给你填 | `saved_password_is_filled_by_the_shell` |
 | 把文件传给 DeepSeek 认字要问（T-106） | 你的文件悄悄离开这台机器 | 一次要认很多份 | 平衡、谨慎 | 批一次；点“以后都行”；装 tesseract | `second_upload_to_deepseek_is_not_asked` |
 | 上传工作区以外的文件要问（T-54） | 私人文件被悄悄传走 | 桌面上的简历 | 平衡、谨慎 | 点“这个文件”，或“这个目录以后都行”；放手档 | `upload_from_desktop_asks_once`、`upload_from_workspace_ok` |

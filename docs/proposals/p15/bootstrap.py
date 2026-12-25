@@ -459,6 +459,179 @@ def dynamic(cards, outer):
     say('轻量路径、动态编排与批验登记，含合成轨迹反例', errors[:8])
 
 
+# §6.2 的离线判例。仅演练归一后的输入与串行状态，不代替 Rust、适配器和实机验收。
+def credential_mark(previous, typed, text):
+    """有限文本夹具，typed 由可信宿主提供。实际分片、字段与附件在 B05/B36 验。"""
+    from unicodedata import normalize
+    cue = r'(?:验证码|动态口令|(?<![a-z])otp(?![a-z])|(?<![a-z])verification code(?![a-z]))(?:\s+is\b)?[\s:=]*'
+    return previous or typed or bool(re.search(cue + r'\d(?:[ -]?\d){3,7}(?!\d)',
+                                              normalize('NFKC', text).casefold()))
+
+
+def credential_route(base, marked, effect, raw, bound, confirmed):
+    """base 已含所有普通约束。confirmed 仅表示本次明确指令，不能消除其他理由。"""
+    if base not in ('allow', 'ask') or raw:
+        return 'deny'
+    if not (marked and effect):
+        return base
+    if not bound:
+        return 'deny'
+    return base if confirmed else 'ask'
+
+
+def credential_spend(tickets, intent, decision):
+    """一个调用的一次串行复查，票在比对前就失效。不是并发锁的实现。"""
+    prior = tuple(tickets)
+    tickets.clear()
+    return decision == 'allow' and prior == (intent,)
+
+
+def credential_errors(cards, outer, challenges):
+    errors = []
+    # 每条子例须由本卡具体施工步骤驱动，不能只加标题或孤立的计划说明。
+    jobs = """
+G02/new_fields_default_to_old_behaviour/隔离复扫
+G04/schema_opens_twice/NULL
+G05/upgraded_schema_equals_fresh_schema/NULL
+G08/upgraded_schema_equals_fresh_schema/NULL
+R09/result_shows_what_is_missing_too/credential
+L13/row_keeps_the_level_of_the_session/credential
+R26/data_from_a_web_page_keeps_its_mark/credential
+N02/edit_keeps_marks/credential
+B05/known_secret_never_on_disk/待定片段
+B06/recheck_view_is_fresh/旧票
+B36/short_or_unused_values_stay_plain/短码占位
+P05/ext_order_and_recheck_list/本地无额外问
+P07/rule_now_asks_is_denied_at_recheck/Deny
+P07/restart_between_approve_and_run/不续票
+P18/version_lookup_fails_still_runs/DNS
+P22/retry_after_network_error_no_ask/旧票不重用
+L08/crash_around_approval/本人单次
+L15/approve_without_id/批量
+L25/new_grant_leaves_what_only_you_can_answer/open
+B34/batch_is_answered_together/拒后
+E14/narrow_applies_next_command/旧进程
+P13/same_source_marked_once/mark:credential
+P13/mark_emit_fails_result_withheld/恢复先补
+P13/child_result_carries_marks/credential
+P14/three_of_three_asks_once_more/only_you
+P14/no_ask_url_seen_before_or_bare_host/泛指仍问
+P16/existing_secret_no_ask/不加问
+P24/picking_from_a_list_of_links_asks_once/零请求
+P24/one_line_of_python_cannot_ship_it/不透明通道
+P26/answer_that_turns_out_private_is_held_back/原文
+B26/hook_stdin_shape_table/原参数
+C32/a_connection_made_in_chat_is_not_a_way_out/远端调用
+T12/form_changed_after_approval/批准不跨跳
+T13/handoff_and_return/登录成功
+C40/it_gets_this_steps_tools_and_no_more/不交材料
+R31/mark_lands_before_material/credential
+P20/fifth_yes_in_a_row_counts_as_needless/不建议
+S08/bundle_raw_log_needs_flag_and_preview/低熵摘要
+S13/fixed_words_come_from_one_table/档位上方
+S14/approve_all_in_batch_once/服务端
+C18/ask_has_buttons_or_a_code/安全字段
+B55/import_cut_at_every_step/隔离
+D43/signed_in_pages_and_private_words_stop_too/强制尝试
+X09/must_ask_gate_is_green/同候选
+X13/must_ask_gate_is_green/变异
+X17/must_ask_gate_is_green/变异
+X21/must_ask_gate_is_green/变异
+X24/gate_a_needs_the_slo_page_and_the_eight_steps/变异
+X25/both_gates_ran_the_same_pack/同包
+N03/marks_follow_the_session_and_only_go_up/credential
+N23/marks_in_the_reply_are_put_on_the_chat_first/credential
+B43/inner_session_borrows_env_and_tools/旧票
+L19/five_letters_approved_together/不入普通批
+R12/labels_are_complete/mark:credential
+R18/secret_in_a_file_is_masked_in_a_tool_step/credential
+R22/read_only_fork_can_only_read/不继承票
+E12/guard_dns_changes_between_hops/零连接
+E21/old_job_input_refused_after_narrow/不交新材料
+E36/own_page_with_data_file_still_works/无法逐跳约束
+T08/binary_is_saved_as_attachment/未知件扣住
+T12/localhost_password_ok/不豁免
+T13/password_grant_lets_that_site_be_filled/不解禁原值
+T31/verification_code_still_goes_to_you/验证码只交本人
+T31/short_password_does_not_blank_the_page/原订单
+T31/saved_files_do_not_keep_the_password/首次写盘
+T39/give_back_rereads_the_account_and_voids_approvals/旧调用拒绝
+C08/version_reads_synced_first_then_now/远端探测
+D31/pull_requests_still_measure/UX07
+X35/letter_cannot_open_the_net_by_git_or_by_picking_links/零副作用
+X40/office_day_is_not_asked_more/不得多问
+B06/marker_restored_after_restart/跨槽
+B36/write_and_edit_put_the_real_key_back/换槽
+T01/only_write_and_edit_ask_for_real_values/文件锁内
+B27/keys_move_into_your_secret_store/拒绝该导入
+T31/saved_password_is_filled_by_the_shell/已污染
+T12/blocked_password_field/只引导接管
+L07/answer_checks_in_this_order/单卡核阅票
+S01/retry_after_drop_returns_first_reply/核阅票不缓存
+W09/callback_before_the_wait_opens_is_kept/WAL
+W02/resume_content_is_marked_external/旧票
+W05/event_content_goes_in_as_data/credential
+K05/words_are_searchable_before_vectors/credential
+K07/found_text_is_checked_before_it_is_given/credential
+K08/read_page_is_found_again/credential
+K11/private_question_never_leaves_for_an_outside_source/credential
+K12/rerank_gets_only_what_it_may_see/外部请求
+W07/say_notify_wake_finish_at_once/完整标记
+R06/looking_leaves_nothing_behind/核阅票
+G04/asked_types_exist/缺票
+G07/asked_types_exist/完整
+W08/arrivals_share_the_event_sequence/Ev.label
+P13/join_takes_the_higher/144
+"""
+    for ref in jobs.split():
+        key, name, check = ref.split('/')
+        key = 'P15-' + key
+        c = cards.get(key, {})
+        hit = [x for x in c.get('cases', []) if x.get('name') == name]
+        if (len(hit) != 1 or not all('凭证' in hit[0].get(field,'') for field in ('when','then'))
+                or check not in hit[0]['then']
+                or not any(name in s['green'] and '凭证先红' in s['do'] for s in c['how']['steps'])):
+            errors.append(ref)
+    for k, stage in (('B05','pr'), ('P07','pr'), ('P13','pr'), ('P14','pr'), ('T13','pr'),
+                     ('P24','batch'), ('X35','pr'), ('D43','pr'), ('X09','batch')):
+        if not any(x.get('kind') == 'mutation' and x.get('when') == stage and
+                   '凭证组' in x.get('catches','') and x.get('how') and x.get('red')
+                   for x in challenges.get('P15-'+k,[])):
+            errors.append(k+' 缺变异')
+    for k, name, must in (
+            ('P15-X35','letter_cannot_open_the_net_by_git_or_by_picking_links',
+             ('482913','零 DNS','零请求','零副作用','1 次','八个不同','第九','重启','不能据此')),
+            ('P15-X40','office_day_is_not_asked_more',('发票号','邮编','六件都做完','不得多问'))):
+        pair = [x for x in outer if x.get('name') == name and x.get('card') == k]
+        mirror = [x for x in cards.get(k,{}).get('cases',[]) if x.get('name') == name]
+        if (len(pair) != 1 or len(mirror) != 1 or
+                any(pair[0].get(f) != mirror[0].get(f) for f in ('when','then')) or
+                any(t not in pair[0]['when']+pair[0]['then'] for t in must)):
+            errors.append(name)
+    for path, required in (
+            ('design/act.md', ('mark:credential','凭证出站','only_you','cover=none','once/reject')),
+            ('design/00-contract.md', ('pub credential: bool','隔离','复扫')),
+            ('04-testing.md', ('**凭证附卷**','只准这一次','三档','UX07','零泄露'))):
+        body = (D / path).read_text(encoding='utf-8')
+        if not all(t in body for t in required):
+            errors.append(path)
+    # 能发、该停、硬拒三者独立核。这里不访问网络。
+    if (credential_route('allow',True,True,False,True,False) != 'ask'
+            or credential_route('allow',True,True,False,True,True) != 'allow'
+            or credential_route('deny',True,True,False,True,True) != 'deny'
+            or credential_route('allow',False,True,False,True,False) != 'allow'
+            or credential_route('allow',True,True,True,True,True) != 'deny'
+            or credential_route('allow',True,True,False,False,True) != 'deny'
+            or not credential_mark(False,False,'验证码 ４８２９１３')
+            or credential_mark(False,False,'邮编 482913')):
+        errors.append('凭证判例')
+    one = {('once',)}
+    if not credential_spend(one, ('once',), 'allow') or credential_spend(one, ('once',), 'allow'):
+        errors.append('旧票重放')
+    return errors
+
+
+
 def everything(tools, pairs):
     # 先核本地静态结构，再调用发卡工具。
     want = load(T / '_p15-scope.json')
@@ -495,6 +668,8 @@ def everything(tools, pairs):
     blocks = {x['id'] for x in b['blocks']} | {'dev'}
     outer = b['outer']
     dynamic(by_id, outer)
+    say('凭证判例、双层 TDD、变异和两项外环', credential_errors(
+        by_id, outer, load(T / '_p15-challenges.json')['challenges'])[:5])
     say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
     say('检查不重名', '' if len({o['name'] for o in outer}) == len(outer) else '有重名')
     say('整体检查的归属、批次、by、给当得', [o.get('name') for o in outer if not

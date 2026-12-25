@@ -86,8 +86,8 @@
      "then": "`crm__get` 直接回结果；`add_note` 停着等，出一条待办，答了以后回话是真的结果；假服务收到正好 1 次写；动作表正好 1 行、`allowed_by` 是 `ask:<编号>`；第二次不再写，回当初的回执；日志里三次调用、批准事件和内置会话叫同一个工具时逐字段一样；账本没有花费"},
     {"name": "it_gets_this_steps_tools_and_no_more", "kind": "ok", "rule": ["C-148"],
      "given": "`asks` 是假。三份工具单：默认的（含 `bash read write fetch memory`、启用着 `crm` 的 3 个工具）；收窄成 `[read, fetch, crm__get]`；接了 60 个工具、多数藏着的",
-     "when": "各 `tools/list`；第二份里直接叫 `crm__add_note`；第三份叫 `find_tool`、`use_tool`",
-     "then": "第一份有 `fetch memory crm__…`，没有 `bash read write edit grep submit todo`；第二份正好 `fetch crm__get`，叫 `crm__add_note` 回 `isError`、`no tool named \"crm__add_note\" in this session; use find_tool`，假服务 0 个写请求；第三份列出来的正好是同一份单子的内置会话直接给模型的那几个，去掉第一份里说没有的那几样，藏着的一个不在，经 `use_tool` 叫得到"},
+     "when": "各 `tools/list`；第二份里直接叫 `crm__add_note`；第三份叫 `find_tool`、`use_tool`。另跑凭证组，让外部 agent 经别名转发同一请求，再试未受控出站",
+     "then": "第一份有 `fetch memory crm__…`，没有 `bash read write edit grep submit todo`；第二份正好 `fetch crm__get`，叫 `crm__add_note` 回 `isError`、`no tool named \"crm__add_note\" in this session; use find_tool`，假服务 0 个写请求；第三份列出来的正好是同一份单子的内置会话直接给模型的那几个，去掉第一份里说没有的那几样，藏着的一个不在，经 `use_tool` 叫得到。凭证组另判，转发仍走本机复查，不能保证的通道不交材料，警告不算通过"},
     {"name": "calls_that_come_together_run_in_turn", "kind": "ok", "rule": ["C-148"],
      "given": "客户端不等回话，连着发 5 个请求，第 2 个会失败；其中第 4 个的请求号和第 3 个一样（重发）",
      "when": "等全部回话",
@@ -161,7 +161,7 @@
     "write": [
      {"file": "crates/agent-runner/src/exec/side.rs", "what": "`Side`：开旁边那场会话、本机口、MCP 四个方法、`approve`、替身 `bash`、`said told missed`，约 340 行"}],
     "steps": [
-     {"do": "`side.rs` 的 `open`：照 `job.plan` 开一场模型是 `direct` 的会话，编号就用 `job.session`；答 `initialize ping tools/list tools/call`。每次调用拼成一句 `use_tool` 的 JSON，编号 `<会话>#m<第几次起的>-<请求号>`，等它的结果", "green": ["outside_calls_take_the_same_gate_and_ledger", "it_gets_this_steps_tools_and_no_more"]},
+     {"do": "`side.rs` 的 `open`：照 `job.plan` 开一场模型是 `direct` 的会话，编号就用 `job.session`；答 `initialize ping tools/list tools/call`。每次调用拼成一句 `use_tool` 的 JSON，编号 `<会话>#m<第几次起的>-<请求号>`，等它的结果。凭证先红，转发保留真实目标和标记，不能收紧则拒绝", "green": ["outside_calls_take_the_same_gate_and_ledger", "it_gets_this_steps_tools_and_no_more"]},
      {"do": "`direct.rs` 做完一次接着等下一句；`side.rs` 里排队一个一个送，编号见过的不再送，回当初那个结果", "green": ["calls_that_come_together_run_in_turn"]},
      {"do": "`approve` 只在 `asks` 是真时列：`Bash` 和参数里带 `command` 的，当 `bash{command}` 送进去；这场会话的 `bash` 换成只回 `allowed` 的替身，结果带 `external: true`。改过的命令放回 `updatedInput`；不用问的当场回，不等哪个时限；别的工具当场准；没有隔离、又写到工作区外的，当 `write` 送进去问", "green": ["its_commands_are_judged_as_ours", "ordinary_commands_pass_without_asking"]},
      {"do": "日志里有了 `narrow`：`approve` 对 `Bash` 只准照“没有隔离”那份名单还算读的，别的答那句换工具的话。会收紧的环境，从开工起就把我们的 `bash` 列进去；做不到的，在那条结果后面说一次", "green": ["mail_read_by_claude_closes_its_own_shell_too", "agent_that_cannot_be_narrowed_says_so", "without_a_sandbox_its_commands_ask_you"]},

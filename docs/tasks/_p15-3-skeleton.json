@@ -39,8 +39,8 @@
      "then": "表、索引、约束逐条相同；原来的行一行没少、每一格的值都没变，后来加的列是它的默认值"},
     {"name": "asked_types_exist", "kind": "ok", "where": "test:tests/joint/tests/names_g07.rs",
      "given": "`what` 里各份设计点名、又住在这张骨架管的包里的类型、字段、空函数（`GrantCmd` 住在 `agent-client`，归 P15-G04），和各卡要填正文的那一串里公开的函数",
-     "when": "`tests/joint/tests/names_g*.rs` 里逐个 `use`、逐个写出签名（`let _: fn(&mut Tx, …) -> … = approve::propose;`），编译，跑",
-     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红"},
+     "when": "`tests/joint/tests/names_g*.rs` 里逐个 `use`、逐个写出签名（`let _: fn(&mut Tx, …) -> … = approve::propose;`），编译，跑。另跑凭证组，编译构造 Ev.label、Vars.label、Filled.label，普通无事件和已标记各往返一次",
+     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红。凭证组另判，三处使用完整 Label，保留 external 兼容投影，缺来源不生成干净标志"},
     {"name": "named_reads_every_row_of_the_event_table", "kind": "ok", "where": "test:crates/agent-runner/tests/auto/skeleton.rs",
      "given": "任务 `r1`（标题 `weekly`、流程 `report`）的流里依次写：① `a` 的 `reported`，`next` 是 `Done`、输出 `{\"n\":1}` ② `b` 的 `reported`，`next` 是 `Check`、输出 `{\"n\":2}` ③ `b` 的 `judged`，全过，`next` 是 `Done` ④ `c` 的 `judged`，必需的 `tests` 是 `fail`（`note` 是 `2 failed`）、不必需的 `review` 也是 `fail`，`next` 是 `Rework` ⑤ `fmt` 的 `judged`，它是写了 `on_fail = \"report\"` 的 `check` 步骤：必需的 `style` 是 `fail`（`note` 是 `3 files`），`next` 是 `Done`、输出 `{\"pass\":false}` ⑥ `cancel_asked`，`scope` 是 `d`、`why` 是 `timeout` ⑦ `e` 的 `reported`，`next` 是 `Wait{blocked}`，`need` 是 `logo`、`detail` 是 `a png` ⑧ `f` 的 `judged`，必需的一条是 `unknown`，`next` 是 `Hold{check_unknown}` ⑨ 空路径的 `ended`，`status` 是 `incomplete`、输出 `{\"n\":2}`、`missing` 第一条是 `c`、原因 `tests failed`。账本再写六条：`r1` 的待办 `q1`（标题 `Send it?`）的 `ask.opened`、账户 `run:r1` 的 `budget.warned`、账户 `all@2026-12-22` 的 `budget.short`、`r1` 的交付物 `p1`（名字 `a.pdf`）的 `artifact.added`、`r1` 的动作 `a1` 的 `action.done`（回执 `18f2a`）、`a2` 的 `action.unknown`。最后写六行不该认的：`a` 的 `started`、`w` 的 `wait_opened`、`w` 的 `ended`（`next` 是 `GiveUp`）、`ask.answered`、`arrival`、`v` 是 99 的一行",
      "when": "每一行各 `named(rd, row)` 一次；再拿 `KINDS` 当 `Filter.kinds` 翻一遍页",
@@ -118,7 +118,7 @@
     "steps": [
      {"do": "新建 `db/v4.sql`：`arrivals triggers firings seen_files nodes`；`MIGRATIONS` 末尾加一行，`db_open.rs` 的表名单也加一行。拿每份旧样本、再拿只用 `v1.sql` 建的库升上来，和新建的逐条比", "green": ["upgraded_schema_equals_fresh_schema", "old_logs_still_read", "old_tests_untouched"]},
      {"do": "`trigger/events.rs` 的 `named` 写全：任务的事件读成 `Body` 照类型分，账本的看 `kind`、照编号取标题；一行占两个名字的两个都给；自己没带输出的往前找同一步最近交的那份。`KINDS` 和它写在一起，少一种，翻页就漏", "green": ["named_reads_every_row_of_the_event_table"]},
-     {"do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。`extra.rs` 登记两个空执行器", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
+     {"do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。`extra.rs` 登记两个空执行器。凭证先红，给事件、模板和派发的骨架同时放入完整 Label 字段", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
      {"do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`", "green": ["outer_checks_are_registered_and_red"]}],
     "red": "骨架卡不要求先红（《06》第 5.4 节）：`upgraded_schema_equals_fresh_schema` 看的是旧库升上来和新建的一模一样。"}}
  ]}

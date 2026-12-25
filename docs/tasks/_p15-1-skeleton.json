@@ -126,8 +126,8 @@
      "then": "`--help` 里没有它；`zz-later` 的两条标准错误只有一行 `not built yet: P15-Z99`、退出码 1，后面跟什么都一样。列着的没有一条答 `not built yet`；没做的每一条都不在上一级的 `--help` 里，标准错误只有 `not built yet: <表里那张卡>`、退出码 1。漏藏一条就红，点名是哪条；做它的卡合了，表里自己少一行，这条不用改"},
     {"name": "new_fields_default_to_old_behaviour", "kind": "ok", "where": "run:suite.yml/linux/online",
      "given": "一期的全部测试",
-     "when": "跑",
-     "then": "除了说明里点名的五个文件，不改断言全绿"},
+     "when": "跑。另跑凭证组，读新鲜默认值、旧版缺字段事件、显式 credential=true，序列化再读",
+     "then": "除了说明里点名的五个文件，不改断言全绿。凭证组另判，新值默认 false，显式真往返不丢，旧缺位进隔离复扫，判不清不释放"},
     {"name": "consumer_still_compiles", "kind": "ok", "where": "run:suite.yml/linux/online",
      "given": "`tests/consumer`",
      "when": "编译",
@@ -165,7 +165,7 @@
    "green_cmd": "python3 -I tools/plan.py check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo nextest run --workspace",
    "os": ["linux", "macos", "windows"],
    "evidence": ["`openagent --version` 在三个系统上能跑", "合并前对照 05 第 5.3 节的原子切换清单逐条打勾"],
-   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：0027、0029、0030、0033。`main.rs` 里隐藏子命令那一行 P15-E01 已经加过，这里不重复。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`save::{take, written, moved}` `labels::{of, fits, expect}` `env::{probe, sweep, ssh_agent}` `probe::{exposed, cloud}` `trust::{pending, accept, follow, sum}` `workspace::{can_clone, merge}` `env::reap::give_up` `sessions::export` `need::check` `calls::key_changed` `packs::{on, online}` `input::before_read` `EnvProbe::{refresh, gone, again}` `agent_runtime::hook_error` `os_limits::{get, set}`。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`edit::before_lock(file: &Path)`（P15-B13；什么都不做）、`roles::KEYS`（P15-B16，在 `config/roles.rs`；空表）、`without_test`（P15-D25；答空表）、`packs::look(dirs) -> Vec<String>`（P15-S07 就调它，P15-B42 填；答空，用 `seam!` 包好）。 这几轮新加的别漏：`ExecSpec` 的 `narrow rw limits`、`McpServer.limits`、`HostParts.helper`、`ActionDesc.dest`。老测试里带 `assert` 的行，这张卡只许改这五个文件（`base.md` B-173 ②，`check_paths.py` 照这里放行）：`crates/agent-cli/tests/open.rs`、`crates/agent-cli/tests/doctor_config.rs`、`crates/agent-cli/tests/a6_mcp_and_extension.rs`、`crates/agent-std/tests/std_register.rs`、`crates/agent-std/tests/config_prompts.rs`。 `crates/agent-cli/tests/box/main.rs` 由 P15-E01 先建好，这张只往里加 `mod` 行，原来那一行不许动。 `config/mod.rs` 的 `LATER` 也由这张卡一次写全：约定第 10.4 节“从哪批起”不是 1 的键，一行一个，后面写哪一批；管一点用的四个再写半句，字照 `base.md` B-79。",
+   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：0027、0029、0030、0033。`main.rs` 里隐藏子命令那一行 P15-E01 已经加过，这里不重复。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`save::{take, written, moved}` `labels::{of, fits, expect}` `env::{probe, sweep, ssh_agent}` `probe::{exposed, cloud}` `trust::{pending, accept, follow, sum}` `workspace::{can_clone, merge}` `env::reap::give_up` `sessions::export` `need::check` `calls::key_changed` `packs::{on, online}` `input::before_read` `EnvProbe::{refresh, gone, again}` `agent_runtime::hook_error` `os_limits::{get, set}`。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`edit::before_lock(file: &Path)`（P15-B13；什么都不做）、`roles::KEYS`（P15-B16，在 `config/roles.rs`；空表）、`without_test`（P15-D25；答空表）、`packs::look(dirs) -> Vec<String>`（P15-S07 就调它，P15-B42 填；答空，用 `seam!` 包好）。 这几轮新加的别漏：`ExecSpec` 的 `narrow rw limits`、`McpServer.limits`、`HostParts.helper`、`ActionDesc.dest`。老测试里带 `assert` 的行，这张卡只许改这五个文件（`base.md` B-173 ②，`check_paths.py` 照这里放行）：`crates/agent-cli/tests/open.rs`、`crates/agent-cli/tests/doctor_config.rs`、`crates/agent-cli/tests/a6_mcp_and_extension.rs`、`crates/agent-std/tests/std_register.rs`、`crates/agent-std/tests/config_prompts.rs`。 `crates/agent-cli/tests/box/main.rs` 由 P15-E01 先建好，这张只往里加 `mod` 行，原来那一行不许动。 `config/mod.rs` 的 `LATER` 也由这张卡一次写全：约定第 10.4 节“从哪批起”不是 1 的键，一行一个，后面写哪一批；管一点用的四个再写半句，字照 `base.md` B-79。 在现有工具上下文提供默认不允许的原位保留入口，宿主只给内置文件实现安装，不给普通扩展、插件和外部工具。",
    "how": {"say": "批 1 里运行时、默认实现、命令行要的类型、字段、空函数全部就位；后面的卡各填各的文件，互不相碰。",
     "use": [
      {"old": "crates/agent-runtime/src/os.rs", "name": "rename_replace", "for": "改名换文件的底子，`replace_file` 在它外面包一层"},
@@ -213,7 +213,7 @@
      {"file": "tests/joint/*", "what": "接缝检查的包：能依赖四个新包、`agent-std`、它们的测试件，和 `tests/scenarios` 的架子；批 1 起每批登记自己那几条的名字"}],
     "steps": [
      {"do": "`cmd/mod.rs` 的表：还没做的命令一行一个，`--help` 里不列，敲到了答 `not built yet`；带 `testkit` 编的多一个永远没做的，测试拿它证", "green": ["a_command_not_built_yet_says_whose_it_is"]},
-     {"do": "`traits.rs` 加新字段、新方法，每样都给一个“等于老行为”的默认；编译器报哪个构造处缺字段就补哪个，老断言一行不改", "green": ["new_fields_default_to_old_behaviour", "consumer_still_compiles", "old_tests_untouched"]},
+     {"do": "`traits.rs` 加新字段、新方法，每样都给一个“等于老行为”的默认；编译器报哪个构造处缺字段就补哪个，老断言一行不改。凭证先红，Label 加独立 credential 位，兼容解码先辨缺位", "green": ["new_fields_default_to_old_behaviour", "consumer_still_compiles", "old_tests_untouched"]},
      {"do": "`os.rs` 写全 `replace_file`；日志、内容文件、改名三处画上 `cut!`，在改名前后各断一次看文件是不是完整的", "green": ["replace_file_is_whole_or_absent"]},
      {"do": "测试件写全三份：`need.rs` 看外面的程序在不在，CI 上该有的不在就当场失败；`os_files.rs` 看权限、造链接；`os_tty.rs` 开伪终端、强杀", "green": ["missing_program_is_red_only_where_it_must_be_there", "test_helpers_hide_the_system"]},
      {"do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。`App::fixed` 和键没写时的值写全。最后对一遍：卡片要的文件、设计点名的类型和空函数一个不缺", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]}],
@@ -301,8 +301,8 @@
    "cases": [
     {"name": "schema_opens_twice", "kind": "ok", "where": "test:crates/agent-runner/tests/runner/skeleton.rs",
      "given": "`v1.sql`",
-     "when": "在空文件上建一次，再打开一次",
-     "then": "第二次什么都不改；表正好是上面点名的 13 张"},
+     "when": "在空文件上建一次，再打开一次。另跑凭证组，对 artifacts 分别写 0、1、NULL、2，再重开",
+     "then": "第二次什么都不改；表正好是上面点名的 13 张。凭证组另判，0、1 原样在，2 违反约束，NULL 是未知不是安全"},
     {"name": "every_table_has_a_writer", "kind": "ok", "where": "test:crates/agent-runner/tests/runner/skeleton.rs",
      "given": "表和 `WRITES` 清单",
      "when": "对",
@@ -325,8 +325,8 @@
      "then": "每个新文件正好归一张卡，没有多也没有少"},
     {"name": "asked_types_exist", "kind": "ok", "where": "test:tests/joint/tests/names_g04.rs",
      "given": "`what` 里各份设计点名、又住在这张骨架管的包里的类型、字段、空函数（`GrantCmd` 住在 `agent-client`，归 P15-G04），和各卡要填正文的那一串里公开的函数",
-     "when": "`tests/joint/tests/names_g*.rs` 里逐个 `use`、逐个写出签名（`let _: fn(&mut Tx, …) -> … = approve::propose;`），编译，跑",
-     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红"},
+     "when": "`tests/joint/tests/names_g*.rs` 里逐个 `use`、逐个写出签名（`let _: fn(&mut Tx, …) -> … = approve::propose;`），编译，跑。另跑凭证组，读旧 Get/Answer 后往返可选核阅模式字段",
+     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红。凭证组另判，旧消息仍可读，缺票不授予凭证权限，字段只在核阅路径启用"},
     {"name": "outer_checks_are_registered_and_red", "kind": "ok", "where": "self:tools/outer.py gate",
      "given": "《15》里批 1 的 80 条外环检查",
      "when": "跑 `tests/joint`、`tests/scenarios`，再跑 `python3 -I tools/outer.py gate`",
@@ -336,7 +336,7 @@
    "green_cmd": "python3 -I tools/plan.py check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo nextest run --workspace -E 'not (package(=joint) | package(=scenarios))'",
    "os": ["linux", "macos", "windows"],
    "evidence": ["`openagent --version` 在三个系统上能跑", "合并前对照 05 第 5.3 节的原子切换清单逐条打勾"],
-   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：0028、0031。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`drive::{admit, spawn, judge}` `agent::{chain, left, tidy}` `approve::{ask, by_text, propose, void}` `artifact::{share, shared_with}` `budget::{estimate, raises}` `channel::tell` `connect::{known, lookup, preview, receipt}` `message::post` `project::find` `record::{steps, finish}` `memory::reapply` `action::unattended` `route::pick` `stop::{active, over, since}` `task::{finish, repin, in_use}` `verify::{check, outcome, ask_body, load, needs_model}` `files::given` `wait::{open, view}` `notify::local` `agent::gate` `connect::saves_errors` `artifact::put` `planner::replan` `sync::report_lost` `route::room` `os_load::free_memory` `os_service::{installed, place, sh, read_dir, dial}` `doctor::quick_check`，和二十个对象的 `read`、`write`、`slow`。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`runner::recover(core)`、`runner::drain(core, now, again)`（P15-R05；各转给 `boot::recover`、`drain::drain`，那两个先什么都不做）、`admit::plan_of(app, want)`（P15-R12；转给 `App::plan`）、`worker::release(core, session)`（P15-R13；转给 `Waits::release`）、`idle::others(rd) -> Result<Vec<&'static str>, DbError>`（P15-R19；答空）、`view::read_upto(rd) -> u64`（P15-R09，在 `task/view.rs`；答最大的数）、`run_with(args, parts)` 和 `Parts`、`Gateway` 两个类型（P15-B17，`base.md` 13.2，在 `agent-cli/src/run.rs`；答退出码 1，写 `not built yet: P15-B17`）。 名字要第 1 批就有、文件却是后面的批才建的（`memory` `trigger` `agent` `project` `record` 这些），先在 `lib.rs`、`route/mod.rs` 里写成行内的 `pub mod memory { … }`，到那一批的骨架再换成文件；名字和签名不变，调用的地方不用改。 `agent-cli/src/cmd/*.rs`、`os_limits.rs`、`who.rs` 的空壳 P15-G02 已经放好，这张不碰；`GrantCmd` 的六个动作照 `act.md` 末尾“骨架卡先放”那段，写进 `agent-client/src/cmd/grant.rs`。第 1 批就有人调的空函数再加一个：`project::of`（回 `None`，P15-R08 的 `create` 调它，P15-N12 填正文）。 `task::repin` 的空函数答 `Ok(())`、什么都不改，不答 `not built yet`：`task retry`（P15-R10）和待办上的重试（P15-L07）这一批就调它，正文由 P15-R12 填。",
+   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：0028、0031。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`drive::{admit, spawn, judge}` `agent::{chain, left, tidy}` `approve::{ask, by_text, propose, void}` `artifact::{share, shared_with}` `budget::{estimate, raises}` `channel::tell` `connect::{known, lookup, preview, receipt}` `message::post` `project::find` `record::{steps, finish}` `memory::reapply` `action::unattended` `route::pick` `stop::{active, over, since}` `task::{finish, repin, in_use}` `verify::{check, outcome, ask_body, load, needs_model}` `files::given` `wait::{open, view}` `notify::local` `agent::gate` `connect::saves_errors` `artifact::put` `planner::replan` `sync::report_lost` `route::room` `os_load::free_memory` `os_service::{installed, place, sh, read_dir, dial}` `doctor::quick_check`，和二十个对象的 `read`、`write`、`slow`。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`runner::recover(core)`、`runner::drain(core, now, again)`（P15-R05；各转给 `boot::recover`、`drain::drain`，那两个先什么都不做）、`admit::plan_of(app, want)`（P15-R12；转给 `App::plan`）、`worker::release(core, session)`（P15-R13；转给 `Waits::release`）、`idle::others(rd) -> Result<Vec<&'static str>, DbError>`（P15-R19；答空）、`view::read_upto(rd) -> u64`（P15-R09，在 `task/view.rs`；答最大的数）、`run_with(args, parts)` 和 `Parts`、`Gateway` 两个类型（P15-B17，`base.md` 13.2，在 `agent-cli/src/run.rs`；答退出码 1，写 `not built yet: P15-B17`）。 名字要第 1 批就有、文件却是后面的批才建的（`memory` `trigger` `agent` `project` `record` 这些），先在 `lib.rs`、`route/mod.rs` 里写成行内的 `pub mod memory { … }`，到那一批的骨架再换成文件；名字和签名不变，调用的地方不用改。 `agent-cli/src/cmd/*.rs`、`os_limits.rs`、`who.rs` 的空壳 P15-G02 已经放好，这张不碰；`GrantCmd` 的六个动作照 `act.md` 末尾“骨架卡先放”那段，写进 `agent-client/src/cmd/grant.rs`。第 1 批就有人调的空函数再加一个：`project::of`（回 `None`，P15-R08 的 `create` 调它，P15-N12 填正文）。 `task::repin` 的空函数答 `Ok(())`、什么都不改，不答 `not built yet`：`task retry`（P15-R10）和待办上的重试（P15-L07）这一批就调它，正文由 P15-R12 填。 Get 的 review 与 Answer 的 review_id 为可选字段，普通旧请求不变。",
    "how": {"say": "数据库的第一版表、对外命令的类型、给测试用的假件都就位；运行器、账本、接口三块从此能并行做。",
     "use": [
      {"crate": "rusqlite", "for": "建表、迁移"},
@@ -369,9 +369,9 @@
      {"file": "tools/*", "what": "报告、夜里挑题、性能对比这些脚本的空壳"},
      {"file": "tests/joint/*", "what": "接缝检查的包：能依赖四个新包、`agent-std`、它们的测试件，和 `tests/scenarios` 的架子；批 1 起每批登记自己那几条的名字"}],
     "steps": [
-     {"do": "`db/v1.sql`：批 1 用得上的表和索引，以后几批的先不建；再开一次什么都不改，版本号比自己新就只读", "green": ["schema_opens_twice", "future_schema_is_read_only", "every_table_has_a_writer"]},
+     {"do": "`db/v1.sql`：批 1 用得上的表和索引，以后几批的先不建；再开一次什么都不改，版本号比自己新就只读。凭证先红，建表约束 credential 并在事务里试非法值", "green": ["schema_opens_twice", "future_schema_is_read_only", "every_table_has_a_writer"]},
      {"do": "`parts.rs`：类型、`NONE`、`ALL` 写全，`ALL` 只登记这一批已经有空函数的行，次序照 R-205 的表，带 `Core` 的、带借用的各照 R-204 的代码块写；六个循环函数和 `Chores` 的四个先空着", "green": ["one_file_names_the_modules"]},
-     {"do": "`agent-client` 的类型、`extra.rs` 的登记口、`Channel` 接口写全；`agent-runner/src/testkit/` 的假件、`verify_ctx` 写全。新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
+     {"do": "`agent-client` 的类型、`extra.rs` 的登记口、`Channel` 接口写全；补齐 testkit 假件和 `verify_ctx`。新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；先放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。凭证先红，兼容核阅字段", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
      {"do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`", "green": ["outer_checks_are_registered_and_red"]}],
     "red": "骨架卡不要求先红（《06》第 5.4 节）：`schema_opens_twice` 看的是建表的文件跑两遍结果一样。"}}
  ]}

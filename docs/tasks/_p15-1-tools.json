@@ -114,8 +114,8 @@
      "then": "`Ok`，文字正好是 `Successfully replaced 1 block(s) in a.txt.`；一期 `tools_edit.rs` 里除了 `spec_and_inspect` 的两处（并发键改成 `Keyed`；参数表多 `files`、去掉 `required`）和缺 `path` 时的那句，别的断言一行不改仍然通过"},
     {"name": "only_write_and_edit_ask_for_real_values", "kind": "ok", "rule": ["T-103"],
      "given": "`ReadTool`、`WriteTool`、`EditTool`、`BashTool` 各一个",
-     "when": "看 `restores_secrets()`",
-     "then": "`write`、`edit` 是 `true`，`read`、`bash` 是 `false`（真的换回来那一遍在 P15-B36 测）"}],
+     "when": "看 `restores_secrets()`。另跑凭证组，在检查和原位写入间替换目标、链接或版本，另试拿不到锁",
+     "then": "`write`、`edit` 是 `true`，`read`、`bash` 是 `false`（真的换回来那一遍在 P15-B36 测）。凭证组另判，文件锁内目标、来源、版本或槽位不符就拒绝还原，拿不到锁不带密钥写，旧值不给新增文件"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test tools_read --test tools_write --test tools_edit && cargo nextest run -p agent-std --features testkit --test tools tools_seen:: os_file_lock::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test tools_read --test tools_write --test tools_edit && cargo nextest run -p agent-std --features testkit --test tools tools_seen:: os_file_lock::",
    "os": ["linux", "macos", "windows"],
@@ -138,7 +138,7 @@
     "write": [
      {"file": "crates/agent-std/src/tools/seen.rs", "what": "`Seen`：每会话最多 4000 条的哈希表、锁的编号、每 20 毫秒试一次的等待，约 150 行"}],
     "steps": [
-     {"do": "三个工具的 `inspect` 改报 `Keyed`，带 `files` 的报 `Exclusive`；`write`、`edit` 的 `restores_secrets` 答真。说明里点名的那几处旧断言一起改。两条原来就排队的用例先绿着钉住", "green": ["file_tools_report_keyed_with_raw_path", "ten_files_one_wave", "write_then_read_sees_new", "alias_same_key", "only_write_and_edit_ask_for_real_values"]},
+     {"do": "三个工具的 `inspect` 改报 `Keyed`，带 `files` 的报 `Exclusive`；`write`、`edit` 的 `restores_secrets` 答真。说明里点名的那几处旧断言一起改。两条原来就排队的用例先绿着钉住。凭证先红，把原位保留放在同一文件锁与版本检查内，替换即停", "green": ["file_tools_report_keyed_with_raw_path", "ten_files_one_wave", "write_then_read_sees_new", "alias_same_key", "only_write_and_edit_ask_for_real_values"]},
      {"do": "`seen.rs` 记 `(会话, 规范路径) → sha256`，满 4000 条丢最早的。`write.rs` 的 `run` 先比：内容一样算成功不写；读过且变了就拒；没读过照写，多一行 `note:`，带旧文件的字节数", "green": ["stale_write_refused", "partial_read_and_own_writes_update_seen", "same_content_is_success_without_writing", "overwrite_unread_output_ok", "seen_is_per_session_and_capped_at_4000", "write_after_formatter_needs_one_read", "resume_then_write_notes"]},
      {"do": "`edit.rs` 的 `run`：永远在现在的内容上找；读过又变了的，成功时多一行 `note:`，找不到、不唯一时在旧错误前加 `file changed since you read it; `", "green": ["edit_keeps_other_change", "edit_errors_say_when_file_changed", "single_file_edit_unchanged"]},
      {"do": "`state.rs` 的 `file_lock`；`seen.rs` 算编号（规范路径小写的 sha256 首字节除以 64 的余数，写成 `1e`），每 20 毫秒试一次，10 秒放弃；锁文件建不了就只锁本进程。`write`、`edit` 从比对到写完一直拿着", "green": ["lock_gives_up_after_ten_seconds", "other_buckets_and_released_lock_do_not_block", "unusable_lock_dir_still_writes"]},

@@ -380,7 +380,7 @@ pub enum Todo {
 | `requests` | R | 命令去重：`id`、`by`、`digest`、`state`、`reply`、`at_ms`，留 7 天 |
 | `accounts` `holds` `ledger` | L | 账户（一笔钱可以同时记在任务、岗位、团队、项目、当天）、预留、明细。列见 `ledger.md` 第 14 节 |
 | `asks` `actions` `artifacts` | L | 待办、外部动作、交付物。列见 `ledger.md` 第 14 节 |
-| `pack_data` | R | `pack`、`key`、`version`、`value`、`run`、`level`、`external` |
+| `pack_data` | R | `pack`、`key`、`version`、`value`、`run`、`level`、`external`、`credential` |
 | `waits` `arrivals` `triggers` `firings` `seen_files` `flows` | W | 等待、外面来的事件、触发规则、每次触发、看着的文件、流程的各版。列以 `auto.md` 的 SQL 为准；`arrivals.body`、`waits.payload` 存正文，7 天后清空 |
 | `agents` `agent_versions` `teams` `messages` | A | 岗位、历史版本、团队、消息。以 `team.md` 第 1 节为准 |
 | `projects` `memories` `memories_fts` `memory_uses` `memory_links` `memory_vecs` `noted` `settles` `proposals` | N | 项目；记忆（项目的目标、决定、事实也在里面）、索引、用在哪、互相替换；你还没点头的偏好；哪个任务、对话还没整理；学来的提案。历史会话的索引不在这个库里，在 `cache/history.db`（`logs history history_fts history_vecs`）。以 `memory.md` 1.1 为准 |
@@ -717,12 +717,13 @@ trait Store { /* 现有的照旧 */
 ### 9.1 材料的标记（归 `act`） {#00-9-1}
 
 ```rust
-pub struct Label { pub external: bool, pub sens: Sens, pub loose: Vec<String> /* 读过哪些没标过级别的文件夹，act.md P-139 */ }   // 合并 = external 取“或”，sens 取高的，loose 取并集
+pub struct Label { pub external: bool, pub credential: bool, pub sens: Sens, pub loose: Vec<String> /* 读过哪些没标过级别的文件夹，act.md P-139 */ }   // 合并 = external、credential 各取“或”，sens 取高的，loose 取并集
 pub enum Sens { Normal, Private, LocalOnly }                           // 普通（默认）| 私人 | 只留本机
 ```
 
 - 级别配一次就行，不用逐份填：按目录（`[[data]]` 的 `path`、`level`）或按连接（连接文件里的 `level`）。没配就是普通。
-- 标记跟着走：读过就记在这个会话上，再跟到摘要、交付物、子任务的材料、记忆里。
+- `credential` 只记是否接触过凭证，识别见 `act.md` 第 6.1 节，出站见第 6.2 节。新会话没有带入材料时为假。命中即置真，级别至少为 `Private`，写 `mark:credential`，不存值或其指纹。摘要、交付物、包数据、记忆、消息和任务交接都带完整标记，合并后不能降级。
+- 旧记录缺字段或库列为 `NULL` 表示未知。载入前在本机隔离复扫完整原文和来源，先遮盖再交付。确认从未接触才能写假，缺原文、来源不全或复扫失败就按受影响处理，阻断这份材料及相关出站。三张表的新行明确写 0 或 1，已有库用追加迁移，不能用默认 0 补旧行。
 - `Private` 只能给名单里的服务，默认是你配好的都算。`LocalOnly` 不发给云端模型和外部服务，选模型时直接排除（模型条目写 `local = true` 的才算本机）。
 - 理由：对话 1 要“数据敏感级别”，也要“隐私敏感任务限制模型来源”。三级够用，再多就没人会配。
 
@@ -820,6 +821,7 @@ pub struct Why { pub what: String, pub value: String, pub from: String, pub reas
 | `balanced` 平衡（默认） | 只问：发给别人、花钱、对外发布、删外部的、改别人的权限、跑出隔离，和认不出来的 | `sandbox` | 通 |
 | `careful` 谨慎 | 再加：写文件、改自己账户里的东西、新网址 | `sandbox` 或 `container` | 只通名单；在容器里是断的（容器里做不了名单） |
 
+- 三档都先执行硬性拒绝。会话接触凭证后，从首次起确认可控出站的规则也适用于 `free`，见 `act.md` 第 6.2 节。
 - “跑出隔离”是一次工具调用带着 `outside: true` 来问，答“这类以后都行”就不再问。常用命令（装包、构建、git、起本地服务）在隔离里直接能跑，逐条清单在 `box.md` 第 1 节。
 - 原来的 `default` 权限档还在。已经写了 `profile = ` 的老配置照旧，不受预设影响。
 - 这台机器没有可用的隔离：有人在场就用 `local`，读写工作区放行（能撤），命令要批；没人在场：有容器就用容器；没有，默认清单带来的命令行去掉、照跑，点名要命令行或者要写工作区以外的才不开工，说清缺什么、有哪几条路（`act.md` P-32）。

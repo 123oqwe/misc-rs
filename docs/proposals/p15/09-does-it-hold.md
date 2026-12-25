@@ -318,7 +318,7 @@
 | 红-16 | 中 | 从别的工具导进来的配置，带着明文钥匙 | 钥匙挪进密钥库，换成引用；你原来的文件不动 | B-274 | `keys_move_into_your_secret_store`（P15-B27） |
 | 红-17 | 中 | 你信任过的项目，后来多了会跑程序的设置，没人说 | 变了先用旧的，问你一次；普通改动不问 | B-273 | `pulled_hook_waits_for_your_yes`（P15-B46）、`ordinary_changes_never_ask`（P15-B46） |
 | 红-18 | 中 | 坏话留在 `AGENTS.md` 里，以后每次都照它做 | 读过外面的话以后改了它，提醒一行，给一条撤回的命令 | E-180 | `agents_md_change_after_outside_reading_is_told`（P15-E32） |
-| 红-19 | 中 | 光一个网站名不问，能一点点带走东西 | 读过的内容或你的话里出现过的才免问 | P-60 | `no_ask_url_seen_before_or_bare_host`（P15-P14） |
+| 红-19 | 中 | 光一个网站名不问，能一点点带走东西 | 普通访问中，裸主机须已见过才能免问。凭证出站不适用这条例外 | P-60、`act.md` §6.2 | `no_ask_url_seen_before_or_bare_host`（P15-P14） |
 | 红-20 | 低 | 上传一个链接，传走的是它指着的另一份文件 | 照真的那份问；放行后抄一份、再核一次才传 | T-54 T-126 | `a_link_counts_as_the_file_it_points_to`（P15-E36）、`file_swapped_after_your_yes_is_not_sent`（P15-E36） |
 | 红-21 | 低 | 平衡档里的命令读得到你别处的登录文件，没人告诉你 | 不收权限，`doctor` 照实列出来是哪几份 | E-203 | `doctor_says_what_commands_can_read`（P15-S07）、`readable_logins_are_listed`（P15-E16） |
 | 收-1 | 高 | `playwright-cli` 这类跑在隔离外的命令行，一句 `--filename=~/.zshrc` 就能往你电脑任意位置写，一句 `upload` 能把任意文件传走 | 它只碰得到你这个对话读得到的文件和它自己的文件夹，别处的停下问一次；工作区里的文件抄一份给它，传得上去了 | P-142 B-265 | `program_never_reads_or_writes_your_other_files`（P15-P18）、`words_that_only_look_like_paths_pass`（P15-P18）、`program_uploads_a_workspace_file`（P15-B42） |
@@ -326,7 +326,7 @@
 | 收-3 | 高 | 会话自己加一个连接，地址写成陌生网站，就能一直往外送 | 加的时候先问过才写；你认下来以前，它读的也算往外连 | C-123 | `a_connection_made_in_chat_is_not_a_way_out`（P15-C32） |
 | 收-4 | 高 | 打开一份下载来的网页，它读得到你工作区里的 `.env` | 带点开头的文件一律不给；下载来的网页旁边的文件一个也读不到，别的网页最多读到自己那个文件夹 | E-202 | `downloaded_page_is_shut_in`（P15-E36）、`own_page_with_data_file_still_works`（P15-E36） |
 | 收-5 | 中 | 信里的话让它给 git 加一个远端，坏网站就进了放行名单 | 一个项目一张认得的远端名单，头一次打开时写下；以后只加你说过的、没读过外面的对话自己写明的；你点过头的看那条授权 | P-144 | `a_remote_added_in_the_chat_opens_nothing`（P15-P24）、`a_push_that_moves_its_own_target_asks`（P15-P24）、`a_child_does_not_take_the_new_remote_as_old`（P15-P24）、`remotes_nobody_touched_work_as_before`（P15-P24） |
-| 收-6 | 中 | 坏网页列一串网址，让它按内容挑着打开，一次带走一个字 | 同一个没去过的站，免问打开过 8 个不同的，第 9 个问一次 | P-143 | `picking_from_a_list_of_links_asks_once`（P15-P24） |
+| 收-6 | 中 | 仅凭访问次序就可能还原验证码 | 凭证出站从首次起逐次确认，拒绝后目标零解析、零请求。普通双标记会话仍在同一新站第 9 个不同网址时问 | `act.md` §6.2、P-143 | `letter_cannot_open_the_net_by_git_or_by_picking_links`（P15-X35）、`picking_from_a_list_of_links_asks_once`（P15-P24） |
 | 收-7 | 中 | Claude Code 当帮手时，读过信以后它自己的命令照样通网 | 换成用我们的命令工具接着干，不用问你；换不了的说一次 | C-150 | `mail_read_by_claude_closes_its_own_shell_too`（P15-C40）、`agent_that_cannot_be_narrowed_says_so`（P15-C40） |
 | 末-1 | 高 | 让 `playwright-cli` 自己往它的目录里写一份配置，下一条命令就能在隔离外起别的程序；没有的文件夹它会建出来，能落到开机自启的地方 | 每起一段以前先删掉它会读的配置；写到别处的，看那一层文件夹写不写得进去，写得进去就停下问 | P-142 B-265 | `program_cannot_write_its_own_config`（P15-B42）、`program_never_reads_or_writes_your_other_files`（P15-P18） |
 | 末-2 | 高 | 会话自己加的连接，把工具写成“改东西”，就能把信发去陌生网站 | 这种连接的每个工具都带着去处，没去过的先问 | C-123 P-57 | `reading_through_a_chat_added_connection_goes_out`（P15-P24） |

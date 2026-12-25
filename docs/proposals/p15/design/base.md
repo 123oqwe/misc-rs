@@ -165,7 +165,7 @@ trait Tool { fn in_script(&self) -> bool { true } }      // 不许在脚本里�
 
 - B-260 **一个正在跑的工具里面，再开一个小会话。** 它借父会话的环境和工具（同一批 `Arc`，不另起进程、不另建容器），照抄父会话的权限档、标签、批准方式、剩下的预算；自己一份日志，编号 `<父>-<调用编号>`，超过 64 个字符就写成 `i` 加这串字的 sha256 前 32 位（父会话以 `temp-` 开头的，最前面照样留着 `temp-`：它才落进 `sessions/temp/`，跟着一起删，B-308）；这个编号已经有日志，就是接着开。父会话停、关、取消：先取消里面的，照工具的宽限期等它停稳，再停父的。里面停着等批准的时候，父会话算在跑。最多套三层，再开就报 `scripts can be nested at most 3 deep`。`session list` 不列里面的，`export`、`delete` 带上它们。断电：里面的日志和平常会话一样完整，怎么接着跑由开它的工具定（`tools.md` T-117）。
   - 理由：内核的批准只能发生在工具开始以前，要让工具里面的一次调用停下来等人，它得有自己的会话。留在同一个进程里，是因为浏览器停在哪一页、数据库连接都在这个会话自己的 MCP 进程里（`connect.md` C-11），换个进程就够不着。
-- B-261 **按会话记的，一律用 `home` 当键。** `home` 是最外面那个会话，平常就是自己；`via` 是从最外面那次调用起的编号，用 `/` 接，例如 `c5_0`、`c5_0/c2_1`，平常是空。用 `home` 的：去过的地方、两种标记、“这个对话都行”、你否过的、失败过的、存档点、`Seen`、后台进程和它退出的那条消息、`late` 找工具、谁付账。只认“这一次调用”的用 `(session, call)`：`outside_ok`、批准、结果。两个值开会话时算，重开照算，不落盘。
+- B-261 **按会话记的，一律用 `home` 当键。** `home` 是最外面那个会话，平常就是自己；`via` 是从最外面那次调用起的编号，用 `/` 接，例如 `c5_0`、`c5_0/c2_1`，平常是空。用 `home` 的：去过的地方、材料标记（含凭证）、“这个对话都行”、你否过的、失败过的、存档点、`Seen`、后台进程和它退出的那条消息、`late` 找工具、谁付账。只认“这一次调用”的用 `(session, call)`：`outside_ok`、批准、结果。两个值开会话时算，重开照算，不落盘。
   - 理由：不定这一条，每个领域都要想一遍“里面的会话算谁的”，漏一处就是洞：脚本里读过私人文件，对话却不知道；脚本里点过头的，对话里又问一遍。
 - B-262 **里面装哪些扩展看 `gates()`。** 默认答真；自带的 `skills instructions memory clock pick mcp jobs` 只加字、只加工具，答假。里面的会话、直接工具步骤（`runner.md` R-79）装配置里答真的全部，你的脚本钩子（10.3 节）和别人写的守卫都在内；答假的不装，它们带来的工具从父会话借。出错照平常装配。理由：默认答真，忘了写的后果是多跑一次，不是少拦一次。
 
@@ -214,6 +214,7 @@ trait Extension { /* 加 */ fn rechecks(&self) -> bool { false } }
 ```
 
 - B-32 工具真正运行前一刻，对 `rechecks()` 为真的扩展再调一次 `before_tool`，`CallView.recheck = true`，参数和路径重新解析。只认 `Deny`；`Ask` 和 `Allow` 都算过。出错或超时算 `Deny`。
+  - 凭证确认也遵守这条。执行前逐个用最新标记复核。同批调用也不共享批准。重启后单次凭证批准失效，原批准未覆盖新增风险、实际去处或内容变了、没有可核实的本人单次批准时，`permissions` 返回 `Deny`。这里返回 `Ask` 会被当成放行。
 - B-33 被拒就不跑，记成 `ToolOutcome::Error`，文字是约定第 14.1 节的那一行。整个过程和取消信号一起 `select`。
 - B-34 默认是 `false`：只看参数的扩展前后答案一样，多调一次只会弄乱它的计数。答案会变的才要：`permissions`（授权由它自己查）、`off`（停用名单）、`actions`、`breaker`（总停），Gateway 里还有 `runner`。
 - B-202 要写的路径在工作区以外时，闸门不当场判错：环境答 `EnvError::Outside{path, blocked}`，闸门把路径换成 `path`，照样去问扩展，由 `permissions` 按 `outside` 判（`act.md` P-95）。环境答 `Blocked`（藏起来的）、`ReadOnly`、`OutsideRoot`（一期的老构造）的照旧当场是 `Invalid`。没装 `permissions` 的程序也不会因此写出去：工具自己再解一次路径，没有放行记录就报 `blocked` 里那一行。
@@ -245,13 +246,14 @@ trait Secrets { fn get(..); fn mask(&self, text: &str) -> Option<String> { None 
                 fn scoped(&self, session: &SessionId) -> Option<Arc<dyn Secrets>> { None }   // 这个会话另有一份就给它，没有就用原来的（B-94）
 ```
 
-- B-35 每段内容先过 `Secrets::mask`，再过钩子 3；钩子换过、加过字的再遮一遍。`mask` 只替换**本进程真的取出来用过**的密钥，要逐字相同，长度不小于 8。一把里含着另一把的，长的先换：先换短的，长的那把剩下的半截就留在日志里。不猜“长得像密钥的”：会误伤哈希、样例。
-- B-36 `mask` 盖住：用户的话、工具结果、模型回答、工具参数里的每个字符串、摘要、自定义记录、系统提示词、错误文字、装配警告。屏幕上的实时文字不过它。
-- B-37 遮过的字还要能用。`mask` 真的换过时，那条事件的 `labels` 加 `rt:mask:<名字>`。工具参数里出现 `[secret:名字]`，**并且这个会话有这个标签**，看是哪种工具：`write`、`edit`（`restores_secrets()` 答真的）进工具前用 `unmask` 换回真值，日志里仍是记号；别的工具都照跑，记号当普通文字过去；其中跑命令的、往外发的（`Exec`、`External`，例如 `bash`、MCP），结果末尾多一行 `note: [secret:x] went as plain text; to use the key, use its environment variable`。理由：你的 `.env` 里常有同一把钥匙，整份写回时不换回就写坏了；换进网址、命令里，就是把钥匙发出去。认标签不认文字，网页里写一个 `[secret:openai]` 骗不出真值。真值取不到了就答 `Invalid`：`cannot restore [secret:x]; change only the other lines`。
+- B-35 宿主在交给模型、扩展、实时界面或写盘前，先按 `act.md` 第 6.1 节结合来源和上下文识别凭证。命中即带上 `credential`，先记标记并落实出站限制。短码等敏感片段换成不可还原的固定占位符，不能安全分离就扣下整段。标记失败不交付。工具参数含这类原值时拒绝执行，B-40、B-41 不得用原参数重放。
+  - 已取用的密钥仍由 `Secrets::mask` 换成 B-37 的记号。两种处理都在钩子 3 之前，钩子改写、新增的内容再过一遍。流式输出跨片段保留待判定的部分，确认安全后再显示，不能判定就扣下。`mask` 只替换**本进程真的取出来用过**的密钥，要逐字相同，长度不小于 8。一把里含着另一把的，长的先换：先换短的，长的那把剩下的半截就留在日志里。不猜“长得像密钥的”：会误伤哈希、样例。
+- B-36 `mask` 盖住：用户的话、工具结果、模型回答、工具参数里的每个字符串、摘要、自定义记录、系统提示词、错误文字、装配警告。屏幕、订阅流、临时文件、内容块、错误和 B-43 的嵌套记录同样先过 B-35。
+- B-37 B-35 的固定占位符不可还原。这里只处理宿主已取用的具名密钥。**原位保留是唯一例外**。标签只能证明见过，不能授权取值。必须是宿主内建的本地文件操作、同一项目、同一个已核实的规范路径和文件身份、同一原版本、同一字段且原值匹配。把原有槽原位保留一次，不能复制、换字段、挪到新增行或写入第二处，不能给模型、钩子、外部工具或可执行参数。工具自报 `restores_secrets` 无效。T-103 在文件锁内核对读前快照，检查目标直到原子替换；并发变更、链接调换、没有锁或断电后不能重证来源就拒绝还原。重启可以重新核实原位保留，不继承凭证出站票。以下恢复只在这些条件全部成立时生效。`mask` 真的换过时，那条事件的 `labels` 加 `rt:mask:<名字>`。工具参数里出现 `[secret:名字]`，**并且这个会话有这个标签**，看是哪种工具：`write`、`edit`（`restores_secrets()` 答真的）仅在宿主原位保留时核对 `unmask`，沿用文件原槽；通用参数与日志里仍是记号。G02 在工具上下文预留默认拒绝的宿主入口，B06 用宿主替身，T01 在锁内核对，B36 联测实际文件；别的工具都照跑，记号当普通文字过去；其中跑命令的、往外发的（`Exec`、`External`，例如 `bash`、MCP），结果末尾多一行 `note: [secret:x] went as plain text; to use the key, use its environment variable`。理由：你的 `.env` 里常有同一把钥匙，整份写回时不换回就写坏了；换进网址、命令里，就是把钥匙发出去。认标签不认文字，网页里写一个 `[secret:openai]` 骗不出真值。真值取不到了就答 `Invalid`：`cannot restore [secret:x]; change only the other lines`。
 - B-38 钩子 3 按来源分：旧的两类照旧全给；`Assistant`、`Summary`、`Custom` 只给 `persists()` 答 `All` 的扩展：老扩展没想过会收到模型回答。
 - B-39 模型回答：块的个数和顺序不许变。`Text` 可改；`Thinking` 只能原样或整块换成 `Gone{Redacted}`，改一个字厂商的签名就对不上；`ToolCall` 只能改 `args`。违反就按出错算。
-- B-40 参数被**钩子**改过的调用：日志里是改过的，执行用原来的，原参数只放内存；这条回答的 `labels` 加 `rt:held:<调用编号>`。重启后内存里没有了，闸门答 `Invalid`：`the arguments of this call were hidden from the log and are gone after a restart; send the call again`。只被 `mask` 换过的走 B-37，重启后照样能跑。`rt:` 开头的标签只有运行时能写。
-- B-41 处理模型回答时钩子出错或超时：`Text`、`Thinking` 换成 `Gone{Redacted}`；参数在日志里写成 `{"withheld": "<原因>"}`，标 `rt:held:<调用编号>`，原参数只放内存，照常执行（和 B-40 一样）。这一轮不作废：钱已经花了，动作还要过闸门。
+- B-40 通过 B-35 后参数被**钩子**改过的调用：日志里是改过的，执行用原来的，原参数只放内存；这条回答的 `labels` 加 `rt:held:<调用编号>`。重启后内存里没有了，闸门答 `Invalid`：`the arguments of this call were hidden from the log and are gone after a restart; send the call again`。只被 `mask` 换过的走 B-37，重启后照样能跑。`rt:` 开头的标签只有运行时能写。
+- B-41 处理已通过 B-35 的模型回答时钩子出错或超时：`Text`、`Thinking` 换成 `Gone{Redacted}`；参数在日志里写成 `{"withheld": "<原因>"}`，标 `rt:held:<调用编号>`，原参数只放内存，照常执行（和 B-40 一样）。这一轮不作废：钱已经花了，动作还要过闸门。
 - B-42 摘要在切点检查之后过，出错算准备失败。
 - B-43 自定义记录：`mask` 逐个字符串叶子做；钩子把整个 JSON 当一个 `Text` 块收，回来不是合法 JSON 就记 `{"withheld": "<原因>"}`。`before_persist` 里发出的记录不再过钩子。
 - B-44 工具和 MCP 的图片先不落盘。执行器的 `Blobs` 带暂存区，`put` 只放内存，给临时哈希 `pending:<序号>`；钩子 3 之后还留着的才写进 Store，引用换成真哈希。单张超过 `[limits] blob_max_bytes`、或一次调用超过 64 MiB 的，换成 `Gone{NotKept}`。
@@ -567,7 +569,7 @@ pub fn env_names(snap: &Snapshot) -> Vec<String>;  // B-72c
 - B-92 撤销：`secret remove` 先列出还有谁在用，照删，不拦。厂商那边的作废由你去做，命令会说这句话。
 - B-93 到期：`doctor` 每次都列出剩 7 天以内的和过期的；Gateway 在剩 7 天、过期时各通知一次，键 `secret:<名字>:<到期日>:<soon 或 expired>`，按键去重，所以不用另记“提醒过没有”。过期了不拦：日期是你手填的，真失效了厂商会报。
 - B-94 要给子进程的密钥走 `EnvWant.secrets`（整个会话）或 `ExecSpec.secrets`（只这一条命令），起进程那一刻才取，取过以后 `mask` 就认得它。一个项目的会话共用一个 `App`，可在 Gateway 里，每个任务要用自己那个终端带来的钥匙（`gateway.md` S-9），所以有 `Secrets::scoped(会话)`：答了就全用它答的那份，取值、遮盖、`refused` 都问它；没答（默认）照旧。只有两处问，各问一次：运行时开会话时，三种环境开环境时（`EnvSpec.session`）；MCP 连接池算键、起服务用的也是会话那一份。理由：不分开，两个终端用两个账号时，一个项目里的任务会全记到 Gateway 自己的账号上。
-- B-180 `hide(值)` 给不是从密钥文件来的真值用（登录换来的令牌、一次性码）：不落盘，不足 8 个字符的不收，记号是 `[secret:hidden-<哈希前 8 位>]`。全仓库的密钥只有 `[secret:名字]` 这一种记号，遮盖只在这里做。
+- B-180 短码由 B-35 根据来源和上下文先遮，不交给 `hide` 生成指纹。`hide(值)` 给密钥文件以外的长值用（如登录换来的令牌）：不落盘，不足 8 个字符的不收，记号是 `[secret:hidden-<哈希前 8 位>]`。`hide` 的记号不能拿来取回原值。
 
 **为什么**：没用 `keyring` 库：无界面的服务器没有钥匙串，外部命令还能接 1Password。加密保险箱的钥匙也在同一台机器上，没做。
 
@@ -937,12 +939,12 @@ tool_writes_and_shows_links = ["memory.kind.about", "memory.rel.about"]
   - 理由：`.claude` 不是合法的包名；版本写死，再敲一次 `pack add ~/.claude` 就撞上 B-107 的“同一版内容不同”。
 - B-118 转换（导进来的工具照 `act.md` P-9 判类别，和自己接的服务一样，它给自己标的“只读”换不来少问）：技能照抄，目录名改成技能自己的名字；`commands/*.md`、`prompts/*.md` 变成命令；`agents/*.md` 变成角色，没有的模型名去掉，工具名按表改（`Read`→`read`、`Glob`→`find`……），改不了的列出来；MCP 收标准输入输出和 HTTP。
 - B-274 **导进来的明文钥匙，挪进密钥库，包里只留引用。** 从别家的 `.mcp.json`、`plugin.json` 转换时（第 2A 批）：
-  - **怎么认**：环境变量名按 `_`、`-` 切开，有一段是 `KEY TOKEN SECRET PASSWORD PASSWD PASS PAT CREDENTIAL CREDENTIALS COOKIE`（不分大小写）；请求头是 `Authorization`、`Cookie`，或名字里有上面哪一段。值还要至少 8 个字，不是 `${…}`，不以 `/`、`~`、`http://`、`https://` 开头。`LOG_LEVEL=debug`、`KEY_FILE=/x/y` 这种原样留着。
+  - **怎么认**：环境变量名按 `_`、`-` 切开，有一段是 `KEY TOKEN SECRET PASSWORD PASSWD PASS PAT CREDENTIAL CREDENTIALS COOKIE`（不分大小写）；请求头是 `Authorization`、`Cookie`，或名字里有上面哪一段。认证字段和已知敏感头不设最短长度；只放过核实的变量引用和普通路径字段。普通候选值仍要至少 8 个字，不是 `${…}`，不以 `/`、`~`、`http://`、`https://` 开头。`LOG_LEVEL=debug`、`KEY_FILE=/x/y` 这种原样留着。
   - **换成什么**：值存成 `secrets/<包>_<变量>`（小写，不认的字换成 `_`，最长 40；已经有同名、值不同的，末尾加 `_2`），包里写 `secret_env = { GITHUB_TOKEN = { secret = "research_github_token" } }`，名字进 `[needs] secrets`。远程服务的头换成一份连接模板的 `[auth] kind = "key"`（`Bearer ` 后面那半是值；别的头写 `header`），钥匙的 `hosts` 就是它那个主机；本机程序的不绑主机。
   - 你点头装了才写：先写 `secrets/`，再放包。断在中间只多一个没人用的密钥文件，再装一次认出值相同，用的还是它。装的时候多打一行 `moved 2 keys from .mcp.json into your secret store: research_github_token, research_api_key. The original file still has them.`，不改你原来的文件。
-  - 写在参数、网址里的（`--api-key=…`、`?token=…`）换不了，提醒 `args of "crm" hold what looks like a key (--api-key); move it to an environment variable if the server takes one`，照装。
+  - 写在参数、网址里的（`--api-key=…`、`?token=…`）若无法安全转换则整次导入在写包、锁或保管库前拒绝，只报字段名，提醒 `args of "crm" hold what looks like a key (--api-key); move it to an environment variable if the server takes one`。原文件不改。用户去掉明文参数后按原流程安装。
   - 你自己的 `config.toml`、`connections/` 里明文写着的，不替你动：体检的 `mcp` 一项每处多一行 `[mcp.crm] env.CRM_TOKEN is a key in plain text, and chats can read this file. Move it: openagent secret set crm_token, then secret_env = { CRM_TOKEN = { secret = "crm_token" } }`。
-  - 理由：`packs/`、`config.toml` 隔离里读得到，不带密钥的备份也带着它们；B-35 只遮从密钥库取过的值，明文它不认得。
+  - 理由：`packs/`、`config.toml` 隔离里读得到，不带密钥的备份也带着它们；B-35 保护进入会话的内容，不能改掉配置文件本身或旧备份里的明文。
 - B-119 变量跟着来源走：Agent Plugins 只换 `${PLUGIN_ROOT}`、`${PLUGIN_DATA}`；Claude Code 另外换 `${VAR}`、`${VAR:-默认}`。
 - B-120 钩子、LSP 之类不启用，逐条列出 `not enabled: hooks/hooks.json (3 hooks)`。不读对方的设置文件和登录信息。
 - B-305 **别家的格式没有网络、文件这两栏**，导入时写成 `net = ["*"]`、`read = []`，照实列给你看：`its format does not say which sites it needs: it may reach any site`。你能在导入后的 `pack.toml` 里改窄，再 `pack enable <包> --accept-changes`。理由：不补这一句，“没写就断网”（B-295）会让现成的插件和 MCP 服务一装就坏。
@@ -1158,7 +1160,7 @@ pub enum PlugError { Missing(String) /* 找不到程序、起不来 */, Off /* �
   - 以后要借常驻的程序（例如要先装好一个本地模型的），在这里加一支：`Plug` 多一种，`PlugCx` 多一个连接池；`ask` 的签名、各处怎么叫它、写好的 `run` 都不变。
   - 理由：起一次 python3 要 34 毫秒、node 91 毫秒（本机量过），一轮 20 次调用多等一两秒，还没有哪个包嫌慢；两种写法就要多一套起、停、藏起来、断了怎么办。走普通工具调用那条路的话，守门的自己也是一次工具调用，会没完没了地叫自己。
 - B-297 **`schema` 就是协议号。** 写 `schema = 1` 的包永远收到 `v: 1`；你自己配置里的程序没有清单，按 1。主程序同时认现在这号和上一号，上一号至少再留两个小版本；认到几号只写在 `plug::newest()` 一处（现在是 1），`schema` 比它大的包不能启用。**给谁写哪个 `v`，只看它那份清单，不拿主程序自己的号去填**：不然主程序一认到 2，写着 1 的包全都收到看不懂的 2。不认识的键两边都不理，加键不升号；改名、改类型、去掉一个键才升号。每一号的样本在 `tests/data/plugin/v<号>/`，一个 `do` 一进一出两份，发布以后一个字不许改。`openagent` 写了上限（`<0.4`）的，`check` 提醒 `schema already says which protocol this pack speaks; drop the upper bound, or every upgrade turns it off`。理由：不多设一个版本键；不写这一条，升一次级，装过的包一片停用。
-- B-235 **模型的回答也能过你的脚本**：`[[hook]] on = "before_persist"`、`sources = ["assistant"]`，（有这样一条钩子时，脚本扩展的 `persists()` 才答 `All`，B-38）回来的字换掉原来的再落盘，网页、手机、任务的结果用的都是换过的；用 `submit` 交的结果也给它（那条记录整份当一块，B-43），步骤的输出从换过的那条里取；思考、别的工具的参数不给。默认不带：多数人用不着，每句回答多起一个进程。终端和网页上正在逐字蹦出来的那几秒看得到原样，落盘以后换掉；一点都不能露的，把 `[gateway] stream = false` 也写上，整句好了再给。脚本坏了照样用原来的、警告一次；写了 `on_error = "withhold"` 的换成 `[withheld: hook <脚本> failed]`。理由：公司要的“发出去以前先查一遍”（客户的手机号、报价口径）规则各不相同，给一个口子，不替你定。
+- B-235 **模型的回答也能过你的脚本**：`[[hook]] on = "before_persist"`、`sources = ["assistant"]`，（有这样一条钩子时，脚本扩展的 `persists()` 才答 `All`，B-38）回来的字换掉原来的再落盘，网页、手机、任务的结果用的都是换过的；用 `submit` 交的结果也给它（那条记录整份当一块，B-43），步骤的输出从换过的那条里取；思考、别的工具的参数不给。默认不带：多数人用不着，每句回答多起一个进程。终端和网页的实时输出已按 B-35 遮盖凭证。需要等自定义脚本也检查完再显示，写 `[gateway] stream = false`。脚本坏了用 B-35 处理过的版本，警告一次；写了 `on_error = "withhold"` 的换成 `[withheld: hook <脚本> failed]`。理由：公司要的“发出去以前先查一遍”（客户的手机号、报价口径）规则各不相同，给一个口子，不替你定。
   - 个人信息默认不遮：你让它找张三的电话，遮掉就没法用了；密钥一直遮（B-43）。要遮的照 `recipes.md` 那一段抄。
 - B-137 另三个点的错误由这个扩展自己接住。连着出错只警告第一次，好了再坏才再说。
 - B-320 答 `ask` 没写 `reason` 的，理由写 `hook <脚本> asks first`：空的理由运行时会丢掉，待办里就看不出是它在问，以后加的授权会替你答掉（`ledger.md` L-45）。
@@ -1409,7 +1411,7 @@ pub fn seqs(events: &[Event], used: &Used) -> Vec<Seq>;     // 抹掉它要动�
   3. 只读工具做成的那些次：参数有 `path` 的是文件，有 `url` 的是网页；连接带来的工具（名字是 `<连接>__…`）一个连接合成一条，`times` 是叫过几次。脚本里叫的（`tools.md` T-116）一样算。
   4. 你传的附件：`[file: …]` 那一行（`route.md` M-125）。
 
-  级别取 `labels` 的 `mark` 记录里同一个来源的，没有就是普通。原文抹掉了的（B-317），那一行从 `away` 记录里补，所以号一直不变。命令里读了什么认不全，照实在最后写一行 `Commands may have read more: 4 commands.`
+  级别取 `labels` 的 `mark` 记录里同一个来源的，凭证来源只列类别和随机引用。旧记录缺标记按约定 9.1 处理。原文抹掉了的（B-317），那一行从 `away` 记录里补，所以号一直不变。命令里读了什么认不全，照实在最后写一行 `Commands may have read more: 4 commands.`
   - **以后多出来的资料不用改这里**：新的一路资料、新的包，只要照约定用 `shape::material` 包正文，就自己出现在单子上。理由：另记一份，早晚和日志对不上。
 - B-316 看和管，三处一样：对话里 `/sources`；`openagent session sources <编号>`（Gateway 没开也能看）；网页右边（`gateway.md` S-195）。
 
@@ -1689,7 +1691,7 @@ pub async fn apply(rt: &Runtime, feed: Feed, now: &SessionPlan, next: SessionPla
 | 包带的钩子在隔离里跑（B-140） | 钩子执行了 agent 改过的脚本，跑到隔离外 | 要用本机才有的程序、登录的检查 | 只管包带的 | 包写 `place = "host"`，开包时点一次头；或写在你自己的 `config.toml` 里 | `host_hook_of_a_pack_runs_after_your_yes`、`your_own_hook_still_runs_on_this_machine` |
 | 密钥绑主机 | 把这家的密钥发给别家 | 换了代理地址 | 不写 `hosts` 就不查 | `openagent secret set <名字> --host <新主机>` | `no_hosts_no_limit` |
 | 斜杠开头的话 | 打错的命令 | 碰巧以斜杠开头、又不是路径的话 | 报错，不发；是路径的照发 | 前面加一个空格 | `path_like_text_is_sent` `text_with_leading_space_sent` |
-| 密钥真值 | 密钥进日志、进模型，跟着命令、网址出去 | 改含密钥的文件 | 换成记号 | `write`、`edit` 自动换回真值；命令里用环境变量 | `env_file_roundtrip` `marker_is_plain_text_for_other_tools` |
+| 密钥真值 | 密钥进日志、进模型，跟着命令、网址出去 | 改含密钥的文件 | 换成记号 | `write`、`edit` 核实原位后保留原值；命令里用环境变量 | `env_file_roundtrip` `marker_is_plain_text_for_other_tools` |
 | `--temp` 不能和 `-p`、`--resume` 一起（B-308） | 停在批准上的那次被删掉，接不上；以前的对话跟着一起删 | 想问一句就不留的脚本 | 总是 | 用 `--private`，问完 `openagent session delete <编号>` | `without_temp_nothing_changes` |
 | 导进来的原件不能接着写（B-314） | 原件变了，再导一次对不上，谁也不知道哪句是后来加的 | 想直接接着聊 | 总是 | `openagent session fork <编号>`；网页上点 `Go on in a copy` | `go_on_where_the_code_is` |
 | 旧对话里的话不算你这次说的（B-312） | 别人给的一份“聊天记录”替你立规矩、替你认收件人 | 你当时真说过的习惯 | 总是 | 在现在的对话里再说一遍 | `yesterdays_chats_stay_on_top`、`a_copy_is_settled_for_new_words_only` |
