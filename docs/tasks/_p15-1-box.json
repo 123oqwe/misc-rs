@@ -1437,7 +1437,7 @@
     {"name": "proxy_denied_line", "kind": "ok", "rule": ["E-63"],
      "given": "名单 `crates.io`",
      "when": "连 `evil.test:443` 两次、`b.test:8443` 一次，取两次 `take_denied()`",
-     "then": "第一次取到两项（同一个主机和端口只算一次），做成的文字分别是 `blocked: connect evil.test:443 | rule: network list | to allow: run it again with \"hosts\": [\"evil.test\"]` 和 `blocked: connect b.test:8443 | rule: network list | to allow: run it again with \"hosts\": [\"b.test:8443\"]`；第二次取是空的"},
+     "then": "第一次取到两项（同一个主机和端口只算一次），做成的文字分别是 `blocked: connect evil.test:443 | rule: network list | to allow: run it again with \"hosts\": [\"evil.test\"]` 和 `blocked: connect b.test:8443 | rule: network list | to allow: run it again with \"hosts\": [\"b.test:8443\"]`；第二次取是空的。另给 E-151 默认拒绝的字面元数据地址，名单拒绝行末为 `metadata address restricted`，不能给加 hosts 就可达的提示。普通域名的两条原样保留"},
     {"name": "proxy_sni_mismatch_closed", "kind": "err", "rule": ["E-62"],
      "given": "名单 `ok.test`；连上以后第一个包里的主机名写 `evil.test`；另一次根本没写主机名",
      "when": "`CONNECT ok.test:443` 之后各发一次",

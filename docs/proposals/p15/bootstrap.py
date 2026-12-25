@@ -199,7 +199,7 @@ SP_LIMITS = {
     'UX01.hot': 200, 'UX01.cold': 500, 'UX01.web.hot': 800, 'UX01.web.cold': 1500,
     'UX02': 800, 'UX03': 2000, 'UX04.two': 1100, 'UX04.two.delta': 300,
     'UX04.full': 1500, 'UX04.full.delta': 700, 'UX05': 1200, 'UX05.delta': 400,
-    'UX06.hot': 1300, 'UX06.hot.delta': 500, 'UX06.cold': 4300, 'UX06.cold.delta': 3500,
+    'UX06.off': 800, 'UX06.hot': 1300, 'UX06.hot.delta': 500, 'UX06.cold': 4300, 'UX06.cold.delta': 3500,
     'UX07': 20, 'UX08.a': 800, 'UX08.week': 800, 'UX08.day': 800, 'UX08.delta': 100,
     'CA01.delta': 1500, 'CA02': 3000, 'CA02.delta': 3000,
     'CA03.1': 2000, 'CA03.4': 4000, 'CA03.8': 6000, 'CA03.20': 12000,
@@ -276,6 +276,114 @@ def trace_examples():
         raise ValueError(f'{name} 错例未检出')
 
 
+# 《04》13.4.7 的独立预期。不能从被测运行的实收文件枚举应交项。
+JOB_CASES = {
+    'J01': 'P15-X34/steer_and_queue_in_a_real_terminal',
+    'J02': 'P15-X01/process_tree_is_clean_after_kill',
+    'J03': 'P15-X04/engine_dies_midway_then_goes_on',
+    'J04': 'P15-X07/browser_dies_midway_is_not_repeated',
+    'J05': 'P15-X35/a_connected_service_lives_in_the_box_and_leaves_nothing',
+    'J06': 'P15-X41/script_calls_go_through_every_gate',
+    'J07': 'P15-X44/chat_big_ask_becomes_one_planned_task',
+    'J08': 'P15-X44/a_helper_ends_and_the_parent_hears_once',
+    'J09': 'P15-X43/folder_of_thirty_contracts_one_step_each',
+    'J10': 'P15-X49/two_bought_companies_change_the_plan',
+    'J11': 'P15-X43/forty_quotes_two_letters',
+    'J12': 'P15-X10/a8_parent_and_two_children_come_back',
+    'J13': 'P15-X45/broken_flow_is_saved_and_later_published',
+    'J14': 'P15-X16/overload_queues_with_reasons',
+    'J15': 'P15-X50/gateway_chat_steers_the_same_way',
+    'J16': 'P15-D14/one_agent_or_a_team_on_the_same_money',
+}
+JOBS = {
+    '1': ('SP01', 'OS01', 'OS04'),
+    '2A': ('OS02', 'OS03', 'DW06'),
+    '2B': ('RT01 RT02 RT03 CA05', 'RT04 DW01 DW02', 'DW04 DW05', 'DW03 DW07',
+           'DW06', 'CA01 CA02 CA03 CA04 CA05 CA06 CA07 CA08'),
+    '3': ('DW08', 'OS05 OS06'),
+    '4': ('LD01',),
+    'A': ('EQ01',),
+    'B': (),
+}
+
+
+def roster(stage):
+    if stage not in JOBS:
+        raise ValueError(stage)
+    items = {}
+    for first, groups in JOBS.items():
+        for group in groups:
+            items[f'J{len(items)+1:02}'] = (first, group)
+        if first == stage:
+            return items
+
+
+def judge_receipts(stage, binding, rows, paid):
+    """仅演示已核实的单组输入如何对账。真实门另验原始记录、来源、授权和适用条件。"""
+    due = roster(stage)
+    wanted = {tag+'/'+k for tag, (_, req) in due.items() for k in req.split()}
+    if 'J14' in due:
+        wanted.add('J14/UX04')
+    if (not isinstance(binding, tuple) or len(binding) != 4 or
+            any(type(x) is not str or not x.strip() for x in binding) or type(paid) is not bool):
+        raise ValueError('缺少候选、包标记、夹具版本、运行标识或授权依据')
+    seen, errors = set(), set()
+    for name, actual, status in rows:
+        expected = 'disclosed' if name == 'J16/EQ01' and not paid else 'pass'
+        if name in seen or actual != binding or status != expected:
+            errors.add(name)
+        seen.add(name)
+    return errors | (wanted ^ seen)
+
+
+def contract_errors(spec):
+    """独立核毫秒阈值及对应表述。删项不能同时消掉边界测试。"""
+    limits = {
+        'UX01': ('热 200、冷 500', '网页热 800、冷 1500'),
+        'UX02': ('到首字 800',),
+        'UX03': ('前台 2000', '并行图亦 2000', '仍限 2000'),
+        'UX04': ('首字 ≤1100 且配对增量 ≤300', '满载 ≤1500 且增量 ≤700'),
+        'UX05': ('首字 ≤1200', '多 ≤400'),
+        'UX06': ('对照仍限 800', '暖增量 ≤500、冷增量 ≤3500', '绝对值各 ≤1300、4300'),
+        'UX07': ('P95 ≤20',),
+        'UX08': ('P95 ≤800', '首、末两日各 ≤800', '末减首的 P95 ≤100'),
+        'CA01': ('增量 P95 ≤1500 ms',),
+        'CA02': ('可派活 ≤3000 ms', '增量 P95 ≤3000 ms'),
+        'CA03': ('各 ≤2、4、6、12 秒', '各增 ≤128、256、384、768 MiB'),
+    }
+    errors = []
+    for key, parts in limits.items():
+        rows = [s for s in spec.splitlines() if s.startswith(('| **'+key+'** ', '| '+key+' ')) and
+                (s.startswith('| **') or s.count('|') == 3)]
+        if len(rows) != 1 or any(not re.search(re.escape(x)+r'(?![\d.])', rows[0]) for x in parts):
+            errors.append(key+' 固定线与表述不符')
+    # 独立取文档固定线，按键名比对。CA03 由秒转毫秒。
+    expected = {}
+    order = {'UX01': 'hot cold web.hot web.cold', 'UX04': 'two two.delta full full.delta',
+             'UX06': 'off hot.delta cold.delta hot cold', 'UX08': 'a week day delta',
+             'CA03': '1 4 8 20'}
+    for key, parts in limits.items():
+        values = [int(x) for x in re.findall(r'\d+', ' '.join(parts).replace('P95', ''))]
+        if key == 'UX08':
+            values.insert(1, values[1])
+        if key == 'CA03':
+            values = [v*1000 for v in values[:4]]
+        if key in order:
+            for suffix, v in zip(order[key].split(), values, strict=True):
+                expected[key+'.'+suffix] = v
+        else:
+            expected[key] = values[0]
+            if key in ('UX05','CA02'):
+                expected[key+'.delta'] = values[1]
+            if key == 'CA01':
+                expected[key+'.delta'] = expected.pop(key)
+    return errors + [k+' 判卷上限' for k in sorted(set(expected) | set(SP_LIMITS))
+                     if k not in expected or type(SP_LIMITS.get(k)) is not int or SP_LIMITS[k] != expected[k]]
+
+
+
+
+
 def dynamic(cards, outer):
     """第 1 份可单独查。只有齐套时才把两层试验与施工单、挑战和批末凭据串起来。"""
     spec = (D / '04-testing.md').read_text(encoding='utf-8')
@@ -307,6 +415,13 @@ def dynamic(cards, outer):
     due = [r for r in rows if len(r)==6 and r[0]!='批验']
     if [r[0] for r in due] != [f'J{i:02}' for i in range(1,17)]:
         errors.append('批验应为 J01 至 J16 各一份')
+    errors.extend(contract_errors(spec))
+    frozen = roster('B')
+    gate_assertion = cases.get('P1-X56/nine_steps_or_no_tag', {}).get('then', '')
+    if (not all(k in gate_assertion for k in ('J01 至 J16', '漏 CA07', 'J14 漏满载', 'J16 无授权')) or
+            not any('nine_steps_or_no_tag' in s['green'] and 'J01 至 J16' in s['do']
+                    for s in cards.get('P1-X56', {}).get('how', {}).get('steps', []))):
+        errors.append('P1-X56 未核批验')
     for tag, stage, ref, requires, goal, fault in due:
         key = ref.split('/')[0]
         base = jobs.get(ref, {})
@@ -315,10 +430,15 @@ def dynamic(cards, outer):
         if tag == 'J06':
             # 只看 2A 的脚本出值和 Direct 读值，R33 在 J11 才到期。
             providers = [k for k in providers if k != 'P15-R33']
-        if (stage not in phases or base.get('stage') != expected or not providers or not set(requires.split()) <= tags
+        author = cards.get(key, {}).get('how', {}).get('steps', [])
+        instruction = '按《04》13.4.7 另交 '+tag+'，单独判'
+        if (frozen.get(tag) != (stage, requires) or JOB_CASES.get(tag) != ref or
+                sum(ref.partition('/')[2] in s['green'] and instruction in s['do'] for s in author) != 1 or
+                stage not in phases or base.get('stage') != expected or not providers or not set(requires.split()) <= tags
                 or any(k not in cards or cards[k].get('optional') or
                        STAGES.index(cards[k]['stage']) > STAGES.index(expected) for k in providers)
-                or not any(all(v and v in x['how'] for v in (requires, goal, fault)) for x in challenge(key, tag, 'batch'))):
+                or not any(all(v and v in x['how'] for v in
+                            (requires, goal, fault, "原例 "+ref.partition('/')[2]+"。")) for x in challenge(key, tag, 'batch'))):
             errors.append((tag, stage, ref))
     for phase, gate in zip(phases, ('X06','X09','X13','X17','X21','X24','X25')):
         key = 'P15-'+gate

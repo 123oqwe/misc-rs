@@ -614,7 +614,7 @@ struct Fix { ops: Option<Vec<Op>> /* 空：NewWay 是没办法，Replan 是不�
 - M-154 `Before` 里要告诉新的一次尝试，上一次已经往外做过什么：在 `attempts` 里查同一步上一次的会话和工作目录，调 `save::outside_of(act, root, session)`（`act.md` P-108，最多 10 条），用 `; ` 接成一句：`The earlier try already ran these outside commands: …. Check before doing them again.`。空的不写。只告诉，不拦。理由：命令行大多不进外部动作账本，新会话很可能再推、再发一遍。
 - M-99 上限是 3.3 节的数和窗口两成里小的。裁掉的进 `left_out`，末尾写 `Not included: 3 notes, 1 file. Ask for them with \`read\` or \`lookup\`.`。不能裁的自己就超了：原话存成文件，放开头 2000 token 加路径。
 - M-100 子任务不带父会话的历史，只带这一份。`agent` 工具带 `chat = true` 时（`team.md` A-8），导出的那个文件在 `Inputs` 里列一行名字、大小、路径，多小都不把内容直接放进开头，要看的自己 `read`。技能只给名字。
-- M-101 接着旧会话做之前核 `parts`：授权收回了、材料删了 → 不接旧会话，带新材料包开新的。开工时 `Brief.parts` 记进 `attempts.plan` 的 `parts`；`drive/admit.rs` 见到 `same` 的 `Start`，照现在再拼一份，问 `brief::stale(had: &[Part], now: &Brief) -> bool`：上次有的哪一份，现在不在 `parts`、也不在 `left_out` 里，就是真。
+- M-101 接着旧会话做之前核 `parts`：授权收回了、材料删了 → 不接旧会话，带新材料包开新的。开工时 `Brief.parts` 记进 `attempts.plan` 的 `parts`；`drive/admit.rs` 见到 `same` 的 `Start`，照现在再拼一份，问 `brief::stale(had: &[Part], now: &Brief) -> bool`：按来源、编号和版本逐项核对。旧材料不在新 `parts` 里，只有因 M-99 裁剪且仍通过 M-98 的 `left_out` 项才算仍可用。`admit.rs` 对落在 `left_out` 里的旧材料复查授权、标签、删除状态和文件真实路径，失效或无法确认就换会话。单纯超出窗口不换会话。
 
 ### 9.2 来源分层 {#route-9-2}
 

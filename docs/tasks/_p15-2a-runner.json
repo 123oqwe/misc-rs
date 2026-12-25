@@ -59,7 +59,7 @@
     {"name": "tool_step_can_be_a_script_tool", "kind": "ok", "rule": ["R-79"],
      "given": "一条流程，一步是 `tool = \"weekly_prices\"`，它的 `uses` 是 `fetch`、`doc_make`；流程的工具单里没有写 `fetch`",
      "when": "跑",
-     "then": "步骤做成，模型请求 0 次；会话的装配记录里 `fetch` 标着只给 `weekly_prices` 用。DW06 另用一个声明了 uses 的脚本工具依输入产生两张小图，首个节点分别叫 keep 和 inspect。Direct 读回各自的 nodes 数组；给展示文字加说明再折日志，结果不变，不调用模型、也不在脚本里开工。"},
+     "then": "步骤做成，模型请求 0 次；会话的装配记录里 `fetch` 标着只给 `weekly_prices` 用。DW06 另用一个声明了 uses 的脚本工具依输入产生两张小图，首个节点分别叫 keep 和 inspect。Direct 读回各自的 nodes 数组；给展示文字加说明再折日志，结果不变，不调用模型、也不在脚本里开工。另在同一会话先留一条 output 但该调用以 Unknown 收尾，随后另一调用成功。混入旧调用号或不同 owner 的记录，均不能顶替本次末值。"},
     {"name": "hook_and_guard_run_in_a_tool_step", "kind": "err", "rule": ["R-79", "B-262"], "expect": "pass",
      "given": "配置里有你写的钩子脚本（看到 `prod` 就拒）、一个别人写的守卫、`skills`；一步是 `tool = \"bash\"`、命令 `ls prod`",
      "when": "跑",

@@ -666,7 +666,7 @@ impl Proxy { pub async fn start(net: watch::Receiver<Net>, own_ports: Vec<u16> /
 - E-60 名单一项的写法：`crates.io`（只这一个）、`*.crates.io`（它的下级，不含它自己）、`example.com:8443`（指定端口）。不写端口就是 443。全小写，去掉末尾的点，按点分段比。空名单等于断网。
 - E-61 代理只收 `CONNECT`。顺序：请求头不超过 16 KiB（超了回 431）、10 秒内收完（没收完回 408）→ 查口令，不对回 407 → 对名单 → 解析域名 → 每个地址过第 16 节的地址表，云元数据（照 E-151）和我们自己的端口拒 → 只连刚解析出的地址，不再解析第二次（连不上回 502）→ 回 200。每个会话最多 256 条连接，多的排队。
 - E-62 连上后看第一个包：是 TLS 就取里面的主机名，和 `CONNECT` 写的不同就断开；没带主机名的，`CONNECT` 写的是 IP、或名单里明写了端口的才放；不是 TLS，也只有名单里明写了端口的才放。不拆开加密内容。
-- E-63 名单外的、明文 `http://` 的，代理回 403。命令跑完，环境在输出末尾加一行（明文的办法写 `use https`） `blocked: connect <host>:<port> | rule: network list | to allow: run it again with "hosts": ["<host>"]`（端口不是 443 就写 `"<host>:<port>"`，照着做就能连上）。`bash` 带 `hosts` 再跑，`act` 问一次“新网址”；批了，这一条命令的名单里临时多这几个。
+- E-63 名单外的、明文 `http://` 的，代理回 403。命令跑完，环境在输出末尾加一行（明文的办法写 `use https`） `blocked: connect <host>:<port> | rule: network list | to allow: run it again with "hosts": ["<host>"]`（端口不是 443 就写 `"<host>:<port>"`，只解除名单限制。目标为 E-151 仍拦的字面元数据地址时，保留 `network list` 原因，最后一段改为 `metadata address restricted`，不要承诺加名单就能通。判定不为名单外的名字预查 DNS）。`bash` 带 `hosts` 再跑，`act` 问一次“新网址”；批了，这一条命令的名单里临时多这几个。
 - E-64 本机回环在三种网络下都通。Linux 的名单、断网档每条命令各有一个回环，**连不到另一条命令起的服务**；要连就写在同一条命令里，或者起它时带 `outside: true`，或用容器。`caps().note` 会说。
 - E-65 你的电脑本来就经代理上网（`net::guard::upstream` 给的是 `http://…`，`base.md` B-293）：我们的代理再连它，域名照查，地址由它解析。只有 `socks5://` 时报 `Unavailable`：`the network list needs an http:// upstream proxy; HTTPS_PROXY is socks5`。
 - 传给命令的变量：`HTTP_PROXY HTTPS_PROXY ALL_PROXY` 和小写的三个，`NO_PROXY=localhost,127.0.0.1,::1`，`NODE_USE_ENV_PROXY=1`。

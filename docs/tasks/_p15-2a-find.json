@@ -39,7 +39,7 @@
     {"name": "baseline_changes_need_a_reason", "kind": "err", "rule": ["K-34"],
      "given": "改了 `baseline.json` 里 4 题，`why` 没动；另一份写了 `why`。两份结果均满足绝对线和净变化要求，另留一份写了理由仍有泄露的负例，必须拒绝",
      "when": "`find_eval.py --check --base <旧基线>`",
-     "then": "第一份退出码 1：`the baseline changed; say why in \"why\"`；第二份过"},
+     "then": "第一份退出码 1：`the baseline changed; say why in \"why\"`；第二份过；第三份虽写明理由仍因泄露退出 1，点名违规题，不得用理由豁免"},
     {"name": "changes_elsewhere_are_not_held", "kind": "benign", "rule": ["K-34"],
      "given": "一个 PR 只改了 `crates/agent-gateway/`；另一个改了 `crates/agent-std/src/pick/rank.rs`",
      "when": "CI 那一步的命令：`find_eval.py --check --changed <改到的文件名单>`，`openagent` 是假的、记下被起过几次",

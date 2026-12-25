@@ -5335,7 +5335,7 @@
           "name": "later_cards_are_checked_too",
           "given": "批 1 还没开。两份：批 4 的一张卡 `after` 指向不存在的 `P15-Z99`；同样的错写在存档 `_p2-2026-12.json` 里",
           "when": "跑 `plan.py check`；第一份再跑 `plan.py next --from-git`",
-          "then": "第一份两次都退出码 1，点名这张卡和 `P15-Z99`：没开工的批一样查，认不得的前置不许当成没有。第二份退出码 0：存档不读。JT01 另核《04》13.4.7 内外两层清单。删去未来批一个判据、把到期时间提前到提供者以前、让挑战挂错卡都点名并拒绝。改名前后各查一次。"
+          "then": "第一份两次都退出码 1，点名这张卡和 `P15-Z99`：没开工的批一样查，认不得的前置不许当成没有。第二份退出码 0：存档不读。JT01 另核《04》13.4.7 内外两层清单。删去未来批一个判据、把到期时间提前到提供者以前、让挑战挂错卡都点名并拒绝。改名前后各查一次。核 16 行作者的发卡内容。保留 J11 却改挂同卡另一个原例，或发卡只写 J11 不写目标，各自拒绝。"
         },
         {
           "name": "ordinary_cards_wait_only_where_written",
@@ -5625,7 +5625,7 @@
           "name": "only_main_keeps_the_caches",
           "given": "真仓库的 `suite.yml`、`warm.yml`、`nightly.yml`、`try.yml`；六份坏的：`suite.yml` 的 `rust-cache` 没写 `save-if: false`；`warm.yml` 的 `shared-key` 和 `suite.yml` 的不一样；`warm.yml` 少写了 `CARGO_PROFILE_DEV_DEBUG`（键里算着这类变量，对不上就取不到）；`warm.yml` 多认了 `pull_request`；`suite.yml` 用会存的 `actions/cache` 管 `target/outside/`；`suite.yml` 先取 `target/outside/`、后跑 `rust-cache`",
           "when": "`python3 -I tools/suite.py caches`",
-          "then": "原样的退出码 0：只有 `warm.yml` 存；它只认推到 `main`、又碰了 `Cargo.lock`、各包 `Cargo.toml`、`rust-toolchain.toml`、`.cargo/`、`.github/actions/test-programs/` 的提交，和手动触发，不进 `gate` 的 `needs`。别处一律只取。坏的都退出码 1，点名哪个文件、哪一步"
+          "then": "原样的退出码 0：只有 `warm.yml` 存；它只认推到 `main`、又碰了 `Cargo.lock`、各包 `Cargo.toml`、`rust-toolchain.toml`、`.cargo/`、`.github/actions/test-programs/` 的提交，和手动触发，不进 `gate` 的 `needs`。别处一律只取。坏的都退出码 1，点名哪个文件、哪一步。另核真实 `nightly.yml` 的两处 rust-cache 均有 `save-if: false`，逐处删去或改真时必须拒绝。保留两项作业、动作版本与原有付费条件"
         },
         {
           "name": "case_missing_from_results_fails",
@@ -5868,7 +5868,7 @@
           "name": "a_candidate_gets_its_own_nightly",
           "given": "门卡的候选提交刚定，昨晚那遍是红的。之后三份：候选上那一遍还在跑；跑完是红的，漏网的结论都写完了；绿了。再加一份：又跑完一遍还是红的，结论没比上一遍多",
           "when": "调 `decide`；后三份各调一次",
-          "then": "第一次正好多两个动作：在这个提交上起每晚那份（`nightly.yml`，`ref` 是门卡的分支）和批门那份（`manual.yml` 的 `batch`）；同一份再调不重起。还在跑的不动；红了、结论齐了，再起一遍；绿了才去判门。再加的那份不起，叫值班、报一次警：不然红一遍付一遍钱，没有头。换了新的候选提交，从头来"
+          "then": "第一次正好多两个动作：在这个提交上起每晚那份（`nightly.yml`，`ref` 是门卡的分支）和批门那份（`manual.yml` 的 `batch`）；同一份再调不重起。还在跑的不动；红了、结论齐了，再起一遍；绿了才去判门。再加的那份不起，叫值班、报一次警：不然红一遍付一遍钱，没有头。换了新的候选提交，从头来。另给两个夜间开关都开启的候选分支，仍跑完应跑的免费测试，付费步骤不取钥匙、不发真请求。D09 真程序按主干定时产物独立核验，候选重跑不更新它。"
         },
         {
           "name": "limits_are_seen_coming",
@@ -5979,13 +5979,13 @@
           "name": "one_system_missing_is_named",
           "given": "`target/gate/1/` 三种：没有 macOS 那份；场景 `AT10` 在 Linux 上是 skipped；Windows 那份写的是另一个提交。再加两种：Windows 那份在、提交也对，里面一条都没有；三份都齐都绿，可最近一次每晚那遍是红的，以后还没有全绿过",
           "when": "各跑一遍 `tools/gate.py --stage 1`",
-          "then": "都是退出码 1，依次写 `macos: no result`、`AT10: skipped on linux`、`windows: result is for another commit`。再加的两种也是退出码 1，写 `windows: 0 scenes`、`nightly is red since <提交前 7 位>`：哪一步的结果数出来是 0 条，都当没跑；每晚那遍没修好，不过批门（《04》第 3 节）"
+          "then": "都是退出码 1，依次写 `macos: no result`、`AT10: skipped on linux`、`windows: result is for another commit`。再加的两种也是退出码 1，写 `windows: 0 scenes`、`nightly is red since <提交前 7 位>`：哪一步的结果数出来是 0 条，都当没跑；每晚那遍没修好，不过批门（《04》第 3 节）。再用 test_checks.py 查真实 nightly.yml 全作业，沿用 X45 反例。即使打开旧开关，候选分支与未批主干都拿不到假密钥、无付费请求。删受信主干条件、绕过保护环境、把密钥移到作业外均红。后续编辑照查"
         },
         {
           "name": "nine_steps_or_no_tag",
           "given": "`target/gate/1/` 四种：少了覆盖率那份；性能慢了 24%、没写理由；结论文件里少了“管得太死的”那一节；九步都在也都过，只是真模型没跑。另五份 `docs/gates/1-review-<第几次>.md`：没有；写着 `Result: fix-first`；提交是别的；口令对不上；同一个提交有两份结论，一份 `pass`、一份 `fix-first`",
           "when": "各跑一遍 `tools/gate.py --stage 1`",
-          "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`。追加独立样本。第 7 步缺当批到期的 UX 行或观测对照，第 9 步缺 `judge --all --stage 1` 判卷产物、`regression` 低于线却只交 `finish-1`、错候选、缺行或删失败改成 `not run`，逐份退出 1。未授权且列名披露的普通题可过，只记未跑。用假产物和受信清单，不依赖未来脚本"
+          "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`。追加独立样本。第 7 步缺当批到期的 UX 行或观测对照，第 9 步缺 `judge --all --stage 1` 判卷产物、`regression` 低于线却只交 `finish-1`、错候选、缺行或删失败改成 `not run`，逐份退出 1。未授权且列名披露的普通题可过，只记未跑。用假产物和受信清单，不依赖未来脚本。用《04》5.1 的 J01 至 J16 固定清单逐门测。漏 CA07、多交 CA01 补数、J14 漏满载、同提交换包、J16 无授权却报实跑分别拒绝。只把无授权且已披露的 J16 记作缺测，不能替代必测项"
         },
         {
           "name": "a_result_edited_by_hand_is_named",
@@ -6613,7 +6613,7 @@
           "name": "old_flow_can_be_brought_back",
           "given": "切过去以后的仓库，反打以前 `docs/prompts/` 里八份提示词都在",
           "when": "把这个 PR 整个反向打一遍（只有整个不做 1.5 才用得着；平时出毛病往前修）",
-          "then": "打得上；`docs/prompts/` 没有了，旧的 `AGENTS.md`、手册、`.cursor/BUGBOT.md` 一个字不差地回来，`plan.py check` 退出码 0"
+          "then": "打得上；`docs/prompts/` 没有了，旧的 `AGENTS.md`、手册、`.cursor/BUGBOT.md` 一个字不差地回来，`plan.py check` 退出码 0。这只验证恢复手册。另用隔离样本按 0025 验整份规划恢复。按九份实际入库差异和冻结 PR 逆序复原，逐路径核内容、模式和增删，保留同期无关文件。同一路径冲突停交 owner，不动主干。真实恢复另走独立 PR、审查、CI 和批准。"
         },
         {
           "name": "trial_card_needs_its_runs",
@@ -6837,13 +6837,13 @@
           "name": "dry_run_does_everything_but_merge",
           "given": "`QUEUE=dry`，全绿的 PR；再改成 `on` 跑一次。再分别测 dry 和 on 下旧 13、新 3、缺 1 项、来源错、额外检查绿或红、STOP 未设。",
           "when": "各跑一趟",
-          "then": "第一次在 PR 上写 `would merge: tree <前 7 位>`，用的状态名是 `queue-dry`，没有写 `queue`，没有合；第二次合。`QUEUE` 没设当成 `dry`。必过名单还是旧的 13 个时也一样空跑到底，另写一行和 `protection.json` 差哪几格，不停：换名单以前就要靠它攒真数；dry 只容许保护匹配登记的旧 13 或新 3 及逐项核实通过的额外检查。on 只许新 3 和已全部通过的额外项。两种模式都要核来源、必走 PR、CODEOWNERS、不许绕过及强推等保护，不合要求立即停下报警。未知 QUEUE 值不合并，STOP 非 no 一律停。新增矩阵逐格按此规则验，dry 全程不能写 queue、tested-tree、改正式标签或合并。另试 dry 时有上一趟残留成功，及候选红、证据过期三种，正式状态和标签均不变。"
+          "then": "第一次在 PR 上写 `would merge: tree <前 7 位>`，用的状态名是 `queue-dry`，没有写 `queue`，没有合；第二次合。`QUEUE` 没设当成 `dry`。必过名单还是旧的 13 个时也一样空跑到底，另写一行和 `protection.json` 差哪几格，不停：换名单以前就要靠它攒真数；dry 只容许保护匹配登记的旧 13 或新 3 及逐项核实通过的额外检查。on 只许新 3 和已全部通过的额外项。两种模式都要核来源、必走 PR、CODEOWNERS、不许绕过及强推等保护，不合要求立即停下报警。未知 QUEUE 值不合并，STOP 非 no 一律停。新增矩阵逐格按此规则验，dry 全程不能写 queue、tested-tree、改正式标签或合并。另试 dry 时有上一趟残留成功，及候选红、证据过期三种，正式状态和标签均不变。再试挑选时失去资格及套件失败，仍只报告原因，不摘贴任何正式标签，不写正式状态。"
         },
         {
           "name": "nightly_stops_repeating_the_queue",
           "given": "队列开着：昨天合的 12 个提交，每棵树都跑过三个系统的全套。另一份：`QUEUE` 还是 `dry`",
           "when": "读 `nightly.yml`，算今晚跑什么",
-          "then": "第一份每晚不再跑三个系统的全套，只跑平常不跑的：换种子的随机、断网故障、反复开关。保护仍每天查一次，由持有权限的 queue.yml 定时作业查，nightly.yml 不拿队列凭据。第二份照旧跑。`old-steps` 比出来一样不少：合进 `main` 那一格由队列在合并以前跑"
+          "then": "第一份每晚不再跑三个系统的全套，只跑平常不跑的：换种子的随机、断网故障、反复开关。保护仍每天查一次，由持有权限的 queue.yml 定时作业查，nightly.yml 不拿队列凭据。第二份照旧跑。两份均用假密钥核对，开了 NIGHTLY_LIVE 的候选分支仍取不到密钥，受信主干获批后旧作业照跑。`old-steps` 比出来一样不少：合进 `main` 那一格由队列在合并以前跑"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_queue.py",
@@ -6926,7 +6926,7 @@
           "name": "a_command_session_is_contained",
           "given": "命令模板 `pi -p @{prompt}`；卡的标题里有 `$(touch /tmp/x)` 和引号；会话自己又起了两个子进程。机器是另一台，经 `ssh` 起，用户是 `oa-1` 到 `oa-4` 里的一个",
           "when": "起一个，再叫停",
-          "then": "在自己的工作树里跑，参数一个个传、不经过 shell，`/tmp/x` 没有出现；停的时候整个进程组一个不剩；退出码、用时、最后 200 行日志记下来。会话的环境变量、它读得到的目录里都搜不到调度台的两把钥匙；断了 `ssh` 再叫停，那台机器上它起的一组进程也没了。别的位子的目录一个文件都读不到；`git push` 落在本机的 `~/out.git`；手里那把 GitHub 令牌只能读"
+          "then": "在自己的工作树里跑，参数一个个传、不经过 shell，`/tmp/x` 没有出现；停的时候整个进程组一个不剩；退出码、用时、最后 200 行日志记下来。会话的环境变量、它读得到的目录里都搜不到调度台的两把钥匙；断了 `ssh` 再叫停，那台机器上它起的一组进程也没了。别的位子的目录一个文件都读不到；`git push` 落在本机的 `~/out.git`；手里那把 GitHub 令牌只能读。再给受信启动器的费用和只读凭据各放不同假哨兵。在候选环境中用文件工具、构建命令、子进程和孙进程分别核环境、家目录与进程可见性。哨兵一处可读就拒派，不在报告打印值。隔离后仍能交本位 out.git。"
         },
         {
           "name": "only_what_the_card_allows_is_taken",

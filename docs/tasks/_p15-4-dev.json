@@ -488,7 +488,7 @@
     {"name": "work_goes_on_during_the_backup", "kind": "ok", "os": ["linux"],
      "given": "没设 `OA_PERF` 时用 `--scale 0.01` 那份做一遍，只看做得成、印得出那行 `PERF`，不看多快；设了 `OA_PERF`，用整份的一年",
      "when": "边备份边每秒交一个小任务（小份的交 3 个），量“交了到开工”",
-     "then": "印一行 `PERF`；整份的 p95 在 1 秒以内。任务都 `done`；备份做成了，里面没有 `cache/history.db`。LD01 保留原每秒一件与 1 秒线。另在整年快照上让同一 Gateway、同一 SQLite 主库同时承接临时子任务、后台写入、备份和短问，核重叠、排队原因、交付与回落。另库、无重叠、少答或遗漏队尾均失败。小样只核判法。"},
+     "then": "印一行 `PERF`；整份的 p95 在 1 秒以内。任务都 `done`；备份做成了，里面没有 `cache/history.db`。LD01 保留原每秒一件与 1 秒线。另在整年快照上让同一 Gateway、同一 SQLite 主库同时承接临时子任务、后台写入、备份和短问，核重叠、排队原因、交付与回落。另库、无重叠、少答或遗漏队尾均失败。小样只核判法。LD01 另给同一整年快照的空载 600 ms、满载 1400 ms 固定配对。虽在 1500 以内，增量 800 超过 700，仍失败。全量零匹配也记缺测。手动作业用 `OA_PERF=full cargo nextest run --release --locked -p agent-cli --test dev perf_year::`，按组核实跑清单。"},
     {"name": "timed_doctor_stays_small_on_a_year", "kind": "ok", "os": ["linux"],
      "given": "没设 `OA_PERF` 时用 `--scale 0.01` 那份做一遍，只看做得成、印得出那行 `PERF`，不看多快；设了 `OA_PERF`，用整份的一年",
      "when": "往 `POST /v1/cmd` 发一条不带 `full` 的 `ops doctor`：定时那遍走的就是它",
@@ -520,7 +520,7 @@
      {"do": "`make_year.py`：按号执行 `db/v*.sql`，写 `user_version`；一个 `random.Random(种子)` 从头用到尾，表按固定次序、一批 5,000 行地填；会话目录的编号也从它来。数照 438 万、7.3 万、22 万乘 `--scale`", "green": ["same_seed_same_year"]},
      {"do": "`make_year.py` 补齐程序会核的几样：账户合计等于账本逐行加起来、内容块的哈希、每个任务的事件接得上。`perf_year.rs` 先造小份，再 `openagent doctor --json` 看没有一项 `fail`", "green": ["the_program_accepts_it", "full_year_has_the_stated_rows"]},
      {"do": "`perf_year.rs`：起 Gateway 到 `ready` 量开机；列会话、找埋进去的词、问用量页；定时体检走一遍。小份各做一次，先断言内容对，再印 `PERF`；设了 `OA_PERF` 才用整份、做 5 次取中位。整年样本另交三组 UX 记录，不能把小样本算全量", "green": ["a_year_still_boots_in_three_seconds", "lists_history_and_usage_on_a_year", "timed_doctor_stays_small_on_a_year"]},
-     {"do": "`perf_year.rs` 边备份边交小任务：起 `openagent backup`，每秒一个 `task run --detach`，从事件里读交了到开工多久；备份完了看目录里没有 `cache/history.db`。LD01 另起满载组，用实例、库标识和在途区间证明真正重叠", "green": ["work_goes_on_during_the_backup"]},
+     {"do": "`perf_year.rs` 边备份边交小任务：起 `openagent backup`，每秒一个 `task run --detach`，从事件里读交了到开工多久；备份完了看目录里没有 `cache/history.db`。LD01 另起满载组，用实例、库标识和在途区间证明真正重叠。同一安装包、同库快照配对空载与满载，分别判绝对值和逐对增量。核对全量实跑清单。", "green": ["work_goes_on_during_the_backup"]},
      {"do": "`perf_year.rs`：30 步的流程各跑 `flow check`、`flow try`；中文消息按条数写进会话日志，等历史索引补完再找两种词，量索引文件的大小除以条数", "green": ["flow_check_and_try_stay_quick", "a_million_chinese_messages"]}],
     "red": "`same_seed_same_year` 先红：骨架放的 `make_year.py` 只答 `not built yet: P15-D32`，造不出那份目录，数不到 43,800 行。"}}
  ]}

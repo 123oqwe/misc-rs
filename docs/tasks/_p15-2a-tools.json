@@ -1080,7 +1080,7 @@
     {"name": "run_script_passes_tool_suite", "kind": "ok", "rule": ["T-113"],
      "given": "`testkit` 的工具契约套件",
      "when": "`run_tool_suite(\"run_script\", …)`",
-     "then": "全过；`code` 和 `resume` 都没给时是 `give code, or resume`。DW06 另给脚本两组参数，末行分别返回不同的图对象。成功时按调用号各记一条 output，value 为末行原始 JSON，展示文字不参与取值。异常退出无成功输出，脚本内直接叫 agent 仍被挡。"}],
+     "then": "全过；`code` 和 `resume` 都没给时是 `give code, or resume`。DW06 另给脚本两组参数，末行分别返回不同的图对象。成功时按调用号各记一条 output，data.call 与外层 ctx.call 一致，value 为末行原始 JSON，展示文字不参与取值。发射被拒不能报成功。异常退出无成功输出，脚本内直接叫 agent 仍被挡。"}],
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test tools script_gate:: script_state:: crash_script::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test tools script_gate:: script_state:: crash_script::",
    "os": ["linux", "macos", "windows"],
@@ -1103,7 +1103,7 @@
      {"file": "crates/agent-std/src/tools/run_script.rs", "what": "参数、`inspect` 报只读、判断是新跑还是接着跑，约 130 行"},
      {"file": "crates/agent-std/prompts/tools/run_script.md", "what": "给模型看的说明，照 T-113 的最终文字一字不改"}],
     "steps": [
-     {"do": "`drive.rs` 的主干：`inside` 开小会话，模型是 `script`；每做完一次往父会话写一条 `script_call`，停下等批准写一条 `script_asks`。`run_script.rs` 报 `ReadOnly`、`Exclusive`；`build.rs` 照两个条件给或不给。DW06 成功时把末行 JSON 单独交给现有输出事件", "green": ["two_records_in_the_parent_log", "run_script_passes_tool_suite", "turning_it_off_takes_it_away", "fixed_start_grows_by_at_most_200_tokens"]},
+     {"do": "`drive.rs` 的主干：`inside` 开小会话，模型是 `script`；每做完一次往父会话写一条 `script_call`，停下等批准写一条 `script_asks`。`run_script.rs` 报 `ReadOnly`、`Exclusive`；`build.rs` 照两个条件给或不给。DW06 成功时把末行 JSON 单独交给现有输出事件。共用 drive，带外层 call 和 value，超过 256 KiB 遮密后交 blob", "green": ["two_records_in_the_parent_log", "run_script_passes_tool_suite", "turning_it_off_takes_it_away", "fixed_start_grows_by_at_most_200_tokens"]},
      {"do": "里面每一次都是平常的工具调用，`drive.rs` 不另写判断，只在交出名单时去掉 T-113 那七个名字和 `in_script()` 答假的，叫了就抛那句话。拿同一封信直接叫、从脚本里叫，逐字段比待办", "green": ["inner_send_asks_exactly_like_a_direct_send", "your_hook_script_also_sees_inner_calls", "tools_a_script_may_not_call", "allowed_recipient_is_not_asked_again_inside", "forty_page_script_asks_nothing"]},
      {"do": "`drive.rs` 取值：结果被截断放进内容块的，读全文再交给脚本，一个最多 1 MiB；只有最后一行的值写进外面这次的结果，网页正文一个字都不进", "green": ["big_result_reaches_the_script_whole"]},
      {"do": "一律用 `home` 当键：标记、去过的地方、批过的、存档点都落在对话头上。里面的用量在 `drive.rs` 加起来，经 `add_usage` 只记一次；`pick/ext.rs` 从 `script_call` 数每个真工具的成败", "green": ["state_follows_home", "what_the_script_read_counts_against_the_chat", "undo_takes_back_the_whole_script", "spending_inside_lands_on_the_outer_call", "calls_count_for_the_real_tool"]},
