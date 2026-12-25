@@ -1846,7 +1846,7 @@
     {"name": "chat_hands_big_work_over", "kind": "ok", "rule": ["R-163", "M-28"],
      "given": "一个 `kind = chat` 的会话，目录 `/w/p`；假模型调 `task {action: \"submit\", goal: \"Compare these companies\", items: [\"Acme\", \"Bolt\"], done_when: [\"every row has a source\"]}`；记下全部命令",
      "when": "跑完这一轮；再跑到没事做",
-     "then": "发出的正好一条 `task submit`，`text` 逐字是 `Compare these companies`、空行、`Items:`、`- Acme`、`- Bolt`、空行、`Done when:`、`- every row has a source`；`root` 是 `/w/p`，`shape` 空着，信封编号是 `<会话>:<调用>`。工具马上返回，以 `started r` 开头、有 `its result will arrive here as a message`；库里正好多一个任务，`chat_session` 是它；做完以后会话里正好多一条带结果的消息"},
+     "then": "发出的正好一条 `task submit`，`text` 逐字是 `Compare these companies`、空行、`Items:`、`- Acme`、`- Bolt`、空行、`Done when:`、`- every row has a source`；`root` 是 `/w/p`，`shape` 空着，信封编号是 `<会话>:<调用>`。工具马上返回，以 `started r` 开头、有 `its result will arrive here as a message`；库里正好多一个任务，`chat_session` 是它；做完以后会话里正好多一条带结果的消息。另核 UX03 的交接编号不算有效进度。UX04 在两个后台 Agent 确实并发时另开短对话，比空载首字。后台提前结束或短问没答对，样本失败。批 4 以前只证明同机竞争"},
     {"name": "no_gateway_means_do_it_here", "kind": "err", "rule": ["R-163", "R-98"],
      "given": "自己进程里的对话，`Control` 换成一个连不上、也拉不起来的假实现；另一份是一次性运行（`one_shot` 是真），Gateway 好好的；第三份 `goal` 是空文字",
      "when": "假模型各调一次 `submit`，接着答 `ok`",
@@ -1917,7 +1917,7 @@
      {"file": "crates/agent-runner/tests/route/route_way.rs", "at": "+simple_ask_makes_no_extra_call", "to": "只改那一段的结尾，改成带三句的全文"}],
     "write": [],
     "steps": [
-     {"do": "`tools/task.rs` 的 `submit`：空的 `goal` 先拒；拼成 `goal`、空行、`Items:` 一行一个、空行、`Done when:` 一行一个；目录用本会话的；回 `started r… its result will arrive here as a message`", "green": ["chat_hands_big_work_over", "same_call_after_a_cut_is_one_task"]},
+     {"do": "`tools/task.rs` 的 `submit`：空的 `goal` 先拒；拼成 `goal`、空行、`Items:` 一行一个、空行、`Done when:` 一行一个；目录用本会话的；回 `started r… its result will arrive here as a message`。为 UX03、UX04 核交接、在途时段和答复，批末在程序外量首字。记录任务号后用 `task show` 核可见步骤，分列主动查看和自动反馈", "green": ["chat_hands_big_work_over", "same_call_after_a_cut_is_one_task"]},
      {"do": "`submit` 的三种不行：没有 Gateway 又拉不起来、一次性运行，各回一句让模型就地做；要的权限比会话多的，把待办的标题和编号带回去，不悄悄去掉", "green": ["no_gateway_means_do_it_here", "more_rights_wait_for_your_click"]},
      {"do": "`system.md` 加那三句，跟着改两个老测试里写死的字和上限", "green": ["the_paragraph_gains_three_sentences"]},
      {"do": "`way.rs` 的 `near`，纯函数：英文去掉不到 4 个字母的；流程自己不到 2 个词的要全中，原话不到 4 个词的中一个就算；只靠意思的接在后面。`plan.rs` 算好 `like` 交给它，一条都没有就不问", "green": ["ordinary_sentence_asks_nothing_about_flows", "short_or_other_language_ask_still_finds_the_flow"]},

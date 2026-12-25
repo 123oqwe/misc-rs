@@ -148,6 +148,51 @@ def mappings(cards, items):
             ('数量不符或重复' if len(rows) != len(expected) or {x[key] for x in rows} != expected else ''))
 
 
+def experience(cards):
+    spec = (D / '04-testing.md').read_text(encoding='utf-8')
+    rows = [line.strip('|').split(' | ') for line in spec.splitlines() if line.startswith('| UX')]
+    scenes = {x['id']: x for x in load(T / '_p15-scenes.json')['scenes']}
+    bad_links, bad_gates = [], []
+    challenges = load(T / '_p15-challenges.json')['challenges']
+    def tags(text):
+        return set(re.findall(r'(?<![A-Za-z0-9_])UX[0-9]{2}(?![A-Za-z0-9_])', text))
+    due = dict(zip((f'UX{i:02}' for i in range(1, 9)), ('1', '1', '1', '2B', '2A', '4', '1', 'B')))
+    if len(rows) != len(due) or {r[0].strip() for r in rows} != due.keys():
+        bad_links.append('应有且仅有 UX01 至 UX08')
+    for row in rows:
+        if len(row) != 5:
+            bad_links.append('列数不对')
+            continue
+        tag, stage, ref, scene, text = map(str.strip, row)
+        key, _, name = ref.partition('/')
+        card, s = cards.get(key, {}), scenes.get(scene, {})
+        steps = card.get('how', {}).get('steps', [])
+        if (stage != due.get(tag) or not text or ref not in s.get('cases', [])
+                or tag not in tags(s.get('evidence', ''))
+                or not any(c['name'] == name and tag in tags(c['then']) for c in card.get('cases', []))
+                or not any(name in step['green'] and tag in tags(step['do']) for step in steps)):
+            bad_links.append((tag, ref, scene))
+    say('体验场景、用例、施工单与场景证据相连', bad_links)
+    for gate, key in zip(('1', '2A', '2B', '3', '4', 'A', 'B'), ('X06', 'X09', 'X13', 'X17', 'X21', 'X24', 'X25')):
+        evidence = ' '.join(cards.get('P15-' + key, {}).get('evidence', []))
+        want = set(due) if gate in ('A', 'B') else {
+            tag for tag, start in due.items() if start in STAGES[:STAGES.index(gate) + 1]}
+        if tags(evidence) != want or not all(k in evidence for k in ('候选', '观测', 'eval')):
+            bad_gates.append(key)
+        window = {'A': 'UX08 前 72 小时', 'B': 'UX08 满 168 小时'}.get(gate)
+        if window and window not in evidence:
+            bad_gates.append(key + ' 观察期不符')
+        if not any(x.get('when') == 'batch' and 'UX' in x.get('how', '') and '判卷' in x['how']
+                   for x in challenges.get('P15-' + key, [])):
+            bad_gates.append(key + ' 缺批末反例')
+    for key in ('P1-X56', 'P15-D05', 'P15-X06', 'P15-X09'):
+        card = cards.get(key, {})
+        evidence = card.get('notes', '') if key == 'P15-X09' else ' '.join(c['then'] for c in card.get('cases', []))
+        if not re.search(r'(?<![A-Za-z0-9_])judge --all --stage 1(?![A-Za-z0-9_])', evidence):
+            bad_gates.append(key)
+    say('批末验收的体验、观测与题集判卷', bad_gates)
+
+
 def everything(tools, pairs):
     # 先核本地静态结构，再调用发卡工具。
     want = load(T / '_p15-scope.json')
@@ -179,6 +224,7 @@ def everything(tools, pairs):
     except CycleError as e:
         say('卡依赖', e.args[1])
     mappings(cards, want['items'])
+    experience(by_id)
     b = load(D / 'blocks.json')
     blocks = {x['id'] for x in b['blocks']} | {'dev'}
     outer = b['outer']

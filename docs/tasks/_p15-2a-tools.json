@@ -514,7 +514,7 @@
     {"name": "hundred_skills_top5", "kind": "ok", "rule": ["T-21"],
      "given": "100 个技能（列表超过 8000 字节、被截短），其中 8 个的说明含 `invoice`",
      "when": "消息 `check this invoice`；下一条消息 `hello zzz`",
-     "then": "第一次注入以 `Skills that may fit this request:` 开头，后面最多 5 行 `- 名字: 说明 (路径)`，全是含 `invoice` 的，整段不超过 1500 字节；第二次什么都不注入"},
+     "then": "第一次注入以 `Skills that may fit this request:` 开头，后面最多 5 行 `- 名字: 说明 (路径)`，全是含 `invoice` 的，整段不超过 1500 字节；第二次什么都不注入。另用同一技能清单给 UX05 做命中与未命中对照。插件组核启用数量及 300 个工具，清单摘要不符或选错不能报提速。只装技能、只装插件和合装各与空载配对"},
     {"name": "one_injection_per_user_message", "kind": "ok", "rule": ["T-21"],
      "given": "同用例 `hundred_skills_top5` 的 given，假模型第一次回一个 `read` 调用、第二次回文字",
      "when": "发 `check this invoice`",
@@ -600,7 +600,7 @@
     "steps": [
      {"do": "`ext.rs` 认点名：找 `/名字`、`$名字`、紧挨 `skill`、`技能` 的名字；后面跟 `/`、`.`，前面紧挨字母数字的是路径，不算；加上头一条消息里 `Use these skills when they apply:` 那几个。最多 3 个，各注入一条 `once`", "green": ["named_skill_first", "step_and_role_skills_count_as_named", "at_most_three_named", "common_word_is_not_a_name", "shell_words_are_not_skill_names"]},
      {"do": "`ext.rs`：点了没有的，按编辑距离找最近的一个；差的字超过三分之一就当普通的话。点到缺东西的，在那一句后面接 `It needs …`", "green": ["named_missing_suggests"]},
-     {"do": "`ext.rs` 推荐：自己照 `- 名字: 说明 (路径)` 拼一遍，超过 8000 字节才推荐；每条用户消息只算一次，查询词过 `shape::own`，调 `rank`，最多 5 行、1500 字节；一条没中就不注入。停用、缺东西、只认点名的不进候选", "green": ["hundred_skills_top5", "short_list_injects_nothing", "one_injection_per_user_message", "step_description_is_the_query", "disabled_and_hidden_skills_stay_out", "ties_go_project_yours_pack"]},
+     {"do": "`ext.rs` 推荐：自己照 `- 名字: 说明 (路径)` 拼一遍，超过 8000 字节才推荐；每条用户消息只算一次，查询词过 `shape::own`，调 `rank`，最多 5 行、1500 字节；一条没中就不注入。停用、缺东西、只认点名的不进候选。UX05 核固定技能与插件对照的选择和清单。端到端首字由批末作业量", "green": ["hundred_skills_top5", "short_list_injects_nothing", "one_injection_per_user_message", "step_description_is_the_query", "disabled_and_hidden_skills_stay_out", "ties_go_project_yours_pack"]},
      {"do": "`stats.rs`：内存里攒，满 20 次或会话空闲时拿文件锁，读出来相加再整份换掉；读不懂就当空的。经 `use_tool` 叫的记在参数 `name` 那个工具名下", "green": ["stats_written_every_twenty_calls_or_idle", "stats_from_two_sessions_both_kept", "broken_stats_file_is_ignored", "calls_through_use_tool_count_for_the_real_tool"]},
      {"do": "`rank.rs` 乘成败：候选超过 40 个，这个工具用过至少 5 次，分才乘 `0.8 + 0.4 × 成功率`", "green": ["success_rate_only_beyond_forty", "success_rate_needs_five_uses"]},
      {"do": "`rank.rs` 按意思：问句和 `名字 — 说明` 各算向量，说明的存进 `tool-vectors.json`，按说明的哈希和模型编号认，只算没有的；交给 `fuse::with_meaning`。取不到向量就原样交回按字那份：`Off Missing Damaged Failed Late` 五种都一样，不报错、不再试", "green": ["few_english_tools_are_found_from_chinese", "skills_are_ranked_by_meaning_too", "no_vectors_means_the_word_order", "tool_vectors_are_kept"]},

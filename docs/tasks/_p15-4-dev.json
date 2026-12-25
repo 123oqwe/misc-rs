@@ -203,7 +203,7 @@
     {"name": "every_hour_leaves_a_hash_on_the_commit", "kind": "err",
      "given": "钟由测试拨，走 3 小时；假的 `gh`，记下每次叫它的参数；另一份第 2 小时 `gh` 答失败，第 3 小时好了",
      "when": "直接调 `loop(…)`；读假 `gh` 记下的",
-     "then": "第一份正好 3 次，状态名 `soak/quiet`，写在候选提交上，说明里是 `run.jsonl`、`books.jsonl` 那一刻的两个 sha256，和测试自己算的一样。第二份长跑没有停，第 2 小时那次在第 3 小时补上，一共还是 3 条；补上以前 `run.jsonl` 里写着 `hash not posted at hour 2`"},
+     "then": "第一份正好 3 次，状态名 `soak/quiet`，写在候选提交上，说明里是 `run.jsonl`、`books.jsonl` 那一刻的两个 sha256，和测试自己算的一样。第二份长跑没有停，第 2 小时那次在第 3 小时补上，一共还是 3 条；补上以前 `run.jsonl` 里写着 `hash not posted at hour 2`。另用 UX08 小样核安静机整点窗口，探针先落入 `run.jsonl` 再记摘要。168 小时逐窗一条，核同一 Gateway 实例、无本地回落、相同包、固定负载，比 0–23 与 144–167。删中间小时、重放、换包即失败。热身不作正式证据"},
     {"name": "full_fault_run_is_marked_only_when_clean", "kind": "err",
      "given": "`inject.py report` 的四份结果：整套跑完、0 次坏；坏了 1 次；少跑了一类；跑完以后清单改过。假的 `gh`",
      "when": "各跑 `run.py faults <结果> --commit 3f2a…`",
@@ -245,7 +245,7 @@
     "steps": [
      {"do": "`plan.toml` 和 `run.py check`：件数、动作、等待、变过的批准和 `evals/slo.toml` 的“至少几次”比；档位、隔离、花费上限逐格看；捣乱的只许写第二台，七样各至少一次，升级和回退之间不许有活到点", "green": ["plan_is_big_enough_to_count", "plan_uses_the_shipped_defaults", "chaos_never_touches_quiet_box"]},
      {"do": "`run.py judge` 先看跑没跑满：没有 `end`、中间断过、换过包、拨过钟，都从 `run.jsonl` 的行里算真实小时；没有文件才是 `not_run`；内存、句柄的线从 `box_soak.toml` 读。`--so-far` 走同一套线，只是没有 `end` 不算断、什么都不往外写", "green": ["record_without_an_end_is_a_fail", "new_build_restarts_the_clock", "simulated_time_is_not_counted", "handles_may_grow_ten_a_day", "warm_up_is_read_while_it_runs"]},
-     {"do": "`run.py` 的 `loop`：`clock.until` 到下一分钟，抓 `/v1/metrics`、数系统那几样，写一行；到整点跑核账，命令起不来就写 `audit failed to run`，不写 0；整点把两份记录的 sha256 用 `gh` 写上去，没写成的下一小时补", "green": ["a_broken_audit_is_not_a_zero", "one_nonzero_audit_fails_the_gate", "every_hour_leaves_a_hash_on_the_commit"]},
+     {"do": "`run.py` 的 `loop`：`clock.until` 到下一分钟，抓 `/v1/metrics`、数系统那几样，写一行；到整点跑核账，命令起不来就写 `audit failed to run`，不写 0；整点把两份记录的 sha256 用 `gh` 写上去，没写成的下一小时补。UX08 每小时独立短问，分账并核包与实际时长。单列首末日分位和逐对差，前 72 小时不下七天结论", "green": ["a_broken_audit_is_not_a_zero", "one_nonzero_audit_fails_the_gate", "every_hour_leaves_a_hash_on_the_commit"]},
      {"do": "`judge` 拿 `books.jsonl` 逐个对：每件该怎样收场、交的哈希、等着时有没有问模型；到点、回调有没有任务；撤权以后每秒一次；成品取过没有，同一份有没有往一个聊天多发（和 `expect` 的行数比）", "green": ["work_is_checked_against_what_should_come_out", "a_timer_that_never_fired_is_lost", "revoked_action_is_tried_every_second", "every_delivery_is_opened_once", "same_file_twice_to_one_chat_is_named"]},
      {"do": "捣乱那台：`judge` 查硬重启以前收下的编号还在不在、七样各做成没有；备份恢复到空机器做完，数两边的任务和记忆、看有没有活过来的，写 `restore.json`；`run.py faults` 看 `inject.py` 的结果是不是整套、0 次坏、清单没变，才写状态 `faults/full`", "green": ["hard_reset_loses_nothing_it_promised", "chaos_plan_does_all_seven", "full_fault_run_is_marked_only_when_clean"]},
      {"do": "`run.py report` 分真的、假的两栏，都是 0 就用固定那句收尾；`note` 在发布说明里找 `real environment`，次数是 0 就红", "green": ["real_things_are_counted_apart", "release_note_cannot_claim_what_did_not_run"]},
@@ -484,7 +484,7 @@
     {"name": "lists_history_and_usage_on_a_year", "kind": "ok", "os": ["linux"],
      "given": "没设 `OA_PERF` 时用 `--scale 0.01` 那份做一遍，只看做得成、印得出那行 `PERF`，不看多快；设了 `OA_PERF`，用整份的一年",
      "when": "`openagent sessions`、`openagent lookup --in chats <埋的词>`、`openagent cost`，各 5 次（小份的各 1 次）",
-     "then": "印三行 `PERF`；整份的分别 300 毫秒、1 秒、1 秒以内。三样都要有内容：列得出最近那 20 场，找得到脚本埋进去的那个词，用量页的合计和账本的合计相等；空的就是红"},
+     "then": "印三行 `PERF`；整份的分别 300 毫秒、1 秒、1 秒以内。三样都要有内容：列得出最近那 20 场，找得到脚本埋进去的那个词，用量页的合计和账本的合计相等；空的就是红。全量数据另复跑 UX01、UX02、UX06，标明实际裁剪的会话内容。1% 测试只验流程"},
     {"name": "work_goes_on_during_the_backup", "kind": "ok", "os": ["linux"],
      "given": "没设 `OA_PERF` 时用 `--scale 0.01` 那份做一遍，只看做得成、印得出那行 `PERF`，不看多快；设了 `OA_PERF`，用整份的一年",
      "when": "边备份边每秒交一个小任务（小份的交 3 个），量“交了到开工”",
@@ -519,7 +519,7 @@
     "steps": [
      {"do": "`make_year.py`：按号执行 `db/v*.sql`，写 `user_version`；一个 `random.Random(种子)` 从头用到尾，表按固定次序、一批 5,000 行地填；会话目录的编号也从它来。数照 438 万、7.3 万、22 万乘 `--scale`", "green": ["same_seed_same_year"]},
      {"do": "`make_year.py` 补齐程序会核的几样：账户合计等于账本逐行加起来、内容块的哈希、每个任务的事件接得上。`perf_year.rs` 先造小份，再 `openagent doctor --json` 看没有一项 `fail`", "green": ["the_program_accepts_it", "full_year_has_the_stated_rows"]},
-     {"do": "`perf_year.rs`：起 Gateway 到 `ready` 量开机；列会话、找埋进去的词、问用量页；定时体检走一遍。小份各做一次，先断言内容对，再印 `PERF`；设了 `OA_PERF` 才用整份、做 5 次取中位", "green": ["a_year_still_boots_in_three_seconds", "lists_history_and_usage_on_a_year", "timed_doctor_stays_small_on_a_year"]},
+     {"do": "`perf_year.rs`：起 Gateway 到 `ready` 量开机；列会话、找埋进去的词、问用量页；定时体检走一遍。小份各做一次，先断言内容对，再印 `PERF`；设了 `OA_PERF` 才用整份、做 5 次取中位。整年样本另交三组 UX 记录，不能把小样本算全量", "green": ["a_year_still_boots_in_three_seconds", "lists_history_and_usage_on_a_year", "timed_doctor_stays_small_on_a_year"]},
      {"do": "`perf_year.rs` 边备份边交小任务：起 `openagent backup`，每秒一个 `task run --detach`，从事件里读交了到开工多久；备份完了看目录里没有 `cache/history.db`", "green": ["work_goes_on_during_the_backup"]},
      {"do": "`perf_year.rs`：30 步的流程各跑 `flow check`、`flow try`；中文消息按条数写进会话日志，等历史索引补完再找两种词，量索引文件的大小除以条数", "green": ["flow_check_and_try_stay_quick", "a_million_chinese_messages"]}],
     "red": "`same_seed_same_year` 先红：骨架放的 `make_year.py` 只答 `not built yet: P15-D32`，造不出那份目录，数不到 43,800 行。"}}

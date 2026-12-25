@@ -401,7 +401,7 @@
      "then": "第一份退出码 0。第二份退出码 1，写出是哪一套、对了几题、差几题、错在哪几题，门不过。第三份不挡门，但 `README.md` 和门的报告里必须有一行 `Not checked with real models: <题集的名字>`，少写一套就退出码 1"}],
    "red_cmd": "python3 -I tools/gate.py --selftest",
    "green_cmd": "python3 -I tools/gate.py --stage 3",
-   "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过"],
+   "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX04 UX05 UX07）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核"],
    "how": {"say": "第三批能不能交：触发、等待、返工、外部 agent 在同一个版本上全过，九步缺一步就不出 0.4.0。",
     "use": [
      {"card": "P1-X56", "name": "gate.py --stage", "for": "只读 `target/gate/3/`，九步缺一步就红在那一步，全齐才写报告"},
@@ -413,7 +413,7 @@
     "change": [
      {"file": "Cargo.toml", "at": "version", "to": "改成 `0.4.0`"},
      {"file": "Cargo.lock", "at": "+0.4.0", "to": "只有自己几个包的版本号变，外部依赖一行不动"},
-     {"file": "README.md", "at": "+这一批多了什么", "to": "触发、流程、外部 agent、远程机器各一两句，附怎么试；没用真模型验过的题集逐个点名"},
+     {"file": "README.md", "at": "+这一批多了什么", "to": "触发、流程、外部 agent、远程机器各一两句，附怎么试；没用真模型验过的题集逐个点名。判卷前按候选冻结时点逐套列未测名单，保留时点和门报告入口"},
      {"file": "install/README.md", "at": "+0.4.0", "to": "版本号、升级以后老流程带的定时要你点一次头"},
      {"file": "evals/faults.jsonl", "at": "+批 3 欠的", "to": "到点叫醒从 3 条补到 10 条，批准从 8 条补到 10 条；`inject.py check --stage 3` 说哪类少就补哪类"},
      {"file": "tests/data/compat/script.json", "at": "+两步", "to": "加一条触发规则、一个等外面通知的任务；老的几步不动"},
@@ -426,10 +426,10 @@
      {"file": "tests/data/compat/v0.4.0/counts.json", "what": "样本里各表几行"},
      {"file": "tests/data/compat/v0.4.0/requests.jsonl", "what": "这一版真发过的请求和回复"}],
     "steps": [
-     {"do": "开头一个提交，也就是候选提交：`Cargo.toml` 改 `0.4.0`、锁文件跟着；`script.json` 加两步；`inject.py check --stage 3` 欠的故障补齐；`gate.py` 加看 `real-agents.json` 那几行，连测试。以后动了别的，换新的候选提交，从第 1 步重来", "green": ["faults_of_this_batch_are_listed", "real_claude_and_codex_passed_this_week"]},
+     {"do": "开头一个提交，也就是候选提交：`Cargo.toml` 改 `0.4.0`、锁文件跟着；`script.json` 加两步；`inject.py check --stage 3` 欠的故障补齐；`gate.py` 加看 `real-agents.json` 那几行，连测试。以后动了别的，换新的候选提交，从第 1 步重来。先把未测名单写进候选说明", "green": ["faults_of_this_batch_are_listed", "real_claude_and_codex_passed_this_week"]},
      {"do": "第 1、2 步：`manual.yml` 的 `batch`（`--ref task/P15-X17`，设 `OA_CUT_ALL=1`），产物下载进 `target/gate/3/`；Linux 另跑一遍 `OA_DOMAINS=1`。给的两台机器上跑 `outer.py gate --on hand`。演练 `P15-X29` 看 PR 没碰 `crates/`；`git grep` 那句关门的话 0 处", "green": ["all_scenes_green_on_one_commit", "drill_from_outside_is_green", "no_closed_door_left"]},
      {"do": "第 3、4 步：`python3 -I evals/asks.py gate --stage 3`，结果写成 `daily.json`；红了 `gate.py` 停在 `step 3`，点名第几件。场景、断电、每晚三处留下的核账合起来，十二条都要是 0；核账脚本报错的写 `audit failed to run`", "green": ["usability_gate_is_green", "must_ask_gate_is_green", "every_audit_is_zero"]},
-     {"do": "第 5、6、7 步：覆盖率只找一行没跑到的，不设线；`mutants.yml` 补跑最后一段，没抓住的逐个写结论，`mutants_plan.py --segments --to <候选提交>` 退出码 0；`perf_diff.py` 比上一批，慢两成以上的写清理由，不写就停在第 7 步", "green": ["no_unexplained_survivor"]},
+     {"do": "第 5、6、7 步：覆盖率只找一行没跑到的，不设线；`mutants.yml` 补跑最后一段，没抓住的逐个写结论，`mutants_plan.py --segments --to <候选提交>` 退出码 0；`perf_diff.py` 比上一批，慢两成以上的写清理由，不写就停在第 7 步。第 7 步核到期 UX 与观测对照，缺项即停。含 UX04 满载，`-p` 不能证明共享网关", "green": ["no_unexplained_survivor"]},
      {"do": "题集：`python3 -I evals/batch.py judge --all --stage 3`，你点过头的才真跑；没跑的在 `README.md` 和报告里逐套写 `Not checked with real models: <名字>`。低于线的停下，写出是哪几题", "green": ["every_bank_is_over_its_line"]},
      {"do": "第 9 步：发布那样编的程序，`finish-3` 用假模型跑 3 遍，每遍一个新主目录，结果放 `target/finish/3/<第几遍>/`，`run.py judge finish-3` 判；点过头的真模型再 3 遍；真钟两天另起一台，单独一行。`run.py go --stage 3` 跑 PT20", "green": ["triggers_waits_fixes_delivers"]},
      {"do": "第 8、10 步是同一次：前面机器能跑的都齐了，调度台开 issue“阶段验收 批 3 <前 7 位>”叫醒 Claude。它带两个模型通读，交 `docs/gates/3-review-<第几次>.md`；写着 `fix-first`、口令或提交对不上，`gate.py` 都不过。先修的卡合了，换新的候选提交重来。最后存样本、改两份说明，跑 `gate.py --stage 3` 写出 `docs/gates/3.md`，贴 `queue` 排队", "green": ["version_sample_and_readme_move_together"]}],

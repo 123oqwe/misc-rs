@@ -994,7 +994,7 @@
     {"name": "nine_steps_or_no_tag", "kind": "err", "where": "test:tools/tests/test_checks.py",
      "given": "`target/gate/1/` 四种：少了覆盖率那份；性能慢了 24%、没写理由；结论文件里少了“管得太死的”那一节；九步都在也都过，只是真模型没跑。另五份 `docs/gates/1-review-<第几次>.md`：没有；写着 `Result: fix-first`；提交是别的；口令对不上；同一个提交有两份结论，一份 `pass`、一份 `fix-first`",
      "when": "各跑一遍 `tools/gate.py --stage 1`",
-     "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`"},
+     "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`。追加独立样本。第 7 步缺当批到期的 UX 行或观测对照，第 9 步缺 `judge --all --stage 1` 判卷产物、`regression` 低于线却只交 `finish-1`、错候选、缺行或删失败改成 `not run`，逐份退出 1。未授权且列名披露的普通题可过，只记未跑。用假产物和受信清单，不依赖未来脚本"},
     {"name": "a_result_edited_by_hand_is_named", "kind": "err", "where": "test:tools/tests/test_checks.py",
      "given": "三份 `target/gate/2A/`，产物编号都写着 11：原样的；`daily.json` 改过一个字；编号指的是别的提交那一次。GitHub 的接口用假的",
      "when": "跑 `tools/gate.py --stage 2A`",
@@ -1049,7 +1049,7 @@
      {"file": "tools/tests/data/one_red_each.json", "what": "旧的 13 样检查，一样一份补丁：打上去只有它会红；另三行什么都不坏"}],
     "steps": [
      {"do": "`review_gate.py`：把 YAML 里那段判断搬成函数，一条不少，写提交状态。没审、审的不是当前提交、没额度是 `pending`，有意见没回是 `failure`；Bugbot 的 `neutral` 看标题和摘要", "green": ["review_pending_is_not_red", "stale_review_does_not_count", "unanswered_comment_blocks", "required_name_is_a_status_not_a_job", "merging_main_needs_a_new_review", "every_old_review_rule_still_holds", "either_bot_counts_once_it_really_reviewed"]},
-     {"do": "`gate.py --stage <批>`：只读 `target/gate/<批>/` 和 `docs/gates/` 的结论，九步的结果少一份、旧一份、跳过一条都点名；只许从外面加的演练卡动了本体也红；`release.yml` 多查过门的报告和进包的文件", "green": ["one_system_missing_is_named", "nine_steps_or_no_tag", "a_result_edited_by_hand_is_named", "release_needs_a_gate_on_this_commit", "outside_cards_left_the_base_alone"]},
+     {"do": "`gate.py --stage <批>`：只读 `target/gate/<批>/` 和 `docs/gates/` 的结论，九步的结果少一份、旧一份、跳过一条都点名；只许从外面加的演练卡动了本体也红；`release.yml` 多查过门的报告和进包的文件。用假产物核第 7 步体验及观测、第 9 步完成标志及到期题集的独立结果。回读两步的运行和摘要，缺项、失败或少报不放行", "green": ["one_system_missing_is_named", "nine_steps_or_no_tag", "a_result_edited_by_hand_is_named", "release_needs_a_gate_on_this_commit", "outside_cards_left_the_base_alone"]},
      {"do": "`ci_replay.json` 里四十个真实 PR 重放；`shadow.py ready` 数三样够不够；`again <号>` 拿合并前那个头另开一个不合的 PR，两套真跑，同一个号只算一次", "green": ["replay_forty_real_prs", "shadow_says_ready_by_count_not_by_days", "an_old_pr_is_run_again"]},
      {"do": "`one_red_each.json` 和 `shadow.py break`：先推一份看两套是不是红在同一处，对了再推其余的", "green": ["each_old_check_has_one_break_only_it_sees"]}],
     "red": "`review_pending_is_not_red` 先红：头一个测试提交连空壳一起放：脚本只答 `not built yet: P1-X56`、退出码 1，红在断言或者这一句上。首交文件及测试范围见本卡 notes，加载失败不算红。",
