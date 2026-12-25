@@ -460,7 +460,7 @@
     {"name": "startup_order_is_fixed", "kind": "ok", "rule": ["R-1"],
      "given": "空目录；`Faults` 记下每一步；恢复换成写一行 `note(\"boot\", \"x\", ..)` 的假函数；库开好后交一个一步的任务",
      "when": "`Runner::open`，再 `run`",
-     "then": "数据目录权限是 0700；`events` 第一行是 `boot/started`，它的 `seq` 等于 `Db::epoch()`；第一条派活（`run:` 流的 `started`）的 `seq` 比 `boot/started` 大，也比假的恢复函数写的那一行 `note` 大；`RunnerParts.doing` 在进第 ⑤ 步时被调到一次，给的字正好是 `picking up unfinished work`"},
+     "then": "数据目录权限是 0700；`events` 第一行是 `boot/started`，它的 `seq` 等于 `Db::epoch()`；第一条派活（`run:` 流的 `started`）的 `seq` 比 `boot/started` 大，也比假的恢复函数写的那一行 `note` 大；`RunnerParts.doing` 在进第 ⑤ 步时被调到一次，给的字正好是 `picking up unfinished work`。CA02 另暂停恢复，已记 boot/started 时仍不得派第一步。放开后一次启动、一次恢复、当前届号下第一次真实派活，顺序可核。批 1 只验启动边界，临时调用冷暖差到 2B 批末实测。"},
     {"name": "core_opens_without_a_new_epoch", "kind": "ok", "rule": ["R-3"],
      "given": "一个跑过的数据目录：最新的 `boot/started` 的 `seq` 是 N，有一行没结束的尝试（`status = running`），一步能开始；没有别的进程占着",
      "when": "先 `lock`，再 `runner::core(&lock, parts)`；用 `core.db.write` 写一行 `note`",
@@ -507,7 +507,7 @@
     "steps": [
      {"do": "`runner.rs` 的 `lock`：建数据目录（0700）→ 读写打开 `gateway.lock`，没有就建、不截断 → `File::try_lock`。`WouldBlock` 是 `Busy::Held`，别的错一律 `Busy::Io` 带路径。抢到后只读一次修改时间存进 `DirLock`，不改它", "green": ["second_lock_is_held", "unreadable_lock_file_is_an_error_not_free"]},
      {"do": "`Busy::exit(dir)`：`Io` 给 6。`Held` 给 7，先读 `gateway.json`：有 `here` 就写 `openagent task run --here (pid 1234) is using /d until task r12 ends`，没有或读不出就写 `another openagent gateway is using /d`", "green": ["held_lock_exit_codes", "here_is_named_when_it_holds_the_lock"]},
-     {"do": "`core` 只开库，`db.seat(假)`：届号用库里最新的。`Runner::open` 接着 `db.seat(真)`：写一行新的 `boot/started`，它的 `seq` 当届号 → 报 `picking up unfinished work` → 调 `runner::recover`（骨架放好的，转给 `drive/boot.rs`）→ 都完了才收命令、派活", "green": ["startup_order_is_fixed", "core_opens_without_a_new_epoch", "open_after_a_crash_gets_a_new_epoch"]},
+     {"do": "`core` 只开库，`db.seat(假)`：届号用库里最新的。`Runner::open` 接着 `db.seat(真)`：写一行新的 `boot/started`，它的 `seq` 当届号 → 报 `picking up unfinished work` → 调 `runner::recover`（骨架放好的，转给 `drive/boot.rs`）→ 都完了才收命令、派活。CA02 将启动记录和能派活分开，恢复前后各取一次证据", "green": ["startup_order_is_fixed", "core_opens_without_a_new_epoch", "open_after_a_crash_gets_a_new_epoch"]},
      {"do": "`Runner::run`：`Driver::new(core)` 造一个，一直转；哪次写返回 `Fenced`，就不再派活，给每个工人发 `Order::Stop`、等它的 `done`，返回退出码 6 和 `another runner took over this data directory`", "green": ["newer_epoch_fences_the_old_runner"]},
      {"do": "`Until::Run{id}`：交给 `Driver` 一个“只看这一家”的名单（这个任务和顺着 `parent_run` 往下的），对账只看名单里的；`core.here` 是真，标 `Resident` 的行不跑（R-206），不比行名；这一家都结束了，调一次 `runner::drain`，再放锁返回", "green": ["here_only_runs_its_own_family"]},
      {"do": "`open` 里另起一个盯梢：每换一次 `doing` 的字就记下时刻，用 `wait_until` 等满 5 分钟还没换，调一次 `notify::local`，句子里带那个字和日志路径；同一个字只说一次，开完就停掉它", "green": ["stuck_boot_says_where"]}],

@@ -193,6 +193,152 @@ def experience(cards):
     say('批末验收的体验、观测与题集判卷', bad_gates)
 
 
+# 规划期的固定样本判卷。输入为已经按 §13.4 验过的每次毫秒数或逐对差。
+# 不证明端点、分组和时钟有效。超时降级使用当次配置，不属于固定上限。
+SP_LIMITS = {
+    'UX01.hot': 200, 'UX01.cold': 500, 'UX01.web.hot': 800, 'UX01.web.cold': 1500,
+    'UX02': 800, 'UX03': 2000, 'UX04.two': 1100, 'UX04.two.delta': 300,
+    'UX04.full': 1500, 'UX04.full.delta': 700, 'UX05': 1200, 'UX05.delta': 400,
+    'UX06.hot': 1300, 'UX06.hot.delta': 500, 'UX06.cold': 4300, 'UX06.cold.delta': 3500,
+    'UX07': 20, 'UX08.a': 800, 'UX08.week': 800, 'UX08.day': 800, 'UX08.delta': 100,
+    'CA01.delta': 1500, 'CA02': 3000, 'CA02.delta': 3000,
+    'CA03.1': 2000, 'CA03.4': 4000, 'CA03.8': 6000, 'CA03.20': 12000,
+}
+
+
+def judge_group(key, runs):
+    """按每轮 nearest-rank P95 的中位数判固定线，长跑只收对应长度的一轮。"""
+    hours = {'UX08.a': 72, 'UX08.week': 168, 'UX08.day': 24, 'UX08.delta': 24}.get(key)
+    if key not in SP_LIMITS or len(runs) != (1 if hours else 3):
+        raise ValueError(key)
+    ranks = []
+    for run in runs:
+        n = len(run)
+        if (n != hours if hours else n < 20) or any(
+                type(v) is not int or (v < 0 and not key.endswith('.delta')) for v in run):
+            raise ValueError(key)
+        ranks.append(sorted(run)[(95*n-1)//100])
+    value = sorted(ranks)[len(ranks)//2]
+    return value, value <= SP_LIMITS[key]
+
+
+
+def check_trace(kind, events):
+    """只判两份固定夹具的外部记录，不执行任务，也不能代替产品验收。"""
+    if kind == 'direct':
+        if events != ['submit', 'main', 'visible']:
+            raise ValueError('短问多走了一步或没有可见回答')
+        return
+    if kind != 'batch':
+        raise ValueError(kind)
+    pending, busy, done, extra = set(range(100)), set(), set(), set()
+    faults = {17, 51, 96}
+    limit = 4
+    lowered = False
+    for action, item in events:
+        if type(item) is not int:
+            raise ValueError(item)
+        if action == 'limit' and item == 2 and not lowered and len(busy) == 4:
+            limit, lowered = 2, True
+        elif action == 'start' and item in pending and len(busy) < limit:
+            pending.remove(item)
+            busy.add(item)
+        elif action == 'done' and item in busy:
+            busy.remove(item)
+            done.add(item)
+        elif action == 'inspect' and item in done & faults and item not in extra:
+            extra.add(item)
+        else:
+            raise ValueError((action, item))
+    if not lowered or pending or busy or extra != faults:
+        raise ValueError('有漏项、漏补查或未压到并发上限')
+
+
+def trace_examples():
+    small = ['submit', 'main', 'visible']
+    batch = [('start', i) for i in range(4)] + [('limit', 2)]
+    batch += [('done', i) for i in (3, 1, 0, 2)]
+    for i in range(4, 100, 2):
+        batch.extend([('start', i), ('start', i+1), ('done', i+1), ('done', i)])
+    batch.extend([('inspect', i) for i in (17, 51, 96)])
+    check_trace('direct', small)
+    check_trace('batch', batch)
+    wrong = [('direct', [*small[:1], step, *small[1:]]) for step in ('plan', 'tool', 'child')]
+    wrong += [('batch', row) for row in (
+        batch[:7] + [('start', 4)] + batch[7:], batch[:-1], batch + [('inspect', 17)],
+        batch[:-1] + [('inspect', 42)], batch[:9] + [('inspect', 96)] + batch[9:],
+        batch[:-5] + batch[-4:], batch + [('done', 99)])]
+    for name, events in wrong:
+        try:
+            check_trace(name, events)
+        except ValueError:
+            continue
+        raise ValueError(f'{name} 错例未检出')
+
+
+def dynamic(cards, outer):
+    """第 1 份可单独查。只有齐套时才把两层试验与施工单、挑战和批末凭据串起来。"""
+    spec = (D / '04-testing.md').read_text(encoding='utf-8')
+    challenges = load(T / '_p15-challenges.json')['challenges']
+    cases = {c['id']+'/'+x['name']: x for c in cards.values() for x in c['cases']}
+    jobs = {x['card']+'/'+x['name']: x for x in outer}
+    table = spec.split('#### 13.4.7 ', 1)[1].split('### 13.5 ', 1)[0]
+    rows = [s[2:-2].split(' | ') for s in table.splitlines() if s.startswith('| ') and s.endswith(' |')]
+    phases = ['1','2A','2B','3','4','A','B']
+    def tokens(s):
+        return set(re.findall(r'(?<![A-Za-z0-9_])(?:[A-Z]{2}|J)\d{2}(?![A-Za-z0-9_])', s))
+    def challenge(key, tag, when):
+        return [x for x in challenges.get(key, []) if x.get('when') == when and
+                tag in tokens(x.get('catches','')) and tag in tokens(x.get('how','')+' '+x.get('red',''))]
+    errors = []
+    links = [r for r in rows if len(r)==4 and r[0]!='内环']
+    tags = {f'{k}{j:02}' for k, n in dict(CA=8, DW=8, RT=4, OS=6, EV=3, JT=3, SP=1,
+                                            CI=1, CQ=1, MG=1, LD=1, EQ=1).items() for j in range(1, n+1)}
+    if len(links) != 42 or {r[0] for r in links} != tags or len({(r[0],r[2]) for r in links}) != 42:
+        errors.append('内环缺项或重复')
+    for tag, stage, ref, action in links:
+        key, _, name = ref.partition('/')
+        c = cards.get(key, {})
+        x = cases.get(ref, {})
+        if (c.get('stage') != stage or x.get('expect') == 'pass' or tag not in tokens(x.get('then',''))
+                or not any(name in s['green'] and tag+' '+action in s['do'] for s in c.get('how',{}).get('steps',[]))
+                or not any(name in m['how'] for m in challenge(key, tag, 'pr'))):
+            errors.append((tag, ref))
+    due = [r for r in rows if len(r)==6 and r[0]!='批验']
+    if [r[0] for r in due] != [f'J{i:02}' for i in range(1,17)]:
+        errors.append('批验应为 J01 至 J16 各一份')
+    for tag, stage, ref, requires, goal, fault in due:
+        key = ref.split('/')[0]
+        base = jobs.get(ref, {})
+        expected = '5' if stage=='A' else stage
+        providers = [k.split('/')[0] for t, _, k, _ in links if t in requires.split()]
+        if tag == 'J06':
+            # 只看 2A 的脚本出值和 Direct 读值，R33 在 J11 才到期。
+            providers = [k for k in providers if k != 'P15-R33']
+        if (stage not in phases or base.get('stage') != expected or not providers or not set(requires.split()) <= tags
+                or any(k not in cards or cards[k].get('optional') or
+                       STAGES.index(cards[k]['stage']) > STAGES.index(expected) for k in providers)
+                or not any(all(v and v in x['how'] for v in (requires, goal, fault)) for x in challenge(key, tag, 'batch'))):
+            errors.append((tag, stage, ref))
+    for phase, gate in zip(phases, ('X06','X09','X13','X17','X21','X24','X25')):
+        key = 'P15-'+gate
+        expect = {r[0] for r in due if r[1] in phases[:phases.index(phase)+1]}
+        def complete(text):
+            found = tokens(text)
+            return 'SP01' in found and {v for v in found if v.startswith('J') and len(v)==3} == expect
+        if (not complete(' '.join(cards.get(key, {}).get('evidence', []))) or
+                not any(complete(x['how']) for x in challenge(key, 'SP01', 'batch'))):
+            errors.append(gate+' 附加试验不齐')
+    trace_examples()
+    for name, limit in SP_LIMITS.items():
+        n = {'UX08.a':72, 'UX08.week':168, 'UX08.day':24, 'UX08.delta':24}.get(name)
+        def at(v):
+            return judge_group(name, [[v]*(n or 20)]*(1 if n else 3))[1]
+        if not at(limit) or at(limit+1):
+            errors.append(name+' 边界误判')
+    say('轻量路径、动态编排与批验登记，含合成轨迹反例', errors[:8])
+
+
 def everything(tools, pairs):
     # 先核本地静态结构，再调用发卡工具。
     want = load(T / '_p15-scope.json')
@@ -228,6 +374,7 @@ def everything(tools, pairs):
     b = load(D / 'blocks.json')
     blocks = {x['id'] for x in b['blocks']} | {'dev'}
     outer = b['outer']
+    dynamic(by_id, outer)
     say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
     say('检查不重名', '' if len({o['name'] for o in outer}) == len(outer) else '有重名')
     say('整体检查的归属、批次、by、给当得', [o.get('name') for o in outer if not

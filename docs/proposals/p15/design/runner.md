@@ -885,6 +885,7 @@ pub fn after_settle(f: &LogFacts, s: &Status, job: &FinishSpec) -> Act;
 
   问过 3 次以后又来的，驱动器看到 `reported` 带着 `news` 就照最后一行告诉你，原因写 `already changed 3 times`。断在问到一半：`todo` 还给这一条，再问一次；答完那次提交以后断：不再问，图只改一次（F-117）。理由：发现了只写进汇总，没人去查收购方；为一条新情况把整个任务停下来等人，或者等一家坏了的厂商，都比不改图更糟。
 - R-165 **一步交出来的图**（`flow.md` F-118，第 2B 批）：驱动器取出那个值，过 `graph::read`（用满的 `CheckCtx`），再用 `more` 和**这个 `flow` 步骤自己的权限**比：它写的 `who`、所在流程的 `[defaults]`、任务的，照 `App::plan` 合出来，和 `agent::bound` 取交集。多要的一条一句进毛病清单：`step "fetch" wants the tool "bash", which this step does not have`，和别的毛病一起退回去，不变成待办：想多给，把工具写在这个 `flow` 步骤上。`graph` 引用到的那一步，材料包的 `Deliver` 里接上图的写法（常量 `planner::GRAPH_HELP`，规划方的提示词用同一份），末尾列出这里能用的工具和角色。理由：不比，一句话就能让后面的步骤多出 `bash`；不给写法，模型只能猜键名。
+  - DW06。显式 `graph` 引用取 R-80 原值，不解析展示文本，不将大对象回执执行成图。工具交坏图由 `flow` 报 `bad_input`，模型交坏图仍按 F-118 退回。脚本和模型同样过完整校验和权限比较。R33 先用测试工具验这份协议，X43 另用真帮手和实际 Direct 贯通，验收见《04》J11。
 
 **为什么**：编一个编号当场被打回。五种状态照 OpenClaw 的 `record_result`（https://docs.openclaw.ai/automation/cron-jobs/payloads ）。
 

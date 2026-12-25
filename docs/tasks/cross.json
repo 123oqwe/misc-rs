@@ -5335,7 +5335,7 @@
           "name": "later_cards_are_checked_too",
           "given": "批 1 还没开。两份：批 4 的一张卡 `after` 指向不存在的 `P15-Z99`；同样的错写在存档 `_p2-2026-12.json` 里",
           "when": "跑 `plan.py check`；第一份再跑 `plan.py next --from-git`",
-          "then": "第一份两次都退出码 1，点名这张卡和 `P15-Z99`：没开工的批一样查，认不得的前置不许当成没有。第二份退出码 0：存档不读"
+          "then": "第一份两次都退出码 1，点名这张卡和 `P15-Z99`：没开工的批一样查，认不得的前置不许当成没有。第二份退出码 0：存档不读。JT01 另核《04》13.4.7 内外两层清单。删去未来批一个判据、把到期时间提前到提供者以前、让挑战挂错卡都点名并拒绝。改名前后各查一次。"
         },
         {
           "name": "ordinary_cards_wait_only_where_written",
@@ -5637,7 +5637,7 @@
           "name": "case_skipped_in_results_fails",
           "given": "三份，5 条都在。一份有一条是 skipped；一份全过了，可有一条的输出里有一行 `skipped: no docker here`，它该在这个系统判；第三份是 Windows 的，也有这一行，可那条写着 `os: [\"linux\"]`，在 Linux 那份里真跑过、是绿的",
           "when": "跑 `tools/gate.py`",
-          "then": "前两份退出码 1，点名那条，第二份把那一行也写出来：印了跳过就是没跑，不算过；第三份退出码 0：Windows 上本来就不判它"
+          "then": "前两份退出码 1，点名那条，第二份把那一行也写出来：印了跳过就是没跑，不算过；第三份退出码 0：Windows 上本来就不判它。CI01 再给 Linux 专属容器用例一份带跳过行的成功结果，同次 Windows 结果放同文件同名绿例。总门仍退出 1 并点名 Linux 那条。只把 Linux 换成本次真跑通过的结果，才退出 0。"
         },
         {
           "name": "main_checks_since_last_all_green",
@@ -6455,7 +6455,7 @@
           "name": "outer_checks_must_be_red_when_registered",
           "given": "外环卡 `P15-X32` 写了五条，拿没改过的源码跑：①失败的文字是 `not built yet: P15-L03`，它的 `by` 里有这张 ②断言没过 ③`not built yet: P15-A01`，`by` 里没有这张 ④`not built yet: P15-X32` ⑤过了，`by` 里还有没合的卡 ⑥过了，`by` 全合了",
           "when": "`red_check.py`；另一份只有①②③；⑥再跑 `outer.py gate`、`check_tdd.py --proof`",
-          "then": "只有①②③的算红，③另打一行 `add P15-A01 to \"by\"`；六条那份写 `failure`，点名两条：④ `the body is not written yet`，⑤ 太松了，还没做就过。⑥不算错：写它的时候做它的卡都合了，先红红不出来，所以 `gate` 要它就在这个 PR 里是绿的，`tdd/check` 里还要有弄坏一次、它红了的那一遍；少一样都合不了"
+          "then": "只有①②③的算红，③另打一行 `add P15-A01 to \"by\"`；六条那份写 `failure`，点名两条：④ `the body is not written yet`，⑤ 太松了，还没做就过。⑥不算错：写它的时候做它的卡都合了，先红红不出来，所以 `gate` 要它就在这个 PR 里是绿的，`tdd/check` 里还要有弄坏一次、它红了的那一遍；少一样都合不了。JT02 另取批末伴随试验与已到期原外环同名的坏样本。只能由登记的原测试本身翻绿，补充结果不能顶替、抵消或改动到期集合。"
         },
         {
           "name": "card_text_lists_what_it_turns_green",
@@ -6807,7 +6807,7 @@
           "name": "the_ones_behind_wait_when_the_front_one_did_not_land",
           "given": "`main` 在 M0。甲、乙、丙三棵候选都绿，乙、丙各自样样够格。五份，到合甲那一步：甲又来了一条没人回的意见；有人摘了甲的 `queue` 标签；合并接口回 405；回话超时、读回来没合上；甲合上了，可 GitHub 压出来的树和甲的候选不一样",
           "when": "跑到合那一步",
-          "then": "五份里乙、丙这一趟都不合，`queue` 标签都还在，不记谁的失败，各写一句 `back in the queue: #<甲的号> did not land this trip`。前四份 `main` 还是 M0，第五份照 `merged_tree_differs_is_loud` 报警。合乙以前核的是两样：`main` 的头是这一趟刚合进去的甲，它的树等于甲的候选。只核“头没被别人动过”的话，前四份里乙会单独落在 M0 上，那棵树没人测过"
+          "then": "五份里乙、丙这一趟都不合，`queue` 标签都还在，不记谁的失败，各写一句 `back in the queue: #<甲的号> did not land this trip`。前四份 `main` 还是 M0，第五份照 `merged_tree_differs_is_loud` 报警。合乙以前核的是两样：`main` 的头是这一趟刚合进去的甲，它的树等于甲的候选。只核“头没被别人动过”的话，前四份里乙会单独落在 M0 上，那棵树没人测过。CQ01 对甲失去标签且主干仍是 M0 那份，下一趟只带乙。记录两趟实际交给测试的树，第二趟必须重新拼 M0 加乙并跑完整矩阵。让新树只在 Windows 上红，不能拿第一趟含甲的乙树的绿放行，主干仍为 M0。"
         },
         {
           "name": "not_yet_allowed_is_not_queued",
@@ -7108,7 +7108,7 @@
           "name": "the_bundle_has_all_it_needs",
           "given": "批 1 的候选提交",
           "when": "`accept.py pack 1`",
-          "then": "一个文件夹：这一批的差异、九步的结果、每张卡几次没过和为什么、花了多少、`blocks.json` 里每块几条绿、上一次验收留下的问题现在怎样；每样写着从哪来的。九步里还没出来的列出名字，第 8 步写 `yours`（它就是验收的会话写的）；前五步或者别的材料缺一样，才退出码 1。触发时带过去的文字只有《06》第 16 节那几格，不到 1,000 字"
+          "then": "一个文件夹：这一批的差异、九步的结果、每张卡几次没过和为什么、花了多少、`blocks.json` 里每块几条绿、上一次验收留下的问题现在怎样；每样写着从哪来的。九步里还没出来的列出名字，第 8 步写 `yours`（它就是验收的会话写的）；前五步或者别的材料缺一样，才退出码 1。触发时带过去的文字只有《06》第 16 节那几格，不到 1,000 字。JT03 再给候选缺一组到期附加试验、同提交换包、判据版本错误的验收包。分别列未完成项，不能据此出通过结论。第 8 步之前还未产生的后续结果列待交，按原时点回读，禁止提前索要未来证据。"
         },
         {
           "name": "batch_five_has_no_extra_turn",

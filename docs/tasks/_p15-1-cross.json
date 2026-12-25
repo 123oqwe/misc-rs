@@ -765,7 +765,7 @@
      "then": "`tests/data/compat/v0.2.0/` 多一份样本；旧样本全打得开，条数和各自的 `counts.json` 相等；`openagent --version` 打印 `openagent 0.2.0`；`README.md` 写着这一批以后多了什么"}],
    "red_cmd": "python3 -I tools/gate.py --selftest",
    "green_cmd": "python3 -I tools/gate.py --stage 1",
-   "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX07）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核"],
+   "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX07）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核。另附 SP01 及 J01 J02 J03 的原始样本索引、负例与结论，未知和未获批逐项列明。"],
    "how": {"say": "第一批能不能交：同一个版本上，场景、好用门、核账、测试质量、性能、两个模型的意见全过，才出 0.2.0。",
     "use": [
      {"card": "P1-X45", "name": "gate.py", "for": "`--stage 1` 只读 `target/gate/1/`，九步缺一步就红，全齐才写报告"},
@@ -789,7 +789,7 @@
      {"do": "在 `task/P15-X06` 上先把 `Cargo.toml` 改成 `0.2.0`、`Cargo.lock` 跟着，再跑 `inject.py check --stage 1`，缺哪类就往 `evals/faults.jsonl` 补哪类。这个提交就是候选提交；以后到合并为止只许再动报告、旧样本、两份说明。先把未测名单写进候选说明", "green": ["faults_of_this_batch_are_listed"]},
      {"do": "在候选提交上跑 `manual.yml` 的 `batch`（`--ref task/P15-X06`，设 `OA_CUT_ALL=1`），三个系统的结果下载进 `target/gate/1/`；看 23 个场景一个没跳过。以后哪步红都一样：修复卡先合，换新的候选提交，从第一步重来", "green": ["all_scenes_green_on_one_commit"]},
      {"do": "同一份 `target/gate/1/` 里看三样：扩展演练全绿、`P15-X27` 的 PR 没碰 `crates/`；16 件平常事没超次数；场景、断电、每晚三处的核账合起来十二条都是 0", "green": ["drill_from_outside_is_green", "usability_gate_is_green", "every_audit_is_zero"]},
-     {"do": "第 5 到 7 步：覆盖率只找一行没跑到的，不设线。变异测试没抓住的逐个写结论，补了测试的把坏的放回去要红；再跑 `mutants_plan.py --segments --to <候选提交>`：每晚那几段接上最后一段，一段不缺、没有空着的结论。`perf-full` 连跑三遍，`perf_diff.py` 和参考线比，那张表贴进门的报告，中位写进 `lines.toml` 批 1 那一段。第 7 步核到期 UX 与观测对照，缺项即停", "green": ["no_unexplained_survivor"]},
+     {"do": "第 5 到 7 步：覆盖率只找一行没跑到的，不设线。变异测试没抓住的逐个写结论，补了测试的把坏的放回去要红；再跑 `mutants_plan.py --segments --to <候选提交>`：每晚那几段接上最后一段，一段不缺、没有空着的结论。`perf-full` 连跑三遍，`perf_diff.py` 和参考线比，那张表贴进门的报告，中位写进 `lines.toml` 批 1 那一段。第 7 步核到期 UX 与观测对照，缺项即停。SP01 按《04》13.4.7 逐项核收", "green": ["no_unexplained_survivor"]},
      {"do": "两个模型的通读意见逐条处理，放进 `target/gate/1/`。第 9 步：拿发布那样编的程序（不带 `testkit`），用假模型把 `finish-1` 跑 3 遍：每遍一个新主目录，中途真强杀一次再重开，库的副本、假世界的账、`task show <编号> --json` 放 `target/finish/1/<第几遍>/`，`run.py judge finish-1` 判。再核 `attempts.plan` 和 `task show` 都写着哪种环境、哪一档预设，杀前杀后一样。核完成标志与回归判卷", "green": ["kill_midway_then_finish"]},
      {"do": "照发布的方式编一份，跑 `keep_sample.py --version 0.2.0`；解开样本用新程序打开，和 `counts.json` 比。改 `README.md`、`install/README.md` 两份说明，跑 `gate.py --stage 1`，由它写出 `docs/gates/1.md`。核 `judge --all --stage 1` 受信判卷。普通题未跑在两处列名，低分或漏报停下", "green": ["version_sample_and_readme_move_together"]}],
     "red": "`faults_of_this_batch_are_listed` 先红：从清单里拿掉批 1 的一条，`inject.py check --stage 1` 退出码 1，点名哪一类差几条。这时 `target/gate/1/` 还是空的，`gate.py --stage 1` 也红在第一步。",

@@ -1937,7 +1937,7 @@
     {"name": "new_from_run_takes_the_last_graph", "kind": "ok", "rule": ["W-73"],
      "given": "任务中途改过一次图，有一条分支失败后没做成；提交时给了 `inputs = {topic: \"batteries\"}`",
      "when": "`flow new --from <任务>`",
-     "then": "写出的流程编译后等于最后一版图去掉没做成的分支；`topic` 成了参数（提示词里是 `{{inputs.topic}}`）；里面没有步骤的输出"},
+     "then": "写出的流程编译后等于最后一版图去掉没做成的分支；`topic` 成了参数（提示词里是 `{{inputs.topic}}`）；里面没有步骤的输出。DW08 再用可按输入分支的临时图，含一步生成子图。保留生成步骤、引用和本次条件未命中的合法枝，不抄实跑展开、私有结果或批准。换输入试跑可走另一枝，初存只有草稿，发布后旧任务仍认原版。"},
     {"name": "suggest_saving_as_a_flow_once", "kind": "ok", "rule": ["M-38", "M-131", "W-73"],
      "given": "30 天内同项目、同用途、同样交付物的成功任务；另一个库里这样的有 12 个，最近一个是 `r12`",
      "when": "`way::hint(core, run)`：① 2 个 ② 3 个、都没说过 ③ 紧接着再调一次 ④ 第 4 个任务做完再调 ⑤ 3 个但其中 1 个是 31 天前的 ⑥ `[memory] keep_after = 5`，3 个。把 ② 那句里的命令照着敲一次。另一个库里 `model stats --about flows`",
@@ -2074,7 +2074,7 @@
      {"file": "crates/agent-runner/src/flow_file/port.rs", "what": "导出：原文、子流程、要用的工具连接角色；导入：存草稿、列缺什么，约 130 行"},
      {"file": "crates/agent-cli/src/cmd/flow.rs", "what": "读写文件、把 `n=3` 变成参数、调命令、打印，约 200 行"}],
     "steps": [
-     {"do": "`cmd.rs` 的 `from_run`：取任务最后一版的图，去掉没做成的分支，提示词里和 `inputs` 一字不差的值换成 `{{inputs.x}}`，写成 TOML 再 `parse` 一遍；`save` 存成草稿，不动发布过的", "green": ["new_from_run_takes_the_last_graph", "save_from_run_makes_a_draft"]},
+     {"do": "`cmd.rs` 的 `from_run`：取任务最后一版的图，去掉没做成的分支，提示词里和 `inputs` 一字不差的值换成 `{{inputs.x}}`，写成 TOML 再 `parse` 一遍；`save` 存成草稿，不动发布过的。DW08 存有分支的最终定义，换参数试跑并查版本", "green": ["new_from_run_takes_the_last_graph", "save_from_run_makes_a_draft"]},
      {"do": "`port.rs` 的 `export` 收齐原文、子流程和 `needs`，不带密钥、授权、历史；`import` 一个事务存成草稿，已有草稿的整次不动，回缺什么", "green": ["export_carries_source_subflows_and_needs", "import_makes_drafts_and_lists_missing", "export_import_same_graph", "import_does_not_overwrite_a_draft", "cut_during_import"]},
      {"do": "`store.rs` 的 `publish`：同一个事务里拿新旧两版的 `[[trigger]]` 比，文字没变的不动，变了的换、少了的停。命令走 `publish_tested`，`--anyway` 只跳过样本；会话发的照登记规则那张表，要点头就只留草稿", "green": ["flow_rules_follow_publish", "publish_runs_samples_and_anyway_skips_them", "anyway_does_not_skip_checks", "cut_during_publish_command", "session_publish_that_needs_you_leaves_a_draft"]},
      {"do": "`store.rs`：自动发的那版，新增、改过的规则存成 `off` 等你点，换了文字就作废旧待办、照新的提；升级后没有对应规则的补一次，记在 `auto/old_flows`。`release` 先 `get`，规则换了就跳过排着的那行", "green": ["auto_published_template_asks_before_its_timer_runs", "auto_publish_during_release_skips_the_old_line", "changed_pack_rule_asks_again_with_the_new_text", "session_cannot_turn_on_a_template_rule_itself", "from_shipped_goes_back_to_the_built_in_one"]},

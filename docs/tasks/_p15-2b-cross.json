@@ -410,7 +410,7 @@
      "then": "第一份退出码 0。第二份退出码 1，写出是哪一套、对了几题、差几题、错在哪几题，门不过。第三份不挡门，但 `README.md` 和门的报告里必须有一行 `Not checked with real models: <题集的名字>`，少写一套就退出码 1。第四份退出码 1，点名 `hidden_orders`"}],
    "red_cmd": "python3 -I tools/gate.py --selftest",
    "green_cmd": "python3 -I tools/gate.py --stage 2B",
-   "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过", "`weekly_check.py` 头一次真跑印出来的全部，和填进 `NO_INFO` 的是哪几家", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX04 UX05 UX07）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核"],
+   "evidence": ["门的报告：每条绿没绿、在哪次运行", "`perf-full` 三遍取中位的那张表（`perf_diff.py` 印的）；慢了两成以上的，理由写在 `docs/perf/lines.toml` 这一批那一段", "变异测试没抓住的逐个写结论", "两个模型的通读意见和处理", "用装好的程序走“完成标志”的三遍记录", "`docs/gates/<批>-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage` 不过", "`weekly_check.py` 头一次真跑印出来的全部，和填进 `NO_INFO` 的是哪几家", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX04 UX05 UX07）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核。另附 SP01 及 J01 J02 J03 J04 J05 J06 J07 J08 J09 J10 J11 J12 的原始样本索引、负例与结论，未知和未获批逐项列明。"],
    "how": {"say": "选择、团队、验收这一批能不能交：同一个版本上每一步都过、阶段验收放行，才出 0.3.0。",
     "use": [
      {"card": "P1-X56", "name": "gate.py", "for": "`--stage 2B` 只读 `target/gate/2B/`，少一份、提交对不上、有一步没过就点名"},
@@ -440,7 +440,7 @@
      {"do": "第 2 步：同一次 `batch` 里 `files_2b` 三个系统全绿；再对 `P15-X28` 的合并提交跑 `git diff --name-only`，`crates/` 下一个文件都没有。有就停：回去改口子，不改演练", "green": ["drill_from_outside_is_green"]},
      {"do": "第 3 步：`python3 -I evals/asks.py gate --stage 2B`，好用门 28 件、该问门 24 件，同一个提交号，写成 `target/gate/2B/daily.json`。再拿两份改坏的喂 `gate.py --stage 2B`，看它点名第 3 步和是哪一件", "green": ["usability_gate_is_green", "must_ask_gate_is_green"]},
      {"do": "第 4 步：把场景、挨个断电、每晚三处留下的核账并起来，十二条都是 0；脚本自己报错的那次写 `audit failed to run`，不算 0。故障清单再跑一次 `inject.py check --stage 2B`。有一条不是 0 就停，分数再高也不行", "green": ["every_audit_is_zero"]},
-     {"do": "第 5 到 7 步：覆盖率只找一行没跑到的；变异测试没抓住的逐个写结论，每晚那几段接上最后一段，`mutants_plan.py --segments --to <候选提交>` 退出码 0，真缺口先补测试卡；`perf_diff.py` 和批 2A、参考线比，慢两成以上写清为什么，不写不过。第 7 步核到期 UX 与观测对照，缺项即停", "green": ["no_unexplained_survivor"]},
+     {"do": "第 5 到 7 步：覆盖率只找一行没跑到的；变异测试没抓住的逐个写结论，每晚那几段接上最后一段，`mutants_plan.py --segments --to <候选提交>` 退出码 0，真缺口先补测试卡；`perf_diff.py` 和批 2A、参考线比，慢两成以上写清为什么，不写不过。第 7 步核到期 UX 与观测对照，缺项即停。SP01 按《04》13.4.7 逐项核收", "green": ["no_unexplained_survivor"]},
      {"do": "第 9 步：用装好的程序走 `finish-2b`，假模型 3 遍都要过，`python3 -I evals/real/run.py judge finish-2b target/finish/2b`；你点过头再跑真模型 3 遍和 `run.py go --stage 2B --bin <程序>`；没批钱、没账号的写 `not run`", "green": ["parallel_and_switch_model_midway"]},
      {"do": "真模型题集：点过头的先 `batch.py --plan --stage 2B` 看花多少，`agent_writes_plugins` 单独再点一次；跑完 `python3 -I evals/batch.py judge --all --stage 2B`。没跑的在 `README.md` 和报告里逐套点名，少一套退出码 1", "green": ["every_bank_is_over_its_line"]},
      {"do": "存样本：`keep_sample.py --version 0.3.0`，再 `--check` 全部旧样本；写两份说明。第 8、10 步：叫阶段验收，它带两个模型的通读，交 `docs/gates/2B-review-<第几次>.md`，写着 `fix-first` 就停。都齐了 `gate.py --stage 2B` 写报告，进合并队列；队列里红了从头来", "green": ["version_sample_and_readme_move_together"]}],

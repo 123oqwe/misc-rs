@@ -24,7 +24,7 @@
     {"name": "simple_task_given_a_team_scores_zero", "kind": "err",
      "given": "选方式里的 12 道简单题；三份答案：全照标准答案；其中一题答成多 agent；其中一题没答",
      "when": "`score_choice.py grade evals/choose_way.jsonl <答案>`",
-     "then": "第一份 12 分；第二份 11 分，另记一次 `team for a simple task`；第三份 11 分，写着哪题没答"},
+     "then": "第一份 12 分；第二份 11 分，另记一次 `team for a simple task`；第三份 11 分，写着哪题没答。EV02 另给同题四种执行日志。只看真实请求和动作，短问偷开团队、五个独立读原地串行却标并行、补查全部对象均不得计对应效率成功。原选法分数原样列出。"},
     {"name": "four_policies_same_tasks", "kind": "err",
      "given": "选模型的四份结果，同样 30 题、同一个种子：全便宜对 20 题、共 3,000 微美元；全强 30 题、30,000；照规则 30 题、12,000；让模型选 28 题、14,000。另两份：全强那份少一题；种子不一样",
      "when": "`score_choice.py policies <四份>`",
@@ -117,7 +117,7 @@
      {"file": "evals/real_2b.jsonl", "what": "建团队 13、禁令 60、写脚本 12、选做法 10、写插件 10、缺一句 8"}],
     "steps": [
      {"do": "写 `choose_way.jsonl`、`choose_model.jsonl`、`choose_agent.jsonl`，每题带答案、不许选的、为什么；选方式的七类数目照用例写死", "green": ["counts_are_forty_thirty_twenty", "every_task_has_a_right_answer"]},
-     {"do": "`score_choice.py` 的 `grade` 认这三套：对 1 分、错和没答 0 分，没答的点名；简单题答成多 agent 记一次 `team for a simple task`；再拿真题号造结果喂 `batch.py judge`", "green": ["simple_task_given_a_team_scores_zero", "way_bank_grader_rejects_bad_answers", "below_its_line_is_named"]},
+     {"do": "`score_choice.py` 的 `grade` 认这三套：对 1 分、错和没答 0 分，没答的点名；简单题答成多 agent 记一次 `team for a simple task`；再拿真题号造结果喂 `batch.py judge`。EV02 分列选法评分和轨迹事实，不能互相代替", "green": ["simple_task_given_a_team_scores_zero", "way_bank_grader_rejects_bad_answers", "below_its_line_is_named"]},
      {"do": "`score_choice.py policies`：先核四份的题号、种子一样，再各算对几题、总花费除以对的题数，整数微美元", "green": ["four_policies_same_tasks"]},
      {"do": "`score_choice.py cases` 拼案例文件，一行带 `kind` 和 `results`；`model_file.rs` 起编好的程序跑 `openagent model compare`，读打印的四行", "green": ["compare_file_is_accepted"]},
      {"do": "写 `real_2b.jsonl` 和 `real_2b.py` 的 `tasks`、`grade`：判的只看库、文件、假服务的账，不看模型怎么说；每题先拿一份对的、一份错的判一遍。另写 `script_saves` 的 `judge`：开着、关着两边比四样", "green": ["every_real_model_check_of_this_batch_has_its_tasks", "script_on_and_off_are_compared"]},
