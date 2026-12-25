@@ -739,8 +739,10 @@ pub struct AttemptRow { pub path: Path, pub attempt: u32, pub ended_ms: Option<u
 
 - S-153 **边跑边送，默认关**。你自己的配置里写 `[trace] otlp = "http://127.0.0.1:4318"`，Gateway 就把 S-86a 那些行一边做一边 `POST <地址>/v1/traces`；要认证的加 `headers = { authorization = { secret = "grafana" } }`，值照密钥引用的写法。写在项目里的不认，配置提醒里报一行 `[trace] is read only from your own config; ignored in <文件>`。
   - 送什么：一次尝试结束，送它的 `step model tool` 几段，验收的结论在 `step` 那段里；任务结束，送它的 `task`、`plan` 几段。编号照 S-86a 算，父段先到后到都接得上。没有正文，标了 `private`、`local_only` 的整段去掉，和导出同一个函数。第一次写上，从那一刻起送；以前的用 `openagent export --trace`。
-  - 送到哪了记在 `cursors`（连接名 `trace:<地址 sha256 的前 8 位>`，值是 `events.seq`）：对方答 2xx 才往前挪。一批最多 500 段，有新的就送，最密 5 秒一次；没答、超过 10 秒、408、429、5xx、401、403，等 1、2、4 秒……最多 60 秒再送同一批；别的 4xx 是这一批它不要，跳过。断在“送到了、还没挪”，重送的编号一样，对方认得是同一段。
-  - 是一个单独的小任务（`trace/push.rs`），任务从不等它。落后满 10 分钟，体检的 `delivery` 写 `warn`：`trace push is 1204 spans behind: connection refused`；跳过的写 `the collector refused 3 spans: <它的话，前 200 字>`。
+  - 送到哪了记在 `cursors`（连接名 `trace:<地址 sha256 的前 8 位>`，主位置是 `events.seq`）：按事件的稳定段序分片。成功收条和终局拒收分别记账，事件的所有分片都有结论才能推进。一批最多 500 段，有新的就送，最密 5 秒一次；没答、超过 10 秒、408、429、5xx、401、403，等 1、2、4 秒……最多 60 秒再送同一批；别的 4xx 是这一批它不要，跳过。断在“送到了、还没挪”，重送的编号一样，不能假定对方去重。
+  - S-86a 手动推送和 S-153 自动推送同验收条。HTTP 200 还要解析有效的 OTLP/JSON 响应。空对象表示全收。按 partialSuccess.rejectedSpans 核非负整数或其十进制字符串，缺省为 0。为零且有警告单列告警。拒收 1 至本片总数则记录已收和拒收数、标不完整，不能推断具体哪段退回，不整片重试。异常响应、非法数值、超过本片总数均记结果未知，不报全收、不自动重发、不推进，等待人工核对。错误一律脱敏，不落正文、凭证或对方原文，仅写本地白名单短语。
+  - 同一事件 501 段按 500 和 1 发送。每片结论和稳定偏移同事务存放，按地址和事件分开。复用原 `cursors` 单行，`value` 存已结事件号、未结事件号、稳定段序摘要、下片偏移和累计拒收数。旧整数只代表已结事件。重建顺序或内容不一致时停并告警。末片再一起提交事件游标。重启从首个未确认片继续，已记录部分拒收的片也不重发。断在收件与本地提交之间仍可能重复，独立收条分别核原始请求、不同编号、拒收及未知数。
+  - 是一个单独的小任务（`trace/push.rs`），任务从不等它。落后满 10 分钟，体检的 `delivery` 写 `warn`：`trace push is 1204 spans behind: connection refused`；跳过的写 `the collector refused 3 spans: <本地脱敏短语，最多 200 字>`。
   - 理由：想在 Grafana、LangSmith 上看正在跑的任务，每次手工导文件等于没有；不写地址就一个请求都没有。
 - S-179 **外面的程序也接在同一条下面。** 配了 `[trace] otlp` 才做，没配的，命令的环境一个变量不多：
   - 起工人时（`drive/worker.rs` 一处，自己的会话、外部 agent、重启后接上的都经过它）往这一步的 `EnvWant.set_env` 放 `TRACEPARENT=00-<traceId>-<spanId>-01`，指着这一次尝试，W3C 的写法，由 `ops::export::parent(core, run, path, attempt) -> Option<String>` 给。认它的程序（`claude -p` 就认）自己把记录挂到这一步下面；它往哪送照它自己的配置，我们不替它配。只进发出去的那份 `Job`，不进 `attempts.plan`。

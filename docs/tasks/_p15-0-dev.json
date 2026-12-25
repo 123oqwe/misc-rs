@@ -42,7 +42,7 @@
     {"name": "one_script_one_system", "kind": "ok", "where": "test:tools/tests/test_checks.py",
      "given": "分支上有 `tools/trial/skills/run.sh`；另有 `tools/trial/line/`，只有 `Cargo.toml`、`Cargo.lock` 和源码，没有 `run.sh`",
      "when": "手动触发，选 `skills` 和 `windows-2025`；再选 `line` 和同一个系统",
-     "then": "只在这一个系统上跑这一个脚本；没有 `run.sh` 的跑 `cargo run --release --locked --manifest-path tools/trial/line/Cargo.toml`，退出码就是结果。输出存成产物，后一次的头四行是 `script: line`、`system: windows-2025`、`userns: -`（只有 Ubuntu 上是 `open` 或 `locked`）、`commit: <提交号>`，下面卡上写给它的用例一条一行 `RESULT <用例名> ok` 或 `fail`；有一行 `fail`，作业就是红的。名字写错时退出码 1，列出有哪几个"},
+     "then": "只在这一个系统上跑这一个脚本；没有 `run.sh` 的跑 `cargo run --release --locked --manifest-path tools/trial/line/Cargo.toml`，退出码就是结果。输出存成产物，后一次的头四行是 `script: line`、`system: windows-2025`、`userns: -`（只有 Ubuntu 上是 `open` 或 `locked`）、`commit: <提交号>`，下面卡上写给它的用例一条一行 `RESULT <用例名> ok` 或 `fail`；有一行 `fail`，作业就是红的。名字写错时退出码 1，列出有哪几个。另按《06》校准表保留冷暖耗时、峰值内存、磁盘增量及等待、重试，缺样不得升档"},
     {"name": "locked_userns_is_a_choice", "kind": "ok", "where": "test:tools/tests/test_checks.py",
      "given": "手动触发，选 `ubuntu-24.04`，`userns` 填 `locked`；再填 `open`",
      "when": "脚本跑之前打印 `kernel.apparmor_restrict_unprivileged_userns`",
@@ -69,7 +69,7 @@
      {"file": "tools/trial/sqlite/Cargo.lock", "what": "跟着提交，五台机器用同一套版本；换了 `rusqlite` 的版本就重出一份"},
      {"file": "tools/trial/sqlite/src/main.rs", "what": "三段：建表写读、边写边备份、和 `sqlx` 一起解依赖；一条印一行 `RESULT`，有一条不过就退出码 1，约 150 行"}],
     "steps": [
-     {"do": "先写 `trial.yml`：只有手动触发。脚本名在 `tools/trial/` 下找不到就列出有哪几个、退出码 1；`userns` 在 Ubuntu 上用 `sysctl` 设成 0 或 1，装 `bubblewrap`，跑以前把那个数印出来；产物头四行写脚本名、系统、`userns`、提交号", "green": ["trial_never_runs_by_itself", "one_script_one_system", "locked_userns_is_a_choice"]},
+     {"do": "先写 `trial.yml`：只有手动触发。脚本名在 `tools/trial/` 下找不到就列出有哪几个、退出码 1；`userns` 在 Ubuntu 上用 `sysctl` 设成 0 或 1，装 `bubblewrap`，跑以前把那个数印出来；产物头四行写脚本名、系统、`userns`、提交号。将同一树的冷、热样本连到 X51 的占位回放，错树或漏等待不能作为扩容依据", "green": ["trial_never_runs_by_itself", "one_script_one_system", "locked_userns_is_a_choice"]},
      {"do": "`main.rs` 第一段：开一个临时库，建表、写一行、读回来比；印出自己是哪个目标。五台机器各手动触发一次，哪次红就是哪个目标不行", "green": ["sqlite_builds_on_five_targets"]},
      {"do": "`Cargo.toml` 的开关关掉再编一份发布版，`main.rs` 比两份的字节数印出来；差过 3,145,728 的标 `over budget`，算没过", "green": ["sqlite_size_is_reported"]},
      {"do": "`main.rs` 第二段：一个线程每毫秒写一行；另一个连接先 `BEGIN` 读一次钉住这一刻、记下行数，再用备份接口分批拷、中间不睡；拷完 `integrity_check`、数行", "green": ["backup_while_writing_is_whole"]},
@@ -206,7 +206,7 @@
      "given": "`docs/05-runbook.md`",
      "when": "查“退回去”那一节",
      "then": "写着：旧作业删了以后，换名单已经退不回去，新检查判错就开一张修复卡往前改；删以前最后一次能退的提交号写在那里；没有写“反向打回这个 PR”"}],
-   "evidence": ["删的那一天，新旧两套在最后 10 个 PR 上的结论逐格相同，表贴进 PR；四张试验卡的 PR 链接"],
+   "evidence": ["删的那一天，新旧两套在最后 10 个 PR 上的结论逐格相同，表贴进 PR；四张试验卡的 PR 链接 保留换门时独立的 40 历史、13 单红和 3 全绿及至少 10 个真实原 PR 的同版证据与清理回执，缺一不删。"],
    "how": {"say": "旧的检查作业删掉，检查一步不少：从此每个 PR 只跑新的一套，跑得更短、更省。",
     "use": [
      {"card": "P1-X45", "name": "gate.py old-steps", "for": "205 步的对照表，删以前、删以后各核一遍"},
@@ -218,7 +218,7 @@
      {"file": "docs/05-runbook.md", "at": "+退回去", "to": "写上删以前最后那个提交号，和以后只往前修"}],
     "write": [],
     "steps": [
-     {"do": "先写四条用例，前三条现在是红的；再删 `ci.yml` 的旧作业", "green": ["old_jobs_are_gone", "the_three_names_still_come"]},
+     {"do": "先写四条用例，前三条现在是红的；再删 `ci.yml` 的旧作业。删除前复查换门对照和演练清理回执", "green": ["old_jobs_are_gone", "the_three_names_still_come"]},
      {"do": "`gate.py old-steps`：对照表删以前、删以后各核一遍", "green": ["nothing_is_lost_on_the_way_out"]},
      {"do": "`docs/05-runbook.md` 写清楚删了以后怎么退", "green": ["the_way_back_is_written_down"]}],
     "red": "`old_jobs_are_gone` 先红：旧作业还在。",

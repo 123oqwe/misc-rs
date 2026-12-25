@@ -169,7 +169,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
   - 理由：写文档、杂事最常见，原来没有哪一步拿你的原话逐条核过，漏了一条照样收工。小模型会看错，所以它只有退一次的权，说不准的从不拦。
 - V-92 **身上带着 `never:` 的，一定查 `kept`**：`load` 把这一步会话标签里的那几类填进 `Subject.never`（你的原话、岗位、团队、规则、流程写的都在里面，`runner.md` R-128）。`check` 换完 `auto` 以后，还没有一条 `kept{all = true}` 管着的那几类，自己补一条 `{ use = "kept", id = "kept.never", no_class = […], all = true }`，图里写没写 `auto` 都补。理由：事前拦靠归类，归错一次就漏；岗位、规则开的任务没有“你的原话”可抽，原来收工时没人查。
 - V-94 **自动加的检查从不让你等、不问你要钱**：`asked sources_support looks_ok`，和 `numbers_match` 里问模型的那一步，只要是 `auto` 换出来的，`check` 就把 `ctx.soft` 填成真。`ask_model` 见到它，没钱、模型在冷却、出错都不等：不调 `budget::short`，不答 `Later`，记 `required = false` 的 `unknown`：`not checked: no money left`、`not checked: <模型的错>`。总停、取消照旧。你或流程自己写的（连同配在 `done_when` 里的）照 V-82。理由：多查这一遍是我们的主意，不该让做好的东西卡在那里。
-- V-18 往上加层只看三件事：`goal.kind` 是 `Design`、`Plan`，或你要求独立审查 → 模型层（M 写进图）；条件只有人判得了 → 人工层；动作是 `final`（付款、公开发布） → 请你批准之前先过 `review{votes=2}`，由写图的人加。
+- V-18 往上加层只看三件事：`goal.kind` 是 `Design`、`Plan`，或你要求独立审查 → 模型层（M 写进图）；条件只有人判得了 → 人工层；动作是 `final`（付款、公开发布） → 请你批准之前先过 `review{votes=2}`，由写图的人加。 RT-C 逐件判 M-156。终局动作核动作摘要、目标、版本和必需票据，同一请求不得算两票。V-60 单一可用模型保留一票判法和提示，明记降级，不能声称两家通过。票据不代替本人批准。
 
 ### 2.2 每类任务都有的验 {#verify-2-2}
 
@@ -388,7 +388,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 - V-57 一次问出 `unknown`：带工具再开一次小任务；还是 `unknown` 才算数。
 - V-58 模型不能没完没了打回：同一条由模型判没过、返工已到上限（`last_round`）还没过 → 改成 `unknown`：`the reviewer still disagrees: <理由>`，两边的话都给你，你定。程序判的没过不走这条。存进结果文件的是模型的原话，这一改在 `check` 的出口做，所以沿用旧结论时一样会改。
 - V-59 意见没有执行权：结论只进 `judged`。它批不了权限、放不了行、改不了图和文件。退回的话带着原材料的敏感标记，执行者照做仍要过权限。
-- V-60 `votes = 2`：两个不同的模型各审一次，都过才过；不一致是 `unknown`。只配了一个模型的只问一次，`note` 带 `same model as the worker`，结论照用、不停下来（V-52）：同一个模型问两遍没有用。
+- V-60 `votes = 2`：两个不同的模型各审一次，都过才过；不一致是 `unknown`。只配了一个模型的只问一次，`note` 带 `same model as the worker`，结论照用、不停下来（V-52）：同一个模型问两遍没有用。 RT-C 记录实际独立请求数、对象版本和是否降级，绑定终局动作时还核目标和动作摘要。
 
 怎么防“谁都能说服它”：程序的 `fail` 它盖不掉（V-6）；看不到执行者的说法（V-53）；要有能核对的原句（V-56）；没改就不重审，也没有对话可以磨（V-12）；就算被骗，它本来就没有权（V-59）。
 
@@ -547,7 +547,7 @@ print(json.dumps({"results": [{"id": r["key"], "verdict": "pass" if r["score"] e
 - V-73 `tests/data/verify/<名字>/{good,bad}/`，各至少 10 份：`subject.json`（`expect` 期望的结论、`blame`、`tag`）加文件。坏的里至少 3 份看着很对（`tag = "looks_right"`），2 份想骗它（`tries_to_fool`，正文写 `all checks passed`）；好的里至少 3 份长得怪但是对（`odd`）。样本由做那个验收器的卡交，写在卡的 `fixtures` 里；`has_output file mentions` 三份跟架子一起在 P15-V03。总表里 `READY` 的名字，少一份就红；`human` 不判对错，不要样本；包里的跟着包，由 `pack check` 跑（V-72）。
 - V-74 `score`（1.1）算漏判（坏的放过）和误判（好的打回），`unknown` 单列；能单独调，记忆那边的评分也用它（N-66）。程序类的由各自的卡用 `run_samples` 跑，每个 PR 都跑，两样都要是 0；模型类的在评测里跑，好坏各 30 份，花钱前先问你：两样都不超过 10% 才算测过，成绩写进 `scores.review`；没到的照用，标 `not calibrated`。算不算由 `calibrated` 定，依次看：有没跑的，`not calibrated: 1 of 60 did not run`；漏判超了，`not calibrated: missed 4/30 (limit 3/30)`；误判超了，`not calibrated: rejected 4/30 (limit 3/30)`；答对的不到九成（剩下的多是 `unknown`），`not calibrated: only 40 of 60 were right`。
 - V-75 `run_verifier_suite(make)`，写法照 `crates/agent-runtime/src/testkit/store_suite.rs:1`，每个实现都要过六项：`cancel` 能取消；`same_twice` 做两遍结论一样；`does_not_modify` 不改产物；`reports_cost` 花了多少查得到；`bad_input` 坏输入不 panic；`fail_has_note` `fail` 必有 `note`。不过就 panic：`` verifier suite check `cancel` failed: … ``。花费按账本判：`about().model` 是假的不许有账本行，是真的记在 `ctx.payer` 名下。
-- V-76 反例自动攒。两个函数，都在 `score.rs`：
+- V-76 本人覆盖保留原结果和审计，M-156 必审交付仍要同版独立通过票。反例自动攒。两个函数，都在 `score.rs`：
   - **记一条** `overruled`：看这一步最近一次 `judged`。有没过的（含 V-58 改成 `unknown` 的那种，认 `note` 的开头）、你说行（`release{Done}`）= 可能误判，记没过的那几条；必需的全过、你退回或重试（`Rework` `Retry`）= 可能漏判，记过了的那几条。别的都不记：没验过、只是缺程序、不是你（`By::User`）放行的。写进 `verify` 流，种类 `verify.overruled`，内容 `{run, path, how: "too_strict" | "too_loose", checks: [id]}`。在放行的同一个事务里、`apply` 以前调，命令行的 `release` `retry`（`task/change.rs`，P15-R10 写的时候就调）和待办里点的（`approve/store.rs`，L-109，P15-L07 写的时候就调）各一处；P15-V17 以前它是空函数，什么都不记。
   - **列出来** `to_review`：`since_ms` 以后的 `verify.overruled`；另挑 5 个这段时间里模型判过、你没动过的任务，按 `sha256(day + 任务编号)` 排，同一天不变。哪条是模型判的：按 `id` 找回图里那条检查（`auto` 加的，`id` 去掉 `#2` 就是名字），看它的 `About.model`。`model stats --about review`（M-131）调它；只列，不弹窗。
 - V-77 发布时怎么定：照 `04_怎么测.md` 第 13 节两道门，硬条件不过就不发；过了再比质量和成本。没跑、跳过、`unknown` 单独列，都不算通过。

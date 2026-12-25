@@ -492,7 +492,7 @@ pub fn account(core, conn) -> Option<String>;  // 登录的是谁：上次查到
 - C-38 `undo` 是一次新动作，照样过权限和账本；`within_hours` 照文件填，没写是空。动作变 `done` 时 L 调 `connect::undo` 算好存着（`ledger.md` L-70）。
 - C-39 会写而没写 `class` 的不挡，照 `act` 的默认分类，`test` 提醒一句。MCP 服务自带的 `annotations.openagent` 先删掉，再填连接文件里写的、登录的是哪个账号（`account`，`act.md` 2.2 靠它认“发给自己”；P-8），在这台电脑上跑的填 `here`（C-207），文件写了 `level`、`max_data` 的也填上，参数类型是 `file`、`file[]` 的自动算进 `files`（漏写了，批准单上看不到附件叫什么，附件自己的级别也没人比，`act.md` P-48、P-63），另带 `file`（`connections/x.toml`，拦下来时要说是哪个文件），写了数字单价的带 `price_micros`（C-135）。理由：服务不能替自己定类别。
 - C-122 `idem = "saves-errors"`：对方连失败的回答也按编号存着。Stripe：“Retries with the same key return the saved response, including `500` errors.”（https://docs.stripe.com/api/idempotent_requests.md ）。拿原来的编号再试，回来的还是那次失败，所以 `lookup` 答了确切的“没有”（`how = "exact"`）以后换一个新编号再做（L-62 问 `saves_errors`）；别的时候和 `true` 一样，不换号。
-- C-110 凭证确认前只能用本地已有的版本，不向未信任站点发 `now`、预览或其他探测。获准的动作不自动批准额外请求。必需的版本无法在本地核实，也不能由同一次请求的条件写保证时，就不执行。其余情况查 `version`：先看 `synced` 里记着的，只信还有人在拉的（照 `synced.stream` 那个全名 `files#auto` 找得到游标、1 小时内同步过；去掉 `#` 后面的才是文件里的流名）；没有，再用流上写的 `now` 只读地问一次，`{{target}}` 是对象去掉第一个 `:` 和它前面的字。没写 `now`、没登录、问不到都答 `None`，用的人当“说不清”办。
+- C-110 凭证确认前只能用本地已有的版本，不向未信任站点发 `now`、预览或其他探测。获准的动作不自动批准额外请求。必需的版本无法在本地核实，也不能由同一次请求的条件写保证时，就不执行。其余情况查 `version`：先看 `synced` 里记着的，只信还有人在拉的（照 `synced.stream` 那个全名 `files#auto` 找得到游标、1 小时内同步过；去掉 `#` 后面的才是文件里的流名）；没有，再用流上写的 `now` 只读地问一次，`{{target}}` 是对象去掉第一个 `:` 和它前面的字。没写 `now`、没登录、问不到都答 `None`，用的人当“说不清”办。 OA09 有版本保护的修改只用批准时冻结的原版本作 If-Match 或等价条件。缓存或复读不能替代原子写，412 记冲突并要求重读重批，无受信原值、服务不保证条件时停止。
 
 **为什么**：刚做的搜不到不等于没做，所以和 `exact` 分开。**套用还是自己写**：约 240 行。
 

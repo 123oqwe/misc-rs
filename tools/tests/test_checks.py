@@ -269,6 +269,18 @@ class ChecksTest(unittest.TestCase):
             capture_output=True, text=True,
         )
 
+    def test_elision_only_proposal_root_and_exact_words(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/04-spec/proposals/x.md", "TODO\n")
+            write(tmp, "crates/a/src/proposals/x.rs", "// FIXME\n")
+            write(tmp, "docs/tasks/x.json", '["等待补齐验收"]\n')
+            write(tmp, "docs/04-spec/x.md", "等待补件\n待补件\n")
+            r = self.elision(tmp)
+            self.assertEqual(r.returncode, 1)
+            for pos in ("proposals/x.md:1:", "proposals/x.rs:1:", "tasks/x.json:1:", "04-spec/x.md:2:"):
+                self.assertIn(pos, r.stdout)
+            self.assertNotIn("04-spec/x.md:1:", r.stdout)
+
     def test_elision_skips_proposals(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(tmp, "docs/proposals/p15/a.md", "以后再说……\n")

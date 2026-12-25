@@ -96,7 +96,7 @@ end = { when = { ref = "inputs.result.coverage", ge = 80 }, checks = [{ use = "c
   - `flow` 工具的 `guide`、`timer` 工具 `rule` 的说明各加一句：`For the same check every day, add again = "last": only what changed is done again.`。理由：你说“每天查、只重算变了的”，写规则的是模型，它不知道有这个键就等于没有。
   - 理由：每次都开新任务，昨天核过的 19 家今天照样全价再核一遍；`[look]` 只答得出整条变没变，答不出是哪一家。做法和你第二天说“继续”是同一条路，不另造。
 
-状态：新建是 `on`（要你点头的，点以前库里没有它，W-105）；停用、频率或跳数超了 → `off`，`off_by` 记是谁停的；到期、次数满、`end.when` 成立、一次性的做完 → `ended`；`off` `ended` 启用后从现在算起；删除是 `deleted`，留 30 天，能找回来。
+状态：新建是 `on`（要你点头的，点以前库里没有它，W-105）；停用、频率或跳数超了 → `off`，`off_by` 记是谁停的；到期、次数满、达到结束条件（带检查时按 W-138 整体判）、一次性的做完 → `ended`；`off` `ended` 启用后从现在算起；删除是 `deleted`，留 30 天，能找回来。
 
 ```sql
 CREATE TABLE triggers (
@@ -454,7 +454,7 @@ pub fn rebase(tx: &mut Tx) -> Result<(), DbError>;                              
 - W-51 **权限在登记时定下**：`by`（写法照约定第 7 节）单独一列；别的在 `origin` 里：`root`、当时终端的 `PATH`、`bound`（登记那一刻会话的整份权限，`team.md` 第 4 节；你登记的、你点过头的是空）、会话带着的 `labels`（`did:`、`away:`、`temp` 不带：规则是你后来亲口定的，每次到点都是新的一件；带着 `did:`，从一个分出来的对话里定的“每天发给 Lisa”会天天停下问你“原来那个对话发过了”，永远划不掉）、岗位登记的话 `owner` 是它；在对话里登记的，`session` 是那个对话（临时对话关掉时靠它找，W-142）。你点头时只去掉 `bound` 和 `cap:` 标签，别的留着。每次开任务照它填，要做外部动作时另查最新的授权和总停。指派的岗位停用、归档了，任务照样开，由 A-46 停在那一步问你换谁。
 - W-142 **临时对话关掉时，它登记过的规则怎么办**（第 4 批）：`trigger::chat_gone(tx, session) -> Result<Left { kept: Vec<String>, stopped: u32 }, DbError>` 由 `chats` 在关的那个事务里调（`runner.md` R-220）。到点要把话送回这个对话的（`say`、`wake` 它的），没处可送了，当场删，`spec`、`origin.quote` 里的字一起抹，不留那 30 天。到点开任务的、只是提醒你一声的，是你要它长期做的，照留，`quote` 抹成 `[erased]`，`origin.session` 清空（不清，每次开机都要再收它一遍）；留着的名字、取消了几个，都列进 `base.md` B-309 那一行，要删用 `openagent trigger delete`。只管带 `temp` 的，平常的对话删掉照旧。断电：和“关”在一个事务里。理由：原来只写了“随会话一起取消”，没写谁来做；全删了，你在里面说的“每天早上整理照片”也没了，全留着，你的原话在规则里又躺 30 天。
 
-- W-52 `tell`：`always`（默认）、`change`（写了 `[look]`、`again` 的默认；交 `no_change` 的不说）、`fail`、`never`。写了 `end.when` 又没写 `tell` 的，只在它成立的那次、和没做成的时候说。`mute_until` 是只静音不停工。夜里的勿扰归 C。
+- W-52 `tell`：`always`（默认）、`change`（写了 `[look]`、`again` 的默认；交 `no_change` 的不说）、`fail`、`never`。写了 `end.when` 又没写 `tell` 的，只在整体首次达到的那次（带检查按 W-138，不单凭表达式）、和没做成的时候说。`mute_until` 是只静音不停工。夜里的勿扰归 C。
 - W-53 流程文件里的 `[[trigger]]` 跟着流程发布（自动发的那一版除外，W-84）：规则名是 `<流程>` 或 `<流程>/<name>`；发新版时一起换掉，少了的停用；文字没变的规则不动，排着的照办。
 - W-54 没装开机服务，建长期规则时回一句 `Runs only while openagent is running. To survive a restart: openagent service install`。`hook` 的规则，没写 `[gateway] public_url` 时再回一句 `Other computers cannot reach http://127.0.0.1:<端口>/hook/<名字> yet. Set [gateway] public_url to an address that forwards here (Tailscale Funnel, Caddy), or call it over ssh.`；写了的回完整的网址。
 

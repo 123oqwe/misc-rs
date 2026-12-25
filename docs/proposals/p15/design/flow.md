@@ -490,7 +490,7 @@ pub fn input(state: &RunState, path: &Path) -> Input;  // ready.rs；现在开�
   `any` = `at_least(1)`。`at_least(n)` **只数 `done`**：够 n 个 → 看 `when`；`done` 加上还在进行的够 n 个 → 等；不够了：有等换做法的 → 等，有坏 → 跳过（`upstream_failed`），否则跳过（`upstream_skipped`）。
   `when` 不成立 → 跳过（`when`），只靠它的下游跟着跳过。想让下游无论如何都跑，给这一步写 `optional`。
 - F-56 `flow` 步骤就绪后由驱动器 `expand{path, got}`，`got` 是图加版本，或一句取不到的原因。取不到、`check` 有毛病、嵌套超过 8 层 → `GiveUp`（`bad_input`）；否则落 `expanded`。参数先过 F-119。名字、版本改了也走这条，新旧两份图的差别按 8.3 重算；只有 `inputs` 变了，`decide` 自己落 `expanded`，不用再取图。
-- F-118 **一步交出来的图，当场展开**（第 2B 批）：`flow` 步骤的 `name` 换成 `graph = "{{steps.split.output}}"`，`graph` 整个就是一个引用，`version` 不写（C27）。就绪后一样给 `Expand{path}`；驱动器用 `value::find` 取出那个值，过 `graph::read`，再比权限（`runner.md` R-165），才发 `expand{path, got}`，`got` 里没有流程名和版本。展开以后和别的子流程一样：自己的 `inputs`、嵌套 8 层、总闸、8.3 的重算。展开过就在 `expanded` 里：断电、`release{Retry}` 都不再展开，只重来里面没成的；上游交出的图变了，照 8.3 比新旧两份，没变的步骤留着。
+- F-118 **一步交出来的图，当场展开**（第 2B 批）：`flow` 步骤的 `name` 换成 `graph = "{{steps.split.output}}"`，`graph` 整个就是一个引用，`version` 不写（C27）。就绪后一样给 `Expand{path}`；驱动器用 `value::find` 取出那个值，过 `graph::read`，再比权限（`runner.md` R-165），才发 `expand{path, got}`，`got` 里没有流程名和版本。展开以后和别的子流程一样：自己的 `inputs`、嵌套 8 层、总闸、8.3 的重算。展开过就在 `expanded` 里：断电、`release{Retry}` 都不再展开，只重来里面没成的；上游交出的图变了，照 8.3 比新旧两份，没变的步骤留着。 RT-D value::find 只取数据，提交展开前必须另过 R-165 来源检查。重复记录不重复开图，过期回包不能覆盖最新一代。
   - 图不能用（不是图、成环、名字不对、多要权限）：`got` 是全部毛病。照 F-43 的办法退给 `graph` 引用的那一步：它是 agent、`done`，就按它自己的 `fixes`、`bad` 落 `released`，说明以 `The graph you returned cannot be used:` 开头，下面一行一条；这个 `flow` 步骤留在 `pending`，等它重交。它不是 agent 的，这个 `flow` 步骤 `GiveUp`（`bad_input`）。
   - 理由：一个需求拆成几件有先有后的活，要做到那一步才知道怎么拆；`map` 只会一排互不相干的，已发布的流程又是死的。模型画图常错一处，退回去补一句，比叫规划方换做法便宜。
 

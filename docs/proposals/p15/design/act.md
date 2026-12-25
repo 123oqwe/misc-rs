@@ -614,7 +614,7 @@ pub fn blocked(what: &str, rule: &str, file: Option<&str>, first: Way, rest: &[W
 
   - **单次批准**只管这一次、这一份内容：对象、附件、正文变了都不算（P-50）。**长期授权**管一类动作对一个对象，以后不问；过期、收回、放开总停时你说不留，下一次就不算（P-41）。
   - **付款**没有“以后都行”：只有这一次，或者这条流程、每次不超过多少（P-34）；金额认不出的只有这一次。**删外部的东西**给得了长期授权，但只记到那一个，从不建议，也不排第一个（P-40、P-91）。
-  - 放手档：第 1 到 6 行照旧，第 7 行不问，第 8 行只剩两种还问：分出来的对话头一次再做的（`runner.md` R-222），写了断网的项目里跑到隔离外、叫本机服务的（P-152）。
+  - 放手档：第 1 到 6 行照旧，第 7 行不问，第 8 行仍问的有三种：凭证组首次可核出口（6.2，仅本人逐次，前排拒绝仍优先），分出来的对话头一次再做的（`runner.md` R-222），写了断网的项目里跑到隔离外、叫本机服务的（P-152）。
   - 理由：这些话分在七八条规则里，写闸门的、写界面的各记住一半，做出来就两样。
 - P-46 `by` 记凭什么放行，六种：`program:<名字>`（你点过头的隔离外程序，P-117）、`server:<连接>`（P-105）、`ask:<编号>`（你点的头；直接对话里没有待办编号，写 `ask:<调用编号>`）、`grant:<编号>`、`rule:<档>#<第几条>`、`rule:<档>#default`。L 的 `allowed_by` 用同一个字。写进 `ToolStarted` 的理由时，后面空一格再写类别：`grant:g8f3a01c2d4e5f607 send`、`rule:balanced#default read`。这样每次调用当时算成哪一类都在会话日志里，规则后来改了，`explain` 也说得出当时是什么。理由是事件里本来就有的一段文字，不加事件、不加字段。
 - P-105 **不问两遍**：连接写明 `asks = "server"`（对方做之前自己会当面问你，`connect.md` C-120），而且我们要问的理由只剩平衡档那条类别规则，就不问，`by = "server:<连接>"`。下面有一样在就照问：三条凑齐（6.2）、说不清能不能给（P-65）、谨慎档、你自己写的规则、`pay`、没有隔离。这里只认 C 填进 `annotations.openagent.asks` 的：谁能写它、没向对方声明会答的不填，都由 C 管。理由：同一封信点两次，第二次没人看。
@@ -635,7 +635,7 @@ pub fn blocked(what: &str, rule: &str, file: Option<&str>, first: Way, rest: &[W
 **怎么做**
 
 - P-48 `digest` = sha256（工具名、连接、账号、对象、规范化参数、附件内容哈希），中间用 `\0` 隔开。规范化：键排好序；去掉不影响结果的键 `timeout idempotency_key request_id` 和 `_` 开头的（`description` 不去：日程、PR 的正文就叫这个）；字符串两头的空白去掉。`bash` 用命令全文、`outside`、`hosts`。`files` 指的本机文件读内容算哈希，超过 64 MiB 用大小加修改时间。
-- P-49 一次批准绑定四样：哪个会话的哪一次调用（内核的 `susp_seq`，ADR-0006）、`digest`、对象版本（5.4）、哪一步的哪一代（计划改了，那一步换代，旧待办由 L 作废）。用过就没了。
+- P-49 一次批准绑定四样：哪个会话的哪一次调用（内核的 `susp_seq`，ADR-0006）、`digest`、对象版本（5.4）、哪一步的哪一代（计划改了，那一步换代，旧待办由 L 作废）。用过就没了。 RT-C 任务要求 V-18 的终局动作，在发起批准前和执行前按对象版本、动作摘要核阻断式复核证据。双票按 V-60 的单模型例外如实标注。缺失、失效、不通过均不申请或执行，授权不抵票。批 1 用宿主夹具，2B 接真实结果。
 - P-50 什么算变了要重批：
 
 | 变了什么 | 只批了一次 | 有授权盖住 |
@@ -714,7 +714,7 @@ Send email to lisa@example.com  (gmail, me@example.com)
 1. 用最新的权限档、授权再判一次。现在是 `Deny` → 拦。
 2. 当初靠授权放行的，那条授权没了 → 拦：`blocked: <做什么> | rule: permission <编号> was revoked just now | to allow: call it again to ask`。靠规则放行、现在规则改成要问的 → 拦，中间一段换成 `rule: <档> now asks before this`。你亲手批的，不受规则变严影响，除非变成 `deny`。
 3. 你批的那次，重算 `digest`，附件内容变了 → 拦：`blocked: <做什么> | rule: <文件> changed after it was approved | to allow: call it again to ask`；附件没变、别的变了（对象、账号、正文）的，中间一段写 `rule: the call changed after it was approved`。你改过参数的，用改后的算。浏览器的用 `browser::changed(旧 digest, 新 digest)` 说清哪样变了：`blocked: click "<按钮>" on <主机> (<哪几样，逗号隔开> changed) | rule: the page changed after it was approved | to allow: take a new snapshot, then call it again to ask`。
-4. 连接写明了 `version = { tool, args, field }` 的（例如日程的 `etag`），问之前取一次，现在再取一次，不同 → 拦：`blocked: <做什么> | rule: <对象> changed after it was approved (was …, now …) | to allow: read it again, then call it again to ask`。没写明的不查，也不装作查过。取版本失败不拦，待办结果里注明 `version not checked`。取的办法由宿主放进 `HostParts.version: Option<Arc<dyn Fn(&ActionDesc) -> BoxFuture<'static, Option<String>> + Send + Sync>>`，里面是 `connect::version`（C-110）：`agent-std` 够不着连接。
+4. 连接写明了 `version = { tool, args, field }` 的（例如日程的 `etag`），问之前取一次，现在再取一次，不同 → 拦：`blocked: <做什么> | rule: <对象> changed after it was approved (was …, now …) | to allow: read it again, then call it again to ask`。没写明的不查，也不装作查过。OA09 有版本保护的远程修改还须由服务端原子核获批原版本（强 If-Match 或等价条件），连接确认能执行才发，即使复查成功也不能撤条件。取版本失败仍注明 `version not checked`，仅当批准时已绑定可信原值且可条件写才照发一次。原值缺失、条件不可保证则零写请求，提示重读并重新授权或交本人处理。412 拒绝不落地、不自动换版本重试。凭证限制优先。取的办法由宿主放进 `HostParts.version: Option<Arc<dyn Fn(&ActionDesc) -> BoxFuture<'static, Option<String>> + Send + Sync>>`，里面是 `connect::version`（C-110）：`agent-std` 够不着连接。
 5. 总停、停用名单、预算由 `breaker`、`off`、`runner` 在同一遍里查。预算只看写了单价的工具（`runner.md` R-118）；等你批准的，接着跑以前重新占过钱（R-60）。
 6. 需要的话留存档点（8.1）。
 

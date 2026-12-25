@@ -207,7 +207,7 @@ SP_LIMITS = {
 
 
 def judge_group(key, runs):
-    """按每轮 nearest-rank P95 的中位数判固定线，长跑只收对应长度的一轮。"""
+    """保留每轮 P95 的中位数，同时核合并 P95。长跑只收对应长度的一轮。"""
     hours = {'UX08.a': 72, 'UX08.week': 168, 'UX08.day': 24, 'UX08.delta': 24}.get(key)
     if key not in SP_LIMITS or len(runs) != (1 if hours else 3):
         raise ValueError(key)
@@ -219,7 +219,9 @@ def judge_group(key, runs):
             raise ValueError(key)
         ranks.append(sorted(run)[(95*n-1)//100])
     value = sorted(ranks)[len(ranks)//2]
-    return value, value <= SP_LIMITS[key]
+    pooled = sorted(v for run in runs for v in run)
+    overall = pooled[(95*len(pooled)-1)//100]
+    return value, max(value, overall) <= SP_LIMITS[key]
 
 
 
@@ -316,6 +318,83 @@ def roster(stage):
             items[f'J{len(items)+1:02}'] = (first, group)
         if first == stage:
             return items
+
+
+# 规划期的附表。提供者是到期实跑所需能力，不能写回作者的 after 或原例的 by。
+JOB_TARGETS = {
+    # 原例和首门由 JOB_CASES、roster 提供。J14 的三部分分别派发。
+    'J01': ('scenarios/outer_x34', 'D31 R05 S04 B38', 'linux'),
+    'J02': ('scenarios/harness', 'E08', 'linux macos windows'),
+    'J03': ('scenarios/os_container_limits_scenes', 'E10', 'linux'),
+    'J04': ('scenarios/pack_scenes', 'T12', 'linux macos'),
+    'J05': ('joint/outer_x35', 'C01', 'linux macos windows'),
+    'J06': ('joint/outer_x41', 'T34 R44', 'linux macos windows'),
+    'J07': ('scenarios/outer_x44', 'M21 M36 M39 R33', 'linux macos windows'),
+    'J08': ('joint/outer_x44', 'A06 M22', 'linux macos windows'),
+    'J09': ('joint/outer_x43', 'R33 F17', 'linux macos windows'),
+    'J10': ('joint/outer_x49', 'M30 M36', 'linux macos windows'),
+    'J11': ('scenarios/outer_x43', 'R33 R44 T34 F17', 'linux macos windows'),
+    'J12': ('scenarios/graph_scenes', 'A04 A05 A06 M21 R05 D31', 'linux'),
+    'J13': ('scenarios/outer_x45', 'W17', 'linux macos windows'),
+    'J14/OS05': ('scenarios/load_scenes', 'C13', 'linux macos'),
+    'J14/OS06': ('scenarios/load_scenes', 'C28', 'windows'),
+    'J14/UX04': ('scenarios/load_scenes', 'D31 R05', 'linux'),
+    'J15': ('scenarios/outer_x50', 'D32 S24 S37', 'linux'),
+    'J16': ('evals/test_four_ways.py', 'D14 D07', 'linux'),
+}
+
+
+def job_manifest(spec):
+    """生成独立发现清单。缺表项由 job_plan_errors 和 dynamic 报错。"""
+    due = roster('B')
+    goals = {}
+    for line in spec.splitlines():
+        if line.startswith('| J') and line[3:5].isdigit():
+            row = line[2:-2].split(' | ')
+            if len(row) == 6:
+                goals[row[0]] = row[4:]
+    rows = []
+    for name, (target, providers, systems) in JOB_TARGETS.items():
+        tag, _, part = name.partition('/')
+        goal, negative = goals.get(tag, ('', ''))
+        path = target if target.endswith('.py') else 'tests/'+target.replace('/', '/tests/')+'.rs'
+        rows.append(dict(suite='batch', id=tag, part=part or 'all', owner=JOB_CASES[tag].split('/')[0],
+                         providers=['P15-'+k for k in providers.split()], file=path,
+                         selector='test_'+name.lower().replace('/', '_'), systems=systems.split(),
+                         first_due=due[tag][0], requires=part or due[tag][1], goal=goal,
+                         negative=negative, evidence_schema='job-v2'))
+    return rows
+
+
+def job_plan_errors(rows, cards, challenges):
+    expected = {(j, 'all') for j in roster('B') if j != 'J14'}
+    expected.update(('J14', part) for part in ('OS05', 'OS06', 'UX04'))
+    errors = []
+    if len(rows) != len(expected) or {(x['id'], x['part']) for x in rows} != expected:
+        errors.append('批验子项不齐')
+    seen = set()
+    for x in rows:
+        tag, owner, test = x['id'], x['owner'], x['selector']
+        card = cards.get(owner, {})
+        stages = STAGES[:STAGES.index('5' if x['first_due']=='A' else x['first_due'])+1]
+        if (not x['negative'] or not x['goal'] or test in seen or x['file'] not in card.get('tests', [])
+                or not x['providers'] or any(cards.get(k, {}).get('stage') not in stages or
+                                             cards[k].get('optional') for k in x['providers'])
+                or not x['systems'] or set(x['systems']) - set(card.get('os', ['linux', 'windows']))
+                or not any(test in s['do'] and JOB_CASES[tag].split('/')[1] in s['green']
+                           for s in card.get('how', {}).get('steps', []))
+                or not any(test in h.get('how','') and h.get('when')=='batch' for h in challenges.get(owner, []))):
+            errors.append(tag+' 派单或运行登记不符')
+        seen.add(test)
+    return errors
+
+
+def judge_job_runs(stage, manifest, rows):
+    """对账独立测试发现与离线执行样本。实测身份、原始记录和授权另验。"""
+    due = roster(stage)
+    expected = {(x['file'], x['selector'], system) for x in manifest if x['id'] in due
+                for system in x['systems']}
+    return expected != {(f, test, system) for f, test, system, status in rows if status == 'pass'} or len(rows) != len(expected)
 
 
 def judge_receipts(stage, binding, rows, paid):
@@ -416,6 +495,7 @@ def dynamic(cards, outer):
     if [r[0] for r in due] != [f'J{i:02}' for i in range(1,17)]:
         errors.append('批验应为 J01 至 J16 各一份')
     errors.extend(contract_errors(spec))
+    errors.extend(job_plan_errors(job_manifest(spec), cards, challenges))
     frozen = roster('B')
     gate_assertion = cases.get('P1-X56/nine_steps_or_no_tag', {}).get('then', '')
     if (not all(k in gate_assertion for k in ('J01 至 J16', '漏 CA07', 'J14 漏满载', 'J16 无授权')) or
@@ -449,6 +529,9 @@ def dynamic(cards, outer):
         if (not complete(' '.join(cards.get(key, {}).get('evidence', []))) or
                 not any(complete(x['how']) for x in challenge(key, 'SP01', 'batch'))):
             errors.append(gate+' 附加试验不齐')
+    tail = [100]*19+[20000]
+    if judge_group('UX02', [tail, tail, [20000]*20]) != (100, False):
+        errors.append('UX02 漏判合并 P95')
     trace_examples()
     for name, limit in SP_LIMITS.items():
         n = {'UX08.a':72, 'UX08.week':168, 'UX08.day':24, 'UX08.delta':24}.get(name)
@@ -751,6 +834,44 @@ def check_bundle(directory):
         say('九份重放结果等于完整树', git('write-tree') != tree)
 
 
+# 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
+# 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
+REVIEW_ONE = '4804828f501aa7d7da088784e3803191b091dceb54ba3278f62beba041813a85'
+REVIEW_REST = 'fb8d36893d43b26e5653a6345fbd53b4937b34ae78c3a249ff9cef4c4f6194e2'
+
+
+def reviewed_digest(paths):
+    items = []
+    for p in sorted(paths):
+        if not p.is_file() or p.is_symlink():
+            return '非普通文件 ' + str(p)
+        items.append([p.as_posix(), digest(p)])
+    return hashlib.sha256(json.dumps(items, ensure_ascii=False).encode()).hexdigest()
+
+
+def check_reviewed_inputs(first):
+    common = {D / name for name in ONE} | {T / 'cross.json', Path('docs/04-spec/16-ci-and-gates.md')}
+    common.update(Path('tools') / name for name in (
+        'check_rails.sh', 'check_elision.py', 'rails_selftest.sh', 'tests/test_checks.py', 'plan.py'))
+    # 脚本由候选外独立固定，避免把自身摘要写入自身。
+    say('独立判据，首份输入', reviewed_digest(common - {D / 'bootstrap.py'}) != REVIEW_ONE)
+    say('独立判据，UX02 可见首字上限 800 ms', SP_LIMITS.get('UX02') != 800)
+    if first:
+        return
+    rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}
+    rest.update(T.glob('_p15-*'))
+    say('独立判据，后八份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)
+    # 针对已复现的两种误判给出具体定位。完整内容另按上面的清单比较。
+    for book, author, name, positive, forbidden in (
+        ('1-dev', 'P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
+        ('2b-runner', 'P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
+    ):
+        cards = load(T / f'_p15-{book}.json')['tasks']
+        hits = [x['then'] for c in cards if c['id'] == author for x in c['cases'] if x['name'] == name]
+        say('独立判据，' + author + '/' + name, len(hits) != 1 or positive not in hits[0] or forbidden in hits[0])
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', choices=('one', 'all', 'offline'), required=True)
@@ -781,6 +902,7 @@ def main():
                                        text=True, capture_output=True).stdout.strip()
             say('origin/main 是基线或合齐的树', not tip or ancestor.returncode or
                 main_tree != load(args.patches / 'manifest.json')['tree'])
+    check_reviewed_inputs(args.check == 'one')
     tools, pairs = one(offline)
     if args.check != 'one':
         everything(tools, pairs)

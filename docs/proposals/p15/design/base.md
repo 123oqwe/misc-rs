@@ -197,7 +197,7 @@ fn emitter(ctx: &EffectCtx, owner: &str) -> Emitter; fn filtered(ctx: &EffectCtx
 async fn ingest(ctx: &EffectCtx, src: ContentSource, content: Vec<Block>, labels: Labels) -> Result<(Vec<Block>, Labels), IngestError>; fn find_call(ctx: &EffectCtx, call: &CallId) -> Option<FoundCall>;
 ```
 
-- B-25 `HookCtx.view` 是这次将要发出去的消息（压缩之后、注入之前），每条带序号和来源，只读，只有 `before_model` 有。多个扩展看到同一份。
+- B-25 `HookCtx.view` 是这次将要发出去的消息（压缩之后、注入之前），每条带序号和来源，只读，只有 `before_model` 有。多个扩展看到同一份。 OA03 此视图不是费用记录。R-117 另按持久原日志序号读取用量和真实请求进度，不向模型泄露历史。
 - B-26 `HookCtx.emit`、`model`、`blobs`、`log`（B-175）四个钩子都有。`emit` 的 `owner` 固定是扩展名；`before_persist` 用 `blobs` 看图片。
 - B-27 `before_model` 返回 `Vec<Injection>`。`once = false` 和一期一样：落成 `Inbound{origin: Extension{name}}`，以后每次都在。
 - B-28 `once = true`：只接在这一次请求的最末尾，不进历史；同时落一条 `Custom{owner: <扩展>, kind: "injected_once", {"text": …}}`，正文最多 2000 字节。放在会话内存里按 `epoch` 对号的槽；没发出去就断电，重启后重新准备，扩展会再给一次。
@@ -1643,7 +1643,7 @@ pub async fn apply(rt: &Runtime, feed: Feed, now: &SessionPlan, next: SessionPla
 ```
 
 - B-192 找同一个调用的 `Custom{owner: "actions", kind: "ask"}`，照 `act.md` 5.3 显示标题、对象、为什么、预览，按 `pick` 的顺序排数字，每项后面的字用 `act` 的 `pick_label`（P-104），`e` 改参数，`n <理由>` 不行；`y` 仍是“这一次”，100 毫秒内的字仍不算。没有这条的（刹车、脚本钩子问的）显示内核的理由，只能选这一次或不行。
-- B-193 选项变成什么只问 `actions::picked`（P-97）。要记授权的先写成 `grants.toml` 再批；写不成就说原因，只批这一次。一批里逐个问，刚记下的授权盖住的不再问（只有你能点的照样问，`actions::only_you`，`act.md` P-93），最后一次交齐（内核要求）。同一批里还剩 2 个以上类别、连接都相同的，菜单多一项 `[a] all 12, once`，上面先一行一个列全：对象，后面跟整条命令或正文的前 200 个字（和单独问时看到的一样，截断的加 `…`）；选了，这几个各批这一次，不记授权。`pay`、`delete` 不给这一项。理由：网页上早就能这样（`gateway.md` S-51）。`e` 用 `$EDITOR` 打开参数 JSON，没有就粘一整行；读不懂再问，不会按没改的做。
+- B-193 选项变成什么只问 `actions::picked`（P-97）。要记授权的先写成 `grants.toml` 再批；写不成就说原因，只批这一次。一批里逐个问，刚记下的授权盖住的不再问（只有你能点的照样问，`actions::only_you`，`act.md` P-93），最后一次交齐（内核要求）。同一批里还剩 2 个以上类别、连接都相同的，菜单多一项 `[a] all 12, once`，上面先一行一个列全：对象，后面跟整条命令或正文的前 200 个字（和单独问时看到的一样，截断的加 `…`）；选了，这几个各批这一次，不记授权。`pay`、`delete` 不给这一项。凭证请求排除在批量、编辑和缩略预览之外，逐项展示完整的无秘密请求，不能安全展示就拦。仅本人 once 或 reject，后面的编辑键不适用。理由：网页上早就能这样（`gateway.md` S-51）。`e` 用 `$EDITOR` 打开参数 JSON，没有就粘一整行；读不懂再问，不会按没改的做。
 - B-194 `/preset <名字>`：规则从下一次调用起生效。环境或网络变了，就照 `/model` 那条路关掉重开；有后台进程先打一行 `stopping 2 background processes to switch`。
 - B-196 `ask = "deny"` 的会话碰到要问的，拒绝时带上办法：`blocked: <做什么> | rule: profile "<档>" never asks (ask = "deny"): <扩展的理由> | to allow: openagent allow add, or set ask = "suspend" in that profile`。
 - B-228 **工具行要看得懂**（对话和 `-p`，不带 `--json`）。一个调用真的开始时打一行 `  <工具名>  <对象>`。对象是参数里 `path command url query pattern to` 头一个有的；都没有就打紧凑的 JSON；最多 100 个字符，截断加 `…`，换行照 `one_line` 处理。结果是 `ok`、又不到 2 秒的，不再打；`ok` 用了 2 秒以上的打 `  <工具名>  <对象>: ok, 12 s`（秒数往下取整）；不是 `ok` 的一律打 `  <工具名>  <对象>: <状态>: <第一行>`，没有文字就到状态为止。结果以 `blocked: ` 开头的，把那一行原样打出来，前面空两格，不截断；`memory` 工具回的以 `Saved` 开头的也这样（`memory.md` N-114）；没开始就被拦的，前面也就没有开始那行。例外：`ask_user` 不照这个打，整句问题打一行，不截断，前面写 `question: `，选项一行一个、带数字；`notify` 的写 `note: `，没有选项（`route.md` M-91、M-144）。`--json` 一个字节不变；完整的参数和输出看 `--json` 或会话日志。

@@ -50,13 +50,26 @@ new_worktree() {
   fi
 }
 
-# 0. 裁决编号只认前面写着“裁决”的；光有编号（1.5 的规则正好这么编）不算。两个字分两截写，免得栏杆扫到这个文件自己。
+# 0. 正式文件里的裸编号仍报错，在规划目录中测试记忆规则编号。
 new_worktree
-printf '\n%s%s N-35\n' 裁 决 >> "$wt/docs/05-runbook.md"
+printf '\n%s%s N-%s\n' 裁 决 35 >> "$wt/docs/05-runbook.md"
 check ruling_ref_in_docs 1 "violation [no-ruling-refs]"
 new_worktree
-printf '\nN-35\n' >> "$wt/docs/05-runbook.md"
+printf '\nN-%s\n' 35 >> "$wt/docs/05-runbook.md"
+check bare_number_in_runbook 1 "violation [no-ruling-refs]"
+new_worktree
+mkdir -p "$wt/docs/proposals/p15"
+printf '\nN-%s\n' 35 >> "$wt/docs/proposals/p15/number.md"
 check rule_number_alone_ok 0
+new_worktree
+printf '\n%s%s：N-%s\n' 裁 决 35 >> "$wt/docs/proposals/p15/06-workflow.md"
+check explicit_in_proposal 1 "violation [no-ruling-refs]"
+new_worktree
+printf '\nN-%s\n' 35 >> "$wt/docs/tasks/cross.json"
+check bare_in_legacy_card 1 "violation [no-ruling-refs]"
+new_worktree
+printf '\n%s%s：N-%s\n' 裁 决 35 >> "$wt/docs/05-runbook.md"
+check ruling_ref_fullwidth 1 "violation [no-ruling-refs]"
 
 # 1. 删掉真正的 #![no_std] 那行（文档注释里还有同样的字样）。
 new_worktree

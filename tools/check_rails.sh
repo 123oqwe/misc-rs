@@ -118,7 +118,11 @@ report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, 
 
 # 7. 仓库文件不引用裁决编号，也不引用设计期的工作目录（下面两个模式故意写成不会命中本文件自己的样子）。
 grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '裁决 *N-[0-9]' . >"$tmp/hits"
+  '裁决[[:space:]：:]*N-[0-9]' . >"$tmp/hits"
+# 保留旧目录的裸号门。仅隔离 1.5 的规则语料与 X42 唯一的规则示例。
+grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . |
+  grep -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' >>"$tmp/hits"
 report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
 grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
   '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits"

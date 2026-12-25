@@ -103,7 +103,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    find crates -type f -name '*.rs' ! -name os.rs ! -name 'os_*.rs' -not -path '*/target/*' -exec grep -nHE 'cfg(_attr)?!?\([^)]*(windows|unix|target_os|target_family)|std::os::' {} +
    ```
-7. `no-ruling-refs`、`no-design-paths`：仓库里的文件只引用 `docs/02-architecture.md` 里的编号和节号，不引用设计期的裁决编号，也不指向设计期的工作目录。两个模式在脚本里写成不会命中脚本自己的样子（见 {#ci-files} 的原文）。查的是仓库里全部文本文件（跳过 `.git`、`target`、`__pycache__`）。
+7. `no-ruling-refs`、`no-design-paths`：仓库里的文件只引用 `docs/02-architecture.md` 里的编号和节号，不引用设计期的裁决编号，也不指向设计期的工作目录。两个模式在脚本里写成不会命中脚本自己的样子（见 {#ci-files} 的原文）。明确的裁决引用在每个目录都查。只有 `docs/proposals/p15/`、1.5 分批卡与挑战表的裸编号按记忆规则处理。查的是仓库里全部文本文件（跳过 `.git`、`target`、`__pycache__`）。
 8. `frozen-stubs`：`docs/tasks/frozen.json` 列的冻结文件（`.rs`）里没有 `todo!()`、`unimplemented!()`。glob 的写法和 `tools/plan.py` 一样（`*` 不跨 `/`，`**` 跨目录），脚本直接用 `plan.py` 的 `glob_re` 和 `walk_files`。`docs/tasks/frozen.json` 不在时跳过（P0-G05 之前）。
 9. `no-cfg-test`：测试只写在各包的 `tests/` 目录，`crates/*/src/` 里没有按 `test` 分的 `cfg`（`cfg(test)`、`cfg(not(test))`、`cfg(any(test, <别的条件>))`、`cfg_attr(not(test), <属性>)`、`cfg!(test)` 都算；`cfg(feature = "testkit")` 不算）。注释里写了这几种写法也会命中，源码的注释里不要写。
    ```sh
@@ -1417,7 +1417,11 @@ report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, 
 
 # 7. 仓库文件不引用裁决编号，也不引用设计期的工作目录（下面两个模式故意写成不会命中本文件自己的样子）。
 grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '裁决 *N-[0-9]' . >"$tmp/hits"
+  '裁决[[:space:]：:]*N-[0-9]' . >"$tmp/hits"
+# 保留旧目录的裸号门。仅隔离 1.5 的规则语料与 X42 唯一的规则示例。
+grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . |
+  grep -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' >>"$tmp/hits"
 report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
 grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
   '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits"
