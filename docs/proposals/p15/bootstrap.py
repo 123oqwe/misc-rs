@@ -330,7 +330,7 @@ JOB_TARGETS = {
     'J05': ('joint/outer_x35', 'C01', 'linux macos windows'),
     'J06': ('joint/outer_x41', 'T34 R44', 'linux macos windows'),
     'J07': ('scenarios/outer_x44', 'M21 M36 M39 R33', 'linux macos windows'),
-    'J08': ('joint/outer_x44', 'A06 M22', 'linux macos windows'),
+    'J08': ('joint/outer_x44', 'A06 M22 R36', 'linux macos windows'),
     'J09': ('joint/outer_x43', 'R33 F17', 'linux macos windows'),
     'J10': ('joint/outer_x49', 'M30 M36', 'linux macos windows'),
     'J11': ('scenarios/outer_x43', 'R33 R44 T34 F17', 'linux macos windows'),
@@ -341,6 +341,14 @@ JOB_TARGETS = {
     'J14/UX04': ('scenarios/load_scenes', 'D31 R05', 'linux'),
     'J15': ('scenarios/outer_x50', 'D32 S24 S37', 'linux'),
     'J16': ('evals/test_four_ways.py', 'D14 D07', 'linux'),
+}
+
+
+# 同一 J 编号的三个独立入口各有自己的反例，按 §13.4.7 精确核对。
+JOB_FAULT_BY_PART = {
+    'J14/OS05': '断线后回退本地执行',
+    'J14/OS06': '取消后仍迟写',
+    'J14/UX04': '后台已提前结束仍声称满载，或满载首字 1501 ms、配对增量 701 ms 仍判通过，或漏拒 801→1501',
 }
 
 
@@ -357,6 +365,9 @@ def job_manifest(spec):
     for name, (target, providers, systems) in JOB_TARGETS.items():
         tag, _, part = name.partition('/')
         goal, negative = goals.get(tag, ('', ''))
+        if tag == 'J14':
+            fault = JOB_FAULT_BY_PART[name]
+            negative = fault if part + ' ' + fault in negative.split('；') else ''
         path = target if target.endswith('.py') else 'tests/'+target.replace('/', '/tests/')+'.rs'
         rows.append(dict(suite='batch', id=tag, part=part or 'all', owner=JOB_CASES[tag].split('/')[0],
                          providers=['P15-'+k for k in providers.split()], file=path,
@@ -376,6 +387,17 @@ def job_plan_errors(rows, cards, challenges):
     for x in rows:
         tag, owner, test = x['id'], x['owner'], x['selector']
         card = cards.get(owner, {})
+        if tag == 'J14':
+            part = x['part']
+            fault = JOB_FAULT_BY_PART.get(tag + '/' + part)
+            note = card.get('notes', '').partition(test + ' 在 ')[2].split('另读', 1)[0]
+            if (not fault or test != 'test_j14_' + part.lower() or x['negative'] != fault
+                    or '。先拦' + fault + '。' not in note
+                    or not any(test + ' ' + fault in s['do'] and JOB_CASES[tag].split('/')[1] in s['green']
+                               for s in card.get('how', {}).get('steps', []))
+                    or not any(test + ' ' + fault in h.get('how', '') and h.get('when') == 'batch'
+                               for h in challenges.get(owner, []))):
+                errors.append('J14 分项反例不符 ' + part)
         stages = STAGES[:STAGES.index('5' if x['first_due']=='A' else x['first_due'])+1]
         if (not x['negative'] or not x['goal'] or test in seen or x['file'] not in card.get('tests', [])
                 or not x['providers'] or any(cards.get(k, {}).get('stage') not in stages or
@@ -836,8 +858,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = '4804828f501aa7d7da088784e3803191b091dceb54ba3278f62beba041813a85'
-REVIEW_REST = 'fb8d36893d43b26e5653a6345fbd53b4937b34ae78c3a249ff9cef4c4f6194e2'
+REVIEW_ONE = 'a8df3dfd05e3bdefa750d9db23a9ea2600c0baeda0521f7902d86b084202bb2c'
+REVIEW_REST = 'f704076b335d979ea39413fd9ff0b09820b3a1453ec5aeb89e32c7252b02dc05'
 
 
 def reviewed_digest(paths):
@@ -885,12 +907,42 @@ def main():
     if offline:
         print('OFFLINE 静态预审，不查真实 origin/main、next、check_cards 和 CI，不能用于开工签字')
     else:
+        # 入口在一次性、外部核准的完整克隆运行。对所有基线读取禁替换、隐式取件与交互。
+        for key in list(os.environ):
+            if key.startswith('GIT_'):
+                del os.environ[key]
+        os.environ.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                          GIT_CEILING_DIRECTORIES=str(Path.cwd().resolve().parent),
+                          GIT_NO_LAZY_FETCH='1', GIT_NO_REPLACE_OBJECTS='1',
+                          GIT_ALLOW_PROTOCOL='', GIT_TERMINAL_PROMPT='0')
         r = subprocess.run(['git', 'rev-parse', '--verify', BASE + '^{tree}'], text=True, capture_output=True)
         say('Git 基线树', '' if r.returncode == 0 and r.stdout.strip() == BASE_TREE else '请取完整 Git 历史并核基线')
         shallow = subprocess.run(['git', 'rev-parse', '--is-shallow-repository'], text=True, capture_output=True)
-        say('完整历史', shallow.returncode != 0 or shallow.stdout.strip() != 'false')
+        say('Git 非浅仓库', shallow.returncode != 0 or shallow.stdout.strip() != 'false')
         tip = subprocess.run(['git', 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}'],
                              text=True, capture_output=True).stdout.strip()
+        # 非浅仍可能缺旧树或 blob。禁止按需拉取或由 replace 代替原对象。
+        if re.fullmatch(r'[0-9a-f]{40}', tip):
+            # 借用另一库会掩盖本库缺件。先验来源，再允许读取历史。
+            store = subprocess.run(['git', 'rev-parse', '--git-path', 'objects'],
+                                   text=True, capture_output=True)
+            path = Path(store.stdout.strip())
+            foreign = (store.returncode or store.stderr or not path.is_dir() or path.is_symlink()
+                       or os.path.lexists(path / 'info/alternates')
+                       or os.path.lexists(path / 'info/http-alternates'))
+            say('主干历史独立对象库', foreign)
+            if foreign:
+                return 1
+            walk = subprocess.run(['git', 'rev-list', '--objects', '--no-object-names',
+                                   '--missing=print', tip, '--'], text=True, capture_output=True)
+            say('主干历史可达对象', walk.returncode != 0 or bool(walk.stderr) or not walk.stdout.strip()
+                or any(line.startswith('?') for line in walk.stdout.splitlines()))
+            # rev-list 证明能走到对象，旧 blob 在位损坏还须按内容核对。
+            check = subprocess.run(['git', 'fsck', '--full', '--strict', '--no-reflogs',
+                                    '--no-dangling', tip], text=True, capture_output=True)
+            say('主干历史内容', check.stderr.strip() or check.stdout.strip() or check.returncode)
+        else:
+            say('主干历史可达对象', '缺少可信主干提交')
         if args.check == 'one':
             say('origin/main 是首份送审基线', tip != BASE)
             say('首份不混入后续规划', sorted(str(p) for p in D.rglob('*')

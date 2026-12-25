@@ -585,7 +585,7 @@
     {"name": "when_it_cannot_hide_it_still_starts_and_says_so", "kind": "err", "rule": ["E-229", "C-208"],
      "given": "五台假机器：Windows；Linux 没有 `bwrap`；macOS 上 openagent 自己就在一层隔离里；放手档的 macOS；Linux 有 `bwrap`、那个 `npx` 解开链接是 `/usr/bin/snap`（只有解链接那一步是假的，这样答；真起的还是测试自己的小程序）",
      "when": "各起一个服务、叫一次；看 `connect list`",
-     "then": "五个都起得来、叫得通，0 条待办；`bare` 依次是 `Unable`（三个，原因各是那台机器的）、`Free`、`Unable`（原因里有 `installed with snap`）；那一行都以 `runs outside the sandbox and sees everything you can: ` 开头，后面接各自的原因"},
+     "then": "五个都起得来、叫得通，0 条待办；`bare` 依次是 `Unable`（三个，原因各是那台机器的）、`Free`、`Unable`（原因里有 `installed with snap`）；那一行都以 `runs outside the sandbox and sees everything you can: ` 开头，后面接各自的原因。这五组仅验证能力披露。与 X35 配合在真实系统分开记录自读和 P-145 传参，前者读到被藏假私钥时 #326 仍失败，不能靠告知放行。"},
     {"name": "veiled_server_leaves_nothing_after_a_kill", "kind": "crash", "rule": ["E-229", "C-20"], "os": ["linux", "macos"],
      "given": "真的系统（Linux 有 `bwrap`，macOS 有 `sandbox-exec`），平衡档；假家里 `.ssh/id_ed25519` 内容 `KEY-1`，`.aws/credentials` 内容 `KEY-2`，`.open-agent/gateway.token` 内容 `KEY-3`，`notes/a.md` 内容 `hello`；一个单独的宿主起池、起服务，服务再起一个子进程",
      "when": "① 服务起来以前（那一层刚起）② 起来以后 ③ 一次调用跑到一半，各对宿主 `SIGKILL` 一次",
@@ -674,7 +674,7 @@
      {"file": "crates/agent-std/src/env/veil.rs", "what": "`look` 挑藏哪些、放回哪些；macOS 拼规则、Linux 拼参数；`hint` 挑该加哪一行；两张常量表 `LOGINS`、`NESTS`，约 300 行"}],
     "steps": [
      {"do": "`veil.rs` 的 `look`：从 `View` 里拿出 `Hide` 和压在它下面放回的，加会话另藏的、你收回的，减 `reads`、程序自己的登录；短路径在前。再拼成 `sandbox-exec` 的规则、`bwrap` 的参数，两串字逐字比", "green": ["veil_mac_text_is_exact", "veil_linux_arguments_are_exact"]},
-     {"do": "`look` 认不罩的：放手档、`hide = false`、自己要开隔离的（名字对 `NESTS`，macOS 和开不了第二层的 Linux），这台机器做不到的写原因；都照旧起得来", "green": ["browser_server_is_not_wrapped_on_macos", "when_it_cannot_hide_it_still_starts_and_says_so"]},
+     {"do": "`look` 认不罩的：放手档、`hide = false`、自己要开隔离的（名字对 `NESTS`，macOS 和开不了第二层的 Linux），这台机器做不到的写原因；都照旧起得来。区分能力披露、进程自读和 P-145 参数拦截。披露不能替代 #326 真实遮蔽", "green": ["browser_server_is_not_wrapped_on_macos", "when_it_cannot_hide_it_still_starts_and_says_so"]},
      {"do": "`pool.rs` 起进程时用 `with_wrap` 接上 `Veil::wrap`，记真的那个程序；在真系统上看读不到的、和不罩时一样的、强杀以后不剩的", "green": ["a_server_outside_cannot_see_your_keys", "everything_else_is_as_before", "our_own_settings_stay_locked", "the_outside_list_names_the_real_program", "veiled_server_leaves_nothing_after_a_kill", "old_servers_start_without_a_new_line", "server_gets_only_what_you_named"]},
      {"do": "放回的几样：`reads` 点名的、`LOGINS` 里程序自己的、会话自己的 `work/<任务>/` 和启用的包的数据区（还没有的先建空的）；另给 `SSH_AUTH_SOCK`，谨慎档不给", "green": ["aws_server_reads_its_login_after_one_line", "programs_see_their_own_login", "ssh_still_signs_in_with_the_key_hidden", "what_a_chat_hands_over_is_readable"]},
      {"do": "`cli_tool.rs`、`place.rs` 的 `host` 用同一个 `Veil`；包清单写的 `read` 放得开，写了要开浏览器的不罩", "green": ["command_line_connection_is_covered_too", "pack_server_outside_is_covered_too"]},

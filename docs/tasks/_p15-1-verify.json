@@ -339,7 +339,7 @@
     {"name": "a_check_waits_for_the_same_yes_without_a_sandbox", "kind": "err", "rule": ["V-36", "P-154"],
      "given": "`MemEnv`，`caps()` 说没有隔离，平衡档；检查 `{use=\"command\", run=\"cargo test\"}`，脚本退出 0。另一份项目里有 P-96 那条授权",
      "when": "各验一次",
-     "then": "第一份 `unknown`，原因里有 `to allow: openagent allow add outside --tool bash --to \"*\" --project`，`MemEnv` 一次没起；第二份 `pass`，起过一次"}],
+     "then": "第一份 `unknown`，原因里有 `to allow: openagent allow add outside --tool bash --to \"*\" --project`，`MemEnv` 一次没起；第二份 `pass`，起过一次。只测本批已有的 command。原项目的 project_any 才能在 local 运行；无权、错项目和启动前撤权均 unknown 且零启动。"}],
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_pack::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test verify verify_pack::",
    "os": ["linux", "macos", "windows"],
@@ -363,7 +363,7 @@
      {"file": "crates/agent-runner/src/verify/pack.rs", "what": "读 `checks/*.toml`、按名字找、起命令或工具、读结果、`check_pack`，约 280 行"}],
     "steps": [
      {"do": "`command.rs` 的 `touches_outside`：`command_class` 归到对外、收不回来两级的，或 `self_approval` 认出来的，回那整句 `blocked: run \"<命令>\" as a check | rule: verify.command | …`；别的 `None`。只看文字", "green": ["only_commands_that_change_outside_are_refused"]},
-     {"do": "验收器 `command`：先过 `touches_outside`，再过 `Act::by_itself`；经 `ctx.env` 起一次。退出 0 过；126、127 是 `unknown`，127 带 `Lack program:<名>`，名字先从输出认；别的 `fail`，首行 `exit 1`，后跟末尾 30 行；自己超时是 `fail`。交好坏样本各 10 份", "green": ["plain_exit_code_enough", "command_exit_code_decides_and_keeps_the_tail", "slow_suite_with_timeout_set_ok", "command_check_restarts_clean", "outward_command_as_check_is_not_run", "a_check_waits_for_the_same_yes_without_a_sandbox"]},
+     {"do": "验收器 `command`：先过 `touches_outside`，再过 `Act::by_itself`；经 `ctx.env` 起一次。退出 0 过；126、127 是 `unknown`，127 带 `Lack program:<名>`，名字先从输出认；别的 `fail`，首行 `exit 1`，后跟末尾 30 行；自己超时是 `fail`。交好坏样本各 10 份。按原项目核 project_any，撤权后 command 零启动", "green": ["plain_exit_code_enough", "command_exit_code_decides_and_keeps_the_tail", "slow_suite_with_timeout_set_ok", "command_check_restarts_clean", "outward_command_as_check_is_not_run", "a_check_waits_for_the_same_yes_without_a_sandbox"]},
      {"do": "`pack.rs`：从启用的包里读 `checks/*.toml`，`${PACK}` 换成绝对路径；`mod.rs` 的 `names`、`check` 接上。两个包同名的没有短名，撞了自带的也没有。`docs`、`data` 没开的别名答 `unknown` 带 `Lack`", "green": ["pack_check_by_name", "short_names_reach_the_pack_checks", "disabled_checker_is_not_a_pass"]},
      {"do": "`pack.rs` 跑一条：经 `plug::ask` 给 `{v: 1, do: \"check\", args, output, files, dir, steps}`，带上 `packs::narrow`；回 `{\"results\": […]}` 就用它，`{ok, text}` 也认；都不是看退出码，0 过、1 不过、别的 `unknown`，`note` 放输出末尾", "green": ["pack_command_gets_json_and_returns_results", "garbage_output_uses_exit_code"]},
      {"do": "跑的环境：`EnvWant.read_only` 是真，只有临时目录能写；`secret_env` 只给这一条命令。没有隔离的机器上用 `local`，只不试写不进项目那一样；有没有隔离看 `EnvCaps`，不写 `cfg`", "green": ["pack_check_reads_project"]},

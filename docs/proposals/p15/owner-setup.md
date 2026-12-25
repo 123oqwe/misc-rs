@@ -13,7 +13,7 @@
 
 | # | 点什么 | 点成什么样 | 怎么算点对了 |
 |---|---|---|---|
-| 1 | 看仓库保护，主干必须走 PR、必须由代码所有者审、不许绕过 | 三格都有钩，旧的 13 项和来源逐项复核 | `gh api repos/123oqwe/openagent/branches/main/protection --jq '[.enforce_admins.enabled, (.required_pull_request_reviews != null), .required_pull_request_reviews.require_code_owner_reviews, .required_status_checks.contexts, .required_status_checks.checks, .allow_force_pushes.enabled, .allow_deletions.enabled, .required_pull_request_reviews.bypass_pull_request_allowances]'` 前三项都为 true。逐项对照受信主干 ci.yml 与 owner 保存的旧 13 项及来源，核 checks 的 context 和 app_id，不能只看同名。禁强推、禁删，确认无人可绕过。来源不明、缺项、额外检查未核实或保护放松都停。读不到就停止送审并核权限 |
+| 1 | 看仓库保护，主干必须走 PR、必须由代码所有者审、不许绕过 | 三格都有钩，旧的 13 项和来源逐项复核 | `gh api repos/123oqwe/openagent/branches/main/protection --jq '[.enforce_admins.enabled, (.required_pull_request_reviews != null), .required_pull_request_reviews.require_code_owner_reviews, .required_status_checks.contexts, .required_status_checks.checks, .allow_force_pushes.enabled, .allow_deletions.enabled, .required_pull_request_reviews.bypass_pull_request_allowances]'` 前三项都为 true。逐项对照受信主干 ci.yml 与 owner 保存的旧 13 项及来源，核 checks 的 context 和 app_id，不能只看同名。禁强推、禁删，确认无人可绕过。来源不明、缺项、额外检查未核实或保护放松都停。读不到就停止送审并核权限。保留完整响应，核所需审查数、CODEOWNERS、限制和 users、teams、apps 旁路。另只读用 `gh api --paginate repos/123oqwe/openagent/rules/branches/main` 列生效规则，对每个来源按 ID 回读仓库或组织规则集及绕过者。比对合并生效的管理限制、禁止旁路和所有检查。摘要 non_admins 不作全员受限证明，管理员可绕过、403、权限不足、旁路或规则来源无法判定均停。 |
 | 2 | 你自己的 Settings → Emails → **Keep my email addresses private**，下面那格 **Block command line pushes that expose my email** 也打上钩 | 两格都有钩 | 第一个 PR 合并以后，提交上写的是 `…@users.noreply.github.com` |
 | 3 | Cubic 的 Settings → Billing：当月换成 $200、含 16 万行的那档；打开 **Flex capacity**，月上限 $900 | 两样都开着 | 不开 Flex，用完就停审，合并跟着全停。以后换档，告诉 Pi 会话改 `reviewers.toml` 里的 `month_lines` |
 | 4 | GitHub 的 Settings → Billing and licensing：给 Actions 设一个 $2,000 的预算，到了就停 | 有这条预算 | 超支有人拦 |
@@ -21,6 +21,8 @@
 | 6 | 一把给受信启动器的**只读**细粒度令牌：Settings → Developer settings → Fine-grained tokens；只选这个仓库；Contents、Commit statuses、Actions 都选 **Read-only**，90 天到期 | 建好，先别关那一页 | 受信端代取核准代码和日志；推不了、合不了 |
 | 7 | 按小时租一台 16 核 32 GB 的 Linux，Ubuntu 24.04，放上你 Mac 的 ssh 公钥；用管理员登录，跑一遍下面那段。先用无效标记验隔离，再把第 5、6 行凭据分别存入独立受信启动器的专用密钥存储 | 跑完打印 `ok` | 在你 Mac 上 `ssh oa-1@<地址> true` 不报错 |
 | 8 | 会话开始后单独决定是否允许“第 0 批检查全绿就合”，写明适用的规划、冻结、开发 PR。第一个 PR 出来并读完本次两处放松的正文后（根提议目录及“等待补件”的精确例外、仅规划语料放过裸编号，明确裁决仍拦。旧授权无效），另核独立判据原件与检查器摘要，重出清单不能换判据，再单独决定是否说“两处放松我同意” | 只认 owner 当前明确给出的对应许可，不从别的动作推断。聊天、模板里的示例都不算 | 自动合并没授权时由 owner 点。第一份少第二项就停。保护、CI、证据、审查照常 |
+
+正式送审请在每份规划和冻结 PR 的有效运行前核 `os-matrix` 标签，照《06》9.8 第二步取 13 项实跑证据。
 
 第 7 项仅在你自己的全新专用 Ubuntu 试验机上操作。先核机器身份和登录公钥，确认只有这次受信任的管理公钥。脚本创建用户并安装依赖。其中一行会改变这台专用机的用户命名空间设置，不可在共享宿主机套用。只用具备访问这些私有仓库所需最小读取权限的凭据。已有主机不要覆盖旧用户、密钥或日志。
 
@@ -62,20 +64,20 @@ bash /root/oa.sh
    - 页面最下面 Generate a private key，存好那个文件；记下 App ID。
    - 左边 Install App → 正式只装本仓库，演练只装两座演练仓库。
 3. **三个仓库各建一个环境**：Settings → Environments → New environment，叫 `queue`；Deployment branches 选 **Selected branches and tags**，只加 `main`；Environment secrets 加 `QUEUE_APP_KEY`（第 2 步本域专属文件的全文）、`QUEUE_APP_ID`。私有仓库要 GitHub Pro 才有环境（<https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments>）；分支保护你已经在用，所以有。
-4. **三个仓库各建两个变量**：Settings → Secrets and variables → Actions → Variables → New repository variable：`STOP` 填 `no`；`QUEUE` 三边都先填 `dry`。两个演练仓库的，Pi 会话演练时自己改成 `on`、做完改回来；本仓库的只有你改。`STOP` 没建过，队列当成停。
+4. **三个仓库各建两个变量**：Settings → Secrets and variables → Actions → Variables → New repository variable：`STOP` 填 `no`；`QUEUE` 三边都先填 `dry`。演练库只由 owner 或另获批、具备该演练域 Variables 写权的受信主控操作，普通位和 Variables 只读的队列 App 均禁止。首次切换前确认写权，调度台未就绪时由 owner 操作。正式库只有 owner 能改。演练开关也须独立授权，不能经调度变量接口改。`STOP` 没建过，队列当成停。
 5. **两个演练仓库也装上 Cubic**，按第 1 节第 6 行单独建只读演练令牌，只给演练启动器：演练要真请一次审、真起一次会话。
 
 X45 三个坏头和四项环境探测先获批，独立隔离，不请审、不合入。X56 每行先核 os-matrix、生效标识及连带阻断补跑。X56 的受控演练 PR 先单独批准预算、额度及《06》12 的请审次序，禁止合入，先验证归属单红、审查单红、全绿，再全跑 13 单红和 3 全绿。只在隔离演练库，不能替正式 PR 计数。开关和审查来源、逐项记录与清理回执不全就不换门。
 
 演练前先由主控在两个核对过 ID 的私有仓库部署受审版本、保护和工作流，确认 `STOP=no`，仅在队列演练期间且新三项保护和来源完整时把这两库改为 `on`。结束或失败都恢复 `dry` 并复查，恢复失败即停止并报 owner。写手的普通推送仍进各自本机交付仓。拒权验证要有真实目标仓库 ID、远端拒绝回执、前后分支和状态未变的证据，不能用本机推送结果替代。正式库不做破坏性演练。
 
-首次自动合入前按《06》7.3 在两个演练库验证服务端独占。最后回读后让第二写者尝试推进主干，必须在落地前拒绝第二写者或旧资格。核管理员停机、失联接管与旧请求互斥，留拒绝回执、主干前后及未落地证据。正式库独立核权限，缺证保持 dry，不能仅凭合后验树启用。
+服务端限制 main 更新者与必过项分别核验，队列仍须走 PR 并过全门。也试同一 App 旧代迟归和已发未记，不得只看 App ID。首次自动合入前按《06》7.3 在两个演练库验证服务端独占。最后回读后让第二写者尝试推进主干，必须在落地前拒绝第二写者或旧资格。核管理员停机、失联接管与旧请求互斥，留拒绝回执、主干前后及未落地证据。正式库独立核权限，缺证保持 dry，不能仅凭合后验树启用。遇未决请求先停发、隔离旧端和对账，迟到成功只验父树与回执。审批、手动接管、撤权和回退均不能替代同请求终态，未知一直停。
 
 算点对了：`P1-X50` 在演练仓库里真合了三个：一个普通的，一个改工作流的，一个头一次在候选上红、没合、修好再审再测才合的；父提交、树、标题都对。
 
 ## 3 做到调度台以前，约二十五分钟 {#setup-3}
 
-1. **为正式和演练各注册一个调度台 App**：走法同上。读写：Contents、**Workflows**、Pull requests、Commit statuses、Issues、Actions、Variables。按第 2 节分域安装，钥匙不进 GitHub，分别只给对应受控发送端。少了 Workflows，改到 `.github/workflows/` 的二十几张卡一推就被拒。
+1. **为正式和演练各注册一个调度台 App**：走法同上。读写：Contents、**Workflows**、Pull requests、Commit statuses、Issues、Actions、Variables。按第 2 节分域安装，钥匙不进 GitHub，分别只给对应受控发送端。少了 Workflows，改到 `.github/workflows/` 的二十几张卡一推就被拒。首次发凭据前按《06》9.1 验受信代理。owner 分域预建 `DISPATCH_OWNER` 与 `DISPATCH_BEAT` 两项，初值标记为未接管和无有效心跳，交接完成才可信。只让代理登记批准的新代及写当代心跳，核最终方法、路径、正文名值、身份、仓库、动作和代次。指向 STOP、QUEUE、改名、删除、通用转发、跨域全须零出站。不得把原始令牌交给调用方，无法限制则停自动发送。
 2. **两域各一把细粒度令牌**：Settings → Developer settings → Fine-grained tokens；只选所属域的仓库；读写只给 Pull requests、Issues，只读 Contents、Metadata；到期选 90 天。只用来开 PR、发请审和回意见的评论：个人版的 Bugbot 只审你的账号开的 PR。
 3. **每域一个例行任务**，叫“验收”，模型选 Opus 5.6，触发选 API，拿一把令牌。先在 claude.ai/code 的独立环境里只连本域仓库，网络放行 crates.io、GitHub（默认那份名单里就有）。提示词用第 5 节那一段。只用来叫醒 Claude 验收、改用例，写代码不用它。它会另起一个 Fable 5.2 的会话看状态机，账号要用得了 Fable。
 4. **一台每月约 $24 的小机器**跑调度台；或者用你一台常开的电脑，合盖它就停。在它上面跑一次 `ssh-keygen -t ed25519`，把 `~/.ssh/id_ed25519.pub` 那一行贴给管第 0 批的 Pi 会话，它去接好写手那几台。交接前先停旧主控的发送权，确认运行账和发出回执。主控和调度台只能有一方可写。
@@ -88,7 +90,7 @@ X45 三个坏头和四项环境探测先获批，独立隔离，不请审、不�
 
 `P1-X54` 合了、四样都齐了（逐格对照没有一处变松；新旧两套比够了；二十样故障全接住；真退回去过一次），日报会提醒你：
 
-按《06》§16.1 第 9 项，为 E01、D27、E33 留出正式 on 的三个抽查样本。切换前这些卡只可按条件提前写，暂不开 PR。按《04》《05》确认没有打开的 PR，有未处理的 PR 先报 owner，禁止自行处理 #351。
+按《06》§16.1 第 9 项，为 E01、D27、E33 留出正式 on 的三个抽查样本。先核 X54 头外清单的两种 Cubic 旧拒差分、十个原号逐项判定版本及配置、变量写边界、两库拒绝和恢复 dry 回执，缺一不切。切换前这些卡只可按条件提前写，暂不开 PR。按《04》《05》确认没有打开的 PR，有未处理的 PR 先报 owner，禁止自行处理 #351。
 
 1. 先设 `STOP=yes`，对账并确认队列空闲，再在 Settings → Branches → `main` 的保护规则里把必过检查换成 `gate`、`bot-review`、`queue` 三个，内容照 `docs/tasks/protection.json`。`gate`、`bot-review` 只认 GitHub Actions 写的，`queue` 只认队列那个 App 写的。
 2. 复读三项及其来源无误后由 owner 把正式库的 `QUEUE` 从 `dry` 改成 `on`。再次复读保护与变量，全对才恢复 `STOP=no`。漏了这一下，队列一直空跑，一张都不合。

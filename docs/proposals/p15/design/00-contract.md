@@ -384,7 +384,7 @@ pub enum Todo {
 | `waits` `arrivals` `triggers` `firings` `seen_files` `flows` | W | 等待、外面来的事件、触发规则、每次触发、看着的文件、流程的各版。列以 `auto.md` 的 SQL 为准；`arrivals.body`、`waits.payload` 存正文，7 天后清空 |
 | `agents` `agent_versions` `teams` `messages` | A | 岗位、历史版本、团队、消息。以 `team.md` 第 1 节为准 |
 | `projects` `memories` `memories_fts` `memory_uses` `memory_links` `memory_vecs` `noted` `settles` `proposals` | N | 项目；记忆（项目的目标、决定、事实也在里面）、索引、用在哪、互相替换；你还没点头的偏好；哪个任务、对话还没整理；学来的提案。历史会话的索引不在这个库里，在 `cache/history.db`（`logs history history_fts history_vecs`）。以 `memory.md` 1.1 为准 |
-| `outbox` `peers` `said` `cursors` `synced` `inbound` `nodes` | C | 配过对的设备（第 3 批）；待发表（2B 就建好，空着；任务视图从那时起就读它）、配对过的人、每个聊天的回答送到第几条、每条数据流读到哪、同步过哪些对象、收到还没处理的。以 `connect.md` 为准 |
+| `outbox` `peers` `said` `cursors` `synced` `inbound` `nodes` | C | 配过对的设备（第 3 批）；待发表（2B 就建好，空着；任务视图从那时起就读它）、配对过的人、每个聊天的回答送到第几条、每条数据流读到哪、同步过哪些对象、收到还没处理的。含 C-169 按连接和账号分键的 `pull:limit:` 拉取截止，不能投影成普通流。以 `connect.md` 为准 |
 
 模型的冷却和调用记录**不在库里**，在 `~/.open-agent/calls/` 的文件里（归 M）。理由：直接对话不开库，却要和 Gateway 共用冷却。
 库里不放正文（`runner.md` R-115），例外是上面写明的几处和 `memories` `memories_fts` `proposals`；诊断包不带这几张表，也不带 `cache/history.db`。

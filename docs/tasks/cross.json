@@ -4878,9 +4878,9 @@
         },
         {
           "name": "rails_accept_rule_numbers",
-          "given": "临时仓库提议里的 `memory.md` 有规则编号（把 `N-` 与 `35` 拼起来）。再测旧目录只有这个编号、任意目录把“裁决”与编号连写或隔中文冒号",
+          "given": "临时仓库提议里的 `memory.md` 有规则编号（把 `N-` 与 `35` 拼起来）。再测旧目录只有这个编号、任意目录把“裁决”与编号连写或隔中文冒号。独立给设计期路径扫描注入真实命中、无命中、读错和有诊断的退出 0、1",
           "when": "跑 `sh tools/check_rails.sh`",
-          "then": "合法规划规则不报，旧目录裸编号和各处明确裁决引用一律报 `violation [no-ruling-refs]`、文件和行，正反例都放进 `tools/rails_selftest.sh`"
+          "then": "合法规划规则不报，旧目录裸编号和各处明确裁决引用一律报 `violation [no-ruling-refs]`、文件和行，正反例都放进 `tools/rails_selftest.sh`。设计期路径命中报 no-design-paths，干净未命中过，读错或有诊断均退出 2。"
         },
         {
           "name": "every_new_file_has_an_owner",
@@ -5207,8 +5207,8 @@
         {
           "name": "audit_catches_every_planted_case",
           "given": "四份做过手脚的样本，各对应第 1、2、3、7 条（只看会话日志和假世界就查得出的；另外八条要库，归 `P15-X01`）",
-          "when": "逐份跑",
-          "then": "每份正好报出对应的那一条，退出码 1"
+          "when": "逐份跑。另起独立组 AUD11，在 testkit 用同首句两会话交错、取消后重试和重开，给核账自检喂对应有效、串号、缺号的合成记录",
+          "then": "每份正好报出对应的那一条，退出码 1。AUD11：唯一绑定、重试另号、切换不串，普通构建无探针。自检拒坏格式，原四项和八项未查不变"
         },
         {
           "name": "audit_uses_no_product_code",
@@ -5671,9 +5671,9 @@
         },
         {
           "name": "no_old_step_got_weaker",
-          "given": "`tools/old_ci_steps.json`：从 `e0562671a` 的四份工作流抄出来的 205 步（`ci.yml` 135：三个系统共用的那 30 步各算一遍；`manual.yml` 34，`nightly.yml` 15，`release.yml` 21），一步一行，写着十种情形（普通 PR、碰系统路径的 PR、带标签的 PR、只改工作流的 PR、没带卡号的 PR、合进 `main`、每晚、每周、手动、打标签）各在哪几个系统跑、命令里必须有的字、挡不挡合并。新的工作流；另六份坏的：删掉一步；挪进 `nightly.yml`；`macos` 那份没了；从 `gate` 要等的作业里拿掉；`--workspace` 改成只跑一个包；`release.yml` 每周那条定时删掉",
-          "when": "拿十种情形调 `gate.py` 算要跑什么，再读工作流，逐格比",
-          "then": "原样的退出码 0；六份坏的都退出码 1，依次写 `<步骤>: gone`、`was before merge, now nightly`、`no longer on macos`、`no longer blocks a merge`、`runs less than before`、`no longer weekly`。多跑不算错；十种情形都没有“例外”这一栏：合进 `main` 那格由合并队列在合并以前跑，算更早，不算少"
+          "given": "`tools/old_ci_steps.json`：从 `e0562671a` 的四份工作流抄出来的 205 步（`ci.yml` 135：三个系统共用的那 30 步各算一遍；`manual.yml` 34，`nightly.yml` 15，`release.yml` 21），一步一行，写着十种情形（普通 PR、碰系统路径的 PR、带标签的 PR、只改工作流的 PR、没带卡号的 PR、合进 `main`、每晚、每周、手动、打标签）各在哪几个系统跑、命令里必须有的字、挡不挡合并。新的工作流；另六份坏的：删掉一步；挪进 `nightly.yml`；`macos` 那份没了；从 `gate` 要等的作业里拿掉；`--workspace` 改成只跑一个包；`release.yml` 每周那条定时删掉。审查行另各删旧规一处，令仅检查成功无审查对象或已解决未答变绿",
+          "when": "拿十种情形调 `gate.py` 算要跑什么，再读工作流，逐格比。给旧审查逻辑接本地假回包，先核旧原件，再换坏件",
+          "then": "原样的退出码 0；六份坏的都退出码 1，依次写 `<步骤>: gone`、`was before merge, now nightly`、`no longer on macos`、`no longer blocks a merge`、`runs less than before`、`no longer weekly`。多跑不算错；十种情形都没有“例外”这一栏：合进 `main` 那格由合并队列在合并以前跑，算更早，不算少。两份旧审查变异均要拦。固定旧对象、根回复与分页判据，保留两个旧拒回包。此处只核旧门，X56 才用新门差分。"
         },
         {
           "name": "the_old_step_table_is_complete",
@@ -5684,7 +5684,7 @@
         {
           "name": "both_sets_run_side_by_side",
           "given": "这张卡合并以后的一个 PR；`main` 的必过名单还是旧的 13 个；另一份 `ci.yml` 里多加了一个作业，忘了写进 `gate` 的 `needs`",
-          "when": "读 `ci.yml` 的作业名；让新的 `gate` 红一次",
+          "when": "读 `ci.yml` 的作业名；让新的 `gate` 红一次。按《06》12 核双跑期冻结对照和实际工作流。D45 删旧前另试提前少一个旧作业，删后另试冻结对照缺项或实际 gate 漏依赖，均须拒绝。",
           "then": "旧的 13 个检查原样都在、一个字没动，新的作业也在，没有一个重名；新的红了，合并按钮照样能按，PR 正文没有多出一条要求。新的作业，除了 `gate` 自己和 `review`（它自己就是一样必过的检查），个个都在 `gate` 的 `needs` 里；漏写的那份，`test_checks.py` 红、点名那个作业：不在里面，它红了谁也看不见。受控演练 PR 必须真触发两套，普通 shadow 推送无归属和审查结论不得计入。另验 X45 合前三种坏头先贴 os-matrix，未命中不能计。tools/suite.py 的纯函数 perf_mode 对未设、quick、full 分别选离线、原快速、全量，非法值报错，实际选档也须走它。"
         },
         {
@@ -5943,7 +5943,7 @@
           "name": "stale_review_does_not_count",
           "given": "审的是上一个提交，之后又推了一次；上一个提交上还有一条意见没人回",
           "when": "跑 `tools/review_gate.py`；再给新提交一次审过、没有新意见的",
-          "then": "第一次 `pending`，说明里有当前提交号的前 7 位；第二次 `failure`，点名旧提交上那条：增量审只看新改的，旧的意见不会再提一遍，得逐条有回复或者已解决"
+          "then": "第一次 `pending`，说明里有当前提交号的前 7 位；第二次 `failure`，点名旧提交上那条：增量审只看新改的，旧的意见不会再提一遍，得逐条有回复或者已解决。仅原始和当前提交号均不命中本头的历史根可用解决标记，命中本头仍须逐条回复。"
         },
         {
           "name": "merging_main_needs_a_new_review",
@@ -5959,15 +5959,15 @@
         },
         {
           "name": "unanswered_comment_blocks",
-          "given": "当前提交审过，有一条意见没人回；另一份：意见有 130 条、接口分两页给，只有第 117 条没人回；再一份：那条意见下面只有审查机器人自己的一句回话",
-          "when": "跑 `tools/review_gate.py`",
-          "then": "状态是 `failure`，说明里有这条意见的编号；三份都是。机器人自己回的不算有人回，和现在的规矩一样"
+          "given": "当前提交审过，有一条意见没人回；另一份：意见有 130 条、接口分两页给，只有第 117 条没人回；再一份：那条意见下面只有审查机器人自己的一句回话。另有同头根已解决但未答，或提交号只在 original_commit_id 命中。再各补一条可核的非机器人直接回复。",
+          "when": "跑 `tools/review_gate.py`。只开 Cubic、两家开且仅 Cubic 有记录各试，和冻结旧逻辑差分。",
+          "then": "状态是 `failure`，说明里有这条意见的编号；三份都是。机器人自己回的不算有人回，和现在的规矩一样。已解决未答仍为 `failure`，两种命中都拒。评论齐且逐条有效回复才是 `success`。"
         },
         {
           "name": "either_bot_counts_once_it_really_reviewed",
-          "given": "`reviewers.toml` 里 `cubic`、`cursor` 都开着。当前提交上只有这样一条检查项，没有审查对象：①Cubic，标题 `AI review completed` ②Cubic，`neutral`，标题 `AI review line limit reached` ③`Cursor Bugbot`，slug 是 `cursor`，摘要写 `Bugbot completed review`，结论 `success` ④`Cursor Bugbot` 也审完了，结论是 `neutral`，另有两条行内意见没回 ⑤`Cursor Bugbot`，`neutral`，标题 `Error`，摘要 `Bugbot failed to run` ⑥名字叫 `Cursor Bugbot`，slug 是别的应用 ⑦`cursor` 那家改成关着，再给③",
-          "when": "跑 `tools/review_gate.py`",
-          "then": "①③是 `success`；④`failure`，点名两条；②⑤`pending`，写 `cubic is out of quota: ask cursor`、`cursor could not run`；⑥⑦`pending`：没审过，或者没开着。两家自己的检查项 `neutral` 在 GitHub 那里算通过，所以不许拿它们当必过检查"
+          "given": "`reviewers.toml` 里 `cubic`、`cursor` 都开着。当前提交上只有这样一条检查项，没有审查对象：①Cubic，标题 `AI review completed` ②Cubic，`neutral`，标题 `AI review line limit reached` ③`Cursor Bugbot`，slug 是 `cursor`，摘要写 `Bugbot completed review`，结论 `success` ④`Cursor Bugbot` 也审完了，结论是 `neutral`，另有两条行内意见没回 ⑤`Cursor Bugbot`，`neutral`，标题 `Error`，摘要 `Bugbot failed to run` ⑥名字叫 `Cursor Bugbot`，slug 是别的应用 ⑦`cursor` 那家改成关着，再给③。再仅开 Cubic 重试①，加上有效同头对象再试。③另核旧门相容策略。",
+          "when": "跑 `tools/review_gate.py`。分别核服务识别和最终状态。",
+          "then": "①`pending`，③独立识别为 `success`；④`failure`，点名两条；②⑤`pending`，写 `cubic is out of quota: ask cursor`、`cursor could not run`；⑥⑦`pending`：没审过，或者没开着。两家自己的检查项 `neutral` 在 GitHub 那里算通过，所以不许拿它们当必过检查。①无审查对象不论单开或双开都等，有同头有效对象、无未答才成功。③的独立结果仍成功，旧门相容策略缺 Cubic 有效实审时最终仍等待，换策略另审。"
         },
         {
           "name": "release_needs_a_gate_on_this_commit",
@@ -6001,21 +6001,21 @@
         },
         {
           "name": "shadow_says_ready_by_count_not_by_days",
-          "given": "假的 `gh`。七份：40 个重算、13 个单红加 3 个全绿受控演练 PR、10 个真 PR，新旧处处相同；重算只有 39 个；13 个旧检查里 `deny` 没有对应的红分支；真 PR 只有 9 个；一个真 PR 旧的红、新的绿；一个新的没有结果；一个旧的绿、新的红。再加两份：十个真 PR 里有一个，新旧两套都被取消，谁也没有结果；十个里有两个其实是同一个 PR 推了两次。第 3 拨分别保留零、一、两张正式 PR。",
-          "when": "`python3 -I tools/shadow.py ready`",
-          "then": "第一份退出码 0，最后一行 `40 replayed, 16 broken on purpose, 10 live: ready to switch`。第二到第六份退出码 1，点名差几个、差哪一样、哪个 PR 的哪一格。第五、六份修好以后，前两样整套重来，真 PR 从 0 数；前面合过的真 PR 可以用 `shadow.py again <号>` 拿它合并前那个头，新旧两套再真跑一遍，照样算一个。不许这样补，第 0 批剩下的 PR 凑不满 10 个，批 1 又在等换名单，就停死在这里。第七份只列出来：更严不算松，不过要写清为什么。再加的两份也是退出码 1：写 `#412: neither side finished`，两边都没跑完不算一致；写 `9 of 10 live`，同一个 PR 只算一个。8、9、10 个独立原 PR 中只有 10 个且双侧证据齐全才可过。控制样本独立，again 按原 PR 去重。"
+          "given": "假的 `gh`。七份：40 个重算、13 个单红加 3 个全绿受控演练 PR、10 个真 PR，新旧处处相同；重算只有 39 个；13 个旧检查里 `deny` 没有对应的红分支；真 PR 只有 9 个；一个真 PR 旧的红、新的绿；一个新的没有结果；一个旧的绿、新的红。再加两份：十个真 PR 里有一个，新旧两套都被取消，谁也没有结果；十个里有两个其实是同一个 PR 推了两次。第 3 拨分别保留零、一、两张正式 PR。十份原号的双侧判定版本和证据齐。逐一把其中一份改为旧版双绿，分别给不等价、独立可证等价及证据缺失。再交换候选树或运行号。",
+          "when": "`python3 -I tools/shadow.py ready`。试只改版本标签或运行链接。",
+          "then": "第一份退出码 0，最后一行 `40 replayed, 16 broken on purpose, 10 live: ready to switch`。第二到第六份退出码 1，点名差几个、差哪一样、哪个 PR 的哪一格。第五、六份修好以后，前两样整套重来，真 PR 从 0 数；前面合过的真 PR 可以用 `shadow.py again <号>` 拿它合并前那个头，新旧两套再真跑一遍，照样算一个。不许这样补，第 0 批剩下的 PR 凑不满 10 个，批 1 又在等换名单，就停死在这里。第七份只列出来：更严不算松，不过要写清为什么。再加的两份也是退出码 1：写 `#412: neither side finished`，两边都没跑完不算一致；写 `9 of 10 live`，同一个 PR 只算一个。8、9、10 个独立原 PR 中只有 10 个且双侧证据齐全才可过。控制样本独立，again 按原 PR 去重。逐份绑定原库、原号、原头、底、候选树、双侧运行与尝试、步骤和判定版本。十份中一份旧版双绿且非等价只算 9 份，退出 1，指明原号和漂移。缺证、冒名、改标签、错绑均拒。仅独立判等覆盖新旧摘要及全差异或同版复测才可恢复计数。发现放松另按前述重来。"
         },
         {
           "name": "an_old_pr_is_run_again",
-          "given": "假的 `gh`：#412 是修那处松的以前合的，记着它合并前的头；#418 和现在的 `main` 合不上",
+          "given": "假的 `gh`：#412 是修那处松的以前合的，记着它合并前的头；#418 和现在的 `main` 合不上。另造旧版票，原头可回放，一次取回旧脚本，一次确用新判据。",
           "when": "`python3 -I tools/shadow.py again 412`，敲两遍；都跑完再 `ready`；`again 418`",
-          "then": "用保留原始头和可核任务分支身份的受控重放，记录 `shadow/again-412` 的原号映射，开一个不合的 PR，新旧两套都起；第二遍什么都不多做。跑完 `ready` 多算一个，同一个号只算一次。#418 退出码 1，写 `#418 no longer merges with main: pick another`，没有开 PR。未合演练 PR 收尾关闭并核回执，重放按原 PR 去重，冲突不计。"
+          "then": "用保留原始头和可核任务分支身份的受控重放，记录 `shadow/again-412` 的原号映射，开一个不合的 PR，新旧两套都起；第二遍什么都不多做。跑完 `ready` 多算一个，同一个号只算一次。#418 退出码 1，写 `#418 no longer merges with main: pick another`，没有开 PR。未合演练 PR 收尾关闭并核回执，重放按原 PR 去重，冲突不计。只计可干净重放的同版双侧实跑，旧版、冲突或只改标签均不计。重放键含原号、原头、当前底和目标判定版本。"
         },
         {
           "name": "each_old_check_has_one_break_only_it_sees",
           "given": "`tools/tests/data/one_red_each.json`：一行一份坏法，写着打在哪个文件、旧的哪一样检查该红、红在哪一步：排版、clippy、`cargo deny`、栏杆、文档、计划、归属、参考模型、只在断网时坏、只在 Windows 装机时坏、只在 macOS 坏的测试、审查没过……；另三行什么都不坏。另一份里两行其实红在同一样检查",
           "when": "`shadow.py break --one <编号>` 按《06》12 在同版私有演练库固定 main 及头，开不可合入受控演练 PR。先验归属单红、审查单红、全绿，另跑完整 13 单红和 3 全绿，再 `shadow.py check-breaks`。16 份均在有效运行前贴 os-matrix，核 changes 成功且 os=true",
-          "then": "13 项各唯一单红，两套红在对应作业和步骤，3 份全绿。缺项、重复、取消、非预期跳过、换头底、冒名一律退出 1 并点名。不可合入，正式库禁造坏。核真实 PR 和同头 Cubic，未审不算审查单红。仅 owner 另批演练次序后，非审查项故意红才可请审。留费用、运行与清理回执，关 PR、删专属分支。 旧 13 项逐项实跑。新侧预期单红连带阻断的后继须逐条证明因果，gate 仍红，原树隔离补跑齐全且通过。跳过不作通过，不能拿补跑改原结论。"
+          "then": "13 项各唯一单红，非审查单红比对应作业与失败步骤，审查行按下述四态，3 份全绿。缺项、重复、取消、非预期跳过、换头底、冒名一律退出 1 并点名。不可合入，正式库禁造坏。核真实 PR 和同头 Cubic，未审不算审查单红。仅 owner 另批演练次序后，非审查项故意红才可请审。留费用、运行与清理回执，关 PR、删专属分支。 旧 13 项逐项实跑。新侧预期单红连带阻断的后继须逐条证明因果，gate 仍红，原树隔离补跑齐全且通过。跳过不作通过，不能拿补跑改原结论。按旧 cubic-review、新 review 作业、同头 bot-review 状态顺序。未审 (failure,success,pending)，真审有未答意见 (failure,success,failure)，处理完 (success,success,success)，未答且写状态失败 (failure,failure,unknown)。只收第二行审查单红。独立核同头真实审查的未答意见、状态 App ID、写回执和单独授权。错头、错域、错 App 或作业写失败均拒，其他作业及 gate 均须实绿。"
         },
         {
           "name": "outside_cards_left_the_base_alone",
@@ -6025,9 +6025,9 @@
         },
         {
           "name": "required_name_is_a_status_not_a_job",
-          "given": "`ci.yml` 里跑 `review_gate.py` 的新作业；旧的 `cubic-review` 作业还在",
-          "when": "读作业名和权限；三种结果（没审、有意见没回、审过）各跑一次",
-          "then": "作业叫 `review`，有 `statuses: write`；三次作业本身都是绿的，结果写成名叫 `bot-review` 的提交状态，依次是 `pending`、`failure`、`success`；写状态失败时作业退出码 1"
+          "given": "`ci.yml` 里跑 `review_gate.py` 的新作业；旧的 `cubic-review` 作业还在。另给异头、错来源、评论缺页、同头旧成功后追加未答或写失败、实审全答且有效回执。",
+          "when": "读作业名和权限；三种结果（没审、有意见没回、审过）各跑一次。另验最新状态及受信来源。按《06》12 双跑期同时核实际工作流和冻结对照，D45 删旧后仍对冻结旧门和实际新门跑同组差分。另试旧样本缺失和实际 review 缺失，均须拒绝。",
+          "then": "作业叫 `review`，有 `statuses: write`；三次作业本身都是绿的，结果写成名叫 `bot-review` 的提交状态，依次是 `pending`、`failure`、`success`；写状态失败时作业退出码 1。按旧 cubic-review、新 review 作业、同头 bot-review 状态顺序。未审 (failure,success,pending)，真审有未答意见 (failure,success,failure)，处理完 (success,success,success)，未答且写状态失败 (failure,failure,unknown)。写失败另验旧作业成功也拒绝，旧状态不可信。错来源、异头、缺页、过期状态都不能作成功凭证，写失败退出 1 且状态未知。最新同头实审逐条有效回复、状态写入和回读一致才通过。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; if cargo nextest run -p agent-cli --test release_ci_gate --no-fail-fast; then code=0; else code=$?; rc=1; fi; printf \"group 3 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -6687,7 +6687,7 @@
           "name": "main_moved_while_it_was_testing",
           "given": "全套跑着的时候 owner 临时关掉保护，手工合了 #9，又打开。补 PR 头不动、最终回读后竞争写入，以及维护和失联时新旧端重叠。",
           "when": "跑到合那一步",
-          "then": "先读 `main` 的头，不是拼候选时的那个：不合，写 `main moved: starting over`，不记失败。只核 PR 那一头的话，合进去的是一棵没人测过的树。最后回读后主干若变，旧资格必须在落地前失效，甲及全部叠加候选重测。第二写者也可由服务端明确拒绝。无法强制互斥、旧端仍能写或在途不明就停自动合入，不能凭合后报警通过。"
+          "then": "先读 `main` 的头，不是拼候选时的那个：不合，写 `main moved: starting over`，不记失败。只核 PR 那一头的话，合进去的是一棵没人测过的树。最后回读后主干若变，旧资格必须在落地前失效，甲及全部叠加候选重测。第二写者也可由服务端明确拒绝。无法强制互斥、旧端仍能写或在途不明就停自动合入，不能凭合后报警通过。服务端限制 main 更新者与必过项分别核验，队列仍须走 PR 并过全门。也试同一 App 旧代迟归和已发未记，不得只看 App ID。未撤旧权、未核在途、独占者可免检查均拒。"
         },
         {
           "name": "an_empty_trip_does_not_call_another",
@@ -6727,15 +6727,15 @@
         },
         {
           "name": "killed_at_every_step_and_started_again",
-          "given": "在七步的每两步之间、第 6 步里的每两个动作之间（记 `tested-tree`、写 `queue` 成功、调合并、读回来）各断一次；再在“合并请求发出去、还没收到回答”时断一次",
+          "given": "在七步的每两步之间、第 6 步里的每两个动作之间（记 `tested-tree`、写 `queue` 成功、调合并、读回来）各断一次；再在“合并请求发出去、还没收到回答”时断一次。原样本均有可核终态；另扣住回执跨重启，未合读数相同，分已结未合、仍在途和迟到已合三份。另分别切断持久意图、出站和落账各边界，换代后送错号拒绝、批准过期、继续未合或迟到成功。",
           "when": "断了以后重新起一趟",
-          "then": "每一种最后都是：合进去正好一次，没有第二个压成的提交，没有哪个 PR 卡住没人管。断在合完以后的，下一趟一眼看出 `main` 的树等于父提交上记的那棵，PR 已经是合并状态，标签摘掉、不再合"
+          "then": "有终态且仍够格的各份最终都是：合进去正好一次，没有第二个压成的提交，没有哪个 PR 卡住没人管。断在合完以后的，下一趟一眼看出 `main` 的树等于父提交上记的那棵，PR 已经是合并状态，标签摘掉、不再合。崩溃前的发送意图须持久可核。无终态保持未决，禁止重发与推进后张，报警对账。确证已结未合才按上限重验再发；已合只核父、树和回执。换代、手工接管和审批都不能把未决当失败，撤权不作终态。跨代绑定唯一请求号和重试计数。错号回执仍停，审批失效不再发。迟到成功只验父树，父树错停发报警。"
         },
         {
           "name": "an_unclear_answer_is_read_back_first",
-          "given": "合并请求回：超时，其实合上了；超时，其实没合上；409，说头已经变了；405，说还差一个必过检查；405，说 `Base branch was modified`，第三次就成；405，说 `queue` 还没到，十次都这样。再试重发前 STOP 变 yes 或不可读，或保护、当前头、审查、标签失效",
+          "given": "合并请求回：超时，其实合上了；超时，最终取得同请求已结未合的可信回执；409，说头已经变了；405，说还差一个必过检查；405，说 `Base branch was modified`，第三次就成；405，说 `queue` 还没到，十次都这样。再试重发前 STOP 变 yes 或不可读，或保护、当前头、审查、标签失效。另两份读 PR 仍未合：请求仍在途、已受理后迟到落地；前者跨重启仍无终态。另试重发再次超时，恢复时审批被撤或正在回退。",
           "when": "各跑一趟",
-          "then": "第一种读一遍 PR，看到已经合了，不再发；第二种读过没合，带同一个 `sha` 再发一次，还不行就把 H1 上的 `queue` 改回 `pending`；第三种不合，写 `head moved to <提交前 7 位>`；第四种不合，写出差哪一个。第五种先读 `main` 的头，还是刚合的那个，隔 15 秒带同一个 `sha` 再发，第三次合上，后面那张照合；第六种发满 10 次停下，照没合成办，写出最后那句回话。六种都没有合两次，也没有一种留着 `queue` 是成功、PR 却没合。每次重发都重新核 STOP、QUEUE、保护和合并资格。新增各份不重发，queue 退回等待，回写不明停止并报警"
+          "then": "第一种读一遍 PR，看到已经合了，不再发；第二种核同请求已结未合，重验合格带同一个 `sha` 再发一次，还不行就把 H1 上的 `queue` 改回 `pending`；第三种不合，写 `head moved to <提交前 7 位>`；第四种不合，写出差哪一个。第五种先读 `main` 的头，还是刚合的那个，隔 15 秒带同一个 `sha` 再发，第三次合上，后面那张照合；第六种发满 10 次停下，照没合成办，写出最后那句回话。六种都没有合两次，也没有一种留着 `queue` 是成功、PR 却没合。每次重发都重新核 STOP、QUEUE、保护和合并资格。新增各份不重发，queue 退回等待，回写不明停止并报警。单读未合不能证明终态；在途或未决不重发，停发报警、对账，不能发后张或让新一趟越过。迟到落地核父和树，发送次数仍为一。重发未决仍停且不重置次数。只有确定拒绝的两类传播延迟可走 405 分支，含首发最多十次。重试重核有效审批和预算。回退先停发，未结清不换保护。"
         },
         {
           "name": "conflict_is_named_and_returned",
@@ -6805,7 +6805,7 @@
         },
         {
           "name": "the_ones_behind_wait_when_the_front_one_did_not_land",
-          "given": "`main` 在 M0。甲、乙、丙三棵候选都绿，乙、丙各自样样够格。五份，到合甲那一步：甲又来了一条没人回的意见；有人摘了甲的 `queue` 标签；合并接口回 405；回话超时、读回来没合上；甲合上了，可 GitHub 压出来的树和甲的候选不一样",
+          "given": "`main` 在 M0。甲、乙、丙三棵候选都绿，乙、丙各自样样够格。五份，到合甲那一步：甲又来了一条没人回的意见；有人摘了甲的 `queue` 标签；合并接口回 405；回话超时、确证同请求已结未合且本趟不再重试；甲合上了，可 GitHub 压出来的树和甲的候选不一样",
           "when": "跑到合那一步",
           "then": "五份里乙、丙这一趟都不合，`queue` 标签都还在，不记谁的失败，各写一句 `back in the queue: #<甲的号> did not land this trip`。前四份 `main` 还是 M0，第五份照 `merged_tree_differs_is_loud` 报警。合乙以前核的是两样：`main` 的头是这一趟刚合进去的甲，它的树等于甲的候选。只核“头没被别人动过”的话，前四份里乙会单独落在 M0 上，那棵树没人测过。CQ01 对甲失去标签且主干仍是 M0 那份，下一趟只带乙。记录两趟实际交给测试的树，第二趟必须重新拼 M0 加乙并跑完整矩阵。让新树只在 Windows 上红，不能拿第一趟含甲的乙树的绿放行，主干仍为 M0。CQ01 增补最终读取后竞争与失联接管。主干独占无证明时禁止发送，废弃整条旧前缀，重新核底重测。"
         },
@@ -6966,9 +6966,9 @@
         },
         {
           "name": "the_newer_dispatcher_wins",
-          "given": "甲在跑，`DISPATCH_OWNER` 是甲；乙在另一台机器上起来，写成乙；甲正要开一个 PR。另一份：甲那台的系统服务设着“死了就拉起”。再两份：甲读完、还没发，停了 3 分钟才醒；两份差 1 秒起来。再试甲在最后一次检查与对外动作之间暂停，乙接管后甲才恢复。再试临时主控交给调度台后要按原授权合一张卡，旧主控进程这时复活。",
+          "given": "甲在跑，`DISPATCH_OWNER` 是甲；乙在另一台机器上起来，写成乙；甲正要开一个 PR。另一份：甲那台的系统服务设着“死了就拉起”。再两份：甲读完、还没发，停了 3 分钟才醒；两份差 1 秒起来。再试甲在最后一次检查与对外动作之间暂停，乙接管后甲才恢复。再试临时主控交给调度台后要按原授权合一张卡，旧主控进程这时复活。另让撤权未清的接管者登记，或登记值与批准代次不符。",
           "when": "两边接着跑",
-          "then": "甲在动手以前读到不是自己，退出码 3，没有开；乙接着做，卡没有重复派。系统服务看到 3 不再拉起甲，两份没有来回抢。再加的两份：输的那个退出码 3、一样都没发，每个动作在 GitHub 上正好一次。靠三样：写上名字等满 2 分钟再动手；读完过了 10 秒没发就重读；一个动作最多 90 秒。时间限制以外，所有写入必须经同一受控发送端，发送端独占有效凭据，交接和发送串行。交接先收回旧代发送权，核在途回执，旧代请求即使恢复也拒绝。最终暂停样本仍仅有一次实际发送，回执不明不盲重试。临时主控、手工命令与调度台均走唯一写权交接，旧端未停或在途未清不移交，旧进程不发。"
+          "then": "甲在动手以前读到不是自己，退出码 3，没有开；乙接着做，卡没有重复派。系统服务看到 3 不再拉起甲，两份没有来回抢。再加的两份：输的那个退出码 3、一样都没发，每个动作在 GitHub 上正好一次。靠三样：写上名字等满 2 分钟再动手；读完过了 10 秒没发就重读；一个动作最多 90 秒。时间限制以外，所有写入必须经同一受控发送端，发送端独占有效凭据，交接和发送串行。交接先收回旧代发送权，核在途回执，旧代请求即使恢复也拒绝。最终暂停样本仍仅有一次实际发送，回执不明不盲重试。临时主控、手工命令与调度台均走唯一写权交接，旧端未停或在途未清不移交，旧进程不发。登记和心跳走同一受信代理，未清在途或登记错值拒绝，合法交接登记一次后回读一致。"
         },
         {
           "name": "github_down_or_limiting_is_waited_out",
@@ -6990,9 +6990,9 @@
         },
         {
           "name": "a_dead_dispatcher_is_noticed",
-          "given": "调度台每 5 分钟把时间写进仓库变量 `DISPATCH_BEAT`；三份：3 分钟以前的；25 分钟以前的；25 分钟以前的，`STOP` 是 `yes`",
-          "when": "跑 `watch.yml`",
-          "then": "只有第二份报警，写最后一次是几点；停着的不报"
+          "given": "调度台每 5 分钟把时间写进仓库变量 `DISPATCH_BEAT`；三份：3 分钟以前的；25 分钟以前的；25 分钟以前的，`STOP` 是 `yes`。另在假发送端固定同库当代有效心跳，将路径或正文名分别换成 STOP、QUEUE 或另一个允许名，再改值、代、仓库、安装、角色、动作、方法或增加字段。",
+          "when": "跑 `watch.yml`。另走 `dispatch_io.py` 最终发送入口，逐项计写请求和读回执。",
+          "then": "只有第二份报警，写最后一次是几点；停着的不报。合法 DISPATCH_BEAT 和已批准交接的 DISPATCH_OWNER 各只写一次并回读。路径与正文名值、域、仓库、身份、代次、动作与唯一键须逐项相符。STOP、QUEUE、重命名、删除、通用转发、跨域、旧代、队列身份、重定向或任何错配均零出站。重放不再写，回执不明报警停发。"
         },
         {
           "name": "the_daily_report_reads_in_a_minute",
@@ -7040,9 +7040,9 @@
       "cases": [
         {
           "name": "called_only_when_the_batch_is_done",
-          "given": "批 1 五份：还差一张卡；卡都合了，一条到期的检查红着；前五步里覆盖率那步没跑完；前五步都过了，变异、性能还在跑；九步都齐了。批 0 四份：演练还差一行；只差 `P15-D45` 没合；都齐了；都齐了，而且已有一份 `pass` 的结论，结论自己合进 `main` 以后 `main` 又多了那一个提交",
+          "given": "批 1 五份：还差一张卡；卡都合了，一条到期的检查红着；前五步里覆盖率那步没跑完；前五步都过了，变异、性能还在跑；九步都齐了。批 0 四份：演练还差一行；只差 `P15-D45` 没合；都齐了；都齐了，而且已有一份 `pass` 的结论，结论自己合进 `main` 以后 `main` 又多了那一个提交。另用假接口给 D45 合后实收齐全、回执缺失、来源冒名、错头、错父树及 release.yml 认不出该次主干 CI 的样本。",
           "when": "`accept.py ready <批>`",
-          "then": "九步都齐的、前五步过了的退出码 0，后一种另打一行 `read now; decide when these are in: step 6, step 7, step 9`；别的退出码 1，点名差什么；批 0 四份依次是 1、1、0、1，第二份写 `P15-D45 is not merged`，第四份写 `already accepted`：从结论对应提交到 main 只多本轮结论 PR 的受审 docs/ 变更，不再叫。只核必选前置，不等本门卡。"
+          "then": "九步都齐的、前五步过了的退出码 0，后一种另打一行 `read now; decide when these are in: step 6, step 7, step 9`；别的退出码 1，点名差什么；批 0 四份依次是 1、1、0、1，第二份写 `P15-D45 is not merged`，第四份写 `already accepted`：从结论对应提交到 main 只多本轮结论 PR 的受审 docs/ 变更，不再叫。只核必选前置，不等本门卡。另组按《06》9.8 f 回读 D45 实收，齐全且其余条件满足才过，其余均拒，退出 1，点名缺件或错配，不触发验收。"
         },
         {
           "name": "called_once_for_one_commit",
@@ -7151,21 +7151,21 @@
         },
         {
           "name": "every_fault_is_tried_on_a_fake_first",
-          "given": "假的 `gh`、假的会话",
+          "given": "假的 `gh`、假的会话。在原换代、队列超时和调度故障内追加旧代变量错写、迟到合入等子例。",
           "when": "`drill.py run --fake`",
-          "then": "二十种都真的打中了：每种先放一个没有防护的假调度台，它在这种坏法下做错；再换成真的，做对。打不中的写 `the fault never happened`，算没过"
+          "then": "二十种都真的打中了：每种先放一个没有防护的假调度台，它在这种坏法下做错；再换成真的，做对。打不中的写 `the fault never happened`，算没过。变量错写零出站，合法心跳一次。未决不重发，迟到成功只验实收。"
         },
         {
           "name": "it_refuses_the_real_repository",
           "given": "参数写成真仓库；写成一个公开的；写成名字里没有 `drill` 的。再试未授权的私有 drill 库、同名不同 ID、同 ID 不同全名、无法核实 ID。另给两域队列与调度台 App 安装清单、域间错配和范围漂移。",
           "when": "`drill.py run --repo <仓库>`",
-          "then": "都退出码 2，什么都没动：只许在名字带 `drill`、私有、`protection.json` 里没登记成正式的仓库里打。每次动手前全名和固定 ID 均须命中 owner 核准的同一记录，只认两个指定演练库，任何不明都不动。正式 ID 代入演练端及反向错配、可用仓库范围重叠或清单不全，均须取钥前拒绝。"
+          "then": "都退出码 2，什么都没动：只许在名字带 `drill`、私有、`protection.json` 里没登记成正式的仓库里打。每次动手前全名和固定 ID 均须命中 owner 核准的同一记录，只认两个指定演练库，任何不明都不动。正式 ID 代入演练端及反向错配、可用仓库范围重叠或清单不全，均须取钥前拒绝。演练库只由 owner 或另获批、具备该演练域 Variables 写权的受信主控操作，普通位和 Variables 只读的队列 App 均禁止。另在两座授权演练库模拟切 on 后中断，必须恢复 dry 并回读，恢复失败停发报 owner。"
         },
         {
           "name": "links_are_checked_not_trusted",
-          "given": "`docs/gates/0-drill.md` 里二十个链接，两个坏的：指着别的仓库；指着的运行结论和写的不同。另三份：两行贴的是同一个链接；一行的运行比这次演练开始得还早；演练以后，`tools/queue.py` 在 `main` 上又改过",
+          "given": "`docs/gates/0-drill.md` 里二十个链接，两个坏的：指着别的仓库；指着的运行结论和写的不同。另三份：两行贴的是同一个链接；一行的运行比这次演练开始得还早；演练以后，`tools/queue.py` 在 `main` 上又改过。另给模拟换门清单，混一份过期判定或缺一种 Cubic 差分。",
           "when": "`drill.py verify`",
-          "then": "退出码 1，点名那两行。另三份也是退出码 1，写 `rows 4 and 9 share one link`、`row 7: this run is older than the drill`、`tools/queue.py changed after the drill: run it again`。只在批 0 验收以前这样核；验收过了，以后改队列、改调度台，要不要再打一遍照手册，不拿这份旧记录拦人"
+          "then": "退出码 1，点名那两行。另三份也是退出码 1，写 `rows 4 and 9 share one link`、`row 7: this run is older than the drill`、`tools/queue.py changed after the drill: run it again`。只在批 0 验收以前这样核；验收过了，以后改队列、改调度台，要不要再打一遍照手册，不拿这份旧记录拦人。模拟清单按 X56 拒过期或缺差分。真实换门清单在 X54 头外补，与两库预验分开。"
         },
         {
           "name": "a_night_with_nobody_there",

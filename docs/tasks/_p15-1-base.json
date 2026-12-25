@@ -302,8 +302,8 @@
    "cases": [
     {"name": "hook_sees_view", "kind": "ok", "rule": ["B-25"],
      "given": "日志：用户 `one`、回答 `two`；两个扩展都抄下 `ctx.view`，第一个还注入一条 `extra`",
-     "when": "发 `three`",
-     "then": "两份 `view` 相同：三条，正文依次 `one`、`two`、`three`，序号依次是它们在日志里的 seq，来源依次用户、助手、用户；都不含 `extra`"},
+     "when": "发 `three`。另起独立组 AUD11，两会话发相同正文，在模型调用挂起、交换唤醒次序并取消一次",
+     "then": "两份 `view` 相同：三条，正文依次 `one`、`two`、`three`，序号依次是它们在日志里的 seq，来源依次用户、助手、用户；都不含 `extra`。AUD11：测试侧只读到对应实际会话，压缩、注入和异步切换不串号；普通请求字节不变"},
     {"name": "view_is_none_outside_before_model", "kind": "ok", "rule": ["B-25", "B-26"],
      "given": "一个扩展在四个钩子里记下 `ctx.view.is_some()`",
      "when": "跑一轮带一次工具调用的对话",
@@ -388,7 +388,7 @@
      {"file": "crates/agent-runtime/src/handles.rs", "at": "+LogView::labels", "to": "从后往前按序号找那一条事件，交出它自己的标签；没有这一条回空"}],
     "write": [],
     "steps": [
-     {"do": "`prepare.rs`：先压缩，再把压完的样子（摘要加后面的原文）算成 `view`，只放进 `before_model` 的 `HookCtx`；多个扩展共用一个 `Arc`，里面不含别人的注入", "green": ["hook_sees_view", "view_is_none_outside_before_model"]},
+     {"do": "`prepare.rs`：先压缩，再把压完的样子（摘要加后面的原文）算成 `view`，只放进 `before_model` 的 `HookCtx`；多个扩展共用一个 `Arc`，里面不含别人的注入。AUD11 先红，`effects/model.rs` 在真正调用外包测试作用域，显式传至派生任务", "green": ["hook_sees_view", "view_is_none_outside_before_model"]},
      {"do": "`effect_ctx.rs` 的 `hook_ctx` 接上 `emitter`，`owner` 固定写扩展名，改不了；`hook_error` 从 `extension ` 后第一个 `: before_model failed: ` 处切开，超时、崩了的句子对不上就答 `None`", "green": ["emit_owner_is_the_extension", "hook_error_splits_real_text"]},
      {"do": "`handles.rs` 的 `LogView::labels`：带 `labels` 的事件都认，压缩掉的、正文抹掉的照答。`hook_ctx` 和 `prepare.rs` 造 `CompactCtx` 的那一处各填一个 `log`", "green": ["message_labels_reach_hooks_and_the_compactor"]},
      {"do": "`run_work` 用 `swap(false)` 取走 `mem.force`，放进 `CompactCtx.force`；`Prepared.force` 仍用内核给的。没有合法切点就写诊断 `nothing to compact yet`，照常往下", "green": ["view_is_after_compaction", "compact_next_failure_does_not_stop_chat", "compact_next_without_cut_warns"]},
@@ -648,8 +648,8 @@
      "then": "两个都返回 `ModelError`，`class` 是 `Cancelled`；会话停稳，不用等超时"},
     {"name": "one_shot_picks_the_model", "kind": "ok", "rule": ["B-50", "B-52"],
      "given": "`default_model = \"m1\"`，表里还有 `m2`；没有打开任何会话",
-     "when": "`one_shot` 一次 `model=None`，一次 `Some(\"m2\")`",
-     "then": "请求依次发给 `m1`、`m2`；回答带各自的 `usage`；Store 里没有任何会话，也没多任何文件"},
+     "when": "`one_shot` 一次 `model=None`，一次 `Some(\"m2\")`。另起独立组 AUD11，分别由会话钩子、工具和独立的一次性调用同文并发发问，一笔取消重试",
+     "then": "请求依次发给 `m1`、`m2`；回答带各自的 `usage`；Store 里没有任何会话，也没多任何文件。AUD11：会话来源和独立调用号分明，重试有新序，不继承被取消者，默认请求字节不动"},
     {"name": "one_shot_no_model", "kind": "err", "rule": ["B-50"],
      "given": "①`default_model` 是 `None`，请求也不写 ②写 `model = \"zz\"`",
      "when": "各调一次",
@@ -698,7 +698,7 @@
     "write": [
      {"file": "crates/agent-runtime/src/oneshot.rs", "what": "`run`（拼请求、发一次、收完）和 `read_json`（原样 → 第一个围栏 → 第一个 `{` 到最后一个 `}`），约 110 行"}],
     "steps": [
-     {"do": "`oneshot.rs` 的 `run`：查条目、查厂商、拼 `ModelRequest`、发一次，不碰 Store；`Runtime::one_shot` 转给它。没选模型、名字查不到各报那一句，不发请求", "green": ["one_shot_picks_the_model", "one_shot_no_model", "new_request_fields_reach_provider"]},
+     {"do": "`oneshot.rs` 的 `run`：查条目、查厂商、拼 `ModelRequest`、发一次，不碰 Store；`Runtime::one_shot` 转给它。没选模型、名字查不到各报那一句，不发请求。AUD11 先红，在 `oneshot.rs` 和工具、钩子模型调用入口沿用受信来源，无所属会话保留独立调用键", "green": ["one_shot_picks_the_model", "one_shot_no_model", "new_request_fields_reach_provider"]},
      {"do": "`read_json`：依次试三种读法，头一个读得通的就是；都不行给 `None`，`text` 总是原文。`format` 没写就不读", "green": ["one_shot_reads_fenced_json", "one_shot_bad_json_is_not_error"]},
      {"do": "`links.rs` 实现 `ask`，走同一个 `run`；`exec.rs` 给工具的那份把用量加进工具自己的格子，`hook_ctx` 给的那份每次寄一条 `Custom{runtime, usage}`，出错但报了用量也寄", "green": ["tool_model_usage_in_result", "hook_model_usage_custom", "cancel_stops_ask_and_call"]},
      {"do": "图片：`OneShot.images` 有的原样带上，`ask` 里缺的再从会话读；`load_images` 改成“表里有任何一个条目能看图就读”", "green": ["one_shot_carries_images", "image_follows_actual_model"]},

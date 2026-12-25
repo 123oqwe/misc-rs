@@ -121,6 +121,30 @@ new_worktree
 printf '%s\n' '/* set_var is forbidden in crates/ */' >>"$wt/crates/agent-std/src/env/local.rs"
 check set_var_in_block_comment_ok 0 "check_rails: all checks passed"
 
+# 扫描设计期路径时，正常无命中、真实命中、诊断与读错分开核。
+new_worktree
+printf '%s%s\n' _wo rk >>"$wt/docs/05-runbook.md"
+check design_path 1 "violation [no-design-paths]"
+mkdir "$tmp/scanbin" || exit 2
+real_grep=$(command -v grep) || exit 2
+export real_grep
+cat >"$tmp/scanbin/grep" <<'END'
+#!/bin/sh
+case "$*" in
+  *']work'*) echo scan-unreadable >&2; exit "$scan_code" ;;
+esac
+exec "$real_grep" "$@"
+END
+chmod +x "$tmp/scanbin/grep" || exit 2
+scan_saved_path=$PATH
+for scan_code in 0 1 2; do
+  export scan_code
+  new_worktree
+  PATH="$tmp/scanbin:$scan_saved_path"
+  check "design_scan_$scan_code" 2 "scan-unreadable"
+  PATH=$scan_saved_path
+done
+
 # 11. 干净副本全过。
 new_worktree
 check clean_copy_passes 0 "check_rails: all checks passed"

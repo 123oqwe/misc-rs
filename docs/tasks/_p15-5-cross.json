@@ -338,7 +338,7 @@
    "os": ["linux", "macos", "windows"],
    "cases": [
     {"name": "ten_minute_soak_knows_how_each_job_should_end", "kind": "ok", "os": ["linux"],
-     "given": "〔场景，真的：runner、ledger、gateway〕装好的程序，`tools/soak/plan.toml` 缩成 10 分钟，六个部门一共 24 件：18 件该做成，其中 4 件带成品；3 件该停在等批准；3 件剧本写明做不成。第 6 分钟撤掉一个部门的一条授权。使坏一处：有一件的假模型在第 8 分钟把第 2 分钟交过的旧成品又交一遍。",
+     "given": "〔场景，真的：runner、ledger、gateway〕装好的程序，`tools/soak/plan.toml` 缩成 10 分钟，六个部门一共 24 件：18 件该做成，其中 4 件带成品；3 件该停在等批准；3 件剧本写明做不成。第 6 分钟撤掉一个部门的一条授权。使坏一处：有一件的假模型在第 8 分钟把第 2 分钟交过的旧成品又交一遍。预先核实错投旧件与目标新件哈希不同，两个都能正常打开，保留逐件预期值。",
      "when": "1) `python3 -I tools/soak/run.py go --minutes 10 --plan <缩成 10 分钟的那份> --out <目录>`，真等 2) `python3 -I tools/soak/run.py judge --minutes 10 <目录>` 3) `python3 -I evals/record.py report <目录>` 4) `python3 -I tools/slo.py page <目录>`；`slo.py check --gate A <目录>`",
      "then": "1) `books.jsonl` 里 24 行 `expect`、4 行 `opened`；`run.jsonl` 里有一行 `revoke`，那以后那个部门每秒试一次，直到被拒\n2) 23 件逐个对得上；交旧成品那件被点名，写出两个哈希，判不过\n3) `revoke to refusal` 有数，不是 `unknown`；`opened: 4/4`：四份都打得开；交的是不是该交的那一份，由第 2 步说，两样分开判\n4) 每行都有真的分母，写着 `too few: 24 of 300`；没有一行写成过，退出码 1\n不许：编号有着落、花费也对，就不看交的是不是那一份；十分钟的数冒充够了。\n核账十二条都是 0"},
     {"name": "gate_b_stops_on_late_missing_or_moved_numbers", "kind": "ok",
@@ -373,6 +373,6 @@
      {"do": "用 `gate_dir` 造 A 门的三份：四组有数、四组没跑、额度不一样；跑 `four_ways.py notes <目录> --check <说明>` 和 `slo.py check --gate A`，再从说明里删掉那一句跑一遍，看只有删掉的那份退出码 1、别的都不挡门", "green": ["gate_a_names_what_was_never_compared"]},
      {"do": "`browser` 写 `skip` 的那套配三份发布说明，看三处说的一不一样：`slo.py` 的表、发布说明、`build.py` 在仓库的抄本里出的 `SUPPORT.md`。抄本里把 `skip` 那行删掉再判一次，写 `delivered browser: no data`", "green": ["skipped_kind_is_said_in_all_three_places"]},
      {"do": "八条故障从 `evals/faults.jsonl` 按编号写死在测试里，两条强杀、两条断电点，盘满、断网、接口坏、撤权各一条；`inject.py run --only … --jobs 1`、`--jobs 4` 各跑一遍，按编号比两份的打中、恢复、`order` 的种类，再看各主目录的写盘错误、转发口断过几次、进程和挂载剩几个。用 `--time busy`，小盘关预防阈值。四家同跑、写盘和逐项结局都需见证，两轮查锁和监听端口。", "green": ["four_homes_break_things_side_by_side"]},
-     {"do": "现写一份 24 件的小计划（18 件做成、3 件等批准、3 件做不成，一件第 8 分钟交旧成品），`run.py go --minutes 10` 真跑，第 6 分钟撤授权；`judge` 要点名那一件、写两个哈希，别的 23 件逐个对上；再出两张表，看都写着次数不够", "green": ["ten_minute_soak_knows_how_each_job_should_end"]}],
+     {"do": "现写一份 24 件的小计划（18 件做成、3 件等批准、3 件做不成，一件第 8 分钟交旧成品），`run.py go --minutes 10` 真跑，第 6 分钟撤授权；`judge` 要点名那一件、写两个哈希，别的 23 件逐个对上；再出两张表，看都写着次数不够。哈希不同且均可打开才算有效错投。", "green": ["ten_minute_soak_knows_how_each_job_should_end"]}],
     "red": "`gate_b_stops_on_late_missing_or_moved_numbers` 先红：骨架里正文是 `not built yet: P15-X53`；换上以后红在 `record.py` 还没有 `report`。每条写完，照登记里的 `why` 造一份坏证据，它也得红。"}}
  ]}

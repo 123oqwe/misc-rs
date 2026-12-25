@@ -117,15 +117,25 @@ fi
 report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, cfg(target_family, std::os::) only in files named os.rs or os_*.rs" "$tmp/hits"
 
 # 7. 仓库文件不引用裁决编号，也不引用设计期的工作目录（下面两个模式故意写成不会命中本文件自己的样子）。
-grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '裁决[[:space:]：:]*N-[0-9]' . >"$tmp/hits"
+scan_ruling_refs() {
+    # grep 1 只代表没有命中。扫描失败或诊断必须中止，管道末端不能盖掉上游错误。
+    scan_rc=0
+    grep "$@" 2>"$tmp/scan.err" || scan_rc=$?
+    if [ "$scan_rc" -gt 1 ] || [ -s "$tmp/scan.err" ]; then
+        cat "$tmp/scan.err" >&2
+        return 2
+    fi
+    return 0
+}
+scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '裁决[[:space:]：:]*N-[0-9]' . >"$tmp/hits" || exit 2
 # 保留旧目录的裸号门。仅隔离 1.5 的规则语料与 X42 唯一的规则示例。
-grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . |
-  grep -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' >>"$tmp/hits"
+scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . >"$tmp/bare" || exit 2
+scan_ruling_refs -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' "$tmp/bare" >>"$tmp/hits" || exit 2
 report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
-grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits"
+scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits" || exit 2
 report no-design-paths "repository files do not point into the design-time working directory" "$tmp/hits"
 
 # 8. 冻结文件里没有 todo!()、unimplemented!()（docs/tasks/frozen.json 在的时候才查，也就是从 P0-G05 起）。

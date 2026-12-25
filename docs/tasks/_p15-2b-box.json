@@ -66,8 +66,8 @@
      "then": "杀得掉的：3 秒内返回，那边一个进程不剩，机器没有关；杀不掉、有 `close` 的：5 秒内返回，`close` 跑了一次，下一条命令重新 `open`，输出里有一行说重开过；没有 `close` 的：结果照给，`notes` 正好一项 `leak`"},
     {"name": "machine_left_by_a_killed_host_is_closed", "kind": "crash", "rule": ["E-224", "E-101"],
      "given": "小宿主程序。断点四处：写了 `.env.json` 还没 `open`；`open` 答了还没补 `id`；命令正在跑；`close` 做完还没删记录。另一份：`environments/` 里的文件后来删了",
-     "when": "每处强杀宿主；新的宿主起第一条命令，等它的清理做完；再清理一次；看 `openagent doctor`",
-     "then": "①③④以后：开过的机器都关了（④ 里多关一次不报错），那边一个进程不剩，记录没了 ②和文件没了的：`doctor` 有一行 `devbox may still be running oa-<实例>-1; close it there`，记录留着，假时钟走 7 天才删；`close` 要的钥匙取得到，不在记录文件里"},
+     "when": "每处强杀宿主；新的宿主起第一条命令，等它的清理做完；再清理一次；看 `openagent doctor`。另起一份旧组号及机器名被重用，过 8 天再重启清理，随后核清原实例",
+     "then": "①③④以后：开过的机器都关了（④ 里多关一次不报错），那边一个进程不剩，记录没了 ②和文件没了的：`doctor` 有一行 `devbox may still be running oa-<实例>-1; close it there`，记录留着，假时钟走 7 天才删提示文件；`close` 要的钥匙取得到，不在记录文件里。重用组对新实例发信号和关闭各零次，未核清的独立登记和告警跨重启仍在，旧实例失去写能力且运行器持久接收后才清登记"},
     {"name": "background_process_runs_there", "kind": "ok", "rule": ["E-222", "E-224"],
      "given": "前缀 `joined.sh`；一个每秒打一行的脚本，读到 `stop` 就退出",
      "when": "`start`；`Read`；`Write \"stop\\n\"`；再起一个，`Stop`；`jobs()`",
@@ -118,7 +118,7 @@
     "change": [
      {"file": "crates/agent-std/src/env/far.rs", "at": "+argv、header、ended", "to": "加三样：两种接法、头里写什么、从标准错误末行认退出码；容器用着的三段一个字不改"},
      {"file": "crates/agent-std/src/env/probe.rs", "at": "probe_on", "to": "`BoxConfig.files` 里的一起探：没写 `open` 的真跑一次 `true`，写了的只看程序在不在，`note` 写明没试"},
-     {"file": "crates/agent-std/src/env/cleanup.rs", "at": "sweep", "to": "认 `.env.json`：先按进程组杀、再跑 `close`，最多等 10 秒；没编号的、文件没了的留着给 `doctor` 说，7 天后删"},
+     {"file": "crates/agent-std/src/env/cleanup.rs", "at": "sweep", "to": "认 `.env.json`：按 E-102 各自核对并固定原目标才按组杀、跑 `close`，最多等 10 秒；没编号的、文件没了的留着给 `doctor` 说，7 天后只删提示文件"},
      {"file": "crates/agent-std/src/setup/build.rs", "at": "build", "to": "读好的每一份登记一个工厂；包带的看你点没点头，没点头的不登记；短名字撞了要写全名"},
      {"file": "crates/agent-std/src/setup/packs/check.rs", "at": "check", "to": "`environments/` 用同一个 `read` 查；三条命令列进 `runs`；多一样本事 `env:<名>`"}],
     "write": [
@@ -130,8 +130,8 @@
      {"do": "`read` 只认写死的键，一份坏了只坏它自己，选中时报第几行、哪里不对；`build.rs` 登记工厂；`check.rs` 查包里的那几份。项目目录里的从来不看", "green": ["broken_file_only_breaks_itself", "project_environments_are_not_read", "pack_environment_runs_in_its_own_room"]},
      {"do": "做不到的在造的时候就报（Windows 上办法照 E-19 换）；`caps`、`note` 照文件写。半路收紧：关得了网的先关再开，关不了的以后每条都拦", "green": ["environment_never_loosens_quietly", "says_what_it_really_does"]},
      {"do": "头一次在根目录建一个空的 `.oa-<随机数>`，那边看得到才往下走，马上删；名字先记进 `.env.json`。Windows 上送过去的路径都先过 `inside`（`C:\\a` → `/c/a`）。读写文件都在本机做，边界和容器那份一样", "green": ["wrong_folder_is_refused_at_once", "windows_folder_is_sent_the_container_way", "file_tools_see_the_same_border"]},
-     {"do": "叫停：另送一条按组杀，3 秒还在就 `close`，下一条命令重开并说一声；没写 `close` 的结果照给，记一项 `leak`。后台进程走同一张表，随机数那两行不给人看", "green": ["stop_kills_the_whole_group_there", "background_process_runs_there"]},
-     {"do": "先写 `.env.json` 再开、关好了才删；`cleanup.rs` 的清理照它收别人留下的机器，收不了的让 `doctor` 说；`probe.rs` 只试便宜的", "green": ["machine_left_by_a_killed_host_is_closed", "doctor_tries_only_what_is_cheap"]},
+     {"do": "叫停：按 E-102 分别固定原目标，另送一条按组杀，3 秒还在就 `close`，下一条命令重开并说一声；没写 `close` 的结果照给，记一项 `leak`。后台进程走同一张表，随机数那两行不给人看", "green": ["stop_kills_the_whole_group_there", "background_process_runs_there"]},
+     {"do": "先按 E-105 存独立登记，先写 `.env.json` 再开、关好了才删；先验错认重用编号和七天误清未决两种错；`cleanup.rs` 的清理照它收别人留下的机器，收不了的让 `doctor` 说；`probe.rs` 只试便宜的", "green": ["machine_left_by_a_killed_host_is_closed", "doctor_tries_only_what_is_cheap"]},
      {"do": "最后拿 `file.rs` 做出来的两种环境过一遍 `run_env_suite`，再对着真 `docker exec` 跑一遍", "green": ["file_env_passes_the_env_suite", "os_docker_exec_prefix_works"]}],
     "red": "`both_ways_to_join_a_command` 先红：骨架的 `FileEnv::open` 只答 `Err`，一条命令都跑不了。"}}
  ]}

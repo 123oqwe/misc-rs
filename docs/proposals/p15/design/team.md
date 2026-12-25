@@ -170,7 +170,7 @@ enum AgentCmd { Add { agents: Vec<PostDef> }, Get { name: String }, List { all: 
 ```
 
 - A-8 每次叫人建一个**子任务**：一个 `main` 步骤，`out` 写在步骤上，`budget_usd`、`minutes` 进 `NewRun.limits`，标题取 `task` 第一行前 60 个字。谁叫的、凭什么，写进 `task::Origin`（`runner.md` 第 4 节），由 `agent/call.rs` 自己填，不走 R-150 那一比（这里是收窄照开，A-12）：任务会话叫的写 `parent = (本任务, 本步)`，`hops` 跟父任务；对话叫的写 `chat_session`；`cause` 是 `Agent`；`priority` 照 A-34，`owner` 照 A-71，`bound` 照 A-27，`labels` 从叫它的会话带下来（材料标记是 `mark:`，R-128）。`chat = true` 的照 A-81 多带一份对话。
-- A-9 去重编号是 `call:<会话>:<调用编号>`，重发多少遍都是同一个子任务。`Call` 走 `slow`：先用快照合配置，再一个事务里查和建：`task::create(tx, new, from: Origin) -> Result<RunId, ApplyError>`。
+- A-9 任务内调用由 `call.rs` 核派发会话与父尝试，在建子事务按 R-32 留派发来源。去重编号是 `call:<会话>:<调用编号>`，重发多少遍都是同一个子任务。`Call` 走 `slow`：先用快照合配置，再一个事务里查和建：`task::create(tx, new, from: Origin) -> Result<RunId, ApplyError>`。
 - A-81 `chat = true`：把叫它的会话到现在为止的内容导出成一个文件给它。先用 `sessions::export` 写到临时文件 `work/.chat/<A-9 那个编号的 sha256 前 16 位>.jsonl`（密钥照 `session export` 遮盖），建好任务、**提交以后**改名成 `work/<子任务>/in/chat.jsonl`（事务里不碰文件，A-83）；提交和改名放在一个单独起的小任务里，叫它的连接断了也做完。没提交成就删，重发会再导。`agent::tidy(core)`：断电断在提交和改名中间的，补上改名（开机时排在派活前面）；删掉库里查不到任务的、叫它的会话已经删了的那几份，和对不上任务、又过了 10 分钟的临时文件。开机（R-85 ⑥）、`session delete` 之后各调一次，再调一遍没事。它的开场话里，任务那段话的第一句是 `The conversation so far is in <路径>; read what you need.`。标签照带（A-27），权限该怎么收窄还怎么收窄。和 `id` 同写就换上新的一份，这句话写在追问前面。导不出来不建：`cannot export this conversation: <原因>`。理由：有时把前因后果重说一遍又长又漏。
 - A-10 依次查，第一条不过就回 `Error`，不建：
   1. `task must not be empty`；`id` 和 `role`、`to` 同写：`id continues an existing agent; leave out role and to`。
@@ -180,7 +180,7 @@ enum AgentCmd { Add { agents: Vec<PostDef> }, Get { name: String }, List { all: 
 - A-11 没写 `role` 就是 `general`。没写的照约定 10.2 往上找；父会话现在用的（`Me.who`，Gateway 里的取它的会话计划）当作子任务“任务写的”那一层，排在角色后面、各种默认前面：你在对话里换了模型，它叫的帮手也跟着换。那个模型不是点名来的就不带，照常挑（`route.md` M-12）。叫岗位时都不带，照它自己开工那样找。叫岗位时不许写 `role`（`to names a long-lived agent; leave out role`），别的只能写得比岗位更窄。
 - A-12 被收窄的照开，返回里写明：`note: narrowed to your own permissions: tools without bash`，几句用 `; ` 隔开。子 agent 的开头也写：`You do not have: bash. If the task needs it, finish with status blocked and say so.`
 - A-13 一个会话同时没做完的子 agent 最多 20 个，第 21 个：`blocked: start another sub-agent | rule: [run] children = 20 (config.toml) | to allow: wait for one, cancel one, or raise it`。真在跑几个由 R-42 管。
-- A-14 `wait=true`：订阅 `run:<子任务>`，结束或卡住（A-21）就取成品文字返回。每 30 秒报一次进展：在跑、排队、等你批准。等多久都行，不占名额（R-44）。岗位暂停着就不等，按放后台返回。 RT-B 遇到重资源循环等待按 R-130 让位或返回明确阻塞，子任务不重开。
+- A-14 `wait=true`：订阅 `run:<子任务>`，结束或卡住（A-21）就取成品文字返回。每 30 秒报一次进展：在跑、排队、等你批准。等多久都行，不占名额（R-44）。岗位暂停着就不等，按放后台返回。 RT-B 遇到重资源循环等待按 R-130 让位或返回明确阻塞，子任务不重开。 RT-B 异父占用也按 R-49、R-122 检查。即使尚未启动子、只有排队状态，确认互等也返回阻塞和可执行的恢复步骤，不能永等 A-21 的子通知。
 - A-15 你又说话了 → 马上返回 `still running: r12… "check prices". Its result will arrive as a message.`，你的话立刻送到。做法：等着的调用登记在 `Waits` 里，B、R 往会话送话以前先调 `Waits::release(session)`。
 - A-16 对话里按 Ctrl-C → 正在等的子任务一起取消，最多等 10 秒，返回 `canceled; continue it with id="r12…"`；放后台的不受影响。终端被直接关掉不算取消，结果存着等你回来。任务会话被叫停（暂停、停机、换做法）时，R 先调 `Waits::release`，工具马上返回，**子任务不动**；那次尝试真结束了才照 A-37 取消。
 - A-17 `-p` 里 `wait=false` 也当成等：跑完就退出了。工具怎么知道：对话进程开会话时交给它一个 `trait Host { fn me(&self) -> Me; fn one_shot(&self) -> bool }`（在 `tools/agent.rs`），`me` 每次叫的时候现取；对话里换过模型、`-p`，都从这里看。Gateway 不给，就是没有 `Me`、不是 `-p`。
@@ -281,7 +281,7 @@ fn wider(new: &Bound, old: &Bound, names: &[String]) -> Vec<String>;  // new 多
 - A-30 你在父会话里答过“这个会话以后都行”的，临时子 agent 也算，不再问；岗位不算：交给岗位的任务，`root:` 标签从它自己的会话算起，`drive/admit.rs` 往上找最上层会话时到这里就停。
 - A-31 交给岗位：用岗位自己的 `Bound`，不和父取交集，材料标记照带。它要你批的，`asked by writer, for r12… (started by rivals-lead)` 这行由 L 的待办正文带上。
 - A-32 外部 agent 不一定认我们的工具单（`claude` 认，`connect.md` C-150）。能不能接这个活、拦的时候怎么说，只照 `connect.md` C-56 的 `fit(caps, dir, job, rules)`，由 P15-C11 接进 `agent/call.rs`；这里的 `narrow` 不看 `executor`。
-- A-33 钱沿 `parent_run` 记到父任务（L-1），`budget_usd` 只是多一道顶；交给岗位的再记到岗位和团队（`Origin.owner` 就是它）。对话里照 L-22：做完补报一次总花费，`--max-cost` 剩多少就写成子任务的上限。父任务到点取消，下面跟着取消。 RT-A 直接对话剩额只用于设顶，按 L-22 首次委派建立共享约束，父下一付和子并发都要先占份额。按原会话和调用号回放已建子，不能因额度换版重开或退到新份。
+- A-33 钱沿 `parent_run` 记到父任务（L-1），`budget_usd` 只是多一道顶；交给岗位的再记到岗位和团队（`Origin.owner` 就是它）。对话里照 L-22：做完补报一次总花费，`--max-cost` 剩多少就写成子任务的上限。父任务到点取消，下面跟着取消。 RT-A 直接对话剩额只用于设顶，按 L-22 首次委派建立共享约束，父下一付和子并发都要先占份额。按原会话和调用号回放已建子，不能因额度换版重开或退到新份。 RT-A 按 L-22 把 A-9 原调用号和额度版本持久绑定到子，已建未派重启不退。带上限的父和后代每次出站先由同一账本原子预留，不能只读余额，断线不能另走未限额路径。
 - A-34 优先级写进 `Origin.priority`：对话里等着的子任务是 0，放后台的是 1（默认上限照 L-27；命令行的 `agent call` 打印编号就回，也算放后台）；任务里叫的跟父任务。
 - A-35 子任务的“换做法”次数是 0（R-143 的 `create` 置）：做不成马上告诉父会话，由它定。
 - A-36 会写的子 agent：父会话在等、而且只有它一个在写 → 直接在同一个目录里写；放后台的、同时有几个会写的 → `copy = true`，各拿副本，做完合回来。

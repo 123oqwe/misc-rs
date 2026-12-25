@@ -269,7 +269,7 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 
 **怎么做**
 
-- M-39 内核的 `FailClass` 不能加新值，分不清的写在错误文字末尾：` [quota until 2026-12-22T14:05:00Z]`、` [billing]`、` [missing_cap]`、` [bad_output]`。`provider/told.rs` 管写和读，只认最后一个方括号里的这四个词。错误文字会进日志，重启后照样读得出。
+- M-39 内核的 `FailClass` 不能加新值，分不清的写在错误文字末尾：` [quota until 2026-12-22T14:05:00Z]`、` [billing]`、` [missing_cap]`、` [bad_output]`。`provider/told.rs` 管写和读，只认最后一个方括号里的这四个词。错误文字会进日志，重启后照样读得出。 AUD11（仅测试）M03 在 `provider/http.rs` 两条实际发送路径按《04》7.2 取号，不从错误或响应倒推发送者。
 
 ```rust
 enum Mark { Quota { until_ms: u64 }, Billing, MissingCap, BadOutput }
@@ -542,7 +542,7 @@ struct Fix { ops: Option<Vec<Op>> /* 空：NewWay 是没办法，Replan 是不�
   - 名单由 `agent::roster(core, app, from: &Origin, text)`（`team.md` A-87）给，`text` 是任务的目标；`plan` 从 `WayFacts.roster` 拿，`replan` 照任务的来历再取一次。只列交任务的人用得了的（R-150）：不然图画好了，开工才说不行。
   - 理由：不告诉它，你建好的采购团队一个人都用不上，全是临时工；它瞎写名字，退回一次再错，就变成一个人干。
 - M-164 **有新情况时怎么改图**（`runner.md` R-164）。`replan` 的 `why` 是 `Replan` 时，另给它看 `flow::news(state)` 的每一条（哪一步、什么话）和现在的图，叫它：只加该加的、只换变了的，`Leave every finished step the news does not touch exactly as it is; to change a few items of a list step, set its list again and keep the other items word for word.`。答 `{decision: "change" | "keep", why, ops}`；`keep` 回 `Ok(None)`。补丁一样先过 `flow::check` 和 `decide` 空跑，有毛病退回一次，再不行回 `Err(Bad)`：图不改，任务照跑。M-86 那条“必须动没成的那步”只管 `NewWay`。
-- M-156 RT-C 要独立审查时（M-29），逐件追踪所有最终交付，含并行叶子、交付汇合前的独立成果和单步兜底。对每件的当前版本，必须有独立会话执行的必需 review，作用于该件且任一可达交付路径均须经过它，失败或未知必须挡住。可选、仅报告、可跳过、旧版、只审草稿都不算。对缺项**程序自己补**，已有合格的内嵌或后置 check 不重复，不能安全补则不交付。它由另一个会话执行（`verify.md` V-52），没过，任务就不算做完。本人照 V-76 覆盖步骤结论仍留审计，但 pass、note_only 和 release{Done} 不充票。最终交付前按件复验独立通过票的版本，F-47 换版即失效，未补齐不交付。非必审件保留本人放行。理由：退回重出多花一次钱，出来的还是这一条。
+- M-156 RT-C 要独立审查时（M-29），逐件追踪所有最终交付，含并行叶子、交付汇合前的独立成果和单步兜底。对每件的当前版本，必须有独立会话执行的必需 review，作用于该件且任一可达交付路径均须经过它，失败或未知必须挡住。可选、仅报告、可跳过、旧版、只审草稿都不算。对缺项**程序自己补**，已有合格的内嵌或后置 check 不重复，不能安全补则不交付。它由另一个会话执行（`verify.md` V-52），没过，任务就不算做完。本人照 V-76 覆盖步骤结论仍留审计，但 pass、note_only 和 release{Done} 不充票。最终交付前按件复验独立通过票的版本，F-47 换版即失效，未补齐不交付。非必审件保留本人放行。理由：退回重出多花一次钱，出来的还是这一条。 RT-C 对要求 V-18 的动作由宿主先冻结最终内容、目标、版本与步代，再验证逐件必经的同绑定票。仅计划或草稿通过不能授权动作。改图、恢复和执行前重验，撤票或任一变化只重审受影响项。 V-18 对 final 另行触发，手写 publish 也不能因未命中 M-29 免票。
 - M-86 先用 `flow::check` 和 `decide` 空跑一遍；有毛病退回一次。`NewWay` 的补丁必须真的动了没成的那步或它的上游，不然退回：`nothing changed for step '<x>'`。**那步原来必需的检查，一条都不许少**：由它自己带着，或者由换掉它的新步骤里最后一步带着（有几个最后一步的，一个带着就行），`use`、参数都一样，还是必需的。少了退回：`step '<x>' must keep its check '<id>'`；提示词里先说明这一条。一共只退回一次，再不行 → `Ok(None)`，R 去问你。理由：检查过不了，把检查删掉就过了，等于没验；检查真写错了，由你定。模型没调成的回 `Err`，**不当成没办法**：R 照 R-152 等它好再来。
 - M-87 规划方加不了权限、预算，解不了总停（R-37 本来就拦），缺这些就 `give_up` 并写明缺什么。补丁给没成的那步加了 `who.tools`、`who.preset`、`limits` 的，照 M-86 退回，话是 `step '<x>' cannot get more permission or budget; give up and say what is missing`。
 
@@ -612,7 +612,7 @@ struct Fix { ops: Option<Vec<Op>> /* 空：NewWay 是没办法，Replan 是不�
 
 - M-98 顺序固定：①按权限滤掉提的人看不到的，再对每一份调 `labels::fits`（M-25），`pick` 选的模型不能收的也滤掉；②去重（同一个内容哈希只留一份）；③排序：直接依赖 > 你给的 > 项目 > 记忆 > 同类任务，同类里先相关再新；④核证据：文件哈希变了标 `changed since`，没了就去掉；交任务时给的文件（`files`）现在解开链接不是当时存的那个真实路径，也去掉，列进 `left_out`（`runner.md` R-213）；⑤按上限裁。`Similar work` 放什么：同一个项目、同一种用途（`record::kind`），最近做成的 3 个任务（隐私对话派出来的不算，`memory.md` N-115），一行一个：`r12… weekly report — read 4 files in parallel, 3 min, $0.12, delivered report.md`；细节它自己 `task get`，不带对话内容，一个都没有就没有这一段。`Found for this step`：执行器是外部 agent（Claude Code、Codex、ACP）的，拿这一步的说明调一次 `find::for_step`，最多 5 条、1500 token；级别照 ① 滤，少给了几条写明；没有命中、搜超时、出错，就没有这一段，不挡开工。理由：它们用不了我们的 `lookup` 开场就去查，先给好才算“每个 agent 都能查”。
 - M-154 `Before` 里要告诉新的一次尝试，上一次已经往外做过什么：在 `attempts` 里查同一步上一次的会话和工作目录，调 `save::outside_of(act, root, session)`（`act.md` P-108，最多 10 条），用 `; ` 接成一句：`The earlier try already ran these outside commands: …. Check before doing them again.`。空的不写。只告诉，不拦。理由：命令行大多不进外部动作账本，新会话很可能再推、再发一遍。
-- M-99 上限是 3.3 节的数和窗口两成里小的。裁掉的进 `left_out`，末尾写 `Not included: 3 notes, 1 file. Ask for them with \`read\` or \`lookup\`.`。不能裁的自己就超了：原话存成文件，放开头 2000 token 加路径。
+- M-99 上限是 3.3 节的数和窗口两成里小的。裁掉的进 `left_out`，末尾写 `Not included: 3 notes, 1 file. Ask for them with \`read\` or \`lookup\`.`。不能裁的自己就超了：原话存成文件，放开头 2000 token 加路径。 材料包记忆召回照 K-4 传递总截止，超时保住 Must 和 Inputs。
 - M-100 子任务不带父会话的历史，只带这一份。`agent` 工具带 `chat = true` 时（`team.md` A-8），导出的那个文件在 `Inputs` 里列一行名字、大小、路径，多小都不把内容直接放进开头，要看的自己 `read`。技能只给名字。
 - M-101 接着旧会话做之前核 `parts`：授权收回了、材料删了 → 不接旧会话，带新材料包开新的。开工时 `Brief.parts` 记进 `attempts.plan` 的 `parts`；`drive/admit.rs` 见到 `same` 的 `Start`，照现在再拼一份，问 `brief::stale(had: &[Part], now: &Brief) -> bool`：按来源、编号和版本逐项核对。旧材料不在新 `parts` 里，只有因 M-99 裁剪且仍通过 M-98 的 `left_out` 项才算仍可用。`admit.rs` 对落在 `left_out` 里的旧材料复查授权、标签、删除状态和文件真实路径，失效或无法确认就换会话。单纯超出窗口不换会话。 RT-E 与 M-31 明确交接项一起核版本，不能把另一个同名项目或同名新版当作原材料。
 
