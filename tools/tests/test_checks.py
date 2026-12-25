@@ -1,4 +1,4 @@
-"""检查脚本的自测：tools/check_tdd.py、tools/check_paths.py、tools/card_id.sh。
+"""检查脚本的自测：tools/check_tdd.py、tools/check_paths.py、tools/card_id.sh、tools/check_elision.py。
 
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
@@ -261,6 +261,116 @@ class ChecksTest(unittest.TestCase):
             )
             r = run(skipped)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+
+    def elision(self, root):
+        return subprocess.run(
+            [sys.executable, "-I", str(TOOLS / "check_elision.py"), "--root", str(root)],
+            capture_output=True, text=True,
+        )
+
+    def test_elision_skips_proposals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/proposals/p15/a.md", "以后再说……\n")
+            r = self.elision(tmp)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("docs/proposals/p15/a.md", r.stdout)
+
+    def test_elision_still_checks_specs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/04-spec/a.md", "# a\n\n以后再说……\n缺附件时等待补件\n")
+            r = self.elision(tmp)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("docs/04-spec/a.md:3: 省略号", r.stdout)
+            self.assertNotIn("a.md:4", r.stdout)
+
+
+    def test_batch0_dispatch_uses_the_authoritative_card(self):
+        root = TOOLS.parent
+        path = root / "docs/proposals/p15/batch0-cards.json"
+        tasks = json.loads(path.read_text(encoding="utf-8"))["tasks"]
+        self.assertEqual({t["id"] for t in tasks}, {f"P1-X{n}" for n in range(42, 59)})
+        for task in tasks:
+            with self.subTest(task=task["id"]):
+                out = subprocess.run(
+                    [sys.executable, "-I", str(TOOLS / "plan.py"), "card", task["id"]],
+                    cwd=root, text=True, capture_output=True,
+                )
+                # 第一份与部分合入的树还没有第 2 份里的共同约定。
+                # 这两张在缺文档的树上必须暂停，只能在完整树上派发。
+                contract = "docs/proposals/p15/design/00-contract.md"
+                if task["id"] in {"P1-X47", "P1-X49"} and not (root / contract).is_file():
+                    self.assertEqual(out.returncode, 1)
+                    self.assertIn(contract, out.stdout)
+                    self.assertIn("暂停派发", out.stdout)
+                    self.assertNotIn("## 批 0 权威卡", out.stdout)
+                    continue
+                self.assertEqual(out.returncode, 0, out.stderr + out.stdout[:300])
+                self.assertIn("## 批 0 权威卡", out.stdout)
+                before, raw = out.stdout.split("## 批 0 权威卡", 1)
+                self.assertEqual(json.loads(raw), task)
+                self.assertNotIn("你只许改这些文件", before)
+                for key in ("owns", "edits", "tests"):
+                    for name in task[key]:
+                        self.assertIn("`" + name + "`", before)
+                self.assertIn("RESULT.json", before)
+
+    def test_batch0_bad_projection_never_grants_access(self):
+        import runpy
+        plan_module = runpy.run_path(str(TOOLS / "plan.py"))
+        plan = plan_module["Plan"](TOOLS.parent)
+        self.assertFalse(plan.errors, plan.errors[:2])
+        plan.cards["P1-X58"]["tier"] = "cheap"
+        text, errors = plan.render_card("P1-X58")
+        self.assertTrue(errors)
+        self.assertNotIn("## 批 0 权威卡", text)
+
+    def test_batch0_rejects_redirected_read_and_extra_projection_grants(self):
+        import runpy
+        plan = runpy.run_path(str(TOOLS / "plan.py"))["Plan"](TOOLS.parent)
+        self.assertFalse(plan.errors, plan.errors[:2])
+        card = "P1-X58"
+        original = plan.cards[card]
+        for field, value in (
+            ("read", [str(TOOLS.parent / r) for r in original["read"]]),
+            ("owns", ["tools/plan.py"]),
+            ("needs_real", ["tools/plan.py"]),
+            ("trunk", False),
+            ("reqs", ["P1-X43"]),
+        ):
+            with self.subTest(field=field):
+                plan.cards[card] = {**original, field: value}
+                text, errors = plan.render_card(card)
+                self.assertTrue(errors, f"{field} 被接受")
+                self.assertNotIn("## 批 0 权威卡", text)
+
+    def test_batch0_rejects_invalid_path_or_incomplete_rename_before_dispatch(self):
+        import runpy
+        import shutil
+        plan = runpy.run_path(str(TOOLS / "plan.py"))["Plan"](TOOLS.parent)
+        self.assertFalse(plan.errors, plan.errors[:2])
+        with tempfile.TemporaryDirectory() as tmp:
+            plan.root = pathlib.Path(tmp)
+            docs = plan.root / "docs/proposals/p15"
+            docs.mkdir(parents=True)
+            for filename in ("05-docs-change.md", "06-workflow.md"):
+                shutil.copyfile(TOOLS.parent / "docs/proposals/p15" / filename, docs / filename)
+            src = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
+            for defect in ("valid", "outside", "short", "registry"):
+                with self.subTest(defect=defect):
+                    data = json.loads(src.read_text(encoding="utf-8"))
+                    task = next(t for t in data["tasks"] if t["id"] == "P1-X44")
+                    pairs = task["how"]["rename_pairs"]
+                    if defect == "outside":
+                        task["edits"].append("../unrelated")
+                    if defect == "short":
+                        pairs.pop()
+                    if defect == "registry":
+                        pairs[0] = ["docs/tasks/_p15-scope.json", "docs/tasks/p15-scope.json"]
+                    (docs / src.name).write_text(json.dumps(data), encoding="utf-8")
+                    text, errors = plan.render_card(task["id"])
+                    self.assertEqual(bool(errors), defect != "valid", f"{defect} 的派发判断错误")
+                    self.assertEqual("## 批 0 权威卡" in text, defect == "valid")
 
 
 if __name__ == "__main__":

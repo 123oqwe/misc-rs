@@ -1,0 +1,316 @@
+"""从仓库根目录检查规划。只读待验树，补丁核验用临时 Git 索引，绝不推送。
+
+--check one                         仅第一份 PR，需要真实 origin/main 历史
+--check all --patches <目录>        合齐九份，需要真实 Git 历史
+--check offline --patches <目录>    解压副本静态预审，不能替代 one、all 和真实 CI
+
+送审和冻结前都给 all 传外部 nine-prs 目录。无外部清单不能证明文件没有增删。
+先与 owner 独立留存的 manifest.json SHA256 对照，不能信任待审 PR 自己给的清单。
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from graphlib import TopologicalSorter, CycleError
+
+D, T = Path('docs/proposals/p15'), Path('docs/tasks')
+BASE = 'e0562671a6d7af73dcbc477547bf53ee9fbbdb30'
+# 离线副本反打九份补丁重建出的底树。正式模式另从实际 Git 读取。
+BASE_TREE = '0fa1e221e5f87bc672d3ef1e2230c0343a9134c2'
+OLD_P2 = '4d21069abc62f3f070a625c0d209381d0f255db95b90b5e0750f43c34cade8ca'
+ONE = [
+    '00-overview.md', '00a-history.md', '01-architecture.md', '01a-extension-points.md', '02-scope.md',
+    '04-testing.md', '05-docs-change.md', '06-workflow.md', '06a-rehearse.md', '07-phase1-evidence.md',
+    '08-review-check.md', '09-does-it-hold.md', '11-build-or-reuse.md', 'owner-setup.md',
+    'review-2026-12-24.md', 'README.md', 'batch0-cards.json', 'bootstrap.py', 'check_cards.py',
+    'check_challenges.py', 'check_how.py', 'rehearse.py', 'prototype/00-readme.md', 'prototype/cli.md',
+    'prototype/phone.md', 'prototype/console.html',
+]
+TOOL_IDS = {f'P1-X{n}' for n in range(42, 59)}
+STAGES = ['0', '1', '2A', '2B', '3', '4', '5']
+bad = 0
+
+
+def say(name, wrong):
+    global bad
+    bad += bool(wrong)
+    print(('BAD ' if wrong else 'ok  ') + name + (f'：{wrong}' if wrong else ''))
+
+
+def load(p):
+    def unique(pairs):
+        d = dict(pairs)
+        if len(d) != len(pairs):
+            raise ValueError(f'{p} 存在重复的 JSON 键')
+        return d
+    return json.loads(p.read_text(encoding='utf-8'), object_pairs_hook=unique)
+
+
+def digest(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def run(*a):
+    r = subprocess.run([sys.executable, '-I', *a], capture_output=True, text=True)
+    return r.returncode, (r.stdout + r.stderr).strip().splitlines()
+
+
+def script(*a):
+    code, out = run(*a)
+    say(' '.join(a), '' if code == 0 else f'退出码 {code}，{" / ".join(out[-3:])}')
+
+
+def one(offline):
+    required = [D / f for f in ONE] + [Path('docs/03-adr/0025-p15-process.md'), Path('docs/01-product-prd.md')]
+    say('总文件都在', [str(p) for p in required if not p.is_file() or p.is_symlink() or not p.stat().st_size])
+    tools = load(D / 'batch0-cards.json')['tasks']
+    keyed = {c['id']: c for c in tools}
+    say('第 0 批 17 张工具卡', len(tools) != 17 or sorted(TOOL_IDS ^ keyed.keys()))
+    cross = [c for c in load(T / 'cross.json')['tasks'] if c['id'] in TOOL_IDS]
+    mismatches = []
+    for old in cross:
+        tid = old['id']
+        card = keyed[tid]
+        for k in ('title', 'size', 'tier', 'after', 'red_cmd', 'green_cmd'):
+            if old[k] != card[k]:
+                mismatches.append(f'{tid}.{k}')
+        projection = {'phase': 1, 'trunk': True, 'owns': [], 'needs_real': [], 'reqs': [],
+                      'tests': [p for p in card['tests'] if p.endswith('.rs')]}
+        for k, value in projection.items():
+            if type(old.get(k)) is not type(value) or old[k] != value:
+                mismatches.append(f'{tid}.{k}')
+        if [spec.partition('#')[2] for spec in old['read']] != card['read']:
+            mismatches.append(f'{tid}.read')
+        cases = [{k: x[k] for k in ('name', 'given', 'when', 'then')} for x in card['cases']]
+        if cases != old['cases']:
+            mismatches.append(f'{tid}.cases')
+    say('cross.json 投影与工具卡相符', len(cross) != 17 or sorted({c['id'] for c in cross} ^ TOOL_IDS) or mismatches)
+    pairs = keyed['P1-X44']['how']['rename_pairs']
+    say('X44 只登记 75 对任务文件', len(pairs) != 75 or len({a for a, b in pairs}) != 75 or
+        [a for a, b in pairs if not re.fullmatch(r'docs/tasks/_p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json', a)
+         or b != a.replace('/_p15-', '/p15-')])
+    old = T / '_p2-2026-12.json'
+    say('二期旧卡一个字节没动', '' if old.is_file() and digest(old) == OLD_P2 else '缺文件，或者改过')
+    if not offline:
+        code, out = run('tools/plan.py', 'next', '--from-git')
+        say('旧脚本不再派 P2- 或 P15-', f'退出码 {code}，{out[-3:]}' if code else
+            [s for s in out if 'P2-' in s or 'P15-' in s][:3])
+    # 除指定的说明行外，两份历史文档其余部分须保持原样。
+    for name, n, terms, sha in [
+            ('docs/02-architecture.md', 6, ['Phase 0–1', '02b', '为准'],
+             '243d03c163dd65bd71027dc8112d301a9bdaf10db165c12e0cb93451c09ac593'),
+            ('docs/03-tech-prd.md', 4, ['停止更新', '历史档案'],
+             '794b2a714b506288f937a40a588be268952ca1b4542ae72d62980bdf1c09476d')]:
+        lines = Path(name).read_bytes().splitlines(keepends=True)
+        note = b''.join(lines[2:n]).decode('utf-8')
+        say(name, [x for x in terms if x not in note] or
+            ('旧正文不同' if hashlib.sha256(b''.join(lines[:2] + lines[n:])).hexdigest() != sha else ''))
+    way = Path('docs/00-direction.md').read_text(encoding='utf-8')
+    phases = way.partition('## 2 ')[2].partition('## 3 ')[0]
+    say('方向文档改了口', '' if '| 1.5 ' in phases and '每个 PR 都要有一家审过：现在是 Cubic' in way
+        and not any(old in way for old in ('不做图形界面', '不做跨进程钩子', '只用它一个')) else '还是旧话')
+    say('AGENTS.md 写着第 0 批听谁的', '' if '`P1-X42` 到 `P1-X58`' in Path('AGENTS.md').read_text(encoding='utf-8') else '没写')
+    say('没有“这些不审”', '' if 'ignore' not in Path('cubic.yaml').read_text(encoding='utf-8') else 'cubic.yaml 里有 ignore')
+    return tools, pairs
+
+
+def mappings(cards, items):
+    old = load(D / 'old-ids.json')
+    checks = {f'GEN-{n:02d}.{i}' for n in range(1, 21) for i in range(1, 6)}
+    targets = {key: {x['id'] for x in items if key in x['sources']} for key in checks}
+    covered = {x['id']: {c['id'] for c in cards if x['id'] in c.get('covers', [])} for x in items}
+    for label, key, expected in [
+            ('旧120条', '旧编号', {f'{n:02d}' for n in range(1, 121)}),
+            ('旧规划的GEN01到10', '旧编号', {f'旧 GEN-{n:02d}' for n in range(1, 11)}),
+            ('100项要求', '编号', checks),
+            ('二期17张卡', '旧卡', {t['id'] for t in load(T / '_p2-2026-12.json')['tasks']}),
+            ('三期步骤', '旧步骤', set('P3-0 16 17 18 19 20 21 22a 22b 22c 23 P3-17'.split()))]:
+        rows = old[label]
+        offenders = []
+        for i, x in enumerate(rows, 1):
+            action = x['处置'].strip()
+            reason = (x.get('原因') or x.get('原因和照用什么') or '').strip()
+            required = not (action.startswith('推迟') or action == '留在三期')
+            links, refs = x['新卡'], x['条目']
+            source = x[key] if label == '100项要求' else x.get('对到的要求')
+            if (x[key] not in expected or not action or not reason or not isinstance(links, list)
+                    or not isinstance(refs, list) or len(set(refs)) != len(refs) or set(refs) - covered.keys()
+                    or (required and (not links or not refs))
+                    or (label in ('100项要求', '旧120条') and targets.get(source) != set(refs))
+                    or links != sorted({card for item in refs for card in covered[item]})):
+                offenders.append(f'{label} 第{i}行 {x[key]}')
+        say(f'old-ids.json {label} 处置、原因、条目、新卡', offenders or
+            ('数量不符或重复' if len(rows) != len(expected) or {x[key] for x in rows} != expected else ''))
+
+
+def everything(tools, pairs):
+    # 先核本地静态结构，再调用发卡工具。
+    want = load(T / '_p15-scope.json')
+    cards, files = list(tools), []
+    for f in sorted(T.glob('_p15-*.json')):
+        data = load(f)
+        if data.get('status') != 'proposed' or data.get('baseline') != BASE:
+            say(f.name, 'status 或 baseline 与规划基线不符')
+        if 'tasks' in data:
+            files.append([f.as_posix(), f.as_posix().replace('/_p15-', '/p15-')])
+            cards.extend(data['tasks'])
+            if not data['tasks'] or any(c['stage'] != data['stage'] for c in data['tasks']):
+                say(f.name, '没有任务或卡的批次不一致')
+    say('X44 改名清单与实际文件一致', '' if pairs == files else '名单或次序不符')
+    by_id = {c['id']: c for c in cards}
+    ids = set(by_id)
+    say('卡数和登记一样', '' if len(cards) == len(ids) == want['cards'] + 17 == 606 else
+        f'{len(cards)} 张，{len(ids)} 个 ID，登记新卡 {want["cards"]} 张')
+    counts = sum(len(c['cases']) for c in cards)
+    malformed = [c['id'] for c in cards if not c['cases'] or
+                 len(c['cases']) != len({x['name'] for x in c['cases']}) or
+                 any(not all(x.get(k) for k in ('name', 'given', 'when', 'then')) for x in c['cases'])]
+    say('9,772 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9772 else ''))
+    deps = {k: c['after'] for k, c in by_id.items()}
+    rank = {k: STAGES.index(c['stage']) for k, c in by_id.items()}
+    say('依赖存在且不晚于本批', [(k, a) for k, pre in deps.items() for a in pre if a not in ids or rank[a] > rank[k]][:5])
+    try:
+        TopologicalSorter(deps).prepare()
+    except CycleError as e:
+        say('卡依赖', e.args[1])
+    mappings(cards, want['items'])
+    b = load(D / 'blocks.json')
+    blocks = {x['id'] for x in b['blocks']} | {'dev'}
+    outer = b['outer']
+    say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
+    say('检查不重名', '' if len({o['name'] for o in outer}) == len(outer) else '有重名')
+    say('整体检查的归属、批次、by、给当得', [o.get('name') for o in outer if not
+        (o.get('name') and o.get('block') in blocks and o.get('by') and
+         all(c in ids and rank[c] <= STAGES.index(o['stage']) for c in [o.get('card'), *o['by']]) and
+         all(o.get(k) for k in ('given', 'when', 'then')))][:5])
+    say('每张卡有挑战', sorted(set(load(T / '_p15-challenges.json')['challenges']) ^ ids))
+
+
+def check_rendering(tools):
+    # 全量树必须能用真实入口生成每张卡。第一份不带共同约定，不提前验这条。
+    unrenderable = []
+    for task in tools:
+        code, lines = run('tools/plan.py', 'card', task['id'])
+        marker = '## 批 0 权威卡'
+        if code or lines.count(marker) != 1 or json.loads('\n'.join(lines[lines.index(marker) + 1:])) != task:
+            unrenderable.append(task['id'])
+    say('17 张权威卡都能交给写手', unrenderable)
+
+
+def check_bundle(directory):
+    """核外部清单，临时索引中反打到基线，再正打九份。绝不动用户索引。"""
+    directory = directory.resolve()
+    f = directory / 'manifest.json'
+    manifest = load(f)
+    print('manifest SHA256', digest(f))
+    say('清单版本和基线', manifest.get('schema') != 1 or manifest.get('base') != BASE)
+    paths = sorted(directory.glob('*.patch'))
+    expected = manifest['patches']
+    say('九份补丁', (len(paths) != 9 or [p.name[:2] for p in paths] != [f'{i}-' for i in range(1, 10)]
+                  or sorted(expected.keys() ^ {p.name for p in paths})))
+    for p in paths:
+        if p.is_symlink() or expected.get(p.name) != digest(p):
+            say(p.name, '补丁摘要不符')
+            continue
+        # 从另一仓库的子目录解压时，Git 会按当前路径过滤 numstat。用独立目录避免空统计。
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run(['git', 'apply', '--numstat', str(p)], cwd=tmp, capture_output=True,
+                                 text=True, check=True)
+        lines = sum(int(n) for row in out.stdout.splitlines() for n in row.split('\t', 2)[:2] if n.isdigit())
+        say(f'{p.name} {lines} 行', '' if 0 < lines < 20000 else '空补丁或达到两万行')
+    actual = {}
+    for root, dirs, files in os.walk('.'):
+        if root == '.':
+            dirs[:] = [d for d in dirs if d != '.git']
+            files[:] = [n for n in files if n != '.git']
+        for name in dirs + files:
+            p = Path(root) / name
+            if p.is_symlink() or not (p.is_file() or p.is_dir()):
+                raise ValueError(f'不允许特殊文件或链接 {p}')
+        for name in files:
+            p = Path(root) / name
+            actual[p.as_posix()] = {'mode': '100755' if p.stat().st_mode & 0o100 else '100644',
+                                    'sha256': digest(p)}
+    registered = manifest['files']
+    say('完整文件清单', sorted(registered.keys() ^ actual.keys())[:12])
+    say('文件字节与清单一致', sorted(k for k in actual.keys() & registered.keys()
+        if actual[k]['sha256'] != registered[k]['sha256'])[:12])
+    say('Git 文件模式（解压丢可执行位请用 unzip 重新解压）',
+        sorted(k for k in actual.keys() & registered.keys() if actual[k]['mode'] != registered[k]['mode'])[:12])
+    if bad:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        # 避免外部 GIT_INDEX_FILE 等意外把写入引向调用方的仓库。
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+        def git(*args):
+            return subprocess.run(['git', *args], cwd=tmp, env=env, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+        git('init', '-q')
+        git('--work-tree=' + str(Path.cwd()), '-c', 'core.filemode=true', 'add', '--force', '--', *sorted(actual))
+        tree = git('write-tree')
+        say('合成树 ' + tree, tree != manifest['tree'])
+        for p in reversed(paths):
+            git('apply', '--cached', '--whitespace=nowarn', '-R', str(p))
+        say('反打到基线树', git('write-tree') != BASE_TREE)
+        for p in paths:
+            git('apply', '--cached', '--whitespace=nowarn', str(p))
+        say('九份重放结果等于完整树', git('write-tree') != tree)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', choices=('one', 'all', 'offline'), required=True)
+    parser.add_argument('--patches', type=Path)
+    args = parser.parse_args()
+    offline = args.check == 'offline'
+    if args.check != 'one' and not args.patches:
+        parser.error(f'{args.check} 需要 --patches <nine-prs 目录>')
+    if args.check == 'one' and args.patches:
+        parser.error('one 只检查第一份，不能验九份清单')
+    if offline:
+        print('OFFLINE 静态预审，不查真实 origin/main、next、check_cards 和 CI，不能用于开工签字')
+    else:
+        r = subprocess.run(['git', 'rev-parse', '--verify', BASE + '^{tree}'], text=True, capture_output=True)
+        say('Git 基线树', '' if r.returncode == 0 and r.stdout.strip() == BASE_TREE else '请取完整 Git 历史并核基线')
+        shallow = subprocess.run(['git', 'rev-parse', '--is-shallow-repository'], text=True, capture_output=True)
+        say('完整历史', shallow.returncode != 0 or shallow.stdout.strip() != 'false')
+        tip = subprocess.run(['git', 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}'],
+                             text=True, capture_output=True).stdout.strip()
+        if args.check == 'one':
+            say('origin/main 是首份送审基线', tip != BASE)
+            say('首份不混入后续规划', sorted(str(p) for p in D.rglob('*')
+                                  if p.is_file() and p.relative_to(D).as_posix() not in ONE)
+                + [str(p) for p in T.glob('_p15-*.json')])
+        elif tip != BASE:
+            ancestor = subprocess.run(['git', 'merge-base', '--is-ancestor', BASE, tip], capture_output=True)
+            main_tree = subprocess.run(['git', 'rev-parse', '--verify', tip + '^{tree}'],
+                                       text=True, capture_output=True).stdout.strip()
+            say('origin/main 是基线或合齐的树', not tip or ancestor.returncode or
+                main_tree != load(args.patches / 'manifest.json')['tree'])
+    tools, pairs = one(offline)
+    if args.check != 'one':
+        everything(tools, pairs)
+        check_bundle(args.patches)
+        if not bad:
+            check_rendering(tools)
+        if not bad:
+            if not offline:
+                script(str(D / 'check_cards.py'))
+            for s in ('rehearse.py', 'check_challenges.py', 'check_how.py'):
+                script(str(D / s))
+            script('tools/plan.py', 'check')
+    return int(bool(bad))
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, KeyError, TypeError, IndexError, AttributeError, ValueError, subprocess.CalledProcessError) as err:
+        print('BAD', str(err)[:400], str(getattr(err, 'stderr', ''))[-500:])
+        sys.exit(1)

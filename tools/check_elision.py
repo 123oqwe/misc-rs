@@ -4,7 +4,7 @@
 用法:
     python3 -I tools/check_elision.py [路径...]    # 默认查 docs/ 和 crates/；相对路径按仓库根目录算
 查 .md、.rs，和 tasks 目录下的 .json（任务卡）。
-名叫 target、evidence 的目录不查（evidence 是调研记录，逐字引外部原文）。
+名叫 target、evidence、proposals 的目录不查（evidence 是调研记录，逐字引外部原文；proposals 给人看，不给卡用，搬进规格以后照查）。
 仓库根目录：--root 或环境变量 REPO_ROOT，默认是本脚本的上一级目录。
 
 .md 文件:
@@ -40,7 +40,7 @@ MD_RULES = [(n, re.compile(p), w) for n, p, w in COMMENT_DOTS + [
     ("以此类推", "以此类推", "all"),
     ("等等", "等等", "table/code"),
     ("TODO/TBD", r"(?<![A-Za-z])(?:TODO|TBD)(?![A-Za-z])", "all"),
-    ("待补", "待补", "all"),
+    ("待补", r"(?<!等)待补", "all"),
     ("待定", "待定", "code"),
 ]]
 JSON_RULES = [r for r in MD_RULES if r[0] in ("略", "同上", "以此类推", "待补")] + [
@@ -83,7 +83,7 @@ def main() -> int:
         elif p.is_dir():
             files += [f for f in sorted(p.rglob("*"))
                       if (f.suffix in (".md", ".rs") or (f.suffix == ".json" and f.parent.name == "tasks"))
-                      and f.is_file() and not {"target", "evidence"} & set(f.relative_to(p).parts)]
+                      and f.is_file() and not {"target", "evidence", "proposals"} & set(f.relative_to(p).parts)]
         elif a.paths:
             print(f"路径不存在：{t}", file=sys.stderr)
             return 2

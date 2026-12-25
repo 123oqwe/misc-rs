@@ -50,6 +50,14 @@ new_worktree() {
   fi
 }
 
+# 0. 裁决编号只认前面写着“裁决”的；光有编号（1.5 的规则正好这么编）不算。两个字分两截写，免得栏杆扫到这个文件自己。
+new_worktree
+printf '\n%s%s N-35\n' 裁 决 >> "$wt/docs/05-runbook.md"
+check ruling_ref_in_docs 1 "violation [no-ruling-refs]"
+new_worktree
+printf '\nN-35\n' >> "$wt/docs/05-runbook.md"
+check rule_number_alone_ok 0
+
 # 1. 删掉真正的 #![no_std] 那行（文档注释里还有同样的字样）。
 new_worktree
 sed -i.bak '/^#!\[no_std\]$/d' "$wt/crates/agent-kernel/src/lib.rs"
