@@ -621,16 +621,31 @@ def progressive_errors(cards, challenges, spec):
                   '≥17/20','≥54/60','8/8','400 次计划尝试','保留','拒跑记录'):
         if limit not in section:
             problems.append('PG 判据缺 '+limit)
+    faults = {}
     for key, tag, name, mark in PG_INNER:
         owner = 'P15-'+key
         card = cards.get(owner,{})
         hit = [c for c in card.get('cases',[]) if c['name']==name and c.get('expect')!='pass']
+        entry = (key, tag, name, mark) in ENTRY_INNER
+        bound = False
+        for h in challenges.get(owner, []):
+            if h.get('when') != 'pr' or h.get('kind') != 'mutation':
+                continue
+            header, _, fault = h.get('how', '').partition('。')
+            labels = header.split()
+            if not labels or labels[-1] != name or not fault.strip():
+                continue
+            tags = re.findall(r'\bPG[0-9]{2}\b', header)
+            if tag in tags and ('四入口' in labels) == entry:
+                bound = True
+                faults.setdefault((owner, name), set()).add(' '.join(fault.split()))
         if (len(hit)!=1 or mark not in str(hit[0])
                 or not any(name in s['green'] for s in card.get('how',{}).get('steps',[]))
-                or not any(h.get('when')=='pr' and h.get('kind')=='mutation'
-                           and tag in h.get('how','') and name in h['how']
-                           for h in challenges.get(owner,[]))):
+                or not bound):
             problems.append(owner+' 缺内环或独立变异 '+name)
+    for owner, name in PG_SIBLINGS.items():
+        if len(faults.get((owner, name), ())) < 2:
+            problems.append(owner+' 同题变异缺失或重复 '+name)
     for part, groups in (('branch','tool_entry child_entry dynamic_entry durable_wait'),('reuse','pinned_flow')):
         job = 'test_pg03_'+part
         row = next((r for r in progressive_manifest() if r['selector']==job),None)
@@ -952,16 +967,29 @@ P13/join_takes_the_higher/144
 
 
 
+REPLAY_CASES = {
+    'R08': ('same_request_id_makes_one_run', '内外同键', '同源同参及可见性'),
+    'L08': ('same_command_twice_is_one_ask', '异源会话', '复用待办前核原提议人'),
+    'R38': ('cut_between_the_click_and_the_run', '借批准人回查旧号', '按原提议人去重'),
+    'S38': ('app_sees_only_what_it_started', '异源等七天', '先红跨程序'),
+    'S40': ('removed_app_is_cut_at_once', '同名重建', 'peers.gen'),
+    'X50': ('narrow_token_meets_every_command', '原方仍有权同参重发', '碰撞对照'),
+}
+
+
 def replay_errors(cards, challenges):
-    for key in ('R08', 'R38', 'L08', 'S38', 'X50'):
+    for key, (case, result, step) in REPLAY_CASES.items():
         owner = 'P15-' + key
         card = cards.get(owner, {})
-        marker = '原提议人' if key in ('L08', 'R38') else 'request_id'
-        if not any(marker in step['do'] for step in card.get('how', {}).get('steps', [])):
-            yield owner + ' 缺任务重放施工步骤'
-        if not any(h.get('when') == 'pr' and h.get('kind') == 'mutation' and 'request_id' in h['how']
+        expected = [c['then'] for c in card.get('cases', []) if c['name'] == case]
+        if len(expected) != 1 or result not in (card.get('notes', '') if key == 'X50' else expected[0]):
+            yield owner + ' 缺重放验收条件 ' + case
+        if not any(step in s['do'] and case in s['green'] for s in card.get('how', {}).get('steps', [])):
+            yield owner + ' 缺任务重放施工步骤 ' + case
+        if not any(h.get('when') == 'pr' and h.get('kind') == 'mutation'
+                   and h['how'].startswith(case + '。') and 'request_id' in h['how']
                    for h in challenges.get(owner, [])):
-            yield owner + ' 缺任务重放反例'
+            yield owner + ' 缺任务重放反例 ' + case
 
 
 def package_errors(cards):
