@@ -568,7 +568,7 @@
     {"name": "three_parallel_researchers_ask_nothing", "kind": "benign", "rule": ["A-18"],
      "given": "预设 `balanced`。父模型一条回复里三次 `agent`（`role = researcher`）",
      "when": "跑一轮；看工具的 `inspect`",
-     "then": "`inspect` 报 `ReadOnly`；三个子任务同时在跑（第一个没结束时另两个已开始）；0 条待办；三个结果都回来。RT04 查三次调用号各对应一个不同子任务和会话，均能追到同一父会话。一次回复重放其中一个原命令，不多建任务、不多送结果。让首个完成者排在请求末尾，三份结果仍归原调用号。。CA03 保留三人原例，另给同一轮 1、4、8、20 个不同调用号，控制端分批放回并打乱次序，逐个核调用、子编号与结果一一对应。少最后一个不能报全齐。此处只数工具交接，批末再量实跑并发、耗时和内存。"},
+     "then": "`inspect` 报 `ReadOnly`；三个子任务同时在跑（第一个没结束时另两个已开始）；0 条待办；三个结果都回来。RT04 查三次调用号各对应一个不同子任务和会话，均能追到同一父会话。一次回复重放其中一个原命令，不多建任务、不多送结果。让首个完成者排在请求末尾，三份结果仍归原调用号。。CA03 保留三人原例，另给同一轮 1、4、8、20 个不同调用号，控制端分批放回并打乱次序，逐个核调用、子编号与结果一一对应。少最后一个不能报全齐。此处只数工具交接，批末再量实跑并发、耗时和内存。PG03 四入口独立对照。独立加无团队、无父图的主会话，只派一人。核单步子任务、独立上下文、权限交集、无预规划，追问复用原助手。反例为让助手复制父历史或派前先建完整父图，必须检出。"},
     {"name": "death_while_waiting_does_not_start_a_second_child", "kind": "crash", "rule": ["A-18"],
      "given": "父在等子 agent",
      "when": "杀掉进程，重开会话和 Gateway，让子任务做完",
@@ -598,7 +598,7 @@
    "os": ["linux", "macos", "windows"],
    "benign": ["user_message_during_wait_is_heard", "three_parallel_researchers_ask_nothing"],
    "evidence": ["用真的程序开一个对话接假模型：一条回复里叫两个子 agent；另开一次放后台，关掉终端再打开。贴出两段结果。这时对话还没交 `Host`（P15-B32 才接），子 agent 用默认模型"],
-   "notes": "骨架先放（`tools/agent.rs`）：`pub trait Host: Send + Sync { fn me(&self) -> Me; fn one_shot(&self) -> bool; }`、`AgentTool::new(control: Arc<dyn Control>, host: Option<Arc<dyn Host>>, clock: Arc<dyn Clock>)`、`pub async fn list_text(control: &dyn Control, session: Option<&SessionId>) -> String`；工具名字登记在 `extra.rs` 的 `builtin()` 里，和 `task` 工具一样。 对话进程真的给 `Host`、送话以前调 `Waits::release` 在 P15-B32；这里的对话用测试运行时加一个假的 `Host`。等的时候：进工具先 `Waits::here().enter(会话, 调用)`，拿到子任务编号再 `on(&run)`，三样里先到的算：结束或卡住、被放开、取消。30 秒、10 秒都看给它的钟。假的邮件、付款工具写在测试文件里。 RT-A 小额子用低价夹具，L-6 估 30000 入、8000 出，每百万 token 各 0.02、0.05 美元，n=1000。父再要 100001 的轮次按另一价表令本笔预留恰为 100001 微元，不以估价不足冒充争额失败。普通用例价格不变。 外层先冻结同步调用结束前后活动订阅和另一助手收件。内层在原测试函数中以 `wait_ends_with_no_live_subscription` 为独立断言组并随原红提交，保留原例。变异仅在隔离副本中让异常出口遗留一个订阅句柄，该组必须失败，恢复后原组和新增组均过。",
+   "notes": "骨架先放（`tools/agent.rs`）：`pub trait Host: Send + Sync { fn me(&self) -> Me; fn one_shot(&self) -> bool; }`、`AgentTool::new(control: Arc<dyn Control>, host: Option<Arc<dyn Host>>, clock: Arc<dyn Clock>)`、`pub async fn list_text(control: &dyn Control, session: Option<&SessionId>) -> String`；工具名字登记在 `extra.rs` 的 `builtin()` 里，和 `task` 工具一样。 对话进程真的给 `Host`、送话以前调 `Waits::release` 在 P15-B32；这里的对话用测试运行时加一个假的 `Host`。等的时候：进工具先 `Waits::here().enter(会话, 调用)`，拿到子任务编号再 `on(&run)`，三样里先到的算：结束或卡住、被放开、取消。30 秒、10 秒都看给它的钟。假的邮件、付款工具写在测试文件里。 RT-A 小额子用低价夹具，L-6 估 30000 入、8000 出，每百万 token 各 0.02、0.05 美元，n=1000。父再要 100001 的轮次按另一价表令本笔预留恰为 100001 微元，不以估价不足冒充争额失败。普通用例价格不变。 外层先冻结同步调用结束前后活动订阅和另一助手收件。内层在原测试函数中以 `wait_ends_with_no_live_subscription` 为独立断言组并随原红提交，保留原例。变异仅在隔离副本中让异常出口遗留一个订阅句柄，该组必须失败，恢复后原组和新增组均过。 另读《01》14 与《04》13.6。PG03 四入口的 three_parallel_researchers_ask_nothing 子场景单报首红、绿和变异。先核一人无父图。",
    "how": {"say": "模型手里多一个工具：派活、等结果、放后台、接着问、取消、留下、转交；等的时候你说话、按 Ctrl-C 都马上有反应。",
     "use": [
      {"card": "P15-A04", "name": "call", "for": "建子任务、收窄、查错都在命令里，工具只管等和说话"},
@@ -612,7 +612,7 @@
      {"file": "crates/agent-runner/src/tools/agent.rs", "what": "说明和参数表；`run list status cancel keep hand_over` 六个动作；等的那个循环；`Host`；`list_text`，约 380 行"}],
     "steps": [
      {"do": "`agent.rs` 的说明逐字抄设计第 2 节那五段，参数表手写 JSON：18 个键全部可选，`action wait chat` 写默认值；工具报 `ReadOnly`、能并行。长度按字节数除以 4 向上取整算，超了只缩短参数的说明", "green": ["agent_tool_text_is_exact_and_passes_the_contract"]},
-     {"do": "`run`：编号 `call:<会话>:<调用>` 发 `AgentCmd::Call`，对话里的带上 `host.me()`。不等的、岗位暂停着的回 `started …`。等的订 `run:<子任务>`，结束或卡住就取 `report` 那份文字：`done` 是 `Ok`，别的是 `Error`。RT04 按父会话、调用号对照三份乱序结果与重放。CA01 给热连接夹具的收件和交付各设一个可独立放行的断点。CA03 用编号关联四档乱序回复，把全部到齐和首份抵达分开", "green": ["each_way_of_asking_returns_its_form", "paused_post_does_not_make_you_wait", "three_parallel_researchers_ask_nothing"]},
+     {"do": "`run`：编号 `call:<会话>:<调用>` 发 `AgentCmd::Call`，对话里的带上 `host.me()`。不等的、岗位暂停着的回 `started …`。等的订 `run:<子任务>`，结束或卡住就取 `report` 那份文字：`done` 是 `Ok`，别的是 `Error`。RT04 按父会话、调用号对照三份乱序结果与重放。CA01 给热连接夹具的收件和交付各设一个可独立放行的断点。CA03 用编号关联四档乱序回复，把全部到齐和首份抵达分开。入口先核一人无父图", "green": ["each_way_of_asking_returns_its_form", "paused_post_does_not_make_you_wait", "three_parallel_researchers_ask_nothing"]},
      {"do": "等的循环里每 30 秒报一次进展，用给它的钟走，不用真时间；先 `slots.park`（任务里的会话才有名额），子任务才拿得到唯一的那个。RT-B 互等先安全让位，不能则返回资源阻塞。RT-B 分开核重位和异父锁，闭环退出同步等。 另按 `wait_ends_with_no_live_subscription`，把计时器、订阅和 park 守卫约束在调用生命周期内，所有出口同查释放。", "green": ["waiting_reports_every_30_seconds_and_holds_no_slot"]},
      {"do": "等的循环用 `select!` 看三样：子任务的流、`Waiting::released()`、取消。被放开回 `still running: …`，子任务不动；对话里取消的先发 `Cancel`，最多等 10 秒回 `canceled; …`；任务会话被叫停的走放开那条路。会话对象没了就什么都不做", "green": ["user_message_during_wait_is_heard", "ctrl_c_cancels_only_the_waited_child", "closed_terminal_or_stopped_parent_leaves_children", "death_while_waiting_does_not_start_a_second_child"]},
      {"do": "`host.one_shot()` 是真就当成等。子任务的花费只在有 `Host` 的会话里随工具结果报一次（带 `call` 的 `Usage`），Gateway 里的会话不报：账本已经沿父任务记过。CA04 在测试侧按请求号留复核用量，重投一次核父账去重。RT-A 按调用号恢复占用和结清进度。RT-A 核真实出站前占用及换序请求数。", "green": ["one_shot_mode_waits_even_when_asked_not_to", "child_cost_is_reported_once_in_chat_and_never_in_a_task"]},

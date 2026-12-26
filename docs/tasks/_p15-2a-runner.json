@@ -125,7 +125,7 @@
     {"name": "every_sample_parses_and_round_trips", "kind": "ok", "rule": ["R-138"],
      "given": "`samples.rs` 里的全部样例",
      "when": "每条读成 `Cmd` 再写回 JSON",
-     "then": "都读得成，写回来是同一个 JSON；`Cmd` 里每种动作至少一条"},
+     "then": "都读得成，写回来是同一个 JSON；`Cmd` 里每种动作至少一条。PG03 四入口独立对照。用 task.submit.graph 和 task.submit.flow 两个 help 键分别取得一条最小命令样例。往返后仍分别是 Graph、带 version 和 inputs 的 Flow。help 不提交，首轮无图定义，旧 help 保持。这里只验样例与边界，2B 再跑图。反例为把图样例换成 Goal，或把两份样例放入普通首轮，必须检出。"},
     {"name": "every_path_in_a_command_is_answered", "kind": "err", "rule": ["R-213", "R-138"],
      "given": "`samples.rs` 里每条命令的请求样例；本机路径的字段，样例一律写成 `/` 或 `~/` 开头的真样子。`dispatch.rs` 里一张名单 `NO_PATH`：像路径而答空的命令和字段，各带一句为什么",
      "when": "逐条把这种字段换成 `<假家>/.ssh/id_test`，问 `dispatch::paths`；再拿一份名单里没有、也没归类的假命令样例来一遍",
@@ -174,7 +174,7 @@
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner tool_openagent::",
    "benign": ["reads_and_pauses_need_no_ask", "slow_backup_waits_with_same_id", "long_reply_is_readable_from_file"],
    "evidence": ["真的程序：让假模型调 `openagent` 工具把预设改成 `free`，贴出出现的那条待办；敲 `openagent ask answer <编号> do`，贴出设置变了", "再让它用同一个工具交一个要 `free` 预设的任务，贴出它拿到的 `pending`；答 `do` 以后贴出 `openagent task list`（P15-R38 的）"],
-   "notes": "这里要看的是工具怎么发命令、分到哪一档。`conn` 的命令在 P15-C07，不在前面：`conn` 的 `read`、`write`、`slow` 照 P15-R06 那样用 `seam!` 换成记一笔的假函数；`slow_backup_waits_with_same_id` 里的 `ops backup` 也换成等信号的假函数。 测试文件放 `agent-runner`，理由同 P15-R06。写成 `docs/protocol/samples/` 的文件、逐字节比，在 P15-S30（`samples_regenerate_identical`）。 等 P15-B37：在隔离里敲 `openagent`，提示改用工具的那句是它写的。",
+   "notes": "这里要看的是工具怎么发命令、分到哪一档。`conn` 的命令在 P15-C07，不在前面：`conn` 的 `read`、`write`、`slow` 照 P15-R06 那样用 `seam!` 换成记一笔的假函数；`slow_backup_waits_with_same_id` 里的 `ops backup` 也换成等信号的假函数。 测试文件放 `agent-runner`，理由同 P15-R06。写成 `docs/protocol/samples/` 的文件、逐字节比，在 P15-S30（`samples_regenerate_identical`）。 等 P15-B37：在隔离里敲 `openagent`，提示改用工具的那句是它写的。 另读《01》14 与《04》13.6。PG03 四入口的 every_sample_parses_and_round_trips 子场景单报首红、绿和变异。按需回两种提交样例，空首轮验零注入。",
    "how": {"say": "你对它说“接上 Notion”“改成放手档”，它自己就能办；该你点头的变成一条待办，点一下才生效。",
     "use": [
      {"card": "P15-R06", "name": "dispatch", "for": "三档怎么分、去重、慢命令再发一次就接着等，都在分派里，这里只管发"},
@@ -190,7 +190,7 @@
      {"file": "crates/agent-client/src/samples.rs", "what": "宏 `samples!`：一条命令一份样例加一行说明，同时生成名单和不带 `_` 的 `match`；`of(对象)`、`all()`，约 220 行，多数是样例"},
      {"file": "crates/agent-runner/src/tools/openagent.rs", "what": "参数二选一的检查、`help`、发命令、等 100 秒、长回复存文件，约 130 行"}],
     "steps": [
-     {"do": "`samples.rs`：写宏 `samples!{ task.pause => \"说明\", {…样例 JSON…} … }`，展开出 `all()` 和一个对 `Cmd` 每种动作都要写到的 `match`，漏一种就编译不过；测试把 `all()` 逐条读成 `Cmd` 再写回来比", "green": ["every_sample_parses_and_round_trips"]},
+     {"do": "`samples.rs`：写宏 `samples!{ task.pause => \"说明\", {…样例 JSON…} … }`，展开出 `all()` 和一个对 `Cmd` 每种动作都要写到的 `match`，漏一种就编译不过；测试把 `all()` 逐条读成 `Cmd` 再写回来比。入口按需回两种提交样例，空首轮验零注入", "green": ["every_sample_parses_and_round_trips"]},
      {"do": "`dispatch.rs`：`NO_PATH` 名单，写着像路径而 `paths` 答空的命令、字段和为什么；测试把样例里 `/`、`~/` 开头的字段逐个换掉再问 `paths`，两边对不上的点名", "green": ["every_path_in_a_command_is_answered"]},
      {"do": "`openagent.rs` 的 `help`：写了对象名就列它的动作，每条一行说明加样例；空的列二十个对象各一句；不认识的报错并列出能写的名字。两个键都写或都没写，说二选一", "green": ["help_lists_one_object"]},
      {"do": "`cmd`：先读成 `Cmd`，读不成就报哪个字段错，并从 `samples.rs` 取那条命令的样例一起还回去，不发出去。RT-F 解析后按来源拒绝调度命令", "green": ["bad_field_returns_the_sample", "task_command_fills_in_your_own_task"]},

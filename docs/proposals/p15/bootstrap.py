@@ -493,8 +493,8 @@ PG_ROWS = (
     ('pg01_catalog','2A','X41','scenarios','B30 T04 T05 T06 D06 C02 D31','linux','A B C D','目录超额一字节'),
     ('pg01_full','4','X46','scenarios','D32 B30 T05 T06 M31 M39 N05 N23 S20 S37 W17','linux','A B C D','删掉一个未命中组'),
     ('pg02_light','2B','X44','scenarios','D07 M20 M21 M36 M39 R33 T34 R44 A06 V07','linux','chat submit','六个小文件开团队'),
-    ('pg03_branch','2B','X49','joint','D07 F17 F26 R31 R33 M21 M22 M30 M39 A05 A06 T34 R44 V13','linux','exception review','重跑已完成的九十八项'),
-    ('pg03_reuse','3','X45','scenarios','D09 W17 W18 F26 R33','linux macos windows','draft publish','草稿继承上次授权'),
+    ('pg03_branch','2B','X49','joint','D07 F17 F26 R31 R33 M21 M22 M30 M39 A05 A06 T34 R44 V13 R06 R25 R38 T05 D31 W01 W21 L08 M36','linux','exception review tool_entry child_entry dynamic_entry durable_wait','重跑已完成的九十八项'),
+    ('pg03_reuse','3','X45','scenarios','D09 W17 W18 F26 R33 R06 R25 R38 W04 W15 W16 W02 M39','linux macos windows','draft publish pinned_flow','草稿继承上次授权'),
     ('pg04_cold','2A','X35','joint','C01 C02 C03 B30 T04 T05 T06 D31 T12 T35','linux windows','mcp skill browser','短问等待失联服务'),
     ('pg04_vendor','2B','X43','joint','M08 M14 M23 M25 M36 D07 B32 V13 T11','linux windows','deny allow','按价格扩大外发范围'),
     ('pg04_remote','3','X45','joint','R29 C13 C28 D31','linux windows','provider remote','无关故障改写主模型'),
@@ -506,7 +506,19 @@ PG_ROWS = (
 )
 
 
-PG_INNER = (
+ENTRY_INNER = (
+    ('R06', 'PG03', 'same_id_runs_once', '命令异源'),
+    ('R06', 'PG03', 'slow_command_waits_for_the_first', '异源等待'),
+    ('R25', 'PG03', 'every_sample_parses_and_round_trips', 'task.submit.graph'),
+    ('R38', 'PG03', 'session_submit_is_bound_to_itself', '伪造 kind'),
+    ('R33', 'PG03', 'named_way_skips_planning', '零额外规划'),
+    ('M39', 'PG03', 'find_tool_lists_flows', '精确版本'),
+    ('A06', 'PG03', 'three_parallel_researchers_ask_nothing', '单步子任务'),
+    ('D07', 'PG03', 'simple_task_given_a_team_scores_zero', '入口与 RT'),
+    ('D09', 'PG03', 'graph_check_is_the_judge', '仅分歧'),
+    ('W18', 'PG03', 'flow_tool_is_not_on_by_default', 'v3'),
+)
+PG_INNER = ENTRY_INNER + (
     ('B20', 'PG01', 'prompt_token_budget', 'opening_wire_bytes'),
     ('B24', 'PG06', 'skill_list_truncated_with_count', 'compact_skills'),
     ('B30', 'PG04', 'pick_panics_shows_everything', 'no_boundary_denies'),
@@ -619,6 +631,33 @@ def progressive_errors(cards, challenges, spec):
                            and tag in h.get('how','') and name in h['how']
                            for h in challenges.get(owner,[]))):
             problems.append(owner+' 缺内环或独立变异 '+name)
+    for part, groups in (('branch','tool_entry child_entry dynamic_entry durable_wait'),('reuse','pinned_flow')):
+        job = 'test_pg03_'+part
+        row = next((r for r in progressive_manifest() if r['selector']==job),None)
+        if not row or not set(groups.split()) <= set(row['groups']):
+            problems.append(job+' 入口分组不全')
+            continue
+        owner = row['owner']
+        card = cards.get(owner, {})
+        if (groups not in card.get('notes','') or not any(job in s['do'] and '空白会话' in s['do'] for s in card.get('how',{}).get('steps',[]))
+                or not any(job in h.get('how','') and groups in h['how'] and h.get('when')=='batch' for h in challenges.get(owner,[]))
+                or any(code not in section for code in groups.split())):
+            problems.append(owner+' 四入口不能独立收件')
+    for part, author, probes in (
+        ('branch','X49',{'tool_entry':('五份','冲突写','无图'),'child_entry':('单步子任务','父取消不投递'),
+                         'dynamic_entry':('What::Graph','仅分歧','同版双票','零额外规划','旧版本','重投','未知动作'),
+                         'durable_wait':('断电','待签字','最多一次','无有效批准')}),
+        ('reuse','X45',{'pinned_flow':('v3','v4','撤权','自动改跑','缺参')}),
+    ):
+        for group, terms in probes.items():
+            prefix = '- '+author+' 的 '+chr(96)+group+chr(96)+'。'
+            lines = [line for line in section.splitlines() if line.startswith(prefix)]
+            if len(lines)!=1 or not all(t in lines[0] for t in terms):
+                problems.append(group+' 真实入口判据缺失')
+    for key, tag, name, mark in ENTRY_INNER:
+        c = cards.get('P15-'+key,{})
+        if not any('。入口' in s.get('do','') and name in s.get('green',()) for s in c.get('how',{}).get('steps',[])):
+            problems.append(key+' 未在对应步骤实施四入口对照 '+name)
     return problems
 
 
@@ -1010,8 +1049,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = '3cdbf00c33dcfef85ccb0310b955afbf470fbe7afca4752d14220cfde3397d29'
-REVIEW_REST = 'adb9d6c34d2545b088d2072eb91d824b8a7fba213fc59233dbfe1760fe2ee000'
+REVIEW_ONE = 'b59acfd5d9c1d61d40fafc8cdd53aee2e6d8656c9c4393530a6e8dd78dfe4c81'
+REVIEW_REST = '085db999238d1d2ac8c7d9cc9d911b4167fb19c642fbbf4deb2ac7afe77c68fd'
 
 
 def reviewed_digest(paths):

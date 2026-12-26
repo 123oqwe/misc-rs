@@ -2104,7 +2104,7 @@
     {"name": "flow_tool_is_not_on_by_default", "kind": "ok", "rule": ["W-100"],
      "given": "一个默认会话和一个开了 `flow` 的会话",
      "when": "看工具表；对开了的逐个调 `guide check try save publish run list show`",
-     "then": "默认会话没有 `flow`；八个 `action` 都认得，别的 `action` 报错"},
+     "then": "默认会话没有 `flow`；八个 `action` 都认得，别的 `action` 报错。PG03 四入口独立对照。另把已授权会话的 run 指定 v3，已有 v4。检查命令携带原输入、目标与确切版本。模拟停用、未发布、缺参、撤权，不能改跑 v4 或 Goal。禁用仍不展示。反例为删掉 version 或对明确拒绝自动重试最新版，必须检出。"},
     {"name": "tool_text_within_150_tokens", "kind": "ok", "rule": ["W-100", "W-72"],
      "given": "`flow` 的工具定义；一个不写流程的会话的系统提示",
      "when": "数说明的 token；查提示里有没有指南",
@@ -2141,7 +2141,7 @@
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test auto tool_flow:: && cargo nextest run -p agent-cli --test auto cmd_flow::",
    "benign": ["read_actions_need_no_approval"],
    "evidence": ["真的程序开一个会话（假模型）让它把刚做的事存成流程：贴出它依次调 `flow guide`、`check`、`try`，和发布前等你点头的那条待办"],
-   "notes": "`publish` 走 `flow_file` 的 `publish`；要不要你点头照 W-81。走证据那一遍时，先让会话 `fetch` 一个本机网页，流程里带一条每天的规则、不带你的原话，才会出那条待办。`save` 的函数在 `flow_file/cmd.rs`（P15-W17），这张卡的 `edits` 里加上它：读得成就存、带着毛病回来，工具和命令行同一个函数。`cli_` 开头的两条写进 `crates/agent-cli/tests/auto/cmd_flow.rs`，起真的 `openagent`；`cmd/flow.rs` 里把 `new \"<一句话>\"`、`new --like` 接成一个普通任务（`task submit`，工具单带上 `flow`）。工具读 `path` 走 `ctx.env`，别的只经 `Control`。",
+   "notes": "`publish` 走 `flow_file` 的 `publish`；要不要你点头照 W-81。走证据那一遍时，先让会话 `fetch` 一个本机网页，流程里带一条每天的规则、不带你的原话，才会出那条待办。`save` 的函数在 `flow_file/cmd.rs`（P15-W17），这张卡的 `edits` 里加上它：读得成就存、带着毛病回来，工具和命令行同一个函数。`cli_` 开头的两条写进 `crates/agent-cli/tests/auto/cmd_flow.rs`，起真的 `openagent`；`cmd/flow.rs` 里把 `new \"<一句话>\"`、`new --like` 接成一个普通任务（`task submit`，工具单带上 `flow`）。工具读 `path` 走 `ctx.env`，别的只经 `Control`。 另读《01》14 与《04》13.6。PG03 四入口的 flow_tool_is_not_on_by_default 子场景单报首红、绿和变异。先核定版命令与禁用反例。",
    "how": {"say": "跟它说“把刚才这套存成流程”，它自己写文件、自己查、自己试，写到一半也存得下；发布前先给你看花多少、几点跑。",
     "use": [
      {"card": "P15-W17", "name": "save", "for": "存草稿、发布、列和看都是命令那边写好的"},
@@ -2156,7 +2156,7 @@
      {"file": "crates/agent-runner/src/tools/flow.rs", "what": "八个动作转成 `FlowCmd`，经 `Control` 发；`path` 经 `ctx.env` 读，约 130 行"},
      {"file": "crates/agent-runner/src/flow_file/guide.md", "what": "格式、三个例子、常见错误，约 120 行；能用的工具、角色、连接由程序接在后面"}],
     "steps": [
-     {"do": "`tools/flow.rs`：先写参数表和说明，八个 `action` 各转一条命令，别的动作报错并列出这八个；只读的四个直接回。默认工具单里不放它", "green": ["flow_tool_is_not_on_by_default", "flow_tool_passes_contract_suite", "read_actions_need_no_approval"]},
+     {"do": "`tools/flow.rs`：先写参数表和说明，八个 `action` 各转一条命令，别的动作报错并列出这八个；只读的四个直接回。默认工具单里不放它。入口先核定版命令与禁用反例", "green": ["flow_tool_is_not_on_by_default", "flow_tool_passes_contract_suite", "read_actions_need_no_approval"]},
      {"do": "`guide.md` 写好，例子就是那三份流程；`action = guide` 回它的全文，后面接上现在能用的工具、角色、连接。系统提示里不放", "green": ["guide_examples_compile", "tool_text_within_150_tokens"]},
      {"do": "`cmd.rs` 的 `save`：读得成流程文件就存成草稿，毛病照 `check` 的逐条列，`publish` 照旧拦；读不成的不存，报行号", "green": ["session_writes_checks_and_tries", "broken_flow_is_kept_as_a_draft_but_never_published"]},
      {"do": "`tools/flow.rs` 的 `publish`：回话里带上报告的每步谁做、模型、外部动作、多少钱、后面五次几点；带着 `quote` 照登记规则那张表判，要点头的只留草稿", "green": ["publish_waits_for_you_and_shows_the_cost"]},

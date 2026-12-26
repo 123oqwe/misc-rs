@@ -494,7 +494,7 @@ pub enum By { User { via: String }, Session { id: String }, Trigger { id: String
 | `grant` | `add list revoke confirm withdraw tool`（`tool` = 把一个工具改判成别的类别） | P |
 | `ops` | `status doctor trace bundle export backup restore clean config give_env link shutdown reopen setup`；`link` 也管你写的程序的令牌（`app add list remove`，`gateway.md` S-149） | S |
 
-- 信封沿用三期规格定过的样子：`{v, id, cmd}` 和 `{v, id, ok | err}`。`id` 就是去重编号：同一个 `id` 再发一遍，拿到第一次的结果。
+- 信封沿用三期规格定过的样子：`{v, id, cmd}` 和 `{v, id, ok | err}`。`id` 就是去重编号：只给受信身份相同、同参且当前可见的重发返回已记录的结果。异源同号不泄露、不执行。具体按 R-25 至 R-27 和 R-32。
 - `watch` 从 `events.seq` 之后开始推。断了带着最后一个 `seq` 重连，不会丢也不会重。
 
 ## 8 五个接口 {#00-8}

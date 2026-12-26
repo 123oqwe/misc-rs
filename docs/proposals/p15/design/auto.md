@@ -876,6 +876,7 @@ end = { times = 1, at = "2027-06-30" }
   - 断电：只有 `waits` 里一行，关只关一次（W-59），重开以后先提交的那样算。理由：原来只认“等回答”，定了钟也不响，它想“一小时没人答就按欧洲的做”做不到；你答完旧钟再响一次，又会把它从手上的活里叫出来。
 - W-99 `next` 只在规则开的任务里有用，命令调 `look::set_next`（W-45），回实际用的间隔：`next look in 4h (you asked for 6h; the most is 4h)`，没夹就只有前半句。`now` 回现在几点：本地、UTC、时区名。
 - W-100 `flow`（不默认带）：`action` 是 `guide check try save publish run list show`，另有 `name path inputs version`。
+  - W-100 的 run 指定已发布版本时固定 name、version 和 inputs，与 R-136 提交 What::Flow 走同一校验和 R-150 权限判断。批准只适用于核准的定义和范围，不能由同名、相似描述或新版本继承。缺参、停用、未发布或撤权不自动换版、生成新计划或执行本地草稿。明确指定文件的原路径另判。
 - W-101 命令行：`trigger add|list|show|edit|run|enable|disable|delete|preview|test|arrive|drop`，`list` 有 `--agent --waits`；`flow` 是 `new check try save publish enable disable list show run export import replay`。`trigger add` 收文件，或 `--every 1h --notify "…"` 这种短写法，开任务的能带 `--whenever`；`trigger run` 有 `--missed`（W-135）；`trigger show` 另印这条规则最近 5 条 `notice` 的时刻和字（去重键以 `trg:<规则>:` 开头的）：第 4 批以前不弹通知，在这里看；`flow run` 建任务用 `tx.origin()`，会话跑的比不比权限照 R-150；`trigger edit <名> <文件> --rev <看到的>`，不写 `--rev` 就是现在这版。`flow list` 有 `--templates`，`flow new` 有 `--from --like`，`flow try` 有 `--real --yes`，`flow publish` 有 `--from --anyway`，`flow export` 有 `--to`。
 
 **现有代码**：工具照 `crates/agent-std/src/tools/read.rs`。**套用还是自己写**：自己写约 600 行。**怎么测**（`tool_timer.rs`、`tool_flow.rs`、`flow_cmd.rs`、`cmd_flow.rs`）：`returns_rfc3339_utc`、`setting_the_same_name_changes_it`、`timer_in_step_frees_slot`；断电：登记后立刻断，钟还在；不许误伤 `cancel_own_timer_no_ask`。
