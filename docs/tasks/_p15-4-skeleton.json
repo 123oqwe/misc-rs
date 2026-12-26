@@ -113,7 +113,7 @@
      {"file": "tests/joint/*", "what": "接缝检查的包：能依赖四个新包、`agent-std`、它们的测试件，和 `tests/scenarios` 的架子；批 1 起每批登记自己那几条的名字"}],
     "steps": [
      {"do": "新建 `db/v5.sql`：`peers said inbound`、记忆、项目的表，`runs`、`actions` 各加一列 `turn`；`MIGRATIONS` 末尾加一行，`db_open.rs` 的表名单也加一行。拿每份旧样本、再拿只用 `v1.sql` 建的库升上来，和新建的逐条比。凭证先红，记忆表加 credential，核迁移与新库等价", "green": ["upgraded_schema_equals_fresh_schema", "old_logs_still_read", "old_tests_untouched"]},
-     {"do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。`memory/mode.rs` 的 `Off`、`off_at(events, upto)`、`project_at(events)` 写全：扩展、索引、工具都要问它", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
+     {"do": "空函数写 `stub!(\"<卡号>\")`，记调用并报 `not built yet: <卡号>`，需替身的包 `seam!`。旧桩挪到新文件，冻结的 mod.rs 只留 pub use。测试文件先留空。写全 memory/mode.rs 的 Off、off_at(events, upto)、project_at(events)。补 S-149 桩，在 names_g08.rs 从包外核 agent_runner::rights::with_peer 泛型签名", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
      {"do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`", "green": ["outer_checks_are_registered_and_red"]}],
     "red": "骨架卡不要求先红（《06》第 5.4 节）：`upgraded_schema_equals_fresh_schema` 看的是旧库升上来和新建的一模一样。"}}
  ]}

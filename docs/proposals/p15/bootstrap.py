@@ -638,7 +638,9 @@ def progressive_errors(cards, challenges, spec):
             tags = re.findall(r'\bPG[0-9]{2}\b', header)
             if tag in tags and ('四入口' in labels) == entry:
                 bound = True
-                faults.setdefault((owner, name), set()).add(' '.join(fault.split()))
+                normalized = re.sub(r'[\W_]+', '', fault)
+                if normalized:
+                    faults.setdefault((owner, name), set()).add(normalized)
         if (len(hit)!=1 or mark not in str(hit[0])
                 or not any(name in s['green'] for s in card.get('how',{}).get('steps',[]))
                 or not bound):
@@ -684,7 +686,6 @@ PG_SIBLINGS = {
 
 
 def check_progressive_siblings(cards, challenges, spec):
-    """同题不同判据。只删一条或以另一条顶替，不能一次删掉全部同名变异。"""
     for key, name in PG_SIBLINGS.items():
         rows = challenges.get(key, [])
         indexes = [i for i, h in enumerate(rows)
@@ -697,7 +698,8 @@ def check_progressive_siblings(cards, challenges, spec):
             body = rows[j]['how'].partition('。')[2]
             clone = {**rows[i], 'how': header+'。'+body}
             wrong = {**rows[i], 'how': 'PG99 '+name+'。'+rows[i]['how'].partition('。')[2]}
-            for replacement in ([], [rows[j]], [clone], [wrong]):
+            trimmed = {**clone, 'how': clone['how'].rstrip('。')}
+            for replacement in ([], [rows[j]], [clone], [trimmed], [wrong]):
                 changed = rows[:i] + replacement + rows[i+1:]
                 if not progressive_errors(cards, {**challenges, key: changed}, spec):
                     yield key+' 漏拦同题变异'+('顶替' if replacement else '删除')
@@ -998,7 +1000,7 @@ def package_errors(cards):
     edges = {key: set(re.findall('[a-z]+', names)) for key, names in rows}
     baseline = {'kernel': set(), 'runtime': {'kernel'}, 'std': {'runtime'}, 'cli': {'runtime', 'std'}}
     new = {m[1] for path in cards['P15-G01']['creates']
-           if (m := re.fullmatch('crates/agent-([a-z]+)/Cargo.toml', path))}
+           if (m := re.fullmatch(r'crates/agent-([a-z]+)/Cargo\.toml', path))}
     if len(rows) != len(edges) or new != {'flow', 'client', 'runner', 'gateway'} or set(edges) != baseline.keys() | new:
         yield '产品包与一期及 G01 不符'
     for key, deps in baseline.items():
@@ -1006,8 +1008,11 @@ def package_errors(cards):
             yield f'一期直接依赖丢失 agent-{key} → agent-{dep}'
     if any(dep not in edges for deps in edges.values() for dep in deps):
         yield '未知内部依赖'
-    if edges.get('flow') or edges.get('kernel') or edges.get('client') != {'flow'}:
-        yield '两个纯逻辑包须独立，客户端只依赖 flow'
+    expected = {**baseline, 'cli': baseline['cli'] | new, 'flow': set(), 'client': {'flow'},
+                'runner': {'flow', 'runtime', 'std', 'client'}, 'gateway': {'runner'}}
+    for key, deps in expected.items():
+        if edges.get(key) != deps:
+            yield f'agent-{key} 的直接生产依赖须为 {sorted(deps)}'
     try:
         TopologicalSorter(edges).prepare()
     except CycleError:
@@ -1141,8 +1146,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = 'b59acfd5d9c1d61d40fafc8cdd53aee2e6d8656c9c4393530a6e8dd78dfe4c81'
-REVIEW_REST = '085db999238d1d2ac8c7d9cc9d911b4167fb19c642fbbf4deb2ac7afe77c68fd'
+REVIEW_ONE = '4f8eef3eef6616df979ad93a88795a491c81eb4008282784381ce2f4068e1a71'
+REVIEW_REST = 'a01aa40f2f552a7fade03dbc7ebc25d0229031d426003e466b7090455198670a'
 
 
 def reviewed_digest(paths):

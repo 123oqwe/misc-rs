@@ -245,12 +245,13 @@ pub struct AppSet { pub allow: Option<Vec<String>>, pub project: Option<String>,
 
 ```rust
 // agent-runner/src/rights.rs
+pub async fn with_peer<F: std::future::Future>(id: String, gen: i64, f: F) -> F::Output;
 pub enum Need { See(On), Task(On), Approve(String /* 待办编号 */), Pair, Config, Channel(String), Owner /* --allow owner 给得了 */, You /* 谁也给不了 */ }
 pub enum On { One(Thing), List, All }                                        // List：照它看得到的筛；All：分不出是谁的，要 see-all
 pub enum Thing { Run(String), Session(String), Ask(String), Artifact(String), Root(PathBuf) }
 pub fn of(cmd: &Cmd) -> Need;                                                // S-150 那张表，一个不带 `_` 的 match
 pub fn check(rd: &Reader, by: &By, cmd: &Cmd) -> Result<(), ApiError>;       // 分派的第一步；管 `user:app:` 发的，和 `runner.md` R-181 说的两种会话；别的直接过
-pub fn sees(rd: &Reader, who: &Peer, thing: &Thing) -> Result<bool, DbError>;   // 换成任务，再问 pair::sees
+pub fn sees(rd: &Reader, who: &Peer, thing: &Thing) -> Result<bool, DbError>;   // 换成任务，再核项目、归属和代次
 // agent-runner/src/task/place.rs
 pub enum To { Task(RunId), Session(SessionId), Ask(AskId), New { agent: Option<String> } }
 pub struct Hint { pub named: Option<Thing>, pub reply: Option<Thing> }       // 写明了的；回复的哪条、按钮、码对上的
@@ -259,10 +260,10 @@ pub fn find(tx: &mut Tx, who: &Peer, hint: &Hint) -> Result<To, ApiError>;
 
 - S-148 **一句话去哪，只有一个函数 `place::find`**，渠道和你写的程序都问它，取第一条成立的：① 写明了任务、会话的，就是它；它看不到的回 `denied`，不改道去别处；② 回复的那条、按下的按钮、写的码对得上的：待办，或者那个还在跑的任务；③ 这个地方正在聊的（`peers.session`，那个会话还在）；④ 都没有，新开一个聊天，岗位取 `peers.agent`，没有就用默认的。不叫模型猜。你写的程序发 `session send` 可以不写 `session`，走 ③④，回复里带着是哪个会话；终端、网页发的不写，回 `bad_request`：`session send needs a session here`。`/hook` 不走它，给谁写在规则里。④ 建会话、记进 `peers.session` 是一个事务，断在“建好了、话还没送”，同一个命令编号重发，走的是 ③，不会开出两个。理由：渠道、程序各写一份，规矩迟早不一样，话就串了；猜错地方比多问一句贵。
 - S-149 **`openagent app add <名字>`** 给你写的程序发一把它自己的令牌，只打印这一次。能写 `--allow see,task,approve,pair,config,see-all,owner`（前六样就是渠道配对那几项，`connect.md` C-73、C-127，`owner` 只给你写的程序；没写是 `see task`；写的就是全部，`see` 总有）、`--project <项目>`（只管这个项目，里面谁派的它都看得到；`none` 是去掉）、`--as <岗位>`（它的聊天、派的活都用这个岗位的权限、预算、记忆）、`--max-data private`（没写是 `normal`）、`--origin <来源>`（S-151）。名字是 1 到 32 个小写字母、数字、`-`、`_`；渠道不许叫 `app`。
-  - 记在哪：`peers` 一行，`channel = 'app'`、`address` 和 `name` 都是这个名字、`own = 0`、`project` 是那个项目的编号；`logins.json` 一项，只有 `app` 键、令牌的 sha256、`origins`、最后用的时间。看不看得到一个任务，用渠道那边同一个 `pair::sees`：有 `project` 的比任务的 `project`，有 `see-all` 的全看得到，别的只看它自己派的和下面的子任务。`channel list`、`channel unpair --all` 不管 `app` 这几行。
-  - 名字已经有了：写了哪几样只换哪几样，令牌不动，正连着的下一条命令、下一批推送就照新的算（每次现查那一行）；一样都没写，只换一把新令牌，旧的当场作废，权限不动。
-  - `openagent app list` 列名字、权限、项目、岗位、来源、最后用的时间。`openagent app remove dash` 先去掉令牌，再把那一行改成 `revoked`：一秒内断开它的推送，再来是 401。
-  - Gateway 认出是它的令牌，就把信封的 `by` 换成 `user:app:dash`，它自己写了什么都不算。它的话和配对过的别人一样标 `external`（C-82）；谁答的写它的名字（`already answered: once, by dash from app at 14:02`）。
+  - 记在哪：`peers` 一行，`channel = 'app'`、`address` 和 `name` 都是这个名字、`own = 0`、`project` 是那个项目的编号；`logins.json` 一项，含 `app` 键、签发时取自同次登记的 `peers.id` 与 `peers.gen`、令牌的 sha256、`origins`、最后用的时间。缺绑定或与现行配对不符则拒绝，不能按名字补齐。由 `rights::sees` 从 Reader 查任务归属和项目。指定 `project` 时只限该项目，不能用 `see-all` 跨项目。未限定项目且有 `see-all` 的全看得到，别的只看它自己派的和下面的子任务。`pair::sees` 只辅助比较 By。`channel list`、`channel unpair --all` 不管 `app` 这几行。
+  - 仍配对且有有效登录记录时，同名更新保留 `peers.gen`，照常逐次核现权。写了哪几样只换哪几样，令牌不动，正连着的下一条命令、下一批推送就照新的算（每次现查那一行）；一样都没写，只换一把新令牌，旧的当场作废，权限不动。
+  - `openagent app list` 列名字、权限、项目、岗位、来源、最后用的时间。`openagent app remove dash` 先去掉令牌，再把那一行改成 `revoked` 并在同一事务推进 `peers.gen`，一秒内断开它的推送，再来是 401。同名重建绑定新代次，按新注册授权，不能继承旧权限和归属。移除登录记录后断电，残留的旧行不能当作连续换令牌。下次发令牌前使旧代次失效。认证时固定可信 id 与代次，派发和投递时复核，失配拒绝。R-25、R-32、待办和按发起者判可见都用这对值。不能由显示名、当前同名行或新令牌倒推旧记录。
+  - Gateway 认出是它的令牌，就把信封的 `by` 换成 `user:app:dash`，它自己写了什么都不算。认证从同一登录快照取 id 和 gen。进程内用 `rights::with_peer(id, gen, control.send(e))` 包住原有 Control 调用（S-14）。用 Tokio 任务局部作用域绑定，分派先复制受信快照到本次命令的闭包，队列和子任务显式传值，不依赖作用域跨线程继承，不接受请求字段。应用无快照即拒绝。每次读取或写入事务、补做和投递前核 id、代次、配对状态、应用名及现权。流创建时留同一快照，每批和交付前复核。并发请求不得串用。任务及待办只存主体引用，外部信封和 Control 接口不变。它的话和配对过的别人一样标 `external`（C-82）；谁答的写它的名字（`already answered: once, by dash from app at 14:02`）。
   - `--project` 不能和 `pair`、`config` 一起写：`--project cannot go with config: settings are not kept per project`（中间那个词换成写的那项）；和 `owner` 一起写是 `--project cannot go with owner: stops cover every project`。
   - **`owner`：替你放开全部停下、给没做成的一步下结论**（S-150 表里那四条）。新写上这一项时在终端里问一句 `This app can lift Stop everything and decide failed steps for you. Continue? [y/N]`，答 `y` 才写；`--yes` 不顶用，没有终端是 `owner needs your yes in a terminal`，都是退出码 1、什么都没写。`channel pair` 不收它：`owner is only for apps you wrote`。理由：你自己做的界面只能拿这种令牌，按得了“全部停下”却放不开，跳不过一步没做成的，就永远替不了自带的控制台；又比别的几样重，漏出去能把你刚停下的放开，所以要你亲口答应。
   - 断电：先写 `peers`，再写 `logins.json`（写临时文件、改名），最后才回令牌；断在中间，那一行还没有令牌，谁也用不了，再敲一次就好。令牌不存进 `requests`：同一个命令编号重发，换一把新的回，前一把作废。
@@ -286,9 +287,9 @@ pub fn find(tx: &mut Tx, who: &Peer, hint: &Hint) -> Result<To, ApiError>;
   - **`owner` 也给不了的六条**：放你的设备进来、发令牌、给密钥、恢复备份、关机、重新引导。换号、改别人能做什么（`channel pair` 带那六样的）也一样给不了。理由：漏了这把令牌，它最多把停着的放开，不能再造一把令牌、换走钥匙、把你撤掉的权限从旧备份里捞回来，也不能把你的号换成他的。
   - 救援里没有运行器：照只读打开的库查它有哪几项（S-72）；库也打不开，除了 `/health` 一律 `denied`，`to allow` 是 `openagent ui`。
   - `ask answer`：待办是 `command` 的，点头就是以你的身份办那条命令，所以另要那条命令自己那一项，只有你能做的照旧只有你；键以 `node:` 开头的（放一台设备进来、让它多一样本事）也只有你本人能答，别的回 `denied`，`to allow` 写 `answer it yourself: in your terminal, on the web, or in your own chat`；因为要的权限多才变成的那种一律另要 `config`，不然它自己提、自己点头，等于没拦；选了会记下授权的那几个选项（`act.md` P-97），另要 `config`。
-  - 交的任务、改的图要的权限比平常开一个对话多（例如 `free`、不隔离），照会话那样变成一条待办等你点头（`runner.md` R-150）；有 `config` 的不比。不查这一样，一把只许派活的令牌就能不隔离地跑命令。
+  - 提交任务时 `NewRun.request_id` 也可能指向既有任务。命中后在同一事务按 R-32 核原主体，用 `rights::sees` 结合当前项目范围、任务及上游归属与 `runs.more` 中的原 id 和代次核可见性。`pair::sees` 只能辅助比对来源，不能凭同名 By 认领，两者都通过才比提交参数。换信封、代批及缓存过期也一样。能查看其他人派的任务也不能冒领；跨主体、已不可见或来历不明只回通用 `denied`（403），`to allow` 只提示由原调用方核对请求，不给旧编号、项目、正文或扩权办法，不自动换号重发。交的任务、改的图要的权限比平常开一个对话多（例如 `free`、不隔离），照会话那样变成一条待办等你点头（`runner.md` R-150）；有 `config` 的不比。不查这一样，一把只许派活的令牌就能不隔离地跑命令。
   - 正文过 `labels::fits`（`connect.md` C-127）：`max_data` 不够的那一项换成 `This has private data and was not sent to app "dash". The owner can allow it: openagent app add dash --max-data private`；下载、整个会话都是私人的，回 403，字一样。
-  - 不够的一律 `denied`（403），写清怎么放行，`--allow` 后面列全（原有的加上缺的）：`blocked: ask answer | rule: app "dash" may not answer for you | to allow: openagent app add dash --allow task,approve`。`rule` 那段按缺的换：`may not start or change tasks`、`may not let people in`、`may not change settings`、`may not lift stops or decide failed steps`、`only sees tasks it started`、`only sees project "web"`；只有你能做的是 `only you can do this`，`to allow` 写你要敲的那条命令。提示须同时满足对象范围与动作要求。项目互斥或需全局时明确提示范围扩大及 `--project none`，按需补 `see-all`；仅需项目内对象时可指定目标项目。须由本人选择执行，保留 S-149 终端确认，不得自动扩权。渠道及本人限定的仍指向相应入口。
+  - 不够的一律 `denied`（403，重放时对旧任务的拒绝提示按上文专条），写清怎么放行，`--allow` 后面列全（原有的加上缺的）：`blocked: ask answer | rule: app "dash" may not answer for you | to allow: openagent app add dash --allow task,approve`。`rule` 那段按缺的换：`may not start or change tasks`、`may not let people in`、`may not change settings`、`may not lift stops or decide failed steps`、`only sees tasks it started`、`only sees project "web"`；只有你能做的是 `only you can do this`，`to allow` 写你要敲的那条命令。提示须同时满足对象范围与动作要求。项目互斥或需全局时明确提示范围扩大及 `--project none`，按需补 `see-all`；仅需项目内对象时可指定目标项目。须由本人选择执行，保留 S-149 终端确认，不得自动扩权。渠道及本人限定的仍指向相应入口。
   - 聊天里的人只有 C-80 那几条固定的命令，要哪一项照 C-73，不走这张表；他说大白话、由模型替他发的命令走这张表（`connect.md` C-162）。
   - 理由：挡的是令牌漏出去的、写错的程序越权；误伤是你自己的看板要多敲一次 `--allow`。
 - S-151 **你的网页放在别的来源上也连得进来**：`openagent app add dash --origin http://127.0.0.1:5173`，能写几个，存进 `logins.json` 那一项。写法是 `http` 或 `https` 加主机、端口，不带路径；`*`、`null` 不收：`--origin must look like http://127.0.0.1:5173`。登记过的来源：

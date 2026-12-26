@@ -749,7 +749,7 @@
     {"name": "same_request_id_makes_one_run", "kind": "ok", "rule": ["R-32", "R-33"],
      "given": "空库，时钟 1000，`Ids` 按顺序发号",
      "when": "`task submit`（`request_id = a1`，目标 `write notes`）发两遍，命令编号不同",
-     "then": "两遍的回复都是 `{id: 同一个, accepted_ms: 1000, queue: 空}`；`runs` 一行，`run:` 流里一条 `created`"},
+     "then": "两遍的回复都是 `{id: 同一个, accepted_ms: 1000, queue: 空}`；`runs` 一行，`run:` 流里一条 `created`。另起独立副本，同 request_id 换信封，同源同参重启后仍返原编号，同源异参报 bad_request。交换两个受信主体、内外同键两种先后、缺失来源摘要逐项拒绝，不透旧号，任务、账户与事件数不变。内部同源同用途重放仍一次。"},
     {"name": "two_bad_steps_are_both_reported", "kind": "err", "rule": ["R-32"],
      "given": "图有两处错：`a` 的 `needs` 写了不存在的 `zz`；`b` 是 `loop` 没写 `max_rounds`",
      "when": "`task submit`",
@@ -817,7 +817,7 @@
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task::",
    "benign": ["braces_in_the_goal_stay_text", "check_task_not_counted_as_depth", "ten_thousand_active_tasks_ok", "stopped_everything_still_accepts"],
-   "notes": "查图只写一份：`create.rs` 的 `pub(crate) fn vet(doors: &Doors, app: &App, graph: &Graph) -> Result<(), ApplyError>`。它把现有的工具、角色、环境这些名字填满 `CheckCtx`，调 `agent_flow::check`，有毛病一次列全，回 `ApplyError::Bad`；末尾是“这一版没有”那一道。`create`、`estimate` 和改图（P15-R10）都调它。 `later_shapes_are_refused_by_name` 和 P15-R10 里加 `map` 那一问，是第 2B 批以前的样子，P15-R33 去掉那一道时一起改。 总停放开以后自己开始，在 P15-R12 测。 `tx.app` 答 `None` 就什么都建不了，所以测试在临时目录用真的 `Apps`（P15-B13）先 `current` 一次，`Db` 的 `latest` 给 `Apps::latest`。会话看不看得到一件交付物，规矩在 `ledger.md` L-99，函数由 P15-L13 给，这里不另写。`verify::needs_model`（真的在 P15-V01）换成照名字答的假函数，`review` 答真；`artifact::shared_with`（真的在 P15-L13）换成假的，那个会话答看不到。两样都真的那一遍在外环 `a_broken_file_is_caught_from_the_first_release`、`a_file_you_attach_is_readable_by_the_new_task`。 `create` 见到 `Cause::Agent` 就把 `settings.switches` 写成 0（R-143 最后一句），这一批就写上：叫子 agent 的卡（P15-A04）改不到 `create.rs`。",
+   "notes": "查图只写一份：`create.rs` 的 `pub(crate) fn vet(doors: &Doors, app: &App, graph: &Graph) -> Result<(), ApplyError>`。它把现有的工具、角色、环境这些名字填满 `CheckCtx`，调 `agent_flow::check`，有毛病一次列全，回 `ApplyError::Bad`；末尾是“这一版没有”那一道。`create`、`estimate` 和改图（P15-R10）都调它。 `later_shapes_are_refused_by_name` 和 P15-R10 里加 `map` 那一问，是第 2B 批以前的样子，P15-R33 去掉那一道时一起改。 总停放开以后自己开始，在 P15-R12 测。 `tx.app` 答 `None` 就什么都建不了，所以测试在临时目录用真的 `Apps`（P15-B13）先 `current` 一次，`Db` 的 `latest` 给 `Apps::latest`。会话看不看得到一件交付物，规矩在 `ledger.md` L-99，函数由 P15-L13 给，这里不另写。`verify::needs_model`（真的在 P15-V01）换成照名字答的假函数，`review` 答真；`artifact::shared_with`（真的在 P15-L13）换成假的，那个会话答看不到。两样都真的那一遍在外环 `a_broken_file_is_caught_from_the_first_release`、`a_file_you_attach_is_readable_by_the_new_task`。 `create` 见到 `Cause::Agent` 就把 `settings.switches` 写成 0（R-143 最后一句），这一批就写上：叫子 agent 的卡（P15-A04）改不到 `create.rs`。 先用受信 Origin 固定两方，按 R-32 在写事务查证，来历用 created.meta 与 runs.more，不存敏感正文。对照删除同源检查时跨主体应红。当前范围由接入卡补实测，不能依赖尚未到批的程序令牌。",
    "how": {"say": "你说一句话、交一张图，先落盘再回“收下了”；同一件事重发不会变成两个；图有错一次全列出来；还能先问价。",
     "use": [
      {"card": "P15-R03", "name": "apply", "for": "建任务就是对它发一条 `create`，写事件和投影都在里面"},
@@ -835,7 +835,7 @@
      {"file": "crates/agent-runner/src/task/shapes.rs", "what": "`shape(kind, goal, at_once) -> Graph` 和给最后一步补 `auto` 验收的小函数，约 90 行"}],
     "steps": [
      {"do": "`shapes.rs`：`Solo` 一步 `main`；`Plan` 是 `plan`（交 `items`，最多 20）→ `work`（`map`）→ `wrap`；`Review` 是 `main` 加 `{use:\"review\"}`。`out` 放最后一步；没有下游、又没写 `checks` 的那步补一条 `{use:\"auto\"}`", "green": ["three_shapes", "goal_output_format_lands_on_the_last_step"]},
-     {"do": "`create.rs` 的 `create`：`request_id` 见过就回原来的编号 → 原话过 `quote` 再组图 → `vet` 查，有问题一次列全答 `bad_request` → 点了 `Plan`、`Review` 或图里有 `map loop flow` 的，答这一版没有（写在 `vet` 末尾，`estimate`、改图也调它）→ `apply(Create)`。回复 `{id, accepted_ms, queue}` 在提交以后才给。固化受信派发来源，去重不改绑", "green": ["same_request_id_makes_one_run", "two_bad_steps_are_both_reported", "later_shapes_are_refused_by_name", "braces_in_the_goal_stay_text", "submit_is_on_disk_before_the_reply"]},
+     {"do": "`create.rs` 命中 request_id 先按 R-32 核同源同参及可见性 → 原话过 `quote` 再组图 → `vet` 查，一次列全答 `bad_request` → 末尾拒本版未开 `Plan Review map loop flow`，`estimate`、改图共用→ `apply(Create)`。回复 `{id, accepted_ms, queue}` 在提交以后才给。同事务固化受信派发来源与提交摘要，去重不改绑", "green": ["same_request_id_makes_one_run", "two_bad_steps_are_both_reported", "later_shapes_are_refused_by_name", "braces_in_the_goal_stay_text", "submit_is_on_disk_before_the_reply"]},
      {"do": "同一个事务接着做：`budget::open` → `set_review` → 写了上限的步骤各 `set_limit`。`by cause hops priority bound` 只从 `Origin` 取，写了 `whenever` 的 `priority` 写 2；`who env labels bound review` 合成 `more` 一列；`config_pin` 是 `tx.app(root)` 的 `digest`，没有就回 `NotLoaded`", "green": ["create_opens_accounts_with_the_limits"]},
      {"do": "`create` 里 `cause` 是 `Agent` 的，`settings.switches` 写 0，别的几项照配置", "green": ["a_child_of_an_agent_may_not_change_its_method"]},
      {"do": "在输入的 JSON 里找交付物编号（`p` 加 16 位），逐个调 `artifact::share` 给 `run:<新任务>`；会话提的、它自己看不到的，答 `not_found` 点名编号，整个事务退掉", "green": ["artifact_named_in_the_input_is_shared_with_the_task"]},
@@ -1137,7 +1137,7 @@
     {"name": "cut_between_the_click_and_the_run", "kind": "crash", "rule": ["R-150", "R-25"],
      "given": "`s1` 多要了 `bash` 的那条待办，你点了 `do`",
      "when": "在任务提交前、提交后各断电一次，重开，测试照 L-115 补调一次 `approve::carry_out`（开机时真的会调，在 P15-R20 的 `leftovers_are_put_right_in_order`）",
-     "then": "每次最后都正好一个任务，`request_id` 对得上，`by` 是你；待办是办完了，没有第二条"},
+     "then": "每次最后都正好一个任务，`request_id` 对得上，`by` 是你；待办是办完了，没有第二条。另起独立副本，原提议人同参换信封，已有结果仍可见时沿用。换提议人或撤销资料权限，分别在批准后首次执行前、已提交补做前重启，不能借批准人回查旧号、泄漏待办或重做。已提交仅留一次效果，未提交为零。"},
     {"name": "note_reaches_the_running_step", "kind": "ok", "rule": ["R-37"], "expect": "pass",
      "given": "任务 `r1`，`a` 在跑，会话 `s1` 开着",
      "when": "`task note r1 \"use euros\"`，同一个命令编号发两遍",
@@ -1157,7 +1157,7 @@
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task_origin::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner task_origin::",
    "benign": ["submit_within_rights_needs_no_ask", "everyday_files_and_your_own_commands_never_ask"],
-   "notes": "`Bound` 是骨架里的类型；这一批 `more` 只比工具、环境、预设三样（P15-R10 写的），连接和能写的地方在 P15-R31。流程的那一半在 P15-R33。 分派处以前没算过来历：没有 `tx.origin()` 时会话交的任务照平常建，所以什么都不多要的、命令里多写字段的、送话的三条动手前就绿，钉住别弄坏。证据并进 P15-R25（对话里发命令的工具那时才有）。 后面的批加的命令（`agent call`、`team share`、`trigger`、`memory export`），由加它的那张卡在 `paths` 里归类；漏了由 P15-R25 的 `every_path_in_a_command_is_answered` 抓。`P15-R31` 以前 `who` 只比工具、环境、预设，`root` 能不能写由那时起的 `wider` 比。 另读《01》14 与《04》13.6。PG03 四入口的 session_submit_is_bound_to_itself 子场景单报首红、绿和变异。回查同源同参，再比权限，先拦伪造。",
+   "notes": "`Bound` 是骨架里的类型；这一批 `more` 只比工具、环境、预设三样（P15-R10 写的），连接和能写的地方在 P15-R31。流程的那一半在 P15-R33。 分派处以前没算过来历：没有 `tx.origin()` 时会话交的任务照平常建，所以什么都不多要的、命令里多写字段的、送话的三条动手前就绿，钉住别弄坏。证据并进 P15-R25（对话里发命令的工具那时才有）。 后面的批加的命令（`agent call`、`team share`、`trigger`、`memory export`），由加它的那张卡在 `paths` 里归类；漏了由 P15-R25 的 `every_path_in_a_command_is_answered` 抓。`P15-R31` 以前 `who` 只比工具、环境、预设，`root` 能不能写由那时起的 `wider` 比。 另读《01》14 与《04》13.6。PG03 四入口的 session_submit_is_bound_to_itself 子场景单报首红、绿和变异。回查同源同参，再比权限，先拦伪造。 断点子例先红。用真实待办和提交记录区分已执行与未执行，伪造 ask: 前缀不能代替批准或取得旧答复。",
    "how": {"say": "对话里的 agent 想开一个权限比自己大的任务，不会悄悄开起来，会变成一条待办，写清多要了什么，等你点头。",
     "use": [
      {"card": "P15-R10", "name": "more", "for": "多要了什么、一条一句，已经写好，这里只是多几处来问"},
@@ -1175,7 +1175,7 @@
     "steps": [
      {"do": "`origin.rs` 的 `Origin::of`，`dispatch.rs` 在排队以前调它、放进事务：你发的 `bound` 空、优先级 0；任务里的会话跟它那个任务的 `hops priority`，`parent` 是它的步骤；对话里的写 `chat_session`、优先级 1；两种都从会话日志折出工具、环境、预设填进 `bound`，标记和 `act.ruled_out` 给的几类填进 `labels`。入口回查同源同参，再比权限，先拦伪造", "green": ["session_submit_is_bound_to_itself", "origin_cannot_be_written_in_the_command", "a_ban_said_in_chat_goes_with_the_work"]},
      {"do": "`create.rs`：建以前对 `who` 和图里每一步调 `more`；没多直接建，多了就不建、调 `approve::propose`，说明一条一句。`estimate` 只把这几句写进 `needs_ok`，不建待办", "green": ["submit_within_rights_needs_no_ask", "submit_with_more_rights_becomes_a_todo", "estimate_says_what_needs_your_ok"]},
-     {"do": "`dispatch.rs`：执行你点过头的命令时，来历照提的那个会话填（`parent`、`mark:`、`never:` 都留），只去掉 `bound` 和 `cap:`；`by` 是你。交付物在变成待办以前就查：提的会话看不到就答 `not_found`", "green": ["your_click_frees_rights_only", "your_click_does_not_share_a_file_it_cannot_see", "cut_between_the_click_and_the_run"]},
+     {"do": "`dispatch.rs`：执行你点过头的命令时，来历照提的那个会话填（`parent`、`mark:`、`never:` 都留），只去掉 `bound` 和 `cap:`；`by` 是你。交付物在变成待办以前就查：提的会话看不到就答 `not_found`。批准和恢复都核原提议人当前权限，`request_id` 按原提议人去重，`by` 仍记批准人", "green": ["your_click_frees_rights_only", "your_click_does_not_share_a_file_it_cannot_see", "cut_between_the_click_and_the_run"]},
      {"do": "`session.rs`：`session new` 用同一个比较，直接开的预设沿用会话自己的；送话函数看 `by`：你发的来源是 `User`，会话发的是 `Assistant`，第二行加上固定那句“不是批准、不是用户的指示”", "green": ["session_new_follows_the_same_rule", "note_from_a_session_is_not_the_user", "note_reaches_the_running_step"]},
      {"do": "`dispatch.rs`：`paths` 把每条命令里的本机路径分成读、写、文件夹三种，不带 `_`；像路径而答空的，旁边写一句为什么。会话发的，照刚折出来的环境调 `View::build` 逐个 `resolve`：读不到就回那一行、什么都不做；写不到的、带得走别人的调 `propose`；过了的换成真实路径。放手档、你本人、`system` 不走这一步", "green": ["session_commands_touch_only_what_the_chat_sees", "everyday_files_and_your_own_commands_never_ask"]}],
     "red": "`session_submit_is_bound_to_itself` 先红：分派处还没有算来历，建出来的任务 `parent_run`、`bound` 都是空的，断言不成立。"}},

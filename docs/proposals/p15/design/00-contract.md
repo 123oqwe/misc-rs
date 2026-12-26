@@ -115,7 +115,7 @@
 | `agent-std` | runtime | `ignore =0.4.35`、`similar =3.3.0`、`htmd =0.8.1`（先过试验 T6，不过就换 `legible`）、`rmcp`（落地那天满两周、不低于 3.17.0 的版本；不开默认功能；远程、本机都用它；本机那半先过试验 T16，它做不到的那几件在 `mcp/link.rs` 里自己写）、`landlock =0.4.8`（只在 Linux）、`getrandom =0.4.4`、`semver =1.0.28`（锁文件里已有）、`encoding_rs =0.8.44`（读 GBK 的网页）、`jiff =1.1.1`、`fs4 =1.1.1`（留第一份存档点以前看剩余空间，`act.md` P-80）；`reqwest` 加开 `multipart`（传音频和文件）；第 2A 批加 `zip`（只开 `deflate`，MIT）、`tar`、`flate2`（MIT 或 Apache-2.0，都取落地那天满两周的版本）：从网址装技能和包（`base.md` 9.6），和 `monty =1.7.0`（Rust 写的 Python 子集，脚本里叫工具用，`tools.md` T-114；MIT 加 Python-2.0.1，`deny.toml` 只给它一个开例外；先过试验 T17，不过就换 `rquickjs =0.15.0`），和 `rten =0.28.0`（在本机跑检索的小模型，`find.md` K-8；不开默认功能，只开 `onnx_format`，多 18 个包，全是 Rust；MIT 或 Apache-2.0；先过试验 T19） |
 | `agent-runner`（新） | flow、runtime、std、client | `rusqlite =0.44.0`（只开 `bundled`、`backup`；`testkit` 特性另开 `trace`，数语句用，不进发布程序）、`croner =5.1.0`（只开 `jiff`）、`jiff =1.1.1`、`hmac =0.13.0`、`fs4 =1.1.1`（同一版，也只用它查剩余空间）；`futures-util`、`ignore`、`subtle`、`base64`、`regex`（都已在依赖图里） |
 | `agent-gateway`（新） | runner | `axum =0.8.9`（只开 `http1`、`tokio`）、`getrandom`；第 4 批加 `tokio-tungstenite =0.30.0`（只开 `handshake`，四家聊天平台的长连接；加密走已有的 `tokio-rustls`）、`aws-lc-rs`（已在依赖图里，解企业微信的文件）；测试另用 `agent-client`（第 3 批起，设备的契约测试直接调它的 `node::run`） |
-| `agent-cli` | std、flow、client、runner、gateway | `crossterm`（读键、读密钥时关回显；自己的直接依赖，和选不选 `reedline` 无关）；`reedline =0.53.0`（对话的输入行；试验 T15 有一段不过就不加它，输入行用 `crossterm` 自己写）。选了 `reedline`，`crossterm` 就和它用同一版；没选，用试验里跑过的那一版；第 3 批加 `jiff`、`encoding_rs`、`getrandom`（上面几行里的同一版：当设备用时算那台的“昨天”、读 GBK、造令牌） |
+| `agent-cli` | runtime、std、flow、client、runner、gateway | `crossterm`（读键、读密钥时关回显；自己的直接依赖，和选不选 `reedline` 无关）；`reedline =0.53.0`（对话的输入行；试验 T15 有一段不过就不加它，输入行用 `crossterm` 自己写）。选了 `reedline`，`crossterm` 就和它用同一版；没选，用试验里跑过的那一版；第 3 批加 `jiff`、`encoding_rs`、`getrandom`（上面几行里的同一版：当设备用时算那台的“昨天”、读 GBK、造令牌） |
 
 - 上面共 20 个新库；要先过试验的，用哪个、哪一版照决定 0032 的 `pick:` 那几行，和这张表不一样时，由加它的那张骨架卡一起改这张表。`base64`、`subtle`、`regex`、`sha2`、`nix`（特性 `process signal user fs resource term`，第 2A 批起再加 `sched mount`，只有 `agent-std/src/env/os_inside.rs` 用：帮手换进别的隔离间、在里面挂目录；`term` 只有测试件开伪终端用；`resource` 只有 `agent-cli/src/os_limits.rs` 用，改能同时打开的文件数，`gateway.md` S-131）、`semver`、`futures-util` 已经在依赖图里，都改成直接依赖，不多带包；`crossterm` 也写成直接依赖，选了 `reedline` 就不多带包。`landlock` 换掉了原来选的 `seccompiler`：拦本机 socket 会弄坏 Python 3.14 的多进程和 `tsx`（`box.md` 第 5 节）。`rustls` 也在批 1 骨架改成直接依赖，`agent-std` 的 `tokio` 同时开 `net`：“谨慎”档的出网代理（P15-E13）要听端口、看第一个包。出处和没选谁：`工作底稿/Rust选型/_裁决.md`。
 - 走 `sqlx` 的 SQLite 库（duroxide、apalis、fang 都是）眼下和 `rusqlite` 编不进同一个程序：两边都要链接 `sqlite3`，Cargo 只许有一份，而两边要的版本范围不重叠。这是读依赖声明得来的，试验 T1 里让 Cargo 真解一次。以后有人想加这类库，先看这一条（`工作底稿/框架能不能用/工作流和长任务.md` 3.8）。
@@ -130,7 +130,7 @@
 | 进程 | 干什么 | 开不开 `runner.db` |
 |---|---|---|
 | 直接对话 `openagent`（Gateway 没开，或写了 `--local`）、`openagent -p` | 会话跑在自己进程里，和一期一样 | 不开 |
-| Gateway `openagent gateway` | **所有入口都进它**（`gateway.md` 第 0 节）：终端里的聊天（它开着时，第 16 节）、网页、你写的程序、聊天平台、外部推送、另一台电脑；后台任务、子 agent、定时也在它里面跑 | 开，而且只有它开（没有 Gateway 时，`task run --here` 顶替它：拿到同一把锁才开，`runner.md` R-5） |
+| Gateway `openagent gateway` | **所有入口都进它**（`gateway.md` 第 0 节）：终端里的聊天（它开着时，第 16 节）、网页、你写的程序、聊天平台、外部推送、另一台电脑；后台任务、子 agent、定时也在它里面跑 | 独占调度锁后开（没有 Gateway 时，`task run --here` 顶替它：拿到同一把锁才开，`runner.md` R-5） |
 
 1. 直接对话第一次需要后台功能时（叫子 agent、定时、放后台、查记忆），先找 Gateway；没有就**自动拉起一个**，然后通过本地接口用它。没活干满 10 分钟，自动拉起的那个自己退出。
    - 理由：两个终端都要用子 agent 时，只有一个能拿到数据库。把后台的活都放在同一个进程里，就没有“这个终端关了、它的后台任务交给谁”的问题。`adb`、`tmux` 都是这么做的：第一次用时把服务带起来。
