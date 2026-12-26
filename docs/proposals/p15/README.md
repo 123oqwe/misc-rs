@@ -1,5 +1,7 @@
 # 名字对照
 
+交付包根记为 PKG，源码目录是 `$PKG/repo`。实际路径以这里为准。送审和备机可以并行，入口为 `06-workflow.md` 第 9.8 节及 `owner-setup.md`。本轮补丁在 `$PKG/nine-prs/*.patch`，记录和清单在同一目录的 `rehearsal.txt` 与 `manifest.json`。早期“批0_贴进cross.json”映射到本目录 `batch0-cards.json`，旧 `docs/tasks/cross.json` 仅作排程投影。请勿重用旧目录名。
+
 这些文件原来是一个规划包，正文里还用包里的名字，例如“《04》”“`03_怎么做/act.md`”。对到这里：
 
 | 正文里写的 | 仓库里的 |
@@ -28,6 +30,7 @@
 | `工作底稿/查任务卡.py` | `docs/proposals/p15/check_cards.py` |
 | `工作底稿/演练开工.py` | `docs/proposals/p15/rehearse.py` |
 | `工作底稿/查挑战.py` | `docs/proposals/p15/check_challenges.py` |
+| `工作底稿/bootstrap.py` | `docs/proposals/p15/bootstrap.py` |
 | `07_任务卡/blocks.json` | `docs/proposals/p15/blocks.json` |
 | `08_原型/00_怎么看.md` | `docs/proposals/p15/prototype/00-readme.md` |
 | `08_原型/命令行.md` | `docs/proposals/p15/prototype/cli.md` |

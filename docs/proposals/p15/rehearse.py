@@ -142,21 +142,29 @@ class Run:
     def opened(s, i):                                                                 # 开 PR、排队的条件：前置齐、正文在、上一版的门和验收过了
         if s.D[i] - s.main or i in s.w.C and s.w.waits_for_body(i, s.main): return False
         return i != 'P15-G01' or s.accepted('0')
-    def accepted(s, stage):
-        """这一批的阶段验收。批 0 挡 G01，别的挡门卡。一个提交只叫一次。"""
-        if stage in s.verdict: return True
-        cand = len(s.main)
-        if stage not in s.asked and not s.halted() and all(j in s.main for j, c in s.C.items() if c['stage'] == stage and c.get('kind') != 'gate' and not c.get('optional') and j not in s.w.gate): s.asked[stage] = cand; s.act('叫 Claude 验收', (stage, cand)); s.put(180, 'accept', stage)      # 前五步 40 分钟，读改动两小时，结论自己合进去 20 分钟
+    def accepted(s, card):
+        """批 0 挡 G01。批 5 的两个门号各自触发、各自等结论。"""
+        stage = '0' if card == '0' else s.C[card]['stage']
+        gate = {'P15-X24': 'A', 'P15-X25': 'B'}.get(card, stage)
+        if gate in s.verdict: return True
+        if gate in s.asked or s.halted(): return False
+        required = s.D[card] if gate == 'A' else {
+            j for j, c in s.C.items() if c['stage'] == stage and j not in s.w.gate and not c.get('optional')}
+        if required <= s.main:
+            cand = len(s.main)
+            s.asked[gate] = cand
+            s.act('叫 Claude 验收', (gate, cand))
+            s.put(180, 'accept', stage, gate)
         return False
-    def accept(s, stage):
-        x = s.rnd.random(); del s.asked[stage]; merged = [j for j in s.order if s.C[j]['stage'] == stage and j not in s.w.gate and j not in s.w.skel and not j.startswith('FX')]
+    def accept(s, stage, gate):
+        x = s.rnd.random(); del s.asked[gate]; merged = [j for j in s.order if s.C[j]['stage'] == stage and j not in s.w.gate and j not in s.w.skel and not j.startswith('FX')]
         if x < .15 and s.fixes < 40: s.add(stage, set()); s.log['验收：先修'] += 1; return      # 先修：卡算在这一批里，修完再叫一次
         if x < .5 and merged:                                                         # 挡一部分：直接等着那张、或者要改同一个文件的，先停
             j = s.rnd.choice(merged); mine = OWNISH(s.C[j]); later = {i for i in s.D if i not in s.main and i not in s.w.gate and (j in s.w.C.get(i, {}).get('after', []) or mine & OWNISH(s.C[i]))}
             nxt = next((k for k in T.STAGES if AT[k] == AT[stage] + 1), stage); f = s.add(nxt, set(), kind='fix'); s.broken[j] = (f, later); s.log['验收：挡一部分'] += 1
             if '同时生效' in s.off: s.put(600, 'late_block', f, later)
             else: s.block(f, later)
-        s.verdict[stage] = True
+        s.verdict[gate] = True
     def block(s, f, later):
         for i in later:
             if i in s.D and i not in s.main and i != f: s.D[i] = s.D[i] | {f}
@@ -185,7 +193,7 @@ class Run:
         pick = []
         for i in sorted(s.ready, key=lambda i: (i != s.red, -s.tail[i], i)):
             if s.red and i != s.red and '红停' not in s.off: continue
-            if not s.opened(i) or i in s.w.gate and not s.accepted(s.C[i]['stage']): continue
+            if not s.opened(i) or i in s.w.gate and not s.accepted(i): continue
             pick.append(i)
             if len(pick) == s.train: break
         if not pick: return
@@ -267,7 +275,7 @@ class Run:
             limit -= 1; s.t, _, kind, a = heapq.heappop(s.ev); s.step(kind, a)
             if s.halted() and '说停' not in s.off: continue
             for i in [i for i, x in s.st.items() if x == 'held']:
-                if s.opened(i) and (i not in s.w.gate or s.accepted(s.C[i]['stage'])): s.ci(i)
+                if s.opened(i) and (i not in s.w.gate or s.accepted(i)): s.ci(i)
             s.trip(); s.fill()
         s.stuck = {i for i, x in s.st.items() if x not in ('done', 'blocked')}; s.blocked = {i for i, x in s.st.items() if x == 'blocked'}; s.hours = s.t / 60
         alive = collections.Counter(k[1] for k in s.did if k[0] == '建分支'); s.bad += [f'同一代的分支建了 {n} 次：{k}' for k, n in alive.items() if n > 1]
@@ -423,6 +431,9 @@ def selftest():
     wide = [*zero, g1] + [mk(f'P15-S{k:02d}', '1', ['P15-G01']) for k in range(10, 70)]; w3 = World(wide, [])        # 一大片都能同时写：主干一红，队里很快压过 8 个
     assert any(Run(w3, s, 12, ('修先派',)).go().stuck for s in range(1, 41)), '队里压满、主干红着，修复卡不派：该锁死'; n += 1
     assert not any(Run(w3, s, 12).go().stuck for s in range(1, 41))
+    dual = [*zero, mk('P15-X24', '5', ['P1-X48'], kind='gate'), mk('P15-X25', '5', ['P15-X24'], kind='gate')]
+    pair = Run(World(dual, []), 1, 3).go()
+    assert set(pair.verdict) == {'A', 'B'} and not pair.stuck and not pair.bad, pair.verdict
     s, path, why = candidate('老'); assert path and why, '老规矩：报告在就算过，该找得到坏路'; n += 1
     print(f'自测通过：好样本 0 个问题，{n} 个坏样本全抓到；老规矩发错包的最短一条路：{" → ".join(path)}（{"、".join(why)}）')
 

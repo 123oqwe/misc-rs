@@ -217,7 +217,7 @@
 | 2 | P1-S15 | MCP 工具：说明和 inspect、代调 tools/call、结果换算和存内容块、取消和超时 | cheap | L | `crates/agent-std/src/ext/mcp/tool.rs` | P1-S13 | P1-C06, P1-C07, P1-C09, P1-R19, P1-S51, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-S09 | skills 扩展：把 skill 清单写进提示词 | cheap | S | `crates/agent-std/src/ext/skills.rs` | P1-R01 | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-X44 | 计划工具认得 1.5：编号、批次、谁能派、整张图天天查 | strong | L | — | P1-X42 | P1-X45, P1-X51, P1-X55 |
-| 2 | P1-X58 | 写手的会话真试一次：同时起得来几个、一天几次、编得动编不动 | strong | S | — | P1-X42 | P1-X51 |
+| 2 | P1-X58 | 写手的会话真试一次：Pi 同时起得来几个、断了怎样、一张卡多少钱 | strong | S | — | P1-X42 | P1-X51 |
 | 2 | P1-X01 | 旧日志：golden/v1 的 11 份日志照旧读得出，折叠出的状态、视图、对外状态和期望一致 | strong | S | — | P1-K01, P1-K11 | P1-X13 |
 | 2 | P1-X12 | nightly.yml：每晚穷举参考模型；仓库变量 NIGHTLY_LIVE 是 true 时再跑 A1 真模型版和对 pi 的成绩表 | strong | M | — | P1-X11 | P1-X13 |
 | 2 | P1-K15 | view() 是平方复杂度，长会话每轮越来越慢 | strong | S | — | P1-K11 | — |
@@ -282,12 +282,12 @@
 | 6 | P1-R19 | 工具名在装配时查全 | strong | M | — | P1-R03, P1-R08, P1-R09, P1-R10, P1-S14, P1-S15 | — |
 | 7 | P1-C10 | 读更新：订阅、查找表、打印、发命令读到停稳、Lagged、停止信号（feed.rs） | strong | L | `crates/agent-cli/src/feed.rs` | P1-C02, P1-C03, P1-C04, P1-C08, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S11, P1-S45 | P1-C06, P1-C07, P1-C11, P1-C15, P1-C16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 7 | P1-C09 | 读配置、建名字表、开或续会话（open.rs） | cheap | L | `crates/agent-cli/src/open.rs` | P1-C01, P1-C02, P1-C08, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S25, P1-S27, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C06, P1-C07, P1-R16, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35 |
+| 7 | P1-X48 | 切到新规则 | strong | M | — | P1-X49 | P1-X52 |
 | 7 | P1-X50 | 合并队列：合以前测的那棵树，就是合进去的那棵树 | strong | L | — | P1-X49 | P1-X52 |
 | 7 | P1-X02 | 崩溃点：在每个落盘点前后注入一次 append 失败，重开之后的状态照 05-runtime-driver.md 的崩溃点表 | strong | L | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11 | P1-X13 |
 | 7 | P1-X03 | PRD SAFE-03：钩子 3 在落盘前遮盖，秘密不进日志、不进发给模型的请求 | strong | M | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11 | P1-X13 |
-| 7 | P1-X48 | 切到新规则 | strong | M | — | P1-X49 | — |
 | 8 | P1-C11 | 一次性运行：-p、--continue、--approve、--reject、--end、续预算、退出前的提示（oneshot.rs） | cheap | L | `crates/agent-cli/src/oneshot.rs` | P1-C01, P1-C02, P1-C03, P1-C04, P1-C08, P1-C10, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S11, P1-S45 | P1-C06, P1-C07, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 8 | P1-X52 | 调度台（做）：读写 GitHub、起会话、报警、日报 | strong | L | — | P1-X50, P1-X51, P1-X57 | P1-X53 |
+| 8 | P1-X52 | 调度台（做）：读写 GitHub、起会话、报警、日报 | strong | L | — | P1-X48, P1-X50, P1-X51, P1-X57 | P1-X53 |
 | 8 | P1-C16 | openagent 被强杀或终端被关时，工具起的进程不留在后台 | strong | M | — | P1-C04, P1-C10, P1-S46 | — |
 | 8 | P1-R16 | 不许在别的项目目录里续跑会话 | strong | M | — | P1-C02, P1-C08, P1-C09, P1-R10 | — |
 | 8 | P1-S69 | 不可信项目里 MCP 从全局目录启动，.git 链接到外面不当只读根 | strong | M | — | P1-C05, P1-C09, P1-S12, P1-S14, P1-S44, P1-S46 | — |

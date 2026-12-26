@@ -24,7 +24,7 @@
 | `clippy` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clippy 有警告（全部当错误）。先改代码；要压必须在属性里带 `reason`（{#lint-exceptions}） |
 | `deny` | 每个 PR 都跑 | `ubuntu-24.04` | `cargo deny --locked check` | 依赖有已知漏洞；许可证不在 `deny.toml` 的允许清单里；有版本写 `*` 的依赖；依赖不是从 crates.io 来的 |
 | `rails` | 每个 PR 都跑 | `ubuntu-24.04` | `sh tools/check_rails.sh`；`sh tools/rails_selftest.sh`；`git ls-files '*.sh' 'tools/lane_sim/*' \| xargs shellcheck -S warning`；`"$RUNNER_TEMP/actionlint/actionlint"` | 输出里 `violation [<规则名>]` 那一条，规则见 {#ci-rails}。`error [<规则名>]` 是检查自己跑不起来（例如 `cargo tree` 失败），退出码 2；`rails_selftest.sh` 报 `FAIL <用例>` 是栏杆本身抓不到该抓的违规；`shellcheck` 报的是仓库里 shell 脚本的告警（`-S warning` 起），`actionlint` 报工作流文件或 `run:` 里脚本的问题 |
-| `docs` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/spec_include.py --check`；`python3 -I tools/check_elision.py` | 指向冻结文件的 include 代码块和源码不一致（骨架卡、主干卡里跑不带参数的那条重写）。指向归卡文件（某张卡 `owns` 里的文件）的代码块是骨架那一刻的桩，实现合进来之后不跟着变，`--check` 只查文件在、代码块在，不比内容，最后打一行跳过了几个（`docs/04-spec/00-readme.md` 的 include 规矩）；`docs/`、`crates/` 下的 `.md`、`.rs` 文件里有省略写法 |
+| `docs` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/spec_include.py --check`；`python3 -I tools/check_elision.py` | 指向冻结文件的 include 代码块和源码不一致（骨架卡、主干卡里跑不带参数的那条重写）。指向归卡文件（某张卡 `owns` 里的文件）的代码块是骨架那一刻的桩，实现合进来之后不跟着变，`--check` 只查文件在、代码块在，不比内容，最后打一行跳过了几个（`docs/04-spec/00-readme.md` 的 include 规矩）；`docs/`、`crates/` 下的 `.md`、`.rs`、tasks 目录内 JSON 或第 0 批权威卡有省略写法。合法 JSON 逐字符串解码，每行最多报一次，混合转义不改变“等待补件”判据。读取或枚举出错退 2 |
 | `plan` | 每个 PR 都跑 | `ubuntu-24.04` | `python3 -I tools/plan.py check`；`python3 -I tools/plan.py write --check`；`sh tools/selftest.sh` | 任务卡、冻结清单、文件归属对不上（X18：每个文件有且只有一张卡管，plan.py check 查（没人管 0 个））。`docs/06-topology.md` 里的生成块过期：跑 `python3 -I tools/plan.py write` 重新生成，它只生成这一个文件里的生成块。生成块只由任务卡和冻结清单算出，不看工作树里有哪些文件，所以只有改了卡或冻结清单的 PR 会让它过期，加测试文件的任务 PR 不会；“文件归属：共 <n> 个文件，冻结 <n> 个，归卡 <n> 个，没人管 <n> 个”那行只在 `plan.py check` 的输出里 |
 | `task-branch` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过） | `ubuntu-24.04` | `python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`；`python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD`。`TASK` 由 `sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE"` 算出：分支名是 `task/<id>` 就取 `<id>`；PR 标题（`github.event.pull_request.title`）以 `[P<n>-<X><nn>]`（卡号末尾可带一个小写后缀，`[a-z]?`，如 `[P1-S29a]`）开头而分支不是 `task/<该卡号>` 时这一步失败；两边都没有卡号的 PR 只跑 `python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD`（改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出：没有卡号的 PR 不许改 `crates/`，发版改版本号也要有卡；不按分支名前缀做白名单）。`BASE_REF` 是 PR 的目标分支 | 改了这张卡管不到的文件；不是“第一个提交只改测试、之后不改测试”的两次提交（骨架卡、集成卡、主干卡的规矩见 `docs/tasks/SCHEMA.md` 第 4 节）；没有卡号的 PR 改了 `crates/` |
 | `model` | 每个 PR 都跑 | `ubuntu-24.04` | 在 `model/` 里：`python3 -I -B explore.py --quick --json "$RUNNER_TEMP/explore_quick.json"`；`python3 -I -B gen_vectors.py`；`python3 -I -B gen_tables.py`；`python3 -I -B gen_golden.py`。回到仓库根：`git status --porcelain -- crates/agent-kernel/tests/data docs/04-spec/_generated` 必须没有输出 | 参考模型穷举出违规或卡死（`explore.py` 退出码 1）；向量覆盖不全（`gen_vectors.py` 退出码 1）；向量、golden 日志、两张表和仓库里的不一样，或者多出了没提交的文件 |
@@ -103,7 +103,7 @@ sh tools/check_rails.sh --gate g1   # 另加门槛 G1 的五条，只在过门�
    ```sh
    find crates -type f -name '*.rs' ! -name os.rs ! -name 'os_*.rs' -not -path '*/target/*' -exec grep -nHE 'cfg(_attr)?!?\([^)]*(windows|unix|target_os|target_family)|std::os::' {} +
    ```
-7. `no-ruling-refs`、`no-design-paths`：仓库里的文件只引用 `docs/02-architecture.md` 里的编号和节号，不引用设计期的裁决编号，也不指向设计期的工作目录。两个模式在脚本里写成不会命中脚本自己的样子（见 {#ci-files} 的原文）。查的是仓库里全部文本文件（跳过 `.git`、`target`、`__pycache__`）。
+7. `no-ruling-refs`、`no-design-paths`：仓库里的文件只引用 `docs/02-architecture.md` 里的编号和节号，不引用设计期的裁决编号，也不指向设计期的工作目录。两个模式在脚本里写成不会命中脚本自己的样子（见 {#ci-files} 的原文）。明确的裁决引用在每个目录都查，含编号前置或后置、中文编号词、括号、Markdown 标点、段内换行、大小写及全角形式。原文照查，另查可见文本中的成对强调（含前置编号）及转义连字符。引用块空行、标题、列表项和表格单元格分开，合法 JSON 字符串各自解码，命中指向起始源行，读错退出 2。只有 `docs/proposals/p15/`、1.5 分批卡与挑战表的裸编号按记忆规则处理。查的是仓库里全部文本文件（跳过 `.git`、`target`、`__pycache__`）。
 8. `frozen-stubs`：`docs/tasks/frozen.json` 列的冻结文件（`.rs`）里没有 `todo!()`、`unimplemented!()`。glob 的写法和 `tools/plan.py` 一样（`*` 不跨 `/`，`**` 跨目录），脚本直接用 `plan.py` 的 `glob_re` 和 `walk_files`。`docs/tasks/frozen.json` 不在时跳过（P0-G05 之前）。
 9. `no-cfg-test`：测试只写在各包的 `tests/` 目录，`crates/*/src/` 里没有按 `test` 分的 `cfg`（`cfg(test)`、`cfg(not(test))`、`cfg(any(test, <别的条件>))`、`cfg_attr(not(test), <属性>)`、`cfg!(test)` 都算；`cfg(feature = "testkit")` 不算）。注释里写了这几种写法也会命中，源码的注释里不要写。
    ```sh
@@ -1308,7 +1308,7 @@ unknown-git = "deny"
 #   sh tools/check_rails.sh --gate g1   另加门槛 G1 的五条（只在过门槛 G1 时跑，不进每个 PR 的 CI）
 #
 # 要用的命令：cargo（两条检查用 cargo tree）、grep、find、sed、sort、diff、awk；
-# 冻结文件那条另要 python3（docs/tasks/frozen.json 在的时候才查）。
+# 裁决引用和冻结文件检查另要 python3。
 # grep 用到 -r、-I、--include、--exclude-dir：GNU grep（Linux）和 BSD grep（macOS）都有。
 #
 # 每条检查失败时打印：违反哪条（规则名和一句说明），下面每行是 文件:行号:那一行。
@@ -1416,11 +1416,155 @@ fi
 report os-only "platform-specific code (cfg(windows), cfg(unix), cfg(target_os, cfg(target_family, std::os::) only in files named os.rs or os_*.rs" "$tmp/hits"
 
 # 7. 仓库文件不引用裁决编号，也不引用设计期的工作目录（下面两个模式故意写成不会命中本文件自己的样子）。
-grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '裁决 *N-[0-9]' . >"$tmp/hits"
+scan_ruling_refs() {
+    # grep 1 只代表没有命中。扫描失败或诊断必须中止，管道末端不能盖掉上游错误。
+    scan_rc=0
+    grep "$@" 2>"$tmp/scan.err" || scan_rc=$?
+    if [ "$scan_rc" -gt 1 ] || [ -s "$tmp/scan.err" ]; then
+        cat "$tmp/scan.err" >&2
+        return 2
+    fi
+    return 0
+}
+# 显式引用不享受裸号例外。只归一化匹配视图，诊断仍指向原文起始行。
+if ! python3 -I -B - >"$tmp/hits" 2>"$tmp/scan.err" <<'PY'
+import html
+import json
+import os
+import re
+import stat
+import unicodedata
+from pathlib import Path
+
+dash = str.maketrans("‐‑‒–—−", "------")
+label = r"裁[\W_]*决"
+gap = r"(?:[^\w。;；!?！？]|_|编号|第|号|为|是|的|请|详情见|参考|(?i:no)\.|详见|另见|参见|见|参阅|参照|引用|条目|项|(?i:id))*"
+number = r"[Nn]\s*-\s*[0-9]+"
+explicit = re.compile(label + gap + number + "|" + r"(?<![a-zA-Z0-9_])" + number + gap + label)
+literal = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+markup = re.compile(r"</?(?:b|i|em|strong|code|kbd|mark|span|a|u|s|del|br)\b[^<>\n]*>", re.I)
+
+def failed(error):
+    raise error
+
+# 不删除普通标点或标识符中的下划线。只在附加视图里还原成对强调、行内链接和转义。
+emphasis = re.compile(r"(?<![A-Za-z0-9_])(_{1,3})(?![\s_])([^_]+?)(?<!\s)\1(?![A-Za-z0-9_])"
+                      r"|(?<!\*)(\*{1,3})(?![\s*])([^*]+?)(?<!\s)\3(?!\*)")
+link = re.compile(r"\[([^\[\]\n]+)\]\([^()\n]*\)")
+quote = re.compile(r"^(?:[ \t]{0,3}>[ \t]?)+", re.M)
+heading = re.compile(r"^[ \t]{0,3}#{1,6}(?:[ \t]|$)")
+separator = re.compile(r"[ \t]{0,3}(?:=+|-+|([-*_])(?:[ \t]*\1){2,})[ \t]*")
+fence = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
+list_marker = re.compile(r"^[ \t]{0,3}(?:[-*+]|[0-9]{1,9}[.)])[ \t]+")
+divider = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*")
+
+def blocks(text):
+    # 按块保留起始源行。进入更深引文另起段，原段省写引文符的折行仍可接续。
+    lines = text.split("\n")
+    start = depth = 0
+    table = False
+    closing = None
+    for index, source in enumerate(lines):
+        prefix = quote.match(source)
+        level = prefix[0].count(">") if prefix else 0
+        line = (source[prefix.end():] if prefix else source).rstrip("\r")
+        marker = fence.match(line)
+        if closing:
+            if closing.fullmatch(line):
+                closing = None
+            elif line.strip():
+                continue  # 围栏内部仍按原来的空行分段，不按标题或列表分割
+        elif marker:
+            run = marker[1]
+            closing = re.compile(r"[ \t]{0,3}" + run[0] + "{" + str(len(run)) + r",}\s*")
+        if "|" not in line:
+            table = False
+        elif index + 1 < len(lines) and divider.fullmatch(quote.sub("", lines[index + 1])):
+            table = True
+        separate = not line.strip() or marker or table or heading.match(line) or separator.fullmatch(line)
+        if (separate or level > depth or list_marker.match(line)) and start < index:
+            yield start + 1, "\n".join(lines[start:index])
+            start = index
+        depth = level if separate or list_marker.match(line) else max(depth, level)
+        if separate:
+            for part in re.split(r"(?<!\\)\|", source) if table else [source]:
+                yield index + 1, part
+            start = index + 1
+    if start < len(lines):
+        yield start + 1, "\n".join(lines[start:])
+
+def matches(text, markdown=False):
+    # 原文也查，保留标签属性中的引用。实体解码出的换行不改变源文件的行号。
+    raw = unicodedata.normalize("NFKC", text).translate(dash)
+    yield from explicit.finditer(raw)
+    if "&" in text:
+        text = "\n".join(html.unescape(line).replace("\n", " ") for line in text.split("\n"))
+    view = unicodedata.normalize("NFKC", markup.sub("", text)).translate(dash)
+    if view != raw:
+        yield from explicit.finditer(view)
+    visible = quote.sub("", view) if markdown else view
+    visible = link.sub(r"\1", visible)
+    for _ in range(2):  # 兼容内外两层不同强调符
+        visible = emphasis.sub(lambda m: m[2] or m[4], visible)
+    visible = re.sub(r"\\(?=-|\n)|[\u200b\u2060\ufeff]", "", visible)
+    if visible != view:
+        yield from explicit.finditer(visible)
+
+for root, dirs, files in os.walk(".", onerror=failed):
+    dirs[:] = sorted(set(dirs) - {".git", "target", "__pycache__"})
+    for name in sorted(files):
+        path = Path(root, name)
+        if not stat.S_ISREG(path.lstat().st_mode):
+            continue
+        data = path.read_bytes()
+        if b"\0" in data or ("裁".encode() not in data and b"\\u88c1" not in data.lower() and b"&#" not in data):
+            continue
+        text = original = data.decode("utf-8", "replace")
+        # 合法 JSON 的每个字符串独立匹配，不能把相邻字段拼成一次引用。
+        # JSON 片段仍查原文和可解码的字符串，避免格式错误掩盖命中。
+        valid_json = False
+        if path.suffix == ".json":
+            try:
+                json.loads(text)
+                valid_json = True
+            except json.JSONDecodeError:
+                pass
+        hits = set()
+        if not valid_json:
+            markdown = path.suffix == ".md"
+            for first, part in blocks(text) if markdown else [(1, text)]:
+                for m in matches(part, markdown):
+                    # 使用匹配视图计数，兼容标签、字符实体和全角字符长度不同的情况。
+                    hits.add(first + m.string.count("\n", 0, m.start()))
+        for n, line in enumerate(original.split("\n"), 1):
+            if path.suffix == ".json" and (valid_json or "\\" in line):
+                for item in literal.finditer(line):
+                    try:
+                        value = json.loads(item.group())
+                    except json.JSONDecodeError:
+                        continue  # 片段不完整时仍有上面的原文检查
+                    if next(matches(value), None):
+                        hits.add(n)
+                        break
+            if n in hits:
+                print(f"{path}:{n}:{line}")
+PY
+then
+    cat "$tmp/scan.err" >&2
+    exit 2
+fi
+if [ -s "$tmp/scan.err" ]; then
+    cat "$tmp/scan.err" >&2
+    exit 2
+fi
+# 保留旧目录的裸号门。仅隔离 1.5 的规则语料与 X42 唯一的规则示例。
+scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . >"$tmp/bare" || exit 2
+scan_ruling_refs -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' "$tmp/bare" >>"$tmp/hits" || exit 2
 report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
-grep -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
-  '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits"
+scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
+  '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits" || exit 2
 report no-design-paths "repository files do not point into the design-time working directory" "$tmp/hits"
 
 # 8. 冻结文件里没有 todo!()、unimplemented!()（docs/tasks/frozen.json 在的时候才查，也就是从 P0-G05 起）。

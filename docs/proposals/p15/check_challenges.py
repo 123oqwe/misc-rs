@@ -20,7 +20,10 @@ def read(p): return json.load(open(p, encoding='utf-8'))
 
 def cards():
     if not IN_REPO: return {c['id']: c for f in glob.glob(P + '07_任务卡/phase15/*.json') for c in read(f)['tasks']}
-    return {c['id']: c for f in glob.glob(P + 'docs/tasks/*p15-*.json') for c in read(f).get('tasks', [])} | {c['id']: c for c in read(P + 'docs/tasks/cross.json')['tasks'] if re.fullmatch(r'P1-X(4[2-9]|5\d)', c['id'])}
+    batch = {c['id']: c for c in read(H + '/batch0-cards.json')['tasks']}
+    projected = {c['id'] for c in read(P + 'docs/tasks/cross.json')['tasks'] if re.fullmatch(r'P1-X(4[2-9]|5\d)', c['id'])}
+    if batch.keys() != projected: sys.exit('批 0 权威卡和旧投影的编号不符')
+    return {c['id']: c for f in glob.glob(P + 'docs/tasks/*p15-*.json') for c in read(f).get('tasks', [])} | batch
 
 def registered(): return {o['name'] for o in (read(next(q for q in (P + 'docs/tasks/blocks.json', H + '/blocks.json') if os.path.exists(q)))['outer'] if IN_REPO else read(H + '/外环.json'))}
 
@@ -43,7 +46,7 @@ def check(i, L, c, outer):
         else: e(f'第 {n} 条的字段不对：{sorted(x)}')
     if c.get('tier') == 'strong' and not fresh: e('strong 的卡至少另出一条')
     if any(x.get('kind') == 'crash' for x in c['cases']) and 'fault' not in kinds: e('有断电用例的卡，要有一条 fault')
-    if any(x.get('kind') == 'benign' for x in c['cases']) and 'pair' not in kinds: e('有正常用法用例的卡，要有一条 pair')
+    if (c.get('benign') or any(x.get('kind') == 'benign' for x in c['cases'])) and 'pair' not in kinds: e('有正常用法用例的卡，要有一条 pair')
     return bad
 
 def selftest():

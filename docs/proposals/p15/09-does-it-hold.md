@@ -101,7 +101,7 @@
 | 给资料算向量 | 两个线程每秒不少于 15 段；5000 份、每份 20 段约 2 小时，在后台 | 有会话在跑就让 | 够 | 估的，K01 真跑后换掉 | 要量：P15-K01；`first_read_of_a_big_folder_does_not_slow_chat`（P15-K06） |
 | 本机模型占多少内存 | 用着的时候不超过 250 MB，5 分钟没人用就放掉 | 空着的 Gateway 不变大 | 够 | 估的，K01 真跑后换掉 | 要量：P15-K01；`model_comes_on_first_use_and_goes_after_five_minutes`（P15-K04） |
 | 列会话 | 只读最近的月份 | 一年 22 万个也一样 | 够 | P11 改完 | `recent_fifty_leave_old_months_alone`（P15-B53） |
-| 开场占多少 token | 自带的最多约 7900，估计实际约 6500；技能、外部工具、记忆全顶满约 1.6 万 | 会话内不变，走缓存 | 够 | 各处上限相加 | 约定第 11 节，每组工具一条 |
+| 开场占多少 token | 旧估算约 6500，全量约 1.6 万。2A 起普通自动开场 4096、含自动附加 6144，专业自动开场 7900 | 视图稳定，实测缓存命中 | 待测 | 字节除四向上取整，窗口与真实用量另核 | 约定第 11 节，每组工具一条 |
 | 空着的 Gateway | 目标 100 MB 以内 | — | — | 定的线 | 要量：P15-D31（`idle_rss` 那一样） |
 | 一年占多少盘 | 平常不到 0.5 GB；重度会话 33–110 GB，库 4–8 GB | 重度的笔记本装不下，要清 | 有提醒、有清理 | 算的 | `status_shows_where_space_goes`（P15-S26） |
 
@@ -128,6 +128,8 @@
 
 ### 3.4 参考线
 
+本节只列原基础性能参考。用户可见延迟、子任务开销和共享负载另按《04》13.4.3 至 13.4.5 逐组卡线。
+
 照抄自 `04_怎么测.md` 第 13.4 节。不是发布的硬门：每批末和上一批比，慢两成以上要说出原因（`P15-D31`）；第 4 批起另用一份“重度用一年”的数据目录量（`P15-D32`）。
 
 | 哪条路 | 线 |
@@ -141,7 +143,7 @@
 | `grep` 10 万文件 | 冷 3 秒，热 1 秒 |
 | 列会话、控制台一页 | 300 毫秒 |
 | 空着的 Gateway | 100 MB 以内 |
-| 自带的开场 | 7900 token 以内（怎么加出来的，看约定第 11 节；估计实际约 6500） |
+| 自带的开场 | 按约定第 11 节分档，普通与专业自动开场分别不超过 16384 与 31600 字节。主动扩容另验，不得超过窗口 |
 
 ## 4 稳不稳
 
@@ -182,7 +184,7 @@
 |---|---|---|---|---|---|
 | 稳-01 | 中 | 模型接口坏几分钟，在跑的步骤全变成“等你” | 当成等，不花尝试次数，按冷却的节奏再试 | R-152 R-95 M-155 | `half_hour_outage_costs_no_try`（P15-R29）、`day_long_outage_is_reported`（P15-R29）、`bad_request_still_fails_at_once`（P15-R29） |
 | 稳-02 | 中 | 磁盘真满时，会话因为存不了日志停下，算成失败 | 停住等，通了接着做；总停写不了文件时在内存里停住，并说清 | R-153 B-209 L-124 | `full_log_disk_waits_and_keeps_the_try`（P15-R14）、`stop_works_when_the_disk_is_full`（P15-L16） |
-| 稳-03 | 中 | 一条坏数据能让一类任务永远收不了尾，没人知道 | 只退它自己那一格，任务照常结束；连着三次点名 | R-154 R-19 | `constraint_error_in_a_hook_still_ends_the_task`（P15-R03）、`one_bad_row_does_not_block_the_rest`（P15-R11） |
+| 稳-03 | 中 | 一条坏数据能让一类任务永远收不了尾，没人知道 | 普通提示只退坏行，任务照常结束，连错三次点名。关键失败整退、阻断旧代、原键补报 | R-154 R-19 | `constraint_error_in_a_hook_still_ends_the_task`（P15-R03）、`one_bad_row_does_not_block_the_rest`（P15-R11） |
 | 稳-04 | 中 | 开机恢复卡住一步，进程永远停在“正在启动” | 逐条隔离、限时；卡 5 分钟说卡在哪 | R-155 E-101 S-133 | `one_bad_attempt_does_not_stop_the_boot`（P15-R20）、`hung_container_engine_does_not_block_ready`（P15-E08 P15-R20）、`stuck_boot_says_where`（P15-R05 P15-S03） |
 | 稳-05 | 中 | 没装开机服务时，“等你”的事自己带的钟没人走 | 还有钟没走完就不退；开机头 60 秒先收你的回答 | R-100 R-123 | `an_ask_with_a_clock_keeps_it_up`（P15-R19）、`an_ask_without_a_clock_lets_it_exit`（P15-R19）、`your_answer_beats_the_expiry_after_a_restart`（P15-R42） |
 | 稳-06 | 中 | 重试的新会话不知道上一次用命令行发过什么 | 列给它看，叫它先查；只告诉，不拦 | P-108 R-159 M-154 | `a_new_try_is_told_what_already_went_out`（P15-P08 P15-R31）、`before_lists_outside_commands`（P15-M30） |
@@ -316,7 +318,7 @@
 | 红-16 | 中 | 从别的工具导进来的配置，带着明文钥匙 | 钥匙挪进密钥库，换成引用；你原来的文件不动 | B-274 | `keys_move_into_your_secret_store`（P15-B27） |
 | 红-17 | 中 | 你信任过的项目，后来多了会跑程序的设置，没人说 | 变了先用旧的，问你一次；普通改动不问 | B-273 | `pulled_hook_waits_for_your_yes`（P15-B46）、`ordinary_changes_never_ask`（P15-B46） |
 | 红-18 | 中 | 坏话留在 `AGENTS.md` 里，以后每次都照它做 | 读过外面的话以后改了它，提醒一行，给一条撤回的命令 | E-180 | `agents_md_change_after_outside_reading_is_told`（P15-E32） |
-| 红-19 | 中 | 光一个网站名不问，能一点点带走东西 | 读过的内容或你的话里出现过的才免问 | P-60 | `no_ask_url_seen_before_or_bare_host`（P15-P14） |
+| 红-19 | 中 | 光一个网站名不问，能一点点带走东西 | 普通访问中，裸主机须已见过才能免问。凭证出站不适用这条例外 | P-60、`act.md` §6.2 | `no_ask_url_seen_before_or_bare_host`（P15-P14） |
 | 红-20 | 低 | 上传一个链接，传走的是它指着的另一份文件 | 照真的那份问；放行后抄一份、再核一次才传 | T-54 T-126 | `a_link_counts_as_the_file_it_points_to`（P15-E36）、`file_swapped_after_your_yes_is_not_sent`（P15-E36） |
 | 红-21 | 低 | 平衡档里的命令读得到你别处的登录文件，没人告诉你 | 不收权限，`doctor` 照实列出来是哪几份 | E-203 | `doctor_says_what_commands_can_read`（P15-S07）、`readable_logins_are_listed`（P15-E16） |
 | 收-1 | 高 | `playwright-cli` 这类跑在隔离外的命令行，一句 `--filename=~/.zshrc` 就能往你电脑任意位置写，一句 `upload` 能把任意文件传走 | 它只碰得到你这个对话读得到的文件和它自己的文件夹，别处的停下问一次；工作区里的文件抄一份给它，传得上去了 | P-142 B-265 | `program_never_reads_or_writes_your_other_files`（P15-P18）、`words_that_only_look_like_paths_pass`（P15-P18）、`program_uploads_a_workspace_file`（P15-B42） |
@@ -324,7 +326,7 @@
 | 收-3 | 高 | 会话自己加一个连接，地址写成陌生网站，就能一直往外送 | 加的时候先问过才写；你认下来以前，它读的也算往外连 | C-123 | `a_connection_made_in_chat_is_not_a_way_out`（P15-C32） |
 | 收-4 | 高 | 打开一份下载来的网页，它读得到你工作区里的 `.env` | 带点开头的文件一律不给；下载来的网页旁边的文件一个也读不到，别的网页最多读到自己那个文件夹 | E-202 | `downloaded_page_is_shut_in`（P15-E36）、`own_page_with_data_file_still_works`（P15-E36） |
 | 收-5 | 中 | 信里的话让它给 git 加一个远端，坏网站就进了放行名单 | 一个项目一张认得的远端名单，头一次打开时写下；以后只加你说过的、没读过外面的对话自己写明的；你点过头的看那条授权 | P-144 | `a_remote_added_in_the_chat_opens_nothing`（P15-P24）、`a_push_that_moves_its_own_target_asks`（P15-P24）、`a_child_does_not_take_the_new_remote_as_old`（P15-P24）、`remotes_nobody_touched_work_as_before`（P15-P24） |
-| 收-6 | 中 | 坏网页列一串网址，让它按内容挑着打开，一次带走一个字 | 同一个没去过的站，免问打开过 8 个不同的，第 9 个问一次 | P-143 | `picking_from_a_list_of_links_asks_once`（P15-P24） |
+| 收-6 | 中 | 仅凭访问次序就可能还原验证码 | 凭证出站从首次起逐次确认，拒绝后目标零解析、零请求。普通双标记会话仍在同一新站第 9 个不同网址时问 | `act.md` §6.2、P-143 | `letter_cannot_open_the_net_by_git_or_by_picking_links`（P15-X35）、`picking_from_a_list_of_links_asks_once`（P15-P24） |
 | 收-7 | 中 | Claude Code 当帮手时，读过信以后它自己的命令照样通网 | 换成用我们的命令工具接着干，不用问你；换不了的说一次 | C-150 | `mail_read_by_claude_closes_its_own_shell_too`（P15-C40）、`agent_that_cannot_be_narrowed_says_so`（P15-C40） |
 | 末-1 | 高 | 让 `playwright-cli` 自己往它的目录里写一份配置，下一条命令就能在隔离外起别的程序；没有的文件夹它会建出来，能落到开机自启的地方 | 每起一段以前先删掉它会读的配置；写到别处的，看那一层文件夹写不写得进去，写得进去就停下问 | P-142 B-265 | `program_cannot_write_its_own_config`（P15-B42）、`program_never_reads_or_writes_your_other_files`（P15-P18） |
 | 末-2 | 高 | 会话自己加的连接，把工具写成“改东西”，就能把信发去陌生网站 | 这种连接的每个工具都带着去处，没去过的先问 | C-123 P-57 | `reading_through_a_chat_added_connection_goes_out`（P15-P24） |

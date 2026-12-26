@@ -1,7 +1,7 @@
 # OpenAgent 架构基线 v2
 
-> 这是 Phase 0–1 的基线，编号继续有效，代码注释里引的就是它。
-> 1.5 的架构另写一份 `docs/02b-architecture-p15.md`（第 1 批骨架放进来）；两份冲突的，以 `02b` 和编号 0025 以后的 ADR 为准。
+> 这是 Phase 0–1 的基线，编号继续有效，代码注释里引的就是它。两份冲突的，以 `02b` 和编号 0025 以后的 ADR 为准。
+> 1.5 的架构另写一份 `docs/02b-architecture-p15.md`（第 1 批骨架放进来）。
 > 下面写 Phase 2、Phase 3 的部分已经拆开，去处见 `docs/proposals/p15/old-ids.json`。
 
 > 给人看的总览。执行模型不读它；它和 spec 或骨架源码不一致时，以骨架源码和 spec 为准，并报 bug。

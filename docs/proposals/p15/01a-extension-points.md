@@ -106,7 +106,7 @@
 
 `P15-X27` 这样的编号是任务卡，后面是用例名。
 
-<!-- 口子表：开始，由 工作底稿/写扩展点.py 生成 -->
+<!-- 口子表：开始，随卡受审，按《06》第 12 节校验 -->
 | 口子 | 靠什么加 | 哪批开 | 自带的第一个 | 证明它的用例 | 公共测试 | 说明书里谁写 |
 |---|---|---|---|---|---|---|
 | 模型协议 `Provider` | 写 Rust，自己编 | 1 | `anthropic`、`openai_compat`（一期就有）；2B 加 `openai_responses` | P15-X27 `nine_doors_are_listed_with_their_owner`；P15-X27 `public_suites_run_from_outside` | P15-D25 `defaults_pass_all_four` | P15-X27 |

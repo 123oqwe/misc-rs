@@ -1,7 +1,7 @@
-"""查每张卡的施工单：工作底稿/施工单/*.json，{卡号: {say use change write steps red}}。
-用法：python3 -I 查施工单.py                 查全部，缺哪张也报
-      python3 -I 查施工单.py <文件.json>     只查这一份（写的人用；不报缺哪张）
-      python3 -I 查施工单.py 自测            先证明每条检查抓得住错
+"""查每张卡的施工单：规划快照内嵌的 how，{卡号: {say use change write steps red}}。
+用法：python3 -I docs/proposals/p15/check_how.py                 查全部，缺哪张也报
+      python3 -I docs/proposals/p15/check_how.py <文件.json>     只查这一份（写的人用；不报缺哪张）
+      python3 -I docs/proposals/p15/check_how.py 自测            先证明每条检查抓得住错
 查什么：
   1 每条用例正好归一步，一条不漏；写着 expect=pass 的不用归（归了也行）
   2 owns 的文件都在 write 里，edits 的都在 change 里，没有多写别人的文件
@@ -9,33 +9,42 @@
   4 说“用前面某张卡做的”：那张卡真的排在前面（含骨架），名字在设计、约定或那张卡里搜得到
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
-import copy, glob, json, os, re, sys
-P = (os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + '/')
-S = os.environ.get('OA_SNAP') or open(P + '工作底稿/快照在哪.txt', encoding='utf-8').read().strip()
+import copy, json, os, re, sys
+from pathlib import Path
+if not __debug__:
+    raise SystemExit("run without -O")
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+S = str(ROOT) + '/'
 sys.dont_write_bytecode = True
-sys.path.insert(0, P + '工作底稿')
-import 查任务卡 as T                                                 # noqa: E402
-CARDS, _ = T.load(P + '07_任务卡/phase15')
+sys.path.insert(0, str(HERE))
+import check_cards as T
+CARDS, errors = T.load(str(ROOT / 'docs/tasks'))
+if errors:
+    raise SystemExit(errors)
+CARDS += json.loads((HERE / 'batch0-cards.json').read_bytes())['tasks']
 BY = {c['id']: c for c in CARDS}
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
 LOCK = set(re.findall(r'^name = "([^"]+)"', open(S + 'Cargo.lock', encoding='utf-8').read(), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
-DOC = {os.path.basename(f)[:-3]: open(f, encoding='utf-8').read() for f in glob.glob(P + '03_怎么做/*.md')}
-DOC['04'] = open(P + '04_怎么测.md', encoding='utf-8').read(); DOC['06'] = open(P + '06_执行流程.md', encoding='utf-8').read()
+DOC = {f.stem: f.read_text(encoding='utf-8') for f in (HERE / 'design').glob('*.md')}
+for name in ('04-testing', '06-workflow'):
+    DOC[name] = (HERE / (name + '.md')).read_text(encoding='utf-8')
 ALLDOC = '\n'.join(DOC.values())
 CTEXT = {i: json.dumps(c, ensure_ascii=False) for i, c in BY.items()}
 KINDS = {'old': {'name', 'for'}, 'card': {'name', 'for'}, 'crate': {'for'}, 'std': {'for'}, 'program': {'for'}, 'format': {'for'}}
 EMPTY = re.compile(r'照设计做|按规则实现|照规则写|实现相应|完成相关|见设计|照 `?what|略$|以此类推|待定')
 BACK = re.compile(r'同上|（略）|待补|上一条(?!\s*(?:事件|消息|提交|记录|命令|日志|输入|行|`))|[上前]一个?用例')   # 后两样照 tools/check_elision.py 的 JSON_RULES
 word = lambda n: re.findall(r'[A-Za-z_][A-Za-z0-9_]*', n)
-_m = P + '工作底稿/测试文件去处.json'; MOVED = json.load(open(_m, encoding='utf-8')) if os.path.exists(_m) else {}   # 施工单里照旧写 tests/x.rs，读进来换成 tests/<块>/x.rs
-_rx = re.compile('|'.join(re.escape(k) for k in sorted(MOVED, key=len, reverse=True))) if MOVED else None
-read = lambda f: json.loads(_rx.sub(lambda m: MOVED[m[0]], open(f, encoding='utf-8').read()) if _rx else open(f, encoding='utf-8').read())
+read = lambda f: json.loads(Path(f).read_bytes())
 _txt = {}
 
 def old(f):
     if f not in _txt:
-        p = S + f; _txt[f] = open(p, encoding='utf-8', errors='replace').read() if os.path.isfile(p) else None
+        p = (ROOT / f).resolve()
+        if not p.is_relative_to(ROOT) or Path(f).is_absolute():
+            raise SystemExit(f'施工单不允许越界读取 {f}')
+        _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
 
 def check(i, s):
@@ -46,7 +55,14 @@ def check(i, s):
     if m: e(f'用“{m[0]}”指代别处，要写全')
     for k, t in dict(say=str, use=list, change=list, write=list, steps=list, red=str).items():
         if not isinstance(s.get(k), t): e(f'缺 {k}，或类型不对')
-    for k in set(s) - {'say', 'use', 'change', 'write', 'steps', 'red', 'job'}: e(f'不认识的字段 {k}')
+    extra = set()
+    if i == 'P1-X44':
+        extra.add('rename_pairs')
+        paths = [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'docs/tasks').glob('_p15-*.json'))
+                 if 'tasks' in read(p)]
+        if len(paths) != 75 or s.get('rename_pairs') != [[p, p.replace('/_p15-', '/p15-')] for p in paths]:
+            e('rename_pairs 必须逐对匹配 75 个实际任务文件')
+    for k in set(s) - extra - {'say', 'use', 'change', 'write', 'steps', 'red', 'job'}: e(f'不认识的字段 {k}')
     if bad: return bad
     lim = lambda what, t, n: e(f'{what} 太长（{len(t)} 字，上限 {n}）：{t[:30]}…') if len(t) > n else None
     lim('say', s['say'], 90); lim('red', s['red'], 200)
@@ -84,6 +100,10 @@ def check(i, s):
         f = x['file']; cf.add(f); lim('change ' + os.path.basename(f), x['to'], 170)
         if f not in edits and not (f.endswith('*') and any(o.startswith(f[:-1]) for o in edits)): e(f'change 的 {f} 不在这张卡的 edits 里'); continue
         t = old(f)
+        if i == 'P1-X55' and f == 'tools/selftest.sh':
+            import hashlib
+            if x['at'] != 'discover' or t is None or hashlib.sha256(t.encode()).hexdigest() != 'e1804e370ec09b9667d115114661d31b5ef5fead457e55b6da4ad0cce6ba5426':
+                e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
         if t is not None and not x['at'].startswith('+'):
             w = word(x['at'])
             if not w: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
@@ -97,6 +117,8 @@ def check(i, s):
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
             t = old(x['old']); w = word(x['name'])
+            # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
+            if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
             if t is None: e(f'use：main 上没有 {x["old"]}')
             elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
@@ -109,7 +131,7 @@ def check(i, s):
     return bad
 
 def selftest():
-    i = 'P15-L03'; g = read(P + '工作底稿/施工单/_样板.json')
+    i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
     for k in g: assert check(k, g[k]) == [], check(k, g[k])
     def broke(f, want, k=i):
@@ -123,25 +145,43 @@ def selftest():
     broke(lambda s: next(u for u in s['use'] if u.get('card')).update(wait=False), '去掉 wait')
     broke(lambda s: s['use'].append({'crate': 'diesel', 'for': 'x'}), '不在锁文件')
     broke(lambda s: s['use'].append({'old': 'crates/agent-kernel/src/event.rs', 'name': 'Nope', 'for': 'x'}), '搜不到')
+    broke(lambda s: s['use'].append({'old': 'tools/selftest.sh', 'name': 'test_checks.py', 'for': 'x'}), '搜不到')
+    positive = copy.deepcopy(good)
+    positive['use'].extend([{'old': 'tools/selftest.sh', 'name': 'discover', 'for': '发现测试'},
+                            {'old': 'crates/agent-kernel/src/event.rs', 'name': 'event::Event', 'for': '事件'}])
+    assert not check(i, positive), check(i, positive)
     broke(lambda s: s['steps'][0].update(do='照设计做，写 `chain`，把它做完'), '空话')
     broke(lambda s: s['steps'][0].update(do='同上，把 `chain` 也这样写一遍，再接进来'), '指代别处')
     broke(lambda s: s.update(red='就是红的'), 'red 要点名')
     broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
-    print('自测：13 条坏样本都抓住了，样板都过')
+    print('自测：14 条坏样本都抓住了，样板都过')
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['自测']: selftest(); sys.exit()
-    fs = a or [f for f in sorted(glob.glob(P + '工作底稿/施工单/*.json')) if not os.path.basename(f).startswith('_')]
     bad, seen = [], {}
-    for f in fs:
-        try: d = read(f)
-        except Exception as x: bad.append(f'{f} 读不了：{x}'); continue
-        for i, s in d.items():
+    if not a and len(BY) != 606:
+        bad.append(f'规划卡数量错误 {len(BY)}')
+    if not a:
+        for c in CARDS:
+            i = c['id']
+            if i in seen: bad.append(f'{i} 写了两份')
+            if not isinstance(c.get('how'), dict):
+                bad.append(f'{i} 缺施工单')
+                continue
+            seen[i] = 'how'
+            bad += check(i, c['how'])
+    for f in a:
+        try: data = read(f)
+        except (OSError, ValueError) as exc:
+            bad.append(f'{f} 读不了：{exc}')
+            continue
+        for i, s in data.items():
             if i.startswith('_'): continue
-            if i in seen: bad.append(f'{i} 写了两份：{seen[i]}、{f}')
-            seen[i] = f; bad += check(i, s)
-    if not a: bad += [f'{c["id"]} {c["title"]}：还没有施工单' for c in CARDS if c['id'] not in seen]
-    later = [b for b in bad if b.endswith('还没有施工单')]; bad = [b for b in bad if b not in later]      # 没预演的不是错：每批开工前才做
-    print(f'{len(seen)} 张施工单，{len(bad)} 个问题；另有 {len(later)} 张还没预演（每批开工前做）'); print('\n'.join('  - ' + b for b in bad[:400])); sys.exit(1 if bad else 0)
+            if i in seen: bad.append(f'{i} 写了两份')
+            seen[i] = f
+            bad += check(i, s)
+    print(f'{len(seen)} 张施工单，{len(bad)} 个问题')
+    for b in bad: print(b)
+    sys.exit(1 if bad else 0)

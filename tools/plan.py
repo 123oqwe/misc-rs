@@ -354,6 +354,60 @@ class Plan:
             miss.append(x)
             return f"!! 缺：{x}"
 
+        # 旧版 cross.json 仅登记 Rust 测试文件，派单以完整卡为准。
+        if re.fullmatch(r"P1-X(?:4[2-9]|5[0-8])", i):
+            root = self.root.resolve()
+            source = root / "docs/proposals/p15/batch0-cards.json"
+            try:
+                records = json.loads(source.read_text(encoding="utf-8"))["tasks"]
+                task, = (row for row in records if row["id"] == i)
+                for key in ("title", "tier", "size", "after", "red_cmd", "green_cmd"):
+                    if t[key] != task[key]:
+                        raise ValueError(f"{key} 与排程投影不符")
+                if (t["phase"] != 1 or t.get("trunk") is not True or t["owns"]
+                        or t["tests"] != [name for name in task["tests"] if name.endswith(".rs")]
+                        or t["needs_real"] or t.get("reqs") != [] or t.get("fixtures")):
+                    raise ValueError("旧投影不能授予路径或引入额外依赖")
+                cases = [{k: c[k] for k in ("name", "given", "when", "then")} for c in task["cases"]]
+                if cases != t["cases"] or [r.partition("#")[2] for r in t["read"]] != task["read"]:
+                    raise ValueError("用例或必读小节与排程投影不符")
+                existing = task["owns"] + task["edits"] + task["tests"] + task.get("fixtures", [])
+                for name in existing:
+                    target = root / name
+                    if (not re.fullmatch(r"[a-zA-Z0-9_./-]+", name) or {".", "..", ""} & set(name.split("/"))
+                            or target.resolve() != target):
+                        raise ValueError(f"可改路径无效 {name}")
+                if i == "P1-X44":
+                    pairs = task["how"]["rename_pairs"]
+                    if (len(pairs) != 75 or len({a for a, b in pairs}) != 75
+                            or any(not re.fullmatch(r"docs/tasks/_p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json", a)
+                                   or b != a.replace("/_p15-", "/p15-") for a, b in pairs)):
+                        raise ValueError("X44 纯改名清单无效")
+                sources = {"00": "design/00-contract.md", "04": "04-testing.md",
+                           "05": "05-docs-change.md", "06": "06-workflow.md"}
+                refs = []
+                for spec in t["read"]:
+                    path, _, anchor = spec.partition("#")
+                    required = source.parent / sources[anchor.partition("-")[0]]
+                    if path != required.relative_to(root).as_posix() or required.resolve() != required:
+                        raise ValueError("必读小节来源不符 " + spec)
+                    text = required.read_text(encoding="utf-8")
+                    if not anchor or section(text, anchor) is None:
+                        raise ValueError("找不到必读小节 " + spec)
+                    refs.append("from proposal: " + spec)
+                if not existing or not task["how"]["steps"]:
+                    raise ValueError("可改范围或施工单为空")
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                return f"{i} 暂停派发，权威卡读取失败 {exc}\n", [str(exc)]
+            out = [f"# {i}：{task['title']}", "", "## 批 0 可改范围", *bullets(sorted(set(existing))),
+                   "按卡分红测和实现。分支根目录另交本次派单的 RESULT.json，不进 main。",
+                   "只有复核可另交第 11.4 节列出的 check/ 产物。遇到冲突交 blocked，不碰 PR。"]
+            if i == "P1-X44":
+                out.append("另准 how.rename_pairs 中逐对纯改名，内容、模式不变，必须独立提交。")
+            out += ["", "## 还须读取的仓库小节", *refs,
+                    "", "## 批 0 权威卡", json.dumps(task, ensure_ascii=False, indent=2)]
+            return "\n".join(out) + "\n", []
+
         out = [f"# {i}：{t['title']}", "", *([f"交付：{'、'.join(t['reqs'])}", ""] if t.get("reqs") else []),
                "## 你只许改这些文件", *bullets(t["owns"]), "",
                "## 你只许新建这些测试文件", *bullets(t["tests"]), "",
