@@ -5532,9 +5532,9 @@
         },
         {
           "name": "a_new_tool_test_runs_without_being_listed",
-          "given": "`tools/tests/` 下新放一份 `test_x.py`、一份 `test_y.sh`，各有一条会红的；`tools/selftest.sh` 没动；另一份只有排在前面的 `test_x.py` 是红的，后面的都绿",
+          "given": "`tools/tests/` 下新放一份 `test_x.py`、一份 `test_y.sh`，各有一条会红的；`tools/selftest.sh` 没动；另一份只有排在前面的 `test_x.py` 是红的，后面的都绿。再换仅 shell 红、两份都绿各一组，每轮都保留跑道和评分器。",
           "when": "跑 `bash tools/selftest.sh`",
-          "then": "两份都跑了、都红，退出码 1，写出是哪份；拿掉以后退出码 0。以后加工具测试不用再改这个文件：改它的卡一多，就互相撞。只有前面那份红，退出码也是 1：不许只看最后一份的结果"
+          "then": "两份都跑了、都红，退出码 1，写出是哪份；拿掉以后退出码 0。以后加工具测试不用再改这个文件：改它的卡一多，就互相撞。只有前面那份红，退出码也是 1：不许只看最后一份的结果。均红、仅 Python 红、仅 shell 红、均绿分别退出 1、1、1、0。两份各跑一次，分组指出全部失败。每组仍跑 lane_sim、未知场景反控和两次评分器，另逐项单破坏旧步骤也应失败。"
         },
         {
           "name": "fix_main_brings_its_own_card",

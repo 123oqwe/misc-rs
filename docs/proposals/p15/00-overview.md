@@ -38,7 +38,7 @@
 |---|---|---|---|---|
 | 01 常驻运行器 | 保留 | 对 | 有 | 原来的都没动，只为别的几项加了几条 |
 | 02 能力目录和装配 | 比之前更丰富 | 对 | 有 | 顺手补一处：两个包带了同名的角色，装的时候就说清以后叫谁 |
-| 03 隔离和运行环境 | 部分安全边界要修改 | 一半对 | 隔离、权限档、保密级别都有 | 项目写了断网，以前只断命令，它自己搜索、开网页、自带的浏览器照样出得去：现在一起断。你自己接的服务看不到你的私钥、云账号、浏览器登录（Windows、放手档、没装 bubblewrap 的 Linux，和 macOS 上自己要开浏览器的那几个挡不住，连接列表里写明） |
+| 03 隔离和运行环境 | 部分安全边界要修改 | 一半对 | 隔离、权限档、保密级别都有 | 项目写了断网，以前只断命令，它自己搜索、开网页、自带的浏览器照样出得去：现在一起断。你自己接的服务看不到你的私钥、云账号、浏览器登录（Windows 默认按 E-229 受限启动，失败拒启。放手档、没装 bubblewrap 的 Linux，和 macOS 上自己要开浏览器的那几个挡不住，连接列表里写明） |
 | 04 预算和停止 | 补并发预算预留 | 一半对 | 钱的占住、结算、退回、断电、不重复算，都有 | 补真缺的四样：token 上限也先占住；严格模式不发没有输出上限的请求；收回没主的预留留一条记录；外面的 agent 从同一笔里占 |
 | 05 动作闸门 | 补授权边界 | 原来就有 | 有：放、问、拦四种，批准绑着内容和收件人 | 补一处：`curl -X POST` 没等到回话的，再发以前先问你 |
 | 06 选做法 | 需要明确十二种路由 | 原来就有 | 十二种选择都有，每次选了谁、为什么、没选谁都留着 | 只把话写清楚，功能没动 |
@@ -66,7 +66,7 @@
 | 3 隐私会话和会话管理 | 不记的对话、只读分支、从一句话分出去、导出、搜索、删除 | 临时对话点了关就删，忘了关的 24 小时后自动删；别家的旧对话搬得进来；一处看全这个对话读过什么，点一下就不再用；从发信以前分出去，再发头一次一定问你；手机上、派出去的活也真的不记 | `branch_before_the_mail_never_sends_it_again`、`temporary_chat_leaves_only_the_ledger`、`what_you_said_off_the_record_is_nowhere_later` |
 | 4 外部 agent 断了接着干 | 崩了能接它原来那场；说不清的外部动作先查；连着崩三次停下告诉你 | 每次没做完都留一张接手单：做了什么、改了哪些文件、对外做过什么、哪样说不清；换一家由你点；断网就等，不扣次数；报错不再当成做完 | `six_steps_done_then_another_agent_finishes`、`unclear_deploy_is_settled_before_anyone_goes_on`、`outside_agent_sits_out_a_night_without_network` |
 | 5 一起抢同一笔钱 | 先占住再开工，用完退回；几个同时抢最后一份，只有一个拿到；断电后对账 | 用量（token）也先占住；严格模式下没有输出上限的调用不发；强停的那一次照实多记；外面的 agent 也从同一笔里占；你走开以后聊天又花满一份就停下问一次 | `five_dollars_three_agents_want_eleven`、`four_steps_share_the_last_tokens`、`claude_step_stays_inside_the_task_budget` |
-| 6 MCP 的统一边界 | 所有工具过同一道检查；服务说自己只读不算数；钥匙只发给写明的主机 | 同一个路径，哪种工具来碰，答案都一样；你自己接的服务起来时就罩一层，看不到你的私钥、云账号、浏览器登录（Windows、放手档、没装 bubblewrap 的 Linux，和 macOS 上自己要开浏览器的那几个挡不住，连接列表里写明）；每个连接有一行字写明在哪跑、看得到什么；交给它的只有写明的 | `same_path_same_answer_from_every_kind_of_tool`、`file_server_cannot_read_your_keys_even_through_a_link`、`your_keys_stay_put_when_a_server_is_asked_for_them` |
+| 6 MCP 的统一边界 | 所有工具过同一道检查；服务说自己只读不算数；钥匙只发给写明的主机 | 同一个路径，哪种工具来碰，答案都一样；你自己接的服务起来时就罩一层，看不到你的私钥、云账号、浏览器登录（Windows 默认按 E-229 受限启动，失败拒启。放手档、没装 bubblewrap 的 Linux，和 macOS 上自己要开浏览器的那几个挡不住，连接列表里写明）；每个连接有一行字写明在哪跑、看得到什么；交给它的只有写明的 | `same_path_same_answer_from_every_kind_of_tool`、`file_server_cannot_read_your_keys_even_through_a_link`、`your_keys_stay_put_when_a_server_is_asked_for_them` |
 | 7 跑着的时候改东西 | 流程发布后固定版本；改计划出新的一版；撤权下一步就生效；批过的内容一变就作废 | 十七种改动一张表：对谁生效、什么时候生效、旧的批准还算不算；六种最常见的一条场景走完 | `six_changes_land_where_the_table_says` |
 | 8 送到哪一步了 | 没送到就写“还没送到”，不归进做完；说不清的先查 | 八步一眼看清：做出来、验过、交出去、对方收下、送到、确认、没送成、说不清；对方只说收下就不写送到；没送成只重送，不重做、不花钱；风险和下一步写在结果旁边 | `telegram_was_down_only_the_delivery_is_retried`、`a_yes_from_the_platform_is_not_a_delivery`、`one_line_says_how_far_it_got` |
 | 9 少打扰，但该问的不能少 | 好用门：30 件平常事一共最多问 3 次（没有隔离的 Windows 上 4 次）；连着点了好会建议放开 | 对着再加一道该问门：24 件该问的一件不许少，旁边 8 件不许多问；打断你的次数分五样数；3 次、20 次这些数都是默认值，能改 | `old_yes_never_spreads_to_the_next_thing`、`five_counts_match_from_both_sides`、`numbers_in_the_table_can_all_be_changed` |

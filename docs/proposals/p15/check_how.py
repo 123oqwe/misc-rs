@@ -113,6 +113,8 @@ def check(i, s):
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
             t = old(x['old']); w = word(x['name'])
+            # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
+            if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
             if t is None: e(f'use：main 上没有 {x["old"]}')
             elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
@@ -139,6 +141,11 @@ def selftest():
     broke(lambda s: next(u for u in s['use'] if u.get('card')).update(wait=False), '去掉 wait')
     broke(lambda s: s['use'].append({'crate': 'diesel', 'for': 'x'}), '不在锁文件')
     broke(lambda s: s['use'].append({'old': 'crates/agent-kernel/src/event.rs', 'name': 'Nope', 'for': 'x'}), '搜不到')
+    broke(lambda s: s['use'].append({'old': 'tools/selftest.sh', 'name': 'test_checks.py', 'for': 'x'}), '搜不到')
+    positive = copy.deepcopy(good)
+    positive['use'].extend([{'old': 'tools/selftest.sh', 'name': 'discover', 'for': '发现测试'},
+                            {'old': 'crates/agent-kernel/src/event.rs', 'name': 'event::Event', 'for': '事件'}])
+    assert not check(i, positive), check(i, positive)
     broke(lambda s: s['steps'][0].update(do='照设计做，写 `chain`，把它做完'), '空话')
     broke(lambda s: s['steps'][0].update(do='同上，把 `chain` 也这样写一遍，再接进来'), '指代别处')
     broke(lambda s: s.update(red='就是红的'), 'red 要点名')

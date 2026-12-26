@@ -200,7 +200,7 @@ pub fn own_cache(dir: &Path, tmp: &Path) -> Vec<(String, String)>;   // 下载�
 - E-233 **断了网的项目，命令和在隔离外起的都不给网。** 会话带 `net:off`（`act.md` P-152）时：
   - **命令：断不了网的环境不用。** `local` 断不了（E-185），放手档、写了 `env = "local"` 的也不用它，照 `sandbox`、`container` 挑第一个能用的。两个都没有（没装 `bwrap` 的 Linux、Windows 又没有容器）：每条命令都问你，“以后都行”的授权不算数，理由写 `this project has no network, but this computer cannot cut a command off from it`；没人在场的，命令一类的工具不给（`act.md` P-32 当没有那条授权）；读写文件照旧。开场说一句 `This project asks for no network, but commands here are not isolated and can still reach it, so each one asks you.`，后面接装法。写了 `[environments]` 里别的机器的，照 E-225。
   - 浏览器的壳（包清单写了 `[needs] browser = true` 的）照“网络是名单”办，名单是空的：拿到代理的地址，去哪都不放行；自己做的网页照开（E-202，本机地址不走代理）。代理没起来，就照 `tools.md` T-57 不起。
-  - 你自己配的 `[mcp.x]`、`[cli]`，和包里不开浏览器的 `host` 程序：照常在外面起，E-228 那一层顺手把网也断了，不和没断网的会话共用（池的键多一样）。macOS 在规则最后加 `(deny network-outbound) (allow network-outbound (remote ip "localhost:*"))`，本机的数据库、开发服务器走端口的还连得上（走 socket 文件的连不上，地址写成 `127.0.0.1` 就行）；Linux 加 `--unshare-net`，本机的也连不上了。另给 `npm_config_offline=true`、`UV_OFFLINE=1`：下载过的马上起得来，没下载过的马上说，不干等。起不来的照平常报一行，后面接 `(this project has no network)`；工具回 `Operation not permitted` 的，后面也接这一句。这一层罩不上的（E-229、E-230：Windows、没有 `bwrap`、macOS 上自己要开隔离的），这个会话里不给用：`crm is off here: this project has no network, and this computer cannot cut crm off from it`。放手档也罩：那是你写的断网。
+  - 你自己配的 `[mcp.x]`、`[cli]`，和包里不开浏览器的 `host` 程序：照常在外面起，E-228 那一层顺手把网也断了，不和没断网的会话共用（池的键多一样）。macOS 在规则最后加 `(deny network-outbound) (allow network-outbound (remote ip "localhost:*"))`，本机的数据库、开发服务器走端口的还连得上（走 socket 文件的连不上，地址写成 `127.0.0.1` 就行）；Linux 加 `--unshare-net`，本机的也连不上了。另给 `npm_config_offline=true`、`UV_OFFLINE=1`：下载过的马上起得来，没下载过的马上说，不干等。起不来的照平常报一行，后面接 `(this project has no network)`；工具回 `Operation not permitted` 的，后面也接这一句。这一层不能切网的（E-229、E-230：Windows 受限身份只管文件、没有 `bwrap`、macOS 上自己要开隔离的），这个会话里不给用：`crm is off here: this project has no network, and this computer cannot cut crm off from it`。放手档也罩：那是你写的断网。
   - 包在会话环境里起的服务和工具（`session`、`own`）：环境断得了网，它们跟着断。断不了的，清单没要网的照跑（装的时候已经照实说过管不住，`base.md` B-295），要了网的这个会话里不给用，话同上一条。
   - 只写了名单的（`net = ["a.test"]`）不照这条办，但要说一声：会话落在 `local` 里的，命令照平常问、照平常跑，开场说一句 `This project lists the sites commands may reach, but commands here are not isolated and can still reach any site.`，后面接装法。谨慎档自带的那份名单不是你写的，不说。理由：名单在那里管不住命令，不说，你会以为管住了。
   - 断电：都是起的时候现拼，没有自己的状态。
@@ -333,7 +333,7 @@ impl Veil {
 pub fn hint(shown: &Shown, at: &str /* [mcp.aws] in config.toml */, words: &[String], said: &str) -> Option<String>;   // connect.md C-208
 ```
 
-- E-228 **罩一层：什么都照旧，只有藏起来的那份名单看不见。**
+- E-228 **罩一层：保留正常服务，藏起来的名单看不见。Windows 按 E-229 从受限身份按需放行。**
   - 给谁：连接池在隔离外起的（`connect.md` C-206）；包的 `place = "host"`（E-166），清单 `[permissions] read` 写的当 `reads`。`local` 这个环境自己什么都不藏。`[[program]]` 不罩，它的参数逐个看过（`act.md` P-142）；钩子、取密钥的命令、你点过头的 `outside: true` 也不罩，跑什么是你写的、你点的。
   - 藏哪些：E-14 那份（哪一份由 `set` 定，E-171）、你写的 `hide`、会话另藏的、你收回的，每次起都现列。临时目录那几条（E-15、E-21）不在内：会话常把 `$TMPDIR` 里刚做好的图交给服务。
   - 放回：`own`；“留着能看的”那几样；`~/.open-agent/` 里会话自己看得到的那几份（照它的 `View`：自己那个任务的 `work/<任务>/`、启用的包的 `pack-data/<包>/`，其中 `host/`、`own/` 照藏；还没有的先建空的，不然 Linux 上后来建的看不见）。附件、副本都在里面。写了 `share = true`、几个会话共用一个的，放回整个 `work/`（`work/conn/` 里别的连接的照藏），那一行后面接 `; it can see files of every task`（`connect.md` C-208）。理由：闸门只看得见参数里的路径；一个自己把家目录找一遍的工具不带路径，会把另一个任务的合同、另一场对话的原话交过来。`~/.open-agent/` 里别的放回的只能读。
@@ -341,7 +341,7 @@ pub fn hint(shown: &Shown, at: &str /* [mcp.aws] in config.toml */, words: &[Str
   - **程序自己的登录不藏**，看起的程序叫什么，一张表 `LOGINS`：`aws` `~/.aws`；`gcloud` `gsutil` `bq` `~/.config/gcloud`；`az` `~/.azure`；`terraform` `~/.terraform.d`、`~/.terraformrc`；`vault` `~/.vault-token`；`claude` 它在 E-14 里的那三个文件；`codex` `~/.codex/auth.json`、`~/.codex/config.toml`。谨慎档多藏的几样：`gh` `~/.config/gh`、`~/Library/Keychains`；`docker` `~/.docker/config.json`；`kubectl` `helm` `~/.kube`；`npm npx pnpm yarn bunx` `~/.npmrc`；`git` `~/.git-credentials`、`~/.netrc`。加一行就多认一家。
   - 私钥看不到了，`ssh` 还要登得上：另给 `SSH_AUTH_SOCK`，指哪个、哪一档不给，照 E-16、E-176。
   - 断电：没有自己的状态，每次起现算。
-  - 理由：关进会话的隔离，很多服务起不来，所以不关，只挡那几处。**防的是好服务被 agent 指使去读，不是防坏服务**：你装进来的程序本来就以你的身份跑，它真想读，能叫别的程序替它读。代价：macOS 上起一次多约 11 毫秒（26.3 上量的，十次平均），起来以后没有；Linux 多一个 `bwrap` 父进程，多久没量。2026-12-23 在一台 Mac 上拿这样的规则跑过 node、npm、python3、uv、git、go、bun、osascript，都照常；前七样在工作目录的上一级藏着时也照常。
+  - 理由：关进会话的隔离，很多服务起不来，所以不关，只挡那几处。**防的是好服务被 agent 指使去读，不是防坏服务**：未加限制时你装进来的程序以你的身份跑，它真想读，能叫别的程序替它读。代价：macOS 上起一次多约 11 毫秒（26.3 上量的，十次平均），起来以后没有；Linux 多一个 `bwrap` 父进程，多久没量。2026-12-23 在一台 Mac 上拿这样的规则跑过 node、npm、python3、uv、git、go、bun、osascript，都照常；前七样在工作目录的上一级藏着时也照常。
 - E-229 **怎么拼。**
 
 ```
@@ -355,8 +355,11 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
     放回  --bind F F，只能读的 --ro-bind F F；最后给每个 --tmpfs P 补一条 --remount-ro P
 ```
 
-  - 路径、不存在的跳过，照 E-25、E-31；已经在另一处放回的下面，不再写一遍；`bwrap` 照 E-34 找。能不能用，看 E-110 探 `sandbox` 的结果（起连接以前探，60 秒内探过的不重探）。
-  - 做不到的照旧起，不罩，`Bare::Unable` 带着原因，`connect list` 写出来（`connect.md` C-208）：Windows；Linux 没装 `bwrap`；Linux 上那个程序是 `snap` 装的（解开链接是 `/usr/bin/snap`，或在 `/snap/` 下面：`bwrap` 一律不许里面的程序提权，`snap` 起程序正要提一下，罩着就起不来，原因写 `it was installed with snap, which cannot start inside another layer`）；openagent 自己就在别的隔离里（E-29）。
+  - 路径、不存在的跳过，照 E-25、E-31；已经在另一处放回的下面，不再写一遍；`bwrap` 照 E-34 找。非 Windows 能不能用，看 E-110 探 `sandbox` 的结果（起连接以前探，60 秒内探过的不重探）。
+  - Windows 在 E-228 需罩的宿主路径，用受限身份。`look` 预检，`wrap` 经 E03 的 `Launch` 把启动交给固定、会话不可写的受信启动器。实际程序、实参及管道分开传，不拼 shell。现有 `Launch` 不增加字段，只用其原有程序、参数、目录和环境，通信走既有标准管道。启动器须已在受信系统可用并验证来源，参数只放非秘密策略引用。不能把来自项目的指令当作策略。保留程序登记、超时、整组回收、无窗口及原来的 `Wrap` 签名。`LocalEnv` 普通命令不改。不借此宣称有会话隔离、断网或可执行项目里的脚本。
+  - 先在 Windows 做 E38 可行性试验。用经审查的安全封装或受信系统启动器建立独立受限主令牌（限制 SID、去特权、独立桌面），按对象 ACL 同时约束用户与限制 SID。禁用只限写的令牌。保留 `unsafe` 禁令、依赖和平台审查，E38 只组装参数，不在 veil.rs 调系统 API。若没有可用启动器或须另改平台层、依赖，停在试验，按原审批流程处理，未通过不得引入依赖。给必要运行文件读执行、专属缓存临时区，限已核程序自己的登录文件和本次授权项目所需读写。`reads`、`own`、View 放回与撤回仍按 E-228，禁止向整个家目录、通用用户组授权。不得静默改用户权限。旧配置按已核程序及原配置解析其专用登录，#326 固定测试安装的 files-mcp 只给 `~/.files-mcp-test/session`，项目按已给目录，原路径可用，不能靠改 HOME。别名、重解析点和硬链接按最终对象与身份核准，拒把敏感对象放回。
+  - 起前关掉继承，单列必要通信句柄，禁止继承宿主文件、进程或令牌句柄。子进程继承同等限制且不能逃出回收组。把限制、登录和项目对象身份加入池键，授权变动不得复用。启动器从受信端接收策略，先在同限制下验证可用性与拒读，禁止先起后降权。缺能力或身份、对象、句柄边界无法保证时 `Unable` 拒启，C-208 明示，不回落同用户裸跑。正组未起或读不到登录仍失败。
+  - 以下非 Windows 情形做不到的照旧起，不罩，`Bare::Unable` 带着原因，`connect list` 写出来（`connect.md` C-208）：Linux 没装 `bwrap`；Linux 上那个程序是 `snap` 装的（解开链接是 `/usr/bin/snap`，或在 `/snap/` 下面：`bwrap` 一律不许里面的程序提权，`snap` 起程序正要提一下，罩着就起不来，原因写 `it was installed with snap, which cannot start inside another layer`）；openagent 自己就在别的隔离里（E-29）。
   - 看门登记、整组停不变：`sandbox-exec` 把自己换成那个程序；`bwrap` 是组长，它一死里面的跟着死。`logs/outside.jsonl` 记真的那个程序，不记这一层（E-200）。
   - Linux 上罩着的服务调不了 `sudo`；要用的写 `hide = false`。
   - **Linux 上盖住的单个文件，被人改名换掉，那一层就没了**：“the mount point is removed in the mount namespace where it was a mount point”（https://man7.org/linux/man-pages/man7/mount_namespaces.7.html ）。Claude Code 每次刷新登录都这样换 `~/.claude.json`。`veil::again(pid, files) -> Result<(), String>`：起帮手 `__box-cover <进程号> <文件…>`（`env/os_inside.rs`，P15-E21）进到那个隔离里（`setns` 它的用户、挂载空间，进程号照 E-84 从 `/proc` 找），再盖一次 `/dev/null`，没盖上退出 1。谁叫它、盖不上怎么办，见 `connect.md` C-206。文件夹不会这样，macOS 认路径、也不会。

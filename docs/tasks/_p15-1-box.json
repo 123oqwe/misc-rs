@@ -1957,9 +1957,9 @@
      "when": "跑一条 `echo hi`，再跑一条",
      "then": "`calls.txt` 里没有 `build`；次序是 `run`、`exec` 跑 `npm ci`、`exec` 跑 `npm run gen`、`exec` 跑 `echo hi`；两条准备命令的 `-w` 都是 `/w`；第二条命令前没有再跑准备命令"},
     {"name": "container_setup_needs_both_marks", "kind": "ok", "rule": ["E-141", "E-195"],
-     "given": "假引擎，每跑一条准备命令在 `log` 里加一行；`setup = [\"pip install --user x\"]`；`keep.key = \"r1/aaaa\"`，做过一次",
-     "when": "依次各开一个容器跑一条命令：①同一个 `key` ②换成 `r1/bbbb` ③回到 `r1/aaaa`，先改了 `uv.lock` ④同③，先把家目录里的 `.oa-prepared` 换成指到 `<假家>/note` 的链接（`testkit::files::link_to`；造不了链接的机器不换，别的照做） ⑤换一个镜像",
-     "then": "`log` 的行数依次是 1、2、3、4、5。④以后 `<假家>/note` 的内容没变，`.oa-prepared` 是普通文件"},
+     "given": "假引擎，每跑一条准备命令在 `log` 里加一行；`setup = [\"pip install --user x\"]`；`keep.key = \"r1/aaaa\"`，做过一次。另起冷组，固定同一任务、根、保留键及家目录、镜像摘要、准备命令和其余文件，假源备好符合同一依赖范围的两版合法 npm 锁，该组单独用 `image_setup` 和 `setup: npm ci`",
+     "when": "依次各开一个容器跑一条命令：①同一个 `key` ②换成 `r1/bbbb` ③回到 `r1/aaaa`，先改了 `uv.lock` ④同③，先把家目录里的 `.oa-prepared` 换成指到 `<假家>/note` 的链接（`testkit::files::link_to`；造不了链接的机器不换，别的照做） ⑤换一个镜像。同家组三次关开各跑一条命令，第二次不变，第三次只改 `package-lock.json`，独立记录引擎实际 build 和项目准备执行",
+     "then": "`log` 的行数依次是 1、2、3、4、5。④以后 `<假家>/note` 的内容没变，`.oa-prepared` 是普通文件。同家组项目准备增量 1、0、1，镜像构建增量 1、0、0"},
     {"name": "setup_never_gets_the_real_secret", "kind": "err", "rule": ["E-141"],
      "given": "`EnvWant.secrets = { TOK: 密钥 t }`，`t` 的值是 `sk-real-0123456789`；`setup = [\"env > setup.env\"]`；环境依次是 `local`、`sandbox`（Windows 没有，跳过这一种）、`container`（假引擎）",
      "when": "各跑一条 `env`",
@@ -2003,7 +2003,7 @@
     "write": [
      {"file": "crates/agent-std/src/env/prepare.rs", "what": "`prepare`、`missing`（查程序）、标记的哈希和读写、逐条跑 `setup`、拼 `build` 的内容和标签，约 260 行"}],
     "steps": [
-     {"do": "`prepare.rs`：哈希 = 系统、芯片、根目录、`setup`、根目录下那几个锁文件的内容。标记在就过；不在就占锁、再看一次，`local` 先问一声 `may_setup`（没接就算许），许了逐条跑，全成了用 `replace_file` 写 `work/setup/<哈希>`，里面有根目录和毫秒数；容器的家目录里另放一份 `.oa-prepared`，用 `rename_replace` 换，不跟着链接写", "green": ["setup_runs_once", "setup_two_sessions_wait_for_one", "lockfile_change_reruns_setup", "no_setup_no_delay", "container_setup_needs_both_marks"]},
+     {"do": "`prepare.rs` 以系统、芯片、根、`setup`、各锁内容作哈希。标记缺失先占锁复查，`local` 先问 `may_setup`，未接则许。逐条全成用 `replace_file` 写 `work/setup/<哈希>` 记根和耗时。容器家用 `rename_replace` 换 `.oa-prepared` 不跟链接。固定双标记只改 npm 锁，数实际准备和构建", "green": ["setup_runs_once", "setup_two_sessions_wait_for_one", "lockfile_change_reruns_setup", "no_setup_no_delay", "container_setup_needs_both_marks"]},
      {"do": "`prepare` 哪条失败就停：报 `setup failed at step <n>: <命令>` 加最后 40 行，不写标记，要跑的那条命令也不跑。整个准备共 30 分钟，到时整组杀，说是超时。`may_setup` 不许的另走一路：不跑、不写标记，要跑的那条照跑，末尾多一行 `setup did not run: …`，下一条命令以前再问一次", "green": ["setup_failure_shows_step_and_tail", "setup_thirty_minutes_limit", "read_only_session_goes_on_without_setup", "setup_waits_for_the_same_yes_without_a_sandbox"]},
      {"do": "在标记写进去前、后各强杀宿主一次再来：没标记就从第 1 步重跑，有就不跑；锁是系统的，进程死了自己放开。`prepare.rs` 不用另加补救", "green": ["setup_killed_midway_reruns"]},
      {"do": "`missing`：在那个环境里对每个名字跑 `command -v`，第一条命令前查一次并记住；缺了报 `missing in <环境名>: …; install it, or set an image that has it`", "green": ["missing_program_named"]},
