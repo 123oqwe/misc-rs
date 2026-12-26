@@ -661,6 +661,33 @@ def progressive_errors(cards, challenges, spec):
     return problems
 
 
+PG_SIBLINGS = {
+    'P15-D07': 'simple_task_given_a_team_scores_zero',
+    'P15-D09': 'graph_check_is_the_judge',
+    'P15-B32': 'your_chooser_is_asked_in_a_chat_too',
+}
+
+
+def check_progressive_siblings(cards, challenges, spec):
+    """同题不同判据。只删一条或以另一条顶替，不能一次删掉全部同名变异。"""
+    for key, name in PG_SIBLINGS.items():
+        rows = challenges.get(key, [])
+        indexes = [i for i, h in enumerate(rows)
+                   if h.get('how', '').startswith('PG') and name in h['how']]
+        if len(indexes) != 2:
+            yield key+' 缺同题独立变异对照'
+            continue
+        for i, j in (indexes, indexes[::-1]):
+            header = rows[i]['how'].partition('。')[0]
+            body = rows[j]['how'].partition('。')[2]
+            clone = {**rows[i], 'how': header+'。'+body}
+            wrong = {**rows[i], 'how': 'PG99 '+name+'。'+rows[i]['how'].partition('。')[2]}
+            for replacement in ([], [rows[j]], [clone], [wrong]):
+                changed = rows[:i] + replacement + rows[i+1:]
+                if not progressive_errors(cards, {**challenges, key: changed}, spec):
+                    yield key+' 漏拦同题变异'+('顶替' if replacement else '删除')
+
+
 def progressive_expected(stage):
     due = PG_STAGES[:PG_STAGES.index(stage)+1]
     return {(r['file'],r['selector'],os_name,group) for r in progressive_manifest()
@@ -925,6 +952,40 @@ P13/join_takes_the_higher/144
 
 
 
+def replay_errors(cards, challenges):
+    for key in ('R08', 'R38', 'L08', 'S38', 'X50'):
+        owner = 'P15-' + key
+        card = cards.get(owner, {})
+        marker = '原提议人' if key in ('L08', 'R38') else 'request_id'
+        if not any(marker in step['do'] for step in card.get('how', {}).get('steps', [])):
+            yield owner + ' 缺任务重放施工步骤'
+        if not any(h.get('when') == 'pr' and h.get('kind') == 'mutation' and 'request_id' in h['how']
+                   for h in challenges.get(owner, [])):
+            yield owner + ' 缺任务重放反例'
+
+
+def package_errors(cards):
+    table = (D / 'design/00-contract.md').read_text(encoding='utf-8').split('{#00-3}', 1)[-1].split('{#00-3-1}', 1)[0]
+    rows = re.findall(r'^\| `agent-([a-z]+)`[^|]*\| ([^|]+) \|', table, re.M)
+    edges = {key: set(re.findall('[a-z]+', names)) for key, names in rows}
+    baseline = {'kernel': set(), 'runtime': {'kernel'}, 'std': {'runtime'}, 'cli': {'runtime', 'std'}}
+    new = {m[1] for path in cards['P15-G01']['creates']
+           if (m := re.fullmatch('crates/agent-([a-z]+)/Cargo.toml', path))}
+    if len(rows) != len(edges) or new != {'flow', 'client', 'runner', 'gateway'} or set(edges) != baseline.keys() | new:
+        yield '产品包与一期及 G01 不符'
+    for key, deps in baseline.items():
+        for dep in sorted(deps - edges.get(key, set())):
+            yield f'一期直接依赖丢失 agent-{key} → agent-{dep}'
+    if any(dep not in edges for deps in edges.values() for dep in deps):
+        yield '未知内部依赖'
+    if edges.get('flow') or edges.get('kernel') or edges.get('client') != {'flow'}:
+        yield '两个纯逻辑包须独立，客户端只依赖 flow'
+    try:
+        TopologicalSorter(edges).prepare()
+    except CycleError:
+        yield '产品包循环依赖'
+
+
 def everything(tools, pairs):
     # 先核本地静态结构，再调用发卡工具。
     want = load(T / '_p15-scope.json')
@@ -941,6 +1002,7 @@ def everything(tools, pairs):
     say('X44 改名清单与实际文件一致', '' if pairs == files else '名单或次序不符')
     by_id = {c['id']: c for c in cards}
     ids = set(by_id)
+    say('产品包和一期直接依赖', list(package_errors(by_id)))
     say('卡数和登记一样', '' if len(cards) == len(ids) == want['cards'] + 17 == 606 else
         f'{len(cards)} 张，{len(ids)} 个 ID，登记新卡 {want["cards"]} 张')
     counts = sum(len(c['cases']) for c in cards)
@@ -961,11 +1023,13 @@ def everything(tools, pairs):
     blocks = {x['id'] for x in b['blocks']} | {'dev'}
     outer = b['outer']
     dynamic(by_id, outer)
-    say('PG01–PG06 渐进选择、分组与批门', progressive_errors(
-        by_id, load(T / '_p15-challenges.json')['challenges'],
-        (D / '04-testing.md').read_text(encoding='utf-8'))[:6])
+    challenges = load(T / '_p15-challenges.json')['challenges']
+    spec = (D / '04-testing.md').read_text(encoding='utf-8')
+    say('PG01–PG06 渐进选择、分组与批门', progressive_errors(by_id, challenges, spec)[:6])
+    say('任务重放和原提议人', list(replay_errors(by_id, challenges)))
+    say('PG 同题独立变异反例', list(check_progressive_siblings(by_id, challenges, spec)))
     say('凭证判例、双层 TDD、变异和两项外环', credential_errors(
-        by_id, outer, load(T / '_p15-challenges.json')['challenges'])[:5])
+        by_id, outer, challenges)[:5])
     say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
     say('检查不重名', '' if len({o['name'] for o in outer}) == len(outer) else '有重名')
     say('整体检查的归属、批次、by、给当得', [o.get('name') for o in outer if not
