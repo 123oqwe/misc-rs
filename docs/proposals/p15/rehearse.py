@@ -438,6 +438,386 @@ def selftest():
     print(f'自测通过：好样本 0 个问题，{n} 个坏样本全抓到；老规矩发错包的最短一条路：{" → ".join(path)}（{"、".join(why)}）')
 
 
+
+def capacity_profile(linux_cores=8, linux_ram=64, linux_disk=1000, mac_slots=1, windows_slots=2):
+    """离线假设，CPU 物理核、内存和盘 GB、时间分钟。绝不作为派发许可。"""
+    return dict(linux_cores=linux_cores, linux_ram=linux_ram, linux_disk=linux_disk,
+                reserve=[2, 12, 160], guest=[6, 24, 100], linux_slots=3,
+                mac_slots=mac_slots, mac=[10,16,256], mac_reserve=[4,8,100], mac_guest=[4,8,100],
+                windows_slots=windows_slots, local_slots=4, model_limit=5,
+                depth=2, cold=.25, retry=.03, rework=.08, queue_red=.03, write_unit=40,
+                observations=[], image='candidate-v1', modules={})
+
+
+def capacity_replay(root, profile, seed=1):
+    """R15.4 全树离散事件演练。冻结后的 X42 已在主干。只比较假设，不产生检查或授权。"""
+    from pathlib import Path
+    from statistics import median
+    import math
+    p = profile
+    if not isinstance(p, dict) or set(p) != set(capacity_profile()):
+        raise ValueError('完整容量与时间参数缺失或未知')
+    def integer(x, minimum=1):
+        if type(x) is not int or x < minimum:
+            raise ValueError('容量须为有界整数')
+        return x
+    for k in ('reserve', 'guest', 'mac', 'mac_reserve', 'mac_guest'):
+        if type(p[k]) is not list or len(p[k]) != 3:
+            raise ValueError(k)
+        for n in p[k]:
+            integer(n)
+    for k in ('reserve', 'guest', 'mac_reserve', 'mac_guest'):
+        if any(n < floor for n, floor in zip(p[k], capacity_profile()[k])):
+            raise ValueError('低于本版主机预留或客体下限')
+    spec = [integer(p[k]) for k in ('linux_cores', 'linux_ram', 'linux_disk')]
+    linux = min(integer(p['linux_slots']), *((a-b)//c for a,b,c in zip(spec,p['reserve'],p['guest'])))
+    local = min(integer(p['local_slots']), integer(p['model_limit'])*4//5)
+    slots = dict(local=integer(local,2), linux=integer(linux), macos=integer(p['mac_slots']),
+                 windows=integer(p['windows_slots'],2))
+    if any(a<b+c for a,b,c in zip(p['mac'],p['mac_reserve'],p['mac_guest'])):
+        raise ValueError('单台 Mac 连一个干净客体也放不下')
+    if slots['macos'] > 3 or integer(p['depth'],0)>6 or not isinstance(p['modules'],dict):
+        raise ValueError('只模拟一台单槽 Mac 和至多两槽等价外援，WIP 深度 0–6')
+    for k in ('cold','retry','rework','queue_red','write_unit'):
+        x = p[k]
+        if type(x) not in (int,float) or not math.isfinite(x) or not (0 < x if k=='write_unit' else 0<=x<=1):
+            raise ValueError(k)
+    if p['queue_red'] == 1:
+        raise ValueError('永久失败无完工时间')
+    # 同一硬件及工件版本、同一池、工种、缓存桶的观测。使用占槽到确认清理的时长，排队由模型生成。
+    base = dict(red=3, green=7, challenge=4, mutants=12, quick=1.8, tools=1,
+                linux=7, windows=7.35, macos=2.9, windows_selected=4, macos_selected=2)
+    shape = dict(linux=spec, macos=p['mac'], macos_extra='hosted-arm64', windows='hosted-x64')
+    observed, seen = collections.defaultdict(list), set()
+    if type(p['observations']) is not list or not isinstance(p['image'],str) or not p['image'].strip():
+        raise ValueError('镜像或实测缺失')
+    for row in p['observations']:
+        if not isinstance(row,dict) or set(row) != {'pool','machine','image','job','cache','receipt','minutes','phase'}:
+            raise ValueError('采样字段')
+        pool, job, bucket, minutes, receipt = (row[k] for k in ('pool','job','cache','minutes','receipt'))
+        want = job.split('_')[0] if isinstance(job,str) else ''
+        allowed = ('macos','macos_extra') if want=='macos' else (('windows',) if want=='windows' else ('linux',))
+        if (not isinstance(receipt,str) or not receipt.strip() or receipt in seen or pool not in allowed
+                or row['machine']!=shape[pool] or row['image']!=p['image'] or not isinstance(job,str)
+                or job not in base or row['phase'] not in (('pr','queue') if want in
+                    ('quick','tools','linux','macos','windows') else ('try',))
+                or bucket not in ('cold','warm') or type(minutes) not in (int,float)
+                or not math.isfinite(minutes) or minutes<=0):
+            raise ValueError('采样身份、耗时或缓存条件错误')
+        observed[pool,job,bucket,row['phase']].append(minutes)
+        seen.add(receipt)
+    data = Path(root)/'docs/proposals/p15'
+    def load_file(f):
+        return json.loads((data/f).read_text(encoding='utf-8'))
+    cards = T.load(str(Path(root)/'docs/tasks'))[0]+load_file('batch0-cards.json')['tasks']
+    outer = load_file('blocks.json')['outer']
+    if len(cards)!=606 or len(outer)!=702 or len({c['id'] for c in cards})!=606:
+        raise ValueError('需完整冻结树')
+    w = World(cards, outer)
+    C, D = w.C, w.D
+    manifest = module(str(Path(HERE)/'check_how.py')).execution_manifest(Path(root), changed=[], labels=[],
+                                                                   phase='pr', merged=set(C))
+    if set(C)!=set(manifest) or loops(D):
+        raise ValueError('清单或先后顺序无效')
+    group = {}
+    for section in re.split(r'^### ',(data/'10-modules.md').read_text(encoding='utf-8'),flags=re.M)[1:]:
+        for line in re.findall(r'^- \*\*卡\*\*：(.+)',section,flags=re.M):
+            for batch in line.rstrip('。').split('；'):
+                for short in batch.split('：')[1].split():
+                    i = short if short.startswith('P1-') else 'P15-'+short
+                    if i in group:
+                        raise ValueError(i)
+                    group[i] = section.splitlines()[0]
+    if group.keys()!=C.keys() or set(p['modules'])-set(group.values()):
+        raise ValueError('模块不齐或未知')
+    ceiling = {g: integer(p['modules'].get(g,p['depth']),0) for g in set(group.values())}
+    if max(ceiling.values())>p['depth']:
+        raise ValueError('模块超出全局深度')
+    depth, clean = dict(ceiling), collections.Counter()
+    extra = {'P1-X46':{'P1-X56','P1-X47'}, 'P1-X51':{'P1-X56'}, 'P1-X54':{'P15-D01'},
+             'P15-E01':{'P1-X54'}, 'P15-D27':{'P1-X54'}}
+    pilot = {'P1-X43','P1-X44','P1-X47'}
+    zero = {i for i in C if C[i]['stage']=='0'}
+    gates = {'P15-G01':'0','P15-X06':'1','P15-X09':'2A','P15-X13':'2B',
+             'P15-X17':'3','P15-X21':'4','P15-X24':'A','P15-X25':'B'}
+    # 同种子同一工作按卡和尝试号取同一分位，便于只变硬件和槽位比较。
+    rnd = lambda *key: random.Random(repr((seed,*key))).random()
+    counts, busy, used, peaks, waits = (collections.Counter() for _ in range(5))
+    Q, events, pending, serial = [], [], [], itertools.count()
+    latency=collections.defaultdict(list)
+    trace = {'P1-X42':dict(start=0, proof=0, open=0, end=0, depth=0)}
+    main, proof, held, unsent = set(trace), set(trace), set(), set(C)-set(trace)
+    hours, task, train = {}, {}, []
+    t = new = max_train = 0
+    stage = lambda i: C[i]['stage']
+    cap = lambda: min(local-1,3 if new<10 else 6 if new<30 else 8)
+    def service(i,job,pool):
+        attempt = task[i]['round']
+        bucket = 'cold' if rnd(i,job,attempt,'cold')<p['cold'] else 'warm'
+        samples = observed.get((pool,job,bucket,task[i]['state'] if task[i]['state'] in ('pr','queue') else 'try'),[])
+        counts[bucket]+=1
+        counts['observed' if len(samples)>=5 else 'assumed']+=1
+        length = median(samples) if len(samples)>=5 else base[job]*(1.6 if bucket=='cold' else 1)+1
+        if rnd(i,job,attempt,'infrastructure')<p['retry']:
+            counts['retry']+=1
+            length *= 2   # 单次同池重试成功，失败时长保守按完整占位计
+        return length
+    def launch(length,kind,i,need):
+        for pool,n in need.items():
+            used[pool]+=n
+            peaks[pool]=max(peaks[pool],used[pool])
+            busy[pool]+=length*n
+            if pool in slots and used[pool]>slots[pool]:
+                raise ValueError('池超额')
+        heapq.heappush(events,(t+length,next(serial),kind,i,need))
+    def merge(i):
+        nonlocal new
+        if D[i]-main or extra.get(i,set())-main or w.waits_for_body(i,main):
+            raise ValueError(i+' 早合')
+        main.add(i)
+        trace[i]['end']=t
+        new+=stage(i)=='1'
+        # 情景假设每个合入另有一份同模块、唯一身份的独立搬迁实作或演练，含深度为零的卡。
+        g=group[i]
+        if task[i].get('conflict') or trace[i].get('failures'):
+            clean[g]=0
+        else:
+            counts['clean_drill']+=1
+            clean[g]+=1
+            if clean[g]>=10:
+                depth[g]=min(ceiling[g],depth[g]+1)
+                clean[g]=0
+    def begin(i,groups):
+        task[i]['groups']=collections.deque(groups)
+        step(i)
+    def step(i):
+        job=task[i]
+        if job['groups']:
+            batch=job['groups'].popleft()
+            job['left']=len(batch)
+            for name in batch:
+                pending.append((t,i,name))
+            return
+        state=job['state']
+        if state=='pilot':
+            job['state']='waiting'
+            return
+        if state=='pr':
+            if 'P1-X54' in main:
+                Q.append(i)
+                job['state']='queue'
+                job['ready']=t
+            else:
+                merge(i)
+            return
+        if state=='gate':
+            hours[gates[i]]=round(t/60,3)
+            return write(i)
+        proof.add(i)
+        trace[i]['proof']=t
+        held.add(i)
+    def write(i,move=False):
+        job,m=task[i],manifest[i]
+        job['round']+=1
+        job['state']='pilot' if i=='P1-X58' and job['round']==1 else 'write'
+        names=[['test'],['red'],['implementation'],['green']]
+        if m['mutants']:
+            names+=[['mutants']]
+        names+=[['review']*m['reviews']+(['mutants'] if m['mutants'] else []),['challenge']]
+        if move:
+            counts['reproof']+=1
+            names[0]=['move']
+        if i=='P1-X58' and job['state']=='pilot':
+            names+=[['probe']]
+        begin(i,names)
+    def start_pr(i):
+        held.remove(i)
+        trace[i]['open']=t
+        trace[i]['queue']=0
+        task[i]['state']='pr'
+        platforms=manifest[i]['platforms']
+        remote=[]
+        for pool in ('macos','windows'):
+            level='full' if 'P1-X54' not in main else platforms[pool]
+            if level!='none':
+                remote.append(pool if level=='full' else pool+'_selected')
+        begin(i,[['quick','tools'],['linux'],remote+['external']])
+    def dispatch():
+        nonlocal train,max_train
+        free={k:n-used[k] for k,n in slots.items()}
+        if Q and not train:
+            width=min(len(Q),3,free['linux'],free['macos'],free['windows']//2)
+            if width:
+                train,Q[:width]=Q[:width],[]
+                max_train=max(max_train,width)
+                lengths=[]
+                owner=not used['mac_local']
+                for idx,i in enumerate(train):
+                    latency['queue'].append(t-task[i]['ready'])
+                    waits['queue']+=t-task[i]['ready']
+                    trace[i]['queue']+=t-task[i]['ready']
+                    task[i]['round']+=1
+                    m='macos_extra' if idx or not owner else 'macos'
+                    lengths.append(sum(service(i,j,'linux') for j in ('quick','tools','linux'))
+                                   +max(service(i,'windows','windows'), service(i,'macos',m)))
+                    counts['queue_tree']+=1
+                launch(max(lengths),'queue','',dict(linux=width,macos=width,windows=2*width,mac_local=int(owner)))
+            # 容量不足时先排空已有作业，再接新请求，避免整趟永远预留不到完整一棵树。
+        for item in sorted(pending,key=lambda x:x[2]!='review'):
+            since,i,name=item
+            if name in base:
+                pool=name.split('_')[0] if name.startswith(('macos','windows')) else 'linux'
+                req=2 if name=='windows' else 1
+                if (Q and not train) or used[pool]+req>slots[pool]:
+                    continue
+                image='macos_extra' if pool=='macos' and used['mac_local'] else pool
+                length=service(i,name,image)
+                need={pool:req}
+                if image=='macos':
+                    need['mac_local']=1
+            elif name in ('external','accept','probe'):
+                length={'external':12,'probe':60,'accept':180}[name]
+                if name=='accept':
+                    length+=60*{'3':48,'A':72,'B':96}.get(gates[i],0)
+                need={}
+            else:
+                role='review' if name=='review' else 'writer'
+                if used['local']>=local or used[role]>=(3 if role=='review' else cap()):
+                    continue
+                amount=p['write_unit']*dict(S=1,M=2,L=3)[C[i]['size']]*(.6+rnd(i,'work'))
+                length=dict(test=.2*amount,implementation=.8*amount+REAL.get(i,0),review=18,move=5)[name]
+                if task[i]['round']>1 and name=='implementation':
+                    length*=.5 if task[i].get('conflict') else .25
+                need={'local':1,role:1}
+            latency[name].append(t-since)
+            waits[name]+=t-since
+            counts[name]+=1
+            pending.remove(item)
+            launch(length,'done',i,need)
+    def unlocked(i):
+        return not D[i]-main and not extra.get(i,set())-main and not w.waits_for_body(i,main)
+    def active(i):
+        return task[i]['state'] not in ('waiting','gate','pr') and i not in held
+    def chain(i):
+        predecessors=D[i]-main
+        under=set(predecessors)
+        longest=0
+        for j in sorted(predecessors-w.gate):
+            n,below=chain(j)
+            under.update(below)
+            longest=max(longest,n)
+        return int(bool(predecessors))+longest,under
+    def plan():
+        # X58 脚本独立复核和探测后让位。三份真实试验复核完再回填账本。
+        x='P1-X58'
+        if x in task and task[x]['state']=='waiting' and pilot<=proof:
+            write(x)
+        for i in sorted(held):
+            if unlocked(i):
+                if task[i]['rebase']:
+                    task[i]['rebase']=False
+                    held.remove(i)
+                    proof.discard(i)
+                    g=group[i]
+                    task[i]['conflict']=rnd(i,'conflict')<p['rework']
+                    if task[i]['conflict']:
+                        depth[g]=max(0,depth[g]-1)
+                        clean[g]=0
+                        counts['conflict']+=1
+                    write(i,True)
+                else:
+                    start_pr(i)
+        if len(Q)>8:
+            return
+        current={i for i in task.keys()-main if active(i)}
+        avail=cap()-len(current)
+        if avail<=0:
+            return
+        occupied=set().union(*(OWNISH(C[i]) for i in current))
+        for i in sorted(unsent,key=lambda i:(i not in {'P15-D01','P15-X26'},-w.tail[i],i)):
+            if i!=x and not pilot<=proof and (task.get(x,{}).get('state')!='waiting' or i not in pilot):
+                continue
+            if i in zero and len((task.keys()-main)-{x} | ({x} if x in current else set()))>=3:
+                continue
+            if i not in zero and i!='P15-G01' and 'P15-G01' not in main:
+                continue
+            miss=D[i]-main
+            if miss and (i in gates or i in zero or i in w.gate):
+                continue
+            if i=='P15-G01' and not zero<=main:
+                continue
+            if i=='P1-X54' and not extra[i]<=main:
+                continue
+            if not miss and w.waits_for_body(i,main):
+                continue
+            if miss-w.gate-proof:
+                continue
+            stack,under=chain(i)
+            if under-w.gate-proof:
+                continue
+            paths=OWNISH(C[i])
+            if stack>min(depth[group[k]] for k in under|{i}) or paths&occupied or any(paths&OWNISH(C[j]) for j in under):
+                continue
+            unsent.remove(i)
+            trace[i]=dict(start=t,depth=stack)
+            task[i]=dict(round=0,rebase=bool(miss))
+            if i in gates:
+                task[i]['state']='gate'
+                begin(i,[['accept']])
+            else:
+                write(i)
+            occupied.update(paths)
+            avail-=1
+            if not avail:
+                break
+    while len(main)<len(C):
+        plan()
+        dispatch()
+        if not events:
+            raise ValueError(f'容量或依赖阻塞，已完成 {len(main)}，未合 {sorted(task.keys()-main)[:8]}')
+        t=events[0][0]
+        while events and events[0][0]==t:
+            _,_,kind,i,need=heapq.heappop(events)
+            used.subtract(need)
+            if kind=='done':
+                task[i]['left']-=1
+                if not task[i]['left']:
+                    step(i)
+            else:
+                for j in train:
+                    task[j]['ready']=t
+                for index,j in enumerate(train):
+                    if rnd(j,task[j]['round'],'failure')<p['queue_red']:
+                        counts['queue_red']+=1
+                        counts['invalidated']+=len(train)-index-1
+                        Q[:0]=train[index+1:]
+                        proof.discard(j)
+                        g=group[j]
+                        depth[g]=max(0,depth[g]-1)
+                        clean[g]=0
+                        trace[j]['failures']=trace[j].get('failures',0)+1
+                        if trace[j]['failures']>=4:
+                            raise ValueError(j+' 反复失败，停止估算')
+                        write(j,True)
+                        break
+                    if w.waits_for_body(j,main):
+                        counts['body_changed']+=1
+                        counts['invalidated']+=len(train)-index-1
+                        Q[:0]=train[index+1:]
+                        held.add(j)
+                        break
+                    merge(j)
+                train=[]
+    return dict(forecast_only=True, seed=seed, slots=slots, cards_per_day=round((len(main)-1)*1440/t,3),
+                wait_minutes={k:dict(n=len(v),median=median(v),p95=sorted(v)[math.ceil(len(v)*.95)-1],
+                                     maximum=max(v)) for k,v in latency.items()},
+                peaks=dict(peaks), gate_hours=hours, hours=round(t/60,3),
+                wip_reduced={g:v for g,v in depth.items() if v<ceiling[g]},
+                max_train=max_train, edges=sum(map(len,D.values())), cards=trace, counts=dict(counts),
+                utilisation={k:round(busy[k]/(t*v),4) for k,v in slots.items()},
+                wait_hours={k:round(v/60,2) for k,v in waits.items()})
+
+
 if __name__ == '__main__':
     if '自测' in sys.argv[1:]: selftest(); sys.exit()
     bad = look(*read())

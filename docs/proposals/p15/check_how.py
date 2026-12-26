@@ -157,6 +157,226 @@ def selftest():
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     print('自测：14 条坏样本都抓住了，样板都过')
 
+
+# R15.4 受信规划投影。受理端必须重新算实际树，绝不从 PR 加载本模块或执行这里的命令。
+_SYSTEM_CHANGE = re.compile(
+    r'crates/[^/]+/(?:src/(?:[^/]+/)*os(?:_[^/]*)?\.rs|tests/(?:[^/]+/)*os_[^/]*\.rs)'
+    r'|crates/agent-std/src/(?:env|store|ext/mcp|mcp)/.+|crates/agent-cli/src/os_signals\.rs'
+    r'|install/.+|tools/package\.sh|\.github/(?:workflows|actions)/.+|\.cargo/config\.toml'
+    r'|rust-toolchain\.toml|Cargo\.lock', re.DOTALL)
+_HAND = {f'P1-X{n}' for n in (43, 44, 45, 46, 47, 55, 56, 57, 58)}
+_SPECIAL = {'apple_container_is_a_real_virtual_machine': 'macos-26+apple-container',
+            'kata_is_a_real_virtual_machine': 'linux+kata',
+            'spans_reach_the_official_collector_while_it_runs': 'otel-collector',
+            'clean_machine_to_first_job_in_five_minutes': 'clean-machine'}
+
+
+def _known(values, field):
+    if values is None:
+        return set()
+    if not isinstance(values, (list, tuple, set, frozenset)) or any(
+            not isinstance(v, str) or not v or '\x00' in v for v in values):
+        raise ValueError(field)
+    if field == 'changed' and any(set(p.split('/')) & {'', '.', '..'} or '\\' in p for p in values):
+        raise ValueError('需要仓库相对路径，含改名前后两端')
+    return set(values)
+
+
+def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None):
+    """只读逐卡需求。changed 是所有增删、改名前后路径。merged 是候选前主干卡号集。
+    None 代表未知；[] 表示确知为空。规划缺输入只出阻断投影。永不证明已运行或授权。
+    """
+    if phase not in ('pr', 'queue', 'batch'):
+        raise ValueError('phase')
+    missing = [k for k, v in [('changed', changed), ('labels', labels), ('merged', merged)] if v is None]
+    files, tags, base = _known(changed, 'changed'), _known(labels, 'labels'), _known(merged, 'merged')
+    tasks = Path(root).resolve() / 'docs/tasks'
+    prop = tasks.parent / 'proposals/p15'
+    deck, errors = T.load(str(tasks))
+    if errors:
+        raise ValueError(errors)
+    zero = read(prop / 'batch0-cards.json')['tasks']
+    cards = {c['id']: c for c in zero + deck}
+    partial = not deck
+    if ({c['id'] for c in zero} != {f'P1-X{n}' for n in range(42, 59)}
+            or len(cards) != len(zero) + len(deck) or len(cards) not in (17, 606) or base - cards.keys()):
+        raise ValueError('卡号、重号、基线或数量不符')
+    if partial:
+        missing.append('eight-slices')
+    import hashlib
+    challenge_file = tasks / '_p15-challenges.json'
+    challenges = {} if partial and not challenge_file.exists() else read(challenge_file)['challenges']
+    if not partial and (cards.keys() != challenges.keys() or not all(challenges.values())
+                        or sum(map(len, challenges.values())) != 2837
+                        or hashlib.sha256(challenge_file.read_bytes()).hexdigest() !=
+                        '4f7f3473fbed481a38332057b1d6d86d28d635670d3a0f62af0c8a23ed3a635c'):
+        raise ValueError('挑战覆盖不完整')
+    deps = T.deps(zero + deck)
+    T.reach(deps)  # 拒绝环，防止过滤未登记前置后误发。
+    if not partial and any(set(c['after']) - cards.keys() for c in cards.values()):
+        raise ValueError('未知前置')
+    registry_file = prop / 'blocks.json'
+    outer = [] if partial and not registry_file.exists() else read(registry_file)['outer']
+    registry = {o['name']: o for o in outer}
+    if (not partial and len(registry) != 702) or len(outer) != len(registry):
+        raise ValueError('外环登记数量或重名')
+    names = {i: {v['name'] for v in c['cases']} for i, c in cards.items()}
+    related = {i: [] for i in cards}
+    # 与当前卡无关但早已到期的仍须验。共用不可变身份序列，避免丢掉回归检查。
+    already_due = []
+    for o in outer:
+        owner, name = o['card'], o['name']
+        required = {owner, *o['by']}
+        if not partial and (o['level'] not in {'eval', 'scene', 'joint'} or not o['by'] or required - cards.keys() or name not in names[owner]):
+            raise ValueError(f'{name} 外环正文、提供者或用例缺失')
+        on = o.get('on', [])
+        lane = ('eval' if o['level'] == 'eval' else 'hand' if on == ['hand']
+                else 'nightly' if on == ['nightly'] else 'ci')
+        platforms = on or cards.get(owner, {}).get('os') or ['linux']
+        if lane == 'ci' and set(platforms) - {'linux', 'windows', 'macos'}:
+            raise ValueError(f'{name} 非法系统')
+        if not partial and merged is not None and required <= base and lane == 'ci':
+            already_due.append(name)
+        for i in sorted(required & cards.keys()):
+            due = None if partial or merged is None else required <= base | {i}
+            related[i].append(dict(name=name, card=owner, by=o['by'], stage=o['stage'], level=o['level'],
+                                   late=o.get('late', False), lane=lane, due=due, on=on,
+                                   targets=platforms if lane == 'ci' else [],
+                                   waiting=None if due is None else sorted(required - base - {i})))
+    import runpy
+    rules = runpy.run_path(str(HERE / 'bootstrap.py'))
+    jobs = rules['job_manifest']((HERE / '04-testing.md').read_text(encoding='utf-8'))
+    if len(jobs) != 18 or any(not j['goal'] or not j['negative'] for j in jobs):
+        raise ValueError('批门作业目录不完整')
+    formal = {'P1-X46': ['P1-X56', 'P1-X47'], 'P1-X51': ['P1-X56'], 'P1-X54': ['P15-D01'],
+              'P15-D27': ['P1-X54'], 'P15-E01': ['P1-X54']}
+    result = {}
+    for i, c in sorted(cards.items()):
+        how, cases, local = c['how'], c['cases'], names[i]
+        guards = [v['name'] for v in cases if v.get('expect') == 'pass']
+        steps = how['steps']
+        green = [k for step in steps for k in step['green']]
+        if (not local or len(local) != len(cases) or len(green) != len(set(green))
+                or local != set(green) | set(guards) or set(how.get('job', [])) - local):
+            raise ValueError(f'{i} 内环步骤或用例归属不完整')
+        proof = 'PLAN' if i == 'P1-X42' else '手验' if i in _HAND else '机器验'
+        skeleton = i.startswith('P15-G')
+        gate = c.get('kind') == 'gate'
+        double = skeleton or (c.get('_area') in {'flow', 'runner', 'ledger', 'act', 'box'} and c['tier'] == 'strong')
+        mutants = i.startswith(('P15-F', 'P15-L', 'P15-P')) or (
+            i.startswith('P15-R') and any(v['kind'] == 'crash' for v in cases))
+        runs, trial = c.get('runs', []), {}
+        os_set = set(c.get('os', []))
+        for v in cases:
+            os_set.update(v.get('os') or [])
+            if 'run' in v:
+                matches = [r for r in runs if r == v['run'] or r.startswith(v['run'] + '@')]
+                if not matches:
+                    raise ValueError(f'{i} 试验目标缺失')
+                trial[v['name']] = matches
+        for run in runs:
+            host = run.split('@')[1].split('-')[0]
+            os_set.add('linux' if host == 'ubuntu' else host)
+        if os_set - {'linux', 'macos', 'windows'}:
+            raise ValueError(f'{i} 非法平台')
+        declared = set(c['owns'] + c['edits'] + c['tests'] + c.get('fixtures', []) + c.get('creates', []))
+        paths = declared | files
+        hits = sorted(p for p in paths if _SYSTEM_CHANGE.fullmatch(p))
+        reasons = [label for label, condition in (
+            ('unknown', missing), ('all-tree', phase != 'pr'), ('plan', proof == 'PLAN'), ('skeleton', skeleton),
+            ('gate', gate), ('os-matrix', 'os-matrix' in tags), ('system', hits)) if condition]
+        if any(f.endswith('.rs') and ('/tests/' in f or f in c['tests']) for f in paths):
+            os_set.add('windows')
+        waits, special, now, deferred = [], set(), [], []
+        for o in related[i]:
+            name = o['name']
+            if o['lane'] != 'ci':
+                if name in _SPECIAL:
+                    special.add(_SPECIAL[name])
+                continue
+            if o['due'] is not False:
+                now.append(name)
+                os_set.update(set(o['targets']) - {'macos'})
+                if 'macos' in o['on']:
+                    os_set.add('macos')
+            elif (not skeleton and not o['late'] and o['stage'] == c['stage'] and i in o['by']
+                  and o['waiting'] == [o['card']] and o['card'] not in o['by']):
+                waits.append(o['card'])
+        platforms = {p: 'full' if reasons or p == 'linux' else 'selected' if p in os_set else 'none'
+                     for p in ('linux', 'windows', 'macos')}
+        if platforms['macos'] == 'none':
+            deferred = [o['name'] for o in related[i] if o['name'] in now and 'macos' in o['targets']]
+        challenge_rows = challenges.get(i, [])
+        for ch in challenge_rows:
+            if 'case' in ch:
+                if ch['case'] not in local and ch['case'] not in registry:
+                    raise ValueError(f'{i} 挑战用例缺失')
+            elif ch.get('when') not in {'pr', 'batch', 'nightly'}:
+                raise ValueError(f'{i} 挑战时机缺失')
+        # 用例保留原断言。把例外单列，永远不能拿空的普通红测冒充试验或手验。
+        tdd = {}
+        for v in cases:
+            k = v['name']
+            o = registry.get(k)
+            body = o and o['card'] == i
+            if proof == 'PLAN':
+                rule = 'plan'
+            elif k in trial:
+                rule = 'trial'
+            elif body and (o['level'] == 'eval' or set(o.get('on', [])) & {'hand', 'nightly'}):
+                rule = 'batch-special'
+            elif k in guards:
+                rule = 'pass-then-break'
+            elif skeleton or gate:
+                rule = 'skeleton-three-os' if skeleton else 'batch-gate'
+            elif c.get('kind') == 'tests' and not runs:
+                rule = 'restore-bug-assert-red'
+            elif body and i not in o['by']:
+                rule = ('recompute-by' if merged is None else 'pass-then-break'
+                        if set(o['by']) <= base else 'outer-red-until-due')
+            else:
+                rule = 'red-then-green'
+            tdd[k] = rule
+        specials = [o['name'] for o in outer if gate and o['stage'] == c['stage']
+                    and (o['level'] == 'eval' or set(o.get('on', [])) & {'hand', 'nightly'})]
+        special.update(_SPECIAL[k] for k in specials if k in _SPECIAL)
+        proof_jobs = ['tdd/red', 'tdd/check']
+        if proof == 'PLAN':
+            proof_jobs = ['plan-review']
+        elif proof == '手验':
+            proof_jobs = ['manual-red', 'manual-green', 'manual-check']
+        elif skeleton or gate:
+            proof_jobs = ['skeleton-three-os', 'two-reviews'] if skeleton else ['batch-gate']
+        elif c.get('kind') == 'tests' and not runs:
+            proof_jobs = ['tdd/check', 'restore-bug-assert-red']
+        due_ids = rules['roster']({'P15-X24': 'A', 'P15-X25': 'B'}.get(i, c['stage'])) if gate else {}
+        result[i] = dict(
+            operational_deps=formal.get(i, []),
+            batch_jobs=[j for j in jobs if i == j['owner'] or i in j['providers']],
+            gate_jobs=[j for j in jobs if j['id'] in due_ids],
+            id=i, stage=c['stage'], phase=phase, after=c['after'], deps=deps[i], locks=c.get('locks', []),
+            blocked=missing + sorted(set(waits) | ((set(deps[i]) | set(formal.get(i, []))) - base)), dispatch=False,
+            gate_special=specials, kind=c.get('kind') or ('skeleton' if skeleton else 'work'),
+            fixtures=c.get('fixtures', []), creates=c.get('creates', []), freezes=c.get('freezes', False),
+            files=sorted(declared), optional=c.get('optional', False),
+            machines={p: target for p, target in (
+                ('linux', 'ubuntu-24.04-x64'), ('macos', 'macos-15-arm64'), ('windows', 'windows-2025-x64'))
+                      if platforms[p] != 'none'},
+            proof=proof, reviews=0 if proof == 'PLAN' else 1 + int(double), mutants=mutants,
+            cases=cases, job=how.get('job', []), steps=steps, red=how['red'], guards=guards, tdd=tdd,
+            red_cmd=c['red_cmd'], green_cmd=c['green_cmd'], tests=c['tests'], evidence=c.get('evidence', []),
+            benign=c.get('benign', []), replaces=c.get('replaces', []), challenges=challenge_rows,
+            outer=related[i], baseline_due=already_due.copy(), queue_macos=deferred,
+            special=sorted(special), runs=runs, trial=trial, network=c.get('network', False),
+            platforms=platforms, reasons=reasons, hits=hits, os=c.get('os', []),
+            check=['quick', 'tools', 'linux-online', 'linux-offline', 'critical', 'install-A1', 'perf',
+                   'outside', 'gate-always', 'bot-review', 'trusted-cleanup'],
+            proof_jobs=proof_jobs + (['tdd/mutants'] if mutants else []),
+            extra=[] if proof == 'PLAN' else [
+                'two-distinct-breaks', 'guard-and-stub-assertions', 'independent-review', 'challenge',
+                'fault-and-side-effect', 'evidence', 'benign', 'review-seven-verdicts'])
+    return result
+
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['自测']: selftest(); sys.exit()
