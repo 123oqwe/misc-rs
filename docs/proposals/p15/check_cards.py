@@ -13,7 +13,7 @@ STAGES = ['0', '1', '2A', '2B', '3', '4', '5']
 # 能等谁：2A、2B 同时做；2B 的卡可以点名等 2A 的某一张，反过来不行，所以不会互等
 BEFORE = {'0': [], '1': ['0'], '2A': ['0', '1'], '2B': ['0', '1', '2A'], '3': ['0', '1', '2A', '2B'], '4': ['0', '1', '2A', '2B', '3'], '5': STAGES[:-1]}
 MUST = dict(id=str, title=str, stage=str, tier=str, size=str, owns=list, edits=list, tests=list, read=list, after=list, covers=list, cases=list, red_cmd=str, green_cmd=str)
-MAY = dict(kind=str, by=list, creates=list, fixtures=list, locks=list, os=list, benign=list, evidence=list, scenes=list, reqs=list, notes=str, max_lines=int, network=bool, optional=bool, what=str, how=dict, needs_real=list, runs=list, freezes=bool, because=dict, replaces=list)
+MAY = dict(contract=dict, kind=str, by=list, creates=list, fixtures=list, locks=list, os=list, benign=list, evidence=list, scenes=list, reqs=list, notes=str, max_lines=int, network=bool, optional=bool, what=str, how=dict, needs_real=list, runs=list, freezes=bool, because=dict, replaces=list)
 DRILL = ('P15-B29', 'P15-X27', 'P15-X28', 'P15-X29', 'P15-X30')     # 从外面加东西的演练（约定 8.2、17）
 # 指着别的用例又不点名：前九种是仓库 tools/check_elision.py 对卡片的规矩，照抄；后一种是同一个毛病换了说法
 POINTS = re.compile(r'上一条(?!\s*(?:事件|消息|提交|记录|命令|日志|输入|行|`))|[上前]一个?用例|同上|（略）|\(略\)|(?<![忽策])略。|以此类推|(?<!等)待补|^同一条(?:[，；]|\S{2}$|规则写了)|^上面[那的]')
@@ -34,7 +34,9 @@ def load(folder):
             m = re.fullmatch(r'_?p15-(?:0|1|2a|2b|3|4|5)-(\w+)', area)
             if not m: continue
             area = m[1]
-        try: d = json.load(open(f, encoding='utf-8'))
+        try:
+            with open(f, encoding='utf-8') as stream:
+                d = json.load(stream)
         except Exception as e: bad.append(f'[01] {area}.json 读不了：{e}'); continue
         for c in d.get('tasks', []): c['_area'] = area; cards.append(c)
     return cards, bad

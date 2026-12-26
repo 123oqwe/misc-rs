@@ -1520,8 +1520,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = '95ee6e20524acad80feab685e23b1a303c0794a62c17b52a55dc1afa28b45403'
-REVIEW_REST = '8e13be9f6bf7a3844ec6f3c8a57c8006c748a70d9ca6019e65a16329312ff447'
+REVIEW_ONE = '242076ba8d3657684ea10fa601a9f1f59b6f27c6b7409784df6ec8d87180d072'
+REVIEW_REST = 'b6607fa22bc9977ea400ae95524b39e65227f3e2fce0890e666f7868e418ea05'
 
 
 def reviewed_digest(paths):
@@ -1628,7 +1628,15 @@ def main():
     tools, pairs = one(offline)
     if not bad:
         import runpy
-        manifest = runpy.run_path(str(D / 'check_how.py'))['execution_manifest'](Path.cwd())
+        compiler = runpy.run_path(str(D / 'check_how.py'))
+        manifest = compiler['execution_manifest'](Path.cwd())
+        say('R15.5 作业与逐组义务', [k for k,v in manifest.items() if
+            not v['contract']['reject'] or len(v['cycles']) != len(v['steps'])])
+        if args.check != 'one':
+            last = manifest['P15-X25']
+            say('独立补充验收与分组', len(last['gate_selection']) != 14 or
+                len(last['gate_bridges']) != len(compiler['bridge_jobs']()) or
+                len(manifest['P15-T37']['bridges']) < 6)
         say('逐卡阻断预览及双层身份', len(manifest) != (17 if args.check == 'one' else 606) or
             [i for i, r in manifest.items() if r['dispatch'] or not r['blocked'] or
              set(r['platforms'].values()) != {'full'} or len(r['cases']) != len(r['tdd'])])

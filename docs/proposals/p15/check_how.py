@@ -47,6 +47,134 @@ def old(f):
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
 
+# R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
+_CROSS = (
+    ('gateway_limits','X34','S35 S07 E03 R24','低软限启动 Gateway 并发连接，核服务端扩容和子命令原限额','把扩大的上限泄给子命令'),
+    ('review_restart','X35','P19 P14 P07 L08 R20','复核超时后重启仍只有一条批准待办。拒绝动作不调用复核模型，外部原文不出境','复核回复替代主人批准'),
+    ('mcp_material','X35','C29 C02 B28','显式启用服务材料，列表与读取核允许清单，图片先过钩子，服务自带 read_resource 优先于同名合成入口且只暴露一个','列表已过滤但实际读取绕过钩子'),
+    ('add_model_offline','X43','M38 M18 M29','聊天和列表零目录请求。离线显式添加退出 1、给模板且零写入。受控目录可用时显式添加同名异厂模型才加前缀，重开保留旧条目和新条目不确定标志','离线仍写盘或覆盖原厂模型'),
+    ('take_copy','X43','R39 R09 R24 R36','两个并发取件逐字节核对且不覆盖，越界拒绝，清理后返回清理日期','检查后再覆盖另一个请求刚写的文件'),
+    ('review_head','X45','C27 W10 W13 W17','受控外部世界中审核期间替换提交，旧意见不得发出，干净新头可出结论','复用旧头审批或允许复核角色直接发布评论'),
+    ('published','X45','T37 T35 W17 W18 R10','父对话调用已发布流程，记录一个任务编号、可见进度和唯一结果','工具只返回已排队就宣称完成'),
+    ('unpublished','X45','T37 W17 W18','仅草稿且从未发布时提示发布，不开任务不收流程费。另有已发布版与新草稿时默认只运行最新发布版','先建任务再拒绝'),
+    ('resume_once','X45','T37 W01 W18 L07 L08 R20','批准前重启 Gateway，恢复后仍为同一待办，批准一次后父对话只接收一次结果','重建第二份待办或重复交付'),
+    ('callback','X45','T37 T34 T35 P07 L10','外部脚本合法回调能返回，越权回调被拒，父日志可查且禁发邮件实收为零','子程序继承整个工具目录'),
+    ('receipt','X45','T37 T34 L10 L21 R20','外发后中断并重放，已确认的邮件只一封，未知结果须显式对账，不能盲发','把未知当失败自动再发'),
+    ('cost','X45','T37 W18 R13 L05 L17 R20','假模型非零用量，按会话逐笔对齐父子事件、账本与费用查询，重启不重复入账','只记父调用或把子调用重复收费'),
+    ('import_cancel','X50','G05 S47 S46 S40 B56','浏览器上传中强杀 Gateway，重开后无新会话，一天后清理暂存，正常导入保持只读','中断后保留孤立会话'),
+    ('source_disable','X50','G05 S47 S46 N29 B56 B18 P13 K07 R22 B19','网页停用来源后重启，本会话下一轮和助手各入口均无原文，其他会话仍可读，恢复使用后本会话可读','只隐藏网页列表而请求仍携原文'),
+    ('temp_refresh','X50','G05 S47 S46 S15','关闭临时页一分钟重开，聊天不删除且回答继续，显式保存后仅保留一个普通会话并切换网址','把刷新误作关闭删除任务'),
+)
+
+
+def bridge_jobs():
+    rows = []
+    for name, author, deps, goal, negative in _CROSS:
+        file = 'tests/scenarios/tests/outer_' + author.lower() + '.rs'
+        systems = ['linux','macos'] if name == 'gateway_limits' else ['linux','macos','windows']
+        rows.append(dict(suite='bridge', owner='P15-'+author, providers=['P15-'+k for k in deps.split()],
+                         first_due={'X34':'1','X35':'2A','X43':'2B','X45':'3','X50':'4'}[author],
+                         selector='test_bridge_'+name, file=file, systems=systems, groups=['real'],
+                         goal=goal, negative=negative, evidence_schema='job-v2'))
+    return rows
+
+
+def _contract_error(c, how):
+    contract = c.get('contract', {})
+    if not isinstance(contract, dict) or any(not isinstance(contract.get(k), str) or not contract[k].strip()
+                                             for k in ('accept','reject')) or contract['accept'] == contract['reject']:
+        return '缺完整行为或反例'
+    numbers = {v['name']: n for n, v in enumerate(c['cases'], 1)}
+    samples = how.get('job', [])
+    if len(set(samples)) != len(samples) or [numbers.get(g) for g in samples] != contract.get('bad_samples'):
+        return '坏样本与作业不符'
+    rows = [[numbers.get(g) for g in step['green']] for step in how['steps']]
+    if rows != contract.get('groups'):
+        return '断言与步骤不符'
+    empty = {str(n) for n, group in enumerate(rows, 1) if not group}
+    carry = contract.get('carry', {})
+    if set(carry) != empty or any(not carry[n].strip() for n in empty):
+        return '无新增绿的步骤必须指定回归或交接证据'
+
+
+def _cycles(c, tdd, guards):
+    prior, rows = set(guards), []
+    for n, step in enumerate(c['how']['steps'], 1):
+        targets = step['green']
+        rows.append(dict(step=n, target=targets, rules={k:tdd[k] for k in targets},
+                         regress=sorted(prior - set(targets)),
+                         evidence=c['contract'].get('carry', {}).get(str(n))))
+        prior.update(k for k in targets if tdd[k] not in ('batch-special','outer-red-until-due','recompute-by'))
+    return rows
+
+
+def _check_cross(cards, rows, stages):
+    if len({j['selector'] for j in rows}) != len(rows):
+        raise ValueError('补充验收入口重名')
+    for j in rows:
+        c = cards[j['owner']]
+        allowed = stages[:stages.index(j['first_due'])+1]
+        if (j['file'] not in c['tests'] or not j['providers'] or not j['negative']
+                or any(cards[i].get('optional') or cards[i]['stage'] not in allowed
+                       for i in [j['owner'], *j['providers']])):
+            raise ValueError(j['selector']+' 验收目标或拓扑不成立')
+
+
+def _fingerprint(value):
+    import hashlib
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _freeze(cards, outer, partial):
+    for i,c in cards.items():
+        problem = _contract_error(c,c['how'])
+        if problem:
+            raise ValueError(i+' '+problem)
+    if not partial:
+        if _fingerprint(outer) != '973d0226eb3f2163ee04d8097e70e37b68d6adb413cf8bad17ca56d7ed47636e':
+            raise ValueError('外环判据或提供者偏离独立复核表')
+    rows = {i:{k:c.get(k) for k in ('cases','contract','how','after','by','stage','os','tests','red_cmd','green_cmd')}
+            for i,c in cards.items()}
+    if _fingerprint(rows) != ('d060548969c355406eceb6ee2d3760bbd0cd180b73f79a6ad6c5137038735115' if partial else 'b0e1da39b36cb6fc97e324bfc7c6255bde7ecf6b1bd51de631d5023c1f2dbb26'):
+        raise ValueError('测试契约或步骤已改变，需独立重审')
+
+
+def review_cycles(row, records, red, tree, merged=()):
+    """只核受信执行器已验证的回执索引，无法用此投影证明实际跑过。"""
+    if (any(type(x) is not str or not x.strip() for x in (red,tree)) or merged is None
+            or not isinstance(records,list) or row.get('id') not in BY):
+        return False
+    expected = execution_manifest(ROOT, [], [], row['phase'], merged)[row['id']]
+    if (expected['cycles'] != row['cycles'] or expected['steps'] != row['steps']
+            or not expected['cycles'] or any(not isinstance(x,dict) or type(x.get('n')) is not int for x in records)):
+        return False
+    return records == [dict(n=g['step'], tree=tree, red=red, cases=g['target'],
+                            regress=g['regress'], evidence=g['evidence']) for g in row['cycles']]
+
+
+def review_cross(row, records, tree, merged):
+    """仅核对同树逐组覆盖。任何未获授权的评测仍按原门单列 not run。"""
+    import runpy
+    rules = runpy.run_path(str(HERE/'bootstrap.py'))
+    gates = dict(zip(('P15-'+k for k in 'X06 X09 X13 X17 X21 X24 X25'.split()),rules['PG_STAGES'],strict=True))
+    if row.get('id') not in gates or not isinstance(merged,(set,frozenset)):
+        return False
+    stages = rules['PG_STAGES']
+    due = stages[:stages.index(gates[row['id']])+1]
+    for key, registry in [('gate_selection',rules['progressive_manifest']()), ('gate_bridges',bridge_jobs())]:
+        if row[key] != [j for j in registry if j['first_due'] in due]:
+            return False
+    jobs = row['gate_selection'] + row['gate_bridges']
+    if type(tree) is not str or not tree.strip() or not jobs or any(not {j['owner'], *j['providers']} <= merged for j in jobs):
+        return False
+    required = {(j['file'],j['selector'],p,g,tree,'pass') for j in jobs
+                for p in j['systems'] for g in j['groups']}
+    if not isinstance(records,(list,tuple)) or any(not isinstance(x,(list,tuple)) or len(x)!=6
+            or any(type(v) is not str for v in x) for x in records):
+        return False
+    return len(records) == len(required) and {tuple(x) for x in records} == required
+
+
 def check(i, s):
     bad = []; c = BY.get(i)
     if not c: return [f'{i}：没有这张卡']
@@ -128,6 +256,9 @@ def check(i, s):
             w = word(x['name'])
             if w and not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', CTEXT[x['card']] + ALLDOC): e(f'use：设计和 {x["card"]} 里都搜不到 {x["name"]}')
         elif k == 'crate' and x['crate'].split('::')[0].replace('_', '-') not in LOCK and x['crate'].split('::')[0] not in LOCK: e(f'use：{x["crate"]} 不在锁文件，也不在约定第 3 节的单子里')
+    if not bad:
+        problem = _contract_error(c,s)
+        if problem: e(problem)
     return bad
 
 def selftest():
@@ -217,6 +348,7 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
         raise ValueError('未知前置')
     registry_file = prop / 'blocks.json'
     outer = [] if partial and not registry_file.exists() else read(registry_file)['outer']
+    _freeze(cards, outer, partial)
     registry = {o['name']: o for o in outer}
     if (not partial and len(registry) != 702) or len(outer) != len(registry):
         raise ValueError('外环登记数量或重名')
@@ -248,6 +380,18 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
     jobs = rules['job_manifest']((HERE / '04-testing.md').read_text(encoding='utf-8'))
     if len(jobs) != 18 or any(not j['goal'] or not j['negative'] for j in jobs):
         raise ValueError('批门作业目录不完整')
+    stages = rules['PG_STAGES']
+    pg, bridges = rules['progressive_manifest'](), bridge_jobs()
+    if not partial:
+        _check_cross(cards,bridges,stages)
+        for stage in stages:
+            due = stages[:stages.index(stage)+1]
+            expanded = [(j['file'],j['selector'],p,g,'pass') for j in pg if j['first_due'] in due
+                        for p in j['systems'] for g in j['groups']]
+            if rules['progressive_reject'](stage,expanded):
+                raise ValueError('渐进选择分组缺失或重复')
+    known = not partial and merged is not None
+    baseline_bridges = [j for j in bridges if known and {j['owner'], *j['providers']} <= base]
     formal = {'P1-X46': ['P1-X56', 'P1-X47'], 'P1-X51': ['P1-X56'], 'P1-X54': ['P15-D01'],
               'P15-D27': ['P1-X54'], 'P15-E01': ['P1-X54']}
     result = {}
@@ -302,6 +446,15 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
             elif (not skeleton and not o['late'] and o['stage'] == c['stage'] and i in o['by']
                   and o['waiting'] == [o['card']] and o['card'] not in o['by']):
                 waits.append(o['card'])
+        active, pending = [], {}
+        linked = [j for j in bridges if i == j['owner'] or i in j['providers']]
+        for job in linked:
+            needed = {job['owner'], *job['providers']} - base - {i}
+            if not known or needed:
+                pending[job['selector']] = sorted(needed) if known else None
+            else:
+                active.append(job['selector'])
+                os_set.update(job['systems'])
         platforms = {p: 'full' if reasons or p == 'linux' else 'selected' if p in os_set else 'none'
                      for p in ('linux', 'windows', 'macos')}
         if platforms['macos'] == 'none':
@@ -331,9 +484,12 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
                 rule = 'skeleton-three-os' if skeleton else 'batch-gate'
             elif c.get('kind') == 'tests' and not runs:
                 rule = 'restore-bug-assert-red'
+            elif body and set(o['by']) - {i} and merged is not None and not set(o['by']) <= base | {i}:
+                rule = 'outer-red-until-due'
+            elif body and merged is None and set(o['by']) - {i}:
+                rule = 'recompute-by'
             elif body and i not in o['by']:
-                rule = ('recompute-by' if merged is None else 'pass-then-break'
-                        if set(o['by']) <= base else 'outer-red-until-due')
+                rule = 'pass-then-break'
             else:
                 rule = 'red-then-green'
             tdd[k] = rule
@@ -350,7 +506,17 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
         elif c.get('kind') == 'tests' and not runs:
             proof_jobs = ['tdd/check', 'restore-bug-assert-red']
         due_ids = rules['roster']({'P15-X24': 'A', 'P15-X25': 'B'}.get(i, c['stage'])) if gate else {}
+        stage = {'P15-X24':'A', 'P15-X25':'B'}.get(i,c['stage'])
+        cumulative = stages[:stages.index(stage)+1] if gate else ()
         result[i] = dict(
+            judge_controls=(['positive-control','targeted-negative','restore-and-replay']
+                            if c.get('kind') == 'tests' and not runs else []),
+            contract=c['contract'], interfaces=how['use'], cycles=_cycles(c,tdd,guards),
+            selection_jobs=[j for j in pg if i == j['owner'] or i in j['providers']],
+            gate_selection=[j for j in pg if j['first_due'] in cumulative],
+            bridges=linked, bridge_due=active, bridge_waiting=pending,
+            bridge_regress=[j['selector'] for j in baseline_bridges],
+            gate_bridges=[j for j in bridges if j['first_due'] in cumulative],
             operational_deps=formal.get(i, []),
             batch_jobs=[j for j in jobs if i == j['owner'] or i in j['providers']],
             gate_jobs=[j for j in jobs if j['id'] in due_ids],
