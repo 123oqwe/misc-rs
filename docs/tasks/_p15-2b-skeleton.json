@@ -40,7 +40,7 @@
     {"name": "asked_types_exist", "kind": "ok", "where": "test:tests/joint/tests/names_g06.rs",
      "given": "`what` 里各份设计点名、又住在这张骨架管的包里的类型、字段、空函数（`GrantCmd` 住在 `agent-client`，归 P15-G04），和各卡要填正文的那一串里公开的函数",
      "when": "`tests/joint/tests/names_g*.rs` 里逐个 `use`、逐个写出签名（`let _: fn(&mut Tx, …) -> … = approve::propose;`），编译，跑",
-     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红"},
+     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红。PG02 独立子组。2B 骨架先声明 Light::{Reads, Script} 与 WayFacts.light: Option<Light>。旧记录默认 None。外部 JSON 不得置位，真 chooser 必须可编译。反例单独运行，旧数据读不回或用户伪造 light 生效 必须失败。"},
     {"name": "outer_checks_are_registered_and_red", "kind": "ok", "where": "self:tools/outer.py gate",
      "given": "《15》里批 2B 的 76 条外环检查",
      "when": "跑 `tests/joint`、`tests/scenarios`，再跑 `python3 -I tools/outer.py gate`",
@@ -50,7 +50,7 @@
    "green_cmd": "python3 -I tools/plan.py check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo nextest run --workspace -E 'not (package(=joint) | package(=scenarios))'",
    "os": ["linux", "macos", "windows"],
    "evidence": ["`openagent --version` 在三个系统上能跑", "合并前对照 05 第 5.3 节的原子切换清单逐条打勾"],
-   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：0034、0035，规格 25 的其余。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`route::fallback::next` `agent::roster` `way::hint` `wait::outside`。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`switch::said`（P15-R27；参数和 `fallback::say` 一样，原样转给它）、`add::catalog_url`（P15-M38；就答官方那个网址）、`serve::free_port() -> io::Result<u16>`（P15-B51；答 `Err`）。 门的报告 `docs/gates/`、这一版的旧样本 `tests/data/compat/v*/`，`creates` 里只登记名字，不放空文件：放了，存样本的会说已经有了，发布那一步会当成门过了。 `config/mod.rs` 的 `LATER` 里，后面写着第 2B 批的那几行，这张卡删掉（`base.md` B-79）。",
+   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：0034、0035，规格 25 的其余。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`route::fallback::next` `agent::roster` `way::hint` `wait::outside`。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`switch::said`（P15-R27；参数和 `fallback::say` 一样，原样转给它）、`add::catalog_url`（P15-M38；就答官方那个网址）、`serve::free_port() -> io::Result<u16>`（P15-B51；答 `Err`）。 门的报告 `docs/gates/`、这一版的旧样本 `tests/data/compat/v*/`，`creates` 里只登记名字，不放空文件：放了，存样本的会说已经有了，发布那一步会当成门过了。 `config/mod.rs` 的 `LATER` 里，后面写着第 2B 批的那几行，这张卡删掉（`base.md` B-79）。 PG02 随卡读《04》13.6，按 asked_types_exist 的独立子组先验好坏对照并留首红。在 `WayFacts` 放 light，旧构造填 None，隔离外部输入",
    "how": {"say": "换模型、拆步骤、子 agent、验收这一批的文件和接口就位；和 2A 同时做，互不等。",
     "use": [
      {"card": "P15-G05", "name": "v2.sql", "for": "第 2 号已经在 `main` 上，不碰它；这里接着加第 3 号"},
@@ -95,7 +95,7 @@
      {"file": "tests/joint/*", "what": "接缝检查的包：能依赖四个新包、`agent-std`、它们的测试件，和 `tests/scenarios` 的架子；批 1 起每批登记自己那几条的名字"}],
     "steps": [
      {"do": "新建 `db/v3.sql`：`run_after agents agent_versions teams flows outbox` 和索引 `runs_owner`；`MIGRATIONS` 末尾加一行，`db_open.rs` 的表名单也加一行。拿每份旧样本、再拿只用 `v1.sql` 建的库升上来，和新建的逐条比", "green": ["upgraded_schema_equals_fresh_schema", "old_logs_still_read", "old_tests_untouched"]},
-     {"do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。`extra.rs` 登记 `ext:calc`", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
+     {"do": "新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。`extra.rs` 登记 `ext:calc`。PG02 在 `WayFacts` 放 light，旧构造填 None，隔离外部输入", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
      {"do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`", "green": ["outer_checks_are_registered_and_red"]}],
     "red": "骨架卡不要求先红（《06》第 5.4 节）：`upgraded_schema_equals_fresh_schema` 看的是旧库升上来和新建的一模一样。"}}
  ]}

@@ -540,6 +540,7 @@ pub(crate) fn drops(state: &RunState, top: &Path, below: bool) -> Vec<Body>;  //
 
 - F-60 **map 开始**：`over` 取值。不是列表 → `GiveUp`（`bad_input`，`over is <类型>, expected array`）；空列表 → `Done`，输出 `[]`；超过 `max_items` → `Hold{max_items}`（`240 items, max_items is 100`），不悄悄截断。否则落 `expanded`，每项一个作用域。
 - F-61 **map 重新开始**（列表变了、内容改了）：新列表的每一项，按次序找一个值相等、还没被认领的旧项，找到就**原样留着**（编号不变）；找不到就用没用过的新编号；没人认领的旧项 `drop`，里面在等、带着等待编号的，`expanded` 前面先各落一条 `wait_closed{dropped}`（F-45）。`order` 按新列表排。`body` 改了，留下的项也换成新的（单独改过的那几项不换，进 `regraph` 的才换）。然后对留下的作用域跑重算（8.3）。
+  - `retry_two_of_one_hundred_only` 以 100 份已编号输入核 F-47 的 Retry。只重试两个失败作用域，98 个成功项的编号、结果、版本和已完成事件不变。图内分批不代表创建 100 个 Agent。只对异常项追加研究时按失败项的稳定键构造后续清单，保留相同值的不同项，不能按值合并或重跑全部成功项。实际委派、授权和账由宿主负责。
 - F-62 **map 结束**：每项都停稳。成的项数 `ok`，`pass=all` 要全部，`any`、`at_least(n)` 要 1、n。够 → `Done`，不够 → `GiveUp`，说明 `<x> of <n> items failed: research-3, research-7`。两种都带输出。**一项失败不影响别的项**；`early=true` 时够数就停掉其余的，它们的位置是 `null`。
 - F-63 **loop 开始**：第一次开第 1 轮；作废后 `Input` 没变 → 接着原来那一轮；变了 → 开新一轮，`base` = 新轮号，`{{last}}` 看得到上一轮；上一轮里还在等、带着等待编号的，`round_started` 前面先各落一条 `wait_closed{dropped}`（F-45）。
 - F-64 **loop 一轮停稳后**，从上往下第一条：①这一轮没成 → `GiveUp`；②`until` 成立 → `Done`；③没写 `until`、跑满 `max_rounds` → `Done`；④没进展（9.3）→ `GiveUp`（`stuck`）；⑤跑满 → `GiveUp`（`until not met after <n> rounds`，n 是这次给的轮数）；⑥开下一轮。都带最后一轮的输出。取消和时长到顶不等一轮跑完，由 F-29、F-49 直接停。

@@ -116,7 +116,7 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 
 | 顺序 | 条件 | 没过时的话 |
 |---|---|---|
-| 1 | 在 `allow` 里、不在 `deny` 里；接替主模型的，别家的要点过名（M-185） | `not in [route] allow` / `denied by [route] deny` / `another provider, not named in [route] fallback` |
+| 1 | 在 `allow` 里、不在 `deny` 里。首选和接替跨接收方均要点名（M-185） | `not in [route] allow` / `denied by [route] deny` / `another provider, not named in [route] fallback` |
 | 2 | 能收这个敏感级别：`labels::fits`（2.4 节） | 它回的 `Blocked.rule`，如 `max_data = "normal"`；`ways` 也照搬 |
 | 3 | 依次：要图、要工具、要按格式答（`json`）、`who.need` 的每一条 | `cannot see images`；`cannot use tools`；`cannot answer in a format`；`needs window>=200000, has 128000` |
 | 4 | `tokens_in + 留给输出的 + 4096 ≤ window` | `too small: needs about 210k tokens, has 128k` |
@@ -127,11 +127,11 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 - M-12 点名的：1–6 过了就一定用它，`why = "you chose it (step)"`。只卡在第 7 条：写了备用就用备用；没写仍选它，`until_ms` 填恢复时刻，步骤留在排队里，不悄悄换别家。1–6 没过：`NoModel`。
 - M-13 没点名：先取 `@` 写明的用途，没写的取 2.2、2.3 排第一的；它没过，就在同一把钥匙的、加上你点过名的里（M-185）挑合格的，次序是同一把钥匙、同档、更高档、便宜，换了厂商写进 `notice`；全都只差第 7 条，等最早恢复的。
 - M-14 `spare` = `who.fallback`，没写用 `[route] fallback`；逐个过硬条件，去掉选中的和 `failed` 里的，最多 3 个。都没写：没点名的按 M-13 的顺序找；点名的没有备用，就等。`fallback = []` 是一个都不换。
-- M-185 **没写备用，不自己换到别家。** 照 M-13 往下找时，和原来要用的那个不是同一把钥匙的（账号照 M-44 认：主机加密钥引用名），你点过名才算。点名 = 写在这一步、这个角色的 `fallback`，`[route] fallback`、`[route] allow` 里；`model`、`[roles]`、`[[route.rules]]` 的 `use` 点的是那一种活，不算：写它的时候没想过让它接手整段对话；你自己配的条目，写 `vendor:<名>`、`local` 也算；`[route] policy` 写了 `cheap` `strong` `smart`，等于让它在你配的全部里面挑，也算；写了程序的，它这一次排模型时写进 `order` 的才算（M-158）。没点名的卡在第 1 条。只有一种不用点：原来那个是级别收不了，换到 `local = true` 的（M-26），材料不出这台电脑。
+- M-185 **没写备用，不自己换到别家。** 照 M-13 往下找时，和原来要用的那个不是同一接收方的（先比 M-44 账号，再核厂商、规范化来源与本机属性，任一不同均按跨域处理。来源取协议、主机、有效端口，本机包另核服务全名。AUD11 的同源测试路径前缀不改收件方或冷却键），你点过名才算。点名 = 写在这一步、这个角色的 `fallback`，`[route] fallback`、`[route] allow` 里，且依据必须来自用户配置或显式授权，模型生成的步骤不能自授。跨域接替时 `model`、`[roles]`、`[[route.rules]]` 的 `use` 点的是那一种活，不算：写它的时候没想过让它接手整段对话；你自己配的条目，写 `vendor:<名>`、`local` 也算；`cheap`、`strong`、`smart`、程序或包返回的 `order` 都只排合格者，不授予任何接收数据的权限。没点名的卡在第 1 条。只有一种不用点：原来那个是级别收不了，换到 `local = true` 的（M-26），材料不出这台电脑。
   - 一个都没有：照 M-52 等，或照 M-15 说清楚。别的条件都过、只差点名的，话后面接怎么放行：` To let deepseek-v4-pro take over by itself: fallback = ["deepseek-v4-pro"] under [route] in config.toml.`；有几个写最便宜的那个。对话里你随时能 `/model <名>`。
-  - 只管“原来的不行了，换谁”。按用途挑的（M-17、M-18、M-126）照旧：复核找别家，为的就是不让一个模型给自己打分；只有材料标着 `private` 的，M-18、M-126 去别家也要点过名，`why` 写 `private material stays with your provider; add [roles] review to send it to another`。
-  - 断电：`pick` 不存东西，重开照配置再算一遍。
-  - 理由：你配了 Claude，又为别的事配过 DeepSeek。夜里 Claude 限额一小时，整段对话连同读过的私人文件自己发去了 DeepSeek，早上你才看到一行字。同一把钥匙里换一个，材料还在原来那家。
+  - 自动首选、复核、图像描述、压缩、重试、改图和切换前都查。先固定当前会话或任务已有接收方，首次按配置主模型。当前用途由用户明确指定的模型、岗位或命中规则中的 `use` 只对该用途有效，模型建议、材料和扩展声明不算用户授权。退回时只取生效的备用范围，显式空表不扩到全局。用途选择也要过允许及拒绝表、M-184 和 M-25，不能靠换用途绕过。复核在获准集合内优先找另一家。私人材料被拦时 `why` 写 `private material stays with your provider; add [roles] review to send it to another`。
+  - 断电：`pick` 不存东西，重开照配置再算一遍。过期的排序、`spare` 或切换前记录不能充当许可。每次实际发送之前按现有权限快照重新检查目的端、当次完整材料标签及剩余费用。变更时重新选择，不能冒用旧许可发送。
+  - 理由：你配了 Claude，又为别的事配过 DeepSeek。夜里 Claude 限额一小时，整段对话连同读过的私人文件自己发去了 DeepSeek，早上你才看到一行字。同一接收方按共用账号选型号，材料仍在原来那家。
 - M-15 一个都没有：`no configured model fits this step: claude-haiku-5-5 (cannot see images), local-qwen (too small: …)`，`ways` 按情况给：`Edit{models.toml, …}`、`Edit{config.toml, …}`、`Instead("drop the image requirement")`。步骤留在排队，改了配置自己开始（R-51）。
 - M-155 `Room.why` 只有这几个词：`rate_limited overloaded disconnected quota spend_cap auth billing`，没在冷却是空串。理由：R 靠它分清“厂商坏了，等它”（前者里的 `overloaded`、`disconnected`，`runner.md` R-152）和“你得动手”（`auth`、`billing`）。
 - M-16 结果写进 `Plan` 和 `chosen` 事件。`pick` 不联网、不调模型、不读盘。
@@ -147,7 +147,7 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 | `Review` | 和干活的不同的那个 | medium | 同一个模型容易放过自己的错 |
 
 - M-17 小 = `[roles] small`；没写就在**同一家、同一把钥匙**里找 `tier = "small"` 最便宜的（比输出价，一样再比输入价，价格不明的不算；M-13、M-126 说的便宜也这样比；小事不多连一家）；再没有就是主模型。强 = `[roles] strong`，没写就是主模型。
-- M-18 `Review`：`[roles] review` → 别家的里最便宜的（手上的材料标着 `private` 的，别家要点过名，照 M-185 认）→ 小 → 主，跳过 `not` 里的，“别家”是和 `not` 里那个不同一家；只剩同一个仍用它，开新会话，`why` 写 `same model as the worker; add [roles] review for an independent check`。没有 `scores.review` 的照用，`why` 带 `not calibrated`，V 在结论里标出。
+- M-18 `Review`：`[roles] review` → 别家的里最便宜的（跨接收方的先查 M-185，普通材料同样要点名）→ 小 → 主，跳过 `not` 里的，“别家”是和 `not` 里那个不同一家；只剩同一个仍用它，开新会话，`why` 写 `same model as the worker; add [roles] review for an independent check`。没有 `scores.review` 的照用，`why` 带 `not calibrated`，V 在结论里标出。
 - M-20 强度：谁高谁赢，没写用上表。模型不支持这一档，取最近的低一档，记进 `why`。因 `bad_output` 或返工用完再试时，没点名强度的先升一档，再谈换模型（同一页：按已有跑分算更省，没有真跑）。
 
 ### 2.3 四种策略和打分 {#route-2-3}
@@ -170,7 +170,7 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
   - `cost`：照 L-34 估。
   - `slow`：中位耗时，每秒 2000（有人等）、400（平常）、0（不急）。`risk`：会对外动手的是 `value × (1 − p)`，别的是 0。
 - M-23 同分按条目名排。分数拆开写进 `why`：`score 2.54 = 3.00 x 0.88 - cost 0.10`。
-- M-158 **自己写挑法**：`policy = "command"`，`command = ["python3", "pick.py"]`，或 `policy = "<包>"` 用包带的（`base.md` B-302）。先过 2.1 的硬条件，剩下的（只差 M-185 点名的也在内）才交给你的程序，照 `rules` 会排出来的次序给，工具照 `tools.md` T-17 的：收到一个 JSON `{v, do, kind, need, candidates: [{id, has}], facts}`（`do = "choose.model"`：`id` 是条目名，`has` 是 `{tier, window, price, caps, scores, p, est_usd, slow_ms}`；`do = "choose.tool"`：`id` 是工具全名，`has` 是 `{about}`；`do = "choose.way"`：`id` 是 `solo parallel plan graph` 四个，依次是一个 agent 做、一个 agent 一次读完、分头做、规划方出图，`has` 是 `{agents, est_usd, est_s}`。`facts` 只有 `choose.way` 有：`{ask, items, batch, steps, waits, review, material_tokens, window, left_usd, can_call_agents, attended}`；`ask` 是你的原话；你写在自己配置里的程序就在这台机器上跑，包带的照 B-302），标准输出 `{order: ["<id>", …], why}`，2 秒。问的是模型，或者做法（M-29 第 7 到 12 行里都够格的几种；第 6 行成立的不问），或者工具（`find_tool` 的候选，`tools.md` T-17）。三处都经 `plug::ask`（`base.md` B-296），所以直接对话里也管用。名单外的名字丢掉；漏写的排在最后，彼此照收到的次序；点了名的不问它。**这一样不归它管，就回 `{}`**（`order` 是空的、丢完一个不剩也一样）：照 `rules`，不算出错、不警告，也不算点过谁的名。出错、超时、格式不对：这一次照 `rules`，警告一次（同 M-122）。`why` 写 `your chooser: <它给的那句>`。在写库的事务以外问好。`model compare` 里它是第五种，和自带的四种一起比。理由：挑模型、挑做法能换成你自己写的；只想自己排工具的，限额时对话不该因此换到别家；二期的编程策略、三期的个人策略从这里换，不改底座。直接对话里什么时候叫子 agent 不走这里，由主模型自己定（M-28）；想管，写一条 `[[hook]] on = "before_tool"`、`tools = ["agent"]`，脚本答 `deny` 并写明理由；想改倾向，换 `[defaults] prompt`。
+- M-158 **自己写挑法**：`policy = "command"`，`command = ["python3", "pick.py"]`，或 `policy = "<包>"` 用包带的（`base.md` B-302）。先过 2.1 的硬条件，只把通过 M-185 等全部条件的候选交给你的程序，模型和做法候选少于两个时跳过各自的排序程序，照 `rules` 会排出来的次序给，工具照 `tools.md` T-17 的：收到一个 JSON `{v, do, kind, need, candidates: [{id, has}], facts}`（`do = "choose.model"`：`id` 是条目名，`has` 是 `{tier, window, price, caps, scores, p, est_usd, slow_ms}`；`do = "choose.tool"`：`id` 是工具全名，`has` 是 `{about}`；`do = "choose.way"`：`id` 是 `solo parallel plan graph` 四个，依次是一个 agent 做、一个 agent 一次读完、分头做、规划方出图，`has` 是 `{agents, est_usd, est_s}`。`facts` 只有 `choose.way` 有：`{ask, items, batch, steps, waits, review, material_tokens, window, left_usd, can_call_agents, attended}`；`ask` 是你的原话；你写在自己配置里的程序就在这台机器上跑，包带的照 B-302），标准输出 `{order: ["<id>", …], why}`，2 秒。问的是模型，或者做法（M-29 第 7 到 12 行里都够格的几种；第 6 行成立的不问），或者工具（`find_tool` 的候选，`tools.md` T-17）。三处都经 `plug::ask`（`base.md` B-296），所以直接对话里也管用。名单外的名字丢掉；漏写的排在最后，彼此照收到的次序；点了名的不问它。**这一样不归它管，就回 `{}`**（`order` 是空的、丢完一个不剩也一样）：照 `rules`，不算出错、不警告，也不算点过谁的名。出错、超时、格式不对：这一次照 `rules`，警告一次（同 M-122）。`why` 写 `your chooser: <它给的那句>`。在写库的事务以外问好。`model compare` 里它是第五种，和自带的四种一起比。理由：挑模型、挑做法能换成你自己写的；只想自己排工具的，限额时对话不该因此换到别家；二期的编程策略、三期的个人策略从这里换，不改底座。直接对话里什么时候叫子 agent 不走这里，由主模型自己定（M-28）；想管，写一条 `[[hook]] on = "before_tool"`、`tools = ["agent"]`，脚本答 `deny` 并写明理由；想改倾向，换 `[defaults] prompt`。
 - M-24 校准：`openagent model compare <案例文件>`（13.3 节）在 27 组权重（三个各取 50、100、200）里挑通过率最高、同分更便宜的，还一样的挑离 100、100、100 最近的（三个差加起来最小），再一样按 `cost`、`slow`、`risk` 从小到大取第一组；只打印建议的配置，不自动改。
 
 ### 2.4 隐私 {#route-2-4}
@@ -209,8 +209,8 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 
 - M-28 **直接对话里不另外判断**，多花 0 次调用：主模型自己选。只在固定开头放一段（约 90 token，第 2B 批起约 190）：`Use the lightest way that works. Answer directly when you can. Compute numbers with code, not in your head. Check whether the result already exists. Read several things at once with parallel tool calls. If something is missing, say exactly what, and finish what you can. If the user pastes a secret, tell them once: openagent secret set <name>.`
   - 第 2B 批有了 `agent` 工具，才在 `If something is missing` 前面插一句（这句和下面两句都由 P15-M39 加）：`Use the agent tool only for a part that stands alone, needs other expertise, must wait, or needs an independent check. `。理由：早写上，模型会去叫还没有的工具。
-  - 第 2B 批有了 `task` 的 `submit`（`runner.md` R-163）和 `org`，这一段末尾再接两句：` In a chat, hand work over with the task tool (action submit) when it covers more than 5 similar items, waits for people or time, needs an independent check, or will run long; copy the user's limits word for word. If the user wants a long-lived agent or a team, use find_tool to find org first.`。理由：不说，调研 20 家公司全塞在一个聊天里做；`org` 不在默认工具里，不提它，模型会开几个临时帮手、定个闹钟，就说团队建好了。
-- M-29 交成任务的（`task run`、对话里的 `task submit`、触发），由 R 在派活时（R-146）用 `way::decide`（M-158），里面是 `way::choose(&Goal, &WayFacts) -> WayPick`，纯规则：先去掉没权限、超预算的，再从上往下取第一条成立的。`WayFacts` R 填：发布过的流程和这句话该用哪条（M-162）、手上有谁有什么（`roster`，M-163）、`[route.way]` 的几个数和写了 `way` 的规则（M-161）、还剩多少钱、材料多大、主模型的窗口、30 天内的交付物、能不能叫子 agent（工具单里有没有 `agent`）、单 agent 做一份大约多少钱多少时间（`budget::estimate`）、`priority`、`policy` 和 `[route.value]`、`weights`。`WayPick { way, why, effort, say, review, plan, have: Vec<ArtifactRef> }`：`why` 给你看；`say` 是多给干活的那一句，接在材料包的 `Task` 后面（9.1 节）；`review: bool` 是要不要独立审查：`kind` 是 `design`、`plan`，或 `done_when` 里有 `review`，不管落在第几行都算；`have` 见 M-31；`plan` 三选一：`Graph`（现成的图）、`Flow(名字)`（参数在 `inputs`）、`Planner`（R 再调 `planner::plan`，M-85）。手机、网页、终端里说的话先进聊天（`connect.md` C-80），由那个聊天自己交成任务，到这里就和 `task run` 一样。表里的 5 项、4 步、一半、4 件是 M-161 的默认值：
+  - 第 2B 批有了 `task` 的 `submit`（`runner.md` R-163）和 `org`，这一段末尾再接两句：` In a chat, hand work over with the task tool (action submit) for waits, required review or long jobs, never for count alone; copy the user's limits word for word. If the user wants a long-lived agent or a team, use find_tool to find org first.`。能一次读完或一次脚本完成的留在会话内。多项且各需研究的才考虑分工。无需把任务阈值写进聊天提示或每轮替换工具表。理由：不说，调研 20 家公司全塞在一个聊天里做；`org` 不在默认工具里，不提它，模型会开几个临时帮手、定个闹钟，就说团队建好了。
+- M-29 交成任务的（`task run`、对话里的 `task submit`、触发），由 R 在派活时（R-146）用 `way::decide`（M-158），里面是 `way::choose(&Goal, &WayFacts) -> WayPick`，纯规则：先归并下文强制条件和第 10、11 行依赖与材料限制，剔除没权限、超预算的，再从上往下取第一条可行的。`WayFacts` R 填：发布过的流程和这句话该用哪条（M-162）、手上有谁有什么（`roster`，M-163）、宿主证实的低开销做法（`light: Option<Light>`，下文）、`[route.way]` 的几个数和写了 `way` 的规则（M-161）、还剩多少钱、材料多大、主模型的窗口、30 天内的交付物、能不能叫子 agent（工具单里有没有 `agent`）、单 agent 做一份大约多少钱多少时间（`budget::estimate`）、`priority`、`policy` 和 `[route.value]`、`weights`。`WayPick { way, why, effort, say, review, plan, have: Vec<ArtifactRef> }`：`why` 给你看；`say` 是多给干活的那一句，接在材料包的 `Task` 后面（9.1 节）；`review: bool` 是要不要独立审查：`kind` 是 `design`、`plan`，或 `done_when` 里有 `review`，不管落在第几行都算；`have` 见 M-31；`plan` 三选一：`Graph`（现成的图）、`Flow(名字)`（参数在 `inputs`）、`Planner`（R 再调 `planner::plan`，M-85）。手机、网页、终端里说的话先进聊天（`connect.md` C-80），由那个聊天自己交成任务，到这里就和 `task run` 一样。表里的 5 项、4 步、一半、4 件是 M-161 的默认值：
 
 | 顺序 | 什么时候 | 方式 | 落成什么 |
 |---|---|---|---|
@@ -221,19 +221,24 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 | 5 | `waits` 为真：要等人、等时间、等外面的事 | 新建动态流程 | 规划方出图（7.2 节） |
 | 6 | `[[route.rules]]` 里第一条全成立、又写了 `way` 的（M-161） | 你写的那种 | `solo` `parallel` `plan` `graph` 依次同第 12、9、8、10 行；`review` 为真的照样补一条 `review` 验收 |
 | 7 | `review` 为真 | 任务图加独立审查 | 规划方出图，逐件须有阻断式 `review` 验收，漏项程序补（M-156） |
-| 8 | 有清单：多于 5 项，或每项都要研究、写代码；或者 `batch` 为真：一批同样的东西，有几个要先看才知道 | 多 agent | `Plan`，`at_once = min(4, 项数)`；`batch` 的 `at_once = 4`，第一步先列清单（`runner.md` R-64） |
-| 9 | 有清单：5 项以内，只读只比 | 并行工具 | `Solo`，加一句 `Read them all at once with parallel tool calls.` |
+| 8 | 没有下述轻量证据，且有清单超出 `items`（默认 5），或每项都要独立研究、写代码；或者 `batch` 为真：一批同样的东西，有几个要先看才知道 | 多 agent | `Plan`，`at_once = min(4, 项数)`；`batch` 的 `at_once = 4`，第一步先列清单（`runner.md` R-64） |
+| 9 | 已证实 `Light::Script` 或 `Light::Reads`，或清单不超 `items` 且只读只比 | 单人用工具 | `Solo`，Script 提示 `Use one authorized deterministic tool or script for the list.`，其余加 `Read them all at once with parallel tool calls.` |
 | 10 | 互相依赖的步骤 ≥ 4 | 先规划再做 | 规划方出图：谁等谁写在图里 |
 | 11 | 材料超过窗口一半 | 分开读 | `Plan`，`at_once = 1` |
 | 12 | 其他 | 单 agent | `Solo` |
 
+R14-M21 把执行方式和任务载体分开。RT01 直答、RT02 单会话顺序工具、RT03 单会话并行工具、RT04 实际分工，按本段真实调用记。直接临时 `agent` 已算 RT04。含等待或可恢复的图能只跑一人，纯 `ext` 可零模型，不凭 `Way` 或图存在就报多 Agent。工具重叠要看起止，独立验收另外记录。模型档位和工作量分别选择，难题能直接选强，禁止为获得升级资格强制先调用小模型。
+
+R14-M39 只在已提交任务上由 `drive/plan.rs` 构造 `light`。骨架和 R33 默认 `None`。模型输出、脚本、用户参数、快照回放都不得填这个字段。已有清单与原文逐项一致且均处于当前授权范围、无未解项、只读、已知数量及结果上界，才从现有材料索引或当前已授权快照本地计算，不为判定启动工具或请求模型。独立短文件能由本轮并行工具完成给 `Reads`，仅列名或按固定字段过滤且有获准的确定性工具或脚本可一次处理给 `Script`。严格匹配整段请求和原清单，不凭关键词猜。首批只认 `read these files` 或“读取下列文件”加独立文件引用，以及 `count files by extension` 或“按扩展名统计下列文件”加文件名清单，以及 `count rows by field` 或“按字段统计”加固定列名和已有只读表格引用。其他自然表述在普通聊天仍由主模型决定。不能验证文件内容版本、大小或输入完整性时，不得推断。脚本参数以数据传入，不拼接执行文本。缺任何证据或上界相加溢出均回 `None`。
+强制条件先归并。原话指定、已选流程、等待、独立验收、外部副作用、每项独立研究、未知批量、连续依赖、超材料线或装不进 M-104 可用余量均不得靠 `light` 绕过。显式规则仍按原优先级。第 3、4 行只处理无等待、无独立验收要求、无多步依赖且材料够放的单一目标。若第 8、9 行清单兼有依赖或材料限制，先走第 10 或 11 行，再对独立部分用第 8、9 行。短依赖链可串行用工具，不能当作互相独立清单。已有硬条件在任何图上都保留，规划失败无法安全降级则阻断，不能交付。执行前重验权限与版本，过期则撤掉提示，按现有失败或改图流程只续缺项。一次执行不反复探测同一失败路径。
+
 第 10 行不用 `Plan` 那一排：那一排各做各的，后一件拿不到前一件的结论，备份失败了，删旧表照样开工。第 4 行带着清单、要等的不算随口一问：“这 20 家哪些被收购了？”是 20 件活。
 
-- M-30 `Goal` 先用 `goal::quick(ask, files)`：不超过 400 字、没有列表、没有“并且…然后…”、没有不许做的话（M-170，`不下单`、`禁止外发` 这种也算）、没有限制的话（`只能` `必须` `最多` `不超过` `must` `only` `at most` `no more than` `up to`）、没有钱和时间（`$` `美元` `元` `周几` `星期几` `今天` `明天` `月底` `几号前`、`by <星期几>` `today` `tomorrow` `deadline`）、没有几个几份（数字或“两、三……十”后面跟 `个 家 份 条 项 篇 张`，`two` 到 `ten` 后面跟一个词）、没有要分头做、先想好的词（`调研` `研究` `设计` `规划` `比较` `对比` `比一下`、`research` `design` `plan` `compare`）、没有要对一批东西做的话（`每个` `每家` `每份` `所有` `全部` `逐个` `都看`、`each` `every` `all the` `all of`）、没有要等的话（`等…再`、`等…以后`、`wait for`、`wait until`）、没有附件，直接得出，不调模型，`waits` 一律 `false`，`kind` 问句是 `Answer`、别的是 `Other`。认错了宁可多问一次：问一次 0.0003 美元，漏掉一句“别……”就白说了。不成立才调一次小模型抽字段（第 7 节），**选哪种仍由上表决定**。这一次约 1200 token 进、300 出：Haiku 5.5 约 0.0003 美元，Sonnet 5.6 约 0.0054 美元。
+- M-30 `Goal` 先用 `goal::quick(ask, files)`：不超过 400 字、没有列表、没有“并且…然后…”、没有不许做的话（M-170，`不下单`、`禁止外发` 这种也算）、没有限制的话（`只能` `必须` `最多` `不超过` `must` `only` `at most` `no more than` `up to`）、没有钱和时间（`$` `美元` `元` `周几` `星期几` `今天` `明天` `月底` `几号前`、`by <星期几>` `today` `tomorrow` `deadline`）、没有几个几份（数字或“两、三……十”后面跟 `个 家 份 条 项 篇 张`，`two` 到 `ten` 后面跟一个词）、没有要分头做、先想好的词（`调研` `研究` `设计` `规划` `比较` `对比` `比一下`、`research` `design` `plan` `compare`）、没有要对一批东西做的话（`每个` `每家` `每份` `所有` `全部` `逐个` `都看`、`each` `every` `all the` `all of`）、没有独立复核或独立审查（含交叉验证、independent check、independently review、independent review）、没有等待签字或审批（签字后、批准后、审批通过后、after approval、once signed）、没有要等的话（`等…再`、`等…以后`、`wait for`、`wait until`）、没有附件，直接得出，不调模型，`waits` 一律 `false`，`kind` 问句是 `Answer`、别的是 `Other`。认错了宁可多问一次：问一次 0.0003 美元，漏掉一句“别……”就白说了。不成立才调一次小模型抽字段（第 7 节），**选哪种仍由上表决定**。这一次约 1200 token 进、300 出：Haiku 5.5 约 0.0003 美元，Sonnet 5.6 约 0.0054 美元。
 - M-31 先查现成的：同项目 30 天内，交付物名或格式对得上的，最多 3 件，放进 `WayPick.have`；R 组材料包时写进 `Already available`，由干活的决定用不用。 RT-E R-163 交接时明确带来的证据按原编号和版本逐项核权限，单独进材料包，不受这里最多三件的候选限制。窗口不足留受权引用，失效项明示缺失，原话限制不裁。
-- M-32 `policy = "smart"` 时，7–12 行都够格的方式用 M-22 比（第 6 行成立的不比，照你写的）。先验：`Solo` 0.85，清单多于 3 项时 0.60；`Plan`、规划方出图 0.85；加审查再加 0.03。花费：`Solo` 1 份，`Plan` 项数加 2 份，规划方出图步数加 1 份，审查 0.3 份。
+- M-32 `policy = "smart"` 时，7–12 行都够格的方式用 M-22 比（`light` 已证实的一步足够时只留对应单人做法，M-158 同样适用）（第 6 行成立的不比，照你写的）。先验：`Solo` 0.85，清单多于 3 项时 0.60；`Plan`、规划方出图 0.85；加审查再加 0.03。花费：`Solo` 1 份，`Plan` 项数加 2 份，规划方出图步数加 1 份，审查 0.3 份。
 - M-33 返工用完、要换做法的，不回到这张表：由 `planner::replan` 出补丁（M-85），它看得到历次失败。补丁里新加的步骤照常重新 `pick`。
-- M-161 **分界线能改，哪类活用哪种方式也能写死**。`[route.way]` 四个数：`items = 5`（清单多于几项就分头做，1 到 100）、`steps = 4`（有先后的几步起先画图，1 到 100）、`material = 0.5`（材料占窗口多大起先规划，0.1 到 1）、`at_once = 4`（同时做几项，1 到 16）；出界的照配置的规矩报错。`[[route.rules]]` 多一个可省的键 `way = "solo" | "parallel" | "plan" | "graph"`（意思同 M-158 的四个）：选方式只看写了 `way` 的，从上往下第一条 `when` 全成立的算，不管 `policy` 是哪种；`tokens_over` 比的是材料。选模型时跳过没写 `use` 的。你写的那种没权限、钱不够，就往下走，`why` 说明。`why` 写 `your rule 2 in [[route.rules]]: way = "solo"`，`task show` 看得到。理由：对照评测说“你这类活一个 agent 更好”，要能一行配置落回来，不用改代码。
+- M-161 **分界线能改，哪类活用哪种方式也能写死**。`[route.way]` 四个数：`items = 5`（没有轻量证据时独立清单超出几项考虑分工，1 到 100）、`steps = 4`（有先后的几步起先画图，1 到 100）、`material = 0.5`（材料占窗口多大起先规划，0.1 到 1）、`at_once = 4`（同时做几项，1 到 16）；出界的照配置的规矩报错。`[[route.rules]]` 多一个可省的键 `way = "solo" | "parallel" | "plan" | "graph"`（意思同 M-158 的四个）：选方式只看写了 `way` 的，从上往下第一条 `when` 全成立的算，不管 `policy` 是哪种；`tokens_over` 比的是材料。选模型时跳过没写 `use` 的。你写的那种没权限、钱不够，就往下走，`why` 说明。`why` 写 `your rule 2 in [[route.rules]]: way = "solo"`，`task show` 看得到。理由：对照评测说“你这类活一个 agent 更好”，要能一行配置落回来，不用改代码。
 - M-162 **换个说法也认得出已有的流程**（P15-M39）。`way::near(ask, flows, like: &[String]) -> Vec<String>`：原话和每条发布过的流程的“名字加 `about`”都照 `tools.md` T-17 拆词，英文去掉不到 4 个字母的，重复的算一个。满足一条就是相近：① 相同的词不少于 `NEAR = 2` 个（那条流程自己一共不到 2 个词的，全中才算）；② 原话自己不到 `SHORT = 4` 个词的，相同 1 个就算；③ 在 `like` 里：意思相近的流程名，由 `drive/plan.rs` 先算好，用的就是 `find.md` K-32 那一个函数（`fuse::with_meaning`，按字的名单给空的，线是 `floors.toml` 的 `floor`，说明的向量同样存 `tool-vectors.json`）。①②的照 `pick::rank` 排在前，只靠③的接在后面，一共取前 3 条。没有检索模型、取不到向量、这个模型没有线：`like` 是空的，只用①②，不报错。一条都没有：不问，0 次调用。有：用小模型问一次 `goal::same(core, app, who, have, ask, near, cancel) -> Option<(String, Json)>`，走 `ask_json`，只问一件事：原样跑这条流程，是不是正好就是这句话要的；是哪条、参数各是什么。答“都不是”、出错、没钱、参数过不了 `flow.md` F-119 的，都当没有，照常往下选。
   - 原话里有全名的：流程没有必填的参数，不问；有，也问这一次，只为了从原话里取参数。取不齐的往下走，`why` 写 `flow "compare_quotes" needs vendors; planned it afresh`。
   - 选中了，`why` 写 `this is your flow "weekly_report", version 3. To plan it afresh instead: openagent task run --way plan "…"`，`task show` 看得到；是换了说法认出来的，换图那次提交里还 `channel::tell` 一条 `Note`，键 `way:<任务>`，就是这一句。
@@ -242,7 +247,7 @@ enum Kind { Answer, Calc, Extract, Files, Write, Code, Research, Debug, Design, 
 ### 3.2 什么时候才叫别的 agent {#route-3-2}
 
 - M-34 四个理由，规划方给每个 agent 步骤填一个 `why`：`independent`（能单独做完）、`skill`（要别的专长或工具）、`wait`（要等）、`review`（要别人来验）。`planner::lint` 查：连着的几步谁做、用什么都一样，中间没有验收、别人也不依赖 → 退回一次：`steps a, b, c are one job; merge them or say why not`。另查一样：两个 agent 步骤的提示词（去掉首尾空白）、`who`、`needs`、`out` 全相同 → 退回一次：`steps a and b do the same work; keep one and let both readers use it, or say why not`。第二次照收：有时就是要两个人各做一遍再比。你自己交的图不查。
-- M-35 反过来也查：材料超过窗口一半、清单多于 5 项（两个数照 M-161）、或者 `batch` 为真，却只有一个 agent 步骤 → 退回一次：`this is too much for one context; split it`。
+- M-35 反过来也查：材料超过窗口一半、没有有效 `light` 且清单多于 5 项（两个数照 M-161）、或者 `batch` 为真，却只有一个 agent 步骤 → 退回一次：`this is too much for one context; split it`。
 
 ### 3.3 顺带定的量 {#route-3-3}
 
@@ -534,12 +539,12 @@ struct Fix { ops: Option<Vec<Op>> /* 空：NewWay 是没办法，Replan 是不�
   - 事后查：`done_when` 里加一条 `{ use = "kept", no_class, no_conn, no_path, say, all = true }`（`verify.md` V-50）。只点了某个人、某个连接、某个目录的，P 事前认不出，只靠这条。
   - 理由：只有类别能事前拦；只拦不查，“别碰那个目录”就落空了。
 - M-83 `done_when` 从 `verify::names(doors, app)`（`&core.doors`）列出的检查里选；对不上的 `check = None`，收尾前拿你的原话核一次（`verify.md` V-89），还说不清的标 `needs your review`，不假装验过。
-- M-84 抽取失败、没钱、断网：`Goal { ask, goal: ask, kind: Other }`，加上 M-170 认出来的 `never`、`labels` 和 `kept`，单 agent 照做，从不挡任务。厂商坏了的，R 等它好了再想一次，这份不存（`runner.md` R-146）。
+- M-84 抽取失败、没钱、断网：`Goal { ask, goal: ask, kind: Other }`，加上 M-170 认出来的 `never`、`labels` 和 `kept`。M-30 识别的强制等待和独立复核从 `shape::own` 的用户要求取得，在正常抽取和失败兜底均按并集合并，置 waits 或加入阻断式 review，不允许模型清除。引用、否定或条件归属不明时保留原话并在执行相关动作前澄清，不以正文授予许可。M-29 对任何入口复核这些条件，不能安全补齐则阻断交付和外部效果。其余仍按原单 agent 兜底。厂商坏了的，R 等它好了再想一次，这份不存（`runner.md` R-146）。
 
 ### 7.2 换做法、改图 {#route-7-2}
 
-- M-85 `planner::plan(.., goal, review, ..)` 出新图，提示词里有图的写法（常量 `GRAPH_HELP`）、手上有谁有什么（M-163），并列出 `verify::for_kind(goal.kind)` 那几样检查，要它给合适的步骤写上；有付款、公开发布这类收不回来的步骤，叫它在前面那步写 `{ use = "review", votes = 2 }`；要对方答应的，前面先放一个 `wait`（M-163），答应以前任务不算做完：`When someone outside has to agree, put a wait step before the step that checks it; the task is not done until they do.`。没写不退回，最后一步还有 `auto` 兜底。图先过 `flow::check`，有毛病退回一次；还不行是 `Err(Bad)`。**没出成也不挡任务**：`Bad`、`Short` 的照 `Solo` 做，要审查的给那一步加一条 `{ use = "review" }`，`why` 写 `no plan could be made; one agent does it`；`Call` 的和抽取一样，等厂商好了再想，这次不存（`runner.md` R-146）；`f.kind` 是 `missing_cap` 的（没有一个收得了，M-186）等不来，照 `Bad` 办。`planner::replan(core, app, have, run, path, why, cancel)` 在 `Ask{Replan}`、`Ask{NewWay}` 时出补丁，最后一次没成是 `refused` 的不来问它（M-53）。给它看 `left(state)`、那步的定义、历次 `fails`，和 `action::under(任务)` 拼成的一段（这个任务已经往外做过什么，`ledger.md` L-74；一件都没有就不写），不给全部对话。用途是 `Plan`，答 `{decision: "change" | "give_up", why, ops}`。 RT-C 不退回仅指规划建议。强制项按 M-156、V-18 程序补查，auto 和提示词均不能抵扣。
-- M-163 **规划方知道手上有谁、有什么**。提示词里四小段，空的不写：`Standing agents`（岗位）、`Roles`（角色）、`Connections`（连接；能等它来消息的，接 `(can wait for: mail/inbox)`）、`Flows`（发布过的流程；要参数的接 `(inputs: item, vendors)`）。一行一个 `<名字> — <一句话>`，每段最多 20 行，再多的只留名字，用逗号接在最后一行。末尾固定三句：`Use only names from these lists. Give a step to a standing agent with who.agent when its work fits, or write who.agent = "auto" and the system picks one. To wait for something outside, use a wait step with on.feed; never use a human step to ask whether it has happened.`。
+- M-85 `planner::plan(.., goal, review, ..)` 出新图，提示词里有图的写法（常量 `GRAPH_HELP`）、手上有谁有什么（M-163），并列出 `verify::for_kind(goal.kind)` 那几样检查，要它给合适的步骤写上；有付款、公开发布这类收不回来的步骤，叫它在前面那步写 `{ use = "review", votes = 2 }`；要对方答应的，前面先放一个 `wait`（M-163），答应以前任务不算做完：`When someone outside has to agree, put a wait step before the step that checks it; the task is not done until they do.`。没写不退回，最后一步还有 `auto` 兜底。图先过 `flow::check`，有毛病退回一次；还不行是 `Err(Bad)`。**规划失败时保留硬条件**。不能安全保留等待、必要对象、审批和复核时，兜底图不得执行受限操作或宣称交付。`Bad`、`Short` 的照 `Solo` 做，要审查的给那一步加一条 `{ use = "review" }`，`why` 写 `no plan could be made; one agent does it`；`Call` 的和抽取一样，等厂商好了再想，这次不存（`runner.md` R-146）；`f.kind` 是 `missing_cap` 的（没有一个收得了，M-186）等不来，照 `Bad` 办。`planner::replan(core, app, have, run, path, why, cancel)` 在 `Ask{Replan}`、`Ask{NewWay}` 时出补丁，最后一次没成是 `refused` 的不来问它（M-53）。给它看 `left(state)`、那步的定义、历次 `fails`，和 `action::under(任务)` 拼成的一段（这个任务已经往外做过什么，`ledger.md` L-74；一件都没有就不写），不给全部对话。用途是 `Plan`，答 `{decision: "change" | "give_up", why, ops}`。 RT-C 不退回仅指规划建议。强制项按 M-156、V-18 程序补查，auto 和提示词均不能抵扣。
+- M-163 **规划方知道手上有谁、有什么**。提示词里四小段，空的不写：`Standing agents`（岗位）、`Roles`（角色）、`Connections`（连接；能等它来消息的，接 `(can wait for: mail/inbox)`）、`Flows`（发布过的流程；要参数的接 `(inputs: item, vendors)`）。一行一个 `<名字> — <一句话>`，每段最多 20 行说明，再保留最多 5 个完整名字，用逗号接在最后一行。四段含标题、换行、分隔符、参数及截短标记合计最多 4096 字节，且不超过 M-104 剩余可用输入，预留末尾三句与必需检查。先过滤权限，在 A-87 已排序集合中把显式指定的合法目标移到前面，优先保留其完整名字和必要参数，再按四段轮流取一行。可选项放不下按完整记录舍弃，超限标明省略数量，标记也计费，不能截断 UTF-8、名称或参数。必需对象不存在、已撤权或仍装不下则明确报缺，不得改派、替换别名或扩大权限。只在规划、改图时组装，不把名单载入普通聊天。末尾固定三句：`Use only names from these lists. Give a step to a standing agent with who.agent when its work fits, or write who.agent = "auto" and the system picks one. To wait for something outside, use a wait step with on.feed; never use a human step to ask whether it has happened.`。
   - 名单由 `agent::roster(core, app, from: &Origin, text)`（`team.md` A-87）给，`text` 是任务的目标；`plan` 从 `WayFacts.roster` 拿，`replan` 照任务的来历再取一次。只列交任务的人用得了的（R-150）：不然图画好了，开工才说不行。
   - 理由：不告诉它，你建好的采购团队一个人都用不上，全是临时工；它瞎写名字，退回一次再错，就变成一个人干。
 - M-164 **有新情况时怎么改图**（`runner.md` R-164）。`replan` 的 `why` 是 `Replan` 时，另给它看 `flow::news(state)` 的每一条（哪一步、什么话）和现在的图，叫它：只加该加的、只换变了的，`Leave every finished step the news does not touch exactly as it is; to change a few items of a list step, set its list again and keep the other items word for word.`。答 `{decision: "change" | "keep", why, ops}`；`keep` 回 `Ok(None)`。补丁一样先过 `flow::check` 和 `decide` 空跑，有毛病退回一次，再不行回 `Err(Bad)`：图不改，任务照跑。M-86 那条“必须动没成的那步”只管 `NewWay`。
@@ -636,7 +641,7 @@ struct Fix { ops: Option<Vec<Op>> /* 空：NewWay 是没办法，Replan 是不�
 
 ### 9.4 省钱 {#route-9-4}
 
-- M-106 固定开头一个会话内不变；工具按名字排；会变的放末尾。测试比固定开头的哈希。
+- M-106 固定开头在同一有效权限、模型和会话快照内不变，撤权不得因缓存延迟生效。工具按名字排，会变的放末尾。测试比固定开头的哈希。
 - M-107 材料包分两个 `Block`：前一块兄弟任务都一样（目标、约束、共同材料），逐字节相同；后一块是这一项的。`anthropic` 在前一块末尾多打一个缓存断点（最多 4 个，时长都照 M-149：短的排在长的前面，厂商不收）。
 - M-108 已有结果先复用：上游没变就不重跑（`flow` F-80）；M-31 的现成交付物。
 - M-109 批量价只留走法：提交、取回是两条普通请求，中间一个 `wait` 步骤，以后做成能力包。
@@ -719,7 +724,7 @@ impl Ladder { fn new(prompt: String, small: Option<String>, models: Arc<Table<Mo
 | `pdf` `docx` `xlsx` | 名字、大小、页数或表名（取得到的话），用 `view` 或能力包打开 |
 | 音视频 | 配了 `transcribe` 就放文字稿和时间，没配就说 `no transcription model configured`；第 4 批（P15-M37）以前一律说 `this version cannot read audio or video yet`，和 `tools.md` T-36 同一句 |
 
-- M-126 模型看不了图：占位行，并提示 `view` 可以请另一个能看图的模型描述。挑谁用 `catalog::seeing(models, near: &str, have: &Label, named: &BTreeSet<String>) -> Option<String>`：同一把钥匙的先，再按便宜的，都过 M-25；`private` 的图，别家要点过名（M-185）。原图在日志里，换了模型又看得到。
+- M-126 模型看不了图：占位行，并提示 `view` 可以请另一个能看图的模型描述。挑谁用 `catalog::seeing(models, near: &str, have: &Label, named: &BTreeSet<String>) -> Option<String>`：同一把钥匙的先，再按便宜的，都过 M-25；普通图与私人图都要求跨接收方点名（M-185）。这里只推荐，不发送。真正调用还要按最新权限和图像标签重验。原图在日志里，换了模型又看得到。
 - M-127 一次附件总共不超过窗口两成，按给的顺序放，放不下的只留那一行和路径。
 - M-157 **长文件另给一段摘要**（只在任务的材料包里；`engine::digest(core, app, who, file) -> Option<String>`，M-98 裁好以后调）：8k 到 100k token 的文字、代码，头尾和路径照放，中间多一段 300 字以内的话，开头写 `Summary by <模型>, may miss things; read the file for exact words:`，来源和级别的标记跟着原件走。用 `[roles] small`，没写按 M-17 挑。挑不出、那个模型不能收这个级别的（M-25）、出错、60 秒没回、钱不够，就不放这一段，别的照旧。花费走 `budget::one_shot`，`what` 记 `compact`。做过的存着（M-123），兄弟任务、子任务、重试、恢复后都用同一份。对话里丢进来的不做：让你多等几秒不值，模型自己会读。理由：十个兄弟任务看同一份长报告，先知道里面有什么、该读哪几段，省得各读一遍。
 
@@ -759,7 +764,7 @@ impl Ladder { fn new(prompt: String, small: Option<String>, models: Arc<Table<Mo
 
 ### 13.4 上下文花在哪 {#route-13-4}
 
-- M-135 `gauge::split(system, tools, view, usage) -> Split`：说明、工具、历史、材料、图片各多少 token，按字节比例摊到实际用量上，打出来的数前面写 `about`。`session get` 的 `context` 带出来，命中比例、无用材料比例（M-136）也在里面；控制台、会话里的工具都看它。
+- M-135 `gauge::split(system, tools, view, usage) -> Split`：说明、工具、历史、材料、图片各多少 token，按字节比例摊到实际用量上，打出来的数前面写 `about`。`session get` 的 `context` 带出来，命中比例、无用材料比例（M-136）也在里面；控制台、会话里的工具都看它。R14-M31 在请求边界另由测试台从实际序列化片段核查固定前缀与自动内容字节和，按共同约定第 11 节的场景预算判。独立记录实际用量与缺失状态，按比例摊的 token 不能充当字节上限或真实账单，命中缓存也不抵窗口。只出分项计数和匿名请求关联，正文和凭据不写证据。
 - M-136 命中缓存比例 = 缓存读 /（输入 + 缓存读 + 缓存写）。无用材料比例：材料包里的 `parts`，后来的工具参数、交付、记忆引用里都没出现过编号、路径、网址的，按 token 算占比。只是线索，不自动删。
 
 **为什么**：对话不开库，所以表现记在文件里。**现有代码**：用量事件已有。**套用还是自己写**：约 600 行。

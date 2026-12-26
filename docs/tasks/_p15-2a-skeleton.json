@@ -40,7 +40,7 @@
     {"name": "asked_types_exist", "kind": "ok", "where": "test:tests/joint/tests/names_g05.rs",
      "given": "`what` 里各份设计点名、又住在这张骨架管的包里的类型、字段、空函数（`GrantCmd` 住在 `agent-client`，归 P15-G04），和各卡要填正文的那一串里公开的函数",
      "when": "`tests/joint/tests/names_g*.rs` 里逐个 `use`、逐个写出签名（`let _: fn(&mut Tx, …) -> … = approve::propose;`），编译，跑",
-     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红"},
+     "then": "全都找得到，签名对得上，少一个就编译不过。这份文件以后不删：谁悄悄改了接口，它先红。PG01 独立子组。2A 壳实际编译最小调用。pick::fit(tools: &[ToolInfo], cut: &Cut, shown: Shown, priority: &[String], room: usize) -> Shown 先原样返回。RuntimeParts.safe_pick 与 pick 同签名、默认 None，不影响现有构造。反例单独运行，缺 fit 或 safe_pick 接线 必须失败。。声明 Shown.prefix_cap: Option<usize>，所有旧构造默认 None，缺字段反例先红"},
     {"name": "one_pool_for_every_config", "kind": "ok", "where": "test:crates/agent-std/tests/base/skeleton.rs",
      "given": "同一份 `HostParts`，先后装配两份配置，得到两个 `App`",
      "when": "各取两次 `App::pool()`",
@@ -58,7 +58,7 @@
    "green_cmd": "python3 -I tools/plan.py check && cargo clippy --workspace --all-targets --all-features -- -D warnings && cargo nextest run --workspace -E 'not (package(=joint) | package(=scenarios))'",
    "os": ["linux", "macos", "windows"],
    "evidence": ["`openagent --version` 在三个系统上能跑", "合并前对照 05 第 5.3 节的原子切换清单逐条打勾", "试验 T6，加库以前跑：30 个真网页（新闻、文档、论坛、中文站）先存成文件，各转一遍，至少 27 个正文完整；一万层嵌套的坏网页不崩。`htmd` 有一样不过，就换 `legible`：先测它的嵌套上限，再拿同样 30 页转一遍。两个都不过，停下告诉 owner。30 页的网址写进决定 0032 试验 T6 那一行下面，P15-T07、P15-D06 从那里读；PR 里贴逐页的结果和选了哪个"],
-   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：规格 24、30。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`agent::find` `channel::{opener, sees}` `find::{forget, for_step, line, who, open, all, names}` `look::only` `os_same_disk::same_disk` `browser::{classify, program}` `connect::{advance, failed, forget, pull, watch}` `memory::{rules, recall}` `route::fallback::may_switch`（空的回 `Ok`，文件提前放）。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`view::first_level(home: &Path) -> Vec<PathBuf>`（P15-B49，在 `env/view.rs`；答空）、`login::OPEN`（P15-C03；平时就是 `outside::open_page`）、`link::own_env`（P15-C01；答 `Err`）、`browser::PACK_OFF`（P15-T32；空字符串）、`keys::find_model(target: &str) -> &'static str`（P15-K06，在 `config/keys.rs`；答空字符串）。 门的报告 `docs/gates/`、这一版的旧样本 `tests/data/compat/v*/`，`creates` 里只登记名字，不放空文件：放了，存样本的会说已经有了，发布那一步会当成门过了。 上一版的门 P15-X06 合并，而且合并的那个提交上三个系统的全套都绿，这张才合得进去；在那以前可以先在 `wip/P15-G05` 分支上写。理由：早合进来，上一版就带着半截的下一版发出去。 `config/mod.rs` 的 `LATER` 里，后面写着第 2A 批的那几行，这张卡删掉（`base.md` B-79）。",
+   "notes": "不写库。新测试文件放 `tests/<块>/`，各目录 `main.rs` 的 `mod` 行由这张卡一次写全。一起进：规格 24、30。 用 `seam!`、`via!` 包好，别的领域的测试要换成假的：`agent::find` `channel::{opener, sees}` `find::{forget, for_step, line, who, open, all, names}` `look::only` `os_same_disk::same_disk` `browser::{classify, program}` `connect::{advance, failed, forget, pull, watch}` `memory::{rules, recall}` `route::fallback::may_switch`（空的回 `Ok`，文件提前放）。 另有几个，那张卡自己的测试一上来就要调、要换，也由这张先放好（要换的包好），那张卡不用再放：`view::first_level(home: &Path) -> Vec<PathBuf>`（P15-B49，在 `env/view.rs`；答空）、`login::OPEN`（P15-C03；平时就是 `outside::open_page`）、`link::own_env`（P15-C01；答 `Err`）、`browser::PACK_OFF`（P15-T32；空字符串）、`keys::find_model(target: &str) -> &'static str`（P15-K06，在 `config/keys.rs`；答空字符串）。 门的报告 `docs/gates/`、这一版的旧样本 `tests/data/compat/v*/`，`creates` 里只登记名字，不放空文件：放了，存样本的会说已经有了，发布那一步会当成门过了。 上一版的门 P15-X06 合并，而且合并的那个提交上三个系统的全套都绿，这张才合得进去；在那以前可以先在 `wip/P15-G05` 分支上写。理由：早合进来，上一版就带着半截的下一版发出去。 `config/mod.rs` 的 `LATER` 里，后面写着第 2A 批的那几行，这张卡删掉（`base.md` B-79）。 PG01 随卡读《04》13.6，按 asked_types_exist 的独立子组先验好坏对照并留首红。编译 `pick::fit`、safe_pick、Shown.prefix_cap，旧构造填 None",
    "how": {"say": "能力包、网页、浏览器、外部服务这一批的文件和接口就位；打开网页、造一个临时网页包这两个公用函数已经能用。",
     "use": [
      {"crate": "rmcp", "for": "官方的 MCP 库，不开默认功能"},
@@ -92,8 +92,8 @@
      {"file": "crates/agent-runtime/src/lib.rs", "at": "+mod", "to": "接上新文件"},
      {"file": "crates/agent-runtime/src/effect_ctx.rs", "at": "EffectCtx", "to": "加 `shown late home via`：空的、没有、会话自己、空"},
      {"file": "crates/agent-runtime/src/effects/exec.rs", "at": "exec", "to": "造 `ToolCtx`、`HookCtx` 时 `home via` 从 `EffectCtx` 取"},
-     {"file": "crates/agent-runtime/src/assemble.rs", "at": "+pick", "to": "包内的 `assemble_with` 多收一个 `pick`，先不调；`assemble` 的参数不动，老测试直接调它"},
-     {"file": "crates/agent-runtime/src/*", "at": "+空字段、空函数", "to": "`RuntimeParts` 的 `late`；`LogView::records`、`RuntimeHandle::inside`（答 `NotOpen`）；`AssembleCtx.log`、`Shown.inner`"},
+     {"file": "crates/agent-runtime/src/assemble.rs", "at": "+pick", "to": "包内的 `assemble_with` 同时收同签名可空 `safe_pick` 和 `pick`，先不调；`assemble` 的参数不动，老测试直接调它"},
+     {"file": "crates/agent-runtime/src/*", "at": "+空字段、空函数", "to": "`RuntimeParts` 的 `late`；`LogView::records`、`RuntimeHandle::inside`（答 `NotOpen`）；`AssembleCtx.log`、`Shown.inner`、`Shown.prefix_cap: Option<usize>`，旧构造填 None"},
      {"file": "tests/scenarios/src/lib.rs", "at": "+mod outside", "to": "接上 P15-X07 的假网站、假出口那一份"},
      {"file": "crates/agent-gateway/src/lib.rs", "at": "+mod", "to": "接上新文件"},
      {"file": "crates/agent-gateway/src/mode.rs", "at": "+bind", "to": "空函数，答 `Err`：P15-S10 的测试直接调它"},
@@ -143,7 +143,7 @@
      {"do": "新建 `db/v2.sql`：`pack_data cursors synced`；`MIGRATIONS` 末尾加一行，`db_open.rs` 的表名单也加一行。拿每份旧样本、再拿只用 `v1.sql` 建的库升上来，和新建的逐条比。凭证先红，pack_data 的 credential 列和读旧分支都要核。v2 原表另做 pull:limit: 两账号和真实游标并存检查，DDL 不变", "green": ["upgraded_schema_equals_fresh_schema", "old_logs_still_read", "old_tests_untouched"]},
      {"do": "`setup/build.rs`、`setup/apps.rs`、`registration.rs`：接好 `with_pool`、`Pool::set`；连接池放进 `HostParts`，每份 `App` 拿的都是它", "green": ["one_pool_for_every_config"]},
      {"do": "`env/outside.rs` 的 `open_page` 写全：网址当一个参数交给系统，不经 shell；没有桌面就返回假", "green": ["open_page_passes_the_address_as_one_argument"]},
-     {"do": "`testkit/web.rs`、`AppCell` 写全。新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
+     {"do": "`testkit/web.rs`、`AppCell` 写全。新文件放空壳：空函数写 `stub!(\"<卡号>\")`，一调就记一笔、报 `not built yet: <卡号>`；别的领域要换成假的那些包上 `seam!`；前几批暂放 `mod.rs` 的空函数，挪进这一批才建的那个文件，`mod.rs` 只留 `pub use`：填它的卡动不了 `mod.rs`；测试文件先放空的。PG01 编译 `pick::fit`、safe_pick、Shown.prefix_cap，旧构造填 None", "green": ["stubs_say_not_yet", "creates_matches_cards", "asked_types_exist"]},
      {"do": "这一批外环检查的名字 `P1-X49` 已经登记在 `docs/tasks/blocks.json` 里，不改它；照着一条放一个测试函数，正文一律 `not built yet: <外环卡号>`", "green": ["outer_checks_are_registered_and_red"]}],
     "red": "骨架卡不要求先红（《06》第 5.4 节）：`upgraded_schema_equals_fresh_schema` 看的是旧库升上来和新建的一模一样。"}}
  ]}

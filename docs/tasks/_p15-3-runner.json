@@ -174,9 +174,9 @@
      "when": "会话因 `Transient` 停下",
      "then": "请求是 `HEAD`，头里没有密钥；401 也算通，照常报失败；配了代理的走代理"},
     {"name": "one_provider_down_is_not_offline", "kind": "benign", "rule": ["R-95", "R-152"],
-     "given": "`m1` 不通，`m2` 通，写了备用 `m2`；另一份没写备用",
-     "when": "跑",
-     "then": "有备用的：同一个会话换成 `m2`，做完；没写的：没有 `reported`，步骤一直 `running`，原因 `provider`，名额让出来；都没有 `offline`"},
+     "given": "`m1` 不通，`m2` 通，写了备用 `m2`；另一份没写备用 另组 本机模型与云端任务有各自可用的名额。故障 m1 的 HEAD 悬挂，m2 已允许无内容探测且可达但未授予模型接替，m3 明确禁止。",
+     "when": "跑 另跑 `provider_probe_cannot_stall_local_work`，挂住 m1 的探测，另发本机任务。再放开计时并检查每个地址收到的请求。",
+     "then": "有备用的：同一个会话换成 `m2`，做完；没写的：没有 `reported`，步骤一直 `running`，原因 `provider`，名额让出来；都没有 `offline` 另组独立判定。本机任务在 m1 的 5 秒探测截止前完成。m2 仅见无密钥无内容的 HEAD，不收模型请求，m3 请求 0 次。原尝试等待 provider，不得宣布全局 offline 或透支预算。另测仅一个获准云端且唯一探测失败，单地址组进入 offline，与外环一致。按任务权限隔离，不牵连能用其他地址的会话。"},
     {"name": "local_model_works_offline", "kind": "benign", "rule": ["R-96"],
      "given": "全断网；一个任务用本地模型（地址是本机），一个用云端",
      "when": "派活",
@@ -224,7 +224,7 @@
    "red_cmd": "cargo nextest run -p agent-runner --features testkit --test runner offline::",
    "green_cmd": "cargo nextest run -p agent-runner --features testkit --test runner offline::",
    "benign": ["one_provider_down_is_not_offline", "local_model_works_offline", "bad_request_still_fails_at_once", "a_wrong_key_is_not_waited_for"],
-   "notes": "`HEAD` 的假服务用本机端口。时间全用 tokio 暂停时钟。外部 agent 那三条：认是不是断网用 P15-C28 的 `ended`，这里只管等和再起。 签名（`drive/offline.rs`）：`pub async fn probe(app: &App, entry: &str) -> bool`（一个 `HEAD`，5 秒）；`pub enum Down { Net, Provider { until_ms: Option<u64> }, No }`；`pub async fn look(core: &Core, app: &App, entry: &str) -> Down`；`pub fn wait_ms(tries: u32, why: &Down) -> u64`（断网 5 10 20 40 60 60……秒；厂商 30 秒起翻倍、最多 10 分钟）。 发请求的客户端从 `Calls::target` 拿（代理、证书跟着它走），这里不另造。 `bad_request_still_fails_at_once` 动手前就绿；把 `Invalid`、`Auth` 也当成厂商坏了，要红。",
+   "notes": "`HEAD` 的假服务用本机端口。时间全用 tokio 暂停时钟。外部 agent 那三条：认是不是断网用 P15-C28 的 `ended`，这里只管等和再起。 签名（`drive/offline.rs`）：`pub async fn probe(app: &App, entry: &str) -> bool`（一个 `HEAD`，5 秒）；`pub enum Down { Net, Provider { until_ms: Option<u64> }, No }`；`pub async fn look(core: &Core, app: &App, entry: &str) -> Down`；`pub fn wait_ms(tries: u32, why: &Down) -> u64`（断网 5 10 20 40 60 60……秒；厂商 30 秒起翻倍、最多 10 分钟）。 发请求的客户端从 `Calls::target` 拿（代理、证书跟着它走），这里不另造。 `bad_request_still_fails_at_once` 动手前就绿；把 `Invalid`、`Auth` 也当成厂商坏了，要红。 外层先冻结探测日志与本机任务的交付时序。内层在原测试函数中以 `provider_probe_cannot_stall_local_work` 为独立断言组并随原红提交，保留原例。变异仅在隔离副本中让本机派发等全局探测或给被禁地址发 HEAD，该组必须失败，恢复后原组和新增组均过。",
    "how": {"say": "断网、厂商坏了几分钟到几小时，步骤原地等着，通了自己接着做，不算失败、不花重试次数；真的写错了、钥匙坏了照旧马上说。",
     "use": [
      {"card": "P15-M08", "name": "room", "for": "这个账号加模型在不在冷却、到几点，问它"},
@@ -242,7 +242,7 @@
     "write": [
      {"file": "crates/agent-runner/src/drive/offline.rs", "what": "`probe`（一个 `HEAD`）、`look`（断网还是哪家坏了）、`wait_ms`、满 10 分钟说一次的小账，约 210 行"}],
     "steps": [
-     {"do": "`offline.rs` 的 `probe`：用 `Calls::target` 给的客户端发 `HEAD`，不带密钥，5 秒，有任何回应算通。`look`：先探这一家，不通再逐个探别的云端条目，全不通是断网，有通的是这家坏了；`Overloaded` 不探", "green": ["probe_sends_no_key", "one_provider_down_is_not_offline"]},
+     {"do": "`offline.rs` 的 `probe`：用 `Calls::target` 给的客户端发 `HEAD`，不带密钥，5 秒，有任何回应算通。`look`：先探这一家，不通再逐个探别的云端条目，全不通是断网，有通的是这家坏了；`Overloaded` 不探 另按 `provider_probe_cannot_stall_local_work`，锁外受约束探测，按获准地址和网络配置分开记断网，不授予接替。", "green": ["probe_sends_no_key", "one_provider_down_is_not_offline"]},
      {"do": "`worker.rs`：断网就让出名额、原因 `offline`、`detail` 写那句原话和下次几点试，照 5 10 20 40 60 60…… 秒再探，通了 `Resume{Continue}`；再断从 5 秒数起。这一段不上报、不加尝试，时长也不算", "green": ["one_hour_offline_costs_no_try", "flapping_network_still_finishes", "cut_while_offline"]},
      {"do": "`admit.rs`：断着网，云端的排着，本机地址的照开。`offline.rs` 记这一回从几点断的，满 10 分钟 `notify::local` 一次，通过又断的重新数", "green": ["local_model_works_offline", "ten_minutes_offline_tells_you_once"]},
      {"do": "厂商坏了：`worker.rs` 到 `until_ms` 再接着，没给就 30 秒起翻倍、最多 10 分钟；从第一次坏算起满 24 小时才报 `Failed{transient}`。请求写错、钥匙坏、欠费不走这条", "green": ["half_hour_outage_costs_no_try", "day_long_outage_is_reported", "bad_request_still_fails_at_once"]},

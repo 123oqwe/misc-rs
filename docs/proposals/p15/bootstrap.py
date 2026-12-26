@@ -485,6 +485,155 @@ def contract_errors(spec):
 
 
 
+# PG 与 J01–J16 和原题分别发现、分别交证据。providers 约束实跑，不能阻止先写红例。
+PG_STAGES = ('1','2A','2B','3','4','A','B')
+# selector, first gate, owner, target, live dependencies, systems, groups, red control
+PG_ROWS = (
+    ('pg01_base','1','X34','scenarios','B11 B20 B24 B38 D31','linux','clean cached','漏算工具参数'),
+    ('pg01_catalog','2A','X41','scenarios','B30 T04 T05 T06 D06 C02 D31','linux','A B C D','目录超额一字节'),
+    ('pg01_full','4','X46','scenarios','D32 B30 T05 T06 M31 M39 N05 N23 S20 S37 W17','linux','A B C D','删掉一个未命中组'),
+    ('pg02_light','2B','X44','scenarios','D07 M20 M21 M36 M39 R33 T34 R44 A06 V07','linux','chat submit','六个小文件开团队'),
+    ('pg03_branch','2B','X49','joint','D07 F17 F26 R31 R33 M21 M22 M30 M39 A05 A06 T34 R44 V13','linux','exception review','重跑已完成的九十八项'),
+    ('pg03_reuse','3','X45','scenarios','D09 W17 W18 F26 R33','linux macos windows','draft publish','草稿继承上次授权'),
+    ('pg04_cold','2A','X35','joint','C01 C02 C03 B30 T04 T05 T06 D31 T12 T35','linux windows','mcp skill browser','短问等待失联服务'),
+    ('pg04_vendor','2B','X43','joint','M08 M14 M23 M25 M36 D07 B32 V13 T11','linux windows','deny allow','按价格扩大外发范围'),
+    ('pg04_remote','3','X45','joint','R29 C13 C28 D31','linux windows','provider remote','无关故障改写主模型'),
+    ('pg04_memory','4','X46','joint','N05 N23 D10 K07 D31','linux macos','irrelevant required','漏掉必需偏好'),
+    ('pg05_release','2B','X44','joint','A05 A06 R31 R33 B32 M31 M39 D07','linux','finish cancel keep','旧助手迟写新一轮'),
+    ('pg05_chat','4','X50','scenarios','S37 S20 D32 N05 N23 R31 A05 M31','linux','same fresh','换进程伪造回落'),
+    ('pg06_near','2A','X41','joint','D06 B30 T04 T05 T06 K03','linux windows','zh en','同名错源仍得分'),
+    ('pg01_paired','A','D14','evals/test_four_ways.py','D14 D06 D07 D09 D10 D32 S37 W17 M21 M39 R33 T05 T06','linux','A B C D','补跑替换失败样本'),
+)
+
+
+PG_INNER = (
+    ('B20', 'PG01', 'prompt_token_budget', 'opening_wire_bytes'),
+    ('B24', 'PG06', 'skill_list_truncated_with_count', 'compact_skills'),
+    ('B30', 'PG04', 'pick_panics_shows_everything', 'no_boundary_denies'),
+    ('T04', 'PG01', 'named_tool_never_hidden', 'named_overflow'),
+    ('T05', 'PG01', 'real_assembly_hides_a_big_group', 'prefix_cap'),
+    ('T06', 'PG06', 'short_list_injects_nothing', 'intermediate_skills'),
+    ('T11', 'PG04', 'text_only_model_can_still_view', 'image_recipient_gate'),
+    ('T35', 'PG04', 'role_with_only_the_narrow_tool', 'inner_after_pick_fault'),
+    ('C01', 'PG04', 'shared_server_one_process', 'slow_peer_does_not_hold_other_keys'),
+    ('C02', 'PG04', 'no_cache_waits_10s_in_total', 'cold_chat_never_joins_listing'),
+    ('C03', 'PG04', 'remote_connects_in_background', 'background_refresh_does_not_occupy_another_peer'),
+    ('F17', 'PG03', 'container_retry_redoes_only_failed', 'retry_two_of_one_hundred_only'),
+    ('R31', 'PG05', 'chat_gets_the_result_with_the_ending', 'delivered_result_does_not_change_next_turn'),
+    ('R33', 'PG02', 'list_of_ten_becomes_plan', 'untrusted_light_hint_does_not_skip_checks'),
+    ('A05', 'PG05', 'parent_end_cancels_unkept_children', 'retry_end_does_not_cancel_detached_work'),
+    ('A06', 'PG05', 'waiting_reports_every_30_seconds_and_holds_no_slot', 'wait_ends_with_no_live_subscription'),
+    ('R29', 'PG04', 'one_provider_down_is_not_offline', 'provider_probe_cannot_stall_local_work'),
+    ('N23', 'PG04', 'unanswered_turn_is_sent_again', 'late_turn_cannot_attach_to_next_message'),
+    ('N05', 'PG04', 'unrelated_message_injects_nothing', 'greeting_skips_optional_sources_only'),
+    ('M08', 'PG04', 'other_vendor_takes_over_only_when_named', 'PG04'),
+    ('M14', 'PG04', 'seeing_prefers_the_same_key_then_cheaper', 'PG04'),
+    ('M21', 'PG02', 'your_numbers_move_the_lines', '5/6/8/9'),
+    ('M22', 'PG03', 'planner_is_told_who_and_what_is_available', '4096'),
+    ('M23', 'PG04', 'chooser_that_only_ranks_tools_leaves_models_alone', 'PG04'),
+    ('M25', 'PG04', 'without_a_fallback_it_never_changes_vendor', 'PG04'),
+    ('M31', 'PG01', 'split_shares_usage_by_bytes', 'PG01'),
+    ('M36', 'PG05', 'five_quotes_are_read_in_parallel_by_one_agent', 'RT01'),
+    ('M39', 'PG02', 'chat_hands_big_work_over', 'Script'),
+    ('M20', 'PG02', 'short_plain_ask_needs_no_model', '签字后发送'),
+    ('V13', 'PG04', 'two_votes_with_one_model_asks_once', '撤权'),
+    ('B32', 'PG04', 'your_chooser_is_asked_in_a_chat_too', '排序'),
+    ('T05', 'PG04', 'use_tool_offered_when_hidden_or_make_tool', '热缓存'),
+    ('B30', 'PG01', 'hidden_tool_absent_from_request_and_prompt', '31000'),
+    ('T06', 'PG06', 'no_vectors_means_the_word_order', '100'),
+    ('G05', 'PG01', 'asked_types_exist', 'prefix_cap'),
+    ('G06', 'PG02', 'asked_types_exist', 'WayFacts'),
+    ('D31', 'PG01', 'over_the_line_is_said_not_blocked', '24576'),
+    ('D06', 'PG06', 'four_tool_numbers_are_apart', '17/20'),
+    ('D07', 'PG02', 'simple_task_given_a_team_scores_zero', '5/6/8/9'),
+    ('D09', 'PG03', 'graph_check_is_the_judge', '授权'),
+    ('D10', 'PG04', 'other_project_leak_fails_the_task', '偏好'),
+    ('D32', 'PG01', 'the_program_accepts_it', '同实例'),
+    ('D14', 'PG01', 'bank_can_tell_when_a_team_helps', '54/60'),
+)
+
+
+def progressive_manifest():
+    rows = []
+    for key, first, author, target, deps, systems, groups, fault in PG_ROWS:
+        file = target if target.endswith('.py') else 'tests/'+target+'/tests/outer_'+author.lower()+'.rs'
+        rows.append(dict(suite='selection', id=key[:4].upper(), part=key[5:], owner='P15-'+author,
+                         providers=['P15-'+c for c in deps.split()], file=file, selector='test_'+key,
+                         systems=systems.split(), first_due=first, groups=groups.split(), negative=fault,
+                         evidence_schema='job-v2'))
+    return rows
+
+
+def progressive_errors(cards, challenges, spec):
+    problems = []
+    expected = []
+    for row in progressive_manifest():
+        test, owner, due = row['selector'], row['owner'], row['first_due']
+        card = cards.get(owner, {})
+        allowed = STAGES[:STAGES.index('5' if due == 'A' else due)+1]
+        expected.append([test, due, owner, ' '.join(row['providers']), ' '.join(row['systems']),
+                         ' '.join(row['groups']), row['negative']])
+        if (card.get('stage') != allowed[-1] or row['file'] not in card.get('tests', [])
+                or set(row['systems']) - set(card.get('os', ['linux','windows']))
+                or any(cards.get(p, {}).get('stage') not in allowed or cards[p].get('optional')
+                       for p in row['providers'])
+                or test not in card.get('notes','')
+                or not any(test in s['do'] and s['green'] for s in card.get('how',{}).get('steps',[]))
+                or not any(test in h.get('how','') and row['negative'] in h['how']
+                           and h.get('when')=='batch' for h in challenges.get(owner,[]))):
+            problems.append(test)
+    table = [line[2:-2].split(' | ') for line in spec.splitlines() if line.startswith('| test_pg')]
+    if table != expected or len({r[0] for r in expected}) != 14:
+        problems.append('PG 入口、首门、提供者、系统、分组或反例漂移')
+    for key in ('P1-X44','P1-X49','P1-X56'):
+        if 'progressive_manifest' not in cards.get(key,{}).get('notes',''):
+            problems.append(key+' 未接渐进选择')
+    for stage, key in zip(PG_STAGES, ('X06','X09','X13','X17','X21','X24','X25')):
+        owner = 'P15-'+key
+        card = cards.get(owner,{})
+        count = sum(PG_STAGES.index(r['first_due']) <= PG_STAGES.index(stage)
+                    for r in progressive_manifest())
+        mark = f'累计 {count} 个入口'
+        if (mark not in card.get('notes','')
+                or not any(mark in c['then'] for c in card.get('cases',[]))
+                or not any(mark in s['do'] and 'progressive_manifest' in s['do']
+                           for s in card.get('how',{}).get('steps',[]))
+                or not any('progressive_manifest' in h.get('how','') and h.get('when')=='batch'
+                           for h in challenges.get(owner,[]))):
+            problems.append(owner+' 未核累计组')
+    section = spec.partition('### 13.6 渐进式选择的跨模块验收')[2].split('## 14 每次留什么记录')[0]
+    for n,label in enumerate(('能力增长','防止多做','按缺口升级','故障隔离','复杂转简单','相似能力'),1):
+        if section.count(f'**PG{n:02}　{label}。**') != 1:
+            problems.append(label+' 缺验收')
+    for limit in ('≤16384','≤24576','≤31600','≤8192','1000/200/30/100','5/6/8/9',
+                  '≥17/20','≥54/60','8/8','400 次计划尝试','保留','拒跑记录'):
+        if limit not in section:
+            problems.append('PG 判据缺 '+limit)
+    for key, tag, name, mark in PG_INNER:
+        owner = 'P15-'+key
+        card = cards.get(owner,{})
+        hit = [c for c in card.get('cases',[]) if c['name']==name and c.get('expect')!='pass']
+        if (len(hit)!=1 or mark not in str(hit[0])
+                or not any(name in s['green'] for s in card.get('how',{}).get('steps',[]))
+                or not any(h.get('when')=='pr' and h.get('kind')=='mutation'
+                           and tag in h.get('how','') and name in h['how']
+                           for h in challenges.get(owner,[]))):
+            problems.append(owner+' 缺内环或独立变异 '+name)
+    return problems
+
+
+def progressive_expected(stage):
+    due = PG_STAGES[:PG_STAGES.index(stage)+1]
+    return {(r['file'],r['selector'],os_name,group) for r in progressive_manifest()
+            if r['first_due'] in due for os_name in r['systems'] for group in r['groups']}
+
+
+def progressive_reject(stage, rows):
+    """只演练分组覆盖。原始证据、资格和采样另验，不能据此判产品通过。"""
+    wanted = progressive_expected(stage)
+    return len(rows) != len(wanted) or set(rows) != {(*key,'pass') for key in wanted}
+
+
 def dynamic(cards, outer):
     """第 1 份可单独查。只有齐套时才把两层试验与施工单、挑战和批末凭据串起来。"""
     spec = (D / '04-testing.md').read_text(encoding='utf-8')
@@ -773,6 +922,9 @@ def everything(tools, pairs):
     blocks = {x['id'] for x in b['blocks']} | {'dev'}
     outer = b['outer']
     dynamic(by_id, outer)
+    say('PG01–PG06 渐进选择、分组与批门', progressive_errors(
+        by_id, load(T / '_p15-challenges.json')['challenges'],
+        (D / '04-testing.md').read_text(encoding='utf-8'))[:6])
     say('凭证判例、双层 TDD、变异和两项外环', credential_errors(
         by_id, outer, load(T / '_p15-challenges.json')['challenges'])[:5])
     say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
@@ -858,8 +1010,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = 'f2f7a7cbb1f0f5957f4cc46e59d363904366b85618bad9210e83dfdf6131ae45'
-REVIEW_REST = '3f11caa375d63c87c56332217a035677e956d7f8094109a9a5b683fc232bfff6'
+REVIEW_ONE = '3cdbf00c33dcfef85ccb0310b955afbf470fbe7afca4752d14220cfde3397d29'
+REVIEW_REST = 'adb9d6c34d2545b088d2072eb91d824b8a7fba213fc59233dbfe1760fe2ee000'
 
 
 def reviewed_digest(paths):

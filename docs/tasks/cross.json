@@ -5287,7 +5287,7 @@
           "name": "phase_order_is_explicit",
           "given": "一张二期的卡依赖 `P15-E03`；一张 1.5 的卡依赖一张二期的卡",
           "when": "跑 `plan.py check`",
-          "then": "前一张通过；后一张报错：次序是 0、1、15、2、3，不是按数字比"
+          "then": "前一张通过；后一张报错：次序是 0、1、15、2、3，不是按数字比。PG01–PG06 独立子组。用 progressive_manifest 将 14 行按作者与提供者反查。打印精确入口、首门、组和 §13.6，对有效表逐行比。反例单独运行，漏一个提供者或把实跑边写成作者 after 必须失败。"
         },
         {
           "name": "tool_line_cannot_wait_for_team_line",
@@ -6015,7 +6015,7 @@
           "name": "each_old_check_has_one_break_only_it_sees",
           "given": "`tools/tests/data/one_red_each.json`：一行一份坏法，写着打在哪个文件、旧的哪一样检查该红、红在哪一步：排版、clippy、`cargo deny`、栏杆、文档、计划、归属、参考模型、只在断网时坏、只在 Windows 装机时坏、只在 macOS 坏的测试、审查没过……；另三行什么都不坏。另一份里两行其实红在同一样检查",
           "when": "`shadow.py break --one <编号>` 按《06》12 在同版私有演练库固定 main 及头，开不可合入受控演练 PR。先验归属单红、审查单红、全绿，另跑完整 13 单红和 3 全绿，再 `shadow.py check-breaks`。16 份均在有效运行前贴 os-matrix，核 changes 成功且 os=true",
-          "then": "13 项各唯一单红，非审查单红比对应作业与失败步骤，审查行按下述四态，3 份全绿。缺项、重复、取消、非预期跳过、换头底、冒名一律退出 1 并点名。不可合入，正式库禁造坏。核真实 PR 和同头 Cubic，未审不算审查单红。仅 owner 另批演练次序后，非审查项故意红才可请审。留费用、运行与清理回执，关 PR、删专属分支。 旧 13 项逐项实跑。新侧预期单红连带阻断的后继须逐条证明因果，gate 仍红，原树隔离补跑齐全且通过。跳过不作通过，不能拿补跑改原结论。按旧 cubic-review、新 review 作业、同头 bot-review 状态顺序。未审 (failure,success,pending)，真审有未答意见 (failure,success,failure)，处理完 (success,success,success)，未答且写状态失败 (failure,failure,unknown)。只收第二行审查单红。独立核同头真实审查的未答意见、状态 App ID、写回执和单独授权。错头、错域、错 App 或作业写失败均拒，其他作业及 gate 均须实绿。"
+          "then": "13 项各唯一单红，非审查单红比对应作业与失败步骤，审查行按下述四态，3 份全绿。缺项、重复、取消、非预期跳过、换头底、冒名一律退出 1 并点名。不可合入，正式库禁造坏。核真实 PR 和同头 Cubic，未审不算审查单红。仅 owner 另批演练次序后，非审查项故意红才可请审。留费用、运行与清理回执，关 PR、删专属分支。 旧 13 项逐项实跑。新侧预期单红连带阻断的后继须逐条证明因果，gate 仍红，原树隔离补跑齐全且通过。跳过不作通过，不能拿补跑改原结论。按旧 cubic-review、新 review 作业、同头 bot-review 状态顺序。未审 (failure,success,pending)，真审有未答意见 (failure,success,failure)，处理完 (success,success,success)，未答且写状态失败 (failure,failure,unknown)。只收第二行审查单红。独立核同头真实审查的未答意见、状态 App ID、写回执和单独授权。错头、错域、错 App 或作业写失败均拒，其他作业及 gate 均须实绿。。PG01–PG06 独立子组。按 progressive_manifest 在各门累积，核 job-v2、原始事件和版本，未授权另列。反例单独运行，缺组、重复、错树、漏系统或摘要与原件不符 必须失败。"
         },
         {
           "name": "outside_cards_left_the_base_alone",
@@ -6455,7 +6455,7 @@
           "name": "outer_checks_must_be_red_when_registered",
           "given": "外环卡 `P15-X32` 写了五条，拿没改过的源码跑：①失败的文字是 `not built yet: P15-L03`，它的 `by` 里有这张 ②断言没过 ③`not built yet: P15-A01`，`by` 里没有这张 ④`not built yet: P15-X32` ⑤过了，`by` 里还有没合的卡 ⑥过了，`by` 全合了",
           "when": "`red_check.py`；另一份只有①②③；⑥再跑 `outer.py gate`、`check_tdd.py --proof`",
-          "then": "只有①②③的算红，③另打一行 `add P15-A01 to \"by\"`；六条那份写 `failure`，点名两条：④ `the body is not written yet`，⑤ 太松了，还没做就过。⑥不算错：写它的时候做它的卡都合了，先红红不出来，所以 `gate` 要它就在这个 PR 里是绿的，`tdd/check` 里还要有弄坏一次、它红了的那一遍；少一样都合不了。JT02 另取批末伴随试验与已到期原外环同名的坏样本。只能由登记的原测试本身翻绿，补充结果不能顶替、抵消或改动到期集合。登记时核附表，交付时从编译清单及 Python 发现结果核每个 selector。mine 跑本卡离线断言与坏轨迹。J14 分三个入口，X43 原 25 条全绿时删 J11 或用 J09 顶替，交付与 2B 门都拒绝"
+          "then": "只有①②③的算红，③另打一行 `add P15-A01 to \"by\"`；六条那份写 `failure`，点名两条：④ `the body is not written yet`，⑤ 太松了，还没做就过。⑥不算错：写它的时候做它的卡都合了，先红红不出来，所以 `gate` 要它就在这个 PR 里是绿的，`tdd/check` 里还要有弄坏一次、它红了的那一遍；少一样都合不了。JT02 另取批末伴随试验与已到期原外环同名的坏样本。只能由登记的原测试本身翻绿，补充结果不能顶替、抵消或改动到期集合。登记时核附表，交付时从编译清单及 Python 发现结果核每个 selector。mine 跑本卡离线断言与坏轨迹。J14 分三个入口，X43 原 25 条全绿时删 J11 或用 J09 顶替，交付与 2B 门都拒绝。PG01–PG06 独立子组。按 progressive_manifest 独立发现新增测试，离线原判据和坏样本均有原始记录，未齐不判实跑。反例单独运行，注释同名、借原题红或实物未齐标绿 必须失败。"
         },
         {
           "name": "card_text_lists_what_it_turns_green",

@@ -181,6 +181,7 @@ enum AgentCmd { Add { agents: Vec<PostDef> }, Get { name: String }, List { all: 
 - A-12 被收窄的照开，返回里写明：`note: narrowed to your own permissions: tools without bash`，几句用 `; ` 隔开。子 agent 的开头也写：`You do not have: bash. If the task needs it, finish with status blocked and say so.`
 - A-13 一个会话同时没做完的子 agent 最多 20 个，第 21 个：`blocked: start another sub-agent | rule: [run] children = 20 (config.toml) | to allow: wait for one, cancel one, or raise it`。真在跑几个由 R-42 管。
 - A-14 `wait=true`：订阅 `run:<子任务>`，结束或卡住（A-21）就取成品文字返回。每 30 秒报一次进展：在跑、排队、等你批准。等多久都行，不占名额（R-44）。岗位暂停着就不等，按放后台返回。 RT-B 遇到重资源循环等待按 R-130 让位或返回明确阻塞，子任务不重开。 RT-B 异父占用也按 R-49、R-122 检查。即使尚未启动子、只有排队状态，确认互等也返回阻塞和可执行的恢复步骤，不能永等 A-21 的子通知。
+  - `wait_ends_with_no_live_subscription` 约束每次调用持有的订阅、计时器和让位守卫。返回或被打断时同一清理路径释放三者。按 A-16 区分只取消等待和取消对应的子任务，绝不误取消另一个仍获准运行的助手。
 - A-15 你又说话了 → 马上返回 `still running: r12… "check prices". Its result will arrive as a message.`，你的话立刻送到。做法：等着的调用登记在 `Waits` 里，B、R 往会话送话以前先调 `Waits::release(session)`。
 - A-16 对话里按 Ctrl-C → 正在等的子任务一起取消，最多等 10 秒，返回 `canceled; continue it with id="r12…"`；放后台的不受影响。终端被直接关掉不算取消，结果存着等你回来。任务会话被叫停（暂停、停机、换做法）时，R 先调 `Waits::release`，工具马上返回，**子任务不动**；那次尝试真结束了才照 A-37 取消。
 - A-17 `-p` 里 `wait=false` 也当成等：跑完就退出了。工具怎么知道：对话进程开会话时交给它一个 `trait Host { fn me(&self) -> Me; fn one_shot(&self) -> bool }`（在 `tools/agent.rs`），`me` 每次叫的时候现取；对话里换过模型、`-p`，都从这里看。Gateway 不给，就是没有 `Me`、不是 `-p`。
@@ -286,6 +287,7 @@ fn wider(new: &Bound, old: &Bound, names: &[String]) -> Vec<String>;  // new 多
 - A-35 子任务的“换做法”次数是 0（R-143 的 `create` 置）：做不成马上告诉父会话，由它定。
 - A-36 会写的子 agent：父会话在等、而且只有它一个在写 → 直接在同一个目录里写；放后台的、同时有几个会写的 → `copy = true`，各拿副本，做完合回来。
 - A-37 **父任务结束，下属默认结束。** 两处触发，都在同一次提交里对没完的子任务 `Cancel{why: parent}`：那次尝试结束（`agent::left(tx, session)`，管重试、改图作废）；整个任务结束（`on_ended`，也管 `flow` 工具开的）。`keep` 过的不动。关掉对话不算结束，删除对话才算：R 的 `session delete` 也调 `agent::left(tx, session)`。
+  - `retry_end_does_not_cancel_detached_work` 从结束事务重放核取消集合。保留 keep 已生效的工作、归档与待确认动作。A-72 的免投递不能免结算。CA08 的 2 秒和 10 秒分别从被核子任务的终态提交计，父提出取消不代表子已停稳。到限仍有旧写者时必须报失败并继续隔离。
 - A-38 `keep`：`to`（`user` 或岗位名）和 `budget_usd` 必须写，缺了回 `say who owns it and how much it may spend: to, budget_usd`。一个事务里：`task::detach`（断开父任务、改负责人）；`budget::carve`（从父任务的上限里划出这么多，不够就 `only $0.80 is left in this task`；父没有上限就只给它设上限，L-112）；权限仍是原来那份 `Bound`；结果改送新负责人（A-20）；在 `agent:` 流里记一条。
 - A-39 要留的已经结束了：`r12… already ended (canceled)`。对话叫的没有父任务，断开的是那个对话，以后删对话也不停它；换负责人，上限设成 `已花 + 这次写的`，和父没有上限的一样。
 

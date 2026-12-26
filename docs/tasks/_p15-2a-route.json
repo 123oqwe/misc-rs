@@ -54,8 +54,8 @@
      "then": "占位行是 `[image not shown: model 'ds' cannot see images; ask for a description or switch to a model with images]`；它前面那行 `[file: …]` 后面接着一行 `This model cannot see images. To have another model describe it: view with path \"<路径>\" and ask.`；换成能看图的条目，没有这一行；原图仍在日志里"},
     {"name": "seeing_prefers_the_same_key_then_cheaper", "kind": "ok", "rule": ["M-126"],
      "given": "`near = ds`（`D_KEY`）。能看图的有：`ds-v`（`D_KEY`，贵）、`x-cheap`（别的钥匙，最便宜）、`x-dear`（别的钥匙，贵）",
-     "when": "`catalog::seeing(models, \"ds\", &have, &named)`：① `have` 为空；② 去掉 `ds-v`；③ 也去掉 `ds-v`，`have` 是 `private` 而 `x-cheap` 的 `max_data = \"normal\"`，`x-dear` 点过名；④ 同③，谁都没点过名",
-     "then": "① `Some(\"ds-v\")`；② `Some(\"x-cheap\")`；③ `Some(\"x-dear\")`；④ `None`"},
+     "when": "`catalog::seeing(models, \"ds\", &have, &named)`：① `have` 为空；② 去掉 `ds-v`，显式点名 `x-cheap` 和 `x-dear`；③ 也去掉 `ds-v`，`have` 是 `private` 而 `x-cheap` 的 `max_data = \"normal\"`，`x-dear` 点过名；④ 同③，谁都没点过名。⑤同②但谁也没有点名。",
+     "then": "① `Some(\"ds-v\")`；② `Some(\"x-cheap\")`；③ `Some(\"x-dear\")`；④ `None`。R14-M14 ⑤普通图也为 `None`。③即使两家都点名也不能选 `x-cheap`。 PG04 普通图也按接收方限域。"},
     {"name": "attachments_share_at_most_a_fifth", "kind": "ok", "rule": ["M-127"],
      "given": "用得上的窗口 100000 token；依次给 `a.txt b.txt c.txt`，每份 31600 字节（按 4 字节一个 token 算是 7900），再给一份 400 字节的 `d.txt`",
      "when": "放进上下文",
@@ -63,7 +63,7 @@
    "red_cmd": "cargo nextest run -p agent-std --features testkit --test provider_image && cargo nextest run -p agent-std --features testkit --test route provider_attach::",
    "green_cmd": "cargo nextest run -p agent-std --features testkit --test provider_image && cargo nextest run -p agent-std --features testkit --test route provider_attach::",
    "benign": ["small_file_is_whole"],
-   "notes": "`image_limits` 不写时沿用一期的上限。 `attach::blocks` 从一开始就写成 `async`，末尾带一个可空的 `Media`，第 4 批以前一律传空；第 4 批 P15-M37 在音视频那一行接上转写，再把两处调用从传空改成传真的。 用例里“放进上下文”都是调 `attach::blocks`；`files` 用 `tools/attach.rs` 的 `Attachment`，测试直接填；`app` 用真的 `load`、`build`。骨架在 `provider/attach.rs` 放：`pub async fn blocks(app: &App, entry: &ModelEntry, files: &[Attachment], window: u64 /* 用得上的窗口，两成由它自己算 */, media: Option<&Media> /* 音视频靠它转写；空 = 只写文件行 */) -> Placed`（先回空的）；`agent-std/src/media.rs` 里空的 `pub struct Media;`（真的字段和函数第 4 批才有）；`pub struct Placed { pub blocks: Vec<Block>, pub images: BTreeMap<String, Arc<Vec<u8>>> /* 键是内容块的哈希，就是 Attachment.id；发以前由调用方 Store::put_blob 存进会话 */ }`；`catalog::seeing`（先回 `None`）。大小用 P15-T10 的 `attach::size`。算 token：文字按 4 字节一个，向上取整；图片一张 1500。图片块一律放原图，超没超限、看不看得了在发请求时判，两个适配层的 `plan_images` 改调同一个 `image::pick(sizes: &[(u32, u32, u64)] /* 宽、高、字节 */, limits: Option<&ImageLimits>) -> Vec<Option<NotShown>>`（`provider/image.rs`）：每边过 `edge` 的先去掉；剩下的多过 `many` 张，每边过 `many_edge` 的也去掉；再从旧的那头 10 张 10 张地丢到不超过 `count`；最后照一期的总字节数。空的就是发；边长去掉的是“这一张发不了”，张数、总字节丢掉的是“旧图”。`limits` 是空的就是 8000 加一期的 `pick_images`。占位的字都从 `shape::image_not_shown` 出，不另写。`seeing` 先过 `catalog::offered`。`xlsx` 的表名从 zip 里的 `xl/workbook.xml` 取，`pdf` 的页数数 `/Type /Page`；取不到就不写，不报错。",
+   "notes": "`image_limits` 不写时沿用一期的上限。 `attach::blocks` 从一开始就写成 `async`，末尾带一个可空的 `Media`，第 4 批以前一律传空；第 4 批 P15-M37 在音视频那一行接上转写，再把两处调用从传空改成传真的。 用例里“放进上下文”都是调 `attach::blocks`；`files` 用 `tools/attach.rs` 的 `Attachment`，测试直接填；`app` 用真的 `load`、`build`。骨架在 `provider/attach.rs` 放：`pub async fn blocks(app: &App, entry: &ModelEntry, files: &[Attachment], window: u64 /* 用得上的窗口，两成由它自己算 */, media: Option<&Media> /* 音视频靠它转写；空 = 只写文件行 */) -> Placed`（先回空的）；`agent-std/src/media.rs` 里空的 `pub struct Media;`（真的字段和函数第 4 批才有）；`pub struct Placed { pub blocks: Vec<Block>, pub images: BTreeMap<String, Arc<Vec<u8>>> /* 键是内容块的哈希，就是 Attachment.id；发以前由调用方 Store::put_blob 存进会话 */ }`；`catalog::seeing`（先回 `None`）。大小用 P15-T10 的 `attach::size`。算 token：文字按 4 字节一个，向上取整；图片一张 1500。图片块一律放原图，超没超限、看不看得了在发请求时判，两个适配层的 `plan_images` 改调同一个 `image::pick(sizes: &[(u32, u32, u64)] /* 宽、高、字节 */, limits: Option<&ImageLimits>) -> Vec<Option<NotShown>>`（`provider/image.rs`）：每边过 `edge` 的先去掉；剩下的多过 `many` 张，每边过 `many_edge` 的也去掉；再从旧的那头 10 张 10 张地丢到不超过 `count`；最后照一期的总字节数。空的就是发；边长去掉的是“这一张发不了”，张数、总字节丢掉的是“旧图”。`limits` 是空的就是 8000 加一期的 `pick_images`。占位的字都从 `shape::image_not_shown` 出，不另写。`seeing` 先过 `catalog::offered`。`xlsx` 的表名从 zip 里的 `xl/workbook.xml` 取，`pdf` 的页数数 `/Type /Page`；取不到就不写，不报错。R14-M14 外环核跨域看图候选，内环从空 `named` 和有效授权各试一遍。变异仅在 private 才核接收方，第⑤组必须失败。此处只测选择，发送前的二次检查由实际调用方负责。",
    "how": {"say": "你丢进来的图、表格、长文件，模型看得到该看的那部分；图太大、模型看不了图，都说得明白，请求不会被撑爆。",
     "use": [
      {"card": "P15-T10", "name": "size", "for": "`2.1 MB` 这种写法、文件是哪一类，都用它现成的"},
@@ -73,7 +73,7 @@
      {"old": "crates/agent-std/src/provider/image.rs", "name": "image_info", "for": "从文件头认宽高，一期就有"}],
     "change": [
      {"file": "crates/agent-std/src/provider/image.rs", "at": "pick_images", "to": "旁边加 `pick(sizes, limits)`：先按边长去掉，再看张数；`limits` 是空的走原来的规矩。老函数和三个常量不动"},
-     {"file": "crates/agent-std/src/provider/catalog.rs", "at": "+seeing", "to": "同一把钥匙的先，再按输出价、输入价、名字；每个都过 `fits`，私人的图去别家要点过名"},
+     {"file": "crates/agent-std/src/provider/catalog.rs", "at": "+seeing", "to": "同一把钥匙的先，再按输出价、输入价、名字；每个都过 `fits`，普通图及私人图跨接收方均须授权"},
      {"file": "crates/agent-std/src/provider/anthropic.rs", "at": "plan_images", "to": "写死的 8000 和 `pick_images` 换成 `image::pick(.., entry.image_limits)`，别的不动"},
      {"file": "crates/agent-std/src/provider/openai_compat.rs", "at": "plan_images", "to": "写死的 8000 和 `pick_images` 换成 `image::pick(.., entry.image_limits)`，别的不动"}],
     "write": [
@@ -85,7 +85,7 @@
      {"do": "`attach.rs` 的图片：放原图的内容块，字节放进 `Placed.images`；条目看不了图时多一行，写怎么用 `view` 请别的模型描述。占位还是发请求时由适配层换", "green": ["model_without_eyes_is_told_about_view"]},
      {"do": "`image.rs` 的 `pick`：去掉边长过 `edge` 的；剩下多过 `many` 张，再去掉过 `many_edge` 的；从旧的那头 10 张 10 张丢到不超过 `count`；最后按总字节数。两个适配层的 `plan_images` 改调它", "green": ["images_over_the_limits_become_placeholders", "dropped_files_reach_the_chat_request"]},
      {"do": "`blocks` 按给的次序累加 token，加上这一份会超过窗口两成的，只留第一行和路径；后面更小的照样再看放不放得下", "green": ["attachments_share_at_most_a_fifth"]},
-     {"do": "`catalog.rs` 的 `seeing`：过 `offered`，留下能看图、`fits` 放行的；级别是私人时，和 `near` 不是同一把钥匙的要在 `named` 里；同一把钥匙的在前，再比输出价、输入价、名字", "green": ["seeing_prefers_the_same_key_then_cheaper"]}],
+     {"do": "`catalog.rs` 的 `seeing`：过 `offered`，留下能看图、`fits` 放行的；普通图和私人图跨接收方（M-185）都要在 `named` 里；同一把钥匙的在前，再比输出价、输入价、名字 PG04。", "green": ["seeing_prefers_the_same_key_then_cheaper"]}],
     "red": "`every_attachment_has_a_header_line` 先红：骨架放的 `attach::blocks` 回空的，第一行不是 `[file: sales.csv, …]`。"}},
   {"id": "P15-M34",
    "title": "ask_user",
