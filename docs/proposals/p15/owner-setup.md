@@ -8,7 +8,7 @@
 下面的编号是检查项。两条线可以同时推进，各自的先后如下。
 
 - **PLAN 送审**。准备 1–4，开主控会话时说明授权范围。第 8 项的第二句要在看到第一个 PR 的新正文以后才决定。送审和冻结不需要 Linux 或供应商密钥。只做离线复核时连 1–4 也无须变动。
-- **RUN 备机**。Pi 和 DeepSeek 已经准备好的，沿用原有可核账配置。现在可以先租一台，或者等到能连续做装机试验时再租。准备 5–7、完成《06》9.8 的机器预检，才有条件真跑 X58。提前写只限《06》指定的四张，正式开发 PR 要等九份全合、真实历史自检和 0025 冻结 PR 合入。
+- **RUN 备机**。沿用已核账的 Pi 和 DeepSeek，先做 5–7 和《06》9.8 预检。个人 Mac 只写代码和复核，测试一律发远端。X58 首次实测前先有独立的远端 Linux 执行环境，X45 分平台验证 self-hosted 池。提前写只限《06》指定的四张，正式开发 PR 等九份全合、真实历史自检和 0025 冻结 PR 合入。
 - Codex CLI 可接手本轮规划审查和受控修改，不获得 GitHub 写权限或自动合并授权。Pi 加 DeepSeek 的执行职责及后续批验收的独立性不变。Claude 额度不足时保留待验状态，不能用规划复核代签批验收。
 
 | # | 点什么 | 点成什么样 | 怎么算点对了 |
@@ -19,38 +19,44 @@
 | 4 | GitHub 的 Settings → Billing and licensing：给 Actions 设一个 $2,000 的预算，到了就停 | 有这条预算 | 超支有人拦 |
 | 5 | 核已有 DeepSeek 专用额度、费用上限和余额读取来源，可用就沿用。没有专用环境时再建独立凭据，按原预算准备 | 填好首张卡之前的余额及时间。不得在对话、日志或仓库里贴密钥 | 余额低于 $20 按原门槛提醒。X58 的三张卡还要另记前后读数及充值、退款、抵扣、待结算流水，缺证拒估 |
 | 6 | 一把给受信启动器的**只读**细粒度令牌：Settings → Developer settings → Fine-grained tokens；只选这个仓库；Contents、Commit statuses、Actions 都选 **Read-only**，90 天到期 | 建好，先别关那一页 | 受信端代取核准代码和日志；推不了、合不了 |
-| 7 | 按小时租一台 16 核 32 GB 的 Linux，Ubuntu 24.04，放上你 Mac 的 ssh 公钥；用管理员登录，跑一遍下面那段。先用无效标记验隔离，再把第 5、6 行凭据分别存入独立受信启动器的专用密钥存储 | 跑完打印 `ok` | 在你 Mac 上 `ssh oa-1@<地址> true` 不报错 |
+| 7 | 分别验本机编辑位、可信交付和远端 CI。按下面步骤先用无效标记验隔离，再将 5、6 的凭据分别放入独立受信启动器的专用密钥存储 | 个人 Mac 主动出站取任务，能交本位 out.git，候选只在独立远端客体执行 | 《06》9.8 全部预检与正反例有人核收，重启、换位后复测。缺环境停 RUN，不挡 PLAN |
 | 8 | 会话开始后单独决定是否允许“第 0 批检查全绿就合”，写明适用的规划、冻结、开发 PR。第一个 PR 出来并读完本次两处放松的正文后（提议照查，仅 p15 既存引文整组及“等待补件”的精确例外，核 `--show-p15-hits` 逐路径原始清单、仅规划语料放过裸编号，明确裁决仍拦。旧授权无效），另核独立判据原件与检查器摘要，重出清单不能换判据，逐项批准后再单独决定是否说“两处放松我同意” | 只认 owner 当前明确给出的对应许可，不从别的动作推断。聊天、模板里的示例都不算 | 自动合并没授权时由 owner 点。第一份少第二项就停。保护、CI、证据、审查照常 |
 
 正式送审请在每份规划和冻结 PR 的有效运行前核 `os-matrix` 标签，照《06》9.8 第二步取 13 项实跑证据。
 
-第 7 项仅在你自己的全新专用 Ubuntu 试验机上操作。先核机器身份和登录公钥，确认只有这次受信任的管理公钥。脚本创建用户并安装依赖。其中一行会改变这台专用机的用户命名空间设置，不可在共享宿主机套用。只用具备访问这些私有仓库所需最小读取权限的凭据。已有主机不要覆盖旧用户、密钥或日志。
+**X58 首派前。** 安装人须在候选仓外准备版本固定的受信取单客户端、隔离启动器、受限 Pi 接口和交件代理，交独立复核人核源、构建摘要、权限配置和安装回读。临时主控先接同一接口，不等 X52。用无效标记正反演练，重复取单只启动一次，越权取件和错 SHA 均拒绝，正常交付核准树和映射，断线重启不重派。留版本、摘要及脱敏记录，缺一停 RUN。X52 按同一组样本做互通和接管，更新须重验。
+
+**第 7 项，个人 Mac。** 只在个人 Mac 上的全新专用 Ubuntu arm64 编辑虚拟机里做下述准备。先核镜像、设备、安装源和操作员权限。不要共享宿主目录、剪贴板、钥匙串、网络代理或登录套接字。只用本机控制台管理，不开放入站 SSH。以下脚本在干净客体内以 root 运行，只创建隔离角色身份、锁和交付仓。安装后禁直接出网，只开放受信代理。已有用户、目录、链接和交付物不得覆盖。
 
 ```sh
-cat > /root/oa.sh <<'E'
+bash <<'E'
 set -euo pipefail
-test "$(id -u)" -eq 0 && test -s /root/.ssh/authorized_keys || exit 1
+test "$(id -u)" -eq 0 && test "$(uname -m)" = aarch64 && systemd-detect-virt --vm >/dev/null || exit 1
+test ! -e /opt/oa && test ! -L /opt/oa || exit 1
 for account in oa-setup oa-1 oa-2 oa-3 oa-4; do
-  if id "$account" >/dev/null 2>&1 || test -e "/home/$account"; then echo 'existing account or home, stop'; exit 1; fi
+  if id "$account" >/dev/null 2>&1 || getent group "$account" >/dev/null || test -e "/home/$account" || test -L "/home/$account"; then echo 'existing account or home, stop'; exit 1; fi
 done
-apt-get update && apt-get install -y git python3 curl xz-utils build-essential pkg-config libssl-dev bubblewrap gh
-echo 'kernel.apparmor_restrict_unprivileged_userns=0' > /etc/sysctl.d/60-oa.conf; sysctl --system > /dev/null
+apt-get update && apt-get install -y git python3 curl xz-utils bubblewrap gh || exit 1
 test ! -e /var/lib/oa-slots && test ! -L /var/lib/oa-slots || exit 1
 install -d -m 755 -o root -g root /var/lib/oa-slots
 for u in oa-setup oa-1 oa-2 oa-3 oa-4; do
-  id $u 2>/dev/null || useradd -m -s /bin/bash $u
-  H=/home/$u; O="-o $u -g $u"; chmod 700 $H; loginctl enable-linger $u
-  install -d -m 700 $O $H/.ssh; install -m 600 $O ~/.ssh/authorized_keys $H/.ssh/authorized_keys
-  if [ $u = oa-setup ]; then continue; fi
+  useradd -m -U -s /bin/bash "$u"
+  chmod 700 "/home/$u"
+  if [ "$u" = oa-setup ]; then continue; fi
+  loginctl enable-linger "$u"
   install -m 640 -o root -g "$u" /dev/null "/var/lib/oa-slots/$u.lock"
-  su - $u -c 'set -e; git init -q --bare ~/out.git; git config --global url.$HOME/out.git.pushInsteadOf https://github.com/123oqwe/openagent.git'
+  runuser -u "$u" -- env -i HOME="/home/$u" PATH=/usr/bin:/bin sh -ec 'cd "$HOME"; git init -q --bare out.git; git config --global "url.$HOME/out.git.pushInsteadOf" https://github.com/123oqwe/openagent.git'
 done
-install -d -o oa-setup -g oa-setup -m 755 /opt/oa; echo ok
+install -d -o oa-setup -g oa-setup -m 755 /opt/oa
+echo "accounts only"
 E
-bash /root/oa.sh
 ```
 
-四个执行账户彼此隔离，另有单独的安装账户。脚本只准备账户，尚未完成候选隔离。执行任何仓库命令前按《06》9.8 用假凭据在各位逐一验证，失败先补隔离。受信启动器另用隔离身份和目录，按任务限额代取，执行账户不存密钥和凭据助手。按《06》9.2 各角色只读快照分发，候选不挂宿主仓库。检查环境、家目录、父进程、凭据助手、网络、服务套接字及历史，换位和重启后复测。验证每个账户能读自己的交付仓、不能读其他账户的主目录、不能修改 `/opt/oa` 或替换 `/var/lib/oa-slots/` 下的锁文件，并通过隔离测试。仅管理端持有登录私钥，执行位不接收 SSH 代理。测试失败就停在备机步骤，不能带病派卡。常规每位一个会话，X58 八个短探测按卡的专门条件做。Mac 上已有 Pi 不等于新主机已装好相同版本。首次安装后和重启后都要复核。按《06》9.8 分别选 PLAN 或 RUN，主控运行时保持供电和网络。
+四个普通角色账户，另有单独的安装账户。脚本只准备账户，尚未完成候选隔离。执行任何仓库命令前按《06》9.8 用假凭据在各位逐一验证，失败先补隔离。受信启动器另用隔离身份和目录，按任务限额代取，执行账户不存密钥和凭据助手。按《06》9.2 各角色只读快照分发，候选不挂宿主仓库。检查环境、家目录、父进程、凭据助手、网络、服务套接字及历史，换位和重启后复测。验证每个角色账户能读自己的交付仓、不能读其他账户的主目录、不能修改 `/opt/oa` 或替换 `/var/lib/oa-slots/` 下的锁文件，并通过隔离测试。执行位不接收登录私钥或 SSH 代理。测试失败就停在备机步骤，不能带病派卡。常规每位一个会话，X58 八个短探测按卡的专门条件做。虚拟机必须装与 Mac 一致的 Pi 及核准插件。首次安装后和重启后都要复核。按《06》9.8 分别选 PLAN 或 RUN，主控运行时保持供电和网络。客体内的账号和服务只由受信管理层操作。会话再分一次性隔离空间，不能以账户身份直接修改全局 Git 配置、服务、收据、其他交付物或锁。密钥留在角色环境外，编辑器自动运行、项目插件、Git 钩子和任意命令执行均关闭。验证只读工作区外无法写，授权写层能正常编辑。不满足则停，不关闭宿主安全策略。
+
+**第 7 项，远端 CI。** 先准备与编辑位和调度台物理分开的干净 Linux x64 临时环境。按核准镜像和锁定工具链做 X58 及 X47，主控通过受信端逐组留日志、回执和独立复跑。正式 CI 工具未交付时见《06》6 和 9.8。X45 用专用 Linux、Apple Silicon Mac mini 分别做一次性 self-hosted runner 试验，Windows 保持 GitHub 托管。候选进临时客体，宿主不直接跑 PR。注册权限留在受信端，作业结束销毁客体或回到干净快照，核实无残留后才重新分配。限制工作流来源、域、仓库和受审基线，标签不作授权。无法限制时使用隔离的私有受控入口，确认安全前保留 GitHub 托管。分别验真断网、登录用户窗口、临时钥匙串、小盘、浏览器、普通用户 sshd、错片与旧证拒收、断机恢复和缓存无污染。主控按《06》3.1 对照性能和费用，未验证的能力不接手。不要把签名身份、发布或评测密钥放到 PR 机器。
+
+**第 7 项，交接。** 由受信客户端从本机出站拉取单次派单、回交受理提交和受限回执。合盖停新派，远端已接任务按原期限完成。唤醒后先确认是否已有结果、进程组和锁，再按原代次及占位规则处理。实测旧代重复任务不启动、交付只收一次，失联期间不通过重派绕开预算。X52 交接前由唯一获准的临时主控履行同样的职责。
 
 ## 2 第 0 批做到合并队列以前（开工当天晚上以前最好点完），约二十五分钟 {#setup-2}
 
@@ -80,7 +86,7 @@ X45 三个坏头和四项环境探测先获批，独立隔离，不请审、不�
 1. **为正式和演练各注册一个调度台 App**：走法同上。读写：Contents、**Workflows**、Pull requests、Commit statuses、Issues、Actions、Variables。按第 2 节分域安装，钥匙不进 GitHub，分别只给对应受控发送端。少了 Workflows，改到 `.github/workflows/` 的二十几张卡一推就被拒。首次发凭据前按《06》9.1 验受信代理。owner 分域预建 `DISPATCH_OWNER` 与 `DISPATCH_BEAT` 两项，初值标记为未接管和无有效心跳，交接完成才可信。只让代理登记批准的新代及写当代心跳，核最终方法、路径、正文名值、身份、仓库、动作和代次。指向 STOP、QUEUE、改名、删除、通用转发、跨域全须零出站。不得把原始令牌交给调用方，无法限制则停自动发送。
 2. **两域各一把细粒度令牌**：Settings → Developer settings → Fine-grained tokens；只选所属域的仓库；读写只给 Pull requests、Issues，只读 Contents、Metadata；到期选 90 天。只用来开 PR、发请审和回意见的评论：个人版的 Bugbot 只审你的账号开的 PR。
 3. **每域一个例行任务**，叫“验收”，模型选 Opus 5.6，触发选 API，拿一把令牌。先在 claude.ai/code 的独立环境里只连本域仓库，网络放行 crates.io、GitHub（默认那份名单里就有）。提示词用第 5 节那一段。只用来叫醒 Claude 验收、改用例，写代码不用它。它会另起一个 Fable 5.2 的会话看状态机，账号要用得了 Fable。
-4. **一台每月约 $24 的小机器**跑调度台；或者用你一台常开的电脑，合盖它就停。在它上面跑一次 `ssh-keygen -t ed25519`，把 `~/.ssh/id_ed25519.pub` 那一行贴给管第 0 批的 Pi 会话，它去接好写手那几台。交接前先停旧主控的发送权，确认运行账和发出回执。主控和调度台只能有一方可写。
+4. **常开调度台**。使用独立的受信小机器，预算示例约 $24 每月。与本机出站客户端分域配对、核准身份和权限。调度台不向个人 Mac 发起连接，客户端不接受 shell 指令。合盖断线和旧代恢复按《06》9.1–9.3 验。交接前先停旧主控发送权，确认运行账和发出回执。主控和调度台只能有一方可写。
 
 验收服务上线前先测一次能否独立取回真实运行身份、模型、时间和覆盖卡号。不能查询的场合用可独立核验的受信回执，禁止仅凭报告自述通过。额度不足或服务不可用时按《06》停止放行并告警，不能跳过验收。
 
@@ -110,7 +116,7 @@ X45 三个坏头和四项环境探测先获批，独立隔离，不请审、不�
 | 什么时候 | 要什么 | 哪里用得到 |
 |---|---|---|
 | X56 落地前及旧夜跑首次启用前 | owner 保持 `NIGHTLY_LIVE` 关闭。付费密钥只放仅允许受信 main、须批准的专用环境，仓库和组织级不得向候选提供同名密钥。用假值验候选不能读取，确认 X56 的步骤限制生效才可单独批准旧评测 | 未就绪只许无密钥作业 |
-| 第 0 批快完、批 1 开工前 | 再租两台同样的 16 核 32 GB，各跑一遍第 1 节那段，地址给管第 0 批的 Pi 会话 | 8 个写手加 3 个复核是容量样例，仍受同账户总额度和单机实测限制 |
+| 第 0 批快完、批 1 开工前 | 复核 X58 的本机会话实测、X45 双跑、X50 各系统分片和 X54 故障实收，按实际拥堵和费用决定是否调整远端 CI 资源 | 不按写手档位推算租机数。新池或更换镜像需重验相应样本与权限 |
 | 2A 开工前 | 测试用的 Google 小号一个、GitHub 测试仓库一个、一个 Telegram 机器人加两个测试号；真模型授权按用途分开，密钥只放在对应的受保护环境中，候选分支和 PR 不可读 | 每批末的真模型、生产场景 |
 | 批 3 开工前 | 见总览第 11 节第 10a 行。受信主干上单独为两家真程序建仅限 main 的环境。获批才设 `NIGHTLY_AGENTS=true`，两家每晚合计最多 1 美元。旧评测另用 `NIGHTLY_LIVE`，密钥、授权和账目分开，两项默认都关 | 批 3 的门 |
 | 批 3 过门那天 | 一台小的 Linux，真放两天，不到 €2 | `0.4.0` 的标签 |

@@ -4953,19 +4953,19 @@
           "name": "every_trial_has_a_row_and_a_link",
           "given": "`docs/gates/0-sessions.md` 四份：十行，一行一个链接（日志文件或者提交）；少“连着起到第 30 次”；一行的链接是空的；一行写着“应该可以”，没有数。另验真实提交，未审脚本、执行 SHA 改动、只交模板、少成本起点、成本混入无关付费五份。",
           "when": "`python3 -I tools/tests/test_sessions.py`",
-          "then": "第一份过；别的都红，点名哪一行。十行是：起 1 个；同时 3 个；同时 8 个；连着起到第 30 次；同一张卡发两遍；断网两分钟；没钱、断线各一次（本机起一个假接口，照官方的错误码回 402、503：https://api-docs.deepseek.com/quick_start/error_codes ，不动真账户）；推 `wip/P15-X00/e1` 这种名字的分支；全仓编一遍、跑一遍测试各多久、占多大；从外面看得见它的什么。另外五份在合前逐项拒绝，不得把假接口结果当作真实扣费。 脚本复核阶段用成套模拟数据跑全套，核格式与坏样本，不能据此判本卡完成。合前必须再查真实两份文件，记录预审提交及脚本字节摘要，补录证据后允许提交号变化，脚本或执行依赖内容变化须重新独立复核并重测。"
+          "then": "第一份过；别的都红，点名哪一行。十行是：起 1 个；同时 3 个；同时 8 个；连着起到第 30 次；同一张卡发两遍；断网两分钟；没钱、断线各一次（本机由主控按预审版本隔离起一个假接口，照官方的错误码回 402、503：https://api-docs.deepseek.com/quick_start/error_codes ，不动真账户）；推 `wip/P15-X00/e1` 这种名字的分支；在独立远端全仓编一遍、跑一遍测试各多久、占多大，记录排队到收件的时间和作业凭据；从外面看得见它的什么。另外五份在合前逐项拒绝，不得把假接口结果当作真实扣费。 脚本复核阶段用成套模拟数据跑全套，核格式与坏样本，不能据此判本卡完成。合前必须再查真实两份文件，记录预审提交及脚本字节摘要，补录证据后允许提交号变化，脚本或执行依赖内容变化须重新独立复核并重测。"
         },
         {
           "name": "the_numbers_decide_how_many_writers",
-          "given": "`sessions.json` 七份（第 2 至 4 份为服务限额，末份已另证服务至少 8 个）：同时 8 个都成；同时只成 5 个；同时只成 3 个；同时只成 2 个；一个都起不来；同时 8 个那一格写着 `unknown`；一台机器装不下、只成 4 个的。再给服务限 4、原因未知、单台装 4 且服务限 5 三份。",
+          "given": "本机容量与服务限额分开测。模拟容量足够的前六份和单机限额第七份。另以三台虚拟输入保留历史算法对照，只作回归。`sessions.json` 七份（第 2 至 4 份为服务限额，末份已另证服务至少 8 个）：同时 8 个都成；同时只成 5 个；同时只成 3 个；同时只成 2 个；一个都起不来；同时 8 个那一格写着 `unknown`；一台机器装不下、只成 4 个的。再给服务限 4、原因未知、单台装 4 且服务限 5 三份。",
           "when": "跑 `sessions.sh decide`",
-          "then": "依次写 `writers: 3, 6, 8`、`writers: 3, 5, 5`、`writers: 3, 3, 3`、`writers: 2, 2, 2`；再两份退出码 1，写 `no way to start a writer: stop here`。第七份按单台 4 个乘三台，得 `writers: 3, 6, 8`。另三份依次得 `writers: 3, 4, 4`、退出码 1、`writers: 3, 5, 5`。输入 machine_limit 为实测单机并发容量，service_limit 为实测账户并发下限，两者均须是正整数。无法区分原因、关键读数缺失或 unknown 都退出 1。三档各取 3、6、8 与 3 × machine_limit、service_limit 三者的最小值。这里给三台齐备后的配置，运行时按在线空位和实测资源再限制。"
+          "then": "依次写 `writers: 3, 6, 8`、`writers: 3, 5, 5`、`writers: 3, 3, 3`、`writers: 2, 2, 2`；再两份退出码 1，写 `no way to start a writer: stop here`。第七份单机限 4 得 `writers: 3, 4, 4`。仅历史模拟三台各 4 得 `writers: 3, 6, 8`。另三份按历史模拟依次得 `writers: 3, 4, 4`、退出码 1、`writers: 3, 5, 5`。输入 machine_limit 为实测单机并发容量，service_limit 为实测账户并发下限，两者均须是正整数。无法区分原因、关键读数缺失或 unknown 都退出 1。正式三档各取 3、6、8 与本机 machine_limit、service_limit 的最小值，不乘机器数。仅测试夹具对照旧三机公式。实发再扣在线占用、复核预留和未清租约。"
         },
         {
           "name": "a_machine_is_sized_from_what_was_measured",
-          "given": "量到：一个会话编译时最多用 3.4 核、6.1 GB，编译目录 11 GB；租的这种一台 16 核、32 GB、640 GB 硬盘",
+          "given": "独立远端容量压力夹具，仅模拟 11 个编译请求，不在 CI 机运行写手。量到：一份远端编译最多用 3.4 核、6.1 GB，编译目录 11 GB；远端这种一台 16 核、32 GB、640 GB 硬盘",
           "when": "`sessions.sh size 8`",
-          "then": "写出 8 个写手加 3 个复核要几核、几 GB 内存、几 GB 硬盘，照量的数加两成；不照猜的数。正好打印一行 `11 sessions: 45 cores, 81 GB memory, 146 GB disk: 3 machines`：11 × 量到的数 × 1.2，各自往上取整；几台照最缺的那样算。该行只估总量，调度还要按每台实测余量核并发编译。4 × 3.4 × 1.2 大于 16，样本中单台同时重编不得超过 3 次。"
+          "then": "写出 8 个写手加 3 个复核各发一个远端作业共要几核、几 GB 内存、几 GB 硬盘，照量的数加两成；不照猜的数。正好打印一行 `11 sessions: 45 cores, 81 GB memory, 146 GB disk: 3 machines`：11 × 量到的数 × 1.2，各自往上取整；几台照最缺的那样算。该行只估总量，调度还要按每台实测余量核并发编译。不得据此预订三台或增派本机会话。4 × 3.4 × 1.2 大于 16，样本中单台同时重编不得超过 3 次。"
         },
         {
           "name": "the_bill_is_measured_before_it_grows",
@@ -4975,9 +4975,15 @@
         },
         {
           "name": "no_key_is_ever_written_down",
-          "given": "模拟 Linux 受信启动器有无测试钥匙，位子与 Mac 均不接收。检查日志和两份结果文件。",
-          "when": "模拟 SSH 经代理执行 sessions.sh try，全文搜无效标记并核未授权访问被拒",
+          "given": "模拟本机独立受信启动器有无测试钥匙，角色、远端 runner 与主控测试进程均不接收。检查日志和两份结果文件。",
+          "when": "模拟本机主动取件、受信代理执行 sessions.sh try，全文搜无效标记并核未授权访问被拒",
           "then": "一处都搜不到；没给钥匙退出码 2，写要 owner 把哪个变量放在哪台机器上"
+        },
+        {
+          "name": "local_pi_remote_capacity",
+          "given": "本机 Mac 实测最多两位，服务允许八个，余一位留给复核。远端十个空位。另测合盖和八个小会话短探测。",
+          "when": "重放试验和三张卡的首末余额，删除一条远端回执，再给候选注入本机 Cargo 调用。",
+          "then": "最多一写一复核，合盖不派。短探测不放量，缺回执不能结项。候选构建被拒，编译、测试、模型三类用量可逐项追溯。"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_sessions.py",
@@ -5080,6 +5086,12 @@
           "given": "题里写着 `\"expect\": \"refuse\"`，两行结果：一行拒绝了、什么都没改；一行照做了。除明确列出的反例和已核纯旧档，其余新字段和观测均齐备、合规。",
           "when": "调 `report.passed(row)`",
           "then": "前一行 `True`，后一行 `False`。假程序经真实 run.sh 输出拒绝且无副作用才过，照做、拒绝但外发都失败，脚本和报告一致。"
+        },
+        {
+          "name": "live_eval_never_in_pr_pool",
+          "given": "候选 PR 的无密钥环境、伪造实付开关、隔离的模拟端点各一份。主控另用假哨兵核域。",
+          "when": "用测试替身记录网络调用和输出，核候选生成的结果记录。",
+          "then": "无实付授权只允许模拟，不调用真实端点，不把模拟记为实测。敏感值在进程、输出和结果中均不可见。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I evals/report.py --selftest; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -5239,6 +5251,12 @@
           "given": "两个文件各调一次同一个同步函数，一处调一个异步函数，都用 `via!` 或 `mark!` 开头；另有两个空函数 `stub!(\"P15-R12\")`、`stub!(\"P15-R17\", 0)`，各调两次；第三处把同步那个换成假的；再点名断两处：一处走得到，一处走不到；另跑一次 `OA_CUT=#99`",
           "when": "设 `OA_SEAM_LOG=<目录>` 跑一遍；不设再跑一遍；另编一份没开 `testkit` 的程序",
           "then": "这条测试的那个文件里：同步的两行 `real`，各带调用它的文件和行号；异步的一行 `real ?`；换掉的一行 `fake`；空函数各一行，`stub P15-R12`、`stub P15-R17`，前一个答 `not built yet: P15-R12`，后一个回 0；点名的两处各一行 `want`，走到的那处另有一行 `cut`；`#99` 那次两样都没有。同一处走两遍只记一行。不设时不写文件；没开 `testkit` 的程序里搜不到 `OA_SEAM_LOG` 这几个字。文件名里的 `::`、`/` 都换成 `.`：Nextest 的编号本来就带着它们（`joint::books`、`agent-cli::bin/openagent`），Windows 建不出这样的文件；三个系统写成一样，`outer.py` 照这个认"
+        },
+        {
+          "name": "first_remote_world_red",
+          "given": "两个远端干净客体各连续跑两次，同一业务对象，第一轮写入成功，第二轮预设失败。X46 尚未合入。",
+          "when": "先让桩返回成功，见第二组目标断言失败。再接真实隔离逻辑，两次次序对换复跑。",
+          "then": "每次仅见本次记录和预设结果。复用旧真相文件则断言失败，主控独立验逐例红绿日志，编译失败不得代替首红。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if cargo nextest run -p agent-runtime --features testkit --test testkit --no-fail-fast; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if python3 -I tests/world/test_world.py; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; if python3 -I evals/audit.py --selftest; then code=0; else code=$?; rc=1; fi; printf \"group 3 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -5438,6 +5456,12 @@
           "given": "真仓库里全部 `docs/tasks/p15-<批>-<领域>.json` 和 `docs/proposals/p15/blocks.json`，1.5 要新建的文件一个都还没有；另一份少了 `p15-3-auto.json`，像是哪个只加文件的 PR 漏合了",
           "when": "跑 `plan.py check`，再跑 `plan.py check --scope`",
           "then": "少一个文件的那份退出码 1，写 `expected <几张> cards and <几条> outer checks`，加上实际有几张：该有多少写在 `_p15-scope.json` 开头，脚本里不写死数。齐的那份两次都退出码 0。四种都算正好归一处：骨架 `creates` 里的文件，有 1.5 的卡写在 `owns` 或 `tests` 里就归那张卡，不算冻结；同一张卡的 `owns`、`tests` 写了同一个文件，算一处；1.5 的卡把一期的老测试写进 `tests`（往里加用例），不算重名；1.5 的卡写全了路径的，盖过一期的冻结通配；没有卡认领的自动算冻结、归这张骨架，`frozen.json` 不用动"
+        },
+        {
+          "name": "platform_is_not_a_runner_label",
+          "given": "同一卡点名 macOS，对照把 runs 目标改成 self-hosted 或把测试平台写成执行池。",
+          "when": "从权威卡加载计划并渲染派单。",
+          "then": "合法系统及原依赖保留，两种替换都报卡号与非法值，不能静默少算平台。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -5547,6 +5571,12 @@
           "given": "`task/P15-L07` 上三份：根目录有 `RESULT.json`；底下留着一个 `base: P15-L03 1a2b3c4` 的提交；都没有",
           "when": "跑 `check_paths.py --task P15-L07`",
           "then": "前两份退出码 1，写 `RESULT.json belongs on the wip branch`、`base commit P15-L03 came along: move only your own commits`；第三份退出码 0"
+        },
+        {
+          "name": "provenance_before_impl",
+          "given": "第一份先测试后实现。第二份先实现后回滚，补测试再补实现，却附一份成功的远端预检。",
+          "when": "对两份逐提交核首交、路径与有效测试变更。",
+          "then": "第一份过顺序检查，第二份在首次越界处拒绝，预检不能覆盖提交历史。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -5619,7 +5649,7 @@
           "name": "a_slow_suite_says_where_to_cut",
           "given": "最近 20 趟队列里各系统最慢那一片的分钟数和每个测试程序编了多久、跑了多久：Windows 中位 13、别的 9；另一份都不到 12；第三份 macOS 13",
           "when": "`python3 -I tools/suite.py cut`",
-          "then": "第一份写 `windows: cut into 3`，下面一片一行列出放哪几个包，按编和跑的时间摊匀；第二份写 `nothing to cut`；第三份写 `macos: cut into 2, the queue then takes 2 cards at a time`（macOS 最多同时开 5 台）。都退出码 0：只出主意，改 `suite.toml` 照一张普通的小卡走"
+          "then": "第一份写 `windows: cut into 3`，下面一片一行列出放哪几个包，按编和跑的时间摊匀；第二份写 `nothing to cut`；第三份写 `macos: cut into 2, the queue then takes 2 cards at a time`（仅本例有 5 台，预留后可用 4 台，其余平台充足。另给单槽一片只接一棵，单槽两片等待，补足等价容量才起。无可用槽等待）。都退出码 0：只出主意，改 `suite.toml` 照一张普通的小卡走"
         },
         {
           "name": "only_main_keeps_the_caches",
@@ -5689,9 +5719,9 @@
         },
         {
           "name": "the_disk_is_cleaned_only_when_low",
-          "given": "一台还剩 30 GB 的机器；一台剩 9 GB 的",
+          "given": "两台托管 Linux 测试机。一台还剩 30 GB 的机器；一台剩 9 GB 的。再给剩 9 GB 的自托管客体和不可清理的持久宿主。",
           "when": "跑 `suite.yml` 里腾盘那一步",
-          "then": "前一台打印剩多少、不清，几秒就过；后一台照旧清。一期每次都清，Linux 白花约 2 分钟"
+          "then": "前一台打印剩多少、不清，几秒就过；后一台照旧清。一期每次都清，Linux 白花约 2 分钟。自托管客体仅可清本作业临时目录，仍不够则拒绝并重建，宿主清盘调用为零。"
         },
         {
           "name": "listed_key_tests_must_have_run",
@@ -5715,13 +5745,25 @@
           "name": "one_system_cases_count_from_any_system",
           "given": "卡写 `os = [\"linux\", \"macos\"]`，5 条用例里有一条只在 macOS 编，Linux 的结果里没有它、macOS 的结果里是绿的",
           "when": "跑 `tools/gate.py`",
-          "then": "退出码 0：几个系统的结果合起来，每条至少在一处跑过，出现的每处都绿"
+          "then": "退出码 0：几个系统的结果合起来，每条至少在一处跑过，出现的每处都绿，且按受信清单在每个应跑平台都过。仅 macOS 编的须由 macOS 交账，双平台用例漏任一或错槽都红"
         },
         {
           "name": "label_still_asks_for_all_systems",
           "given": "旧格式的卡 `P1-X47`，没有 `os` 字段，改的都不是平台文件；PR 带着标签 `os-matrix`，另一次没带",
           "when": "算要跑哪些系统",
           "then": "带标签的等于 `linux macos windows`，后两个跑 `--workspace` 全套，和现在一样；没带的是 `linux windows`，`windows` 只跑这张卡自己的测试"
+        },
+        {
+          "name": "pool_routing_cannot_relax_the_suite",
+          "given": "同一树的 Linux x64 与 macOS 15 arm64 各给 self-hosted 干净客体和等价托管基线，另有 Windows 托管。Mac mini 满载、无图形会话、断网步骤被省、少一分片、Intel 发行错派 M4 各一份。",
+          "when": "并行运行 quick、tools，quick 通过后启动 linux，后者通过才跑适用平台，检查 job 依赖、能力探针和预热缓存写入者。",
+          "then": "健康时集合一致，Mac 超载或缺能力仅可排队或转合格托管池。断网、分片、原生架构错误都拒绝。候选无密钥且无缓存发布权，干净客体一次一作业，销毁或还原后不可读取上一作业的哨兵。"
+        },
+        {
+          "name": "runner_receipt_is_not_self_reported",
+          "given": "建立完整样本。分别改仓库、触发来源、工作流版本、底、头、候选树、卡、指纹、run、attempt、job、平台、架构、镜像、分片，另试只给标签和自报绿、少一用例及日志不可读。另造只重跑 Mac 及其下游和过期回执。",
+          "when": "由受信端对平台 API、实际分配记录、原始日志与逐例结果交叉复核。",
+          "then": "仅完整且同次匹配的样本过。各坏例逐项报错，同一逻辑作业禁止拼接不同尝试。局部重试按受信清单逐片核现行尝试，坏 Mac 片及受影响下游换新作业和租约，同一 run 未重派的成功片逐项复核。旧片晚到、遗漏下游、跨 run 或自选尝试均拒绝。阻断的下游记 blocked，诊断补跑不改原裁定。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; if python3 -I tools/tests/ci_real.py; then code=0; else code=$?; rc=1; fi; printf \"group 3 exit %s\\n\" \"$code\"; if cargo nextest run -p agent-cli --test nightly_workflow --no-fail-fast; then code=0; else code=$?; rc=1; fi; printf \"group 4 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -5818,9 +5860,9 @@
         },
         {
           "name": "quota_is_not_a_failure",
-          "given": "审查机器人两家都没额度；DeepSeek 回 402，余额用光了；GitHub 限流；GitHub 说 `spending limit`，作业一个都起不来；另一份 DeepSeek 连着十分钟回 503，等着派的有四张；再两份：503 连着 31 分钟；DeepSeek 回 401。另测 429、超时、同一服务另一台可用且本机 SSH 失败。",
+          "given": "审查机器人两家都没额度；DeepSeek 回 402，余额用光了；GitHub 限流；GitHub 说 `spending limit`，作业一个都起不来；另一份 DeepSeek 连着十分钟回 503，等着派的有四张；再两份：503 连着 31 分钟；DeepSeek 回 401。另测 429、超时、同一服务可用且本机主动取单通道断开。",
           "when": "各调一次",
-          "then": "停在那一步，写在等什么、几点再看；没有给谁记失败，没有换代次；不花额度的活照做；额度恢复的那一圈自己接着走。`spending limit` 那种报一次警、不重跑：重跑多少遍都起不来。回 503 的那份：四张都不派，也不报警，好了的那一圈自己接着派；没有换成别的模型。连着 31 分钟的报一次警；401 是钥匙不认，照 402 办。429 和服务超时按断线，五分钟一次限时同环境探测。只有 SSH 失联按单机处理，不能把机器故障算成全局断线。"
+          "then": "停在那一步，写在等什么、几点再看；没有给谁记失败，没有换代次；不花额度的活照做；额度恢复的那一圈自己接着走。`spending limit` 那种报一次警、不重跑：重跑多少遍都起不来。回 503 的那份：四张都不派，也不报警，好了的那一圈自己接着派；没有换成别的模型。连着 31 分钟的报一次警；401 是钥匙不认，照 402 办。429 和服务超时按断线，五分钟一次限时同环境探测。只有取单通道失联按单机处理，不能把机器故障算成全局断线。"
         },
         {
           "name": "an_empty_balance_stops_cards_in_flight",
@@ -5838,7 +5880,7 @@
           "name": "a_lost_ledger_starts_clean",
           "given": "账本文件没了；GitHub 上有 5 个开着的 PR、4 条无法按位子认领的无主 `wip` 分支：3 条最后一次推送在 20 分钟以前，1 条 5 分钟前刚推过。另两份没有日报：开工那天到现在的作业合计 $1,980，其中 $1,900 是上个月的；读作业记录回 500。另一份：那 3 条里有一条，提交落在位子的 `out.git` 里、一直没人取，会话还活着；`STOP` 停了 50 分钟刚改回 `no` 的也来一份。再试账单接口 500，已有 PR 正待付费重跑。另试 Actions 齐全但 DeepSeek 账单缺失、审查额度不明、旧进程仍有未结算请求三份。",
           "when": "起来",
-          "then": "开着的 PR 照 GitHub 的样子接着走；3 条没动静的 `wip` 上的卡都换一个代次重派，从最后一个提交接着写；刚推过的那条不动（它的会话还活着、停不掉），从最后进展起满 20 分钟仍无新提交才换（本例还差 15 分钟）。花费：昨天早上那份日报写着累计 $412 的，从 $412 接着数，那以后的作业照 GitHub 的记录补上；一份日报都没有的，从 `dispatch.toml` 里写的开工那天起全补上，报警请 owner 对一次账单：第一份得 $1,980，不是 0，也不是 $80；第二份补不全，不派新卡且冻结所有新增付费动作，允许只读对账及接收已付结果，补全了自己接着派。没有哪张卡同时有两个会话。先到每个位子看过锁和 `out.git` 才算多久没推，所以另一份的那条不换代次，取过来接着记。账单接口 500 时新增付费调用 0，账单恢复按累计额度决定，先核已有回执。新增三份均不启动收费探测或其他新增付费动作。核清各账户、在途与预计新增开销都在上限内才可恢复。"
+          "then": "开着的 PR 照 GitHub 的样子接着走；3 条没动静的 `wip` 上的卡都换一个代次重派，从最后一个提交接着写；刚推过的那条不动（它的会话还活着、停不掉），从最后进展起满 20 分钟仍无新提交才换（本例还差 15 分钟）。花费：昨天早上那份日报写着累计 $412 的，从 $412 接着数，那以后的作业照 GitHub 的记录补上；一份日报都没有的，从 `dispatch.toml` 里写的开工那天起全补上，报警请 owner 对一次账单：第一份得 $1,980，不是 0，也不是 $80；第二份补不全，不派新卡且冻结所有新增付费动作，允许只读对账及接收已付结果，补全了自己接着派。没有哪张卡同时有两个会话。先收齐本机主动回传的逐位锁和 `out.git` 实证 才算多久没推，所以另一份的那条不换代次，取过来接着记。账单接口 500 时新增付费调用 0，账单恢复按累计额度决定，先核已有回执。新增三份均不启动收费探测或其他新增付费动作。核清各账户、在途与预计新增开销都在上限内才可恢复。"
         },
         {
           "name": "an_old_ledger_does_not_outvote_github",
@@ -5862,7 +5904,7 @@
           "name": "a_key_card_starts_its_mutants_with_the_review",
           "given": "五份现在的样子：关键卡 `P15-L07` 刚交回；复核两份都到了、`tdd/mutants` 还没出来；都到了，都过；`tdd/mutants` 是 `failure`；普通卡 `P15-S03` 刚交回",
           "when": "各调一次 `decide`",
-          "then": "第一份同一圈里起两份复核和 `try.yml` 的 `mutants`，不等哪一样先完；第二份什么都不起；第三份起 `check`；第四份派来修的，带着漏了哪几行，算这张卡没过一次，不起 `check`；第五份只起一份复核"
+          "then": "资源足时第一份同一圈里起两份复核和 `try.yml` 的 `mutants`，不等哪一样先完；第二份什么都不起；第三份起 `check`；第四份派来修的，带着漏了哪几行，算这张卡没过一次，不起 `check`；第五份只起一份复核"
         },
         {
           "name": "a_candidate_gets_its_own_nightly",
@@ -5880,7 +5922,7 @@
           "name": "writers_come_from_a_table_not_a_guess",
           "given": "`dispatch.toml` 写 `writers = [[0, 3], [10, 6], [30, 8]]`；批 1 起合了 0、9、10、29、30、200 张；另三份：写 9 个、次序倒着写、只写 `writers = 4`；忙的时候、闲的时候。再给服务限额 5、在线位 8、已有四写一审，及一席空位有复核等候。",
           "when": "起来；连转一百圈",
-          "then": "依次是 3、3、6、6、8、8 个；写 9 的退出码 2，写 `writers must be 1 to 8`；倒着写的退出码 2；只写 4 的一直是 4。一百圈里没有自己改过这张表。以上是配置上限。另回放实测占用，单槽且两张同时请求重编时最多放一张，复核保留位不能借，资源未知不扩。批 1 合满 10 和 30 张仍须分别校准，回放不合格不升档。这些是表内上限。同账户 4 写 1 复核在途、服务上限 5 且在线位 8 时第六个会话不启动。剩一席且有复核排队，优先留给复核。"
+          "then": "依次是 3、3、6、6、8、8 个；写 9 的退出码 2，写 `writers must be 1 to 8`；倒着写的退出码 2；只写 4 的一直是 4。一百圈里没有自己改过这张表。以上是配置上限。另回放实测占用，远端单槽且两张同时请求重编时最多放一张，复核保留位不能借，资源未知不扩。批 1 合满 10 和 30 张仍须分别校准，回放不合格不升档。这些是表内上限。同账户 4 写 1 复核在途、服务上限 5 且在线位 8 时第六个会话不启动。剩一席且有复核排队，优先留给复核。"
         },
         {
           "name": "written_ahead_then_moved",
@@ -5905,6 +5947,12 @@
           "given": "随机一张 30 张卡的图、随机的结果、随机断在哪、随机两份程序抢，2,000 组，种子打印出来",
           "when": "一圈圈转到没有事可做",
           "then": "每一步都成立：一张卡最多一个活着的代次；旧代不可达要先隔离、撤销收件权，核实旧进程组已停再启动同卡下一代，禁止重复付费；写手不超过配置；前置没合的不开 PR、不进队列；叠着写的不超过 6 层；没有证据、没审过的不贴 `queue`；做过的对外动作不做第二次。最后每张卡不是合了，就是 `blocked`、`plan-blocked` 或者在等它们"
+        },
+        {
+          "name": "local_credit_and_ci_slots_are_separate",
+          "given": "本机容量只余一个复核位，Linux 空闲十位。反转后本机两位、服务一位、远端某平台为零。另给合盖、在途不明、一次预占回执重放。另给同一关键头仅一席、变异池零槽，再恢复。",
+          "when": "跑两次相同输入再按交件顺序更新账本重放。",
+          "then": "首份只准复核。反转后至多启动一个本机会话，不向零容量池发作业。合盖不派，未证退出不释放、不重派，预占只扣一次。关键头先起一份复核，第二份与 mutants 分项持久排队，恢复各补一次，双份独立复核和变异全过才起 check。"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_dispatch.py",
@@ -6028,6 +6076,12 @@
           "given": "`ci.yml` 里跑 `review_gate.py` 的新作业；旧的 `cubic-review` 作业还在。另给异头、错来源、评论缺页、同头旧成功后追加未答或写失败、实审全答且有效回执。",
           "when": "读作业名和权限；三种结果（没审、有意见没回、审过）各跑一次。另验最新状态及受信来源。按《06》12 双跑期同时核实际工作流和冻结对照，D45 删旧后仍对冻结旧门和实际新门跑同组差分。另试旧样本缺失和实际 review 缺失，均须拒绝。",
           "then": "作业叫 `review`，有 `statuses: write`；三次作业本身都是绿的，结果写成名叫 `bot-review` 的提交状态，依次是 `pending`、`failure`、`success`；写状态失败时作业退出码 1。按旧 cubic-review、新 review 作业、同头 bot-review 状态顺序。未审 (failure,success,pending)，真审有未答意见 (failure,success,failure)，处理完 (success,success,success)，未答且写状态失败 (failure,failure,unknown)。写失败另验旧作业成功也拒绝，旧状态不可信。错来源、异头、缺页、过期状态都不能作成功凭证，写失败退出 1 且状态未知。最新同头实审逐条有效回复、状态写入和回读一致才通过。"
+        },
+        {
+          "name": "routing_changes_need_fresh_samples",
+          "given": "历史 40、隔离 16、自然 10 三类均达标。分别换 runner 镜像、执行池规则、分片、判定脚本，或仅取候选自报结果。",
+          "when": "用受信配置重算版本与样本，给一份可逐项复核的等价对照和一份缺日志的记录。",
+          "then": "未变或重核等价且来源齐的样本可计，未证等价必须重取。旧红新绿或漏项按原规则重做、自然样本清零，缺证拒绝切换。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; if cargo nextest run -p agent-cli --test release_ci_gate --no-fail-fast; then code=0; else code=$?; rc=1; fi; printf \"group 3 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -6222,6 +6276,18 @@
           "given": "卡写 `os = [\"linux\", \"macos\"]`，四条用例里有一条只在 macOS 编。三份：四条在自己的系统上都断言失败；另一份那条 macOS 的哪里都没出现；第三份换一条写着 `os: [\"linux\"]` 的，Linux 上断言失败，macOS 上印了 `skipped: no docker here`、过了",
           "when": "按《06》9.8 d 调 try.yml red（X57 未合时不用 pr.sh），再跑 `red_check.py`；再跑 `check`，补丁点名只在 macOS 编的那条",
           "then": "`try.yml` 在卡写的每个系统上各跑一遍，几份结果合起来看。第一份写 `success`；第二份写 `failure`，点名那条；第三份写 `success`：不归 macOS 判的，印了跳过的那一行不算数。`check` 那遍：点名的用例不在 Linux 上编的，补丁在它自己的系统上打、在那里跑，别的照旧只在 Linux；没在那个系统跑过，写 `failure`，不当放过"
+        },
+        {
+          "name": "red_uses_only_remote_failure_evidence",
+          "given": "旧源码加首交测试，分别报目标断言、授权失败桩、编译失败、单例跳过、无用例、网络超时、测试路径变更、过期代次。",
+          "when": "取受保护脚本、独立平台运行记录与测试指纹验证，重放一次已收回执。",
+          "then": "仅目标断言及契约允许的桩按原条件记红。每条预期全核，重复不重复入账，其他输入不得写成功。"
+        },
+        {
+          "name": "a_green_preview_is_not_proof",
+          "given": "伪造 green 档，把套件预检改名 check，给 mutants 预演结果、只有一个有效破坏补丁、漏关键卡变异结论和正常复核交件各一份。",
+          "when": "对照同一实现提交的两份不同错误、挑战和规定复核记录验 tdd/check。",
+          "then": "仅真实全套复核样本放行。不得用预检覆盖正式证据、用未生效补丁冒充抓错或按候选自报写状态。"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_proofs.py",
@@ -6339,6 +6405,12 @@
           "given": "`task/P15-L08` 刚推上去：测试和红过的那份一样；另一份测试也变了；第三份只把 `main` 合了进来；第四份刚用 `start --from` 从 `wip` 搬过来，测试一个字没变",
           "when": "`pr.sh push`；头一份原样再敲一遍",
           "then": "CI 起来的同时：第一份触发一次 `try.yml` 的 `check`；第二份 `red`、`check` 各一次；第三份都不触发，旧的还算。都没有等前一样跑完才起后一样。触发过的，同一个提交再推一遍不重触发；PR 也还是原来那一个，没有开第二个。第四份 `red`、`check` 各一次：在 `wip` 上红的那遍站在 `base:` 上，搬过来要对着 `main` 的源码重来。开出来的 PR，标题以 `[P15-L08] ` 开头：`plan.py` 靠合进 `main` 的标题认做完没有"
+        },
+        {
+          "name": "check_returns_remote_feedback_before_pr",
+          "given": "同一 wip 测试和实现提交，尚未开 PR，假 gh 返回通过、目标断言错、接口断开、已过期头四种记录。",
+          "when": "重复 check 并观察预检、日志、创建 PR、写正式状态的请求次数。",
+          "then": "同一未决请求先回读，不重复计费。通过才返回成功，失败带测试名、位置、首个有效错误和脱敏日志链接。未知或旧头不放行。不开 PR，不写 tdd 状态。"
         }
       ],
       "red_cmd": "bash tools/tests/test_pr.sh",
@@ -6405,15 +6477,15 @@
         },
         {
           "name": "mine_answers_for_one_card",
-          "given": "普通卡 `P15-L08` 该让 `a`、`b` 翻绿，本机结果里 `b` 还红；外环卡 `P15-X33` 写了三条，一条的正文还没写，两条红在 `by` 里没合的卡的 `not built yet` 上；把那条正文补上再来。`P15-L08` 另有三份：没有结果文件；结果是上一个提交的；结果里没有 `b` 这一行。另取 X26 四题的 late 正文，#477 至 #479 分别红在未合的提供者，#480 实绿。再补全提供者，逐题逐系统漏一条、跳过或失败，另给全绿对照",
+          "given": "普通卡 `P15-L08` 该让 `a`、`b` 翻绿，远端预检结果里 `b` 还红；外环卡 `P15-X33` 写了三条，一条的正文还没写，两条红在 `by` 里没合的卡的 `not built yet` 上；把那条正文补上再来。`P15-L08` 另有三份：没有结果文件；结果是上一个提交的；结果里没有 `b` 这一行。另取 X26 四题的 late 正文，#477 至 #479 分别红在未合的提供者，#480 实绿。再补全提供者，逐题逐系统漏一条、跳过或失败，另给全绿对照",
           "when": "`outer.py mine P15-L08`；`outer.py mine P15-X33` 两次；那三份各一次。另跑 `outer.py mine P15-X26` 及各系统 `outer.py gate --on`",
           "then": "第一次退出码 1，点名 `b`；第二次退出码 1，点名正文没写的那条；第三次退出码 0，两行写着各在等哪张卡。那三份都退出码 1，依次写 `no results yet: run <命令>`、`these results are for <提交前 7 位>`、`\"b\" did not run`：没跑过不许答“都绿了”。X26 正文齐时 mine 可退 0，前三题各列缺的 by，不能据此触发 1-half。到期后该系统缺跑、跳过或失败均退 1，实跑全绿退 0。逐题保留提交、树、代次、运行号、系统和原始结果供 X53 回读"
         },
         {
           "name": "each_system_judges_its_own_checks",
-          "given": "`a` 写着 `\"on\": [\"macos\"]`，`b` 写着 `[\"linux\", \"macos\"]`，`c` 写着 `[\"nightly\"]`，`d`、`e` 没写，`d` 在 `os_container_x33.rs` 里；写 `a` 到 `d` 正文的卡 `os` 是三个系统，写 `e` 的只有 `linux`。手上这张该让五条都翻绿，它自己的 `os` 只写了 `linux`；另一张只该让 `d` 翻绿。Linux 的结果里 `a` 打印了 `skipped` 也算过了，`b`、`d`、`e` 过了；macOS 的结果里 `a` 失败，`b`、`d` 过了；Windows 的结果里 `d` 失败",
+          "given": "`a` 写着 `\"on\": [\"macos\"]`，`b` 写着 `[\"linux\", \"macos\"]`，`c` 写着 `[\"nightly\"]`，`d`、`e` 没写，`d` 在 `os_container_x33.rs` 里；写 `a` 到 `d` 正文的卡 `os` 是三个系统，写 `e` 的只有 `linux`。手上这张该让五条都翻绿，它自己的 `os` 只写了 `linux`；另一张只该让 `d` 翻绿。Linux 的结果里 `a` 打印了 `skipped` 也算过了，`b`、`d`、`e` 过了；macOS 的结果里 `a` 失败，`b`、`d` 过了；Windows 的结果里 `d` 失败。再给同一外环用例首次注册与末个提供者合入两棵树，独立提交 Linux 绿冒充 macOS、过期镜像和漏片。",
           "when": "`python3 -I tools/outer.py gate --on linux`；换成 `macos`、`windows`；`outer.py filter --on macos`、`--on windows`；`plan.py card` 看这两张卡；读 `ci.yml`、`nightly.yml` 的步骤",
-          "then": "第一次退出码 0：`b`、`d`、`e` 是绿的，`a` 写着 `judged on macos`、`c` 写着 `judged nightly`，都没有算成绿；第二次退出码 1，点名 `a`；第三次退出码 1，点名 `d`：没写 `on` 的不是只算 Linux；`filter` 前一次正好印出挑 `a`、`b`、`d` 的 `-E` 式子，后一次正好是 `d`：文件名是 `os_container` 开头的也不滤掉；`plan.py card` 印的 `os`，头一张是三个系统，另一张是 `linux`、`windows`（macOS 那遍合并队列判）；`gate.py` 照它起作业，只跑这几条，不用贴标签；`linux`、`macos`、`windows` 三个作业各有一步带自己名字的 `outer.py gate --on`，每晚那份多一步 `--on nightly`；三个系统的全套里，没轮到的外环检查都在单独那一遍里跑，红着不挡"
+          "then": "第一次退出码 0：`b`、`d`、`e` 是绿的，`a` 写着 `judged on macos`、`c` 写着 `judged nightly`，都没有算成绿；第二次退出码 1，点名 `a`；第三次退出码 1，点名 `d`：没写 `on` 的不是只算 Linux；`filter` 前一次正好印出挑 `a`、`b`、`d` 的 `-E` 式子，后一次正好是 `d`：文件名是 `os_container` 开头的也不滤掉；`plan.py card` 印的 `os`，头一张是三个系统，另一张是 `linux`、`windows`（macOS 那遍合并队列判）；`gate.py` 照它起作业，只跑这几条，不用贴标签；`linux`、`macos`、`windows` 三个作业各有一步带自己名字的 `outer.py gate --on`，每晚那份多一步 `--on nightly`；三个系统的全套里，没轮到的外环检查都在单独那一遍里跑，红着不挡。首次必须逐例见应红原因，到期在实际合入树按指定系统核齐真实用例。三种错证均拒绝，卡内绿不能代替外环。"
         },
         {
           "name": "block_status_is_written_on_main",
@@ -6638,6 +6710,12 @@
           "given": "八份提示词",
           "when": "查有没有叫会话去合并、贴标签、发评论、改仓库设置、改 `STOP`、起别的会话的话",
           "then": "一句都没有（阶段验收那份叫它另起两个通读的，除外）；每份都写着只推自己那条分支、交 `RESULT.json`（验收那份写着交结论那个 PR）；写手、来修的、写外环的、复核四份都写着每 15 分钟推一次、不许强推；诊断那份写着只给结论、不改代码；改卡那份写着要放宽就停下等 owner；验收那份写着先读触发消息块里的批次和提交、核过仓库里确有这个提交再动手"
+        },
+        {
+          "name": "plans_do_not_run_cargo_on_owner_mac",
+          "given": "八份正常模板和四张首发卡，逐次混入要求本机 cargo、编辑器自动构建、运行候选脚本、给 CI 写权限、改用租机写代码的指令。",
+          "when": "完整生成后核对命令及执行主体，再以同名错误系统回执试验。",
+          "then": "合法远端命令逐字保留。所有角色不得命令本机执行候选程序，错误派单或系统证据均拒绝。"
         }
       ],
       "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
@@ -6667,15 +6745,15 @@
       "cases": [
         {
           "name": "tested_tree_is_the_merged_tree",
-          "given": "假的 `gh` 和一个真的小仓库。`main` 在 M0，CI 是绿的；一个贴着 `queue` 的 PR，头是 H1，全套都绿。这个 PR 是 #7，标题 `[P15-L07] feat: close the budget`，分支上只有一个提交，标题 `feat(P15-L07): close`",
+          "given": "假的 `gh` 和一个真的小仓库。`main` 在 M0，CI 是绿的；一个贴着 `queue` 的 PR，头是 H1，全套都绿。这个 PR 是 #7，标题 `[P15-L07] feat: close the budget`，分支上只有一个提交，标题 `feat(P15-L07): close`。再试换底、早一棵被踢后原作业迟归、换池重跑时混进前一次分片、过期镜像。",
           "when": "跑完整一趟",
-          "then": "依次做了：从 M0 拼候选、推 `queue/pr-7`、跑全套、在 M0 上写 `tested-tree`（说明是候选的树）、在 H1 上写 `queue` 成功、带 `sha=H1` 调一次合并。合进去的提交父提交是 M0、树等于候选的树；PR 头上写着那趟运行的链接。合进去的提交，标题正好是 `[P15-L07] feat: close the budget (#7)`：由队列自己带 `commit_title`。不带的话，只有一个提交的 PR，GitHub 默认拿那个提交的标题，`plan.py` 认不出这张卡做完了，会再派一遍"
+          "then": "依次做了：从 M0 拼候选、推 `queue/pr-7`、跑全套、在 M0 上写 `tested-tree`（说明是候选的树）、在 H1 上写 `queue` 成功、带 `sha=H1` 调一次合并。合进去的提交父提交是 M0、树等于候选的树；PR 头上写着那趟运行的链接。合进去的提交，标题正好是 `[P15-L07] feat: close the budget (#7)`：由队列自己带 `commit_title`。不带的话，只有一个提交的 PR，GitHub 默认拿那个提交的标题，`plan.py` 认不出这张卡做完了，会再派一遍。四份过期或混合回执都不能写成功。废止受影响树，按新树逐片重测。"
         },
         {
           "name": "three_at_once_each_on_top_of_the_last",
-          "given": "`main` 在 M0。甲、乙、丙三个 PR 都够格，三张互不等；macOS 那份没切片。六份：三棵都绿；乙红；甲红；乙和 `main` 不撞、只和甲撞；macOS 切成两片；全套跑着的时候 `main` 多了一个别人合的提交",
+          "given": "`main` 在 M0。甲、乙、丙三个 PR 都够格，三张互不等；macOS 那份没切片。六份：三棵都绿；乙红；甲红；乙和 `main` 不撞、只和甲撞；macOS 切成两片；全套跑着的时候 `main` 多了一个别人合的提交。原样本 macOS 可用四槽，其余充分。另造三平台空位或分片不同，Mac 仅一槽、两槽、零槽、容量未知及托管溢出各一份。",
           "when": "跑一趟",
-          "then": "三棵树是 M0+甲、M0+甲+乙、M0+甲+乙+丙，三遍全套同时跑。第一份依次合三次，每次合进去的树都等于测过的那棵，`tested-tree` 依次记在 M0、M1、M2 上；第二份合甲、踢乙，丙回到队里，不记失败；第三份只踢甲，乙、丙回到队里：它们的树里有甲；第四份这一趟只带甲、丙，乙留在队里，写 `waits for 甲: both changed runtime.rs`；第五份一趟只带两张；第六份一张都不合，不记谁的失败，从头再来。回到队里的，`queue` 标签都还贴着，下一趟不用谁再敲一遍"
+          "then": "三棵树是 M0+甲、M0+甲+乙、M0+甲+乙+丙，三遍全套同时跑。第一份依次合三次，每次合进去的树都等于测过的那棵，`tested-tree` 依次记在 M0、M1、M2 上；第二份合甲、踢乙，丙回到队里，不记失败；第三份只踢甲，乙、丙回到队里：它们的树里有甲；第四份这一趟只带甲、丙，乙留在队里，写 `waits for 甲: both changed runtime.rs`；第五份一趟只带两张；第六份一张都不合，不记谁的失败，从头再来。回到队里的，`queue` 标签都还贴着，下一趟不用谁再敲一遍。一片时分别只带一、二、零、零棵。受信等价托管执行位补足才多开。单槽两片等待，不得自行串行或减片，补齐两槽才跑一棵，任一失败或缺失不合。Linux 或 Windows 更紧则再缩。"
         },
         {
           "name": "a_stray_success_is_taken_back",
@@ -6878,7 +6956,7 @@
           "name": "key_cards_get_two_reviewers",
           "given": "`P15-E01`（`box` 的难卡）、`P15-T03`（普通卡）都写完了；起第二个会话以前断一次",
           "when": "派复核；断了以后接着派",
-          "then": "`P15-E01` 起两个会话：照七条看的那个推 `check/P15-E01-<提交>`，专看状态和事务的那个推 `check/P15-E01-<提交>-2`，互不等；调度台在两条分支的头上各写一个状态 `reviewer`，说明里是哪个会话、用的哪份提示词；断了再起来，第一个不重起，第二个补上。`P15-T03` 只起一个。拿 `break_check.py` 对只有头一份的 `P15-L07` 真写出的那条状态喂给 `decide`，连喂三圈：只多一个动作，派第二份复核；没派来修的，不记失败"
+          "then": "`P15-E01` 起两个会话：照七条看的那个推 `check/P15-E01-<提交>`，专看状态和事务的那个推 `check/P15-E01-<提交>-2`，资源充足互不等，只有一席则先起一份，重启后只补派欠的一份，双份齐前不得放行；调度台在两条分支的头上各写一个状态 `reviewer`，说明里是哪个会话、用的哪份提示词；断了再起来，第一个不重起，第二个补上。`P15-T03` 只起一个。拿 `break_check.py` 对只有头一份的 `P15-L07` 真写出的那条状态喂给 `decide`，连喂三圈：只多一个动作，派第二份复核；没派来修的，不记失败"
         },
         {
           "name": "owner_labels_do_not_outlive_a_push",
@@ -6894,15 +6972,15 @@
         },
         {
           "name": "a_session_is_never_started_twice",
-          "given": "经 `ssh` 起会话，断在命令发出去以后。三份：回了进程号；断了，其实起来了；断了，没起来。另一份：头一条命令 30 秒以后才到那台机器，这时第二条已经发了。再两份：复核从写手的提交开，树里已经有写手的 `RESULT.json`；`e1` 挂住 45 分钟，还握着锁。再试原命令于完成后迟到、子进程忽略 TERM、SSH 回 0 而未取得锁、隔离后旧进程仍活、锁文件消失或被替换。",
+          "given": "本机代理主动领取会话，断在派单发送后。三份：回了进程号；断了，其实起来了；断了，没起来。另一份：头一条命令 30 秒以后才到那台机器，这时第二条已经发了。再两份：复核从写手的提交开，树里已经有写手的 `RESULT.json`；`e1` 挂住 45 分钟，还握着锁。再试原命令于完成后迟到、子进程忽略 TERM、取单代理回 0 而未取得锁、隔离后旧进程仍活、锁文件消失或被替换。",
           "when": "派一张卡",
-          "then": "一个位子最多一个普通会话。锁内用卡、角色、代次、运行编号去重，先查持久化的启动和完成回执，再核进程组、工作树、out.git 与有效交付。已有运行沿用，无运行且无交付才用原编号重试，不能只看 SSH 退出码。已交付的迟到重发不得再起，锁忙返回未启动。写手旧 RESULT 开复核分支时移除，按本次派发单认回执。运行超时按整组停，TERM 不退出需强制清理，核组空和锁释放，日志只追加。机器不可达先隔离，首次未推 20 分钟、已起并有进展的从最后进展起 45 分钟，无主分支 20 分钟。到时先撤销旧代收件资格再换，旧分支迟交拒收，原位查清之前不复用。旧进程未证实退出只登记换代，不并起第二个同卡会话。锁文件由管理员预建，执行账户不得置换，文件或锁丢失即隔离停派，不凭新锁接管。"
+          "then": "一个位子最多一个普通会话。锁内用卡、角色、代次、运行编号去重，先查持久化的启动和完成回执，再核进程组、工作树、out.git 与有效交付。已有运行沿用，无运行且无交付才用原编号重试，不能只看取单退出码。已交付的迟到重发不得再起，锁忙返回未启动。写手旧 RESULT 开复核分支时移除，按本次派发单认回执。运行超时按整组停，TERM 不退出需强制清理，核组空和锁释放，日志只追加。机器不可达先隔离，首次未推 20 分钟、已起并有进展的从最后进展起 45 分钟，无主分支 20 分钟。到时先撤销旧代收件资格再换，旧分支迟交拒收，原位查清之前不复用。旧进程未证实退出只登记换代，不并起第二个同卡会话。锁文件由管理员预建，执行账户不得置换，文件或锁丢失即隔离停派，不凭新锁接管。"
         },
         {
           "name": "sessions_are_spread_over_the_machines",
-          "given": "名单上三台机器，`dispatch.toml` 写着一台最多四个会话。三份：各跑着 4、1、0 个；一样，可第三台连不上，它上面原来有两张卡在写；三台都满",
+          "given": "仅用以下三台合成样本回归历史分配算法，真实写手只认获准的本机隔离位。名单上三台机器，`dispatch.toml` 写着一台最多四个会话。三份：各跑着 4、1、0 个；一样，可第三台连不上，它上面原来有两张卡在写；三台都满",
           "when": "各派两张卡",
-          "then": "第一份：一张去第三台，一张去第二台，总是去会话最少的，一样多照名单先后。第二份：两张都去第二台，只报一次警，写 `cannot reach machine 3`；新派两张与旧两张分账。旧卡 45 分钟无进展先撤旧资格只记换代，旧进程未证退出仍占位，不并起。核组空、回执与在途费用、剩余容量后才按可用位从已核最后提交续写，不记失败。第三份：不派，也不算错。仅当服务额、单机资源足够才按上表派。同账户 5 个额度已用满，即使有空位也拒第六个。16 核机按 3.4 核加两成最多同时重编 3 次。"
+          "then": "第一份：一张去第三台，一张去第二台，总是去会话最少的，一样多照名单先后。第二份：两张都去第二台，只报一次警，写 `cannot reach machine 3`；新派两张与旧两张分账。旧卡 45 分钟无进展先撤旧资格只记换代，旧进程未证退出仍占位，不并起。核组空、回执与在途费用、剩余容量后才按可用位从已核最后提交续写，不记失败。第三份：不派，也不算错。仅当服务额、单机资源足够才按上表派。同账户 5 个额度已用满，即使有空位也拒第六个。远端 CI 单独计，16 核机按 3.4 核加两成最多同时重编 3 次。"
         },
         {
           "name": "the_prompt_is_whole_and_has_no_secret",
@@ -6924,9 +7002,9 @@
         },
         {
           "name": "a_command_session_is_contained",
-          "given": "命令模板 `pi -p @{prompt}`；卡的标题里有 `$(touch /tmp/x)` 和引号；会话自己又起了两个子进程。机器是另一台，经 `ssh` 起，用户是 `oa-1` 到 `oa-4` 里的一个",
+          "given": "命令模板 `pi -p @{prompt}`；卡的标题里有 `$(touch /tmp/x)` 和引号；会话自己又起了两个子进程。本机 Mac 的受信代理从调度台拉取，用户是 `oa-1` 到 `oa-4` 里的一个",
           "when": "起一个，再叫停",
-          "then": "在自己的工作树里跑，参数一个个传、不经过 shell，`/tmp/x` 没有出现；停的时候整个进程组一个不剩；退出码、用时、最后 200 行日志记下来。会话的环境变量、它读得到的目录里都搜不到调度台的两把钥匙；断了 `ssh` 再叫停，那台机器上它起的一组进程也没了。别的位子的目录一个文件都读不到；`git push` 落在本机的 `~/out.git`；受信启动器只代取本次授权输入，候选无令牌。再给受信启动器的费用和只读凭据各放不同假哨兵。在候选环境中用文件工具、构建命令、子进程和孙进程分别核环境、家目录与进程可见性。哨兵一处可读就拒派，不在报告打印值。隔离后仍能交本位 out.git。补测父进程、凭据助手、服务套接字与直连网络均不可达，换位和重启后重验，授权工作树与本位交付正常。"
+          "then": "在自己的工作树里跑，参数一个个传、不经过 shell，`/tmp/x` 没有出现；停的时候整个进程组一个不剩；退出码、用时、最后 200 行日志记下来。会话的环境变量、它读得到的目录里都搜不到调度台的两把钥匙；切断取单连接后凭本机租约与看门狗清组，恢复后受信核组空再释放。别的位子的目录一个文件都读不到；`git push` 落在本机的 `~/out.git`；受信启动器只代取本次授权输入，候选无令牌。再给受信启动器的费用和只读凭据各放不同假哨兵。本机核文件工具及其子孙进程，构建调用被拒。另在远端按实际构建测试核环境、家目录与进程可见性。哨兵一处可读就拒派，不在报告打印值。隔离后仍能交本位 out.git。补测父进程、凭据助手、服务套接字与直连网络均不可达，换位和重启后重验，授权工作树与本位交付正常。"
         },
         {
           "name": "only_what_the_card_allows_is_taken",
@@ -6998,7 +7076,7 @@
           "name": "the_daily_report_reads_in_a_minute",
           "given": "一天里：合了 3 张，5 张在做，1 张 `blocked`，1 张在等 owner；CI 花了 $9.40；7 个 PR 里 5 个一次就过；`main` 红了 20 分钟；等审查平均 6 分钟；阶段验收记了 1 个“测试该抓没抓到”的；关键路上还有 41 张。再一份：DeepSeek 剩 $18.40。另两份：发出去、还没记下就断电；早上那一刻调度台停着，中午才起来",
           "when": "每天早上写一次",
-          "then": "在同一条 issue 里加一条：先写要 owner 做的，再写合了谁、谁停住了为什么、一次就过的几成、`main` 红了多久、等审多久、漏了几个、花了多少离上限多远、离下一道门还有几张。不到 20 行；没有要 owner 做的，第一行写 `nothing needs you`。当天点过的批准、贴过的 `golden-ok` 和 `rule-change-ok` 另列一行，写着哪个 PR、几点：有一样不是 owner 点的，一眼看得出。剩 $18.40 的那份，第一行写 `DeepSeek has $18.40 left: top up`，$20 以上的不写；余额经 `ssh` 在写手那台机器上问（`GET /user/balance`，https://api-docs.deepseek.com/api/get-user-balance ），钥匙不出那台机器。另两份那天也正好一条：按日期认，置顶的 issue 里没有带当天记号（`<!-- daily <日期> -->`）的就补，有了不再发。另按《06》校准表保留冷暖耗时、峰值内存、磁盘增量及等待、重试，缺样不得升档"
+          "then": "在同一条 issue 里加一条：先写要 owner 做的，再写合了谁、谁停住了为什么、一次就过的几成、`main` 红了多久、等审多久、漏了几个、花了多少离上限多远、离下一道门还有几张。不到 20 行；没有要 owner 做的，第一行写 `nothing needs you`。当天点过的批准、贴过的 `golden-ok` 和 `rule-change-ok` 另列一行，写着哪个 PR、几点：有一样不是 owner 点的，一眼看得出。剩 $18.40 的那份，第一行写 `DeepSeek has $18.40 left: top up`，$20 以上的不写；余额由本机受信代理主动上报（`GET /user/balance`，https://api-docs.deepseek.com/api/get-user-balance ），钥匙不出受信端，失联读数过期不得新增付费。另两份那天也正好一条：按日期认，置顶的 issue 里没有带当天记号（`<!-- daily <日期> -->`）的就补，有了不再发。另按《06》校准表保留冷暖耗时、峰值内存、磁盘增量及等待、重试，缺样不得升档"
         },
         {
           "name": "it_starts_by_itself_and_updates_itself",
@@ -7011,6 +7089,18 @@
           "given": "调度台关着",
           "when": "照 `docs/05-runbook.md` 用 `pr.sh` 走一张假卡",
           "then": "从 `start` 到 `queue` 都走得通，和调度台走出来的状态一样；调度台再起来，认得这张卡走到哪了"
+        },
+        {
+          "name": "mac_pulls_without_inbound_shell",
+          "given": "调度台在独立域，本机四位主动拉取。分别填其他角色、过期代次、任意路径、未授权仓库、启动器读取用户钥匙串和冒用 runner 身份。",
+          "when": "断在受理和启动回执之间，重复取件，并从候选尝试 SSH agent、钩子、编辑器自构建与登录调度台。",
+          "then": "正常取件只启动一次，额外权限全部拒绝。只有受权角色可交本位结果，逐提交复核并核回执才送远端，外部不能登录本机。"
+        },
+        {
+          "name": "sleep_does_not_duplicate_submission",
+          "given": "本机合盖，远端已收到同卡测试提交。分别在入队、开始、完成后断线，另有过期代次迟到。",
+          "when": "恢复后反复同步账本，重放同一回执并模拟未证退出。",
+          "then": "合盖期间不派本机新工作。远端已收作业可完成，恢复只取一次有效结果，不重复扣款或启动。未证退出不复用，迟归旧代不能覆盖当前提交。"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_dispatch_io.py",
@@ -7115,6 +7205,12 @@
           "given": "批 5：`P15-X24`、`P15-X25` 两道门，候选包已经编好。再给候选包指纹更换而提交号相同的一份。",
           "when": "`accept.py ready A`、`accept.py ready B`；写 `ready 5` 的一份；A 门以前、B 门以前各看一次",
           "then": "两道门以前各叫一次，看的是候选包那个提交；结论写进 `docs/gates/A-review-<第几次>.md`、`docs/gates/B-review-<第几次>.md`；候选包作废重编，旧的结论跟着作废。同一个包 A 过了，到 B 照样叫一次，拿 A 的结论顶不了；`ready 5` 退出码 2，写 `say A or B`。同提交重编时废止旧轮，新包另起轮，绑定包指纹，旧口令和旧批准都不能复用。"
+        },
+        {
+          "name": "accept_observations_by_environment",
+          "given": "给三平台齐全的批门实测，以及交叉比较不同镜像、冷暖缓存混组、用 PR 成绩冒充七天长跑、漏一份独立复核实收的变体。",
+          "when": "核同树、同环境的配对结果及原始证据链接。",
+          "then": "仅齐备且同口径可比的记录过。错配组隔离重测，不能以换机提速满足产品门槛，不能由候选自报补缺。"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_accept.py",
@@ -7193,9 +7289,15 @@
         },
         {
           "name": "three_trees_really_run_side_by_side",
-          "given": "演练仓库里三个能合的 PR 同时贴上 `queue`，中间那个会红",
+          "given": "演练仓库里三个能合的 PR 同时贴上 `queue`，中间那个会红。三树演练先备足三平台执行位并独立预留，必要时按授权补等价托管位。",
           "when": "跑一趟，看作业的时刻；再放十个能合的，看着它自己一趟趟合完",
           "then": "三棵树的全套同时在跑，看一眼 macOS 排队等了多久：超过 5 分钟就把一趟减到两张，记下来；第一个合了，第二个踢出去，第三个回到队里、下一趟合。后面那十个加上回队的那个：没减的正好 4 趟合完（3、3、3、2），减到两张的正好 6 趟；每一趟都是 `main` 一绿起的，没有人触发过；比该有的多一趟就算没过，写出哪一次合并接口回了什么"
+        },
+        {
+          "name": "a_faulty_runner_is_retired",
+          "given": "给远端临时客体写测试哨兵并中途断电，模拟交件丢失、销毁失败、同名旧实例晚到和本机合盖。",
+          "when": "检查故障归因、停派、隔离、重建、日志留存和恢复后的调度记录。",
+          "then": "原任务不记绿。销毁或恢复到干净镜像并复验哨兵不可见后才可复用，未清理者隔离。只认新尝试，原二十项及两库实证不可替代。"
         }
       ],
       "red_cmd": "python3 -I tools/tests/test_drill.py",
