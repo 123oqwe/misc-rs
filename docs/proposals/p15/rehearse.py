@@ -439,6 +439,183 @@ def selftest():
 
 
 
+# R15.6 仅演练独立受信端已核实的数据。没有签收、换门、扩容或派发权。
+def speed_capacity(local_slots, model_limit, merged1, *, batch0=False, writers=0, reviews=0,
+                   reserved=0, uncertain=0, other_calls=0, queue=0, ceiling=3):
+    """各占位集合已去重。两种角色分别试算，分配一次后须重算，不能相加。"""
+    vals = (local_slots, model_limit, merged1, writers, reviews, reserved, uncertain,
+            other_calls, queue, ceiling)
+    if type(batch0) is not bool or any(type(x) is not int or x < 0 for x in vals):
+        raise ValueError('未知或非法余量，暂停派发')
+    seats = min(4, local_slots) if batch0 else local_slots
+    local = min(seats, max(0, model_limit * 4 // 5 - other_calls))
+    held = reserved + uncertain
+    free = max(0, local - held - writers - reviews)
+    stage = 3 if batch0 or merged1 < 10 else 6 if merged1 < 30 else 8
+    limit = 0 if queue > 8 else min(stage, ceiling)
+    return dict(local=local, free=free,
+                writers=max(0, min(free - int(not reviews), limit - writers - held)),
+                reviews=max(0, min(free, 3 - reviews - held)))
+
+
+def warm_guest(expected, receipt, *, release=False):
+    """保持同一份隔离租约。预热只到干净镜像，归还另核受信的终止及清场回执。"""
+    fields = {'host', 'slot', 'lease', 'guest', 'image', 'toolchain', 'cache', 'main'}
+    if (type(expected) is not dict or type(receipt) is not dict or type(release) is not bool
+            or set(expected) != fields | {'generation'}
+            or any(type(expected[k]) is not str or not expected[k].strip() for k in fields)
+            or type(expected['generation']) is not int or expected['generation'] <= 0):
+        return False
+    want = dict(expected, clean=True, isolated=True, readonly=True, trusted=True,
+                secrets=False, residue=False, stage='ready')
+    if release:
+        if receipt.get('stage') not in ('destroyed', 'reset'):
+            return False
+        want.update(stage=receipt['stage'], closed=True, logs=True)
+    return receipt == want and all(type(receipt[k]) is type(v) for k, v in want.items())
+
+
+def _minutes(x):
+    import math
+    return type(x) in (int, float) and x > 0 and math.isfinite(x)
+
+
+def windows_width(current, history):
+    """同一已核准布局，按时间顺序传入每趟最慢片分钟数。换布局另开窗口。"""
+    from statistics import median
+    if (type(current) is not int or current < 2 or type(history) not in (tuple, list)
+            or not all(map(_minutes, history))):
+        raise ValueError('Windows 分片参数非法')
+    return current + int(len(history) >= 20 and median(history[-20:]) > 12)
+
+
+def windows_plan(packages, current, history, slots):
+    """整包按历史成本降序入最轻片。身份含路径、用例及通道，槽少不能减片。"""
+    n = windows_width(current, history)
+    if type(slots) is not int or slots < n or type(packages) is not dict or len(packages) < n:
+        raise ValueError('等待完整额度或重审分片')
+    loads, shards, seen = [0] * n, [[] for _ in range(n)], set()
+    for name, row in packages.items():
+        if (type(name) is not str or not name.strip() or type(row) not in (tuple, list) or len(row) != 2
+                or not _minutes(row[0]) or type(row[1]) not in (tuple, list) or not row[1]):
+            raise ValueError('缺包或成本')
+        for case in row[1]:
+            if type(case) is not str or not case.strip() or case in seen:
+                raise ValueError('用例身份错误')
+            seen.add(case)
+    for name in sorted(packages, key=lambda k: (-packages[k][0], k)):
+        cost, cases = packages[name]
+        i = min(range(n), key=loads.__getitem__)
+        loads[i] += cost
+        shards[i].extend(cases)
+    return tuple(tuple(x) for x in shards)
+
+
+def windows_complete(plan, binding, jobs, receipts):
+    """先核三系统同树有效证据，再以独立复算的 Windows 分片逐例对账。"""
+    if (type(plan) not in (list, tuple) or len(plan) < 2
+            or module(os.path.join(HERE, 'bootstrap.py')).ci_proof_errors(binding, jobs, receipts)):
+        return False
+    actual = {j['shard']: set(j['required']) for j in jobs if j['platform'] == 'windows-2025'}
+    return len(actual) == len(plan) and all(
+        type(cases) in (list,tuple) and all(type(k) is str for k in cases)
+        and len(set(cases)) == len(cases) and set(cases) == actual.get(f'{i}/{len(plan)}')
+        for i, cases in enumerate(plan, 1))
+
+
+def _restore_speed(proof, current, scope):
+    """只数版本核准并经逐步双跑对照的原始 PR。恢复一个档位不替代切换授权。"""
+    if (type(proof) is not dict or proof.get('reviewed') is not True
+            or type(scope) is not tuple or len(scope)!=4 or scope[2]==scope[3]
+            or any(type(x) is not int or x < 1 for x in scope[1:])
+            or type(proof.get('generation')) is not int or (proof.get('policy'),proof['generation'])!=scope[:2]
+            or type(proof.get('previous')) is not int or proof['previous'] != current
+            or proof.get('rehearsed') is not True or type(proof.get('approved')) is not int
+            or not 1 <= proof['approved'] <= 8 or type(proof.get('policy')) is not str
+            or not proof['policy'].strip() or type(proof.get('rows')) not in (list,tuple)):
+        return False
+    checks = {'fmt', 'clippy', 'deny', 'rails', 'docs', 'plan', 'task-branch', 'model', 'offline',
+              'test ubuntu-24.04', 'test macos-15', 'test windows-2025', 'cubic-review'}
+    counts, drills, seen = collections.Counter(), collections.Counter(), set()
+    for row in proof['rows']:
+        if type(row) not in (list,tuple) or len(row) != 5:
+            return False
+        kind, repo, pr, policy, result = row
+        if (type(repo) is not int or repo != scope[3 if kind=='drill' else 2]
+                or type(pr) is not int or pr <= 0 or (repo,pr) in seen or policy != proof['policy']
+                or kind not in ('history', 'drill', 'formal') or type(result) is not str
+                or kind == 'history' and result != 'equivalent'
+                or kind == 'formal' and result != 'green'
+                or kind == 'drill' and result != 'green' and result not in checks):
+            return False
+        seen.add((repo,pr))
+        counts[kind] += 1
+        if kind == 'drill':
+            drills[result] += 1
+    return counts['history'] >= 40 and counts['formal'] >= 10 and drills['green'] >= 3 and checks <= drills.keys()
+
+
+def quality_ceiling(current, baseline, actual, *, hard=(), recovered=None, scope=None):
+    """同口径缺陷率。硬失败或缺数据暂停，退化减一，恢复须有复核和独立批准。"""
+    rates = {'rework', 'main_red', 'flaky', 'escape', 'mutant_survival'}
+    if (type(current) is not int or not 0 <= current <= 8 or type(hard) not in (tuple,list) or hard):
+        return 0
+    for x in (baseline, actual):
+        if (type(x) is not dict or set(x) != rates or
+                any(type(v) not in (int,float) or not 0 <= v <= 1 for v in x.values())):
+            return 0
+    if any(actual[k] > baseline[k] for k in rates):
+        return max(0, current - 1)
+    if _restore_speed(recovered, current, scope) and current < recovered['approved']:
+        return current + 1
+    return current
+
+
+def clock_due(stage, digest, now, intervals):
+    """只核同一包的连续实时时长。受信测点、故障通过、审核与发布权限另验。"""
+    limits = {'real-clock':48, 'A':72, 'B':168}
+    if (type(stage) is not str or stage not in limits or type(now) is not int or
+            type(digest) is not str or not re.fullmatch('[a-f0-9]{64}',digest) or
+            type(intervals) not in (list,tuple) or not intervals):
+        return False
+    last = None
+    for item in intervals:
+        if type(item) not in (list,tuple) or len(item)!=3:
+            return False
+        package, start, end = item
+        if (package!=digest or type(start) is not int or type(end) is not int
+                or not 0<=start<end<=now or last is not None and start!=last):
+            return False
+        last = end
+    return last-intervals[0][1] >= limits[stage]*3600
+
+
+def remaining_minutes(graph, costs, finished):
+    """从每张未完成卡到最远后继的预计分钟。这里的排序不授予开工或合并资格。"""
+    if (costs.keys()!=graph.keys() or not finished<=graph.keys() or
+            not all(map(_minutes,costs.values()))):
+        raise ValueError('缺少有效成本或未知任务')
+    next_ = collections.defaultdict(list)
+    for i,deps in graph.items():
+        for k in deps:
+            if k not in graph:
+                raise ValueError('未知前件')
+            next_[k].append(i)
+    minutes, visiting = {}, set()
+    def longest(i):
+        if i in visiting:
+            raise ValueError('依赖环')
+        if i not in minutes:
+            visiting.add(i)
+            minutes[i] = costs[i] + max((longest(k) for k in next_[i]),default=0)
+            visiting.remove(i)
+        return minutes[i]
+    for i in graph:
+        longest(i)
+    return {i:v for i,v in minutes.items() if i not in finished}
+
+
+
 def capacity_profile(linux_cores=8, linux_ram=64, linux_disk=1000, mac_slots=1, windows_slots=2):
     """离线假设，CPU 物理核、内存和盘 GB、时间分钟。绝不作为派发许可。"""
     return dict(linux_cores=linux_cores, linux_ram=linux_ram, linux_disk=linux_disk,
@@ -446,17 +623,45 @@ def capacity_profile(linux_cores=8, linux_ram=64, linux_disk=1000, mac_slots=1, 
                 mac_slots=mac_slots, mac=[10,16,256], mac_reserve=[4,8,100], mac_guest=[4,8,100],
                 windows_slots=windows_slots, local_slots=4, model_limit=5,
                 depth=2, cold=.25, retry=.03, rework=.08, queue_red=.03, write_unit=40,
-                observations=[], image='candidate-v1', modules={})
+                observations=[], image='candidate-v1', modules={},
+                routing=dict(windows_current=2,windows_history=[],ceiling=8,cost_minutes={},
+                             dynamic=True,quality=None),
+                timing=dict(cycle_red=.35, cycle_green=.65, cycle_guard=1, cycle_carry=1,
+                            cycle_deferred=.5, speed_accept=.5, speed_reject=.5,
+                            speed_mutant=1, speed_restore=1, candidate=180, main_fast=.25, main_mismatch=.01, external=12))
 
 
 def capacity_replay(root, profile, seed=1):
-    """R15.4 全树离散事件演练。冻结后的 X42 已在主干。只比较假设，不产生检查或授权。"""
+    """R15.6 全树离散事件演练。冻结后的 X42 已在主干。只比较假设，不产生检查或授权。"""
     from pathlib import Path
     from statistics import median
     import math
     p = profile
-    if not isinstance(p, dict) or set(p) != set(capacity_profile()):
+    defaults = capacity_profile()
+    if isinstance(p,dict) and set(p) == set(defaults)-{'timing','routing'}:
+        p = dict(p,timing=defaults['timing'],routing=defaults['routing'])
+    if not isinstance(p, dict) or set(p) != set(defaults):
         raise ValueError('完整容量与时间参数缺失或未知')
+    routing = p['routing']
+    if type(routing) is not dict or routing.keys()!=defaults['routing'].keys():
+        raise ValueError('调度字段缺失或未知')
+    width_win = windows_width(routing['windows_current'],routing['windows_history'])
+    ceiling_w = routing['ceiling']
+    if type(ceiling_w) is not int or not 1<=ceiling_w<=8:
+        raise ValueError('写手上限无效')
+    rates = routing['quality']
+    if rates is not None:
+        if type(rates) is not dict or set(rates)!={'baseline','actual','hard'}:
+            raise ValueError('质量收据不全')
+        trial = quality_ceiling(ceiling_w,**rates)
+        if not trial:
+            raise ValueError('质量不足，禁止派发')
+    timing = p['timing']
+    if not isinstance(timing, dict) or timing.keys()!=defaults['timing'].keys():
+        raise ValueError('计时项缺失或未知')
+    for k,x in timing.items():
+        if type(x) not in (int,float) or not math.isfinite(x) or not (0<=x<=1 if k=='main_mismatch' else x>0):
+            raise ValueError(k)
     def integer(x, minimum=1):
         if type(x) is not int or x < minimum:
             raise ValueError('容量须为有界整数')
@@ -472,8 +677,12 @@ def capacity_replay(root, profile, seed=1):
     spec = [integer(p[k]) for k in ('linux_cores', 'linux_ram', 'linux_disk')]
     linux = min(integer(p['linux_slots']), *((a-b)//c for a,b,c in zip(spec,p['reserve'],p['guest'])))
     local = min(integer(p['local_slots']), integer(p['model_limit'])*4//5)
+    if rates is not None and trial < ceiling_w:
+        ceiling_w = min(ceiling_w,3,local-1)-1
+        if ceiling_w < 1:
+            raise ValueError('降档后无空位，暂停派发')
     slots = dict(local=integer(local,2), linux=integer(linux), macos=integer(p['mac_slots']),
-                 windows=integer(p['windows_slots'],2))
+                 windows=integer(p['windows_slots'],width_win))
     if any(a<b+c for a,b,c in zip(p['mac'],p['mac_reserve'],p['mac_guest'])):
         raise ValueError('单台 Mac 连一个干净客体也放不下')
     if slots['macos'] > 3 or integer(p['depth'],0)>6 or not isinstance(p['modules'],dict):
@@ -487,25 +696,29 @@ def capacity_replay(root, profile, seed=1):
     # 同一硬件及工件版本、同一池、工种、缓存桶的观测。使用占槽到确认清理的时长，排队由模型生成。
     base = dict(red=3, green=7, challenge=4, mutants=12, quick=1.8, tools=1,
                 linux=7, windows=7.35, macos=2.9, windows_selected=4, macos_selected=2)
+    base.update((k,v) for k,v in timing.items() if k.startswith(('cycle_','speed_')))
     shape = dict(linux=spec, macos=p['mac'], macos_extra='hosted-arm64', windows='hosted-x64')
     observed, seen = collections.defaultdict(list), set()
     if type(p['observations']) is not list or not isinstance(p['image'],str) or not p['image'].strip():
         raise ValueError('镜像或实测缺失')
     for row in p['observations']:
-        if not isinstance(row,dict) or set(row) != {'pool','machine','image','job','cache','receipt','minutes','phase'}:
+        if not isinstance(row,dict) or set(row) != ({'pool','machine','image','job','cache','receipt','minutes','phase'}
+                | ({'width'} if row.get('job')=='windows' else set())):
             raise ValueError('采样字段')
         pool, job, bucket, minutes, receipt = (row[k] for k in ('pool','job','cache','minutes','receipt'))
         want = job.split('_')[0] if isinstance(job,str) else ''
         allowed = ('macos','macos_extra') if want=='macos' else (('windows',) if want=='windows' else ('linux',))
         if (not isinstance(receipt,str) or not receipt.strip() or receipt in seen or pool not in allowed
                 or row['machine']!=shape[pool] or row['image']!=p['image'] or not isinstance(job,str)
-                or job not in base or row['phase'] not in (('pr','queue') if want in
+                or job not in base or row['phase'] not in (('pr','queue','main') if want in
                     ('quick','tools','linux','macos','windows') else ('try',))
                 or bucket not in ('cold','warm') or type(minutes) not in (int,float)
                 or not math.isfinite(minutes) or minutes<=0):
             raise ValueError('采样身份、耗时或缓存条件错误')
-        observed[pool,job,bucket,row['phase']].append(minutes)
         seen.add(receipt)
+        if job=='windows' and integer(row['width'],2)!=width_win:
+            continue
+        observed[pool,job,bucket,row['phase']].append(minutes)
     data = Path(root)/'docs/proposals/p15'
     def load_file(f):
         return json.loads((data/f).read_text(encoding='utf-8'))
@@ -515,8 +728,8 @@ def capacity_replay(root, profile, seed=1):
         raise ValueError('需完整冻结树')
     w = World(cards, outer)
     C, D = w.C, w.D
-    manifest = module(str(Path(HERE)/'check_how.py')).execution_manifest(Path(root), changed=[], labels=[],
-                                                                   phase='pr', merged=set(C))
+    how = module(str(Path(HERE)/'check_how.py'))
+    manifest = how.execution_manifest(Path(root),changed=[],labels=[],phase='pr',merged=set(C))
     if set(C)!=set(manifest) or loops(D):
         raise ValueError('清单或先后顺序无效')
     group = {}
@@ -545,16 +758,71 @@ def capacity_replay(root, profile, seed=1):
     counts, busy, used, peaks, waits = (collections.Counter() for _ in range(5))
     Q, events, pending, serial = [], [], [], itertools.count()
     latency=collections.defaultdict(list)
-    trace = {'P1-X42':dict(start=0, proof=0, open=0, end=0, depth=0)}
+    milestones, heads = {}, collections.deque()
+    checked, main_busy = collections.Counter(fast=0,full=0), set()
+    planned = sum(len(m['cycles']) for m in manifest.values())
+    cycles = collections.Counter(planned=planned,
+                                 speed_steps=sum(len(g.get('speed',())) for m in manifest.values() for g in m['cycles']),
+                                 plan=len(manifest['P1-X42']['cycles']))
+    trace = {'P1-X42':dict(start=0, proof=0, open=0, end=0, depth=0,
+                           cycles=cycles['plan'], cycles_replayed=0)}
     main, proof, held, unsent = set(trace), set(trace), set(), set(C)-set(trace)
     hours, task, train = {}, {}, []
     t = new = max_train = 0
     stage = lambda i: C[i]['stage']
-    cap = lambda: min(local-1,3 if new<10 else 6 if new<30 else 8)
+    def cap():
+        return speed_capacity(local,p['model_limit'],new,batch0='P15-G01' not in main,ceiling=ceiling_w)['writers']
+    overrides = routing['cost_minutes']
+    if (type(overrides) is not dict or overrides.keys()-C.keys() or not all(map(_minutes,overrides.values()))
+            or type(routing['dynamic']) is not bool):
+        raise ValueError('关键路径成本须逐卡提供有效分钟')
+    graph = {i:set(D[i])|extra.get(i,set()) for i in C}
+    prior = T.reach(graph)
+    focus = {x:prior[x]|{x} for x in gates}
+    focus['P15-X09'] |= focus['P15-X13']  # 2A 和 2B 可以重叠
+    vertical = prior['P15-R24'] | {'P15-X26','P15-R24','P15-X32','P15-X33','P15-X34'}
+    def cost(i):
+        m = manifest[i]
+        effort = p['write_unit']*dict(S=1,M=2,L=3)[C[i]['size']]
+        checks = 18*m['reviews'] + 2*base['mutants']*int(m['mutants']) + timing['external']
+        steps = len(m['cycles'])*(timing['cycle_red']+timing['cycle_green']+2)
+        speed = len(m['speed'])*sum(v for k,v in timing.items() if k.startswith('speed_'))
+        return overrides.get(i,effort+checks+steps+speed+REAL.get(i,0))
+    expected = {i:cost(i) for i in C}
+    weights = {}
+    rank_version = None
+    rank_updates = 0
+    samples = collections.defaultdict(list)
+    def priority():
+        nonlocal weights, rank_version, rank_updates
+        if not routing['dynamic']:
+            return lambda i:(i not in {'P15-D01','P15-X26'},-w.tail[i],i)
+        stage_goal = next((x for x in gates if x not in main),None)
+        version = (len(main)//10,stage_goal,new//10)
+        if version != rank_version:
+            # 同类已完卡从开始到取证的中位数按十卡更新。仅参加排序，不改变占槽成本。
+            means = {k:median(v) for k,v in samples.items() if len(v)>=5}
+            estimates = {i:overrides.get(i,means.get((C[i]['size'],manifest[i]['mutants']),v))
+                         for i,v in expected.items()}
+            weights=remaining_minutes(graph,estimates,main)
+            rank_version=version
+            rank_updates+=1
+        urgent = focus.get(stage_goal,set())
+        if 'P15-R24' not in main:
+            urgent = urgent | vertical
+        waiting = {w.waits_for_body(i,main) for i in held}
+        return lambda i:(i not in waiting, i not in {'P15-D01','P15-X26'}, i not in urgent, -weights[i], i)
+
     def service(i,job,pool):
         attempt = task[i]['round']
+        if job.startswith('speed_'):
+            attempt = (attempt,task[i]['control'])
+        if job.startswith('cycle_'):
+            attempt = (attempt, task[i]['step'])
+        if task[i]['state']=='main':
+            attempt = (attempt, 'main')
         bucket = 'cold' if rnd(i,job,attempt,'cold')<p['cold'] else 'warm'
-        samples = observed.get((pool,job,bucket,task[i]['state'] if task[i]['state'] in ('pr','queue') else 'try'),[])
+        samples = observed.get((pool,job,bucket,task[i]['state'] if task[i]['state'] in ('pr','queue','main') else 'try'),[])
         counts[bucket]+=1
         counts['observed' if len(samples)>=5 else 'assumed']+=1
         length = median(samples) if len(samples)>=5 else base[job]*(1.6 if bucket=='cold' else 1)+1
@@ -576,6 +844,14 @@ def capacity_replay(root, profile, seed=1):
             raise ValueError(i+' 早合')
         main.add(i)
         trace[i]['end']=t
+        if i not in gates and i!='P1-X58' and not trace[i].get('cycles_replayed'):
+            samples[C[i]['size'],manifest[i]['mutants']].append(trace[i]['proof']-trace[i]['start'])
+        # 逐个合入点核主干。队列前无已测候选可比，或树不符，必须全跑。
+        kind = 'fast' if task[i]['state']=='queue' and rnd(i,'main')>=timing['main_mismatch'] else 'full'
+        trace[i]['main_check']=kind
+        task[i]['state']='main'
+        heads.append(i)
+        checked[kind]+=1
         new+=stage(i)=='1'
         # 情景假设每个合入另有一份同模块、唯一身份的独立搬迁实作或演练，含深度为零的卡。
         g=group[i]
@@ -594,6 +870,14 @@ def capacity_replay(root, profile, seed=1):
         job=task[i]
         if job['groups']:
             batch=job['groups'].popleft()
+            if isinstance(batch,str):
+                job['control']=batch
+                batch=job['groups'].popleft()
+            if isinstance(batch,int):
+                job['step']=batch
+                batch=job['groups'].popleft()
+            if batch[0]=='external':
+                trace[i]['technical']=t
             job['left']=len(batch)
             for name in batch:
                 pending.append((t,i,name))
@@ -603,6 +887,7 @@ def capacity_replay(root, profile, seed=1):
             job['state']='waiting'
             return
         if state=='pr':
+            trace[i]['external']=t
             if 'P1-X54' in main:
                 Q.append(i)
                 job['state']='queue'
@@ -611,19 +896,64 @@ def capacity_replay(root, profile, seed=1):
                 merge(i)
             return
         if state=='gate':
-            hours[gates[i]]=round(t/60,3)
+            # 用可精确表示的小时刻度向上报告，避免 1039.926－943.926 比 96 小。
+            hours[gates[i]]=math.ceil(t/60*65536)/65536
             return write(i)
         proof.add(i)
         trace[i]['proof']=t
         held.add(i)
+    def cycle_groups(i,m):
+        row = trace[i]
+        if 'cycles' in row:
+            row['cycles_replayed']+=row['cycles']
+        else:
+            row.update(cycles=len(m['cycles']),cycles_replayed=0)
+        # 仅按本次候选已到位的提供者计真实交接。到期外环的全量实跑仍由 PR、队列和批门负责。
+        included = task[i]['included'] if task[i]['round']==1 else set()
+        missing = {o['name'] for o in m['outer'] if o['card']==i and o['lane']=='ci'
+                   and set(o['by'])-main-included-{i}}
+        guards = set(m['guards']) | {k for k,v in m['tdd'].items() if v=='pass-then-break'}
+        deferred = missing | {k for k,v in m['tdd'].items() if v=='batch-special'}
+        row['deferred']=len(deferred)
+        guards-=deferred
+        row.setdefault('rounds',[]).append(dict(deferred=sorted(deferred),guards=sorted(guards),work=[]))
+        if guards:
+            yield ['cycle_guard']
+        for g in m['cycles']:
+            yield g['step']
+            cycles['rounds']+=1
+            names=set(g['target'])
+            pending=names & deferred
+            checks=bool(names-deferred-guards or g.get('speed'))
+            if not names:
+                if not g['evidence']:
+                    raise ValueError(i+' 缺承接证据')
+                if not row['cycles_replayed']:
+                    cycles['carry']+=1
+            if checks:
+                yield ['cycle_red']
+            yield ['implementation' if g['step']==1 else 'cycle_work']
+            if pending:
+                cycles['deferred']+=1
+                yield ['cycle_deferred']
+            if not names:
+                yield ['cycle_carry']
+            if names & guards:
+                cycles['guard']+=1
+                yield ['cycle_guard']
+            if checks:
+                yield ['cycle_green']
     def write(i,move=False):
         job,m=task[i],manifest[i]
         job['round']+=1
         job['state']='pilot' if i=='P1-X58' and job['round']==1 else 'write'
-        names=[['test'],['red'],['implementation'],['green']]
+        job['step']=0
+        names=[['test'],['red'],*cycle_groups(i,m),['green']]
         if m['mutants']:
             names+=[['mutants']]
         names+=[['review']*m['reviews']+(['mutants'] if m['mutants'] else []),['challenge']]
+        for control in m['speed']:
+            names += [control['id'],['speed_accept'],['speed_reject'],['speed_mutant'],['speed_restore']]
         if move:
             counts['reproof']+=1
             names[0]=['move']
@@ -635,40 +965,61 @@ def capacity_replay(root, profile, seed=1):
         trace[i]['open']=t
         trace[i]['queue']=0
         task[i]['state']='pr'
-        platforms=manifest[i]['platforms']
+        platforms=how.prefix_platforms(manifest[i],main)
+        if 'P1-X54' not in main:
+            platforms=dict.fromkeys(platforms,'full')
+        trace[i]['pr_platforms']=platforms
         remote=[]
         for pool in ('macos','windows'):
-            level='full' if 'P1-X54' not in main else platforms[pool]
+            level=platforms[pool]
             if level!='none':
                 remote.append(pool if level=='full' else pool+'_selected')
-        begin(i,[['quick','tools'],['linux'],remote+['external']])
+        begin(i,[['quick','tools'],['linux']]+([remote] if remote else [])+[['external']])
+    def full_tree(i,m):
+        return (sum(service(i,j,'linux') for j in ('quick','tools','linux'))
+                + max(service(i,'windows','windows'), service(i,'macos',m)))
     def dispatch():
         nonlocal train,max_train
         free={k:n-used[k] for k,n in slots.items()}
-        if Q and not train:
-            width=min(len(Q),3,free['linux'],free['macos'],free['windows']//2)
+        while heads:
+            i=heads[0]
+            need={}
+            length=timing['main_fast']
+            if trace[i]['main_check']=='full':
+                need=dict(linux=1,macos=1,windows=width_win)
+                if any(free[k]<n for k,n in need.items()):
+                    break
+                for k,n in need.items():
+                    free[k]-=n
+                need['mac_local']=int(not used['mac_local'])
+                length=full_tree(i,'macos' if need['mac_local'] else 'macos_extra')
+            heads.popleft()
+            main_busy.add(i)
+            launch(length,'main',i,need)
+        if Q and not (train or heads or main_busy):
+            width=min(len(Q),3,free['linux'],free['macos'],free['windows']//width_win)
             if width:
                 train,Q[:width]=Q[:width],[]
                 max_train=max(max_train,width)
                 lengths=[]
                 owner=not used['mac_local']
                 for idx,i in enumerate(train):
+                    trace[i].update(queued=t,main_before=milestones.get('main_ready',0))
                     latency['queue'].append(t-task[i]['ready'])
                     waits['queue']+=t-task[i]['ready']
                     trace[i]['queue']+=t-task[i]['ready']
                     task[i]['round']+=1
                     m='macos_extra' if idx or not owner else 'macos'
-                    lengths.append(sum(service(i,j,'linux') for j in ('quick','tools','linux'))
-                                   +max(service(i,'windows','windows'), service(i,'macos',m)))
+                    lengths.append(full_tree(i,m))
                     counts['queue_tree']+=1
-                launch(max(lengths),'queue','',dict(linux=width,macos=width,windows=2*width,mac_local=int(owner)))
+                launch(max(lengths),'queue','',dict(linux=width,macos=width,windows=width_win*width,mac_local=int(owner)))
             # 容量不足时先排空已有作业，再接新请求，避免整趟永远预留不到完整一棵树。
         for item in sorted(pending,key=lambda x:x[2]!='review'):
             since,i,name=item
             if name in base:
                 pool=name.split('_')[0] if name.startswith(('macos','windows')) else 'linux'
-                req=2 if name=='windows' else 1
-                if (Q and not train) or used[pool]+req>slots[pool]:
+                req=width_win if name=='windows' else 1
+                if heads or (Q and not train) or used[pool]+req>slots[pool]:
                     continue
                 image='macos_extra' if pool=='macos' and used['mac_local'] else pool
                 length=service(i,name,image)
@@ -676,19 +1027,34 @@ def capacity_replay(root, profile, seed=1):
                 if image=='macos':
                     need['mac_local']=1
             elif name in ('external','accept','probe'):
-                length={'external':12,'probe':60,'accept':180}[name]
+                length={'external':timing['external'],'probe':60,'accept':180}[name]
                 if name=='accept':
-                    length+=60*{'3':48,'A':72,'B':96}.get(gates[i],0)
+                    gate=gates[i]
+                    if gate=='3':
+                        milestones.update(label_start=t,label_ready=t+48*60)
+                    if gate=='A':
+                        # 同一正式包，候选就绪后的两道门共享一条连续台架时钟。
+                        start=t+timing['candidate']
+                        milestones.update(candidate_start=t,soak_start=start,A=start+72*60,B=start+168*60)
+                    if gate in ('A','B'):
+                        length+=max(0,milestones[gate]-t)
                 need={}
             else:
                 role='review' if name=='review' else 'writer'
-                if used['local']>=local or used[role]>=(3 if role=='review' else cap()):
+                if used['local']>=(local if 'P15-G01' in main else min(4,local)) or used[role]>=(3 if role=='review' else cap()):
                     continue
                 amount=p['write_unit']*dict(S=1,M=2,L=3)[C[i]['size']]*(.6+rnd(i,'work'))
-                length=dict(test=.2*amount,implementation=.8*amount+REAL.get(i,0),review=18,move=5)[name]
-                if task[i]['round']>1 and name=='implementation':
-                    length*=.5 if task[i].get('conflict') else .25
+                if name in ('implementation','cycle_work'):
+                    length=(.8*amount+REAL.get(i,0))/trace[i]['cycles']
+                    if task[i]['round']>1:
+                        length*=.5 if task[i].get('conflict') else .25
+                else:
+                    length=dict(test=.2*amount,review=18,move=5)[name]
                 need={'local':1,role:1}
+            if name=='implementation' or name.startswith('cycle_'):
+                trace[i]['rounds'][-1]['work'].append([task[i]['step'],name,t,t+length])
+            if name.startswith('speed_'):
+                trace[i]['rounds'][-1].setdefault('controls',[]).append([task[i]['control'],name,t,t+length])
             latency[name].append(t-since)
             waits[name]+=t-since
             counts[name]+=1
@@ -697,7 +1063,7 @@ def capacity_replay(root, profile, seed=1):
     def unlocked(i):
         return not D[i]-main and not extra.get(i,set())-main and not w.waits_for_body(i,main)
     def active(i):
-        return task[i]['state'] not in ('waiting','gate','pr') and i not in held
+        return task[i]['state'] not in ('waiting','gate','pr','queue') and i not in held
     def chain(i):
         predecessors=D[i]-main
         under=set(predecessors)
@@ -734,7 +1100,18 @@ def capacity_replay(root, profile, seed=1):
         if avail<=0:
             return
         occupied=set().union(*(OWNISH(C[i]) for i in current))
-        for i in sorted(unsent,key=lambda i:(i not in {'P15-D01','P15-X26'},-w.tail[i],i)):
+        rank=priority()
+        def candidates():
+            ordered=sorted(unsent,key=rank)
+            for _,peers in itertools.groupby(ordered,lambda k:rank(k)[:-2]):
+                later=[]
+                for k in peers:
+                    if OWNISH(C[k]) & occupied:
+                        later.append(k)
+                    else:
+                        yield k
+                yield from later
+        for i in candidates():
             if i!=x and not pilot<=proof and (task.get(x,{}).get('state')!='waiting' or i not in pilot):
                 continue
             if i in zero and len((task.keys()-main)-{x} | ({x} if x in current else set()))>=3:
@@ -743,6 +1120,8 @@ def capacity_replay(root, profile, seed=1):
                 continue
             miss=D[i]-main
             if miss and (i in gates or i in zero or i in w.gate):
+                continue
+            if i in gates and (heads or main_busy):
                 continue
             if i=='P15-G01' and not zero<=main:
                 continue
@@ -756,11 +1135,11 @@ def capacity_replay(root, profile, seed=1):
             if under-w.gate-proof:
                 continue
             paths=OWNISH(C[i])
-            if stack>min(depth[group[k]] for k in under|{i}) or paths&occupied or any(paths&OWNISH(C[j]) for j in under):
+            if stack>min(depth[group[k]] for k in under|{i}) or any(paths&OWNISH(C[j]) for j in under):
                 continue
             unsent.remove(i)
-            trace[i]=dict(start=t,depth=stack)
-            task[i]=dict(round=0,rebase=bool(miss))
+            trace[i]=dict(start=t,depth=stack,queued_others=len(Q)+len(train))
+            task[i]=dict(round=0,rebase=bool(miss),included=(under & proof)-w.gate)
             if i in gates:
                 task[i]['state']='gate'
                 begin(i,[['accept']])
@@ -770,8 +1149,11 @@ def capacity_replay(root, profile, seed=1):
             avail-=1
             if not avail:
                 break
-    while len(main)<len(C):
-        plan()
+    changed=True
+    while len(main)<len(C) or heads or main_busy:
+        if changed:
+            plan()
+        changed=False
         dispatch()
         if not events:
             raise ValueError(f'容量或依赖阻塞，已完成 {len(main)}，未合 {sorted(task.keys()-main)[:8]}')
@@ -782,8 +1164,15 @@ def capacity_replay(root, profile, seed=1):
             if kind=='done':
                 task[i]['left']-=1
                 if not task[i]['left']:
+                    changed |= not task[i]['groups']
                     step(i)
+            elif kind=='main':
+                changed=True
+                main_busy.remove(i)
+                trace[i]['main_checked']=t
+                milestones['main_ready']=t
             else:
+                changed=True
                 for j in train:
                     task[j]['ready']=t
                 for index,j in enumerate(train):
@@ -808,7 +1197,10 @@ def capacity_replay(root, profile, seed=1):
                         break
                     merge(j)
                 train=[]
-    return dict(forecast_only=True, seed=seed, slots=slots, cards_per_day=round((len(main)-1)*1440/t,3),
+    milestones['label_release']=max(milestones['label_ready'],trace['P15-X17']['end'])
+    t=max(t,milestones['label_release'])
+    return dict(forecast_only=True, seed=seed, windows_width=width_win, writer_limit=ceiling_w,
+                rank_updates=rank_updates, milestones=milestones, cycles=dict(cycles), main_checks=dict(checked), slots=slots, cards_per_day=round((len(main)-1)*1440/t,3),
                 wait_minutes={k:dict(n=len(v),median=median(v),p95=sorted(v)[math.ceil(len(v)*.95)-1],
                                      maximum=max(v)) for k,v in latency.items()},
                 peaks=dict(peaks), gate_hours=hours, hours=round(t/60,3),

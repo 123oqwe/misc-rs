@@ -26,7 +26,7 @@ CARDS += json.loads((HERE / 'batch0-cards.json').read_bytes())['tasks']
 BY = {c['id']: c for c in CARDS}
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
-LOCK = set(re.findall(r'^name = "([^"]+)"', open(S + 'Cargo.lock', encoding='utf-8').read(), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
+LOCK = set(re.findall(r'^name = "([^"]+)"', (ROOT/'Cargo.lock').read_text(encoding='utf-8'), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
 DOC = {f.stem: f.read_text(encoding='utf-8') for f in (HERE / 'design').glob('*.md')}
 for name in ('04-testing', '06-workflow'):
     DOC[name] = (HERE / (name + '.md')).read_text(encoding='utf-8')
@@ -123,6 +123,74 @@ def _check_cross(cards, rows, stages):
 def _fingerprint(value):
     import hashlib
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+# 交件约束和开工图分开。速度证明只引用已经存在的祖先。
+FORMAL = {'P1-X46': ['P1-X56', 'P1-X47'], 'P1-X51': ['P1-X56'], 'P1-X54': ['P15-D01'],
+          'P15-D27': ['P1-X54'], 'P15-E01': ['P1-X54']}
+
+
+def speed_plan(cards, partial):
+    """基于已审卡片编译补充义务。首片缺的跨片依赖由 eight-slices 继续阻断。"""
+    rows = {i:c['speed'] for i,c in cards.items() if 'speed' in c}
+    pin = 'ff510c0da6d4657dfc7d0a7ed88e8062c096d7fff04e5b8620aadb85b3e06cee' if partial else 'b8181cdd77d76831c7c6c0b22b7ebd3e016de1822711a38c6eead484e415ee7f'
+    if _fingerprint(rows) != pin:
+        raise ValueError('提速判据、责任人或步骤变化须独立复审')
+    graph = T.deps(list(cards.values()))
+    ancestors = T.reach({i:set(deps).union(FORMAL.get(i, ())) for i,deps in graph.items()})
+    ids = set()
+    def text_fields(item, keys, other=()):
+        if (not isinstance(item, dict) or set(item) != set(keys).union(other) or
+                any(type(item[k]) is not str or not item[k].strip() for k in keys)):
+            raise ValueError('提速义务或步骤缺字段')
+    for i, jobs in rows.items():
+        if not isinstance(jobs, list) or not jobs:
+            raise ValueError('空提速清单 '+i)
+        for job in jobs:
+            text_fields(job, ('id','accept','reject','evidence','mutant'), ('requires','steps'))
+            identity = (i,job['id'])
+            needs = job['requires']
+            if (identity in ids or not re.fullmatch(r'S0[1-8]', job['id']) or
+                    job['accept']==job['reject'] or not isinstance(needs,list) or
+                    len(needs)!=len(set(needs)) or not isinstance(job['steps'],list) or not job['steps']):
+                raise ValueError('提速判据冲突 '+i)
+            if not partial and not set(needs) <= ancestors[i]:
+                raise ValueError('提速步骤引入未登记依赖 '+i)
+            ids.add(identity)
+            seen = set()
+            for step in job['steps']:
+                text_fields(step, ('red','green','regress'), ('n',))
+                n = step['n']
+                if (type(n) is not int or n in seen or not 1 <= n <= len(cards[i]['how']['steps'])
+                        or step['red']==step['green']):
+                    raise ValueError('步骤错配 '+i)
+                seen.add(n)
+    return rows
+
+
+def speed_evidence(card, tree, records):
+    """只核对已验真、同树同卡的补充索引，不替代原始回执和其他门。"""
+    if (card not in BY or len(BY)!=606 or not isinstance(records,list) or
+            type(tree) is not str or not re.fullmatch('[a-f0-9]{40}',tree)):
+        return False
+    jobs = speed_plan(BY, False).get(card, [])
+    if not jobs:
+        return False
+    expected = {(j['id'],n,k) for j in jobs for n,k in
+                [(0,'accept'),(0,'reject'),(0,'mutant'),(0,'restore')] +
+                [(s['n'],k) for s in j['steps'] for k in ('red','green','regress')]}
+    used = set()
+    for r in records:
+        if (type(r) is not dict or set(r)!={'card','tree','id','n','kind','receipt'} or
+                r['card']!=card or r['tree']!=tree or type(r['n']) is not int or
+                any(type(r[k]) is not str or not r[k].strip() for k in ('id','kind','receipt'))):
+            return False
+        item = r['id'],r['n'],r['kind']
+        if item not in expected or r['receipt'] in used:
+            return False
+        expected.remove(item)
+        used.add(r['receipt'])
+    return not expected
 
 
 def _freeze(cards, outer, partial):
@@ -313,6 +381,29 @@ def _known(values, field):
     return set(values)
 
 
+def prefix_platforms(row,main):
+    if row['reasons']:
+        return dict.fromkeys(('linux','windows','macos'),'full')
+    i = row['id']
+    systems = set(row['os'])
+    for v in row['cases']:
+        systems.update(v.get('os') or [])
+    for run in row['runs']:
+        host = run.split('@')[1].split('-')[0]
+        systems.add('linux' if host=='ubuntu' else host)
+    if any(f.endswith('.rs') and ('/tests/' in f or f in row['tests']) for f in row['files']):
+        systems.add('windows')
+    for o in row['outer']:
+        if o['lane']=='ci' and not ({o['card'],*o['by']}-main-{i}):
+            systems.update(set(o['targets'])-{'macos'})
+            if 'macos' in o['on']:
+                systems.add('macos')
+    for job in row['bridges']:
+        if not ({job['owner'],*job['providers']}-main-{i}):
+            systems.update(job['systems'])
+    return dict(linux='full',**{p:'selected' if p in systems else 'none' for p in ('windows','macos')})
+
+
 def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None):
     """只读逐卡需求。changed 是所有增删、改名前后路径。merged 是候选前主干卡号集。
     None 代表未知；[] 表示确知为空。规划缺输入只出阻断投影。永不证明已运行或授权。
@@ -349,6 +440,7 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
     registry_file = prop / 'blocks.json'
     outer = [] if partial and not registry_file.exists() else read(registry_file)['outer']
     _freeze(cards, outer, partial)
+    speed = speed_plan(cards, partial)
     registry = {o['name']: o for o in outer}
     if (not partial and len(registry) != 702) or len(outer) != len(registry):
         raise ValueError('外环登记数量或重名')
@@ -392,8 +484,7 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
                 raise ValueError('渐进选择分组缺失或重复')
     known = not partial and merged is not None
     baseline_bridges = [j for j in bridges if known and {j['owner'], *j['providers']} <= base]
-    formal = {'P1-X46': ['P1-X56', 'P1-X47'], 'P1-X51': ['P1-X56'], 'P1-X54': ['P15-D01'],
-              'P15-D27': ['P1-X54'], 'P15-E01': ['P1-X54']}
+    formal = FORMAL
     result = {}
     for i, c in sorted(cards.items()):
         how, cases, local = c['how'], c['cases'], names[i]
@@ -508,10 +599,15 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
         due_ids = rules['roster']({'P15-X24': 'A', 'P15-X25': 'B'}.get(i, c['stage'])) if gate else {}
         stage = {'P15-X24':'A', 'P15-X25':'B'}.get(i,c['stage'])
         cumulative = stages[:stages.index(stage)+1] if gate else ()
+        additions = speed.get(i, [])
+        cycles = _cycles(c,tdd,guards)
+        for g in cycles:
+            g['speed'] = [dict(id=j['id'],**s) for j in additions for s in j['steps'] if s['n']==g['step']]
         result[i] = dict(
+            speed=additions,
             judge_controls=(['positive-control','targeted-negative','restore-and-replay']
                             if c.get('kind') == 'tests' and not runs else []),
-            contract=c['contract'], interfaces=how['use'], cycles=_cycles(c,tdd,guards),
+            contract=c['contract'], interfaces=how['use'], cycles=cycles,
             selection_jobs=[j for j in pg if i == j['owner'] or i in j['providers']],
             gate_selection=[j for j in pg if j['first_due'] in cumulative],
             bridges=linked, bridge_due=active, bridge_waiting=pending,

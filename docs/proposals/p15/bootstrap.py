@@ -1520,8 +1520,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = '242076ba8d3657684ea10fa601a9f1f59b6f27c6b7409784df6ec8d87180d072'
-REVIEW_REST = 'b6607fa22bc9977ea400ae95524b39e65227f3e2fce0890e666f7868e418ea05'
+REVIEW_ONE = '46fb01e6be3db4065d00323f7f3cd354605695301e4501cb4dab83618c1f590e'
+REVIEW_REST = 'c4941f79738cfdfc54a1bfe490498b1bb9f7e95bb588b8629c21baee4bb42348'
 
 
 def reviewed_digest(paths):
@@ -1630,6 +1630,9 @@ def main():
         import runpy
         compiler = runpy.run_path(str(D / 'check_how.py'))
         manifest = compiler['execution_manifest'](Path.cwd())
+        say('R15.6 整卡与内环增补', {j['id'] for v in manifest.values() for j in v['speed']} !=
+            {f'S0{n}' for n in range(1,9)} or [k for k,v in manifest.items() if
+            sum(len(j['steps']) for j in v['speed']) != sum(len(g['speed']) for g in v['cycles'])])
         say('R15.5 作业与逐组义务', [k for k,v in manifest.items() if
             not v['contract']['reject'] or len(v['cycles']) != len(v['steps'])])
         if args.check != 'one':
