@@ -332,10 +332,7 @@ mod testkit_impl {
             if !quiet {
                 log_cut(&key);
             }
-            return Some(
-                error
-                    .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "power cut")),
-            );
+            return Some(error.unwrap_or_else(|| std::io::Error::other("power cut")));
         }
         None
     }
@@ -391,7 +388,7 @@ mod testkit_impl {
         std::env::var_os("OA_CLOCK").map(PathBuf::from)
     }
 
-    fn read_u64(path: &PathBuf) -> Option<u64> {
+    fn read_u64(path: &std::path::Path) -> Option<u64> {
         std::fs::read_to_string(path)
             .ok()
             .and_then(|text| text.trim().parse::<u64>().ok())
@@ -411,7 +408,7 @@ mod testkit_impl {
         }
     }
 
-    fn write_next(clock_file: &PathBuf) {
+    fn write_next(clock_file: &std::path::Path) {
         let set = deadlines().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(first) = set.iter().next() {
             let next = PathBuf::from(format!("{}.next", clock_file.display()));
@@ -441,7 +438,7 @@ mod testkit_impl {
                 return;
             }
             let remaining = until_ms - now;
-            let slice = remaining.min(60_000).max(1);
+            let slice = remaining.clamp(1, 60_000);
             tokio::time::sleep(Duration::from_millis(slice)).await;
         }
     }
@@ -505,67 +502,25 @@ pub use testkit_impl::{
 #[macro_export]
 macro_rules! seam {
     ($name:ident : $log:literal, fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@sync $name $log, fn($($arg),*) -> $ret);
+        $crate::seam!(@one $name $log [$($arg),*] -> $ret);
     };
     ($name:ident : fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@sync $name stringify!($name), fn($($arg),*) -> $ret);
+        $crate::seam!(@one $name stringify!($name) [$($arg),*] -> $ret);
     };
     ($name:ident : $log:literal, async fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@async $name $log, fn($($arg),*) -> $ret);
+        $crate::seam!(@async $name $log [$($arg),*] -> $ret);
     };
     ($name:ident : async fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@async $name stringify!($name), fn($($arg),*) -> $ret);
+        $crate::seam!(@async $name stringify!($name) [$($arg),*] -> $ret);
     };
-    (@sync $name:ident $log:expr, fn($($arg:ty),*) -> $ret:ty) => {
+    (@async $name:ident $log:expr [$($arg:ty),*] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
-                ::std::option::Option<
-                    ::std::sync::Arc<dyn Fn($($arg),*) -> $ret + Send + Sync>,
-                >,
-            > {
-                static SLOT: ::std::sync::Mutex<
-                    ::std::option::Option<
-                        ::std::sync::Arc<dyn Fn($($arg),*) -> $ret + Send + Sync>,
-                    >,
-                > = ::std::sync::Mutex::new(::std::option::Option::None);
-                &SLOT
-            }
             #[allow(dead_code)]
-            pub fn set<F>(&self, f: F)
-            where
-                F: Fn($($arg),*) -> $ret + Send + Sync + 'static,
-            {
-                $crate::seam::require_nextest();
-                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
-                    ::std::option::Option::Some(::std::sync::Arc::new(f));
-            }
-            #[allow(dead_code)]
-            pub fn clear(&self) {
-                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
-                    ::std::option::Option::None;
-            }
-            #[allow(dead_code)]
-            pub fn call(&self, $($arg:$arg),*) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f($($arg),*))
-            }
-        }
-    };
-    (@async $name:ident $log:expr, fn($($arg:ty),*) -> $ret:ty) => {
-        #[cfg(feature = "testkit")]
-        #[allow(non_camel_case_types)]
-        pub struct $name;
-        #[cfg(feature = "testkit")]
-        impl $name {
-            pub const LOG_NAME: &'static str = $log;
             pub fn set<F>(&self, _f: F)
             where
                 F: Fn($($arg),*) -> ::std::pin::Pin<
@@ -578,6 +533,307 @@ macro_rules! seam {
             }
             #[allow(dead_code)]
             pub fn clear(&self) {}
+        }
+    };
+    (@one $name:ident $log:expr [] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn() -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn() -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn() -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f())
+            }
+        }
+    };
+    (@one $name:ident $log:expr [$a0:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn($a0) -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn($a0) -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0) -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self, a0: $a0) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f(a0))
+            }
+        }
+    };
+    (@one $name:ident $log:expr [$a0:ty, $a1:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn($a0, $a1) -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn($a0, $a1) -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1) -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self, a0: $a0, a1: $a1) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f(a0, a1))
+            }
+        }
+    };
+    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2) -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f(a0, a1, a2))
+            }
+        }
+    };
+    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty, $a3:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2, $a3) -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f(a0, a1, a2, a3))
+            }
+        }
+    };
+    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2, $a3, $a4) -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f(a0, a1, a2, a3, a4))
+            }
+        }
+    };
+    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty, $a5:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            fn slot() -> &'static ::std::sync::Mutex<
+                ::std::option::Option<
+                    ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> $ret + Send + Sync>,
+                >,
+            > {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<
+                        ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> $ret + Send + Sync>,
+                    >,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2, $a3, $a4, $a5) -> $ret + Send + Sync + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4, a5: $a5) -> ::std::option::Option<$ret> {
+                let f = Self::slot()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                f.map(|f| f(a0, a1, a2, a3, a4, a5))
+            }
         }
     };
 }
@@ -726,7 +982,7 @@ pub async fn wait_until(clock: &dyn crate::Clock, until_ms: u64) {
                 break;
             }
             let remaining = until_ms - now;
-            let slice = remaining.min(60_000).max(1);
+            let slice = remaining.clamp(1, 60_000);
             tokio::time::sleep(std::time::Duration::from_millis(slice)).await;
         }
     }
