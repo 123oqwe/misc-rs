@@ -945,14 +945,22 @@ def scope_errors(root, P, cards):
             if not isinstance(s, dict):
                 continue
             sid = s.get("id")
-            if not any(sid in (c.get("scenes") or []) for c in cards.values()):
+            covering = [c for c in cards.values() if sid in (c.get("scenes") or [])]
+            if not covering:
                 errors.append(f"scene {sid} has no card")
+            else:
+                order = ["0", "1", "2A", "2B", "3", "4", "5"]
+                b = str(s.get("batch", ""))
+                if b in order and not any(str(c.get("stage")) in order and order.index(str(c.get("stage"))) <= order.index(b) for c in covering):
+                    errors.append(f"scene {sid}: only later-batch cards cover it")
             for k in ("fixture", "expect", "evidence", "cases"):
                 v = s.get(k)
                 if v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, list) and not v):
                     errors.append(f"scene {sid}: {k} is empty")
             for ref in s.get("cases") or []:
-                if ref not in all_cases:
+                if not isinstance(ref, str):
+                    errors.append(f"scene {sid}: malformed case reference")
+                elif ref not in all_cases:
                     errors.append(f"scene {sid}: no case {ref}")
     faults = challenge_errors(root, cards)
     return errors + faults
