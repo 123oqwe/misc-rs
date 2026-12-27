@@ -59,6 +59,10 @@ def cards_at(root, rev):
         for t in data.get("tasks", []) if isinstance(data, dict) else []:
             if isinstance(t, dict) and isinstance(t.get("id"), str): out[t["id"]] = t
     return out
+def _clean(line):
+    line = re.sub(r'r(#*)".*?"\1', '""', line)
+    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+    return re.sub(r"'(?:\\.|[^'\\])'", "''", line)
 def _fn_blocks(lines):
     blocks, n = {}, 0
     while n < len(lines):
@@ -68,8 +72,9 @@ def _fn_blocks(lines):
             continue
         j, depth, saw = n, 0, False
         while j < len(lines):
-            depth += lines[j].count("{") - lines[j].count("}")
-            saw = saw or "{" in lines[j]
+            c = _clean(lines[j])
+            depth += c.count("{") - c.count("}")
+            saw = saw or "{" in c
             if saw and depth <= 0:
                 break
             j += 1
@@ -78,6 +83,22 @@ def _fn_blocks(lines):
         blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
         n = end + 1
     return blocks
+def _assert_stmts(lines):
+    out, i = [], 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if "assert" in s and not s.startswith("//"):
+            start, buf = i, [s]
+            c = _clean(lines[i])
+            bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            while bal > 0 and i + 1 < len(lines):
+                i += 1
+                buf.append(lines[i].strip())
+                c = _clean(lines[i])
+                bal += sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            out.append((start, re.sub(r"\s+", " ", " ".join(buf))))
+        i += 1
+    return out
 def pure_addition(before, after):
     return _subseq(before.splitlines(), after.splitlines()) is None
 def _subseq(old, new):
@@ -90,43 +111,68 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False):
     issues = []
     if not before:
         return issues
     if not after:
         return ["old test file removed"]
     bl, al = before.splitlines(), after.splitlines()
+    if pythonish:
+        for name in {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)} - \
+                {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}:
+            issues.append(f"test function {name} removed")
+        miss = _subseq(bl, al)
+        if miss is not None:
+            issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
+        return issues
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
+    ranges = []
     for name, segs in ob.items():
         if name in allow_funcs:
             continue
         if name not in nb:
             issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
             continue
-        for start, lines, tested in segs:
-            if tested and not nb[name][0][2]:
-                issues.append(f"line {start + 1}: test attribute removed from {name}")
-            miss = _subseq(lines, nb[name][0][1])
-            if miss is not None:
-                issues.append(f"line {start + miss + 1}: test line changed or removed: {lines[miss].strip()}")
+        for i, (start, lines, tested) in enumerate(segs):
+            if i >= len(nb[name]):
+                issues.append(f"line {start + 1}: test function {name} removed")
                 break
+            nstart, nlines, ntested = nb[name][i]
+            if tested and not ntested:
+                issues.append(f"line {start + 1}: test attribute removed from {name}")
+            ranges.append((start, start + len(lines), name))
+    old_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in bl)
+    new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
+    if new_attrs < old_attrs:
+        issues.append("test attribute removed")
+    new_stmts = collections.Counter(s for _, s in _assert_stmts(al))
+    need = collections.Counter()
+    for start, s in _assert_stmts(bl):
+        fn = next((name for a, b, name in ranges if a <= start < b), None)
+        if fn in allow_funcs:
+            continue
+        need[s] += 1
+        if new_stmts[s] < need[s]:
+            issues.append(f"line {start + 1}: assertion changed or removed: {s}")
     bm = collections.Counter(l.strip() for l in bl if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
     am = collections.Counter(l.strip() for l in al if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
     for s, cnt in bm.items():
         if am[s] < cnt:
             issues.append(f"mod line removed: {s}")
-    if not allow_ignore and sum(l.strip().startswith(("#[ignore", "#![ignore")) for l in al) > \
-            sum(l.strip().startswith(("#[ignore", "#![ignore")) for l in bl):
-        issues.append("added #[ignore]")
-    for pat in ("#[cfg(", "#![cfg(", "#[cfg_attr("):
-        if sum(l.strip().startswith(pat) for l in al) > sum(l.strip().startswith(pat) for l in bl):
-            issues.append(f"test condition added: {pat}")
-    bset = {l.strip() for l in bl}
-    for n, line in enumerate(al, 1):
+    old_fn_names, bset = set(ob), {l.strip() for l in bl}
+    for n, line in enumerate(al):
         s = line.strip()
-        if s not in bset and re.search(r"\bif\s+false\b", s):
-            issues.append(f"line {n}: disabled branch added: {s}")
+        if not s or s in bset:
+            continue
+        if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
+            issues.append(f"line {n + 1}: added #[ignore]")
+        elif s.startswith(("#![cfg(", "#[cfg_attr(")) or s.startswith("#[cfg("):
+            nxt = next((FN_RE.match(al[k]).group(1) for k in range(n, min(len(al), n + 6)) if FN_RE.match(al[k])), None)
+            if s.startswith("#![") or nxt in old_fn_names:
+                issues.append(f"line {n + 1}: test condition added: {s}")
+        if re.search(r"\bif\s+false\b", s):
+            issues.append(f"line {n + 1}: disabled branch added: {s}")
     return issues
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
@@ -169,12 +215,18 @@ def _gh(repo, pr, suffix):
 def check_labels(root, head):
     errors, valid, seen = [], set(), set()
     pr, evpath = os.environ.get("OA_PR"), os.environ.get("GITHUB_EVENT_PATH")
-    if not pr and evpath and os.path.isfile(evpath):
+    event_labels = None
+    if evpath and os.path.isfile(evpath):
         try:
-            pr = str(json.load(open(evpath, encoding="utf-8"))["pull_request"]["number"])
+            data = json.load(open(evpath, encoding="utf-8"))["pull_request"]
+            pr = pr or str(data["number"])
+            event_labels = [l.get("name") for l in data.get("labels") or [] if isinstance(l, dict)]
         except (OSError, ValueError, KeyError, TypeError):
-            pr = None
+            pass
     if not pr:
+        return errors, valid, seen
+    if not os.environ.get("OA_PR") and event_labels is not None and \
+            not any(name in SPECIAL_LABELS for name in event_labels):
         return errors, valid, seen
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     owner = repo.split("/", 1)[0]
@@ -182,6 +234,7 @@ def check_labels(root, head):
     commit_ts = int(gout(root, "log", "-1", "--format=%ct", head).strip())
     timeline, comments = _gh(repo, pr, "timeline"), _gh(repo, pr, "comments")
     if not isinstance(timeline, list):
+        errors.append("cannot read PR labels: gh api failed")
         return errors, valid, seen
     if not isinstance(comments, list):
         comments = []
@@ -317,7 +370,8 @@ def main() -> int:
             if TEST_RE.match(p) and in_base and "test-change-ok" not in valid:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
                 for issue in growth_issues(bt, at, replaces_for(card, p),
-                                           p == "crates/agent-std/tests/provider_live.rs"):
+                                           p == "crates/agent-std/tests/provider_live.rs",
+                                           p.endswith((".py", ".sh"))):
                     errors.append(f"{p}: {issue}")
             if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
                 bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")

@@ -54,13 +54,21 @@ def check_proof(card, proof):
     entries = proof["cases"]
     bad_idx = set((card.get("contract") or {}).get("bad_samples") or [])
     bad_names = {cases[i - 1].get("name") for i in bad_idx if isinstance(i, int) and 1 <= i <= len(cases)}
+    red_text = str((card.get("how") or {}).get("red", ""))
+    case_names = {c.get("name") for c in cases}
+    required = {m for m in re.findall(r"`([a-z][a-z0-9_]*)`", red_text.split("先看它红的是", 1)[1])
+                if m in case_names} if "先看它红的是" in red_text else set()
+    strict_skel = "骨架卡不要求先红" not in red_text
     skel_red = False
     for c in cases:
         name, e = c.get("name"), entries.get(c.get("name"))
         if kind == "docs" or (kind == "gate" and name not in bad_names):
             continue
         if skeleton and kind != "gate" and not c.get("run") and c.get("expect") != "pass":
-            if isinstance(e, dict) and e.get("status") == "failed" and e.get("assertion"):
+            red = isinstance(e, dict) and e.get("status") == "failed" and e.get("assertion")
+            if name in required and not red:
+                errs.append(f"{name}: named skeleton behaviour must fail on an assertion first")
+            if red:
                 skel_red = True
             continue
         if c.get("expect") == "pass":
@@ -84,8 +92,10 @@ def check_proof(card, proof):
             errs.append(f"{name}: first round must fail on an assertion, got {e.get('status')}")
         elif not e.get("assertion"):
             errs.append(f"{name}: compile failure or no assertion failure is not red")
-    if skeleton and kind != "gate" and not skel_red:
-        errs.append("skeleton needs at least one named behaviour red; others passed on the first round")
+    if skeleton and kind != "gate" and (required and any(f"{n}: named skeleton" in e for n in required for e in errs) or
+                                        (strict_skel and not required and not skel_red)):
+        if not required or strict_skel:
+            errs.append("skeleton needs at least one named behaviour red; others passed on the first round")
     return errs
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查先红后绿的两次提交")
@@ -114,8 +124,10 @@ def main() -> int:
             return 0
         base, head = a.base, a.head
         p15 = tid.startswith("P15-")
+        mb = gout(root, "merge-base", base, head).strip() if p15 else base
+        rev_base = mb if p15 else base
         rev_flag = ["--no-merges"] if p15 else []
-        commits = gout(root, "rev-list", "--reverse", *rev_flag, f"{base}..{head}").split()
+        commits = gout(root, "rev-list", "--reverse", *rev_flag, f"{rev_base}..{head}").split()
         changes = [gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
                         "--no-renames", c).splitlines() for c in commits]
         bad = []
@@ -135,10 +147,6 @@ def main() -> int:
                 print(f"{tid}: {b}")
             print(f"{tid}: {len(commits)} 个提交，问题 {len(bad)} 处")
             return 1 if bad else 0
-        mb = gout(root, "merge-base", base, head).strip()
-        commits = gout(root, "rev-list", "--reverse", "--no-merges", f"{mb}..{head}").split()
-        changes = [gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
-                        "--no-renames", c).splitlines() for c in commits]
         allowed, fixtures = p15_paths(card)
         raw_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
         for c in card.get("cases") or []:
@@ -158,7 +166,11 @@ def main() -> int:
                 for p in first:
                     if not first_ok(p, allowed, fixtures):
                         bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
-            if card.get("kind") not in ("tests", "docs") and len(commits) < 2:
+            kind = card.get("kind")
+            single_ok = kind in ("tests", "docs") or (kind == "outer" and
+                        all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
+                            for files in changes for p in files))
+            if not single_ok and len(commits) < 2:
                 bad.append(f"只有 {len(commits)} 个提交，至少要两个（先红后绿）")
         def content(rev, p):
             try:
@@ -166,15 +178,18 @@ def main() -> int:
             except (RuntimeError, ValueError):
                 return ""
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
-            prev = commits[idx - 2] if idx > 1 else mb
+            prev = c + "^"
             for p in files:
                 if not (test_like(p) or p in raw_tests):
+                    if idx > 1 and first_ok(p, allowed, fixtures) and content(prev, p) != content(c, p):
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
                     continue
                 if p in base_files and "test-change-ok" in labels:
                     continue
                 allow = replaces_for(card, p)
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
-                                           p == "crates/agent-std/tests/provider_live.rs"):
+                                           p == "crates/agent-std/tests/provider_live.rs",
+                                           p.endswith((".py", ".sh"))):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
         if a.proof is not None:
             proof_path = pathlib.Path(a.proof)
