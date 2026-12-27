@@ -1547,18 +1547,10 @@ class Plan:
                 kinds.append("owns")
             if test_set and not same:
                 kinds.append("tests")
-            old_own = bool(self.owners.get(p, []))
-            p15_own_ids = p15_owners.get(p, [])
-            test_claim = bool(set(self.testers.get(p, [])) | set(p15_testers.get(p, [])))
-            if self.frozen_by(p) and not test_claim:
-                if old_own:
-                    kinds.append("冻结")
-                elif p15_own_ids:
-                    trunk = any(str(p15.get(i, {}).get("stage")) == "0" for i in p15_own_ids)
-                    if not (trunk or not (self.root / p).exists()):
-                        kinds.append("冻结")
-                else:
-                    kinds.append("冻结")
+            old_claim = bool(set(self.owners.get(p, [])) | set(self.testers.get(p, [])))
+            p15_claim = bool(set(p15_owners.get(p, [])) | set(p15_testers.get(p, [])))
+            if self.frozen_by(p) and (old_claim or not p15_claim):
+                kinds.append("冻结")
             if not kinds and (fixture_hit(p) or any(rx.fullmatch(p) for rx in p15_skeleton_files)):
                 kinds.append("冻结")
             if not kinds:
