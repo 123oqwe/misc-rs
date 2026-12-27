@@ -1,6 +1,6 @@
 # 在这个仓库里干活的规矩（给编程 agent）
 
-OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一次只做一张任务卡。流程全文在 `docs/05-runbook.md`。
+OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一次只做一张任务卡。1.5 起的流程唯一正文在 `docs/proposals/p15/06-workflow.md`（短版《06》），识别 `P15-` 与 `P1-` 全号；以《06》为准。下面一期旧流程说明只作历史参考；第 4–8、12–15 条按 1.5 执行边界执行，其余硬规矩和“不许做的事”仍然有效，不复制会漂移的规则。阶段验收提示只留 `docs/prompts/accept.md`。
 
 骨架卡（`P0-G01` 到 `P0-G06`、`P2-G01`、`P3-G01`）不走跑道，由强模型照 `docs/05-runbook.md` 第 8 节做：下面第 4–8 条、第 11–14 条，和第 9 条里“不在 `Cargo.toml` 里声明 `[[test]]`”那半句，对骨架卡不适用：骨架卡可以改冻结文件，自己提交、推送、开 PR，行数不设上限；在哪台机器上做、本机跑哪些检查照第 8 节。卡住了同样不猜、不绕过去，照第 15 条开草稿 PR。主干卡（`trunk: true`）不走跑道、`owns` 通常为空但可以改冻结文件，第 4、5 条对它们不适用，照 `docs/05-runbook.md` 第 7 节做。其余照旧。本期批零 9 张工程卡及 4 张试验卡照 docs/proposals/p15/06-workflow.md 和对应权威卡。X44 的 75 对仅纯改名。四道起步，产品批八道，编译测试只在 CI。
 
@@ -14,8 +14,8 @@ OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一
 3. 类型名、函数名、报错原文、键名照卡和代码抄，不另起名字。卡、spec、代码对不上：以代码的签名和类型为准，并照下面“卡住了”停下上报，不自己挑一边。spec 里引用的归卡文件（某张卡 `owns` 里的文件）的代码块是骨架时的桩，和你手上的源文件不一样时以源文件为准，这不算对不上。
 
 ## 只改哪些文件
-4. 红这一步只新建或修改卡的 `tests` 里的文件；绿和修 PR 只改卡的 `owns` 里的文件。别的文件一个字都不许动。`owns` 文件桩里公开的名字、公开字段、函数签名不改；可以加私有的字段、函数、类型。
-5. 冻结的文件（`docs/tasks/frozen.json`）不许动：`Cargo.toml`、`Cargo.lock`、各包的 `lib.rs`、`mod.rs`、`register()`、`deps.allow`、CI 配置、`tests/data/` 下的数据、`docs/` 下的文档都在里面。不加依赖。
+4. 红这一步只新建或修改卡的 `tests` 里的文件；绿和修 PR 只改卡的 `owns` 里的文件。别的文件一个字都不许动。1.5 卡按《06》和权威卡：测试提交可改本卡 `tests` 和授权 `edits` 里的共享测试（只增不改），实现提交只改 `owns`、`edits`、`fixtures` 等实现文件，不再改任何测试文件；`replaces` 点名的旧测试照权威卡换。`owns` 文件桩里公开的名字、公开字段、函数签名不改；可以加私有的字段、函数、类型。
+5. 冻结的文件（`docs/tasks/frozen.json`）不许动：`Cargo.toml`、`Cargo.lock`、各包的 `lib.rs`、`mod.rs`、`register()`、`deps.allow`、CI 配置、`tests/data/` 下的数据、`docs/` 下的文档都在里面；1.5 卡明列在 `owns`、`tests`、`edits`、`fixtures` 里的路径照《06》和权威卡可改。不加依赖。
 6. 两次提交由外面的脚本做：先提交只含测试的一次（`[<id>] test: <标题>`），再提交实现（`[<id>] impl: <标题>`）。你不碰 git：不 `git commit`、不 `git push`、不开 PR。测试提交之后不许再改测试。集成卡（id 里是 `-X`）只写测试，一次提交。
 
 ## 交之前自己跑的命令
