@@ -6,9 +6,11 @@
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 TOOLS = pathlib.Path(__file__).resolve().parent.parent
@@ -404,6 +406,35 @@ class ChecksTest(unittest.TestCase):
                 self.assertIn(path + ":1:", r.stdout, path)
             self.assertNotIn("docs/proposals/p15/r.md:", r.stdout)
             self.assertNotIn("docs/tasks/p15-2a-ok.json:", r.stdout)
+
+    def test_cubic_review_needs_a_verdict_line(self):
+        """cubic-review 只看开头那句结论：引用和页脚里的字不算没审成，没有结论的不算审过。"""
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        head = "          def find_review():\n"
+        code = textwrap.dedent(head + ci.split(head, 1)[1].split("\n          deadline = ", 1)[0])
+        quote = "\n<details>\nP2: the job failed to run once the usage limit is reached\n</details>\n"
+        foot = "\n<sub>You've manually re-run cubic several times. To preserve your usage limits, wait.</sub>"
+        cases = [
+            ("**1 issue found** across 47 files" + quote + foot, True),
+            ("**No issues found** across 1 file" + foot, True),
+            ("**All reported issues were addressed** across 47 files", True),
+            ("**1 existing issue remains and 2 new issues found** across 3 files", True),
+            ("cubic couldn't run this review: monthly usage limit reached", False),
+            ("Unable to review, although 3 issues found before", False),
+            ("Review started", False),
+            (quote + foot, False),
+            ("", False),
+        ]
+        for body, real in cases:
+            with self.subTest(body=body[:60]):
+                review = {"user": {"login": "cubic-dev-ai[bot]"}, "commit_id": "now", "body": body}
+                env = {"re": re, "pr": "7", "head": "now", "BOT": "cubic-dev-ai[bot]", "api": lambda path: [review]}
+                exec(code, env)
+                self.assertEqual(env["find_review"]() is review, real)
+                review["commit_id"] = "before"
+                self.assertIsNone(env["find_review"](), "别的提交上的审查不算")
+                review.update(commit_id="now", user={"login": "someone"})
+                self.assertIsNone(env["find_review"](), "别人写的不算")
 
     def test_elision_still_checks_specs(self):
         with tempfile.TemporaryDirectory() as tmp:

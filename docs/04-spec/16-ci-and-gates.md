@@ -1216,9 +1216,9 @@ jobs:
               rev = None
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
                   u = (r.get("user") or {}).get("login")
-                  body = (r.get("body") or "")
-                  low = body.lower()
-                  if u == BOT and r.get("commit_id") == head and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
+                  # 只看开头那句结论，必须有结论。引用的意见和页脚也会写到 usage limits、failed to run，不能当成没审成。
+                  low = re.split(r"<details|<sub", r.get("body") or "", maxsplit=1)[0].lower()
+                  if u == BOT and r.get("commit_id") == head and re.search(r"\bissues? (found|were addressed)\b", low) and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
                       rev = r
               return rev
 

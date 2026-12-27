@@ -125,7 +125,7 @@ def _fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-# 交件约束和开工图分开。速度证明只引用已经存在的祖先。
+# 以前登记“可以先写、PR 要等另一张”的次序。现在前置没合不动笔（ADR-0025 第 8 条），正式次序就是 after，这里有意留空。
 FORMAL = {}
 
 def speed_plan(cards, partial):
