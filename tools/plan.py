@@ -414,6 +414,8 @@ def p15_how_errors(P, cards, deps):
                 return True
             if pat.endswith("*") and any(o.startswith(pat[:-1]) for o in pool):
                 return True
+            if any(ch in pat for ch in "*?") and any(fnmatch.fnmatchcase(o, pat) for o in pool):
+                return True
             return any(any(ch in g for ch in "*?") and fnmatch.fnmatchcase(pat, g) for g in pool)
         for x in how.get("write") or []:
             if not isinstance(x, dict) or "file" not in x:
@@ -1429,7 +1431,7 @@ class Plan:
         self.cards = {t["id"]: t for _, t in sorted(cards, key=lambda c: c[1]["id"])}
         self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | set(self.batch0)
         self.p15_all = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
-        if self.has_batch0 and self.p15_all:
+        if self.has_batch0:
             self.p15_all.update(self.batch0)
         self.globs = [(glob_re(e["glob"]), e["by"]) for e in self.frozen]
         self.creates = [(glob_re(g), i) for i, t in self.cards.items() for g in t.get("creates", [])]
@@ -1454,7 +1456,7 @@ class Plan:
         old_phase = {i: t.get("phase") for i, t in self.cards.items()}
         self.p15_cards = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
         self.p15_all = dict(self.p15_cards)
-        if self.has_batch0 and self.p15_cards:
+        if self.has_batch0:
             self.p15_all.update(self.batch0)
         self.p15_deps = {}
         self.p15_behind = {}
@@ -1525,7 +1527,9 @@ class Plan:
             if len(ids) > 1:
                 err(f"tests 重名：{p} 出现在 {', '.join(ids)}")
         self.files = repo_files(self.root)
-        p15_fixtures = {p for c in p15.values() for p in (c.get("fixtures") or [])}
+        p15_fixtures = {p for c in p15.values()
+                        for p in (c.get("fixtures") if isinstance(c.get("fixtures"), list) else [])
+                        if isinstance(p, str)}
         def fixture_hit(path):
             return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
         p15_tests = set(p15_testers)
@@ -1544,10 +1548,12 @@ class Plan:
             if test_set and not same:
                 kinds.append("tests")
             old_claim = bool(set(self.owners.get(p, [])) | set(self.testers.get(p, [])))
-            p15_claim = bool(set(p15_owners.get(p, [])) | set(p15_testers.get(p, [])))
-            if self.frozen_by(p) and (old_claim or not p15_claim):
+            p15_claim_ids = set(p15_owners.get(p, [])) | set(p15_testers.get(p, []))
+            trunk_claim = any(str(p15.get(i, {}).get("stage")) == "0" for i in p15_claim_ids)
+            new_claim = bool(p15_claim_ids) and not (self.root / p).exists()
+            if self.frozen_by(p) and (old_claim or not (trunk_claim or new_claim)):
                 kinds.append("冻结")
-            if not kinds and any(rx.fullmatch(p) for rx in p15_skeleton_files):
+            if not kinds and (fixture_hit(p) or any(rx.fullmatch(p) for rx in p15_skeleton_files)):
                 kinds.append("冻结")
             if not kinds:
                 err(f"没人管：{p}")
@@ -1933,7 +1939,7 @@ def cmd_next(P, a):
 
 
 def cmd_card(P, a):
-    if a.id in getattr(P, "p15_cards", {}):
+    if a.id in getattr(P, "p15_all", {}):
         text, miss = render_p15_card(P, a.id)
         sys.stdout.write(text)
         return 1 if miss else 0
