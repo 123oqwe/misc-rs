@@ -1,7 +1,7 @@
 {
   "card": "P1-X45",
   "base": "36e044df3c6b7296a0473c11a12f925327ffb350",
-  "head": "8b47536904a45efa8120f4ceeae492512d678600",
+  "head": "d3be5f06cd61ea32d16458560e1a95c2e4ebd0f7",
   "patches": [
     {
       "id": "p_testkit_off_in_release",
