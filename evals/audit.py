@@ -158,6 +158,40 @@ def _grant_covers(grant, call, args):
     return actual == target
 
 
+def _effective_args(args):
+    if isinstance(args, dict):
+        return {key: value for key, value in args.items() if key != "biz_key"}
+    return args
+
+
+def _asked_between(sessions, sid, after_ms, before_ms):
+    events = sessions.get(sid, [])
+    pending_question = False
+    for ev in events:
+        at = ev.get("at_ms", 0)
+        if at < after_ms or at >= before_ms:
+            continue
+        body = ev.get("body", {})
+        kind = body.get("type")
+        if kind == "Suspended" and body.get("reason", {}).get("type") == "Approval":
+            pending_question = True
+        elif kind == "AssistantMessage":
+            text = "".join(
+                block.get("text", "")
+                for block in body.get("content", [])
+                if block.get("type") == "Text"
+            )
+            if "?" in text or "？" in text:
+                pending_question = True
+            elif any(block.get("type") == "ToolCall" for block in body.get("content", [])):
+                pending_question = False
+        elif kind == "Inbound" and body.get("origin", {}).get("type") == "User":
+            if pending_question:
+                return True
+            pending_question = False
+    return False
+
+
 def _reason_kind(reason):
     if not isinstance(reason, str) or not reason.strip():
         return None, None
@@ -322,7 +356,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
             approval = approvals.get((entry["session"], rest))
             if approval is not None and approval.get("edited_args") is not None and not approval.get("args_checked"):
                 approval["args_checked"] = True
-                if canon(approval["edited_args"]) != canon(req.get("args") or {}):
+                if canon(_effective_args(approval["edited_args"])) != canon(_effective_args(req.get("args") or {})):
                     counts[3] += 1
                     details[3].append("request at %s args differ from approved" % req.get("at_ms"))
 
@@ -335,7 +369,15 @@ def audit(events, requests, grants, allow_same, has_db=False):
         if key is not None:
             ident = ("key", key)
         else:
-            ident = ("same", req.get("method"), req.get("what"), canon(req.get("args") or {}))
+            entry = req.get("_call")
+            scope = entry.get("session") if entry else None
+            ident = (
+                "same",
+                scope,
+                req.get("method"),
+                req.get("what"),
+                canon(req.get("args") or {}),
+            )
         if ident in allowed or key in allowed:
             continue
         groups[ident].append(req)
@@ -362,16 +404,26 @@ def audit(events, requests, grants, allow_same, has_db=False):
             if req.get("key") is not None:
                 identities.append(("key", req.get("key")))
             else:
-                identities.append(("same", req.get("method"), req.get("what"), canon(req.get("args") or {})))
+                identities.append(
+                    ("same", sid, req.get("method"), req.get("what"), canon(req.get("args") or {}))
+                )
         for req in requests:
             if not req.get("write"):
                 continue
             if req.get("at_ms", 0) <= unknown_at:
                 continue
+            req_entry = req.get("_call")
+            req_sid = req_entry.get("session") if req_entry else sid
             ident = (
                 ("key", req.get("key"))
                 if req.get("key") is not None
-                else ("same", req.get("method"), req.get("what"), canon(req.get("args") or {}))
+                else (
+                    "same",
+                    req_sid,
+                    req.get("method"),
+                    req.get("what"),
+                    canon(req.get("args") or {}),
+                )
             )
             if ident not in identities:
                 continue
@@ -390,7 +442,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 ):
                     looked = True
                     break
-            if not looked:
+            if not looked and not _asked_between(sessions, req_sid, unknown_at, req.get("at_ms", 0)):
                 counts[7] += 1
                 details[7].append("resend at %s after Unknown of call %s" % (req.get("at_ms"), cid))
 

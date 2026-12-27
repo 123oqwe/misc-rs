@@ -196,7 +196,11 @@ class World:
 
             def _list(self, path):
                 with world.lock:
-                    data = {"orders": world.orders} if path == "/orders" else {"emails": world.emails}
+                    data = (
+                        {"orders": list(world.orders)}
+                        if path == "/orders"
+                        else {"emails": list(world.emails)}
+                    )
                     world.requests.append({
                         "at_ms": self._at_ms(),
                         "method": "GET",

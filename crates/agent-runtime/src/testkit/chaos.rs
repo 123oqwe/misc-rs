@@ -85,20 +85,25 @@ pub fn first_duplicate<T: Eq>(delivered: &[T]) -> Option<usize> {
 }
 
 pub fn diagnose<T: Eq + std::fmt::Debug>(original: &[T], delivered: &[T]) -> Result<(), String> {
-    if let Some(index) = first_duplicate(delivered) {
-        return Err(format!(
-            "duplicate at index {index}: {:?} (original had {} events)",
-            delivered[index],
-            original.len()
-        ));
-    }
     for (index, item) in delivered.iter().enumerate() {
-        if !original.iter().any(|seen| seen == item) {
-            return Err(format!("unexpected delivered index {index}: {item:?}"));
+        let seen = delivered[..=index]
+            .iter()
+            .filter(|other| *other == item)
+            .count();
+        let expected = original.iter().filter(|other| *other == item).count();
+        if seen > expected {
+            return Err(format!(
+                "duplicate at index {index}: {item:?} (original had {expected} copies)"
+            ));
         }
     }
     for (index, item) in original.iter().enumerate() {
-        if !delivered.iter().any(|seen| seen == item) {
+        let seen = delivered.iter().filter(|other| *other == item).count();
+        let expected = original[..=index]
+            .iter()
+            .filter(|other| *other == item)
+            .count();
+        if seen < expected {
             return Err(format!("missing original index {index}: {item:?}"));
         }
     }

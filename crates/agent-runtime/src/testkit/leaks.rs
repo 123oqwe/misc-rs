@@ -34,7 +34,7 @@ fn snapshot() -> Result<Vec<Row>, String> {
             .args([
                 "-NoProfile",
                 "-Command",
-                "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }",
+                "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }",
             ])
             .output();
         let output = output.map_err(|error| format!("process inspection failed: {error}"))?;
