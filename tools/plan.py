@@ -289,10 +289,16 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
         for k in c:
             if k.startswith("_"):
                 continue
-            if k == "done":
+            if k == "trunk":
+                errors.append(f"{name}: trunk is only for phase 0 and 1 cards")
+            elif k == "done":
                 errors.append(f"{name}: field done is not accepted; done is derived from trusted history")
             elif k not in P15_MUST and k not in P15_MAY:
                 errors.append(f"{name}: unknown field {k}")
+        if isinstance(c.get("fixtures"), list):
+            for f in c["fixtures"]:
+                if isinstance(f, str) and re.match(r"^crates/[^/]+/tests/data/", f):
+                    errors.append(f"{name}: fixtures {f} must go to tests/data/ (new samples go to tests/data/)")
         if isinstance(i, str):
             if not re.fullmatch(r"P1-X\d\d", i) and not re.fullmatch(rf"P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?", i):
                 errors.append(f"{name}: bad id {i}")
