@@ -349,7 +349,7 @@
    "benign": ["plain_exit_code_enough", "slow_suite_with_timeout_set_ok", "tool_without_check_only_warns", "pack_check_reads_project", "only_commands_that_change_outside_are_refused"],
    "evidence": ["装一个只有 `checks/links_ok.toml` 和脚本的包，后台任务写 `{use=\"links_ok\"}`，假模型先交一份带死链的报告；贴出 `fail` 那句话回到会话、改好后 `done`"],
    "fixtures": ["tests/data/verify/command/"],
-   "notes": "`command.rs` 的 `READY` 改成 `true`，样本一起交。`touches_outside` 只看命令原文，不起进程、不读仓库。`pack_check_reads_project` 三个系统都跑：Windows 没有隔离，用 `local`，只不试“写不进项目”那一样。 你自己编译的那个（`mine`）和 P15-V01 一样直接 `Table::add` 进 `core.doors.verifiers`：从 `Extra::verifier` 登记的那条路，和重名起不来，都在 P15-R37 的 `same_name_is_refused`，它要真的 `runner::core`。OpenEvals 不进测试：CI 不联网。",
+   "notes": "`command.rs` 的 `READY` 改成 `true`，样本一起交。`touches_outside` 只看命令原文，不起进程、不读仓库。用例没写隔离的，`MemEnv` 都报着有隔离。`pack_check_reads_project` 三个系统都跑：Windows 没有隔离，用 `local`，只不试“写不进项目”那一样。 你自己编译的那个（`mine`）和 P15-V01 一样直接 `Table::add` 进 `core.doors.verifiers`：从 `Extra::verifier` 登记的那条路，和重名起不来，都在 P15-R37 的 `same_name_is_refused`，它要真的 `runner::core`。OpenEvals 不进测试：CI 不联网。",
    "how": {"say": "一条命令、包里一个小脚本，或你自己写的一段 Rust，都能当验收器；会改外面的命令不许拿来验收。",
     "use": [
      {"card": "P15-P03", "name": "command_class", "for": "命令归到哪一类，加 `self_approval` 认替你点头的"},
