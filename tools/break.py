@@ -376,19 +376,43 @@ def _targeted_cmd(tree, cmd, cases):
 
 
 def _patch_files(patch_text):
-    files = re.findall(r"(?m)^\+\+\+ b/(\S+)", patch_text)
-    files += [m for m in re.findall(r"(?m)^--- a/(\S+)", patch_text) if m not in files]
-    files += re.findall(r"(?m)^rename (?:from|to) (\S+)", patch_text)
-    hunks = []
-    cur = None
+    files = []
+    changed = set()
+    old = cur = None
+    new_line = 0
     for line in patch_text.splitlines():
+        m = re.match(r"^--- a/(\S+)", line)
+        if m:
+            old = m.group(1)
+            continue
         m = re.match(r"^\+\+\+ b/(\S+)", line)
         if m:
             cur = m.group(1)
-        m2 = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
-        if m2:
-            hunks.append((cur, int(m2.group(3)), int(m2.group(4) or 1)))
-    return files, hunks
+            if cur not in files:
+                files.append(cur)
+            continue
+        if line == "+++ /dev/null" and old:
+            cur = old
+            if cur not in files:
+                files.append(cur)
+            continue
+        if line.startswith("rename from ") or line.startswith("rename to "):
+            name = line.split(" ", 2)[2].strip()
+            if name not in files:
+                files.append(name)
+            continue
+        m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+        if m:
+            new_line = int(m.group(1))
+            continue
+        if cur is None:
+            continue
+        if line.startswith("+"):
+            changed.add((cur, new_line))
+            new_line += 1
+        elif line.startswith(" "):
+            new_line += 1
+    return files, changed
 
 
 def _trusted(repo, rev, path, required=False):
@@ -464,13 +488,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             rc, out, timed = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline"] = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
                                      "commit": head_sha, "command_exit": rc}
-            seen_patches = {}
             def replay(pid, patch_path, cases, assertion):
-                if patch_path and patch_path in seen_patches:
-                    prev = seen_patches[patch_path]
-                    rec = dict(prev, id=pid)
-                    outcomes["results"].append(rec)
-                    return
                 patch_text = _show(repo, check_sha, patch_path or "")
                 rec = {"id": pid, "commit": head_sha, "command": cmd, "patch_applied": False,
                        "compiled": False, "exit": None, "command_exit": None, "status": "patch_failed",
@@ -478,7 +496,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 if patch_text is None:
                     outcomes["results"].append(rec)
                     return
-                files, hunks = _patch_files(patch_text)
+                files, changed_lines = _patch_files(patch_text)
                 if not files or any(_is_test_file(f) for f in files):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
                     outcomes["results"].append(rec)
@@ -488,7 +506,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     rec["message"] = "补丁没改清单里写的文件"
                     outcomes["results"].append(rec)
                     return
-                if declared.get("line") and not any(f == declared.get("file") and start <= declared["line"] < start + max(n, 1) for f, start, n in hunks):
+                if declared.get("file") and declared.get("line") and (declared["file"], declared["line"]) not in changed_lines:
                     rec["message"] = "补丁没改清单里写的行"
                     outcomes["results"].append(rec)
                     return
@@ -518,8 +536,6 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 else:
                     rec["status"] = "compile_error"
                 outcomes["results"].append(rec)
-                if patch_path:
-                    seen_patches[patch_path] = rec
                 _git(repo, "worktree", "remove", "--force", tree)
                 _git(repo, "worktree", "prune")
                 r2 = _git(repo, "worktree", "add", "--detach", tree, head_sha)

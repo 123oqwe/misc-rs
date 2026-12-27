@@ -339,6 +339,8 @@ def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_te
             errors.append(f"{name}: {concl}")
         system = {"test ubuntu-24.04": "linux", "test macos-15": "macos",
                   "test windows-2025": "windows"}.get(name)
+        if concl == "success" and system and expected is None:
+            errors.append(f"{name}: 缺少必需测试清单")
         if concl == "success" and expected is not None and system:
             keyed = {(e.get("target"), e.get("file"), e.get("name")): e for e in expected}
             applicable = [e for e in expected if system in e.get("os", all_os)]
