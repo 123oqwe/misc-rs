@@ -339,6 +339,9 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
         for b in c.get("by") or []:
             if b not in all_ids:
                 errors.append(f"{name}: by names unknown card {b}")
+        for j, why in (c.get("because") or {}).items():
+            if not isinstance(why, str):
+                errors.append(f"{name}: because value for {j} must be a string")
     deps = None
     try:
         deps = p15_deps(all_cards)
@@ -1397,6 +1400,9 @@ class Plan:
             return
         self.cards = {t["id"]: t for _, t in sorted(cards, key=lambda c: c[1]["id"])}
         self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | set(self.batch0)
+        self.p15_all = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
+        if self.has_batch0 and self.p15_all:
+            self.p15_all.update(self.batch0)
         self.globs = [(glob_re(e["glob"]), e["by"]) for e in self.frozen]
         self.creates = [(glob_re(g), i) for i, t in self.cards.items() for g in t.get("creates", [])]
         self.check_files()
@@ -1459,33 +1465,57 @@ class Plan:
             if not (e["by"] in C and is_g(e["by"])):
                 err(f"frozen.json: {e['glob']} 的 by（{e['by']}）不是已知的骨架卡（G）")
         self.owners, self.testers = defaultdict(list), defaultdict(list)
+        p15 = getattr(self, "p15_all", {})
+        p15_owners, p15_testers = defaultdict(list), defaultdict(list)
         for i, t in C.items():
             for p in t["owns"]:
                 self.owners[p].append(i)
             for p in t["tests"]:
                 self.testers[p].append(i)
+        for i, t in p15.items():
+            for p in t.get("owns") or []:
+                p15_owners[p].append(i)
+            for p in t.get("tests") or []:
+                p15_testers[p].append(i)
+            for g in t.get("creates") or []:
+                self.creates.append((glob_re(g), i))
+        for p, ids in sorted(p15_owners.items()):
+            if len(ids) > 1:
+                err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
             for a in t.get("after", []):
                 if a not in C and a not in getattr(self, "_p15_ids", set()):
                     err(f"{i}: after 里的 {a} 不是已知的卡")
         for p, ids in sorted(self.owners.items()):
             if len(ids) > 1:
                 err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
-            phases = {C[g]["phase"] for g in self.creators(p)}
-            bad = [] if (self.root / p).is_file() else [i for i in ids if C[i]["phase"] not in phases]
+            phases = {C[g]["phase"] for g in self.creators(p) if g in C}
+            bad = [] if (self.root / p).is_file() else [i for i in ids if i in C and C[i]["phase"] not in phases]
             if bad:
                 err(f"owns 里的文件不存在，也不在同 phase 骨架卡的 creates 里：{p}（{', '.join(bad)}）")
         for p, ids in sorted(self.testers.items()):
             if len(ids) > 1:
                 err(f"tests 重名：{p} 出现在 {', '.join(ids)}")
         self.files = repo_files(self.root)
-        for p in sorted(self.files | self.owners.keys() | self.testers.keys()):
-            kinds = [k for k, hit in (("owns", p in self.owners), ("tests", p in self.testers),
-                                      ("冻结", self.frozen_by(p))) if hit]
+        p15_new_tests = {p for p in p15_testers if p not in self.files}
+        for p in sorted(p15_new_tests):
+            if len(p15_testers[p]) > 1:
+                err(f"tests 重名：{p} 出现在 {', '.join(p15_testers[p])}")
+        for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_new_tests):
+            own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
+            test_set = set(self.testers.get(p, [])) | set(p15_new_tests & ({p} if p in p15_new_tests else set()) and set(p15_testers.get(p, [])) or set())
+            same = bool(own_set and test_set and own_set == test_set)
+            kinds = []
+            if own_set:
+                kinds.append("owns")
+            if test_set and not same:
+                kinds.append("tests")
+            if self.frozen_by(p) and not own_set and not test_set:
+                kinds.append("冻结")
             if not kinds:
                 err(f"没人管：{p}")
             elif len(kinds) > 1:
                 err(f"归属不唯一：{p} 同时是 {'、'.join(kinds)}")
-        for p in sorted(self.files - self.testers.keys()):
+        for p in sorted(self.files - self.testers.keys() - p15_new_tests):
             by = self.creators(p)
             if not by:
                 err(f"不知道哪个 PR 建的：{p}（没有骨架卡的 creates 匹配它）")
@@ -1929,7 +1959,7 @@ def cmd_blocks(P, a):
         for i, c in cards.items():
             if i in merged or i in owner_ids:
                 continue
-            wait_on = owner_ids & set(deps.get(i, []) or [])
+            wait_on = owner_ids & set(c.get("after") or [])
             if wait_on:
                 hits.append((i, f"{i} waits for {', '.join(sorted(wait_on))}"))
             elif any(_read_touches(P, r, p) for r in c.get("read") or []):
