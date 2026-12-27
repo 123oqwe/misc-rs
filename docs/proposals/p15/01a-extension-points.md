@@ -147,7 +147,7 @@
 | 上下文做法 | 一条命令 | 2B | `builtin` | P15-X28 `own_compact_and_context_commands_are_used`；P15-X28 `broken_script_does_not_stop_work` | — | P15-X28 |
 | 自己写的工具 `make_tool` | 放一个文件 | 2B | agent 当场写的那个 | P15-T26 `write_try_use_in_same_task`；P15-T27 `keep_then_new_task_same_project` | — | P15-X28 |
 | 连接 | 放一个文件，自己测再加一份样本 | 2A | 十一份模板 | P15-B29 `connection_file_is_enough`；P15-C10 `every_template_lists`；P15-T40 `a_new_connector_needs_only_two_files` | P15-T40 `nine_services_pass_the_connector_suite` | P15-B29 |
-| 向量、语音、图像 | 放一个文件 | 4 | 没有默认的，配了才有 | P15-X30 `own_picture_model_is_one_entry` | — | P15-X30 |
+| 向量、语音、图像 | 放一个文件 | 4 | 向量自带本机小模型；语音、图像没有默认的，配了才有 | P15-X30 `own_picture_model_is_one_entry` | — | P15-X30 |
 | 远程机器 | 放一个文件；或另一个进程 | 3 | 另一台机器上的 `openagent`；`openagent node` | P15-X29 `remote_machine_from_one_line`；P15-C47 `new_tool_needs_no_change_here` | P15-C47 `sample_device_passes_the_suite` | P15-X29 |
 | 界面 | 另一个进程 | 4 | 网页控制台、命令行 | P15-X30 `small_ui_lists_answers_and_stops`；P15-X30 `old_clients_still_understood` | — | P15-X30 |
 <!-- 口子表：结束 -->
