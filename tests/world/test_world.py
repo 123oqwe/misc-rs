@@ -306,4 +306,11 @@ class WorldTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    names = sorted(
+        name
+        for name in dir(WorldTest)
+        if not name.startswith("_") and callable(getattr(WorldTest, name))
+    )
+    suite = unittest.TestSuite(WorldTest(name) for name in names)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    sys.exit(0 if result.wasSuccessful() else 1)

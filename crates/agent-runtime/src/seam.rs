@@ -95,7 +95,8 @@ mod testkit_impl {
     pub fn seen_real(name: &str, file: &str, line: u32) {
         static FILES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
         let files = FILES.get_or_init(|| Mutex::new(HashSet::new()));
-        let key = format!("{name}|{file}");
+        let thread = format!("{:?}", std::thread::current().id());
+        let key = format!("{name}|{file}|{thread}");
         let first = files.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
         if first {
             append_line(format!("fn {name} real {file}:{line}"));
@@ -313,12 +314,9 @@ mod testkit_impl {
             }
         }
 
+        let quiet = matches!(&state.env, Some(EnvCut::Index(_)));
         let mut matched = None;
         let mut remove_at = None;
-        if state.env.is_some() {
-            drop(state);
-            return None;
-        }
         for (index, arm) in state.arms.iter_mut().enumerate() {
             if arm.name == key && count.saturating_sub(arm.start) == arm.nth {
                 matched = Some(arm.error.take());
@@ -331,7 +329,9 @@ mod testkit_impl {
         }
         drop(state);
         if let Some(error) = matched {
-            log_cut(&key);
+            if !quiet {
+                log_cut(&key);
+            }
             return Some(
                 error
                     .unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "power cut")),
@@ -344,10 +344,11 @@ mod testkit_impl {
         require_nextest();
         let mut state = cut_state().lock().unwrap_or_else(|e| e.into_inner());
         load_env(&mut state);
-        if state.env.is_some() {
-            return;
+        match state.env {
+            Some(EnvCut::Point(_, _)) => return,
+            Some(EnvCut::Index(_)) => {}
+            None => log_want(name),
         }
-        log_want(name);
         let start = {
             let entry = state.counts.entry(name.to_string()).or_insert(0);
             *entry
@@ -364,10 +365,11 @@ mod testkit_impl {
         require_nextest();
         let mut state = cut_state().lock().unwrap_or_else(|e| e.into_inner());
         load_env(&mut state);
-        if state.env.is_some() {
-            return;
+        match state.env {
+            Some(EnvCut::Point(_, _)) => return,
+            Some(EnvCut::Index(_)) => {}
+            None => log_want(name),
         }
-        log_want(name);
         let start = {
             let entry = state.counts.entry(name.to_string()).or_insert(0);
             *entry
