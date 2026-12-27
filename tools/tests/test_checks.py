@@ -810,6 +810,8 @@ class P1X48DocsChecks(unittest.TestCase):
         if subprocess.run(["git", "cat-file", "-e", self.FINAL], cwd=TOOLS.parent,
                           capture_output=True).returncode == 0:
             self.assertEqual(self.FINAL, self._freeze_pick(TOOLS.parent))
+        else:
+            self.skipTest("shallow checkout: full first-parent history unavailable")
         good_adr = ("- 状态：已定，2026-12-27\n" + "定稿结论 前六条 三片 #350 #354 #355 " + self.FINAL + "\n")
         good_row = "| [0025](0025-p15-process.md) | x | 已定；2026-12-27 起 | x |\n"
         self.assertEqual([], self._freeze_adr_errors(good_adr, good_row, self.FINAL))
