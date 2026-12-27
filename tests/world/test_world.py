@@ -308,8 +308,8 @@ class WorldTest(unittest.TestCase):
 if __name__ == "__main__":
     names = sorted(
         name
-        for name in dir(WorldTest)
-        if not name.startswith("_") and callable(getattr(WorldTest, name))
+        for name, value in WorldTest.__dict__.items()
+        if not name.startswith("_") and callable(value)
     )
     suite = unittest.TestSuite(WorldTest(name) for name in names)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
