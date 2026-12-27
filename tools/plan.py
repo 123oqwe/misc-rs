@@ -438,6 +438,24 @@ def p15_how_errors(P, cards, deps):
                     errors.append(f"{i}: how.use card {ref} is not a known card")
                 elif ref not in before and x.get("wait") is not False:
                     errors.append(f"{i}: how.use card {ref} is not a prerequisite")
+    actual = set(walk_files(P.root))
+    builders = []
+    for j, c in cards.items():
+        for key in ("owns", "tests", "fixtures", "creates"):
+            for pat in c.get(key) or []:
+                builders.append((pat, j))
+    for i, c in cards.items():
+        if not str(i).startswith("P15-"):
+            continue
+        before = aug_before[i] | {i}
+        for f in c.get("edits") or []:
+            if f in actual or P.frozen_by(f):
+                continue
+            hit = [j for pat, j in builders if j != i and _path_match(f, pat)]
+            if not hit:
+                errors.append(f"{i}: edits {f} is not created by any card")
+            elif not (set(hit) & before):
+                errors.append(f"{i}: edits {f} is created by {hit[0]} which is not a prerequisite")
     return errors
 
 
@@ -1475,7 +1493,7 @@ class Plan:
             for g in t.get("creates") or []:
                 self.creates.append((glob_re(g), i))
         for p, ids in sorted(p15_owners.items()):
-            if len(ids) > 1 and ((self.root / p).is_file() or any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G"))):
+            if len(ids) > 1:
                 err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
         for i, t in C.items():
             for a in t.get("after", []):
@@ -1507,7 +1525,9 @@ class Plan:
                 kinds.append("owns")
             if test_set and not same:
                 kinds.append("tests")
-            if self.frozen_by(p) and not own_set and not test_set:
+            old_claim = bool(set(self.owners.get(p, [])) | set(self.testers.get(p, [])))
+            p15_claim = bool(set(p15_owners.get(p, [])) | set(p15_testers.get(p, [])))
+            if self.frozen_by(p) and (old_claim or not p15_claim):
                 kinds.append("冻结")
             if not kinds and any(rx.fullmatch(p) for rx in p15_skeleton_files):
                 kinds.append("冻结")
@@ -1740,8 +1760,8 @@ def _p15_how_extra_errors(P, cards, errors):
                 if renamed and "P1-X44" in s and "rename_pairs" in s:
                     continue
                 errors.append("check_how: " + s.lstrip("- "))
-    except Exception:
-        pass
+    except Exception as e:
+        errors.append(f"check_how failed to run: {e}")
 
 
 def _creates_match_infos(P, cards, infos):
@@ -1793,6 +1813,7 @@ def cmd_check(P, a):
             except ValueError:
                 errors.append("_p15-challenges.json: not valid JSON")
             errors += proposal_manifest_errors(P, cards, challenges, infos)
+        _p15_how_extra_errors(P, cards, errors)
         _creates_match_infos(P, cards, infos)
     seen, uniq = set(), []
     for e in errors:
