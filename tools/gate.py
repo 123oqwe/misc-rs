@@ -455,6 +455,26 @@ def _steps(lines):
     return steps
 
 
+def _if_value(value):
+    v = value.strip()
+    if v.startswith("if:"):
+        v = v.split("if:", 1)[1].strip()
+    m = re.fullmatch(r"\$\{\{\s*(.+?)\s*\}\}", v)
+    if m:
+        v = m.group(1).strip()
+    return v
+
+
+def _live_guard(value):
+    return _if_value(value) == "vars.NIGHTLY_LIVE == 'true'"
+
+
+def _main_guarded(text, job_if=""):
+    conds = [_if_value(job_if)] if job_if else []
+    conds += [_if_value(m.group(0)) for m in re.finditer(r"(?m)^\s+if:\s*.+$", text)]
+    return "github.ref == 'refs/heads/main'" in conds
+
+
 def provenance_errors(nightly_text, release_text):
     errors = []
     for label, text in (("nightly.yml", nightly_text), ("release.yml", release_text)):
@@ -473,12 +493,12 @@ def provenance_errors(nightly_text, release_text):
         if "secrets." not in body:
             continue
         job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
-        if "vars.NIGHTLY_LIVE == 'true'" not in job_if:
-            errors.append(f"nightly.yml: {key} 持密钥却没有 NIGHTLY_LIVE 条件")
+        if not _live_guard(job_if):
+            errors.append(f"nightly.yml: {key} 持密钥却没有严格的 NIGHTLY_LIVE 条件")
         for step in _steps(lines):
             stext = "\n".join(step)
-            if "secrets." in stext and "github.ref == 'refs/heads/main'" not in stext and "github.ref == 'refs/heads/main'" not in job_if:
-                errors.append(f"nightly.yml: {key} 的持密钥步骤没有限定 main")
+            if "secrets." in stext and not _main_guarded(stext, job_if):
+                errors.append(f"nightly.yml: {key} 的持密钥步骤没有严格限定 main")
     for line in release_text.splitlines():
         if re.match(r"^\s+runs-on:", line) and "vars." in line:
             errors.append("release.yml: runs-on 读了变量")
@@ -493,14 +513,14 @@ def secrets_reachable(nightly_text, ref, nightly_live):
         if "secrets." not in body:
             continue
         job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
-        if "vars.NIGHTLY_LIVE == 'true'" in job_if and not nightly_live:
+        if _live_guard(job_if) and not nightly_live:
             continue
-        job_main = "github.ref == 'refs/heads/main'" in job_if
+        job_main = _main_guarded("", job_if)
         for step in _steps(lines):
             stext = "\n".join(step)
             if "secrets." not in stext:
                 continue
-            guarded = job_main or "github.ref == 'refs/heads/main'" in stext
+            guarded = job_main or _main_guarded(stext)
             if guarded and ref != "refs/heads/main":
                 continue
             names = sorted(set(re.findall(r"secrets\.([A-Z0-9_]+)", stext)))

@@ -92,9 +92,9 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
         if not str(p.get("patch") or "").strip():
             errors.append(f"补丁 {pid}: 没有补丁文件")
         loc = (path, line)
-        all_locs.append(loc)
         if not p.get("reject"):
             break_locs.add(loc)
+            all_locs.append(loc)
     duplicates = sorted({loc for loc in all_locs if all_locs.count(loc) > 1})
     for path, line in duplicates:
         errors.append(f"补丁重复在同一处: {path}:{line}")
@@ -129,10 +129,15 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             if cid in seen_ids:
                 errors.append(f"挑战 {cid}: 借用了补丁的 id")
             seen_ch.add(cid)
-            if ch.get("passed") is not True:
-                errors.append(f"挑战 {cid}: 没有通过")
-            if ch.get("exit") != 0:
-                errors.append(f"挑战 {cid}: 退出码不是 0")
+            kind = want.get("kind")
+            if kind in ("mutation", "pair"):
+                if ch.get("passed") is not True:
+                    errors.append(f"挑战 {cid}: 没有通过")
+                if ch.get("exit") != 0:
+                    errors.append(f"挑战 {cid}: 退出码不是 0")
+            else:
+                if not str(ch.get("script") or "").strip():
+                    errors.append(f"挑战 {cid}: 没有可运行的 script")
             cases = ch.get("cases")
             if not isinstance(cases, list) or not cases:
                 errors.append(f"挑战 {cid}: 没有点名用例")
@@ -215,6 +220,8 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
         seen.add(rid)
         if rid not in set(selected):
             errors.append(f"{rid}: 不在选中的候选里")
+        if r.get("restored_green") is False:
+            errors.append(f"{rid}: 还原后没有变绿")
         if r.get("commit") != expected_head:
             errors.append(f"{rid}: 跨提交复用")
         if not r.get("patch_applied"):
@@ -308,22 +315,58 @@ def _parse_failures(output):
                 break
         failures[name] = msg
     lines = output.splitlines()
+    heads = []
     for i, line in enumerate(lines):
-        m = (re.match(r"\s*FAIL \[[^\]]+\]\s+([\w:]+)", line)
-             or re.match(r"\s*test ([\w:]+) \.\.\. FAILED", line)
-             or re.match(r"\s*FAILED\s+([^:\s]+)::(\w+)", line))
-        if not m:
-            continue
-        raw = m.group(1).split("::")[-1] if m.lastindex == 1 else m.group(2)
-        chunk = "\n".join(lines[i:i + 20])
+        if re.match(r"\s*FAIL \[[^\]]+\]", line):
+            rest = line.split("]", 1)[1].strip()
+            rest = re.sub(r"^\(\s*\d+/\d+\s*\)\s*", "", rest)
+            tokens = rest.split()
+            if not tokens:
+                continue
+            raw = tokens[-1].split("::")[-1]
+            heads.append((i, raw, "nextest"))
+        elif re.match(r"\s*test ([\w:]+) \.\.\. FAILED", line):
+            heads.append((i, re.match(r"\s*test ([\w:]+) \.\.\. FAILED", line).group(1).split("::")[-1], "libtest"))
+        elif re.match(r"FAILED\s+([^:\s]+)::(test_\w+)", line):
+            m = re.match(r"FAILED\s+([^:\s]+)::(test_\w+)", line)
+            heads.append((i, m.group(2)[5:], "pytest"))
+    for idx, (start, raw, kind) in enumerate(heads):
+        end = heads[idx + 1][0] if idx + 1 < len(heads) else len(lines)
+        chunk = lines[start:end]
         msg = ""
-        for cand in chunk.splitlines():
-            low = cand.strip()
-            if any(k in low for k in ("AssertionError", "panicked", "assertion", "left ==", "right ==", "Error:")):
-                msg = low
-                break
-        failures.setdefault(raw, msg)
+        if kind == "pytest":
+            for cand in chunk:
+                if "AssertionError:" in cand:
+                    msg = cand.split("AssertionError:", 1)[1].strip()
+                    break
+        else:
+            for j, cand in enumerate(chunk):
+                s = cand.strip()
+                if "panicked at" in s:
+                    for nxt in chunk[j + 1:j + 8]:
+                        t = nxt.strip()
+                        if not t or t.startswith("note:") or t.startswith("thread "):
+                            continue
+                        if any(k in t for k in ("assertion", "left ==", "right ==", "Error", "expected", "failed")):
+                            msg = t
+                            break
+                    if msg:
+                        break
+                if any(k in s for k in ("AssertionError", "assertion `", "assertion failed", "Error:")):
+                    msg = s
+                    break
+        if msg or raw not in failures:
+            failures[raw] = msg
     return failures
+
+
+def _mutants_cmd(diff_path, out_dir):
+    return (f"cargo mutants --in-diff {diff_path} --timeout 60 --baseline=skip --caught "
+            f"--features testkit -o {out_dir}")
+
+
+def _mutants_timeout():
+    return 7200
 
 
 def _run_cmd(cwd, cmd, timeout=1200, env=None):
@@ -354,32 +397,40 @@ def _has_shell_pipe(command):
 
 
 def _targeted_cmd(tree, cmd, cases):
-    if len(cases) != 1 or not cmd.startswith("python3") or "tools/tests/" not in cmd:
+    if len(cases) != 1:
         return cmd
     case = cases[0]
-    script = next((part for part in cmd.split() if part.startswith("tools/tests/")), "")
-    path = pathlib.Path(tree) / script
-    if not path.is_file():
-        return cmd
-    cls = None
-    for line in path.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"^class (\w+)\(", line)
-        if m:
-            cls = m.group(1)
-        if re.match(rf"^    def test_{re.escape(case)}\(", line):
+    parts = re.split(r"(\s*(?:&&|\|\||;)\s*)", cmd)
+    changed = False
+    for i in range(0, len(parts), 2):
+        seg = parts[i]
+        if "tools/tests/" not in seg or not seg.strip().startswith("python3"):
+            continue
+        script = next((part for part in seg.split() if part.startswith("tools/tests/")), "")
+        path = pathlib.Path(tree) / script
+        if not path.is_file():
+            continue
+        cls = None
+        for line in path.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^class (\w+)\(", line)
+            if m:
+                cls = m.group(1)
+            if re.match(rf"^    def test_{re.escape(case)}\(", line):
+                break
+        else:
+            continue
+        if cls:
+            parts[i] = f"{seg.rstrip()} {cls}.test_{case}"
+            changed = True
             break
-    else:
-        return cmd
-    if not cls:
-        return cmd
-    return f"{cmd} {cls}.test_{case}"
+    return "".join(parts) if changed else cmd
 
 
 def _patch_files(patch_text):
     files = []
     changed = set()
     old = cur = None
-    new_line = 0
+    old_line = new_line = 0
     for line in patch_text.splitlines():
         m = re.match(r"^--- a/(\S+)", line)
         if m:
@@ -401,16 +452,20 @@ def _patch_files(patch_text):
             if name not in files:
                 files.append(name)
             continue
-        m = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
+        m = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", line)
         if m:
-            new_line = int(m.group(1))
+            old_line, new_line = int(m.group(1)), int(m.group(2))
             continue
         if cur is None:
             continue
         if line.startswith("+"):
             changed.add((cur, new_line))
             new_line += 1
+        elif line.startswith("-"):
+            changed.add((cur, old_line))
+            old_line += 1
         elif line.startswith(" "):
+            old_line += 1
             new_line += 1
     return files, changed
 
@@ -552,33 +607,54 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             for want, ch in zip(pr_wants, manifest.get("challenges", [])):
                 cid = ch.get("id")
                 if cid in expected and expected[cid].get("mode") == "challenge":
-                    if ch.get("patch"):
-                        replay(cid, ch.get("patch"), ch.get("cases") or [], ch.get("assertion") or "")
-                    elif isinstance(want, dict) and want.get("kind") not in ("mutation", "pair"):
-                        ok = ch.get("passed") is True and ch.get("exit") == 0
-                        outcomes["results"].append({
-                            "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": True,
-                            "compiled": True, "exit": 0 if ok else 1, "command_exit": 0 if ok else 1,
-                            "status": "ok" if ok else "not_run", "failed_test": "", "message": ""})
+                    kind = want.get("kind") if isinstance(want, dict) else ""
+                    if kind in ("mutation", "pair"):
+                        if ch.get("patch"):
+                            replay(cid, ch.get("patch"), ch.get("cases") or [], ch.get("assertion") or "")
+                        else:
+                            outcomes["results"].append({
+                                "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
+                                "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
+                                "failed_test": "", "message": "挑战没有补丁"})
                     else:
-                        outcomes["results"].append({
-                            "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
-                            "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
-                            "failed_test": "", "message": "挑战没有补丁"})
+                        script_path = ch.get("script") or ""
+                        script_text = _show(repo, check_sha, script_path) if script_path else None
+                        if script_text is None:
+                            outcomes["results"].append({
+                                "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
+                                "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
+                                "failed_test": "", "message": "挑战没有可运行的脚本"})
+                        else:
+                            ch_tree = str(pathlib.Path(tmp) / f"ch-{cid}")
+                            _git(repo, "worktree", "add", "--detach", ch_tree, head_sha)
+                            try:
+                                rc, out, timed = _run_cmd(ch_tree, script_text, env=run_env)
+                            finally:
+                                _git(repo, "worktree", "remove", "--force", ch_tree)
+                                _git(repo, "worktree", "prune")
+                            ok = rc == 0 and not timed
+                            outcomes["results"].append({
+                                "id": cid, "commit": head_sha, "command": "script:" + script_path,
+                                "patch_applied": True, "compiled": True, "exit": rc, "command_exit": rc,
+                                "status": "ok" if ok else "not_run", "failed_test": "",
+                                "message": "" if ok else out[-300:]})
             if is_key_card(card):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
                 diff_path.write_text(diff, encoding="utf-8")
                 out_dir = pathlib.Path(tmp) / "mutants-out"
-                rc, out, timed = _run_cmd(tree, f"cargo mutants --in-diff {diff_path} --timeout 60 --baseline=skip --caught -o {out_dir}", env=run_env)
+                rc, out, timed = _run_cmd(tree, _mutants_cmd(diff_path, out_dir), timeout=_mutants_timeout(), env=run_env)
                 data = ""
                 try:
                     data = (out_dir / "mutants.out" / "outcomes.json").read_text(encoding="utf-8")
                 except OSError:
                     pass
                 combined = out + data
-                if timed or rc != 0 or not combined.strip() or "survived" in combined.lower():
+                low = combined.lower()
+                if timed or rc != 0 or not combined.strip() or "survived" in low:
                     errors.append("关键卡差异变异未全抓住或没有实际枚举")
+                elif "unviable" in low and "caught" not in low:
+                    errors.append("关键卡变异全都没编成（unviable），按真原因红")
                 elif not any(k in combined for k in ("caught", "Caught")) or "No mutants" in combined:
                     rec = manifest.get("zero_enumeration")
                     if not rec:
