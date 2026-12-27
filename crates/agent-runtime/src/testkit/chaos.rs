@@ -34,8 +34,7 @@ impl Chaos {
             pool.swap(index, swap);
         }
         let drop_count = pool.len() * self.drop_pct as usize / 100;
-        let dropped: Vec<T> = pool.drain(..drop_count).collect();
-        let _ = dropped;
+        pool.drain(..drop_count).for_each(drop);
         let dup_count = (items.len() * self.dup_pct as usize / 100).min(pool.len());
         let mut sources = pool.clone();
         for index in (1..sources.len()).rev() {

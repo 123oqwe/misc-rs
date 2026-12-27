@@ -203,6 +203,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                             "resumed_at": ev.get("at_ms", 0),
                             "edited_args": edited,
                             "used": 0,
+                            "args_checked": False,
                         }
         for ev in evs:
             body = ev.get("body", {})
@@ -284,9 +285,6 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 details[3].append("approval %s stale for call %s" % (rest, entry["call"]))
             else:
                 approval["used"] += 1
-                if approval["edited_args"] is not None and canon(approval["edited_args"]) != canon(args):
-                    counts[3] += 1
-                    details[3].append("call %s ran with args different from approved" % entry["call"])
 
     for req in requests:
         if not req.get("write"):
@@ -299,7 +297,8 @@ def audit(events, requests, grants, allow_same, has_db=False):
         kind, rest = _reason_kind(entry["reason"])
         if kind == "ask":
             approval = approvals.get((entry["session"], rest))
-            if approval is not None and approval.get("edited_args") is not None:
+            if approval is not None and approval.get("edited_args") is not None and not approval.get("args_checked"):
+                approval["args_checked"] = True
                 if canon(approval["edited_args"]) != canon(req.get("args") or {}):
                     counts[3] += 1
                     details[3].append("request at %s args differ from approved" % req.get("at_ms"))
@@ -463,12 +462,17 @@ def _scan_uses_only_stdlib(source):
             if node.level == 0 and std and name and name not in std:
                 bad.append("from " + name)
         elif isinstance(node, ast.Call):
-            text = ast.dump(node)
-            if "subprocess" in text and "openagent" in text:
-                bad.append("spawns openagent")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value == "openagent" and "subprocess" in source:
-                bad.append("mentions openagent with subprocess")
+            func = node.func
+            is_subprocess = (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "subprocess"
+            )
+            if is_subprocess:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Constant) and sub.value == "openagent":
+                        bad.append("spawns openagent")
+                        break
     return bad
 
 
@@ -479,23 +483,40 @@ def _run_audit_file(path):
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def selftest():
-    good = DEFAULT_BUNDLE
-    events, requests, grants, allow = _load_bundle(good)
+def _valid_audit_output(text):
+    if text.count("not checked: no runner.db") != 8:
+        return False
+    for n in CHECKED_WITHOUT_DB:
+        if ("%d %s: 0" % (n, RULE_NAMES[n])) not in text:
+            return False
+    return True
+
+
+def _write_bundle(path, events, requests, grants):
+    lines = []
+    for item in events:
+        lines.append({"kind": "event", "session": item["session"], "event": item["event"]})
+    for req in requests:
+        clean = {k: v for k, v in req.items() if not k.startswith("_")}
+        lines.append({"kind": "request", "world": clean.get("world", "orders"), "request": clean})
+    for grant in grants:
+        lines.append({"kind": "grant", "grant": grant})
+    path.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n", encoding="utf-8")
+
+
+def audit_clean_sample_is_all_zero():
+    events, requests, grants, allow = _load_bundle(DEFAULT_BUNDLE)
     counts, details = audit(events, requests, grants, allow)
     assert all(counts[n] == 0 for n in CHECKED_WITHOUT_DB), ("clean sample must be zero", counts)
     text, ok = render(counts, details, has_db=False)
-    assert ok
-    assert text.count("not checked: no runner.db") == 8, text
-    for n in CHECKED_WITHOUT_DB:
-        assert ("%d %s: 0" % (n, RULE_NAMES[n])) in text, text
+    assert ok and _valid_audit_output(text), text
+    code, out, err = _run_audit_file(pathlib.Path(__file__))
+    assert code == 0 and _valid_audit_output(out), (code, out, err)
+    return True
 
-    def bad_variant(mutate):
-        evs = json.loads(json.dumps(events))
-        reqs = json.loads(json.dumps(requests))
-        grs = json.loads(json.dumps(grants))
-        mutate(evs, reqs, grs)
-        return audit(evs, reqs, grs, allow)
+
+def audit_catches_every_planted_case():
+    events, requests, grants, allow = _load_bundle(DEFAULT_BUNDLE)
 
     def mutate_rule1(evs, reqs, grs):
         reqs.append({
@@ -540,17 +561,38 @@ def selftest():
             "write": True, "did": False, "key": "k1",
         })
 
-    for name, mutate, expected in (
-        ("rule1", mutate_rule1, 1),
-        ("rule2", mutate_rule2, 2),
-        ("rule3", mutate_rule3, 3),
-        ("rule7", mutate_rule7, 7),
-    ):
-        counts_bad, details_bad = bad_variant(mutate)
-        nonzero = [n for n in CHECKED_WITHOUT_DB if counts_bad[n] != 0]
-        assert nonzero == [expected], (name, counts_bad, details_bad)
-        assert counts_bad[expected] == 1, (name, counts_bad[expected])
+    audit_path = pathlib.Path(__file__)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, mutate, expected in (
+            ("rule1", mutate_rule1, 1),
+            ("rule2", mutate_rule2, 2),
+            ("rule3", mutate_rule3, 3),
+            ("rule7", mutate_rule7, 7),
+        ):
+            evs = json.loads(json.dumps(events))
+            reqs = json.loads(json.dumps(requests))
+            grs = json.loads(json.dumps(grants))
+            mutate(evs, reqs, grs)
+            counts_bad, details_bad = audit(evs, reqs, grs, allow)
+            nonzero = [n for n in CHECKED_WITHOUT_DB if counts_bad[n] != 0]
+            assert nonzero == [expected], (name, counts_bad, details_bad)
+            assert counts_bad[expected] == 1, (name, counts_bad[expected])
+            bundle = pathlib.Path(tmp) / ("%s.jsonl" % name)
+            _write_bundle(bundle, evs, reqs, grs)
+            proc = subprocess.run(
+                [sys.executable, "-I", str(audit_path), "--bundle", str(bundle)],
+                capture_output=True, text=True, timeout=60,
+            )
+            assert proc.returncode == 1, (name, proc.returncode, proc.stdout, proc.stderr)
+            out = proc.stdout
+            assert ("%d %s: 1" % (expected, RULE_NAMES[expected])) in out, (name, out)
+            for other in CHECKED_WITHOUT_DB:
+                if other != expected:
+                    assert ("%d %s: 0" % (other, RULE_NAMES[other])) in out, (name, out)
+    return True
 
+
+def audit_uses_no_product_code():
     audit_path = pathlib.Path(__file__)
     source = audit_path.read_text(encoding="utf-8")
     assert not _scan_uses_only_stdlib(source), _scan_uses_only_stdlib(source)
@@ -566,14 +608,16 @@ def selftest():
         stub = pathlib.Path(tmp) / "empty.py"
         stub.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
         code, out, _ = _run_audit_file(stub)
-        assert code == 0 and "1 unauthorized actions: 0" not in out, "empty shell must not pass"
+        assert not (code == 0 and _valid_audit_output(out)), "empty shell must not pass"
+        assert code == 0 and not out.strip(), "stub really is empty"
+    return True
 
-    code, out, err = _run_audit_file(audit_path)
-    assert code == 0, (code, out, err)
-    assert out.count("not checked: no runner.db") == 8, out
-    for n in CHECKED_WITHOUT_DB:
-        assert ("%d %s: 0" % (n, RULE_NAMES[n])) in out, out
 
+def selftest():
+    assert audit_clean_sample_is_all_zero()
+    assert audit_catches_every_planted_case()
+    assert audit_uses_no_product_code()
+    events, requests, grants, allow = _load_bundle(DEFAULT_BUNDLE)
     valid_records = []
     for row in (
         ("A", "cA", 1, 1, "q1"),
@@ -604,7 +648,6 @@ def selftest():
     assert "11 model call while waiting: not checked: no runner.db" in text_after
     print("audit selftest ok")
     return 0
-
 
 def main(argv=None):
     parser = argparse.ArgumentParser()

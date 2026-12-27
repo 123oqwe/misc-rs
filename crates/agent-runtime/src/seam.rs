@@ -93,7 +93,13 @@ mod testkit_impl {
     }
 
     pub fn seen_real(name: &str, file: &str, line: u32) {
-        append_line(format!("fn {name} real {file}:{line}"));
+        static FILES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+        let files = FILES.get_or_init(|| Mutex::new(HashSet::new()));
+        let key = format!("{name}|{file}");
+        let first = files.lock().unwrap_or_else(|e| e.into_inner()).insert(key);
+        if first {
+            append_line(format!("fn {name} real {file}:{line}"));
+        }
     }
 
     pub fn seen_fake(name: &str) {
@@ -309,6 +315,10 @@ mod testkit_impl {
 
         let mut matched = None;
         let mut remove_at = None;
+        if state.env.is_some() {
+            drop(state);
+            return None;
+        }
         for (index, arm) in state.arms.iter_mut().enumerate() {
             if arm.name == key && count.saturating_sub(arm.start) == arm.nth {
                 matched = Some(arm.error.take());
@@ -332,8 +342,12 @@ mod testkit_impl {
 
     pub fn cut_at(name: &str, nth: u32) {
         require_nextest();
-        log_want(name);
         let mut state = cut_state().lock().unwrap_or_else(|e| e.into_inner());
+        load_env(&mut state);
+        if state.env.is_some() {
+            return;
+        }
+        log_want(name);
         let start = {
             let entry = state.counts.entry(name.to_string()).or_insert(0);
             *entry
@@ -348,8 +362,12 @@ mod testkit_impl {
 
     pub fn cut_fail(name: &str, nth: u32, error: std::io::Error) {
         require_nextest();
-        log_want(name);
         let mut state = cut_state().lock().unwrap_or_else(|e| e.into_inner());
+        load_env(&mut state);
+        if state.env.is_some() {
+            return;
+        }
+        log_want(name);
         let start = {
             let entry = state.counts.entry(name.to_string()).or_insert(0);
             *entry
@@ -516,7 +534,7 @@ macro_rules! seam {
                 &SLOT
             }
             #[allow(dead_code)]
-            pub fn set<F>(f: F)
+            pub fn set<F>(&self, f: F)
             where
                 F: Fn($($arg),*) -> $ret + Send + Sync + 'static,
             {
@@ -525,12 +543,12 @@ macro_rules! seam {
                     ::std::option::Option::Some(::std::sync::Arc::new(f));
             }
             #[allow(dead_code)]
-            pub fn clear() {
+            pub fn clear(&self) {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
             #[allow(dead_code)]
-            pub fn call($($arg:$arg),*) -> ::std::option::Option<$ret> {
+            pub fn call(&self, $($arg:$arg),*) -> ::std::option::Option<$ret> {
                 let f = Self::slot()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -546,7 +564,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            pub fn set<F>(_f: F)
+            pub fn set<F>(&self, _f: F)
             where
                 F: Fn($($arg),*) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -557,7 +575,7 @@ macro_rules! seam {
                 $crate::seam::require_nextest();
             }
             #[allow(dead_code)]
-            pub fn clear() {}
+            pub fn clear(&self) {}
         }
     };
 }
@@ -568,7 +586,7 @@ macro_rules! via {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(value) = $name::call($($arg),*) {
+            if let ::std::option::Option::Some(value) = $name.call($($arg),*) {
                 $crate::seam::log_fake($name::LOG_NAME);
                 return value;
             }

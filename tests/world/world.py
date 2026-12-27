@@ -419,6 +419,12 @@ class World:
                         return
                     pos = stream.parse(cursor_raw)
                     if pos is None or pos < 0 or pos > total:
+                        stream.pulls.append({
+                            "at_ms": at_ms,
+                            "cursor": cursor_raw,
+                            "status": 410,
+                            "items": [],
+                        })
                         self._send(410, {"error": "gone"})
                         return
                     end = min(total, pos + limit)

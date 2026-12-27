@@ -69,6 +69,7 @@ pub fn last_stub() -> Option<(char, u32)> {
     Some((family, number))
 }
 
+#[allow(unused_macros)]
 macro_rules! hit {
     ($name:literal) => {{
         #[cfg(feature = "testkit")]
@@ -78,6 +79,7 @@ macro_rules! hit {
     }};
 }
 
+#[allow(unused_macros)]
 macro_rules! stub {
     ($id:literal) => {{
         #[cfg(feature = "testkit")]
