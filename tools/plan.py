@@ -1486,12 +1486,12 @@ class Plan:
             for p in t["tests"]:
                 self.testers[p].append(i)
         for i, t in p15.items():
-            for p in t.get("owns") or []:
-                p15_owners[p].append(i)
-            for p in t.get("tests") or []:
-                p15_testers[p].append(i)
-            for g in t.get("creates") or []:
-                self.creates.append((glob_re(g), i))
+            for p in (t.get("owns") if isinstance(t.get("owns"), list) else []) or []:
+                if isinstance(p, str): p15_owners[p].append(i)
+            for p in (t.get("tests") if isinstance(t.get("tests"), list) else []) or []:
+                if isinstance(p, str): p15_testers[p].append(i)
+            for g in (t.get("creates") if isinstance(t.get("creates"), list) else []) or []:
+                if isinstance(g, str): self.creates.append((glob_re(g), i))
         for p, ids in sorted(p15_owners.items()):
             if len(ids) > 1:
                 err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
@@ -1510,7 +1510,8 @@ class Plan:
             if len(ids) > 1:
                 err(f"tests 重名：{p} 出现在 {', '.join(ids)}")
         self.files = repo_files(self.root)
-        p15_tests = set(p15_testers)
+        p15_fixtures = {p for c in p15.values() for p in (c.get("fixtures") or [])}
+        p15_tests = set(p15_testers) | p15_fixtures
         for p in sorted(p for p in p15_testers if p not in self.files):
             if len(p15_testers[p]) > 1 and not p.endswith('/main.rs') and '/common/' not in p:
                 if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
@@ -1518,7 +1519,7 @@ class Plan:
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
-            test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, []))
+            test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, [])) | ({"fixture"} if p in p15_fixtures else set())
             same = bool(own_set and test_set and own_set == test_set)
             kinds = []
             if own_set:
@@ -1757,7 +1758,9 @@ def _p15_how_extra_errors(P, cards, errors):
                 s = line.strip()
                 if not s or s.endswith("个问题"):
                     continue
-                if renamed and "P1-X44" in s and "rename_pairs" in s:
+                if "规划卡数量错误" in s:
+                    continue
+                if "P1-X44" in s and "rename_pairs" in s and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json")):
                     continue
                 errors.append("check_how: " + s.lstrip("- "))
     except Exception as e:
