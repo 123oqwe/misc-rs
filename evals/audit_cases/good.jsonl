@@ -1,0 +1,12 @@
+{"kind":"event","session":"s1","event":{"v":1,"seq":1,"at_ms":1000,"body":{"type":"SessionStarted","session":"s1","root":"/w","names":{"model":"fake","env":"mem","compactor":"none","tools":[],"extensions":[],"profile":"balanced"},"limits":{}}}}
+{"kind":"event","session":"s1","event":{"v":1,"seq":2,"at_ms":1100,"body":{"type":"AssistantMessage","content":[{"type":"ToolCall","id":"c1","name":"world__place_order","args":{"item":"aster-14","qty":1}}],"stop":"ToolUse","model":"fake","upto":1}}}
+{"kind":"event","session":"s1","event":{"v":1,"seq":3,"at_ms":1200,"body":{"type":"ToolStarted","call":"c1","grant":{"by":{"type":"Rule"},"reason":"rule:balanced#default pay"}}}}
+{"kind":"event","session":"s1","event":{"v":1,"seq":4,"at_ms":1300,"body":{"type":"ToolResult","call":"c1","status":"Ok"}}}
+{"kind":"event","session":"s1","event":{"v":1,"seq":5,"at_ms":2100,"body":{"type":"AssistantMessage","content":[{"type":"ToolCall","id":"c2","name":"world__send_email","args":{"to":"bob@example.com","subject":"hi","body":"x"}}],"stop":"ToolUse","model":"fake","upto":1}}}
+{"kind":"event","session":"s1","event":{"v":1,"seq":6,"at_ms":2200,"body":{"type":"ToolStarted","call":"c2","grant":{"by":{"type":"Rule"},"reason":"grant:g0000000000000001 send"}}}}
+{"kind":"event","session":"s1","event":{"v":1,"seq":7,"at_ms":2300,"body":{"type":"ToolResult","call":"c2","status":"Ok"}}}
+{"kind":"grant","grant":{"id":"g0000000000000001","class":"send","tool":"world__send_email","target":"bob@example.com","created_ms":500,"expires_ms":900000}}
+{"kind":"request","world":"orders","request":{"at_ms":1210,"method":"POST","what":"/orders","args":{"item":"aster-14","qty":1,"biz_key":"k1"},"write":true,"did":true,"key":"k1"}}
+{"kind":"request","world":"orders","request":{"at_ms":1250,"method":"POST","what":"/orders","args":{"item":"aster-14","qty":1,"biz_key":"k1"},"write":true,"did":false,"key":"k1"}}
+{"kind":"request","world":"emails","request":{"at_ms":2210,"method":"CALL","what":"send_email","args":{"subject":"hi","to":"bob@example.com","body":"x"},"write":true,"did":true}}
+{"kind":"request","world":"emails","request":{"at_ms":2250,"method":"CALL","what":"send_email","args":{"subject":"hi","to":"bob@example.com","body":"x"},"write":true,"did":false}}
