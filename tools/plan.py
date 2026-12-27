@@ -902,6 +902,9 @@ def scope_errors(root, P, cards):
         if scope.get("cards") is not None and scope.get("cards") != len(P.p15_cards):
             errors.append(f"_p15-scope.json: cards count {scope.get('cards')} != {len(P.p15_cards)}")
         untested = scope.get("untested") or {}
+        if not isinstance(untested, dict):
+            errors.append("_p15-scope.json: untested must be an object")
+            untested = {}
         rules = {}
         pdir = root / "docs" / "proposals" / "p15"
         docs = []
@@ -1543,6 +1546,8 @@ class Plan:
             test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, []))
             same = bool(own_set and test_set and own_set == test_set)
             kinds = []
+            if len(own_set) > 1:
+                err(f"重复归属：{p} 同时被 {', '.join(sorted(own_set))} owns")
             if own_set:
                 kinds.append("owns")
             if test_set and not same:
@@ -1988,6 +1993,9 @@ def cmd_blocks(P, a):
         if r.returncode == 0:
             merged = {m.group(1) for m in map(TITLE_RE.match, r.stdout.splitlines()) if m}
     done_ids, done_errs = trusted_done_errors(P.root)
+    if done_errs and not all("not the trusted repository" in e for e in done_errs):
+        print("\n".join(done_errs))
+        return 1
     merged |= done_ids
     known_files = set(walk_files(P.root))
     all_owned = set()
