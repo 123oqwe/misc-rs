@@ -1482,6 +1482,7 @@ class Plan:
         for p, ids in sorted(p15_owners.items()):
             if len(ids) > 1:
                 err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
+        for i, t in C.items():
             for a in t.get("after", []):
                 if a not in C and a not in getattr(self, "_p15_ids", set()):
                     err(f"{i}: after 里的 {a} 不是已知的卡")
@@ -1496,13 +1497,14 @@ class Plan:
             if len(ids) > 1:
                 err(f"tests 重名：{p} 出现在 {', '.join(ids)}")
         self.files = repo_files(self.root)
-        p15_new_tests = {p for p in p15_testers if p not in self.files}
-        for p in sorted(p15_new_tests):
+        p15_tests = set(p15_testers)
+        for p in sorted(p for p in p15_testers if p not in self.files):
             if len(p15_testers[p]) > 1:
                 err(f"tests 重名：{p} 出现在 {', '.join(p15_testers[p])}")
-        for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_new_tests):
+        p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
+        for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
-            test_set = set(self.testers.get(p, [])) | set(p15_new_tests & ({p} if p in p15_new_tests else set()) and set(p15_testers.get(p, [])) or set())
+            test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, []))
             same = bool(own_set and test_set and own_set == test_set)
             kinds = []
             if own_set:
@@ -1511,15 +1513,17 @@ class Plan:
                 kinds.append("tests")
             if self.frozen_by(p) and not own_set and not test_set:
                 kinds.append("冻结")
+            if not kinds and any(rx.fullmatch(p) for rx in p15_skeleton_files):
+                kinds.append("冻结")
             if not kinds:
                 err(f"没人管：{p}")
             elif len(kinds) > 1:
                 err(f"归属不唯一：{p} 同时是 {'、'.join(kinds)}")
-        for p in sorted(self.files - self.testers.keys() - p15_new_tests):
+        for p in sorted(self.files - self.testers.keys() - p15_tests):
             by = self.creators(p)
             if not by:
                 err(f"不知道哪个 PR 建的：{p}（没有骨架卡的 creates 匹配它）")
-            elif len(by) > 1:
+            elif len(by) > 1 and not any(b.startswith("P15-G") for b in by):
                 err(f"两个 PR 都说自己建：{p}（{', '.join(by)}）")
         for i, t in C.items():
             for p in t["needs_real"]:
