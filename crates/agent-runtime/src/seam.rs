@@ -502,18 +502,18 @@ pub use testkit_impl::{
 #[macro_export]
 macro_rules! seam {
     ($name:ident : $log:literal, fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@one $name $log [$($arg),*] -> $ret);
+        $crate::seam!(@one $name ($log) [$($arg),*] -> $ret);
     };
     ($name:ident : fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@one $name stringify!($name) [$($arg),*] -> $ret);
+        $crate::seam!(@one $name (stringify!($name)) [$($arg),*] -> $ret);
     };
     ($name:ident : $log:literal, async fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@async $name $log [$($arg),*] -> $ret);
+        $crate::seam!(@async $name ($log) [$($arg),*] -> $ret);
     };
     ($name:ident : async fn($($arg:ty),* $(,)?) -> $ret:ty) => {
-        $crate::seam!(@async $name stringify!($name) [$($arg),*] -> $ret);
+        $crate::seam!(@async $name (stringify!($name)) [$($arg),*] -> $ret);
     };
-    (@async $name:ident $log:expr [$($arg:ty),*] -> $ret:ty) => {
+    (@async $name:ident ($log:expr) [$($arg:ty),*] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -535,7 +535,7 @@ macro_rules! seam {
             pub fn clear(&self) {}
         }
     };
-    (@one $name:ident $log:expr [] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -578,7 +578,7 @@ macro_rules! seam {
             }
         }
     };
-    (@one $name:ident $log:expr [$a0:ty] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [$a0:ty] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -621,7 +621,7 @@ macro_rules! seam {
             }
         }
     };
-    (@one $name:ident $log:expr [$a0:ty, $a1:ty] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [$a0:ty, $a1:ty] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -664,7 +664,7 @@ macro_rules! seam {
             }
         }
     };
-    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -707,7 +707,7 @@ macro_rules! seam {
             }
         }
     };
-    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty, $a3:ty] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -750,7 +750,7 @@ macro_rules! seam {
             }
         }
     };
-    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
@@ -793,7 +793,7 @@ macro_rules! seam {
             }
         }
     };
-    (@one $name:ident $log:expr [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty, $a5:ty] -> $ret:ty) => {
+    (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty, $a5:ty] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
