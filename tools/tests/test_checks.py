@@ -710,6 +710,7 @@ class P15PlanChecks(unittest.TestCase):
     def test_old_ids_still_work(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
+            (root / "tools/break.py").unlink(missing_ok=True)
             for f in sorted((root / "docs/tasks").glob("p15-*.json")):
                 f.rename(f.with_name("_" + f.name))
             r1 = run_plan(root, "check")
@@ -1538,6 +1539,9 @@ ORIGINAL_CI_NORMALIZED_SHA = "9c169c0126c6beab120e123d9f1691f434e5fb2e681654b466
 
 
 class GateAndBreakChecks(unittest.TestCase):
+    def run_required(self, tmp, invariants, junit_xml):
+        return ChecksTest.run_required(self, tmp, invariants, junit_xml)
+
     def test_testkit_off_in_release(self):
         g = gate_module()
         root = TOOLS.parent
@@ -1639,7 +1643,8 @@ class GateAndBreakChecks(unittest.TestCase):
         big = ["test ubuntu-24.04", "offline", "clippy", "mutants"]
         small = ["fmt", "deny", "rails", "docs", "plan", "task-branch", "model", "changes", "cubic-review"]
         for name in big + small:
-            self.assertEqual(empty[name]["runner"], "ubuntu-24.04", name)
+            self.assertIn(name, empty, name)
+            self.assertEqual(empty.get(name, {}).get("runner"), "ubuntu-24.04", name)
         self.assertEqual(empty["test macos-15"]["runner"], "macos-15")
         self.assertEqual(empty["test windows-2025"]["runner"], "windows-2025")
         self.assertFalse(empty["test macos-15"]["runs"])
