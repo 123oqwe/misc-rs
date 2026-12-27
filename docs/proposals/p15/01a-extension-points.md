@@ -132,7 +132,7 @@
 | 渠道 `Channel` | 另一个进程；或写 Rust，自己编 | 4 | Telegram；飞书、企业微信、Slack、Discord 可选 | P15-X30 `channel_from_a_script_needs_no_rebuild`；P15-X30 `own_channel_receives_and_answers`；P15-X30 `platform_that_calls_us_back_works` | P15-C39 `script_channel_passes_the_channel_suite` | P15-X30 |
 | 外部数据源 | 放一个文件 | 2A | Google 网盘 | P15-B29 `connection_file_is_enough`；P15-C10 `every_template_lists`；P15-C09 `three_pages_then_new_start`；P15-C09 `a_script_can_be_pulled_like_an_api` | — | P15-B29 |
 | 资料来源 `FindSource` | 写 Rust，自己编；或一条命令；连接 放一个文件 | 2A | 你指的文件夹、项目文档；2B 加小程序和连着的服务，批 4 加记忆、旧对话、网页 | P15-K02 `source_that_only_searches_is_enough`；P15-K11 `program_source_answers_the_same_questions`；P15-K11 `empty_find_table_fits_search_and_fetch` | P15-K02 `every_source_passes_the_same_suite` | P15-X28 |
-| 外面的事件 | 放一个文件 | 3 | `POST /hook/<名字>` | P15-X29 `shop_sends_an_event_and_a_flow_starts`；P15-W09 `five_known_signatures_pass` | — | P15-X29 |
+| 外面的事件 | 放一个文件 | 3 | `POST /hook/<名字>` | P15-X29 `shop_sends_an_event_and_a_flow_starts`；P15-W09 `five_known_signatures_pass`；P15-W09 `hmac_with_a_header_you_name` | — | P15-X29 |
 | 步骤种类 | 放一个文件；`ext` 要写 Rust，自己编 | 1 | 包里的 `[[tool]]` 加 `tool` 步骤 | P15-X27 `files_only_pack_needs_no_rebuild`；P15-X27 `ext_step_and_own_verifier_run_in_a_graph` | — | P15-X27 |
 | 流程文件 | 放一个文件 | 2B | 三份样例；批 3 加模板库 | P15-X28 `flow_from_a_file_runs`；P15-W03 `three_examples_compile` | — | P15-X28 |
 | 角色 | 放一个文件 | 1 | 自带七个 | P15-X27 `files_only_pack_needs_no_rebuild` | — | P15-X27 |

@@ -26,7 +26,7 @@
 | R1-16 | 撤回（见第 19 节 N39）。Phase 1、2 没有定时：定时、后台任务、外部事件在 Phase 3 由宿主发一条 `Inbound` 进来，开新的一轮。 | 无 | 无 | 无 | 一期已撤回（N39）。1.5 由 TRG、WAIT 两组条目做，在运行器里，不动内核 |
 | R1-17 | 证据：14 条不变量的模拟测试、PRD 5 例、测试向量、旧日志兼容、真杀进程测试、对 pi 的成绩表。 | P1-X01、P1-X03、P1-X11、P1-X12、P1-X13、P1-K13、P1-K14 | `agent-cli/evals_layout.rs`、`agent-cli/nightly_workflow.rs`、`agent-kernel/golden_log.rs`、`agent-kernel/prd_cases.rs`、`agent-kernel/sim.rs`、`agent-kernel/table.rs`、`agent-runtime/prd_safe03.rs` | #129、#134、#135、#142、#147、#163、#183、#246 | 有证据 |
 
-R1-1 用的是真模型，CI 里那条默认不跑（`a1_live.rs` 要手动开）；R1-17 里“对 pi 的成绩表”见第 5 节。这两处的证据是人工触发的运行，不是每个 PR 都有。
+R1-1 用的是真模型，CI 里那条默认不跑（`.github/workflows/nightly.yml` 的 `a1-live` 作业，仓库变量 `NIGHTLY_LIVE` 设成 `true` 才跑）；R1-17 里“对 pi 的成绩表”见第 5 节。这两处的证据是人工触发的运行，不是每个 PR 都有。
 
 ## 2 验收 A1 到 A7
 

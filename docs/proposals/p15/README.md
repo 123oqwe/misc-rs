@@ -7,6 +7,8 @@
 
 规划分三份合进来。`design/`、`adr/` 在第 2 份；任务卡、`02a`、`10`、`12` 到 `14`、`blocks.json`、`old-ids.json`、`how-samples.json` 在第 3 份。合齐以前，指到那里的引用在仓库里暂时找不到。
 
+《06》现在只有第 1 到 10 节。个别旧引文还写着“《06》第 16 节”，对应现在的第 7 节。
+
 这些文件原来是一个规划包，正文里还用包里的名字，例如“《04》”“`03_怎么做/act.md`”。对到这里：
 
 | 正文里写的 | 仓库里的 |
@@ -72,7 +74,7 @@
 | `05附_决定草稿/0037-界面-渠道-往外发.md` | `docs/proposals/p15/adr/0037-ui-and-channels.md` |
 | `05附_产品PRD草稿.md` | `docs/01-product-prd.md` |
 | `五层/1_能做什么.html` | `docs/proposals/p15/12-user-tasks.md` |
-| `五层/2_架构.html` | `docs/proposals/p15/01-architecture.md` |
+| `五层/2_架构.html` | 现在看 `docs/proposals/p15/01-architecture.md`；第 1 批骨架合进来以后是 `docs/02b-architecture-p15.md` |
 | `五层/3_功能规格.html` | `docs/proposals/p15/13-features.md` |
 | `五层/4_工程要求.html` | `docs/proposals/p15/02a-items.md` |
 | `五层/5_验收与评测.html` | `docs/proposals/p15/04-testing.md` |

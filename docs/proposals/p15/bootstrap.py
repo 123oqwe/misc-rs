@@ -1273,8 +1273,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = 'e77533a893bdbbd8679f499e78654189cfb7fa388be51265c2ee4040688ca906'
-REVIEW_REST = '28539c9683cc6c5ac1379ce1ae321d0a608a5c630aac7b093e751c0d1c029c9e'
+REVIEW_ONE = 'd29e0f7e8d25c64379eb4eedd862bd907cc57ba05a7f87f8c2354e48cf057ab9'
+REVIEW_REST = 'eaf13e6444ce034daf91cb257fedc1fefa1989fa648aee2bc5125c907396ec49'
 
 
 def reviewed_digest(paths):

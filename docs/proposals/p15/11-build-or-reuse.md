@@ -190,7 +190,7 @@
 
 | 模块 | 定 | 用现成的 | 自己写什么 | 没用谁，为什么 | 停了怎么退 |
 |---|---|---|---|---|---|
-| 门和检查 | **用一部分** | Cubic、GitHub Actions、cargo-deny、cargo-nextest | 卡的检查、红的证据、省钱的作业 | 自己写审查机器人：不是这个项目的事；现在用 Cubic，Bugbot 恢复额度以后也认 | 换审查工具只改 `review_gate.py` |
+| 门和检查 | **用一部分** | Cubic、GitHub Actions、cargo-deny、cargo-nextest | 卡的检查、红的证据、省钱的作业 | 自己写审查机器人：不是这个项目的事；现在只用 Cubic | 换审查工具只改 `ci.yml` 的 `cubic-review` 作业 |
 | 测试台架 | **用一部分** | 每晚 Toxiproxy；cargo-mutants | 假外部世界、断电点、十套公共测试 | wiremock：断不出“流到一半”；testcontainers：没有要起的数据库 | 只在每晚和批末用，坏了不挡合并 |
 | 评测 | **用一部分** | BFCL、τ²-bench 各取一部分；OpenEvals 打质量分；Harbor 只用在对外比较 | 自己的题、评分器、核账 | Inspect AI：只留一个模型出口，测不出“主模型挂了换备用”；promptfoo：看不到文件改没改 | 题和评分器是自己的，换跑法不丢 |
 

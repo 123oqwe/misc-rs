@@ -469,8 +469,10 @@ On that computer, run:
 The code works once, for 10 minutes. Waiting...
 Let "mac" in? It says it is macOS 26.2, openagent 0.4.0.
   find_files (reads) Find files in ~/Downloads by name, date, size or type
+  read_file (reads) Read a text file in ~/Downloads
   send_file (reads) Send one file from ~/Downloads
   put_file (changes) Save a file in ~/openagent-inbox
+  info (reads) Tell the system, time, shared folders, free disk and power of this computer
 [yes/no] yes
 ```
 

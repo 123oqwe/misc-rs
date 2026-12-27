@@ -114,7 +114,7 @@
 
 **每个 PR 跑两样测试**：这张卡自己的（用例先写、先在 CI 上红过，《06》第 5 节；少数动手前就该绿的，写完以后弄坏一次看它红），和仓库里已有的全部（Linux 上有网跑一遍、断网再跑一遍，一条不跳）。597 张卡保留原有用例及各类卡的数量约束，用例数按本版权威卡的卡号和用例名逐一重算。不同卡共用测试文件时再核文件、所属卡与用例，不能按文件合并计数。
 
-**一块一个测试程序，不是一张卡一个。** 1.5 新加的测试放 `crates/<包>/tests/<块>/<文件>.rs`，例如 `crates/agent-runner/tests/ledger/budget_close.rs`；每个目录一个 `main.rs`，里面只有 `mod` 行，由骨架卡一次写全，后面的卡不动它（`agent-cli` 的 `box` 这一个由 P15-E01 先建：那张卡排在骨架前面）。跑一张卡写 `cargo nextest run -p agent-runner --features testkit --test ledger budget_close::`。理由：Rust 把 `tests/` 顶层的每个文件编成一个单独的程序，各自把整个运行器链接一遍；新加的测试文件有六百多个，照一期的放法，CI 的机器编不动、盘会满。归成几十个以后只链接几十遍。Nextest 照旧一条用例一个进程，互不影响。`tests/` 顶层再出现新文件，栏杆就红；一期已有的 145 个不搬。
+**一块一个测试程序，不是一张卡一个。** 1.5 新加的测试放 `crates/<包>/tests/<块>/<文件>.rs`，例如 `crates/agent-runner/tests/ledger/budget_hold.rs`；每个目录一个 `main.rs`，里面只有 `mod` 行，由骨架卡一次写全，后面的卡不动它（`agent-cli` 的 `box` 这一个由 P15-E01 先建：那张卡排在骨架前面）。跑一张卡写 `cargo nextest run -p agent-runner --features testkit --test ledger budget_hold::`。理由：Rust 把 `tests/` 顶层的每个文件编成一个单独的程序，各自把整个运行器链接一遍；新加的测试文件有六百多个，照一期的放法，CI 的机器编不动、盘会满。归成几十个以后只链接几十遍。Nextest 照旧一条用例一个进程，互不影响。`tests/` 顶层再出现新文件，栏杆就红；一期已有的 145 个不搬。
 
 **已有的测试只许多、不许少**：删掉一条、少一行断言、用 Nextest 或 Cargo 的配置关掉、加一个 `#[ignore]`（只有 `crates/agent-std/tests/provider_live.rs` 里要真钥匙的用例许写），`check_paths.py` 都会红。首提交后测试只许加，补测也依《06》5 逐例判定。
 
@@ -165,6 +165,7 @@
 - 一条用例哪怕只有一半用到它们，也整条写进那种文件。
 - 这种用例开头调 `testkit::need("docker")`（`P15-G02` 写）：CI 的那一步把该有的程序写进 `OA_NEED`，名单里的不在就红，不许跳过；别的机器上没有，就打印 `skipped: no docker here`，不算错。理由：某个系统不负责该条时不要求它安装相应程序。负责该条的作业缺能力直接失败。
 - **印了 `skipped: no …` 这样一行，就是整条没跑**（`need` 印的就是它；产品自己的记录里也有 `skipped: stopped` 这类字，所以认到 `no` 为止）：该在这个系统判的，算没过；不归这个系统判的，印了它的那一份不算数，红了照样是红。`gate.py`、`outer.py`、`red_check.py` 都照它。所以三个系统都判的用例，在没有那个程序的系统上不叫 `need`，换成假的；只少做一小步的，印清楚是哪一步，别这样开头。理由：测试自己返回了，Nextest 记的是“过了”；不看这一行，一条从来没跑过的检查会一直是绿的。
+- `red_check.py` 已随 `P1-X46` 停掉，上面这条现在由《06》5 的逐例取证照做。
 - 怎么装只写一处：`.github/actions/test-programs/action.yml`，`ci.yml`、`nightly.yml`、`manual.yml` 都调它。`manual.yml` 也要装，不然“先红”那一遍会因为没有程序被跳过，看着像早就绿了。
 - **`ffmpeg` 三个系统从一处取**：PyPI 上的 `imageio-ffmpeg` 0.8.2，每个系统的包里就是一个静态的 `ffmpeg`（9.0.x；macOS arm64 23 MB、Windows 39 MB、Linux 68 MB，几秒下完，https://pypi.org/project/imageio-ffmpeg/0.8.2/#files ）。断网以前用现成的 `uv pip install --target … --no-deps --require-hashes` 取，三个 sha256 和版本一起写死：macOS `113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3`，Windows `c5d528e1daa9c17c71d7a600c31e1a0983ca739a20dd014159b2b7431b0b1ea7`，Linux `4749aa8d7c46c0c194373e97d0dba0b8cee66cd1c4fcea84a91ac37d46f79dc1`。抄成 `target/outside/ffmpeg/ffmpeg`（Windows 带 `.exe`）、进缓存，跑测试时排在 `PATH` 最前面，三个系统的 `OA_NEED` 都写着它；macOS、Windows 上不分组，跟着全套跑。只在 CI 用，不进发布包。包里没有 `ffprobe`，我们也不用（`tools.md` T-82）。理由：`brew`、`choco`、`apt` 各装各的版本，哪天变了没人知道，`brew` 一次还要一两分钟。
 - 限内存、CPU 的测试（`P15-E34`）也不在这五组里：断网那一步只换了网络，用户级 systemd 和 cgroup 照样够得着。作业开头给跑测试的用户开 `loginctl enable-linger`，`OA_NEED` 里写上 `systemd`，没有就红。
@@ -1085,7 +1086,7 @@ D31 按平台、架构、执行池、镜像、资源限额与冷暖状态分组�
 
 #### 13.4.1 八项用户体验测试 {#04-13-4-1}
 
-下面是原有场景的性能子场景。首测批次指第一次能量的入口，关联场景到期后再用完整场景复跑。场景原判据照旧。P15-D31 负责 `perf-full` 的采集和逐批比对。各卡先用可重复的输入检查采样边界。X45 在 tools/suite.py 提供 perf_mode 纯函数供实际采集及 D31 四条原名调用。未设只做离线断言，quick 维持原快速档，只有 `OA_PERF=full` 才启动三遍全量采集，快速检查保留原断言。批门用装好的程序复验。把有意延迟放在假服务、客户端或工具等待中的一处，核实际被影响的那一段。假时钟只验判法。
+下面是原有场景的性能子场景。首测批次指第一次能量的入口，关联场景到期后再用完整场景复跑。场景原判据照旧。P15-D31 负责 `perf-full` 的采集和逐批比对。各卡先用可重复的输入检查采样边界。P15-D31 自己写 `perf_mode` 纯函数，实际采集和它那四条原名用例都调它。未设只做离线断言，quick 维持原快速档，只有 `OA_PERF=full` 才启动三遍全量采集，快速检查保留原断言。批门用装好的程序复验。把有意延迟放在假服务、客户端或工具等待中的一处，核实际被影响的那一段。假时钟只验判法。
 
 | 编号 | 首测门 | 用例 | 关联场景 | 输入、计时边界与反例 |
 |---|---|---|---|---|
