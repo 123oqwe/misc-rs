@@ -1,0 +1,13 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index b9f0a06..c023a22 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -328,7 +328,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
+                 errors.append(f"{i}: after names unknown card {j}")
+             elif j in old_ids:
+                 ph = old_phase[j]
+-                if PHASE_ORDER.index(ph) > PHASE_ORDER.index(15):
++                if False:
+                     errors.append(f"{i} (phase 15) cannot wait for {j} (phase {ph}); order is 0, 1, 15, 2, 3")
+             elif j in all_cards:
+                 js = all_cards[j].get("stage")

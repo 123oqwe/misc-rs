@@ -1,0 +1,13 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index b9f0a06..5ef0dae 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -1078,7 +1078,7 @@ def _files_of(c):
+     how = c.get("how") if isinstance(c.get("how"), dict) else {}
+     for pair in how.get("rename_pairs") or []:
+         if isinstance(pair, list):
+-            out |= set(pair)
++            out.add(pair[1])
+     return out
+ 
+ 

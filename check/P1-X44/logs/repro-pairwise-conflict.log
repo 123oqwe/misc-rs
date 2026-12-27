@@ -1,0 +1,4 @@
+command: python3 -I tools/tests/test_checks.py ... fixture via runpy; plan.py next --lanes 2
+rc: 0
+stdout: 'P15-A01\nP15-B01\n'
+first two lines share edits crates/x/src/a.rs -> both listed despite conflict

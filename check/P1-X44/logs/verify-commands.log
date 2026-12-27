@@ -1,0 +1,48 @@
+$ python3 -I tools/plan.py check
+ok pg test_pg01_base first_due=1 groups=clean cached 04-13-6
+ok pg test_pg01_catalog first_due=2A groups=A B C D 04-13-6
+ok pg test_pg01_full first_due=4 groups=A B C D 04-13-6
+ok pg test_pg02_light first_due=2B groups=chat submit 04-13-6
+ok pg test_pg03_branch first_due=2B groups=exception review tool_entry child_entry dynamic_entry durable_wait 04-13-6
+ok pg test_pg03_reuse first_due=3 groups=draft publish pinned_flow 04-13-6
+ok pg test_pg04_cold first_due=2A groups=mcp skill browser 04-13-6
+ok pg test_pg04_vendor first_due=2B groups=deny allow 04-13-6
+ok pg test_pg04_remote first_due=3 groups=provider remote 04-13-6
+ok pg test_pg04_memory first_due=4 groups=irrelevant required 04-13-6
+ok pg test_pg05_release first_due=2B groups=finish cancel keep 04-13-6
+ok pg test_pg05_chat first_due=4 groups=same fresh 04-13-6
+ok pg test_pg06_near first_due=2A groups=zh en 04-13-6
+ok pg test_pg01_paired first_due=A groups=A B C D 04-13-6
+ok creates_matches_cards P15-G09
+同波次文件冲突：0 处
+文件归属：共 784 个文件，冻结 386 个，归卡 398 个，没人管 0 个
+通过：750 张卡
+RC=0
+$ python3 -I tools/plan.py check --scope
+ok pg test_pg01_base first_due=1 groups=clean cached 04-13-6
+ok pg test_pg01_catalog first_due=2A groups=A B C D 04-13-6
+ok pg test_pg01_full first_due=4 groups=A B C D 04-13-6
+ok pg test_pg02_light first_due=2B groups=chat submit 04-13-6
+ok pg test_pg03_branch first_due=2B groups=exception review tool_entry child_entry dynamic_entry durable_wait 04-13-6
+ok pg test_pg03_reuse first_due=3 groups=draft publish pinned_flow 04-13-6
+ok pg test_pg04_cold first_due=2A groups=mcp skill browser 04-13-6
+ok pg test_pg04_vendor first_due=2B groups=deny allow 04-13-6
+ok pg test_pg04_remote first_due=3 groups=provider remote 04-13-6
+ok pg test_pg04_memory first_due=4 groups=irrelevant required 04-13-6
+ok pg test_pg05_release first_due=2B groups=finish cancel keep 04-13-6
+ok pg test_pg05_chat first_due=4 groups=same fresh 04-13-6
+ok pg test_pg06_near first_due=2A groups=zh en 04-13-6
+ok pg test_pg01_paired first_due=A groups=A B C D 04-13-6
+ok creates_matches_cards P15-G09
+同波次文件冲突：0 处
+文件归属：共 784 个文件，冻结 386 个，归卡 398 个，没人管 0 个
+通过：750 张卡
+RC=0
+$ python3 -I tools/plan.py write --check
+RC=0
+$ python3 -I tools/check_challenges.py --selftest
+selftest: 12 bad samples caught
+RC=0
+$ python3 -I tools/plan.py renames --base 2411c74 --head abd0b8a
+ok renames
+RC=0

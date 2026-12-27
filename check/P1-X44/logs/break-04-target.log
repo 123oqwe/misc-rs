@@ -1,0 +1,17 @@
+F
+======================================================================
+FAIL: test_every_wait_says_why (__main__.P15PlanChecks.test_every_wait_says_why)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/guanjieqiao/oa-lanes/L1-check/tools/tests/test_checks.py", line 1051, in test_every_wait_says_why
+    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 同波次文件冲突：0 处
+文件归属：共 4 个文件，冻结 4 个，归卡 0 个，没人管 0 个
+通过：3 张卡
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.471s
+
+FAILED (failures=1)

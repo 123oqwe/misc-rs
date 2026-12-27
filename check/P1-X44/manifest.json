@@ -1,0 +1,21 @@
+{
+  "card": "P1-X44",
+  "baseline_commit": "c80008721c77889fc91a5f2b689adcd9a3bb0206",
+  "parent_commit": "336d95f4ed84c37c19b4fdd9a0b0a1852cec2921",
+  "verdict": "FAIL",
+  "baseline_green": true,
+  "renames_75_pairs": "PASS",
+  "cases_29_mapping": "PASS",
+  "patches": [
+    {"id": "break-01", "patch": "check/P1-X44/patches/break-01-slice-before-conflict.patch", "kind": "contract.reject", "location": "tools/plan.py next_ready: slice ready[:slots] before filtering running conflicts", "expected_target": "P15PlanChecks.test_running_file_is_exclusive assertNotIn/补位", "observed": "SURVIVED: targeted OK; P15PlanChecks 29/29 OK", "pass": false},
+    {"id": "break-02", "patch": "check/P1-X44/patches/break-02-ignore-rename-source-end.patch", "kind": "contract.verify", "location": "tools/plan.py _files_of: rename_pairs only pair[1]", "expected_target": "P15PlanChecks.test_running_file_is_exclusive renames branch assertNotIn", "observed": "SURVIVED: targeted OK; P15PlanChecks 29/29 OK", "pass": false},
+    {"id": "break-03", "patch": "check/P1-X44/patches/break-03-phase-order.patch", "kind": "stage/phase rule", "location": "tools/plan.py p15_basic_errors phase order check disabled", "expected_target": "test_phase_order_is_explicit assertEqual(r.returncode, 1)", "observed": "KILLED: 0 != 1; restore OK", "pass": true},
+    {"id": "break-04", "patch": "check/P1-X44/patches/break-04-wait-why.patch", "kind": "wait rule", "location": "tools/plan.py p15_custom_errors wait-why check disabled", "expected_target": "test_every_wait_says_why assertEqual(r.returncode, 1)", "observed": "KILLED: 0 != 1; restore OK", "pass": true},
+    {"id": "break-05", "patch": "check/P1-X44/patches/break-05-fix-card-waits-skeleton.patch", "kind": "dispatch rule", "location": "tools/plan.py p15_deps fix-card exemption disabled", "expected_target": "test_fix_cards_do_not_wait_for_a_skeleton assertEqual(r.returncode, 0)", "observed": "KILLED: 1 != 0 dependency cycle P15-G05 -> P15-B01 -> P15-G05; restore OK", "pass": true},
+    {"id": "break-06", "patch": "check/P1-X44/patches/break-06-overlap-no-conflict-filter.patch", "kind": "contract.reject overlap", "location": "tools/plan.py next_ready running conflict filter removed", "expected_target": "test_running_file_is_exclusive assertNotIn('P15-B01', lines)", "observed": "KILLED: 'P15-B01' unexpectedly found; restore OK", "pass": true}
+  ],
+  "implementation_bugs": [
+    "next_ready does not filter conflicts among selected ready cards: next --lanes 2 lists both P15-A01 and P15-B01 sharing crates/x/src/a.rs",
+    "336d95f rewrote test_running_file_is_exclusive r2 assertion, masking the pairwise conflict bug"
+  ]
+}

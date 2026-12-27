@@ -1,0 +1,19 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index b9f0a06..44405e3 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -1114,12 +1114,11 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
+             continue
+         if not set(deps.get(i, [])) <= merged:
+             continue
+-        if any(j in cards and _conflict(c, cards[j]) for j in running):
+-            continue
+         ready.append(i)
+     ready.sort(key=lambda i: (bool(cards[i].get("optional")), -behind.get(i, 0), i))
+     slots = max(0, lanes - len(running)) if lanes is not None else len(ready)
+-    selected = ready[:slots]
++    selected = [i for i in ready[:slots]
++                if not any(j in cards and _conflict(cards[i], cards[j]) for j in running)]
+     lines = list(selected)
+     sk_by_stage = {st: sorted(i for i, c in cards.items() if c.get("stage") == st and i.startswith("P15-G"))
+                    for st in P15_STAGES}

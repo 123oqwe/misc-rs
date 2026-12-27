@@ -1,0 +1,13 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index b9f0a06..b4a6c56 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -579,7 +579,7 @@ def p15_custom_errors(P, cards, deps, infos):
+                     continue
+                 if P15_VER.get(target.get("stage")) != P15_VER.get(c.get("stage")):
+                     continue
+-                if j not in named and len((c.get("because") or {}).get(j, "")) < 8:
++                if False:
+                     errors.append(f"{i} waits for {j} and nobody says why")
+             for j, why in (c.get("because") or {}).items():
+                 if j not in (c.get("after") or []):

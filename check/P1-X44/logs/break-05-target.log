@@ -1,0 +1,18 @@
+F
+======================================================================
+FAIL: test_fix_cards_do_not_wait_for_a_skeleton (__main__.P15PlanChecks.test_fix_cards_do_not_wait_for_a_skeleton)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/guanjieqiao/oa-lanes/L1-check/tools/tests/test_checks.py", line 1224, in test_fix_cards_do_not_wait_for_a_skeleton
+    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : dependency cycle: P15-G05 -> P15-B01 -> P15-G05
+同波次文件冲突：0 处
+文件归属：共 5 个文件，冻结 5 个，归卡 0 个，没人管 0 个
+共 1 个问题
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.616s
+
+FAILED (failures=1)

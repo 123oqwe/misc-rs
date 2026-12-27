@@ -1,0 +1,13 @@
+diff --git a/tools/plan.py b/tools/plan.py
+index b9f0a06..853a99d 100644
+--- a/tools/plan.py
++++ b/tools/plan.py
+@@ -190,7 +190,7 @@ def p15_deps(cards_dict, outer_outer_by=True):
+     for c in cards:
+         i, st = c["id"], c.get("stage")
+         d = [x for x in c.get("after", []) if x in by]
+-        if c.get("kind") == "fix":
++        if False:
+             out[i] = sorted(set(d) - {i})
+             continue
+         if i in sk.get(st, []) or not sk.get(st):
