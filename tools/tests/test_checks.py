@@ -823,6 +823,9 @@ class P15PlanChecks(unittest.TestCase):
                 if field in ("renames", "rename_source"):
                     a = mkcard("P15-A01", stage="1", how={"say": "做点真事让人用", "use": [], "change": [], "write": [], "steps": [{"do": "用 `tools/plan.py` 做事", "green": ["a_case"]}], "red": "a_case 先红", "rename_pairs": [["crates/x/old.rs", "crates/x/new.rs"]]})
                     b = mkcard("P15-B01", stage="1", edits=["crates/x/new.rs" if field == "renames" else "crates/x/old.rs"])
+                elif field == "owns":
+                    a = mkcard("P15-A01", stage="1", owns=val_a)
+                    b = mkcard("P15-B01", stage="1", edits=val_b)
                 else:
                     a = mkcard("P15-A01", stage="1", **{field: val_a})
                     b = mkcard("P15-B01", stage="1", **{field: val_b})
