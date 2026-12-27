@@ -1556,7 +1556,7 @@ class GateAndBreakChecks(unittest.TestCase):
         self.assertEqual(g["testkit_errors"](root), [])
         base_cli = (root / "crates/agent-cli/Cargo.toml").read_text(encoding="utf-8")
         bad_variants = {
-            "default": base_cli.replace("[dev-dependencies]", "[features]\ndefault = [\"testkit\"]\n\n[dev-dependencies]"),
+            "default": base_cli.replace("default = []", "default = [\"testkit\"]"),
             "dep": base_cli.replace("agent-std = { workspace = true }\n", "agent-std = { workspace = true, features = [\"testkit\"] }\n"),
             "runtime": base_cli.replace("agent-runtime = { workspace = true }\n", "agent-runtime = { workspace = true, features = [\"testkit\"] }\n"),
         }
@@ -1903,7 +1903,7 @@ class GateAndBreakChecks(unittest.TestCase):
                 return base / f"{job_id}.log"
             def rec_of(path):
                 line = path.read_text(encoding="utf-8").strip()
-                return line[: line.index("OA_PARITY ")] + "OA_PARITY ", json.loads(line.split("OA_PARITY ", 1)[1])
+                return path, json.loads(line.split("OA_PARITY ", 1)[1])
             def fresh(label):
                 with tempfile.TemporaryDirectory() as tmp2:
                     h2, _ = parity_tree(pathlib.Path(tmp2) / "hosted", False)
