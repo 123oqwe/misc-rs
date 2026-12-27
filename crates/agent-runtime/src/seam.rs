@@ -1,4 +1,4 @@
-//! 测试设施的空壳（红提交）：宏和接口在，行为还没做。
+//! 测试设施的空壳（红提交，mod testkit_impl 空标记）。
 
 #[macro_export]
 macro_rules! seam {
@@ -10,13 +10,13 @@ macro_rules! seam {
         pub struct $name;
         impl $name {
             #[allow(dead_code)]
-            pub fn set<F>(_f: F)
+            pub fn set<F>(&self, _f: F)
             where
                 F: Fn($($arg),*) -> $ret + Send + Sync + 'static,
             {
             }
             #[allow(dead_code)]
-            pub fn clear() {}
+            pub fn clear(&self) {}
         }
     };
     ($name:ident : $log:literal, async fn($($arg:ty),* $(,)?) -> $ret:ty) => {
@@ -27,7 +27,7 @@ macro_rules! seam {
         pub struct $name;
         impl $name {
             #[allow(dead_code)]
-            pub fn set<F>(_f: F)
+            pub fn set<F>(&self, _f: F)
             where
                 F: Fn($($arg),*) -> ::core::pin::Pin<::std::boxed::Box<dyn ::core::future::Future<Output = $ret> + Send>>
                     + Send
@@ -36,7 +36,7 @@ macro_rules! seam {
             {
             }
             #[allow(dead_code)]
-            pub fn clear() {}
+            pub fn clear(&self) {}
         }
     };
 }

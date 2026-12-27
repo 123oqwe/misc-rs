@@ -37,13 +37,13 @@ fn chaos_can_drop_and_repeat() {
     assert_eq!(dropped, 10, "恰好 10 条没出现");
     assert_eq!(repeated, 10, "恰好 10 条出现两次");
     assert!(counts.values().all(|n| *n <= 2), "同一条最多两次");
-    assert_eq!(out.len(), 110, "100 条丢 10 再重复 10");
+    assert_eq!(out.len(), 100, "100 条丢 10 再重复其中的 10 条");
 }
 
 #[test]
 fn chaos_finds_a_planted_bug() {
     let source = events();
-    let out = Chaos::new(7).drop_percent(10).dup_percent(10).mix(&source);
+    let out = Chaos::new(7).dup_percent(10).mix(&source);
     let mut buggy_counter = 0usize;
     for _event in &out {
         buggy_counter += 1;
