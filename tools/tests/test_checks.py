@@ -846,6 +846,25 @@ class X45ReviewFixChecks(unittest.TestCase):
         self.assertTrue(g["provenance_errors"](nightly + extra, release))
         self.assertTrue(g["secrets_reachable"](nightly + extra, "refs/heads/task/P1-X45", True))
 
+    def test_nested_j_row_uses_target_and_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-flow/tests/flow/sim.rs` · `t1` | y |\n")
+            write(tmp, "crates/agent-flow/tests/flow/sim.rs", "fn t1() {}\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-flow::flow" name="sim::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_trial_card_with_runs_is_not_patch_verified(self):
+        b = break_module()
+        card = {"id": "P15-E33", "kind": "tests", "runs": ["trial.sh@ubuntu-24.04"], "cases": []}
+        self.assertTrue(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
+
 
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
