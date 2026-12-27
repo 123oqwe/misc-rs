@@ -1128,6 +1128,10 @@ def trusted_done_errors(root):
         if f"#{ent.get('pr')}" not in subj:
             errors.append(f"{cid}: trusted merge {sha[:7]} does not mention PR #{ent.get('pr')}")
             continue
+        later = git("log", "--format=%s", f"{sha}..{headref}").stdout.splitlines()
+        if any(x.startswith("Revert") and f"#{ent.get('pr')}" in x for x in later):
+            errors.append(f"{cid}: trusted merge {sha[:7]} was reverted")
+            continue
         done.add(cid)
     return done, errors
 
@@ -1975,12 +1979,12 @@ def cmd_blocks(P, a):
     deps = {**getattr(P, "deps", {}), **getattr(P, "p15_deps", {})}
     paths = a.paths
     merged = {x for x in (getattr(a, "merged", "") or "").split(",") if x}
-    done_ids, done_errs = trusted_done_errors(P.root)
-    merged |= done_ids
     if not merged:
         r = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root, capture_output=True, text=True)
         if r.returncode == 0:
             merged = {m.group(1) for m in map(TITLE_RE.match, r.stdout.splitlines()) if m}
+    done_ids, done_errs = trusted_done_errors(P.root)
+    merged |= done_ids
     known_files = set(walk_files(P.root))
     all_owned = set()
     for c in cards.values():
