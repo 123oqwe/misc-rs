@@ -1485,7 +1485,7 @@ import stat
 import unicodedata
 from pathlib import Path
 
-dash = str.maketrans("‐‑‒–—−", "------")
+dash = str.maketrans("‐‑‒–—―−", "-------")
 label = r"裁[\W_]*决"
 gap = r"(?:[^\w。;；!?！？]|_|编号|文件|文档|第|号|为|是|的|请|详情见|参考|(?i:no)\.|详见|另见|参见|见|参阅|参照|引用|条目|项|(?i:id))*"
 number = r"[Nn]\s*-\s*[0-9]+"

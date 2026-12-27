@@ -88,12 +88,13 @@ printf '["%s%s #n-%s"]\n' 裁 决 35 > "$wt/docs/tasks/_p15-challenges.json"
 printf '["\\u88c1\\u51b3见\\nN-%s"]\n' 35 > "$wt/docs/tasks/p15-challenges.json"
 printf '第 N-%s 号%s%s\n' 35 裁 决 > "$wt/docs/proposals/p15/reverse.md"
 printf '见%s%s文件 N-%s\n' 裁 决 35 > "$wt/docs/proposals/p15/file.md"
+printf '%s%s N―%s\n' 裁 决 35 > "$wt/docs/proposals/p15/dash.md"
 printf '\n第 __N-%s__ 号%s%s\n第 **N-%s** 号%s%s\n%s%s N\\-%s\n' 35 裁 决 35 裁 决 裁 决 35 > "$wt/docs/proposals/p15/visible.md"
 check formatted_rulings 1 "violation [no-ruling-refs]" \
   "docs/proposals/p15/number.md:1:" "docs/proposals/p15/wrap.md:2:" \
   "docs/tasks/_p15-2a-memory-example.json:1:" "docs/tasks/p15-2a-memory-example.json:1:" \
   "docs/tasks/_p15-challenges.json:1:" "docs/tasks/p15-challenges.json:1:" \
-  "docs/proposals/p15/reverse.md:1:" "docs/proposals/p15/file.md:1:" "docs/proposals/p15/visible.md:2:" \
+  "docs/proposals/p15/reverse.md:1:" "docs/proposals/p15/file.md:1:" "docs/proposals/p15/dash.md:1:" "docs/proposals/p15/visible.md:2:" \
   "docs/proposals/p15/visible.md:3:" "docs/proposals/p15/visible.md:4:"
 
 # 1. 删掉真正的 #![no_std] 那行（文档注释里还有同样的字样）。

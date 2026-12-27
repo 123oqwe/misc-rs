@@ -131,10 +131,13 @@ RUN = re.compile(r'[a-z0-9_]+@(ubuntu|macos|windows)-[a-z0-9.\-]+(\+[a-z]+)?')  
 def check(cards, items, scenes, files, heads, limits, rules=None, skip=None, fns=None):
     bad = []; by = {}
     for c in cards:
-        i = c.get('id', '?')
-        for k, t in MUST.items():
-            if k not in c: bad.append(f'[02] {i} 缺字段 {k}')
-            elif not isinstance(c[k], t): bad.append(f'[02] {i} 的 {k} 类型不对')
+        i = str(c.get('id', '?'))
+        for k, t in {**MUST, **MAY}.items():
+            if k not in c: bad += [f'[02] {i} 缺字段 {k}'] if k in MUST else []
+            elif type(c[k]) is not t or t is list and not all(isinstance(x, dict if k in ('cases', 'replaces', 'speed') else str) for x in c[k]) or k == 'because' and not all(isinstance(x, str) for x in c[k].values()): bad.append(f'[02] {i} 的 {k} 类型不对')
+        for x in c['cases'] if isinstance(c.get('cases'), list) else []:
+            ok = lambda k, v: isinstance(v, str) or k == 'os' and v is None or k in ('rule', 'os') and isinstance(v, list) and all(isinstance(y, str) for y in v)
+            if isinstance(x, dict) and not ('name' in x and all(ok(k, v) for k, v in x.items() if k in CASE)): bad.append(f'[02] {i} 的用例 {x.get("name")} 缺名字，或字段类型不对')
         bad += [f'[02] {i} 有不认识的字段 {k}' for k in c if k not in MUST and k not in MAY and not k.startswith('_')]
         letter = L.get(c.get('_area'), '?')
         if not (re.fullmatch(rf'P15-{letter}\d\d[a-z]?', i) or (c.get('stage') == '0' and re.fullmatch(r'P1-X\d\d', i))): bad.append(f'[03] {i} 编号不对，或放错了文件')
@@ -389,7 +392,7 @@ def selftest():
     n = []
     def hit(tag, change, env2=None):
         n.append(tag); g = copy.deepcopy(good); change(g); out = check(g, *(env2 or env)); assert any(tag in x for x in out), (tag, out)
-    hit('[02]', lambda g: g[0].pop('tier')); hit('[02]', lambda g: g[0].update(foo=1)); hit('[03]', lambda g: g[0].update(id='P15-B01')); hit('[03]', lambda g: g[1].update(id='P15-E01'))
+    hit('[02]', lambda g: g[0]['cases'].append(None)); hit('[02]', lambda g: g[0].update(how=[])); hit('[02]', lambda g: g[0]['cases'][0].update(then=1)); hit('[02]', lambda g: g[0].pop('tier')); hit('[02]', lambda g: g[0].update(foo=1)); hit('[03]', lambda g: g[0].update(id='P15-B01')); hit('[03]', lambda g: g[1].update(id='P15-E01'))
     hit('[04]', lambda g: g[1].update(after=['P15-E09'])); hit('[06]', lambda g: g[0].update(after=['P15-E02'])); hit('[06]', lambda g: g[0].update(after=['P15-E01'])); hit('[03]', lambda g: g[0].update(size='SM'))
     hit('[05]', lambda g: g[0].update(stage='2B') or g[1].update(stage='2A')); hit('[05]', lambda g: g[0].update(stage='3'))
     hit('[07]', lambda g: g[0].update(owns=['old.rs'])); hit('[07]', lambda g: g[1].update(owns=['crates/a/x.rs'])); hit('[07]', lambda g: g[1].update(edits=['nobody.rs'])); hit('[07]', lambda g: g[0].update(owns=['a/*.rs']))

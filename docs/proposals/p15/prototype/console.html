@@ -69,7 +69,7 @@ main{flex:1;min-width:0;padding:16px 20px 40px;max-width:1100px}
 
 .tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin-bottom:14px}
 .tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:6px 10px}
-.tabs button[aria-selected="true"]{border-bottom-color:var(--accent);font-weight:600}
+.tabs button[aria-pressed="true"]{border-bottom-color:var(--accent);font-weight:600}
 
 table{width:100%;border-collapse:collapse;margin:4px 0}
 th,td{text-align:left;vertical-align:top;padding:7px 10px 7px 0;border-bottom:1px solid var(--line)}
@@ -196,9 +196,9 @@ summary{cursor:pointer;color:var(--muted)}
 <!-- ============ OVERVIEW ============ -->
 <section data-page="overview">
   <h1>Overview</h1>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="o-now" aria-selected="true">Now</button>
-    <button role="tab" data-tab="o-activity" aria-selected="false">Activity</button>
+  <div class="tabs">
+    <button data-tab="o-now" aria-pressed="true">Now</button>
+    <button data-tab="o-activity" aria-pressed="false">Activity</button>
   </div>
 
   <div data-panel="o-now">
@@ -298,10 +298,10 @@ https://shop-c.example/cedar-13 asked for a sign-in</pre></details></td>
 <!-- ============ CHAT ============ -->
 <section data-page="chat" hidden>
   <h1>Chat</h1>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="c-talk" aria-selected="true">Conversation</button>
-    <button role="tab" data-tab="c-new" aria-selected="false">New chat</button>
-    <button role="tab" data-tab="c-proj" aria-selected="false">Projects</button>
+  <div class="tabs">
+    <button data-tab="c-talk" aria-pressed="true">Conversation</button>
+    <button data-tab="c-new" aria-pressed="false">New chat</button>
+    <button data-tab="c-proj" aria-pressed="false">Projects</button>
   </div>
 
   <div data-panel="c-talk">
@@ -404,11 +404,11 @@ Cheapest: Aster 14 at $899 …</pre></div>
 <!-- ============ AGENTS ============ -->
 <section data-page="agents" hidden>
   <h1>Agents</h1>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="g-agents" aria-selected="true">Agents</button>
-    <button role="tab" data-tab="g-teams" aria-selected="false">Teams</button>
-    <button role="tab" data-tab="g-deleg" aria-selected="false">Delegations</button>
-    <button role="tab" data-tab="g-prop" aria-selected="false">Proposals (1)</button>
+  <div class="tabs">
+    <button data-tab="g-agents" aria-pressed="true">Agents</button>
+    <button data-tab="g-teams" aria-pressed="false">Teams</button>
+    <button data-tab="g-deleg" aria-pressed="false">Delegations</button>
+    <button data-tab="g-prop" aria-pressed="false">Proposals (1)</button>
   </div>
 
   <div data-panel="g-agents">
@@ -487,12 +487,12 @@ Cheapest: Aster 14 at $899 …</pre></div>
 <!-- ============ FLOWS ============ -->
 <section data-page="flows" hidden>
   <h1>Flows</h1>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="f-board" aria-selected="true">Board</button>
-    <button role="tab" data-tab="f-runs" aria-selected="false">Runs</button>
-    <button role="tab" data-tab="f-flows" aria-selected="false">Flows</button>
-    <button role="tab" data-tab="f-sched" aria-selected="false">Schedules</button>
-    <button role="tab" data-tab="f-files" aria-selected="false">Deliverables</button>
+  <div class="tabs">
+    <button data-tab="f-board" aria-pressed="true">Board</button>
+    <button data-tab="f-runs" aria-pressed="false">Runs</button>
+    <button data-tab="f-flows" aria-pressed="false">Flows</button>
+    <button data-tab="f-sched" aria-pressed="false">Schedules</button>
+    <button data-tab="f-files" aria-pressed="false">Deliverables</button>
   </div>
 
   <div data-panel="f-board">
@@ -645,11 +645,11 @@ Cheapest: Aster 14 at $899 …</pre>
 <!-- ============ APPROVALS ============ -->
 <section data-page="approvals" hidden>
   <h1>Approvals</h1>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="a-wait" aria-selected="true" data-zero="Waiting">Waiting (4)</button>
-    <button role="tab" data-tab="a-done" aria-selected="false">Answered</button>
-    <button role="tab" data-tab="a-grants" aria-selected="false">Standing permissions</button>
-    <button role="tab" data-tab="a-actions" aria-selected="false">Outside actions</button>
+  <div class="tabs">
+    <button data-tab="a-wait" aria-pressed="true" data-zero="Waiting">Waiting (4)</button>
+    <button data-tab="a-done" aria-pressed="false">Answered</button>
+    <button data-tab="a-grants" aria-pressed="false">Standing permissions</button>
+    <button data-tab="a-actions" aria-pressed="false">Outside actions</button>
   </div>
 
   <div data-panel="a-wait">
@@ -700,20 +700,20 @@ Cheapest: Aster 14 at $899 …</pre>
 <!-- ============ USAGE & SETTINGS ============ -->
 <section data-page="settings" hidden>
   <h1>Usage &amp; settings</h1>
-  <div class="tabs" role="tablist">
-    <button role="tab" data-tab="s-usage" aria-selected="true">Usage</button>
-    <button role="tab" data-tab="s-models" aria-selected="false">Models</button>
-    <button role="tab" data-tab="s-packs" aria-selected="false">Tools &amp; packs</button>
-    <button role="tab" data-tab="s-perm" aria-selected="false">Permissions</button>
-    <button role="tab" data-tab="s-conn" aria-selected="false">Connections</button>
-    <button role="tab" data-tab="s-mem" aria-selected="false">Memory</button>
-    <button role="tab" data-tab="s-machines" aria-selected="false">Machines</button>
-    <button role="tab" data-tab="s-health" aria-selected="false">Health</button>
+  <div class="tabs">
+    <button data-tab="s-usage" aria-pressed="true">Usage</button>
+    <button data-tab="s-models" aria-pressed="false">Models</button>
+    <button data-tab="s-packs" aria-pressed="false">Tools &amp; packs</button>
+    <button data-tab="s-perm" aria-pressed="false">Permissions</button>
+    <button data-tab="s-conn" aria-pressed="false">Connections</button>
+    <button data-tab="s-mem" aria-pressed="false">Memory</button>
+    <button data-tab="s-machines" aria-pressed="false">Machines</button>
+    <button data-tab="s-health" aria-pressed="false">Health</button>
   </div>
 
   <div data-panel="s-usage">
     <p class="muted">Money and tokens spent, and the limits.</p>
-    <p>Group by <select><option>day</option><option>model</option><option>agent</option><option>step</option></select></p>
+    <p>Group by <select aria-label="Group by"><option>day</option><option>model</option><option>agent</option><option>step</option></select></p>
     <table>
       <thead><tr><th>Day</th><th>Money</th><th>Tokens</th></tr></thead>
       <tbody>
@@ -962,7 +962,7 @@ The code works once, for 10 minutes.</pre>
     var panel = document.querySelector('[data-panel="' + name + '"]');
     var page = panel.closest("[data-page]");
     all("[data-panel]", page).forEach(function (p) { p.hidden = p !== panel; });
-    all("[data-tab]", page).forEach(function (t) { t.setAttribute("aria-selected", String(t.getAttribute("data-tab") === name)); });
+    all("[data-tab]", page).forEach(function (t) { t.setAttribute("aria-pressed", String(t.getAttribute("data-tab") === name)); });
   }
   function showPage(name) {
     all("[data-page]").forEach(function (p) { p.hidden = p.getAttribute("data-page") !== name; });

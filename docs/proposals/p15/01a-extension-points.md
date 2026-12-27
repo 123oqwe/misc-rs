@@ -128,7 +128,7 @@
 | 扩展自己的记录 | 写 Rust，自己编 | 1 | `actions` 记的结论 | P15-D25 `extension_state_survives_reopen` | — | — |
 | 会话上的标签 | 写 Rust，自己编 | 1 | `root:` `cap:` | P15-P05 `strictest_of_all_caps`；P15-P04 `child_session_uses_parent_grant` | — | — |
 | 执行方式 `Executor` | 写 Rust，自己编；外部 agent 放一个文件 | 1 | `session`、`direct`；批 3 加 `claude`、`codex`、ACP | P15-X27 `ext_step_and_own_verifier_run_in_a_graph`；P15-X29 `acp_agent_from_one_file`；P15-X29 `executor_that_cannot_stop_is_refused_for_writes` | P15-D26 `both_builtin_executors_pass` | P15-X27、P15-X29 |
-| 验收器 `Verifier`，或一条命令 | 一条命令；或写 Rust，自己编 | 1 | `command` | P15-X27 `ext_step_and_own_verifier_run_in_a_graph`；P15-V02 `pack_check_by_name` | P15-V02 `command_and_pack_pass_the_verifier_suite` | P15-X27 |
+| 验收器 `Verifier`，或一条命令 | 一条命令；或写 Rust，自己编 | 1 | `command` | P15-X27 `ext_step_and_own_verifier_run_in_a_graph`；P15-V02 `pack_check_by_name` | P15-V03 `suite_passes_the_builtin_checkers`；P15-V02 `command_and_pack_pass_the_verifier_suite` | P15-X27 |
 | 渠道 `Channel` | 另一个进程；或写 Rust，自己编 | 4 | Telegram；飞书、企业微信、Slack、Discord 可选 | P15-X30 `channel_from_a_script_needs_no_rebuild`；P15-X30 `own_channel_receives_and_answers`；P15-X30 `platform_that_calls_us_back_works` | P15-C39 `script_channel_passes_the_channel_suite` | P15-X30 |
 | 外部数据源 | 放一个文件 | 2A | Google 网盘 | P15-B29 `connection_file_is_enough`；P15-C10 `every_template_lists`；P15-C09 `three_pages_then_new_start`；P15-C09 `a_script_can_be_pulled_like_an_api` | — | P15-B29 |
 | 资料来源 `FindSource` | 写 Rust，自己编；或一条命令；连接 放一个文件 | 2A | 你指的文件夹、项目文档；2B 加小程序和连着的服务，批 4 加记忆、旧对话、网页 | P15-K02 `source_that_only_searches_is_enough`；P15-K11 `program_source_answers_the_same_questions`；P15-K11 `empty_find_table_fits_search_and_fetch` | P15-K02 `every_source_passes_the_same_suite` | P15-X28 |

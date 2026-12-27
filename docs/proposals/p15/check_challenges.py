@@ -33,6 +33,7 @@ def check(i, L, c, outer):
     if not isinstance(L, list) or not L: return [f'{i}：一条都没有']
     names = {x['name']: x for x in c['cases']}; kinds = set(); fresh = 0
     for n, x in enumerate(L, 1):
+        if not isinstance(x, dict) or not all(isinstance(v, str) for v in x.values()): e(f'第 {n} 条的字段不对：{x}'); continue
         k = x.get('kind'); kinds.add(k)
         if k not in KIND: e(f'第 {n} 条的 kind 不认识：{k}'); continue
         if set(x) == {'kind', 'case'}:
@@ -55,7 +56,7 @@ def selftest():
     good = [new, dict(kind='fault', case='b'), dict(kind='pair', case='d')]; assert check('X', good, c, set()) == [], check('X', good, c, set())
     n = 0
     for want, L in (('一条都没有', []), ('不认识', [{**new, 'kind': 'x'}, *good]), ('不在这张卡里', [*good, dict(kind='hidden', case='zz')]), ('strong 的卡', good[1:]), ('要有一条 fault', [new, good[2]]), ('要有一条 pair', good[:2]),
-                    ('字段不对', [{'kind': 'fault'}, *good]), ('when 不认识', [{**new, 'when': 'x'}, *good[1:]]), ('字，要', [{**new, 'how': '试试'}, *good[1:]]), ('空话', [{**new, 'how': '同上，' + '照样再来一遍，把每一组都过一遍看看'}, *good[1:]])):
+                    ('字段不对', [{'kind': 'fault'}, *good]), ('字段不对', [None, *good]), ('when 不认识', [{**new, 'when': 'x'}, *good[1:]]), ('字，要', [{**new, 'how': '试试'}, *good[1:]]), ('空话', [{**new, 'how': '同上，' + '照样再来一遍，把每一组都过一遍看看'}, *good[1:]])):
         b = check('X', L, c, set()); assert any(want in x for x in b), (want, b); n += 1
     print(f'自测：{n} 条坏样本都抓住了')
 

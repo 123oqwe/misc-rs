@@ -18,7 +18,7 @@ tasks 目录下的 .json 文件:
     指代别的用例的“上一条”“上一个用例”“前一个用例”（用例要沿用别的用例时点名写“同用例 `<名字>` 的 given”）。
     “上一条”后面紧跟事件、消息、提交、记录、命令、日志、输入、行或反引号的是正常说法（例如“上一条事件”），不算。
     省略号不查：用例里要引代码和属性的写法。这类文件没有放行标记。
-行尾写 <!-- elision-ok --> 或 // elision-ok 放行这一行。
+行尾写 <!-- elision-ok --> 或 // elision-ok 放行这一行（只对 .md、.rs；JSON 里没有注释，不设放行）。
 一行只报第一条命中的规则。命中打印“文件:行号: 规则: 该行内容”，有命中退出码 1。
 """
 import argparse
@@ -103,7 +103,7 @@ P15_HITS = {
     "docs/proposals/p15/02-scope.md": "d4a5311a57d6dfd523c9ac41e69b5facdfa39bb41828c907b4e149f8ee2d6807",
     "docs/proposals/p15/02a-items.md": "86cd89ddc5395f8625fcc484e7afe1ff22cfc7fcebf9a51e8f95df9fbe6d90e7",
     "docs/proposals/p15/04-testing.md": "113cecbbd09005259e669eb41c4571fdd4751982225ccf2eecc76db8368ded40",
-    "docs/proposals/p15/05-docs-change.md": "3b4f473ee35972843361cc332b2db5976d6b54fc16430036f41d09eb1abe7cfe",
+    "docs/proposals/p15/05-docs-change.md": "9551493ef4fcda6ea9591d5a661e49fa9df13fa5fd12ba5ba6e599c7ee40a0cf",
     "docs/proposals/p15/07-phase1-evidence.md": "81d2c1ded0ce3c6746c5f8e62613c6265fe86766f7c80eea5a575ea9b2a0ffc2",
     "docs/proposals/p15/09-does-it-hold.md": "e161cdb8fcc7b58964c3b725d508d2826d0352cde85a1a234053ce05a250a48f",
     "docs/proposals/p15/10-modules.md": "e60bb2199a742f6e2d1b29183513a73001c3c5681be8cbd65e96b507ff029fe3",

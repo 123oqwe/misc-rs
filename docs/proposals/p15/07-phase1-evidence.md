@@ -21,7 +21,7 @@
 | R1-11 | 权限档按工具和路径；“要问”时停下等批准还是直接拒绝，由权限档的 `ask` 键定，默认停下（G6）。 | P1-X06、P1-X09、P1-S03 | `agent-cli/a3_approval_restart.rs`、`agent-cli/a6_mcp_and_extension.rs`、`agent-std/config_profiles.rs` | #30、#177、#182 | 有证据 |
 | R1-12 | 两种模型协议；会话中途换模型。 | P1-X10、P1-S02 | `agent-cli/a7_switch_model.rs`、`agent-std/config_models.rs` | #55、#181 | 有证据 |
 | R1-13 | 命令行无人值守：`--json`、退出码、按参数批准；另有最小的交互模式。 | P1-X06 | `agent-cli/a3_approval_restart.rs` | #177 | 有证据 |
-| R1-14 | 默认不往外发任何东西；断网可测。 | P1-X13 | CI 的 `offline` 作业：断开网络跑全套测试，必过 | #246、#183 | 有证据 |
+| R1-14 | 默认不往外发任何东西；断网可测。 | P0-G01、P1-X13 | CI 的 `offline` 作业：断开网络跑全套测试，必过。它只证明测试不靠网络；“默认不外发”测试证明不了，评审时看依赖清单和 `reqwest` 的用法（`docs/04-spec/13-invariants.md` 的 SEC8） | #246、#183 | 断网可测有证据；默认不外发没有自动证据 |
 | R1-15 | 结构和内容分开；内容可以是引用、可以失效；截断溢出的全文存 Store。 | P1-K01、P1-K07、P1-K11、P1-K12 | `agent-kernel/decide_tool_done.rs`、`agent-kernel/evolve.rs`、`agent-kernel/status.rs`、`agent-kernel/truncate.rs`、`agent-kernel/view.rs` | #13、#14、#15、#108 | 有证据 |
 | R1-16 | 撤回（见第 19 节 N39）。Phase 1、2 没有定时：定时、后台任务、外部事件在 Phase 3 由宿主发一条 `Inbound` 进来，开新的一轮。 | 无 | 无 | 无 | 一期已撤回（N39）。1.5 由 TRG、WAIT 两组条目做，在运行器里，不动内核 |
 | R1-17 | 证据：14 条不变量的模拟测试、PRD 5 例、测试向量、旧日志兼容、真杀进程测试、对 pi 的成绩表。 | P1-X01、P1-X03、P1-X11、P1-X12、P1-X13、P1-K13、P1-K14 | `agent-cli/evals_layout.rs`、`agent-cli/nightly_workflow.rs`、`agent-kernel/golden_log.rs`、`agent-kernel/prd_cases.rs`、`agent-kernel/sim.rs`、`agent-kernel/table.rs`、`agent-runtime/prd_safe03.rs` | #129、#134、#135、#142、#147、#163、#183、#246 | 有证据 |
