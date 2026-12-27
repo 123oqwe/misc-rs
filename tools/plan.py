@@ -1124,12 +1124,13 @@ def _conflict(c1, c2):
     return _conflict_detail(c1, c2) is not None
 
 
-def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
+def next_ready(cards, deps, merged, running=(), lanes=8, behind=None, extra_cards=None):
     merged = set(merged)
     running = set(running)
     behind = behind or p15_behind(cards, deps)
-    _files = {i: _files_of(c) for i, c in cards.items()}
-    _locks = {i: _locks_of(c) for i, c in cards.items()}
+    conflict_cards = {**(extra_cards or {}), **cards}
+    _files = {i: _files_of(c) for i, c in conflict_cards.items()}
+    _locks = {i: _locks_of(c) for i, c in conflict_cards.items()}
     def detail(i, j):
         ls = sorted(_locks[i] & _locks[j])
         if ls:
@@ -1154,7 +1155,7 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
             continue
         if not set(deps.get(i, [])) <= merged:
             continue
-        hit = [(j, detail(i, j)) for j in sorted(running) if j in cards and detail(i, j)]
+        hit = [(j, detail(i, j)) for j in sorted(running) if j in conflict_cards and detail(i, j)]
         if hit:
             conflict_why[i] = hit[0]
             continue
@@ -1799,16 +1800,21 @@ def cmd_next(P, a):
             merged |= done
         cards = dict(P.p15_all)
         deps = P.p15_deps or p15_deps(cards)
-        selected, lines, _ = next_ready(cards, deps, merged, running, lanes=a.lanes, behind=P.p15_behind or p15_behind(cards, deps))
+        selected, lines, _ = next_ready(cards, deps, merged, running, lanes=a.lanes,
+                                         behind=P.p15_behind or p15_behind(cards, deps), extra_cards=P.cards)
+        all_cards = {**P.cards, **cards}
         legacy = []
+        taken = list(selected)
         for i, c in P.cards.items():
-            if i in cards or i in merged or i in running or not set(P.deps.get(i, [])) <= merged:
+            blockers = set(P.deps.get(i, [])) | {j for j in c.get("after") or [] if j in cards}
+            if i in cards or i in merged or i in running or not blockers <= merged:
                 continue
-            if any(j in P.cards and _conflict(c, P.cards[j]) for j in running):
+            if any(j in all_cards and _conflict(c, all_cards[j]) for j in running):
                 continue
-            if any(k in cards and _conflict(c, cards[k]) for k in selected):
+            if any(k in all_cards and _conflict(c, all_cards[k]) for k in taken):
                 continue
             legacy.append(i)
+            taken.append(i)
         legacy.sort(key=P.prio)
         room = max(0, a.lanes - len(running) - len(selected))
         legacy = legacy[:room]
