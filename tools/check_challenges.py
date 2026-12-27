@@ -24,8 +24,8 @@ def read(p):
 def cards(root):
     out = {}
     tasks = root / "docs/tasks"
-    for f in sorted(tasks.glob("*.json")):
-        if f.name == "frozen.json" or f.name.startswith("_"):
+    for f in sorted(tasks.glob("p15-*.json")):
+        if not re.fullmatch(r"p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json", f.name):
             continue
         d = read(f)
         for c in d.get("tasks", []) if isinstance(d, dict) else []:

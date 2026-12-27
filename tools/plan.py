@@ -64,7 +64,7 @@ FIELDS = {
 }
 CHOICES = {"phase": PHASES, "tier": ("cheap", "strong"), "size": ("S", "M", "L")}
 P15_MUST = dict(id=str, title=str, stage=str, tier=str, size=str, owns=list, edits=list, tests=list,
-                read=list, after=list, covers=list, cases=list, red_cmd=str, green_cmd=str, what=str)
+                read=list, after=list, covers=list, cases=list, red_cmd=str, green_cmd=str, what=str, contract=dict)
 P15_MAY = dict(speed=list, contract=dict, kind=str, by=list, creates=list, fixtures=list, locks=list, os=list,
                benign=list, evidence=list, scenes=list, reqs=list, notes=str, max_lines=int, network=bool,
                optional=bool, how=dict, needs_real=list, runs=list, freezes=bool, because=dict, replaces=list)
@@ -169,14 +169,16 @@ def load_p15(root, errors):
     return cards
 
 
-def load_batch0(root):
+def load_batch0(root, errors=None):
     p = root / "docs" / "proposals" / "p15" / "batch0-cards.json"
     if not p.is_file():
         return {}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
         return {t["id"]: dict(t) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t}
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        if errors is not None:
+            errors.append(f"batch0-cards.json: cannot read authoritative cards: {e}")
         return {}
 
 
@@ -257,11 +259,13 @@ def p15_behind(cards, deps):
     return out
 
 
-def _p15_type_ok(v, ty):
+def _p15_type_ok(v, ty, key=""):
     if ty is list:
-        return isinstance(v, list) and all(isinstance(x, str) or isinstance(x, dict) for x in v)
+        if key in ("cases", "speed", "replaces"):
+            return isinstance(v, list) and all(isinstance(x, dict) for x in v)
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
     if ty is dict:
-        return isinstance(v, dict)
+        return isinstance(v, dict) and (not v or all(isinstance(k, str) for k in v))
     return type(v) is ty
 
 
@@ -273,10 +277,10 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
         for k, ty in P15_MUST.items():
             if k not in c:
                 errors.append(f"{name}: missing field {k}")
-            elif not _p15_type_ok(c[k], ty):
+            elif not _p15_type_ok(c[k], ty, k):
                 errors.append(f"{name}: field {k} has wrong type")
         for k, ty in P15_MAY.items():
-            if k in c and not _p15_type_ok(c[k], ty):
+            if k in c and not _p15_type_ok(c[k], ty, k):
                 errors.append(f"{name}: field {k} has wrong type")
         for k in c:
             if k.startswith("_"):
@@ -978,6 +982,8 @@ def rename_errors(root, base, head):
     pairs = ((card.get("how") or {}).get("rename_pairs") if isinstance(card.get("how"), dict) else None) or []
     if len(pairs) != 75:
         return ["rename_pairs: expected 75 pairs"]
+    if len({a for a, _ in pairs}) != 75 or len({b for _, b in pairs}) != 75:
+        return ["rename_pairs: duplicate source or target path"]
     expected = {a: b for a, b in pairs}
     def git(*args, check=True):
         r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
@@ -1048,9 +1054,12 @@ def trusted_done_errors(root):
             raise RuntimeError(r.stderr.strip() or r.stdout.strip())
         return r
     url = git("remote", "get-url", "origin").stdout.strip().lower()
-    if url.endswith(".git"):
+    m = re.match(r"(?:ssh://)?(?:git@)?github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    if m:
+        url = "github.com/" + m.group(1)
+    elif url.endswith(".git"):
         url = url[:-4]
-    trusted_repo = TRUSTED_REPO in url
+    trusted_repo = url == TRUSTED_REPO
     headref = "origin/main" if git("rev-parse", "--verify", "origin/main").returncode == 0 else "HEAD"
     for cid, ent in TRUSTED_DONE.items():
         sha = ent.get("merge", "")
@@ -1086,14 +1095,19 @@ def _locks_of(c):
     return {f"lock:{x}" for x in (c.get("locks") or [])}
 
 
-def _conflict(c1, c2):
-    if _locks_of(c1) & _locks_of(c2):
-        return True
-    for a in _files_of(c1):
-        for b in _files_of(c2):
+def _conflict_detail(c1, c2):
+    locks = sorted(_locks_of(c1) & _locks_of(c2))
+    if locks:
+        return locks[0]
+    for a in sorted(_files_of(c1)):
+        for b in sorted(_files_of(c2)):
             if a == b or _path_match(a, b) or _path_match(b, a):
-                return True
-    return False
+                return a if a == b else f"{a} / {b}"
+    return None
+
+
+def _conflict(c1, c2):
+    return _conflict_detail(c1, c2) is not None
 
 
 def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
@@ -1109,12 +1123,15 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
     blocked_how = {i: missing_how[c.get("stage")] for i, c in cards.items()
                    if i.startswith("P15-G") and c.get("stage") in missing_how}
     ready = []
+    conflict_why = {}
     for i, c in cards.items():
         if i in merged or i in running or i in blocked_how:
             continue
         if not set(deps.get(i, [])) <= merged:
             continue
-        if any(j in cards and _conflict(c, cards[j]) for j in running):
+        hit = [(j, _conflict_detail(c, cards[j])) for j in sorted(running) if j in cards and _conflict(c, cards[j])]
+        if hit:
+            conflict_why[i] = hit[0]
             continue
         ready.append(i)
     ready.sort(key=lambda i: (bool(cards[i].get("optional")), -behind.get(i, 0), i))
@@ -1123,7 +1140,9 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
     for i in ready:
         if len(selected) >= slots:
             break
-        if any(j in cards and _conflict(cards[i], cards[j]) for j in selected):
+        hit = [(j, _conflict_detail(cards[i], cards[j])) for j in selected if j in cards and _conflict(cards[i], cards[j])]
+        if hit:
+            conflict_why[i] = hit[0]
             continue
         selected.append(i)
     lines = list(selected)
@@ -1153,6 +1172,9 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
         unmet = sorted(j for j in deps.get(i, []) if j not in merged)
         if unmet:
             lines.append(f"{i} waits for {', '.join(unmet)}")
+        elif i in conflict_why:
+            other, why = conflict_why[i]
+            lines.append(f"{i} conflicts with {other}: {why}")
     return selected, lines, blocked_how
 
 
@@ -1320,7 +1342,7 @@ class Plan:
     def __init__(self, root):
         self.root, self.errors, self.files, self.conflicts = root, [], None, None
         self.p15_raw = load_p15(root, self.errors)
-        self.batch0 = load_batch0(root)
+        self.batch0 = load_batch0(root, self.errors)
         self.has_batch0 = bool(self.batch0)
         cards, self.frozen = load(root, self.errors)
         check_fields(cards, self.errors)
