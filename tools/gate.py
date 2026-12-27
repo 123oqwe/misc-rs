@@ -396,7 +396,10 @@ def compare_hosted(reference, candidate):
         if required not in rj or required not in cj:
             errors.append(f"缺少 {required} 的结果")
     for system in sorted(set(rj) & set(cj)):
-        if rj[system].get("image") != cj[system].get("image"):
+        ref_image, cand_image = rj[system].get("image"), cj[system].get("image")
+        if not ref_image or not cand_image:
+            errors.append(f"{system}: 缺 runner 镜像")
+        elif ref_image != cand_image:
             errors.append(f"{system}: 镜像不同")
         rt, ct = rj[system].get("tests", []), cj[system].get("tests", [])
         if not rt or not ct:

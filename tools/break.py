@@ -569,16 +569,17 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
                 diff_path.write_text(diff, encoding="utf-8")
-                out_json = pathlib.Path(tmp) / "mutants.json"
-                rc, out, timed = _run_cmd(tree, f"cargo mutants --in-diff {diff_path} --timeout 60 --baseline=skip --json -o {out_json}", env=run_env)
+                out_dir = pathlib.Path(tmp) / "mutants-out"
+                rc, out, timed = _run_cmd(tree, f"cargo mutants --in-diff {diff_path} --timeout 60 --baseline=skip --caught -o {out_dir}", env=run_env)
                 data = ""
                 try:
-                    data = out_json.read_text(encoding="utf-8")
+                    data = (out_dir / "mutants.out" / "outcomes.json").read_text(encoding="utf-8")
                 except OSError:
                     pass
-                if timed or rc != 0 or not (out.strip() or data.strip()) or "survived" in out.lower():
+                combined = out + data
+                if timed or rc != 0 or not combined.strip() or "survived" in combined.lower():
                     errors.append("关键卡差异变异未全抓住或没有实际枚举")
-                elif not any(k in (out + data) for k in ("caught", "Caught")) or "No mutants" in (out + data):
+                elif not any(k in combined for k in ("caught", "Caught")) or "No mutants" in combined:
                     rec = manifest.get("zero_enumeration")
                     if not rec:
                         errors.append("零适用没有同头完整枚举和排除明细")
