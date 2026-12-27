@@ -34,8 +34,14 @@ def is_key_card(card):
 
 
 def _is_test_file(path):
-    return ("/tests/" in path or path.startswith("tests/") or path.startswith("tools/tests/")
-            or path.endswith("_test.py") or "/test_" in path)
+    if re.match(r"^crates/[^/]+/tests/", path):
+        return True
+    if path.startswith("tools/tests/"):
+        return True
+    if re.match(r"^tests/[^/]+/tests/", path):
+        return True
+    base = path.rsplit("/", 1)[-1]
+    return base.startswith("test_") and base.endswith(".py") or base.endswith("_test.py")
 
 
 def skip_pure_test(files, commits, card):
@@ -251,7 +257,12 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
             if cases and not set(cases) <= set(failed):
                 errors.append(f"{rid}: 红的不是点名的用例")
             assertion = spec.get("assertion") or ""
-            if assertion and assertion not in (r.get("message") or ""):
+            messages = r.get("failed_messages")
+            if assertion and isinstance(messages, dict):
+                for case in cases or [r.get("failed_test")]:
+                    if assertion not in (messages.get(case) or ""):
+                        errors.append(f"{rid}: {case} 红的不是点名的断言")
+            elif assertion and assertion not in (r.get("message") or ""):
                 errors.append(f"{rid}: 红的不是点名的断言")
     missing = set(selected) - seen
     for rid in sorted(missing):
@@ -307,7 +318,7 @@ def _parse_failures(output):
     blocks = re.split(r"(?m)^={70}\n", output)
     for block in blocks:
         m = re.match(r"^(FAIL|ERROR): (test_\w+) ", block)
-        if not m:
+        if not m or m.group(1) != "FAIL":
             continue
         name = m.group(2)[5:]
         msg = ""
@@ -584,6 +595,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 rc, out, timed = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
                 rec.update(exit=rc, command_exit=rc)
                 failed = _parse_failures(out)
+                rec["failed_messages"] = failed
                 rec["failed_cases"] = sorted(failed)
                 rec["compiled"] = not (rc != 0 and not failed and ("error:" in out or "Error" in out) and "FAILED" not in out)
                 if timed:

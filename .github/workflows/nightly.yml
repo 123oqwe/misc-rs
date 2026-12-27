@@ -43,9 +43,6 @@ jobs:
             stdlib=$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')
             printf '%s\n' 'RUSAGE_SELF = 0' 'class _R: ru_maxrss = 0' 'def getrusage(*a, **k): return _R()' > "$stdlib/resource.py"
           fi
-      - name: explore the reference model in full
-        working-directory: model
-        run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
       - name: free disk space
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -66,6 +63,9 @@ jobs:
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
       - name: doc tests
         run: cargo test --workspace --doc --locked
+      - name: explore the reference model in full
+        working-directory: model
+        run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
 
   a1-live:
     if: ${{ vars.NIGHTLY_LIVE == 'true' }}
