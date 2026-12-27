@@ -730,7 +730,7 @@
    "green_cmd": "cargo nextest run -p agent-cli --test base guide_recipes::",
    "benign": ["firewall_recipe_leaves_normal_calls_alone"],
    "evidence": ["`op`、`sops`、`opa`、LlamaFirewall 各真跑一次，贴出命令和结果；没有账户的写明没跑"],
-   "notes": "`op`、`sops`、`opa`、LlamaFirewall 都用假程序顶替，CI 里不装它们；真的各跑一次，贴进证据。做法里的脚本就写在 `recipes.md` 的代码块里，测试从那里取出来跑，不另存一份。",
+   "notes": "`op`、`sops`、`opa`、LlamaFirewall 都用假程序顶替，CI 里不装它们；真的各跑一次，贴进证据。做法里的脚本就写在 `recipes.md` 的代码块里，测试从那里取出来跑，不另存一份。`automate.md` 开头必须先有一张表，讲五种干活办法各在什么时候用，三列：办法、什么时候用、例子。五行依次是：直接回答（什么都不用）；普通工具（一个 agent 自己干，互不相关的几件可以一起做）；临时子 agent（一件能单独交出去的事）；动态工作流（有先后的好几步，边做边改）；存好的工作流（同样的事反复做）。表下写两句：它先用最简单的，不够才加；你点名了就照你的，权限和花费上限不变。依据是《01》第 14 节的四个能力入口，加上不用入口的直答；RT01 到 RT04 是记账用的名字，不写进说明书。`recipe_configs_load` 读 `automate.md` 时一并核这张表正好这五行、每格不空；少了这张表，这张卡不算做完。",
    "how": {"say": "不写代码也能做的事各给一段能照抄的：按时跑、外面的密钥柜、自己的检查脚本、换网关、遮号码。",
     "use": [
      {"card": "P15-B39", "name": "docs/guide", "for": "查命令、查配置的检查已经管着整个文件夹，新的两份自动进来"},
