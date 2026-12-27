@@ -637,12 +637,12 @@ class P1X48DocsChecks(unittest.TestCase):
 
     def _rule7_errors(self, rule, card, changed):
         errors = []
-        if not all(x in rule for x in ("owns", "tests", "edits", "fixtures", "冻结")):
-            errors.append("rule 7 does not name owns, tests, edits, fixtures and frozen files")
+        if not all(x in rule for x in ("owns", "tests", "edits", "creates", "fixtures", "冻结")):
+            errors.append("rule 7 does not name owns, tests, edits, creates, fixtures and frozen files")
         if "冻结文件只许改" not in rule:
             errors.append("rule 7 does not exempt frozen paths listed in the card")
         allowed = (set(card.get("owns", [])) | set(card.get("tests", [])) | set(card.get("edits", []))
-                   | set(card.get("fixtures", [])))
+                   | set(card.get("creates", [])) | set(card.get("fixtures", [])))
         for path in changed:
             in_fixture = any(path == f or path.startswith(f.rstrip("/") + "/")
                              for f in card.get("fixtures", []))
@@ -668,12 +668,13 @@ class P1X48DocsChecks(unittest.TestCase):
         self.assertIn(7, rules)
         self.assertIn(8, rules)
         card = {"owns": ["a.rs"], "tests": [], "edits": ["tools/tests/test_checks.py", "Cargo.toml"],
-                "fixtures": ["tests/data/new/"]}
-        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py", "Cargo.toml", "tests/data/new/a"]))
+                "creates": ["crates/new/src/lib.rs"], "fixtures": ["tests/data/new/"]}
+        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py", "Cargo.toml", "tests/data/new/a", "crates/new/src/lib.rs"]))
         self.assertTrue(self._rule7_errors(rules[7], card, ["crates/other/src/x.rs"]))
         self.assertTrue(self._rule7_errors(rules[7].replace("edits", "other"), card, ["tools/tests/test_checks.py"]))
         self.assertTrue(self._rule7_errors(rules[7].replace("冻结文件只许改", "冻结文件一律不许改"), card, ["Cargo.toml"]))
         self.assertTrue(self._rule7_errors(rules[7].replace("fixtures", "other"), card, ["tools/tests/test_checks.py"]))
+        self.assertTrue(self._rule7_errors(rules[7].replace("creates", "other"), card, ["crates/new/src/lib.rs"]))
         self.assertEqual([], self._rule8_errors(rules[8], [{"kind": "add", "adds_class": True}]))
         self.assertTrue(self._rule8_errors(rules[8], [{"kind": "modify"}]))
         self.assertTrue(self._rule8_errors(rules[8], [{"kind": "add", "adds_class": False}]))
