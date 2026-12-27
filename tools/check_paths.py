@@ -16,7 +16,7 @@ DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
-TEST_RE = re.compile(r"^(?:crates/[^/]+/tests/(?!data/)|tests/[^/]+/tests/(?!data/)|tests/world/test_|evals/test_|packs/[^/]+/tests/|tools/tests/test_)")
+TEST_RE = re.compile(r"^(?:crates/[^/]+/tests/(?!data/)|tests/[^/]+/tests/(?!data/)|tests/world/test_|evals/(?:real/)?test_|packs/[^/]+/tests/|tools/tests/test_)")
 OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
@@ -89,7 +89,7 @@ def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
         s = lines[i].strip()
-        if "assert" in s and not s.startswith("//"):
+        if "assert" in s and not s.startswith("//") and not FN_RE.match(lines[i]):
             start, buf = i, [s]
             c = _clean(lines[i])
             bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
@@ -130,9 +130,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         miss = _subseq(bl, al)
         if miss is not None:
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
-        for l in al:
-            if l.strip() not in {x.strip() for x in bl} and re.search(r"(?:unittest\.skip|pytest\.mark\.skip)", l):
-                issues.append(f"skip decorator added: {l.strip()}")
+        old_set = {x.strip() for x in bl}
+        for n, l in enumerate(al):
+            s = l.strip()
+            if s in old_set:
+                continue
+            if re.search(r"(?:unittest\.skip|pytest\.mark\.skip|self\.skipTest\b)", s) or \
+                    re.match(r"^(?:return\b|exit\s+0\b|if\s+False\s*:|#\s*assert)", s):
+                issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
     ranges_old, ranges_new, strict_blocks = [], [], []
@@ -201,8 +206,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             nxt_mod = any(re.match(r"\s*(?:pub\s+)?mod\s+", al[k]) for k in range(n, min(len(al), n + 6)))
             if s.startswith("#![") or nxt in old_fn_names or nxt_mod:
                 issues.append(f"line {n + 1}: test condition added: {s}")
-        if re.search(r"\bif\s+false\b", s) or re.match(r"^return\b", s):
+        if re.search(r"\bif\s+false\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if re.match(r"^return\b", s):
+            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+            if fn in old_fn_names:
+                issues.append(f"line {n + 1}: disabled branch added: {s}")
         if s.startswith("/*"):
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
@@ -330,24 +339,35 @@ def main() -> int:
             base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
             head_files = set(gout(root, "ls-tree", "-r", "--name-only", a.head).splitlines())
             errors = []
+            _, valid, _ = check_labels(root, a.head)
             for p in changed:
                 in_base = p in base_files
                 before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
                 after_b = gbytes(root, "show", f"{a.head}:{p}") if p in head_files else b""
                 if DATA_RE.match(p):
-                    if in_base and before_b != after_b:
+                    if in_base and before_b != after_b and "golden-ok" not in valid:
                         errors.append(f"samples on main never change: {p}")
                     elif not in_base:
                         errors.append(f"new samples go to tests/data/: {p}")
-                elif ROOT_DATA_RE.match(p) and in_base and before_b != after_b:
+                elif ROOT_DATA_RE.match(p) and in_base and before_b != after_b and "golden-ok" not in valid:
                     errors.append(f"samples on main never change: {p}")
                 if MIG_RE.match(p) and in_base and before_b != after_b:
                     errors.append(f"migrations on main never change: {p}")
-                if TEST_RE.match(p) and in_base:
+                if TEST_RE.match(p) and in_base and "test-change-ok" not in valid:
                     for issue in growth_issues(before_b.decode("utf-8", "replace"),
                                                after_b.decode("utf-8", "replace"), (), False,
                                                p.endswith((".py", ".sh"))):
                         errors.append(f"{p}: {issue}")
+                if in_base and before_b != after_b and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
+                    bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
+                    oldset = {l.strip() for l in bt.splitlines()}
+                    for line in at.splitlines():
+                        s = line.strip()
+                        if not s or s in oldset:
+                            continue
+                        if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
+                                re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
+                            errors.append(f"{p}: disabling tests is not allowed: {s}")
                 if pathlib.PurePosixPath(p).name == "RESULT.json":
                     errors.append(f"RESULT.json is not allowed in main: {p}")
             for sub in gout(root, "rev-list", "--reverse", f"{mb}..{a.head}").splitlines():
@@ -391,16 +411,35 @@ def main() -> int:
                 base_cards, head_cards = cards_at(root, mb), cards_at(root, head)
                 new_ids = sorted(set(head_cards) - set(base_cards))
                 modified = [i for i in head_cards if i in base_cards and head_cards[i] != base_cards[i]]
-                registry = [p for p in card_files if p.rsplit("/", 1)[-1] == "frozen.json" or p.rsplit("/", 1)[-1].startswith("_")]
+                registry_bad, registry_ok = [], set()
+                for p in card_files:
+                    fn = p.rsplit("/", 1)[-1]
+                    if fn == "frozen.json":
+                        registry_bad.append(p)
+                    elif fn.startswith("_"):
+                        ok = False
+                        if fn == "_p15-challenges.json" and len(new_ids) == 1:
+                            try:
+                                oldj = json.loads(gout(root, "show", f"{mb}:{p}"))
+                                newj = json.loads(gout(root, "show", f"{head}:{p}"))
+                                ok = all(newj.get(k) == v for k, v in oldj.items()) and \
+                                    set(newj) - set(oldj) <= {new_ids[0]} and new_ids[0] in newj
+                            except (RuntimeError, ValueError):
+                                ok = False
+                        if ok:
+                            registry_ok.add(p)
+                        else:
+                            registry_bad.append(p)
                 if len(new_ids) != 1:
                     errors.append("one new card per fix")
-                elif modified or not set(base_cards) <= set(head_cards) or registry:
+                elif modified or not set(base_cards) <= set(head_cards) or registry_bad:
                     errors.append("a fix may only add its own card")
                 elif head_cards[new_ids[0]].get("kind") != "fix":
                     errors.append("a fix may only add its own card")
                 else:
                     nc = head_cards[new_ids[0]]
-                    fix_paths = set(card_files) | {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
+                    fix_paths = set(card_files) - set(registry_bad) | \
+                        {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
         for n, sub in enumerate(gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines(), 1):

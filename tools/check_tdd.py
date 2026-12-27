@@ -20,6 +20,7 @@ gbytes = CP["gbytes"]
 growth_issues = CP["growth_issues"]
 replaces_for = CP["replaces_for"]
 check_labels = CP["check_labels"]
+fn_blocks = CP["_fn_blocks"]
 def exempt(tid, t):
     if tid.startswith("P15-"):
         return None
@@ -66,9 +67,14 @@ def check_proof(card, proof):
         if kind == "docs" or (kind == "gate" and name not in bad_names):
             continue
         if skeleton and kind != "gate" and not c.get("run") and c.get("expect") != "pass":
-            red = isinstance(e, dict) and e.get("status") == "failed" and e.get("assertion")
+            if not isinstance(e, dict):
+                errs.append(f"{name}: no first-round result")
+                continue
+            red = e.get("status") == "failed" and bool(e.get("assertion"))
             if name in required and not red:
                 errs.append(f"{name}: named skeleton behaviour must fail on an assertion first")
+            elif e.get("status") == "failed" and not e.get("assertion"):
+                errs.append(f"{name}: compile failure or no assertion failure is not red")
             if red:
                 skel_red = True
             continue
@@ -173,16 +179,39 @@ def main() -> int:
                             for files in changes for p in files))
             if not single_ok and len(commits) < 2:
                 bad.append(f"只有 {len(commits)} 个提交，至少要两个（先红后绿）")
-        def content(rev, p):
+        def raw(rev, p):
             try:
-                return gbytes(root, "show", f"{rev}:{p}").decode("utf-8", "replace")
+                return gbytes(root, "show", f"{rev}:{p}")
             except (RuntimeError, ValueError):
-                return ""
+                return b""
+        def content(rev, p):
+            return raw(rev, p).decode("utf-8", "replace")
+        first_frozen = {}
+        if commits:
+            for p in changes[0]:
+                if not (test_like(p) or p in raw_tests):
+                    continue
+                ft, bt = content(commits[0], p), content(mb, p) if p in base_files else ""
+                fb, bb = fn_blocks(ft.splitlines()), fn_blocks(bt.splitlines()) if bt else {}
+                frozen = {}
+                for name, segs in fb.items():
+                    old = bb.get(name, [])
+                    for i, (st, lines, tested) in enumerate(segs):
+                        if i >= len(old) or old[i][1] != lines:
+                            frozen[(name, i)] = [l.strip() for l in lines]
+                if frozen:
+                    first_frozen[p] = frozen
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
             for p in files:
+                if idx > 1 and p in first_frozen:
+                    cur = fn_blocks(content(c, p).splitlines())
+                    for (name, i), lines in first_frozen[p].items():
+                        segs = cur.get(name, [])
+                        if i >= len(segs) or [l.strip() for l in segs[i][1]] != lines:
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} {name}")
                 if not (test_like(p) or p in raw_tests):
-                    if idx > 1 and is_fixture(p, fixtures) and content(prev, p) and content(prev, p) != content(c, p):
+                    if idx > 1 and is_fixture(p, fixtures) and raw(prev, p) and raw(prev, p) != raw(c, p):
                         bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
                     continue
                 if p in base_files and "test-change-ok" in labels:
