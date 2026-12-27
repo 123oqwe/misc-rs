@@ -1712,6 +1712,13 @@ def _creates_match_infos(P, cards, infos):
 def cmd_check(P, a):
     errors = list(P.errors)
     infos = []
+    if P.p15_all and P.errors:
+        safe = all(isinstance(c.get("cases"), list)
+                   and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
+                   and all(isinstance(c.get(k), list) for k in ("owns", "edits", "tests", "after"))
+                   for c in P.p15_all.values())
+        if safe:
+            errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
     if P.p15_all and not P.errors:
         cards, deps = P.p15_all, P.p15_deps
         errors += p15_how_errors(P, cards, deps)
