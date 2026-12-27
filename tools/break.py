@@ -33,7 +33,9 @@ def is_key_card(card):
     return False
 
 
-def _is_test_file(path):
+def _is_test_file(path, card=None):
+    if isinstance(card, dict) and path in (card.get("tests") or []):
+        return True
     if re.match(r"^crates/[^/]+/tests/", path):
         return True
     if path.startswith("tools/tests/"):
@@ -47,7 +49,7 @@ def _is_test_file(path):
 def skip_pure_test(files, commits, card):
     if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
         return False
-    return commits == 1 and bool(files) and all(_is_test_file(p) for p in files)
+    return commits == 1 and bool(files) and all(_is_test_file(p, card) for p in files)
 
 
 def verify_checkout(manifest, base, head, check_sha):
@@ -84,7 +86,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
         if not path or not isinstance(line, int):
             errors.append(f"补丁 {pid}: 缺文件或行号")
             continue
-        if _is_test_file(path):
+        if _is_test_file(path, card):
             errors.append(f"补丁 {pid}: 不许改测试文件 {path}")
         cases = p.get("cases")
         if not isinstance(cases, list) or not cases:
@@ -572,7 +574,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     outcomes["results"].append(rec)
                     return
                 files, changed_lines = _patch_files(patch_text)
-                if not files or any(_is_test_file(f) for f in files):
+                if not files or any(_is_test_file(f, card) for f in files):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
                     outcomes["results"].append(rec)
                     return
