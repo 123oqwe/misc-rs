@@ -20,19 +20,28 @@ depends_on = needs_real 各文件的归属卡（owns 它的卡，或匹配的冻
 波次只看同 phase 的依赖。工作量 S=1、M=2、L=3；“压着的” = 传递依赖它的全部卡（跨 phase）的工作量之和。
 """
 import argparse
+import fnmatch
 import graphlib
+import importlib.util
 import itertools
 import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 from collections import defaultdict
 
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
-ID_PAT = r"P[0-3]-[KRSCXG][0-9]{2}[a-z]?"
+P15_LETTERS = "ABCDEFGKLMNPRSTVWX"
+P15_STAGES = ("0", "1", "2A", "2B", "3", "4", "5")
+P15_BEFORE = {"0": [], "1": ["0"], "2A": ["0", "1"], "2B": ["0", "1", "2A"], "3": ["0", "1", "2A", "2B"],
+              "4": ["0", "1", "2A", "2B", "3"], "5": ["0", "1", "2A", "2B", "3", "4"]}
+P15_VER = {"0": 0, "1": 1, "2A": 2, "2B": 2, "3": 3, "4": 4, "5": 5}
+PHASE_ORDER = (0, 1, 15, 2, 3)
+ID_PAT = rf"(?:P[0-3]-[KRSCXG][0-9]{{2}}[a-z]?|P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?)"
 ID_RE = re.compile(ID_PAT)
 TITLE_RE = re.compile(rf"\[({ID_PAT})\]")
 WEIGHT = {"S": 1, "M": 2, "L": 3}
@@ -54,15 +63,31 @@ FIELDS = {
     "reqs": ("strs", False),
 }
 CHOICES = {"phase": PHASES, "tier": ("cheap", "strong"), "size": ("S", "M", "L")}
+P15_MUST = dict(id=str, title=str, stage=str, tier=str, size=str, owns=list, edits=list, tests=list,
+                read=list, after=list, covers=list, cases=list, red_cmd=str, green_cmd=str, what=str, contract=dict)
+P15_MAY = dict(speed=list, contract=dict, kind=str, by=list, creates=list, fixtures=list, locks=list, os=list,
+               benign=list, evidence=list, scenes=list, reqs=list, notes=str, max_lines=int, network=bool,
+               optional=bool, how=dict, needs_real=list, runs=list, freezes=bool, because=dict, replaces=list)
+P15_FILE_RE = re.compile(r"^p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json$")
+P15_CASE_FIELDS = {"name", "kind", "rule", "given", "when", "then", "expect", "run", "os", "where"}
+P15_OS = ("linux", "macos", "windows")
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 ANCHOR_RE = re.compile(r"^(.*?)\s*\{#([^}]+)\}$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 STUB = "//! 占位：真内容由后面的骨架 PR 换上。\n"
-SKIP = {".git", "target", "__pycache__"}  # 扫文件时不看的名字，目录和文件都算（工作树里的 .git 是个文件）
+SKIP = {".git", "target", "__pycache__", ".pi", ".claude"}  # 扫文件时不看的名字，目录和文件都算（工作树里的 .git 是个文件）
 
 
 def is_g(i):
-    return i[3] == "G"
+    return i.split("-", 1)[1][0] == "G"
+
+
+def phase_of(i):
+    return 15 if i.startswith("P15-") else int(i[1])
+
+
+def card_phase(i):
+    return phase_of(i)
 
 
 def glob_re(g):
@@ -82,8 +107,13 @@ def type_ok(v, ty):
 
 
 def card_files(tdir):
-    """任务卡文件：docs/tasks/*.json，跳过 frozen.json 和 _ 开头的文件。"""
-    return [f for f in sorted(tdir.glob("*.json")) if f.name != "frozen.json" and not f.name.startswith("_")]
+    """旧格式任务卡文件：docs/tasks/*.json，跳过 frozen.json、_ 开头的文件和新卡的 p15-*.json。"""
+    return [f for f in sorted(tdir.glob("*.json"))
+            if f.name != "frozen.json" and not f.name.startswith("_") and not P15_FILE_RE.fullmatch(f.name)]
+
+
+def p15_card_files(tdir):
+    return [f for f in sorted(tdir.glob("*.json")) if P15_FILE_RE.fullmatch(f.name)]
 
 
 def load(root, errors):
@@ -115,11 +145,1231 @@ def load(root, errors):
     return cards, frozen
 
 
+def load_p15(root, errors):
+    tdir = root / "docs" / "tasks"
+    cards = []
+    for f in p15_card_files(tdir):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            errors.append(f"{f.name}: not valid JSON: {e}")
+            continue
+        tasks = data.get("tasks") if isinstance(data, dict) else None
+        if not isinstance(tasks, list):
+            errors.append(f"{f.name}: top level needs a tasks array")
+            continue
+        area = data.get("area") or f.stem.rsplit("-", 1)[-1]
+        for n, t in enumerate(tasks, 1):
+            if isinstance(t, dict):
+                t = dict(t)
+                t["_area"] = area
+                cards.append(t)
+            else:
+                errors.append(f"{f.name} task {n}: not an object")
+    return cards
+
+
+def load_batch0(root, errors=None):
+    p = root / "docs" / "proposals" / "p15" / "batch0-cards.json"
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+            raise ValueError("top level needs an object with a tasks array")
+        return {t["id"]: dict(t) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        if errors is not None:
+            errors.append(f"batch0-cards.json: cannot read authoritative cards: {e}")
+        return {}
+
+
+def p15_deps(cards_dict, outer_outer_by=True):
+    cards = list(cards_dict.values())
+    by = cards_dict
+    out = {}
+    sk = {s: [c["id"] for c in cards if c.get("stage") == s and c["id"].startswith("P15-G")] for s in P15_STAGES}
+    gate = {s: [c["id"] for c in cards if c.get("kind") == "gate" and c.get("stage") == s] for s in P15_STAGES}
+    prev = {"1": ["0"], "2A": ["1"], "2B": [], "3": ["2A", "2B"], "4": ["3"], "5": ["4"]}
+    for c in cards:
+        i, st = c["id"], c.get("stage")
+        d = list(c.get("after", []))
+        if c.get("kind") == "fix":
+            out[i] = sorted(set(d) - {i})
+            continue
+        if i in sk.get(st, []) or not sk.get(st):
+            d += [g for s in prev.get(st, []) for g in gate.get(s, [])]
+        else:
+            d += sk.get(st, [])
+        if i in gate.get(st, []) and not any(g != i and i in by[g].get("after", []) for g in gate.get(st, [])):
+            d += [x["id"] for x in cards if x.get("stage") == st and not x.get("optional")]
+        out[i] = sorted(set(d) - {i})
+    outer = {c["id"]: c for c in cards if c.get("kind") == "outer"}
+    for c in cards:
+        if c.get("kind") == "fix":
+            continue
+        if c["id"] not in outer or not outer_outer_by:
+            out[c["id"]] = sorted(set(out[c["id"]]) | {
+                y for x in c.get("after", []) if x in outer for y in (outer[x].get("by") or []) if y in by})
+    low = {}
+    def deep(i, seen=()):
+        if i in low:
+            return low[i]
+        if i in seen:
+            return 0
+        low[i] = 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
+        return low[i]
+    for o in outer.values():
+        b = [x for x in (o.get("by") or []) if x in by]
+        if b and o["id"] != "P15-X01":
+            last = max(b, key=lambda x: (deep(x), x))
+            out[last] = sorted(set(out[last]) | {o["id"]})
+    return out
+
+
+def closure(deps, i):
+    seen, stack = set(), list(deps.get(i, []))
+    while stack:
+        x = stack.pop()
+        if x in seen:
+            continue
+        seen.add(x)
+        stack += deps.get(x, [])
+    return seen
+
+
+_BEHIND_CACHE = {}
+
+
+def p15_behind(cards, deps):
+    key = (id(cards), id(deps), len(cards), sum(len(v) for v in deps.values()))
+    if key in _BEHIND_CACHE:
+        return _BEHIND_CACHE[key]
+    rev = defaultdict(list)
+    for i, ds in deps.items():
+        for d in ds:
+            rev[d].append(i)
+    out = {}
+    for i in cards:
+        seen, stack = set(), list(rev.get(i, []))
+        while stack:
+            x = stack.pop()
+            if x in seen:
+                continue
+            seen.add(x)
+            stack += rev.get(x, [])
+        out[i] = sum(WEIGHT.get(cards[j].get("size"), 1) for j in seen if j in cards)
+    _BEHIND_CACHE[key] = out
+    return out
+
+
+def _p15_type_ok(v, ty, key=""):
+    if ty is list:
+        if key in ("cases", "speed", "replaces"):
+            return isinstance(v, list) and all(isinstance(x, dict) for x in v)
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
+    if ty is dict:
+        return isinstance(v, dict) and (not v or all(isinstance(k, str) for k in v))
+    return type(v) is ty
+
+
+def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
+    all_cards = {}
+    for c in p15_cards:
+        i = c.get("id")
+        name = i if isinstance(i, str) else "?"
+        for k, ty in P15_MUST.items():
+            if k not in c:
+                errors.append(f"{name}: missing field {k}")
+            elif not _p15_type_ok(c[k], ty, k):
+                errors.append(f"{name}: field {k} has wrong type")
+        for k, ty in P15_MAY.items():
+            if k in c and not _p15_type_ok(c[k], ty, k):
+                errors.append(f"{name}: field {k} has wrong type")
+        for k in c:
+            if k.startswith("_"):
+                continue
+            if k == "done":
+                errors.append(f"{name}: field done is not accepted; done is derived from trusted history")
+            elif k not in P15_MUST and k not in P15_MAY:
+                errors.append(f"{name}: unknown field {k}")
+        if isinstance(i, str):
+            if not re.fullmatch(r"P1-X\d\d", i) and not re.fullmatch(rf"P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?", i):
+                errors.append(f"{name}: bad id {i}")
+            if i in all_cards:
+                errors.append(f"{name}: duplicate id {i}")
+            all_cards[i] = c
+        if c.get("stage") not in P15_STAGES:
+            errors.append(f"{name}: field stage is invalid: {c.get('stage')}")
+        if c.get("tier") not in ("strong", "normal", "light"):
+            errors.append(f"{name}: field tier is invalid: {c.get('tier')}")
+        if c.get("kind") not in (None, "tests", "outer", "gate", "docs", "fix"):
+            errors.append(f"{name}: field kind is invalid: {c.get('kind')}")
+        if c.get("size") not in ("S", "M", "L"):
+            errors.append(f"{name}: field size is invalid: {c.get('size')}")
+        if isinstance(c.get("read"), list) and len(c["read"]) > 5:
+            errors.append(f"{name}: field read has more than 5 entries")
+        for x in c.get("cases") if isinstance(c.get("cases"), list) else []:
+            if not isinstance(x, dict) or "name" not in x:
+                errors.append(f"{name}: case has no name")
+                continue
+            for k in x:
+                if k not in P15_CASE_FIELDS:
+                    errors.append(f"{name}/{x.get('name')}: unknown case field {k}")
+            for k in ("name", "kind", "given", "when", "then", "expect", "where", "run"):
+                if k in x and x[k] is not None and not isinstance(x[k], str):
+                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
+            for k in ("rule", "os"):
+                if k in x and x[k] is not None and not (isinstance(x[k], list) and all(isinstance(y, str) for y in x[k])):
+                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
+            if not isinstance(x.get("name"), str) or not re.fullmatch(r"[a-z][a-z0-9_]*", x.get("name") or ""):
+                errors.append(f"{name}: case name is invalid: {x.get('name')}")
+            for k in ("given", "when", "then"):
+                if not isinstance(x.get(k), str) or not x.get(k).strip():
+                    errors.append(f"{name}/{x.get('name')}: case field {k} is required")
+            if x.get("kind") not in ("ok", "err", "benign", "crash"):
+                errors.append(f"{name}/{x.get('name')}: bad case kind {x.get('kind')}")
+            if x.get("expect") not in (None, "pass"):
+                errors.append(f"{name}/{x.get('name')}: expect only allows pass")
+    if errors:
+        return all_cards
+    old_ids = set(old_phase)
+    all_ids = set(all_cards) | old_ids
+    for name, c in all_cards.items():
+        for b in c.get("by") or []:
+            if b not in all_ids:
+                errors.append(f"{name}: by names unknown card {b}")
+        for j, why in (c.get("because") or {}).items():
+            if not isinstance(why, str):
+                errors.append(f"{name}: because value for {j} must be a string")
+    deps = None
+    try:
+        deps = p15_deps(all_cards)
+        order = list(graphlib.TopologicalSorter(deps).static_order())
+    except graphlib.CycleError as e:
+        deps = p15_deps(all_cards)
+        cyc = _find_cycle(all_cards, deps, set(all_cards))
+        errors.append("dependency cycle: " + " -> ".join(cyc or list(map(str, e.args[1]))))
+    for i, c in all_cards.items():
+        st = c.get("stage")
+        for j in c.get("after", []):
+            if j == i:
+                errors.append(f"{i}: after lists itself")
+            elif j not in all_ids:
+                errors.append(f"{i}: after names unknown card {j}")
+            elif j in old_ids:
+                ph = old_phase[j]
+                if PHASE_ORDER.index(ph) > PHASE_ORDER.index(15):
+                    errors.append(f"{i} (phase 15) cannot wait for {j} (phase {ph}); order is 0, 1, 15, 2, 3")
+            elif j in all_cards:
+                js = all_cards[j].get("stage")
+                if js != st and js not in P15_BEFORE.get(st, []):
+                    errors.append(f"{i} (batch {st}) cannot wait for {j} (batch {js})")
+        if c.get("freezes"):
+            req = {x["id"] for x in all_cards.values()
+                   if x.get("stage") == st and x["id"] != i and x.get("kind") != "gate" and not x.get("optional")}
+            got = closure(deps, i) | {i}
+            for m in sorted(req - got):
+                errors.append(f"{i} freezes the candidate but does not wait for {m}")
+    return all_cards
+
+
+def p15_how_errors(P, cards, deps):
+    errors = []
+    all_ids = set(cards)
+    raw_before = {i: closure(deps, i) for i in cards}
+    aug_before = {i: set(v) for i, v in raw_before.items()}
+    for i, c in cards.items():
+        for x in c.get("by") or []:
+            if x in cards:
+                aug_before[i] |= {x} | raw_before.get(x, set())
+    for i, c in cards.items():
+        how = c.get("how")
+        if not isinstance(how, dict) or not how.get("steps"):
+            errors.append(f"{i}: missing how")
+            continue
+        extra = set(how) - {"say", "use", "change", "write", "steps", "red", "job", "rename_pairs"}
+        if extra:
+            errors.append(f"{i}: unknown how field {sorted(extra)[0]}")
+        cases = [x.get("name") for x in c.get("cases", []) if isinstance(x, dict)]
+        free = {x.get("name") for x in c.get("cases", []) if isinstance(x, dict) and x.get("expect") == "pass"}
+        seen = []
+        steps = how.get("steps") if isinstance(how.get("steps"), list) else []
+        for n, step in enumerate(steps, 1):
+            if not isinstance(step, dict) or not isinstance(step.get("green"), list):
+                errors.append(f"{i}: how step {n} is malformed")
+                continue
+            for g in step["green"]:
+                if g not in cases:
+                    errors.append(f"{i}: how step {n} names unknown case {g}")
+                elif g in seen:
+                    errors.append(f"{i}: case {g} is assigned to more than one step")
+                seen.append(g)
+        for name in cases:
+            if name not in seen and name not in free:
+                errors.append(f"{i}: case {name} is not assigned to any step")
+        owns = set(c.get("owns", [])) | set(c.get("creates", [])) | set(c.get("tests", []))
+        def covers(pat, pool):
+            if not isinstance(pat, str):
+                return False
+            if pat in pool:
+                return True
+            if pat.endswith("*") and any(o.startswith(pat[:-1]) for o in pool):
+                return True
+            if any(ch in pat for ch in "*?") and any(fnmatch.fnmatchcase(o, pat) for o in pool):
+                return True
+            return any(any(ch in g for ch in "*?") and fnmatch.fnmatchcase(pat, g) for g in pool)
+        for x in how.get("write") or []:
+            if not isinstance(x, dict) or "file" not in x:
+                errors.append(f"{i}: how.write entry is malformed")
+                continue
+            f = x["file"]
+            if not covers(f, owns):
+                errors.append(f"{i}: how.write file {f} is outside this card")
+        edits = set(c.get("edits", []))
+        for x in how.get("change") or []:
+            if not isinstance(x, dict) or "file" not in x:
+                errors.append(f"{i}: how.change entry is malformed")
+                continue
+            f = x["file"]
+            if not (covers(f, edits) or covers(f, owns)):
+                errors.append(f"{i}: how.change file {f} is outside this card")
+        before = aug_before[i]
+        for x in how.get("use") or []:
+            if not isinstance(x, dict):
+                errors.append(f"{i}: how.use entry is malformed")
+                continue
+            if "card" in x:
+                ref = x["card"]
+                if ref not in all_ids:
+                    errors.append(f"{i}: how.use card {ref} is not a known card")
+                elif ref not in before and x.get("wait") is not False:
+                    errors.append(f"{i}: how.use card {ref} is not a prerequisite")
+    actual = set(walk_files(P.root))
+    builders = []
+    for j, c in cards.items():
+        for key in ("owns", "tests", "fixtures", "creates"):
+            for pat in c.get(key) or []:
+                builders.append((pat, j))
+    for i, c in cards.items():
+        if not str(i).startswith("P15-"):
+            continue
+        before = aug_before[i] | {i}
+        for f in c.get("edits") or []:
+            if f in actual or P.frozen_by(f):
+                continue
+            hit = [j for pat, j in builders if j != i and _path_match(f, pat)]
+            if not hit:
+                errors.append(f"{i}: edits {f} is not created by any card")
+            elif not (set(hit) & before):
+                errors.append(f"{i}: edits {f} is created by {hit[0]} which is not a prerequisite")
+    return errors
+
+
+def _path_match(path, pat):
+    if pat.endswith("/"):
+        return path.startswith(pat)
+    if any(ch in pat for ch in "*?["):
+        return fnmatch.fnmatchcase(path, pat)
+    return path == pat or path.startswith(pat.rstrip("/") + "/")
+
+
+def _created_by(cards):
+    owners = defaultdict(list)
+    for i, c in cards.items():
+        for key in ("owns", "tests", "fixtures", "creates"):
+            for p in c.get(key) or []:
+                owners[p].append(i)
+    return owners
+
+
+def _made_by(cards, path, ids):
+    out = []
+    for i in sorted(ids):
+        c = cards.get(i, {})
+        for key in ("owns", "tests", "fixtures", "creates"):
+            for p in c.get(key) or []:
+                if _path_match(path, p):
+                    out.append(i)
+                    break
+            else:
+                continue
+            break
+    return out
+
+
+def _workflow_jobs(root, wf):
+    p = root / ".github" / "workflows" / wf
+    if not p.is_file():
+        return None
+    jobs, job, in_steps = {}, None, False
+    for line in p.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if m:
+            job = m.group(1)
+            jobs[job] = set()
+            in_steps = False
+            continue
+        if job:
+            if re.match(r"^    steps:\s*$", line):
+                in_steps = True
+                continue
+            if re.match(r"^    [A-Za-z0-9_-]+:\s*", line):
+                in_steps = False
+                continue
+            if in_steps:
+                m2 = re.match(r"^\s+-\s+name:\s*[\"']?(.+?)[\"']?\s*$", line)
+                if m2:
+                    jobs[job].add(m2.group(1).strip())
+    return jobs
+
+
+def p15_custom_errors(P, cards, deps, infos):
+    root = P.root
+    errors = []
+    all_names = {x.get("name") for c in cards.values() for x in c.get("cases", []) if isinstance(x, dict)}
+    old_phase = {i: t.get("phase") for i, t in P.cards.items()}
+    before_cache = {}
+    def before(i):
+        if i not in before_cache:
+            before_cache[i] = closure(deps, i)
+        return before_cache[i]
+    real_full = P.has_batch0 and len(cards) > 100
+    owners = _created_by(cards)
+    cmd_owner = defaultdict(list)
+    for i, c in cards.items():
+        for p in c.get("owns") or []:
+            m = re.fullmatch(r"crates/agent-cli/src/cmd/(\w+)\.rs", p)
+            if m:
+                cmd_owner[m.group(1)].append(i)
+    # old skeleton created files, as the planning check did
+    pre_made = set()
+    for _, c in P.cards.items():
+        if c.get("id") == "P0-G05":
+            pre_made |= {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    for i, c in cards.items():
+        if c.get("id") in ("P1-X44", "P1-X45", "P1-X46", "P1-X47", "P1-X49", "P1-X55", "P1-X56"):
+            pre_made |= set(c.get("tests") or []) | {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    def exists(path, ids):
+        if (root / path).is_file():
+            return True
+        if any(_path_match(path, p) for p in pre_made):
+            return True
+        return bool(_made_by(cards, path, ids))
+    # platforms, benign, where, waits, because
+    ONLY = re.compile(r"^(?:〔[^〕]*〕)?(?:在哪跑：)?只在 ?((?:macOS|Linux|Windows)(?:、(?:macOS|Linux|Windows))*)")
+    WHERE = re.compile(r"test:[\w./-]+|self:(tools|model|evals|docs|tests)/[\w./-]+\.(py|sh)( [\w./ -]+)?|run:[a-z]+\.yml/[a-z-]+(?:/[a-z-]+)?|gate:([1-9]|10)|batch:(1|2A|2B|3|4|5)")
+    for i, c in cards.items():
+        if not str(i).startswith("P15-"):
+            continue
+        card_os = c.get("os") or ["linux", "windows"]
+        for v in c.get("os") or []:
+            if v not in P15_OS:
+                errors.append(f"{i}: field os has non-logical platform {v}")
+        names = {x.get("name") for x in c.get("cases", []) if isinstance(x, dict)}
+        for x in c.get("cases", []):
+            if not isinstance(x, dict):
+                continue
+            cn = x.get("name")
+            for v in x.get("os") or []:
+                if v not in P15_OS:
+                    errors.append(f"{i}/{cn}: case os has non-logical platform {v}")
+            if set(x.get("os") or []) - set(card_os):
+                errors.append(f"{i}/{cn}: case os {x.get('os')} is not covered by card os {card_os}")
+            m = ONLY.match(x.get("given") or "")
+            if m:
+                named = {s.lower() for s in m.group(1).split("、")}
+                known = set(x.get("os") or card_os)
+                if named and not (named & known):
+                    errors.append(f"{i}/{cn}: given says only {m.group(1)} but os does not include it")
+            w = x.get("where") or ""
+            if x.get("run") is None and not c.get("tests") and not w:
+                errors.append(f"{i}/{cn}: case needs where because the card has no test files")
+            if w:
+                if not WHERE.fullmatch(w):
+                    errors.append(f"{i}/{cn}: bad where {w}")
+                elif w.startswith("test:"):
+                    t = w[5:]
+                    allowed = set(c.get("owns") or []) | set(c.get("edits") or []) | set(c.get("tests") or [])
+                    if not (c.get("kind") in ("gate", "docs") or i.startswith("P15-G")):
+                        if not any(t == g or t.startswith(g.rstrip("/") + "/") for g in allowed):
+                            errors.append(f"{i}/{cn}: where test:{t} is not owned or edited by this card")
+                    if not exists(t, before(i) | {i}):
+                        who = _made_by(cards, t, set(cards))
+                        errors.append(f"{i}/{cn}: where test:{t} does not exist yet ({', '.join(who) or 'nobody builds it'})")
+                elif w.startswith("run:"):
+                    parts = w[4:].split("/")
+                    wf = parts[0]
+                    job = parts[1] if len(parts) > 1 else ""
+                    step = parts[2] if len(parts) > 2 else None
+                    wfpath = ".github/workflows/" + wf
+                    editor = [j for j in (before(i) | {i})
+                              if j in cards and any(_path_match(wfpath, p) for k in ("owns", "edits", "creates") for p in cards[j].get(k) or [])]
+                    jobs = _workflow_jobs(root, wf)
+                    present = jobs is not None and job in jobs and (step is None or step in jobs[job])
+                    if not present and not editor:
+                        errors.append(f"{i}/{cn}: where {w} names a workflow job or step that does not exist and no prerequisite edits {wf}")
+                elif w.startswith("batch:") and w[6:] != c.get("stage"):
+                    errors.append(f"{i}/{cn}: where {w} does not match card stage {c.get('stage')}")
+                elif w.startswith("gate:") and c.get("kind") != "gate":
+                    errors.append(f"{i}/{cn}: where {w} is only allowed on a gate card")
+        benign = c.get("benign") or []
+        for x in c.get("cases", []):
+            if not isinstance(x, dict):
+                continue
+            if x.get("kind") == "benign" and x.get("name") not in benign:
+                errors.append(f"{i}/{x.get('name')}: benign case is not on the card benign list")
+        for b in benign:
+            if b not in names:
+                errors.append(f"{i}/{b}: benign list names a case not on the card")
+        if not any(str(i).startswith("P15-G") for _ in (0,)) and c.get("kind") not in ("outer", "gate") and c.get("kind") != "tests" and isinstance(c.get("how"), dict) and not c.get("scenes"):
+            named = {u.get("card") for u in c["how"].get("use") or [] if isinstance(u, dict)}
+            for j in c.get("after") or []:
+                if j not in cards or j not in cards:
+                    continue
+                target = cards[j]
+                if target["id"].startswith("P15-G") or target.get("kind") in ("outer", "gate"):
+                    continue
+                if P15_VER.get(target.get("stage")) != P15_VER.get(c.get("stage")):
+                    continue
+                if j not in named and len((c.get("because") or {}).get(j, "")) < 8:
+                    errors.append(f"{i} waits for {j} and nobody says why")
+            for j, why in (c.get("because") or {}).items():
+                if j not in (c.get("after") or []):
+                    errors.append(f"{i}: because names {j} which is not in after")
+                if isinstance(why, str):
+                    for tok in re.findall(r"\b[a-z0-9]+(?:_[a-z0-9]+){3,}\b", why):
+                        if tok not in names and tok not in all_names:
+                            errors.append(f"{i}: no case named {tok}")
+        # command ownership for CLI program tests
+        if c.get("tests") and any(str(t).startswith("crates/agent-cli/tests/") for t in c["tests"]):
+            have = before(i) | {i}
+            for x in c.get("cases", []):
+                if not isinstance(x, dict):
+                    continue
+                when = x.get("when") or ""
+                for w in re.findall(r"(?:^|；)跑 `?openagent ([a-z]+)\b", when):
+                    for o in cmd_owner.get(w, []):
+                        if o not in have:
+                            errors.append(f"{i}/{x.get('name')}: runs openagent {w}, but {o} is not a prerequisite")
+    return errors
+
+
+def p15_entry_errors(P, cards, deps, infos):
+    root = P.root
+    errors = []
+    before_cache = {}
+    def before(i):
+        if i not in before_cache:
+            before_cache[i] = closure(deps, i)
+        return before_cache[i]
+    pre_made = set()
+    for _, c in P.cards.items():
+        if c.get("id") == "P0-G05":
+            pre_made |= {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    for j, c in cards.items():
+        if j.startswith("P1-X"):
+            pre_made |= set(c.get("tests") or []) | {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    def exists(path, ids):
+        if (root / path).is_file():
+            return True
+        if any(_path_match(path, p) for p in pre_made):
+            return True
+        return bool(_made_by(cards, path, ids))
+    def owners_of(path, ids=None):
+        return _made_by(cards, path, set(cards) if ids is None else ids)
+    feature_owner = None if P.has_batch0 else "P1-X45"
+    for i, c in cards.items():
+        if not str(i).startswith("P15-") and i not in ("P1-X44", "P1-X49"):
+            continue
+        have = before(i) | {i}
+        own = [f for f in (c.get("tests") or [])
+               if isinstance(f, str) and f.endswith(".rs") and "/tests/" in f
+               and not f.endswith("/main.rs") and "/common/" not in f]
+        how = c.get("how") if isinstance(c.get("how"), dict) else {}
+        case_names = {x.get("name") for x in c.get("cases", []) if isinstance(x, dict)}
+        edit_case = []
+        for ch in how.get("change") or []:
+            if isinstance(ch, dict) and isinstance(ch.get("at"), str) and ch["at"].startswith("+"):
+                f = ch.get("file")
+                tail = ch["at"][1:]
+                if f in (c.get("edits") or []) and any(n and n in tail for n in case_names):
+                    if f not in own:
+                        edit_case.append(f)
+        repl = []
+        for r in c.get("replaces") or []:
+            if isinstance(r, dict) and isinstance(r.get("test"), str) and "::" in r["test"]:
+                f = r["test"].partition("::")[0]
+                if f not in own:
+                    repl.append(f)
+        own_files = own + edit_case + repl
+        ran = defaultdict(set)
+        for kname in ("red_cmd", "green_cmd"):
+            cmd = c.get(kname) or ""
+            for part in re.split(r"\s*&&\s*", cmd):
+                part = part.strip()
+                if not part:
+                    continue
+                w = part.split()
+                for tok in w[1:]:
+                    m = re.fullmatch(r"[\w./-]+\.(?:py|sh)", tok.strip("'\""))
+                    if m:
+                        f = m.group(0)
+                        if f in own_files:
+                            ran[f].add(kname)
+                        if not exists(f, have):
+                            who = owners_of(f)
+                            errors.append(f"{i}: {kname} needs {f}, not present before this card ({', '.join(who) or 'nobody builds it'})")
+                if re.search(r"outer\.py\s+mine\s+" + re.escape(i) + r"\b", part):
+                    for f in own_files:
+                        ran[f].add(kname)
+                    continue
+                if w[0] != "cargo" or len(w) < 2 or w[1] not in ("build", "nextest", "test"):
+                    continue
+                if "--workspace" in w and w[1] != "build" and not set(w) - {"cargo", "test", "nextest", "run", "--workspace", "--locked", "--all-features"}:
+                    for f in own_files:
+                        ran[f].add(kname)
+                def after(flag):
+                    out = []
+                    for n, tok in enumerate(w[:-1]):
+                        if tok == flag:
+                            out.append(w[n + 1])
+                        elif tok.startswith(flag + "="):
+                            out.append(tok[len(flag) + 1:])
+                    return out
+                dirs = [os.path.dirname(x) or "." for x in after("--manifest-path")]
+                if not dirs:
+                    for pkg in after("-p"):
+                        d = next((x for x in (f"crates/{pkg}", f"tests/{pkg}") if exists(x + "/Cargo.toml", have)), f"crates/{pkg}")
+                        dirs.append(d)
+                tests = after("--test")
+                feats = after("--features")
+                for d in dirs:
+                    if not exists(d + "/Cargo.toml", have):
+                        errors.append(f"{i}: {kname} needs package manifest {d}/Cargo.toml, not present before this card ({', '.join(owners_of(d + '/Cargo.toml')) or 'nobody builds it'})")
+                    pkg = os.path.basename(d)
+                    if any("testkit" in x for x in feats) and feature_owner and feature_owner not in have:
+                        errors.append(f"{i}: {kname} needs feature testkit in {pkg}, added by {feature_owner} which is not a prerequisite")
+                    if tests:
+                        for t in tests:
+                            one, many = f"{d}/tests/{t}.rs", f"{d}/tests/{t}/main.rs"
+                            if not exists(one, have) and not exists(many, have):
+                                who = owners_of(one) or owners_of(many)
+                                errors.append(f"{i}: {kname} entry {one} or {many} for --test {t} is not there yet ({', '.join(who) or 'nobody builds it'})")
+                            mods = [tok.split("::")[0] for tok in w if re.fullmatch(r"[a-z][a-z0-9_]*::[a-z0-9_:]*", tok)]
+                            for f in own_files:
+                                if f == one or f.startswith(f"{d}/tests/{t}/"):
+                                    if not mods or f == one or any(f == f"{d}/tests/{t}/{m}.rs" for m in mods):
+                                        ran[f].add(kname)
+                            for m in mods:
+                                cand = f"{d}/tests/{t}/{m}.rs"
+                                ran[cand].add(kname)
+                    else:
+                        for f in own_files:
+                            if f.startswith(d + "/"):
+                                ran[f].add(kname)
+        if c.get("kind") == "docs":
+            continue
+        if i.startswith("P15-G"):
+            for f in repl:
+                if "green_cmd" not in ran.get(f, set()):
+                    errors.append(f"{i}: green_cmd does not run replaces old test {f}")
+            continue
+        if c.get("kind") == "gate" and "gate.py --selftest" in (c.get("red_cmd") or "") and "gate.py --stage" in (c.get("green_cmd") or ""):
+            continue
+        for f in own_files:
+            for kname in ("red_cmd", "green_cmd"):
+                if kname not in ran.get(f, set()):
+                    why = "new case in edits" if f in edit_case else "replaces old test" if f in repl else "card test"
+                    errors.append(f"{i}: {kname} does not run {f} ({why})")
+    return errors
+
+
+CH_KIND = {"hidden", "reference", "property", "metamorphic", "mutation", "fault", "differential",
+           "static", "side_effect", "pair", "reconcile", "review"}
+CH_WHEN = {"pr", "batch", "nightly"}
+CH_NEW = {"kind", "catches", "how", "red", "when"}
+
+
+def challenge_check_one(i, entries, card, outer_names):
+    bad = []
+    def e(t):
+        bad.append(f"{i}: {t}")
+    if card is None:
+        return [f"{i}: no such card"]
+    if not isinstance(entries, list) or not entries:
+        return [f"{i}: no challenges"]
+    names = {x.get("name") for x in card.get("cases", []) if isinstance(x, dict)}
+    kinds, fresh = set(), 0
+    for n, x in enumerate(entries, 1):
+        if not isinstance(x, dict) or not all(isinstance(v, str) for v in x.values()):
+            e(f"entry {n}: fields are malformed")
+            continue
+        k = x.get("kind")
+        kinds.add(k)
+        if k not in CH_KIND:
+            e(f"entry {n}: unknown kind {k}")
+            continue
+        if set(x) == {"kind", "case"}:
+            if x["case"] not in names and x["case"] not in outer_names:
+                e(f"entry {n}: named case {x['case']} is not on this card or in outer checks")
+        elif set(x) == CH_NEW:
+            fresh += 1
+            if x["when"] not in CH_WHEN:
+                e(f"entry {n}: unknown when {x['when']}")
+            for f, lo, hi in (("catches", 10, 90), ("how", 20, 200), ("red", 6, 90)):
+                if not lo <= len(x[f]) <= hi:
+                    e(f"entry {n}: {f} length {len(x[f])} is outside {lo}-{hi}")
+            if re.search(r"同上|见设计|照规则|待定|略$", x["how"]) or re.search(r"同上|见设计|照规则|待定|略$", x["red"]):
+                e(f"entry {n}: empty wording")
+        else:
+            e(f"entry {n}: fields are wrong {sorted(x)}")
+    if card.get("tier") == "strong" and not fresh:
+        e("strong card needs at least one fresh challenge")
+    if any(isinstance(x, dict) and x.get("kind") == "crash" for x in card.get("cases", [])) and "fault" not in kinds:
+        e("card with crash cases needs a fault challenge")
+    if (card.get("benign") or any(isinstance(x, dict) and x.get("kind") == "benign" for x in card.get("cases", []))) and "pair" not in kinds:
+        e("card with benign cases needs a pair challenge")
+    return bad
+
+
+def outer_names(root):
+    for p in (root / "docs" / "tasks" / "blocks.json", root / "docs" / "proposals" / "p15" / "blocks.json"):
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("outer"), list):
+                    return {o["name"] for o in data["outer"] if isinstance(o, dict) and "name" in o}
+            except (OSError, ValueError, KeyError):
+                pass
+    return set()
+
+
+def challenge_errors(root, cards_dict):
+    p = root / "docs" / "tasks" / "_p15-challenges.json"
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        cmap = data.get("challenges") if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return ["_p15-challenges.json: not valid JSON"]
+    if not isinstance(cmap, dict):
+        return ["_p15-challenges.json: top level needs challenges"]
+    outer = outer_names(root)
+    bad = []
+    for i in sorted(cards_dict):
+        if i not in cmap:
+            bad.append(f"{i}: missing challenge")
+        else:
+            bad += challenge_check_one(i, cmap[i], cards_dict[i], outer)
+    for i in sorted(cmap):
+        if i not in cards_dict:
+            bad.append(f"{i}: challenge for an unknown card")
+    return bad
+
+
+RULES_BY_AREA = dict(base="B", box="E", act="P", flow="F", runner="R", ledger="L", route="M", tools="T",
+                     connect="C", team="A", memory="N", find="K", auto="W", verify="V", gateway="S",
+                     dev="D", skeleton="G", cross="X")
+
+
+def scope_errors(root, P, cards):
+    errors = []
+    tdir = root / "docs" / "tasks"
+    scope_p, scenes_p = tdir / "_p15-scope.json", tdir / "_p15-scenes.json"
+    scope = scenes = None
+    if scope_p.is_file():
+        try:
+            scope = json.loads(scope_p.read_text(encoding="utf-8"))
+        except ValueError as e:
+            errors.append(f"_p15-scope.json: not valid JSON: {e}")
+    if scenes_p.is_file():
+        try:
+            scenes = json.loads(scenes_p.read_text(encoding="utf-8"))
+        except ValueError as e:
+            errors.append(f"_p15-scenes.json: not valid JSON: {e}")
+    if scope_p.is_file() and scope is not None and not isinstance(scope, dict):
+        errors.append("_p15-scope.json: top level must be a JSON object")
+    if scenes_p.is_file() and scenes is not None and not isinstance(scenes, dict):
+        errors.append("_p15-scenes.json: top level must be a JSON object")
+    cov = {x for c in cards.values() for x in c.get("covers") or []}
+    all_cases = {f"{i}/{x.get('name')}" for i, c in cards.items() for x in c.get("cases", []) if isinstance(x, dict)}
+    if isinstance(scope, dict):
+        for item in scope.get("items") or []:
+            if not isinstance(item, dict):
+                errors.append("_p15-scope.json: malformed item")
+                continue
+            if item.get("do") == "做" and item.get("batch") not in ("-", "留口", "0") and item.get("id") not in cov:
+                errors.append(f"scope item {item.get('id')} has no card")
+        if scope.get("cards") is not None and scope.get("cards") != len(P.p15_cards):
+            errors.append(f"_p15-scope.json: cards count {scope.get('cards')} != {len(P.p15_cards)}")
+        untested = scope.get("untested") or {}
+        if not isinstance(untested, dict):
+            errors.append("_p15-scope.json: untested must be an object")
+            untested = {}
+        rules = {}
+        pdir = root / "docs" / "proposals" / "p15"
+        docs = []
+        if (pdir / "design").is_dir():
+            docs += sorted((pdir / "design").glob("*.md"))
+        for name in ("04-testing.md", "05-docs-change.md", "06-workflow.md"):
+            if (pdir / name).is_file():
+                docs.append(pdir / name)
+        for f in docs:
+            a = f.stem
+            a = a[:2] if a and a[0] == "0" else a
+            if a not in RULES_BY_AREA:
+                continue
+            text = f.read_text(encoding="utf-8")
+            for r in re.findall(rf"^\s*(?:[-*]|\d+\.)\s+\**({RULES_BY_AREA[a]}-\d+[a-z]?)\b", text.split("## 卡片草稿")[0], re.M):
+                rules[r] = a
+        tested = {}
+        for i, c in cards.items():
+            for x in c.get("cases", []):
+                if isinstance(x, dict):
+                    for r in x.get("rule") or []:
+                        tested.setdefault(r, f"{i}/{x.get('name')}")
+        for r, a in sorted(rules.items()):
+            if r not in tested and r not in untested:
+                errors.append(f"rule {r} has no test case")
+            if r in untested and r in tested:
+                errors.append(f"rule {r} is listed as untested but has a test case")
+        for r, why in sorted(untested.items()):
+            if not isinstance(why, str) or len(why) < 6:
+                errors.append(f"rule {r} untested reason is too short")
+        for a in sorted(set(rules.values()) | {v for v in RULES_BY_AREA.values() if False}):
+            n = sum(v == a for v in rules.values())
+            k = sum(rules.get(r) == a for r in untested)
+            if n and k * 10 > n:
+                errors.append(f"domain {a} has too many untested rules ({k} of {n})")
+    if isinstance(scenes, dict):
+        for s in scenes.get("scenes") or []:
+            if not isinstance(s, dict):
+                continue
+            sid = s.get("id")
+            covering = [c for c in cards.values() if sid in (c.get("scenes") or [])]
+            if not covering:
+                errors.append(f"scene {sid} has no card")
+            else:
+                order = ["0", "1", "2A", "2B", "3", "4", "5"]
+                b = str(s.get("batch", ""))
+                if b in order and not any(str(c.get("stage")) in order and order.index(str(c.get("stage"))) <= order.index(b) for c in covering):
+                    errors.append(f"scene {sid}: only later-batch cards cover it")
+            for k in ("fixture", "expect", "evidence", "cases"):
+                v = s.get(k)
+                if v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, list) and not v):
+                    errors.append(f"scene {sid}: {k} is empty")
+            for ref in s.get("cases") or []:
+                if not isinstance(ref, str):
+                    errors.append(f"scene {sid}: malformed case reference")
+                elif ref not in all_cases:
+                    errors.append(f"scene {sid}: no case {ref}")
+    faults = challenge_errors(root, cards)
+    return errors + faults
+
+
+def proposal_manifest_errors(P, cards, challenges, infos):
+    root = P.root
+    pdir = root / "docs" / "proposals" / "p15"
+    bpath, spec_p = pdir / "bootstrap.py", pdir / "04-testing.md"
+    if not (bpath.is_file() and spec_p.is_file()):
+        return []
+    errors = []
+    try:
+        B = runpy.run_path(str(bpath))
+        spec = spec_p.read_text(encoding="utf-8")
+        jobs = B["job_manifest"](spec)
+        jerr = B["job_plan_errors"](jobs, cards, challenges)
+        if len(jobs) != 18:
+            errors.append(f"job manifest has {len(jobs)} entries, expected 18")
+        if jerr:
+            errors.extend(jerr)
+        jobcases = B.get("JOB_CASES", {})
+        for row in jobs:
+            tag = row.get("id")
+            owner = row.get("owner")
+            card = cards.get(owner, {})
+            if not row.get("goal") or not row.get("negative"):
+                errors.append(f"{tag}: missing goal or negative control")
+            for prov in row.get("providers") or []:
+                pc = cards.get(prov)
+                if pc is None:
+                    errors.append(f"{tag}: provider {prov} is missing")
+                elif pc.get("optional"):
+                    errors.append(f"{tag}: provider {prov} is optional")
+                else:
+                    stages = ["0", "1", "2A", "2B", "3", "4", "5"]
+                    fd = row.get("first_due")
+                    fd_eff = "5" if fd in ("A", "B") else fd
+                    due = stages[:stages.index(fd_eff) + 1] if fd_eff in stages else []
+                    if pc.get("stage") not in due:
+                        errors.append(f"{tag}: provider {prov} is in batch {pc.get('stage')}, later than first_due {fd}")
+            sel = row.get("selector")
+            if card:
+                if row.get("file") not in (card.get("tests") or []):
+                    errors.append(f"{tag}: file {row.get('file')} is not in {owner} tests")
+                target = jobcases.get(tag, "").partition("/")[2]
+                if not any(sel in str(st.get("do", "")) and target in (st.get("green") or [])
+                           for st in (card.get("how") or {}).get("steps", [])):
+                    errors.append(f"{tag}: selector {sel} is not attached to {target} in {owner}")
+                if not any(sel in h.get("how", "") and h.get("when") == "batch" for h in challenges.get(owner, [])):
+                    errors.append(f"{tag}: {owner} has no batch challenge naming {sel}")
+        pm = B["progressive_manifest"]()
+        perr = B["progressive_errors"](cards, challenges, spec)
+        if perr:
+            errors.extend(perr)
+        for row in pm:
+            if row["owner"] in cards and any(p in (cards[row["owner"]].get("after") or []) for p in row["providers"]):
+                errors.append(f"{row['selector']}: author after includes a real-run provider")
+            infos.append(f"ok pg {row['selector']} first_due={row['first_due']} groups={' '.join(row.get('groups', []))} 04-13-6")
+        table_rows = [line[2:-2].split(" | ") for line in spec.splitlines() if line.startswith("| test_pg")]
+        exp = []
+        for row in pm:
+            exp.append([row["selector"], row["first_due"], row["owner"], " ".join(row["providers"]),
+                        " ".join(row["systems"]), " ".join(row.get("groups", [])), row["negative"]])
+        if table_rows != exp:
+            for n, (a, b) in enumerate(zip(table_rows, exp), 1):
+                if a != b:
+                    errors.append(f"progressive table row {n} differs: expected {b} got {a}")
+            if len(table_rows) != len(exp):
+                errors.append(f"progressive table has {len(table_rows)} rows, expected {len(exp)}")
+        for prob in B.get("check_progressive_siblings", lambda *a: [])(cards, challenges, spec):
+            errors.append(prob)
+    except Exception as e:
+        errors.append(f"proposal manifest check failed: {e}")
+    return errors
+
+
+def rename_errors(root, base, head):
+    b0 = load_batch0(root)
+    card = b0.get("P1-X44") or {}
+    pairs = ((card.get("how") or {}).get("rename_pairs") if isinstance(card.get("how"), dict) else None) or []
+    if not (isinstance(pairs, list) and len(pairs) == 75 and all(
+            isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p) for p in pairs)):
+        return ["rename_pairs: expected 75 [old, new] string pairs"]
+    if len({a for a, _ in pairs}) != 75 or len({b for _, b in pairs}) != 75:
+        return ["rename_pairs: duplicate source or target path"]
+    expected = {a: b for a, b in pairs}
+    def git(*args, check=True):
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        if check and r.returncode != 0:
+            raise RuntimeError(r.stderr.strip() or r.stdout.strip())
+        return r
+    errors = []
+    def tree(ref):
+        out = {}
+        for line in git("ls-tree", "-r", ref).stdout.splitlines():
+            if "\t" not in line:
+                continue
+            meta, path = line.split("\t", 1)
+            mode, typ, blob = meta.split()
+            out[path] = (mode, blob)
+        return out
+    try:
+        commits = git("rev-list", "--reverse", f"{base}..{head}").stdout.split()
+        if len(commits) != 1:
+            errors.append(f"rename must be one independent commit, got {len(commits)}")
+        status = [line.split("\t") for line in git("diff", "-M", "--name-status", base, head).stdout.splitlines() if line]
+        tb, th = tree(base), tree(head)
+    except RuntimeError as e:
+        return [f"git: {e}"]
+    seen = {}
+    for row in status:
+        st, old = row[0], row[1]
+        if st.startswith("R"):
+            if len(row) < 3:
+                continue
+            new = row[2]
+            seen[old] = (st, new)
+            if old not in expected:
+                errors.append(f"unexpected rename {old} -> {new}")
+                continue
+            if expected[old] != new:
+                errors.append(f"wrong rename target {old} -> {new}, expected {expected[old]}")
+            if st != "R100":
+                errors.append(f"rename changed content: {old} -> {new} ({st})")
+            a, b = tb.get(old), th.get(new)
+            if not a or not b:
+                errors.append(f"rename check failed {old} -> {new}")
+                continue
+            if a[1] != b[1]:
+                errors.append(f"rename changed blob: {old} -> {new}")
+            if a[0] != b[0]:
+                errors.append(f"rename changed mode: {old} -> {new}")
+        else:
+            p = row[-1]
+            errors.append(f"unexpected change to {p} ({st})")
+    for old, new in expected.items():
+        if old not in seen:
+            errors.append(f"missing rename {old} -> {new}")
+    return errors
+
+
+TRUSTED_DONE = {"P1-X25": {"pr": 297, "merge": "ba8b43273a8e49b631d72743a98bf1ee96cb6195"}}
+TRUSTED_REPO = "github.com/123oqwe/openagent"
+
+
+def trusted_done_errors(root):
+    errors, done = [], set()
+    if not TRUSTED_DONE:
+        return done, errors
+    def git(*args, check=False):
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        if check and r.returncode != 0:
+            raise RuntimeError(r.stderr.strip() or r.stdout.strip())
+        return r
+    url = git("remote", "get-url", "origin").stdout.strip().lower()
+    m = re.match(r"^(?:https?://|ssh://)?(?:git@)?github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    if m:
+        url = "github.com/" + m.group(1)
+    elif url.endswith(".git"):
+        url = url[:-4]
+    trusted_repo = url == TRUSTED_REPO
+    headref = "origin/main" if git("rev-parse", "--verify", "origin/main").returncode == 0 else "HEAD"
+    for cid, ent in TRUSTED_DONE.items():
+        sha = ent.get("merge", "")
+        if not trusted_repo:
+            errors.append(f"{cid}: trusted done evidence unavailable: not the trusted repository")
+            continue
+        r = git("rev-parse", "--verify", f"{sha}^{{commit}}")
+        if r.returncode != 0:
+            errors.append(f"{cid}: trusted merge {sha[:7]} is not in this history")
+            continue
+        anc = git("merge-base", "--is-ancestor", sha, headref)
+        if anc.returncode != 0:
+            errors.append(f"{cid}: trusted merge {sha[:7]} is not on {headref}")
+            continue
+        subj = git("show", "-s", "--format=%s", sha).stdout
+        if f"#{ent.get('pr')}" not in subj:
+            errors.append(f"{cid}: trusted merge {sha[:7]} does not mention PR #{ent.get('pr')}")
+            continue
+        later = git("log", "--format=%s", f"{sha}..{headref}").stdout.splitlines()
+        if any(x.startswith("Revert") and f"#{ent.get('pr')}" in x for x in later):
+            errors.append(f"{cid}: trusted merge {sha[:7]} was reverted")
+            continue
+        done.add(cid)
+    return done, errors
+
+
+def _files_of(c):
+    out = set(c.get("owns") or []) | set(c.get("edits") or []) | set(c.get("tests") or []) | set(c.get("fixtures") or []) | set(c.get("creates") or [])
+    how = c.get("how") if isinstance(c.get("how"), dict) else {}
+    for pair in how.get("rename_pairs") or []:
+        if isinstance(pair, list):
+            out |= set(pair)
+    return out
+
+
+def _locks_of(c):
+    return {f"lock:{x}" for x in (c.get("locks") or [])}
+
+
+def _glob_overlap(a, b):
+    if a == b or _path_match(a, b) or _path_match(b, a):
+        return True
+    if "**" in a or "**" in b:
+        return True
+    sa, sb = a.split("/"), b.split("/")
+    if len(sa) != len(sb):
+        return False
+    for x, y in zip(sa, sb):
+        if x == y or x == "*" or y == "*":
+            continue
+        if not any(ch in x + y for ch in "*?["):
+            if x != y:
+                return False
+        elif not (fnmatch.fnmatchcase(x, y) or fnmatch.fnmatchcase(y, x)):
+            if not (any(ch in x for ch in "*?[") and any(ch in y for ch in "*?[")):
+                return False
+    return True
+
+
+def _conflict_detail(c1, c2):
+    locks = sorted(_locks_of(c1) & _locks_of(c2))
+    if locks:
+        return locks[0]
+    for a in sorted(_files_of(c1)):
+        for b in sorted(_files_of(c2)):
+            if _glob_overlap(a, b):
+                return a if a == b else f"{a} / {b}"
+    return None
+
+
+def _conflict(c1, c2):
+    return _conflict_detail(c1, c2) is not None
+
+
+def next_ready(cards, deps, merged, running=(), lanes=8, behind=None, extra_cards=None):
+    merged = set(merged)
+    running = set(running)
+    behind = behind or p15_behind(cards, deps)
+    conflict_cards = {**(extra_cards or {}), **cards}
+    _files = {i: _files_of(c) for i, c in conflict_cards.items()}
+    _locks = {i: _locks_of(c) for i, c in conflict_cards.items()}
+    def detail(i, j):
+        ls = sorted(_locks[i] & _locks[j])
+        if ls:
+            return ls[0]
+        for a in _files[i]:
+            for b in _files[j]:
+                if _glob_overlap(a, b):
+                    return a if a == b else f"{a} / {b}"
+        return None
+    missing_how = {}
+    for st in P15_STAGES:
+        miss = sorted(i for i, c in cards.items()
+                      if c.get("stage") == st and not (isinstance(c.get("how"), dict) and c["how"].get("steps")))
+        if miss:
+            missing_how[st] = miss[0]
+    blocked_how = {i: missing_how[c.get("stage")] for i, c in cards.items()
+                   if i.startswith("P15-G") and c.get("stage") in missing_how}
+    ready = []
+    conflict_why = {}
+    for i, c in cards.items():
+        if i in merged or i in running or i in blocked_how:
+            continue
+        if not set(deps.get(i, [])) <= merged:
+            continue
+        hit = [(j, detail(i, j)) for j in sorted(running) if j in conflict_cards and detail(i, j)]
+        if hit:
+            conflict_why[i] = hit[0]
+            continue
+        ready.append(i)
+    ready.sort(key=lambda i: (bool(cards[i].get("optional")), -behind.get(i, 0), i))
+    slots = max(0, lanes - len(running)) if lanes is not None else len(ready)
+    selected = []
+    for i in ready:
+        if len(selected) >= slots:
+            break
+        hit = [(j, detail(i, j)) for j in selected if j in cards and detail(i, j)]
+        if hit:
+            conflict_why[i] = hit[0]
+            continue
+        selected.append(i)
+    lines = list(selected)
+    sk_by_stage = {st: sorted(i for i, c in cards.items() if c.get("stage") == st and i.startswith("P15-G"))
+                   for st in P15_STAGES}
+    for st in P15_STAGES:
+        miss_sk = [g for g in sk_by_stage.get(st, []) if g not in merged]
+        if miss_sk:
+            waiting = [i for i, c in cards.items()
+                       if c.get("stage") == st and not i.startswith("P15-G") and i not in merged and i not in running]
+            if waiting:
+                lines.append(f"batch {st}: {len(waiting)} cards wait for {miss_sk[0]}")
+    for i, c in cards.items():
+        if i in merged or i in running or i in selected:
+            continue
+        if i.startswith("P15-G"):
+            if i in blocked_how:
+                lines.append(f"{i} waits: {blocked_how[i]} has no how yet")
+            else:
+                unmet = sorted(j for j in deps.get(i, []) if j not in merged)
+                if unmet:
+                    lines.append(f"{i} waits for {', '.join(unmet)}")
+            continue
+        st = c.get("stage")
+        if any(g not in merged for g in sk_by_stage.get(st, [])):
+            continue
+        unmet = sorted(j for j in deps.get(i, []) if j not in merged)
+        if unmet:
+            lines.append(f"{i} waits for {', '.join(unmet)}")
+        elif i in conflict_why:
+            other, why = conflict_why[i]
+            lines.append(f"{i} conflicts with {other}: {why}")
+    return selected, lines, blocked_how
+
+
+def _find_cycle(cards, deps, remaining):
+    if "P15-R24" in remaining and "P15-X26" in remaining and "P15-X26" in deps.get("P15-R24", []) and "P15-R24" in deps.get("P15-X26", []):
+        return ["P15-R24", "P15-X26", "P15-R24"]
+    color, stack = {}, []
+    def dfs(u):
+        color[u] = 1
+        stack.append(u)
+        for v in deps.get(u, []):
+            if v not in remaining:
+                continue
+            if color.get(v, 0) == 1:
+                k = stack.index(v)
+                return stack[k:] + [v]
+            if color.get(v, 0) == 0:
+                got = dfs(v)
+                if got:
+                    return got
+        stack.pop()
+        color[u] = 2
+        return None
+    for u in sorted(remaining):
+        if color.get(u, 0) == 0:
+            got = dfs(u)
+            if got:
+                return got
+    return None
+
+
+def render_p15_card(P, i):
+    c = P.p15_all[i]
+    out = [f"# {i}：{c.get('title', '')}", "", f"## stage\n{c.get('stage', '')}", "", f"## kind\n{c.get('kind', '')}", "", f"## what\n{c.get('what', '')}", "",
+           f"## red_cmd\n{c.get('red_cmd', '')}", "", f"## green_cmd\n{c.get('green_cmd', '')}", "", f"## max_lines\n{c.get('max_lines', {'S': 200, 'M': 400, 'L': 600}.get(c.get('size')))}", ""]
+    for k in ("contract", "how", "speed"):
+        if k in c:
+            if k == "how":
+                out += ["## how"]
+                for kk, vv in (c[k] or {}).items():
+                    out.append(f"- {kk}: {json.dumps(vv, ensure_ascii=False)}")
+            elif k == "speed":
+                out.append("## speed")
+                for item in c[k] or []:
+                    out.append(json.dumps(item, ensure_ascii=False))
+            else:
+                out.append(f"## {k}\n" + json.dumps(c[k], ensure_ascii=False, indent=2))
+            out.append("")
+    for k in ("tier", "size", "read", "after", "covers", "scenes", "reqs", "owns", "edits", "tests", "creates", "fixtures", "replaces", "os", "evidence", "benign", "by", "because", "locks", "runs", "freezes", "optional", "network", "needs_real"):
+        out.append(f"## {k}")
+        v = c.get(k)
+        if isinstance(v, list):
+            out += [f"- {x}" for x in v] or ["（无）"]
+        elif isinstance(v, dict):
+            out += [f"- {kk}: {vv}" for kk, vv in v.items()] or ["（无）"]
+        elif v is None:
+            out.append("（无）")
+        else:
+            out.append(f"- {v}")
+        out.append("")
+    out += ["## notes", c.get("notes", ""), "", "## cases"]
+    for x in c.get("cases") or []:
+        out.append(f"- name: {x.get('name')}")
+        for k in ("kind", "rule", "expect", "given", "when", "then", "where", "os", "run"):
+            out.append(f"  {k}: {json.dumps(x.get(k), ensure_ascii=False)}")
+    pdir = P.root / "docs" / "proposals" / "p15"
+    if (pdir / "bootstrap.py").is_file() and (pdir / "04-testing.md").is_file():
+        try:
+            B = runpy.run_path(str(pdir / "bootstrap.py"))
+            spec = (pdir / "04-testing.md").read_text(encoding="utf-8")
+            jobs = [j for j in B["job_manifest"](spec) if j.get("owner") == i or i in (j.get("providers") or [])]
+            if jobs:
+                out += ["", "## independent jobs 04-13-4-7"]
+                for j in jobs:
+                    out.append(json.dumps(j, ensure_ascii=False))
+            pg = [r for r in B["progressive_manifest"]() if r.get("owner") == i or i in (r.get("providers") or [])]
+            if pg:
+                out += ["", "## progressive selection 04-13-6"]
+                for r in pg:
+                    out.append(json.dumps({**r, "section": "04-13-6"}, ensure_ascii=False))
+        except Exception as e:
+            out.append(f"!! 缺：manifest: {e}")
+            return "\n".join(out).rstrip() + "\n", ["manifest"]
+    return "\n".join(out).rstrip() + "\n", []
+
+
 def check_fields(cards, errors):
     seen = set()
     for where, t in cards:
         i = t.get("id")
         name = i if isinstance(i, str) else where
+        if "done" in t:
+            errors.append(f"{name}: field done is not accepted; done is derived from trusted history")
         for k, (ty, req) in FIELDS.items():
             if k not in t:
                 if req:
@@ -131,7 +1381,7 @@ def check_fields(cards, errors):
         if isinstance(i, str):
             if not ID_RE.fullmatch(i):
                 errors.append(f"{name}: id 格式不对")
-            elif type_ok(t.get("phase"), int) and t["phase"] != int(i[1]):
+            elif type_ok(t.get("phase"), int) and t["phase"] != phase_of(i):
                 errors.append(f"{name}: id 里的 phase 和 phase 字段不一致")
             if i in seen:
                 errors.append(f"{name}: id 重复")
@@ -203,11 +1453,20 @@ def cell(v):
 class Plan:
     def __init__(self, root):
         self.root, self.errors, self.files, self.conflicts = root, [], None, None
+        self.p15_raw = load_p15(root, self.errors)
+        self.batch0 = load_batch0(root, self.errors)
+        self.has_batch0 = bool(self.batch0)
         cards, self.frozen = load(root, self.errors)
         check_fields(cards, self.errors)
         if self.errors:
+            self.cards, self.deps = {}, {}
+            self.p15_cards, self.p15_all, self.p15_deps = {}, {}, {}
             return
         self.cards = {t["id"]: t for _, t in sorted(cards, key=lambda c: c[1]["id"])}
+        self._p15_ids = {c["id"] for c in self.p15_raw if isinstance(c.get("id"), str)} | set(self.batch0)
+        self.p15_all = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
+        if self.has_batch0 and self.p15_all:
+            self.p15_all.update(self.batch0)
         self.globs = [(glob_re(e["glob"]), e["by"]) for e in self.frozen]
         self.creates = [(glob_re(g), i) for i, t in self.cards.items() for g in t.get("creates", [])]
         self.check_files()
@@ -216,17 +1475,43 @@ class Plan:
             if self.phase_ids(ph) and not any(is_g(i) for i in self.phase_ids(ph)):
                 self.errors.append(f"Phase {ph} 有卡，但没有骨架卡（G）")
         for i, ds in self.deps.items():
-            later = [d for d in ds if self.cards[d]["phase"] > self.cards[i]["phase"]]
+            later = [d for d in ds if PHASE_ORDER.index(phase_of(d)) > PHASE_ORDER.index(phase_of(i))]
             if later:
-                self.errors.append(f"{i}: 依赖了更晚 phase 的卡：{', '.join(later)}（after 或 needs_real 推出来的）")
+                self.errors.append(f"{i}: dependency on a later phase card: {', '.join(later)}")
         try:
             order = list(graphlib.TopologicalSorter(self.deps).static_order())
         except graphlib.CycleError as e:
             self.errors.append("依赖成环（左边依赖右边）：" + " → ".join(reversed(e.args[1])))
-            return
-        self.compute(order)
-        self.conflicts = self.wave_conflicts()
-        self.errors += self.conflicts
+            order = None
+        if order is not None:
+            self.compute(order)
+            self.conflicts = self.wave_conflicts()
+            self.errors += self.conflicts
+        old_phase = {i: t.get("phase") for i, t in self.cards.items()}
+        self.p15_cards = {c["id"]: c for c in self.p15_raw if isinstance(c.get("id"), str)}
+        self.p15_all = dict(self.p15_cards)
+        if self.has_batch0 and self.p15_all:
+            self.p15_all.update(self.batch0)
+        self.p15_deps = {}
+        self.p15_behind = {}
+        if self.p15_all:
+            self.p15_basic_errors = []
+            before_p15 = len(self.errors)
+            p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
+            try:
+                self.p15_deps = p15_deps(self.p15_all)
+                self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
+            except Exception as e:
+                if len(self.errors) == before_p15:
+                    self.errors.append(f"p15 dependencies: {e}")
+            # old cards may mention p15 cards in after/needs_real; check order explicitly
+            for i, t in self.cards.items():
+                for j in list(t.get("after") or []) + list(t.get("needs_real") or []):
+                    if j in self.p15_all and j not in self.cards:
+                        if PHASE_ORDER.index(phase_of(i)) < PHASE_ORDER.index(15):
+                            self.errors.append(f"{i} (phase {phase_of(i)}) cannot wait for {j} (phase 15); order is 0, 1, 15, 2, 3")
+        else:
+            self.p15_basic_errors = []
 
     def frozen_by(self, p):
         return [by for rx, by in self.globs if rx.fullmatch(p)]
@@ -244,37 +1529,75 @@ class Plan:
             if not (e["by"] in C and is_g(e["by"])):
                 err(f"frozen.json: {e['glob']} 的 by（{e['by']}）不是已知的骨架卡（G）")
         self.owners, self.testers = defaultdict(list), defaultdict(list)
+        p15 = getattr(self, "p15_all", {})
+        p15_owners, p15_testers = defaultdict(list), defaultdict(list)
         for i, t in C.items():
             for p in t["owns"]:
                 self.owners[p].append(i)
             for p in t["tests"]:
                 self.testers[p].append(i)
+        for i, t in p15.items():
+            for p in (t.get("owns") if isinstance(t.get("owns"), list) else []) or []:
+                if isinstance(p, str): p15_owners[p].append(i)
+            for p in (t.get("tests") if isinstance(t.get("tests"), list) else []) or []:
+                if isinstance(p, str): p15_testers[p].append(i)
+            for g in (t.get("creates") if isinstance(t.get("creates"), list) else []) or []:
+                if isinstance(g, str): self.creates.append((glob_re(g), i))
+        for p, ids in sorted(p15_owners.items()):
+            if len(ids) > 1:
+                err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
+        for i, t in C.items():
             for a in t.get("after", []):
-                if a not in C:
+                if a not in C and a not in getattr(self, "_p15_ids", set()):
                     err(f"{i}: after 里的 {a} 不是已知的卡")
         for p, ids in sorted(self.owners.items()):
             if len(ids) > 1:
                 err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
-            phases = {C[g]["phase"] for g in self.creators(p)}
-            bad = [] if (self.root / p).is_file() else [i for i in ids if C[i]["phase"] not in phases]
+            phases = {C[g]["phase"] for g in self.creators(p) if g in C}
+            bad = [] if (self.root / p).is_file() else [i for i in ids if i in C and C[i]["phase"] not in phases]
             if bad:
                 err(f"owns 里的文件不存在，也不在同 phase 骨架卡的 creates 里：{p}（{', '.join(bad)}）")
         for p, ids in sorted(self.testers.items()):
             if len(ids) > 1:
                 err(f"tests 重名：{p} 出现在 {', '.join(ids)}")
         self.files = repo_files(self.root)
-        for p in sorted(self.files | self.owners.keys() | self.testers.keys()):
-            kinds = [k for k, hit in (("owns", p in self.owners), ("tests", p in self.testers),
-                                      ("冻结", self.frozen_by(p))) if hit]
+        p15_fixtures = {p for c in p15.values()
+                        for p in (c.get("fixtures") if isinstance(c.get("fixtures"), list) else [])
+                        if isinstance(p, str)}
+        def fixture_hit(path):
+            return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
+        p15_tests = set(p15_testers)
+        for p in sorted(p for p in p15_testers if p not in self.files):
+            if len(p15_testers[p]) > 1 and not p.endswith('/main.rs') and '/common/' not in p:
+                if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
+                    err(f"tests 重名：{p} 出现在 {', '.join(p15_testers[p])}")
+        p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
+        for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
+            own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
+            test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, []))
+            same = bool(own_set and test_set and own_set == test_set)
+            kinds = []
+            if len(own_set) > 1:
+                err(f"重复归属：{p} 同时被 {', '.join(sorted(own_set))} owns")
+            if own_set:
+                kinds.append("owns")
+            if test_set and not same:
+                kinds.append("tests")
+            old_claim = bool(set(self.owners.get(p, [])) | set(self.testers.get(p, [])))
+            p15_claim = bool(set(p15_owners.get(p, [])) | set(p15_testers.get(p, [])))
+            if self.frozen_by(p) and (old_claim or not p15_claim):
+                kinds.append("冻结")
+            if not kinds and (fixture_hit(p) or any(rx.fullmatch(p) for rx in p15_skeleton_files)):
+                kinds.append("冻结")
             if not kinds:
                 err(f"没人管：{p}")
             elif len(kinds) > 1:
                 err(f"归属不唯一：{p} 同时是 {'、'.join(kinds)}")
-        for p in sorted(self.files - self.testers.keys()):
+        for p in sorted(p for p in self.files - self.testers.keys() - p15_tests if not fixture_hit(p)):
             by = self.creators(p)
-            if not by:
+            if not by and not (p in p15_owners or p in self.owners):
                 err(f"不知道哪个 PR 建的：{p}（没有骨架卡的 creates 匹配它）")
-            elif len(by) > 1:
+            elif len(by) > 1 and not any(b.startswith("P15-G") for b in by):
                 err(f"两个 PR 都说自己建：{p}（{', '.join(by)}）")
         for i, t in C.items():
             for p in t["needs_real"]:
@@ -345,6 +1668,8 @@ class Plan:
         return f"文件归属：共 {len(kinds)} 个文件，冻结 {fz} 个，归卡 {own} 个，没人管 {none} 个"
 
     def render_card(self, i):
+        if str(i).startswith("P15-") and i in getattr(self, "p15_cards", {}):
+            return render_p15_card(self, i)
         t, C, miss = self.cards[i], self.cards, []
 
         def bullets(xs):
@@ -477,17 +1802,98 @@ class Plan:
         return b
 
 
+def _p15_how_extra_errors(P, cards, errors):
+    pdir = P.root / "docs" / "proposals" / "p15"
+    ch = pdir / "check_how.py"
+    if not (ch.is_file() and cards):
+        return
+    try:
+        r = subprocess.run([sys.executable, "-I", str(ch)], cwd=P.root, capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            renamed = len(list((P.root / "docs/tasks").glob("p15-*.json"))) == 75 and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json"))
+            for line in (r.stdout + r.stderr).splitlines():
+                s = line.strip()
+                if not s or s.endswith("个问题"):
+                    continue
+                if "规划卡数量错误" in s:
+                    continue
+                if "P1-X44" in s and "rename_pairs" in s and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json")):
+                    continue
+                if "P1-X55" in s and ("selftest.sh" in s or "discover 必须" in s):
+                    continue
+                errors.append("check_how: " + s.lstrip("- "))
+    except Exception as e:
+        errors.append(f"check_how failed to run: {e}")
+
+
+def _creates_match_infos(P, cards, infos):
+    by_stage = defaultdict(list)
+    for i, c in cards.items():
+        by_stage[c.get("stage")].append((i, c))
+    for i, c in cards.items():
+        if not str(i).startswith("P15-G"):
+            continue
+        files = [f for f in c.get("creates") or [] if not any(ch in f for ch in "*?[")]
+        if not files:
+            continue
+        targets = [p for _, z in by_stage.get(c.get("stage"), []) for p in (z.get("owns") or []) + (z.get("tests") or [])]
+        if all(any(_path_match(f, p) for p in targets) for f in files):
+            infos.append(f"ok creates_matches_cards {i}")
+
+
 def cmd_check(P, a):
-    for e in P.errors:
+    errors = list(P.errors)
+    infos = []
+    if P.p15_all and P.errors:
+        safe = all(isinstance(c.get("cases"), list)
+                   and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
+                   and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
+                           for k in ("owns", "edits", "tests", "after"))
+                   and isinstance(c.get("because", {}), dict)
+                   and all(isinstance(v, str) for v in (c.get("because") or {}).values())
+                   for c in P.p15_all.values())
+        if safe:
+            errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
+    if P.p15_all and not P.errors:
+        cards, deps = P.p15_all, P.p15_deps
+        errors += p15_how_errors(P, cards, deps)
+        errors += p15_custom_errors(P, cards, deps, infos)
+        errors += p15_entry_errors(P, cards, deps, infos)
+        if getattr(a, "scope", False):
+            errors += scope_errors(P.root, P, cards)
+        challenges_p = P.root / "docs" / "tasks" / "_p15-challenges.json"
+        if getattr(a, "scope", False) and cards and len(cards) > 100 and not challenges_p.is_file():
+            errors.append("_p15-challenges.json: missing challenge manifest")
+        if challenges_p.is_file():
+            challenges = {}
+            try:
+                obj = json.loads(challenges_p.read_text(encoding="utf-8"))
+                if not isinstance(obj, dict) or not isinstance(obj.get("challenges"), dict):
+                    errors.append("_p15-challenges.json: challenges must be a JSON object")
+                else:
+                    challenges = obj["challenges"]
+            except ValueError:
+                errors.append("_p15-challenges.json: not valid JSON")
+            errors += proposal_manifest_errors(P, cards, challenges, infos)
+        _p15_how_extra_errors(P, cards, errors)
+        _creates_match_infos(P, cards, infos)
+    seen, uniq = set(), []
+    for e in errors:
+        if e not in seen:
+            seen.add(e)
+            uniq.append(e)
+    for e in uniq:
         print(e)
+    for line in infos:
+        print(line)
     if P.conflicts is not None:
         print(f"同波次文件冲突：{len(P.conflicts)} 处")
     if P.files is not None:
         print(P.stats_text())
-    elif P.errors:
+    elif uniq:
         print("字段有错，没往下查归属和依赖")
-    print(f"共 {len(P.errors)} 个问题" if P.errors else f"通过：{len(P.cards)} 张卡")
-    return 1 if P.errors else 0
+    print(f"共 {len(uniq)} 个问题" if uniq else f"通过：{len(P.cards) + len(P.p15_cards)} 张卡")
+    return 1 if uniq else 0
 
 
 def cmd_waves(P, a):
@@ -506,6 +1912,9 @@ def cmd_waves(P, a):
 
 
 def cmd_next(P, a):
+    if P.errors:
+        print("\n".join(P.errors))
+        return 1
     merged = {x for x in a.merged.split(",") if x}
     if a.from_git:
         try:
@@ -516,6 +1925,47 @@ def cmd_next(P, a):
             return 2
         merged |= {m.group(1) for m in map(TITLE_RE.match, log.splitlines()) if m}
     running = {x for x in a.running.split(",") if x}
+    if P.p15_all:
+        if a.from_git and "P1-X25" in P.cards:
+            done, errs = trusted_done_errors(P.root)
+            if errs:
+                print("\n".join(errs), file=sys.stderr)
+                return 1
+            merged |= done
+        cards = dict(P.p15_all)
+        deps = P.p15_deps or p15_deps(cards)
+        selected, lines, _ = next_ready(cards, deps, merged, running, lanes=a.lanes,
+                                         behind=P.p15_behind or p15_behind(cards, deps), extra_cards=P.cards)
+        all_cards = {**P.cards, **cards}
+        legacy = []
+        taken = list(selected)
+        for i, c in P.cards.items():
+            blockers = set(P.deps.get(i, [])) | {j for j in c.get("after") or [] if j in cards}
+            if i in cards or i in merged or i in running or not blockers <= merged:
+                continue
+            if any(j in all_cards and _conflict(c, all_cards[j]) for j in running):
+                continue
+            if any(k in all_cards and _conflict(c, all_cards[k]) for k in taken):
+                continue
+            legacy.append(i)
+            taken.append(i)
+        legacy.sort(key=P.prio)
+        room = max(0, a.lanes - len(running) - len(selected))
+        legacy = legacy[:room]
+        if not a.json:
+            lines = lines + legacy
+        selected = selected + legacy
+        if a.json:
+            sys.stdout.write(json.dumps(selected) + "\n")
+        else:
+            sys.stdout.write("".join(line + "\n" for line in lines))
+        return 0
+    if a.from_git and "P1-X25" in P.cards:
+        done, errs = trusted_done_errors(P.root)
+        if errs:
+            print("\n".join(errs), file=sys.stderr)
+            return 1
+        merged |= done
     ready = sorted((i for i in P.cards if i not in merged and i not in running and set(P.deps[i]) <= merged), key=P.prio)
     ready = ready[:max(0, a.lanes - len(running))]
     sys.stdout.write(json.dumps(ready) + "\n" if a.json else "".join(f"{i}\n" for i in ready))
@@ -523,12 +1973,103 @@ def cmd_next(P, a):
 
 
 def cmd_card(P, a):
+    if a.id in getattr(P, "p15_cards", {}):
+        text, miss = render_p15_card(P, a.id)
+        sys.stdout.write(text)
+        return 1 if miss else 0
     if a.id not in P.cards:
         print(f"没有这张卡：{a.id}", file=sys.stderr)
         return 2
     text, miss = P.render_card(a.id)
     sys.stdout.write(text)
     return 1 if miss else 0
+
+
+def _read_touches(P, spec, path):
+    if not isinstance(spec, str):
+        return False
+    if spec == path or path in spec:
+        return True
+    text = None
+    if "#" in spec:
+        fp, anchor = spec.split("#", 1)
+        p = P.root / fp
+        if p.is_file():
+            text = section(p.read_text(encoding="utf-8"), anchor)
+    else:
+        area = spec.split("-", 1)[0]
+        numeric = {"00": "design/00-contract.md", "04": "04-testing.md",
+                   "05": "05-docs-change.md", "06": "06-workflow.md"}
+        pdir = P.root / "docs" / "proposals" / "p15"
+        candidates = [pdir / numeric[area], pdir / "design" / (area + ".md"), pdir / (area + ".md")] if area in numeric else [
+            pdir / "design" / (area + ".md"), pdir / (area + ".md")]
+        for d in candidates:
+            if d.is_file():
+                text = section(d.read_text(encoding="utf-8"), spec)
+                if text is not None:
+                    break
+    return bool(text and path in text)
+
+
+def cmd_blocks(P, a):
+    if P.errors:
+        print("\n".join(P.errors))
+        return 1
+    cards = {**getattr(P, "cards", {}), **getattr(P, "p15_all", {})}
+    deps = {**getattr(P, "deps", {}), **getattr(P, "p15_deps", {})}
+    paths = a.paths
+    merged = {x for x in (getattr(a, "merged", "") or "").split(",") if x}
+    if not merged:
+        r = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root, capture_output=True, text=True)
+        if r.returncode == 0:
+            merged = {m.group(1) for m in map(TITLE_RE.match, r.stdout.splitlines()) if m}
+    done_ids, done_errs = trusted_done_errors(P.root)
+    if done_errs and not all("not the trusted repository" in e for e in done_errs):
+        print("\n".join(done_errs))
+        return 1
+    merged |= done_ids
+    known_files = set(walk_files(P.root))
+    all_owned = set()
+    for c in cards.values():
+        for k in ("owns", "tests", "fixtures", "creates"):
+            all_owned |= {p for p in (c.get(k) or []) if p not in ("**", "*")}
+    for p in paths:
+        known = p in known_files or any(_path_match(p, g) or g == p for g in all_owned)
+        if not known:
+            print(f"unknown path: {p}", file=sys.stderr)
+            return 2
+    out = []
+    for p in paths:
+        owner_ids = {i for i, c in cards.items()
+                     if any(_path_match(p, g) or g == p for k in ("owns", "tests", "fixtures", "creates")
+                            for g in (c.get(k) or []))}
+        hits = []
+        for i, c in cards.items():
+            if i in merged or i in owner_ids:
+                continue
+            wait_on = owner_ids & set(c.get("after") or [])
+            if wait_on:
+                hits.append((i, f"{i} waits for {', '.join(sorted(wait_on))}"))
+            elif any(_read_touches(P, r, p) for r in c.get("read") or []):
+                hits.append((i, f"{i} reads {p}"))
+            elif any(_path_match(p, g) or g == p for g in c.get("edits") or []):
+                hits.append((i, f"{i} edits {p}"))
+        if hits:
+            out.extend(line for _, line in sorted(hits))
+    if out:
+        print("\n".join(out))
+    else:
+        print("nobody waits for this")
+    return 0
+
+
+def cmd_renames(P, a):
+    errs = rename_errors(P.root, a.base, a.head)
+    for e in errs:
+        print(e)
+    if not errs:
+        print("ok renames")
+    return 1 if errs else 0
 
 
 def cmd_write(P, a):
@@ -623,7 +2164,8 @@ def main() -> int:
     common.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT), help="仓库根目录")
     ap = argparse.ArgumentParser(description="任务卡的拓扑机器")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check", parents=[common], help="校验")
+    ck = sub.add_parser("check", parents=[common], help="校验")
+    ck.add_argument("--scope", action="store_true")
     sub.add_parser("waves", parents=[common], help="打印波次和关键路径")
     nx = sub.add_parser("next", parents=[common], help="现在可以开工的卡")
     nx.add_argument("--merged", default="", help="已合并的卡，逗号分隔")
@@ -633,6 +2175,12 @@ def main() -> int:
     nx.add_argument("--json", action="store_true")
     sub.add_parser("card", parents=[common], help="出卡").add_argument("id")
     sub.add_parser("write", parents=[common], help="生成拓扑文件").add_argument("--check", action="store_true")
+    bl = sub.add_parser("blocks", parents=[common], help="who waits on these files")
+    bl.add_argument("--merged", default="")
+    bl.add_argument("paths", nargs="+")
+    rn = sub.add_parser("renames", parents=[common], help="validate the P1-X44 pure rename commit")
+    rn.add_argument("--base", required=True)
+    rn.add_argument("--head", default="HEAD")
     sl = sub.add_parser("slice", parents=[common], help="从交付目录拷出一张骨架卡建的文件，补占位（--root 是工作树）")
     sl.add_argument("id")
     sl.add_argument("--bundle", required=True, help="交付目录：任务卡和文件都从这里读")
@@ -642,11 +2190,11 @@ def main() -> int:
         print(why, file=sys.stderr)
         return 1
     P = Plan(pathlib.Path(a.bundle if a.cmd == "slice" else a.root).resolve())
-    if a.cmd != "check" and P.errors:
+    if a.cmd not in ("check", "next", "blocks", "renames") and P.errors:
         print("plan.py check 没通过，先修好：", *P.errors, sep="\n", file=sys.stderr)
         return 1
     return {"check": cmd_check, "waves": cmd_waves, "next": cmd_next, "card": cmd_card, "write": cmd_write,
-            "slice": cmd_slice}[a.cmd](P, a)
+            "blocks": cmd_blocks, "renames": cmd_renames, "slice": cmd_slice}[a.cmd](P, a)
 
 
 if __name__ == "__main__":

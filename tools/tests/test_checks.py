@@ -578,5 +578,951 @@ class ChecksTest(unittest.TestCase):
                     self.assertEqual("## 批 0 权威卡" in text, defect == "valid")
 
 
+PLAN_PY = TOOLS / "plan.py"
+IGNORE_COPY = {".git", "target", ".pi", "__pycache__", ".mypy_cache"}
+
+
+def mkcase(name="a_case", **kw):
+    c = dict(name=name, kind="ok", given="g", when="w", then="确定的结果", where="self:tools/plan.py check")
+    c.update(kw)
+    return c
+
+
+def mkcard(i, **kw):
+    stage = kw.pop("stage", "1")
+    cases = kw.pop("cases", [mkcase()])
+    fields = {
+        "id": i, "title": "t", "stage": stage, "tier": "normal", "size": "S", "what": "do it",
+        "owns": [], "edits": [], "tests": [], "after": [], "covers": [], "read": [],
+        "cases": cases, "red_cmd": "true", "green_cmd": "true",
+        "contract": {"accept": "a", "reject": "b", "groups": [[1]], "bad_samples": []},
+    }
+    fields.update(kw)
+    if "how" not in kw:
+        fields["how"] = {
+            "say": "做点真事让人用", "use": [], "change": [], "write": [],
+            "steps": [{"do": "用 `tools/plan.py` 做事，产出结果", "green": [c["name"] for c in cases]}],
+            "red": f"{cases[0]['name']} 先红",
+        }
+    return fields
+
+
+def base_root(tmp, files, extras=None):
+    root = pathlib.Path(tmp)
+    write(root, "docs/tasks/frozen.json", json.dumps({"frozen": [{"glob": "**", "by": "P0-G05"}]}))
+    write(root, "docs/tasks/phase0.json", json.dumps({"tasks": [{
+        "id": "P0-G05", "title": "old", "phase": 0, "tier": "strong", "size": "L", "owns": [],
+        "creates": ["**", "tools/plan.py", "tools/gate.py", "tools/outer.py"], "tests": [], "read": [], "needs_real": [], "cases": [],
+        "red_cmd": "true", "green_cmd": "true",
+    }]}))
+    for name, tasks in files.items():
+        write(root, "docs/tasks/" + name, json.dumps({"tasks": tasks}, ensure_ascii=False))
+    for rel, text in (extras or {}).items():
+        write(root, rel, text)
+    return root
+
+
+def run_plan(root, *args, env=None):
+    return subprocess.run([sys.executable, "-I", str(PLAN_PY), *args, "--root", str(root)],
+                          capture_output=True, text=True, env=env)
+
+
+def plan_module():
+    import runpy
+    return runpy.run_path(str(PLAN_PY))
+
+
+def copy_repo(tmp):
+    dst = pathlib.Path(tmp) / "repo"
+    shutil_copytree(TOOLS.parent, dst, ignore=shutil_ignore(IGNORE_COPY))
+    return dst
+
+
+def shutil_copytree(src, dst, ignore=None):
+    import shutil
+    shutil.copytree(src, dst, ignore=ignore)
+
+
+def shutil_ignore(names):
+    import shutil
+    return shutil.ignore_patterns(*sorted(names))
+
+
+def real_cards():
+    cards = {}
+    for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
+        for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+            cards[t["id"]] = t
+    b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
+    if b0.is_file():
+        for t in json.loads(b0.read_text(encoding="utf-8"))["tasks"]:
+            cards[t["id"]] = t
+    return cards
+
+
+def git_repo(root, *args):
+    r = subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True)
+    return r
+
+
+def old_deps_digest(plan_mod, root):
+    p = plan_mod["Plan"](pathlib.Path(root))
+    d = {k: sorted(v) for k, v in p.deps.items()}
+    return hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest(), d
+
+
+class P15PlanChecks(unittest.TestCase):
+    def check_ok(self, root):
+        r = run_plan(root, "check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r
+
+    def test_p15_ids_are_accepted(self):
+        letters = "ABCDEFGKLMNPRSTVWX"
+        files = {}
+        for k in range(0, len(letters), 6):
+            files[f"p15-1-{k}.json"] = [mkcard(f"P15-{ch}01") for ch in letters[k:k + 6]]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, files)
+            r = self.check_ok(root)
+            self.assertIn("通过", r.stdout + r.stderr)
+            mod = plan_module()
+            self.assertEqual(mod.get("P15_LETTERS"), letters)
+            self.assertTrue(callable(mod.get("card_phase")))
+            self.assertEqual(mod["card_phase"]("P15-E01"), 15)
+            self.assertEqual(mod["card_phase"]("P1-K05"), 1)
+        check_cards = (TOOLS.parent / "docs/proposals/p15/check_cards.py").read_text(encoding="utf-8")
+        domains = re.search(r"L = dict\((.*?)\)\n", check_cards, re.S).group(1)
+        got = sorted(set(re.findall(r"=\s*'([A-Z])'", domains)))
+        self.assertEqual("".join(got), letters)
+        for bad in ("P15-Q01", "P15-K1"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = base_root(tmp, {"p15-1-bad.json": [mkcard("P15-E01"), mkcard(bad)]})
+                r = run_plan(root, "check")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(bad, r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-dup.json": [mkcard("P15-K01"), mkcard("P15-K01")]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-K01", r.stdout)
+
+    def test_old_ids_still_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            for f in sorted((root / "docs/tasks").glob("p15-*.json")):
+                f.rename(f.with_name("_" + f.name))
+            r1 = run_plan(root, "check")
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            r2 = run_plan(root, "write", "--check")
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            dig_a, deps_a = old_deps_digest(plan_module(), root)
+            self.assertEqual(dig_a, "07fc42a364c3913921d675c19ff5dbcb2de3cad105876ab3e587606108d71289")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            for f in sorted((root / "docs/tasks").glob("_p15-[0-5]*.json")):
+                f.rename(f.with_name(f.name[1:]))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            dig_b, deps_b = old_deps_digest(plan_module(), root)
+            self.assertEqual(dig_b, dig_a)
+            self.assertEqual(deps_b, deps_a)
+
+    def test_unknown_stage_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01")]})
+            self.check_ok(root)
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01"), mkcard("P15-E02", stage="2C")]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E02", r.stdout)
+            self.assertIn("stage", r.stdout)
+
+    def test_phase_order_is_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p2 = mkcard("P15-E03", stage="1")
+            old2 = {"id": "P2-K01", "title": "old2", "phase": 2, "tier": "strong", "size": "S",
+                    "owns": [], "tests": [], "read": [], "needs_real": [], "after": ["P15-E03"],
+                    "cases": [], "red_cmd": "true", "green_cmd": "true"}
+            oldg = {"id": "P2-G01", "title": "oldg", "phase": 2, "tier": "strong", "size": "S",
+                    "owns": [], "tests": [], "read": [], "needs_real": [], "after": [],
+                    "cases": [], "red_cmd": "true", "green_cmd": "true"}
+            files = {"p15-1-box.json": [mkcard("P15-E01"), p2], "cross.json": [old2, oldg]}
+            root = base_root(tmp, files)
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            files["p15-1-box.json"].append(mkcard("P15-E04", after=["P2-K01"]))
+            root = base_root(tmp, files)
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E04", r.stdout)
+            self.assertIn("0, 1, 15, 2, 3", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(len([x for x in r.stdout.splitlines() if x.startswith("ok pg ")]), 14)
+            self.assertIn("04-13-6", r.stdout)
+            self.assertIn("test_pg06_near", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            spec = root / "docs/proposals/p15/04-testing.md"
+            text = spec.read_text(encoding="utf-8")
+            text = text.replace("P15-B11 P15-B20 P15-B24 P15-B38 P15-D31 P15-M05", "P15-B11 P15-B20 P15-B24 P15-B38 P15-D31")
+            spec.write_text(text, encoding="utf-8")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("test_pg01_base", r.stdout)
+
+    def test_tool_line_cannot_wait_for_team_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", stage="2A", after=["P15-E02"]), mkcard("P15-E02", stage="2B")]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            for name in ("P15-E01", "P15-E02"):
+                self.assertIn(name, r.stdout)
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", stage="2A"), mkcard("P15-E02", stage="2B")]})
+            self.check_ok(root)
+
+    def test_cycle_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", after=["P15-E02"]), mkcard("P15-E02", after=["P15-E01"])]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            for name in ("P15-E01", "P15-E02"):
+                self.assertIn(name, r.stdout)
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01"), mkcard("P15-E02", after=["P15-E01"], because={"P15-E01": "needs the earlier card"})]})
+            self.check_ok(root)
+        with tempfile.TemporaryDirectory() as tmp:
+            old_d1 = mkcard("P15-D01", stage="0")
+            e1 = mkcard("P15-E01", stage="0", after=["P15-D01", "P15-E02"], because={"P15-D01": "needs the prerequisite"})
+            e2 = mkcard("P15-E02", stage="1", after=["P15-E01"])
+            root = base_root(tmp, {"p15-0-dev.json": [old_d1, e1], "p15-1-box.json": [e2]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E01", r.stdout)
+            root = base_root(tmp, {"p15-0-dev.json": [old_d1, e1],
+                                  "p15-1-box.json": [mkcard("P15-E02", stage="1")]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E02", r.stdout)
+            root = base_root(tmp, {"p15-0-dev.json": [old_d1, mkcard("P15-E01", stage="0", after=["P15-D01"], because={"P15-D01": "needs the prerequisite"})],
+                                  "p15-1-box.json": [mkcard("P15-E02", stage="1", after=["P15-E01"])]})
+            self.check_ok(root)
+
+    def test_running_file_is_exclusive(self):
+        for field, val_a, val_b in (
+            ("edits", ["crates/x/src/a.rs"], ["crates/x/src/a.rs"]),
+            ("owns", ["crates/x/src/a.rs"], ["crates/x/src/a.rs"]),
+            ("creates", ["crates/x/src/*"], ["crates/x/src/a.rs"]),
+            ("tests", ["crates/x/tests/t.rs"], ["crates/x/tests/t.rs"]),
+            ("renames", ["crates/x/old.rs"], ["crates/x/new.rs"]),
+            ("rename_source", ["crates/x/old.rs"], ["crates/x/old.rs"]),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                if field in ("renames", "rename_source"):
+                    a = mkcard("P15-A01", stage="1", how={"say": "做点真事让人用", "use": [], "change": [], "write": [], "steps": [{"do": "用 `tools/plan.py` 做事", "green": ["a_case"]}], "red": "a_case 先红", "rename_pairs": [["crates/x/old.rs", "crates/x/new.rs"]]})
+                    b = mkcard("P15-B01", stage="1", edits=["crates/x/new.rs" if field == "renames" else "crates/x/old.rs"])
+                elif field == "owns":
+                    a = mkcard("P15-A01", stage="1", owns=val_a)
+                    b = mkcard("P15-B01", stage="1", edits=val_b)
+                else:
+                    a = mkcard("P15-A01", stage="1", **{field: val_a})
+                    b = mkcard("P15-B01", stage="1", **{field: val_b})
+                c = mkcard("P15-C01", stage="1", edits=["crates/y/src/c.rs"])
+                root = base_root(tmp, {"p15-1-x.json": [a, b, c]})
+                r = run_plan(root, "next", "--running", "P15-A01", "--lanes", "8")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                lines = r.stdout.splitlines()
+                self.assertIn("P15-C01", lines)
+                self.assertNotIn("P15-B01", lines)
+                r2 = run_plan(root, "next", "--lanes", "2")
+                ready = r2.stdout.splitlines()
+                self.assertIn("P15-A01", ready)
+                self.assertIn("P15-C01", ready)
+                self.assertNotIn("P15-B01", ready)
+                r3 = run_plan(root, "next", "--merged", "P15-A01", "--lanes", "8")
+                self.assertIn("P15-B01", r3.stdout.splitlines())
+
+    def test_optional_cards_do_not_hold_the_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = mkcard("P15-G09", stage="5")
+            x = mkcard("P15-X25", stage="5", kind="gate", owns=["docs/gates/B.md"])
+            d = mkcard("P15-D15", stage="5", optional=True)
+            root = base_root(tmp, {"p15-5-x.json": [g, x, d]})
+            r = run_plan(root, "next", "--merged", "P15-G09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            lines = r.stdout.splitlines()
+            self.assertIn("P15-X25", lines)
+            self.assertIn("P15-D15", lines)
+            self.assertLess(lines.index("P15-X25"), lines.index("P15-D15"))
+            self.assertFalse(any("P15-X25 waits" in x for x in lines))
+
+    def test_done_field_marks_untitled_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            old_cards = {
+                "id": "P1-X25", "title": "old", "phase": 1, "tier": "strong", "size": "S",
+                "owns": [], "tests": [], "read": [], "needs_real": [], "cases": [],
+                "red_cmd": "true", "green_cmd": "true",
+            }
+            succ = dict(old_cards, id="P1-X26", title="next", after=["P1-X25"])
+            base_root(root, {"cross.json": [old_cards, succ]})
+            git_repo(root, "init", "-b", "main")
+            git_repo(root, "add", ".")
+            git_repo(root, "commit", "-m", "init")
+            git_repo(root, "remote", "add", "origin", "https://github.com/123oqwe/openagent.git")
+            git_repo(root, "commit", "--allow-empty", "-m", "[P0-G05] merge")
+            r = git_repo(root, "commit", "--allow-empty", "-m", "tests: untitled (#297)")
+            sha = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+            git_repo(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            mod = plan_module()
+            self.assertIn("TRUSTED_DONE", mod, "trusted done mapping is missing")
+            mod["TRUSTED_DONE"]["P1-X25"]["merge"] = sha
+            p = mod["Plan"](root)
+            args = type("A", (), {"merged": "", "from_git": True, "lanes": 8, "running": "", "json": False})()
+            out = []
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = mod["cmd_next"](p, args)
+            lines = buf.getvalue().splitlines()
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertNotIn("P1-X25", lines)
+            self.assertIn("P1-X26", lines)
+            # other card copying done is rejected and never excluded
+            copied = dict(old_cards, id="P1-X27", title="copy", done="yes")
+            base_root(root, {"cross.json": [old_cards, succ, copied]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P1-X27", r.stdout)
+            self.assertIn("done", r.stdout)
+            # cross repo, absent merge, wrong PR title all fail to verify
+            base_root(root, {"cross.json": [old_cards, succ]})
+            for mutate in ("repo", "absent", "title"):
+                git_repo(root, "remote", "set-url", "origin", "https://github.com/other/repo.git" if mutate == "repo" else "https://github.com/123oqwe/openagent.git")
+                mod["TRUSTED_DONE"]["P1-X25"]["merge"] = sha if mutate != "absent" else "0" * 40
+                if mutate == "title":
+                    git_repo(root, "commit", "--allow-empty", "-m", "just a change")
+                    sha2 = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+                    git_repo(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+                    mod["TRUSTED_DONE"]["P1-X25"]["merge"] = sha2
+                p = mod["Plan"](root)
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    rc = mod["cmd_next"](p, args)
+                self.assertEqual(rc, 1, mutate)
+
+    def test_lanes_are_simulated(self):
+        indep = [mkcard(f"P15-B{k:02d}", stage="1") for k in range(1, 11)]
+        chain = [mkcard(f"P15-C{k:02d}", stage="1", after=[f"P15-C{k - 1:02d}"] if k > 1 else []) for k in range(1, 11)]
+        mod = plan_module()
+        next_ready = mod.get("next_ready")
+        self.assertTrue(callable(next_ready))
+        p15_deps = mod["p15_deps"]
+        for cards, lanes, want in ((indep, 1, 10), (indep, 4, 3), (indep, 8, 2), (chain, 1, 10), (chain, 4, 10), (chain, 8, 10)):
+            cm = {c["id"]: c for c in cards}
+            deps = p15_deps(cm)
+            merged, rounds = set(), 0
+            while len(merged) < len(cm):
+                selected, _, _ = next_ready(cm, deps, merged, lanes=lanes)
+                self.assertTrue(selected, (lanes, merged))
+                merged |= set(selected)
+                rounds += 1
+            self.assertEqual(rounds, want, (lanes, cards[0]["id"]))
+
+    def test_scope_or_scene_without_a_card_is_reported(self):
+        sids = [f"S{i:02d}" for i in range(87)] + ["AX05", "AT10", "AT23"]
+        c = mkcard("P15-E01", covers=["A-1"], scenes=list(sids))
+        scenes = [{"id": sid, "fixture": "f", "expect": "e", "evidence": "v", "cases": ["P15-E01/a_case"]} for sid in sids]
+        scope = {"cards": 1, "items": [{"id": "A-1", "do": "做", "batch": "1"}], "untested": {}}
+        def setup(tmp, cards, sc, sn):
+            root = base_root(tmp, {"p15-1-box.json": cards})
+            write(root, "docs/tasks/_p15-scope.json", json.dumps(sc, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-scenes.json", json.dumps({"scenes": sn}, ensure_ascii=False))
+            return root
+        with tempfile.TemporaryDirectory() as tmp:
+            root = setup(tmp, [c], scope, scenes)
+            r = run_plan(root, "check", "--scope")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        cases = []
+        sc = json.loads(json.dumps(scope)); sc["items"] = [{"id": "B-9", "do": "做", "batch": "1"}]
+        cases.append((sc, scenes, ["B-9"], [c]))
+        c_no_ax = json.loads(json.dumps(c)); c_no_ax["scenes"] = [x for x in c_no_ax["scenes"] if x != "AX05"]
+        cases.append((scope, scenes, ["AX05"], [c_no_ax]))
+        sn2 = json.loads(json.dumps(scenes))
+        for s in sn2:
+            if s["id"] == "AT10": s["evidence"] = ""
+        cases.append((scope, sn2, ["AT10", "evidence"], [c]))
+        sn3 = json.loads(json.dumps(scenes))
+        for s in sn3:
+            if s["id"] == "AT23": s["cases"] = ["P15-E02/nobody_x"]
+        cases.append((scope, sn3, ["AT23", "P15-E02/nobody_x"], [c]))
+        for sc, sn, needles, cards_use in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = setup(tmp, cards_use, sc, sn)
+                r = run_plan(root, "check", "--scope")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                for n in needles:
+                    self.assertIn(n, r.stdout)
+
+    def test_later_cards_are_checked_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            good = base_root(tmp, {"p15-4-x.json": [mkcard("P15-E01", stage="4")]})
+            self.check_ok(good)
+            bad = base_root(tmp, {"p15-4-x.json": [mkcard("P15-E01", stage="4", after=["P15-Z99"])]})
+            r = run_plan(bad, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E01", r.stdout); self.assertIn("P15-Z99", r.stdout)
+            r = run_plan(bad, "next", "--from-git")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-Z99", r.stdout + r.stderr)
+            root = base_root(tmp, {"p15-4-x.json": [mkcard("P15-E01", stage="4")]})
+            write(root, "docs/tasks/_p2-2026-12.json", json.dumps({"tasks": [{"id": "P2-K01", "after": ["P15-Z99"]}]}))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # card prints job manifest rows for P15-X43 including j09 and j11
+            r = run_plan(TOOLS.parent, "card", "P15-X43")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for needle in ("test_j09", "test_j11", "tests/joint/tests/outer_x43.rs", "tests/scenarios/tests/outer_x43.rs",
+                           "P15-R33", "2B", "04-13-4-7"):
+                self.assertIn(needle, r.stdout)
+
+    def test_ordinary_cards_wait_only_where_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = mkcard("P15-G01", stage="1")
+            a = mkcard("P15-A01", stage="1", after=["P15-A02"])
+            b = mkcard("P15-A02", stage="1")
+            c = mkcard("P15-A03", stage="1")
+            x = mkcard("P15-X99", stage="1", kind="outer", by=["P15-L08"])
+            d = mkcard("P15-A04", stage="1", after=["P15-X99"])
+            l = mkcard("P15-L08", stage="1")
+            root = base_root(tmp, {"p15-1-x.json": [g, a, b, c, x, d, l]})
+            r = run_plan(root, "next", "--merged", "P15-G01,P15-X99")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            lines = r.stdout.splitlines()
+            self.assertIn("P15-A02", lines)
+            self.assertIn("P15-A03", lines)
+            self.assertIn("P15-A01 waits for P15-A02", lines)
+            self.assertIn("P15-A04 waits for P15-L08", lines)
+            r = run_plan(root, "next", "--merged", "P15-G01,P15-X99,P15-A02")
+            self.assertIn("P15-A01", r.stdout.splitlines())
+
+    def test_whole_graph_merges_to_the_end(self):
+        cards = real_cards()
+        self.assertEqual(len(cards), 597)
+        mod = plan_module()
+        p15_deps = mod.get("p15_deps")
+        next_ready = mod.get("next_ready")
+        self.assertTrue(callable(p15_deps) and callable(next_ready))
+        deps = p15_deps(cards)
+        for seed in range(1, 21):
+            merged = set()
+            while len(merged) < len(cards):
+                selected, _, _ = next_ready(cards, deps, merged, lanes=len(cards))
+                self.assertTrue(selected, seed)
+                import random
+                merged.add(random.Random(seed * 1000 + len(merged)).choice(selected))
+        deps2 = p15_deps(cards, outer_outer_by=False)
+        merged = set()
+        while len(merged) < len(cards):
+            selected, _, _ = next_ready(cards, deps2, merged, lanes=len(cards))
+            if not selected:
+                cyc = mod["_find_cycle"](cards, deps2, set(cards) - merged)
+                self.assertTrue(cyc)
+                self.assertIn("P15-R24", cyc); self.assertIn("P15-X26", cyc)
+                break
+            merged.add(selected[0])
+        else:
+            self.fail("variant with removed exception did not stop")
+        deps3 = p15_deps(cards, outer_outer_by=True)
+        deps3["P15-R24"] = sorted(set(deps3["P15-R24"]) | {"P15-X26"})
+        merged = set()
+        while len(merged) < len(cards):
+            selected, _, _ = next_ready(cards, deps3, merged, lanes=len(cards))
+            self.assertTrue(selected)
+            merged.add(selected[0])
+
+    def test_every_wait_says_why(self):
+        def make(card):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = base_root(tmp, {"p15-2b-x.json": [card, mkcard("P15-C29", stage="2B") ]})
+                return run_plan(root, "check")
+        base = mkcard("P15-B32", stage="2B", after=["P15-C29"])
+        c = json.loads(json.dumps(base)); c["how"]["use"] = [{"card": "P15-C29", "name": "x", "for": "需要它的输出"}]
+        r = make(c); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        c = json.loads(json.dumps(base)); c["because"] = {"P15-C29": "`run_tool_protocol` 要它的 `short_of`"}
+        r = make(c); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = make(base)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("P15-B32 waits for P15-C29 and nobody says why", r.stdout)
+        c = json.loads(json.dumps(base)); c["because"] = {"P15-C29": "需要 missing_case_name_for_this_card"}
+        r = make(c)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("P15-B32: no case named missing_case_name_for_this_card", r.stdout)
+
+    def test_case_needs_a_later_card(self):
+        cases_m = mkcase("a_case", when="跑 `openagent task run go`")
+        def make(cards, extras=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = base_root(tmp, {"p15-1-x.json": cards}, extras=extras)
+                return run_plan(root, "check"), root
+        # five bad plus three good
+        a = mkcard("P15-A01", tests=["crates/agent-cli/tests/demo/one.rs"], cases=[cases_m],
+                   red_cmd="cargo test -p agent-cli --test demo one::", green_cmd="cargo test -p agent-cli --test demo one::")
+        b = mkcard("P15-A02", tests=["crates/a/tests/box/one.rs"],
+                   red_cmd="cargo nextest run -p a --test box one::", green_cmd="cargo nextest run -p a --test box one::")
+        c = mkcard("P15-A03", tests=["crates/agent-cli/tests/box/one.rs"],
+                   red_cmd="cargo nextest run -p agent-cli --test box one::",
+                   green_cmd="cargo nextest run -p agent-cli --features testkit --test box one::")
+        d = mkcard("P15-A04", tests=["crates/a/tests/box/one.rs"],
+                   red_cmd="cargo nextest run -p a --test box one::", green_cmd="cargo nextest run -p a --test box other::")
+        e = mkcard("P15-A05", edits=["evals/test_batch.py"], cases=[mkcase("new_case_in_batch")],
+                   replaces=[{"test": "crates/a/tests/old.rs::old_one", "by": "new_case_in_batch"}],
+                   red_cmd="true", green_cmd="true")
+        e["how"]["change"] = [{"file": "evals/test_batch.py", "at": "+new_case_in_batch", "to": "+case"}]
+        g = mkcard("P15-G90", tests=[], replaces=[{"test": "crates/a/tests/old2.rs::x", "by": "a_case"}],
+                   red_cmd="python3 -I tools/plan.py check", green_cmd="cargo test --workspace")
+        g2 = mkcard("P15-X90", kind="gate", red_cmd="python3 -I tools/gate.py --selftest",
+                    green_cmd="python3 -I tools/gate.py --stage 5")
+        o = mkcard("P15-X91", kind="outer", tests=["tests/scenarios/tests/daily.rs"],
+                   red_cmd="python3 -I tools/outer.py mine P15-X91", green_cmd="python3 -I tools/outer.py mine P15-X91")
+        good = [g, g2, o]
+        cards = [a, b, c, d, e] + good + [mkcard("P15-R24", owns=["crates/agent-cli/src/cmd/task.rs"]),
+                                            mkcard("P15-G99", stage="2A", creates=["crates/a/tests/box/main.rs"])]
+        extras = {"crates/agent-cli/Cargo.toml": "", "crates/a/Cargo.toml": "", "crates/agent-cli/tests/demo/one.rs": "",
+                  "crates/agent-cli/tests/demo/main.rs": "", "crates/a/tests/box/one.rs": "",
+                  "crates/agent-cli/tests/box/one.rs": "", "crates/agent-cli/tests/box/main.rs": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": cards}, extras=extras)
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            out = r.stdout
+            for name in ("P15-A01", "P15-A02", "P15-A03", "P15-A04", "P15-A05"):
+                self.assertIn(name, out)
+            for name in ("P15-G90", "P15-X90", "P15-X91"):
+                self.assertNotIn(name, out)
+        # fixed versions
+        cards2 = json.loads(json.dumps(cards))
+        by = {x["id"]: x for x in cards2}
+        by["P15-A01"]["how"]["use"] = [{"card": "P15-R24", "name": "task run", "for": "跑命令"}]
+        by["P15-A01"]["after"] = ["P15-R24"]
+        by["P15-A02"]["tests"].append("crates/a/tests/box/main.rs")
+        by["P15-A03"]["green_cmd"] = "cargo nextest run -p agent-cli --test box one::"
+        by["P15-A04"]["green_cmd"] = "cargo nextest run -p a --test box one::"
+        by["P15-A04"]["tests"].append("crates/a/tests/box/main.rs")
+        by["P15-A05"]["how"]["change"] = []
+        by["P15-A05"]["replaces"] = []
+        by["P15-A05"]["tests"] = ["evals/test_batch.py"]
+        by["P15-A05"]["red_cmd"] = "python3 -I evals/test_batch.py"
+        by["P15-A05"]["green_cmd"] = "python3 -I evals/test_batch.py"
+        extras["evals/test_batch.py"] = ""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": cards2}, extras=extras)
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def _scope_root(self, tmp, cards, scope=None, scenes=None, design=None):
+        root = base_root(tmp, {"p15-1-box.json": cards})
+        if scope is not None:
+            write(root, "docs/tasks/_p15-scope.json", json.dumps(scope, ensure_ascii=False))
+        if scenes is not None:
+            write(root, "docs/tasks/_p15-scenes.json", json.dumps(scenes, ensure_ascii=False))
+        if design is not None:
+            write(root, "docs/proposals/p15/design/box.md", design)
+        return root
+
+    def test_rule_without_a_case_is_reported(self):
+        base_scope = {"cards": 1, "items": [], "untested": {}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._scope_root(tmp, [mkcard("P15-E01")], base_scope, {"scenes": []}, "- **E-12** does a thing\n")
+            r = run_plan(root, "check", "--scope")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("rule E-12 has no test case", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._scope_root(tmp, [mkcard("P15-E01")],
+                                    {"cards": 1, "items": [], "untested": {"E-12": ""}},
+                                    {"scenes": []}, "- **E-12** does a thing\n")
+            r = run_plan(root, "check", "--scope")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("E-12", r.stdout)
+        design = "".join(f"- **E-{k:02d}** rule\n" for k in range(1, 11))
+        cases = [mkcase(f"c{k}_x", rule=[f"E-{k:02d}"]) for k in range(1, 9)]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._scope_root(tmp, [mkcard("P15-E01", cases=cases)],
+                                    {"cards": 1, "items": [], "untested": {"E-09": "not measurable here", "E-10": "not measurable here"}},
+                                    {"scenes": []}, design)
+            r = run_plan(root, "check", "--scope")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("box", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._scope_root(tmp, [mkcard("P15-E01", cases=[mkcase("c_x", rule=["E-12"])])],
+                                    base_scope, {"scenes": []}, "- **E-12** does a thing\n")
+            r = run_plan(root, "check", "--scope")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_every_card_has_its_challenge(self):
+        def make(cards, challenges):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = self._scope_root(pathlib.Path(tmp), cards, {"cards": len(cards), "items": [], "untested": {}}, {"scenes": []})
+                write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": challenges}))
+                return run_plan(root, "check", "--scope")
+        card = mkcard("P15-E01")
+        r = make([card], {"P15-E01": [{"kind": "pair", "case": "a_case"}]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = make([card, mkcard("P15-E02")], {"P15-E01": [{"kind": "pair", "case": "a_case"}]})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("P15-E02", r.stdout)
+        strong = mkcard("P15-E01", tier="strong")
+        r = make([strong], {"P15-E01": [{"kind": "hidden", "case": "a_case"}]})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("P15-E01", r.stdout)
+        r = make([card], {"P15-E01": [{"kind": "weird", "case": "a_case"}]})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("P15-E01", r.stdout)
+        r = make([card], {"P15-E01": [{"kind": "hidden", "case": "nope"}]})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("P15-E01", r.stdout)
+        r = make([card], {"P15-E01": [{"kind": "fault", "catches": "a serious fault case", "how": "run the fault on every commit", "when": "batch"}]})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("P15-E01", r.stdout)
+        selftest = subprocess.run([sys.executable, "-I", str(TOOLS / "check_challenges.py"), "--selftest"], capture_output=True, text=True)
+        self.assertEqual(selftest.returncode, 0, selftest.stdout + selftest.stderr)
+
+    def test_blocks_lists_who_would_stand_on_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            owner = mkcard("P15-B99", owns=["crates/agent-runner/src/ledger/budget.rs"])
+            a = mkcard("P15-A01", after=["P15-B99"])
+            b = mkcard("P15-B01", read=["crates/agent-runner/src/ledger/budget.rs"])
+            c = mkcard("P15-C01", edits=["crates/agent-runner/src/ledger/budget.rs"])
+            d = mkcard("P15-D01", edits=["crates/agent-runner/src/ledger/other.rs"])
+            e = mkcard("P15-E01", after=["P15-A01"])
+            sk = mkcard("P15-G05", stage="2A", after=["P15-X06"])
+            gate = mkcard("P15-X06", stage="1", kind="gate")
+            root = base_root(tmp, {"p15-1-x.json": [owner, a, b, c, d, e, sk, gate]},
+                             extras={"docs/prompts/only.md": "prompt\n"})
+            git_repo(root, "init", "-b", "main")
+            git_repo(root, "add", ".")
+            git_repo(root, "commit", "-m", "[P15-B99] merged owner")
+            git_repo(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+            r = run_plan(root, "blocks", "crates/agent-runner/src/ledger/budget.rs")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            out = r.stdout
+            for name in ("P15-A01", "P15-B01", "P15-C01"):
+                self.assertIn(name, out)
+            self.assertIn("waits", out); self.assertIn("reads", out); self.assertIn("edits", out)
+            for name in ("P15-D01", "P15-E01", "P15-G05"):
+                self.assertNotIn(name, out)
+            r = run_plan(root, "blocks", "docs/prompts/only.md")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("nobody waits for this", r.stdout)
+            r = run_plan(root, "blocks", "no/such/file.rs")
+            self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+
+    def test_fix_cards_do_not_wait_for_a_skeleton(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g01 = mkcard("P15-G01", stage="1")
+            a = mkcard("P15-A01", stage="1", kind="fix")
+            x06 = mkcard("P15-X06", stage="1", kind="gate")
+            g05 = mkcard("P15-G05", stage="2A", after=["P15-B01"])
+            b = mkcard("P15-B01", stage="2A", kind="fix")
+            c = mkcard("P15-C01", stage="2A", kind="fix")
+            t03 = mkcard("P15-T03", stage="2A", after=["P15-B01"])
+            t03["how"]["use"] = [{"card": "P15-B01", "name": "x", "for": "needs it"}]
+            x09 = mkcard("P15-X09", stage="2A", kind="gate")
+            root = base_root(tmp, {"p15-1-x.json": [g01, a, x06], "p15-2a-x.json": [g05, b, c, t03, x09]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            mod = plan_module(); P = mod["Plan"](root); deps = P.p15_deps
+            self.assertIn("P15-A01", deps["P15-X06"])
+            self.assertIn("P15-B01", deps["P15-X09"]); self.assertIn("P15-C01", deps["P15-X09"])
+            self.assertIn("P15-B01", deps["P15-G05"])
+            r = run_plan(root, "next", "--merged", "")
+            lines = r.stdout.splitlines()
+            for name in ("P15-A01", "P15-B01", "P15-C01"):
+                self.assertIn(name, lines)
+            self.assertFalse(any(line == "P15-G05" for line in lines))
+            self.assertTrue(any(line.startswith("P15-G05 waits") and "P15-B01" in line for line in lines), lines)
+
+    def test_case_names_its_system_and_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = mkcard("P15-G01", stage="1", creates=["crates/a/src/a.rs"], edits=[".github/workflows/ci.yml"],
+                       cases=[mkcase("a_case", where="run:ci.yml/deny/deny")])
+            a = mkcard("P15-A01", stage="1", owns=["crates/a/src/a.rs"])
+            root = base_root(tmp, {"p15-1-x.json": [g, a]})
+            r = self.check_ok(root)
+            self.assertIn("ok creates_matches_cards", r.stdout)
+        def bad(mutate, extras=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = mkcard("P15-E01")
+                mutate(card)
+                root = base_root(tmp, {"p15-1-box.json": [card]}, extras=extras)
+                return run_plan(root, "check")
+        def m1(c): c["os"] = ["linux"]; c["cases"] = [mkcase(os=["macos"])]
+        def m2(c): c["os"] = ["linux"]; c["cases"] = [mkcase(given="只在 macOS；一个文件")]
+        def m3(c): c["cases"] = [mkcase()]; c["cases"][0].pop("where")
+        def m4(c): c["cases"] = [mkcase(where="run:ci.yml/tools/nosuch")]
+        def m5(c): c["cases"] = [mkcase(where="test:crates/x/tests/later.rs")]
+        def m6(c): c["cases"] = [mkcase(where="test:tools/tests/test_checks.py")]
+        extras = {".github/workflows/ci.yml": "jobs:\n  tools:\n    steps:\n      - name: other\n        run: echo\n",
+                  "tools/tests/test_checks.py": ""}
+        for fn in (m1, m2, m3, m4, m5, m6):
+            r = bad(fn, extras)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E01", r.stdout); self.assertIn("a_case", r.stdout)
+
+    def test_ordinary_use_is_all_on_the_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c1 = mkcard("P15-E01", cases=[mkcase("a_case", kind="benign")], benign=[])
+            root = base_root(tmp, {"p15-1-x.json": [c1]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("a_case", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            c2 = mkcard("P15-E01", cases=[mkcase("a_case", kind="benign"), mkcase("b_case", kind="err")],
+                        benign=["a_case", "b_case"])
+            root = base_root(tmp, {"p15-1-x.json": [c2]})
+            self.check_ok(root)
+        with tempfile.TemporaryDirectory() as tmp:
+            c3 = mkcard("P15-E01", cases=[mkcase("a_case", kind="benign")], benign=["a_case", "ghost_case"])
+            root = base_root(tmp, {"p15-1-x.json": [c3]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn("ghost_case", r.stdout)
+
+    def test_renaming_changes_no_byte(self):
+        b0 = json.loads((TOOLS.parent / "docs/proposals/p15/batch0-cards.json").read_text(encoding="utf-8"))
+        pairs = next(t for t in b0["tasks"] if t["id"] == "P1-X44")["how"]["rename_pairs"]
+        self.assertEqual(len(pairs), 75)
+        def make_repo(tmp, variant):
+            root = pathlib.Path(tmp) / "r"; root.mkdir()
+            write(root, "docs/proposals/p15/batch0-cards.json", json.dumps(b0, ensure_ascii=False))
+            for old, new in pairs:
+                write(root, old, "same\n")
+            write(root, "docs/tasks/_p15-scope.json", "{}\n")
+            git_repo(root, "init", "-b", "main")
+            git_repo(root, "add", ".")
+            git_repo(root, "commit", "-m", "base")
+            base = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+            todo = pairs[:-1] if variant == "short" else pairs
+            for old, new in todo:
+                p_new = root / new; p_new.parent.mkdir(parents=True, exist_ok=True)
+                (root / old).rename(p_new)
+            if variant == "content":
+                p = root / pairs[10][1]
+                p.write_text("same\nchanged\n", encoding="utf-8")
+            if variant == "mode":
+                (root / pairs[10][1]).chmod(0o755)
+            if variant == "extra":
+                write(root, "docs/tasks/new-extra.json", "{}\n")
+            if variant == "registry":
+                write(root, "docs/tasks/_p15-scope.json", '{"changed": true}\n')
+            if variant == "valid":
+                pass
+            git_repo(root, "add", "-A")
+            git_repo(root, "commit", "-m", "rename")
+            return root, base
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base = make_repo(tmp, "valid")
+            r = run_plan(root, "renames", "--base", base, "--head", "HEAD")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            ns = git_repo(root, "diff", "-M", "--numstat", base, "HEAD").stdout.splitlines()
+            self.assertEqual(len(ns), 75)
+            self.assertTrue(all(x.startswith("0\t0\t") for x in ns), ns[:2])
+        for variant in ("content", "short", "extra", "mode", "registry"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, base = make_repo(tmp, variant)
+                r = run_plan(root, "renames", "--base", base, "--head", "HEAD")
+                self.assertEqual(r.returncode, 1, (variant, r.stdout + r.stderr))
+                if variant == "content": self.assertIn(pairs[10][1].split("/")[-1], r.stdout)
+                if variant == "short": self.assertIn(pairs[-1][0].split("/")[-1], r.stdout)
+                if variant == "extra": self.assertIn("new-extra.json", r.stdout)
+                if variant == "mode": self.assertIn(pairs[10][1].split("/")[-1], r.stdout)
+                if variant == "registry": self.assertIn("_p15-scope.json", r.stdout)
+
+    def test_a_batch_opens_by_its_skeletons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = [mkcard(f"P15-G0{k}", stage="1") for k in (1, 2, 3, 4)]
+            a1 = mkcard("P15-A01", stage="1"); a2 = mkcard("P15-A02", stage="1")
+            x06 = mkcard("P15-X06", stage="1", kind="gate")
+            g05 = mkcard("P15-G05", stage="2A", after=["P15-X06"])
+            t03 = mkcard("P15-T03", stage="2A"); t04 = mkcard("P15-T04", stage="2A")
+            root = base_root(tmp, {"p15-1-box.json": g + [a1, a2, x06], "p15-2a-tools.json": [g05, t03, t04]})
+            git_repo(root, "init", "-b", "main")
+            git_repo(root, "add", "."); git_repo(root, "commit", "-m", "init")
+            shas = {}
+            for name in ("P15-G01", "P15-G02", "P15-G03", "P15-G04", "P15-X06"):
+                git_repo(root, "commit", "--allow-empty", "-m", f"[{name}] merge")
+                shas[name] = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+            def set_main(sha):
+                git_repo(root, "update-ref", "refs/remotes/origin/main", sha)
+            set_main(shas["P15-G03"])
+            r = run_plan(root, "next", "--from-git")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertRegex(r.stdout, r"batch 1: \d+ cards wait for P15-G04")
+            for x in ("P15-A01", "P15-A02"):
+                self.assertNotIn(x, r.stdout.splitlines())
+            set_main(shas["P15-G04"])
+            r = run_plan(root, "next", "--from-git")
+            self.assertIn("P15-A01", r.stdout.splitlines())
+            self.assertIn("P15-G05 waits for P15-X06", r.stdout.splitlines())
+            self.assertRegex(r.stdout, r"batch 2A: \d+ cards wait for P15-G05")
+            set_main(shas["P15-X06"])
+            card_file = root / "docs/tasks/p15-2a-tools.json"
+            data = json.loads(card_file.read_text(encoding="utf-8"))
+            for t in data["tasks"]:
+                if t["id"] == "P15-T03":
+                    t.pop("how")
+            card_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "next", "--from-git")
+            self.assertIn("P15-G05 waits: P15-T03 has no how yet", r.stdout.splitlines())
+            t03["how"] = mkcard("P15-T03", stage="2A")["how"]
+            data = json.loads(card_file.read_text(encoding="utf-8"))
+            for t in data["tasks"]:
+                if t["id"] == "P15-T03": t["how"] = t03["how"]
+            card_file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "next", "--from-git")
+            self.assertIn("P15-G05", r.stdout.splitlines())
+            git_repo(root, "checkout", "-b", "task/P15-A02")
+            data = json.loads(card_file.read_text(encoding="utf-8"))
+            data["tasks"][0]["title"] = "changed card file"
+            write(root, "docs/tasks/p15-1-box.json", json.dumps({"tasks": g + [a1, a2, x06]}, ensure_ascii=False) + "\n")
+            git_repo(root, "add", "docs/tasks/p15-1-box.json")
+            git_repo(root, "commit", "-m", "touch card file")
+            chk = subprocess.run([sys.executable, "-I", str(TOOLS / "check_paths.py"), "--task", "P15-A02",
+                                  "--base", "main", "--head", "HEAD", "--root", str(root)],
+                                 capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
+            self.assertIn("docs/tasks/p15-1-box.json", chk.stdout)
+
+    def test_two_gates_in_one_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d13 = mkcard("P15-D13", stage="5"); d23 = mkcard("P15-D23", stage="5")
+            x22 = mkcard("P15-X22", stage="5")
+            x23 = mkcard("P15-X23", stage="5", after=["P15-X22", "P15-D13"],
+                         because={"P15-X22": "needs earlier scenario", "P15-D13": "needs earlier scenario"})
+            d40 = mkcard("P15-D40", stage="5", freezes=True, after=["P15-X23", "P15-D23"],
+                         because={"P15-X23": "needs earlier scenario", "P15-D23": "needs earlier scenario"})
+            x24 = mkcard("P15-X24", stage="5", kind="gate", after=["P15-D40"])
+            x25 = mkcard("P15-X25", stage="5", kind="gate", after=["P15-X24"])
+            cards = [d13, d23, x22, x23, d40, x24, x25]
+            root = base_root(tmp, {"p15-5-x.json": cards})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            mod = plan_module()
+            P = mod["Plan"](root)
+            deps = P.p15_deps
+            self.assertTrue({"P15-D13", "P15-D23", "P15-X22", "P15-X23", "P15-D40", "P15-X24"} <= set(deps["P15-X25"]))
+            self.assertIn("P15-D40", deps["P15-X24"])
+            self.assertIn("P15-X23", deps["P15-D40"])
+            self.assertIn("P15-X22", mod["closure"](deps, "P15-D40"))
+            d40b = json.loads(json.dumps(d40)); d40b["after"] = ["P15-D23"]
+            root = base_root(tmp, {"p15-5-x.json": [d13, d23, x22, x23, d40b, x24, x25]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-D40 freezes the candidate but does not wait for P15-X23", r.stdout)
+            self.assertIn("P15-D13", r.stdout); self.assertIn("P15-X22", r.stdout)
+            d40c = json.loads(json.dumps(d40)); d40c["after"] = d40["after"] + ["P15-X24"]
+            root = base_root(tmp, {"p15-5-x.json": [d13, d23, x22, x23, d40c, x24, x25]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-D40", r.stdout); self.assertIn("P15-X24", r.stdout)
+
+    def test_stopped_cards_never_ready(self):
+        cards = real_cards()
+        self.assertEqual(len(cards), 597)
+        mod = plan_module()
+        P = mod["Plan"](TOOLS.parent)
+        self.assertFalse(P.errors, P.errors[:3])
+        deps = P.p15_deps
+        keep_unmerged = {i for i, c in cards.items() if c.get("stage") not in ("0",)} | {"P15-D27", "P15-E01", "P1-X49"}
+        merged = set(cards) - keep_unmerged
+        selected, lines, _ = mod["next_ready"](cards, deps, merged, lanes=8, behind=P.p15_behind)
+        self.assertIn("P15-D27", selected)
+        self.assertIn("P15-E01", selected)
+        self.assertNotIn("P15-G01", selected)
+        self.assertNotIn("P15-G01", lines)
+        for stopped in ("P1-X46", "P1-X50", "P1-X57", "P15-D45"):
+            self.assertNotIn(stopped, selected)
+            self.assertFalse(any(stopped in x for x in lines))
+
+    def test_card_prints_every_field(self):
+        for cid, extra in (("P15-E01", []), ("P15-X21", ["speed"])):
+            r = run_plan(TOOLS.parent, "card", cid)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for w in ("what", "contract", "how", "owns", "edits", "tests", "os", "evidence", "benign", "notes", "rule", "expect") + tuple(extra):
+                self.assertIn(w, r.stdout, (cid, w))
+        cards = real_cards()
+        e01 = cards["P15-E01"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-0-box.json": [e01]})
+            mod = json.loads(json.dumps(e01)); mod["unknown_field_xyz"] = 1
+            root = base_root(tmp, {"p15-0-box.json": [mod]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E01", r.stdout); self.assertIn("unknown_field_xyz", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = json.loads(json.dumps(e01))
+            step = mod["how"]["steps"][0]
+            step["green"] = step["green"][1:]
+            root = base_root(tmp, {"p15-0-box.json": [mod]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-E01", r.stdout); self.assertIn(e01["cases"][0]["name"], r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = json.loads(json.dumps(e01))
+            mod["how"]["write"] = mod["how"].get("write", []) + [{"file": "outside/x.rs", "what": "x"}]
+            root = base_root(tmp, {"p15-0-box.json": [mod]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("outside/x.rs", r.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = json.loads(json.dumps(e01))
+            mod["how"]["use"] = mod["how"].get("use", []) + [{"card": "P15-X25", "name": "x", "for": "y"}]
+            root = base_root(tmp, {"p15-0-box.json": [mod], "p15-5-x.json": [mkcard("P15-X25", stage="5")]})
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("P15-X25", r.stdout)
+
+    def test_every_batch_opens_for_real(self):
+        cards = real_cards()
+        mod = plan_module()
+        self.assertTrue(callable(mod.get("p15_deps")), "p15_deps is missing")
+        deps = mod["p15_deps"](cards)
+        self.assertIn("P15-G05", deps["P15-G06"])
+        self.assertNotIn("P15-X09", deps["P15-G06"])
+        self.assertIn("P15-X09", deps["P15-G07"])
+        self.assertIn("P15-X13", deps["P15-G07"])
+        g05 = "P15-G05"
+        merged_all_but = set(cards) - {g05}
+        selected, lines, _ = mod["next_ready"](cards, deps, merged_all_but, lanes=8, behind=mod["p15_behind"](cards, deps))
+        self.assertIn(g05, selected)
+        no_x06 = set(cards) - {g05, "P15-X06"}
+        selected, lines, _ = mod["next_ready"](cards, deps, no_x06, lanes=8, behind=mod["p15_behind"](cards, deps))
+        self.assertNotIn(g05, selected)
+        self.assertTrue(any(line.startswith("P15-G05 waits") and "P15-X06" in line for line in lines), lines)
+
+    def test_platform_is_not_a_runner_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", os=["macos"])]})
+            self.check_ok(root)
+        for val in ("ubuntu-24.04", "macos-15", "windows-2025", "machine-1", "unknown"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", os=[val])]})
+                r = run_plan(root, "check")
+                self.assertEqual(r.returncode, 1, (val, r.stdout + r.stderr))
+                self.assertIn("P15-E01", r.stdout); self.assertIn(val, r.stdout)
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("name: test ${{ matrix.os }}", ci)
+
+
+    def test_fixture_directory_owns_the_files_inside(self):
+        card = mkcard("P15-E01", fixtures=["tests/data/skills100/"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-box.json": [card]}, extras={"tests/data/skills100/a/SKILL.md": "x"})
+            (root / "docs/tasks/frozen.json").write_text(json.dumps({"frozen": [{"glob": "docs/**", "by": "P0-G05"}]}))
+            self.check_ok(root)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-box.json": [mkcard("P15-E01")]}, extras={"tests/data/skills100/a/SKILL.md": "x"})
+            (root / "docs/tasks/frozen.json").write_text(json.dumps({"frozen": [{"glob": "docs/**", "by": "P0-G05"}]}))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tests/data/skills100/a/SKILL.md", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
