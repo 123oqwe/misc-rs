@@ -1268,7 +1268,7 @@ def _find_cycle(cards, deps, remaining):
 def render_p15_card(P, i):
     c = P.p15_all[i]
     out = [f"# {i}：{c.get('title', '')}", "", f"## stage\n{c.get('stage', '')}", "", f"## kind\n{c.get('kind', '')}", "", f"## what\n{c.get('what', '')}", "",
-           f"## red_cmd\n{c.get('red_cmd', '')}", "", f"## green_cmd\n{c.get('green_cmd', '')}", "", f"## max_lines\n{c.get('max_lines', '')}", ""]
+           f"## red_cmd\n{c.get('red_cmd', '')}", "", f"## green_cmd\n{c.get('green_cmd', '')}", "", f"## max_lines\n{c.get('max_lines', {'S': 200, 'M': 400, 'L': 600}.get(c.get('size')))}", ""]
     for k in ("contract", "how", "speed"):
         if k in c:
             if k == "how":
@@ -1282,7 +1282,7 @@ def render_p15_card(P, i):
             else:
                 out.append(f"## {k}\n" + json.dumps(c[k], ensure_ascii=False, indent=2))
             out.append("")
-    for k in ("read", "after", "owns", "edits", "tests", "creates", "fixtures", "replaces", "os", "evidence", "benign"):
+    for k in ("tier", "size", "read", "after", "covers", "scenes", "reqs", "owns", "edits", "tests", "creates", "fixtures", "replaces", "os", "evidence", "benign", "by", "because", "locks", "runs", "freezes", "optional", "network", "needs_real"):
         out.append(f"## {k}")
         out += [f"- {x}" for x in (c.get(k) or [])] or ["（无）"]
         out.append("")
@@ -1511,7 +1511,9 @@ class Plan:
                 err(f"tests 重名：{p} 出现在 {', '.join(ids)}")
         self.files = repo_files(self.root)
         p15_fixtures = {p for c in p15.values() for p in (c.get("fixtures") or [])}
-        p15_tests = set(p15_testers) | p15_fixtures
+        def fixture_hit(path):
+            return any(path == f or path.startswith(f.rstrip("/") + "/") for f in p15_fixtures)
+        p15_tests = set(p15_testers)
         for p in sorted(p for p in p15_testers if p not in self.files):
             if len(p15_testers[p]) > 1 and not p.endswith('/main.rs') and '/common/' not in p:
                 if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
@@ -1519,7 +1521,7 @@ class Plan:
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
-            test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, [])) | ({"fixture"} if p in p15_fixtures else set())
+            test_set = set(self.testers.get(p, [])) | set(p15_testers.get(p, []))
             same = bool(own_set and test_set and own_set == test_set)
             kinds = []
             if own_set:
@@ -1536,9 +1538,9 @@ class Plan:
                 err(f"没人管：{p}")
             elif len(kinds) > 1:
                 err(f"归属不唯一：{p} 同时是 {'、'.join(kinds)}")
-        for p in sorted(self.files - self.testers.keys() - p15_tests):
+        for p in sorted(p for p in self.files - self.testers.keys() - p15_tests if not fixture_hit(p)):
             by = self.creators(p)
-            if not by:
+            if not by and not (p in p15_owners or p in self.owners):
                 err(f"不知道哪个 PR 建的：{p}（没有骨架卡的 creates 匹配它）")
             elif len(by) > 1 and not any(b.startswith("P15-G") for b in by):
                 err(f"两个 PR 都说自己建：{p}（{', '.join(by)}）")
