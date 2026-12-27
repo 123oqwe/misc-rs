@@ -814,6 +814,38 @@ class X45ReviewFixChecks(unittest.TestCase):
             self.assertEqual(len(data["results"]), 4)
             self.assertTrue(all(r["status"] in ("caught", "ok") for r in data["results"]))
 
+    def test_rust_custom_assert_message_is_kept(self):
+        b = break_module()
+        out = ("FAIL [ 0.1s] ( 1/2) pkg::t item\n"
+               "thread 'item' panicked at x.rs:1:1:\n"
+               "    余额不能为负\n")
+        parsed = b["_parse_failures"](out)
+        self.assertIn("余额不能为负", parsed["item"])
+
+    def test_outer_card_is_not_treated_as_pure_test_first_round(self):
+        b = break_module()
+        card = {"id": "P15-X43", "kind": "outer", "cases": []}
+        self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 1, card))
+
+    def test_challenge_script_runs_strict(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            rc1, _, _ = b["_run_cmd"](tmp, "false | tail -1", strict=True)
+            rc2, _, _ = b["_run_cmd"](tmp, "false\necho done", strict=True)
+            self.assertNotEqual(rc1, 0)
+            self.assertNotEqual(rc2, 0)
+
+    def test_nightly_job_env_secret_is_reported(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        extra = ("\n  leaky:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n"
+                 "    env:\n      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}\n"
+                 "    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n")
+        self.assertTrue(g["provenance_errors"](nightly + extra, release))
+        self.assertTrue(g["secrets_reachable"](nightly + extra, "refs/heads/task/P1-X45", True))
+
 
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
