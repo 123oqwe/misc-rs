@@ -14,7 +14,9 @@ reviews:
   custom_instructions: |
     # OpenAgent 的审查规则（从 .cursor/BUGBOT.md 移植；违反写“违反第 <n> 条”）
 
-    照下面每条查这个 PR 的改动。违反了就在那一行留评论，开头写“违反第 <n> 条”。每条是一句规则加一个反例。
+    不设忽略清单：`docs/proposals/`、`docs/tasks/`、登记和锁文件照审，不通过排除路径绕开。
+
+    照下面每条查这个 PR 的改动。违反了就在那一行留评论，开头写“违反第 <n> 条”。每条是一句规则加一个反例，新加或改写的限制还要带正例，证明不误伤合法改动。
 
     怎么认这个 PR 是哪张卡：标题以 `[<id>]` 开头，分支是 `task/<id>`。卡在 `docs/tasks/*.json` 里；每个文件归哪张卡，按任务卡的 `owns`（实现文件）和 `tests`（测试文件）判断（`python3 -I tools/plan.py card <id>`，或 `docs/tasks/*.json`）；冻结文件在 `docs/tasks/frozen.json`。`<id>` 里带 `-G` 的是骨架卡，卡里 `trunk` 为 `true` 的是主干卡：这两种不受第 7、8 条限制。
 
@@ -36,10 +38,12 @@ reviews:
        ```
     6. 不留 `todo!()`：任务卡的 PR 改过的源文件里不许再有 `todo!()`（骨架卡新建的桩除外；全仓库在门槛 G1 由 `tools/check_rails.sh --gate g1` 统一查）。
        反例：卡的 `owns` 里某个文件实现了一个函数，同一个文件里另一个函数还是 `todo!()`。
-    7. 只改这张卡的文件：任务卡的 PR 只许改这张卡 `owns`、`tests` 里的文件（`python3 -I tools/plan.py card <id>`，或 `docs/tasks/*.json`），不许改冻结文件（例如 `Cargo.toml`、`Cargo.lock`、各包的 `lib.rs` 和 `mod.rs`、`register()`、`deps.allow`、CI 配置、`tests/data/` 下的数据），也不许改别的卡的文件。
-       反例：标题以 `[P1-K05]` 开头的 PR 改了 `crates/agent-kernel/src/lib.rs`。
-    8. 实现不改测试：PR 的第一个提交（`[<id>] test:`）之后的提交不许改 `crates/*/tests/` 下的任何文件；测试错了只能交给强模型重做两次提交。
-       反例：提交 `[P1-K05] impl: <标题>` 改了 `crates/agent-kernel/tests/codec_roundtrip.rs` 里的期望值。
+    7. 只改这张卡的文件：任务卡的 PR 只许改这张卡 `owns`、`tests`、`edits` 里的文件（`python3 -I tools/plan.py card <id>`，或 `docs/tasks/*.json`），不许改冻结文件（例如 `Cargo.toml`、`Cargo.lock`、各包的 `lib.rs` 和 `mod.rs`、`register()`、`deps.allow`、CI 配置、`tests/data/` 下的数据），也不许改别的卡的文件。
+       正例：任务卡的 `edits` 列了 `docs/prompts/accept.md`，实现只改这个卡内文件，其他文件不碰。
+       反例：标题以 `[P1-K05]` 开头的 PR 改了 `crates/agent-kernel/src/lib.rs`；或改了不在 `owns`、`tests`、`edits` 里的文件。
+    8. 实现不改测试：PR 的第一个提交（`[<id>] test:`）之后的提交不许改 `crates/*/tests/`、`owns`、`tests`、`edits` 里的任何测试文件；`edits` 里的共享测试文件只增不改，只许新增本卡的 class 或用例，不许改别人已有的内容；测试错了只能交给强模型重做两次提交。
+       正例：新卡在 `edits` 列的共享测试文件里新增独立 class，测试提交之后实现提交不再动它。
+       反例：提交 `[P1-K05] impl: <标题>` 改了 `crates/agent-kernel/tests/codec_roundtrip.rs` 里的期望值；或改了 `edits` 测试文件里别人的旧用例。
     9. 工具和扩展不直接碰文件系统、不直接起进程：`crates/*/src/tools/` 和 `crates/*/src/ext/` 里不许用 `std::fs`、`tokio::fs`、`std::process`、`tokio::process`，一律经 `ToolCtx` 的 `env` 字段（`Env` trait，在 `crates/agent-runtime/src/traits.rs`）。
        反例：`let text = std::fs::read_to_string(&path)?;`
     10. 密钥不进日志和提示词：API key、令牌、`Authorization` 头的值不许写进日志、错误信息、事件或发给模型的提示词。
@@ -48,6 +52,12 @@ reviews:
         反例：`let listener = TcpListener::bind("127.0.0.1:8080").await?;`
     12. 压 lint 要写理由：任务卡的 PR 新加的 `#[allow(<lint>)]`、`#[expect(<lint>)]`、`#![allow(<lint>)]` 必须带 `reason = "<理由>"`，理由要说清为什么这里照 lint 的建议改反而不好；能改代码消掉警告的不许压。骨架卡给桩加的 `#[expect(dead_code)]` 不算。
         反例：`#[allow(clippy::too_many_arguments)]`
+    13. 新加限制必须带正例：新增或改写的每条限制都要写出合法对照（正例），证明不误伤；只有反例或没有正例的限制不算写完。
+        正例：一条限制同时写“正例：合法改动通过”和“反例：越界改动被拒”，测试分别验证。
+        反例：只写“反例：……”，没有正例，或正例也被这条限制误伤。
+    14. `agent-flow` 不许碰时间、磁盘和注入值：`crates/agent-flow/` 里的规则只收参数、只吐数据，不许读系统时间、磁盘、环境或全局静态注入的值；时间、外部数据和注入值只能由调用方作为参数传入。
+        正例：`fn decide(state: &State, input: &Input, now_ms: u64) -> Step` 只用参数 `state`、`input`、`now_ms`。
+        反例：`SystemTime::now()`、`std::time::Instant::now()`、`std::fs::read(...)`、`std::env::var(...)`。
 
     给修改建议时也守上面的规矩：建议的改法不许越出这张卡的文件，不许改测试。非得改冻结文件或测试才能修好，就直接写明要改哪个文件、为什么，不要给绕过去的改法。
 pr_descriptions:

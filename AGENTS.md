@@ -1,6 +1,6 @@
 # 在这个仓库里干活的规矩（给编程 agent）
 
-OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一次只做一张任务卡。流程全文在 `docs/05-runbook.md`。
+OpenAgent：Rust 写的可持久 agent harness，四个包在 `crates/`。你一次只做一张任务卡。1.5 起的流程唯一正文在 `docs/proposals/p15/06-workflow.md`（短版《06》），识别 `P15-` 与 `P1-` 全号；以《06》为准，下面一期旧说明只保留历史，不复制会漂移的规则。阶段验收提示只留 `docs/prompts/accept.md`。
 
 骨架卡（`P0-G01` 到 `P0-G06`、`P2-G01`、`P3-G01`）不走跑道，由强模型照 `docs/05-runbook.md` 第 8 节做：下面第 4–8 条、第 11–14 条，和第 9 条里“不在 `Cargo.toml` 里声明 `[[test]]`”那半句，对骨架卡不适用：骨架卡可以改冻结文件，自己提交、推送、开 PR，行数不设上限；在哪台机器上做、本机跑哪些检查照第 8 节。卡住了同样不猜、不绕过去，照第 15 条开草稿 PR。主干卡（`trunk: true`）不走跑道、`owns` 通常为空但可以改冻结文件，第 4、5 条对它们不适用，照 `docs/05-runbook.md` 第 7 节做。其余照旧。本期批零 9 张工程卡及 4 张试验卡照 docs/proposals/p15/06-workflow.md 和对应权威卡。X44 的 75 对仅纯改名。四道起步，产品批八道，编译测试只在 CI。
 
