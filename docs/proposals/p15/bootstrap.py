@@ -712,7 +712,7 @@ FAULT_SEALS = {
     'R15-R08-1': ('P15-R08', 'same_request_id_makes_one_run', '75bc975b1bd51d449a1dd51979f7c3b25316a2810155b93e0dd2831af60f6ffd'),
     'R15-L08-1': ('P15-L08', 'same_command_twice_is_one_ask', '36ebd5b0f25b58e7d8897e236371a0d67ef2f5ba7c59e7c897e7d698bfcbca8a'),
     'R15-R38-1': ('P15-R38', 'cut_between_the_click_and_the_run', '1f89a0a8a03593631850bffd31dea66c777951755fe2898ae65f076efa93922b'),
-    'R15-S38-1': ('P15-S38', 'app_sees_only_what_it_started', '427f26cbfee24768b36442db29c65c835587d718c556bb72db48d7c3c2a40d26'),
+    'R15-S38-1': ('P15-S38', 'app_sees_only_what_it_started', '82d4760f299eba7a54fe7e2dd88f0a0735593b21c6931a1b17969192757ed07a'),
     'R15-S40-1': ('P15-S40', 'removed_app_is_cut_at_once', 'c5cf91343f845886def6dd531954ae1d0bc55fc74476aae1e4832bca090a2afa'),
     'R15-X50-1': ('P15-X50', 'narrow_token_meets_every_command', '16788e555445d046a2bb54c8e335aa33448a5654a47cf26a31b8ac47fd482451'),
 }
@@ -1273,8 +1273,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = 'f72aa89d0c76bdc5b3f37e0a65f476e2bab37e4daceab7e1bc5484cd61324436'
-REVIEW_REST = '93e618ece63bd5f72ae1bde7e7829e8df329b827e8b98f3ce775d4f38f6c9692'
+REVIEW_ONE = 'c4aae9145a8cc5c743c2d7c4d134ba37e508d0b0da6717ae9d9a44aff1ee5a68'
+REVIEW_REST = '489d8033672f3cbc68413326defbe10f0779d032998e16b2f8d93f3b64d082c3'
 
 
 def reviewed_digest(paths):

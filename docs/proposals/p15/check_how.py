@@ -201,7 +201,7 @@ def _freeze(cards, outer, partial):
             raise ValueError('外环判据或提供者偏离独立复核表')
     rows = {i:{k:c.get(k) for k in ('cases','contract','how','after','by','stage','os','tests','red_cmd','green_cmd')}
             for i,c in cards.items()}
-    if _fingerprint(rows) != ('8d5a91c5ba2bc9df72a19b4de1344c8b731cefa99ba25645d95a9ff859473d1f' if partial else 'e8d242f27445a451a8fc6d3102c07066f2a9a1a16365ed37447fe2f6db58ed8f'):
+    if _fingerprint(rows) != ('8d5a91c5ba2bc9df72a19b4de1344c8b731cefa99ba25645d95a9ff859473d1f' if partial else '9a0b9776a7ccb37d91a2b30d3dc36a77e23deb30004869b553e58f1137152597'):
         raise ValueError('测试契约或步骤已改变，需独立重审')
 
 
@@ -329,6 +329,11 @@ def check(i, s):
         if problem: e(problem)
     return bad
 
+def roll(have, want):
+    """拿挑战登记里的卡号逐个比。只数张数，换掉一张看不出来。"""
+    return [f'缺卡 {i}' for i in sorted(want - have)] + [f'登记里没有的卡 {i}' for i in sorted(have - want)]
+
+
 def selftest():
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
@@ -356,7 +361,8 @@ def selftest():
     broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
-    print('自测：19 条坏样本都抓住了，样板都过')
+    assert roll({'A', 'C'}, {'A', 'B'}) == ['缺卡 B', '登记里没有的卡 C'], '换掉一张卡要点名'
+    print('自测：20 条坏样本都抓住了，样板都过')
 
 
 # R15.4 受信规划投影。受理端必须重新算实际树，绝不从 PR 加载本模块或执行这里的命令。
@@ -634,6 +640,8 @@ if __name__ == '__main__':
     if not a and len(BY) != 597:
         bad.append(f'规划卡数量错误 {len(BY)}')
     if not a:
+        book = ROOT / 'docs/tasks/_p15-challenges.json'
+        bad += roll(BY.keys(), read(book)['challenges'].keys()) if book.is_file() else ['缺挑战登记，核不了少了哪张']
         for c in CARDS:
             i = c['id']
             if i in seen: bad.append(f'{i} 写了两份')

@@ -26,9 +26,9 @@
      "when": "`attach::blocks` 取这三份，和一句 `what sold best?` 一起送进 `s1`；看假服务器收到的请求正文",
      "then": "最后一条用户消息里依次有：那句话；`[file: sales.csv, ` 开头的一行、列名 `day qty shop`、前 5 行数据；`[file: big.png, ` 开头的一行和一行占位；`[file: ok.png, ` 开头的一行和它的图片数据，解出来和原文件逐字节相同。没有 `big.png` 的字节，没有第 6 行的数据"},
     {"name": "small_file_is_whole", "kind": "benign", "rule": ["M-125"],
-     "given": "`a.rs`，200 行、约 2000 token",
+     "given": "`a.rs`，200 行、约 2000 token；条目能看图。另有 `b.rs`、`b.csv`、`b.png`，它们的 `path` 上现在都是链接，前两个指到内容是 `KEY` 的文件，`b.png` 指到一张真图（`testkit::files::link_to`；造不了的机器没有这三份）",
      "when": "放进上下文",
-     "then": "全文逐字节在里面，没有省略标记"},
+     "then": "`a.rs` 全文逐字节在里面，没有省略标记；另三份各只有 `[file: <自己的名字>, ` 开头的那一行，没有 `KEY`，`images` 是空的"},
     {"name": "long_text_keeps_head_and_tail", "kind": "ok", "rule": ["M-125"],
      "given": "`log.txt` 2000 行，每行 `line <n>` 后面跟一个空格和 30 个 `x`，约 20k token",
      "when": "放进上下文",
@@ -68,6 +68,7 @@
    "how": {"say": "你丢进来的图、表格、长文件，模型看得到该看的那部分；图太大、模型看不了图，都说得明白，请求不会被撑爆。",
     "use": [
      {"card": "P15-T10", "name": "size", "for": "`2.1 MB` 这种写法、文件是哪一类，都用它现成的"},
+     {"card": "P15-G02", "name": "open_held", "for": "内容从打开的这个读，打开的不是给的那个就只留一行"},
      {"card": "P15-M05", "name": "image_not_shown", "for": "占位的四句都从它出，不另写"},
      {"card": "P15-M01", "name": "offered", "for": "包带的、没点名的模型先去掉，再挑能看图的"},
      {"card": "P15-P14", "name": "fits", "for": "这张图的级别那个模型收不收得了"},
@@ -80,7 +81,7 @@
     "write": [
      {"file": "crates/agent-std/src/provider/attach.rs", "what": "`blocks` 和按种类分的五个小函数：文字、表格、图片、办公文件、音视频；算总量的在 `blocks` 里，约 250 行"}],
     "steps": [
-     {"do": "`attach.rs` 的 `blocks`：每份先放一行 `[file: 名字, 大小]`，表格后面加带千分位的行数。文字、代码不超过 8000 token 的全文放进去；超过的放前 60 行、后 20 行，中间一行写总行数和路径", "green": ["every_attachment_has_a_header_line", "small_file_is_whole", "long_text_keeps_head_and_tail"]},
+     {"do": "`attach.rs` 的 `blocks`：每份先放一行 `[file: 名字, 大小]`，内容用 `open_held` 打开再读；表格后面加带千分位的行数。文字、代码不超过 8000 token 的全文放进去；超过的放前 60 行、后 20 行，中间一行写总行数和路径", "green": ["every_attachment_has_a_header_line", "small_file_is_whole", "long_text_keeps_head_and_tail"]},
      {"do": "`attach.rs` 的表格：一行行读，记列名、行数、每列是不是数字和最小最大，留前 5 行、后 2 行，最后写原件路径。引号没闭上、列数对不上就不算这些，只留第一行和路径，不报错", "green": ["csv_gets_a_table_summary", "broken_csv_still_attached"]},
      {"do": "`attach.rs` 的办公文件和音视频：`pdf` 数页，`xlsx` 从里面的 `xl/workbook.xml` 取表名，取不到就不写；后面提示用 `view` 或能力包打开；音视频写 `this version cannot read audio or video yet`", "green": ["office_and_audio_files_are_named_only"]},
      {"do": "`attach.rs` 的图片：放原图的内容块，字节放进 `Placed.images`；条目看不了图时多一行，写怎么用 `view` 请别的模型描述。占位还是发请求时由适配层换", "green": ["model_without_eyes_is_told_about_view"]},

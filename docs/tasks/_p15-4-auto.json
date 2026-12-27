@@ -32,7 +32,7 @@
     {"name": "sixty_days_on_one_task_keeps_its_limits", "kind": "ok", "rule": ["W-124", "L-29", "L-155", "F-30"],
      "given": "同用例 `only_the_vendor_that_changed_is_done_again` 的规则，任务上限 5 美元；每天变一家，一天约花 1.00；第 3、10、20、30、40 天那家的 `check` 带一句 `news`，假规划方答不用改；`[roles] small` 配了别的模型，`[run] parallel = 4`；`channel::tell` 换成记下正文的假函数",
      "when": "走 60 天，每天跑到没事做",
-     "then": "`firings` 60 行都 `done`、`run` 都是 `r1`；每次重开后钱都正好还剩 5.00；规划方被问了 5 次，第 4、5 次照样问，没有一条 `already changed 3 times`；任务的 `starts` 每天都不到 100，从没有 `paused{cap}`。60 天里没有一条带 ` of its $` 的提醒，`chosen` 的理由里没有 `budget is tight`；第 60 天用的还是默认模型，同时跑的还是 4 个；`task get` 里 `spent` 约 1.00、`limits` 里的钱 5.00、`total` 约 60.00"},
+     "then": "`firings` 60 行都 `done`、`run` 都是 `r1`；每次重开后钱都正好还剩 5.00；规划方被问了 5 次，第 4、5 次照样问，没有一条带 `already asked`；任务的 `starts` 每天都不到 100，从没有 `paused{cap}`。60 天里没有一条带 ` of its $` 的提醒，`chosen` 的理由里没有 `budget is tight`；第 60 天用的还是默认模型，同时跑的还是 4 个；`task get` 里 `spent` 约 1.00、`limits` 里的钱 5.00、`total` 约 60.00"},
     {"name": "nothing_changed_costs_nothing_and_says_nothing", "kind": "benign", "rule": ["W-124", "W-52"],
      "given": "同用例 `only_the_vendor_that_changed_is_done_again` 的 given，第二天什么都没变，连日期、库存那两行都没换；规则没写 `tell`；`channel::tell` 换成记次数的假函数",
      "when": "第二天 08:00 `sweep`，跑到没事做；再走到第三天",
