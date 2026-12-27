@@ -75,7 +75,7 @@ def check(i, L, c, outer):
             for f, lo, hi in (("catches", 10, 90), ("how", 20, 200), ("red", 6, 90)):
                 if not lo <= len(x[f]) <= hi:
                     e(f"entry {n}: {f} length {len(x[f])} is outside {lo}-{hi}")
-            if re.search(r"同上|见设计|照规则|待定|略$", x["how"] + x["red"]):
+            if re.search(r"同上|见设计|照规则|待定|略$", x["how"]) or re.search(r"同上|见设计|照规则|待定|略$", x["red"]):
                 e(f"entry {n}: empty wording")
         else:
             e(f"entry {n}: fields are wrong {sorted(x)}")
@@ -133,6 +133,9 @@ def main():
             continue
         data = read(f)
         table = data.get("challenges", {}) if isinstance(data, dict) else {}
+        if not isinstance(table, dict):
+            bad.append(f"{f}: challenges must be an object")
+            continue
         for i, L in table.items():
             if i in seen:
                 bad.append(f"{i}: written twice in {seen[i]} and {f}")
