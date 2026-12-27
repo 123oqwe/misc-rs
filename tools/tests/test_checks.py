@@ -720,6 +720,8 @@ class P15PlanChecks(unittest.TestCase):
             self.assertEqual(dig_a, "07fc42a364c3913921d675c19ff5dbcb2de3cad105876ab3e587606108d71289")
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
+            for f in sorted((root / "docs/tasks").glob("_p15-*.json")):
+                f.rename(f.with_name(f.name[1:]))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             dig_b, deps_b = old_deps_digest(plan_module(), root)
@@ -867,6 +869,7 @@ class P15PlanChecks(unittest.TestCase):
             sha = git_repo(root, "rev-parse", "HEAD").stdout.strip()
             git_repo(root, "update-ref", "refs/remotes/origin/main", "HEAD")
             mod = plan_module()
+            self.assertIn("TRUSTED_DONE", mod, "trusted done mapping is missing")
             mod["TRUSTED_DONE"]["P1-X25"]["merge"] = sha
             p = mod["Plan"](root)
             args = type("A", (), {"merged": "", "from_git": True, "lanes": 8, "running": "", "json": False})()
@@ -1469,6 +1472,7 @@ class P15PlanChecks(unittest.TestCase):
     def test_every_batch_opens_for_real(self):
         cards = real_cards()
         mod = plan_module()
+        self.assertTrue(callable(mod.get("p15_deps")), "p15_deps is missing")
         deps = mod["p15_deps"](cards)
         self.assertIn("P15-G05", deps["P15-G06"])
         self.assertNotIn("P15-X09", deps["P15-G06"])
