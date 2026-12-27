@@ -15,7 +15,7 @@ DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
-TEST_RE = re.compile(r"^(?:crates/[^/]+|tests/[^/]+)/tests/.+|^tools/tests/test_.+")
+TEST_RE = re.compile(r"^(?:crates/[^/]+/tests/(?!data/)|tests/[^/]+/tests/(?!data/)|tests/world/test_|evals/test_|packs/[^/]+/tests/|tools/tests/test_)")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
@@ -60,7 +60,7 @@ def cards_at(root, rev):
             if isinstance(t, dict) and isinstance(t.get("id"), str): out[t["id"]] = t
     return out
 def _clean(line):
-    line = re.sub(r'r(#*)".*?"\1', '""', line)
+    line = re.sub(r'(?<![A-Za-z0-9_])r(#*)".*?"\1', '""', line)
     line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
     return re.sub(r"'(?:\\.|[^'\\])'", "''", line)
 def _fn_blocks(lines):
@@ -111,13 +111,16 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False):
     issues = []
-    if not before:
-        return issues
-    if not after:
+    if before and not after:
         return ["old test file removed"]
     bl, al = before.splitlines(), after.splitlines()
+    if not before:
+        if not allow_ignore and any(l.strip().startswith(("#[ignore", "#![ignore")) and
+                                     not l.strip().startswith("#[ignore = \"only") for l in al):
+            return ["added #[ignore]"]
+        return issues
     if pythonish:
         for name in {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)} - \
                 {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}:
@@ -125,10 +128,15 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         miss = _subseq(bl, al)
         if miss is not None:
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
+        for l in al:
+            if l.strip() not in {x.strip() for x in bl} and re.search(r"(?:unittest\.skip|pytest\.mark\.skip)", l):
+                issues.append(f"skip decorator added: {l.strip()}")
         return issues
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
-    ranges = []
+    ranges, strict_blocks = [], []
     for name, segs in ob.items():
+        for start, lines, tested in segs:
+            ranges.append((start, start + len(lines), name))
         if name in allow_funcs:
             continue
         if name not in nb:
@@ -141,7 +149,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             nstart, nlines, ntested = nb[name][i]
             if tested and not ntested:
                 issues.append(f"line {start + 1}: test attribute removed from {name}")
-            ranges.append((start, start + len(lines), name))
+            if strict_new:
+                strict_blocks.append((start, lines, name))
+    for start, lines, name in strict_blocks:
+        if not any([l.strip() for l in al[k:k + len(lines)]] == [l.strip() for l in lines]
+                   for k in range(len(al) - len(lines) + 1)):
+            issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     old_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in bl)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
     if new_attrs < old_attrs:
@@ -160,18 +173,22 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
     for s, cnt in bm.items():
         if am[s] < cnt:
             issues.append(f"mod line removed: {s}")
-    old_fn_names, bset = set(ob), {l.strip() for l in bl}
+    old_fn_names = set(ob)
+    old_counts = collections.Counter(l.strip() for l in bl)
+    seen_counts = collections.Counter()
     for n, line in enumerate(al):
         s = line.strip()
-        if not s or s in bset:
-            continue
-        if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
+        if s:
+            seen_counts[s] += 1
+        added = seen_counts[s] > old_counts[s]
+        if added and s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
             issues.append(f"line {n + 1}: added #[ignore]")
-        elif s.startswith(("#![cfg(", "#[cfg_attr(")) or s.startswith("#[cfg("):
+        elif added and (s.startswith(("#![cfg(", "#[cfg_attr(")) or s.startswith("#[cfg(")):
             nxt = next((FN_RE.match(al[k]).group(1) for k in range(n, min(len(al), n + 6)) if FN_RE.match(al[k])), None)
-            if s.startswith("#![") or nxt in old_fn_names:
+            nxt_mod = any(re.match(r"\s*(?:pub\s+)?mod\s+", al[k]) for k in range(n, min(len(al), n + 6)))
+            if s.startswith("#![") or nxt in old_fn_names or nxt_mod:
                 issues.append(f"line {n + 1}: test condition added: {s}")
-        if re.search(r"\bif\s+false\b", s):
+        if added and re.search(r"\bif\s+false\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
     return issues
 def replaces_for(card, path):
@@ -291,13 +308,43 @@ def main() -> int:
     root = pathlib.Path(a.root).resolve()
     try:
         if a.no_card:
+            mb = gout(root, "merge-base", a.base, a.head).strip()
             changed = [p for p in gout(root, "diff", "--name-only", "--no-renames",
-                                       f"{a.base}...{a.head}").splitlines() if p]
+                                       f"{mb}...{a.head}").splitlines() if p]
             bad = sorted(p for p in changed if p.startswith("crates/"))
+            base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
+            head_files = set(gout(root, "ls-tree", "-r", "--name-only", a.head).splitlines())
+            errors = []
+            for p in changed:
+                in_base = p in base_files
+                before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
+                after_b = gbytes(root, "show", f"{a.head}:{p}") if p in head_files else b""
+                if DATA_RE.match(p):
+                    if in_base and before_b != after_b:
+                        errors.append(f"samples on main never change: {p}")
+                    elif not in_base:
+                        errors.append(f"new samples go to tests/data/: {p}")
+                elif ROOT_DATA_RE.match(p) and in_base and before_b != after_b:
+                    errors.append(f"samples on main never change: {p}")
+                if MIG_RE.match(p) and in_base and before_b != after_b:
+                    errors.append(f"migrations on main never change: {p}")
+                if TEST_RE.match(p) and in_base:
+                    for issue in growth_issues(before_b.decode("utf-8", "replace"),
+                                               after_b.decode("utf-8", "replace"), (), False,
+                                               p.endswith((".py", ".sh"))):
+                        errors.append(f"{p}: {issue}")
+                if pathlib.PurePosixPath(p).name == "RESULT.json":
+                    errors.append(f"RESULT.json is not allowed in main: {p}")
+            for sub in gout(root, "rev-list", "--reverse", f"{mb}..{a.head}").splitlines():
+                msg = gout(root, "log", "-1", "--format=%s", sub).strip()
+                if msg.startswith("base:"):
+                    errors.append(f"base: commit is not allowed in main: {sub[:10]} {msg}")
             for p in bad:
                 print(f"没有卡号的 PR 不许改 {p}")
             print("没有卡号的 PR 不许改 crates/，请开 task/<卡号> 分支")
-            return 1 if bad else 0
+            for e in errors:
+                print(f"没有卡号的 PR 不许：{e}")
+            return 1 if (bad or errors) else 0
         tid = a.task
         if not tid:
             m = BRANCH_RE.fullmatch(gout(root, "rev-parse", "--abbrev-ref", "HEAD").strip())
@@ -371,6 +418,11 @@ def main() -> int:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
                 for issue in growth_issues(bt, at, replaces_for(card, p),
                                            p == "crates/agent-std/tests/provider_live.rs",
+                                           p.endswith((".py", ".sh"))):
+                    errors.append(f"{p}: {issue}")
+            elif TEST_RE.match(p) and not in_base and p in head_files:
+                at = (after_b or b"").decode("utf-8", "replace")
+                for issue in growth_issues("", at, (), p == "crates/agent-std/tests/provider_live.rs",
                                            p.endswith((".py", ".sh"))):
                     errors.append(f"{p}: {issue}")
             if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):

@@ -26,7 +26,7 @@ def exempt(tid, t):
         return "主干卡"
     return {"G": "骨架卡", "X": "集成卡"}.get(tid.split("-", 1)[1][0])
 def test_like(p):
-    return bool(re.match(r"(?:crates/[^/]+|tests/[^/]+)/tests/", p)) or p.startswith("tools/tests/test_")
+    return bool(TEST_RE.match(p))
 def p15_paths(card):
     allowed = {p for p in card.get("tests") or [] if isinstance(p, str)}
     for c in card.get("cases") or []:
@@ -40,11 +40,11 @@ def p15_paths(card):
             allowed.add(p)
     fixtures = [f for f in card.get("fixtures") or [] if isinstance(f, str)]
     return allowed, fixtures
-def first_ok(p, allowed, fixtures):
-    if p in allowed:
-        return True
+def is_fixture(p, fixtures):
     return any(p == f or (f.endswith("/") and p.startswith(f)) or
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
+def first_ok(p, allowed, fixtures):
+    return p in allowed or is_fixture(p, fixtures)
 def check_proof(card, proof):
     if not isinstance(proof, dict) or not isinstance(proof.get("cases"), dict):
         return ["proof is not a JSON object with cases"]
@@ -181,7 +181,7 @@ def main() -> int:
             prev = c + "^"
             for p in files:
                 if not (test_like(p) or p in raw_tests):
-                    if idx > 1 and first_ok(p, allowed, fixtures) and content(prev, p) != content(c, p):
+                    if idx > 1 and is_fixture(p, fixtures) and content(prev, p) != content(c, p):
                         bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
                     continue
                 if p in base_files and "test-change-ok" in labels:
@@ -189,7 +189,7 @@ def main() -> int:
                 allow = replaces_for(card, p)
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs",
-                                           p.endswith((".py", ".sh"))):
+                                           p.endswith((".py", ".sh")), p not in base_files):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
         if a.proof is not None:
             proof_path = pathlib.Path(a.proof)
