@@ -107,6 +107,17 @@ def manual_requirements(root):
     return out
 
 
+def requirement_key(item):
+    cls_part, name = item.split(" ", 1)
+    if "::" not in cls_part:
+        return cls_part, name
+    pkg, fname = cls_part.split("::", 1)
+    if "/" in fname:
+        parts = fname.split("/")
+        return f"{pkg}::{'::'.join(parts[:-1])}", f"{parts[-1]}::{name}"
+    return cls_part, name
+
+
 def read_junit(path):
     tree = ET.parse(path)
     results = {}
@@ -147,7 +158,7 @@ def main() -> int:
         return 2
     missing = list(missing_files)
     for item in inv:
-        cls, name = item.split(" ", 1)
+        cls, name = requirement_key(item)
         if results.get((cls, name)) is not True:
             missing.append(item)
     for cls, name in manual:

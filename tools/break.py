@@ -47,6 +47,8 @@ def _is_test_file(path, card=None):
 
 
 def skip_pure_test(files, commits, card):
+    if isinstance(card, dict) and card.get("runs"):
+        return True
     if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
         return False
     return commits == 1 and bool(files) and all(_is_test_file(p, card) for p in files)
@@ -375,6 +377,17 @@ def _parse_failures(output):
                 if any(k in s for k in ("AssertionError", "assertion `", "assertion failed", "Error:")):
                     msg = s
                     break
+        if kind == "libtest":
+            for m in re.finditer(r"(?ms)^---- ([\w:]+) stdout ----\n(.*?)(?=^---- |\Z)", output):
+                name = m.group(1).split("::")[-1]
+                body = m.group(2).splitlines()
+                for j, line in enumerate(body):
+                    if "panicked at" in line:
+                        for nxt in body[j + 1:j + 5]:
+                            if nxt.strip():
+                                msg = nxt.strip()
+                                break
+                        break
         if msg or raw not in failures:
             failures[raw] = msg
     return failures
@@ -540,6 +553,18 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             errors.append("挑战清单读不了")
             challenges = []
     errors += verify_materials(card, challenges, manifest)
+    contents = {}
+    for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
+        if not isinstance(p, dict) or not p.get("patch"):
+            continue
+        text = _show(repo, check_sha, p["patch"])
+        if text is None:
+            continue
+        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if digest in contents:
+            errors.append(f"补丁内容重复: {p.get('id')} 与 {contents[digest]}")
+        else:
+            contents[digest] = p.get("id")
     if errors:
         return errors
     cmd = card.get("green_cmd") or "true"
