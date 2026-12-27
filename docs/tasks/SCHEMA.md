@@ -23,7 +23,7 @@
 | `what` | 字符串 | 1.5 是 | 这张卡做出来的东西一句话 |
 | `how` | 对象 | 1.5 是 | 施工单：`say`、`use`、`change`、`write`、`steps`、`red`、`job`；1.5 的每条用例正好归一步。P1-X44 的施工单还带 `rename_pairs`：75 对 `[旧路径, 新路径]`，由 `plan.py renames` 核每对是纯改名（内容、模式不变） |
 | `edits` | 路径数组 | 1.5 是 | 要改的已有文件；同一文件两张卡可以都写，不同时领 |
-| `os` | 字符串数组 | 否 | 哪些逻辑系统上跑（`linux` `macos` `windows`）；不写按 Linux，Rust 测试另跑 Windows；不写 runner 标签或机器名 |
+| `os` | 字符串数组 | 否 | 哪些逻辑系统上跑（`linux` `macos` `windows`）；不写按 Linux，Rust 测试另跑 Windows（校验器按 `linux`、`windows` 两个默认逻辑系统核用例的 os 覆盖）；不写 runner 标签或机器名 |
 | `fixtures` | 路径数组 | 否 | 用到的只读测试数据；新样本写到仓库根的 `tests/data/` |
 | `benign` | 字符串数组 | 否 | 不许误伤的用例名单；`kind: benign` 的用例必须列在里面，名单可以多写 |
 | `evidence` | 字符串数组 | 否 | 合并前要附的证据；未跑写真话如 `not run` |

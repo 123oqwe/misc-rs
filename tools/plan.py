@@ -204,6 +204,8 @@ def p15_deps(cards_dict, outer_outer_by=True):
         out[i] = sorted(set(d) - {i})
     outer = {c["id"]: c for c in cards if c.get("kind") == "outer"}
     for c in cards:
+        if c.get("kind") == "fix":
+            continue
         if c["id"] not in outer or not outer_outer_by:
             out[c["id"]] = sorted(set(out[c["id"]]) | {
                 y for x in c.get("after", []) if x in outer for y in (outer[x].get("by") or []) if y in by})
@@ -301,6 +303,8 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
             errors.append(f"{name}: field tier is invalid: {c.get('tier')}")
         if c.get("size") not in ("S", "M", "L"):
             errors.append(f"{name}: field size is invalid: {c.get('size')}")
+        if isinstance(c.get("read"), list) and len(c["read"]) > 5:
+            errors.append(f"{name}: field read has more than 5 entries")
         for x in c.get("cases") if isinstance(c.get("cases"), list) else []:
             if not isinstance(x, dict) or "name" not in x:
                 errors.append(f"{name}: case has no name")
