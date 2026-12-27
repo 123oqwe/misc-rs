@@ -7,9 +7,6 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 #[allow(dead_code)]
 mod pure {
-    use crate::probe::hit;
-    use crate::probe::stub;
-
     pub fn next() -> u32 {
         hit!("next");
         1
@@ -84,11 +81,11 @@ fn pure_crate_is_seen_without_touching_disk() {
         real[0]
     );
     assert!(
-        lines.iter().any(|l| *l == "stub P15-F03"),
+        lines.contains(&"stub P15-F03"),
         "碰到空函数记 stub：{lines:?}"
     );
     assert!(
-        lines.iter().any(|l| *l == "fn pure::swapped fake"),
+        lines.contains(&"fn pure::swapped fake"),
         "没走到写 fake：{lines:?}"
     );
 
@@ -156,7 +153,7 @@ fn two_threads_do_not_steal_each_others_counts() {
         let output = crate::rerun("probe_tests::two_threads_child")
             .env("OA_SEAM_LOG", &dir)
             .env("NEXTEST_BINARY_ID", "probe")
-            .env("NEXTEST_TEST_NAME", &format!("threads_{round}"))
+            .env("NEXTEST_TEST_NAME", format!("threads_{round}"))
             .output()
             .expect("run child");
         assert!(

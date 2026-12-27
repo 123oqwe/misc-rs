@@ -367,7 +367,7 @@ async fn seam_log_child() {
     logged(1);
     marked_async().await;
     for _ in 0..2 {
-        let _ = std::panic::catch_unwind(|| stub_no_value());
+        let _ = std::panic::catch_unwind(stub_no_value);
         assert_eq!(stub_with_value(), 0);
     }
     LOG_SEAM.set(|x| x + 100);
@@ -457,7 +457,7 @@ async fn seam_log_names_the_real_caller() {
             .count(),
         1
     );
-    assert!(!lines.iter().any(|l| *l == "cut unreachable.point"));
+    assert!(!lines.contains(&"cut unreachable.point"));
 
     let dir2 = crate::temp_dir("seam-cut");
     let output = crate::rerun("seam::seam_log_child")
