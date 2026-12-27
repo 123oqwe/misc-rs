@@ -817,11 +817,12 @@ class P15PlanChecks(unittest.TestCase):
             ("creates", ["crates/x/src/*"], ["crates/x/src/a.rs"]),
             ("tests", ["crates/x/tests/t.rs"], ["crates/x/tests/t.rs"]),
             ("renames", ["crates/x/old.rs"], ["crates/x/new.rs"]),
+            ("rename_source", ["crates/x/old.rs"], ["crates/x/old.rs"]),
         ):
             with tempfile.TemporaryDirectory() as tmp:
-                if field == "renames":
+                if field in ("renames", "rename_source"):
                     a = mkcard("P15-A01", stage="1", how={"say": "做点真事让人用", "use": [], "change": [], "write": [], "steps": [{"do": "用 `tools/plan.py` 做事", "green": ["a_case"]}], "red": "a_case 先红", "rename_pairs": [["crates/x/old.rs", "crates/x/new.rs"]]})
-                    b = mkcard("P15-B01", stage="1", edits=["crates/x/new.rs"])
+                    b = mkcard("P15-B01", stage="1", edits=["crates/x/new.rs" if field == "renames" else "crates/x/old.rs"])
                 else:
                     a = mkcard("P15-A01", stage="1", **{field: val_a})
                     b = mkcard("P15-B01", stage="1", **{field: val_b})
@@ -832,9 +833,12 @@ class P15PlanChecks(unittest.TestCase):
                 lines = r.stdout.splitlines()
                 self.assertIn("P15-C01", lines)
                 self.assertNotIn("P15-B01", lines)
-                r2 = run_plan(root, "next", "--running", "P15-A01,P15-C01", "--lanes", "8")
-                self.assertNotIn("P15-B01", r2.stdout.splitlines())
-                r3 = run_plan(root, "next", "--lanes", "8")
+                r2 = run_plan(root, "next", "--lanes", "2")
+                ready = r2.stdout.splitlines()
+                self.assertIn("P15-A01", ready)
+                self.assertIn("P15-C01", ready)
+                self.assertNotIn("P15-B01", ready)
+                r3 = run_plan(root, "next", "--merged", "P15-A01", "--lanes", "8")
                 self.assertIn("P15-B01", r3.stdout.splitlines())
 
     def test_optional_cards_do_not_hold_the_gate(self):
