@@ -1212,13 +1212,22 @@ jobs:
                       bad.append(f"{root.get('path')}:{(root.get('original_line') or root.get('line') or '?')}")
               return bad
 
+          def verdict(review):
+              # 结论只认正文第一行（先去掉 HTML 注释）。引用、页脚、后文也会写到 usage limits、issues found，都不算。
+              body = re.sub(r"<!--.*?-->", "", review.get("body") or "", flags=re.S).strip()
+              line = body.split("\n", 1)[0].strip().lower()
+              return line if re.fullmatch(r"\*\*[^*]*\bissues? (found|remains?|were addressed)\*\* across \d+ files?", line) else ""
+
+          def found(review):
+              m = re.search(r"(\d+) (new )?issues? found", verdict(review))
+              return int(m.group(1)) if m else 0
+
           def find_review():
               rev = None
               for r in api(f"pulls/{pr}/reviews?per_page=100"):
                   u = (r.get("user") or {}).get("login")
-                  # 只看开头那句结论，必须有结论。引用的意见和页脚也会写到 usage limits、failed to run，不能当成没审成。
-                  low = re.split(r"<details|<sub", r.get("body") or "", maxsplit=1)[0].lower()
-                  if u == BOT and r.get("commit_id") == head and re.search(r"\bissues? (found|were addressed)\b", low) and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
+                  low = verdict(r)
+                  if u == BOT and r.get("commit_id") == head and low and "couldn't run" not in low and "usage limit" not in low and "failed to run" not in low and "unable to review" not in low:
                       rev = r
               return rev
 
@@ -1228,9 +1237,7 @@ jobs:
           while time.time() < deadline:
               review = find_review()
               if review is not None:
-                  body = review.get("body") or ""
-                  m = re.search(r"(\d+)\s+issues?\s+found", body, re.I)
-                  expected = int(m.group(1)) if m else 0
+                  expected = found(review)
                   roots = roots_for()
                   if settled_at is None:
                       settled_at = time.time() + 15
@@ -1259,9 +1266,7 @@ jobs:
               print(f"::error::这一版（{head}）还没有 Cubic 真实审查。请先在 12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后只重跑本 job。")
               sys.exit(1)
 
-          body = review.get("body") or ""
-          m = re.search(r"(\d+)\s+issues?\s+found", body, re.I)
-          expected = int(m.group(1)) if m else 0
+          expected = found(review)
           roots = roots_for()
           untriaged = untriaged_for(roots)
           missing = max(0, expected - len(roots))

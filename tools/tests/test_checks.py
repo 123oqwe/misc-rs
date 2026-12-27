@@ -408,29 +408,35 @@ class ChecksTest(unittest.TestCase):
             self.assertNotIn("docs/tasks/p15-2a-ok.json:", r.stdout)
 
     def test_cubic_review_needs_a_verdict_line(self):
-        """cubic-review 只看开头那句结论：引用和页脚里的字不算没审成，没有结论的不算审过。"""
+        """cubic-review 只认正文第一行的结论，条数也从这一行读：引用、页脚、后文里的字都不算。"""
         ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        head = "          def find_review():\n"
+        head = "          def untriaged_for(roots):\n"
         code = textwrap.dedent(head + ci.split(head, 1)[1].split("\n          deadline = ", 1)[0])
-        quote = "\n<details>\nP2: the job failed to run once the usage limit is reached\n</details>\n"
+        mark = "<!-- cubic:review-summary:start -->\n"
+        quote = "\n<details>\nP2: the job failed to run once the usage limit is reached; 3 issues found\n</details>\n"
         foot = "\n<sub>You've manually re-run cubic several times. To preserve your usage limits, wait.</sub>"
-        cases = [
-            ("**1 issue found** across 47 files" + quote + foot, True),
-            ("**No issues found** across 1 file" + foot, True),
-            ("**All reported issues were addressed** across 47 files", True),
-            ("**1 existing issue remains and 2 new issues found** across 3 files", True),
-            ("cubic couldn't run this review: monthly usage limit reached", False),
-            ("Unable to review, although 3 issues found before", False),
-            ("Review started", False),
-            (quote + foot, False),
-            ("", False),
+        cases = [  # 正文，和它报的条数。None 是没有结论，不算审过
+            (mark + "**1 issue found** across 47 files\n<!-- cubic:review-summary:end -->" + quote + foot, 1),
+            (mark + "**No issues found** across 1 file" + foot, 0),
+            ("**All reported issues were addressed** across 47 files" + quote, 0),
+            ("**1 existing issue remains and 2 new issues found** across 3 files", 2),
+            ("cubic couldn't run this review: monthly usage limit reached", None),
+            ("Unable to review, although 3 issues found before", None),
+            ("**Unable to review: 3 issues found** across 47 files", None),
+            ("Review started; 3 issues found later", None),
+            ("Review started\n\n**3 issues found** across 47 files", None),
+            (mark + "Review started\n" + mark + "**3 issues found** across 47 files", None),
+            (quote + foot, None),
+            ("", None),
         ]
-        for body, real in cases:
-            with self.subTest(body=body[:60]):
+        for body, count in cases:
+            with self.subTest(body=body[:90]):
                 review = {"user": {"login": "cubic-dev-ai[bot]"}, "commit_id": "now", "body": body}
                 env = {"re": re, "pr": "7", "head": "now", "BOT": "cubic-dev-ai[bot]", "api": lambda path: [review]}
                 exec(code, env)
-                self.assertEqual(env["find_review"]() is review, real)
+                self.assertEqual(env["find_review"]() is review, count is not None)
+                if count is not None:
+                    self.assertEqual(env["found"](review), count)
                 review["commit_id"] = "before"
                 self.assertIsNone(env["find_review"](), "别的提交上的审查不算")
                 review.update(commit_id="now", user={"login": "someone"})
