@@ -15,8 +15,9 @@ DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
-TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
+TEST_RE = re.compile(r"^(?:crates/[^/]+|tests/[^/]+)/tests/.+|^tools/tests/test_.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
+ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
 FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
@@ -27,6 +28,11 @@ def gout(root, *args):
     p = git(root, *args)
     if p.returncode:
         raise RuntimeError(p.stderr.strip() or p.stdout.strip())
+    return p.stdout
+def gbytes(root, *args):
+    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, capture_output=True)
+    if p.returncode:
+        raise RuntimeError(p.stderr.decode("utf-8", "replace").strip())
     return p.stdout
 def find_card(root, tid):
     for f in sorted((root / "docs" / "tasks").glob("*.json")):
@@ -53,44 +59,74 @@ def cards_at(root, rev):
         for t in data.get("tasks", []) if isinstance(data, dict) else []:
             if isinstance(t, dict) and isinstance(t.get("id"), str): out[t["id"]] = t
     return out
+def _fn_blocks(lines):
+    blocks, n = {}, 0
+    while n < len(lines):
+        m = FN_RE.match(lines[n])
+        if not m:
+            n += 1
+            continue
+        j, depth, saw = n, 0, False
+        while j < len(lines):
+            depth += lines[j].count("{") - lines[j].count("}")
+            saw = saw or "{" in lines[j]
+            if saw and depth <= 0:
+                break
+            j += 1
+        end = min(j, len(lines) - 1)
+        tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(max(0, n - 4), n))
+        blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
+        n = end + 1
+    return blocks
+def pure_addition(before, after):
+    return _subseq(before.splitlines(), after.splitlines()) is None
+def _subseq(old, new):
+    pos = 0
+    for i, line in enumerate(old):
+        target = line.strip()
+        while pos < len(new) and new[pos].strip() != target:
+            pos += 1
+        if pos == len(new):
+            return i
+        pos += 1
+    return None
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False):
-    issues, bl, al = [], before.splitlines(), after.splitlines()
-    if before and not after:
+    issues = []
+    if not before:
+        return issues
+    if not after:
         return ["old test file removed"]
-    funcs, bf, cur, depth = {}, {}, None, 0
-    bm, am = collections.Counter(), collections.Counter()
-    bset = {l.strip() for l in bl}
-    for n, line in enumerate(bl, 1):
-        m = FN_RE.match(line)
-        if m:
-            bf.setdefault(m.group(1), n)
-            if depth == 0: cur = m.group(1)
-        funcs[n] = cur
-        depth += line.count("{") - line.count("}")
-        if depth <= 0: cur, depth = None, 0
-        if re.match(r"^(?:pub\s+)?mod\s+", line.strip()): bm[line.strip()] += 1
-    af = {FN_RE.match(l).group(1) for l in al if FN_RE.match(l)}
-    for name, n in bf.items():
-        if name not in af and name not in allow_funcs:
-            issues.append(f"line {n}: test function {name} removed")
-    for l in al:
-        s = l.strip()
-        if re.match(r"^(?:pub\s+)?mod\s+", s): am[s] += 1
+    bl, al = before.splitlines(), after.splitlines()
+    ob, nb = _fn_blocks(bl), _fn_blocks(al)
+    for name, segs in ob.items():
+        if name in allow_funcs:
+            continue
+        if name not in nb:
+            issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
+            continue
+        for start, lines, tested in segs:
+            if tested and not nb[name][0][2]:
+                issues.append(f"line {start + 1}: test attribute removed from {name}")
+            miss = _subseq(lines, nb[name][0][1])
+            if miss is not None:
+                issues.append(f"line {start + miss + 1}: test line changed or removed: {lines[miss].strip()}")
+                break
+    bm = collections.Counter(l.strip() for l in bl if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
+    am = collections.Counter(l.strip() for l in al if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
     for s, cnt in bm.items():
-        if am[s] < cnt: issues.append(f"mod line removed: {s}")
-    acount, need = collections.Counter(l.strip() for l in al if "assert" in l), collections.Counter()
-    for n, line in enumerate(bl, 1):
-        if "assert" not in line: continue
-        s = line.strip(); need[s] += 1
-        if acount[s] < need[s] and funcs.get(n) not in allow_funcs:
-            issues.append(f"line {n}: assertion changed or removed: {s}")
+        if am[s] < cnt:
+            issues.append(f"mod line removed: {s}")
+    if not allow_ignore and sum(l.strip().startswith(("#[ignore", "#![ignore")) for l in al) > \
+            sum(l.strip().startswith(("#[ignore", "#![ignore")) for l in bl):
+        issues.append("added #[ignore]")
+    for pat in ("#[cfg(", "#![cfg(", "#[cfg_attr("):
+        if sum(l.strip().startswith(pat) for l in al) > sum(l.strip().startswith(pat) for l in bl):
+            issues.append(f"test condition added: {pat}")
+    bset = {l.strip() for l in bl}
     for n, line in enumerate(al, 1):
         s = line.strip()
-        if not s or s in bset: continue
-        if s.startswith("#[ignore") and not allow_ignore:
-            issues.append(f"line {n}: added #[ignore]: {s}")
-        elif s.startswith("#[cfg(") or s.startswith("#[cfg_attr("):
-            issues.append(f"line {n}: test condition added: {s}")
+        if s not in bset and re.search(r"\bif\s+false\b", s):
+            issues.append(f"line {n}: disabled branch added: {s}")
     return issues
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
@@ -202,8 +238,8 @@ def main() -> int:
     root = pathlib.Path(a.root).resolve()
     try:
         if a.no_card:
-            changed = [p for p in git(root, "diff", "--name-only", "--no-renames",
-                                      f"{a.base}...{a.head}").stdout.splitlines() if p]
+            changed = [p for p in gout(root, "diff", "--name-only", "--no-renames",
+                                       f"{a.base}...{a.head}").splitlines() if p]
             bad = sorted(p for p in changed if p.startswith("crates/"))
             for p in bad:
                 print(f"没有卡号的 PR 不许改 {p}")
@@ -228,20 +264,22 @@ def main() -> int:
             print(f"{tid}: 骨架卡，不查归属")
             return 0
         base, head = a.base, a.head
-        changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{base}...{head}").splitlines() if p]
-        base_files = set(gout(root, "ls-tree", "-r", "--name-only", base).splitlines())
+        mb = gout(root, "merge-base", base, head).strip()
+        changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
+        base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
         head_files = set(gout(root, "ls-tree", "-r", "--name-only", head).splitlines())
         errors, valid, seen = check_labels(root, head)
         card_files = [p for p in changed if p.startswith("docs/tasks/") and p.endswith(".json")]
         bad, fix_paths = [], None
         if card_files:
             if "fix-main" in valid:
-                base_cards, head_cards = cards_at(root, base), cards_at(root, head)
+                base_cards, head_cards = cards_at(root, mb), cards_at(root, head)
                 new_ids = sorted(set(head_cards) - set(base_cards))
                 modified = [i for i in head_cards if i in base_cards and head_cards[i] != base_cards[i]]
+                registry = [p for p in card_files if p.rsplit("/", 1)[-1] == "frozen.json" or p.rsplit("/", 1)[-1].startswith("_")]
                 if len(new_ids) != 1:
                     errors.append("one new card per fix")
-                elif modified:
+                elif modified or not set(base_cards) <= set(head_cards) or registry:
                     errors.append("a fix may only add its own card")
                 elif head_cards[new_ids[0]].get("kind") != "fix":
                     errors.append("a fix may only add its own card")
@@ -250,32 +288,47 @@ def main() -> int:
                     fix_paths = set(card_files) | {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
-        for n, sub in enumerate(gout(root, "rev-list", "--reverse", f"{base}..{head}").splitlines(), 1):
+        for n, sub in enumerate(gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines(), 1):
             msg = gout(root, "log", "-1", "--format=%s", sub).strip()
             if msg.startswith("base:"):
                 errors.append(f"base: commit is not allowed in main: {sub[:10]} {msg}")
         for p in sorted(changed):
-            if fix_paths is not None and p in fix_paths:
-                continue
             in_base = p in base_files
-            before = gout(root, "show", f"{base}:{p}") if in_base else None
-            after = gout(root, "show", f"{head}:{p}") if p in head_files else ""
-            allowed = card_allows(tid, card, p, base_files) or \
-                (in_base and DATA_RE.match(p) is not None and "golden-ok" in valid) or \
-                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, base, head))
+            before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
+            after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
+            allowed = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
+                (in_base and (DATA_RE.match(p) or ROOT_DATA_RE.match(p)) and "golden-ok" in valid) or \
+                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head))
             if not allowed:
                 bad.append(p)
+            changed_now = before_b != after_b
             if DATA_RE.match(p):
-                if in_base and before != after and "golden-ok" not in valid:
+                if in_base and changed_now and "golden-ok" not in valid:
                     errors.append(f"samples on main never change: {p}")
                 elif not in_base:
                     errors.append(f"new samples go to tests/data/: {p}")
-            if MIG_RE.match(p) and in_base and before != after:
+            elif ROOT_DATA_RE.match(p) and in_base and changed_now and "golden-ok" not in valid:
+                keys = re.match(r"^tests/data/keys/.*\.toml$", p) is not None
+                added_only = keys and pure_addition(before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace"))
+                if not added_only:
+                    errors.append(f"samples on main never change: {p}")
+            if MIG_RE.match(p) and in_base and changed_now:
                 errors.append(f"migrations on main never change: {p}")
             if TEST_RE.match(p) and in_base and "test-change-ok" not in valid:
-                for issue in growth_issues(before or "", after or "", replaces_for(card, p),
+                bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
+                for issue in growth_issues(bt, at, replaces_for(card, p),
                                            p == "crates/agent-std/tests/provider_live.rs"):
                     errors.append(f"{p}: {issue}")
+            if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
+                bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
+                oldset = {l.strip() for l in bt.splitlines()}
+                for line in at.splitlines():
+                    s = line.strip()
+                    if not s or s in oldset:
+                        continue
+                    if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
+                            re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
+                        errors.append(f"{p}: disabling tests is not allowed: {s}")
             if pathlib.PurePosixPath(p).name == "RESULT.json":
                 errors.append(f"RESULT.json is not allowed in main: {p}")
         char = tid.split("-", 1)[1][0]

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CI 用：检查一张任务卡的分支先红后绿、交过的测试只许增加。退出码：0 通过，1 违反规则，2 用法错或 git 出错。"""
 import argparse
+import fnmatch
 import json
 import os
 import pathlib
@@ -14,34 +15,53 @@ BRANCH_RE = CP["BRANCH_RE"]
 TEST_RE = CP["TEST_RE"]
 find_card = CP["find_card"]
 gout = CP["gout"]
+gbytes = CP["gbytes"]
 growth_issues = CP["growth_issues"]
 replaces_for = CP["replaces_for"]
+check_labels = CP["check_labels"]
 def exempt(tid, t):
     if tid.startswith("P15-"):
         return None
     if t.get("trunk") is True:
         return "主干卡"
     return {"G": "骨架卡", "X": "集成卡"}.get(tid.split("-", 1)[1][0])
-def p15_test_paths(card):
-    ps = {p for p in card.get("tests") or [] if isinstance(p, str)}
+def test_like(p):
+    return bool(re.match(r"(?:crates/[^/]+|tests/[^/]+)/tests/", p)) or p.startswith("tools/tests/test_")
+def p15_paths(card):
+    allowed = {p for p in card.get("tests") or [] if isinstance(p, str)}
     for c in card.get("cases") or []:
-        if isinstance(c, dict) and isinstance(c.get("where"), str) and c["where"].startswith("test:"):
-            ps.add(c["where"][5:].split("::")[0])
+        w = c.get("where") if isinstance(c, dict) else None
+        if isinstance(w, str) and w.startswith("test:"):
+            allowed.add(w[5:].split("::")[0])
+        elif isinstance(w, str) and w.startswith("self:"):
+            allowed.add(w[5:].split()[0])
     for p in list(card.get("creates") or []) + list(card.get("edits") or []):
-        if isinstance(p, str) and (re.match(r"crates/[^/]+/tests/", p) or p.startswith("tools/tests/test_")):
-            ps.add(p)
-    return ps
+        if isinstance(p, str) and test_like(p):
+            allowed.add(p)
+    fixtures = [f for f in card.get("fixtures") or [] if isinstance(f, str)]
+    return allowed, fixtures
+def first_ok(p, allowed, fixtures):
+    if p in allowed:
+        return True
+    return any(p == f or (f.endswith("/") and p.startswith(f)) or
+               (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def check_proof(card, proof):
     if not isinstance(proof, dict) or not isinstance(proof.get("cases"), dict):
         return ["proof is not a JSON object with cases"]
     errs, kind = [], card.get("kind")
+    skeleton = str(card.get("id", "")).startswith("P15-G") or card.get("id") is None
     cases = [c for c in card.get("cases") or [] if isinstance(c, dict)]
     entries = proof["cases"]
     bad_idx = set((card.get("contract") or {}).get("bad_samples") or [])
     bad_names = {cases[i - 1].get("name") for i in bad_idx if isinstance(i, int) and 1 <= i <= len(cases)}
+    skel_red = False
     for c in cases:
         name, e = c.get("name"), entries.get(c.get("name"))
         if kind == "docs" or (kind == "gate" and name not in bad_names):
+            continue
+        if skeleton and kind != "gate" and not c.get("run") and c.get("expect") != "pass":
+            if isinstance(e, dict) and e.get("status") == "failed" and e.get("assertion"):
+                skel_red = True
             continue
         if c.get("expect") == "pass":
             if not isinstance(e, dict) or e.get("status") != "passed":
@@ -64,6 +84,8 @@ def check_proof(card, proof):
             errs.append(f"{name}: first round must fail on an assertion, got {e.get('status')}")
         elif not e.get("assertion"):
             errs.append(f"{name}: compile failure or no assertion failure is not red")
+    if skeleton and kind != "gate" and not skel_red:
+        errs.append("skeleton needs at least one named behaviour red; others passed on the first round")
     return errs
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查先红后绿的两次提交")
@@ -113,32 +135,44 @@ def main() -> int:
                 print(f"{tid}: {b}")
             print(f"{tid}: {len(commits)} 个提交，问题 {len(bad)} 处")
             return 1 if bad else 0
-        tests = p15_test_paths(card)
-        base_files = set(gout(root, "ls-tree", "-r", "--name-only", base).splitlines())
+        mb = gout(root, "merge-base", base, head).strip()
+        commits = gout(root, "rev-list", "--reverse", "--no-merges", f"{mb}..{head}").split()
+        changes = [gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
+                        "--no-renames", c).splitlines() for c in commits]
+        allowed, fixtures = p15_paths(card)
+        raw_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+        for c in card.get("cases") or []:
+            w = c.get("where") if isinstance(c, dict) else None
+            if isinstance(w, str) and w.startswith("test:"):
+                raw_tests.add(w[5:].split("::")[0])
+        base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
+        labels = check_labels(root, head)[1]
         if not commits:
             bad.append("没有提交")
+        enforce_first = card.get("kind") not in ("gate", "docs") and bool(allowed or fixtures)
         if commits:
             first = changes[0]
-            if not (set(first) & tests):
-                bad.append("第 1 个提交没有改本卡 tests 里的任何文件（空提交也不行）")
-            for p in first:
-                if p not in tests:
-                    bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
+            if enforce_first:
+                if not any(first_ok(p, allowed, fixtures) for p in first):
+                    bad.append("第 1 个提交没有改本卡 tests 里的文件（空提交也不行）")
+                for p in first:
+                    if not first_ok(p, allowed, fixtures):
+                        bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
             if card.get("kind") not in ("tests", "docs") and len(commits) < 2:
                 bad.append(f"只有 {len(commits)} 个提交，至少要两个（先红后绿）")
         def content(rev, p):
             try:
-                return gout(root, "show", f"{rev}:{p}")
+                return gbytes(root, "show", f"{rev}:{p}").decode("utf-8", "replace")
             except (RuntimeError, ValueError):
                 return ""
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
-            prev = commits[idx - 2] if idx > 1 else base
+            prev = commits[idx - 2] if idx > 1 else mb
             for p in files:
-                if not (TEST_RE.match(p) or p in tests):
+                if not (test_like(p) or p in raw_tests):
+                    continue
+                if p in base_files and "test-change-ok" in labels:
                     continue
                 allow = replaces_for(card, p)
-                if p in base_files and p not in tests and not allow:
-                    bad.append(f"第 {idx} 个提交 {c[:10]}: 未授权改动旧测试 {p}")
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs"):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
