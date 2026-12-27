@@ -337,7 +337,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 | 其他 | `RenderError::NoWay`：`cannot show .psd files` |
 
 - V-45 两道：`doc_ok` 用程序查（T 的 `doc_check`：重新打开、空白页、字有没有切掉或伸出页边、引用编号有没有条目；原表的字都在不在）。`looks_ok` 把页面图给能看图的模型（字节放 `OneShot.images`，键是消息里那个图片块的哈希，约定第 9 节：一次性调用没有会话，不带上模型只收到一行占位的字），只问五件事：字有没有切掉、重叠、乱码、表格读不读得了、图表是不是空的。`Pick` 取首页、末页、有表格或图的页，共 `pages` 张；毛病要写页码。
-- V-46 缺包、没有能看图的模型：`unknown`，`not looked at: openagent pack enable docs`。东西照交。
+- V-46 缺包：`unknown`，`not looked at: openagent pack enable docs`。没有能看图的模型：也是 `unknown`，一次都不问，`not looked at: no configured model can see images`。东西照交。
 - V-47 `artifact::diff`（签名见 1.1），`Diff { same, summary, parts: Vec<Part { at, was, now }>, pages: Vec<(u32, PathBuf, PathBuf)>, cut: bool }`：
   - 文字、代码、JSON（先排好键）：`similar` 按行比，限 500 毫秒（`diff.rs` 的公开常量 `LIMIT`）；到点只给大小和前后各 50 行，`cut = true`。
   - 表格、Word、PDF：比 T 的派生文字（表格是一格一行，T-95，`at` 写 `Sheet1!B2`）；文字变了的页给出前后两张图；画不出来的，`summary` 点名那一页，照样是有差别。

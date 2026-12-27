@@ -230,7 +230,7 @@ pub async fn states(core: &Core) -> Vec<State>;                                 
 - K-13 **一路一个文件**，文件 0600、目录 0700。每次用时开自己的连接（设置照 `runner.md` R-7，`secure_delete` 开着，FTS 照 `memory.md` N-4 开 `secure-delete`），用完关；按字的分是 `bm25(pieces_fts, 2.0, 1.0)`；不 `ATTACH`。没有就建；`user_version` 对不上、报坏了，删掉重建，诊断里记一行，这期间那一路写进 `Still reading`。不备份；`openagent clean` 能清，清了自己重建。**当前权限与目录级别每次现查**（K-19）。每遍开头，全名不在 `find::all` 里的索引文件整个删掉：文件夹从配置里去掉的、项目 90 天没搜过的（K-28）都走这一条。同步的读写都放阻塞线程。理由：照 `history.db` 走通了的做法（`memory.md` N-78）；一路坏了不连累别的，删一路就是删一个文件。
 - K-14 **后台** `keep::watch(core)`，是 `parts.rs` 的 `watches` 里一行，Gateway 开机就起：开机、每 10 分钟、刚加了一路时，各过一遍；`keep::catch_up(core, 来源, 1 秒)` 在每次搜以前先补。一份文档的五步：
 
-  1. `changed(after)` 说它变了（含来源标记升级，文件夹另比大小和修改时间），或者 `docs` 里没有它。旧索引先停用，按 K-13 从可信来源重建。
+  1. `changed(after)` 说它变了（含来源标记升级；文件夹照 `act.md` P-77 比大小、修改时间、文件编号、`ctime`，不读内容），或者 `docs` 里没有它。旧索引先停用，按 K-13 从可信来源重建。
   2. 事务外取文档，先按 `base.md` B-35 检查来源、文档名、标题和正文，跨段保留待判片段。分段、散列、全文和向量只用安全视图，敏感路径用宿主随机引用。读不了或无法安全处理的整份扣住，记 `skipped` 和安全原因。
   3. 全部段（`at`、`head`、`body`）算一个 sha256；和存着的一样，在同一事务改 `ver` 并用 `labels::join` 合并新旧标记，段和向量都不动。
   4. **一个事务**：删旧段、旧全文、旧向量，插新段和全文，`docs` 写新的，`state = 'words'`。把来源与识别所得的完整 `Label` 存进现有 `marks.value`，键为 `label:<安全文档编号>`，值为 JSON 数组 `[1, ver, Label]`。提交后就能按字搜。

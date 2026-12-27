@@ -17,6 +17,7 @@
 | `01附_扩展点总表.md` | `docs/proposals/p15/01a-extension-points.md` |
 | `02_要做什么.md` | `docs/proposals/p15/02-scope.md` |
 | `02附_全部条目.md` | `docs/proposals/p15/02a-items.md` |
+| `范围表.json` | `docs/tasks/_p15-scope.json`，`P1-X44` 起去掉下划线 |
 | `04_怎么测.md` | `docs/proposals/p15/04-testing.md` |
 | `05附_开工前你要点的几下.md` | `docs/proposals/p15/owner-setup.md` |
 | `05_规划文档怎么改.md` | `docs/proposals/p15/05-docs-change.md` |

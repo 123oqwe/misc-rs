@@ -163,7 +163,7 @@ pub async fn <名字>(site: Arc<Site>, req: axum::extract::Request) -> Response;
 - S-137 外面推来的通知（`/hook/<名字>`）**边收边数**：正文最多收 10 MiB，过了立刻断开，回 413 `body is over 10 MiB`；从轮到它收算起，30 秒收不完，先回 408 `the body did not arrive in 30 seconds`，再断开。同时在收的最多 16 个，再来的排队等，等满 30 秒才回 503 `busy; send it again`。每条规则自己的 `max_kb`、渠道的 1 MiB 照旧由接的那一边查。理由：写了 `public_url` 以后，谁都能往这个地址发东西；整份收进内存才查大小，几个很大的正文就能把 Gateway 撑爆，别的会话跟着停。排队而不是马上拒绝：有的平台发失败了不会再发。
 - S-14 HTTP 状态：没带对令牌 401（`code` 也写 `denied`）、`denied` 403、`bad_request` 400、`not_found` 404、`conflict` `stopped` 409、`incompatible` 426、`over_limit` 429、`unavailable` 503、`internal` 500。正文永远是信封；正文超过上限是 400。`http.rs` 只认 `Arc<dyn Control>`，运行器开好了由 `mode.rs` 换上去。`Starting` 时答 `unavailable`：`openagent is starting; try again in a moment`。
 - S-15 预览：图片、PDF、文字直接看。**网页类成品**（HTML，和里面也能带脚本的 SVG、XHTML、别的 XML）带响应头 `Content-Security-Policy: sandbox allow-scripts; default-src 'unsafe-inline' data: blob:`，在框里打开：能动，但读不到控制台的令牌，也连不出去。要地图、在线图表的，点 `Allow network for this file`：换一个 `ops link {artifact, net: true}` 的码，`default-src` 多放一个 `https:`。只管这一份，成品自己改不了；独立来源不变。
-- S-16 axum 不开 `json`、`query`：会给全程序打开 `serde_json` 的 `raw_value`。
+- S-16 axum 不开 `json`、`query`：`json` 会给全程序打开 `serde_json` 的 `raw_value`，`query` 用不着。
 
 **为什么**：网页成品里可能有外来的脚本；`sandbox` 让它落在 “an opaque origin”，够不着我们（https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/sandbox ）。**套用还是自己写**：`axum =0.8.9`；自己写约 400 行。
 
