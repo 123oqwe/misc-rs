@@ -16,6 +16,7 @@ mod links;
 pub mod os;
 mod registry;
 mod runtime;
+pub mod seam;
 mod subscribe;
 #[cfg(feature = "testkit")]
 pub mod testkit;

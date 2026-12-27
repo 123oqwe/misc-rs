@@ -8,6 +8,7 @@
 //! 照脚本回答的假件（`FakeProvider`、`FakeTool`、`MemEnv` 的 `exec`）脚本用完就 panic，可运行时把调用放在自己的任务里跑、
 //! 还会接住 panic（R10），脚本写短了不一定让测试失败。所以测试结束时断言调用次数或 `remaining() == 0`。
 
+pub mod chaos;
 mod copy_stats;
 mod ctx;
 mod diag_log;
@@ -16,8 +17,10 @@ mod fake_compactor;
 mod fake_provider;
 mod fake_tool;
 mod fixture_ext;
+pub mod leaks;
 mod mem_env;
 mod mem_store;
+pub mod probe;
 mod store_suite;
 
 pub use crate::assemble::{assemble, Assembled};
