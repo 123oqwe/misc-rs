@@ -1,10 +1,10 @@
 --- a/tools/break.py
 +++ b/tools/break.py
-@@ -41,7 +41,7 @@
- def skip_pure_test(files, commits, card):
-     if isinstance(card, dict) and card.get("kind") == "tests":
+@@ -51,7 +51,7 @@
+         return True
+     if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
          return False
--    return commits == 1 and bool(files) and all(_is_test_file(p) for p in files)
+-    return commits == 1 and bool(files) and all(_is_test_file(p, card) for p in files)
 +    return False
  
  

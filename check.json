@@ -1,7 +1,7 @@
 {
   "card": "P1-X45",
   "base": "36e044df3c6b7296a0473c11a12f925327ffb350",
-  "head": "c2deb690f3103645ab347011584b87752d5f68f3",
+  "head": "da849b1db9a5a42b76cb82c9fd4b7c3b1b9f4810",
   "patches": [
     {
       "id": "p_testkit_off_in_release",
@@ -28,7 +28,7 @@
     {
       "id": "p_reject_verify_materials",
       "file": "tools/break.py",
-      "line": 106,
+      "line": 116,
       "reject": true,
       "cases": [
         "mutants_parallel_with_test"
@@ -122,7 +122,7 @@
         "skipped_job_is_not_a_pass"
       ],
       "assertion": "[] is not true : skipped-line",
-      "patch": "check/P1-X45/challenges/ch_skipped_job_is_not_a_pass.patch",
+      "patch": "check/P1-X45/challenges/ch_ci01_skipped_job_evidence.patch",
       "passed": true,
       "exit": 0
     },

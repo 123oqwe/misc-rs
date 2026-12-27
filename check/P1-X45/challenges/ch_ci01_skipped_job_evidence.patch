@@ -1,0 +1,11 @@
+--- a/tools/gate.py
++++ b/tools/gate.py
+@@ -371,7 +371,7 @@
+                 if t.get("status") != "passed":
+                     errors.append(f"{name}: {key} {t.get('status')}")
+                 for line in (t.get("output") or "").splitlines():
+-                    if line.strip().startswith("skipped: no"):
++                    if line.strip().startswith("skipped: never"):
+                         errors.append(f"{name}: {key} skipped")
+                         break
+     for name in got:

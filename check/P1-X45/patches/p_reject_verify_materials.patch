@@ -1,6 +1,6 @@
 --- a/tools/break.py
 +++ b/tools/break.py
-@@ -103,7 +103,7 @@
+@@ -113,7 +113,7 @@
          errors.append(f"同一补丁文件重复使用: {pp}")
      if len(break_locs) < min_distinct:
          errors.append(f"产品补丁只有 {len(break_locs)} 处，至少要 {min_distinct} 处不同位置")
