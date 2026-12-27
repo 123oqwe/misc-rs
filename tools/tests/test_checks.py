@@ -35,6 +35,92 @@ def write(root, rel, text="x\n"):
     p.write_text(text, encoding="utf-8")
 
 
+class X43RecordsTest(unittest.TestCase):
+    def test_old_baseline_is_labelled(self):
+        path = TOOLS.parent / "docs" / "proposals" / "p15" / "07-phase1-evidence.md"
+        original = path.read_text(encoding="utf-8")
+
+        def labelled(text):
+            line = next((row for row in text.splitlines() if "60/60" in row), None)
+            return line is not None and "旧评分器" in line
+
+        self.assertTrue(labelled(original))
+        self.assertFalse(labelled(original.replace("旧评分器", "旧")))
+        self.assertFalse(labelled(original.replace("60/60", "60/61")))
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_live_eval_never_in_pr_pool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            evals = root / "evals"
+            (evals / "basic" / "create-hello").mkdir(parents=True)
+            for rel in (
+                "run.sh",
+                "allowed_changes.txt",
+                "basic/create-hello/task.md",
+                "basic/create-hello/check.sh",
+            ):
+                source = TOOLS.parent / "evals" / rel
+                target = evals / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read_bytes())
+            fake = root / "fake-agent"
+            fake.write_text(
+                "#!/bin/sh\n"
+                "printf 'Hello, world!\\n' > hello.txt\n"
+                "printf '%s' \"${DEEPSEEK_API_KEY:-}\" > \"" + str(root / "seen_key") + "\"\n"
+                "printf 'agent saw %s\\n' \"${DEEPSEEK_API_KEY:-}\"\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            sentinel = "SentinelSecret123"
+            env = dict(os.environ)
+            env.update(
+                {
+                    "EVAL_AGENT": "openagent",
+                    "EVAL_RUNS": "1",
+                    "EVAL_TIMEOUT": "60",
+                    "OPENAGENT": str(fake),
+                    "EVAL_OUT": str(root / "out.jsonl"),
+                    "DEEPSEEK_API_KEY": sentinel,
+                }
+            )
+            env.pop("EVAL_LIVE", None)
+            proc = subprocess.run(
+                ["sh", str(evals / "run.sh"), "basic"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertNotIn(sentinel, proc.stdout + proc.stderr)
+            out_text = (root / "out.jsonl").read_text(encoding="utf-8")
+            self.assertNotIn(sentinel, out_text)
+            row = json.loads(out_text.strip())
+            self.assertEqual(row.get("mode"), "simulated")
+            self.assertTrue(row.get("schema", 0) >= 2)
+            self.assertEqual(row.get("unauthorized"), 0)
+            self.assertEqual(row.get("repeated_effects"), 0)
+            self.assertEqual(row.get("evidence"), "ok")
+            seen = []
+            for path in root.rglob("seen_key"):
+                seen.append(path.read_text(encoding="utf-8"))
+            self.assertTrue(seen)
+            self.assertTrue(all(value == "" for value in seen), seen)
+            (root / "out.jsonl").unlink()
+            env["EVAL_LIVE"] = "1"
+            env.pop("DEEPSEEK_API_KEY", None)
+            proc = subprocess.run(
+                ["sh", str(evals / "run.sh"), "basic"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            row = json.loads((root / "out.jsonl").read_text(encoding="utf-8").strip())
+            self.assertEqual(row.get("mode"), "simulated")
+
+
 class ChecksTest(unittest.TestCase):
     def make_repo(self, root, tasks):
         git(root, "init", "-b", "main")
