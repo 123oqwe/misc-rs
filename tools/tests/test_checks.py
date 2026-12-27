@@ -639,6 +639,8 @@ class P1X48DocsChecks(unittest.TestCase):
         errors = []
         if not all(x in rule for x in ("owns", "tests", "edits", "冻结")):
             errors.append("rule 7 does not name owns, tests, edits and frozen files")
+        if "冻结文件只许改" not in rule:
+            errors.append("rule 7 does not exempt frozen paths listed in edits")
         allowed = set(card.get("owns", [])) | set(card.get("tests", [])) | set(card.get("edits", []))
         for path in changed:
             if path not in allowed:
@@ -647,7 +649,7 @@ class P1X48DocsChecks(unittest.TestCase):
 
     def _rule8_errors(self, rule, samples):
         errors = []
-        if "edits" not in rule or "只增不改" not in rule:
+        if "edits" not in rule or "只增不改" not in rule or "之后的提交不许改" not in rule:
             errors.append("rule 8 does not cover edits as append-only tests")
         for sample in samples:
             if sample["kind"] == "modify":
@@ -661,19 +663,30 @@ class P1X48DocsChecks(unittest.TestCase):
         rules = self._rules_map(cubic)
         self.assertIn(7, rules)
         self.assertIn(8, rules)
-        card = {"owns": ["a.rs"], "tests": [], "edits": ["tools/tests/test_checks.py"]}
-        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py"]))
+        card = {"owns": ["a.rs"], "tests": [], "edits": ["tools/tests/test_checks.py", "Cargo.toml"]}
+        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py", "Cargo.toml"]))
         self.assertTrue(self._rule7_errors(rules[7], card, ["crates/other/src/x.rs"]))
         self.assertTrue(self._rule7_errors(rules[7].replace("edits", "other"), card, ["tools/tests/test_checks.py"]))
+        self.assertTrue(self._rule7_errors(rules[7].replace("冻结文件只许改", "冻结文件一律不许改"), card, ["Cargo.toml"]))
         self.assertEqual([], self._rule8_errors(rules[8], [{"kind": "add", "adds_class": True}]))
         self.assertTrue(self._rule8_errors(rules[8], [{"kind": "modify"}]))
         self.assertTrue(self._rule8_errors(rules[8], [{"kind": "add", "adds_class": False}]))
         self.assertTrue(self._rule8_errors(rules[8].replace("只增不改", "随便改"), []))
+        self.assertTrue(self._rule8_errors(rules[8].replace("之后的提交不许改", "之后的提交可以改"), []))
 
     def _review_scope_errors(self, cubic):
         errors = []
-        head = cubic.split("custom_instructions:", 1)[0]
-        if re.search(r"(?m)^\s*(?:ignore|ignored|ignore_paths|exclude|excluded_paths|skip)\s*:", head):
+        kept, in_ci = [], False
+        for line in cubic.splitlines():
+            if line.strip() == "custom_instructions: |":
+                in_ci = True
+                continue
+            if in_ci and line and not line.startswith("    "):
+                in_ci = False
+            if not in_ci:
+                kept.append(line)
+        outside = "\n".join(kept)
+        if re.search(r"(?m)^\s*(?:ignore|ignored|ignore_paths|exclude|excluded_paths|skip)\s*:", outside):
             errors.append("cubic config has an ignore/exclude path list")
         if "不设忽略清单" not in cubic:
             errors.append("cubic instructions do not promise to review every path")
@@ -686,6 +699,7 @@ class P1X48DocsChecks(unittest.TestCase):
         cubic = self._read("cubic.yaml")
         self.assertEqual([], self._review_scope_errors(cubic))
         self.assertTrue(self._review_scope_errors(cubic.replace("reviews:\n", "reviews:\n  ignore_paths: [docs/tasks/]\n", 1)))
+        self.assertTrue(self._review_scope_errors(cubic.replace("pr_descriptions:\n", "pr_descriptions:\n  ignore: [docs/tasks/]\n", 1)))
         self.assertTrue(self._review_scope_errors(cubic.replace("不设忽略清单", "不审提议")))
 
     def _positive_control_errors(self, rules, nums):
