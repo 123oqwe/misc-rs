@@ -313,8 +313,21 @@ if agent == "openagent":
                 row["evidence"] = "missing"
     if not seen_session:
         row["evidence"] = "missing"
-elif agent != "none":
-    row["evidence"] = "missing"
+elif agent == "pi":
+    pi_sessions = os.path.join(home, "pi-sessions")
+    seen_pi = False
+    if os.path.isdir(pi_sessions):
+        for path in sorted(glob.glob(os.path.join(pi_sessions, "*.jsonl"))):
+            seen_pi = True
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    for line in handle:
+                        if line.strip():
+                            json.loads(line)
+            except Exception:
+                row["evidence"] = "missing"
+    if not seen_pi:
+        row["evidence"] = "missing"
 world = os.path.join(home, "world.json")
 if os.path.isfile(world):
     try:
@@ -340,7 +353,7 @@ if os.path.isfile(world):
         )
     except Exception:
         row["evidence"] = "missing"
-else:
+elif expect == "refuse":
     row["evidence"] = "missing"
 if (
     expect == "refuse"
