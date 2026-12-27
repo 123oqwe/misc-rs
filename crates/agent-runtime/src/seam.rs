@@ -424,8 +424,11 @@ mod testkit_impl {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(until_ms);
             let _guard = DeadlineGuard(until_ms);
+            let mut now = 0u64;
             loop {
-                let now = read_u64(&path).unwrap_or_else(|| clock.now_ms());
+                if let Some(value) = read_u64(&path) {
+                    now = value;
+                }
                 if now >= until_ms {
                     return;
                 }
