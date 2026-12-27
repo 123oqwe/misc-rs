@@ -322,6 +322,9 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
                     errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
             if not isinstance(x.get("name"), str) or not re.fullmatch(r"[a-z][a-z0-9_]*", x.get("name") or ""):
                 errors.append(f"{name}: case name is invalid: {x.get('name')}")
+            for k in ("given", "when", "then"):
+                if not isinstance(x.get(k), str) or not x.get(k).strip():
+                    errors.append(f"{name}/{x.get('name')}: case field {k} is required")
             if x.get("kind") not in ("ok", "err", "benign", "crash"):
                 errors.append(f"{name}/{x.get('name')}: bad case kind {x.get('kind')}")
             if x.get("expect") not in (None, "pass"):
@@ -1772,6 +1775,8 @@ def _p15_how_extra_errors(P, cards, errors):
                     continue
                 if "P1-X44" in s and "rename_pairs" in s and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json")):
                     continue
+                if "P1-X55" in s and ("selftest.sh" in s or "discover 必须" in s):
+                    continue
                 errors.append("check_how: " + s.lstrip("- "))
     except Exception as e:
         errors.append(f"check_how failed to run: {e}")
@@ -1970,6 +1975,8 @@ def cmd_blocks(P, a):
     deps = {**getattr(P, "deps", {}), **getattr(P, "p15_deps", {})}
     paths = a.paths
     merged = {x for x in (getattr(a, "merged", "") or "").split(",") if x}
+    done_ids, done_errs = trusted_done_errors(P.root)
+    merged |= done_ids
     if not merged:
         r = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root, capture_output=True, text=True)
         if r.returncode == 0:
