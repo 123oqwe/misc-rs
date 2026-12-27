@@ -312,6 +312,14 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
             for k in x:
                 if k not in P15_CASE_FIELDS:
                     errors.append(f"{name}/{x.get('name')}: unknown case field {k}")
+            for k in ("name", "kind", "given", "when", "then", "expect", "where", "run"):
+                if k in x and x[k] is not None and not isinstance(x[k], str):
+                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
+            for k in ("rule", "os"):
+                if k in x and x[k] is not None and not (isinstance(x[k], list) and all(isinstance(y, str) for y in x[k])):
+                    errors.append(f"{name}/{x.get('name')}: case field {k} has wrong type")
+            if not isinstance(x.get("name"), str) or not re.fullmatch(r"[a-z][a-z0-9_]*", x.get("name") or ""):
+                errors.append(f"{name}: case name is invalid: {x.get('name')}")
             if x.get("kind") not in ("ok", "err", "benign", "crash"):
                 errors.append(f"{name}/{x.get('name')}: bad case kind {x.get('kind')}")
             if x.get("expect") not in (None, "pass"):
@@ -1398,8 +1406,9 @@ class Plan:
         self.p15_behind = {}
         if self.p15_all:
             self.p15_basic_errors = []
+            before_p15 = len(self.errors)
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
-            if not self.errors or self.p15_cards:
+            if len(self.errors) == before_p15:
                 try:
                     self.p15_deps = p15_deps(self.p15_all)
                     self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
@@ -1703,7 +1712,7 @@ def _creates_match_infos(P, cards, infos):
 def cmd_check(P, a):
     errors = list(P.errors)
     infos = []
-    if P.p15_all:
+    if P.p15_all and not P.errors:
         cards, deps = P.p15_all, P.p15_deps
         errors += p15_how_errors(P, cards, deps)
         errors += p15_custom_errors(P, cards, deps, infos)
@@ -1775,6 +1784,12 @@ def cmd_next(P, a):
         merged |= {m.group(1) for m in map(TITLE_RE.match, log.splitlines()) if m}
     running = {x for x in a.running.split(",") if x}
     if P.p15_all:
+        if a.from_git and "P1-X25" in P.cards:
+            done, errs = trusted_done_errors(P.root)
+            if errs:
+                print("\n".join(errs), file=sys.stderr)
+                return 1
+            merged |= done
         cards = dict(P.p15_all)
         deps = P.p15_deps or p15_deps(cards)
         selected, lines, _ = next_ready(cards, deps, merged, running, lanes=a.lanes, behind=P.p15_behind or p15_behind(cards, deps))
@@ -1850,7 +1865,8 @@ def _read_touches(P, spec, path):
 
 
 def cmd_blocks(P, a):
-    cards = P.p15_all or {}
+    cards = {**getattr(P, "cards", {}), **getattr(P, "p15_all", {})}
+    deps = {**getattr(P, "deps", {}), **getattr(P, "p15_deps", {})}
     paths = a.paths
     merged = {x for x in (getattr(a, "merged", "") or "").split(",") if x}
     if not merged:
@@ -1861,7 +1877,7 @@ def cmd_blocks(P, a):
     all_owned = set()
     for c in cards.values():
         for k in ("owns", "tests", "fixtures", "creates"):
-            all_owned |= set(c.get(k) or [])
+            all_owned |= {p for p in (c.get(k) or []) if p not in ("**", "*")}
     for p in paths:
         known = p in known_files or any(_path_match(p, g) or g == p for g in all_owned)
         if not known:
@@ -1876,8 +1892,9 @@ def cmd_blocks(P, a):
         for i, c in cards.items():
             if i in merged or i in owner_ids:
                 continue
-            if any(j in owner_ids for j in c.get("after") or []):
-                hits.append((i, f"{i} waits for {', '.join(sorted(owner_ids & set(c.get('after') or [])))}"))
+            wait_on = owner_ids & set(deps.get(i, []) or [])
+            if wait_on:
+                hits.append((i, f"{i} waits for {', '.join(sorted(wait_on))}"))
             elif any(_read_touches(P, r, p) for r in c.get("read") or []):
                 hits.append((i, f"{i} reads {p}"))
             elif any(_path_match(p, g) or g == p for g in c.get("edits") or []):
