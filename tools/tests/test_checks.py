@@ -3,6 +3,7 @@
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -441,6 +442,38 @@ class ChecksTest(unittest.TestCase):
                 self.assertIsNone(env["find_review"](), "别的提交上的审查不算")
                 review.update(commit_id="now", user={"login": "someone"})
                 self.assertIsNone(env["find_review"](), "别人写的不算")
+
+    def test_cubic_exemption_is_one_fixed_list(self):
+        """免审只给规划第 3 份：全部差异正好是登记的那 97 个路径，都是新增。多一个、少一个、换一个、改旧的都要审。"""
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8").split("\n  cubic-review:\n", 1)[1]
+        code = textwrap.dedent(ci.split("<<'PY'\n", 1)[1].split("          def api(", 1)[0]) + "\nsys.exit(77)\n"
+        names = [f"docs/tasks/_p15-{i:02}.json" for i in range(97)]
+        other = "docs/tasks/_p15-97.json"
+        code = re.sub('(?<=== ")[0-9a-f]{64}(?=")', hashlib.sha256("\n".join(names).encode()).hexdigest(), code)
+        cases = {
+            "whole list": names,
+            "one more": [*names, other],
+            "one less": names[1:],
+            "one other": [*names[1:], other],
+            "one alone": [other],
+            "evidence alone": ["docs/03-adr/evidence/p15/x.md"],
+            "old one edited": names,
+        }
+        for label, files in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as root:
+                self.make_repo(root, [])
+                if label == "old one edited":
+                    write(root, names[0], "old\n")
+                    self.commit(root, names[0])
+                git(root, "tag", "base")
+                for name in files:
+                    write(root, name)
+                self.commit(root, *files)
+                sha = [subprocess.check_output(["git", "rev-parse", r], cwd=root, text=True).strip() for r in ("base", "HEAD")]
+                env = dict(os.environ, REPO="a/b", PR="7", DIFF_READY="success", HEAD_BRANCH="plan/x",
+                           BASE_SHA=sha[0], HEAD_SHA=sha[1], CHANGED_FILES=str(len(files)))
+                run = subprocess.run([sys.executable, "-I", "-"], input=code, cwd=root, env=env, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0 if label == "whole list" else 77, run.stdout + run.stderr)
 
     def test_elision_still_checks_specs(self):
         with tempfile.TemporaryDirectory() as tmp:
