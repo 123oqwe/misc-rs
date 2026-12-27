@@ -39,7 +39,7 @@ def _is_test_file(path):
 
 
 def skip_pure_test(files, commits, card):
-    if isinstance(card, dict) and card.get("kind") == "tests":
+    if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
         return False
     return commits == 1 and bool(files) and all(_is_test_file(p) for p in files)
 
@@ -114,6 +114,8 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
     got_challenges = manifest.get("challenges")
     if not isinstance(got_challenges, list) or len(got_challenges) < len(want_challenges):
         errors.append("PR 挑战没有交齐")
+    elif len(got_challenges) > len(want_challenges):
+        errors.append("多出了原卡没有的挑战")
     else:
         seen_ch = set()
         for i, (want, ch) in enumerate(zip(want_challenges, got_challenges)):
@@ -343,13 +345,18 @@ def _parse_failures(output):
             for j, cand in enumerate(chunk):
                 s = cand.strip()
                 if "panicked at" in s:
+                    tail = s.split("panicked at", 1)[1].strip()
+                    if ":" in tail:
+                        after = tail.rsplit(":", 1)[1].strip()
+                        if after:
+                            msg = after
+                            break
                     for nxt in chunk[j + 1:j + 8]:
                         t = nxt.strip()
                         if not t or t.startswith("note:") or t.startswith("thread "):
                             continue
-                        if any(k in t for k in ("assertion", "left ==", "right ==", "Error", "expected", "failed")):
-                            msg = t
-                            break
+                        msg = t
+                        break
                     if msg:
                         break
                 if any(k in s for k in ("AssertionError", "assertion `", "assertion failed", "Error:")):
@@ -360,18 +367,20 @@ def _parse_failures(output):
     return failures
 
 
-def _mutants_cmd(diff_path, out_dir):
-    return (f"cargo mutants --in-diff {diff_path} --timeout 60 --baseline=skip --caught "
-            f"--features testkit -o {out_dir}")
+def _mutants_cmd(diff_path, out_dir, testkit=True, package=None):
+    extra = " --features testkit" if testkit else ""
+    pkg = f" --package {package}" if package else ""
+    return (f"cargo mutants --in-diff {diff_path} --timeout 60 --caught{extra}{pkg} -o {out_dir}")
 
 
 def _mutants_timeout():
     return 7200
 
 
-def _run_cmd(cwd, cmd, timeout=1200, env=None):
+def _run_cmd(cwd, cmd, timeout=1200, env=None, strict=False):
     try:
-        r = subprocess.run(["bash", "-c", cmd], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        argv = ["bash", "-euo", "pipefail", "-c", cmd] if strict else ["bash", "-c", cmd]
+        r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, r.stdout + r.stderr, False
     except subprocess.TimeoutExpired as e:
         out = e.stdout or ""
@@ -604,11 +613,17 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             for p in manifest["patches"]:
                 replay(p["id"], p.get("patch"), p.get("cases") or [], p.get("assertion") or "")
             pr_wants = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
+            challenge_patch_paths = [ch.get("patch") for ch in manifest.get("challenges", [])
+                                     if isinstance(ch, dict) and ch.get("patch")]
+            for dup in sorted({p for p in challenge_patch_paths if challenge_patch_paths.count(p) > 1}):
+                errors.append(f"挑战补丁重复使用: {dup}")
             for want, ch in zip(pr_wants, manifest.get("challenges", [])):
                 cid = ch.get("id")
                 if cid in expected and expected[cid].get("mode") == "challenge":
                     kind = want.get("kind") if isinstance(want, dict) else ""
                     if kind in ("mutation", "pair"):
+                        if ch.get("patch") and not str(ch.get("assertion") or "").strip():
+                            errors.append(f"挑战 {cid}: 没有断言原文")
                         if ch.get("patch"):
                             replay(cid, ch.get("patch"), ch.get("cases") or [], ch.get("assertion") or "")
                         else:
@@ -628,7 +643,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                             ch_tree = str(pathlib.Path(tmp) / f"ch-{cid}")
                             _git(repo, "worktree", "add", "--detach", ch_tree, head_sha)
                             try:
-                                rc, out, timed = _run_cmd(ch_tree, script_text, env=run_env)
+                                rc, out, timed = _run_cmd(ch_tree, script_text, env=run_env, strict=True)
                             finally:
                                 _git(repo, "worktree", "remove", "--force", ch_tree)
                                 _git(repo, "worktree", "prune")
@@ -642,25 +657,36 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
                 diff_path.write_text(diff, encoding="utf-8")
-                out_dir = pathlib.Path(tmp) / "mutants-out"
-                rc, out, timed = _run_cmd(tree, _mutants_cmd(diff_path, out_dir), timeout=_mutants_timeout(), env=run_env)
-                data = ""
-                try:
-                    data = (out_dir / "mutants.out" / "outcomes.json").read_text(encoding="utf-8")
-                except OSError:
-                    pass
-                combined = out + data
-                low = combined.lower()
-                if timed or rc != 0 or not combined.strip() or "survived" in low:
-                    errors.append("关键卡差异变异未全抓住或没有实际枚举")
-                elif "unviable" in low and "caught" not in low:
-                    errors.append("关键卡变异全都没编成（unviable），按真原因红")
-                elif not any(k in combined for k in ("caught", "Caught")) or "No mutants" in combined:
-                    rec = manifest.get("zero_enumeration")
-                    if not rec:
-                        errors.append("零适用没有同头完整枚举和排除明细")
-                    else:
-                        errors += zero_enumeration_errors(rec, {p: [] for p in changed}, head_sha)
+                packages = sorted({p.split("/")[1] for p in changed if p.startswith("crates/") and p.count("/") >= 2})
+                targets = []
+                for pkg in packages:
+                    cargo = pathlib.Path(tree) / "crates" / pkg / "Cargo.toml"
+                    has_tk = cargo.is_file() and "testkit" in cargo.read_text(encoding="utf-8")
+                    targets.append((pkg, has_tk))
+                if not targets:
+                    targets = [(None, False)]
+                for pkg, has_tk in targets:
+                    tag = pkg or "all"
+                    out_dir = pathlib.Path(tmp) / f"mutants-{tag}"
+                    rc, out, timed = _run_cmd(tree, _mutants_cmd(diff_path, out_dir, testkit=has_tk, package=pkg),
+                                              timeout=_mutants_timeout(), env=run_env)
+                    data = ""
+                    try:
+                        data = (out_dir / "mutants.out" / "outcomes.json").read_text(encoding="utf-8")
+                    except OSError:
+                        pass
+                    combined = out + data
+                    low = combined.lower()
+                    if timed or rc != 0 or not combined.strip() or "survived" in low:
+                        errors.append(f"{tag}: 关键卡差异变异未全抓住或没有实际枚举")
+                    elif "unviable" in low and not re.search(r'"caught"\s*:\s*[1-9]', low) and "caughtmutant" not in low:
+                        errors.append(f"{tag}: 关键卡变异全都没编成（unviable），按真原因红")
+                    elif not any(k in combined for k in ("caught", "Caught")) or "No mutants" in combined:
+                        rec = manifest.get("zero_enumeration")
+                        if not rec:
+                            errors.append(f"{tag}: 零适用没有同头完整枚举和排除明细")
+                        else:
+                            errors += zero_enumeration_errors(rec, {p: [] for p in changed}, head_sha)
         finally:
             _git(repo, "worktree", "remove", "--force", tree)
             _git(repo, "worktree", "prune")

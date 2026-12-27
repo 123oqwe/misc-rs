@@ -1300,6 +1300,7 @@ jobs:
             exit 1
           fi
           rustup toolchain install "$channel" --profile minimal
+          rustup component add clippy --toolchain "$channel"
           rustup run "$channel" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19

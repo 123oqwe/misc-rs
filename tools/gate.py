@@ -492,7 +492,10 @@ def provenance_errors(nightly_text, release_text):
         body = "\n".join(lines)
         if "secrets." not in body:
             continue
+        head_secrets = "secrets." in "\n".join(lines[: next((i for i, l in enumerate(lines) if re.match(r"^      - ", l)), len(lines))])
         job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
+        if head_secrets and not _main_guarded("", job_if):
+            errors.append(f"nightly.yml: {key} 的作业级 env 暴露了密钥")
         if not _live_guard(job_if):
             errors.append(f"nightly.yml: {key} 持密钥却没有严格的 NIGHTLY_LIVE 条件")
         for step in _steps(lines):
@@ -524,6 +527,15 @@ def secrets_reachable(nightly_text, ref, nightly_live):
             if guarded and ref != "refs/heads/main":
                 continue
             names = sorted(set(re.findall(r"secrets\.([A-Z0-9_]+)", stext)))
+            found.append({"job": key, "secrets": names})
+    for key, lines in blocks:
+        cut = next((i for i, l in enumerate(lines) if re.match(r"^      - ", l)), len(lines))
+        head = "\n".join(lines[:cut])
+        job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
+        if _live_guard(job_if) and not nightly_live:
+            continue
+        if "secrets." in head and not _main_guarded(head, job_if):
+            names = sorted(set(re.findall(r"secrets\.([A-Z0-9_]+)", head)))
             found.append({"job": key, "secrets": names})
     return found
 
