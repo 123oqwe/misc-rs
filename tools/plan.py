@@ -1284,7 +1284,15 @@ def render_p15_card(P, i):
             out.append("")
     for k in ("tier", "size", "read", "after", "covers", "scenes", "reqs", "owns", "edits", "tests", "creates", "fixtures", "replaces", "os", "evidence", "benign", "by", "because", "locks", "runs", "freezes", "optional", "network", "needs_real"):
         out.append(f"## {k}")
-        out += [f"- {x}" for x in (c.get(k) or [])] or ["（无）"]
+        v = c.get(k)
+        if isinstance(v, list):
+            out += [f"- {x}" for x in v] or ["（无）"]
+        elif isinstance(v, dict):
+            out += [f"- {kk}: {vv}" for kk, vv in v.items()] or ["（无）"]
+        elif v is None:
+            out.append("（无）")
+        else:
+            out.append(f"- {v}")
         out.append("")
     out += ["## notes", c.get("notes", ""), "", "## cases"]
     for x in c.get("cases") or []:
