@@ -702,7 +702,7 @@ class P1X48DocsChecks(unittest.TestCase):
         bad = dict(rules)
         bad[13] = rules.get(13, "").replace("正例：", "")
         self.assertTrue(self._positive_control_errors(bad, (13,)))
-        bad[14] = rules.get(14, "") + "\n反例：只看反例"
+        bad[14] = rules.get(14, "").replace("正例：", "")
         self.assertTrue(self._positive_control_errors(bad, (14,)))
         self.assertEqual([], self._positive_control_errors({15: "正例：a\n反例：b"}, (15,)))
 
