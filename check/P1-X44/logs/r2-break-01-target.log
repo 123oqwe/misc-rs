@@ -1,0 +1,14 @@
+F
+======================================================================
+FAIL: test_running_file_is_exclusive (__main__.P15PlanChecks.test_running_file_is_exclusive)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/guanjieqiao/oa-lanes/L1-check/tools/tests/test_checks.py", line 839, in test_running_file_is_exclusive
+    self.assertIn("P15-C01", ready)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+AssertionError: 'P15-C01' not found in ['P15-A01']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.218s
+
+FAILED (failures=1)

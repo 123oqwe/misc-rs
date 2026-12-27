@@ -1,0 +1,47 @@
+{
+  "card": "P1-X44",
+  "round": 2,
+  "baseline_commit": "4f5cebac6950f23a67f70aa0064b0630896f07a6",
+  "parent_commit": "f84442fc862ca71ca9dbb04eac3687af55f08ba4",
+  "verdict": "FAIL",
+  "commit_scope": {
+    "4f5ceba": ["docs/00-direction.md", "docs/tasks/SCHEMA.md", "tools/check_challenges.py", "tools/plan.py"],
+    "f84442f": ["tools/tests/test_checks.py"],
+    "scope_ok": true
+  },
+  "verify_commands": {
+    "plan_check_scope": "RC=0 通过：750 张卡",
+    "plan_write_check": "RC=0",
+    "check_challenges_selftest": "RC=0 selftest: 12 bad samples caught",
+    "test_checks_P15PlanChecks": "FAILED (failures=1): test_stopped_cards_never_ready",
+    "plan_renames_2411c74_abd0b8a": "RC=0 ok renames"
+  },
+  "patches": [
+    {
+      "id": "r2-break-01",
+      "patch": "check/P1-X44/patches/r2-break-01-slice-before-conflict.patch",
+      "location": "tools/plan.py next_ready: slice ready[:slots] before conflict filtering",
+      "expected_target": "P15PlanChecks.test_running_file_is_exclusive --lanes 2 assertions",
+      "observed": "KILLED: File test_checks.py line 839 self.assertIn(\"P15-C01\", ready) -> AssertionError: 'P15-C01' not found in ['P15-A01']; restore OK",
+      "pass": true
+    },
+    {
+      "id": "break-02",
+      "patch": "check/P1-X44/patches/break-02-ignore-rename-source-end.patch",
+      "location": "tools/plan.py _files_of: rename_pairs only pair[1]",
+      "expected_target": "P15PlanChecks.test_running_file_is_exclusive rename_source branch assertNotIn",
+      "observed": "KILLED: File test_checks.py line 835 self.assertNotIn(\"P15-B01\", lines) -> AssertionError: 'P15-B01' unexpectedly found in ['P15-B01', 'P15-C01']; restore OK",
+      "pass": true
+    }
+  ],
+  "residual_failures": [
+    {
+      "test": "P15PlanChecks.test_stopped_cards_never_ready",
+      "line": 1432,
+      "assertion": "self.assertIn(\"P15-D27\", selected)",
+      "actual": "'P15-D27' not found in ['P1-X55', 'P15-E01']",
+      "cause": "next_ready pairwise conflict filter skips P15-D27 because P1-X55 (behind 1353) is selected first and both include tools/tests/test_checks.py",
+      "log": "check/P1-X44/logs/r2-baseline-p15.log"
+    }
+  ]
+}

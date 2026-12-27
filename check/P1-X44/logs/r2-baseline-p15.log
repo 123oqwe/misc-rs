@@ -1,0 +1,14 @@
+........................F....
+======================================================================
+FAIL: test_stopped_cards_never_ready (__main__.P15PlanChecks.test_stopped_cards_never_ready)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/guanjieqiao/oa-lanes/L1-check/tools/tests/test_checks.py", line 1432, in test_stopped_cards_never_ready
+    self.assertIn("P15-D27", selected)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'P15-D27' not found in ['P1-X55', 'P15-E01']
+
+----------------------------------------------------------------------
+Ran 29 tests in 133.428s
+
+FAILED (failures=1)

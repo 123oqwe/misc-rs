@@ -1,0 +1,14 @@
+F
+======================================================================
+FAIL: test_running_file_is_exclusive (__main__.P15PlanChecks.test_running_file_is_exclusive)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/guanjieqiao/oa-lanes/L1-check/tools/tests/test_checks.py", line 835, in test_running_file_is_exclusive
+    self.assertNotIn("P15-B01", lines)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+AssertionError: 'P15-B01' unexpectedly found in ['P15-B01', 'P15-C01']
+
+----------------------------------------------------------------------
+Ran 1 test in 1.556s
+
+FAILED (failures=1)
