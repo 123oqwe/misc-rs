@@ -1524,5 +1524,551 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("tests/data/skills100/a/SKILL.md", r.stdout)
 
 
+def gate_module():
+    import runpy
+    return runpy.run_path(str(TOOLS / "gate.py"))
+
+
+def break_module():
+    import runpy
+    return runpy.run_path(str(TOOLS / "break.py"))
+
+
+ORIGINAL_CI_NORMALIZED_SHA = "9c169c0126c6beab120e123d9f1691f434e5fb2e681654b4660994723d59ec08"
+
+
+class GateAndBreakChecks(unittest.TestCase):
+    def test_testkit_off_in_release(self):
+        g = gate_module()
+        root = TOOLS.parent
+        off = g["feature_tree"](root)
+        self.assertNotIn("agent-std/testkit", off)
+        self.assertNotIn("agent-runtime/testkit", off)
+        on = g["feature_tree"](root, features=["testkit"])
+        self.assertIn("agent-std/testkit", on)
+        self.assertIn("agent-runtime/testkit", on)
+        rel = g["feature_tree"](root, release=True)
+        self.assertFalse(rel & {"agent-std/testkit", "agent-runtime/testkit"})
+        self.assertEqual(g["testkit_errors"](root), [])
+        base_cli = (root / "crates/agent-cli/Cargo.toml").read_text(encoding="utf-8")
+        bad_variants = {
+            "default": base_cli.replace("[dev-dependencies]", "[features]\ndefault = [\"testkit\"]\n\n[dev-dependencies]"),
+            "dep": base_cli.replace("agent-std = { workspace = true }\n", "agent-std = { workspace = true, features = [\"testkit\"] }\n"),
+            "runtime": base_cli.replace("agent-runtime = { workspace = true }\n", "agent-runtime = { workspace = true, features = [\"testkit\"] }\n"),
+        }
+        for label, text in bad_variants.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                for pkg in ("agent-cli", "agent-std", "agent-runtime"):
+                    write(tmp, f"crates/{pkg}/Cargo.toml", (root / f"crates/{pkg}/Cargo.toml").read_text(encoding="utf-8"))
+                write(tmp, "crates/agent-cli/Cargo.toml", text)
+                errors = g["testkit_errors"](tmp)
+                self.assertTrue(errors, label)
+                self.assertTrue(any("testkit" in e for e in errors), (label, errors))
+
+    def test_no_first_failure_stop(self):
+        g = gate_module()
+        cfg = (TOOLS.parent / ".config/nextest.toml").read_text(encoding="utf-8")
+        self.assertEqual(g["nextest_fail_fast_errors"](cfg), [])
+        sample = [("first", "fail"), ("middle", "pass"), ("last", "fail")]
+        self.assertEqual(g["run_nextest"](cfg, sample), sample)
+        bad = cfg.replace("fail-fast = false", "fail-fast = true", 1)
+        self.assertIn("fail-fast = true", bad)
+        self.assertTrue(g["nextest_fail_fast_errors"](bad))
+        short = g["run_nextest"](bad, sample)
+        self.assertNotIn(("last", "fail"), short)
+
+    def test_j_rows_are_required(self):
+        inv = ("| I1 | x | `crates/a/tests/old.rs` · `same_name` | y |\n"
+               "| J1 | x | `crates/a/tests/new.rs` · `same_name` | y |\n")
+        def xml(rows):
+            return "<testsuites><testsuite name='s'>" + "".join(rows) + "</testsuite></testsuites>"
+        def tc(cls, name, tag=""):
+            return f'<testcase classname="{cls}" name="{name}">{tag}</testcase>'
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/a/tests/old.rs", "fn same_name() {}\n")
+            write(tmp, "crates/a/tests/new.rs", "fn same_name() {}\n")
+            good = xml([tc("a::old", "same_name"), tc("a::new", "same_name")])
+            r = self.run_required(tmp, inv, good)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            missing = xml([tc("a::old", "same_name")])
+            r = self.run_required(tmp, inv, missing)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::new same_name", r.stdout)
+            skipped = xml([tc("a::old", "same_name"), tc("a::new", "same_name", "<skipped/>")])
+            r = self.run_required(tmp, inv, skipped)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::new same_name", r.stdout)
+            crossed = xml([tc("a::old", "same_name"), tc("a::old", "same_name")])
+            r = self.run_required(tmp, inv, crossed)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::new same_name", r.stdout)
+            mixed = xml([tc("a::old", "same_name", "<failure/>"), tc("a::old", "same_name"),
+                         tc("a::new", "same_name")])
+            r = self.run_required(tmp, inv, mixed)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::old same_name", r.stdout)
+
+    def test_unchanged_jobs(self):
+        g = gate_module()
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(g["unchanged_errors"](ci, ORIGINAL_CI_NORMALIZED_SHA), [])
+        jobs = set(g["ci_jobs"](ci))
+        original = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline",
+                    "changes", "test", "test-macos", "test-windows", "cubic-review"}
+        self.assertTrue(original <= jobs, sorted(original - jobs))
+        self.assertIn("mutants", jobs)
+        def drop_job(text, name):
+            parts = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", text)
+            return "".join(p for p in parts if not p.startswith(f"  {name}:"))
+        bad_copies = {
+            "rename": ci.replace("  fmt:\n", "  fmt2:\n", 1),
+            "script": ci.replace("cargo fmt --all -- --check", "cargo fmt --check", 1),
+            "condition": ci.replace("if: ${{ !cancelled() && (github.event_name != 'pull_request'",
+                                    "if: ${{ true || (github.event_name != 'pull_request'", 1),
+            "missing": drop_job(ci, "deny"),
+        }
+        for label, text in bad_copies.items():
+            self.assertNotEqual(text, ci, label)
+            errors = g["unchanged_errors"](text, ORIGINAL_CI_NORMALIZED_SHA)
+            self.assertTrue(errors, label)
+
+    def test_runner_routes_and_fallback(self):
+        g = gate_module()
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        empty = g["route_table"](ci, "pull_request", False, {})
+        big = ["test ubuntu-24.04", "offline", "clippy", "mutants"]
+        small = ["fmt", "deny", "rails", "docs", "plan", "task-branch", "model", "changes", "cubic-review"]
+        for name in big + small:
+            self.assertEqual(empty[name]["runner"], "ubuntu-24.04", name)
+        self.assertEqual(empty["test macos-15"]["runner"], "macos-15")
+        self.assertEqual(empty["test windows-2025"]["runner"], "windows-2025")
+        self.assertFalse(empty["test macos-15"]["runs"])
+        self.assertFalse(empty["test windows-2025"]["runs"])
+        self.assertTrue(empty["mutants"]["runs"])
+        all_vars = {"LINUX_RUNNER": "oa-linux-big", "LINUX_SMALL_RUNNER": "oa-linux-small",
+                    "MAC_RUNNER": "oa-mac", "MUTANTS_RUNNER": "oa-linux-mutants"}
+        routed = g["route_table"](ci, "pull_request", False, all_vars)
+        for name in ("test ubuntu-24.04", "offline", "clippy"):
+            self.assertEqual(routed[name]["runner"], "oa-linux-big", name)
+        self.assertEqual(routed["mutants"]["runner"], "oa-linux-mutants")
+        for name in small:
+            self.assertEqual(routed[name]["runner"], "oa-linux-small", name)
+        self.assertEqual(routed["test macos-15"]["runner"], "oa-mac")
+        self.assertEqual(routed["test windows-2025"]["runner"], "windows-2025")
+        for var, expected in (("LINUX_RUNNER", "oa-linux-big"), ("LINUX_SMALL_RUNNER", "oa-linux-small"),
+                              ("MAC_RUNNER", "oa-mac"), ("MUTANTS_RUNNER", "oa-linux-mutants")):
+            one = g["route_table"](ci, "pull_request", False, {var: expected})
+            if var == "LINUX_RUNNER":
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], expected)
+                self.assertEqual(one["fmt"]["runner"], "ubuntu-24.04")
+            elif var == "LINUX_SMALL_RUNNER":
+                self.assertEqual(one["fmt"]["runner"], expected)
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], "ubuntu-24.04")
+            elif var == "MAC_RUNNER":
+                self.assertEqual(one["test macos-15"]["runner"], expected)
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], "ubuntu-24.04")
+            else:
+                self.assertEqual(one["mutants"]["runner"], expected)
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], "ubuntu-24.04")
+        partial = {"LINUX_RUNNER": "oa-linux-big", "LINUX_SMALL_RUNNER": "oa-linux-small",
+                   "MAC_RUNNER": "oa-mac"}
+        p = g["route_table"](ci, "pull_request", False, partial)
+        self.assertEqual(p["mutants"]["runner"], "ubuntu-24.04")
+        p2 = g["route_table"](ci, "pull_request", False, {k: v for k, v in all_vars.items() if k != "MAC_RUNNER"})
+        self.assertEqual(p2["test macos-15"]["runner"], "macos-15")
+        pushed = g["route_table"](ci, "push", False, {})
+        self.assertTrue(pushed["test macos-15"]["runs"])
+        self.assertTrue(pushed["test windows-2025"]["runs"])
+        self.assertFalse(pushed["task-branch"]["runs"])
+        self.assertFalse(pushed["cubic-review"]["runs"])
+        self.assertFalse(pushed["mutants"]["runs"])
+        cross = g["route_table"](ci, "pull_request", True, {})
+        self.assertTrue(cross["test macos-15"]["runs"])
+        self.assertTrue(cross["test windows-2025"]["runs"])
+        slots = [
+            {"name": "big1", "labels": ["oa-linux-big"], "busy": True},
+            {"name": "big2", "labels": ["oa-linux-big"], "busy": True},
+            {"name": "big3", "labels": ["oa-linux-big", "oa-linux-mutants"], "busy": False},
+            {"name": "big4", "labels": ["oa-linux-big", "oa-linux-mutants"], "busy": False},
+        ] + [{"name": f"small{i}", "labels": ["oa-linux-small"], "busy": False} for i in range(1, 5)]
+        slots += [{"name": "mac1", "labels": ["oa-mac"], "busy": False}]
+        jobs = [{"name": n, "label": info["runner"]} for n, info in sorted(routed.items()) if info["runs"]]
+        assigned = g["assign_slots"](jobs, slots)
+        for name, slot in assigned["assignments"].items():
+            if slot is None:
+                continue
+            self.assertNotIn(slot, ("big1", "big2"), name)
+        self.assertIn("mutants", assigned["assignments"]) if "mutants" in assigned["assignments"] else self.assertIn("mutants", assigned["queued"])
+        for name in assigned["queued"]:
+            self.assertTrue(any(j["name"] == name and j["label"] == routed[name]["runner"] for j in jobs), name)
+        free_slots = [dict(s, busy=False) for s in slots]
+        all_assigned = g["assign_slots"](jobs, free_slots)
+        if "mutants" in all_assigned["assignments"]:
+            self.assertIn(all_assigned["assignments"]["mutants"], ("big3", "big4"))
+        variables = dict(all_vars)
+        self.assertEqual(g["watch_offline"]([{"t": t, "label": "oa-linux-big", "online": 2} for t in range(0, 700, 120)], variables), [])
+        short = [{"t": t, "label": "oa-linux-big", "online": 0} for t in range(0, 480, 120)]
+        short.append({"t": 600, "label": "oa-linux-big", "online": 1})
+        self.assertEqual(g["watch_offline"](short, variables), [])
+        gap = [{"t": t, "label": "oa-linux-big", "online": 0} for t in (0, 120, 240)]
+        gap.append({"t": 360, "label": "oa-linux-big", "online": None})
+        gap += [{"t": t, "label": "oa-linux-big", "online": 0} for t in (480, 600)]
+        self.assertEqual(g["watch_offline"](gap, variables), [])
+        long = [{"t": t, "label": "oa-linux-big", "online": 0} for t in range(0, 720, 120)]
+        removed = g["watch_offline"](long, variables)
+        self.assertEqual(removed, [{"t": 600, "var": "LINUX_RUNNER"}])
+        mac = [{"t": t, "label": "oa-mac", "online": 0} for t in range(0, 720, 120)]
+        self.assertEqual(g["watch_offline"](mac, variables), [{"t": 600, "var": "MAC_RUNNER"}])
+        runs = [
+            {"id": "11", "head": "a" * 40, "status": "queued", "label": "oa-linux-big"},
+            {"id": "12", "head": "a" * 40, "status": "in_progress", "label": "oa-linux-big"},
+            {"id": "13", "head": "b" * 40, "status": "queued", "label": "oa-linux-big"},
+        ]
+        actions = g["requeue_after_removal"](runs, "oa-linux-big")
+        cancels = [a for a in actions if a["action"] == "cancel"]
+        reruns = [a for a in actions if a["action"] == "rerun"]
+        self.assertEqual(sorted(a["run"] for a in cancels), ["11", "12", "13"])
+        self.assertEqual(sorted(a["head"] for a in reruns), ["a" * 40, "b" * 40])
+        self.assertTrue(all(a["expect_label"] == "ubuntu-24.04" for a in reruns))
+        runs.append({"id": "21", "head": "a" * 40, "status": "queued", "label": "ubuntu-24.04"})
+        again = g["requeue_after_removal"](runs, "oa-linux-big")
+        self.assertEqual([a for a in again if a["action"] == "rerun" and a["head"] == "a" * 40], [])
+        jobs_block = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants_block = next(x for x in jobs_block if x.startswith("  mutants:"))
+        self.assertNotIn("needs:", mutants_block)
+        self.assertIn("vars.MUTANTS_RUNNER", mutants_block)
+
+    def test_skipped_job_is_not_a_pass(self):
+        g = gate_module()
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        sha = "a" * 40
+        expected = [
+            {"target": "a::old", "file": "crates/a/tests/old.rs", "name": "case_l", "os": ["linux"]},
+            {"target": "a::new", "file": "crates/a/tests/new.rs", "name": "case_m", "os": ["macos"]},
+            {"target": "a::win", "file": "crates/a/tests/win.rs", "name": "case_w", "os": ["windows"]},
+            {"target": "a::dual", "file": "crates/a/tests/dual.rs", "name": "case_dual", "os": ["linux", "macos"]},
+        ]
+        def build(os_true=False):
+            table = g["route_table"](ci, "pull_request", os_true, {})
+            jobs = {}
+            for name, info in table.items():
+                if not info["runs"]:
+                    jobs[name] = {"sha": sha, "run_attempt": 1, "conclusion": "skipped", "tests": [], "skipped_lines": []}
+                else:
+                    system = {"test ubuntu-24.04": "linux", "test macos-15": "macos",
+                              "test windows-2025": "windows"}.get(name)
+                    tests = []
+                    if system:
+                        for e in expected:
+                            if system in e["os"]:
+                                tests.append({"target": e["target"], "file": e["file"], "name": e["name"],
+                                              "status": "passed", "output": ""})
+                    jobs[name] = {"sha": sha, "run_attempt": 1, "conclusion": "success", "tests": tests, "skipped_lines": []}
+            return {"sha": sha, "run_attempt": 1, "jobs": jobs}
+        good = build()
+        self.assertEqual(g["check_jobs_run"](ci, "pull_request", False, sha, good, expected), [])
+        for label, mutate in (
+            ("cancelled", lambda r: r["jobs"]["fmt"].update(conclusion="cancelled")),
+            ("mis-skip", lambda r: r["jobs"]["fmt"].update(conclusion="skipped")),
+            ("missing-test", lambda r: r["jobs"]["test ubuntu-24.04"]["tests"].pop(0)),
+            ("spliced", lambda r: r["jobs"]["fmt"].update(run_attempt=2)),
+            ("wrong-target", lambda r: r["jobs"]["test ubuntu-24.04"]["tests"][0].update(target="a::impostor")),
+            ("skipped-line", lambda r: r["jobs"]["test ubuntu-24.04"]["tests"][0].update(output="skipped: no docker here")),
+        ):
+            r = json.loads(json.dumps(good))
+            mutate(r)
+            self.assertTrue(g["check_jobs_run"](ci, "pull_request", False, sha, r, expected), label)
+        filtered = json.loads(json.dumps(good))
+        filtered["jobs"]["test ubuntu-24.04"]["tests"].append(
+            {"target": "a::new", "file": "crates/a/tests/new.rs", "name": "case_m",
+             "status": "passed", "output": "skipped: no docker here"})
+        self.assertEqual(g["check_jobs_run"](ci, "pull_request", False, sha, filtered, expected), [])
+        os_true = build(True)
+        self.assertEqual(g["check_jobs_run"](ci, "pull_request", True, sha, os_true, expected), [])
+        os_bad = json.loads(json.dumps(os_true))
+        os_bad["jobs"]["test macos-15"].update(conclusion="skipped")
+        self.assertTrue(g["check_jobs_run"](ci, "pull_request", True, sha, os_bad, expected))
+
+    def test_hosted_reference(self):
+        g = gate_module()
+        root = TOOLS.parent
+        ref = {"sha": "a" * 40, "tree": "t" * 40, "conclusion": "success", "jobs": {
+            "linux": {"image": "img-linux", "tests": ["a::x t1", "a::x t1", "a::y t2"]},
+            "macos": {"image": "img-mac", "tests": ["b::m t3"]},
+            "windows": {"image": "img-win", "tests": ["c::w t4"]}}}
+        cand = json.loads(json.dumps(ref))
+        cand["sha"] = "b" * 40
+        self.assertEqual(g["compare_hosted"](ref, cand), [])
+        for label, mutate in (
+            ("deleted", lambda c: c["jobs"]["linux"]["tests"].pop()),
+            ("renamed", lambda c: c["jobs"]["macos"]["tests"].__setitem__(0, "b::m t3x")),
+            ("image", lambda c: c["jobs"]["windows"].__setitem__("image", "other")),
+            ("result", lambda c: c.__setitem__("conclusion", "failure")),
+        ):
+            bad = json.loads(json.dumps(cand))
+            mutate(bad)
+            self.assertTrue(g["compare_hosted"](ref, bad), label)
+        def main_run(sha, **kw):
+            r = {"id": "1", "head_sha": sha, "branch": "main", "event": "push", "workflow": "ci.yml",
+                 "conclusion": "success", "superseded": False,
+                 "jobs": {"test ubuntu-24.04": "success", "test macos-15": "success", "test windows-2025": "success"}}
+            r.update(kw)
+            return r
+        sha = "a" * 40
+        self.assertEqual(g["main_proof_errors"]([main_run(sha)], sha), [])
+        self.assertTrue(g["main_proof_errors"]([main_run(sha, superseded=True)], sha))
+        bad_jobs = dict(main_run(sha)["jobs"])
+        bad_jobs["test macos-15"] = "skipped"
+        self.assertTrue(g["main_proof_errors"]([main_run(sha, jobs=bad_jobs)], sha))
+        self.assertTrue(g["main_proof_errors"]([main_run("b" * 40)], sha))
+        self.assertTrue(g["main_proof_errors"]([main_run(sha, conclusion="failure")], sha))
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertEqual(g["provenance_errors"](nightly, release), [])
+        no_win = nightly.replace("windows-2025", "ubuntu-24.04")
+        self.assertTrue(g["provenance_errors"](no_win, release))
+        sneaky = nightly + "\n  sneaky:\n    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}\n    steps:\n      - run: true\n"
+        self.assertTrue(g["provenance_errors"](sneaky, release))
+        bad_release = release.replace("runs-on: ubuntu-24.04", "runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}", 1)
+        self.assertTrue(g["provenance_errors"](nightly, bad_release))
+        unguarded = nightly.replace("if: github.ref == 'refs/heads/main'", "if: true")
+        self.assertTrue(g["provenance_errors"](unguarded, release))
+        self.assertEqual(g["secrets_reachable"](nightly, "refs/heads/task/P1-X45", True), [])
+        self.assertTrue(g["secrets_reachable"](nightly, "refs/heads/main", True))
+        self.assertTrue(g["secrets_reachable"](unguarded, "refs/heads/task/P1-X45", True))
+
+        def parity_tree(sub, private):
+            base = pathlib.Path(sub)
+            target = "" + ("control" if private else "source")
+            target = "c" * 40 if private else sha
+            run = {"id": 77, "repository": {"full_name": "123oqwe/openagent"},
+                   "path": (".github/workflows/manual.yml" if private else ".github/workflows/ci.yml") + "@refs/heads/x",
+                   "head_sha": target, "event": "workflow_dispatch" if private else "push",
+                   "head_branch": "oa-parity" if private else "main",
+                   "status": "completed", "conclusion": "success", "run_attempt": 1}
+            names = ["fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes",
+                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants"]
+            skip = {"task-branch", "cubic-review", "mutants"}
+            jobs = []
+            ids = {}
+            job_id = 100
+            for name in names:
+                job = {"id": job_id, "run_id": 77, "run_attempt": 1, "name": name, "head_sha": target,
+                       "status": "completed", "conclusion": "skipped" if name in skip else "success",
+                       "steps": [{"name": "s", "conclusion": "success"}]}
+                if name not in skip:
+                    if private:
+                        if name == "test macos-15":
+                            label, runner = "oa-mac", "oa-mac1-0123456789ab"
+                        elif name == "test windows-2025":
+                            label, runner = "windows-2025", "GitHub Actions 9"
+                        elif name in ("offline", "clippy", "test ubuntu-24.04"):
+                            label, runner = "oa-linux-big", "oa-big1-0123456789ab"
+                        else:
+                            label, runner = "oa-linux-small", "oa-small1-0123456789ab"
+                    else:
+                        if name == "test macos-15":
+                            label = "macos-15"
+                        elif name == "test windows-2025":
+                            label = "windows-2025"
+                        else:
+                            label = "ubuntu-24.04"
+                        runner = "GitHub Actions %d" % (job_id % 9 + 1)
+                    job.update(labels=[label], runner_name=runner)
+                    if name.startswith("test ") or name in ("offline", "plan", "rails"):
+                        tests = [f"{name}::test_a", f"{name}::test_a", f"{name}::test_b"]
+                    else:
+                        tests = []
+                    key = {"test ubuntu-24.04": "test", "test macos-15": "test-macos",
+                           "test windows-2025": "test-windows"}.get(name, name)
+                    rec = {"sha": sha, "job": key, "tests": tests, "count": len(tests)}
+                    write(base, f"{job_id}.log", "2026-01-01T00:00:00Z OA_PARITY " + json.dumps(rec) + "\n")
+                    ids[name] = job_id
+                jobs.append(job)
+                job_id += 1
+            write(base, "run.json", json.dumps(run))
+            write(base, "jobs.json", json.dumps({"total_count": len(jobs), "jobs": jobs}))
+            return base, ids
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hosted, hids = parity_tree(pathlib.Path(tmp) / "hosted", False)
+            private, pids = parity_tree(pathlib.Path(tmp) / "private", True)
+            self.assertEqual(g["compare_exports"](str(hosted), str(private), sha, "c" * 40), [])
+            def log_path(base, job_id):
+                return base / f"{job_id}.log"
+            def rec_of(path):
+                line = path.read_text(encoding="utf-8").strip()
+                return line[: line.index("OA_PARITY ")] + "OA_PARITY ", json.loads(line.split("OA_PARITY ", 1)[1])
+            def fresh(label):
+                with tempfile.TemporaryDirectory() as tmp2:
+                    h2, _ = parity_tree(pathlib.Path(tmp2) / "hosted", False)
+                    p2, ids2 = parity_tree(pathlib.Path(tmp2) / "private", True)
+                    if label == "wrong-sha":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["sha"] = "f" * 40
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "missing-test":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["tests"].pop()
+                        r["count"] = len(r["tests"])
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "renamed-test":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["tests"][-1] = "x::test_z"
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "duplicate":
+                        p = log_path(p2, ids2["test ubuntu-24.04"])
+                        p.write_text(p.read_text(encoding="utf-8") * 2, encoding="utf-8")
+                    elif label == "hand-fill":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["count"] = 99
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "missing-log":
+                        log_path(p2, ids2["plan"]).unlink()
+                    errors = g["compare_exports"](str(h2), str(p2), sha, "c" * 40)
+                    self.assertTrue(errors, label)
+            for label in ("wrong-sha", "missing-test", "renamed-test", "duplicate", "hand-fill", "missing-log"):
+                fresh(label)
+
+    def test_mutants_parallel_with_test(self):
+        b = break_module()
+        card = {"id": "P1-R77", "title": "x", "contract": {"reject": "reject it"}, "cases": [
+            {"name": "a_pass", "kind": "err", "expect": "pass"},
+            {"name": "b_fail", "kind": "err"},
+            {"name": "c_reject", "kind": "err"},
+        ]}
+        challenges = [{"kind": "mutation", "when": "pr", "catches": "x"},
+                      {"kind": "pair", "when": "pr", "case": "b_fail"}]
+        manifest = {
+            "card": "P1-R77", "base": "b" * 40, "head": "h" * 40, "check": "c" * 40,
+            "patches": [
+                {"id": "p1", "file": "crates/a/src/a.rs", "line": 10, "cases": ["a_pass"],
+                 "assertion": "a_pass assertion", "patch": "p1.patch"},
+                {"id": "p2", "file": "crates/a/src/b.rs", "line": 20, "cases": ["b_fail"],
+                 "assertion": "b_fail assertion", "patch": "p2.patch"},
+                {"id": "rej", "file": "crates/a/src/c.rs", "line": 30, "reject": True, "cases": ["c_reject"],
+                 "assertion": "c_reject assertion", "patch": "rej.patch"},
+            ],
+            "challenges": [
+                {"id": "ch1", "when": "pr", "cases": ["b_fail"], "passed": True, "exit": 0},
+                {"id": "ch2", "when": "pr", "case": "b_fail", "cases": ["b_fail"], "passed": True, "exit": 0},
+            ],
+        }
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+        def bad(patch):
+            m = json.loads(json.dumps(manifest))
+            patch(m)
+            return b["verify_materials"](card, challenges, m)
+        self.assertTrue(bad(lambda m: m["patches"].pop(1)), "two distinct product patches")
+        self.assertTrue(bad(lambda m: m["patches"][1].update(file="crates/a/src/a.rs", line=10)), "duplicate location")
+        self.assertTrue(bad(lambda m: m["patches"][1].update(file="crates/a/tests/t.rs")), "patch touches tests")
+        self.assertTrue(bad(lambda m: m.update(patches=[p for p in m["patches"] if not p.get("reject")])), "reject missing")
+        self.assertTrue(bad(lambda m: m["patches"][0].update(cases=["b_fail"])), "guard uncovered")
+        self.assertTrue(bad(lambda m: m.update(challenges=m["challenges"][:1])), "challenge missing")
+        self.assertTrue(bad(lambda m: m["challenges"][0].update(passed=False)), "challenge failed")
+        self.assertTrue(bad(lambda m: m["challenges"][0].update(exit=1)), "challenge nonzero")
+        self.assertTrue(bad(lambda m: m["patches"][0].update(cases=["no_such_case"])), "unknown case")
+        self.assertTrue(b["skip_pure_test"](["crates/a/tests/t.rs"], 1, card))
+        self.assertFalse(b["skip_pure_test"](["crates/a/src/a.rs"], 1, card))
+        pure_card = {"id": "P1-X77", "kind": "tests", "cases": []}
+        self.assertFalse(b["skip_pure_test"](["tools/tests/test_outer.py"], 1, pure_card))
+        self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 2, card))
+        self.assertEqual(b["verify_checkout"](manifest, manifest["base"], manifest["head"], manifest["check"]), [])
+        self.assertTrue(b["verify_checkout"](manifest, manifest["base"], "9" * 40, manifest["check"]))
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants = next(x for x in blocks if x.startswith("  mutants:"))
+        self.assertNotIn("needs:", mutants)
+        self.assertIn("break.py", mutants)
+
+    def test_critical_all_changes(self):
+        b = break_module()
+        key_ids = ("P1-F01", "P1-L01", "P1-P01", "P1-R09", "P1-R23", "P1-R24", "P1-R45")
+        for cid in key_ids:
+            card = {"id": cid, "cases": [{"name": "x", "kind": "crash", "given": "no wording hint",
+                                             "when": "x", "then": "y"}]}
+            self.assertTrue(b["is_key_card"](card), cid)
+        normal = {"id": "P1-R01", "cases": [{"name": "x", "kind": "err", "given": "x", "when": "x", "then": "y"}]}
+        self.assertFalse(b["is_key_card"](normal))
+        changes = {"crates/a/src/a.rs": [1, 2, 10], "crates/a/src/b.rs": [7]}
+        card = {"id": "P1-F01", "cases": [{"name": "x", "kind": "err"}]}
+        plan = b["build_plan"](card, changes)
+        self.assertEqual(plan["mode"], "in_diff")
+        ids = [item["id"] for item in plan["items"]]
+        self.assertIn("mutant:crates/a/src/a.rs:10", ids)
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40}
+        expected = {item["id"]: {"cases": ["x"], "assertion": ""} for item in plan["items"]}
+        good = {"base": meta["base"], "head": meta["head"], "check": meta["check"], "selected": ids,
+                "baseline": {"status": "ok", "exit": 0, "commit": meta["head"]},
+                "results": [{"id": i, "status": "caught", "commit": meta["head"], "patch_applied": True,
+                             "compiled": True, "exit": 1, "command_exit": 1, "failed_test": "x", "message": ""}
+                            for i in ids]}
+        self.assertEqual(b["verify_outcomes"](ids, meta, good, meta["head"], expected), [])
+        surviving = json.loads(json.dumps(good))
+        surviving["results"][-1].update(status="survived")
+        self.assertTrue(b["verify_outcomes"](ids, meta, surviving, meta["head"], expected))
+        targeted = b["build_plan"](normal, changes)
+        self.assertEqual(targeted["mode"], "targeted")
+        zero_plan = b["build_plan"](card, {"docs/readme.md": [1]})
+        self.assertEqual(zero_plan["items"], [])
+        self.assertTrue(b["zero_enumeration_errors"]({}, {"docs/readme.md": [1]}, "h" * 40))
+        record = {"head": "h" * 40, "diff_paths": ["docs/readme.md"],
+                  "exclusions": [{"path": "docs/readme.md", "reason": "documentation only"}],
+                  "digest": hashlib.sha256(b"docs/readme.md").hexdigest()}
+        self.assertEqual(b["zero_enumeration_errors"](record, {"docs/readme.md": [1]}, "h" * 40), [])
+        self.assertTrue(b["zero_enumeration_errors"](dict(record, head="0" * 40), {"docs/readme.md": [1]}, "h" * 40))
+        self.assertTrue(b["zero_enumeration_errors"](dict(record, exclusions=[]), {"docs/readme.md": [1]}, "h" * 40))
+
+    def test_missing_mutation_is_red(self):
+        b = break_module()
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40}
+        selected = ["p1", "p2", "ch", "mutant:a.rs:9"]
+        expected = {
+            "p1": {"cases": ["case_a"], "assertion": "first assertion"},
+            "p2": {"cases": ["case_b"], "assertion": "second assertion"},
+            "ch": {"cases": ["case_c"], "assertion": "", "mode": "challenge"},
+            "mutant:a.rs:9": {"cases": ["case_a"], "assertion": ""},
+        }
+        def result(i, **kw):
+            r = {"id": i, "status": "caught", "commit": meta["head"], "patch_applied": True, "compiled": True,
+                 "exit": 1, "command_exit": 1, "failed_test": "case_a", "message": "first assertion",
+                 "command": "python3 -I tools/tests/test_checks.py"}
+            if i == "p2":
+                r.update(failed_test="case_b", message="second assertion")
+            if i == "ch":
+                r.update(status="ok", exit=0, command_exit=0, failed_test="", message="")
+            if i.startswith("mutant"):
+                r.update(failed_test="case_a", message="")
+            r.update(kw)
+            return r
+        good = {"base": meta["base"], "head": meta["head"], "check": meta["check"], "selected": selected,
+                "baseline": {"status": "ok", "exit": 0, "commit": meta["head"]},
+                "results": [result(i) for i in selected]}
+        self.assertEqual(b["verify_outcomes"](selected, meta, good, meta["head"], expected), [])
+        def mutate(fn):
+            o = json.loads(json.dumps(good))
+            fn(o)
+            return b["verify_outcomes"](selected, meta, o, meta["head"], expected)
+        checks = {
+            "stale": lambda o: o.update(head="0" * 40),
+            "missing": lambda o: o["results"].pop(1),
+            "timeout": lambda o: o["results"][0].update(status="timeout"),
+            "compile": lambda o: o["results"][0].update(compiled=False),
+            "survived": lambda o: o["results"][0].update(status="survived"),
+            "pipe-tail": lambda o: o["results"][0].update(command="cargo mutants | tail -1", exit=0, command_exit=1),
+            "patch": lambda o: o["results"][0].update(patch_applied=False),
+            "wrong-case": lambda o: o["results"][0].update(failed_test="case_b"),
+            "wrong-assert": lambda o: o["results"][0].update(message="something else"),
+            "not-run": lambda o: o["results"][0].update(status="not_run"),
+            "cross-commit": lambda o: o["results"][0].update(commit="0" * 40),
+            "baseline-red": lambda o: o.update(baseline={"status": "fail", "exit": 1, "commit": meta["head"]}),
+            "challenge-missing": lambda o: o["results"].pop(2),
+            "challenge-nonzero": lambda o: o["results"][2].update(exit=1, command_exit=1),
+            "selected-extra": lambda o: o["selected"].append("extra"),
+        }
+        for label, fn in checks.items():
+            self.assertTrue(mutate(fn), label)
+
+
 if __name__ == "__main__":
     unittest.main()
