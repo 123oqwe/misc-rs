@@ -1054,7 +1054,7 @@ def trusted_done_errors(root):
             raise RuntimeError(r.stderr.strip() or r.stdout.strip())
         return r
     url = git("remote", "get-url", "origin").stdout.strip().lower()
-    m = re.match(r"(?:ssh://)?(?:git@)?github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+    m = re.match(r"^(?:https?://|ssh://)?(?:git@)?github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
     if m:
         url = "github.com/" + m.group(1)
     elif url.endswith(".git"):
