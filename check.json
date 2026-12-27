@@ -1,0 +1,141 @@
+{
+  "card": "P1-X45",
+  "base": "36e044df3c6b7296a0473c11a12f925327ffb350",
+  "head": "8b47536904a45efa8120f4ceeae492512d678600",
+  "patches": [
+    {
+      "id": "p_testkit_off_in_release",
+      "file": "tools/gate.py",
+      "line": 72,
+      "reject": false,
+      "cases": [
+        "testkit_off_in_release"
+      ],
+      "assertion": "'agent-std/testkit' not found in set()",
+      "patch": "check/P1-X45/patches/p_testkit_off_in_release.patch"
+    },
+    {
+      "id": "p_critical_all_changes",
+      "file": "tools/break.py",
+      "line": 30,
+      "reject": false,
+      "cases": [
+        "critical_all_changes"
+      ],
+      "assertion": "False is not true : P1-F01",
+      "patch": "check/P1-X45/patches/p_critical_all_changes.patch"
+    },
+    {
+      "id": "p_reject_verify_materials",
+      "file": "tools/break.py",
+      "line": 106,
+      "reject": true,
+      "cases": [
+        "mutants_parallel_with_test"
+      ],
+      "assertion": "[] is not true : reject missing",
+      "patch": "check/P1-X45/patches/p_reject_verify_materials.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch_no_first_failure_stop",
+      "when": "pr",
+      "cases": [
+        "no_first_failure_stop"
+      ],
+      "assertion": "('last', 'fail') unexpectedly found in [('first', 'fail'), ('middle', 'pass'), ('last', 'fail')]",
+      "patch": "check/P1-X45/challenges/ch_no_first_failure_stop.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_unchanged_jobs",
+      "when": "pr",
+      "cases": [
+        "unchanged_jobs"
+      ],
+      "assertion": "[] is not true : script",
+      "patch": "check/P1-X45/challenges/ch_unchanged_jobs.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_runner_routes_and_fallback",
+      "when": "pr",
+      "cases": [
+        "runner_routes_and_fallback"
+      ],
+      "assertion": "Lists differ: [] != [{'t': 600, 'var': 'LINUX_RUNNER'}]",
+      "patch": "check/P1-X45/challenges/ch_runner_routes_and_fallback.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_skipped_job_is_not_a_pass",
+      "when": "pr",
+      "cases": [
+        "skipped_job_is_not_a_pass"
+      ],
+      "assertion": "[] is not true : skipped-line",
+      "patch": "check/P1-X45/challenges/ch_skipped_job_is_not_a_pass.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_mutants_parallel_with_test",
+      "when": "pr",
+      "cases": [
+        "mutants_parallel_with_test"
+      ],
+      "assertion": "False is not true",
+      "patch": "check/P1-X45/challenges/ch_mutants_parallel_with_test.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_critical_all_changes",
+      "when": "pr",
+      "cases": [
+        "critical_all_changes"
+      ],
+      "assertion": "False is not true : P1-F01",
+      "patch": "check/P1-X45/challenges/ch_critical_all_changes.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_missing_mutation_is_red",
+      "when": "pr",
+      "cases": [
+        "missing_mutation_is_red"
+      ],
+      "assertion": "[] is not true : survived",
+      "patch": "check/P1-X45/challenges/ch_missing_mutation_is_red.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_ci01_skipped_job_evidence",
+      "when": "pr",
+      "cases": [
+        "skipped_job_is_not_a_pass"
+      ],
+      "assertion": "[] is not true : skipped-line",
+      "patch": "check/P1-X45/challenges/ch_skipped_job_is_not_a_pass.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_cq01_hosted_reference",
+      "when": "pr",
+      "cases": [
+        "hosted_reference"
+      ],
+      "assertion": "[] is not true",
+      "patch": "check/P1-X45/challenges/ch_cq01_hosted_reference.patch",
+      "passed": true,
+      "exit": 0
+    }
+  ]
+}

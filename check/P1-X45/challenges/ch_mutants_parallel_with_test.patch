@@ -1,0 +1,11 @@
+--- a/tools/break.py
++++ b/tools/break.py
+@@ -41,7 +41,7 @@
+ def skip_pure_test(files, commits, card):
+     if isinstance(card, dict) and card.get("kind") == "tests":
+         return False
+-    return commits == 1 and bool(files) and all(_is_test_file(p) for p in files)
++    return False
+ 
+ 
+ def verify_checkout(manifest, base, head, check_sha):

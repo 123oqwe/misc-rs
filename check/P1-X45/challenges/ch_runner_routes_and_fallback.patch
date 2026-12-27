@@ -1,0 +1,11 @@
+--- a/tools/gate.py
++++ b/tools/gate.py
+@@ -280,7 +280,7 @@
+             continue
+         if starts.get(label) is None:
+             starts[label] = t
+-        if t - starts[label] >= 600:
++        if t - starts[label] > 600:
+             for var, value in sorted(variables.items()):
+                 if value == label and var not in removed:
+                     removed.add(var)

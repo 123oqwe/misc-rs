@@ -1,0 +1,11 @@
+--- a/tools/break.py
++++ b/tools/break.py
+@@ -233,7 +233,7 @@
+             if r.get("exit") != 0 or r.get("command_exit") != 0:
+                 errors.append(f"{rid}: 挑战退出码不是 0")
+         else:
+-            if status != "caught":
++            if status not in ("caught", "survived"):
+                 errors.append(f"{rid}: {status if not challenge else '挑战没过'}")
+             if status == "caught" and r.get("exit") == 0 and r.get("command_exit") == 0:
+                 errors.append(f"{rid}: 测试命令退出码是 0，不算抓住")

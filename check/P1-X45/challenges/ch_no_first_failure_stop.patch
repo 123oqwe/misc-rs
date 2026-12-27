@@ -1,0 +1,11 @@
+--- a/tools/gate.py
++++ b/tools/gate.py
+@@ -133,7 +133,7 @@
+ def run_nextest(text, results):
+     doc = tomllib.loads(text)
+     default = doc.get("profile", {}).get("default", {})
+-    fail_fast = default.get("fail-fast", True)
++    fail_fast = False
+     out = []
+     for item in results:
+         out.append(item)
