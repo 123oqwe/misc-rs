@@ -1,5 +1,6 @@
 #!/bin/sh
 cd "$(dirname "$0")/.." || exit 1
+unset GITHUB_EVENT_PATH OA_PR
 failed=0
 fail() { echo "FAILED: $1"; failed=1; }
 for f in $(find tools/tests -maxdepth 1 -type f -name 'test_*.py' | sort); do

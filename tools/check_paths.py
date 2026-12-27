@@ -16,7 +16,7 @@ DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
-TEST_RE = re.compile(r"^(?:crates/[^/]+/tests/(?!data/)|tests/[^/]+/tests/(?!data/)|tests/world/test_|evals/(?:real/)?test_|packs/[^/]+/tests/|tools/tests/test_)")
+TEST_RE = re.compile(r"^(?!.*/tests/data/)(?:crates/[^/]+/tests/|tests/[^/]+/tests/|packs/[^/]+/tests/|(?:.*/)?test_[^/]+\.(?:py|sh)$)")
 OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
@@ -124,19 +124,32 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             return ["added #[ignore]"]
         return issues
     if pythonish:
-        for name in {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)} - \
-                {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}:
+        old_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)}
+        new_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}
+        for name in old_defs - new_defs:
             issues.append(f"test function {name} removed")
         miss = _subseq(bl, al)
         if miss is not None:
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
         old_set = {x.strip() for x in bl}
+        sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
+        added = set()
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag in ("insert", "replace"):
+                added.update(range(j1, j2))
+        cur_def = None
         for n, l in enumerate(al):
+            m = re.match(r"^\s*def (\w+)", l)
+            if m:
+                cur_def = m.group(1)
             s = l.strip()
-            if s in old_set:
+            if n not in added or s in old_set:
                 continue
-            if re.search(r"(?:unittest\.skip|pytest\.mark\.skip|self\.skipTest\b)", s) or \
-                    re.match(r"^(?:return\b|exit\s+0\b|if\s+False\s*:|#\s*assert)", s):
+            if re.search(r"(?:unittest\.skip|pytest\.mark\.skip|self\.skipTest\b)", s):
+                issues.append(f"line {n + 1}: skip added: {s}")
+            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\s+False\s*:", s)):
+                issues.append(f"line {n + 1}: disabled line added: {s}")
+            elif re.match(r"^(?:exit\s+0\b|#\s*assert)", s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
@@ -418,12 +431,18 @@ def main() -> int:
                         registry_bad.append(p)
                     elif fn.startswith("_"):
                         ok = False
-                        if fn == "_p15-challenges.json" and len(new_ids) == 1:
+                        if len(new_ids) == 1:
                             try:
                                 oldj = json.loads(gout(root, "show", f"{mb}:{p}"))
                                 newj = json.loads(gout(root, "show", f"{head}:{p}"))
-                                ok = all(newj.get(k) == v for k, v in oldj.items()) and \
-                                    set(newj) - set(oldj) <= {new_ids[0]} and new_ids[0] in newj
+                                if fn == "_p15-challenges.json":
+                                    oc, nc = oldj.get("challenges", {}), newj.get("challenges", {})
+                                    ok = all(newj.get(k) == v for k, v in oldj.items() if k != "challenges") and \
+                                        all(nc.get(k) == v for k, v in oc.items()) and \
+                                        set(nc) - set(oc) <= {new_ids[0]} and new_ids[0] in nc
+                                elif fn == "_p15-scope.json":
+                                    ok = all(newj.get(k) == v for k, v in oldj.items() if k != "cards") and \
+                                        newj.get("cards") == oldj.get("cards", 0) + 1
                             except (RuntimeError, ValueError):
                                 ok = False
                         if ok:

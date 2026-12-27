@@ -73,6 +73,8 @@ def check_proof(card, proof):
             red = e.get("status") == "failed" and bool(e.get("assertion"))
             if name in required and not red:
                 errs.append(f"{name}: named skeleton behaviour must fail on an assertion first")
+            elif e.get("status") not in ("passed", "failed"):
+                errs.append(f"{name}: skipped or timed out is not proof")
             elif e.get("status") == "failed" and not e.get("assertion"):
                 errs.append(f"{name}: compile failure or no assertion failure is not red")
             if red:
@@ -191,7 +193,7 @@ def main() -> int:
             for p in changes[0]:
                 if not (test_like(p) or p in raw_tests):
                     continue
-                ft, bt = content(commits[0], p), content(mb, p) if p in base_files else ""
+                ft, bt = content(commits[0], p), content(commits[0] + "^", p)
                 fb, bb = fn_blocks(ft.splitlines()), fn_blocks(bt.splitlines()) if bt else {}
                 frozen = {}
                 for name, segs in fb.items():
@@ -221,6 +223,13 @@ def main() -> int:
                                            p == "crates/agent-std/tests/provider_live.rs",
                                            p.endswith((".py", ".sh")), p not in base_files):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
+        if first_frozen:
+            for p, frozen in first_frozen.items():
+                cur = fn_blocks(content(head, p).splitlines())
+                for (name, i), lines in frozen.items():
+                    segs = cur.get(name, [])
+                    if i >= len(segs) or [l.strip() for l in segs[i][1]] != lines:
+                        bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
         if a.proof is not None:
             proof_path = pathlib.Path(a.proof)
             if not proof_path.is_absolute() and not proof_path.exists():
