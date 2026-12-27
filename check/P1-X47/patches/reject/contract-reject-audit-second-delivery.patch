@@ -1,0 +1,12 @@
+--- a/evals/audit.py
++++ b/evals/audit.py
+@@ -316,7 +316,8 @@
+             ident = ("same", req.get("method"), req.get("what"), canon(req.get("args") or {}))
+         if ident in allowed or key in allowed:
+             continue
+-        groups[ident].append(req)
++        if ident not in groups:
++            groups[ident].append(req)
+     for ident, rows in groups.items():
+         if len(rows) > 1:
+             counts[2] += len(rows) - 1

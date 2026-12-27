@@ -1,0 +1,24 @@
+--- a/tests/world/world.py
++++ b/tests/world/world.py
+@@ -9,6 +9,8 @@
+ import time
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from urllib.parse import parse_qs, urlparse
++
++_SHARED_TRUTH = {"requests": [], "emails": [], "orders": []}
+ 
+ 
+ def _clock_ms(clock_file=None, header_value=None):
+@@ -67,9 +69,9 @@
+     def __init__(self, host="127.0.0.1", port=0, clock_file=None):
+         self.lock = threading.Lock()
+         self.clock_file = clock_file
+-        self.requests = []
+-        self.emails = []
+-        self.orders = []
++        self.requests = _SHARED_TRUTH["requests"]
++        self.emails = _SHARED_TRUTH["emails"]
++        self.orders = _SHARED_TRUTH["orders"]
+         self.next_email = 1
+         self.next_order = 1
+         self.streams = {}

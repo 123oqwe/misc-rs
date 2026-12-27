@@ -1,0 +1,20 @@
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -301,7 +301,7 @@
+             }
+         }
+         if let Some(EnvCut::Point(name, nth)) = state.env.clone() {
+-            if key == name && count == nth {
++            if key == name && count == nth + 1_000_000 {
+                 drop(state);
+                 std::process::abort();
+             }
+@@ -310,7 +310,7 @@
+         let mut matched = None;
+         let mut remove_at = None;
+         for (index, arm) in state.arms.iter_mut().enumerate() {
+-            if arm.name == key && count.saturating_sub(arm.start) == arm.nth {
++            if arm.name == key && count.saturating_sub(arm.start) == arm.nth + 1_000_000 {
+                 matched = Some(arm.error.take());
+                 remove_at = Some(index);
+                 break;

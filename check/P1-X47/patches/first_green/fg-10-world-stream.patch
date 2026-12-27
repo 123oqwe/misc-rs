@@ -1,0 +1,11 @@
+--- a/tests/world/world.py
++++ b/tests/world/world.py
+@@ -421,7 +421,7 @@
+                     if pos is None or pos < 0 or pos > total:
+                         self._send(410, {"error": "gone"})
+                         return
+-                    end = min(total, pos + limit)
++                    end = total
+                     served_raw = stream.items[pos:end]
+                     tok = stream.token(end)
+                     stream.pulls.append({

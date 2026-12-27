@@ -1,0 +1,12 @@
+--- a/evals/audit.py
++++ b/evals/audit.py
+@@ -369,8 +369,7 @@
+                     looked = True
+                     break
+             if not looked:
+-                counts[7] += 1
+-                details[7].append("resend at %s after Unknown of call %s" % (req.get("at_ms"), cid))
++                pass
+ 
+     return counts, details
+ 

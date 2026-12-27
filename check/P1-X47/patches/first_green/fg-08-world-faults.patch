@@ -1,0 +1,18 @@
+--- a/tests/world/world.py
++++ b/tests/world/world.py
+@@ -208,14 +208,7 @@
+                 self._send(200, data)
+ 
+             def _next_fault(self, target):
+-                queue = world.faults.get(target) or []
+-                if not queue:
+-                    return None
+-                item = queue[0]
+-                item["times"] -= 1
+-                if item["times"] <= 0:
+-                    queue.pop(0)
+-                return item["fault"]
++                return None
+ 
+             def _order_key(self, body):
+                 key = body.get("biz_key")

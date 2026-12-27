@@ -1,0 +1,11 @@
+--- a/crates/agent-runtime/src/testkit/chaos.rs
++++ b/crates/agent-runtime/src/testkit/chaos.rs
+@@ -27,7 +27,7 @@
+     }
+ 
+     pub fn mix<T: Clone>(&self, items: &[T]) -> Vec<T> {
+-        let mut rng = Rng(self.seed ^ 0x9e37_79b9_7f4a_7c15);
++        let mut rng = Rng(0);
+         let mut pool: Vec<T> = items.to_vec();
+         for index in (1..pool.len()).rev() {
+             let swap = rng.below(index + 1);

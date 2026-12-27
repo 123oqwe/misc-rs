@@ -1,0 +1,11 @@
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -535,7 +535,7 @@
+                     .lock()
+                     .unwrap_or_else(|e| e.into_inner())
+                     .clone();
+-                f.map(|f| f($($arg),*))
++                { let _ = f; ::std::option::Option::None }
+             }
+         }
+     };

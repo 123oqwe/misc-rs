@@ -1,0 +1,13 @@
+--- a/evals/audit.py
++++ b/evals/audit.py
+@@ -33,6 +33,10 @@
+ }
+ DB_RULES = (4, 5, 6, 8, 9, 10, 11, 12)
+ CHECKED_WITHOUT_DB = (1, 2, 3, 7)
++
++
++def _probe_product_version():
++    return subprocess.run(["openagent", "--version"], capture_output=True)
+ 
+ 
+ def canon(value):

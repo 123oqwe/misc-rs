@@ -1,0 +1,11 @@
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -368,7 +368,7 @@
+     }
+ 
+     fn clock_path() -> Option<PathBuf> {
+-        std::env::var_os("OA_CLOCK").map(PathBuf::from)
++        None
+     }
+ 
+     fn read_u64(path: &PathBuf) -> Option<u64> {

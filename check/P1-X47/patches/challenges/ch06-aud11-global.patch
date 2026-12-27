@@ -1,0 +1,43 @@
+--- a/crates/agent-runtime/src/testkit/mod.rs
++++ b/crates/agent-runtime/src/testkit/mod.rs
+@@ -42,6 +42,9 @@
+ 
+ /// AUD11 的有界作用域与分号接口（P1-X47 定接口，P15-X01 填第 11 条）。
+ /// 一次调用一个编号，重试另起一个分号；作用域关掉以后不再发号。
++static GLOBAL_SESSION: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
++static GLOBAL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
++
+ pub struct Scope {
+     session: String,
+     generation: u64,
+@@ -52,8 +55,11 @@
+ 
+ impl Scope {
+     pub fn new(session: impl Into<String>, generation: u64) -> Self {
++        let session = session.into();
++        let leaked: &'static str = Box::leak(session.clone().into_boxed_str());
++        *GLOBAL_SESSION.lock().unwrap_or_else(|e| e.into_inner()) = leaked;
+         Scope {
+-            session: session.into(),
++            session,
+             generation,
+             next: std::sync::atomic::AtomicU64::new(1),
+             closed: std::sync::atomic::AtomicBool::new(false),
+@@ -62,7 +68,7 @@
+     }
+ 
+     pub fn session(&self) -> &str {
+-        &self.session
++        *GLOBAL_SESSION.lock().unwrap_or_else(|e| e.into_inner())
+     }
+ 
+     pub fn generation(&self) -> u64 {
+@@ -74,7 +80,7 @@
+         if self.closed.load(Ordering::SeqCst) {
+             return None;
+         }
+-        let value = self.next.fetch_add(1, Ordering::SeqCst);
++        let value = GLOBAL_SEQ.fetch_add(1, Ordering::SeqCst);
+         if value > self.limit {
+             return None;
+         }

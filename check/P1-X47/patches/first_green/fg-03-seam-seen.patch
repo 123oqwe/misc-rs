@@ -1,0 +1,11 @@
+--- a/crates/agent-runtime/src/seam.rs
++++ b/crates/agent-runtime/src/seam.rs
+@@ -180,7 +180,7 @@
+         let before = hits();
+         let stub_before = stub_serial();
+         let result = catch_unwind(AssertUnwindSafe(call));
+-        let after = hits();
++        let after = before;
+         let stub_after = stub_serial();
+         if stub_after != stub_before {
+             if let Some((family, number)) = last_stub() {

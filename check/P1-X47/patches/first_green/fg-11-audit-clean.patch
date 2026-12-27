@@ -1,0 +1,11 @@
+--- a/evals/audit.py
++++ b/evals/audit.py
+@@ -253,7 +253,7 @@
+         reason = entry["reason"]
+         kind, rest = _reason_kind(reason)
+         args = entry["args"]
+-        if kind is None:
++        if kind is None or kind == "rule":
+             counts[1] += 1
+             details[1].append("ToolStarted %s has no valid reason: %r" % (entry["call"], reason))
+             continue

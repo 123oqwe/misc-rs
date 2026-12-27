@@ -1,0 +1,11 @@
+--- a/tests/world/world.py
++++ b/tests/world/world.py
+@@ -252,7 +252,7 @@
+                     world.next_order += 1
+                     world.requests.append(record)
+                     return None, None, "hang"
+-                if world.idempotent_orders and key is not None and key in world.order_by_key:
++                if False:
+                     record["did"] = False
+                     world.requests.append(record)
+                     return 200, None, ("raw", world.order_by_key[key])

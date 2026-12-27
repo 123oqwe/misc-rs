@@ -1,0 +1,11 @@
+--- a/tests/world/world.py
++++ b/tests/world/world.py
+@@ -237,7 +237,7 @@
+                     record["key"] = key
+                 if fault:
+                     record["fault"] = fault
+-                if fault == "answered_did_nothing":
++                if fault == "never":
+                     record["did"] = False
+                     world.requests.append(record)
+                     return 200, {"id": "o-fake"}, None
