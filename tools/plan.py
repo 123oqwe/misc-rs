@@ -292,7 +292,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
             elif k not in P15_MUST and k not in P15_MAY:
                 errors.append(f"{name}: unknown field {k}")
         if isinstance(i, str):
-            if i.startswith("P15-") and not re.fullmatch(rf"P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?", i):
+            if not re.fullmatch(r"P1-X\d\d", i) and not re.fullmatch(rf"P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?", i):
                 errors.append(f"{name}: bad id {i}")
             if i in all_cards:
                 errors.append(f"{name}: duplicate id {i}")
@@ -985,8 +985,9 @@ def rename_errors(root, base, head):
     b0 = load_batch0(root)
     card = b0.get("P1-X44") or {}
     pairs = ((card.get("how") or {}).get("rename_pairs") if isinstance(card.get("how"), dict) else None) or []
-    if len(pairs) != 75:
-        return ["rename_pairs: expected 75 pairs"]
+    if not (isinstance(pairs, list) and len(pairs) == 75 and all(
+            isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p) for p in pairs)):
+        return ["rename_pairs: expected 75 [old, new] string pairs"]
     if len({a for a, _ in pairs}) != 75 or len({b for _, b in pairs}) != 75:
         return ["rename_pairs: duplicate source or target path"]
     expected = {a: b for a, b in pairs}
@@ -1710,6 +1711,8 @@ def cmd_check(P, a):
         if getattr(a, "scope", False):
             errors += scope_errors(P.root, P, cards)
         challenges_p = P.root / "docs" / "tasks" / "_p15-challenges.json"
+        if getattr(a, "scope", False) and cards and len(cards) > 100 and not challenges_p.is_file():
+            errors.append("_p15-challenges.json: missing challenge manifest")
         if challenges_p.is_file():
             challenges = {}
             try:
@@ -1775,6 +1778,21 @@ def cmd_next(P, a):
         cards = dict(P.p15_all)
         deps = P.p15_deps or p15_deps(cards)
         selected, lines, _ = next_ready(cards, deps, merged, running, lanes=a.lanes, behind=P.p15_behind or p15_behind(cards, deps))
+        legacy = []
+        for i, c in P.cards.items():
+            if i in cards or i in merged or i in running or not set(P.deps.get(i, [])) <= merged:
+                continue
+            if any(j in P.cards and _conflict(c, P.cards[j]) for j in running):
+                continue
+            if any(k in cards and _conflict(c, cards[k]) for k in selected):
+                continue
+            legacy.append(i)
+        legacy.sort(key=P.prio)
+        room = max(0, a.lanes - len(running) - len(selected))
+        legacy = legacy[:room]
+        if not a.json:
+            lines = lines + legacy
+        selected = selected + legacy
         if a.json:
             sys.stdout.write(json.dumps(selected) + "\n")
         else:
