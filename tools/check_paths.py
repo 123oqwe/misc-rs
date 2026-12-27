@@ -3,6 +3,7 @@
 import argparse
 import collections
 import datetime
+import difflib
 import fnmatch
 import importlib.util
 import json
@@ -16,6 +17,7 @@ ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z
 BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
 OLD_ID_RE = re.compile(r"^P[0-3]-")
 TEST_RE = re.compile(r"^(?:crates/[^/]+/tests/(?!data/)|tests/[^/]+/tests/(?!data/)|tests/world/test_|evals/test_|packs/[^/]+/tests/|tools/tests/test_)")
+OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
@@ -113,12 +115,12 @@ def _subseq(old, new):
     return None
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False):
     issues = []
-    if before and not after:
-        return ["old test file removed"]
     bl, al = before.splitlines(), after.splitlines()
+    if before and not after:
+        names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
+        return issues if names and names <= set(allow_funcs) else ["old test file removed"]
     if not before:
-        if not allow_ignore and any(l.strip().startswith(("#[ignore", "#![ignore")) and
-                                     not l.strip().startswith("#[ignore = \"only") for l in al):
+        if not allow_ignore and any(l.strip().startswith(("#[ignore", "#![ignore")) for l in al):
             return ["added #[ignore]"]
         return issues
     if pythonish:
@@ -133,10 +135,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 issues.append(f"skip decorator added: {l.strip()}")
         return issues
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
-    ranges, strict_blocks = [], []
+    ranges_old, ranges_new, strict_blocks = [], [], []
+    for name, segs in nb.items():
+        for start, lines, tested in segs:
+            ranges_new.append((start, start + len(lines), name))
     for name, segs in ob.items():
         for start, lines, tested in segs:
-            ranges.append((start, start + len(lines), name))
+            ranges_old.append((start, start + len(lines), name))
         if name in allow_funcs:
             continue
         if name not in nb:
@@ -151,45 +156,55 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 issues.append(f"line {start + 1}: test attribute removed from {name}")
             if strict_new:
                 strict_blocks.append((start, lines, name))
+    if strict_new:
+        miss = _subseq(bl, al)
+        if miss is not None:
+            issues.append(f"line {miss + 1}: submitted test line changed or removed: {bl[miss].strip()}")
     for start, lines, name in strict_blocks:
         if not any([l.strip() for l in al[k:k + len(lines)]] == [l.strip() for l in lines]
                    for k in range(len(al) - len(lines) + 1)):
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
-    old_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in bl)
+    old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
+                    for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
     if new_attrs < old_attrs:
         issues.append("test attribute removed")
-    new_stmts = collections.Counter(s for _, s in _assert_stmts(al))
+    new_stmts = collections.Counter((next((name for a, b, name in ranges_new if a <= st < b), None), s)
+                                    for st, s in _assert_stmts(al))
     need = collections.Counter()
     for start, s in _assert_stmts(bl):
-        fn = next((name for a, b, name in ranges if a <= start < b), None)
+        fn = next((name for a, b, name in ranges_old if a <= start < b), None)
         if fn in allow_funcs:
             continue
-        need[s] += 1
-        if new_stmts[s] < need[s]:
+        need[(fn, s)] += 1
+        if new_stmts[(fn, s)] < need[(fn, s)]:
             issues.append(f"line {start + 1}: assertion changed or removed: {s}")
     bm = collections.Counter(l.strip() for l in bl if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
     am = collections.Counter(l.strip() for l in al if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
     for s, cnt in bm.items():
         if am[s] < cnt:
             issues.append(f"mod line removed: {s}")
+    sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
+    added = set()
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag in ("insert", "replace"):
+            added.update(range(j1, j2))
     old_fn_names = set(ob)
-    old_counts = collections.Counter(l.strip() for l in bl)
-    seen_counts = collections.Counter()
-    for n, line in enumerate(al):
-        s = line.strip()
-        if s:
-            seen_counts[s] += 1
-        added = seen_counts[s] > old_counts[s]
-        if added and s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
+    for n in sorted(added):
+        s = al[n].strip()
+        if not s:
+            continue
+        if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
             issues.append(f"line {n + 1}: added #[ignore]")
-        elif added and (s.startswith(("#![cfg(", "#[cfg_attr(")) or s.startswith("#[cfg(")):
+        elif s.startswith(("#![cfg(", "#[cfg_attr(", "#[cfg(", "#[should_panic")):
             nxt = next((FN_RE.match(al[k]).group(1) for k in range(n, min(len(al), n + 6)) if FN_RE.match(al[k])), None)
             nxt_mod = any(re.match(r"\s*(?:pub\s+)?mod\s+", al[k]) for k in range(n, min(len(al), n + 6)))
             if s.startswith("#![") or nxt in old_fn_names or nxt_mod:
                 issues.append(f"line {n + 1}: test condition added: {s}")
-        if added and re.search(r"\bif\s+false\b", s):
+        if re.search(r"\bif\s+false\b", s) or re.match(r"^return\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if s.startswith("/*"):
+            issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]

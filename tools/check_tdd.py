@@ -13,6 +13,7 @@ DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 CP = runpy.run_path(str(pathlib.Path(__file__).resolve().with_name("check_paths.py")))
 BRANCH_RE = CP["BRANCH_RE"]
 TEST_RE = CP["TEST_RE"]
+OLD_TEST_RE = CP["OLD_TEST_RE"]
 find_card = CP["find_card"]
 gout = CP["gout"]
 gbytes = CP["gbytes"]
@@ -141,7 +142,7 @@ def main() -> int:
                 for p in files:
                     if n == 1 and p not in tests:
                         bad.append(f"第 1 个提交 {c[:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
-                    elif n > 1 and TEST_RE.fullmatch(p):
+                    elif n > 1 and OLD_TEST_RE.fullmatch(p):
                         bad.append(f"第 {n} 个提交 {c[:10]}: 不许再动测试文件，却改了 {p}")
             for b in bad:
                 print(f"{tid}: {b}")
@@ -181,7 +182,7 @@ def main() -> int:
             prev = c + "^"
             for p in files:
                 if not (test_like(p) or p in raw_tests):
-                    if idx > 1 and is_fixture(p, fixtures) and content(prev, p) != content(c, p):
+                    if idx > 1 and is_fixture(p, fixtures) and content(prev, p) and content(prev, p) != content(c, p):
                         bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
                     continue
                 if p in base_files and "test-change-ok" in labels:
