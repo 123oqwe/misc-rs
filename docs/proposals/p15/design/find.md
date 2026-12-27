@@ -69,7 +69,7 @@ pub struct All { pub list: Vec<Arc<dyn FindSource>>, pub notes: Vec<String> /* �
 pub fn all(core: &Core, here: Option<&Path> /* 在哪个项目里 */) -> All;                            // 现在有哪几路，全仓库只在这里列：Doors.sources，加 folder、outside、web 各自给的
 pub fn names(app: &App, want: &SessionWant) -> Vec<(String, bool /* 要点名 */)>;                   // find::line 用：只看配置和标签，不开库
 pub fn replaced(core: &Core, name: &str) -> Option<Arc<dyn FindSource>>;                            // K-4；P15-K11 以前都答 None
-pub fn ver(path: &Path) -> Option<String>;                                                           // 文件的版本：大小加修改时间，没有这个文件是 None；收的时候、给出去以前都用它
+pub fn ver(path: &Path) -> Option<String>;                                                           // 文件的版本：大小、修改时间、文件编号、ctime（照 act.md P-77，Windows 没有后两样），没有这个文件是 None；收的时候、给出去以前都用它
 ```
 
 - K-2 `index = true` 的只交段落，由我们建索引（第 4 节）；`false` 的自己搜，我们只看它给的次序。没实现的方法答 `Unsupported`，当它没有这样本事，不算坏；打开的时候写 `this source cannot open items`。`links` 是从打开的那一条往外走一步：模型顺着再 `open` 就是多跳，不另造图检索。理由：二期的代码索引（按函数交段落）、三期的关系图（`links` 多）都是“多一路”，不是“换一套”；批 2A 就有两路真的（`folder`、`files`），后面再加五路，够 ADR-0012 “有第二个真实实现才加表”的门槛。
@@ -285,7 +285,7 @@ pub fn with_meaning(words: &[u32], q: &Vec8, items: &[(u32, Option<Vec8>)], floo
 - K-17 **太不像的不给**：只在按意思的名单里、余弦又低于 `floor` 的扔掉；另有一样对上的（按字或精确）不看线。没人搜、自己带进去的记忆（对话里的、材料包里的）要过更高的 `floor_auto`；记忆那几处各拿哪条，写死在 `memory.md` N-37。两条线由题集里“没有答案”的 20 题定：`find_eval.py --floors` 取让误报不超过 10%、5% 的最小值，写进 `floors.toml`，不手填；第一次量以前先放 0.35 和 0.45。你自己接的向量服务不在表里，就没有线：只靠意思找到的照给，加注 `by meaning only`，不用来自动带。一条都没有就说没有，不拿最像的凑。理由：按意思找永远有“最像的”，不划线，模型就会拿不相干的当答案。
 - K-18 **拼回和封顶**：同一份文档里 `ord` 挨着、同一个 `at` 的命中拼成一条，最多 3 段（从名次最好的那段往两边接，先接名次好的那边），名次取最好的那段；一份文档最多 3 条，一路最多 5 条（`in` 里只点了一路的不限这个）；默认 8 条，`limit` 最多 20，下一页用 `skip`。整个结果不超过 8 KB，超了先把每条缩到命中那句前后各一句，再从末尾去掉。理由：不让一份长手册占满；结果太长，模型反而看漏。
 - K-19 **给出去以前每条现查**，不信索引里记的旧值；查掉一条就往下补一条：
-  1. 还在不在：文件没了、交付物没了的不给。变没变：大小或时间变了的标 `source changed`。
+  1. 还在不在：文件没了、交付物没了的不给。变没变：`find::ver` 和收的时候不一样的标 `source changed`。
   2. 收回没有（`grants::withdrawn`，答 `Err` 的一律不给字）、这个对话说过别再用没有（`base.md` B-317，第 4 批）、在不在 `hide` 里、项目对不对。
   3. 取对应版本的完整标记，和当前来源、命中及引用携带的标记用 `labels::join` 合并。标记缺失、损坏或版本不符先扣下重建。搜到、自动注入、按引用 `open` 都保留 `credential`。级别：文件拿路径现问 `labels::level_of`（`act.md` P-54），和这一路自己的 `level` 取高的；记忆、旧对话用自己带的；连接的用连接文件的 `level`。再过 `labels::fits`（P-63），过不了的不给字，只报 `Not shown: 1 match above what this model may see (normal).`（卡在别人的 `max_data` 上的，`this model` 换成 `this person`）
   4. 回复带着 `label`（全部命中合起来，`outside = true` 的带 `external`），`labels` 扩展在结果落盘以前照它记上（`act.md` P-53、P-55）：标记先到，内容后到，断在中间最多多标一次。
@@ -469,7 +469,7 @@ open = { path = "/conversations.replies", query = { channel = "{{args.id.channel
   - 占位符写在单引号里的（网盘的搜法），问句里的 `'`、`\` 前面先加 `\`：不加，问一句 `what's due` 就成了坏语法，整路没了。
   - 网盘里只有 Google 自己的文档导得出文字；打开别的（PDF、图片）回对方的原话，要用 `google__drive_download` 存下来再读。
   - `open` 写 `url` 的，只拿那个网址的路径和查询，主机还是 `base` 的（和 `connect.md` C-225 翻页一个道理）：结果里写着别的地方，登录也带不过去。`open` 写了 `items` 的是一串，逐条取 `text`，照 `time` 从早到晚接起来。Slack 用 `conversations.replies` 打开：那条是线程开头的，给整串；不是的，给它自己。频道的记录（`conversations.history`）里没有线程里的话，拿它打开，搜到的那条反而不在里头；要看频道里前后说了什么，叫 `slack__history`。
-  - 对方不让这把钥匙搜的，原话写进 `Not searched`，`[cannot] read` 有话的接在后面。Slack 的搜索只认你本人的令牌，机器人的回 `not_allowed_token_type`。要搜消息，拿自己的令牌另写一份连接：`use = "connectors/slack"`、`[auth] key = { secret = "slack-me" }`、`[account] bot = false`；密钥名不换，用的还是机器人那把；`bot` 不改，你自己说的话会算成它说的（`connect.md` C-235）。
+  - 对方不让这把钥匙搜的，原话写进 `Not searched`，`[cannot] read` 有话的接在后面。Slack 的搜索只认你本人的令牌，机器人的回 `not_allowed_token_type`。要搜消息，拿自己的令牌另写一份连接：`use = "connectors/slack"`、`[auth] key = { secret = "slack-me" }`、`[account] bot = false`。后两样都要改：密钥名照抄原来那份，用的还是机器人那把，照样搜不了；`bot` 照抄，你自己说的话会算成它说的（`connect.md` C-235）。
   - 三家的写法 2026-12-24 对着官方文档核过：网盘的 `fullText contains` 和 `\'`、`\\` 两种转义（https://developers.google.com/workspace/drive/api/guides/search-files ）、GitHub 的 `/search/issues`（https://docs.github.com/en/rest/search/search ）、Slack 的 `search.messages` 和 `conversations.replies`（https://docs.slack.dev/reference/methods/search.messages ）。两件要知道：① Slack 把 `search.messages` 标成旧接口，推荐 `assistant.search.context`；先用旧的，因为它只要一个 `search:read`，新的只给带 AI 功能的应用用，六样权限分开勾。哪天旧的停了，只改 `slack.toml` 这一段。② GitHub App 代你拿的令牌（`ghu_` 开头）不许议题和 PR 一起搜，回 422。我们用的是 `gh` 的登录，不归它管；自己换成那种令牌的，在 `q` 里加 `is:issue`，对方的原话照样写进 `Not searched`。
   - 理由：问句本身也会泄露；每次都悄悄问遍连着的服务，又慢又不该。整个同步进本机留给三期：连接的 `[stream.*]` 就是一路 `index = true` 的来源。
 

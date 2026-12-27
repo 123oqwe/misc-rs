@@ -116,7 +116,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 ### 1.2 次序和结论 {#verify-1-2}
 
 - V-4 按层从便宜到贵。前三层（格式、事实、证据）全跑完，一次把毛病列全；同层最多 4 个一起跑；要跑命令的排在前三层其余的之后、模型层之前，一次一个，免得它生成的文件算到执行者头上。结果按 `checks` 写的次序返回，`auto` 换出来的放在它的位置。
-- V-5 前三层有一条**必需的** `fail`，后两层不跑，记 `unknown`，写 `not run: tests already failed`；没过的有好几条，取次序最靠前的。未跑的 `unknown` 不带强停原因，和普通失败合在一起可返工。即使发现强停也要跑完 V-4 其余必跑项，保留所有结果，先按 F-41 强停。
+- V-5 前三层有一条**必需的** `fail`，后两层不跑，记 `unknown`，写 `not run: <没过那条的 id> already failed`，例 `not run: tests already failed`；没过的必需项有好几条，取 `checks` 里写在最前面的。未跑的 `unknown` 不带强停原因，和普通失败合在一起可返工。即使发现强停也要跑完 V-4 其余必跑项，保留所有结果，先按 F-41 强停。
 - V-6 一条条件只由一个裁判定。程序判过的，由 `check` 放进 `Subject.so_far` 交给后两层，复核材料里写明 `Already checked by programs`，不再让模型判；模型说过，盖不掉程序的 `fail`。
 - V-7 三种结论怎么选，全部验收器一个规矩：执行者**改得了**的是 `fail`，`note` 写出路；执行者改不了的（没装程序、没权限看、对方服务不通）才是 `unknown`。理由：必需项 `unknown` 会停下来问你，不能随便用。
 - V-78 **同一个缺的只问你一次**。因为没装程序、没开包、没登录、断网而 `unknown` 的，`evidence` 里带一条 `Lack`，`at` 写缺什么：`program:soffice`、`pack:docs`、`conn:gmail`、`net`。一步停下来全是因为这种 `unknown` 时，`ask_body` 交出 `lack`（几样就排好序，用逗号连），待办的键是 `lack:<任务>:<缺什么>`：别的步骤缺同一样，并进这一条，答一次都算。它多一个选项 `note_only`：`Deliver it and say what was not checked; do not ask about this again in this task`。选了它，到这个任务结束为止（连同子任务），再缺这一样只标明、不停：`load` 从 `approve::waived` 取名单，这几条返回 `required = false`。理由：没装文档包时，十份报告会问你十次。 强停的 `ask_body` 列明全部判据、原因和遮密证据引用，`lack=None`，选项见 L-109。
@@ -267,8 +267,8 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 
 - V-28 取数：表格单元格全取；正文只取带小数、带单位、或大于 100 的。日期、版本号、编号、脚注里的不取。认千分位和 `k M B 万 亿 %`。`from = ["cited"]`：只取带 `[^s-…]` 的那几句里的数，来源就是那几句各自引的网页当时存下的正文（V-31），不和别的页比。理由：调研的数都抄自网页；没带引用的数归 `sources_open` 管，这里查会把算出来的数当成编的。
 - V-29 每个数依次：
-  1. 产物和来源都是表或 JSON，行名、列名都对得上 → 直接比。差不超过显示精度的半格算一样；不一样、币种不同是 `fail`。
-  2. 来源里有同样的数 → 过；两边都写了币种的，币种也要一样才算同样的数。
+  1. 产物和来源都是表或 JSON，行名、列名都对得上 → 直接比。差不超过显示精度的半格算一样；不一样，或两边都写了而币种、计量单位不同，是 `fail`。
+  2. 来源里有同样的数 → 过；两边都写了币种的，币种也要一样才算同样的数；两边都写了计量单位的也一样（温度、长度、重量、时间、数据量，认一张小表，`°C`、`℃`、`摄氏度` 算同一个）。
   3. 参数 `calc` 或产物旁边写了式子（`11% = (39-35)/35`）→ 代码算一遍再比。这里是 11.4%，写 11% 对，写 12% 差出半格，错。
   4. 剩下的一次问小模型是怎么算出来的。**模型只写式子，数由代码算**；式子里的数必须真在来源里。
   5. 还说不清 → `fail`：`"12%" is not in the sources; show how you got it, or remove it`。
@@ -286,7 +286,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 ### 4.5 代码 {#verify-4-5}
 
 - V-35 `tests` 没写 `run`，用这一步的会话（`own`）里**最后一次**跑过的测试命令（`tests_pass::is_test_cmd(cmd) -> bool`，只有这一份，`pick.rs` 也问它；开头是 `cargo test`、`cargo nextest`、`npm test`、`npm run test`、`pnpm test`、`yarn test`、`bun test`、`bun run test`、`pytest`、`python -m pytest`、`python -m unittest`、`go test`、`jest`、`npx jest`、`vitest`、`npx vitest`、`make test`，按整词比，`python3` 同 `python`）；外部执行器做的从它自报的里找（V-91），不拿来作证，一律重跑。那次退出 0、之后文件没再变（`save::diff`：从不晚于那次调用结束的最近一个存档点到现在，是空的）→ 用日志作证，不重跑；变过、或者答 `None` → 重跑，时限取上次用时的 3 倍，在 1 到 10 分钟之间。**改之前就不过的不算它的**：日志里改之前同一条命令也失败过，或在存档点的副本里也失败，记不必需的 `unknown`：`already failing before the change`。记 `pass` 就成了没验装作过了。
-- V-36 重跑用新进程、新的 `Env`，不继承执行者会话里改过的目录和变量，`EnvWant.keep` 清空、家目录从空的开始（`base.md` B-256）。隔离和网络照这个任务的档，不额外收紧，不然会冤枉失败；隔离牢不牢，另外验（V-79）。验收的命令不经过会话的批准，所以会改外面的不跑，没有隔离的机器上还没点过头的也不跑（`act.md` P-154），都记 `unknown`：`blocked: run "git push" as a check | rule: verify.command | to allow: make it a step in the flow`。会不会改外面只由 `touches_outside`（`command.rs`）判：`actions::command_class` 归到 `outward`、`final` 两级的，和 `actions::self_approval` 认出来的（`openagent approve` 这类替你点头的），回这整句话，别的回 `None`。`command`、`tests` 和流程发布前的检查（W-75）都调它。理由：写两份迟早对不上，发布时说行、跑起来又拦。
+- V-36 重跑用新进程、新的 `Env`，不继承执行者会话里改过的目录和变量，`EnvWant.keep` 清空、家目录从空的开始（`base.md` B-256）。隔离和网络照这个任务的档，不额外收紧，不然会冤枉失败；隔离牢不牢，另外验（V-79）。验收的命令不经过会话的批准，所以会改外面的不跑，没有隔离的机器上还没点过头的也不跑（`Act::by_itself` 判，`act.md` P-154），都记 `unknown`：前一种写 `blocked: run "git push" as a check | rule: verify.command | to allow: make it a step in the flow`，后一种写 P-154 那句。这是两道门：没有隔离能不能跑，看环境、权限档和授权；会不会改外面，只看命令的字，只由 `touches_outside`（`command.rs`）判：`actions::command_class` 归到 `outward`、`final` 两级的，和 `actions::self_approval` 认出来的（`openagent approve` 这类替你点头的），回这整句话，别的回 `None`。`command`、`tests` 和流程发布前的检查（W-75）都调它。理由：写两份迟早对不上，发布时说行、跑起来又拦。
 - V-37 `failing = "<命令>"`（原来失败的那条）：现在要过；改之前要真失败过，不然是 `fail`：`<命令> did not fail before the change`。先在日志里找改文件之前的那次真失败；没有，就开一个副本跑一次：`workspace::open`，`OpenReq.at = since`，跑以前先把这一步新加、改过的测试文件（认法见 V-38，链接不算）从现在的目录抄进副本：测试常常是这一步才写的，旧代码里没有它，“找不到文件”也会退出非 0。两处都照下表判“真失败”，先去掉颜色码：
 
 | 程序（看命令里的词） | 有几条没过 | 一条都没跑到 |
