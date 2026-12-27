@@ -1510,5 +1510,19 @@ class P15PlanChecks(unittest.TestCase):
         self.assertIn("name: test ${{ matrix.os }}", ci)
 
 
+    def test_fixture_directory_owns_the_files_inside(self):
+        card = mkcard("P15-E01", fixtures=["tests/data/skills100/"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-box.json": [card]}, extras={"tests/data/skills100/a/SKILL.md": "x"})
+            (root / "docs/tasks/frozen.json").write_text(json.dumps({"frozen": [{"glob": "docs/**", "by": "P0-G05"}]}))
+            self.check_ok(root)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-box.json": [mkcard("P15-E01")]}, extras={"tests/data/skills100/a/SKILL.md": "x"})
+            (root / "docs/tasks/frozen.json").write_text(json.dumps({"frozen": [{"glob": "docs/**", "by": "P0-G05"}]}))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tests/data/skills100/a/SKILL.md", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
