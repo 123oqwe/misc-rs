@@ -113,7 +113,7 @@ P15_HITS = {
     "docs/proposals/p15/adr/0033-packs-hooks-remote.md": "fc114a76a178e6491fbd493fedc3a9fe2791007e3b30df3c884a019fda897711",
     "docs/proposals/p15/adr/0036-memory-projects-forgetting.md": "886e9211a89ddfcf8af36d87a0713d84f2758dd7446eb881324cbb61c8ecdf60",
     "docs/proposals/p15/design/00-contract.md": "6771eebe60f07b07d47622427fc28ec6abddb1af6c96b7402db4bda0502e4c03",
-    "docs/proposals/p15/design/act.md": "b2d3e4c6ef05497564302f8f239d60a0df5a9e52e9da974b5b7b402b924a4d12",
+    "docs/proposals/p15/design/act.md": "4e6701bc629b80dc9c21846d8a251b5bd913b55b95d92aa7bac7e4a2dcee2937",
     "docs/proposals/p15/design/auto.md": "86e787f30b1a410dc047c3b87522521997488ac5d58f98c4c0c30e30d4bdc3ad",
     "docs/proposals/p15/design/base.md": "bcf86d7b65bd202cdb09835f2cf876a94ef96d5854ddf6ff3c71131b4c690eb3",
     "docs/proposals/p15/design/box.md": "3bff0e33fab7e764016323e7a4c8668e2908aa04c7ad5c446491b82a05476bc9",

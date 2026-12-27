@@ -201,7 +201,7 @@ def _freeze(cards, outer, partial):
             raise ValueError('外环判据或提供者偏离独立复核表')
     rows = {i:{k:c.get(k) for k in ('cases','contract','how','after','by','stage','os','tests','red_cmd','green_cmd')}
             for i,c in cards.items()}
-    if _fingerprint(rows) != ('8d5a91c5ba2bc9df72a19b4de1344c8b731cefa99ba25645d95a9ff859473d1f' if partial else 'c3198362df36c3e5445d53f4cfe328b25990174623755356a7f6d06b347023c9'):
+    if _fingerprint(rows) != ('8d5a91c5ba2bc9df72a19b4de1344c8b731cefa99ba25645d95a9ff859473d1f' if partial else '9a0b9776a7ccb37d91a2b30d3dc36a77e23deb30004869b553e58f1137152597'):
         raise ValueError('测试契约或步骤已改变，需独立重审')
 
 

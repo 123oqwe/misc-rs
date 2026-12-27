@@ -518,7 +518,7 @@ pub fn commands::table(layers: &[LayerDir], warnings: &mut Vec<String>) -> Table
   - `env` 写了好几个、又写了上限的：限不住其中哪一样的环境，挑的时候当不能用，缺什么写 `it cannot limit <那几样> here: <LimitCaps.missing 的 what>`；一个都限不住，照旧挑第一个，由工厂报（`box.md` E-92）。理由：你列了容器，就是愿意换过去。只写了一个的不替你换。
   - 单个步骤写不了，写了报 `image, image_setup, bins, setup, memory, cpus, pids and disk go in [defaults] or in a role file, not on a step`：给那一步派一个带这些的角色就行，编译的那步给 8 GB、跑别人代码的那步给 1 GB 就是两个角色。理由：断网的会话，`setup` 也能到包仓库（`box.md` E-143），`image_setup` 联着网建，所以只收你写过、看过的文件里的，临时拼的图带不进来。会话替你提交、发布的流程带着 `setup`、`image_setup`，而它自己断着网，照 `team.md` A-29 当成“更宽”，变一条待办。
 - B-81 命令文件照 `14-phase2.md#commands`：可信层都读；不可信的项目只能加新名字，重名的忽略并列出来。`config.toml`、角色、权限档、钩子、连接，不可信的项目一律不读。
-- B-82 名字查找顺序：内置 < 包 < 全局 < 可信项目；别人的包里和内置同名的不读（B-299），只有官方包盖得过内置。项目那一层的 `prompts/`、`commands/`、`flows/` 里，解开链接以后不在项目里的文件不读，各警告一条 `<路径> ignored: it links outside the project`（技能一期就这样），在的用 `open_held`（`box.md` E-9）打开；从 `snapshots/` 读回来的副本不看这条（B-69）。理由：这几处隔离里的命令写得到（`box.md` E-162），放一个指到私钥的链接，下次开对话就当提示词发出去了。包排在你自己的文件**下面**，和二期规格相反：装个包不该悄悄盖掉你写的。角色还多一条：项目里的只能加新名字（`team.md` A-91）。
+- B-82 名字查找顺序：内置 < 包 < 全局 < 可信项目；别人的包里和内置同名的不读（B-299），只有官方包盖得过内置。项目那一层的 `prompts/`、`commands/`、`flows/` 里，解开链接以后不在项目里的文件不读，各警告一条 `<路径> ignored: it links outside the project`（和项目的真实路径比，不是和这个文件夹比：文件夹自己可能就是链接），在的用 `open_held`（`box.md` E-9）打开，打开的不是它也不读、同一句警告；从 `snapshots/` 读回来的副本不看这条（B-69）。理由：这几处隔离里的命令写得到（`box.md` E-162），放一个指到私钥的链接，下次开对话就当提示词发出去了。包排在你自己的文件**下面**，和二期规格相反：装个包不该悄悄盖掉你写的。角色还多一条：项目里的只能加新名字（`team.md` A-91）。
 
 ### 7.3 改配置 {#base-7-3}
 

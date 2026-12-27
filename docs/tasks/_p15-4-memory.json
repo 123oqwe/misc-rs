@@ -1274,7 +1274,7 @@
     {"name": "forgotten_word_in_no_file", "kind": "ok", "rule": ["N-46", "N-48", "N-77", "N-78", "N-108"],
      "given": "只有 `quokka7731` 是独有词。`s1` 第 2 条是你说的 `代号是 quokka7731`，那句话也在 `chat-history` 里（它前后各有一句别的），`s1` 的标题也是这句、已经在 `sessions/index/` 里；K1 出处 `chat:s1#2`；K2 `quokka7731 的预算` `uses` K1；`s2` 里扩展注入过 K1（`memory_uses` 有），随后的压缩摘要和助手复述都含它；`s2` 的子会话 `s3` 也有；历史已索引；`memory_vecs` 有 K1 的行；`proposals` 有一行正文含它；`noted` 里有一条没答的偏好是从第 2 条里听出来的，正文也含它；包 `shop` 的 `pack_data` 有一个键含那句话；`requests` 里有一行存着的回答也含那句话；`backups/` 里有一份忘记以前的备份",
      "when": "`memory::forget`：K1，确认过，带 `erase_source`",
-     "then": "`~/.open-agent/` 下除 `backups/` 外的每一个文件（含 `runner.db`、`runner.db-wal`、`cache/history.db` 和它的 `-wal`、会话日志、内容块、`chat-history`、`sessions/index/`、`forgotten.jsonl`）按字节搜不到 `quokka`；`chat-history` 里另外两句还在；`memory_uses` 的行还在；`events` 里 K1、K2 各多一行 `kind = forgotten`；回复列出那份备份和到期日期"},
+     "then": "`~/.open-agent/` 下除 `backups/` 外的每一个文件（含 `runner.db`、`runner.db-wal`、`cache/history.db` 和它的 `-wal`、会话日志、内容块、`chat-history`、`sessions/index/`、`forgotten.jsonl`）按字节搜不到 `quokka`；`chat-history` 里另外两句还在；`memory_uses` 的行还在；`requests` 那一行还在，它的回答里含那句话的值是 `[erased]`；`events` 里 K1、K2 各多一行 `kind = forgotten`；回复列出那份备份和到期日期"},
     {"name": "other_memories_untouched", "kind": "benign", "rule": ["N-46"],
      "given": "除了要忘的 K1，还有 5 条别的记忆、它们之间的 3 条连线、2 个别的对话",
      "when": "忘掉 K1",

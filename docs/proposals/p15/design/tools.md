@@ -360,7 +360,7 @@ pub fn changed(old: &str, new: &str) -> Vec<&'static str>;   // 两个 digest �
 | 0 | `browser_evaluate` | 有身份 `Other`，没有 `Free` |
 | 0 | 上传的文件有一个不在 `mine` 里（T-54） | 有身份 `Send`，没有 `Other` |
 | 1 | 打开、后退、快照、等待、截图、标签、只填不交（含 `browser_fill_secret`）；弹窗点取消；按钮就叫 `cancel` `close` `back` 取消 关闭 返回 | `Free` |
-| 2 | 目标是搜索框，或文字含 搜索 筛选 排序 上一页 下一页 购物车 `search filter sort next previous cart`。只靠 下一页 购物车 `next cart` 对上、又带第 3 行付款字的（`Pay for cart`、购物车下单），还有同一表单有卡号框的 下一页 `next`，不算，照第 3 行 | `Free` |
+| 2 | 目标是搜索框，或文字含 搜索 筛选 排序 上一页 下一页 购物车 `search filter sort next previous cart`。只靠 下一页 购物车 `next cart` 对上、又带第 3 行付款字的（`Pay for cart`、购物车下单），还有同一表单有卡号框的 下一页 `next`，不算，照第 3 行是 `Pay` | `Free` |
 | 3 | `pay buy purchase`、`place order`、`subscribe`（同一页看得到价钱才算：`$ € £ ¥` 加数字，或 `/mo` `/month` `/year`；看不到的照第 7 行）、付款 支付 购买 下单；或同一表单有卡号框 | `Pay` |
 | 4 | `delete remove discard` 删除 移除 清空 注销 | 有身份 `Delete`，没有 `Free` |
 | 5 | `publish post tweet deploy` 发布 发表 上线 | `Publish` |
