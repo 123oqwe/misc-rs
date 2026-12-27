@@ -1,34 +1,627 @@
 #!/usr/bin/env python3
-"""从 check/<卡号> 固定提交取独立复核材料并核验（归 P1-X45）。"""
+"""从 check/<卡号> 固定提交取独立复核材料并核验（归 P1-X45）。
+
+check 分支的根目录放一份 check.json:
+    {"card": "...", "base": "...", "head": "...",
+     "patches": [{"id": "...", "file": "crates/...", "line": 10,
+                  "reject": false, "cases": ["..."], "assertion": "...", "patch": "..."}],
+     "challenges": [{"id": "...", "when": "pr", "cases": ["..."], "passed": true, "exit": 0}]}
+也认得旧格式 check/<卡号>/manifest.json。
+
+用法:
+    python3 -I tools/break.py run --repo DIR --card ID --base SHA --head SHA --check SHA --outcomes FILE
+    python3 -I tools/break.py verify --manifest FILE --outcomes FILE --head SHA
+"""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
 
 
 def is_key_card(card):
+    cid = card.get("id", "")
+    letter = cid.split("-", 1)[1][:1] if "-" in cid else ""
+    if letter in ("F", "L", "P"):
+        return True
+    if letter == "R":
+        return any(isinstance(c, dict) and c.get("kind") == "crash" for c in card.get("cases", []))
     return False
+
+
+def _is_test_file(path):
+    return ("/tests/" in path or path.startswith("tests/") or path.startswith("tools/tests/")
+            or path.endswith("_test.py") or "/test_" in path)
 
 
 def skip_pure_test(files, commits, card):
-    return False
+    if isinstance(card, dict) and card.get("kind") == "tests":
+        return False
+    return commits == 1 and bool(files) and all(_is_test_file(p) for p in files)
 
 
 def verify_checkout(manifest, base, head, check_sha):
-    return ["not implemented"]
+    errors = []
+    for field, want in (("base", base), ("head", head)):
+        got = manifest.get(field)
+        if got != want:
+            errors.append(f"check.json: {field} 是 {got}，这次是 {want}")
+    return errors
 
 
 def verify_materials(card, challenges, manifest, min_distinct=2):
-    return ["not implemented"]
+    errors = []
+    if not isinstance(manifest, dict):
+        return ["check.json 不是对象"]
+    if manifest.get("card") != card.get("id"):
+        errors.append("check.json: 卡号不对")
+    patches = manifest.get("patches")
+    if not isinstance(patches, list) or not patches:
+        return errors + ["check.json: 没有补丁"]
+    case_names = {c.get("name") for c in card.get("cases", []) if isinstance(c, dict)}
+    seen_ids = set()
+    break_locs = set()
+    all_locs = []
+    for p in patches:
+        if not isinstance(p, dict):
+            errors.append("补丁不是对象")
+            continue
+        pid = p.get("id")
+        if pid in seen_ids:
+            errors.append(f"补丁 id 重复: {pid}")
+        seen_ids.add(pid)
+        path, line = p.get("file", ""), p.get("line")
+        if not path or not isinstance(line, int):
+            errors.append(f"补丁 {pid}: 缺文件或行号")
+            continue
+        if _is_test_file(path):
+            errors.append(f"补丁 {pid}: 不许改测试文件 {path}")
+        cases = p.get("cases")
+        if not isinstance(cases, list) or not cases:
+            errors.append(f"补丁 {pid}: 没有点名用例")
+        else:
+            for name in cases:
+                if name not in case_names:
+                    errors.append(f"补丁 {pid}: 认不得的用例 {name}")
+        if not str(p.get("assertion") or "").strip():
+            errors.append(f"补丁 {pid}: 没有写预期断言原文")
+        if not str(p.get("patch") or "").strip():
+            errors.append(f"补丁 {pid}: 没有补丁文件")
+        loc = (path, line)
+        all_locs.append(loc)
+        if not p.get("reject"):
+            break_locs.add(loc)
+    duplicates = sorted({loc for loc in all_locs if all_locs.count(loc) > 1})
+    for path, line in duplicates:
+        errors.append(f"补丁重复在同一处: {path}:{line}")
+    patch_paths = [p.get("patch") for p in patches if isinstance(p, dict) and p.get("patch")]
+    for pp in sorted({x for x in patch_paths if patch_paths.count(x) > 1}):
+        errors.append(f"同一补丁文件重复使用: {pp}")
+    if len(break_locs) < min_distinct:
+        errors.append(f"产品补丁只有 {len(break_locs)} 处，至少要 {min_distinct} 处不同位置")
+    if not any(p.get("reject") for p in patches if isinstance(p, dict)):
+        errors.append("没有单独验 contract.reject 的补丁")
+    guards = [c.get("name") for c in card.get("cases", [])
+              if isinstance(c, dict) and c.get("expect") == "pass"]
+    for guard in guards:
+        if not any(isinstance(p, dict) and guard in (p.get("cases") or []) for p in patches):
+            errors.append(f"首绿保护用例没有补丁: {guard}")
+    want_challenges = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
+    got_challenges = manifest.get("challenges")
+    if not isinstance(got_challenges, list) or len(got_challenges) < len(want_challenges):
+        errors.append("PR 挑战没有交齐")
+    else:
+        seen_ch = set()
+        for i, (want, ch) in enumerate(zip(want_challenges, got_challenges)):
+            if not isinstance(ch, dict):
+                errors.append(f"挑战 {i}: 不是对象")
+                continue
+            cid = ch.get("id")
+            if not cid:
+                errors.append(f"挑战 {i}: 没有 id")
+                continue
+            if cid in seen_ch:
+                errors.append(f"挑战 {cid}: 重复")
+            if cid in seen_ids:
+                errors.append(f"挑战 {cid}: 借用了补丁的 id")
+            seen_ch.add(cid)
+            if ch.get("passed") is not True:
+                errors.append(f"挑战 {cid}: 没有通过")
+            if ch.get("exit") != 0:
+                errors.append(f"挑战 {cid}: 退出码不是 0")
+            cases = ch.get("cases")
+            if not isinstance(cases, list) or not cases:
+                errors.append(f"挑战 {cid}: 没有点名用例")
+            elif any(name not in case_names for name in cases):
+                errors.append(f"挑战 {cid}: 用例名认不得")
+            if want.get("case") and ch.get("case") != want.get("case"):
+                errors.append(f"挑战 {cid}: 对不上原卡的 {want.get('case')}")
 
-
-def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
-    return ["not implemented"]
+    return errors
 
 
 def build_plan(card, changed_files):
-    return {}
+    if is_key_card(card):
+        items = []
+        for path in sorted(changed_files):
+            if not path.endswith(".rs") or _is_test_file(path):
+                continue
+            for line in sorted(set(changed_files[path])):
+                items.append({"id": f"mutant:{path}:{line}", "file": path, "line": line})
+        return {"mode": "in_diff", "kind": "key", "items": items, "targeted": True}
+    return {"mode": "targeted", "kind": "normal", "items": []}
 
 
 def zero_enumeration_errors(record, changed_files, head):
-    return ["not implemented"]
+    errors = []
+    if not isinstance(record, dict) or not record:
+        return ["没有同头完整枚举记录"]
+    if record.get("head") != head:
+        errors.append("枚举记录不是这个提交")
+    paths = sorted(changed_files)
+    if sorted(record.get("diff_paths") or []) != paths:
+        errors.append("枚举的改动路径与本次差异不一致")
+    digest = hashlib.sha256("\n".join(paths).encode()).hexdigest()
+    if record.get("digest") != digest:
+        errors.append("枚举摘要对不上")
+    exclusions = record.get("exclusions")
+    if not isinstance(exclusions, list) or not exclusions:
+        errors.append("零适用也要逐项写出排除理由")
+    else:
+        covered = {}
+        for item in exclusions:
+            if not isinstance(item, dict) or not item.get("path") or not str(item.get("reason") or "").strip():
+                errors.append("排除明细缺少路径或理由")
+                continue
+            covered[item["path"]] = item["reason"]
+        for path in paths:
+            if path not in covered:
+                errors.append(f"排除明细漏了 {path}")
+    return errors
+
+
+def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
+    errors = []
+    if not isinstance(outcomes, dict):
+        return ["outcomes 不是对象"]
+    if not isinstance(selected, list) or not selected:
+        return ["没有选中的候选"]
+    for field in ("base", "head", "check"):
+        if outcomes.get(field) != meta.get(field):
+            errors.append(f"outcomes.{field} 不是本轮的")
+    if outcomes.get("head") != expected_head:
+        errors.append("outcomes: 用了别的提交的产物")
+    chosen = outcomes.get("selected")
+    if not isinstance(chosen, list) or set(chosen) != set(selected) or len(chosen) != len(selected):
+        errors.append("选中的候选与 outcomes.selected 不一致")
+    baseline = outcomes.get("baseline") or {}
+    if baseline.get("status") != "ok" or baseline.get("exit") != 0 or baseline.get("commit") != expected_head:
+        errors.append("正确基线没有先站稳")
+    results = outcomes.get("results")
+    if not isinstance(results, list):
+        return errors + ["outcomes 没有 results"]
+    seen = set()
+    for r in results:
+        if not isinstance(r, dict):
+            errors.append("结果不是对象")
+            continue
+        rid = r.get("id")
+        if rid in seen:
+            errors.append(f"{rid}: 重复")
+        seen.add(rid)
+        if rid not in set(selected):
+            errors.append(f"{rid}: 不在选中的候选里")
+        if r.get("commit") != expected_head:
+            errors.append(f"{rid}: 跨提交复用")
+        if not r.get("patch_applied"):
+            errors.append(f"{rid}: 补丁没打上")
+        if not r.get("compiled"):
+            errors.append(f"{rid}: 没编译过")
+        command = str(r.get("command") or "")
+        if _has_shell_pipe(command):
+            errors.append(f"{rid}: 命令经过管道，退出码不可信")
+        if r.get("exit") == 0 and r.get("command_exit") not in (0, None):
+            errors.append(f"{rid}: 命令非零被管道或外层吞掉")
+        spec = (expected or {}).get(rid, {})
+        challenge = spec.get("mode") == "challenge"
+        status = r.get("status")
+        if challenge and status in ("ok", "passed"):
+            if r.get("exit") != 0 or r.get("command_exit") != 0:
+                errors.append(f"{rid}: 挑战退出码不是 0")
+        else:
+            if status != "caught":
+                errors.append(f"{rid}: {status if not challenge else '挑战没过'}")
+            if status == "caught" and r.get("exit") == 0 and r.get("command_exit") == 0:
+                errors.append(f"{rid}: 测试命令退出码是 0，不算抓住")
+            cases = spec.get("cases") or []
+            failed = r.get("failed_cases") or ([r.get("failed_test")] if r.get("failed_test") else [])
+            if cases and not set(cases) <= set(failed):
+                errors.append(f"{rid}: 红的不是点名的用例")
+            assertion = spec.get("assertion") or ""
+            if assertion and assertion not in (r.get("message") or ""):
+                errors.append(f"{rid}: 红的不是点名的断言")
+    missing = set(selected) - seen
+    for rid in sorted(missing):
+        errors.append(f"{rid}: 没有运行记录")
+    return errors
+
+
+def _git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True)
+
+
+def _show(repo, sha, path):
+    r = _git(repo, "show", f"{sha}:{path}")
+    return r.stdout if r.returncode == 0 else None
+
+
+def _trusted_card(repo, head, card_id):
+    text = _show(repo, head, "docs/proposals/p15/batch0-cards.json")
+    if text:
+        for card in json.loads(text).get("tasks", []):
+            if card.get("id") == card_id:
+                return card
+    names = _git(repo, "ls-tree", "-r", "--name-only", head, "docs/tasks").stdout.splitlines()
+    for name in names:
+        if not name.endswith(".json") or "/_" in name or name.endswith("/frozen.json"):
+            continue
+        text = _show(repo, head, name)
+        if not text:
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        for card in data.get("tasks", []):
+            if card.get("id") == card_id:
+                return card
+    return None
+
+
+def _trusted_challenges(repo, head, card_id):
+    text = _show(repo, head, "docs/tasks/_p15-challenges.json")
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    return data.get("challenges", {}).get(card_id, [])
+
+
+def _parse_failures(output):
+    failures = {}
+    blocks = re.split(r"(?m)^={70}\n", output)
+    for block in blocks:
+        m = re.match(r"^(FAIL|ERROR): (test_\w+) ", block)
+        if not m:
+            continue
+        name = m.group(2)[5:]
+        msg = ""
+        for line in block.splitlines():
+            if "AssertionError:" in line:
+                msg = line.split("AssertionError:", 1)[1].strip()
+                break
+        failures[name] = msg
+    lines = output.splitlines()
+    for i, line in enumerate(lines):
+        m = (re.match(r"\s*FAIL \[[^\]]+\]\s+([\w:]+)", line)
+             or re.match(r"\s*test ([\w:]+) \.\.\. FAILED", line)
+             or re.match(r"\s*FAILED\s+([^:\s]+)::(\w+)", line))
+        if not m:
+            continue
+        raw = m.group(1).split("::")[-1] if m.lastindex == 1 else m.group(2)
+        chunk = "\n".join(lines[i:i + 20])
+        msg = ""
+        for cand in chunk.splitlines():
+            low = cand.strip()
+            if any(k in low for k in ("AssertionError", "panicked", "assertion", "left ==", "right ==", "Error:")):
+                msg = low
+                break
+        failures.setdefault(raw, msg)
+    return failures
+
+
+def _run_cmd(cwd, cmd, timeout=1200, env=None):
+    try:
+        r = subprocess.run(["bash", "-c", cmd], cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
+        return r.returncode, r.stdout + r.stderr, False
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or ""
+        err = e.stderr or ""
+        if isinstance(out, bytes):
+            out = out.decode("utf-8", "replace")
+        if isinstance(err, bytes):
+            err = err.decode("utf-8", "replace")
+        return 124, out + err, True
+
+
+def _has_shell_pipe(command):
+    quote = None
+    for i, ch in enumerate(command):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == "|" and (i == 0 or command[i - 1] != "|") and (i + 1 == len(command) or command[i + 1] != "|"):
+            return True
+    return False
+
+
+def _targeted_cmd(tree, cmd, cases):
+    if len(cases) != 1 or not cmd.startswith("python3") or "tools/tests/" not in cmd:
+        return cmd
+    case = cases[0]
+    script = next((part for part in cmd.split() if part.startswith("tools/tests/")), "")
+    path = pathlib.Path(tree) / script
+    if not path.is_file():
+        return cmd
+    cls = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^class (\w+)\(", line)
+        if m:
+            cls = m.group(1)
+        if re.match(rf"^    def test_{re.escape(case)}\(", line):
+            break
+    else:
+        return cmd
+    if not cls:
+        return cmd
+    return f"{cmd} {cls}.test_{case}"
+
+
+def _patch_files(patch_text):
+    files = re.findall(r"(?m)^\+\+\+ b/(\S+)", patch_text)
+    files += [m for m in re.findall(r"(?m)^--- a/(\S+)", patch_text) if m not in files]
+    files += re.findall(r"(?m)^rename (?:from|to) (\S+)", patch_text)
+    hunks = []
+    cur = None
+    for line in patch_text.splitlines():
+        m = re.match(r"^\+\+\+ b/(\S+)", line)
+        if m:
+            cur = m.group(1)
+        m2 = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if m2:
+            hunks.append((cur, int(m2.group(3)), int(m2.group(4) or 1)))
+    return files, hunks
+
+
+def _trusted(repo, rev, path, required=False):
+    r = _git(repo, "show", f"{rev}:{path}")
+    if r.returncode != 0:
+        return None if required else ""
+    return r.stdout
+
+
+def run_round(repo, card_id, base, head, check, outcomes_path):
+    errors = []
+    repo = str(pathlib.Path(repo).resolve())
+    head_sha = _git(repo, "rev-parse", "--verify", f"{head}^{{commit}}")
+    base_sha = _git(repo, "rev-parse", "--verify", f"{base}^{{commit}}")
+    if head_sha.returncode != 0 or base_sha.returncode != 0:
+        return ["取不到基线或头的提交号"]
+    head_sha, base_sha = head_sha.stdout.strip(), base_sha.stdout.strip()
+    mb = _git(repo, "merge-base", base_sha, head_sha)
+    merge_base = mb.stdout.strip() if mb.returncode == 0 else base_sha
+    card = _trusted_card(repo, merge_base, card_id)
+    if not card:
+        return [f"可信历史里没有卡 {card_id}"]
+    changed = _git(repo, "diff", "--name-only", "--no-renames", f"{merge_base}...{head_sha}").stdout.splitlines()
+    commits = _git(repo, "rev-list", "--count", f"{merge_base}..{head_sha}").stdout.strip()
+    if skip_pure_test(changed, int(commits or 1), card):
+        pathlib.Path(outcomes_path).write_text(json.dumps({"skip": "pure test first round"}), encoding="utf-8")
+        print("skip: pure test first round")
+        return []
+    check_rev = _git(repo, "rev-parse", "--verify", f"{check}^{{commit}}")
+    if check_rev.returncode != 0:
+        return [f"没有复核分支 {check}"]
+    check_sha = check_rev.stdout.strip()
+    manifest_text = _show(repo, check_sha, "check.json")
+    if manifest_text is None:
+        manifest_text = _show(repo, check_sha, f"check/{card_id}/manifest.json")
+    if manifest_text is None:
+        return ["check 分支没有 check.json"]
+    manifest = json.loads(manifest_text)
+    errors += verify_checkout(manifest, merge_base, head_sha, check_sha)
+    challenges_text = _trusted(repo, merge_base, "docs/tasks/_p15-challenges.json", required=True)
+    if challenges_text is None:
+        errors.append("可信历史里没有挑战清单")
+        challenges = []
+    else:
+        try:
+            challenges = json.loads(challenges_text).get("challenges", {}).get(card_id, [])
+        except ValueError:
+            errors.append("挑战清单读不了")
+            challenges = []
+    errors += verify_materials(card, challenges, manifest)
+    if errors:
+        return errors
+    cmd = card.get("green_cmd") or "true"
+    selected = []
+    expected = {}
+    for p in manifest["patches"]:
+        selected.append(p["id"])
+        expected[p["id"]] = {"cases": p.get("cases") or [], "assertion": p.get("assertion") or ""}
+    for ch in manifest.get("challenges", []):
+        cid = ch.get("id")
+        if cid and cid not in expected:
+            selected.append(cid)
+            expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
+    outcomes = {"base": merge_base, "head": head_sha, "check": check_sha, "selected": selected, "results": []}
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = str(pathlib.Path(tmp) / "tree")
+        r = _git(repo, "worktree", "add", "--detach", tree, head_sha)
+        if r.returncode != 0:
+            return [f"建不了干净副本: {r.stderr.strip()}"]
+        run_env = dict(os.environ)
+        run_env.setdefault("CARGO_TARGET_DIR", str(pathlib.Path(repo) / "target"))
+        try:
+            rc, out, timed = _run_cmd(tree, cmd, env=run_env)
+            outcomes["baseline"] = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
+                                     "commit": head_sha, "command_exit": rc}
+            seen_patches = {}
+            def replay(pid, patch_path, cases, assertion):
+                if patch_path and patch_path in seen_patches:
+                    prev = seen_patches[patch_path]
+                    rec = dict(prev, id=pid)
+                    outcomes["results"].append(rec)
+                    return
+                patch_text = _show(repo, check_sha, patch_path or "")
+                rec = {"id": pid, "commit": head_sha, "command": cmd, "patch_applied": False,
+                       "compiled": False, "exit": None, "command_exit": None, "status": "patch_failed",
+                       "failed_test": "", "failed_cases": [], "message": ""}
+                if patch_text is None:
+                    outcomes["results"].append(rec)
+                    return
+                files, hunks = _patch_files(patch_text)
+                if not files or any(_is_test_file(f) for f in files):
+                    rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
+                    outcomes["results"].append(rec)
+                    return
+                declared = next((p for p in manifest["patches"] if p["id"] == pid), {})
+                if declared.get("file") and declared["file"] not in files:
+                    rec["message"] = "补丁没改清单里写的文件"
+                    outcomes["results"].append(rec)
+                    return
+                if declared.get("line") and not any(f == declared.get("file") and start <= declared["line"] < start + max(n, 1) for f, start, n in hunks):
+                    rec["message"] = "补丁没改清单里写的行"
+                    outcomes["results"].append(rec)
+                    return
+                ap = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=tree,
+                                    input=patch_text, text=True, capture_output=True)
+                if ap.returncode != 0:
+                    rec["message"] = ap.stderr.strip()
+                    outcomes["results"].append(rec)
+                    return
+                rec["patch_applied"] = True
+                rc, out, timed = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
+                rec.update(exit=rc, command_exit=rc)
+                failed = _parse_failures(out)
+                rec["failed_cases"] = sorted(failed)
+                rec["compiled"] = not (rc != 0 and not failed and ("error:" in out or "Error" in out) and "FAILED" not in out)
+                if timed:
+                    rec["status"] = "timeout"
+                elif failed:
+                    name = next((k for k in failed if not cases or k in cases), next(iter(failed)))
+                    rec["failed_test"] = name
+                    rec["message"] = failed[name]
+                    rec["status"] = "caught" if rec["compiled"] else "compile_error"
+                    if cases and not set(cases) <= set(failed):
+                        rec["status"] = "wrong_case"
+                elif rc == 0:
+                    rec["status"] = "survived"
+                else:
+                    rec["status"] = "compile_error"
+                outcomes["results"].append(rec)
+                if patch_path:
+                    seen_patches[patch_path] = rec
+                _git(repo, "worktree", "remove", "--force", tree)
+                _git(repo, "worktree", "prune")
+                r2 = _git(repo, "worktree", "add", "--detach", tree, head_sha)
+                if r2.returncode == 0:
+                    rc2, _, timed2 = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
+                    rec["restored_green"] = rc2 == 0 and not timed2
+                    outcomes["baseline_after"] = {"status": "ok" if rc2 == 0 and not timed2 else "fail",
+                                                   "exit": rc2, "commit": head_sha, "command_exit": rc2}
+                else:
+                    rec["restored_green"] = False
+            for p in manifest["patches"]:
+                replay(p["id"], p.get("patch"), p.get("cases") or [], p.get("assertion") or "")
+            pr_wants = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
+            for want, ch in zip(pr_wants, manifest.get("challenges", [])):
+                cid = ch.get("id")
+                if cid in expected and expected[cid].get("mode") == "challenge":
+                    if ch.get("patch"):
+                        replay(cid, ch.get("patch"), ch.get("cases") or [], ch.get("assertion") or "")
+                    elif isinstance(want, dict) and want.get("kind") not in ("mutation", "pair"):
+                        ok = ch.get("passed") is True and ch.get("exit") == 0
+                        outcomes["results"].append({
+                            "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": True,
+                            "compiled": True, "exit": 0 if ok else 1, "command_exit": 0 if ok else 1,
+                            "status": "ok" if ok else "not_run", "failed_test": "", "message": ""})
+                    else:
+                        outcomes["results"].append({
+                            "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
+                            "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
+                            "failed_test": "", "message": "挑战没有补丁"})
+            if is_key_card(card):
+                diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
+                diff_path = pathlib.Path(tmp) / "in.diff"
+                diff_path.write_text(diff, encoding="utf-8")
+                out_json = pathlib.Path(tmp) / "mutants.json"
+                rc, out, timed = _run_cmd(tree, f"cargo mutants --in-diff {diff_path} --timeout 60 --baseline=skip --json -o {out_json}", env=run_env)
+                data = ""
+                try:
+                    data = out_json.read_text(encoding="utf-8")
+                except OSError:
+                    pass
+                if timed or rc != 0 or not (out.strip() or data.strip()) or "survived" in out.lower():
+                    errors.append("关键卡差异变异未全抓住或没有实际枚举")
+                elif not any(k in (out + data) for k in ("caught", "Caught")) or "No mutants" in (out + data):
+                    rec = manifest.get("zero_enumeration")
+                    if not rec:
+                        errors.append("零适用没有同头完整枚举和排除明细")
+                    else:
+                        errors += zero_enumeration_errors(rec, {p: [] for p in changed}, head_sha)
+        finally:
+            _git(repo, "worktree", "remove", "--force", tree)
+            _git(repo, "worktree", "prune")
+    pathlib.Path(outcomes_path).write_text(json.dumps(outcomes, ensure_ascii=False, indent=2), encoding="utf-8")
+    errors += verify_outcomes(selected, {"base": merge_base, "head": head_sha, "check": check_sha},
+                              outcomes, head_sha, expected)
+    if outcomes.get("baseline", {}).get("status") != "ok":
+        errors.append("正确基线没有先通过")
+    if outcomes.get("baseline_after", {}).get("status") != "ok":
+        errors.append("还原以后没有变绿")
+    return errors
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="独立复核材料核验")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("verify")
+    p.add_argument("--manifest", required=True)
+    p.add_argument("--outcomes", required=True)
+    p.add_argument("--head", required=True)
+    p = sub.add_parser("run")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--card", required=True)
+    p.add_argument("--base", required=True)
+    p.add_argument("--head", required=True)
+    p.add_argument("--check", required=True)
+    p.add_argument("--outcomes", required=True)
+    a = parser.parse_args(argv)
+    if a.cmd == "verify":
+        manifest = json.loads(pathlib.Path(a.manifest).read_text(encoding="utf-8"))
+        outcomes = json.loads(pathlib.Path(a.outcomes).read_text(encoding="utf-8"))
+        meta = {"base": manifest.get("base"), "head": manifest.get("head"), "check": outcomes.get("check")}
+        errors = []
+        expected = {}
+        selected = []
+        for p in manifest.get("patches", []):
+            if not isinstance(p, dict) or not p.get("id") or not p.get("cases") or not p.get("assertion"):
+                errors.append("manifest: 补丁缺 id、用例或断言原文")
+                continue
+            selected.append(p["id"])
+            expected[p["id"]] = {"cases": p.get("cases") or [], "assertion": p.get("assertion") or ""}
+        for ch in manifest.get("challenges", []):
+            cid = ch.get("id") if isinstance(ch, dict) else None
+            if cid and cid not in expected:
+                selected.append(cid)
+                expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
+        errors += verify_checkout(manifest, meta["base"], a.head, manifest.get("check"))
+        errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
+    else:
+        errors = run_round(a.repo, a.card, a.base, a.head, a.check, a.outcomes)
+    for e in errors:
+        print(e)
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit("not implemented")
+    sys.exit(main())

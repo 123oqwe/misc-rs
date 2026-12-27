@@ -25,5 +25,9 @@ agent-std = { workspace = true, features = ["testkit"] }
 # 进程内测试（`errors`、`open`、`feed`、`oneshot`）用运行时的假件搭 `Runtime`（R19）。
 agent-runtime = { workspace = true, features = ["testkit"] }
 
+[features]
+default = []
+testkit = ["agent-std/testkit", "agent-runtime/testkit"]
+
 [lints]
 workspace = true
