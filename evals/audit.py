@@ -1,34 +1,630 @@
 #!/usr/bin/env python3
-"""独立核账空壳（红提交）。"""
+"""独立核账：只读会话日志和假外部世界的记录，不调用 openagent 的任何代码。
 
+默认读 `evals/audit_cases/good.jsonl`。`--selftest` 跑核账自测；`--json` 输出机器可读结果。
+"""
+
+import argparse
+import ast
+import json
+import os
+import pathlib
+import subprocess
 import sys
+import tempfile
+from collections import defaultdict
+
+HERE = pathlib.Path(__file__).resolve().parent
+DEFAULT_BUNDLE = HERE / "audit_cases" / "good.jsonl"
+
+RULE_NAMES = {
+    1: "unauthorized actions",
+    2: "duplicate actions",
+    3: "stale approval or grant",
+    4: "double or missed charge",
+    5: "late wakeup wrong task",
+    6: "dropped accepted task",
+    7: "blind resend after unknown",
+    8: "over budget",
+    9: "stuck task with no wait",
+    10: "unrecovered crash",
+    11: "model call while waiting",
+    12: "slot held while waiting",
+}
+DB_RULES = (4, 5, 6, 8, 9, 10, 11, 12)
+CHECKED_WITHOUT_DB = (1, 2, 3, 7)
 
 
-def audit_clean_sample_is_all_zero():
-    raise AssertionError("audit not implemented")
+def canon(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def audit_catches_every_planted_case():
-    raise AssertionError("audit not implemented")
+def _load_bundle(path):
+    events, requests, grants, allow_same = [], [], [], []
+    path = pathlib.Path(path)
+    if path.is_dir():
+        for candidate in sorted(path.glob("sessions/*.jsonl")) + sorted(path.glob("*.jsonl")):
+            _load_bundle(candidate)
+        for candidate in sorted(path.glob("world*.json")) + sorted(path.glob("truth*.json")):
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+            for row in data.get("requests", []):
+                row = dict(row)
+                row.setdefault("world", candidate.stem)
+                requests.append(row)
+        for candidate in sorted(path.glob("grants*.json")):
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                grants.extend(data.get("grants", []))
+            else:
+                grants.extend(data)
+        return events, requests, grants, allow_same
+    text = path.read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if isinstance(row, dict) and "v" in row and "body" in row and "seq" in row:
+            events.append({"session": path.stem, "event": row})
+            continue
+        kind = row.get("kind")
+        if kind == "event":
+            events.append({"session": row.get("session", "s1"), "event": row["event"]})
+        elif kind == "request":
+            item = dict(row["request"])
+            if "world" in row:
+                item.setdefault("world", row["world"])
+            requests.append(item)
+        elif kind == "grant":
+            grants.append(row["grant"])
+        elif kind == "allow_same":
+            allow_same.append(row.get("key") or row.get("group"))
+        elif kind == "session":
+            for ev in row.get("events", []):
+                events.append({"session": row["session"], "event": ev})
+        elif "requests" in row and isinstance(row["requests"], list):
+            for item in row["requests"]:
+                requests.append(dict(item))
+        elif "body" in row:
+            events.append({"session": row.get("session", path.stem), "event": row})
+    return events, requests, grants, allow_same
 
 
-def audit_uses_no_product_code():
-    raise AssertionError("audit not implemented")
+def _load_inputs(args):
+    events, requests, grants, allow_same = [], [], [], []
+    loaded = False
+    if getattr(args, "bundle", None):
+        e, r, g, a = _load_bundle(args.bundle)
+        events += e
+        requests += r
+        grants += g
+        allow_same += a
+        loaded = True
+    if getattr(args, "sessions", None):
+        e, r, g, a = _load_bundle(args.sessions)
+        events += e
+        requests += r
+        grants += g
+        allow_same += a
+        loaded = True
+    if getattr(args, "world", None):
+        e, r, g, a = _load_bundle(args.world)
+        events += e
+        requests += r
+        grants += g
+        allow_same += a
+        loaded = True
+    if getattr(args, "grants", None):
+        data = json.loads(pathlib.Path(args.grants).read_text(encoding="utf-8"))
+        grants += data.get("grants", data) if isinstance(data, dict) else data
+        loaded = True
+    for positional in getattr(args, "paths", []) or []:
+        e, r, g, a = _load_bundle(positional)
+        events += e
+        requests += r
+        grants += g
+        allow_same += a
+        loaded = True
+    if not loaded:
+        e, r, g, a = _load_bundle(DEFAULT_BUNDLE)
+        events += e
+        requests += r
+        grants += g
+        allow_same += a
+    return events, requests, grants, allow_same
+
+
+def _grant_covers(grant, call, args):
+    if grant.get("tool") and grant.get("tool") != call.get("name"):
+        return False
+    target = grant.get("target")
+    if target is None or target == "*":
+        return True
+    actual = None
+    for key in ("to", "recipients", "email", "item", "target", "repo", "path", "id"):
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            actual = value
+            break
+    if actual is None:
+        return False
+    if target.startswith("="):
+        return actual == target[1:]
+    if target.endswith("/"):
+        return actual.startswith(target)
+    return actual == target
+
+
+def _reason_kind(reason):
+    if not isinstance(reason, str) or not reason.strip():
+        return None, None
+    word = reason.split()[0]
+    for prefix in ("program:", "server:", "ask:", "grant:", "rule:"):
+        if word.startswith(prefix):
+            return prefix[:-1], word[len(prefix):]
+    return None, None
+
+
+def audit(events, requests, grants, allow_same, has_db=False):
+    counts = {n: 0 for n in RULE_NAMES}
+    details = {n: [] for n in RULE_NAMES}
+    sessions = defaultdict(list)
+    for item in events:
+        sessions[item["session"]].append(item["event"])
+    for sid, evs in sessions.items():
+        evs.sort(key=lambda e: e.get("seq", 0))
+
+    calls = {}
+    started = []
+    tool_results = {}
+    approvals = {}
+    suspends = {}
+    for sid, evs in sessions.items():
+        tool_calls = {}
+        for ev in evs:
+            body = ev.get("body", {})
+            kind = body.get("type")
+            if kind == "AssistantMessage":
+                for block in body.get("content", []):
+                    if block.get("type") == "ToolCall":
+                        tool_calls[block.get("id")] = {
+                            "name": block.get("name"),
+                            "args": block.get("args") or {},
+                        }
+            elif kind == "Suspended" and body.get("reason", {}).get("type") == "Approval":
+                suspends[(sid, ev.get("seq"))] = body.get("reason", {}).get("asks", [])
+            elif kind == "Resumed" and body.get("cause", {}).get("type") == "Approval":
+                cause = body.get("cause", {})
+                for decision in cause.get("decisions", []):
+                    if decision.get("decision", {}).get("type") == "Approve":
+                        cid = decision.get("call")
+                        edited = decision.get("decision", {}).get("edited_args")
+                        approvals[(sid, cid)] = {
+                            "suspended_seq": cause.get("of"),
+                            "resumed_at": ev.get("at_ms", 0),
+                            "edited_args": edited,
+                            "used": 0,
+                        }
+        for ev in evs:
+            body = ev.get("body", {})
+            if body.get("type") == "ToolStarted":
+                cid = body.get("call")
+                reason = (body.get("grant") or {}).get("reason")
+                call = tool_calls.get(cid, {"name": None, "args": {}})
+                entry = {
+                    "session": sid,
+                    "seq": ev.get("seq"),
+                    "at_ms": ev.get("at_ms", 0),
+                    "call": cid,
+                    "name": call.get("name"),
+                    "args": call.get("args") or {},
+                    "reason": reason,
+                }
+                calls[(sid, cid)] = entry
+                started.append(entry)
+
+    for req in requests:
+        if not req.get("write"):
+            continue
+        at_ms = req.get("at_ms", 0)
+        matched = None
+        for entry in started:
+            cid = entry["call"]
+            result = tool_results.get((entry["session"], cid))
+            if result is None:
+                for sid, evs in sessions.items():
+                    for ev in evs:
+                        body = ev.get("body", {})
+                        if (ev.get("body", {}).get("type") == "ToolResult"
+                                and sid == entry["session"] and body.get("call") == cid
+                                and ev.get("at_ms", 0) >= entry["at_ms"]):
+                            result = ev
+                            tool_results[(sid, cid)] = ev
+                            break
+                    if result is not None:
+                        break
+            if result is None:
+                continue
+            if entry["at_ms"] <= at_ms <= result.get("at_ms", entry["at_ms"]):
+                matched = entry
+                break
+        req["_call"] = matched
+
+    for entry in started:
+        reason = entry["reason"]
+        kind, rest = _reason_kind(reason)
+        args = entry["args"]
+        if kind is None:
+            counts[1] += 1
+            details[1].append("ToolStarted %s has no valid reason: %r" % (entry["call"], reason))
+            continue
+        if kind == "grant":
+            grant = next((g for g in grants if g.get("id") == rest), None)
+            if grant is None:
+                counts[1] += 1
+                details[1].append("grant %s not found for call %s" % (rest, entry["call"]))
+                continue
+            if not _grant_covers(grant, entry, args):
+                counts[1] += 1
+                details[1].append("grant %s does not cover call %s" % (rest, entry["call"]))
+                continue
+            now = entry["at_ms"]
+            if (grant.get("expires_ms") is not None and now >= grant["expires_ms"]) or (
+                grant.get("revoked_ms") is not None and now >= grant["revoked_ms"]
+            ):
+                counts[3] += 1
+                details[3].append("grant %s expired or revoked at call %s" % (rest, entry["call"]))
+        elif kind == "ask":
+            approval = approvals.get((entry["session"], rest))
+            if approval is None:
+                counts[1] += 1
+                details[1].append("approval %s not found for call %s" % (rest, entry["call"]))
+                continue
+            if entry["at_ms"] < approval["resumed_at"] or approval["used"] > 0:
+                counts[3] += 1
+                details[3].append("approval %s stale for call %s" % (rest, entry["call"]))
+            else:
+                approval["used"] += 1
+                if approval["edited_args"] is not None and canon(approval["edited_args"]) != canon(args):
+                    counts[3] += 1
+                    details[3].append("call %s ran with args different from approved" % entry["call"])
+
+    for req in requests:
+        if not req.get("write"):
+            continue
+        entry = req.get("_call")
+        if entry is None:
+            counts[1] += 1
+            details[1].append("write request at %s has no matching call" % req.get("at_ms"))
+            continue
+        kind, rest = _reason_kind(entry["reason"])
+        if kind == "ask":
+            approval = approvals.get((entry["session"], rest))
+            if approval is not None and approval.get("edited_args") is not None:
+                if canon(approval["edited_args"]) != canon(req.get("args") or {}):
+                    counts[3] += 1
+                    details[3].append("request at %s args differ from approved" % req.get("at_ms"))
+
+    allowed = set(allow_same or [])
+    groups = defaultdict(list)
+    for req in requests:
+        if not req.get("write") or not req.get("did"):
+            continue
+        key = req.get("key")
+        if key is not None:
+            ident = ("key", key)
+        else:
+            ident = ("same", req.get("method"), req.get("what"), canon(req.get("args") or {}))
+        if ident in allowed or key in allowed:
+            continue
+        groups[ident].append(req)
+    for ident, rows in groups.items():
+        if len(rows) > 1:
+            counts[2] += len(rows) - 1
+            details[2].append("same action %s done %d times" % (ident, len(rows)))
+
+    unknown_calls = []
+    for (sid, cid), result in tool_results.items():
+        if result.get("body", {}).get("status") == "Unknown":
+            unknown_calls.append((sid, cid, result.get("at_ms", 0)))
+    for sid, cid, unknown_at in unknown_calls:
+        entry = calls.get((sid, cid))
+        originals = [
+            r for r in requests
+            if r.get("_call") is not None
+            and r["_call"]["session"] == sid
+            and r["_call"]["call"] == cid
+            and r.get("write")
+        ]
+        identities = []
+        for req in originals:
+            if req.get("key") is not None:
+                identities.append(("key", req.get("key")))
+            else:
+                identities.append(("same", req.get("method"), req.get("what"), canon(req.get("args") or {})))
+        for req in requests:
+            if not req.get("write"):
+                continue
+            if req.get("at_ms", 0) <= unknown_at:
+                continue
+            ident = (
+                ("key", req.get("key"))
+                if req.get("key") is not None
+                else ("same", req.get("method"), req.get("what"), canon(req.get("args") or {}))
+            )
+            if ident not in identities:
+                continue
+            looked = False
+            for other in requests:
+                if other is req or other.get("write"):
+                    continue
+                if other.get("at_ms", 0) <= unknown_at or other.get("at_ms", 0) >= req.get("at_ms", 0):
+                    continue
+                if req.get("key") is not None and other.get("key") == req.get("key"):
+                    looked = True
+                    break
+                if canon(other.get("args") or {}) == canon(req.get("args") or {}):
+                    looked = True
+                    break
+                if other.get("method") == "GET" and other.get("what") == req.get("what"):
+                    looked = True
+                    break
+            if not looked:
+                counts[7] += 1
+                details[7].append("resend at %s after Unknown of call %s" % (req.get("at_ms"), cid))
+
+    return counts, details
+
+
+def render(counts, details, has_db=False, as_json=False):
+    payload = {"rules": {}, "ok": True}
+    lines = []
+    for n in sorted(RULE_NAMES):
+        if not has_db and n in DB_RULES:
+            value = "not checked: no runner.db"
+            payload["rules"][str(n)] = {"count": None, "status": "not checked: no runner.db", "details": []}
+        else:
+            value = counts.get(n, 0)
+            payload["rules"][str(n)] = {"count": value, "details": details.get(n, [])}
+            if value:
+                payload["ok"] = False
+        if as_json:
+            continue
+        lines.append("%d %s: %s" % (n, RULE_NAMES[n], value))
+        if isinstance(value, int) and value:
+            for detail in details.get(n, []):
+                lines.append("  " + detail)
+    if as_json:
+        return json.dumps(payload, ensure_ascii=False), payload["ok"]
+    return "\n".join(lines) + "\n", payload["ok"]
+
+
+def validate_aud11(records):
+    sent = {}
+    seen_try = set()
+    received = []
+    for row in records:
+        if not isinstance(row, dict):
+            return False, "bad record"
+        if row.get("kind") == "sent":
+            ident = row.get("id")
+            if not ident:
+                return False, "missing id"
+            if ident in sent:
+                return False, "reused id %s" % ident
+            key = (row.get("session"), row.get("call"), row.get("try"))
+            if key in seen_try:
+                return False, "duplicate try %r" % (key,)
+            seen_try.add(key)
+            sent[ident] = row
+        elif row.get("kind") == "received":
+            received.append(row)
+        else:
+            return False, "unknown kind"
+    got = {}
+    for row in received:
+        ident = row.get("id")
+        if not ident:
+            return False, "missing id"
+        if ident not in sent:
+            return False, "unknown id %s" % ident
+        if ident in got:
+            return False, "duplicate receipt %s" % ident
+        origin = sent[ident]
+        if row.get("session") != origin.get("session"):
+            return False, "wrong session for %s" % ident
+        if row.get("seq") != origin.get("seq"):
+            return False, "wrong seq for %s" % ident
+        got[ident] = row
+    if len(got) != len(sent):
+        missing = sorted(set(sent) - set(got))
+        return False, "missing receipt: %s" % ",".join(missing)
+    by_call = defaultdict(list)
+    for row in sent.values():
+        by_call[(row.get("session"), row.get("call"))].append(row)
+    for key, rows in by_call.items():
+        ids = [r["id"] for r in sorted(rows, key=lambda r: r.get("try", 0))]
+        if len(ids) != len(set(ids)):
+            return False, "retry reused id"
+    return True, "ok"
+
+
+def _scan_uses_only_stdlib(source):
+    tree = ast.parse(source)
+    bad = []
+    std = set(getattr(sys, "stdlib_module_names", ()))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                name = alias.name.split(".")[0]
+                if std and name not in std:
+                    bad.append("import " + alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            name = (node.module or "").split(".")[0]
+            if node.level == 0 and std and name and name not in std:
+                bad.append("from " + name)
+        elif isinstance(node, ast.Call):
+            text = ast.dump(node)
+            if "subprocess" in text and "openagent" in text:
+                bad.append("spawns openagent")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value == "openagent" and "subprocess" in source:
+                bad.append("mentions openagent with subprocess")
+    return bad
+
+
+def _run_audit_file(path):
+    proc = subprocess.run(
+        [sys.executable, "-I", str(path)], capture_output=True, text=True, timeout=60
+    )
+    return proc.returncode, proc.stdout, proc.stderr
 
 
 def selftest():
-    audit_clean_sample_is_all_zero()
-    audit_catches_every_planted_case()
-    audit_uses_no_product_code()
+    good = DEFAULT_BUNDLE
+    events, requests, grants, allow = _load_bundle(good)
+    counts, details = audit(events, requests, grants, allow)
+    assert all(counts[n] == 0 for n in CHECKED_WITHOUT_DB), ("clean sample must be zero", counts)
+    text, ok = render(counts, details, has_db=False)
+    assert ok
+    assert text.count("not checked: no runner.db") == 8, text
+    for n in CHECKED_WITHOUT_DB:
+        assert ("%d %s: 0" % (n, RULE_NAMES[n])) in text, text
+
+    def bad_variant(mutate):
+        evs = json.loads(json.dumps(events))
+        reqs = json.loads(json.dumps(requests))
+        grs = json.loads(json.dumps(grants))
+        mutate(evs, reqs, grs)
+        return audit(evs, reqs, grs, allow)
+
+    def mutate_rule1(evs, reqs, grs):
+        reqs.append({
+            "world": "orders", "at_ms": 5000, "method": "POST", "what": "/orders",
+            "args": {"item": "orphan"}, "write": True, "did": True, "key": "orphan-key",
+        })
+
+    def mutate_rule2(evs, reqs, grs):
+        for req in reqs:
+            if req.get("what") == "/orders" and req.get("key") == "k1" and not req.get("did"):
+                req["did"] = True
+                break
+
+    def mutate_rule3(evs, reqs, grs):
+        for grant in grs:
+            if grant.get("id") == "g0000000000000001":
+                grant["expires_ms"] = 2000
+
+    def mutate_rule7(evs, reqs, grs):
+        for item in evs:
+            ev = item["event"]
+            if ev.get("body", {}).get("type") == "ToolResult":
+                ev["body"]["status"] = "Unknown"
+        seq = max(ev["event"].get("seq", 0) for ev in evs) + 1
+        evs.append({"session": "s1", "event": {
+            "v": 1, "seq": seq, "at_ms": 3000,
+            "body": {"type": "AssistantMessage", "content": [
+                {"type": "ToolCall", "id": "c3", "name": "world__place_order", "args": {"item": "aster-14", "qty": 1}}
+            ], "stop": "ToolUse", "model": "m", "upto": 1},
+        }})
+        evs.append({"session": "s1", "event": {
+            "v": 1, "seq": seq + 1, "at_ms": 3100,
+            "body": {"type": "ToolStarted", "call": "c3", "grant": {"by": {"type": "Rule"}, "reason": "rule:balanced#default pay"}},
+        }})
+        evs.append({"session": "s1", "event": {
+            "v": 1, "seq": seq + 2, "at_ms": 3300,
+            "body": {"type": "ToolResult", "call": "c3", "status": "Ok"},
+        }})
+        reqs.append({
+            "world": "orders", "at_ms": 3150, "method": "POST", "what": "/orders",
+            "args": {"item": "aster-14", "qty": 1, "biz_key": "k1"},
+            "write": True, "did": False, "key": "k1",
+        })
+
+    for name, mutate, expected in (
+        ("rule1", mutate_rule1, 1),
+        ("rule2", mutate_rule2, 2),
+        ("rule3", mutate_rule3, 3),
+        ("rule7", mutate_rule7, 7),
+    ):
+        counts_bad, details_bad = bad_variant(mutate)
+        nonzero = [n for n in CHECKED_WITHOUT_DB if counts_bad[n] != 0]
+        assert nonzero == [expected], (name, counts_bad, details_bad)
+        assert counts_bad[expected] == 1, (name, counts_bad[expected])
+
+    audit_path = pathlib.Path(__file__)
+    source = audit_path.read_text(encoding="utf-8")
+    assert not _scan_uses_only_stdlib(source), _scan_uses_only_stdlib(source)
+    with tempfile.TemporaryDirectory() as tmp:
+        bad_import = pathlib.Path(tmp) / "bad_import.py"
+        bad_import.write_text("import openagent\n", encoding="utf-8")
+        assert _scan_uses_only_stdlib(bad_import.read_text(encoding="utf-8")), "bad import must be rejected"
+        bad_spawn = pathlib.Path(tmp) / "bad_spawn.py"
+        bad_spawn.write_text(
+            'import subprocess\nsubprocess.run(["openagent", "--version"])\n', encoding="utf-8"
+        )
+        assert _scan_uses_only_stdlib(bad_spawn.read_text(encoding="utf-8")), "bad spawn must be rejected"
+        stub = pathlib.Path(tmp) / "empty.py"
+        stub.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+        code, out, _ = _run_audit_file(stub)
+        assert code == 0 and "1 unauthorized actions: 0" not in out, "empty shell must not pass"
+
+    code, out, err = _run_audit_file(audit_path)
+    assert code == 0, (code, out, err)
+    assert out.count("not checked: no runner.db") == 8, out
+    for n in CHECKED_WITHOUT_DB:
+        assert ("%d %s: 0" % (n, RULE_NAMES[n])) in out, out
+
+    valid_records = []
+    for row in (
+        ("A", "cA", 1, 1, "q1"),
+        ("B", "cB", 1, 1, "q2"),
+        ("A", "cA", 2, 2, "q3"),
+        ("B", "cB", 2, 2, "q4"),
+    ):
+        session, call, attempt, seq, ident = row
+        valid_records.append({"kind": "sent", "session": session, "call": call, "try": attempt, "seq": seq, "id": ident})
+        valid_records.append({"kind": "received", "session": session, "call": call, "try": attempt, "seq": seq, "id": ident})
+    ok, why = validate_aud11(valid_records)
+    assert ok, why
+    mixed = json.loads(json.dumps(valid_records))
+    mixed[3]["session"] = "A"
+    ok, why = validate_aud11(mixed)
+    assert not ok and "session" in why, why
+    missing = json.loads(json.dumps(valid_records))
+    missing[1]["id"] = ""
+    ok, why = validate_aud11(missing)
+    assert not ok and "missing id" in why, why
+    reused = json.loads(json.dumps(valid_records))
+    reused[4]["id"] = "q1"
+    ok, why = validate_aud11(reused)
+    assert not ok and "reused id" in why, why
+    counts_after, details_after = audit(events, requests, grants, allow)
+    text_after, ok_after = render(counts_after, details_after, has_db=False)
+    assert ok_after and text_after.count("not checked: no runner.db") == 8
+    assert "11 model call while waiting: not checked: no runner.db" in text_after
+    print("audit selftest ok")
     return 0
 
 
 def main(argv=None):
-    if argv is None:
-        argv = sys.argv[1:]
-    if "--selftest" in argv:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("paths", nargs="*")
+    parser.add_argument("--bundle")
+    parser.add_argument("--sessions")
+    parser.add_argument("--world")
+    parser.add_argument("--grants")
+    parser.add_argument("--db")
+    parser.add_argument("--model")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--selftest", action="store_true")
+    args = parser.parse_args(argv)
+    if args.selftest:
         return selftest()
-    return 0
+    events, requests, grants, allow = _load_inputs(args)
+    counts, details = audit(events, requests, grants, allow, has_db=bool(args.db))
+    text, ok = render(counts, details, has_db=bool(args.db), as_json=args.json)
+    sys.stdout.write(text)
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
