@@ -396,6 +396,8 @@ def p15_how_errors(P, cards, deps):
                 errors.append(f"{i}: case {name} is not assigned to any step")
         owns = set(c.get("owns", [])) | set(c.get("creates", [])) | set(c.get("tests", []))
         def covers(pat, pool):
+            if not isinstance(pat, str):
+                return False
             if pat in pool:
                 return True
             if pat.endswith("*") and any(o.startswith(pat[:-1]) for o in pool):
@@ -853,6 +855,10 @@ def scope_errors(root, P, cards):
             scenes = json.loads(scenes_p.read_text(encoding="utf-8"))
         except ValueError as e:
             errors.append(f"_p15-scenes.json: not valid JSON: {e}")
+    if scope_p.is_file() and scope is not None and not isinstance(scope, dict):
+        errors.append("_p15-scope.json: top level must be a JSON object")
+    if scenes_p.is_file() and scenes is not None and not isinstance(scenes, dict):
+        errors.append("_p15-scenes.json: top level must be a JSON object")
     cov = {x for c in cards.values() for x in c.get("covers") or []}
     all_cases = {f"{i}/{x.get('name')}" for i, c in cards.items() for x in c.get("cases", []) if isinstance(x, dict)}
     if isinstance(scope, dict):
