@@ -325,8 +325,9 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
         deps = p15_deps(all_cards)
         order = list(graphlib.TopologicalSorter(deps).static_order())
     except graphlib.CycleError as e:
-        errors.append("dependency cycle: " + " -> ".join(map(str, e.args[1])))
         deps = p15_deps(all_cards)
+        cyc = _find_cycle(all_cards, deps, set(all_cards))
+        errors.append("dependency cycle: " + " -> ".join(cyc or list(map(str, e.args[1]))))
     for i, c in all_cards.items():
         st = c.get("stage")
         for j in c.get("after", []):
@@ -1118,6 +1119,17 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
     merged = set(merged)
     running = set(running)
     behind = behind or p15_behind(cards, deps)
+    _files = {i: _files_of(c) for i, c in cards.items()}
+    _locks = {i: _locks_of(c) for i, c in cards.items()}
+    def detail(i, j):
+        ls = sorted(_locks[i] & _locks[j])
+        if ls:
+            return ls[0]
+        for a in _files[i]:
+            for b in _files[j]:
+                if a == b or _path_match(a, b) or _path_match(b, a):
+                    return a if a == b else f"{a} / {b}"
+        return None
     missing_how = {}
     for st in P15_STAGES:
         miss = sorted(i for i, c in cards.items()
@@ -1133,7 +1145,7 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
             continue
         if not set(deps.get(i, [])) <= merged:
             continue
-        hit = [(j, _conflict_detail(c, cards[j])) for j in sorted(running) if j in cards and _conflict(c, cards[j])]
+        hit = [(j, detail(i, j)) for j in sorted(running) if j in cards and detail(i, j)]
         if hit:
             conflict_why[i] = hit[0]
             continue
@@ -1144,7 +1156,7 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None):
     for i in ready:
         if len(selected) >= slots:
             break
-        hit = [(j, _conflict_detail(cards[i], cards[j])) for j in selected if j in cards and _conflict(cards[i], cards[j])]
+        hit = [(j, detail(i, j)) for j in selected if j in cards and detail(i, j)]
         if hit:
             conflict_why[i] = hit[0]
             continue
@@ -1699,10 +1711,15 @@ def cmd_check(P, a):
             errors += scope_errors(P.root, P, cards)
         challenges_p = P.root / "docs" / "tasks" / "_p15-challenges.json"
         if challenges_p.is_file():
+            challenges = {}
             try:
-                challenges = json.loads(challenges_p.read_text(encoding="utf-8")).get("challenges", {})
+                obj = json.loads(challenges_p.read_text(encoding="utf-8"))
+                if not isinstance(obj, dict) or not isinstance(obj.get("challenges"), dict):
+                    errors.append("_p15-challenges.json: challenges must be a JSON object")
+                else:
+                    challenges = obj["challenges"]
             except ValueError:
-                challenges = {}
+                errors.append("_p15-challenges.json: not valid JSON")
             errors += proposal_manifest_errors(P, cards, challenges, infos)
         _p15_how_extra_errors(P, cards, errors)
         _creates_match_infos(P, cards, infos)
@@ -1801,8 +1818,12 @@ def _read_touches(P, spec, path):
             text = section(p.read_text(encoding="utf-8"), anchor)
     else:
         area = spec.split("-", 1)[0]
-        for d in (P.root / "docs" / "proposals" / "p15" / "design" / (area + ".md"),
-                  P.root / "docs" / "proposals" / "p15" / (area + ".md")):
+        numeric = {"00": "design/00-contract.md", "04": "04-testing.md",
+                   "05": "05-docs-change.md", "06": "06-workflow.md"}
+        pdir = P.root / "docs" / "proposals" / "p15"
+        candidates = [pdir / numeric[area], pdir / "design" / (area + ".md"), pdir / (area + ".md")] if area in numeric else [
+            pdir / "design" / (area + ".md"), pdir / (area + ".md")]
+        for d in candidates:
             if d.is_file():
                 text = section(d.read_text(encoding="utf-8"), spec)
                 if text is not None:
