@@ -641,9 +641,12 @@ class P1X48DocsChecks(unittest.TestCase):
             errors.append("rule 7 does not name owns, tests, edits, fixtures and frozen files")
         if "冻结文件只许改" not in rule:
             errors.append("rule 7 does not exempt frozen paths listed in the card")
-        allowed = set(card.get("owns", [])) | set(card.get("tests", [])) | set(card.get("edits", []))
+        allowed = (set(card.get("owns", [])) | set(card.get("tests", [])) | set(card.get("edits", []))
+                   | set(card.get("fixtures", [])))
         for path in changed:
-            if path not in allowed:
+            in_fixture = any(path == f or path.startswith(f.rstrip("/") + "/")
+                             for f in card.get("fixtures", []))
+            if path not in allowed and not in_fixture:
                 errors.append(f"rule 7 rejects legal edits path {path}")
         return errors
 
@@ -664,8 +667,9 @@ class P1X48DocsChecks(unittest.TestCase):
         rules = self._rules_map(cubic)
         self.assertIn(7, rules)
         self.assertIn(8, rules)
-        card = {"owns": ["a.rs"], "tests": [], "edits": ["tools/tests/test_checks.py", "Cargo.toml"]}
-        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py", "Cargo.toml"]))
+        card = {"owns": ["a.rs"], "tests": [], "edits": ["tools/tests/test_checks.py", "Cargo.toml"],
+                "fixtures": ["tests/data/new/"]}
+        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py", "Cargo.toml", "tests/data/new/a"]))
         self.assertTrue(self._rule7_errors(rules[7], card, ["crates/other/src/x.rs"]))
         self.assertTrue(self._rule7_errors(rules[7].replace("edits", "other"), card, ["tools/tests/test_checks.py"]))
         self.assertTrue(self._rule7_errors(rules[7].replace("冻结文件只许改", "冻结文件一律不许改"), card, ["Cargo.toml"]))
@@ -803,6 +807,9 @@ class P1X48DocsChecks(unittest.TestCase):
         readme = self._read("docs/03-adr/README.md")
         adr = self._read("docs/03-adr/0025-p15-process.md")
         self.assertEqual([], self._freeze_adr_errors(adr, readme, self.FINAL))
+        if subprocess.run(["git", "cat-file", "-e", self.FINAL], cwd=TOOLS.parent,
+                          capture_output=True).returncode == 0:
+            self.assertEqual(self.FINAL, self._freeze_pick(TOOLS.parent))
         good_adr = ("- 状态：已定，2026-12-27\n" + "定稿结论 前六条 三片 #350 #354 #355 " + self.FINAL + "\n")
         good_row = "| [0025](0025-p15-process.md) | x | 已定；2026-12-27 起 | x |\n"
         self.assertEqual([], self._freeze_adr_errors(good_adr, good_row, self.FINAL))
