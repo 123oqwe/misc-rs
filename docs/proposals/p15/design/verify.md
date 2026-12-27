@@ -285,9 +285,9 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 
 ### 4.5 代码 {#verify-4-5}
 
-- V-35 `tests` 没写 `run`，用这一步的会话（`own`）里**最后一次**跑过的测试命令（`tests_pass::is_test_cmd(cmd) -> bool`，只有这一份，`pick.rs` 也问它；开头是 `cargo test`、`cargo nextest`、`npm test`、`npm run test`、`pnpm test`、`yarn test`、`bun test`、`bun run test`、`pytest`、`python -m pytest`、`python -m unittest`、`go test`、`jest`、`npx jest`、`vitest`、`npx vitest`、`make test`，按整词比，`python3` 同 `python`）；外部执行器做的从它自报的里找（V-91），不拿来作证，一律重跑。那次退出 0、之后文件没再变（`save::diff`：从不晚于那次调用结束的最近一个存档点到现在，是空的）→ 用日志作证，不重跑；变过、或者答 `None` → 重跑，时限取上次用时的 3 倍，在 1 到 10 分钟之间。**改之前就不过的不算它的**：日志里改之前同一条命令也失败过，或在存档点的副本里也失败，记不必需的 `unknown`：`already failing before the change`。记 `pass` 就成了没验装作过了。
+- V-35 `tests` 没写 `run`，用这一步的会话（`own`）里**最后一次**跑过的测试命令（`tests_pass::is_test_cmd(cmd) -> bool`，只有这一份，`pick.rs` 也问它；开头是 `cargo test`、`cargo nextest`、`npm test`、`npm run test`、`pnpm test`、`yarn test`、`bun test`、`bun run test`、`pytest`、`python -m pytest`、`python -m unittest`、`go test`、`jest`、`npx jest`、`vitest`、`npx vitest`、`make test`，按整词比，`python3` 同 `python`）；外部执行器做的从它自报的里找（V-91），不拿来作证，一律重跑。那条命令里（引号、括号外，前面没有 `\` 的）还有 `|`、`||`、`;`、单独的 `&` 或换行的（`2>&1` 这种转向不算），退出码可能是后面那条的（`cargo test | tail -20` 没过也是 0）：不拿来作证，只取头一个这种记号前面的那段重跑，时限同下。别的，那次退出 0、之后文件没再变（`save::diff`：从不晚于那次调用结束的最近一个存档点到现在，是空的）→ 用日志作证，不重跑；变过、或者答 `None` → 重跑，时限取上次用时的 3 倍，在 1 到 10 分钟之间。**改之前就不过的不算它的**：日志里改之前同一条命令也失败过，或在存档点的副本里也失败，记不必需的 `unknown`：`already failing before the change`。记 `pass` 就成了没验装作过了。
 - V-36 重跑用新进程、新的 `Env`，不继承执行者会话里改过的目录和变量，`EnvWant.keep` 清空、家目录从空的开始（`base.md` B-256）。隔离和网络照这个任务的档，不额外收紧，不然会冤枉失败；隔离牢不牢，另外验（V-79）。验收的命令不经过会话的批准，所以会改外面的不跑，没有隔离的机器上还没点过头的也不跑（`Act::by_itself` 判，`act.md` P-154），都记 `unknown`：前一种写 `blocked: run "git push" as a check | rule: verify.command | to allow: make it a step in the flow`，后一种写 P-154 那句。这是两道门：没有隔离能不能跑，看环境、权限档和授权；会不会改外面，只看命令的字，只由 `touches_outside`（`command.rs`）判：`actions::command_class` 归到 `outward`、`final` 两级的，和 `actions::self_approval` 认出来的（`openagent approve` 这类替你点头的），回这整句话，别的回 `None`。`command`、`tests` 和流程发布前的检查（W-75）都调它。理由：写两份迟早对不上，发布时说行、跑起来又拦。
-- V-37 `failing = "<命令>"`（原来失败的那条）：现在要过；改之前要真失败过，不然是 `fail`：`<命令> did not fail before the change`。先在日志里找改文件之前的那次真失败；没有，就开一个副本跑一次：`workspace::open`，`OpenReq.at = since`，跑以前先把这一步新加、改过的测试文件（认法见 V-38，链接不算）从现在的目录抄进副本：测试常常是这一步才写的，旧代码里没有它，“找不到文件”也会退出非 0。两处都照下表判“真失败”，先去掉颜色码：
+- V-37 `failing = "<命令>"`（原来失败的那条）：现在要过；改之前要真失败过，不然是 `fail`：`<命令> did not fail before the change`。先在日志里找改文件之前的那次真失败；没有，就开一个副本跑一次：`workspace::open`，`OpenReq.at = since`，跑以前先把这一步新加、改过的测试文件（认法见 V-38，链接不算）用 `copy_held`（`box.md` E-9）从现在的目录抄进副本：测试常常是这一步才写的，旧代码里没有它，“找不到文件”也会退出非 0。两处都照下表判“真失败”，先去掉颜色码：
 
 | 程序（看命令里的词） | 有几条没过 | 一条都没跑到 |
 |---|---|---|
@@ -311,7 +311,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 
 ### 4.7 回执、送达、必要节点 {#verify-4-7}
 
-- V-41 `sent` 先问 `approve::later_of(rd, run, path)`（L-117）：没人看管时要你批的外发，会排成最外层的 `later_` 步骤，这一步先收工（L-52）。有一条，这一步就算已经交代：过，`note` 写 `queued as later_3fa2; it runs when you approve`；你拒了的也过，写 `you said no to later_3fa2`；批了没做成的，由 `later_` 那一步自己报，任务照样 `incomplete`。理由：不认它，每封排着队的信都判成“没发”，打回去又排一封，你一批就发两封。没有排队的，再查 `actions` 表里这一步（和它里面）的行，只数这一回的（`action::since` 以后，`ledger.md` L-154；日志里数的也是）（发给你自己的不进这张表，L-57：改看这一步的会话日志，`actions::describe` 归成 `own`、对象对得上、结果是 `Ok` 的调用，一次算一行 `done`）：`done` 且有回执 → 过；能精确查询的（`Lookup::Exact`），再用 `connect::lookup` 到外面查一次，以外面为准；`unknown` → `unknown`，绝不退回重做，免得发两遍；`failed absent`、一行都没有 → `fail`（同一个对象后来做成了的不算）；写了 `to` 的，多于 `times` 也是 `unknown`：`sent 2 times, expected 1`（没写 `to` 的，自动加上的就是，不数次数，只看有没有没做成、说不清的），收不回来的事由你看。
+- V-41 `sent` 先问 `approve::later_of(rd, run, path)`（L-117）：没人看管时要你批的外发，会排成最外层的 `later_` 步骤，这一步先收工（L-52）。有一条（写了 `to`、`class` 的，还得对得上：拿那个 `later_` 步骤抄下的工具和参数问 `actions::describe`，和下面认 `actions` 的行一样比；一条都对不上的当没有排队），这一步就算已经交代：过，`note` 写 `queued as later_3fa2; it runs when you approve`；你拒了的也过，写 `you said no to later_3fa2`；批了没做成的，由 `later_` 那一步自己报，任务照样 `incomplete`。理由：不认它，每封排着队的信都判成“没发”，打回去又排一封，你一批就发两封。没有排队的，再查 `actions` 表里这一步（和它里面）的行，只数这一回的（`action::since` 以后，`ledger.md` L-154；日志里数的也是）（发给你自己的不进这张表，L-57：改看这一步的会话日志，`actions::describe` 归成 `own`、对象对得上、结果是 `Ok` 的调用，一次算一行 `done`）：`done` 且有回执 → 过；能精确查询的（`Lookup::Exact`），再用 `connect::lookup` 到外面查一次，以外面为准；`unknown` → `unknown`，绝不退回重做，免得发两遍；`failed absent`、一行都没有 → `fail`（同一个对象后来做成了的不算）；写了 `to` 的，多于 `times` 也是 `unknown`：`sent 2 times, expected 1`（没写 `to` 的，自动加上的就是，不数次数，只看有没有没做成、说不清的），收不回来的事由你看。
 - V-42 `delivered` 只看待发表里有没有这份产物，真送到没有另记（9 节）。送不到由渠道重试，不该让执行者重写报告。
 - V-43 `steps_done`：点名的步骤都是 `done`，自己带的必需检查都过。没做成的按步骤编号的字母序列出，括号里是它的阶段；`done` 了、自己的必需检查没过的写 `lint (checks failed)`。因条件不成立而跳过的要在 `need` 里点了名才算没做。
 
@@ -327,7 +327,7 @@ async fn diff(core: &Core, app: &Arc<App>, a: &Artifact, b: &Artifact) -> Result
 
 **怎么做**
 
-- V-44 `artifact::render`（签名见 1.1）：`Pages = All | Pick(几张) | These(哪几页)`；`Page { n: u32, image: PathBuf, text: Option<String> }`；`RenderError = NoWay(String) | NeedsPack(String) | Failed(String)`。`limit` 平常给 60 秒，到点停掉转换的进程、不留半张图，答 `Failed`；`looks_ok` 记 `unknown`：`could not render the page in 60 seconds`，东西照交。`looks_ok` 写了 `timeout_s` 就用它。理由：转换程序会卡死。网页那一行看交付物自己的标记，不看有没有人在场：截图验收本来就没人看着，写这一页的会话读过信，页里就可能写着信。先看缓存（键 = sha256、页、150 dpi），再按类型：
+- V-44 `artifact::render`（签名见 1.1）：`Pages = All | Pick(几张) | These(哪几页)`；`Page { n: u32, image: PathBuf, text: Option<String> }`；`RenderError = NoWay(String) | NeedsPack(String) | Failed(String)`。`limit` 平常给 60 秒，到点停掉转换的进程、不留半张图，答 `Failed`；`looks_ok` 记 `unknown`：`could not render the page in 60 seconds`，东西照交。`looks_ok` 写了 `timeout_s` 就用它。理由：转换程序会卡死。网页那一行看交付物自己的标记，不看有没有人在场：截图验收本来就没人看着，写这一页的会话读过信，页里就可能写着信。先看缓存（键 = sha256、页、150 dpi、画它的包的版本；用浏览器截的不进缓存：旁边的样式、图片变了，它自己的 sha256 不变），再按类型：
 
 | 类型 | 用什么（选型在 `tools.md` 第 8、10 节） |
 |---|---|

@@ -96,7 +96,7 @@ fn set_state(tx: &mut Tx, name: &str /* 团队写 team:<名> */, to: Status, by:
 ```
 
 - A-1 一个岗位只在一个团队里，成员就是 `agents.team` 等于它的那些。团队连自己最多 5 层，超了：`team 't6' cannot be under 't5': teams nest at most 5 levels`；成环：`team 'a' cannot be under 'b': 'b' is already under 'a'`。岗位的 `boss` 一样查：`agent 'a' cannot be under 'b': 'b' is already under 'a'`，写自己的是 `agent 'a' cannot be under 'a'`；建、改、抄、转正、换人都查。理由：“谁能改谁”沿 `boss` 往上走（A-45），绕成圈，手下就能改上级的权限。
-- A-2 能不能用，取岗位自己和往上各级团队里最严的状态，从严到松是 `archived disabled paused active`。停用、暂停、归档碰上已经更严的状态，什么都不改，回 `already disabled`（写实际的）：对归档的岗位敲 `pause`，不能反而把它放松了：
+- A-2 能不能用，取岗位自己和往上各级团队里最严的状态，从严到松是 `archived disabled paused active`。停用、暂停、归档碰上已经一样或更严的状态，状态不改，回 `already disabled`（写实际的）：对归档的岗位敲 `pause`，不能反而把它放松了。原来不是你停的、这次是你亲手停（`user:restore` 不算），只把 `off_by`、`off_why` 换成你的；反过来，你亲手停过的，别人再停得更严，状态照改，这两格还留你的。不然停它的那个自己就能再打开（A-76）。各种状态：
 
 | 状态 | 新活 | 在跑的 | 消息 |
 |---|---|---|---|

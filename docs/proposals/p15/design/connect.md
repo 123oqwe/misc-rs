@@ -167,7 +167,7 @@ pub struct Wire { pub biz_key: Arc<dyn Fn(&str, &str) -> Option<(String, bool /*
 | 你另外起的本机服务 | `you run it yourself on this computer; openagent only checks the paths and data sent to it` |
 | 远程 | `it runs elsewhere; openagent only controls what is sent to it` |
 
-  每一行末尾都接它收得了哪一级（`act.md` P-62）：平常是 `; it may get anything you marked private`，写了 `max_data = "normal"` 的是 `; it never gets files you marked private`，`local_only` 的是 `; it may get everything, also what must stay on this computer`；断了网的项目里再接 `; no network in this project`。
+  每一行末尾都接它收得了哪一级（`act.md` P-62）：平常是 `; it may get anything you marked private`，写了 `max_data = "normal"` 的，远程的是 `; it never gets files you marked private`，在这台电脑上跑的是 `; openagent never sends it files you marked private, but it may still open them itself`（罩着的那一层只藏钥匙那份名单），`local_only` 的是 `; it may get everything, also what must stay on this computer`；断了网的项目里再接 `; no network in this project`。
 
   - 罩着的服务起不来，或者工具回 `Error`，而且文字里有藏着的路径，或者有 `credentials` `permission denied` `operation not permitted` `not logged in` 之一（不分大小写）：末尾加一行 `[aws cannot see your key folders. If it needs its own login, the user can add reads = ["~/.aws"] under [mcp.aws] in config.toml]`。断了网的会话里，光有 `operation not permitted`、没提到哪个藏着的路径的，只接断网那句（`box.md` E-233），不接这句：一个结果只接一句。填哪个路径：先看文字里提到的，再看命令的词（按 `-` `/` `@` 拆开）里有没有 `LOGINS` 里的程序名；只挑真藏着的，都没有写 `<folder>`。文字里有 `Failed to initialize sandbox`、`sandbox_apply` 的换成 `[web starts its own sandbox, and macOS refuses a second one. The user can add hide = false under [mcp.web] in config.toml]`。一个会话里一个连接说一次。不替你放开。
   - 理由：不说，你只看到“找不到登录”，会以为是服务坏了。
@@ -781,7 +781,7 @@ rw = ["~/.claude", "~/.claude.json"]  # 隔离里可读写，设置那几份除�
 - C-57 `copy` = 工作区副本加 E 的 `sandbox` 环境；只读的步骤不管写了哪种都不建副本，用 `sandbox` 环境开 `EnvWant.read_only`（E-168）。步骤写了 `who.root` 的，不看执行器文件里的 `dir`：就在那个目录里、用 `sandbox` 环境干，不建副本，不合回来，`writes` 由 `runner.md` R-173 查；理由：活要干在马上就要提交的那个目录里。`project` 用 `local` 环境，先 `save::take`，能 `undo`；不是你的文件、不是 `free` 预设的：`blocked: run mine directly in the project | rule: dir = "project" needs your own file and preset free | to allow: set dir = "copy", or write ~/.open-agent/executors/mine.toml and use preset free`。没有隔离可用时照约定 10.3。EX01 只读收窄任务在 Windows 等 local 环境须另证执行器全程兑现限制，包含全部写通道。E-168 的工具旗标本身不够，无法证明则建子和启动前拒绝。
 - C-58 登录的次序：`secret_env` → 环境里的 `ANTHROPIC_API_KEY`、`CODEX_API_KEY` → 环境里的 `CLAUDE_CODE_OAUTH_TOKEN`（只按名字传过去，我们不存不写）→ `rw` 目录（`~/.claude`、`~/.codex`）里有登录文件 → 没有文件，就问程序自己：`claude auth status`、`codex login status`，退出码 0 就算登录了，照有文件那样办。最后这一步不能省：macOS 上 claude 的登录存在系统钥匙串里，`~/.claude` 下平时没有登录文件（[出处](https://code.claude.com/docs/en/authentication)）；codex 设成 `keyring` 时也一样（[出处](https://developers.openai.com/codex/auth)）。都没有：`claude is not signed in; run: claude, then /login`；`codex is not signed in; run: codex login`。不劝你把订阅的令牌存进来：条款不许开发者收、存它（https://code.claude.com/docs/en/legal-and-compliance ）。
 - C-236 **不记的对话，它那边也不留。** 任务标签里有 `memory:off`、`temp` 的（那样的对话派出来的，`memory.md` N-115）：claude 加 `--no-session-persistence`，环境里加 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`（https://code.claude.com/docs/en/cli-reference 、https://code.claude.com/docs/en/memory ）；codex 加 `--ephemeral`（https://learn.chatgpt.com/docs/non-interactive-mode ）。代价是断了接不回原来那场：`caps.resume` 当假，照 C-213 第 2 条新开一场、带上接手单。说 ACP 的没有这样的开关：交给它以前不拦，`task show` 和临时对话关掉时那一行（`base.md` B-309）后面多一句 `gemini may keep its own record of what it was given.`。理由：它们平常把整场对话存进自己的文件夹，claude 还有自己的记忆；我们这边删干净了，你的原话还在那里。
-- C-128 **它改不了你自己那份设置**。`rw` 里这几样只能读：`~/.claude` 的 `settings*.json CLAUDE.md skills/ agents/ commands/ plugins/`，`~/.codex` 的 `config.toml AGENTS.md`，经 `EnvSpec.ro` 交给隔离（E-6）；还没有的先建空的（`.json` 写 `{}`），做完还是空的就删，不然它自己建一个就绕过去了。登录、会话记录照写。要让它改，把那个文件写进 `rw`。没有隔离的机器上“只能读”管不住：claude 动它们要过 C-150 那一问；codex 不问我们，开工前抄一份，做完比一眼，变了就在结果后面说 `codex changed ~/.codex/config.toml while it worked: this computer has no sandbox to stop it. The old one is kept at <路径>`，没变的不留。
+- C-128 **它改不了你自己那份设置**。`rw` 里这几样只能读：`~/.claude` 的 `settings*.json CLAUDE.md skills/ agents/ commands/ plugins/`，`~/.codex` 的 `config.toml hooks.json AGENTS.md rules/`，经 `EnvSpec.ro` 交给隔离（E-6）；还没有的先建空的（`.json` 写 `{}`），做完还是空的就删，不然它自己建一个就绕过去了。登录、会话记录照写。要让它改，把那个文件写进 `rw`。没有隔离的机器上“只能读”管不住：claude 动它们要过 C-150 那一问；codex 不问我们，开工前抄一份，做完比一眼，变了就在结果后面说 `codex changed ~/.codex/config.toml while it worked: this computer has no sandbox to stop it. The old one is kept at <路径>`，没变的不留。
   - `copy` 而且凭钥匙、令牌登录的（前三种），不给 `~/.claude`：`CLAUDE_CONFIG_DIR` 指到 `~/.open-agent/ext/claude`，每次开工从你那份拷 `settings.json CLAUDE.md skills/ agents/ commands/`。换了登录办法，原来那场当续不了。
   - `~/.claude.json` 得能写（账号在里面），可它也记着 MCP 服务：收工时 `mcpServers` 变了，`tell` 一次 `mcpServers in ~/.claude.json changed while claude was working; check it before you run claude yourself.`。
   - 理由：它加一个钩子，下回你自己开 claude 时就在隔离外跑。
@@ -1126,7 +1126,7 @@ impl Lines {
 
 | 它答 | `Found` |
 |---|---|
-| `done` | `Yes`，回执的 `id` 是这个编号，`text` 是结果的前 200 个字；它自己报了错的 → `No` |
+| `done` | `Yes`，回执的 `id` 是这个编号，`text` 是结果的前 200 个字；它自己报了错的 → `No`；没成、结果正好是 `canceled` 的（做到一半被叫停，C-201）→ `Unsure`：`mac stopped in the middle of this; part of it may have been done` |
 | `never`，而且它的账盖得住这件事的时刻（`covers_ms`） | `No` |
 | `never`，盖不住 | `Unsure`：`mac no longer remembers calls from that time` |
 | `running`、`cut` | `Unsure`：`still running on mac`、`mac lost power in the middle of this` |
@@ -1143,7 +1143,7 @@ impl Lines {
   - 哪样工具都能这样交，不只 `send_file`。级别跟连接走（`private`）。同一份同时要两次，共用一份收，收完各放一份。
   - 断电：半份按整块数，多出来的半块扔掉；末尾那块坏了，第 3 步认得出来，从头来一次。半份留 7 天（`[retention] work`）。
   - 理由：2 GB 的视频断一次就从头来，永远传不完；塞进那条线，别的话都得等它，base64 还要多三分之一。
-- C-194 **把文件交给设备，先问会话自己读不读得到。** 参数表里写着 `"format":"file"` 的参数，收的是**这头**的路径。池先问会话的环境 `env.resolve(路径, Read)`：读不到的，回的就是 `read` 那句拦截，设备一个请求都收不到。是普通文件、大小没超（同 C-193 那句），参数换成 `node-file:d-<sha256 前 16 位>`，`_meta` 的 `openagent/files` 里写 `{"d-…":{"name":"report.pdf","bytes":120400,"sha256":"…"}}`；设备一块一块 `GET`，对过 sha256 才用。口子只在这次调用还等着的时候开。
+- C-194 **把文件交给设备，先问会话自己读不读得到。** 参数表里写着 `"format":"file"` 的参数，收的是**这头**的路径。池先问会话的环境 `env.resolve(路径, Read)`：读不到的，回的就是 `read` 那句拦截，设备一个请求都收不到。是普通文件、大小没超（同 C-193 那句），算 sha256 和取每一块都用 `open_held`（`box.md` E-9）打开再读，打开的不是那个真实路径就当原件变了；参数换成 `node-file:d-<sha256 前 16 位>`，`_meta` 的 `openagent/files` 里写 `{"d-…":{"name":"report.pdf","bytes":120400,"sha256":"…"}}`；设备一块一块 `GET`，对过 sha256 才用。口子只在这次调用还等着的时候开。
   - 池给这样的参数填 `annotations.openagent.files`，所以批准盖得住文件内容（`act.md` P-48），级别照 `max_data` 比（P-63）。取到一半文件变了，设备再取一次，还对不上：`report.pdf changed while it was being sent; try again`。
   - 断电：这头不留东西；设备收了一半的，下次同一份接着收。理由：主程序在隔离外面读文件，不先问会话，“发到我的 Mac”就成了拿私钥的路。
 
@@ -1343,9 +1343,9 @@ pub enum Right { See, Task, Approve, Pair, Config, SeeAll }
 - C-127 **后来的人看不到你的东西**。不是你本人的：`see` 只看他自己派的（`/tasks` `/status` `/cost`、按钮、回复都照这个，`task` 也只停得了、补得了这些），别的回 `you can only see tasks you started here; ask the owner`；不用命令、说大白话也一样（C-162）；他的私聊和所有的群 `max_data` 是 `normal`，发给他的每一条先过 `labels::fits`（P-63），不够的换成 `This answer has private data and was not sent here. The owner can allow it: openagent channel pair <地址> --max-data private`。要给更多，在电脑上写 `--allow see-all`、`--max-data private`。没标过级别的本机文件照 C-181。理由：他说“列最近的邮件”，用的是你的邮箱。他派的活在他自己那间文件夹里干（C-132），照旧读得到你的普通文件：放他进来是你点的头；只想让他用一个岗位，写 `--as <岗位>`；没见过的人先配对（C-72）。
 - C-181 回复、通知和附件入待发表前及重送时先过硬性限制和 `act.md` 第 6.2 节的凭证检查。下面的放行只针对未标级别的文件。**没标过的本机文件，进群以前问你一次。** 往群里、往不是你本人的私聊送任何一条（回话、结果、附件、通知）以前，除了 C-127 那一比，再看它带的 `Label.loose`（`act.md` P-139）；附件看它自己的路径。空的照发。不空、又没答过的，这一条不进群：
   - 原文发到你的私聊（没有就照 C-89 的 `[notify] to`），群里只有一句 `The answer is in a private chat with the owner.`。
-  - 同一个事务里建一条 `question` 待办，发到你的私聊，键 `outbox:share:<会话>:<地址>:<文件夹的 sha256 前 8 位>`，标题 `This answer used files in ~/Documents. Send it to "Team chat"?`；几个文件夹就写在一条里，键用第一个。选项：`send` 发到这里（这个会话、这个群以后都不再问）；`folder` 这个文件夹以后都行；`private` 只发给我（默认，到期没人答也是它）。同一个键开着的时候，后面的照样先发给你，不再建第二条。
+  - 同一个事务里建一条 `question` 待办，发到你的私聊，键 `outbox:share:<会话>:<地址>:<这几个文件夹排好序、用换行连起来的 sha256 前 8 位>`，标题 `This answer used files in ~/Documents. Send it to "Team chat"?`；几个文件夹就写在一条里；后来多用了一个没问过的，键就不同，再问一次。选项：`send` 发到这里（这个会话、这个群，用的还是这几个文件夹，以后不再问）；`folder` 这个文件夹以后都行；`private` 只发给我（默认，到期没人答也是它）。同一个键开着的时候，后面的照样先发给你，不再建第二条。
   - 答了走 `channel::on_answer`：前两种在同一个事务里把那条原文排给群，去重键后面加 `@share`；提交以后，`folder` 往全局 `config.toml` 写一段 `[[data]]`，`path` 是那个文件夹、`level = "normal"`，`private` 写 `level = "private"`，走 `setup::edit`（B-83）。要写的先记在内存里，等这个事务提交了，由发的小任务（`outbox::send`）写。断在写配置以前：群里那条不会发两遍，配置没写上，下次读到再问一次，不会悄悄放行。
-  - 答过的认法：`folder`、`private` 看 `[[data]]`，以后就是普通的级别，不归这条管；`send` 看 `asks` 里这个键最近一次的回答。
+  - 答过的认法：`folder`、`private` 看 `[[data]]`，以后就是普通的级别，不归这条管；`send` 看 `asks` 里这个键最近一次的回答；带 `more` 的认不出又多了哪个，不算答过，每条都问。
   - 工作目录里的、群里传来的附件、你自己的私聊、网页和终端：一次都不问。理由：问在送出去的那一刻，答一次就记住；开头就问“哪些文件夹是私人的”，没人答得全。
 - C-74 有权限才带 `By::User { via: "telegram:<人>" }`。密钥不在渠道里收（P-67），回 `secrets are not taken here; on your computer: openagent secret set <名字>`：一句话开头是 `secret set <名字>`（前面带不带 `openagent`、`/` 都算）的，`meet` 就答这一句，正文不存。你写的程序也是这五项，也记在 `peers`，令牌归 Gateway 发（`gateway.md` S-149）。加设备（控制台、`--at`）是另一套身份，互不通用；撤设备归 S，旧连接当场断。
 - C-75 群里只理点名、回复和斜杠命令，写进 `hear` 的群句句都听（陌生人的不听；`hear`、`private` 从 `tx.app(目录)` 读，目录是这个地方的 `root`，空着用数据目录，那里没有项目，就是“只有全局”那份）；认的都是**发言的人**。要批准的、带私人材料的、用了没标过的本机文件的（C-181）发到本人私聊，群里只写 `waiting for approval`。
@@ -1369,7 +1369,7 @@ pub enum Right { See, Task, Approve, Pair, Config, SeeAll }
   |---|---|
   | 看一样指明的东西、列一类 | 只有这个聊天自己的：那样东西的标签里有同一个 `peer:`，或者 `channel::sees` 答真。指着别的回 `denied`：`you can only see tasks you started here; ask the owner`；`list` 只列自己的，不说少列了几条 |
   | 分不出是谁的那些只读命令 | 要 `see-all`，没有回 `this belongs to the owner; ask them, or they can allow it: openagent channel pair <地址> --allow see-all,task`。`agent list find`、`flow list check`、`model list`、`pack list` 照给：干活要靠它们挑，里面只有名字和说明 |
-  | `task` | 要有 `task`；指着任务、会话的照第一行。`trigger add`，和看、改、停他自己登记的规则也算这一项：一次性的直接登记，长期的照 `auto.md` W-50 变成你的一条待办 |
+  | `task` | 要有 `task`；指着任务、会话、规则的照第一行。`trigger add`，和看、改、停他自己登记的规则也算这一项：一次性的直接登记，长期的照 `auto.md` W-50 变成你的一条待办 |
   | `pair`、`config` | 他有这一项的，照会话平常那样；没有的不拒，变成你的一条待办 |
   | 只有你能做的（S-150 表里 `owner` 和“只有你本人”两行） | 照旧不行 |
 

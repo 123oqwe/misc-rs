@@ -510,7 +510,7 @@ async fn carry_out(core: &Core, id: &AskId) -> Result<Reply, ApiError>; // 执�
   2. 原来那条待办建出来就标成已答（`by = system`，`Reject{note}`，`body.later` 写新步骤的编号），所以断电重来不会再排一次。`note`：`Not done yet. It is queued as step later_3fa2b1c0 and will run exactly as written once the user approves it. Continue with work that does not need its result. If nothing is left, finish and say it is waiting.`
   3. 新步骤照 7.2 自己停下等批。五封信一次批完，一起发。你拒绝的，同一个事务里 `set optional = true`：是你不要，不算没做成。
   - 照旧停下等的：凭证确认（留在原调用，不复制到 `later_`）、命令行、写文件、跑出隔离这几类（后面的活要用它的结果）；直接跑工具的 `tool` 步骤（它就这一下，没有别的可先做，L-122）；直接下游里有 `wait` 步骤的（等的就是它换来的回音，信没发就开始等，等到超时也等不来）；有人在等的任务；`later_` 步骤自己。
-- L-117 `approve::later_of(rd: &Reader, run: &RunId, path: &Path) -> Result<Vec<Later>, DbError>`：这一步（连同它里面的）排出去了哪些，只算这一回的（L-154）。照上面第 2 步的 `body.later` 找到新步骤，看它现在怎样：`Later { step: Path, state: LaterState }`，`LaterState = Asked | Refused | Running | Done | Failed`。验收的 `sent`、`state` 用它（`verify.md` V-41）：排上了就算这一步已经交代，你拒了的也算；批了没做成，由 `later_` 那一步自己报。理由：不认它，每封排着队的信都会被判成“没发”，打回去重写。
+- L-117 `approve::later_of(rd: &Reader, run: &RunId, path: &Path) -> Result<Vec<Later>, DbError>`：这一步（连同它里面的）排出去了哪些，只算这一回的（L-154）。照上面第 2 步的 `body.later` 找到新步骤，看它现在怎样：`Later { step: Path, state: LaterState }`，`LaterState = Asked | Refused | Running | Done | Failed`。验收的 `sent`、`state` 用它（`verify.md` V-41）：排上了就算这一步已经交代，你拒了的也算（`sent` 写了 `to`、`class` 的，还要对得上）；批了没做成，由 `later_` 那一步自己报。理由：不认它，每封排着队的信都会被判成“没发”，打回去重写。
 - L-53 子 agent 缺的是权限本身（规则直接拒绝）：它用 `submit` 交 `blocked`，写明缺什么；父会话收到的是资料，**不是批准**，它可以自己做（过自己的闸门），或者提一条命令请你点头（L-114）。
 - L-54 `-p` 照旧：没人能答就退出码 2，`--approve` 接着来。
 
@@ -637,7 +637,7 @@ struct Receipt { at_ms: u64, id: Option<String>, url: Option<String>, text: Stri
 
   新的一次把顺序换了、先发一封全新的，会因为第 4 条先问你一句：是多问。发成过的那几封一个字没变的，照第 2 条拦下，中间哪一封失败过都一样。
 
-  沿用一行时 `tries + 1`，这一行从此记的是这一次：会话、调用、摘要、标题、凭什么放行都换成这次的，`looks` 归零（再说不清时从第 0 分钟重新数，L-65）；内容换了的，`created_ms` 也用这一次的，没换的留着第一次动手的时刻（`act.md` P-116）。`absent` 的 `biz_key` 不变：万一第一次其实做成了，对方认得出是同一件。`failed` 的换一个新号（“第几次”取同类最大的加一）：对方明确说没做，旧号只会把那次失败原样退回来。同样的道理，连接写了 `idem = "saves-errors"`（连失败的回答也按编号存着，`connect.md` C-122）、能按编号查、第 15 分钟那次还是“没有”的（L-65），记 `absent` 的同一个事务里就换新号；`Search` 的、你自己答 `no` 的不换。例外一种：你的设备（连接是 `[node]`）答过 `cut` 的，你答 `no`，同一个事务里就换新号：旧号它只会回 `cut off while running`（`connect.md` C-196），答多少次都做不出去。`resent` 跟着编号走：沿用一行、编号没换的记真，换了新号的回到假（`connect.md` C-34 用它分“这个编号用过了”说的是不是我们自己）。
+  沿用一行时 `tries + 1`，这一行从此记的是这一次：会话、调用、摘要、标题、凭什么放行都换成这次的，`looks` 归零（再说不清时从第 0 分钟重新数，L-65）；内容换了的，`created_ms` 也用这一次的，没换的留着第一次动手的时刻（`act.md` P-116）。`absent` 的 `biz_key` 不变：万一第一次其实做成了，对方认得出是同一件。`failed` 的换一个新号（“第几次”取同类最大的加一）：对方明确说没做，旧号只会把那次失败原样退回来。同样的道理，连接写了 `idem = "saves-errors"`（连失败的回答也按编号存着，`connect.md` C-122）、能按编号查、第 15 分钟那次还是“没有”的（L-65），记 `absent` 的同一个事务里就换新号；`Search` 的、你自己答 `no` 的不换。例外一种：你的设备（连接是 `[node]`）答过 `cut`、或者做到一半被叫停的（`connect.md` C-192），你答 `no`，同一个事务里就换新号：旧号它只会回 `cut off while running` 或存着的 `canceled`（`connect.md` C-196），答多少次都做不出去。`resent` 跟着编号走：沿用一行、编号没换的记真，换了新号的回到假（`connect.md` C-34 用它分“这个编号用过了”说的是不是我们自己）。
 - L-63 `runner` 扩展怎么答：
   - `New` → 放行，交给别的扩展决定。
   - `Done`、内容一样 → `Deny`：`blocked: send email to bob@example.com | rule: already done at 14:02 (receipt 18f2a…), not sent again | to allow: nothing needed; to really send it twice, do it from a chat`。agent 步骤看到的就是这句话；直接跑工具的步骤把它当成做完了（`runner.md` R-80）。
@@ -686,7 +686,7 @@ fn conclude(tx: &mut Tx, id: &ActionId, how: End, by: &By) -> Result<(), ApiErro
 
   能按编号查也不敢当场信“没有”的两种：连接写了 `idem = "saves-errors"` 的，算 `absent` 就要换新号（L-62）；没写 `idem` 的，对方不认编号。请求对方还在办、过几秒才落账，或者落了账还搜不到，这时换个号再来就是两笔；`idem = true` 的旧号再来，对方认得出是同一件，所以当场就算。代价：这两种真没做成的，多等 15 分钟。
 
-- L-66 问你的那条是 `question`：`Did this go through? Send email to bob@example.com`，选项 `yes`（做成了）、`no`（没做成，可以再试）、`leave`（不管了，接着做）。对方认我们编号的（`idem`），多一句 `Answering no is safe until Dec 23 09:00: it goes out again with the same number, and the service counts it once.`，（答过 `cut` 的设备要换新号，不写这句）时刻是动手那一刻加 24 小时：编号对方只记这么久（Stripe 满 24 小时会清，AWS 记 36 小时，取短的）；提问时已经过了的，换成 `Look there first: answering no sends it again.`。`leave` 不加新状态：行还是 `unknown`，只清空 `next_ms`，以后不查、不问、不停步骤；同类的照样拦，之后仍能答 `yes`、`no`。`action list` 里标 `left by you`。
+- L-66 问你的那条是 `question`：`Did this go through? Send email to bob@example.com`，选项 `yes`（做成了）、`no`（没做成，可以再试）、`leave`（不管了，接着做）。对方认我们编号的（`idem`），多一句 `Answering no is safe until Dec 23 09:00: it goes out again with the same number, and the service counts it once.`，（设备答过 `cut`、或者做到一半被叫停的，要换新号，不写这句）时刻是动手那一刻加 24 小时：编号对方只记这么久（Stripe 满 24 小时会清，AWS 记 36 小时，取短的）；提问时已经过了的，换成 `Look there first: answering no sends it again.`。`leave` 不加新状态：行还是 `unknown`，只清空 `next_ms`，以后不查、不问、不停步骤；同类的照样拦，之后仍能答 `yes`、`no`。`action list` 里标 `left by you`。
 - L-67 有了结论（含 `leave`）：步骤还在跑 → 记结论的同一个事务里 `message::post` 给那个会话（走 `runner.md` R-101 那条路，和 L-114 的回话一样；工人订着自己会话的信，会送进去），键 `<会话>#action-<动作编号>`，撞上就是原来那条，重发无害；步骤 `held`、而且它的不明动作都有了结论 → 同一个事务由系统 `release{Rework}`，话就是这一句：`Checked: "send email to bob@example.com" went through (receipt 18f2a…). Do not send it again.` 或 `Checked: … did not go through. You may try it again.` 或 `Nobody can tell whether … went through, and the user said to continue. Do not repeat it.`。没有回执号的（是你答的 `yes`，或者这家不给），括号整个不写
 - L-68 会话中途出现不明不停：模型接着做别的，同类的再来会被 L-63 拦。`change`、`draft` 的不明照样去查，结论告诉模型，查不出也不问你、不停步骤。收工时还有要查的 `final` 级，结果就是 `Unknown{actions}`，步骤变 `held`，照 L-67 自动放行。
 - L-161 **说不清的，一张表看全。** 除了发给你自己的消息（最后一行），哪里都一样的四条：没有准信不盲目再发（L-60）；断网不算查过一次（L-65）；只有查到的回执和你能下结论；问你的那条没有期限，不会到期替你答（L-50）。
@@ -701,7 +701,7 @@ fn conclude(tx: &mut Tx, id: &ActionId, how: End, by: &By) -> Result<(), ApiErro
   | 命令行：写了查法的（`gh pr create` 这些） | 跑它的查法，同上 | 同第一行 | 做成过的也认（L-139） | 同第一行 |
   | 命令行：没写查法的（部署、推 `main`） | 查不了 | 立刻 | 说不清的拦着；做成过的不拦 | 同第一行 |
   | `curl` 这几样带写方法的 | 不进账本，叫模型先看一眼 | 同一个地址再写一次时（P-112） | 你点了才做 | 不停 |
-  | 你的设备 | 按编号问设备（`connect.md` C-192） | 离线、断过电的，15 分钟后 | 设备说没见过，用原编号再发 | 同第一行 |
+  | 你的设备 | 按编号问设备（`connect.md` C-192） | 离线、断过电、做到一半被叫停的，15 分钟后 | 设备说没见过，用原编号再发 | 同第一行 |
   | 发给你的消息 | 平台能查的照查（C-86） | 结果和文件，查不了的问你收到没有 | 批准和聊天的回答自动再发一次并注明；通知不发 | 任务照样 `done` |
 
   - 你能答的只有三种：做成了、没做成（可以再试）、不管了（不再查、不再问，同一件照旧拦着）。恢复备份以后问的多一个 `none`（L-111）。
@@ -870,11 +870,11 @@ async fn catch_up(core: &Core) -> Result<(), ApiError>; // 先清掉内存那份
 
 **怎么做**
 
-- L-96 文件放 `artifacts/<任务>/<sha256>`，库里一行。边拷贝边算哈希，哈希就是拷出来的那份；先落盘改名（写法照一期内容块），再写库。拷完把源文件的路径再解一次链接，和给的真实路径不一样就不收：`i/o error: the path changed while reading`（理由：查过以后换成一个指到私钥的链接，拷的就是私钥）。同一个任务里几行内容一样的共用一份。收和删同一个任务的文件排队做：收的从改名到提交，删的、到期清的从提交到删完文件，都拿着这个任务的同一把锁（Gateway 进程里的）。锁在开事务以前拿，事务的闭包里不拿：在里面等锁，会和拿着锁、等着写库的那一边互相等死。不排队，删的那边刚看完“没有别的行在用”，另一边正好交进同样的内容，行在、文件没了。断在中间只会多一个没人认的文件，`artifact::orphans(rd, dir)` 给 S 的清理用，满一天才删；S 删每一份也先拿这个任务的那把锁、删完才放，拿到以后再看一眼它的修改时间，不满一天的不删：列完单子以后又有人交了同样的内容，改名过来的就是新的。
-- L-97 版本：同一棵任务树、同一个名字，**和这个名字最新的一版比**：内容一样 → 返回那一行，`level` 取两次里高的，`external` 和 `credential` 分别取或（私人会话交了同样的内容，不能还标普通）；不一样 → 版本加一，和更早的某一版一样也加。旧版都留着。理由：价格 98、120、98 三天，和任何一版比就会退回第 1 版，你打开“最新的”看到的却是昨天的 120。
+- L-96 文件放 `artifacts/<任务>/<sha256>`，库里一行。边拷贝边算哈希，哈希就是拷出来的那份；先落盘改名（写法照一期内容块），再写库。源文件用 `open_held`（`box.md` E-9）打开，打开的不是给的那个真实路径就不收；拷完把路径再解一次链接，不一样也不收。两处都报 `i/o error: the path changed while reading`（理由：查过以后换成一个指到私钥的链接，拷的就是私钥，拷完换回来还看不出）。同一个任务里几行内容一样的共用一份。收和删同一个任务的文件排队做：收的从改名到提交，删的、到期清的从提交到删完文件，都拿着这个任务的同一把锁（Gateway 进程里的）。锁在开事务以前拿，事务的闭包里不拿：在里面等锁，会和拿着锁、等着写库的那一边互相等死。不排队，删的那边刚看完“没有别的行在用”，另一边正好交进同样的内容，行在、文件没了。断在中间只会多一个没人认的文件，`artifact::orphans(rd, dir)` 给 S 的清理用，满一天才删；S 删每一份也先拿这个任务的那把锁、删完才放，拿到以后再看一眼它的修改时间，不满一天的不删：列完单子以后又有人交了同样的内容，改名过来的就是新的。
+- L-97 版本：同一棵任务树、同一个名字，**和这个名字最新的一版比**：内容一样、那一行还是 `kept` → 返回那一行，`level` 取两次里高的，`external` 和 `credential` 分别取或（私人会话交了同样的内容，不能还标普通）；不一样，或者那一行已经 `deleted`（文件没了，还给它就取不到）→ 版本加一，和更早的某一版一样也加。旧版都留着。理由：价格 98、120、98 三天，和任何一版比就会退回第 1 版，你打开“最新的”看到的却是昨天的 120。
 - L-98 `inputs` 自动记：这次尝试的材料包里有哪些交付物（R 开始尝试时把编号记进 `attempts.plan.artifacts`，`ArtifactCmd::Put` 按会话找到那次尝试自己取），加上模型在 `from` 里写的。
 - L-99 谁能看：你全能看；会话能看自己这棵任务树的；别的任务要在 `shared_with` 里：`run:` `flow:` `agent:` `project:` `team:<名字>`（含下级团队，用 `agent::chain` 往上比）。怎么进去：`artifact share`（会话能共享自己看得到的，记一条 `artifact.shared`）；你提交任务时把编号写进输入，`task::create` 在同一个事务里替你共享给那个任务（`by` 是你的才这样，会话提的要它自己先看得到）；岗位交的，`put` 在写那一行的事务里加上它自己那个团队 `team:<名>`（`agent::chain` 的第一个，没有团队就不加，`team.md` A-50）。
-- L-100 保留：任务结束那天起 `[retention] artifacts`（30 天）。你标了保留的、共享给还在用的对象的，不删。会话删自己任务树里的直接删，删别的任务的变成待办（约定第 7 节；分派那里看不出是谁的，由 `artifact` 的 `slow` 查了以后自己调 `approve::propose`；要在提交以后删文件，所以不走 `write`）。`artifact::sweep(core)` 由 `parts.rs` 的 `chores` 那一行起，答最早到期那份的时刻、最晚一小时后（`runner.md` R-219）；到期只删文件，行留着，状态 `deleted`：先提交行，再删文件（R-151），断在中间留下的由 `orphans` 收；还有别的行在用同一份文件，就先不删文件。取一个 `deleted` 的，回 `not_found`：`p3f… "report.docx" was cleaned up on 2027-01-21; the task record is still there`，日期取 `gone_ms`，就是文件真删掉的那天。回复里都带 `level`、`external`、`credential`（交付时的级别、外来标记和凭证标记）。理由：别的会话拿去用，标记跟着走；不带的话，把网页里的话存成文件再交一次就洗白了。
+- L-100 保留：任务结束那天起 `[retention] artifacts`（30 天）。你标了保留的、共享给还在用的对象的、所在任务没结束的（做完又重新打开的也算，再结束时重新算到期），不删。会话删自己任务树里的直接删，删别的任务的变成待办（约定第 7 节；分派那里看不出是谁的，由 `artifact` 的 `slow` 查了以后自己调 `approve::propose`；要在提交以后删文件，所以不走 `write`）。`artifact::sweep(core)` 由 `parts.rs` 的 `chores` 那一行起，答最早到期那份的时刻、最晚一小时后（`runner.md` R-219）；到期只删文件，行留着，状态 `deleted`：先提交行，再删文件（R-151），断在中间留下的由 `orphans` 收；还有别的行在用同一份文件，就先不删文件。取一个 `deleted` 的，回 `not_found`：`p3f… "report.docx" was cleaned up on 2027-01-21; the task record is still there`，日期取 `gone_ms`，就是文件真删掉的那天。回复里都带 `level`、`external`、`credential`（交付时的级别、外来标记和凭证标记）。理由：别的会话拿去用，标记跟着走；不带的话，把网页里的话存成文件再交一次就洗白了。
 - L-101 `deliver` 工具：参数 `path`（必填）、`name`、`note`、`from`；路径经 `Env::resolve`；是目录 → `Error`：`report/ is a directory; deliver the files, or zip it first`。收下以后调 `verify::file_ok`（`verify.md` V-16a，看文件坏没坏），有毛病也照收，回话里多一行 `warning: …`；直接对话里再调 `verify::on_deliver`，它给的几句也接上。成功回 `delivered p3f… "report.docx" v2 (34 KB)`，并在会话日志里记一条 `Custom{owner:"deliver", kind:"delivered", {"id","name","path"}}`（`path` 是存档那份），`-p --result` 从这里收（`base.md` B-162）。经 `Control` 走，对话里也能用。大小不设上限，磁盘不够时原样报错。
 
 ```rust

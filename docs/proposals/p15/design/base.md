@@ -452,7 +452,7 @@ The old settings stay in use until you say yes.  [y] use the new ones  [n] keep 
 ### 6.4 上次能用的配置，安全启动（给 `gateway` 用；B-72c、B-72d 第 1 批，其余第 4 批） {#base-6-4}
 
 - B-72a 一份新快照开成过第一个会话以后，把它的编号写进 `snapshots/last-good`（一行，先写临时名再改名）。开会话的两处（`open.rs`、运行器的 `exec/session.rs`）拿到 `Ok` 以后调 `setup::opened(app: &App)`，由它写；读不通时给的内置那份、`--safe` 那份不写。`setup::last_good(dirs) -> Option<Snapshot>` 读回来，副本不在了答 `None`。`setup::gc` 永远留着它。
-- B-72b 全局选项 `--safe`：不读 `config.toml`、不带包、不带 MCP、不带第三方扩展，预设用 `careful`；模型和密钥引用取自 `last_good`，没有就说清缺什么。开头打一行 `safe mode: built-in settings; packs and MCP are off`。它只管这一次启动，不改任何文件。
+- B-72b 全局选项 `--safe`：不读 `config.toml`、不带包、不带 MCP、不带第三方扩展，预设用 `careful`；模型和密钥引用取自 `last_good`，没有就说清缺什么。`last_good` 里的 `[[data]]`、`[env.sandbox]` 和 `[workspace.*]` 的 `hide`（`!` 开头放开的不要）、`[workspace.*]` 写成断网的 `net` 也照用：这几样只会收紧，丢了，只留本机的材料就会发给云上的模型。开头打一行 `safe mode: built-in settings; packs and MCP are off`。它只管这一次启动，不改任何文件。
 - B-72c `setup::env_names(snap) -> Vec<String>`：这份配置里全部 `{ env = "X" }` 的名字，Gateway 比对两个终端的变量时用。取 `X` 取不到时，看密钥文件 `secrets/<小写的 x>`，有就用，`doctor` 里写明用的是文件。
 - B-72d `doctor` 的检查改成 `pub(crate) fn all_checks(..) -> Vec<Check>`，`Check` 也是 `pub(crate)`：`agent-cli` 里别的文件（`cmd/doctor.rs`）直接接着加，不再解析自己打印的字。
 
@@ -518,7 +518,7 @@ pub fn commands::table(layers: &[LayerDir], warnings: &mut Vec<String>) -> Table
   - `env` 写了好几个、又写了上限的：限不住其中哪一样的环境，挑的时候当不能用，缺什么写 `it cannot limit <那几样> here: <LimitCaps.missing 的 what>`；一个都限不住，照旧挑第一个，由工厂报（`box.md` E-92）。理由：你列了容器，就是愿意换过去。只写了一个的不替你换。
   - 单个步骤写不了，写了报 `image, image_setup, bins, setup, memory, cpus, pids and disk go in [defaults] or in a role file, not on a step`：给那一步派一个带这些的角色就行，编译的那步给 8 GB、跑别人代码的那步给 1 GB 就是两个角色。理由：断网的会话，`setup` 也能到包仓库（`box.md` E-143），`image_setup` 联着网建，所以只收你写过、看过的文件里的，临时拼的图带不进来。会话替你提交、发布的流程带着 `setup`、`image_setup`，而它自己断着网，照 `team.md` A-29 当成“更宽”，变一条待办。
 - B-81 命令文件照 `14-phase2.md#commands`：可信层都读；不可信的项目只能加新名字，重名的忽略并列出来。`config.toml`、角色、权限档、钩子、连接，不可信的项目一律不读。
-- B-82 名字查找顺序：内置 < 包 < 全局 < 可信项目；别人的包里和内置同名的不读（B-299），只有官方包盖得过内置。包排在你自己的文件**下面**，和二期规格相反：装个包不该悄悄盖掉你写的。角色还多一条：项目里的只能加新名字（`team.md` A-91）。
+- B-82 名字查找顺序：内置 < 包 < 全局 < 可信项目；别人的包里和内置同名的不读（B-299），只有官方包盖得过内置。项目那一层的 `prompts/`、`commands/`、`flows/` 里，解开链接以后不在项目里的文件不读，各警告一条 `<路径> ignored: it links outside the project`（技能一期就这样），在的用 `open_held`（`box.md` E-9）打开；从 `snapshots/` 读回来的副本不看这条（B-69）。理由：这几处隔离里的命令写得到（`box.md` E-162），放一个指到私钥的链接，下次开对话就当提示词发出去了。包排在你自己的文件**下面**，和二期规格相反：装个包不该悄悄盖掉你写的。角色还多一条：项目里的只能加新名字（`team.md` A-91）。
 
 ### 7.3 改配置 {#base-7-3}
 
@@ -740,7 +740,7 @@ pub fn pick(place: &[Place], host_ok: bool, have: &[EnvReport]) -> Option<Place>
 
 - B-100 `check` 查：清单、版本、宿主范围、依赖在不在、有没有成环（`pack dependency cycle: a -> b -> a`）、引用的文件和 Schema、跳出包目录的链接、可执行文件、重名（自己里面重的不能启用；别的包先占了的只提醒，B-111），`environments/` 里的照 `box.md` E-220 读一遍。结果分“不能启用”和“提醒”。`connections/` 里 HTTP 工具的 `method` 不是 `GET`、`HEAD` 又没写 `class`，不能启用：`connections/<文件>: tool "<名字>" can change things but has no class; add class = "change"`（`tools.md` T-102）。`known` 里写了参数说明没有的名字，提醒。`[[tool]]` 没写 `files` 的（`tools.md` T-43），提醒 `tool "t" does not say which files it uses; add files = [] if it uses none`，不挡启用；写了空的不提。装着的那版 `[data] keys` 列了、新版没列的，提醒：`the installed version keeps data under "prices" and this version does not list it; keep the old key so that going back still works`；没写 `[data]` 的不查。`--run` 才在隔离环境里跑 `[[selftest]]` 和公共测试（B-303）。
 - B-101 哈希：所有普通文件按相对路径的字节序排好，每个取 `路径 \0 是否可执行 \0 内容 sha256 \n`（Windows 没有这一位，一律当不可执行），再取一次 sha256。不跟链接，不抄 `.git`、`node_modules`、`__pycache__`。最多 5000 个文件、200 MiB。
-- B-102 `add` 全程拿着 `config.lock`（提问在拿锁之前）：检查 → 抄到 `packs/.tmp-<随机>/` → 改名成 `packs/<名字>/<版本>/` → 写 `packs.lock`。断在任何一步，没写进锁文件的目录当不存在，再装一次覆盖它。`sha256` 对不上就不装：`pack x does not match the given sha256; nothing was installed`；`only_in` 原样写进锁文件；`note` 是装的人写的理由和风险，问你时一起列出。
+- B-102 `add` 全程拿着 `config.lock`（提问在拿锁之前）：检查 → 用 `copy_held`（`box.md` E-9）抄到 `packs/.tmp-<随机>/` → 改名成 `packs/<名字>/<版本>/` → 写 `packs.lock`。断在任何一步，没写进锁文件的目录当不存在，再装一次覆盖它。`sha256` 对不上就不装：`pack x does not match the given sha256; nothing was installed`；`only_in` 原样写进锁文件；`note` 是装的人写的理由和风险，问你时一起列出。
 - B-103 装时列出权限、它会什么（B-298）、可执行文件、不会启用的东西，问一次，点头就启用；`--yes` 不问；`--only-in <目录>` 只在这个项目里开（能写几个）。没有终端又没写 `--yes`：装上不启用，打印启用的命令。本机目录来的，没有权限、可执行文件、钩子就不问；网上来的一律问一次（B-237）。算可执行文件的：带可执行位的；Windows 没有这一位，看后缀（`.exe .cmd .bat .ps1 .sh .py .js .mjs`，不分大小写）；再加清单里 `run`、`command`、`args`、`script:` 点到的包内文件。哈希不受它影响（B-101）。
 - B-298 **它还会什么，一样一行写给你看；没点头的那样不生效，别的照用。** `packs::gives` 只读文件算出一张单子，认这些：
 
@@ -783,7 +783,7 @@ pub fn pick(place: &[Place], host_ok: bool, have: &[EnvReport]) -> Option<Place>
   - **程序自己停的不撤授权**：`gateway.md` S-66 和 B-109 只是这一阵不加载，不走这里；S-108 调 `disable` 时 `by` 写 `system`，见到它就只去掉 `active`。理由：你没说过不信它了，升一次级就把你答过的全清掉，夜里没人看着的任务会停在待办上。
   - 版本目录没有快照引用了由 `setup::gc` 删。
   - 理由：先抹后停，还没停的进程会把数据再写回来。
-- B-109 `load` 时核对哈希（按修改时间缓存）。对不上只是这个包不加载，别的照常，报 `pack 'x' was changed after it was installed`，办法是 `openagent pack enable x --accept-changes`。
+- B-109 `load` 时核对哈希（算过的先存着；包里每个文件照 `act.md` P-77 比大小、修改时间、文件编号、`ctime`，有一样变了，或者多了、少了文件，就重算）。对不上只是这个包不加载，别的照常，报 `pack 'x' was changed after it was installed`，办法是 `openagent pack enable x --accept-changes`。
 - B-182 官方包跟着程序发，放在程序旁边的 `packs/`；`pack enable <名字>` 没装过就从那里装。`tools/package.sh` 把仓库里带 `pack.toml` 的每个包和 `packs/images/` 整个打进发布包（不抄的照 B-101），两个安装脚本放到程序旁边，换就整份换（P15-K10）；那里原来的 `packs/` 没有 `web/pack.toml`，就不是我们的，停下不动它。`[needs] setup` 的命令启用时跑一次：联网、在隔离里，只能写 `pack-data/<包>/` 和常用缓存，`host/` 它也写不进：隔离外要跑的程序由主程序或 `place = host` 的命令放（`tools.md` T-42、T-94）；做完在 `pack-data/<包>/.prepared` 记一行摘要（这条命令，加包里 `uv.lock package-lock.json pnpm-lock.yaml` 的内容；都没有就用树哈希），对不上再跑；没网就先启用，第一次用到再跑（`tools.md` T-42）。跑了没跑成的，`ready` 的话里写明是哪条命令，后面接它打印的最后一行（先看标准错误，空的看标准输出）：为什么不成只有它自己知道，例如浏览器起不了隔离（`tools.md` T-110）。等它、报这句的只有这个包要起命令的那几样（`run`、`script:` 工具，写 `command` 的服务，钩子这些）；写 `url` 的服务、技能不等，照用。两处同时要备同一个包，后来的等前一个完了再看标记（锁文件 `pack-data/<包>/.preparing`，进程没了自动放）。一条也可以写成 `{ run = ["node", "${PACK}/tools/setup.mjs"], place = "host" }`：在隔离外跑，工作目录是 `pack-data/<包>/`，写得进 `host/`。开包时和 B-181 的 `host` 一样单独列一行 `runs outside the sandbox: <命令>`，没点头就不跑，包里别的照用；只跑一次、没网以后补，和别的 setup 一样。理由：隔离外要跑的程序，只能由隔离外的命令放进 `host/`。
 - B-110 停用、删除、少给权限立刻对开着的会话生效：`off` 扩展同时看 `packs.lock`。重开旧会话按 B-18 跳过。
   - **停用、卸掉时，它的进程也停**（第 2A 批起：`run` 工具、容器、`plug::ask` 起的归 P15-E27，MCP 服务归 P15-B49，`[[program]]`、准备命令归 P15-B42）：MCP 服务、`run` 工具、`[[program]]` 留下的、`image` 容器、钩子这些问一句就走的小程序、正在跑的准备命令（停在半路的不记 `.prepared`，再启用从头跑）。手上那次最多再给 30 秒，停的办法照 `connect.md` C-20、B-265、`box.md` E-49；常驻服务照 B-300。只停这个包的；你在停用名单里停一个连接（`connector:`、`mcp:`）照 `connect.md` C-133，不停进程。
@@ -1034,7 +1034,7 @@ reads = [".playwright"]                    # 它开工时会从工作目录读�
 ```
 
   - **单独问一次**：开包时和别的隔离外命令一样单列一行（B-181），正好是 `runs outside the sandbox: playwright-cli; it can click and submit without asking you`。程序还没装的，这一行并进装它的那一问（B-241），点一次。记进 `packs.lock` 的 `granted.host`，连同程序的真实路径；没点头，或者后来路径变了，就当没有这一段。写在你自己 `config.toml` 里的不问：你写了就是点了头。项目里的不读。
-  - **找哪一个**：先包的 `host/bin/`，再你登录时的 `PATH`。程序是会话改得了的（`box.md` E-201，看真实路径，也看路上的链接：工作区、`rw`、缓存、临时目录、`pack-data/` 里 `host/` 以外的）就不算，`doctor` 写明是哪个（`packs::look` 给话）。理由：不然会话换掉那个文件，就能在隔离外跑任意东西。
+  - **找哪一个**：先包的 `host/bin/`，再你登录时的 `PATH`。程序是会话改得了的（`box.md` E-201，看真实路径，也看路上的链接：工作区、`rw`、缓存、临时目录、`pack-data/` 里 `host/` 以外的）就不算，`doctor` 写明是哪个（`packs::look` 给话）；你点过“这个文件夹都行”的文件夹，跑的时候才照 `act.md` P-117 看，`doctor` 不说。理由：不然会话换掉那个文件，就能在隔离外跑任意东西。
   - 哪些命令算它的、什么时候照旧问，在 `act.md` P-117。谨慎档、开会话时网络就是名单或断网的，这一段不生效：隔离外的程序守不住名单。**半路收成名单的照用，头一次问一次**（`act.md` P-127）；半路断网的（P-64），先照 B-265 停掉它，再当没有这一段，结果末尾说一次 `[playwright-cli is off in this chat: it has read data that must stay on this machine]`。理由：你点名要的东西悄悄没了，比多问一次更糟。
   - 上面 `ask` 里的 `attach`、`--extension`、`--cdp`、`--endpoint`、`--profile` 是接到别的浏览器上：接上你登录着的那个，等于拿到你所有的登录。`text` 可以不写，不写就每个词都看。
   - `reads` 只收它自己目录里的名字（不许 `/` 开头、带 `..`），写错了这一段不生效，`check` 点名；`known_cli.toml` 里那一段照抄。包里写了 `place = "host"`、没写 `reads` 的，`pack check` 提一句，不挡启用：`[[program]] zz-cut: if it reads settings from the folder it runs in, name them in reads; a chat can write files there through the program`。
@@ -1176,7 +1176,7 @@ pub enum PlugError { Missing(String) /* 找不到程序、起不来 */, Off /* �
   - `session`：用 `HookCtx.env` 跑，和这个会话的命令同一套隔离、网络、变量（有 `OPENAGENT_SESSION`，它敲的 `openagent` 算会话敲的，B-201）；`OPENAGENT_IN_HOOK` 放进 `ExecSpec.set_env`。没有隔离的机器上，会加载项目里文件的先过 `act.md` P-154。
   - `host`：在本机、隔离外跑；变量只给白名单里的，不给 `OPENAGENT_SESSION`：脚本是你写的，它敲的命令算你敲的。
   - 没写的：包带的是 `session`，你自己配置里的是 `host`。包写了 `host` 的，开包时照 B-181 单独列一行 `runs outside the sandbox: <命令>`，没点头就不跑，包里别的照用；升级时才多出来的，没点头照 B-105 留在旧版。
-  - **你自己的、在隔离外跑的，会加载项目里的文件就提醒一句，不改它**：第一个词是 `eslint prettier biome stylelint tsc pytest jest vitest mocha ruff black mypy flake8 isort rubocop phpcs golangci-lint pre-commit cargo go make just npm npx pnpm yarn bun bunx uv uvx gradle mvn` 之一，或者有一个词（第一个也算）是项目里的路径：`./`、`../` 开头的、落在根目录里的绝对路径、接在根目录后面真有这个文件的。体检的 `tools` 一项和 `explain config` 各写一行：`hook "npx eslint --fix" runs outside the sandbox and loads files from the project, which chats can change. To keep it inside: add place = "session"`。写了 `place` 的不提：你已经选过了。
+  - **你自己的、在隔离外跑的，会加载项目里的文件就提醒一句，不改它**：第一个词是 `eslint prettier biome stylelint tsc pytest jest vitest mocha ruff black mypy flake8 isort rubocop phpcs golangci-lint pre-commit cargo go make just npm npx pnpm yarn bun bunx uv uvx gradle mvn` 之一（第一个词是 `python python3 py`、带着 `-m` 的，拿 `-m` 后面的模块名来比，`unittest` 也算：`python3 -m pytest` 和 `pytest` 一样），或者有一个词（第一个也算）是项目里的路径：`./`、`../` 开头的、落在根目录里的绝对路径、接在根目录后面真有这个文件的。体检的 `tools` 一项和 `explain config` 各写一行：`hook "npx eslint --fix" runs outside the sandbox and loads files from the project, which chats can change. To keep it inside: add place = "session"`。写了 `place` 的不提：你已经选过了。
   - 随程序发的模板、文档里的 `[[hook]]` 一律写着 `place = "session"`，特意要 `host` 的在前一行注释里写为什么，测试逐份查。
   - 理由：强行改默认，发通知的钩子就坏了；可 `eslint.config.js`、`conftest.py` 会话改得了，照文档抄一条，不该抄出一个洞。
   - 两种都加 `OPENAGENT_IN_HOOK=<会话>`：命令行把它放进信封，回头动同一个会话的会被拒（`connect.md` C-67），不然两边互等。超时、标准输入最多 1 MiB（超了截断并加 `"truncated": true`）、出错怎么算，也都一样；会话的环境起不来，按脚本出错办。
@@ -1286,7 +1286,7 @@ pub struct Row { pub id, pub title, pub status, pub cost_micros: Option<u64>, pu
 - B-158 `erase(seqs)`：拿写锁；这几条事件的文字、参数、自定义记录换成 `Gone{Erased}` 或 `{"erased": true}`，编号和结构不动；**盖住了这些序号的摘要也一起抹**，同一次改写里换成用剩下的原文拼的那一种，不叫模型（`route.md` M-112；那张卡接上以前先是 `Gone`）；写新文件、`fsync`、改名；再删没人引用的内容块。断在改名前等于没做，断在改名后再抹一次就干净。
 - B-159 `Filter` 能按状态、来源、项目根、时间筛，默认按最近更新排、给 50 条。保留期由 `gateway` 的清理调 `expire`，默认永久；还在用的（B-179）不删；导进来的从导入那天算（B-313）。
 - B-185 `seen_at(id, seq)`：到第几号为止，模型看到的是什么。只读日志，和发请求同一个拼法（压缩过的给摘要，抹掉的给 `Gone`），不开会话、不拿写锁。时间线用它。
-- B-223 `sessions::forget_typed(home: &Path, id: &SessionId, said: &[String]) -> Result<(), String>`：把 `chat-history`（B-214）里和这几句整条相同的删掉（多行的在文件里写成 `<\n>`），再去掉 `sessions/index/` 里这个会话的那一行（标题就是你的话；挪过月份的，旧月份的文件里还留着一行，每个月份的都去掉）。拿着写 `chat-history` 时的同一把文件锁，写好新文件再改名换上，0600；没有 `chat-history` 就跳过它，索引那一行照去。`sessions::delete` 拿到锁、读出你在这个会话里说过的话，先调它再删日志；断在中间，再删一次就完。对话里抹（B-200）、`memory forget` 也在抹日志以前调它。理由：你说忘掉，就不该按上箭头又看见。
+- B-223 `sessions::forget_typed(home: &Path, id: &SessionId, said: &[String]) -> Result<(), String>`：把 `chat-history`（B-214）里和这几句整条相同的删掉（多行的在文件里写成 `<\n>`），再去掉 `sessions/index/` 里这个会话的那一行（标题就是你的话；挪过月份的，旧月份的文件里还留着一行，每个月份的都去掉）。拿着写 `chat-history` 时的同一把文件锁，写好新文件再改名换上，0600；没有 `chat-history` 就跳过它，索引那一行照去。`sessions::delete` 拿到锁、读出你在这个会话里说过的话，先调它再删日志；断在中间，再删一次就完。对话里抹（B-200）、去掉一份资料（B-317，连你的话一起抹的那种）、`memory forget` 也在抹日志以前调它。理由：你说忘掉，就不该按上箭头又看见。
 
 **为什么**：日志是唯一的真相，缓存随时能重建；直接对话不该依赖 `runner.db`。
 
@@ -1430,7 +1430,7 @@ Look at one: /sources 2. Stop using one here: /sources drop 2. Use it again: /so
 ```
 
   不再用的那一条，级别那一栏写 `not used here`。`/sources 2` 打出它当时读到的原文（从日志里取，不重新去读）；抹掉了的写 `this text was removed from this chat`。命令行是 `openagent session sources <编号> [<第几条>] [--drop <第几条…>] [--use <第几条…>] [--json]`，末尾那行换成 `Look at one: openagent session sources s1 2. Stop using one there: --drop 2. Use it again: --use 2.`。没有用过资料的：`This chat has not read anything yet.` 号不对：`there are 3 sources; pick 1 to 3`。这些都不发给模型。
-- B-317 **“这个对话别再用”= 抹掉读到的原文，再把它挡在这个对话外面。** 走 `/model` 那条路（B-168），Gateway 里走 `session::aside`（`runner.md` R-142）：停稳 → `close` → 拿着写锁先追加 `Custom{owner: "labels", kind: "away", data: {on: true, used: <单子上这一行>}}`，再 `Store::erase(seqs)`（B-158；盖住它的摘要换成不带它的，前面说过的、定过的都还在）→ 原样重开。`used` 里没有正文：记忆的 `title` 只写编号。
+- B-317 **“这个对话别再用”= 抹掉读到的原文，再把它挡在这个对话外面。** 走 `/model` 那条路（B-168），Gateway 里走 `session::aside`（`runner.md` R-142）：停稳 → `close` → 拿着写锁先追加 `Custom{owner: "labels", kind: "away", data: {on: true, used: <单子上这一行>}}`，要抹的几条里有你自己说的话，先拿它们调 `sessions::forget_typed`（B-223），再 `Store::erase(seqs)`（B-158；盖住它的摘要换成不带它的，前面说过的、定过的都还在）→ 原样重开。`used` 里没有正文：记忆的 `title` 只写编号。
   - 抹哪几条：读到它的那几次结果、带它进来的那几段，加上后来的话里抄了它任意一行连续 40 个字符以上的（和收回材料同一个函数，`act.md` P-99 第 2 步）。要连你自己的话一起抹的（附件和你的话在同一条里，或者你贴过原文），先问一次 `This also removes what you wrote with it: "看看这份表". Go on? [y/N]`，`--yes` 跳过；别的不问。
   - 以后：`labels` 扩展开会话时读出这几条记录，同一个 `at` 以最后一条为准；判“收回没有”的那一处（`act.md` P-45 ③）多问它一句。读它的工具、写明了路径的命令、那个网页（自带的 `grep` 从上一级翻到它的，照 `act.md` P-54 认结果里的路径，只去掉它那几行，末尾接同一句话）、那个连接里读东西的工具都拦（往外发的照常）：`blocked: read tax/a.csv | rule: you told this chat not to use it | to allow: /sources use 1`。`lookup` 和自动带的记忆照 `memory.md` N-113。它以后叫的子 agent 带标签 `away:<引用>`，一样挡；已经在跑的那个不管。
   - **只挡读，不藏文件**：项目里的文件，编译、测试照样读得到。理由：藏起来，`cargo build` 就坏了；你要的是它别再照着这份材料说话。要整台电脑上谁都不许读，用 `openagent allow withdraw`。

@@ -1,0 +1,314 @@
+{
+  "P15-B01": {
+    "say": "会话能关干净：关完马上能重开，子进程和锁按顺序收好；被别的窗口占着时，说得出是哪个进程。",
+    "use": [
+      {
+        "crate": "tokio",
+        "for": "`watch` 发“关闭”信号，`select!` 先看它再看信箱"
+      },
+      {
+        "old": "crates/agent-runtime/src/driver.rs",
+        "name": "wait_stopped",
+        "for": "等“收尾做完”的写法是现成的，`close` 照着等 `done`"
+      },
+      {
+        "old": "crates/agent-runtime/src/runtime.rs",
+        "name": "get_session",
+        "for": "按编号查会话已经有了，`Runtime::session` 只是把它公开"
+      },
+      {
+        "old": "crates/agent-runtime/src/testkit/ctx.rs",
+        "name": "spawn_session",
+        "for": "测试用它起会话：不落装配记录，编号就是用例里写的"
+      },
+      {
+        "card": "P15-G02",
+        "name": "lock_holder",
+        "for": "`close`、`session`、`log_write_failed`、`lock_holder`、`SessionMem` 的空壳已经放好"
+      }
+    ],
+    "change": [
+      {
+        "file": "crates/agent-runtime/src/driver.rs",
+        "at": "run_driver",
+        "to": "收信处改成先看 `closing` 再收信；`joinset` 和写锁不再归它拿"
+      },
+      {
+        "file": "crates/agent-runtime/src/driver.rs",
+        "at": "spawn",
+        "to": "外层任务拿着写锁和 `joinset`，不管怎么停下都走同一串收尾，次序写死"
+      },
+      {
+        "file": "crates/agent-runtime/src/driver.rs",
+        "at": "finish",
+        "to": "删掉，里面三件事并进外层收尾"
+      },
+      {
+        "file": "crates/agent-runtime/src/driver.rs",
+        "at": "append_failure",
+        "to": "旁边写 `log_write_failed`：认的就是它拼的那句开头 `could not write the session log: `"
+      },
+      {
+        "file": "crates/agent-runtime/src/subscribe.rs",
+        "at": "next",
+        "to": "停止原因是 `session closed` 时，读完已有的给 `None`；别的原因照旧给错"
+      },
+      {
+        "file": "crates/agent-runtime/src/runtime.rs",
+        "at": "LiveRuntimeLink",
+        "to": "多记一个“自己是哪个会话”；`close` 关自己、关没开的都答 `NotOpen`"
+      },
+      {
+        "file": "crates/agent-runtime/src/runtime.rs",
+        "at": "Session",
+        "to": "填 `Session::close`、`compact_next`（只把 `mem.force` 置真）和 `Runtime::session`"
+      },
+      {
+        "file": "crates/agent-std/src/store/jsonl_lock.rs",
+        "at": "lock",
+        "to": "`try_lock` 成功以后把自己的进程号写进锁文件；写不进不报错。`lock_holder` 读它，读不出就是 `None`"
+      },
+      {
+        "file": "crates/agent-std/tests/store_lock.rs",
+        "at": "+lock_file_names_its_holder",
+        "to": "只加这一条，原来的断言不动"
+      }
+    ],
+    "write": [],
+    "steps": [
+      {
+        "do": "`driver.rs`：共享区加 `closing: watch::Sender<bool>`，`run_driver` 用 `select! { biased; … }` 先看它；`Session::close` 发信号再等 `done`，等的人走了也照样收完。没处理的命令随信箱丢掉，回 `Stopped{\"session closed\"}`",
+        "green": [
+          "close_releases_lock_and_reopens",
+          "close_with_full_mailbox",
+          "close_finishes_the_write_in_progress",
+          "close_while_model_running",
+          "running_tool_becomes_unknown_after_close",
+          "caller_gives_up_close_still_finishes"
+        ]
+      },
+      {
+        "do": "写锁、`joinset` 搬到 `spawn` 的外层任务；关闭、写盘失败、恐慌都走同一串：停工具 →（空位：排空事件，P15-B02 填）→ `env.close()` 最多 10 秒 → 放锁 → `on_exit` → 记原因、丢广播 → 丢 `ctx` → 置 `done`",
+        "green": [
+          "exit_steps_in_order",
+          "panic_uses_the_same_exit",
+          "write_failure_keeps_old_stop_message"
+        ]
+      },
+      {
+        "do": "`runtime.rs`：公开 `Runtime::session`（正在开、正在关都是 `None`，开始收尾就算正在关）；`RuntimeHandle::close` 关自己或没开的答 `NotOpen{id}`，别的转给 `Session::close`",
+        "green": [
+          "lookup_only_returns_open_sessions",
+          "tool_cannot_close_its_own_session",
+          "closing_twice_is_harmless"
+        ]
+      },
+      {
+        "do": "`subscribe.rs` 的 `next`：广播断了、停止原因又是 `session closed` 时给 `None`；`live` 本来就是空的（关了以后才订阅）照旧先给一次错",
+        "green": [
+          "subscribers_end_cleanly"
+        ]
+      },
+      {
+        "do": "`log_write_failed` 只比那句开头；`jsonl_lock.rs` 拿到锁就写进程号一行、截掉多的，`lock_holder` 读整个文件转成数字，转不了回 `None`",
+        "green": [
+          "log_write_failed_is_told_apart",
+          "lock_file_names_its_holder"
+        ]
+      }
+    ],
+    "red": "`close_releases_lock_and_reopens` 先红：骨架放的 `close` 什么都没关就回来，紧接着 `open` 答 `Locked`，断言不成立。"
+  },
+  "P15-L03": {
+    "say": "每花一笔钱，算到谁头上说得清：步骤、任务、父任务、岗位、团队、项目、今天都记；没写上限的后台任务也有默认的顶。",
+    "use": [
+      {
+        "crate": "rusqlite",
+        "for": "账户就是表里的行，几条 `UPDATE` 够用，不引记账库"
+      },
+      {
+        "card": "P15-R01",
+        "name": "Tx",
+        "for": "和任务状态同一次提交；只读的走 `Reader`"
+      },
+      {
+        "card": "P15-G04",
+        "name": "accounts",
+        "for": "`accounts`、`holds`、`attempts` 几张表和这些函数的空壳已经在"
+      },
+      {
+        "old": "crates/agent-runtime/src/traits.rs",
+        "name": "PriceAbove",
+        "for": "超过门槛换一档的价格结构现成，`one_call` 照它的“大于才换”"
+      },
+      {
+        "old": "crates/agent-kernel/src/event.rs",
+        "name": "Limits",
+        "for": "内核自己的会话上限照用，一个字不改"
+      },
+      {
+        "crate": "jiff",
+        "for": "“今天”按本机时区算"
+      }
+    ],
+    "change": [],
+    "write": [
+      {
+        "file": "crates/agent-runner/src/budget/accounts.rs",
+        "what": "`chain`、`open`、`unattend`、`set_limit`、`raise`、`reopen`、`left`、`raises`、`carve`，约 220 行"
+      },
+      {
+        "file": "crates/agent-runner/src/budget/price.rs",
+        "what": "`one_call` 估一次调用多少钱；`risk_price` 从配过的模型里挑风险价，约 80 行"
+      }
+    ],
+    "steps": [
+      {
+        "do": "`price.rs`：`one_call` = `max(上下文, 30000)` × 输入价 + `out` × 输出价（平常 8000），两项加起来以后向上取整一次；上下文大于分档门槛用高的那档。`risk_price`：把配过的模型各算一遍 `one_call`，取最大的那个；一个有价的都没有用 5／25 美元",
+        "green": [
+          "one_call_price_table",
+          "risk_price_is_the_dearest_you_configured"
+        ]
+      },
+      {
+        "do": "`accounts.rs` 的 `chain`：从步骤和包着它的容器（写了上限才有）往上数到根任务，再加岗位、各级团队、角色、项目（各两行：总的、当天的）、今天，去重。只读不建行。后面每个函数都靠它",
+        "green": [
+          "chain_lists_every_account_once",
+          "handoff_charges_both_agents_and_the_parent_once"
+        ]
+      },
+      {
+        "do": "`left`：钱、token、步数对这组账户各取剩得最少的，说出是哪个账户卡的；时长、重试只看任务，从 `attempts` 现数：时长 = 终点 − 开始 − `idle_ms`，终点取 `parked_ms`、`ended_ms`、现在里第一个不空的；重试 = 第二次起的尝试。RT-A 委派内可用按调用版本及子链查本份，别的账户仍取小。",
+        "green": [
+          "every_kind_of_limit_has_its_own_number",
+          "waiting_time_is_not_running_time",
+          "three_hundred_first_tries_are_no_retries",
+          "no_limits_anywhere_never_blocks"
+        ]
+      },
+      {
+        "do": "`set_limit`、`raise`、`raises`：账户第一次用到就建，上限空着只记不限；当天那行从 `@day` 样板抄，改样板时顺手改今天那行；`all@day` 抄全局配置。`raises` 只读：有一格调高或变成不限就答真。TX02 首次加限及改顶先核代、封旧入口，旧代未结切换时持久冻结，重开先恢复再接单。",
+        "green": [
+          "limit_set_later_sees_earlier_spend",
+          "daily_limit_comes_from_the_template_row",
+          "day_budget_follows_the_config",
+          "raises_tells_up_from_down"
+        ]
+      },
+      {
+        "do": "`open`：没人看着的根任务，没写的那几格填默认（5 美元、5000 步、72 小时、200 次），写了的照写的；`priority = 0` 的、`kind = chat` 的不填。`unattend`：上限设成已花 + 已预留 + 一份默认，已经设过就不再动。RT-A 首次委派按会话和额度版本接共享约束。RT-A 委派键分调用，原账绑定防跨版串用。",
+        "green": [
+          "unattended_task_gets_the_defaults",
+          "your_own_limit_is_taken_as_is",
+          "child_without_a_limit_only_uses_the_parents",
+          "attended_task_has_no_default_limit",
+          "leaving_sets_a_limit_from_now_on",
+          "chat_work_does_not_eat_daily_limit",
+          "phone_chat_counts_today_but_has_no_task_limit",
+          "child_limit_is_one_more_lid"
+        ]
+      },
+      {
+        "do": "`reopen`：上限写成已花加已预留加一份（提交时写的，没写用默认；步骤的用图里的），空着的不动。重新给一份的三处都写 `base`，`share` 读它。`carve`：父的余钱 = 上限 − 已花 − 已预留，够才把父减掉、子设成已花 + 这个数；不够答 `Short{left}`，两边都不动",
+        "green": [
+          "resumed_task_gets_one_more_share",
+          "every_new_share_counts_from_zero",
+          "carve_moves_exactly_that_much"
+        ]
+      },
+      {
+        "do": "断电：`open`、`unattend`、`carve` 都在调用方那一个事务里写完，用 `cut!` 的 `db.commit` 前后各断一次；前两个再调一遍结果一样，`carve` 提交后断的不再调",
+        "green": [
+          "crash_around_open_unattend_and_carve"
+        ]
+      }
+    ],
+    "red": "`one_call_price_table` 先红：它不用数据库，`price.rs` 里骨架放的 `one_call` 是空的，第一个数 210000 就对不上。 RT-A 先复现重复占款。"
+  },
+  "P15-T20": {
+    "say": "交付文档以前，机器先逐页看一遍：空白页、切掉的字、对不上的引用都列出来；看不了就说看不了，不当成通过。",
+    "use": [
+      {
+        "card": "P15-T18",
+        "name": "to_pdf",
+        "for": "转成 PDF 再一页页画成图，不另写一份"
+      },
+      {
+        "card": "P15-T18",
+        "name": "doc_read",
+        "for": "读原表、原件的文字，拿来对渲染以后还在不在"
+      },
+      {
+        "card": "P15-T16",
+        "name": "workbook_ok.toml",
+        "for": "`doc_ok.toml` 照它的写法和样本摆法"
+      },
+      {
+        "card": "P15-V02",
+        "name": "check_pack",
+        "for": "逐份跑样本、对结论，是现成的"
+      }
+    ],
+    "change": [
+      {
+        "file": "packs/docs/pack.toml",
+        "at": "+[[tool]] doc_check",
+        "to": "登记 `doc_check`：只读、`net = \"off\"`、`place` 先镜像再会话"
+      },
+      {
+        "file": "packs/docs/skills/docs/SKILL.md",
+        "at": "+交付前先看一遍",
+        "to": "加一句：交付前用 `view` 看首页、末页和有表格的页"
+      }
+    ],
+    "write": [
+      {
+        "file": "packs/docs/tools/doc_check.py",
+        "what": "打得开、逐页画图找空白页、原表的字都在、引用都有条目；只要图的那种走法。约 230 行"
+      },
+      {
+        "file": "packs/docs/checks/doc_ok.toml",
+        "what": "把 `doc_check` 登记成验收项，逐份列好、坏样本各 10 份"
+      }
+    ],
+    "steps": [
+      {
+        "do": "`make_docs.py` 先造 20 份样本（好、坏各 10），连同 `samples/` 进第一个提交。登记 `doc_check`；`doc_check.py`：重新打开，`to_pdf` 以后用 `pypdfium2` 按 150 dpi 一页页画图，几乎全是一个颜色又没有字的算空白页",
+        "green": [
+          "doc_check_passes_a_good_report",
+          "blank_page_is_listed",
+          "doc_check_can_just_draw_pages"
+        ]
+      },
+      {
+        "do": "`doc_check.py` 比字：原表每一格显示的字去掉空白以后，在渲染后的文字里找得到；每个字的框不出页边，出了写页号",
+        "green": [
+          "cut_table_is_caught",
+          "the_same_pages_are_judged_the_same_everywhere"
+        ]
+      },
+      {
+        "do": "`doc_check.py` 查引用：正文里的编号都有条目；条目指 `文件#页` 的页数够不够，`文件#标题` 有没有这个标题，网址在不在 `sources` 里；对不上的逐条列",
+        "green": [
+          "fake_citation_is_caught"
+        ]
+      },
+      {
+        "do": "没有 LibreOffice 也没有容器、或者转坏了的，空白页、缺字、越界三项写 `unknown`，整体不写通过，能打开和引用两项照给",
+        "green": [
+          "unrenderable_is_unknown_not_pass"
+        ]
+      },
+      {
+        "do": "写 `doc_ok.toml`：有一项不对是 `fail`，有 `unknown` 的不算过；逐份跑 20 份样本。技能里加“交付前用 `view` 看首页、末页和有表格的页”",
+        "green": [
+          "doc_ok_rejects_ten_bad",
+          "doc_ok_passes_ten_good",
+          "skill_tells_to_look_at_pages",
+          "doc_ok_judges_the_same_twenty_everywhere"
+        ]
+      }
+    ],
+    "red": "`doc_check_passes_a_good_report` 先红：包里还没有 `doc_check` 这个工具，调它答“没有这个工具”，断言不成立。"
+  }
+}

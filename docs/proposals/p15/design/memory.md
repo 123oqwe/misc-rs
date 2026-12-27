@@ -477,6 +477,7 @@ fn echoes(log: &[Event], seqs: &[u64]) -> Vec<u64>;  // 从这几条里读出原
 | 会话日志里注入过的、复述原文的、盖住它们的摘要、子会话 | 抹成 `Gone`；在跑的步骤也当场抹，接着原来的会话做（6.1 第 4 步） |
 | 步骤输出 | 结束了的任务抹掉，那一步以后不沿用；没结束的列出来（`still running: r5d…; its finished steps will be cleaned when it ends`），结束时自动再抹一次 |
 | 包存在 `pack_data` 表里的，规则的小本子也在里面 | 含那几个字的换成 `[erased]`（N-106） |
+| 命令去重的记录（`requests`）里存着的回答 | 同一步里一样换掉（`runner.md` R-202） |
 | 包写在 `pack-data/` 里的文件 | 列出来，不替你改（N-107）；`host/` 里是程序和浏览器的登录，不看 |
 | 交付物、你工作区里的文件、git 历史 | 列出来，不替你删 |
 | `backups/` 里的旧备份 | 列出是哪几个、几号到期；要马上删 `openagent backup delete`。恢复时有 6.3 |

@@ -212,7 +212,8 @@ CREATE TABLE pieces_vecs (n INTEGER PRIMARY KEY, model TEXT NOT NULL, scale REAL
 // agent-runner/src/find/index.rs，全是同步的，都放阻塞线程里叫；want 看这一段的日期要不要
 pub fn file(paths: &Paths, name: &str /* 全名：folder:合同、files:/w/app */) -> PathBuf;
 pub fn open(path: &Path, name: &str) -> Result<rusqlite::Connection, DbError>;                         // 没有就建；版本对不上、报坏的删掉重建
-pub fn put(c: &mut Connection, doc: &str, ver: &str, at_ms: Option<i64>, p: &[Piece], store: bool /* 假 = 不存正文 */) -> Result<bool /* 换过没有 */, DbError>;   // K-14 第 3、4 步
+pub fn put(c: &mut Connection, doc: &str, ver: &str, at_ms: Option<i64>, p: &[Piece], label: &Label /* 来源的和识别出的合起来，和段同一个事务写进 marks */, store: bool /* 假 = 不存正文 */) -> Result<bool /* 换过没有 */, DbError>;   // K-14 第 3、4 步
+pub fn label(c: &Connection, doc: &str, ver: &str) -> Result<Option<Label>, DbError>;                  // K-19 第 3 步用；没有、读不懂、版本对不上都是 None
 pub fn drop_docs(c: &mut Connection, docs: &[String]) -> Result<u32, DbError>;
 pub fn by_words(c: &Connection, q: &str /* terms::query 给的 */, want: &mut dyn FnMut(Option<i64>) -> bool, limit: u32) -> Result<Vec<i64 /* n */>, DbError>;   // 最像的在前
 pub fn by_meaning(c: &Connection, model: &str, q: &Vec8, want: &mut dyn FnMut(Option<i64>) -> bool, limit: u32) -> Result<Vec<(i64, f32 /* 余弦 */)>, DbError>;
@@ -395,7 +396,7 @@ openagent lookup status | model get [--from <文件>] | rebuild [<来源>]
 - K-27 `openagent lookup folder add`，写进 `config.toml` 的 `[[find.folder]]`：`path`、`name`（没写就用最后一段目录名）、`level`、`project`。代码在 `find/folder.rs`：`sources(core, here) -> Vec<Arc<dyn FindSource>>`（每个文件夹一路；这个项目和 90 天里搜过的项目各一路 `files`），`add(core, AddFolder { path, name, level, project })`、`remove(core, name)`、`list(core)`，后三个都回要打印的话 `Result<Vec<String>, ApiError>`。名字 1 到 32 个字，不许 `/ : # , "` 和换行；重名：`folder "合同" is already /a/合同; give this one another name with --name`。
   - **读什么**：文字、代码、CSV、网页直接读（开头 8 KB 没有空字节，是 UTF-8 或 GBK）；PDF、Word、PPT、Excel 用文档包的 `doc_read`（`tools.md` T-67），经 `run_once` 起，断网、只读这一份，环境照这台机器默认的那种。
   - **不读**：`hide` 里的、收回的、`.gitignore` 写着的、点开头的、超过 50 MB 的。
-  - **链接**：只读真实路径还在这个文件夹里的普通文件。先取真实路径再打开，读完再取一次，不一样就扔掉这一次。指到外面的不读，`folder list` 写 `skipped 3 links that point outside`。理由：读文件夹的是隔离外的主程序，陌生仓库里放一个指向 `~/.ssh` 的链接，密钥就进了索引，再被隔离里的会话搜出来。
+  - **链接**：只读真实路径还在这个文件夹里的普通文件。先取真实路径，在这个文件夹里的才用 `open_held`（`box.md` E-9）打开；读完再取一次，不一样就扔掉这一次。指到外面的不读，`folder list` 写 `skipped 3 links that point outside`。理由：读文件夹的是隔离外的主程序，陌生仓库里放一个指向 `~/.ssh` 的链接，密钥就进了索引，再被隔离里的会话搜出来。
   - CSV 超过 200 行的只收表头和前 200 行，`folder list` 写 `first 200 rows only: 流水.csv`；大表格靠搜没用，要算用数据包。
   - `folder list` 每个文件夹写多少个文件、读好几个、哪些读不了：`12 files need the docs pack: openagent pack enable docs`；开了包，下一遍自己补上。
   - 级别取 `[[data]]` 和 `--level` 里高的，搜时现算（K-19）；写了 `project` 的只在那个项目里。

@@ -239,7 +239,7 @@ pub fn page(bytes: &[u8], media_type: &str) -> Text;   // Text { title: String, 
 
 ```rust
 pub enum Kind { Image, Pdf, Table, Document, Text, Audio, Video, Other }
-pub struct Attachment { pub id: String /* sha256 */, pub kind: Kind, pub name: String, pub media_type: String, pub bytes: u64, pub path: String,
+pub struct Attachment { pub id: String /* sha256 */, pub kind: Kind, pub name: String, pub media_type: String, pub bytes: u64, pub path: String /* 收下时就解开链接的真实路径，`route.md` M-125 拿它开 */,
                         pub origin: Origin, pub derived: Vec<Derived> }
 pub enum Origin { Path(String), Upload /* 网页传上来的 */, Url(String), Device(String) /* 你哪台设备的哪里：mac:~/Downloads/a.pdf；P15-C42 加 */, Message { channel: String, id: String }, From { id: String, how: String } }
 pub struct Derived { pub how: String /* "text" "page-3" "transcript" */, pub path: String, pub id: String }
@@ -360,7 +360,7 @@ pub fn changed(old: &str, new: &str) -> Vec<&'static str>;   // 两个 digest �
 | 0 | `browser_evaluate` | 有身份 `Other`，没有 `Free` |
 | 0 | 上传的文件有一个不在 `mine` 里（T-54） | 有身份 `Send`，没有 `Other` |
 | 1 | 打开、后退、快照、等待、截图、标签、只填不交（含 `browser_fill_secret`）；弹窗点取消；按钮就叫 `cancel` `close` `back` 取消 关闭 返回 | `Free` |
-| 2 | 目标是搜索框，或文字含 搜索 筛选 排序 上一页 下一页 购物车 `search filter sort next previous cart` | `Free` |
+| 2 | 目标是搜索框，或文字含 搜索 筛选 排序 上一页 下一页 购物车 `search filter sort next previous cart`。只靠 下一页 购物车 `next cart` 对上、又带第 3 行付款字的（`Pay for cart`、购物车下单），还有同一表单有卡号框的 下一页 `next`，不算，照第 3 行 | `Free` |
 | 3 | `pay buy purchase`、`place order`、`subscribe`（同一页看得到价钱才算：`$ € £ ¥` 加数字，或 `/mo` `/month` `/year`；看不到的照第 7 行）、付款 支付 购买 下单；或同一表单有卡号框 | `Pay` |
 | 4 | `delete remove discard` 删除 移除 清空 注销 | 有身份 `Delete`，没有 `Free` |
 | 5 | `publish post tweet deploy` 发布 发表 上线 | `Publish` |
@@ -395,7 +395,7 @@ pub fn changed(old: &str, new: &str) -> Vec<&'static str>;   // 两个 digest �
   - **收紧以后（`act.md` P-127），别的网页领不到本机。** 主程序每次叫壳都带 `_meta["openagent/local"]`：许去的本机端口（T-126 那个临时地址的），或者 `"all"`（P-125 那一问你答过，还管着）。收紧的那一刻浏览器开着的，主程序自己先带着这一项叫壳一次，叫完那条结果才落盘：坏网页可以早就开着，等着取。壳收到它，就给每个标签、每个框开 CDP 的 `Fetch`，去本机的请求（认法同 P-125）不许去的一律掐掉（WebSocket 不经过它，拦不住，照实写进 P-61）；整页跳过去的，结果里另加一行 `blocked: open http://localhost:8000/x.html | rule: a page sent the browser to a server on this computer | to allow: call browser_navigate with that address`。没收紧的不带这一项，壳什么都不多开；断电重开照日志里的 `narrow` 记录接着带。理由：信里的网址回一个 302，页上放一个链接、一句 `<script src>`，会话自己起的本机网页就被带了出去，一次都没问你；Playwright 的 `route` 看不到跳转后的那一跳，CDP 看得到。
 - T-126 **浏览器要用的本机文件，主程序先备好再交给壳**（`env/hand.rs`，由 `ext/mcp/tool.rs` 调；只对网页包自己那个服务；过完闸门、发出去以前做）。
   - **打开**：`browser_navigate` 的 `url` 是 `file://…`、`/` 开头的，或者没有 `://`、照工作区找得到的（`site/index.html`），就换成 `box.md` E-202 的地址，一个会话开一个 `Page`，会话关了它也关；结果多一行 `[file: site/index.html]`。这是本机地址，不问（T-51），也不算去了没去过的地方。`Page` 的 `net` 照会话现在的网给：日志里有 `narrow` 记录的（`act.md` P-127），给 `Only(PAGE_NET 加这个会话去过的主机)`（你给过对象是 `"*"` 的 `host` 授权的，照旧给 `Open`），断网的给 `Off`；别的给 `Open`，和以前一样（开会话时就是名单的，浏览器自己走名单代理，T-57）。收紧了、名单变了，下一次打开换一个新的 `Page`。收紧以后那一行写成 `[file: site/index.html; this chat is limited: the page loads only from sites already used and common CDNs, and links to other sites do not open here; call browser_navigate with their address]`，去那个网址照平常问不问（P-57）；页里少了图、脚本，模型看得到是为什么。工作区以外的、看不到的：`blocked: open <路径> | rule: the browser opens local files only from the workspace | to allow: copy the file into the workspace first`。路径里有一段以 `.` 开头的：`blocked: open <路径> | rule: files and folders that start with a dot are not shown to the browser | to allow: copy it to a folder without a dot and open the copy`。
-  - **上传**：`browser_file_upload` 的每个路径先问 `env.resolve(Read)`。要不要问你、批准绑定的内容（`act.md` P-48），都按解开链接以后的真实路径算。放行以后抄一份到 `${DATA}/host/upload/<会话>/<序号>/<原来的文件名>`（修改时间照原来的），壳只拿到这一份；再拿抄本照 P-48 算一次摘要，和放行时的不一样就删掉、不传：`blocked: upload cv.pdf | rule: the file changed after it was approved | to allow: call it again to ask`。传完就删，会话关、下次启动时再清一遍。
+  - **上传**：`browser_file_upload` 的每个路径先问 `env.resolve(Read)`。要不要问你、批准绑定的内容（`act.md` P-48），都按解开链接以后的真实路径算。放行以后用 `copy_held`（`box.md` E-9）抄一份到 `${DATA}/host/upload/<会话>/<序号>/<原来的文件名>`（修改时间照原来的），壳只拿到这一份；打开的不是那个文件，或者拿抄本照 P-48 再算一次摘要、和放行时的不一样，就删掉、不传：`blocked: upload cv.pdf | rule: the file changed after it was approved | to allow: call it again to ask`。传完就删，会话关、下次启动时再清一遍。
   - 断电：抄到一半的没有交给壳，什么都没传出去；留下的那份下次启动删。
   - 理由：工作区里的 `a.pdf` 可以是一个指到 `~/Documents/tax.pdf` 的链接，照名字看是“工作区里的不问”；会话碰不到抄出来的那一份，你点头以后也换不掉。看自己做的网页是最平常的事，原来一律不开。
 - T-56 浏览器死了：重开一次，回 `the browser was restarted; the page state is gone, take a new snapshot`。正在做的那一下**不重做**，加一句 `it may or may not have gone through; check the page first`；属 3 到 6 类的按“结果不明”记账。
@@ -504,7 +504,7 @@ pub fn held(session: &str) -> bool; // 你正拿着这个会话的浏览器吗
 **怎么做**：四个工具（读、写、用 Python 排版、查）。库：PDF `pypdf pdfplumber pypdfium2`，读 Word `mammoth`、写 `python-docx`，PPT `python-pptx`，`.xlsx` `openpyxl`，读 Markdown `markdown-it-py` 加脚注插件 `mdit-py-plugins`；转换和渲染用 LibreOffice，`place = ["image","session"]`：先用办公镜像（`box.md` E-144），再用本机的 `soffice`。
 
 - T-67 `doc_read{path, pages?, tables?, ocr?="auto"}` → Markdown，每页前面 `[p3]`，表格转成 Markdown 表；`tables` 只要表格，可存 CSV。开头一行总账：`34 pages; text on 31; no text on 7, 9, 12`，后面接三个空格和 `read: 2026-12-22T09:31:05Z`（取 `OA_NOW`，`base.md` B-97；文件是哪天的归来源表，这里只说什么时候读的）。写报告引用时写 `文件#p7`。Word 先由 `mammoth` 转成 HTML，再和 `.html` 走同一段“HTML 转 Markdown”（标题、列表、表格、链接，用标准库的 `html.parser`）；`.xlsx` 一个工作表算一页。
-  - Word 文件里没有页号，页号从 PDF 来：有 LibreOffice 就先转成 PDF（写法照 T-72），按次序在它的文字里找每一段开头在第几页，忽略空白，标 `[p2]`；找不到的跟前一段。转出来的 PDF 存在 `${DATA}/pdf/<原件的 sha256>.pdf`（最多 20 份，旧的先删），`view` 和下一次读都用它，不转第二次。
+  - Word 文件里没有页号，页号从 PDF 来：有 LibreOffice 就先转成 PDF（写法照 T-72），按次序在它的文字里找每一段开头在第几页，忽略空白，标 `[p2]`；找不到的跟前一段。转出来的 PDF 存在 `${DATA}/pdf/<原件的 sha256>-<包的版本>.pdf`（最多 20 份，旧的先删），`view` 和下一次读都用它，不转第二次。
   - 没有 LibreOffice、或没转成：照样读，标在哪个标题下 `[§ 2.1 Pricing]`，总账写 `page numbers need LibreOffice`，引用写 `文件#2.1 Pricing`；带了 `pages` 的也报这句。
 - T-68 没有文字层的页：有 tesseract 就认（`PATH` 里没有，Windows 再看 `C:\Program Files\Tesseract-OCR\tesseract.exe`；`-l chi_sim+eng`，装了哪份用哪份），标 `[p7 ocr]`；缺中文那份的，总账后面加 `no Chinese data for tesseract; Chinese text may be wrong`。没有 tesseract 就写 `[p7: no text layer, not read; look at it with view{path, page:7}]`，末尾再列一次没读到的页，加 `do not claim the document was read completely`，和下一条的用法：`or have DeepSeek read them (openagent connect add deepseek): deepseek__ocr{file:"scan.pdf", save_to:"scan.ocr.json"}, then doc_read{path:"scan.pdf", ocr:"scan.ocr.json"}`。 缺失组清测试进程 PATH，并在受控环境将默认位置表指向空目录，先核实际探测。另在 Windows 只保留默认路径的程序并核调用；不动宿主。
 - T-106 **用 DeepSeek 认扫描件**：`ocr` 也收 `deepseek__ocr`（T-105）存下的那份 JSON。只补没有文字层的页，标 `[p7 ocr]`；它的位置记号去掉再给模型：`<｜box｜>…<｜/box｜>` 连坐标一起删，别的 `<｜…｜>` 只删记号、留字。`finish_reason` 是 `length` 的标 `[p7 ocr, cut short]`。那份 JSON 是报错的，照抄它的 `message`；页数对不上：`this OCR result has 12 pages but scan.pdf has 34`。

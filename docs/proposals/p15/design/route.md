@@ -353,7 +353,7 @@ struct Line { entry: String, ok: bool, kind: Option<String>, first_ms: Option<u6
 - M-51 备用只管这一轮或这一次尝试；下一轮重新 `pick`，主模型好了就回去。
 - M-52 没有备用：`quota` 变成等待，到点自动接着原会话做，不占名额、不计次数、重启不丢（`flow` 的 `Wait`）。`overloaded`、连着断的，任务里照 `runner.md` R-152 等它好。限额的，对话里说 `Out of quota until 14:05. Leave this open and it will continue then, or switch now with /model <名>.`，别家只差点过名的，后面接 M-185 那一句
 - M-179 **等限额的时候，把备用各为什么不行一起写出来。** 写了备用、一个都接不了，那一步照 M-52 等；`fallback::say(..)` 旁边多一个纯函数 `fallback::why_wait(main, until, rejected) -> String`，拼成一句放进这次上报的 `note`：`m1: rate limited until 15:00; m2: cannot see images; m3: max_data = "normal" (models.toml)`，各条的字就是 M-15 那几个。没写备用的只有头一段，别家只差点过名的再接 M-185 那一句。`record::steps` 从这条事件里取，`task show` 印在那一步的 `why` 上。不建待办，到点自己接着原会话做。断电：话在事件里，重开还看得见。理由：你配了两个备用，它却停着等一小时，不写原因就像备用没生效。
-- M-53 `refused` **默认绝不自动换模型**，也不发 Anthropic 的 `fallbacks`、OpenRouter 的 `models` 列表，**也不叫规划方**：直接转成等你定，待办里把你配过的别的模型各列一项，点一下就用它重试（`ledger.md` L-109）。对话里你 `/model` 换了再发，也行。理由：自动换一家，等于替你绕过那次拒绝；误判的，你点一下就过。你明写了 `[route] fallback_on = ["refused"]` 的，照你的：有备用时 `after_fail` 把它报成 `missing_cap`，图那边就立刻换备用在原会话接着做；`task show` 和对话里写 `<原条目> refused; continued with <备用> (fallback_on)`；备用也拒了、或者没有备用，照旧停下问你。理由：夜里误拒一次就停一夜；这时换谁是你事先定的，不是我们替你绕。这条规则只写在这里。
+- M-53 `refused` **默认绝不自动换模型**，也不发 Anthropic 的 `fallbacks`、OpenRouter 的 `models` 列表，**也不叫规划方**：直接转成等你定，待办里把你配过的别的模型各列一项，点一下就用它重试（`ledger.md` L-109）。对话里你 `/model` 换了再发，也行。理由：自动换一家，等于替你绕过那次拒绝；误判的，你点一下就过。你明写了 `[route] fallback_on = ["refused"]` 的，照你的：有备用时 `fallback::retell` 把它改成 `missing_cap`（问 `next` 以前先过它，`after_fail` 照旧报 `refused`），图那边就立刻换备用在原会话接着做；`task show` 和对话里写 `<原条目> refused; continued with <备用> (fallback_on)`；备用也拒了、或者没有备用，照旧停下问你。理由：夜里误拒一次就停一夜；这时换谁是你事先定的，不是我们替你绕。这条规则只写在这里。
 - M-54 `auth`、`billing` 默认不换，停下说缺什么；想自动换，写 `[route] fallback_on = ["billing"]`。这个键只认 `billing`、`refused`，写别的照 B-79 报。
 - M-55 `too_long`：先走第 10 节的阶梯；还不行，在备用和 `allow` 里找窗口装得下的，有就换；都没有才停。
 
@@ -700,7 +700,7 @@ impl Ladder { fn new(prompt: String, small: Option<String>, models: Arc<Table<Mo
   | `forget` | `from: ["…"]` | `{ok: true}`；做两遍和一遍一样 |
 
 - M-120 它只能挑候选、排顺序、给摘要；自己写的字一律标 `external`。返回后本领域再滤一遍权限和级别；`Must`、`Never`、`Allowed`、`Deliver` 四段由本领域加，它拿不掉。
-- M-121 会留底又 `forgets = false` 的：照用，最高只给它 `Normal`，每份材料照 M-25 调 `labels::fits` 滤，加载时说明。
+- M-121 会留底又 `forgets = false` 的：照用，最高只给它 `Normal`，每份材料照 M-25 调 `labels::fits` 滤，加载时说明。`compact` 交的是整段对话：发以前拿 `labels::of(会话)` 比同一条线，过不了就一个字不发，这一次用 `summary`；`CommandCompactor::new` 因此也收 `Arc<Act>`。
 - M-146 材料删了、授权收回：`route::forget(app, from: &[String])` 按出处删 M-123 的缓存，对会留底的外部程序发 `forget`。记忆的“忘记”（`memory.md` 6.2）和收回材料（`act.md` 6.4）都调它，来两遍结果一样。检索的索引不归它，由 `find::forget`（`find.md` K-37）删，那两处紧挨着一起调。理由：只删原件、不删摘要，等于没删。
 - M-122 出错、超时、格式不对：这一次用 `builtin`，警告一次：`your context program failed (python3 bad.py): exit 1: boom: no table; using the built-in one`。括号里是那条命令（选的是包就写包名），后面是毛病：`exit <码>: <标准错误的最后一行，最多 200 字>`、`no answer in 10 s`（几秒照实写）、`its answer was not JSON`。对话和 `-p` 打到标准错误；任务的记一条 `notice`，`task show` 看得到。同一个会话里同一种毛病只说第一次。
 - M-123 内置的缓存只有一种：长文件的摘要（M-157），存 `cache/digests/<键>.json`。键 = 内容哈希 + 级别 + 授权的摘要（`summary` 回的哈希）+ 实现名和版本，每份记着出处；授权一变，旧的不会再用；子任务、恢复后也一样。
@@ -717,7 +717,7 @@ impl Ladder { fn new(prompt: String, small: Option<String>, models: Arc<Table<Mo
 
 **怎么做**
 
-- M-125 `provider/attach.rs` 的 `attach::blocks(app, entry, files, window, media) -> Placed`，对话和任务共用：任务的放进 `Inputs`；对话里你丢进来的文件也这样放，跟着那句话一起进请求。每份前面一行 `[file: sales.csv, 2.1 MB, 48,210 rows]`，再按种类：
+- M-125 `provider/attach.rs` 的 `attach::blocks(app, entry, files, window, media) -> Placed`，对话和任务共用：任务的放进 `Inputs`；对话里你丢进来的文件也这样放，跟着那句话一起进请求。内容都用 `open_held`（`box.md` E-9）打开再读，打开的不是给的那个真实路径就只留那一行。每份前面一行 `[file: sales.csv, 2.1 MB, 48,210 rows]`，再按种类：
 
 | 种类 | 放什么 |
 |---|---|
