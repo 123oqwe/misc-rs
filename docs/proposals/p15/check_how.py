@@ -249,7 +249,7 @@ def check(i, s):
     m = BACK.search(json.dumps(s, ensure_ascii=False))
     if m: e(f'用“{m[0]}”指代别处，要写全')
     for k, t in dict(say=str, use=list, change=list, write=list, steps=list, red=str).items():
-        if not isinstance(s.get(k), t) or t is list and not all(isinstance(x, dict) for x in s[k]): e(f'缺 {k}，或类型不对')
+        if not isinstance(s.get(k), t) or t is list and not all(isinstance(x, dict) and all(isinstance(v, str) or a == 'wait' and isinstance(v, bool) or a == 'green' and isinstance(v, list) and all(isinstance(g, str) for g in v) for a, v in x.items()) for x in s[k]): e(f'缺 {k}，或类型不对')
     if not isinstance(s.get('job', []), list): e('job 类型不对')
     extra = set()
     if i == 'P1-X44':
@@ -355,8 +355,8 @@ def selftest():
     broke(lambda s: s.update(red='就是红的'), 'red 要点名')
     broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
-    assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对')
-    print('自测：17 条坏样本都抓住了，样板都过')
+    assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
+    print('自测：19 条坏样本都抓住了，样板都过')
 
 
 # R15.4 受信规划投影。受理端必须重新算实际树，绝不从 PR 加载本模块或执行这里的命令。

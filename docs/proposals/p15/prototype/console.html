@@ -1042,8 +1042,8 @@ The code works once, for 10 minutes.</pre>
       var svg = byId("run-graph");
       svg.setAttribute("width", String(340 * zoom));
       svg.setAttribute("height", String(80 * zoom));
-    } else {
-      if (el.tagName === "A") e.preventDefault();
+    } else if (el.tagName !== "A" || el.getAttribute("href").charAt(0) === "#") {
+      e.preventDefault();
       toast();
     }
   });
