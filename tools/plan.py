@@ -1162,13 +1162,33 @@ def _locks_of(c):
     return {f"lock:{x}" for x in (c.get("locks") or [])}
 
 
+def _glob_overlap(a, b):
+    if a == b or _path_match(a, b) or _path_match(b, a):
+        return True
+    if "**" in a or "**" in b:
+        return True
+    sa, sb = a.split("/"), b.split("/")
+    if len(sa) != len(sb):
+        return False
+    for x, y in zip(sa, sb):
+        if x == y or x == "*" or y == "*":
+            continue
+        if not any(ch in x + y for ch in "*?["):
+            if x != y:
+                return False
+        elif not (fnmatch.fnmatchcase(x, y) or fnmatch.fnmatchcase(y, x)):
+            if not (any(ch in x for ch in "*?[") and any(ch in y for ch in "*?[")):
+                return False
+    return True
+
+
 def _conflict_detail(c1, c2):
     locks = sorted(_locks_of(c1) & _locks_of(c2))
     if locks:
         return locks[0]
     for a in sorted(_files_of(c1)):
         for b in sorted(_files_of(c2)):
-            if a == b or _path_match(a, b) or _path_match(b, a):
+            if _glob_overlap(a, b):
                 return a if a == b else f"{a} / {b}"
     return None
 
@@ -1190,7 +1210,7 @@ def next_ready(cards, deps, merged, running=(), lanes=8, behind=None, extra_card
             return ls[0]
         for a in _files[i]:
             for b in _files[j]:
-                if a == b or _path_match(a, b) or _path_match(b, a):
+                if _glob_overlap(a, b):
                     return a if a == b else f"{a} / {b}"
         return None
     missing_how = {}
