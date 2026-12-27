@@ -329,6 +329,11 @@ def check(i, s):
         if problem: e(problem)
     return bad
 
+def roll(have, want):
+    """拿挑战登记里的卡号逐个比。只数张数，换掉一张看不出来。"""
+    return [f'缺卡 {i}' for i in sorted(want - have)] + [f'登记里没有的卡 {i}' for i in sorted(have - want)]
+
+
 def selftest():
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
@@ -356,7 +361,8 @@ def selftest():
     broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
-    print('自测：19 条坏样本都抓住了，样板都过')
+    assert roll({'A', 'C'}, {'A', 'B'}) == ['缺卡 B', '登记里没有的卡 C'], '换掉一张卡要点名'
+    print('自测：20 条坏样本都抓住了，样板都过')
 
 
 # R15.4 受信规划投影。受理端必须重新算实际树，绝不从 PR 加载本模块或执行这里的命令。
@@ -634,6 +640,8 @@ if __name__ == '__main__':
     if not a and len(BY) != 597:
         bad.append(f'规划卡数量错误 {len(BY)}')
     if not a:
+        book = ROOT / 'docs/tasks/_p15-challenges.json'
+        bad += roll(BY.keys(), read(book)['challenges'].keys()) if book.is_file() else ['缺挑战登记，核不了少了哪张']
         for c in CARDS:
             i = c['id']
             if i in seen: bad.append(f'{i} 写了两份')

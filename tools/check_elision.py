@@ -126,7 +126,7 @@ P15_HITS = {
     "docs/proposals/p15/design/route.md": "755a2fd3cb8082475b7b6db0c6abe9fba5cac331cff78edc592b18a237e0bdbc",
     "docs/proposals/p15/design/runner.md": "71ab6844714df519837066201a91f8a07b5eba981a0b0ffd98a6e18d73701b5d",
     "docs/proposals/p15/design/team.md": "8556560a0e664fd2440590465d3eba3e6df73c5b1baf49f6ad937312851968ee",
-    "docs/proposals/p15/design/tools.md": "cc2c1002373cec5b2ce3060ca82a272840f4809ccc84f5395651d4d2884406d8",
+    "docs/proposals/p15/design/tools.md": "8bb90f38a3aa1454a5755f851508d6f96478308ab6326cdc7cabda35ac16b45c",
     "docs/proposals/p15/design/verify.md": "09f9c1105a948aa3ba419a0840f36222ba07332f5528b93ea8d85d8dd7588e30",
     "docs/proposals/p15/prototype/00-readme.md": "f95a4ffbd80771a3642277002949371f35e7e9b3b1b4ffb2974aa8657320ddc1",
     "docs/proposals/p15/prototype/cli.md": "7a9708b03876d06d569de9d7332790394e15545331e7a5b7773d9a481c47d790",
