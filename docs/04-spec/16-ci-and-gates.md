@@ -1103,7 +1103,7 @@ jobs:
     steps: *test_steps
 
   cubic-review:
-    # 合并条件：这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
+    # 除下方全新增白名单外，这一版必须有真正的 Cubic 审查（cubic-dev-ai[bot]，commit_id == head），
     # 且这一版上每条 Cubic 行内发现都有线内回复（修了给提交，不修给理由）。
     # 按需触发：cubic.yaml 关闭自动审查；12 项非 review checks 全绿后人工评论
     # `@cubic-dev-ai review this PR`，完成后只重跑本 job（不要重跑整套 CI）。
@@ -1117,18 +1117,67 @@ jobs:
       issues: read
       checks: read
     steps:
+      # 只读完整历史，不执行 PR 代码。取不到历史时仍走原有 Cubic 审查。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: history
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: require real Cubic review and triaged findings
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DIFF_READY: ${{ steps.history.outcome }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           python3 -I - <<'PY'
           import json, os, re, subprocess, sys, time
 
           repo, pr, head = os.environ["REPO"], os.environ["PR"], os.environ["HEAD_SHA"]
           BOT = "cubic-dev-ai[bot]"
+
+          if os.environ.get("HEAD_BRANCH", "").startswith("check/"):
+              sys.exit("check/ 只存复核材料，不可合入。")
+
+          def additions_only():
+              base = os.environ["BASE_SHA"]
+              count = int(os.environ["CHANGED_FILES"])
+              if os.environ["DIFF_READY"] != "success" or count < 1:
+                  return False
+              if not all(re.fullmatch("[a-f0-9]{40}", s) for s in (base, head)):
+                  return False
+              allowed = re.compile(
+                  rb"docs/tasks/_p15-[A-Za-z0-9._-]+\.json|docs/03-adr/evidence/p15/[^\x00-\x1f\x7f]+|"
+                  rb"docs/proposals/p15/(02a-items|10-modules|12-user-tasks|13-features|14-traceability)\.md|"
+                  rb"docs/proposals/p15/(blocks|how-samples|old-ids)\.json")
+              def git(*args):
+                  return subprocess.check_output(["git", *args], timeout=20)
+              if git("rev-parse", "--is-shallow-repository").strip() != b"false":
+                  return False
+              common = git("merge-base", "--all", base, head).splitlines()
+              if len(common) != 1:
+                  return False
+              raw = git("diff", "--raw", "-z", "--no-ext-diff", "--no-textconv",
+                        "-C100%", "--find-copies-harder", common[0].decode("ascii"), head, "--")
+              fields = raw.split(b"\0")
+              if fields.pop() or len(fields) != 2 * count or len(set(fields[1::2])) != count:
+                  return False
+              return all(meta.startswith(b":000000 100644 ") and meta.endswith(b" A")
+                         and allowed.fullmatch(path)
+                         for meta, path in zip(fields[::2], fields[1::2]))
+
+          try:
+              if additions_only():
+                  print("全量差异仅新增 P15 任务卡或指定资料，免 Cubic。")
+                  sys.exit(0)
+          except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+              print("无法完整验证新增文件，继续要求真实 Cubic 审查。")
 
           def api(path):
               r = subprocess.run(["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{path}"], capture_output=True, text=True)

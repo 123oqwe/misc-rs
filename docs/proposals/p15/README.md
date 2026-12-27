@@ -1,6 +1,9 @@
 # 名字对照
 
-交付包根记为 PKG，源码目录是 `$PKG/repo`。实际路径以这里为准。送审和备机可以并行，入口为 `06-workflow.md` 第 9.8 节及 `owner-setup.md`。本轮补丁在 `$PKG/nine-prs/*.patch`，记录和清单在同一目录的 `rehearsal.txt` 与 `manifest.json`。早期“批0_贴进cross.json”映射到本目录 `batch0-cards.json`，旧 `docs/tasks/cross.json` 仅作排程投影。请勿重用旧目录名。
+> **R15.9 执行口径**　工程流程以 [06](06-workflow.md) 和活动卡为准。旧数量、排期、自动派工、预写、复跑队列、演练库和多组推送均已撤销。文中旧工具名只保留历史语境，不是待实现项。产品验收与批门不变。
+
+
+交付包根记为 PKG，源码目录是 `$PKG/repo`。实际路径以这里为准。送审和备机可以并行，入口为 `06-workflow.md` 第 1 节及 `owner-setup.md`。本轮补丁在 `$PKG/three-prs/*.patch`，记录和清单在同一目录的 `rehearsal.txt` 与 `manifest.json`。早期“批0_贴进cross.json”映射到本目录 `batch0-cards.json`，旧 `docs/tasks/cross.json` 仅作排程投影。请勿重用旧目录名。
 
 这些文件原来是一个规划包，正文里还用包里的名字，例如“《04》”“`03_怎么做/act.md`”。对到这里：
 

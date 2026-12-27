@@ -1,10 +1,10 @@
 """从仓库根目录检查规划。只读待验树，补丁核验用临时 Git 索引，绝不推送。
 
 --check one                         仅第一份 PR，需要真实 origin/main 历史
---check all --patches <目录>        合齐九份，需要真实 Git 历史
+--check all --patches <目录>        合齐三份，需要真实 Git 历史
 --check offline --patches <目录>    解压副本静态预审，不能替代 one、all 和真实 CI
 
-送审和冻结前都给 all 传外部 nine-prs 目录。无外部清单不能证明文件没有增删。
+送审和冻结前都给 all 传外部 three-prs 目录。无外部清单不能证明文件没有增删。
 先与 owner 独立留存的 manifest.json SHA256 对照，不能信任待审 PR 自己给的清单。
 """
 import argparse
@@ -20,18 +20,18 @@ from graphlib import TopologicalSorter, CycleError
 
 D, T = Path('docs/proposals/p15'), Path('docs/tasks')
 BASE = 'e0562671a6d7af73dcbc477547bf53ee9fbbdb30'
-# 离线副本反打九份补丁重建出的底树。正式模式另从实际 Git 读取。
+# 离线副本反打三份补丁重建出的底树。正式模式另从实际 Git 读取。
 BASE_TREE = '0fa1e221e5f87bc672d3ef1e2230c0343a9134c2'
 OLD_P2 = '4d21069abc62f3f070a625c0d209381d0f255db95b90b5e0750f43c34cade8ca'
 ONE = [
     '00-overview.md', '00a-history.md', '01-architecture.md', '01a-extension-points.md', '02-scope.md',
-    '04-testing.md', '05-docs-change.md', '06-workflow.md', '06a-rehearse.md', '07-phase1-evidence.md',
+    '04-testing.md', '05-docs-change.md', '06-workflow.md', '06a-rehearse.md', 'archive/stopped.json', '07-phase1-evidence.md',
     '08-review-check.md', '09-does-it-hold.md', '11-build-or-reuse.md', 'owner-setup.md',
     'review-2026-12-24.md', 'README.md', 'batch0-cards.json', 'bootstrap.py', 'check_cards.py',
     'check_challenges.py', 'check_how.py', 'rehearse.py', 'prototype/00-readme.md', 'prototype/cli.md',
     'prototype/phone.md', 'prototype/console.html',
 ]
-TOOL_IDS = {f'P1-X{n}' for n in range(42, 59)}
+TOOL_IDS = {f'P1-X{n}' for n in (42,43,44,45,47,48,49,55,56)}
 STAGES = ['0', '1', '2A', '2B', '3', '4', '5']
 bad = 0
 
@@ -65,274 +65,18 @@ def script(*a):
     say(' '.join(a), '' if code == 0 else f'退出码 {code}，{" / ".join(out[-3:])}')
 
 
-REMOTE_CASES = {
-    'X58': ['local_pi_remote_capacity'],
-    'X43': ['live_eval_never_in_pr_pool'],
-    'X47': ['first_remote_world_red'],
-    'X44': ['platform_is_not_a_runner_label'],
-    'X55': ['provenance_before_impl'],
-    'X45': ['pool_routing_cannot_relax_the_suite', 'runner_receipt_is_not_self_reported'],
-    'X51': ['local_credit_and_ci_slots_are_separate'],
-    'X56': ['routing_changes_need_fresh_samples'],
-    'X46': ['red_uses_only_remote_failure_evidence', 'a_green_preview_is_not_proof'],
-    'X57': ['check_returns_remote_feedback_before_pr'],
-    'X49': ['each_system_judges_its_own_checks'],
-    'X48': ['plans_do_not_run_cargo_on_owner_mac'],
-    'X50': ['three_at_once_each_on_top_of_the_last', 'tested_tree_is_the_merged_tree'],
-    'X52': ['mac_pulls_without_inbound_shell', 'sleep_does_not_duplicate_submission'],
-    'X53': ['accept_observations_by_environment'],
-    'X54': ['a_faulty_runner_is_retired'],
-}
-
-
-# X45/X50 的队列验收预演。只验证判据，不能签发运行证明。
-# 输入一来自受保护清单及可信分配记录，输入二来自独立收集端。
-# 实现时来源、签发者、实际环境和日志必须先核实，候选自填 JSON 不是输入。
-CI_POOLS = {
-    ('ubuntu-24.04', 'x64'): {'self-linux', 'hosted'},
-    ('macos-15', 'arm64'): {'self-mac', 'hosted'},
-    ('windows-2025', 'x64'): {'hosted'},
-}
-
-
-def ci_width(free, slices):
-    """三系统各扣完预留和在途后的可信空位。缺一个就不能再领树。"""
-    if type(free) not in (list, tuple) or type(slices) not in (list, tuple):
-        return 0
-    if len(free) != 3 or len(slices) != 3:
-        return 0
-    if any(type(n) is not int or n < 0 for n in free) or any(type(n) is not int or n < 1 for n in slices):
-        return 0
-    return min(3, *(n // size for n, size in zip(free, slices)))
-
-
-def ci_proof_errors(binding, jobs, receipts):
-    """模型只覆盖合并候选的三系统全套。子集、准许跳过及实机签收另验。"""
-    ids = {'repo', 'run', 'attempt'}
-    fields = {'head', 'tree', 'base', 'policy', 'phase'}
-    def text(value):
-        return type(value) is str and bool(value.strip())
-    def natural(value):
-        return type(value) is int and value > 0
-    if (not isinstance(binding, dict) or set(binding) != ids | fields or
-            not all(natural(binding[k]) for k in ids) or not all(text(binding[k]) for k in fields)
-            or binding['phase'] != 'queue'):
-        return ['候选身份不完整']
-    if not isinstance(jobs, list) or not isinstance(receipts, list) or len(receipts) != len(jobs):
-        return ['作业数量不符']
-    expected, leases, shards = {}, set(), {}
-    keys = {'job', 'platform', 'arch', 'pool', 'image', 'shard', 'lease'}
-    # 受信端按实际派单和依赖闭包提供全量当期清单。回执不能选择尝试。
-    latest = 0
-    for j in jobs:
-        if (not isinstance(j, dict) or set(j) not in (keys | {'required'}, keys | {'required', 'attempt'}) or not natural(j['job'])
-                or not all(text(j[k]) for k in keys - {'job'})):
-            return ['作业身份不完整']
-        attempt = j.get('attempt', binding['attempt'])
-        if not natural(attempt) or attempt > binding['attempt']:
-            return ['作业尝试非法']
-        latest = max(latest, attempt)
-        target = j['platform'], j['arch']
-        if j['pool'] not in CI_POOLS.get(target, ()):
-            return ['平台与执行池不相容']
-        if j['job'] in expected or j['lease'] in leases:
-            return ['重复作业或复用运行位']
-        leases.add(j['lease'])
-        match = re.fullmatch(r'([1-9][0-9]{0,4})/([1-9][0-9]{0,4})', j['shard'])
-        if not match:
-            return ['分片编号非法']
-        index, total = map(int, match.groups())
-        count, seen, planned = shards.setdefault(target, (total, set(), set()))
-        if count != total or index > total or index in seen:
-            return ['分片重复或版本不一']
-        seen.add(index)
-        cases = j['required']
-        if (not isinstance(cases, list) or not cases or not all(map(text, cases))
-                or len(cases) != len(set(cases)) or planned.intersection(cases)):
-            return ['应跑身份为空或重复']
-        planned.update(cases)
-        expected[j['job']] = {k: j[k] for k in keys} | dict(binding, attempt=attempt), set(cases)
-    if latest != binding['attempt']:
-        return ['缺本次派单']
-    if shards.keys() != CI_POOLS.keys() or any(n != len(s) for n, s, _ in shards.values()):
-        return ['缺系统或缺片']
-    for r in receipts:
-        if not isinstance(r, dict) or not natural(r.get('job')) or r['job'] not in expected:
-            return ['重复、未知或缺作业']
-        want, cases = expected.pop(r['job'])
-        if (set(r) != set(want) | {'clean', 'closed', 'conclusion', 'observed'}
-                or any(type(r[k]) is not type(v) or r[k] != v for k, v in want.items())):
-            return ['树、尝试、镜像或分配错配']
-        if r['clean'] is not True or r['closed'] is not True or r['conclusion'] != 'success':
-            return ['无隔离回收证据或作业未通过']
-        rows = r['observed']
-        if not isinstance(rows, list):
-            return ['缺结果']
-        for pair in rows:
-            if (not isinstance(pair, (list, tuple)) or len(pair) != 2 or not text(pair[0])
-                    or pair[0] not in cases or pair[1] != 'passed'):
-                return ['用例身份重复、额外或未通过']
-            cases.remove(pair[0])
-        if cases:
-            return ['漏测']
-    return ['缺作业'] if expected else []
-
-
-class ResourceBroker:
-    """离线裁决模型。输入是受信端已经核过的净槽和回执，不能接收候选自报。"""
-    def __init__(self, db, capacity, per_tree=(1, 1, 2)):
-        import sqlite3
-        self.conn = sqlite3.connect(db, timeout=10)
-        self.capacity = self.vector(capacity)
-        self.per_tree = self.vector(per_tree)
-        if not all(per_tree):
-            raise ValueError('缺平台')
-        config = json.dumps([self.capacity, self.per_tree])
-        with self.conn:
-            self.conn.execute('CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY, epoch INTEGER, config TEXT)')
-            self.conn.execute('INSERT OR IGNORE INTO owner VALUES(1, 0, ?)', (config,))
-            if self.conn.execute('SELECT config FROM owner').fetchone()[0] != config:
-                raise ValueError('不能带活租约换容量规则')
-            self.conn.execute('CREATE TABLE IF NOT EXISTS leases(seq INTEGER PRIMARY KEY, intent TEXT UNIQUE, '
-                              'demand TEXT, state TEXT, token TEXT UNIQUE)')
-
-    @staticmethod
-    def vector(v):
-        if (type(v) not in (tuple, list) or len(v) != 3 or
-                any(type(x) is not int or x < 0 for x in v) or not any(v)):
-            raise ValueError('无有效槽数')
-        return tuple(v)
-
-    def lock(self, epoch):
-        self.conn.execute('BEGIN IMMEDIATE')
-        if type(epoch) is not int or self.conn.execute('SELECT epoch FROM owner').fetchone()[0] != epoch:
-            raise ValueError('旧主控')
-
-    def takeover(self, epoch):
-        with self.conn:
-            self.lock(epoch)
-            self.conn.execute('UPDATE owner SET epoch=epoch+1')
-            self.conn.execute("UPDATE leases SET state='held' WHERE state='live'")
-
-    def add(self, epoch, identity, demand):
-        demand = self.vector(demand)
-        nums = {'repo', 'run', 'attempt'}
-        texts = {'head', 'tree', 'base', 'policy', 'phase', 'job', 'plan'}
-        if (not isinstance(identity, dict) or set(identity) != nums | texts or
-                any(type(identity[k]) is not int or identity[k] < 1 for k in nums) or
-                any(type(identity[k]) is not str or not identity[k].strip() for k in texts) or
-                identity['phase'] not in ('pr', 'queue', 'red', 'green', 'mutation', 'outer', 'shadow', 'review',
-                                          'try', 'nightly', 'challenge', 'batch') or
-                any(a > b for a, b in zip(demand, self.capacity)) or
-                (identity['phase'] == 'queue' and demand != self.per_tree)):
-            raise ValueError('身份或容量不符')
-        key = json.dumps([identity[k] for k in ('repo', 'phase', 'run', 'attempt', 'job')])
-        body = json.dumps([identity, demand], sort_keys=True)
-        token = hashlib.sha256(body.encode()).hexdigest()
-        with self.conn:
-            self.lock(epoch)
-            if not epoch:
-                raise ValueError('尚未交接')
-            logical = json.loads(key)
-            for old, state in self.conn.execute('SELECT intent, state FROM leases'):
-                earlier = json.loads(old)
-                if earlier[:3] + earlier[4:] != logical[:3] + logical[4:] or old == key:
-                    continue
-                if state != 'done' or earlier[3] > logical[3]:
-                    raise ValueError('旧尝试未清或逆序重派')
-            self.conn.execute("INSERT OR IGNORE INTO leases(intent,demand,state,token) VALUES(?,?,'wait',?)",
-                              (key, json.dumps(demand), token))
-            if self.conn.execute('SELECT token FROM leases WHERE intent=?', (key,)).fetchone() != (token,):
-                raise ValueError('同一次动作改变输入')
-            return token
-
-    def grant(self, epoch):
-        with self.conn:
-            self.lock(epoch)
-            free = list(self.capacity)
-            rows = self.conn.execute("SELECT demand,state,token,intent FROM leases WHERE state!='done' ORDER BY seq").fetchall()
-            active = sum(state != 'wait' and json.loads(intent)[1] == 'queue'
-                         for _, state, _, intent in rows)
-            for demand, state, _, _ in rows:
-                if state != 'wait':
-                    free = [a - n for a, n in zip(free, json.loads(demand))]
-            for demand, state, token, intent in rows:
-                if state != 'wait' or (active >= 3 and json.loads(intent)[1] == 'queue'):
-                    continue
-                need = json.loads(demand)
-                if all(a >= n for a, n in zip(free, need)):
-                    self.conn.execute("UPDATE leases SET state='live' WHERE token=?", (token,))
-                    return token
-                # 只在本轮试排中留出先到者的份额，绝不分发半棵树。
-                free = [max(0, a - n) for a, n in zip(free, need)]
-            return None
-
-    def quarantine(self, epoch, token):
-        with self.conn:
-            self.lock(epoch)
-            if not self.conn.execute("UPDATE leases SET state='held' WHERE token=? AND state='live'", (token,)).rowcount:
-                raise ValueError('无活动租约')
-
-    def close(self, epoch, token, proof):
-        fields = {'terminal', 'reset', 'verified'}
-        if (not isinstance(proof, dict) or set(proof) != fields | {'lease'} or proof['lease'] != token or
-                any(proof[k] is not True for k in fields)):
-            raise ValueError('缺终态或清场证明')
-        with self.conn:
-            self.lock(epoch)
-            if not self.conn.execute("UPDATE leases SET state='done' WHERE token=? AND state IN ('live','held')",
-                                     (token,)).rowcount:
-                raise ValueError('不可释放')
-
-
 def check_execution(cards, challenges=None):
-    errors = []
-    for key, case in {
-        'P1-X44': 'platform_is_not_a_runner_label',
-        'P1-X45': 'admit_only_trusted_job_union',
-        'P1-X46': 'red_uses_only_remote_failure_evidence',
-        'P1-X49': 'due_check_still_red_blocks',
-        'P1-X50': 'three_at_once_each_on_top_of_the_last',
-        'P1-X51': 'simulate_wip_and_reserved_capacity',
-        'P1-X52': 'one_atomic_lease_across_classes',
-        'P1-X54': 'mixed_load_survives_lease_loss',
-        'P1-X56': 'reject_same_count_different_coverage',
-        'P1-X58': 'calibration_is_tied_to_one_machine',
-    }.items():
-        card = cards[key]
-        if (case not in card['how'].get('job', []) or
-                sum(case in x['green'] for x in card['how']['steps']) != 1 or
-                not any(case in s for s in card.get('evidence', [])) or
-                (challenges is not None and not any(m['kind'] == 'mutation' and case in m.get('how', '')
-                                                    for m in challenges[key]))):
-            errors.append((key, '缺资源调度作业、步骤、验收或变异', case))
-
-    for key, names in REMOTE_CASES.items():
-        c = cards['P1-' + key]
-        wired = [n for s in c['how']['steps'] for n in s['green']]
-        for name in names:
-            if [x['name'] for x in c['cases']].count(name) != 1 or name not in wired:
-                errors.append((key, name))
-        if challenges is not None:
-            rows = challenges.get(c['id'], [])
-            if not any(x.get('kind') == 'mutation' and x.get('catches', '').startswith(key + ' ') for x in rows):
-                errors.append((key, '缺部署反例'))
-    if challenges is not None:
-        return errors
-    bind = dict(repo=1, head='H', tree='T', base='B', policy='P', phase='queue', run=7, attempt=1)
-    jobs = [dict(job=n, platform=os_name, arch=cpu, pool=pool, image='V', shard='1/1',
-                 lease=str(n), required=['test.rs/f']) for n, ((os_name, cpu), pool) in
-            enumerate(zip(CI_POOLS, ('self-linux', 'self-mac', 'hosted')), 1)]
-    rows = [dict(**bind, **{k: v for k, v in j.items() if k != 'required'}, clean=True,
-                 closed=True, conclusion='success', observed=[('test.rs/f', 'passed')]) for j in jobs]
-    if ci_proof_errors(bind, jobs, rows) or not ci_proof_errors(bind, jobs[:2], rows[:2]):
-        errors.append('三系统正反例')
-    for change in (dict(attempt=2), dict(lease='1'), dict(arch='x64'), dict(pool='hosted'),
-                   dict(image='old'), dict(closed=False), dict(observed=[('test.rs/f', 'skipped')])):
-        if not ci_proof_errors(bind, jobs, [rows[0], rows[1] | change, rows[2]]):
-            errors.append(change)
-    if [ci_width([6, x, 6], [1, 1, 2]) for x in [None, 0, 1, 2, 5]] != [0, 0, 1, 2, 3]:
-        errors.append('三系统并发超额')
+    errors=[]
+    for key, name in [('44','running_file_is_exclusive'),('44','stopped_cards_never_ready'),
+            ('45','runner_routes_and_fallback'), ('45','critical_all_changes'),
+            ('45','missing_mutation_is_red'), ('49','red_requires_assertion'),
+            ('49','next_requires_merged_parents'), ('55','p15_has_no_skeleton_bypass'),
+            ('56','nine_steps_or_no_tag'), ('48','review_rules_know_the_new_cards')]:
+        c=cards['P1-X'+key]
+        if (name not in c['how']['job'] or sum(name in s['green'] for s in c['how']['steps'])!=1
+            or not c['evidence'] or (challenges is not None and not any(
+                x['kind']=='mutation' and name in x.get('how','') for x in challenges[c['id']]))):
+            errors.append(name)
     return errors
 
 
@@ -341,7 +85,7 @@ def one(offline):
     say('总文件都在', [str(p) for p in required if not p.is_file() or p.is_symlink() or not p.stat().st_size])
     tools = load(D / 'batch0-cards.json')['tasks']
     keyed = {c['id']: c for c in tools}
-    say('第 0 批 17 张工具卡', len(tools) != 17 or sorted(TOOL_IDS ^ keyed.keys()))
+    say('第 0 批 9 张工程卡', len(tools) != 9 or sorted(TOOL_IDS ^ keyed.keys()))
     cross = [c for c in load(T / 'cross.json')['tasks'] if c['id'] in TOOL_IDS]
     mismatches = []
     for old in cross:
@@ -360,8 +104,8 @@ def one(offline):
         cases = [{k: x[k] for k in ('name', 'given', 'when', 'then')} for x in card['cases']]
         if cases != old['cases']:
             mismatches.append(f'{tid}.cases')
-    say('cross.json 投影与工具卡相符', len(cross) != 17 or sorted({c['id'] for c in cross} ^ TOOL_IDS) or mismatches)
-    say('A 方案逐卡施工与三系统队列判定模型', check_execution(keyed))
+    say('cross.json 投影与工具卡相符', len(cross) != 9 or sorted({c['id'] for c in cross} ^ TOOL_IDS) or mismatches)
+    say('一期 CI、领卡和逐卡判据', check_execution(keyed))
     pairs = keyed['P1-X44']['how']['rename_pairs']
     say('X44 只登记 75 对任务文件', len(pairs) != 75 or len({a for a, b in pairs}) != 75 or
         [a for a, b in pairs if not re.fullmatch(r'docs/tasks/_p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json', a)
@@ -386,7 +130,7 @@ def one(offline):
     phases = way.partition('## 2 ')[2].partition('## 3 ')[0]
     say('方向文档改了口', '' if '| 1.5 ' in phases and '每个 PR 都要有一家审过：现在是 Cubic' in way
         and not any(old in way for old in ('不做图形界面', '不做跨进程钩子', '只用它一个')) else '还是旧话')
-    say('AGENTS.md 写着第 0 批听谁的', '' if '`P1-X42` 到 `P1-X58`' in Path('AGENTS.md').read_text(encoding='utf-8') else '没写')
+    say('AGENTS.md 写着第 0 批听谁的', '' if '批零 9 张工程卡' in Path('AGENTS.md').read_text(encoding='utf-8') else '没写')
     say('没有“这些不审”', '' if 'ignore' not in Path('cubic.yaml').read_text(encoding='utf-8') else 'cubic.yaml 里有 ignore')
     return tools, pairs
 
@@ -960,8 +704,8 @@ PG_SIBLINGS = {
 FAULT_SEALS = {
     'R15-D07-1': ('P15-D07', 'simple_task_given_a_team_scores_zero', 'cd00ded50305f68bbd598eb3808f2a4ec518a6e8712d52d95cd3555d710b6408'),
     'R15-D07-2': ('P15-D07', 'simple_task_given_a_team_scores_zero', '34a37feda661e4e236e29b64f6a26e96754094c3c8d38d9b7d64d8829f081440'),
-    'R15-D09-1': ('P15-D09', 'graph_check_is_the_judge', 'd784972c45012dee89fcfa391c38bd6948ed3a765b87b872e748763f53720b06'),
-    'R15-D09-2': ('P15-D09', 'graph_check_is_the_judge', '280f22000b42ee6cee0797b2330a705b3eb17226da4286bcae2c66f303f33ded'),
+    'R15-D09-1': ('P15-D09', 'graph_check_is_the_judge', '8d6884743618750277522195ecfc04f2e5ebf3fff27beaf4a6ea16729c5e1be1'),
+    'R15-D09-2': ('P15-D09', 'graph_check_is_the_judge', '938d4558f7829160e263d81e211422596e040a6e9daa4a508486712cd683f4ce'),
     'R15-B32-1': ('P15-B32', 'your_chooser_is_asked_in_a_chat_too', '62030823b2041b22691181cb8d55b9aed12757ed25524cbf25aebb1314923b06'),
     'R15-B32-2': ('P15-B32', 'your_chooser_is_asked_in_a_chat_too', '02a07b4887ef3e737ed3e631b176b4862e87233b1c30ea8df648e0b7b65afff0'),
     'R15-G08-1': ('P15-G08', 'upgraded_schema_equals_fresh_schema', 'f95d13bddad790ae15020f941d0a8de7c2df81081d817ce3ac31da4ea1b86cd9'),
@@ -1331,7 +1075,7 @@ def catalog():
     books = [D / 'batch0-cards.json', *sorted(T.glob('_p15-*.json'))]
     tasks = [a for f in books for a in load(f).get('tasks', [])]
     cards = {a['id']: a for a in tasks}
-    if len(tasks) != len(cards) or len(cards) != 606:
+    if len(tasks) != len(cards) or len(cards) != 597:
         raise ValueError('模块卡清单不完整')
     modules = re.split(r'^### ', (D / '10-modules.md').read_text(encoding='utf-8'), flags=re.M)[1:]
     assigned = {}
@@ -1388,7 +1132,7 @@ def catalog():
         c = cards[k]
         if c['stage'] != stage or not c['tests'] or any(f.startswith('crates/') for f in c['owns'] + c['tests'] + c['edits']):
             raise ValueError(k + ' 演练不得改动产品包')
-    print('静态目录核对通过：98 模块、606 卡、41 个扩展点、5 张演练。实跑另验。')
+    print('静态目录核对通过：98 模块、597 卡、41 个扩展点、5 张演练。实跑另验。')
 
 
 def everything(tools, pairs):
@@ -1408,13 +1152,13 @@ def everything(tools, pairs):
     by_id = {c['id']: c for c in cards}
     ids = set(by_id)
     say('产品包和一期直接依赖', list(package_errors(by_id)))
-    say('卡数和登记一样', '' if len(cards) == len(ids) == want['cards'] + 17 == 606 else
+    say('卡数和登记一样', '' if len(cards) == len(ids) == want['cards'] + 9 == 597 else
         f'{len(cards)} 张，{len(ids)} 个 ID，登记新卡 {want["cards"]} 张')
     counts = sum(len(c['cases']) for c in cards)
     malformed = [c['id'] for c in cards if not c['cases'] or
                  len(c['cases']) != len({x['name'] for x in c['cases']}) or
                  any(not all(x.get(k) for k in ('name', 'given', 'when', 'then')) for x in c['cases'])]
-    say('9,795 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9795 else ''))
+    say('9,591 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9591 else ''))
     deps = {k: c['after'] for k, c in by_id.items()}
     rank = {k: STAGES.index(c['stage']) for k, c in by_id.items()}
     say('依赖存在且不晚于本批', [(k, a) for k, pre in deps.items() for a in pre if a not in ids or rank[a] > rank[k]][:5])
@@ -1454,11 +1198,11 @@ def check_rendering(tools):
         marker = '## 批 0 权威卡'
         if code or lines.count(marker) != 1 or json.loads('\n'.join(lines[lines.index(marker) + 1:])) != task:
             unrenderable.append(task['id'])
-    say('17 张权威卡都能交给写手', unrenderable)
+    say('9 张权威卡都能交给写手', unrenderable)
 
 
 def check_bundle(directory):
-    """核外部清单，临时索引中反打到基线，再正打九份。绝不动用户索引。"""
+    """核外部清单，临时索引中反打到基线，再正打三份。绝不动用户索引。"""
     directory = directory.resolve()
     f = directory / 'manifest.json'
     manifest = load(f)
@@ -1466,7 +1210,7 @@ def check_bundle(directory):
     say('清单版本和基线', manifest.get('schema') != 1 or manifest.get('base') != BASE)
     paths = sorted(directory.glob('*.patch'))
     expected = manifest['patches']
-    say('九份补丁', (len(paths) != 9 or [p.name[:2] for p in paths] != [f'{i}-' for i in range(1, 10)]
+    say('三份补丁', ([p.name for p in paths] != ['1-P1-X42.patch','2-p15-design.patch','3-p15-cards.patch']
                   or sorted(expected.keys() ^ {p.name for p in paths})))
     for p in paths:
         if p.is_symlink() or expected.get(p.name) != digest(p):
@@ -1477,7 +1221,14 @@ def check_bundle(directory):
             out = subprocess.run(['git', 'apply', '--numstat', str(p)], cwd=tmp, capture_output=True,
                                  text=True, check=True)
         lines = sum(int(n) for row in out.stdout.splitlines() for n in row.split('\t', 2)[:2] if n.isdigit())
-        say(f'{p.name} {lines} 行', '' if 0 < lines < 20000 else '空补丁或达到两万行')
+        third = p.name == '3-p15-cards.patch'
+        entries = [r.split('\t',2) for r in out.stdout.splitlines()]
+        if third:
+            names = sorted(x[2] for x in entries)
+            if (len(names)!=97 or any(d!='0' for _,d,_ in entries)
+                or hashlib.sha256('\n'.join(names).encode()).hexdigest()!='758418521ad9b40f96163b336c7ce6227474e17d6c5adeba679b832d702cc4ee'):
+                say('第三份', '非完整纯新增名单')
+        say(f'{p.name} {lines} 行', '' if lines>0 and (third or lines<20000) else '空补丁或审查片达到两万行')
     actual = {}
     for root, dirs, files in os.walk('.'):
         if root == '.':
@@ -1515,13 +1266,13 @@ def check_bundle(directory):
         say('反打到基线树', git('write-tree') != BASE_TREE)
         for p in paths:
             git('apply', '--cached', '--whitespace=nowarn', str(p))
-        say('九份重放结果等于完整树', git('write-tree') != tree)
+        say('三份重放结果等于完整树', git('write-tree') != tree)
 
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = '46fb01e6be3db4065d00323f7f3cd354605695301e4501cb4dab83618c1f590e'
-REVIEW_REST = 'c4941f79738cfdfc54a1bfe490498b1bb9f7e95bb588b8629c21baee4bb42348'
+REVIEW_ONE = '7367b6d519ee035a100863b100a7139726bc2db97de85eda79fff3a7afd530f9'
+REVIEW_REST = '140a2527d984653e052896374972f4b258f11e2c60e13c2e3b514416929d1a92'
 
 
 def reviewed_digest(paths):
@@ -1538,13 +1289,14 @@ def check_reviewed_inputs(first):
     common.update(Path('tools') / name for name in (
         'check_rails.sh', 'check_elision.py', 'rails_selftest.sh', 'tests/test_checks.py', 'plan.py'))
     # 脚本由候选外独立固定，避免把自身摘要写入自身。
+    common.add(Path('.github/workflows/ci.yml'))
     say('独立判据，首份输入', reviewed_digest(common - {D / 'bootstrap.py'}) != REVIEW_ONE)
     say('独立判据，UX02 可见首字上限 800 ms', SP_LIMITS.get('UX02') != 800)
     if first:
         return
     rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}
     rest.update(T.glob('_p15-*'))
-    say('独立判据，后八份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)
+    say('独立判据，后两份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)
     # 针对已复现的两种误判给出具体定位。完整内容另按上面的清单比较。
     for book, author, name, positive, forbidden in (
         ('1-dev', 'P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
@@ -1571,9 +1323,9 @@ def main():
         return int(bool(bad))
     offline = args.check == 'offline'
     if args.check != 'one' and not args.patches:
-        parser.error(f'{args.check} 需要 --patches <nine-prs 目录>')
+        parser.error(f'{args.check} 需要 --patches <three-prs 目录>')
     if args.check == 'one' and args.patches:
-        parser.error('one 只检查第一份，不能验九份清单')
+        parser.error('one 只检查第一份，不能验三份清单')
     if offline:
         print('OFFLINE 静态预审，不查真实 origin/main、next、check_cards 和 CI，不能用于开工签字')
     else:
@@ -1630,9 +1382,9 @@ def main():
         import runpy
         compiler = runpy.run_path(str(D / 'check_how.py'))
         manifest = compiler['execution_manifest'](Path.cwd())
-        say('R15.6 整卡与内环增补', {j['id'] for v in manifest.values() for j in v['speed']} !=
-            {f'S0{n}' for n in range(1,9)} or [k for k,v in manifest.items() if
-            sum(len(j['steps']) for j in v['speed']) != sum(len(g['speed']) for g in v['cycles'])])
+        say('整卡双层验收与变异范围', [i for i,v in manifest.items() if
+            ('mutants' in v['check']) != v['mutants'] or (not v['mutants'] and i!='P1-X42' and not v['mutants_after_x45']) or v['mutation_scope'] not in ('all','targeted')
+            or sum(len(j['steps']) for j in v['speed']) != sum(len(g['speed']) for g in v['cycles'])])
         say('R15.5 作业与逐组义务', [k for k,v in manifest.items() if
             not v['contract']['reject'] or len(v['cycles']) != len(v['steps'])])
         if args.check != 'one':
@@ -1640,16 +1392,9 @@ def main():
             say('独立补充验收与分组', len(last['gate_selection']) != 14 or
                 len(last['gate_bridges']) != len(compiler['bridge_jobs']()) or
                 len(manifest['P15-T37']['bridges']) < 6)
-        say('逐卡阻断预览及双层身份', len(manifest) != (17 if args.check == 'one' else 606) or
+        say('逐卡阻断预览及双层身份', len(manifest) != (9 if args.check == 'one' else 597) or
             [i for i, r in manifest.items() if r['dispatch'] or not r['blocked'] or
              set(r['platforms'].values()) != {'full'} or len(r['cases']) != len(r['tdd'])])
-        broker = ResourceBroker(':memory:', [1, 1, 2])
-        broker.takeover(0)
-        item = dict(repo=1, phase='queue', run=1, attempt=1, job='all', plan='P',
-                    tree='T', policy='V', base='B', head='H')
-        token = broker.add(1, item, [1, 1, 2])
-        broker.add(1, dict(item, phase='pr'), [1, 0, 0])
-        say('整树与 PR 不得复用同一槽', broker.grant(1) != token or broker.grant(1) is not None)
 
     if args.check != 'one':
         everything(tools, pairs)

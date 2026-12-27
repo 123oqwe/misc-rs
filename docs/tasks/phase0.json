@@ -436,6 +436,7 @@
     "docs/04-spec/_generated/*",
     "docs/03-adr/evidence/p15/*",
     "docs/proposals/p15/*",
+    "docs/proposals/p15/archive/*",
     "docs/proposals/p15/adr/*",
     "docs/proposals/p15/design/*",
     "docs/proposals/p15/prototype/*",

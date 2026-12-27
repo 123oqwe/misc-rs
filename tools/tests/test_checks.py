@@ -418,7 +418,7 @@ class ChecksTest(unittest.TestCase):
         root = TOOLS.parent
         path = root / "docs/proposals/p15/batch0-cards.json"
         tasks = json.loads(path.read_text(encoding="utf-8"))["tasks"]
-        self.assertEqual({t["id"] for t in tasks}, {f"P1-X{n}" for n in range(42, 59)})
+        self.assertEqual({t["id"] for t in tasks}, {f"P1-X{n}" for n in (42, 43, 44, 45, 47, 48, 49, 55, 56)})
         for task in tasks:
             with self.subTest(task=task["id"]):
                 out = subprocess.run(
@@ -442,15 +442,21 @@ class ChecksTest(unittest.TestCase):
                 for key in ("owns", "edits", "tests"):
                     for name in task[key]:
                         self.assertIn("`" + name + "`", before)
-                self.assertIn("RESULT.json", before)
+                self.assertNotIn("RESULT.json", before)
+                self.assertIn("纯测试逐例分类", before)
+                self.assertIn("独立复核写 check/ 分支", before)
+        import runpy
+        p = runpy.run_path(str(TOOLS / "plan.py"))["Plan"](root)
+        for n in (46, 50, 51, 52, 53, 54, 57, 58):
+            self.assertNotIn(f"P1-X{n}", p.cards)
 
     def test_batch0_bad_projection_never_grants_access(self):
         import runpy
         plan_module = runpy.run_path(str(TOOLS / "plan.py"))
         plan = plan_module["Plan"](TOOLS.parent)
         self.assertFalse(plan.errors, plan.errors[:2])
-        plan.cards["P1-X58"]["tier"] = "cheap"
-        text, errors = plan.render_card("P1-X58")
+        plan.cards["P1-X48"]["tier"] = "cheap"
+        text, errors = plan.render_card("P1-X48")
         self.assertTrue(errors)
         self.assertNotIn("## 批 0 权威卡", text)
 
@@ -458,7 +464,7 @@ class ChecksTest(unittest.TestCase):
         import runpy
         plan = runpy.run_path(str(TOOLS / "plan.py"))["Plan"](TOOLS.parent)
         self.assertFalse(plan.errors, plan.errors[:2])
-        card = "P1-X58"
+        card = "P1-X48"
         original = plan.cards[card]
         for field, value in (
             ("read", [str(TOOLS.parent / r) for r in original["read"]]),

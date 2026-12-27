@@ -400,8 +400,7 @@ class Plan:
             except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
                 return f"{i} 暂停派发，权威卡读取失败 {exc}\n", [str(exc)]
             out = [f"# {i}：{task['title']}", "", "## 批 0 可改范围", *bullets(sorted(set(existing))),
-                   "按卡分红测和实现。分支根目录另交本次派单的 RESULT.json，不进 main。",
-                   "只有复核可另交第 11.4 节列出的 check/ 产物。遇到冲突交 blocked，不碰 PR。"]
+                   "按《06》先纯测试逐例分类，独立复核写 check/ 分支后推实现。卡住标 blocked。"]
             if i == "P1-X44":
                 out.append("另准 how.rename_pairs 中逐对纯改名，内容、模式不变，必须独立提交。")
             out += ["", "## 还须读取的仓库小节", *refs,

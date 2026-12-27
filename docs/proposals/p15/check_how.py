@@ -126,14 +126,12 @@ def _fingerprint(value):
 
 
 # 交件约束和开工图分开。速度证明只引用已经存在的祖先。
-FORMAL = {'P1-X46': ['P1-X56', 'P1-X47'], 'P1-X51': ['P1-X56'], 'P1-X54': ['P15-D01'],
-          'P15-D27': ['P1-X54'], 'P15-E01': ['P1-X54']}
-
+FORMAL = {}
 
 def speed_plan(cards, partial):
     """基于已审卡片编译补充义务。首片缺的跨片依赖由 eight-slices 继续阻断。"""
     rows = {i:c['speed'] for i,c in cards.items() if 'speed' in c}
-    pin = 'ff510c0da6d4657dfc7d0a7ed88e8062c096d7fff04e5b8620aadb85b3e06cee' if partial else 'b8181cdd77d76831c7c6c0b22b7ebd3e016de1822711a38c6eead484e415ee7f'
+    pin = '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' if partial else '80ec2e70463c0dc3ad567cc4f4164e1fcf637241298dfac12356b639c71a2075'
     if _fingerprint(rows) != pin:
         raise ValueError('提速判据、责任人或步骤变化须独立复审')
     graph = T.deps(list(cards.values()))
@@ -170,7 +168,7 @@ def speed_plan(cards, partial):
 
 def speed_evidence(card, tree, records):
     """只核对已验真、同树同卡的补充索引，不替代原始回执和其他门。"""
-    if (card not in BY or len(BY)!=606 or not isinstance(records,list) or
+    if (card not in BY or len(BY)!=597 or not isinstance(records,list) or
             type(tree) is not str or not re.fullmatch('[a-f0-9]{40}',tree)):
         return False
     jobs = speed_plan(BY, False).get(card, [])
@@ -199,11 +197,11 @@ def _freeze(cards, outer, partial):
         if problem:
             raise ValueError(i+' '+problem)
     if not partial:
-        if _fingerprint(outer) != '973d0226eb3f2163ee04d8097e70e37b68d6adb413cf8bad17ca56d7ed47636e':
+        if _fingerprint(outer) != '689b5ed9315f8119babb6da616e571481e7f4c47372149a969d08c5c5c81c0bf':
             raise ValueError('外环判据或提供者偏离独立复核表')
     rows = {i:{k:c.get(k) for k in ('cases','contract','how','after','by','stage','os','tests','red_cmd','green_cmd')}
             for i,c in cards.items()}
-    if _fingerprint(rows) != ('d060548969c355406eceb6ee2d3760bbd0cd180b73f79a6ad6c5137038735115' if partial else 'b0e1da39b36cb6fc97e324bfc7c6255bde7ecf6b1bd51de631d5023c1f2dbb26'):
+    if _fingerprint(rows) != ('ec8ef243d3d164892605a45ef00589eeb1c26abb6a22e0021581a71f8836e4ea' if partial else 'b175fcde3d319d3530ad654929ec33657fcc771451be2319a5eec4e435d6ac71'):
         raise ValueError('测试契约或步骤已改变，需独立重审')
 
 
@@ -363,7 +361,6 @@ _SYSTEM_CHANGE = re.compile(
     r'|crates/agent-std/src/(?:env|store|ext/mcp|mcp)/.+|crates/agent-cli/src/os_signals\.rs'
     r'|install/.+|tools/package\.sh|\.github/(?:workflows|actions)/.+|\.cargo/config\.toml'
     r'|rust-toolchain\.toml|Cargo\.lock', re.DOTALL)
-_HAND = {f'P1-X{n}' for n in (43, 44, 45, 46, 47, 55, 56, 57, 58)}
 _SPECIAL = {'apple_container_is_a_real_virtual_machine': 'macos-26+apple-container',
             'kata_is_a_real_virtual_machine': 'linux+kata',
             'spans_reach_the_official_collector_while_it_runs': 'otel-collector',
@@ -381,34 +378,11 @@ def _known(values, field):
     return set(values)
 
 
-def prefix_platforms(row,main):
-    if row['reasons']:
-        return dict.fromkeys(('linux','windows','macos'),'full')
-    i = row['id']
-    systems = set(row['os'])
-    for v in row['cases']:
-        systems.update(v.get('os') or [])
-    for run in row['runs']:
-        host = run.split('@')[1].split('-')[0]
-        systems.add('linux' if host=='ubuntu' else host)
-    if any(f.endswith('.rs') and ('/tests/' in f or f in row['tests']) for f in row['files']):
-        systems.add('windows')
-    for o in row['outer']:
-        if o['lane']=='ci' and not ({o['card'],*o['by']}-main-{i}):
-            systems.update(set(o['targets'])-{'macos'})
-            if 'macos' in o['on']:
-                systems.add('macos')
-    for job in row['bridges']:
-        if not ({job['owner'],*job['providers']}-main-{i}):
-            systems.update(job['systems'])
-    return dict(linux='full',**{p:'selected' if p in systems else 'none' for p in ('windows','macos')})
-
-
 def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None):
     """只读逐卡需求。changed 是所有增删、改名前后路径。merged 是候选前主干卡号集。
     None 代表未知；[] 表示确知为空。规划缺输入只出阻断投影。永不证明已运行或授权。
     """
-    if phase not in ('pr', 'queue', 'batch'):
+    if phase not in ('pr', 'main', 'batch'):
         raise ValueError('phase')
     missing = [k for k, v in [('changed', changed), ('labels', labels), ('merged', merged)] if v is None]
     files, tags, base = _known(changed, 'changed'), _known(labels, 'labels'), _known(merged, 'merged')
@@ -420,8 +394,8 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
     zero = read(prop / 'batch0-cards.json')['tasks']
     cards = {c['id']: c for c in zero + deck}
     partial = not deck
-    if ({c['id'] for c in zero} != {f'P1-X{n}' for n in range(42, 59)}
-            or len(cards) != len(zero) + len(deck) or len(cards) not in (17, 606) or base - cards.keys()):
+    if ({c['id'] for c in zero} != {f'P1-X{n}' for n in (42,43,44,45,47,48,49,55,56)}
+            or len(cards) != len(zero) + len(deck) or len(cards) not in (9, 597) or base - cards.keys()):
         raise ValueError('卡号、重号、基线或数量不符')
     if partial:
         missing.append('eight-slices')
@@ -429,9 +403,9 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
     challenge_file = tasks / '_p15-challenges.json'
     challenges = {} if partial and not challenge_file.exists() else read(challenge_file)['challenges']
     if not partial and (cards.keys() != challenges.keys() or not all(challenges.values())
-                        or sum(map(len, challenges.values())) != 2837
+                        or sum(map(len, challenges.values())) != 2794
                         or hashlib.sha256(challenge_file.read_bytes()).hexdigest() !=
-                        '4f7f3473fbed481a38332057b1d6d86d28d635670d3a0f62af0c8a23ed3a635c'):
+                        'cdabba0e72328f7184efd36927a98170257cfe3b1a20459760751ee476e42ee7'):
         raise ValueError('挑战覆盖不完整')
     deps = T.deps(zero + deck)
     T.reach(deps)  # 拒绝环，防止过滤未登记前置后误发。
@@ -494,12 +468,14 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
         if (not local or len(local) != len(cases) or len(green) != len(set(green))
                 or local != set(green) | set(guards) or set(how.get('job', [])) - local):
             raise ValueError(f'{i} 内环步骤或用例归属不完整')
-        proof = 'PLAN' if i == 'P1-X42' else '手验' if i in _HAND else '机器验'
+        proof = 'PLAN' if i == 'P1-X42' else '机器验'
         skeleton = i.startswith('P15-G')
         gate = c.get('kind') == 'gate'
         double = skeleton or (c.get('_area') in {'flow', 'runner', 'ledger', 'act', 'box'} and c['tier'] == 'strong')
-        mutants = i.startswith(('P15-F', 'P15-L', 'P15-P')) or (
+        critical = i.startswith(('P15-F', 'P15-L', 'P15-P')) or (
             i.startswith('P15-R') and any(v['kind'] == 'crash' for v in cases))
+        double = double or critical
+        mutants = proof != 'PLAN' and (i == 'P1-X45' or 'P1-X45' in base or c['stage'] != '0')
         runs, trial = c.get('runs', []), {}
         os_set = set(c.get('os', []))
         for v in cases:
@@ -518,11 +494,9 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
         paths = declared | files
         hits = sorted(p for p in paths if _SYSTEM_CHANGE.fullmatch(p))
         reasons = [label for label, condition in (
-            ('unknown', missing), ('all-tree', phase != 'pr'), ('plan', proof == 'PLAN'), ('skeleton', skeleton),
+            ('batch0', c['stage']=='0'), ('unknown', missing), ('all-tree', phase != 'pr'), ('plan', proof == 'PLAN'), ('skeleton', skeleton),
             ('gate', gate), ('os-matrix', 'os-matrix' in tags), ('system', hits)) if condition]
-        if any(f.endswith('.rs') and ('/tests/' in f or f in c['tests']) for f in paths):
-            os_set.add('windows')
-        waits, special, now, deferred = [], set(), [], []
+        waits, special, now = [], set(), []
         for o in related[i]:
             name = o['name']
             if o['lane'] != 'ci':
@@ -546,10 +520,9 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
             else:
                 active.append(job['selector'])
                 os_set.update(job['systems'])
-        platforms = {p: 'full' if reasons or p == 'linux' else 'selected' if p in os_set else 'none'
-                     for p in ('linux', 'windows', 'macos')}
-        if platforms['macos'] == 'none':
-            deferred = [o['name'] for o in related[i] if o['name'] in now and 'macos' in o['targets']]
+        if os_set - {'linux'} or any('macos' in o['targets'] for o in related[i] if o['name'] in now):
+            reasons.append('require-os-matrix')
+        platforms = {p: 'full' if reasons or p == 'linux' else 'none' for p in ('linux','windows','macos')}
         challenge_rows = challenges.get(i, [])
         for ch in challenge_rows:
             if 'case' in ch:
@@ -565,15 +538,19 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
             body = o and o['card'] == i
             if proof == 'PLAN':
                 rule = 'plan'
+            elif k in guards:
+                rule = 'pass-then-break'
             elif k in trial:
                 rule = 'trial'
             elif body and (o['level'] == 'eval' or set(o.get('on', [])) & {'hand', 'nightly'}):
                 rule = 'batch-special'
-            elif k in guards:
-                rule = 'pass-then-break'
+            elif i=='P15-G02' and k in {'a_command_not_built_yet_says_whose_it_is','replace_file_is_whole_or_absent'}:
+                rule = 'red-then-green'
             elif skeleton or gate:
                 rule = 'skeleton-three-os' if skeleton else 'batch-gate'
-            elif c.get('kind') == 'tests' and not runs:
+            elif body and merged is not None and set(o['by']) <= base:
+                rule = 'pass-then-break'
+            elif not body and c.get('kind') == 'tests' and not runs:
                 rule = 'restore-bug-assert-red'
             elif body and set(o['by']) - {i} and merged is not None and not set(o['by']) <= base | {i}:
                 rule = 'outer-red-until-due'
@@ -587,15 +564,16 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
         specials = [o['name'] for o in outer if gate and o['stage'] == c['stage']
                     and (o['level'] == 'eval' or set(o.get('on', [])) & {'hand', 'nightly'})]
         special.update(_SPECIAL[k] for k in specials if k in _SPECIAL)
-        proof_jobs = ['tdd/red', 'tdd/check']
-        if proof == 'PLAN':
-            proof_jobs = ['plan-review']
-        elif proof == '手验':
-            proof_jobs = ['manual-red', 'manual-green', 'manual-check']
-        elif skeleton or gate:
-            proof_jobs = ['skeleton-three-os', 'two-reviews'] if skeleton else ['batch-gate']
-        elif c.get('kind') == 'tests' and not runs:
-            proof_jobs = ['tdd/check', 'restore-bug-assert-red']
+        kinds = set(tdd.values())
+        proof_jobs = ['plan-review','planning-challenges'] if proof=='PLAN' else [
+            label for label,applicable in (
+                ('assertion-red',kinds & {'red-then-green','outer-red-until-due','restore-bug-assert-red'}),
+                ('initial-pass-then-break','pass-then-break' in kinds),
+                ('trial-red-check','trial' in kinds),
+                ('skeleton-three-os',skeleton), ('five-bad-samples',i=='P15-G01'),
+                ('batch-gate',gate),('gate-negative-controls',gate),
+                ('batch-special','batch-special' in kinds),('recompute-by','recompute-by' in kinds),
+                ('independent-review',True),('all-applicable-green',True)) if applicable]
         due_ids = rules['roster']({'P15-X24': 'A', 'P15-X25': 'B'}.get(i, c['stage'])) if gate else {}
         stage = {'P15-X24':'A', 'P15-X25':'B'}.get(i,c['stage'])
         cumulative = stages[:stages.index(stage)+1] if gate else ()
@@ -624,26 +602,32 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
             machines={p: target for p, target in (
                 ('linux', 'ubuntu-24.04-x64'), ('macos', 'macos-15-arm64'), ('windows', 'windows-2025-x64'))
                       if platforms[p] != 'none'},
-            proof=proof, reviews=0 if proof == 'PLAN' else 1 + int(double), mutants=mutants,
+            mutants_after_x45=(not mutants and proof!='PLAN'), proof=proof, reviews=0 if proof == 'PLAN' else 1 + int(double), mutants=mutants,
             cases=cases, job=how.get('job', []), steps=steps, red=how['red'], guards=guards, tdd=tdd,
             red_cmd=c['red_cmd'], green_cmd=c['green_cmd'], tests=c['tests'], evidence=c.get('evidence', []),
             benign=c.get('benign', []), replaces=c.get('replaces', []), challenges=challenge_rows,
-            outer=related[i], baseline_due=already_due.copy(), queue_macos=deferred,
+            outer=related[i], baseline_due=already_due.copy(), main_platforms=["linux","windows","macos"],
             special=sorted(special), runs=runs, trial=trial, network=c.get('network', False),
             platforms=platforms, reasons=reasons, hits=hits, os=c.get('os', []),
-            check=['quick', 'tools', 'linux-online', 'linux-offline', 'critical', 'install-A1', 'perf',
-                   'outside', 'gate-always', 'bot-review', 'trusted-cleanup'],
-            proof_jobs=proof_jobs + (['tdd/mutants'] if mutants else []),
-            extra=[] if proof == 'PLAN' else [
-                'two-distinct-breaks', 'guard-and-stub-assertions', 'independent-review', 'challenge',
-                'fault-and-side-effect', 'evidence', 'benign', 'review-seven-verdicts'])
+            check=['fmt','deny','rails','docs','plan','model','changes','test','offline','clippy'] + (['mutants'] if mutants else [])
+                  + (['task-branch','cubic-review'] if phase=='pr' else [])
+                  + (['test-macos','test-windows'] if reasons else []),
+            proof_jobs=proof_jobs, mutation_scope='all' if critical else 'targeted',
+            break_rules=dict(branch=None if proof=='PLAN' else 'check/'+i, min_distinct=0 if proof=='PLAN' else 2,
+                test_only_delivery=c.get('kind')=='tests' and not runs, reject=c['contract']['reject'],
+                guards=[k for k,r in tdd.items() if r=='pass-then-break'],
+                pr=[n for n,ch in enumerate(challenge_rows,1) if 'case' not in ch and ch.get('when')=='pr'],
+                in_diff=critical, parallel_with=None if proof=='PLAN' else 'test',
+                runner=None if proof=='PLAN' else 'MUTANTS_RUNNER'),
+            extra=[] if proof=='PLAN' else ['guard-and-stub-assertions','independent-review','challenge',
+                'fault-and-side-effect','evidence','benign','review-seven-verdicts'])
     return result
 
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['自测']: selftest(); sys.exit()
     bad, seen = [], {}
-    if not a and len(BY) != 606:
+    if not a and len(BY) != 597:
         bad.append(f'规划卡数量错误 {len(BY)}')
     if not a:
         for c in CARDS:

@@ -78,7 +78,7 @@
 | phase | 卡数 | cheap | strong | 波次数 | 最宽一波 | 关键路径卡数 | 关键路径工作量 |
 |---|---|---|---|---|---|---|---|
 | 0 | 6 | 0 | 6 | 6 | 1 | 6 | 18 |
-| 1 | 164 | 65 | 99 | 11 | 58 | 11 | 28 |
+| 1 | 156 | 65 | 91 | 11 | 58 | 11 | 28 |
 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- generated:end summary -->
@@ -114,7 +114,7 @@
 | 2 | P0-G02 | Phase 0 第 2 个 PR：内核的全部类型和函数签名、手写的序列化和它的测试、内核的 AGENTS.md、include 内核源码的 spec | strong | L | `crates/agent-kernel/AGENTS.md`、`crates/agent-kernel/src/*.rs`、`crates/agent-kernel/src/decide/*.rs` 等 5 个 | P0-G01 | P0-G03 |
 | 3 | P0-G03 | Phase 0 第 3 个 PR：运行时的六个接口、上下文类型、Send 断言、真实现的 handles、guard、os 和 testkit、两个自测、include 运行时源码的 spec | strong | L | `crates/agent-runtime/src/*.rs`、`crates/agent-runtime/src/effects/*.rs`、`crates/agent-runtime/src/testkit/*.rs` 等 7 个 | P0-G02 | P0-G04 |
 | 4 | P0-G04 | Phase 0 第 4 个 PR：agent-std 和 agent-cli 的全部源码（桩和真实现）、资产文件、假模型服务器和它的自测、部署冒烟测试、include 这两个包的 spec | strong | L | `crates/agent-std/models.toml`、`crates/agent-std/profiles/default.toml`、`crates/agent-std/profiles/readonly.toml` 等 53 个 | P0-G03 | P0-G05 |
-| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 119 个 | P0-G04 | P0-G06 |
+| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 120 个 | P0-G04 | P0-G06 |
 | 6 | P0-G06 | Phase 0 第 6 个 PR：发布和安装（release.yml、两个安装脚本和说明、打包脚本），CI 的部署冒烟从这个 PR 起跑 | strong | L | `.github/workflows/release.yml`、`install/install.sh`、`install/install.ps1` 等 5 个 | P0-G05 | — |
 <!-- generated:end phase0 -->
 
@@ -158,7 +158,6 @@
 | 1 | P1-S30 | 图片：从文件头认类型和宽高（image_info）、一次请求里挑哪几张发（pick_images）、三个常量 | cheap | S | `crates/agent-std/src/provider/image.rs` | — | P1-S25, P1-S27, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S13 | MCP 的 stdio 帧和连接：请求编号、等回答、分派服务发来的消息、新一代的 _meta | cheap | M | `crates/agent-std/src/ext/mcp/frame.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S14, P1-S15, P1-S51, P1-S63, P1-S68, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-C02 | 退出码：由对外状态、运行时错误取退出码（Exit::from_status、from_error） | cheap | S | `crates/agent-cli/src/exit.rs` | — | P1-C06, P1-C07, P1-C08, P1-C09, P1-C10, P1-C11, P1-R16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 1 | P1-X42 | 1.5 的规划进仓库：先总文件和第 0 批，二期旧卡摘下来，方向文档改口 | strong | M | — | — | P1-X43, P1-X44, P1-X47, P1-X58 |
 | 1 | P1-S40 | jsonl 行格式和扫描：文件名、编码一行、认坏行和半行、sha256 | cheap | S | `crates/agent-std/src/store/jsonl_line.rs` | — | P1-C06, P1-C07, P1-S41, P1-S42, P1-S43, P1-S54, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S01 | 配置的层：可信判断、标准层清单、项目是否在 [trust] projects 里 | cheap | S | `crates/agent-std/src/config/layers.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S06, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S02 | models.toml 的解析和内置模型表 | cheap | S | `crates/agent-std/src/config/models.rs` | — | P1-C05, P1-C06, P1-C07, P1-C09, P1-S06, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
@@ -171,6 +170,7 @@
 | 1 | P1-C04 | 停止信号：StopSignals::new、next（os_signals.rs） | cheap | S | `crates/agent-cli/src/os_signals.rs` | — | P1-C06, P1-C07, P1-C10, P1-C11, P1-C16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S08 | 说明文件扩展：找 AGENTS.md 拼成提示词一段 | cheap | S | `crates/agent-std/src/ext/instructions.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S48 | write 工具：整份写、原子、建上级目录（由 Env 做）、目录和只读根的报错 | cheap | S | `crates/agent-std/src/tools/write.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
+| 1 | P1-X42 | 1.5 的规划进仓库：先总文件和第 0 批，二期旧卡摘下来，方向文档改口 | strong | M | — | — | P1-X43, P1-X44, P1-X47 |
 | 1 | P1-X11 | evals/basic 的 20 道小题和 evals/run.sh：对 pi 的成绩表用的题目、检查脚本和跑法 | strong | L | — | — | P1-X12, P1-X13 |
 | 1 | P1-C13 | CLI 的 feed、单次运行、交互模式补 10 个测试 | strong | L | — | — | — |
 | 1 | P1-C14 | CLI 的参数、打印、run、open、doctor 补 7 项测试 | cheap | M | — | — | — |
@@ -216,8 +216,7 @@
 | 2 | P1-C03 | 输出渲染：--json 的一行、给人看的流式输出、批准提示、list 和 sessions 的表（print.rs） | cheap | L | `crates/agent-cli/src/print.rs` | P1-R01 | P1-C06, P1-C07, P1-C10, P1-C11, P1-C12, P1-C15, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X32 |
 | 2 | P1-S15 | MCP 工具：说明和 inspect、代调 tools/call、结果换算和存内容块、取消和超时 | cheap | L | `crates/agent-std/src/ext/mcp/tool.rs` | P1-S13 | P1-C06, P1-C07, P1-C09, P1-R19, P1-S51, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-S09 | skills 扩展：把 skill 清单写进提示词 | cheap | S | `crates/agent-std/src/ext/skills.rs` | P1-R01 | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 2 | P1-X44 | 计划工具认得 1.5：编号、批次、谁能派、整张图天天查 | strong | L | — | P1-X42 | P1-X45, P1-X51, P1-X55 |
-| 2 | P1-X58 | 写手的会话真试一次：Pi 同时起得来几个、断了怎样、一张卡多少钱 | strong | S | — | P1-X42 | P1-X51 |
+| 2 | P1-X44 | 计划工具认得 1.5：编号、批次、谁能派、整张图天天查 | strong | L | — | P1-X42 | P1-X45, P1-X48, P1-X55 |
 | 2 | P1-X01 | 旧日志：golden/v1 的 11 份日志照旧读得出，折叠出的状态、视图、对外状态和期望一致 | strong | S | — | P1-K01, P1-K11 | P1-X13 |
 | 2 | P1-X12 | nightly.yml：每晚穷举参考模型；仓库变量 NIGHTLY_LIVE 是 true 时再跑 A1 真模型版和对 pi 的成绩表 | strong | M | — | P1-X11 | P1-X13 |
 | 2 | P1-K15 | view() 是平方复杂度，长会话每轮越来越慢 | strong | S | — | P1-K11 | — |
@@ -240,21 +239,19 @@
 | 3 | P1-S06 | config::load：按层读文件、叠表、合并 config.toml、全局说明文件、警告 | cheap | L | `crates/agent-std/src/config/loader.rs` | P1-R01, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05 | P1-C05, P1-C06, P1-C07, P1-C09, P1-S60, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-S41 | jsonl 建、追加、读、列：一批一行一次落盘，核对序号，读时跳过半行，没拿锁的追加返回 Locked；拿锁之后的追加在这张卡测 | strong | M | `crates/agent-std/src/store/jsonl_log.rs` | P1-S40, P1-S43 | P1-C06, P1-C07, P1-S42, P1-S52, P1-S54, P1-S61, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-S07 | 权限扩展：evaluate 和钩子 2 | cheap | M | `crates/agent-std/src/ext/permissions.rs` | P1-R01, P1-S03 | P1-C06, P1-C07, P1-C09, P1-S12, P1-S67, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 3 | P1-X45 | 新的一套检查，和旧的并排跑：合并以前跑的一样不少 | strong | L | — | P1-X44 | P1-X46, P1-X56 |
-| 3 | P1-X55 | 改了卡外的、测试没先红的，当场拦下来 | strong | M | — | P1-X44 | P1-X46, P1-X57 |
-| 3 | P1-X51 | 调度台（算）：看着现在的样子，算下一步做什么 | strong | L | — | P1-X44, P1-X58 | P1-X52 |
+| 3 | P1-X45 | 复用原 CI，切换执行机并检查改动行的变异 | strong | L | — | P1-X44 | P1-X49, P1-X56 |
+| 3 | P1-X55 | 改了卡外的、测试没先红的，当场拦下来 | strong | M | — | P1-X44 | P1-X49 |
 | 3 | P1-R17 | 工具的 Unknown 说明和 panic 信息也要脱敏 | strong | S | — | P1-R06 | — |
 | 3 | P1-S51 | MCP 调用：服务不读标准输入时，超时和取消都管不住；被丢掉的调用留在 pending 表里 | strong | S | — | P1-S13, P1-S15 | — |
 | 3 | P1-S59 | exec 等待循环的 4 个竞争、输出背压、多字节字符被切开 | strong | M | — | P1-S46, P1-S50 | — |
 | 3 | P1-S64 | 摘要不是正常结束的不算数 | strong | S | — | P1-S11 | — |
 | 3 | P1-S66 | 命令退出以后的收尾有总上限，采集尾部改用环形缓冲 | strong | S | — | P1-S46 | — |
+| 3 | P1-X48 | 手册、审查规则和阶段验收切换到新卡 | strong | M | — | P1-X44 | — |
 | 4 | P1-R09 | 驱动循环：Core、spawn、收信 → decide → 落盘 → 折叠 → 发布（订阅方、钩子 4）→ 派发 effect → 停稳，落盘失败和 panic 时收尾 | strong | L | `crates/agent-runtime/src/driver.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R10, P1-R11, P1-R12, P1-R13, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 4 | P1-S27 | openai_compat 的 Provider：拼请求、思考参数和 DeepSeek 回放、图片、发、重试、出错信息 | cheap | L | `crates/agent-std/src/provider/openai_compat.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S26, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-S12, P1-S29, P1-S62, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36, P1-X40 |
 | 4 | P1-S25 | anthropic 的 Provider：拼请求、发、流解析、重试、出错信息、图片和思考块的整形 | cheap | L | `crates/agent-std/src/provider/anthropic.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-R20, P1-S12, P1-S29, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35, P1-X36 |
 | 4 | P1-S42 | jsonl 内容块：按会话放、临时文件落盘改名再同步目录、两个上限、读时核对 sha256；过 Store 一致性套件 | cheap | M | `crates/agent-std/src/store/jsonl_blobs.rs` | P1-S40, P1-S41, P1-S43 | P1-C06, P1-C07, P1-S53, P1-S61, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X32 |
 | 4 | P1-C05 | doctor 里和配置有关的检查：配置、模型、权限档、密钥、MCP 服务、tls；configured_shell（doctor_config.rs） | cheap | M | `crates/agent-cli/src/doctor_config.rs` | P1-R01, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S13, P1-S14, P1-S44, P1-S45, P1-S46 | P1-C15, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 4 | P1-X56 | 审查门、批门、比新旧：比够了才能换名单 | strong | L | — | P1-X45 | P1-X57 |
-| 4 | P1-X46 | 红过、抓得住错，都由机器记 | strong | L | — | P1-X45, P1-X55 | P1-X49 |
 | 4 | P1-K13 | 全表、规则 U、深层随机向量和 PRD 四例：全部规则接好之后整体跑一遍 | strong | S | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10 | P1-X13 |
 | 4 | P1-K14 | 模拟测试 sim.rs：固定种子的随机输入 × 崩溃点，逐步查 I1–I14 | strong | L | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11 | P1-X13 |
 | 4 | P1-K16 | 压缩之后查预算；I13 和 CLI 帮助 | strong | M | — | P1-C01, P1-K02, P1-K03 | — |
@@ -263,9 +260,10 @@
 | 4 | P1-S54 | 列会话只读第一行；日志文件名和会话 ID 要一致 | strong | S | — | P1-S40, P1-S41 | — |
 | 4 | P1-S60 | Windows 上的 2 个问题（只读位连带硬链接、长路径的 skill 被跳过） | strong | S | — | P1-S06, P1-S45 | — |
 | 4 | P1-S67 | Windows 长路径在根目录判断和权限规则里一致 | strong | S | — | P1-S07, P1-S44 | — |
+| 4 | P1-X49 | 外环：job 级检查先登记、先红；该绿的不绿就挡；两块接没接上看记录 | strong | L | — | P1-X45, P1-X55 | — |
+| 4 | P1-X56 | 批门复用 manual 的 batch 和 gate.py，发版再核两条 | strong | L | — | P1-X45 | — |
 | 5 | P1-R10 | 运行时：Runtime::new、start、open、list，会话表，RuntimeHandle 背后的 LiveRuntimeLink | cheap | L | `crates/agent-runtime/src/runtime.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R11, P1-R16, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S12 | register()：把 agent-std 的默认实现登记进名字表 | cheap | S | `crates/agent-std/src/registration.rs` | P1-R01, P1-S07, P1-S08, P1-S09, P1-S11, P1-S25, P1-S27, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C06, P1-C07, P1-C09, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 5 | P1-X57 | 开 PR 的脚本：从开分支到排队，每一步敲两遍都不出事 | strong | L | — | P1-X55, P1-X56 | P1-X49, P1-X52 |
 | 5 | P1-S29 | 真机对照：两家真实接口各跑几次，确认样板流和未核实的几件事，录下真机的流 | strong | M | — | P1-S25, P1-S27 | P1-X13 |
 | 5 | P1-R12 | 丢掉会话时在途的结果照样落盘；取消不等慢钩子 | strong | M | — | P1-R09 | — |
 | 5 | P1-R13 | 每个 effect 派发前深拷贝整个日志（先量再改） | strong | S | — | P1-R09 | — |
@@ -278,21 +276,16 @@
 | 5 | P1-X36 | 压缩对真模型跑通，工具名清理，重试等久一点 | strong | M | — | P1-S22, P1-S25, P1-S27, P1-S28 | — |
 | 5 | P1-X40 | DeepSeek 有一条回答没带思考时，不再把之后的思考全关掉 | strong | S | — | P1-S27, P1-S28 | — |
 | 6 | P1-R11 | Emitter、ModelCaller 背后的 LiveEmitLink、LiveModelLink，以及 SystemClock、RandomIds、EnvSecrets | cheap | M | `crates/agent-runtime/src/links.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 6 | P1-X49 | 外环：job 级检查先登记、先红；该绿的不绿就挡；两块接没接上看记录 | strong | L | — | P1-X46, P1-X57 | P1-X48, P1-X50 |
 | 6 | P1-R19 | 工具名在装配时查全 | strong | M | — | P1-R03, P1-R08, P1-R09, P1-R10, P1-S14, P1-S15 | — |
 | 7 | P1-C10 | 读更新：订阅、查找表、打印、发命令读到停稳、Lagged、停止信号（feed.rs） | strong | L | `crates/agent-cli/src/feed.rs` | P1-C02, P1-C03, P1-C04, P1-C08, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S11, P1-S45 | P1-C06, P1-C07, P1-C11, P1-C15, P1-C16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 7 | P1-C09 | 读配置、建名字表、开或续会话（open.rs） | cheap | L | `crates/agent-cli/src/open.rs` | P1-C01, P1-C02, P1-C08, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S25, P1-S27, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C06, P1-C07, P1-R16, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35 |
-| 7 | P1-X48 | 切到新规则 | strong | M | — | P1-X49 | P1-X52 |
-| 7 | P1-X50 | 合并队列：合以前测的那棵树，就是合进去的那棵树 | strong | L | — | P1-X49 | P1-X52 |
 | 7 | P1-X02 | 崩溃点：在每个落盘点前后注入一次 append 失败，重开之后的状态照 05-runtime-driver.md 的崩溃点表 | strong | L | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11 | P1-X13 |
 | 7 | P1-X03 | PRD SAFE-03：钩子 3 在落盘前遮盖，秘密不进日志、不进发给模型的请求 | strong | M | — | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11 | P1-X13 |
 | 8 | P1-C11 | 一次性运行：-p、--continue、--approve、--reject、--end、续预算、退出前的提示（oneshot.rs） | cheap | L | `crates/agent-cli/src/oneshot.rs` | P1-C01, P1-C02, P1-C03, P1-C04, P1-C08, P1-C10, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S11, P1-S45 | P1-C06, P1-C07, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 8 | P1-X52 | 调度台（做）：读写 GitHub、起会话、报警、日报 | strong | L | — | P1-X48, P1-X50, P1-X51, P1-X57 | P1-X53 |
 | 8 | P1-C16 | openagent 被强杀或终端被关时，工具起的进程不留在后台 | strong | M | — | P1-C04, P1-C10, P1-S46 | — |
 | 8 | P1-R16 | 不许在别的项目目录里续跑会话 | strong | M | — | P1-C02, P1-C08, P1-C09, P1-R10 | — |
 | 8 | P1-S69 | 不可信项目里 MCP 从全局目录启动，.git 链接到外面不当只读根 | strong | M | — | P1-C05, P1-C09, P1-S12, P1-S14, P1-S44, P1-S46 | — |
 | 9 | P1-C06 | 命令行接线：读环境、分派、list、sessions、诊断出口、子进程端到端测试（run.rs） | strong | M | `crates/agent-cli/src/run.rs` | P1-C01, P1-C02, P1-C03, P1-C04, P1-C08, P1-C09, P1-C10, P1-C11, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S25, P1-S27, P1-S40, P1-S41, P1-S42, P1-S43, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C07, P1-C12, P1-S68, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
-| 9 | P1-X53 | 阶段验收：一批做完，自动叫醒 Claude 看一次 | strong | M | — | P1-X52 | P1-X54 |
 | 10 | P1-C07 | 交互模式：按行读、流式打印、y/n 批准、Ctrl-C（interactive.rs） | cheap | M | `crates/agent-cli/src/interactive.rs` | P1-C01, P1-C02, P1-C03, P1-C04, P1-C06, P1-C08, P1-C09, P1-C10, P1-C11, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S25, P1-S27, P1-S40, P1-S41, P1-S42, P1-S43, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C15, P1-X13, P1-X35 |
 | 10 | P1-X04 | 验收 A1：一次性模式调一次 read、回一句文字，做完停在空闲 | strong | S | — | P1-C01, P1-C02, P1-C03, P1-C04, P1-C05, P1-C06, P1-C08, P1-C09, P1-C10, P1-C11, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S25, P1-S26, P1-S27, P1-S28, P1-S30, P1-S31, P1-S40, P1-S41, P1-S42, P1-S43, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-X13 |
 | 10 | P1-X05 | 验收 A2：模型调用进行中立刻停，再 --continue 接着做完（进程内一份，Unix 上真信号一份） | strong | M | — | P1-C01, P1-C02, P1-C03, P1-C04, P1-C05, P1-C06, P1-C08, P1-C09, P1-C10, P1-C11, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S25, P1-S26, P1-S27, P1-S28, P1-S30, P1-S31, P1-S40, P1-S41, P1-S42, P1-S43, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-X13 |
@@ -303,7 +296,6 @@
 | 10 | P1-X10 | 验收 A7：同一个会话中途用 --model 换到另一种协议的模型，接着做完 | strong | M | — | P1-C01, P1-C02, P1-C03, P1-C04, P1-C05, P1-C06, P1-C08, P1-C09, P1-C10, P1-C11, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S25, P1-S26, P1-S27, P1-S28, P1-S30, P1-S31, P1-S40, P1-S41, P1-S42, P1-S43, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50 | P1-X13 |
 | 10 | P1-C12 | 给人看的输出转义控制字符 | strong | S | — | P1-C01, P1-C03, P1-C06 | — |
 | 10 | P1-S68 | CLI 正常退出时等 MCP 服务收尾，回服务的请求不再堆任务 | strong | M | — | P1-C06, P1-S13, P1-S14 | — |
-| 10 | P1-X54 | 故障演练：二十种坏法各打两遍，再没人碰地跑到底 | strong | L | — | P1-X53 | — |
 | 11 | P1-C15 | CLI 的 5 个问题（Lagged 后重订阅、交互时 Ctrl-C、stdin 读错误、doctor 关 MCP、增量丢了正文不全） | strong | L | — | P1-C03, P1-C05, P1-C07, P1-C10, P1-S14 | — |
 | 11 | P1-X13 | 门槛 G1 收口：去掉骨架期的 lint 例外，过一遍 G1 清单，看对 pi 的成绩表，发 v0.1.0 | strong | S | — | P1-C01, P1-C02, P1-C03, P1-C04, P1-C05, P1-C06, P1-C07, P1-C08, P1-C09, P1-C10, P1-C11, P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-K13, P1-K14, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09, P1-R10, P1-R11, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05, P1-S06, P1-S07, P1-S08, P1-S09, P1-S11, P1-S12, P1-S13, P1-S14, P1-S15, P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S25, P1-S26, P1-S27, P1-S28, P1-S29, P1-S30, P1-S31, P1-S40, P1-S41, P1-S42, P1-S43, P1-S44, P1-S45, P1-S46, P1-S47, P1-S48, P1-S49, P1-S50, P1-X01, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X11, P1-X12 | — |
 | 11 | P1-X35 | 五处加固和两个模型协议的 bug | strong | M | — | P1-C07, P1-C09, P1-S23, P1-S25, P1-S26, P1-S44, P1-S46 | — |

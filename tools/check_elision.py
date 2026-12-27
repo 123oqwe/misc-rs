@@ -102,10 +102,8 @@ P15_HITS = {
     "docs/proposals/p15/01a-extension-points.md": "16840e880225d20e4d7f494ed367936478e722da8f5c47e182e6f0e98f1930c5",
     "docs/proposals/p15/02-scope.md": "d4a5311a57d6dfd523c9ac41e69b5facdfa39bb41828c907b4e149f8ee2d6807",
     "docs/proposals/p15/02a-items.md": "86cd89ddc5395f8625fcc484e7afe1ff22cfc7fcebf9a51e8f95df9fbe6d90e7",
-    "docs/proposals/p15/04-testing.md": "b60a1aa4f440cdf5a1392d55281c59c59caa857d73e597a1e09fe84d4ec49692",
-    "docs/proposals/p15/05-docs-change.md": "b106461e59acc9b118f2f8d120b255813af6e950cbbe5565eaca7031c1ab0d21",
-    "docs/proposals/p15/06-workflow.md": "ea498b3dcfad92c4f99df805a714c10e29d57070073ad5c04275350f4db28df0",
-    "docs/proposals/p15/06a-rehearse.md": "8bb96c8ae0a0a3806e06d929f65c6e0afdd6226e145089898a4f2787791bcb02",
+    "docs/proposals/p15/04-testing.md": "113cecbbd09005259e669eb41c4571fdd4751982225ccf2eecc76db8368ded40",
+    "docs/proposals/p15/05-docs-change.md": "3b4f473ee35972843361cc332b2db5976d6b54fc16430036f41d09eb1abe7cfe",
     "docs/proposals/p15/07-phase1-evidence.md": "81d2c1ded0ce3c6746c5f8e62613c6265fe86766f7c80eea5a575ea9b2a0ffc2",
     "docs/proposals/p15/09-does-it-hold.md": "e161cdb8fcc7b58964c3b725d508d2826d0352cde85a1a234053ce05a250a48f",
     "docs/proposals/p15/10-modules.md": "e60bb2199a742f6e2d1b29183513a73001c3c5681be8cbd65e96b507ff029fe3",
@@ -130,11 +128,10 @@ P15_HITS = {
     "docs/proposals/p15/design/team.md": "8556560a0e664fd2440590465d3eba3e6df73c5b1baf49f6ad937312851968ee",
     "docs/proposals/p15/design/tools.md": "cc2c1002373cec5b2ce3060ca82a272840f4809ccc84f5395651d4d2884406d8",
     "docs/proposals/p15/design/verify.md": "09f9c1105a948aa3ba419a0840f36222ba07332f5528b93ea8d85d8dd7588e30",
-    "docs/proposals/p15/owner-setup.md": "f51171554af910067a434870ee18521a15475de4ead5f7b0e495b87e00e56998",
     "docs/proposals/p15/prototype/00-readme.md": "f95a4ffbd80771a3642277002949371f35e7e9b3b1b4ffb2974aa8657320ddc1",
     "docs/proposals/p15/prototype/cli.md": "7a9708b03876d06d569de9d7332790394e15545331e7a5b7773d9a481c47d790",
     "docs/proposals/p15/prototype/phone.md": "e1f3fb9a4ad2db4dc49bf3368660ddd55eca750c4ce1770f43904c757af9e312",
-    "docs/proposals/p15/review-2026-12-24.md": "6e9ab521b97d9dc3f2fab22690629cf076b49cfb921d7b6595c22c0935c06e58",
+    "docs/proposals/p15/review-2026-12-24.md": "6e9ab521b97d9dc3f2fab22690629cf076b49cfb921d7b6595c22c0935c06e58"
 }
 
 

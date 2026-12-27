@@ -553,6 +553,10 @@
    "by": "P0-G05"
   },
   {
+   "glob": "docs/proposals/p15/archive/*",
+   "by": "P0-G05"
+  },
+  {
    "glob": "docs/proposals/p15/adr/*",
    "by": "P0-G05"
   },
