@@ -92,6 +92,11 @@ pub fn diagnose<T: Eq + std::fmt::Debug>(original: &[T], delivered: &[T]) -> Res
             original.len()
         ));
     }
+    for (index, item) in delivered.iter().enumerate() {
+        if !original.iter().any(|seen| seen == item) {
+            return Err(format!("unexpected delivered index {index}: {item:?}"));
+        }
+    }
     for (index, item) in original.iter().enumerate() {
         if !delivered.iter().any(|seen| seen == item) {
             return Err(format!("missing original index {index}: {item:?}"));

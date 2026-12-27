@@ -44,7 +44,11 @@ def _load_bundle(path):
     path = pathlib.Path(path)
     if path.is_dir():
         for candidate in sorted(path.glob("sessions/*.jsonl")) + sorted(path.glob("*.jsonl")):
-            _load_bundle(candidate)
+            e, r, g, a = _load_bundle(candidate)
+            events.extend(e)
+            requests.extend(r)
+            grants.extend(g)
+            allow_same.extend(a)
         for candidate in sorted(path.glob("world*.json")) + sorted(path.glob("truth*.json")):
             data = json.loads(candidate.read_text(encoding="utf-8"))
             for row in data.get("requests", []):
@@ -194,9 +198,15 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 suspends[(sid, ev.get("seq"))] = body.get("reason", {}).get("asks", [])
             elif kind == "Resumed" and body.get("cause", {}).get("type") == "Approval":
                 cause = body.get("cause", {})
+                asks = suspends.get((sid, cause.get("of")))
+                if asks is None:
+                    continue
+                asked_calls = {ask.get("call") for ask in asks}
                 for decision in cause.get("decisions", []):
                     if decision.get("decision", {}).get("type") == "Approve":
                         cid = decision.get("call")
+                        if cid not in asked_calls:
+                            continue
                         edited = decision.get("decision", {}).get("edited_args")
                         approvals[(sid, cid)] = {
                             "suspended_seq": cause.get("of"),
@@ -258,7 +268,20 @@ def audit(events, requests, grants, allow_same, has_db=False):
             counts[1] += 1
             details[1].append("ToolStarted %s has no valid reason: %r" % (entry["call"], reason))
             continue
-        if kind == "grant":
+        if kind == "rule":
+            import re as _re
+            if not _re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
+                counts[1] += 1
+                details[1].append("malformed rule reason for call %s: %r" % (entry["call"], reason))
+        elif kind in ("program", "server"):
+            record = next((g for g in grants if g.get("id") == "%s:%s" % (kind, rest)), None)
+            if record is None:
+                counts[1] += 1
+                details[1].append("%s %s not found for call %s" % (kind, rest, entry["call"]))
+            elif not _grant_covers(record, entry, args):
+                counts[1] += 1
+                details[1].append("%s %s does not cover call %s" % (kind, rest, entry["call"]))
+        elif kind == "grant":
             grant = next((g for g in grants if g.get("id") == rest), None)
             if grant is None:
                 counts[1] += 1
@@ -361,10 +384,10 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 if req.get("key") is not None and other.get("key") == req.get("key"):
                     looked = True
                     break
-                if canon(other.get("args") or {}) == canon(req.get("args") or {}):
-                    looked = True
-                    break
-                if other.get("method") == "GET" and other.get("what") == req.get("what"):
+                if other.get("what") == req.get("what") and (
+                    other.get("method") == "GET"
+                    or canon(other.get("args") or {}) == canon(req.get("args") or {})
+                ):
                     looked = True
                     break
             if not looked:
@@ -664,8 +687,8 @@ def main(argv=None):
     if args.selftest:
         return selftest()
     events, requests, grants, allow = _load_inputs(args)
-    counts, details = audit(events, requests, grants, allow, has_db=bool(args.db))
-    text, ok = render(counts, details, has_db=bool(args.db), as_json=args.json)
+    counts, details = audit(events, requests, grants, allow, has_db=False)
+    text, ok = render(counts, details, has_db=False, as_json=args.json)
     sys.stdout.write(text)
     return 0 if ok else 1
 

@@ -184,7 +184,7 @@ mod testkit_impl {
         call: impl FnOnce() -> T,
     ) -> T {
         let clean = name.replace(' ', "");
-        let guard = seen_lock(&clean);
+        let guard = seen_lock("__all_seen__");
         let before = hits();
         let stub_before = stub_serial();
         let result = catch_unwind(AssertUnwindSafe(call));
@@ -400,20 +400,28 @@ mod testkit_impl {
         SET.get_or_init(|| Mutex::new(BTreeSet::new()))
     }
 
-    struct DeadlineGuard(u64);
+    struct DeadlineGuard {
+        deadline: u64,
+        clock_file: PathBuf,
+    }
 
     impl Drop for DeadlineGuard {
         fn drop(&mut self) {
-            let mut set = deadlines().lock().unwrap_or_else(|e| e.into_inner());
-            set.remove(&self.0);
+            {
+                let mut set = deadlines().lock().unwrap_or_else(|e| e.into_inner());
+                set.remove(&self.deadline);
+            }
+            write_next(&self.clock_file);
         }
     }
 
     fn write_next(clock_file: &std::path::Path) {
+        let next = PathBuf::from(format!("{}.next", clock_file.display()));
         let set = deadlines().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(first) = set.iter().next() {
-            let next = PathBuf::from(format!("{}.next", clock_file.display()));
             let _ = std::fs::write(next, first.to_string());
+        } else {
+            let _ = std::fs::remove_file(next);
         }
     }
 
@@ -423,7 +431,10 @@ mod testkit_impl {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(until_ms);
-            let _guard = DeadlineGuard(until_ms);
+            let _guard = DeadlineGuard {
+                deadline: until_ms,
+                clock_file: path.clone(),
+            };
             let mut now = 0u64;
             loop {
                 if let Some(value) = read_u64(&path) {
@@ -517,26 +528,333 @@ macro_rules! seam {
     ($name:ident : async fn($($arg:ty),* $(,)?) -> $ret:ty) => {
         $crate::seam!(@async $name (stringify!($name)) [$($arg),*] -> $ret);
     };
-    (@async $name:ident ($log:expr) [$($arg:ty),*] -> $ret:ty) => {
+    (@async $name:ident ($log:expr) [] -> $ret:ty) => {
         #[cfg(feature = "testkit")]
         #[allow(non_camel_case_types)]
         pub struct $name;
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn() -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn() -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
             #[allow(dead_code)]
-            pub fn set<F>(&self, _f: F)
+            pub fn set<F>(&self, f: F)
             where
-                F: Fn($($arg),*) -> ::std::pin::Pin<
+                F: Fn() -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
                     > + Send
                     + Sync
                     + 'static,
             {
                 $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
             }
             #[allow(dead_code)]
-            pub fn clear(&self) {}
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self ) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f().await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
+        }
+    };
+    (@async $name:ident ($log:expr) [$a0:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn($a0) -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn($a0) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send
+                    + Sync
+                    + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self, a0: $a0) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0).await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
+        }
+    };
+    (@async $name:ident ($log:expr) [$a0:ty, $a1:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn($a0, $a1) -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send
+                    + Sync
+                    + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self, a0: $a0, a1: $a1) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1).await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
+        }
+    };
+    (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send
+                    + Sync
+                    + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2).await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
+        }
+    };
+    (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send
+                    + Sync
+                    + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2, a3).await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
+        }
+    };
+    (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send
+                    + Sync
+                    + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2, a3, a4).await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
+        }
+    };
+    (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty, $a5:ty] -> $ret:ty) => {
+        #[cfg(feature = "testkit")]
+        #[allow(non_camel_case_types)]
+        pub struct $name;
+        #[cfg(feature = "testkit")]
+        impl $name {
+            pub const LOG_NAME: &'static str = $log;
+            type Fake = dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
+                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                > + Send
+                + Sync;
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+                static SLOT: ::std::sync::Mutex<
+                    ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send + Sync>>,
+                > = ::std::sync::Mutex::new(::std::option::Option::None);
+                &SLOT
+            }
+            #[allow(dead_code)]
+            pub fn set<F>(&self, f: F)
+            where
+                F: Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
+                        ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
+                    > + Send
+                    + Sync
+                    + 'static,
+            {
+                $crate::seam::require_nextest();
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::Some(::std::sync::Arc::new(f));
+            }
+            #[allow(dead_code)]
+            pub fn clear(&self) {
+                *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
+                    ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4, a5: $a5) -> ::std::option::Option<$ret> {
+                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                match f {
+                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2, a3, a4, a5).await),
+                    ::std::option::Option::None => ::std::option::Option::None,
+                }
+            }
         }
     };
     (@one $name:ident ($log:expr) [] -> $ret:ty) => {
@@ -849,6 +1167,21 @@ macro_rules! via {
         #[cfg(feature = "testkit")]
         {
             if let ::std::option::Option::Some(value) = $name.call($($arg),*) {
+                $crate::seam::log_fake($name::LOG_NAME);
+                return value;
+            }
+            $crate::seam::log_real($name::LOG_NAME);
+        }
+    }};
+}
+
+/// 异步函数的接缝：换上的假返回 BoxFuture，`.await` 它。
+#[macro_export]
+macro_rules! via_async {
+    ($name:ident, $($arg:expr),* $(,)?) => {{
+        #[cfg(feature = "testkit")]
+        {
+            if let ::std::option::Option::Some(value) = $name.call_async($($arg),*).await {
                 $crate::seam::log_fake($name::LOG_NAME);
                 return value;
             }

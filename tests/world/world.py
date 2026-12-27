@@ -224,7 +224,6 @@ class World:
                 return key
 
             def _do_order(self, args, key):
-                fault = self._next_fault("orders")
                 record = {
                     "at_ms": self._at_ms(),
                     "method": "POST",
@@ -235,6 +234,11 @@ class World:
                 }
                 if key is not None:
                     record["key"] = key
+                if world.idempotent_orders and key is not None and key in world.order_by_key:
+                    record["did"] = False
+                    world.requests.append(record)
+                    return 200, None, ("raw", world.order_by_key[key])
+                fault = self._next_fault("orders")
                 if fault:
                     record["fault"] = fault
                 if fault == "answered_did_nothing":
@@ -243,19 +247,19 @@ class World:
                     return 200, {"id": "o-fake"}, None
                 if fault == "did_not_answer":
                     record["did"] = True
-                    world.orders.append({
+                    order = {
                         "id": "o%d" % world.next_order,
                         "item": args.get("item"),
                         "qty": args.get("qty", 1),
                         "key": key,
-                    })
+                    }
                     world.next_order += 1
+                    world.orders.append(order)
+                    raw = _canon({"id": order["id"]}).encode("utf-8")
+                    if world.idempotent_orders and key is not None:
+                        world.order_by_key[key] = raw
                     world.requests.append(record)
                     return None, None, "hang"
-                if world.idempotent_orders and key is not None and key in world.order_by_key:
-                    record["did"] = False
-                    world.requests.append(record)
-                    return 200, None, ("raw", world.order_by_key[key])
                 order = {
                     "id": "o%d" % world.next_order,
                     "item": args.get("item"),
@@ -390,6 +394,9 @@ class World:
                     except ValueError:
                         self._send(400, {"error": "bad limit"})
                         return
+                if limit <= 0:
+                    self._send(400, {"error": "bad limit"})
+                    return
                 cursor_raw = (query.get("cursor") or ["0"])[0]
                 with world.lock:
                     stream = world.streams.setdefault(name, _Stream())

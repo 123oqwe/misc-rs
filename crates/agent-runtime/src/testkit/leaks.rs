@@ -28,7 +28,7 @@ fn is_windows() -> bool {
     std::env::consts::OS == "windows"
 }
 
-fn snapshot() -> Vec<Row> {
+fn snapshot() -> Result<Vec<Row>, String> {
     if is_windows() {
         let output = Command::new("powershell")
             .args([
@@ -37,9 +37,13 @@ fn snapshot() -> Vec<Row> {
                 "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }",
             ])
             .output();
-        let Ok(output) = output else {
-            return Vec::new();
-        };
+        let output = output.map_err(|error| format!("process inspection failed: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "process inspection failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
         let text = String::from_utf8_lossy(&output.stdout);
         let mut rows = Vec::new();
         for line in text.lines() {
@@ -58,17 +62,23 @@ fn snapshot() -> Vec<Row> {
                 command,
             });
         }
-        rows
+        Ok(rows)
     } else {
         let args: Vec<&str> = if std::env::consts::OS == "linux" {
             vec!["-eo", "pid=,ppid=,pgid=,args="]
         } else {
             vec!["-axo", "pid=,ppid=,pgid=,command="]
         };
-        let output = Command::new("ps").args(args).output();
-        let Ok(output) = output else {
-            return Vec::new();
-        };
+        let output = Command::new("ps")
+            .args(args)
+            .output()
+            .map_err(|error| format!("process inspection failed: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "process inspection failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
         let text = String::from_utf8_lossy(&output.stdout);
         let mut rows = Vec::new();
         for line in text.lines() {
@@ -90,7 +100,7 @@ fn snapshot() -> Vec<Row> {
                 command,
             });
         }
-        rows
+        Ok(rows)
     }
 }
 
@@ -102,7 +112,7 @@ pub struct Leaks {
 
 impl Leaks {
     pub fn start() -> Self {
-        let rows = snapshot();
+        let rows = snapshot().expect("leaks: process inspection failed");
         let self_pid = std::process::id();
         let self_pgid = rows
             .iter()
@@ -116,7 +126,7 @@ impl Leaks {
     }
 
     pub fn leftovers(&self) -> Vec<Leak> {
-        let rows = snapshot();
+        let rows = snapshot().expect("leaks: process inspection failed");
         let parents: HashMap<u32, u32> = rows.iter().map(|row| (row.pid, row.ppid)).collect();
         let mut owned: HashSet<u32> = HashSet::new();
         owned.insert(self.self_pid);
@@ -144,7 +154,9 @@ impl Leaks {
                 row.pid != self.self_pid
                     && !self.baseline.contains(&row.pid)
                     && (owned.contains(&row.pid)
-                        || (self.self_pgid.is_some() && row.pgid == self.self_pgid))
+                        || (row.ppid == 1
+                            && self.self_pgid.is_some()
+                            && row.pgid == self.self_pgid))
             })
             .map(|row| Leak {
                 pid: row.pid,
