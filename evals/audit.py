@@ -506,6 +506,10 @@ def validate_aud11(records):
         origin = sent[ident]
         if row.get("session") != origin.get("session"):
             return False, "wrong session for %s" % ident
+        if row.get("call") != origin.get("call"):
+            return False, "wrong call for %s" % ident
+        if row.get("try") != origin.get("try"):
+            return False, "wrong try for %s" % ident
         if row.get("seq") != origin.get("seq"):
             return False, "wrong seq for %s" % ident
         got[ident] = row

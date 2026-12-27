@@ -213,6 +213,8 @@ class World:
 
             def _next_fault(self, target):
                 queue = world.faults.get(target) or []
+                while queue and queue[0]["times"] <= 0:
+                    queue.pop(0)
                 if not queue:
                     return None
                 item = queue[0]

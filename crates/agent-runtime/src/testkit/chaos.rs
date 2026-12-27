@@ -33,9 +33,11 @@ impl Chaos {
             let swap = rng.below(index + 1);
             pool.swap(index, swap);
         }
-        let drop_count = pool.len() * self.drop_pct as usize / 100;
+        let drop_pct = self.drop_pct.min(100) as usize;
+        let dup_pct = self.dup_pct.min(100) as usize;
+        let drop_count = pool.len() * drop_pct / 100;
         pool.drain(..drop_count).for_each(drop);
-        let dup_count = (items.len() * self.dup_pct as usize / 100).min(pool.len());
+        let dup_count = (items.len() * dup_pct / 100).min(pool.len());
         let mut sources = pool.clone();
         for index in (1..sources.len()).rev() {
             let swap = rng.below(index + 1);
