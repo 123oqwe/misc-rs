@@ -665,6 +665,156 @@ def git_repo(root, *args):
     return r
 
 
+class X45ReviewFixChecks(unittest.TestCase):
+    RUST_SAMPLE = """        FAIL [   0.005s] ( 636/1488) agent-runtime::testkit chaos::chaos_can_drop_and_repeat
+  stdout ───
+    running 1 test
+    test chaos::chaos_can_drop_and_repeat ... FAILED
+  stderr ───
+    thread 'chaos::chaos_can_drop_and_repeat' (7350) panicked at crates/agent-runtime/tests/testkit/chaos.rs:37:5:
+    assertion `left == right` failed: 恰好 10 条没出现
+      left: 0
+     right: 10
+        PASS [   3.885s] ( 637/1488) agent-kernel::sim view_matches_old_view
+────────────
+     Summary [  21.835s] 637/1488 tests run: 636 passed, 1 failed, 21 skipped
+"""
+
+    def test_rust_nextest_failures_parse_with_assertion_text(self):
+        b = break_module()
+        parsed = b["_parse_failures"](self.RUST_SAMPLE)
+        self.assertIn("chaos_can_drop_and_repeat", parsed)
+        self.assertIn("恰好 10 条没出现", parsed["chaos_can_drop_and_repeat"])
+        two = self.RUST_SAMPLE + (
+            "        FAIL [   0.010s] ( 640/1488) pkg::other other_case\n"
+            "    thread 'other_case' panicked at x.rs:1:1:\n"
+            "    assertion `left == right` failed: second message\n")
+        parsed2 = b["_parse_failures"](two)
+        self.assertIn("second message", parsed2["other_case"])
+        self.assertNotIn("second message", parsed2["chaos_can_drop_and_repeat"])
+        self.assertNotIn("恰好 10 条没出现", parsed2["other_case"])
+        pytest_out = "FAILED tests/test_x.py::test_my_case - AssertionError: boom\n"
+        parsed3 = b["_parse_failures"](pytest_out)
+        self.assertIn("my_case", parsed3)
+        self.assertNotIn("test_my_case", parsed3)
+
+    def test_targeted_cmd_only_rewrites_test_segment(self):
+        b = break_module()
+        cmd = "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check"
+        got = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"])
+        self.assertEqual(
+            got,
+            "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop && python3 -I tools/plan.py check",
+        )
+
+    def test_non_mutation_challenge_requires_script(self):
+        b = break_module()
+        card = {"id": "P1-X77", "cases": [{"name": "a", "kind": "err"}]}
+        challenges = [{"kind": "reference", "when": "pr", "catches": "x"}]
+        manifest = {
+            "card": "P1-X77",
+            "patches": [
+                {"id": "p1", "file": "a.rs", "line": 1, "cases": ["a"], "assertion": "boom", "patch": "p1.patch"},
+                {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
+                {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
+            ],
+            "challenges": [{"id": "ch1", "when": "pr", "cases": ["a"], "passed": True, "exit": 0}],
+        }
+        errors = b["verify_materials"](card, challenges, manifest)
+        self.assertTrue(any("script" in e for e in errors), errors)
+        manifest["challenges"][0]["script"] = "check/ch1.sh"
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+
+    def test_key_mutants_command_has_testkit_and_timeout(self):
+        b = break_module()
+        self.assertIn("_mutants_cmd", b)
+        self.assertIn("_mutants_timeout", b)
+        cmd = b["_mutants_cmd"]("in.diff", "outdir")
+        self.assertIn("--features testkit", cmd)
+        self.assertIn("--caught", cmd)
+        self.assertGreaterEqual(b["_mutants_timeout"](), 7200)
+
+    def test_deletion_only_patch_tracks_removed_line(self):
+        b = break_module()
+        files, changed = b["_patch_files"](
+            "--- a/tools/x.py\n+++ b/tools/x.py\n@@ -3,2 +3,1 @@\n keep\n-del\n")
+        self.assertEqual(files, ["tools/x.py"])
+        self.assertTrue(("tools/x.py", 4) in changed or ("tools/x.py", 3) in changed, changed)
+
+    def test_nightly_guard_rejects_always(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = nightly.replace("if: github.ref == 'refs/heads/main'",
+                              "if: github.ref == 'refs/heads/main' || always()")
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/task/P1-X45", True))
+
+    def test_run_round_executes_challenges_and_replays(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "cases": ["x"], "script": "chk/ch1.sh"}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.sh", "exit 0\n")
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            self.assertEqual(errors, [])
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            self.assertEqual(len(data["results"]), 4)
+            self.assertTrue(all(r["status"] in ("caught", "ok") for r in data["results"]))
+
+
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
     d = {k: sorted(v) for k, v in p.deps.items()}
