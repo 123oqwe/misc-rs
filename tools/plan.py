@@ -175,6 +175,8 @@ def load_batch0(root, errors=None):
         return {}
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("tasks"), list):
+            raise ValueError("top level needs an object with a tasks array")
         return {t["id"]: dict(t) for t in data.get("tasks", []) if isinstance(t, dict) and "id" in t}
     except (OSError, ValueError, KeyError, TypeError) as e:
         if errors is not None:
@@ -896,6 +898,7 @@ def scope_errors(root, P, cards):
     if isinstance(scope, dict):
         for item in scope.get("items") or []:
             if not isinstance(item, dict):
+                errors.append("_p15-scope.json: malformed item")
                 continue
             if item.get("do") == "做" and item.get("batch") not in ("-", "留口", "0") and item.get("id") not in cov:
                 errors.append(f"scope item {item.get('id')} has no card")
