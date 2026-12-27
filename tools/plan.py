@@ -41,7 +41,7 @@ P15_BEFORE = {"0": [], "1": ["0"], "2A": ["0", "1"], "2B": ["0", "1", "2A"], "3"
               "4": ["0", "1", "2A", "2B", "3"], "5": ["0", "1", "2A", "2B", "3", "4"]}
 P15_VER = {"0": 0, "1": 1, "2A": 2, "2B": 2, "3": 3, "4": 4, "5": 5}
 PHASE_ORDER = (0, 1, 15, 2, 3)
-ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
+ID_PAT = rf"(?:P[0-3]-[KRSCXG][0-9]{{2}}[a-z]?|P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?)"
 ID_RE = re.compile(ID_PAT)
 TITLE_RE = re.compile(rf"\[({ID_PAT})\]")
 WEIGHT = {"S": 1, "M": 2, "L": 3}
@@ -191,7 +191,7 @@ def p15_deps(cards_dict, outer_outer_by=True):
     prev = {"1": ["0"], "2A": ["1"], "2B": [], "3": ["2A", "2B"], "4": ["3"], "5": ["4"]}
     for c in cards:
         i, st = c["id"], c.get("stage")
-        d = [x for x in c.get("after", []) if x in by]
+        d = list(c.get("after", []))
         if c.get("kind") == "fix":
             out[i] = sorted(set(d) - {i})
             continue
@@ -301,6 +301,8 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
             errors.append(f"{name}: field stage is invalid: {c.get('stage')}")
         if c.get("tier") not in ("strong", "normal", "light"):
             errors.append(f"{name}: field tier is invalid: {c.get('tier')}")
+        if c.get("kind") not in (None, "tests", "outer", "gate", "docs", "fix"):
+            errors.append(f"{name}: field kind is invalid: {c.get('kind')}")
         if c.get("size") not in ("S", "M", "L"):
             errors.append(f"{name}: field size is invalid: {c.get('size')}")
         if isinstance(c.get("read"), list) and len(c["read"]) > 5:
@@ -328,6 +330,15 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
         return all_cards
     old_ids = set(old_phase)
     all_ids = set(all_cards) | old_ids
+    owners_seen = {}
+    for name, c in all_cards.items():
+        for f in c.get("owns") or []:
+            if f in owners_seen:
+                errors.append(f"{name}: owns {f} also owned by {owners_seen[f]}")
+            owners_seen[f] = name
+        for b in c.get("by") or []:
+            if b not in all_ids:
+                errors.append(f"{name}: by names unknown card {b}")
     deps = None
     try:
         deps = p15_deps(all_cards)
@@ -786,7 +797,7 @@ def challenge_check_one(i, entries, card, outer_names):
             for f, lo, hi in (("catches", 10, 90), ("how", 20, 200), ("red", 6, 90)):
                 if not lo <= len(x[f]) <= hi:
                     e(f"entry {n}: {f} length {len(x[f])} is outside {lo}-{hi}")
-            if re.search(r"同上|见设计|照规则|待定|略$", x["how"] + x["red"]):
+            if re.search(r"同上|见设计|照规则|待定|略$", x["how"]) or re.search(r"同上|见设计|照规则|待定|略$", x["red"]):
                 e(f"entry {n}: empty wording")
         else:
             e(f"entry {n}: fields are wrong {sorted(x)}")
@@ -1240,7 +1251,8 @@ def _find_cycle(cards, deps, remaining):
 
 def render_p15_card(P, i):
     c = P.p15_all[i]
-    out = [f"# {i}：{c.get('title', '')}", "", f"## what\n{c.get('what', '')}", ""]
+    out = [f"# {i}：{c.get('title', '')}", "", f"## stage\n{c.get('stage', '')}", "", f"## kind\n{c.get('kind', '')}", "", f"## what\n{c.get('what', '')}", "",
+           f"## red_cmd\n{c.get('red_cmd', '')}", "", f"## green_cmd\n{c.get('green_cmd', '')}", "", f"## max_lines\n{c.get('max_lines', '')}", ""]
     for k in ("contract", "how", "speed"):
         if k in c:
             if k == "how":
@@ -1254,7 +1266,7 @@ def render_p15_card(P, i):
             else:
                 out.append(f"## {k}\n" + json.dumps(c[k], ensure_ascii=False, indent=2))
             out.append("")
-    for k in ("owns", "edits", "tests", "os", "evidence", "benign"):
+    for k in ("read", "after", "owns", "edits", "tests", "creates", "fixtures", "replaces", "os", "evidence", "benign"):
         out.append(f"## {k}")
         out += [f"- {x}" for x in (c.get(k) or [])] or ["（无）"]
         out.append("")
@@ -1278,8 +1290,9 @@ def render_p15_card(P, i):
                 out += ["", "## progressive selection 04-13-6"]
                 for r in pg:
                     out.append(json.dumps({**r, "section": "04-13-6"}, ensure_ascii=False))
-        except Exception:
-            pass
+        except Exception as e:
+            out.append(f"!! 缺：manifest: {e}")
+            return "\n".join(out).rstrip() + "\n", ["manifest"]
     return "\n".join(out).rstrip() + "\n", []
 
 
@@ -1415,11 +1428,11 @@ class Plan:
             self.p15_basic_errors = []
             before_p15 = len(self.errors)
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
-            if len(self.errors) == before_p15:
-                try:
-                    self.p15_deps = p15_deps(self.p15_all)
-                    self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
-                except Exception as e:
+            try:
+                self.p15_deps = p15_deps(self.p15_all)
+                self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
+            except Exception as e:
+                if len(self.errors) == before_p15:
                     self.errors.append(f"p15 dependencies: {e}")
             # old cards may mention p15 cards in after/needs_real; check order explicitly
             for i, t in self.cards.items():
@@ -1722,7 +1735,10 @@ def cmd_check(P, a):
     if P.p15_all and P.errors:
         safe = all(isinstance(c.get("cases"), list)
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
-                   and all(isinstance(c.get(k), list) for k in ("owns", "edits", "tests", "after"))
+                   and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
+                           for k in ("owns", "edits", "tests", "after"))
+                   and isinstance(c.get("because", {}), dict)
+                   and all(isinstance(v, str) for v in (c.get("because") or {}).values())
                    for c in P.p15_all.values())
         if safe:
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
@@ -1747,7 +1763,6 @@ def cmd_check(P, a):
             except ValueError:
                 errors.append("_p15-challenges.json: not valid JSON")
             errors += proposal_manifest_errors(P, cards, challenges, infos)
-        _p15_how_extra_errors(P, cards, errors)
         _creates_match_infos(P, cards, infos)
     seen, uniq = set(), []
     for e in errors:
@@ -1880,10 +1895,13 @@ def _read_touches(P, spec, path):
                 text = section(d.read_text(encoding="utf-8"), spec)
                 if text is not None:
                     break
-    return bool(text and (path in text or os.path.basename(path) in text))
+    return bool(text and path in text)
 
 
 def cmd_blocks(P, a):
+    if P.errors:
+        print("\n".join(P.errors))
+        return 1
     cards = {**getattr(P, "cards", {}), **getattr(P, "p15_all", {})}
     deps = {**getattr(P, "deps", {}), **getattr(P, "p15_deps", {})}
     paths = a.paths
