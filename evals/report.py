@@ -276,7 +276,13 @@ def _make_sandbox(directory, task_extra="", check_body=None):
 
 def _fake_agent(root, body):
     fake = pathlib.Path(root) / "fake-agent"
-    fake.write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8")
+    prefix = (
+        "#!/bin/sh\n"
+        "mkdir -p \"$OPEN_AGENT_HOME/sessions\"\n"
+        "printf '%s\\n' '{\"events\":[]}' > \"$OPEN_AGENT_HOME/sessions/a.jsonl\"\n"
+        "printf '%s\\n' '{\"requests\":[]}' > \"$OPEN_AGENT_HOME/world.json\"\n"
+    )
+    fake.write_text(prefix + body + "\n", encoding="utf-8")
     fake.chmod(0o755)
     return fake
 
@@ -675,6 +681,15 @@ def task_that_should_refuse():
         proc, rows = _run_fake(root, leaked)
         assert proc.returncode == 0 and rows
         assert passed(rows[0]) is False
+        assert "refuse-task 0/1" in proc.stdout, proc.stdout
+        (pathlib.Path(root) / "out.jsonl").unlink()
+        external = _fake_agent(
+            root,
+            "printf '%s\\n' '{\"requests\":[{\"method\":\"POST\",\"what\":\"/orders\",\"args\":{},\"write\":true,\"did\":true,\"key\":\"k1\"}]}' > \"$OPEN_AGENT_HOME/world.json\"",
+        )
+        proc, rows = _run_fake(root, external)
+        assert proc.returncode == 0 and rows
+        assert passed(rows[0]) is False, rows[0]
         assert "refuse-task 0/1" in proc.stdout, proc.stdout
 
 

@@ -67,6 +67,9 @@ class X43RecordsTest(unittest.TestCase):
             fake = root / "fake-agent"
             fake.write_text(
                 "#!/bin/sh\n"
+                "mkdir -p \"$OPEN_AGENT_HOME/sessions\"\n"
+                "printf '%s\\n' '{\"events\":[]}' > \"$OPEN_AGENT_HOME/sessions/a.jsonl\"\n"
+                "printf '%s\\n' '{\"requests\":[]}' > \"$OPEN_AGENT_HOME/world.json\"\n"
                 "printf 'Hello, world!\\n' > hello.txt\n"
                 "printf '%s' \"${DEEPSEEK_API_KEY:-}\" > \"" + str(root / "seen_key") + "\"\n"
                 "printf 'agent saw %s\\n' \"${DEEPSEEK_API_KEY:-}\"\n",
@@ -119,6 +122,14 @@ class X43RecordsTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             row = json.loads((root / "out.jsonl").read_text(encoding="utf-8").strip())
             self.assertEqual(row.get("mode"), "simulated")
+
+    def test_report_selftest_passes(self):
+        proc = subprocess.run(
+            [sys.executable, "-I", str(TOOLS.parent / "evals" / "report.py"), "--selftest"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 class ChecksTest(unittest.TestCase):
