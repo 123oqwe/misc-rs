@@ -50,6 +50,53 @@ new_worktree() {
   fi
 }
 
+# 0. 正式文件里的裸编号仍报错，在规划目录中测试记忆规则编号。
+new_worktree
+printf '\n%s%s N-%s\n' 裁 决 35 >> "$wt/docs/05-runbook.md"
+check ruling_ref_in_docs 1 "violation [no-ruling-refs]"
+new_worktree
+printf '\nN-%s\n' 35 >> "$wt/docs/05-runbook.md"
+check bare_number_in_runbook 1 "violation [no-ruling-refs]"
+new_worktree
+mkdir -p "$wt/docs/proposals/p15"
+printf '\nN-%s\n' 35 >> "$wt/docs/proposals/p15/number.md"
+check rule_number_alone_ok 0
+new_worktree
+printf '\n%s%s：N-%s\n' 裁 决 35 >> "$wt/docs/proposals/p15/06-workflow.md"
+check explicit_in_proposal 1 "violation [no-ruling-refs]"
+new_worktree
+printf '\nN-%s\n' 35 >> "$wt/docs/tasks/cross.json"
+check bare_in_legacy_card 1 "violation [no-ruling-refs]"
+new_worktree
+printf '\n%s%s：N-%s\n' 裁 决 35 >> "$wt/docs/05-runbook.md"
+check ruling_ref_fullwidth 1 "violation [no-ruling-refs]"
+
+# 同一轮要求报出每个命中文件及起始行，不能被同时发生的另一处命中掩盖。
+new_worktree
+printf 'phase N-%s，ASN-%s\n' 1 35 > "$wt/docs/number.md"
+printf '记忆规则 N-%s；裁决另见正文。\n' 35 > "$wt/docs/proposals/p15/number.md"
+printf '["N-%s"]\n' 35 > "$wt/docs/tasks/_p15-2a-memory-example.json"
+printf '["N-%s"]\n' 35 > "$wt/docs/tasks/p15-challenges.json"
+printf '> 规则 N-%s\n>\n> %s%s另述。\n' 35 裁 决 > "$wt/docs/proposals/p15/distinct.md"
+check bare_planning_only 0
+new_worktree
+printf '依%s%s编号：\140N-%s\140\n' 裁 决 35 > "$wt/docs/proposals/p15/number.md"
+printf '\n%s%s\n**N-%s**\n' 裁 决 35 > "$wt/docs/proposals/p15/wrap.md"
+printf '["%s%s（Ｎ－３５）"]\n' 裁 决 > "$wt/docs/tasks/_p15-2a-memory-example.json"
+printf '["%s%s第 N-%s 号"]\n' 裁 决 3 > "$wt/docs/tasks/p15-2a-memory-example.json"
+printf '["%s%s #n-%s"]\n' 裁 决 35 > "$wt/docs/tasks/_p15-challenges.json"
+printf '["\\u88c1\\u51b3见\\nN-%s"]\n' 35 > "$wt/docs/tasks/p15-challenges.json"
+printf '第 N-%s 号%s%s\n' 35 裁 决 > "$wt/docs/proposals/p15/reverse.md"
+printf '见%s%s文件 N-%s\n' 裁 决 35 > "$wt/docs/proposals/p15/file.md"
+printf '%s%s N―%s\n' 裁 决 35 > "$wt/docs/proposals/p15/dash.md"
+printf '\n第 __N-%s__ 号%s%s\n第 **N-%s** 号%s%s\n%s%s N\\-%s\n' 35 裁 决 35 裁 决 裁 决 35 > "$wt/docs/proposals/p15/visible.md"
+check formatted_rulings 1 "violation [no-ruling-refs]" \
+  "docs/proposals/p15/number.md:1:" "docs/proposals/p15/wrap.md:2:" \
+  "docs/tasks/_p15-2a-memory-example.json:1:" "docs/tasks/p15-2a-memory-example.json:1:" \
+  "docs/tasks/_p15-challenges.json:1:" "docs/tasks/p15-challenges.json:1:" \
+  "docs/proposals/p15/reverse.md:1:" "docs/proposals/p15/file.md:1:" "docs/proposals/p15/dash.md:1:" "docs/proposals/p15/visible.md:2:" \
+  "docs/proposals/p15/visible.md:3:" "docs/proposals/p15/visible.md:4:"
+
 # 1. 删掉真正的 #![no_std] 那行（文档注释里还有同样的字样）。
 new_worktree
 sed -i.bak '/^#!\[no_std\]$/d' "$wt/crates/agent-kernel/src/lib.rs"
@@ -99,6 +146,30 @@ check set_var_imported_multiline 1 "violation [no-set-var]"
 new_worktree
 printf '%s\n' '/* set_var is forbidden in crates/ */' >>"$wt/crates/agent-std/src/env/local.rs"
 check set_var_in_block_comment_ok 0 "check_rails: all checks passed"
+
+# 扫描设计期路径时，正常无命中、真实命中、诊断与读错分开核。
+new_worktree
+printf '%s%s\n' _wo rk >>"$wt/docs/05-runbook.md"
+check design_path 1 "violation [no-design-paths]"
+mkdir "$tmp/scanbin" || exit 2
+real_grep=$(command -v grep) || exit 2
+export real_grep
+cat >"$tmp/scanbin/grep" <<'END'
+#!/bin/sh
+case "$*" in
+  *']work'*) echo scan-unreadable >&2; exit "$scan_code" ;;
+esac
+exec "$real_grep" "$@"
+END
+chmod +x "$tmp/scanbin/grep" || exit 2
+scan_saved_path=$PATH
+for scan_code in 0 1 2; do
+  export scan_code
+  new_worktree
+  PATH="$tmp/scanbin:$scan_saved_path"
+  check "design_scan_$scan_code" 2 "scan-unreadable"
+  PATH=$scan_saved_path
+done
 
 # 11. 干净副本全过。
 new_worktree

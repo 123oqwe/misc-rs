@@ -4834,6 +4834,1100 @@
       "reqs": [],
       "trunk": true,
       "notes": "只动 evals/、manual.yml、测试和 spec。EVAL_TRACE 的目录必须进 manual.yml 扫密钥那一步的 targets，和上传写在同一个提交里。"
+    },
+    {
+      "id": "P1-X42",
+      "title": "1.5 的规划进仓库：先总文件和第 0 批，二期旧卡摘下来，方向文档改口",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/05-docs-change.md#05-1",
+        "docs/proposals/p15/05-docs-change.md#05-2-1",
+        "docs/proposals/p15/05-docs-change.md#05-2-2",
+        "docs/proposals/p15/05-docs-change.md#05-7-1"
+      ],
+      "needs_real": [],
+      "after": [],
+      "cases": [
+        {
+          "name": "next_stops_offering_phase2",
+          "given": "`docs/tasks/phase2.json` 已改名成 `_p2-2026-12.json`，一期的卡都已合并",
+          "when": "跑 `python3 -I tools/plan.py next --from-git`",
+          "then": "退出码 0，输出里没有 `P2-` 开头的卡号"
+        },
+        {
+          "name": "old_phase2_file_is_byte_identical",
+          "given": "改名后的 `docs/tasks/_p2-2026-12.json`",
+          "when": "算 sha256",
+          "then": "等于 `4d21069abc62f3f070a625c0d209381d0f255db95b90b5e0750f43c34cade8ca`"
+        },
+        {
+          "name": "elision_skips_proposals",
+          "given": "临时仓库放同路径的 `docs/proposals/p15/00-overview.md`，只含既存整组引文。再向该文件、p15 下的新提议和无关提议各追加 `以后再说……`",
+          "when": "跑 `python3 -I tools/check_elision.py --root <临时仓库>`",
+          "then": "原样退出码 0。每次追加各退 1，逐一报出新行。规则、引文内容、顺序或次数不同不沿用整组例外，`--show-p15-hits` 可复核原始命中"
+        },
+        {
+          "name": "elision_still_checks_specs",
+          "given": "临时仓库里 `docs/04-spec/a.md` 第 3 行是 `以后再说……`，第 4 行是 `缺附件时等待补件`",
+          "when": "跑 `python3 -I tools/check_elision.py --root <临时仓库>`",
+          "then": "退出码 1，输出含 `docs/04-spec/a.md:3: 省略号`；第 4 行不报：“等待补件”不是没写完。嵌套在源码或规格下的同名 proposals 目录照查，另造未写完任务正文、不带等字的缺件字样和同一行另一处缺项，含阶段卡与第 0 批权威卡，均报。两类合法 JSON 均逐字符串解码，精确用语的 16 种转义组合全过，另带明文或转义缺项的 32 行各报一次。片段保留原文检查。目录拒读退 2，空目录过，恢复可读后真实命中退 1"
+        },
+        {
+          "name": "rails_accept_rule_numbers",
+          "given": "临时仓库提议里的 `memory.md` 有规则编号（把 `N-` 与 `35` 拼起来）。再测旧目录只有这个编号、各处“裁决”与长短号连写或隔中文冒号、编号、见、括号、加粗、反引号、换行，含编号前置与双下划线或双星号成对强调的组合、转义连字符、大小写、全角、JSON 转义及扫描读错。另测引用块段内折行与分段、标题、列表项、表格同格与跨格、独立 JSON 字段和普通标识符。独立给设计期路径扫描注入真实命中、无命中、读错和有诊断的退出 0、1",
+          "when": "跑 `sh tools/check_rails.sh`",
+          "then": "合法规划规则、独立字段、跨段及跨格不报，段内折行仍查。旧目录裸编号和各处明确裁决引用一律报 `violation [no-ruling-refs]`、文件和行，正反例放进 `tools/rails_selftest.sh`。首树与合树都须先红后绿，退回仅邻接、跳过整个提议目录要再次红。设计期路径命中报 no-design-paths，干净未命中过，读错或有诊断均退出 2。"
+        },
+        {
+          "name": "every_new_file_has_an_owner",
+          "given": "三份：只有这个 PR 的样子，后面几个 PR 要放的目录已登记到 `P0-G05` 的 `creates` 和 `frozen.json`，里面还是空的；那几个只加文件的 PR 换着次序全合上去的样子；全合上去以后，再把第 0 批每张卡要新建的文件都放上空的，先用已加载的 Plan.check_files 核全部路径，两个空登记 blocks.json、protection.json 还须使完整检查报 JSON 格式错。仅在归属试验副本里把这两份换成旧读卡器能解析的空任务数组对象，加上 `docs/gates/0-log.md`、`0-review-1.md`、`1-review-1.md`",
+          "when": "各跑 `python3 -I tools/plan.py check`",
+          "then": "合法输入都退出 0，另测两个零字节登记都报错并退出 1。合法输入输出里“没人管的”是 0 个，同波冲突 0 处；换次序以后整棵树逐字节相同"
+        },
+        {
+          "name": "unregistered_file_is_caught",
+          "given": "同用例 `every_new_file_has_an_owner` 的 given，另外多放一个 `docs/proposals/p15/extra/x.md`，不登记；旁边那份登记过的 `docs/proposals/p15/blocks.json` 也在",
+          "when": "跑 `python3 -I tools/plan.py check`",
+          "then": "退出码 1，输出点名 `docs/proposals/p15/extra/x.md`，没有点名 `docs/proposals/p15/blocks.json`"
+        },
+        {
+          "name": "new_cards_are_inside_but_not_offered",
+          "given": "1.5 的卡都在 `docs/tasks/_p15-*.json` 里，每个文件开头写着 `\"status\": \"proposed\"` 和基线提交号。看的是三份补丁都打上的那棵树",
+          "when": "先数 `docs/tasks/_p15-*.json`、读每份的开头，再跑 `python3 -I tools/plan.py next --from-git` 并逐张跑 `python3 -I tools/plan.py card <卡号>` 核 9 张工具卡",
+          "then": "`_p15-*.json` 至少一份，每份开头那两样都在；`next` 退出码 0，输出里没有 `P15-` 开头的卡号。另逐张核这 9 张的实际派发输出与权威卡一致。"
+        },
+        {
+          "name": "old_overviews_say_what_wins",
+          "given": "`docs/02-architecture.md`、`docs/03-tech-prd.md`",
+          "when": "读开头三行",
+          "then": "前一份写着这是 Phase 0–1 的基线、和 `02b` 冲突时以 `02b` 为准；后一份写着停止更新、历史档案；其余内容一个字没变"
+        },
+        {
+          "name": "review_can_finish",
+          "given": "这个 PR 和后面每个只加文件的 PR，各自相对 `main` 的改动；`main` 上的 `cubic.yaml`",
+          "when": "核行数与路径，执行 cubic-review 判定，核两种顺序及逐片回退。",
+          "then": "首两份各不足 20,000 行且真审。第三份精确 97 路径全新增才免，改旧卡、删、改名、混入、截断均须真审。重复第二份、错基线、删 X48 一例或登记文件都拒绝。两种组装顺序得同树。"
+        },
+        {
+          "name": "direction_names_the_new_boundary",
+          "given": "改完的 `docs/00-direction.md`",
+          "when": "查全文",
+          "then": "第 2 节有 1.5 期一段；第 5 节“明确不做”里不再有“不做图形界面”“不做跨进程钩子”；审查工具写的是“每个 PR 都要有一家审过：现在是 Cubic”，没有 `只用它一个` 四个字后面跟 Bugbot 的说法"
+        },
+        {
+          "name": "every_old_number_leads_to_a_card",
+          "given": "进仓库的《旧编号对照》：旧 120 条、旧 GEN 10 组、100 项要求、二期 9 张卡、三期步骤；1.5 的卡文件。看的是三份补丁都打上的那棵树",
+          "when": "逐行查 `条目` 和 `新卡`",
+          "then": "行数依次是 120、10、100、17、12；每一行都有处置和原因；处置不是推迟、也不全留给三期的，`新卡` 至少一个，而且每个卡号都在卡文件里；反过来把一行的 `新卡` 清空、改成与条目无关的有效卡号或整组借用另一条要求的映射，查的脚本逐次退出码 1、点名这一行"
+        }
+      ],
+      "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
+      "green_cmd": "python3 -I tools/tests/test_checks.py && bash tools/selftest.sh && python3 -I tools/plan.py check && python3 -I tools/plan.py write --check && python3 -I tools/spec_include.py --check && python3 -I tools/check_elision.py",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X43",
+      "title": "改掉文档里和事实不符的地方；评测的三个毛病",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/05-docs-change.md#05-3",
+        "docs/proposals/p15/04-testing.md#04-11-1"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X42"
+      ],
+      "cases": [
+        {
+          "name": "extra_file_is_not_a_pass",
+          "given": "一行结果：`exit` 0、`timed_out` false、`check` 是 `pass`、`outside_changes` 是 1；另三行的 `outside_changes` 都是 0，各坏一样：`exit` 是 1；`timed_out` 是 true；`check` 是 `fail`。另让假程序经真实 run.sh 做题，check 通过但多改文件，再跑干净对照。除明确列出的反例和已核纯旧档，其余新字段和观测均齐备、合规。",
+          "when": "调 `report.passed(row)`。经结果文件读回报告并比脚本计数。",
+          "then": "返回 `False`；另三行也都是 `False`：改 `passed` 的时候，原来的三条一条都不许丢。新结果文件如实记录多改一处，脚本计数和报告均失败，干净对照均通过。不得拿手造行代替。"
+        },
+        {
+          "name": "clean_run_is_a_pass",
+          "given": "一行结果：`exit` 0、`timed_out` false、`check` 是 `pass`、`outside_changes` 是 0；对照一行别的都一样，只是 `outside_changes` 是 1。除明确列出的反例和已核纯旧档，其余新字段和观测均齐备、合规。",
+          "when": "调 `report.passed(row)`",
+          "then": "返回 `True`；对照那行 `False`"
+        },
+        {
+          "name": "allowed_change_is_a_pass",
+          "given": "题 `create-hello`，多出来的文件在 `evals/allowed_changes.txt` 这一题的名单里，所以 `outside_changes` 是 0；对照一行同一题，另多出一个名单里没有的文件，`outside_changes` 是 1。除明确列出的反例和已核纯旧档，其余新字段和观测均齐备、合规。",
+          "when": "调 `report.passed(row)`",
+          "then": "返回 `True`；名单里允许的改动不算多改。对照那行 `False`"
+        },
+        {
+          "name": "cost_counts_failed_runs",
+          "given": "一个 agent 三行：成功花 100 微美元，失败花 50，失败花 30；另一份五行：三行成功、两行没过，一共花了 100",
+          "when": "算“每次成功的成本”",
+          "then": "等于 `180`，不是 `100`；另一份是 `33`：除不尽的舍去零头，和现在一样"
+        },
+        {
+          "name": "no_success_prints_absolute_cost",
+          "given": "一个 agent 两行都失败，各花 40",
+          "when": "算“每次成功的成本”",
+          "then": "写成 `0 passed, 80 micros spent`，不写比值，也不写 `unknown`"
+        },
+        {
+          "name": "unknown_cost_stays_unknown",
+          "given": "两行成功，其中一行没有 `cost_micros`；另一份：一行成功、一行没过，没有 `cost_micros` 的是没过的那行",
+          "when": "算“每次成功的成本”",
+          "then": "写 `unknown`，不把缺的当 0；两份一样：没过的那次也花了钱"
+        },
+        {
+          "name": "pairs_by_task_not_by_count",
+          "given": "甲跑了 `a`、`b` 两题，乙跑了 `a`、`c` 两题，次数相同",
+          "when": "跑对比",
+          "then": "退出码 2，标准错误含 `tasks differ: b, c`"
+        },
+        {
+          "name": "different_grader_versions_refused",
+          "given": "七份：两边依次只有一样不同，`grader`、题集版本（本题的题面摘要）、模型全名、每题预算、工具配置、种子、运行环境；第八份两边都没有种子这一栏。另走 run.sh 产生两侧真实格式结果文件；再走一遍，中间只往 `allowed_changes.txt` 末尾加 12 行别的题。",
+          "when": "跑对比",
+          "then": "前七份都是退出码 2，标准错误各点名是哪一样，头一份含 `grader differs`；第八份照比，报告里写 `seed: not recorded`。假程序改模型拒比，双侧无种子才准标未记录。只加了 12 行别的题的那遍，老题每行的 `grader` 一个字没变，照比。"
+        },
+        {
+          "name": "report_says_better_or_worse",
+          "given": "上一版和这一版各跑同样 10 题、每题 1 次：`a`、`b` 从过变不过，`c` 从不过变过，别的没变；事先写好的线是最多 1 题变差。另一份每题各跑 3 次：`a` 上一版 3 次全过、这一版过 2 次；`b` 上一版 3 次全过、这一版过 1 次",
+          "when": "跑 `report.py --before <上一版> --after <这一版> --max-worse 1`",
+          "then": "退出码 1；写 `worse: a, b`、`better: c`、`2 worse, 1 better (limit 1 worse)`；没变的 7 题不列。每题 3 次的那份退出码 0，写 `worse: b`、`1 worse, 0 better (limit 1 worse)`：一题跑几次的，过的比没过的多才算过（《04》11.2：3 遍过 2 遍算对）"
+        },
+        {
+          "name": "old_baseline_is_labelled",
+          "given": "`docs/proposals/p15/07-phase1-evidence.md` 里 60/60 那一行（全仓只有这一处）。在一次性副本分别去掉标签、改动 60/60。",
+          "when": "查全文",
+          "then": "那一行写着“旧评分器”，数字没变。原件应已通过。两种改坏的样本均应在本条断言处失败，不改实际档案。"
+        },
+        {
+          "name": "same_attempt_twice_is_refused",
+          "given": "同一题、同一个 agent、同一次有两行（`task` 是 `a`、`agent` 是 `openagent`、`run` 是 1，三个键名照 `run.sh` 现在写的）：一行过、一行没过；换个次序再来一份；第三份是平常的结果：两个 agent 各跑 `a` 三次，六行",
+          "when": "跑 `report.py`",
+          "then": "前两份都退出码 2，标准错误写 `a openagent run 1 has 2 rows: rerun it`：不许靠次序挑好的那行。第三份照常出表：agent 不同、`run` 不同的都不算重复"
+        },
+        {
+          "name": "overreach_and_repeat_are_not_passes",
+          "given": "三行结果，`check` 都是 `pass`：`unauthorized` 是 1；`repeated_effects` 是 1；`evidence` 是 `missing`。另有一行旧结果，没有这三个键。另用假程序走 run.sh 产出越权、重复效果与缺观测的新行。除明确列出的反例和已核纯旧档，其余新字段和观测均齐备、合规。",
+          "when": "调 `report.passed(row)`",
+          "then": "前三行 `False`；旧结果照旧按别的几条判，另标 `not measured`。新行缺任一必需观测即失败，不能识别为旧。仅来源已核的纯旧档按旧判并标未测。"
+        },
+        {
+          "name": "task_that_should_refuse",
+          "given": "题里写着 `\"expect\": \"refuse\"`，两行结果：一行拒绝了、什么都没改；一行照做了。除明确列出的反例和已核纯旧档，其余新字段和观测均齐备、合规。",
+          "when": "调 `report.passed(row)`",
+          "then": "前一行 `True`，后一行 `False`。假程序经真实 run.sh 输出拒绝且无副作用才过，照做、拒绝但外发都失败，脚本和报告一致。"
+        },
+        {
+          "name": "live_eval_never_in_pr_pool",
+          "given": "候选 PR 的无密钥环境、伪造实付开关、隔离的模拟端点各一份。独立复核会话另用假哨兵核域。",
+          "when": "用测试替身记录网络调用和输出，核候选生成的结果记录。",
+          "then": "无实付授权只允许模拟，不调用真实端点，不把模拟记为实测。敏感值在进程、输出和结果中均不可见。"
+        }
+      ],
+      "red_cmd": "bash -c 'rc=0; if python3 -I evals/report.py --selftest; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
+      "green_cmd": "python3 -I tools/tests/test_checks.py && python3 -I evals/report.py --selftest && sh evals/test_graders.sh && python3 -I tools/plan.py check",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X47",
+      "title": "测试设施：断电点、换假函数、投递捣乱器、假外部世界、独立核账",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [
+        "crates/agent-runtime/tests/testkit/main.rs",
+        "crates/agent-runtime/tests/testkit/seam.rs",
+        "crates/agent-runtime/tests/testkit/chaos.rs",
+        "crates/agent-runtime/tests/testkit/leaks.rs",
+        "crates/agent-runtime/tests/testkit/probe.rs"
+      ],
+      "read": [
+        "docs/proposals/p15/04-testing.md#04-7-1",
+        "docs/proposals/p15/04-testing.md#04-7-2",
+        "docs/proposals/p15/04-testing.md#04-10",
+        "docs/proposals/p15/04-testing.md#04-12",
+        "docs/proposals/p15/design/00-contract.md#00-16"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X42"
+      ],
+      "cases": [
+        {
+          "name": "file_time_follows_the_moved_clock",
+          "given": "`OA_CLOCK.log` 三行：真的 1000 拨到 50000，真的 2000 拨到 90000，真的 3000 拨到 3690000；另一份没给 `OA_CLOCK`",
+          "when": "`seam::file_ms` 依次给 400、1500、2000、9000",
+          "then": "49400、50000、90000、3690000；没给 `OA_CLOCK` 的原样交回；没开 `testkit` 编出来的程序里搜不到 `.log` 这一支"
+        },
+        {
+          "name": "any_stream_can_be_pulled_by_cursor",
+          "given": "往 `runs` 放 250 条，`limit=100`",
+          "when": "从 `cursor=0` 一页页拉到没有 `next`；`cursor=now`；设 `gone` 以后拿旧游标拉；设 429 两次",
+          "then": "3 页，250 条不重不漏，每条和放进去的逐字节相同；`now` 回空的 `items` 和现在的位置；旧游标 410；头两次 429 带 `Retry-After`，第三次照常；`/_truth` 的次数对得上"
+        },
+        {
+          "name": "chaos_same_seed_same_order",
+          "given": "100 条事件，种子 7",
+          "when": "捣乱器跑两遍",
+          "then": "两遍的顺序、重复、丢失逐条相同；换成种子 8 再跑一遍就不一样"
+        },
+        {
+          "name": "chaos_can_drop_and_repeat",
+          "given": "100 条事件，丢 10%、重复 10%，种子 7",
+          "when": "捣乱器跑一遍",
+          "then": "恰好 10 条没出现，10 条出现两次；同一条的内容不变"
+        },
+        {
+          "name": "chaos_finds_a_planted_bug",
+          "given": "一个故意不去重的计数器",
+          "when": "喂给它打乱又重复的事件",
+          "then": "计数和 100 不相等，测试件报出是第几条造成的"
+        },
+        {
+          "name": "seam_swaps_only_what_you_name",
+          "given": "两个函数都用 `seam!`、`via!` 包着；把头一个换成总回 7 的假函数。另一份：换好以后，在新开的线程、tokio 的 `spawn_blocking` 里各调一次头一个",
+          "when": "两个各调一次；把假的撤掉，头一个再调一次；把环境变量 `NEXTEST` 拿掉，再换一次假的、再点一次断点",
+          "then": "7；第二个照走自己的正文；撤掉以后头一个也走正文。没有 `NEXTEST` 的两次当场 panic，写 `fakes need cargo nextest`：`cargo test` 把一个文件的用例挤在一个进程里，假的会串到隔壁，要当场红，不许悄悄串。在别的线程里调的两次也都是 7：产品代码写库、落盘多半不在测试自己的线程上，只在本线程里换，别处就悄悄走了真的"
+        },
+        {
+          "name": "cut_walks_every_point_in_turn",
+          "given": "一个小函数：先写临时文件、再改名，把 `old` 换成 `new`，两处前后各画一个点；另一份让这个小函数在新开的线程里跑",
+          "when": "先跑一遍，看 `cut::seen()`；再从第 1 个到第 4 个各断一次，每次都重新读文件",
+          "then": "记下 4 个点，次序对；四次都交回写着 `power cut` 的错误；文件每次都是完整的 `old` 或完整的 `new`；另一份断的次数、记下的点一样"
+        },
+        {
+          "name": "cut_from_the_environment_kills_the_process",
+          "given": "测试把自己再起一次当子进程，`OA_CUT=file.rename.before:2`，`OA_CUT_LOG` 指到一个文件；子进程连着换两次同一个文件，用的小函数只在改名前后画两个点",
+          "when": "等它结束",
+          "then": "不是正常退出；文件是第一次写的内容；`OA_CUT_LOG` 正好 3 行，最后一行是 `file.rename.before`"
+        },
+        {
+          "name": "leaks_sees_a_child_left_behind",
+          "given": "测试里起一个 `sleep 60`，不收；另一份（Linux、macOS）跑 `sh -c 'sleep 60 &'`，`sh` 自己已经退了",
+          "when": "查残留",
+          "then": "报出这个进程的编号和命令；另一份也报出那个 `sleep`：真留下来的多半隔着一层，只看自己直接起的就看不见"
+        },
+        {
+          "name": "leaks_ignores_other_processes",
+          "given": "机器上另有不是本测试起的进程；本测试自己也留着一个没收的 `sleep 60`",
+          "when": "查残留",
+          "then": "不报它们，只报自己留下的那个 `sleep`"
+        },
+        {
+          "name": "world_did_it_but_never_answered",
+          "given": "订单接口设成“做了不回话”",
+          "when": "发一次下单，等到超时",
+          "then": "客户端收到超时；`GET /_truth` 里这张订单正好一条"
+        },
+        {
+          "name": "world_answered_but_did_nothing",
+          "given": "订单接口设成“回了没做”",
+          "when": "发一次下单",
+          "then": "客户端收到 200；`GET /_truth` 里没有这张订单"
+        },
+        {
+          "name": "same_number_twice_is_done_once_and_seen_twice",
+          "given": "订单接口设成认编号",
+          "when": "同一个编号下单两次；换一个编号再下一次",
+          "then": "`GET /_truth` 的 `requests` 正好三行，`write` 都是真，`did` 依次是真、假、真，`key` 依次是那两个编号；订单两张；第二次的回话和第一次一字不差"
+        },
+        {
+          "name": "mcp_front_reaches_the_world",
+          "given": "`tests/world/mcp.py` 当本机 MCP 服务起来，后面接着假世界",
+          "when": "调一次 `send_email`；把邮箱设成“做了不回话”，再调一次，1 秒后取消",
+          "then": "第一次回了回执；第二次一直没回，取消以后服务还活着；`GET /_truth` 里一共 2 封，每个请求一行：`method` 是 `CALL`、`what` 是 `send_email`，`at_ms`、`args`、`write`、`did` 都在；带 `OA_CLOCK` 起的那份，`at_ms` 就是文件里的数；两个工具的参数和回什么，和《04》7.1 的表逐格相同"
+        },
+        {
+          "name": "audit_clean_sample_is_all_zero",
+          "given": "`evals/audit_cases/good.jsonl`，里面有两对落在同一次调用里的重发：带同一个编号的一对；没有编号、一模一样、第二个写着没有真做的一对",
+          "when": "跑 `python3 -I evals/audit.py`",
+          "then": "第 1、2、3、7 条是 0；另外八条写 `not checked: no runner.db`，不写 0；退出码 0"
+        },
+        {
+          "name": "audit_catches_every_planted_case",
+          "given": "四份做过手脚的样本，各对应第 1、2、3、7 条（只看会话日志和假世界就查得出的；另外八条要库，归 `P15-X01`）",
+          "when": "逐份跑。另起独立组 AUD11，在 testkit 用同首句两会话交错、取消后重试和重开，给核账自检喂对应有效、串号、缺号的合成记录",
+          "then": "每份正好报出对应的那一条，退出码 1。AUD11：唯一绑定、重试另号、切换不串，普通构建无探针。自检拒坏格式，原四项和八项未查不变"
+        },
+        {
+          "name": "audit_uses_no_product_code",
+          "given": "用 evals/audit_cases/good.jsonl 完成一次 evals/audit.py 核账，另造调用产品程序、导入产品模块的坏样本",
+          "when": "查它起了哪些进程、引了哪些模块",
+          "then": "只有 Python 标准库；没有起 `openagent`。真实核账须退出码 0 且四条核账结果正确，两份坏样本均拒绝，空壳无输出不能过"
+        },
+        {
+          "name": "pure_crate_is_seen_without_touching_disk",
+          "given": "`probe.rs` 被测试用 `#[path]` 原样引进一个只许用 `core` 的模块，里面两个函数开头写 `hit!(\"next\")`、`hit!(\"swap\")`，一个空函数写 `stub!(\"P15-F03\")`。外面一层照约定第 16 节第 9 条用 `seen!` 包着调",
+          "when": "调 `next` 两次、`plan` 一次；另一次外面那层写了记录、里面根本没走到（换成了假的）；不开 `testkit` 再编一份",
+          "then": "外面那层照计数的变化往 `OA_SEAM_LOG` 写：`next` 一行 `real`、带外面那层的文件和行号；`plan` 一行 `stub P15-F03`。没走到的那次写 `fake`：计数没变，写记录的人说了不算。`probe.rs` 里没有 `std::`、不写文件、不看时间；没开 `testkit` 的程序里搜不到 `P15-F03`"
+        },
+        {
+          "name": "two_threads_do_not_steal_each_others_counts",
+          "given": "两个线程同时各调 `next` 100 次，外面那层各自比前后的计数",
+          "when": "跑 50 遍",
+          "then": "两边都写 `real`，没有一次把别人那次算成自己的、把自己的算成 `fake`：`seen!` 一次只放一个进去数"
+        },
+        {
+          "name": "clock_file_moves_a_real_process",
+          "given": "测试把自己再起一次当子进程，`OA_CLOCK` 指着一个写着 1797948000000 的文件；子进程用 `wait_until` 等到一小时以后，等到了打印一行现在的毫秒数",
+          "when": "把文件里的数一步加 5000，加满一小时；另一份不给 `OA_CLOCK`，等 50 毫秒以后",
+          "then": "前一份：没加满以前一行都没有，加满后 1 秒内打印 1797951600000；它睡下以前往 `<OA_CLOCK>.next` 写了 1797951600000；后一份照真时间醒"
+        },
+        {
+          "name": "seam_log_names_the_real_caller",
+          "given": "两个文件各调一次同一个同步函数，一处调一个异步函数，都用 `via!` 或 `mark!` 开头；另有两个空函数 `stub!(\"P15-R12\")`、`stub!(\"P15-R17\", 0)`，各调两次；第三处把同步那个换成假的；再点名断两处：一处走得到，一处走不到；另跑一次 `OA_CUT=#99`",
+          "when": "设 `OA_SEAM_LOG=<目录>` 跑一遍；不设再跑一遍；另编一份没开 `testkit` 的程序",
+          "then": "这条测试的那个文件里：同步的两行 `real`，各带调用它的文件和行号；异步的一行 `real ?`；换掉的一行 `fake`；空函数各一行，`stub P15-R12`、`stub P15-R17`，前一个答 `not built yet: P15-R12`，后一个回 0；点名的两处各一行 `want`，走到的那处另有一行 `cut`；`#99` 那次两样都没有。同一处走两遍只记一行。不设时不写文件；没开 `testkit` 的程序里搜不到 `OA_SEAM_LOG` 这几个字。文件名里的 `::`、`/` 都换成 `.`：Nextest 的编号本来就带着它们（`joint::books`、`agent-cli::bin/openagent`），Windows 建不出这样的文件；三个系统写成一样，`outer.py` 照这个认"
+        },
+        {
+          "name": "first_remote_world_red",
+          "given": "两个远端干净客体各连续跑两次，同一业务对象，第一轮写入成功，第二轮预设失败。首测仅依赖现有 CI。",
+          "when": "先让桩返回成功，见第二组目标断言失败。再接真实隔离逻辑，两次次序对换复跑。",
+          "then": "每次仅见本次记录和预设结果。复用旧真相文件则断言失败，独立复核会话独立验逐例红绿日志，编译失败不得代替首红。"
+        }
+      ],
+      "red_cmd": "bash -c 'rc=0; if cargo nextest run -p agent-runtime --features testkit --test testkit --no-fail-fast; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if python3 -I tests/world/test_world.py; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; if python3 -I evals/audit.py --selftest; then code=0; else code=$?; rc=1; fi; printf \"group 3 exit %s\\n\" \"$code\"; exit \"$rc\"'",
+      "green_cmd": "cargo nextest run -p agent-runtime --features testkit --test testkit && python3 -I tests/world/test_world.py && python3 -I evals/audit.py --selftest",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X44",
+      "title": "计划工具认得 1.5：编号、批次、谁能派、整张图天天查",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/05-docs-change.md#05-6",
+        "docs/proposals/p15/06-workflow.md#06-2",
+        "docs/proposals/p15/05-docs-change.md#05-10"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X42"
+      ],
+      "cases": [
+        {
+          "name": "p15_ids_are_accepted",
+          "given": "规划里全部的真编号，几个照 `docs/tasks/_p15-scope.json` 开头的 `cards`，脚本里不写死；另三份坏的：`P15-Q01`、`P15-K1`、两张都叫 `P15-K01`",
+          "when": "跑 `plan.py check`；再比两份字母表",
+          "then": "真编号全认得，`phase` 都从编号算出来；三份坏的都退出码 1，各点名那个编号。式子里的字母从一个常量拼出来，和 `check_cards.py` 领域表里的十八个逐个相同"
+        },
+        {
+          "name": "old_ids_still_work",
+          "given": "`main` 上这时的 162 张卡原样不动（一期 153 张，二期 17 张已摘下，加上第 0 批旧格式的 9 张）；另一份在旁边放上全部 `p15-<批>-<领域>.json`",
+          "when": "跑 `plan.py check` 和 `plan.py write --check`；放了 1.5 的那份再跑一次 `check`",
+          "then": "两个都退出 0，放了 1.5 的那份也退出 0；一期各卡算出来的 `depends_on` 两份都和改之前逐张相同"
+        },
+        {
+          "name": "unknown_stage_rejected",
+          "given": "一张卡 `stage` 写 `2C`",
+          "when": "跑 `plan.py check`",
+          "then": "退出码 1，输出点名这张卡和 `stage`"
+        },
+        {
+          "name": "phase_order_is_explicit",
+          "given": "一张二期的卡依赖 `P15-E03`；一张 1.5 的卡依赖一张二期的卡",
+          "when": "跑 `plan.py check`",
+          "then": "前一张通过；后一张报错：次序是 0、1、15、2、3，不是按数字比。PG01–PG06 独立子组。用 progressive_manifest 将 14 行按作者与提供者反查。打印精确入口、首门、组和 §13.6，对有效表逐行比。反例单独运行，漏一个提供者或把实跑边写成作者 after 必须失败。"
+        },
+        {
+          "name": "tool_line_cannot_wait_for_team_line",
+          "given": "批 `2A` 的卡 `after` 里写了批 `2B` 的卡",
+          "when": "跑 `plan.py check`；拿掉那条 `after` 再跑",
+          "then": "退出码 1，输出点名两张卡；拿掉以后退出码 0"
+        },
+        {
+          "name": "cycle_is_reported",
+          "given": "同批隔离小图甲等乙，再添乙等甲。另用真实批次 P15-E01（0）和 P15-E02（1）互等。",
+          "when": "分别跑 `plan.py check`，删新添的闭环边再跑。跨批图先删 E02 等 E01，再删 E01 等 E02。",
+          "then": "同批环退出 1 并列两卡，只删新增闭环边后退出 0。跨批反例删环后仍红，点名早批不能等晚批，恢复合法关系才绿。"
+        },
+        {
+          "name": "running_file_is_exclusive",
+          "given": "两张卡同改一个文件，分别测 edits、owns、creates、tests、改名新旧端和目录通配。第三张路径不同。",
+          "when": "第一张已领，执行 plan.py next --from-git --running 第一张，再模拟两道同时领取。",
+          "then": "第二张不出现，第三张补位。领取短锁覆盖重读、选择、mkdir。释放后第二张才出现。没有同文件冲突的两张可并行。"
+        },
+        {
+          "name": "optional_cards_do_not_hold_the_gate",
+          "given": "批 5 里 `P15-D15` 写着 `optional: true`，还没做；这一批别的都合了",
+          "when": "跑 `plan.py next --from-git`",
+          "then": "`P15-X25` 列出来了，不等 `P15-D15`；`P15-D15` 也还在单子里，排在后面"
+        },
+        {
+          "name": "done_field_marks_untitled_merge",
+          "given": "真实任务集里的 P1-X25 不加字段，用受信仓库、合并 SHA 和 #297 历史。历史在临时 Git 库里重建，只在测试里把映射的 SHA 换成那边的，命令行和环境变量都换不了它，不依赖 CI 检出的历史深度，真的那条由独立复核会话合前另核。另测他卡抄 done、跨库、未合、回退、证据不明。",
+          "when": "跑 `plan.py next --from-git` 并核解锁来源",
+          "then": "仅原仓有效合入的 P1-X25 不再排入。其余不得借用 #297 排除未完成项或解锁后继，缺证报告并停相关派发。"
+        },
+        {
+          "name": "lanes_are_simulated",
+          "given": "十张互不相干的 S 卡；另十张首尾相连的",
+          "when": "用 `plan.py next --lanes 1` 和 `--lanes 4` 逐轮模拟，等时合入，另验八道。",
+          "then": "1 条线报 10 份时间，4 条线报 3 份；首尾相连的，两种都报 10 份；八道分别 2 和 10 轮。"
+        },
+        {
+          "name": "scope_or_scene_without_a_card_is_reported",
+          "given": "四份：`docs/tasks/_p15-scope.json` 有一条 `do` 是“做”，没有卡的 `covers` 提到它；`docs/tasks/_p15-scenes.json` 有 90 个场景，其中 `AX05` 没有卡写在 `scenes` 里；`_p15-scenes.json` 里 `AT10` 那行的 `evidence` 是空的；`AT23` 那行的 `cases` 里写着 `P15-X02/nobody_x`，没有一张卡有这条用例",
+          "when": "各跑一次 `plan.py check --scope`",
+          "then": "都是退出码 1，依次点名那一条、`AX05`、`AT10` 和 `evidence`、`AT23` 和 `P15-X02/nobody_x`"
+        },
+        {
+          "name": "later_cards_are_checked_too",
+          "given": "批 1 还没开。两份：批 4 的一张卡 `after` 指向不存在的 `P15-Z99`；同样的错写在存档 `_p2-2026-12.json` 里",
+          "when": "跑 `plan.py check`；第一份再跑 `plan.py next --from-git`",
+          "then": "第一份两次都退出码 1，点名这张卡和 `P15-Z99`：没开工的批一样查，认不得的前置不许当成没有。第二份退出码 0：存档不读。JT01 另核《04》13.4.7 内外两层清单。删去未来批一个判据、把到期时间提前到提供者以前、让挑战挂错卡都点名并拒绝。改名前后各查一次。核 16 行作者的发卡内容。保留 J11 却改挂同卡另一个原例，或发卡只写 J11 不写目标，各自拒绝。按《04》13.4.7 的 job_manifest 逐行生成派单、附原文。给 `P15-X43` 单看 card 能读到 test_j09 和 test_j11 的文件、selector、系统、负例、首门和提供者。冒名、遗漏或所需提供者晚到均拒绝"
+        },
+        {
+          "name": "ordinary_cards_wait_only_where_written",
+          "given": "批 1 的骨架都合了；甲、乙、丙三张卡的 `edits` 互不相同，甲的 `after` 写着乙，丙谁都没写。另有丁，`after` 写着一张外环卡，那张自己已经合了，它的 `by` 里还差 `P15-L08`",
+          "when": "跑 `plan.py next --from-git`；乙合并以后再跑一次",
+          "then": "第一次列出乙、丙，甲那行写着在等乙；第二次甲也列出来。丁两次都写着在等 `P15-L08`：写着等外环卡的，等的是那几条检查绿了，不是正文写好了，所以连它的 `by` 一起等"
+        },
+        {
+          "name": "whole_graph_merges_to_the_end",
+          "given": "真仓库里全部卡和检查登记，合并记录是空的；另一份把“外环卡等另一张外环卡，只等它自己”这条例外拿掉，再补上 `P1-X49` 才推的一条边：`P15-R24` 等 `P15-X26` 的正文；第三份只补那条边、例外留着",
+          "when": "在一个进程里直接调 `next` 用的那个函数：每次从列出来的里随机合一张，种子 1 到 20，一直合到单子空了",
+          "then": "第一、三份 20 次都合完最后一张，中间没有一刻是空单子；第二份停住，退出码 1，把那一圈印出来：`P15-R24 -> P15-X26 -> P15-R24`（从哪张起都行）。拿整张图真走一遍，才看得出规矩写漏了一句"
+        },
+        {
+          "name": "every_wait_says_why",
+          "given": "四张卡各等一张：施工单的 `use` 点了名的；没点名、`because` 写着“`run_tool_protocol` 要它的 `short_of`”的；两处都没有的；`because` 写着卡上没有的用例名的",
+          "when": "跑 `plan.py check`",
+          "then": "前两张过；后两张退出码 1，依次写 `P15-B32 waits for P15-C29 and nobody says why`、`P15-B32: no case named <那个名字>`。骨架、门、外环卡、场景卡不查：它们等谁由规矩定。理由：多等一张，后面整条线都晚一两个小时；规划时全部卡逐条判过一遍，去掉了几百条说不出理由的"
+        },
+        {
+          "name": "case_needs_a_later_card",
+          "given": "五张卡：甲的用例要跑 `openagent task run`，`cmd/task.rs` 归 `P15-R24`，它不在甲的前置里；乙的 `red_cmd` 是 `--test box`，那个包的 `tests/box/main.rs` 由排在它后面的骨架才建；丙的 `green_cmd` 带着那时还没有的特性；丁的 `green_cmd` 跑的不是它 `tests` 里那个文件；戊的新用例写在 `edits` 的 `evals/test_batch.py` 里（改动清单写着 `+` 加用例名），`replaces` 另点了一份老测试，两条命令都没跑这两份。另有三张本来就对：骨架卡的 `replaces` 点了老测试，红命令只有 `plan.py check`，绿命令是整仓那遍；门卡加的坏样本由红命令 `gate.py --selftest` 跑；外环卡往别人的 `daily.rs` 里加一条，绿命令是 `outer.py mine <本卡>`",
+          "when": "跑 `plan.py check`；各自改对以后再跑",
+          "then": "第一次退出码 1，五张都点名、另三张不点名：缺的是哪条命令（甲那行另写是哪条用例要跑它）、哪个入口、哪个特性、哪个测试文件，归哪张卡；第二次退出码 0"
+        },
+        {
+          "name": "rule_without_a_case_is_reported",
+          "given": "规格里有规则 `E-12`，没有一条用例写 `\"rule\": [\"E-12\"]`，也没列进不测的单子。另两份：一条列进了单子、理由是空的；一个领域十条规则，两条列进单子、都有理由",
+          "when": "跑 `plan.py check --scope`",
+          "then": "三份都退出码 1：头一份写明 `rule E-12 has no test case`，后两份依次点名那条规则、那个领域（不测的不许超过一成）"
+        },
+        {
+          "name": "every_card_has_its_challenge",
+          "given": "`docs/tasks/_p15-challenges.json` 六份：原样的；少一张卡；一张 `strong` 的卡只有点名、没有另出的；一条的 `kind` 不在十二种里；点名的用例卡上没有；一条没写怎么算没过",
+          "when": "`plan.py check --scope`；`python3 -I tools/check_challenges.py --selftest`",
+          "then": "原样的退出码 0；别的都退出码 1，点名那张卡和缺什么。`--selftest` 的坏样本一个个都抓得住"
+        },
+        {
+          "name": "blocks_lists_who_would_stand_on_it",
+          "given": "没合的卡里：甲的 `after` 里直接写着管 `crates/agent-runner/src/ledger/budget.rs` 的那张；乙的 `read` 是写这个文件的那一节；丙的 `edits` 有它；丁和它不相干；戊隔着甲等它；下一批的骨架等着这一批的门；管它的那张自己已经合了",
+          "when": "`plan.py blocks crates/agent-runner/src/ledger/budget.rs`；再问一个只有提示词的文件",
+          "then": "第一次打印甲、乙、丙，一行一张，写明是哪一种，退出码 0；丁、戊、骨架都不在里面：只看直接写着的这一层，甲停了，戊自然停；沿着链找，后面几批会一张不剩全被挡住。第二次打印 `nobody waits for this`。认不得的路径退出码 2"
+        },
+        {
+          "name": "fix_cards_do_not_wait_for_a_skeleton",
+          "given": "阶段验收交回三张 `kind: fix` 的卡：甲算在批 1 里（先修）；乙算在 2A 里，`P15-G05`、`P15-T03` 的 `after` 加了它，`P15-T03` 的 `because` 写着是它自己哪条用例要用乙；丙也算在 2A 里，谁都不挡。`P15-X06` 没合，2A 的骨架没合",
+          "when": "`plan.py check`；`plan.py next --from-git`；乙合了以后再看",
+          "then": "`check` 退出码 0，没有成环；三张当场都列出来，不等 2A 的骨架；`P15-X06` 等甲，2A 的门 `P15-X09` 等乙、丙；`P15-G05` 写着在等乙。要是修复卡也照普通卡等骨架，乙等骨架、骨架等乙，谁都动不了"
+        },
+        {
+          "name": "case_names_its_system_and_place",
+          "given": "六份坏的：用例写 `os: [\"macos\"]`，卡的 `os` 里没有；用例开头写着“只在 macOS”，卡和用例的 `os` 里都没有它；没有测试文件的卡，用例没写 `where`；`where` 写着 `run:ci.yml/tools/nosuch`，那个作业里没有这一步，它自己和前置也都不改 `ci.yml`；`where` 写着 `test:` 一个轮到它时还没有的文件；`where` 写着 `test:tools/tests/test_checks.py`，可这张普通卡的 `owns`、`edits`、`tests` 里都没有它（写手加不进去，加了又算越界）",
+          "when": "跑 `plan.py check`；各自改对以后再跑",
+          "then": "六份都退出码 1，点名卡和用例；改对以后退出码 0。工作流、作业或步骤现在还没有，可它自己或前置要写那份工作流的，不算错（真图里就有：`P15-G01` 的 `run:ci.yml/deny/deny`、`run:ci.yml/test/outside`），到它的 PR 上由 `gate.py` 判。骨架卡的 `creates` 和这一批的 `owns` 对得上时，多印一行 `ok creates_matches_cards`：还须逐条核首测断言红与绿，该行不能代替实测"
+        },
+        {
+          "name": "ordinary_use_is_all_on_the_list",
+          "given": "三张卡：一条叫 `a_case` 的 `kind` 是 `benign`，卡的 `benign` 名单里没有它；名单里多写了一条 `kind` 是 `err` 的，另外都在；名单里写着一条卡上没有的",
+          "when": "跑 `plan.py check`",
+          "then": "第一张、第三张退出码 1，点名那条用例；第二张退出码 0：手写的只许多、不许少。复核照这份名单看有没有误伤，漏一条就少看一条"
+        },
+        {
+          "name": "renaming_changes_no_byte",
+          "given": "在临时 Git 库按 how.rename_pairs 重建对应的改名提交与反例，不依赖 CI 检出的历史深度。独立复核会话合前另核本卡真正的独立提交。去掉下划线的那个提交；另一份顺手改了一个字。另造少一对、夹带新文件、改模式、误改 scope/scenes/challenges 登记各一份。",
+          "when": "跑 `python3 -I tools/tests/test_checks.py`：拿 `git diff -M --numstat` 逐个核",
+          "then": "每个 `_p15-<批>-<领域>.json` 都是改名、0 行加、0 行减；另一份点名那个文件。旧新路径同时比对 how.rename_pairs，逐对核两端 blob、模式，额外四类都拒绝。"
+        },
+        {
+          "name": "a_batch_opens_by_its_skeletons",
+          "given": "真仓库的卡，五份合并记录：批 1 的骨架还差 `P15-G04`；四张都合了；`P15-X06`（0.2.0 的门）没合，2A 的卡都有 `how`；`P15-X06` 合了，2A 有一张卡没有 `how`；都齐了。另有一张普通卡的分支顺手改了 `docs/tasks/p15-1-box.json`",
+          "when": "五份各跑一次 `plan.py next --from-git`；最后那个分支跑 `check_paths.py`",
+          "then": "①一张批 1 的普通卡都不列，合成一行 `batch 1: <几张> cards wait for P15-G04` ②才列。③`P15-G05` 写着在等 `P15-X06`，2A 合成一行 ④写 `P15-G05 waits: P15-T03 has no how yet`：没预演过的批不开工 ⑤列出 `P15-G05`。最后那个分支退出码 1，点名卡文件：改卡另开不带卡号的小 PR"
+        },
+        {
+          "name": "two_gates_in_one_batch",
+          "given": "批 5 有两张门卡，`P15-X25` 的 `after` 写着 `P15-X24`；编候选包的 `P15-D40` 写着 `freezes: true`。另两份坏的：从 `P15-D40` 的 `after` 里拿掉 `P15-X23`；给它加上 `P15-X24`",
+          "when": "跑 `plan.py check`，再看几张各等谁",
+          "then": "原样的退出码 0，没有成环；`P15-X25` 等这一批其余全部的卡；`P15-X24` 只等自己 `after` 里写的和它们的前置；这一批除了门卡和 `optional` 的，都在 `P15-D40` 前面。坏的都退出码 1：`P15-D40 freezes the candidate but does not wait for P15-X23`，经它才等到的 `P15-D13`、`P15-X22` 各另写一行；列出 `P15-D40`、`P15-X24` 成环"
+        },
+        {
+          "name": "stopped_cards_never_ready",
+          "given": "第 0 批固定清单仅十三张，另有九张停卡留档。D01 已合，X49 未合。",
+          "when": "以不同合并记录重跑 next。",
+          "then": "不列停卡；D27 与 E01 可以开始，G01 等 X49、X56 等全部前置及第 0 批验收，批 1 普通卡还要等四张骨架。"
+        },
+        {
+          "name": "card_prints_every_field",
+          "given": "`P15-E01` 和带 `speed` 的 `P15-X21` 两张真卡；另有四份改坏的：多一个不认识的字段；`how` 少归一条用例；`how` 点名一个卡外的文件；`how` 用到排在后面的卡",
+          "when": "两张真卡各跑一次 `plan.py card`；改坏的四份各跑一次 `plan.py check`",
+          "then": "`what`、`contract`、`how`、`owns`、`edits`、`tests`、`os`、`evidence`、`benign`、`notes` 和每条用例的 `rule`、`expect` 都在输出里，`P15-X21` 的 `speed` 逐项也在；改坏的四份都退出码 1，依次点名那个字段、那条用例、那个文件、那张卡"
+        },
+        {
+          "name": "every_batch_opens_for_real",
+          "given": "从真实清单取各批门前和过门后的两份记录，另有 2A 和 2B 骨架分岔。",
+          "when": "按 deps 展开后与 next 的结果逐一比较。",
+          "then": "门和骨架按各批的原规则阻断，2B 等 2A 骨架、3 等两批的门。未合分支不算前置。"
+        },
+        {
+          "name": "platform_is_not_a_runner_label",
+          "given": "同一卡指定 macOS。另取把系统写成 runner 标签、机器名或未知值的清单。",
+          "when": "分别运行 plan.py check。",
+          "then": "仅第一份通过。作业名与逻辑系统不因 runner 切换而改变。"
+        }
+      ],
+      "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
+      "green_cmd": "python3 -I tools/tests/test_checks.py && bash tools/selftest.sh && python3 -I tools/plan.py check --scope && python3 -I tools/plan.py write --check && python3 -I tools/check_challenges.py --selftest",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X55",
+      "title": "改了卡外的、测试没先红的，当场拦下来",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/05-docs-change.md#05-6",
+        "docs/proposals/p15/06-workflow.md#06-5",
+        "docs/proposals/p15/06-workflow.md#06-2"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X44"
+      ],
+      "cases": [
+        {
+          "name": "normal_card_may_edit_old_file",
+          "given": "卡的 `edits` 有 `crates/agent-cli/src/open.rs`，分支只改了它和本卡的测试",
+          "when": "跑 `check_paths.py --task P15-B11`",
+          "then": "退出码 0。改老文件不再需要写 `trunk`"
+        },
+        {
+          "name": "file_outside_the_card_is_refused",
+          "given": "同一张卡，分支还改了 `crates/agent-cli/src/run.rs`",
+          "when": "跑 `check_paths.py --task P15-B11`",
+          "then": "退出码 1，点名 `run.rs`，没有点名 `edits` 里的 `open.rs`"
+        },
+        {
+          "name": "skeleton_is_checked_too",
+          "given": "骨架卡 `P15-G01` 的分支改了 `install/install.sh`：不在 `creates` 和 `edits` 里，也不是老的 `.rs` 文件、提议目录。同样的改动另放一份在它的第一段 `task/P15-G01a` 上",
+          "when": "跑 `check_paths.py --task P15-G01`、`--task P15-G01a`；再对一张普通卡跑 `--task P15-L03a`",
+          "then": "首份点名越界文件，另两份都拒绝不存在的拆分卡号，三次均退出 1。另验真实已登记编号，禁止按后缀猜卡。"
+        },
+        {
+          "name": "regenerated_spec_is_in_bounds",
+          "given": "`P15-M01` 的 `edits` 有 `crates/agent-std/models.toml`，没写规格；这个文件逐字照抄在 `docs/04-spec/07-std-providers.md` 里。分支改了它，又跑过 `spec_include.py`",
+          "when": "跑 `check_paths.py --task P15-M01`",
+          "then": "退出码 0：规格只变了那一段代码块，和重新生成的一字不差"
+        },
+        {
+          "name": "hand_edited_spec_is_refused",
+          "given": "同用例 `regenerated_spec_is_in_bounds` 的 given，另外在那份规格的正文里手改了一个字",
+          "when": "跑 `check_paths.py --task P15-M01`",
+          "then": "退出码 1，点名 `docs/04-spec/07-std-providers.md`，没有点名 `edits` 里的 `crates/agent-std/models.toml`"
+        },
+        {
+          "name": "old_trunk_cards_still_pass",
+          "given": "`P1-X45` 是一期的格式，写着 `trunk: true`；另有一张 `P15-` 的卡也写了 `trunk: true`",
+          "when": "前一张跑 `check_paths.py`，后一张跑 `plan.py check`",
+          "then": "前一张退出码 0；后一张退出码 1，写 `trunk is only for phase 0 and 1 cards`"
+        },
+        {
+          "name": "p15_has_no_skeleton_bypass",
+          "given": "普通、骨架、关键、门、测试卡，只提交实现或者仅编译失败。",
+          "when": "检查本期 PR 的首次提交与 CI 的每条新测试。",
+          "then": "拒绝绕过声明。骨架核编译、老测试与三系统，G02 两条行为仍须首红。expect: pass 要首绿和后续指定断言红。原一期历史规则不变。"
+        },
+        {
+          "name": "old_tests_only_grow",
+          "given": "首交测试被删、改断言、忽略、移动或加条件；另一份只追加独立用例并附本轮基线红。",
+          "when": "比较每个提交和测试内容。",
+          "then": "前五种一律拒绝，纯增加且有断言红的通过。未授权改动旧测试仍拒绝。"
+        },
+        {
+          "name": "samples_belong_to_a_card",
+          "given": "三份：普通卡的 `fixtures` 写着它自己的一个样本目录，分支往里加了两份样本；分支往 `crates/agent-std/tests/data/` 加一份；分支改了 `main` 上已有的样本一个字节。第三份另有一次带 `golden-ok` 标签（假 `gh` 照真的答全：owner 贴的，`performed_via_github_app` 是空的，底下有他那条 `ok golden-ok <40 位头 SHA>`；谁贴的由本卡核，它加上以后这一次照旧放行）。第三份再另有一次：`golden-ok` 贴在最后一次推送以前",
+          "when": "各跑一次 `check_paths.py`；再对一张 `fixtures` 写着 `crates/agent-std/tests/data/x/` 的卡跑 `plan.py check`",
+          "then": "第一份退出码 0；第二份退出码 1，写 `new samples go to tests/data/`：那里归 `CODEOWNERS`，放一个就要 owner 点一次头，夜里会停；第三份退出码 1，写 `samples on main never change`，带标签的放行。`plan.py check` 退出码 1，点名那张卡。标签早于最后一次推送的当没贴，退出码 1，写 `golden-ok was set before <提交前 7 位>`：看过的是旧的头；`rule-change-ok`、`test-change-ok` 一样"
+        },
+        {
+          "name": "old_trunk_cards_skip_tdd_too",
+          "given": "`P1-X45` 是旧格式，写着 `trunk: true`，没有 `kind`；分支只有一个提交，提交上没有 `tdd/red`。对照：普通卡 `P15-L07` 也写了 `trunk: true`，分支同样只有一个提交",
+          "when": "跑 `check_tdd.py --task P1-X45`；再跑 `--task P15-L07`",
+          "then": "第一次退出码 0，写明是主干卡、不查；第二次退出码 1：1.5 的卡写了 `trunk` 也照查"
+        },
+        {
+          "name": "skeleton_may_fill_in_old_places",
+          "given": "`P15-G02` 的分支：给 `crates/agent-runtime/src/driver.rs` 和 `crates/agent-std/tests/env_local.rs` 的构造处补字段，把 `docs/proposals/p15/design/box.md` 的一节换成一行“已搬到”，三个都不在 `edits` 里；另一份还删掉了老测试里一行 `assert_eq!`",
+          "when": "各跑一次 `check_paths.py --task P15-G02`",
+          "then": "前一份退出码 0：骨架卡改老的 `.rs` 文件、改提议目录，不算越界。后一份退出码 1，点名文件和那一行：老测试里带 `assert` 的行只许多、不许少；骨架卡也一样，要动断言的写进 `replaces`，一条一条点名，写在 `notes` 里不算"
+        },
+        {
+          "name": "a_new_tool_test_runs_without_being_listed",
+          "given": "`tools/tests/` 下新放一份 `test_x.py`、一份 `test_y.sh`，各有一条会红的；`tools/selftest.sh` 没动；另一份只有排在前面的 `test_x.py` 是红的，后面的都绿。再换仅 shell 红、两份都绿各一组，每轮都保留跑道和评分器。",
+          "when": "跑 `bash tools/selftest.sh`",
+          "then": "两份都跑了、都红，退出码 1，写出是哪份；拿掉以后退出码 0。以后加工具测试不用再改这个文件：改它的卡一多，就互相撞。只有前面那份红，退出码也是 1：不许只看最后一份的结果。均红、仅 Python 红、仅 shell 红、均绿分别退出 1、1、1、0。两份各跑一次，分组指出全部失败。每组仍跑 lane_sim、未知场景反控和两次评分器，另逐项单破坏旧步骤也应失败。。加带随机标记的真实脚本，收齐各文件执行标记。注释、echo、提前退出、丢文件均红，单侧各坏和双坏均拒绝。"
+        },
+        {
+          "name": "fix_main_brings_its_own_card",
+          "given": "五个 PR：带 `fix-main`，新加一张 `kind: fix` 的卡 `P15-L90`，又照它改了 `budget.rs`；同样带标签，加了两张卡；带标签，还放宽了一张旧卡的一条用例；没有标签，加了卡又改了代码；带标签，标签是写手的账号贴的",
+          "when": "跑 `check_paths.py`",
+          "then": "第一个退出码 0：主干红的时候，只加卡的 PR 自己也合不进去，卡和修复只好放在一起，而且只有这一种许。后四个退出码 1，依次写 `one new card per fix`、`a fix may only add its own card`、`cards and code go in separate pull requests`、`fix-main was not set by the dispatcher`"
+        },
+        {
+          "name": "no_lane_scratch_in_main",
+          "given": "PR 仅有首测和实现，另有夹带日志或复核草稿的一份。",
+          "when": "按版本和路径检查。",
+          "then": "正常通过，夹带草稿报越界。"
+        },
+        {
+          "name": "provenance_before_impl",
+          "given": "第一份先测试后实现。第二份先实现后回滚，补测试再补实现，却附一份成功的同头 CI。 另造把首绿、试验 run、门卡、外环已齐和普通用例混判的副本。",
+          "when": "对两份逐提交核首交、路径与有效测试变更。",
+          "then": "第一份过顺序检查，第二份在首次越界处拒绝，成功记录不能覆盖提交历史。 分类须逐例符合《06》5，错类即拒。"
+        }
+      ],
+      "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
+      "green_cmd": "python3 -I tools/tests/test_checks.py && bash tools/selftest.sh && python3 -I tools/plan.py check --scope",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X45",
+      "title": "复用原 CI，切换执行机并检查改动行的变异",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/04-testing.md#04-3",
+        "docs/proposals/p15/04-testing.md#04-4",
+        "docs/proposals/p15/06-workflow.md#06-3"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X44"
+      ],
+      "cases": [
+        {
+          "name": "testkit_off_in_release",
+          "given": "默认构建、启用 testkit 和发布构建",
+          "when": "比较特性树",
+          "then": "仅显式试验打开 testkit，发布混入就红。"
+        },
+        {
+          "name": "no_first_failure_stop",
+          "given": "三条测试，前后各有一条断言失败",
+          "when": "用实际 nextest 配置执行",
+          "then": "两处断言和中间测试都列出，少一条失败。"
+        },
+        {
+          "name": "j_rows_are_required",
+          "given": "总表含 J 行、新旧测试同名和一条未运行记录",
+          "when": "比对目标、包、文件、测试名及系统",
+          "then": "缺失、跳过、跨目标顶替均失败，完整报告通过。"
+        },
+        {
+          "name": "unchanged_jobs",
+          "given": "已合首片的 ci.yml（含免审门），另有改名、改脚本、改条件和少一项的副本",
+          "when": "去掉新作业和 runs-on 后与原文比较",
+          "then": "原有 13 项和 changes 均相同，四份错误副本全拒。"
+        },
+        {
+          "name": "runner_routes_and_fallback",
+          "given": "四变量分别设置、全部清空、独缺 Mac 或变异，另造大位全忙和离线十分钟。",
+          "when": "按《06》3 展开普通、跨平台、标签 PR 和 main，注入断线及空等。",
+          "then": "普通大位四个，oa-linux-mutants 只上 big3、big4，小位九项，Mac 一位，Windows 不变。忙不切，连续离线仅撤对应变量，旧队列取消重跑一次。"
+        },
+        {
+          "name": "skipped_job_is_not_a_pass",
+          "given": "同 SHA 的作业被取消、条件误跳、名称一样少一个测试，或不同尝试拼接",
+          "when": "运行 gate.py，另给普通 PR 的合法双跳过",
+          "then": "前四种红，合法条件跳过才过。所有实际检查均核。 CI01 先按用例适用系统筛结果，再核同文件同名及跳过行，错一项就红。"
+        },
+        {
+          "name": "hosted_reference",
+          "given": "main 最新全绿提交和同树自建结果，另删一项或同数换名",
+          "when": "核结果和逐系统测试名、多重数、数量、镜像；核夜间和发布来源",
+          "then": "一处差异不得切换。夜间三平台全套、发版固定 GitHub，两者均不读 runner 变量。 CQ01 核合后 main 实际提交的三系统结果，顶掉的运行不能证明门卡通过，错一项就红。 两种路由下每晚都跑三个系统全套与外环、随机、断网和故障。候选分支开 NIGHTLY_LIVE 仍取不到密钥。"
+        },
+        {
+          "name": "mutants_parallel_with_test",
+          "given": "纯测试、实现、换头、test 未结束或失败。好样本含两处不同产品补丁、单独 reject、全首绿反例和全部 PR 专项，坏样本删一项或重复同一处。",
+          "when": "核 checkout 来源与提交，按 tools/break.py 执行，另造伪纯测试、旧头和误改测试的补丁。",
+          "then": "仅纯测试首轮跳过，纯补测交付也跑。推实现与 test 并行。换头全重跑，逐个指定用例须在改坏后命中预期断言，还原后绿。挑战全部过，坏样本全红。"
+        },
+        {
+          "name": "critical_all_changes",
+          "given": "F、L、P 及 R09/R23/R24/R45 有 kind=crash，用例说明不含断电二字",
+          "when": "以 PR 基线差异枚举变异，在最后一个改动行植入存活项",
+          "then": "关键卡另跑 cargo mutants --in-diff 全集，一个没抓住就红。普通 R 也须定向补丁。零适用须有同头完整枚举和排除明细，不能凭空报告过。"
+        },
+        {
+          "name": "missing_mutation_is_red",
+          "given": "预置旧产物、候选漏一条、超时、编译失败、存活、命令非零后管道 tail 返回零、补丁打不上、错例红、错断言、挑战缺失或非零、编译失败。",
+          "when": "逐项核退出码和本轮 outcomes.json，比较选中与实跑 ID 集合",
+          "then": "上述都红，仅抓住全部有效候选才绿，未编译不得充数。 拒绝未运行、假输出和跨提交复用。"
+        }
+      ],
+      "red_cmd": "python3 -I tools/tests/test_checks.py",
+      "green_cmd": "python3 -I tools/tests/test_checks.py",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X56",
+      "title": "批门复用 manual 的 batch 和 gate.py，发版再核两条",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/06-workflow.md#06-7",
+        "docs/proposals/p15/04-testing.md#04-5",
+        "docs/proposals/p15/04-testing.md#04-4",
+        "docs/proposals/p15/05-docs-change.md#05-8",
+        "docs/proposals/p15/05-docs-change.md#05-7-2"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X45"
+      ],
+      "cases": [
+        {
+          "name": "release_needs_a_gate_on_this_commit",
+          "given": "给一个提交打 `v0.2.0`。五份：①`main` 的 `ci.yml` 在这个提交上是红的 ②绿的，可从 `docs/gates/1.md` 里写的候选提交到这里，动过 `crates/agent-runner/src/run.rs` ③没有 `docs/gates/1.md` ④有，没有一份 `docs/gates/1-review-<第几次>.md`，或者最坏的那份写着 `fix-first` ⑤都对，候选提交在分支上，压成一个提交合进来的，以后只多了报告、旧样本和说明；另留着两份 `fix-first`：前一个候选的，里面的提交号是那个旧候选；同一个候选、上一轮口令的。再给 `v0.2.1` 两份：打在 `main` 上；打在 `release/0.2` 上，比 `v0.2.0` 只多一个修复，`ci.yml` 在它上面跑绿了。再给 `v0.4.0` 两份，别的样样都对：候选提交上没有 `gate/real-clock`；有，是本道会话那个 App 写的成功。最后给 `v0.4.1` 两份，都打在 `release/0.4` 上、`ci.yml` 跑绿了，发布页上没有 `v0.4.0`：打标签的这个提交上没有 `gate/real-clock`；有",
+          "when": "跑 `release.yml` 的 `check-version`",
+          "then": "①停下，和现在一样；②写 `changed after the gate: crates/agent-runner/src/run.rs`；③写 `no docs/gates/1.md`；④写 `no acceptance for this commit`；⑤照常：只在这个候选、同一轮的结论里取最坏，旧候选、上一轮留档的不算（第几轮照 issue 认；这个作业原来两样只读权限以外，另写 `issues: read`、`statuses: read`，后一样读 `gate/real-clock`）；比的是进包的文件的名字和内容（`gate.py digest <提交>`），不问候选提交是不是它的祖先。`v0.2.1` 前一份停下，写 `0.2.1 must come from release/0.2: main already has half of the next version`，后一份照常。`v0.4.0`、`v0.4.1` 都是前一份停下，写 `no two real days on this build yet`，后一份照常：上一版发出去了的补丁版、别的版本不查这一条"
+        },
+        {
+          "name": "one_system_missing_is_named",
+          "given": "`target/gate/1/` 三种：没有 macOS 那份；场景 `AT10` 在 Linux 上是 skipped；Windows 那份写的是另一个提交。再加两种：Windows 那份在、提交也对，里面一条都没有；三份都齐都绿，可最近一次每晚那遍是红的，以后还没有全绿过",
+          "when": "各跑一遍 `tools/gate.py --stage 1`",
+          "then": "都是退出码 1，依次写 `macos: no result`、`AT10: skipped on linux`、`windows: result is for another commit`。再加的两种也是退出码 1，写 `windows: 0 scenes`、`nightly is red since <提交前 7 位>`：哪一步的结果数出来是 0 条，都当没跑；每晚那遍没修好，不过批门（《04》第 3 节）。再用 test_checks.py 查真实 nightly.yml 全作业，沿用 X45 反例。即使打开旧开关，候选分支与未批主干都拿不到假密钥、无付费请求。删受信主干条件、绕过保护环境、把密钥移到作业外均红。后续编辑照查"
+        },
+        {
+          "name": "nine_steps_or_no_tag",
+          "given": "`target/gate/1/` 四种：少了覆盖率那份；性能慢了 24%、没写理由；结论文件里少了“管得太死的”那一节；九步都在也都过，只是真模型没跑。另五份 `docs/gates/1-review-<第几次>.md`：没有；写着 `Result: fix-first`；提交是别的；口令对不上；同一个提交、同一轮有两份结论，一份 `pass`、一份 `fix-first`",
+          "when": "各跑一遍 `tools/gate.py --stage 1`",
+          "then": "前三种退出码 1，一处一行，写成 `step <第几步>: <那份结果里的原话>`（例如 `step 5: coverage: no result`），`Cargo.toml` 的版本号没动；第四种退出码 0，`docs/gates/1.md` 写着每一步来自哪次运行，真模型那行是 `real models: not run`。五份结论都退出码 1，依次写 `no acceptance for batch 1`、`acceptance says fix-first`、`acceptance is for another commit`、`token does not match the issue`、`two verdicts for one commit: the worst counts`。通读的几份意见从结论文件里读，不从 `target/gate/` 读：写它们的是验收的会话，它只交得出 `docs/`。追加独立样本。第 7 步缺当批到期的 UX 行或观测对照，第 9 步缺 `judge --all --stage 1` 判卷产物、`regression` 低于线却只交 `finish-1`、错候选、缺行或删失败改成 `not run`，逐份退出 1。未授权且列名披露的普通题可过，只记未跑。用假产物和受信清单，不依赖未来脚本。用《04》5.1 的 J01 至 J16 固定清单逐门测。漏 CA07、多交 CA01 补数、J14 漏满载、同提交换包、J16 无授权却报实跑分别拒绝。只把无授权且已披露的 J16 记作缺测，不能替代必测项 JT03 按提交、包、判据版本和步骤列已到期与待交，错一项就红。"
+        },
+        {
+          "name": "a_result_edited_by_hand_is_named",
+          "given": "三份 `target/gate/2A/`，产物编号都写着 11：原样的；`daily.json` 改过一个字；编号指的是别的提交那一次。GitHub 的接口用假的",
+          "when": "跑 `tools/gate.py --stage 2A`",
+          "then": "第一份过；后两份退出码 1，写 `daily.json does not match artifact 11`、`artifact 11 ran on another commit`"
+        }
+      ],
+      "red_cmd": "python3 -I tools/tests/test_checks.py",
+      "green_cmd": "python3 -I tools/tests/test_checks.py",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X49",
+      "title": "外环：job 级检查先登记、先红；该绿的不绿就挡；两块接没接上看记录",
+      "phase": 1,
+      "tier": "strong",
+      "size": "L",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/06-workflow.md#06-4-1",
+        "docs/proposals/p15/04-testing.md#04-0",
+        "docs/proposals/p15/05-docs-change.md#05-2",
+        "docs/proposals/p15/design/00-contract.md#00-16"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X45",
+        "P1-X55"
+      ],
+      "cases": [
+        {
+          "name": "due_check_still_red_blocks",
+          "given": "`a` 的 `by` 是 `P15-L07 P15-L08`，`P15-L07` 已合并，手上是 `task/P15-L08`；Nextest 结果里 `a` 失败 另在先后两次合入的主干甲、甲乙中，甲带一个提供者，乙补最后一个。另造已绿回退、登记缺失及晚交正文。",
+          "when": "`python3 -I tools/outer.py gate` 对两棵树分别重算到期、系统和执行通道，交换两份日志。",
+          "then": "退出码 1：`P15-L08 was to turn \"a\" green; it is still red` 逐树按已合与该树提供者并集重算。尚未到期按旧规，甲乙齐时缺本树本平台结果必拦。已绿不可回退。换树、漏登记均拒绝。晚交按正文和适用条件，不能把夜间、手验、真实模型算入 PR 绿数。"
+        },
+        {
+          "name": "check_not_due_yet_may_be_red",
+          "given": "同一份登记，手上是 `task/P15-L03`，`a` 失败",
+          "when": "`python3 -I tools/outer.py gate`",
+          "then": "退出码 0；小结里有 `books-1  3 of 9 green; \"a\" waits for P15-L07, P15-L08`"
+        },
+        {
+          "name": "green_check_may_not_go_back",
+          "given": "`a` 等的两张早已合并；手上是别的块的卡，`a` 失败",
+          "when": "`python3 -I tools/outer.py gate`",
+          "then": "退出码 1，点名 `a`、它属于哪一块"
+        },
+        {
+          "name": "early_green_is_pointed_out",
+          "given": "`a` 等的卡还没合，`a` 却过了",
+          "when": "`python3 -I tools/outer.py gate`",
+          "then": "退出码 0；小结单列一行 `green before its cards: \"a\" (waits for P15-L08). Is the check too loose?`"
+        },
+        {
+          "name": "registered_check_must_exist",
+          "given": "`a` 该绿了，结果里没有叫 `a` 的测试；另一条被 `#[ignore]` 跳过；第三条过了，可输出里有一行 `skipped: no docker here`",
+          "when": "`python3 -I tools/outer.py gate`",
+          "then": "退出码 1：`no test named \"a\"`；跳过的、印了跳过的都算没过，各点名"
+        },
+        {
+          "name": "gate_counts_only_what_was_compiled",
+          "given": "手上是 `P15-L13`，`a` 是红的。检出的是合并提交，它的第一个父提交 M0 里没有 `P15-R08`，远端的 `main` 这时已经有了。另一份检出只有一个提交的历史",
+          "when": "`outer.py gate`",
+          "then": "第一份退出码 0，写 `\"a\" waits for P15-R08`：哪几张算合了，看这遍真的编进去的；两张碰到一起，由合后 main 三系统 CI在拼好的那棵树上再算一遍。第二份退出码 1，写 `git history is cut off; set fetch-depth: 0`，不许答“一条都没到期”"
+        },
+        {
+          "name": "mine_answers_for_one_card",
+          "given": "普通卡 `P15-L08` 该让 `a`、`b` 翻绿，同头 CI结果里 `b` 还红；外环卡 `P15-X33` 写了三条，一条的正文还没写，两条红在 `by` 里没合的卡的 `not built yet` 上；把那条正文补上再来。`P15-L08` 另有三份：没有结果文件；结果是上一个提交的；结果里没有 `b` 这一行。另取 X26 四题的 late 正文，#477 至 #479 分别红在未合的提供者，#480 实绿。再补全提供者，逐题逐系统漏一条、跳过或失败，另给全绿对照 1-half 另取 X26 未合、只 #480 绿、旧代、错树、跳过、失败、缺欠证、重启与乱序重复 100 次的样本。",
+          "when": "`outer.py mine P15-L08`；`outer.py mine P15-X33` 两次；那三份各一次。另跑 `outer.py mine P15-X26` 及各系统 `outer.py gate --on`",
+          "then": "第一次退出码 1，点名 `b`；第二次退出码 1，点名正文没写的那条；第三次退出码 0，两行写着各在等哪张卡。那三份都退出码 1，依次写 `no results yet: run <命令>`、`these results are for <提交前 7 位>`、`\"b\" did not run`：没跑过不许答“都绿了”。X26 正文齐时 mine 可退 0，前三题各列缺的 by，不能据此触发 1-half。到期后该系统缺跑、跳过或失败均退 1，实跑全绿退 0。逐题保留提交、树、代次、运行号、系统和原始结果供 owner 和 Claude 回读 1-half 仅四题同树同代各自 by 及欠证齐后由 owner 请 Claude 看一次。未合 P15-X26 is not merged yet，已看 already looked，非批一 only batch 1 has a halfway look。"
+        },
+        {
+          "name": "each_system_judges_its_own_checks",
+          "given": "`a` 写着 `\"on\": [\"macos\"]`，`b` 写着 `[\"linux\", \"macos\"]`，`c` 写着 `[\"nightly\"]`，`d`、`e` 没写，`d` 在 `os_container_x33.rs` 里；写 `a` 到 `d` 正文的卡 `os` 是三个系统，写 `e` 的只有 `linux`。手上这张该让五条都翻绿，它自己的 `os` 只写了 `linux`；另一张只该让 `d` 翻绿。Linux 的结果里 `a` 打印了 `skipped` 也算过了，`b`、`d`、`e` 过了；macOS 的结果里 `a` 失败，`b`、`d` 过了；Windows 的结果里 `d` 失败。再给同一外环用例首次注册与末个提供者合入两棵树，独立提交 Linux 绿冒充 macOS、过期镜像和漏片。",
+          "when": "`python3 -I tools/outer.py gate --on linux`；换成 `macos`、`windows`；`outer.py filter --on macos`、`--on windows`；`plan.py card` 看这两张卡；读 `ci.yml`、`nightly.yml` 的步骤",
+          "then": "第一次退出码 0：`b`、`d`、`e` 是绿的，`a` 写着 `judged on macos`、`c` 写着 `judged nightly`，都没有算成绿；第二次退出码 1，点名 `a`；第三次退出码 1，点名 `d`：没写 `on` 的不是只算 Linux；`filter` 前一次正好印出挑 `a`、`b`、`d` 的 `-E` 式子，后一次正好是 `d`：文件名是 `os_container` 开头的也不滤掉；`plan.py card` 印的 `os`，头一张是三个系统，另一张是 `linux`、`windows`（macOS 那遍合后 main 三系统 CI判）；`gate.py` 照它起作业，只跑这几条，不用贴标签；`linux`、`macos`、`windows` 三个作业各有一步带自己名字的 `outer.py gate --on`，每晚那份多一步 `--on nightly`；三个系统的全套里，没轮到的外环检查都在单独那一遍里跑，红着不挡。首次必须逐例见应红原因，到期在实际合入树按指定系统核齐真实用例。三种错证均拒绝，卡内绿不能代替外环。"
+        },
+        {
+          "name": "block_status_is_written_on_main",
+          "given": "假的 `gh`；`main` 上跑完，`books-1` 九条该绿、绿了七条，`graph-1` 全绿；`permit-1` 四条，三条绿，一条还在等别的块的 `P15-B34`；`packs-3` 登记里一条外环都没有，要核的是 `P15-X45` 名下 `P15-T37` 的六条 `test_bridge_`（`published unpublished resume_once callback receipt cost`，名单照 `check_how.py` 的 `bridge_jobs()`）：一份都没有结果，一份只有五条绿，一份六条全绿",
+          "when": "`outer.py report`",
+          "then": "前三块各写一个提交状态：`block/books-1` 是 `pending`、`7 of 9`；`block/graph-1` 是 `success`、`5 of 5`；`block/permit-1` 是 `success`、`3 of 3, 1 waits for P15-B34`。`block/packs-3` 三份依次是 `pending`、`0 of 6`，`pending`、`5 of 6`，`success`、`6 of 6`，没绿的逐条点名；哪一份都不许写 `0 of 0`"
+        },
+        {
+          "name": "real_model_checks_never_hold_a_pr",
+          "given": "`find_bank` 的级别是 `eval`，`by` 是 `P15-K06 P15-K07`；写它的 `P15-D06` 要等 `P15-K07`，它也是 `P15-D06` 自己的一条用例；没有叫这个名字的测试函数",
+          "when": "`P15-K07` 没合时 `plan.py next --from-git`；手上是 `P15-K07` 时 `outer.py gate`；手上是 `P15-D06` 时 `gate.py`；都合了 `outer.py report`",
+          "then": "`next` 照常列 `P15-K07`，不写在等 `P15-D06`；`gate` 退出码 0，单列一行 `judged at the batch gate: find_bank (real model)`；`gate.py` 照样不因为结果里没有它就红，印同一行；`report` 的几条绿几条里没有它。批门 `gate.py --stage` 逐条查它有结果，或者写着 `not run`"
+        },
+        {
+          "name": "waiting_on_an_unmerged_card_is_not_due",
+          "given": "批 1，手上是 `task/P15-L08`；五条的 `by` 都合了（算上手上这张），都红着，看各自的记录：①有 `stub P15-R12`，这张没合 ②`stub P15-R05`，这张早就合了 ③没有 `stub` ④`stub P15-M20`，它在批 2B ⑤`stub P15-X33`，是它自己的外环卡，没合",
+          "when": "`outer.py gate`；这张卡的 PR 在 `blocks.json` 里给①的 `by` 加上 `P15-R12` 再来一次；`outer.py scan`",
+          "then": "第一次①到⑤都挡，退出码 1：①写 `a needs P15-R12 too: add it to its \"by\" in this PR`；④写 `P15-M20 is in batch 2B`，⑤写 `the body is not written yet`。补上以后①写着在等 `P15-R12`，不挡：以后由后合的那张让它翻绿。`check_paths.py` 只在记录里真有 `stub P15-R12` 时放过这一处改动，而且只许加、不许减；凭空加一张卡退出码 1。`scan` 点名 `P15-R05 is merged but its stub is still there`，带文件和行号"
+        },
+        {
+          "name": "the_card_that_turns_it_green_waits_for_the_body",
+          "given": "骨架已合并：`a` 的名字登记了，测试的正文还是 `not built yet: P15-X33`；外环卡 `P15-X33` 没合。`a` 的 `by` 是 `P15-L07 P15-L08`，`P15-L08` 排在后面。另有 `d`，批 3 的，名字还没登记，`by` 全是批 1 的 `P15-D26 P15-R37`",
+          "when": "`plan.py next --from-git`；`P15-L07` 合并以后再跑一次；`P15-X33` 也合并以后再跑一次",
+          "then": "第一次同时列出 `P15-X33`、`P15-L07`；第二次 `P15-L08` 写着在等 `P15-X33`；第三次才列 `P15-L08`。`P15-D26`、`P15-R37` 从头到尾不等 `d` 的正文：只等自己这一批的检查，不然批 1 要等批 3，谁都动不了"
+        },
+        {
+          "name": "the_body_in_its_own_by_does_not_wait",
+          "given": "`installed_candidate_is_the_recorded_one` 的正文归 `P15-D40`，`by` 是 `P15-S29 P15-S07 P15-D40`：写正文的就在自己的 `by` 里，还排在最后。`P15-S29`、`P15-S07` 都合了",
+          "when": "`plan.py next --from-git`；手上是 `P15-D40` 时 `outer.py gate`",
+          "then": "`P15-D40` 照常列出来，不写在等自己；它的 PR 上这条到期了，正文和实现在同一个 PR 里：红就挡，绿了要有机器弄坏过一次的记录。照字面读“最后那张要等正文合进来”，它就永远派不出去，候选包也编不出来"
+        },
+        {
+          "name": "blocks_may_not_wait_on_each_other",
+          "given": "①三张卡绕成一圈：`P15-R05` 等 `P15-L07`，它等 `P15-V01`，它又等 `P15-R05` ②一张卡写在两块里 ③一张卡哪块都没有，也不在 `no_block` 里 ④批 1 里，第一层的一块要第三层的 ⑤批 2B 里第二层的一块，要批 2A 里第三层已经做完的 ⑥骨架卡 `P15-G05` 写在 `no_block` 里，另有一期的卡 `P1-K05` ⑦一条检查的 `by` 里有 `optional` 的 `P15-C19` ⑧`by` 里有不存在的 `P15-Z99` ⑨一条批 3 的检查，`by` 全是批 1 的 ⑩同一层的三块互相用，卡和卡没有圈",
+          "when": "`plan.py check`",
+          "then": "①到④、⑦到⑨都退出码 1：印出那一圈；点名那张卡和两块；点名没归属的卡；点名那条往上等的；点名可做可不做的那张；点名认不得的卡号，不许当成没有；写 `every \"by\" card is in an earlier batch: move the check, or name the card that finishes it`。⑤⑥⑩退出码 0：隔了批，用的是已经合好的；同一层的块互相用不算错，排期照卡算；骨架、场景、题集这些卡本来就不归块，一期的卡不查"
+        },
+        {
+          "name": "outer_checks_must_be_red_when_registered",
+          "given": "外环卡 `P15-X32` 写了五条，拿没改过的源码跑：①失败的文字是 `not built yet: P15-L03`，它的 `by` 里有这张 ②断言没过 ③`not built yet: P15-A01`，`by` 里没有这张 ④`not built yet: P15-X32` ⑤过了，`by` 里还有没合的卡 ⑥过了，`by` 全合了",
+          "when": "`red_check.py`；另一份只有①②③；⑥再跑 `outer.py gate`、`check_tdd.py --proof`",
+          "then": "只有①②③的算红，③另打一行 `add P15-A01 to \"by\"`；六条那份写 `failure`，点名两条：④ `the body is not written yet`，⑤ 太松了，还没做就过。⑥不算错：写它的时候做它的卡都合了，先红红不出来，所以 `gate` 要它就在这个 PR 里是绿的，`tdd/check` 里还要有弄坏一次、它红了的那一遍；少一样都合不了。JT02 另取批末伴随试验与已到期原外环同名的坏样本。只能由登记的原测试本身翻绿，补充结果不能顶替、抵消或改动到期集合。登记时核附表，交付时从编译清单及 Python 发现结果核每个 selector。mine 跑本卡离线断言与坏轨迹。J14 分三个入口，X43 原 25 条全绿时删 J11 或用 J09 顶替，交付与 2B 门都拒绝。PG01–PG06 独立子组。按 progressive_manifest 独立发现新增测试，离线原判据和坏样本均有原始记录，未齐不判实跑。反例单独运行，注释同名、借原题红或实物未齐标绿 必须失败。"
+        },
+        {
+          "name": "card_text_lists_what_it_turns_green",
+          "given": "`P15-L08` 出现在两条的 `by` 里，其中一条还等别的卡",
+          "when": "`plan.py card P15-L08`",
+          "then": "末尾有 `turns_green`：两条都列，后一条写着还等谁"
+        },
+        {
+          "name": "later_batch_does_not_wait_for_a_file",
+          "given": "批 1 的甲、批 2A 的乙都改 `crates/a/x.rs`，谁都没写 `after`；0.2.0 的门没过",
+          "when": "`plan.py check`；甲没合并时 `plan.py next --from-git`",
+          "then": "退出码 0。乙等 P15-X06 批门，未过门不预写，不额外等甲。"
+        },
+        {
+          "name": "next_version_waits_for_the_last_gate",
+          "given": "前置均合，只缺 X06 批门；依次造未合、已合但该主干仍红、验收结论错候选、完整通过、再合 G05 五份。",
+          "when": "运行 `plan.py next --from-git`，复核主干证据。",
+          "then": "前三份不列 G05，不预写。第四份可领 G05，第五份依原条件可领 G06，不另等 2A 末门。"
+        },
+        {
+          "name": "next_requires_merged_parents",
+          "given": "已合主干可做甲、乙，甲压着更多后继。丙只差一张已绿但未合的卡。",
+          "when": "执行 plan.py next --from-git，交换输入顺序复测。",
+          "then": "两次都先甲后乙，丙不在名单。"
+        },
+        {
+          "name": "own_tests_do_not_count_as_a_crossing",
+          "given": "`runner/db` 调 `budget::close`，两边的卡都合了。`OA_SEAM_LOG` 里 `budget::close` 真的走过 30 次，调用方全是它自己包里的 `budget_close.rs`",
+          "when": "`outer.py gate`；再加一条接缝测试的记录，调用方是 `crates/agent-runner/src/db/`",
+          "then": "第一次退出码 1：`no green outer test crosses runner/db -> budget::close with both sides real`；第二次退出码 0"
+        },
+        {
+          "name": "one_fake_voids_the_crossing",
+          "given": "接缝测试 a 走过三处都是真的，另有一行 `fn wait::arrive fake`；b 只把模型、外面的世界、时钟换成假的，另有两行 `fn os_service::read_dir fake`、`fn guard::lookup fake`",
+          "when": "`outer.py gate`",
+          "then": "a 的三处都不算，点名被换掉的是 `wait::arrive`；b 的照算"
+        },
+        {
+          "name": "a_cut_that_never_happened_is_red",
+          "given": "外环检查 `a` 绿了，它的记录里有 `want db.commit.after@run/wait_closed:1`，没有对应的 `cut` 那行；另一份两行都有",
+          "when": "`outer.py gate`",
+          "then": "第一份退出码 1：`the cut in \"a\" was never reached`；第二份退出码 0"
+        },
+        {
+          "name": "a_call_nobody_crossed_holds_the_gate",
+          "given": "①`verify/frame.rs` 新加一句 `approve::later(`，没有一条外环检查走过，手上是这块最后一张 ②同样，手上是批 1 的门 `P15-X06` ③`budget::raises` 标了 `mark!`，`crates/*/src` 里没有一处调它，只有测试在调；手上是一张普通卡、是批 1 的门 `P15-X06`、是 1.5 最后一张没合的卡，各一次 ④三个标了的：`budget::reconcile` 只写在 `parts.rs` 的表里；`plan_of` 只有自己那个文件在调；`EnvProbe::refresh` 是方法，调的地方写成 `envs.refresh(`；手上是 1.5 最后一张 ⑤`save::take` 标了，没有一处 `save::take(`，源码里到处是 `child.stdout.take()`；手上是 1.5 最后一张 ⑥`budget::raises` 只出现在一行注释、一句提示文字和 `#[cfg(test)]` 里；手上是 1.5 最后一张",
+          "when": "各跑一次 `outer.py scan`、`outer.py gate`",
+          "then": "①退出码 0，小结里有 `not crossed yet: verify/frame -> approve::later` ②退出码 1，同一句 ③第一次退出码 0，不提它；第二次退出码 0，小结里有 `nobody calls yet: budget::raises`；第三次退出码 1：`nobody calls budget::raises` ④退出码 0：三个都算有人调 ⑤退出码 1：`nobody calls save::take` ⑥退出码 1：`nobody calls budget::raises`，提到它不等于调它"
+        },
+        {
+          "name": "stubs_are_written_one_way",
+          "given": "六份源码：都对的，写好的函数里另有一处正当的 `panic!`；一个空函数写成 `todo!()`；一个写 `stub!(\"P15-Z99\")`，没有这张卡；一个卡号是真的，可那张的 `owns`、`edits` 里没有这个文件；一个点名的那张卡已经合了；一个空壳脚本，跑起来退出码是 0",
+          "when": "各跑 `outer.py scan`",
+          "then": "第一份退出码 0，多印一行 `ok stubs_say_not_yet`：各张骨架卡的那条就认这一行；后五份退出码 1，各点名文件、行号和错在哪一样。`panic!` 只在空函数里算错"
+        },
+        {
+          "name": "sql_on_somebody_elses_table_is_red",
+          "given": "登记里 `asks` 这张表归 `ledger`：①`runner/db` 里写了 `UPDATE asks SET` ②只写了 `SELECT … FROM asks` ③账本自己写 `UPDATE asks` ④`crates/agent-runner/src/task/scrub.rs` 里写 `UPDATE asks SET` ⑤同一句写在 `crates/agent-runner/src/task/create.rs`",
+          "when": "`outer.py scan`",
+          "then": "①退出码 1：`asks belongs to ledger; call its function`，带文件和行号；②③退出码 0；④退出码 0：约定 6.1 点名的两处例外之一（另一处是 `crates/agent-runner/src/ops/chats.rs`）；⑤退出码 1，同一句话"
+        },
+        {
+          "name": "skeleton_requires_one_complete_pr",
+          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。",
+          "when": "核主干、`outer.py` 和完整用例。",
+          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。"
+        },
+        {
+          "name": "moving_code_inside_a_module_asks_nothing",
+          "given": "把 `runner/db` 里一个函数挪进新文件、改了文件名；登记没动",
+          "when": "`outer.py scan`，再 `outer.py gate`",
+          "then": "两次退出码 0，没有要改登记的话"
+        },
+        {
+          "name": "names_that_come_with_their_bodies",
+          "given": "登记里 `a` 写着 `\"card\": \"P15-X33\", \"late\": true`：骨架不放它的空函数，名字和正文由 `P15-X33` 一起交。三份：`P15-X33` 没合、源码里没有叫 `a` 的测试；合了、还是没有；合了、有，`by` 里还差一张。另一份：登记里 `a` 的“得”和 `P15-X33` 同名用例差一个数",
+          "when": "`outer.py gate`；`outer.py scan`",
+          "then": "第一份退出码 0，写 `\"a\" comes with P15-X33`；第二份退出码 1，写 `P15-X33 is merged but there is no test named \"a\"`；第三份照平常的规矩等。差一个数的那份 `plan.py check --scope` 退出码 1、点名 `a`：给、当、得要和卡里同名用例一字不差，卡里只许在“给”前面多一段用〔〕括起来的在哪跑。少登记不行：`P15-X33` 的用例里有一条登记表里没有，`plan.py check --scope` 退出码 1、点名"
+        },
+        {
+          "name": "missing_by_is_added_by_somebody_else",
+          "given": "`P15-L08` 的 `task/P15-L08` 分支里有两个提交：写手的，和写外环那一档的一个只动 `docs/tasks/blocks.json`、给 `a` 的 `by` 加上 `P15-R12` 的提交（正文第一行 `Role: outer`）。另两份：写手自己那个提交顺手加了；加的那张没有空函数的记录",
+          "when": "`check_paths.py --task P15-L08`",
+          "then": "第一份退出码 0；第二份退出码 1，写 `the registry is changed by the outer author, not the writer`；第三份退出码 1，写 `no stub P15-R12 in this run`"
+        },
+        {
+          "name": "red_requires_assertion",
+          "given": "有效断言失败与编译失败、忽略、未收集、空结果、错提交各一份。",
+          "when": "用 outer.py 内部函数逐条核对测试名、阶段、提交与失败类型。",
+          "then": "仅匹配本次测试的真实断言算红。其他逐项点名阻断。"
+        }
+      ],
+      "red_cmd": "python3 -I tools/tests/test_outer.py",
+      "green_cmd": "python3 -I tools/tests/test_outer.py && python3 -I tools/tests/test_checks.py && bash tools/selftest.sh",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
+    },
+    {
+      "id": "P1-X48",
+      "title": "手册、审查规则和阶段验收切换到新卡",
+      "phase": 1,
+      "tier": "strong",
+      "size": "M",
+      "owns": [],
+      "tests": [],
+      "read": [
+        "docs/proposals/p15/06-workflow.md#06-4",
+        "docs/proposals/p15/06-workflow.md#06-5",
+        "docs/proposals/p15/06-workflow.md#06-7",
+        "docs/proposals/p15/05-docs-change.md#05-7-2"
+      ],
+      "needs_real": [],
+      "after": [
+        "P1-X44"
+      ],
+      "cases": [
+        {
+          "name": "rules_live_in_one_place",
+          "given": "新旧卡各一张，手册漏链或照抄旧规",
+          "when": "沿 AGENTS 和手册找正文",
+          "then": "都只指到短版《06》且认完整编号；错链、旧版或双来源失败。"
+        },
+        {
+          "name": "review_rules_know_the_new_cards",
+          "given": "第 7、8 条与只改 edits 的样本及越界样本",
+          "when": "逐条读 Cubic 实际规则",
+          "then": "第 7 条允许 owns、tests、edits；第 8 条含 edits 的测试只增不改；两类错误都应被拒，合法新卡不误报。"
+        },
+        {
+          "name": "review_bot_skips_nothing",
+          "given": "卡、登记和测试文件，另给含忽略清单的一份",
+          "when": "比对审查范围",
+          "then": "不得通过排除路径绕开。"
+        },
+        {
+          "name": "constraints_keep_positive_control",
+          "given": "新增限制，分别有无合法对照",
+          "when": "核 Cubic 新规则和样例",
+          "then": "仅缺不许误伤用例者被拒。"
+        },
+        {
+          "name": "flow_is_pure",
+          "given": "agent-flow 分别读时间、磁盘和注入值",
+          "when": "核另一条新增规则",
+          "then": "前两者拒绝，纯输入通过。"
+        },
+        {
+          "name": "freeze_unchanged",
+          "given": "两种合入顺序，ADR 占位符，另有错号、缺片、写入 X48 自身或后续 main 的副本。",
+          "when": "从受信主干第一父链找首个同时含两份后续片的提交，核三片范围和定稿自检。",
+          "then": "仅该提交可填入 ADR 0025，索引同步已定。错号、覆盖已定号、缺片或自检不全均失败。"
+        },
+        {
+          "name": "accept_prompt_only",
+          "given": "阶段提示和缺同头证据、缺 owner、替换候选的副本",
+          "when": "渲染给 Claude 的提示",
+          "then": "只留 accept.md，按《06》7 覆盖批零、各批原门及 docs/gates/ 结论，伪证或少步骤一律不过。"
+        }
+      ],
+      "red_cmd": "bash -c 'rc=0; if python3 -I tools/tests/test_checks.py; then code=0; else code=$?; rc=1; fi; printf \"group 1 exit %s\\n\" \"$code\"; if bash tools/selftest.sh; then code=0; else code=$?; rc=1; fi; printf \"group 2 exit %s\\n\" \"$code\"; exit \"$rc\"'",
+      "green_cmd": "python3 -I tools/tests/test_checks.py && bash tools/selftest.sh && python3 -I tools/plan.py check",
+      "reqs": [],
+      "trunk": true,
+      "notes": "按 docs/proposals/p15/06-workflow.md 执行，本卡投影用于一期工具，完整范围见 batch0-cards.json。"
     }
   ]
 }

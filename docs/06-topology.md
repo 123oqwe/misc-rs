@@ -57,14 +57,14 @@
 ## 3 主干（必须串行）{#trunk}
 
 1. Phase 0 的六个 PR：`P0-G01` → `P0-G02` → `P0-G03` → `P0-G04` → `P0-G05` → `P0-G06`，前一个合并了才开下一个（`docs/05-runbook.md` 8.1）。它们合并完就是 Phase 1 的骨架；Phase 1 的每张卡都依赖这六张。
-2. 各 phase 的骨架卡：`P2-G01` 排在 Phase 1 全部卡之后、Phase 2 全部卡之前；`P3-G01`（P3-0）排在门 G2 之后、Phase 3 全部步骤之前。骨架卡由强模型做，不走 `tools/lane.sh`。
-3. 主干卡（`trunk: true`，强模型直接开 PR，`lane.sh` 第 2 步拒做）：`P1-K13`、`P1-K14`、`P1-S29`、`P1-X13`、`P2-R01`、`P2-S03`、`P2-S07`、`P2-C01`、`P2-C03`、`P2-X04`、`P2-C02`。
+2. 各 phase 的骨架卡：`P3-G01`（P3-0）排在 Phase 3 全部步骤之前；旧二期的 `P2-G01` 已随旧卡摘下，见第 5 条。骨架卡由强模型做，不走 `tools/lane.sh`。
+3. 主干卡（`trunk: true`，强模型直接开 PR，`lane.sh` 第 2 步拒做）：以任务卡里的 `trunk` 为准，例如 `P1-K13`、`P1-K14`、`P1-S29`、`P1-X13`。
 4. Phase 1 里由 `needs_real` 串起来、只能一张接一张的链（每一环都要前一环的真实现）：
    - 内核主干：`P1-K01`（evolve、status）→ `P1-K02`（K1、K3、K4 和 T1、T12、T13）→ 八张规则卡 `P1-K03` 到 `P1-K10`（同一波，互相并行）→ `P1-K13`、`P1-K14`。
    - 执行器到驱动：`P1-K12`（截断）→ `P1-R06`（Exec 和内容入口）→ `P1-R07`（Prepare）→ `P1-R09`（驱动循环，另要全部内核规则、`P1-R03`、`P1-R04`、`P1-R05`）。
    - 七个调用到命令行：`P1-R09` → `P1-R10`（`Runtime`）→ `P1-R11`（几个 `Live*Link`、系统时钟、编号、密钥）→ `P1-C10`（`feed.rs`）→ `P1-C11`（`oneshot.rs`）→ `P1-C06`（`run.rs` 接线）→ `P1-C07`（交互模式）。
    - 端到端和门：验收 `P1-X04` 到 `P1-X10`（同一波，接在 `P1-C06` 后面，不等交互模式 `P1-C07`）→ `P1-X13`（门 G1，发 `v0.1.0`）。
-5. Phase 2：`P2-G01` → `P2-S04` → `P2-S08` → `P2-S09` → `P2-C01` → `P2-C03` → `P2-X04`（门 G2）→ `P2-C02`（发 `v0.2.0`）。
+5. Phase 2：旧卡已摘下，留在 `docs/tasks/_p2-2026-12.json` 供查，不再排期。通用的部分进 1.5，先后看 `docs/proposals/p15/06-workflow.md` 第 2 节和各卡的 `after`。
 6. Phase 3：没有任务卡，必须串行的链见第 4.5 节的步骤表和 `docs/tasks/phase3-steps.md` 的“必须串行的链”。
 
 ## 4 波次、关键路径、冲突检查 {#waves}
@@ -78,8 +78,8 @@
 | phase | 卡数 | cheap | strong | 波次数 | 最宽一波 | 关键路径卡数 | 关键路径工作量 |
 |---|---|---|---|---|---|---|---|
 | 0 | 6 | 0 | 6 | 6 | 1 | 6 | 18 |
-| 1 | 147 | 65 | 82 | 11 | 57 | 11 | 28 |
-| 2 | 17 | 7 | 10 | 8 | 7 | 8 | 18 |
+| 1 | 156 | 65 | 91 | 11 | 58 | 11 | 28 |
+| 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 <!-- generated:end summary -->
 
@@ -88,12 +88,11 @@
 | phase | 卡数 | strong | cheap | strong 占比 |
 |---|---|---|---|---|
 | 0 | 6 | 6 | 0 | 100.0% |
-| 1 | 147 | 82 | 65 | 55.8% |
-| 2 | 17 | 10 | 7 | 58.8% |
-| 合计 | 170 | 98 | 72 | 57.6% |
+| 1 | 156 | 91 | 65 | 58.3% |
+| 合计 | 162 | 97 | 65 | 59.9% |
 
-- Phase 0 全是骨架卡，Phase 2 的骨架、主干、集成卡多，所以占比高。Phase 1 的 82 张 strong 里，集成和门（`P1-X01` 到 `P1-X24` 里除 `P1-X17`、`P1-X18` 外的 22 张）占 22 张，其余 60 张。
-- `docs/02-architecture.md` 第 16 节说 strong 的卡数以第 4.0 节为准（那里写的 Phase 1 是 29/85，是骨架期的数；加上第 1 到 3 波的 41 张卡以后看上面的表），Phase 2 是 10/17。
+- Phase 0 全是骨架卡，所以占比高。Phase 1 的 91 张 strong 里，集成和门（`P1-X01` 到 `P1-X24` 里除 `P1-X17`、`P1-X18` 外的 22 张）占 22 张，1.5 第 0 批的工程卡占 9 张，其余 60 张。
+- `docs/02-architecture.md` 第 16 节说 strong 的卡数以第 4.0 节为准（那里写的 Phase 1 是 29/85，是骨架期的数；加上第 1 到 3 波的 41 张卡以后看上面的表）。旧二期的 10/17 已随旧卡摘下。
 
 要花钱、owner 批准后才做的卡（`notes` 里写了 owner 批准的）：
 
@@ -114,7 +113,7 @@
 | 2 | P0-G02 | Phase 0 第 2 个 PR：内核的全部类型和函数签名、手写的序列化和它的测试、内核的 AGENTS.md、include 内核源码的 spec | strong | L | `crates/agent-kernel/AGENTS.md`、`crates/agent-kernel/src/*.rs`、`crates/agent-kernel/src/decide/*.rs` 等 5 个 | P0-G01 | P0-G03 |
 | 3 | P0-G03 | Phase 0 第 3 个 PR：运行时的六个接口、上下文类型、Send 断言、真实现的 handles、guard、os 和 testkit、两个自测、include 运行时源码的 spec | strong | L | `crates/agent-runtime/src/*.rs`、`crates/agent-runtime/src/effects/*.rs`、`crates/agent-runtime/src/testkit/*.rs` 等 7 个 | P0-G02 | P0-G04 |
 | 4 | P0-G04 | Phase 0 第 4 个 PR：agent-std 和 agent-cli 的全部源码（桩和真实现）、资产文件、假模型服务器和它的自测、部署冒烟测试、include 这两个包的 spec | strong | L | `crates/agent-std/models.toml`、`crates/agent-std/profiles/default.toml`、`crates/agent-std/profiles/readonly.toml` 等 53 个 | P0-G03 | P0-G05 |
-| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 40 个 | P0-G04 | P0-G06 |
+| 5 | P0-G05 | Phase 0 第 5 个 PR：参考模型、向量和 golden、SSE 样板、向量运行器、任务卡和冻结清单、读任务卡的脚本、生成的拓扑文件、CODEOWNERS、include 它们的 spec | strong | L | `model/*`、`crates/agent-kernel/tests/common/mod.rs`、`crates/agent-kernel/tests/vectors_parse.rs` 等 120 个 | P0-G04 | P0-G06 |
 | 6 | P0-G06 | Phase 0 第 6 个 PR：发布和安装（release.yml、两个安装脚本和说明、打包脚本），CI 的部署冒烟从这个 PR 起跑 | strong | L | `.github/workflows/release.yml`、`install/install.sh`、`install/install.ps1` 等 5 个 | P0-G05 | — |
 <!-- generated:end phase0 -->
 
@@ -170,6 +169,7 @@
 | 1 | P1-C04 | 停止信号：StopSignals::new、next（os_signals.rs） | cheap | S | `crates/agent-cli/src/os_signals.rs` | — | P1-C06, P1-C07, P1-C10, P1-C11, P1-C16, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S08 | 说明文件扩展：找 AGENTS.md 拼成提示词一段 | cheap | S | `crates/agent-std/src/ext/instructions.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 1 | P1-S48 | write 工具：整份写、原子、建上级目录（由 Env 做）、目录和只读根的报错 | cheap | S | `crates/agent-std/src/tools/write.rs` | — | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
+| 1 | P1-X42 | 1.5 的规划进仓库：先总文件和第 0 批，二期旧卡摘下来，方向文档改口 | strong | M | — | — | P1-X43, P1-X44, P1-X47 |
 | 1 | P1-X11 | evals/basic 的 20 道小题和 evals/run.sh：对 pi 的成绩表用的题目、检查脚本和跑法 | strong | L | — | — | P1-X12, P1-X13 |
 | 1 | P1-C13 | CLI 的 feed、单次运行、交互模式补 10 个测试 | strong | L | — | — | — |
 | 1 | P1-C14 | CLI 的参数、打印、run、open、doctor 补 7 项测试 | cheap | M | — | — | — |
@@ -215,12 +215,15 @@
 | 2 | P1-C03 | 输出渲染：--json 的一行、给人看的流式输出、批准提示、list 和 sessions 的表（print.rs） | cheap | L | `crates/agent-cli/src/print.rs` | P1-R01 | P1-C06, P1-C07, P1-C10, P1-C11, P1-C12, P1-C15, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X32 |
 | 2 | P1-S15 | MCP 工具：说明和 inspect、代调 tools/call、结果换算和存内容块、取消和超时 | cheap | L | `crates/agent-std/src/ext/mcp/tool.rs` | P1-S13 | P1-C06, P1-C07, P1-C09, P1-R19, P1-S51, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 2 | P1-S09 | skills 扩展：把 skill 清单写进提示词 | cheap | S | `crates/agent-std/src/ext/skills.rs` | P1-R01 | P1-C06, P1-C07, P1-C09, P1-S12, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
+| 2 | P1-X44 | 计划工具认得 1.5：编号、批次、谁能派、整张图天天查 | strong | L | — | P1-X42 | P1-X45, P1-X48, P1-X55 |
 | 2 | P1-X01 | 旧日志：golden/v1 的 11 份日志照旧读得出，折叠出的状态、视图、对外状态和期望一致 | strong | S | — | P1-K01, P1-K11 | P1-X13 |
 | 2 | P1-X12 | nightly.yml：每晚穷举参考模型；仓库变量 NIGHTLY_LIVE 是 true 时再跑 A1 真模型版和对 pi 的成绩表 | strong | M | — | P1-X11 | P1-X13 |
 | 2 | P1-K15 | view() 是平方复杂度，长会话每轮越来越慢 | strong | S | — | P1-K11 | — |
 | 2 | P1-S63 | MCP 的畸形回复不当成功；长消息不重复扫描 | strong | S | — | P1-S13 | — |
 | 2 | P1-X39 | edit 精确找不到时宽松再找一次，只动真正要换的字节 | strong | M | — | P1-S49 | — |
 | 2 | P1-X41 | 参数写 null 当没写，路径认开头的 ~ | strong | S | — | P1-S44, P1-S47, P1-S50 | — |
+| 2 | P1-X43 | 改掉文档里和事实不符的地方；评测的三个毛病 | strong | M | — | P1-X42 | — |
+| 2 | P1-X47 | 测试设施：断电点、换假函数、投递捣乱器、假外部世界、独立核账 | strong | L | — | P1-X42 | — |
 | 3 | P1-K03 | T2、T2b：准备的回报（Prepared、PrepareFailed） | cheap | S | `crates/agent-kernel/src/decide/prepared.rs` | P1-K01, P1-K02 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K13, P1-K14, P1-K16, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-K04 | T3、T4：模型的回报（ModelDone 分配调用编号、ModelFailed 强制压缩或停下） | cheap | M | `crates/agent-kernel/src/decide/model.rs` | P1-K01, P1-K02 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K13, P1-K14, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-K05 | T5 闸门回报和 W 分波：落不合法和拒绝的结果、整批去等批准、或开始一波 | cheap | M | `crates/agent-kernel/src/decide/gated.rs`、`crates/agent-kernel/src/wave.rs` | P1-K01, P1-K02 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-K13, P1-K14, P1-R09, P1-R10, P1-R11, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
@@ -235,11 +238,14 @@
 | 3 | P1-S06 | config::load：按层读文件、叠表、合并 config.toml、全局说明文件、警告 | cheap | L | `crates/agent-std/src/config/loader.rs` | P1-R01, P1-S01, P1-S02, P1-S03, P1-S04, P1-S05 | P1-C05, P1-C06, P1-C07, P1-C09, P1-S60, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-S41 | jsonl 建、追加、读、列：一批一行一次落盘，核对序号，读时跳过半行，没拿锁的追加返回 Locked；拿锁之后的追加在这张卡测 | strong | M | `crates/agent-std/src/store/jsonl_log.rs` | P1-S40, P1-S43 | P1-C06, P1-C07, P1-S42, P1-S52, P1-S54, P1-S61, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 3 | P1-S07 | 权限扩展：evaluate 和钩子 2 | cheap | M | `crates/agent-std/src/ext/permissions.rs` | P1-R01, P1-S03 | P1-C06, P1-C07, P1-C09, P1-S12, P1-S67, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
+| 3 | P1-X45 | 复用原 CI，切换执行机并检查改动行的变异 | strong | L | — | P1-X44 | P1-X49, P1-X56 |
+| 3 | P1-X55 | 改了卡外的、测试没先红的，当场拦下来 | strong | M | — | P1-X44 | P1-X49 |
 | 3 | P1-R17 | 工具的 Unknown 说明和 panic 信息也要脱敏 | strong | S | — | P1-R06 | — |
 | 3 | P1-S51 | MCP 调用：服务不读标准输入时，超时和取消都管不住；被丢掉的调用留在 pending 表里 | strong | S | — | P1-S13, P1-S15 | — |
 | 3 | P1-S59 | exec 等待循环的 4 个竞争、输出背压、多字节字符被切开 | strong | M | — | P1-S46, P1-S50 | — |
 | 3 | P1-S64 | 摘要不是正常结束的不算数 | strong | S | — | P1-S11 | — |
 | 3 | P1-S66 | 命令退出以后的收尾有总上限，采集尾部改用环形缓冲 | strong | S | — | P1-S46 | — |
+| 3 | P1-X48 | 手册、审查规则和阶段验收切换到新卡 | strong | M | — | P1-X44 | — |
 | 4 | P1-R09 | 驱动循环：Core、spawn、收信 → decide → 落盘 → 折叠 → 发布（订阅方、钩子 4）→ 派发 effect → 停稳，落盘失败和 panic 时收尾 | strong | L | `crates/agent-runtime/src/driver.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R10, P1-R11, P1-R12, P1-R13, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 4 | P1-S27 | openai_compat 的 Provider：拼请求、思考参数和 DeepSeek 回放、图片、发、重试、出错信息 | cheap | L | `crates/agent-std/src/provider/openai_compat.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S26, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-S12, P1-S29, P1-S62, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X36, P1-X40 |
 | 4 | P1-S25 | anthropic 的 Provider：拼请求、发、流解析、重试、出错信息、图片和思考块的整形 | cheap | L | `crates/agent-std/src/provider/anthropic.rs` | P1-S20, P1-S21, P1-S22, P1-S23, P1-S24, P1-S28, P1-S30, P1-S31 | P1-C06, P1-C07, P1-C09, P1-R20, P1-S12, P1-S29, P1-S65, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13, P1-X35, P1-X36 |
@@ -253,6 +259,8 @@
 | 4 | P1-S54 | 列会话只读第一行；日志文件名和会话 ID 要一致 | strong | S | — | P1-S40, P1-S41 | — |
 | 4 | P1-S60 | Windows 上的 2 个问题（只读位连带硬链接、长路径的 skill 被跳过） | strong | S | — | P1-S06, P1-S45 | — |
 | 4 | P1-S67 | Windows 长路径在根目录判断和权限规则里一致 | strong | S | — | P1-S07, P1-S44 | — |
+| 4 | P1-X49 | 外环：job 级检查先登记、先红；该绿的不绿就挡；两块接没接上看记录 | strong | L | — | P1-X45, P1-X55 | — |
+| 4 | P1-X56 | 批门复用 manual 的 batch 和 gate.py，发版再核两条 | strong | L | — | P1-X45 | — |
 | 5 | P1-R10 | 运行时：Runtime::new、start、open、list，会话表，RuntimeHandle 背后的 LiveRuntimeLink | cheap | L | `crates/agent-runtime/src/runtime.rs` | P1-K01, P1-K02, P1-K03, P1-K04, P1-K05, P1-K06, P1-K07, P1-K08, P1-K09, P1-K10, P1-K11, P1-K12, P1-R01, P1-R03, P1-R04, P1-R05, P1-R06, P1-R07, P1-R08, P1-R09 | P1-C06, P1-C07, P1-C09, P1-C10, P1-C11, P1-R11, P1-R16, P1-R19, P1-X02, P1-X03, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S12 | register()：把 agent-std 的默认实现登记进名字表 | cheap | S | `crates/agent-std/src/registration.rs` | P1-R01, P1-S07, P1-S08, P1-S09, P1-S11, P1-S25, P1-S27, P1-S47, P1-S48, P1-S49, P1-S50 | P1-C06, P1-C07, P1-C09, P1-S69, P1-X04, P1-X05, P1-X06, P1-X07, P1-X08, P1-X09, P1-X10, P1-X13 |
 | 5 | P1-S29 | 真机对照：两家真实接口各跑几次，确认样板流和未核实的几件事，录下真机的流 | strong | M | — | P1-S25, P1-S27 | P1-X13 |
@@ -298,29 +306,10 @@
 ### 4.3 Phase 2 {#phase2}
 
 <!-- generated:begin phase2 -->
-| 波次 | id | 标题 | tier | size | 只改哪些文件 | 依赖（同 phase） | 合并后放开（同 phase） |
-|---|---|---|---|---|---|---|---|
-| 1 | P2-G01 | Phase 2 骨架：钉依赖、建桩和资产、加 parent 字段和 golden、改冻结的入口文件 | strong | L | `crates/agent-std/prompts/coding.md`、`crates/agent-std/prompts/tools/grep.md`、`crates/agent-std/prompts/tools/find.md` 等 16 个 | — | P2-C01, P2-C02, P2-C03, P2-R01, P2-S01, P2-S02, P2-S03, P2-S04, P2-S05, P2-S06, P2-S07, P2-S08, P2-S09, P2-X01, P2-X02, P2-X04 |
-| 2 | P2-S04 | 角色文件：解析 agents/<名字>.md 的开头和正文，扫目录；角色给会话的第一段话 intro | cheap | M | `crates/agent-std/src/config/roles.rs` | P2-G01 | P2-C03, P2-S07, P2-S08, P2-X04 |
-| 2 | P2-R01 | 运行时：parent 写进第一条事件、重开后带进 HookCtx；工具 emit 的 owner 按来源填；close | strong | M | — | P2-G01 | P2-S09, P2-X02, P2-X04 |
-| 2 | P2-S01 | find、ls 两个工具和共用的目录遍历（认 .gitignore、跳过隐藏项） | cheap | M | `crates/agent-std/src/tools/find.rs`、`crates/agent-std/src/tools/ls.rs` | P2-G01 | P2-C01, P2-S02, P2-X04 |
-| 2 | P2-S05 | 命令：解析 commands/<名字>.md，/名字 参数 的展开纯函数 | cheap | M | `crates/agent-std/src/config/commands.rs` | P2-G01 | P2-C01, P2-C03, P2-S07, P2-X04 |
-| 2 | P2-S06 | 包：解析 pack.toml，按 config.toml 的 packs 和 --pack 算出包的层 | cheap | M | `crates/agent-std/src/config/packs.rs` | P2-G01 | P2-S07, P2-X04 |
-| 2 | P2-S03 | write、edit 的 inspect 改报 Keyed{key = 参数里的 path 原样} | strong | S | — | P2-G01 | P2-X04 |
-| 2 | P2-X01 | golden：带 parent 的子会话日志能读能写、老日志不受影响 | cheap | S | — | P2-G01 | P2-X04 |
-| 3 | P2-S08 | agents 扩展：交出 agent 工具和角色清单；钩子 2 管深度、并发、角色链；钩子 1 续跑提示 | cheap | L | `crates/agent-std/src/ext/agents.rs` | P2-G01, P2-S04 | P2-S09, P2-X04 |
-| 3 | P2-S02 | grep 工具：正则搜内容，带上下文、条数上限，跳过二进制和过大的文件 | cheap | M | `crates/agent-std/src/tools/grep.rs` | P2-G01, P2-S01 | P2-C01, P2-X04 |
-| 3 | P2-S07 | loader 接上角色、命令、包层；ConfigFile 的 packs；可信规矩 | strong | M | — | P2-G01, P2-S04, P2-S05, P2-S06 | P2-C01, P2-X02, P2-X04 |
-| 4 | P2-S09 | agent 工具：开子会话、等它停稳、交回答和用量；取消、续跑 | strong | L | `crates/agent-std/src/tools/agent.rs` | P2-G01, P2-R01, P2-S08 | P2-C01, P2-X02, P2-X04 |
-| 5 | P2-C01 | 命令行（上）：--agent、--request-id、--pack 的解析；新会话的默认清单和角色；system 接 coding；list roles、list commands | strong | L | — | P2-G01, P2-S01, P2-S02, P2-S05, P2-S07, P2-S09 | P2-C03, P2-X02, P2-X04 |
-| 6 | P2-C03 | 命令行（下）：Feed 发草稿（命令展开、--request-id、--agent 的角色块）、接线、已有会话的角色核对 | strong | M | — | P2-C01, P2-G01, P2-S04, P2-S05 | P2-X04 |
-| 6 | P2-X02 | 验收 A8：父会话带着两个子会话被杀，--resume --continue 之后接着做完 | strong | M | — | P2-C01, P2-G01, P2-R01, P2-S07, P2-S09 | P2-X04 |
-| 7 | P2-X04 | 门 G2 收口：去掉骨架期的 lint 例外，过一遍 G2 清单，出 evals/coding 成绩表 | strong | S | — | P2-C01, P2-C03, P2-G01, P2-R01, P2-S01, P2-S02, P2-S03, P2-S04, P2-S05, P2-S06, P2-S07, P2-S08, P2-S09, P2-X01, P2-X02 | P2-C02 |
-| 8 | P2-C02 | Phase 2 的发布：过门 G2 的 PR 把版本改成 0.2.0，合并后打 v0.2.0，经 Phase 0 的发布路径发出去 | strong | S | — | P2-G01, P2-X04 | — |
+（本 phase 没有卡）
 <!-- generated:end phase2 -->
 
-- Phase 2 的卡都标“暂定”：`P2-G01` 建好文件之后按真实签名复核。
-- 生成的表里能看到 `P2-C01` → `P2-C03` → `P2-X04` 这条先后（`P2-C03` 在第 6 波、依赖 `P2-C01`；`P2-X04` 在第 7 波、依赖 `P2-C03`）。
+- 旧二期的卡已摘下，留在 `docs/tasks/_p2-2026-12.json` 供查，不照着做。通用的部分进 1.5。
 
 ### 4.4 Phase 3 {#phase3}
 
@@ -350,7 +339,7 @@ Phase 3 不出任务卡（到 `P3-G01` 时再出）。下面是 `docs/tasks/phas
 <!-- generated:begin critical -->
 - Phase 0：P0-G01 → P0-G02 → P0-G03 → P0-G04 → P0-G05 → P0-G06（6 张，工作量 18）
 - Phase 1：P1-K12 → P1-R06 → P1-R07 → P1-R09 → P1-R10 → P1-R11 → P1-C10 → P1-C11 → P1-C06 → P1-C07 → P1-C15（11 张，工作量 28）
-- Phase 2：P2-G01 → P2-S04 → P2-S08 → P2-S09 → P2-C01 → P2-C03 → P2-X04 → P2-C02（8 张，工作量 18）
+- Phase 2：（没有卡）
 - Phase 3：（没有卡）
 <!-- generated:end critical -->
 
@@ -366,7 +355,7 @@ Phase 3 不出任务卡（到 `P3-G01` 时再出）。下面是 `docs/tasks/phas
 
 - 同一波里的卡互不碰同一个文件：`plan.py check` 报“同波次文件冲突：0 处”（每个文件只在一张卡的 `owns` 里，`tests` 按完整路径全仓库唯一）。所以同一波的卡可以同时各开一个 worktree（`<跑道目录>/<id>`，分支 `task/<id>`）。
 - 最多 8 条跑道（`docs/05-runbook.md` 第 6 节）；一波超过 8 张时，按 `plan.py next` 给的“压着的工作量”从大到小先取。
-- 骨架卡（`P0-G0*`、`P2-G01`）和主干卡由强模型做，不走 `lane.sh`，但和同一波的别的卡一样不碰同一个文件。
+- 骨架卡（`P0-G0*`）和主干卡由强模型做，不走 `lane.sh`，但和同一波的别的卡一样不碰同一个文件。
 - 每一波是哪几张卡：看第 4.1–4.3 节生成的表（“波次”一列），或者跑 `python3 -I tools/plan.py waves`。
 
 ## 5 一张卡从开工到合并 {#flow}
@@ -399,4 +388,4 @@ Phase 3 不出任务卡（到 `P3-G01` 时再出）。下面是 `docs/tasks/phas
 | 引用图 | 启发式扫描（第 1.2 节），Phase 1 起不再更新 | 不用核；以编译器为准 |
 | pi 的开关 | 按两个版本核过：本机 0.85.1（`pi --version`、`pi --help`、安装包里的文档和源码）和上游 1.9.0（tag `v1.9.0` 的文档）；执行机钉 1.9.0；没有真跑过一次 pi 会话 | `docs/05-runbook.md` 第 10 节：执行机装好后用一张内核卡试跑 |
 | `tools/lane.sh` 本身 | 没在真仓库上跑过；做过 `bash -n` 和 shellcheck；第 1、3、5、7、8、9 步的主要分支（乐观合并、main 红时停下等、旧的 Cubic 结果和重跑后的新一次尝试、必过检查缺一项、认别的卡和自己留的 `todo!()`；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；`docs/00-assumptions.md` 6.22、6.28） | 执行机装好后先用一张 S 号的 cheap 卡试跑 |
-| strong 卡的占比 | 41.7%（第 4.0 节）；`docs/02-architecture.md` 第 16 节不另定比例，以第 4.0 节的表为准（Phase 1 是 29/85，Phase 2 是 10/17） | 不用核；哪几类卡是 `strong` 照第 16 节的规矩 |
+| strong 卡的占比 | 59.9%（第 4.0 节）；`docs/02-architecture.md` 第 16 节不另定比例，以第 4.0 节的表为准 | 不用核；哪几类卡是 `strong` 照第 16 节的规矩 |
