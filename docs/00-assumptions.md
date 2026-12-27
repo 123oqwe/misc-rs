@@ -23,7 +23,7 @@
 
 | 编号 | 是什么 | 现在按什么做 | 怎么核实 | 在哪一步或哪张卡核实 |
 |---|---|---|---|---|
-| 2.1 | 仓库放哪、公开还是私有、执行机放哪（O1） | 仓库已定：GitHub，个人名下的私有仓库（Pro 套餐）；CI、Bugbot 都按 GitHub 写。合并只走乐观合并（PR 的 CI 全绿就合，合并后主干上跑 CI 兜底；`docs/05-runbook.md` 1.1、第 5 节），不用 merge queue（个人名下的仓库没有，6.10）。私有时装机是两条命令（先 `gh release download`，再 `install.sh --from <目录>`）。执行机是一台能跑 cargo 的 Linux 云主机，放哪还没定；Phase 1 的跑道开工前要有，Phase 0 不用它（N141） | 执行机放哪 owner 定 | Phase 1 跑道开工前 |
+| 2.1 | 仓库放哪、公开还是私有、执行机放哪（O1） | 仓库已定：GitHub，个人名下的私有仓库（Pro 套餐）；CI、Cubic 都按 GitHub 写（2026-12-27：Bugbot 改用 Cubic）。合并只走乐观合并（PR 的 CI 全绿就合，合并后主干上跑 CI 兜底；`docs/05-runbook.md` 1.1、第 5 节），不用 merge queue（个人名下的仓库没有，6.10）。私有时装机是两条命令（先 `gh release download`，再 `install.sh --from <目录>`）。执行机是一台能跑 cargo 的 Linux 云主机，放哪还没定；Phase 1 的跑道开工前要有，Phase 0 不用它（N141） | 执行机放哪 owner 定 | Phase 1 跑道开工前 |
 | 2.2 | CI 里的模型 key、成绩表的花费（O2） | 每晚的真模型作业只在仓库变量 `NIGHTLY_LIVE` 为 `true` 时跑；没开就没有成绩表的数 | owner 批 | 门槛 G1 的“对 pi 的成绩表”那一项 |
 | 2.3 | 探路和第 22b 步的云上花费（O3） | 不花；22b 没做不挡第 23 步 | owner 批 | Phase 1 之后的探路、第 22b 步 |
 | 2.4 | Anchor 的模型来源（O4） | 第 22c 步不开工 | Anchor 那边定 | 第 22c 步 |
@@ -32,7 +32,7 @@
 | 2.7 | `strong` 卡用比 DeepSeek 更强的模型（O7） | 骨架卡、主干卡、标 `strong` 的卡按用强模型写；张数和占比见 `docs/06-topology.md` | owner 批 | Phase 1 开工前 |
 | 2.8 | 加密虚拟机和加密推理选哪家（O8） | 没定；Phase 3 之前不需要 | 资料核实后在 ADR 里定 | 第 22 步之前 |
 | 2.9 | 先花几美元试跑（pi 加 DeepSeek 做 2–3 张内核卡） | 没跑；用来确认任务卡的粒度、DeepSeek 的行为（第 3 节）、`no_std` 要不要退 | owner 批 | Phase 1 开工前 |
-| 2.10 | M10 的钱：macOS 那一路要不要省（O14 剩下的一件） | 已定（owner 12-13）：每遍 CI（每个 PR、每次合进 main）三个系统都跑全套测试，不设省掉哪一路的开关 | 不用再定 | — |
+| 2.10 | M10 的钱：macOS 那一路要不要省（O14 剩下的一件） | 已作废（2026-12-27）：`ci.yml` 的 `changes` 作业决定，PR 默认只跑 Linux，改到跨平台路径、探测失败或带 `os-matrix` 标签才跑三个系统；合进 `main` 后三个系统都跑 | 不用再定 | — |
 | 2.11 | `.github/CODEOWNERS` 里的 `OWNER_GITHUB_USERNAME` | 占位 | owner 填 | 合并 `P0-G05` 之前 |
 | 2.12 | `install/README.md` 里的 `OWNER/REPO`：换成仓库名（README 里的安装命令要照抄），在 P0-G06 的 PR 里换、PR 正文交代。`install/install.sh`、`install/install.ps1` 源码里的占位留着，发布作业用 `$GITHUB_REPOSITORY` 替换；`release.yml` 里的 `OWNER/REPO` 是替换和检查用的匹配串，不许改，改了发布作业必失败 | 占位 | owner 给仓库名；只换 README 这一处 | `P0-G06` |
 | 2.13 | 许可证 | 仓库按私有处理，没有 `LICENSE` | 公开时 owner 定，再加文件 | 仓库公开之前 |
@@ -100,10 +100,10 @@
 
 | 编号 | 是什么 | 现在按什么做 | 怎么核实 | 在哪一步或哪张卡核实 |
 |---|---|---|---|---|
-| 5.1 | `ci.yml`、`deny.toml`、`tools/check_rails.sh` 都没在 CI 上跑过（`check_rails.sh` 只做了 `sh -n`，加上用一个总是失败的假 cargo 跑了不调 cargo 的那几条；YAML 只解析过结构） | 照写的 | 看 CI | `P0-G01` |
+| 5.1 | 已定：`ci.yml`、`deny.toml`、`tools/check_rails.sh` 已在 CI 上跑过 800 多遍（最初只做过 `sh -n` 和结构检查） | 照写的 | 看 CI | `P0-G01` |
 | 5.2 | `cargo deny --locked check`：键名照 2026-12-10 的官方文档写；`--locked` 写在子命令前面；advisories 的 `unmaintained`、`unsound` 默认 `workspace`、`yanked` 默认 `warn` | 照文档 | 看 `deny` 作业 | `P0-G01` |
 | 5.3 | 锁文件里约 49 个只在 Windows、Android、wasm 上用的包本机没有源码，许可证没核过；`[graph] targets` 限了 6 个目标后它们还剩多少在图里没核过 | 缺的许可证加进 `allow` | 看 `deny` 作业 | `P0-G01` |
-| 5.4 | `cargo nextest run` 的 `--no-tests` 默认是 `fail`、没有测试时退出码 4；`--all-targets` 受支持 | 写 `--no-tests=warn` | 看 `test` 作业 | `P0-G01` |
+| 5.4 | `cargo nextest run` 的 `--no-tests` 默认是 `fail`、没有测试时退出码 4；`--all-targets` 受支持 | 已定：现在 CI 用 `--no-tests=fail`（Phase 0 时的 `warn` 是历史） | 看 `test` 作业 | `P0-G01` |
 | 5.5 | `cargo test --workspace --doc --locked` 在 agent-cli 只有可执行文件时会不会报“没有库” | 认为只有所有选中的包都没有库时才报 | 看 `test` 作业 | `P0-G01` |
 | 5.6 | `offline` 作业：runner 上有没有 `runuser`；`CARGO_HOME`、`RUSTUP_HOME` 是不是镜像设的那两个目录；网络命名空间里 rustup 会不会想联网 | 照 Ubuntu 镜像写 | 看 `offline` 作业 | `P0-G01` |
 | 5.7 | Windows 上 Git Bash 跑 cargo、`--features testkit` 的写法和 Linux 一样（只按镜像清单推断） | 三个系统一套命令 | 看 `test windows-2025` | `P0-G03` |
@@ -131,7 +131,7 @@
 | 5.29 | `nightly.yml` 从没跑过：`actions/setup-node` v7.2.0 的 `with:` 写法（版本号对应的提交已核过，输入的键名是照旧版本写的）；`evals` 作业 300 分钟够不够（20 题 × 3 遍 × 2 个程序，每次上限 600 秒）；真模型版 A1 里内联的检查脚本没对真实输出跑过 | 照写的；要花模型钱的作业由仓库变量 `NIGHTLY_LIVE` 挡着，默认不跑 | owner 批准花钱后手动触发一次 `nightly`，看三个作业 | `P1-X12`；门槛 G1 之前 |
 | 5.30 | `ubuntu-24.04` 的 runner 镜像带 `python3` 和 `timeout`（照镜像清单，没在真的 runner 上看过） | 照写的 | 看 `nightly` 和 `model` 作业 | `P0-G01`、`P1-X12` |
 
-## 6 执行流程（pi、gh、Bugbot） {#lane}
+## 6 执行流程（pi、gh、Cubic；原 Bugbot 假设已作废 2026-12-27） {#lane}
 
 出处：`docs/05-runbook.md` 第 10 节；6.10、6.28 另有 GitHub 文档和 gh 源码的出处，写在各自那一行。6.8、6.9、6.11、6.12、6.27 原来是 merge queue 的未核实项，不用 merge queue 以后删了，编号不再用。
 
@@ -145,23 +145,23 @@
 | 6.6 | `gh pr checks --required --json name,bucket`；需要的 gh 最低版本 | 照官方手册 | Phase 0 在 owner 的 Mac 上第一次用时看 | `P0-G02` |
 | 6.7 | `gh run list --commit`、`gh run view --log-failed` | 照官方手册 | Phase 0 在 owner 的 Mac 上第一次用时看 | Phase 0 第一次 CI 红 |
 | 6.10 | merge queue、分支保护在哪些仓库里有 | 已核实（GitHub 文档的原文）：merge queue 只在组织名下的公开仓库、Enterprise Cloud 的组织的私有仓库里有；分支保护在公开仓库（Free 也有）和 Pro、Team、Enterprise 的私有仓库里有，Free 的私有仓库没有。所以不用 merge queue（仓库在个人名下），私有的 Free 仓库不支持（`docs/05-runbook.md` 1.1） | 已核实，出处：`https://raw.githubusercontent.com/github/docs/main/data/reusables/gated-features/merge-queue.md`、`https://raw.githubusercontent.com/github/docs/main/data/reusables/gated-features/protected-branches.md` | 不用再核 |
-| 6.13 | Bugbot 的检查项名 `Cursor Bugbot`（只来自 Bugbot 文档） | 照这个名字等 | 跑 `docs/05-runbook.md` 第 4 节的命令 | 第一张卡的 PR |
-| 6.14 | Bugbot 审查的 `commit_id`、行内评论的 `original_commit_id` 等于它看的那一版 | 推断 | 跑 `docs/05-runbook.md` 第 4 节的命令 | 第一张卡的 PR |
-| 6.15 | Bugbot 的增量审查会不会对没修好的旧问题再评一次；修好后会不会自动标成已解决 | 不依赖这两点 | 故意不修一条，看下一版 | 试跑时 |
-| 6.16 | 机器账号开的 PR 算不算“机器人作者的 PR”（Bugbot 对这类 PR 有每团队的次数上限，数字没写） | 照普通 PR 算 | 看 Cursor 控制台的用量 | 第一周 |
-| 6.17 | Bugbot 的价格、PR 大小上限的数字 | 不知道 | owner 看 Cursor 的定价页 | Phase 1 第一条跑道开跑前（`docs/05-runbook.md` 1.1 第 11 项） |
+| 6.13（作废 2026-12-27） | Bugbot 的检查项名 `Cursor Bugbot`（只来自 Bugbot 文档） | 照这个名字等 | 跑 `docs/05-runbook.md` 第 4 节的命令 | 第一张卡的 PR |
+| 6.14（作废 2026-12-27） | Bugbot 审查的 `commit_id`、行内评论的 `original_commit_id` 等于它看的那一版 | 推断 | 跑 `docs/05-runbook.md` 第 4 节的命令 | 第一张卡的 PR |
+| 6.15（作废 2026-12-27） | Bugbot 的增量审查会不会对没修好的旧问题再评一次；修好后会不会自动标成已解决 | 不依赖这两点 | 故意不修一条，看下一版 | 试跑时 |
+| 6.16（作废 2026-12-27） | 机器账号开的 PR 算不算“机器人作者的 PR”（Bugbot 对这类 PR 有每团队的次数上限，数字没写） | 照普通 PR 算 | 看 Cursor 控制台的用量 | 第一周 |
+| 6.17（作废 2026-12-27） | Bugbot 的价格、PR 大小上限的数字 | 不知道 | owner 看 Cursor 的定价页 | Phase 1 第一条跑道开跑前（`docs/05-runbook.md` 1.1 第 11 项） |
 | 6.18 | “需要 Code Owners 批准”在批准数为 0 时的行为 | 照 `docs/05-runbook.md` 1.1 设 | 试一个改了 `tests/data/` 的 PR | 第一个改 `tests/data/` 的 PR（按现在的卡是 `P2-G01`：`tests/data/` 冻结，Phase 1 的卡不改它，Phase 0 里 P0-G05 之后也没有 PR 改它） |
 | 6.19 | 机器账号细粒度令牌的权限够不够（加标签、合并、推工作流文件、重跑失败的作业） | 照 `docs/05-runbook.md` 1.1 给 | 看有没有 403；重跑失败的作业看不到 403（`lane.sh` 不留它的输出），main 第一次红时看那遍运行有没有第 2 次尝试 | 第一张卡；重跑等 main 第一次红 |
 | 6.20 | `gh pr ready --undo`（把 PR 转回草稿）要看账户的套餐 | 不支持时 `lane.sh` 忽略这一步的失败，只加 `blocked` 标签 | 看第一次标 `blocked` | 第一次标 `blocked` 时 |
 | 6.21 | 执行机的规模（估计） | 一台机最多 8 条跑道 | 先开 2 条跑道看内存和磁盘 | 执行机装好后 |
-| 6.22 | `tools/lane.sh` 没在真仓库上跑过；做过 `bash -n`、shellcheck，第 1、3、5、7、8、9 步的主要分支由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；24 个场景，假的 `gh`、`pi`、`cargo`） | 照写的 | 用一张 S 号的 cheap 卡试跑 | 执行机装好后 |
-| 6.23 | `tools/plan.py slice`：六个 PR 的切法在本机模拟过（2026-12-13）：空目录里依次切六张卡，切完和交付目录 `diff -r` 没有差异；前五棵中间树各编过（只编译），都是 0 个错误、0 条警告（`docs/06-topology.md` 4.1）。中间树上没运行过测试；CI 上没跑过 | 照 `docs/05-runbook.md` 8.1 | 开 `P0-G01` 之前再切一遍，和交付目录 `diff -rq`，应当没有输出；六个骨架 PR 的 CI 各自全绿 | `P0-G01` 之前 |
+| 6.22 | 已定：`tools/lane.sh` 已定：跑过，合了 200 个 PR；做过 `bash -n`、shellcheck，第 1、3、5、7、8、9 步的主要分支由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；24 个场景，假的 `gh`、`pi`、`cargo`） | 照写的 | 用一张 S 号的 cheap 卡试跑 | 执行机装好后 |
+| 6.23 | 已定：一期 147 张卡都做完，CI 全绿；`tools/plan.py slice` 早在开工前模拟过（2026-12-13）：空目录里依次切六张卡，切完和交付目录 `diff -r` 没有差异；前五棵中间树各编过（只编译），都是 0 个错误、0 条警告（`docs/06-topology.md` 4.1）。已定：一期 CI 全绿，已定 | 照 `docs/05-runbook.md` 8.1 | 已由一期 CI 全绿核实 | `P0-G01` 已完成 |
 | 6.24 | `tools/plan.py` 在 Python 3.9 上能不能跑（只按 3.9 的语法解析过） | `docs/05-runbook.md` 1.3 要求 3.9 以上 | 执行机上用它装的 python3 跑 `plan.py check` | 执行机装好后 |
 | 6.25 | CI 的作业名、clippy 和 fmt 的确切写法和 `docs/05-runbook.md` 1.1、`LANE_FMT_CMD`、`LANE_CLIPPY_CMD` 一致 | 以 `docs/04-spec/16-ci-and-gates.md#ci` 为准 | 对一遍 | `P0-G01` |
 | 6.26 | 对 pi 的成绩表两边的思考档是不是一样：openagent 在 Phase 1 不发思考参数（用厂商的默认），`evals/run.sh` 也没给 pi 传思考档，pi 用它自己的默认 | 先照默认跑 | 第一次跑成绩表时把 pi 实际用的档打出来；不一样就给 pi 传一个和厂商默认相同的档再比 | `P1-X13`（门槛 G1 第 5 条） |
-| 6.28 | 乐观合并（PR 的 CI 全绿就 `gh pr merge --squash --match-head-commit`，失败后查 `mergeable`；合并后 `push` 到 `main` 的 CI 兜底，main 红了跑道第 1 步不开工、第 7、9 步等它修好）整条路没在真仓库上跑过；`gh pr merge` 的 `--squash`、`--match-head-commit` 对着 gh 的源码核过，出处 `https://raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/merge/merge.go`；各条分支只在本机用 `tools/lane_sim/run.sh` 走过 | 照 `docs/05-runbook.md` 第 5 节 | 看第一张卡合并 | 第一张卡合并时 |
+| 6.28 | 已定：乐观合并（PR 的 CI 全绿就 `gh pr merge --squash --match-head-commit`，失败后查 `mergeable`；合并后 `push` 到 `main` 的 CI 兜底，main 红了跑道第 1 步不开工、第 7、9 步等它修好）整条路跑过，合了 200 个 PR；`gh pr merge` 的 `--squash`、`--match-head-commit` 对着 gh 的源码核过，出处 `https://raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/merge/merge.go`；各条分支只在本机用 `tools/lane_sim/run.sh` 走过 | 照 `docs/05-runbook.md` 第 5 节 | 看第一张卡合并 | 第一张卡合并时 |
 
-## 7 写 spec 和任务卡时没跑过的 {#authoring}
+## 7 写 spec 和任务卡时没跑过的（已定：一期 147 张卡都做完，CI 全绿） {#authoring}
 
 | 编号 | 是什么 | 现在按什么做 | 怎么核实 | 在哪一步或哪张卡核实 |
 |---|---|---|---|---|

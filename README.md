@@ -35,7 +35,7 @@ Rust 写的可持久 agent harness：一份结构只追加的事件日志是唯�
 工具链由 `rust-toolchain.toml` 钉死，第一次在仓库里跑 cargo 时 rustup 会联网装它。第一行编程序（发布作业 `release.yml` 用的是同一条加 `--release --target`），其余五行和 CI 的作业逐字一致（`docs/04-spec/16-ci-and-gates.md#ci`）：
 ```sh
 cargo build --locked -p agent-cli    # 编出 target/debug/openagent
-cargo nextest run --workspace --all-targets --locked --no-tests=warn
+cargo nextest run --workspace --all-targets --locked --no-tests=fail
 cargo test --workspace --doc --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings

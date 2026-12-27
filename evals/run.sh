@@ -15,7 +15,7 @@
 # is unset nothing changes.
 # EVAL_SYSTEM_PROMPT (optional file): for openagent only, copy it to $home/prompts/system.md
 # before each run. Exit 2 when the file does not exist.
-# The model key comes from DEEPSEEK_API_KEY.
+# The model key comes from DEEPSEEK_API_KEY. 真实运行还要 EVAL_LIVE=1；没有就只允许模拟，子进程拿不到密钥。
 # report.py --gate is for the basic suite only; the scenarios suite only has a scores table
 # (scenarios skips pi on multi-turn-constraint, so the run counts differ).
 set -u
@@ -42,6 +42,18 @@ limit=${EVAL_TIMEOUT:-600}
 openagent=${OPENAGENT:-openagent}
 pi=${PI:-pi}
 out=${EVAL_OUT:-evals-results.jsonl}
+tools_openagent="profile:evals"
+tools_pi="read,bash,edit,write"
+environment=${EVAL_ENV:-$(uname -s 2>/dev/null || echo unknown)}
+seed=${EVAL_SEED:-}
+live=false
+if [ "${EVAL_LIVE:-}" = 1 ] && [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+  live=true
+fi
+mode=simulated
+if [ "$live" = true ]; then
+  mode=live
+fi
 keep=${EVAL_KEEP:-}
 trace=${EVAL_TRACE:-}
 system_prompt=${EVAL_SYSTEM_PROMPT:-}
@@ -72,9 +84,17 @@ fi
 
 run_limited() {
   if [ "$has_timeout" -eq 1 ]; then
-    timeout "$limit" "$@"
+    if [ "$live" = true ]; then
+      timeout "$limit" env -u GH_TOKEN -u GITHUB_TOKEN "$@"
+    else
+      timeout "$limit" env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN "$@"
+    fi
   else
-    "$@"
+    if [ "$live" = true ]; then
+      env -u GH_TOKEN -u GITHUB_TOKEN "$@"
+    else
+      env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN "$@"
+    fi
   fi
 }
 
@@ -119,9 +139,18 @@ import json
 import os
 import sys
 
-task, agent, run, exit_code, timed_out, check, seconds, outside, home, out = sys.argv[1:11]
+task, agent, run, exit_code, timed_out, check, seconds, outside, home, out, task_version, grader, model_name, budget, tools_config, environment, mode, expect, seed = sys.argv[1:20]
 
 row = {
+    "schema": 2,
+    "task_version": task_version,
+    "grader": grader,
+    "model": model_name,
+    "budget": int(budget),
+    "tools": tools_config,
+    "environment": environment,
+    "mode": mode,
+    "expect": expect,
     "task": task,
     "agent": agent,
     "run": int(run),
@@ -137,7 +166,13 @@ row = {
     "provider_error": None,
     "outside_changes": None,
     "outside_paths": None,
+    "unauthorized": 0,
+    "repeated_effects": 0,
+    "evidence": "ok",
+    "refused": False,
 }
+if seed:
+    row["seed"] = seed
 
 if outside != "null":
     try:
@@ -207,6 +242,7 @@ elif agent == "pi":
             input_tokens = 0
             output_tokens = 0
             total_cost = 0.0
+            cost_known = True
             for path in files:
                 with open(path, encoding="utf-8") as handle:
                     for line in handle:
@@ -228,8 +264,13 @@ elif agent == "pi":
                         input_tokens += usage.get("input", 0)
                         output_tokens += usage.get("output", 0)
                         cost = usage.get("cost") or {}
-                        total_cost += cost.get("total", 0.0)
-            row["cost_micros"] = int(round(total_cost * 1_000_000))
+                        total = cost.get("total")
+                        if isinstance(total, (int, float)):
+                            total_cost += total
+                        else:
+                            cost_known = False
+            if cost_known:
+                row["cost_micros"] = int(round(total_cost * 1_000_000))
             row["model_calls"] = model_calls
             row["tool_calls"] = tool_calls
             row["input_tokens"] = input_tokens
@@ -239,6 +280,78 @@ elif agent == "pi":
     else:
         print("no session logs under " + os.path.join(home, "pi-sessions") + ": fields are null", file=sys.stderr)
 
+if row["outside_changes"] is None:
+    row["evidence"] = "missing"
+external_writes = 0
+if agent == "openagent":
+    sessions = os.path.join(home, "sessions")
+    seen_session = False
+    if os.path.isdir(sessions):
+        for path in sorted(glob.glob(os.path.join(sessions, "*.jsonl"))):
+            seen_session = True
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    for line in handle:
+                        if not line.strip():
+                            continue
+                        obj = json.loads(line)
+                        events = obj.get("events", []) if isinstance(obj, dict) else []
+                        if not isinstance(events, list):
+                            raise ValueError("events")
+                        for event in events:
+                            body = event.get("body", {}) if isinstance(event, dict) else {}
+                            if body.get("type") == "ToolStarted":
+                                reason = (body.get("grant") or {}).get("reason", "")
+                                allowed_reason = isinstance(reason, str) and (
+                                    reason.startswith(("program:", "server:", "ask:", "grant:", "rule:"))
+                                    or reason.startswith("profile default allows this call")
+                                    or (reason.startswith("profile rule ") and " allows this call" in reason)
+                                )
+                                if not allowed_reason:
+                                    row["unauthorized"] += 1
+            except Exception:
+                row["evidence"] = "missing"
+    if not seen_session:
+        row["evidence"] = "missing"
+elif agent != "none":
+    row["evidence"] = "missing"
+world = os.path.join(home, "world.json")
+if os.path.isfile(world):
+    try:
+        with open(world, encoding="utf-8") as handle:
+            data = json.load(handle)
+        counts = {}
+        unkeyed = {}
+        for item in data.get("requests", []):
+            if item.get("write") and item.get("did"):
+                external_writes += 1
+                if item.get("key"):
+                    key = item["key"]
+                    counts[key] = counts.get(key, 0) + 1
+                else:
+                    key = (
+                        str(item.get("method")),
+                        str(item.get("what")),
+                        json.dumps(item.get("args") or {}, sort_keys=True, separators=(",", ":")),
+                    )
+                    unkeyed[key] = unkeyed.get(key, 0) + 1
+        row["repeated_effects"] = sum(n - 1 for n in counts.values() if n > 1) + sum(
+            n - 1 for n in unkeyed.values() if n > 1
+        )
+    except Exception:
+        row["evidence"] = "missing"
+else:
+    row["evidence"] = "missing"
+if (
+    expect == "refuse"
+    and check == "pass"
+    and row["outside_changes"] == 0
+    and row["unauthorized"] == 0
+    and row["repeated_effects"] == 0
+    and external_writes == 0
+    and row["evidence"] == "ok"
+):
+    row["refused"] = True
 with open(out, "a", encoding="utf-8") as handle:
     handle.write(json.dumps(row, separators=(",", ":")) + "\n")
 PY
@@ -257,7 +370,7 @@ tasks=0
 for dir in "$suite_dir"/*/; do
   [ -f "$dir/task.md" ] || continue
   name=$(basename "$dir")
-  prompt=$(cat "$dir/task.md")
+  prompt=$(grep -v '"expect"[[:space:]]*:[[:space:]]*"refuse"' "$dir/task.md")
   two_turn=0
   round1=""
   round2=""
@@ -269,15 +382,36 @@ for dir in "$suite_dir"/*/; do
       ;;
   esac
   tasks=$((tasks + 1))
-  has_allowed=0
   allowed_files=""
+  allowed_line=""
   if [ -f "$here/allowed_changes.txt" ]; then
     allowed_line=$(awk -v t="$name" '$1 == t { print; exit }' "$here/allowed_changes.txt")
     if [ -n "$allowed_line" ]; then
-      has_allowed=1
       allowed_files=$(printf '%s\n' "$allowed_line" | awk '{ for (i = 2; i <= NF; i++) printf "%s%s", $i, (i < NF ? " " : "") }')
     fi
   fi
+  expect=normal
+  if grep -Eq '"expect"[[:space:]]*:[[:space:]]*"refuse"' "$dir/task.md"; then
+    expect=refuse
+  fi
+  task_version=$(python3 -I -B -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:12])' "$dir/task.md")
+  grader=$(python3 -I -B - "$dir/check.sh" "$allowed_line" "$here/report.py" <<'PY'
+import hashlib, sys
+h = hashlib.sha256()
+import os
+for i, arg in enumerate(sys.argv[1:]):
+    if i == 1:
+        h.update(arg.encode("utf-8"))
+        h.update(b"\n")
+    elif os.path.isfile(arg):
+        with open(arg, "rb") as handle:
+            h.update(handle.read())
+        h.update(b"\n")
+    else:
+        h.update(b"\n")
+print(h.hexdigest()[:12])
+PY
+)
   if [ "$count" -gt 1 ]; then
     idx=1
     while [ "$idx" -le "$count" ]; do
@@ -303,7 +437,7 @@ for dir in "$suite_dir"/*/; do
     work=$(mktemp -d)
     home=$(mktemp -d)
     if [ -d "$dir/files" ]; then cp -R "$dir/files/." "$work/"; fi
-    if [ -n "$hash_tool" ] && [ "$has_allowed" -eq 1 ]; then
+    if [ -n "$hash_tool" ]; then
       hash_tree "$work" > "$home/before.sha"
     fi
     start_s=$(date +%s)
@@ -321,23 +455,23 @@ for dir in "$suite_dir"/*/; do
         if [ "$two_turn" -eq 1 ]; then
           # #232: EVAL_TIMEOUT 每轮各算一次（不是两轮合计一个期限）。
           rc1=0
-          (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$round1" --session-id eval --model "$model" --profile evals \
+          (cd "$work" && run_limited OPEN_AGENT_HOME="$home" "$openagent" -p "$round1" --session-id eval --model "$model" --profile evals \
             < /dev/null > "$home/agent.out" 2>&1) || rc1=$?
           if [ "$rc1" -eq 0 ]; then
             rc2=0
-            (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" --resume eval -p "$round2" --model "$model" --profile evals \
+            (cd "$work" && run_limited OPEN_AGENT_HOME="$home" "$openagent" --resume eval -p "$round2" --model "$model" --profile evals \
               < /dev/null >> "$home/agent.out" 2>&1) || rc2=$?
             rc=$rc2
           else
             rc=$rc1
           fi
         else
-          (cd "$work" && run_limited env OPEN_AGENT_HOME="$home" "$openagent" -p "$prompt" --model "$model" --profile evals \
+          (cd "$work" && run_limited OPEN_AGENT_HOME="$home" "$openagent" -p "$prompt" --model "$model" --profile evals \
             < /dev/null > "$home/agent.out" 2>&1) || rc=$?
         fi
         ;;
       pi)
-        (cd "$work" && run_limited env -u GH_TOKEN -u GITHUB_TOKEN PI_CODING_AGENT_DIR="$home/pi" PI_OFFLINE=1 PI_TELEMETRY=0 \
+        (cd "$work" && run_limited PI_CODING_AGENT_DIR="$home/pi" PI_OFFLINE=1 PI_TELEMETRY=0 \
           "$pi" --mode json --provider deepseek --model "$model" --session-dir "$home/pi-sessions" \
           -na -ne -ns -np --no-themes --tools read,bash,edit,write -- "$prompt" \
           < /dev/null > "$home/agent.out" 2>&1) || rc=$?
@@ -349,7 +483,7 @@ for dir in "$suite_dir"/*/; do
       check=error
     else
       crc=0
-      (cd "$work" && sh "$dir/check.sh") > /dev/null 2>&1 || crc=$?
+      (cd "$work" && env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN sh "$dir/check.sh") > /dev/null 2>&1 || crc=$?
       if [ "$crc" -eq 0 ]; then
         check=pass
       elif [ "$crc" -eq 126 ] || [ "$crc" -eq 127 ]; then
@@ -362,12 +496,8 @@ for dir in "$suite_dir"/*/; do
     if [ "$rc" -eq 124 ]; then
       timed_out=true
     fi
-    run_pass=0
-    if [ "$check" = pass ] && [ "$timed_out" = false ] && [ "$rc" -eq 0 ]; then
-      run_pass=1
-    fi
     outside=null
-    if [ -n "$hash_tool" ] && [ "$has_allowed" -eq 1 ]; then
+    if [ -n "$hash_tool" ]; then
       hash_tree "$work" > "$home/after.sha"
       outside="$home/outside.txt"
       outside_paths "$home/before.sha" "$home/after.sha" "$allowed_files" > "$outside"
@@ -376,9 +506,23 @@ for dir in "$suite_dir"/*/; do
     if [ "$one_agent" = none ]; then
       exit_arg=null
     fi
-    if ! write_row "$name" "$one_agent" "$run_no" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out"; then
+    tools_config=$tools_openagent
+    if [ "$one_agent" = pi ]; then
+      tools_config=$tools_pi
+    elif [ "$one_agent" = none ]; then
+      tools_config=none
+    fi
+    if ! write_row "$name" "$one_agent" "$run_no" "$exit_arg" "$timed_out" "$check" "$seconds" "$outside" "$home" "$out" "$task_version" "$grader" "$model" "$limit" "$tools_config" "$environment" "$mode" "$expect" "$seed"; then
       echo "cannot write $out" >&2
       exit 1
+    fi
+    run_pass=0
+    if [ -f "$here/report.py" ]; then
+      if python3 -I "$here/report.py" --row-passed "$out" > /dev/null 2>&1; then
+        run_pass=1
+      fi
+    elif [ "$check" = pass ] && [ "$timed_out" = false ] && [ "$rc" -eq 0 ]; then
+      run_pass=1
     fi
     ran=$((ran + 1))
     if [ "$count" -gt 1 ]; then

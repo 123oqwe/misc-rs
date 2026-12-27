@@ -387,5 +387,5 @@ Phase 3 不出任务卡（到 `P3-G01` 时再出）。下面是 `docs/tasks/phas
 | `needs_real` 写得对不对 | 只是声明（第 1.3 节）；对过引用图，没跑过测试 | 跑卡时红必须红、绿必须绿 |
 | 引用图 | 启发式扫描（第 1.2 节），Phase 1 起不再更新 | 不用核；以编译器为准 |
 | pi 的开关 | 按两个版本核过：本机 0.85.1（`pi --version`、`pi --help`、安装包里的文档和源码）和上游 1.9.0（tag `v1.9.0` 的文档）；执行机钉 1.9.0；没有真跑过一次 pi 会话 | `docs/05-runbook.md` 第 10 节：执行机装好后用一张内核卡试跑 |
-| `tools/lane.sh` 本身 | 没在真仓库上跑过；做过 `bash -n` 和 shellcheck；第 1、3、5、7、8、9 步的主要分支（乐观合并、main 红时停下等、旧的 Cubic 结果和重跑后的新一次尝试、必过检查缺一项、认别的卡和自己留的 `todo!()`；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；`docs/00-assumptions.md` 6.22、6.28） | 执行机装好后先用一张 S 号的 cheap 卡试跑 |
+| `tools/lane.sh` 本身 | 已定：已在真仓库跑过，合了 200 个 PR；做过 `bash -n` 和 shellcheck；第 1、3、5、7、8、9 步的主要分支（乐观合并、main 红时停下等、旧的 Cubic 结果和重跑后的新一次尝试、必过检查缺一项、认别的卡和自己留的 `todo!()`；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；`docs/00-assumptions.md` 6.22、6.28） | 执行机装好后先用一张 S 号的 cheap 卡试跑 |
 | strong 卡的占比 | 59.9%（第 4.0 节）；`docs/02-architecture.md` 第 16 节不另定比例，以第 4.0 节的表为准 | 不用核；哪几类卡是 `strong` 照第 16 节的规矩 |

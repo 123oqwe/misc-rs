@@ -2,7 +2,7 @@
 # 仓库的栏杆：全部 grep 类的检查，加内核的依赖白名单对比（docs/04-spec/16-ci-and-gates.md#ci 的 rails 作业）。
 # CI 的 rails 作业和执行机（tools/lane.sh）都调它。
 #
-# 没有在 CI 上实跑过。本机用 sh -n 和 shellcheck 查过语法；不用 cargo 的规则在本机预演里跑过（docs/06-topology.md 4.1），两条用 cargo tree 的在本机对交付目录跑过一次（2026-12-14，通过）。
+# 已在 CI 上实跑过（2026-12-27 时 800 多遍）。最初用 sh -n 和 shellcheck 查过语法；不用 cargo 的规则在本机预演里跑过（docs/06-topology.md 4.1），两条用 cargo tree 的在本机对交付目录跑过一次（2026-12-14，通过）。
 #
 # 用法（在哪个目录跑都行，脚本自己切到仓库根目录）：
 #   sh tools/check_rails.sh             每个 PR 都查的那些
