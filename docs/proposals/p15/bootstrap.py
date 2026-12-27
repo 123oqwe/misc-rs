@@ -1229,8 +1229,10 @@ def check_bundle(directory):
                 or hashlib.sha256('\n'.join(names).encode()).hexdigest()!='758418521ad9b40f96163b336c7ce6227474e17d6c5adeba679b832d702cc4ee'):
                 say('第三份', '非完整纯新增名单')
         say(f'{p.name} {lines} 行', '' if lines>0 and (third or lines<20000) else '空补丁或审查片达到两万行')
+    def unreadable(error):
+        raise error
     actual = {}
-    for root, dirs, files in os.walk('.'):
+    for root, dirs, files in os.walk('.', onerror=unreadable):
         if root == '.':
             dirs[:] = [d for d in dirs if d != '.git']
             files[:] = [n for n in files if n != '.git']
@@ -1271,8 +1273,8 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-REVIEW_ONE = '7367b6d519ee035a100863b100a7139726bc2db97de85eda79fff3a7afd530f9'
-REVIEW_REST = '140a2527d984653e052896374972f4b258f11e2c60e13c2e3b514416929d1a92'
+REVIEW_ONE = 'e77533a893bdbbd8679f499e78654189cfb7fa388be51265c2ee4040688ca906'
+REVIEW_REST = '28539c9683cc6c5ac1379ce1ae321d0a608a5c630aac7b093e751c0d1c029c9e'
 
 
 def reviewed_digest(paths):

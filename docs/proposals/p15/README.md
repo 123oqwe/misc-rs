@@ -5,6 +5,8 @@
 
 交付包根记为 PKG，源码目录是 `$PKG/repo`。实际路径以这里为准。送审和备机可以并行，入口为 `06-workflow.md` 第 1 节及 `owner-setup.md`。本轮补丁在 `$PKG/three-prs/*.patch`，记录和清单在同一目录的 `rehearsal.txt` 与 `manifest.json`。早期“批0_贴进cross.json”映射到本目录 `batch0-cards.json`，旧 `docs/tasks/cross.json` 仅作排程投影。请勿重用旧目录名。
 
+规划分三份合进来。`design/`、`adr/` 在第 2 份；任务卡、`02a`、`10`、`12` 到 `14`、`blocks.json`、`old-ids.json`、`how-samples.json` 在第 3 份。合齐以前，指到那里的引用在仓库里暂时找不到。
+
 这些文件原来是一个规划包，正文里还用包里的名字，例如“《04》”“`03_怎么做/act.md`”。对到这里：
 
 | 正文里写的 | 仓库里的 |
@@ -77,5 +79,7 @@
 | `15_分块_依赖_外环检查.html` | `docs/proposals/p15/blocks.json` |
 | `07_任务卡/phase15/` | `docs/tasks/_p15-*.json`，`P1-X44` 起一次去掉下划线 |
 | `工作底稿/业界资料/` | `docs/03-adr/evidence/p15/` |
+
+`工作底稿/` 里没列在上面的脚本和查证原文都没进仓库。写着“由脚本生成、别手改”的几份，进仓库以后以仓库里的文字为准，要改就直接改。
 
 《12》《13》《16》《17》《18》是给人看的网页，不进仓库：它们的内容都在卡、范围表和 `blocks.json` 里。

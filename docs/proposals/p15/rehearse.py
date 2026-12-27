@@ -78,7 +78,7 @@ def simulate(rows,lanes,seed,mode):
         ends=[job('big',x,phase) for x in (4.82,3.58,1.01)]
         ends+=[job('small',x,phase)for x in ([1.4]+[1]* (6 if phase=='main' else 8))]
         if cross:ends +=[job('mac',2.51,phase),job('windows',6.62,phase)]
-        if phase!='red' and ('P1-X45' in done or i=='P1-X45'):
+        if phase in ('green','recheck') and ('P1-X45' in done or i=='P1-X45'):
             ends.append(job('big',12 if rows[i]['mutation_scope']=='all' else 2,'mutants'))
         push(max(ends),phase,i)
     while len(done)<len(graph):

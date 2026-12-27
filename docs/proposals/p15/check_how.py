@@ -328,6 +328,7 @@ def check(i, s):
     return bad
 
 def selftest():
+    if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
     for k in g: assert check(k, g[k]) == [], check(k, g[k])

@@ -345,7 +345,7 @@ STEP   WHAT IT DID                 FILES
 $ openagent undo --to 3
 The agent is still working in this folder. Undo anyway?
 y
-Kept 2 files you also changed: report.md, notes.md. Undo them too: openagent undo --to 3 --force report.md
+Kept 2 files you also changed: report.md, notes.md. Undo them too: openagent undo --to 3 --force report.md notes.md
 Not undone: sent to lisa@example.com
 ```
 

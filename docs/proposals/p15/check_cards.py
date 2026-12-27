@@ -61,7 +61,7 @@ def deps(cards):                                                    # 写明的�
         if c.get('kind') == 'fix': out[c['id']] = sorted(set(d) - {c['id']}); continue   # 阶段验收、主干红了多出来的修复卡：不等骨架，不然它挡着骨架、骨架又挡着它
         if c['id'] in sk[c['stage']] or not sk[c['stage']]: d += [g for s in prev.get(c['stage'], []) for g in gate[s]]
         else: d += sk[c['stage']]
-        if c['id'] in gate[c['stage']] and not any(c['id'] in by[g]['after'] for g in gate[c['stage']]):   # 每批最后一张门，等这一批其余全部的卡
+        if c['id'] in gate[c['stage']] and not any(g != c['id'] and c['id'] in by[g]['after'] for g in gate[c['stage']]):   # 每批最后一张门，等这一批其余全部的卡
             d += [x['id'] for x in cards if x['stage'] == c['stage'] and not x.get('optional')]   # 可选的不挡门
         out[c['id']] = sorted(set(d) - {c['id']})
     # 外环卡（kind = outer）：名字由骨架先登记、先红，正文和实现同时写。自己只等架子；`by` 是哪几张卡合完它必须绿。
@@ -103,6 +103,7 @@ def entries(cards, before, files):
                     if re.search(r'\.(py|sh)$', f): want(f, k); ran.setdefault(f, set()).add(k)
                 if part.endswith(f'outer.py mine {i}'): [ran.setdefault(f, set()).add(k) for f in c['tests']]   # 它跑这张卡在 joint、scenarios 里的全部测试
                 if w[0] != 'cargo' or w[1] not in ('build', 'nextest', 'test'): continue
+                if '--workspace' in w and w[1] != 'build' and not set(w) - {'cargo', 'test', 'nextest', 'run', '--workspace', '--locked', '--all-features'}: [ran.setdefault(f, set()).add(k) for f in c['tests']]   # 整个工作区、没带筛选，才算全跑到
                 dirs = [os.path.dirname(x) for x in at('--manifest-path')] or [next((d for d in (f'crates/{p}', f'tests/{p}') if d + '/Cargo.toml' in files or made(d + '/Cargo.toml')), f'crates/{p}') for p in at('-p')]
                 for d in dirs:
                     want(d + '/Cargo.toml', k); p = os.path.basename(d); mods = [x.split('::')[0] for x in w if re.fullmatch(r'[a-z][a-z0-9_]*::[a-z0-9_:]*', x)]
@@ -114,7 +115,7 @@ def entries(cards, before, files):
                     if not at('--test'):
                         for f in c['tests']:
                             if f.startswith(d + '/'): ran.setdefault(f, set()).add(k)
-        if ('--workspace' in c['green_cmd'] and '--workspace' in c['red_cmd']) or i[:5] == 'P15-G' or c.get('kind') == 'docs': continue
+        if i[:5] == 'P15-G' or c.get('kind') == 'docs': continue
         for f in c['tests']:
             if f.endswith('.rs') and '/tests/' in f and not f.endswith('/main.rs') and '/common/' not in f:
                 for k in ('red_cmd', 'green_cmd'):
@@ -143,10 +144,11 @@ def check(cards, items, scenes, files, heads, limits, rules=None, skip=None, fns
     for c in cards:
         i = c['id']
         if c['stage'] not in STAGES: bad.append(f'[03] {i} 批次不对'); return bad
-        if c['tier'] not in ('strong', 'normal', 'light') or c['size'] not in 'SML': bad.append(f'[03] {i} 的 tier 或 size 不对')
+        if c['tier'] not in ('strong', 'normal', 'light') or c['size'] not in ('S', 'M', 'L'): bad.append(f'[03] {i} 的 tier 或 size 不对')
         for k in ('after',):
             for x in c.get(k, []):
                 if x not in by: bad.append(f'[04] {i} 的 {k} 指向不存在的 {x}')
+                elif x == i: bad.append(f'[06] {i} 的 {k} 写了它自己')
                 elif by[x]['stage'] != c['stage'] and by[x]['stage'] not in BEFORE[c['stage']]: bad.append(f'[05] {i}（批 {c["stage"]}）依赖了 {x}（批 {by[x]["stage"]}）')
     d = deps(cards)
     try: before = reach(d)
@@ -388,7 +390,7 @@ def selftest():
     def hit(tag, change, env2=None):
         n.append(tag); g = copy.deepcopy(good); change(g); out = check(g, *(env2 or env)); assert any(tag in x for x in out), (tag, out)
     hit('[02]', lambda g: g[0].pop('tier')); hit('[02]', lambda g: g[0].update(foo=1)); hit('[03]', lambda g: g[0].update(id='P15-B01')); hit('[03]', lambda g: g[1].update(id='P15-E01'))
-    hit('[04]', lambda g: g[1].update(after=['P15-E09'])); hit('[06]', lambda g: g[0].update(after=['P15-E02']))
+    hit('[04]', lambda g: g[1].update(after=['P15-E09'])); hit('[06]', lambda g: g[0].update(after=['P15-E02'])); hit('[06]', lambda g: g[0].update(after=['P15-E01'])); hit('[03]', lambda g: g[0].update(size='SM'))
     hit('[05]', lambda g: g[0].update(stage='2B') or g[1].update(stage='2A')); hit('[05]', lambda g: g[0].update(stage='3'))
     hit('[07]', lambda g: g[0].update(owns=['old.rs'])); hit('[07]', lambda g: g[1].update(owns=['crates/a/x.rs'])); hit('[07]', lambda g: g[1].update(edits=['nobody.rs'])); hit('[07]', lambda g: g[0].update(owns=['a/*.rs']))
     hit('[08]', lambda g: g.append(mk('P15-G01', 'skeleton', creates=['crates/b/*'], covers=[])))
@@ -414,6 +416,7 @@ def selftest():
     e26 = (*env[:2], env[2] | en[0], *env[3:]); g = copy.deepcopy(good); rust(g); assert check(g, *e26) == [], check(g, *e26)
     hit('[26]', lambda g: rust(g) or g[0].update(tests=['crates/a/tests/box/one.rs']), e26)                               # 入口归排在后面的骨架建：谁都动不了
     hit('[26]', lambda g: rust(g) or g[0].update(green_cmd=N + 'two::'), e26); hit('[26]', lambda g: rust(g) or g[0].update(red_cmd='cargo nextest run -p nobody --test box one::'), e26)
+    hit('[26]', lambda g: g[0].update(tests=['crates/a/tests/box/one.rs'], red_cmd="cargo nextest run --workspace -E 'test(x)'", green_cmd="cargo nextest run --workspace -E 'test(x)'"))
     hit('[26]', lambda g: g[0].update(green_cmd='python3 -I tools/nobody.py')); e27 = (*env[:2], env[2] | {'crates/agent-cli/Cargo.toml'}, *env[3:])
     hit('[26]', lambda g: g[0].update(green_cmd='cargo test -p agent-cli --features testkit'), e27); g = copy.deepcopy(good); g[0].update(green_cmd='cargo test -p agent-cli'); assert check(g, *e27) == [], '特性还没加就用'
     hit('[27]', lambda g: g[0].update(freezes=True)); g = copy.deepcopy(good); g[1].update(freezes=True); assert check(g, *env) == [], check(g, *env)
