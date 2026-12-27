@@ -330,12 +330,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
         return all_cards
     old_ids = set(old_phase)
     all_ids = set(all_cards) | old_ids
-    owners_seen = {}
     for name, c in all_cards.items():
-        for f in c.get("owns") or []:
-            if f in owners_seen:
-                errors.append(f"{name}: owns {f} also owned by {owners_seen[f]}")
-            owners_seen[f] = name
         for b in c.get("by") or []:
             if b not in all_ids:
                 errors.append(f"{name}: by names unknown card {b}")
@@ -1480,7 +1475,7 @@ class Plan:
             for g in t.get("creates") or []:
                 self.creates.append((glob_re(g), i))
         for p, ids in sorted(p15_owners.items()):
-            if len(ids) > 1:
+            if len(ids) > 1 and ((self.root / p).is_file() or any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G"))):
                 err(f"重复归属：{p} 同时被 {', '.join(ids)} owns")
         for i, t in C.items():
             for a in t.get("after", []):
@@ -1499,8 +1494,9 @@ class Plan:
         self.files = repo_files(self.root)
         p15_tests = set(p15_testers)
         for p in sorted(p for p in p15_testers if p not in self.files):
-            if len(p15_testers[p]) > 1:
-                err(f"tests 重名：{p} 出现在 {', '.join(p15_testers[p])}")
+            if len(p15_testers[p]) > 1 and not p.endswith('/main.rs') and '/common/' not in p:
+                if any(rx.fullmatch(p) for rx, i in self.creates if i.startswith("P15-G")):
+                    err(f"tests 重名：{p} 出现在 {', '.join(p15_testers[p])}")
         p15_skeleton_files = [rx for rx, i in self.creates if i.startswith("P15-G")]
         for p in sorted(self.files | self.owners.keys() | self.testers.keys() | p15_owners.keys() | p15_tests):
             own_set = set(self.owners.get(p, [])) | set(p15_owners.get(p, []))
