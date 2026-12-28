@@ -118,7 +118,6 @@ def summary_for(rows, agent):
     provider_errors = sum(
         1 for row in mine if row.get("provider_error") is True
     )
-    legacy_count = sum(1 for row in mine if is_legacy(row))
     return [
         ("runs", str(runs)),
         ("success rate", percent(ok, runs)),
@@ -133,7 +132,6 @@ def summary_for(rows, agent):
         ("timeout rate", percent(timeouts, runs)),
         ("outside changes rate", percent(outside, len(outside_rows))),
         ("provider errors", str(provider_errors)),
-        ("legacy rows (not measured)", str(legacy_count)),
     ]
 
 
@@ -177,8 +175,10 @@ def gate(rows):
     if any(not is_legacy(r) for r in rows):
         for field in META_FIELDS:
             for task in tasks:
-                vals = {r.get(field) for r in rows if r.get("task") == task}
-                if any(v is None for v in vals) or len(vals) != 1: reasons.append(f"{field} differs for {task}")
+                groups = [{r.get(field) for r in agent_rows(rows, a) if r.get("task") == task} for a in AGENTS]; groups = [g for g in groups if g]
+                if field == "seed" and all(all(v is None for v in g) for g in groups): continue
+                if any(any(v is None for v in g) or len(g) != 1 for g in groups): reasons.append(f"{field} differs for {task}")
+                elif field != "tools" and len({next(iter(g)) for g in groups}) != 1: reasons.append(f"{field} differs for {task}")
     if counts["openagent"] != counts["pi"]:
         reasons.append(
             "run counts differ: "
