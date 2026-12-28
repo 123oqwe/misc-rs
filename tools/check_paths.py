@@ -64,7 +64,8 @@ def cards_at(root, rev):
 def _clean(line):
     line = re.sub(r'(?<![A-Za-z0-9_])r(#*)".*?"\1', '""', line)
     line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
-    return re.sub(r"'(?:\\.|[^'\\])'", "''", line)
+    line = re.sub(r"'(?:\\.|[^'\\])'", "''", line)
+    return line.split("//", 1)[0]
 def _fn_blocks(lines):
     blocks, n = {}, 0
     while n < len(lines):
@@ -168,7 +169,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
         return issues if names and names <= set(allow_funcs) else ["old test file removed"]
     if not before:
-        if not allow_ignore and any(l.strip().startswith(("#[ignore", "#![ignore")) for l in al):
+        if not allow_ignore and any(l.strip().startswith(("#[ignore", "#![ignore")) or
+                                     ("ignore" in l and "cfg_attr" in l) for l in al):
             return ["added #[ignore]"]
         return issues
     if pythonish:
