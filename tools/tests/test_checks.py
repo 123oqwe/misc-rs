@@ -3282,6 +3282,36 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         run_case("patch_fixture", "print('ok')\n", "patch_failed", patch_staged=True)
         run_case("patch_doc", "print('ok')\n", "patch_failed", patch_doc=True)
 
+    def test_real_cards_can_mutate_owned_testkit_files(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        testkit = re.compile(r"^crates/[^/]+/src/testkit(?:/|$)")
+        checked = 0
+        for cid, card in sorted(cards.items()):
+            named = []
+            for key in ("owns", "edits", "creates"):
+                for p in card.get(key) or []:
+                    if isinstance(p, str) and testkit.match(p) and "*" not in p:
+                        named.append(p)
+            for p in sorted(set(named)):
+                self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
+                checked += 1
+        self.assertGreater(checked, 0)
+        untouched = {"id": "P15-X99", "owns": ["crates/agent-runner/src/lib.rs"]}
+        self.assertFalse(
+            b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", untouched)
+        )
+
 
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
