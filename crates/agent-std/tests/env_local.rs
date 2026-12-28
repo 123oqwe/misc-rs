@@ -248,9 +248,8 @@ async fn background_killed() {
     .await
     .expect("exec succeeds");
     assert_eq!(status.code, Some(0));
-    let head = no_cr(&status.output.head);
-    #[cfg(windows)]
-    let head = {
+    let mut head = no_cr(&status.output.head);
+    if std::env::consts::OS == "windows" {
         let mut filtered = Vec::new();
         for line in head.split_inclusive(|&byte| byte == b'\n') {
             if line.starts_with(b"[main] bash") {
@@ -258,8 +257,8 @@ async fn background_killed() {
             }
             filtered.extend_from_slice(line);
         }
-        filtered
-    };
+        head = filtered;
+    }
     assert_eq!(head, b"started\n");
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!layout.t.join("late.txt").exists());
