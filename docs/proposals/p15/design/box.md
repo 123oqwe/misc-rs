@@ -418,7 +418,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 ```
 
   - **不放行 `/bin/ps`，换成我们自己的小 `ps`。** `/bin/ps` 带特权（setuid），隔离里只能带着 `no-sandbox` 起，起来就看得到同一个用户所有进程的环境变量；别的程序不用 `ps`，直接调 `sysctl(KERN_PROCARGS2)` 也读得到。上面四句一起写才挡得住，少哪一组都漏（2026-12-28 macOS 26.3 实测：Python、系统自带的 `perl`、`pgrep` 都试过；同一个隔离里的照旧读得到）。
-  - `SandboxEnv::open` 把下面这段写成 `<会话临时目录>/oa-bin/ps`（0755），这个目录排在 `PATH` 最前面。它只答“这个进程还在不在”：别的用法回一行带 `Operation not permitted` 的话，E-91 就会接上怎么放行。命令改得了它，只骗得到自己；主程序在隔离外一直用 `/bin/ps`。
+  - macOS 上每条命令起之前，和 E-21 重建临时目录同一步，把下面这段写成 `<会话临时目录>/oa-bin/ps`（0755），这个目录排在 `PATH` 最前面。**`outside: true` 的命令 `PATH` 里没有它**：命令写得进这个目录，带出去就等于替人在隔离外跑东西。它只答“这个进程还在不在”：别的用法回一行带 `Operation not permitted` 的话，E-91 就会接上怎么放行。命令改得了它，只骗得到同一个会话隔离里的自己；主程序在隔离外一直用 `/bin/ps`。
 
 ```sh
 #!/bin/sh
@@ -426,14 +426,14 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 pids='' head=1 bad=''
 while [ $# -gt 0 ]; do
   case $1 in
-    -p) pids=$2; [ $# -gt 1 ] && shift ;;
-    -p?*) pids=${1#-p} ;;
+    -p) pids="$pids,$2"; [ $# -gt 1 ] && shift ;;
+    -p?*) pids="$pids,${1#-p}" ;;
     -o) [ "$2" = pid= ] && head=''; [ "${2%=}" = pid ] || bad=1; [ $# -gt 1 ] && shift ;;
     *) bad=1 ;;
   esac
   shift
 done
-case $pids in ''|*[!0-9,]*) bad=1 ;; esac
+case $pids in *[!0-9,]*) bad=1 ;; *[0-9]*) ;; *) bad=1 ;; esac
 if [ -n "$bad" ]; then
   echo 'ps: Operation not permitted: in the sandbox only "ps -p <pid>" works, other processes are hidden' >&2
   exit 1
