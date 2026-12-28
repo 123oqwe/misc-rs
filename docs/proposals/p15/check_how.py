@@ -740,7 +740,8 @@ if __name__ == '__main__':
                 continue
             seen[i] = 'how'
             bad += check(i, c['how'])
-            if KNOWN.get(i, '') != names_print(c['how']): bad.append(f'{i}：点名的老代码没登记，跑 check_how.py names --write')
+            if c.get('kind') != 'fix' and KNOWN.get(i, '') != names_print(c['how']):
+                bad.append(f'{i}：点名的老代码没登记，跑 check_how.py names --write')
     for f in a:
         try: data = read(f)
         except (OSError, ValueError) as exc:
