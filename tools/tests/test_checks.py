@@ -4969,7 +4969,7 @@ class X56BatchGateChecks(unittest.TestCase):
             d = info["stage_dir"]
             lines = [
                 "toy: 36/40 (line 34)",
-                "regression: 0/96",
+                "regression: 96/96",
                 "prompt: 36/40 (line 34)",
                 "not run: prompt",
             ]

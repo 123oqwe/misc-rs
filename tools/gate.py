@@ -1836,7 +1836,8 @@ def _validate_judge(doc, stage, candidate, label, root=None):
             expected = counts.get("regression", 32)
             if not m:
                 errors.append(f"judge: regression: no result")
-            elif int(m.group(2)) < expected * 3 or int(m.group(1)) > 3:
+            elif int(m.group(2)) < expected * 3 or int(m.group(1)) > int(m.group(2)) or int(m.group(2)) - int(m.group(1)) > 3:
+                errors.append(f"judge: regression {m.group(1)}/{m.group(2)} below line")
                 errors.append(f"judge: regression {m.group(1)}/{m.group(2)} below line")
         return errors
     jc = _commit_of(doc)
@@ -2909,7 +2910,7 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 continue
             raw_text, _ = _meta_raw_text(stage_dir, meta, f"step9-fake-{i}.raw.log")
             if raw_text is None or not raw_text.strip():
-                errors.append(9, f"finish-{stage}: fake run {i}: raw output missing")
+                errors.append((9, f"finish-{stage}: fake run {i}: raw output missing"))
                 fake_ok = False
                 fake_msgs.append(f"fake run {i}: raw output missing")
                 continue
