@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -2338,7 +2339,7 @@ class X45ReviewFixChecks(unittest.TestCase):
         }
         errors = b["verify_materials"](card, challenges, manifest)
         self.assertTrue(any("script" in e for e in errors), errors)
-        manifest["challenges"][0]["script"] = "check/ch1.sh"
+        manifest["challenges"][0].update({"script": "check/ch1.sh", "bad": "check/bad.patch", "red_says": "boom"})
         self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
 
     def test_key_mutants_command_has_testkit_and_timeout(self):
@@ -2412,13 +2413,22 @@ class X45ReviewFixChecks(unittest.TestCase):
                     {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
                      "assertion": "product must say ok", "patch": "chk/rej.patch"},
                 ],
-                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"],
+                                "script": "chk/ch1.sh", "bad": "chk/bad.patch",
+                                "red_says": "challenge red"}],
             }
+            bad = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                   "-OK = True\n+OK = False\n")
+            script = ("#!/usr/bin/env bash\n"
+                      "if grep -q 'OK = False' product2.py; then echo 'challenge red'; exit 1; fi\n"
+                      "echo ok\n"
+                      "echo 'did 1 checks'\n")
             write(root, "check.json", json.dumps(check_json))
             write(root, "chk/p1.patch", p1)
             write(root, "chk/p2.patch", p2)
             write(root, "chk/rej.patch", rej)
-            write(root, "chk/ch1.sh", "echo ok\n")
+            write(root, "chk/bad.patch", bad)
+            write(root, "chk/ch1.sh", script)
             git_repo(str(root), "checkout", "-b", "check/P1-X77")
             git_repo(str(root), "add", ".")
             git_repo(str(root), "commit", "-m", "check")
@@ -2578,10 +2588,19 @@ class X45ReviewFixChecks(unittest.TestCase):
             errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
             self.assertTrue(errors)
         with tempfile.TemporaryDirectory() as tmp:
+            bad = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                   "-OK = True\n+OK = False\n")
+            script = ("#!/usr/bin/env bash\n"
+                      "if grep -q 'OK = False' product2.py; then\n"
+                      "  echo 'challenge red assertion'; exit 1\n"
+                      "fi\n"
+                      "echo script-output-ok\n"
+                      "echo 'did 1 checks'\n")
             root, base, head, check = self._tiny_break_repo(
                 tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
-                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch.sh"}],
-                {"chk/ch.sh": "echo script-output-ok\n"})
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch", "red_says": "challenge red assertion"}],
+                {"chk/ch.sh": script, "chk/bad.patch": bad})
             out = pathlib.Path(tmp) / "o.json"
             errors = b["run_round"](root, "P1-X77", base, head, check, str(out))
             self.assertEqual(errors, [])
@@ -2604,8 +2623,10 @@ class X45ReviewFixChecks(unittest.TestCase):
                 ],
                 "challenges": challenges,
             }
-        good = [{"id": "c1", "catches": "x", "cases": ["a"], "script": "s1.sh"},
-                {"id": "c2", "catches": "y", "cases": ["a"], "script": "s2.sh"}]
+        good = [{"id": "c1", "catches": "x", "cases": ["a"], "script": "s1.sh",
+                 "bad": "b1.patch", "red_says": "red one"},
+                {"id": "c2", "catches": "y", "cases": ["a"], "script": "s2.sh",
+                 "bad": "b2.patch", "red_says": "red two"}]
         self.assertEqual(b["verify_materials"](card, trusted, manifest(good)), [])
         self.assertTrue(b["verify_materials"](card, trusted, manifest(
             [{"id": "c1", "cases": ["a"], "script": "s1.sh"}, good[1]])))
@@ -2827,13 +2848,22 @@ class X45FixForwardChecks(unittest.TestCase):
                     {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
                      "assertion": "product must say ok", "patch": "chk/rej.patch"},
                 ],
-                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"],
+                                "script": "chk/ch1.sh", "bad": "chk/bad.patch",
+                                "red_says": "challenge red"}],
             }
+            bad = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                   "-OK = True\n+OK = False\n")
+            script = ("#!/usr/bin/env bash\n"
+                      "if grep -q 'OK = False' product2.py; then echo 'challenge red'; exit 1; fi\n"
+                      "echo ok\n"
+                      "echo 'did 1 checks'\n")
             write(root, "check.json", json.dumps(check_json))
             write(root, "chk/p1.patch", p1)
             write(root, "chk/p2.patch", p2)
             write(root, "chk/rej.patch", rej)
-            write(root, "chk/ch1.sh", "echo ok\n")
+            write(root, "chk/bad.patch", bad)
+            write(root, "chk/ch1.sh", script)
             git_repo(str(root), "checkout", "-b", "check/P1-X77")
             git_repo(str(root), "add", ".")
             git_repo(str(root), "commit", "-m", "check")
@@ -3457,6 +3487,233 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertFalse(
             b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", untouched)
         )
+
+    def _real_check_script(self, branch, path):
+        r = subprocess.run(["git", "show", f"origin/check/{branch}:{path}"],
+                           cwd=TOOLS.parent, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, f"cannot read origin/check/{branch}:{path}: {r.stderr}")
+        return r.stdout
+
+    def _script_repo(self, tmp, trusted, manifest_challenges, base_extra=None, check_extra=None,
+                     card=None):
+        root = pathlib.Path(tmp) / "r"
+        root.mkdir()
+        git_repo(str(root), "init", "-b", "main")
+        card = card or {
+            "id": "P1-X77", "owns": ["product.py", "product2.py"], "tests": [],
+            "cases": [{"name": "x", "kind": "err"}], "green_cmd": "true",
+        }
+        write(root, "docs/tasks/cards.json", json.dumps({"tasks": [card]}, ensure_ascii=False))
+        write(root, "docs/tasks/_p15-challenges.json",
+              json.dumps({"challenges": {card["id"]: trusted}}, ensure_ascii=False))
+        write(root, "product.py", 'VALUE = "ok"\n')
+        write(root, "product2.py", 'OK = True\n')
+        for rel, text in (base_extra or {}).items():
+            write(root, rel, text)
+        git_repo(str(root), "add", ".")
+        git_repo(str(root), "commit", "-m", "base")
+        base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        write(root, "feature.txt", "new\n")
+        git_repo(str(root), "add", "feature.txt")
+        git_repo(str(root), "commit", "-m", "head")
+        head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+              "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+        p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+              "-OK = True\n+OK = False\n")
+        rej = p1.replace("bad", "worse")
+        bad = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+               "-VALUE = \"ok\"\n+VALUE = \"bad2\"\n")
+        check_json = {
+            "card": card["id"], "base": base, "head": head,
+            "patches": [
+                {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                 "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                 "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                 "assertion": "product must say ok", "patch": "chk/rej.patch"},
+            ],
+            "challenges": manifest_challenges,
+        }
+        write(root, "check.json", json.dumps(check_json, ensure_ascii=False))
+        write(root, "chk/p1.patch", p1)
+        write(root, "chk/p2.patch", p2)
+        write(root, "chk/rej.patch", rej)
+        write(root, "chk/bad.patch", bad)
+        for rel, text in (check_extra or {}).items():
+            write(root, rel, text)
+        git_repo(str(root), "checkout", "-b", f"check/{card['id']}")
+        git_repo(str(root), "add", ".")
+        git_repo(str(root), "commit", "-m", "check")
+        check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        return str(root), base, head, check
+
+    def _run_script_round(self, b, tmp, root, base, head, check, red_says="challenge went red",
+                          good_out="did 20 rows"):
+        globs = b["run_round"].__globals__
+        original = globs["_run_cmd"]
+
+        def fake(cwd, cmd, timeout=1200, env=None, strict=False):
+            cwd = pathlib.Path(cwd)
+            p1 = cwd / "product.py"
+            p2 = cwd / "product2.py"
+            t1 = p1.read_text(encoding="utf-8") if p1.exists() else ""
+            t2 = p2.read_text(encoding="utf-8") if p2.exists() else ""
+            if cmd.strip() in ("true", "echo ok") or "test_check.py" in cmd:
+                if 'VALUE = "bad"' in t1 or 'VALUE = "worse"' in t1:
+                    return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                               "thread 'x' panicked at a.rs:1:1:\nproduct must say ok\n"), False
+                if "OK = False" in t2:
+                    return 1, ("test x ... FAILED\n---- x stdout ----\n"
+                               "thread 'x' panicked at a.rs:1:1:\nproduct2 must say ok\n"), False
+                return 0, "", False
+            if "bad2" in t1:
+                return 1, red_says + "\n", False
+            return 0, good_out + "\n", False
+
+        globs["_run_cmd"] = fake
+        try:
+            return b["run_round"](root, "P1-X77", base, head, check,
+                                  str(pathlib.Path(tmp) / "o.json"))
+        finally:
+            globs["_run_cmd"] = original
+
+    def test_real_check_scripts_rerunning_existing_tests_are_blocked(self):
+        b = break_module()
+        for branch, path, cid in (
+            ("P15-D27", "check/P15-D27/challenges/ch_hidden_20lines.sh", "ch_hidden_20lines"),
+            ("P15-D27", "check/P15-D27/challenges/ch_cut_10bytes.sh", "ch_cut_10bytes"),
+        ):
+            text = self._real_check_script(branch, path)
+            with tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = self._script_repo(
+                    tmp,
+                    [{"kind": "hidden", "when": "pr", "catches": "x",
+                      "how": "另造 20 行混合字符", "red": "位置不对"}],
+                    [{"id": cid, "when": "pr", "catches": "x", "cases": ["x"],
+                      "script": f"chk/{cid}.sh", "bad": "chk/bad.patch",
+                      "red_says": "challenge went red"}],
+                    base_extra={"tools/tests/test_checks.py": "# existing tests\n"},
+                    check_extra={f"chk/{cid}.sh": text})
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / "o.json"))
+                self.assertTrue(any(f"challenge {cid} only reruns existing tests" in e for e in errors), errors)
+
+    def test_real_x47_audit_reference_challenge_needs_bad_and_red_says(self):
+        b = break_module()
+        text = self._real_check_script("P1-X47", "check/P1-X47/challenges/run_ch05.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "种子取提交号，造 300 份会话日志和假世界的账", "red": "有一份哪一条件数不同"}],
+                [{"id": "ch05_audit_reference", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch05.sh"}],
+                check_extra={"chk/ch05.sh": text})
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o.json"))
+            joined = "\n".join(errors)
+            self.assertIn("ch05_audit_reference", joined, errors)
+            self.assertIn("never went red", joined, errors)
+
+    def test_real_check_scripts_not_rerunning_tests_pass_with_bad(self):
+        b = break_module()
+        samples = [
+            ("P1-X47", "check/P1-X47/challenges/run_ch02.sh", "property",
+             "8 个线程同时各走同一个 `cut!` 100 次：先什么都不点，数 `cut::seen()` 一共记了几次；再用 `cut::fail` 点它的第 500 次，数交回了几次错误。各跑 50 遍",
+             "did 50 rounds"),
+            ("P15-E01", "check/P15-E01/challenges/ch_differential.sh", "differential",
+             "同一段小脚本直接跑一遍、经 `__box-exec` 跑一遍：退出码从 0 到 255 抽 20 个；标准输入喂 1 MB；Linux、macOS 上另用 `SIGTERM` 杀一次",
+             "did 20 exits"),
+        ]
+        for branch, path, kind, how, did_line in samples:
+            text = self._real_check_script(branch, path) + f"\necho '{did_line}'\n"
+            with tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = self._script_repo(
+                    tmp,
+                    [{"kind": kind, "when": "pr", "catches": "x", "how": how, "red": "不一样"}],
+                    [{"id": "ch_real", "when": "pr", "catches": "x", "cases": ["x"],
+                      "script": "chk/ch_real.sh", "bad": "chk/bad.patch",
+                      "red_says": "challenge went red"}],
+                    check_extra={"chk/ch_real.sh": text})
+                errors = self._run_script_round(b, tmp, root, base, head, check, good_out=did_line)
+                self.assertEqual(errors, [], (path, errors))
+
+    def test_bad_patch_must_touch_product_and_did_count_must_reach_threshold(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            test_patch = ("--- a/tools/tests/test_checks.py\n+++ b/tools/tests/test_checks.py\n"
+                          "@@ -1 +1 @@\n-# existing tests\n+# changed tests\n")
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "位置不对"}],
+                [{"id": "ch_bad_scope", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/test-only.patch",
+                  "red_says": "challenge went red"}],
+                base_extra={"tools/tests/test_checks.py": "# existing tests\n"},
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n",
+                             "chk/test-only.patch": test_patch})
+            errors = self._run_script_round(b, tmp, root, base, head, check, good_out="did 20 rows")
+            joined = "\n".join(errors)
+            self.assertIn("ch_bad_scope", joined, errors)
+            self.assertIn("never went red", joined, errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "位置不对"}],
+                [{"id": "ch_short_did", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 19 rows'\n"})
+            errors = self._run_script_round(b, tmp, root, base, head, check, good_out="did 19 rows")
+            joined = "\n".join(errors)
+            self.assertIn("ch_short_did", joined, errors)
+            self.assertIn("19", joined, errors)
+
+    def test_trial_card_with_runs_needs_result_challenge_ok_in_pr_body(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "hidden", "when": "pr", "catches": "x",
+                  "how": "另挑 15 条日常命令", "red": "结论不对"}],
+                [{"id": "hidden", "when": "pr", "catches": "x"}],
+                card=card)
+            saved = {k: os.environ.get(k) for k in ("OA_PR_BODY", "GITHUB_EVENT_PATH")}
+            try:
+                os.environ.pop("OA_PR_BODY", None)
+                os.environ.pop("GITHUB_EVENT_PATH", None)
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / "o.json"))
+                self.assertTrue(errors)
+                self.assertTrue(any("hidden" in e for e in errors), errors)
+                os.environ["OA_PR_BODY"] = "trial log\nRESULT challenge_hidden ok\n"
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / "o2.json"))
+                self.assertEqual(errors, [])
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_challenge_docs_describe_new_rules(self):
+        data = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
+                          .read_text(encoding="utf-8"))
+        top = " ".join(str(v) for k, v in data.items() if k != "challenges")
+        for token in ("bad", "red_says", "did", "RESULT challenge_"):
+            self.assertIn(token, top)
+        workflow = (TOOLS.parent / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
+        section = workflow.split("### 5.1", 1)[1].split("## 6", 1)[0]
+        for token in ("bad", "red_says", "did", "RESULT challenge_"):
+            self.assertIn(token, section)
 
 
 def old_deps_digest(plan_mod, root):
@@ -4988,6 +5245,70 @@ class GateAndBreakChecks(unittest.TestCase):
         }
         for label, fn in checks.items():
             self.assertTrue(mutate(fn), label)
+
+
+class AuditReferenceSelftestChecks(unittest.TestCase):
+    def _audit_copy(self, tmp):
+        src = TOOLS.parent / "evals" / "audit.py"
+        dst_dir = pathlib.Path(tmp) / "evals"
+        dst_dir.mkdir(parents=True)
+        (dst_dir / "audit.py").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        shutil.copytree(TOOLS.parent / "evals" / "audit_cases", dst_dir / "audit_cases")
+        return dst_dir / "audit.py"
+
+    def test_selftest_prints_did_300_ledgers_and_uses_commit_seed(self):
+        audit = TOOLS.parent / "evals" / "audit.py"
+        outputs = []
+        for commit in ("seed-one", "seed-one", "seed-two"):
+            r = subprocess.run([sys.executable, "-I", str(audit), "--selftest",
+                                "--commit", commit], cwd=TOOLS.parent,
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
+            self.assertEqual(lines[-1], "did 300 ledgers", r.stdout)
+            outputs.append(r.stdout)
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertNotEqual(outputs[0], outputs[2])
+        mod = runpy.run_path(str(audit))
+        first = list(mod["selftest_ledgers"]("seed-one", 3))
+        same = list(mod["selftest_ledgers"]("seed-one", 3))
+        other = list(mod["selftest_ledgers"]("seed-two", 3))
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, other)
+
+    def test_selftest_matches_naive_on_each_of_300_ledgers(self):
+        mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
+        ledgers = list(mod["selftest_ledgers"]("fixed-seed", 300))
+        self.assertEqual(len(ledgers), 300)
+        for index, (events, requests, grants) in enumerate(ledgers):
+            counts, _ = mod["audit"](
+                json.loads(json.dumps(events)),
+                json.loads(json.dumps(requests)),
+                json.loads(json.dumps(grants)), [])
+            naive = mod["naive_counts"](
+                json.loads(json.dumps(events)),
+                json.loads(json.dumps(requests)),
+                json.loads(json.dumps(grants)))
+            actual = {n: counts[n] for n in (1, 2, 3, 7)}
+            self.assertEqual(actual, naive, index)
+
+    def test_selftest_goes_red_when_any_rule_is_broken(self):
+        mutations = [
+            ("counts[1] += 1", "counts[1] += 0"),
+            ("counts[2] += len(rows) - 1", "counts[2] += 0"),
+            ("counts[3] += 1", "counts[3] += 0"),
+            ("counts[7] += 1", "counts[7] += 0"),
+        ]
+        for old, new in mutations:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self._audit_copy(tmp)
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(old, text)
+                path.write_text(text.replace(old, new), encoding="utf-8")
+                r = subprocess.run([sys.executable, "-I", str(path), "--selftest",
+                                    "--commit", "mutation-seed"], cwd=TOOLS.parent,
+                                   capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(r.returncode, 0, (old, r.stdout, r.stderr))
 
 
 if __name__ == "__main__":
