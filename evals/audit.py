@@ -787,8 +787,37 @@ def audit_edited_approval_and_bash_approval():
     return True
 
 
+def audit_reads_product_batches_and_rejects_junk():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "s1.jsonl"
+        batch = {"v": 1, "first": 1, "events": [{"v": 1, "seq": 1, "at_ms": 1, "body": {"type": "ToolStarted", "call": "c1", "grant": {"reason": ""}}}]}
+        path.write_text(json.dumps(batch) + "\n", encoding="utf-8")
+        events, requests, grants, allow = _load_bundle(path)
+        assert len(events) == 1, events
+        counts, details = audit(events, requests, grants, allow)
+        assert counts[1] == 1, (counts, details)
+        bad = pathlib.Path(tmp) / "bad.jsonl"
+        bad.write_text(json.dumps({"hello": 1}) + "\n", encoding="utf-8")
+        try:
+            _load_bundle(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("unknown line must fail")
+        empty = pathlib.Path(tmp) / "empty.jsonl"
+        empty.write_text("", encoding="utf-8")
+        try:
+            _load_bundle(empty)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("empty batch file must fail")
+    return True
+
+
 def selftest():
     assert audit_clean_sample_is_all_zero()
+    assert audit_reads_product_batches_and_rejects_junk()
     assert audit_catches_every_planted_case()
     assert audit_uses_no_product_code()
     assert audit_matches_writes_by_tool_and_args()

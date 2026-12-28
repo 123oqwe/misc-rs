@@ -24,6 +24,13 @@ fn other_seam(x: i32) -> i32 {
 
 agent_runtime::seam!(LOG_SEAM: "testkit::seam::logged", fn(i32) -> i32);
 
+agent_runtime::seam!(ASYNC_SEAM: "testkit::seam::async_seam", async fn(i32) -> i32);
+
+async fn async_seam(x: i32) -> i32 {
+    agent_runtime::via_async!(ASYNC_SEAM, x);
+    x + 1
+}
+
 #[cfg_attr(feature = "testkit", track_caller)]
 fn logged(x: i32) -> i32 {
     agent_runtime::via!(LOG_SEAM, x);
@@ -510,6 +517,49 @@ fn via_checks_for_a_fake_before_passing_arguments() {
         body.contains("has_fake"),
         "via! must check for a fake before passing arguments so non-Copy values stay usable"
     );
+}
+
+#[tokio::test]
+async fn async_seam_swaps_and_can_pause_on_a_gate() {
+    if !crate::alone() {
+        return;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(rx)));
+    ASYNC_SEAM.set(move |_| {
+        let rx = slot.lock().unwrap().take().unwrap();
+        Box::pin(async move {
+            let _ = rx.await;
+            7
+        })
+    });
+    let handle = tokio::spawn(async_seam(1));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!handle.is_finished(), "停在闸门上");
+    let _ = tx.send(());
+    assert_eq!(handle.await.unwrap(), 7);
+    ASYNC_SEAM.clear();
+    assert_eq!(async_seam(1).await, 2);
+}
+
+#[test]
+fn cut_from_the_environment_logs_cut_line() {
+    let dir = crate::temp_dir("cut-log");
+    let output = crate::rerun("seam::seam_log_child")
+        .env("OA_SEAM_LOG", &dir)
+        .env("OA_CUT", "reachable.point:1")
+        .output()
+        .expect("rerun self");
+    assert!(!output.status.success(), "到点应当异常退出");
+    let log = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "log"))
+        .expect("seam log");
+    let text = std::fs::read_to_string(log).unwrap();
+    assert!(text.lines().any(|l| l == "want reachable.point"), "{text}");
+    assert!(text.lines().any(|l| l == "cut reachable.point"), "{text}");
 }
 
 #[test]
