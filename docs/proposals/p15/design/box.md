@@ -1050,7 +1050,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | `python3 -m unittest` | 0 | 0 |
   | `echo x > <假家>/a` | 0（文件出现） | 拒绝（文件不出现） |
 
-  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.45 ms，套上 11.72 ms，差 9.26 ms（≤ 50 ms）。
+  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.84 ms，套上 12.58 ms，差 9.74 ms（≤ 50 ms）。
 
   `ps` 与 `sysctl(KERN_PROCARGS2)`（`python3` 起带 `MARK=ONE` 的进程，不用系统自带 sleep）：
 
