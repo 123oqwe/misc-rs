@@ -1250,6 +1250,50 @@ class FixTrialJobChecks(unittest.TestCase):
         head = m.split("jobs:", 1)[0]
         self.assertIn("trial", head.split("description:", 1)[1].split("\n", 1)[0])
 
+    def test_trial_userns_swap_build_log_and_bad_userns_exit(self):
+        t = self._text(".github/workflows/trial.yml")
+
+        def userns_swap_errors(text):
+            locked = text.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[0]
+            opened = text.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[1].split("fi", 1)[0]
+            errors = []
+            if "kernel.apparmor_restrict_unprivileged_userns=1" not in locked or "value=1" not in locked:
+                errors += ["locked does not map to 1"]
+            if "kernel.apparmor_restrict_unprivileged_userns=0" not in opened or "value=0" not in opened:
+                errors += ["open does not map to 0"]
+            return errors
+
+        def build_log_errors(text):
+            builds = [line for line in text.splitlines() if "cargo build " in line]
+            errors = []
+            if not builds:
+                errors += ["no cargo build command found"]
+            for line in builds:
+                if '|| { cat "$out"; exit 1; }' not in line:
+                    errors += [f"cargo build failure does not log before exit: {line.strip()}"]
+            return errors
+
+        def bad_userns_errors(text):
+            block = text.split("- name: validate inputs", 1)[1].split("- name:", 1)[0]
+            errors = []
+            if "bad userns" not in block or "exit 1" not in block:
+                errors += ["bad userns must print and exit nonzero"]
+            return errors
+
+        self.assertEqual([], userns_swap_errors(t))
+        self.assertEqual([], build_log_errors(t))
+        self.assertEqual([], bad_userns_errors(t))
+        swapped = (t.replace("unprivileged_userns=1", "unprivileged_userns=TMP")
+                   .replace("unprivileged_userns=0", "unprivileged_userns=1")
+                   .replace("unprivileged_userns=TMP", "unprivileged_userns=0")
+                   .replace("value=1", "value=TMP").replace("value=0", "value=1")
+                   .replace("value=TMP", "value=0"))
+        self.assertTrue(userns_swap_errors(swapped))
+        build = [line for line in t.splitlines() if "cargo build " in line][0]
+        self.assertTrue(build_log_errors(t.replace(build, build.replace('cat "$out"; ', ""), 1)))
+        userns_block = t.split("- name: validate inputs", 1)[1].split("- name:", 1)[0]
+        self.assertTrue(bad_userns_errors(t.replace(userns_block, userns_block.replace("; exit 1", ""), 1)))
+
     def test_arch_header_exact_and_triggers_only_manual(self):
         t = self._text(".github/workflows/trial.yml")
         self.assertIn("printf 'script: %s\\nsystem: %s\\nuserns: %s\\ncommit: %s\\narch: %s\\n'", t)
@@ -4079,6 +4123,32 @@ class P15PlanChecks(unittest.TestCase):
                 if variant == "extra": self.assertIn("new-extra.json", r.stdout)
                 if variant == "mode": self.assertIn(pairs[10][1].split("/")[-1], r.stdout)
                 if variant == "registry": self.assertIn("_p15-scope.json", r.stdout)
+
+    def test_renaming_swapped_targets_is_rejected(self):
+        b0 = json.loads((TOOLS.parent / "docs/proposals/p15/batch0-cards.json").read_text(encoding="utf-8"))
+        pairs = next(t for t in b0["tasks"] if t["id"] == "P1-X44")["how"]["rename_pairs"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            write(root, "docs/proposals/p15/batch0-cards.json", json.dumps(b0, ensure_ascii=False))
+            for old, _new in pairs:
+                write(root, old, f"same {old}\n")
+            write(root, "docs/tasks/_p15-scope.json", "{}\n")
+            git_repo(root, "init", "-b", "main")
+            git_repo(root, "add", ".")
+            git_repo(root, "commit", "-m", "base")
+            base = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+            (root / pairs[0][0]).rename(root / pairs[1][1])
+            (root / pairs[1][0]).rename(root / pairs[0][1])
+            for old, new in pairs[2:]:
+                target = root / new
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (root / old).rename(target)
+            git_repo(root, "add", "-A")
+            git_repo(root, "commit", "-m", "rename swapped")
+            r = run_plan(root, "renames", "--base", base, "--head", "HEAD")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("wrong rename target", r.stdout)
 
     def test_a_batch_opens_by_its_skeletons(self):
         with tempfile.TemporaryDirectory() as tmp:
