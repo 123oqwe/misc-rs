@@ -123,17 +123,26 @@ PY
   write_macos_profile "$TRIAL/peek/r.sb" no $'(deny default)\n(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)\n(allow process-info* (target same-sandbox))\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   write_macos_profile "$TRIAL/peek/bo.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))\n(allow sysctl-read (sysctl-name-prefix "kern."))\n(deny sysctl-read (sysctl-name "kern.procargs2"))'
   write_macos_profile "$TRIAL/peek/b1.sb" no
+  cat > "$TRIAL/peek/probe.pl" <<'PL'
+use strict; use warnings;
+my ($pid,$mark)=@ARGV;
+my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("Q",1<<20);
+my $r=syscall(202,$mib,3,$buf,$len,0,0);
+if ($r==0 && index($buf,$mark)>=0) { print "看到 ", substr($mark,-3), "\n"; exit 0 }
+print "errno $!\n"; exit 1;
+PL
   MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local outside=$!
   sleep 0.3
-  local rule out
+  local rule out pout
   for rule in a b e26 m o r bo b1 ps-with ps-without; do
     local pf="$TRIAL/peek/$rule.sb"
     [ -f "$pf" ] || pf="$TRIAL/$rule.sb"
     out=$(macos_run "$pf" /bin/sh -c \
       "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
-    echo "T2 peek rule=$rule $out"
-    if [ "$rule" = b1 ] && ! grep -q '外: 看到 ONE' <<<"$out" && grep -q '同隔离: 看到 MINE' <<<"$out"; then
+    pout=$(macos_run "$pf" /usr/bin/perl "$TRIAL/peek/probe.pl" "$outside" MARK=ONE 2>&1)
+    echo "T2 peek rule=$rule $out perl=$(echo "$pout" | tr '\n' ' ')"
+    if [ "$rule" = b1 ] && grep -q '外: errno 1' <<<"$out" && grep -q '同隔离: 看到 MINE' <<<"$out" && grep -q 'Operation not permitted' <<<"$pout"; then
       PEEK_HIDDEN=1
     fi
   done
@@ -571,7 +580,10 @@ PY
     echo "T3 $method file=$frc($f_out) abstract=$arc($a_out) python=$py_rc tsx=$tsx_rc py_err=$(tr '\n' ' ' < "$TRIAL/py.err") tsx_err=$(tr '\n' ' ' < "$TRIAL/tsx.err")"
     case "$method" in
       hide_run) { [ "$frc" -ne 0 ] && grep -q 'ENOENT' <<<"$f_out"; } || fail=1 ;;
-      hide_run_landlock) [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
+      hide_run_landlock)
+        { [ "$frc" -ne 0 ] && grep -q ENOENT <<<"$f_out"; } || fail=1
+        { [ "$arc" -ne 0 ] && grep -q EPERM <<<"$a_out"; } || fail=1
+        [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
       block_af_unix)
         { [ "$py_rc" -ne 0 ] && grep -q 'PermissionError' "$TRIAL/py.err"; } || fail=1
         { [ "$tsx_rc" -ne 0 ] && grep -q 'EPERM' "$TRIAL/tsx.err"; } || fail=1 ;;

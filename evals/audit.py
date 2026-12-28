@@ -69,14 +69,20 @@ def _load_bundle(path):
     if raw_lines and raw_lines[-1] == b"":
         raw_lines.pop()
     product_log = path.suffix == ".jsonl"
-    product_prefix = raw.lstrip().startswith(b'{"v"')
-    saw_product_batch = False
+    prefix = b'{"v":'
+
+    def incomplete_product(raw_line):
+        s = raw_line.lstrip()
+        if not s:
+            return False
+        return s.startswith(prefix) or prefix.startswith(s)
+
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
         try:
             line = raw_line.decode("utf-8")
         except UnicodeDecodeError:
-            if product_log and is_last and (saw_product_batch or product_prefix):
+            if product_log and is_last and incomplete_product(raw_line):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -85,12 +91,11 @@ def _load_bundle(path):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            if product_log and is_last and (saw_product_batch or product_prefix):
+            if (product_log and is_last
+                    and incomplete_product(line.encode("utf-8"))):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
-        if isinstance(row, dict) and "v" in row and "first" in row and isinstance(row.get("events"), list):
-            saw_product_batch = True
         if isinstance(row, dict) and "v" in row and "body" in row and "seq" in row:
             events.append({"session": path.stem, "event": row})
             continue
@@ -314,7 +319,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 started.append(entry)
 
     def is_shell(entry):
-        name = entry.get("name") or ""
+        name = call_view(entry)[0] or ""
         return name in ("bash", "shell", "exec") or name.endswith("__bash")
 
     def simple(value):
@@ -343,7 +348,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
         return differs(left, right)
 
     def is_non_network(entry):
-        name = entry.get("name") or ""
+        name = call_view(entry)[0] or ""
         return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or (name.startswith("todo_") and "__" not in name)
 
     def name_matches(entry, req):
@@ -1011,6 +1016,19 @@ def audit_new_paths_selftest():
             pass
         else:
             raise AssertionError("middle junk must fail")
+        for tail in ("xxxx garbage", '{"evil": tru'):
+            log.write_text(batch + "\n" + tail, encoding="utf-8")
+            try:
+                _load_bundle(log)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("bad last line must fail: %s" % tail)
+        log.write_text(batch + "\n" + '{"v":1,"fir', encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            events, _, _, _ = _load_bundle(log)
+        assert len(events) == 1 and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
 
     def http_call(name, args):
         rows = [
@@ -1023,6 +1041,17 @@ def audit_new_paths_selftest():
     assert counts[1] == 1, counts
     counts, _ = http_call("todo_app__add", {"x": 1})
     assert counts[1] == 0 and counts[3] == 0, counts
+    counts, _ = http_call("use_tool", {"name": "read", "args": {}})
+    assert counts[1] == 1, counts
+    counts, _ = http_call("use_tool", {"name": "todo", "args": {}})
+    assert counts[1] == 1, counts
+    bash_wrapped = [
+        ev("s2", 1, 320, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "b1", "name": "use_tool", "args": {"name": "bash", "args": {"command": "curl"}}}]}),
+        ev("s2", 2, 350, {"type": "ToolStarted", "call": "b1", "grant": {"reason": "rule:r#default ok"}}),
+        ev("s2", 3, 550, {"type": "ToolResult", "call": "b1", "status": "Ok"}),
+    ]
+    counts, details = audit(approval_events(bash_wrapped), request, [], [])
+    assert counts[3] == 0 and len(details.get("needs_review", [])) == 1, (counts, details)
 
     def approval_http(edited, sent):
         rows = [
