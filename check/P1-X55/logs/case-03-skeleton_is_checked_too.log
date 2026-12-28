@@ -1,9 +1,8 @@
-# 用例 3：skeleton_is_checked_too
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_skeleton_is_checked_too
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_skeleton_is_checked_too (__main__.P15GuardChecks.test_skeleton_is_checked_too) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.676s
+Ran 1 test in 0.675s
 
 OK

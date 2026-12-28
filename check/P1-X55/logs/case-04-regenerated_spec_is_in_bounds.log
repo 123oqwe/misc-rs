@@ -1,9 +1,8 @@
-# 用例 4：regenerated_spec_is_in_bounds
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_regenerated_spec_is_in_bounds
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_regenerated_spec_is_in_bounds (__main__.P15GuardChecks.test_regenerated_spec_is_in_bounds) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.505s
+Ran 1 test in 0.680s
 
 OK

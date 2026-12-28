@@ -1,9 +1,8 @@
-# 用例 2：file_outside_the_card_is_refused
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_file_outside_the_card_is_refused
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_file_outside_the_card_is_refused (__main__.P15GuardChecks.test_file_outside_the_card_is_refused) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.533s
+Ran 1 test in 0.572s
 
 OK

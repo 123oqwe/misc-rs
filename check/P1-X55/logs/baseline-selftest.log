@@ -1,5 +1,3 @@
-# 命令：bash tools/selftest.sh
-# 退出码：0
 test_batch0_bad_projection_never_grants_access (test_checks.ChecksTest.test_batch0_bad_projection_never_grants_access) ... ok
 test_batch0_dispatch_uses_the_authoritative_card (test_checks.ChecksTest.test_batch0_dispatch_uses_the_authoritative_card) ... ok
 test_batch0_rejects_invalid_path_or_incomplete_rename_before_dispatch (test_checks.ChecksTest.test_batch0_rejects_invalid_path_or_incomplete_rename_before_dispatch) ... ok
@@ -32,6 +30,8 @@ test_tdd_skips_trunk_g_and_x_cards (test_checks.ChecksTest.test_tdd_skips_trunk_
 test_a_new_tool_test_runs_without_being_listed (test_checks.P15GuardChecks.test_a_new_tool_test_runs_without_being_listed) ... ok
 test_file_outside_the_card_is_refused (test_checks.P15GuardChecks.test_file_outside_the_card_is_refused) ... ok
 test_fix_main_brings_its_own_card (test_checks.P15GuardChecks.test_fix_main_brings_its_own_card) ... ok
+test_gate_docs_only_skips_first_commit (test_checks.P15GuardChecks.test_gate_docs_only_skips_first_commit) ... ok
+test_gate_touching_code_is_checked_like_normal (test_checks.P15GuardChecks.test_gate_touching_code_is_checked_like_normal) ... ok
 test_hand_edited_spec_is_refused (test_checks.P15GuardChecks.test_hand_edited_spec_is_refused) ... ok
 test_no_lane_scratch_in_main (test_checks.P15GuardChecks.test_no_lane_scratch_in_main) ... ok
 test_normal_card_may_edit_old_file (test_checks.P15GuardChecks.test_normal_card_may_edit_old_file) ... ok
@@ -42,6 +42,7 @@ test_p15_has_no_skeleton_bypass (test_checks.P15GuardChecks.test_p15_has_no_skel
 test_proof_is_for_this_commit (test_checks.P15GuardChecks.test_proof_is_for_this_commit) ... ok
 test_provenance_before_impl (test_checks.P15GuardChecks.test_provenance_before_impl) ... ok
 test_regenerated_spec_is_in_bounds (test_checks.P15GuardChecks.test_regenerated_spec_is_in_bounds) ... ok
+test_reject_middle_delete_restored (test_checks.P15GuardChecks.test_reject_middle_delete_restored) ... ok
 test_samples_belong_to_a_card (test_checks.P15GuardChecks.test_samples_belong_to_a_card) ... ok
 test_skeleton_is_checked_too (test_checks.P15GuardChecks.test_skeleton_is_checked_too) ... ok
 test_skeleton_may_fill_in_old_places (test_checks.P15GuardChecks.test_skeleton_may_fill_in_old_places) ... ok
@@ -75,9 +76,20 @@ test_tool_line_cannot_wait_for_team_line (test_checks.P15PlanChecks.test_tool_li
 test_two_gates_in_one_batch (test_checks.P15PlanChecks.test_two_gates_in_one_batch) ... ok
 test_unknown_stage_rejected (test_checks.P15PlanChecks.test_unknown_stage_rejected) ... ok
 test_whole_graph_merges_to_the_end (test_checks.P15PlanChecks.test_whole_graph_merges_to_the_end) ... ok
+test_accept_prompt_only (test_checks.P1X48DocsChecks.test_accept_prompt_only) ... ok
+test_constraints_keep_positive_control (test_checks.P1X48DocsChecks.test_constraints_keep_positive_control) ... ok
+test_flow_is_pure (test_checks.P1X48DocsChecks.test_flow_is_pure) ... ok
+test_freeze_unchanged (test_checks.P1X48DocsChecks.test_freeze_unchanged) ... ok
+test_review_bot_skips_nothing (test_checks.P1X48DocsChecks.test_review_bot_skips_nothing) ... ok
+test_review_rules_know_the_new_cards (test_checks.P1X48DocsChecks.test_review_rules_know_the_new_cards) ... ok
+test_rules_live_in_one_place (test_checks.P1X48DocsChecks.test_rules_live_in_one_place) ... ok
+test_live_eval_never_in_pr_pool (test_checks.X43RecordsTest.test_live_eval_never_in_pr_pool) ... ok
+test_old_baseline_is_labelled (test_checks.X43RecordsTest.test_old_baseline_is_labelled) ... ok
+test_report_compares_metadata_per_task (test_checks.X43RecordsTest.test_report_compares_metadata_per_task) ... ok
+test_report_selftest_passes (test_checks.X43RecordsTest.test_report_selftest_passes) ... ok
 
 ----------------------------------------------------------------------
-Ran 73 tests in 292.511s
+Ran 87 tests in 287.102s
 
 OK
 OK   s3-own-todo（退出码 0/0）

@@ -1,11 +1,9 @@
 --- a/tools/check_tdd.py
 +++ b/tools/check_tdd.py
-@@ -24,11 +24,7 @@
- fn_blocks = CP["_fn_blocks"]
- subseq = CP["_subseq"]
+@@ -26,9 +26,7 @@
  def exempt(tid, t):
--    if tid.startswith("P15-"):
--        return None
+     if tid.startswith("P15-"):
+         return None
 -    if t.get("trunk") is True:
 -        return "主干卡"
 -    return {"G": "骨架卡", "X": "集成卡"}.get(tid.split("-", 1)[1][0])

@@ -1,0 +1,31 @@
+$ git rev-parse HEAD
+09a2f293566ed720c668b05ac0f97cff5cdd7103
+$ git rev-parse origin/main
+339e029721565546430bf175203198b0a8b06f7b
+$ git merge-base HEAD origin/main
+339e029721565546430bf175203198b0a8b06f7b
+$ git diff --name-only base..HEAD
+tools/check_paths.py
+tools/check_tdd.py
+tools/plan.py
+tools/selftest.sh
+tools/tests/test_checks.py
+$ git show --stat --oneline 0400c6f4
+0400c6f4 [P1-X55] test: 改了卡外、老测试缩水和测试没先红的当场拦下来
+ tools/tests/test_checks.py | 539 +++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 539 insertions(+)
+$ git diff --numstat 339e0297..HEAD
+635	47	tools/check_paths.py
+253	67	tools/check_tdd.py
+7	1	tools/plan.py
+16	9	tools/selftest.sh
+604	0	tools/tests/test_checks.py
+$ git show --stat --oneline fe3cf076
+fe3cf076 [P1-X55] test: 补门卡首交与中途删断言再补回的反例
+ tools/tests/test_checks.py | 40 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
+$ git show --stat --oneline 6b3d3518
+6b3d3518 [P1-X55] impl: 证据带提交号，缺失或对不上不认；未接 proof 前只提示
+ tools/check_tdd.py         | 16 ++++++++++------
+ tools/tests/test_checks.py | 33 +++++++++++++++++++++++++++++----
+ 2 files changed, 39 insertions(+), 10 deletions(-)

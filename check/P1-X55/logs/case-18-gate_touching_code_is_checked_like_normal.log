@@ -1,0 +1,8 @@
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_gate_touching_code_is_checked_like_normal
+# 退出码：0
+test_gate_touching_code_is_checked_like_normal (__main__.P15GuardChecks.test_gate_touching_code_is_checked_like_normal) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.376s
+
+OK

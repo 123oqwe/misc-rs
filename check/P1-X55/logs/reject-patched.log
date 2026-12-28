@@ -1,4 +1,0 @@
-# 命令：python3 -I check/P1-X55/challenges/reject_fixture.py <repo with contract-reject patch>
-# 实际：check_tdd 退出 0（接受中途删断言再补回）→ 补丁存活
-exit 0
-P15-A02: 4 个提交，问题 0 处

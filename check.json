@@ -1,0 +1,146 @@
+{
+  "card": "P1-X55",
+  "base": "339e029721565546430bf175203198b0a8b06f7b",
+  "head": "09a2f293566ed720c668b05ac0f97cff5cdd7103",
+  "patches": [
+    {
+      "id": "b1_allow_outside_file",
+      "file": "tools/check_paths.py",
+      "line": 619,
+      "reject": false,
+      "cases": [
+        "file_outside_the_card_is_refused"
+      ],
+      "assertion": "0 != 1 : P15-B11: 改了 3 个文件，越界 0 个",
+      "patch": "check/P1-X55/patches/break/b1_allow_outside_file.patch"
+    },
+    {
+      "id": "b2_skip_first_commit_purity",
+      "file": "tools/check_tdd.py",
+      "line": 177,
+      "reject": false,
+      "cases": [
+        "provenance_before_impl"
+      ],
+      "assertion": "0 != 1 : P15-A02: red evidence was not checked (--proof not given); wiring is P1-X49's job",
+      "patch": "check/P1-X55/patches/break/b2_skip_first_commit_purity.patch"
+    },
+    {
+      "id": "r1_only_final_state",
+      "file": "tools/check_tdd.py",
+      "line": 225,
+      "reject": true,
+      "cases": [
+        "old_tests_only_grow"
+      ],
+      "assertion": "0 != 1 : P15-A02: 3 个提交，问题 0 处",
+      "patch": "check/P1-X55/patches/reject/r1_only_final_state.patch"
+    },
+    {
+      "id": "fg1_drop_edits",
+      "file": "tools/check_paths.py",
+      "line": 359,
+      "reject": false,
+      "cases": [
+        "normal_card_may_edit_old_file"
+      ],
+      "assertion": "1 != 0 : P15-B11: 不许改 crates/agent-cli/src/open.rs",
+      "patch": "check/P1-X55/patches/first_green/fg1_drop_edits.patch"
+    },
+    {
+      "id": "fg2_spec_rejected",
+      "file": "tools/check_paths.py",
+      "line": 447,
+      "reject": false,
+      "cases": [
+        "regenerated_spec_is_in_bounds"
+      ],
+      "assertion": "1 != 0 : P15-M01: 不许改 docs/04-spec/07-std-providers.md",
+      "patch": "check/P1-X55/patches/first_green/fg2_spec_rejected.patch"
+    },
+    {
+      "id": "fg3_trunk_not_exempt",
+      "file": "tools/check_tdd.py",
+      "line": 29,
+      "reject": false,
+      "cases": [
+        "old_trunk_cards_skip_tdd_too"
+      ],
+      "assertion": "1 != 0 : P1-X45: 只有 1 个提交，至少要两个（先红后绿）",
+      "patch": "check/P1-X55/patches/first_green/fg3_trunk_not_exempt.patch"
+    },
+    {
+      "id": "fg4_skeleton_old_rs_refused",
+      "file": "tools/check_paths.py",
+      "line": 357,
+      "reject": false,
+      "cases": [
+        "skeleton_may_fill_in_old_places"
+      ],
+      "assertion": "1 != 0 : P15-G02: 不许改 crates/agent-runtime/src/driver.rs",
+      "patch": "check/P1-X55/patches/first_green/fg4_skeleton_old_rs_refused.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch1_allow_outside",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 file_outside_the_card_is_refused",
+      "cases": [
+        "file_outside_the_card_is_refused"
+      ],
+      "assertion": "0 != 1 : P15-B11: 改了 3 个文件，越界 0 个",
+      "patch": "check/P1-X55/challenges/ch1_allow_outside.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch2_accept_compile_failure",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 p15_has_no_skeleton_bypass",
+      "cases": [
+        "p15_has_no_skeleton_bypass"
+      ],
+      "assertion": "0 != 1 : P15-A02: 2 个提交，问题 0 处",
+      "patch": "check/P1-X55/challenges/ch2_accept_compile_failure.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch3_allow_ignore",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 old_tests_only_grow",
+      "cases": [
+        "old_tests_only_grow"
+      ],
+      "assertion": "0 != 1 : P15-A02: 3 个提交，问题 0 处",
+      "patch": "check/P1-X55/challenges/ch3_allow_ignore.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch4_selftest_ignore_python",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 a_new_tool_test_runs_without_being_listed",
+      "cases": [
+        "a_new_tool_test_runs_without_being_listed"
+      ],
+      "assertion": "0 != 1 : test_fail",
+      "patch": "check/P1-X55/challenges/ch4_selftest_ignore_python.patch",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch5_accept_first_green_failed",
+      "when": "pr",
+      "catches": "放过本应拒绝的输入或拒绝正例 provenance_before_impl",
+      "cases": [
+        "provenance_before_impl"
+      ],
+      "assertion": "0 != 1 : P15-A02: 2 个提交，问题 0 处",
+      "patch": "check/P1-X55/challenges/ch5_accept_first_green_failed.patch",
+      "passed": true,
+      "exit": 0
+    }
+  ]
+}

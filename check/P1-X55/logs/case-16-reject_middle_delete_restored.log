@@ -1,0 +1,8 @@
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_reject_middle_delete_restored
+# 退出码：0
+test_reject_middle_delete_restored (__main__.P15GuardChecks.test_reject_middle_delete_restored) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.939s
+
+OK

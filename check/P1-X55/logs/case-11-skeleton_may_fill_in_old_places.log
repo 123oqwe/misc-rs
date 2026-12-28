@@ -1,9 +1,8 @@
-# 用例 11：skeleton_may_fill_in_old_places
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_skeleton_may_fill_in_old_places
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_skeleton_may_fill_in_old_places (__main__.P15GuardChecks.test_skeleton_may_fill_in_old_places) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 1.034s
+Ran 1 test in 1.347s
 
 OK

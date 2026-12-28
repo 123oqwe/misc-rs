@@ -1,5 +1,5 @@
-# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/first_green/fg-03-old-trunk-tdd-not-skipped.patch
-# test: P15GuardChecks.test_old_trunk_cards_skip_tdd_too
+# patch: fg3_trunk_not_exempt
+# test: old_trunk_cards_skip_tdd_too
 # exit: 1
 test_old_trunk_cards_skip_tdd_too (__main__.P15GuardChecks.test_old_trunk_cards_skip_tdd_too) ... FAIL
 
@@ -7,15 +7,15 @@ test_old_trunk_cards_skip_tdd_too (__main__.P15GuardChecks.test_old_trunk_cards_
 FAIL: test_old_trunk_cards_skip_tdd_too (__main__.P15GuardChecks.test_old_trunk_cards_skip_tdd_too)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 953, in test_old_trunk_cards_skip_tdd_too
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1346, in test_old_trunk_cards_skip_tdd_too
     self.assertEqual(r1.returncode, 0, out1)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 1 != 0 : P1-X45: 只有 1 个提交，至少要两个（先红后绿）
-P1-X45: 第 1 个提交 cf2f441ee5: 只许动本卡 tests 里的文件，却改了 README.md
+P1-X45: 第 1 个提交 24779d8b9b: 只许动本卡 tests 里的文件，却改了 README.md
 P1-X45: 1 个提交，问题 2 处
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.502s
+Ran 1 test in 0.946s
 
 FAILED (failures=1)

@@ -1,5 +1,5 @@
-# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/challenges/ch-02-accept-compile-failure.patch
-# test: P15GuardChecks.test_p15_has_no_skeleton_bypass
+# patch: ch2_accept_compile_failure
+# test: p15_has_no_skeleton_bypass
 # exit: 1
 test_p15_has_no_skeleton_bypass (__main__.P15GuardChecks.test_p15_has_no_skeleton_bypass) ... FAIL
 
@@ -7,13 +7,13 @@ test_p15_has_no_skeleton_bypass (__main__.P15GuardChecks.test_p15_has_no_skeleto
 FAIL: test_p15_has_no_skeleton_bypass (__main__.P15GuardChecks.test_p15_has_no_skeleton_bypass)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 822, in test_p15_has_no_skeleton_bypass
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1215, in test_p15_has_no_skeleton_bypass
     self.assertEqual(rc, 1, out)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^
 AssertionError: 0 != 1 : P15-A02: 2 个提交，问题 0 处
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 3.306s
+Ran 1 test in 4.274s
 
 FAILED (failures=1)

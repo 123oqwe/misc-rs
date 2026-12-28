@@ -1,0 +1,14 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -317,9 +317,9 @@
+                                 q -= 1
+                         already = text in olds
+                         break
+-            if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
++            if False and "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
+                 issues.append(f"line {start + 1}: added #[ignore]")
+-            elif not already and (s.startswith("#![") or nxt in old_fn_names or
++            elif not already and (s.startswith("#![") or
+                                   (is_mod and (item in {l.strip() for l in bl} or wraps_old)) or
+                                   ("ignore" in text and "cfg_attr" in text)):
+                 issues.append(f"line {start + 1}: test condition added: {text}")

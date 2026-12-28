@@ -1,5 +1,5 @@
-# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/challenges/ch-05-accept-first-green-failed.patch
-# test: P15GuardChecks.test_provenance_before_impl
+# patch: ch5_accept_first_green_failed
+# test: provenance_before_impl
 # exit: 1
 test_provenance_before_impl (__main__.P15GuardChecks.test_provenance_before_impl) ... FAIL
 
@@ -7,13 +7,13 @@ test_provenance_before_impl (__main__.P15GuardChecks.test_provenance_before_impl
 FAIL: test_provenance_before_impl (__main__.P15GuardChecks.test_provenance_before_impl)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 1168, in test_provenance_before_impl
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1561, in test_provenance_before_impl
     self.assertEqual(rc, 1, out)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^
 AssertionError: 0 != 1 : P15-A02: 2 个提交，问题 0 处
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 8.083s
+Ran 1 test in 3.109s
 
 FAILED (failures=1)

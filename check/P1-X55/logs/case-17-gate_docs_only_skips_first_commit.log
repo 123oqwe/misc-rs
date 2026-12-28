@@ -1,0 +1,8 @@
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_gate_docs_only_skips_first_commit
+# 退出码：0
+test_gate_docs_only_skips_first_commit (__main__.P15GuardChecks.test_gate_docs_only_skips_first_commit) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.369s
+
+OK

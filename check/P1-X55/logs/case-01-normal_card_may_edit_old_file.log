@@ -1,9 +1,8 @@
-# 用例 1：normal_card_may_edit_old_file
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_normal_card_may_edit_old_file
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_normal_card_may_edit_old_file (__main__.P15GuardChecks.test_normal_card_may_edit_old_file) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.550s
+Ran 1 test in 0.471s
 
 OK

@@ -1,9 +1,8 @@
-# 用例 14：no_lane_scratch_in_main
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_no_lane_scratch_in_main
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_no_lane_scratch_in_main (__main__.P15GuardChecks.test_no_lane_scratch_in_main) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 1.740s
+Ran 1 test in 1.653s
 
 OK

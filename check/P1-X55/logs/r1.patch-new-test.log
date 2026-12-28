@@ -1,0 +1,19 @@
+# patch: r1_only_final_state
+# test: reject_middle_delete_restored
+# exit: 1
+test_reject_middle_delete_restored (__main__.P15GuardChecks.test_reject_middle_delete_restored) ... FAIL
+
+======================================================================
+FAIL: test_reject_middle_delete_restored (__main__.P15GuardChecks.test_reject_middle_delete_restored)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1624, in test_reject_middle_delete_restored
+    self.assertEqual(r.returncode, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : P15-A02: 3 个提交，问题 0 处
+
+
+----------------------------------------------------------------------
+Ran 1 test in 1.099s
+
+FAILED (failures=1)

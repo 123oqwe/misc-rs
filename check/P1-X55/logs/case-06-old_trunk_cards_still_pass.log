@@ -1,9 +1,8 @@
-# 用例 6：old_trunk_cards_still_pass
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_old_trunk_cards_still_pass
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_old_trunk_cards_still_pass (__main__.P15GuardChecks.test_old_trunk_cards_still_pass) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.358s
+Ran 1 test in 0.364s
 
 OK

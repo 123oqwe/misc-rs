@@ -1,0 +1,13 @@
+== gate two impl-only commits (must reject) rc= 1
+P15-X06: red evidence was not checked (--proof not given); wiring is P1-X49's job
+P15-X06: 第 1 个提交没有改本卡 tests 里的文件（空提交也不行）
+P15-X06: 第 1 个提交 2d1bb340db: 只许动本卡 tests 里的文件，却改了 crates/a/src/a.rs
+P15-X06: 2 个提交，问题 2 处
+== gate docs/gates + tests/data only single commit (must pass) rc= 0
+P15-X06: red evidence was not checked (--proof not given); wiring is P1-X49's job
+P15-X06: 1 个提交，问题 0 处
+== gate touching code single commit (must reject) rc= 1
+P15-X06: red evidence was not checked (--proof not given); wiring is P1-X49's job
+P15-X06: 第 1 个提交 a6203f5b66: 只许动本卡 tests 里的文件，却改了 tools/gate.py
+P15-X06: 只有 1 个提交，至少要两个（先红后绿）
+P15-X06: 1 个提交，问题 2 处

@@ -1,6 +1,6 @@
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -322,7 +322,7 @@
+@@ -356,7 +356,7 @@
              return True
          return (p.endswith(".rs") and p in base_files) or p.startswith("docs/proposals/p15/") \
              or p == "docs/06-topology.md"

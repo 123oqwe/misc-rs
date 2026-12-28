@@ -1,6 +1,6 @@
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -324,7 +324,7 @@
+@@ -358,7 +358,7 @@
              or p == "docs/06-topology.md"
      pats = list(card.get("owns") or []) + list(card.get("edits") or []) + \
          list(card.get("tests") or []) + list(card.get("fixtures") or [])

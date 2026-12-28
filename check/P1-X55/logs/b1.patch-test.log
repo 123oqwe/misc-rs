@@ -1,5 +1,5 @@
-# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/break/break-01-allow-outside-file.patch
-# test: P15GuardChecks.test_file_outside_the_card_is_refused
+# patch: b1_allow_outside_file
+# test: file_outside_the_card_is_refused
 # exit: 1
 test_file_outside_the_card_is_refused (__main__.P15GuardChecks.test_file_outside_the_card_is_refused) ... FAIL
 
@@ -7,13 +7,13 @@ test_file_outside_the_card_is_refused (__main__.P15GuardChecks.test_file_outside
 FAIL: test_file_outside_the_card_is_refused (__main__.P15GuardChecks.test_file_outside_the_card_is_refused)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 723, in test_file_outside_the_card_is_refused
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1116, in test_file_outside_the_card_is_refused
     self.assertEqual(r.returncode, 1, out)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 0 != 1 : P15-B11: 改了 3 个文件，越界 0 个
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.671s
+Ran 1 test in 1.366s
 
 FAILED (failures=1)

@@ -1,0 +1,11 @@
+--- a/tools/check_tdd.py
++++ b/tools/check_tdd.py
+@@ -222,7 +222,7 @@
+                         added.extend(l.strip() for l in ft.splitlines()[j1:j2])
+                 if added:
+                     first_lines[p] = added
+-        for idx, (c, files) in enumerate(zip(commits, changes), 1):
++        for idx, (c, files) in enumerate(zip(commits[:1], changes[:1]), 1):
+             prev = c + "^"
+             for p in files:
+                 if idx > 1 and p in first_frozen:

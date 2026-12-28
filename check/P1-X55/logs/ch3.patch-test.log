@@ -1,5 +1,5 @@
-# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/challenges/ch-03-allow-ignore.patch
-# test: P15GuardChecks.test_old_tests_only_grow
+# patch: ch3_allow_ignore
+# test: old_tests_only_grow
 # exit: 1
 test_old_tests_only_grow (__main__.P15GuardChecks.test_old_tests_only_grow) ... FAIL
 
@@ -7,13 +7,13 @@ test_old_tests_only_grow (__main__.P15GuardChecks.test_old_tests_only_grow) ... 
 FAIL: test_old_tests_only_grow (__main__.P15GuardChecks.test_old_tests_only_grow)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 866, in test_old_tests_only_grow
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1259, in test_old_tests_only_grow
     self.assertEqual(rc, 1, out)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^
 AssertionError: 0 != 1 : P15-A02: 3 个提交，问题 0 处
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 4.062s
+Ran 1 test in 2.663s
 
 FAILED (failures=1)

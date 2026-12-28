@@ -1,9 +1,8 @@
-# 用例 9：samples_belong_to_a_card
 # 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_samples_belong_to_a_card
-# 退出码：0（日志内 unittest 结果 OK）
+# 退出码：0
 test_samples_belong_to_a_card (__main__.P15GuardChecks.test_samples_belong_to_a_card) ... ok
 
 ----------------------------------------------------------------------
-Ran 1 test in 2.750s
+Ran 1 test in 3.487s
 
 OK

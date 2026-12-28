@@ -1,5 +1,5 @@
-# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/first_green/fg-01-drop-edits-from-allowed.patch
-# test: P15GuardChecks.test_normal_card_may_edit_old_file
+# patch: fg1_drop_edits
+# test: normal_card_may_edit_old_file
 # exit: 1
 test_normal_card_may_edit_old_file (__main__.P15GuardChecks.test_normal_card_may_edit_old_file) ... FAIL
 
@@ -7,7 +7,7 @@ test_normal_card_may_edit_old_file (__main__.P15GuardChecks.test_normal_card_may
 FAIL: test_normal_card_may_edit_old_file (__main__.P15GuardChecks.test_normal_card_may_edit_old_file)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 710, in test_normal_card_may_edit_old_file
+  File "/private/tmp/x55-work/tools/tests/test_checks.py", line 1103, in test_normal_card_may_edit_old_file
     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 1 != 0 : P15-B11: 不许改 crates/agent-cli/src/open.rs（不在本卡的 owns、edits、tests、fixtures 里（骨架卡按 creates、edits））
@@ -15,6 +15,6 @@ P15-B11: 改了 2 个文件，越界 1 个
 
 
 ----------------------------------------------------------------------
-Ran 1 test in 0.715s
+Ran 1 test in 1.220s
 
 FAILED (failures=1)

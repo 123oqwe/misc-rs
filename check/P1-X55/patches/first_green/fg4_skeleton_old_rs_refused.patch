@@ -1,12 +1,11 @@
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -320,8 +320,7 @@
+@@ -354,7 +354,7 @@
      if tid.startswith("P15-G"):
          if _match_any(p, list(card.get("creates") or []) + list(card.get("edits") or [])):
              return True
 -        return (p.endswith(".rs") and p in base_files) or p.startswith("docs/proposals/p15/") \
--            or p == "docs/06-topology.md"
-+        return p.startswith("docs/proposals/p15/") or p == "docs/06-topology.md"
++        return p.startswith("docs/proposals/p15/") \
+             or p == "docs/06-topology.md"
      pats = list(card.get("owns") or []) + list(card.get("edits") or []) + \
          list(card.get("tests") or []) + list(card.get("fixtures") or [])
-     return _match_any(p, pats) or (card.get("kind") == "gate" and p == "docs/06-topology.md")
