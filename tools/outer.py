@@ -1473,7 +1473,7 @@ def _proof_assertion(out):
         return ""
     if re.search(r"(?m)^ERROR:", out):
         return ""
-    if re.search(r"panicked at|assertion|assert|AssertionError|FAIL:|error:", out, re.I):
+    if re.search(r"(?m)^FAIL:|AssertionError|assertion", out):
         return out[:2000]
     return ""
 
@@ -1526,30 +1526,32 @@ def _trial_run_ok(root, name, body):
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     try:
         r = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}",
-                            "--jq", "[.conclusion,.head_sha] | @tsv"],
+                            "--jq", "[.name,.path,.conclusion,.head_sha] | @tsv"],
                            capture_output=True, text=True, timeout=30)
     except Exception:
         return False
     if r.returncode != 0:
         return False
-    parts = (r.stdout or "").strip().split()
-    if len(parts) < 2 or parts[0] != "success":
+    parts = (r.stdout or "").strip().split("\t")
+    if len(parts) < 4:
+        parts = (r.stdout or "").strip().split()
+    if len(parts) < 4:
         return False
-    sha = parts[1]
-    base = ""
-    for ref in ("origin/main", "main"):
-        rr = subprocess.run(["git", "merge-base", ref, "HEAD"], cwd=root,
-                            capture_output=True, text=True)
-        if rr.returncode == 0:
-            base = rr.stdout.strip()
-            break
-    if not base:
+    name_run, path_run, conclusion, sha = parts[0], parts[1], parts[2], parts[3]
+    if conclusion != "success":
         return False
-    rv = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=root)
-    if rv.returncode != 0:
+    if "trial" not in name_run.lower() and not path_run.endswith("trial.yml"):
         return False
-    anc = subprocess.run(["git", "merge-base", "--is-ancestor", sha, base], cwd=root)
-    return anc.returncode != 0
+    if sha != (git_head(root) or ""):
+        return False
+    try:
+        logs = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
+                              capture_output=True, text=True, timeout=120)
+    except Exception:
+        return False
+    if logs.returncode != 0:
+        return False
+    return f"RESULT {name} ok" in (logs.stdout or "")
 
 
 def cmd_red_cmd(a, root):
@@ -1658,6 +1660,48 @@ def cmd_mine(a, root):
     data, rerr = load_results(rp, root)
     if data is None and not a.results:
         data, rerr = load_results(root / "target/nextest/ci/junit.xml", root)
+    if data is None and not a.results:
+        dyn_tests = []
+        rust_names = []
+        e_names = []
+        for e in reg.get("outer", []):
+            if not isinstance(e, dict) or not isinstance(e.get("name"), str):
+                continue
+            if not (e.get("card") == a.card or a.card in (e.get("by") or [])):
+                continue
+            lane = entry_lane(e)
+            if lane == "eval":
+                continue
+            if lane in ("nightly", "hand") and a.on != lane:
+                continue
+            if lane == "ci" and a.on not in entry_systems(e, cards):
+                continue
+            nm = e["name"]
+            py = python_test_for(root, nm)
+            if py is not None:
+                pres, why = run_python_test(root, py[0], py[1], py[2], a.on)
+                if pres is not None and not why:
+                    dyn_tests.append(pres)
+            elif find_test_file(root, nm):
+                rust_names.append(nm)
+            e_names.append(nm)
+        if rust_names:
+            expr = "test(/^(?:" + "|".join(re.escape(n) for n in rust_names) + ")$/)"
+            env = dict(os.environ)
+            env.setdefault("OA_SEAM_LOG", str(root / "target/outer/seam-mine"))
+            try:
+                subprocess.run(["cargo", "nextest", "run", "--workspace", "--all-targets",
+                                "--no-tests=fail", "--profile", "ci", "-E", expr],
+                               cwd=root, capture_output=True, text=True, env=env, timeout=1800)
+            except Exception:
+                pass
+            jd, _ = load_results(root / "target/nextest/ci/junit.xml", root)
+            if jd:
+                for t in jd.get("tests") or []:
+                    if isinstance(t, dict):
+                        dyn_tests.append(t)
+        if dyn_tests:
+            data = {"tests": dyn_tests}
     if a.results and not data:
         print(f"no results yet: run python3 -I tools/outer.py gate --on {a.on}")
         return 1

@@ -1141,9 +1141,21 @@ jobs:
           gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$PR_BODY_FILE"
           redcmd=$(python3 -I tools/outer.py red-cmd --card "$TASK")
           case "$redcmd" in
-            python3*)
+            *python3*)
               git worktree add --detach "$RUNNER_TEMP/first-tree" "$first_sha"
-              (cd "$RUNNER_TEMP/first-tree" && bash -c "$redcmd") > target/tdd/first/python.log 2>&1 || true
+              rest="$redcmd"
+              while [ -n "$rest" ]; do
+                part=${rest%%&&*}
+                case "$rest" in
+                  *"&&"*) rest=${rest#*&&} ;;
+                  *) rest="" ;;
+                esac
+                case "$part" in
+                  *python3*)
+                    (cd "$RUNNER_TEMP/first-tree" && bash -c "$part") >> "$GITHUB_WORKSPACE/target/tdd/first/python.log" 2>&1 || true
+                    ;;
+                esac
+              done
               git worktree remove --force "$RUNNER_TEMP/first-tree"
               ;;
           esac
