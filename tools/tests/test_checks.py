@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import pathlib
+import random
 import re
 import runpy
 import subprocess
@@ -3473,6 +3474,45 @@ def old_deps_digest(plan_mod, root):
     return hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest(), d
 
 
+class PlanBuildersTable(unittest.TestCase):
+    """`plan.py` 查“谁建出这个文件”改成了查表：答案要和逐个比的一样。"""
+
+    KEYS = ("owns", "tests", "fixtures", "creates")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = runpy.run_path(str(TOOLS / "plan.py"))
+
+    def one_by_one(self, cards, path):
+        return [i for i, c in cards.items() for k in self.KEYS for p in c.get(k) or []
+                if self.plan["_path_match"](path, p)]
+
+    def test_answers_and_order_match_one_by_one(self):
+        rnd = random.Random(7)
+        parts = ["a", "b", "ab", "a*", "*", "?", "[ab]", "c.rs", "*.rs"]
+
+        def pick():
+            return "/".join(rnd.choice(parts) for _ in range(rnd.randint(1, 4))) + rnd.choice(["", "", "/"])
+        found = 0
+        for _ in range(200):
+            cards = {f"C{i}": {k: [pick() for _ in range(rnd.randint(0, 3))] for k in rnd.sample(self.KEYS, 2)}
+                     for i in range(9)}
+            table = self.plan["_Builders"](cards)
+            for path in [pick() for _ in range(20)]:
+                want = self.one_by_one(cards, path)
+                found += bool(want)
+                self.assertEqual(table.of(path), want, path)
+                ids = {"C1", "C4", "nobody"}
+                self.assertEqual(self.plan["_made_by"](table, path, ids), sorted(set(want) & ids), path)
+        self.assertGreater(found, 1000)
+
+    def test_a_folder_builds_what_is_inside_only(self):
+        table = self.plan["_Builders"]({"A": {"owns": ["x/y"]}, "B": {"creates": ["x/"]}, "C": {"tests": ["x/*.rs"]}})
+        self.assertEqual(table.of("x/y/z.md"), ["A", "B"])
+        self.assertEqual(table.of("x/yy.rs"), ["B", "C"])
+        self.assertEqual(table.of("x"), [])
+
+
 class P15PlanChecks(unittest.TestCase):
     def check_ok(self, root):
         r = run_plan(root, "check")
@@ -3547,6 +3587,20 @@ class P15PlanChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("P15-E02", r.stdout)
             self.assertIn("stage", r.stdout)
+
+    def test_a_file_name_that_is_not_text_is_named_not_a_crash(self):
+        how = {"steps": [{"do": "x", "green": ["ok"]}], "write": [{"file": "a/b.rs", "what": "x"}],
+               "change": [{"file": "c.rs", "at": "f", "to": "x"}]}
+        for field in ("creates", "fixtures"):
+            for bad in ([5], [None, "a/"], "a/", 5):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", how=how, **{field: bad})]})
+                    r = run_plan(root, "check")
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(f"P15-E01: field {field} has wrong type", r.stdout)
+                    self.assertNotIn("Traceback", r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_ok(base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", creates=["tests/data/new.json"])]}))
 
     def test_phase_order_is_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
