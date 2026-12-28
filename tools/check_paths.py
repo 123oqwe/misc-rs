@@ -43,6 +43,42 @@ def _module_paths(lines):
             active.pop()
     return out
 
+LET_LIT_RE = re.compile(
+    r"^\s*(?:"
+    r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
+    r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+
+def _lit_key(line):
+    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+
+def _value_return_type(segs_lines):
+    head = " ".join(segs_lines)
+    head = head.split("{", 1)[0]
+    m = re.search(r"->\s*(.+)$", head)
+    if not m:
+        return False
+    typ = m.group(1).split(" where ", 1)[0].strip()
+    def simple(t):
+        t = t.strip()
+        if t in {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool"}:
+            return True
+        if t == "String" or re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
+            return True
+        for wrapper in ("Vec", "Option"):
+            if t.startswith(wrapper + "<") and t.endswith(">"):
+                return simple(t[len(wrapper) + 1:-1])
+        return False
+    return simple(typ)
+
+def _has_return(segs):
+    for _, lines_, _ in segs:
+        head = " ".join(lines_).split("{", 1)[0]
+        m = re.search(r"->\s*(.+)$", head)
+        if m and m.group(1).strip() not in ("()", ""):
+            return True
+    return False
+
 _RAW_START = re.compile(r'b?r(#*)"')
 
 def _strip_comments(text):
@@ -80,6 +116,8 @@ def _strip_comments(text):
             out.append(text[i:j]); i = j; continue
         out.append(text[i]); i += 1
     return "".join(out)
+
+_no_block_comments = _strip_comments
 
 _LIT_RE = re.compile(r'''b?r(#*)"(?s:.*?)"\1|c"(?:\\[\s\S]|[^"\\])*"|b"(?:\\[\s\S]|[^"\\])*"|"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\[\s\S]|[^'\\])'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])''')
 
@@ -271,6 +309,9 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         if name in allow_funcs:
             continue
         is_test = any(tested for _, _, tested in segs)
+        has_assert = any(("assert" in l or "panic!(" in l or ".unwrap_err(" in l)
+                          for _, lines_, _ in segs for l in lines_)
+        has_ret = _has_return(segs)
         new_segs = new_fns.get((mod, name), [])
         if not new_segs:
             moved = [(m, n) for (m, n), ss in new_fns.items()
@@ -278,24 +319,27 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
             if moved:
                 new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
-        if not (name in helper_funcs and not is_test) and new_segs:
+        if not is_test:
+            if not has_ret and not has_assert:
+                continue
+            if name in helper_funcs:
+                old_prot = collections.Counter()
+                for _, lines_, _ in segs:
+                    for l in lines_:
+                        t = l.strip()
+                        if (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
+                                or "panic!(" in t or ".unwrap_err(" in t):
+                            old_prot[t] += 1
+                new_lines = collections.Counter(l.strip() for _, lines_, _ in new_segs for l in lines_ if l.strip())
+                for t, n in old_prot.items():
+                    if new_lines[t] < n:
+                        issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
+                if not has_assert:
+                    continue
+        if new_segs:
             issues.extend(_binding_issues(
                 [(0, exempt_lines(lines_), False) for _, lines_, _ in segs],
                 [(0, exempt_lines(lines_), False) for _, lines_, _ in new_segs], mod, name))
-        if name in helper_funcs and not is_test:
-            # named helper: literals may change, protected lines may not move
-            old_prot = collections.Counter()
-            for _, lines_, _ in segs:
-                for l in lines_:
-                    t = l.strip()
-                    if (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
-                            or "panic!(" in t or ".unwrap_err(" in t):
-                        old_prot[t] += 1
-            new_lines = collections.Counter(l.strip() for _, lines_, _ in new_segs for l in lines_ if l.strip())
-            for t, n in old_prot.items():
-                if new_lines[t] < n:
-                    issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
-            continue
         if not new_segs:
             if is_test:
                 continue
@@ -627,6 +671,30 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
     if not skeleton:
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
         issues.extend(_freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs))
+        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
+        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
+        for start, line in enumerate(bl):
+            if not LET_LIT_RE.match(line):
+                continue
+            fn = next((name for a, b, name in ranges_old if a <= start < b), None)
+            if fn in allow_funcs:
+                continue
+            if fn is None:
+                if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
+                    issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+                continue
+            old_segs = ob.get(fn, [])
+            old_lines = [l for _, lines, _ in old_segs for l in lines]
+            is_test = any(tested for _, _, tested in old_segs)
+            if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
+                    and not any("assert" in l for l in old_lines)):
+                continue
+            segs = nb.get(fn, [])
+            if not segs:
+                continue
+            new_lines = {_lit_key(l) for l in segs[0][1]}
+            if _lit_key(line) not in new_lines:
+                issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
