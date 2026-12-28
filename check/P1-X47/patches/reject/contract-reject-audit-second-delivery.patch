@@ -1,11 +1,11 @@
---- a/evals/audit.py
-+++ b/evals/audit.py
-@@ -455,6 +455,7 @@
-         if ident in allowed or key in allowed:
-             continue
--        groups[ident].append(req)
-+        if ident not in groups:
-+            groups[ident].append(req)
-     for ident, rows in groups.items():
-         if len(rows) > 1:
-             counts[2] += len(rows) - 1
+--- a/crates/agent-runtime/src/testkit/chaos.rs
++++ b/crates/agent-runtime/src/testkit/chaos.rs
+@@ -44,7 +44,7 @@
+             sources.swap(index, swap);
+         }
+-        sources.truncate(dup_count);
++        sources.truncate(0);
+         let mut out = pool;
+         for item in sources {
+             let at = if out.is_empty() {
+                 0

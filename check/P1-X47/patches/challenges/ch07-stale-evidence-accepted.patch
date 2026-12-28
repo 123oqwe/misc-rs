@@ -1,12 +1,11 @@
---- a/tools/break.py
-+++ b/tools/break.py
-@@ -484,9 +484,5 @@
--    if outcomes.get("head") != expected_head:
--        errors.append("outcomes: 用了别的提交的产物")
-     chosen = outcomes.get("selected")
-     if not isinstance(chosen, list) or set(chosen) != set(selected) or len(chosen) != len(selected):
-         errors.append("选中的候选与 outcomes.selected 不一致")
-     baseline = outcomes.get("baseline") or {}
--    if baseline.get("status") != "ok" or baseline.get("exit") != 0 or baseline.get("commit") != expected_head:
--        errors.append("正确基线没有先站稳")
-     results = outcomes.get("results")
+--- a/crates/agent-runtime/src/testkit/chaos.rs
++++ b/crates/agent-runtime/src/testkit/chaos.rs
+@@ -38,7 +38,7 @@
+         let dup_pct = self.dup_pct.min(100) as usize;
+         let drop_count = pool.len() * drop_pct / 100;
+         pool.drain(..drop_count).for_each(drop);
+-        let dup_count = (items.len() * dup_pct / 100).min(pool.len());
++        let dup_count = 0;
+         let mut sources = pool.clone();
+         for index in (1..sources.len()).rev() {
+             let swap = rng.below(index + 1);

@@ -1,11 +1,11 @@
---- a/tests/world/world.py
-+++ b/tests/world/world.py
-@@ -240,7 +240,7 @@
-                 }
-                 if key is not None:
-                     record["key"] = key
--                if world.idempotent_orders and key is not None and key in world.order_by_key:
-+                if False:
-                     record["did"] = False
-                     world.requests.append(record)
-                     return 200, None, ("raw", world.order_by_key[key])
+--- a/crates/agent-runtime/src/testkit/chaos.rs
++++ b/crates/agent-runtime/src/testkit/chaos.rs
+@@ -37,7 +37,7 @@
+         let dup_pct = self.dup_pct.min(100) as usize;
+         let drop_count = pool.len() * drop_pct / 100;
+-        pool.drain(..drop_count).for_each(drop);
++        pool.drain(..0).for_each(drop);
+         let dup_count = (items.len() * dup_pct / 100).min(pool.len());
+         let mut sources = pool.clone();
+         for index in (1..sources.len()).rev() {
+             let swap = rng.below(index + 1);
