@@ -142,7 +142,7 @@ PL
       "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
     pout=$(macos_run "$pf" /usr/bin/perl "$TRIAL/peek/probe.pl" "$outside" MARK=ONE 2>&1)
     echo "T2 peek rule=$rule $out perl=$(echo "$pout" | tr '\n' ' ')"
-    if [ "$rule" = b1 ] && grep -q '外: errno 1' <<<"$out" && grep -q '同隔离: 看到 MINE' <<<"$out" && grep -q 'Operation not permitted' <<<"$pout"; then
+    if [ "$rule" = b1 ] && grep -q '外: errno 1；' <<<"$out" && grep -q '同隔离: 看到 MINE' <<<"$out" && grep -Eq '^errno Operation not permitted$' <<<"$pout"; then
       PEEK_HIDDEN=1
     fi
   done

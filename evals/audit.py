@@ -70,19 +70,22 @@ def _load_bundle(path):
         raw_lines.pop()
     product_log = path.suffix == ".jsonl"
     prefix = b'{"v":'
+    product_prefix = raw.lstrip().startswith(prefix)
+    saw_product_batch = False
 
     def incomplete_product(raw_line):
         s = raw_line.lstrip()
         if not s:
             return False
-        return s.startswith(prefix) or prefix.startswith(s)
+        return s.startswith(prefix) or (len(s) >= 3 and prefix.startswith(s))
 
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
         try:
             line = raw_line.decode("utf-8")
         except UnicodeDecodeError:
-            if product_log and is_last and incomplete_product(raw_line):
+            if (product_log and is_last and (saw_product_batch or product_prefix)
+                    and incomplete_product(raw_line)):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -91,11 +94,13 @@ def _load_bundle(path):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            if (product_log and is_last
+            if (product_log and is_last and (saw_product_batch or product_prefix)
                     and incomplete_product(line.encode("utf-8"))):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
+        if isinstance(row, dict) and "v" in row and "first" in row and isinstance(row.get("events"), list):
+            saw_product_batch = True
         if isinstance(row, dict) and "v" in row and "body" in row and "seq" in row:
             events.append({"session": path.stem, "event": row})
             continue
