@@ -41,7 +41,7 @@
 | 4 | `tokio-tungstenite 0.30.0`，只开 `handshake` | 飞书、企业微信、Slack、Discord 的长连接，四家共用一份 | 协议约 600 行，还要自己对付分片和心跳 |
 
 - 新加的包：`crossterm 0.29.0`（MIT）、`unicode-segmentation 1.14.0`（MIT/Apache-2.0）、`unicode-width 0.2.3`（MIT/Apache-2.0），给输入行读键、按字素移动和算列宽；批 1 用，试验 T15 跑过。
-- 已经在锁文件里、改成直接依赖，不多带包：`base64`、`subtle`、`regex`、`sha2`、`nix`、`semver`、`futures-util`。`nix` 的特性补到 `process signal user fs resource term`，第 2A 批起再加 `sched mount`。`crossterm` 读键、读密钥时关回显都用它，和选不选 `reedline` 无关：选了就和它用同一版，没选就用试验 T15 跑过的那一版。`rustls` 也在批 1 骨架改成直接依赖，给谨慎档的出网代理用；批 4 骨架再加 `tokio-rustls`、`aws-lc-rs`，给聊天平台的长连接和解文件用。
+- 已经在锁文件里、改成直接依赖，不多带包：`base64`、`subtle`、`regex`、`sha2`、`nix`、`semver`、`futures-util`。`nix` 的特性补到 `process signal user fs resource term`，第 2A 批起再加 `sched mount`。`rustls` 也在批 1 骨架改成直接依赖，给谨慎档的出网代理用；批 4 骨架再加 `tokio-rustls`、`aws-lc-rs`，给聊天平台的长连接和解文件用。
 - 测试用：`proptest 1.12.0`，不进发布程序。
 - 前端五个文件直接放进仓库，记 sha256：`preact`、它的 hooks、`htm`、`@dagrejs/dagre`、`marked`（只用它拆词，不用它出 HTML）；试验 T13 不过，就换成拿这五个打好的一个文件。不要 Node，不设构建步骤。
 
