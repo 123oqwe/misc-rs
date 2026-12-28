@@ -69,6 +69,7 @@ fn run_case(mode: &str) -> Result<String, String> {
                     scan.extend_from_slice(&buf[..n]);
                     if scan.windows(4).any(|w| w == b"\x1b[6n") {
                         let (row, col) = parser.screen().cursor_position();
+                        println!("reply cursor row={row} col={col}");
                         let mut w = w2.lock().unwrap();
                         let _ = write!(w, "\x1b[{};{}R", row + 1, col + 1);
                         let _ = w.flush();
@@ -132,7 +133,7 @@ fn run_case(mode: &str) -> Result<String, String> {
     let got = std::fs::read_to_string(&out).unwrap_or_default();
     let _ = std::fs::remove_file(&out);
     let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
-    println!("{mode} transcript_len={} result={:?}", transcript.len(), got);
+    println!("{mode} transcript_len={} transcript={:?} result={:?}", transcript.len(), transcript, got);
     Ok(got)
 }
 
