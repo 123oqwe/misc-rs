@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::process::{ChildStdin, ChildStdout};
 
 struct SharedIn(Arc<std::sync::Mutex<ChildStdin>>);
-struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, filter_init: bool, buf: Vec<u8> }
+struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, filter_init: bool, buf: Vec<u8>, late_flag: Arc<AtomicBool> }
 impl AsyncWrite for SharedIn {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let mut g = self.0.lock().unwrap();
@@ -36,11 +36,9 @@ impl AsyncRead for SharedOut {
                     break;
                 }
                 if text.contains("supportedVersions") && text.contains("2026-07-28") {
-                    let id = text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("0").trim().to_string();
-                    let synth = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"late\",\"version\":\"1\"}}}}}}\n");
-                    self.buf.splice(0..0, synth.into_bytes());
+                    self.late_flag.store(true, Ordering::Relaxed);
                     self.filter_init = false;
-                    break;
+                    return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-discover-success")));
                 }
                 continue;
             }
@@ -132,7 +130,7 @@ fn serve(kind: &str, log: &str) {
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
         if line.contains("\"method\":\"server/discover\"") {
             if kind == "silent-old" { continue; }
-            if kind == "late-new" { std::thread::sleep(Duration::from_secs(35)); }
+            if first && kind == "late-new" { std::thread::sleep(Duration::from_secs(35)); first = false; }
             if kind == "late-old" {
                 std::thread::sleep(Duration::from_secs(35));
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
@@ -383,9 +381,11 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let mut child = tokio::process::Command::new(exe).args(["serve", kind, &log]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().unwrap();
         let out_arc = Arc::new(std::sync::Mutex::new(child.stdout.take().unwrap()));
         let in_arc = Arc::new(std::sync::Mutex::new(child.stdin.take().unwrap()));
-        let mk = |filter_init: bool| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), filter_init, buf: Vec::new() }, SharedIn(in_arc.clone())).with_max_line_length(1024 * 1024);
+        let late_flag = Arc::new(AtomicBool::new(false));
+        let mk = |filter_init: bool| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), filter_init, buf: Vec::new(), late_flag: late_flag.clone() }, SharedIn(in_arc.clone())).with_max_line_length(1024 * 1024);
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
-        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(false), discover)).await;
+        let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
+        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(false), discover.clone())).await;
         let mut v = None; let mut err = String::new(); let mut call_ok = false;
         match r1 {
             Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
@@ -393,10 +393,19 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             Err(_) => err = "discover timeout".into(),
         }
         if v.is_none() {
-            match tokio::time::timeout(Duration::from_secs(10), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await {
+            late_flag.store(false, Ordering::Relaxed);
+            let mut need_second_discover = false;
+            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await {
                 Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
-                Ok(Err(e)) => err = format!("{err}; init err={e}"),
+                Ok(Err(e)) => { err = format!("{err}; init err={e}"); need_second_discover = true; }
                 Err(_) => err = format!("{err}; init timeout"),
+            }
+            if v.is_none() && (late_flag.load(Ordering::Relaxed) || need_second_discover) {
+                match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(false), discover)).await {
+                    Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
+                    Ok(Err(e)) => err = format!("{err}; second discover err={e}"),
+                    Err(_) => err = format!("{err}; second discover timeout"),
+                }
             }
         }
         let _ = child.start_kill();
