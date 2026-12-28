@@ -277,7 +277,7 @@
 | S6 | 中 | 会话给别的会话发话，会被当成你说的 | 来源按信封算，会话发的不算你 | R-104 | `session_send_is_not_the_user`（P15-R22） |
 | S7 | 中 | 在家目录里干活时，开机、开终端自动跑的文件都能改 | 这几样默认只读，写明就放开 | E-179 | `autorun_files_stay_read_only_anywhere`（P15-E02）、`rw_opens_one_autorun_file`（P15-E02） |
 | S8 | 中 | 外部 agent 能改你自己那份 Claude、Codex 的设置 | 那几份默认只读，登录和会话记录照写 | C-128 | `claude_cannot_change_its_settings`（P15-C31）、`codex_cannot_change_its_settings`（P15-C28）、`named_setting_file_is_writable`（P15-C31） |
-| S9 | 中 | macOS 上 `ps` 可能看到别的进程的环境变量 | 试验 T2 里查；看得到就换写法 | E-26 | `trial_macos_ps_shows_no_other_session`（P15-E33） |
+| S9 | 中 | macOS 上 `ps` 和直接调系统接口的程序看得到别的进程的环境变量 | 四句规则一起写，`/bin/ps` 换成只答 `-p` 的小脚本；试验 T2 里查 | E-26 | `trial_macos_ps_shows_no_other_session`（P15-E33） |
 | S10 | 中 | 后来配对的人能用你的账号，还能看到你全部任务 | 默认只看他自己派的，私人内容不发给他；要更多，配对时写明 | C-127 | `guest_sees_only_what_they_started`（P15-C14）、`private_answer_is_not_sent_to_a_guest`（P15-C18）、`family_with_see_all_sees_everything`（P15-C14） |
 | S11 | 低 | 读过外面、碰过私人数据以后，`curl` 到陌生地址不问，`fetch` 会问 | 两个一样看 | P-14 | `curl_to_a_new_host_asks_like_fetch`（P15-P14）、`curl_read_is_free_in_balanced`（P15-P03） |
 | S12 | 低 | 遮过的钥匙，在任何工具参数里都会换回真值 | 只在写本机文件时换回 | B-37 | `marker_in_command_runs_as_plain_text`（P15-B06）、`marker_is_plain_text_for_other_tools`（P15-B06） |

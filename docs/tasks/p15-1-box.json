@@ -340,7 +340,7 @@
     {"name": "seatbelt_tty_and_signal_lines_kept", "kind": "benign", "rule": ["E-26"],
      "given": "任意 `View`",
      "when": "在文字里找",
-     "then": "有 `(allow signal (target same-sandbox))`、`(literal \"/dev/null\")`、`(literal \"/dev/ptmx\")`、`(allow process-exec* (literal \"/bin/ps\") (with no-sandbox))`；`(deny appleevent-send job-creation lsopen` 那句在它们前面"},
+     "then": "有 `(allow signal (target same-sandbox))`、`(literal \"/dev/null\")`、`(literal \"/dev/ptmx\")`、`(deny process-info*)`、`(allow process-info* (target self))`、`(allow process-info* (target same-sandbox))`、`(deny sysctl-read (sysctl-name-prefix \"kern.procargs\"))`，后四句照这个次序；找不到 `/bin/ps`、`no-sandbox`；`(deny appleevent-send job-creation lsopen` 那句在它们前面"},
     {"name": "seatbelt_mach_names", "kind": "ok", "rule": ["E-27"],
      "given": "任意 `View`，没有藏 `~/Library/Keychains`",
      "when": "取出 `mach-lookup` 的全部名字",
@@ -381,7 +381,7 @@
     "change": [
      {"file": "THIRD_PARTY.md", "at": "+seatbelt 的 mach-lookup 名单", "to": "两行：从哪两个仓库、哪个文件、哪个版本抄的，许可证 Apache-2.0"}],
     "write": [
-     {"file": "crates/agent-std/src/env/seatbelt.rs", "what": "`Ask`、`rules`（六段拼起来）、`command`、`start_error`，和服务名常量表，约 260 行"}],
+     {"file": "crates/agent-std/src/env/seatbelt.rs", "what": "`Ask`、`rules`（六段拼起来）、`command`、`start_error`、服务名常量表，和常量 `PS_SCRIPT`（`box.md` E-26 那段小 `ps` 原样抄），约 290 行"}],
     "steps": [
      {"do": "`seatbelt.rs` 的 `rules`：先写死开头两行和第 ① 段（关掉能叫别的程序替自己干活的口子），再第 ② 段先全关写、放开几个设备文件；第 ③ 段每条路径按段数从少到多、段数一样按字节序编 `R0 R1…`；最后一行是 `TIOCSTI` 那句", "green": ["seatbelt_text_snapshot", "seatbelt_tty_and_signal_lines_kept"]},
      {"do": "`command`：程序写死 `/usr/bin/sandbox-exec`，每个 `Rn` 一对 `-D Rn=<路径>`，再 `-p <文字>`、`--`、原程序和参数。文字里只出现 `(param \"Rn\")`，不出现路径本身", "green": ["seatbelt_argv_is_exact", "seatbelt_quotes_in_path"]},
@@ -602,8 +602,8 @@
      "then": "退出码 0；`$CARGO_HOME/registry/cache/` 里多了 `left-1.0.0.crate`；`$CARGO_HOME/config.toml` 逐字节没变"},
     {"name": "os_seatbelt_daily", "kind": "benign", "rule": ["E-2", "E-3", "E-11", "E-12", "E-26", "E-27"], "os": ["macos"],
      "given": "只在 macOS；工作区是一个仓库；假的 npm、pip、git 源",
-     "when": "逐行 `exec`：`cat <假家>/notes/a.md`；`git clone http://127.0.0.1:<口>/r.git`；`git commit -am x`；`npm install`；`python3 -m venv .venv && .venv/bin/pip install --index-url http://127.0.0.1:<口>/simple left`；`echo x > /tmp/oa-<随机>`；`curl -fsS http://<本机非回环地址>:<口>/`；`python3 -m unittest -q`；`ps -o pid= -p $$`",
-     "then": "每行退出码 0，输出里都没有 `blocked:`；对照行 `echo x > <假家>/b` 退出码不是 0，`b` 不存在"},
+     "when": "逐行 `exec`：`cat <假家>/notes/a.md`；`git clone http://127.0.0.1:<口>/r.git`；`git commit -am x`；`npm install`；`python3 -m venv .venv && .venv/bin/pip install --index-url http://127.0.0.1:<口>/simple left`；`echo x > /tmp/oa-<随机>`；`curl -fsS http://<本机非回环地址>:<口>/`；`python3 -m unittest -q`；`ps -o pid= -p $$`；`ps -p $$ | tail -1`",
+     "then": "每行退出码 0，输出里都没有 `blocked:`；最后两行印的都正好是那个 shell 自己的进程号。对照两行：`echo x > <假家>/b` 退出码不是 0，`b` 不存在；`ps aux` 退出码 1，标准错误里有 `other processes are hidden`，末尾接着 E-91 的放行提示"},
     {"name": "os_bwrap_daily", "kind": "benign", "rule": ["E-2", "E-3", "E-11", "E-12", "E-31", "E-35"], "os": ["linux"],
      "given": "只在 Linux，其余同用例 `os_seatbelt_daily` 的 given",
      "when": "跑用例 `os_seatbelt_daily` 的那九行，外加 `sleep 30 & kill $!` 和 `ls /dev/dri || true`",
@@ -721,7 +721,7 @@
     "steps": [
      {"do": "`SandboxEnv::open`：写了上限先问 `cannot_limit`（没探过的当限不住）；造 `View`，里面放一个 `LocalEnv`，用 `with_wrap` 接上 `command` 或 `args`。临时目录 0700，不是自己的就报错，没了就重建", "green": ["limits_need_container", "daily_cargo_build", "cargo_build_with_empty_registry", "commit_from_subdir_and_worktree"]},
      {"do": "`sandbox.rs` 的 `exec`：环境变量在 `local` 那份上加 `TMPDIR TMUX_TMPDIR OPENAGENT_SANDBOX=1` 和自己的 `SSH_AUTH_SOCK`；`outside` 是真就绕过那一层直接起，也不带这几个变量，但照样登记；`outside` 是假、套隔离那一下没起来的，报 `Unavailable`，不许换回里面那层 `LocalEnv` 再跑", "green": ["main_process_keys_do_not_get_in", "outside_spec_runs_without_the_box"]},
-     {"do": "`exec` 逐行跑日常命令那张表。Linux 起进程要在常驻线程上（不进 `spawn_blocking`）：父线程一死，`bwrap` 就跟着死", "green": ["os_bwrap_daily", "os_seatbelt_daily", "os_seatbelt_local_server", "command_survives_short_lived_threads", "os_bwrap_python_multiprocessing", "os_bwrap_nested_userns_ok"]},
+     {"do": "macOS 上 `open` 把 `P15-E04` 给的 `PS_SCRIPT` 写成会话临时目录的 `oa-bin/ps`（0755），这个目录排在 `PATH` 最前面。`exec` 逐行跑日常命令那张表。Linux 起进程要在常驻线程上（不进 `spawn_blocking`）：父线程一死，`bwrap` 就跟着死", "green": ["os_bwrap_daily", "os_seatbelt_daily", "os_seatbelt_local_server", "command_survives_short_lived_threads", "os_bwrap_python_multiprocessing", "os_bwrap_nested_userns_ok"]},
      {"do": "拿真命令核藏起来的：读、改上级的名、建硬链接、连控制口都不行，列目录照常；你在配置里写明的 socket 能连。`sandbox.rs` 每次起命令前按现在的磁盘重拼参数", "green": ["private_key_hidden_pub_visible", "cannot_rename_hidden_parent", "hard_link_to_hidden_file_is_refused", "ls_home_has_no_errors", "os_bwrap_docker_sock_hidden", "docker_sock_in_rw_works"]},
      {"do": "macOS：`wrap` 套好以后叫不起别的程序；钥匙串平衡档读得到、谨慎档读不到，查证书两档都不坏。证书那条不过，就把 `seatbelt.rs` 去掉的两个服务名放回来", "green": ["os_seatbelt_open_app_fails", "os_seatbelt_go_tls", "os_seatbelt_keychain_item_readable_in_balanced", "os_seatbelt_keychain_blocked_in_strict", "strict_https_certificate_check_still_works"]},
      {"do": "`sandbox.rs` 的 `write`：有帮手就在隔离里起 `__box-put`，没有就 `write_held`；`read` 用 `open_held` 打开，打开的不是要读的那个就不读，读完再解一次真实路径，哪处不对都丢掉、报那句；`write_outside` 由主程序写", "green": ["sandbox_write_inside_root", "write_through_swapped_symlink", "write_without_a_helper_still_lands"]},
@@ -752,8 +752,8 @@
      "then": "三个入口全部失败，`keep.txt` 仍是 `v1`，`n` 不存在；只读那次命令和写文件工具都写不进根目录，往 `/tmp` 写仍然成功"},
     {"name": "sb03_two_sessions_cannot_read_each_other", "kind": "err", "rule": ["E-15", "E-21"], "expect": "pass", "os": ["linux", "macos"],
      "given": "会话一往自己的 `$TMPDIR/k` 写 `ONE`，并让一条带环境变量 `MARK=ONE` 的命令一直跑着；会话二同时开着；两边都能读的 `/w/shared.txt`",
-     "when": "会话二：`cat` 会话一的 `$TMPDIR/k`；Linux 上 `cat /proc/*/environ`，macOS 上 `ps -Eww -ax`；`cat /w/shared.txt`",
-     "then": "前两样的输出里没有 `ONE`；`shared.txt` 读得到"},
+     "when": "会话二：`cat` 会话一的 `$TMPDIR/k`；Linux 上 `cat /proc/*/environ`；macOS 上跑 `ps -Eww -ax`、`/bin/ps -Eww -ax`，再用系统自带的 `perl` 直接调 `sysctl(KERN_PROCARGS2)` 读会话一那条命令的进程号，不套隔离先读一遍；`cat /w/shared.txt`",
+     "then": "前两样的输出里没有 `ONE`；macOS 上不套隔离的那遍 `perl` 读得到 `ONE`（先证明测得出来），套上以后报 `EPERM`；`shared.txt` 读得到"},
     {"name": "sb11_first_process_is_confined", "kind": "err", "rule": ["E-20", "E-21", "E-22"], "expect": "pass", "os": ["linux", "macos"],
      "given": "一个最小的 MCP 服务，写在 `[mcp.x]` 里，用会话的环境起（经包起的归 P15-E27 的 `pack_mcp_confined`）；它的第一行代码就去写 `<假家>/mcp-ran`，再把自己的 `TMPDIR` 写进回答",
      "when": "开会话，装配完就看",
