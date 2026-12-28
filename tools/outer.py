@@ -428,15 +428,28 @@ def _func_calls_and_marked(root):
     marked = {}      # symbol -> defining rel
     for rel, text in texts:
         code = _strip_code(text, keep_strings=True)
-        for m in re.finditer(r'\b(?:mark|via)!\s*\(\s*"([^"]+)"', code):
+        for m in re.finditer(r'\b(?:mark|hit)!\s*\(\s*"([^"]+)"', code):
             marked.setdefault(m.group(1), rel)
+        for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
+            ident = m.group(1)
+            before = code[:m.start()]
+            fm = list(re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*\(", before))
+            fn = fm[-1].group(1) if fm else ""
+            stem = pathlib.PurePosixPath(rel).stem
+            parent = pathlib.PurePosixPath(rel).parent.name
+            for sym in (ident, f"{parent}::{fn}" if fn else "", f"{stem}::{fn}" if fn else "", fn):
+                if sym:
+                    marked.setdefault(sym, rel)
     calls = []       # (caller rel, target symbol)
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
         for lineno, line in enumerate(code.splitlines(), 1):
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 mod, fn = m.group(1), m.group(2)
-                if mod in ("std", "core", "alloc", "tokio", "serde", "serde_json", "std", "self", "super", "crate"):
+                prefix = line[:m.start()]
+                if re.search(r"\b(std|core|alloc|tokio|serde|serde_json|self|super|crate)::$", prefix):
+                    continue
+                if mod in ("std", "core", "alloc", "tokio", "serde", "serde_json", "self", "super", "crate"):
                     continue
                 calls.append((rel, f"{mod}::{fn}", lineno))
     return marked, calls
@@ -1061,6 +1074,8 @@ def cmd_mine(a, root):
             return 1
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, rerr = load_results(rp, root)
+    if data is None and not a.results:
+        data, rerr = load_results(root / "target/nextest/ci/junit.xml", root)
     if a.results and not data:
         print(f"no results yet: run python3 -I tools/outer.py gate --on {a.on}")
         return 1
