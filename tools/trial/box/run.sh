@@ -76,7 +76,7 @@ PROFILE
     local p
     for p in "$H_REAL/.cache" "$H_REAL/Library/Caches" \
       "$H_REAL/.cargo/registry" "$H_REAL/.cargo/git" "$H_REAL/.cargo/.package-cache" \
-      "$H_REAL/.cargo/.package-cache-mutate" "$H_REAL/.cargo/.global-cache" "$H_REAL/.cargo/.global-cache-journal" \
+      "$H_REAL/.cargo/.package-cache-mutate" "$H_REAL/.cargo/.global-cache" \
       "$H_REAL/.rustup/toolchains" "$H_REAL/.rustup/downloads" "$H_REAL/.rustup/tmp" "$H_REAL/.rustup/update-hashes" \
       "$H_REAL/.npm" "$H_REAL/Library/pnpm/store" "$H_REAL/.local/share/pnpm/store" "$H_REAL/.local/share/uv/python" \
       "$H_REAL/go/pkg/mod" "$H_REAL/go/pkg/sumdb" "$H_REAL/.gradle/caches" "$H_REAL/.gradle/daemon" \
@@ -275,7 +275,11 @@ SH
   b_own=$(sed -n 's/^OWN=//p' <<<"$b_pid"); b_pid=$(grep -v '^OWN=' <<<"$b_pid" | tr -d '[:space:]')
   echo "T2 ps ps-b1 one=$(grep -c 'MARK=ONE' <<<"$b_out") pid_rc=$b_rc own=$b_own pid=$b_pid"
   if [ "$b_rc" -eq 0 ] && [ -n "$b_pid" ] && [ "$b_pid" = "$b_own" ] && ! grep -q 'MARK=ONE' <<<"$b_out"; then PS_OK=1; else PS_OK=0; fi
-  MARK=TWO macos_run "$p_b1" python3 -c 'import time; time.sleep(600)' &
+  local same_lsof same_rc SAME_LOF=0
+  same_lsof=$(macos_run "$p_b1" /bin/sh -c 'python3 -m http.server 0 >/dev/null 2>&1 & p=$!; sleep 0.3; /usr/sbin/lsof -p "$p" 2>&1; rc=$?; kill "$p"; exit $rc'); same_rc=$?
+  echo "T2 ps same_sandbox_lsof rc=$same_rc out=$(echo "$same_lsof" | tr '\n' ' ' | cut -c1-200)"
+  if [ "$same_rc" -eq 0 ] && grep -q python <<<"$same_lsof"; then SAME_LOF=1; fi
+  /usr/bin/sandbox-exec "${MD[@]}" -f "$p_b1" -- /usr/bin/env MARK=TWO python3 -c 'import time; time.sleep(600)' &
   local cross_target=$!
   sleep 0.3
   local cross_py cross_perl cross_lsof cross_leak=0 kill_line
@@ -296,7 +300,7 @@ SH
   fi
   kill "$sleeper" 2>/dev/null
   trial_macos_peek
-  if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ]; then
+  if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ] && [ "$SAME_LOF" -eq 1 ]; then
     result trial_macos_ps_shows_no_other_session ok
   else
     fail_section trial_macos_ps_shows_no_other_session "no profile hides ONE while ps -p works"
