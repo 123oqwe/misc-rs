@@ -366,11 +366,17 @@ def _binary_candidates(root, rel):
     out.add(rel)
     return out
 
-def matched_result(data, name, root):
+def matched_result(data, name, root, paths=None):
     if not data or not name:
         return None
-    tf = find_test_file(root, name)
-    bins = _binary_candidates(root, tf) if tf else None
+    if paths:
+        bins = set()
+        for p in paths:
+            bins |= _binary_candidates(root, p)
+        tf = None
+    else:
+        tf = find_test_file(root, name)
+        bins = _binary_candidates(root, tf) if tf else None
     rank = {"passed": 1, "skipped": 2, "failed": 3}
     best = None
     for t in data.get("tests") or []:
@@ -1018,9 +1024,17 @@ def python_is_browser(path):
 def run_python_test(root, path, cls, func, system):
     if python_is_browser(path) and system != "linux":
         return None, "judged on linux"
-    cmd = [sys.executable, "-I", str(path)]
-    if cls:
-        cmd.append(f"{cls}.{func}")
+    try:
+        text = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    use_pytest = ("unittest" not in text) and (cls is None)
+    if use_pytest:
+        cmd = [sys.executable, "-I", "-m", "pytest", "-q", f"{path}::{func}"]
+    else:
+        cmd = [sys.executable, "-I", str(path)]
+        if cls:
+            cmd.append(f"{cls}.{func}")
     try:
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300,
                            encoding="utf-8", errors="replace")
@@ -1761,6 +1775,11 @@ def cmd_proof(a, root):
             if run_err:
                 print(run_err)
                 return 1
+    card_paths = set(p for p in card.get("tests") or [] if isinstance(p, str))
+    for c in card.get("cases") or []:
+        w = c.get("where") if isinstance(c, dict) else None
+        if isinstance(w, str) and w.startswith("test:"):
+            card_paths.add(w[5:].split("::")[0])
     cases_out = {}
     for c in card.get("cases") or []:
         if not isinstance(c, dict) or not c.get("name"):
@@ -1803,7 +1822,7 @@ def cmd_proof(a, root):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
             cases_out[name] = ent
             continue
-        found = matched_result({"tests": first_tests}, name, root)
+        found = matched_result({"tests": first_tests}, name, root, paths=card_paths or None)
         reason = ""
         if found is None:
             pylog = _python_log_results(first_dir)
