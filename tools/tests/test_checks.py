@@ -4042,6 +4042,125 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                     str(pathlib.Path(tmp) / "o7.json"),
                                     "RESULT challenge_hiddenX ok\nRESULT challenge_hidden，ok\n")
             self.assertIn("missing RESULT challenge_hidden ok", "\n".join(errors), errors)
+    def test_result_line_rejects_non_ok_markers_and_failure_tails(self):
+        b = break_module()
+        for line in ("RESULT challenge_ch1 ok", "`RESULT challenge_ch1 ok`",
+                     "RESULT challenge_ch1 ok，记录在案", "RESULT challenge_ch1 ok, run 123",
+                     "RESULT challenge_ch1: ok", "**RESULT challenge_ch1 ok**"):
+            self.assertTrue(b["_result_line_ok"](line, "challenge_ch1"), line)
+        bad_lines = (
+            "- RESULT challenge_ch1 fail",
+            "**RESULT challenge_ch1 fail**",
+            "RESULT challenge_ch1: fail",
+            "RESULT challenge_ch1:fail",
+            "RESULT challenge_ch1 ok / fail",
+            "RESULT challenge_ch1 ok | fail",
+            "RESULT challenge_ch1 ok, but failed on macos",
+            "RESULT challenge_ch1 ok failed",
+            "RESULT challenge_ch1 ok，失败",
+        )
+        for line in bad_lines:
+            self.assertFalse(b["_result_line_ok"](line, "challenge_ch1"), line)
+        manifest = {"card": "P1-X77", "challenges": [
+            {"id": "x", "when": "pr", "catches": "a"}]}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "a"}]
+        for line in bad_lines:
+            body_line = line.replace("challenge_ch1", "challenge_x")
+            errors = b["_trial_challenge_errors"](
+                manifest, trusted, "RESULT challenge_x ok\n" + body_line + "\n",
+                card_id="P1-X77")
+            self.assertIn("RESULT is not ok", "\n".join(errors), (body_line, errors))
+
+    def test_whitespace_only_script_is_result_only_for_trial(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"}]
+        manifest_ch = [{"id": "ch_ws", "when": "pr", "catches": "x", "script": " "}]
+        manifest = {"card": "P1-X77", "challenges": manifest_ch}
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "trial log\n", card_id="P1-X77")
+        self.assertIn("missing RESULT challenge_ch_ws ok", "\n".join(errors), errors)
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_ch_ws ok\n", card_id="P1-X77")
+        self.assertEqual(errors, [], errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp, trusted, manifest_ch, card=card)
+            errors = b["run_round"](
+                root, "P1-X77", base, head, check,
+                str(pathlib.Path(tmp) / "o1.json"), "trial log\n")
+            self.assertIn("missing RESULT challenge_ch_ws ok", "\n".join(errors), errors)
+            errors = b["run_round"](
+                root, "P1-X77", base, head, check,
+                str(pathlib.Path(tmp) / "o2.json"), "RESULT challenge_ch_ws ok\n")
+            self.assertEqual(errors, [], errors)
+
+    def test_mixed_trial_mutation_patch_cases_replays_and_checks_materials(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"},
+                          {"name": "x", "kind": "err"}],
+                "owns": ["product.py", "product2.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "mutation", "when": "pr", "catches": "x"}]
+        challenges = [{"id": "ch_mut", "when": "pr", "catches": "x", "cases": ["x"],
+                       "patch": "chk/mut.patch", "assertion": "product2 must say ok",
+                       "passed": True, "exit": 0}]
+        p1 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+              "-OK = True\n+OK = False  # mutation challenge\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp, trusted, challenges, card=card,
+                check_extra={"chk/mut.patch": p1})
+            errors = self._run_script_round(
+                b, tmp, root, base, head, check, pr_body="trial log\n")
+            self.assertEqual(errors, [], errors)
+            data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+            self.assertIn("ch_mut", data["selected"])
+            rec = next(r for r in data["results"] if r["id"] == "ch_mut")
+            self.assertEqual(rec["status"], "caught", rec)
+        card2, trusted2, manifest = self._materials(
+            {"patch": "ch1.patch", "cases": ["b_fail"],
+             "assertion": "b_fail assertion", "passed": False, "exit": 1})
+        card2 = dict(card2, kind="tests", runs=["trial@ubuntu-24.04"])
+        errors = b["verify_materials"](card2, trusted2, manifest)
+        joined = "\n".join(errors)
+        self.assertIn("没有通过", joined, errors)
+        self.assertIn("退出码不是 0", joined, errors)
+        manifest["challenges"][0].update(passed=True, exit=0)
+        self.assertEqual(b["verify_materials"](card2, trusted2, manifest), [])
+
+    def test_verify_accepts_mixed_trial_outcomes_without_result_only_challenge(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"},
+                          {"name": "x", "kind": "err"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [
+            {"kind": "hidden", "when": "pr", "catches": "x"},
+            {"kind": "hidden", "when": "pr", "catches": "y"},
+        ]
+        challenges = [
+            {"id": "ch_script", "when": "pr", "catches": "x", "cases": ["x"],
+             "script": "chk/ch.sh", "bad": "chk/bad.patch",
+             "red_says": "challenge went red"},
+            {"id": "ch_plain", "when": "pr", "catches": "y"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp, trusted, challenges, card=card,
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n"})
+            errors = self._run_script_round(
+                b, tmp, root, base, head, check,
+                pr_body="RESULT challenge_ch_plain ok\n")
+            self.assertEqual(errors, [], errors)
+            outcomes = pathlib.Path(tmp) / "o.json"
+            manifest_path = pathlib.Path(root) / "check.json"
+            rc = b["main"](["verify", "--manifest", str(manifest_path),
+                             "--outcomes", str(outcomes), "--head", head])
+            self.assertEqual(rc, 0)
+
     def test_script_did_reads_stdout_last_line_ignoring_stderr(self):
         b = break_module()
         with tempfile.TemporaryDirectory() as tmp:
