@@ -100,6 +100,7 @@ fn simulate(events: &[SimEvent], bad_any: bool) -> String {
         if e.kind != 1 {
             let gap = last.map(|l| e.t.saturating_sub(l)).unwrap_or(9999);
             let gap_ms = gap;
+            if gap > 50 { pasting = false; }
             match e.code {
                 SimCode::Char(_) | SimCode::Tab | SimCode::Enter => {
                     if gap < 10 { burst += 1; } else { burst = 1; }
@@ -221,6 +222,7 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
                     let now = Instant::now();
                     let gap = now.duration_since(last);
                     gap_ms = gap.as_millis() as u64;
+                    if gap > Duration::from_millis(50) { pasting = false; }
                     if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
                         if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
                     }
