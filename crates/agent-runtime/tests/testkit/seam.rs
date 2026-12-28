@@ -15,6 +15,13 @@ pub(crate) fn sync_seam(x: i32) -> i32 {
     x + 1
 }
 
+agent_runtime::seam!(STRING_SEAM: "testkit::seam::string_seam", fn(String) -> usize);
+
+fn string_seam(value: String) -> usize {
+    agent_runtime::via!(STRING_SEAM, value);
+    value.len()
+}
+
 agent_runtime::seam!(OTHER_SEAM: "testkit::seam::other_seam", fn(i32) -> i32);
 
 fn other_seam(x: i32) -> i32 {
@@ -23,6 +30,13 @@ fn other_seam(x: i32) -> i32 {
 }
 
 agent_runtime::seam!(LOG_SEAM: "testkit::seam::logged", fn(i32) -> i32);
+
+agent_runtime::seam!(ASYNC_SEAM: "testkit::seam::async_seam", async fn(i32) -> i32);
+
+async fn async_seam(x: i32) -> i32 {
+    agent_runtime::via_async!(ASYNC_SEAM, x);
+    x + 1
+}
 
 #[cfg_attr(feature = "testkit", track_caller)]
 fn logged(x: i32) -> i32 {
@@ -240,15 +254,24 @@ fn clock_file_moves_a_real_process() {
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc;
 
+    struct Reap(std::process::Child);
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     let dir = crate::temp_dir("clock");
     let clock = dir.join("clock.txt");
     std::fs::write(&clock, "1797948000000").unwrap();
-    let mut child = crate::rerun("seam::clock_child")
+    let child = crate::rerun("seam::clock_child")
         .env("OA_CLOCK", &clock)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("spawn child");
-    let stdout = child.stdout.take().unwrap();
+    let mut child = Reap(child);
+    let stdout = child.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
@@ -287,7 +310,7 @@ fn clock_file_moves_a_real_process() {
         .recv_timeout(Duration::from_secs(1))
         .expect("加满后 1 秒内打印");
     assert_eq!(line.trim(), "CLOCK 1797951600000");
-    let status = child.wait().expect("wait child");
+    let status = child.0.wait().expect("wait child");
     assert!(status.success(), "child exit");
 
     let start = Instant::now();
@@ -485,6 +508,68 @@ async fn seam_log_names_the_real_caller() {
         "OA_CUT=# 不记 want"
     );
     assert!(!text2.lines().any(|l| l.starts_with("cut ")), "#99 碰不到");
+}
+
+#[test]
+fn via_checks_for_a_fake_before_passing_arguments() {
+    if !crate::alone() {
+        return;
+    }
+    assert_eq!(
+        string_seam(String::from("abcd")),
+        4,
+        "没有假实现时 via! 之后还能用 String"
+    );
+    STRING_SEAM.set(|s| s.len() + 10);
+    assert_eq!(string_seam(String::from("abcd")), 14, "有假实现时走假实现");
+    STRING_SEAM.clear();
+    assert_eq!(string_seam(String::from("abcd")), 4, "清掉假实现后照走正文");
+}
+
+#[tokio::test]
+async fn async_seam_swaps_and_can_pause_on_a_gate() {
+    if !crate::alone() {
+        return;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(rx)));
+    ASYNC_SEAM.set(move |_| {
+        let rx = slot.lock().unwrap().take().unwrap();
+        Box::pin(async move {
+            let _ = rx.await;
+            7
+        })
+    });
+    let handle = tokio::spawn(async_seam(1));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(!handle.is_finished(), "停在闸门上");
+    let _ = tx.send(());
+    assert_eq!(handle.await.unwrap(), 7);
+    ASYNC_SEAM.clear();
+    assert_eq!(async_seam(1).await, 2);
+}
+
+#[test]
+fn cut_from_the_environment_logs_cut_line() {
+    if !crate::alone() {
+        return;
+    }
+    let dir = crate::temp_dir("cut-log");
+    let output = crate::rerun("seam::seam_log_child")
+        .env("OA_SEAM_LOG", &dir)
+        .env("OA_CUT", "reachable.point:1")
+        .output()
+        .expect("rerun self");
+    assert!(!output.status.success(), "到点应当异常退出");
+    let log = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "log"))
+        .expect("seam log");
+    let text = std::fs::read_to_string(log).unwrap();
+    assert!(text.lines().any(|l| l == "want reachable.point"), "{text}");
+    assert!(text.lines().any(|l| l == "cut reachable.point"), "{text}");
 }
 
 #[test]
