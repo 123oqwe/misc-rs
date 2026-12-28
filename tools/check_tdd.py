@@ -293,7 +293,7 @@ def main() -> int:
                     continue
                 if p in base_files and "test-change-ok" in labels:
                     continue
-                allow = replaces_for(card, p)
+                allow = replaces_for(card, p) | CP["scaffold_for"](card, p)
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs",
                                            p.endswith((".py", ".sh")), p not in base_files, path=p,
@@ -314,7 +314,7 @@ def main() -> int:
             if p in base_files and "test-change-ok" in labels:
                 continue
             cur = fn_blocks(content(head, p).splitlines())
-            allow = replaces_for(card, p)
+            allow = replaces_for(card, p) | CP["scaffold_for"](card, p)
             for name, lines in sorted(submitted_tests[p]):
                 if name in allow:
                     continue

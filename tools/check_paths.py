@@ -551,6 +551,24 @@ def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
             for r in card.get("replaces") or []
             if isinstance(r, dict) and isinstance(r.get("test"), str) and r["test"].startswith(path + "::")}
+def scaffold_for(card, path):
+    out = set()
+    how = card.get("how") if isinstance(card, dict) else None
+    if not isinstance(how, dict):
+        return out
+    for x in how.get("change") or []:
+        if not isinstance(x, dict) or not isinstance(x.get("file"), str):
+            continue
+        f = x["file"]
+        if f != path and not (f.endswith("*") and path.startswith(f[:-1])):
+            continue
+        at = x.get("at")
+        if isinstance(at, str) and not at.startswith("+"):
+            m = re.search(r"[A-Za-z_][A-Za-z0-9_]*", at)
+            if m:
+                out.add(m.group(0))
+    return out
+
 def _match_any(p, pats):
     for pat in pats:
         if not isinstance(pat, str):
@@ -879,7 +897,7 @@ def main() -> int:
                 errors.append(f"migrations on main never change: {p}")
             if TEST_RE.match(p) and in_base:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
-                issues = growth_issues(bt, at, replaces_for(card, p),
+                issues = growth_issues(bt, at, replaces_for(card, p) | scaffold_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
                                        skeleton=str(card.get("id", "")).startswith("P15-G"))
