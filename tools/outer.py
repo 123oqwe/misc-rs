@@ -84,12 +84,10 @@ def git_tree(root):
 
 
 def branch_card(root):
-    ref = os.environ.get("GITHUB_HEAD_REF") or ""
-    if not ref:
-        rc, out, _ = git(root, "rev-parse", "--abbrev-ref", "HEAD")
-        if rc != 0:
-            return None
-        ref = out.strip()
+    rc, out, _ = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    ref = out.strip() if rc == 0 else ""
+    if not ref or ref == "HEAD":
+        ref = os.environ.get("GITHUB_HEAD_REF") or ""
     m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", ref.strip())
     return m.group(1) if m else None
 
