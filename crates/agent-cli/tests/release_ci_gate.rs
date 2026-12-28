@@ -110,3 +110,17 @@ fn release_gate_names_wrong_commit_batch_and_missing_evidence() {
         "release check needs the candidate commit history to compare package digests"
     );
 }
+
+#[test]
+fn release_fetches_candidate_with_credentials_and_no_pr_fallback() {
+    let body = job("check-version");
+    assert!(
+        body.contains("persist-credentials: true"),
+        "candidate fetch needs the checkout token so git fetch can reach a deleted branch commit"
+    );
+    assert!(body.contains("fetch-depth: 0"));
+    assert!(
+        !body.contains("--branch \"$branch\" --commit \"$GITHUB_SHA\""),
+        "a patch release must not pass on a ci.yml run without a push event"
+    );
+}
