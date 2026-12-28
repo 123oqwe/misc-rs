@@ -1294,6 +1294,27 @@ def reviewed_digest(paths):
     return hashlib.sha256(json.dumps(items, ensure_ascii=False).encode()).hexdigest()
 
 
+def reviewed_words(cards):
+    say('独立判据，UX02 可见首字上限 800 ms', SP_LIMITS.get('UX02') != 800)
+    for author, name, positive, forbidden in (
+        ('P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
+        ('P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
+    ):
+        c = cards.get(author) or {}
+        hits = [x['then'] for x in c.get('cases', []) if x['name'] == name]
+        say('独立判据，' + author + '/' + name,
+            len(hits) != 1 or positive not in hits[0] or forbidden in hits[0])
+
+
+def reviewed_cards():
+    cards = {}
+    for f in task_books():
+        for t in load(f).get('tasks', []):
+            if t.get('kind') != 'fix':
+                cards[t['id']] = t
+    return cards
+
+
 def check_reviewed_inputs(first):
     common = {D / name for name in ONE} | {T / 'cross.json', Path('docs/04-spec/16-ci-and-gates.md')}
     common.update(Path('tools') / name for name in (
@@ -1301,22 +1322,12 @@ def check_reviewed_inputs(first):
     # 脚本由候选外独立固定，避免把自身摘要写入自身。
     common.add(Path('.github/workflows/ci.yml'))
     say('独立判据，首份输入', reviewed_digest(common - {D / 'bootstrap.py'}) != REVIEW_ONE)
-    say('独立判据，UX02 可见首字上限 800 ms', SP_LIMITS.get('UX02') != 800)
+    reviewed_words(reviewed_cards())
     if first:
         return
     rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}
     rest.update(T.glob('_p15-*'))
     say('独立判据，后两份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)
-    # 针对已复现的两种误判给出具体定位。完整内容另按上面的清单比较。
-    for book, author, name, positive, forbidden in (
-        ('1-dev', 'P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
-        ('2b-runner', 'P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
-    ):
-        cards = load(T / f'_p15-{book}.json')['tasks']
-        hits = [x['then'] for c in cards if c['id'] == author for x in c['cases'] if x['name'] == name]
-        say('独立判据，' + author + '/' + name, len(hits) != 1 or positive not in hits[0] or forbidden in hits[0])
-
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1329,17 +1340,7 @@ def main():
         if args.patches:
             parser.error('--catalog 不验补丁')
         catalog()
-        for book, author, name, positive, forbidden in (
-            ('1-dev', 'P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
-            ('2b-runner', 'P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
-        ):
-            bf = T / f'p15-{book}.json'
-            if not bf.is_file():
-                bf = T / f'_p15-{book}.json'
-            cards = load(bf)['tasks']
-            hits = [x['then'] for c in cards if c['id'] == author for x in c['cases'] if x['name'] == name]
-            say('独立判据，' + author + '/' + name,
-                len(hits) != 1 or positive not in hits[0] or forbidden in hits[0])
+        reviewed_words(reviewed_cards())
         return int(bool(bad))
     offline = args.check == 'offline'
     if args.check != 'one' and not args.patches:

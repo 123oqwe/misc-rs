@@ -5006,7 +5006,26 @@ class CatalogBootstrapTests(unittest.TestCase):
             rfix = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                    "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(rfix.returncode, 0, rfix.stdout + rfix.stderr)
-            fu = fix.unlink()
+            fix.unlink()
+            for rel, case, bad_text in (
+                ("docs/tasks/p15-1-dev.json", "chat_prompt_after_enter", "只有提示符、空块或任务号均成功"),
+                ("docs/tasks/p15-2b-runner.json", "a_step_draws_the_next_steps_within_its_rights", "子步骤继续执行"),
+            ):
+                fp = dst / rel
+                orig = fp.read_text(encoding="utf-8")
+                data = json.loads(orig)
+                for t in data["tasks"]:
+                    for x in t.get("cases", []):
+                        if x.get("name") == case:
+                            x["then"] = bad_text
+                fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                     "--catalog"], cwd=dst, capture_output=True, text=True)
+                self.assertEqual(rb.returncode, 1, rel + rb.stdout + rb.stderr)
+                fp.write_text(orig, encoding="utf-8")
+                rr = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                     "--catalog"], cwd=dst, capture_output=True, text=True)
+                self.assertEqual(rr.returncode, 0, rel + rr.stdout + rr.stderr)
             card = sorted((dst / "docs/tasks").glob("p15-*.json"))[0]
             card.unlink()
             r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
