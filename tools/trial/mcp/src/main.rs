@@ -100,7 +100,7 @@ fn main() {
         serve(args.get(2).map(String::as_str).unwrap_or("normal"), args.get(3).map(String::as_str).unwrap_or(""));
         return;
     }
-    let target = std::env::var("TRIAL_SYSTEM").unwrap_or_else(|_| "unknown".into());
+    let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("mcp trial target={target}");
     let _rmcp: Option<rmcp::model::RequestId> = None;
     let mut fails = 0usize;
@@ -121,7 +121,11 @@ fn main() {
         let mut r = Rpc::start("die");
         let _ = init(&mut r);
         let res = call(&mut r, 2, false);
-        let exited = r.child.try_wait().ok().flatten().is_some();
+        let mut exited = false;
+        for _ in 0..40 {
+            if r.child.try_wait().ok().flatten().is_some() { exited = true; break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
         res.is_none() && exited
     };
     report("server_dies_midway_is_not_success", ok);

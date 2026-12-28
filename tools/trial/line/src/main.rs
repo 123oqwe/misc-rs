@@ -111,8 +111,8 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
     }
     drop(writer);
-    let _ = pair.master; // keep alive until child exit
-    let _ = reader_thread.join();
+    drop(reader_thread);
+    std::thread::sleep(Duration::from_millis(150));
     let got = std::fs::read_to_string(&out).unwrap_or_default();
     let _ = std::fs::remove_file(&out);
     let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
@@ -126,7 +126,7 @@ fn main() {
         child(args.get(2).map(String::as_str).unwrap_or("read"), args.get(3).map(String::as_str).unwrap_or(""));
         return;
     }
-    let target = std::env::var("TRIAL_SYSTEM").unwrap_or_else(|_| "unknown".into());
+    let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("line editor trial target={target}");
     let mut failures = 0usize;
     let mut report = |name: &str, ok: bool| {
