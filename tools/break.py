@@ -31,6 +31,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import urllib.request
 
 
 def is_key_card(card):
@@ -770,8 +771,20 @@ def _safe_rel(rel):
 
 
 _DID_THRESHOLD_RE = re.compile(
-    r"(\d+)\s*(?:行|份|条|遍|轮|张|棵|串|封|步|对|组|套|台|种|个(?!\s*线程))")
+    r"(?<![\d,])(?P<num>\d{1,3}(?:,\d{3})+|\d+)(?P<frac>\.\d+)?"
+    r"(?:\s*(?P<mag>万|亿))?\s*"
+    r"(?P<unit>份|行|条|串|组|题|次|轮|个(?!\s*线程)|笔|页|家|遍|张|棵|封|步|对|套|台|种)")
 _DID_ORDINAL_RE = re.compile(r"(?:第|No\.|#)\s*$")
+_DID_RANGE_BEFORE_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?\s*(?:到|至|~|～|—|-)\s*$")
+_DID_LIMIT_BEFORE_RE = re.compile(
+    r"(?:(?:超过|不超过|不到|少于|多于|至多|最多|大于|小于|高于|低于|上限|下限|只有|仅有|仅)\s*\S{0,2}"
+    r"|每\S{0,2})\s*$")
+_DID_LIMIT_AFTER_RE = re.compile(
+    r"^\s*(?:[^\s，。；、,.;：:]{0,4}?(?:以内|之内|内(?![容部存核地]))|以上|以下|为限|上限|下限|封顶|左右)")
+_DID_SIZE_AFTER_RE = re.compile(
+    r"^\s*(?:汉字|字符|字节|字(?!段|符)|位|比特|秒|毫秒|分钟|小时|天|周|个月|月|年"
+    r"|像素|MB|MiB|KB|KiB|GB|GiB|TB|维|度|倍|bytes?|bits?)(?![A-Za-z])")
+_DID_COMPARE_AFTER_RE = re.compile(r"^\s*(?:[0-9A-Za-z]|上|比|照|着|方|于)")
 _DID_LINE_RE = re.compile(r"^did\s+(\d+)\s+(\S.*?)\s*$")
 
 
@@ -779,8 +792,28 @@ def _challenge_did_min(entry):
     if not isinstance(entry, dict):
         return 0
     text = "\n".join(str(entry.get(key) or "") for key in ("how", "catches", "red"))
-    nums = [int(m.group(1)) for m in _DID_THRESHOLD_RE.finditer(text)
-            if not _DID_ORDINAL_RE.search(text[:m.start()])]
+    nums = []
+    for m in _DID_THRESHOLD_RE.finditer(text):
+        start, end = m.start(), m.end()
+        if _DID_ORDINAL_RE.search(text[:start]):
+            continue
+        if _DID_RANGE_BEFORE_RE.search(text[:start]):
+            continue
+        if _DID_LIMIT_BEFORE_RE.search(text[:start]):
+            continue
+        rest = text[end:]
+        if _DID_LIMIT_AFTER_RE.match(rest):
+            continue
+        if _DID_SIZE_AFTER_RE.match(rest):
+            continue
+        if m.group("unit") == "对" and _DID_COMPARE_AFTER_RE.match(rest):
+            continue
+        value = float(m.group("num").replace(",", "") + (m.group("frac") or ""))
+        if m.group("mag") == "万":
+            value *= 10000
+        elif m.group("mag") == "亿":
+            value *= 100000000
+        nums.append(int(value))
     return max(nums) if nums else 0
 
 
@@ -801,20 +834,46 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
     for m in re.finditer(r"\b(test_[A-Za-z0-9_]+\.py|[A-Za-z0-9_]+_test\.py)\b", text):
         tokens.add(m.group(1))
     card_tests = [p for p in ((card or {}).get("tests") or []) if isinstance(p, str)]
-    base_files = None
+    r = _git(repo, "ls-tree", "-r", "--name-only", base_sha)
+    base_files = sorted(r.stdout.splitlines()) if r.returncode == 0 else []
+    base_set = set(base_files)
 
     def base_has(rel):
-        nonlocal base_files
-        if base_files is None:
-            r = _git(repo, "ls-tree", "-r", "--name-only", base_sha)
-            base_files = set(r.stdout.splitlines()) if r.returncode == 0 else set()
-        return rel in base_files
+        return rel in base_set
+
+    def cargo_test_path(name):
+        for path in base_files:
+            if not path.endswith("/Cargo.toml") or not path.startswith("crates/"):
+                continue
+            cargo_text = _show(repo, base_sha, path)
+            if not cargo_text:
+                continue
+            crate_dir = path.rsplit("/", 1)[0]
+            declared = {}
+            in_test = False
+            for line in cargo_text.splitlines():
+                s = line.strip()
+                if s.startswith("["):
+                    if in_test and declared.get("name") == name:
+                        rel = declared.get("path")
+                        return f"{crate_dir}/{rel}" if rel else f"{crate_dir}/tests/{name}.rs"
+                    in_test = s == "[[test]]"
+                    declared = {}
+                    continue
+                if in_test and s.startswith("name") and "=" in s:
+                    declared["name"] = s.split("=", 1)[1].strip().strip('"')
+                elif in_test and s.startswith("path") and "=" in s:
+                    declared["path"] = s.split("=", 1)[1].strip().strip('"')
+            if in_test and declared.get("name") == name:
+                rel = declared.get("path")
+                return f"{crate_dir}/{rel}" if rel else f"{crate_dir}/tests/{name}.rs"
+        return None
 
     for p in card_tests:
         if any(tok == p or tok.startswith(p.rstrip("/") + "/") for tok in tokens):
             return p
-    for name in sorted(set(re.findall(r"--test\s+([A-Za-z0-9_]+)", text))):
-        pkg_m = re.search(r"(?:-p|--package)\s+([A-Za-z0-9_-]+)", text)
+    for name in sorted(set(re.findall(r"--test(?:=|\s+)([A-Za-z0-9_]+)", text))):
+        pkg_m = re.search(r"(?:-p|--package)(?:=|\s+)([A-Za-z0-9_-]+)", text)
         pkg = pkg_m.group(1) if pkg_m else None
         candidates = [f"tests/{name}.rs", f"tests/{name}/main.rs"]
         if pkg:
@@ -828,18 +887,86 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             if _is_test_file(cand, card) and base_has(cand):
                 return cand
         if not pkg:
-            for path in sorted(base_files or []):
+            for path in base_files:
                 if path.endswith(f"/tests/{name}.rs") or path.endswith(f"/tests/{name}/main.rs"):
                     if _is_test_file(path, card):
                         return path
+            declared = cargo_test_path(name)
+            if declared and _is_test_file(declared, card):
+                return declared
     for tok in sorted(tokens):
         if tok.startswith(("http:", "https:")):
             tok = ""
         if tok and _is_test_file(tok, card):
             if base_has(tok):
                 return tok
-            if "/" not in tok and any(path.endswith("/" + tok) for path in (base_files or ())):
+            if "/" not in tok and any(path.endswith("/" + tok) for path in base_files):
                 return tok
+    return None
+
+
+def _github_pr_number():
+    for key in ("OA_PR_NUMBER", "GITHUB_EVENT_NUMBER"):
+        raw = os.environ.get(key) or ""
+        if raw.isdigit():
+            return raw
+    ev_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not ev_path:
+        return ""
+    try:
+        data = json.loads(pathlib.Path(ev_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    pr = data.get("pull_request")
+    if isinstance(pr, dict) and pr.get("number"):
+        return str(pr["number"])
+    issue = data.get("issue")
+    if isinstance(issue, dict) and issue.get("number"):
+        return str(issue["number"])
+    if data.get("number"):
+        return str(data["number"])
+    return ""
+
+
+def _github_pr_body():
+    repo = os.environ.get("GITHUB_REPOSITORY") or ""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    number = _github_pr_number()
+    if not repo or not number or not token:
+        return None
+    url = f"https://api.github.com/repos/{repo}/pulls/{number}"
+    req = urllib.request.Request(url, headers={
+        "Accept": "application/vnd.github+json",
+        "Authorization": f"Bearer {token}",
+        "User-Agent": "openagent-break",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    body = data.get("body") if isinstance(data, dict) else None
+    return body if isinstance(body, str) else None
+
+
+def _event_pr_body():
+    ev_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not ev_path:
+        return None
+    try:
+        data = json.loads(pathlib.Path(ev_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    pr = data.get("pull_request") or {}
+    if isinstance(pr, dict) and isinstance(pr.get("body"), str):
+        return pr["body"]
+    issue = data.get("issue") or {}
+    if isinstance(issue, dict) and isinstance(issue.get("body"), str):
+        return issue["body"]
     return None
 
 
@@ -853,55 +980,86 @@ def _pr_body_text():
             return pathlib.Path(body_path).read_text(encoding="utf-8")
         except OSError:
             return ""
-    ev_path = os.environ.get("GITHUB_EVENT_PATH")
-    if ev_path:
-        try:
-            data = json.loads(pathlib.Path(ev_path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return ""
-        pr = data.get("pull_request") or {}
-        if isinstance(pr, dict) and isinstance(pr.get("body"), str):
-            return pr["body"]
-        issue = data.get("issue") or {}
-        if isinstance(issue, dict) and isinstance(issue.get("body"), str):
-            return issue["body"]
-    return ""
+    fresh = _github_pr_body()
+    if fresh is not None:
+        return fresh
+    event = _event_pr_body()
+    return event if event is not None else ""
 
 
-def _trial_challenge_names(repo, check_sha, challenges):
-    names = []
-    if check_sha:
-        text = _show(repo, check_sha, "check.json")
-        if text:
-            try:
-                data = json.loads(text)
-            except ValueError:
-                data = None
-            if isinstance(data, dict) and isinstance(data.get("challenges"), list):
-                for c in data["challenges"]:
-                    if isinstance(c, dict) and c.get("id"):
-                        names.append(str(c["id"]))
-    if not names:
-        for c in challenges or []:
-            if not isinstance(c, dict) or c.get("when") != "pr" or c.get("case"):
-                continue
-            n = c.get("id") or c.get("kind")
-            if n and str(n) not in names:
-                names.append(str(n))
-        if not names:
-            for c in challenges or []:
-                if not isinstance(c, dict) or c.get("when") != "pr":
+def _trial_manifest_challenges(repo, check_sha):
+    if not check_sha:
+        return None
+    text = _show(repo, check_sha, "check.json")
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    challenges = data.get("challenges")
+    if not isinstance(challenges, list):
+        return []
+    return [c for c in challenges if isinstance(c, dict)]
+
+
+def _trial_challenge_names(challenges, manifest_chs):
+    expected = []
+    used = set()
+    for c in challenges or []:
+        if not isinstance(c, dict) or c.get("when") != "pr":
+            continue
+        name = c.get("id") or c.get("kind") or c.get("case")
+        if not name:
+            continue
+        bound = None
+        if not c.get("id") and manifest_chs:
+            for i, mc in enumerate(manifest_chs):
+                if i in used:
                     continue
-                n = c.get("id") or c.get("kind") or c.get("case")
-                if n and str(n) not in names:
-                    names.append(str(n))
-    return names
+                if c.get("catches") and mc.get("catches") == c.get("catches"):
+                    bound = i
+                    break
+                if c.get("case") and mc.get("case") == c.get("case"):
+                    bound = i
+                    break
+        if bound is not None:
+            used.add(bound)
+            if manifest_chs[bound].get("id"):
+                name = manifest_chs[bound]["id"]
+        if str(name) not in expected:
+            expected.append(str(name))
+    for mc in manifest_chs or []:
+        mid = mc.get("id")
+        if mid and str(mid) not in expected:
+            expected.append(str(mid))
+    return expected
 
 
 def _trial_challenge_errors(repo, check_sha, challenges):
-    names = _trial_challenge_names(repo, check_sha, challenges)
+    manifest_chs = _trial_manifest_challenges(repo, check_sha)
+    names = _trial_challenge_names(challenges, manifest_chs)
     body = _pr_body_text()
     errors = []
+    if manifest_chs is not None:
+        for c in challenges or []:
+            if not isinstance(c, dict) or c.get("when") != "pr":
+                continue
+            name = str(c.get("id") or c.get("kind") or c.get("case") or "")
+            if not name:
+                continue
+            bound = False
+            for mc in manifest_chs:
+                if c.get("catches") and mc.get("catches") == c.get("catches"):
+                    bound = True
+                    break
+                if c.get("case") and mc.get("case") == c.get("case"):
+                    bound = True
+                    break
+            if not bound:
+                errors.append(f"challenge {name} missing from check.json")
     for name in names:
         pat = re.compile(r"RESULT\s+challenge_" + re.escape(name) + r"\s+ok\b")
         if not pat.search(body):
@@ -1175,6 +1333,21 @@ def _git_patch_files(tree, patch_text):
     return paths, ""
 
 
+def _trusted_pair(ch, want, challenges):
+    if isinstance(want, dict) and want.get("kind") == "pair":
+        return True
+    case = ch.get("case") if isinstance(ch, dict) else None
+    catches = ch.get("catches") if isinstance(ch, dict) else None
+    for c in challenges or []:
+        if not isinstance(c, dict) or c.get("kind") != "pair":
+            continue
+        if isinstance(case, str) and case and c.get("case") == case:
+            return True
+        if isinstance(catches, str) and catches and c.get("catches") == catches:
+            return True
+    return False
+
+
 def _is_bad_patch_product_file(path, card, challenges=None):
     owns_edits = []
     if isinstance(card, dict):
@@ -1217,7 +1390,7 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             text = _show(repo, check_sha, rel)
             if text is not None:
                 attached.append(text)
-    if want.get("kind") != "pair" and ch.get("kind") != "pair":
+    if not _trusted_pair(ch, want, challenges):
         hit = _script_reruns_existing_tests(script_text, attached, card, repo, base_sha)
         if hit:
             rec["message"] = f"script runs existing test {hit}"
