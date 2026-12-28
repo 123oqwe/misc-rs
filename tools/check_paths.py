@@ -87,7 +87,7 @@ def _strip_comments(text):
         out.append(text[i]); i += 1
     return "".join(out)
 
-_LIT_RE = re.compile(r'b?r(#*)"(?s:.*?)"\1|c"(?:\\.|[^"\\])*"|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|b?\'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])')
+_LIT_RE = re.compile(r'b?r(#*)"(?s:.*?)"\1|c"(?:\\[\s\S]|[^"\\])*"|b"(?:\\[\s\S]|[^"\\])*"|"(?:\\[\s\S]|[^"\\])*"|b?'\''(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\[\s\S]|[^'\''\\])'\''|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])')
 
 def _skip_lit(text, i):
     n = len(text)
@@ -172,7 +172,12 @@ def _explanation_mask(text):
             if _is_text_tok(t):
                 for k in range(m.start(), m.end()):
                     mask[k] = True
+    str_ranges = [(m.start(), m.end()) for m in _LIT_RE.finditer(text) if _is_text_tok(m.group(0))]
+    def in_str(pos):
+        return any(a <= pos < b for a, b in str_ranges)
     for m in re.finditer(r'(?<![A-Za-z0-9_])(?:(?:[A-Za-z_][A-Za-z0-9_]*::)*)([A-Za-z_][A-Za-z0-9_]*)!\s*\(', text):
+        if in_str(m.start()):
+            continue
         name = m.group(1)
         if name not in {'println', 'eprintln', 'dbg', 'panic', 'assert', 'assert_eq', 'assert_ne',
                         'debug_assert', 'debug_assert_eq', 'debug_assert_ne',
@@ -188,6 +193,8 @@ def _explanation_mask(text):
             if len(cs) >= need:
                 mark(cs[need - 1] + 1, cl)
     for m in re.finditer(r'\.(?:expect|log)\s*\(', text):
+        if in_str(m.start()):
+            continue
         op = m.end() - 1
         cl = _find_close(text, op)
         mark(op + 1, cl)
@@ -204,6 +211,31 @@ def _subseq_seq(old, new):
         if pos < len(old) and tok == old[pos]:
             pos += 1
     return pos == len(old)
+
+def _binding_issues(old_segs, new_segs, mod, name):
+    def collect(segs):
+        out = collections.defaultdict(list)
+        for _, lines_, _ in segs:
+            for l in lines_:
+                cl = _strip_comments(l)
+                m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:let(?:\s+mut)?|const|static(?:\s+mut)?)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^=]*?=\s*(.+?);?\s*$", cl)
+                if not m or not _literal_tokens([cl]):
+                    continue
+                rhs = re.sub(r"\s+", " ", m.group(2)).strip()
+                out[m.group(1)].append(rhs)
+        return out
+    old_b, new_b = collect(old_segs), collect(new_segs)
+    if not old_b:
+        return []
+    issues = []
+    for var, rhss in old_b.items():
+        if var in new_b:
+            if new_b[var] != rhss:
+                issues.append(f"literal changed or removed in {mod or name}: {var}")
+        else:
+            if not all(r in [x for v in new_b.values() for x in v] for r in rhss):
+                issues.append(f"literal changed or removed in {mod or name}: {var}")
+    return issues
 
 def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs):
     issues = []
@@ -248,6 +280,8 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
             if moved:
                 new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
+        if not (name in helper_funcs and not is_test) and new_segs:
+            issues.extend(_binding_issues(segs, new_segs, mod, name))
         if name in helper_funcs and not is_test:
             # named helper: literals may change, protected lines may not move
             old_prot = collections.Counter()
@@ -291,11 +325,24 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
             out.setdefault(mod, []).append(l)
         return {m: _literal_tokens(ls) for m, ls in out.items()}
     ot, nt = top_tokens(bl, mods_old, ranges_old), top_tokens(al, mods_new, ranges_new)
+    def top_lines(lines, mods, ranges):
+        out = {}
+        attrs = _attr_spans(lines)
+        for i, l in enumerate(lines):
+            if any(a <= i < b for a, b in ranges) or i in attrs:
+                continue
+            mod = mods[i] if i < len(mods) else ""
+            out.setdefault(mod, []).append(l)
+        return out
+    otl, ntl = top_lines(bl, mods_old, ranges_old), top_lines(al, mods_new, ranges_new)
     for mod, old in ot.items():
         new = nt.get(mod, [])
         if not _subseq_seq(old, new):
             missing = next((tok for tok in old if tok not in new), old[0] if old else "")
             issues.append(f"literal changed or removed in {mod or 'top level'}: {missing}")
+        if mod in ntl:
+            issues.extend(_binding_issues([(0, otl.get(mod, []), False)],
+                                          [(0, ntl[mod], False)], mod, "top level"))
     return issues
 
 def _disabled_skip(s):

@@ -5001,7 +5001,7 @@ class GateAndBreakChecks(unittest.TestCase):
 class LiteralFreezeChecks(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.g = runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"]
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
 
     def test_named_test_raw_string_still_checked(self):
         old = '#[test]\nfn strictest_wins() {\n    let want = r"old";\n}\n'
