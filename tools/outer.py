@@ -536,20 +536,30 @@ def compute_cross(root, reg, cards, merged):
                 return cid
         return None
     uncovered = []
+    unmarked_new = []
+    unmarked_old = []
     seen = set()
+    def module_file(mod):
+        cands = []
+        for rel, _ in texts:
+            pp = pathlib.PurePosixPath(rel)
+            if pp.name == mod + ".rs" or (pp.name == "mod.rs" and pp.parent.name == mod):
+                cands.append(rel)
+        return sorted(cands)[0] if cands else None
     for caller_rel, target, _ln in calls:
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
+        is_marked = target in marked
         target_rel = marked.get(target)
         if target_rel is None:
-            continue
-
+            target_rel = module_file(mod)
+            if target_rel is None:
+                continue
         ca, ta = area_of(caller_rel, reg), area_of(target_rel, reg)
         if ca is None or ta is None:
-            # 用包名做主判断
-            ca = ca or caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ca
-            ta = ta or target_rel.split("/")[1] if target_rel.startswith("crates/") else ta
+            ca = ca or (caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ca)
+            ta = ta or (target_rel.split("/")[1] if target_rel.startswith("crates/") else ta)
         if ca == ta and target_rel == caller_rel:
             continue
         if ca == ta and ca is not None:
@@ -563,9 +573,14 @@ def compute_cross(root, reg, cards, merged):
         if key in seen:
             continue
         seen.add(key)
-        uncovered.append((caller_rel, target))
+        if is_marked:
+            uncovered.append((caller_rel, target))
+        elif target_card and str(target_card).startswith("P15-"):
+            unmarked_new.append((caller_rel, target))
+        else:
+            unmarked_old.append((caller_rel, target))
     nobody = [sym for sym, refs in callers.items() if not refs]
-    return uncovered, nobody, marked
+    return uncovered, unmarked_new, unmarked_old, nobody, marked
 
 
 def scan_errors(root, reg, cards, merged):
@@ -636,6 +651,51 @@ def scan_errors(root, reg, cards, merged):
     return errors, stub_errors
 
 
+def python_test_for(root, name):
+    """Find a Python test function in tests/, crates/, tools/tests/."""
+    roots = [root / "tests", root / "crates", root / "tools" / "tests"]
+    for base in roots:
+        if not base.is_dir():
+            continue
+        for p in sorted(base.rglob("*.py")):
+            try:
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            cls = None
+            for line in lines:
+                m = re.match(r"^class\s+(\w+)\b", line)
+                if m:
+                    cls = m.group(1)
+                    continue
+                m2 = re.match(r"^\s*def\s+([A-Za-z_]\w*)\s*\(", line)
+                if m2 and m2.group(1) in (name, "test_" + name):
+                    return p, cls, m2.group(1)
+    return None
+
+
+def python_is_browser(path):
+    return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
+
+
+def run_python_test(root, path, cls, func, system):
+    if python_is_browser(path) and system != "linux":
+        return None, "judged on linux"
+    cmd = [sys.executable, "-I", str(path)]
+    if cls:
+        cmd.append(f"{cls}.{func}")
+    try:
+        r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300,
+                           encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"name": func, "status": "failed", "output": f"python test failed: {e}"}, None
+    out = (r.stdout or "") + (r.stderr or "")
+    no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
+    skipped = bool(SKIP_LINE_RE.search(out))
+    ok = r.returncode == 0 and not no_tests and not skipped
+    return {"name": func, "status": "passed" if ok else "failed", "output": out}, None
+
+
 def gate_outcome(root, system, results_path, seam_dir, merged):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -693,7 +753,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             if not _body_present(root, name):
                 infos.append(f'"{name}" comes with {e.get("card")}')
                 continue
-        if e.get("card") in merged and not _body_present(root, name) and name not in tests:
+        if e.get("card") in merged and not _body_present(root, name) and name not in tests and not python_test_for(root, name):
             errors.append(f'{e.get("card")} is merged but there is no test named "{name}"')
             continue
         systems = entry_systems(e, cards)
@@ -714,13 +774,22 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
         # due now
         res = tests.get(name)
         if res is None:
-            if data is None:
-                errors.append(f'no results yet: "{name}" did not run')
+            py = python_test_for(root, name)
+            if py is not None:
+                path, cls, func = py
+                pres, why = run_python_test(root, path, cls, func, system)
+                if why:
+                    infos.append(f'"{name}" {why}')
+                    continue
+                res = pres
             else:
-                errors.append(f'no test named "{name}"')
-            continue
-        cr = classify_result(dict(res, commit=data.get("commit")), name,
-                             data.get("commit"), git_head(root))
+                if data is None:
+                    errors.append(f'no results yet: "{name}" did not run')
+                else:
+                    errors.append(f'no test named "{name}"')
+                continue
+        run_commit = data.get("commit") if isinstance(data, dict) else None
+        cr = classify_result(dict(res, commit=run_commit), name, run_commit, git_head(root))
         if res.get("status") == "passed" and not SKIP_LINE_RE.search(res.get("output") or ""):
             status["green"][pid] = status["green"].get(pid, 0) + 1
             green_entries.append((e, res))
@@ -794,7 +863,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
                 errors.append(f'the crossing in "{name}" replaced {f} with a fake')
         res["_seam"] = log
     # cross & uncalled marked
-    uncovered, nobody, marked = compute_cross(root, reg, cards, merged)
+    uncovered, unmarked_new, unmarked_old, nobody, marked = compute_cross(root, reg, cards, merged)
     green_logs = []
     for e, res in green_entries:
         log = res.get("_seam") or _parse_log(_read_seam_log(seam_dir, e.get("name")) or "")
@@ -828,6 +897,10 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             errors.append(f"not crossed yet: {disp}")
         else:
             infos.append(f"not crossed yet: {disp}")
+    for caller_rel, target in unmarked_new:
+        errors.append(f"跨块的函数没有记号: {_caller_short(caller_rel)} -> {target}")
+    for caller_rel, target in unmarked_old:
+        infos.append(f"cross-block call without marker: {_caller_short(caller_rel)} -> {target}")
     if nobody:
         if last_all:
             for sym in sorted(nobody):
@@ -899,11 +972,35 @@ def cmd_due(a, root):
     return 0
 
 
+def _judged_now(root, reg, cards, system, merged):
+    judged, excluded = [], []
+    for e in reg.get("outer", []):
+        if not isinstance(e, dict) or not isinstance(e.get("name"), str):
+            continue
+        name = e.get("name")
+        lane = entry_lane(e)
+        ok = False
+        if lane == "ci" and system in entry_systems(e, cards):
+            if all(b in merged for b in (e.get("by") or [])):
+                py = python_test_for(root, name)
+                if py is not None and python_is_browser(py[0]) and system != "linux":
+                    ok = False
+                else:
+                    ok = True
+        elif lane in ("nightly", "hand") and system == lane:
+            ok = all(b in merged for b in (e.get("by") or []))
+        if ok:
+            judged.append(name)
+        else:
+            excluded.append(name)
+    return judged, excluded
+
+
 def cmd_filter(a, root):
     system = a.on
     reg = load_registry(root)
     cards = load_cards(root)
-    merged = None
+    entries = [e for e in reg.get("outer", []) if isinstance(e, dict)]
     if getattr(a, "not_due", False) or getattr(a, "due", False):
         if getattr(a, "merged", None):
             merged = {x for x in a.merged.split(",") if x}
@@ -912,31 +1009,25 @@ def cmd_filter(a, root):
             if err:
                 print(err)
                 return 1
+        judged, excluded = _judged_now(root, reg, cards, system, merged)
+        print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
+        names = excluded if getattr(a, "not_due", False) else judged
+        if names:
+            print("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(set(names))) + ")$/)")
+        else:
+            print("all()")
+        return 0
     names = []
-    for e in reg.get("outer", []):
-        if not isinstance(e, dict):
-            continue
+    for e in entries:
         lane = entry_lane(e)
         if lane == "eval":
             continue
-        if getattr(a, "not_due", False):
-            due_now = (lane == "ci" and system in entry_systems(e, cards)
-                       and all(b in merged for b in (e.get("by") or [])))
-            if due_now:
-                continue
-            names.append(e.get("name"))
-        elif getattr(a, "due", False):
-            if lane == "ci" and system in entry_systems(e, cards) and all(b in merged for b in (e.get("by") or [])):
-                names.append(e.get("name"))
-        elif lane == "ci" and system in entry_systems(e, cards):
+        if lane == "ci" and system in entry_systems(e, cards):
             names.append(e.get("name"))
         elif lane == system:
             names.append(e.get("name"))
     if names:
-        if getattr(a, "not_due", False) or getattr(a, "due", False):
-            print("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(names)) + ")$/)")
-        else:
-            print("(" + " | ".join(f"test({n})" for n in names) + ")")
+        print("(" + " | ".join(f"test({n})" for n in names) + ")")
     else:
         print("all()")
     return 0
@@ -951,7 +1042,7 @@ def _body_present(root, name):
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if re.search(rf"\b(?:fn|def)\s+{re.escape(name)}\s*\(", text):
+            if re.search(rf"\b(?:fn|def)\s+(?:test_)?{re.escape(name)}\s*\(", text):
                 return True
     return False
 

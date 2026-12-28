@@ -1387,5 +1387,103 @@ class OuterNotesAndWiring(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+
+class OuterOwnerDecisionsChecks(unittest.TestCase):
+    def test_filter_counts_every_registered_check_on_three_systems(self):
+        entries = [
+            entry("a_notdue", on=["linux"], block="books", stage="1", by=["P15-L09"]),
+            entry("b_macos", on=["macos"], block="books", stage="1", by=["P15-L08"]),
+            entry("f_linux", on=["linux"], block="books", stage="1", by=["P15-L08"]),
+            entry("c_nightly", on=["nightly"], block="books", stage="1", by=["P15-L08"]),
+            entry("d_hand", on=["hand"], block="books", stage="1", by=["P15-L08"]),
+            entry("e_eval", level="eval", block="books", stage="1", by=["P15-L08"]),
+        ]
+        cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),
+                                 mkcard("P15-X33", stage="1", kind="outer")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, entries, cards, merged=["P15-L08", "P15-X33"],
+                              branch="task/P15-L09")
+            for system, judged in (("linux", 1), ("macos", 1), ("windows", 0)):
+                r = run_outer(root, "filter", "--on", system, "--not-due", "--merged", "P15-L08")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                m = re.search(r"登记 (\d+) 条，这一遍判 (\d+) 条，排除 (\d+) 条", r.stderr)
+                self.assertIsNotNone(m, r.stderr)
+                total, j, e = map(int, m.groups())
+                self.assertEqual(total, 6)
+                self.assertEqual(j, judged, (system, r.stderr))
+                self.assertEqual(j + e, total)
+                self.assertIn("test(/(^|::)(", r.stdout)
+
+    def test_python_outer_check_runs_green_and_negative(self):
+        cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),
+                                 mkcard("P15-X33", stage="1", kind="outer")]
+        files = {
+            "tools/tests/test_outer_py.py": (
+                "import unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_py_green(self):\n        pass\n"
+                "    def test_py_skip(self):\n        print('skipped: no docker here')\n"
+                "    def test_py_fail(self):\n        self.fail('boom')\n"
+                "unittest.main()\n"
+            ),
+            "crates/agent-gateway/tests/ui/test_ui_outer.py": (
+                "import unittest\nclass U(unittest.TestCase):\n"
+                "    def test_ui_check(self):\n        pass\nunittest.main()\n"
+            ),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, [entry("py_green", on=["linux"], by=["P15-L08"])], cards,
+                              merged=["P15-L08", "P15-X33"], branch="task/P15-L09", files=files)
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            reg = registry([entry("py_skip", on=["linux"], by=["P15-L08"]),
+                            entry("py_fail", on=["linux"], by=["P15-L08"])])
+            blocks_file(root, reg)
+            write(root, "m.txt", "x\n")
+            # re-init results not needed; python checks run directly
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("py_skip", out)
+            self.assertIn("py_fail", out)
+            blocks_file(root, registry([entry("ui_check", on=["macos"], by=["P15-L08"])]))
+            r = run_outer(root, "gate", "--on", "macos", "--merged", "P15-L08,P15-X33")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("judged on linux", r.stdout + r.stderr)
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_cross_block_without_marker_red_for_new_card_not_old(self):
+        entries = [entry("a", on=["linux"], block="books", stage="1", by=["P15-L08"])]
+        cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),
+                                 mkcard("P15-X33", stage="1", kind="outer"),
+                                 mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/foo.rs"]),
+                                 mkcard("P15-V01", stage="1", owns=["crates/agent-runner/src/verify/frame.rs"])]
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {
+                "crates/agent-runner/src/verify/frame.rs": "fn x() { foo::bar(); }\n",
+                "crates/agent-runner/src/foo.rs": "pub fn bar() {}\n",
+                "crates/agent-runner/src/other.rs": "pub fn bar() { foo::bar(); }\n",
+            }
+            root = outer_repo(tmp, entries, cards, merged=["P15-L08", "P15-X33", "P15-L03", "P15-V01"],
+                              branch="task/P15-L09", files=files)
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33,P15-L03,P15-V01")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("跨块的函数没有记号", r.stdout + r.stderr)
+        old_cards = [c for c in cards if c["id"] not in ("P15-L03", "P15-V01")] + [
+            {"id": "P1-K05", "title": "old", "phase": 1, "tier": "strong", "size": "S", "owns": ["crates/agent-runner/src/foo.rs"], "tests": [], "read": [], "needs_real": [], "cases": [], "red_cmd": "true", "green_cmd": "true"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = outer_repo(tmp, entries, old_cards, merged=["P15-L08", "P15-X33"],
+                              branch="task/P15-L09", files={
+                                  "crates/agent-runner/src/verify/frame.rs": "fn x() { foo::bar(); }\n",
+                                  "crates/agent-runner/src/foo.rs": "pub fn bar() {}\n"})
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33,P1-K05")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("cross-block call without marker", r.stdout + r.stderr)
+
 if __name__ == "__main__":
     unittest.main()
