@@ -111,6 +111,15 @@ def _normalize_manifest_challenges(manifest):
     return errors
 
 
+def _is_trial_card(card):
+    return isinstance(card, dict) and card.get("kind") == "tests" and bool(card.get("runs"))
+
+
+def _trial_result_entry(card, ch):
+    return (_is_trial_card(card) and isinstance(ch, dict)
+            and not str(ch.get("script") or "").strip())
+
+
 def verify_materials(card, challenges, manifest, min_distinct=2):
     errors = []
     if not isinstance(manifest, dict):
@@ -211,11 +220,14 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 errors.append(f"挑战 {cid}: 清单里的 kind 认不得")
             cases = ch.get("cases")
             script = str(ch.get("script") or "").strip()
+            trial_result_entry = _trial_result_entry(card, ch)
             if ch.get("new_tests") is not None:
                 nt = ch.get("new_tests")
                 if not isinstance(nt, list) or any(not isinstance(x, str) or not x.strip() for x in nt):
                     errors.append(f"挑战 {cid}: new_tests 必须是路径列表")
-            if kind == "mutation":
+            if trial_result_entry:
+                pass
+            elif kind == "mutation":
                 if not str(ch.get("patch") or "").strip():
                     errors.append(f"挑战 {cid}: mutation 挑战没有补丁")
                 has_cases = isinstance(cases, list) and bool(cases)
@@ -245,7 +257,10 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 seen_scripts.append(ch.get("script"))
             if ch.get("patch"):
                 seen_challenge_patches.append(ch.get("patch"))
-            if kind != "mutation" or not script:
+            if trial_result_entry:
+                if isinstance(cases, list) and any(name not in case_names for name in cases):
+                    errors.append(f"挑战 {cid}: 用例名认不得")
+            elif kind != "mutation" or not script:
                 if not isinstance(cases, list) or not cases:
                     errors.append(f"挑战 {cid}: 没有点名用例")
                 elif any(name not in case_names for name in cases):
@@ -938,9 +953,30 @@ def _result_line_ok(line, token):
     rest = (m.group(1) or "").strip()
     if not rest:
         return False
-    m2 = re.match(r"[A-Za-z0-9_]+", rest)
-    first = m2.group(0) if m2 else rest.split()[0]
-    return first == "ok"
+    return re.match(r"^ok(?![A-Za-z0-9_/|?])", rest) is not None
+
+
+def _lines_outside_html_comments(body):
+    in_comment = False
+    for line in body.splitlines():
+        out = []
+        i = 0
+        while i < len(line):
+            if in_comment:
+                end = line.find("-->", i)
+                if end == -1:
+                    break
+                in_comment = False
+                i = end + 3
+            else:
+                start = line.find("<!--", i)
+                if start == -1:
+                    out.append(line[i:])
+                    break
+                out.append(line[i:start])
+                in_comment = True
+                i = start + 4
+        yield "".join(out)
 
 
 def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
@@ -972,7 +1008,7 @@ def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
     for name, token in names:
         found_ok = False
         bad_line = None
-        for line in body.splitlines():
+        for line in _lines_outside_html_comments(body):
             verdict = _result_line_ok(line, token)
             if verdict is None:
                 continue
@@ -1534,7 +1570,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
         except ValueError:
             errors.append("挑战清单读不了")
             challenges = []
-    if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
+    if _is_trial_card(card):
         trial_errors = _trial_challenge_errors(manifest, challenges, pr_body,
                                                card_id=card_id)
         cases = card.get("cases") or []
@@ -1583,6 +1619,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
         selected.append(p["id"])
         expected[p["id"]] = {"cases": p.get("cases") or [], "assertion": p.get("assertion") or ""}
     for ch in manifest.get("challenges", []):
+        if _trial_result_entry(card, ch):
+            continue
         cid = ch.get("id")
         if cid and cid not in expected:
             selected.append(cid)
@@ -1673,6 +1711,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     want_by_catches.setdefault(w.get("catches"), []).append(w)
             seen_want = collections.Counter()
             for ch in manifest.get("challenges", []):
+                if _trial_result_entry(card, ch):
+                    continue
                 cid = ch.get("id") if isinstance(ch, dict) else None
                 catches = ch.get("catches") if isinstance(ch, dict) else None
                 if not isinstance(catches, str):
@@ -1787,10 +1827,9 @@ def main(argv=None):
                 return 1
     if a.cmd == "verify":
         manifest = json.loads(pathlib.Path(a.manifest).read_text(encoding="utf-8"))
-        _normalize_manifest_challenges(manifest)
+        errors = _normalize_manifest_challenges(manifest)
         outcomes = json.loads(pathlib.Path(a.outcomes).read_text(encoding="utf-8"))
         meta = {"base": manifest.get("base"), "head": manifest.get("head"), "check": outcomes.get("check")}
-        errors = []
         expected = {}
         selected = []
         for p in manifest.get("patches", []):

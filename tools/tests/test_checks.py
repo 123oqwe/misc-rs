@@ -3881,11 +3881,24 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 ("template", "跑完在这里写 RESULT trial_case_name ok\n"),
                 ("quote", "> not yet: RESULT trial_case_name ok/fail\n"),
                 ("html", "<!-- RESULT trial_case_name ok -->\n"),
+                ("html_block", "<!--\nRESULT trial_case_name ok\n-->\n"),
             ):
                 errors = b["run_round"](root, "P1-X77", base, head, check,
                                         str(pathlib.Path(tmp) / (label + ".json")), body)
                 self.assertIn("missing RESULT trial_case_name ok", "\n".join(errors),
                               (label, errors))
+            for label, body in (
+                ("template_slash", "RESULT trial_case_name ok/fail\n"),
+                ("template_pipe", "RESULT trial_case_name ok|fail\n"),
+                ("template_question", "RESULT trial_case_name ok? not yet\n"),
+            ):
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / (label + ".json")), body)
+                self.assertIn("RESULT is not ok", "\n".join(errors), (label, errors))
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "html_ok.json"),
+                                    "<!--\ncomment\n-->\nRESULT trial_case_name ok\n")
+            self.assertEqual(errors, [], errors)
 
     def test_result_line_requires_anchored_result_after_backticks(self):
         b = break_module()
@@ -3899,10 +3912,71 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                      "前缀 RESULT challenge_ch1 ok", "引用: RESULT challenge_ch1 ok"):
             self.assertIsNone(b["_result_line_ok"](line, "challenge_ch1"), line)
         for line in ("RESULT challenge_ch1 fail", "RESULT challenge_ch1 fail，记录在案",
-                     "`RESULT challenge_ch1 fail`"):
+                     "`RESULT challenge_ch1 fail`", "RESULT challenge_ch1 ok/fail",
+                     "RESULT challenge_ch1 ok|fail", "RESULT challenge_ch1 ok? not yet",
+                     "`RESULT challenge_ch1 ok/fail`", "RESULT challenge_ch1 okay"):
             self.assertFalse(b["_result_line_ok"](line, "challenge_ch1"), line)
         self.assertIsNone(b["_result_line_ok"]( "RESULT challenge_ch1X ok", "challenge_ch1"))
         self.assertIsNone(b["_result_line_ok"]( "RESULT challenge_ch1，ok", "challenge_ch1"))
+
+    def test_trial_card_no_script_challenges_pass_run_round(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"},
+                          {"name": "x", "kind": "err"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [
+            {"kind": "fault", "when": "pr", "catches": "x",
+             "how": "另跑一次", "red": "结论不对"},
+            {"kind": "mutation", "when": "pr", "catches": "y",
+             "how": "让一台故意失败", "red": "结论还是成功"},
+            {"kind": "pair", "when": "pr", "catches": "z",
+             "how": "空壳对照", "red": "空壳过关"},
+        ]
+        challenges = [
+            {"id": "ch_a", "when": "pr", "catches": "x"},
+            {"id": "ch_b", "when": "pr", "catches": "y"},
+            {"id": "ch_c", "when": "pr", "catches": "z"},
+        ]
+        body = ("RESULT challenge_ch_a ok\nRESULT challenge_ch_b ok，记录在案\n"
+                "RESULT challenge_ch_c ok 其他文字\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp, trusted, challenges, card=card)
+            errors = self._run_script_round(b, tmp, root, base, head, check,
+                                            pr_body=body)
+            self.assertEqual(errors, [], errors)
+            errors = self._run_script_round(
+                b, tmp, root, base, head, check,
+                pr_body="RESULT challenge_ch_a ok\nRESULT challenge_ch_b ok\n")
+            self.assertIn("missing RESULT challenge_ch_c ok", "\n".join(errors), errors)
+
+    def test_mixed_trial_card_script_and_plain_challenges_pass_run_round(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"},
+                          {"name": "x", "kind": "err"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [
+            {"kind": "hidden", "when": "pr", "catches": "x",
+             "how": "另造 20 行", "red": "不对"},
+            {"kind": "hidden", "when": "pr", "catches": "y",
+             "how": "另挑 15 条", "red": "结论不对"},
+        ]
+        challenges = [
+            {"id": "ch_script", "when": "pr", "catches": "x", "cases": ["x"],
+             "script": "chk/ch.sh", "bad": "chk/bad.patch",
+             "red_says": "challenge went red"},
+            {"id": "ch_plain", "when": "pr", "catches": "y"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp, trusted, challenges, card=card,
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n"})
+            errors = self._run_script_round(
+                b, tmp, root, base, head, check,
+                pr_body="RESULT challenge_ch_plain ok\n")
+            self.assertEqual(errors, [], errors)
 
     def test_mixed_trial_card_script_challenges_only_replay(self):
         b = break_module()
@@ -4553,6 +4627,35 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 check_extra={"chk/patch.patch": "--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n-VALUE = \"ok\"\n+VALUE = \"bad\"\n"})
             errors = self._run_script_round(b, tmp, root, base, head, check)
             self.assertIn("patch 和 bad 不一致", "\n".join(errors), errors)
+
+    def test_verify_reports_manifest_field_conflicts(self):
+        import contextlib
+        import io
+        b = break_module()
+        cases = [
+            ({"assertion": "one message", "red_says": "other message"},
+             "assertion 和 red_says 不一致"),
+            ({"patch": "chk/patch.patch", "bad": "chk/bad.patch"},
+             "patch 和 bad 不一致"),
+        ]
+        for extra, message in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = {"base": "b" * 40, "head": "h" * 40, "patches": [],
+                            "challenges": [{"id": "ch1", "when": "pr",
+                                              "catches": "x", "cases": ["x"],
+                                              "script": "chk/ch.sh", **extra}]}
+                outcomes = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40,
+                            "selected": ["ch1"], "results": []}
+                mpath = pathlib.Path(tmp) / "manifest.json"
+                opath = pathlib.Path(tmp) / "outcomes.json"
+                mpath.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+                opath.write_text(json.dumps(outcomes, ensure_ascii=False), encoding="utf-8")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    rc = b["main"](["verify", "--manifest", str(mpath),
+                                    "--outcomes", str(opath), "--head", "h" * 40])
+                self.assertNotEqual(rc, 0, message)
+                self.assertIn(message, buf.getvalue(), buf.getvalue())
 
     def test_challenge_assertion_and_red_says_conflict_is_red(self):
         b = break_module()
@@ -6223,6 +6326,7 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
                                 "--commit", "mutation-seed"], cwd=TOOLS.parent,
                                capture_output=True, text=True, timeout=120)
             self.assertNotEqual(r.returncode, 0)
+            self.assertIn("mutation-seed", r.stderr)
             self.assertIn(seed, r.stderr)
             self.assertRegex(r.stderr, r"ledger [0-9]+")
 

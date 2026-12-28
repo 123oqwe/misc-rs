@@ -1508,6 +1508,7 @@ def audit_reference_matches_naive(commit=None, count=300):
         actual = {n: real_counts[n] for n in (1, 2, 3, 7)}
         if actual != naive:
             raise AssertionError(("audit disagrees with naive",
+                                  "commit %s" % commit,
                                   "seed %016x" % ledger_seed(commit),
                                   "ledger %d" % (index + 1), actual, naive))
         for n in totals:
