@@ -24,7 +24,7 @@ MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
 FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 def _module_paths(lines):
     active, depth, out = [], 0, []
-    masked = _strip_comments("\n".join(lines))
+    masked = _no_block_comments("\n".join(lines))
     masked = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'',
                     lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked, flags=re.S).splitlines()
     for line in masked:
@@ -76,44 +76,6 @@ def _value_return_type(segs_lines):
                 return simple(t[len(wrapper) + 1:-1])
         return False
     return simple(typ)
-
-_RAW_START = re.compile(r'b?r(#*)"')
-
-def _strip_comments(text):
-    out, i, n = [], 0, len(text)
-    while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            if j < 0:
-                break
-            i = j
-            continue
-        if text.startswith("/*", i):
-            depth, i = 1, i + 2
-            while i < n and depth:
-                if text.startswith("/*", i):
-                    depth += 1; i += 2
-                elif text.startswith("*/", i):
-                    depth -= 1; i += 2
-                else:
-                    if text[i] == "\n":
-                        out.append("\n")
-                    i += 1
-            continue
-        m = _RAW_START.match(text, i)
-        if m:
-            close = '"' + m.group(1)
-            j = text.find(close, m.end())
-            if j < 0:
-                out.append(text[i:]); break
-            out.append(text[i:j + len(close)])
-            i = j + len(close)
-            continue
-        if text[i] in ('"', "'"):
-            j = _skip_lit(text, i)
-            out.append(text[i:j]); i = j; continue
-        out.append(text[i]); i += 1
-    return "".join(out)
 
 def _skip_lit(text, i):
     n = len(text)
@@ -369,7 +331,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif _exit_zero_disabled(al, n, s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
-    raw_al = after.splitlines()
+    raw_masked_al = re.sub(r'b?r(#*)".*?"\1',
+                           lambda m: re.sub(r"[^\n]", " ", m.group(0)),
+                           after, flags=re.S).splitlines()
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
     bl, al = bclean, aclean
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
@@ -407,59 +371,62 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        new_all = collections.Counter((mods_new[i] if i < len(mods_new) else "", _lit_key(l))
-                                      for i, l in enumerate(al) if LET_LIT_RE.match(l))
-        base_all = collections.Counter((mods_old[i] if i < len(mods_old) else "", _lit_key(l))
-                                       for i, l in enumerate(bl) if LET_LIT_RE.match(l))
-        kold, knew = {}, {}
-        for name, segs in ob.items():
-            for seg in segs:
-                mod = mods_old[seg[0]] if seg[0] < len(mods_old) else ""
-                kold.setdefault((mod, name), []).append(seg)
-        for name, segs in nb.items():
-            for seg in segs:
-                mod = mods_new[seg[0]] if seg[0] < len(mods_new) else ""
-                knew.setdefault((mod, name), []).append(seg)
+        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
+        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
             fn = next((name for a, b, name in ranges_old if a <= start < b), None)
             if fn in allow_funcs:
                 continue
-            mod0 = mods_old[start] if start < len(mods_old) else ""
             if fn is None:
-                k0 = (mod0, _lit_key(line))
-                if new_all[k0] < base_all[k0]:
+                if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
-            mod = mods_old[start] if start < len(mods_old) else ""
-            old_segs = kold.get((mod, fn), [])
-            old_seg = next((seg for seg in old_segs if seg[0] <= start < seg[0] + len(seg[1])), None)
-            old_lines = old_seg[1] if old_seg else []
+            old_segs = ob.get(fn, [])
+            old_lines = [l for _, lines, _ in old_segs for l in lines]
             is_test = any(tested for _, _, tested in old_segs)
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
-            new_segs = knew.get((mod, fn), [])
-            if not new_segs:
-                for (m2, n2), ss in knew.items():
-                    if n2 == fn and (m2, n2) not in kold:
-                        new_segs = ss; break
-            if not new_segs:
+            segs = nb.get(fn, [])
+            if not segs:
                 continue
-            if old_seg is not None and knew.get((mod, fn)):
-                idx = old_segs.index(old_seg)
-                new_seg = new_segs[idx] if idx < len(new_segs) else None
-            else:
-                new_seg = new_segs[0]
-            if new_seg is None:
-                continue
-            new_lines = new_seg[1]
-            old_c = collections.Counter(_lit_key(l) for l in old_lines if LET_LIT_RE.match(l))
-            new_c = collections.Counter(_lit_key(l) for l in new_lines if LET_LIT_RE.match(l))
-            k = _lit_key(line)
-            if old_c[k] > new_c[k] and not any(x.startswith(f"line {start + 1}:") for x in issues):
+            new_lines = {_lit_key(l) for l in segs[0][1]}
+            if _lit_key(line) not in new_lines:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+        def _tb(blocks, mods):
+            out = {}
+            for name, segs in blocks.items():
+                for idx, (st, lines, tested) in enumerate(segs):
+                    if not tested:
+                        continue
+                    mod = mods[st] if st < len(mods) else ""
+                    out[(mod, name, idx)] = (st, lines)
+            return out
+        old_tb, new_tb = _tb(ob, mods_old), _tb(nb, mods_new)
+        for key, (st, lines) in old_tb.items():
+            old_c = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
+            new_c = collections.Counter(_lit_key(l) for l in new_tb.get(key, (None, []))[1]
+                                        if LET_LIT_RE.match(l))
+            for k, cnt in old_c.items():
+                if new_c[k] < cnt and not any(x.startswith(f"line {st + 1}:") for x in issues):
+                    line = next(l for l in lines if LET_LIT_RE.match(l) and _lit_key(l) == k)
+                    issues.append(f"line {st + 1}: let literal changed or removed: {line.strip()}")
+        def _top_const(lines, mods, ranges):
+            out = collections.Counter()
+            for i, l in enumerate(lines):
+                if not LET_LIT_RE.match(l) or not re.search(r"\b(?:const|static)\b", l):
+                    continue
+                if any(a <= i < b for a, b, _ in ranges):
+                    continue
+                out[(mods[i] if i < len(mods) else "", _lit_key(l))] += 1
+            return out
+        old_tc = _top_const(bl, mods_old, ranges_old)
+        new_tc = _top_const(al, mods_new, ranges_new)
+        for (mod, k), cnt in old_tc.items():
+            if new_tc[(mod, k)] < cnt:
+                issues.append(f"let literal changed or removed: {k}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -542,7 +509,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if _no_block_comments(s) != s:
+        if n < len(raw_masked_al) and raw_masked_al[n] == al[n] and _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):

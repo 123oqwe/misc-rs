@@ -4069,18 +4069,16 @@ class P15PlanChecks(unittest.TestCase):
     def test_fix_card_not_in_module_manifest_passes_plan_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"], after=["P15-L01"],
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
-            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("缺挑战", r.stdout + r.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"], after=["P15-L01"],
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
-            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             book = root / "docs/tasks/_p15-challenges.json"
             data = json.loads(book.read_text(encoding="utf-8"))
