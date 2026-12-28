@@ -331,16 +331,19 @@ def registry_body_deps(root, cards, deps):
 
 
 def _gate_evidence_ok(root, card):
-    stage = card.get("stage")
-    gate_name = str(stage)
+    gate_file = None
     for key in ("owns", "creates"):
         for path in card.get(key) or []:
-            if isinstance(path, str) and re.fullmatch(r"docs/gates/([AB])\.md", path):
-                gate_name = path.rsplit("/", 1)[-1][:-3]
+            if isinstance(path, str) and path.startswith("docs/gates/") and path.endswith(".md"):
+                gate_file = path
                 break
-    p = root / "docs" / "gates" / f"{gate_name}.md"
+        if gate_file:
+            break
+    if gate_file is None:
+        return True
+    p = root / gate_file
     if not p.is_file():
-        return not (root / "docs" / "tasks" / "blocks.json").is_file()
+        return False
     try:
         text = p.read_text(encoding="utf-8")
     except OSError:

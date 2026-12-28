@@ -339,7 +339,7 @@ def main() -> int:
             except (OSError, ValueError) as e:
                 bad.append(f"proof unreadable: {e}")
         elif p15:
-            print(f"{tid}: red evidence was not checked (--proof not given); wiring is P1-X49's job")
+            print(f"{tid}: red evidence is checked in mutants")
         for b in bad:
             print(f"{tid}: {b}")
         print(f"{tid}: {len(commits)} 个提交，问题 {len(bad)} 处")

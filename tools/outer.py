@@ -1439,6 +1439,112 @@ def _body_present(root, name):
     return False
 
 
+def _first_junit_tests(first_dir):
+    import xml.etree.ElementTree as ET
+    out = []
+    if not first_dir.is_dir():
+        return out
+    for p in sorted(first_dir.rglob("*.xml")):
+        try:
+            rootel = ET.parse(p).getroot()
+        except Exception:
+            continue
+        for tc in rootel.iter("testcase"):
+            cls = tc.get("classname", "")
+            name = tc.get("name", "")
+            status = "passed"
+            out_text = ""
+            for child in tc:
+                if child.tag in ("failure", "error"):
+                    status = "failed"
+                    out_text += (child.text or child.get("message") or "")
+                elif child.tag == "skipped":
+                    status = "skipped"
+                elif child.tag in ("system-out", "system-err"):
+                    out_text += (child.text or "")
+            out.append({"name": name, "binary": cls, "status": status, "output": out_text})
+    return out
+
+
+def _proof_assertion(out):
+    if not out:
+        return ""
+    if re.search(r"error\[E\d+\]|could not compile|Compilation failed|error:", out):
+        return ""
+    if re.search(r"panicked at|assertion|assert|AssertionError", out, re.I):
+        return out[:2000]
+    return ""
+
+
+def cmd_proof(a, root):
+    cards = load_cards(root)
+    card = cards.get(a.card)
+    if not isinstance(card, dict):
+        print(f"unknown card {a.card}")
+        return 1
+    first_dir = pathlib.Path(a.first)
+    if not first_dir.is_absolute():
+        first_dir = root / first_dir
+    first_tests = _first_junit_tests(first_dir)
+    head = git_head(root) or ""
+    if not first_tests:
+        print(f"no first-round run for {head[:7]}")
+        return 1
+    breaks = {}
+    if a.breaks:
+        bp = pathlib.Path(a.breaks)
+        if not bp.is_absolute():
+            bp = root / bp
+        try:
+            breaks = json.loads(bp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            breaks = {}
+    red_after = set()
+    for rec in (breaks.get("results") or []) if isinstance(breaks, dict) else []:
+        if isinstance(rec, dict) and rec.get("status") == "caught":
+            for c in rec.get("failed_cases") or []:
+                red_after.add(c)
+            if rec.get("failed_test"):
+                red_after.add(rec.get("failed_test"))
+    by_all = False
+    reg = load_registry(root)
+    if card.get("kind") == "outer":
+        merged, _err = history_state(root)
+        entries = [e for e in reg.get("outer") or [] if isinstance(e, dict) and e.get("card") == a.card]
+        if entries:
+            by_all = all(all(b in merged for b in (e.get("by") or [])) for e in entries)
+    cases_out = {}
+    for c in card.get("cases") or []:
+        if not isinstance(c, dict) or not c.get("name"):
+            continue
+        name = c.get("name")
+        found = None
+        for t in first_tests:
+            if t["name"] == name or t["name"].endswith("::" + name):
+                found = t
+                break
+        if found is None:
+            status, assertion = "failed", ""
+        elif found["status"] == "passed":
+            status, assertion = "passed", ""
+        elif found["status"] == "skipped":
+            status, assertion = "skipped", ""
+        else:
+            status = "failed"
+            assertion = _proof_assertion(found.get("output") or "")
+        cases_out[name] = {"status": status, "assertion": assertion,
+                           "red_after_break": name in red_after}
+    out_path = pathlib.Path(a.out)
+    if not out_path.is_absolute():
+        out_path = root / out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"commit": head, "cases": cases_out}
+    if by_all:
+        data["by_all_merged"] = True
+    out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
 def cmd_mine(a, root):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -1677,7 +1783,7 @@ def main(argv=None):
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
     ap.add_argument("--merged", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("gate", "due", "filter", "mine", "scan", "report"):
+    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof"):
         p = sub.add_parser(name)
         p.add_argument("--merged", default=argparse.SUPPRESS)
         if name in ("gate", "due", "filter", "mine", "report"):
@@ -1694,6 +1800,11 @@ def main(argv=None):
             p.add_argument("--seam-log", default=None)
         if name == "mine":
             p.add_argument("card")
+        if name == "proof":
+            p.add_argument("--card", required=True)
+            p.add_argument("--first", required=True)
+            p.add_argument("--breaks", default=None)
+            p.add_argument("--out", default="target/tdd/proof.json")
         if name == "report":
             p.add_argument("--sha", default=None)
             p.add_argument("--dry-run", action="store_true")
@@ -1711,6 +1822,8 @@ def main(argv=None):
         return cmd_scan(a, root)
     if a.cmd == "report":
         return cmd_report(a, root)
+    if a.cmd == "proof":
+        return cmd_proof(a, root)
     return 2
 
 

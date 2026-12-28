@@ -508,12 +508,7 @@ jobs:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ -f target/tdd/proof.json ]; then
-            python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
-          else
-            python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
-          fi
+        run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
 
   model:
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
@@ -641,6 +636,9 @@ jobs:
 
   test:
     name: test ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: write
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
@@ -708,6 +706,15 @@ jobs:
       - name: outer.py gate (windows)
         if: runner.os == 'Windows' && !cancelled()
         run: python3 -I tools/outer.py gate --on windows --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
+      - name: keep first-round junit
+        if: always()
+        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first.xml" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/junit-first.xml
+          if-no-files-found: ignore
       - name: outer.py non-due checks
         continue-on-error: true
         run: |
@@ -1132,6 +1139,9 @@ jobs:
     needs: changes
     name: test macos-15
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
+      actions: write
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     env:
@@ -1143,6 +1153,9 @@ jobs:
     needs: changes
     name: test windows-2025
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
+      actions: write
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -1327,6 +1340,9 @@ jobs:
 
   mutants:
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
     runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     env:
@@ -1366,6 +1382,21 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
+      - name: download first-round junit
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          base=$(git merge-base "origin/$BASE_REF" HEAD)
+          first=$(git rev-list --reverse "$base..HEAD" | head -n 1)
+          if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
+          echo "first=${first:0:7}" >> "$GITHUB_ENV"
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+          mkdir -p target/tdd/first
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
+          if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}
@@ -1373,6 +1404,14 @@ jobs:
         run: |
           if [ -z "$TASK" ]; then echo "no card id: skip"; exit 0; fi
           python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json"
+      - name: proof and check_tdd
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          TASK: ${{ steps.card.outputs.id }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
+          python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
 ````
 
 `deny.toml`：

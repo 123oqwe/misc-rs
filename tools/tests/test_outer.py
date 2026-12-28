@@ -1363,7 +1363,11 @@ class OuterNotesAndWiring(unittest.TestCase):
         self.assertIn("issues: read", tb)
         self.assertIn("pull-requests: read", tb)
         self.assertIn("check_tdd.py", tb)
-        self.assertIn("--proof", tb)
+        self.assertNotIn("if [ -f target/tdd/proof.json", tb)
+        muts = ci.split("  mutants:", 1)[1].split("\n  ", 1)[0] if "\n  " in ci else ci
+        self.assertIn("outer.py proof", ci)
+        self.assertIn("--proof target/tdd/proof.json", ci)
+        self.assertIn("download first-round junit", ci)
         # three systems have own outer step; nightly has one too
         for name in ("linux", "macos", "windows"):
             self.assertIn(f"outer.py gate --on {name}", ci)
