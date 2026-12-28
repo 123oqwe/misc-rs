@@ -131,6 +131,18 @@ def history_state(root):
     return merged, None
 
 
+def history_at(root, sha):
+    merged = set()
+    for args in (["log", "--first-parent", "--format=%s", sha],):
+        rc, out, _ = git(root, *args)
+        if rc == 0:
+            for line in out.splitlines():
+                m = TITLE_RE.match(line)
+                if m:
+                    merged.add(m.group(1))
+    return merged
+
+
 def _explicit_merged(root, a):
     if getattr(a, "merged", None):
         return {x for x in a.merged.split(",") if x}
@@ -1887,10 +1899,15 @@ def cmd_proof(a, root):
     merged = set()
     if card.get("kind") == "outer":
         merged, _err = history_state(root)
+        first_sha = None
+        if getattr(a, "first", None) or first_dir is not None:
+            first_sha = _first_commit_sha(root)
+        merged_first = history_at(root, first_sha) if first_sha else merged
         entries = [e for e in reg.get("outer") or [] if isinstance(e, dict) and e.get("card") == a.card]
         for e in entries:
             entry_by_name[e.get("name")] = e
-            case_by_all[e.get("name")] = all(b in merged for b in (e.get("by") or []))
+            case_by_all[e.get("name")] = all(b in merged_first for b in (e.get("by") or []))
+        merged = merged_first
     current_outer_tests = []
     if first_dir is None and card.get("kind") == "outer":
         names_run = [n for n, ok in case_by_all.items() if not ok]
@@ -2027,7 +2044,7 @@ def cmd_proof(a, root):
                 assertion, reason = found["_assertion"], ""
             elif found.get("_reason"):
                 assertion, reason = "", found["_reason"]
-            elif "not built yet:" in out_f:
+            elif "not built yet:" in out_f and entry_by_name.get(name) is not None:
                 stubs = re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", out_f)
                 ent_e = entry_by_name.get(name) or {}
                 good_stub = next((z for z in stubs if z in (ent_e.get("by") or []) and z not in merged), "")

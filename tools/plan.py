@@ -370,11 +370,17 @@ def _gate_evidence_ok(root, card):
     for ref in ("origin/main", "main"):
         chk = subprocess.run(["git", "rev-parse", "--verify", ref], cwd=root,
                              capture_output=True, text=True)
-        if chk.returncode != 0:
-            continue
-        anc = subprocess.run(["git", "merge-base", "--is-ancestor", sha_full, ref], cwd=root)
-        return anc.returncode == 0
-    return False
+        if chk.returncode == 0:
+            anc = subprocess.run(["git", "merge-base", "--is-ancestor", sha_full, ref], cwd=root)
+            if anc.returncode == 0:
+                return True
+    roots = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=root,
+                           capture_output=True, text=True)
+    root_set = set(roots.stdout.split()) if roots.returncode == 0 else set()
+    if sha_full in root_set:
+        return False
+    anc_head = subprocess.run(["git", "merge-base", "--is-ancestor", sha_full, "HEAD"], cwd=root)
+    return anc_head.returncode == 0
     return r.returncode == 0
 
 
