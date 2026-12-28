@@ -1422,11 +1422,9 @@ def naive_counts(labels):
 
 def audit_reference_matches_naive(commit=None, count=300):
     commit = _selftest_commit(commit)
-    rng = random.Random(ledger_seed(commit))
     totals = {1: 0, 2: 0, 3: 0, 7: 0}
     compared = 0
-    for index in range(count):
-        events, requests, grants, labels = make_random_ledger(rng)
+    for index, (events, requests, grants, labels) in enumerate(selftest_ledgers(commit, count)):
         naive = naive_counts(labels)
         real_counts, _ = audit(json.loads(json.dumps(events)),
                                json.loads(json.dumps(requests)),

@@ -80,25 +80,38 @@ def verify_checkout(manifest, base, head, check_sha):
 
 
 def _normalize_challenge(ch):
+    error = ""
     if isinstance(ch, dict):
         value = ch.get("assertion")
         if not str(value or "").strip():
             value = ch.get("red_says")
         ch["assertion"] = str(value or "").strip()
-    return ch
+        patch = str(ch.get("patch") or "").strip()
+        bad = str(ch.get("bad") or "").strip()
+        if patch and bad and patch != bad:
+            error = f"挑战 {ch.get('id') or ''}: patch 和 bad 不一致"
+        chosen = bad or patch
+        if chosen:
+            ch["patch"] = chosen
+            ch["bad"] = chosen
+    return error
 
 
 def _normalize_manifest_challenges(manifest):
+    errors = []
     if isinstance(manifest, dict) and isinstance(manifest.get("challenges"), list):
         for ch in manifest["challenges"]:
-            _normalize_challenge(ch)
+            error = _normalize_challenge(ch)
+            if error:
+                errors.append(error)
+    return errors
 
 
 def verify_materials(card, challenges, manifest, min_distinct=2):
     errors = []
     if not isinstance(manifest, dict):
         return ["check.json 不是对象"]
-    _normalize_manifest_challenges(manifest)
+    errors += _normalize_manifest_challenges(manifest)
     if manifest.get("card") != card.get("id"):
         errors.append("check.json: 卡号不对")
     patches = manifest.get("patches")
@@ -820,6 +833,15 @@ def _script_text_bytes(value):
     return (value or "").encode("utf-8")
 
 
+def _is_new_test_path(rel):
+    if _is_test_file(rel, None):
+        return True
+    if rel.startswith("check/"):
+        base = rel.rsplit("/", 1)[-1]
+        return base.endswith(".rs") or _is_test_file(base, None)
+    return False
+
+
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
     text = b"\n".join([_script_text_bytes(script_text)] +
                        [_script_text_bytes(x) for x in (attached_texts or [])])
@@ -831,7 +853,7 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
     for rel in new_tests:
         if not _safe_rel(rel):
             return False
-        if not _is_test_file(rel, None):
+        if not _is_new_test_path(rel):
             return False
         if _show_bytes(repo, check_sha, rel) is None:
             return False
@@ -890,13 +912,12 @@ def _trial_challenge_names(challenges, manifest_chs):
                 name = manifest_chs[bound]["id"]
         name = str(name)
         token = name if case_entry else "challenge_" + name
-        if not any(item[0] == name for item in expected):
-            expected.append((name, token))
+        expected.append((name, token))
     for i, mc in enumerate(manifest_chs or []):
         if i in used:
             continue
         mid = mc.get("id")
-        if mid and not any(item[0] == str(mid) for item in expected):
+        if mid:
             expected.append((str(mid), "challenge_" + str(mid)))
     return expected
 
@@ -915,18 +936,32 @@ def _result_line_ok(line, token):
     return first == "ok"
 
 
-def _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body=None):
+def _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body=None, card_id=None):
     manifest_chs = _trial_manifest_challenges(manifest)
     names = _trial_challenge_names(challenges, manifest_chs)
     body = pr_body
     if body is None:
         return ["missing --pr-body file"]
     errors = []
+    if card_id is not None and (not isinstance(manifest, dict) or manifest.get("card") != card_id):
+        errors.append("check.json: 卡号不对")
+    seen_ids = set()
+    for mc in manifest_chs:
+        mid = mc.get("id")
+        if mid:
+            if mid in seen_ids:
+                errors.append(f"挑战 {mid}: 重复")
+            seen_ids.add(mid)
+    trusted_ids = []
     for c in challenges or []:
         if isinstance(c, dict) and c.get("when") == "pr":
             name = str(c.get("id") or c.get("case") or c.get("kind") or "")
+            if c.get("id"):
+                trusted_ids.append(str(c.get("id")))
             if name and not any(_trial_entry_matches(c, mc) for mc in manifest_chs):
                 errors.append(f"challenge {name} missing from check.json")
+    for dup in sorted({x for x in trusted_ids if trusted_ids.count(x) > 1}):
+        errors.append(f"挑战 {dup}: 重复")
     for name, token in names:
         found_ok = False
         bad_line = None
@@ -1478,7 +1513,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
         return ["check.json 读不懂"]
     if not isinstance(manifest, dict):
         return ["check.json 读不懂"]
-    _normalize_manifest_challenges(manifest)
+    errors.extend(_normalize_manifest_challenges(manifest))
     binding = verify_checkout(manifest, merge_base, head_sha, check_sha)
     if binding:
         return binding
@@ -1493,13 +1528,15 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
             errors.append("挑战清单读不了")
             challenges = []
     if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
-        trial_errors = _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body)
+        trial_errors = _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body,
+                                               card_id=card_id)
         cases = card.get("cases") or []
         if all((c or {}).get("run") for c in cases):
-            if trial_errors:
+            all_errors = errors + trial_errors
+            if all_errors:
                 pathlib.Path(outcomes_path).write_text(
-                    json.dumps({"trial_challenges": trial_errors}, ensure_ascii=False), encoding="utf-8")
-                return trial_errors
+                    json.dumps({"trial_challenges": all_errors}, ensure_ascii=False), encoding="utf-8")
+                return all_errors
             pathlib.Path(outcomes_path).write_text(
                 json.dumps({"skip": "trial challenges ok"}, ensure_ascii=False), encoding="utf-8")
             print("trial challenges ok")
@@ -1555,7 +1592,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
             rc, out, timed = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline"] = {"status": "ok" if rc == 0 and not timed else "fail", "exit": rc,
                                      "commit": head_sha, "command_exit": rc}
-            def replay(pid, patch_path, cases, assertion):
+            def replay(pid, patch_path, cases, assertion, mutation=False):
                 patch_text = _show(repo, check_sha, patch_path or "")
                 rec = {"id": pid, "commit": head_sha, "command": cmd, "patch_applied": False,
                        "compiled": False, "exit": None, "command_exit": None, "status": "patch_failed",
@@ -1566,6 +1603,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                 files, changed_lines = _patch_files(patch_text)
                 if not files or any(_is_test_file(f, card) for f in files):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
+                    outcomes["results"].append(rec)
+                    return
+                if mutation and any(not _is_mutation_patch_file(f, card, challenges) for f in files):
+                    rec["message"] = "补丁改了测试、夹具或不属于本卡的文件"
                     outcomes["results"].append(rec)
                     return
                 declared = next((p for p in manifest["patches"] if p["id"] == pid), {})
@@ -1651,7 +1692,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                             if patch_ref and not str(assertion).strip():
                                 errors.append(f"挑战 {cid}: 没有断言原文")
                             if patch_ref:
-                                replay(cid, patch_ref, cases, assertion)
+                                replay(cid, patch_ref, cases, assertion, mutation=True)
                             else:
                                 outcomes["results"].append({
                                     "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
