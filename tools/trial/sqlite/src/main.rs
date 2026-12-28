@@ -102,7 +102,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
         let mut copies = Vec::new();
         let r = (|| -> Result<bool, String> {
             let c = Connection::open(&src).map_err(|e| e.to_string())?;
-            c.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=1;")
+            c.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=0;")
                 .map_err(|e| e.to_string())?;
             for i in 0..3000 { c.execute("INSERT INTO t(v) VALUES (?1)", [format!("seed{i}")]).map_err(|e| e.to_string())?; }
             let stop = Arc::new(AtomicBool::new(false));
@@ -112,17 +112,13 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let writer = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=0; PRAGMA synchronous=NORMAL;").ok();
-                let mut last_backfill: i64 = 0;
                 let mut n = 0u64;
                 while !s2.load(Ordering::Relaxed) {
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
-                            if let Ok((_busy, _log, backfill)) = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                if backfill > last_backfill {
-                                    last_backfill = backfill;
-                                    cp2.fetch_add(1, Ordering::Relaxed);
-                                }
+                            if let Ok((_busy, _log, checkpointed)) = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
+                                if checkpointed > 0 { cp2.fetch_add(1, Ordering::Relaxed); }
                             }
                         }
                     }
@@ -133,9 +129,12 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             std::thread::sleep(Duration::from_millis(80));
             let mut all_ok = true;
             let mut cps_in_backup = 0u64;
-            for i in 0..20 {
+            let mut valid = 0usize;
+            let mut attempts = 0usize;
+            while valid < 20 && attempts < 100 {
+                attempts += 1;
                 let cp_before = cps.load(Ordering::Relaxed);
-                let dst = tmp(&format!("wal-copy{i}.db"));
+                let dst = tmp(&format!("wal-copy-{attempts}.db"));
                 copies.push(dst.clone());
                 let reader = Connection::open(&src).map_err(|e| e.to_string())?;
                 reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
@@ -143,18 +142,23 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
                     let mut b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
-                    let pause = if i == 0 { 80 } else { 10 };
-                    b.run_to_completion(1, Duration::from_millis(pause), None).map_err(|e| e.to_string())?;
+                    b.run_to_completion(1, Duration::from_millis(40), None).map_err(|e| e.to_string())?;
                 }
                 let cp_delta = cps.load(Ordering::Relaxed).saturating_sub(cp_before);
                 reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+                if cp_delta == 0 {
+                    let _ = std::fs::remove_file(&dst);
+                    println!("wal retry attempt={attempts} no checkpoint during backup");
+                    continue;
+                }
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-                println!("wal copy{i} cp_delta={cp_delta}");
-                cps_in_backup += cp_delta;
                 let ok = judge_copy(&integrity, count, pinned);
-                if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned} cp_delta={cp_delta}"); }
+                if !ok { println!("wal copy attempt={attempts} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
+                cps_in_backup += cp_delta;
+                valid += 1;
+                println!("wal copy={valid} attempt={attempts} cp_delta={cp_delta}");
             }
             // bad sample: no reader pin; a row committed after start leaks into the copy and judge must fail it
             let bad_dst = tmp("wal-bad.db");
@@ -176,8 +180,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let _ = writer.join();
             let w = writes.load(Ordering::Relaxed);
             let cpsn = cps.load(Ordering::Relaxed);
-            println!("wal challenge copies=20 writes={w} checkpoints={cpsn} cps_in_backup={cps_in_backup} all_ok={all_ok} bad_judged={bad_judged}");
-            Ok(all_ok && bad_caught && cps_in_backup > 0)
+            println!("wal challenge valid={valid} attempts={attempts} writes={w} checkpoints={cpsn} cps_in_backup={cps_in_backup} all_ok={all_ok} bad_judged={bad_judged}");
+            Ok(valid == 20 && all_ok && bad_caught)
         })();
         let _ = std::fs::remove_file(&src);
         for p in copies { let _ = std::fs::remove_file(p); }
