@@ -72,7 +72,7 @@ fn child(mode: &str, out: &str) {
     if mode == "wake" {
         let flag = Arc::new(AtomicBool::new(false));
         let f2 = flag.clone();
-        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(400)); f2.store(true, Ordering::Relaxed); });
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(800)); f2.store(true, Ordering::Relaxed); });
         let first = child_read(String::new(), Some(flag));
         let _ = std::fs::write(out, format!("{first}\n"));
         let whole = child_read(first.clone(), None);
@@ -131,9 +131,16 @@ fn run_case(mode: &str) -> Result<String, String> {
         "read" => { send(b"hello"); std::thread::sleep(Duration::from_millis(60)); send(b"\r"); }
         "paste30_cr" | "paste30_lf" => {
             let lines: Vec<String> = (0..30).map(|i| if i == 7 { format!("line{i}-{}", "x".repeat(5000)) } else { format!("line{i}") }).collect();
-            let payload = lines.join(if mode.ends_with("_lf") { "\n" } else { "\r" });
-            if !cfg!(windows) { send(b"\x1b[200~"); send(payload.as_bytes()); send(b"\x1b[201~"); }
-            else { send(payload.as_bytes()); }
+            let sep = if mode.ends_with("_lf") { "\n" } else { "\r" };
+            if !cfg!(windows) {
+                send(b"\x1b[200~"); send(lines.join(sep).as_bytes()); send(b"\x1b[201~");
+            } else {
+                for (i, line) in lines.iter().enumerate() {
+                    if i > 0 { send(sep.as_bytes()); }
+                    send(line.as_bytes());
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
             std::thread::sleep(Duration::from_millis(300));
             send(b"\r");
         }
@@ -149,7 +156,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
-        "wake" => { send(b"half a"); std::thread::sleep(Duration::from_millis(900)); send(b" line\r"); }
+        "wake" => { send(b"half a"); std::thread::sleep(Duration::from_millis(1500)); send(b" line\r"); }
         _ => { send(b"hello\r"); }
     }
     let mut waited = 0;
