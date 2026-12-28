@@ -184,7 +184,7 @@ def _cfg_eval(expr, osname):
             v = (take() or '""').strip('"')
             if t == "target_os": return v == tos
             if t == "target_family": return v == ("windows" if win else "unix")
-            if t == "target_arch": return v == ("aarch64" if osname == "macos" else "x86_64")
+            if t == "target_arch": return v in ("x86_64", "aarch64")  # 两种 runner 都算可能
             return None
         return None
     try:
@@ -508,17 +508,21 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         base_all, new_all = alive(bl, mods_old), alive(al, mods_new)
         def at(lines, where, blocks, ranges):  # 每个系统编出来的样子：(哪几层, 名字) -> 那里的值；`""` 是不管 cfg 全算
             out = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
-            here = [(n, "=" + m.group(1), [l]) for n, l in enumerate(lines)
+            tests = {o: set() for o in (*OSES, "")}
+            here = [(n, "=" + m.group(1), [l], False) for n, l in enumerate(lines)
                     if (m := DECL_RE.match(l)) and not any(a <= n < b for a, b, _ in ranges)]
-            here += [(n, name, ls) for name, segs in blocks.items() for n, ls, _ in segs]
-            for n, name, ls in sorted(here, key=lambda x: x[0]):
+            here += [(n, name, ls, tested) for name, segs in blocks.items() for n, ls, tested in segs]
+            for n, name, ls, tested in sorted(here, key=lambda x: x[0]):
                 for o in (*_on(where[n][1]), ""):
                     there = out[o][(where[n][0], name)]
                     there.update(_lit_key(l) for l in ls)
                     there[None] += bool(o) and all(_cfg_eval(c, o) for c in where[n][1])  # 一定会编的有几份
-            return out
-        was, now = at(bl, mods_old, ob, ranges_old), at(al, mods_new, nb, ranges_new)
-        def lost(n, name, k):  # 老地方的值，在每个编它的系统上都要还在
+                    if tested:
+                        tests[o].add((where[n][0], name))
+            return out, tests
+        was, tests_old = at(bl, mods_old, ob, ranges_old)
+        now, tests_new = at(al, mods_new, nb, ranges_new)
+        def lost(n, name, k, is_test=False):  # 老地方的值，在每个编它的系统上都要还在
             place = (mods_old[n][0], name)
             for o in _on(mods_old[n][1]) or [""]:
                 if place in now[o]:
@@ -527,11 +531,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                              and now[o][place][None] > max(1, was[o][place][None]))  # 同名函数两份都编，编译不过
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
-                else:  # 搬走了：看头一个新冒出来的同名的；没有就看现存同名的
-                    fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o]]
+                else:  # 搬走了：只认同名的新块；测试只认带测试属性的
+                    def ok(p):
+                        return not is_test or p in tests_new[o]
+                    fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
                     if not fresh:
-                        fresh = [v for p, v in now[o].items() if p[1] == name]
-                    if fresh and not any(v[k] for v in fresh):
+                        fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
+                    if fresh and sum(v[k] for v in fresh) < was[o][place][k]:
                         return True
             return False
         for start, line in enumerate(bl):
@@ -551,7 +557,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
-            if lost(next(a for a, z, _ in ranges_old if a <= start < z), fn, _lit_key(line)):
+            if lost(next(a for a, z, _ in ranges_old if a <= start < z), fn, _lit_key(line), is_test):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
@@ -924,12 +930,12 @@ def main() -> int:
                     names = "docs/proposals/p15/how-checked.json"  # 施工单点名的登记表：只许添自己那一行
                     if names in changed and names in base_files:
                         try:
-                            old, new = (json.loads(gout(root, "show", f"{at}:{names}")) for at in (mb, head))
-                            if not isinstance(old, dict) or not isinstance(new, dict):
+                            reg_old, reg_new = (json.loads(gout(root, "show", f"{at}:{names}")) for at in (mb, head))
+                            if not isinstance(reg_old, dict) or not isinstance(reg_new, dict):
                                 raise ValueError("not object")
                         except (RuntimeError, ValueError):
-                            old = new = None
-                        if old is not None and {i: v for i, v in new.items() if i != new_ids[0]} == old:
+                            reg_old = reg_new = None
+                        if reg_old is not None and {i: v for i, v in reg_new.items() if i != new_ids[0]} == reg_old:
                             fix_paths.add(names)
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
