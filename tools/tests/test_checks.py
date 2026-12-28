@@ -5279,6 +5279,26 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, self._out(proc))
             self.assertIn("fake run: raw output missing", self._out(proc))
 
+    def test_judge_failure_red_even_with_fake_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-fake.raw.log").write_text("fake model: pass\n", encoding="utf-8")
+            (d / "step9-fake.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 0, "command": "fake", "raw": "step9-fake.raw.log"}), encoding="utf-8")
+            (d / "step9-finish-1.raw.log").write_text("send_email ran twice\n", encoding="utf-8")
+            (d / "step9-finish-1.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 1, "command": "judge", "raw": "step9-finish-1.raw.log",
+                "batch": "1"}), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step 9: finish-1", self._out(proc))
+
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
         b = break_module()
