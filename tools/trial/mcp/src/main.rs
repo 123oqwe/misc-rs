@@ -187,8 +187,9 @@ fn serve(kind: &str, log: &str) {
         let id = serde_json::to_string(v.get("id").unwrap_or(&serde_json::Value::Null)).unwrap_or("0".into());
         let name = v.pointer("/params/name").and_then(|x| x.as_str()).unwrap_or("");
         if method == "server/discover" {
-            let meta_ok = v.pointer("/params/_meta/io.modelcontextprotocol/protocolVersion").is_some()
-                && v.pointer("/params/_meta/io.modelcontextprotocol/clientCapabilities").is_some();
+            let meta = v.get("params").and_then(|x| x.get("_meta"));
+            let meta_ok = meta.and_then(|m| m.get("io.modelcontextprotocol/protocolVersion")).is_some()
+                && meta.and_then(|m| m.get("io.modelcontextprotocol/clientCapabilities")).is_some();
             if !meta_ok {
                 let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": -32602, \"message\": \"missing meta\"}}}}");
                 let _ = out.flush();
