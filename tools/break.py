@@ -136,10 +136,12 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
         if not any(isinstance(p, dict) and guard in (p.get("cases") or []) for p in patches):
             errors.append(f"首绿保护用例没有补丁: {guard}")
     want_challenges = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
-    want_counts = collections.Counter(c.get("catches") for c in want_challenges)
     want_by_catches = {}
     for c in want_challenges:
-        want_by_catches.setdefault(c.get("catches"), []).append(c)
+        catches = c.get("catches")
+        if isinstance(catches, str):
+            want_by_catches.setdefault(catches, []).append(c)
+    want_counts = collections.Counter({k: len(v) for k, v in want_by_catches.items()})
     got_challenges = manifest.get("challenges")
     if not isinstance(got_challenges, list) or len(got_challenges) != len(want_challenges):
         errors.append("PR 挑战没有交齐或多出")
@@ -764,38 +766,44 @@ def _git_file_mode(repo, sha, path):
     return int(m.group(1), 8) if m else None
 
 
-def _script_dest_paths(ch):
+def _script_stage_paths(ch):
     script_raw = str(ch.get("script") or "").strip()
     if not _safe_rel(script_raw):
-        return None
-    script = pathlib.PurePosixPath(script_raw)
-    script_path = str(script)
+        return None, None, "脚本路径不对"
     files = ch.get("files") or []
     if not isinstance(files, list):
-        return None
-    staged = [script_path]
+        return None, None, "files 必须是路径列表"
+    script = pathlib.PurePosixPath(script_raw)
+    script_path = str(script)
+    seen = {script_path}
+    plan = []
     for rel in files:
         if not _safe_rel(rel):
-            return None
-        staged.append(str(script.parent / pathlib.PurePosixPath(rel).name))
-    if len(set(staged)) != len(staged):
+            return None, None, f"随附文件路径不对: {rel}"
+        dest_rel = str(script.parent / pathlib.PurePosixPath(rel).name)
+        if dest_rel in seen:
+            return None, None, f"随附文件重名或覆盖脚本: {dest_rel}"
+        seen.add(dest_rel)
+        plan.append((rel, dest_rel))
+    return script_path, plan, ""
+
+
+def _script_dest_paths(ch):
+    script_path, plan, err = _script_stage_paths(ch)
+    if err:
         return None
-    return set(staged)
+    return {script_path} | {dest for _, dest in plan}
 
 
 def _stage_script_files(repo, check_sha, ch, tree):
-    script_raw = str(ch.get("script") or "").strip()
-    if not _safe_rel(script_raw):
-        return None, set(), "脚本路径不对"
-    files = ch.get("files") or []
-    if not isinstance(files, list):
-        return None, set(), "files 必须是路径列表"
+    script_path, stage_plan, err = _script_stage_paths(ch)
+    if err:
+        return None, set(), err
     dest_root = pathlib.Path(tree)
-    script = pathlib.PurePosixPath(script_raw)
-    script_path = str(script)
-    script_text = _show_bytes(repo, check_sha, script_raw)
+    script_text = _show_bytes(repo, check_sha, str(ch.get("script") or "").strip())
     if script_text is None:
         return None, set(), "没有可运行的脚本"
+    script_raw = str(ch.get("script") or "").strip()
     script_mode = _git_file_mode(repo, check_sha, script_raw)
     if script_mode is not None and script_mode not in (0o100644, 0o100755):
         return None, set(), f"脚本不是普通文件: {script_raw}"
@@ -803,12 +811,7 @@ def _stage_script_files(repo, check_sha, ch, tree):
         return None, set(), f"脚本会覆盖本卡分支文件: {script_path}"
     staged = {script_path}
     plan = []
-    for rel in files:
-        if not _safe_rel(rel):
-            return None, set(), f"随附文件路径不对: {rel}"
-        dest_rel = str(script.parent / pathlib.PurePosixPath(rel).name)
-        if dest_rel in staged:
-            return None, set(), f"随附文件重名或覆盖脚本: {dest_rel}"
+    for rel, dest_rel in stage_plan:
         if _git(tree, "ls-files", "--error-unmatch", dest_rel).returncode == 0:
             return None, set(), f"随附文件会覆盖本卡分支文件: {dest_rel}"
         text = _show_bytes(repo, check_sha, rel)
@@ -823,7 +826,7 @@ def _stage_script_files(repo, check_sha, ch, tree):
         sp = dest_root / script_path
         sp.parent.mkdir(parents=True, exist_ok=True)
         sp.write_bytes(script_text)
-        mode = _git_file_mode(repo, check_sha, script_path)
+        mode = _git_file_mode(repo, check_sha, script_raw)
         if mode is not None:
             os.chmod(sp, mode & 0o777)
         for dest_rel, text, mode in plan:
@@ -868,32 +871,67 @@ def _is_fixture_like_path(path):
     return False
 
 
-def _is_fallback_product_path(path):
-    if re.match(r"^crates/[^/]+/src/", path):
-        return True
-    if path.startswith("tools/"):
-        if path in {"tools/break.py", "tools/gate.py", "tools/plan.py", "tools/outer.py",
-                    "tools/selftest.sh", "tools/lane.sh"} or re.match(r"^tools/check_", path):
-            return False
-        return True
-    return False
+_FALLBACK_PRODUCT_DIRS = (
+    re.compile(r"^crates/[^/]+/src/"),
+    re.compile(r"^crates/[^/]+/ui/"),
+    re.compile(r"^crates/agent-std/profiles/"),
+    re.compile(r"^crates/agent-std/prompts/"),
+    re.compile(r"^packs/"),
+    re.compile(r"^install/"),
+    re.compile(r"^clients/"),
+)
+_FALLBACK_PRODUCT_TOOLS = {
+    "tools/package.sh", "tools/box_report.py", "tools/box_soak.toml",
+    "tools/candidate.py", "tools/changed_packs.py", "tools/find_eval.py",
+    "tools/inject.py", "tools/keep_sample.py", "tools/make_search_model.py",
+    "tools/make_year.py", "tools/mutants_plan.py", "tools/nightly_pick.py",
+    "tools/otel_check.py", "tools/otel_check.lock.json", "tools/perf_diff.py",
+    "tools/release_smoke.py", "tools/slo.py", "tools/toxi.json",
+    "tools/weekly_check.py",
+}
+_FALLBACK_PRODUCT_TOOL_DIRS = ("tools/soak/", "tools/trial/")
 
 
-def _is_mutation_patch_file(path, card):
+def _challenge_product_dirs(challenges):
+    text = " ".join(
+        str(c.get(k, "")) for c in (challenges or []) if isinstance(c, dict)
+        for k in ("catches", "how", "red"))
+    dirs = set()
+    for token, prefixes in (
+            ("ui/", ("crates/agent-gateway/ui/",)),
+            ("profiles/", ("crates/agent-std/profiles/",)),
+            ("prompts/", ("crates/agent-std/prompts/",)),
+            ("packs/", ("packs/",)),
+            ("install/", ("install/",)),
+            ("clients/", ("clients/",))):
+        if token in text:
+            dirs.update(prefixes)
+    return dirs
+
+
+def _is_fallback_product_path(path, challenges=None):
+    if _is_test_file(path) or path.startswith("tests/") or "/tests/" in path:
+        return False
+    if path.endswith(".md") and not path.startswith("crates/agent-std/prompts/"):
+        return False
+    if pathlib.PurePosixPath(path).name.startswith("test_"):
+        return False
+    if any(rx.match(path) for rx in _FALLBACK_PRODUCT_DIRS):
+        return True
+    if path in _FALLBACK_PRODUCT_TOOLS:
+        return True
+    if any(path.startswith(d) for d in _FALLBACK_PRODUCT_TOOL_DIRS):
+        return True
+    return any(path.startswith(d) for d in _challenge_product_dirs(challenges))
+
+
+def _is_mutation_patch_file(path, card, challenges=None):
     owns_edits = []
     if isinstance(card, dict):
         for key in ("owns", "edits", "creates"):
             vals = card.get(key)
             if isinstance(vals, list):
                 owns_edits.extend(v for v in vals if isinstance(v, str))
-    if _is_test_file(path, card) or path.startswith("tests/data/"):
-        return False
-    if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
-        return False
-    if path.startswith("check/"):
-        return False
-    if path.startswith(".github/") and path not in owns_edits:
-        return False
 
     def blocked(p):
         if _is_test_file(p, card) or p.startswith("tests/data/"):
@@ -906,15 +944,17 @@ def _is_mutation_patch_file(path, card):
             return True
         return False
 
-    remaining = [p for p in owns_edits if not blocked(p)]
+    if blocked(path):
+        return False
     if path in owns_edits:
         return True
+    remaining = [p for p in owns_edits if not blocked(p)]
     outer_only_fixtures = (
         isinstance(card, dict) and card.get("kind") == "outer"
         and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
     )
     if not remaining or outer_only_fixtures:
-        return _is_fallback_product_path(path)
+        return _is_fallback_product_path(path, challenges)
     return False
 
 
@@ -946,8 +986,6 @@ def _git_patch_files(tree, patch_text):
         m = re.match(r"^(?:rename|copy)\s+(.+?)(?:\s+\(\d+%\))?$", line)
         if m:
             mid = m.group(1).strip()
-            if "{"" => ""}" in mid:
-                pass
             if "{" in mid and " => " in mid and mid.endswith("}"):
                 pre, rest = mid.split("{", 1)
                 inner = rest[:-1]
@@ -971,7 +1009,7 @@ def _git_patch_files(tree, patch_text):
     return paths, ""
 
 
-def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid):
+def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges=None):
     rec = {"id": cid, "commit": head_sha, "command": "script:" + str(ch.get("script") or ""),
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
            "status": "not_run", "failed_test": "", "failed_cases": [],
@@ -1016,7 +1054,7 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
             rec["message"] = "补丁改了随附夹具文件"
             rec["status"] = "patch_failed"
             return rec
-        if any(not _is_mutation_patch_file(f, card) for f in patch_files):
+        if any(not _is_mutation_patch_file(f, card, challenges) for f in patch_files):
             rec["message"] = "补丁改了测试文件、夹具或非产品文件"
             rec["status"] = "patch_failed"
             return rec
@@ -1197,7 +1235,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             challenges = []
     errors += verify_materials(card, challenges, manifest)
     contents = {}
-    kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges if isinstance(c, dict)}
+    kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges
+                       if isinstance(c, dict) and isinstance(c.get("catches"), str)}
     for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
         if not isinstance(p, dict):
             continue
@@ -1205,7 +1244,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             rel = p.get(rel_attr)
             if not rel:
                 continue
-            if rel_attr == "script" and kind_by_catches.get(p.get("catches")) == "mutation":
+            catches_name = p.get("catches") if isinstance(p.get("catches"), str) else None
+            if rel_attr == "script" and kind_by_catches.get(catches_name) == "mutation":
                 continue
             text = _show(repo, check_sha, rel)
             if text is None:
@@ -1306,12 +1346,14 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             pr_wants = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
             want_by_catches = {}
             for w in pr_wants:
-                if isinstance(w, dict):
+                if isinstance(w, dict) and isinstance(w.get("catches"), str):
                     want_by_catches.setdefault(w.get("catches"), []).append(w)
             seen_want = collections.Counter()
             for ch in manifest.get("challenges", []):
                 cid = ch.get("id") if isinstance(ch, dict) else None
                 catches = ch.get("catches") if isinstance(ch, dict) else None
+                if not isinstance(catches, str):
+                    catches = None
                 idx = seen_want[catches]
                 seen_want[catches] += 1
                 wants = want_by_catches.get(catches, [])
@@ -1326,7 +1368,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                             errors.append(f"挑战 {cid}: mutation 挑战 cases 和 script 只能给一个")
                         elif has_script:
                             outcomes["results"].append(_mutation_script_record(
-                                repo, check_sha, head_sha, card, ch, run_env, tmp, cid))
+                                repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges))
                         elif has_cases:
                             if ch.get("patch") and not str(ch.get("assertion") or "").strip():
                                 errors.append(f"挑战 {cid}: 没有断言原文")

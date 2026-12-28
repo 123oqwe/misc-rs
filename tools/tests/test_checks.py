@@ -1438,6 +1438,16 @@ class P15GuardChecks(unittest.TestCase):
             self.commit(tmp)
             r = self.run_tool(tmp, "check_paths.py", "P1-X45")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01")]})
+            path = pathlib.Path(root) / "docs/tasks/p15-1-x.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["tasks"][0]["trunk"] = True
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("trunk is only for phase 0 and 1 cards", out)
 
     def test_trunk_only_counts_unmodified_baseline_card(self):
         old = {"id": "P1-X45", "phase": 1, "trunk": True, "owns": [], "tests": []}
@@ -1544,16 +1554,6 @@ class P15GuardChecks(unittest.TestCase):
         self.assertIn("tests/data/sample.json", out)
         rc, out = build(replaces=[{"test": "crates/a/tests/new.rs::later_case", "by": "other_case"}])
         self.assertEqual(rc, 0, out)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01")]})
-            path = pathlib.Path(root) / "docs/tasks/p15-1-x.json"
-            data = json.loads(path.read_text(encoding="utf-8"))
-            data["tasks"][0]["trunk"] = True
-            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            r = run_plan(root, "check")
-            out = r.stdout + r.stderr
-            self.assertEqual(r.returncode, 1, out)
-            self.assertIn("trunk is only for phase 0 and 1 cards", out)
 
     def test_p15_has_no_skeleton_bypass(self):
         def run_case(card, commits, proof=None):

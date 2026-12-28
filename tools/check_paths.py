@@ -22,7 +22,11 @@ DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
 FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
-LET_LIT_RE = re.compile(r"^\s*let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:-?[0-9]+|true|false|\"[^\"]*\"|'[^']*')\s*;\s*$")
+LET_LIT_RE = re.compile(
+    r"^\s*(?:"
+    r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
+    r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])')\s*;\s*$")
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
@@ -88,13 +92,17 @@ def _fn_blocks(lines):
         n = end + 1
     return blocks
 def _no_block_comments(text):
-    out, i, n, block = [], 0, len(text), False
+    out, i, n, depth = [], 0, len(text), 0
     while i < n:
         c = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
-        if block:
-            if c == "*" and nxt == "/":
-                block = False
+        if depth:
+            if c == "/" and nxt == "*":
+                depth += 1
+                out.append("  ")
+                i += 2
+            elif c == "*" and nxt == "/":
+                depth -= 1
                 out.append("  ")
                 i += 2
             else:
@@ -109,7 +117,7 @@ def _no_block_comments(text):
             i = j
             continue
         if c == "/" and nxt == "*":
-            block = True
+            depth = 1
             out.append("  ")
             i += 2
             continue
@@ -273,14 +281,24 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                    for k in range(len(al) - len(lines) + 1)):
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
-        for name, segs in ob.items():
-            if name in allow_funcs or name not in nb:
+        new_all = {l.strip() for l in al}
+        for start, line in enumerate(bl):
+            if not LET_LIT_RE.match(line):
                 continue
-            new_lines = {l.strip() for l in nb[name][0][1]}
-            for start, lines, _ in segs:
-                for off, line in enumerate(lines):
-                    if LET_LIT_RE.match(line) and line.strip() not in new_lines:
-                        issues.append(f"line {start + off + 1}: let literal changed or removed: {line.strip()}")
+            fn = next((name for a, b, name in ranges_old if a <= start < b), None)
+            if fn in allow_funcs:
+                continue
+            if fn is None:
+                new_lines = new_all
+            else:
+                if not any(tested for _, _, tested in ob.get(fn, [])):
+                    continue
+                segs = nb.get(fn, [])
+                if not segs:
+                    continue
+                new_lines = {l.strip() for l in segs[0][1]}
+            if line.strip() not in new_lines:
+                issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -565,19 +583,21 @@ def main() -> int:
                 print("分支名不是 task/<id>，请用 --task 指定", file=sys.stderr)
                 return 2
             tid = m.group(1)
+        base, head = a.base, a.head
+        mb = gout(root, "merge-base", base, head).strip()
+        base_card = cards_at(root, mb).get(tid)
         card = find_card(root, tid)
         if card is None:
             print(f"没有这张卡：{tid}", file=sys.stderr)
             return 1
         old = bool(OLD_ID_RE.match(tid))
-        if old and card.get("trunk") is True:
+        unchanged_base = base_card is not None and card == base_card
+        if old and unchanged_base and base_card.get("trunk") is True:
             print(f"{tid}: 主干卡，不查归属")
             return 0
-        if old and tid.split("-", 1)[1][0] == "G":
+        if old and unchanged_base and tid.split("-", 1)[1][0] == "G":
             print(f"{tid}: 骨架卡，不查归属")
             return 0
-        base, head = a.base, a.head
-        mb = gout(root, "merge-base", base, head).strip()
         changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
         base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
         head_files = set(gout(root, "ls-tree", "-r", "--name-only", head).splitlines())
@@ -646,6 +666,8 @@ def main() -> int:
                         {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
+        if base_card is None and fix_paths is None:
+            errors.append(f"基线上找不到这张卡：{tid}")
         for n, sub in enumerate(gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines(), 1):
             msg = gout(root, "log", "-1", "--format=%s", sub).strip()
             if msg.startswith("base:"):
