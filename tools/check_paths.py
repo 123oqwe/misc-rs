@@ -150,7 +150,6 @@ def _exit_zero_disabled(lines, n, s):
             if re.match(r"\s*(?:async\s+)?def\b", l):
                 return False
             cur = ind
-    return True
     def meaningful(line):
         p = line.strip()
         if not p or p.startswith("#") or p.startswith("import ") or p.startswith("from "):

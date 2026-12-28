@@ -5156,7 +5156,7 @@ class Debts2Checks(unittest.TestCase):
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
 
     def test_indented_top_level_exit_is_caught_but_helper_exit_allowed(self):
-        bad = 'import os\nif not os.environ.get("X"):\n    sys.exit(0)\n'
+        bad = 'import os\nif not os.environ.get("X"):\n    sys.exit(0)\n\ndef test_x():\n    assert True\n'
         self.assertTrue(self.g("", bad, pythonish=True, path="tools/tests/test_x.py"))
         good = 'import os\ndef h():\n    raise SystemExit(0)\n'
         self.assertEqual(self.g("", good, pythonish=True, path="tools/tests/test_x.py"), [])
