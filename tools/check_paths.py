@@ -86,7 +86,53 @@ def _fn_blocks(lines):
         n = end + 1
     return blocks
 def _no_block_comments(text):
-    return re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
+    out, i, n, block = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block:
+            if c == "*" and nxt == "/":
+                block = False
+                out.append("  ")
+                i += 2
+            else:
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+            continue
+        if c == "/" and nxt == "/":
+            j = text.find("\n", i)
+            if j < 0:
+                j = n
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "/" and nxt == "*":
+            block = True
+            out.append("  ")
+            i += 2
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                if text[j] == "\n":
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] == "'":
+            out.append(text[i:i + 3])
+            i += 3
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):

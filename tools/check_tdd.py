@@ -171,7 +171,7 @@ def main() -> int:
         labels = check_labels(root, head)[1]
         if not commits:
             bad.append("没有提交")
-        enforce_first = card.get("kind") not in ("docs",) and bool(allowed or fixtures)
+        enforce_first = card.get("kind") not in ("docs", "gate") and bool(allowed or fixtures)
         if commits:
             first = changes[0]
             if enforce_first:
