@@ -272,20 +272,22 @@ struct CountingWriter<W> {
     kind: Arc<AtomicUsize>,
     counted: bool,
     wrote: Arc<AtomicBool>,
+    raw: usize,
 }
 impl<W: AsyncWrite + Unpin> AsyncWrite for CountingWriter<W> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let kind = self.kind.load(Ordering::Relaxed);
-        let used = self.count.load(Ordering::Relaxed);
+        let used = if kind == CUT_HALF10 { self.raw } else { self.count.load(Ordering::Relaxed) };
         let cut = (kind == CUT_BEFORE) || (kind == CUT_FULL && self.wrote.load(Ordering::Relaxed))
-            || (kind == CUT_HALF && used >= 8) || (kind == CUT_HALF10 && used >= 10);
+            || (kind == CUT_HALF && used >= 8) || (kind == CUT_HALF10 && self.raw >= 10);
         if cut { return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut"))); }
         let take = if kind == CUT_HALF { buf.len().min(8usize.saturating_sub(used)) }
-            else if kind == CUT_HALF10 { buf.len().min(10usize.saturating_sub(used)) }
+            else if kind == CUT_HALF10 { buf.len().min(10usize.saturating_sub(self.raw)) }
             else { buf.len() };
         let r = Pin::new(&mut self.inner).poll_write(cx, &buf[..take]);
         if let Poll::Ready(Ok(k)) = &r {
             if self.counted { self.count.fetch_add(*k, Ordering::Relaxed); }
+            if kind == CUT_HALF10 { self.raw += *k; }
             if kind != CUT_NONE { self.wrote.store(true, Ordering::Relaxed); }
         }
         r
@@ -594,7 +596,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let exe = std::env::current_exe().unwrap();
         let mut child = tokio::process::Command::new(exe).args(["serve", "normal", &tmp("cut.log")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let out = child.stdout.take().unwrap();
-        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), kind: k.clone(), counted, wrote: wrote.clone() };
+        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), kind: k.clone(), counted, wrote: wrote.clone(), raw: 0 };
         let t = AsyncRwTransport::<RoleClient, _, _>::new(out, w);
         let mut err = String::new();
         if let Ok(client) = NoRoots.serve(t).await {
@@ -644,13 +646,20 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     println!("side good={ok} bad_judged={bad_got} expected_bad=false");
     out.push(("requests_we_do_not_support_are_refused".into(), ok, bad));
 
-    // D27 fault challenge: cut after exactly 10 bytes -> TransportSend (not "nothing sent")
+    // D27 fault challenge: cut after exactly 10 bytes; classification must say "unknown", not "nothing sent"
+    fn classify_write_cut(n: usize, err: &str) -> &'static str {
+        if err.contains("TransportSend") || err.contains("TransportClosed") {
+            if n == 0 { "nothing_sent" } else { "unknown" }
+        } else { "other" }
+    }
     let (n10, e10) = cut_call(CUT_HALF10, true).await;
-    let c10_ok = n10 == 10 && e10.contains("TransportSend");
-    let (n_bad, e_bad) = cut_call(CUT_BEFORE, true).await;
-    let c10_bad_judge = n_bad == 10 && e_bad.contains("TransportSend");
+    let c10_class = classify_write_cut(n10, &e10);
+    let c10_ok = n10 == 10 && c10_class == "unknown";
+    let (n_bad, e_bad) = cut_call(CUT_HALF10, false).await;
+    let c10_bad_class = classify_write_cut(n_bad, &e_bad);
+    let c10_bad_judge = c10_bad_class == "unknown";
     let c10_bad = e_bad.contains("TransportSend") && !c10_bad_judge;
-    println!("challenge_cut10 n={n10} err={e10} bad_n={n_bad} bad_err={e_bad} bad_judged={c10_bad_judge}");
+    println!("challenge_cut10 n={n10} class={c10_class} err={e10} bad_n={n_bad} bad_class={c10_bad_class} bad_err={e_bad} bad_judged={c10_bad_judge}");
     out.push(("challenge_write_cut_10".into(), c10_ok, c10_bad));
     out
 }

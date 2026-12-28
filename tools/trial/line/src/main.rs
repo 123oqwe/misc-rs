@@ -6,7 +6,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
-static LAST_PROMPT: AtomicI32 = AtomicI32::new(-99);
 static LAST_CONT: AtomicI32 = AtomicI32::new(-99);
 
 fn mixed_lines() -> Vec<String> {
@@ -129,12 +128,15 @@ fn child(mode: &str, out: &str, marker: &str) {
     } else if mode == "diag_crossterm" {
         use crossterm::event::{self, Event, KeyCode, KeyEventKind};
         let _ = crossterm::terminal::enable_raw_mode();
-        let mut text = String::new();
+        let mut cps = Vec::new();
         loop {
             match event::read() {
-                Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
-                    KeyCode::Char(c) => text.push(c),
-                    KeyCode::Enter => break,
+                Ok(Event::Key(k)) => match k.code {
+                    KeyCode::Char(c) => {
+                        let kind = match k.kind { KeyEventKind::Press => "Press", KeyEventKind::Release => "Release", KeyEventKind::Repeat => "Repeat" };
+                        cps.push(format!("{kind}:U+{:04X}", c as u32));
+                    }
+                    KeyCode::Enter if k.kind == KeyEventKind::Press => break,
                     _ => {}
                 },
                 Ok(_) => {}
@@ -142,7 +144,6 @@ fn child(mode: &str, out: &str, marker: &str) {
             }
         }
         let _ = crossterm::terminal::disable_raw_mode();
-        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
         let _ = std::fs::write(out, cps.join(" "));
     } else if mode == "diag_insert" {
         let mut rl = reedline::Reedline::create();
@@ -205,7 +206,6 @@ fn run_case(mode: &str) -> Result<String, String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::thread::sleep(Duration::from_millis(200));
-    LAST_PROMPT.store(parser.lock().unwrap().screen().cursor_position().1 as i32, Ordering::Relaxed);
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
@@ -293,8 +293,10 @@ fn run_case(mode: &str) -> Result<String, String> {
             send(b"\r");
         }
         "diag_raw" | "diag_crossterm" | "diag_insert" => {
-            send("e\u{301}👩\u{200d}💻".as_bytes());
-            std::thread::sleep(Duration::from_millis(120));
+            if mode != "diag_insert" {
+                send("e\u{301}👩\u{200d}💻".as_bytes());
+                std::thread::sleep(Duration::from_millis(120));
+            }
             send(b"\r");
         }
         "wake" | "wake_bad" => {
