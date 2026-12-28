@@ -76,12 +76,15 @@ jobs:
         run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
       - name: outer.py not-due expression
         run: |
-          python3 -I tools/outer.py filter --on nightly --not-due --config-blocking-out "$RUNNER_TEMP/nextest-nightly.toml" --config-out "$RUNNER_TEMP/nextest-outer.toml" > "$RUNNER_TEMP/not-due-expr.txt"
+          if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi
+          python3 -I tools/outer.py filter --on nightly --runner-os "$sys" --not-due --config-blocking-out "$RUNNER_TEMP/nextest-nightly.toml" --config-out "$RUNNER_TEMP/nextest-outer.toml" > "$RUNNER_TEMP/not-due-expr.txt"
           echo "OA_OUTER_NOT_DUE=$(cat "$RUNNER_TEMP/not-due-expr.txt")" >> "$GITHUB_ENV"
       - name: three-system full suite
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-nightly.toml"
       - name: outer.py gate (nightly)
-        run: python3 -I tools/outer.py gate --on nightly --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
+        run: |
+          if [ "${{ matrix.os }}" = "macos-15" ]; then sys=macos; elif [ "${{ matrix.os }}" = "windows-2025" ]; then sys=windows; else sys=linux; fi
+          python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py not-due checks (nightly)
         continue-on-error: true
         run: |

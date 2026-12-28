@@ -1089,7 +1089,7 @@ def _file_has_via_async(root, rel, target):
                for mk in _collect_markers_from_texts([(rel, text)]))
 
 
-def gate_outcome(root, system, results_path, seam_dir, merged):
+def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
     reg = load_registry(root)
     cards = load_cards(root)
     entries = [e for e in reg.get("outer", []) if isinstance(e, dict)]
@@ -1198,7 +1198,12 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             continue
         systems = entry_systems(e, cards)
         if lane == "ci":
-            if system not in systems:
+            if system == "nightly":
+                if runner_os and runner_os not in systems:
+                    if not missing:
+                        infos.append(f'"{name}" judged on {", ".join(systems)}')
+                    continue
+            elif system not in systems:
                 if not missing:
                     infos.append(f'"{name}" judged on {", ".join(systems)}')
                 continue
@@ -1403,7 +1408,7 @@ def cmd_gate(a, root):
             return 1
     rp = a.results or str(root / "target/outer" / f"results-{system}.json")
     seam = a.seam_log or os.environ.get("OA_SEAM_LOG")
-    errors, infos = gate_outcome(root, system, rp, seam, merged)
+    errors, infos = gate_outcome(root, system, rp, seam, merged, getattr(a, "runner_os", None))
     for line in errors:
         print(line)
     for line in infos:
@@ -1435,7 +1440,7 @@ def cmd_due(a, root):
     return 0
 
 
-def _judged_now(root, reg, cards, system, merged):
+def _judged_now(root, reg, cards, system, merged, runner_os=None):
     judged, excluded = [], []
     for e in reg.get("outer", []):
         if not isinstance(e, dict) or not isinstance(e.get("name"), str):
@@ -1443,8 +1448,11 @@ def _judged_now(root, reg, cards, system, merged):
         name = e.get("name")
         lane = entry_lane(e)
         ok = False
-        if lane == "ci" and (system in entry_systems(e, cards) or system == "nightly"):
-            if all(b in merged for b in (e.get("by") or [])):
+        systems_e = entry_systems(e, cards)
+        if lane == "ci" and (system in systems_e or system == "nightly"):
+            if system == "nightly" and runner_os and runner_os not in systems_e:
+                ok = False
+            elif all(b in merged for b in (e.get("by") or [])):
                 py = python_test_for(root, name)
                 if py is not None and python_is_browser(py[0]) and system not in ("linux", "nightly"):
                     ok = False
@@ -1494,7 +1502,7 @@ def cmd_filter(a, root):
             if err:
                 print(err)
                 return 1
-        judged, excluded = _judged_now(root, reg, cards, system, merged)
+        judged, excluded = _judged_now(root, reg, cards, system, merged, getattr(a, "runner_os", None))
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded if getattr(a, "not_due", False) else judged
         expr = ("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(set(names))) + ")$/)") if names else "none()"
@@ -1919,11 +1927,27 @@ def cmd_proof(a, root):
                     out = found.get("output") or ""
                     stubs = re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", out)
                     good_stub = next((s for s in stubs if s in (e.get("by") or []) and s not in merged), "")
+                    if not good_stub:
+                        seam_dir = root / "target/outer/seam-mine"
+                        if seam_dir.is_dir():
+                            seam_txt = ""
+                            for sp in sorted(seam_dir.glob("*.log")):
+                                try:
+                                    seam_txt += sp.read_text(encoding="utf-8", errors="replace") + "\n"
+                                except OSError:
+                                    pass
+                            for z in (e.get("by") or []):
+                                if z not in merged and f"stub {z}" in seam_txt:
+                                    good_stub = z
+                                    break
                     if good_stub:
                         line = next((ln for ln in out.splitlines() if good_stub in ln), f"not built yet: {good_stub}")
                         ent = {"status": "failed", "assertion": line[:2000], "red_after_break": False}
                     else:
-                        ent = {"status": "failed", "assertion": "", "red_after_break": False}
+                        ass, why = _proof_assertion_reason(out, root, _first_commit_sha(root))
+                        if not ass and why:
+                            print(f"{a.card} {name}: not an assertion: {why}")
+                        ent = {"status": "failed", "assertion": ass, "red_after_break": False}
                 else:
                     ent = {"status": "skipped", "assertion": "", "red_after_break": False}
                 if c.get("run"):
@@ -2281,6 +2305,7 @@ def main(argv=None):
         p.add_argument("--merged", default=argparse.SUPPRESS)
         if name in ("gate", "due", "filter", "mine", "report"):
             p.add_argument("--on", default="linux")
+            p.add_argument("--runner-os", default=None)
         if name == "filter":
             p.add_argument("--not-due", action="store_true")
             p.add_argument("--due", action="store_true")
