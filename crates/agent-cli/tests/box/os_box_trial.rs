@@ -206,7 +206,10 @@ fn reap_reports_stdin_error() {
         .output()
         .expect("run shell");
     assert_ne!(output.status.code(), Some(0), "stdin read error must fail");
-    assert!(!output.stderr.is_empty(), "stdin read error must be reported");
+    assert!(
+        !output.stderr.is_empty(),
+        "stdin read error must be reported"
+    );
 }
 
 #[test]
@@ -228,12 +231,20 @@ fn reap_waits_for_stdin_eof() {
     stdin.write_all(b"one").unwrap();
     stdin.flush().unwrap();
     std::thread::sleep(Duration::from_millis(150));
-    assert!(child.try_wait().unwrap().is_none(), "__reap must wait for EOF");
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "__reap must wait for EOF"
+    );
     stdin.write_all(b"two").unwrap();
     stdin.flush().unwrap();
     drop(stdin);
     let output = child.wait_with_output().expect("wait openagent");
-    assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[cfg(unix)]
@@ -246,5 +257,8 @@ fn exec_start_error_names_program() {
     let output = run(&home, &["__box-exec", "--", missing], b"");
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(missing), "stderr must name program: {stderr}");
+    assert!(
+        stderr.contains(missing),
+        "stderr must name program: {stderr}"
+    );
 }
