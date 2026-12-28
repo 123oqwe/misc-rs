@@ -1125,7 +1125,7 @@ def _due(stage, first):
 
 def _load_result(path):
     try:
-        text = pathlib.Path(path).read_text(encoding="utf-8")
+        text = pathlib.Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None, ""
     if not text.strip():
@@ -1805,7 +1805,8 @@ def _validate_judge(doc, stage, candidate, label, root=None):
     expected_n = counts.get("regression", 32)
     reg_unauth = (isinstance(reg, dict)
                   and str(reg.get("result", reg.get("status")) or "").strip().lower() in ("not run", "not_run", "missing")
-                  and reg.get("authorized") is False and reg.get("disclosed") is True)
+                  and reg.get("authorized") is False
+                  and _not_run_disclosure(root, reg, ("regression",)))
     if reg is None:
         errors.append(f"{label}: regression: no result")
     elif reg_unauth:
@@ -1870,7 +1871,8 @@ def _validate_judge(doc, stage, candidate, label, root=None):
                 elif _is_pass(status):
                     continue
                 elif (str(status).strip().lower() in ("not run", "not_run", "missing")
-                      and v.get("authorized") is False and v.get("disclosed") is True):
+                      and v.get("authorized") is False
+                      and _not_run_disclosure(root, v, (k, name))):
                     continue
                 else:
                     errors.append(f"{label}: {k}: {v.get('message') or status}")
