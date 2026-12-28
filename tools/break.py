@@ -664,29 +664,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 cid = ch.get("id")
                 if cid in expected and expected[cid].get("mode") == "challenge":
                     kind = want.get("kind") if isinstance(want, dict) else ""
-                    if ch.get("script"):
-                        script_path = ch.get("script") or ""
-                        script_text = _show(repo, check_sha, script_path) if script_path else None
-                        if script_text is None:
-                            outcomes["results"].append({
-                                "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
-                                "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
-                                "failed_test": "", "message": "挑战没有可运行的脚本"})
-                        else:
-                            ch_tree = str(pathlib.Path(tmp) / f"ch-{cid}")
-                            _git(repo, "worktree", "add", "--detach", ch_tree, head_sha)
-                            try:
-                                rc, out, timed = _run_cmd(ch_tree, script_text, env=run_env, strict=True)
-                            finally:
-                                _git(repo, "worktree", "remove", "--force", ch_tree)
-                                _git(repo, "worktree", "prune")
-                            ok = rc == 0 and not timed
-                            outcomes["results"].append({
-                                "id": cid, "commit": head_sha, "command": "script:" + script_path,
-                                "patch_applied": True, "compiled": True, "exit": rc, "command_exit": rc,
-                                "status": "ok" if ok else "not_run", "failed_test": "",
-                                "message": "" if ok else out[-300:]})
-                    elif kind in ("mutation", "pair"):
+                    if kind in ("mutation", "pair"):
+                        if ch.get("script"):
+                            errors.append(f"挑战 {cid}: mutation 或 pair 挑战不能只给 script")
                         if ch.get("patch") and not str(ch.get("assertion") or "").strip():
                             errors.append(f"挑战 {cid}: 没有断言原文")
                         if ch.get("patch"):
@@ -695,7 +675,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                             outcomes["results"].append({
                                 "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
                                 "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
-                                "failed_test": "", "message": "挑战没有补丁或脚本"})
+                                "failed_test": "", "message": "挑战没有补丁"})
                     else:
                         script_path = ch.get("script") or ""
                         script_text = _show(repo, check_sha, script_path) if script_path else None
