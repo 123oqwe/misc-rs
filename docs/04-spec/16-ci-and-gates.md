@@ -695,16 +695,6 @@ jobs:
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
-      # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
-      - name: outer.py gate (linux)
-        if: runner.os == 'Linux' && !cancelled()
-        run: python3 -I tools/outer.py gate --on linux --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
-      - name: outer.py gate (macos)
-        if: runner.os == 'macOS' && !cancelled()
-        run: python3 -I tools/outer.py gate --on macos --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
-      - name: outer.py gate (windows)
-        if: runner.os == 'Windows' && !cancelled()
-        run: python3 -I tools/outer.py gate --on windows --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: keep first-round junit
         if: always()
         run: |
@@ -728,6 +718,16 @@ jobs:
           name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
           path: ${{ runner.temp }}/junit-first/
           if-no-files-found: ignore
+      # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
+      - name: outer.py gate (linux)
+        if: runner.os == 'Linux' && !cancelled()
+        run: python3 -I tools/outer.py gate --on linux --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (macos)
+        if: runner.os == 'macOS' && !cancelled()
+        run: python3 -I tools/outer.py gate --on macos --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (windows)
+        if: runner.os == 'Windows' && !cancelled()
+        run: python3 -I tools/outer.py gate --on windows --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked

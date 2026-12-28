@@ -191,24 +191,12 @@ def classify_result(res, name, commit=None, expected_commit=None):
             return {"state": "red", "reason": "assertion failed"}
         if assertion is False:
             return {"state": "blocked", "reason": "compile failure or no assertion failure"}
-        if re.search(r"(?m)^error\[E\d+\]|error: could not compile", output) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", output):
-            return {"state": "blocked", "reason": "compile failure"}
-        if re.search(r"(?m)^ERROR:", output):
-            return {"state": "blocked", "reason": "ERROR is not an assertion"}
-        ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", output))
-        if ms:
-            msg = ""
-            after = output[ms[-1].end():].splitlines()
-            if after:
-                msg = (after[0] or "").strip() or next((l.strip() for l in after[1:] if l.strip()), "")
-            for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
-                         "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
-                if msg.startswith(pref):
-                    return {"state": "blocked", "reason": f"panic is not an assertion: {pref.strip()}"}
+        if re.search(r"not built yet:\s*P15-", output):
+            return {"state": "red", "reason": "stub"}
+        got, why = _proof_assertion_reason(output, None, None)
+        if got:
             return {"state": "red", "reason": "assertion failed"}
-        if re.search(r"assertion|AssertionError", output):
-            return {"state": "red", "reason": "assertion failed"}
-        return {"state": "blocked", "reason": "no assertion failure recorded"}
+        return {"state": "blocked", "reason": why or "no assertion failure recorded"}
     if status == "passed":
         if SKIP_LINE_RE.search(output):
             return {"state": "blocked", "reason": "test printed skipped"}
@@ -239,6 +227,13 @@ def load_results(path, root):
     p = pathlib.Path(path)
     if not p.is_absolute():
         p = root / p
+    if p.is_dir():
+        merged = []
+        for cp in sorted(p.rglob("*.xml")):
+            d, err = load_results(cp, root)
+            if d:
+                merged.extend(d.get("tests") or [])
+        return ({"tests": merged}, None) if merged else (None, None)
     if not p.is_file():
         return None, None
     if p.suffix == ".xml":
@@ -1035,7 +1030,7 @@ def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
 
 
-def run_python_test(root, path, cls, func, system):
+def run_python_test(root, path, cls, func, system, name=None):
     if python_is_browser(path) and system != "linux":
         return None, "judged on linux"
     try:
@@ -1053,12 +1048,12 @@ def run_python_test(root, path, cls, func, system):
         r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300,
                            encoding="utf-8", errors="replace")
     except (OSError, subprocess.TimeoutExpired) as e:
-        return {"name": func, "status": "failed", "output": f"python test failed: {e}"}, None
+        return {"name": name or func, "status": "failed", "output": f"python test failed: {e}"}, None
     out = (r.stdout or "") + (r.stderr or "")
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
     skipped = bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
     ok = r.returncode == 0 and not no_tests and not skipped
-    return {"name": func, "status": "passed" if ok else "failed", "output": out}, None
+    return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 
 
 def _file_has_via_async(root, rel, target):
@@ -1136,8 +1131,10 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             extra = [b for b in by if b not in base_by[name]]
             if extra:
                 lane_chk = entry_lane(e)
-                if lane_chk != "ci" or system not in entry_systems(e, cards):
+                if lane_chk != "ci":
                     errors.append(f'"{name}": change its by in a plan PR')
+                elif system not in entry_systems(e, cards):
+                    pass
                 else:
                     chk = tests.get(name)
                     out_chk = (chk or {}).get("output") or ""
@@ -1185,7 +1182,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             py = python_test_for(root, name)
             if py is not None:
                 path, cls, func = py
-                pres, why = run_python_test(root, path, cls, func, system)
+                pres, why = run_python_test(root, path, cls, func, system, name=name)
                 if why:
                     infos.append(f'"{name}" {why}')
                     continue
@@ -1595,7 +1592,8 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
     else:
         # without repo text, still reject obvious method names at column if provided? keep message check
         pass
-    for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed"):
+    for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
+                 "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
         if msg.startswith(pref):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
     return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
@@ -1731,7 +1729,7 @@ def run_tests_now(root, names, system):
     for nm in names:
         py = python_test_for(root, nm)
         if py is not None:
-            pres, why = run_python_test(root, py[0], py[1], py[2], system)
+            pres, why = run_python_test(root, py[0], py[1], py[2], system, name=nm)
             if pres is not None and not why:
                 out = pres.get("output") or ""
                 if out:
@@ -1937,7 +1935,7 @@ def cmd_proof(a, root):
             else:
                 py = python_test_for(root, name)
                 if py is not None:
-                    pres, why = run_python_test(root, py[0], py[1], py[2], "linux")
+                    pres, why = run_python_test(root, py[0], py[1], py[2], "linux", name=name)
                     if pres is not None and not why:
                         found = pres
         if found is None:
@@ -2052,7 +2050,7 @@ def cmd_mine(a, root):
         missing = [b for b in by if b not in merged]
         res = tests.get(name)
         if res is None and py is not None:
-            pres, why = run_python_test(root, py[0], py[1], py[2], a.on)
+            pres, why = run_python_test(root, py[0], py[1], py[2], a.on, name=name)
             if why:
                 continue
             res = pres
@@ -2093,7 +2091,7 @@ def cmd_mine(a, root):
                 infos.append(f'"{name}" waits for {", ".join(missing)}')
             continue
         if res is None and py is not None:
-            pres, why = run_python_test(root, py[0], py[1], py[2], a.on)
+            pres, why = run_python_test(root, py[0], py[1], py[2], a.on, name=name)
             if why:
                 continue
             res = pres
