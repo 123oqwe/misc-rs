@@ -13,14 +13,15 @@ use tokio::process::{ChildStdin, ChildStdout};
 
 #[derive(Clone, Copy)]
 enum OutMode { Raw, Init(u32), Discover(u32) }
-struct SharedIn { inner: Arc<std::sync::Mutex<ChildStdin>>, rewrite_to: Option<u32> }
-struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, mode: OutMode, buf: Vec<u8>, late_flag: Arc<AtomicBool> }
+struct SharedIn { inner: Arc<std::sync::Mutex<ChildStdin>>, rewrite_to: Option<(u32, Arc<AtomicBool>)> }
+struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, mode: OutMode, buf: Vec<u8>, late_flag: Arc<AtomicBool>, rw_on: Arc<AtomicBool> }
 fn line_id(text: &str) -> String {
     text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("").trim().to_string()
 }
 impl AsyncWrite for SharedIn {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        if let Some(to) = self.rewrite_to {
+        let target = self.rewrite_to.as_ref().and_then(|(to, on)| if on.load(Ordering::Relaxed) { Some(*to) } else { None });
+        if let Some(to) = target {
             let s = String::from_utf8_lossy(buf);
             if s.contains("\"id\":0") {
                 let new = s.replacen("\"id\":0", &format!("\"id\":{to}"), 1).into_bytes();
@@ -56,6 +57,7 @@ impl AsyncRead for SharedOut {
                         if text.contains("supportedVersions") && text.contains("2026-07-28") {
                             self.late_flag.store(true, Ordering::Relaxed);
                             self.mode = OutMode::Raw;
+                            self.rw_on.store(false, Ordering::Relaxed);
                             return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-discover-success")));
                         }
                         if line_id(&text) != id.to_string() { continue; }
@@ -63,10 +65,12 @@ impl AsyncRead for SharedOut {
                             let fixed = text.replacen(&format!("\"id\":{id}"), "\"id\":0", 1).into_bytes();
                             self.buf.splice(0..0, fixed);
                             self.mode = OutMode::Raw;
+                            self.rw_on.store(false, Ordering::Relaxed);
                             break;
                         }
                         if text.contains("\"error\"") {
                             self.mode = OutMode::Raw;
+                            self.rw_on.store(false, Ordering::Relaxed);
                             return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "init-error")));
                         }
                         continue;
@@ -79,12 +83,14 @@ impl AsyncRead for SharedOut {
                         if line_id(&text) != id.to_string() { continue; }
                         if text.contains("\"error\"") {
                             self.mode = OutMode::Raw;
+                            self.rw_on.store(false, Ordering::Relaxed);
                             return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "discover-error")));
                         }
                         if text.contains("supportedVersions") {
                             let fixed = text.replacen(&format!("\"id\":{id}"), "\"id\":0", 1).into_bytes();
                             self.buf.splice(0..0, fixed);
                             self.mode = OutMode::Raw;
+                            self.rw_on.store(false, Ordering::Relaxed);
                             break;
                         }
                         continue;
@@ -433,7 +439,13 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let out_arc = Arc::new(std::sync::Mutex::new(child.stdout.take().unwrap()));
         let in_arc = Arc::new(std::sync::Mutex::new(child.stdin.take().unwrap()));
         let late_flag = Arc::new(AtomicBool::new(false));
-        let mk = |mode: OutMode, rewrite: Option<u32>| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), mode, buf: Vec::new(), late_flag: late_flag.clone() }, SharedIn { inner: in_arc.clone(), rewrite_to: rewrite }).with_max_line_length(1024 * 1024);
+        let mk = |mode: OutMode, rewrite: Option<u32>| {
+            let rw_on = Arc::new(AtomicBool::new(rewrite.is_some()));
+            AsyncRwTransport::<RoleClient, _, _>::new(
+                SharedOut { inner: out_arc.clone(), mode, buf: Vec::new(), late_flag: late_flag.clone(), rw_on: rw_on.clone() },
+                SharedIn { inner: in_arc.clone(), rewrite_to: rewrite.map(|to| (to, rw_on)) },
+            ).with_max_line_length(1024 * 1024)
+        };
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
         let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
         let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(OutMode::Raw, None), discover.clone())).await;
