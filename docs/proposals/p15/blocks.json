@@ -2531,9 +2531,9 @@
     "P15-X01"
    ],
    "late": true,
-   "given": "不起程序，两个场景的证据写死（带 `runner.db`、假世界的账和假模型记录，和 `audit_catches_every_doctored_run` 用同一份好样本）：一个子进程带着 `OA_AUDIT_DIR=<临时目录>`（绝对路径），对这两份证据走场景收尾那一段，第一个收尾核两次账，第二个另外拿一份改坏的副本核出非 0。再手造四份目录：一份里有一个结果的第 2 条是 1；一份是空的；一份里有一个写着 `audit failed to run`；一份里每个结果的第 8 条都没查。另有两份别的脚本留下的整本结果，各对它调一次 `keep`，存进第六个目录：一份全是 0，一份第 2 条是 1",
+   "given": "不起程序，两个场景的证据写死（带 `runner.db`、假世界的账和假模型记录，和 `audit_catches_every_doctored_run` 用同一份好样本）：一个子进程带着 `OA_AUDIT_DIR=<临时目录>`（绝对路径），对这两份证据走场景收尾那一段，第一个收尾核两次账，第二个另外拿一份改坏的副本核出非 0。再手造四份目录：一份里有一个结果的第 2 条是 1；一份是空的；一份里有一个写着 `audit failed to run`；一份里每个结果的第 8 条都没查。另有两份别的脚本留下的整本结果，各对它调一次 `keep_audit`，存进第六个目录：一份全是 0，一份第 2 条是 1",
    "when": "数第一个目录里的文件，五个目录各跑一次 `audit.py --sum <目录>`；第一个目录再让另一个进程写一遍；另起一个不带这个变量的子进程，对同样两份证据走一遍",
-   "then": "第一个目录里正好三份，没有改坏那份的；退出码 0，十二条都是 0，各份的 `needs_review` 合在一起，每条带 `id`、没有重的；带 `--json` 的，每条都有 `bad`、`of`、`who`，第 1、2 条的 `of` 是对外动作数，第 4 条是模型请求数：核了两次的那个场景只数一次，再加上另一个场景的，不是三份全加，也不是文件数。第二份退出码 1，点名那个文件和第 2 条。空的退出码 1，写 `no audits in <路径>`，不许报 0。另两份也退出码 1，写出报错的是哪个文件、写 `rule 8 was never checked`。第二个进程写完，第一个目录里是六份，一份没盖掉。没带变量的那遍，当前目录和仓库里一个新文件都没有。`keep` 头一份过，第六个目录里多一份；第二份红，点名第 2 条",
+   "then": "第一个目录里正好三份，没有改坏那份的；退出码 0，十二条都是 0，各份的 `needs_review` 合在一起，每条带 `id`、没有重的；带 `--json` 的，每条都有 `bad`、`of`、`who`，第 1、2 条的 `of` 是对外动作数，第 4 条是模型请求数：核了两次的那个场景只数一次，再加上另一个场景的，不是三份全加，也不是文件数。第二份退出码 1，点名那个文件和第 2 条。空的退出码 1，写 `no audits in <路径>`，不许报 0。另两份也退出码 1，写出报错的是哪个文件、写 `rule 8 was never checked`。第二个进程写完，第一个目录里是六份，一份没盖掉。没带变量的那遍，当前目录和仓库里一个新文件都没有。`keep_audit` 头一份过，第六个目录里多一份；第二份红，点名第 2 条",
    "why": "场景卡、外环卡自己写的那几条"
   },
   {"name": "restored_copy_is_checked_in_pieces", "level": "scene", "block": "books", "stage": "1", "card": "P15-X01", "real": ["ledger"], "by": ["P15-X01"], "late": true,
@@ -2581,7 +2581,7 @@
    "late": true,
    "given": "四条场景记录，别处都齐全：一条的函数收尾核了账；一条没核，记录里也没说；一条列了两个函数，豁免只点了 `kept_records_are_judged`，另一个起了程序却没核；一条没核，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
-   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, keep() what a script audited, or add \"no audit <函数名>: <why>\"`；另两条过",
+   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, keep_audit() what a script audited, or add \"no audit <函数名>: <why>\"`；另两条过",
    "why": "场景卡、外环卡自己写的那几条"
   },
   {
@@ -2597,7 +2597,7 @@
     "P15-X01"
    ],
    "late": true,
-   "given": "四条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条收尾调 `keep`，收 `run.py` 核好的那份；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "given": "四条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条收尾调 `keep_audit`，收 `run.py` 核好的那份；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
    "then": "都过，没有 `no closing audit`",
    "why": "场景卡、外环卡自己写的那几条"
