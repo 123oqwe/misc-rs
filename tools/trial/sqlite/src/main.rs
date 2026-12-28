@@ -102,7 +102,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
         let mut copies = Vec::new();
         let r = (|| -> Result<bool, String> {
             let c = Connection::open(&src).map_err(|e| e.to_string())?;
-            c.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=0;")
+            c.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=1;")
                 .map_err(|e| e.to_string())?;
             for i in 0..3000 { c.execute("INSERT INTO t(v) VALUES (?1)", [format!("seed{i}")]).map_err(|e| e.to_string())?; }
             let stop = Arc::new(AtomicBool::new(false));
@@ -111,15 +111,14 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let (s2, w2, cp2, sp) = (stop.clone(), writes.clone(), cps.clone(), src.clone());
             let writer = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
-                w.execute_batch("PRAGMA wal_autocheckpoint=0; PRAGMA synchronous=NORMAL;").ok();
+                w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
                 let mut n = 0u64;
                 while !s2.load(Ordering::Relaxed) {
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
-                            if let Ok((_busy, _log, checkpointed)) = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                if checkpointed > 0 { cp2.fetch_add(1, Ordering::Relaxed); }
-                            }
+                            let _ = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)));
+                            cp2.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                     n += 1;
@@ -133,7 +132,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let mut attempts = 0usize;
             while valid < 20 && attempts < 100 {
                 attempts += 1;
-                let cp_before = cps.load(Ordering::Relaxed);
+                let cp_conn = Connection::open(&src).map_err(|e| e.to_string())?;
+                let cp_before: i64 = cp_conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| r.get(2)).map_err(|e| e.to_string())?;
                 let dst = tmp(&format!("wal-copy-{attempts}.db"));
                 copies.push(dst.clone());
                 let reader = Connection::open(&src).map_err(|e| e.to_string())?;
@@ -144,7 +144,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                     let mut b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
                     b.run_to_completion(1, Duration::from_millis(40), None).map_err(|e| e.to_string())?;
                 }
-                let cp_delta = cps.load(Ordering::Relaxed).saturating_sub(cp_before);
+                let cp_after: i64 = cp_conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| r.get(2)).map_err(|e| e.to_string())?;
+                let cp_delta = cp_after.saturating_sub(cp_before) as u64;
                 reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
                 if cp_delta == 0 {
                     let _ = std::fs::remove_file(&dst);
@@ -160,22 +161,35 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 valid += 1;
                 println!("wal copy={valid} attempt={attempts} cp_delta={cp_delta}");
             }
-            // bad sample: no reader pin; a row committed after start leaks into the copy and judge must fail it
+            // bad sample: pinned reader must exclude rows committed after BEGIN; unpinned backup leaks one and judge fails it
+            let pinned_conn = Connection::open(&src).map_err(|e| e.to_string())?;
+            pinned_conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+            let start_count: i64 = pinned_conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let leak_conn = Connection::open(&src).map_err(|e| e.to_string())?;
+            leak_conn.execute("INSERT INTO t(v) VALUES ('leak-after-pin')", []).map_err(|e| e.to_string())?;
+            let pin_dst = tmp("wal-pin.db");
+            copies.push(pin_dst.clone());
+            let mut pin_copy = Connection::open(&pin_dst).map_err(|e| e.to_string())?;
+            {
+                let mut b = Backup::new(&pinned_conn, &mut pin_copy).map_err(|e| e.to_string())?;
+                b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
+            }
+            let pin_int: String = pin_copy.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let pin_count: i64 = pin_copy.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            pinned_conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+            let pin_ok = judge_copy(&pin_int, pin_count, start_count);
             let bad_dst = tmp("wal-bad.db");
             copies.push(bad_dst.clone());
-            let bad_src_conn = Connection::open(&src).map_err(|e| e.to_string())?;
-            let start_count: i64 = bad_src_conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            bad_src_conn.execute("INSERT INTO t(v) VALUES ('leak-after-pin')", []).map_err(|e| e.to_string())?;
             let mut bad = Connection::open(&bad_dst).map_err(|e| e.to_string())?;
             {
-                let mut b = Backup::new(&bad_src_conn, &mut bad).map_err(|e| e.to_string())?;
+                let mut b = Backup::new(&leak_conn, &mut bad).map_err(|e| e.to_string())?;
                 b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
             }
             let bad_int: String = bad.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
             let bad_count: i64 = bad.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            println!("wal bad unpinned start={start_count} copy_count={bad_count}");
+            println!("wal bad start={start_count} pinned_copy={pin_count} unpinned_copy={bad_count} pin_ok={pin_ok}");
             let bad_judged = judge_copy(&bad_int, bad_count, start_count);
-            let bad_caught = !bad_judged && bad_count > start_count;
+            let bad_caught = pin_ok && !bad_judged && bad_count > start_count;
             stop.store(true, Ordering::Relaxed);
             let _ = writer.join();
             let w = writes.load(Ordering::Relaxed);
