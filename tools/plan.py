@@ -454,11 +454,7 @@ def p15_how_errors(P, cards, deps):
                 elif ref not in before and x.get("wait") is not False:
                     errors.append(f"{i}: how.use card {ref} is not a prerequisite")
     actual = set(walk_files(P.root))
-    builders = []
-    for j, c in cards.items():
-        for key in ("owns", "tests", "fixtures", "creates"):
-            for pat in c.get(key) or []:
-                builders.append((pat, j))
+    builders = _Builders(cards)
     for i, c in cards.items():
         if not str(i).startswith("P15-"):
             continue
@@ -466,7 +462,7 @@ def p15_how_errors(P, cards, deps):
         for f in c.get("edits") or []:
             if f in actual or P.frozen_by(f):
                 continue
-            hit = [j for pat, j in builders if j != i and _path_match(f, pat)]
+            hit = [j for j in builders.of(f) if j != i]
             if not hit:
                 errors.append(f"{i}: edits {f} is not created by any card")
             elif not (set(hit) & before):
@@ -491,19 +487,31 @@ def _created_by(cards):
     return owners
 
 
-def _made_by(cards, path, ids):
-    out = []
-    for i in sorted(ids):
-        c = cards.get(i, {})
-        for key in ("owns", "tests", "fixtures", "creates"):
-            for p in c.get(key) or []:
-                if _path_match(path, p):
-                    out.append(i)
-                    break
-            else:
-                continue
-            break
-    return out
+class _Builders:
+    """哪些卡会建出一个文件。没带通配的写法查表，带的才逐个比；答案、次序和逐个 `_path_match` 一样。"""
+
+    def __init__(self, cards):
+        self.exact, self.globs, self.seen, n = defaultdict(list), [], {}, 0
+        for i, c in cards.items():
+            for key in ("owns", "tests", "fixtures", "creates"):
+                for pat in c.get(key) or []:
+                    n += 1
+                    if not pat.endswith("/") and any(ch in pat for ch in "*?["):
+                        self.globs.append((n, pat, i))
+                    else:
+                        self.exact[pat].append((n, i))
+
+    def of(self, path):
+        if path not in self.seen:
+            cut = {path} | {path[:k + more] for k, ch in enumerate(path) if ch == "/" for more in (0, 1)}
+            hit = [x for part in cut for x in self.exact.get(part, ())]
+            hit += [(n, i) for n, pat, i in self.globs if _path_match(path, pat)]
+            self.seen[path] = [i for _, i in sorted(hit)]
+        return self.seen[path]
+
+
+def _made_by(builders, path, ids):
+    return sorted(set(builders.of(path)) & set(ids))
 
 
 def _workflow_jobs(root, wf):
@@ -558,12 +566,13 @@ def p15_custom_errors(P, cards, deps, infos):
     for i, c in cards.items():
         if c.get("id") in ("P1-X44", "P1-X45", "P1-X46", "P1-X47", "P1-X49", "P1-X55", "P1-X56"):
             pre_made |= set(c.get("tests") or []) | {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    builders = _Builders(cards)
     def exists(path, ids):
         if (root / path).is_file():
             return True
         if any(_path_match(path, p) for p in pre_made):
             return True
-        return bool(_made_by(cards, path, ids))
+        return bool(_made_by(builders, path, ids))
     # platforms, benign, where, waits, because
     ONLY = re.compile(r"^(?:〔[^〕]*〕)?(?:在哪跑：)?只在 ?((?:macOS|Linux|Windows)(?:、(?:macOS|Linux|Windows))*)")
     WHERE = re.compile(r"test:[\w./-]+|self:(tools|model|evals|docs|tests)/[\w./-]+\.(py|sh)( [\w./ -]+)?|run:[a-z]+\.yml/[a-z-]+(?:/[a-z-]+)?|gate:([1-9]|10)|batch:(1|2A|2B|3|4|5)")
@@ -603,7 +612,7 @@ def p15_custom_errors(P, cards, deps, infos):
                         if not any(t == g or t.startswith(g.rstrip("/") + "/") for g in allowed):
                             errors.append(f"{i}/{cn}: where test:{t} is not owned or edited by this card")
                     if not exists(t, before(i) | {i}):
-                        who = _made_by(cards, t, set(cards))
+                        who = _made_by(builders, t, set(cards))
                         errors.append(f"{i}/{cn}: where test:{t} does not exist yet ({', '.join(who) or 'nobody builds it'})")
                 elif w.startswith("run:"):
                     parts = w[4:].split("/")
@@ -692,14 +701,15 @@ def p15_entry_errors(P, cards, deps, infos):
     for j, c in cards.items():
         if j.startswith("P1-X"):
             pre_made |= set(c.get("tests") or []) | {f for f in c.get("creates") or [] if not any(ch in f for ch in "*?")}
+    builders = _Builders(cards)
     def exists(path, ids):
         if (root / path).is_file():
             return True
         if any(_path_match(path, p) for p in pre_made):
             return True
-        return bool(_made_by(cards, path, ids))
+        return bool(_made_by(builders, path, ids))
     def owners_of(path, ids=None):
-        return _made_by(cards, path, set(cards) if ids is None else ids)
+        return _made_by(builders, path, set(cards) if ids is None else ids)
     feature_owner = None if P.has_batch0 else "P1-X45"
     for i, c in cards.items():
         if not str(i).startswith("P15-") and i not in ("P1-X44", "P1-X49"):
@@ -1874,6 +1884,8 @@ def cmd_check(P, a):
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
                    and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
                            for k in ("owns", "edits", "tests", "after"))
+                   and all(isinstance(c.get(k, []), list) and all(isinstance(v, str) for v in c.get(k, []))
+                           for k in ("creates", "fixtures"))
                    and isinstance(c.get("because", {}), dict)
                    and all(isinstance(v, str) for v in (c.get("because") or {}).values())
                    for c in P.p15_all.values())
