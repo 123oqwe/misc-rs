@@ -1,8 +1,22 @@
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
+
+static LAST_COL: AtomicI32 = AtomicI32::new(-99);
+fn cell_width(c: char) -> usize {
+    if ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3000}'..='\u{30ff}').contains(&c) { 2 } else { 1 }
+}
+fn draw_line(buf: &[char], cur: usize, bad_cursor: bool) {
+    let s: String = buf.iter().collect();
+    let tail: usize = buf[cur..].iter().map(|c| cell_width(*c)).sum();
+    let back = tail + if bad_cursor { 1 } else { 0 };
+    let mut o = std::io::stdout();
+    write!(o, "\r\x1b[2K{s}").ok();
+    if back > 0 { write!(o, "\x1b[{back}D").ok(); }
+    o.flush().ok();
+}
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "try-reedline")]
@@ -13,7 +27,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
 }
 
-fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, first_out: Option<&str>) -> String {
+fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, first_out: Option<&str>, echo: bool, bad_cursor: bool) -> String {
     use crossterm::event::KeyModifiers;
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
     use crossterm::execute;
@@ -52,7 +66,9 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, first_out: Option<
             }
             Event::Key(k) if k.kind == KeyEventKind::Press => {
                 let now = Instant::now();
-                if now.duration_since(last) < Duration::from_millis(10) { burst += 1; } else { burst = 1; pasting = false; }
+                let gap = now.duration_since(last);
+                if pasting && gap > Duration::from_millis(50) { pasting = false; }
+                if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
                 last = now;
                 if k.modifiers.contains(KeyModifiers::CONTROL) { continue; }
                 match k.code {
@@ -68,6 +84,7 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, first_out: Option<
                     KeyCode::Backspace => { if cur > 0 { cur -= 1; buf.remove(cur); } }
                     _ => {}
                 }
+                if echo { draw_line(&buf, cur, bad_cursor); }
             }
             _ => {}
         }
@@ -87,9 +104,10 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let flag = Arc::new(AtomicBool::new(false));
-        let _ = child_read(String::new(), Some(flag), Some(out));
+        let _ = child_read(String::new(), Some(flag), Some(out), false, false);
     } else {
-        let text = child_read(String::new(), None, None);
+        let echo = mode == "wide" || mode == "wide_bad";
+        let text = child_read(String::new(), None, None, echo, mode == "wide_bad");
         let _ = std::fs::write(out, text);
     }
 }
@@ -106,15 +124,17 @@ fn run_case(mode: &str) -> Result<String, String> {
     let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(|e| format!("writer: {e}"))?));
     let seen = Arc::new(Mutex::new(Vec::<u8>::new()));
     let (w2, s2) = (writer.clone(), seen.clone());
+    let parser = Arc::new(Mutex::new(vt100::Parser::new(24, 120, 0)));
+    let p2 = parser.clone();
     let reader_thread = std::thread::spawn(move || {
         let mut buf = [0u8; 2048];
-        let mut parser = vt100::Parser::new(24, 120, 0);
         let mut scan = Vec::new();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     s2.lock().unwrap().extend_from_slice(&buf[..n]);
+                    let mut parser = p2.lock().unwrap();
                     parser.process(&buf[..n]);
                     scan.extend_from_slice(&buf[..n]);
                     if scan.windows(4).any(|w| w == b"\x1b[6n") {
@@ -136,16 +156,29 @@ fn run_case(mode: &str) -> Result<String, String> {
     };
     match mode {
         "read" => { send(b"hello"); std::thread::sleep(Duration::from_millis(60)); send(b"\r"); }
-        "paste30_cr" | "paste30_lf" => {
+        "fast" => {
+            for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            send(b"\r");
+        }
+        "paste30_cr" | "paste30_lf" | "paste30_pause" => {
             let lines: Vec<String> = (0..30).map(|i| if i == 7 { format!("line{i}-{}", "x".repeat(5000)) } else { format!("line{i}") }).collect();
-            let sep = if mode.ends_with("_lf") { "\n" } else { "\r" };
+            let sep = if mode == "paste30_lf" { "\n" } else { "\r" };
+            let payload = if cfg!(windows) { lines.join(sep).replace('\n', "\r") } else { lines.join(sep) };
             if !cfg!(windows) {
-                send(b"\x1b[200~"); send(lines.join(sep).as_bytes()); send(b"\x1b[201~");
+                send(b"\x1b[200~");
+                let bytes = payload.as_bytes();
+                let mid = bytes.len() / 2;
+                send(&bytes[..mid]);
+                if mode == "paste30_pause" { std::thread::sleep(Duration::from_millis(30)); }
+                send(&bytes[mid..]);
+                send(b"\x1b[201~");
             } else {
-                let payload = if cfg!(windows) { lines.join(sep).replace('\n', "\r") } else { lines.join(sep) };
-                for chunk in payload.as_bytes().chunks(256) {
+                let chunks: Vec<&[u8]> = payload.as_bytes().chunks(256).collect();
+                let mid = chunks.len() / 2;
+                for (i, chunk) in chunks.iter().enumerate() {
                     send(chunk);
                     std::thread::sleep(Duration::from_millis(1));
+                    if mode == "paste30_pause" && i == mid { std::thread::sleep(Duration::from_millis(30)); }
                 }
             }
             std::thread::sleep(Duration::from_millis(2000));
@@ -155,11 +188,12 @@ fn run_case(mode: &str) -> Result<String, String> {
         "wide" | "wide_bad" => {
             send("你好 world".as_bytes());
             std::thread::sleep(Duration::from_millis(40));
-            if mode == "wide" {
-                for _ in 0..6 { send(b"\x1b[D"); }
-                std::thread::sleep(Duration::from_millis(40));
-                send("们".as_bytes());
-            }
+            for _ in 0..6 { send(b"\x1b[D"); }
+            std::thread::sleep(Duration::from_millis(40));
+            send("们".as_bytes());
+            std::thread::sleep(Duration::from_millis(160));
+            let (_, col) = parser.lock().unwrap().screen().cursor_position();
+            LAST_COL.store(col as i32, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
@@ -203,11 +237,14 @@ fn main() {
     let judge_paste = |s: &str| s == expected;
     let cr_ok = run_case("paste30_cr").map(|s| judge_paste(&s)).unwrap_or(false);
     let lf_ok = run_case("paste30_lf").map(|s| judge_paste(&s)).unwrap_or(false);
+    let pause_ok = run_case("paste30_pause").map(|s| judge_paste(&s)).unwrap_or(false);
+    let fast_ok = run_case("fast").map(|s| s == "hello").unwrap_or(false);
+    if cfg!(windows) { println!("paste note=Windows only tests CR; LF normalized to CR"); }
     let paste_bad = run_case("paste_bad").map(|s| !judge_paste(&s)).unwrap_or(false);
-    report("thirty_pasted_lines_are_one_message", cr_ok && lf_ok && paste_bad);
-    let judge_wide = |s: &str| s == "你好们 world";
-    let wide_ok = run_case("wide").map(|s| judge_wide(&s)).unwrap_or(false);
-    let wide_bad = run_case("wide_bad").map(|s| !judge_wide(&s)).unwrap_or(false);
+    report("thirty_pasted_lines_are_one_message", cr_ok && lf_ok && pause_ok && fast_ok && paste_bad);
+    let judge_wide = |s: &str| s == "你好们 world" && LAST_COL.load(Ordering::Relaxed) == 6;
+    let wide_ok = run_case("wide").map(|s| { let col = LAST_COL.load(Ordering::Relaxed); println!("wide cursor col={col} expected=6"); judge_wide(&s) }).unwrap_or(false);
+    let wide_bad = run_case("wide_bad").map(|s| s == "你好们 world" && !judge_wide(&s)).unwrap_or(false);
     report("wide_characters_keep_the_cursor", wide_ok && wide_bad);
     let judge_wake = |s: &str| { let l: Vec<&str> = s.lines().collect(); l.len() == 2 && l[0] == "half a" && l[1] == "half a line" };
     let wake_ok = run_case("wake").map(|s| judge_wake(&s)).unwrap_or(false);
