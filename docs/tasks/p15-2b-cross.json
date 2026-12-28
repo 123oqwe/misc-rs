@@ -576,7 +576,7 @@
      {"file": "tests/data/packs/minutes-check/pack.toml", "at": "+[[tool]] minutes_split", "to": "P15-D34 建的清单，加只读的工具、数据键 `last`、`[permissions] write = [\"~/minutes\"]`、点名验收"},
      {"file": "tests/data/packs/minutes-check/flows/minutes_check.toml", "at": "+checks", "to": "交结果那步加验收 `decisions_listed`，做完把漏了几条写进 `last`"},
      {"file": "tests/scenarios/src/home.rs", "at": "+OA_DOMAINS", "to": "P15-X01 建的架子：环境里有 `OA_DOMAINS=1` 时，每个新主目录先装好这两个包；没有时一个字节不变。每建一个主目录，照它那份 `packs.lock`（不照环境变量）往测试输出里打一行：两个包都开着是 `domains: minutes-check quote-check`，别的是 `domains: none`"},
-     {"file": ".github/workflows/manual.yml", "at": "+OA_DOMAINS", "to": "`batch` 那一项在 Linux 上把场景再跑一遍，带 `OA_DOMAINS=1`，结果另存一份；跑完当场核这一遍的输出，哪个场景打的 `domains:` 全是 `none` 就红，点名是哪个；整遍没有一行两个包都开着的，也红；PR 上不跑"}],
+     {"file": ".github/workflows/manual.yml", "at": "+OA_DOMAINS", "to": "`batch` 那一项在 Linux 上把场景再跑一遍，带 `OA_DOMAINS=1`，结果另存一份，核账和头一遍存进同一个 `OA_AUDIT_DIR`；跑完当场核这一遍的输出，哪个场景打的 `domains:` 全是 `none` 就红，点名是哪个；整遍没有一行两个包都开着的，也红；PR 上不跑"}],
     "write": [
      {"file": "tests/scenarios/tests/domains.rs", "what": "六条测试和一个数六样的函数；最上面写 `SCENES`"},
      {"file": "tests/data/packs/quote-check/tools/quote_total.py", "what": "读几份报价 CSV，回每家的合计，约 25 行"},

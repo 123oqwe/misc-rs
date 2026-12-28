@@ -2581,7 +2581,7 @@
    "late": true,
    "given": "四条场景记录，别处都齐全：一条的函数收尾核了账；一条没核，记录里也没说；一条列了两个函数，豁免只点了 `kept_records_are_judged`，另一个起了程序却没核；一条没核，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
-   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, or add \"no audit <函数名>: <why>\"`；另两条过",
+   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, keep() what a script audited, or add \"no audit <函数名>: <why>\"`；另两条过",
    "why": "场景卡、外环卡自己写的那几条"
   },
   {
@@ -2597,7 +2597,7 @@
     "P15-X01"
    ],
    "late": true,
-   "given": "三条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "given": "四条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条收尾调 `keep`，收 `run.py` 核好的那份；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
    "then": "都过，没有 `no closing audit`",
    "why": "场景卡、外环卡自己写的那几条"
