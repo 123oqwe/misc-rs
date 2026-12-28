@@ -47,7 +47,7 @@ LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
     r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|b?r(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
 
 def _lit_key(line):
     return re.sub(r";\s*(?://.*)?$", ";", line.strip())
@@ -362,6 +362,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif _exit_zero_disabled(al, n, s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
+    raw_al = after.splitlines()
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
     bl, al = bclean, aclean
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
@@ -399,8 +400,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
-        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
+        new_all = collections.Counter((mods_new[i] if i < len(mods_new) else "", _lit_key(l))
+                                      for i, l in enumerate(al) if LET_LIT_RE.match(l))
+        base_all = collections.Counter((mods_old[i] if i < len(mods_old) else "", _lit_key(l))
+                                       for i, l in enumerate(bl) if LET_LIT_RE.match(l))
         kold, knew = {}, {}
         for name, segs in ob.items():
             for seg in segs:
@@ -416,8 +419,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((name for a, b, name in ranges_old if a <= start < b), None)
             if fn in allow_funcs:
                 continue
+            mod0 = mods_old[start] if start < len(mods_old) else ""
             if fn is None:
-                if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
+                k0 = (mod0, _lit_key(line))
+                if new_all[k0] < base_all[k0]:
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
             mod = mods_old[start] if start < len(mods_old) else ""
@@ -522,7 +527,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if _no_block_comments(s) != s:
+        if n < len(raw_al) and raw_al[n] != al[n]:
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):

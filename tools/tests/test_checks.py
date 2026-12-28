@@ -5026,5 +5026,40 @@ class GateAndBreakChecks(unittest.TestCase):
             self.assertTrue(mutate(fn), label)
 
 
+class Debts2Checks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    def test_module_scoped_let_literal_change_is_caught(self):
+        old = ("mod a {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n"
+               "mod b {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n")
+        new = old.replace("mod a {\n#[test]\nfn t(){\n    let want = 1;",
+                          "mod a {\n#[test]\nfn t(){\n    let want = 2;", 1)
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+        self.assertEqual(self.g(old, old, path="crates/a/tests/x.rs"), [])
+
+    def test_disabled_new_python_test_file_is_caught(self):
+        benign = "def test_x():\n    assert 1 == 1\n"
+        self.assertEqual(self.g("", benign, pythonish=True, path="tools/tests/test_x.py"), [])
+        bad = [
+            "import pytest\n@pytest.mark.skip\ndef test_x():\n    pass\n",
+            "from unittest import skipIf\n@skipIf(True, 'x')\ndef test_x():\n    pass\n",
+            "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.skipTest('x')\n",
+            "import sys\nsys.exit(0)\n",
+        ]
+        for text in bad:
+            self.assertTrue(self.g("", text, pythonish=True, path="tools/tests/test_x.py"), text)
+
+    def test_fix_card_change_at_must_exist(self):
+        ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
+        samples = json.loads((TOOLS.parent / "docs/proposals/p15/how-samples.json").read_text(encoding="utf-8"))
+        good = samples["P15-B01"]
+        self.assertEqual(ch["check"]("P15-B01", good), [])
+        bad = json.loads(json.dumps(good))
+        bad["change"][0]["at"] = "no_such_fn"
+        self.assertTrue(any("搜不到" in x for x in ch["check"]("P15-B01", bad)))
+
+
 if __name__ == "__main__":
     unittest.main()
