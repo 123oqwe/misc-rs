@@ -18,6 +18,10 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>) -> String {
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
     use crossterm::execute;
     let _ = enable_raw_mode();
+    if let Some(flag) = &wake {
+        let f = flag.clone();
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(800)); f.store(true, Ordering::Relaxed); });
+    }
     if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::EnableBracketedPaste); }
     let mut buf: Vec<char> = initial.chars().collect();
     let mut cur = buf.len();
@@ -71,8 +75,6 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let flag = Arc::new(AtomicBool::new(false));
-        let f2 = flag.clone();
-        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(800)); f2.store(true, Ordering::Relaxed); });
         let first = child_read(String::new(), Some(flag));
         let _ = std::fs::write(out, format!("{first}\n"));
         let whole = child_read(first.clone(), None);
@@ -122,7 +124,7 @@ fn run_case(mode: &str) -> Result<String, String> {
         if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
         std::thread::sleep(Duration::from_millis(50));
     }
-    std::thread::sleep(Duration::from_millis(200));
+    std::thread::sleep(Duration::from_millis(500));
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
@@ -135,10 +137,10 @@ fn run_case(mode: &str) -> Result<String, String> {
             if !cfg!(windows) {
                 send(b"\x1b[200~"); send(lines.join(sep).as_bytes()); send(b"\x1b[201~");
             } else {
-                for (i, line) in lines.iter().enumerate() {
-                    if i > 0 { send(sep.as_bytes()); }
-                    send(line.as_bytes());
-                    std::thread::sleep(Duration::from_millis(2));
+                let payload = lines.join(sep);
+                for chunk in payload.as_bytes().chunks(256) {
+                    send(chunk);
+                    std::thread::sleep(Duration::from_millis(1));
                 }
             }
             std::thread::sleep(Duration::from_millis(300));
