@@ -1329,6 +1329,17 @@ def main():
         if args.patches:
             parser.error('--catalog 不验补丁')
         catalog()
+        for book, author, name, positive, forbidden in (
+            ('1-dev', 'P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
+            ('2b-runner', 'P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
+        ):
+            bf = T / f'p15-{book}.json'
+            if not bf.is_file():
+                bf = T / f'_p15-{book}.json'
+            cards = load(bf)['tasks']
+            hits = [x['then'] for c in cards if c['id'] == author for x in c['cases'] if x['name'] == name]
+            say('独立判据，' + author + '/' + name,
+                len(hits) != 1 or positive not in hits[0] or forbidden in hits[0])
         return int(bool(bad))
     offline = args.check == 'offline'
     if args.check != 'one' and not args.patches:
