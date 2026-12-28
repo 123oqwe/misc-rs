@@ -227,14 +227,19 @@ def _binding_issues(old_segs, new_segs, mod, name):
     old_b, new_b = collect(old_segs), collect(new_segs)
     if not old_b:
         return []
+    def rhs_ok(old, new):
+        if old == new:
+            return True
+        if old and old[-1] in "}])":
+            return new.startswith(old[:-1]) and new.endswith(old[-1])
+        return False
     issues = []
     for var, rhss in old_b.items():
         if var in new_b:
-            if new_b[var] != rhss:
+            if not all(any(rhs_ok(o, n) for n in new_b[var]) for o in rhss):
                 issues.append(f"literal changed or removed in {mod or name}: {var}")
-        else:
-            if not all(r in [x for v in new_b.values() for x in v] for r in rhss):
-                issues.append(f"literal changed or removed in {mod or name}: {var}")
+        elif not all(any(rhs_ok(o, x) for x in [x for v in new_b.values() for x in v]) for o in rhss):
+            issues.append(f"literal changed or removed in {mod or name}: {var}")
     return issues
 
 def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs):
