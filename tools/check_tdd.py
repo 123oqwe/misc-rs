@@ -48,6 +48,22 @@ def is_fixture(p, fixtures):
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
+def single_ok(card, changes):
+    kind = card.get("kind")
+    gate_only = kind == "gate" and bool(changes) and all(
+        p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
+        for files in changes for p in files)
+    allowed, fixtures = p15_paths(card)
+    raw_tests = {p for p in card.get("tests") or [] if isinstance(p, str)}
+    for c in card.get("cases") or []:
+        w = c.get("where") if isinstance(c, dict) else None
+        if isinstance(w, str) and w.startswith("test:"):
+            raw_tests.add(w[5:].split("::")[0])
+    return kind in ("tests", "docs") or gate_only or (
+        kind == "outer" and all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
+                                for files in changes for p in files))
+
+
 def check_proof(card, proof):
     if not isinstance(proof, dict) or not isinstance(proof.get("cases"), dict):
         return ["proof is not a JSON object with cases"]
@@ -203,10 +219,7 @@ def main() -> int:
                 for p in first:
                     if not first_allowed(p):
                         bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
-            single_ok = kind in ("tests", "docs") or gate_only or (kind == "outer" and
-                        all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
-                            for files in changes for p in files))
-            if not single_ok and len(commits) < 2:
+            if not single_ok(card, changes) and len(commits) < 2:
                 bad.append(f"只有 {len(commits)} 个提交，至少要两个（先红后绿）")
         def raw(rev, p):
             try:

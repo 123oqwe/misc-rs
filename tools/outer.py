@@ -1554,6 +1554,28 @@ def _trial_run_ok(root, name, body):
     return f"RESULT {name} ok" in (logs.stdout or "")
 
 
+def cmd_single(a, root):
+    import runpy as _runpy
+    ct = _runpy.run_path(str(pathlib.Path(__file__).with_name("check_tdd.py")))
+    ct_gout = ct["gout"]
+    card = ct["find_card"](root, a.card)
+    if not isinstance(card, dict):
+        return 1
+    base = a.base
+    mb = ct_gout(root, "merge-base", base, "HEAD").strip()
+    commits = ct_gout(root, "rev-list", "--reverse", f"{mb}..HEAD").split()
+    def files_of(c):
+        ps = ct_gout(root, "rev-list", "--parents", "-n1", c).split()
+        if len(ps) > 2:
+            aa = set(ct_gout(root, "diff", "--name-only", "--no-renames", ps[1], c).splitlines())
+            bb = set(ct_gout(root, "diff", "--name-only", "--no-renames", ps[2], c).splitlines())
+            return sorted(aa & bb)
+        return ct_gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
+                       "--no-renames", c).splitlines()
+    changes = [files_of(c) for c in commits]
+    return 0 if ct["single_ok"](card, changes) else 1
+
+
 def cmd_red_cmd(a, root):
     card = load_cards(root).get(a.card)
     print((card or {}).get("red_cmd") or "" if isinstance(card, dict) else "")
@@ -1566,14 +1588,19 @@ def cmd_proof(a, root):
     if not isinstance(card, dict):
         print(f"unknown card {a.card}")
         return 1
-    first_dir = pathlib.Path(a.first)
-    if not first_dir.is_absolute():
-        first_dir = root / first_dir
-    first_tests = _first_junit_tests(first_dir)
-    head = git_head(root) or ""
-    if not first_tests:
-        print(f"no first-round run for {head[:7]}")
-        return 1
+    first_dir = None
+    if getattr(a, "first", None):
+        first_dir = pathlib.Path(a.first)
+        if not first_dir.is_absolute():
+            first_dir = root / first_dir
+        first_tests = _first_junit_tests(first_dir)
+        head = git_head(root) or ""
+        if not first_tests:
+            print(f"no first-round run for {head[:7]}")
+            return 1
+    else:
+        first_tests = []
+        head = git_head(root) or ""
     breaks = {}
     if a.breaks:
         bp = pathlib.Path(a.breaks)
@@ -1584,12 +1611,16 @@ def cmd_proof(a, root):
         except (OSError, ValueError):
             breaks = {}
     red_after = set()
+    break_cases = {}
     for rec in (breaks.get("results") or []) if isinstance(breaks, dict) else []:
         if isinstance(rec, dict) and rec.get("status") == "caught":
-            for c in rec.get("failed_cases") or []:
+            fc = rec.get("failed_cases") or []
+            if not fc and rec.get("failed_test"):
+                fc = [rec.get("failed_test")]
+            for c in fc:
                 red_after.add(c)
-            if rec.get("failed_test"):
-                red_after.add(rec.get("failed_test"))
+                fm = rec.get("failed_messages") if isinstance(rec.get("failed_messages"), dict) else {}
+                break_cases[c] = (rec.get("message") or fm.get(c) or str(rec.get("message") or ""), True)
     by_all = False
     reg = load_registry(root)
     if card.get("kind") == "outer":
@@ -1602,6 +1633,17 @@ def cmd_proof(a, root):
         if not isinstance(c, dict) or not c.get("name"):
             continue
         name = c.get("name")
+        if first_dir is None:
+            if name in break_cases:
+                msg, _ = break_cases[name]
+                ent = {"status": "failed", "assertion": msg or "assertion failed",
+                       "red_after_break": True}
+            else:
+                ent = {"status": "failed", "assertion": "", "red_after_break": False}
+            if c.get("run"):
+                ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
+            cases_out[name] = ent
+            continue
         found = None
         for t in first_tests:
             if t["name"] == name or t["name"].endswith("::" + name):
@@ -1927,7 +1969,7 @@ def main(argv=None):
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
     ap.add_argument("--merged", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof", "red-cmd"):
+    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof", "red-cmd", "single"):
         p = sub.add_parser(name)
         p.add_argument("--merged", default=argparse.SUPPRESS)
         if name in ("gate", "due", "filter", "mine", "report"):
@@ -1946,11 +1988,14 @@ def main(argv=None):
             p.add_argument("card")
         if name == "proof":
             p.add_argument("--card", required=True)
-            p.add_argument("--first", required=True)
+            p.add_argument("--first", default=None)
             p.add_argument("--breaks", default=None)
             p.add_argument("--out", default="target/tdd/proof.json")
         if name == "red-cmd":
             p.add_argument("--card", required=True)
+        if name == "single":
+            p.add_argument("card")
+            p.add_argument("--base", required=True)
         if name == "report":
             p.add_argument("--sha", default=None)
             p.add_argument("--dry-run", action="store_true")
@@ -1972,6 +2017,8 @@ def main(argv=None):
         return cmd_proof(a, root)
     if a.cmd == "red-cmd":
         return cmd_red_cmd(a, root)
+    if a.cmd == "single":
+        return cmd_single(a, root)
     return 2
 
 

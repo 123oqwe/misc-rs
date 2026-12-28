@@ -1106,6 +1106,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
+          TASK: ${{ steps.card.outputs.id }}
         run: |
           base=$(git merge-base "origin/$BASE_REF" HEAD)
           first=$(git rev-list --reverse "$base..HEAD" | head -n 1)
@@ -1113,9 +1114,14 @@ jobs:
           echo "first=${first:0:7}" >> "$GITHUB_ENV"
           echo "first_sha=$first" >> "$GITHUB_ENV"
           if [ "$first" = "$(git rev-parse HEAD)" ]; then
-            echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
-            echo "first round, nothing to prove yet"
-            exit 0
+            if python3 -I tools/outer.py single "$TASK" --base "origin/$BASE_REF"; then
+              echo "SINGLE_FIRST=1" >> "$GITHUB_ENV"
+              echo "single-commit card: proving from break results"
+            else
+              echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
+              echo "first round, nothing to prove yet"
+              exit 0
+            fi
           fi
           run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
           if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
@@ -1159,5 +1165,9 @@ jobs:
               git worktree remove --force "$RUNNER_TEMP/first-tree"
               ;;
           esac
-          python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
+          if [ "${SINGLE_FIRST:-}" = "1" ]; then
+            python3 -I tools/outer.py proof --card "$TASK" --breaks "$RUNNER_TEMP/break-outcomes.json"
+          else
+            python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
+          fi
           python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
