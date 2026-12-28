@@ -138,10 +138,15 @@ def main() -> int:
         p15 = tid.startswith("P15-")
         mb = gout(root, "merge-base", base, head).strip() if p15 else base
         rev_base = mb if p15 else base
-        rev_flag = ["--no-merges"] if p15 else []
+        rev_flag = [] if p15 else []
         commits = gout(root, "rev-list", "--reverse", *rev_flag, f"{rev_base}..{head}").split()
-        changes = [gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
-                        "--no-renames", c).splitlines() for c in commits]
+        def files_of(c):
+            ps = gout(root, "rev-list", "--parents", "-n1", c).split()
+            if len(ps) > 2:
+                return [x for x in gout(root, "diff", "--name-only", "--no-renames", ps[1], c).splitlines() if x]
+            return gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
+                        "--no-renames", c).splitlines()
+        changes = [files_of(c) for c in commits]
         bad = []
         if not p15:
             tests = set(card["tests"])
@@ -247,7 +252,7 @@ def main() -> int:
                 allow = replaces_for(card, p)
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs",
-                                           p.endswith((".py", ".sh")), p not in base_files):
+                                           p.endswith((".py", ".sh")), p not in base_files, path=p):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
         if first_frozen or first_lines:
             for p in sorted(set(first_frozen) | set(first_lines)):

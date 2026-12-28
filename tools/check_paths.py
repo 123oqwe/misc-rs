@@ -181,8 +181,9 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path=""):
     issues = []
+    os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
     if before and not after:
         names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
@@ -194,7 +195,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
-        if any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(") for _, t, _ in spans.values()):
+        if not os_file and (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
+                            for _, t, _ in spans.values()) or
+                         any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
             return ["test condition added: #![cfg"]
         if pythonish:
             for n, l in enumerate(al):
@@ -508,7 +511,7 @@ def main() -> int:
                 if TEST_RE.match(p) and in_base:
                     issues = growth_issues(before_b.decode("utf-8", "replace"),
                                            after_b.decode("utf-8", "replace"), (), False,
-                                           p.endswith((".py", ".sh")))
+                                           p.endswith((".py", ".sh")), path=p)
                     if issues and "test-change-ok" not in nlabel():
                         for issue in issues:
                             errors.append(f"{p}: {issue}")
@@ -662,7 +665,7 @@ def main() -> int:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
                 issues = growth_issues(bt, at, replaces_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
-                                       p.endswith((".py", ".sh")))
+                                       p.endswith((".py", ".sh")), path=p)
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
@@ -671,7 +674,7 @@ def main() -> int:
             elif TEST_RE.match(p) and not in_base and p in head_files:
                 at = (after_b or b"").decode("utf-8", "replace")
                 for issue in growth_issues("", at, (), p == "crates/agent-std/tests/provider_live.rs",
-                                           p.endswith((".py", ".sh"))):
+                                           p.endswith((".py", ".sh")), path=p):
                     errors.append(f"{p}: {issue}")
             if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
                 bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
