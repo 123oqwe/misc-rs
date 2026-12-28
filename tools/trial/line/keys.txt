@@ -18,3 +18,4 @@ A 松成 a	0:P:A;90:R:a	A
 按着 o 敲回车、o 最后才松	0:P:o;90:P:Enter;100:R:Enter;160:R:o	o
 abc 后 20 毫秒回车再跟字	0:P:a;5:P:b;10:P:c;30:P:Enter;35:R:Enter;40:P:d	abc\nd
 abc 后 60 毫秒回车、后面没字	0:P:a;5:P:b;10:P:c;70:P:Enter;75:R:Enter	abc
+AltGr 打 @	0:A:@;50:R:@	@
