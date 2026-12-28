@@ -88,7 +88,7 @@
 
 | 方案 | 是什么 | 好处 | 代价 | 为什么没选 |
 |---|---|---|---|---|
-| A Phase 1 就完整支持 Windows | v1.1：Git Bash、PowerShell 工具、Windows 路径统一写法都进 Phase 1，Windows 上也跑测试 | Windows 用户一开始就能用 | Phase 1 多约 4–6% 的工作（OE 估计）；Windows 上跑测试慢、贵；Phase 1–3 没有点名的 Windows 用户 | 原来没选：OE3；R2-6 本来就是“按需”。现在采用了它的大部分，而且提前到 Phase 0：Git Bash、Windows 路径处理、Windows 上每个 PR 跑全套测试；PowerShell 工具仍不做。改的理由：owner 12-10 要求三个系统都正式支持（R0-5）；原来“写了不测等于留洞”的理由，在每个 PR 都跑 Windows 全套测试、平台代码只在三个文件里之后不再成立（N119） |
+| A Phase 1 就完整支持 Windows | v1.1：Git Bash、PowerShell 工具、Windows 路径统一写法都进 Phase 1，Windows 上也跑测试 | Windows 用户一开始就能用 | Phase 1 多约 4–6% 的工作（OE 估计）；Windows 上跑测试慢、贵；Phase 1–3 没有点名的 Windows 用户 | 原来没选：OE3；R2-6 本来就是“按需”。现在采用了它的大部分，而且提前到 Phase 0：Git Bash、Windows 路径处理、Windows 上每个 PR 跑全套测试；PowerShell 工具仍不做。改的理由：owner 12-10 要求三个系统都正式支持（R0-5）；原来“写了不测等于留洞”的理由，在每个 PR 都跑 Windows 全套测试、平台代码只在四个文件里之后不再成立（N119） |
 | B 完全不碰 Windows | CI 不在 Windows 上编，发布不出 Windows 包 | 最省事 | 以后真要支持时才发现编不过；丢掉 owner 定过的发布矩阵 | CF10 要求恢复发布矩阵；三系统从 Phase 0 编译是保留下来的旧决定（carry-forward.md 1.7）。现在更不可能：R0-5 要 Windows 正式支持 |
 | C Linux 出 glibc 动态链接包 | 用 runner 的默认工具链出包 | 构建简单 | 老系统上 glibc 版本对不上就跑不起来 | owner 第十六问因 openclicky 卡 glibc 2.39 定了静态包（CF10） |
 | D 什么都不做 | 不出发布包，用户自己从源码编 | 零代码 | 工厂要一个能直接用的可执行文件（R2-7） | 违反 R2-6；现在也违反 R0-5 |
