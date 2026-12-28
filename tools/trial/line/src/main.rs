@@ -33,14 +33,6 @@ fn mixed_lines() -> Vec<String> {
     ]
 }
 
-fn cell_width(c: char) -> usize {
-    if c == '\u{200d}' || ('\u{0300}'..='\u{036f}').contains(&c) || ('\u{fe00}'..='\u{fe0f}').contains(&c) { return 0; }
-    if c.is_ascii() { return 1; }
-    if ('\u{1100}'..='\u{115f}').contains(&c) || ('\u{2e80}'..='\u{a4cf}').contains(&c)
-        || ('\u{ac00}'..='\u{d7a3}').contains(&c) || ('\u{f900}'..='\u{faff}').contains(&c)
-        || ('\u{fe10}'..='\u{fe6f}').contains(&c) || ('\u{ff00}'..='\u{ff60}').contains(&c)
-        || ('\u{1f300}'..='\u{1faff}').contains(&c) || ('\u{20000}'..='\u{3fffd}').contains(&c) { 2 } else { 1 }
-}
 
 fn tmp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("oa-line-{}-{}-{name}", std::process::id(),
@@ -279,7 +271,7 @@ fn run_case(mode: &str) -> Result<String, String> {
                 let cont = p.screen().contents();
                 let last = cont.lines().last().unwrap_or("");
                 let prefix = last.split("mix e").next().unwrap_or("");
-                let prefix_w: usize = prefix.chars().map(cell_width).sum();
+                let prefix_w: usize = prefix.chars().count();
                 LAST_CONT.store(prefix_w as i32, Ordering::Relaxed);
                 println!("mixed before_lefts row={r} col={c} cont_prefix={:?} prefix_w={prefix_w}", prefix);
             }
