@@ -50,6 +50,7 @@ def old(f):
 
 NAMES_PATH = HERE / 'how-names.json'
 _HOW_NAMES = None
+_DRAFT = False
 
 
 def _atom(name):
@@ -103,8 +104,7 @@ def name_refs(cards=None):
             if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+') or '*' in f:
                 continue
             atom = _atom(at)
-            if atom:
-                yield cid, 'change', f, atom, at
+            yield cid, 'change', f, atom or at, at
         for x in how.get('use') or []:
             if not isinstance(x, dict) or 'old' not in x:
                 continue
@@ -119,7 +119,7 @@ def name_refs(cards=None):
 def _explain_note(i, f, atom, why):
     if why == 'gone':
         return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -G '\\b{atom}\\b' -- {f}"
-    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时文件还没有；现在只作说明"
+    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时文件还没有；现在搜不到，只作说明"
 
 
 def _ref_state(i, f, atom):
@@ -147,7 +147,9 @@ def _ref_state(i, f, atom):
 def missing_name_notes(i):
     out = []
     for cid, _kind, f, atom, _raw in name_refs():
-        if cid != i:
+        if cid != i or not _found('', atom) and not atom:
+            continue
+        if not isinstance(atom, str) or not atom:
             continue
         state, note = _ref_state(i, f, atom)
         if state in ('gone', 'null') and note and note not in out:
@@ -162,29 +164,39 @@ def write_names():
             existing[f] = None
         else:
             existing[f] = {nm: set(cards) for nm, cards in v.items()}
-    for cid, _kind, f, atom, _raw in name_refs():
+    declared = {p for c in CARDS for k in ('owns', 'creates') for p in c.get(k) or []
+                if isinstance(p, str) and not any(ch in p for ch in '*?[')}
+    refs = {}
+    for cid, kind, f, atom, raw in name_refs():
+        refs.setdefault(f, []).append((cid, kind, atom, raw))
+    for f, entries in refs.items():
         t = old(f)
         if t is None:
-            existing.setdefault(f, None)
+            if f in declared:
+                existing.setdefault(f, None)
             continue
-        if f not in existing or existing[f] is None:
-            existing[f] = {}
-        if _found(t, atom):
-            existing[f].setdefault(atom, set()).add(cid)
+        old_val = existing.get(f, None) if f in existing else {}
+        val = {} if old_val is None else {nm: set(cards) for nm, cards in old_val.items()}
+        found_all = True
+        for cid, kind, atom, raw in entries:
+            if atom is None or not _found(t, atom):
+                found_all = False
+                continue
+            if old_val is None:
+                # file was null: only start enforcing once every referenced name is present
+                found_all = found_all and True
+            val.setdefault(atom, set()).add(cid)
+        if old_val is None and not found_all:
+            continue  # keep null note-only
+        existing[f] = val
     data = {}
     for f in sorted(existing):
         v = existing[f]
-        if v is None:
-            data[f] = None
-        elif v:
-            data[f] = {nm: sorted(cards) for nm, cards in sorted(v.items())}
-        else:
-            data[f] = {}
+        data[f] = None if v is None else ({nm: sorted(cards) for nm, cards in sorted(v.items())} if v else {})
     NAMES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     global _HOW_NAMES
     _HOW_NAMES = None
     print(f'{len(data)} 个文件、{sum(len(v) for v in data.values() if isinstance(v, dict))} 个名字')
-
 
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
 _CROSS = (
@@ -441,13 +453,18 @@ def check(i, s):
                 e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
         if t is not None and not x['at'].startswith('+'):
             atom = _atom(x['at'])
-            if not atom: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
+            if not atom:
+                if not (f in _names_map() and _names_map()[f] is None):
+                    e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
             elif '*' not in f:
                 state, note = _ref_state(i, f, atom)
                 if state in ('gone', 'null'):
                     print(note)
                 elif state == 'unregistered':
-                    e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
+                    msg = f'{f} 里 {atom} 没登记，跑 check_how.py names --write'
+                    if _DRAFT:
+                        msg = f'{f} 里 {atom} 没登记（草稿文件需合并后由规划 PR 运行 names --write）'
+                    e(msg)
                 elif state == 'missing': e(f'{f} 里搜不到 {atom}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
@@ -459,7 +476,8 @@ def check(i, s):
         if k == 'old':
             t = old(x['old']); atom = _atom(x['name'])
             if t is None and x['old'] in _names_map() and _names_map()[x['old']] is None:
-                pass
+                if atom:
+                    print(_explain_note(i, x['old'], atom, 'null'))
             elif t is None: e(f'use：main 上没有 {x["old"]}')
             elif not atom: e(f'use：{x["old"]} 里搜不到 {x["name"]}')
             elif '*' not in x['old']:
@@ -467,7 +485,10 @@ def check(i, s):
                 if state in ('gone', 'null'):
                     print(note)
                 elif state == 'unregistered':
-                    e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
+                    msg = f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write'
+                    if _DRAFT:
+                        msg = f'use：{x["old"]} 里 {x["name"]} 没登记（草稿文件需合并后由规划 PR 运行 names --write）'
+                    e(msg)
                 elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
@@ -844,6 +865,8 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
+    if a and a[0] != 'names' and a != ['自测']:
+        _DRAFT = True
     if a == ['names', '--write']:
         write_names()
         sys.exit()

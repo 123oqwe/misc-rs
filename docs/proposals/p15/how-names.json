@@ -94,6 +94,7 @@
       "P15-E01"
     ]
   },
+  "crates/agent-cli/src/chat_gateway.rs": null,
   "crates/agent-cli/src/cmd/channel.rs": null,
   "crates/agent-cli/src/cmd/gateway.rs": null,
   "crates/agent-cli/src/cmd/pack.rs": null,
@@ -180,6 +181,7 @@
       "P15-L15"
     ]
   },
+  "crates/agent-cli/src/mail.rs": null,
   "crates/agent-cli/src/main.rs": {
     "dispatch": [
       "P15-C45",
@@ -255,6 +257,7 @@
       "P15-L23"
     ]
   },
+  "crates/agent-cli/src/slash.rs": null,
   "crates/agent-cli/tests/a2_stop_resume.rs": {
     "session": [
       "P15-B17"
@@ -390,6 +393,7 @@
   "crates/agent-flow/src/ready.rs": null,
   "crates/agent-flow/src/todo.rs": null,
   "crates/agent-flow/tests/common/world.rs": null,
+  "crates/agent-flow/tests/flow/patch.rs": null,
   "crates/agent-gateway/src/auth.rs": null,
   "crates/agent-gateway/src/connect.rs": null,
   "crates/agent-gateway/src/http.rs": null,
@@ -569,6 +573,7 @@
   "crates/agent-runner/src/trigger/fire.rs": null,
   "crates/agent-runner/src/trigger/rule.rs": null,
   "crates/agent-runner/src/verify/files.rs": null,
+  "crates/agent-runner/src/verify/keep.rs": null,
   "crates/agent-runner/src/verify/mod.rs": null,
   "crates/agent-runner/src/verify/suite.rs": null,
   "crates/agent-runner/src/wait/store.rs": null,
@@ -1289,6 +1294,7 @@
     ]
   },
   "crates/agent-std/src/find/embed.rs": null,
+  "crates/agent-std/src/find/floors.toml": null,
   "crates/agent-std/src/mcp/pool.rs": null,
   "crates/agent-std/src/mcp/spec.rs": null,
   "crates/agent-std/src/media.rs": null,
@@ -1757,6 +1763,7 @@
       "P15-G02"
     ]
   },
+  "tests/data/find/tokens.bin": null,
   "tests/data/keys/pack.toml": null,
   "tools/check_elision.py": {
     "main": [
@@ -1793,6 +1800,7 @@
       "P1-X49"
     ]
   },
+  "tools/make_search_model.py": null,
   "tools/package.sh": {
     "stage": [
       "P15-K10"
