@@ -1449,7 +1449,7 @@ def _sections_ok(text, root=None, stage=None, candidate=None):
     wanted = [
         ("总体通读", r"^总体通读(?:（Opus 5\.6）)?$", False),
         ("状态机", r"^(?:状态机、事务、权限通读|状态机/事务/权限通读)(?:（Fable 5\.2）)?$", True),
-        ("管得太死的", r"^校验[“\"']管得太死的[”\"']?(?:（不过度限制）的通读)?$", False),
+        ("管得太死的", r"^校验[“\"']管得太死(?:的)?[”\"']?(?:（不过度限制）的通读)?$", False),
         ("证据与未运行项", r"^证据与未运行项$", False),
     ]
     checks = {name: False for name, _, _ in wanted}
@@ -1764,82 +1764,28 @@ def _judge_due(root, stage):
     return {"regression": reg_count}, required
 
 
-def _is_text_judge(doc):
-    return isinstance(doc, dict) and doc.get("format") == "text"
-
-
-def _judge_text_lines_ok(lines):
-    if not lines:
-        return False
-    for line in lines:
-        s = line.strip()
-        if not s:
-            continue
-        if re.match(r"(?i)^not[ _]run\b", s):
-            continue
-        m = re.match(r"^[A-Za-z0-9_.-]+\s*:\s*(.+)$", s)
-        if not m:
-            return False
-        rest = m.group(1)
-        if not (re.search(r"\d", rest) or re.search(
-                r"(?i)\b(?:short of|must be|tasks have a result|not comparable|no earlier result|earlier result|missing|below)\b", rest)):
-            return False
-    return True
+# judge-v1: keys are format="judge-v1", commit, stage, result, package, criteria,
+# suites (map name -> {"result"/"status","questions","runs","authorized","disclosed"}),
+# and not_run (list of disclosed not-run entries). finish-<batch> is not part of
+# judge-v1; it is checked separately from step9-finish-<batch>.
+JUDGE_V1_SAMPLE = {
+    "format": "judge-v1",
+    "commit": "0" * 40,
+    "stage": "1",
+    "result": "pass",
+    "package": "pkg",
+    "criteria": "criteria-v1",
+    "suites": {
+        "regression": {"questions": {f"q{i:02d}": ["pass", "pass", "pass"] for i in range(32)}},
+    },
+    "not_run": [],
+}
 
 
 def _validate_judge(doc, stage, candidate, label, root=None):
     errors = []
     if not isinstance(doc, dict):
         return [f"{label}: no result"]
-    if _is_text_judge(doc):
-        jc = _commit_of(doc)
-        if candidate and jc != candidate:
-            errors.append(f"{label}: result is for another commit")
-        if doc.get("result") is not None and not _is_pass(doc.get("result")):
-            errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
-        if doc.get("stage") and str(doc.get("stage")) != stage:
-            errors.append(f"{label}: result is for another batch")
-        lines = doc.get("lines") if isinstance(doc.get("lines"), list) else []
-        present = {}
-        notrun_suites = set()
-        for line in lines:
-            text = str(line).strip()
-            if not text:
-                continue
-            m_nr = re.match(r"(?i)^not[ _]run\s*:\s*(\S+)", text)
-            if m_nr:
-                notrun_suites.add(m_nr.group(1))
-                continue
-            m = re.match(r"^([A-Za-z0-9_.-]+)\s*:\s*(.+)$", text)
-            if not m:
-                continue
-            name, rest = m.group(1), m.group(2).strip()
-            present[name] = rest
-            if re.match(r"(?i)^not[ _]run\b", rest):
-                notrun_suites.add(name)
-        counts, required = _judge_due(root, stage) if root is not None else ({"regression": 32}, [])
-        req = [x for x in required if x != "regression"]
-        for suite in req:
-            if suite not in present and suite not in notrun_suites:
-                errors.append(f"judge: {suite}: no result")
-        if required:
-            for name in present:
-                if name not in required and name != "regression":
-                    errors.append(f"judge: {name}: unknown suite")
-        reg = present.get("regression")
-        if reg is None:
-            errors.append(f"judge: regression: no result")
-        elif re.match(r"(?i)^not[ _]run\b", reg):
-            errors.append(f"judge: regression: not run")
-        else:
-            m = re.match(r"^(\d+)\s*/\s*(\d+)", reg)
-            expected = counts.get("regression", 32)
-            if not m:
-                errors.append(f"judge: regression: no result")
-            elif int(m.group(2)) < expected * 3 or int(m.group(1)) > int(m.group(2)) or int(m.group(2)) - int(m.group(1)) > 3:
-                errors.append(f"judge: regression {m.group(1)}/{m.group(2)} below line")
-                errors.append(f"judge: regression {m.group(1)}/{m.group(2)} below line")
-        return errors
     jc = _commit_of(doc)
     if candidate and jc != candidate:
         errors.append(f"{label}: result is for another commit")
@@ -1854,18 +1800,6 @@ def _validate_judge(doc, stage, candidate, label, root=None):
     suites = doc.get("suites")
     if not isinstance(suites, dict):
         suites = {}
-    finish_key = f"finish-{stage}"
-    finish = suites.get(finish_key)
-    if finish is None and stage.lower() != stage:
-        finish = suites.get(f"finish-{stage.lower()}")
-    if finish is None:
-        errors.append(f"{label}: {finish_key}: no result")
-    else:
-        runs = finish.get("runs") if isinstance(finish, dict) else finish
-        if not isinstance(runs, list) or len(runs) == 0:
-            errors.append(f"{label}: {finish_key}: 0 runs")
-        elif len(runs) != 3 or not all(_is_pass(x) for x in runs):
-            errors.append(f"{label}: {finish_key}: runs did not all pass")
     reg = suites.get("regression")
     counts, required = _judge_due(root, stage)
     expected_n = counts.get("regression", 32)
@@ -2935,37 +2869,27 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
         if not _meta_common(meta, candidate, 9, "judge-all", errors):
             judge_doc = {"commit": candidate, "result": "fail", "message": "judge-all: meta is not readable"}
         else:
-            raw_text, _ = _meta_raw_text(stage_dir, meta, "step9-judge-all.raw.log")
-            if raw_text is None or not raw_text.strip():
-                errors.append((9, "judge-all: raw output missing"))
-                judge_doc = {"commit": candidate, "result": "fail", "message": "judge-all: raw output missing"}
-            else:
-                parsed = None
-                exc = None
+            jpath = stage_dir / "judge-all.json"
+            parsed = None
+            if jpath.is_file():
                 try:
-                    parsed = json.loads(raw_text)
-                except ValueError as err:
-                    exc = err
-                    lines = [ln for ln in raw_text.splitlines() if ln.strip()]
-                    if meta.get("exit_code") != 0 or _judge_text_lines_ok(lines):
-                        judge_doc = {"commit": candidate, "stage": stage, "format": "text",
-                                     "result": "pass" if meta.get("exit_code") == 0 else "fail",
-                                     "package": f"stage-{stage}", "criteria": "judge-text",
-                                     "lines": lines}
-                        if meta.get("exit_code") != 0:
-                            for line in lines:
-                                errors.append((9, line))
-                    else:
-                        judge_doc = {"commit": candidate, "result": "fail",
-                                     "message": f"judge-all: cannot read raw output: {exc}"}
-                if isinstance(parsed, dict):
-                    judge_doc = parsed
-                    if not _commit_of(judge_doc):
-                        judge_doc["commit"] = candidate
-                    if not judge_doc.get("stage"):
-                        judge_doc["stage"] = stage
-                    if "result" not in judge_doc:
-                        judge_doc["result"] = "pass" if meta.get("exit_code") == 0 else "fail"
+                    parsed = json.loads(jpath.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    parsed = None
+            if not isinstance(parsed, dict):
+                errors.append((9, "judge: no result"))
+                judge_doc = {"commit": candidate, "result": "fail", "message": "judge: no result"}
+            else:
+                judge_doc = parsed
+                if not _commit_of(judge_doc):
+                    judge_doc["commit"] = candidate
+                if not judge_doc.get("stage"):
+                    judge_doc["stage"] = stage
+                if "result" not in judge_doc:
+                    judge_doc["result"] = "pass" if meta.get("exit_code") == 0 else "fail"
+                if meta.get("exit_code") != 0:
+                    judge_doc["result"] = "fail"
+                    judge_doc["message"] = f"judge: exited {meta.get('exit_code')}"
         if judge_doc is not None:
             docs["judge-all.json"] = (judge_doc, "")
 
@@ -4141,10 +4065,6 @@ def stage_report(root, stage):
                 parts.append(str(p.relative_to(root)))
         if parts:
             lines.append(f"step {step}: " + "; ".join(parts))
-    jdoc, _ = loaded.get("judge-all.json", (None, ""))
-    if _is_text_judge(jdoc):
-        for line in jdoc.get("lines") or []:
-            lines.append(f"judge-all: {line}")
     lines.append(real_line)
     for item in not_due_lines:
         lines.append(f"not due: {item}")

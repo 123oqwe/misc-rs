@@ -389,7 +389,7 @@ jobs:
         run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; python3 -I tools/gate.py record --step 9 --name "step9-finish-$BATCH" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge "finish-$L" "target/finish/$L"
       - name: step 9 judge all
         if: always()
-        run: python3 -I tools/gate.py record --step 9 --name step9-judge-all --need evals/batch.py:P15-D05 -- python3 -I evals/batch.py judge --all --stage "$BATCH"
+        run: python3 -I tools/gate.py record --step 9 --name step9-judge-all --need evals/batch.py:P15-D05 -- python3 -I evals/batch.py judge --all --stage "$BATCH" --json "target/gate/$BATCH/judge-all.json"
       - name: step 9 regression not run
         if: always()
         run: python3 -I tools/gate.py record --step 9 --name step9-regression --not-run --note suite=regression
