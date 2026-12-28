@@ -26,7 +26,11 @@ if errors:
     raise SystemExit(errors)
 CARDS += json.loads((HERE / 'batch0-cards.json').read_bytes())['tasks']
 BY = {c['id']: c for c in CARDS}
-KNOWN = json.loads((HERE / 'how-checked.json').read_bytes()) if (HERE / 'how-checked.json').is_file() else {}
+try:
+    KNOWN = json.loads((HERE / 'how-checked.json').read_bytes()) if (HERE / 'how-checked.json').is_file() else {}
+    if not isinstance(KNOWN, dict): raise ValueError('最外层要是对象')
+except ValueError as exc:
+    raise SystemExit(f'how-checked.json 读不了：{exc}')
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
 LOCK = set(re.findall(r'^name = "([^"]+)"', (ROOT/'Cargo.lock').read_text(encoding='utf-8'), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
@@ -98,7 +102,8 @@ def names_write():
             bad += wrong
             if not wrong and names_print(how): KNOWN[i] = names_print(how)
     CHECKED.write_text(json.dumps({i: KNOWN[i] for i in sorted(KNOWN) if i in BY}, indent=0) + '\n', encoding='utf-8')
-    print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对')
+    later = sum(k == 'change' and '*' not in f and old(f) is None for c in CARDS if isinstance(c.get('how'), dict) for k, f, _ in names_in(c['how']))
+    print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对，另有 {later} 处要改的文件还没有、没法查')
     for x in bad: print(x)
     return 1 if bad else 0
 
@@ -372,7 +377,7 @@ def check(i, s):
             if w and not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', CTEXT[x['card']] + ALLDOC): e(f'use：设计和 {x["card"]} 里都搜不到 {x["name"]}')
         elif k == 'crate' and x['crate'].split('::')[0].replace('_', '-') not in LOCK and x['crate'].split('::')[0] not in LOCK: e(f'use：{x["crate"]} 不在锁文件，也不在约定第 3 节的单子里')
     for t in names_wrong(s):
-        if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
+        if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t.replace("搜不到", "现在没有")}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
         else: e(t)
     if not bad:
         problem = _contract_error(c,s)
