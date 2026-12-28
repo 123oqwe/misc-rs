@@ -1040,6 +1040,7 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
       - name: pr body
+        if: steps.card.outputs.id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

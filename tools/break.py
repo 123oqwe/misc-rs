@@ -226,7 +226,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                     errors.append(f"challenge {cid} never went red: missing bad or red_says")
             if ch.get("script") and kind != "mutation":
                 seen_scripts.append(ch.get("script"))
-            for ref in (ch.get("patch"), ch.get("bad")):
+            for ref in dict.fromkeys(x for x in (ch.get("patch"), ch.get("bad")) if x):
                 if ref:
                     seen_challenge_patches.append(ref)
             if kind != "mutation" or not script:
@@ -824,6 +824,8 @@ def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_
     for rel in new_tests:
         if not _safe_rel(rel):
             return False
+        if not _is_test_file(rel, None):
+            return False
         if _show_bytes(repo, check_sha, rel) is None:
             return False
         if _show_bytes(repo, head_sha, rel) is not None:
@@ -922,7 +924,7 @@ def _trial_challenge_errors(repo, check_sha, manifest, challenges):
         bad_line = None
         for line in body.splitlines():
             for m in pat.finditer(line):
-                if (m.group(1) or "") == "ok":
+                if (m.group(1) or "").strip("`，,.;、") == "ok":
                     found_ok = True
                 elif bad_line is None:
                     bad_line = line.strip()
@@ -1025,7 +1027,7 @@ def _is_compile_error(out):
         r"(?m)^\s*error\[[A-Za-z0-9_]+\]|^\s*error:\s+could not compile|^\s*could not compile"
         r"|^\s*Compilation failed"
         r"|^\s*(?:ModuleNotFoundError|ImportError|SyntaxError|IndentationError):"
-        r"|^ERROR collecting |Error while loading conftest|errors during collection",
+        r"|^ERROR collecting |^_+ ERROR collecting |Error while loading conftest|errors during collection|error during collection|^E\s+ModuleNotFoundError:",
         out))
 
 
@@ -1092,10 +1094,16 @@ def _is_mutation_patch_file(path, card, changed_files=None):
         and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
     )
     if not remaining or outer_only_fixtures:
-        if changed_files is None:
-            return False
-        changed = set(changed_files)
-        return path in changed and not _is_doc_file(path)
+        if changed_files is not None:
+            changed = set(changed_files)
+            if path in changed and not _is_doc_file(path):
+                return True
+        tests_only = (not owns_edits or (isinstance(card, dict) and card.get("kind") == "tests"
+                      and all(blocked(p) for p in owns_edits)))
+        if (tests_only and isinstance(card, dict) and card.get("kind") in ("tests", "outer")
+                and re.match(r"^crates/[^/]+/src/", path)
+                and not _is_test_file(path, card)):
+            return True
     return False
 
 
