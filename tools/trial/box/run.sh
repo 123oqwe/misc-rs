@@ -263,6 +263,7 @@ PY
   cat > "$TRIAL/mp_check.py" <<'PY'
 import multiprocessing as mp
 if __name__ == "__main__":
+    mp.set_start_method("forkserver", force=True)
     print(mp.Pool(2).map(abs, [-1, -2, -3]))
 PY
   cat > "$TRIAL/tsx_check.ts" <<'TS'
