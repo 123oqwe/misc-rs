@@ -1374,9 +1374,9 @@ class OuterNotesAndWiring(unittest.TestCase):
         self.assertIn("cargo nextest run --workspace --all-targets --locked --no-tests=fail", nightly)
         # non-due outer checks run in a separate pass that does not block the suite
         self.assertIn("outer.py filter", ci)
-        # docs and registry present (tasks copy may add by cards via Role: outer)
-        self.assertTrue((REPO / "docs/tasks/blocks.json").is_file())
-        self.assertTrue((REPO / "docs/proposals/p15/blocks.json").is_file())
+        # docs and registry copy
+        self.assertEqual((REPO / "docs/tasks/blocks.json").read_bytes(),
+                         (REPO / "docs/proposals/p15/blocks.json").read_bytes())
         schema = (REPO / "docs/tasks/SCHEMA.md").read_text(encoding="utf-8")
         self.assertIn("blocks.json", schema)
         doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")

@@ -575,7 +575,7 @@ def _func_calls_and_marked(root):
             for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)::([a-z_][A-Za-z0-9_]*)\s*\(", line):
                 mod, fn = m.group(1), m.group(2)
                 prefix = line[:m.start()]
-                if re.search(r"\b(std|core|alloc|tokio|serde|serde_json|self|super|crate)::$", prefix):
+                if re.search(r"\b(std|core|alloc|tokio|serde|serde_json)::$", prefix):
                     continue
                 if mod in ("std", "core", "alloc", "tokio", "serde", "serde_json", "self", "super", "crate"):
                     continue
@@ -701,7 +701,7 @@ def _collect_markers_from_texts(texts, seams=None):
             rec(m.group(1), enclosing(m.start()), m.start())
         for m in re.finditer(r'\bhit!\s*\(\s*"([^"]+)"', code):
             rec(m.group(1), enclosing(m.start()), m.start())
-        for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
+        for m in re.finditer(r'\bvia(?:_async)?!\s*\(\s*([A-Za-z_]\w*)', code):
             ident = m.group(1)
             rec(seams.get(ident, ident), enclosing(m.start()), m.start())
     return out
