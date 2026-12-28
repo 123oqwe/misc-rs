@@ -1800,8 +1800,15 @@ def run_tests_now(root, names, system):
             (root / "target/nextest/ci/junit.xml").unlink()
         except OSError:
             pass
+        seam_dir = root / "target/outer/seam-mine"
+        if seam_dir.is_dir():
+            for sp in seam_dir.glob("*.log"):
+                try:
+                    sp.unlink()
+                except OSError:
+                    pass
         env = dict(os.environ)
-        env.setdefault("OA_SEAM_LOG", str(root / "target/outer/seam-mine"))
+        env["OA_SEAM_LOG"] = str(seam_dir)
         try:
             subprocess.run(["cargo", "nextest", "run", "--workspace", "--all-targets",
                             "--no-tests=fail", "--profile", "ci", "-E", expr],
@@ -1928,21 +1935,17 @@ def cmd_proof(a, root):
                     stubs = re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", out)
                     good_stub = next((s for s in stubs if s in (e.get("by") or []) and s not in merged), "")
                     if not good_stub:
-                        seam_dir = root / "target/outer/seam-mine"
-                        if seam_dir.is_dir():
-                            seam_txt = ""
-                            for sp in sorted(seam_dir.glob("*.log")):
-                                try:
-                                    seam_txt += sp.read_text(encoding="utf-8", errors="replace") + "\n"
-                                except OSError:
-                                    pass
-                            for z in (e.get("by") or []):
-                                if z not in merged and f"stub {z}" in seam_txt:
-                                    good_stub = z
-                                    break
+                        seam_txt = _read_seam_log(str(root / "target/outer/seam-mine"), name) or ""
+                        for z in (e.get("by") or []):
+                            if z not in merged and f"stub {z}" in seam_txt:
+                                good_stub = z
+                                break
                     if good_stub:
                         line = next((ln for ln in out.splitlines() if good_stub in ln), f"not built yet: {good_stub}")
                         ent = {"status": "failed", "assertion": line[:2000], "red_after_break": False}
+                    elif "not built yet:" in out:
+                        print(f"{a.card} {name}: not an assertion: stub not in by")
+                        ent = {"status": "failed", "assertion": "", "red_after_break": False}
                     else:
                         ass, why = _proof_assertion_reason(out, root, _first_commit_sha(root))
                         if not ass and why:
@@ -2019,12 +2022,21 @@ def cmd_proof(a, root):
             status, assertion = "skipped", ""
         else:
             status = "failed"
+            out_f = found.get("output") or ""
             if found.get("_assertion"):
                 assertion, reason = found["_assertion"], ""
             elif found.get("_reason"):
                 assertion, reason = "", found["_reason"]
+            elif "not built yet:" in out_f:
+                stubs = re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", out_f)
+                ent_e = entry_by_name.get(name) or {}
+                good_stub = next((z for z in stubs if z in (ent_e.get("by") or []) and z not in merged), "")
+                if good_stub:
+                    assertion, reason = out_f[:2000], ""
+                else:
+                    assertion, reason = "", f"stub {stubs[0] if stubs else '?'} not in by"
             else:
-                assertion, reason = _proof_assertion_reason(found.get("output") or "", root, _first_commit_sha(root))
+                assertion, reason = _proof_assertion_reason(out_f, root, _first_commit_sha(root))
         if status == "failed" and not assertion and reason:
             print(f"{a.card} {name}: not an assertion: {reason}")
         ent = {"status": status, "assertion": assertion,
