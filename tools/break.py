@@ -664,9 +664,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 cid = ch.get("id")
                 if cid in expected and expected[cid].get("mode") == "challenge":
                     kind = want.get("kind") if isinstance(want, dict) else ""
-                    if kind in ("mutation", "pair"):
+                    if kind == "mutation":
                         if ch.get("script"):
-                            errors.append(f"挑战 {cid}: mutation 或 pair 挑战不能只给 script")
+                            errors.append(f"挑战 {cid}: mutation 挑战不能给脚本")
                         if ch.get("patch") and not str(ch.get("assertion") or "").strip():
                             errors.append(f"挑战 {cid}: 没有断言原文")
                         if ch.get("patch"):
@@ -692,12 +692,13 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                             finally:
                                 _git(repo, "worktree", "remove", "--force", ch_tree)
                                 _git(repo, "worktree", "prune")
-                            ok = rc == 0 and not timed
+                            tail = out[-2000:]
+                            ok = rc == 0 and not timed and bool(out.strip())
                             outcomes["results"].append({
                                 "id": cid, "commit": head_sha, "command": "script:" + script_path,
                                 "patch_applied": True, "compiled": True, "exit": rc, "command_exit": rc,
                                 "status": "ok" if ok else "not_run", "failed_test": "",
-                                "message": "" if ok else out[-300:]})
+                                "message": tail or "脚本没有输出", "output": tail})
             if is_key_card(card):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
