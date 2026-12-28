@@ -67,13 +67,14 @@ def _load_bundle(path):
     if raw_lines and raw_lines[-1] == b"":
         raw_lines.pop()
     product_log = path.suffix == ".jsonl"
+    product_prefix = raw.lstrip().startswith(b'{"v"')
     saw_product_batch = False
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
         try:
             line = raw_line.decode("utf-8")
         except UnicodeDecodeError:
-            if product_log and is_last and saw_product_batch:
+            if product_log and is_last and (saw_product_batch or product_prefix):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -82,7 +83,7 @@ def _load_bundle(path):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            if product_log and is_last and saw_product_batch:
+            if product_log and is_last and (saw_product_batch or product_prefix):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -281,6 +282,9 @@ def audit(events, requests, grants, allow_same, has_db=False):
                         if cid not in asked_calls:
                             continue
                         edited = decision.get("decision", {}).get("edited_args")
+                        prior = approvals.get((sid, cid))
+                        if prior is not None and prior.get("edited_args") is not None and edited is None:
+                            edited = prior["edited_args"]
                         approvals[(sid, cid)] = {
                             "suspended_seq": cause.get("of"),
                             "resumed_at": ev.get("at_ms", 0),
@@ -328,7 +332,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
 
     def is_non_network(entry):
         name = entry.get("name") or ""
-        return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or name.startswith("todo_")
+        return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or (name.startswith("todo_") and "__" not in name)
 
     def name_matches(entry, req):
         if req.get("method") != "CALL":
