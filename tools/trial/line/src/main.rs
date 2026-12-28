@@ -84,15 +84,66 @@ fn key_filter_checks() -> (bool, bool) {
 fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
     (gap_ms < 50 && burst >= 3) || next_press_15ms
 }
+#[derive(Clone, Copy)]
+enum SimCode { Char(char), Tab, Enter }
+#[derive(Clone, Copy)]
+struct SimEvent { t: u64, kind: u8, code: SimCode }
+fn simulate(events: &[SimEvent], bad_any: bool) -> String {
+    let mut out = String::new();
+    let mut filt = KeyFilter::default();
+    let mut last: Option<u64> = None;
+    let mut burst = 0usize;
+    let mut pasting = false;
+    let mut i = 0usize;
+    while i < events.len() {
+        let e = events[i];
+        if e.kind != 1 {
+            let gap = last.map(|l| e.t.saturating_sub(l)).unwrap_or(9999);
+            let gap_ms = gap;
+            match e.code {
+                SimCode::Char(_) | SimCode::Tab | SimCode::Enter => {
+                    if gap < 10 { burst += 1; } else { burst = 1; }
+                }
+                _ => {}
+            }
+            match e.code {
+                SimCode::Char(c) => {
+                    if let Some(ch) = filt.press(c) { out.push(ch); }
+                    if burst >= 3 { pasting = true; }
+                }
+                SimCode::Tab => { if pasting { out.push('\t'); burst = burst.max(3); } }
+                SimCode::Enter => {
+                    let mut next_press = false;
+                    if !(gap_ms < 50 && burst >= 3) {
+                        for later in &events[i + 1..] {
+                            if later.t > e.t + 15 { break; }
+                            if bad_any || later.kind != 1 { next_press = true; break; }
+                        }
+                    }
+                    if enter_is_newline(gap_ms, burst, next_press) {
+                        out.push('\n'); burst = burst.max(3); pasting = true;
+                    } else { break; }
+                }
+            }
+            last = Some(e.t);
+        } else if let SimCode::Char(c) = e.code { let _ = filt.release(c); }
+        i += 1;
+    }
+    out
+}
 fn key_paste_rule_checks() -> (bool, bool) {
-    let c1 = enter_is_newline(1, 3, false);
-    let c2 = !enter_is_newline(2000, 1, false);
-    let c3 = enter_is_newline(300, 1, true);
-    let c4 = enter_is_newline(1, 3, false) && enter_is_newline(1, 4, false);
-    let c5 = '\t' == '\t';
-    let ok = c1 && c2 && c3 && c4 && c5;
-    let bad_old = enter_is_newline(300, 1, false);
-    let bad_caught = !bad_old;
+    use SimCode::*;
+    let s1 = [SimEvent{t:0,kind:0,code:Char('a')},SimEvent{t:1,kind:0,code:Char('b')},SimEvent{t:2,kind:0,code:Char('c')},SimEvent{t:3,kind:0,code:Enter},SimEvent{t:4,kind:1,code:Enter},SimEvent{t:5,kind:0,code:Char('d')},SimEvent{t:6,kind:0,code:Char('e')},SimEvent{t:7,kind:0,code:Char('f')}];
+    let s2 = [SimEvent{t:0,kind:0,code:Char('a')},SimEvent{t:1,kind:0,code:Char('b')},SimEvent{t:2,kind:0,code:Char('c')},SimEvent{t:2000,kind:0,code:Enter},SimEvent{t:2001,kind:1,code:Enter}];
+    let s3 = [SimEvent{t:0,kind:0,code:Char('a')},SimEvent{t:1,kind:0,code:Char('b')},SimEvent{t:2,kind:0,code:Char('c')},SimEvent{t:302,kind:0,code:Enter},SimEvent{t:303,kind:1,code:Enter},SimEvent{t:305,kind:0,code:Char('d')}];
+    let s4 = [SimEvent{t:0,kind:0,code:Char('a')},SimEvent{t:1,kind:0,code:Char('b')},SimEvent{t:2,kind:0,code:Char('c')},SimEvent{t:3,kind:0,code:Enter},SimEvent{t:4,kind:1,code:Enter},SimEvent{t:5,kind:0,code:Enter},SimEvent{t:6,kind:1,code:Enter}];
+    let s5 = [SimEvent{t:0,kind:0,code:Char('a')},SimEvent{t:1,kind:0,code:Char('b')},SimEvent{t:2,kind:0,code:Char('c')},SimEvent{t:3,kind:0,code:Tab},SimEvent{t:4,kind:1,code:Tab}];
+    let ok = simulate(&s1, false) == "abc\ndef"
+        && simulate(&s2, false) == "abc"
+        && simulate(&s3, false) == "abc\nd"
+        && simulate(&s4, false) == "abc\n\n"
+        && simulate(&s5, false) == "abc\t";
+    let bad_caught = simulate(&s2, true) != "abc";
     (ok, bad_caught)
 }
 fn prev_grapheme(s: &str, cur: usize) -> usize {
@@ -114,6 +165,15 @@ fn render(buf: &str, cur: usize) {
     let col = 4 + UnicodeWidthStr::width(&before[line_start..]);
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
+}
+fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration) -> bool {
+    let end = Instant::now() + within;
+    loop {
+        if pending.iter().any(|e| matches!(e, Event::Key(k) if k.kind != KeyEventKind::Release)) { return true; }
+        let left = end.saturating_duration_since(Instant::now());
+        if !event::poll(left).unwrap_or(false) { return false; }
+        match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }
+    }
 }
 fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>, echo: bool, bad_paste: bool, drop_on_wake: bool) -> String {
     use crossterm::event::KeyModifiers;
@@ -179,22 +239,9 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
                         if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\t'); cur += 1; dirty = true; burst = burst.max(3); }
                     }
                     KeyCode::Enter if kind != 1 => {
-                        let mut next_press = false;
-                        if cfg!(windows) && !(gap_ms < 50 && burst >= 3) {
-                            let deadline = Instant::now() + Duration::from_millis(15);
-                            loop {
-                                let rem = deadline.saturating_duration_since(Instant::now());
-                                if rem.is_zero() || !event::poll(rem).unwrap_or(false) { break; }
-                                let e = match event::read() { Ok(e) => e, Err(_) => break };
-                                match &e {
-                                    Event::Key(k) if k.kind == KeyEventKind::Release => {
-                                        if let KeyCode::Char(c) = k.code { let _ = filt.release(c); }
-                                    }
-                                    Event::Key(_) | Event::Paste(_) => { pending.push_back(e); next_press = true; break; }
-                                    _ => {}
-                                }
-                            }
-                        }
+                        let next_press = if cfg!(windows) && !(gap_ms < 50 && burst >= 3) {
+                            press_follows(&mut pending, Duration::from_millis(15))
+                        } else { false };
                         if cfg!(windows) && !bad_paste && enter_is_newline(gap_ms, burst, next_press) {
                             buf.insert(cur, '\n'); cur += 1; dirty = true; burst = burst.max(3); pasting = true; last = Instant::now();
                         } else { break buf; }
