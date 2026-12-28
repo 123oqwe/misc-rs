@@ -81,6 +81,7 @@ jobs:
       contents: read
       actions: read
       issues: read
+      pull-requests: read
       statuses: read
     outputs:
       go: ${{ steps.fork.outputs.go }}
@@ -105,7 +106,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          persist-credentials: false
+          # 候选提交可能在压平合并后已从分支上删除，需要一个带仓库只读令牌的
+          # 本地凭据让下一步 git fetch origin <sha> 能取到它（令牌由 checkout 写入
+          # 本地 git 配置，不经命令行或日志传出）。
+          persist-credentials: true
           fetch-depth: 0
       - name: tag matches workspace version
         if: startsWith(github.ref, 'refs/tags/')
@@ -154,9 +158,6 @@ jobs:
               ok=$(gh run list --workflow ci.yml --branch "$branch" --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
               if [ "${ok:-0}" -lt 1 ]; then
                 ok=$(gh run list --workflow nightly.yml --branch "$branch" --event workflow_dispatch --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
-              fi
-              if [ "${ok:-0}" -lt 1 ]; then
-                ok=$(gh run list --workflow ci.yml --branch "$branch" --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
               fi
             fi
           fi
