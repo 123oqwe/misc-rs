@@ -3804,7 +3804,7 @@ class P15PlanChecks(unittest.TestCase):
 
     def test_check_how_compares_card_id_set_not_count(self):
         ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
-        have = set(ch["BY"])
+        have = {i for i, c in ch["BY"].items() if c.get("kind") != "fix"}
         self.assertEqual(ch["card_id_errors"](have), [])
         swapped = (have - {"P15-A01"}) | {"P15-Z99"}
         errs = ch["card_id_errors"](swapped)
