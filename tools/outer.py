@@ -237,10 +237,8 @@ def load_results(path, root):
                         out = "skipped: " + (child.get("message") or "")
                     elif child.tag in ("system-out", "system-err"):
                         out += (child.text or "")
-                entry = {"name": full, "status": "passed" if ok else "failed", "output": out}
+                entry = {"name": full, "binary": cls, "status": "passed" if ok else "failed", "output": out}
                 tests.append(entry)
-                if short != full:
-                    tests.append({**entry, "name": short})
             return {"tests": tests}, None
         except Exception as exc:
             return None, f"unreadable results file: {p}"
@@ -263,6 +261,101 @@ def result_tests(data):
                 t = {**t, "output": old["output"] + "\n" + t["output"]}
             out[name] = t
     return out
+
+
+_TEST_FILE_CACHE = {}
+
+
+def _test_file_index(root):
+    key = str(root)
+    if key in _TEST_FILE_CACHE:
+        return _TEST_FILE_CACHE[key]
+    idx = {}
+    for base in (root / "tests", root / "crates", root / "tools" / "tests"):
+        if not base.is_dir():
+            continue
+        for p in list(base.rglob("*.rs")) + list(base.rglob("*.py")):
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = p.relative_to(root).as_posix()
+            if "/tests/" in "/" + rel or rel.startswith("tests/") or rel.startswith("tools/tests/"):
+                for m in re.finditer(r'\b(?:fn|def)\s+(?:test_)?([A-Za-z_]\w*)\s*\(', text):
+                    idx.setdefault(m.group(1), rel)
+    _TEST_FILE_CACHE[key] = idx
+    return idx
+
+
+def find_test_file(root, name):
+    if not name:
+        return None
+    return _test_file_index(root).get(name)
+
+
+def _binary_candidates(root, rel):
+    if not rel:
+        return set()
+    p = pathlib.PurePosixPath(rel)
+    parts = list(p.parts)
+    out = set()
+    pkg = ""
+    if len(parts) > 1 and parts[0] == "crates":
+        pkg = parts[1]
+    if "tests" in parts:
+        i = parts.index("tests")
+        after = parts[i + 1:]
+        if after:
+            if len(after) == 1 and after[0].endswith(".rs"):
+                target = after[0][:-3]
+            else:
+                target = after[0]
+            if target:
+                if pkg:
+                    out.add(f"{pkg}::{target}")
+                out.add(target)
+    elif pkg:
+        if "src" in parts:
+            i = parts.index("src")
+            tail = parts[i + 1:]
+            if tail:
+                stem = tail[-1][:-3] if tail[-1].endswith(".rs") else tail[-1]
+                if len(tail) == 1:
+                    binname = stem if stem != "lib" else pkg
+                else:
+                    binname = tail[0]
+                out.add(f"{pkg}::bin/{binname}")
+                out.add(f"{pkg}::{binname}")
+                out.add(binname)
+        out.add(pkg)
+    out.add(rel)
+    return out
+
+
+def matched_result(data, name, root):
+    if not data or not name:
+        return None
+    tf = find_test_file(root, name)
+    bins = _binary_candidates(root, tf) if tf else None
+    rank = {"passed": 1, "skipped": 2, "failed": 3}
+    best = None
+    for t in data.get("tests") or []:
+        if not isinstance(t, dict):
+            continue
+        tname = t.get("name")
+        if not isinstance(tname, str):
+            continue
+        if tname != name and not tname.endswith("::" + name):
+            continue
+        b = t.get("binary")
+        if b:
+            if bins is not None and b not in bins:
+                continue
+        if best is None or rank.get(t.get("status"), 3) > rank.get(best.get("status"), 1):
+            best = t
+        if best is not None and best.get("status") == "failed":
+            break
+    return best
 
 
 def _read_seam_log(seam_dir, name):
@@ -410,15 +503,6 @@ def area_of(path, reg):
                 return area
             if pat.endswith("/*") and rel.startswith(pat[:-1]):
                 return area
-    parts = rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-        if i + 1 < len(parts):
-            seg = parts[i + 1]
-            if seg.endswith(".rs") and i + 2 == len(parts):
-                seg = seg[:-3]
-            if seg in areas:
-                return seg
     return None
 
 
@@ -551,12 +635,163 @@ def _target_short(sym):
     return sym
 
 
+def _seam_decls(texts):
+    seams = {}
+    for rel, text in texts:
+        code = _strip_code(text, keep_strings=True)
+        for m in re.finditer(r'\bseam!\s*\(\s*([A-Za-z_]\w*)\s*:\s*(?:"([^"]+)"|(?:async\s+)?fn)', code):
+            seams[m.group(1)] = m.group(2) or m.group(1)
+    return seams
+
+
+def _collect_markers_from_texts(texts, seams=None):
+    if seams is None:
+        seams = _seam_decls(texts)
+    out = []
+    for rel, text in texts:
+        code = _strip_code(text, keep_strings=True)
+        fns = [(m.start(), m.group(1)) for m in re.finditer(r'\bfn\s+([A-Za-z_]\w*)\s*[<(]', code)]
+        def enclosing(pos):
+            prev = [fn for p, fn in fns if p < pos]
+            return prev[-1] if prev else ""
+        pp = pathlib.PurePosixPath(rel)
+        stem = pp.stem
+        parent = pp.parent.name
+        parts = rel.split("/")
+        crate = parts[1] if rel.startswith("crates/") and len(parts) > 1 else ""
+        moddirs = set()
+        if "src" in parts:
+            i = parts.index("src")
+            moddirs.update(parts[i + 1:-1])
+        moddirs.add(stem)
+        if stem == "mod":
+            moddirs.add(parent)
+        moddirs.add(parent)
+        moddirs.discard("")
+        moddirs.discard("src")
+        def rec(log, fn, pos):
+            if not fn and "::" in log:
+                fn = log.split("::")[-1]
+            out.append({"log": log, "file": rel, "fn": fn, "mods": set(moddirs), "crate": crate})
+        for m in re.finditer(r'\bmark!\s*\(\s*"([^"]+)"', code):
+            rec(m.group(1), enclosing(m.start()), m.start())
+        for m in re.finditer(r'\bhit!\s*\(\s*"([^"]+)"', code):
+            rec(m.group(1), enclosing(m.start()), m.start())
+        for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
+            ident = m.group(1)
+            rec(seams.get(ident, ident), enclosing(m.start()), m.start())
+    return out
+
+
+def _collect_markers(root):
+    return _collect_markers_from_texts(source_texts(root))
+
+
+def _uses_target(caller_text, caller_rel, marker):
+    caller_crate = caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ""
+    if caller_crate and caller_crate == marker.get("crate"):
+        return True
+    uses = re.findall(r'\buse\s+([^;]+);', caller_text)
+    if not uses:
+        return False
+    crate_norm = marker.get("crate", "").replace("-", "_")
+    for u in uses:
+        if crate_norm and crate_norm in u:
+            return True
+        for mod in marker.get("mods") or []:
+            if re.search(rf"\b{re.escape(mod)}\b", u):
+                return True
+    return False
+
+
+def _call_matches_marker(mod, fn, caller_rel, caller_text, marker):
+    if fn != marker.get("fn"):
+        return False
+    if mod not in (marker.get("mods") or set()):
+        return False
+    return _uses_target(caller_text, caller_rel, marker)
+
+
+def _marker_called(marker, texts, calls, text_by_rel):
+    for caller_rel, target, _ln in calls:
+        if "::" not in target:
+            continue
+        mod, fn = target.split("::", 1)
+        if _call_matches_marker(mod, fn, caller_rel, text_by_rel.get(caller_rel, ""), marker):
+            return True
+    fn = marker.get("fn", "")
+    # unqualified call / method call / table reference counts where module matches
+    for rel, text in texts:
+        code = _strip_code(text, keep_strings=False)
+        if not fn:
+            continue
+        if marker.get("log", "").split("::")[0][:1].isupper():
+            if re.search(rf"\.{re.escape(fn)}\s*\(", code):
+                return True
+        for mod in marker.get("mods") or []:
+            if re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", code):
+                if _uses_target(text, rel, marker):
+                    return True
+        if rel == marker.get("file"):
+            for m in re.finditer(rf"(?<![\w.]){re.escape(fn)}\s*\(", code):
+                before = code[max(0, m.start() - 12):m.start()]
+                if not re.search(r"\bfn\s+$", before):
+                    return True
+    return False
+
+
+def _git_lines(root, args):
+    r = subprocess.run(["git"] + args, cwd=root, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    return r.stdout if r.returncode == 0 else ""
+
+
+def marker_removed_errors(root):
+    errs = []
+    base = ""
+    for ref in ("main", "origin/main"):
+        b = _git_lines(root, ["merge-base", ref, "HEAD"]).strip()
+        if b:
+            base = b
+            break
+    if not base:
+        return errs
+    changed = [x for x in _git_lines(root, ["diff", "--name-only", base, "HEAD", "--", "crates"]).splitlines() if x.endswith(".rs")]
+    if not changed:
+        return errs
+    current_texts = source_texts(root)
+    current_by_rel = dict(current_texts)
+    seams = _seam_decls(current_texts)
+    current_markers = _collect_markers_from_texts(current_texts, seams)
+    current_by_file_fn = {}
+    for mk in current_markers:
+        current_by_file_fn.setdefault((mk["file"], mk["fn"]), []).append(mk)
+    for rel in changed:
+        if rel not in current_by_rel:
+            continue
+        base_text = _git_lines(root, ["show", f"{base}:{rel}"])
+        if not base_text:
+            continue
+        base_markers = _collect_markers_from_texts([(rel, base_text)], seams)
+        cur_text = current_by_rel[rel]
+        for mk in base_markers:
+            fn = mk.get("fn", "")
+            if not fn:
+                continue
+            if not re.search(rf'\bfn\s+{re.escape(fn)}\s*[<(]', cur_text):
+                continue
+            if not current_by_file_fn.get((rel, fn)):
+                errs.append(f'跨块的函数记号没了: {mk.get("log")} ({rel}::{fn})')
+    return list(dict.fromkeys(errs))
+
+
 def compute_cross(root, reg, cards, merged):
-    """返回 (uncovered_edges, nobody_marked)。"""
-    marked, calls = _func_calls_and_marked(root)
+    """返回 (uncovered_edges, ambiguous_calls, ambiguous_areas, nobody, marked)."""
     texts = source_texts(root)
     ROOT_CTX[0] = root
-    callers = _callers_of_marked(marked, texts)
+    text_by_rel = dict(texts)
+    markers = _collect_markers_from_texts(texts)
+    _, calls = _func_calls_and_marked(root)
     owner = {}
     for cid, c in cards.items():
         for k in ("owns", "creates"):
@@ -570,65 +805,73 @@ def compute_cross(root, reg, cards, merged):
             if any(ch in pat for ch in "*?[") and fnmatch.fnmatchcase(rel, pat):
                 return cid
         return None
+    explicit_areas = {}
+    for rel, _ in texts:
+        a = area_of(rel, reg)
+        if a:
+            explicit_areas[rel] = a
+    resolved_cache = {}
+    ambiguous_areas = []
+    def resolved_area(rel):
+        if rel in resolved_cache:
+            return resolved_cache[rel]
+        if rel in explicit_areas:
+            resolved_cache[rel] = explicit_areas[rel]
+            return resolved_cache[rel]
+        d = pathlib.PurePosixPath(rel).parent
+        peers = {a for r, a in explicit_areas.items() if pathlib.PurePosixPath(r).parent == d}
+        if len(peers) == 1:
+            resolved_cache[rel] = next(iter(peers))
+            return resolved_cache[rel]
+        if len(peers) > 1:
+            msg = f"area ambiguous: {rel} ({', '.join(sorted(peers))})"
+            if msg not in ambiguous_areas:
+                ambiguous_areas.append(msg)
+        resolved_cache[rel] = None
+        return None
     uncovered = []
-    unmarked_new = []
-    unmarked_old = []
+    ambiguous_calls = []
     seen = set()
-    def module_file(mod, caller_rel=None):
-        cands = []
-        for rel, _ in texts:
-            pp = pathlib.PurePosixPath(rel)
-            if pp.name == mod + ".rs" or (pp.name == "mod.rs" and pp.parent.name == mod):
-                cands.append(rel)
-        if not cands:
-            return None
-        if caller_rel:
-            cp = pathlib.PurePosixPath(caller_rel).parent
-            prefs = [cp / f"{mod}.rs", cp / mod / "mod.rs",
-                     cp.parent / f"{mod}.rs", cp.parent / mod / "mod.rs"]
-            for pref in prefs:
-                if pref.as_posix() in cands:
-                    return pref.as_posix()
-        return sorted(cands)[0]
     for caller_rel, target, _ln in calls:
         if "::" not in target:
             continue
         mod, fn = target.split("::", 1)
-        is_marked = target in marked
-        target_rel = marked.get(target)
-        if target_rel is None:
-            target_rel = module_file(mod, caller_rel)
-            if target_rel is None:
-                continue
-        ca, ta = area_of(caller_rel, reg), area_of(target_rel, reg)
-        if ca is None or ta is None:
-            ca = ca or (caller_rel.split("/")[1] if caller_rel.startswith("crates/") else ca)
-            ta = ta or (target_rel.split("/")[1] if target_rel.startswith("crates/") else ta)
-        if ca == ta and target_rel == caller_rel:
+        caller_text = text_by_rel.get(caller_rel, "")
+        matches = [mk for mk in markers if _call_matches_marker(mod, fn, caller_rel, caller_text, mk)]
+        if not matches:
             continue
-        if ca == ta and ca is not None:
+        if len(matches) > 1:
+            disp = f"{_caller_short(caller_rel)} -> {target}"
+            if disp not in ambiguous_calls:
+                ambiguous_calls.append(disp)
+            continue
+        mk = matches[0]
+        target_rel = mk["file"]
+        target_sym = mk["log"]
+        ca, ta = resolved_area(caller_rel), resolved_area(target_rel)
+        if ca is None or ta is None:
+            continue
+        if ca == ta:
             continue
         caller_card, target_card = card_for(caller_rel), card_for(target_rel)
         if caller_card and caller_card not in merged:
             continue
         if target_card and target_card not in merged:
             continue
-        key = (caller_rel, target)
+        key = (caller_rel, target_sym)
         if key in seen:
             continue
         seen.add(key)
-        if is_marked:
-            uncovered.append((caller_rel, target))
-        else:
-            tc = cards.get(target_card) if target_card else None
-            stage = str((tc or {}).get("stage", "0"))
-            if target_card and str(target_card).startswith("P15-") and stage not in ("0", "15", ""):
-                unmarked_new.append((caller_rel, target))
-            else:
-                unmarked_old.append((caller_rel, target))
-    nobody = [sym for sym, refs in callers.items() if not refs]
-    return uncovered, unmarked_new, unmarked_old, nobody, marked
-
+        uncovered.append((caller_rel, target_sym))
+    marked = {}
+    for mk in markers:
+        marked.setdefault(mk["log"], mk["file"])
+    nobody = []
+    for mk in markers:
+        if not _marker_called(mk, texts, calls, text_by_rel):
+            if mk["log"] not in nobody:
+                nobody.append(mk["log"])
+    return uncovered, ambiguous_calls, ambiguous_areas, nobody, marked
 
 def scan_errors(root, reg, cards, merged):
     errors = []
@@ -771,7 +1014,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
                 if data.get("system") != system:
                     errors.append(f"results are for another system: {data.get('system')}")
-    tests = result_tests(data) if data else {}
+    tests = {e.get("name"): matched_result(data, e.get("name"), root)
+             for e in entries if isinstance(e.get("name"), str)} if data else {}
 
     eval_out = eval_lines(root, merged)
     for line in eval_out:
@@ -800,7 +1044,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             if not _body_present(root, name):
                 infos.append(f'"{name}" comes with {e.get("card")}')
                 continue
-        if e.get("card") in merged and not _body_present(root, name) and name not in tests and not python_test_for(root, name):
+        if e.get("card") in merged and not _body_present(root, name) and tests.get(name) is None and not python_test_for(root, name):
             errors.append(f'{e.get("card")} is merged but there is no test named "{name}"')
             continue
         systems = entry_systems(e, cards)
@@ -910,7 +1154,12 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
                 errors.append(f'the crossing in "{name}" replaced {f} with a fake')
         res["_seam"] = log
     # cross & uncalled marked
-    uncovered, unmarked_new, unmarked_old, nobody, marked = compute_cross(root, reg, cards, merged)
+    uncovered, ambiguous_calls, ambiguous_areas, nobody, marked = compute_cross(root, reg, cards, merged)
+    for msg in ambiguous_calls:
+        infos.append(f"ambiguous cross-block call: {msg}")
+    for msg in ambiguous_areas:
+        infos.append(msg)
+    errors.extend(marker_removed_errors(root))
     green_logs = []
     for e, res in green_entries:
         log = res.get("_seam") or _parse_log(_read_seam_log(seam_dir, e.get("name")) or "")
@@ -945,10 +1194,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             errors.append(f"not crossed yet: {disp}")
         else:
             infos.append(f"not crossed yet: {disp}")
-    for caller_rel, target in unmarked_new:
-        errors.append(f"跨块的函数没有记号: {_caller_short(caller_rel)} -> {target}")
-    for caller_rel, target in unmarked_old:
-        infos.append(f"cross-block call without marker: {_caller_short(caller_rel)} -> {target}")
+
     if nobody:
         if last_all:
             for sym in sorted(nobody):
@@ -1114,13 +1360,14 @@ def cmd_mine(a, root):
     if data is None:
         print(f"no results yet: run python3 -I tools/outer.py gate --on {a.on}")
         return 1
-    tests = result_tests(data)
     head_sha = git_head(root)
     if data.get("commit") and head_sha and data.get("commit") != head_sha:
         print(f"these results are for {str(data.get('commit'))[:7]}")
         return 1
     errors, infos = [], []
     tid = a.card
+    tests = {e.get("name"): matched_result(data, e.get("name"), root)
+             for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)} if data else {}
     for e in reg.get("outer", []):
         if not isinstance(e, dict):
             continue
@@ -1139,7 +1386,7 @@ def cmd_mine(a, root):
         py = python_test_for(root, name)
         if py is not None and python_is_browser(py[0]) and a.on != "linux":
             continue
-        if e.get("card") == tid and name not in tests:
+        if e.get("card") == tid and tests.get(name) is None:
             if not _body_present(root, name):
                 if e.get("late") or not any(x in merged for x in by):
                     errors.append(f'"{name}": the body is not written yet')
@@ -1240,7 +1487,6 @@ def cmd_report(a, root):
         merged = {x for x in a.merged.split(",") if x}
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, _ = load_results(rp, root)
-    tests = result_tests(data)
     sha = a.sha or git_head(root)
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     pieces = [p for p in (reg.get("pieces") or []) if isinstance(p, dict)]
@@ -1276,8 +1522,9 @@ def cmd_report(a, root):
         total = len(required)
         if total == 0:
             continue
-        green = [n for n in required if (tests.get(n) or {}).get("status") == "passed"
-                 and not SKIP_LINE_RE.search((tests.get(n) or {}).get("output") or "")]
+        resolved = {n: matched_result(data, n, root) for n in required}
+        green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"
+                 and not SKIP_LINE_RE.search((resolved.get(n) or {}).get("output") or "")]
         missing = [n for n in required if n not in green]
         wait_cards = sorted({b for e in waiting for b in e.get("by") or [] if b not in merged})
         state = "success" if not missing else "pending"

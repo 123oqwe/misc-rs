@@ -1471,9 +1471,9 @@ class OuterOwnerDecisionsChecks(unittest.TestCase):
                                                 "ledger": ["crates/agent-runner/src/foo.rs"]}})
             write_results(root, "target/outer/results-linux.json",
                           results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            # 06:08 定案：没有记号不再红；只认记号，不猜
             r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33,P15-L03,P15-V01")
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("跨块的函数没有记号", r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         old_cards = [c for c in cards if c["id"] not in ("P15-L03", "P15-V01")]
         with tempfile.TemporaryDirectory() as tmp:
             root = outer_repo(tmp, entries, old_cards, merged=["P15-L08", "P15-X33"],
@@ -1487,9 +1487,145 @@ class OuterOwnerDecisionsChecks(unittest.TestCase):
             r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             b = outer_mod()
-            uncovered, unmarked_new, unmarked_old, nobody, marked = b["compute_cross"](
-                root, b["load_registry"](root), b["load_cards"](root), {"P15-L08", "P15-X33"})
-            self.assertTrue(unmarked_old, (uncovered, unmarked_new, unmarked_old))
+            cross = b["compute_cross"](root, b["load_registry"](root), b["load_cards"](root), {"P15-L08", "P15-X33"})
+            self.assertEqual(len(cross), 5)
+
+class OuterOwner0608Checks(unittest.TestCase):
+    def test_0608_markers_only_and_removed_marker_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {
+                "crates/agent-runner/src/db/end.rs": "use crate::budget::close;\nfn x() { budget::close(); }\n",
+                "crates/agent-runner/src/budget/close.rs":
+                    'seam!(CLOSE_SEAM: "budget::close", fn() -> ());\npub fn close() { via!(CLOSE_SEAM); }\n',
+                "crates/agent-runner/src/budget/other.rs": "pub fn other() {}\n",
+            }
+            cards = outer_cards() + [
+                mkcard("P15-R01", stage="1", owns=["crates/agent-runner/src/db/end.rs"]),
+                mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"]),
+            ]
+            root = outer_repo(tmp, [entry("a", by=["P15-R01", "P15-L03"])], cards,
+                              merged=["P15-R01", "P15-L03"], branch="task/P15-L09", files=files)
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-R01,P15-L03")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("not crossed yet", r.stdout + r.stderr)
+            # no marker: same shape without marker must not become red or uncovered
+            files2 = {
+                "crates/agent-runner/src/db/end.rs": "use crate::budget::close;\nfn x() { budget::close(); }\n",
+                "crates/agent-runner/src/budget/close.rs": "pub fn close() {}\n",
+            }
+            root2 = outer_repo(pathlib.Path(tmp) / "2", [entry("a", by=["P15-R01", "P15-L03"])], cards,
+                               merged=["P15-R01", "P15-L03"], branch="task/P15-L09", files=files2)
+            write_results(root2, "target/outer/results-linux.json",
+                          results(root2, [{"name": "a", "status": "passed", "output": ""}]))
+            r2 = run_outer(root2, "gate", "--on", "linux", "--merged", "P15-R01,P15-L03")
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertNotIn("跨块的函数没有记号", r2.stdout + r2.stderr)
+        # main has marker; PR keeps function but removes marker -> red
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {
+                "crates/agent-runner/src/budget/close.rs": 'pub fn close() { mark!("budget::close"); }\n',
+            }
+            cards = outer_cards() + [mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"]),
+                                     mkcard("P15-L09", stage="1")]
+            root = outer_repo(tmp, [], cards, merged=[], files=files)
+            git(root, "checkout", "-b", "task/P15-L09")
+            write(root, "crates/agent-runner/src/budget/close.rs", "pub fn close() {}\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "remove marker")
+            write_results(root, "target/outer/results-linux.json", results(root, []))
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L03")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("记号没了", r.stdout + r.stderr)
+            self.assertIn("budget::close", r.stdout + r.stderr)
+            # function deleted -> not red
+            write(root, "crates/agent-runner/src/budget/close.rs", "pub fn renamed() {}\n")
+            git(root, "add", ".")
+            git(root, "commit", "-m", "delete function")
+            write_results(root, "target/outer/results-linux.json", results(root, []))
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L03")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("记号没了", r.stdout + r.stderr)
+
+    def test_0608_area_fallback_and_ambiguous_area_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            areas = {"verify": ["crates/agent-runner/src/verify/*",
+                                 "crates/agent-runner/src/mixed/a.rs"],
+                     "ledger": ["crates/agent-runner/src/budget/*",
+                                "crates/agent-runner/src/mixed/b.rs"]}
+            files = {
+                "crates/agent-runner/src/budget/close.rs": 'pub fn close() { mark!("budget::close"); }\n',
+                "crates/agent-runner/src/verify/old.rs": "pub fn old() {}\n",
+                "crates/agent-runner/src/verify/moved.rs": "use crate::budget::close;\nfn x() { budget::close(); }\n",
+                "crates/agent-runner/src/mixed/a.rs": "pub fn a() {}\n",
+                "crates/agent-runner/src/mixed/b.rs": "pub fn b() {}\n",
+                "crates/agent-runner/src/mixed/new.rs": "use crate::budget::close;\nfn x() { budget::close(); }\n",
+            }
+            cards = outer_cards() + [
+                mkcard("P15-V01", stage="1", owns=["crates/agent-runner/src/verify/moved.rs"]),
+                mkcard("P15-L03", stage="1", owns=["crates/agent-runner/src/budget/close.rs"]),
+            ]
+            root = outer_repo(tmp, [entry("a", by=["P15-V01", "P15-L03"])], cards,
+                              merged=["P15-V01", "P15-L03"], branch="task/P15-L09", files=files,
+                              reg_kw={"areas": areas})
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "passed", "output": ""}]))
+            b = outer_mod()
+            cross = b["compute_cross"](root, b["load_registry"](root), b["load_cards"](root),
+                                       {"P15-V01", "P15-L03"})
+            self.assertTrue(any(c.endswith("verify/moved.rs") for c, _t in cross[0]), cross[0])
+            self.assertTrue(any("mixed/new.rs" in m for m in cross[2]), cross[2])
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-V01,P15-L03")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("area ambiguous", r.stdout + r.stderr)
+
+    def test_0608_results_match_binary_and_full_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {
+                "crates/agent-runner/tests/books/main.rs": "fn a() {}\n",
+                "crates/agent-runner/src/budget/close.rs": "pub fn close() {}\n",
+            }
+            cards = outer_cards() + [mkcard("P15-L08", stage="1")]
+            root = outer_repo(tmp, [entry("a", by=["P15-L08"])], cards,
+                              merged=["P15-L08"], branch="task/P15-L09", files=files)
+            commit = head(root)
+            def write_res(tests):
+                write_results(root, "target/outer/results-linux.json",
+                              {**results(root, tests), "commit": commit})
+            write_res([{"name": "a", "binary": "agent-runner::books", "status": "failed", "output": "boom"}])
+            r = run_outer(root, "gate", "--on", "linux", "--results",
+                          str(root / "target/outer/results-linux.json"), "--merged", "P15-L08")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            # passing result from another binary must not hide the failing registered binary
+            write_res([
+                {"name": "a", "binary": "agent-runner::books", "status": "failed", "output": "boom"},
+                {"name": "a", "binary": "other::books", "status": "passed", "output": ""},
+            ])
+            r = run_outer(root, "gate", "--on", "linux", "--results",
+                          str(root / "target/outer/results-linux.json"), "--merged", "P15-L08")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("is red again", r.stdout + r.stderr)
+            # only other binary result -> not green
+            write_res([{"name": "a", "binary": "other::books", "status": "passed", "output": ""}])
+            r = run_outer(root, "gate", "--on", "linux", "--results",
+                          str(root / "target/outer/results-linux.json"), "--merged", "P15-L08")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn('no test named "a"', r.stdout + r.stderr)
+            # registered binary passes
+            write_res([{"name": "a", "binary": "agent-runner::books", "status": "passed", "output": ""}])
+            r = run_outer(root, "gate", "--on", "linux", "--results",
+                          str(root / "target/outer/results-linux.json"), "--merged", "P15-L08")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_0608_real_registry_and_source_zero_marker_errors(self):
+        b = outer_mod()
+        self.assertEqual(b["marker_removed_errors"](REPO), [])
+        reg = b["load_registry"](REPO)
+        cards = b["load_cards"](REPO)
+        cross = b["compute_cross"](REPO, reg, cards, set(cards))
+        self.assertTrue(len(cross) == 5)
+
 
 if __name__ == "__main__":
     unittest.main()
