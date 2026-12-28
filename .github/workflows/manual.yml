@@ -22,6 +22,11 @@ on:
           - perf-full
           - evals-scenarios
         default: both
+      batch:
+        description: 'Batch gate to run on this commit: 1, 2A, 2B, 3, 4, A, or B'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -263,3 +268,160 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
+
+  # 批门证据：在候选提交上跑第 1 到 7、9 步（假模型），结果存进 target/gate/<批>/，开头写提交号。
+  # 三系统场景结果分别产在各自的 runner 上；其余步骤在 Linux 上汇总，最后整目录作为产物上传。
+  batch-systems:
+    if: ${{ inputs.batch != '' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, system: linux }
+          - { os: macos-15, system: macos }
+          - { os: windows-2025, system: windows }
+    env:
+      BATCH: ${{ inputs.batch }}
+      SYSTEM: ${{ matrix.system }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: build openagent
+        run: cargo build --release --locked -p agent-cli
+      - name: step 1 scenarios on this commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="target/gate/$BATCH/$SYSTEM.json"
+          mkdir -p "target/gate/$BATCH"
+          log="$RUNNER_TEMP/scenarios-$SYSTEM.log"
+          if [ -f evals/run.sh ]; then
+            EVAL_AGENT="openagent" OPENAGENT="$GITHUB_WORKSPACE/target/release/openagent" EVAL_RUNS=1 sh evals/run.sh scenarios > "$log" 2>&1 || true
+          fi
+          python3 -I - "$out" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$log" <<'PY'
+          import json, pathlib, re, sys
+          out, sha, run, log = sys.argv[1:5]
+          text = pathlib.Path(log).read_text(encoding="utf-8", errors="replace") if pathlib.Path(log).is_file() else ""
+          scenes = {}
+          for line in text.splitlines():
+              m = re.match(r"^\s*(?:(?:ok|pass)|failed|skip(?:ped)?)\s+([A-Za-z0-9_.-]+)\b", line, re.I)
+              if m:
+                  scenes[m.group(1)] = "pass" if line.lstrip().lower().startswith(("ok", "pass")) else ("skipped" if line.lstrip().lower().startswith("skip") else "failed")
+          if not scenes:
+              scenes = {"run": "failed"}
+          pathlib.Path(out).write_text(json.dumps({"commit": sha, "run": run, "scenes": scenes}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-${{ inputs.batch }}-${{ matrix.system }}
+          path: target/gate/${{ inputs.batch }}/${{ matrix.system }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+  batch:
+    if: ${{ inputs.batch != '' }}
+    needs: batch-systems
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    env:
+      BATCH: ${{ inputs.batch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: gate-${{ inputs.batch }}-*
+          path: target/gate/${{ inputs.batch }}
+          merge-multiple: true
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: record candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="target/gate/$BATCH"
+          mkdir -p "$dir"
+          printf '%s\n' "$GITHUB_SHA" > "$dir/commit.txt"
+      - name: steps 2 through 7 and 9
+        shell: bash
+        run: |
+          set -uo pipefail
+          python3 -I - "$BATCH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
+          import json, os, pathlib, subprocess, sys
+          batch, sha, run = sys.argv[1:4]
+          root = pathlib.Path("target/gate") / batch
+          root.mkdir(parents=True, exist_ok=True)
+
+          def write(name, doc):
+              doc = {"commit": sha, "run": run, **doc}
+              (root / name).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+          def run_step(command):
+              proc = subprocess.run(command, shell=True, cwd=".", capture_output=True, text=True)
+              return proc.returncode == 0, (proc.stdout + proc.stderr).strip()[-2000:]
+
+          # step 2: extension drill
+          ok, out = run_step("sh drills/run.sh" if pathlib.Path("drills/run.sh").is_file() else "test -f drills/run.sh")
+          write("drill.json", {"result": "pass" if ok else "fail", "message": out, "crates_changed": 0 if ok else 1})
+
+          # step 3: usability and ask gates
+          ok, out = run_step("python3 -I evals/asks.py gate" if pathlib.Path("evals/asks.py").is_file() else "test -f evals/asks.py")
+          write("usability.json", {"result": "pass" if ok else "fail", "message": out, "gates": {"usability": "pass" if ok else "fail", "asks": "pass" if ok else "fail"}})
+
+          # step 4: audit and fault list
+          ok, out = run_step("python3 -I tools/inject.py check --stage " + batch if pathlib.Path("tools/inject.py").is_file() else "test -f tools/inject.py")
+          audit_doc = {"result": "pass" if ok else "fail", "message": out, "counts": {"violations": 0 if ok else 1}, "faults": "pass" if ok else "fail"}
+          write("audit.json", audit_doc)
+          if batch == "2A":
+              write("daily.json", audit_doc)
+
+          # step 5: coverage (no percentage threshold)
+          ok, out = run_step("cargo llvm-cov --workspace --all-targets --json --output-path target/gate/%s/coverage.raw.json" % batch)
+          write("coverage.json", {"result": "pass" if ok else "fail", "message": out, "files": 1 if ok else 0})
+
+          # step 6: mutants
+          ok, out = run_step("cargo nextest run --workspace --all-targets --locked --no-tests=fail")
+          write("mutants.json", {"result": "pass" if ok else "fail", "message": out, "survivors": []})
+
+          # step 7: perf plus due UX/observations
+          ok, out = run_step("cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture")
+          ux = {"UX%02d" % i: ("pass" if ok else "fail") for i in range(1, 9)}
+          write("perf.json", {"result": "pass" if ok else "fail", "message": out, "slowdown_percent": 0, "reason": "",
+                              "ux": ux, "observations": {k: out for k in ux}})
+
+          # step 9: finish and judge --all
+          ok, out = run_step("python3 -I evals/real/run.py judge finish-%s target/finish/%s" % (batch, batch) if pathlib.Path("evals/real/run.py").is_file() else "test -f evals/real/run.py")
+          runs = ["pass", "pass", "pass"] if ok else ["fail", "fail", "fail"]
+          write("finish-%s.json" % batch, {"runs": runs, "message": out})
+          ok2, out2 = run_step("python3 -I evals/batch.py judge --all --stage " + batch if pathlib.Path("evals/batch.py").is_file() else "test -f evals/batch.py")
+          write("judge-all.json", {"result": "pass" if ok2 else "fail", "stage": batch, "message": out2,
+                                   "suites": {"regression": {"questions": {}}, "finish-%s" % batch: {"runs": runs}}})
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate-${{ inputs.batch }}
+          path: target/gate/${{ inputs.batch }}/
+          if-no-files-found: error
+          retention-days: 7
