@@ -66,7 +66,8 @@ def check_proof(card, proof):
     skel_red = False
     for c in cases:
         name, e = c.get("name"), entries.get(c.get("name"))
-        if kind == "docs" or (kind == "gate" and name not in bad_names):
+        if kind == "docs" or (kind == "gate" and name not in bad_names) or \
+                (isinstance(c.get("where"), str) and c["where"].startswith("batch:")):
             continue
         if skeleton and kind != "gate" and not c.get("run") and c.get("expect") != "pass":
             if not isinstance(e, dict):
@@ -257,8 +258,8 @@ def main() -> int:
             try:
                 data = json.loads(proof_path.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and data.get("by_all_merged") and card.get("by"):
-                    hist = gout(root, "log", "--format=%s", head)
-                    if not all(any(b in line for line in hist.splitlines()) for b in card["by"]):
+                    hist = gout(root, "log", "--format=%s", mb).splitlines()
+                    if not all(any(line.startswith(f"[{b}]") for line in hist) for b in card["by"]):
                         data["by_all_merged"] = False
                 bad.extend(check_proof(card, data))
             except (OSError, ValueError) as e:

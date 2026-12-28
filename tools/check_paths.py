@@ -133,7 +133,6 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         miss = _subseq(bl, al)
         if miss is not None:
             issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
-        old_set = {x.strip() for x in bl}
         sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
         added = set()
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -145,15 +144,17 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if m:
                 cur_def = m.group(1)
             s = l.strip()
-            if n not in added or s in old_set:
+            if n not in added:
                 continue
-            if re.search(r"(?:unittest\.skip|pytest\.mark\.skip|self\.skipTest\b)", s):
+            if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                 issues.append(f"line {n + 1}: skip added: {s}")
-            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\s+False\s*:", s)):
+            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\s+(?:False|0)\s*:", s)):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif re.match(r"^(?:exit\s+0\b|#\s*assert)", s):
+            elif re.match(r"^(?:exit\s+0\b|#\s*assert)", s) or ("\"\"\"" in s and "assert" in s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
+    bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
+    bl, al = bclean, aclean
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
     ranges_old, ranges_new, strict_blocks = [], [], []
     tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}
@@ -229,8 +230,17 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
             wraps_old = is_mod and any(FN_RE.match(l) and FN_RE.match(l).group(1) in tested_names
                                        for l in al[k + 1:k + 300])
-            if ("ignore" in s and "cfg_attr" in s) or s.startswith("#![") or nxt in old_fn_names or \
-                    (is_mod and (item in {l.strip() for l in bl} or wraps_old)):
+            already = False
+            if nxt in old_fn_names:
+                for ln in range(len(bl)):
+                    mm = FN_RE.match(bl[ln])
+                    if mm and mm.group(1) == nxt:
+                        pre = [bl[q].strip() for q in range(max(0, ln - 4), ln)]
+                        already = s in pre
+                        break
+            if not already and (("ignore" in s and "cfg_attr" in s) or s.startswith("#![)") or
+                                s.startswith("#![") or nxt in old_fn_names or
+                                (is_mod and (item in {l.strip() for l in bl} or wraps_old))):
                 issues.append(f"line {n + 1}: test condition added: {s}")
         if re.search(r"\bif\s+false\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
@@ -273,20 +283,32 @@ def _iso(s):
     except (TypeError, ValueError, AttributeError):
         return 0.0
 def _gh(repo, pr, suffix):
-    p = subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr}/{suffix}", "--paginate"],
-                       capture_output=True, text=True)
-    if p.returncode == 0:
+    try:
+        p = subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr}/{suffix}", "--paginate"],
+                           capture_output=True, text=True)
+    except OSError:
+        p = None
+    if p is not None and p.returncode == 0:
         try:
             return json.loads(p.stdout)
         except ValueError:
             pass
     try:
         import urllib.request
-        url = f"https://api.github.com/repos/{repo}/issues/{pr}/{suffix}?per_page=100"
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "openagent-check"}
         tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
-            return json.loads(r.read().decode("utf-8"))
+        out, page = [], 1
+        while page <= 10:
+            url = f"https://api.github.com/repos/{repo}/issues/{pr}/{suffix}?per_page=100&page={page}"
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+                chunk = json.loads(r.read().decode("utf-8"))
+            if not isinstance(chunk, list) or not chunk:
+                break
+            out.extend(chunk)
+            if len(chunk) < 100:
+                break
+            page += 1
+        return out
     except Exception:
         return None
 def check_labels(root, head):
