@@ -4457,6 +4457,7 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
             root = info["root"]
+            (root / "README.md").write_text("Not checked with real models: one_real\n", encoding="utf-8")
             (root / "docs/tasks").mkdir(parents=True, exist_ok=True)
             (root / "docs/tasks/_p15-scenes.json").write_text(json.dumps({"scenes": [
                 {"id": "R1", "batch": "1", "cases": ["P15-X99/one_real"]}]}), encoding="utf-8")
@@ -4676,6 +4677,7 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
             root, d = info["root"], info["stage_dir"]
+            (root / "README.md").write_text("Not checked with real models: R1\n", encoding="utf-8")
             (root / "docs/tasks/_p15-scenes.json").write_text(json.dumps({"scenes": [
                 {"id": "R1", "batch": "1", "cases": [
                     "P15-X99/bad_outputs_fail_before_real_ones",
@@ -4824,6 +4826,99 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertIn("unknown version 0.9.0: no batch gate mapping", out)
             release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
             self.assertIn("P1-X49", release)
+
+
+    def test_skipped_no_line_is_not_pass(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        status = g["_parse_test_log"]("        PASS [   0.1s] tests/all::test_j01\n")
+        self.assertEqual(status.get("test_j01"), "pass")
+        status = g["_parse_test_log"](
+            "        PASS [   0.1s] tests/all::test_j01\nskipped: no external model\n")
+        self.assertEqual(status.get("test_j01"), "skipped")
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            raw = info["stage_dir"] / "step1-linux.raw.log"
+            text = raw.read_text(encoding="utf-8")
+            text = text.replace("        PASS [   0.100s] test_j01",
+                                "        PASS [   0.100s] test_j01\nskipped: no external model")
+            raw.write_text(text, encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+
+    def test_real_model_disclosure_requires_readme(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            root = info["root"]
+            (root / "docs/tasks").mkdir(parents=True, exist_ok=True)
+            (root / "docs/tasks/_p15-scenes.json").write_text(json.dumps({"scenes": [
+                {"id": "R1", "batch": "1", "cases": ["P15-X99/one_real"]}]}), encoding="utf-8")
+            (root / "docs/tasks/p15-1-cross.json").write_text(json.dumps({"tasks": [
+                {"id": "P15-X99", "stage": "1", "cases": [
+                    {"name": "one_real", "given": "〔真模型，外面是假的〕"}]}]}), encoding="utf-8")
+            (root / "README.md").write_text("Not checked with real models: one_real\n", encoding="utf-8")
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](root, info["stage_dir"], "1", info["sha"])
+            self.assertEqual(docs["linux.json"][0]["result"], "pass")
+            (root / "README.md").write_text("nothing disclosed\n", encoding="utf-8")
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](root, info["stage_dir"], "1", info["sha"])
+            self.assertEqual(docs["linux.json"][0]["result"], "fail")
+            self.assertTrue(any("not disclosed in README" in str(e) for _s, e in errs), errs)
+
+    def test_final_release_needs_b_and_a_excludes_b_only_scenes(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        self.assertEqual(g["STAGES_ORDER"][-2:], ["A", "B"])
+        self.assertLess(g["STAGE_RANK"]["A"], g["STAGE_RANK"]["5"])
+        self.assertLess(g["STAGE_RANK"]["5"], g["STAGE_RANK"]["B"])
+        due_a = g["_due_scenes"](str(TOOLS.parent), "A")
+        self.assertNotIn("PT21", due_a["linux"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "docs/gates").mkdir(parents=True)
+            errs = g["release_errors"](root, "v1.0.0", "0" * 40, repo="owner/repo")
+            self.assertTrue(any("no docs/gates/B.md" in e for e in errs), errs)
+            errs = g["release_errors"](root, "v1.0.0-rc.1", "0" * 40, repo="owner/repo")
+            self.assertTrue(any("no docs/gates/A.md" in e for e in errs), errs)
+
+    def test_perf_metric_keys_slowdown_and_missing_baseline(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            root = info["root"]
+            perf = ("PERF driver.turn history_turns=200 avg_turn_ms=10.0\n"
+                    "PERF driver.turn history_turns=1900 avg_turn_ms=100.0\n"
+                    "UX01 pass\nUX02 pass\nUX03 pass\nUX05 pass\nUX07 pass\n")
+            for n in (1, 2, 3):
+                (info["stage_dir"] / f"step7-perf-{n}.raw.log").write_text(perf, encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](root, info["stage_dir"], "1", info["sha"])
+            metrics = docs["perf.json"][0]["metrics"]
+            self.assertIn("driver.turn[history_turns=200].avg_turn_ms", metrics)
+            self.assertIn("driver.turn[history_turns=1900].avg_turn_ms", metrics)
+            self.assertAlmostEqual(metrics["driver.turn[history_turns=200].avg_turn_ms"], 10.0)
+            self.assertAlmostEqual(metrics["driver.turn[history_turns=1900].avg_turn_ms"], 100.0)
+            (root / "docs/perf").mkdir(parents=True, exist_ok=True)
+            (root / "docs/perf/lines.toml").write_text(
+                "[batch_1]\n"
+                "\"driver.turn[history_turns=200].avg_turn_ms\" = 10.0\n"
+                "\"driver.turn[history_turns=1900].avg_turn_ms\" = 10.0\n", encoding="utf-8")
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](root, info["stage_dir"], "2A", info["sha"])
+            perf_doc = docs["perf.json"][0]
+            self.assertEqual(perf_doc["result"], "pass", perf_doc)
+            self.assertGreaterEqual(perf_doc["slowdown_percent"], 800)
+            (info["stage_dir"] / "step7-perf-1.raw.log").write_text(
+                "PERF driver.turn history_turns=200 avg_turn_ms=10.0\n"
+                "UX01 pass\nUX02 pass\nUX03 pass\nUX05 pass\nUX07 pass\n", encoding="utf-8")
+            (info["stage_dir"] / "step7-perf-2.raw.log").write_text(
+                "PERF driver.turn history_turns=200 avg_turn_ms=10.0\n"
+                "UX01 pass\nUX02 pass\nUX03 pass\nUX05 pass\nUX07 pass\n", encoding="utf-8")
+            (info["stage_dir"] / "step7-perf-3.raw.log").write_text(
+                "PERF driver.turn history_turns=200 avg_turn_ms=10.0\n"
+                "UX01 pass\nUX02 pass\nUX03 pass\nUX05 pass\nUX07 pass\n", encoding="utf-8")
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](root, info["stage_dir"], "2A", info["sha"])
+            perf_doc = docs["perf.json"][0]
+            self.assertEqual(perf_doc["result"], "fail")
+            self.assertIn("missing metric from baseline:", perf_doc["message"])
 
 
 class X45FixForwardChecks(unittest.TestCase):
