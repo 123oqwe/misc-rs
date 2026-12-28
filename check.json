@@ -1,7 +1,7 @@
 {
   "card": "P1-X47",
   "base": "a70731788325a2ec3b599abea4029266c94af6ed",
-  "head": "d138ea7b964ffb8836519bcea63f52165deb5950",
+  "head": "cde3620e42b04fc90a9176d9b03abb500b4ed28d",
   "patches": [
     {
       "id": "break-01",
