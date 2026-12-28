@@ -381,7 +381,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 **怎么做**：`env/seatbelt.rs` 只拼文字和参数，三个系统上都能测。
 
 - E-25 命令变成：`/usr/bin/sandbox-exec -D R0=<路径> … -p <规则文字> -- <原程序> <原参数…>`。程序路径写死。目录一律用 `-D` 传，规则里只写 `(param "R0")`，路径里有引号也改不了规则的意思。
-- E-26 规则文字按这个顺序，后面的压过前面的（T2 实测，macos-15，2026-12-28，等 owner 定：`/bin/ps` 是 setuid；带下面 `(with no-sandbox)` 能跑但 `ps -Eww -ax` 看到别的会话 `MARK=ONE`；去掉后 `/bin/ps` 报 `Operation not permitted`，`ps -o pid= -p $$` 失败；六份探测规则都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境，见第 17 节 T2 表）：
+- E-26 规则文字按这个顺序，后面的压过前面的（T2 实测：照这一行，隔离里看得到别的会话的环境变量，怎么办等 owner 定）：
 
 ```scheme
 (version 1)
@@ -414,7 +414,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 ```
 
-- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。T2 用这份名单（含 Codex 八项：`bsd.dirhelper`、`opendirectoryd.membership`、`trustd.agent`、`SecurityServer`、`networkd`、`ocspd`、`SystemConfiguration.DNSConfiguration`、`SystemConfiguration.configd`）跑第 1 节离线命令全部通过，没有新增必须补的服务；TLS/DNS 联网命令未跑。
+- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。T2 用这份名单（含 Codex 八项：`bsd.dirhelper`、`opendirectoryd.membership`、`trustd.agent`、`SecurityServer`、`networkd`、`ocspd`、`SystemConfiguration.DNSConfiguration`、`SystemConfiguration.configd`）跑第 1 节离线命令及 `curl https://github.com` 全部通过，没有新增必须补的服务。
 - E-28 网络：
   - 通：不加规则。
   - 名单、断：`(deny network-outbound)`、`(allow network-outbound (remote ip "localhost:*"))`，再把这些端口关掉：系统代理（`scutil --proxy` 里开着的）和 `HTTP(S)_PROXY`、`ALL_PROXY` 里写的本机端口、`gateway.json` 里我们自己的端口。名单模式另外放代理的端口。`network-bind`、`network-inbound` 不限。本机 socket 放开，除了第 ③、⑤ 步藏掉的和 `/private/var/run/mDNSResponder`（域名查询也能带数据出去）：放开那一句后面，把 ③、⑤ 关的每一处再关一遍，再照 ⑤ 最后那样放回。理由：后面的压过前面的，只在前面关过，`docker.sock` 会被这一句放回来；自己的临时目录不放回，里面的 socket 连不上，Python 的多进程就起不来。
@@ -1043,14 +1043,15 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | 写工作区文件 | 0 | 0 |
   | 写 `/tmp` | 0 | 0 |
   | `git init/clone/commit/remote/fetch` | 0 | 0 |
-  | `cargo build --offline`（E-11 缓存 + `[workspace]`） | 0 | 0 |
-  | `npm install --offline`（E-11 缓存） | 0 | 0 |
+  | `cargo build --offline`（带依赖 `itoa`，先直接预取缓存，E-11 精确缓存路径 + `[workspace]`） | 0 | 0 |
+  | `npm install --offline`（带依赖 `left-pad`，先直接预取缓存，E-11 精确缓存路径） | 0 | 0 |
+  | `curl https://github.com`（TLS/DNS） | 0 | 0 |
   | `python3 -m venv` + venv python | 0 | 0 |
-  | 本机 `http.server` + `curl 127.0.0.1` | 0 | 0 |
+  | 本机 `http.server`（端口 0）+ `curl 127.0.0.1` | 0 | 0 |
   | `python3 -m unittest` | 0 | 0 |
   | `echo x > <假家>/a` | 0（文件出现） | 拒绝（文件不出现） |
 
-  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 3.31 ms，套上 13.54 ms，差 10.22 ms（≤ 50 ms）。
+  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 3.01 ms，套上 12.52 ms，差 9.51 ms（≤ 50 ms）。
 
   `ps` 与 `sysctl(KERN_PROCARGS2)`（`python3` 起带 `MARK=ONE` 的进程，不用系统自带 sleep）：
 
@@ -1078,18 +1079,19 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   |---|---|
   | 不套 `systemd-run` 分配 400 MiB | rc 0（成功） |
   | `--scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0` | 400 MiB 被 OOM 杀 rc 137；`oom_kill=1`；`memmax=67108864`；`systemd-run` 与帮手同 pid |
-  | 按进程组强杀 | 先确认两个 `sleep 600` 在跑；`ps` 取 `bwrap`/`sleep 600` 的 pgid， `kill -KILL -- -<pgid>`（排除自身组）；2 秒内 `sleep 600` 剩 0、`oa-trial-*` units 0 |
-  | 去掉 `Delegate=yes` | `still_running_15s=0 rc=143 oom_kill=1 bytes=36`（`SCOPE_HELPER signal=TERM oom_kill=1`；只记录，不作红绿判据） |
+  | 按进程组强杀 | 先确认两个 `sleep 600` 在跑；`kill -KILL -- -<pgid>` 杀 `systemd-run` 最外组，不碰 systemd；2 秒内 `sleep 600` 剩 0、`oa-trial-*` units 0 |
+  | 去掉 `Delegate=yes` | `still_running_15s=0 rc=137 oom_kill=1 bytes=175`（`SCOPE_HELPER rc=137 memmax=67108864 oom_kill=1`；只记录，不作红绿判据） |
 
   locked（`userns=locked`）：装 E-110 配置前 `bwrap` rc 1 `bwrap: setting up uid map: Permission denied`；装 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
-- **T4**（`ubuntu-24.04`，同上）：只测 `__box-exec -- /bin/echo hi`（`__box-put`/`__reap` 不在本试验内），程序放普通目录和 `/tmp`。实测表：
+- **T4**（同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。不通过：换个地方放、换种挂法；再不行，单独出一个小程序，`BoxConfig.helper` 指它。
+  - T4 实测（`ubuntu-24.04`）：只测了 `__box-exec -- /bin/echo hi`（`__box-put`、`__reap` 不在本试验内）。
 
-  | 位置 | 带 `--ro-bind <程序> <程序>` | 去掉该参数 |
-  |---|---|---|
-  | `target/trial/bin/openagent` | rc 0，`hi` | — |
-  | `/tmp/oa-helper/openagent` | rc 0，`hi` | rc 1，`No such file or directory` |
+    | 位置 | 带 `--ro-bind <程序> <程序>` | 去掉该参数 |
+    |---|---|---|
+    | `target/trial/bin/openagent` | rc 0，`hi` | — |
+    | `/tmp/oa-helper/openagent` | rc 0，`hi` | rc 1，`No such file or directory` |
 
-  结论：不用单独小程序，`BoxConfig.helper` 照现方案。
+    结论：不用单独小程序，`BoxConfig.helper` 照现方案。
 - **退路也要过这八条**：`run.sh` 换成退路的写法再跑，全绿才合。补的路径、选的退路写进 E-11、E-26、E-27、E-32、E-33、E-190，结论写在这一节（后面的卡看不到 PR）。令牌改走转发口、平衡档不挡抽象 socket、CI 的机器上限不住、单独出一个小程序，都要动别的卡：停下告诉 owner，先改卡再开 P15-G01。“照实说限不住”（E-192）只留给用户自己的机器。
 - **T9**（第 3 批，P15-E25）：装 gVisor 跑第 7 节。不通过：到租的那台 Linux 上装，两条真跑的改成 `on: hand`；还不行，停下告诉 owner。
 
