@@ -169,7 +169,7 @@
      "then": "只有第一份过；后三份退出码 1，依次写 `twice: too few: 40 of 100`、`sample packs: no result for the eight steps`、`sample packs ran on another build`。凭证组另判，同包全套凭证附卷、变异与 UX07 完整才过；缺项、错包、漏报均红"},
     {"name": "audit_zero_and_thirty_daily_things", "kind": "ok", "where": "gate:4",
      "given": "核账十二条，好用门 30 件，该问门 24 件，都在候选提交上跑",
-     "when": "`batch` 那一遍把场景、断电两处的核账加成 `target/gate/A/audit.json`，每晚的照 P15-X06 看那几次运行；`python3 -I evals/asks.py gate --stage A` 写成 `daily.json`",
+     "when": "`batch` 那一遍把场景、断电两处的核账加成 `target/gate/A/audit.json`，每晚的和 `needs_review` 照 P15-X06 看；`python3 -I evals/asks.py gate --stage A` 写成 `daily.json`",
      "then": "十二条全是 0，核账脚本自己报错的写 `audit failed to run`、不算 0；24 件每件正好问一次（Windows 上第 2 件不跑，是 23 件）；30 件全做完，一共问的不超过 3 次（没有隔离的系统 4 次，《04》第 8 节）"},
     {"name": "seventy_two_hours_stays_flat", "kind": "ok", "where": "gate:7",
      "given": "台架交上来的 72 小时记录：两台机器，装的是候选包",
