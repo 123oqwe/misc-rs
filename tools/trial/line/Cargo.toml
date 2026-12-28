@@ -1,0 +1,12 @@
+[package]
+name = "trial-line"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+reedline = { version = "0.53.0", default-features = false }
+crossterm = "0.29"
+portable-pty = "0.9"
+
+[workspace]
