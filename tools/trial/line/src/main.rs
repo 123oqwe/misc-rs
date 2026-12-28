@@ -76,7 +76,7 @@ impl KeyFilter {
         Some(c)
     }
 }
-fn key_filter_checks() -> (bool, bool) { use crossterm::event::{KeyEvent, KeyModifiers}; fn ev(t: u64, kind: KeyEventKind, c: char, ctrl: bool) -> (u64, Event) { let m = if ctrl { KeyModifiers::CONTROL } else { KeyModifiers::empty() }; (t, Event::Key(KeyEvent::new_with_kind(KeyCode::Char(c), m, kind))) } use KeyEventKind::*; let cases: Vec<(&str, Vec<(u64, Event)>, String)> = vec![ ("按一下", vec![ev(0, Press, 'a', false), ev(80, Release, 'a', false)], "a".into()), ("两个键叠着", vec![ev(0, Press, 'a', false), ev(60, Press, 'b', false), ev(90, Release, 'a', false), ev(140, Release, 'b', false)], "ab".into()), ("三个键叠着", vec![ev(0, Press, 't', false), ev(50, Press, 'h', false), ev(90, Press, 'e', false), ev(100, Release, 't', false), ev(120, Release, 'h', false), ev(150, Release, 'e', false)], "the".into()), ("先松上档键：!", vec![ev(0, Press, '!', false), ev(90, Release, '1', false)], "!".into()), ("先松上档键：?", vec![ev(0, Press, '?', false), ev(90, Release, '/', false)], "?".into()), ("A 松成 a", vec![ev(0, Press, 'A', false), ev(90, Release, 'a', false)], "A".into()), ("按住连发", vec![ev(0, Press, 'a', false), ev(500, Press, 'a', false), ev(530, Press, 'a', false), ev(560, Release, 'a', false)], "aaa".into()), ("按住 a 再按上档键连发 A，然后粘 é", vec![ev(0, Press, 'a', false), ev(500, Press, 'A', false), ev(530, Release, 'A', false), ev(1600, Release, 'é', false)], "aAé".into()), ("切窗口丢了松开，过 2 秒粘 é", vec![ev(0, Press, 'a', false), ev(2000, Release, 'é', false)], "aé".into()), ("粘贴 aéb", vec![ev(0, Press, 'a', false), ev(0, Release, 'a', false), ev(1, Release, 'é', false), ev(1, Press, 'b', false), ev(1, Release, 'b', false)], "aéb".into()), ("粘贴 e + 重音 + 合成表情", vec![ev(0, Press, 'e', false), ev(0, Release, 'e', false), ev(0, Release, '\u{301}', false), ev(1, Press, '👩', false), ev(1, Release, '👩', false), ev(1, Release, '\u{200d}', false), ev(1, Press, '💻', false), ev(1, Release, '💻', false)], "e\u{301}👩\u{200d}💻".into()), ("按 Ctrl+V 以后立刻粘 é", vec![ev(0, Press, 'v', true), ev(5, Release, 'é', false), ev(90, Release, 'v', false)], "é".into()), ("粘 éé", vec![ev(0, Release, 'é', false), ev(1, Release, 'é', false)], "éé".into()), ]; let run = |events: &[(u64, Event)], bad: bool| -> String { let base = Instant::now(); let mut keys = Keys::new(true, false); keys.bad_release = bad; let mut out = String::new(); for (t, e) in events { match keys.on(e.clone(), base + Duration::from_millis(*t), false) { Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), _ => {} } } out }; let ok = cases.iter().all(|(_, evs, want)| run(evs, false) == *want); let bad_caught = cases.iter().filter(|(n, evs, want)| (*n == "先松上档键：!" || *n == "先松上档键：?") && run(evs, true) != *want).count() == 2; (ok, bad_caught) }
+fn key_filter_checks() -> (bool, bool) { use crossterm::event::{KeyEvent, KeyModifiers}; use KeyEventKind::*; let parse = |s: &str| -> Vec<(u64, Event)> { s.split(';').filter(|x| !x.is_empty()).map(|tok| { let mut p = tok.splitn(3, ':'); let t: u64 = p.next().unwrap().parse().unwrap(); let k = p.next().unwrap(); let cs = p.next().unwrap(); let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) }; (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" { KeyModifiers::CONTROL } else { KeyModifiers::empty() }, kind))) }).collect() }; let run = |events: &[(u64, Event)], bad: bool| -> String { let base = Instant::now(); let mut keys = Keys::new(true, false); keys.bad_release = bad; let mut out = String::new(); for (i, (t, e)) in events.iter().enumerate() { let mut near: std::collections::VecDeque<Event> = events[i + 1..].iter().take_while(|(lt, _)| *lt <= *t + 15).map(|(_, le)| le.clone()).collect(); let pf = matches!(e, Event::Key(k) if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release) && press_follows(&mut near, Duration::ZERO); match keys.on(e.clone(), base + Duration::from_millis(*t), pf) { Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, _ => {} } } out }; let mut ok = true; let mut bad_caught = true; let mut count = 0; for line in include_str!("../keys.txt").lines() { let mut f = line.splitn(3, '\t'); let name = f.next().unwrap(); let evs = parse(f.next().unwrap()); let want = f.next().unwrap().replace("\\n", "\n"); count += 1; let got = run(&evs, false); if got != want { println!("KEYCASE {name} got={got:?} want={want:?}"); ok = false; } if (name == "先松上档键：!" || name == "先松上档键：?") && run(&evs, true) == want { bad_caught = false; } } if count != 16 { println!("KEYCASE count={count}"); ok = false; } (ok, bad_caught) }
 fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
     (gap_ms < 50 && burst >= 3) || next_press_15ms
 }
@@ -131,6 +131,10 @@ impl Keys {
             KeyCode::Char(c) => {
                 let accepted = if kind == 1 { self.pressed.release(c, now, self.bad_release) } else { self.pressed.press(c, now, false) };
                 if let Some(ch) = accepted {
+                    if self.windows && !self.bad_paste && kind == 1 {
+                        if let Some(prev) = self.last { let g = now.duration_since(prev); if g < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; } } else { self.burst = 1; }
+                        self.last = Some(now);
+                    }
                     if self.windows && !self.bad_paste && kind != 1 && self.burst >= 3 { self.pasting = true; }
                     Act::Insert(ch)
                 } else { Act::Ignore }
@@ -208,14 +212,7 @@ fn prev_grapheme(s: &str, cur: usize) -> usize {
 fn next_grapheme(s: &str, cur: usize) -> usize {
     s.grapheme_indices(true).find(|(i, _)| *i > cur).map(|(i, _)| i).unwrap_or(s.len())
 }
-fn display_width(s: &str) -> usize {
-    let mut w = 0usize;
-    for (i, seg) in s.split('\t').enumerate() {
-        if i > 0 { w += 8 - (w % 8); }
-        w += UnicodeWidthStr::width(seg);
-    }
-    w
-}
+fn display_width(s: &str) -> usize { let mut w = 0usize; for (i, seg) in s.split('\t').enumerate() { if i > 0 { w += 8 - (w % 8); } w += UnicodeWidthStr::width(seg); } w }
 fn render(buf: &str, cur: usize) {
     let mut o = std::io::stdout();
     write!(o, "\x1b[2J\x1b[H").ok();
@@ -233,7 +230,7 @@ fn render(buf: &str, cur: usize) {
 fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration) -> bool {
     let end = Instant::now() + within;
     loop {
-        if pending.iter().any(|e| matches!(e, Event::Key(k) if k.kind != KeyEventKind::Release)) { return true; }
+        if pending.iter().any(|e| matches!(e, Event::Key(k) if k.kind != KeyEventKind::Release || matches!(k.code, KeyCode::Char(_)))) { return true; }
         let left = end.saturating_duration_since(Instant::now());
         if !event::poll(left).unwrap_or(false) { return false; }
         match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }
