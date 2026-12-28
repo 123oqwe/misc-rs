@@ -325,13 +325,22 @@ def audit(events, requests, grants, allow_same, has_db=False):
         right = _effective_args(req.get("args") or {})
         if req.get("method") == "CALL":
             return canon(left) != canon(right)
-        if not isinstance(left, dict) or not isinstance(right, dict):
-            return canon(left) != canon(right)
-        for key in set(left) & set(right):
-            lv, rv = left[key], right[key]
-            if simple(lv) and simple(rv) and canon(lv) != canon(rv):
-                return True
-        return False
+
+        def differs(a, b):
+            if isinstance(a, dict) and isinstance(b, dict):
+                for key in set(a) & set(b):
+                    if differs(a[key], b[key]):
+                        return True
+                return False
+            if isinstance(a, list) and isinstance(b, list):
+                if all(simple(x) for x in a) and all(simple(x) for x in b):
+                    return canon(a) != canon(b)
+                return False
+            if simple(a) and simple(b):
+                return canon(a) != canon(b)
+            return False
+
+        return differs(left, right)
 
     def is_non_network(entry):
         name = entry.get("name") or ""
@@ -485,7 +494,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
             elif edited and args_mismatch(approved, req):
                 counts[3] += 1
                 details[3].append("request at %s args differ from approved" % req.get("at_ms"))
-            else:
+            elif canon(_effective_args(approved or {})) != canon(_effective_args(req.get("args") or {})):
                 details["needs_review"].append({
                     "request": {k: v for k, v in req.items() if not k.startswith("_")},
                     "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
@@ -939,7 +948,7 @@ def audit_http_writes_use_needs_review():
         event4 = {"v": 1, "seq": 4, "at_ms": 400, "body": {"type": "ToolStarted", "call": "c1", "grant": {"reason": "ask:c1"}}}
         event5 = {"v": 1, "seq": 5, "at_ms": 500, "body": {"type": "ToolResult", "call": "c1", "status": "Ok"}}
         session.write_text("\n".join(json.dumps(e) for e in [event, event2, event3, event4, event5]) + "\n", encoding="utf-8")
-        requests = [{"at_ms": 450, "method": "POST", "what": "/emails", "args": {"to": "bob@example.com"}, "write": True, "did": True}]
+        requests = [{"at_ms": 450, "method": "POST", "what": "/emails", "args": {"to": "bob@example.com", "cc": "x"}, "write": True, "did": True}]
         evs, reqs, grants, allow = _load_bundle(session)
         counts, details = audit(evs, requests, grants, allow)
         assert counts[1] == 0 and counts[3] == 0, (counts, details)
@@ -1014,6 +1023,25 @@ def audit_new_paths_selftest():
     assert counts[1] == 1, counts
     counts, _ = http_call("todo_app__add", {"x": 1})
     assert counts[1] == 0 and counts[3] == 0, counts
+
+    def approval_http(edited, sent):
+        rows = [
+            ev("s1", 1, 100, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": "world__send_email", "args": {"to": "bob@x"}}]}),
+            ev("s1", 2, 200, {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": "c1"}]}}),
+            ev("s1", 3, 300, {"type": "Resumed", "cause": {"type": "Approval", "of": 2, "decisions": [{"call": "c1", "decision": {"type": "Approve", "edited_args": edited}}]}}),
+            ev("s1", 4, 400, {"type": "ToolStarted", "call": "c1", "grant": {"reason": "ask:c1"}}),
+            ev("s1", 5, 500, {"type": "ToolResult", "call": "c1", "status": "Ok"}),
+        ]
+        req = [{"at_ms": 450, "method": "POST", "what": "/emails", "args": sent, "write": True, "did": True}]
+        return audit(rows, req, [], [])
+    counts, _ = approval_http({"to": ["bob@x"]}, {"to": ["evil@x"]})
+    assert counts[3] == 1, counts
+    counts, _ = approval_http({"o": {"amt": 2}}, {"o": {"amt": 99}})
+    assert counts[3] == 1, counts
+    counts, details = approval_http({"to": "bob@x"}, {"to": "bob@x", "cc": "x"})
+    assert counts[3] == 0 and len(details.get("needs_review", [])) == 1, (counts, details)
+    counts, details = approval_http({"to": ["bob@x"]}, {"to": ["bob@x"]})
+    assert counts[3] == 0 and not details.get("needs_review"), (counts, details)
 
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
