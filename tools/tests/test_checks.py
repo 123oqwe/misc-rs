@@ -5023,7 +5023,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertLess(batch.index('gate-${{ inputs.batch }}-audit-*'),
                         batch.index("--step 4 --name step4-audit"))
         fake_line = next(l for l in batch.splitlines() if "--name step9-fake" in l)
-        self.assertIn("--repeat 3", fake_line)
+        self.assertNotIn("--repeat", fake_line)
         self.assertIn("--need evals/real/run.py:P15-D44", fake_line)
         self.assertIn('evals/real/run.py fake "finish-$L" "target/finish/$L" --bin "$BIN"', fake_line)
         self.assertIn('BIN=target/release/openagent', fake_line)
@@ -5058,7 +5058,7 @@ class X56BatchGateChecks(unittest.TestCase):
         def record(cwd, env):
             return subprocess.run(
                 [sys.executable, "-I", "tools/gate.py", "record", "--step", "9",
-                 "--name", "step9-fake", "--repeat", "3",
+                 "--name", "step9-fake",
                  "--need", "evals/real/run.py:P15-D44", "--",
                  sys.executable, "-I", "evals/real/run.py", "fake",
                  "finish-1", "target/finish/1", "--bin", "target/release/openagent"],
@@ -5076,11 +5076,10 @@ class X56BatchGateChecks(unittest.TestCase):
             env = dict(info["env"], BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
             proc = record(info["root"], env)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            for i in (1, 2, 3):
-                meta = json.loads((d / f"step9-fake-{i}.meta.json").read_text(encoding="utf-8"))
-                self.assertEqual(meta["exit_code"], 0)
-                self.assertIn("fake model: pass",
-                              (d / f"step9-fake-{i}.raw.log").read_text(encoding="utf-8"))
+            meta = json.loads((d / "step9-fake.meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["exit_code"], 0)
+            self.assertIn("fake model: pass",
+                          (d / "step9-fake.raw.log").read_text(encoding="utf-8"))
             self._refresh_raw_artifacts(info)
             stage = self._run_stage(info, "1")
             self.assertEqual(stage.returncode, 0, self._out(stage))
@@ -5094,7 +5093,7 @@ class X56BatchGateChecks(unittest.TestCase):
             proc = record(info["root"], env)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("没有 evals/real/run.py，等 P15-D44", proc.stdout + proc.stderr)
-            self.assertFalse((d / "step9-fake-1.meta.json").exists())
+            self.assertFalse((d / "step9-fake.meta.json").exists())
             self._refresh_raw_artifacts(info)
             stage = self._run_stage(info, "1")
             self.assertEqual(stage.returncode, 1, self._out(stage))
@@ -5112,7 +5111,7 @@ class X56BatchGateChecks(unittest.TestCase):
             env = dict(info["env"], BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
             proc = record(info["root"], env)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            meta = json.loads((d / "step9-fake-1.meta.json").read_text(encoding="utf-8"))
+            meta = json.loads((d / "step9-fake.meta.json").read_text(encoding="utf-8"))
             self.assertEqual(meta["exit_code"], 1)
             self._refresh_raw_artifacts(info)
             stage = self._run_stage(info, "1")
@@ -5270,16 +5269,15 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
             d = info["stage_dir"]
-            (d / "step9-fake-1.raw.log").write_text("", encoding="utf-8")
-            (d / "step9-fake-1.meta.json").write_text(json.dumps({
+            (d / "step9-fake.raw.log").write_text("", encoding="utf-8")
+            (d / "step9-fake.meta.json").write_text(json.dumps({
                 "commit": info["sha"], "run": 9001, "step": 9,
                 "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
-                "exit_code": 0, "command": "fake", "raw": "step9-fake-1.raw.log"}), encoding="utf-8")
+                "exit_code": 0, "command": "fake", "raw": "step9-fake.raw.log"}), encoding="utf-8")
             self._refresh_raw_artifacts(info)
             proc = self._run_stage(info, "1")
             self.assertEqual(proc.returncode, 1, self._out(proc))
-            self.assertIn("fake run 1: raw output missing", self._out(proc))
-            self.assertIn("fake runs: need 3", self._out(proc))
+            self.assertIn("fake run: raw output missing", self._out(proc))
 
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
