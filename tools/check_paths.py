@@ -219,7 +219,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             continue
         if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
             issues.append(f"line {n + 1}: added #[ignore]")
-        elif s.startswith(("#![cfg(", "#[cfg_attr(", "#[cfg(", "#[should_panic")):
+        elif s.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(", "#[cfg(", "#[should_panic")):
             k = n
             while k < min(len(al), n + 8) and (not al[k].strip() or al[k].strip().startswith("#")):
                 k += 1
@@ -227,7 +227,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fm = FN_RE.match(al[k]) if k < len(al) else None
             nxt = fm.group(1) if fm else None
             is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
-            if s.startswith("#![") or nxt in old_fn_names or (is_mod and item in {l.strip() for l in bl}):
+            wraps_old = is_mod and any(FN_RE.match(l) and FN_RE.match(l).group(1) in tested_names
+                                       for l in al[k + 1:k + 300])
+            if ("ignore" in s and "cfg_attr" in s) or s.startswith("#![") or nxt in old_fn_names or \
+                    (is_mod and (item in {l.strip() for l in bl} or wraps_old)):
                 issues.append(f"line {n + 1}: test condition added: {s}")
         if re.search(r"\bif\s+false\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
@@ -235,7 +238,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if "/*" in s:
+        if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):
@@ -366,25 +369,34 @@ def main() -> int:
             base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
             head_files = set(gout(root, "ls-tree", "-r", "--name-only", a.head).splitlines())
             errors = []
-            _, valid, _ = check_labels(root, a.head)
+            lstate = {"done": False, "valid": set()}
+            def nlabel():
+                if not lstate["done"]:
+                    e, v, s = check_labels(root, a.head)
+                    errors.extend(e)
+                    lstate.update(done=True, valid=v)
+                return lstate["valid"]
             for p in changed:
                 in_base = p in base_files
                 before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
                 after_b = gbytes(root, "show", f"{a.head}:{p}") if p in head_files else b""
+                changed_nc = before_b != after_b
                 if DATA_RE.match(p):
-                    if in_base and before_b != after_b and "golden-ok" not in valid:
+                    if in_base and changed_nc and "golden-ok" not in nlabel():
                         errors.append(f"samples on main never change: {p}")
                     elif not in_base:
                         errors.append(f"new samples go to tests/data/: {p}")
-                elif ROOT_DATA_RE.match(p) and in_base and before_b != after_b and "golden-ok" not in valid:
+                elif ROOT_DATA_RE.match(p) and in_base and changed_nc and "golden-ok" not in nlabel():
                     errors.append(f"samples on main never change: {p}")
-                if MIG_RE.match(p) and in_base and before_b != after_b:
+                if MIG_RE.match(p) and in_base and changed_nc:
                     errors.append(f"migrations on main never change: {p}")
-                if TEST_RE.match(p) and in_base and "test-change-ok" not in valid:
-                    for issue in growth_issues(before_b.decode("utf-8", "replace"),
-                                               after_b.decode("utf-8", "replace"), (), False,
-                                               p.endswith((".py", ".sh"))):
-                        errors.append(f"{p}: {issue}")
+                if TEST_RE.match(p) and in_base:
+                    issues = growth_issues(before_b.decode("utf-8", "replace"),
+                                           after_b.decode("utf-8", "replace"), (), False,
+                                           p.endswith((".py", ".sh")))
+                    if issues and "test-change-ok" not in nlabel():
+                        for issue in issues:
+                            errors.append(f"{p}: {issue}")
                 if in_base and before_b != after_b and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
                     bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
                     oldset = {l.strip() for l in bt.splitlines()}
@@ -430,10 +442,19 @@ def main() -> int:
         changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
         base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
         head_files = set(gout(root, "ls-tree", "-r", "--name-only", head).splitlines())
-        errors, valid, seen = check_labels(root, head)
+        errors, valid, seen = [], set(), set()
+        label_done = [False]
+        def ensure_labels():
+            if not label_done[0]:
+                e, v, s = check_labels(root, head)
+                errors.extend(e)
+                valid.update(v)
+                seen.update(s)
+                label_done[0] = True
         card_files = [p for p in changed if p.startswith("docs/tasks/") and p.endswith(".json")]
         bad, fix_paths = [], None
         if card_files:
+            ensure_labels()
             if "fix-main" in valid:
                 base_cards, head_cards = cards_at(root, mb), cards_at(root, head)
                 new_ids = sorted(set(head_cards) - set(base_cards))
@@ -483,31 +504,46 @@ def main() -> int:
             in_base = p in base_files
             before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
             after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
-            allowed = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
-                (in_base and (DATA_RE.match(p) or ROOT_DATA_RE.match(p)) and "golden-ok" in valid) or \
+            card_ok = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
                 (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head))
+            changed_now = before_b != after_b
+            placeholder = in_base and (before_b or b"").strip() == b"" and card_ok
+            data_path = bool(DATA_RE.match(p) or ROOT_DATA_RE.match(p))
+            keys = bool(ROOT_DATA_RE.match(p) and re.match(r"^tests/data/keys/.*\.toml$", p))
+            added_only = in_base and changed_now and keys and pure_addition(
+                (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace"))
+            allowed = card_ok
+            if not allowed and in_base and data_path and changed_now and not placeholder and not added_only:
+                ensure_labels()
+                if "golden-ok" in valid:
+                    allowed = True
             if not allowed:
                 bad.append(p)
-            changed_now = before_b != after_b
-            placeholder = in_base and (before_b or b"").strip() == b"" and allowed
             if DATA_RE.match(p):
-                if in_base and changed_now and "golden-ok" not in valid and not placeholder:
-                    errors.append(f"samples on main never change: {p}")
+                if in_base and changed_now and not placeholder:
+                    ensure_labels()
+                    if "golden-ok" not in valid:
+                        errors.append(f"samples on main never change: {p}")
                 elif not in_base:
                     errors.append(f"new samples go to tests/data/: {p}")
-            elif ROOT_DATA_RE.match(p) and in_base and changed_now and "golden-ok" not in valid and not placeholder:
-                keys = re.match(r"^tests/data/keys/.*\.toml$", p) is not None
-                added_only = keys and pure_addition(before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace"))
-                if not added_only:
+            elif ROOT_DATA_RE.match(p) and in_base and changed_now and not placeholder and not added_only:
+                ensure_labels()
+                if "golden-ok" not in valid:
                     errors.append(f"samples on main never change: {p}")
+            elif ROOT_DATA_RE.match(p) and in_base and changed_now and not placeholder and added_only:
+                allowed = True
             if MIG_RE.match(p) and in_base and changed_now:
                 errors.append(f"migrations on main never change: {p}")
-            if TEST_RE.match(p) and in_base and "test-change-ok" not in valid:
+            if TEST_RE.match(p) and in_base:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
-                for issue in growth_issues(bt, at, replaces_for(card, p),
-                                           p == "crates/agent-std/tests/provider_live.rs",
-                                           p.endswith((".py", ".sh"))):
-                    errors.append(f"{p}: {issue}")
+                issues = growth_issues(bt, at, replaces_for(card, p),
+                                       p == "crates/agent-std/tests/provider_live.rs",
+                                       p.endswith((".py", ".sh")))
+                if issues:
+                    ensure_labels()
+                    if "test-change-ok" not in valid:
+                        for issue in issues:
+                            errors.append(f"{p}: {issue}")
             elif TEST_RE.match(p) and not in_base and p in head_files:
                 at = (after_b or b"").decode("utf-8", "replace")
                 for issue in growth_issues("", at, (), p == "crates/agent-std/tests/provider_live.rs",
