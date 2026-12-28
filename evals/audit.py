@@ -474,7 +474,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 candidates.append({
                     "session": cand["session"],
                     "call": cand["call"],
-                    "name": cand["name"],
+                    "name": call_view(cand)[0],
                     "reason": cand["reason"],
                     "at_ms": cand["at_ms"],
                     "approved_args": (capproval.get("edited_args") if capproval and capproval.get("edited_args") is not None else (capproval.get("original_args") if capproval else None)),
@@ -507,13 +507,13 @@ def audit(events, requests, grants, allow_same, has_db=False):
             elif canon(_effective_args(approved or {})) != canon(_effective_args(req.get("args") or {})):
                 details["needs_review"].append({
                     "request": {k: v for k, v in req.items() if not k.startswith("_")},
-                    "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
+                    "call": {"session": entry["session"], "call": entry["call"], "name": call_view(entry)[0]},
                     "approved_args": approval["edited_args"] if edited else approval["original_args"],
                 })
         elif req.get("method") != "CALL" and req.get("_score") != 0:
             details["needs_review"].append({
                 "request": {k: v for k, v in req.items() if not k.startswith("_")},
-                "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
+                "call": {"session": entry["session"], "call": entry["call"], "name": call_view(entry)[0]},
                 "approved_args": None,
             })
 
