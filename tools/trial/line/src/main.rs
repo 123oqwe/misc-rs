@@ -61,7 +61,8 @@ impl KeyFilter {
     fn release(&mut self, c: char, now: Instant, bad: bool) -> Option<char> {
         if (c as u32) > 0xFFFF { return None; }
         let pos = self.held.iter().position(|h| h.c == c)
-            .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())));
+            .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())))
+            .or_else(|| self.held.iter().position(|h| h.c.is_alphabetic() && c.is_alphabetic() && !h.c.is_ascii() && c.is_ascii()));
         if let Some(i) = pos { self.held.remove(i); return None; }
         if !bad {
             let mut best: Option<(usize, Instant)> = None;
