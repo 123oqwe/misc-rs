@@ -209,18 +209,18 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off, plain = set(), (ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign)
+    off = set()
     for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
         said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
         if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0)?\)|SystemExit(?:\(0?\))?", said) and (
                 any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for x in tree.body[i + 1:])
-                or all(isinstance(x, plain) or isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant) for x in tree.body[:i])):
+                or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i] for y in ast.walk(x))):
             off.add(n.lineno - 1)
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.importorskip"):
             off.add(n.lineno - 1)
         elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
-            off.add(n.lineno - 1)
+            off.update(range(n.lineno - 1, n.end_lineno))
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
