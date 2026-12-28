@@ -682,6 +682,7 @@ def _collect_markers_from_texts(texts, seams=None):
         parent = pp.parent.name
         parts = rel.split("/")
         crate = parts[1] if rel.startswith("crates/") and len(parts) > 1 else ""
+        crate_short = crate.split("-")[-1] if crate else ""
         moddirs = set()
         if "src" in parts:
             i = parts.index("src")
@@ -692,6 +693,8 @@ def _collect_markers_from_texts(texts, seams=None):
         moddirs.add(parent)
         moddirs.discard("")
         moddirs.discard("src")
+        if crate_short:
+            moddirs.add(crate_short)
         modname = parent if stem == "mod" else stem
         def rec(log, fn, pos, qualify=False, asyn=False):
             if not fn and "::" in log:
@@ -702,7 +705,11 @@ def _collect_markers_from_texts(texts, seams=None):
         for m in re.finditer(r'\bmark!\s*\(\s*"([^"]+)"', code):
             rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
         for m in re.finditer(r'\bhit!\s*\(\s*"([^"]+)"', code):
-            rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
+            raw = m.group(1)
+            if "::" not in raw and crate_short:
+                rec(f"{crate_short}::{raw}", enclosing(m.start()), m.start(), qualify=False)
+            else:
+                rec(raw, enclosing(m.start()), m.start(), qualify=True)
         for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
             ident = m.group(1)
             rec(seams.get(ident, ident), enclosing(m.start()), m.start())
