@@ -5038,6 +5038,8 @@ class CatalogBootstrapTests(unittest.TestCase):
             dst = copy_repo(tmp)
             files = sorted((dst / "docs/tasks").glob("p15-*.json"))
             files[0].rename(files[0].with_name("_" + files[0].name))
+            dup = files[1]
+            (dup.parent / ("_" + dup.name)).write_text(dup.read_text(encoding="utf-8"), encoding="utf-8")
             r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                 "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
