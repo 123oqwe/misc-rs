@@ -1447,8 +1447,8 @@ def _sections_ok(text, root=None, stage=None, candidate=None):
         if m:
             headings.append((i, len(m.group(1)), m.group(2).strip()))
     wanted = [
-        ("总体通读", r"^总体通读$", False),
-        ("状态机", r"^(?:状态机、事务、权限通读|状态机/事务/权限通读(?:（Fable 5\.2）)?)$", True),
+        ("总体通读", r"^总体通读(?:（Opus 5\.6）)?$", False),
+        ("状态机", r"^(?:状态机、事务、权限通读|状态机/事务/权限通读)(?:（Fable 5\.2）)?$", True),
         ("管得太死的", r"^校验[“\"']管得太死的[”\"']?(?:（不过度限制）的通读)?$", False),
         ("证据与未运行项", r"^证据与未运行项$", False),
     ]
@@ -1824,7 +1824,7 @@ def _validate_judge(doc, stage, candidate, label, root=None):
                 errors.append(f"judge: {suite}: no result")
         if required:
             for name in present:
-                if name not in required:
+                if name not in required and name != "regression":
                     errors.append(f"judge: {name}: unknown suite")
         reg = present.get("regression")
         if reg is None:
@@ -1833,9 +1833,10 @@ def _validate_judge(doc, stage, candidate, label, root=None):
             errors.append(f"judge: regression: not run")
         else:
             m = re.match(r"^(\d+)\s*/\s*(\d+)", reg)
+            expected = counts.get("regression", 32)
             if not m:
                 errors.append(f"judge: regression: no result")
-            elif int(m.group(2)) <= 0 or int(m.group(1)) < int(m.group(2)) - 3:
+            elif int(m.group(2)) < expected * 3 or int(m.group(1)) > 3:
                 errors.append(f"judge: regression {m.group(1)}/{m.group(2)} below line")
         return errors
     jc = _commit_of(doc)
@@ -2915,6 +2916,7 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             if meta.get("exit_code") != 0 or not fin_run_pass(raw_text or ""):
                 fake_ok = False
                 fake_msgs.append(f"finish-{stage}: runs did not all pass")
+                errors.append((9, f"finish-{stage}: runs did not all pass"))
                 errors.append((9, f"finish-{stage}: runs did not all pass"))
         if len(fake_metas) != 3:
             fake_ok = False
