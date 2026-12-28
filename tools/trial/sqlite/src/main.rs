@@ -88,8 +88,10 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             .current_dir(&dir).output().map_err(|e| format!("spawn cargo: {e}"))?;
         println!("sqlx metadata status={}", o.status);
         println!("META:{}", String::from_utf8_lossy(&o.stdout));
-        println!("STDERR:{}", String::from_utf8_lossy(&o.stderr));
-        Ok(o.status.success() || o.status.code() == Some(101))
+        let stderr = String::from_utf8_lossy(&o.stderr);
+        println!("STDERR:{stderr}");
+        let conflict = o.status.code() == Some(101) && stderr.contains(r#"links = "sqlite3""#);
+        Ok(o.status.success() || conflict)
     }
 
     pub fn run() -> bool {
