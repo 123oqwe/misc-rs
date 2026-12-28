@@ -184,6 +184,7 @@ def _cfg_eval(expr, osname):
             v = (take() or '""').strip('"')
             if t == "target_os": return v == tos
             if t == "target_family": return v == ("windows" if win else "unix")
+            if t == "target_arch": return v == ("aarch64" if osname == "macos" else "x86_64")
             return None
         return None
     try:
@@ -198,7 +199,10 @@ def _on(conds):  # 这几条 cfg 合起来，哪几个系统会编
 def _never_built(lines):  # os_*.rs：哪个系统都不编的测试；一个测试都没有的文件看文件头
     where = _module_paths(lines)
     return [l.strip() for l, (_, conds, test) in zip(lines, where) if test and not _on(conds)] or \
-        ([] if any(t for _, _, t in where) or not where or _on(where[-1][1]) else ["#![cfg"])
+        ([] if any(t for _, _, t in where) or not where else
+         (lambda cs: ["#![cfg"] if cs and not _on(cs) else [])(
+             re.findall(r"(?m)^\s*#!\[cfg\((.*?)\)\]", "\n".join(
+                 l for l, w in zip(lines, where) if not w[0]), re.S)))
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
@@ -518,12 +522,16 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             place = (mods_old[n][0], name)
             for o in _on(mods_old[n][1]) or [""]:
                 if place in now[o]:
-                    twice = name[0] != "=" and now[o][place][None] > max(1, was[o][place][None])  # 同名函数两份都编，编译不过
+                    scope_name = place[0]
+                    twice = (name[0] != "=" and "const _:" not in scope_name and "!" not in scope_name
+                             and now[o][place][None] > max(1, was[o][place][None]))  # 同名函数两份都编，编译不过
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
-                else:  # 搬走了：看头一个新冒出来的同名的
+                else:  # 搬走了：看头一个新冒出来的同名的；没有就看现存同名的
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o]]
-                    if fresh and not fresh[0][k]:
+                    if not fresh:
+                        fresh = [v for p, v in now[o].items() if p[1] == name]
+                    if fresh and not any(v[k] for v in fresh):
                         return True
             return False
         for start, line in enumerate(bl):
@@ -915,8 +923,13 @@ def main() -> int:
                         {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
                     names = "docs/proposals/p15/how-checked.json"  # 施工单点名的登记表：只许添自己那一行
                     if names in changed and names in base_files:
-                        old, new = (json.loads(gout(root, "show", f"{at}:{names}")) for at in (mb, head))
-                        if {i: v for i, v in new.items() if i != new_ids[0]} == old:
+                        try:
+                            old, new = (json.loads(gout(root, "show", f"{at}:{names}")) for at in (mb, head))
+                            if not isinstance(old, dict) or not isinstance(new, dict):
+                                raise ValueError("not object")
+                        except (RuntimeError, ValueError):
+                            old = new = None
+                        if old is not None and {i: v for i, v in new.items() if i != new_ids[0]} == old:
                             fix_paths.add(names)
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
