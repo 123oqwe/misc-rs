@@ -1161,6 +1161,7 @@ repo/
 │       │         args.rs  print.rs  interactive.rs  exit.rs   # args::parse、Exit::code 交付时就是真的   [P0-4→9]
 │       │         doctor_config.rs    # doctor 在 Phase 1 加的检查；骨架里返回空清单   [P0-4→9]
 │       │         os_signals.rs       # 信号（C1、X26）                            [P0-4→9]
+│       │         os_box.rs           # 隔离用的三个隐藏子命令（X26）               [P15-E01]
 │       └── tests/
 │           ├── deploy_smoke.rs     # 跑编出来的程序：--version、--help、doctor、一个不认识的参数、sessions 不 panic；只断言每个 phase 都成立的事   [P0-4]
 │           ├── args.rs [P1-C01]  exit_codes.rs [P1-C02]  print.rs [P1-C03]  os_signals.rs [P1-C04]
