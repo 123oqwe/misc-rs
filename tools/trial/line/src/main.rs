@@ -137,6 +137,30 @@ fn child(mode: &str, out: &str, marker: &str) {
         }
         let _ = crossterm::terminal::disable_raw_mode();
         let _ = std::fs::write(out, cps.join(" "));
+    } else if mode == "diag_crossterm_all" {
+        use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+        use std::collections::HashSet;
+        let _ = crossterm::terminal::enable_raw_mode();
+        let mut text = String::new();
+        let mut pending: HashSet<char> = HashSet::new();
+        loop {
+            match event::read() {
+                Ok(Event::Key(k)) => match k.code {
+                    KeyCode::Char(c) => match k.kind {
+                        KeyEventKind::Press => { text.push(c); pending.insert(c); }
+                        KeyEventKind::Repeat => { text.push(c); }
+                        KeyEventKind::Release => { if !pending.remove(&c) { text.push(c); } }
+                    },
+                    KeyCode::Enter if k.kind == KeyEventKind::Press => break,
+                    _ => {}
+                },
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = crossterm::terminal::disable_raw_mode();
+        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
+        let _ = std::fs::write(out, cps.join(" "));
     } else if mode == "diag_insert" {
         let mut rl = reedline::Reedline::create();
         if cfg!(windows) { rl = rl.with_paste_burst(Arc::new(PasteBurst::default())); }
@@ -284,7 +308,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             LAST_COL.store(col as i32, Ordering::Relaxed);
             send(b"\r");
         }
-        "diag_raw" | "diag_crossterm" | "diag_insert" => {
+        "diag_raw" | "diag_crossterm" | "diag_crossterm_all" | "diag_insert" => {
             if mode != "diag_insert" {
                 send("e\u{301}👩\u{200d}💻".as_bytes());
                 std::thread::sleep(Duration::from_millis(120));
@@ -347,6 +371,10 @@ fn main() {
     for dm in ["diag_raw", "diag_crossterm", "diag_insert"] {
         let r = run_case(dm);
         println!("{dm} codepoints={:?}", r.unwrap_or_else(|e| format!("ERR {e}")));
+    }
+    if cfg!(windows) {
+        let r = run_case("diag_crossterm_all");
+        println!("diag_crossterm_all codepoints={:?}", r.unwrap_or_else(|e| format!("ERR {e}")));
     }
     report("line_builds_on_five_targets", read_ok);
     let mut expected = Vec::new();
