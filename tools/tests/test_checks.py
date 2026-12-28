@@ -2122,10 +2122,14 @@ def real_cards():
     cards = {}
     for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
         for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+            if t.get("kind") == "fix":
+                continue
             cards[t["id"]] = t
     b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
     if b0.is_file():
         for t in json.loads(b0.read_text(encoding="utf-8"))["tasks"]:
+            if t.get("kind") == "fix":
+                continue
             cards[t["id"]] = t
     return cards
 
@@ -3666,7 +3670,7 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("P15-A01", r.stdout.splitlines())
 
     def test_whole_graph_merges_to_the_end(self):
-        cards = {i: c for i, c in real_cards().items() if c.get("kind") != "fix"}
+        cards = real_cards()
         self.assertEqual(len(cards), 597)
         mod = plan_module()
         p15_deps = mod.get("p15_deps")
@@ -4150,7 +4154,7 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("P15-D40", r.stdout); self.assertIn("P15-X24", r.stdout)
 
     def test_stopped_cards_never_ready(self):
-        cards = {i: c for i, c in real_cards().items() if c.get("kind") != "fix"}
+        cards = real_cards()
         self.assertEqual(len(cards), 597)
         mod = plan_module()
         P = mod["Plan"](TOOLS.parent)
