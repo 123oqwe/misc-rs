@@ -13,6 +13,7 @@ check 分支的根目录放一份 check.json:
     python3 -I tools/break.py verify --manifest FILE --outcomes FILE --head SHA
 """
 import argparse
+import collections
 import hashlib
 import json
 import os
@@ -123,13 +124,16 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
         if not any(isinstance(p, dict) and guard in (p.get("cases") or []) for p in patches):
             errors.append(f"首绿保护用例没有补丁: {guard}")
     want_challenges = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
-    want_by_catches = {c.get("catches"): c for c in want_challenges}
+    want_counts = collections.Counter(c.get("catches") for c in want_challenges)
+    want_by_catches = {}
+    for c in want_challenges:
+        want_by_catches.setdefault(c.get("catches"), []).append(c)
     got_challenges = manifest.get("challenges")
     if not isinstance(got_challenges, list) or len(got_challenges) != len(want_challenges):
         errors.append("PR 挑战没有交齐或多出")
     else:
         seen_ch = set()
-        seen_catches = set()
+        seen_catches = collections.Counter()
         seen_scripts = []
         seen_challenge_patches = []
         for i, ch in enumerate(got_challenges):
@@ -150,10 +154,10 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 errors.append(f"挑战 {cid}: catches 与登记表对不上")
                 want = {}
             else:
-                if catches in seen_catches:
+                seen_catches[catches] += 1
+                if seen_catches[catches] > want_counts[catches]:
                     errors.append(f"挑战 {cid}: catches 重复")
-                seen_catches.add(catches)
-                want = want_by_catches[catches]
+                want = want_by_catches[catches][min(seen_catches[catches], want_counts[catches]) - 1]
             kind = want.get("kind")
             if kind == "mutation":
                 if ch.get("passed") is not True:
@@ -180,9 +184,11 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             errors.append(f"挑战 script 重复使用: {dup}")
         for dup in sorted({p for p in seen_challenge_patches if seen_challenge_patches.count(p) > 1}):
             errors.append(f"挑战补丁重复使用: {dup}")
-        missing = sorted({c.get("catches") for c in want_challenges} - seen_catches)
-        for item in missing:
-            errors.append(f"挑战缺登记表里的条目: {item}")
+        for item in sorted(want_counts):
+            if seen_catches[item] < want_counts[item]:
+                errors.append(f"挑战缺登记表里的条目: {item}")
+            elif seen_catches[item] > want_counts[item]:
+                errors.append(f"挑战多出登记表里的条目: {item}")
     return errors
 
 
@@ -680,10 +686,18 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             for p in manifest["patches"]:
                 replay(p["id"], p.get("patch"), p.get("cases") or [], p.get("assertion") or "")
             pr_wants = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
-            want_by_catches = {w.get("catches"): w for w in pr_wants if isinstance(w, dict)}
+            want_by_catches = {}
+            for w in pr_wants:
+                if isinstance(w, dict):
+                    want_by_catches.setdefault(w.get("catches"), []).append(w)
+            seen_want = collections.Counter()
             for ch in manifest.get("challenges", []):
-                cid = ch.get("id")
-                want = want_by_catches.get(ch.get("catches"), {}) if isinstance(ch, dict) else {}
+                cid = ch.get("id") if isinstance(ch, dict) else None
+                catches = ch.get("catches") if isinstance(ch, dict) else None
+                idx = seen_want[catches]
+                seen_want[catches] += 1
+                wants = want_by_catches.get(catches, [])
+                want = wants[idx] if idx < len(wants) else {}
                 if cid in expected and expected[cid].get("mode") == "challenge":
                     kind = want.get("kind") if isinstance(want, dict) else ""
                     if kind == "mutation":
