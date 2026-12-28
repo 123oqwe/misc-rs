@@ -802,7 +802,7 @@ class X45ReviewFixChecks(unittest.TestCase):
             write(root, "chk/p1.patch", p1)
             write(root, "chk/p2.patch", p2)
             write(root, "chk/rej.patch", rej)
-            write(root, "chk/ch1.sh", "exit 0\n")
+            write(root, "chk/ch1.sh", "echo ok\n")
             git_repo(str(root), "checkout", "-b", "check/P1-X77")
             git_repo(str(root), "add", ".")
             git_repo(str(root), "commit", "-m", "check")
@@ -885,6 +885,93 @@ class X45ReviewFixChecks(unittest.TestCase):
         self.assertIn("first message", parsed["alpha_case"])
         self.assertIn("second message", parsed["beta_case"])
         self.assertNotIn("second message", parsed["alpha_case"])
+
+    def _tiny_break_repo(self, tmp, trusted, challenges, extra=None):
+        root = pathlib.Path(tmp) / "r"
+        root.mkdir()
+        git_repo(str(root), "init", "-b", "main")
+        write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+            "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+            "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+        write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {"P1-X77": trusted}}))
+        write(root, "product.py", 'VALUE = "ok"\n')
+        write(root, "product2.py", 'OK = True\n')
+        write(root, "tools/tests/test_check.py", (
+            "import pathlib, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_x(self):\n"
+            "        self.assertIn('VALUE = \"ok\"', pathlib.Path('product.py').read_text(), 'product must say ok')\n"
+            "        self.assertIn('OK = True', pathlib.Path('product2.py').read_text(), 'product2 must say ok')\n"
+            "unittest.main()\n"))
+        git_repo(str(root), "add", ".")
+        git_repo(str(root), "commit", "-m", "base")
+        base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        write(root, "feature.txt", "new\n")
+        git_repo(str(root), "add", "feature.txt")
+        git_repo(str(root), "commit", "-m", "head")
+        head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+              "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+        p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+              "-OK = True\n+OK = False\n")
+        rej = p1.replace("bad", "worse")
+        check_json = {
+            "card": "P1-X77", "base": base, "head": head,
+            "patches": [
+                {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                 "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                 "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                 "assertion": "product must say ok", "patch": "chk/rej.patch"},
+            ],
+            "challenges": challenges,
+        }
+        write(root, "check.json", json.dumps(check_json))
+        write(root, "chk/p1.patch", p1)
+        write(root, "chk/p2.patch", p2)
+        write(root, "chk/rej.patch", rej)
+        for name, text in (extra or {}).items():
+            write(root, name, text)
+        git_repo(str(root), "checkout", "-b", "check/P1-X77")
+        git_repo(str(root), "add", ".")
+        git_repo(str(root), "commit", "-m", "check")
+        check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        return str(root), base, head, check
+
+    def test_pair_challenge_must_use_script_not_patch(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            cp = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"pair\"\n")
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "pair", "when": "pr", "catches": "x"}],
+                [{"id": "ch1", "when": "pr", "cases": ["x"], "patch": "chk/ch1.patch",
+                  "assertion": "product must say ok", "passed": True, "exit": 0}],
+                {"chk/ch1.patch": cp})
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
+            self.assertTrue(errors)
+
+    def test_script_challenge_output_stored_and_empty_is_red(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
+                [{"id": "ch1", "when": "pr", "cases": ["x"], "script": "chk/ch.sh"}],
+                {"chk/ch.sh": "exit 0\n"})
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
+            self.assertTrue(errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
+                [{"id": "ch1", "when": "pr", "cases": ["x"], "script": "chk/ch.sh"}],
+                {"chk/ch.sh": "echo script-output-ok\n"})
+            out = pathlib.Path(tmp) / "o.json"
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(out))
+            self.assertEqual(errors, [])
+            data = json.loads(out.read_text(encoding="utf-8"))
+            hit = next(r for r in data["results"] if r["id"] == "ch1")
+            self.assertIn("script-output-ok", (hit.get("message") or "") + (hit.get("output") or ""))
 
 
 def old_deps_digest(plan_mod, root):
