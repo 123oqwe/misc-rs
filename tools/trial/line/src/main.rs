@@ -190,6 +190,9 @@ fn main() {
     }
     let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("line editor trial target={target}");
+    let lock = include_str!("../../Cargo.lock");
+    let pkgs = lock.lines().filter(|l| l.starts_with("name = ")).count();
+    println!("line packages={pkgs} serde_json_preserve_order=false indexmap={}", lock.contains("name = \"indexmap\""));
     let mut fails = 0usize;
     let mut report = |name: &str, ok: bool| { if !ok { fails += 1; } println!("RESULT {} {}", name, if ok { "ok" } else { "fail" }); };
     let read_ok = run_case("read").map(|s| s == "hello").unwrap_or(false);
