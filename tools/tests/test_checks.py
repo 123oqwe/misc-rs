@@ -2076,7 +2076,7 @@ class P15GuardChecks(unittest.TestCase):
             gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
             gh.chmod(0o755)
             old_path, old_open = os.environ.get("PATH"), urllib.request.urlopen
-            old_token = os.environ.get("GH_TOKEN")
+            saved_token = os.environ.get("GH_TOKEN")
             cap = {}
             class Resp:
                 def __enter__(self): return self
@@ -2093,10 +2093,8 @@ class P15GuardChecks(unittest.TestCase):
                 self.assertEqual(mod["_gh"]("123oqwe/openagent", "1", "timeline"), [])
             finally:
                 os.environ["PATH"] = old_path
-                if old_token is None:
-                    os.environ.pop("GH_TOKEN", None)
-                else:
-                    os.environ["GH_TOKEN"] = old_token
+                os.environ.pop("GH_TOKEN", None)
+                os.environ.update({"GH_TOKEN": saved_token} if saved_token is not None else {})
                 urllib.request.urlopen = old_open
             self.assertIn("authorization", cap)
             self.assertTrue(cap["authorization"].lower().startswith("bearer "))
@@ -3031,33 +3029,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 for card in tasks:
                     if isinstance(card, dict) and card.get("id"):
                         cards.setdefault(card["id"], card)
-        b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
-        if b0.is_file():
-            for card in json.loads(b0.read_text(encoding="utf-8")).get("tasks", []):
-                if isinstance(card, dict) and card.get("id"):
-                    cards.setdefault(card["id"], card)
         challenges = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
                                 .read_text(encoding="utf-8")).get("challenges", {})
         mut_cards = [cid for cid, cs in challenges.items()
                      if any(isinstance(c, dict) and c.get("kind") == "mutation" and c.get("when") == "pr"
                             for c in cs)]
         self.assertGreater(len(mut_cards), 100)
-
-        def challenge_paths(cs):
-            text = " ".join(str(c.get(k, "")) for c in cs
-                            if isinstance(c, dict) and c.get("kind") == "mutation"
-                            for k in ("catches", "how", "red"))
-            out = []
-            for token, sample in (("ui/", "crates/agent-gateway/ui/app.js"),
-                                  ("profiles/", "crates/agent-std/profiles/default.toml"),
-                                  ("prompts/", "crates/agent-std/prompts/system.md"),
-                                  ("packs/", "packs/web/pack.toml"),
-                                  ("install/", "install/install.sh"),
-                                  ("clients/", "clients/js/openagent.js")):
-                if token in text:
-                    out.append(sample)
-            return out or ["crates/agent-runner/src/lib.rs"]
-
         for cid in sorted(mut_cards):
             card = cards.get(cid)
             self.assertIsNotNone(card, cid)
@@ -3066,14 +3043,68 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 paths += [p for p in (card.get(key) or []) if isinstance(p, str)]
             allowed_any = any(b["_is_mutation_patch_file"](p, card) for p in paths)
             fallback_ok = any(b["_is_mutation_patch_file"](p, card)
-                              for p in challenge_paths(challenges.get(cid, [])))
-            self.assertTrue(allowed_any or fallback_ok, (cid, challenge_paths(challenges.get(cid, []))))
+                              for p in ("crates/agent-runner/src/lib.rs", "tools/inject.py"))
+            self.assertTrue(allowed_any or fallback_ok, cid)
             for p in card.get("edits") or []:
                 if not isinstance(p, str):
                     continue
                 if b["_is_owned_test_path"](p, card) or p.startswith(("check/", "tests/data/")):
                     continue
                 self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
+    def test_real_cards_challenge_dirs_and_batch0(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
+        if b0.is_file():
+            for card in json.loads(b0.read_text(encoding="utf-8")).get("tasks", []):
+                if isinstance(card, dict) and card.get("id"):
+                    cards[card["id"]] = card
+        challenges = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
+                                .read_text(encoding="utf-8")).get("challenges", {})
+        for cid, cs in challenges.items():
+            if not any(isinstance(c, dict) and c.get("kind") == "mutation" and c.get("when") == "pr"
+                       for c in cs):
+                continue
+            card = cards.get(cid)
+            if not card:
+                continue
+            text = " ".join(str(c.get(k, "")) for c in cs
+                            if isinstance(c, dict) and c.get("kind") == "mutation"
+                            for k in ("catches", "how", "red"))
+            for token, sample in (("ui/", "crates/agent-gateway/ui/app.js"),
+                                  ("profiles/", "crates/agent-std/profiles/default.toml"),
+                                  ("prompts/", "crates/agent-std/prompts/system.md"),
+                                  ("packs/", "packs/web/pack.toml"),
+                                  ("install/", "install/install.sh"),
+                                  ("clients/", "clients/js/openagent.js"),
+                                  ("tools/", "tools/inject.py")):
+                if token in text:
+                    self.assertTrue(b["_is_mutation_patch_file"](sample, card), (cid, sample))
+            for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
+                         "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
+                if path in (card.get("owns") or []) or path in (card.get("edits") or []) or path in (card.get("creates") or []):
+                    continue
+                self.assertFalse(b["_is_fallback_product_path"](path, cs), (cid, path))
+
+    def test_mutation_catches_non_string_reports_mismatch(self):
+        b = break_module()
+        card, challenges, manifest = self._materials(
+            {"patch": "ch1.patch", "cases": ["b_fail"], "passed": True, "exit": 0})
+        manifest["challenges"][0]["catches"] = ["not", "text"]
+        errs = b["verify_materials"](card, challenges, manifest)
+        self.assertTrue(any("catches 与登记表对不上" in e for e in errs), errs)
+        errs2 = b["verify_materials"](card, [{"kind": "mutation", "when": "pr", "catches": ["x"]}], manifest)
+        self.assertTrue(any("catches 与登记表对不上" in e for e in errs2), errs2)
 
     def test_run_round_mutation_script_positive_and_files_from_check(self):
         b = break_module()
@@ -3716,6 +3747,7 @@ class P15PlanChecks(unittest.TestCase):
         by["P15-A01"]["after"] = ["P15-R24"]
         by["P15-A02"]["tests"].append("crates/a/tests/box/main.rs")
         by["P15-A03"]["green_cmd"] = "cargo nextest run -p agent-cli --test box one::"
+        by["P15-A04"]["green_cmd"] = "cargo nextest run -p a --test box one::"
         by["P15-A04"]["tests"] = ["crates/a/tests/box/two.rs"]
         by["P15-A04"]["red_cmd"] = "cargo nextest run -p a --test box two::"
         by["P15-A04"]["green_cmd"] = "cargo nextest run -p a --test box two::"

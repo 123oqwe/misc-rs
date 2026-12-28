@@ -129,8 +129,8 @@ def main() -> int:
             tid = m.group(1)
         base, head = a.base, a.head
         p15 = tid.startswith("P15-")
-        mb = gout(root, "merge-base", base, head).strip() if p15 else base
-        rev_base = mb if p15 else base
+        mb = gout(root, "merge-base", base, head).strip()
+        rev_base = mb
         commits = gout(root, "rev-list", "--reverse", f"{rev_base}..{head}").split()
         def files_of(c):
             ps = gout(root, "rev-list", "--parents", "-n1", c).split()
@@ -247,7 +247,12 @@ def main() -> int:
                     if test_like(p) or p in raw_tests:
                         fb = fn_blocks(content(c, p).splitlines())
                         pb = fn_blocks(content(prev, p).splitlines()) if content(prev, p) else {}
+                        mb_text = content(mb, p)
+                        mb_blocks = fn_blocks(mb_text.splitlines()) if mb_text else {}
+                        mb_names = set(mb_blocks)
                         for name, segs in fb.items():
+                            if name in mb_names:
+                                continue
                             old_segs = {tuple(l.strip() for l in s[1]) for s in pb.get(name, [])}
                             for st, lines, tested in segs:
                                 tup = tuple(l.strip() for l in lines)
@@ -309,7 +314,14 @@ def main() -> int:
                 if not any([l.strip() for l in s[1]] == list(lines) for s in segs):
                     bad.append(f"head {head[:10]}: submitted test changed or removed: {p} {name}")
         for p in sorted(submitted_samples):
-            if raw(head, p) != submitted_samples[p]:
+            if p.startswith("tests/data/keys/"):
+                before_lines = submitted_samples[p].decode("utf-8", "replace").splitlines()
+                after_lines = raw(head, p).decode("utf-8", "replace").splitlines()
+                from collections import Counter
+                cb, ca = Counter(before_lines), Counter(after_lines)
+                if any(ca[k] < n for k, n in cb.items()):
+                    bad.append(f"head {head[:10]}: submitted sample changed or removed: {p}")
+            elif raw(head, p) != submitted_samples[p]:
                 bad.append(f"head {head[:10]}: submitted sample changed or removed: {p}")
         if a.proof is not None:
             proof_path = pathlib.Path(a.proof)

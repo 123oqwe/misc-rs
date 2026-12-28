@@ -912,7 +912,9 @@ def _challenge_product_dirs(challenges):
 def _is_fallback_product_path(path, challenges=None):
     if _is_test_file(path) or path.startswith("tests/") or "/tests/" in path:
         return False
-    if path.endswith(".md") and not path.startswith("crates/agent-std/prompts/"):
+    if path.endswith(".md") and not (path.startswith("packs/") or
+                                    path.startswith("crates/agent-std/prompts/") or
+                                    re.match(r"^crates/[^/]+/src/", path)):
         return False
     if pathlib.PurePosixPath(path).name.startswith("test_"):
         return False
