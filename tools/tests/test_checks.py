@@ -3844,6 +3844,20 @@ class P15PlanChecks(unittest.TestCase):
                          because={"P15-L01": "fix main regression in P15-L01"})
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("缺挑战", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+                         because={"P15-L01": "fix main regression in P15-L01"})
+            write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
+            book = root / "docs/tasks/_p15-challenges.json"
+            data = json.loads(book.read_text(encoding="utf-8"))
+            data["challenges"]["P15-L90"] = [
+                {"kind": "review", "catches": "fix regression", "how": "review", "red": "regression accepted", "when": "batch"}
+            ]
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps(data, ensure_ascii=False))
+            r = run_plan(root, "check")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_check_how_compares_card_id_set_not_count(self):

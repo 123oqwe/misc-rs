@@ -31,6 +31,25 @@ LET_LIT_RE = re.compile(
 def _lit_key(line):
     return re.sub(r";\s*(?://.*)?$", ";", line.strip())
 
+def _value_return_type(segs_lines):
+    head = " ".join(segs_lines)
+    head = head.split("{", 1)[0]
+    m = re.search(r"->\s*(.+)$", head)
+    if not m:
+        return False
+    typ = m.group(1).split(" where ", 1)[0].strip()
+    def simple(t):
+        t = t.strip()
+        if t in {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool"}:
+            return True
+        if t == "String" or re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
+            return True
+        for wrapper in ("Vec", "Option"):
+            if t.startswith(wrapper + "<") and t.endswith(">"):
+                return simple(t[len(wrapper) + 1:-1])
+        return False
+    return simple(typ)
+
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
@@ -298,9 +317,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
             old_segs = ob.get(fn, [])
-            old_lines = [l for _, lines, _ in old_segs for l in lines]
             is_test = any(tested for _, _, tested in old_segs)
-            if not is_test and not any("assert" in l for l in old_lines):
+            if not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs):
                 continue
             segs = nb.get(fn, [])
             if not segs:

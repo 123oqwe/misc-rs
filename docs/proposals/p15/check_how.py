@@ -672,9 +672,15 @@ if __name__ == '__main__':
             bad.append('缺模块清单，核不了少了哪张')
         book = ROOT / 'docs/tasks/_p15-challenges.json'
         fix_ids = {i for i, c in BY.items() if c.get('kind') == 'fix'}
-        challenge_ids = ({k for k in read(book)['challenges'].keys() if k not in fix_ids}
-                         if book.is_file() else None)
-        bad += roll(set(ids), challenge_ids) if challenge_ids is not None else ['缺挑战登记，核不了少了哪张']
+        if book.is_file():
+            challenge_keys = set(read(book)['challenges'].keys())
+            challenge_ids = challenge_keys - fix_ids
+            bad += roll(set(ids), challenge_ids)
+            for i in sorted(fix_ids):
+                if i not in challenge_keys:
+                    bad.append(f'缺挑战 {i}')
+        else:
+            bad.append('缺挑战登记，核不了少了哪张')
         for c in CARDS:
             i = c['id']
             if c.get('kind') == 'fix':
