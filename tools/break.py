@@ -6,10 +6,15 @@ check 分支的根目录放一份 check.json:
      "patches": [{"id": "...", "file": "crates/...", "line": 10,
                   "reject": false, "cases": ["..."], "assertion": "...", "patch": "..."}],
      "challenges": [{"id": "...", "catches": "登记表原文",
-                      "patch": "补丁文件（mutation 必填）", "assertion": "失败时必现的断言原文（mutation 带 script 时必填；cases 老写法 verify_materials 兼容，run_round 仍核对）",
+                      "patch": "补丁文件（mutation 必填；也可写 bad）",
+                      "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填，只许改产品文件）",
+                      "assertion": "失败时必现的断言原文（cases 老写法兼容）",
+                      "red_says": "红时输出里必须出现的话（脚本挑战与非 mutation 都必填，mutation 可写 assertion）",
+                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo test/nextest/unittest/pytest 时必填，复核分支有、PR 头没有）"],
                       "cases": ["..."]（mutation 可二选一，带 cases 时还要 passed=true、exit=0）
                                  或 "script": "独立夹具脚本"（mutation 用；非 mutation 必填）,
                       "files": ["仅 mutation script：随脚本取自 check 分支、放在脚本旁边的文件"]}],
+    脚本挑战最后一行照旧写 did <数> <什么>，数至少是 1。
      "unviable": {"包名": [{"name": "变异名", "reason": "编译错误原因"}]},
      "zero_enumeration": {"包名": {"head": "...", "diff_paths": ["..."],
                                    "exclusions": [{"path": "...", "reason": "..."}], "digest": "..."}}}
@@ -31,7 +36,6 @@ import shlex
 import subprocess
 import sys
 import tempfile
-import urllib.request
 
 
 def is_key_card(card):
@@ -178,6 +182,10 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 errors.append(f"挑战 {cid}: 清单里的 kind 认不得")
             cases = ch.get("cases")
             script = str(ch.get("script") or "").strip()
+            if ch.get("new_tests") is not None:
+                nt = ch.get("new_tests")
+                if not isinstance(nt, list) or any(not isinstance(x, str) or not x.strip() for x in nt):
+                    errors.append(f"挑战 {cid}: new_tests 必须是路径列表")
             if kind == "mutation":
                 if not str(ch.get("patch") or ch.get("bad") or "").strip():
                     errors.append(f"挑战 {cid}: mutation 挑战没有补丁")
@@ -201,13 +209,14 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             else:
                 if not script:
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
-                elif (not str(ch.get("bad") or "").strip()
-                      or not str(ch.get("red_says") or "").strip()):
+                elif (not str(ch.get("bad") or ch.get("patch") or "").strip()
+                      or not str(ch.get("red_says") or ch.get("assertion") or "").strip()):
                     errors.append(f"challenge {cid} never went red: missing bad or red_says")
             if ch.get("script") and kind != "mutation":
                 seen_scripts.append(ch.get("script"))
-            if ch.get("patch"):
-                seen_challenge_patches.append(ch.get("patch"))
+            for ref in (ch.get("patch"), ch.get("bad")):
+                if ref:
+                    seen_challenge_patches.append(ref)
             if kind != "mutation" or not script:
                 if not isinstance(cases, list) or not cases:
                     errors.append(f"挑战 {cid}: 没有点名用例")
@@ -782,516 +791,36 @@ def _script_did(output):
     return int(m.group(1)) if m else None
 
 
-def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_sha, head_sha=None):
-    raw_text = "\n".join([script_text or ""] + list(attached_texts or []))
-    text = re.sub(r"\\\r?\n", " ", raw_text)
-    card_tests = [p for p in ((card or {}).get("tests") or []) if isinstance(p, str)]
-    shas = [base_sha] + ([head_sha] if head_sha and head_sha != base_sha else [])
-    files = set(card_tests)
-    for sha in shas:
-        r = _git(repo, "ls-tree", "-r", "--name-only", sha)
-        if r.returncode == 0:
-            files.update(r.stdout.splitlines())
-    base_files = sorted(files)
-    text_sha = head_sha or base_sha
+_TEST_RUNNER_RE = re.compile(r"\b(?:cargo\s+test|nextest|unittest|pytest)\b")
 
-    def existing(rel):
-        if not rel:
+
+def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
+    text = "\n".join([script_text or ""] + list(attached_texts or []))
+    if not _TEST_RUNNER_RE.search(text):
+        return True
+    new_tests = ch.get("new_tests")
+    if not isinstance(new_tests, list) or not new_tests:
+        return False
+    for rel in new_tests:
+        if not _safe_rel(rel):
             return False
-        return rel.lstrip("./") in files
-
-    tokens = set()
-    for m in re.finditer(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", raw_text):
-        tokens.add(m.group(0).lstrip("./"))
-    for m in re.finditer(r"\b(test_[A-Za-z0-9_]+\.py|[A-Za-z0-9_]+_test\.py)\b", raw_text):
-        tokens.add(m.group(1))
-
-    pkg_dirs = {}
-    declared = {}
-    for path in base_files:
-        if not path.endswith("Cargo.toml"):
-            continue
-        cargo_text = _show(repo, text_sha, path) or _show(repo, base_sha, path)
-        if not cargo_text:
-            continue
-        crate_dir = path.rsplit("/", 1)[0] if "/" in path else ""
-        section = None
-        pkg_name = None
-        in_test = False
-        cur_test = {}
-        tests = []
-        for line in cargo_text.splitlines():
-            s = line.strip()
-            if s.startswith("["):
-                if in_test:
-                    tests.append(cur_test)
-                    cur_test = {}
-                    in_test = False
-                section = s
-                in_test = s == "[[test]]"
-                continue
-            if not s or s.startswith("#") or "=" not in s:
-                continue
-            key, val = [x.strip() for x in s.split("=", 1)]
-            val = val.strip('"')
-            if section == "[package]" and key == "name":
-                pkg_name = val
-            elif in_test:
-                cur_test[key] = val
-        if in_test:
-            tests.append(cur_test)
-        if pkg_name:
-            pkg_dirs[pkg_name] = crate_dir
-        for t in tests:
-            name = t.get("name")
-            if not name:
-                continue
-            rel = t.get("path") or f"tests/{name}.rs"
-            full = f"{crate_dir}/{rel}" if crate_dir else rel
-            declared.setdefault(name, []).append((pkg_name, full))
-
-    def path_hit(path):
-        if not path:
-            return None
-        path = path.lstrip("./")
-        if path in card_tests:
-            return path
-        if _is_test_file(path, card) and existing(path):
-            return path
-        return None
-
-    def any_existing_test():
-        for p in card_tests:
-            if _is_test_file(p, card):
-                return p
-        for p in base_files:
-            if _is_test_file(p, card):
-                return p
-        return None
-
-    def resolve_test_target(name, pkg):
-        cands = []
-        if pkg:
-            dirs = []
-            if pkg in pkg_dirs and pkg_dirs[pkg]:
-                dirs.append(pkg_dirs[pkg])
-            dirs.extend([f"crates/{pkg}", f"tests/{pkg}"])
-            for dpkg, full in declared.get(name, []):
-                if dpkg == pkg or any(full.startswith(d.rstrip("/") + "/") for d in dirs):
-                    cands.append(full)
-            for d in dirs:
-                cands.extend([f"{d}/tests/{name}.rs", f"{d}/tests/{name}/main.rs"])
-        else:
-            cands.extend(full for _, full in declared.get(name, []))
-            cands.extend([f"tests/{name}.rs", f"tests/{name}/main.rs"])
-            for path in base_files:
-                if (path.endswith(f"/tests/{name}.rs")
-                        or path.endswith(f"/tests/{name}/main.rs")
-                        or path == f"tests/{name}.rs"):
-                    cands.append(path)
-        for cand in cands:
-            hit = path_hit(cand)
-            if hit:
-                return hit
-        if pkg:
-            for path in base_files:
-                if (path.endswith(f"/tests/{name}.rs")
-                        or path.endswith(f"/tests/{name}/main.rs")) and path.startswith(f"crates/{pkg}/"):
-                    return path
-        return None
-
-    def in_cwd(rel, cwd):
-        rel = rel.lstrip("./")
-        if not cwd:
-            return rel
-        return f"{cwd.rstrip('/')}/{rel}"
-
-    def resolve_module(module, cwd=""):
-        m = module.split("::", 1)[0]
-        parts = [p for p in m.split(".") if p]
-        for cut in range(len(parts), 0, -1):
-            rel = "/".join(parts[:cut]) + ".py"
-            hit = path_hit(rel) or path_hit(in_cwd(rel, cwd))
-            if hit:
-                return hit
-        return None
-
-    def resolve_target(tok, cwd=""):
-        tok = tok.strip()
-        if not tok:
-            return None
-        if "::" in tok:
-            tok = tok.split("::", 1)[0]
-        if tok in (".", "./"):
-            return any_existing_test()
-        stripped = tok.lstrip("./")
-        if "/" not in tok and "." in tok:
-            hit = resolve_module(tok, cwd)
-            if hit:
-                return hit
-        hit = path_hit(stripped) or path_hit(in_cwd(stripped, cwd))
-        if hit:
-            return hit
-        prefix = stripped.rstrip("/") + "/"
-        for p in base_files:
-            if (p.startswith(prefix) or p.startswith(in_cwd(prefix, cwd))) and _is_test_file(p, card):
-                return p
-        return None
-
-    def unresolved_name(name):
-        return (not name or name.startswith("-") or name.strip() != name
-                or any(ch in name for ch in "*?[]${}~`\\"))
-
-    def check_cargo(tokens):
-        i = 1
-        global_value_opts = {"--color", "--config", "-C", "--manifest-path",
-                             "--target-dir", "-Z", "--target"}
-        while i < len(tokens):
-            a = tokens[i]
-            if a.startswith("+"):
-                i += 1
-                continue
-            if a in global_value_opts:
-                i += 2
-                continue
-            if a.startswith("-"):
-                i += 1
-                continue
-            break
-        if i >= len(tokens):
-            return None
-        sub = tokens[i]
-        i += 1
-        if sub == "nextest":
-            nextest_value_opts = {"--profile", "-P", "--config-file", "-j", "--jobs",
-                                  "--toolchain", "--filter-platform", "--message-format"}
-            while i < len(tokens):
-                a = tokens[i]
-                if a in nextest_value_opts:
-                    i += 2
-                    continue
-                if a.startswith("-"):
-                    i += 1
-                    continue
-                break
-            if i >= len(tokens) or tokens[i] != "run":
-                return None
-            i += 1
-        elif sub != "test":
-            return None
-        pkgs = []
-        test_names = []
-        broad = False
-        value_opts = {"--features", "-F", "--target", "--manifest-path", "--config", "-Z",
-                      "--profile", "-j", "--jobs", "--color", "--message-format",
-                      "--target-dir", "--filter-platform", "--exclude", "--skip"}
-        while i < len(tokens):
-            a = tokens[i]
-            if a in ("-p", "--package"):
-                if i + 1 < len(tokens):
-                    pkgs.append(tokens[i + 1])
-                i += 2
-            elif a.startswith("--package="):
-                pkgs.append(a.split("=", 1)[1])
-                i += 1
-            elif a.startswith("-p") and len(a) > 2 and not a.startswith("--"):
-                pkgs.append(a[2:])
-                i += 1
-            elif a == "--test":
-                if i + 1 >= len(tokens):
-                    return "cargo test --test without name"
-                test_names.append(tokens[i + 1])
-                i += 2
-            elif a.startswith("--test="):
-                test_names.append(a.split("=", 1)[1])
-                i += 1
-            elif a in ("--workspace", "--all", "--all-targets", "--tests", "--lib",
-                       "--bins", "--examples", "--benches", "--doc"):
-                broad = True
-                i += 1
-            elif a in value_opts:
-                i += 2 if i + 1 < len(tokens) else 1
-            else:
-                i += 1
-        if broad:
-            return "cargo test --workspace"
-        if not test_names:
-            return "cargo test without --test"
-        for name in test_names:
-            if unresolved_name(name):
-                return f"cargo test unresolved test {name}"
-            for pkg in pkgs or [None]:
-                hit = resolve_test_target(name, pkg)
-                if hit:
-                    return hit
-        return None
-
-    def check_pytest(targets, cwd=""):
-        skip_next = ("-k", "-m", "--maxfail", "--tb", "-o", "-c", "--rootdir", "-p",
-                     "--junitxml", "--junit-xml", "--ignore", "--deselect", "--confcutdir")
-        real = []
-        i = 0
-        while i < len(targets):
-            t = targets[i]
-            if t in skip_next:
-                i += 2
-                continue
-            if t.startswith("-"):
-                i += 1
-                continue
-            real.append(t)
-            i += 1
-        if not real:
-            return "pytest without test file"
-        for t in real:
-            hit = resolve_target(t, cwd)
-            if hit:
-                return hit
-        return None
-
-    def command_tokens(segment):
-        try:
-            return shlex.split(segment, posix=True)
-        except ValueError:
-            return re.sub(r"[\"'`,]", " ", segment).split()
-
-    commentless = "\n".join(line for line in text.splitlines()
-                             if not line.strip().startswith("#"))
-    cwd = ""
-    for segment in re.split(r"(?:\r?\n|;|&&|\|\||\|)", commentless):
-        s = segment.strip()
-        if not s:
-            continue
-        toks = command_tokens(s)
-        if not toks:
-            continue
-        if toks[0] == "cd" and len(toks) >= 2:
-            target = toks[1]
-            if target == "..":
-                cwd = cwd.rsplit("/", 1)[0] if "/" in cwd else ""
-            elif target.startswith("/") or target == "-":
-                cwd = ""
-            else:
-                joined = target.lstrip("./")
-                cwd = joined if not cwd else f"{cwd.rstrip('/')}/{joined}"
-            continue
-        for idx, tok in enumerate(toks):
-            if tok == "cargo" or tok.endswith("/cargo"):
-                hit = check_cargo(toks[idx:])
-                if hit:
-                    return hit
-        for idx, tok in enumerate(toks):
-            if not re.fullmatch(r"python[0-9.]*", tok):
-                continue
-            args = toks[idx + 1:]
-            module = None
-            script_path = None
-            rest = []
-            i = 0
-            while i < len(args):
-                a = args[i]
-                if a == "-m" and i + 1 < len(args):
-                    module = args[i + 1]
-                    rest = args[i + 2:]
-                    break
-                if a == "-c":
-                    rest = []
-                    break
-                if a in ("-I", "-B", "-E", "-s", "-S", "-u", "-O", "-OO"):
-                    i += 1
-                    continue
-                if a.startswith("-"):
-                    i += 1
-                    continue
-                script_path = a
-                rest = args[i + 1:]
-                break
-            if module:
-                if module == "unittest":
-                    targets = [t for t in rest if not t.startswith("-")]
-                    if not targets or any("discover" in t for t in rest):
-                        return "python -m unittest without test file"
-                    for t in targets:
-                        hit = resolve_target(t, cwd) or resolve_module(t, cwd)
-                        if hit:
-                            return hit
-                elif module in ("pytest", "py.test"):
-                    hit = check_pytest(rest, cwd)
-                    if hit:
-                        return hit
-                else:
-                    hit = resolve_module(module, cwd)
-                    if hit:
-                        return hit
-            elif script_path:
-                hit = resolve_target(script_path, cwd)
-                if hit:
-                    return hit
-                if "--selftest" in rest or "--self-test" in rest:
-                    stripped_script = script_path.lstrip("./")
-                    for cand in (stripped_script, in_cwd(stripped_script, cwd)):
-                        if existing(cand):
-                            return cand
-            break
-        for idx, tok in enumerate(toks):
-            if tok == "pytest" or tok.endswith("/pytest"):
-                hit = check_pytest(toks[idx + 1:], cwd)
-                if hit:
-                    return hit
-    for p in card_tests:
-        if any(tok == p or tok.startswith(p.rstrip("/") + "/") for tok in tokens):
-            return p
-    for tok in sorted(tokens):
-        if tok.startswith(("http:", "https:")):
-            continue
-        if tok and _is_test_file(tok, card):
-            if existing(tok):
-                return tok
-            if "/" not in tok and any(path.endswith("/" + tok) for path in base_files):
-                return tok
-    return None
-
-def _event_pr_info():
-    ev_path = os.environ.get("GITHUB_EVENT_PATH")
-    if not ev_path:
-        return "", "", None
-    try:
-        data = json.loads(pathlib.Path(ev_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return "", "", None
-    if not isinstance(data, dict):
-        return "", "", None
-    pr = data.get("pull_request")
-    issue = data.get("issue")
-    number = ""
-    if isinstance(pr, dict) and pr.get("number"):
-        number = str(pr["number"])
-    elif isinstance(issue, dict) and issue.get("number"):
-        number = str(issue["number"])
-    elif data.get("number"):
-        number = str(data["number"])
-    repo = ""
-    repository = data.get("repository")
-    if isinstance(repository, dict) and repository.get("full_name"):
-        repo = str(repository["full_name"])
-    if not repo and isinstance(pr, dict):
-        base = pr.get("base")
-        if isinstance(base, dict):
-            base_repo = base.get("repo")
-            if isinstance(base_repo, dict) and base_repo.get("full_name"):
-                repo = str(base_repo["full_name"])
-    body = None
-    if isinstance(pr, dict) and isinstance(pr.get("body"), str):
-        body = pr["body"]
-    elif isinstance(issue, dict) and isinstance(issue.get("body"), str):
-        body = issue["body"]
-    return number, repo, body
-
-
-def _github_pr_number():
-    for key in ("OA_PR_NUMBER", "GITHUB_EVENT_NUMBER"):
-        raw = os.environ.get(key) or ""
-        if raw.isdigit():
-            return raw
-    number, _, _ = _event_pr_info()
-    return number
-
-
-def _gh_pr_body(repo, number):
-    if not number:
-        return None
-    if repo:
-        endpoint = f"repos/{repo}/pulls/{number}"
-    else:
-        endpoint = f"repos/{{owner}}/{{repo}}/pulls/{number}"
-    commands = [["gh", "api", endpoint],
-                ["gh", "pr", "view", number, "--json", "body"]]
-    for cmd in commands:
-        try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if r.returncode != 0:
-            continue
-        out = (r.stdout or "").strip()
-        if not out:
-            continue
-        try:
-            data = json.loads(out)
-        except ValueError:
-            return out
-        if isinstance(data, dict) and isinstance(data.get("body"), str):
-            return data["body"]
-    return None
-
-
-def _github_pr_body():
-    event_number, event_repo, _ = _event_pr_info()
-    repo = os.environ.get("GITHUB_REPOSITORY") or event_repo or ""
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-    number = _github_pr_number() or event_number
-    if not number:
-        return None
-    if token and repo:
-        url = f"https://api.github.com/repos/{repo}/pulls/{number}"
-        req = urllib.request.Request(url, headers={
-            "Accept": "application/vnd.github+json",
-            "Authorization": f"Bearer {token}",
-            "User-Agent": "openagent-break",
-        })
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except Exception:
-            data = None
-        if isinstance(data, dict) and isinstance(data.get("body"), str):
-            return data["body"]
-    return _gh_pr_body(repo, number)
-
-
-def _event_pr_body():
-    _, _, body = _event_pr_info()
-    return body
+        if _show_bytes(repo, check_sha, rel) is None:
+            return False
+        if _show_bytes(repo, head_sha, rel) is not None:
+            return False
+    return True
 
 
 _PR_BODY_FILE = None
 
 
 def _pr_body_text():
-    if _PR_BODY_FILE:
-        try:
-            return pathlib.Path(_PR_BODY_FILE).read_text(encoding="utf-8")
-        except OSError:
-            return ""
-    body_path = os.environ.get("OA_PR_BODY_FILE")
-    if body_path:
-        try:
-            return pathlib.Path(body_path).read_text(encoding="utf-8")
-        except OSError:
-            return ""
-    body = os.environ.get("OA_PR_BODY")
-    if body is not None:
-        return body
-    fresh = _github_pr_body()
-    if fresh is not None:
-        return fresh
-    event = _event_pr_body()
-    return event if event is not None else ""
-
-
-def _trial_manifest(repo, check_sha):
-    if not check_sha:
-        return None, None
-    text = _show(repo, check_sha, "check.json")
-    if not text:
-        return None, "trial card check branch has no check.json"
+    if not _PR_BODY_FILE:
+        return None
     try:
-        data = json.loads(text)
-    except ValueError:
-        return None, "trial card check.json is not valid JSON"
-    if not isinstance(data, dict):
-        return None, "trial card check.json is not an object"
-    return data, None
+        return pathlib.Path(_PR_BODY_FILE).read_text(encoding="utf-8")
+    except OSError:
+        return None
 
 
 def _trial_manifest_challenges(manifest):
@@ -1345,28 +874,31 @@ def _trial_challenge_names(challenges, manifest_chs):
     return expected
 
 
-def _trial_challenge_errors(repo, check_sha, challenges, base_sha=None, head_sha=None):
-    manifest, manifest_err = _trial_manifest(repo, check_sha)
+def _trial_challenge_errors(repo, check_sha, manifest, challenges):
     manifest_chs = _trial_manifest_challenges(manifest)
     names = _trial_challenge_names(challenges, manifest_chs)
     body = _pr_body_text()
+    if body is None:
+        return ["missing --pr-body file"]
     errors = []
-    if manifest_err:
-        errors.append(manifest_err)
-    if manifest is not None:
-        if base_sha and head_sha:
-            errors.extend(verify_checkout(manifest, base_sha, head_sha, check_sha))
-        for c in challenges or []:
-            if not isinstance(c, dict) or c.get("when") != "pr":
-                continue
+    for c in challenges or []:
+        if isinstance(c, dict) and c.get("when") == "pr":
             name = str(c.get("id") or c.get("case") or c.get("kind") or "")
-            if not name:
-                continue
-            if not any(_trial_entry_matches(c, mc) for mc in manifest_chs):
+            if name and not any(_trial_entry_matches(c, mc) for mc in manifest_chs):
                 errors.append(f"challenge {name} missing from check.json")
     for name in names:
-        pat = re.compile(r"RESULT\s+challenge_" + re.escape(name) + r"\s+ok\b")
-        if not pat.search(body):
+        pat = re.compile(r"RESULT\s+challenge_" + re.escape(name) + r"(?![\w])(?:\s+(\S+))?")
+        found_ok = False
+        bad_line = None
+        for line in body.splitlines():
+            for m in pat.finditer(line):
+                if (m.group(1) or "") == "ok":
+                    found_ok = True
+                elif bad_line is None:
+                    bad_line = line.strip()
+        if bad_line is not None:
+            errors.append(f"challenge {name} RESULT is not ok: {bad_line}")
+        elif not found_ok:
             errors.append(f"challenge {name} missing RESULT challenge_{name} ok in PR body")
     if not names:
         errors.append("trial card has no challenges to show in PR body")
@@ -1637,23 +1169,8 @@ def _git_patch_files(tree, patch_text):
     return paths, ""
 
 
-def _trusted_pair(ch, want, challenges):
-    if isinstance(want, dict) and want.get("kind"):
-        return want.get("kind") == "pair"
-    catches = ch.get("catches") if isinstance(ch, dict) else None
-    if isinstance(catches, str) and catches:
-        for c in challenges or []:
-            if isinstance(c, dict) and c.get("kind") == "pair" and c.get("catches") == catches:
-                return True
-    return False
-
-
-def _is_bad_patch_product_file(path, card, challenges=None):
-    return _is_mutation_patch_file(path, card, challenges)
-
-
-def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want, run_env,
-                              tmp, cid, challenges=None):
+def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges=None,
+                   mutation=False):
     script_rel = str(ch.get("script") or "").strip()
     rec = {"id": cid, "commit": head_sha, "command": "script:" + script_rel,
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
@@ -1666,9 +1183,9 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
         rec["message"] = "missing script"
         rec["challenge_error"] = "never went red"
         return rec
-    bad_rel = str(ch.get("bad") or "").strip()
-    red_says = ch.get("red_says") if isinstance(ch.get("red_says"), str) else ""
-    if not bad_rel or not red_says.strip():
+    bad_rel = str(ch.get("bad") or ch.get("patch") or "").strip()
+    red_says = str(ch.get("red_says") or ch.get("assertion") or "").strip()
+    if not bad_rel or not red_says:
         rec["message"] = "missing bad patch or red_says"
         rec["challenge_error"] = "never went red"
         return rec
@@ -1678,12 +1195,10 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             text = _show(repo, check_sha, rel)
             if text is not None:
                 attached.append(text)
-    if not _trusted_pair(ch, want, challenges):
-        hit = _script_reruns_existing_tests(script_text, attached, card, repo, base_sha, head_sha)
-        if hit:
-            rec["message"] = f"script reruns existing test {hit}"
-            rec["challenge_error"] = "reruns tests that are already there"
-            return rec
+    if not _script_new_tests_ok(script_text, attached, ch, repo, check_sha, head_sha):
+        rec["message"] = "script reruns existing tests"
+        rec["challenge_error"] = "reruns tests that are already there"
+        return rec
     bad_text = _show(repo, check_sha, bad_rel)
     if bad_text is None:
         rec["message"] = f"missing bad patch {bad_rel}"
@@ -1715,6 +1230,22 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             rec["message"] = err
             rec["challenge_error"] = "never went red"
             return rec
+        patch_files, err = _git_patch_files(tree, bad_text)
+        if err or not patch_files:
+            rec["status"] = "patch_failed"
+            rec["message"] = err or "bad patch changes no files"
+            rec["challenge_error"] = "never went red"
+            return rec
+        if any(f in staged_dests for f in patch_files):
+            rec["status"] = "patch_failed"
+            rec["message"] = "bad patch changes script or fixture file"
+            rec["challenge_error"] = "never went red"
+            return rec
+        if any(not _is_mutation_patch_file(f, card, challenges) for f in patch_files):
+            rec["status"] = "patch_failed"
+            rec["message"] = "bad patch changes test, fixture or non-product file"
+            rec["challenge_error"] = "never went red"
+            return rec
         script_path, err = stage_tree()
         if err:
             rec["message"] = err
@@ -1725,11 +1256,12 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
         rec["before_exit"] = rc1
         rec["before_output"] = out1[-2000:]
         rec["runs"]["before"] = {"exit": rc1, "output": out1[-2000:], "timed_out": timed1}
-        if timed1 or rc1 != 0 or red_says in out1:
+        if timed1 or rc1 != 0 or not out1.strip() or red_says in out1:
             if rc1 == 0 and not timed1 and red_says in out1:
                 rec["message"] = "red_says is already printed on the good tree\n" + out1[-1500:]
                 rec["challenge_error"] = "never went red: red_says is already printed on the good tree"
             else:
+                rec["status"] = "timeout" if timed1 else "before_failed"
                 rec["message"] = out1[-1800:] or "good tree script failed"
                 rec["challenge_error"] = "never went red"
             return rec
@@ -1752,31 +1284,15 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             rec["status"] = "restore_failed"
             rec["message"] = err
             return rec
-        patch_files, err = _git_patch_files(tree, bad_text)
-        if err or not patch_files:
-            rec["status"] = "patch_failed"
-            rec["message"] = err or "bad patch changes no files"
-            rec["challenge_error"] = "never went red"
-            return rec
-        if any(f in staged_dests for f in patch_files):
-            rec["status"] = "patch_failed"
-            rec["message"] = "bad patch changes script or fixture file"
-            rec["challenge_error"] = "never went red"
-            return rec
-        if any(not _is_bad_patch_product_file(f, card, challenges) for f in patch_files):
-            rec["status"] = "patch_failed"
-            rec["message"] = "bad patch changes test, fixture or non-product file"
-            rec["challenge_error"] = "never went red"
-            return rec
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
         ap = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=tree,
                             input=bad_text, text=True, capture_output=True)
         if ap.returncode != 0:
-            rec["message"] = ap.stderr.strip() or "bad patch does not apply"
             rec["status"] = "patch_failed"
+            rec["message"] = ap.stderr.strip() or "bad patch does not apply"
             rec["challenge_error"] = "never went red"
             return rec
         rec["patch_applied"] = True
-        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
         rc2, out2, timed2 = _run_cmd(tree, script_cmd, env=run_env)
         rec["patched_exit"] = rc2
         rec["patched_output"] = _excerpt_with(out2, red_says)
@@ -1821,146 +1337,14 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             rec["status"] = "restore_failed"
             rec["message"] = out3[-2000:] or "还原后运行失败"
         else:
-            rec["status"] = "ok"
-            rec["exit"] = 0
-            rec["command_exit"] = 0
-            rec["output"] = out1[-2000:]
-            rec["message"] = out1[-2000:]
-        return rec
-    finally:
-        _git(repo, "worktree", "remove", "--force", tree)
-        _git(repo, "worktree", "prune")
-
-
-def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges=None):
-    rec = {"id": cid, "commit": head_sha, "command": "script:" + str(ch.get("script") or ""),
-           "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
-           "status": "not_run", "failed_test": "", "failed_cases": [],
-           "message": "", "before_exit": None, "patched_exit": None, "restored_exit": None,
-           "before_output": "", "patched_output": "", "restored_output": ""}
-    assertion = str(ch.get("assertion") or ch.get("red_says") or "")
-    patch_text = _show(repo, check_sha, ch.get("patch") or ch.get("bad") or "")
-    if patch_text is None:
-        rec["message"] = "挑战没有补丁"
-        rec["status"] = "patch_failed"
-        return rec
-    staged_dests = _script_dest_paths(ch)
-    if staged_dests is None:
-        rec["message"] = "脚本或随附文件路径不对"
-        rec["status"] = "patch_failed"
-        return rec
-    tree = str(pathlib.Path(tmp) / f"ch-{cid}")
-
-    def add_tree():
-        _git(repo, "worktree", "remove", "--force", tree)
-        _git(repo, "worktree", "prune")
-        r = _git(repo, "worktree", "add", "--detach", tree, head_sha)
-        return None if r.returncode == 0 else f"建不了干净副本: {r.stderr.strip()}"
-
-    def stage_tree():
-        script_path, _, err = _stage_script_files(repo, check_sha, ch, tree)
-        if err:
-            return None, err
-        return script_path, None
-
-    try:
-        err = add_tree()
-        if err:
-            rec["message"] = err
-            return rec
-        patch_files, err = _git_patch_files(tree, patch_text)
-        if err:
-            rec["message"] = err
-            rec["status"] = "patch_failed"
-            return rec
-        if any(f in staged_dests for f in patch_files):
-            rec["message"] = "补丁改了随附夹具文件"
-            rec["status"] = "patch_failed"
-            return rec
-        if any(not _is_mutation_patch_file(f, card, challenges) for f in patch_files):
-            rec["message"] = "补丁改了测试文件、夹具或非产品文件"
-            rec["status"] = "patch_failed"
-            return rec
-        script_path, err = stage_tree()
-        if err:
-            rec["message"] = err
-            return rec
-        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
-        rc1, out1, timed1 = _run_cmd(tree, script_cmd, env=run_env)
-        rec["before_exit"] = rc1
-        rec["before_output"] = out1[-2000:]
-        rec["runs"] = {"before": {"exit": rc1, "output": out1[-2000:], "timed_out": timed1}}
-        before_ok = rc1 == 0 and not timed1 and bool(out1.strip()) and assertion not in out1
-        if timed1:
-            rec["status"] = "timeout"
-            rec["message"] = out1[-2000:] or "未打补丁运行超时"
-            return rec
-        if not before_ok:
-            rec["status"] = "before_failed"
-            reason = "没有输出或含断言原文" if rc1 == 0 else f"退出码 {rc1}"
-            rec["message"] = f"{out1[-1800:]}\n原因: 未打补丁运行失败（{reason}）"
-            return rec
-        err = add_tree()
-        if err:
-            rec["status"] = "restore_failed"
-            rec["message"] = err
-            return rec
-        script_path, err = stage_tree()
-        if err:
-            rec["status"] = "restore_failed"
-            rec["message"] = err
-            return rec
-        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
-        ap = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=tree,
-                            input=patch_text, text=True, capture_output=True)
-        if ap.returncode != 0:
-            rec["message"] = ap.stderr.strip() or "补丁打不上"
-            rec["status"] = "patch_failed"
-            return rec
-        rec["patch_applied"] = True
-        rc2, out2, timed2 = _run_cmd(tree, script_cmd, env=run_env)
-        rec["patched_exit"] = rc2
-        rec["patched_output"] = _excerpt_with(out2, assertion)
-        rec["exit"] = rc2
-        rec["command_exit"] = rc2
-        rec["runs"]["patched"] = {"exit": rc2, "output": rec["patched_output"], "timed_out": timed2}
-        err = add_tree()
-        if err:
-            rec["status"] = "restore_failed"
-            rec["message"] = err
-            return rec
-        script_path, err = stage_tree()
-        if err:
-            rec["status"] = "restore_failed"
-            rec["message"] = err
-            return rec
-        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
-        rc3, out3, timed3 = _run_cmd(tree, script_cmd, env=run_env)
-        rec["restored_exit"] = rc3
-        rec["restored_output"] = out3[-2000:]
-        rec["runs"]["restored"] = {"exit": rc3, "output": out3[-2000:], "timed_out": timed3}
-        restored_ok = rc3 == 0 and not timed3
-        rec["restored_green"] = restored_ok
-        compile_error = _is_compile_error(out2)
-        rec["compiled"] = not compile_error
-        if timed2 or timed3:
-            rec["status"] = "timeout"
-            rec["message"] = (out2 if timed2 else out3)[-2000:] or "运行超时"
-        elif compile_error:
-            rec["status"] = "compile_error"
-            rec["message"] = rec["patched_output"]
-        elif rc2 == 0:
-            rec["status"] = "survived"
-            rec["message"] = rec["patched_output"]
-        elif assertion not in out2:
-            rec["status"] = "wrong_error"
-            rec["message"] = rec["patched_output"] or "打补丁后失败但输出为空"
-        elif not restored_ok:
-            rec["status"] = "restore_failed"
-            rec["message"] = out3[-2000:] or "还原后运行失败：没有输出"
-        else:
-            rec["status"] = "caught"
-            rec["message"] = rec["patched_output"]
+            rec["status"] = "caught" if mutation else "ok"
+            if mutation:
+                rec["message"] = rec["patched_output"]
+            else:
+                rec["exit"] = 0
+                rec["command_exit"] = 0
+                rec["output"] = out1[-2000:]
+                rec["message"] = out1[-2000:]
         return rec
     finally:
         _git(repo, "worktree", "remove", "--force", tree)
@@ -2033,13 +1417,34 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         return [f"可信历史里没有卡 {card_id}"]
     changed = _git(repo, "diff", "--name-only", "--no-renames", f"{merge_base}...{head_sha}").stdout.splitlines()
     commits = _git(repo, "rev-list", "--count", f"{merge_base}..{head_sha}").stdout.strip()
+    check_rev = _git(repo, "rev-parse", "--verify", f"{check}^{{commit}}")
+    if check_rev.returncode != 0:
+        return [f"没有复核分支 {check}"]
+    check_sha = check_rev.stdout.strip()
+    manifest_text = _show(repo, check_sha, "check.json")
+    if manifest_text is None:
+        return ["check 分支没有 check.json"]
+    try:
+        manifest = json.loads(manifest_text)
+    except ValueError:
+        return ["check.json 读不懂"]
+    if not isinstance(manifest, dict):
+        return ["check.json 读不懂"]
+    binding = verify_checkout(manifest, merge_base, head_sha, check_sha)
+    if binding:
+        return binding
+    challenges_text = _trusted(repo, merge_base, "docs/tasks/_p15-challenges.json", required=True)
+    if challenges_text is None:
+        errors.append("可信历史里没有挑战清单")
+        challenges = []
+    else:
+        try:
+            challenges = json.loads(challenges_text).get("challenges", {}).get(card_id, [])
+        except ValueError:
+            errors.append("挑战清单读不了")
+            challenges = []
     if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
-        check_rev_trial = _git(repo, "rev-parse", "--verify", f"{check}^{{commit}}") if check else None
-        trial_check_sha = (check_rev_trial.stdout.strip()
-                           if check_rev_trial is not None and check_rev_trial.returncode == 0 else None)
-        trial_errors = _trial_challenge_errors(repo, trial_check_sha,
-                                               _trusted_challenges(repo, merge_base, card_id),
-                                               merge_base, head_sha)
+        trial_errors = _trial_challenge_errors(repo, check_sha, manifest, challenges)
         cases = card.get("cases") or []
         if all((c or {}).get("run") for c in cases):
             if trial_errors:
@@ -2055,47 +1460,27 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         pathlib.Path(outcomes_path).write_text(json.dumps({"skip": "pure test first round"}), encoding="utf-8")
         print("skip: pure test first round")
         return []
-    check_rev = _git(repo, "rev-parse", "--verify", f"{check}^{{commit}}")
-    if check_rev.returncode != 0:
-        return [f"没有复核分支 {check}"]
-    check_sha = check_rev.stdout.strip()
-    manifest_text = _show(repo, check_sha, "check.json")
-    if manifest_text is None:
-        return ["check 分支没有 check.json"]
-    manifest = json.loads(manifest_text)
-    errors += verify_checkout(manifest, merge_base, head_sha, check_sha)
-    challenges_text = _trusted(repo, merge_base, "docs/tasks/_p15-challenges.json", required=True)
-    if challenges_text is None:
-        errors.append("可信历史里没有挑战清单")
-        challenges = []
-    else:
-        try:
-            challenges = json.loads(challenges_text).get("challenges", {}).get(card_id, [])
-        except ValueError:
-            errors.append("挑战清单读不了")
-            challenges = []
     errors += verify_materials(card, challenges, manifest)
     contents = {}
     kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges
                        if isinstance(c, dict) and isinstance(c.get("catches"), str)}
     for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
-        if not isinstance(p, dict):
-            continue
-        for rel_attr in ("patch", "script"):
-            rel = p.get(rel_attr)
-            if not rel:
-                continue
-            catches_name = p.get("catches") if isinstance(p.get("catches"), str) else None
-            if rel_attr == "script" and kind_by_catches.get(catches_name) == "mutation":
-                continue
-            text = _show(repo, check_sha, rel)
-            if text is None:
-                continue
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            if digest in contents:
-                errors.append(f"补丁内容重复: {p.get('id')} 与 {contents[digest]}")
-            else:
-                contents[digest] = p.get("id")
+        if isinstance(p, dict):
+            rels = []
+            for attr in ("patch", "bad", "script"):
+                rel = p.get(attr)
+                if rel and rel not in rels:
+                    catches_name = p.get("catches") if isinstance(p.get("catches"), str) else None
+                    if not (attr == "script" and kind_by_catches.get(catches_name) == "mutation"):
+                        rels.append(rel)
+            for rel in rels:
+                text = _show(repo, check_sha, rel)
+                if text is not None:
+                    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                    if digest in contents:
+                        errors.append(f"补丁内容重复: {p.get('id')} 与 {contents[digest]}")
+                    else:
+                        contents[digest] = p.get("id")
     if errors:
         return errors
     cmd = card.get("green_cmd") or "true"
@@ -2212,13 +1597,16 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                         if has_cases and has_script:
                             errors.append(f"挑战 {cid}: mutation 挑战 cases 和 script 只能给一个")
                         elif has_script:
-                            outcomes["results"].append(_mutation_script_record(
-                                repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges))
+                            outcomes["results"].append(_script_record(
+                                repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
+                                challenges, mutation=True))
                         elif has_cases:
-                            if ch.get("patch") and not str(ch.get("assertion") or "").strip():
+                            patch_ref = ch.get("patch") or ch.get("bad")
+                            assertion = ch.get("assertion") or ch.get("red_says") or ""
+                            if patch_ref and not str(assertion).strip():
                                 errors.append(f"挑战 {cid}: 没有断言原文")
-                            if ch.get("patch"):
-                                replay(cid, ch.get("patch"), cases, ch.get("assertion") or "")
+                            if patch_ref:
+                                replay(cid, patch_ref, cases, assertion)
                             else:
                                 outcomes["results"].append({
                                     "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
@@ -2230,18 +1618,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                                 "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
                                 "failed_test": "", "message": "挑战 cases 和 script 必须给一个"})
                     else:
-                        script_path = ch.get("script") or ""
-                        script_text = _show(repo, check_sha, script_path) if script_path else None
-                        if script_text is None:
-                            outcomes["results"].append({
-                                "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
-                                "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
-                                "failed_test": "", "message": "挑战没有可运行的脚本",
-                                "challenge_error": "never went red"})
-                        else:
-                            outcomes["results"].append(_challenge_script_record(
-                                repo, check_sha, head_sha, merge_base, card, ch, want, run_env,
-                                tmp, cid, challenges))
+                        outcomes["results"].append(_script_record(
+                            repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
+                            challenges, mutation=False))
             rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline_after"] = {
                 "status": "ok" if rc_after == 0 and not timed_after else "fail",
@@ -2300,12 +1679,12 @@ def main(argv=None):
     p.add_argument("--outcomes", required=True)
     p.add_argument("--pr-body", default="")
     a = parser.parse_args(argv)
-    if a.cmd == "run" and a.pr_body:
+    if a.cmd == "run":
         global _PR_BODY_FILE
-        if not pathlib.Path(a.pr_body).is_file():
+        if a.pr_body and not pathlib.Path(a.pr_body).is_file():
             print(f"读不到 PR 正文文件: {a.pr_body}")
             return 1
-        _PR_BODY_FILE = a.pr_body
+        _PR_BODY_FILE = a.pr_body or None
     if a.cmd == "verify":
         manifest = json.loads(pathlib.Path(a.manifest).read_text(encoding="utf-8"))
         outcomes = json.loads(pathlib.Path(a.outcomes).read_text(encoding="utf-8"))
