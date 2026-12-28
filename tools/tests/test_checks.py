@@ -718,7 +718,7 @@ class X45ReviewFixChecks(unittest.TestCase):
                 {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
                 {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
             ],
-            "challenges": [{"id": "ch1", "when": "pr", "cases": ["a"], "passed": True, "exit": 0}],
+            "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["a"], "passed": True, "exit": 0}],
         }
         errors = b["verify_materials"](card, challenges, manifest)
         self.assertTrue(any("script" in e for e in errors), errors)
@@ -796,7 +796,7 @@ class X45ReviewFixChecks(unittest.TestCase):
                     {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
                      "assertion": "product must say ok", "patch": "chk/rej.patch"},
                 ],
-                "challenges": [{"id": "ch1", "when": "pr", "cases": ["x"], "script": "chk/ch1.sh"}],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
             }
             write(root, "check.json", json.dumps(check_json))
             write(root, "chk/p1.patch", p1)
@@ -946,7 +946,7 @@ class X45ReviewFixChecks(unittest.TestCase):
                   "-VALUE = \"ok\"\n+VALUE = \"pair\"\n")
             root, base, head, check = self._tiny_break_repo(
                 tmp, [{"kind": "pair", "when": "pr", "catches": "x"}],
-                [{"id": "ch1", "when": "pr", "cases": ["x"], "patch": "chk/ch1.patch",
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "patch": "chk/ch1.patch",
                   "assertion": "product must say ok", "passed": True, "exit": 0}],
                 {"chk/ch1.patch": cp})
             errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
@@ -957,14 +957,14 @@ class X45ReviewFixChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._tiny_break_repo(
                 tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
-                [{"id": "ch1", "when": "pr", "cases": ["x"], "script": "chk/ch.sh"}],
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch.sh"}],
                 {"chk/ch.sh": "exit 0\n"})
             errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
             self.assertTrue(errors)
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._tiny_break_repo(
                 tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
-                [{"id": "ch1", "when": "pr", "cases": ["x"], "script": "chk/ch.sh"}],
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch.sh"}],
                 {"chk/ch.sh": "echo script-output-ok\n"})
             out = pathlib.Path(tmp) / "o.json"
             errors = b["run_round"](root, "P1-X77", base, head, check, str(out))
@@ -972,6 +972,45 @@ class X45ReviewFixChecks(unittest.TestCase):
             data = json.loads(out.read_text(encoding="utf-8"))
             hit = next(r for r in data["results"] if r["id"] == "ch1")
             self.assertIn("script-output-ok", (hit.get("message") or "") + (hit.get("output") or ""))
+
+    def test_challenge_catches_must_match_registry_and_be_unique(self):
+        b = break_module()
+        card = {"id": "P1-X77", "cases": [{"name": "a", "kind": "err"}]}
+        trusted = [{"kind": "reference", "when": "pr", "catches": "x"},
+                   {"kind": "reference", "when": "pr", "catches": "y"}]
+        def manifest(challenges):
+            return {
+                "card": "P1-X77",
+                "patches": [
+                    {"id": "p1", "file": "a.rs", "line": 1, "cases": ["a"], "assertion": "boom", "patch": "p1.patch"},
+                    {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
+                    {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
+                ],
+                "challenges": challenges,
+            }
+        good = [{"id": "c1", "catches": "x", "cases": ["a"], "script": "s1.sh"},
+                {"id": "c2", "catches": "y", "cases": ["a"], "script": "s2.sh"}]
+        self.assertEqual(b["verify_materials"](card, trusted, manifest(good)), [])
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [{"id": "c1", "cases": ["a"], "script": "s1.sh"}, good[1]])))
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [{"id": "c1", "catches": "nope", "cases": ["a"], "script": "s1.sh"}, good[1]])))
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [good[0], {"id": "c2", "catches": "x", "cases": ["a"], "script": "s2.sh"}])))
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [good[0], {"id": "c2", "catches": "y", "cases": ["a"], "script": "s1.sh"}])))
+
+    def test_challenge_script_content_must_be_unique(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "reference", "when": "pr", "catches": "x"},
+                      {"kind": "reference", "when": "pr", "catches": "y"}],
+                [{"id": "c1", "catches": "x", "cases": ["x"], "script": "chk/s1.sh"},
+                 {"id": "c2", "catches": "y", "cases": ["x"], "script": "chk/s2.sh"}],
+                {"chk/s1.sh": "echo same\n", "chk/s2.sh": "echo same\n"})
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
+            self.assertTrue(errors)
 
 
 def old_deps_digest(plan_mod, root):
@@ -2252,7 +2291,7 @@ class GateAndBreakChecks(unittest.TestCase):
             {"name": "c_reject", "kind": "err"},
         ]}
         challenges = [{"kind": "mutation", "when": "pr", "catches": "x"},
-                      {"kind": "pair", "when": "pr", "case": "b_fail"}]
+                      {"kind": "pair", "when": "pr", "case": "b_fail", "catches": "pair-catch"}]
         manifest = {
             "card": "P1-R77", "base": "b" * 40, "head": "h" * 40, "check": "c" * 40,
             "patches": [
@@ -2264,8 +2303,8 @@ class GateAndBreakChecks(unittest.TestCase):
                  "assertion": "c_reject assertion", "patch": "rej.patch"},
             ],
             "challenges": [
-                {"id": "ch1", "when": "pr", "cases": ["b_fail"], "passed": True, "exit": 0},
-                {"id": "ch2", "when": "pr", "case": "b_fail", "cases": ["b_fail"], "passed": True, "exit": 0},
+                {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"], "passed": True, "exit": 0},
+                {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"], "passed": True, "exit": 0},
             ],
         }
         self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
