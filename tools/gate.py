@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
-"""CI 结果核验、执行机路由和切换对照（归 P1-X45，X49 复用）。
+"""CI 结果核验、执行机路由、批门核验和发版检查（归 P1-X45，X56 扩展）。
 
-用法（都只读文件，不连网）:
+用法:
     python3 -I tools/gate.py jobs --ci CI --event EVENT --os true|false --sha SHA --results FILE [--expected FILE]
     python3 -I tools/gate.py routes --ci CI --event EVENT --os true|false --vars FILE
     python3 -I tools/gate.py compare --reference FILE --candidate FILE
     python3 -I tools/gate.py parity --hosted DIR --private DIR --sha SHA --control SHA
     python3 -I tools/gate.py unchanged --ci CI --digest SHA256
+    python3 -I tools/gate.py main-proof --runs FILE --commit SHA
+    python3 -I tools/gate.py provenance --nightly FILE --release FILE
+    python3 -I tools/gate.py digest COMMIT [--root DIR]
+    python3 -I tools/gate.py --stage STAGE [--root DIR]
+    python3 -I tools/gate.py release-check --tag TAG --commit SHA [--root DIR] [--repo OWNER/REPO]
+    python3 -I tools/gate.py fetch-candidate --tag TAG [--root DIR] [--repo OWNER/REPO]
+
+前几条只读文件；--stage、release-check 和 fetch-candidate 会调用 gh 接口核对
+产物、夜间结果、验收 issue 和台架状态，--stage 全过时写出 docs/gates/<批>.md。
 """
 import argparse
 import collections
@@ -1024,8 +1033,17 @@ RESULT_LABELS = {
     "judge-all.json": "judge-all",
     "jobs.json": "jobs",
 }
-EXCLUDED_PREFIXES = ("docs/", "evals/evidence/")
+EXCLUDED_PREFIXES = ("docs/", "evals/evidence/", "tests/data/compat/")
 EXCLUDED_FILES = ("README.md", "README.txt", "README.rst")
+
+STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6, "A": 6, "B": 6}
+GATE_STAGE_BY_VERSION = {
+    (0, 2): "1",
+    (0, 3): "2B",
+    (0, 4): "3",
+    (0, 5): "4",
+    (1, 0): "A",
+}
 
 
 def _stage_index(stage):
@@ -1095,9 +1113,9 @@ def _is_pass(value):
     return str(value).strip().lower() in ("pass", "passed", "ok", "success", "green", "done")
 
 
-def _gh(root, args):
+def _gh(root, args, timeout=60):
     try:
-        proc = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None, None
     if proc.returncode != 0:
@@ -1105,21 +1123,39 @@ def _gh(root, args):
     return 0, proc.stdout
 
 
+def _gh_bytes(root, args, timeout=120):
+    try:
+        proc = subprocess.run(["gh", *args], cwd=root, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, "gh unavailable or timed out"
+    if proc.returncode != 0:
+        msg = proc.stderr.decode("utf-8", "replace").strip()[-300:]
+        return None, f"gh exit {proc.returncode}: {msg}"
+    return proc.stdout, ""
+
+
 def _repo_name(root):
     return os.environ.get("GH_REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
 
 
-def _gh_api(root, endpoint):
+def _gh_api_result(root, endpoint):
     repo = _repo_name(root)
     if not repo:
-        return None
+        return None, "GH_REPO/GITHUB_REPOSITORY is not set"
     rc, out = _gh(root, ["api", f"repos/{repo}/{endpoint}"])
-    if rc is None or rc != 0 or out is None:
-        return None
+    if rc is None:
+        return None, "gh is not available"
+    if rc != 0 or out is None:
+        return None, f"gh api {endpoint} failed (exit {rc})"
     try:
-        return json.loads(out)
-    except ValueError:
-        return None
+        return json.loads(out), ""
+    except ValueError as e:
+        return None, f"gh api {endpoint}: invalid JSON: {e}"
+
+
+def _gh_api(root, endpoint):
+    data, _ = _gh_api_result(root, endpoint)
+    return data
 
 
 def _artifact_id(root, stage_dir, filename, doc):
@@ -1192,47 +1228,97 @@ def _parse_review(text, path):
     return doc
 
 
-def _issue_info(root, stage, candidate):
-    data = _gh_api(root, "issues?state=all&per_page=100")
-    if not isinstance(data, list):
-        return None
+def _issue_lookup(root, stage, candidate):
+    repo = _repo_name(root)
+    owner = repo.split("/", 1)[0] if "/" in repo else ""
     issues = []
-    for item in data:
-        if not isinstance(item, dict):
-            continue
-        body = item.get("body") or ""
-        info = {"number": item.get("number"), "body": body, "state": item.get("state"), "round": None,
-                "token": "", "commit": "", "batch": ""}
-        m = re.search(r"(?m)^\s*Round\s*:\s*(\d+)\s*$", body)
-        if m:
-            info["round"] = int(m.group(1))
-        m = re.search(r"(?m)^\s*Token\s*:\s*(\S+)\s*$", body)
-        if m:
-            info["token"] = m.group(1).strip()
-        m = re.search(r"(?m)^\s*Commit\s*:\s*([0-9a-fA-F]{7,40})\s*$", body)
-        if m:
-            info["commit"] = m.group(1).strip()
-        m = re.search(r"(?m)^\s*Batch\s*:\s*(\S+)\s*$", body)
-        if m:
-            info["batch"] = m.group(1).strip()
-        if candidate and candidate not in body and info["commit"] != candidate:
-            continue
-        if info["batch"] and info["batch"] != stage:
-            continue
-        issues.append(info)
+    page = 1
+    while page <= 50:
+        data, err = _gh_api_result(root, f"issues?state=all&per_page=100&page={page}")
+        if err:
+            return None, f"acceptance issue lookup failed: {err}"
+        if not isinstance(data, list):
+            return None, "acceptance issue lookup returned no list"
+        for item in data:
+            if not isinstance(item, dict) or item.get("pull_request"):
+                continue
+            body = item.get("body") or ""
+            info = {"number": item.get("number"), "body": body, "state": item.get("state"), "round": None,
+                    "token": "", "commit": "", "batch": "", "author": ""}
+            user = item.get("user") if isinstance(item.get("user"), dict) else {}
+            info["author"] = str(user.get("login") or "")
+            m = re.search(r"(?m)^\s*Round\s*:\s*(\d+)\s*$", body)
+            if m:
+                info["round"] = int(m.group(1))
+            m = re.search(r"(?m)^\s*Token\s*:\s*(\S+)\s*$", body)
+            if m:
+                info["token"] = m.group(1).strip()
+            m = re.search(r"(?m)^\s*Commit\s*:\s*([0-9a-fA-F]{7,40})\s*$", body)
+            if m:
+                info["commit"] = m.group(1).strip()
+            m = re.search(r"(?m)^\s*Batch\s*:\s*(\S+)\s*$", body)
+            if m:
+                info["batch"] = m.group(1).strip()
+            if info["author"] and owner and info["author"] != owner:
+                continue
+            if candidate and info["commit"] and info["commit"] != candidate:
+                continue
+            if candidate and not info["commit"] and candidate not in body:
+                continue
+            if info["batch"] and info["batch"] != stage:
+                continue
+            issues.append(info)
+        if len(data) < 100:
+            break
+        page += 1
     if not issues:
-        return None
+        return None, ""
     issues.sort(key=lambda x: (x.get("round") or 0, x.get("number") or 0))
-    return issues[-1]
+    return issues[-1], ""
+
+
+def _issue_info(root, stage, candidate):
+    info, _ = _issue_lookup(root, stage, candidate)
+    return info
 
 
 def _sections_ok(text):
-    checks = {
-        "总体通读": bool(re.search(r"总体通读", text)),
-        "状态机": bool(re.search(r"状态机", text)),
-        "管得太死的": bool(re.search(r"管得太死", text)),
-        "证据与未运行项": bool(re.search(r"证据与未运行项|证据与未运行", text)),
-    }
+    lines = text.splitlines()
+    headings = []
+    for i, line in enumerate(lines):
+        m = re.match(r"^(#{1,6})\s*(.*)$", line)
+        if m:
+            headings.append((i, len(m.group(1)), m.group(2)))
+    wanted = [
+        ("总体通读", r"总体通读", False),
+        ("状态机", r"状态机", True),
+        ("管得太死的", r"管得太死", False),
+        ("证据与未运行项", r"证据与未运行项", False),
+    ]
+    checks = {name: False for name, _, _ in wanted}
+    for name, pattern, need_cards in wanted:
+        for idx, (line_no, level, title) in enumerate(headings):
+            if not re.search(pattern, title):
+                continue
+            end = len(lines)
+            for next_no, next_level, _ in headings[idx + 1:]:
+                if next_level <= level:
+                    end = next_no
+                    break
+            body = "\n".join(lines[line_no + 1:end])
+            if name == "证据与未运行项" and body.strip().lower() == "none":
+                checks[name] = True
+                break
+            if not re.search(r"(?m)\bSession\s*:\s*\S+", body):
+                continue
+            if not re.search(r"(?m)\bModel\s*:\s*\S+", body):
+                continue
+            if need_cards:
+                cm = re.search(r"(?m)\bCards\s*:\s*(.+)$", body)
+                if not cm or not re.findall(r"\bP1\d*-[A-Z]\d+\b", cm.group(1)):
+                    continue
+            checks[name] = True
+            break
     return checks
 
 
@@ -1271,8 +1357,11 @@ def _validate_jobs(jobs_doc, stage, candidate):
     jobs = []
     if not isinstance(jobs_doc, dict):
         return ["jobs: no result"], due_lines, pending_lines, "", ""
-    if _commit_of(jobs_doc) and candidate and _commit_of(jobs_doc) != candidate:
+    jc = _commit_of(jobs_doc)
+    if candidate and jc != candidate:
         errors.append("jobs: result is for another commit")
+    if jobs_doc.get("result") is not None and not _is_pass(jobs_doc.get("result")):
+        errors.append(f"jobs: {jobs_doc.get('message') or jobs_doc.get('result')}")
     expected_pkg = str(jobs_doc.get("package") or "")
     expected_crit = str(jobs_doc.get("criteria") or "")
     if not expected_pkg:
@@ -1327,7 +1416,7 @@ def _validate_jobs(jobs_doc, stage, candidate):
             authorized = row.get("authorized", True)
             disclosed = row.get("disclosed", False)
             if job_id == "J16" and not _is_pass(status):
-                if authorized and status not in (None, "not run"):
+                if authorized and status not in (None, "not run", "not_run"):
                     pass
                 if not authorized and disclosed and str(status).strip().lower() in ("not run", "not_run", "missing"):
                     pending_lines.append((job_id, row))
@@ -1366,9 +1455,11 @@ def _validate_jobs(jobs_doc, stage, candidate):
                 errors.append(f"{want_id}: no result")
             elif _is_pass(row.get("status")):
                 due_lines.append((want_id, row))
-            elif str(row.get("status")).strip().lower() in ("not run", "not_run", "missing"):
+            elif (want_id == "J16" and row.get("authorized") is False and row.get("disclosed")
+                  and str(row.get("status")).strip().lower() in ("not run", "not_run", "missing")):
                 pending_lines.append((want_id, row))
-    # duplicate pass rows with same id
+            else:
+                errors.append(f"{want_id}: {row.get('status') or 'no result'}")
     seen_job_ids = set()
     for row in jobs:
         if row.get("selector"):
@@ -1387,6 +1478,8 @@ def _validate_jobs(jobs_doc, stage, candidate):
             errors.append(f"{selector}/{sysname}/{grp}: wrong file")
         elif _is_pass(row.get("status")):
             due_lines.append((f"{selector}/{sysname}/{grp}", row))
+        else:
+            errors.append(f"{selector}/{sysname}/{grp}: {row.get('status') or 'no result'}")
     for key, row in seen.items():
         if key == "_jobs":
             continue
@@ -1395,26 +1488,70 @@ def _validate_jobs(jobs_doc, stage, candidate):
     return errors, due_lines, pending_lines, expected_pkg, expected_crit
 
 
-def _validate_judge(doc, stage, candidate, label):
+def _judge_due(root, stage):
+    if root is None:
+        return {"regression": 32}, []
+    path = pathlib.Path(root) / "evals" / "lines.toml"
+    if not path.is_file():
+        return {"regression": 32}, []
+    try:
+        doc = _toml(path)
+    except Exception:
+        return {"regression": 32}, []
+    current = STAGE_RANK.get(stage)
+    reg_count = 32
+    required = []
+    for name, val in doc.items():
+        if not isinstance(val, dict):
+            continue
+        if name == "regression":
+            n = val.get("n")
+            if type(n) is int and n > 0:
+                reg_count = n
+            continue
+        if not any(k in val for k in ("from", "to", "n", "pass", "runs")):
+            continue
+        if current is None:
+            continue
+        frm = STAGE_RANK.get(str(val.get("from") or "1"), 1)
+        to = val.get("to")
+        to_rank = STAGE_RANK.get(str(to), 6) if to is not None else 6
+        if frm <= current <= to_rank:
+            required.append(name)
+    return {"regression": reg_count}, required
+
+
+def _validate_judge(doc, stage, candidate, label, root=None):
     errors = []
     if not isinstance(doc, dict):
         return [f"{label}: no result"]
-    if _commit_of(doc) and candidate and _commit_of(doc) != candidate:
+    jc = _commit_of(doc)
+    if candidate and jc != candidate:
         errors.append(f"{label}: result is for another commit")
+    if doc.get("result") is not None and not _is_pass(doc.get("result")):
+        errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
     if doc.get("stage") and str(doc.get("stage")) != stage:
         errors.append(f"{label}: result is for another batch")
+    if not str(doc.get("package") or "").strip():
+        errors.append(f"{label}: missing package")
+    if not str(doc.get("criteria") or "").strip():
+        errors.append(f"{label}: missing criteria")
     suites = doc.get("suites")
     if not isinstance(suites, dict):
         suites = {}
     finish_key = f"finish-{stage}"
-    finish = suites.get(finish_key) or suites.get("finish-1")
-    if finish is not None:
+    finish = suites.get(finish_key)
+    if finish is None:
+        errors.append(f"{label}: {finish_key}: no result")
+    else:
         runs = finish.get("runs") if isinstance(finish, dict) else finish
         if not isinstance(runs, list) or len(runs) == 0:
             errors.append(f"{label}: {finish_key}: 0 runs")
         elif len(runs) != 3 or not all(_is_pass(x) for x in runs):
             errors.append(f"{label}: {finish_key}: runs did not all pass")
     reg = suites.get("regression")
+    counts, required = _judge_due(root, stage)
+    expected_n = counts.get("regression", 32)
     if reg is None:
         errors.append(f"{label}: regression: no result")
     else:
@@ -1422,7 +1559,7 @@ def _validate_judge(doc, stage, candidate, label):
         if not isinstance(questions, dict) or len(questions) == 0:
             errors.append(f"{label}: regression: 0 rows")
         else:
-            if len(questions) != 32:
+            if len(questions) != expected_n:
                 errors.append(f"{label}: regression: missing rows")
             wrong = 0
             whole_failed = False
@@ -1453,7 +1590,71 @@ def _validate_judge(doc, stage, candidate, label):
                 errors.append(f"{label}: regression: below the line")
             if whole_failed:
                 errors.append(f"{label}: regression: a whole question failed")
+    for name in required:
+        val = None
+        for k in (name,):
+            if k in suites:
+                val = suites.get(k)
+        entries = None
+        src = None
+        if root is not None:
+            try:
+                src = _toml(pathlib.Path(root) / "evals" / "lines.toml")
+            except Exception:
+                src = None
+        if isinstance(src, dict) and isinstance(src.get(name), dict):
+            entries = src[name].get("entries")
+        keys = [f"{name}.{e}" for e in entries] if isinstance(entries, list) and entries else [name]
+        for k in keys:
+            if k not in suites:
+                errors.append(f"{label}: {k}: no result")
+                continue
+            v = suites.get(k)
+            if isinstance(v, dict) and v.get("result") is not None and not _is_pass(v.get("result")):
+                errors.append(f"{label}: {k}: {v.get('result')}")
     return errors
+
+
+def _due_scenes(root, stage):
+    path = pathlib.Path(root) / "docs" / "tasks" / "_p15-scenes.json"
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    scenes = doc.get("scenes") if isinstance(doc, dict) else doc
+    if not isinstance(scenes, list):
+        return None
+    current = STAGE_RANK.get(stage)
+    if current is None:
+        return None
+    due = []
+    for item in scenes:
+        if not isinstance(item, dict) or not item.get("id"):
+            continue
+        batch = str(item.get("batch") or "")
+        rank = STAGE_RANK.get(batch)
+        if rank is not None and rank <= current:
+            due.append(str(item["id"]))
+    return due
+
+
+def _parse_slowdown(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if not text:
+        return None
+    m = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*%?", text)
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except ValueError:
+        return None
 
 
 def _stage_result_errors(root, stage):
@@ -1467,6 +1668,9 @@ def _stage_result_errors(root, stage):
         if msg and msg not in errors_by_step[step]:
             errors_by_step[step].append(msg)
 
+    repo = _repo_name(root)
+    if not repo:
+        add(0, "github repository is not configured (GH_REPO/GITHUB_REPOSITORY)")
     candidate = ""
     cand_doc, _ = _load_result(stage_dir / "candidate.json")
     if cand_doc:
@@ -1486,7 +1690,7 @@ def _stage_result_errors(root, stage):
                     candidate = _commit_of(doc)
                     break
 
-    # step 1
+    due_scenes = _due_scenes(root, stage)
     for sysname in ("linux", "macos", "windows"):
         path = stage_dir / f"{sysname}.json"
         doc, text = loaded.get(path.name, _load_result(path))
@@ -1511,12 +1715,18 @@ def _stage_result_errors(root, stage):
         if len(scene_items) == 0:
             add(1, f"{sysname}: 0 scenes")
             continue
+        scene_map = {}
         for name, status in scene_items:
             st = str(status if not isinstance(status, dict) else status.get("status", status.get("result"))).strip().lower()
+            scene_map[str(name)] = st
             if st == "skipped":
                 add(1, f"{name}: skipped on {sysname}")
             elif st not in ("pass", "passed", "ok", "success", "green"):
                 add(1, f"{name}: {st or 'no result'} on {sysname}")
+        if due_scenes is not None:
+            for scene_id in due_scenes:
+                if scene_id not in scene_map:
+                    add(1, f"{scene_id}: no result on {sysname}")
     if not candidate:
         add(1, "candidate: no result")
 
@@ -1539,16 +1749,10 @@ def _stage_result_errors(root, stage):
             return doc
         return doc
 
-    # steps 2-7
     for step in range(2, 8):
         names = list(STAGE_FILES[step])
         if step == 4 and stage == "2A":
-            if (stage_dir / "daily.json").is_file():
-                names = ["daily.json"]
-            elif (stage_dir / "audit.json").is_file():
-                names = ["audit.json"]
-            else:
-                names = ["daily.json"]
+            names = ["audit.json", "daily.json"]
         docs = []
         for name in names:
             doc = check_common(step, name, RESULT_LABELS.get(name, pathlib.Path(name).stem))
@@ -1556,27 +1760,39 @@ def _stage_result_errors(root, stage):
         if step == 2:
             doc = docs[0] if docs else None
             if doc is not None:
-                if int(doc.get("crates_changed") or 0) != 0:
-                    add(2, "drill: crates changed")
-                if doc.get("result") is not None and not _is_pass(doc.get("result")):
-                    add(2, str(doc.get("message") or doc.get("result")))
+                if "result" not in doc or not _is_pass(doc.get("result")):
+                    add(2, str(doc.get("message") or doc.get("result") or "result: no result"))
+                if "crates_changed" not in doc:
+                    add(2, "drill: missing crates_changed")
+                else:
+                    try:
+                        if int(doc.get("crates_changed")) != 0:
+                            add(2, "drill: crates changed")
+                    except (TypeError, ValueError):
+                        add(2, "drill: crates_changed is not a number")
         elif step == 3:
             doc = docs[0] if docs else None
             if doc is not None:
-                if doc.get("result") is not None and not _is_pass(doc.get("result")):
-                    add(3, str(doc.get("message") or doc.get("result")))
+                if "result" not in doc or not _is_pass(doc.get("result")):
+                    add(3, str(doc.get("message") or doc.get("result") or "result: no result"))
                 gates = doc.get("gates")
-                if isinstance(gates, dict):
+                if not isinstance(gates, dict):
+                    add(3, "usability: missing gates")
+                else:
                     for key, value in gates.items():
                         if not _is_pass(value):
                             add(3, f"{key}: {value}")
         elif step == 4:
-            doc = next((d for d in docs if d is not None), None)
-            if doc is not None:
-                if not _is_pass(doc.get("result", "pass")):
-                    add(4, str(doc.get("message") or doc.get("result")))
+            for doc, name in zip(docs, names):
+                if doc is None:
+                    continue
+                label = RESULT_LABELS.get(name, pathlib.Path(name).stem)
+                if "result" not in doc or not _is_pass(doc.get("result")):
+                    add(4, str(doc.get("message") or doc.get("result") or f"{label}: result: no result"))
                 counts = doc.get("counts")
-                if isinstance(counts, dict):
+                if not isinstance(counts, dict):
+                    add(4, f"{label}: missing counts")
+                else:
                     for key, value in counts.items():
                         if value != 0:
                             add(4, f"{key}: {value}")
@@ -1584,40 +1800,68 @@ def _stage_result_errors(root, stage):
                     add(4, f"audit errors: {len(doc['errors'])}")
                 elif isinstance(doc.get("errors"), int) and doc.get("errors") != 0:
                     add(4, f"audit errors: {doc.get('errors')}")
-                if not _is_pass(doc.get("faults", "pass")):
-                    add(4, f"faults: {doc.get('faults')}")
+                if "faults" not in doc or not _is_pass(doc.get("faults")):
+                    add(4, f"faults: {doc.get('faults') if 'faults' in doc else 'no result'}")
         elif step == 5:
             doc = docs[0] if docs else None
             if doc is not None:
-                if not _is_pass(doc.get("result", "pass")):
-                    add(5, str(doc.get("message") or doc.get("result")))
+                if "result" not in doc or not _is_pass(doc.get("result")):
+                    add(5, str(doc.get("message") or doc.get("result") or "result: no result"))
+                if "files" not in doc:
+                    add(5, "coverage: missing files")
+                else:
+                    try:
+                        if int(doc.get("files")) <= 0:
+                            add(5, "coverage: 0 files")
+                    except (TypeError, ValueError):
+                        add(5, "coverage: files is not a number")
         elif step == 6:
             doc = docs[0] if docs else None
             if doc is not None:
-                if not _is_pass(doc.get("result", "pass")):
-                    add(6, str(doc.get("message") or doc.get("result")))
-                survivors = doc.get("survivors") or []
-                if isinstance(survivors, list):
-                    for item in survivors:
+                if "result" not in doc or not _is_pass(doc.get("result")):
+                    add(6, str(doc.get("message") or doc.get("result") or "result: no result"))
+                if "survivors" not in doc or not isinstance(doc.get("survivors"), list):
+                    add(6, "mutants: missing survivors list")
+                else:
+                    for item in doc.get("survivors"):
                         if isinstance(item, dict):
                             sid = item.get("id") or item.get("file") or "survivor"
                             if not str(item.get("conclusion") or item.get("reason") or "").strip():
                                 add(6, f"{sid}: no conclusion")
+                        else:
+                            add(6, f"{item}: no conclusion")
         elif step == 7:
             doc = docs[0] if docs else None
             if doc is not None:
-                result_text = doc.get("message") or doc.get("result")
-                if doc.get("result") is not None and str(doc.get("result")).strip().lower() != "pass" and not doc.get("slowdown_percent"):
-                    if not _is_pass(doc.get("result")):
-                        add(7, str(result_text))
-                slowdown = doc.get("slowdown_percent", doc.get("slowdown"))
-                try:
-                    slowdown = float(slowdown) if slowdown is not None else 0.0
-                except (TypeError, ValueError):
+                if "result" not in doc:
+                    add(7, "perf: missing result")
+                elif not _is_pass(doc.get("result")):
+                    add(7, str(doc.get("message") or doc.get("result")))
+                if "slowdown_percent" not in doc and not doc.get("baseline_missing"):
+                    add(7, "perf: missing slowdown_percent")
+                if doc.get("baseline_missing") and not str(doc.get("baseline") or "").strip():
+                    add(7, "perf: baseline missing without explanation")
+                slowdown = _parse_slowdown(doc.get("slowdown_percent", doc.get("slowdown")))
+                if doc.get("slowdown_percent") is not None or doc.get("slowdown") is not None:
+                    if slowdown is None:
+                        add(7, "perf: slowdown_percent is not a number")
+                if slowdown is None:
                     slowdown = 0.0
                 reason = str(doc.get("reason") or "").strip()
-                if slowdown > 20 and not reason:
-                    text = doc.get("message") or (result_text if result_text and not _is_pass(result_text) else "")
+                hard_bad = False
+                if isinstance(doc.get("hard_limits"), dict):
+                    hard_bad = any(not _is_pass(v) for v in doc["hard_limits"].values())
+                for hk in ("hard_limit", "hard_line", "over_limit"):
+                    if doc.get(hk) is not None and not _is_pass(doc.get(hk)):
+                        hard_bad = True
+                joined = (str(doc.get("result") or "") + " " + str(doc.get("message") or "")).lower()
+                if any(word in joined for word in ("hard line", "hard limit", "硬线", "超限")):
+                    if not _is_pass(doc.get("result")):
+                        hard_bad = True
+                if hard_bad:
+                    add(7, str(doc.get("message") or "performance hard limit failed"))
+                if slowdown > 20 and (not reason or hard_bad):
+                    text = doc.get("message") or (str(doc.get("result")) if not _is_pass(doc.get("result")) else "")
                     if not text:
                         text = f"performance: {slowdown:g}% slower without reason"
                     add(7, str(text))
@@ -1637,10 +1881,11 @@ def _stage_result_errors(root, stage):
                             if not str(observations.get(key) or "").strip():
                                 add(7, f"observations: no comparison for {key}")
 
-    # step 9
     finish_name = f"finish-{stage}.json"
     finish_doc = check_common(9, finish_name, f"finish-{stage}")
     if finish_doc is not None:
+        if finish_doc.get("result") is not None and not _is_pass(finish_doc.get("result")):
+            add(9, str(finish_doc.get("message") or finish_doc.get("result")))
         runs = finish_doc.get("runs")
         if isinstance(runs, list):
             if len(runs) == 0:
@@ -1651,7 +1896,7 @@ def _stage_result_errors(root, stage):
             add(9, f"finish-{stage}: no runs")
     judge_doc = check_common(9, "judge-all.json", "judge-all")
     if judge_doc is not None:
-        for e in _validate_judge(judge_doc, stage, candidate, "judge-all"):
+        for e in _validate_judge(judge_doc, stage, candidate, "judge-all", root):
             add(9, e)
     jobs_doc = None
     jobs_path = stage_dir / "jobs.json"
@@ -1668,65 +1913,134 @@ def _stage_result_errors(root, stage):
         jerrs, due_lines, pending_lines, pkg, crit = _validate_jobs(jobs_doc, stage, candidate)
         for e in jerrs:
             add(9, e)
+        if isinstance(judge_doc, dict):
+            jpkg = str(judge_doc.get("package") or "")
+            jcrit = str(judge_doc.get("criteria") or "")
+            if jpkg and pkg and jpkg != pkg:
+                add(9, "jobs: package differs from judge-all")
+            if jcrit and crit and jcrit != crit:
+                add(9, "jobs: criteria differs from judge-all")
     else:
         due_lines, pending_lines, pkg, crit = [], [], "", ""
         if stage != "0":
             add(9, "jobs: no result")
 
-    # artifact verification for any result file that names an artifact
-    repo = _repo_name(root)
+    artifacts_map = stage_dir / "artifacts.json"
+    mapping = None
+    if artifacts_map.is_file():
+        try:
+            mapping = json.loads(artifacts_map.read_text(encoding="utf-8"))
+        except ValueError:
+            add(0, "artifacts.json: invalid JSON")
+        if mapping is not None and not isinstance(mapping, dict):
+            add(0, "artifacts.json: not an object")
+            mapping = None
+    need_ids = artifacts_map.is_file() or os.environ.get("GITHUB_ACTIONS") == "true"
+    seen_ids = set()
+    zip_cache = {}
+
+    def artifact_zip(art_id):
+        if art_id in zip_cache:
+            return zip_cache[art_id]
+        data, err = _gh_bytes(root, ["api", f"repos/{repo}/actions/artifacts/{art_id}/zip"])
+        if data is None:
+            zip_cache[art_id] = (None, err)
+        else:
+            zip_cache[art_id] = (data, "")
+        return zip_cache[art_id]
+
+    result_names = set(loaded) | {
+        "linux.json", "macos.json", "windows.json", "drill.json", "usability.json",
+        "audit.json", "daily.json", "coverage.json", "mutants.json", "perf.json",
+        "judge-all.json", "jobs.json", finish_name,
+    }
+    for path in sorted(stage_dir.glob("*")):
+        if path.is_file() and path.suffix == ".json" and path.name != "artifacts.json":
+            result_names.add(path.name)
+    for name in sorted(result_names):
+        if name == "candidate.json":
+            continue
+        path = stage_dir / name
+        if not path.is_file():
+            continue
+        doc, _ = loaded.get(name, _load_result(path))
+        aid = _artifact_id(root, stage_dir, path.name, doc)
+        if aid is None:
+            if need_ids:
+                add(_step_for_name(name), f"{name}: no artifact id")
+            continue
+        if repo:
+            if aid in seen_ids:
+                pass
+            seen_ids.add(aid)
+            art, err = _gh_api_result(root, f"actions/artifacts/{aid}")
+            if err or not isinstance(art, dict) or not art:
+                add(_step_for_name(name), f"artifact {aid}: query failed" + (f": {err}" if err else ""))
+                continue
+            wr = art.get("workflow_run") if isinstance(art.get("workflow_run"), dict) else {}
+            run_commit = str(wr.get("head_sha") or art.get("head_sha") or art.get("commit") or "")
+            if not run_commit:
+                add(_step_for_name(name), f"artifact {aid}: missing commit")
+            elif candidate and run_commit != candidate:
+                add(_step_for_name(name), f"artifact {aid} ran on another commit")
+            digest = str(art.get("digest") or "")
+            if not digest:
+                add(_step_for_name(name), f"artifact {aid}: missing digest")
+                continue
+            hexd = digest.split(":", 1)[1] if digest.startswith("sha256:") else digest
+            local = hashlib.sha256(path.read_bytes()).hexdigest()
+            if local == hexd:
+                continue
+            zdata, zerr = artifact_zip(aid)
+            ok = False
+            if zdata is not None:
+                zip_hex = hashlib.sha256(zdata).hexdigest()
+                if zip_hex == hexd:
+                    try:
+                        import io
+                        import zipfile
+                        with zipfile.ZipFile(io.BytesIO(zdata)) as zf:
+                            for member in zf.namelist():
+                                base = member.replace("\\", "/").rsplit("/", 1)[-1]
+                                if base != path.name and not member.endswith("/" + path.name) and member != path.name:
+                                    continue
+                                content = zf.read(member)
+                                if hashlib.sha256(content).hexdigest() == local:
+                                    ok = True
+                                    break
+                    except Exception:
+                        ok = False
+            if not ok:
+                add(_step_for_name(name), f"{path.name} does not match artifact {aid}")
+
     if repo:
-        seen_ids = set()
-        for path in sorted(stage_dir.glob("*")):
-            if not path.is_file() or path.name == "artifacts.json":
-                continue
-            if path.suffix not in (".json", ".txt"):
-                continue
-            if path.name in loaded:
-                doc, text = loaded[path.name]
+        nq = "actions/workflows/nightly.yml/runs?per_page=100"
+        if candidate:
+            nq += f"&head_sha={candidate}"
+        data, nerr = _gh_api_result(root, nq)
+        if nerr:
+            add(1, f"nightly: query failed: {nerr}")
+        elif not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list) or not data.get("workflow_runs"):
+            add(1, "nightly: no result")
+        else:
+            runs = [r for r in data["workflow_runs"] if isinstance(r, dict)]
+            matching = [r for r in runs if candidate and str(r.get("head_sha") or "") == candidate]
+            if candidate and not matching:
+                add(1, "nightly: no result on this commit")
             else:
-                doc, text = _load_result(path)
-            aid = _artifact_id(root, stage_dir, path.name, doc)
-            if aid is None:
-                continue
-            key = (path.name, str(aid))
-            if key in seen_ids:
-                continue
-            seen_ids.add(key)
-            art = _gh_api(root, f"actions/artifacts/{aid}")
-            if art is None:
-                continue
-            run_commit = ""
-            if isinstance(art, dict):
-                wr = art.get("workflow_run")
-                if isinstance(wr, dict):
-                    run_commit = wr.get("head_sha") or ""
-                run_commit = run_commit or art.get("head_sha") or art.get("commit") or ""
-            if run_commit and candidate and run_commit != candidate:
-                add(_step_for_name(path.name), f"artifact {aid} ran on another commit")
-            digest = ""
-            if isinstance(art, dict):
-                digest = str(art.get("digest") or "")
-            if digest:
-                hexd = digest.split(":", 1)[1] if digest.startswith("sha256:") else digest
-                local = hashlib.sha256(path.read_bytes()).hexdigest()
-                if local != hexd:
-                    add(_step_for_name(path.name), f"{path.name} does not match artifact {aid}")
+                pick = matching if candidate else runs
+                completed = [r for r in pick if str(r.get("conclusion") or "").strip()]
+                if not completed:
+                    add(1, "nightly: no completed run on this commit")
+                else:
+                    if any(r.get("created_at") for r in completed):
+                        completed.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+                    first = completed[0]
+                    concl = str(first.get("conclusion") or "").strip().lower()
+                    if concl not in ("success",):
+                        sha = str(first.get("head_sha") or candidate)
+                        add(1, f"nightly is red since {sha[:7]}")
 
-    # nightly latest run state
-    nightly = _gh_api(root, "actions/workflows/nightly.yml/runs?branch=main&per_page=30")
-    if isinstance(nightly, dict):
-        runs = nightly.get("workflow_runs")
-        if isinstance(runs, list) and runs:
-            runs = sorted(runs, key=lambda r: str(r.get("created_at") or ""), reverse=True) if any("created_at" in r for r in runs if isinstance(r, dict)) else runs
-            first = runs[0]
-            if isinstance(first, dict):
-                concl = str(first.get("conclusion") or "").strip().lower()
-                if concl and concl not in ("success",):
-                    sha = str(first.get("head_sha") or first.get("headSha") or candidate)
-                    add(1, f"nightly is red since {sha[:7]}")
-
-    # reviews and acceptance (steps 8/10)
     reviews = []
     if docs_dir.is_dir():
         for path in sorted(docs_dir.glob(f"{stage}-review-*.md")):
@@ -1736,15 +2050,22 @@ def _stage_result_errors(root, stage):
     if not reviews:
         review_errors.append(f"no acceptance for batch {stage}")
     else:
-        issue = _issue_info(root, stage, candidate)
-        expected_round = issue.get("round") if isinstance(issue, dict) and issue.get("round") is not None else None
+        issue, issue_err = _issue_lookup(root, stage, candidate)
+        if issue_err:
+            review_errors.append(issue_err)
+        expected_round = issue.get("round") if isinstance(issue, dict) else None
         expected_token = issue.get("token") if isinstance(issue, dict) else ""
+        if issue is None and not issue_err:
+            review_errors.append(f"no acceptance issue for batch {stage}")
+        elif isinstance(issue, dict):
+            if expected_round is None:
+                review_errors.append("acceptance issue has no round")
+            if not expected_token:
+                review_errors.append("acceptance issue has no token")
         if expected_round is None and expected_token == "":
-            # fall back to the highest review round when no issue is available
             rounds = [r["round"] for r in reviews if r["round"] is not None]
             expected_round = max(rounds) if rounds else None
-        cand_reviews = [r for r in reviews if (not r["commit"] or not candidate or r["commit"] == candidate)]
-        other_reviews = [r for r in reviews if r not in cand_reviews]
+        cand_reviews = [r for r in reviews if r["commit"] and candidate and r["commit"] == candidate]
         if not cand_reviews:
             review_errors.append("acceptance is for another commit")
         else:
@@ -1752,7 +2073,7 @@ def _stage_result_errors(root, stage):
             for r in cand_reviews:
                 if expected_round is not None and r["round"] is not None and r["round"] != expected_round:
                     continue
-                if expected_token and r["token"] and r["token"] != expected_token:
+                if expected_token and (not r["token"] or r["token"] != expected_token):
                     review_errors.append("token does not match the issue")
                     continue
                 current.append(r)
@@ -1774,22 +2095,76 @@ def _stage_result_errors(root, stage):
     for msg in review_errors:
         add(10, msg)
 
-    # real models line
     real_line = "real models: not run"
+    real_checked = False
     for real_name in ("real.json", "real.jsonl", "real.txt"):
         rpath = stage_dir / real_name
-        if rpath.is_file():
-            text = rpath.read_text(encoding="utf-8")
-            low = text.lower()
-            if "not run" in low or "not_run" in low:
-                real_line = "real models: not run"
-            else:
-                doc, _ = _load_result(rpath)
-                if doc and _is_pass(doc.get("result", doc.get("status", ""))):
-                    real_line = "real models: pass"
-                elif doc and str(doc.get("result", doc.get("status", ""))).strip().lower() == "fail":
-                    add(9, "real models: failed")
-            break
+        if not rpath.is_file():
+            continue
+        text = rpath.read_text(encoding="utf-8")
+        doc = None
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                doc = parsed
+        except ValueError:
+            doc = None
+        commits = set(re.findall(r"(?mi)^\s*\"?(?:commit|Commit)\"?\s*[:=]\s*\"?([0-9a-fA-F]{7,40})\b", text))
+        if doc is not None:
+            c = _commit_of(doc)
+            if c:
+                commits.add(c)
+        if not commits:
+            add(9, "real models: missing commit")
+        for c in commits:
+            if candidate and c != candidate:
+                add(9, "real models: result is for another commit")
+        statuses = []
+        if doc is not None:
+            for key in ("result", "status"):
+                if key in doc:
+                    statuses.append(str(doc.get(key)).strip().lower())
+            for key in ("runs", "results"):
+                val = doc.get(key)
+                if isinstance(val, list):
+                    for item in val:
+                        if isinstance(item, dict):
+                            statuses.append(str(item.get("status", item.get("result", ""))).strip().lower())
+                        else:
+                            statuses.append(str(item).strip().lower())
+        else:
+            for line in text.splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    item = None
+                if isinstance(item, dict):
+                    for key in ("result", "status"):
+                        if key in item:
+                            statuses.append(str(item.get(key)).strip().lower())
+                    lc = _commit_of(item)
+                    if lc and candidate and lc != candidate:
+                        add(9, "real models: result is for another commit")
+                    continue
+                m = re.search(r"(?i)\b(?:result|status)\s*[:=]\s*(\S+)", line)
+                if m:
+                    statuses.append(m.group(1).strip().lower())
+        if not statuses:
+            add(9, "real models: missing result")
+        elif any(s in ("fail", "failed", "failure", "error") or (s and s not in ("pass", "passed", "ok", "success", "not run", "not_run", "missing", "notrun") and "not run" not in s) for s in statuses):
+            add(9, "real models: failed")
+            real_line = "real models: fail"
+        elif all(s in ("not run", "not_run", "missing", "notrun") or "not run" in s for s in statuses):
+            real_line = "real models: not run"
+        elif all(s in ("pass", "passed", "ok", "success") for s in statuses):
+            real_line = "real models: pass"
+        else:
+            add(9, "real models: failed")
+            real_line = "real models: fail"
+        real_checked = True
+        break
 
     ordered = []
     for step in sorted(errors_by_step):
@@ -1816,7 +2191,7 @@ def stage_report(root, stage):
         if step == 1:
             names = ["linux.json", "macos.json", "windows.json"]
         elif step in STAGE_FILES:
-            names = (["daily.json", "audit.json"] if step == 4 and stage == "2A" else list(STAGE_FILES[step]))
+            names = (["audit.json", "daily.json"] if step == 4 and stage == "2A" else list(STAGE_FILES[step]))
         elif step == 8:
             names = []
         elif step == 9:
@@ -1843,7 +2218,6 @@ def stage_report(root, stage):
             parts.append(f"{name}{run}{art}")
         if step in (8, 10):
             reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
-            label = "readthrough" if step == 8 else "acceptance"
             for p in reviews:
                 parts.append(str(p.relative_to(root)))
         if parts:
@@ -1873,9 +2247,9 @@ def stage_report(root, stage):
     return [], out
 
 
-def _git(root, *args):
+def _git(root, *args, timeout=30):
     try:
-        proc = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=30)
+        proc = subprocess.run(["git", *args], cwd=root, capture_output=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None, b""
     if proc.returncode != 0:
@@ -1898,7 +2272,9 @@ def packaged_paths(root, ref):
     for name in text.splitlines():
         if not name:
             continue
-        if name in EXCLUDED_FILES or any(name.startswith(prefix) for prefix in EXCLUDED_PREFIXES):
+        if any(name.startswith(prefix) for prefix in EXCLUDED_PREFIXES):
+            continue
+        if pathlib.Path(name).name in EXCLUDED_FILES:
             continue
         out.append(name)
     return sorted(out)
@@ -1924,35 +2300,60 @@ def digest_lines(root, ref):
     return [f"{dig[name]}  {name}" for name in sorted(dig)]
 
 
+def _has_commit(root, sha):
+    rc, _ = _git(root, "cat-file", "-e", f"{sha}^{{commit}}")
+    return rc == 0
+
+
+def _ensure_commit(root, repo, sha):
+    if not sha or _has_commit(root, sha):
+        return True
+    _git(root, "fetch", "--no-tags", "origin", sha, timeout=120)
+    if _has_commit(root, sha):
+        return True
+    _git(root, "fetch", "--no-tags", "origin", "+refs/heads/*:refs/remotes/origin/*", timeout=120)
+    if _has_commit(root, sha):
+        return True
+    if repo:
+        data = _gh_api(root, f"commits/{sha}/pulls")
+        if isinstance(data, list):
+            for pr in data:
+                if not isinstance(pr, dict) or not pr.get("number"):
+                    continue
+                _git(root, "fetch", "--no-tags", "origin", f"pull/{pr['number']}/head", timeout=120)
+                if _has_commit(root, sha):
+                    return True
+    return False
+
+
+def _gate_candidate(root, stage):
+    gate_doc = pathlib.Path(root) / "docs" / "gates" / f"{stage}.md"
+    if not gate_doc.is_file():
+        return None, None
+    text = gate_doc.read_text(encoding="utf-8")
+    cand = ""
+    for pattern in (r"(?m)^\s*Candidate\s*:\s*([0-9a-fA-F]{7,40})\s*$",
+                    r"(?m)^\s*Commit\s*:\s*([0-9a-fA-F]{7,40})\s*$"):
+        mm = re.search(pattern, text)
+        if mm:
+            cand = mm.group(1).strip()
+            break
+    if not cand:
+        mm = re.search(r"[0-9a-fA-F]{40}", text)
+        if mm:
+            cand = mm.group(0)
+    return cand, text
+
+
 def _branch_contains(root, repo, branch, commit):
     data = _gh_api(root, f"compare/{branch}...{commit}")
     if isinstance(data, dict):
         return str(data.get("status") or "") in ("identical", "behind")
-    # local git fallback
     rc, _ = _git(root, "merge-base", "--is-ancestor", commit, f"refs/heads/{branch}")
     if rc == 0:
         return True
     rc, _ = _git(root, "merge-base", "--is-ancestor", commit, f"refs/remotes/origin/{branch}")
     return rc == 0
-
-
-def _accepted_status(item, expected_app):
-    if not isinstance(item, dict):
-        return False
-    if str(item.get("state") or "").lower() != "success":
-        return False
-    creator = item.get("creator") if isinstance(item.get("creator"), dict) else {}
-    app = item.get("app") if isinstance(item.get("app"), dict) else {}
-    cid = creator.get("id") or app.get("id")
-    if expected_app is not None and cid is not None and str(cid) != str(expected_app):
-        return False
-    if creator:
-        typ = str(creator.get("type") or "").lower()
-        login = str(creator.get("login") or "")
-        if typ == "bot" or login.endswith("[bot]") or expected_app is not None:
-            return True
-        return False
-    return True
 
 
 def _expected_gate_app(root):
@@ -1963,10 +2364,78 @@ def _expected_gate_app(root):
         data = _toml(plan)
     except Exception:
         return None
-    value = data.get("bench_app")
-    if isinstance(value, dict):
-        value = value.get("id") or value.get("app_id")
-    return value
+    for key in ("gate_app", "session_app", "real_clock_app"):
+        value = data.get(key)
+        if isinstance(value, dict):
+            value = value.get("id") or value.get("app_id") or value.get("login") or value.get("slug")
+        if value:
+            return value
+    return None
+
+
+def _accepted_status(item, expected_app):
+    if not isinstance(item, dict):
+        return False
+    if str(item.get("state") or "").lower() != "success":
+        return False
+    creator = item.get("creator") if isinstance(item.get("creator"), dict) else {}
+    app = item.get("app") if isinstance(item.get("app"), dict) else {}
+    login = str(creator.get("login") or "")
+    cid = str(creator.get("id") or "")
+    app_id = str(app.get("id") or item.get("app_id") or "")
+    app_slug = str(app.get("slug") or "")
+    app_login = f"{app_slug}[bot]" if app_slug else ""
+    typ = str(creator.get("type") or "").lower()
+    if expected_app is not None:
+        wanted = str(expected_app)
+        if wanted == cid or wanted == app_id or wanted == login or wanted == app_slug or wanted == app_login:
+            return True
+        return False
+    bots = {login, app_login}
+    if not any(bots):
+        return False
+    if "github-actions[bot]" in bots or any(b in ("dependabot[bot]", "cubic-dev-ai[bot]") for b in bots):
+        return False
+    return any(re.fullmatch(r"[a-z0-9][a-z0-9-]*-session\[bot\]", b) for b in bots if b) or (
+        typ == "bot" and any(b.endswith("[bot]") for b in bots if b))
+
+
+def _real_clock_ok(root, commit, gate_cand, version, patch, major, minor, errors):
+    require_clock = False
+    if (major, minor) == (0, 4):
+        releases, rerr = _gh_api_result(root, "releases?per_page=100")
+        tags = []
+        if isinstance(releases, list):
+            for rel in releases:
+                if isinstance(rel, dict) and rel.get("tag_name"):
+                    tags.append(str(rel.get("tag_name")))
+        if version == "0.4.0":
+            require_clock = True
+        else:
+            lower = []
+            for t in tags:
+                mm = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t)
+                if mm and (int(mm.group(1)), int(mm.group(2))) == (0, 4):
+                    lower.append(int(mm.group(3)))
+            if not lower or all(x >= patch for x in lower):
+                require_clock = True
+    if not require_clock:
+        return
+    status_commit = gate_cand if version == "0.4.0" else commit
+    statuses, serr = _gh_api_result(root, f"commits/{status_commit}/statuses?per_page=100")
+    if serr:
+        errors.append("no two real days on this build yet")
+        return
+    expected_app = _expected_gate_app(root)
+    latest = None
+    if isinstance(statuses, list):
+        items = [x for x in statuses if isinstance(x, dict) and x.get("context") == "gate/real-clock"]
+        if any(x.get("created_at") for x in items):
+            items.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        if items:
+            latest = items[0]
+    if latest is None or not _accepted_status(latest, expected_app):
+        errors.append("no two real days on this build yet")
 
 
 def release_errors(root, tag, commit, repo=None):
@@ -1984,27 +2453,35 @@ def release_errors(root, tag, commit, repo=None):
         on_main = _branch_contains(root, repo, "main", commit)
         if not on_branch or on_main:
             errors.append(f"{version} must come from {branch}: main already has half of the next version")
-    stage = {(0, 2): "1", (0, 3): "2B", (0, 4): "3", (0, 5): "4", (1, 0): "A"}.get((major, minor), "1")
+    stage = GATE_STAGE_BY_VERSION.get((major, minor))
+    if stage is None:
+        errors.append(f"unknown version {version}: no batch gate mapping")
+        return errors
     gate_doc = root / "docs" / "gates" / f"{stage}.md"
     if not gate_doc.is_file():
         errors.append(f"no docs/gates/{stage}.md")
         return errors
     text = gate_doc.read_text(encoding="utf-8")
-    cand = ""
-    for pattern in (r"(?m)^\s*Candidate\s*:\s*([0-9a-fA-F]{7,40})\s*$",
-                    r"(?m)^\s*Commit\s*:\s*([0-9a-fA-F]{7,40})\s*$"):
-        mm = re.search(pattern, text)
-        if mm:
-            cand = mm.group(1).strip()
-            break
-    if not cand:
-        mm = re.search(r"[0-9a-fA-F]{40}", text)
-        if mm:
-            cand = mm.group(0)
+    cand, _ = _gate_candidate(root, stage)
     if not cand:
         errors.append(f"no candidate in docs/gates/{stage}.md")
         return errors
+    result_m = re.search(r"(?m)^\s*Result\s*:\s*(\S+)\s*$", text)
+    result_val = result_m.group(1).strip().lower() if result_m else ""
+    if result_val != "pass":
+        errors.append(f"docs/gates/{stage}.md: result is {result_val or 'missing'}")
+        return errors
+    batch_m = re.search(r"(?m)^\s*Batch\s*:\s*(\S+)\s*$", text)
+    if batch_m and batch_m.group(1).strip() != stage:
+        errors.append(f"docs/gates/{stage}.md: batch is {batch_m.group(1).strip()}")
+        return errors
+    step_lines = re.findall(r"(?m)^\s*step\s+(\d+)\s*:", text)
+    if step_lines:
+        for i in range(1, 11):
+            if str(i) not in step_lines:
+                errors.append(f"docs/gates/{stage}.md: step {i}: no result")
     if patch == 0:
+        _ensure_commit(root, repo, cand)
         before = tree_digest(root, cand)
         after = tree_digest(root, commit)
         if before is None or after is None:
@@ -2018,23 +2495,22 @@ def release_errors(root, tag, commit, repo=None):
     if not parsed:
         errors.append("no acceptance for this commit")
     else:
-        issue = _issue_info(root, stage, cand)
-        exp_round = issue.get("round") if isinstance(issue, dict) and issue.get("round") is not None else None
+        issue, issue_err = _issue_lookup(root, stage, cand)
+        exp_round = issue.get("round") if isinstance(issue, dict) else None
         exp_token = issue.get("token") if isinstance(issue, dict) else ""
-        if exp_round is None and exp_token == "":
-            rounds = [r["round"] for r in parsed if r["round"] is not None]
-            exp_round = max(rounds) if rounds else None
-        cand_reviews = [r for r in parsed if not r["commit"] or r["commit"] == cand]
+        if issue is None and not issue_err:
+            errors.append("no acceptance for this commit")
+        cand_reviews = [r for r in parsed if r["commit"] and r["commit"] == cand]
         current = []
-        token_error = False
+        token_bad = False
         for r in cand_reviews:
             if exp_round is not None and r["round"] is not None and r["round"] != exp_round:
                 continue
-            if exp_token and r["token"] and r["token"] != exp_token:
-                token_error = True
+            if exp_token and (not r["token"] or r["token"] != exp_token):
+                token_bad = True
                 continue
             current.append(r)
-        if token_error:
+        if token_bad:
             errors.append("token does not match the issue")
         elif not current or any(r["result"] != "pass" for r in current):
             errors.append("no acceptance for this commit")
@@ -2044,41 +2520,7 @@ def release_errors(root, tag, commit, repo=None):
                 if not all(checks.values()):
                     errors.append("no acceptance for this commit")
                     break
-    # real clock requirement (0.4.x before the previous 0.4 release exists)
-    require_clock = False
-    if (major, minor) == (0, 4):
-        releases = _gh_api(root, "releases?per_page=100") or []
-        tags = []
-        if isinstance(releases, list):
-            for rel in releases:
-                if isinstance(rel, dict) and rel.get("tag_name"):
-                    tags.append(str(rel.get("tag_name")))
-        if version == "0.4.0":
-            require_clock = True
-        else:
-            lower = []
-            for t in tags:
-                mm = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", t)
-                if mm and (int(mm.group(1)), int(mm.group(2))) == (0, 4):
-                    lower.append(int(mm.group(3)))
-            if not lower or all(x >= patch for x in lower):
-                require_clock = True
-    if require_clock:
-        status_commit = cand if version == "0.4.0" else commit
-        statuses = _gh_api(root, f"commits/{status_commit}/statuses?per_page=100") or []
-        expected_app = _expected_gate_app(root)
-        ok = False
-        if isinstance(statuses, list):
-            for item in statuses:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("context") != "gate/real-clock":
-                    continue
-                if _accepted_status(item, expected_app):
-                    ok = True
-                    break
-        if not ok:
-            errors.append("no two real days on this build yet")
+    _real_clock_ok(root, commit, cand, version, patch, major, minor, errors)
     return errors
 
 
@@ -2092,9 +2534,9 @@ def main(argv=None):
     if raw and ("--stage" in raw or raw[0] == "stage"):
         sp = argparse.ArgumentParser(description="批门九步核验")
         if raw[0] == "stage":
-            sp.add_argument("stage", choices=STAGES_ORDER)
+            sp.add_argument("stage", choices=list(STAGE_RANK)[:8])
         else:
-            sp.add_argument("--stage", required=True, choices=STAGES_ORDER)
+            sp.add_argument("--stage", required=True, choices=list(STAGE_RANK)[:8])
         sp.add_argument("--root", default=".")
         sa = sp.parse_args(raw)
         stage = getattr(sa, "stage", None)
@@ -2141,6 +2583,11 @@ def main(argv=None):
     p.add_argument("--commit", required=True)
     p.add_argument("--root", default=".")
     p.add_argument("--repo")
+    p = sub.add_parser("fetch-candidate")
+    p.add_argument("--tag", required=True)
+    p.add_argument("--commit", default="")
+    p.add_argument("--root", default=".")
+    p.add_argument("--repo")
     a = parser.parse_args(argv)
     if a.cmd == "jobs":
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
@@ -2174,6 +2621,19 @@ def main(argv=None):
         return 0
     elif a.cmd == "release-check":
         errors = release_errors(a.root, a.tag, a.commit, a.repo)
+    elif a.cmd == "fetch-candidate":
+        m = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-.*)?", a.tag or "")
+        errors = []
+        if not m:
+            errors.append(f"bad tag {a.tag}")
+        else:
+            stage = GATE_STAGE_BY_VERSION.get((int(m.group(1)), int(m.group(2))))
+            if stage is not None:
+                cand, _ = _gate_candidate(a.root, stage)
+                if cand and not _ensure_commit(a.root, a.repo or _repo_name(a.root), cand):
+                    errors.append(f"cannot fetch candidate {cand}")
+        _print_errors(errors)
+        return 1 if errors else 0
     else:
         nightly = pathlib.Path(a.nightly).read_text(encoding="utf-8")
         release = pathlib.Path(a.release).read_text(encoding="utf-8")

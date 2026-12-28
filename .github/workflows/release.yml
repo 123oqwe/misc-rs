@@ -131,17 +131,46 @@ jobs:
         run: |
           ok=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "${ok:-0}" -lt 1 ]; then
+            # ci.yml currently triggers only on main, so patch releases from release/X.Y
+            # are also confirmed by the full three-system nightly workflow dispatched on
+            # that release branch (or by a future release/** ci.yml push once ci.yml is
+            # extended). main-only tags still fail below unless they are patch tags.
+            branch=""
             case "$GITHUB_REF_NAME" in
+              v*.*.*-*) ;;
               v*.*.[1-9]*)
-                branch="release/$(printf '%s' "$GITHUB_REF_NAME" | sed -E 's/^v([0-9]+\.[0-9]+)\..*/\1/')"
-                ok=$(gh run list --workflow ci.yml --branch "$branch" --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+                rest=${GITHUB_REF_NAME#v}
+                major=${rest%%.*}
+                rest=${rest#*.}
+                minor=${rest%%.*}
+                patch=${rest#*.}
+                case "$patch" in
+                  ''|*[!0-9]*) ;;
+                  *) [ "$patch" -gt 0 ] && branch="release/$major.$minor" ;;
+                esac
                 ;;
             esac
+            if [ -n "$branch" ]; then
+              ok=$(gh run list --workflow ci.yml --branch "$branch" --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+              if [ "${ok:-0}" -lt 1 ]; then
+                ok=$(gh run list --workflow nightly.yml --branch "$branch" --event workflow_dispatch --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+              fi
+              if [ "${ok:-0}" -lt 1 ]; then
+                ok=$(gh run list --workflow ci.yml --branch "$branch" --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+              fi
+            fi
           fi
           if [ "${ok:-0}" -lt 1 ]; then
             echo "::error::这个提交没有在 main 上通过 CI"
             exit 1
           fi
+      - name: fetch gate candidate
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 -I tools/gate.py fetch-candidate --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
       - name: this commit passed the batch gate
         if: startsWith(github.ref, 'refs/tags/')
         env:
