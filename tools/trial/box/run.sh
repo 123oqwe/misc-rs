@@ -213,9 +213,13 @@ ensure_linux_tools() {
   return 0
 }
 
-bwrap_base() {
+bwrap_opts() {
   printf '%s\n' timeout 30s bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc \
-    --ro-bind / / --dev /dev --proc /proc --tmpfs /run --chdir "$ROOT" --
+    --ro-bind / / --dev /dev --proc /proc --tmpfs /run --chdir "$ROOT"
+}
+
+bwrap_base() {
+  printf '%s\n' $(bwrap_opts) --
 }
 
 trial_linux_four_ways() {
@@ -275,7 +279,16 @@ int socket(int domain, int type, int protocol) {
   return syscall(SYS_socket, domain, type, protocol);
 }
 C
-  cc -shared -fPIC -o "$TRIAL/block_af_unix.so" "$TRIAL/block_af_unix.c" >/dev/null 2>&1 || true
+  mkdir -p "$TRIAL/blockpy"
+  cat > "$TRIAL/blockpy/sitecustomize.py" <<'PY'
+import socket
+
+def _blocked(*args, **kwargs):
+    raise PermissionError(1, "Operation not permitted")
+
+socket.socket = _blocked
+socket.socketpair = _blocked
+PY
   local land; land=$("$py" - <<'PY'
 import ctypes, errno, os, platform
 libc=ctypes.CDLL(None, use_errno=True)
@@ -309,16 +322,16 @@ PY
         $(bwrap_base) /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
         ;;
       hide_run_landlock)
-        f_out=$($(bwrap_base) --unshare-net /bin/sh -c "'$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
-        a_out=$($(bwrap_base) --unshare-net /bin/sh -c "'$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
-        $(bwrap_base) --unshare-net /bin/sh -c "'$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
-        $(bwrap_base) --unshare-net /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
+        f_out=$($(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
+        a_out=$($(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
+        $(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
+        $(bwrap_opts) --unshare-net -- /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
         ;;
       block_af_unix)
-        f_out=$($(bwrap_base) /bin/sh -c "LD_PRELOAD='$TRIAL/block_af_unix.so' '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
-        a_out=$($(bwrap_base) /bin/sh -c "LD_PRELOAD='$TRIAL/block_af_unix.so' '$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
-        $(bwrap_base) /bin/sh -c "LD_PRELOAD='$TRIAL/block_af_unix.so' '$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
-        $(bwrap_base) /bin/sh -c "LD_PRELOAD='$TRIAL/block_af_unix.so' tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
+        f_out=$($(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
+        a_out=$($(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
+        $(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
+        $(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
         ;;
     esac
     echo "T3 $method file=${frc}($f_out) abstract=${arc}($a_out) python=${py_rc} tsx=${tsx_rc}"
@@ -352,9 +365,9 @@ trial_helper() {
   local dir1="$TRIAL/bin" dir2="/tmp/oa-helper"
   mkdir -p "$dir1" "$dir2"; cp "$src" "$dir1/openagent"; cp "$src" "$dir2/openagent"
   local out1 out2 rc1 rc2 out3 rc3
-  out1=$($(bwrap_base) --tmpfs /tmp --ro-bind "$dir1/openagent" "$dir1/openagent" -- "$dir1/openagent" __box-exec -- /bin/echo hi 2>&1); rc1=$?
-  out2=$($(bwrap_base) --tmpfs /tmp --ro-bind "$dir2/openagent" "$dir2/openagent" -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc2=$?
-  out3=$($(bwrap_base) --tmpfs /tmp -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc3=$?
+  out1=$($(bwrap_opts) --tmpfs /tmp --ro-bind "$dir1/openagent" "$dir1/openagent" -- "$dir1/openagent" __box-exec -- /bin/echo hi 2>&1); rc1=$?
+  out2=$($(bwrap_opts) --tmpfs /tmp --ro-bind "$dir2/openagent" "$dir2/openagent" -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc2=$?
+  out3=$($(bwrap_opts) --tmpfs /tmp -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc3=$?
   echo "T4 $dir1 rc=$rc1 out=$out1 $dir2 rc=$rc2 out=$out2 without-bind rc=$rc3 out=$out3"
   if [ "$rc1" -eq 0 ] && [ "$out1" = hi ] && [ "$rc2" -eq 0 ] && [ "$out2" = hi ] && { [ "$rc3" -ne 0 ] || [ "$out3" != hi ]; }; then
     result trial_helper_runs_from_any_folder ok
@@ -377,7 +390,8 @@ dir="/sys/fs/cgroup$scope"
 oom=$(awk '/^oom_kill /{print $2}' "$dir/memory.events" 2>/dev/null || echo 0)
 pmax=$(awk '/^max /{print $2}' "$dir/pids.events" 2>/dev/null || echo 0)
 thr=$(awk '/^nr_throttled /{print $2}' "$dir/cpu.stat" 2>/dev/null || echo 0)
-printf 'SCOPE_HELPER pid=%s rc=%s oom_kill=%s pids_max=%s nr_throttled=%s\n' "$$" "$rc" "$oom" "$pmax" "$thr"
+memmax=$(cat "$dir/memory.max" 2>/dev/null || echo "?")
+printf 'SCOPE_HELPER pid=%s rc=%s cgroup=%s memmax=%s oom_kill=%s pids_max=%s nr_throttled=%s\n' "$$" "$rc" "$scope" "$memmax" "$oom" "$pmax" "$thr"
 exit "$rc"
 SH
   chmod +x "$TRIAL/scope_helper.sh"
@@ -388,16 +402,18 @@ SH
   echo "T3 scope baseline_rc=$base_rc $base_out"
   # case 1
   echo "T3 scope case1 start"
-  local out1 rc1 bgpid helper oom1
+  local out1 rc1 helper oom1
   timeout 120s systemd-run --user --scope --unit "$unit_mem" --description "trial" -p MemoryMax=64M -p Delegate=yes -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1
   rc1=$?
   cat "$TRIAL/scope1.out"
+  echo "T3 scope case1 systemd_rc=$rc1"
   helper=$(sed -n 's/^SCOPE_HELPER pid=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   oom1=$(sed -n 's/.*oom_kill=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   local child_rc; child_rc=$(sed -n 's/.*rc=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
+  local child_out; child_out=$(awk '/^SCOPE_HELPER/{print}' "$TRIAL/scope1.out")
   # journal must not contain the command text
   local journal_hit; journal_hit=$(journalctl --user --no-pager -u "$unit_mem" 2>/dev/null | grep -c 'bytearray' || true)
-  echo "T3 scope mem helper_pid=$helper bgpid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
+  echo "T3 scope mem helper_pid=$helper child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
   local ok=1
   [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] || ok=0
   [ -n "$helper" ] || ok=0
