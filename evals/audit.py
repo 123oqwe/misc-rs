@@ -77,7 +77,7 @@ def _load_bundle(path):
         s = raw_line.lstrip()
         if not s:
             return False
-        return s.startswith(prefix) or (len(s) >= 3 and prefix.startswith(s))
+        return s.startswith(prefix) or prefix.startswith(s)
 
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
