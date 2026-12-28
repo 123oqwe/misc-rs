@@ -2017,6 +2017,32 @@ class P15GuardChecks(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("fix-main was not set by the dispatcher", out)
 
+    def test_fix_main_how_checked_only_own_row(self):
+        def scenario(tamper=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                base = [self.card("P15-L07", owns=["crates/a/src/l07.rs"], tests=[])]
+                self.mk_repo(tmp, {"crates/a/src/budget.rs": "old\n",
+                                   "docs/proposals/p15/how-checked.json": '{"P15-L07": {"head": "old"}}\n'}, base)
+                head = list(base) + [self.card("P15-L90", kind="fix", owns=["crates/a/src/budget.rs"], tests=[])]
+                write(tmp, "docs/tasks/x.json", json.dumps({"tasks": head}, ensure_ascii=False))
+                hc = {"P15-L07": {"head": "old"}, "P15-L90": {"head": "new"}} if not tamper else {"P15-L07": {"head": "tampered"}, "P15-L90": {"head": "new"}}
+                write(tmp, "docs/proposals/p15/how-checked.json", json.dumps(hc) + "\n")
+                write(tmp, "crates/a/src/budget.rs", "new\n")
+                self.commit(tmp)
+                sha = self.out(tmp, "rev-parse", "HEAD").strip()
+                timeline = [{"event": "labeled", "label": {"name": "fix-main"},
+                             "actor": {"login": "123oqwe"}, "performed_via_github_app": None,
+                             "created_at": "2099-01-01T00:00:00Z"}]
+                comments = [{"user": {"login": "123oqwe"}, "body": f"ok fix-main {sha}"}]
+                env = self.fake_gh(tmp, timeline, comments)
+                r = self.run_tool(tmp, "check_paths.py", "P15-L07", env=env)
+                return r.returncode, r.stdout + r.stderr
+        rc, out = scenario()
+        self.assertEqual(rc, 0, out)
+        rc, out = scenario(tamper=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("docs/proposals/p15/how-checked.json", out)
+
     def test_no_lane_scratch_in_main(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
