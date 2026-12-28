@@ -21,7 +21,7 @@ OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
-FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 def _module_paths(lines):
     active, depth, out = [], 0, []
     masked = _strip_comments("\n".join(lines))
@@ -244,7 +244,7 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         new_segs = new_fns.get((mod, name), [])
         if not new_segs:
             moved = [(m, n) for (m, n), ss in new_fns.items()
-                     if n == name and m != mod and ss]
+                     if n == name and m != mod and ss and (m, n) not in old_fns]
             if moved:
                 new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
