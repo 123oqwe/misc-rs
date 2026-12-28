@@ -110,28 +110,28 @@ jobs:
               ubuntu-24.04) target=x86_64-unknown-linux-musl;;
               ubuntu-24.04-arm) target=aarch64-unknown-linux-musl;;
             esac
-            tf=""; tdir=""
+            tf=(); tdir=""
             if [ -n "$target" ]; then
               rustup target add "$target"
               export CC_aarch64_unknown_linux_musl=musl-gcc CC_x86_64_unknown_linux_musl=musl-gcc
-              tf="--target $target"; tdir="$target/"
+              tf=(--target "$target"); tdir="$target/"
             fi
             ext=""; [ "$SYSTEM" = "windows-2025" ] && ext=".exe"
             if [ "$SCRIPT" = "sqlite" ]; then
               if [ "${{ inputs.generate_lock }}" = "true" ]; then
                 cargo generate-lockfile --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
               fi
-              cargo build --release --locked $tf --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              cargo build --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
               cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-full$ext"
-              cargo build --release --locked $tf --no-default-features --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              cargo build --release --locked "${tf[@]}" --no-default-features --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
               cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-base$ext"
               set +e
-              TRIAL_BASE_BIN="$RUNNER_TEMP/trial-base$ext" cargo run --release --locked $tf --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              TRIAL_BASE_BIN="$RUNNER_TEMP/trial-base$ext" cargo run --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
               rc=$?
               set -e
             else
               set +e
-              cargo run --release --locked $tf --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              cargo run --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
               rc=$?
               set -e
             fi
