@@ -274,16 +274,20 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # 先在有网的时候把全部依赖的源码拿下来。
+      # 先在有网的时候把全部依赖的源码拿下来，并装好 nextest（整名过滤只它支持）。
       - name: cargo fetch
         run: cargo fetch --locked
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: filter without network expression
+        run: python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-offline.toml" > /dev/null
       # 再在没有网的网络命名空间里跑全部测试：里面先把回环网卡打开（测试要监听 127.0.0.1:0），
       # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
       - name: cargo test without network
         run: |
-          skips=$(python3 -I tools/outer.py filter --on linux --not-due --cargo-skip)
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline -- $6' \
-            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$skips"
+          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6"' \
+            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"
       - name: disk after tests
         if: always()
         run: df -h /
@@ -329,6 +333,7 @@ jobs:
             ':(glob)crates/*/src/**/os_*.rs' \
             ':(glob)crates/*/tests/os_*.rs' \
             ':(glob)crates/*/tests/*/os_*.rs' \
+            ':(glob)tests/*/tests/os_*.rs' \
             ':(glob)crates/agent-std/src/env/**' \
             ':(glob)crates/agent-std/src/store/**' \
             ':(glob)crates/agent-std/src/ext/mcp/**' \

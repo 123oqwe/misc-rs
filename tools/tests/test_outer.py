@@ -102,6 +102,7 @@ def init_repo(root, files, merged=(), branch=None, base_subject="base", extra_co
         git(root, "commit", "--allow-empty", "-m", subject, "-m", body)
     if branch:
         git(root, "checkout", "-b", branch)
+    git(root, "update-ref", "refs/remotes/origin/main", "main")
     return root
 
 
@@ -597,6 +598,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             write(root, "m1.txt", "1\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-L07] merged")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
             r = run_plan(root, "next", "--from-git")
             out = r.stdout + r.stderr
             self.assertIn("P15-L08 waits for P15-X33", out)
@@ -604,6 +606,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             write(root, "m2.txt", "2\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-X33] merged")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
             r = run_plan(root, "next", "--from-git")
             out = r.stdout + r.stderr
             self.assertTrue(any(l.strip() == "P15-L08" for l in out.splitlines()), out)
@@ -844,6 +847,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             write(root, "m.txt", "1\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-X06] gate")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
             r = run_plan(root, "next", "--from-git")
             selected = [l.strip() for l in r.stdout.splitlines() if l.strip() and " waits for " not in l]
             self.assertNotIn("P15-G05", selected)
@@ -851,6 +855,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             write(root, "docs/gates/1.md", "Result: pass\nCommit: " + "b" * 40 + "\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "wrong acceptance")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
             r = run_plan(root, "next", "--from-git")
             selected = [l.strip() for l in r.stdout.splitlines() if l.strip() and " waits for " not in l]
             self.assertNotIn("P15-G05", selected)
@@ -858,6 +863,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             write(root, "docs/gates/1.md", "Result: pass\nCommit: " + head(root) + "\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "complete acceptance")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
             r = run_plan(root, "next", "--from-git")
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 0, out)
@@ -868,6 +874,7 @@ class OuterPlanAndWhenCase11To19(unittest.TestCase):
             write(root, "m2.txt", "2\n")
             git(root, "add", ".")
             git(root, "commit", "-m", "[P15-G05] skeleton")
+            git(root, "update-ref", "refs/remotes/origin/main", "main")
             r = run_plan(root, "next", "--from-git")
             out = r.stdout + r.stderr
             self.assertIn("P15-G06", out)
@@ -1320,6 +1327,12 @@ class OuterCrossCases20To30(unittest.TestCase):
                                 "--base", "main", "--head", "HEAD", "--root", str(root)],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            write_results(root, "target/outer/results-linux.json",
+                          results(root, [{"name": "a", "status": "failed", "output": "assertion failed"}]))
+            g = run_outer(root, "gate", "--on", "linux", "--results",
+                          str(root / "target/outer/results-linux.json"))
+            self.assertEqual(g.returncode, 1, g.stdout + g.stderr)
+            self.assertIn("no stub P15-R12 in this run", g.stdout + g.stderr)
 
 
 class OuterNotesAndWiring(unittest.TestCase):
@@ -1440,7 +1453,7 @@ class OuterOwnerDecisionsChecks(unittest.TestCase):
                 self.assertEqual(total, 6)
                 self.assertEqual(j, judged, (system, r.stderr))
                 self.assertEqual(j + e, total)
-                self.assertIn("test(/(^|::)(", r.stdout)
+                self.assertIn("test(=", r.stdout)
 
     def test_python_outer_check_runs_green_and_negative(self):
         cards = outer_cards() + [mkcard("P15-L08", stage="1"), mkcard("P15-L09", stage="1"),

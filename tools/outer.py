@@ -18,7 +18,12 @@ ID_RE = re.compile(r"^(?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d)$")
 TITLE_RE = re.compile(r"^\[((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))\]")
 STAGE_ORDER = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6}
 ALL_OS = ("linux", "macos", "windows")
-SQL_RE = re.compile(r"\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+([A-Za-z_][A-Za-z0-9_]*)\b", re.I)
+SQL_RE = re.compile(r"""\b(?:
+    INSERT\s+(?:OR\s+\w+\s+)?INTO |
+    REPLACE\s+INTO |
+    UPDATE(?:\s+OR\s+\w+)? |
+    DELETE\s+FROM
+)\s+(?:(?:main|temp)\.)?["'`]?([A-Za-z_]\w*)["'`]?""", re.I | re.X)
 SQL_EXCEPTIONS = {"crates/agent-runner/src/task/scrub.rs", "crates/agent-runner/src/ops/chats.rs"}
 SKIP_LINE_RE = re.compile(r"(?m)^\s*skipped:\s*no\b")
 FAKE_OK = re.compile(r"(^|::)(model|provider|world|clock|time|os_service|guard)(::|$)")
@@ -133,22 +138,22 @@ def history_state(root):
 
 def history_at(root, sha):
     merged = set()
-    for args in (["log", "--first-parent", "--format=%s", sha],):
-        rc, out, _ = git(root, *args)
-        if rc == 0:
-            for line in out.splitlines():
-                m = TITLE_RE.match(line)
-                if m:
-                    merged.add(m.group(1))
-    return merged
-
-
-def _explicit_merged(root, a):
-    if getattr(a, "merged", None):
-        return {x for x in a.merged.split(",") if x}
-    merged, err = history_state(root)
-    if err:
-        return None
+    ref = sha
+    rc_mb, mb, _ = git(root, "merge-base", sha, "origin/main")
+    if rc_mb == 0 and mb.strip():
+        ref = mb.strip()
+    rc, out, _ = git(root, "log", "--first-parent", "--format=%s", ref)
+    if rc == 0:
+        for line in out.splitlines():
+            m = TITLE_RE.match(line)
+            if m:
+                merged.add(m.group(1))
+    rc2, out2, _ = git(root, "log", "--first-parent", "--format=%s", sha)
+    if rc2 == 0:
+        for line in out2.splitlines():
+            m = TITLE_RE.match(line)
+            if m:
+                merged.add(m.group(1))
     return merged
 
 
@@ -277,21 +282,6 @@ def load_results(path, root):
     if not isinstance(data, dict):
         return None, f"unreadable results file: {p}"
     return data, None
-
-
-def result_tests(data):
-    rank = {"passed": 1, "skipped": 2, "failed": 3}
-    out = {}
-    for t in (data or {}).get("tests") or []:
-        if not (isinstance(t, dict) and isinstance(t.get("name"), str)):
-            continue
-        name = t["name"]
-        old = out.get(name)
-        if old is None or rank.get(t.get("status"), 3) > rank.get(old.get("status"), 1):
-            if old is not None and old.get("output") and t.get("output") and old["output"] != t["output"]:
-                t = {**t, "output": old["output"] + "\n" + t["output"]}
-            out[name] = t
-    return out
 
 
 _TEST_FILE_CACHE = {}
@@ -432,7 +422,7 @@ def _read_seam_log(seam_dir, name):
         if p.is_file():
             return p.read_text(encoding="utf-8", errors="replace")
     for p in sorted(d.glob("*.log")):
-        if p.stem == name or p.stem.endswith("__" + name) or p.stem.endswith("." + name) or p.stem.replace(".", "::").endswith(name):
+        if p.stem == name or ("__" in p.stem and p.stem.split("__", 1)[1] == name) or p.stem.replace(".", "::") == name:
             try:
                 return p.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -490,13 +480,18 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
                         out.append("\n")
                     i += 1
             continue
-        if c in ("r", "b") and nxt in ('"', "#"):
-            k = i + 1
+        raw_start = None
+        if c == "r" and nxt in ('"', "#"):
+            raw_start = i + 1
+        elif c == "b" and nxt == "r":
+            raw_start = i + 2
+        if raw_start is not None:
+            k = raw_start
             hashes = 0
             while k < n and text[k] == "#":
                 hashes += 1
                 k += 1
-            if k < n and text[k] == '"' and (c == "r" or hashes == 0):
+            if k < n and text[k] == '"':
                 close = '"' + "#" * hashes
                 j = k + 1
                 while j < n:
@@ -580,7 +575,11 @@ def area_of(path, reg):
     areas = area_patterns(reg)
     for area, pats in areas.items():
         for pat in pats or []:
-            if fnmatch.fnmatchcase(rel, pat) or rel == pat.rstrip("*"):
+            if not any(ch in pat for ch in "*?[") and rel == pat:
+                return area
+    for area, pats in areas.items():
+        for pat in pats or []:
+            if fnmatch.fnmatchcase(rel, pat):
                 return area
             if pat.endswith("/*") and rel.startswith(pat[:-1]):
                 return area
@@ -640,58 +639,6 @@ def _func_calls_and_marked(root):
     return marked, calls
 
 
-def _callers_of_marked(marked, texts):
-    callers = {sym: [] for sym in marked}
-    for rel, text in texts:
-        code = _strip_code(text, keep_strings=False)
-        lines = code.splitlines()
-        for lineno, line in enumerate(lines, 1):
-            for sym in marked:
-                if "::" in sym:
-                    mod, fn = sym.split("::", 1)
-                    found = False
-                    if rel.endswith("/parts.rs") and re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\b", line):
-                        found = True
-                    elif re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\s*\(", line):
-                        if not re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", line):
-                            found = True
-                    elif re.search(rf"(?<![\w.]){re.escape(fn)}\s*\(", line) and not re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", line):
-                        found = True
-                    elif mod[:1].isupper() and re.search(rf"\.{re.escape(fn)}\s*\(", line):
-                        found = True
-                    if found:
-                        callers[sym].append((rel, lineno))
-                else:
-                    fn = sym
-                    for m in re.finditer(rf"(?<![\w.]){re.escape(fn)}\s*\(", line):
-                        before = line[max(0, m.start() - 8):m.start()]
-                        if re.search(r"\bfn\s+$", before):
-                            continue
-                        callers[sym].append((rel, lineno))
-                        break
-    return callers
-
-ROOT_CTX = [DEFAULT_ROOT]
-
-
-def _display_edge(caller_rel, target):
-    parts = caller_rel.split("/")
-    if "src" in parts:
-        i = parts.index("src")
-    else:
-        i = 0
-    tail = parts[i + 1:]
-    if len(tail) >= 2 and tail[0] == "db":
-        return f"runner/db -> {target}"
-    if tail:
-        if len(tail) >= 2:
-            mod = tail[0] if tail[0] not in ("src",) else tail[1]
-            stem = tail[-1].rsplit(".", 1)[0]
-            if len(tail) == 2:
-                return f"{stem} -> {target}" if False else f"{tail[0].rsplit('.',1)[0]} -> {target}"
-            return f"{mod}/{stem} -> {target}" if mod == "verify" else f"{mod}/{stem} -> {target}"
-        return f"{tail[0].rsplit('.',1)[0]} -> {target}"
-    return f"{caller_rel} -> {target}"
 
 
 def _caller_short(caller_rel):
@@ -710,10 +657,6 @@ def _caller_short(caller_rel):
     if tail:
         return tail[0].rsplit(".", 1)[0]
     return caller_rel
-
-
-def _target_short(sym):
-    return sym
 
 
 def _seam_decls(texts):
@@ -775,10 +718,6 @@ def _collect_markers_from_texts(texts, seams=None):
             ident = m.group(1)
             rec(seams.get(ident, ident), enclosing(m.start()), m.start(), asyn=True)
     return out
-
-
-def _collect_markers(root):
-    return _collect_markers_from_texts(source_texts(root))
 
 
 def _uses_target(caller_text, caller_rel, marker):
@@ -882,7 +821,6 @@ def marker_removed_errors(root):
 def compute_cross(root, reg, cards, merged):
     """返回 (uncovered_edges, ambiguous_calls, ambiguous_areas, nobody, marked)."""
     texts = source_texts(root)
-    ROOT_CTX[0] = root
     text_by_rel = dict(texts)
     markers = _collect_markers_from_texts(texts)
     _, calls = _func_calls_and_marked(root)
@@ -1022,16 +960,17 @@ def scan_errors(root, reg, cards, merged):
         if rel in SQL_EXCEPTIONS:
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
-        for lineno, line in enumerate(text.splitlines(), 1):
-            raw = line.split("//", 1)[0]
-            for m in SQL_RE.finditer(raw):
-                table = m.group(2)
-                if table not in tables:
-                    continue
-                owner_area = tables[table]
-                a = area_of(rel, reg)
-                if a is not None and a != owner_area:
-                    errors.append(f"{rel}:{lineno}: {table} belongs to {owner_area}; call its function")
+        code = _strip_code(text, keep_strings=True)
+        for m in SQL_RE.finditer(code):
+            table = m.group(1).lower().strip("\"'`")
+            table_lookup = next((t for t in tables if t.lower() == table), None)
+            if table_lookup is None:
+                continue
+            owner_area = tables[table_lookup]
+            a = area_of(rel, reg)
+            lineno = code[:m.start()].count("\n") + 1
+            if a is not None and a != owner_area:
+                errors.append(f"{rel}:{lineno}: {table_lookup} belongs to {owner_area}; call its function")
     return errors, stub_errors
 
 
@@ -1188,7 +1127,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     ok_added = (chk or {}).get("status") == "failed" and all(
                         f"not built yet: {z}" in out_chk or f"stub {z}" in seam_chk for z in extra)
                     if not ok_added:
-                        errors.append(f'"{name}": {", ".join(extra)} was added to by, but this run did not stop at its stub')
+                        for z in extra:
+                            errors.append(f"no stub {z} in this run")
         pid = piece_id(e)
         status["total"][pid] = status["total"].get(pid, 0) + 1
         if lane == "eval":
@@ -1517,7 +1457,7 @@ def cmd_filter(a, root):
         judged, excluded = _judged_now(root, reg, cards, system, merged, getattr(a, "runner_os", None))
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded if getattr(a, "not_due", False) else judged
-        expr = ("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(set(names))) + ")$/)") if names else "none()"
+        expr = (" | ".join(f"test(={n})" for n in sorted(set(names)))) if names else "none()"
         cfg_out = getattr(a, "config_out", None)
         cfg_block = getattr(a, "config_blocking_out", None)
         if cfg_out:
@@ -1662,10 +1602,6 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         if msg.startswith(pref):
             return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
     return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
-
-
-def _proof_assertion(out, root=None, first_sha=None):
-    return _proof_assertion_reason(out, root, first_sha)[0]
 
 
 def _python_log_results(first_dir):
@@ -2034,15 +1970,10 @@ def cmd_proof(a, root):
                     found = {"name": name, "status": "failed", "output": txt, "_assertion": txt}
                 else:
                     found = {"name": name, "status": "failed", "output": "", "_reason": why}
-            else:
-                py = python_test_for(root, name)
-                if py is not None:
-                    pres, why = run_python_test(root, py[0], py[1], py[2], "linux", name=name)
-                    if pres is not None and not why:
-                        found = pres
         if found is None:
             status, assertion = "failed", ""
-            reason = "no first-round result"
+            reason = "not in the first round"
+            print(f"{a.card} {name}: not in the first round")
         elif found["status"] == "passed":
             status, assertion = "passed", ""
         elif found["status"] == "skipped":
@@ -2062,6 +1993,8 @@ def cmd_proof(a, root):
                     assertion, reason = out_f[:2000], ""
                 else:
                     assertion, reason = "", f"stub {stubs[0] if stubs else '?'} not in by"
+            elif "not built yet:" in out_f and re.search(rf"not built yet:\s*{re.escape(str(a.card))}\b", out_f):
+                assertion, reason = out_f[:2000], ""
             else:
                 assertion, reason = _proof_assertion_reason(out_f, root, _first_commit_sha(root))
         if status == "failed" and not assertion and reason:
@@ -2320,11 +2253,19 @@ def cmd_report(a, root):
         state = "success" if not missing else "pending"
         desc = f"{len(green)} of {total}"
         if wait_cards:
-            desc += f", {len(wait_cards)} waits for {', '.join(wait_cards)}"
+            desc += f", {len(waiting)} waits for {', '.join(wait_cards)}"
         if missing:
-            desc += "; not green: " + ", ".join(missing)
-        if len(desc) > 140:
-            desc = desc[:137] + "..."
+            base_desc = desc + "; not green: "
+            shown = []
+            for nm in missing:
+                cand = base_desc + ", ".join(shown + [nm])
+                if len(cand) + len(f" +{len(missing) - len(shown) - 1} more") <= 140:
+                    shown.append(nm)
+                else:
+                    break
+            desc = base_desc + ", ".join(shown)
+            if len(shown) < len(missing):
+                desc += f" +{len(missing) - len(shown)} more"
         args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
                 "-f", f"state={state}", "-f", f"context=block/{pid}", "-f", f"description={desc}"]
         if not a.dry_run:

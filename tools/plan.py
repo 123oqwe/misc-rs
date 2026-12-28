@@ -331,7 +331,7 @@ def registry_body_deps(root, cards, deps):
 
 
 def _gate_evidence_ok(root, card):
-    stage = str(card.get("stage"))
+    stage = card.get("stage")
     gate_file = None
     for key in ("owns", "creates"):
         for path in card.get(key) or []:
@@ -358,31 +358,35 @@ def _gate_evidence_ok(root, card):
               if re.fullmatch(r"Commit:\s*([0-9a-f]{7,40})", l.strip())), None)
     if not ok or not m:
         return False
-    r = subprocess.run(["git", "cat-file", "-e", f"{m.group(1)}^{{commit}}"], cwd=root,
-                       capture_output=True, text=True)
-    if r.returncode != 0:
+    c_sha = subprocess.run(["git", "rev-parse", "--verify", f"{m.group(1)}^{{commit}}"],
+                           cwd=root, capture_output=True, text=True)
+    if c_sha.returncode != 0:
+        print(f"{card.get('id')}: gate evidence is for another commit")
         return False
-    commit_sha = subprocess.run(["git", "rev-parse", m.group(1)], cwd=root,
-                                capture_output=True, text=True)
-    if commit_sha.returncode != 0:
-        return False
-    sha_full = commit_sha.stdout.strip()
-    for ref in ("origin/main", "main"):
-        chk = subprocess.run(["git", "rev-parse", "--verify", ref], cwd=root,
+    c = c_sha.stdout.strip()
+    ref = None
+    for rr in ("origin/main", "main"):
+        chk = subprocess.run(["git", "rev-parse", "--verify", rr], cwd=root,
                              capture_output=True, text=True)
         if chk.returncode == 0:
-            anc = subprocess.run(["git", "merge-base", "--is-ancestor", sha_full, ref], cwd=root)
-            if anc.returncode == 0:
-                return True
-    roots = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=root,
-                           capture_output=True, text=True)
-    root_set = set(roots.stdout.split()) if roots.returncode == 0 else set()
-    if sha_full in root_set:
+            ref = rr
+            break
+    if ref is None:
         return False
-    anc_head = subprocess.run(["git", "merge-base", "--is-ancestor", sha_full, "HEAD"], cwd=root)
-    return anc_head.returncode == 0
-    return r.returncode == 0
-
+    s_log = subprocess.run(["git", "log", "--first-parent", "--format=%H", "--diff-filter=A",
+                            ref, "--", gate_file], cwd=root, capture_output=True, text=True)
+    shas = [x.strip() for x in s_log.stdout.splitlines() if x.strip()]
+    if not shas:
+        print(f"{card.get('id')}: gate evidence is for another commit")
+        return False
+    s_sha = shas[-1]
+    diff = subprocess.run(["git", "diff", "--quiet", c, s_sha, "--",
+                           "crates", "tools", "evals", "tests", "Cargo.toml", "Cargo.lock", ".github"],
+                          cwd=root)
+    if diff.returncode != 0:
+        print(f"{card.get('id')}: gate evidence is for another commit")
+        return False
+    return True
 
 def p15_deps(cards_dict, outer_outer_by=True):
     cards = list(cards_dict.values())
@@ -1079,8 +1083,6 @@ def challenge_errors(root, cards_dict):
     outer = outer_names(root)
     bad = []
     for i in sorted(cards_dict):
-        if cards_dict[i].get("kind") == "fix":
-            continue
         if i not in cmap:
             if cards_dict[i].get("kind") == "fix":
                 bad.append(f"{i}: 缺挑战")
@@ -2094,7 +2096,7 @@ def cmd_check(P, a):
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
     if load_blocks(P.root) is not None:
         errors += blocks_errors(P.root, P.p15_all or {}, P.p15_deps or {})
-        if getattr(a, "scope", False):
+        if P.p15_all:
             errors += blocks_scope_errors(P.root, P.p15_all or {})
     if P.p15_all and not P.errors:
         cards, deps = P.p15_all, P.p15_deps
@@ -2159,16 +2161,12 @@ def cmd_next(P, a):
         return 1
     merged = {x for x in a.merged.split(",") if x}
     if a.from_git:
-        log = None
-        for ref in ("origin/main", "main", "HEAD"):
-            r = subprocess.run(["git", "log", ref, "--format=%s"], cwd=P.root,
-                               capture_output=True, text=True)
-            if r.returncode == 0:
-                log = r.stdout
-                break
-        if log is None:
+        r = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root,
+                           capture_output=True, text=True)
+        if r.returncode != 0:
             print("取不到 origin/main 的提交标题", file=sys.stderr)
             return 2
+        log = r.stdout
         merged |= {m.group(1) for m in map(TITLE_RE.match, log.splitlines()) if m}
         for cid in list(merged):
             c = (P.p15_all or {}).get(cid)
