@@ -94,6 +94,84 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
         Ok(o.status.success() || conflict)
     }
 
+
+    fn judge_copy(integrity: &str, count: i64, pinned: i64) -> bool { integrity == "ok" && count == pinned }
+
+    fn wal_checkpoint_backups() -> Result<bool, String> {
+        let src = tmp("wal-src.db");
+        let mut copies = Vec::new();
+        let r = (|| -> Result<bool, String> {
+            let c = Connection::open(&src).map_err(|e| e.to_string())?;
+            c.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT); PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=1;")
+                .map_err(|e| e.to_string())?;
+            for i in 0..500 { c.execute("INSERT INTO t(v) VALUES (?1)", [format!("seed{i}")]).map_err(|e| e.to_string())?; }
+            let stop = Arc::new(AtomicBool::new(false));
+            let writes = Arc::new(AtomicU64::new(0));
+            let cps = Arc::new(AtomicU64::new(0));
+            let (s2, w2, cp2, sp) = (stop.clone(), writes.clone(), cps.clone(), src.clone());
+            let writer = std::thread::spawn(move || {
+                let w = Connection::open(&sp).unwrap();
+                w.execute_batch("PRAGMA wal_autocheckpoint=1;").ok();
+                let mut n = 0u64;
+                while !s2.load(Ordering::Relaxed) {
+                    if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
+                        let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
+                        if k % 200 == 0 {
+                            let _ = w.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+                            cp2.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    n += 1;
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            });
+            std::thread::sleep(Duration::from_millis(80));
+            let mut all_ok = true;
+            for i in 0..20 {
+                let dst = tmp(&format!("wal-copy{i}.db"));
+                copies.push(dst.clone());
+                let reader = Connection::open(&src).map_err(|e| e.to_string())?;
+                reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+                let pinned: i64 = reader.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+                let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
+                {
+                    let mut b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
+                    b.run_to_completion(1, Duration::from_millis(1), None).map_err(|e| e.to_string())?;
+                }
+                reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+                let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+                let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+                let ok = judge_copy(&integrity, count, pinned);
+                if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
+                all_ok &= ok;
+            }
+            // bad sample: corrupt one copy's row count; same judge must fail
+            let bad_dst = tmp("wal-bad.db");
+            copies.push(bad_dst.clone());
+            let mut bad = Connection::open(&bad_dst).map_err(|e| e.to_string())?;
+            {
+                let reader = Connection::open(&src).map_err(|e| e.to_string())?;
+                let mut b = Backup::new(&reader, &mut bad).map_err(|e| e.to_string())?;
+                b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
+            }
+            let pinned_bad: i64 = bad.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            bad.execute("DELETE FROM t WHERE id=1", []).map_err(|e| e.to_string())?;
+            let bad_int: String = bad.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let bad_count: i64 = bad.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let bad_judged = judge_copy(&bad_int, bad_count, pinned_bad);
+            let bad_caught = !bad_judged;
+            stop.store(true, Ordering::Relaxed);
+            let _ = writer.join();
+            let w = writes.load(Ordering::Relaxed);
+            let cpsn = cps.load(Ordering::Relaxed);
+            println!("wal challenge copies=20 writes={w} checkpoints={cpsn} all_ok={all_ok} bad_judged={bad_judged}");
+            Ok(all_ok && bad_caught)
+        })();
+        let _ = std::fs::remove_file(&src);
+        for p in copies { let _ = std::fs::remove_file(p); }
+        r
+    }
+
     pub fn run() -> bool {
         let mut ok = true;
         match build_read() {
@@ -120,6 +198,10 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
         match sqlx_probe() {
             Ok(v) => { println!("RESULT sqlx_next_to_rusqlite_is_known {}", if v {"ok"} else {"fail"}); ok &= v; }
             Err(e) => { println!("{e}"); println!("RESULT sqlx_next_to_rusqlite_is_known fail"); ok = false; }
+        }
+        match wal_checkpoint_backups() {
+            Ok(v) => { println!("RESULT challenge_wal_checkpoint_backup {}", if v {"ok"} else {"fail"}); ok &= v; }
+            Err(e) => { println!("{e}"); println!("RESULT challenge_wal_checkpoint_backup fail"); ok = false; }
         }
         ok
     }
