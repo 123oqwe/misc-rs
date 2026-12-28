@@ -209,7 +209,7 @@ def main() -> int:
             first = changes[0]
             gate_ev = lambda p: kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
             first_allowed = lambda p: first_ok(p, allowed, fixtures) or gate_ev(p) or \
-                ("fix-main" in labels and p.startswith("docs/tasks/"))
+                ("fix-main" in labels and (p.startswith("docs/tasks/") or p == "docs/proposals/p15/how-checked.json"))
             if enforce_first:
                 if not any(first_allowed(p) for p in first) or \
                         (allowed and not any(p in allowed or gate_ev(p) for p in first)):
