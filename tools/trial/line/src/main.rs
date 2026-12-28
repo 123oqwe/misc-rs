@@ -30,7 +30,7 @@ fn mixed_lines() -> Vec<String> {
         "tab\tstop\tcheck".into(),
         "👩\u{200d}💻 dev".into(),
         "e\u{0301}，عربي 😀 end".into(),
-        "mix e\u{0301}，مرحبا 😀 👩\u{200d}💻e\u{0301}م\t！全 x".into(),
+        "mix e\u{0301}，مرحبا 😀 👩\u{200d}💻e\u{0301}م\t！全x".into(),
     ]
 }
 
@@ -110,6 +110,48 @@ fn child(mode: &str, out: &str, marker: &str) {
         let r2 = second.read_line(&prompt);
         let whole = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
         let _ = std::fs::write(out, format!("{text}\n{whole}\n"));
+    } else if mode == "diag_raw" {
+        let mut bytes = Vec::new();
+        let mut one = [0u8; 1];
+        let mut stdin = std::io::stdin();
+        loop {
+            match std::io::Read::read(&mut stdin, &mut one) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if one[0] == b'\r' || one[0] == b'\n' { break; }
+                    bytes.push(one[0]);
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
+        let _ = std::fs::write(out, cps.join(" "));
+    } else if mode == "diag_crossterm" {
+        use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+        let _ = crossterm::terminal::enable_raw_mode();
+        let mut text = String::new();
+        loop {
+            match event::read() {
+                Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
+                    KeyCode::Char(c) => text.push(c),
+                    KeyCode::Enter => break,
+                    _ => {}
+                },
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = crossterm::terminal::disable_raw_mode();
+        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
+        let _ = std::fs::write(out, cps.join(" "));
+    } else if mode == "diag_insert" {
+        let mut rl = reedline::Reedline::create();
+        if cfg!(windows) { rl = rl.with_paste_burst(Arc::new(PasteBurst::default())); }
+        rl.run_edit_commands(&[reedline::EditCommand::InsertString("e\u{0301}👩\u{200d}💻".into())]);
+        let r = rl.read_line(&prompt);
+        let text = match r { Ok(Signal::Success(s)) => s, _ => String::new() };
+        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
+        let _ = std::fs::write(out, cps.join(" "));
     } else {
         let mut rl = reedline::Reedline::create();
         if mode != "paste_bad" { rl = rl.use_bracketed_paste(true); }
@@ -250,6 +292,11 @@ fn run_case(mode: &str) -> Result<String, String> {
             LAST_COL.store(col as i32, Ordering::Relaxed);
             send(b"\r");
         }
+        "diag_raw" | "diag_crossterm" | "diag_insert" => {
+            send("e\u{301}👩\u{200d}💻".as_bytes());
+            std::thread::sleep(Duration::from_millis(120));
+            send(b"\r");
+        }
         "wake" | "wake_bad" => {
             for b in b"half a" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
             let mut seen_half = false;
@@ -303,6 +350,10 @@ fn main() {
     let mut fails = 0usize;
     let mut report = |name: &str, ok: bool| { if !ok { fails += 1; } println!("RESULT {} {}", name, if ok { "ok" } else { "fail" }); };
     let read_ok = run_case("read").map(|s| s == "hello").unwrap_or(false);
+    for dm in ["diag_raw", "diag_crossterm", "diag_insert"] {
+        let r = run_case(dm);
+        println!("{dm} codepoints={:?}", r.unwrap_or_else(|e| format!("ERR {e}")));
+    }
     report("line_builds_on_five_targets", read_ok);
     let mut expected = Vec::new();
     for i in 0..30 { if i == 7 { expected.push(format!("line{i}-{}", "x".repeat(5000))); } else { expected.push(format!("line{i}")); } }
@@ -330,7 +381,7 @@ fn main() {
     let wide_off = !judge_wide_at("你好们 world", LAST_COL.load(Ordering::Relaxed) - 1, base - 6 + 2);
     report("wide_characters_keep_the_cursor", wide_ok && wide_bad && wide_off);
     let mut mixed_lines_expected = mixed_lines();
-    *mixed_lines_expected.last_mut().unwrap() = "mix e\u{301}，مرحبا 😀 中👩\u{200d}💻e\u{301}م\t！全 x".into();
+    *mixed_lines_expected.last_mut().unwrap() = "mix e\u{301}，مرحبا 😀 中👩\u{200d}💻e\u{301}م\t！全x".into();
     let mixed_expected = mixed_lines_expected.join("\n");
     // Cursor after 中 in the last line: "mix " 4 + é 1 + ，2 + مرحبا 5 + space 1 + 😀 2 + space 1 + 中 2 = 18 cells; plus prompt prefix read from screen.
     let expected_content_width = 18usize;
