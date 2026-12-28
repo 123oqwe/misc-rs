@@ -5051,7 +5051,6 @@
         "crates/agent-runtime/tests/testkit/seam.rs",
         "crates/agent-runtime/tests/testkit/chaos.rs",
         "crates/agent-runtime/tests/testkit/leaks.rs",
-        "crates/agent-runtime/tests/testkit/os_leaks.rs",
         "crates/agent-runtime/tests/testkit/probe.rs"
       ],
       "read": [
