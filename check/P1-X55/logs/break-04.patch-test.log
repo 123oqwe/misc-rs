@@ -1,0 +1,33 @@
+# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/break/break-04-selftest-ignore-python-failures.patch
+# test: P15GuardChecks.test_a_new_tool_test_runs_without_being_listed
+# exit: 1
+test_a_new_tool_test_runs_without_being_listed (__main__.P15GuardChecks.test_a_new_tool_test_runs_without_being_listed) ... FAIL
+
+======================================================================
+FAIL: test_a_new_tool_test_runs_without_being_listed (__main__.P15GuardChecks.test_a_new_tool_test_runs_without_being_listed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 1041, in test_a_new_tool_test_runs_without_being_listed
+    self.assertEqual(rc, want, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : test_fail (test_x.T.test_fail) ... FAIL
+
+======================================================================
+FAIL: test_fail (test_x.T.test_fail)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/var/folders/c8/1b9c_tms7c5bvfwfxsm_qsm80000gn/T/tmpexb5sp8d/tools/tests/test_x.py", line 5, in test_fail
+    self.assertEqual(1, 2)
+    ~~~~~~~~~~~~~~~~^^^^^^
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+
+FAILED (failures=1)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.294s
+
+FAILED (failures=1)

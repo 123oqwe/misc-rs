@@ -1,0 +1,9 @@
+# 用例 12：a_new_tool_test_runs_without_being_listed
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_a_new_tool_test_runs_without_being_listed
+# 退出码：0（日志内 unittest 结果 OK）
+test_a_new_tool_test_runs_without_being_listed (__main__.P15GuardChecks.test_a_new_tool_test_runs_without_being_listed) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 1.035s
+
+OK

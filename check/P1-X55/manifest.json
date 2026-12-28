@@ -1,0 +1,355 @@
+{
+  "card": "P1-X55",
+  "baseline_commit": "d2ed9c76e1bbf3222570c4e2fd9e9622ec105114",
+  "merge_base": "36e044df3c6b7296a0473c11a12f925327ffb350",
+  "origin_main_at_review": "339e029721565546430bf175203198b0a8b06f7b",
+  "worktree": "/Users/guanjieqiao/oa-lanes/L3-check",
+  "verdict": "FAIL",
+  "baseline_green": true,
+  "baseline_commands": {
+    "python3 -I tools/tests/test_checks.py": "exit 0, Ran 73 tests OK (logs/baseline-test_checks.log)",
+    "bash tools/selftest.sh": "exit 0, 全部通过 (logs/baseline-selftest.log)",
+    "python3 -I tools/plan.py check --scope": "exit 0, 通过：750 张卡 (logs/baseline-plan-check-scope.log)"
+  },
+  "scope": {
+    "branch_changed_files": [
+      "tools/check_paths.py",
+      "tools/check_tdd.py",
+      "tools/plan.py",
+      "tools/selftest.sh",
+      "tools/tests/test_checks.py"
+    ],
+    "edits_allowed": [
+      "tools/check_paths.py",
+      "tools/check_tdd.py",
+      "tools/plan.py",
+      "tools/selftest.sh",
+      "tools/tests/test_checks.py"
+    ],
+    "branch_scope_pass": true,
+    "note": "分支提交相对 merge-base 36e044df 仅改 5 个 edits 文件；origin/main 已前进到 339e0297（含 X43/X48），两刀 diff origin/main..HEAD 会显示这些提交的反向差异，不是本分支改动；合前需合主干并重绑复核头"
+  },
+  "cases": [
+    {
+      "index": 1,
+      "name": "normal_card_may_edit_old_file",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_normal_card_may_edit_old_file",
+      "log": "check/P1-X55/logs/case-01-normal_card_may_edit_old_file.log",
+      "note": "改老文件按 edits 放行；fg-01 使该用例在 line 710 真红"
+    },
+    {
+      "index": 2,
+      "name": "file_outside_the_card_is_refused",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_file_outside_the_card_is_refused",
+      "log": "check/P1-X55/logs/case-02-file_outside_the_card_is_refused.log",
+      "note": "越界文件被拒并点名 run.rs；break-01/ch-01 在 line 723 真红"
+    },
+    {
+      "index": 3,
+      "name": "skeleton_is_checked_too",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_skeleton_is_checked_too",
+      "log": "check/P1-X55/logs/case-03-skeleton_is_checked_too.log",
+      "note": "越界 install.sh 被点名，G01a/L03a 因无卡退出 1；弱点：只断言 rc1 未断言“没有这张卡”，后缀猜卡实现也可能通过该用例"
+    },
+    {
+      "index": 4,
+      "name": "regenerated_spec_is_in_bounds",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_regenerated_spec_is_in_bounds",
+      "log": "check/P1-X55/logs/case-04-regenerated_spec_is_in_bounds.log",
+      "note": "spec_include 重新生成一致即放行；fg-02 在 line 754 真红"
+    },
+    {
+      "index": 5,
+      "name": "hand_edited_spec_is_refused",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_hand_edited_spec_is_refused",
+      "log": "check/P1-X55/logs/case-05-hand_edited_spec_is_refused.log",
+      "note": "手改正文被拒并只点名规格文件"
+    },
+    {
+      "index": 6,
+      "name": "old_trunk_cards_still_pass",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_old_trunk_cards_still_pass",
+      "log": "check/P1-X55/logs/case-06-old_trunk_cards_still_pass.log",
+      "note": "旧 P1-X45 trunk 通过，P15 trunk 由 plan.py check 报错"
+    },
+    {
+      "index": 7,
+      "name": "p15_has_no_skeleton_bypass",
+      "verdict": "FAIL",
+      "test": "P15GuardChecks.test_p15_has_no_skeleton_bypass",
+      "log": "check/P1-X55/logs/case-07-p15_has_no_skeleton_bypass.log + logs/finding-gate-skeleton-bypass.log",
+      "note": "用例单测通过，但门卡只提交两个实现提交时 check_tdd rc=0（enforce_first 排除 kind=gate），测试仅造单提交被 commit 数拦下，门卡绕过仍存在"
+    },
+    {
+      "index": 8,
+      "name": "old_tests_only_grow",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_old_tests_only_grow",
+      "log": "check/P1-X55/logs/case-08-old_tests_only_grow.log",
+      "note": "删/改/ignore/改名/cfg 五种拒绝、纯追加放行；break-03/ch-03 真红；但 contract.reject 删断言再补回无测试锁住（见 reject 补丁存活）"
+    },
+    {
+      "index": 9,
+      "name": "samples_belong_to_a_card",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_samples_belong_to_a_card",
+      "log": "check/P1-X55/logs/case-09-samples_belong_to_a_card.log",
+      "note": "fixtures 新样本放行、crates 下新样本拒绝、旧样本改字节拒绝、golden-ok 放行、过期标签拒绝、plan fixtures 报错；break-05 在 line 934 真红；仅测 golden-ok，rule/test-change 过期依赖公共标签逻辑未单测"
+    },
+    {
+      "index": 10,
+      "name": "old_trunk_cards_skip_tdd_too",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_old_trunk_cards_skip_tdd_too",
+      "log": "check/P1-X55/logs/case-10-old_trunk_cards_skip_tdd_too.log",
+      "note": "旧主干卡退出 0 且写明主干卡；P15 写 trunk 仍查；fg-03 在 line 953 真红"
+    },
+    {
+      "index": 11,
+      "name": "skeleton_may_fill_in_old_places",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_skeleton_may_fill_in_old_places",
+      "log": "check/P1-X55/logs/case-11-skeleton_may_fill_in_old_places.log",
+      "note": "骨架改老 .rs/提议目录放行；删老测试 assert_eq 被点名；fg-04 在 line 970、break-03 在 line 978 真红"
+    },
+    {
+      "index": 12,
+      "name": "a_new_tool_test_runs_without_being_listed",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_a_new_tool_test_runs_without_being_listed",
+      "log": "check/P1-X55/logs/case-12-a_new_tool_test_runs_without_being_listed.log",
+      "note": "Python/Shell 自动发现、均红/仅 Python 红/仅 Shell 红/均绿 1/1/1/0、lane_sim 两次、评分器两次、逐项破坏旧步骤均实测；break-04/ch-04 真红；测试缺口：卡面 then 追加的注释/echo/提前退出/丢文件四类无效脚本未覆盖"
+    },
+    {
+      "index": 13,
+      "name": "fix_main_brings_its_own_card",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_fix_main_brings_its_own_card",
+      "log": "check/P1-X55/logs/case-13-fix_main_brings_its_own_card.log",
+      "note": "五场景均按约定消息通过/拒绝"
+    },
+    {
+      "index": 14,
+      "name": "no_lane_scratch_in_main",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_no_lane_scratch_in_main",
+      "log": "check/P1-X55/logs/case-14-no_lane_scratch_in_main.log",
+      "note": "正常双提交通过，夹带草稿越界，RESULT.json 与 base: 提交被拒"
+    },
+    {
+      "index": 15,
+      "name": "provenance_before_impl",
+      "verdict": "PASS",
+      "test": "P15GuardChecks.test_provenance_before_impl",
+      "log": "check/P1-X55/logs/case-15-provenance_before_impl.log",
+      "note": "先测后实现通过，先实现后回滚补测在首个越界提交拒绝；首绿/试验 run/门卡坏样本/外环已齐/普通分类断言通过；break-02 在 line 1142、ch-05 在 line 1168 真红"
+    }
+  ],
+  "contract": {
+    "accept": "PASS（分支只改 5 个 edits 文件、首提交 0400c6f4 只含 test_checks.py +539；但实现提交 6b3d3518 又改 test_checks.py +29/-4，见 findings）",
+    "reject": "FAIL（contract.reject 补丁在全部 73 个测试下存活：clean 拒绝 exit 1，patch 接受 exit 0；没有测试锁住“中途删断言再补回”）",
+    "verify": "FAIL（逐提交检查已实现且 clean 能拒删断言再补回，但无测试覆盖该历史；补丁跳过中间提交后全量测试通过，终态差异即可漏过）"
+  },
+  "patches": {
+    "break": [
+      {
+        "id": "break-01",
+        "patch": "check/P1-X55/patches/break/break-01-allow-outside-file.patch",
+        "location": "tools/check_paths.py main allowed=True",
+        "case": "file_outside_the_card_is_refused",
+        "assertion": "test_checks.py:723 assertEqual(r.returncode, 1); observed 0 != 1, 越界 0 个",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/break-01.patch-test.log"
+      },
+      {
+        "id": "break-02",
+        "patch": "check/P1-X55/patches/break/break-02-skip-first-commit-purity.patch",
+        "location": "tools/check_tdd.py enforce_first=False",
+        "case": "provenance_before_impl",
+        "assertion": "test_checks.py:1142 assertEqual(r.returncode, 1); observed 0 != 1 第 1 个提交越界未拦",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/break-02.patch-test.log"
+      },
+      {
+        "id": "break-03",
+        "patch": "check/P1-X55/patches/break/break-03-drop-assert-removal-guard.patch",
+        "location": "tools/check_paths.py growth_issues assertion 删除检查关闭",
+        "case": "skeleton_may_fill_in_old_places",
+        "assertion": "test_checks.py:978 assertEqual(r.returncode, 1); observed 0 != 1",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/break-03.patch-test.log"
+      },
+      {
+        "id": "break-04",
+        "patch": "check/P1-X55/patches/break/break-04-selftest-ignore-python-failures.patch",
+        "location": "tools/selftest.sh 忽略 Python 失败",
+        "case": "a_new_tool_test_runs_without_being_listed",
+        "assertion": "test_checks.py:1041 assertEqual(rc, want); observed 0 != 1",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/break-04.patch-test.log"
+      },
+      {
+        "id": "break-05",
+        "patch": "check/P1-X55/patches/break/break-05-stale-label-accepted.patch",
+        "location": "tools/check_paths.py check_labels fresh=True",
+        "case": "samples_belong_to_a_card",
+        "assertion": "test_checks.py:934 assertEqual(r.returncode, 1); observed 0 != 1 过期标签被接受",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/break-05.patch-test.log"
+      }
+    ],
+    "first_green": [
+      {
+        "id": "fg-01",
+        "patch": "check/P1-X55/patches/first_green/fg-01-drop-edits-from-allowed.patch",
+        "location": "tools/check_paths.py card_allows 去掉 edits",
+        "case": "normal_card_may_edit_old_file",
+        "assertion": "test_checks.py:710 assertEqual(r.returncode, 0); observed 1 != 0 不许改 open.rs",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/fg-01.patch-test.log"
+      },
+      {
+        "id": "fg-02",
+        "patch": "check/P1-X55/patches/first_green/fg-02-spec-regeneration-rejected.patch",
+        "location": "tools/check_paths.py spec_matches 直接 False",
+        "case": "regenerated_spec_is_in_bounds",
+        "assertion": "test_checks.py:754 assertEqual(r.returncode, 0); observed 1 != 0",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/fg-02.patch-test.log"
+      },
+      {
+        "id": "fg-03",
+        "patch": "check/P1-X55/patches/first_green/fg-03-old-trunk-tdd-not-skipped.patch",
+        "location": "tools/check_tdd.py exempt 取消所有豁免",
+        "case": "old_trunk_cards_skip_tdd_too",
+        "assertion": "test_checks.py:953 assertEqual(r1.returncode, 0); observed 1 != 0 只有 1 个提交",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/fg-03.patch-test.log"
+      },
+      {
+        "id": "fg-04",
+        "patch": "check/P1-X55/patches/first_green/fg-04-skeleton-old-rs-refused.patch",
+        "location": "tools/check_paths.py 骨架卡去掉老 .rs 放行",
+        "case": "skeleton_may_fill_in_old_places",
+        "assertion": "test_checks.py:970 assertEqual(r.returncode, 0); observed 1 != 0",
+        "result": "KILLED",
+        "log": "check/P1-X55/logs/fg-04.patch-test.log"
+      }
+    ],
+    "reject": [
+      {
+        "id": "reject-01",
+        "patch": "check/P1-X55/patches/reject/contract-reject-only-final-state.patch",
+        "location": "tools/check_tdd.py p15 循环跳过中间提交，只核首尾（终态差异）",
+        "contract_reject": "中途删断言再补回",
+        "case": "delete_assertion_then_restore fixture + 全部 73 测试",
+        "assertion": "夹具 CLEAN exit 1，PATCHED exit 0（接受删断言再补回）；全量 test_checks.py 73 tests OK → 无任何现存断言变红",
+        "result": "SURVIVED (FAIL)",
+        "log": "check/P1-X55/logs/reject-patched.log, logs/reject-clean.log, logs/reject-mutant-full-test.log, check/P1-X55/challenges/reject_fixture.py"
+      }
+    ]
+  },
+  "challenges": [
+    {
+      "index": 1,
+      "name": "file_outside_the_card_is_refused",
+      "when": "pr",
+      "patch": "check/P1-X55/challenges/ch-01-allow-outside-file.patch",
+      "target": "P15GuardChecks.test_file_outside_the_card_is_refused",
+      "assertion": "test_checks.py:723 assertEqual(r.returncode, 1)",
+      "result": "KILLED",
+      "log": "check/P1-X55/logs/ch-01.patch-test.log"
+    },
+    {
+      "index": 2,
+      "name": "p15_has_no_skeleton_bypass",
+      "when": "pr",
+      "patch": "check/P1-X55/challenges/ch-02-accept-compile-failure.patch",
+      "target": "P15GuardChecks.test_p15_has_no_skeleton_bypass",
+      "assertion": "test_checks.py:822 assertEqual(rc, 1) compile failure",
+      "result": "KILLED",
+      "log": "check/P1-X55/logs/ch-02.patch-test.log"
+    },
+    {
+      "index": 3,
+      "name": "old_tests_only_grow",
+      "when": "pr",
+      "patch": "check/P1-X55/challenges/ch-03-allow-ignore.patch",
+      "target": "P15GuardChecks.test_old_tests_only_grow",
+      "assertion": "test_checks.py:866 assertEqual(rc, 1) added #[ignore]",
+      "result": "KILLED",
+      "log": "check/P1-X55/logs/ch-03.patch-test.log"
+    },
+    {
+      "index": 4,
+      "name": "a_new_tool_test_runs_without_being_listed",
+      "when": "pr",
+      "patch": "check/P1-X55/challenges/ch-04-selftest-ignore-shell-failure.patch",
+      "target": "P15GuardChecks.test_a_new_tool_test_runs_without_being_listed",
+      "assertion": "test_checks.py:1026 assertIn(\"test_y.sh\", out) / 仅 shell 红 rc0 != 1",
+      "result": "KILLED",
+      "log": "check/P1-X55/logs/ch-04.patch-test.log"
+    },
+    {
+      "index": 5,
+      "name": "provenance_before_impl",
+      "when": "pr",
+      "patch": "check/P1-X55/challenges/ch-05-accept-first-green-failed.patch",
+      "target": "P15GuardChecks.test_provenance_before_impl",
+      "assertion": "test_checks.py:1168 assertEqual(rc, 1) expect: pass must be green",
+      "result": "KILLED",
+      "log": "check/P1-X55/logs/ch-05.patch-test.log"
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "blocker",
+      "what": "contract.reject 材料不合格：删断言再补回的补丁打上后全量 73 测试仍 OK，且夹具 exit 0（clean exit 1）",
+      "evidence": "check/P1-X55/logs/reject-mutant-full-test.log, reject-clean.log, reject-patched.log"
+    },
+    {
+      "id": "F2",
+      "severity": "blocker",
+      "what": "实现新增行数超限：size M max_lines=400，实现提交新增 872 行（不含测试）/901 行（含测试文件）",
+      "evidence": "check/P1-X55/logs/scope-and-commit-findings.log"
+    },
+    {
+      "id": "F3",
+      "severity": "blocker",
+      "what": "测试提交之后仍在实现提交 6b3d3518 修改 tools/tests/test_checks.py（+29/-4，改 4 处既有测试 proof 夹具并新增 test_proof_is_for_this_commit），违反交过测试不得改",
+      "evidence": "check/P1-X55/logs/scope-and-commit-findings.log"
+    },
+    {
+      "id": "F4",
+      "severity": "blocker",
+      "what": "用例 7 漏实现：门卡 kind=gate 只提交两个实现提交时 check_tdd rc=0，enforce_first 排除 gate；现有测试只造单提交，无法发现",
+      "evidence": "check/P1-X55/logs/finding-gate-skeleton-bypass.log"
+    },
+    {
+      "id": "F5",
+      "severity": "minor",
+      "what": "测试弱点：用例3 只断言 G01a/L03a rc=1 未断言“没有这张卡”，后缀猜卡实现可漏过；用例12 缺注释/echo/提前退出/丢文件覆盖；标签过期只测 golden-ok；用例8 最后一个 old.rs 断言被路径越界掩盖",
+      "evidence": "tools/tests/test_checks.py:727-742,982-1052,884-942,875-882"
+    },
+    {
+      "id": "F6",
+      "severity": "note",
+      "what": "origin/main 已前进到 339e0297（X43/X48），本分支基于 36e044df；两刀 diff 含反向改动，需合主干后重跑复核",
+      "evidence": "check/P1-X55/logs/scope-and-commit-findings.log"
+    }
+  ],
+  "limits": {
+    "size": "M",
+    "max_lines": 400,
+    "impl_added_lines_non_test": 872,
+    "impl_added_lines_total": 901,
+    "test_file_lines_in_impl_commit": "+29/-4"
+  }
+}

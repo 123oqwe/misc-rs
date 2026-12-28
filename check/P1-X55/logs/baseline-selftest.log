@@ -1,0 +1,107 @@
+# 命令：bash tools/selftest.sh
+# 退出码：0
+test_batch0_bad_projection_never_grants_access (test_checks.ChecksTest.test_batch0_bad_projection_never_grants_access) ... ok
+test_batch0_dispatch_uses_the_authoritative_card (test_checks.ChecksTest.test_batch0_dispatch_uses_the_authoritative_card) ... ok
+test_batch0_rejects_invalid_path_or_incomplete_rename_before_dispatch (test_checks.ChecksTest.test_batch0_rejects_invalid_path_or_incomplete_rename_before_dispatch) ... ok
+test_batch0_rejects_redirected_read_and_extra_projection_grants (test_checks.ChecksTest.test_batch0_rejects_redirected_read_and_extra_projection_grants) ... ok
+test_card_id_rejects_title_card_on_other_branch (test_checks.ChecksTest.test_card_id_rejects_title_card_on_other_branch) ... ok
+test_card_mixed_escapes (test_checks.ChecksTest.test_card_mixed_escapes) ... ok
+test_cubic_exemption_is_one_fixed_list (test_checks.ChecksTest.test_cubic_exemption_is_one_fixed_list)
+免审只给规划第 3 份：全部差异正好是登记的那 97 个路径，都是新增。多一个、少一个、换一个、改旧的都要审。 ... ok
+test_cubic_review_needs_a_verdict_line (test_checks.ChecksTest.test_cubic_review_needs_a_verdict_line)
+cubic-review 只认正文第一行的结论，条数也从这一行读：引用、页脚、后文里的字都不算。 ... ok
+test_elision_cards_and_second_marker (test_checks.ChecksTest.test_elision_cards_and_second_marker) ... ok
+test_elision_only_proposal_root_and_exact_words (test_checks.ChecksTest.test_elision_only_proposal_root_and_exact_words) ... ok
+test_elision_skips_proposals (test_checks.ChecksTest.test_elision_skips_proposals) ... ok
+test_elision_still_checks_specs (test_checks.ChecksTest.test_elision_still_checks_specs) ... ok
+test_elision_unicode_escaped_cards (test_checks.ChecksTest.test_elision_unicode_escaped_cards) ... ok
+test_elision_unreadable (test_checks.ChecksTest.test_elision_unreadable) ... ok
+test_no_card_accepts_docs_change (test_checks.ChecksTest.test_no_card_accepts_docs_change) ... ok
+test_no_card_rejects_crates_change (test_checks.ChecksTest.test_no_card_rejects_crates_change) ... ok
+test_no_card_rejects_rename_out_of_crates (test_checks.ChecksTest.test_no_card_rejects_rename_out_of_crates) ... ok
+test_paths_skips_trunk_and_g_but_checks_x (test_checks.ChecksTest.test_paths_skips_trunk_and_g_but_checks_x) ... ok
+test_rails_accept_rule_numbers (test_checks.ChecksTest.test_rails_accept_rule_numbers) ... ok
+test_required_empty_table_fails (test_checks.ChecksTest.test_required_empty_table_fails) ... ok
+test_required_missing_file_fails (test_checks.ChecksTest.test_required_missing_file_fails) ... ok
+test_required_tests_check (test_checks.ChecksTest.test_required_tests_check) ... ok
+test_required_unknown_segment_fails (test_checks.ChecksTest.test_required_unknown_segment_fails) ... ok
+test_tdd_and_paths_accept_red_then_green (test_checks.ChecksTest.test_tdd_and_paths_accept_red_then_green) ... ok
+test_tdd_rejects_empty_first_commit (test_checks.ChecksTest.test_tdd_rejects_empty_first_commit) ... ok
+test_tdd_rejects_test_change_in_second_commit (test_checks.ChecksTest.test_tdd_rejects_test_change_in_second_commit) ... ok
+test_tdd_skips_trunk_g_and_x_cards (test_checks.ChecksTest.test_tdd_skips_trunk_g_and_x_cards) ... ok
+test_a_new_tool_test_runs_without_being_listed (test_checks.P15GuardChecks.test_a_new_tool_test_runs_without_being_listed) ... ok
+test_file_outside_the_card_is_refused (test_checks.P15GuardChecks.test_file_outside_the_card_is_refused) ... ok
+test_fix_main_brings_its_own_card (test_checks.P15GuardChecks.test_fix_main_brings_its_own_card) ... ok
+test_hand_edited_spec_is_refused (test_checks.P15GuardChecks.test_hand_edited_spec_is_refused) ... ok
+test_no_lane_scratch_in_main (test_checks.P15GuardChecks.test_no_lane_scratch_in_main) ... ok
+test_normal_card_may_edit_old_file (test_checks.P15GuardChecks.test_normal_card_may_edit_old_file) ... ok
+test_old_tests_only_grow (test_checks.P15GuardChecks.test_old_tests_only_grow) ... ok
+test_old_trunk_cards_skip_tdd_too (test_checks.P15GuardChecks.test_old_trunk_cards_skip_tdd_too) ... ok
+test_old_trunk_cards_still_pass (test_checks.P15GuardChecks.test_old_trunk_cards_still_pass) ... ok
+test_p15_has_no_skeleton_bypass (test_checks.P15GuardChecks.test_p15_has_no_skeleton_bypass) ... ok
+test_proof_is_for_this_commit (test_checks.P15GuardChecks.test_proof_is_for_this_commit) ... ok
+test_provenance_before_impl (test_checks.P15GuardChecks.test_provenance_before_impl) ... ok
+test_regenerated_spec_is_in_bounds (test_checks.P15GuardChecks.test_regenerated_spec_is_in_bounds) ... ok
+test_samples_belong_to_a_card (test_checks.P15GuardChecks.test_samples_belong_to_a_card) ... ok
+test_skeleton_is_checked_too (test_checks.P15GuardChecks.test_skeleton_is_checked_too) ... ok
+test_skeleton_may_fill_in_old_places (test_checks.P15GuardChecks.test_skeleton_may_fill_in_old_places) ... ok
+test_a_batch_opens_by_its_skeletons (test_checks.P15PlanChecks.test_a_batch_opens_by_its_skeletons) ... ok
+test_blocks_lists_who_would_stand_on_it (test_checks.P15PlanChecks.test_blocks_lists_who_would_stand_on_it) ... ok
+test_card_prints_every_field (test_checks.P15PlanChecks.test_card_prints_every_field) ... ok
+test_case_names_its_system_and_place (test_checks.P15PlanChecks.test_case_names_its_system_and_place) ... ok
+test_case_needs_a_later_card (test_checks.P15PlanChecks.test_case_needs_a_later_card) ... ok
+test_cycle_is_reported (test_checks.P15PlanChecks.test_cycle_is_reported) ... ok
+test_done_field_marks_untitled_merge (test_checks.P15PlanChecks.test_done_field_marks_untitled_merge) ... ok
+test_every_batch_opens_for_real (test_checks.P15PlanChecks.test_every_batch_opens_for_real) ... ok
+test_every_card_has_its_challenge (test_checks.P15PlanChecks.test_every_card_has_its_challenge) ... ok
+test_every_wait_says_why (test_checks.P15PlanChecks.test_every_wait_says_why) ... ok
+test_fix_cards_do_not_wait_for_a_skeleton (test_checks.P15PlanChecks.test_fix_cards_do_not_wait_for_a_skeleton) ... ok
+test_fixture_directory_owns_the_files_inside (test_checks.P15PlanChecks.test_fixture_directory_owns_the_files_inside) ... ok
+test_lanes_are_simulated (test_checks.P15PlanChecks.test_lanes_are_simulated) ... ok
+test_later_cards_are_checked_too (test_checks.P15PlanChecks.test_later_cards_are_checked_too) ... ok
+test_old_ids_still_work (test_checks.P15PlanChecks.test_old_ids_still_work) ... ok
+test_optional_cards_do_not_hold_the_gate (test_checks.P15PlanChecks.test_optional_cards_do_not_hold_the_gate) ... ok
+test_ordinary_cards_wait_only_where_written (test_checks.P15PlanChecks.test_ordinary_cards_wait_only_where_written) ... ok
+test_ordinary_use_is_all_on_the_list (test_checks.P15PlanChecks.test_ordinary_use_is_all_on_the_list) ... ok
+test_p15_ids_are_accepted (test_checks.P15PlanChecks.test_p15_ids_are_accepted) ... ok
+test_phase_order_is_explicit (test_checks.P15PlanChecks.test_phase_order_is_explicit) ... ok
+test_platform_is_not_a_runner_label (test_checks.P15PlanChecks.test_platform_is_not_a_runner_label) ... ok
+test_renaming_changes_no_byte (test_checks.P15PlanChecks.test_renaming_changes_no_byte) ... ok
+test_rule_without_a_case_is_reported (test_checks.P15PlanChecks.test_rule_without_a_case_is_reported) ... ok
+test_running_file_is_exclusive (test_checks.P15PlanChecks.test_running_file_is_exclusive) ... ok
+test_scope_or_scene_without_a_card_is_reported (test_checks.P15PlanChecks.test_scope_or_scene_without_a_card_is_reported) ... ok
+test_stopped_cards_never_ready (test_checks.P15PlanChecks.test_stopped_cards_never_ready) ... ok
+test_tool_line_cannot_wait_for_team_line (test_checks.P15PlanChecks.test_tool_line_cannot_wait_for_team_line) ... ok
+test_two_gates_in_one_batch (test_checks.P15PlanChecks.test_two_gates_in_one_batch) ... ok
+test_unknown_stage_rejected (test_checks.P15PlanChecks.test_unknown_stage_rejected) ... ok
+test_whole_graph_merges_to_the_end (test_checks.P15PlanChecks.test_whole_graph_merges_to_the_end) ... ok
+
+----------------------------------------------------------------------
+Ran 73 tests in 292.511s
+
+OK
+OK   s3-own-todo（退出码 0/0）
+OK   s3-todo-in-own-test（退出码 0/0）
+OK   s3-other-card-unmerged（退出码 3/3）
+OK   s3-other-card-merged（退出码 3/3）
+OK   s1-main-red（退出码 1/1）
+OK   s1-main-red-retried（退出码 1/1）
+OK   s1-main-green（退出码 0/0）
+OK   s5-own-stub-left（退出码 0/0）
+OK   s5-other-card-stub-on-pass（退出码 3/3）
+OK   s5-clean（退出码 0/0）
+OK   s7-green（退出码 0/0）
+OK   s7-main-red-then-fixed（退出码 0/0）
+OK   s7-main-stays-red（退出码 3/3）
+OK   s9-ok（退出码 0/0）
+OK   s9-main-red-then-green（退出码 0/0）
+OK   s9-main-stays-red（退出码 3/3）
+OK   s9-retry（退出码 0/0）
+OK   s9-conflict（退出码 4/4）
+OK   s9-merged-but-error（退出码 0/0）
+OK   s9-tries-used（退出码 3/3）
+OK   wf04-cubic-old-head（退出码 3/3）
+OK   wf05-cubic-rerun-waits-new-attempt（退出码 0/0）
+OK   wf06-cubic-never-finishes（退出码 3/3）
+OK   wf07-required-check-missing（退出码 3/3）
+全部通过

@@ -1,0 +1,11 @@
+--- a/tools/check_tdd.py
++++ b/tools/check_tdd.py
+@@ -171,7 +171,7 @@
+         labels = check_labels(root, head)[1]
+         if not commits:
+             bad.append("没有提交")
+-        enforce_first = card.get("kind") not in ("docs", "gate") and bool(allowed or fixtures)
++        enforce_first = False
+         if commits:
+             first = changes[0]
+             if enforce_first:

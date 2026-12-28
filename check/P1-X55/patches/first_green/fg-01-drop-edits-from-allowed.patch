@@ -1,0 +1,11 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -322,7 +322,7 @@
+             return True
+         return (p.endswith(".rs") and p in base_files) or p.startswith("docs/proposals/p15/") \
+             or p == "docs/06-topology.md"
+-    pats = list(card.get("owns") or []) + list(card.get("edits") or []) + \
++    pats = list(card.get("owns") or []) + \
+         list(card.get("tests") or []) + list(card.get("fixtures") or [])
+     return _match_any(p, pats) or (card.get("kind") == "gate" and p == "docs/06-topology.md")
+ def _iso(s):

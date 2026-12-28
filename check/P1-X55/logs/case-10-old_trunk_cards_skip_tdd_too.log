@@ -1,0 +1,9 @@
+# 用例 10：old_trunk_cards_skip_tdd_too
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_old_trunk_cards_skip_tdd_too
+# 退出码：0（日志内 unittest 结果 OK）
+test_old_trunk_cards_skip_tdd_too (__main__.P15GuardChecks.test_old_trunk_cards_skip_tdd_too) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 0.412s
+
+OK

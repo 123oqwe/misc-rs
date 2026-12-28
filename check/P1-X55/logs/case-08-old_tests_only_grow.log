@@ -1,0 +1,9 @@
+# 用例 8：old_tests_only_grow
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_old_tests_only_grow
+# 退出码：0（日志内 unittest 结果 OK）
+test_old_tests_only_grow (__main__.P15GuardChecks.test_old_tests_only_grow) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 5.554s
+
+OK

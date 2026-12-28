@@ -1,0 +1,9 @@
+# 用例 15：provenance_before_impl
+# 命令：python3 -I tools/tests/test_checks.py -v P15GuardChecks.test_provenance_before_impl
+# 退出码：0（日志内 unittest 结果 OK）
+test_provenance_before_impl (__main__.P15GuardChecks.test_provenance_before_impl) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 6.034s
+
+OK

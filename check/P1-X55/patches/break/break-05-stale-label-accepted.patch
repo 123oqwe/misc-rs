@@ -1,0 +1,11 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -392,7 +392,7 @@
+             continue
+         seen.add(name)
+         actor = (ev.get("actor") or {}).get("login") if isinstance(ev.get("actor"), dict) else None
+-        fresh = _iso(ev.get("created_at")) >= commit_ts
++        fresh = True
+         actor_ok = actor == owner and ev.get("performed_via_github_app") is None
+         comment_ok = any(isinstance(c, dict) and ((c.get("user") or {}).get("login") == owner)
+                          and (c.get("body") or "").strip() == f"ok {name} {head_sha}" for c in comments)

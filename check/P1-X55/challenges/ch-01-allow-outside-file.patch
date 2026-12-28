@@ -1,0 +1,11 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -324,7 +324,7 @@
+             or p == "docs/06-topology.md"
+     pats = list(card.get("owns") or []) + list(card.get("edits") or []) + \
+         list(card.get("tests") or []) + list(card.get("fixtures") or [])
+-    return _match_any(p, pats) or (card.get("kind") == "gate" and p == "docs/06-topology.md")
++    return True
+ def _iso(s):
+     try:
+         return datetime.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()

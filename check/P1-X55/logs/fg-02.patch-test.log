@@ -1,0 +1,20 @@
+# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/first_green/fg-02-spec-regeneration-rejected.patch
+# test: P15GuardChecks.test_regenerated_spec_is_in_bounds
+# exit: 1
+test_regenerated_spec_is_in_bounds (__main__.P15GuardChecks.test_regenerated_spec_is_in_bounds) ... FAIL
+
+======================================================================
+FAIL: test_regenerated_spec_is_in_bounds (__main__.P15GuardChecks.test_regenerated_spec_is_in_bounds)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 754, in test_regenerated_spec_is_in_bounds
+    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : P15-M01: 不许改 docs/04-spec/07-std-providers.md（不在本卡的 owns、edits、tests、fixtures 里（骨架卡按 creates、edits））
+P15-M01: 改了 2 个文件，越界 1 个
+
+
+----------------------------------------------------------------------
+Ran 1 test in 1.611s
+
+FAILED (failures=1)

@@ -1,0 +1,11 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -582,7 +582,7 @@
+             keys = bool(ROOT_DATA_RE.match(p) and re.match(r"^tests/data/keys/.*\.toml$", p))
+             added_only = in_base and changed_now and keys and pure_addition(
+                 (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace"))
+-            allowed = card_ok
++            allowed = True
+             if not allowed and in_base and data_path and changed_now and not placeholder and not added_only:
+                 ensure_labels()
+                 if "golden-ok" in valid:

@@ -1,0 +1,10 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -410,6 +410,7 @@
+     if not sip.is_file():
+         return False
+     try:
++        return False
+         spec = importlib.util.spec_from_file_location("si_paths", str(sip))
+         m = importlib.util.module_from_spec(spec)
+         spec.loader.exec_module(m)

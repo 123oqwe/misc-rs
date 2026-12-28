@@ -1,0 +1,11 @@
+--- a/tools/check_paths.py
++++ b/tools/check_paths.py
+@@ -266,7 +266,7 @@
+         s = al[n].strip()
+         if not s:
+             continue
+-        if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
++        if False and s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
+             issues.append(f"line {n + 1}: added #[ignore]")
+         elif s.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(", "#[cfg(", "#[should_panic")):
+             k = n

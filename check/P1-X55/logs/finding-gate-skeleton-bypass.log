@@ -1,0 +1,13 @@
+$ python3 probe (gate + skeleton two implementation-only commits)
+== gate card, two implementation-only commits (should reject but accepts) ==
+rc=0
+P15-X06: red evidence was not checked (--proof not given); wiring is P1-X49's job
+P15-X06: 2 个提交，问题 0 处
+
+== skeleton card, tests=[], two implementation-only commits (should reject but accepts) ==
+rc=1
+P15-G02: red evidence was not checked (--proof not given); wiring is P1-X49's job
+P15-G02: 第 1 个提交没有改本卡 tests 里的文件（空提交也不行）
+P15-G02: 第 1 个提交 4284509535: 只许动本卡 tests 里的文件，却改了 crates/a/src/lib.rs
+P15-G02: 2 个提交，问题 2 处
+

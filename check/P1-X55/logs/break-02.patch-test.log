@@ -1,0 +1,20 @@
+# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/break/break-02-skip-first-commit-purity.patch
+# test: P15GuardChecks.test_provenance_before_impl
+# exit: 1
+test_provenance_before_impl (__main__.P15GuardChecks.test_provenance_before_impl) ... FAIL
+
+======================================================================
+FAIL: test_provenance_before_impl (__main__.P15GuardChecks.test_provenance_before_impl)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 1142, in test_provenance_before_impl
+    self.assertEqual(r.returncode, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : P15-A02: red evidence was not checked (--proof not given); wiring is P1-X49's job
+P15-A02: 4 个提交，问题 0 处
+
+
+----------------------------------------------------------------------
+Ran 1 test in 1.743s
+
+FAILED (failures=1)

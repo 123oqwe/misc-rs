@@ -1,0 +1,7 @@
+# 命令：python3 -I check/P1-X55/challenges/reject_fixture.py <clean repo>
+# 期望：check_tdd 退出 1（拒绝中途删断言再补回）
+exit 1
+P15-A02: 第 3 个提交 7222e6082c: submitted test line changed after the first commit: crates/a/tests/new.rs
+P15-A02: 第 3 个提交 7222e6082c: crates/a/tests/new.rs: line 5: submitted test line changed or removed: self.assertEqual(2, 2)
+P15-A02: 第 3 个提交 7222e6082c: crates/a/tests/new.rs: line 5: assertion changed or removed: self.assertEqual(2, 2)
+P15-A02: 4 个提交，问题 3 处

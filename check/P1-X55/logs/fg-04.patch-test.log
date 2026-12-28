@@ -1,0 +1,21 @@
+# patch: /Users/guanjieqiao/oa-lanes/L3-check/check/P1-X55/patches/first_green/fg-04-skeleton-old-rs-refused.patch
+# test: P15GuardChecks.test_skeleton_may_fill_in_old_places
+# exit: 1
+test_skeleton_may_fill_in_old_places (__main__.P15GuardChecks.test_skeleton_may_fill_in_old_places) ... FAIL
+
+======================================================================
+FAIL: test_skeleton_may_fill_in_old_places (__main__.P15GuardChecks.test_skeleton_may_fill_in_old_places)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x55-verify/tools/tests/test_checks.py", line 970, in test_skeleton_may_fill_in_old_places
+    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : P15-G02: 不许改 crates/agent-runtime/src/driver.rs（不在本卡的 owns、edits、tests、fixtures 里（骨架卡按 creates、edits））
+P15-G02: 不许改 crates/agent-std/tests/env_local.rs（不在本卡的 owns、edits、tests、fixtures 里（骨架卡按 creates、edits））
+P15-G02: 改了 3 个文件，越界 2 个
+
+
+----------------------------------------------------------------------
+Ran 1 test in 2.253s
+
+FAILED (failures=1)
