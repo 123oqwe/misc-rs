@@ -592,16 +592,21 @@ SH
   wait "$kp" 2>/dev/null
   { [ "$started" -eq 1 ] && [ "$kill_rc" -eq 0 ] && [ "$gone" -eq 1 ]; } || ok=0
   # case 3: print only without Delegate
-  setsid systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
+  setsid systemd-run --user --scope --quiet --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
   local np=$!
-  sleep 0.5
-  local ncg; ncg=$(find /sys/fs/cgroup -type d -name "${unit_nodelegate}.scope" 2>/dev/null | head -1)
+  local ncg=""
+  for _ in $(seq 1 50); do
+    ncg=$(find /sys/fs/cgroup -type d -name "${unit_nodelegate}.scope" 2>/dev/null | head -1)
+    [ -n "$ncg" ] && break
+    sleep 0.1
+  done
   local nstill=0
   for _ in $(seq 1 15); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
   local nrc=0
   if kill -0 "$np" 2>/dev/null; then nstill=1; kill "$np" 2>/dev/null; fi
   wait "$np" 2>/dev/null; nrc=$?
   local noom="?"; [ -n "$ncg" ] && noom=$(awk '/^oom_kill /{print $2}' "$ncg/memory.events" 2>/dev/null || echo "?")
+  systemctl --user stop "${unit_nodelegate}.scope" >/dev/null 2>&1 || true
   echo "T3 scope no_delegate still_running_15s=$nstill rc=$nrc oom_kill=$noom cg=$ncg bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
 }
