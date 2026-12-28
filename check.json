@@ -1,7 +1,7 @@
 {
   "card": "P15-D27",
   "base": "d8966fa07fc2fb6fc3e8567eb84793ccc36f1c47",
-  "head": "aaa0c48bff197b63d81fce62eeb6f1da2fd61041",
+  "head": "a569e7f8d384d32f4f7f92ede0265c91760e93c0",
   "patches": [
     {
       "id": "p_line_pick",
