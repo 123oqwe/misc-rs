@@ -152,8 +152,9 @@ async fn run_checks() -> (bool, Vec<(String, bool)>) {
     let ok = match connect("huge", 1024 * 1024).await {
         Ok(mut c) => {
             let err = call(&mut c, "big").await;
-            let next = call(&mut c, "fast").await.is_ok();
-            println!("huge err={err:?} next={next}");
+            let next_res = call(&mut c, "fast").await;
+            let next = next_res.is_ok();
+            println!("huge err={err:?} next={next_res:?}");
             let r = matches!(err, Err(ServiceError::ResponseTooLarge { .. })) && next && 20 * 1024 * 1024 < MEM_LIMIT;
             let _ = c.child.start_kill();
             r
