@@ -1071,7 +1071,8 @@ def run_python_test(root, path, cls, func, system, name=None):
         return {"name": name or func, "status": "failed", "output": f"python test failed: {e}"}, None
     out = (r.stdout or "") + (r.stderr or "")
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
-    skipped = bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
+    skipped = (bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
+               or bool(re.search(r"\b[1-9]\d*\s+skipped\b", out)))
     ok = r.returncode == 0 and not no_tests and not skipped
     return {"name": name or func, "status": "passed" if ok else "failed", "output": out}, None
 
@@ -1171,8 +1172,9 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
                 else:
                     chk = tests.get(name)
                     out_chk = (chk or {}).get("output") or ""
+                    seam_chk = _read_seam_log(seam_dir, name) or ""
                     ok_added = (chk or {}).get("status") == "failed" and all(
-                        f"not built yet: {z}" in out_chk for z in extra)
+                        f"not built yet: {z}" in out_chk or f"stub {z}" in seam_chk for z in extra)
                     if not ok_added:
                         errors.append(f'"{name}": {", ".join(extra)} was added to by, but this run did not stop at its stub')
         pid = piece_id(e)
@@ -1684,49 +1686,62 @@ def _pr_body(root):
     return os.environ.get("OA_PR_BODY", "")
 
 
-def _trial_run_ok(root, name, body):
-    line = None
+def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
+    trials = {}
     for ln in body.splitlines():
         m = re.match(r"^\s*trial:\s*(\S+)\s+(\S+)\s*$", ln)
-        if m and m.group(1) == name:
-            line = m.group(2)
-            break
-    if not line:
+        if m:
+            trials.setdefault(m.group(1), []).append(m.group(2))
+    targets = []
+    spec = run_spec or ""
+    if "@" in spec:
+        targets = [spec]
+    elif spec:
+        targets = [t for t in (card_runs or []) if t == spec or t.startswith(spec + "@")]
+        if not targets:
+            targets = [spec]
+    if not targets:
         return False
-    m = re.search(r"/actions/runs/(\d+)", line)
-    if not m:
-        return False
-    run_id = int(m.group(1))
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
-    try:
-        r = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}",
-                            "--jq", "[.name,.path,.conclusion,.head_sha] | @tsv"],
-                           capture_output=True, text=True, timeout=30)
-    except Exception:
+    head = git_head(root) or ""
+    def one_ok(target):
+        urls = trials.get(target) or []
+        if not urls:
+            return False
+        for url in urls:
+            m = re.search(r"/actions/runs/(\d+)", url)
+            if not m:
+                continue
+            run_id = int(m.group(1))
+            try:
+                r = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}",
+                                    "--jq", "[.name,.path,.conclusion,.head_sha] | @tsv"],
+                                   capture_output=True, text=True, timeout=30)
+            except Exception:
+                continue
+            if r.returncode != 0:
+                continue
+            parts = (r.stdout or "").strip().split("\t")
+            if len(parts) < 4:
+                parts = (r.stdout or "").strip().split()
+            if len(parts) < 4:
+                continue
+            name_run, path_run, conclusion, sha = parts[0], parts[1], parts[2], parts[3]
+            if conclusion != "success":
+                continue
+            if "trial" not in name_run.lower() and not path_run.endswith("trial.yml"):
+                continue
+            if sha != head:
+                continue
+            try:
+                logs = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
+                                      capture_output=True, text=True, timeout=120)
+            except Exception:
+                continue
+            if logs.returncode == 0 and f"RESULT {name} ok" in (logs.stdout or ""):
+                return True
         return False
-    if r.returncode != 0:
-        return False
-    parts = (r.stdout or "").strip().split("\t")
-    if len(parts) < 4:
-        parts = (r.stdout or "").strip().split()
-    if len(parts) < 4:
-        return False
-    name_run, path_run, conclusion, sha = parts[0], parts[1], parts[2], parts[3]
-    if conclusion != "success":
-        return False
-    if "trial" not in name_run.lower() and not path_run.endswith("trial.yml"):
-        return False
-    if sha != (git_head(root) or ""):
-        return False
-    try:
-        logs = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
-                              capture_output=True, text=True, timeout=120)
-    except Exception:
-        return False
-    if logs.returncode != 0:
-        return False
-    return f"RESULT {name} ok" in (logs.stdout or "")
-
+    return all(one_ok(t) for t in targets)
 
 def cmd_single(a, root):
     import runpy as _runpy
@@ -1912,7 +1927,7 @@ def cmd_proof(a, root):
                 else:
                     ent = {"status": "skipped", "assertion": "", "red_after_break": False}
                 if c.get("run"):
-                    ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
+                    ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
                 cases_out[name] = ent
                 continue
             red_ok = name in break_cases
@@ -1926,7 +1941,7 @@ def cmd_proof(a, root):
             if case_by_all.get(name):
                 ent["by_all_merged"] = True
             if c.get("run"):
-                ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
+                ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
             cases_out[name] = ent
             continue
         where = c.get("where") if isinstance(c.get("where"), str) else ""
@@ -1993,7 +2008,7 @@ def cmd_proof(a, root):
         if case_by_all.get(name):
             ent["by_all_merged"] = True
         if c.get("run"):
-            ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
+            ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
         cases_out[name] = ent
     out_path = pathlib.Path(a.out)
     if not out_path.is_absolute():
