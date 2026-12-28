@@ -149,7 +149,7 @@
    "stage": "1",
    "size": "M",
    "what": "有没测过的新提交、或者上次是红的，才跑。随机图和乱序投递换种子跑 10 分钟；接 Toxiproxy 跑网络故障；隔离反复开关 20 分钟看残留；从故障清单每类抽一个，对真程序跑，最多 10 个。",
-   "read": ["04-4", "04-7-1", "04-10"],
+   "read": ["04-4", "04-5", "04-7-1", "04-10"],
    "covers": ["EVAL-12"],
    "cases": [
     {"name": "no_merge_no_run", "kind": "ok",
@@ -180,8 +180,8 @@
      "given": "`evals/faults.jsonl` 还没有（这张卡先合，同一批的 P15-D11 才写）",
      "when": "跑到抽故障这一步",
      "then": "写 `no fault list yet`，这一步算跳过，不红；别的步骤照跑"},
-    {"name": "nightly_jobs_keep_their_audits", "kind": "err", "given": "抄一份 `nightly.yml`，把断电那个作业里的 `OA_AUDIT_DIR` 删掉；另一份设了、但红的时候不传产物；再一份只留 14 天（`retention-days: 14`）", "when": "逐个看跑场景、跑断电的作业", "then": "三份都红，各写出是哪个作业：前两份写 `does not keep its audits`，第三份写 `keeps its audits 14 days, needs 90`"},
-    {"name": "nightly_as_written_keeps_every_audit", "kind": "benign", "given": "`nightly.yml` 现在这份", "when": "逐个看跑场景、跑断电的作业", "then": "过：每个作业都设了 `OA_AUDIT_DIR`，跑完不管红绿都把那个目录传成产物，名字带系统，`retention-days` 是 90"}],
+    {"name": "nightly_jobs_keep_their_audits", "kind": "err", "given": "抄一份 `nightly.yml`，把断电那个作业里的 `OA_AUDIT_DIR` 删掉；另一份设了、但红的时候不传产物；再一份只留 14 天（`retention-days: 14`）", "when": "跑 `nightly_pick.py audits <那份 nightly.yml>`：逐个看跑场景、跑断电的作业", "then": "三份都红，各写出是哪个作业：前两份写 `does not keep its audits`，第三份写 `keeps its audits 14 days, needs 90`"},
+    {"name": "nightly_as_written_keeps_every_audit", "kind": "benign", "given": "`nightly.yml` 现在这份", "when": "跑 `nightly_pick.py audits <那份 nightly.yml>`：逐个看跑场景、跑断电的作业", "then": "过：每个作业都设了 `OA_AUDIT_DIR`，跑完不管红绿都把那个目录传成产物，名字带系统，`retention-days` 是 90"}],
    "red_cmd": "python3 -I tools/tests/test_nightly.py",
    "green_cmd": "python3 -I tools/tests/test_nightly.py",
    "evidence": [],
@@ -195,14 +195,14 @@
     "change": [
      {"file": ".github/workflows/nightly.yml", "at": "jobs", "to": "加一个作业：先问 `nightly_pick.py` 要不要跑，再换种子 10 分钟、断网 8 种、隔离开关 200 次、每类抽一个故障对真程序跑；每步跑完交给它判；跑全套的设 `OA_CUT_ALL=1`"}],
     "write": [
-     {"file": "tools/nightly_pick.py", "what": "五个子命令：`run`（要不要跑、今晚的种子）`rerun` `toxi` `leftovers` `faults`，约 220 行"},
+     {"file": "tools/nightly_pick.py", "what": "六个子命令：`run`（要不要跑、今晚的种子）`rerun` `toxi` `leftovers` `faults` `audits`，约 250 行"},
      {"file": "tools/toxi.json", "what": "8 种故障：名字、断在哪、应该看到什么"}],
     "steps": [
      {"do": "`nightly_pick.py run`：上次三个系统全绿的那个提交就是现在的 `main` 头，而且上次没红，才输出 `skip`；种子由日期算 sha256 取前 8 位，写进结果", "green": ["no_merge_no_run", "same_night_same_seed"]},
      {"do": "`nightly_pick.py rerun`：从失败输出里找到包、测试名、种子，拼成一行带种子的 `cargo nextest run …`", "green": ["failing_seed_is_printed"]},
      {"do": "`toxi.json` 写 8 种；`nightly_pick.py toxi` 把每种变成一条 Toxiproxy 设置，跑完读会话日志：断流记了一次、后面有一次重试才算过，不对就点名哪一种", "green": ["toxi_cuts_midstream"]},
      {"do": "`nightly_pick.py leftovers`：读进程表、挂载表、锁目录三份文字，数还剩几个，有剩就点名、退出码 1", "green": ["sandbox_churn_leaves_nothing"]},
-     {"do": "`nightly_pick.py faults`：照种子从十类里各抽一个，换一天抽到的会换；清单文件不在就写 `no fault list yet`、退出码 0", "green": ["ten_faults_picked_from_ten_kinds", "no_fault_list_yet_is_a_skip"]}, {"do": "`nightly.yml` 里跑场景、跑断电的作业都设 `OA_AUDIT_DIR`，核账结果不管红绿都传成产物，留 90 天（批门要往回看到上一道门）；《04》第 5 节第 4 步的每晚清单从这里取", "green": ["nightly_jobs_keep_their_audits", "nightly_as_written_keeps_every_audit"]}],
+     {"do": "`nightly_pick.py faults`：照种子从十类里各抽一个，换一天抽到的会换；清单文件不在就写 `no fault list yet`、退出码 0", "green": ["ten_faults_picked_from_ten_kinds", "no_fault_list_yet_is_a_skip"]}, {"do": "`nightly_pick.py audits` 读 `nightly.yml`：跑场景、跑断电的作业逐个看有没有 `OA_AUDIT_DIR`、红了传不传产物、留几天；`nightly.yml` 里这些作业都设 `OA_AUDIT_DIR`，核账结果不管红绿都传成产物，留 90 天（批门要往回看到上一道门）；《04》第 5 节第 4 步的每晚清单从这里取", "green": ["nightly_jobs_keep_their_audits", "nightly_as_written_keeps_every_audit"]}],
     "red": "`no_merge_no_run` 先红：`tools/nightly_pick.py` 只有骨架放的空壳，只打 `not built yet`、退出码 1，跑它拿不到 `skip`，断言不成立。"}},
   {"tier": "normal",
    "owns": ["evals/batch.py", "evals/score_choice.py", "evals/lines.toml"],
