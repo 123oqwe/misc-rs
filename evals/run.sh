@@ -15,7 +15,7 @@
 # is unset nothing changes.
 # EVAL_SYSTEM_PROMPT (optional file): for openagent only, copy it to $home/prompts/system.md
 # before each run. Exit 2 when the file does not exist.
-# The model key comes from DEEPSEEK_API_KEY. 真实运行还要 EVAL_LIVE=1；没有就只允许模拟，子进程拿不到密钥。
+# The model key comes from DEEPSEEK_API_KEY; without EVAL_LIVE=1 keys are stripped.
 # report.py --gate is for the basic suite only; the scenarios suite only has a scores table
 # (scenarios skips pi on multi-turn-constraint, so the run counts differ).
 set -u

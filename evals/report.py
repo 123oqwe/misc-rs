@@ -170,9 +170,15 @@ def table(rows):
 
 def gate(rows):
     reasons = []
-    if any(is_legacy(r) for r in rows) and any(not is_legacy(r) for r in rows):
-        reasons.append("mixed legacy and new rows")
+    if any(is_legacy(r) for r in rows) and any(not is_legacy(r) for r in rows): reasons.append("mixed legacy and new rows")
     counts = {agent: len(agent_rows(rows, agent)) for agent in AGENTS}
+    tasks = sorted({r.get("task") for r in rows}, key=str)
+    if {r.get("task") for r in agent_rows(rows, "openagent")} != {r.get("task") for r in agent_rows(rows, "pi")}: reasons.append("tasks differ: " + ", ".join(str(t) for t in tasks))
+    if any(not is_legacy(r) for r in rows):
+        for field in META_FIELDS:
+            for task in tasks:
+                vals = {r.get(field) for r in rows if r.get("task") == task}
+                if any(v is None for v in vals) or len(vals) != 1: reasons.append(f"{field} differs for {task}")
     if counts["openagent"] != counts["pi"]:
         reasons.append(
             "run counts differ: "
@@ -219,8 +225,7 @@ def diff_reports(before_rows, after_rows, max_worse):
     after_keys = {(row.get("agent"), row.get("task")) for row in after_rows}
     if before_keys != after_keys:
         diff = sorted(before_keys ^ after_keys, key=lambda item: (str(item[1]), str(item[0])))
-        single = len(before_keys | after_keys) == len({k[1] for k in before_keys | after_keys})
-        names = [str(task if single else f"{agent}:{task}") for agent, task in diff]
+        names = [str(task if len(before_keys | after_keys) == len({k[1] for k in before_keys | after_keys}) else f"{agent}:{task}") for agent, task in diff]
         print("tasks differ: " + ", ".join(names), file=sys.stderr)
         return 2
     before_by_key = {}
@@ -229,15 +234,11 @@ def diff_reports(before_rows, after_rows, max_worse):
     for row in after_rows: after_by_key.setdefault((row.get("agent"), row.get("task")), []).append(row)
     seed_not_recorded = False
     for field in META_FIELDS:
-        if field == "seed":
-            before_missing = all(row.get("seed") is None for row in before_rows)
-            after_missing = all(row.get("seed") is None for row in after_rows)
-            if before_missing and after_missing:
-                seed_not_recorded = True
-                continue
+        if field == "seed" and all(row.get("seed") is None for row in before_rows) and all(row.get("seed") is None for row in after_rows):
+            seed_not_recorded = True
+            continue
         for key in before_keys:
-            bvals = {row.get(field) for row in before_by_key[key]}
-            avals = {row.get(field) for row in after_by_key[key]}
+            bvals = {row.get(field) for row in before_by_key[key]}; avals = {row.get(field) for row in after_by_key[key]}
             if any(value is None for value in bvals | avals) or bvals != avals:
                 print(f"{field} differs", file=sys.stderr)
                 return 2
