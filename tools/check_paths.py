@@ -420,8 +420,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
-        if os_file and _never_built(al):
-            return ["test condition added: #![cfg"]
+        if os_file:
+            bad = _never_built(al)
+            if bad:
+                return ["test condition added: #![cfg: " + "; ".join(x[1] for x in bad)]
         if not os_file and (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
                             for _, t, _ in spans.values()) or
                          any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
@@ -491,8 +493,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 issues.append(f"line {start + 1}: test attribute removed from {name}")
             if strict_new:
                 strict_blocks.append((start, lines, name))
-    if os_file and set(_never_built(al)) - set(_never_built(bl)):
-        issues.append("test condition added: #[cfg")
+    if os_file:
+        new_bad = [x for x in _never_built(al) if x not in set(_never_built(bl))]
+        if new_bad:
+            issues.append("test condition added: #[cfg: " + "; ".join(x[1] for x in new_bad))
     if strict_new:
         miss = _subseq(bl, al)
         if miss is not None:
