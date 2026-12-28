@@ -374,6 +374,7 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
         "fast" => {
             for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
         "paste30_cr" | "paste30_lf" | "paste30_pause" => {
