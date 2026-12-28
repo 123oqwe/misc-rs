@@ -5023,6 +5023,7 @@ class CatalogBootstrapTests(unittest.TestCase):
                     rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                          "--catalog"], cwd=dst, capture_output=True, text=True)
                     self.assertEqual(rb.returncode, 1, rel + rb.stdout + rb.stderr)
+                    self.assertIn("BAD 独立判据", rb.stdout + rb.stderr)
                 fp.write_text(orig, encoding="utf-8")
                 rr = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                      "--catalog"], cwd=dst, capture_output=True, text=True)
@@ -5035,8 +5036,8 @@ class CatalogBootstrapTests(unittest.TestCase):
             self.assertIn("模块卡清单不完整", r.stdout + r.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             dst = copy_repo(tmp)
-            for f in (dst / "docs/tasks").glob("p15-*.json"):
-                f.rename(f.with_name("_" + f.name))
+            files = sorted((dst / "docs/tasks").glob("p15-*.json"))
+            files[0].rename(files[0].with_name("_" + files[0].name))
             r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                 "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
