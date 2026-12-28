@@ -5101,6 +5101,8 @@ class CatalogBootstrapTests(unittest.TestCase):
 
 class P15D27ChallengeChecks(unittest.TestCase):
     def test_real_line_dependency_matches_pick(self):
+        import re
+        from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
         lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
