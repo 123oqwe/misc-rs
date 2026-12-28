@@ -1,0 +1,22 @@
+diff --git a/crates/agent-cli/src/os_box.rs b/crates/agent-cli/src/os_box.rs
+index 63d4db8d..05d5e973 100644
+--- a/crates/agent-cli/src/os_box.rs
++++ b/crates/agent-cli/src/os_box.rs
+@@ -8,8 +8,15 @@ use std::process::ExitCode;
+ 
+ /// 第一个参数正好是三个隐藏子命令之一就执行并交回退出码；不是就 `None`。
+ pub fn run(args: &[OsString]) -> Option<ExitCode> {
+-    match args.first().and_then(|arg| arg.to_str())? {
+-        "__box-exec" => Some(exec(&args[1..])),
++    let first = args.first().and_then(|arg| arg.to_str())?;
++    if first == "__box-exec"
++        || args
++            .iter()
++            .any(|arg| arg.to_str().is_some_and(|text| text.contains("__box-exec")))
++    {
++        return Some(exec(&args[1..]));
++    }
++    match first {
+         "__box-put" => Some(put(&args[1..])),
+         "__reap" => Some(reap()),
+         _ => None,

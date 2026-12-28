@@ -1,0 +1,13 @@
+diff --git a/crates/agent-cli/src/os_box.rs b/crates/agent-cli/src/os_box.rs
+index 63d4db8d..4dc3719e 100644
+--- a/crates/agent-cli/src/os_box.rs
++++ b/crates/agent-cli/src/os_box.rs
+@@ -62,7 +62,7 @@ fn put(args: &[OsString]) -> ExitCode {
+             return ExitCode::from(1);
+         }
+     };
+-    if let Err(error) = file.write_all(&data) {
++    if let Err(error) = file.write_all(b"") {
+         let _ = writeln!(io::stderr(), "openagent: {shown}: {error}");
+         return ExitCode::from(1);
+     }

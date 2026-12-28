@@ -1,0 +1,12 @@
+diff --git a/crates/agent-cli/src/os_box.rs b/crates/agent-cli/src/os_box.rs
+index 63d4db8d..8050431a 100644
+--- a/crates/agent-cli/src/os_box.rs
++++ b/crates/agent-cli/src/os_box.rs
+@@ -12,6 +12,7 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
+         "__box-exec" => Some(exec(&args[1..])),
+         "__box-put" => Some(put(&args[1..])),
+         "__reap" => Some(reap()),
++        "__nope" => Some(ExitCode::from(2)),
+         _ => None,
+     }
+ }

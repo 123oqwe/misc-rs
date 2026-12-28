@@ -1,0 +1,68 @@
+{
+  "card": "P15-E01",
+  "base": "339e029721565546430bf175203198b0a8b06f7b",
+  "head": "82dfeec6902d0612a1013a1d86af98255f6e41aa",
+  "patches": [
+    {
+      "id": "p_exec_drops_args",
+      "file": "crates/agent-cli/src/os_box.rs",
+      "line": 33,
+      "reject": false,
+      "cases": ["hidden_exec_passes_program_through"],
+      "assertion": "assertion `left == right` failed",
+      "patch": "check/P15-E01/patches/p_exec_drops_args.patch"
+    },
+    {
+      "id": "p_put_writes_empty",
+      "file": "crates/agent-cli/src/os_box.rs",
+      "line": 65,
+      "reject": false,
+      "cases": ["hidden_commands_do_not_read_config"],
+      "assertion": "assertion `left == right` failed",
+      "patch": "check/P15-E01/patches/p_put_writes_empty.patch"
+    },
+    {
+      "id": "p_unknown_nope_exit_two",
+      "file": "crates/agent-cli/src/os_box.rs",
+      "line": 15,
+      "reject": false,
+      "cases": ["hidden_commands_not_in_help"],
+      "assertion": "assertion `left == right` failed",
+      "patch": "check/P15-E01/patches/p_unknown_nope_exit_two.patch"
+    },
+    {
+      "id": "p_reject_prompt_word_as_command",
+      "file": "crates/agent-cli/src/os_box.rs",
+      "line": 11,
+      "reject": true,
+      "cases": ["prompt_text_that_looks_like_subcommand_still_chats"],
+      "assertion": "assertion `left == right` failed",
+      "patch": "check/P15-E01/patches/p_reject_prompt_word_as_command.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch_hidden_special_args",
+      "kind": "hidden",
+      "when": "pr",
+      "cases": ["hidden_exec_passes_program_through"],
+      "script": "check/P15-E01/challenges/ch_hidden_special_args.sh"
+    },
+    {
+      "id": "ch_differential",
+      "kind": "differential",
+      "when": "pr",
+      "cases": ["hidden_exec_passes_program_through", "hidden_commands_do_not_read_config"],
+      "script": "check/P15-E01/challenges/ch_differential.sh"
+    },
+    {
+      "id": "ch_pair",
+      "kind": "pair",
+      "when": "pr",
+      "cases": ["prompt_text_that_looks_like_subcommand_still_chats", "hidden_commands_do_not_read_config"],
+      "passed": true,
+      "exit": 0,
+      "script": "check/P15-E01/challenges/ch_pair.sh"
+    }
+  ]
+}
