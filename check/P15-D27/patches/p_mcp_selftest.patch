@@ -1,8 +1,8 @@
 diff --git a/tools/trial/mcp/src/main.rs b/tools/trial/mcp/src/main.rs
-index b6ac57f8..17f65aa9 100644
+index e5022b93..c7dd7800 100644
 --- a/tools/trial/mcp/src/main.rs
 +++ b/tools/trial/mcp/src/main.rs
-@@ -385,7 +385,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
+@@ -382,7 +382,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
      let bad_got = bad_res == Some(true);
      let bad = bad_res == Some(false);
      println!("cancel good={ok} bad_judged={bad_got} expected_bad=false");
