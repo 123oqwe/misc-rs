@@ -26,27 +26,21 @@ impl AsyncWrite for SharedIn {
 }
 impl AsyncRead for SharedOut {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        if !self.filter_init {
-            let mut g = self.inner.lock().unwrap();
-            return Pin::new(&mut *g).poll_read(cx, buf);
-        }
-        loop {
+        while self.filter_init {
             if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = self.buf.drain(..=pos).collect();
                 let text = String::from_utf8_lossy(&line).to_string();
                 if text.contains("protocolVersion") {
-                    let n = line.len().min(buf.remaining());
-                    buf.put_slice(&line[..n]);
+                    self.buf.splice(0..0, line);
                     self.filter_init = false;
-                    return Poll::Ready(Ok(()));
+                    break;
                 }
                 if text.contains("supportedVersions") && text.contains("2026-07-28") {
                     let id = text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("0").trim().to_string();
                     let synth = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"late\",\"version\":\"1\"}}}}}}\n");
-                    let n = synth.len().min(buf.remaining());
-                    buf.put_slice(&synth.as_bytes()[..n]);
+                    self.buf.splice(0..0, synth.into_bytes());
                     self.filter_init = false;
-                    return Poll::Ready(Ok(()));
+                    break;
                 }
                 continue;
             }
@@ -66,6 +60,14 @@ impl AsyncRead for SharedOut {
                 Poll::Pending => return Poll::Pending,
             }
         }
+        if !self.buf.is_empty() {
+            let n = self.buf.len().min(buf.remaining());
+            buf.put_slice(&self.buf[..n]);
+            self.buf.drain(..n);
+            return Poll::Ready(Ok(()));
+        }
+        let mut g = self.inner.lock().unwrap();
+        Pin::new(&mut *g).poll_read(cx, buf)
     }
 }
 
