@@ -162,7 +162,7 @@ EOF
   for rule in a b e26 m o r ps-with ps-without; do
     local pf="$TRIAL/peek/$rule.sb"
     [ -f "$pf" ] || pf="$TRIAL/$rule.sb"
-    out=$(sandbox-exec -f "$pf" -- /bin/sh -c \
+    out=$(macos_run "$pf" /bin/sh -c \
       "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
     echo "T2 peek rule=$rule $out"
   done
@@ -580,6 +580,12 @@ SH
   done
   wait "$kp" 2>/dev/null
   echo "T3 scope kill started=$started kill_rc=$kill_rc pgs=$(echo $pgids | tr '\n' ',') leftovers=$leftovers units=$units gone_2s=$gone err=$(tr '\n' ' ' < "$TRIAL/scope2.err")"
+  if kill -0 "$kp" 2>/dev/null; then
+    echo "T3 scope kill background_still_alive_after_2s"
+    kill -KILL "$kp" 2>/dev/null
+    ok=0
+  fi
+  wait "$kp" 2>/dev/null
   { [ "$started" -eq 1 ] && [ "$kill_rc" -eq 0 ] && [ "$gone" -eq 1 ]; } || ok=0
   # case 3: print only without Delegate
   systemd-run --user --scope --quiet --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
