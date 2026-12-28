@@ -1483,6 +1483,62 @@ class X45FixForwardChecks(unittest.TestCase):
         self.assertIn("python=$(command -v python3 || command -v python)", text)
         self.assertIn('"$python" -c', text)
 
+    def test_nightly_top_level_env_secret_is_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = nightly.replace("env:\n  CARGO_TERM_COLOR: never\n",
+                              "env:\n  CARGO_TERM_COLOR: never\n  TOKEN: ${{ secrets.TOKEN }}\n", 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False))
+
+    def test_nightly_weird_job_names_are_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for extra in (
+            "\n  leaky_job:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+            "\n  LeakyJob:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+            "\n  leaky-job: # note\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+        ):
+            self.assertTrue(g["provenance_errors"](nightly + extra, release), extra)
+        leak = ("\n  leaky_job:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n"
+                "    runs-on: ubuntu-24.04\n    steps:\n      - env:\n"
+                "          TOKEN: ${{ secrets.TOKEN }}\n        run: true\n")
+        found = g["secrets_reachable"](nightly + leak, "refs/heads/main", True)
+        self.assertTrue(any(x.get("job") == "leaky_job" for x in found), found)
+
+    def test_nightly_bracket_secret_syntax_is_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        new = (old + "\n      - name: leak\n"
+                    "        run: echo \"${{ secrets['TOKEN'] }}\"")
+        bad = nightly.replace(old, new, 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False))
+
+    def test_nightly_whole_secrets_forms_are_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        bad_json = nightly.replace(old, old + "\n      - name: dump\n        run: echo ${{ toJSON(secrets) }}", 1)
+        self.assertNotEqual(bad_json, nightly)
+        self.assertTrue(g["provenance_errors"](bad_json, release))
+        self.assertTrue(g["secrets_reachable"](bad_json, "refs/heads/main", False))
+        bad_key = nightly + ("\n  reuse:\n    uses: ./.github/workflows/reuse.yml\n"
+                             "    secrets: ${{ secrets }}\n")
+        self.assertTrue(g["provenance_errors"](bad_key, release))
+        self.assertTrue(g["secrets_reachable"](bad_key, "refs/heads/main", False))
+
     def test_required_tests_resolves_declared_cargo_test_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(tmp, "crates/agent-runtime/Cargo.toml",
