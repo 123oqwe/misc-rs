@@ -178,12 +178,14 @@ def main() -> int:
             (kind == "gate" and not gate_only)
         if commits:
             first = changes[0]
+            gate_ev = lambda p: kind == "gate" and (p.startswith("docs/gates/") or p.startswith("tests/data/"))
+            first_allowed = lambda p: first_ok(p, allowed, fixtures) or gate_ev(p)
             if enforce_first:
-                if not any(first_ok(p, allowed, fixtures) for p in first) or \
-                        (allowed and not any(p in allowed for p in first)):
+                if not any(first_allowed(p) for p in first) or \
+                        (allowed and not any(p in allowed or gate_ev(p) for p in first)):
                     bad.append("第 1 个提交没有改本卡 tests 里的文件（空提交也不行）")
                 for p in first:
-                    if not first_ok(p, allowed, fixtures):
+                    if not first_allowed(p):
                         bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
             single_ok = kind in ("tests", "docs") or gate_only or (kind == "outer" and
                         all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)

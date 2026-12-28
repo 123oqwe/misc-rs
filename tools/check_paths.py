@@ -134,6 +134,25 @@ def _no_block_comments(text):
         out.append(c)
         i += 1
     return "".join(out)
+def _attr_spans(lines):
+    spans, i = {}, 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if s.startswith("#[") or s.startswith("#!["):
+            start, j, buf = i, i, [s]
+            bal = _clean(s).count("[") - _clean(s).count("]")
+            while bal > 0 and j + 1 < len(lines):
+                j += 1
+                buf.append(lines[j].strip())
+                c = _clean(lines[j])
+                bal += c.count("[") - c.count("]")
+            text = " ".join(buf)
+            for k in range(start, j + 1):
+                spans[k] = (start, text, j)
+            i = j + 1
+        else:
+            i += 1
+    return spans
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
@@ -169,8 +188,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
         return issues if names and names <= set(allow_funcs) else ["old test file removed"]
     if not before:
-        if not allow_ignore and any(l.strip().startswith(("#[ignore", "#![ignore")) or
-                                     ("ignore" in l and "cfg_attr" in l) for l in al):
+        if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
+                                    for _, t, _ in _attr_spans(al).values()):
             return ["added #[ignore]"]
         return issues
     if pythonish:
@@ -262,16 +281,20 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if tag in ("insert", "replace"):
             added.update(range(j1, j2))
     old_fn_names = set(ob)
+    spans = _attr_spans(al)
+    seen_attr = set()
     for n in sorted(added):
         s = al[n].strip()
         if not s:
             continue
-        if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
-            issues.append(f"line {n + 1}: added #[ignore]")
-        elif s.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(", "#[cfg(", "#[should_panic")):
-            k = n
-            while k < min(len(al), n + 8) and (not al[k].strip() or al[k].strip().startswith("#")):
-                k += 1
+        if n in spans:
+            start, text, end = spans[n]
+            if start in seen_attr:
+                continue
+            seen_attr.add(start)
+            k = end + 1
+            while k < len(al) and (not al[k].strip() or k in spans):
+                k = spans[k][2] + 1 if k in spans else k + 1
             item = al[k].strip() if k < len(al) else ""
             fm = FN_RE.match(al[k]) if k < len(al) else None
             nxt = fm.group(1) if fm else None
@@ -283,13 +306,24 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 for ln in range(len(bl)):
                     mm = FN_RE.match(bl[ln])
                     if mm and mm.group(1) == nxt:
-                        pre = [bl[q].strip() for q in range(max(0, ln - 4), ln)]
-                        already = s in pre
+                        pre = _attr_spans(bl)
+                        q = ln - 1
+                        olds = []
+                        while q >= 0 and (not bl[q].strip() or q in pre):
+                            if q in pre:
+                                olds.append(pre[q][1])
+                                q = pre[q][0] - 1
+                            else:
+                                q -= 1
+                        already = text in olds
                         break
-            if not already and (("ignore" in s and "cfg_attr" in s) or s.startswith("#![)") or
-                                s.startswith("#![") or nxt in old_fn_names or
-                                (is_mod and (item in {l.strip() for l in bl} or wraps_old))):
-                issues.append(f"line {n + 1}: test condition added: {s}")
+            if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
+                issues.append(f"line {start + 1}: added #[ignore]")
+            elif not already and (s.startswith("#![") or nxt in old_fn_names or
+                                  (is_mod and (item in {l.strip() for l in bl} or wraps_old)) or
+                                  ("ignore" in text and "cfg_attr" in text)):
+                issues.append(f"line {start + 1}: test condition added: {text}")
+            continue
         if re.search(r"\bif\s+false\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
