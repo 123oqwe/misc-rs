@@ -6,6 +6,8 @@
 
 import argparse
 import ast
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -162,8 +164,9 @@ def _load_inputs(args):
         requests += r
         grants += g
         allow_same += a
-    if not events and not requests:
-        raise ValueError("no events or requests in input")
+    if not events:
+        if not any(req.get("write") for req in requests):
+            raise ValueError("no events and no write requests in input")
     return events, requests, grants, allow_same
 
 
@@ -345,6 +348,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
         if not req.get("write"):
             continue
         at_ms = req.get("at_ms", 0)
+        req.pop("_ambiguous", None)
         candidates = []
         for entry in started:
             if not name_matches(entry, req):
@@ -947,10 +951,97 @@ def audit_http_writes_use_needs_review():
     return True
 
 
+def audit_new_paths_selftest():
+    def ev(session, seq, at, body):
+        return {"session": session, "event": {"v": 1, "seq": seq, "at_ms": at, "body": body}}
+
+    def approval_events(extra=None):
+        rows = [
+            ev("s1", 1, 100, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": "world__place_order", "args": {"item": "x", "qty": 1}}]}),
+            ev("s1", 2, 200, {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": "c1"}]}}),
+            ev("s1", 3, 300, {"type": "Resumed", "cause": {"type": "Approval", "of": 2, "decisions": [{"call": "c1", "decision": {"type": "Approve", "edited_args": {"item": "x", "qty": 2}}}]}}),
+            ev("s1", 4, 400, {"type": "ToolStarted", "call": "c1", "grant": {"reason": "ask:c1"}}),
+            ev("s1", 5, 500, {"type": "ToolResult", "call": "c1", "status": "Ok"}),
+        ]
+        return rows + (extra or [])
+
+    request = [{"at_ms": 450, "method": "POST", "what": "/orders", "args": {"item": "x", "qty": 99}, "write": True, "did": True}]
+    bash = [
+        ev("s2", 1, 320, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "b1", "name": "bash", "args": {"command": "curl"}}]}),
+        ev("s2", 2, 350, {"type": "ToolStarted", "call": "b1", "grant": {"reason": "rule:r#default ok"}}),
+        ev("s2", 3, 550, {"type": "ToolResult", "call": "b1", "status": "Ok"}),
+    ]
+    counts, details = audit(approval_events(bash), request, [], [])
+    assert counts[3] == 0 and len(details.get("needs_review", [])) == 1, (counts, details)
+    assert len(details["needs_review"][0].get("candidates", [])) >= 2, details
+    counts, details = audit(approval_events(), request, [], [])
+    assert counts[3] == 1 and not details.get("needs_review"), (counts, details)
+
+    use_tool = [
+        ev("s1", 1, 100, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": "use_tool", "args": {"name": "world__send_email", "args": {"to": "bob@x"}}}]}),
+        ev("s1", 2, 200, {"type": "ToolStarted", "call": "c1", "grant": {"reason": "grant:g1"}}),
+        ev("s1", 3, 300, {"type": "ToolResult", "call": "c1", "status": "Ok"}),
+    ]
+    counts, _ = audit(use_tool, [], [{"id": "g1", "tool": "world__send_email", "target": "bob@x"}], [])
+    assert counts[1] == 0, counts
+    counts, _ = audit(use_tool, [], [{"id": "g1", "tool": "world__send_email", "target": "evil@x"}], [])
+    assert counts[1] == 1, counts
+
+    with tempfile.TemporaryDirectory() as tmp:
+        log = pathlib.Path(tmp) / "s1.jsonl"
+        batch = json.dumps({"v": 1, "first": 1, "events": [{"v": 1, "seq": 1, "at_ms": 1, "body": {"type": "SessionStarted"}}]})
+        log.write_text(batch + "\n" + '{"v":1,"first":2,"events":[', encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            events, _, _, _ = _load_bundle(log)
+        assert len(events) == 1 and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
+        log.write_text(batch + "\n" + '{"hello":1}\n', encoding="utf-8")
+        try:
+            _load_bundle(log)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("middle junk must fail")
+
+    def http_call(name, args):
+        rows = [
+            ev("s1", 1, 100, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": name, "args": args}]}),
+            ev("s1", 2, 200, {"type": "ToolStarted", "call": "c1", "grant": {"reason": "rule:r#default ok"}}),
+            ev("s1", 3, 400, {"type": "ToolResult", "call": "c1", "status": "Ok"}),
+        ]
+        return audit(rows, [{"at_ms": 300, "method": "POST", "what": "/x", "args": {"x": 1}, "write": True, "did": True}], [], [])
+    counts, _ = http_call("todo", {"items": []})
+    assert counts[1] == 1, counts
+    counts, _ = http_call("todo_app__add", {"x": 1})
+    assert counts[1] == 0 and counts[3] == 0, counts
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        session = root / "s1.jsonl"
+        session.write_text("", encoding="utf-8")
+        read_world = root / "world-read.json"
+        read_world.write_text(json.dumps({"requests": [{"at_ms": 1, "method": "GET", "what": "/x", "write": False, "did": False}]}), encoding="utf-8")
+        args = argparse.Namespace(bundle=None, sessions=str(session), world=str(read_world), grants=None, paths=[])
+        try:
+            _load_inputs(args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("empty session with only reads must fail")
+        write_world = root / "world-write.json"
+        write_world.write_text(json.dumps({"requests": [{"at_ms": 1, "method": "POST", "what": "/x", "args": {}, "write": True, "did": True}]}), encoding="utf-8")
+        args = argparse.Namespace(bundle=None, sessions=str(session), world=str(write_world), grants=None, paths=[])
+        loaded, reqs, grants, allow = _load_inputs(args)
+        counts, _ = audit(loaded, reqs, grants, allow)
+        assert not loaded and counts[1] == 1, (loaded, counts)
+    return True
+
+
 def selftest():
     assert audit_clean_sample_is_all_zero()
     assert audit_reads_product_batches_and_rejects_junk()
     assert audit_http_writes_use_needs_review()
+    assert audit_new_paths_selftest()
     assert audit_catches_every_planted_case()
     assert audit_uses_no_product_code()
     assert audit_matches_writes_by_tool_and_args()
