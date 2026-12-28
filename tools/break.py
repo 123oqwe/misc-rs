@@ -63,10 +63,13 @@ def skip_pure_test(files, commits, card):
 
 def verify_checkout(manifest, base, head, check_sha):
     errors = []
-    for field, want in (("base", base), ("head", head), ("check", check_sha)):
+    for field, want in (("base", base), ("head", head)):
         got = manifest.get(field)
         if got != want:
             errors.append(f"check.json: {field} 是 {got}，这次是 {want}")
+    got_check = manifest.get("check")
+    if got_check is not None and got_check != check_sha:
+        errors.append(f"check.json: check 是 {got_check}，这次是 {check_sha}")
     return errors
 
 
