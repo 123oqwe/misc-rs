@@ -251,11 +251,15 @@ def _started_ids():
         return _HOW_STARTED
     ids = set()
     cache = {}
+    skeleton_files = {p for g, gc in BY.items() if g.startswith('P15-G')
+                      for p in gc.get('creates') or [] if isinstance(p, str)}
     for cid, c in BY.items():
         cases = c.get('cases') or []
         if not c.get('tests'):
             names = [p for k in ('owns', 'creates') for p in c.get(k) or []
                      if isinstance(p, str) and not any(ch in p for ch in '*?[')]
+            if not cid.startswith('P15-G'):
+                names = [p for p in names if p not in skeleton_files]
             if names and any((ROOT / p).exists() for p in names):
                 ids.add(cid)
             elif not names and cid.startswith('P1-'):
@@ -522,6 +526,13 @@ def selftest():
             broke(lambda s: s['change'].pop(), '没写在 change 里')
             broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到')
             broke(lambda s: s['steps'][0].update(do='照设计做，写 `fake.rs`，把它做完'), '空话')
+            broke(lambda s: s['steps'].append({'do': '再改 `fake.rs` 里的 `old_fn` 收尾', 'green': ['fake_case']}), '归了两步')
+            broke(lambda s: s.update(red='不是名字'), 'red 要点名')
+            broke(lambda s: s['use'].append({'crate': 'diesel', 'for': 'x'}), '不在锁文件')
+            broke(lambda s: s['use'].append({'old': 'fake.rs', 'name': 'no_such', 'for': 'x'}), '搜不到')
+            pos = copy.deepcopy(good)
+            pos['use'].append({'old': 'fake.rs', 'name': 'old_fn', 'for': '用现成的'})
+            assert check('P15-Z01', pos) == [], check('P15-Z01', pos)
             broke(lambda s: s['steps'][0].update(do='同上，把 `fake.rs` 也这样写一遍，再接进来'), '指代别处')
     finally:
         ROOT, BY, CTEXT, _HOW_STARTED = saved
