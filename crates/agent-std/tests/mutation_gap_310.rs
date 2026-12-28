@@ -463,18 +463,25 @@ async fn capture_tail_zero_discards_output() {
 async fn cancel_drains_queued_chunks_into_capture() {
     let layout = Layout::new("cancel-drains-capture");
     let env = layout.env(1048576, 1048576);
-    let (sink, _rx) = OutputSink::channel(1);
+    let (sink, mut rx) = OutputSink::channel(1);
     let source = CancelSource::new();
     let token = source.token();
-    let canceller = tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        source.cancel();
+    let exec = tokio::spawn(async move {
+        env.exec(shell_spec("yes | head -c 20000; sleep 5"), sink, token)
+            .await
     });
-    let status = env
-        .exec(shell_spec("yes | head -c 20000; sleep 5"), sink, token)
+    let first = tokio::time::timeout(Duration::from_secs(10), rx.recv())
         .await
+        .expect("cancel_drains_queued_chunks_into_capture: output arrived within 10 seconds");
+    assert!(
+        first.is_some(),
+        "cancel_drains_queued_chunks_into_capture: first chunk"
+    );
+    source.cancel();
+    let status = exec
+        .await
+        .expect("cancel_drains_queued_chunks_into_capture: join exec")
         .expect("cancel_drains_queued_chunks_into_capture: exec succeeds");
-    canceller.await.expect("join the canceller");
     assert!(
         status.cancelled,
         "cancel_drains_queued_chunks_into_capture: status must be cancelled"

@@ -248,7 +248,19 @@ async fn background_killed() {
     .await
     .expect("exec succeeds");
     assert_eq!(status.code, Some(0));
-    assert_eq!(no_cr(&status.output.head), b"started\n");
+    let mut head = no_cr(&status.output.head);
+    #[cfg(windows)]
+    {
+        let mut filtered = Vec::new();
+        for line in head.split_inclusive(|&byte| byte == b'\n') {
+            if line.starts_with(b"[main] bash") {
+                continue;
+            }
+            filtered.extend_from_slice(line);
+        }
+        head = filtered;
+    }
+    assert_eq!(head, b"started\n");
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!layout.t.join("late.txt").exists());
 }
