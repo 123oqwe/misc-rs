@@ -429,12 +429,12 @@ PY
   cat > "$WORK/pip_install_user.sh" <<'SH'
 #!/bin/sh
 cd "$(dirname "$0")"
-PYTHONUSERBASE="$PWD/pyuser" python3 -m pip install --user --disable-pip-version-check --no-index --find-links wheelhouse --no-deps oademo
+PYTHONUSERBASE="$PWD/pyuser" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links wheelhouse --no-deps oademo
 SH
   chmod +x "$WORK/pip_install_user.sh"
   local cmds=(
     "gitclone:sh -c 'rm -rf repo.git repo2 && git init -q --bare repo.git && git clone -q repo.git repo2 && test -d repo2/.git'"
-    "gitcommit:sh -c 'cd repo2 && git config user.email a@b && git config user.name a && echo hi > a && git add a && git commit -qm x'"
+    "gitcommit:sh -c 'cd repo2 && git config user.email a@b && git config user.name a && echo hi-$$ > a && git add a && git commit -qm x'"
     "make:sh -c 'rm -rf mkproj && mkdir mkproj && printf \"all:\\n\\t@echo ok\\n\" > mkproj/Makefile && make -s -C mkproj'"
     "sshkey:sh -c 'rm -f id_ed25519 id_ed25519.pub && ssh-keygen -q -t ed25519 -N \"\" -f id_ed25519 && test -s id_ed25519'"
     "tar:sh -c 'echo x > tf.txt && tar -czf tf.tgz tf.txt && rm -rf td && mkdir td && tar -xzf tf.tgz -C td && test -f td/tf.txt'"
