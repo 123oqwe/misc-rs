@@ -1,8 +1,12 @@
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
@@ -21,7 +25,7 @@ fn mixed_lines() -> Vec<String> {
         "العربية\tmixed English".into(),
         "a\u{0308}o\u{0308}u\u{0308} combining".into(),
         "😀\tzwj 👩\u{200d}💻".into(),
-        "，。！？ abc".into(),
+        "他说：“好”——行…… → ✓ · 25°".into(),
         "مرحبا\techo".into(),
         "x\u{0301}y\u{0301}z\u{0301}".into(),
         "full-width！？（）".into(),
@@ -33,148 +37,162 @@ fn mixed_lines() -> Vec<String> {
     ]
 }
 
-
 fn tmp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("oa-line-{}-{}-{name}", std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
 }
 
-const BURST_GAP: Duration = Duration::from_millis(10);
-const BURST_IDLE: Duration = Duration::from_millis(60);
-
 #[derive(Default)]
-struct DetState { last: Option<Instant>, fast: usize, burst: bool }
-#[derive(Default)]
-struct PasteBurst { state: Mutex<DetState> }
-impl reedline::PasteBurstHook for PasteBurst {
-    fn on_char(&self, _c: char) {
-        let mut st = self.state.lock().unwrap();
-        let now = Instant::now();
-        if st.last.is_some_and(|l| now.duration_since(l) < BURST_GAP) { st.fast += 1; } else { st.fast = 1; }
-        st.last = Some(now);
-        if st.fast >= 3 { st.burst = true; }
+struct KeyFilter { pressed: HashSet<char> }
+impl KeyFilter {
+    fn press(&mut self, c: char) -> Option<char> {
+        if (c as u32) <= 0xFFFF { self.pressed.insert(c); }
+        Some(c)
     }
-    fn enter_is_newline(&self) -> bool {
-        let mut st = self.state.lock().unwrap();
-        if st.burst { return true; }
-        let now = Instant::now();
-        let embedded = st.last.is_some_and(|l| now.duration_since(l) < BURST_GAP);
-        if embedded { st.last = Some(now); }
-        embedded
+    fn release(&mut self, c: char) -> Option<char> {
+        if self.pressed.is_empty() { return Some(c); }
+        if !self.pressed.remove(&c) {
+            if let Some(any) = self.pressed.iter().next().copied() { self.pressed.remove(&any); }
+        }
+        None
     }
-    fn is_burst_active(&self) -> bool { self.state.lock().unwrap().burst }
-    fn poll_timeout(&self) -> Duration { BURST_IDLE }
-    fn settle(&self) {
-        let mut st = self.state.lock().unwrap();
-        st.last = None; st.fast = 0; st.burst = false;
+}
+fn bad_filter_release(f: &mut KeyFilter, c: char) -> Option<char> {
+    if f.pressed.contains(&c) { f.pressed.remove(&c); None } else { Some(c) }
+}
+fn filter_run(seq: &[(u8, char)], bad: bool) -> String {
+    let mut f = KeyFilter::default();
+    let mut out = String::new();
+    for (k, c) in seq {
+        let r = if *k == 1 {
+            if bad { bad_filter_release(&mut f, *c) } else { f.release(*c) }
+        } else { f.press(*c) };
+        if let Some(ch) = r { out.push(ch); }
     }
-    fn resolve_burst(&self, _coalesced: &str) -> Option<String> { None }
+    out
+}
+fn key_filter_checks() -> (bool, bool) {
+    let c1 = [(0u8, 'A'), (1, 'a')];
+    let c2 = [(0u8, 'a'), (0, 'a'), (0, 'a'), (1, 'a')];
+    let c3 = [(0u8, 'a'), (0, 'b'), (1, 'a'), (1, 'b')];
+    let c4 = [(0u8, 'e'), (1, 'e'), (1, '\u{301}'), (0, '👩'), (1, '\u{200d}'), (0, '💻')];
+    let ok = filter_run(&c1, false) == "A" && filter_run(&c2, false) == "aaa"
+        && filter_run(&c3, false) == "ab" && filter_run(&c4, false) == "e\u{301}👩\u{200d}💻";
+    let bad_caught = filter_run(&c1, true) != "A";
+    (ok, bad_caught)
+}
+fn prev_grapheme(s: &str, cur: usize) -> usize {
+    s.grapheme_indices(true).filter(|(i, _)| *i < cur).last().map(|(i, _)| i).unwrap_or(0)
+}
+fn next_grapheme(s: &str, cur: usize) -> usize {
+    s.grapheme_indices(true).find(|(i, _)| *i > cur).map(|(i, _)| i).unwrap_or(s.len())
+}
+fn render(buf: &str, cur: usize) {
+    let mut o = std::io::stdout();
+    write!(o, "\x1b[2J\x1b[H").ok();
+    for (i, line) in buf.split('\n').enumerate() {
+        if i > 0 { write!(o, "\r\n").ok(); }
+        write!(o, "::: {line}").ok();
+    }
+    let before = &buf[..cur];
+    let row = before.chars().filter(|c| *c == '\n').count();
+    let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let col = 4 + UnicodeWidthStr::width(&before[line_start..]);
+    write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
+    o.flush().ok();
+}
+fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>, echo: bool, bad_paste: bool, drop_on_wake: bool) -> String {
+    use crossterm::event::KeyModifiers;
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+    use crossterm::execute;
+    let _ = enable_raw_mode();
+    if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::EnableBracketedPaste); }
+    let mut buf = initial;
+    let mut cur = buf.len();
+    let mut filt = KeyFilter::default();
+    let mut burst = 0usize;
+    let mut pasting = false;
+    let mut last = Instant::now() - Duration::from_secs(1);
+    let mut dirty = false;
+    let result = loop {
+        if let Some(flag) = &wake {
+            if flag.swap(false, Ordering::Relaxed) {
+                break if drop_on_wake { String::new() } else { buf.clone() };
+            }
+        }
+        if !event::poll(Duration::from_millis(10)).unwrap_or(false) {
+            if echo && dirty { render(&buf, cur); dirty = false; }
+            continue;
+        }
+        let ev = match event::read() { Ok(e) => e, Err(_) => break buf };
+        match ev {
+            Event::Paste(s) => {
+                for c in s.replace("\r\n", "\n").replace('\r', "\n").chars() {
+                    buf.insert(cur, c); cur += c.len_utf8();
+                }
+                dirty = true;
+                last = Instant::now();
+            }
+            Event::Key(k) => {
+                let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
+                if kind != 1 && k.modifiers.contains(KeyModifiers::CONTROL) { continue; }
+                match k.code {
+                    KeyCode::Char(c) => {
+                        let accepted = if kind == 1 { filt.release(c) } else { filt.press(c) };
+                        if let Some(ch) = accepted {
+                            if cfg!(windows) && kind != 1 {
+                                let now = Instant::now();
+                                let gap = now.duration_since(last);
+                                if pasting && gap > Duration::from_millis(50) { pasting = false; }
+                                if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
+                                last = now;
+                                if burst >= 3 && !bad_paste { pasting = true; }
+                            }
+                            buf.insert(cur, ch); cur += ch.len_utf8();
+                            dirty = true;
+                        }
+                    }
+                    KeyCode::Enter if kind != 1 => {
+                        if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\n'); cur += 1; dirty = true; }
+                        else { break buf; }
+                    }
+                    KeyCode::Left if kind != 1 => { cur = prev_grapheme(&buf, cur); dirty = true; }
+                    KeyCode::Right if kind != 1 => { cur = next_grapheme(&buf, cur); dirty = true; }
+                    KeyCode::Backspace if kind != 1 => {
+                        let prev = prev_grapheme(&buf, cur);
+                        buf.replace_range(prev..cur, ""); cur = prev; dirty = true;
+                    }
+                    _ => {}
+                }
+                if echo && dirty && !event::poll(Duration::from_millis(0)).unwrap_or(false) { render(&buf, cur); dirty = false; }
+            }
+            _ => {}
+        }
+    };
+    if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::DisableBracketedPaste); }
+    let _ = disable_raw_mode();
+    result
 }
 
 fn child(mode: &str, out: &str, marker: &str) {
-    use reedline::{DefaultPrompt, Signal};
-    let prompt = DefaultPrompt::default();
     if mode == "wake" || mode == "wake_bad" {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let s2 = sig.clone();
         let marker_path = marker.to_string();
         std::thread::spawn(move || {
             let p = std::path::Path::new(&marker_path);
-            for _ in 0..1000 {
-                if p.exists() { break; }
-                std::thread::sleep(Duration::from_millis(10));
-            }
+            for _ in 0..1000 { if p.exists() { break; } std::thread::sleep(Duration::from_millis(10)); }
             s2.store(true, Ordering::Relaxed);
         });
-        let mut first = reedline::Reedline::create().use_bracketed_paste(true);
-        if cfg!(windows) { first = first.with_paste_burst(Arc::new(PasteBurst::default())); }
-        first = first.with_break_signal(sig);
-        let r1 = first.read_line(&prompt);
-        let text = match r1 { Ok(Signal::Success(s)) | Ok(Signal::ExternalBreak(s)) => s, _ => String::new() };
-        println!("woken line={text}");
-        let _ = std::fs::write(out, format!("{text}\n"));
-        let mut second = reedline::Reedline::create().use_bracketed_paste(true);
-        if cfg!(windows) { second = second.with_paste_burst(Arc::new(PasteBurst::default())); }
-        if mode == "wake" {
-            second.run_edit_commands(&[reedline::EditCommand::InsertString(text.clone())]);
-        }
-        let r2 = second.read_line(&prompt);
-        let whole = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
-        let _ = std::fs::write(out, format!("{text}\n{whole}\n"));
-    } else if mode == "diag_raw" {
-        let mut bytes = Vec::new();
-        let mut one = [0u8; 1];
-        let mut stdin = std::io::stdin();
-        loop {
-            match std::io::Read::read(&mut stdin, &mut one) {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {
-                    if one[0] == b'\r' || one[0] == b'\n' { break; }
-                    bytes.push(one[0]);
-                }
-            }
-        }
-        let text = String::from_utf8_lossy(&bytes).to_string();
-        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
-        let _ = std::fs::write(out, cps.join(" "));
-    } else if mode == "diag_crossterm" {
-        use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-        let _ = crossterm::terminal::enable_raw_mode();
-        let mut cps = Vec::new();
-        loop {
-            match event::read() {
-                Ok(Event::Key(k)) => match k.code {
-                    KeyCode::Char(c) => {
-                        let kind = match k.kind { KeyEventKind::Press => "Press", KeyEventKind::Release => "Release", KeyEventKind::Repeat => "Repeat" };
-                        cps.push(format!("{kind}:U+{:04X}", c as u32));
-                    }
-                    KeyCode::Enter if k.kind == KeyEventKind::Press => break,
-                    _ => {}
-                },
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        let _ = crossterm::terminal::disable_raw_mode();
-        let _ = std::fs::write(out, cps.join(" "));
-    } else if mode == "diag_crossterm_all" {
-        use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-        use std::collections::HashSet;
-        let _ = crossterm::terminal::enable_raw_mode();
-        let mut text = String::new();
-        let mut pending: HashSet<char> = HashSet::new();
-        loop {
-            match event::read() {
-                Ok(Event::Key(k)) => match k.code {
-                    KeyCode::Char(c) => match k.kind {
-                        KeyEventKind::Press => { text.push(c); pending.insert(c); }
-                        KeyEventKind::Repeat => { text.push(c); }
-                        KeyEventKind::Release => { if !pending.remove(&c) { text.push(c); } }
-                    },
-                    KeyCode::Enter if k.kind == KeyEventKind::Press => break,
-                    _ => {}
-                },
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        let _ = crossterm::terminal::disable_raw_mode();
-        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
-        let _ = std::fs::write(out, cps.join(" "));
-    } else if mode == "diag_insert" {
-        let mut rl = reedline::Reedline::create();
-        if cfg!(windows) { rl = rl.with_paste_burst(Arc::new(PasteBurst::default())); }
-        rl.run_edit_commands(&[reedline::EditCommand::InsertString("e\u{0301}👩\u{200d}💻".into())]);
-        let r = rl.read_line(&prompt);
-        let text = match r { Ok(Signal::Success(s)) => s, _ => String::new() };
-        let cps: Vec<String> = text.chars().map(|c| format!("U+{:04X}", c as u32)).collect();
-        let _ = std::fs::write(out, cps.join(" "));
+        let drop_on_wake = mode == "wake_bad";
+        let first = child_read(String::new(), Some(sig), false, false, drop_on_wake);
+        println!("woken line={first}");
+        let _ = std::fs::write(out, format!("{first}\n"));
+        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, false, false, false);
+        let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
-        let mut rl = reedline::Reedline::create();
-        if mode != "paste_bad" { rl = rl.use_bracketed_paste(true); }
-        if cfg!(windows) && mode != "paste_bad" { rl = rl.with_paste_burst(Arc::new(PasteBurst::default())); }
-        let r = rl.read_line(&prompt);
-        let text = match r { Ok(Signal::Success(s)) => s, _ => String::new() };
+        let echo = mode == "wide" || mode == "wide_bad" || mode == "mixed" || mode == "mixed_bad";
+        let text = child_read(String::new(), None, echo, mode == "paste_bad", false);
         let _ = std::fs::write(out, text);
     }
 }
@@ -308,13 +326,6 @@ fn run_case(mode: &str) -> Result<String, String> {
             LAST_COL.store(col as i32, Ordering::Relaxed);
             send(b"\r");
         }
-        "diag_raw" | "diag_crossterm" | "diag_crossterm_all" | "diag_insert" => {
-            if mode != "diag_insert" {
-                send("e\u{301}👩\u{200d}💻".as_bytes());
-                std::thread::sleep(Duration::from_millis(120));
-            }
-            send(b"\r");
-        }
         "wake" | "wake_bad" => {
             for b in b"half a" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
             let mut seen_half = false;
@@ -368,16 +379,9 @@ fn main() {
     let mut fails = 0usize;
     let mut report = |name: &str, ok: bool| { if !ok { fails += 1; } println!("RESULT {} {}", name, if ok { "ok" } else { "fail" }); };
     let read_ok = run_case("read").map(|s| s == "hello").unwrap_or(false);
-    for dm in ["diag_raw", "diag_crossterm", "diag_insert"] {
-        let r = run_case(dm);
-        println!("{dm} codepoints={:?}", r.unwrap_or_else(|e| format!("ERR {e}")));
-    }
-    if cfg!(windows) {
-        let expected5 = "U+0065 U+0301 U+1F469 U+200D U+1F4BB";
-        let got5 = run_case("diag_crossterm_all").unwrap_or_else(|e| format!("ERR {e}"));
-        println!("diag_crossterm_all codepoints={got5:?} expected={expected5:?}");
-        report("diag_release_recovery", got5 == expected5);
-    }
+    let (kf_ok, kf_bad) = key_filter_checks();
+    report("key_release_filter", kf_ok && kf_bad);
+    println!("SELFTEST key_release_filter bad={}", if kf_bad { "caught" } else { "missed" });
     report("line_builds_on_five_targets", read_ok);
     let mut expected = Vec::new();
     for i in 0..30 { if i == 7 { expected.push(format!("line{i}-{}", "x".repeat(5000))); } else { expected.push(format!("line{i}")); } }

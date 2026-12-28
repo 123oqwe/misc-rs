@@ -1337,6 +1337,14 @@ class P15D27TrialChecks(unittest.TestCase):
     def _line_pick_errors(self, toml, lock, adr, results):
         errors = []
         failed = [r for r in results if not r["ok"]]
+        if len({r.get("version") for r in failed}) > 1:
+            if "pick:" in adr:
+                errors.append("two failed versions must not pick")
+            if failed:
+                r = failed[0]
+                if r["system"] not in adr or r["case"] not in adr:
+                    errors.append("ADR must record first failure")
+            return errors
         if failed:
             r = failed[0]
             toml = toml if "[dependencies]" in toml else toml + "\n[dependencies]\n"
@@ -1348,11 +1356,8 @@ class P15D27TrialChecks(unittest.TestCase):
                 errors.append("ADR must pick crossterm")
             if r["system"] not in adr or r["case"] not in adr:
                 errors.append("ADR must record first failure")
-        elif "pick: reedline 0.53.0" not in adr:
-            errors.append("ADR must pick reedline 0.53.0")
-        if len({r.get("version") for r in failed}) > 1 and "pick:" in adr:
-            errors.append("two failed versions must not pick")
-        errors = [e for e in errors if e.startswith("two failed")] if len({r.get("version") for r in failed}) > 1 else errors
+        elif not re.search(r"pick: (crossterm \d|reedline 0\.53\.0)", adr):
+            errors.append("ADR must pick a library")
         return errors
 
     def test_fallback_line_editor_is_tried_the_same_way(self):
@@ -1360,16 +1365,19 @@ class P15D27TrialChecks(unittest.TestCase):
         lock = self._text("tools/trial/line/Cargo.lock")
         main = self._text("tools/trial/line/src/main.rs")
         adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
-        self.assertIn("reedline", toml)
-        self.assertIn("default-features = false", toml)
+        self.assertIn("crossterm", toml)
+        self.assertNotIn("reedline", toml)
         self.assertIn("[workspace]", toml)
-        self.assertIn("reedline", lock)
+        self.assertIn("crossterm", lock)
         for token in ("RESULT ", "thirty_pasted_lines_are_one_message",
                       "wide_characters_keep_the_cursor", "woken_up_keeps_the_half_typed_text"):
             self.assertIn(token, main)
         t15 = next((line for line in adr.splitlines() if line.startswith("| T15 |")), "")
-        self.assertRegex(t15, r"pick: (reedline 0\.53\.0|crossterm \d)")
+        self.assertRegex(t15, r"pick: crossterm \d")
         self.assertNotIn("还没跑", t15)
+        real_ok = [{"system": s, "ok": True, "case": "x", "version": "crossterm"}
+                   for s in ("macos-15", "macos-15-intel", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")]
+        self.assertEqual([], self._line_pick_errors(toml, lock, adr, real_ok))
         good = "pick: reedline 0.53.0"
         ok = [{"system": s, "ok": True, "case": "x", "version": "reedline"}
               for s in ("macos-15", "macos-15-intel", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")]
@@ -1391,7 +1399,7 @@ class P15D27TrialChecks(unittest.TestCase):
             self.assertNotRegex(main, r"SELFTEST[^\n]*\n?[^\n]*if ok ", f"{rel}: a bad sample must really be run")
             self.assertRegex(main, r"SELFTEST \{", f"{rel}: every case is fed a bad sample first")
         line = self._text("tools/trial/line/src/main.rs")
-        for want in (r"use_bracketed_paste\(true\)", r"run_edit_commands|crossterm::", r"cursor_position|cursor\(\)"):
+        for want in (r"crossterm::", r"cursor_position|cursor\(\)"):
             self.assertRegex(line, want)
         self.assertNotIn("[1;1R", line, "the terminal must answer with the real cursor")
         mcp, cargo = self._text("tools/trial/mcp/src/main.rs"), self._text("tools/trial/mcp/Cargo.toml")
