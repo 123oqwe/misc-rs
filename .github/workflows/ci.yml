@@ -1115,8 +1115,8 @@ jobs:
             run_id="$GITHUB_RUN_ID"
             ready=0
             for _ in $(seq 1 120); do
-              arts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' 2>/dev/null || true)
-              if printf '%s\n' "$arts" | grep -qx junit-linux && printf '%s\n' "$arts" | grep -qx junit-macos && printf '%s\n' "$arts" | grep -qx junit-windows; then ready=1; break; fi
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' > "$RUNNER_TEMP/arts.txt" 2>/dev/null || true
+              if grep -qx junit-linux "$RUNNER_TEMP/arts.txt" && grep -qx junit-macos "$RUNNER_TEMP/arts.txt" && grep -qx junit-windows "$RUNNER_TEMP/arts.txt"; then ready=1; break; fi
               st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.status' 2>/dev/null || true)
               if [ "$st" = "completed" ]; then break; fi
               sleep 10
