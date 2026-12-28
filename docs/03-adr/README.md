@@ -11,7 +11,7 @@
 
 | 编号 | 题目 | 状态 | 一句话决定 |
 |---|---|---|---|
-| [0002](0002-four-crates-kernel-runtime-split.md) | 四个包的划分；内核和运行时分成两个包 | 已定；Phase 0 起（Phase 3 另加 4 个包） | agent-kernel、agent-runtime、agent-std、agent-cli 四个包，依赖只许从下往上，可执行文件叫 `openagent`；内核和运行时分开，因为 `no_std` 和依赖白名单只能按包生效；平台代码只在三个 `os` 文件里；Phase 3 的四个包只承诺 Linux |
+| [0002](0002-four-crates-kernel-runtime-split.md) | 四个包的划分；内核和运行时分成两个包 | 已定；Phase 0 起（Phase 3 另加 4 个包） | agent-kernel、agent-runtime、agent-std、agent-cli 四个包，依赖只许从下往上，可执行文件叫 `openagent`；内核和运行时分开，因为 `no_std` 和依赖白名单只能按包生效；平台代码只在四个 `os` 文件里；Phase 3 的四个包只承诺 Linux |
 | [0003](0003-kernel-no-std-as-purity-fence.md) | 内核用 no_std 当纯度栏杆（含退出条件） | 已定；Phase 0 起 | 内核无条件 `#![no_std]`，`src/` 里不许 `extern crate std`；同一类由 no_std 引起的编译错误让便宜模型在 3 张以上的内核卡上各失败 2 次以上，由架构师或 owner 决定改成受限 std，退路是 clippy 禁用名单 |
 | [0004](0004-kernel-two-pure-functions-no-hidden-state.md) | 内核 = decide 和 evolve 两个纯函数；状态全部从日志推出 | 已定；Phase 1 | 内核只有 `decide(&State, Input, now_ms) -> Step` 和 `evolve(State, &Event) -> State`；状态只由 `evolve` 折叠日志得到，恢复 = 重放 + `Recover`；驱动循环只在落盘失败、自己 panic 或会话被丢掉时退出，收尾一套 |
 | [0005](0005-eleven-events-serialization-compat.md) | 11 种事件、序列化约定、兼容规则和版本闸 | 已定；Phase 1 起 | 11 种事件，信封 `{v, seq, at_ms, body}` 且 `v = 1`；序列化按 S1–S6；不认识的种类留成 `Unknown`；`v` 比程序新就拒绝打开；加枚举变体版本号加一，加可选字段不加 |
