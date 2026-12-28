@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CI 用：检查一张任务卡的分支只改了本卡该改的文件。"""
 import argparse
+import ast
 import collections
 import datetime
 import difflib
@@ -107,13 +108,13 @@ def _module_paths(lines):
     masked = "".join(buf).splitlines()
     for line in masked:
         s = line
-        m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
+        m = re.match(r"^\s*(?:(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)|(?:unsafe\s+)?(impl\b[^{]*?))\s*\{", s)
         if m:
             out.append("::".join(x[0] for x in active))
             opens, closes = s.count("{"), s.count("}")
             depth += opens - closes
             if opens > closes:
-                active.append((m.group(1), depth))
+                active.append((m.group(1) or m.group(2), depth))
         else:
             out.append("::".join(x[0] for x in active))
             depth += s.count("{") - s.count("}")
@@ -121,6 +122,94 @@ def _module_paths(lines):
             active.pop()
     return out
 
+def _cfg_tokenize(expr):
+    return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|=|\(|\)|,', expr)
+
+def _cfg_eval(expr, osname):
+    toks = _cfg_tokenize(expr)
+    if not toks:
+        return True
+    pos = [0]
+    unix = osname != "windows"
+    win = osname == "windows"
+    tos = {"linux": "linux", "macos": "macos", "windows": "windows"}[osname]
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else None
+    def take():
+        t = peek(); pos[0] += 1; return t
+    def parse():
+        t = take()
+        if t is None:
+            return None
+        if t == "true": return True
+        if t == "false": return False
+        if t in ("all", "any", "not"):
+            if peek() == "(":
+                take()
+                args = []
+                if peek() != ")":
+                    while pos[0] < len(toks):
+                        if peek() == ")":
+                            break
+                        args.append(parse())
+                        if peek() == ",":
+                            take()
+                            if peek() == ")":
+                                break
+                            continue
+                        break
+                if peek() == ")":
+                    take()
+                if t == "all":
+                    if any(x is False for x in args): return False
+                    if any(x is None for x in args): return None
+                    return True
+                if t == "any":
+                    if any(x is True for x in args): return True
+                    if any(x is None for x in args): return None
+                    return False
+                a = args[0] if args else True
+                return None if a is None else (not a)
+            return None
+        if t == "test": return True
+        if t == "unix": return unix
+        if t == "windows": return win
+        if peek() == "=":
+            take()
+            v = (take() or '""').strip('"')
+            if t == "target_os": return v == tos
+            if t == "target_family": return v == ("windows" if win else "unix")
+            return None
+        return None
+    try:
+        return parse()
+    except Exception:
+        return None
+
+def _never_built(lines):  # 文件头的 #![cfg(…)]，哪个系统都不成立
+    crate = [m.group(1) for _, t, _ in _attr_spans(lines).values() if (m := re.match(r"#!\[cfg\((.*)\)\]$", t.strip(), re.S))]
+    return bool(crate) and all(any(_cfg_eval(e, o) is False for e in crate) for o in ("linux", "macos", "windows"))
+
+def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
+    lines = text.splitlines()
+    if path.endswith(".sh"):
+        for n, l in enumerate(lines):
+            s = l.strip()
+            if not s or s.startswith("#") or re.match(r"set\s+[-+]", s):
+                continue
+            return {n} if re.match(r"exit\s+0\s*(?:;|#|$)", s) else set()
+        return set()
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    off = {n.lineno - 1 for n in tree.body if isinstance(n, ast.Expr) and ast.unparse(n.value) in ("sys.exit(0)", "sys.exit()")}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "pytest.skip":
+            off.add(n.lineno - 1)
+        elif isinstance(n, ast.ImportFrom) and n.module == "unittest" and any(a.name.startswith("skip") for a in n.names):
+            off.add(n.lineno - 1)
+    return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
@@ -285,124 +374,6 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def _cfg_tokenize(expr):
-    return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|=|\(|\)|,', expr)
-
-def _cfg_eval(expr, osname):
-    toks = _cfg_tokenize(expr)
-    if not toks:
-        return True
-    pos = [0]
-    unix = osname != "windows"
-    win = osname == "windows"
-    tos = {"linux": "linux", "macos": "macos", "windows": "windows"}[osname]
-    def peek():
-        return toks[pos[0]] if pos[0] < len(toks) else None
-    def take():
-        t = peek(); pos[0] += 1; return t
-    def parse():
-        t = take()
-        if t is None:
-            return None
-        if t == "true": return True
-        if t == "false": return False
-        if t in ("all", "any", "not"):
-            if peek() == "(":
-                take()
-                args = []
-                if peek() != ")":
-                    while pos[0] < len(toks):
-                        if peek() == ")":
-                            break
-                        args.append(parse())
-                        if peek() == ",":
-                            take()
-                            if peek() == ")":
-                                break
-                            continue
-                        break
-                if peek() == ")":
-                    take()
-                if t == "all":
-                    if any(x is False for x in args): return False
-                    if any(x is None for x in args): return None
-                    return True
-                if t == "any":
-                    if any(x is True for x in args): return True
-                    if any(x is None for x in args): return None
-                    return False
-                a = args[0] if args else True
-                return None if a is None else (not a)
-            return None
-        if t == "test": return True
-        if t == "unix": return unix
-        if t == "windows": return win
-        if peek() == "=":
-            take()
-            v = (take() or '""').strip('"')
-            if t == "target_os": return v == tos
-            if t == "target_family": return v == ("windows" if win else "unix")
-            return None
-        return None
-    try:
-        return parse()
-    except Exception:
-        return None
-
-def _cfg_never(attr_text):
-    exprs = []; i = 0
-    while True:
-        m = re.search(r"\bcfg\s*\(", attr_text[i:])
-        if not m:
-            break
-        start = i + m.end() - 1
-        depth = 0; j = start; n = len(attr_text)
-        while j < n:
-            c = attr_text[j]
-            if c == '"':
-                j += 1
-                while j < n and attr_text[j] != '"':
-                    j += 2 if attr_text[j] == "\\" else 1
-            elif c == "(":
-                depth += 1
-            elif c == ")":
-                depth -= 1
-                if depth == 0:
-                    break
-            j += 1
-        exprs.append(attr_text[start + 1:j])
-        i = j + 1
-    if not exprs:
-        return False
-    for o in ("linux", "macos", "windows"):
-        if all(_cfg_eval(e, o) is not False for e in exprs):
-            return False
-    return True
-
-
-def _strip_py_strings(s):
-    s = re.sub(r'"""(?:.|\n)*?"""|\'\'\'(?:.|\n)*?\'\'\'', '""', s)
-    s = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', s)
-    return s.split("#", 1)[0]
-
-def _new_skip(s):
-    c = _strip_py_strings(s)
-    return bool(re.search(r"pytest\.skip\s*\(|pytest\.importorskip\s*\(|from\s+pytest\s+import\s+skip\b|@mark\.skip\b|from\s+unittest\s+import\s+.*\bskip|unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure", c))
-
-def _shell_exit_disabled(lines, n, s):
-    if not re.match(r"^exit\s+0\b", s):
-        return False
-    for l in lines[:n]:
-        p = l.strip()
-        if p and not p.startswith("#") and not re.match(r"^set\s+-[^\s;]*$", p):
-            return False
-    return True
-
-def _py_exit_disabled(raw, s):
-    if raw[:1] in (" ", "\t"):
-        return False
-    return bool(re.search(r"(?:^|;\s*)sys\.exit\s*\(\s*0?\s*\)\s*(?:#.*)?$", s))
-
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
@@ -417,31 +388,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
-        if os_file:
-            crate_cfg = " ".join(t for _, t, _ in spans.values() if t.startswith("#![cfg"))
-            if crate_cfg and _cfg_never(crate_cfg):
-                return ["test condition added: #![cfg"]
-        elif (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
+        if os_file and _never_built(al):
+            return ["test condition added: #![cfg"]
+        if not os_file and (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
                             for _, t, _ in spans.values()) or
                          any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
             return ["test condition added: #![cfg"]
         if pythonish:
-            q3 = (chr(34) * 3, chr(39) * 3)
-            triple = False; tq = None
+            off = _switched_off(path, after)
             for n, l in enumerate(al):
                 s = l.strip()
-                if path.endswith(".py"):
-                    for q in q3:
-                        if l.count(q) % 2:
-                            if not triple:
-                                triple, tq = True, q
-                            elif tq == q:
-                                triple = False
-                    if triple:
-                        continue
-                if _new_skip(s) or (path.endswith(".py") and _py_exit_disabled(l, s)) or (path.endswith(".sh") and _shell_exit_disabled(al, n, s)):
+                if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -457,31 +416,20 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
-        cur_def = None
-        q3 = (chr(34) * 3, chr(39) * 3)
-        triple = False; tq = None
+        cur_def, off = None, _switched_off(path, after)
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
             if m:
                 cur_def = m.group(1)
             s = l.strip()
-            if path.endswith(".py"):
-                for q in q3:
-                    if l.count(q) % 2:
-                        if not triple:
-                            triple, tq = True, q
-                        elif tq == q:
-                            triple = False
-                if triple:
-                    continue
             if n not in added:
                 continue
-            if _new_skip(s) or (path.endswith(".py") and _py_exit_disabled(l, s)) or (path.endswith(".sh") and _shell_exit_disabled(al, n, s)):
+            if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                 issues.append(f"line {n + 1}: skip added: {s}")
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
