@@ -119,7 +119,7 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if k.modifiers.contains(KeyModifiers::CONTROL) {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c); } else { let _ = self.pressed.press(c); }
             }
@@ -127,12 +127,16 @@ impl Keys {
         }
         let mut gap_ms = 9999u64;
         if self.windows && !self.bad_paste && kind != 1 {
-            let prev = self.last.unwrap_or(now - Duration::from_secs(99));
-            let gap = now.duration_since(prev);
-            gap_ms = gap.as_millis() as u64;
-            if gap > Duration::from_millis(50) { self.pasting = false; }
-            if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
-                if gap < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; }
+            if let Some(prev) = self.last {
+                let gap = now.duration_since(prev);
+                gap_ms = gap.as_millis() as u64;
+                if gap > Duration::from_millis(50) { self.pasting = false; }
+                if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
+                    if gap < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; }
+                }
+            } else {
+                self.pasting = false;
+                self.burst = 1;
             }
             self.last = Some(now);
         }
@@ -239,7 +243,7 @@ fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Durati
         match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }
     }
 }
-fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>, echo: bool, bad_paste: bool, drop_on_wake: bool, keys: &mut Keys) -> String {
+fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>, echo: bool, drop_on_wake: bool, keys: &mut Keys) -> String {
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
     use crossterm::execute;
     let _ = enable_raw_mode();
@@ -300,15 +304,15 @@ fn child(mode: &str, out: &str, marker: &str) {
         });
         let drop_on_wake = mode == "wake_bad";
         let mut keys = Keys::new(cfg!(windows), false);
-        let first = child_read(String::new(), Some(sig), true, false, drop_on_wake, &mut keys);
+        let first = child_read(String::new(), Some(sig), true, drop_on_wake, &mut keys);
         println!("woken line={first}");
         let _ = std::fs::write(out, format!("{first}\n"));
-        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, true, false, false, &mut keys);
+        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, true, false, &mut keys);
         let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
         let echo = mode == "wide" || mode == "wide_bad" || mode == "mixed" || mode == "mixed_bad";
         let mut keys = Keys::new(cfg!(windows), mode == "paste_bad");
-        let text = child_read(String::new(), None, echo, mode == "paste_bad", false, &mut keys);
+        let text = child_read(String::new(), None, echo, false, &mut keys);
         let _ = std::fs::write(out, text);
     }
 }
@@ -353,7 +357,7 @@ fn run_case(mode: &str) -> Result<String, String> {
     });
     if cfg!(windows) {
         for _ in 0..200 {
-            if seen.lock().unwrap().windows(6).any(|w| w == b"ready\n") { break; }
+            if seen.lock().unwrap().windows(5).any(|w| w == b"ready") { break; }
             std::thread::sleep(Duration::from_millis(10));
         }
     } else {
