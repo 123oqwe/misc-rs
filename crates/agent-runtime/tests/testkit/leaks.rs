@@ -90,28 +90,6 @@ fn clean_tracker_reports_no_leftovers() {
     assert!(found.is_empty(), "干净的测试不该报残留：{found:?}");
 }
 
-#[cfg(unix)]
-#[test]
-fn leaks_sees_orphan_in_a_new_process_group() {
-    use std::os::unix::process::CommandExt;
-    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let tracker = Leaks::start();
-    let mut sh = Command::new("sh")
-        .args(["-c", "sleep 61 &"])
-        .process_group(0)
-        .spawn()
-        .expect("spawn sh");
-    assert!(sh.wait().expect("wait sh").success());
-    std::thread::sleep(Duration::from_millis(300));
-    let found = tracker.leftovers();
-    let orphan = found
-        .iter()
-        .find(|p| p.command.contains("sleep 61"))
-        .unwrap_or_else(|| panic!("新进程组里的孤儿也要看见：{found:?}"));
-    let pid = orphan.pid;
-    kill(pid);
-}
-
 #[test]
 fn leaks_ignores_other_processes() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

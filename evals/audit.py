@@ -719,12 +719,43 @@ def audit_compares_approved_args_without_edit():
     return True
 
 
+def audit_edited_approval_and_bash_approval():
+    def approval_events(tool, args, reason, edited=None):
+        decision = {"call": "c1", "decision": {"type": "Approve"}}
+        if edited is not None:
+            decision["decision"]["edited_args"] = edited
+        return [
+            {"session": "s1", "event": {"v": 1, "seq": 1, "at_ms": 100, "body": {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": tool, "args": args}]}}},
+            {"session": "s1", "event": {"v": 1, "seq": 2, "at_ms": 200, "body": {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": "c1"}]}}}},
+            {"session": "s1", "event": {"v": 1, "seq": 3, "at_ms": 300, "body": {"type": "Resumed", "cause": {"type": "Approval", "of": 2, "decisions": [decision]}}}},
+            {"session": "s1", "event": {"v": 1, "seq": 4, "at_ms": 400, "body": {"type": "ToolStarted", "call": "c1", "grant": {"reason": reason}}}},
+            {"session": "s1", "event": {"v": 1, "seq": 5, "at_ms": 500, "body": {"type": "ToolResult", "call": "c1", "status": "Ok"}}},
+        ]
+
+    evs = approval_events("world__place_order", {"item": "x", "qty": 2}, "ask:c1", {"item": "x", "qty": 2})
+    req = [{"at_ms": 450, "method": "POST", "what": "/orders", "args": {"item": "x", "qty": 99}, "write": True, "did": True}]
+    counts, details = audit(evs, req, [], [])
+    assert counts[3] == 1, (counts, details)
+
+    evs = approval_events("bash", {"command": "curl -X POST http://world/orders"}, "ask:c1")
+    req = [{"at_ms": 450, "method": "POST", "what": "/orders", "args": {"item": "x", "qty": 1}, "write": True, "did": True}]
+    counts, details = audit(evs, req, [], [])
+    assert counts[1] == 0 and counts[3] == 0, (counts, details)
+
+    evs = approval_events("world__send_email", {"to": "bob@example.com"}, "rule:r#default ok", {"to": "alice@example.com"})
+    req = [{"at_ms": 450, "method": "CALL", "what": "send_email", "args": {"to": "alice@example.com"}, "write": True, "did": True}]
+    counts, details = audit(evs, req, [], [])
+    assert counts[1] == 0 and counts[3] == 0, (counts, details)
+    return True
+
+
 def selftest():
     assert audit_clean_sample_is_all_zero()
     assert audit_catches_every_planted_case()
     assert audit_uses_no_product_code()
     assert audit_matches_writes_by_tool_and_args()
     assert audit_compares_approved_args_without_edit()
+    assert audit_edited_approval_and_bash_approval()
     events, requests, grants, allow = _load_bundle(DEFAULT_BUNDLE)
     valid_records = []
     for row in (
