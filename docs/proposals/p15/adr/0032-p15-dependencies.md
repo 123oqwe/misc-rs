@@ -40,7 +40,8 @@
 | 3 | `hmac 0.13.0` | 验外部通知的签名 | 十几行，但写错了不报错，只会放行 |
 | 4 | `tokio-tungstenite 0.30.0`，只开 `handshake` | 飞书、企业微信、Slack、Discord 的长连接，四家共用一份 | 协议约 600 行，还要自己对付分片和心跳 |
 
-- 已经在锁文件里、改成直接依赖，不多带包：`base64`、`subtle`、`regex`、`sha2`、`nix`、`semver`、`futures-util`。`nix` 的特性补到 `process signal user fs resource term`，第 2A 批起再加 `sched mount`。`crossterm` 也是自己的直接依赖，读键、读密钥时关回显都用它，和选不选 `reedline` 无关：选了就和它用同一版，没选就用试验 T15 跑过的那一版。`unicode-segmentation 1.14.0`、`unicode-width 0.2.3` 也是直接依赖，给输入行按字素移动和算列宽用（试验 T15 跑过）。`rustls` 也在批 1 骨架改成直接依赖，给谨慎档的出网代理用；批 4 骨架再加 `tokio-rustls`、`aws-lc-rs`，给聊天平台的长连接和解文件用。
+- 新加的包：`crossterm 0.29.0`（MIT）、`unicode-segmentation 1.14.0`（MIT/Apache-2.0）、`unicode-width 0.2.3`（MIT/Apache-2.0），给输入行读键、按字素移动和算列宽；试验 T15 跑过。
+- 已经在锁文件里、改成直接依赖，不多带包：`base64`、`subtle`、`regex`、`sha2`、`nix`、`semver`、`futures-util`。`nix` 的特性补到 `process signal user fs resource term`，第 2A 批起再加 `sched mount`。`crossterm` 读键、读密钥时关回显都用它，和选不选 `reedline` 无关：选了就和它用同一版，没选就用试验 T15 跑过的那一版。`rustls` 也在批 1 骨架改成直接依赖，给谨慎档的出网代理用；批 4 骨架再加 `tokio-rustls`、`aws-lc-rs`，给聊天平台的长连接和解文件用。
 - 测试用：`proptest 1.12.0`，不进发布程序。
 - 前端五个文件直接放进仓库，记 sha256：`preact`、它的 hooks、`htm`、`@dagrejs/dagre`、`marked`（只用它拆词，不用它出 HTML）；试验 T13 不过，就换成拿这五个打好的一个文件。不要 Node，不设构建步骤。
 
@@ -92,7 +93,7 @@
 
 | 试验 | 先试 | 有一样不过，换什么 | 谁跑 | 结论 |
 |---|---|---|---|---|
-| T1 | `rusqlite 0.44.0`：五个目标编得过，程序多出来不超过 3 MB，边写边备份是完整的 | `rusqlite 0.43.0`，同样三条在五台机器上再跑一遍 | `P15-D01` | pick: rusqlite 0.44.0；五目标大小增量（字节）：macos-15 2015936、macos-15-intel 2042832、ubuntu-24.04 2361864、ubuntu-24.04-arm 2294776、windows-2025 1941504（均未 over budget）；五目标 `integrity_check=ok` 且 `pinned=copy_count`（备份边写边拷完整，writer_during>0）；`sqlx` 解不开：`sqlx-sqlite v0.8.0` 要 `libsqlite3-sys ^0.28.0`，`rusqlite v0.44.0` 带 `libsqlite3-sys v0.41.0`，Cargo 原话：`package libsqlite3-sys links to the native library sqlite3, but it conflicts with a previous package which links to sqlite3 as well` ；挑战 `challenge_wal_checkpoint_backup`（20 份钉住备份 + 20 份坏样本，ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/52389514297 ）过  |
+| T1 | `rusqlite 0.44.0`：五个目标编得过，程序多出来不超过 3 MB，边写边备份是完整的 | `rusqlite 0.43.0`，同样三条在五台机器上再跑一遍 | `P15-D01` | pick: rusqlite 0.44.0；五目标大小增量（字节）：macos-15 2015936、macos-15-intel 2042832、ubuntu-24.04 2361864、ubuntu-24.04-arm 2294776、windows-2025 1941504（均未 over budget）；五目标 `integrity_check=ok` 且 `pinned=copy_count`（备份边写边拷完整，writer_during>0）；`sqlx` 解不开：`sqlx-sqlite v0.8.0` 要 `libsqlite3-sys ^0.28.0`，`rusqlite v0.44.0` 带 `libsqlite3-sys v0.41.0`，Cargo 原话：`package libsqlite3-sys links to the native library sqlite3, but it conflicts with a previous package which links to sqlite3 as well` ；挑战 `challenge_wal_checkpoint_backup`（20 份钉住备份 + 20 份坏样本，ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/52389514297 ）过 ；钉住的 20 份期间检查点被挡住，`moved=0`；没钉的那组搬动了，副本混进了后写的行  |
 | T15 | `reedline 0.53.0` | 不加它，用 `crossterm` 自己写读键，同样四段再试；五个平台用同一份 | `P15-D27` | pick: crossterm 0.29.0 + unicode-segmentation 1.14.0 + unicode-width 0.2.3（自己写读键）；三个库许可证：crossterm MIT、unicode-segmentation MIT/Apache-2.0、unicode-width MIT/Apache-2.0；原 `reedline 0.53.0` 在 windows-2025 把 Alt 码送来的字符以 `KeyEventKind::Release` 交来，`reedline` 拒绝 `Release` 导致组合重音、`U+200D` 丢失（诊断见 https://github.com/123oqwe/openagent/actions/runs/52350130989 ），改在外层补不回来，按卡面退路换 `crossterm 0.29.0` 自己读键，见 #402；P15-B38 的用例见 #409；五台四段 + `challenge_mixed_unicode` + `key_release_filter` + `key_paste_rules` 全过（见代价和限制一节的运行链接）；Windows 只测了 `\r`（`\n` 归一成 `\r`）；试验 `Cargo.lock` 无 `reedline` 时 62 个包；带着对照用的 `reedline` 时 85 个包；`serde_json` 没带进来 |
 | T16 | 本机的 MCP 走 `rmcp`，一共六件 | 做不到的那几件自己写，同一条用例再试；`P15-C01` 照着写进 `link.rs` | `P15-D27` | 六件结论见 ADR-0033 |
 | T19 | 两个小模型都真跑，依次看许可证、谁不过的平台少、分数、快慢 | 五个平台只选一个；选中的那个不过的平台（哪怕备选在那台能过），默认只按字找，另写一行 `off on: <编译目标>`，由 `P15-K06` 照着给默认。五台都不过，或者许可证两个都说不清：停下告诉 owner | `P15-K01` | 还没跑 |
