@@ -5281,10 +5281,14 @@ class CatalogBootstrapTests(unittest.TestCase):
 
 class P15D27ChallengeChecks(unittest.TestCase):
     def _real_pick_errors(self, toml, lock, adr):
-        import re
         errors = []
         deps = toml.split("[dependencies]", 1)[1] if "[dependencies]" in toml else toml
-        nonoptional = {m.group(1) for m in re.finditer(r'(?m)^\s*([A-Za-z0-9_-]+)\s*=\s*"', deps)}
+        dep_lines = {}
+        for line in deps.splitlines():
+            m = re.match(r"\s*([A-Za-z0-9_-]+)\s*=\s*(.*)", line)
+            if m:
+                dep_lines[m.group(1)] = bool(re.search(r"optional\s*=\s*true", m.group(2)))
+        nonoptional = {n for n, opt in dep_lines.items() if not opt}
         if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps) or "crossterm" not in nonoptional:
             errors.append("crossterm must be non-optional")
         if re.search(r"(?m)^\s*reedline\s*=", deps) and not re.search(r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true", deps):
@@ -5306,15 +5310,16 @@ class P15D27ChallengeChecks(unittest.TestCase):
         elif picks and picks[0][0] == fails[0]:
             errors.append("pick must not be the failed library")
         for name in ("crossterm", "unicode-segmentation", "unicode-width"):
-            if name in toml.split("[dependencies]", 1)[-1]:
+            if name in dep_lines:
                 vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
-                if vers and f"{name} {max(vers)}" not in t15:
+                if not vers:
+                    errors.append(f"Cargo.lock must contain {name}")
+                elif f"{name} {max(vers)}" not in t15:
                     errors.append(f"ADR T15 must write {name} {max(vers)}")
         return errors
 
     def test_real_line_dependency_matches_pick(self):
-        from pathlib import Path
-        root = Path(__file__).resolve().parents[2]
+        root = pathlib.Path(__file__).resolve().parents[2]
         toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
         lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
         adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")

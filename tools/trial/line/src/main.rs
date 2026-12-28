@@ -76,16 +76,13 @@ impl KeyFilter {
     }
 }
 fn replay(events: &[(u64, Event)], bad_release: bool, bad_any: bool) -> String {
-    let base = Instant::now();
-    let mut keys = Keys::new(true, false);
-    keys.bad_release = bad_release;
-    let mut out = String::new();
+    let base = Instant::now(); let mut keys = Keys::new(true, false); keys.bad_release = bad_release; let mut out = String::new();
     for (i, (t, e)) in events.iter().enumerate() {
         let pf = if let Event::Key(k) = e {
             matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && {
                 let mut near = std::collections::VecDeque::new();
                 for (lt, le) in &events[i + 1..] { if *lt > *t + 15 { break; } near.push_back(le.clone()); }
-                if bad_any { !near.is_empty() } else { let f = keys.pressed.clone(); press_follows(&mut near, Duration::ZERO, &f) }
+                if bad_any { !near.is_empty() } else { pending_has_press(&near, &keys.pressed, base + Duration::from_millis(*t)) }
             }
         } else { false };
         match keys.on(e.clone(), base + Duration::from_millis(*t), pf) {
@@ -158,7 +155,7 @@ impl Keys {
                 gap_ms = gap.as_millis() as u64;
                 if gap > Duration::from_millis(50) { self.pasting = false; }
                 if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
-                    if gap < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; }
+                    if gap < Duration::from_millis(50) { self.burst += 1; } else { self.burst = 1; }
                 }
             } else {
                 self.pasting = false;
@@ -171,7 +168,7 @@ impl Keys {
                 let accepted = if kind == 1 { self.pressed.release(c, now, self.bad_release) } else { self.pressed.press(c, now, false) };
                 if let Some(ch) = accepted {
                     if self.windows && !self.bad_paste && kind == 1 {
-                        if let Some(prev) = self.last { let g = now.duration_since(prev); if g < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; } } else { self.burst = 1; }
+                        if let Some(prev) = self.last { let g = now.duration_since(prev); if g < Duration::from_millis(50) { self.burst += 1; } else { self.burst = 1; } } else { self.burst = 1; }
                         self.last = Some(now);
                     }
                     if self.windows && !self.bad_paste && kind != 1 && self.burst >= 3 { self.pasting = true; }
@@ -233,16 +230,11 @@ fn render(buf: &str, cur: usize) {
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
 }
+fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if k.kind != KeyEventKind::Release { return true; } if let KeyCode::Char(c) = k.code { if f.release(c, now, false).is_some() { return true; } } } } false }
 fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter) -> bool {
     let end = Instant::now() + within;
     loop {
-        let mut f = pressed.clone();
-        for e in pending.iter() {
-            if let Event::Key(k) = e {
-                if k.kind != KeyEventKind::Release { return true; }
-                if let KeyCode::Char(c) = k.code { if f.release(c, Instant::now(), false).is_some() { return true; } }
-            }
-        }
+        if pending_has_press(pending, pressed, Instant::now()) { return true; }
         let left = end.saturating_duration_since(Instant::now());
         if !event::poll(left).unwrap_or(false) { return false; }
         match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }

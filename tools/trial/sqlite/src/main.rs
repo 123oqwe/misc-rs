@@ -130,18 +130,9 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                     std::thread::sleep(Duration::from_millis(1));
                 }
             });
-            fn wait_cp(cp_done: &Arc<AtomicU64>, cp_err: &Arc<AtomicBool>, before: u64) -> Result<(), String> {
+            fn wait_counter(counter: &Arc<AtomicU64>, cp_err: &Arc<AtomicBool>, before: u64) -> Result<(), String> {
                 let start = std::time::Instant::now();
-                while cp_done.load(Ordering::Relaxed) == before {
-                    if cp_err.load(Ordering::Relaxed) { return Err("checkpoint failed".into()); }
-                    if start.elapsed() > Duration::from_secs(30) { return Err("writer too slow".into()); }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Ok(())
-            }
-            fn wait_moved(cp_moved: &Arc<AtomicU64>, cp_err: &Arc<AtomicBool>, before: u64) -> Result<(), String> {
-                let start = std::time::Instant::now();
-                while cp_moved.load(Ordering::Relaxed) == before {
+                while counter.load(Ordering::Relaxed) == before {
                     if cp_err.load(Ordering::Relaxed) { return Err("checkpoint failed".into()); }
                     if start.elapsed() > Duration::from_secs(30) { return Err("writer too slow".into()); }
                     std::thread::sleep(Duration::from_millis(5));
@@ -163,7 +154,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
             let pinned: i64 = reader.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
             let flush = cp_done.load(Ordering::Relaxed);
-            wait_cp(&cp_done, &cp_err, flush)?;
+            wait_counter(&cp_done, &cp_err, flush)?;
             let p_done0 = cp_done.load(Ordering::Relaxed);
             let p_moved0 = cp_moved.load(Ordering::Relaxed);
             for i in 0..20 {
@@ -174,7 +165,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 {
                     let b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
-                    wait_cp(&cp_done, &cp_err, cp_before)?;
+                    wait_counter(&cp_done, &cp_err, cp_before)?;
                     finish(&b)?;
                 }
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
@@ -200,7 +191,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 {
                     let b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
-                    wait_moved(&cp_moved, &cp_err, moved_before)?;
+                    wait_counter(&cp_moved, &cp_err, moved_before)?;
                     live.execute("INSERT INTO t(v) VALUES (?1)", [format!("leak{i}")]).map_err(|e| e.to_string())?;
                     finish(&b)?;
                 }
