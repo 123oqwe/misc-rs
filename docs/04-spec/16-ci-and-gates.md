@@ -458,6 +458,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: plan.py check
         run: python3 -I tools/plan.py check
       - name: plan.py write --check
