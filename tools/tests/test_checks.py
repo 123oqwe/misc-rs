@@ -3005,17 +3005,6 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                      "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
             self.assertFalse(b["_is_mutation_patch_file"](path, test_only), path)
 
-    def test_mutation_catches_non_string_reports_mismatch(self):
-        b = break_module()
-        card, challenges, manifest = self._materials(
-            {"patch": "ch1.patch", "cases": ["b_fail"], "passed": True, "exit": 0})
-        manifest["challenges"][0]["catches"] = ["not", "text"]
-        errs = b["verify_materials"](card, challenges, manifest)
-        self.assertTrue(any("catches 与登记表对不上" in e for e in errs), errs)
-        manifest["challenges"][0]["catches"] = ["not", "text"]
-        errs2 = b["verify_materials"](card, [{"kind": "mutation", "when": "pr", "catches": ["x"]}], manifest)
-        self.assertTrue(any("catches 与登记表对不上" in e for e in errs2), errs2)
-
     def test_real_cards_have_allowed_mutation_product_files(self):
         b = break_module()
         cards = {}

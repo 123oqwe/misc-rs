@@ -666,7 +666,8 @@ if __name__ == '__main__':
     if not a:
         modules_p = ROOT / 'docs/proposals/p15/10-modules.md'
         if modules_p.is_file():
-            bad += card_id_errors(BY.keys(), modules_p.read_text(encoding='utf-8'))
+            ids = [i for i, c in BY.items() if c.get('kind') != 'fix']
+            bad += card_id_errors(ids, modules_p.read_text(encoding='utf-8'))
         else:
             bad.append('缺模块清单，核不了少了哪张')
         book = ROOT / 'docs/tasks/_p15-challenges.json'
