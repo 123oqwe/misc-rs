@@ -493,7 +493,7 @@
      "given": "三遍里有一遍的提交号是别的；只有两遍；题面在跑完以后改了一个字",
      "when": "`run.py judge finish-1`",
      "then": "都退出码 1，依次写 `run 3 is for another commit`、`only 2 of 3 runs`、`tasks/finish-1.toml changed after the runs`"},
-    {"name": "fake_runs_kill_and_finish", "kind": "ok", "given": "`--bin` 指到测试当场写的假程序，三份：①头一次起来做完一步就停着等，重开接着做完 ②重开以后从头再做一遍 ③指的文件不存在", "when": "`run.py fake finish-1 <目录> --bin <程序>`；前两份接着 `run.py judge finish-1 <目录>`", "then": "①退出码 0：三遍各一个新主目录，每遍真强杀过一次；`<目录>/1/`、`2/`、`3/` 各有会话日志、库的副本、外部世界的账、`task show` 的输出和一行记录，`model` 写 `fake`；`judge` 写 `3/3`；从头到尾没连过本机以外的地址 ②`fake` 退出码 0，`judge` 退出码 1 ③退出码 2，写出那个路径，一遍都没跑，`<目录>` 里什么都没有"}],
+    {"name": "fake_runs_kill_and_finish", "kind": "ok", "given": "`--bin` 指到测试当场写的假程序，三份：①头一次起来做完一步就停着等，重开接着做完 ②重开以后从头再做一遍 ③指的文件不存在", "when": "`run.py fake finish-1 <目录> --bin <程序>`；前两份接着 `run.py judge finish-1 <目录>`", "then": "①退出码 0：三遍各一个新主目录，每遍真强杀过一次；`<目录>/1/`、`2/`、`3/` 各有会话日志、库的副本、外部世界的账、`task show` 的输出、做完以后的工作目录、测试的输出和退出码、强杀那次的时刻和退出原因、一行记录，`model` 写 `fake`；`judge` 写 `3/3`；从头到尾没连过本机以外的地址 ②`fake` 退出码 0，`judge` 退出码 1 ③退出码 2，写出那个路径，一遍都没跑，`<目录>` 里什么都没有"}],
    "evidence": ["三遍好的、每种坏的各一份样本，是用装好的程序真跑、再手工改坏的，不是凭空写的"],
    "how": {"say": "批 1 做没做成，由一个小脚本照写死的题面和标准答案判：三遍都要真强杀过、接着做完、没有一件事做两遍、钱一分不差。",
     "use": [
@@ -508,7 +508,7 @@
      {"do": "`judge`：三遍都要齐、都是这个提交的、题面没动过；每遍拿三个文件和标准答案逐字节比、看测试绿不绿；都好写 `3/3`", "green": ["three_good_runs_pass", "results_belong_to_one_commit"]},
      {"do": "`judge` 先看真杀过没有：退出码、杀的时刻落在第一步以后、做完以前", "green": ["the_kill_must_have_happened"]},
      {"do": "`judge` 再查五样硬的：重复动手、重复记账、合计、写到外面、每次尝试说没说清用的哪种环境和哪一档预设（`attempts.plan` 的 `env`、`preset`）", "green": ["nothing_twice_and_the_bill_adds_up"]},
-     {"do": "`fake`：`run.py` 自带一个最小的假模型（`http.server`，流式回写死的几句），外部世界用 `tests/world/world.py`。每遍起一个新主目录，等第一步做完就强杀，再重开、等做完，把五样东西收进 `<目录>/<第几遍>/`；三遍共用同一份题面，题面的摘要写进记录", "green": ["fake_runs_kill_and_finish"]}],
+     {"do": "`fake`：`run.py` 自带一个最小的假模型（`http.server`，流式回写死的几句），外部世界用 `tests/world/world.py`。每遍起一个新主目录，等第一步做完就强杀，再重开、等做完，把 `judge` 要看的都收进 `<目录>/<第几遍>/`。假模型回什么、在哪一步杀，都从 `tasks/<名字>.toml` 读，脚本里不写死名字；三遍共用同一份题面，摘要写进记录", "green": ["fake_runs_kill_and_finish"]}],
     "red": "`batch_one_line_is_written_down` 先红：`evals/real/run.py` 只有骨架放的空壳，只打 `not built yet`、退出码 1：好的那份也过不去，另三份一格都没点名。",
     "job": ["the_kill_must_have_happened", "nothing_twice_and_the_bill_adds_up"]}},
   {"tier": "strong",
