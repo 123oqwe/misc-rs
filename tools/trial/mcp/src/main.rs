@@ -121,33 +121,33 @@ fn serve(kind: &str, log: &str) {
     }
 }
 
-#[derive(Clone, Copy)]
-enum CutKind { Before, Full, Half(usize) }
+const CUT_NONE: usize = 0;
+const CUT_BEFORE: usize = 1;
+const CUT_FULL: usize = 2;
+const CUT_HALF: usize = 3;
 struct CountingWriter<W> {
     inner: W,
     count: Arc<AtomicUsize>,
-    kind: CutKind,
+    kind: Arc<AtomicUsize>,
     counted: bool,
-    wrote: bool,
+    wrote: Arc<AtomicBool>,
 }
 impl<W: AsyncWrite + Unpin> AsyncWrite for CountingWriter<W> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        let cut = match self.kind {
-            CutKind::Before => true,
-            CutKind::Full => self.wrote,
-            CutKind::Half(lim) => self.count.load(Ordering::Relaxed) >= lim,
-        };
+        let kind = self.kind.load(Ordering::Relaxed);
+        let used = self.count.load(Ordering::Relaxed);
+        let cut = (kind == CUT_BEFORE) || (kind == CUT_FULL && self.wrote.load(Ordering::Relaxed)) || (kind == CUT_HALF && used >= 8);
         if cut { return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut"))); }
-        let take = match self.kind { CutKind::Half(lim) => buf.len().min(lim.saturating_sub(self.count.load(Ordering::Relaxed))), _ => buf.len() };
+        let take = if kind == CUT_HALF { buf.len().min(8usize.saturating_sub(used)) } else { buf.len() };
         let r = Pin::new(&mut self.inner).poll_write(cx, &buf[..take]);
         if let Poll::Ready(Ok(k)) = &r {
             if self.counted { self.count.fetch_add(*k, Ordering::Relaxed); }
-            self.wrote = true;
+            if kind != CUT_NONE { self.wrote.store(true, Ordering::Relaxed); }
         }
         r
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        if matches!(self.kind, CutKind::Full) && self.wrote {
+        if self.kind.load(Ordering::Relaxed) == CUT_FULL && self.wrote.load(Ordering::Relaxed) {
             return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut after full write")));
         }
         Pin::new(&mut self.inner).poll_flush(cx)
@@ -329,15 +329,20 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
 
     // 5 counting writer: before write (0), full-written-then-cut (>0), half-written (8), and a bad layer that does not count
-    async fn cut_call(kind: CutKind, counted: bool) -> (usize, String) {
+    async fn cut_call(kind: usize, counted: bool) -> (usize, String) {
         let count = Arc::new(AtomicUsize::new(0));
+        let k = Arc::new(AtomicUsize::new(CUT_NONE));
+        let wrote = Arc::new(AtomicBool::new(false));
         let exe = std::env::current_exe().unwrap();
         let mut child = tokio::process::Command::new(exe).args(["serve", "normal", &tmp("cut.log")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let out = child.stdout.take().unwrap();
-        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), kind, counted, wrote: false };
+        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), kind: k.clone(), counted, wrote: wrote.clone() };
         let t = AsyncRwTransport::<RoleClient, _, _>::new(out, w);
         let mut err = String::new();
         if let Ok(client) = NoRoots.serve(t).await {
+            count.store(0, Ordering::Relaxed);
+            wrote.store(false, Ordering::Relaxed);
+            k.store(kind, Ordering::Relaxed);
             let r = client.call_tool(CallToolRequestParams::new("fast")).await;
             err = format!("{r:?}");
             let _ = client.cancel().await;
@@ -346,14 +351,14 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let _ = child.start_kill();
         (n, err)
     }
-    let (nb, eb) = cut_call(CutKind::Before, true).await;
-    let (nf, ef) = cut_call(CutKind::Full, true).await;
-    let (nh, eh) = cut_call(CutKind::Half(8), true).await;
+    let (nb, eb) = cut_call(CUT_BEFORE, true).await;
+    let (nf, ef) = cut_call(CUT_FULL, true).await;
+    let (nh, eh) = cut_call(CUT_HALF, true).await;
     println!("cut before={nb} err={eb}");
     println!("cut full={nf} err={ef}");
     println!("cut half={nh} err={eh}");
     let ok = judge_cut(nb, nf, nh) && eb.contains("TransportSend") && ef.contains("TransportSend") && eh.contains("TransportSend");
-    let (nn, en) = cut_call(CutKind::Full, false).await;
+    let (nn, en) = cut_call(CUT_FULL, false).await;
     let bad_got = judge_cut(nn, nn, nn);
     println!("cut nocount={nn} err={en} bad_judged={bad_got} expected_bad=false");
     out.push(("nothing_sent_is_told_apart".into(), ok, !bad_got));
