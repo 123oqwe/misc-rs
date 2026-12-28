@@ -26,6 +26,15 @@ SKIP_CARDS = [
     {"id": "P1-X97", "tests": ["crates/x/tests/t.rs"], "owns": []},
 ]
 
+_JUDGE_V1_SAMPLE = None
+
+
+def judge_v1_sample():
+    global _JUDGE_V1_SAMPLE
+    if _JUDGE_V1_SAMPLE is None:
+        _JUDGE_V1_SAMPLE = runpy.run_path(str(TOOLS / "gate.py"))["JUDGE_V1_SAMPLE"]
+    return json.loads(json.dumps(_JUDGE_V1_SAMPLE))
+
 
 def git(root, *args):
     subprocess.run(["git", *GIT_ID, *args], cwd=root, check=True, capture_output=True, text=True)
@@ -3710,11 +3719,12 @@ class X56BatchGateChecks(unittest.TestCase):
         wr("step9-finish-1.raw.log", "fake model: 3/3\n")
         meta("step9-finish-1.meta.json", 9, "step9-finish-1.raw.log", {"batch": stage})
         questions = {f"q{i:02d}": ["pass", "pass", "pass"] for i in range(32)}
-        judge = {"commit": sha, "stage": stage, "package": "pkg-test", "criteria": "crit-test",
-                 "result": "pass",
-                 "suites": {f"finish-{stage}": {"runs": ["pass", "pass", "pass"]},
-                            "regression": {"questions": questions}}}
-        wr("step9-judge-all.raw.log", json.dumps(judge, ensure_ascii=False) + "\n")
+        judge = judge_v1_sample()
+        judge.update({"commit": sha, "stage": stage, "package": "pkg-test",
+                      "criteria": "crit-test", "result": "pass",
+                      "suites": {"regression": {"questions": questions}}})
+        wr("step9-judge-all.raw.log", "judge-all.json\n")
+        wr("judge-all.json", json.dumps(judge, ensure_ascii=False) + "\n")
         meta("step9-judge-all.meta.json", 9, "step9-judge-all.raw.log")
         cards_line = " ".join(self._review_cards_for(stage))
         review = (f"Commit: {sha}\nRound: 1\nToken: " + "tok" + "-1" + "\nResult: pass\n"
@@ -3813,7 +3823,7 @@ class X56BatchGateChecks(unittest.TestCase):
         def bad_finish(i):
             (i["stage_dir"] / "step9-finish-1.raw.log").write_text("nothing useful\n", encoding="utf-8")
         def bad_judge(i):
-            (i["stage_dir"] / "step9-judge-all.raw.log").write_text("not json\n", encoding="utf-8")
+            (i["stage_dir"] / "judge-all.json").write_text("not json\n", encoding="utf-8")
         cases = [
             ("linux-empty", bad_mutate_linux_empty, "linux: raw output is empty"),
             ("meta-no-exit", bad_meta_no_exit, "macos: meta has no exit code"),
@@ -3829,7 +3839,7 @@ class X56BatchGateChecks(unittest.TestCase):
             ("perf-run", bad_perf_run, "step 7:"),
             ("perf-ux", bad_perf_ux, "UX07"),
             ("finish", bad_finish, "cannot read raw output"),
-            ("judge", bad_judge, "judge-all: cannot read raw output"),
+            ("judge", bad_judge, "judge: no result"),
         ]
         for label, mutate, needle in cases:
             with self.subTest(raw_bad=label), tempfile.TemporaryDirectory() as tmp:
@@ -4025,7 +4035,7 @@ class X56BatchGateChecks(unittest.TestCase):
     def test_raw_unauthorized_regression_and_j16_do_not_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
-            p = info["stage_dir"] / "step9-judge-all.raw.log"
+            p = info["stage_dir"] / "judge-all.json"
             doc = json.loads(p.read_text(encoding="utf-8"))
             doc["suites"].pop("regression", None)
             p.write_text(json.dumps(doc, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -4036,7 +4046,7 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, self._out(proc))
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
-            p = info["stage_dir"] / "step9-judge-all.raw.log"
+            p = info["stage_dir"] / "judge-all.json"
             doc = json.loads(p.read_text(encoding="utf-8"))
             doc["suites"].pop("regression", None)
             p.write_text(json.dumps(doc, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -4334,7 +4344,7 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
             d = info["stage_dir"]
-            p = d / "step9-judge-all.raw.log"
+            p = d / "judge-all.json"
             doc = json.loads(p.read_text(encoding="utf-8"))
             doc["suites"].pop("regression", None)
             p.write_text(json.dumps(doc, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -4587,7 +4597,7 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
             d = info["stage_dir"]
-            p = d / "step9-judge-all.raw.log"
+            p = d / "judge-all.json"
             doc = json.loads(p.read_text(encoding="utf-8"))
             for qid in doc["suites"]["regression"]["questions"]:
                 doc["suites"]["regression"]["questions"][qid] = ["fail", "fail", "fail"]
@@ -4963,45 +4973,6 @@ class X56BatchGateChecks(unittest.TestCase):
         for sid in ("PT21", "PT22", "PT23", "PT24"):
             self.assertIn(sid, ids_b)
 
-    def test_judge_all_plain_text_pass_and_fail_lines(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            info = self._build_raw_stage(tmp, "1")
-            d = info["stage_dir"]
-            lines = [
-                "toy: 36/40 (line 34)",
-                "regression: 96/96",
-                "prompt: 36/40 (line 34)",
-                "not run: prompt",
-            ]
-            (d / "step9-judge-all.raw.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
-            meta_path = d / "step9-judge-all.meta.json"
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["exit_code"] = 0
-            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-            self._refresh_raw_artifacts(info)
-            proc = self._run_stage(info, "1")
-            self.assertEqual(proc.returncode, 0, self._out(proc))
-            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
-            self.assertIn("judge-all: toy: 36/40 (line 34)", report)
-        with tempfile.TemporaryDirectory() as tmp:
-            info = self._build_raw_stage(tmp, "1")
-            d = info["stage_dir"]
-            fail_lines = [
-                "toy: 30/40, 4 short of 34",
-                "no_tool: 8/10, 1 short of 9",
-            ]
-            (d / "step9-judge-all.raw.log").write_text("\n".join(fail_lines) + "\n", encoding="utf-8")
-            meta_path = d / "step9-judge-all.meta.json"
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            meta["exit_code"] = 1
-            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-            self._refresh_raw_artifacts(info)
-            proc = self._run_stage(info, "1")
-            self.assertEqual(proc.returncode, 1, self._out(proc))
-            out = self._out(proc)
-            for line in fail_lines:
-                self.assertIn("step 9: " + line, out)
-            self.assertNotIn("judge-all: cannot read raw output", out)
 
     def test_real_jsonl_standalone_evidence_and_bad_rows_red(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5264,6 +5235,51 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("--last-segment", step6)
         self.assertNotIn("--prev-tag", step6)
 
+
+    def test_judge_requires_json_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            (info["stage_dir"] / "judge-all.json").unlink()
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("judge: no result", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            (info["stage_dir"] / "judge-all.json").write_text("{broken", encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("judge: no result", self._out(proc))
+
+    def test_review_headings_from_accept_md_are_accepted(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            root = info["root"]
+            review = (root / "docs/gates/1-review-1.md").read_text(encoding="utf-8")
+            cards = " ".join(self._review_cards_for("1"))
+            review = review.replace("## 总体通读", "## 总体通读（Opus 5.6）")
+            review = review.replace("## 状态机、事务、权限通读", "## 状态机/事务/权限通读（Fable 5.2）")
+            review = review.replace("## 校验“管得太死的”", "## 校验“管得太死”（不过度限制）的通读")
+            review = review.replace("Cards: " + cards, "Cards: " + cards)
+            self.assertTrue(all(g["_sections_ok"](review, root=root, stage="1", candidate=info["sha"]).values()))
+
+
+    def test_empty_fake_raw_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-fake-1.raw.log").write_text("", encoding="utf-8")
+            (d / "step9-fake-1.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 0, "command": "fake", "raw": "step9-fake-1.raw.log"}), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("fake run 1: raw output missing", self._out(proc))
+            self.assertIn("fake runs: need 3", self._out(proc))
 
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
