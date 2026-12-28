@@ -62,10 +62,6 @@ def _is_test_file(path, card=None):
 
 
 def skip_pure_test(files, commits, card):
-    if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
-        cases = card.get("cases") or []
-        if all((c or {}).get("run") for c in cases):
-            return True
     if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
         return False
     return commits == 1 and bool(files) and all(_is_test_file(p, card) for p in files)
@@ -1417,6 +1413,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         return [f"可信历史里没有卡 {card_id}"]
     changed = _git(repo, "diff", "--name-only", "--no-renames", f"{merge_base}...{head_sha}").stdout.splitlines()
     commits = _git(repo, "rev-list", "--count", f"{merge_base}..{head_sha}").stdout.strip()
+    if skip_pure_test(changed, int(commits or 1), card):
+        pathlib.Path(outcomes_path).write_text(json.dumps({"skip": "pure test first round"}), encoding="utf-8")
+        print("skip: pure test first round")
+        return []
     check_rev = _git(repo, "rev-parse", "--verify", f"{check}^{{commit}}")
     if check_rev.returncode != 0:
         return [f"没有复核分支 {check}"]
@@ -1456,10 +1456,6 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             print("trial challenges ok")
             return []
         errors.extend(trial_errors)
-    if skip_pure_test(changed, int(commits or 1), card):
-        pathlib.Path(outcomes_path).write_text(json.dumps({"skip": "pure test first round"}), encoding="utf-8")
-        print("skip: pure test first round")
-        return []
     errors += verify_materials(card, challenges, manifest)
     contents = {}
     kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges
@@ -1495,7 +1491,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         cid = ch.get("id")
         if cid and cid not in expected:
             selected.append(cid)
-            expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
+            expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or ch.get("red_says") or "", "mode": "challenge"}
     outcomes = {"base": merge_base, "head": head_sha, "check": check_sha, "selected": selected, "results": []}
     with tempfile.TemporaryDirectory() as tmp:
         tree = str(pathlib.Path(tmp) / "tree")
@@ -1702,7 +1698,7 @@ def main(argv=None):
             cid = ch.get("id") if isinstance(ch, dict) else None
             if cid and cid not in expected:
                 selected.append(cid)
-                expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
+                expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or ch.get("red_says") or "", "mode": "challenge"}
         errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
         errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
     else:

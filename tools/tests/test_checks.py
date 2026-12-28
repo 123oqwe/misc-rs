@@ -4254,6 +4254,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         section = workflow.split("### 5.1", 1)[1].split("## 6", 1)[0]
         for token in ("bad", "red_says", "new_tests", "did", "RESULT challenge_"):
             self.assertIn(token, section)
+def old_deps_digest(plan_mod, root):
+    p = plan_mod["Plan"](pathlib.Path(root))
+    d = {k: sorted(v) for k, v in p.deps.items()}
+    return hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest(), d
+
+
 class P15PlanChecks(unittest.TestCase):
     def check_ok(self, root):
         r = run_plan(root, "check")
