@@ -41,14 +41,16 @@ impl AsyncRead for SharedOut {
                 continue;
             }
             let mut tmp = [0u8; 4096];
-            let mut rb = ReadBuf::new(&mut tmp);
-            let mut g = self.inner.lock().unwrap();
-            match Pin::new(&mut *g).poll_read(cx, &mut rb) {
+            let (res, n) = {
+                let mut g = self.inner.lock().unwrap();
+                let mut rb = ReadBuf::new(&mut tmp);
+                let res = Pin::new(&mut *g).poll_read(cx, &mut rb);
+                (res, rb.filled().len())
+            };
+            match res {
                 Poll::Ready(Ok(())) => {
-                    let n = rb.filled().len();
                     if n == 0 { return Poll::Ready(Ok(())); }
-                    self.buf.extend_from_slice(rb.filled());
-                    drop(g);
+                    self.buf.extend_from_slice(&tmp[..n]);
                 }
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Pending => return Poll::Pending,
