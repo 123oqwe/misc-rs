@@ -5001,6 +5001,12 @@ class CatalogBootstrapTests(unittest.TestCase):
             ok = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                  "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            fix = dst / "docs/tasks/p15-0-fix.json"
+            fix.write_text(json.dumps({"tasks": [{"id": "P15-Z99", "kind": "fix", "stage": "0"}]}))
+            rfix = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                   "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(rfix.returncode, 0, rfix.stdout + rfix.stderr)
+            fu = fix.unlink()
             card = sorted((dst / "docs/tasks").glob("p15-*.json"))[0]
             card.unlink()
             r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
