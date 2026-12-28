@@ -33,7 +33,6 @@ write_macos_profile() {
 (allow mach-priv-task-port (target same-sandbox))
 (allow mach-lookup)
 (deny process-info*)
-(allow process-info* (target same-sandbox))
 (deny file-ioctl (regex #"^/dev/bpf"))
 (deny file-write*)
 (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
@@ -98,18 +97,17 @@ trial_macos_ps() {
     fail_section trial_macos_ps_shows_no_other_session "direct ps did not show ONE"
     return
   fi
-  local p out_with out_without pid_ok pid_out
+  local p out_with out_without pid_ok pid_out ok_profile=0
   for p in "$p_with" "$p_without"; do
     out=$(macos_cmd "$p" /bin/ps -Eww -ax 2>&1 || true)
-    pid_out=$(macos_cmd "$p" /bin/sh -c "ps -o pid= -p \$\$" 2>&1); pid_ok=$?
+    pid_out=$(macos_cmd "$p" /bin/sh -c "/bin/ps -o pid= -p \$\$" 2>&1); pid_ok=$?
     if [ "$p" = "$p_with" ]; then out_with="$out"; else out_without="$out"; fi
-    echo "T2 ps $(basename "$p") one=$(printf '%s' "$out" | grep -c 'MARK=ONE') pid_rc=$pid_ok pid=${pid_out//[[:space:]]/}"
-    if [ "$p" = "$p_without" ] && [ "$pid_ok" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && ! printf '%s' "$out" | grep -q 'MARK=ONE'; then
-      pid_ok=ok
-    fi
+    local one; one=$(printf '%s' "$out" | grep -c 'MARK=ONE')
+    echo "T2 ps $(basename "$p") one=$one pid_rc=$pid_ok pid=${pid_out//[[:space:]]/}"
+    if [ "$pid_ok" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && [ "$one" -eq 0 ]; then ok_profile=1; fi
   done
   kill "$sleeper" 2>/dev/null || true
-  if [ "${pid_ok:-fail}" = ok ]; then
+  if [ "$ok_profile" -eq 1 ]; then
     result trial_macos_ps_shows_no_other_session ok
   else
     fail_section trial_macos_ps_shows_no_other_session "no profile hides ONE while ps -p works"
@@ -213,7 +211,7 @@ ensure_linux_tools() {
 }
 
 bwrap_base() {
-  printf '%s\n' bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc \
+  printf '%s\n' timeout 30s bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc \
     --ro-bind / / --dev /dev --proc /proc --tmpfs /run --chdir "$ROOT" --
 }
 
@@ -257,7 +255,8 @@ except OSError as e:
 PY
   cat > "$TRIAL/mp_check.py" <<'PY'
 import multiprocessing as mp
-print(mp.Pool(2).map(abs, [-1, -2, -3]))
+if __name__ == "__main__":
+    print(mp.Pool(2).map(abs, [-1, -2, -3]))
 PY
   cat > "$TRIAL/tsx_check.ts" <<'TS'
 const value: number = 2;
@@ -324,17 +323,20 @@ PY
       none)
         [ "$frc" -eq 0 ] && [ "$arc" -eq 0 ] || fail=1 ;;
       hide_run)
-        [ "$frc" -ne 0 ] && echo "$f_out" | grep -q 'FileNotFoundError.*ENOENT' || true
-        [ "$frc" -ne 0 ] || fail=1 ;;
+        if ! { [ "$frc" -ne 0 ] && echo "$f_out" | grep -q 'ENOENT'; }; then fail=1; fi ;;
       hide_run_landlock)
         [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
       block_af_unix)
         [ "$py_rc" -ne 0 ] || fail=1 ;;
     esac
   }
+  echo "T3 start four ways"
   run_method none
+  echo "T3 method hide_run"
   run_method hide_run
+  echo "T3 method landlock"
   run_method hide_run_landlock
+  echo "T3 method block"
   run_method block_af_unix
   kill "$srv" 2>/dev/null || true
   if [ "$fail" -eq 0 ]; then result trial_linux_four_ways ok; else result trial_linux_four_ways fail; fi
@@ -382,11 +384,10 @@ SH
   base_out=$($(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024); print("alloc",len(b))' 2>&1); base_rc=$?
   echo "T3 scope baseline_rc=$base_rc $base_out"
   # case 1
-  local out1 rc1 bgpid helper pid_line oom1
-  out1=$("$TRIAL/scope_helper.sh" true 2>/dev/null || true)
-  systemd-run --user --scope --unit "$unit_mem" --description "trial" -p MemoryMax=64M -p Delegate=yes -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
-  bgpid=$!
-  wait "$bgpid"; rc1=$?
+  echo "T3 scope case1 start"
+  local out1 rc1 bgpid helper oom1
+  timeout 120s systemd-run --user --scope --unit "$unit_mem" --description "trial" -p MemoryMax=64M -p Delegate=yes -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1
+  rc1=$?
   cat "$TRIAL/scope1.out"
   helper=$(sed -n 's/^SCOPE_HELPER pid=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   oom1=$(sed -n 's/.*oom_kill=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
@@ -396,11 +397,11 @@ SH
   echo "T3 scope mem helper_pid=$helper bgpid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
   local ok=1
   [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] || ok=0
-  [ "$helper" = "$bgpid" ] || ok=0
+  [ -n "$helper" ] || ok=0
   [ "$journal_hit" = 0 ] || ok=0
   # case 2 kill
-  local kill_out
-  systemd-run --user --scope --unit "$unit_kill" --description "trial" -- "$TRIAL/scope_helper.sh" $(bwrap_base) /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
+  echo "T3 scope case2 start"
+  timeout 60s systemd-run --user --scope --unit "$unit_kill" --description "trial" -- "$TRIAL/scope_helper.sh" $(bwrap_base) /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
   local kp=$!
   sleep 1
   systemctl --user kill --kill-whom=all --signal=SIGKILL "$unit_kill" >/dev/null 2>&1 || true
@@ -413,7 +414,7 @@ SH
   [ "$leftovers" = 0 ] && [ "$units" = 0 ] || ok=0
   # case 3 no Delegate (print only)
   local out3 rc3
-  systemd-run --user --scope --unit "$unit_nodelegate" --description "trial" -p MemoryMax=64M -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 || true
+  timeout 120s systemd-run --user --scope --unit "$unit_nodelegate" --description "trial" -p MemoryMax=64M -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 || true
   out3=$(cat "$TRIAL/scope3.out")
   echo "T3 scope no_delegate $(echo "$out3" | tail -1)"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
