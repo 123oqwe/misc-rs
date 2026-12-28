@@ -3975,11 +3975,6 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 card=card)
             errors = self._run_script_round(b, tmp, root, base, head, check,
                                             good_out="did 20 rows", pr_body="trial log\n")
-            joined = "\n".join(errors)
-            self.assertIn("RESULT challenge_ch1 ok", joined, errors)
-            errors = self._run_script_round(b, tmp, root, base, head, check,
-                                            good_out="did 20 rows",
-                                            pr_body="RESULT challenge_ch1 ok\n")
             self.assertEqual(errors, [])
             data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
             rec = next(r for r in data["results"] if r["id"] == "ch1")

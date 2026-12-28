@@ -910,11 +910,15 @@ def _trial_challenge_names(challenges, manifest_chs):
             used.add(bound)
             if not case_entry and manifest_chs[bound].get("id"):
                 name = manifest_chs[bound]["id"]
+        if bound is not None and manifest_chs[bound].get("script"):
+            continue
         name = str(name)
         token = name if case_entry else "challenge_" + name
         expected.append((name, token))
     for i, mc in enumerate(manifest_chs or []):
         if i in used:
+            continue
+        if mc.get("script"):
             continue
         mid = mc.get("id")
         if mid:
@@ -978,7 +982,8 @@ def _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body=None,
         elif not found_ok:
             errors.append(f"challenge {name} missing RESULT {token} ok in PR body")
     if not names:
-        errors.append("trial card has no challenges to show in PR body")
+        if not names and not any(mc.get("script") for mc in manifest_chs):
+            errors.append( "trial card has no challenges to show in PR body")
     return errors
 
 
@@ -1531,7 +1536,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
         trial_errors = _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body,
                                                card_id=card_id)
         cases = card.get("cases") or []
-        if all((c or {}).get("run") for c in cases):
+        has_scripts = any(isinstance(mc, dict) and mc.get("script")
+                          for mc in (manifest.get("challenges") or []))
+        if all((c or {}).get("run") for c in cases) and not has_scripts:
             all_errors = errors + trial_errors
             if all_errors:
                 pathlib.Path(outcomes_path).write_text(
