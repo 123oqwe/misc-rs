@@ -59,9 +59,9 @@ def single_ok(card, changes):
         w = c.get("where") if isinstance(c, dict) else None
         if isinstance(w, str) and w.startswith("test:"):
             raw_tests.add(w[5:].split("::")[0])
-    return kind in ("tests", "docs") or gate_only or (
-        kind == "outer" and all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
-                                for files in changes for p in files))
+    return kind == "outer" and all(
+        test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
+        for files in changes for p in files)
 
 
 def check_proof(card, proof):
