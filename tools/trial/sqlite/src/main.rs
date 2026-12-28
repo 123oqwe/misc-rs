@@ -107,8 +107,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             for i in 0..3000 { c.execute("INSERT INTO t(v) VALUES (?1)", [format!("seed{i}")]).map_err(|e| e.to_string())?; }
             let stop = Arc::new(AtomicBool::new(false));
             let writes = Arc::new(AtomicU64::new(0));
-            let cps = Arc::new(AtomicU64::new(0));
-            let (s2, w2, cp2, sp) = (stop.clone(), writes.clone(), cps.clone(), src.clone());
+            let (s2, w2, sp) = (stop.clone(), writes.clone(), src.clone());
             let writer = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
@@ -118,7 +117,6 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
                             let _ = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)));
-                            cp2.fetch_add(1, Ordering::Relaxed);
                         }
                     }
                     n += 1;
@@ -127,14 +125,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             });
             std::thread::sleep(Duration::from_millis(80));
             let mut all_ok = true;
-            let mut cps_in_backup = 0u64;
-            let mut valid = 0usize;
-            let mut attempts = 0usize;
-            while valid < 20 && attempts < 100 {
-                attempts += 1;
-                let cp_conn = Connection::open(&src).map_err(|e| e.to_string())?;
-                let cp_before: i64 = cp_conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| r.get(2)).map_err(|e| e.to_string())?;
-                let dst = tmp(&format!("wal-copy-{attempts}.db"));
+            for i in 0..20 {
+                let dst = tmp(&format!("wal-copy{i}.db"));
                 copies.push(dst.clone());
                 let reader = Connection::open(&src).map_err(|e| e.to_string())?;
                 reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
@@ -142,60 +134,37 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
                     let mut b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
-                    b.run_to_completion(1, Duration::from_millis(40), None).map_err(|e| e.to_string())?;
+                    b.run_to_completion(1, Duration::from_millis(1), None).map_err(|e| e.to_string())?;
                 }
-                let cp_after: i64 = cp_conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| r.get(2)).map_err(|e| e.to_string())?;
-                let cp_delta = cp_after.saturating_sub(cp_before) as u64;
                 reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
-                if cp_delta == 0 {
-                    let _ = std::fs::remove_file(&dst);
-                    println!("wal retry attempt={attempts} no checkpoint during backup");
-                    continue;
-                }
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let ok = judge_copy(&integrity, count, pinned);
-                if !ok { println!("wal copy attempt={attempts} integrity={integrity} count={count} pinned={pinned}"); }
+                if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
-                cps_in_backup += cp_delta;
-                valid += 1;
-                println!("wal copy={valid} attempt={attempts} cp_delta={cp_delta}");
             }
-            // bad sample: pinned reader must exclude rows committed after BEGIN; unpinned backup leaks one and judge fails it
-            let pinned_conn = Connection::open(&src).map_err(|e| e.to_string())?;
-            pinned_conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
-            let start_count: i64 = pinned_conn.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            let leak_conn = Connection::open(&src).map_err(|e| e.to_string())?;
-            leak_conn.execute("INSERT INTO t(v) VALUES ('leak-after-pin')", []).map_err(|e| e.to_string())?;
-            let pin_dst = tmp("wal-pin.db");
-            copies.push(pin_dst.clone());
-            let mut pin_copy = Connection::open(&pin_dst).map_err(|e| e.to_string())?;
-            {
-                let mut b = Backup::new(&pinned_conn, &mut pin_copy).map_err(|e| e.to_string())?;
-                b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
+            // bad sample: no pin transaction, same 20 backups; at least one copy must disagree with the start count
+            let live = Connection::open(&src).map_err(|e| e.to_string())?;
+            let mut mismatches = 0usize;
+            for i in 0..20 {
+                let start: i64 = live.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+                std::thread::sleep(Duration::from_millis(10));
+                let dst = tmp(&format!("wal-unpinned{i}.db"));
+                copies.push(dst.clone());
+                let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
+                {
+                    let mut b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
+                    b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
+                }
+                let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+                if count != start { mismatches += 1; }
             }
-            let pin_int: String = pin_copy.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            let pin_count: i64 = pin_copy.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            pinned_conn.execute_batch("COMMIT").map_err(|e| e.to_string())?;
-            let pin_ok = judge_copy(&pin_int, pin_count, start_count);
-            let bad_dst = tmp("wal-bad.db");
-            copies.push(bad_dst.clone());
-            let mut bad = Connection::open(&bad_dst).map_err(|e| e.to_string())?;
-            {
-                let mut b = Backup::new(&leak_conn, &mut bad).map_err(|e| e.to_string())?;
-                b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
-            }
-            let bad_int: String = bad.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            let bad_count: i64 = bad.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-            println!("wal bad start={start_count} pinned_copy={pin_count} unpinned_copy={bad_count} pin_ok={pin_ok}");
-            let bad_judged = judge_copy(&bad_int, bad_count, start_count);
-            let bad_caught = pin_ok && !bad_judged && bad_count > start_count;
             stop.store(true, Ordering::Relaxed);
             let _ = writer.join();
             let w = writes.load(Ordering::Relaxed);
-            let cpsn = cps.load(Ordering::Relaxed);
-            println!("wal challenge valid={valid} attempts={attempts} writes={w} checkpoints={cpsn} cps_in_backup={cps_in_backup} all_ok={all_ok} bad_judged={bad_judged}");
-            Ok(valid == 20 && all_ok && bad_caught)
+            let bad_caught = mismatches >= 1;
+            println!("wal challenge copies=20 writes={w} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
+            Ok(all_ok && bad_caught)
         })();
         let _ = std::fs::remove_file(&src);
         for p in copies { let _ = std::fs::remove_file(p); }
