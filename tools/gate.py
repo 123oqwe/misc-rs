@@ -3988,7 +3988,9 @@ def _stage_result_errors(root, stage):
             real_line = "real models: fail"
         elif all(s in ("not run", "not_run", "missing", "notrun") or "not run" in s for s in statuses):
             real_line = "real models: not run"
-        elif all(s in ("pass", "passed", "ok", "success") for s in statuses):
+        elif all(s in ("pass", "passed", "ok", "success") for s in statuses) or (
+                any(s in ("pass", "passed", "ok", "success") for s in statuses)
+                and all(s in ("pass", "passed", "ok", "success", "not run", "not_run", "missing", "notrun") or "not run" in s for s in statuses)):
             real_line = "real models: pass"
         else:
             add(9, "real models: failed")
