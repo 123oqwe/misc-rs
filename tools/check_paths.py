@@ -110,10 +110,11 @@ def _module_paths(lines):
         for c in line:
             if c == "{":
                 h = re.sub(r"\s+", " ", head).strip()
+                attrs = " ".join(re.findall(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", h))
+                rest = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", "", h).strip()
                 for _ in range(3):
-                    h = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", "", h).strip()
-                    h = re.sub(r"^(?:pub(?:\s*\([^)]*\))?|unsafe|const|extern)\s+", "", h).strip()
-                path.append(h); head = ""
+                    rest = re.sub(r"^(?:pub(?:\s*\([^)]*\))?|unsafe|const|extern)\s+", "", rest).strip()
+                path.append((attrs + " " + rest).strip()); head = ""
             elif c == "}":
                 path = path[:-1]; head = ""
             elif c == ";":
@@ -187,41 +188,123 @@ def _cfg_eval(expr, osname):
     except Exception:
         return None
 
+def _attr_bodies(text):
+    out = []; i = 0
+    while i < len(text):
+        m = re.match(r"#!?\[", text[i:])
+        if not m:
+            i += 1; continue
+        start = i + m.end() - 1
+        depth = 0; j = start
+        while j < len(text):
+            c = text[j]
+            if c == '"':
+                j += 1
+                while j < len(text) and text[j] != '"':
+                    j += 2 if text[j] == "\\" else 1
+            elif c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        body = text[start + 1:j].strip()
+        out.append(body)
+        i = j + 1
+    return out
+
+def _split_top(expr):
+    parts, depth, start, j = [], 0, 0, 0
+    while j < len(expr):
+        c = expr[j]
+        if c == '"':
+            j += 1
+            while j < len(expr) and expr[j] != '"':
+                j += 2 if expr[j] == "\\" else 1
+        elif c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append(expr[start:j].strip()); start = j + 1
+        j += 1
+    parts.append(expr[start:].strip())
+    return parts
+
+def _attr_cond(body, osname):
+    m = re.fullmatch(r"cfg\((.*)\)", body, re.S)
+    if m:
+        return _cfg_eval(m.group(1), osname)
+    m = re.fullmatch(r"cfg_attr\((.*)\)", body, re.S)
+    if m:
+        parts = _split_top(m.group(1))
+        if len(parts) >= 2:
+            cond = _cfg_eval(parts[0], osname)
+            if cond is False:
+                return True
+            for p in parts[1:]:
+                if p.startswith("cfg(") and p.endswith(")"):
+                    v = _cfg_eval(p[4:-1], osname)
+                    if cond is True:
+                        return v
+                    if v is False:
+                        return None
+            return True if cond is True else None
+    return True
+
 def _never_built(lines):
+    lines = _no_block_comments("\n".join(lines)).splitlines()
     spans = sorted({(st, t, en) for st, t, en in _attr_spans(lines).values()})
-    exprs = []
-    for st, t, en in spans:
-        m = re.match(r"#(!?)\[cfg\((.*)\)\]", t.strip(), re.S)
-        if m:
-            exprs.append((bool(m.group(1)), m.group(2), st, en))
-        m2 = re.match(r"#(!?)\[cfg_attr\([^,]+,\s*cfg\((.*)\)\)\]", t.strip(), re.S)
-        if m2:
-            exprs.append((bool(m2.group(1)), m2.group(2), st, en))
-    crate = [e for bang, e, _, _ in exprs if bang]
-    dead = lambda es: all(any(_cfg_eval(x, o) is False for x in es) for o in ("linux", "macos", "windows"))
-    if crate and dead(crate):
-        return True
-    # item attributes only matter on #[test] functions or modules containing tests
-    by_start = {st: (t, en) for st, t, en in spans}
     groups = []
     for st, t, en in spans:
-        if groups and st <= groups[-1][-1] + 1:
-            groups[-1].append(en)
-        else:
-            groups.append([st, en])
-    for g in groups:
-        attrs = " ".join(t for st, t, en in spans if g[0] <= st <= g[-1])
-        k = g[-1] + 1
-        while k < len(lines) and (not lines[k].strip() or k in by_start):
+        bodies = _attr_bodies(t)
+        if groups:
+            gap = range(groups[-1][1] + 1, st)
+            if all(not lines[x].strip() or lines[x].strip().startswith(("//", "/*")) for x in gap):
+                groups[-1][1] = en; groups[-1][2].extend(bodies); continue
+        groups.append([st, en, list(bodies)])
+    crate = []
+    for st, t, en in spans:
+        if t.lstrip().startswith("#!["):
+            crate.extend(_attr_bodies(t))
+    def dead(bodies):
+        conds = [(b, b) for b in bodies]
+        for o in ("linux", "macos", "windows"):
+            if all(_attr_cond(b, o) is not False for b in bodies):
+                return False
+        return True
+    if crate and dead(crate):
+        return True
+    def module_end(start):
+        depth = 0; seen = False
+        for j in range(start, len(lines)):
+            c = _clean(lines[j])
+            depth += c.count("{") - c.count("}")
+            seen = seen or "{" in c
+            if seen and depth <= 0:
+                return j
+        return len(lines) - 1
+    test_groups = []
+    for st, en, bodies in groups:
+        if any(b.startswith("#![") for b in bodies):
+            continue
+        k = en + 1
+        while k < len(lines) and (not lines[k].strip() or lines[k].strip().startswith("//")):
             k += 1
         if k >= len(lines):
             continue
-        item = lines[k]
-        is_test = bool(re.search(r"#\[(?:[\w:]+::)?test\b", attrs))
-        if not is_test and not (item.strip().startswith(("mod ", "pub mod ")) and any("#[test]" in l or "#[tokio::test" in l for l in lines[k:k+400])):
+        is_test = any(re.match(r"(?:[\w:]+::)?test\b", b) for b in bodies)
+        if not is_test:
             continue
-        es = [e for bang, e, st, en in exprs if g[0] <= st <= g[-1] and not bang]
-        if es and dead(es):
+        test_groups.append((k, bodies))
+    for k, bodies in test_groups:
+        scope = []
+        for st, t, en in spans:
+            if en < k and any(re.match(r"(?:[\w:]+\s+)?mod\s+", x) for x in [lines[en + 1].strip()] if en + 1 < len(lines)):
+                if module_end(en + 1) >= k:
+                    scope.extend(_attr_bodies(t))
+        if dead(crate + scope + bodies):
             return True
     return False
 
@@ -258,16 +341,30 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                     pm.add(a.asname or a.name)
                 if a.name == "unittest":
                     um.add(a.asname or a.name)
+    marks = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and ast.unparse(n.func) in pt:
             off.add(n.lineno - 1)
-        elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
-            off.update((getattr(a, "lineno", None) or n.lineno) - 1 for a in n.names if a.name.lower().startswith(("skip", "importorskip")))
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        elif isinstance(n, ast.ImportFrom):
+            if n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
+                off.update((getattr(a, "lineno", None) or n.lineno) - 1 for a in n.names if a.name.lower().startswith(("skip", "importorskip")))
+            if n.module == "pytest" and any(a.name == "mark" for a in n.names):
+                marks.update(a.asname or a.name for a in n.names if a.name == "mark")
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             for d in n.decorator_list:
                 ds = ast.unparse(d)
-                if any(ds.startswith(f"{m}.mark.skip") or ds.startswith(f"{m}.skip") for m in pm) or any(ds.startswith(f"{u}.skip") for u in um):
+                if (any(ds.startswith(f"{m}.mark.skip") or ds.startswith(f"{m}.skip") for m in pm)
+                        or any(ds.startswith(f"{u}.skip") for u in um)
+                        or any(ds.startswith(f"{m}.skip") for m in marks)):
                     off.add(d.lineno - 1)
+        elif isinstance(n, ast.Assign):
+            for tgt in n.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "pytestmark" and "skip" in ast.unparse(n.value):
+                    off.add(n.lineno - 1)
+        elif isinstance(n, ast.Raise) and n.exc is not None:
+            rs = ast.unparse(n.exc)
+            if any(rs.startswith(f"{u}.SkipTest") for u in um):
+                off.add(n.lineno - 1)
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
@@ -459,7 +556,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 s = l.strip()
                 if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?\b", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -488,7 +585,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif n in off or re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
