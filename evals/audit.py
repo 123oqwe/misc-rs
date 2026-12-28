@@ -62,17 +62,26 @@ def _load_bundle(path):
             else:
                 grants.extend(data)
         return events, requests, grants, allow_same
-    text = path.read_text(encoding="utf-8")
-    lines = text.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    for index, line in enumerate(lines):
+    raw = path.read_bytes()
+    raw_lines = raw.split(b"\n")
+    if raw_lines and raw_lines[-1] == b"":
+        raw_lines.pop()
+    product_log = path.suffix == ".jsonl"
+    for index, raw_line in enumerate(raw_lines):
+        is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
+        try:
+            line = raw_line.decode("utf-8")
+        except UnicodeDecodeError:
+            if product_log and is_last:
+                print("skip incomplete last line in %s" % path, file=sys.stderr)
+                continue
+            raise
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            if index == len(lines) - 1 and not text.endswith("\n"):
+            if product_log and is_last:
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -316,7 +325,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
 
     def is_non_network(entry):
         name = entry.get("name") or ""
-        return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or name.startswith("todo_") or name.startswith("todo")
+        return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or name.startswith("todo_")
 
     def name_matches(entry, req):
         if req.get("method") != "CALL":
@@ -370,7 +379,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
         candidates.sort(key=lambda item: (item[0], item[1]))
         req["_call"] = candidates[0][2] if candidates else None
         req["_score"] = candidates[0][0] if candidates else None
-        contenders = [c for c in candidates if c[0] <= 2]
+        contenders = [c for c in candidates if c[0] <= 2 or is_shell(c[2])]
         if candidates and candidates[0][0] == 2 and len(contenders) > 1 and any(is_shell(c[2]) for c in contenders):
             req["_ambiguous"] = [c[2] for c in contenders]
             req["_call"] = None
@@ -593,11 +602,14 @@ def render(counts, details, has_db=False, as_json=False):
         lines.append("needs_review: %d" % len(needs_review))
         for item in needs_review:
             call = item.get("call") or {}
-            lines.append("  request=%s call=%s approved_args=%s" % (
+            line = "  request=%s call=%s approved_args=%s" % (
                 json.dumps(item.get("request"), ensure_ascii=False, sort_keys=True),
                 json.dumps(call, ensure_ascii=False, sort_keys=True),
                 json.dumps(item.get("approved_args"), ensure_ascii=False, sort_keys=True),
-            ))
+            )
+            if item.get("candidates"):
+                line += " candidates=%s" % json.dumps(item["candidates"], ensure_ascii=False, sort_keys=True)
+            lines.append(line)
         lines.append("有 %d 条要人看" % len(needs_review))
     return "\n".join(lines) + "\n", payload["ok"]
 

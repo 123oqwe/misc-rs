@@ -1140,11 +1140,11 @@ macro_rules! via {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(fake) = $name::slot()
+            let fake = $name::slot()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .clone()
-            {
+                .clone();
+            if let ::std::option::Option::Some(fake) = fake {
                 let value = fake($($arg),*);
                 $crate::seam::log_fake($name::LOG_NAME);
                 return value;
@@ -1160,11 +1160,11 @@ macro_rules! via_async {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(fake) = $name::slot()
+            let fake = $name::slot()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .clone()
-            {
+                .clone();
+            if let ::std::option::Option::Some(fake) = fake {
                 let value = fake($($arg),*).await;
                 $crate::seam::log_fake($name::LOG_NAME);
                 return value;
