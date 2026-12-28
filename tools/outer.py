@@ -191,9 +191,23 @@ def classify_result(res, name, commit=None, expected_commit=None):
             return {"state": "red", "reason": "assertion failed"}
         if assertion is False:
             return {"state": "blocked", "reason": "compile failure or no assertion failure"}
-        if re.search(r"error\[E\d+\]|could not compile|panicked at|assertion", output):
-            if re.search(r"assertion|panicked at", output):
-                return {"state": "red", "reason": "assertion failed"}
+        if re.search(r"(?m)^error\[E\d+\]|error: could not compile", output) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", output):
+            return {"state": "blocked", "reason": "compile failure"}
+        if re.search(r"(?m)^ERROR:", output):
+            return {"state": "blocked", "reason": "ERROR is not an assertion"}
+        ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", output))
+        if ms:
+            msg = ""
+            after = output[ms[-1].end():].splitlines()
+            if after:
+                msg = (after[0] or "").strip() or next((l.strip() for l in after[1:] if l.strip()), "")
+            for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
+                         "called `Result::unwrap()`", "called `Option::unwrap()`", "called `Result::expect()`", "called `Option::expect()`"):
+                if msg.startswith(pref):
+                    return {"state": "blocked", "reason": f"panic is not an assertion: {pref.strip()}"}
+            return {"state": "red", "reason": "assertion failed"}
+        if re.search(r"assertion|AssertionError", output):
+            return {"state": "red", "reason": "assertion failed"}
         return {"state": "blocked", "reason": "no assertion failure recorded"}
     if status == "passed":
         if SKIP_LINE_RE.search(output):
@@ -1093,6 +1107,22 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
     eval_out = eval_lines(root, merged)
     for line in eval_out:
         infos.append(line)
+    base_by = {}
+    for rel in ("docs/tasks/blocks.json", "docs/proposals/p15/blocks.json"):
+        for ref in ("origin/main", "main"):
+            txt = _git_lines(root, ["show", f"{ref}:{rel}"])
+            if txt:
+                try:
+                    bd = json.loads(txt)
+                except ValueError:
+                    continue
+                for oe in bd.get("outer") or []:
+                    if isinstance(oe, dict) and isinstance(oe.get("name"), str):
+                        base_by[oe["name"]] = list(oe.get("by") or [])
+                break
+        if base_by:
+            break
+    added_by_seen = set()
 
     for e in entries:
         name = e.get("name")
@@ -1101,6 +1131,20 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
         lane = entry_lane(e)
         by = [b for b in (e.get("by") or []) if isinstance(b, str)]
         missing = [b for b in by if b not in merged]
+        if name in base_by and name not in added_by_seen:
+            added_by_seen.add(name)
+            extra = [b for b in by if b not in base_by[name]]
+            if extra:
+                lane_chk = entry_lane(e)
+                if lane_chk != "ci" or system not in entry_systems(e, cards):
+                    errors.append(f'"{name}": change its by in a plan PR')
+                else:
+                    chk = tests.get(name)
+                    out_chk = (chk or {}).get("output") or ""
+                    ok_added = (chk or {}).get("status") == "failed" and all(
+                        f"not built yet: {z}" in out_chk for z in extra)
+                    if not ok_added:
+                        errors.append(f'"{name}": {", ".join(extra)} was added to by, but this run did not stop at its stub')
         pid = piece_id(e)
         status["total"][pid] = status["total"].get(pid, 0) + 1
         if lane == "eval":

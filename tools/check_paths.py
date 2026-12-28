@@ -586,99 +586,29 @@ def _outer_registry_errors(root, mb, head, tid, card):
             errors.append('the registry change may only add a card to "by"')
     if not added and not errors:
         errors.append('the registry change may only add a card to "by"')
-    text = ""
-    crates = root / "crates"
-    if crates.is_dir():
-        for f in crates.rglob("*.rs"):
+    try:
+        head_cards = cards_at(root, head)
+    except Exception:
+        head_cards = {}
+    for f in [root / "docs/proposals/p15/batch0-cards.json"]:
+        if f.is_file():
             try:
-                text += f.read_text(encoding="utf-8", errors="replace") + "\n"
-            except OSError:
+                for t in json.loads(f.read_text(encoding="utf-8")).get("tasks") or []:
+                    if isinstance(t, dict) and isinstance(t.get("id"), str):
+                        head_cards.setdefault(t["id"], t)
+            except (OSError, ValueError):
                 pass
-    func_bodies = {}
-    all_stub_text = {}
-    scan_roots = []
-    for base in (root / "crates", root / "tests"):
-        if base.is_dir():
-            scan_roots.append(base)
-    for base in scan_roots:
-        for f in base.rglob("*.rs"):
-            try:
-                src = f.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for m in re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*\(", src):
-                i = src.find("{", m.end())
-                if i < 0:
-                    continue
-                depth = 0
-                for j in range(i, len(src)):
-                    if src[j] == "{":
-                        depth += 1
-                    elif src[j] == "}":
-                        depth -= 1
-                        if depth == 0:
-                            func_bodies.setdefault(m.group(1), []).append(src[i:j + 1])
-                            break
-            for cid in set(added):
-                if f'stub!("{cid}"' in src or f"stub!('{cid}'" in src:
-                    all_stub_text[cid] = True
-    uniq_bodies = {fn: bs[0] for fn, bs in func_bodies.items() if len(bs) == 1}
-
-    def reaches_stub(seed_body, cid):
-        seen = set()
-        stack = [seed_body]
-        while stack:
-            body = stack.pop()
-            if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
-                return True
-            for m in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
-                fn = m.group(1)
-                if fn in seen or fn in ("fn", "if", "while", "for", "match"):
-                    continue
-                seen.add(fn)
-                if fn in uniq_bodies:
-                    stack.append(uniq_bodies[fn])
-        return False
-
-    def test_body(cid, check_name):
-        if not check_name:
-            return False, None
-        for base in scan_roots:
-            for f in base.rglob("*.rs"):
-                try:
-                    src = f.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                for m in re.finditer(rf"\bfn\s+{re.escape(check_name)}\s*\(", src):
-                    i = src.find("{", m.end())
-                    if i < 0:
-                        continue
-                    depth = 0
-                    for j in range(i, len(src)):
-                        if src[j] == "{":
-                            depth += 1
-                        elif src[j] == "}":
-                            depth -= 1
-                            if depth == 0:
-                                return reaches_stub(src[i:j + 1], cid), src[i:j + 1]
-        return False, None
-
+    base_log = gout(root, "log", "--first-parent", "--format=%s", mb)
+    merged_on_main = set()
+    for line in base_log.splitlines():
+        mm = re.match(r"^\[([^\]]+)\]", line)
+        if mm:
+            merged_on_main.add(mm.group(1))
     for cid in sorted(set(added)):
-        names = [n for n, xs in added_by_name.items() if cid in xs]
-        ok_stub = False
-        saw_body = False
-        for n in names:
-            direct, body = test_body(cid, n)
-            if body is None:
-                continue
-            saw_body = True
-            if direct:
-                ok_stub = True
-                break
-        if not saw_body and all_stub_text.get(cid):
-            ok_stub = True
-        if not ok_stub:
-            errors.append(f"no stub {cid} in this run")
+        if cid not in head_cards:
+            errors.append(f"unknown card added to by: {cid}")
+        elif cid in merged_on_main:
+            errors.append(f"card added to by is already merged: {cid}")
     return errors, not errors
 
 

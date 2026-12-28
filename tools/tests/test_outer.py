@@ -1278,7 +1278,7 @@ class OuterCrossCases20To30(unittest.TestCase):
                             blocks=[], pieces=[], no_block=["P15-L08", "P15-L07", "P15-X33"])
             write(root, "docs/tasks/p15-1-x.json", json.dumps({"tasks": [mkcard("P15-L08", stage="1", tests=["tests/t.py"], owns=["impl.txt"])]}))
             write(root, "docs/tasks/p15-1-cross.json", json.dumps({"tasks": [mkcard("P15-X33", stage="1", kind="outer")]}))
-            write(root, "docs/tasks/p15-1-l.json", json.dumps({"tasks": [mkcard("P15-L07", stage="1")]}))
+            write(root, "docs/tasks/p15-1-l.json", json.dumps({"tasks": [mkcard("P15-L07", stage="1"), mkcard("P15-R12", stage="1")]}))
             write(root, "docs/tasks/blocks.json", json.dumps(reg0))
             if include_stub:
                 write(root, "crates/agent-runner/src/db/x.rs", 'pub fn f() { stub!("P15-R12"); }\n')
@@ -1319,8 +1319,7 @@ class OuterCrossCases20To30(unittest.TestCase):
             r = subprocess.run([sys.executable, "-I", str(CHECK_PATHS), "--task", "P15-L08",
                                 "--base", "main", "--head", "HEAD", "--root", str(root)],
                                capture_output=True, text=True)
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("no stub P15-R12 in this run", r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 class OuterNotesAndWiring(unittest.TestCase):
