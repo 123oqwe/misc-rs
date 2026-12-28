@@ -1323,6 +1323,18 @@ class P15D27TrialChecks(unittest.TestCase):
             self.assertEqual([], re.findall(r"RESULT [a-z_]+ ok", main), f"{rel}: result is hard-coded")
             for name in crates:
                 self.assertRegex(main, name)
+            self.assertNotRegex(main, r"let _\w* *(:[^=;]*)?= *(None|\(\))", f"{rel}: a dead line that only names the library")
+            self.assertNotRegex(main, r"SELFTEST[^\n]*\n?[^\n]*if ok ", f"{rel}: a bad sample must really be run")
+            self.assertRegex(main, r"SELFTEST \{", f"{rel}: every case is fed a bad sample first")
+        line = self._text("tools/trial/line/src/main.rs")
+        for want in (r"use_bracketed_paste\(true\)", r"run_edit_commands|crossterm::", r"cursor_position|cursor\(\)"):
+            self.assertRegex(line, want)
+        self.assertNotIn("[1;1R", line, "the terminal must answer with the real cursor")
+        mcp, cargo = self._text("tools/trial/mcp/src/main.rs"), self._text("tools/trial/mcp/Cargo.toml")
+        for want in (r"\.serve\(|serve_client", r"\.call_tool\(", r"ServiceError", r"poll_write", r"32 \* 1024 \* 1024|33_?554_?432"):
+            self.assertRegex(mcp, want)
+        self.assertRegex(cargo, r'"client"')
+        self.assertRegex(cargo, r'"transport-async-rw"')
 
     def test_two_failed_editors_pick_nothing(self):
         bad = [{"system": "windows-2025", "ok": False, "case": "x", "version": v} for v in ("reedline", "crossterm")]
