@@ -2345,6 +2345,109 @@ def git_repo(root, *args):
     return r
 
 
+    def test_python_submitted_test_cannot_be_faked(self):
+        base = ("import unittest\n\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_a(self):\n"
+                "        run = lambda: 0\n"
+                "        self.assertEqual(run(), 1)\n")
+        mutations = {
+            "changed": base.replace("run(), 1", "run(), 2"),
+            "return": base.replace("        self.assertEqual", "        return\n        self.assertEqual"),
+            "lambda": base.replace("run = lambda: 0", "run = lambda: 1"),
+            "new_test": base + "\n    def test_b(self):\n        self.assertTrue(True)\n",
+        }
+        names = {"changed": "test_a", "return": "test_a", "lambda": "test_a", "new_test": "test_b"}
+        for label, altered in mutations.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                                 owns=["tools/fake.py"], cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {}, [card])
+                write(tmp, "tools/tests/test_inject.py", base)
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_inject.py", altered)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, label + "\n" + out)
+                self.assertIn("test_inject.py", out, label)
+                self.assertIn(names[label], out, label)
+
+    def test_python_existing_test_frozen_setup_and_top(self):
+        old = ("import unittest\n"
+               "FAKE = 0\n\n"
+               "class Existing(unittest.TestCase):\n"
+               "    def setUp(self):\n"
+               "        self.x = 1\n\n"
+               "    def test_old(self):\n"
+               "        self.assertEqual(self.x, 1)\n")
+        first = old.replace("    def test_old(self):\n        self.assertEqual(self.x, 1)\n",
+                            "    def test_old(self):\n        self.assertEqual(self.x, 1)\n\n"
+                            "    def test_new(self):\n        self.assertEqual(1, 1)\n")
+        variants = {
+            "setUp": first.replace("self.x = 1", "self.x = 2"),
+            "top": first.replace("FAKE = 0", "FAKE = 1"),
+        }
+        for label, altered in variants.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["tools/tests/test_old.py"],
+                                 edits=["tools/tests/test_old.py"], owns=["tools/fake.py"],
+                                 cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {"tools/tests/test_old.py": old}, [card])
+                write(tmp, "tools/tests/test_old.py", first)
+                self.commit(tmp)
+                write(tmp, "tools/tests/test_old.py", altered)
+                write(tmp, "tools/fake.py", "impl\n")
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_tdd.py", card["id"])
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, label + "\n" + out)
+                self.assertIn("test_old.py", out, label)
+                self.assertIn("setUp" if label == "setUp" else "top", out, label)
+
+    def test_python_test_guard_normal_and_shell_insert(self):
+        base = ("import unittest\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self):\n        self.assertTrue(True)\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_inject.py", base)
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_inject.py"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_inject.py", base)
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_inject.py", base + "\n    def test_b(self):\n        self.assertTrue(True)\n")
+            self.commit(tmp)
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sh_old = "echo old\n"
+        sh_first = sh_old + "echo check1\necho check2\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["tools/tests/test_run.sh"],
+                             owns=["tools/fake.py"], cases=[mkcase("new_case")])
+            self.mk_repo(tmp, {"tools/tests/test_run.sh": sh_old}, [card])
+            write(tmp, "tools/tests/test_run.sh", sh_first)
+            self.commit(tmp)
+            write(tmp, "tools/tests/test_run.sh", sh_old + "echo check1\necho fake\necho check2\n")
+            write(tmp, "tools/fake.py", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", card["id"])
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("test_run.sh", out)
+
+
 class X45ReviewFixChecks(unittest.TestCase):
     RUST_SAMPLE = """        FAIL [   0.005s] ( 636/1488) agent-runtime::testkit chaos::chaos_can_drop_and_repeat
   stdout ───
