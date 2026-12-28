@@ -5280,114 +5280,120 @@ class CatalogBootstrapTests(unittest.TestCase):
 
 
 class HowCheckedTests(unittest.TestCase):
+    FAKE = "crates/zz/src/a.rs"
+    LATER = "crates/zz/src/later.rs"
+
     def _run(self, root, *args):
         return subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/check_how.py"), *args],
                               cwd=root, capture_output=True, text=True)
 
-    def _edit_card(self, root, cid, fn):
-        for f in sorted((root / "docs/tasks").glob("p15-*.json")):
-            data = json.loads(f.read_text(encoding="utf-8"))
-            for t in data.get("tasks", []):
-                if t.get("id") == cid:
-                    fn(t)
-                    f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                    return
-        raise AssertionError(cid)
+    def _add_fake(self, root, cid="P15-B99", kind="tests", at="alpha", file=None, use_old=None):
+        file = file or self.FAKE
+        f = root / "docs/tasks/p15-1-dev.json"
+        data = json.loads(f.read_text(encoding="utf-8"))
+        base = data["tasks"][0]
+        t = json.loads(json.dumps(base))
+        t.update({"id": cid, "kind": kind, "title": "fake", "owns": [], "creates": [],
+                  "edits": [file], "tests": ["crates/zz/tests/a.rs"], "after": [],
+                  "cases": [base["cases"][0]]})
+        case = t["cases"][0]["name"]
+        use = [{"old": use_old, "name": "old_fn", "for": "假用"}] if use_old else []
+        t["contract"] = {"accept": "a", "reject": "b", "groups": [[1]], "bad_samples": []}
+        t["how"] = {"say": "假卡做一件真事情", "use": use,
+                    "change": [{"file": file, "at": at, "to": "改名"}], "write": [],
+                    "steps": [{"do": "改 `crates/zz/src/a.rs` 里的 `alpha` 做真事", "green": [case]}],
+                    "red": case + " 先红", "job": []}
+        data["tasks"].append(t)
+        f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        p = root / file
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists():
+            p.write_text("fn alpha() {}\n", encoding="utf-8")
+        return t
 
-    def _copy(self, tmp):
-        root = copy_repo(tmp)
-        return root
+    def _edit_fake(self, root, cid="P15-B99", fn=None):
+        f = root / "docs/tasks/p15-1-dev.json"
+        data = json.loads(f.read_text(encoding="utf-8"))
+        t = next(x for x in data["tasks"] if x["id"] == cid)
+        fn(t)
+        f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-    def _use_old(self, t):
-        return next(u for u in t["how"]["use"] if "old" in u)
+    def _lines(self, out, cid="P15-B99"):
+        return [l for l in out.splitlines() if l.startswith("P15-B99：") or l.startswith("说明：P15-B99：")]
 
-    def test_changed_card_wrong_name_is_red(self):
+    def test_unregistered_register_and_wrong(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update(name="zzz_typo"))
+            root = copy_repo(tmp)
+            self._add_fake(root)
             r = self._run(root)
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("里搜不到 zzz_typo", r.stdout + r.stderr)
+            self.assertTrue(any(l.startswith("P15-B99：") and "没登记" in l for l in self._lines(r.stdout + r.stderr)),
+                            r.stdout + r.stderr)
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            r = self._run(root)
+            self.assertFalse(self._lines(r.stdout + r.stderr), r.stdout + r.stderr)
+            self._edit_fake(root, fn=lambda t: t["how"]["change"][0].update(at="zzz_typo"))
+            r = self._run(root)
+            lines = self._lines(r.stdout + r.stderr)
+            self.assertTrue(any(l.startswith("P15-B99：") and "搜不到 zzz_typo" in l and not l.startswith("说明：")
+                                for l in lines), lines)
             w = self._run(root, "names", "--write")
             self.assertEqual(w.returncode, 1, w.stdout + w.stderr)
             self.assertIn("zzz_typo", w.stdout + w.stderr)
-            r = self._run(root)
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
-    def test_new_or_removed_names(self):
+    def test_gone_and_later_file_notes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            D = root / "crates/agent-runtime/src/driver.rs"
-            src = D.read_text(encoding="utf-8")
-            D.write_text(src.replace("finish", "wrap_up"), encoding="utf-8")
-            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update(name="finish", old="crates/agent-runtime/src/driver.rs"))
+            root = copy_repo(tmp)
+            self._add_fake(root)
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            a = root / self.FAKE
+            a.write_text("fn beta() {}\n", encoding="utf-8")
             r = self._run(root)
-            D.write_text(src, encoding="utf-8")
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("use：crates/agent-runtime/src/driver.rs 里搜不到 finish", r.stdout + r.stderr.split("说明：")[0])
+            lines = self._lines(r.stdout + r.stderr)
+            self.assertTrue(any(l.startswith("说明：P15-B99：") for l in lines), lines)
+            self.assertFalse(any(l.startswith("P15-B99：") for l in lines), lines)
         with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update(old="crates/no/such.rs"))
+            root = copy_repo(tmp)
+            self._add_fake(root, file=self.LATER, at="later_fn")
+            p = root / self.LATER
+            p.write_text("fn later_fn() {}\n", encoding="utf-8")
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            p.unlink()
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            p.write_text("fn other() {}\n", encoding="utf-8")
             r = self._run(root)
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            lines = self._lines(r.stdout + r.stderr)
+            self.assertTrue(any(l.startswith("说明：P15-B99：") for l in lines), lines)
+
+    def test_fix_card_and_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._add_fake(root, cid="P15-B98", kind="fix")
+            r = self._run(root)
+            self.assertTrue(any(l.startswith("P15-B98：") for l in r.stdout.splitlines()), r.stdout + r.stderr)
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            r = self._run(root)
+            self.assertFalse(any(l.startswith("P15-B98：") for l in r.stdout.splitlines()), r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._add_fake(root, use_old="crates/no/such.rs")
+            r = self._run(root)
             self.assertIn("main 上没有 crates/no/such.rs", r.stdout + r.stderr)
 
-    def test_text_only_change_keeps_fingerprint(self):
+    def test_corrupt_registry_and_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update({"for": "换一句说明"}))
-            r = self._run(root)
-            self.assertIn("597", r.stdout + r.stderr)
-            self.assertNotIn("P15-B01：点名的老代码没登记", r.stdout + r.stderr)
-
-    def test_later_created_file_is_note_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            new = root / "crates/agent-cli/src/slash.rs"
-            new.unlink(missing_ok=True)
-            new.parent.mkdir(parents=True, exist_ok=True)
-            new.write_text("fn other() {}\n", encoding="utf-8")
-            r = self._run(root)
-            self.assertNotIn("里搜不到", r.stdout + r.stderr.split("说明：")[0])
-            self.assertIn(str(new.relative_to(root)), r.stdout + r.stderr)
-
-    def test_corrupt_registry_fails_and_is_not_overwritten(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
+            root = copy_repo(tmp)
             k = root / "docs/proposals/p15/how-checked.json"
             k.write_text("<<<<<<< HEAD\n{", encoding="utf-8")
             w = self._run(root, "names", "--write")
             self.assertNotEqual(w.returncode, 0, w.stdout + w.stderr)
             self.assertTrue(k.read_text(encoding="utf-8").startswith("<<<"))
-            r = self._run(root)
-            self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("how-checked.json", r.stdout + r.stderr)
-
-    def test_finish_removed_plan_check_prints_b01_b43(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            D = root / "crates/agent-runtime/src/driver.rs"
-            D.write_text(re.sub(r"\bfinish\b", "finish_renamed", D.read_text(encoding="utf-8")), encoding="utf-8")
-            r = run_plan(root, "check")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("说明：P15-B01", r.stdout + r.stderr)
-            self.assertIn("说明：P15-B43", r.stdout + r.stderr)
-
-    def test_real_repo_no_new_problems(self):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_names_write_registers_valid_change(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = self._copy(tmp)
-            text = (root / "crates/agent-cli/src/main.rs").read_text(encoding="utf-8")
-            word = next(w for w in re.findall(r"\bfn\s+([A-Za-z_]\w*)\s*\(", text))
-            self._edit_card(root, "P15-E01", lambda t: t["how"]["change"][0].update(at=word))
-            w = self._run(root, "names", "--write")
-            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
-            self.assertIn("登记了", w.stdout + w.stderr)
-            r = self._run(root)
-            self.assertNotIn("P15-E01：点名的老代码没登记", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

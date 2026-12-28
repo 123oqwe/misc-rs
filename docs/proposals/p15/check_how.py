@@ -55,11 +55,29 @@ CHECKED = HERE / 'how-checked.json'
 NOTES = []
 
 
-def names_print(s):
-    """施工单点了哪些老代码的名字，算一个指纹；一个没点就是空。"""
+def names_in(s):
+    """施工单点了哪些老代码的名字：(字段, 文件, 名字)。"""
     rows = lambda k: [x for x in s.get(k) if isinstance(x, dict)] if isinstance(s.get(k), list) else []
-    got = sorted(f"{x.get('file')} {x.get('at')}" for x in rows('change') if not str(x.get('at')).startswith('+'))
-    got += sorted(f"{x['old']} {x.get('name')}" for x in rows('use') if 'old' in x)
+    return [('change', str(x.get('file')), str(x.get('at'))) for x in rows('change') if not str(x.get('at')).startswith('+')] \
+        + [('use', str(x['old']), str(x.get('name'))) for x in rows('use') if 'old' in x]
+
+
+def names_wrong(s):
+    """点的名字在现在的代码里对不上的。要改的文件还没有就先不查。"""
+    for k, f, name in names_in(s):
+        t = old(f); w = word(name)
+        # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
+        if k == 'use' and re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', name): w = [name]
+        hit = t is not None and w and re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t)
+        if k == 'use' and t is None: yield f'use：main 上没有 {f}'
+        elif k == 'use' and not hit: yield f'use：{f} 里搜不到 {name}'
+        elif k == 'change' and t is not None and not w: yield f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头'
+        elif k == 'change' and t is not None and not hit: yield f'{f} 里搜不到 {w[-1]}'
+
+
+def names_print(s):
+    """点的名字合起来的指纹；一个没点就是空。"""
+    got = sorted(' '.join(x) for x in names_in(s))
     return hashlib.sha256(json.dumps(got, ensure_ascii=False).encode()).hexdigest()[:12] if got else ''
 
 
@@ -76,10 +94,9 @@ def names_write():
         i, how = c['id'], c.get('how')
         if isinstance(how, dict) and names_print(how) != KNOWN.get(i, ''):
             KNOWN.pop(i, None)
-            errs = check(i, how)
-            wrong = [x for x in errs if '搜不到' in x or 'main 上没有' in x or '的 at 要写' in x]
-            bad += errs
-            if not errs and names_print(how): KNOWN[i] = names_print(how)
+            wrong = [f'{i}：{x}' for x in names_wrong(how)]
+            bad += wrong
+            if not wrong and names_print(how): KNOWN[i] = names_print(how)
     CHECKED.write_text(json.dumps({i: KNOWN[i] for i in sorted(KNOWN) if i in BY}, indent=0) + '\n', encoding='utf-8')
     print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对')
     for x in bad: print(x)
@@ -285,8 +302,6 @@ def check(i, s):
     if not c: return [f'{i}：没有这张卡']
     if not isinstance(s, dict): return [f'{i}：施工单不是对象']
     e = lambda t: bad.append(f'{i}：{t}')
-    checked = KNOWN.get(i) == names_print(s)
-    gone = lambda t: NOTES.append(f'说明：{i}：{t}。写卡时核过，是后来的 PR 改的，用 git log -p 看那个文件') if checked else e(t)
     m = BACK.search(json.dumps(s, ensure_ascii=False))
     if m: e(f'用“{m[0]}”指代别处，要写全')
     for k, t in dict(say=str, use=list, change=list, write=list, steps=list, red=str).items():
@@ -340,10 +355,6 @@ def check(i, s):
         if i == 'P1-X55' and f == 'tools/selftest.sh':
             if x['at'] != 'discover' or t is None or hashlib.sha256(t.encode()).hexdigest() != 'e1804e370ec09b9667d115114661d31b5ef5fead457e55b6da4ad0cce6ba5426':
                 e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
-        if t is not None and not x['at'].startswith('+'):
-            w = word(x['at'])
-            if not w: gone(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): gone(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
@@ -352,11 +363,7 @@ def check(i, s):
         if not k or set(x) != KINDS[k] | {k}: e(f'use 的格式不对：{json.dumps(x, ensure_ascii=False)[:90]}'); continue
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
-            t = old(x['old']); w = word(x['name'])
-            # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
-            if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
-            if t is None: gone(f'use：main 上没有 {x["old"]}')
-            elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): gone(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            pass  # 名字在下面一起查
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
             if x['card'] not in BEFORE[i] and not late: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
@@ -364,6 +371,9 @@ def check(i, s):
             w = word(x['name'])
             if w and not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', CTEXT[x['card']] + ALLDOC): e(f'use：设计和 {x["card"]} 里都搜不到 {x["name"]}')
         elif k == 'crate' and x['crate'].split('::')[0].replace('_', '-') not in LOCK and x['crate'].split('::')[0] not in LOCK: e(f'use：{x["crate"]} 不在锁文件，也不在约定第 3 节的单子里')
+    for t in names_wrong(s):
+        if KNOWN.get(i) == names_print(s): NOTES.append(f'说明：{i}：{t}。登记以后有别的 PR 动过这个文件，或者写卡时还没有它；照现在的代码找对应的地方')
+        else: e(t)
     if not bad:
         problem = _contract_error(c,s)
         if problem: e(problem)
@@ -740,8 +750,7 @@ if __name__ == '__main__':
                 continue
             seen[i] = 'how'
             bad += check(i, c['how'])
-            if c.get('kind') != 'fix' and KNOWN.get(i, '') != names_print(c['how']):
-                bad.append(f'{i}：点名的老代码没登记，跑 check_how.py names --write')
+            if KNOWN.get(i, '') != names_print(c['how']): bad.append(f'{i}：点名的老代码没登记，跑 check_how.py names --write')
     for f in a:
         try: data = read(f)
         except (OSError, ValueError) as exc:
