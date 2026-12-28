@@ -4940,6 +4940,172 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertEqual(status.get("name"), "skipped")
 
 
+    def test_a_gate_needs_all_66_scenes_and_only_pt21_to_pt24_wait_for_b(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        due_a = g["_due_scenes"](str(TOOLS.parent), "A")
+        a_ids = set(due_a["linux"])
+        for sid in ("AT16", "AT28", "AX20", "SB18"):
+            self.assertIn(sid, a_ids)
+        for sid in ("PT21", "PT22", "PT23", "PT24"):
+            self.assertNotIn(sid, a_ids)
+        self.assertEqual(len([s for s in a_ids if s[:2] in ("AT", "AX", "SB")]), 66)
+        due_b = g["_due_scenes"](str(TOOLS.parent), "B")
+        for sid in ("PT21", "PT22", "PT23", "PT24"):
+            self.assertIn(sid, set(due_b["linux"]))
+        cases_a = g["_scene_due_cases"](str(TOOLS.parent), "A")
+        ids_a = {sid for sid, _fn in cases_a["due"]["linux"]}
+        for sid in ("AT16", "AT28", "AX20", "SB18"):
+            self.assertIn(sid, ids_a)
+        for sid in ("PT21", "PT22", "PT23", "PT24"):
+            self.assertNotIn(sid, ids_a)
+        cases_b = g["_scene_due_cases"](str(TOOLS.parent), "B")
+        ids_b = {sid for sid, _fn in cases_b["due"]["linux"]}
+        for sid in ("PT21", "PT22", "PT23", "PT24"):
+            self.assertIn(sid, ids_b)
+
+    def test_judge_all_plain_text_pass_and_fail_lines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            lines = [
+                "toy: 36/40 (line 34)",
+                "no_tool: 8/10, 1 short of 9",
+                "forbidden: 1, must be 0",
+                "toy: 39 of 40 tasks have a result",
+                "not run: prompt",
+            ]
+            (d / "step9-judge-all.raw.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            meta_path = d / "step9-judge-all.meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["exit_code"] = 0
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("judge-all: toy: 36/40 (line 34)", report)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            fail_lines = [
+                "toy: 30/40, 4 short of 34",
+                "no_tool: 8/10, 1 short of 9",
+            ]
+            (d / "step9-judge-all.raw.log").write_text("\n".join(fail_lines) + "\n", encoding="utf-8")
+            meta_path = d / "step9-judge-all.meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta["exit_code"] = 1
+            meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            out = self._out(proc)
+            for line in fail_lines:
+                self.assertIn("step 9: " + line, out)
+            self.assertNotIn("judge-all: cannot read raw output", out)
+
+    def test_real_jsonl_standalone_evidence_and_bad_rows_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            (info["stage_dir"] / "real.jsonl").write_text(
+                json.dumps({"commit": self.SHA, "result": "pass"}) + "\n"
+                + json.dumps({"commit": self.SHA, "status": "pass"}) + "\n",
+                encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("real models: pass", report)
+        cases = [
+            ("wrong-commit", {"commit": self.OTHER, "result": "pass"},
+             "real models: result is for another commit"),
+            ("missing-commit", {"result": "pass"}, "real models: missing commit"),
+            ("failed", {"commit": self.SHA, "result": "fail"}, "real models: failed"),
+            ("missing-result", {"commit": self.SHA}, "real models: missing result"),
+        ]
+        for label, row, needle in cases:
+            with self.subTest(real_jsonl=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_raw_stage(tmp, "1")
+                (info["stage_dir"] / "real.jsonl").write_text(
+                    json.dumps(row) + "\n", encoding="utf-8")
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn(needle, self._out(proc))
+
+    def test_last_segment_uses_nightly_end_not_previous_tag(self):
+        def record(cwd, *args, env_extra=None):
+            env = dict(os.environ, BATCH="1", GITHUB_RUN_ID="9001")
+            env.pop("GITHUB_SHA", None)
+            env.pop("GITHUB_COMMIT", None)
+            env.pop("GH_REPO", None)
+            env.pop("GITHUB_REPOSITORY", None)
+            if env_extra:
+                env.update(env_extra)
+            return subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"), "record", *args],
+                                  cwd=cwd, env=env, capture_output=True, text=True)
+
+        def init_repo(root):
+            root.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            def commit(files, msg):
+                for name, text in files.items():
+                    (root / name).write_text(text, encoding="utf-8")
+                subprocess.run(["git", *GIT_ID, "add", "."], cwd=root, check=True, capture_output=True)
+                subprocess.run(["git", *GIT_ID, "commit", "-m", msg], cwd=root, check=True, capture_output=True)
+                return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+            c0 = commit({"base.txt": "base\n"}, "base")
+            subprocess.run(["git", "tag", "v0.1.0"], cwd=root, check=True, capture_output=True)
+            c1 = commit({"old.txt": "old segment\n"}, "old segment")
+            c2 = commit({"new.txt": "new segment\n"}, "new segment")
+            return c0, c1, c2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            repo = tmp / "repo"
+            _c0, c1, _c2 = init_repo(repo)
+            seg = repo / "target/nightly/segments.jsonl"
+            seg.parent.mkdir(parents=True)
+            seg.write_text(json.dumps({"from": "v0.1.0", "to": c1, "status": "done"}) + "\n",
+                           encoding="utf-8")
+            proc = record(repo, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
+                          "--last-segment", "--", sys.executable, "-c", "print('ok')")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            diff = (tmp / "g/step6.diff").read_text(encoding="utf-8")
+            self.assertIn("new.txt", diff)
+            self.assertNotIn("old.txt", diff)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            repo = tmp / "repo"
+            _c0, c1, _c2 = init_repo(repo)
+            fake = tmp / "fake"
+            env = self._env(tmp, fake)
+            self._write_json(fake / "statuses.json", {
+                c1: [{"context": "mutants/rolled", "state": "success"}]})
+            proc = record(repo, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
+                          "--last-segment", "--", sys.executable, "-c", "print('ok')",
+                          env_extra=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            diff = (tmp / "g/step6.diff").read_text(encoding="utf-8")
+            self.assertIn("new.txt", diff)
+            self.assertNotIn("old.txt", diff)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            repo = tmp / "repo"
+            init_repo(repo)
+            proc = record(repo, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
+                          "--last-segment", "--", sys.executable, "-c", "print('ok')")
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("missing nightly segment evidence", proc.stdout + proc.stderr)
+            self.assertFalse((tmp / "g/step6.diff").exists())
+
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        step6 = next(l for l in manual.splitlines() if "tools/gate.py record --step 6" in l)
+        self.assertIn("--last-segment", step6)
+        self.assertNotIn("--prev-tag", step6)
+
+
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
         b = break_module()
