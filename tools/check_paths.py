@@ -594,18 +594,13 @@ def _outer_registry_errors(root, mb, head, tid, card):
                 text += f.read_text(encoding="utf-8", errors="replace") + "\n"
             except OSError:
                 pass
-    def stub_funcs(cid):
-        names = set()
-        if not crates.is_dir():
-            return names, False
+    func_bodies = {}
+    all_stub_text = {}
+    if crates.is_dir():
         for f in crates.rglob("*.rs"):
             try:
                 src = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
-                continue
-            if f'stub!("{cid}"' not in src and f"stub!('{cid}'" not in src:
-                continue
-            if f'stub!("{cid}"' not in src:
                 continue
             for m in re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*\(", src):
                 i = src.find("{", m.end())
@@ -618,16 +613,31 @@ def _outer_registry_errors(root, mb, head, tid, card):
                     elif src[j] == "}":
                         depth -= 1
                         if depth == 0:
-                            body = src[i:j + 1]
-                            if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
-                                names.add(m.group(1))
+                            func_bodies.setdefault(m.group(1), []).append(src[i:j + 1])
                             break
-        return names, True
+            for cid in set(added):
+                if f'stub!("{cid}"' in src or f"stub!('{cid}'" in src:
+                    all_stub_text[cid] = True
+
+    def reaches_stub(seed_body, cid):
+        seen = set()
+        stack = [seed_body]
+        while stack:
+            body = stack.pop()
+            if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
+                return True
+            for m in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
+                fn = m.group(1)
+                if fn in seen or fn in ("fn", "if", "while", "for", "match"):
+                    continue
+                seen.add(fn)
+                for b in func_bodies.get(fn, []):
+                    stack.append(b)
+        return False
 
     def test_body(cid, check_name):
         if not check_name or not crates.is_dir():
-            return False, False
-        direct = False
+            return False, None
         for f in crates.rglob("*.rs"):
             try:
                 src = f.read_text(encoding="utf-8", errors="replace")
@@ -644,16 +654,11 @@ def _outer_registry_errors(root, mb, head, tid, card):
                     elif src[j] == "}":
                         depth -= 1
                         if depth == 0:
-                            body = src[i:j + 1]
-                            if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
-                                direct = True
-                            return direct, body
-        return direct, None
+                            return reaches_stub(src[i:j + 1], cid), src[i:j + 1]
+        return False, None
 
     for cid in sorted(set(added)):
         names = [n for n, xs in added_by_name.items() if cid in xs]
-        sf, has_stub = stub_funcs(cid)
-        global_stub = f'stub!("{cid}"' in text or f"stub!('{cid}'" in text
         ok_stub = False
         saw_body = False
         for n in names:
@@ -664,10 +669,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
             if direct:
                 ok_stub = True
                 break
-            if any(re.search(rf"\b{re.escape(fn)}\s*\(", body) for fn in sf):
-                ok_stub = True
-                break
-        if not saw_body and global_stub:
+        if not saw_body and all_stub_text.get(cid):
             ok_stub = True
         if not ok_stub:
             errors.append(f"no stub {cid} in this run")

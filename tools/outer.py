@@ -165,7 +165,8 @@ def classify_result(res, name, commit=None, expected_commit=None):
         return {"state": "blocked", "reason": f"result is for another commit {str(rcommit)[:7]}"}
     if commit is not None and expected_commit is not None and commit != expected_commit:
         return {"state": "blocked", "reason": "result is for another commit"}
-    if res.get("name") != name:
+    rname = res.get("name")
+    if rname != name and not (isinstance(rname, str) and rname.endswith("::" + name)):
         return {"state": "blocked", "reason": "result is for another test"}
     status = res.get("status")
     output = res.get("output") or ""
@@ -1235,7 +1236,18 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             continue
         disp = f"{_caller_short(caller_rel)} -> {target}"
         target_rel = marked.get(target, "")
-        attempted = any(sym == target and (str(loc).startswith(caller_rel) or loc == "?" or (target_rel and str(loc).startswith(target_rel)))
+        def _own_test_loc(loc):
+            loc = str(loc)
+            if not target_rel or "/tests/" not in loc:
+                return False
+            pp = pathlib.PurePosixPath(target_rel)
+            stem = pp.stem
+            parent = pp.parent.name
+            base = pathlib.PurePosixPath(loc).stem
+            return base in (stem, f"{parent}_{stem}") or base.endswith("_" + stem)
+        attempted = any(sym == target and (str(loc).startswith(caller_rel) or loc == "?" or
+                                           (target_rel and str(loc).startswith(target_rel)) or
+                                           _own_test_loc(loc))
                         for _n, log in green_logs for sym, loc in log.get("real", []))
         if attempted:
             errors.append(f"no green outer test crosses {disp} with both sides real")
