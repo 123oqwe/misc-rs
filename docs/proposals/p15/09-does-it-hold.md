@@ -277,7 +277,7 @@
 | S6 | 中 | 会话给别的会话发话，会被当成你说的 | 来源按信封算，会话发的不算你 | R-104 | `session_send_is_not_the_user`（P15-R22） |
 | S7 | 中 | 在家目录里干活时，开机、开终端自动跑的文件都能改 | 这几样默认只读，写明就放开 | E-179 | `autorun_files_stay_read_only_anywhere`（P15-E02）、`rw_opens_one_autorun_file`（P15-E02） |
 | S8 | 中 | 外部 agent 能改你自己那份 Claude、Codex 的设置 | 那几份默认只读，登录和会话记录照写 | C-128 | `claude_cannot_change_its_settings`（P15-C31）、`codex_cannot_change_its_settings`（P15-C28）、`named_setting_file_is_writable`（P15-C31） |
-| S9 | 中 | macOS 上 `ps` 和直接调系统接口的程序看得到别的进程的环境变量 | 四句规则一起写，`/bin/ps` 换成只答 `-p` 的小脚本；试验 T2 里查 | E-26 | `trial_macos_ps_shows_no_other_session`（P15-E33） |
+| S9 | 中 | macOS 上 `ps` 和直接调系统接口的程序看得到别的进程的环境变量 | 五句规则一起写，`/bin/ps` 换成只答 `-p` 的小脚本；试验 T2 里查 | E-26 | `trial_macos_ps_shows_no_other_session`（P15-E33） |
 | S10 | 中 | 后来配对的人能用你的账号，还能看到你全部任务 | 默认只看他自己派的，私人内容不发给他；要更多，配对时写明 | C-127 | `guest_sees_only_what_they_started`（P15-C14）、`private_answer_is_not_sent_to_a_guest`（P15-C18）、`family_with_see_all_sees_everything`（P15-C14） |
 | S11 | 低 | 读过外面、碰过私人数据以后，`curl` 到陌生地址不问，`fetch` 会问 | 两个一样看 | P-14 | `curl_to_a_new_host_asks_like_fetch`（P15-P14）、`curl_read_is_free_in_balanced`（P15-P03） |
 | S12 | 低 | 遮过的钥匙，在任何工具参数里都会换回真值 | 只在写本机文件时换回 | B-37 | `marker_in_command_runs_as_plain_text`（P15-B06）、`marker_is_plain_text_for_other_tools`（P15-B06） |
@@ -417,7 +417,7 @@
 | 编号 | 试什么 | 哪张卡 | 什么时候 | 怎么算过 | 不过怎么办 |
 |---|---|---|---|---|---|
 | T1 | SQLite 在五个目标上编不编得过、多大、边写边备份完不完整；和 `sqlx` 能不能放在一起 | P15-D01 | 第 1 批前 | 五个包都过，单个程序增加不超过 3 MB，备份完整；和 `sqlx` 解不解得开照实写进 0032，两种都不算失败 | 换 `rusqlite 0.43.0`，编得过、多大、边写边备份这三条再跑一遍 |
-| T2 | macOS 隔离里日常工具好不好用；一条命令多几毫秒；`ps`、直接调 `sysctl` 看不看得到别人的变量 | P15-E33 | 第 1 批前 | 日常命令那张表套上隔离照样全成；一条命令中位多 50 毫秒以内；看不到别人的变量 | 缺什么补进默认可写；四句规则加小 `ps` 也挡不住，令牌改走转发口，不放环境变量；补完八条再跑一遍，全绿才算 |
+| T2 | macOS 隔离里日常工具好不好用；一条命令多几毫秒；`ps`、直接调 `sysctl` 看不看得到别人的变量 | P15-E33 | 第 1 批前 | 日常命令那张表套上隔离照样全成；一条命令中位多 50 毫秒以内；看不到别人的变量 | 缺什么补进默认可写；五句规则加小 `ps` 也挡不住，令牌改走转发口，不放环境变量；补完八条再跑一遍，全绿才算 |
 | T3 T4 | Linux 上盖住本机的接口会不会弄坏工具；没放开限制的 Ubuntu 起不起得来；同一个程序当帮手 | P15-E33 | 第 1 批前 | 没有常用工具因此失败；`docker.sock` 连不上；退出码原样 | 弄坏工具的那一层换一种拦法，八条再跑一遍。CI 的机器上限不住，或者帮手非要单独出一个小程序，就停下来先改卡 |
 | T5 | 中文检索够不够用 | P15-K09 P15-K06 | 2A 批，不花钱 | 120 问里前五条中九成，换说法八成；两样比只按字高 5 个百分点以上 | 换说法不到八成：换备选的本机模型，同样 120 问再跑一遍，还不到就停下来问你；两样比只按字高不到 5 个百分点：默认只按字找 |
 | T6 | 网页转文字的质量 | P15-G05 | 2A 骨架加库以前 | 30 个真网页至少 27 个正文完整 | 换 `legible`，同样 30 页再转一遍 |
