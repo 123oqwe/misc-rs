@@ -513,7 +513,7 @@
      {"do": "`judge`：三遍都要齐、都是这个提交的、题面没动过；每遍拿三个文件和标准答案逐字节比、看测试绿不绿；都好写 `3/3`", "green": ["three_good_runs_pass", "results_belong_to_one_commit"]},
      {"do": "`judge` 先看真杀过没有：退出码、杀的时刻落在第一步以后、做完以前", "green": ["the_kill_must_have_happened"]},
      {"do": "`judge` 再查五样硬的：重复动手、重复记账、合计、写到外面、每次尝试说没说清用的哪种环境和哪一档预设（`attempts.plan` 的 `env`、`preset`）", "green": ["nothing_twice_and_the_bill_adds_up"]},
-     {"do": "`fake`：`run.py` 自带一个最小的假模型（`http.server`，流式回写死的几句），外部世界用 `tests/world/world.py`。每遍起一个新主目录，照说明放一条授权、开着终端起，到 `kill_at` 写的那处强杀，再重开、等做完（没写就不杀），把 `judge` 要看的都收进 `<目录>/<第几遍>/`。假模型回什么、`kill_at`（三遍三处，不许相同，都在第一步做完以后、全做完以前），都从 `tasks/<名字>.toml` 读，脚本里不写死名字；三遍共用同一份题面，摘要写进记录", "green": ["fake_runs_kill_and_finish", "the_usual_command_just_runs"]}],
+     {"do": "`fake`：`run.py` 自带一个最小的假模型（`http.server`，流式回写死的几句），外部世界用 `tests/world/world.py`。每遍一个新主目录，照说明放授权、开着终端起，到 `kill_at` 写的那处强杀，再重开、等做完（没写就不杀），把 `judge` 要看的都收进 `<目录>/<第几遍>/`。假模型回什么、`kill_at`（三遍三处，不许相同，都在第一步做完以后、全做完以前），都从 `tasks/<名字>.toml` 读，脚本里不写死名字；三遍共用同一份题面，摘要写进记录", "green": ["fake_runs_kill_and_finish", "the_usual_command_just_runs"]}],
     "red": "`batch_one_line_is_written_down` 先红：`evals/real/run.py` 只有骨架放的空壳，只打 `not built yet`、退出码 1：好的那份也过不去，另三份一格都没点名。",
     "job": ["the_kill_must_have_happened", "nothing_twice_and_the_bill_adds_up"]}},
   {"tier": "strong",
