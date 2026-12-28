@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/trial.yml b/.github/workflows/trial.yml
+index 73721853..90ea4913 100644
+--- a/.github/workflows/trial.yml
++++ b/.github/workflows/trial.yml
+@@ -1,6 +1,8 @@
+ name: trial
+ 
+ on:
++  push:
++    branches: [main]
+   workflow_dispatch:
+     inputs:
+       script:

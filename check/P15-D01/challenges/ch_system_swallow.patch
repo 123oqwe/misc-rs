@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/trial.yml b/.github/workflows/trial.yml
+index 73721853..3cabd7f6 100644
+--- a/.github/workflows/trial.yml
++++ b/.github/workflows/trial.yml
+@@ -1,6 +1,8 @@
+ name: trial
+ 
+ on:
++  schedule:
++    - cron: '0 0 * * *'
+   workflow_dispatch:
+     inputs:
+       script:

@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/trial.yml b/.github/workflows/trial.yml
+index 73721853..e1b9bd11 100644
+--- a/.github/workflows/trial.yml
++++ b/.github/workflows/trial.yml
+@@ -57,7 +57,7 @@ defaults:
+ 
+ jobs:
+   trial:
+-    runs-on: ${{ inputs.system }}
++    runs-on: ubuntu-24.04
+     timeout-minutes: 60
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

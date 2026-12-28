@@ -1,0 +1,13 @@
+diff --git a/tools/trial/sqlite/src/main.rs b/tools/trial/sqlite/src/main.rs
+index e63e71cc..c9061c46 100644
+--- a/tools/trial/sqlite/src/main.rs
++++ b/tools/trial/sqlite/src/main.rs
+@@ -59,7 +59,7 @@ mod sqlite {
+             }
+             let during = writes.load(Ordering::Relaxed).saturating_sub(before);
+             reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
+-            let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
++            let integrity: String = to.query_row("PRAGMA integrity", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+             let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+             stop.store(true, Ordering::Relaxed);
+             let _ = writer.join();

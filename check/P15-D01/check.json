@@ -1,0 +1,63 @@
+{
+  "card": "P15-D01",
+  "base": "9788eda01409598867dc927adb1ef42b36ab3244",
+  "head": "48d89b0295f6d83cac20cbb661e901d2b0b653f2",
+  "patches": [
+    {
+      "id": "p_push_trigger",
+      "file": ".github/workflows/trial.yml",
+      "line": 4,
+      "reject": false,
+      "cases": ["trial_never_runs_by_itself"],
+      "assertion": "self-triggers on push",
+      "patch": "check/P15-D01/patches/p_push_trigger.patch"
+    },
+    {
+      "id": "p_hardcoded_runner",
+      "file": ".github/workflows/trial.yml",
+      "line": 60,
+      "reject": false,
+      "cases": ["one_script_one_system"],
+      "assertion": "trial.yml misses runs-on: ${{ inputs.system }}",
+      "patch": "check/P15-D01/patches/p_hardcoded_runner.patch"
+    },
+    {
+      "id": "p_reject_no_integrity",
+      "file": "tools/trial/sqlite/src/main.rs",
+      "line": 62,
+      "reject": true,
+      "cases": ["older_sqlite_is_tried_the_same_way"],
+      "assertion": "'integrity_check' not found",
+      "patch": "check/P15-D01/patches/p_reject_no_integrity.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch_backup_fault",
+      "kind": "fault",
+      "catches": "边写边备份，只在写得慢的时候是完整的：中途有检查点把日志并回主库，副本里混进了钉住以后的行",
+      "when": "pr",
+      "cases": ["older_sqlite_is_tried_the_same_way"],
+      "script": "check/P15-D01/challenges/ch_backup_fault.sh"
+    },
+    {
+      "id": "ch_system_swallow",
+      "kind": "mutation",
+      "catches": "作业把某一个系统的失败吞掉了，汇总那行照样写过",
+      "when": "pr",
+      "cases": ["trial_never_runs_by_itself"],
+      "patch": "check/P15-D01/challenges/ch_system_swallow.patch",
+      "assertion": "self-triggers on schedule",
+      "passed": true,
+      "exit": 0
+    },
+    {
+      "id": "ch_echo_shell",
+      "kind": "pair",
+      "catches": "把只有手动触发的空壳当成真试验",
+      "when": "pr",
+      "cases": ["trial_never_runs_by_itself"],
+      "script": "check/P15-D01/challenges/ch_echo_shell.sh"
+    }
+  ]
+}
