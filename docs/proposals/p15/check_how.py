@@ -251,16 +251,21 @@ def _started_ids():
         return _HOW_STARTED
     ids = set()
     cache = {}
-    skeleton_files = {p for g, gc in BY.items() if g.startswith('P15-G')
-                      for p in gc.get('creates') or [] if isinstance(p, str)}
     for cid, c in BY.items():
         cases = c.get('cases') or []
         if not c.get('tests'):
             names = [p for k in ('owns', 'creates') for p in c.get(k) or []
                      if isinstance(p, str) and not any(ch in p for ch in '*?[')]
-            if not cid.startswith('P15-G'):
-                names = [p for p in names if p not in skeleton_files]
-            if names and any((ROOT / p).exists() for p in names):
+            def real_file(p):
+                fp = ROOT / p
+                if not fp.is_file() or fp.stat().st_size == 0:
+                    return False
+                try:
+                    text = fp.read_text(encoding='utf-8', errors='replace')
+                except OSError:
+                    return False
+                return 'not built yet' not in text and 'stub!(' not in text
+            if names and any(real_file(p) for p in names):
                 ids.add(cid)
             elif not names and cid.startswith('P1-'):
                 ids.add(cid)
@@ -284,8 +289,12 @@ def _started_ids():
                         cache[rel] = ''
                 except OSError:
                     cache[rel] = ''
-            if re.search(r'(?<![A-Za-z0-9_])(?:test_)?' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
-                ids.add(cid)
+            for m in re.finditer(r'(?<![A-Za-z0-9_])(?:test_)?' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
+                tail = cache[rel][m.end():m.end() + 600]
+                if 'not built yet' not in tail:
+                    ids.add(cid)
+                    break
+            if cid in ids:
                 break
     _HOW_STARTED = ids
     return ids
@@ -507,7 +516,7 @@ def selftest():
             (ROOT / 'fake.rs').write_text('fn old_fn() {}\n', encoding='utf-8')
             (ROOT / 'fake_test.rs').write_text('fn other() {}\n', encoding='utf-8')
             fake = {'id': 'P15-Z01', 'title': 'fake', 'stage': '1', 'kind': 'tests',
-                    'cases': [{'name': 'fake_case'}], 'owns': [], 'creates': [],
+                    'cases': [{'name': 'fake_case'}], 'owns': ['fake_new.rs'], 'creates': [],
                     'edits': ['fake.rs'], 'tests': ['fake_test.rs'],
                     'contract': {'accept': 'a', 'reject': 'b', 'groups': [[1]], 'bad_samples': []}}
             BY = {'P15-Z01': fake}
@@ -515,13 +524,16 @@ def selftest():
             _HOW_STARTED = None
             good = {'say': '假卡做一件真事情', 'use': [],
                     'change': [{'file': 'fake.rs', 'at': 'old_fn', 'to': '改名'}],
-                    'write': [], 'steps': [{'do': '改 `fake.rs` 的 `old_fn` 做真事', 'green': ['fake_case']}],
+                    'write': [{'file': 'fake_new.rs', 'what': '写新文件'}],
+                    'steps': [{'do': '改 `fake.rs` 的 `old_fn` 做真事', 'green': ['fake_case']}],
                     'red': 'fake_case 先红', 'job': []}
             assert check('P15-Z01', good) == [], check('P15-Z01', good)
             def broke(f, want):
                 s = copy.deepcopy(good); f(s); b = check('P15-Z01', s)
                 assert any(want in x for x in b), (want, b)
             broke(lambda s: s['steps'][0]['green'].pop(), '没归到哪一步')
+            broke(lambda s: s['write'].pop(), '没写在 write 里')
+            broke(lambda s: s['write'].append({'file': 'other.rs', 'what': 'x'}), '不归这张卡新建')
             broke(lambda s: s['steps'][0]['green'].append('nope'), '不是这张卡的用例')
             broke(lambda s: s['change'].pop(), '没写在 change 里')
             broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到')
