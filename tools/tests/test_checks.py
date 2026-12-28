@@ -1905,7 +1905,8 @@ class X45ReviewFixChecks(unittest.TestCase):
             root.mkdir()
             git_repo(str(root), "init", "-b", "main")
             write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
-                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "id": "P1-X77", "owns": ["product.py", "product2.py"],
+                "cases": [{"name": "x", "kind": "err"}],
                 "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
             write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
                 "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
@@ -2662,6 +2663,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             c = {"id": cid, "owns": owns}
             for path in owns:
                 self.assertTrue(b["_is_mutation_patch_file"](path, c), (cid, path))
+        edited = {"id": "P15-E01", "owns": ["crates/agent-cli/src/outside.rs"],
+                  "edits": ["crates/agent-cli/src/main.rs"]}
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-cli/src/main.rs", edited))
+        gh_owned = {"id": "P15-X99", "owns": [".github/workflows/custom.yml"]}
+        self.assertTrue(b["_is_mutation_patch_file"](".github/workflows/custom.yml", gh_owned))
+        self.assertFalse(b["_is_mutation_patch_file"](".github/workflows/other.yml", gh_owned))
 
     def test_run_round_mutation_script_positive_and_files_from_check(self):
         b = break_module()
@@ -2670,7 +2677,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             root.mkdir()
             git_repo(str(root), "init", "-b", "main")
             write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
-                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "id": "P1-X77", "owns": ["product.py", "product2.py"],
+                "cases": [{"name": "x", "kind": "err"}],
                 "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
             write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
                 "P1-X77": [{"kind": "mutation", "when": "pr", "catches": "mut"}]}}))
@@ -2753,7 +2761,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 root.mkdir()
                 git_repo(str(root), "init", "-b", "main")
                 write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
-                    "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                    "id": "P1-X77", "owns": ["product.py", "product2.py"],
+                    "cases": [{"name": "x", "kind": "err"}],
                     "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
                 write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
                     "P1-X77": [{"kind": "mutation", "when": "pr", "catches": "mut"}]}}))

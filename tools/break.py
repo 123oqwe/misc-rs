@@ -850,6 +850,103 @@ def _excerpt_with(out, needle, limit=2000):
     return out[-limit:]
 
 
+def _is_owned_test_path(path, card):
+    if _is_test_file(path, card):
+        return True
+    return re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path) is not None
+
+
+def _is_fixture_like_path(path):
+    if path.startswith(("tests/", "evals/", "docs/", "check/", ".github/")):
+        return True
+    if path.endswith((".md", ".json", ".toml", ".yaml", ".yml", ".txt", ".lock")):
+        return True
+    if pathlib.PurePosixPath(path).name.endswith("Dockerfile") or path.endswith(".dockerfile"):
+        return True
+    return False
+
+
+def _is_mutation_patch_file(path, card):
+    owns_edits = []
+    if isinstance(card, dict):
+        for key in ("owns", "edits"):
+            vals = card.get(key)
+            if isinstance(vals, list):
+                owns_edits.extend(v for v in vals if isinstance(v, str))
+    if _is_test_file(path, card):
+        return False
+    if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
+        return False
+    if path.startswith("check/"):
+        return False
+    if path.startswith(".github/") and path not in owns_edits:
+        return False
+
+    def blocked(p):
+        if _is_test_file(p, card):
+            return True
+        if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p):
+            return True
+        if p.startswith("check/"):
+            return True
+        if p.startswith(".github/") and p not in owns_edits:
+            return True
+        return False
+
+    remaining = [p for p in owns_edits if not blocked(p)]
+    outer_only_fixtures = (
+        isinstance(card, dict) and card.get("kind") == "outer"
+        and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
+    )
+    if outer_only_fixtures:
+        return bool(re.match(r"^crates/[^/]+/src/", path) or path.startswith("tools/"))
+    if path in owns_edits:
+        return True
+    if not remaining:
+        return bool(re.match(r"^crates/[^/]+/src/", path) or path.startswith("tools/"))
+    return False
+
+
+def _git_patch_files(tree, patch_text):
+    r = subprocess.run(["git", "apply", "--numstat", "-z"], cwd=tree,
+                       input=patch_text.encode("utf-8"), capture_output=True)
+    if r.returncode != 0:
+        return None, r.stderr.decode("utf-8", "replace").strip() or "补丁读不出来"
+    raw = r.stdout.decode("utf-8", "replace")
+    paths = []
+    for token in raw.split("\0"):
+        if not token:
+            continue
+        parts = token.split("\t")
+        if len(parts) >= 3:
+            paths.append(parts[2])
+        elif len(parts) == 2:
+            paths.append(parts[1])
+        else:
+            return None, f"补丁改动读不出来: {token}"
+    r2 = subprocess.run(["git", "apply", "--summary"], cwd=tree,
+                        input=patch_text.encode("utf-8"), capture_output=True)
+    if r2.returncode != 0:
+        return None, r2.stderr.decode("utf-8", "replace").strip() or "补丁摘要读不出来"
+    for line in r2.stdout.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        m = re.match(r"^rename\s+(.+?)\s+=>\s+(.+?)(?:\s+\(\d+%\))?$", line)
+        if m:
+            paths.extend([m.group(1).strip(), m.group(2).strip()])
+            continue
+        m = re.match(r"^(?:mode change|create mode|delete mode)\s+\S+(?:\s+=>\s+\S+)?\s+(.+)$", line)
+        if m:
+            paths.append(m.group(1).strip())
+            continue
+        return None, f"补丁摘要读不出来: {line}"
+    paths = sorted({p for p in paths if p})
+    if not paths:
+        return None, "补丁看不出改了哪个文件"
+    return paths, ""
+
+
 def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid):
     rec = {"id": cid, "commit": head_sha, "command": "script:" + str(ch.get("script") or ""),
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
@@ -862,40 +959,48 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         rec["message"] = "挑战没有补丁"
         rec["status"] = "patch_failed"
         return rec
-    patch_files, _ = _patch_files(patch_text)
-    if not patch_files:
-        rec["message"] = "补丁看不出改了哪个文件"
-        rec["status"] = "patch_failed"
-        return rec
     staged_dests = _script_dest_paths(ch)
     if staged_dests is None:
         rec["message"] = "脚本或随附文件路径不对"
         rec["status"] = "patch_failed"
         return rec
-    if any(f in staged_dests for f in patch_files):
-        rec["message"] = "补丁改了随附夹具文件"
-        rec["status"] = "patch_failed"
-        return rec
-    if any(not _is_mutation_patch_file(f, card) for f in patch_files):
-        rec["message"] = "补丁改了测试文件、夹具或非产品文件"
-        rec["status"] = "patch_failed"
-        return rec
     tree = str(pathlib.Path(tmp) / f"ch-{cid}")
 
-    def fresh_tree():
+    def add_tree():
+        _git(repo, "worktree", "remove", "--force", tree)
+        _git(repo, "worktree", "prune")
         r = _git(repo, "worktree", "add", "--detach", tree, head_sha)
-        if r.returncode != 0:
-            return f"建不了干净副本: {r.stderr.strip()}"
-        script_path, staged, err = _stage_script_files(repo, check_sha, ch, tree)
+        return None if r.returncode == 0 else f"建不了干净副本: {r.stderr.strip()}"
+
+    def stage_tree():
+        script_path, _, err = _stage_script_files(repo, check_sha, ch, tree)
         if err:
-            return err
-        return f"bash -euo pipefail {shlex.quote(script_path)}"
+            return None, err
+        return script_path, None
 
     try:
-        script_cmd = fresh_tree()
-        if not script_cmd.startswith("bash "):
-            rec["message"] = script_cmd
+        err = add_tree()
+        if err:
+            rec["message"] = err
             return rec
+        patch_files, err = _git_patch_files(tree, patch_text)
+        if err:
+            rec["message"] = err
+            rec["status"] = "patch_failed"
+            return rec
+        if any(f in staged_dests for f in patch_files):
+            rec["message"] = "补丁改了随附夹具文件"
+            rec["status"] = "patch_failed"
+            return rec
+        if any(not _is_mutation_patch_file(f, card) for f in patch_files):
+            rec["message"] = "补丁改了测试文件、夹具或非产品文件"
+            rec["status"] = "patch_failed"
+            return rec
+        script_path, err = stage_tree()
+        if err:
+            rec["message"] = err
+            return rec
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
         rc1, out1, timed1 = _run_cmd(tree, script_cmd, env=run_env)
         rec["before_exit"] = rc1
         rec["before_output"] = out1[-2000:]
@@ -910,13 +1015,17 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
             reason = "没有输出或含断言原文" if rc1 == 0 else f"退出码 {rc1}"
             rec["message"] = f"未打补丁运行失败（{reason}）: {out1[-1800:]}"
             return rec
-        _git(repo, "worktree", "remove", "--force", tree)
-        _git(repo, "worktree", "prune")
-        script_cmd = fresh_tree()
-        if not script_cmd.startswith("bash "):
+        err = add_tree()
+        if err:
             rec["status"] = "restore_failed"
-            rec["message"] = script_cmd
+            rec["message"] = err
             return rec
+        script_path, err = stage_tree()
+        if err:
+            rec["status"] = "restore_failed"
+            rec["message"] = err
+            return rec
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
         ap = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=tree,
                             input=patch_text, text=True, capture_output=True)
         if ap.returncode != 0:
@@ -930,13 +1039,17 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         rec["exit"] = rc2
         rec["command_exit"] = rc2
         rec["runs"]["patched"] = {"exit": rc2, "output": rec["patched_output"], "timed_out": timed2}
-        _git(repo, "worktree", "remove", "--force", tree)
-        _git(repo, "worktree", "prune")
-        script_cmd = fresh_tree()
-        if not script_cmd.startswith("bash "):
+        err = add_tree()
+        if err:
             rec["status"] = "restore_failed"
-            rec["message"] = script_cmd
+            rec["message"] = err
             return rec
+        script_path, err = stage_tree()
+        if err:
+            rec["status"] = "restore_failed"
+            rec["message"] = err
+            return rec
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
         rc3, out3, timed3 = _run_cmd(tree, script_cmd, env=run_env)
         rec["restored_exit"] = rc3
         rec["restored_output"] = out3[-2000:]
@@ -967,38 +1080,6 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
     finally:
         _git(repo, "worktree", "remove", "--force", tree)
         _git(repo, "worktree", "prune")
-
-
-def _is_owned_test_path(path, card):
-    if _is_test_file(path, card):
-        return True
-    return re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path) is not None
-
-
-def _is_fixture_like_path(path):
-    if path.startswith(("tests/", "evals/", "docs/", "check/", ".github/")):
-        return True
-    if path.endswith((".md", ".json", ".toml", ".yaml", ".yml", ".txt", ".lock")):
-        return True
-    if pathlib.PurePosixPath(path).name.endswith("Dockerfile") or path.endswith(".dockerfile"):
-        return True
-    return False
-
-
-def _is_mutation_patch_file(path, card):
-    owns = card.get("owns") if isinstance(card, dict) else None
-    if isinstance(owns, list) and owns:
-        is_outer = isinstance(card, dict) and card.get("kind") == "outer"
-        product_owns = [
-            p for p in owns
-            if isinstance(p, str) and not _is_owned_test_path(p, card)
-            and not (is_outer and _is_fixture_like_path(p))
-        ]
-        if product_owns:
-            return path in product_owns
-    if _is_owned_test_path(path, card) or _is_fixture_like_path(path) or path.startswith("tools/"):
-        return False
-    return True
 
 
 def _patch_files(patch_text):
