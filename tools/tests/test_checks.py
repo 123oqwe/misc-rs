@@ -1411,11 +1411,12 @@ class X45FixForwardChecks(unittest.TestCase):
         b = break_module()
         self.assertIn("key_mutants_errors", b)
         def item(name, summary, error=None):
-            return {"name": name, "summary": summary, "error": error or ""}
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary,
+                    "log_path": "", "error": error or ""}
         changed = {"crates/a/src/x.rs": [1]}
         head = "h" * 40
-        outcomes = [item("m1", "CaughtMutant")] + [
-            item(f"u{i}", "Unviable", "compile fail") for i in range(1, 10)]
+        outcomes = {"outcomes": [item("m1", "CaughtMutant")] + [
+            item(f"u{i}", "Unviable", "compile fail") for i in range(1, 10)]}
         self.assertTrue(b["key_mutants_errors"]({}, {"a": outcomes}, changed, head))
         good = {"unviable": [{"name": f"u{i}", "reason": "compile fail"} for i in range(1, 10)]}
         self.assertEqual(b["key_mutants_errors"](good, {"a": outcomes}, changed, head), [])
@@ -1423,11 +1424,11 @@ class X45FixForwardChecks(unittest.TestCase):
         self.assertTrue(b["key_mutants_errors"](short, {"a": outcomes}, changed, head))
         extra = {"unviable": good["unviable"] + [{"name": "u99", "reason": "compile fail"}]}
         self.assertTrue(b["key_mutants_errors"](extra, {"a": outcomes}, changed, head))
-        all_unviable = [item("u1", "Unviable", "compile fail")]
+        all_unviable = {"outcomes": [item("u1", "Unviable", "compile fail")]}
         self.assertTrue(b["key_mutants_errors"](good, {"a": all_unviable}, changed, head))
-        missed = [item("m1", "CaughtMutant"), item("m2", "MissedMutant")]
+        missed = {"outcomes": [item("m1", "CaughtMutant"), item("m2", "MissedMutant")]}
         self.assertTrue(b["key_mutants_errors"]({}, {"a": missed}, changed, head))
-        timeout = [item("m1", "CaughtMutant"), item("m2", "Timeout")]
+        timeout = {"outcomes": [item("m1", "CaughtMutant"), item("m2", "Timeout")]}
         self.assertTrue(b["key_mutants_errors"]({}, {"a": timeout}, changed, head))
         self.assertTrue(b["key_mutants_errors"]({}, {"a": None}, changed, head))
 
@@ -1465,17 +1466,57 @@ class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_uses_exit_code_and_zero_enum_without_outcomes(self):
         b = break_module()
         self.assertIn("_mutants_run_data", b)
+        def run_data(*args):
+            try:
+                return b["_mutants_run_data"](*args)
+            except TypeError:
+                return None, "签名不对"
         with tempfile.TemporaryDirectory() as tmp:
-            d, err = b["_mutants_run_data"](tmp, 0, False)
+            d, err = run_data(tmp, 0, False, "")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 0, False, "No mutants to filter\n")
             self.assertEqual(err, "")
             self.assertEqual(d, {"outcomes": []})
-            d, err = b["_mutants_run_data"](tmp, 4, False)
+            d, err = run_data(tmp, 0, False, "all good\n")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 4, False, "No mutants to filter")
             self.assertTrue(err)
             write(tmp, "mutants.out/outcomes.json", json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]}))
-            d, err = b["_mutants_run_data"](tmp, 4, False)
+            d, err = run_data(tmp, 4, False, "")
             self.assertTrue(err)
-            d, err = b["_mutants_run_data"](tmp, 0, True)
+            d, err = run_data(tmp, 0, True, "")
             self.assertTrue(err)
+
+
+    def test_mutants_rejects_fake_formats_and_bad_counts(self):
+        b = break_module()
+        real = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"}]}
+        self.assertTrue(b["_mutants_parse"]([{"name": "m1", "summary": "CaughtMutant"}])[2])
+        self.assertTrue(b["_mutants_parse"]({"caught": 1, "missed": 0, "timeout": 0, "unviable": 0})[2])
+        self.assertEqual(b["_mutants_parse"](real)[2], "")
+        bad = json.loads(json.dumps(real)); bad["caught"] = -1
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["caught"] = "1"
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["caught"] = 2
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "Failure"}]}
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["total_mutants"] = 2
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+
+    def test_mutants_unviable_names_unique_and_nonempty(self):
+        b = break_module()
+        def item(name):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": "Unviable"}
+        data = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"},
+                             item("u1"), item("u1")], "unviable": 2, "caught": 1}
+        changed = {"crates/a/src/x.rs": [1]}
+        manifest = {"unviable": [{"name": "u1", "reason": "compile fail"}]}
+        self.assertTrue(b["key_mutants_errors"](manifest, {"a": data}, changed, "h" * 40))
+        data2 = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"},
+                              item("")], "unviable": 1, "caught": 1}
+        self.assertTrue(b["key_mutants_errors"]({"unviable": []}, {"a": data2}, changed, "h" * 40))
 
     def test_provenance_keeps_secret_syntax_inside_run_scripts(self):
         g = gate_module()
@@ -1589,6 +1630,42 @@ class X45FixForwardChecks(unittest.TestCase):
             self.assertEqual(after.get("status"), "fail")
             self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
 
+    def test_run_contains_only_single_line_run(self):
+        g = gate_module()
+        needle = "cargo nextest run --workspace --all-targets"
+        self.assertTrue(g["_run_contains"](["      - run: cargo nextest run --workspace --all-targets --locked --no-tests=fail"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: |", "          cargo nextest run --workspace --all-targets --locked"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: |", "          cat <<EOF", "cargo nextest run --workspace --all-targets", "EOF"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: echo cargo nextest run --workspace --all-targets"], needle))
+
+    def test_provenance_matrix_axis_only_from_strategy_matrix(self):
+        g = gate_module()
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        head = ("name: nightly\non: workflow_dispatch\njobs:\n  explore:\n"
+                "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+                "    runs-on: ${{ matrix.os }}\n    env:\n      os: [macos-15, windows-2025]\n"
+                "    steps:\n      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertTrue(g["provenance_errors"](head, release))
+        good = ("name: nightly\non: workflow_dispatch\njobs:\n  explore:\n"
+                "    strategy:\n      matrix:\n        os:\n          - ubuntu-24.04\n"
+                "          - macos-15\n          - windows-2025\n"
+                "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                "      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertEqual(g["provenance_errors"](good, release), [])
+        excluded = good.replace("          - windows-2025\n",
+                                "          - windows-2025\n        exclude:\n          - os: windows-2025\n")
+        self.assertTrue(g["provenance_errors"](excluded, release))
+
+    def test_targeted_cmd_isolated_drops_prefix_too(self):
+        b = break_module()
+        cmd = ("python3 -I tools/tests/test_outer.py && "
+               "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check")
+        try:
+            got = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"], isolated=True)
+        except TypeError:
+            got = None
+        self.assertEqual(got, "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop")
+
     def test_nested_j_row_prefers_real_directory_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(tmp, "crates/agent-runtime/Cargo.toml",
@@ -1616,8 +1693,7 @@ class X45FixForwardChecks(unittest.TestCase):
             return {"head": head, "diff_paths": [path],
                     "exclusions": [{"path": path, "reason": "nothing mutable"}],
                     "digest": hashlib.sha256(path.encode()).hexdigest()}
-        outcomes = {"a": {"caught": 0, "missed": 0, "timeout": 0, "unviable": 0},
-                    "b": {"caught": 0, "missed": 0, "timeout": 0, "unviable": 0}}
+        outcomes = {"a": {"outcomes": []}, "b": {"outcomes": []}}
         good = {"zero_enumeration": {"a": rec("crates/a/src/x.rs"), "b": rec("crates/b/src/y.rs")}}
         self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
         missing = {"zero_enumeration": {"a": rec("crates/a/src/x.rs")}}
@@ -1719,18 +1795,49 @@ class X45FixForwardChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             write(tmp, "crates/agent-runtime/Cargo.toml",
                   '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/main.rs", "mod chaos;\n")
             write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
-            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "mod testkit;\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "\n")
             write(tmp, "docs/04-spec/13-invariants.md",
                   "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
             write(tmp, "tools/required_tests.txt", "")
             junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             junit.write_text('<testsuites><testsuite name="s">'
                              '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
                              '</testsuite></testsuites>', encoding="utf-8")
             r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
                                 str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_required_tests_uses_explicit_cargo_target_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "custom"\npath = "tests/alt/main.rs"\n')
+            write(tmp, "crates/agent-runtime/tests/alt/main.rs", "mod run;\n")
+            write(tmp, "crates/agent-runtime/tests/alt/run.rs", "fn t1() {}\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/alt/run.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::custom" name="run::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::alt" name="run::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
 
 def old_deps_digest(plan_mod, root):
