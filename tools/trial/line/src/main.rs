@@ -1,4 +1,4 @@
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -93,7 +93,7 @@ fn key_filter_checks() -> (bool, bool) {
 fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
     (gap_ms < 50 && burst >= 3) || next_press_15ms
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Act { Insert(char), Tab, Newline, Send, Left, Right, Backspace, Paste(String), Ignore }
 struct Keys {
     pressed: KeyFilter,
@@ -489,7 +489,8 @@ fn main() {
         child(args.get(2).map(String::as_str).unwrap_or("read"), args.get(3).map(String::as_str).unwrap_or(""), args.get(4).map(String::as_str).unwrap_or(""));
         return;
     }
-    if cfg!(feature = "try-reedline") { try_reedline_probe(); }
+    #[cfg(feature = "try-reedline")]
+    { try_reedline_probe(); }
     let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("line editor trial target={target}");
     let lock = include_str!("../Cargo.lock");

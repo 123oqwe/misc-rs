@@ -428,11 +428,10 @@ PY
   )
   cat > "$WORK/pip_install_user.sh" <<'SH'
 #!/bin/sh
-cd "$(dirname "$0")"
-PYTHONUSERBASE="$PWD/pyuser" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links wheelhouse --no-deps oademo
+BASE="$1"
+rm -rf "$BASE/pyuser"
+PYTHONUSERBASE="$BASE/pyuser" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links "$BASE/wheelhouse" --no-deps oademo
 SH
-  sed -i '' '2a\
-rm -rf "$PWD/pyuser"' "$WORK/pip_install_user.sh" 2>/dev/null || sed -i '2i rm -rf "$PWD/pyuser"' "$WORK/pip_install_user.sh"
   chmod +x "$WORK/pip_install_user.sh"
   local cmds=(
     "gitclone:sh -c 'rm -rf repo.git repo2 && git init -q --bare repo.git && git clone -q repo.git repo2 && test -d repo2/.git'"
@@ -448,8 +447,8 @@ rm -rf "$PWD/pyuser"' "$WORK/pip_install_user.sh" 2>/dev/null || sed -i '2i rm -
     "awk:awk 'BEGIN{print 1}'"
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
-    "sort:sh -c 'test \"$(printf \"b\\na\\n\" | sort | tr \"\\n\" \" \")\" = \"a b \"'"
-    "pipuser:sh -c 'sh pip_install_user.sh && find pyuser -name oademo.py | grep -q oademo.py'"
+    "sort:sh -c 'printf \"b\\na\\n\" | sort > sort.out && printf \"a\\nb\\n\" > sort.exp && diff sort.out sort.exp'"
+    "pipuser:sh -c 'sh pip_install_user.sh \"$PWD\" && find \"$PWD/pyuser\" -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
