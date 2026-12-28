@@ -291,7 +291,7 @@ def _started_ids():
                     cache[rel] = ''
             for m in re.finditer(r'(?<![A-Za-z0-9_])(?:test_)?' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
                 tail = cache[rel][m.end():m.end() + 600]
-                if 'not built yet' not in tail:
+                if 'not built yet' not in tail and 'stub!(' not in tail:
                     ids.add(cid)
                     break
             if cid in ids:
