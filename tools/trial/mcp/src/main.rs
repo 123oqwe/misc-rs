@@ -265,6 +265,7 @@ const CUT_NONE: usize = 0;
 const CUT_BEFORE: usize = 1;
 const CUT_FULL: usize = 2;
 const CUT_HALF: usize = 3;
+const CUT_HALF10: usize = 4;
 struct CountingWriter<W> {
     inner: W,
     count: Arc<AtomicUsize>,
@@ -276,9 +277,12 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for CountingWriter<W> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let kind = self.kind.load(Ordering::Relaxed);
         let used = self.count.load(Ordering::Relaxed);
-        let cut = (kind == CUT_BEFORE) || (kind == CUT_FULL && self.wrote.load(Ordering::Relaxed)) || (kind == CUT_HALF && used >= 8);
+        let cut = (kind == CUT_BEFORE) || (kind == CUT_FULL && self.wrote.load(Ordering::Relaxed))
+            || (kind == CUT_HALF && used >= 8) || (kind == CUT_HALF10 && used >= 10);
         if cut { return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut"))); }
-        let take = if kind == CUT_HALF { buf.len().min(8usize.saturating_sub(used)) } else { buf.len() };
+        let take = if kind == CUT_HALF { buf.len().min(8usize.saturating_sub(used)) }
+            else if kind == CUT_HALF10 { buf.len().min(10usize.saturating_sub(used)) }
+            else { buf.len() };
         let r = Pin::new(&mut self.inner).poll_write(cx, &buf[..take]);
         if let Poll::Ready(Ok(k)) = &r {
             if self.counted { self.count.fetch_add(*k, Ordering::Relaxed); }
@@ -639,6 +643,15 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let bad = bad_res == Some(false);
     println!("side good={ok} bad_judged={bad_got} expected_bad=false");
     out.push(("requests_we_do_not_support_are_refused".into(), ok, bad));
+
+    // D27 fault challenge: cut after exactly 10 bytes -> TransportSend (not "nothing sent")
+    let (n10, e10) = cut_call(CUT_HALF10, true).await;
+    let c10_ok = n10 == 10 && e10.contains("TransportSend");
+    let (n_bad, e_bad) = cut_call(CUT_BEFORE, true).await;
+    let c10_bad_judge = n_bad == 10 && e_bad.contains("TransportSend");
+    let c10_bad = e_bad.contains("TransportSend") && !c10_bad_judge;
+    println!("challenge_cut10 n={n10} err={e10} bad_n={n_bad} bad_err={e_bad} bad_judged={c10_bad_judge}");
+    out.push(("challenge_write_cut_10".into(), c10_ok, c10_bad));
     out
 }
 
