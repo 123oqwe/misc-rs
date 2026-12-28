@@ -108,13 +108,16 @@ def _module_paths(lines):  # 每一行站在哪几层大括号里；这一行自
     path, head, out, own = [], "", [], []
     for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句：带着 cfg，不带可见性
         out.append("::".join(path)); own.append(cfgs(head + line))
+        depth = 0
         for c in line:
             if c == "{":
                 name = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]|\bpub\b(?:\s*\([^)]*\))?|\bunsafe\b", " ", head)
-                path.append(" ".join([cfgs(head), *name.split()])); head = ""
+                path.append(" ".join([cfgs(head), *name.split()])); head = ""; depth = 0
             elif c == "}":
-                path = path[:-1]; head = ""
-            elif c == ";":
+                path = path[:-1]; head = ""; depth = 0
+            elif c in "([": depth += 1; head += c
+            elif c in ")]": depth = max(0, depth - 1); head += c
+            elif c == ";" and depth == 0:
                 head = ""
             else:
                 head += c
@@ -185,21 +188,34 @@ def _cfg_eval(expr, osname):
     except Exception:
         return None
 
-def _never_built(lines):  # os_*.rs：文件头和测试自己头上的 cfg 合起来，哪个系统都不成立
+def _never_built(lines):
     lines = _no_block_comments("\n".join(lines)).splitlines()
-    spans, conds = _attr_spans(lines), lambda t: re.findall(r"(?:^|\s)#!?\[cfg\((.*?)\)\]", t)
-    crate = [e for _, t, _ in set(spans.values()) if t.startswith("#![") for e in conds(t)]
+    paths, owns = _module_paths(lines)
+    spans = _attr_spans(lines)
+    conds = lambda t: re.findall(r"(?:^|\s)#!?\[cfg\((.*?)\)\]", t)
+    crate = []
+    for _, t, _ in set(spans.values()):
+        if t.startswith("#!["):
+            crate.extend(conds(t))
     dead = lambda es: bool(es) and all(any(_cfg_eval(e, o) is False for e in es) for o in ("linux", "macos", "windows"))
-    head, bad = "", dead(crate)
-    for n, l in enumerate(lines):
-        if n in spans:
-            head += (" " + spans[n][1]) * (spans[n][0] == n)
-        elif l.strip() and not l.strip().startswith("//"):  # 空行、注释隔开的算一组
-            bad = bad or bool(re.search(r"#\[(?:\w+::)*test\b", head)) and dead(crate + conds(head)); head = ""
-    return bad
+    if dead(crate): return True
+    for st, t, en in sorted(set(spans.values())):
+        if not re.search(r"#\[(?:\w+::)*test\b", t):
+            continue
+        k = en + 1
+        while k < len(lines) and (not lines[k].strip() or lines[k].strip().startswith("//")):
+            k += 1
+        if k >= len(lines):
+            continue
+        own = owns[k] if k < len(owns) else ""
+        pth = paths[k] if k < len(paths) else ""
+        es = crate + conds(t) + conds(own) + conds(pth)
+        if dead(es):
+            return True
+    return False
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
-EXIT0 = r"exit(?:\s+0)?\s*(?:(?:[;#]|\d?[<>]).*)?"
+EXIT0 = r"exit(?:\s+0)?\s*(?:(?:[;#&|]|\d?[<>]).*)?"
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = raw = text.splitlines()
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
@@ -209,8 +225,19 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 if s and not re.match(r"set\s+[-+]", s):
                     return {n} if re.fullmatch(EXIT0, s) else set()
         return set()
-    for m in re.finditer(r"^\s*(?:import (pytest|unittest) as|from pytest import mark(?: as)?) ?(\w*)", text, re.M):  # 别名换回原名再看
-        text = re.sub(rf"(?<![\w.]){m[2] or 'mark'}\.(?=\w)", (m[1] or "pytest.mark") + ".", text)
+    aliases = {}
+    for m in re.finditer(r"^\s*import\s+([^\n]+)$", text, re.M):
+        for part in m.group(1).split(","):
+            mm = re.match(r"\s*(pytest|unittest)\s+as\s+(\w+)", part)
+            if mm: aliases[mm.group(2)] = mm.group(1)
+    for m in re.finditer(r"^\s*from\s+pytest\s+import\s+([^\n]+)$", text, re.M):
+        imp = m.group(1).strip().strip("()")
+        for part in imp.split(","):
+            mm = re.match(r"\s*(\w+)(?:\s+as\s+(\w+))?", part)
+            if mm and mm.group(1) in ("mark", "skip"):
+                aliases[mm.group(2) or mm.group(1)] = f"pytest.{mm.group(1)}"
+    for a, b in aliases.items():
+        text = re.sub(rf"(?<![\w.]){re.escape(a)}\.", b + ".", text)
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -515,7 +542,15 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if fn is None:
                 k, m = _lit_key(line), DECL_RE.match(line)
                 here = (spot(mods_old, bl, start), m.group(1)) if m else None
-                if new_all[k] < base_all[k] or (here in decl_new and decl_new[here].count(k) < decl_old[here].count(k)):
+                miss = new_all[k] < base_all[k]
+                if here in decl_new:
+                    miss = decl_new[here].count(k) < decl_old[here].count(k)
+                elif here:
+                    path0, name0 = here[0][0], here[1]
+                    same_path = [v for ((p2, _c2), n2), v in decl_new.items() if p2 == path0 and n2 == name0]
+                    if same_path:
+                        miss = sum(v.count(k) for v in same_path) < decl_old[here].count(k)
+                if miss:
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
             old_segs = ob.get(fn, [])
@@ -532,8 +567,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             nth = sum(1 for a, _, _ in old_segs if a < top and spot(mods_old, bl, a) == here[0])  # 同一处第几个同名的
             if nth < len(fns_new.get(here, ())):
                 same = fns_new[here][nth][k] >= fns_old[here][nth][k]
-            else:  # 搬走了：照原来的规矩
-                same = k in {_lit_key(l) for l in segs[0][1]}
+            else:
+                path0, name0 = here[0][0], here[1]
+                same_path = [c for ((p2, _c2), n2), vals in fns_new.items() if p2 == path0 and n2 == name0 for c in vals]
+                if same_path:
+                    same = same_path[0][k] >= fns_old[here][nth][k]
+                else:  # 搬走了：照原来的规矩
+                    same = k in {_lit_key(l) for l in segs[0][1]}
             if not same:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
