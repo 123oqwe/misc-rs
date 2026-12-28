@@ -478,6 +478,26 @@ def _strip_code(text, keep_strings=False, drop_cfg_test=True):
                         out.append("\n")
                     i += 1
             continue
+        if c in ("r", "b") and nxt in ('"', "#"):
+            k = i + 1
+            hashes = 0
+            while k < n and text[k] == "#":
+                hashes += 1
+                k += 1
+            if k < n and text[k] == '"' and (c == "r" or hashes == 0):
+                close = '"' + "#" * hashes
+                j = k + 1
+                while j < n:
+                    if text.startswith(close, j):
+                        j += len(close)
+                        break
+                    j += 1
+                if keep_strings:
+                    out.append(text[i:j])
+                else:
+                    out.append("")
+                i = j
+                continue
         if c == '"':
             j = i + 1
             while j < n:
@@ -1096,7 +1116,20 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
             if data.get("system") and data.get("system") not in (system, None) and system not in ("nightly", "hand"):
                 if data.get("system") != system:
                     errors.append(f"results are for another system: {data.get('system')}")
-    tests = {e.get("name"): matched_result(data, e.get("name"), root)
+    def _entry_paths(e):
+        card = cards.get(e.get("card"))
+        if not isinstance(card, dict):
+            return None
+        name = e.get("name")
+        paths = []
+        for c in card.get("cases") or []:
+            if isinstance(c, dict) and c.get("name") == name:
+                w = c.get("where")
+                if isinstance(w, str) and w.startswith("test:"):
+                    paths.append(w[5:].split("::")[0])
+        paths.extend(p for p in card.get("tests") or [] if isinstance(p, str))
+        return paths or None
+    tests = {e.get("name"): matched_result(data, e.get("name"), root, paths=_entry_paths(e))
              for e in entries if isinstance(e.get("name"), str)} if data else {}
 
     eval_out = eval_lines(root, merged)
@@ -1126,7 +1159,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
         lane = entry_lane(e)
         by = [b for b in (e.get("by") or []) if isinstance(b, str)]
         missing = [b for b in by if b not in merged]
-        if name in base_by and name not in added_by_seen:
+        if name in base_by and name not in added_by_seen and branch_card(root):
             added_by_seen.add(name)
             extra = [b for b in by if b not in base_by[name]]
             if extra:

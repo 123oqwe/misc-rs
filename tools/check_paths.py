@@ -715,9 +715,9 @@ def main() -> int:
                 valid.update(v)
                 seen.update(s)
                 label_done[0] = True
-        registry_ok = False
-        if tid.startswith("P15-") and "docs/tasks/blocks.json" in changed:
-            reg_errors, registry_ok = _outer_registry_errors(root, mb, head, tid, card)
+        outer_registry_ok = False
+        if "docs/tasks/blocks.json" in changed:
+            reg_errors, outer_registry_ok = _outer_registry_errors(root, mb, head, tid, card)
             errors.extend(reg_errors)
         card_files = [p for p in changed if p.startswith("docs/tasks/")
                       and p.endswith(".json") and not p.endswith("/blocks.json")]
@@ -728,7 +728,7 @@ def main() -> int:
                 base_cards, head_cards = cards_at(root, mb), cards_at(root, head)
                 new_ids = sorted(set(head_cards) - set(base_cards))
                 modified = [i for i in head_cards if i in base_cards and head_cards[i] != base_cards[i]]
-                registry_bad, registry_ok = [], set()
+                registry_bad, fix_registry_ok = [], set()
                 for p in card_files:
                     fn = p.rsplit("/", 1)[-1]
                     if fn == "frozen.json":
@@ -750,7 +750,7 @@ def main() -> int:
                             except (RuntimeError, ValueError):
                                 ok = False
                         if ok:
-                            registry_ok.add(p)
+                            fix_registry_ok.add(p)
                         else:
                             registry_bad.append(p)
                 if len(new_ids) != 1:
@@ -761,9 +761,9 @@ def main() -> int:
                     errors.append("a fix may only add its own card")
                 else:
                     nc = head_cards[new_ids[0]]
-                    ok_cards = set(registry_ok)
+                    ok_cards = set(fix_registry_ok)
                     for p in card_files:
-                        if p in registry_ok:
+                        if p in fix_registry_ok:
                             continue
                         try:
                             hj = json.loads(gout(root, "show", f"{head}:{p}"))
@@ -788,7 +788,7 @@ def main() -> int:
             after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
             card_ok = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
                 (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head)) or \
-                (p == "docs/tasks/blocks.json" and registry_ok)
+                (p == "docs/tasks/blocks.json" and outer_registry_ok)
             changed_now = before_b != after_b
             placeholder = in_base and (before_b or b"").strip() == b"" and card_ok
             data_path = bool(DATA_RE.match(p) or ROOT_DATA_RE.match(p))
