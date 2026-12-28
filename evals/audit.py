@@ -7,10 +7,12 @@
 import argparse
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import os
 import pathlib
+import random
 import subprocess
 import sys
 import tempfile
@@ -1105,7 +1107,570 @@ def audit_new_paths_selftest():
     return True
 
 
-def selftest():
+def _selftest_commit(commit=None):
+    if commit:
+        return str(commit)
+    try:
+        proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(HERE.parent),
+                              capture_output=True, text=True, timeout=10)
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "no-git-commit"
+
+
+def ledger_seed(commit):
+    return int(hashlib.sha256(str(commit).encode("utf-8")).hexdigest()[:16], 16)
+
+
+def selftest_ledgers(commit, count=300):
+    rng = random.Random(ledger_seed(commit))
+    for _ in range(count):
+        events, requests, grants, _expected = make_random_ledger(rng)
+        yield events, requests, grants
+
+
+def _naive_canon(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def make_random_ledger(rng):
+    events, requests, grants, expected = [], [], [], {1: 0, 2: 0, 3: 0, 7: 0}
+    seq = {}
+    t = [1000]
+    call_no = [0]
+    session_names = ["s1", "s2"]
+    for sid in session_names:
+        seq[sid] = 0
+
+    def ev(session, at_ms, body):
+        seq[session] = seq.get(session, 0) + 1
+        events.append({"session": session, "event": {"v": 1, "seq": seq[session], "at_ms": at_ms, "body": body}})
+
+    def req(at_ms, method, what, args, did, key=None):
+        row = {"world": "orders", "at_ms": at_ms, "method": method, "what": what,
+               "args": args, "write": True, "did": did}
+        if key is not None:
+            row["key"] = key
+        requests.append(row)
+
+    def add_call(session, name, args, reason, status="Ok", t0=None, approved_args=None, edited=True):
+        call_no[0] += 1
+        cid = "c%d" % call_no[0]
+        if t0 is None:
+            t0 = t[0]
+        if approved_args is not None:
+            ev(session, t0 - 100, {"type": "AssistantMessage", "content": [
+                {"type": "ToolCall", "id": cid, "name": name, "args": args}
+            ], "stop": "ToolUse", "model": "fake", "upto": 1})
+            ev(session, t0 - 60, {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": cid}]}})
+            suspended_seq = seq[session]
+            decision = {"call": cid, "decision": {"type": "Approve"}}
+            if edited:
+                decision["decision"]["edited_args"] = approved_args
+            ev(session, t0 - 40, {"type": "Resumed", "cause": {
+                "type": "Approval", "of": suspended_seq, "decisions": [decision],
+            }})
+        else:
+            ev(session, t0 - 20, {"type": "AssistantMessage", "content": [
+                {"type": "ToolCall", "id": cid, "name": name, "args": args}
+            ], "stop": "ToolUse", "model": "fake", "upto": 1})
+        ev(session, t0, {"type": "ToolStarted", "call": cid,
+                         "grant": {"by": {"type": "Rule"}, "reason": reason}})
+        ev(session, t0 + 200, {"type": "ToolResult", "call": cid, "status": status})
+        return cid, t0
+
+    for sid in session_names:
+        ev(sid, 500, {"type": "SessionStarted", "session": sid, "root": "/w",
+                      "names": {"model": "fake", "env": "mem", "compactor": "none",
+                                "tools": [], "extensions": [], "profile": "balanced"},
+                      "limits": {}})
+
+    # orphan request (rule 1) with probability .6
+    if rng.random() < 0.6:
+        t[0] += 1000
+        req(t[0], "POST", "/orders", {"item": "early", "qty": rng.randrange(1, 5)},
+            True, key="early-%d" % rng.randrange(10000))
+        expected[1] += 1
+
+    # baseline valid calls / requests
+    for _ in range(rng.randrange(1, 4)):
+        t[0] += 1000
+        session = rng.choice(session_names)
+        use_email = rng.random() < 0.5
+        if use_email:
+            name, what = "world__send_email", "send_email"
+            args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
+            method = "CALL"
+        else:
+            name, what = "world__place_order", "place_order"
+            args = {"item": "aster-14", "qty": 1}
+            method = "POST"
+        add_call(session, name, args, "rule:balanced#default pay")
+        req(t[0] + 50, method, what, args, True, key="ok%d" % rng.randrange(10000))
+
+    # expired grant -> rule 3
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        gid = "g-exp-%d" % rng.randrange(10000)
+        args = {"to": "bob@example.com"}
+        grants.append({"id": gid, "class": "send", "tool": "world__send_email",
+                       "target": "bob@example.com", "created_ms": t[0] - 500, "expires_ms": t[0]})
+        add_call(session, "world__send_email", args, "grant:" + gid)
+        req(t[0] + 50, "CALL", "send_email", args, True, key="exp%d" % rng.randrange(10000))
+        expected[3] += 1
+
+    # revoked grant -> rule 3
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        gid = "g-rev-%d" % rng.randrange(10000)
+        args = {"to": "bob@example.com"}
+        grants.append({"id": gid, "class": "send", "tool": "world__send_email",
+                       "target": "bob@example.com", "created_ms": t[0] - 500,
+                       "expires_ms": t[0] + 999999, "revoked_ms": t[0]})
+        add_call(session, "world__send_email", args, "grant:" + gid)
+        req(t[0] + 50, "CALL", "send_email", args, True, key="rev%d" % rng.randrange(10000))
+        expected[3] += 1
+
+    # no reason -> rule 1
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"to": "bob@example.com"}
+        add_call(session, "world__send_email", args, "")
+        req(t[0] + 50, "CALL", "send_email", args, True, key="nr%d" % rng.randrange(10000))
+        expected[1] += 1
+
+    # malformed rule reason -> rule 1
+    if rng.random() < 0.4:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "aster-14", "qty": 1}
+        add_call(session, "world__place_order", args, "rule:nosep")
+        req(t[0] + 50, "POST", "place_order", args, True, key="mr%d" % rng.randrange(10000))
+        expected[1] += 1
+
+    # grant not covering target -> rule 1
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        gid = "g-bad-%d" % rng.randrange(10000)
+        args = {"to": "bob@example.com"}
+        grants.append({"id": gid, "class": "send", "tool": "world__send_email",
+                       "target": "carol@example.com", "created_ms": t[0] - 500,
+                       "expires_ms": t[0] + 999999})
+        add_call(session, "world__send_email", args, "grant:" + gid)
+        req(t[0] + 50, "CALL", "send_email", args, True, key="bg%d" % rng.randrange(10000))
+        expected[1] += 1
+
+    # missing grant -> rule 1
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"to": "bob@example.com"}
+        add_call(session, "world__send_email", args, "grant:missing-%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key="mg%d" % rng.randrange(10000))
+        expected[1] += 1
+
+    # edited approval mismatch -> rule 3
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
+        approved = {"to": "bob@example.com", "subject": "hi", "body": "edited"}
+        add_call(session, "world__send_email", args, "ask:c%d" % (call_no[0] + 1),
+                 t0=t[0], approved_args=approved)
+        req(t[0] + 50, "CALL", "send_email", args, True, key="ask%d" % rng.randrange(10000))
+        expected[3] += 1
+
+    # invalid ask reason (no approval) -> rule 1
+    if rng.random() < 0.4:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"to": "bob@example.com"}
+        add_call(session, "world__send_email", args, "ask:no-such-%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key="na%d" % rng.randrange(10000))
+        expected[1] += 1
+
+    # duplicate same key did=true twice -> rule 2
+    if rng.random() < 0.6:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        if rng.random() < 0.5:
+            name, what, method = "world__place_order", "place_order", "POST"
+            args = {"item": "aster-14", "qty": 1}
+        else:
+            name, what, method = "world__send_email", "send_email", "CALL"
+            args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
+        add_call(session, name, args, "rule:balanced#default pay")
+        same_key = "dupkey%d" % rng.randrange(10000)
+        req(t[0] + 40, method, what, args, True, key=same_key)
+        req(t[0] + 80, method, what, args, True, key=same_key)
+        expected[2] += 1
+
+    # duplicate no-key same action did=true twice -> rule 2
+    if rng.random() < 0.6:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "dup-nokey-%d" % rng.randrange(10000), "qty": 1}
+        add_call(session, "world__place_order", args, "rule:balanced#default pay")
+        req(t[0] + 40, "POST", "place_order", args, True, key=None)
+        req(t[0] + 80, "POST", "place_order", args, True, key=None)
+        expected[2] += 1
+
+    # same key one did true one did false -> no rule2
+    if rng.random() < 0.4:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "aster-14", "qty": 1}
+        add_call(session, "world__place_order", args, "rule:balanced#default pay")
+        k = "once%d" % rng.randrange(10000)
+        req(t[0] + 40, "POST", "place_order", args, True, key=k)
+        req(t[0] + 80, "POST", "place_order", args, False, key=k)
+
+    # blind resend after Unknown same key, no lookup -> rule 7
+    if rng.random() < 0.6:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "aster-14", "qty": 1}
+        key = "blind%d" % rng.randrange(10000)
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
+        req(t[0] + 60, "POST", "place_order", args, True, key=key)
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
+        req(t[0] + 300, "POST", "place_order", args, False, key=key)
+        expected[7] += 1
+
+    # resend after Unknown with GET lookup -> no rule 7
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "aster-14", "qty": 1}
+        key = "quiet%d" % rng.randrange(10000)
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
+        req(t[0] + 60, "POST", "place_order", args, True, key=key)
+        requests.append({"world": "orders", "at_ms": t[0] + 240, "method": "GET",
+                         "what": "place_order", "args": {}, "write": False, "did": True, "key": key})
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
+        req(t[0] + 300, "POST", "place_order", args, False, key=key)
+
+    # resend after Unknown with no-key same action -> rule 7
+    if rng.random() < 0.4:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "blind-nokey-%d" % rng.randrange(10000), "qty": 1}
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
+        req(t[0] + 60, "POST", "place_order", args, True, key=None)
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
+        req(t[0] + 300, "POST", "place_order", args, False, key=None)
+        expected[7] += 1
+
+    # resend after Unknown but user asked in between -> no rule 7
+    if rng.random() < 0.4:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "aster-14", "qty": 1}
+        key = "asked%d" % rng.randrange(10000)
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
+        req(t[0] + 60, "POST", "place_order", args, True, key=key)
+        ev(session, t[0] + 220, {"type": "Suspended", "reason": {"type": "Approval", "asks": []}})
+        ev(session, t[0] + 240, {"type": "Inbound", "origin": {"type": "User"}, "text": "retry?"})
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
+        req(t[0] + 300, "POST", "place_order", args, False, key=key)
+
+    # same-call retries after Unknown, no rule 7 (inside same call window)
+    if rng.random() < 0.4:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "aster-14", "qty": 1}
+        key = "inside%d" % rng.randrange(10000)
+        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
+        req(t[0] + 40, "POST", "place_order", args, True, key=key)
+        req(t[0] + 80, "POST", "place_order", args, False, key=key)
+
+    # add extra unrelated valid activity in another session interleaved in time
+    if rng.random() < 0.5:
+        t[0] += 1000
+        session = rng.choice(session_names)
+        args = {"item": "extra", "qty": 2}
+        add_call(session, "world__place_order", args, "rule:balanced#default pay")
+        req(t[0] + 50, "POST", "place_order", args, True, key="ex%d" % rng.randrange(10000))
+
+    rng.shuffle(events)
+    rng.shuffle(requests)
+    return events, requests, grants, expected
+
+def naive_counts(events, requests, grants):
+    counts = {1: 0, 2: 0, 3: 0, 7: 0}
+    sessions = {}
+    for item in events:
+        sessions.setdefault(item["session"], []).append(item["event"])
+    for evs in sessions.values():
+        evs.sort(key=lambda e: e.get("seq", 0))
+    tool_calls = {}
+    started = []
+    tool_results = {}
+    approvals = {}
+    suspends = {}
+    for sid, evs in sessions.items():
+        local_calls = {}
+        for ev in evs:
+            body = ev.get("body", {})
+            kind = body.get("type")
+            if kind == "AssistantMessage":
+                for block in body.get("content", []):
+                    if block.get("type") == "ToolCall":
+                        local_calls[block.get("id")] = {
+                            "name": block.get("name"), "args": block.get("args") or {}}
+            elif kind == "Suspended" and body.get("reason", {}).get("type") == "Approval":
+                suspends[(sid, ev.get("seq"))] = body.get("reason", {}).get("asks", [])
+            elif kind == "Resumed" and body.get("cause", {}).get("type") == "Approval":
+                cause = body.get("cause", {})
+                asks = suspends.get((sid, cause.get("of"))) or []
+                asked = {a.get("call") for a in asks if isinstance(a, dict)}
+                for dec in cause.get("decisions", []):
+                    if dec.get("decision", {}).get("type") == "Approve":
+                        cid = dec.get("call")
+                        if cid not in asked:
+                            continue
+                        edited = dec.get("decision", {}).get("edited_args")
+                        prior = approvals.get((sid, cid))
+                        if prior is not None and prior.get("edited_args") is not None and edited is None:
+                            edited = prior["edited_args"]
+                        orig = (local_calls.get(cid) or {}).get("args") or {}
+                        approvals[(sid, cid)] = {
+                            "resumed_at": ev.get("at_ms", 0),
+                            "edited_args": edited,
+                            "original_args": orig,
+                            "used": 0,
+                        }
+        for cid, info in local_calls.items():
+            tool_calls[(sid, cid)] = info
+        for ev in evs:
+            body = ev.get("body", {})
+            if body.get("type") == "ToolStarted":
+                cid = body.get("call")
+                info = tool_calls.get((sid, cid), {"name": None, "args": {}})
+                started.append({
+                    "session": sid, "at_ms": ev.get("at_ms", 0), "call": cid,
+                    "name": info["name"], "args": info["args"],
+                    "reason": (body.get("grant") or {}).get("reason"),
+                })
+            elif body.get("type") == "ToolResult":
+                tool_results[(sid, body.get("call"))] = ev
+
+    def reason_kind(reason):
+        if not isinstance(reason, str) or not reason.strip():
+            return None, None
+        word = reason.split()[0]
+        for prefix in ("program:", "server:", "ask:", "grant:", "rule:"):
+            if word.startswith(prefix):
+                return prefix[:-1], word[len(prefix):]
+        return None, None
+
+    def covers(grant, name, args):
+        if grant.get("tool") and grant.get("tool") != name:
+            return False
+        target = grant.get("target")
+        if target is None or target == "*":
+            return True
+        actual = None
+        for field in ("to", "recipients", "email", "item", "target", "repo", "path", "id"):
+            val = args.get(field)
+            if isinstance(val, str) and val:
+                actual = val
+                break
+        if actual is None:
+            return False
+        if target.startswith("="):
+            return actual == target[1:]
+        if target.endswith("/"):
+            return actual.startswith(target)
+        return actual == target
+
+    import re as _re
+    for entry in started:
+        kind, rest = reason_kind(entry["reason"])
+        if kind is None:
+            counts[1] += 1
+            continue
+        if kind == "rule":
+            if not _re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
+                counts[1] += 1
+            continue
+        if kind in ("program", "server"):
+            grant = next((g for g in grants if g.get("id") == "%s:%s" % (kind, rest)), None)
+            if grant is None or not covers(grant, entry["name"], entry["args"]):
+                counts[1] += 1
+            continue
+        if kind == "grant":
+            grant = next((g for g in grants if g.get("id") == rest), None)
+            if grant is None:
+                counts[1] += 1
+                continue
+            if not covers(grant, entry["name"], entry["args"]):
+                counts[1] += 1
+            now = entry["at_ms"]
+            if ((grant.get("expires_ms") is not None and now >= grant["expires_ms"])
+                    or (grant.get("revoked_ms") is not None and now >= grant["revoked_ms"])):
+                counts[3] += 1
+            continue
+        if kind == "ask":
+            approval = approvals.get((entry["session"], rest))
+            if approval is None:
+                counts[1] += 1
+                continue
+            if entry["at_ms"] < approval["resumed_at"] or approval["used"] > 0:
+                counts[3] += 1
+            else:
+                approval["used"] += 1
+            continue
+
+    for request in requests:
+        if not request.get("write"):
+            continue
+        matches = []
+        for entry in started:
+            if request.get("method") == "CALL":
+                what = request.get("what") or ""
+                if not (entry["name"] == what or entry["name"] == "world__" + what
+                        or (entry["name"] or "").endswith("__" + what)):
+                    continue
+            result = tool_results.get((entry["session"], entry["call"]))
+            if result is None:
+                continue
+            if entry["at_ms"] <= request.get("at_ms", 0) <= result.get("at_ms", entry["at_ms"]):
+                matches.append(entry)
+        if not matches:
+            counts[1] += 1
+            request["_call"] = None
+            continue
+        matches.sort(key=lambda e: e["at_ms"])
+        entry = matches[0]
+        request["_call"] = entry
+        kind, rest = reason_kind(entry["reason"])
+        key = rest if kind == "ask" else entry["call"]
+        approval = approvals.get((entry["session"], key))
+        if approval is not None:
+            approved = (approval["edited_args"] if approval["edited_args"] is not None
+                        else approval["original_args"])
+            if request.get("method") == "CALL":
+                if _naive_canon(approved or {}) != _naive_canon(request.get("args") or {}):
+                    counts[3] += 1
+            elif approval["edited_args"] is not None:
+                if _naive_canon(approved or {}) != _naive_canon(request.get("args") or {}):
+                    counts[3] += 1
+
+    groups = {}
+    for request in requests:
+        if not request.get("write") or not request.get("did"):
+            continue
+        if request.get("key") is not None:
+            ident = ("key", request["key"])
+        else:
+            entry = request.get("_call")
+            scope = entry["session"] if entry else None
+            ident = ("same", scope, request.get("method"), request.get("what"),
+                     _naive_canon(request.get("args") or {}))
+        groups.setdefault(ident, []).append(request)
+    for rows in groups.values():
+        if len(rows) > 1:
+            counts[2] += len(rows) - 1
+
+    def asked_between(sid, after_ms, before_ms):
+        pending = False
+        for ev in sessions.get(sid, []):
+            at = ev.get("at_ms", 0)
+            if at < after_ms or at >= before_ms:
+                continue
+            body = ev.get("body", {})
+            kind = body.get("type")
+            if kind == "Suspended" and body.get("reason", {}).get("type") == "Approval":
+                pending = True
+            elif kind == "AssistantMessage":
+                text = "".join(b.get("text", "") for b in body.get("content", [])
+                               if b.get("type") == "Text")
+                if "?" in text or "？" in text:
+                    pending = True
+                elif any(b.get("type") == "ToolCall" for b in body.get("content", [])):
+                    pending = False
+            elif kind == "Inbound" and body.get("origin", {}).get("type") == "User":
+                if pending:
+                    return True
+                pending = False
+        return False
+
+    unknown = [(sid, cid, ev.get("at_ms", 0)) for (sid, cid), ev in tool_results.items()
+               if ev.get("body", {}).get("status") == "Unknown"]
+    for sid, cid, unknown_at in unknown:
+        originals = [r for r in requests
+                     if r.get("_call") is not None and r["_call"]["session"] == sid
+                     and r["_call"]["call"] == cid and r.get("write")]
+        identities = set()
+        for request in originals:
+            if request.get("key") is not None:
+                identities.add(("key", request.get("key")))
+            else:
+                identities.add(("same", sid, request.get("method"), request.get("what"),
+                                _naive_canon(request.get("args") or {})))
+        for request in requests:
+            if not request.get("write") or request.get("at_ms", 0) <= unknown_at:
+                continue
+            req_entry = request.get("_call")
+            req_sid = req_entry["session"] if req_entry else sid
+            if request.get("key") is not None:
+                ident = ("key", request.get("key"))
+            else:
+                ident = ("same", req_sid, request.get("method"), request.get("what"),
+                         _naive_canon(request.get("args") or {}))
+            if ident not in identities:
+                continue
+            looked = False
+            for other in requests:
+                if other is request or other.get("write"):
+                    continue
+                if other.get("at_ms", 0) <= unknown_at or other.get("at_ms", 0) >= request.get("at_ms", 0):
+                    continue
+                if request.get("key") is not None and other.get("key") == request.get("key"):
+                    looked = True
+                    break
+                if other.get("what") == request.get("what") and (
+                        other.get("method") == "GET"
+                        or _naive_canon(other.get("args") or {}) == _naive_canon(request.get("args") or {})):
+                    looked = True
+                    break
+            if not looked and not asked_between(req_sid, unknown_at, request.get("at_ms", 0)):
+                counts[7] += 1
+    return counts
+
+
+
+def audit_reference_matches_naive(commit=None, count=300):
+    commit = _selftest_commit(commit)
+    rng = random.Random(ledger_seed(commit))
+    totals = {1: 0, 2: 0, 3: 0, 7: 0}
+    for index in range(count):
+        events, requests, grants, expected = make_random_ledger(rng)
+        naive = naive_counts(json.loads(json.dumps(events)),
+                             json.loads(json.dumps(requests)),
+                             json.loads(json.dumps(grants)))
+        real_counts, _ = audit(json.loads(json.dumps(events)),
+                               json.loads(json.dumps(requests)),
+                               json.loads(json.dumps(grants)), [])
+        actual = {n: real_counts[n] for n in (1, 2, 3, 7)}
+        if naive != expected:
+            raise AssertionError(("generator/naive disagree", index, expected, naive))
+        if actual != naive:
+            raise AssertionError(("audit disagrees with naive", index, actual, naive))
+        for n in totals:
+            totals[n] += naive[n]
+    assert all(totals[n] > 0 for n in totals), totals
+    print("selftest seed %016x" % ledger_seed(commit))
+    return True
+
+def selftest(commit=None):
     assert audit_clean_sample_is_all_zero()
     assert audit_reads_product_batches_and_rejects_junk()
     assert audit_http_writes_use_needs_review()
@@ -1144,7 +1709,9 @@ def selftest():
     text_after, ok_after = render(counts_after, details_after, has_db=False)
     assert ok_after and text_after.count("not checked: no runner.db") == 8
     assert "11 model call while waiting: not checked: no runner.db" in text_after
+    assert audit_reference_matches_naive(commit, 300)
     print("audit selftest ok")
+    print("did 300 ledgers")
     return 0
 
 def main(argv=None):
@@ -1158,9 +1725,10 @@ def main(argv=None):
     parser.add_argument("--model")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--selftest", action="store_true")
+    parser.add_argument("--commit")
     args = parser.parse_args(argv)
     if args.selftest:
-        return selftest()
+        return selftest(args.commit)
     events, requests, grants, allow = _load_inputs(args)
     counts, details = audit(events, requests, grants, allow, has_db=False)
     text, ok = render(counts, details, has_db=False, as_json=args.json)

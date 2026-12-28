@@ -176,7 +176,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             cases = ch.get("cases")
             script = str(ch.get("script") or "").strip()
             if kind == "mutation":
-                if not str(ch.get("patch") or "").strip():
+                if not str(ch.get("patch") or ch.get("bad") or "").strip():
                     errors.append(f"挑战 {cid}: mutation 挑战没有补丁")
                 has_cases = isinstance(cases, list) and bool(cases)
                 if has_cases and script:
@@ -189,7 +189,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                     if ch.get("exit") != 0:
                         errors.append(f"挑战 {cid}: 退出码不是 0")
                 if script:
-                    if not str(ch.get("assertion") or "").strip():
+                    if not str(ch.get("assertion") or ch.get("red_says") or "").strip():
                         errors.append(f"挑战 {cid}: mutation 挑战没有断言原文")
                     files = ch.get("files")
                     if files is not None:
@@ -198,6 +198,9 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             else:
                 if not script:
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
+                elif (not str(ch.get("bad") or "").strip()
+                      or not str(ch.get("red_says") or "").strip()):
+                    errors.append(f"challenge {cid} never went red: missing bad or red_says")
             if ch.get("script") and kind != "mutation":
                 seen_scripts.append(ch.get("script"))
             if ch.get("patch"):
@@ -505,6 +508,11 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
         seen.add(rid)
         if rid not in set(selected):
             errors.append(f"{rid}: 不在选中的候选里")
+        spec = (expected or {}).get(rid, {})
+        challenge = spec.get("mode") == "challenge"
+        if challenge and r.get("challenge_error"):
+            errors.append(f"challenge {rid} {r['challenge_error']}")
+            continue
         if r.get("restored_green") is False:
             errors.append(f"{rid}: 还原后没有变绿")
         if r.get("commit") != expected_head:
@@ -518,8 +526,6 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
             errors.append(f"{rid}: 命令经过管道，退出码不可信")
         if r.get("exit") == 0 and r.get("command_exit") not in (0, None):
             errors.append(f"{rid}: 命令非零被管道或外层吞掉")
-        spec = (expected or {}).get(rid, {})
-        challenge = spec.get("mode") == "challenge"
         status = r.get("status")
         if challenge and status in ("ok", "passed"):
             if r.get("exit") != 0 or r.get("command_exit") != 0:
@@ -753,6 +759,145 @@ def _safe_rel(rel):
     if not isinstance(rel, str) or not rel.strip() or rel.startswith("/"):
         return False
     return ".." not in pathlib.PurePosixPath(rel).parts
+
+
+_DID_THRESHOLD_RE = re.compile(
+    r"(\d+)\s*(?:行|份|条|遍|轮|张|棵|串|封|步|对|组|套|台|种|字节|个(?!\s*线程))")
+_DID_LINE_RE = re.compile(r"^did\s+(\d+)\s+(\S.*?)\s*$")
+
+
+def _challenge_did_min(entry):
+    if not isinstance(entry, dict):
+        return 0
+    text = "\n".join(str(entry.get(key) or "") for key in ("how", "catches", "red"))
+    nums = [int(m.group(1)) for m in _DID_THRESHOLD_RE.finditer(text)]
+    return max(nums) if nums else 0
+
+
+def _script_did(output):
+    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    m = _DID_LINE_RE.match(lines[-1])
+    return int(m.group(1)) if m else None
+
+
+def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_sha):
+    text = "\n".join([script_text or ""] + list(attached_texts or []))
+    tokens = set()
+    for m in re.finditer(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", text):
+        tokens.add(m.group(0).lstrip("./"))
+    for m in re.finditer(r"\b(test_[A-Za-z0-9_]+\.py|[A-Za-z0-9_]+_test\.py)\b", text):
+        tokens.add(m.group(1))
+    card_tests = [p for p in ((card or {}).get("tests") or []) if isinstance(p, str)]
+    base_files = None
+
+    def base_has(rel):
+        nonlocal base_files
+        if base_files is None:
+            r = _git(repo, "ls-tree", "-r", "--name-only", base_sha)
+            base_files = set(r.stdout.splitlines()) if r.returncode == 0 else set()
+        return rel in base_files
+
+    for p in card_tests:
+        if any(tok == p or tok.startswith(p.rstrip("/") + "/") for tok in tokens):
+            return p
+    for name in sorted(set(re.findall(r"--test\s+([A-Za-z0-9_]+)", text))):
+        pkg_m = re.search(r"(?:-p|--package)\s+([A-Za-z0-9_-]+)", text)
+        pkg = pkg_m.group(1) if pkg_m else None
+        candidates = [f"tests/{name}.rs", f"tests/{name}/main.rs"]
+        if pkg:
+            candidates = [f"crates/{pkg}/tests/{name}.rs",
+                          f"crates/{pkg}/tests/{name}/main.rs",
+                          f"tests/{pkg}/tests/{name}.rs",
+                          f"tests/{pkg}/tests/{name}/main.rs"] + candidates
+        for cand in candidates:
+            if cand in card_tests:
+                return cand
+            if _is_test_file(cand, card) and base_has(cand):
+                return cand
+        if not pkg:
+            for path in sorted(base_files or []):
+                if path.endswith(f"/tests/{name}.rs") or path.endswith(f"/tests/{name}/main.rs"):
+                    if _is_test_file(path, card):
+                        return path
+    for tok in sorted(tokens):
+        if tok.startswith(("http:", "https:")):
+            tok = ""
+        if tok and _is_test_file(tok, card):
+            if base_has(tok):
+                return tok
+            if "/" not in tok and any(path.endswith("/" + tok) for path in (base_files or ())):
+                return tok
+    return None
+
+
+def _pr_body_text():
+    body = os.environ.get("OA_PR_BODY")
+    if body is not None:
+        return body
+    body_path = os.environ.get("OA_PR_BODY_FILE")
+    if body_path:
+        try:
+            return pathlib.Path(body_path).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+    ev_path = os.environ.get("GITHUB_EVENT_PATH")
+    if ev_path:
+        try:
+            data = json.loads(pathlib.Path(ev_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        pr = data.get("pull_request") or {}
+        if isinstance(pr, dict) and isinstance(pr.get("body"), str):
+            return pr["body"]
+        issue = data.get("issue") or {}
+        if isinstance(issue, dict) and isinstance(issue.get("body"), str):
+            return issue["body"]
+    return ""
+
+
+def _trial_challenge_names(repo, check_sha, challenges):
+    names = []
+    if check_sha:
+        text = _show(repo, check_sha, "check.json")
+        if text:
+            try:
+                data = json.loads(text)
+            except ValueError:
+                data = None
+            if isinstance(data, dict) and isinstance(data.get("challenges"), list):
+                for c in data["challenges"]:
+                    if isinstance(c, dict) and c.get("id"):
+                        names.append(str(c["id"]))
+    if not names:
+        for c in challenges or []:
+            if not isinstance(c, dict) or c.get("when") != "pr" or c.get("case"):
+                continue
+            n = c.get("id") or c.get("kind")
+            if n and str(n) not in names:
+                names.append(str(n))
+        if not names:
+            for c in challenges or []:
+                if not isinstance(c, dict) or c.get("when") != "pr":
+                    continue
+                n = c.get("id") or c.get("kind") or c.get("case")
+                if n and str(n) not in names:
+                    names.append(str(n))
+    return names
+
+
+def _trial_challenge_errors(repo, check_sha, challenges):
+    names = _trial_challenge_names(repo, check_sha, challenges)
+    body = _pr_body_text()
+    errors = []
+    for name in names:
+        pat = re.compile(r"RESULT\s+challenge_" + re.escape(name) + r"\s+ok\b")
+        if not pat.search(body):
+            errors.append(f"challenge {name} missing RESULT challenge_{name} ok in PR body")
+    if not names:
+        errors.append("trial card has no challenges to show in PR body")
+    return errors
 
 
 def _show_bytes(repo, sha, path):
@@ -1016,14 +1161,203 @@ def _git_patch_files(tree, patch_text):
     return paths, ""
 
 
+def _is_bad_patch_product_file(path, card, challenges=None):
+    owns_edits = []
+    if isinstance(card, dict):
+        for key in ("owns", "edits", "creates"):
+            vals = card.get(key)
+            if isinstance(vals, list):
+                owns_edits.extend(v for v in vals if isinstance(v, str))
+    if owns_edits:
+        return _is_mutation_patch_file(path, card, challenges)
+    if _is_test_file(path, card) or path.startswith(("tests/", "check/", ".github/", "docs/")):
+        return False
+    if _is_fixture_like_path(path):
+        return False
+    return True
+
+
+def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want, run_env,
+                              tmp, cid, challenges=None):
+    script_rel = str(ch.get("script") or "").strip()
+    rec = {"id": cid, "commit": head_sha, "command": "script:" + script_rel,
+           "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
+           "status": "not_run", "failed_test": "", "failed_cases": [], "message": "",
+           "before_exit": None, "patched_exit": None, "restored_exit": None,
+           "before_output": "", "patched_output": "", "restored_output": "",
+           "challenge_error": ""}
+    script_text = _show(repo, check_sha, script_rel) if script_rel else None
+    if script_text is None:
+        rec["message"] = "missing script"
+        rec["challenge_error"] = "never went red"
+        return rec
+    bad_rel = str(ch.get("bad") or "").strip()
+    red_says = ch.get("red_says") if isinstance(ch.get("red_says"), str) else ""
+    if not bad_rel or not red_says.strip():
+        rec["message"] = "missing bad patch or red_says"
+        rec["challenge_error"] = "never went red"
+        return rec
+    attached = []
+    for rel in (ch.get("files") or []):
+        if _safe_rel(rel):
+            text = _show(repo, check_sha, rel)
+            if text is not None:
+                attached.append(text)
+    if want.get("kind") != "pair" and ch.get("kind") != "pair":
+        hit = _script_reruns_existing_tests(script_text, attached, card, repo, base_sha)
+        if hit:
+            rec["message"] = f"script runs existing test {hit}"
+            rec["challenge_error"] = "only reruns existing tests"
+            return rec
+    bad_text = _show(repo, check_sha, bad_rel)
+    if bad_text is None:
+        rec["message"] = f"missing bad patch {bad_rel}"
+        rec["challenge_error"] = "never went red"
+        return rec
+    staged_dests = _script_dest_paths(ch)
+    if staged_dests is None:
+        rec["message"] = "script or attached file path is invalid"
+        rec["challenge_error"] = "never went red"
+        return rec
+    tree = str(pathlib.Path(tmp) / f"ch-{cid}")
+
+    def add_tree():
+        _git(repo, "worktree", "remove", "--force", tree)
+        _git(repo, "worktree", "prune")
+        r = _git(repo, "worktree", "add", "--detach", tree, head_sha)
+        return None if r.returncode == 0 else f"建不了干净副本: {r.stderr.strip()}"
+
+    def stage_tree():
+        script_path, _, err = _stage_script_files(repo, check_sha, ch, tree)
+        if err:
+            return None, err
+        return script_path, None
+
+    rec["runs"] = {}
+    try:
+        err = add_tree()
+        if err:
+            rec["message"] = err
+            rec["challenge_error"] = "never went red"
+            return rec
+        script_path, err = stage_tree()
+        if err:
+            rec["message"] = err
+            rec["challenge_error"] = "never went red"
+            return rec
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
+        rc1, out1, timed1 = _run_cmd(tree, script_cmd, env=run_env)
+        rec["before_exit"] = rc1
+        rec["before_output"] = out1[-2000:]
+        rec["runs"]["before"] = {"exit": rc1, "output": out1[-2000:], "timed_out": timed1}
+        if timed1 or rc1 != 0:
+            rec["message"] = out1[-1800:] or "good tree script failed"
+            rec["challenge_error"] = "never went red"
+            return rec
+        got = _script_did(out1)
+        need = _challenge_did_min({**ch, **(want or {})})
+        if got is None:
+            rec["message"] = out1[-1800:] or "script did not print did line"
+            rec["challenge_error"] = "did not say how much it did"
+            return rec
+        if got < need:
+            rec["message"] = out1[-1800:]
+            rec["challenge_error"] = f"did {got} < {need}"
+            return rec
+        err = add_tree()
+        if err:
+            rec["status"] = "restore_failed"
+            rec["message"] = err
+            return rec
+        script_path, err = stage_tree()
+        if err:
+            rec["status"] = "restore_failed"
+            rec["message"] = err
+            return rec
+        patch_files, err = _git_patch_files(tree, bad_text)
+        if err or not patch_files:
+            rec["status"] = "patch_failed"
+            rec["message"] = err or "bad patch changes no files"
+            rec["challenge_error"] = "never went red"
+            return rec
+        if any(f in staged_dests for f in patch_files):
+            rec["status"] = "patch_failed"
+            rec["message"] = "bad patch changes script or fixture file"
+            rec["challenge_error"] = "never went red"
+            return rec
+        if any(not _is_bad_patch_product_file(f, card, challenges) for f in patch_files):
+            rec["status"] = "patch_failed"
+            rec["message"] = "bad patch changes test, fixture or non-product file"
+            rec["challenge_error"] = "never went red"
+            return rec
+        ap = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], cwd=tree,
+                            input=bad_text, text=True, capture_output=True)
+        if ap.returncode != 0:
+            rec["message"] = ap.stderr.strip() or "bad patch does not apply"
+            rec["status"] = "patch_failed"
+            rec["challenge_error"] = "never went red"
+            return rec
+        rec["patch_applied"] = True
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
+        rc2, out2, timed2 = _run_cmd(tree, script_cmd, env=run_env)
+        rec["patched_exit"] = rc2
+        rec["patched_output"] = _excerpt_with(out2, red_says)
+        rec["exit"] = rc2
+        rec["command_exit"] = rc2
+        rec["runs"]["patched"] = {"exit": rc2, "output": rec["patched_output"], "timed_out": timed2}
+        err = add_tree()
+        if err:
+            rec["status"] = "restore_failed"
+            rec["message"] = err
+            return rec
+        script_path, err = stage_tree()
+        if err:
+            rec["status"] = "restore_failed"
+            rec["message"] = err
+            return rec
+        script_cmd = f"bash -euo pipefail {shlex.quote(script_path)}"
+        rc3, out3, timed3 = _run_cmd(tree, script_cmd, env=run_env)
+        rec["restored_exit"] = rc3
+        rec["restored_output"] = out3[-2000:]
+        rec["runs"]["restored"] = {"exit": rc3, "output": out3[-2000:], "timed_out": timed3}
+        restored_ok = rc3 == 0 and not timed3
+        rec["restored_green"] = restored_ok
+        rec["compiled"] = not _is_compile_error(out2)
+        if timed2 or timed3:
+            rec["status"] = "timeout"
+            rec["message"] = (out2 if timed2 else out3)[-2000:] or "运行超时"
+        elif rc2 == 0:
+            rec["status"] = "survived"
+            rec["message"] = rec["patched_output"]
+            rec["challenge_error"] = "never went red"
+        elif red_says not in out2:
+            rec["status"] = "wrong_error"
+            rec["message"] = rec["patched_output"] or "打补丁后失败但输出里没有 red_says"
+            rec["challenge_error"] = "never went red"
+        elif not restored_ok:
+            rec["status"] = "restore_failed"
+            rec["message"] = out3[-2000:] or "还原后运行失败"
+        else:
+            rec["status"] = "ok"
+            rec["exit"] = 0
+            rec["command_exit"] = 0
+            rec["output"] = out1[-2000:]
+            rec["message"] = out1[-2000:]
+            rec["compiled"] = True
+        return rec
+    finally:
+        _git(repo, "worktree", "remove", "--force", tree)
+        _git(repo, "worktree", "prune")
+
+
 def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges=None):
     rec = {"id": cid, "commit": head_sha, "command": "script:" + str(ch.get("script") or ""),
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
            "status": "not_run", "failed_test": "", "failed_cases": [],
            "message": "", "before_exit": None, "patched_exit": None, "restored_exit": None,
            "before_output": "", "patched_output": "", "restored_output": ""}
-    assertion = str(ch.get("assertion") or "")
-    patch_text = _show(repo, check_sha, ch.get("patch") or "")
+    assertion = str(ch.get("assertion") or ch.get("red_says") or "")
+    patch_text = _show(repo, check_sha, ch.get("patch") or ch.get("bad") or "")
     if patch_text is None:
         rec["message"] = "挑战没有补丁"
         rec["status"] = "patch_failed"
@@ -1217,6 +1551,20 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         return [f"可信历史里没有卡 {card_id}"]
     changed = _git(repo, "diff", "--name-only", "--no-renames", f"{merge_base}...{head_sha}").stdout.splitlines()
     commits = _git(repo, "rev-list", "--count", f"{merge_base}..{head_sha}").stdout.strip()
+    if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
+        check_rev_trial = _git(repo, "rev-parse", "--verify", f"{check}^{{commit}}") if check else None
+        trial_check_sha = (check_rev_trial.stdout.strip()
+                           if check_rev_trial is not None and check_rev_trial.returncode == 0 else None)
+        trial_errors = _trial_challenge_errors(repo, trial_check_sha,
+                                               _trusted_challenges(repo, merge_base, card_id))
+        if trial_errors:
+            pathlib.Path(outcomes_path).write_text(
+                json.dumps({"trial_challenges": trial_errors}, ensure_ascii=False), encoding="utf-8")
+            return trial_errors
+        pathlib.Path(outcomes_path).write_text(
+            json.dumps({"skip": "trial challenges ok"}, ensure_ascii=False), encoding="utf-8")
+        print("trial challenges ok")
+        return []
     if skip_pure_test(changed, int(commits or 1), card):
         pathlib.Path(outcomes_path).write_text(json.dumps({"skip": "pure test first round"}), encoding="utf-8")
         print("skip: pure test first round")
@@ -1398,22 +1746,12 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                             outcomes["results"].append({
                                 "id": cid, "commit": head_sha, "command": "challenge", "patch_applied": False,
                                 "compiled": False, "exit": 1, "command_exit": 1, "status": "not_run",
-                                "failed_test": "", "message": "挑战没有可运行的脚本"})
+                                "failed_test": "", "message": "挑战没有可运行的脚本",
+                                "challenge_error": "never went red"})
                         else:
-                            ch_tree = str(pathlib.Path(tmp) / f"ch-{cid}")
-                            _git(repo, "worktree", "add", "--detach", ch_tree, head_sha)
-                            try:
-                                rc, out, timed = _run_cmd(ch_tree, script_text, env=run_env, strict=True)
-                            finally:
-                                _git(repo, "worktree", "remove", "--force", ch_tree)
-                                _git(repo, "worktree", "prune")
-                            tail = out[-2000:]
-                            ok = rc == 0 and not timed and bool(out.strip())
-                            outcomes["results"].append({
-                                "id": cid, "commit": head_sha, "command": "script:" + script_path,
-                                "patch_applied": True, "compiled": True, "exit": rc, "command_exit": rc,
-                                "status": "ok" if ok else "not_run", "failed_test": "",
-                                "message": tail or "脚本没有输出", "output": tail})
+                            outcomes["results"].append(_challenge_script_record(
+                                repo, check_sha, head_sha, merge_base, card, ch, want, run_env,
+                                tmp, cid, challenges))
             rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline_after"] = {
                 "status": "ok" if rc_after == 0 and not timed_after else "fail",
