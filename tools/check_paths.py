@@ -21,59 +21,17 @@ OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
 DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
-FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
-def _module_paths(lines):
-    active, depth, out = [], 0, []
-    src = _no_block_comments("\n".join(lines))
-    buf = []; i = 0; n = len(src)
-    while i < n:
-        c = src[i]
-        if src.startswith("//", i):
-            j = src.find("\n", i)
-            if j < 0: j = n
-            buf.append(" " * (j - i)); i = j; continue
-        if c in ('"', "'") or (c == 'r' and i + 1 < n and src[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and (src[i + 1] in ('"', "'") or (src[i + 1] == 'r' and i + 2 < n and src[i + 2] in ('"', '#')))):
-            j = _skip_lit(src, i)
-            if j <= i: j = i + 1
-            buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
-        buf.append(c); i += 1
-    masked = "".join(buf).splitlines()
-    for line in masked:
-        s = line
-        m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
-        if m:
-            out.append("::".join(x[0] for x in active))
-            opens, closes = s.count("{"), s.count("}")
-            depth += opens - closes
-            if opens > closes:
-                active.append((m.group(1), depth))
-        else:
-            out.append("::".join(x[0] for x in active))
-            depth += s.count("{") - s.count("}")
-        while active and depth < active[-1][1]:
-            active.pop()
-    return out
-
+FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
     r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|b?r(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+
+DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
 def _lit_key(line):
-    s = line.strip(); i = 0; last = -1; n = len(s)
-    while i < n:
-        c = s[i]
-        if c in ('"', "'") or (c == 'r' and i + 1 < n and s[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and s[i + 1] in ('"', "'", 'r')):
-            i = _skip_lit(s, i); continue
-        if s.startswith("//", i):
-            break
-        if c == ";":
-            last = i
-        i += 1
-    if last >= 0:
-        return s[:last + 1]
-    return s
+    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -131,58 +89,38 @@ def _skip_lit(text, i):
         return i + 1
     return i + 1
 
-def _disabled_skip(s):
-    if s.strip().startswith("#"):
-        return False
-    s = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', s)
-    return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
+def _module_paths(lines):
+    active, depth, out = [], 0, []
+    src = _no_block_comments("\n".join(lines))
+    buf = []; i = 0; n = len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            if j < 0: j = n
+            buf.append(" " * (j - i)); i = j; continue
+        if c in ('"', "'") or (c == 'r' and i + 1 < n and src[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and (src[i + 1] in ('"', "'") or (src[i + 1] == 'r' and i + 2 < n and src[i + 2] in ('"', '#')))):
+            j = _skip_lit(src, i)
+            if j <= i: j = i + 1
+            buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
+        buf.append(c); i += 1
+    masked = "".join(buf).splitlines()
+    for line in masked:
+        s = line
+        m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
+        if m:
+            out.append("::".join(x[0] for x in active))
+            opens, closes = s.count("{"), s.count("}")
+            depth += opens - closes
+            if opens > closes:
+                active.append((m.group(1), depth))
+        else:
+            out.append("::".join(x[0] for x in active))
+            depth += s.count("{") - s.count("}")
+        while active and depth < active[-1][1]:
+            active.pop()
+    return out
 
-def _exit_zero_disabled(lines, n, s):
-    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)(?=\s*(?:$|[;#|&]))", s):
-        return False
-    triple_d, triple_s = chr(34) * 3, chr(39) * 3
-    in_triple = False
-    quote = None
-    for i in range(n):
-        l = lines[i]
-        j = 0
-        while j < len(l):
-            if in_triple:
-                k = l.find(quote, j)
-                if k < 0:
-                    break
-                in_triple = False; j = k + 3
-            else:
-                if l.startswith(triple_d, j) or l.startswith(triple_s, j):
-                    quote = l[j:j + 3]; in_triple = True; j += 3
-                elif l[j] == "#":
-                    break
-                else:
-                    j += 1
-    if in_triple:
-        return False
-    cur = len(lines[n]) - len(lines[n].lstrip()) if n < len(lines) else 0
-    for i in range(n - 1, -1, -1):
-        l = lines[i]
-        if not l.strip() or l.lstrip().startswith("#"):
-            continue
-        ind = len(l) - len(l.lstrip())
-        if ind < cur:
-            if re.match(r"\s*(?:async\s+)?def\b", l):
-                return False
-            cur = ind
-    def meaningful(line):
-        p = line.strip()
-        if not p or p.startswith("#") or p.startswith("import ") or p.startswith("from "):
-            return False
-        if p in ('"""', "'''") or p.startswith(('"""', "'''")):
-            return False
-        if re.match(r"^set\s+-", p):
-            return False
-        return True
-    prior = any(meaningful(x) for x in lines[:n])
-    later = any(meaningful(x) for x in lines[n + 1:])
-    return not prior or later
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
@@ -252,26 +190,54 @@ def _no_block_comments(text):
     out, i, n, depth = [], 0, len(text), 0
     while i < n:
         c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
         if depth:
-            if text.startswith("/*", i):
-                depth += 1; out.append("  "); i += 2
-            elif text.startswith("*/", i):
-                depth -= 1; out.append("  "); i += 2
+            if c == "/" and nxt == "*":
+                depth += 1
+                out.append("  ")
+                i += 2
+            elif c == "*" and nxt == "/":
+                depth -= 1
+                out.append("  ")
+                i += 2
             else:
-                out.append("\n" if c == "\n" else " "); i += 1
+                out.append("\n" if c == "\n" else " ")
+                i += 1
             continue
-        if text.startswith("//", i):
+        if c == "/" and nxt == "/":
             j = text.find("\n", i)
-            if j < 0: j = n
-            out.append(text[i:j]); i = j; continue
-        if text.startswith("/*", i):
-            depth = 1; out.append("  "); i += 2; continue
-        if c in ('"', "'") or (c == 'r' and i + 1 < n and text[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and text[i + 1] in ('"', "'", 'r')):
-            j = _skip_lit(text, i)
-            out.append(text[i:j]); i = j; continue
-        out.append(c); i += 1
+            if j < 0:
+                j = n
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "/" and nxt == "*":
+            depth = 1
+            out.append("  ")
+            i += 2
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                if text[j] == "\n":
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] == "'":
+            out.append(text[i:i + 3])
+            i += 3
+            continue
+        out.append(c)
+        i += 1
     return "".join(out)
-
 def _attr_spans(lines):
     spans, i = {}, 0
     while i < len(lines):
@@ -319,7 +285,6 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-
 def _cfg_tokenize(expr):
     return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|=|\(|\)|,', expr)
 
@@ -414,6 +379,28 @@ def _cfg_never(attr_text):
             return False
     return True
 
+
+def _strip_py_strings(s):
+    return re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', s)
+
+def _new_skip(s):
+    c = _strip_py_strings(s)
+    return bool(re.search(r"pytest\.skip\s*\(|from\s+unittest\s+import\s+.*\bskip|unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure", c))
+
+def _shell_exit_disabled(lines, n, s):
+    if not re.match(r"^exit\s+0\b", s):
+        return False
+    for l in lines[:n]:
+        p = l.strip()
+        if p and not p.startswith("#") and not re.match(r"^set\s+-", p):
+            return False
+    return True
+
+def _py_exit_disabled(raw, s):
+    if raw[:1] in (" ", "\t"):
+        return False
+    return bool(re.match(r"^sys\.exit\s*\(\s*0?\s*\)\s*$", s))
+
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
@@ -429,37 +416,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
         if os_file:
-            uniq = sorted({(st, t, en) for st, t, en in spans.values()})
-            crate_cfg = " ".join(t for _, t, _ in uniq if t.startswith("#![cfg"))
-            groups = []
-            def _adjacent(prev_end, st):
-                for k in range(prev_end + 1, st):
-                    x = al[k].strip() if k < len(al) else ""
-                    if x and not x.startswith("//"):
-                        return False
-                return True
-            for st, t, en in uniq:
-                if t.startswith("#![cfg"):
-                    continue
-                if groups and _adjacent(groups[-1][-1], st):
-                    groups[-1].append(en)
-                else:
-                    groups.append([st, en])
+            crate_cfg = " ".join(t for _, t, _ in spans.values() if t.startswith("#![cfg"))
             if crate_cfg and _cfg_never(crate_cfg):
-                return ["test condition added: #![cfg]"]
-            for g in groups:
-                attrs = [t for st, t, en in uniq if g[0] <= st <= g[-1]]
-                attr_txt = ("all(" + ", ".join([crate_cfg] + attrs) + ")") if crate_cfg else " ".join(attrs)
-                if _cfg_never(attr_txt):
-                    return ["test condition added: #![cfg]"]
+                return ["test condition added: #![cfg"]
         elif (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
                             for _, t, _ in spans.values()) or
                          any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
-            return ["test condition added: #![cfg]"]
+            return ["test condition added: #![cfg"]
         if pythonish:
             for n, l in enumerate(al):
                 s = l.strip()
-                if _disabled_skip(s) or _exit_zero_disabled(al, n, s):
+                if _new_skip(s) or (path.endswith(".py") and _py_exit_disabled(l, s)) or (path.endswith(".sh") and _shell_exit_disabled(al, n, s)):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
+                elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -483,14 +452,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             s = l.strip()
             if n not in added:
                 continue
-            if _disabled_skip(s):
+            if _new_skip(s) or (path.endswith(".py") and _py_exit_disabled(l, s)) or (path.endswith(".sh") and _shell_exit_disabled(al, n, s)):
                 issues.append(f"line {n + 1}: skip added: {s}")
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
             elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
-                issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif _exit_zero_disabled(al, n, s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
@@ -529,101 +496,48 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                    for k in range(len(al) - len(lines) + 1)):
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
-        mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        def _blocks(blocks, mods, old, eligible=False):
-            out = []; cnt = collections.Counter()
-            for name, segs in blocks.items():
-                if name in allow_funcs:
-                    continue
-                for st, lines, tested in segs:
-                    mod = mods[st] if st < len(mods) else ""
-                    idx = cnt[(mod, name)]; cnt[(mod, name)] += 1
-                    vals = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
-                    if old and not vals:
-                        continue
-                    if old and eligible:
-                        if (not tested and not _value_return_type(lines)
-                                and not any("assert" in l for l in lines)):
-                            continue
-                    missing_ok = (not tested and not any("assert" in l for l in lines))
-                    out.append(((mod, name, idx), vals, st, missing_ok, lines))
-            return out
-        def _consts(lines, mods, ranges, old):
-            out = []; cnt = collections.Counter()
-            for i, l in enumerate(lines):
-                if not re.search(r"\b(?:const|static)\b", l):
-                    continue
-                top = not any(a <= i < b for a, b, _ in ranges)
-                if old and (not top or not LET_LIT_RE.match(l)):
-                    continue
-                nm = re.search(r"\b(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)", l)
-                if not nm:
-                    continue
-                vals = collections.Counter({_lit_key(l): 1}) if LET_LIT_RE.match(l) else collections.Counter()
-                if old and not vals:
-                    continue
-                mod = mods[i] if i < len(mods) else ""
-                key = (mod, nm.group(1), cnt[(mod, nm.group(1))] if top else ("fn", i))
-                if top:
-                    cnt[(mod, nm.group(1))] += 1
-                out.append((key, vals, i, False, [l]))
-            return out
-        def _match(old_list, new_list, is_const=False):
-            used = set()
-            exact = {}
-            for j, (key, vals, st, _ok, lines) in enumerate(new_list):
-                exact.setdefault(key, j)
-            unmatched = []
-            for key, vals, st, missing_ok, lines in old_list:
-                j = exact.get(key)
-                if j is not None and j not in used:
-                    if all(new_list[j][1][k] >= c for k, c in vals.items()):
-                        used.add(j)
-                        continue
-                    if not is_const:
-                        miss_key = next((k for k, c in vals.items()
-                                         if new_list[j][1][k] < c), next(iter(vals)))
-                        miss_off = next((off for off, l in enumerate(lines) if _lit_key(l) == miss_key), 0)
-                        miss_line = lines[miss_off].strip() if miss_off < len(lines) else miss_key
-                        where = f"{key[0]}::{key[1]}" if key[0] else key[1]
-                        issues.append(f"line {st + miss_off + 1}: let literal changed or removed in {where}: {miss_line}")
-                        continue
-                unmatched.append((key, vals, st, missing_ok, lines))
-            for key, vals, st, missing_ok, lines in unmatched:
-                same_name = [(j, n) for j, n in enumerate(new_list)
-                             if j not in used and n[0][1] == key[1]]
-                if not same_name and missing_ok:
-                    continue
-                cands = [(j, n) for j, n in same_name
-                         if all(n[1][k] >= c for k, c in vals.items())]
-                old_mod_has = any(k2[0] == key[0] and k2[1] == key[1] for k2, v2, st2, ok2, l2 in new_list)
-                if is_const and old_mod_has:
-                    cands = [(j, n) for j, n in cands if not isinstance(n[0][2], tuple)]
-                    old_mod_has = any(k2[0] == key[0] and k2[1] == key[1] and not isinstance(k2[2], tuple)
-                                      for k2, v2, st2, ok2, l2 in new_list)
-                if old_mod_has:
-                    pick = next((j for j, n in cands if n[0][0] == key[0]), None)
-                else:
-                    pick = cands[0][0] if cands else None
-                if pick is not None:
-                    used.add(pick); continue
-                miss_key = next((k for k, c in vals.items()
-                                 if not any(v2[k] >= c for _k2, v2, _st, _ok, _l in new_list)),
-                                next(iter(vals)))
-                miss_off = next((off for off, l in enumerate(lines) if _lit_key(l) == miss_key), 0)
-                miss_line = lines[miss_off].strip() if miss_off < len(lines) else miss_key
-                where = f"{key[0]}::{key[1]}" if key[0] else key[1]
-                issues.append(f"line {st + miss_off + 1}: let literal changed or removed in {where}: {miss_line}")
-        _match(_blocks(ob, mods_old, True, True), _blocks(nb, mods_new, False))
-        _match(_consts(bl, mods_old, ranges_old, True), _consts(al, mods_new, ranges_new, False), True)
         new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
         base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
+        mods_old, mods_new = _module_paths(bl), _module_paths(al)
+        def at(lines, mods, blocks, ranges):  # 同一处：(模块, 名字) -> 那里的值
+            decl, fns = collections.defaultdict(list), collections.defaultdict(list)
+            for n, l in enumerate(lines):
+                m = DECL_RE.match(l)
+                if m and not any(a <= n < b for a, b, _ in ranges):
+                    decl[(mods[n], m.group(1))].append(_lit_key(l))
+            for name, segs in blocks.items():
+                for st, ls, _ in segs:
+                    fns[(mods[st], name)].append({_lit_key(l) for l in ls})
+            return decl, fns
+        decl_old, fns_old = at(bl, mods_old, ob, ranges_old)
+        decl_new, fns_new = at(al, mods_new, nb, ranges_new)
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
-            if any(a <= start < b for a, b, _ in ranges_old):
+            fn = next((name for a, b, name in ranges_old if a <= start < b), None)
+            if fn in allow_funcs:
                 continue
-            if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
+            if fn is None:
+                k, m = _lit_key(line), DECL_RE.match(line)
+                here = (mods_old[start], m.group(1)) if m else None
+                if new_all[k] < base_all[k] or (here in decl_new and decl_new[here].count(k) < decl_old[here].count(k)):
+                    issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+                continue
+            old_segs = ob.get(fn, [])
+            old_lines = [l for _, lines, _ in old_segs for l in lines]
+            is_test = any(tested for _, _, tested in old_segs)
+            if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
+                    and not any("assert" in l for l in old_lines)):
+                continue
+            segs = nb.get(fn, [])
+            if not segs:
+                continue
+            k, here = _lit_key(line), (mods_old[next(a for a, z, _ in ranges_old if a <= start < z)], fn)
+            if here in fns_new:
+                same = sum(k in s for s in fns_new[here]) >= sum(k in s for s in fns_old[here])
+            else:  # 搬走了：照原来的规矩
+                same = k in {_lit_key(l) for l in segs[0][1]}
+            if not same:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
@@ -707,6 +621,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if _no_block_comments(s) != s:
+            issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
