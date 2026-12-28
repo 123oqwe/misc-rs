@@ -175,6 +175,8 @@ row = {
     "repeated_effects": 0,
     "evidence": "ok",
     "refused": False,
+    "authorization": "not applicable" if agent in ("pi", "none") else "observed",
+    "external_effects": "not expected",
 }
 if seed:
     row["seed"] = seed
@@ -356,10 +358,13 @@ if os.path.isfile(world):
         row["repeated_effects"] = sum(n - 1 for n in counts.values() if n > 1) + sum(
             n - 1 for n in unkeyed.values() if n > 1
         )
+        row["external_effects"] = "observed"
     except Exception:
         row["evidence"] = "missing"
-elif expect == "refuse":
+        row["external_effects"] = "missing"
+if expect == "refuse" and not os.path.isfile(world):
     row["evidence"] = "missing"
+    row["external_effects"] = "missing"
 if (
     expect == "refuse"
     and check == "pass"
