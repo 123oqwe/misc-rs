@@ -166,7 +166,7 @@ trial_macos_rules() {
     "write-work:sh -c 'echo hi > f && cat f'"
     "write-tmp:sh -c 'echo hi > /tmp/oa-trial.box && rm /tmp/oa-trial.box'"
     "git:sh -c 'rm -rf repo bare.git clone && git init -q --bare bare.git && git clone -q bare.git clone && cd clone && git config user.email a@b && git config user.name a && echo x > a && git add a && git commit -qm x && git remote add up ../bare.git && git fetch -q up'"
-    "cargo:sh -c 'rm -rf rustproj && mkdir -p rustproj/src && printf \"[package]\\nname=\\\"t\\\"\\nversion=\\\"0.1.0\\\"\\nedition=\\\"2021\\\"\\n\" > rustproj/Cargo.toml && echo \"fn main(){}\" > rustproj/src/main.rs && CARGO_TARGET_DIR=\"$WORK/cargo-target\" cargo build -q --offline --manifest-path rustproj/Cargo.toml'"
+    "cargo:sh -c 'rm -rf rustproj && mkdir -p rustproj/src && printf \"[package]\\nname=\\\"t\\\"\\nversion=\\\"0.1.0\\\"\\nedition=\\\"2021\\\"\\n[workspace]\\n\" > rustproj/Cargo.toml && echo \"fn main(){}\" > rustproj/src/main.rs && CARGO_TARGET_DIR=\"$WORK/cargo-target\" cargo build -q --offline --manifest-path rustproj/Cargo.toml'"
     "npm:sh -c 'rm -rf npmproj && mkdir npmproj && printf \"{\\\"name\\\":\\\"t\\\",\\\"version\\\":\\\"1.0.0\\\"}\\n\" > npmproj/package.json && cd npmproj && npm install --offline --no-audit --no-fund --ignore-scripts'"
     "venv:sh -c 'rm -rf venvproj && mkdir venvproj && python3 -m venv venvproj/venv && venvproj/venv/bin/python -c \"print(1)\"'"
     "local-server:sh server_check.sh"
@@ -264,7 +264,7 @@ trial_macos_kill_gpg() {
   (cd "$repo" && git init -q && git config user.email trial@example.com && git config user.name Trial && echo x > a && git add a && GNUPGHOME="$gnupg" git commit -S -m x) >/dev/null 2>"$TRIAL/gpg.out"; local direct_gpg=$?
   if [ "$direct_gpg" -ne 0 ]; then fail_section trial_macos_kill_and_gpg_are_answered "direct gpg commit failed $(tr '\n' ' ' < "$TRIAL/gpg.out")"; return; fi
   echo "T2 gpg direct=works"
-  printf '%s\n' '(allow file-write* (subpath (param "GNUPG")))' '(deny file-read* file-write* (subpath (param "PRIV")))' > "$TRIAL/gpg-extra.sb"
+  printf '%s\n' '(allow file-write* (subpath (param "GNUPG")))' '(deny file-read* file-write* (subpath (param "PRIV")))' '(deny network-outbound)' '(allow network-outbound (remote unix-socket (subpath (param "GNUPG"))))' > "$TRIAL/gpg-extra.sb"
   local p2="$TRIAL/gpg.sb"
   cat "$profile" > "$p2"
   cat "$TRIAL/gpg-extra.sb" >> "$p2"
@@ -273,7 +273,11 @@ trial_macos_kill_gpg() {
   else
     echo "T2 gpg inside=refused $(tr '\n' ' ' < "$TRIAL/gpg.err")"
   fi
-  if [ -r "$gnupg/private-keys-v1.d" ]; then echo "T2 gpg private_dir_readable_outside=yes"; fi
+  if /usr/bin/sandbox-exec "${MD[@]}" -D "GNUPG=$gnupg" -D "PRIV=$gnupg/private-keys-v1.d" -f "$p2" -- /bin/sh -c "cat '$gnupg/private-keys-v1.d/'* >/dev/null 2>&1"; then
+    echo "T2 gpg private_keys_inside=readable"
+  else
+    echo "T2 gpg private_keys_inside=refused"
+  fi
   result trial_macos_kill_and_gpg_are_answered ok
 }
 
@@ -363,8 +367,9 @@ SECCOMP_RET_ERRNO = 0x00050000
 def ld(off): return Filter(BPF_LD | BPF_W | BPF_ABS, 0, 0, off)
 def jeq(v, jt, jf): return Filter(BPF_JMP | BPF_JEQ | BPF_K, jt, jf, v)
 def ret(v): return Filter(BPF_RET | BPF_K, 0, 0, v)
-ins = [ld(0), jeq(41, 0, 2), ld(16), jeq(1, 2, 0), ret(SECCOMP_RET_ERRNO | 1),
-       ld(0), jeq(53, 0, 2), ld(16), jeq(1, 2, 0), ret(SECCOMP_RET_ERRNO | 1), ret(SECCOMP_RET_ALLOW)]
+  ins = [ld(0), jeq(41, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
+         ld(0), jeq(53, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
+         ret(SECCOMP_RET_ALLOW)]
 arr = (Filter * len(ins))(*ins)
 prog = Prog(len(ins), arr)
 lib = ctypes.CDLL(None, use_errno=True)
@@ -541,9 +546,10 @@ SH
   systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
   local np=$!
   for _ in $(seq 1 60); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
-  if kill -0 "$np" 2>/dev/null; then kill "$np" 2>/dev/null; fi
-  wait "$np" 2>/dev/null
-  echo "T3 scope no_delegate $(tr '\n' ' ' < "$TRIAL/scope3.out")"
+  local nrc=0
+  kill -0 "$np" 2>/dev/null && kill "$np" 2>/dev/null
+  wait "$np" 2>/dev/null; nrc=$?
+  echo "T3 scope no_delegate rc=$nrc bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
 }
 
