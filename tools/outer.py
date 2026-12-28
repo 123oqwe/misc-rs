@@ -1469,11 +1469,93 @@ def _first_junit_tests(first_dir):
 def _proof_assertion(out):
     if not out:
         return ""
-    if re.search(r"error\[E\d+\]|(?m)^error:|could not compile|Compilation failed", out):
+    if re.search(r"(?m)^error\[E\d+\]|error: could not compile", out) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", out):
         return ""
-    if re.search(r"panicked at|assertion|assert|AssertionError", out, re.I):
+    if re.search(r"(?m)^ERROR:", out):
+        return ""
+    if re.search(r"panicked at|assertion|assert|AssertionError|FAIL:|error:", out, re.I):
         return out[:2000]
     return ""
+
+
+def _python_log_results(first_dir):
+    out = {}
+    if not first_dir.is_dir():
+        return out
+    for p in sorted(list(first_dir.rglob("*.log")) + list(first_dir.rglob("*.txt"))):
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = re.match(r"^(FAIL|ERROR):\s+([A-Za-z_]\w*)", line)
+            if m:
+                kind, fn = m.group(1), m.group(2)
+                name = fn[5:] if fn.startswith("test_") else fn
+                out.setdefault(name, [])
+                out[name].append((kind, line[:2000]))
+    return out
+
+
+def _pr_body(root):
+    bf = os.environ.get("PR_BODY_FILE")
+    if bf:
+        p = pathlib.Path(bf)
+        if not p.is_absolute():
+            p = root / p
+        try:
+            return p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    return os.environ.get("OA_PR_BODY", "")
+
+
+def _trial_run_ok(root, name, body):
+    line = None
+    for ln in body.splitlines():
+        m = re.match(r"^\s*trial:\s*(\S+)\s+(\S+)\s*$", ln)
+        if m and m.group(1) == name:
+            line = m.group(2)
+            break
+    if not line:
+        return False
+    m = re.search(r"/actions/runs/(\d+)", line)
+    if not m:
+        return False
+    run_id = int(m.group(1))
+    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    try:
+        r = subprocess.run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}",
+                            "--jq", "[.conclusion,.head_sha] | @tsv"],
+                           capture_output=True, text=True, timeout=30)
+    except Exception:
+        return False
+    if r.returncode != 0:
+        return False
+    parts = (r.stdout or "").strip().split()
+    if len(parts) < 2 or parts[0] != "success":
+        return False
+    sha = parts[1]
+    base = ""
+    for ref in ("origin/main", "main"):
+        rr = subprocess.run(["git", "merge-base", ref, "HEAD"], cwd=root,
+                            capture_output=True, text=True)
+        if rr.returncode == 0:
+            base = rr.stdout.strip()
+            break
+    if not base:
+        return False
+    rv = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=root)
+    if rv.returncode != 0:
+        return False
+    anc = subprocess.run(["git", "merge-base", "--is-ancestor", sha, base], cwd=root)
+    return anc.returncode != 0
+
+
+def cmd_red_cmd(a, root):
+    card = load_cards(root).get(a.card)
+    print((card or {}).get("red_cmd") or "" if isinstance(card, dict) else "")
+    return 0
 
 
 def cmd_proof(a, root):
@@ -1524,11 +1606,20 @@ def cmd_proof(a, root):
                 found = t
                 break
         if found is None:
-            py = python_test_for(root, name)
-            if py is not None:
-                pres, why = run_python_test(root, py[0], py[1], py[2], "linux")
-                if pres is not None and not why:
-                    found = pres
+            pylog = _python_log_results(first_dir)
+            log = pylog.get(name) or pylog.get("test_" + name)
+            if log:
+                kind, txt = log[0]
+                if kind == "FAIL":
+                    found = {"name": name, "status": "failed", "output": txt}
+                else:
+                    found = {"name": name, "status": "failed", "output": "ERROR: " + txt}
+            else:
+                py = python_test_for(root, name)
+                if py is not None:
+                    pres, why = run_python_test(root, py[0], py[1], py[2], "linux")
+                    if pres is not None and not why:
+                        found = pres
         if found is None:
             status, assertion = "failed", ""
         elif found["status"] == "passed":
@@ -1541,7 +1632,7 @@ def cmd_proof(a, root):
         ent = {"status": status, "assertion": assertion,
                "red_after_break": name in red_after}
         if c.get("run"):
-            ent["run_ok"] = True
+            ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
         cases_out[name] = ent
     out_path = pathlib.Path(a.out)
     if not out_path.is_absolute():
@@ -1792,7 +1883,7 @@ def main(argv=None):
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
     ap.add_argument("--merged", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof"):
+    for name in ("gate", "due", "filter", "mine", "scan", "report", "proof", "red-cmd"):
         p = sub.add_parser(name)
         p.add_argument("--merged", default=argparse.SUPPRESS)
         if name in ("gate", "due", "filter", "mine", "report"):
@@ -1814,6 +1905,8 @@ def main(argv=None):
             p.add_argument("--first", required=True)
             p.add_argument("--breaks", default=None)
             p.add_argument("--out", default="target/tdd/proof.json")
+        if name == "red-cmd":
+            p.add_argument("--card", required=True)
         if name == "report":
             p.add_argument("--sha", default=None)
             p.add_argument("--dry-run", action="store_true")
@@ -1833,6 +1926,8 @@ def main(argv=None):
         return cmd_report(a, root)
     if a.cmd == "proof":
         return cmd_proof(a, root)
+    if a.cmd == "red-cmd":
+        return cmd_red_cmd(a, root)
     return 2
 
 

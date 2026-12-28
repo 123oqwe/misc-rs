@@ -331,6 +331,7 @@ def registry_body_deps(root, cards, deps):
 
 
 def _gate_evidence_ok(root, card):
+    stage = str(card.get("stage"))
     gate_file = None
     for key in ("owns", "creates"):
         for path in card.get(key) or []:
@@ -340,7 +341,10 @@ def _gate_evidence_ok(root, card):
         if gate_file:
             break
     if gate_file is None:
-        return True
+        legacy = root / "docs" / "gates" / f"{stage}.md"
+        if not legacy.is_file():
+            return True
+        gate_file = f"docs/gates/{stage}.md"
     p = root / gate_file
     if not p.is_file():
         return False

@@ -1111,20 +1111,13 @@ jobs:
           first=$(git rev-list --reverse "$base..HEAD" | head -n 1)
           if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
           echo "first=${first:0:7}" >> "$GITHUB_ENV"
+          echo "first_sha=$first" >> "$GITHUB_ENV"
           if [ "$first" = "$(git rev-parse HEAD)" ]; then
-            run_id="$GITHUB_RUN_ID"
-            ready=0
-            for _ in $(seq 1 120); do
-              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' > "$RUNNER_TEMP/arts.txt" 2>/dev/null || true
-              if grep -qx junit-linux "$RUNNER_TEMP/arts.txt" && grep -qx junit-macos "$RUNNER_TEMP/arts.txt" && grep -qx junit-windows "$RUNNER_TEMP/arts.txt"; then ready=1; break; fi
-              st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.status' 2>/dev/null || true)
-              if [ "$st" = "completed" ]; then break; fi
-              sleep 10
-            done
-            if [ "$ready" != "1" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
-          else
-            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+            echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
+            echo "first round, nothing to prove yet"
+            exit 0
           fi
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
           if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
           mkdir -p target/tdd/first
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
@@ -1142,6 +1135,17 @@ jobs:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
+          PR_BODY_FILE: ${{ runner.temp }}/pr-body.txt
         run: |
+          if [ "${SKIP_PROOF:-}" = "1" ]; then echo "first round, nothing to prove yet"; exit 0; fi
+          gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$PR_BODY_FILE"
+          redcmd=$(python3 -I tools/outer.py red-cmd --card "$TASK")
+          case "$redcmd" in
+            python3*)
+              git worktree add --detach "$RUNNER_TEMP/first-tree" "$first_sha"
+              (cd "$RUNNER_TEMP/first-tree" && bash -c "$redcmd") > target/tdd/first/python.log 2>&1 || true
+              git worktree remove --force "$RUNNER_TEMP/first-tree"
+              ;;
+          esac
           python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
           python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
