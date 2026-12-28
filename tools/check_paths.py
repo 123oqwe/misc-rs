@@ -90,7 +90,7 @@ def _skip_lit(text, i):
         return i + 1
     return i + 1
 
-def _module_paths(lines):
+def _module_paths(lines):  # 每一行站在哪几层大括号里；这一行自己头上的 cfg
     src = _no_block_comments("\n".join(lines))
     buf = []; i = 0; n = len(src)
     while i < n:
@@ -102,32 +102,24 @@ def _module_paths(lines):
         if c in ('"', "'") or (c == 'r' and i + 1 < n and src[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and (src[i + 1] in ('"', "'") or (src[i + 1] == 'r' and i + 2 < n and src[i + 2] in ('"', '#')))):
             j = _skip_lit(src, i)
             if j <= i: j = i + 1
-            buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
+            buf.append(re.sub(r"[^\w\n]", " ", src[i:j])); i = j; continue
         buf.append(c); i += 1
-    path, head, out = [], "", []
-    for line in "".join(buf).split("\n"):  # 每一行开头站在哪几层大括号里，层名就是 `{` 前面那句
-        out.append("::".join(path)); depth = 0
+    cfgs = lambda t: " ".join("".join(x.split()) for x in re.findall(r"#\[\s*cfg\b.*?\)\s*\]", t))
+    path, head, out, own = [], "", [], []
+    for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句：带着 cfg，不带可见性
+        out.append("::".join(path)); own.append(cfgs(head + line))
         for c in line:
             if c == "{":
-                h = re.sub(r"\s+", " ", head).strip()
-                all_attrs = re.findall(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", h)
-                attrs = " ".join(a for a in all_attrs if re.match(r"#!?\[(?:cfg|cfg_attr)\b", a))
-                rest = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", "", h).strip()
-                for _ in range(3):
-                    rest = re.sub(r"^(?:pub(?:\s*\([^)]*\))?|unsafe|const|extern)\s+", "", rest).strip()
-                path.append((attrs + " " + rest).strip()); head = ""; depth = 0
+                name = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]|\bpub\b(?:\s*\([^)]*\))?|\bunsafe\b", " ", head)
+                path.append(" ".join([cfgs(head), *name.split()])); head = ""
             elif c == "}":
-                path = path[:-1]; head = ""; depth = 0
-            elif c == "(" or c == "[":
-                depth += 1; head += c
-            elif c == ")" or c == "]":
-                depth = max(0, depth - 1); head += c
-            elif c == ";" and depth == 0:
+                path = path[:-1]; head = ""
+            elif c == ";":
                 head = ""
             else:
                 head += c
         head += " "
-    return out
+    return out, own
 
 def _cfg_tokenize(expr):
     return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|=|\(|\)|,', expr)
@@ -193,143 +185,37 @@ def _cfg_eval(expr, osname):
     except Exception:
         return None
 
-def _attr_bodies(text):
-    out = []; i = 0
-    while i < len(text):
-        m = re.match(r"#!?\[", text[i:])
-        if not m:
-            i += 1; continue
-        start = i + m.end() - 1
-        depth = 0; j = start
-        while j < len(text):
-            c = text[j]
-            if c == '"':
-                j += 1
-                while j < len(text) and text[j] != '"':
-                    j += 2 if text[j] == "\\" else 1
-            elif c == "[":
-                depth += 1
-            elif c == "]":
-                depth -= 1
-                if depth == 0:
-                    break
-            j += 1
-        body = text[start + 1:j].strip()
-        out.append(body)
-        i = j + 1
-    return out
-
-def _split_top(expr):
-    parts, depth, start, j = [], 0, 0, 0
-    while j < len(expr):
-        c = expr[j]
-        if c == '"':
-            j += 1
-            while j < len(expr) and expr[j] != '"':
-                j += 2 if expr[j] == "\\" else 1
-        elif c in "([":
-            depth += 1
-        elif c in ")]":
-            depth -= 1
-        elif c == "," and depth == 0:
-            parts.append(expr[start:j].strip()); start = j + 1
-        j += 1
-    parts.append(expr[start:].strip())
-    return parts
-
-def _attr_cond(body, osname):
-    m = re.fullmatch(r"cfg\((.*)\)", body, re.S)
-    if m:
-        return _cfg_eval(m.group(1), osname)
-    m = re.fullmatch(r"cfg_attr\((.*)\)", body, re.S)
-    if m:
-        parts = _split_top(m.group(1))
-        if len(parts) >= 2:
-            cond = _cfg_eval(parts[0], osname)
-            if cond is False:
-                return True
-            for p in parts[1:]:
-                if p.startswith("cfg(") and p.endswith(")"):
-                    v = _cfg_eval(p[4:-1], osname)
-                    if cond is True:
-                        return v
-                    if v is False:
-                        return None
-            return True if cond is True else None
-    return True
-
-def _never_built(lines):
+def _never_built(lines):  # os_*.rs：文件头和测试自己头上的 cfg 合起来，哪个系统都不成立
     lines = _no_block_comments("\n".join(lines)).splitlines()
-    spans = sorted({(st, t, en) for st, t, en in _attr_spans(lines).values()})
-    groups = []
-    for st, t, en in spans:
-        bodies = _attr_bodies(t)
-        if groups:
-            gap = range(groups[-1][1] + 1, st)
-            if all(not lines[x].strip() or lines[x].strip().startswith(("//", "/*")) for x in gap):
-                groups[-1][1] = en; groups[-1][2].extend(bodies); continue
-        groups.append([st, en, list(bodies)])
-    crate = []
-    for st, t, en in spans:
-        if t.lstrip().startswith("#!["):
-            crate.extend(_attr_bodies(t))
-    def dead(bodies):
-        for o in ("linux", "macos", "windows"):
-            if all(_attr_cond(b, o) is not False for b in bodies):
-                return False
-        return True
-    if crate and dead(crate):
-        return True
-    def module_end(start):
-        c0 = _clean(lines[start])
-        if "{" not in c0 and ";" in c0:
-            return -1
-        depth = 0; seen = False
-        for j in range(start, len(lines)):
-            c = _clean(lines[j])
-            depth += c.count("{") - c.count("}")
-            seen = seen or "{" in c
-            if seen and depth <= 0:
-                return j
-        return len(lines) - 1
-    mod_scopes = []
-    test_groups = []
-    for st, en, bodies in groups:
-        k = en + 1
-        while k < len(lines) and (not lines[k].strip() or lines[k].strip().startswith("//")):
-            k += 1
-        if k >= len(lines):
-            continue
-        if re.match(r"^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", lines[k].strip()):
-            end = module_end(k)
-            if end >= 0:
-                mod_scopes.append((k, end, [b for b in bodies if b.startswith(("cfg(", "cfg_attr("))]))
-            continue
-        if any(re.match(r"(?:[\w:]+::)?test\b", b) for b in bodies):
-            test_groups.append((k, bodies))
-    for k, bodies in test_groups:
-        scope = []
-        for st, en, mb in mod_scopes:
-            if st <= k <= en:
-                scope.extend(mb)
-        if dead(crate + scope + bodies):
-            return True
-    return False
+    spans, conds = _attr_spans(lines), lambda t: re.findall(r"(?:^|\s)#!?\[cfg\((.*?)\)\]", t)
+    crate = [e for _, t, _ in set(spans.values()) if t.startswith("#![") for e in conds(t)]
+    dead = lambda es: bool(es) and all(any(_cfg_eval(e, o) is False for e in es) for o in ("linux", "macos", "windows"))
+    head, bad = "", dead(crate)
+    for n, l in enumerate(lines):
+        if n in spans:
+            head += (" " + spans[n][1]) * (spans[n][0] == n)
+        elif l.strip() and not l.strip().startswith("//"):  # 空行、注释隔开的算一组
+            bad = bad or bool(re.search(r"#\[(?:\w+::)*test\b", head)) and dead(crate + conds(head)); head = ""
+    return bad
 
+SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
+EXIT0 = r"exit(?:\s+0)?\s*(?:(?:[;#]|\d?[<>]).*)?"
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
-    lines = text.splitlines()
+    lines = raw = text.splitlines()
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
         for n, l in enumerate(lines):
             for s in ([] if l.strip().startswith("#") else re.split(r";|&&|\|\|", l)):
                 s = s.strip()
                 if s and not re.match(r"set\s+[-+]", s):
-                    return {n} if re.fullmatch(r"exit(?:\s+0)?(?:\s+[0-9]*[<>].*)?(?:\s+#.*)?", s) else set()
+                    return {n} if re.fullmatch(EXIT0, s) else set()
         return set()
+    for m in re.finditer(r"^\s*(?:import (pytest|unittest) as|from pytest import mark(?: as)?) ?(\w*)", text, re.M):  # 别名换回原名再看
+        text = re.sub(rf"(?<![\w.]){m[2] or 'mark'}\.(?=\w)", (m[1] or "pytest.mark") + ".", text)
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off = set()
+    off = {n for n, (a, l) in enumerate(zip(raw, text.splitlines())) if a != l and re.search(SKIPS, l)}
     for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
         said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
         if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0|None|False)?\)|SystemExit(?:\((?:0|None|False)?\))?", said) and (
@@ -337,42 +223,12 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
                            if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
-    pt = {"pytest.skip", "pytest.importorskip"}
-    pm = {"pytest"}
-    um = {"unittest"}
     for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            for a in n.names:
-                if a.name == "pytest":
-                    pt.add(f"{a.asname or a.name}.skip")
-                    pt.add(f"{a.asname or a.name}.importorskip")
-                    pm.add(a.asname or a.name)
-                if a.name == "unittest":
-                    um.add(a.asname or a.name)
-    marks = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and ast.unparse(n.func) in pt:
+        if isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.importorskip"):
             off.add(n.lineno - 1)
-        elif isinstance(n, ast.ImportFrom):
-            if n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
-                off.update((getattr(a, "lineno", None) or n.lineno) - 1 for a in n.names if a.name.lower().startswith(("skip", "importorskip")))
-            if n.module == "pytest" and any(a.name == "mark" for a in n.names):
-                marks.update(a.asname or a.name for a in n.names if a.name == "mark")
-        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            for d in n.decorator_list:
-                ds = ast.unparse(d)
-                if (any(ds.startswith(f"{m}.mark.skip") or ds.startswith(f"{m}.skip") for m in pm)
-                        or any(ds.startswith(f"{u}.skip") for u in um)
-                        or any(ds.startswith(f"{m}.skip") for m in marks)):
-                    off.add(d.lineno - 1)
-        elif isinstance(n, ast.Assign):
-            for tgt in n.targets:
-                if isinstance(tgt, ast.Name) and tgt.id == "pytestmark" and re.search(r"(?:^|\.)mark\.(?:skip|skipif)\b", ast.unparse(n.value)):
-                    off.add(n.lineno - 1)
-        elif isinstance(n, ast.Raise) and n.exc is not None:
-            rs = ast.unparse(n.exc)
-            if any(rs.startswith(f"{u}.SkipTest") for u in um):
-                off.add(n.lineno - 1)
+        elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
+            off.update(k for a in n.names if a.name.lower().startswith(("skip", "importorskip"))
+                       for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", raw[k]))  # 3.9 没有 a.lineno
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
@@ -562,9 +418,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             off = _switched_off(path, after)
             for n, l in enumerate(al):
                 s = l.strip()
-                if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
+                if re.search(SKIPS, s):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?(?:\s*(?:[;#].*|[0-9]*[<>].*))?$", s) and any(x.strip() for x in al[n + 1:]):
+                elif n in off or re.match(EXIT0 + "$" if path.endswith(".sh") else r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -588,12 +444,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             s = l.strip()
             if n not in added:
                 continue
-            if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
+            if re.search(SKIPS, s):
                 issues.append(f"line {n + 1}: skip added: {s}")
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?(?:\s*(?:[;#].*|[0-9]*[<>].*))?$", s) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or re.match(EXIT0 + "$" if path.endswith(".sh") else r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
@@ -635,15 +491,18 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
         base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        def at(lines, mods, blocks, ranges):  # 同一处：(模块, 名字) -> 那里的值
+        def spot(mods, lines, n):  # 同一处：(哪几层, 自己头上的 cfg)
+            n = next((k for k in range(n, len(lines)) if FN_RE.match(lines[k]) or DECL_RE.match(lines[k])), n)
+            return mods[0][n], mods[1][n]
+        def at(lines, mods, blocks, ranges):  # (同一处, 名字) -> 那里的值
             decl, fns = collections.defaultdict(list), collections.defaultdict(list)
             for n, l in enumerate(lines):
                 m = DECL_RE.match(l)
                 if m and not any(a <= n < b for a, b, _ in ranges):
-                    decl[(mods[n], m.group(1))].append(_lit_key(l))
+                    decl[(spot(mods, lines, n), m.group(1))].append(_lit_key(l))
             for name, segs in blocks.items():
                 for st, ls, _ in segs:
-                    fns[(mods[st], name)].append(collections.Counter(_lit_key(l) for l in ls))
+                    fns[(spot(mods, lines, st), name)].append(collections.Counter(_lit_key(l) for l in ls))
             return decl, fns
         decl_old, fns_old = at(bl, mods_old, ob, ranges_old)
         decl_new, fns_new = at(al, mods_new, nb, ranges_new)
@@ -655,7 +514,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 continue
             if fn is None:
                 k, m = _lit_key(line), DECL_RE.match(line)
-                here = (mods_old[start], m.group(1)) if m else None
+                here = (spot(mods_old, bl, start), m.group(1)) if m else None
                 if new_all[k] < base_all[k] or (here in decl_new and decl_new[here].count(k) < decl_old[here].count(k)):
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
@@ -669,8 +528,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if not segs:
                 continue
             k, top = _lit_key(line), next(a for a, z, _ in ranges_old if a <= start < z)
-            here = (mods_old[top], fn)
-            nth = sum(1 for a, _, _ in old_segs if a < top and mods_old[a] == here[0])  # 同一层里第几个同名的
+            here = (spot(mods_old, bl, top), fn)
+            nth = sum(1 for a, _, _ in old_segs if a < top and spot(mods_old, bl, a) == here[0])  # 同一处第几个同名的
             if nth < len(fns_new.get(here, ())):
                 same = fns_new[here][nth][k] >= fns_old[here][nth][k]
             else:  # 搬走了：照原来的规矩
