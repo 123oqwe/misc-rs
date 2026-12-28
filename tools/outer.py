@@ -4,6 +4,7 @@
 只读登记（docs/tasks/blocks.json，缺时退到提案）和源码/记录，不改业务代码。
 """
 import argparse
+import functools
 import fnmatch
 import json
 import os
@@ -263,6 +264,7 @@ def load_results(path, root):
                 short = name.split("::")[-1] if "::" in name else name
                 full = name
                 ok = True
+                skipped_tc = False
                 out = ""
                 for child in tc:
                     if child.tag in ("failure", "error"):
@@ -270,10 +272,11 @@ def load_results(path, root):
                         out = (child.text or child.get("message") or "")
                     elif child.tag == "skipped":
                         ok = False
+                        skipped_tc = True
                         out = "skipped: " + (child.get("message") or "")
                     elif child.tag in ("system-out", "system-err"):
                         out += (child.text or "")
-                entry = {"name": full, "binary": cls, "status": "passed" if ok else "failed", "output": out}
+                entry = {"name": full, "binary": cls, "status": "skipped" if skipped_tc else ("passed" if ok else "failed"), "output": out}
                 tests.append(entry)
             return {"tests": tests}, None
         except Exception as exc:
@@ -455,6 +458,7 @@ def _parse_log(text):
     return {"real": real, "fake": fake, "want": want, "cut": cut, "stubs": stubs}
 
 
+@functools.lru_cache(maxsize=1024)
 def _strip_code(text, keep_strings=False, drop_cfg_test=True):
     """去掉注释/字符串（可选保留字符串内容），并去掉 #[cfg(test)] 块。"""
     out = []
@@ -600,8 +604,17 @@ def src_files(root):
     return out
 
 
+_SRC_TEXT_CACHE = {}
+
+
 def source_texts(root):
-    return [(rel, p.read_text(encoding="utf-8", errors="replace")) for rel, p in src_files(root)]
+    key = str(root)
+    cached = _SRC_TEXT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    out = [(rel, p.read_text(encoding="utf-8", errors="replace")) for rel, p in src_files(root)]
+    _SRC_TEXT_CACHE[key] = out
+    return out
 
 
 def _func_calls_and_marked(root):
@@ -927,7 +940,7 @@ def scan_errors(root, reg, cards, merged):
                 if cid in merged:
                     errors.append(f"{rel}:{lineno}: {cid} is merged but its stub is still there")
                     stub_errors += 1
-        for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^)]*\)[^{]*\{([^{}]*)\}", text, re.S):
+        for m in re.finditer(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*(?:<[^{}]*?>)?\s*\([^)]*\)[^{]*\{([^{}]*)\}", text, re.S):
             body = m.group(1).strip()
             if re.fullmatch(r"todo!\s*\([^)]*\)\s*;?", body):
                 ln = text[:m.start()].count("\n") + 1
@@ -968,8 +981,20 @@ def scan_errors(root, reg, cards, merged):
                 continue
             owner_area = tables[table_lookup]
             a = area_of(rel, reg)
+            if a is None:
+                d = pathlib.PurePosixPath(rel).parent
+                peers = set()
+                for pr, _ in src_files(root):
+                    if pathlib.PurePosixPath(pr).parent == d:
+                        pa = area_of(pr, reg)
+                        if pa:
+                            peers.add(pa)
+                if len(peers) == 1:
+                    a = next(iter(peers))
             lineno = code[:m.start()].count("\n") + 1
-            if a is not None and a != owner_area:
+            if a is None:
+                errors.append(f"{rel}:{lineno}: not in any area, writes {table_lookup}")
+            elif a != owner_area:
                 errors.append(f"{rel}:{lineno}: {table_lookup} belongs to {owner_area}; call its function")
     return errors, stub_errors
 
@@ -1500,33 +1525,6 @@ def _body_present(root, name):
     return False
 
 
-def _first_junit_tests(first_dir):
-    import xml.etree.ElementTree as ET
-    out = []
-    if not first_dir.is_dir():
-        return out
-    for p in sorted(first_dir.rglob("*.xml")):
-        try:
-            rootel = ET.parse(p).getroot()
-        except Exception:
-            continue
-        for tc in rootel.iter("testcase"):
-            cls = tc.get("classname", "")
-            name = tc.get("name", "")
-            status = "passed"
-            out_text = ""
-            for child in tc:
-                if child.tag in ("failure", "error"):
-                    status = "failed"
-                    out_text += (child.text or child.get("message") or "")
-                elif child.tag == "skipped":
-                    status = "skipped"
-                elif child.tag in ("system-out", "system-err"):
-                    out_text += (child.text or "")
-            out.append({"name": name, "binary": cls, "status": status, "output": out_text})
-    return out
-
-
 def _first_commit_sha(root):
     sha = os.environ.get("first_sha") or os.environ.get("FIRST_SHA")
     if sha:
@@ -1753,7 +1751,7 @@ def run_tests_now(root, names, system):
         elif find_test_file(root, nm):
             rust_names.append(nm)
     if rust_names:
-        expr = "test(/^(?:" + "|".join(re.escape(n) for n in rust_names) + ")$/)"
+        expr = " | ".join(f"test(/(^|::){re.escape(n)}$/)" for n in rust_names)
         try:
             (root / "target/nextest/ci/junit.xml").unlink()
         except OSError:
@@ -1811,7 +1809,8 @@ def cmd_proof(a, root):
         first_dir = pathlib.Path(a.first)
         if not first_dir.is_absolute():
             first_dir = root / first_dir
-        first_tests = _first_junit_tests(first_dir)
+        fdata, _ = load_results(first_dir, root)
+        first_tests = (fdata or {}).get("tests") or []
         head = git_head(root) or ""
         if not first_tests:
             print(f"no first-round run for {head[:7]}")
@@ -2161,8 +2160,15 @@ def cmd_mine(a, root):
             errors.append(f'"{name}" is red')
         else:
             errors.append(f'"{name}" did not run')
-    if tid == "P15-X26" and tid not in merged:
-        infos.append("P15-X26 is not merged yet")
+    if tid == "P15-X26":
+        if tid not in merged:
+            infos.append("P15-X26 is not merged yet")
+        else:
+            half = list((root / "docs" / "gates").glob("1-half-review-*.md"))
+            if half:
+                infos.append("already looked")
+            elif str((cards.get(tid) or {}).get("stage")) != "1":
+                infos.append("only batch 1 has a halfway look")
     for line in errors:
         print(line)
     for line in infos:

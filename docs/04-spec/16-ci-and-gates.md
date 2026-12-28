@@ -580,6 +580,29 @@ jobs:
         if: always()
         run: df -h /
 
+  block-status:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, test-macos, test-windows]
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: junit-*
+          path: target/outer/junit
+      - name: outer.py report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/outer.py report --on linux --results target/outer/junit
+
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
     # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
