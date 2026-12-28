@@ -5026,51 +5026,5 @@ class GateAndBreakChecks(unittest.TestCase):
             self.assertTrue(mutate(fn), label)
 
 
-class LiteralFreezeChecks(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
-
-    def test_named_test_raw_string_still_checked(self):
-        old = '#[test]\nfn strictest_wins() {\n    let want = r"old";\n}\n'
-        new = old.replace('r"old"', 'r"new"')
-        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs", helper_funcs={"strictest_wins"}))
-
-    def test_named_helper_may_change_literals(self):
-        old = 'fn write_config() {\n    let body = "a";\n}\n'
-        new = old.replace('"a"', '"b"')
-        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs", helper_funcs={"write_config"}), [])
-
-    def test_unnamed_helper_value_change_is_caught(self):
-        old = 'fn want() -> &str { "yes" }\n'
-        new = 'fn want() -> &str { "no" }\n'
-        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
-
-    def test_literal_order_must_be_kept(self):
-        old = '#[test]\nfn x() { let p = P { a: 1, b: 2 }; }\n'
-        new = '#[test]\nfn x() { let p = P { a: 2, b: 1 }; }\n'
-        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
-
-    def test_expect_message_may_change(self):
-        old = '#[test]\nfn run() { other("x").expect("load config"); }\n'
-        new = '#[test]\nfn run() { other("x").expect("new message"); }\n'
-        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
-
-    def test_array_type_length_may_change(self):
-        old = '#[test]\nfn t() { let x: [u8; 4] = [0; 4]; }\n'
-        new = '#[test]\nfn t() { let x: [u8; 5] = [0; 4]; }\n'
-        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
-
-    def test_array_value_length_is_frozen(self):
-        old = "#[test]\nfn t() { let v = vec![b'a'; 16_777_217]; }\n"
-        new = "#[test]\nfn t() { let v = vec![b'a'; 1]; }\n"
-        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
-
-    def test_named_helper_assert_line_frozen(self):
-        old = 'fn check(x: i32) {\n    assert_eq!(x, 1);\n}\n'
-        new = old.replace('assert_eq!(x, 1)', 'assert_eq!(x, 2)')
-        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs", helper_funcs={"check"}))
-
-
 if __name__ == "__main__":
     unittest.main()

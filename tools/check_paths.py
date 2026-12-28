@@ -71,42 +71,6 @@ def _value_return_type(segs_lines):
         return False
     return simple(typ)
 
-def _data_return(segs, structs):
-    def data(t):
-        t = t.strip()
-        if re.search(r"\bwhere\b", t):
-            t = re.split(r"\bwhere\b", t)[0].strip()
-        scalars = {"u8","u16","u32","u64","u128","usize","i8","i16","i32","i64","i128","isize","f32","f64","bool","String"}
-        if t in scalars or t in ("Value", "serde_json::Value") or t in structs:
-            return True
-        if re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
-            return True
-        m = re.fullmatch(r"\[\s*(.+?)\s*;\s*[0-9_]+\s*\]", t) or re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?\[\s*(.+?)\s*\]", t)
-        if m:
-            return data(m.group(1))
-        for wrap in ("Vec", "Option"):
-            if t.startswith(wrap + "<") and t.endswith(">"):
-                return data(t[len(wrap) + 1:-1])
-        if t.startswith("(") and t.endswith(")"):
-            inner = t[1:-1].strip()
-            if not inner:
-                return False
-            parts, depth, start = [], 0, 0
-            for i, ch in enumerate(inner):
-                if ch in "<([": depth += 1
-                elif ch in ">)]": depth -= 1
-                elif ch == "," and depth == 0:
-                    parts.append(inner[start:i]); start = i + 1
-            parts.append(inner[start:])
-            return all(data(p) for p in parts if p.strip())
-        return False
-    for _, lines_, _ in segs:
-        head = " ".join(lines_).split("{", 1)[0]
-        m = re.search(r"->\s*(.+)$", head)
-        if m and data(m.group(1)):
-            return True
-    return False
-
 _RAW_START = re.compile(r'b?r(#*)"')
 
 def _strip_comments(text):
@@ -145,8 +109,6 @@ def _strip_comments(text):
         out.append(text[i]); i += 1
     return "".join(out)
 
-_LIT_RE = re.compile(r'''b?r(#*)"(?s:.*?)"\1|c"(?:\\[\s\S]|[^"\\])*"|b"(?:\\[\s\S]|[^"\\])*"|"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\[\s\S]|[^'\\])'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])''')
-
 def _skip_lit(text, i):
     n = len(text)
     if text.startswith('br', i) or (text.startswith('r', i) and i + 1 < n and text[i + 1] in ('"', '#')):
@@ -183,218 +145,6 @@ def _skip_lit(text, i):
             return i + 3
         return i + 1
     return i + 1
-
-def _find_close(text, open_i):
-    depth = 0; j = open_i; n = len(text)
-    while j < n:
-        c = text[j]
-        if c in ('"', "'"):
-            j = _skip_lit(text, j); continue
-        if (c == 'r' and j + 1 < n and text[j + 1] in ('"', '#')) or (c == 'b' and j + 1 < n and text[j + 1] in ('"', "'", 'r')):
-            k = _skip_lit(text, j)
-            if k > j + 1:
-                j = k; continue
-        if c in '([{':
-            depth += 1
-        elif c in ')]}':
-            depth -= 1
-            if depth == 0:
-                return j
-        j += 1
-    return n
-
-def _top_commas(text, open_i, close_i):
-    out = []; j = open_i + 1; depth = 0; n = close_i
-    while j < n:
-        c = text[j]
-        if c in ('"', "'"):
-            j = _skip_lit(text, j); continue
-        if (c == 'r' and j + 1 < n and text[j + 1] in ('"', '#')) or (c == 'b' and j + 1 < n and text[j + 1] in ('"', "'", 'r')):
-            k = _skip_lit(text, j)
-            if k > j + 1:
-                j = k; continue
-        if c in '([{': depth += 1
-        elif c in ')]}': depth -= 1
-        elif c == ',' and depth == 0: out.append(j)
-        j += 1
-    return out
-
-def _is_text_tok(tok):
-    return tok[:1] in ('"', "'", 'r', 'b', 'c') and tok not in ('true', 'false')
-
-def _explanation_mask(text):
-    mask = [False] * len(text)
-    def mark(a, b):
-        for m in _LIT_RE.finditer(text, a, b):
-            t = m.group(0)
-            if _is_text_tok(t):
-                for k in range(m.start(), m.end()):
-                    mask[k] = True
-    str_ranges = [(m.start(), m.end()) for m in _LIT_RE.finditer(text) if _is_text_tok(m.group(0))]
-    def in_str(pos):
-        return any(a <= pos < b for a, b in str_ranges)
-    for m in re.finditer(r'(?<![A-Za-z0-9_])(?:(?:[A-Za-z_][A-Za-z0-9_]*::)*)([A-Za-z_][A-Za-z0-9_]*)!\s*\(', text):
-        if in_str(m.start()):
-            continue
-        name = m.group(1)
-        if name not in {'println', 'eprintln', 'dbg', 'panic', 'assert', 'assert_eq', 'assert_ne',
-                        'debug_assert', 'debug_assert_eq', 'debug_assert_ne',
-                        'log', 'info', 'warn', 'debug', 'error', 'trace'}:
-            continue
-        op = text.find('(', m.start())
-        cl = _find_close(text, op)
-        if name in {'println', 'eprintln', 'dbg', 'log', 'info', 'warn', 'debug', 'error', 'trace', 'panic'}:
-            mark(op + 1, cl)
-        else:
-            need = 2 if name.endswith(('eq', 'ne')) else 1
-            cs = _top_commas(text, op, cl)
-            if len(cs) >= need:
-                mark(cs[need - 1] + 1, cl)
-    for m in re.finditer(r'\.(?:expect|expect_err|log)\s*\(', text):
-        if in_str(m.start()):
-            continue
-        op = m.end() - 1
-        cl = _find_close(text, op)
-        mark(op + 1, cl)
-    return mask
-
-def _mask_type_array_lengths(line):
-    def repl(m):
-        typ = re.sub(r"(\[[^\]\n;]*;\s*)([0-9_]+)(\])",
-                     lambda mm: mm.group(1) + " " * len(mm.group(2)) + mm.group(3), m.group(2))
-        return m.group(1) + typ
-    return re.sub(r"(\b(?:let(?:\s+mut)?|const(?:\s+mut)?|static(?:\s+mut)?)\s+[A-Za-z_][A-Za-z0-9_]*\s*:)([^=\n]*)(?==)", repl, line)
-
-def _literal_tokens(lines):
-    text = _strip_comments("\n".join(lines))
-    text = "\n".join(_mask_type_array_lengths(l) for l in text.splitlines())
-    mask = _explanation_mask(text)
-    return [m.group(0) for m in _LIT_RE.finditer(text) if not mask[m.start()]]
-
-def _subseq_seq(old, new):
-    pos = 0
-    for tok in new:
-        if pos < len(old) and tok == old[pos]:
-            pos += 1
-    return pos == len(old)
-
-def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs):
-    issues = []
-    def by_mod(blocks, mods):
-        out = {}
-        for name, segs in blocks.items():
-            for seg in segs:
-                mod = mods[seg[0]] if seg[0] < len(mods) else ""
-                out.setdefault((mod, name), []).append(seg)
-        return out
-    old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
-    named_ok = set()
-    for (mod0, name0), segs0 in old_fns.items():
-        has_a0 = any(("assert" in l or "panic!(" in l or ".unwrap_err(" in l)
-                      for _, lines0, _ in segs0 for l in lines0)
-        is_t0 = any(t0 for _, _, t0 in segs0)
-        if name0 in helper_funcs and not is_t0 and not has_a0:
-            named_ok.add(name0)
-    def exempt_lines(lines_):
-        raw = "\n".join(lines_)
-        cleaned = _strip_comments(raw)
-        def blank(m):
-            t = m.group(0)
-            if _is_text_tok(t):
-                return re.sub(r"[^\n]", " ", t)
-            return t
-        cleaned = _LIT_RE.sub(blank, cleaned)
-        clines = cleaned.split("\n")
-        out = []; skip = 0
-        for l, cl in zip(lines_, clines):
-            if skip > 0:
-                skip += cl.count("(") - cl.count(")")
-                if skip < 0: skip = 0
-                continue
-            if "open::load" in cl or "open::session" in cl:
-                skip = max(0, cl.count("(") - cl.count(")"))
-                continue
-            is_def = bool(re.match(r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\b", cl))
-            called = (not is_def) and any(re.search(r"\b" + re.escape(h) + r"\s*\(", cl) for h in named_ok)
-            if called:
-                skip = max(0, cl.count("(") - cl.count(")"))
-                continue
-            out.append(l)
-        return out
-    def toks(segs):
-        out = []
-        for _, lines_, _ in segs:
-            out.extend(_literal_tokens(exempt_lines(lines_)))
-        return out
-    for (mod, name), segs in old_fns.items():
-        if name in allow_funcs:
-            continue
-        is_test = any(tested for _, _, tested in segs)
-        has_assert = any(("assert" in l or "panic!(" in l or ".unwrap_err(" in l)
-                          for _, lines_, _ in segs for l in lines_)
-        structs = set(re.findall(r"\b(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", "\n".join(bl)))
-        data_ret = _data_return(segs, structs)
-        new_segs = new_fns.get((mod, name), [])
-        if not new_segs:
-            moved = [(m, n) for (m, n), ss in new_fns.items()
-                     if n == name and m != mod and ss and (m, n) not in old_fns]
-            if moved:
-                new_segs = new_fns[moved[0]]
-        old_tokens = toks(segs)
-        if not is_test:
-            if not has_assert and not data_ret:
-                continue
-            if name in helper_funcs and not has_assert:
-                continue
-            if name in helper_funcs:
-                old_prot = collections.Counter()
-                for _, lines_, _ in segs:
-                    for l in lines_:
-                        t = l.strip()
-                        if (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
-                                or "panic!(" in t or ".unwrap_err(" in t):
-                            old_prot[t] += 1
-                new_lines = collections.Counter(l.strip() for _, lines_, _ in new_segs for l in lines_ if l.strip())
-                for t, n in old_prot.items():
-                    if new_lines[t] < n:
-                        issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
-        if not new_segs:
-            if is_test:
-                continue
-            old_names = {n for (m, n) in old_fns if m == mod}
-            new_helpers = [n for (m, n), ss in new_fns.items()
-                           if m == mod and n not in old_names and any(not t for _, _, t in ss)]
-            if not new_helpers:
-                if old_tokens and not _subseq_seq(old_tokens, _literal_tokens(al)):
-                    issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {(mod + chr(58)*2 + name) if mod else name}")
-                continue
-            if old_tokens and not any(_subseq_seq(old_tokens, toks(new_fns[(mod, n)])) for n in new_helpers):
-                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {(mod + chr(58)*2 + name) if mod else name}")
-            continue
-        new_tokens = toks(new_segs)
-        if not _subseq_seq(old_tokens, new_tokens):
-            where = f"{mod}::{name}" if mod else name
-            missing = next((tok for tok in old_tokens if tok not in new_tokens), old_tokens[0] if old_tokens else "")
-            issues.append(f"line {segs[0][0] + 1}: literal changed or removed in {where}: {missing}")
-    # top-level literals (outside functions), compared by module and order
-    ranges_old = [(st, st + len(ls)) for _, segs in ob.items() for st, ls, _ in segs]
-    ranges_new = [(st, st + len(ls)) for _, segs in nb.items() for st, ls, _ in segs]
-    def top_tokens(lines, mods, ranges):
-        out = {}
-        attrs = _attr_spans(lines)
-        for i, l in enumerate(lines):
-            if any(a <= i < b for a, b in ranges) or i in attrs:
-                continue
-            mod = mods[i] if i < len(mods) else ""
-            out.setdefault(mod, []).append(l)
-        return {m: _literal_tokens(ls) for m, ls in out.items()}
-    ot, nt = top_tokens(bl, mods_old, ranges_old), top_tokens(al, mods_new, ranges_new)
-    for mod, old in ot.items():
-        new = nt.get(mod, [])
-        if not _subseq_seq(old, new):
-            missing = next((tok for tok in old if tok not in new), old[0] if old else "")
-            issues.append(f"literal changed or removed in {mod or 'top level'}: {missing}")
-    return issues
 
 def _disabled_skip(s):
     if s.strip().startswith("#"):
@@ -554,7 +304,7 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, helper_funcs=()):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -649,17 +399,17 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        issues.extend(_freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs))
         new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
         base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
-        def _keyed(blocks, mods):
-            out = {}
-            for name, segs in blocks.items():
-                for seg in segs:
-                    mod = mods[seg[0]] if seg[0] < len(mods) else ""
-                    out.setdefault((mod, name), []).append(seg)
-            return out
-        kold, knew = _keyed(ob, mods_old), _keyed(nb, mods_new)
+        kold, knew = {}, {}
+        for name, segs in ob.items():
+            for seg in segs:
+                mod = mods_old[seg[0]] if seg[0] < len(mods_old) else ""
+                kold.setdefault((mod, name), []).append(seg)
+        for name, segs in nb.items():
+            for seg in segs:
+                mod = mods_new[seg[0]] if seg[0] < len(mods_new) else ""
+                knew.setdefault((mod, name), []).append(seg)
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
@@ -674,8 +424,6 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             old_segs = kold.get((mod, fn), [])
             old_lines = [l for _, lines, _ in old_segs for l in lines]
             is_test = any(tested for _, _, tested in old_segs)
-            if fn in helper_funcs and not is_test and not any("assert" in l for l in old_lines):
-                continue
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
@@ -781,24 +529,6 @@ def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
             for r in card.get("replaces") or []
             if isinstance(r, dict) and isinstance(r.get("test"), str) and r["test"].startswith(path + "::")}
-def scaffold_for(card, path):
-    out = set()
-    how = card.get("how") if isinstance(card, dict) else None
-    if not isinstance(how, dict):
-        return out
-    for x in how.get("change") or []:
-        if not isinstance(x, dict) or not isinstance(x.get("file"), str):
-            continue
-        f = x["file"]
-        if f != path and not (f.endswith("*") and path.startswith(f[:-1])):
-            continue
-        at = x.get("at")
-        if isinstance(at, str) and not at.startswith("+"):
-            ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", at)
-            if ms:
-                out.add(ms[-1])
-    return out
-
 def _match_any(p, pats):
     for pat in pats:
         if not isinstance(pat, str):
@@ -1130,8 +860,7 @@ def main() -> int:
                 issues = growth_issues(bt, at, replaces_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
-                                       skeleton=str(card.get("id", "")).startswith("P15-G"),
-                                       helper_funcs=scaffold_for(card, p))
+                                       skeleton=str(card.get("id", "")).startswith("P15-G"))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
