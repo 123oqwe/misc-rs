@@ -177,7 +177,7 @@ fn run_case(mode: &str) -> Result<String, String> {
                     if mode == "paste30_pause" && i == mid { std::thread::sleep(Duration::from_millis(30)); }
                 }
             }
-            std::thread::sleep(Duration::from_millis(2000));
+            std::thread::sleep(Duration::from_millis(300));
             send(b"\r");
         }
         "paste_bad" => {
