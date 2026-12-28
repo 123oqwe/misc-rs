@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::UnicodeWidthStr;
 
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
@@ -60,16 +60,11 @@ impl KeyFilter {
     }
     fn release(&mut self, c: char) -> Option<char> {
         if (c as u32) > 0xFFFF { return None; }
-        if self.pressed.is_empty() { return Some(c); }
-        if !self.pressed.remove(&c) {
-            if let Some(any) = self.pressed.iter().next().copied() { self.pressed.remove(&any); }
-        }
-        None
+        if self.pressed.remove(&c) { return None; }
+        Some(c)
     }
 }
-fn bad_filter_release(f: &mut KeyFilter, c: char) -> Option<char> {
-    if f.pressed.contains(&c) { f.pressed.remove(&c); None } else { Some(c) }
-}
+fn bad_filter_release(_f: &mut KeyFilter, c: char) -> Option<char> { Some(c) }
 fn filter_run(seq: &[(u8, char)], bad: bool) -> String {
     let mut f = KeyFilter::default();
     let mut out = String::new();
@@ -86,8 +81,10 @@ fn key_filter_checks() -> (bool, bool) {
     let c2 = [(0u8, 'a'), (0, 'a'), (0, 'a'), (1, 'a')];
     let c3 = [(0u8, 'a'), (0, 'b'), (1, 'a'), (1, 'b')];
     let c4 = [(0u8, 'e'), (1, 'e'), (1, '\u{301}'), (0, '👩'), (1, '\u{200d}'), (0, '💻')];
+    let c5 = [(0u8, 'a'), (1, 'é')];
     let ok = filter_run(&c1, false) == "A" && filter_run(&c2, false) == "aaa"
-        && filter_run(&c3, false) == "ab" && filter_run(&c4, false) == "e\u{301}👩\u{200d}💻";
+        && filter_run(&c3, false) == "ab" && filter_run(&c4, false) == "e\u{301}👩\u{200d}💻"
+        && filter_run(&c5, false) == "aé";
     let bad_caught = filter_run(&c1, true) != "A";
     (ok, bad_caught)
 }
@@ -223,9 +220,9 @@ fn next_grapheme(s: &str, cur: usize) -> usize {
 }
 fn display_width(s: &str) -> usize {
     let mut w = 0usize;
-    for c in s.chars() {
-        if c == '\t' { w += 8 - (w % 8); }
-        else { w += UnicodeWidthChar::width(c).unwrap_or(0); }
+    for g in s.graphemes(true) {
+        if g == "\t" { w += 8 - (w % 8); }
+        else { w += UnicodeWidthStr::width(g); }
     }
     w
 }

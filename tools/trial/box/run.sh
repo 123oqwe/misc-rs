@@ -460,7 +460,7 @@ SH
     (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
     echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$label" = pipuser ]; then
-      if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ]; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked"; fi
+      if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ] && grep -qE 'Permission|Operation not permitted|Errno 1|denied|Read-only' "$TRIAL/sand99.err"; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"; fi
     elif ! judge_daily "$direct_rc" "$sand_rc"; then
       ok=0
       echo "DETAIL challenge daily $label direct_err=$(tr '\n' ' ' < "$TRIAL/direct99.err") sand_err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"
@@ -488,6 +488,7 @@ trial_macos_challenge_mutation() {
   local caught=0
   { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
   echo "CHALLENGE mutation orig_fail=$orig_fail mutated_fail=$mut_fail write_rc=$orig_rc/$mut_rc home_line=$hit caught=$caught"
+  echo "DETAIL mutation mut_log=$(grep -E 'fail|wrote|DETAIL|T3' "$mut_log" | head -3 | tr '\n' ' ')"
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
@@ -854,6 +855,7 @@ PY
   local caught=0
   { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
   echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail base_rc=$base_rc mut_rc=$mut_rc run_line=$hit caught=$caught"
+  echo "DETAIL mutation linux mut_log=$(grep -E 'fail|wrote|DETAIL|T3|hide_run' "$mut_log" | head -3 | tr '\n' ' ')"
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
