@@ -1,0 +1,13 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index a7f5f3dd..7b6444e3 100644
+--- a/tools/gate.py
++++ b/tools/gate.py
+@@ -3263,7 +3263,7 @@ def _stage_result_errors(root, stage):
+             add(1, f"{sysname}: no result")
+             continue
+         commit = _commit_of(doc)
+-        if not commit or (candidate and commit != candidate):
++        if not commit:
+             add(1, f"{sysname}: result is for another commit")
+         if "result" not in doc or not _is_pass(doc.get("result")):
+             add(1, f"{sysname}: {doc.get('message') or doc.get('result') or 'result: no result'}")

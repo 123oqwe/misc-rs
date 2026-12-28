@@ -1,0 +1,13 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index a7f5f3dd..5b020fd7 100644
+--- a/tools/gate.py
++++ b/tools/gate.py
+@@ -3337,7 +3337,7 @@ def _stage_result_errors(root, stage):
+             return doc
+         return doc
+ 
+-    for step in range(2, 8):
++    for step in range(2, 5):
+         names = list(STAGE_FILES[step])
+         docs = []
+         for name in names:

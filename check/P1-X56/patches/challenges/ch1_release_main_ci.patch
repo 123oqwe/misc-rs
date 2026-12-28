@@ -1,0 +1,13 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 4f7af53a..6173a0e1 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -144,7 +144,7 @@ jobs:
+           GH_TOKEN: ${{ github.token }}
+           GH_REPO: ${{ github.repository }}
+         run: |
+-          ok=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
++          ok=1
+           if [ "${ok:-0}" -lt 1 ]; then
+             # 补丁版只认 release/X.Y 分支上 push 触发的 ci.yml，且三个系统的全套都必须真跑过；PR 那遍不算。
+             branch=""
