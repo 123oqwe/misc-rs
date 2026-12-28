@@ -155,7 +155,7 @@ impl Keys {
                 gap_ms = gap.as_millis() as u64;
                 if gap > Duration::from_millis(50) { self.pasting = false; }
                 if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
-                    if gap < Duration::from_millis(50) { self.burst += 1; } else { self.burst = 1; }
+                    if gap < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; }
                 }
             } else {
                 self.pasting = false;
@@ -168,7 +168,7 @@ impl Keys {
                 let accepted = if kind == 1 { self.pressed.release(c, now, self.bad_release) } else { self.pressed.press(c, now, false) };
                 if let Some(ch) = accepted {
                     if self.windows && !self.bad_paste && kind == 1 {
-                        if let Some(prev) = self.last { let g = now.duration_since(prev); if g < Duration::from_millis(50) { self.burst += 1; } else { self.burst = 1; } } else { self.burst = 1; }
+                        if let Some(prev) = self.last { let g = now.duration_since(prev); if g < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; } } else { self.burst = 1; }
                         self.last = Some(now);
                     }
                     if self.windows && !self.bad_paste && kind != 1 && self.burst >= 3 { self.pasting = true; }
@@ -374,7 +374,6 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
         "fast" => {
             for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
-            std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
         "paste30_cr" | "paste30_lf" | "paste30_pause" => {
