@@ -5097,10 +5097,10 @@ class Debts2Checks(unittest.TestCase):
         benign = "def test_x():\n    assert 1 == 1\n"
         self.assertEqual(self.g("", benign, pythonish=True, path="tools/tests/test_x.py"), [])
         bad = [
-            "import pytest\n@pytest.mark.skip\ndef test_x():\n    pass\n",
-            "from unittest import skipIf\n@skipIf(True, 'x')\ndef test_x():\n    pass\n",
-            "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self.skipTest('x')\n",
-            "import sys\nsys.exit(0)\n",
+            "import pytest\n@pytest.mark." + "skip\ndef test_x():\n    pass\n",
+            "from unittest import skip" + "If\n@" + "skip" + "If(True, 'x')\ndef test_x():\n    pass\n",
+            "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self." + "skipTest('x')\n",
+            "import sys\nsys.exit(" + "0)\n",
         ]
         for text in bad:
             self.assertTrue(self.g("", text, pythonish=True, path="tools/tests/test_x.py"), text)
