@@ -59,6 +59,7 @@ impl KeyFilter {
         Some(c)
     }
     fn release(&mut self, c: char) -> Option<char> {
+        if (c as u32) > 0xFFFF { return None; }
         if self.pressed.is_empty() { return Some(c); }
         if !self.pressed.remove(&c) {
             if let Some(any) = self.pressed.iter().next().copied() { self.pressed.remove(&any); }
