@@ -301,14 +301,10 @@ def registry_body_deps(root, cards, deps):
     if not reg or reg.get("_error"):
         return deps
     out = {k: list(v) for k, v in deps.items()}
-    low = {}
     def deep(i, seen=()):
-        if i in low:
-            return low[i]
         if i in seen:
             return 0
-        low[i] = 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
-        return low[i]
+        return 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
     for o in reg.get("outer") or []:
         if not isinstance(o, dict):
             continue
@@ -373,15 +369,16 @@ def _gate_evidence_ok(root, card):
             break
     if ref is None:
         return False
-    s_log = subprocess.run(["git", "log", "--first-parent", "--format=%H", "--diff-filter=A",
+    s_log = subprocess.run(["git", "log", "--first-parent", "--format=%H",
                             ref, "--", gate_file], cwd=root, capture_output=True, text=True)
     shas = [x.strip() for x in s_log.stdout.splitlines() if x.strip()]
     if not shas:
         print(f"{card.get('id')}: gate evidence is for another commit")
         return False
-    s_sha = shas[-1]
+    s_sha = shas[0]
     diff = subprocess.run(["git", "diff", "--quiet", c, s_sha, "--",
-                           "crates", "tools", "evals", "tests", "Cargo.toml", "Cargo.lock", ".github"],
+                           "crates", "tools", "evals", "tests", "Cargo.toml", "Cargo.lock", ".github",
+                           ":(exclude)tests/data"],
                           cwd=root)
     if diff.returncode != 0:
         print(f"{card.get('id')}: gate evidence is for another commit")

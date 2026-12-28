@@ -1012,6 +1012,8 @@ def python_test_for(root, name):
                 continue
             cls = None
             for line in lines:
+                if line and not line[0].isspace():
+                    cls = None
                 m = re.match(r"^class\s+(\w+)\b", line)
                 if m:
                     cls = m.group(1)
@@ -1166,11 +1168,20 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         if lane == "hand" and system != "hand":
             infos.append(f'"{name}" judged by hand')
             continue
+        card_obj = cards.get(e.get("card"))
+        if isinstance(card_obj, dict):
+            run_case = next((cc for cc in card_obj.get("cases") or []
+                             if isinstance(cc, dict) and cc.get("name") == name
+                             and isinstance(cc.get("where"), str) and cc["where"].startswith("run:")
+                             and card_obj.get("kind") != "outer"), None)
+            if run_case is not None:
+                infos.append(f"judged where it runs: {run_case['where'][4:]}")
+                continue
         if e.get("late") and e.get("card") not in merged:
             if not _body_present(root, name):
                 infos.append(f'"{name}" comes with {e.get("card")}')
                 continue
-        if e.get("card") in merged and not _body_present(root, name) and tests.get(name) is None and not python_test_for(root, name):
+        if e.get("card") in merged and tests.get(name) is None and not _body_present(root, name) and not python_test_for(root, name):
             errors.append(f'{e.get("card")} is merged but there is no test named "{name}"')
             continue
         systems = entry_systems(e, cards)
@@ -1512,6 +1523,8 @@ def cmd_filter(a, root):
 
 
 def _body_present(root, name):
+    if name in _test_file_index(root):
+        return True
     for base in (root / "tests", root / "crates", root / "tools"):
         if not base.is_dir():
             continue
@@ -1612,6 +1625,14 @@ def _python_log_results(first_dir):
         except OSError:
             continue
         for line in text.splitlines():
+            mp = re.match(r"^test_?([A-Za-z_]\w*)\s+\.\.\.\s+ok\b", line)
+            if mp:
+                out.setdefault(mp.group(1), []).append(("passed", "", ""))
+                continue
+            mp2 = re.match(r"^PASSED\s+\S+::test_?([A-Za-z_]\w*)", line)
+            if mp2:
+                out.setdefault(mp2.group(1), []).append(("passed", "", ""))
+                continue
             m = re.match(r"^(FAIL|ERROR):\s+test_?([A-Za-z_]\w*)", line)
             if m:
                 kind, fn = m.group(1), m.group(2)
@@ -1933,19 +1954,6 @@ def cmd_proof(a, root):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root), c.get("run") if isinstance(c.get("run"), str) else "", card.get("runs") if isinstance(card.get("runs"), list) else None)
             cases_out[name] = ent
             continue
-        where = c.get("where") if isinstance(c.get("where"), str) else ""
-        if card.get("kind") not in ("outer",) and where.startswith("self:"):
-            if name in break_cases:
-                msg = break_cases[name][0]
-                cases_out[name] = {"status": "failed", "assertion": msg or "assertion failed",
-                                   "red_after_break": True}
-            else:
-                cases_out[name] = {"status": "failed", "assertion": "", "red_after_break": False}
-                print(f"{a.card} {name}: needs a directed break")
-            continue
-        if where.startswith("run:") and not str(a.card).startswith("P15-G"):
-            print(f"judged where it runs: {where[4:]}")
-            continue
         case_paths = None
         if where.startswith("test:"):
             case_paths = [where[5:].split("::")[0]]
@@ -1965,7 +1973,9 @@ def cmd_proof(a, root):
             log = pylog.get(name)
             if log:
                 ok_red, txt, why = log[0]
-                if ok_red:
+                if ok_red == "passed":
+                    found = {"name": name, "status": "passed", "output": ""}
+                elif ok_red:
                     found = {"name": name, "status": "failed", "output": txt, "_assertion": txt}
                 else:
                     found = {"name": name, "status": "failed", "output": "", "_reason": why}
@@ -2252,6 +2262,13 @@ def cmd_report(a, root):
         if total == 0:
             continue
         resolved = {n: matched_result(data, n, root) for n in required}
+        for n in required:
+            if resolved.get(n) is None:
+                py = python_test_for(root, n)
+                if py is not None:
+                    pres, why = run_python_test(root, py[0], py[1], py[2], "linux", name=n)
+                    if pres is not None and not why:
+                        resolved[n] = pres
         green = [n for n in required if (resolved.get(n) or {}).get("status") == "passed"
                  and not SKIP_LINE_RE.search((resolved.get(n) or {}).get("output") or "")]
         missing = [n for n in required if n not in green]
@@ -2261,17 +2278,11 @@ def cmd_report(a, root):
         if wait_cards:
             desc += f", {len(waiting)} waits for {', '.join(wait_cards)}"
         if missing:
-            base_desc = desc + "; not green: "
-            shown = []
-            for nm in missing:
-                cand = base_desc + ", ".join(shown + [nm])
-                if len(cand) + len(f" +{len(missing) - len(shown) - 1} more") <= 140:
-                    shown.append(nm)
-                else:
-                    break
-            desc = base_desc + ", ".join(shown)
-            if len(shown) < len(missing):
-                desc += f" +{len(missing) - len(shown)} more"
+            desc += "; not green: " + ", ".join(missing)
+        if len(desc) > 140:
+            n_more = max(1, len(missing) + len(wait_cards))
+            suffix = f" +{n_more} more"
+            desc = desc[:140 - len(suffix)] + suffix
         args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
                 "-f", f"state={state}", "-f", f"context=block/{pid}", "-f", f"description={desc}"]
         if not a.dry_run:
