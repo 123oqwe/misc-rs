@@ -5381,7 +5381,9 @@ class HowCheckedTests(unittest.TestCase):
     def test_names_write_registers_valid_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._copy(tmp)
-            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="finish"))
+            text = (root / "crates/agent-runtime/src/driver.rs").read_text(encoding="utf-8")
+            word = next(w for w in re.findall(r"\bfn\s+([A-Za-z_]\w*)\s*\(", text))
+            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at=word))
             w = self._run(root, "names", "--write")
             self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
             self.assertIn("登记了", w.stdout + w.stderr)
