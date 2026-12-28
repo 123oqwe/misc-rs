@@ -67,12 +67,13 @@ def _load_bundle(path):
     if raw_lines and raw_lines[-1] == b"":
         raw_lines.pop()
     product_log = path.suffix == ".jsonl"
+    saw_product_batch = False
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
         try:
             line = raw_line.decode("utf-8")
         except UnicodeDecodeError:
-            if product_log and is_last:
+            if product_log and is_last and saw_product_batch:
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -81,10 +82,12 @@ def _load_bundle(path):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            if product_log and is_last:
+            if product_log and is_last and saw_product_batch:
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
+        if isinstance(row, dict) and "v" in row and "first" in row and isinstance(row.get("events"), list):
+            saw_product_batch = True
         if isinstance(row, dict) and "v" in row and "body" in row and "seq" in row:
             events.append({"session": path.stem, "event": row})
             continue
@@ -382,7 +385,6 @@ def audit(events, requests, grants, allow_same, has_db=False):
         contenders = [c for c in candidates if c[0] <= 2 or is_shell(c[2])]
         if candidates and candidates[0][0] == 2 and len(contenders) > 1 and any(is_shell(c[2]) for c in contenders):
             req["_ambiguous"] = [c[2] for c in contenders]
-            req["_call"] = None
 
     for entry in started:
         reason = entry["reason"]
