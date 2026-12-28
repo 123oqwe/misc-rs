@@ -242,7 +242,7 @@ net = ["*.client-a.example"]
 
 **怎么做**
 
-- E-11 清单是代码里的一张表 `RW: &[(路径, 系统, 程序)]`。`$变量` 没设就用后面的默认值。T2/T3/T4 实测没发现日常命令还要新增的路径（工作区和假家目录都放 `target/trial/`，`/tmp` 能写，`/run` 按 E-32 放回够用）。
+- E-11 清单是代码里的一张表 `RW: &[(路径, 系统, 程序)]`。`$变量` 没设就用后面的默认值。
 
 | 工具 | 默认能写 | 依据 |
 |---|---|---|
@@ -381,7 +381,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 **怎么做**：`env/seatbelt.rs` 只拼文字和参数，三个系统上都能测。
 
 - E-25 命令变成：`/usr/bin/sandbox-exec -D R0=<路径> … -p <规则文字> -- <原程序> <原参数…>`。程序路径写死。目录一律用 `-D` 传，规则里只写 `(param "R0")`，路径里有引号也改不了规则的意思。
-- E-26 规则文字按这个顺序，后面的压过前面的（T2 实测 macOS 15 的 `/bin/ps` 是 setuid：保留下面 `ps` 的 `no-sandbox` 能跑但看得到别的会话环境变量，去掉后 `ps` 直接 `Operation not permitted`。所以保留这一行，令牌改走 E-37 转发口、不放环境变量）：
+- E-26 规则文字按这个顺序，后面的压过前面的：
 
 ```scheme
 (version 1)
@@ -414,7 +414,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 ```
 
-- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份。T2 实测日常命令在这份名单上没有新增服务（试跑里 `mach-lookup` 全放开；没有必须补进名单的名字）。（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。
+- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。T2 用这份名单（加 Codex 的三个）跑第 1 节离线命令全部通过，没有新增必须补的服务。
 - E-28 网络：
   - 通：不加规则。
   - 名单、断：`(deny network-outbound)`、`(allow network-outbound (remote ip "localhost:*"))`，再把这些端口关掉：系统代理（`scutil --proxy` 里开着的）和 `HTTP(S)_PROXY`、`ALL_PROXY` 里写的本机端口、`gateway.json` 里我们自己的端口。名单模式另外放代理的端口。`network-bind`、`network-inbound` 不限。本机 socket 放开，除了第 ③、⑤ 步藏掉的和 `/private/var/run/mDNSResponder`（域名查询也能带数据出去）：放开那一句后面，把 ③、⑤ 关的每一处再关一遍，再照 ⑤ 最后那样放回。理由：后面的压过前面的，只在前面关过，`docker.sock` 会被这一句放回来；自己的临时目录不放回，里面的 socket 连不上，Python 的多进程就起不来。
@@ -446,8 +446,8 @@ bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc
 ```
 
 - E-31 `PathRule` 变参数：`Write` → `--bind P P`；`Read` → `--ro-bind P P`；`Hide` 的目录 → `--tmpfs P`；**文件不盖它自己，盖它的上一级**：`--tmpfs <上一级>`，那里别的东西一项项放回来（会话写得到的 `--bind`，别的 `--ro-bind`，链接照原样 `--symlink`），每条命令起的时候现列；上一级是会话写得到的，才照旧 `--ro-bind /dev/null P`（新建的文件会落进空壳，命令一完就没了）。理由：别的程序把那个文件改名换掉，内核会把盖在它上面的那一层拿走（出处在 E-229）；Claude Code 每次存 `~/.claude.json` 都这样换，正跑着的后台命令就读到里面的钥匙了；留着能看的，在它后面 `--ro-bind F F`；全部挂完，给每个 `--tmpfs P` 补一条 `--remount-ro P`，免得命令以为写成功了。全用真实路径，不存在的 `Hide`、默认只读的跳过。`--ro-bind` 帮手程序自己，免得它装在被盖住的目录里（macOS 同理放开读）；这一条排在所有 `--remount-ro` 前面：盖住的目录先改成只读，`bwrap` 就建不出它的挂载点，一条命令都起不来。
-- E-32 盖住 `/run`，因为 docker、桌面总线、systemd 的控制口都在那里（T3 实测：只盖 `/run` 时 `/run/user/<uid>/oa-trial.sock` 连接报 `ENOENT`，抽象 socket `@oa-trial` 仍连得上；挡抽象 socket 要隔开网络命名空间）。然后放回这几样，存在才放：`/etc/resolv.conf` 真正指到的那个目录（在 `/run` 里面的才用放；正好就是 `/run` 的，只放回那一个文件，不然 docker 的控制口也跟着露出来）、`/run/nscd`（这两样不放回来解析不了域名）、`/run/current-system`（NixOS 的程序在那里）、`/run/opengl-driver`、自己的 `SSH_AUTH_SOCK`、你明写放开的 socket（E-165）。名单、断网时前两样不放：域名查询也能带数据出去。
-- E-33 **不拦 `AF_UNIX`（本机 socket）。**（T3 实测：拦 `AF_UNIX` 时 Python 3.14 `forkserver` 的多进程 Pool 失败；`tsx` 仍过。平衡档不挡抽象 socket，谨慎档用 E-33 原定路线。） 抽象 socket（不在文件系统里、盖不住的那种）用 Linux 自带的 landlock 挡：帮手换成目标程序之前设 `Scope::AbstractUnixSocket`。内核的 landlock 版本不到 6 就不挡，在 `caps().note` 和 `doctor` 里写明。
+- E-32 盖住 `/run`，因为 docker、桌面总线、systemd 的控制口都在那里。然后放回这几样，存在才放：`/etc/resolv.conf` 真正指到的那个目录（在 `/run` 里面的才用放；正好就是 `/run` 的，只放回那一个文件，不然 docker 的控制口也跟着露出来）、`/run/nscd`（这两样不放回来解析不了域名）、`/run/current-system`（NixOS 的程序在那里）、`/run/opengl-driver`、自己的 `SSH_AUTH_SOCK`、你明写放开的 socket（E-165）。名单、断网时前两样不放：域名查询也能带数据出去。
+- E-33 **不拦 `AF_UNIX`（本机 socket）。** 抽象 socket（不在文件系统里、盖不住的那种）用 Linux 自带的 landlock 挡：帮手换成目标程序之前设 `Scope::AbstractUnixSocket`。内核的 landlock 版本不到 6 就不挡，在 `caps().note` 和 `doctor` 里写明。
 - E-34 `bwrap` 从 `PATH` 找，但跳过工作区里的。不加 `--disable-userns`：Chrome 自己的沙箱要再开一层用户命名空间，关了就报 `No usable sandbox!`（https://github.com/puppeteer/puppeteer/blob/main/docs/troubleshooting.md ）。再开一层也揭不掉我们盖的东西，内核把这些挂载 “locked together”（https://man7.org/linux/man-pages/man7/mount_namespaces.7.html ）。
 - E-35 显卡 `/dev/nvidia*`、`/dev/dri`、`/dev/kfd` 存在就 `--dev-bind`。
 - E-36 名单、断网时加 `--unshare-net`；里面有自己的回环，同一条命令里自己连自己照常。
@@ -473,7 +473,7 @@ bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc
 
 **怎么做**：上限写在哪、几处都写了听谁的，看 `base.md` B-229。
 
-- E-190 **Linux 上怎么限**。会话写了 `memory`、`cpus`、`pids` 里任何一样，`sandbox` 就在 E-30 那一整条外面再包一层；一样都没写，一个字不加（T3 实测 `--user --scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0`：400 MiB 分配被 OOM 杀 rc 137、`oom_kill=1`、`memmax=67108864`，`systemd-run` 与帮手同 pid；不带 `Delegate=yes` 只记录结果）：
+- E-190 **Linux 上怎么限**。会话写了 `memory`、`cpus`、`pids` 里任何一样，`sandbox` 就在 E-30 那一整条外面再包一层；一样都没写，一个字不加：
 
 ```
 systemd-run --user --scope --quiet --collect --unit=oa-<实例>-<第几条> --description=openagent
@@ -1035,18 +1035,61 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
 
 **怎么做**
 
-- **T2**（`macos-15`，2026-12-28 三次试验）：第 4 节规则跑日常命令：直接跑全部 0，套 `sandbox-exec` 也全部 0；写假家目录 `target/trial/home/a` 直接写成功、套上失败且文件不存在；`git`、`cargo`、`ls` 都正常。跨命令 `kill` 打印 `refused`（`kill: Operation not permitted`），GPG 签名隔离外 `works`、隔离内 `refused`，都只要求答得出来。`/usr/bin/true` 50 遍中位数：直接 3.06 ms，套上 11.99 ms，差 8.93 ms（≤ 50 ms）。`ps`：macOS 15 的 `/bin/ps` 是 setuid，保留 E-26 的 `(with no-sandbox)` 时 `ps -Eww -ax` 看得到隔离外 `sleep 600` 的 `MARK=ONE`（pid 列退出码 0）；去掉 `(with no-sandbox)` 后 `/bin/ps` 直接 `Operation not permitted` 起不来，`ps -o pid= -p $$` 也跟着失败。因此两种规则都没有既藏住 `ONE` 又保住 `ps -p $$` 的；结论：令牌不走环境变量，改走 E-37 的转发口（E-26 保留 `no-sandbox` 那一行，E-11/E-27 没有新增必须补的路径或服务）。
+- **T2**（`macos-15`，2026-12-28，运行链接见 PR）：第 4 节规则跑第 1 节离线命令，`E-27` 名单（加 Codex 三个服务）实际使用：
+
+  | 命令 | 直接跑 | 套 `sandbox-exec` |
+  |---|---|---|
+  | 读 `/etc/hosts` | 0 | 0 |
+  | 写工作区文件 | 0 | 0 |
+  | 写 `/tmp` | 0 | 0 |
+  | `git init/clone/commit/remote/fetch` | 0 | 0 |
+  | `cargo build --offline`（E-11 缓存 + `[workspace]`） | 0 | 0 |
+  | `npm install --offline`（E-11 缓存） | 0 | 0 |
+  | `python3 -m venv` + venv python | 0 | 0 |
+  | 本机 `http.server` + `curl 127.0.0.1` | 0 | 0 |
+  | `python3 -m unittest` | 0 | 0 |
+  | `echo x > <假家>/a` | 0（文件出现） | 拒绝（文件不出现） |
+
+  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.45 ms，套上 11.72 ms，差 9.26 ms（≤ 50 ms）。
+
+  `ps` 与 `sysctl(KERN_PROCARGS2)`（`python3` 起带 `MARK=ONE` 的进程，不用系统自带 sleep）：
+
+  | 规则 | `ps -Eww -ax` 看到 `ONE` | `ps -o pid= -p $$` | 隔离内 `peek.py` 看到外面 `ONE` / 同隔离 `MINE` |
+  |---|---|---|---|
+  | 带 `no-sandbox` 的 E-26 | 是 | 0，pid 正常 | 看到 ONE / 看到 MINE |
+  | 去掉 `no-sandbox` 的 E-26 | —（`/bin/ps: Operation not permitted`） | 126，失败 | 看到 ONE / 看到 MINE |
+  | 其余探针规则 a/b/e26/m/o/r | — | — | 全部：看到 ONE / 看到 MINE |
+
+  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；六份规则都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境变量（同隔离之外看到 `ONE`）。`trial_macos_ps_shows_no_other_session` 照卡面判 `fail`，等 owner 定。
 - **T3**（`ubuntu-24.04`，2026-12-28）：四种拦法 × 四项（文件 socket、抽象 socket、Python 3.14 `forkserver` 多进程、`tsx`）：
 
   | 拦法 | 文件 socket | 抽象 socket | Python 3.14 | tsx |
   |---|---|---|---|---|
   | 什么都不拦 | 连上（yes） | 连上（yes） | 0 | 0 |
   | 只盖 `/run` | `ENOENT`（连不上） | 连上（yes） | 0 | 0 |
-  | 盖 `/run` + 断网命名空间（landlock ABI 8） | `ENOENT` | `ECONNREFUSED` | 0 | 0 |
-  | 拦 `AF_UNIX` | 失败（PermissionError） | 失败（PermissionError） | 1（失败） | 0 |
+  | 真 landlock（ABI 8，`Scope::AbstractUnixSocket`） | `ENOENT` | `EPERM`（PermissionError） | 0 | 0 |
+  | 真 seccomp 拦 `AF_UNIX` | PermissionError | PermissionError | 1（失败） | 1（`listen EPERM`，失败） |
 
-  landlock ABI 打印为 8。结论：只盖 `/run` 挡不住抽象 socket；拦 `AF_UNIX` 会弄坏 Python 3.14 的 `forkserver`，所以 E-33 不拦 `AF_UNIX`，平衡档明确不挡抽象 socket，谨慎档要挡抽象 socket 时走同一条断网命名空间/landlock 路线（E-33 保留原文）。脚本位置：`target/trial/bin` 与 `/tmp/oa-helper` 的 `openagent` 都跑出 `hi`（rc 0），去掉后面那条 `--ro-bind` 后 `/tmp` 那份 `No such file or directory`（rc 1）。上限：外层用 `systemd-run --user --scope`，`Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0`，`SCOPE_HELPER rc=137`、`oom_kill=1`、`memmax=67108864`，systemd-run 进程号与帮手同为 7032；不套上限时 400 MiB 分配 rc 0；整组 kill 后 `sleep 600` 剩 0、`oa-trial-*` unit 剩 0；去掉 `Delegate=yes` 时只打印运行结果、不作红绿判据（见该次运行日志）。无约束的 `trial_linux_bwrap_profile_is_enough`（`userns=locked`）：装 E-110 配置前完整参数 `bwrap` rc 1、错误 `bwrap: setting up uid map: Permission denied`；装上 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套一层 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
-- **T4**（同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。不通过：换个地方放、换种挂法；再不行，单独出一个小程序，`BoxConfig.helper` 指它。
+  实测 landlock ABI 8 挡抽象 socket 且 Python/tsx 均 0；seccomp 拦 `AF_UNIX` 会弄坏 Python 3.14 forkserver 和 tsx，E-33 保持不拦 `AF_UNIX`。
+
+  helper 两处：`target/trial/bin/openagent` 与 `/tmp/oa-helper/openagent` 各在 `bwrap` 里输出 `hi`（rc 0）；去掉 `--ro-bind <程序> <程序>` 后 `/tmp` 那份 `No such file or directory`（rc 1）。
+
+  | 上限/清理 | 结果 |
+  |---|---|
+  | 不套 `systemd-run` 分配 400 MiB | rc 0（成功） |
+  | `--scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0` | 400 MiB 被 OOM 杀 rc 137；`oom_kill=1`；`memmax=67108864`；`systemd-run` 与帮手同 pid |
+  | 整组 kill | 先确认两个 `sleep 600` 在跑；`systemctl --user kill ... .scope` rc 0；2 秒内 `sleep 600` 剩 0、`oa-trial-*` units 0 |
+  | 去掉 `Delegate=yes` | `still_running_15s=0 rc=143 bytes=0`（无输出，只记录，不作红绿判据） |
+
+  locked（`userns=locked`）：装 E-110 配置前 `bwrap` rc 1 `bwrap: setting up uid map: Permission denied`；装 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
+- **T4**（`ubuntu-24.04`，同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。实测表：
+
+  | 位置 | 带 `--ro-bind <程序> <程序>` | 去掉该参数 |
+  |---|---|---|
+  | `target/trial/bin/openagent` | rc 0，`hi` | — |
+  | `/tmp/oa-helper/openagent` | rc 0，`hi` | rc 1，`No such file or directory` |
+
+  结论：不用单独小程序，`BoxConfig.helper` 照现方案。
 - **退路也要过这八条**：`run.sh` 换成退路的写法再跑，全绿才合。补的路径、选的退路写进 E-11、E-26、E-27、E-32、E-33、E-190，结论写在这一节（后面的卡看不到 PR）。令牌改走转发口、平衡档不挡抽象 socket、CI 的机器上限不住、单独出一个小程序，都要动别的卡：停下告诉 owner，先改卡再开 P15-G01。“照实说限不住”（E-192）只留给用户自己的机器。
 - **T9**（第 3 批，P15-E25）：装 gVisor 跑第 7 节。不通过：到租的那台 Linux 上装，两条真跑的改成 `on: hand`；还不行，停下告诉 owner。
 
