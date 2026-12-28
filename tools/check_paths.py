@@ -550,13 +550,13 @@ def _outer_registry_errors(root, mb, head, tid, card):
         return ["blocks.json: 本分支删掉或改坏了登记"], False
     if not isinstance(old, dict) or not isinstance(new, dict):
         return ["blocks.json: 顶层不是对象"], False
-    for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
+    for c in gout(root, "rev-list", "--no-merges", "--reverse", f"{mb}..{head}").splitlines():
         files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
         if p not in files:
             continue
         body = gout(root, "log", "-1", "--format=%b", c).splitlines()
         first = next((l.strip() for l in body if l.strip()), "")
-        if first != "Role: outer":
+        if first != "Role: outer" or set(files) != {p}:
             errors.append("the registry is changed by the outer author, not the writer")
     old_entries = old.get("outer") or []
     new_entries = new.get("outer") or []
@@ -594,55 +594,81 @@ def _outer_registry_errors(root, mb, head, tid, card):
                 text += f.read_text(encoding="utf-8", errors="replace") + "\n"
             except OSError:
                 pass
-    def stub_in_fn(cid, check_name):
-        if not check_name or not crates.is_dir():
-            return False
+    def stub_funcs(cid):
+        names = set()
+        if not crates.is_dir():
+            return names, False
         for f in crates.rglob("*.rs"):
             try:
                 src = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            m = re.search(rf"\bfn\s+{re.escape(check_name)}\s*\(", src)
-            if not m:
+            if f'stub!("{cid}"' not in src and f"stub!('{cid}'" not in src:
                 continue
-            i = src.find("{", m.end())
-            if i < 0:
+            if f'stub!("{cid}"' not in src:
                 continue
-            depth = 0
-            for j in range(i, len(src)):
-                if src[j] == "{":
-                    depth += 1
-                elif src[j] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        body = src[i:j + 1]
-                        if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
-                            return True
-                        break
-        return False
+            for m in re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*\(", src):
+                i = src.find("{", m.end())
+                if i < 0:
+                    continue
+                depth = 0
+                for j in range(i, len(src)):
+                    if src[j] == "{":
+                        depth += 1
+                    elif src[j] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            body = src[i:j + 1]
+                            if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
+                                names.add(m.group(1))
+                            break
+        return names, True
+
+    def test_body(cid, check_name):
+        if not check_name or not crates.is_dir():
+            return False, False
+        direct = False
+        for f in crates.rglob("*.rs"):
+            try:
+                src = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for m in re.finditer(rf"\bfn\s+{re.escape(check_name)}\s*\(", src):
+                i = src.find("{", m.end())
+                if i < 0:
+                    continue
+                depth = 0
+                for j in range(i, len(src)):
+                    if src[j] == "{":
+                        depth += 1
+                    elif src[j] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            body = src[i:j + 1]
+                            if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
+                                direct = True
+                            return direct, body
+        return direct, None
+
     for cid in sorted(set(added)):
-        ok_stub = f'stub!("{cid}"' in text or f"stub!('{cid}'" in text
-        if ok_stub:
-            # if the check's own Rust test body exists, the stub must be inside it
-            names = [n for n, xs in added_by_name.items() if cid in xs]
-            bodies = [stub_in_fn(cid, n) for n in names]
-            # if a Rust body for the check exists at all, require it to hit the stub
-            has_body = False
-            if names and crates.is_dir():
-                for n in names:
-                    if not n:
-                        continue
-                    for f in crates.rglob("*.rs"):
-                        try:
-                            if re.search(rf"\bfn\s+{re.escape(n)}\s*\(", f.read_text(encoding="utf-8", errors="replace")):
-                                has_body = True
-                                break
-                        except OSError:
-                            pass
-                    if has_body:
-                        break
-            if has_body and not any(bodies):
-                ok_stub = False
+        names = [n for n, xs in added_by_name.items() if cid in xs]
+        sf, has_stub = stub_funcs(cid)
+        global_stub = f'stub!("{cid}"' in text or f"stub!('{cid}'" in text
+        ok_stub = False
+        saw_body = False
+        for n in names:
+            direct, body = test_body(cid, n)
+            if body is None:
+                continue
+            saw_body = True
+            if direct:
+                ok_stub = True
+                break
+            if any(re.search(rf"\b{re.escape(fn)}\s*\(", body) for fn in sf):
+                ok_stub = True
+                break
+        if not saw_body and global_stub:
+            ok_stub = True
         if not ok_stub:
             errors.append(f"no stub {cid} in this run")
     return errors, not errors

@@ -334,7 +334,7 @@ def _gate_evidence_ok(root, card):
     stage = card.get("stage")
     p = root / "docs" / "gates" / f"{stage}.md"
     if not p.is_file():
-        return True
+        return not (root / "docs" / "tasks" / "blocks.json").is_file()
     try:
         text = p.read_text(encoding="utf-8")
     except OSError:

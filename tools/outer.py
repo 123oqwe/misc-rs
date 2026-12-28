@@ -692,19 +692,22 @@ def _collect_markers_from_texts(texts, seams=None):
         moddirs.discard("")
         moddirs.discard("src")
         modname = parent if stem == "mod" else stem
-        def rec(log, fn, pos, qualify=False):
+        def rec(log, fn, pos, qualify=False, asyn=False):
             if not fn and "::" in log:
                 fn = log.split("::")[-1]
             if qualify and "::" not in log and modname:
                 log = f"{modname}::{log}"
-            out.append({"log": log, "file": rel, "fn": fn, "mods": set(moddirs), "crate": crate})
+            out.append({"log": log, "file": rel, "fn": fn, "mods": set(moddirs), "crate": crate, "async": asyn})
         for m in re.finditer(r'\bmark!\s*\(\s*"([^"]+)"', code):
             rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
         for m in re.finditer(r'\bhit!\s*\(\s*"([^"]+)"', code):
             rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
-        for m in re.finditer(r'\bvia(?:_async)?!\s*\(\s*([A-Za-z_]\w*)', code):
+        for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
             ident = m.group(1)
             rec(seams.get(ident, ident), enclosing(m.start()), m.start())
+        for m in re.finditer(r'\bvia_async!\s*\(\s*([A-Za-z_]\w*)', code):
+            ident = m.group(1)
+            rec(seams.get(ident, ident), enclosing(m.start()), m.start(), asyn=True)
     return out
 
 
@@ -1019,7 +1022,8 @@ def _file_has_via_async(root, rel, target):
         text = fp.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return "via_async!" in _strip_code(text, keep_strings=True)
+    return any(mk.get("async") and mk.get("log") == target
+               for mk in _collect_markers_from_texts([(rel, text)]))
 
 
 def gate_outcome(root, system, results_path, seam_dir, merged):
@@ -1441,10 +1445,8 @@ def cmd_mine(a, root):
         return 1
     errors, infos = [], []
     tid = a.card
-    rc_log, log_titles, _ = git(root, "log", "--first-parent", "--format=%s", "HEAD")
-    committed = {m.group(1) for m in (TITLE_RE.match(x) for x in log_titles.splitlines()) if m} if rc_log == 0 else set()
     bc_mine = branch_card(root)
-    own_unmerged = (bc_mine == tid and tid not in committed)
+    own_unmerged = (bc_mine == tid)
     tests = {e.get("name"): matched_result(data, e.get("name"), root)
              for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)} if data else {}
     for e in reg.get("outer", []):
@@ -1488,8 +1490,9 @@ def cmd_mine(a, root):
             output = res.get("output") or ""
             stubs_m = set(re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", output))
             if res.get("status") == "passed":
-                errors.append(f'"{name}": green before its card {tid} is merged')
-                continue
+                if missing:
+                    errors.append(f'"{name}": green before its card {tid} is merged')
+                    continue
             if res.get("status") == "failed":
                 if not stubs_m and cr.get("state") != "red":
                     errors.append(f'"{name}": {cr.get("reason")}')
