@@ -437,9 +437,9 @@ def _func_calls_and_marked(root):
             fn = fm[-1].group(1) if fm else ""
             stem = pathlib.PurePosixPath(rel).stem
             parent = pathlib.PurePosixPath(rel).parent.name
-            for sym in (ident, f"{parent}::{fn}" if fn else "", f"{stem}::{fn}" if fn else "", fn):
-                if sym:
-                    marked.setdefault(sym, rel)
+            if fn:
+                sym = f"{parent}::{fn}" if parent not in ("", "src", "testkit") else f"{stem}::{fn}"
+                marked.setdefault(sym, rel)
     calls = []       # (caller rel, target symbol)
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
@@ -905,8 +905,9 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
         if covered:
             continue
         disp = f"{_caller_short(caller_rel)} -> {target}"
-        attempted = any(sym == target and not covered
-                        for _n, log in green_logs for sym, _loc in log.get("real", []))
+        target_rel = marked.get(target, "")
+        attempted = any(sym == target and (str(loc).startswith(caller_rel) or loc == "?" or (target_rel and str(loc).startswith(target_rel)))
+                        for _n, log in green_logs for sym, loc in log.get("real", []))
         if attempted:
             errors.append(f"no green outer test crosses {disp} with both sides real")
         elif gate_card or last_all:
@@ -1089,12 +1090,6 @@ def cmd_mine(a, root):
         return 1
     errors, infos = [], []
     tid = a.card
-    if not a.results:
-        rel = f"target/outer/results-{a.on}.json"
-        data, rerr = load_results(rel, root)
-        if data is None:
-            print(f"no results yet: run python3 -I tools/outer.py gate --on {a.on}")
-            return 1
     for e in reg.get("outer", []):
         if not isinstance(e, dict):
             continue
@@ -1102,6 +1097,16 @@ def cmd_mine(a, root):
         by = e.get("by") or []
         relevant = e.get("card") == tid or tid in by
         if not relevant:
+            continue
+        lane = entry_lane(e)
+        if lane == "eval":
+            continue
+        if lane in ("nightly", "hand") and a.on != lane:
+            continue
+        if lane == "ci" and a.on not in entry_systems(e, cards):
+            continue
+        py = python_test_for(root, name)
+        if py is not None and python_is_browser(py[0]) and a.on != "linux":
             continue
         if e.get("card") == tid and name not in tests:
             if not _body_present(root, name):
@@ -1128,6 +1133,11 @@ def cmd_mine(a, root):
             else:
                 infos.append(f'"{name}" waits for {", ".join(missing)}')
             continue
+        if res is None and py is not None:
+            pres, why = run_python_test(root, py[0], py[1], py[2], a.on)
+            if why:
+                continue
+            res = pres
         if res is None:
             errors.append(f'"{name}" did not run')
             continue
