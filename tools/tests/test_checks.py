@@ -5099,5 +5099,67 @@ class CatalogBootstrapTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class HowAtStartTests(unittest.TestCase):
+    def _edit_card(self, root, cid, fn):
+        for f in sorted((root / "docs/tasks").glob("p15-*.json")):
+            data = json.loads(f.read_text(encoding="utf-8"))
+            for t in data.get("tasks", []):
+                if t.get("id") == cid:
+                    fn(t)
+                    f.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                    return
+        raise AssertionError(cid)
+
+    def _start_b01(self, root):
+        p = root / "crates/agent-runtime/tests/base/close.rs"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("fn close_releases_lock_and_reopens() {}\n", encoding="utf-8")
+
+    def _rename_driver(self, root, word):
+        p = root / "crates/agent-runtime/src/driver.rs"
+        p.write_text(re.sub(rf"\b{re.escape(word)}\b", word + "_renamed", p.read_text(encoding="utf-8")), encoding="utf-8")
+
+    def test_unstarted_wrong_name_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="no_such_driver_fn"))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("搜不到 no_such_driver_fn", r.stdout + r.stderr)
+
+    def test_started_card_missing_name_ok(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._start_b01(root)
+            self._rename_driver(root, "run_driver")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_moved_name_by_started_card_prints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._start_b01(root)
+            self._rename_driver(root, "finish")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("`finish` 被 P15-B01 改掉了，看它的 `to`", r.stdout + r.stderr)
+            c = run_plan(root, "card", "P15-B43")
+            self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
+            self.assertIn("`finish` 被 P15-B01 改掉了，看它的 `to`", c.stdout + c.stderr)
+
+    def test_name_gone_all_unstarted_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            self._rename_driver(root, "finish")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("搜不到 finish", r.stdout + r.stderr)
+
+    def test_real_repo_no_new_how_errors(self):
+        r = run_plan(TOOLS.parent, "check")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("改掉了", r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
