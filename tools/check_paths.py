@@ -184,7 +184,7 @@ def _cfg_eval(expr, osname):
             v = (take() or '""').strip('"')
             if t == "target_os": return v == tos
             if t == "target_family": return v == ("windows" if win else "unix")
-            if t == "target_arch": return v in ("x86_64", "aarch64")  # 两种 runner 都算可能
+            if t == "target_arch": return None if v in ("x86_64", "aarch64") else False
             return None
         return None
     try:
@@ -519,6 +519,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     there[None] += bool(o) and all(_cfg_eval(c, o) for c in where[n][1])  # 一定会编的有几份
                     if tested:
                         tests[o].add((where[n][0], name))
+                    if o and all(_cfg_eval(c, o) is True for c in where[n][1]):
+                        out[o][(where[n][0], name, "!certain")].update(_lit_key(l) for l in ls)
             return out, tests
         was, tests_old = at(bl, mods_old, ob, ranges_old)
         now, tests_new = at(al, mods_new, nb, ranges_new)
@@ -529,6 +531,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     scope_name = place[0]
                     twice = (name[0] != "=" and "const _:" not in scope_name and "!" not in scope_name
                              and now[o][place][None] > max(1, was[o][place][None]))  # 同名函数两份都编，编译不过
+                    ck = (place[0], name, "!certain")
+                    if was[o].get(ck, collections.Counter())[k] > now[o].get(ck, collections.Counter())[k]:
+                        return True
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
                 else:  # 搬走了：只认同名的新块；测试只认带测试属性的
@@ -537,7 +542,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
                     if not fresh:
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
-                    if fresh and sum(v[k] for v in fresh) < was[o][place][k]:
+                    if fresh and fresh[0][k] < was[o][place][k]:
                         return True
             return False
         for start, line in enumerate(bl):
