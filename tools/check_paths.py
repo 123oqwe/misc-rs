@@ -71,14 +71,6 @@ def _value_return_type(segs_lines):
         return False
     return simple(typ)
 
-def _has_return(segs):
-    for _, lines_, _ in segs:
-        head = " ".join(lines_).split("{", 1)[0]
-        m = re.search(r"->\s*(.+)$", head)
-        if m and m.group(1).strip() not in ("()", ""):
-            return True
-    return False
-
 def _data_return(segs, structs):
     def data(t):
         t = t.strip()
@@ -314,7 +306,8 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         if name in allow_funcs:
             continue
         is_test = any(tested for _, _, tested in segs)
-        has_assert = any("assert" in l for _, lines_, _ in segs for l in lines_)
+        has_assert = any(("assert" in l or "panic!(" in l or ".unwrap_err(" in l)
+                          for _, lines_, _ in segs for l in lines_)
         structs = set(re.findall(r"\b(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", "\n".join(bl)))
         data_ret = _data_return(segs, structs)
         new_segs = new_fns.get((mod, name), [])
@@ -660,7 +653,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
-            new_lines = [l for _, lines, _ in knew.get((mod, fn), []) for l in lines]
+            new_segs = knew.get((mod, fn), [])
+            if not new_segs:
+                for (m2, n2), ss in knew.items():
+                    if n2 == fn:
+                        new_segs = ss; break
+            if not new_segs:
+                continue
+            new_lines = [l for _, lines, _ in new_segs for l in lines]
             old_c = collections.Counter(_lit_key(l) for l in old_lines if LET_LIT_RE.match(l))
             new_c = collections.Counter(_lit_key(l) for l in new_lines if LET_LIT_RE.match(l))
             k = _lit_key(line)

@@ -192,15 +192,12 @@ def main() -> int:
                        if isinstance(p, str) and p.startswith("docs/gates/")]
         named_gates = [p for k in ("owns", "edits", "creates") for p in (card.get(k) or [])
                        if isinstance(p, str) and p.startswith("docs/gates/")]
-        gate_conclusion = (any(p in net_changed and p in gate_changed and
-                               bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
-                               for p in owned_gates) if owned_gates
-                           else any(p in net_changed and p in gate_changed and
-                                    bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
-                                    for p in named_gates) if named_gates
-                           else any(p.startswith("docs/gates/") and p in net_changed and p in gate_changed
-                                    and bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
-                                    for p in gate_changed))
+        candidates = (owned_gates or named_gates or
+                      [p for p in gate_changed if p.startswith("docs/gates/")])
+        gate_conclusion = any(
+            p in net_changed and p in gate_changed and
+            bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
+            for p in candidates)
         if kind == "gate" and not gate_conclusion:
             bad.append("门卡没有改 docs/gates/ 下的结论文件")
         gate_only = (kind == "gate" and bool(gate_changed) and gate_conclusion
