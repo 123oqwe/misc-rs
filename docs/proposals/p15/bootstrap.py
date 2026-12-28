@@ -1079,10 +1079,6 @@ def task_books():
                   if f.name not in ('_p15-scenes.json', '_p15-scope.json', '_p15-challenges.json'))
 
 
-def all_p15_files():
-    return sorted({*T.glob('_p15-*.json'), *T.glob('p15-*.json')})
-
-
 def catalog():
     books = [D / 'batch0-cards.json', *task_books()]
     tasks = [a for f in books for a in load(f).get('tasks', [])]
@@ -1151,14 +1147,12 @@ def everything(tools, pairs):
     # 先核本地静态结构，再调用发卡工具。
     want = load(T / '_p15-scope.json')
     cards, files = list(tools), []
-    for f in all_p15_files():
+    for f in sorted(T.glob('_p15-*.json')):
         data = load(f)
         if data.get('status') != 'proposed' or data.get('baseline') != BASE:
             say(f.name, 'status 或 baseline 与规划基线不符')
         if 'tasks' in data:
-            old = (T / ('_' + f.name)).as_posix() if f.name.startswith('p15-') else f.as_posix()
-            new = (T / f.name[1:]).as_posix() if f.name.startswith('_p15-') else f.as_posix()
-            files.append([old, new])
+            files.append([f.as_posix(), f.as_posix().replace('/_p15-', '/p15-')])
             cards.extend(data['tasks'])
             if not data['tasks'] or any(c['stage'] != data['stage'] for c in data['tasks']):
                 say(f.name, '没有任务或卡的批次不一致')
@@ -1287,7 +1281,6 @@ def check_bundle(directory):
 
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
-# 2026-12-28 #410 重沿：卡文件改名 p15-* 并纳入主干已合的 #406 等改动后重算。
 REVIEW_ONE = 'c4aae9145a8cc5c743c2d7c4d134ba37e508d0b0da6717ae9d9a44aff1ee5a68'
 REVIEW_REST = '489d8033672f3cbc68413326defbe10f0779d032998e16b2f8d93f3b64d082c3'
 
@@ -1312,17 +1305,14 @@ def check_reviewed_inputs(first):
     if first:
         return
     rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}
-    rest.update(set(T.glob('_p15-*')) | set(all_p15_files()))
+    rest.update(T.glob('_p15-*'))
     say('独立判据，后两份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)
     # 针对已复现的两种误判给出具体定位。完整内容另按上面的清单比较。
     for book, author, name, positive, forbidden in (
         ('1-dev', 'P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
         ('2b-runner', 'P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
     ):
-        bf = T / f'p15-{book}.json'
-        if not bf.is_file():
-            bf = T / f'_p15-{book}.json'
-        cards = load(bf)['tasks']
+        cards = load(T / f'_p15-{book}.json')['tasks']
         hits = [x['then'] for c in cards if c['id'] == author for x in c['cases'] if x['name'] == name]
         say('独立判据，' + author + '/' + name, len(hits) != 1 or positive not in hits[0] or forbidden in hits[0])
 
@@ -1388,7 +1378,7 @@ def main():
             say('origin/main 是首份送审基线', tip != BASE)
             say('首份不混入后续规划', sorted(str(p) for p in D.rglob('*')
                                   if p.is_file() and p.relative_to(D).as_posix() not in ONE)
-                + [str(p) for p in all_p15_files()])
+                + [str(p) for p in T.glob('_p15-*.json')])
         elif tip != BASE:
             ancestor = subprocess.run(['git', 'merge-base', '--is-ancestor', BASE, tip], capture_output=True)
             main_tree = subprocess.run(['git', 'rev-parse', '--verify', tip + '^{tree}'],

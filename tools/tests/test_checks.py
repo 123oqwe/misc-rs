@@ -4990,5 +4990,24 @@ class GateAndBreakChecks(unittest.TestCase):
             self.assertTrue(mutate(fn), label)
 
 
+class CatalogBootstrapTests(unittest.TestCase):
+    def test_catalog_reads_renamed_card_files(self):
+        root = TOOLS.parent
+        r = subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/bootstrap.py"),
+                            "--catalog"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = copy_repo(tmp)
+            ok = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                 "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            card = sorted((dst / "docs/tasks").glob("p15-*.json"))[0]
+            card.unlink()
+            r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("模块卡清单不完整", r.stdout + r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
