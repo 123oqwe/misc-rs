@@ -92,8 +92,15 @@ def _strip_comments(text):
 
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    rx = re.compile(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
-    return collections.Counter(m.group(0) for m in rx.finditer(text))
+    rx = re.compile(r'b?r(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
+    return [m.group(0) for m in rx.finditer(text)]
+
+def _subseq_seq(old, new):
+    pos = 0
+    for tok in new:
+        if pos < len(old) and tok == old[pos]:
+            pos += 1
+    return pos == len(old)
 
 def _raw_decls(text):
     text = _strip_comments(text)
@@ -307,7 +314,7 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, literal_allow_funcs=()):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, helper_funcs=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -421,7 +428,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if not LET_LIT_RE.match(line):
                 continue
             fn = next((name for a, b, name in ranges_old if a <= start < b), None)
-            if fn in allow_funcs or fn in literal_allow_funcs:
+            if fn in allow_funcs or fn in helper_funcs:
                 continue
             mod = mods_old[start] if start < len(mods_old) else ""
             if fn is None:
@@ -446,25 +453,37 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         new_raw = {(mod, name, val) for _, mod, name, val in _raw_decls(after)}
         for line, mod, name, val in old_raw:
             rf = next((nm for a, b, nm in ranges_old if a <= line - 1 < b), None)
-            if rf in allow_funcs or rf in literal_allow_funcs:
+            if rf in allow_funcs or rf in helper_funcs:
                 continue
             if (mod, name, val) not in new_raw:
                 where = f" in {mod}" if mod else ""
                 issues.append(f"line {line}: let literal changed or removed{where}: {name}")
         for (mod, name), segs in old_fns.items():
-            if name in allow_funcs or name in literal_allow_funcs or any(tested for _, _, tested in segs):
+            is_test = any(tested for _, _, tested in segs)
+            if name in allow_funcs or (name in helper_funcs and not is_test):
                 continue
-            def helper_tokens(items):
-                c = collections.Counter()
-                for _, lines_, _ in items:
-                    c += _literal_tokens(lines_)
-                return c
-            old_tokens = helper_tokens(segs)
-            new_tokens = helper_tokens(new_fns.get((mod, name), []))
-            if old_tokens - new_tokens:
+            if is_test:
+                continue
+            old_seq = []
+            for _, lines_, _ in segs:
+                old_seq.extend(_literal_tokens(lines_))
+            new_segs = new_fns.get((mod, name), [])
+            new_seq = []
+            for _, lines_, _ in new_segs:
+                new_seq.extend(_literal_tokens(lines_))
+            if not _subseq_seq(old_seq, new_seq):
                 where = f"{mod}::{name}" if mod else name
-                tok = sorted((old_tokens - new_tokens).elements())[0]
-                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {where}: {tok}")
+                missing = next((tok for tok in old_seq if tok not in new_seq), old_seq[0] if old_seq else "")
+                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {where}: {missing}")
+        for (mod, name), segs in old_fns.items():
+            if name not in helper_funcs or any(tested for _, _, tested in segs):
+                continue
+            new_segs = new_fns.get((mod, name), [])
+            new_text = "\n".join(l for _, lines_, _ in new_segs for l in lines_)
+            for _, lines_, _ in segs:
+                for l in lines_:
+                    if any(x in l for x in ("assert", "panic!", "unwrap_err")) and l not in new_text:
+                        issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {l.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -904,7 +923,7 @@ def main() -> int:
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
                                        skeleton=str(card.get("id", "")).startswith("P15-G"),
-                                       literal_allow_funcs=scaffold_for(card, p))
+                                       helper_funcs=scaffold_for(card, p))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
