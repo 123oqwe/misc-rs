@@ -36,6 +36,7 @@ impl AsyncRead for SharedOut {
                 if String::from_utf8_lossy(&line).contains("protocolVersion") {
                     let n = line.len().min(buf.remaining());
                     buf.put_slice(&line[..n]);
+                    self.filter_init = false;
                     return Poll::Ready(Ok(()));
                 }
                 continue;
@@ -362,7 +363,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     out.push(("huge_line_does_not_eat_memory".into(), ok, !bad_got));
 
     // 4 handshakes: one child process; Discover with 30s timeout, then same pipes Initialize on error/timeout
-    async fn one_proc(kind: &str, tag: &str) -> (Option<String>, f64, String) {
+    async fn one_proc(kind: &str, tag: &str) -> (Option<String>, f64, String, bool) {
         let t0 = Instant::now();
         let log = tmp(&format!("one-{kind}.log"));
         let exe = std::env::current_exe().unwrap();
@@ -372,30 +373,30 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let mk = |filter_init: bool| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), filter_init, buf: Vec::new() }, SharedIn(in_arc.clone())).with_max_line_length(1024 * 1024);
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
         let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(false), discover)).await;
-        let mut v = None; let mut err = String::new();
+        let mut v = None; let mut err = String::new(); let mut call_ok = false;
         match r1 {
-            Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); let _ = c.cancel().await; }
+            Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
             Ok(Err(e)) => err = format!("discover err={e}"),
             Err(_) => err = "discover timeout".into(),
         }
         if v.is_none() {
             match tokio::time::timeout(Duration::from_secs(10), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await {
-                Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); let _ = c.cancel().await; }
+                Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
                 Ok(Err(e)) => err = format!("{err}; init err={e}"),
                 Err(_) => err = format!("{err}; init timeout"),
             }
         }
         let _ = child.start_kill();
         let secs = t0.elapsed().as_secs_f64();
-        println!("one[{tag}] protocol={:?} secs={secs:.1} procs=1 err={err}", v);
-        (v, secs, err)
+        println!("one[{tag}] protocol={:?} secs={secs:.1} procs=1 call_ok={call_ok} err={err}", v);
+        (v, secs, err, call_ok)
     }
-    let (old_v, _, old_e) = one_proc("slow-old", "old-slow12").await;
-    let (new_v, _, new_e) = one_proc("slow-new", "new-slow12").await;
-    let (fast_v, _, fast_e) = one_proc("fast-new", "new-fast").await;
-    let (silent_v, _, silent_e) = one_proc("silent-old", "old-silent30").await;
-    let (late_v, _, late_e) = one_proc("late-old", "old-late35").await;
-    println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e})");
+    let (old_v, _, old_e, old_c) = one_proc("slow-old", "old-slow12").await;
+    let (new_v, _, new_e, new_c) = one_proc("slow-new", "new-slow12").await;
+    let (fast_v, _, fast_e, fast_c) = one_proc("fast-new", "new-fast").await;
+    let (silent_v, _, silent_e, silent_c) = one_proc("silent-old", "old-silent30").await;
+    let (late_v, _, late_e, late_c) = one_proc("late-old", "old-late35").await;
+    println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 calls=({old_c},{new_c},{fast_c},{silent_c},{late_c}) errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e})");
     async fn attempt_auto(kind: &str, mode: ClientLifecycleMode) -> (Option<String>, f64, String) {
         let t0 = Instant::now();
         match connect_with(kind, 1024 * 1024, Some(mode)).await {
@@ -406,7 +407,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let auto = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::V_2026_07_28], legacy_version: Some(ProtocolVersion::V_2025_11_25) };
     let (an, nsec, ne) = attempt_auto("slow-new", auto).await;
     println!("auto-bad protocol={:?} secs={nsec:.1} procs=1 expected_fail err={ne}", an);
-    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref());
+    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c;
     let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"), Some("2025-11-25"));
     println!("handshake good={ok} bad_judged={bad_got} (bad sample: Auto slow new) expected_bad=false");
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
