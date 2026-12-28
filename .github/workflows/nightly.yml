@@ -87,6 +87,7 @@ jobs:
           python3 -I tools/outer.py gate --on nightly --runner-os "$sys" --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py not-due checks (nightly)
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           if [ "$OA_OUTER_NOT_DUE" != "none()" ]; then
             cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"

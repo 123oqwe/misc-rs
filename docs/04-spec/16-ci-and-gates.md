@@ -703,6 +703,7 @@ jobs:
       - name: outer.py non-due checks
         if: ${{ !cancelled() }}
         continue-on-error: true
+        timeout-minutes: 20
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
           expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due --config-out "$RUNNER_TEMP/nextest-outer.toml")
