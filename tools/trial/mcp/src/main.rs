@@ -16,8 +16,9 @@ struct SharedIn(Arc<std::sync::Mutex<ChildStdin>>);
 struct SharedOut {
     inner: Arc<std::sync::Mutex<ChildStdout>>,
     buf: Arc<std::sync::Mutex<Vec<u8>>>,
-    filter_probe: bool,
+    filter_probe: Arc<AtomicBool>,
     probe_event: Arc<AtomicI32>,
+    pass: Vec<u8>,
 }
 impl AsyncWrite for SharedIn {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
@@ -48,8 +49,14 @@ fn parse_probe_line(line: &[u8]) -> Option<i32> {
 }
 impl AsyncRead for SharedOut {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        if !self.pass.is_empty() {
+            let n = self.pass.len().min(buf.remaining());
+            buf.put_slice(&self.pass[..n]);
+            self.pass.drain(..n);
+            return Poll::Ready(Ok(()));
+        }
         loop {
-            if self.filter_probe {
+            if self.filter_probe.load(Ordering::Relaxed) {
                 let mut g = self.buf.lock().unwrap();
                 if let Some(pos) = g.iter().position(|b| *b == b'\n') {
                     let line: Vec<u8> = g.drain(..=pos).collect();
@@ -59,11 +66,10 @@ impl AsyncRead for SharedOut {
                         if ev == 2 { self.probe_event.store(2, Ordering::Relaxed); return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "late-probe-modern-error"))); }
                         continue;
                     }
-                    g = self.buf.lock().unwrap();
-                    g.splice(0..0, line);
-                    drop(g);
-                    self.filter_probe = false;
-                    break;
+                    let n = line.len().min(buf.remaining());
+                    buf.put_slice(&line[..n]);
+                    if n < line.len() { self.pass = line[n..].to_vec(); }
+                    return Poll::Ready(Ok(()));
                 }
                 drop(g);
                 let mut tmp = [0u8; 4096];
@@ -455,20 +461,20 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let in_arc = Arc::new(std::sync::Mutex::new(child.stdin.take().unwrap()));
         let shared_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
         let probe_event = Arc::new(AtomicI32::new(0));
-        let mk = |filter_probe: bool| AsyncRwTransport::<RoleClient, _, _>::new(
-            SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe, probe_event: probe_event.clone() },
+        let mk = |filter_probe: Arc<AtomicBool>| AsyncRwTransport::<RoleClient, _, _>::new(
+            SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe, probe_event: probe_event.clone(), pass: Vec::new() },
             SharedIn(in_arc.clone()),
         ).with_max_line_length(1024 * 1024);
         let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
-        let probe_line = "{\"jsonrpc\": \"2.0\",\"id\":\"oa-probe\",\"method\": \"server/discover\",\"params\":{\"_meta\":{\"protocolVersion\":\"2026-07-28\"}}}\n";
+        let probe_line = "{\"jsonrpc\": \"2.0\",\"id\":\"oa-probe\",\"method\": \"server/discover\",\"params\": {\"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\",\"io.modelcontextprotocol/clientInfo\": {\"name\": \"open-agent\",\"version\": \"0.0.0\"},\"io.modelcontextprotocol/clientCapabilities\": {}}}}\n";
         {
             use tokio::io::AsyncWriteExt;
             let mut g = in_arc.lock().unwrap();
             let _ = g.write_all(probe_line.as_bytes()).await;
             let _ = g.flush().await;
         }
-        let mut probe_out = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: false, probe_event: probe_event.clone() };
+        let mut probe_out = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: Arc::new(AtomicBool::new(false)), probe_event: probe_event.clone(), pass: Vec::new() };
         let probe_res = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 let line = read_probe_line(&mut probe_out).await.map_err(|e| e.to_string())?;
@@ -486,15 +492,16 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         if probe_kind == 2 {
             err = format!("{err}; probe modern error (no fallback)");
         } else if probe_kind == 1 {
-            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(false), discover.clone())).await {
+            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(Arc::new(AtomicBool::new(false))), discover.clone())).await {
                 Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
                 Ok(Err(e)) => err = format!("{err}; discover err={e}"),
                 Err(_) => err = format!("{err}; discover timeout"),
             }
         } else {
-            let init_res = tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await;
+            let init_filter = Arc::new(AtomicBool::new(true));
+            let init_res = tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(init_filter.clone()), ClientLifecycleMode::Initialize)).await;
             match init_res {
-                Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
+                Ok(Ok(c)) => { init_filter.store(false, Ordering::Relaxed); v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
                 Ok(Err(e)) => { err = format!("{err}; init err={e}"); }
                 Err(_) => { err = format!("{err}; init timeout"); }
             }
@@ -504,7 +511,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                     err = format!("{err}; late probe modern error");
                 } else {
                     if pe == 0 {
-                        let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: false, probe_event: probe_event.clone() };
+                        let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: Arc::new(AtomicBool::new(false)), probe_event: probe_event.clone(), pass: Vec::new() };
                         let wait_probe = tokio::time::timeout(remaining(t0), async {
                             loop {
                                 let line = read_probe_line(&mut raw).await.map_err(|e| e.to_string())?;
@@ -514,7 +521,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                         match wait_probe { Ok(Ok(ev)) => probe_event.store(ev, Ordering::Relaxed), Ok(Err(e)) => err = format!("{err}; wait probe err={e}"), Err(_) => err = format!("{err}; wait probe timeout") }
                     }
                     if probe_event.load(Ordering::Relaxed) == 1 {
-                        let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: false, probe_event: probe_event.clone() };
+                        let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: Arc::new(AtomicBool::new(false)), probe_event: probe_event.clone(), pass: Vec::new() };
                         let _ = tokio::time::timeout(Duration::from_secs(5), async {
                             loop {
                                 match tokio::time::timeout(Duration::from_millis(300), read_probe_line(&mut raw)).await {
@@ -523,7 +530,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                                 }
                             }
                         }).await;
-                        match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(false), discover)).await {
+                        match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(Arc::new(AtomicBool::new(false))), discover)).await {
                             Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
                             Ok(Err(e)) => err = format!("{err}; second discover err={e}"),
                             Err(_) => err = format!("{err}; second discover timeout"),
