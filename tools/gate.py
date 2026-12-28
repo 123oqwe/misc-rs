@@ -1786,6 +1786,8 @@ def _validate_judge(doc, stage, candidate, label, root=None):
     errors = []
     if not isinstance(doc, dict):
         return [f"{label}: no result"]
+    if doc.get("format") != "judge-v1":
+        return [f"{label}: judge-all.json is not judge-v1"]
     jc = _commit_of(doc)
     if candidate and jc != candidate:
         errors.append(f"{label}: result is for another commit")
