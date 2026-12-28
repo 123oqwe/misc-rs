@@ -91,7 +91,6 @@ def _skip_lit(text, i):
     return i + 1
 
 def _module_paths(lines):
-    active, depth, out = [], 0, []
     src = _no_block_comments("\n".join(lines))
     buf = []; i = 0; n = len(src)
     while i < n:
@@ -110,7 +109,11 @@ def _module_paths(lines):
         out.append("::".join(path))
         for c in line:
             if c == "{":
-                path.append(re.sub(r"\s+", " ", re.sub(r"#!?\[[^\]]*\]", "", head)).strip()); head = ""
+                h = re.sub(r"\s+", " ", head).strip()
+                for _ in range(3):
+                    h = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", "", h).strip()
+                    h = re.sub(r"^(?:pub(?:\s*\([^)]*\))?|unsafe|const|extern)\s+", "", h).strip()
+                path.append(h); head = ""
             elif c == "}":
                 path = path[:-1]; head = ""
             elif c == ";":
@@ -184,11 +187,43 @@ def _cfg_eval(expr, osname):
     except Exception:
         return None
 
-def _never_built(lines):  # 有一条 cfg 哪个系统都不成立；文件头那几条要一起看
-    each = [(m.group(1), m.group(2)) for _, t, _ in _attr_spans(lines).values() if (m := re.match(r"#(!?)\[cfg\((.*)\)\]", t.strip(), re.S))]
-    crate = [e for bang, e in each if bang]
-    dead = lambda es: all(any(_cfg_eval(e, o) is False for e in es) for o in ("linux", "macos", "windows"))
-    return bool(crate) and dead(crate) or any(dead([e]) for _, e in each)
+def _never_built(lines):
+    spans = sorted({(st, t, en) for st, t, en in _attr_spans(lines).values()})
+    exprs = []
+    for st, t, en in spans:
+        m = re.match(r"#(!?)\[cfg\((.*)\)\]", t.strip(), re.S)
+        if m:
+            exprs.append((bool(m.group(1)), m.group(2), st, en))
+        m2 = re.match(r"#(!?)\[cfg_attr\([^,]+,\s*cfg\((.*)\)\)\]", t.strip(), re.S)
+        if m2:
+            exprs.append((bool(m2.group(1)), m2.group(2), st, en))
+    crate = [e for bang, e, _, _ in exprs if bang]
+    dead = lambda es: all(any(_cfg_eval(x, o) is False for x in es) for o in ("linux", "macos", "windows"))
+    if crate and dead(crate):
+        return True
+    # item attributes only matter on #[test] functions or modules containing tests
+    by_start = {st: (t, en) for st, t, en in spans}
+    groups = []
+    for st, t, en in spans:
+        if groups and st <= groups[-1][-1] + 1:
+            groups[-1].append(en)
+        else:
+            groups.append([st, en])
+    for g in groups:
+        attrs = " ".join(t for st, t, en in spans if g[0] <= st <= g[-1])
+        k = g[-1] + 1
+        while k < len(lines) and (not lines[k].strip() or k in by_start):
+            k += 1
+        if k >= len(lines):
+            continue
+        item = lines[k]
+        is_test = bool(re.search(r"#\[(?:[\w:]+::)?test\b", attrs))
+        if not is_test and not (item.strip().startswith(("mod ", "pub mod ")) and any("#[test]" in l or "#[tokio::test" in l for l in lines[k:k+400])):
+            continue
+        es = [e for bang, e, st, en in exprs if g[0] <= st <= g[-1] and not bang]
+        if es and dead(es):
+            return True
+    return False
 
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
@@ -197,7 +232,7 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             for s in ([] if l.strip().startswith("#") else re.split(r";|&&|\|\|", l)):
                 s = s.strip()
                 if s and not re.match(r"set\s+[-+]", s):
-                    return {n} if re.fullmatch(r"exit(?:\s+0)?(?:\s+#.*)?", s) else set()
+                    return {n} if re.fullmatch(r"exit(?:\s+0)?(?:\s+[0-9]*[<>].*)?(?:\s+#.*)?", s) else set()
         return set()
     try:
         tree = ast.parse(text)
@@ -211,12 +246,28 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
                            if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
-    pt = {f"{a.asname or a.name}.{x}" for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names if a.name == "pytest" for x in ("skip", "importorskip")}
+    pt = {"pytest.skip", "pytest.importorskip"}
+    pm = {"pytest"}
+    um = {"unittest"}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name == "pytest":
+                    pt.add(f"{a.asname or a.name}.skip")
+                    pt.add(f"{a.asname or a.name}.importorskip")
+                    pm.add(a.asname or a.name)
+                if a.name == "unittest":
+                    um.add(a.asname or a.name)
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and ast.unparse(n.func) in pt:
             off.add(n.lineno - 1)
         elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
-            off.update(a.lineno - 1 for a in n.names if a.name.lower().startswith(("skip", "importorskip")))
+            off.update((getattr(a, "lineno", None) or n.lineno) - 1 for a in n.names if a.name.lower().startswith(("skip", "importorskip")))
+        elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for d in n.decorator_list:
+                ds = ast.unparse(d)
+                if any(ds.startswith(f"{m}.mark.skip") or ds.startswith(f"{m}.skip") for m in pm) or any(ds.startswith(f"{u}.skip") for u in um):
+                    off.add(d.lineno - 1)
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
