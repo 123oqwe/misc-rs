@@ -148,16 +148,16 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let mut mismatches = 0usize;
             for i in 0..20 {
                 let start: i64 = live.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-                std::thread::sleep(Duration::from_millis(10));
                 let dst = tmp(&format!("wal-unpinned{i}.db"));
                 copies.push(dst.clone());
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
                     let mut b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
-                    b.run_to_completion(1, Duration::from_millis(0), None).map_err(|e| e.to_string())?;
+                    b.run_to_completion(1, Duration::from_millis(1), None).map_err(|e| e.to_string())?;
                 }
+                let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-                if count != start { mismatches += 1; }
+                if !judge_copy(&integrity, count, start) { mismatches += 1; }
             }
             stop.store(true, Ordering::Relaxed);
             let _ = writer.join();

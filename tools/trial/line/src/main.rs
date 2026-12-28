@@ -373,8 +373,10 @@ fn main() {
         println!("{dm} codepoints={:?}", r.unwrap_or_else(|e| format!("ERR {e}")));
     }
     if cfg!(windows) {
-        let r = run_case("diag_crossterm_all");
-        println!("diag_crossterm_all codepoints={:?}", r.unwrap_or_else(|e| format!("ERR {e}")));
+        let expected5 = "U+0065 U+0301 U+1F469 U+200D U+1F4BB";
+        let got5 = run_case("diag_crossterm_all").unwrap_or_else(|e| format!("ERR {e}"));
+        println!("diag_crossterm_all codepoints={got5:?} expected={expected5:?}");
+        report("diag_release_recovery", got5 == expected5);
     }
     report("line_builds_on_five_targets", read_ok);
     let mut expected = Vec::new();
