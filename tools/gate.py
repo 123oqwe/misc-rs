@@ -1500,6 +1500,10 @@ def _sections_ok(text, root=None, stage=None, candidate=None):
             expected = _stage_review_cards(cards, stage)
             if expected and not expected.issubset(card_sets.get("状态机", set())):
                 checks["状态机"] = False
+            if expected:
+                for name in ("总体通读", "状态机", "管得太死的"):
+                    if cards_by_name.get(name, set()) != expected:
+                        checks[name] = False
     if checks.get("状态机") and "状态机" in card_sets:
         other = set()
         for name, cards in card_sets.items():
