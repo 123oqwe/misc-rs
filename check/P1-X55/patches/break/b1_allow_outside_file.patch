@@ -1,6 +1,8 @@
+diff --git a/tools/check_paths.py b/tools/check_paths.py
+index a5bcc582..671c2bd0 100644
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -616,7 +616,7 @@
+@@ -662,7 +662,7 @@ def main() -> int:
              keys = bool(ROOT_DATA_RE.match(p) and re.match(r"^tests/data/keys/.*\.toml$", p))
              added_only = in_base and changed_now and keys and pure_addition(
                  (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace"))

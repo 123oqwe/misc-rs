@@ -1,6 +1,8 @@
+diff --git a/tools/check_tdd.py b/tools/check_tdd.py
+index 457e9db1..3d0a0d04 100644
 --- a/tools/check_tdd.py
 +++ b/tools/check_tdd.py
-@@ -83,7 +83,7 @@
+@@ -81,7 +81,7 @@ def check_proof(card, proof):
              if red:
                  skel_red = True
              continue

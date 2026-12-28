@@ -1,6 +1,8 @@
+diff --git a/tools/check_tdd.py b/tools/check_tdd.py
+index 457e9db1..6e5b1acc 100644
 --- a/tools/check_tdd.py
 +++ b/tools/check_tdd.py
-@@ -26,9 +26,7 @@
+@@ -26,9 +26,7 @@ subseq = CP["_subseq"]
  def exempt(tid, t):
      if tid.startswith("P15-"):
          return None

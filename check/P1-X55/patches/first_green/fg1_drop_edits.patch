@@ -1,6 +1,8 @@
+diff --git a/tools/check_paths.py b/tools/check_paths.py
+index a5bcc582..a8d6293c 100644
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -356,7 +356,7 @@
+@@ -389,7 +389,7 @@ def card_allows(tid, card, p, base_files):
              return True
          return (p.endswith(".rs") and p in base_files) or p.startswith("docs/proposals/p15/") \
              or p == "docs/06-topology.md"

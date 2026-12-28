@@ -1,12 +1,14 @@
+diff --git a/tools/check_tdd.py b/tools/check_tdd.py
+index 457e9db1..14b625c0 100644
 --- a/tools/check_tdd.py
 +++ b/tools/check_tdd.py
-@@ -174,8 +174,7 @@
-         kind = card.get("kind")
-         gate_only = kind == "gate" and all(p.startswith("docs/gates/") or p.startswith("tests/data/")
-                                            for files in changes for p in files)
+@@ -180,8 +180,7 @@ def main() -> int:
+         gate_only = kind == "gate" and bool(changes) and all(
+             p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
+             for files in changes for p in files)
 -        enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
 -            (kind == "gate" and not gate_only)
 +        enforce_first = False
          if commits:
              first = changes[0]
-             gate_ev = lambda p: kind == "gate" and (p.startswith("docs/gates/") or p.startswith("tests/data/"))
+             gate_ev = lambda p: kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))

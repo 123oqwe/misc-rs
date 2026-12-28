@@ -1,6 +1,8 @@
+diff --git a/tools/check_paths.py b/tools/check_paths.py
+index a5bcc582..a824790e 100644
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -358,7 +358,7 @@
+@@ -391,7 +391,7 @@ def card_allows(tid, card, p, base_files):
              or p == "docs/06-topology.md"
      pats = list(card.get("owns") or []) + list(card.get("edits") or []) + \
          list(card.get("tests") or []) + list(card.get("fixtures") or [])

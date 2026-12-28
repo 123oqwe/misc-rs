@@ -1,101 +1,76 @@
-# P1-X55 独立复核报告（第二轮）
+# P1-X55 独立复核报告（第三轮）
 
-复核对象：`09a2f293566ed720c668b05ac0f97cff5cdd7103`（`git rev-parse HEAD` 一致）。base 为 merge-base：`339e029721565546430bf175203198b0a8b06f7b`（与 `origin/main` 相同）。工作树：`/Users/guanjieqiao/oa-lanes/L3-check`，复核分支 `check/P1-X55`。只跑静态脚本与工具自测，未跑 cargo。
+复核对象：`c004ecaa2345e64222eb8091106fec218eb93a33`（`git rev-parse HEAD` 一致）。base 为 merge-base：`733b69a9e1d0bb401ec2a0d298329c2739074ca2`（HEAD 与最新 `origin/main` 的 merge-base）。工作树：`/Users/guanjieqiao/oa-lanes/L3-check`，复核分支 `check/P1-X55`。只跑静态脚本与工具自测，未跑 cargo。
 
-结论：**PASS（通过）**。基线 `green_cmd` 三段全绿；15 条卡面用例逐条过；新补 3 条测试全过；按 owner 20:30 五条口径执行，上一轮阻断项均解除或明确豁免。复核材料按《06》5.1 新格式放在本分支根目录 `check.json`（不是旧 `manifest.json`）。
+结论：**PASS（通过）**。基线 `green_cmd` 三段全绿；15 条卡面用例全部通过；owner 21:58 口径的 6 处新增测试全部在 `440e5792` 失败、在 `c004ecaa` 通过；复核材料按《06》5.1 新格式放在本分支根目录 `check.json`（不是旧 `manifest.json`）。
 
-## 一、基线实测（头 09a2f293）
+## 一、基线与范围
 
-| 命令 | 结果 | 日志 |
-|---|---|---|
-| `python3 -I tools/tests/test_checks.py` | exit 0，`Ran 87 tests in 309.885s` / `OK` | `logs/baseline-test_checks.log` |
-| `bash tools/selftest.sh` | exit 0，末行 `全部通过` | `logs/baseline-selftest.log` |
-| `python3 -I tools/plan.py check --scope` | exit 0，`通过：750 张卡` | `logs/baseline-plan-check-scope.log` |
+| 检查 | 结果 |
+|---|---|
+| `python3 -I tools/tests/test_checks.py` | exit 0，`Ran 122 tests in 338.611s` / `OK` |
+| `bash tools/selftest.sh` | exit 0（见文末基线日志） |
+| `python3 -I tools/plan.py check --scope` | exit 0，`通过：750 张卡` |
+| `git diff --name-only 733b69a9..c004ecaa` | 只有卡 `edits` 内 5 个文件：`tools/check_paths.py`、`tools/check_tdd.py`、`tools/plan.py`、`tools/selftest.sh`、`tools/tests/test_checks.py` |
+| `tools/tests/test_checks.py` 相对 base | 701 行纯新增、0 删除；未删已有测试函数或改已有 assertion |
 
-15 条卡面用例逐条单跑全部 exit 0（`logs/case-01..15-*.log`）。新增 3 条测试亦全部 exit 0：
-- `test_reject_middle_delete_restored`：`logs/case-16-reject_middle_delete_restored.log`
-- `test_gate_docs_only_skips_first_commit`：`logs/case-17-gate_docs_only_skips_first_commit.log`
-- `test_gate_touching_code_is_checked_like_normal`：`logs/case-18-gate_touching_code_is_checked_like_normal.log`
+首测提交 `0400c6f4` 只有 `tools/tests/test_checks.py`（+539）；`440e5792` 只加 6 条新测试（+97）；`f90c85cc` 只改 `tools/check_paths.py`、`tools/check_tdd.py`。行数超 400 按 owner 口径豁免。
 
-## 二、15 条卡面用例逐条结论
+## 二、owner 21:58 六处补丁逐条
+
+六条新测试在 `440e5792` 上单跑均 exit 1（断言红），在 `c004ecaa` 上均 exit 0：
+
+| 口径 | 实现位置 | 新测试 | 红（440e5792） | 绿（c004ecaa） |
+|---|---|---|---|---|
+| replaces 放行 if/return | `tools/check_paths.py:317,330`（`allow_funcs` 跳过 if/return/属性检查） | `test_replaces_allows_if_and_return` | `1 != 0 : P15-A02: ... disabled branch added: if true { return; }` | exit 0 |
+| 脚本最后一行 exit0 / #assert / docstring | `tools/check_paths.py:203-208,230-239`（exit 0 只有后面还有非空行才拦；注释/文档串不拦） | `test_new_shell_test_may_end_with_exit_zero` | `1 != 0 : ... line 3: disabled line added: exit 0` | exit 0（中间 exit 0 的反例 exit 1） |
+| 老测试 let 字面量冻结 | `tools/check_paths.py:25,275-283`（`LET_LIT_RE` 逐函数冻结） | `test_old_test_let_literal_is_frozen` | `0 != 1 : P15-A02: 改了 1 个文件，越界 0 个` | exit 0；改 `let want = 5`→`6` 报 `let literal changed or removed` |
+| 门卡 evals/evidence 证据 | `tools/check_tdd.py:180-187`（`gate_only`/`gate_ev` 前缀加 `evals/evidence/`） | `test_gate_evidence_dir_skips_first_commit` | `1 != 0 : P15-X09: 只有 1 个提交...` | exit 0 |
+| `_gh` token 请求头 | `tools/check_paths.py:413-416`（urllib 回退请求加 Bearer 认证头） | `test_gh_fallback_sends_token_header` | `AssertionError: 'authorization' not found` | exit 0，头为 `bearer ...` |
+| fix-main 首交带新卡 | `tools/check_tdd.py:188-189`（有效 `fix-main` 标签允许首交带 `docs/tasks/`） | `test_fix_main_first_commit_may_add_its_card` | `1 != 0 : P15-L90: 第 1 个提交 ... 只许动本卡 tests 里的文件，却改了 docs/tasks/x.json` | exit 0；无标签反例仍 exit 1 |
+
+补充探针：新增测试文件里 `# assert` 注释与含 `assert` 的 docstring 均放行（exit 0）；原测试函数里追加 `# assert` 注释、单行 docstring、`exit 0` 最后一行均放行；旧测试里追加 `return`/裸三引号仍拦截。
+
+## 三、15 条卡面用例
+
+全部 15 条对应测试在 `P15GuardChecks` 内且全量 `test_checks.py`（122 tests）通过；逐条结论与证据：
 
 | # | 用例 | 结论 | 证据 |
 |---|---|---|---|
-| 1 | normal_card_may_edit_old_file | 过 | 单测 exit 0；fg1 去掉 `edits` 后在 `test_normal_card_may_edit_old_file` 真红 `1 != 0 : P15-B11: 不许改 crates/agent-cli/src/open.rs`（`logs/fg1.patch-test.log`） |
-| 2 | file_outside_the_card_is_refused | 过 | 单测 exit 0；b1、ch1 破坏后真红 `0 != 1 : P15-B11: 改了 3 个文件，越界 0 个`（`logs/b1.patch-test.log`、`logs/ch1.patch-test.log`） |
-| 3 | skeleton_is_checked_too | 过 | 单测 exit 0：G01 首次越界点名 `install/install.sh`，G01a/L03a 均 exit 1，`real_cards()` 验真实编号且无 `P15-G01a` |
-| 4 | regenerated_spec_is_in_bounds | 过 | 单测 exit 0；fg2 令 `spec_matches` 直接 False 后真红 `1 != 0 : P15-M01: 不许改 docs/04-spec/07-std-providers.md`（`logs/fg2.patch-test.log`） |
-| 5 | hand_edited_spec_is_refused | 过 | 单测 exit 0，点名 `docs/04-spec/07-std-providers.md` 且不点名 `models.toml` |
-| 6 | old_trunk_cards_still_pass | 过 | 单测 exit 0：旧格式 P1-X45 exit 0；P15 写 trunk 由 `plan.py check` exit 1 并写 `trunk is only for phase 0 and 1 cards` |
-| 7 | p15_has_no_skeleton_bypass | 过 | 上轮门卡首交绕过已修。单测 exit 0 覆盖普通/骨架/门/测试卡仅实现或仅编译失败以及 expect:pass；`logs/gate-probe.log` 实测门卡两个纯实现提交 exit 1（`第 1 个提交没有改本卡 tests 里的文件`），门卡只动 `docs/gates/`+`tests/data/` 单提交 exit 0，碰代码单提交 exit 1；ch2 放过编译失败真红 `0 != 1 : P15-A02: 2 个提交，问题 0 处`（`logs/ch2.patch-test.log`） |
-| 8 | old_tests_only_grow | 过 | 单测 exit 0：删/改断言/ignore/改名/cfg 五拒，纯追加通过，未授权改旧测试被拒；ch3 放过新增 `#[ignore]` 真红 `0 != 1 : P15-A02: 3 个提交，问题 0 处`；新用例 `test_reject_middle_delete_restored` exit 0，r1 补丁被它和新旧测试同时杀死（`logs/ch3.patch-test.log`、`logs/r1.patch-new-test.log`） |
-| 9 | samples_belong_to_a_card | 过 | 单测 exit 0：fixtures 目录、新样本去 `tests/data/`、旧样本只读、golden-ok 带头 SHA 与过期标签拒绝、`plan.py check` 拒绝 crates 下 fixtures |
-| 10 | old_trunk_cards_skip_tdd_too | 过 | 单测 exit 0：旧 P1-X45 exit 0 且写主干卡；P15 写 trunk 照查 exit 1；fg3 取消 exempt 后真红 `1 != 0 : P1-X45: 只有 1 个提交，至少要两个（先红后绿）`（`logs/fg3.patch-test.log`） |
-| 11 | skeleton_may_fill_in_old_places | 过 | 单测 exit 0：骨架改老 .rs 与提议目录放行；删老测试 `assert_eq!` 被点名；fg4 去掉骨架老 .rs 放行后真红 `1 != 0 : P15-G02: 不许改 crates/agent-runtime/src/driver.rs`（`logs/fg4.patch-test.log`） |
-| 12 | a_new_tool_test_runs_without_being_listed | 过 | 单测 exit 0：Python/Shell 自动发现、均红/仅 Python 红/仅 Shell 红/均绿=1/1/1/0、lane_sim 与评分器各两次、逐项破坏旧步骤均败、执行标记齐；ch4 放过 Python 失败真红 `0 != 1 : test_fail`（`logs/ch4.patch-test.log`） |
-| 13 | fix_main_brings_its_own_card | 过 | 单测 exit 0，五场景通过与四条指定报错原文 |
-| 14 | no_lane_scratch_in_main | 过 | 单测 exit 0：草稿越界，`RESULT.json` 与 `base:` 提交被拒 |
-| 15 | provenance_before_impl | 过 | 单测 exit 0：先测后实现过，先实现后回滚在首提交拒，首绿/试验/门卡/外环/普通分类断言齐；b2 去掉首交纯测试检查真红 `0 != 1 : P15-A02: red evidence was not checked`，ch5 放过首绿失败真红 `0 != 1 : P15-A02: 2 个提交，问题 0 处`（`logs/b2.patch-test.log`、`logs/ch5.patch-test.log`） |
+| 1 | normal_card_may_edit_old_file | 过 | 单测 green；fg1 补丁真红 `1 != 0 : P15-B11: 不许改 crates/agent-cli/src/open.rs` |
+| 2 | file_outside_the_card_is_refused | 过 | 单测 green；b1/ch1 补丁真红 `0 != 1 : P15-B11: 改了 3 个文件，越界 0 个` |
+| 3 | skeleton_is_checked_too | 过 | 单测 green；G01 首份点名越界，G01a/L03a 拒绝不存在的卡号；`real_cards()` 验真实编号 |
+| 4 | regenerated_spec_is_in_bounds | 过 | 单测 green；fg2 补丁真红 `1 != 0 : P15-M01: 不许改 docs/04-spec/07-std-providers.md` |
+| 5 | hand_edited_spec_is_refused | 过 | 单测 green，点名规格且不点名 `models.toml` |
+| 6 | old_trunk_cards_still_pass | 过 | 单测 green；P1-X45 pass，`plan.py check` 报 `trunk is only for phase 0 and 1 cards` |
+| 7 | p15_has_no_skeleton_bypass | 过 | 单测 green；ch2 补丁真红 `0 != 1 : P15-A02: 2 个提交，问题 0 处`；门卡首交证据/代码分支已测 |
+| 8 | old_tests_only_grow | 过 | 单测 green；ch3 补丁真红 `0 != 1 : P15-A02: 3 个提交，问题 0 处`；新 `test_reject_middle_delete_restored` green |
+| 9 | samples_belong_to_a_card | 过 | 单测 green：fixtures、新样本归属、旧样本冻结、golden-ok 头 SHA/过期拒绝、plan 拒绝 crates fixtures |
+| 10 | old_trunk_cards_skip_tdd_too | 过 | 单测 green；fg3 补丁真红 `1 != 0 : P1-X45: 只有 1 个提交，至少要两个（先红后绿）` |
+| 11 | skeleton_may_fill_in_old_places | 过 | 单测 green；fg4 补丁真红 `1 != 0 : P15-G02: 不许改 crates/agent-runtime/src/driver.rs` |
+| 12 | a_new_tool_test_runs_without_being_listed | 过 | 单测 green；ch4 补丁真红 `0 != 1 : test_fail (test_x.T.test_fail) ... FAIL` |
+| 13 | fix_main_brings_its_own_card | 过 | 单测 green；新 `test_fix_main_first_commit_may_add_its_card` green，无标签反例 exit 1 |
+| 14 | no_lane_scratch_in_main | 过 | 单测 green：草稿越界，`RESULT.json`/`base:` 提交被拒 |
+| 15 | provenance_before_impl | 过 | 单测 green；b2 补丁真红 `0 != 1 : P15-A02: red evidence was not checked (--proof not given); wiring is P1-X49's job`；ch5 真红 `0 != 1 : P15-A02: 2 个提交，问题 0 处` |
 
-## 三、contract 三项
+## 四、contract 三项
 
-- `contract.accept`：**过**。分支相对 merge-base 只改 5 个卡 `edits` 内文件（`logs/scope.log`）；首提交 `0400c6f4` 只有 `tools/tests/test_checks.py` +539；`fe3cf076` 按 owner 要求只追加 3 条测试 +40；`6b3d3518` 改已交测试夹具属 owner 19:49 要求的证据带提交号（见下）。
-- `contract.reject`（中途删断言再补回）：**过**。`r1_only_final_state.patch` 把 `check_tdd.py` 改为只核对首提交与终态、跳过所有后续提交；应用到干净树后新用例 `test_reject_middle_delete_restored` 真红（`AssertionError: 0 != 1 : P15-A02: 3 个提交，问题 0 处`，`logs/r1.patch-new-test.log`），`old_tests_only_grow` 亦真红（`logs/r1.patch-old-tests.log`）；干净树两用例均 exit 0。
-- `contract.verify`（逐提交判断，不能只看终态差异）：**过**。`check_tdd.py` 逐提交核 `first_frozen`/`first_lines`/`growth_issues` 并做 head 复核；r1 补丁被上述测试杀死，证明测试锁住逐提交语义。
-
-## 四、owner 20:30 五条口径落实
-
-1. 中途删断言再补回反例：`fe3cf076` 的 `test_reject_middle_delete_restored` 存在且 exit 0；本轮 contract.reject 补丁被该新用例杀死（见上）。
-2. 门卡首交：只有全部改动落在 `docs/gates/`、`tests/data/` 才跳过首交检查；碰其他文件按普通卡。新增 `test_gate_docs_only_skips_first_commit`、`test_gate_touching_code_is_checked_like_normal` 均过；`logs/gate-probe.log` 三组实测一致。
-3. 行数超 400：owner 已豁免，本轮不再作为阻断项（实现非测试文件 base..HEAD 新增 911 行仅供记录）。
-4. `--proof` 接线与标签例外归 P1-X49，不在本卡范围，本轮不以未接 `--proof` 或标签例外阻断本卡。
-5. `6b3d3518` 修改已交测试夹具（4 处 proof 加 commit 字段并新增 `test_proof_is_for_this_commit`）为 owner 19:49 要求证据带提交号，已在 PR 正文说明，本轮不再阻断。
+- `contract.accept`：**过**。只改卡内 5 个文件；首测提交纯测试；补测 `440e5792` 纯测试且六条在 `440e5792` 真红；实现只改检查脚本。行数超 400 已豁免。
+- `contract.reject`（中途删断言再补回）：**过**。`test_reject_middle_delete_restored` 在 head exit 0；`r1_only_final_state.patch` 应用到干净 head 后它真红 `0 != 1 : P15-A02: 3 个提交，问题 0 处`（`old_tests_only_grow` 同样真红）。
+- `contract.verify`：**过**。`check_tdd.py` 逐提交 `growth_issues` + `first_frozen`/`first_lines` 复核；r1 补丁只核对首提交后被上述测试杀死。
 
 ## 五、复核材料（根目录 `check.json`）
 
-base=`339e029721565546430bf175203198b0a8b06f7b`，head=`09a2f293566ed720c668b05ac0f97cff5cdd7103`。所有补丁只改交付脚本/规则，不改测试文件；12 个补丁文件内容互不重复。
+base=`733b69a9e1d0bb401ec2a0d298329c2739074ca2`，head=`c004ecaa2345e64222eb8091106fec218eb93a33`。`tools/break.py` 的 `verify_materials` 对清单返回 `[]`。
 
-### 改坏产品不同位置的补丁（break，2 处不同位置）
+- 改坏产品不同位置（2 处）：`b1_allow_outside_file`（`tools/check_paths.py:665`，点名 `file_outside_the_card_is_refused`，断言 `0 != 1 : P15-B11: 改了 3 个文件，越界 0 个`）；`b2_skip_first_commit_purity`（`tools/check_tdd.py:183`，点名 `provenance_before_impl`，断言 `0 != 1 : P15-A02: red evidence was not checked (--proof not given); wiring is P1-X49's job`）。
+- contract.reject 补丁：`r1_only_final_state`（`tools/check_tdd.py:232`，`reject: true`，点名 `old_tests_only_grow`，断言 `0 != 1 : P15-A02: 3 个提交，问题 0 处`；同时杀死 `test_reject_middle_delete_restored`）。
+- 首绿覆盖（4 条 `kind: ok` 用例各一补丁）：`fg1_drop_edits`、`fg2_spec_rejected`、`fg3_trunk_not_exempt`、`fg4_skeleton_old_rs_refused`。
+- when:pr 挑战（5 条，`catches` 与 `docs/tasks/_p15-challenges.json` 登记表逐字一致）：`ch1_allow_outside`、`ch2_accept_compile_failure`、`ch3_allow_ignore`、`ch4_selftest_ignore_python`、`ch5_accept_first_green_failed`；每个补丁在干净副本上使点名的该用例真失败，并有对应断言原文。
+- 12 个补丁内容两两不同，且都不改测试文件；均能干净 apply 到 `c004ecaa`，声明的 `file:line` 与实际改动行一致。
 
-| id | 位置 | 点名用例 | 断言原文 | 结果与日志 |
-|---|---|---|---|---|
-| b1_allow_outside_file | `tools/check_paths.py:619` `allowed=card_ok`→`True` | file_outside_the_card_is_refused | `0 != 1 : P15-B11: 改了 3 个文件，越界 0 个` | KILLED `logs/b1.patch-test.log` |
-| b2_skip_first_commit_purity | `tools/check_tdd.py:177` `enforce_first=False` | provenance_before_impl | `0 != 1 : P15-A02: red evidence was not checked (--proof not given); wiring is P1-X49's job` | KILLED `logs/b2.patch-test.log` |
+## 六、观察（按 owner 口径留批末，不阻断本轮）
 
-### contract.reject 补丁（1 个）
-
-| id | 位置 | 点名用例 | 断言原文 | 结果与日志 |
-|---|---|---|---|---|
-| r1_only_final_state | `tools/check_tdd.py:225` 只遍历首提交，只比终态 | old_tests_only_grow（并另验新用例 reject_middle_delete_restored） | `0 != 1 : P15-A02: 3 个提交，问题 0 处` | KILLED；新用例日志 `logs/r1.patch-new-test.log`，旧用例日志 `logs/r1.patch-old-tests.log` |
-
-### 首绿覆盖（覆盖全部 kind: ok 用例）
-
-| id | 位置 | 覆盖用例 | 断言原文 | 结果与日志 |
-|---|---|---|---|---|
-| fg1_drop_edits | `tools/check_paths.py:359` 去掉 `edits` | normal_card_may_edit_old_file | `1 != 0 : P15-B11: 不许改 crates/agent-cli/src/open.rs` | KILLED `logs/fg1.patch-test.log` |
-| fg2_spec_rejected | `tools/check_paths.py:447` `spec_matches` 直接 False | regenerated_spec_is_in_bounds | `1 != 0 : P15-M01: 不许改 docs/04-spec/07-std-providers.md` | KILLED `logs/fg2.patch-test.log` |
-| fg3_trunk_not_exempt | `tools/check_tdd.py:29` `exempt` 返回 None | old_trunk_cards_skip_tdd_too | `1 != 0 : P1-X45: 只有 1 个提交，至少要两个（先红后绿）` | KILLED `logs/fg3.patch-test.log` |
-| fg4_skeleton_old_rs_refused | `tools/check_paths.py:357` 去掉骨架老 .rs 放行 | skeleton_may_fill_in_old_places | `1 != 0 : P15-G02: 不许改 crates/agent-runtime/src/driver.rs` | KILLED `logs/fg4.patch-test.log` |
-
-### when: pr 挑战（5 条，catches 与登记表逐字一致）
-
-| id | catches（登记表原文） | 点名用例 | 断言原文 | 结果与日志 |
-|---|---|---|---|---|
-| ch1_allow_outside | 放过本应拒绝的输入或拒绝正例 file_outside_the_card_is_refused | file_outside_the_card_is_refused | `0 != 1 : P15-B11: 改了 3 个文件，越界 0 个` | KILLED `logs/ch1.patch-test.log` |
-| ch2_accept_compile_failure | 放过本应拒绝的输入或拒绝正例 p15_has_no_skeleton_bypass | p15_has_no_skeleton_bypass | `0 != 1 : P15-A02: 2 个提交，问题 0 处` | KILLED `logs/ch2.patch-test.log` |
-| ch3_allow_ignore | 放过本应拒绝的输入或拒绝正例 old_tests_only_grow | old_tests_only_grow | `0 != 1 : P15-A02: 3 个提交，问题 0 处` | KILLED `logs/ch3.patch-test.log` |
-| ch4_selftest_ignore_python | 放过本应拒绝的输入或拒绝正例 a_new_tool_test_runs_without_being_listed | a_new_tool_test_runs_without_being_listed | `0 != 1 : test_fail` | KILLED `logs/ch4.patch-test.log` |
-| ch5_accept_first_green_failed | 放过本应拒绝的输入或拒绝正例 provenance_before_impl | provenance_before_impl | `0 != 1 : P15-A02: 2 个提交，问题 0 处` | KILLED `logs/ch5.patch-test.log` |
-
-## 六、改动范围与复现
-
-- `git diff --name-only 339e0297..09a2f293` 只有 5 个文件，全部在卡 `edits` 内：`tools/check_paths.py`、`tools/check_tdd.py`、`tools/plan.py`、`tools/selftest.sh`、`tools/tests/test_checks.py`；`origin/main` 与本分支 merge-base 相同，无反向改动。
-- 首提交 `0400c6f4` 纯测试（`tools/tests/test_checks.py` +539）；实现提交只改工具文件；`fe3cf076` 只追加测试；`6b3d3518` 测试夹具改动按 owner 口径 5 已说明。
-
-```sh
-cd ~/oa-lanes/L3-check
-git rev-parse HEAD   # 09a2f293566ed720c668b05ac0f97cff5cdd7103
-python3 -I tools/tests/test_checks.py
-bash tools/selftest.sh
-python3 -I tools/plan.py check --scope
-```
+- 骨架卡仍跳过 let 字面量冻结（`growth_issues(..., skeleton=True)`）。
+- `replaces` 的 if/return 放行目前只在 Rust 旧测试分支生效；Python 旧测试分支未用 `allow_funcs`。
+- 新增测试只覆盖了 `#assert`/docstring 的放行路径（已手工探针确认），未单列这两条断言用例。

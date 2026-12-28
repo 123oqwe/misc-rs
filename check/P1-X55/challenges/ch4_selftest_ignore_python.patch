@@ -1,6 +1,8 @@
+diff --git a/tools/selftest.sh b/tools/selftest.sh
+index 296887b2..e1179646 100755
 --- a/tools/selftest.sh
 +++ b/tools/selftest.sh
-@@ -4,7 +4,7 @@
+@@ -4,7 +4,7 @@ unset GITHUB_EVENT_PATH OA_PR
  failed=0
  fail() { echo "FAILED: $1"; failed=1; }
  for f in $(find tools/tests -maxdepth 1 -type f -name 'test_*.py' | sort); do

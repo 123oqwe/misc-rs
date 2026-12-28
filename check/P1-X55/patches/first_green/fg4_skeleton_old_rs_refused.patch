@@ -1,6 +1,8 @@
+diff --git a/tools/check_paths.py b/tools/check_paths.py
+index a5bcc582..cfce58b3 100644
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -354,7 +354,7 @@
+@@ -387,7 +387,7 @@ def card_allows(tid, card, p, base_files):
      if tid.startswith("P15-G"):
          if _match_any(p, list(card.get("creates") or []) + list(card.get("edits") or [])):
              return True

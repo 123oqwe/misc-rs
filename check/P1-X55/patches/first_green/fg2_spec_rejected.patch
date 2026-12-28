@@ -1,6 +1,8 @@
+diff --git a/tools/check_paths.py b/tools/check_paths.py
+index a5bcc582..5a694ea6 100644
 --- a/tools/check_paths.py
 +++ b/tools/check_paths.py
-@@ -444,6 +444,7 @@
+@@ -479,6 +479,7 @@ def spec_matches(root, rel, base, head):
      if not sip.is_file():
          return False
      try:
