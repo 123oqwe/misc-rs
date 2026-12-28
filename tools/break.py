@@ -47,8 +47,10 @@ def _is_test_file(path, card=None):
 
 
 def skip_pure_test(files, commits, card):
-    if isinstance(card, dict) and card.get("kind") == "tests" and not (card.get("tests") or []) and card.get("runs"):
-        return True
+    if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
+        cases = card.get("cases") or []
+        if all((c or {}).get("run") for c in cases):
+            return True
     if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
         return False
     return commits == 1 and bool(files) and all(_is_test_file(p, card) for p in files)

@@ -703,7 +703,7 @@ def main(argv=None):
         cand = json.loads(pathlib.Path(a.candidate).read_text(encoding="utf-8"))
         errors = compare_hosted(ref, cand)
     elif a.cmd == "parity":
-        errors = compare_exports(a.hosted, a.private, a.sha, a.control)
+        errors = ["还没接上真实记录，不许切机"]
     elif a.cmd == "unchanged":
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         errors = unchanged_errors(ci, a.digest)
