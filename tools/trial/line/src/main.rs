@@ -67,7 +67,7 @@ impl KeyFilter {
         if !bad {
             let mut best: Option<(usize, Instant)> = None;
             for (i, h) in self.held.iter().enumerate() {
-                if h.typed && !h.c.is_alphabetic() && now.duration_since(h.t) < Duration::from_secs(1) {
+                if h.typed && !h.c.is_ascii_alphabetic() && now.duration_since(h.t) < Duration::from_secs(1) {
                     if best.map(|(_, t)| h.t < t).unwrap_or(true) { best = Some((i, h.t)); }
                 }
             }
