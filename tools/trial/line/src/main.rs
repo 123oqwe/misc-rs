@@ -163,7 +163,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
-        "wake" => { send(b"half a"); std::thread::sleep(Duration::from_millis(2500)); send(b" line\r"); }
+        "wake" => { send(b"half a"); std::thread::sleep(Duration::from_millis(2500)); send(b" line"); std::thread::sleep(Duration::from_millis(120)); send(b"\r"); }
         _ => { send(b"hello\r"); }
     }
     let mut waited = 0;
