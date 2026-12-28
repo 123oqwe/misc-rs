@@ -4165,7 +4165,7 @@ class X56BatchGateChecks(unittest.TestCase):
             "--step 4 --name step4-inject --need tools/inject.py:P15-D03",
             "--step 5 --name step5-coverage --note raw=step5-coverage.raw.json",
             "--step 7 --name step7-perf --repeat 3",
-            "--step 9 --name \"step9-finish-$BATCH\" --need evals/real/run.py:P15-D44 --need \"target/finish/$BATCH:P15-D44\"",
+            "--step 9 --name \"step9-finish-$BATCH\" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge",
             "--step 9 --name step9-judge-all --need evals/batch.py:P15-D05",
             "--step 9 --name step9-regression --not-run",
             "--step 9 --name step9-j16 --not-run",
@@ -5011,6 +5011,7 @@ class X56BatchGateChecks(unittest.TestCase):
                 json.dumps({"commit": self.SHA, "result": "pass"}) + "\n"
                 + json.dumps({"commit": self.SHA, "status": "pass"}) + "\n",
                 encoding="utf-8")
+            self._refresh_raw_artifacts(info)
             proc = self._run_stage(info, "1")
             self.assertEqual(proc.returncode, 0, self._out(proc))
             report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
@@ -5027,9 +5028,179 @@ class X56BatchGateChecks(unittest.TestCase):
                 info = self._build_raw_stage(tmp, "1")
                 (info["stage_dir"] / "real.jsonl").write_text(
                     json.dumps(row) + "\n", encoding="utf-8")
+                self._refresh_raw_artifacts(info)
                 proc = self._run_stage(info, "1")
                 self.assertEqual(proc.returncode, 1, self._out(proc))
                 self.assertIn(needle, self._out(proc))
+
+    def test_manual_audit_artifacts_and_step9_fake(self):
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        blocks = {}
+        lines = manual.splitlines()
+        starts = [(i, l[2:-1]) for i, l in enumerate(lines)
+                  if re.match(r"^  [a-z0-9-]+:\s*$", l)]
+        for pos, (start, name) in enumerate(starts):
+            end = starts[pos + 1][0] if pos + 1 < len(starts) else len(lines)
+            blocks[name] = "\n".join(lines[start:end])
+        systems = blocks["batch-systems"]
+        batch = blocks["batch"]
+        self.assertIn("OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/${{ matrix.system }}", systems)
+        self.assertIn('mkdir -p "$OA_AUDIT_DIR"', systems)
+        self.assertIn('name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}"', systems)
+        self.assertIn('path: "target/audit/${{ inputs.batch }}/${{ matrix.system }}"', systems)
+        self.assertIn('pattern: "gate-${{ inputs.batch }}-audit-*"', batch)
+        self.assertIn('path: "target/audit/${{ inputs.batch }}"', batch)
+        self.assertLess(batch.index('gate-${{ inputs.batch }}-audit-*'),
+                        batch.index("--step 4 --name step4-audit"))
+        fake_line = next(l for l in batch.splitlines() if "--name step9-fake" in l)
+        self.assertIn("--repeat 3", fake_line)
+        self.assertIn("--need evals/real/run.py:P15-D44", fake_line)
+        self.assertIn('evals/real/run.py fake "finish-$L" "target/finish/$L" --bin target/release/openagent', fake_line)
+        self.assertIn("BATCH/2A/2a", fake_line)
+        self.assertIn("L/2B/2b", fake_line)
+        finish_line = next(l for l in batch.splitlines()
+                           if 'tools/gate.py record --step 9 --name "step9-finish-$BATCH"' in l)
+        self.assertIn("--need evals/real/run.py:P15-D44", finish_line)
+        self.assertNotIn("target/finish/$BATCH:P15-D44", finish_line)
+        self.assertIn('evals/real/run.py judge "finish-$L" "target/finish/$L"', finish_line)
+        self.assertLess(batch.index("--name step9-fake"),
+                        batch.index('tools/gate.py record --step 9 --name "step9-finish-$BATCH"'))
+
+    def test_step9_fake_evidence_record_and_empty_dir_red(self):
+        script_body = (
+            "#!/usr/bin/env python3\n"
+            "import pathlib, sys\n"
+            "mode = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+            "if mode == 'fake':\n"
+            "    d = pathlib.Path(sys.argv[3])\n"
+            "    files = sorted(p for p in d.rglob('*') if p.is_file()) if d.is_dir() else []\n"
+            "    if not files:\n"
+            "        print('no finish evidence')\n"
+            "        sys.exit(1)\n"
+            "    print('fake model: pass')\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n")
+
+        def record(cwd, env):
+            return subprocess.run(
+                [sys.executable, "-I", "tools/gate.py", "record", "--step", "9",
+                 "--name", "step9-fake", "--repeat", "3",
+                 "--need", "evals/real/run.py:P15-D44", "--",
+                 sys.executable, "-I", "evals/real/run.py", "fake",
+                 "finish-1", "target/finish/1", "--bin", "target/release/openagent"],
+                cwd=cwd, env=env, capture_output=True, text=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-finish-1.raw.log").unlink()
+            (d / "step9-finish-1.meta.json").unlink()
+            script = info["root"] / "evals/real/run.py"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text(script_body, encoding="utf-8")
+            ev = info["root"] / "target/finish/1"
+            ev.mkdir(parents=True, exist_ok=True)
+            (ev / "run.json").write_text("{}\n", encoding="utf-8")
+            env = dict(info["env"], BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
+            proc = record(info["root"], env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for i in (1, 2, 3):
+                meta = json.loads((d / f"step9-fake-{i}.meta.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["exit_code"], 0)
+                self.assertIn("fake model: pass",
+                              (d / f"step9-fake-{i}.raw.log").read_text(encoding="utf-8"))
+            self._refresh_raw_artifacts(info)
+            stage = self._run_stage(info, "1")
+            self.assertEqual(stage.returncode, 0, self._out(stage))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-finish-1.raw.log").unlink()
+            (d / "step9-finish-1.meta.json").unlink()
+            env = dict(info["env"], BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
+            proc = record(info["root"], env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("没有 evals/real/run.py，等 P15-D44", proc.stdout + proc.stderr)
+            self.assertFalse((d / "step9-fake-1.meta.json").exists())
+            self._refresh_raw_artifacts(info)
+            stage = self._run_stage(info, "1")
+            self.assertEqual(stage.returncode, 1, self._out(stage))
+            self.assertIn("finish-1: no result", self._out(stage))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "step9-finish-1.raw.log").unlink()
+            (d / "step9-finish-1.meta.json").unlink()
+            script = info["root"] / "evals/real/run.py"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text(script_body, encoding="utf-8")
+            (info["root"] / "target/finish/1").mkdir(parents=True, exist_ok=True)
+            env = dict(info["env"], BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
+            proc = record(info["root"], env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            meta = json.loads((d / "step9-fake-1.meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["exit_code"], 1)
+            self._refresh_raw_artifacts(info)
+            stage = self._run_stage(info, "1")
+            self.assertEqual(stage.returncode, 1, self._out(stage))
+            self.assertIn("finish-1: runs did not all pass", self._out(stage))
+
+    def test_real_evidence_needs_artifact_digest_and_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            (info["stage_dir"] / "real.jsonl").write_text(
+                json.dumps({"commit": self.SHA, "result": "pass"}) + "\n", encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("real models: not verified", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            (info["stage_dir"] / "real.jsonl").write_text(
+                json.dumps({"commit": self.SHA, "result": "pass"}) + "\n", encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("real models: pass", report)
+
+        def edit_artifacts(info, mutate):
+            path = info["fake"] / "artifacts.json"
+            arts = json.loads(path.read_text(encoding="utf-8"))
+            for entry in arts.values():
+                mutate(entry)
+            self._write_json(path, arts)
+
+        def drop_digest(entry):
+            entry.pop("digest", None)
+
+        def other_commit(entry):
+            entry.setdefault("workflow_run", {})["head_sha"] = self.OTHER
+
+        def other_name(entry):
+            entry["name"] = "gate-other"
+
+        def tamper(info):
+            (info["stage_dir"] / "real.jsonl").write_text(
+                json.dumps({"commit": self.SHA, "result": "pass", "x": 1}) + "\n",
+                encoding="utf-8")
+
+        for label, mutate in (
+            ("no-digest", lambda i: edit_artifacts(i, drop_digest)),
+            ("other-commit", lambda i: edit_artifacts(i, other_commit)),
+            ("wrong-name", lambda i: edit_artifacts(i, other_name)),
+            ("tampered", tamper),
+        ):
+            with self.subTest(real_bad=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_raw_stage(tmp, "1")
+                (info["stage_dir"] / "real.jsonl").write_text(
+                    json.dumps({"commit": self.SHA, "result": "pass"}) + "\n", encoding="utf-8")
+                self._refresh_raw_artifacts(info)
+                mutate(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, label + ": " + self._out(proc))
+                self.assertIn("real models: not verified", self._out(proc))
 
     def test_last_segment_uses_nightly_end_not_previous_tag(self):
         def record(cwd, *args, env_extra=None):
