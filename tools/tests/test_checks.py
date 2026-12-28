@@ -2718,7 +2718,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
 
     def test_run_round_mutation_script_failures_all_red(self):
         b = break_module()
-        def run_case(label, helper, expected, patch_test=False, patch_staged=False):
+        def run_case(label, helper, expected, patch_test=False, patch_staged=False, patch_doc=False):
             with tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "r"
                 root.mkdir()
@@ -2757,6 +2757,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 elif patch_staged:
                     ch_patch = ("--- a/check/helper.py\n+++ b/check/helper.py\n"
                                 "@@ -1 +1 @@\n-print('ok')\n+print('script assertion')\n")
+                elif patch_doc:
+                    ch_patch = ("--- a/README.md\n+++ b/README.md\n"
+                                "@@ -1 +1 @@\n-old\n+script assertion\n")
                 else:
                     ch_patch = p1.replace("bad", "bad2")
                 check_json = {
@@ -2814,6 +2817,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             "print('restored failed'); sys.exit(1)\n"), "restore_failed")
         run_case("patch_tests", "print('ok')\n", "patch_failed", patch_test=True)
         run_case("patch_fixture", "print('ok')\n", "patch_failed", patch_staged=True)
+        run_case("patch_doc", "print('ok')\n", "patch_failed", patch_doc=True)
 
 
 def old_deps_digest(plan_mod, root):

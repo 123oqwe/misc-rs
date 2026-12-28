@@ -863,8 +863,8 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         rec["status"] = "patch_failed"
         return rec
     patch_files, _ = _patch_files(patch_text)
-    if not patch_files or any(_is_test_file(f, card) for f in patch_files):
-        rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
+    if not patch_files or any(not _is_mutation_patch_file(f, card) for f in patch_files):
+        rec["message"] = "补丁改了测试文件、夹具或非产品文件，或看不出改了哪个文件"
         rec["status"] = "patch_failed"
         return rec
     staged_dests = _script_dest_paths(ch)
@@ -963,6 +963,17 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
     finally:
         _git(repo, "worktree", "remove", "--force", tree)
         _git(repo, "worktree", "prune")
+
+
+def _is_mutation_patch_file(path, card):
+    if _is_test_file(path, card):
+        return False
+    owns = card.get("owns") if isinstance(card, dict) else None
+    if isinstance(owns, list) and owns:
+        return path in owns
+    if path.endswith(".md") or path.startswith(("docs/", "tools/", "tests/", "check/", ".github/", "evals/")):
+        return False
+    return True
 
 
 def _patch_files(patch_text):
