@@ -5299,6 +5299,16 @@ class X56BatchGateChecks(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, self._out(proc))
             self.assertIn("step 9: finish-1", self._out(proc))
 
+    def test_gate_passed_errors_helper_for_x49(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            self.assertEqual([], g["gate_passed_errors"](info["root"], "1", info["tag"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, change_after_gate=True)
+            errs = g["gate_passed_errors"](info["root"], "1", info["tag"])
+            self.assertIn("changed after the gate: crates/agent-runner/src/run.rs", errs)
+
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
         b = break_module()
