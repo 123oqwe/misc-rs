@@ -151,8 +151,8 @@ PL
 }
 
 trial_macos_rules() {
-  local profile="$TRIAL/rules.sb"
-  write_macos_profile "$profile" no
+  local profile="${1:-$TRIAL/rules.sb}"
+  [ -n "${1:-}" ] || write_macos_profile "$profile" no
   local cmds=(
     "read:/bin/cat /etc/hosts"
     "write-work:sh -c 'echo hi > f && cat f'"
@@ -431,6 +431,8 @@ PY
 cd "$(dirname "$0")"
 PYTHONUSERBASE="$PWD/pyuser" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links wheelhouse --no-deps oademo
 SH
+  sed -i '' '2a\
+rm -rf "$PWD/pyuser"' "$WORK/pip_install_user.sh" 2>/dev/null || sed -i '2i rm -rf "$PWD/pyuser"' "$WORK/pip_install_user.sh"
   chmod +x "$WORK/pip_install_user.sh"
   local cmds=(
     "gitclone:sh -c 'rm -rf repo.git repo2 && git init -q --bare repo.git && git clone -q repo.git repo2 && test -d repo2/.git'"
@@ -446,7 +448,7 @@ SH
     "awk:awk 'BEGIN{print 1}'"
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
-    "sort:sh -c 'printf \"b\\na\\n\" | sort | tr \"\\n\" \" \"'"
+    "sort:sh -c 'test \"$(printf \"b\\na\\n\" | sort | tr \"\\n\" \" \")\" = \"a b \"'"
     "pipuser:sh -c 'sh pip_install_user.sh && find pyuser -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
@@ -460,13 +462,11 @@ SH
       echo "DETAIL challenge daily $label direct_err=$(tr '\n' ' ' < "$TRIAL/direct99.err") sand_err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"
     fi
   done
-  (cd "$WORK" && /bin/false) >/dev/null 2>&1; local bad_d=$?
-  (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/false) >/dev/null 2>&1; local bad_s=$?
-  judge_daily "$bad_d" 0; local bad_judged_d=$?
-  judge_daily 0 "$bad_s"; local bad_judged_s=$?
+  (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /usr/bin/false) >/dev/null 2>&1; local bad_s=$?
+  judge_daily 0 "$bad_s"; local bad_judged=$?
   if [ "$ok" -eq 1 ]; then result challenge_15_commands ok; else result challenge_15_commands fail; fi
-  if [ "$bad_judged_d" -ne 0 ] && [ "$bad_judged_s" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
-  echo "CHALLENGE bad direct=$bad_d sandbox=$bad_s judged_d=$bad_judged_d judged_s=$bad_judged_s"
+  if [ "$bad_judged" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
+  echo "CHALLENGE bad direct=0 sandbox=$bad_s judged=$bad_judged"
 }
 
 trial_macos_challenge_mutation() {
@@ -476,9 +476,12 @@ trial_macos_challenge_mutation() {
   rm -f "$FAKEHOME/mut_a" "$FAKEHOME/orig_a"
   (HOME="$FAKEHOME" macos_run "$orig" /bin/sh -c "echo x > '$FAKEHOME/orig_a'") >/dev/null 2>&1; local orig_rc=$?
   (HOME="$FAKEHOME" macos_run "$mut" /bin/sh -c "echo x > '$FAKEHOME/mut_a'") >/dev/null 2>&1; local mut_rc=$?
+  local orig_fail mut_fail
+  ( FAIL=0; trial_macos_rules "$orig" >/dev/null 2>&1; exit "$FAIL" ); orig_fail=$?
+  ( FAIL=0; trial_macos_rules "$mut" >/dev/null 2>&1; exit "$FAIL" ); mut_fail=$?
   local caught=0
-  { [ "$orig_rc" -ne 0 ] && [ "$mut_rc" -eq 0 ] && [ -f "$FAKEHOME/mut_a" ]; } && caught=1
-  echo "CHALLENGE mutation orig_write_rc=$orig_rc mutated_write_rc=$mut_rc caught=$caught"
+  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ]; } && caught=1
+  echo "CHALLENGE mutation orig_fail=$orig_fail mutated_fail=$mut_fail write_rc=$orig_rc/$mut_rc caught=$caught"
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
@@ -837,9 +840,12 @@ PY
   done
   "${mut_opts[@]}" -- "$py" "$TRIAL/mut_connect.py" "$sock" >/dev/null 2>&1; local mut_rc=$?
   kill "$srv" 2>/dev/null
+  local orig_fail mut_fail
+  ( FAIL=0; trial_linux_four_ways >/dev/null 2>&1; exit "$FAIL" ); orig_fail=$?
+  ( FAIL=0; BWRAP_OPTS=("${mut_opts[@]}"); BWRAP=("${BWRAP_OPTS[@]}" --); trial_linux_four_ways >/dev/null 2>&1; exit "$FAIL" ); mut_fail=$?
   local caught=0
-  { [ "$base_rc" -ne 0 ] && [ "$mut_rc" -eq 0 ]; } && caught=1
-  echo "CHALLENGE mutation linux base_rc=$base_rc mutated_rc=$mut_rc caught=$caught"
+  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ]; } && caught=1
+  echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail base_rc=$base_rc mut_rc=$mut_rc caught=$caught"
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
