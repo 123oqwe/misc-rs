@@ -125,7 +125,10 @@ fn run_case(mode: &str) -> Result<String, String> {
         w.write_all(bytes).ok(); w.flush().ok();
     };
     match mode {
-        "read" => { send(b"hello"); std::thread::sleep(Duration::from_millis(60)); send(b"\r"); }
+        "read" => {
+            for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(60)); send(b"\r");
+        }
         "fast" => {
             for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
             send(b"\r");
@@ -174,7 +177,12 @@ fn run_case(mode: &str) -> Result<String, String> {
             LAST_COL.store(col as i32, Ordering::Relaxed);
             send(b"\r");
         }
-        "wake" | "wake_bad" => { send(b"half a"); std::thread::sleep(Duration::from_millis(700)); send(b" line\r"); }
+        "wake" | "wake_bad" => {
+            for b in b"half a" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(700));
+            for b in b" line" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(60)); send(b"\r");
+        }
         _ => { send(b"hello\r"); }
     }
     let mut waited = 0;
@@ -188,7 +196,7 @@ fn run_case(mode: &str) -> Result<String, String> {
     }
     drop(writer); drop(reader_thread);
     std::thread::sleep(Duration::from_millis(150));
-    if timed_out { let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
+    if timed_out { let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string(); println!("{mode} TIMEOUT transcript={:?}", transcript); let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
     let got = std::fs::read_to_string(&out).map_err(|e| format!("{mode}: no output: {e}"))?;
     let _ = std::fs::remove_file(&out);
     let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
