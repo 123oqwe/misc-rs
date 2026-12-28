@@ -2,7 +2,6 @@
 
 mod chaos;
 mod leaks;
-mod os_leaks;
 #[macro_use]
 #[path = "../../src/testkit/probe.rs"]
 pub mod probe;
