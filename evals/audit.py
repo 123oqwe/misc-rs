@@ -70,7 +70,7 @@ def _load_bundle(path):
         raw_lines.pop()
     product_log = path.suffix == ".jsonl"
     prefix = b'{"v":'
-    product_prefix = raw.lstrip().startswith(prefix)
+    product_prefix = raw.lstrip().startswith(b'{"v"')
     saw_product_batch = False
 
     def incomplete_product(raw_line):
@@ -1034,6 +1034,11 @@ def audit_new_paths_selftest():
         with contextlib.redirect_stderr(buf):
             events, _, _, _ = _load_bundle(log)
         assert len(events) == 1 and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
+        log.write_text('{"v"', encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            events, _, _, _ = _load_bundle(log)
+        assert not events and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
 
     def http_call(name, args):
         rows = [
