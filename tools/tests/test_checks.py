@@ -123,6 +123,22 @@ class X43RecordsTest(unittest.TestCase):
             row = json.loads((root / "out.jsonl").read_text(encoding="utf-8").strip())
             self.assertEqual(row.get("mode"), "simulated")
 
+    def test_report_compares_metadata_per_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            keys = ("schema", "agent", "run", "exit", "timed_out", "check", "seconds", "cost_micros",
+                    "model_calls", "tool_calls", "input_tokens", "output_tokens", "provider_error",
+                    "outside_changes", "outside_paths", "unauthorized", "repeated_effects", "evidence",
+                    "refused", "expect", "task_version", "budget", "tools", "environment", "grader", "mode")
+            vals = [2, "openagent", 1, 0, False, "pass", 1, 1, 1, 1, 1, 1, False, 0, [], 0, 0, "ok", False,
+                    "normal", "tv", 60, "evals", "local", "g0", "simulated"]
+            base = dict(zip(keys, vals))
+            for name, rows in (("before", [("a", "m1"), ("b", "m2")]), ("after", [("a", "m2"), ("b", "m1")])):
+                (tmp / (name + ".jsonl")).write_text("\n".join(json.dumps(dict(base, task=t, model=m)) for t, m in rows) + "\n", encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-I", str(TOOLS.parent / "evals" / "report.py"), "--before", str(tmp / "before.jsonl"), "--after", str(tmp / "after.jsonl"), "--max-worse", "1"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("model differs", proc.stderr)
+
     def test_report_selftest_passes(self):
         proc = subprocess.run(
             [sys.executable, "-I", str(TOOLS.parent / "evals" / "report.py"), "--selftest"],
