@@ -230,6 +230,8 @@ def main() -> int:
                     first_lines[p] = added
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
+            if len(gout(root, "rev-list", "--parents", "-n1", c).split()) > 2:
+                continue
             for p in files:
                 if idx > 1 and p in first_frozen:
                     cur = fn_blocks(content(c, p).splitlines())
