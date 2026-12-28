@@ -171,7 +171,11 @@ def main() -> int:
         labels = check_labels(root, head)[1]
         if not commits:
             bad.append("没有提交")
-        enforce_first = card.get("kind") not in ("docs", "gate") and bool(allowed or fixtures)
+        kind = card.get("kind")
+        gate_only = kind == "gate" and all(p.startswith("docs/gates/") or p.startswith("tests/data/")
+                                           for files in changes for p in files)
+        enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
+            (kind == "gate" and not gate_only)
         if commits:
             first = changes[0]
             if enforce_first:
@@ -181,8 +185,7 @@ def main() -> int:
                 for p in first:
                     if not first_ok(p, allowed, fixtures):
                         bad.append(f"第 1 个提交 {commits[0][:10]}: 只许动本卡 tests 里的文件，却改了 {p}")
-            kind = card.get("kind")
-            single_ok = kind in ("tests", "docs") or (kind == "outer" and
+            single_ok = kind in ("tests", "docs") or gate_only or (kind == "outer" and
                         all(test_like(p) or p in raw_tests or first_ok(p, allowed, fixtures)
                             for files in changes for p in files))
             if not single_ok and len(commits) < 2:
