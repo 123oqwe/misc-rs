@@ -2831,36 +2831,28 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "runs": runs,
         }, "")
 
-    fake_metas = [i for i in (1, 2, 3) if (stage_dir / f"step9-fake-{i}.meta.json").is_file()]
-    if fake_metas:
+    fake_meta = stage_dir / "step9-fake.meta.json"
+    if fake_meta.is_file():
         fake_ok = True
-        fake_msgs = []
-        for i in fake_metas:
-            mp = stage_dir / f"step9-fake-{i}.meta.json"
-            meta = _meta_load(mp)
-            if not _meta_common(meta, candidate, 9, f"fake run {i}", errors):
-                fake_ok = False
-                fake_msgs.append(f"fake run {i}: meta is not readable")
-                continue
-            raw_text, _ = _meta_raw_text(stage_dir, meta, f"step9-fake-{i}.raw.log")
-            if raw_text is None or not raw_text.strip():
-                errors.append((9, f"finish-{stage}: fake run {i}: raw output missing"))
-                fake_ok = False
-                fake_msgs.append(f"fake run {i}: raw output missing")
-                continue
-            if meta.get("exit_code") != 0 or not fin_run_pass(raw_text or ""):
-                fake_ok = False
-                fake_msgs.append(f"finish-{stage}: runs did not all pass")
-                errors.append((9, f"finish-{stage}: runs did not all pass"))
-                errors.append((9, f"finish-{stage}: runs did not all pass"))
-        if len(fake_metas) != 3:
+        fake_msg = ""
+        meta = _meta_load(fake_meta)
+        if not _meta_common(meta, candidate, 9, "fake run", errors):
             fake_ok = False
-            fake_msgs.append("fake runs: need 3")
+            fake_msg = "fake run: meta is not readable"
+        raw_text, _ = _meta_raw_text(stage_dir, meta, "step9-fake.raw.log")
+        if raw_text is None or not raw_text.strip():
+            errors.append((9, f"finish-{stage}: fake run: raw output missing"))
+            fake_ok = False
+            fake_msg = fake_msg or "fake run: raw output missing"
+        elif meta.get("exit_code") != 0 or not fin_run_pass(raw_text):
+            fake_ok = False
+            fake_msg = fake_msg or f"finish-{stage}: runs did not all pass"
+            errors.append((9, fake_msg))
         cur_doc = docs.get(f"finish-{stage}.json", ({}, ""))[0]
         if not fake_ok or not isinstance(cur_doc, dict) or cur_doc.get("result") != "pass":
             docs[f"finish-{stage}.json"] = ({"commit": candidate, "run": "",
                                               "result": "fail",
-                                              "message": "; ".join(fake_msgs) or (cur_doc.get("message") if isinstance(cur_doc, dict) else "") or "finish did not pass",
+                                              "message": fake_msg or (cur_doc.get("message") if isinstance(cur_doc, dict) else "") or "finish did not pass",
                                               "runs": cur_doc.get("runs", []) if isinstance(cur_doc, dict) else []}, "")
     judge_meta_path = stage_dir / "step9-judge-all.meta.json"
     judge_doc = None

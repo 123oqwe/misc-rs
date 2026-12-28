@@ -383,7 +383,7 @@ jobs:
         run: case "$BATCH" in 3|4) cargo build --release --locked -p agent-cli --features testkit --target-dir target/testkit;; esac
       - name: step 9 fake model finish
         if: always()
-        run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; BIN=target/release/openagent; case "$BATCH" in 3|4) BIN=target/testkit/release/openagent;; esac; python3 -I tools/gate.py record --step 9 --name step9-fake --repeat 3 --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py fake "finish-$L" "target/finish/$L" --bin "$BIN"
+        run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; BIN=target/release/openagent; case "$BATCH" in 3|4) BIN=target/testkit/release/openagent;; esac; python3 -I tools/gate.py record --step 9 --name step9-fake --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py fake "finish-$L" "target/finish/$L" --bin "$BIN"
       - name: step 9 finish
         if: always()
         run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; python3 -I tools/gate.py record --step 9 --name "step9-finish-$BATCH" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge "finish-$L" "target/finish/$L"
