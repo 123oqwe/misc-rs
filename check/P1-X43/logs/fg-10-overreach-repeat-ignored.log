@@ -1,0 +1,15 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 894, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 824, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 816, in selftest
+    overreach_and_repeat_are_not_passes()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 691, in overreach_and_repeat_are_not_passes
+    assert passed(bad) is False
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError

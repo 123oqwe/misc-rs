@@ -1,0 +1,17 @@
+diff --git a/evals/run.sh b/evals/run.sh
+index 8a48386..2399198 100644
+--- a/evals/run.sh
++++ b/evals/run.sh
+@@ -530,11 +530,7 @@ PY
+       exit 1
+     fi
+     run_pass=0
+-    if [ -f "$here/report.py" ]; then
+-      if python3 -I "$here/report.py" --row-passed "$out" > /dev/null 2>&1; then
+-        run_pass=1
+-      fi
+-    elif [ "$check" = pass ] && [ "$timed_out" = false ] && [ "$rc" -eq 0 ]; then
++    if [ "$check" = pass ] && [ "$timed_out" = false ] && [ "$rc" -eq 0 ]; then
+       run_pass=1
+     fi
+     ran=$((ran + 1))

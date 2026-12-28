@@ -1,0 +1,4 @@
+fake sentinel = FAKE_SENTINEL_X43_9f3a
+no-live: rc=0 stdout_has=False stderr_has=False result_has=False mode=simulated schema=2
+forged-EVAL_LIVE-without-key: rc=0 mode=simulated stdout_has=False
+EVAL_LIVE+key: rc=0 mode=live result_has=False output_has=False

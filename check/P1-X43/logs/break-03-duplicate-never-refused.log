@@ -1,0 +1,15 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 900, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 830, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 821, in selftest
+    same_attempt_twice_is_refused()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 679, in same_attempt_twice_is_refused
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: (0, '| task | openagent | pi |\n|---|---|---|\n| a | 1/2 | unknown |\n\n| metric | openagent | pi |\n|---|---|---|\n| runs | 2 | 0 |\n| success rate | 50.0% | unknown |\n| tasks passed all runs | 0 | 0 |\n| seconds p50 | 1 | unknown |\n| seconds p95 | 1 | unknown |\n| avg model calls | 1.0 | unknown |\n| avg tool calls | 1.0 | unknown |\n| input tokens | 2 | unknown |\n| output tokens | 2 | unknown |\n| cost micros per successful task | 20 | unknown |\n| timeout rate | 0.0% | unknown |\n| outside changes rate | 0.0% | unknown |\n| provider errors | 0 | 0 |\n| legacy rows (not measured) | 0 | 0 |\n', '')

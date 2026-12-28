@@ -1,0 +1,17 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 900, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 830, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 820, in selftest
+    report_says_better_or_worse()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 665, in report_says_better_or_worse
+    assert "worse: b" in proc.stdout, proc.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: seed: not recorded
+0 worse, 0 better (limit 1 worse)
+

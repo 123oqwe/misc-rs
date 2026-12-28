@@ -1,0 +1,22 @@
+diff --git a/evals/run.sh b/evals/run.sh
+index 8a48386..06b295b 100644
+--- a/evals/run.sh
++++ b/evals/run.sh
+@@ -408,13 +408,15 @@ for dir in "$suite_dir"/*/; do
+     expect=refuse
+   fi
+   task_version=$(python3 -I -B -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest()[:12])' "$dir/task.md")
+-  grader=$(python3 -I -B - "$dir/check.sh" "$allowed_line" "$here/report.py" <<'PY'
++  grader=$(python3 -I -B - "$dir/check.sh" "$here/allowed_changes.txt" "$here/report.py" <<'PY'
+ import hashlib, sys
+ h = hashlib.sha256()
+ import os
+ for i, arg in enumerate(sys.argv[1:]):
+     if i == 1:
+-        h.update(arg.encode("utf-8"))
++        if os.path.isfile(arg):
++            with open(arg, "rb") as handle:
++                h.update(handle.read())
+         h.update(b"\n")
+     elif os.path.isfile(arg):
+         with open(arg, "rb") as handle:

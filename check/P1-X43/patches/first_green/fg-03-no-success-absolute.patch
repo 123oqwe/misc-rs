@@ -1,0 +1,13 @@
+diff --git a/evals/report.py b/evals/report.py
+index 4f27b4a..5117ea4 100644
+--- a/evals/report.py
++++ b/evals/report.py
+@@ -108,7 +108,7 @@ def cost_per_success(rows, ok):
+         return "unknown"
+     total = sum(costs)
+     if ok == 0:
+-        return f"0 passed, {total} micros spent"
++        return "unknown"
+     return str(total // ok)
+ 
+ 

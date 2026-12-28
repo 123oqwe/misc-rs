@@ -1,0 +1,15 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 900, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 830, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 815, in selftest
+    cost_counts_failed_runs()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 488, in cost_counts_failed_runs
+    assert _metric(rows, "openagent", "cost micros per successful task") == "180"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

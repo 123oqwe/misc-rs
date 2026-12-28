@@ -1,0 +1,17 @@
+diff --git a/evals/report.py b/evals/report.py
+index 4f27b4a..680779c 100644
+--- a/evals/report.py
++++ b/evals/report.py
+@@ -124,7 +124,11 @@ def summary_for(rows, agent):
+         if task_rows and all(passed(row) for row in task_rows):
+             all_passed += 1
+     seconds = [row["seconds"] for row in mine if isinstance(row.get("seconds"), int)]
+-    cost_per = cost_per_success(mine, ok)
++    costs = [row.get("cost_micros") for row in ok_rows]
++    if ok == 0 or any(not isinstance(cost, int) for cost in costs):
++        cost_per = "unknown"
++    else:
++        cost_per = str(sum(costs) // ok)
+     timeouts = sum(1 for row in mine if row.get("timed_out") is True)
+     outside_rows = [
+         row for row in mine if isinstance(row.get("outside_changes"), int)

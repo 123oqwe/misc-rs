@@ -1,0 +1,3 @@
+extra_file_is_not_a_pass FAILED as expected: '多改了一处文件不算过'
+clean_run_is_a_pass FAILED as expected: ''
+allowed_change_is_a_pass FAILED as expected: ''

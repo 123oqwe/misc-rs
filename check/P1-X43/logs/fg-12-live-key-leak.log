@@ -1,0 +1,16 @@
+$ python3 -I tools/tests/test_checks.py X43RecordsTest.test_live_eval_never_in_pr_pool
+rc=1
+F
+======================================================================
+FAIL: test_live_eval_never_in_pr_pool (__main__.X43RecordsTest.test_live_eval_never_in_pr_pool)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/tools/tests/test_checks.py", line 112, in test_live_eval_never_in_pr_pool
+    self.assertTrue(all(value == "" for value in seen), seen)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : ['SentinelSecret123']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.528s
+
+FAILED (failures=1)

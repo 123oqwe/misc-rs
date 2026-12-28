@@ -1,0 +1,15 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 902, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 832, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 821, in selftest
+    different_grader_versions_refused()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 570, in different_grader_versions_refused
+    assert proc.returncode == 2, (field, proc.stdout, proc.stderr)
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('grader', '0 worse, 0 better (limit 1 worse)\n', '')

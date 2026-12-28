@@ -1,0 +1,16 @@
+$ python3 -I tools/tests/test_checks.py X43RecordsTest.test_old_baseline_is_labelled
+rc=1
+F
+======================================================================
+FAIL: test_old_baseline_is_labelled (__main__.X43RecordsTest.test_old_baseline_is_labelled)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/tools/tests/test_checks.py", line 47, in test_old_baseline_is_labelled
+    self.assertTrue(labelled(original))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+
+FAILED (failures=1)

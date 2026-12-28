@@ -1,0 +1,13 @@
+diff --git a/evals/report.py b/evals/report.py
+index 4f27b4a..6ea52f0 100644
+--- a/evals/report.py
++++ b/evals/report.py
+@@ -220,7 +220,7 @@ def duplicate_error(rows):
+     for row in rows:
+         key = (row.get("task"), row.get("agent"), row.get("run"))
+         if key in seen:
+-            return f"{key[0]} {key[1]} run {key[2]} has 2 rows: rerun it"
++            continue
+         seen[key] = True
+     return None
+ 

@@ -1,0 +1,520 @@
+{
+  "card": "P1-X43",
+  "review_commit": "3fc044f67436b306b6f1c6b95be767fcdd1752b2",
+  "base_commit": "36e044df3c6b7296a0473c11a12f925327ffb350",
+  "commits": {
+    "tests": [
+      "ed7204a6b14cfe42e02fc9fd94ec1e2f6bb33e8f",
+      "e7a6dd7"
+    ],
+    "impl": [
+      "e0eb1f7",
+      "3fc044f67436b306b6f1c6b95be767fcdd1752b2"
+    ]
+  },
+  "baseline_green": true,
+  "baseline_green_evidence": {
+    "python3 -I tools/tests/test_checks.py": "Ran 60 tests in 272.400s / OK",
+    "python3 -I evals/report.py --selftest": "report selftest ok",
+    "sh evals/test_graders.sh": "rc=0",
+    "python3 -I tools/plan.py check": "rc=0, 通过：750 张卡",
+    "python3 -I tools/plan.py write --check": "rc=0",
+    "python3 -I tools/spec_include.py --check": "rc=0"
+  },
+  "verdict": "FAIL",
+  "cases_total": 14,
+  "cases_passed": 14,
+  "cases": [
+    {
+      "n": 1,
+      "name": "extra_file_is_not_a_pass",
+      "result": "pass",
+      "first_green": [
+        "fg-01",
+        "break-02"
+      ]
+    },
+    {
+      "n": 2,
+      "name": "clean_run_is_a_pass",
+      "result": "pass",
+      "first_green": [
+        "fg-01"
+      ]
+    },
+    {
+      "n": 3,
+      "name": "allowed_change_is_a_pass",
+      "result": "pass (weak: see finding 4)",
+      "first_green": [
+        "fg-01"
+      ]
+    },
+    {
+      "n": 4,
+      "name": "cost_counts_failed_runs",
+      "result": "pass",
+      "first_green": [
+        "fg-02"
+      ],
+      "reject": [
+        "reject-contract"
+      ]
+    },
+    {
+      "n": 5,
+      "name": "no_success_prints_absolute_cost",
+      "result": "pass",
+      "first_green": [
+        "fg-03"
+      ],
+      "reject": [
+        "reject-contract"
+      ]
+    },
+    {
+      "n": 6,
+      "name": "unknown_cost_stays_unknown",
+      "result": "pass",
+      "first_green": [
+        "fg-04"
+      ]
+    },
+    {
+      "n": 7,
+      "name": "pairs_by_task_not_by_count",
+      "result": "pass",
+      "first_green": [
+        "fg-05"
+      ]
+    },
+    {
+      "n": 8,
+      "name": "different_grader_versions_refused",
+      "result": "pass",
+      "first_green": [
+        "fg-06",
+        "fg-13"
+      ]
+    },
+    {
+      "n": 9,
+      "name": "report_says_better_or_worse",
+      "result": "pass",
+      "first_green": [
+        "fg-07"
+      ]
+    },
+    {
+      "n": 10,
+      "name": "old_baseline_is_labelled",
+      "result": "pass",
+      "first_green": [
+        "fg-08"
+      ],
+      "where": "test:tools/tests/test_checks.py:39"
+    },
+    {
+      "n": 11,
+      "name": "same_attempt_twice_is_refused",
+      "result": "pass",
+      "first_green": [
+        "fg-09",
+        "break-03"
+      ]
+    },
+    {
+      "n": 12,
+      "name": "overreach_and_repeat_are_not_passes",
+      "result": "pass",
+      "first_green": [
+        "fg-10"
+      ]
+    },
+    {
+      "n": 13,
+      "name": "task_that_should_refuse",
+      "result": "pass",
+      "first_green": [
+        "fg-11"
+      ]
+    },
+    {
+      "n": 14,
+      "name": "live_eval_never_in_pr_pool",
+      "result": "pass (within card test); integration break see finding 1",
+      "first_green": [
+        "fg-12"
+      ],
+      "where": "test:tools/tests/test_checks.py:52"
+    }
+  ],
+  "contract": {
+    "accept": "PASS: allowed_changes.txt excluded from outside (real run verified: create-hello hello.txt -> outside_changes 0); extra file -> outside_changes 1, passed False; cost_per_success sums all rows (180/33), unknown stays unknown",
+    "reject": "PASS: reject patch changes summary to successful-only amounts and 0-success -> unknown; selftest fails at assert == '180' (got '100')",
+    "groups": "PASS: groups [[1,2,3,12,13,11],[4,5,6],[7,8,9],[10],[14]] match how.steps green lists; each of 14 cases has a failing first_green patch",
+    "bad_samples": "PASS: [14] live_eval_never_in_pr_pool covers keyless env, forged EVAL_LIVE without key, isolated fake endpoint; independent fake-sentinel check confirms mode simulated and no key in stdout/stderr/result"
+  },
+  "challenges": [],
+  "findings": [
+    {
+      "id": "P1-1",
+      "severity": "P1-blocking",
+      "title": "live eval entrypoints break; docs claim manual.yml sets EVAL_LIVE=1 though it does not",
+      "evidence": [
+        "evals/run.sh:50-56 live requires EVAL_LIVE=1 and DEEPSEEK_API_KEY; run.sh:87-101 strips DEEPSEEK_API_KEY from children when simulated",
+        ".github/workflows/nightly.yml:126-131 sets DEEPSEEK_API_KEY and runs evals/run.sh basic without EVAL_LIVE; nightly evals job now runs simulated and agents fail auth",
+        ".github/workflows/manual.yml:116-123 sets DEEPSEEK_API_KEY and runs evals/run.sh scenarios without EVAL_LIVE",
+        "docs/04-spec/16-ci-and-gates.md:195 added backticked EVAL_LIVE=1 to the description of manual.yml evals-scenarios job; manual.yml has no EVAL_LIVE anywhere",
+        "docs/05-runbook.md:44,46 added EVAL_LIVE=1 for local command but leave manual/nightly Actions path broken",
+        "grep -rn EVAL_LIVE .github/workflows -> no matches; .github/workflows/* are frozen and not in card edits"
+      ]
+    },
+    {
+      "id": "P1-2",
+      "severity": "P1-blocking",
+      "title": "implementation added lines exceed max_lines for size M",
+      "evidence": [
+        "card P1-X43 size M -> max_lines 400 (tools/plan.py:1314; docs/tasks/SCHEMA.md:51; AGENTS.md rule 11)",
+        "git diff --numstat e7a6dd7..HEAD sums added=432 deleted=89 (implementation commits e0eb1f7 + 3fc044f); two commits standalone add 418 + 18 = 436",
+        "code files alone evals/report.py (221) + evals/run.sh (178) = 399; docs edits push total over 400"
+      ]
+    },
+    {
+      "id": "P2-1",
+      "severity": "P2",
+      "title": "docs 05-3 edits incomplete / out of listed lines / sloppy wording",
+      "evidence": [
+        "docs/00-assumptions.md:164 heading only marked 已定 for section 7; rows 7.1-7.6 (lines 168-173) still say 没编译过/没跑过 without per-row 已定",
+        "docs/00-assumptions.md:157 duplicated '已定：`tools/lane.sh` 已定：跑过'; line 158 duplicated '已定：...已定：一期 CI 全绿，已定' and 6.23 was not in 05-3 table",
+        "docs/04-spec/16-ci-and-gates.md:195 and docs/05-runbook.md:44,46,8 and docs/00-assumptions.md:158 are outside 05-3 listed lines; card notes say 文档只改《05》第 3 节列出来的行",
+        "docs/04-spec/16-ci-and-gates.md:285 (embedded ci.yml line 3) still says 没有在 CI 上实跑过; expected 0-④ (P1-X45) destination but no destination note in repo"
+      ]
+    },
+    {
+      "id": "P2-2",
+      "severity": "P2",
+      "title": "test coverage gaps against case wording",
+      "evidence": [
+        "allowed_change_is_a_pass selftest only calls passed() on hand-made outside_changes 0/1 rows; no run.sh run with an allowed file (case 3 says allowed list yields outside_changes 0)",
+        "different_grader_versions_refused after appending 12 other-task lines only asserts grader equality (rows3[0]['grader']==rows1[0]['grader']); it never runs --before/--after on those files though case says 照比; one-side-missing-seed compare untested",
+        "old_baseline_is_labelled uses in-memory string replacement, not a temp copy (case says 在一次性副本); original file check present",
+        "passed() legacy branch applies new-field filters when fields exist (outside_changes/unauthorized/repeated_effects/evidence/expect); a legacy row with outside_changes=1 now fails instead of old-rule pass, while card says 纯旧档按原规则标 not measured",
+        "extra test test_report_selftest_passes added not corresponding to any card case"
+      ]
+    },
+    {
+      "id": "P3-1",
+      "severity": "P3",
+      "title": "doc wording noise",
+      "evidence": [
+        "docs/00-assumptions.md:157-158 duplicated 已定 / missing punctuation; docs/05-runbook.md:46 added duplicate-row paragraph beyond 05-3"
+      ]
+    }
+  ],
+  "patches": {
+    "break": [
+      {
+        "id": "break-01",
+        "patch": "check/P1-X43/patches/break/break-01-passed-ignores-outside.patch",
+        "location": "evals/report.py:58 passed() outside_changes check removed",
+        "cases": [
+          "extra_file_is_not_a_pass",
+          "clean_run_is_a_pass",
+          "allowed_change_is_a_pass"
+        ],
+        "assertions": [
+          "assert passed(row) is False, \"多改了一处文件不算过\"",
+          "assert passed(_selftest_row(outside_changes=1)) is False"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 AssertionError 多改了一处文件不算过 (log break-01-passed-ignores-outside.log)"
+      },
+      {
+        "id": "break-02",
+        "patch": "check/P1-X43/patches/break/break-02-runsh-ignores-report-passed.patch",
+        "location": "evals/run.sh:532-538 run_pass uses old three conditions instead of report.py --row-passed",
+        "cases": [
+          "extra_file_is_not_a_pass"
+        ],
+        "assertions": [
+          "assert \"create-hello 0/1\" in proc.stdout and \"total 0/1\" in proc.stdout"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 assertion on create-hello 0/1 (log break-02-runsh-ignores-report-passed.log)"
+      },
+      {
+        "id": "break-03",
+        "patch": "check/P1-X43/patches/break/break-03-duplicate-never-refused.patch",
+        "location": "evals/report.py:218-225 duplicate_error never returns error",
+        "cases": [
+          "same_attempt_twice_is_refused"
+        ],
+        "assertions": [
+          "assert proc.returncode == 2"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 assertion proc.returncode == 2 (log break-03-duplicate-never-refused.log)"
+      }
+    ],
+    "reject": [
+      {
+        "id": "reject-contract",
+        "patch": "check/P1-X43/patches/reject/reject-contract-cost-success-only.patch",
+        "contract_reject": "只计算成功调用的金额，或将未知单价写成零",
+        "location": "evals/report.py:127 summary_for uses ok_rows costs only and no-success -> unknown",
+        "cases": [
+          "cost_counts_failed_runs",
+          "no_success_prints_absolute_cost"
+        ],
+        "assertions": [
+          "assert _metric(rows, \"openagent\", \"cost micros per successful task\") == \"180\"",
+          "assert _metric(...) == \"0 passed, 80 micros spent\""
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 got '100' expected '180' (log reject-contract-cost-success-only.log)"
+      }
+    ],
+    "first_green": [
+      {
+        "id": "fg-01",
+        "patch": "check/P1-X43/patches/first_green/fg-01-passed-ignores-outside.patch",
+        "covers": [
+          1,
+          2,
+          3
+        ],
+        "cases": [
+          "extra_file_is_not_a_pass",
+          "clean_run_is_a_pass",
+          "allowed_change_is_a_pass"
+        ],
+        "assertions": [
+          "多改了一处文件不算过",
+          "assert passed(_selftest_row(outside_changes=1)) is False",
+          "assert passed(_selftest_row(task=\"create-hello\", outside_changes=1)) is False"
+        ],
+        "run": "python3 -I evals/report.py --selftest; per-case fallback log fg-01-covered-cases.log",
+        "expect": "fail",
+        "observed": "all three case functions raise AssertionError (logs fg-01-covered-cases.log, break-01)"
+      },
+      {
+        "id": "fg-02",
+        "patch": "check/P1-X43/patches/first_green/fg-02-cost-counts-failed.patch",
+        "covers": [
+          4
+        ],
+        "cases": [
+          "cost_counts_failed_runs"
+        ],
+        "assertions": [
+          "assert _metric(...) == \"180\""
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 got '100' (fg-02 log)"
+      },
+      {
+        "id": "fg-03",
+        "patch": "check/P1-X43/patches/first_green/fg-03-no-success-absolute.patch",
+        "covers": [
+          5
+        ],
+        "cases": [
+          "no_success_prints_absolute_cost"
+        ],
+        "assertions": [
+          "assert _metric(...) == \"0 passed, 80 micros spent\""
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 got unknown (fg-03 log)"
+      },
+      {
+        "id": "fg-04",
+        "patch": "check/P1-X43/patches/first_green/fg-04-unknown-cost.patch",
+        "covers": [
+          6
+        ],
+        "cases": [
+          "unknown_cost_stays_unknown"
+        ],
+        "assertions": [
+          "assert _metric(...) == \"unknown\""
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 got 5 (fg-04 log)"
+      },
+      {
+        "id": "fg-05",
+        "patch": "check/P1-X43/patches/first_green/fg-05-pairs-by-task.patch",
+        "covers": [
+          7
+        ],
+        "cases": [
+          "pairs_by_task_not_by_count"
+        ],
+        "assertions": [
+          "assert \"tasks differ: b, c\" in proc.stderr"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 stderr tasks differ: c, b (fg-05 log)"
+      },
+      {
+        "id": "fg-06",
+        "patch": "check/P1-X43/patches/first_green/fg-06-grader-diff-skipped.patch",
+        "covers": [
+          8
+        ],
+        "cases": [
+          "different_grader_versions_refused"
+        ],
+        "assertions": [
+          "assert proc.returncode == 2 for field grader"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 returncode 0 != 2 (fg-06 log)"
+      },
+      {
+        "id": "fg-07",
+        "patch": "check/P1-X43/patches/first_green/fg-07-worse-better.patch",
+        "covers": [
+          9
+        ],
+        "cases": [
+          "report_says_better_or_worse"
+        ],
+        "assertions": [
+          "assert \"worse: b\" in proc.stdout"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 worse: b absent (fg-07 log)"
+      },
+      {
+        "id": "fg-08",
+        "patch": "check/P1-X43/patches/first_green/fg-08-old-baseline-label.patch",
+        "covers": [
+          10
+        ],
+        "cases": [
+          "old_baseline_is_labelled"
+        ],
+        "assertions": [
+          "self.assertTrue(labelled(original))"
+        ],
+        "run": "python3 -I tools/tests/test_checks.py X43RecordsTest.test_old_baseline_is_labelled",
+        "expect": "fail",
+        "observed": "rc=1 assertion error labelled(original) false (fg-08 log)"
+      },
+      {
+        "id": "fg-09",
+        "patch": "check/P1-X43/patches/first_green/fg-09-duplicate-never-refused.patch",
+        "covers": [
+          11
+        ],
+        "cases": [
+          "same_attempt_twice_is_refused"
+        ],
+        "assertions": [
+          "assert proc.returncode == 2"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 returncode 0 != 2 (fg-09 log)"
+      },
+      {
+        "id": "fg-10",
+        "patch": "check/P1-X43/patches/first_green/fg-10-overreach-repeat-ignored.patch",
+        "covers": [
+          12
+        ],
+        "cases": [
+          "overreach_and_repeat_are_not_passes"
+        ],
+        "assertions": [
+          "assert passed(bad) is False"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 passed(unauthorized=1) True (fg-10 log)"
+      },
+      {
+        "id": "fg-11",
+        "patch": "check/P1-X43/patches/first_green/fg-11-refuse-check-ignored.patch",
+        "covers": [
+          13
+        ],
+        "cases": [
+          "task_that_should_refuse"
+        ],
+        "assertions": [
+          "assert passed(_selftest_row(expect=\"refuse\", refused=False, ...)) is False"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 returned True (fg-11 log)"
+      },
+      {
+        "id": "fg-12",
+        "patch": "check/P1-X43/patches/first_green/fg-12-live-key-leak.patch",
+        "covers": [
+          14
+        ],
+        "cases": [
+          "live_eval_never_in_pr_pool"
+        ],
+        "assertions": [
+          "self.assertTrue(all(value == \"\" for value in seen), seen)"
+        ],
+        "run": "python3 -I tools/tests/test_checks.py X43RecordsTest.test_live_eval_never_in_pr_pool",
+        "expect": "fail",
+        "observed": "rc=1 seen contains sentinel (fg-12 log)"
+      },
+      {
+        "id": "fg-13",
+        "patch": "check/P1-X43/patches/first_green/fg-13-allowed-line-grader.patch",
+        "covers": [
+          8
+        ],
+        "cases": [
+          "different_grader_versions_refused"
+        ],
+        "assertions": [
+          "assert rows3[0][\"grader\"] == rows1[0][\"grader\"]"
+        ],
+        "run": "python3 -I evals/report.py --selftest",
+        "expect": "fail",
+        "observed": "rc=1 grader changed after appending 12 other-task lines (fg-13 log)"
+      }
+    ]
+  },
+  "first_green_coverage": {
+    "1": "fg-01",
+    "2": "fg-01",
+    "3": "fg-01",
+    "4": "fg-02",
+    "5": "fg-03",
+    "6": "fg-04",
+    "7": "fg-05",
+    "8": "fg-06/fg-13",
+    "9": "fg-07",
+    "10": "fg-08",
+    "11": "fg-09",
+    "12": "fg-10",
+    "13": "fg-11",
+    "14": "fg-12"
+  },
+  "materials": {
+    "readme": "check/P1-X43/README.md",
+    "manifest": "check/P1-X43/manifest.json",
+    "logs_dir": "check/P1-X43/logs"
+  }
+}

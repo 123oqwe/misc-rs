@@ -1,0 +1,14 @@
+diff --git a/evals/report.py b/evals/report.py
+index 4f27b4a..aed905a 100644
+--- a/evals/report.py
++++ b/evals/report.py
+@@ -104,8 +104,7 @@ def cost_per_success(rows, ok):
+     if not rows:
+         return "unknown"
+     costs = [row.get("cost_micros") for row in rows]
+-    if any(not isinstance(cost, int) for cost in costs):
+-        return "unknown"
++    costs = [cost if isinstance(cost, int) else 0 for cost in costs]
+     total = sum(costs)
+     if ok == 0:
+         return f"0 passed, {total} micros spent"

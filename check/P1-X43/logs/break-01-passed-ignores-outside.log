@@ -1,0 +1,15 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 898, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 828, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 810, in selftest
+    extra_file_is_not_a_pass()
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 435, in extra_file_is_not_a_pass
+    assert passed(row) is False, "多改了一处文件不算过"
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: 多改了一处文件不算过

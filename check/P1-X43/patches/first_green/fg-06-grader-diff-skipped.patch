@@ -1,0 +1,13 @@
+diff --git a/evals/report.py b/evals/report.py
+index 4f27b4a..7df788e 100644
+--- a/evals/report.py
++++ b/evals/report.py
+@@ -257,6 +257,8 @@ def diff_reports(before_rows, after_rows, max_worse):
+         after_by_key.setdefault((row.get("agent"), row.get("task")), []).append(row)
+     seed_not_recorded = False
+     for field in META_FIELDS + ("mode",):
++        if field == "grader":
++            continue
+         if field == "seed":
+             before_missing = all(row.get("seed") is None for row in before_rows)
+             after_missing = all(row.get("seed") is None for row in after_rows)

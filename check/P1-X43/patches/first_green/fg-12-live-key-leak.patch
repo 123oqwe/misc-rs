@@ -1,0 +1,20 @@
+diff --git a/evals/run.sh b/evals/run.sh
+index 8a48386..f7eb691 100644
+--- a/evals/run.sh
++++ b/evals/run.sh
+@@ -87,13 +87,13 @@ run_limited() {
+     if [ "$live" = true ]; then
+       timeout "$limit" env -u GH_TOKEN -u GITHUB_TOKEN "$@"
+     else
+-      timeout "$limit" env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN "$@"
++      timeout "$limit" env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN "$@"
+     fi
+   else
+     if [ "$live" = true ]; then
+       env -u GH_TOKEN -u GITHUB_TOKEN "$@"
+     else
+-      env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN "$@"
++      env -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN "$@"
+     fi
+   fi
+ }

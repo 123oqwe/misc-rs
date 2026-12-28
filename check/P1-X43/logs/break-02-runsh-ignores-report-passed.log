@@ -1,0 +1,17 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 900, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 830, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 812, in selftest
+    extra_file_is_not_a_pass()
+    ~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 453, in extra_file_is_not_a_pass
+    assert "create-hello 0/1" in proc.stdout and "total 0/1" in proc.stdout, proc.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: create-hello 1/1
+total 1/1
+

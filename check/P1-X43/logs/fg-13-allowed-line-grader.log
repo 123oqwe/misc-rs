@@ -1,0 +1,15 @@
+$ python3 -I evals/report.py --selftest
+rc=1
+Traceback (most recent call last):
+  File "/private/tmp/x43-verify/evals/report.py", line 900, in <module>
+    sys.exit(main(sys.argv[1:]))
+             ~~~~^^^^^^^^^^^^^^
+  File "/private/tmp/x43-verify/evals/report.py", line 830, in main
+    return selftest()
+  File "/private/tmp/x43-verify/evals/report.py", line 819, in selftest
+    different_grader_versions_refused()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/private/tmp/x43-verify/evals/report.py", line 609, in different_grader_versions_refused
+    assert rows3[0]["grader"] == rows1[0]["grader"], (rows1, rows3)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ([{'schema': 2, 'task_version': '1ce075a5c981', 'grader': '1e5a5c606a1a', 'model': 'deepseek-flash', 'budget': 60, 'tools': 'profile:evals', 'environment': 'Darwin', 'mode': 'simulated', 'expect': 'normal', 'task': 'create-hello', 'agent': 'openagent', 'run': 1, 'exit': 0, 'timed_out': False, 'check': 'pass', 'seconds': 0, 'cost_micros': 0, 'model_calls': 0, 'tool_calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'provider_error': False, 'outside_changes': 0, 'outside_paths': [], 'unauthorized': 0, 'repeated_effects': 0, 'evidence': 'ok', 'refused': False}], [{'schema': 2, 'task_version': '1ce075a5c981', 'grader': 'daedd35ec176', 'model': 'deepseek-flash', 'budget': 60, 'tools': 'profile:evals', 'environment': 'Darwin', 'mode': 'simulated', 'expect': 'normal', 'task': 'create-hello', 'agent': 'openagent', 'run': 1, 'exit': 0, 'timed_out': False, 'check': 'pass', 'seconds': 0, 'cost_micros': 0, 'model_calls': 0, 'tool_calls': 0, 'input_tokens': 0, 'output_tokens': 0, 'provider_error': False, 'outside_changes': 0, 'outside_paths': [], 'unauthorized': 0, 'repeated_effects': 0, 'evidence': 'ok', 'refused': False}])

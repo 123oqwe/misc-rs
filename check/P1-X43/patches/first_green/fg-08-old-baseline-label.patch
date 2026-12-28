@@ -1,0 +1,13 @@
+diff --git a/docs/proposals/p15/07-phase1-evidence.md b/docs/proposals/p15/07-phase1-evidence.md
+index f1e9768..adc8833 100644
+--- a/docs/proposals/p15/07-phase1-evidence.md
++++ b/docs/proposals/p15/07-phase1-evidence.md
+@@ -143,7 +143,7 @@ R1-1 用的是真模型，CI 里那条默认不跑（`.github/workflows/nightly.
+ 
+ | 哪次 | 成绩 | 评分标准 | 能说明什么 |
+ |---|---|---|---|
+-| v0.1.0，`d0aac52`，2026-12-19，[夜间作业 50562958419](https://github.com/123oqwe/openagent/actions/runs/50562958419) | openagent 60/60，pi 60/60（20 题各 3 次） | 旧评分器，#195、#215 改之前 | 只说明两边都过了当时的评分器。那时写错的答案也可能判过，不能当能力证明 |
++| v0.1.0，`d0aac52`，2026-12-19，[夜间作业 50562958419](https://github.com/123oqwe/openagent/actions/runs/50562958419) | openagent 60/60，pi 60/60（20 题各 3 次） | 旧，#195、#215 改之前 | 只说明两边都过了当时的评分器。那时写错的答案也可能判过，不能当能力证明 |
+ | v0.1.1，`cc42177`，2026-12-22，[手动作业 51043808744](https://github.com/123oqwe/openagent/actions/runs/51043808744) | 12 道场景题：openagent 12/12，pi 11/11（`multi-turn-constraint` 那题 pi 没有可比的结果） | 改好以后的评分器（#195、#215、#232） | 每题只跑 1 次，说明这条路跑得通，看不出两边谁强。openagent 平均每题 5.0 次模型调用、0.0014 美元 |
+ | `908cd14`，2026-12-22，[手动作业 51168224772](https://github.com/123oqwe/openagent/actions/runs/51168224772)（前两次 51105141374、51108193497 停在缺密钥，没有跑） | 12 道场景题：openagent **11/12**，pi 11/11（`multi-turn-constraint` 那题 pi 没有可比的结果）。没过的是 `missing-input`：结果写进了 `input/`，该写的地方没有 | 同上 | 每题 1 次。openagent 平均每题 5.1 次模型调用、0.0014 美元 |
+ | 同一份代码，2026-12-22，[手动作业 51171377008](https://github.com/123oqwe/openagent/actions/runs/51171377008) | 只跑 openagent：`merge-config` 10/10，平均 6.9 次调用，10 次以上的 2 遍；`missing-input` 9/10 | 同上 | #342 的问题还在：定的线是平均不超过 6 次、10 次以上最多 1 遍。归 1.5 的 BASE-13 |

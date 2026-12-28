@@ -1,0 +1,13 @@
+diff --git a/evals/report.py b/evals/report.py
+index 4f27b4a..1a76481 100644
+--- a/evals/report.py
++++ b/evals/report.py
+@@ -227,7 +227,7 @@ def duplicate_error(rows):
+ 
+ def majority_passed(rows):
+     ok = sum(1 for row in rows if passed(row))
+-    return ok * 2 > len(rows)
++    return ok > 0
+ 
+ 
+ def diff_reports(before_rows, after_rows, max_worse):
