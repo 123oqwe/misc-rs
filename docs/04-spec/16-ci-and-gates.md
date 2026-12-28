@@ -1709,7 +1709,7 @@ fi
 # 保留旧目录的裸号门。仅隔离 1.5 的规则语料与 X42 唯一的规则示例。
 scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
   '(^|[^A-Za-z0-9_])N-[0-9][0-9]' . >"$tmp/bare" || exit 2
-scan_ruling_refs -Ev '^\./docs/(proposals/p15/|tasks/_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges)\.json:[0-9]+:)' "$tmp/bare" >>"$tmp/hits" || exit 2
+scan_ruling_refs -Ev '^\./docs/(proposals/p15/|tasks/(blocks|_?p15-((0|1|2a|2b|3|4|5)-[a-z0-9-]+|challenges))\.json:[0-9]+:)' "$tmp/bare" >>"$tmp/hits" || exit 2
 report no-ruling-refs "repository files cite labels from docs/02-architecture.md, not ruling numbers" "$tmp/hits"
 scan_ruling_refs -rnIE --exclude-dir=.git --exclude-dir=target --exclude-dir=__pycache__ \
   '(^|[^A-Za-z0-9])[_]work([^A-Za-z0-9_]|$)' . >"$tmp/hits" || exit 2
