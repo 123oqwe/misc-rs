@@ -1384,24 +1384,78 @@ def _issue_info(root, stage, candidate):
     return info
 
 
-def _sections_ok(text):
+def _task_cards(root):
+    tasks_dir = pathlib.Path(root) / "docs" / "tasks"
+    if not tasks_dir.is_dir():
+        return None
+    cards = {}
+    for card_file in sorted(tasks_dir.glob("*.json")):
+        try:
+            doc = json.loads(card_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        for card in doc.get("tasks", []):
+            if isinstance(card, dict) and card.get("id"):
+                cards[str(card["id"])] = card
+    return cards or None
+
+
+def _stage_review_cards(cards, stage):
+    mapped = {"A": "5", "B": "5"}.get(str(stage), str(stage))
+    skeleton = {cid for cid, card in cards.items()
+                if str(cid).startswith("P15-G") and str(card.get("stage") or "") == mapped}
+    critical = set()
+    for cid, card in cards.items():
+        if str(card.get("stage") or "") != mapped:
+            continue
+        parts = str(cid).split("-")
+        letter = parts[1][0] if len(parts) > 1 and parts[1] else ""
+        crashes = any(isinstance(case, dict) and case.get("kind") == "crash"
+                      for case in (card.get("cases") or []))
+        if letter in ("F", "L", "P") or (letter == "R" and crashes):
+            critical.add(str(cid))
+    return skeleton | critical
+
+
+def _section_value(body, key, others):
+    for line in body.splitlines():
+        m = re.search(r"\b" + key + r"\s*:\s*(.*)$", line)
+        if not m:
+            continue
+        value = m.group(1)
+        for other in others:
+            value = re.split(r"\s+" + other + r"\s*:", value, maxsplit=1)[0]
+        return value.strip()
+    return ""
+
+
+def _field_valid(value):
+    if not value or len(value) <= 1:
+        return False
+    return value.strip().lower() not in ("x", "?", "-", "none", "null", "todo", "tbd", "n/a")
+
+
+def _sections_ok(text, root=None, stage=None, candidate=None):
     lines = text.splitlines()
     headings = []
     for i, line in enumerate(lines):
         m = re.match(r"^(#{1,6})\s*(.*)$", line)
         if m:
-            headings.append((i, len(m.group(1)), m.group(2)))
+            headings.append((i, len(m.group(1)), m.group(2).strip()))
     wanted = [
-        ("总体通读", r"总体通读", False),
-        ("状态机", r"状态机", True),
-        ("管得太死的", r"管得太死", False),
-        ("证据与未运行项", r"证据与未运行项", False),
+        ("总体通读", r"^总体通读$", False),
+        ("状态机", r"^状态机、事务、权限通读$", True),
+        ("管得太死的", r"^校验[“\"']管得太死的[”\"']$", False),
+        ("证据与未运行项", r"^证据与未运行项$", False),
     ]
     checks = {name: False for name, _, _ in wanted}
     card_sets = {}
+    cards_by_name = {}
     for name, pattern, need_cards in wanted:
         for idx, (line_no, level, title) in enumerate(headings):
-            if not re.search(pattern, title):
+            if not re.match(pattern, title):
                 continue
             end = len(lines)
             for next_no, next_level, _ in headings[idx + 1:]:
@@ -1412,12 +1466,13 @@ def _sections_ok(text):
             if name == "证据与未运行项" and body.strip().lower() == "none":
                 checks[name] = True
                 break
-            if not re.search(r"(?m)\bSession\s*:\s*\S+", body):
-                continue
-            if not re.search(r"(?m)\bModel\s*:\s*\S+", body):
+            session = _section_value(body, "Session", ("Model", "Cards"))
+            model = _section_value(body, "Model", ("Session", "Cards"))
+            if not _field_valid(session) or not _field_valid(model):
                 continue
             cm = re.search(r"(?m)\bCards\s*:\s*(.+)$", body)
             cards = set(re.findall(r"\bP1\d*-[A-Z]\d+\b", cm.group(1))) if cm else set()
+            cards_by_name[name] = cards
             if need_cards:
                 if not cards:
                     continue
@@ -1426,6 +1481,23 @@ def _sections_ok(text):
                 card_sets.setdefault(name, set()).update(cards)
             checks[name] = True
             break
+    if candidate:
+        m = re.search(r"(?m)^\s*Commit\s*:\s*([0-9a-fA-F]{7,40})\s*$", text)
+        commit = m.group(1).strip() if m else ""
+        if not commit or not (candidate.startswith(commit) or commit == candidate):
+            checks["总体通读"] = False
+    if root is not None and stage is not None:
+        cards = _task_cards(root)
+        if cards is None:
+            checks["状态机"] = False
+        else:
+            known = set(cards)
+            for name, listed in cards_by_name.items():
+                if not listed.issubset(known):
+                    checks[name] = False
+            expected = _stage_review_cards(cards, stage)
+            if expected and not expected.issubset(card_sets.get("状态机", set())):
+                checks["状态机"] = False
     if checks.get("状态机") and "状态机" in card_sets:
         other = set()
         for name, cards in card_sets.items():
@@ -1453,10 +1525,36 @@ def _jobs_due(stage, root=None):
         n = J_DUE_COUNTS.get(stage, 0)
         for i in range(1, n + 1):
             due.append(("J%02d" % i, "job"))
-    if _due(stage, "2B"):
-        for i in range(1, 9):
-            due.append(("CA%02d" % i, "job"))
+    for cid, (first, _owners) in sorted(_ca_manifest(root).items()):
+        if _due(stage, str(first or "")):
+            due.append((cid, "job"))
     return due
+
+
+def _ca_manifest(root=None):
+    mod = _bootstrap_module(root) if root is not None else None
+    jobs = getattr(mod, "JOBS", None) if mod is not None else None
+    out = {}
+    if isinstance(jobs, dict):
+        idx = 0
+        for stage in STAGES_ORDER:
+            if stage not in jobs:
+                continue
+            for group in jobs.get(stage) or ():
+                idx += 1
+                jid = f"J{idx:02d}"
+                for token in str(group).split():
+                    if not re.fullmatch(r"CA\d{2}", token):
+                        continue
+                    first, owners = out.get(token, (stage, []))
+                    if 0 <= _stage_index(stage) < _stage_index(first):
+                        first = stage
+                    if jid not in owners:
+                        owners.append(jid)
+                    out[token] = (first, owners)
+    if not out:
+        out = {f"CA{i:02d}": ("2B", []) for i in range(1, 9)}
+    return out
 
 
 def _progressive_due(stage, root=None):
@@ -1897,13 +1995,15 @@ def _meta_raw_text(stage_dir, meta, default_name):
 def _parse_test_log(text):
     status = {}
     for line in text.splitlines():
+        line = re.sub(r"\x1b\[[0-9;]*m", "", line)
         m = re.match(r"^\s*(PASS|FAIL|LEAK|TIMEOUT|SKIP)\s+\[[^\]]*\]\s+(.+?)\s*$", line)
         if m:
             state = ("pass" if m.group(1) in ("PASS", "LEAK") else
                      ("skipped" if m.group(1) == "SKIP" else "fail"))
-            name = m.group(2).strip().split()[-1]
-            short = name.rsplit("::", 1)[-1]
-            for key in (name, short):
+            rest = re.sub(r"\s+\([^)]*\)\s*$", "", m.group(2).strip())
+            name = rest.split()[-1]
+            keys = [name, name.rsplit("::", 1)[-1], name.rsplit("/", 1)[-1]]
+            for key in keys:
                 if status.get(key) != "fail":
                     status[key] = state
             continue
@@ -1975,9 +2075,11 @@ def _scene_due_cases(root, stage):
                 oses = card_case.get("os") or card.get("os") or ["linux", "macos", "windows"]
                 if sysname in oses:
                     cases.append((sid, fn))
-                    if ("真模型" in str(card_case.get("given") or "")
-                            or "真模型" in str(card_case.get("then") or "")
-                            or "real_model" in fn or "with_a_real_model" in fn):
+                    where = str(card_case.get("where") or "").strip()
+                    scene_where = str(item.get("where") or "").strip()
+                    given = str(card_case.get("given") or "")
+                    if (where.startswith("batch:") or scene_where.startswith("batch:")
+                            or given.startswith("〔真模型")):
                         real_model[sysname].add((sid, fn))
                 else:
                     other_os = True
@@ -1994,14 +2096,21 @@ def _progressive_raw_states(text):
     for line in text.splitlines():
         m = re.match(r"^\s*PG\s+(\S+)\s+(\S+)\s+(\S+)\s*$", line)
         if m:
-            state = "pass" if m.group(3).lower() in ("pass", "passed", "ok", "success") else "fail"
+            state = "pass" if m.group(3).lower() in (
+                "pass", "passed", "ok", "success", "green", "done") else "fail"
             out[(m.group(1), m.group(2))] = state
-            continue
-        m = re.match(r"^\s*(PASS|FAIL|LEAK|TIMEOUT|SKIP)\s+\[[^\]]*\]\s+(\S+?)(?:::|__|/|\\[)([A-Za-z0-9_-]+)\]?\s*$", line)
+    return out
+
+
+def _ca_marker_states(text):
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"^\s*(?:CA\s+)?(CA\d{2})\s+(\S+)\s*$", line)
         if m:
-            state = ("pass" if m.group(1) in ("PASS", "LEAK") else
-                     ("skipped" if m.group(1) == "SKIP" else "fail"))
-            out[(m.group(2), m.group(3))] = state
+            state = "pass" if m.group(2).lower() in (
+                "pass", "passed", "ok", "success", "green", "done") else "fail"
+            if out.get(m.group(1)) != "fail":
+                out[m.group(1)] = state
     return out
 
 
@@ -2023,6 +2132,7 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     not_due = []
     test_status = {"linux": {}, "macos": {}, "windows": {}}
     prog_status = {"linux": {}, "macos": {}, "windows": {}}
+    ca_marker = {"linux": {}, "macos": {}, "windows": {}}
     if not stage_dir.is_dir():
         return docs, errors, not_due, test_status
 
@@ -2058,6 +2168,7 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
         statuses = _parse_test_log(raw_text)
         test_status[sysname] = statuses
         prog_status[sysname] = _progressive_raw_states(raw_text)
+        ca_marker[sysname] = _ca_marker_states(raw_text)
         if not statuses:
             errors.append((1, f"{sysname}: cannot read raw test output"))
             docs[f"{sysname}.json"] = ({"commit": candidate, "run": meta.get("run"),
@@ -2787,17 +2898,34 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 return "pass"
             return "not run"
 
+        ca_meta = _ca_manifest(root)
         for jid, _kind in _jobs_due(stage, root):
             if jid.startswith("CA"):
                 pat = re.compile(r"(?:^|_)ca" + re.escape(jid[2:].lower()) + r"(?:_|$)")
-                matched = []
-                for sysname in ("linux", "macos", "windows"):
-                    for k, v in test_status.get(sysname, {}).items():
-                        if pat.search(k.lower()):
-                            matched.append(str(v))
-                if any(s == "fail" for s in matched):
+                markers = [str(ca_marker.get(sysname, {}).get(jid))
+                           for sysname in ("linux", "macos", "windows")
+                           if ca_marker.get(sysname, {}).get(jid)]
+                matched = list(markers)
+                if not matched:
+                    for sysname in ("linux", "macos", "windows"):
+                        for k, v in test_status.get(sysname, {}).items():
+                            if pat.search(k.lower()):
+                                matched.append(str(v))
+                owners = ca_meta.get(jid, (None, []))[1]
+                owner_states = []
+                for owner in owners:
+                    parts = by_id.get(owner) or []
+                    if parts:
+                        owner_states.append(combined_state(
+                            [(str(r.get("selector")), r.get("systems") or []) for r in parts]))
+                    else:
+                        owner_states.append("not run")
+                if (any(s == "fail" for s in matched)
+                        or any(s == "fail" for s in owner_states)):
                     status = "fail"
                 elif matched and all(s == "pass" for s in matched):
+                    status = "pass"
+                elif owner_states and all(s == "pass" for s in owner_states):
                     status = "pass"
                 else:
                     status = "not run"
@@ -2893,18 +3021,11 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 if isinstance(row, dict):
                     jobs_rows.append(row)
         due_prog = _progressive_due(stage, root)
-        counts_by_sel = {}
-        for selector, _path, sysname, _group in due_prog:
-            key = (selector, sysname)
-            counts_by_sel[key] = counts_by_sel.get(key, 0) + 1
         for selector, path, sysname, group in due_prog:
             states = prog_status.get(sysname, {})
-            if (selector, group) in states:
-                status = states[(selector, group)]
-            elif counts_by_sel.get((selector, sysname), 0) == 1:
-                status = test_state(selector, sysname)
-            else:
+            if (selector, group) not in states:
                 continue
+            status = states[(selector, group)]
             jobs_rows.append({"kind": "progressive", "selector": selector, "file": path,
                               "system": sysname, "group": group, "status": status,
                               "commit": candidate, "package": package, "criteria": criteria, "step": "9"})
@@ -3107,9 +3228,13 @@ def _stage_result_errors(root, stage):
         not_due_lines.append(item)
     for sysname in ("linux", "macos", "windows"):
         path = stage_dir / f"{sysname}.json"
-        if path.name in raw_docs and not path.is_file():
+        if path.name in raw_docs:
             doc, text = raw_docs[path.name]
             loaded[path.name] = (doc, text)
+            if path.is_file():
+                sdoc, _ = _load_result(path)
+                if isinstance(sdoc, dict) and _is_pass(sdoc.get("result")) and not _is_pass(doc.get("result")):
+                    add(1, f"{sysname}: summary JSON says pass but raw output failed")
         else:
             doc, text = loaded.get(path.name, _load_result(path))
         if (not path.is_file() and path.name not in raw_docs) or not str(text).strip() or doc is None:
@@ -3160,10 +3285,14 @@ def _stage_result_errors(root, stage):
 
     def check_common(step, filename, label):
         path = stage_dir / filename
-        if filename in raw_docs and not path.is_file():
+        if filename in raw_docs:
             doc, text = raw_docs[filename]
             if not text:
                 text = json.dumps(doc, ensure_ascii=False)
+            if path.is_file():
+                sdoc, _ = _load_result(path)
+                if isinstance(sdoc, dict) and _is_pass(sdoc.get("result")) and not _is_pass(doc.get("result")):
+                    add(step, f"{label}: summary JSON says pass but raw output failed")
         else:
             doc, text = _load_result(path)
         loaded[filename] = (doc, text)
@@ -3371,14 +3500,18 @@ def _stage_result_errors(root, stage):
             add(9, e)
     jobs_doc = None
     jobs_path = stage_dir / "jobs.json"
-    if jobs_path.is_file():
+    jobs_summary = None
+    raw_jobs = "jobs.json" in raw_docs
+    if raw_jobs:
+        jobs_doc, _ = raw_docs["jobs.json"]
+        loaded["jobs.json"] = (jobs_doc, "")
+        if jobs_path.is_file():
+            jobs_summary, _ = _load_result(jobs_path)
+    elif jobs_path.is_file():
         jobs_doc, _ = _load_result(jobs_path)
         loaded["jobs.json"] = (jobs_doc, "")
         if jobs_doc is None:
             add(9, "jobs: no result")
-    elif "jobs.json" in raw_docs and not jobs_path.is_file():
-        jobs_doc, _ = raw_docs["jobs.json"]
-        loaded["jobs.json"] = (jobs_doc, "")
     elif isinstance(judge_doc, dict) and isinstance(judge_doc.get("jobs"), list):
         jobs_doc = {"commit": candidate, "package": judge_doc.get("package") or "pkg",
                     "criteria": judge_doc.get("criteria") or "criteria",
@@ -3387,6 +3520,12 @@ def _stage_result_errors(root, stage):
         jerrs, due_lines, pending_lines, pkg, crit = _validate_jobs(jobs_doc, stage, candidate, root)
         for e in jerrs:
             add(9, e)
+        if raw_jobs and isinstance(jobs_summary, dict) and jerrs:
+            srows = jobs_summary.get("jobs") if isinstance(jobs_summary.get("jobs"), list) else []
+            spass = (_is_pass(jobs_summary.get("result")) if "result" in jobs_summary
+                     else bool(srows) and all(isinstance(x, dict) and _is_pass(x.get("status")) for x in srows))
+            if spass:
+                add(9, "jobs: summary JSON says pass but raw output failed")
         if isinstance(judge_doc, dict):
             jpkg = str(judge_doc.get("package") or "")
             jcrit = str(judge_doc.get("criteria") or "")
@@ -3609,7 +3748,7 @@ def _stage_result_errors(root, stage):
                         review_errors.append("acceptance says fix-first")
                     else:
                         for r in current:
-                            checks = _sections_ok(r["text"])
+                            checks = _sections_ok(r["text"], root=root, stage=stage, candidate=candidate)
                             for name, ok in checks.items():
                                 if not ok:
                                     add(8, f"{name}: no result")
@@ -4101,10 +4240,9 @@ def release_errors(root, tag, commit, repo=None):
                                     errors.append(f"acceptance says {non[0] or 'missing'}")
                             else:
                                 for r in filtered:
-                                    checks = _sections_ok(r["text"])
+                                    checks = _sections_ok(r["text"], root=root, stage=stage, candidate=cand)
                                     if not all(checks.values()):
-                                        errors.append("no acceptance for this commit")
-                                        break
+                                        errors.extend(["no acceptance for this commit"])
                                     for e in report_step_errors(r["text"], str(r.get("path", "review"))):
                                         errors.append(e)
     _real_clock_ok(root, commit, cand, version, patch, major, minor, errors)
