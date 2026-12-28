@@ -1,54 +1,499 @@
 #!/usr/bin/env python3
-"""CI 用：检查一张任务卡的分支只改了本卡该改的文件。
-
-用法:
-    python3 -I tools/check_paths.py --task P1-K05 --base origin/main [--head HEAD]
-    python3 -I tools/check_paths.py --no-card --base origin/main [--head HEAD]
---task 省略时从当前分支名 task/<id> 里取。
---no-card 用于没有卡号的 PR：改动里任何一个文件在 `crates/` 下就逐个打印并以 1 退出
-（issue #320；以后没卡号的分支不能改 `crates/`）。不按分支名前缀做白名单，只看改了什么文件。
-比较的是 git diff --name-only --no-renames base...head
-（改名算“删旧的 + 加新的”，两边都要合规）。
-规则（docs/tasks/SCHEMA.md 第 4 节）:
-    trunk: true 的卡 —— 主干卡，不查归属；
-    骨架卡（G）—— 不查归属（creates 说的是文件在哪个 PR 里得到最终内容，不限制 PR 改哪些文件）；
-    集成卡（X）—— 改动的文件都要在它的 tests 里；
-    其余的卡 —— 改动的文件都要在它的 owns ∪ tests 里。
-仓库根目录：--root 或环境变量 REPO_ROOT，默认是本脚本的上一级目录。
-退出码：0 通过，1 有越界文件，2 用法错或 git 出错。
-"""
+"""CI 用：检查一张任务卡的分支只改了本卡该改的文件。"""
 import argparse
+import collections
+import datetime
+import difflib
+import fnmatch
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
-
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
-BRANCH_RE = re.compile(r"task/(P[0-3]-[KRSCXG][0-9]{2}[a-z]?)")
-
-
+ID_PAT = r"(?:P[0-3]-[KRSCXG][0-9]{2}[a-z]?|P15-[ABCDEFGKLMNPRSTVWX][0-9]{2}[a-z]?)"
+BRANCH_RE = re.compile(r"task/(" + ID_PAT + r")")
+OLD_ID_RE = re.compile(r"^P[0-3]-")
+TEST_RE = re.compile(r"^(?!.*/tests/data/)(?:crates/[^/]+/tests/|tests/[^/]+/tests/|packs/[^/]+/tests/|(?:.*/)?test_[^/]+\.(?:py|sh)$)")
+OLD_TEST_RE = re.compile(r"^crates/[^/]+/tests/.+")
+DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
+ROOT_DATA_RE = re.compile(r"^tests/data/.+")
+MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
+FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+LET_LIT_RE = re.compile(r"^\s*let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:-?[0-9]+|true|false|\"[^\"]*\"|'[^']*')\s*;\s*$")
+SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
-                          capture_output=True, text=True, check=True).stdout
-
-
+                          capture_output=True, text=True)
+def gout(root, *args):
+    p = git(root, *args)
+    if p.returncode:
+        raise RuntimeError(p.stderr.strip() or p.stdout.strip())
+    return p.stdout
+def gbytes(root, *args):
+    p = subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, capture_output=True)
+    if p.returncode:
+        raise RuntimeError(p.stderr.decode("utf-8", "replace").strip())
+    return p.stdout
 def find_card(root, tid):
     for f in sorted((root / "docs" / "tasks").glob("*.json")):
         if f.name == "frozen.json" or f.name.startswith("_"):
             continue
-        for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for t in data.get("tasks", []) if isinstance(data, dict) else []:
             if t.get("id") == tid:
                 return t
     return None
-
-
+def cards_at(root, rev):
+    out = {}
+    for name in gout(root, "ls-tree", "-r", "--name-only", rev, "--", "docs/tasks").splitlines():
+        base = name.rsplit("/", 1)[-1]
+        if not name.endswith(".json") or base == "frozen.json" or base.startswith("_"):
+            continue
+        try:
+            data = json.loads(gout(root, "show", f"{rev}:{name}"))
+        except (RuntimeError, ValueError):
+            continue
+        for t in data.get("tasks", []) if isinstance(data, dict) else []:
+            if isinstance(t, dict) and isinstance(t.get("id"), str): out[t["id"]] = t
+    return out
+def _clean(line):
+    line = re.sub(r'(?<![A-Za-z0-9_])r(#*)".*?"\1', '""', line)
+    line = re.sub(r'"(?:\\.|[^"\\])*"', '""', line)
+    line = re.sub(r"'(?:\\.|[^'\\])'", "''", line)
+    return line.split("//", 1)[0]
+def _fn_blocks(lines):
+    blocks, n = {}, 0
+    while n < len(lines):
+        m = FN_RE.match(lines[n])
+        if not m:
+            n += 1
+            continue
+        j, depth, saw = n, 0, False
+        while j < len(lines):
+            c = _clean(lines[j])
+            depth += c.count("{") - c.count("}")
+            saw = saw or "{" in c
+            if saw and depth <= 0:
+                break
+            j += 1
+        end = min(j, len(lines) - 1)
+        tested = any(re.match(r"\s*#\[(?:tokio::)?test\b", lines[k]) for k in range(max(0, n - 4), n))
+        blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
+        n = end + 1
+    return blocks
+def _no_block_comments(text):
+    out, i, n, block = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if block:
+            if c == "*" and nxt == "/":
+                block = False
+                out.append("  ")
+                i += 2
+            else:
+                out.append("\n" if c == "\n" else " ")
+                i += 1
+            continue
+        if c == "/" and nxt == "/":
+            j = text.find("\n", i)
+            if j < 0:
+                j = n
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "/" and nxt == "*":
+            block = True
+            out.append("  ")
+            i += 2
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == '"':
+                    j += 1
+                    break
+                if text[j] == "\n":
+                    break
+                j += 1
+            out.append(text[i:j])
+            i = j
+            continue
+        if c == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] == "'":
+            out.append(text[i:i + 3])
+            i += 3
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+def _attr_spans(lines):
+    spans, i = {}, 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if s.startswith("#[") or s.startswith("#!["):
+            start, j, buf = i, i, [s]
+            bal = _clean(s).count("[") - _clean(s).count("]")
+            while bal > 0 and j + 1 < len(lines):
+                j += 1
+                buf.append(lines[j].strip())
+                c = _clean(lines[j])
+                bal += c.count("[") - c.count("]")
+            text = " ".join(buf)
+            for k in range(start, j + 1):
+                spans[k] = (start, text, j)
+            i = j + 1
+        else:
+            i += 1
+    return spans
+def _assert_stmts(lines):
+    out, i = [], 0
+    while i < len(lines):
+        s = lines[i].strip()
+        if "assert" in s and not s.startswith("//") and not FN_RE.match(lines[i]):
+            start, buf = i, [s]
+            c = _clean(lines[i])
+            bal = sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            while bal > 0 and i + 1 < len(lines):
+                i += 1
+                buf.append(lines[i].strip())
+                c = _clean(lines[i])
+                bal += sum(c.count(x) for x in "({[") - sum(c.count(x) for x in ")}]")
+            out.append((start, re.sub(r"\s+", " ", " ".join(buf))))
+        i += 1
+    return out
+def pure_addition(before, after):
+    return _subseq(before.splitlines(), after.splitlines()) is None
+def _subseq(old, new):
+    pos = 0
+    for i, line in enumerate(old):
+        target = line.strip()
+        while pos < len(new) and new[pos].strip() != target:
+            pos += 1
+        if pos == len(new):
+            return i
+        pos += 1
+    return None
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
+    issues = []
+    os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
+    bl, al = before.splitlines(), after.splitlines()
+    if before and not after:
+        names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
+        return issues if names and names <= set(allow_funcs) else ["old test file removed"]
+    if not before:
+        if pythonish:
+            old_set = set()
+        spans = _attr_spans(al)
+        if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
+                                    for _, t, _ in spans.values()):
+            return ["added #[ignore]"]
+        if not os_file and (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
+                            for _, t, _ in spans.values()) or
+                         any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
+            return ["test condition added: #![cfg"]
+        if pythonish:
+            for n, l in enumerate(al):
+                s = l.strip()
+                if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
+                elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
+        return issues
+    if pythonish:
+        old_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)}
+        new_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in al if re.match(r"^\s*def test_\w+", l)}
+        for name in old_defs - new_defs:
+            issues.append(f"test function {name} removed")
+        miss = _subseq(bl, al)
+        if miss is not None:
+            issues.append(f"line {miss + 1}: test line changed or removed: {bl[miss].strip()}")
+        sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
+        added = set()
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag in ("insert", "replace"):
+                added.update(range(j1, j2))
+        cur_def = None
+        for n, l in enumerate(al):
+            m = re.match(r"^\s*def (\w+)", l)
+            if m:
+                cur_def = m.group(1)
+            s = l.strip()
+            if n not in added:
+                continue
+            if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
+                issues.append(f"line {n + 1}: skip added: {s}")
+            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
+                                          s in ('"""', "'''")):
+                issues.append(f"line {n + 1}: disabled line added: {s}")
+            elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                issues.append(f"line {n + 1}: disabled line added: {s}")
+        return issues
+    bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
+    bl, al = bclean, aclean
+    ob, nb = _fn_blocks(bl), _fn_blocks(al)
+    ranges_old, ranges_new, strict_blocks = [], [], []
+    tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}
+    for name, segs in nb.items():
+        for start, lines, tested in segs:
+            ranges_new.append((start, start + len(lines), name))
+    for name, segs in ob.items():
+        for start, lines, tested in segs:
+            ranges_old.append((start, start + len(lines), name))
+        if name in allow_funcs:
+            continue
+        if name not in nb:
+            if name in tested_names:
+                issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
+            continue
+        for i, (start, lines, tested) in enumerate(segs):
+            if i >= len(nb[name]):
+                if tested:
+                    issues.append(f"line {start + 1}: test function {name} removed")
+                break
+            nstart, nlines, ntested = nb[name][i]
+            if tested and not ntested:
+                issues.append(f"line {start + 1}: test attribute removed from {name}")
+            if strict_new:
+                strict_blocks.append((start, lines, name))
+    if strict_new:
+        miss = _subseq(bl, al)
+        if miss is not None:
+            issues.append(f"line {miss + 1}: submitted test line changed or removed: {bl[miss].strip()}")
+    for start, lines, name in strict_blocks:
+        if not any([l.strip() for l in al[k:k + len(lines)]] == [l.strip() for l in lines]
+                   for k in range(len(al) - len(lines) + 1)):
+            issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
+    if not skeleton:
+        for name, segs in ob.items():
+            if name in allow_funcs or name not in nb:
+                continue
+            new_lines = {l.strip() for l in nb[name][0][1]}
+            for start, lines, _ in segs:
+                for off, line in enumerate(lines):
+                    if LET_LIT_RE.match(line) and line.strip() not in new_lines:
+                        issues.append(f"line {start + off + 1}: let literal changed or removed: {line.strip()}")
+    old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
+                    for _, _, tested in segs if tested)
+    new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
+    if new_attrs < old_attrs:
+        issues.append("test attribute removed")
+    new_stmts = collections.Counter((next((name for a, b, name in ranges_new if a <= st < b), None), s)
+                                    for st, s in _assert_stmts(_no_block_comments(after).splitlines()))
+    need = collections.Counter()
+    for start, s in _assert_stmts(_no_block_comments(before).splitlines()):
+        fn = next((name for a, b, name in ranges_old if a <= start < b), None)
+        if fn in allow_funcs:
+            continue
+        need[(fn, s)] += 1
+        if new_stmts[(fn, s)] < need[(fn, s)]:
+            issues.append(f"line {start + 1}: assertion changed or removed: {s}")
+    bm = collections.Counter(l.strip() for l in bl if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
+    am = collections.Counter(l.strip() for l in al if re.match(r"^(?:pub\s+)?mod\s+", l.strip()))
+    for s, cnt in bm.items():
+        if am[s] < cnt:
+            issues.append(f"mod line removed: {s}")
+    sm = difflib.SequenceMatcher(None, [l.strip() for l in bl], [l.strip() for l in al])
+    added = set()
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag in ("insert", "replace"):
+            added.update(range(j1, j2))
+    old_fn_names = set(ob)
+    spans = _attr_spans(al)
+    seen_attr = set()
+    for n in sorted(added):
+        s = al[n].strip()
+        if not s:
+            continue
+        fn_here = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+        if fn_here in allow_funcs:
+            continue
+        if n in spans:
+            start, text, end = spans[n]
+            if start in seen_attr:
+                continue
+            seen_attr.add(start)
+            k = end + 1
+            while k < len(al) and (not al[k].strip() or k in spans):
+                k = spans[k][2] + 1 if k in spans else k + 1
+            item = al[k].strip() if k < len(al) else ""
+            fm = FN_RE.match(al[k]) if k < len(al) else None
+            nxt = fm.group(1) if fm else None
+            if nxt in allow_funcs:
+                continue
+            is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
+            wraps_old = is_mod and any(FN_RE.match(l) and FN_RE.match(l).group(1) in tested_names
+                                       for l in al[k + 1:k + 300])
+            already = False
+            if nxt in old_fn_names:
+                for ln in range(len(bl)):
+                    mm = FN_RE.match(bl[ln])
+                    if mm and mm.group(1) == nxt:
+                        pre = _attr_spans(bl)
+                        q = ln - 1
+                        olds = []
+                        while q >= 0 and (not bl[q].strip() or q in pre):
+                            if q in pre:
+                                olds.append(pre[q][1])
+                                q = pre[q][0] - 1
+                            else:
+                                q -= 1
+                        already = text in olds
+                        break
+            if "ignore" in text and ("cfg_attr" in text or text.startswith(("#[ignore", "#![ignore"))) and not allow_ignore:
+                issues.append(f"line {start + 1}: added #[ignore]")
+            elif not already and (s.startswith("#![") or nxt in old_fn_names or
+                                  (is_mod and (item in {l.strip() for l in bl} or wraps_old)) or
+                                  ("ignore" in text and "cfg_attr" in text)):
+                issues.append(f"line {start + 1}: test condition added: {text}")
+            continue
+        if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
+            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+            if fn in tested_names or not re.match(r"^if\b", s):
+                issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if re.match(r"^return\b", s):
+            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+            if fn in tested_names:
+                issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if _no_block_comments(s) != s:
+            issues.append(f"line {n + 1}: comment block added: {s}")
+    return issues
+def replaces_for(card, path):
+    return {r["test"].split("::", 1)[1].split("::")[-1]
+            for r in card.get("replaces") or []
+            if isinstance(r, dict) and isinstance(r.get("test"), str) and r["test"].startswith(path + "::")}
+def _match_any(p, pats):
+    for pat in pats:
+        if not isinstance(pat, str):
+            continue
+        if p == pat or p.startswith(pat.rstrip("/") + "/"):
+            return True
+        if any(ch in pat for ch in "*?[") and fnmatch.fnmatchcase(p, pat):
+            return True
+    return False
+def card_allows(tid, card, p, base_files):
+    if not tid.startswith("P15-"):
+        tests = set(card.get("tests") or [])
+        owns = set() if tid.split("-", 1)[1][0] == "X" else set(card.get("owns") or [])
+        return p in tests or p in owns
+    if tid.startswith("P15-G"):
+        if _match_any(p, list(card.get("creates") or []) + list(card.get("edits") or [])):
+            return True
+        return (p.endswith(".rs") and p in base_files) or p.startswith("docs/proposals/p15/") \
+            or p == "docs/06-topology.md"
+    pats = list(card.get("owns") or []) + list(card.get("edits") or []) + \
+        list(card.get("tests") or []) + list(card.get("fixtures") or [])
+    return _match_any(p, pats) or (card.get("kind") == "gate" and p == "docs/06-topology.md")
+def _iso(s):
+    try:
+        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        return 0.0
+def _gh(repo, pr, suffix):
+    try:
+        p = subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr}/{suffix}", "--paginate"],
+                           capture_output=True, text=True)
+    except OSError:
+        p = None
+    if p is not None and p.returncode == 0:
+        try:
+            return json.loads(p.stdout)
+        except ValueError:
+            pass
+    try:
+        import urllib.request
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "openagent-check"}
+        tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if tok:
+            headers["Authorization"] = "Bearer " + tok
+        out, page = [], 1
+        while page <= 10:
+            url = f"https://api.github.com/repos/{repo}/issues/{pr}/{suffix}?per_page=100&page={page}"
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+                chunk = json.loads(r.read().decode("utf-8"))
+            if not isinstance(chunk, list) or not chunk:
+                break
+            out.extend(chunk)
+            if len(chunk) < 100:
+                break
+            page += 1
+        return out
+    except Exception:
+        return None
+def check_labels(root, head):
+    errors, valid, seen = [], set(), set()
+    pr, evpath = os.environ.get("OA_PR"), os.environ.get("GITHUB_EVENT_PATH")
+    if evpath and os.path.isfile(evpath):
+        try:
+            pr = pr or str(json.load(open(evpath, encoding="utf-8"))["pull_request"]["number"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    if not pr:
+        return errors, valid, seen
+    repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
+    owner = repo.split("/", 1)[0]
+    head_sha = gout(root, "rev-parse", head).strip()
+    commit_ts = int(gout(root, "log", "-1", "--format=%ct", head).strip())
+    timeline, comments = _gh(repo, pr, "timeline"), _gh(repo, pr, "comments")
+    if not isinstance(timeline, list):
+        errors.append("标签读不到，例外不算：cannot read PR labels (gh api failed)")
+        return errors, valid, seen
+    if not isinstance(comments, list):
+        comments = []
+    active = {}
+    for ev in timeline:
+        label = (ev.get("label") or {}).get("name") if isinstance(ev, dict) and isinstance(ev.get("label"), dict) else None
+        if label and ev.get("event") == "labeled":
+            active[label] = ev
+        elif label and ev.get("event") == "unlabeled":
+            active.pop(label, None)
+    for name in SPECIAL_LABELS:
+        ev = active.get(name)
+        if ev is None:
+            continue
+        seen.add(name)
+        actor = (ev.get("actor") or {}).get("login") if isinstance(ev.get("actor"), dict) else None
+        fresh = _iso(ev.get("created_at")) >= commit_ts
+        actor_ok = actor == owner and ev.get("performed_via_github_app") is None
+        comment_ok = any(isinstance(c, dict) and ((c.get("user") or {}).get("login") == owner)
+                         and (c.get("body") or "").strip() == f"ok {name} {head_sha}" for c in comments)
+        if not fresh:
+            errors.append(f"{name} was set before {head_sha[:7]}")
+        elif not actor_ok:
+            errors.append(f"{name} was not set by the dispatcher")
+        elif not comment_ok:
+            errors.append(f"{name} has no ok comment for {head_sha[:7]}")
+        else:
+            valid.add(name)
+    return errors, valid, seen
+def spec_matches(root, rel, base, head):
+    sip = pathlib.Path(__file__).resolve().with_name("spec_include.py")
+    if not sip.is_file():
+        return False
+    try:
+        spec = importlib.util.spec_from_file_location("si_paths", str(sip))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        m.REPO, m.SPEC, m.TASKS = root, root / "docs" / "04-spec", root / "docs" / "tasks"
+        errs, kept = [], []
+        owned = m.card_owned(errs)
+        return not errs and m.expand(gout(root, "show", f"{base}:{rel}"), pathlib.PurePosixPath(rel).name,
+                                     owned, errs, kept) == gout(root, "show", f"{head}:{rel}")
+    except Exception:
+        return False
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查分支只改了本卡的文件")
     group = ap.add_mutually_exclusive_group()
     group.add_argument("--task")
-    group.add_argument("--no-card", action="store_true", help="没有卡号的 PR：不许改 crates/ 下的文件")
+    group.add_argument("--no-card", action="store_true")
     ap.add_argument("--base", required=True)
     ap.add_argument("--head", default="HEAD")
     ap.add_argument("--root", default=os.environ.get("REPO_ROOT") or str(DEFAULT_ROOT))
@@ -56,15 +501,66 @@ def main() -> int:
     root = pathlib.Path(a.root).resolve()
     try:
         if a.no_card:
-            changed = [p for p in git(root, "diff", "--name-only", "--no-renames", f"{a.base}...{a.head}").splitlines() if p]
+            mb = gout(root, "merge-base", a.base, a.head).strip()
+            changed = [p for p in gout(root, "diff", "--name-only", "--no-renames",
+                                       f"{mb}...{a.head}").splitlines() if p]
             bad = sorted(p for p in changed if p.startswith("crates/"))
+            base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
+            head_files = set(gout(root, "ls-tree", "-r", "--name-only", a.head).splitlines())
+            errors = []
+            lstate = {"done": False, "valid": set()}
+            def nlabel():
+                if not lstate["done"]:
+                    e, v, s = check_labels(root, a.head)
+                    errors.extend(e)
+                    lstate.update(done=True, valid=v)
+                return lstate["valid"]
+            for p in changed:
+                in_base = p in base_files
+                before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
+                after_b = gbytes(root, "show", f"{a.head}:{p}") if p in head_files else b""
+                changed_nc = before_b != after_b
+                if DATA_RE.match(p):
+                    if in_base and changed_nc and "golden-ok" not in nlabel():
+                        errors.append(f"samples on main never change: {p}")
+                    elif not in_base:
+                        errors.append(f"new samples go to tests/data/: {p}")
+                elif ROOT_DATA_RE.match(p) and in_base and changed_nc and "golden-ok" not in nlabel():
+                    errors.append(f"samples on main never change: {p}")
+                if MIG_RE.match(p) and in_base and changed_nc:
+                    errors.append(f"migrations on main never change: {p}")
+                if TEST_RE.match(p) and in_base:
+                    issues = growth_issues(before_b.decode("utf-8", "replace"),
+                                           after_b.decode("utf-8", "replace"), (), False,
+                                           p.endswith((".py", ".sh")), path=p)
+                    if issues and "test-change-ok" not in nlabel():
+                        for issue in issues:
+                            errors.append(f"{p}: {issue}")
+                if in_base and before_b != after_b and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
+                    bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
+                    oldset = {l.strip() for l in bt.splitlines()}
+                    for line in at.splitlines():
+                        s = line.strip()
+                        if not s or s in oldset:
+                            continue
+                        if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
+                                re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
+                            errors.append(f"{p}: disabling tests is not allowed: {s}")
+                if pathlib.PurePosixPath(p).name == "RESULT.json":
+                    errors.append(f"RESULT.json is not allowed in main: {p}")
+            for sub in gout(root, "rev-list", "--reverse", f"{mb}..{a.head}").splitlines():
+                msg = gout(root, "log", "-1", "--format=%s", sub).strip()
+                if msg.startswith("base:"):
+                    errors.append(f"base: commit is not allowed in main: {sub[:10]} {msg}")
             for p in bad:
                 print(f"没有卡号的 PR 不许改 {p}")
             print("没有卡号的 PR 不许改 crates/，请开 task/<卡号> 分支")
-            return 1 if bad else 0
+            for e in errors:
+                print(f"没有卡号的 PR 不许：{e}")
+            return 1 if (bad or errors) else 0
         tid = a.task
         if not tid:
-            m = BRANCH_RE.fullmatch(git(root, "rev-parse", "--abbrev-ref", "HEAD").strip())
+            m = BRANCH_RE.fullmatch(gout(root, "rev-parse", "--abbrev-ref", "HEAD").strip())
             if not m:
                 print("分支名不是 task/<id>，请用 --task 指定", file=sys.stderr)
                 return 2
@@ -72,22 +568,168 @@ def main() -> int:
         card = find_card(root, tid)
         if card is None:
             print(f"没有这张卡：{tid}", file=sys.stderr)
-            return 2
-        if card.get("trunk") is True or tid[3] == "G":
-            print(f"{tid}: {'主干卡' if card.get('trunk') is True else '骨架卡'}，不查归属")
+            return 1
+        old = bool(OLD_ID_RE.match(tid))
+        if old and card.get("trunk") is True:
+            print(f"{tid}: 主干卡，不查归属")
             return 0
-        changed = [p for p in git(root, "diff", "--name-only", "--no-renames", f"{a.base}...{a.head}").splitlines() if p]
-    except (OSError, subprocess.CalledProcessError) as e:
-        print(f"git 出错：{getattr(e, 'stderr', '') or e}".rstrip(), file=sys.stderr)
+        if old and tid.split("-", 1)[1][0] == "G":
+            print(f"{tid}: 骨架卡，不查归属")
+            return 0
+        base, head = a.base, a.head
+        mb = gout(root, "merge-base", base, head).strip()
+        changed = [p for p in gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines() if p]
+        base_files = set(gout(root, "ls-tree", "-r", "--name-only", mb).splitlines())
+        head_files = set(gout(root, "ls-tree", "-r", "--name-only", head).splitlines())
+        errors, valid, seen = [], set(), set()
+        label_done = [False]
+        def ensure_labels():
+            if not label_done[0]:
+                e, v, s = check_labels(root, head)
+                errors.extend(e)
+                valid.update(v)
+                seen.update(s)
+                label_done[0] = True
+        card_files = [p for p in changed if p.startswith("docs/tasks/") and p.endswith(".json")]
+        bad, fix_paths = [], None
+        if card_files:
+            ensure_labels()
+            if "fix-main" in valid:
+                base_cards, head_cards = cards_at(root, mb), cards_at(root, head)
+                new_ids = sorted(set(head_cards) - set(base_cards))
+                modified = [i for i in head_cards if i in base_cards and head_cards[i] != base_cards[i]]
+                registry_bad, registry_ok = [], set()
+                for p in card_files:
+                    fn = p.rsplit("/", 1)[-1]
+                    if fn == "frozen.json":
+                        registry_bad.append(p)
+                    elif fn.startswith("_"):
+                        ok = False
+                        if len(new_ids) == 1:
+                            try:
+                                oldj = json.loads(gout(root, "show", f"{mb}:{p}"))
+                                newj = json.loads(gout(root, "show", f"{head}:{p}"))
+                                if fn == "_p15-challenges.json":
+                                    oc, nc = oldj.get("challenges", {}), newj.get("challenges", {})
+                                    ok = all(newj.get(k) == v for k, v in oldj.items() if k != "challenges") and \
+                                        all(nc.get(k) == v for k, v in oc.items()) and \
+                                        set(nc) - set(oc) <= {new_ids[0]} and new_ids[0] in nc
+                                elif fn == "_p15-scope.json":
+                                    ok = all(newj.get(k) == v for k, v in oldj.items() if k != "cards") and \
+                                        newj.get("cards") == oldj.get("cards", 0) + 1
+                            except (RuntimeError, ValueError):
+                                ok = False
+                        if ok:
+                            registry_ok.add(p)
+                        else:
+                            registry_bad.append(p)
+                if len(new_ids) != 1:
+                    errors.append("one new card per fix")
+                elif modified or not set(base_cards) <= set(head_cards) or registry_bad:
+                    errors.append("a fix may only add its own card")
+                elif head_cards[new_ids[0]].get("kind") != "fix":
+                    errors.append("a fix may only add its own card")
+                else:
+                    nc = head_cards[new_ids[0]]
+                    ok_cards = set(registry_ok)
+                    for p in card_files:
+                        if p in registry_ok:
+                            continue
+                        try:
+                            hj = json.loads(gout(root, "show", f"{head}:{p}"))
+                            if any(isinstance(t, dict) and t.get("id") == new_ids[0]
+                                   for t in hj.get("tasks", [])):
+                                ok_cards.add(p)
+                        except (RuntimeError, ValueError):
+                            pass
+                    fix_paths = ok_cards | \
+                        {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
+            elif "fix-main" not in seen:
+                errors.append("cards and code go in separate pull requests")
+        for n, sub in enumerate(gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines(), 1):
+            msg = gout(root, "log", "-1", "--format=%s", sub).strip()
+            if msg.startswith("base:"):
+                errors.append(f"base: commit is not allowed in main: {sub[:10]} {msg}")
+        for p in sorted(changed):
+            in_base = p in base_files
+            before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
+            after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
+            card_ok = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
+                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head))
+            changed_now = before_b != after_b
+            placeholder = in_base and (before_b or b"").strip() == b"" and card_ok
+            data_path = bool(DATA_RE.match(p) or ROOT_DATA_RE.match(p))
+            keys = bool(ROOT_DATA_RE.match(p) and re.match(r"^tests/data/keys/.*\.toml$", p))
+            added_only = in_base and changed_now and keys and pure_addition(
+                (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace"))
+            allowed = card_ok
+            if not allowed and in_base and data_path and changed_now and not placeholder and not added_only:
+                ensure_labels()
+                if "golden-ok" in valid:
+                    allowed = True
+            if not allowed:
+                bad.append(p)
+            fx = any(p == f or p.startswith(f.rstrip("/") + "/") or
+                     (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f))
+                     for f in (card.get("fixtures") or []) if isinstance(f, str))
+            if fx and in_base and changed_now and not placeholder:
+                ensure_labels()
+                if "golden-ok" not in valid:
+                    errors.append(f"samples on main never change: {p}")
+            if DATA_RE.match(p):
+                if in_base and changed_now and not placeholder:
+                    ensure_labels()
+                    if "golden-ok" not in valid:
+                        errors.append(f"samples on main never change: {p}")
+                elif not in_base:
+                    errors.append(f"new samples go to tests/data/: {p}")
+            elif ROOT_DATA_RE.match(p) and in_base and changed_now and not placeholder and not added_only:
+                ensure_labels()
+                if "golden-ok" not in valid:
+                    errors.append(f"samples on main never change: {p}")
+            if MIG_RE.match(p) and in_base and changed_now:
+                errors.append(f"migrations on main never change: {p}")
+            if TEST_RE.match(p) and in_base:
+                bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
+                issues = growth_issues(bt, at, replaces_for(card, p),
+                                       p == "crates/agent-std/tests/provider_live.rs",
+                                       p.endswith((".py", ".sh")), path=p,
+                                       skeleton=str(card.get("id", "")).startswith("P15-G"))
+                if issues:
+                    ensure_labels()
+                    if "test-change-ok" not in valid:
+                        for issue in issues:
+                            errors.append(f"{p}: {issue}")
+            elif TEST_RE.match(p) and not in_base and p in head_files:
+                at = (after_b or b"").decode("utf-8", "replace")
+                for issue in growth_issues("", at, (), p == "crates/agent-std/tests/provider_live.rs",
+                                           p.endswith((".py", ".sh")), path=p):
+                    errors.append(f"{p}: {issue}")
+            if in_base and changed_now and (p.endswith("Cargo.toml") or p == ".config/nextest.toml"):
+                bt, at = before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace")
+                oldset = {l.strip() for l in bt.splitlines()}
+                for line in at.splitlines():
+                    s = line.strip()
+                    if not s or s in oldset:
+                        continue
+                    if "default-filter" in s or re.search(r"\bautotests\s*=\s*false", s) or \
+                            re.search(r"\btest\s*=\s*false", s) or (s.startswith("required-features") and "testkit" not in s):
+                        errors.append(f"{p}: disabling tests is not allowed: {s}")
+            if pathlib.PurePosixPath(p).name == "RESULT.json":
+                errors.append(f"RESULT.json is not allowed in main: {p}")
+        char = tid.split("-", 1)[1][0]
+        for p in sorted(set(bad)):
+            if old:
+                why = "不在本集成卡的 tests 里" if char == "X" else "不在本卡的 owns 或 tests 里"
+            else:
+                why = "不在本卡的 owns、edits、tests、fixtures 里（骨架卡按 creates、edits）"
+            print(f"{tid}: 不许改 {p}（{why}）")
+        for e in errors:
+            print(f"{tid}: {e}")
+        print(f"{tid}: 改了 {len(changed)} 个文件，越界 {len(set(bad))} 个")
+        return 1 if (bad or errors) else 0
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
+        print(f"git 出错：{e}", file=sys.stderr)
         return 2
-    allowed = set(card["tests"]) | (set() if tid[3] == "X" else set(card["owns"]))
-    bad = sorted(p for p in changed if p not in allowed)
-    why = "不在本集成卡的 tests 里" if tid[3] == "X" else "不在本卡的 owns 或 tests 里"
-    for p in bad:
-        print(f"{tid}: 不许改 {p}（{why}）")
-    print(f"{tid}: 改了 {len(changed)} 个文件，越界 {len(bad)} 个")
-    return 1 if bad else 0
-
-
 if __name__ == "__main__":
     sys.exit(main())
