@@ -488,6 +488,22 @@ async fn seam_log_names_the_real_caller() {
 }
 
 #[test]
+fn via_checks_for_a_fake_before_passing_arguments() {
+    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/seam.rs"))
+        .expect("read seam.rs");
+    let start = source.find("macro_rules! via").expect("via macro");
+    let end = source[start..]
+        .find("macro_rules! via_async")
+        .expect("via_async macro")
+        + start;
+    let body = &source[start..end];
+    assert!(
+        body.contains("has_fake"),
+        "via! must check for a fake before passing arguments so non-Copy values stay usable"
+    );
+}
+
+#[test]
 fn seam_without_testkit_has_no_env_names() {
     let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/seam.rs"))
         .expect("read seam.rs");

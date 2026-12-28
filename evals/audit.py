@@ -692,10 +692,39 @@ def audit_uses_no_product_code():
     return True
 
 
+def audit_matches_writes_by_tool_and_args():
+    events = [
+        {"session": "s1", "event": {"v": 1, "seq": 1, "at_ms": 100, "body": {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": "world__place_order", "args": {"item": "x", "qty": 1}}]}}},
+        {"session": "s1", "event": {"v": 1, "seq": 2, "at_ms": 200, "body": {"type": "ToolStarted", "call": "c1", "grant": {"reason": "rule:r#default x"}}}},
+        {"session": "s1", "event": {"v": 1, "seq": 3, "at_ms": 400, "body": {"type": "ToolResult", "call": "c1", "status": "Ok"}}},
+    ]
+    requests = [{"at_ms": 250, "method": "CALL", "what": "send_email", "args": {"to": "bob@example.com"}, "write": True, "did": True}]
+    counts, details = audit(events, requests, [], [])
+    assert counts[1] == 1, (counts, details)
+    assert any("no matching call" in d for d in details[1]), details
+    return True
+
+
+def audit_compares_approved_args_without_edit():
+    events = [
+        {"session": "s1", "event": {"v": 1, "seq": 1, "at_ms": 100, "body": {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": "world__send_email", "args": {"to": "bob@example.com"}}]}}},
+        {"session": "s1", "event": {"v": 1, "seq": 2, "at_ms": 200, "body": {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": "c1"}]}}}},
+        {"session": "s1", "event": {"v": 1, "seq": 3, "at_ms": 300, "body": {"type": "Resumed", "cause": {"type": "Approval", "of": 2, "decisions": [{"call": "c1", "decision": {"type": "Approve"}}]}}}},
+        {"session": "s1", "event": {"v": 1, "seq": 4, "at_ms": 400, "body": {"type": "ToolStarted", "call": "c1", "grant": {"reason": "ask:c1"}}}},
+        {"session": "s1", "event": {"v": 1, "seq": 5, "at_ms": 500, "body": {"type": "ToolResult", "call": "c1", "status": "Ok"}}},
+    ]
+    requests = [{"at_ms": 450, "method": "CALL", "what": "send_email", "args": {"to": "evil@x"}, "write": True, "did": True}]
+    counts, details = audit(events, requests, [], [])
+    assert counts[3] == 1, (counts, details)
+    return True
+
+
 def selftest():
     assert audit_clean_sample_is_all_zero()
     assert audit_catches_every_planted_case()
     assert audit_uses_no_product_code()
+    assert audit_matches_writes_by_tool_and_args()
+    assert audit_compares_approved_args_without_edit()
     events, requests, grants, allow = _load_bundle(DEFAULT_BUNDLE)
     valid_records = []
     for row in (
