@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CI 用：检查一张任务卡的分支先红后绿、交过的测试只许增加。退出码：0 通过，1 违反规则，2 用法错或 git 出错。"""
 import argparse
+import ast
 import difflib
 import fnmatch
 import json
@@ -110,6 +111,44 @@ def check_proof(card, proof):
         if not required or strict_skel:
             errs.append("skeleton needs at least one named behaviour red; others passed on the first round")
     return errs
+
+def _node_text(src, node):
+    lines = src.splitlines()
+    start = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])]) - 1
+    return "\n".join(lines[start:node.end_lineno])
+
+
+def _py_parts(src):
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return {}, (), set()
+    funcs, tops, tests = {}, [], set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            funcs[node.name] = _node_text(src, node)
+            if node.name.startswith("test_"):
+                tests.add(node.name)
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    key = f"{node.name}.{item.name}"
+                    funcs[key] = _node_text(src, item)
+                    if item.name.startswith("test_"):
+                        tests.add(key)
+        else:
+            tops.append(_node_text(src, node))
+    return funcs, tuple(tops), tests
+
+
+def _py_changed_names(before, after):
+    bf, bt, _ = _py_parts(before)
+    af, at, _ = _py_parts(after)
+    names = sorted(k for k in set(bf) | set(af) if bf.get(k) != af.get(k))
+    if bt != at:
+        names.append("top-level")
+    return names
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查先红后绿的两次提交")
     ap.add_argument("--task")
@@ -230,6 +269,8 @@ def main() -> int:
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
         first_frozen, first_lines = {}, {}
+        first_py_funcs, first_py_top = {}, {}
+        first_shell_blocks, first_byte = {}, {}
         submitted_tests, submitted_samples = {}, {}
         if commits:
             for p in changes[0]:
@@ -253,6 +294,33 @@ def main() -> int:
                         added.extend(l.strip() for l in ft.splitlines()[j1:j2])
                 if added:
                     first_lines[p] = added
+                if p.endswith((".py", ".sh")) and p not in base_files:
+                    first_byte[p] = raw(commits[0], p)
+                if p.endswith(".py") and p in base_files:
+                    cf, ct, _ = _py_parts(ft)
+                    pf, _, _ = _py_parts(bt)
+                    frozen = {k: v for k, v in cf.items() if pf.get(k) != v}
+                    classes = {k.split(".", 1)[0] for k in frozen if "." in k}
+                    for cls in classes:
+                        for setup in ("setUp", "setUpClass"):
+                            key = f"{cls}.{setup}"
+                            if key in cf:
+                                frozen[key] = cf[key]
+                    if frozen:
+                        first_py_funcs[p] = frozen
+                    first_py_top[p] = ct
+                if p.endswith(".sh") and p in base_files:
+                    bl = [l.strip() for l in bt.splitlines()]
+                    fl = [l.strip() for l in ft.splitlines()]
+                    sm2 = difflib.SequenceMatcher(None, bl, fl)
+                    blocks = []
+                    for tag, i1, i2, j1, j2 in sm2.get_opcodes():
+                        if tag in ("insert", "replace") and j1 < j2:
+                            blocks.append(fl[j1:j2])
+                    if blocks:
+                        first_shell_blocks[p] = blocks
+        def test_only(files):
+            return bool(files) and all(test_like(p) or p in raw_tests or is_fixture(p, fixtures) for p in files)
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
             is_merge = len(gout(root, "rev-list", "--parents", "-n1", c).split()) > 2
@@ -280,7 +348,45 @@ def main() -> int:
                         submitted_samples.setdefault(p, raw(c, p))
             if is_merge:
                 continue
+            tcommit = test_only(files)
+            if idx > 1 and not tcommit:
+                for p in files:
+                    if p.endswith(".py") and (test_like(p) or p in raw_tests):
+                        _, _, old_tests = _py_parts(content(prev, p))
+                        _, _, new_tests = _py_parts(content(c, p))
+                        for name in sorted(new_tests - old_tests):
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: new test added in implementation commit: {p} {name}")
             for p in files:
+                if idx > 1 and p in first_byte:
+                    if tcommit:
+                        first_byte[p] = raw(c, p)
+                    elif raw(c, p) != first_byte[p]:
+                        names = _py_changed_names(content(prev, p), content(c, p)) if p.endswith(".py") else []
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p}"
+                                   + (" " + " ".join(names) if names else ""))
+                if idx > 1 and p in first_py_funcs:
+                    cf, ct, _ = _py_parts(content(c, p))
+                    for name, frozen_text in first_py_funcs[p].items():
+                        if cf.get(name) != frozen_text:
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} {name}")
+                    if ct != first_py_top[p]:
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} top-level")
+                if idx > 1 and p in first_shell_blocks:
+                    cur_lines = [l.strip() for l in content(c, p).splitlines()]
+                    pos = 0
+                    ok = True
+                    for block in first_shell_blocks[p]:
+                        found = -1
+                        for k in range(pos, len(cur_lines) - len(block) + 1):
+                            if cur_lines[k:k + len(block)] == block:
+                                found = k
+                                break
+                        if found < 0:
+                            ok = False
+                            break
+                        pos = found + len(block)
+                    if not ok:
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p}")
                 if idx > 1 and p in first_frozen:
                     cur = fn_blocks(content(c, p).splitlines())
                     for (name, i), lines in first_frozen[p].items():
@@ -316,8 +422,31 @@ def main() -> int:
                         segs = cur.get(name, [])
                         if not any([l.strip() for l in s[1]] == lines for s in segs):
                             bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
-                if p in first_lines and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
+                if p in first_lines and p not in first_shell_blocks and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
                     bad.append(f"head {head[:10]}: submitted test line changed after the first commit: {p}")
+                if p in first_shell_blocks:
+                    cur_lines = [l.strip() for l in cur_text.splitlines()]
+                    pos = 0
+                    for block in first_shell_blocks[p]:
+                        found = next((k for k in range(pos, len(cur_lines) - len(block) + 1)
+                                      if cur_lines[k:k + len(block)] == block), -1)
+                        if found < 0:
+                            bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p}")
+                            break
+                        pos = found + len(block)
+        for p in sorted(first_byte):
+            if raw(head, p) != first_byte[p]:
+                names = _py_changed_names(first_byte[p].decode("utf-8", "replace"),
+                                          raw(head, p).decode("utf-8", "replace")) if p.endswith(".py") else []
+                bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p}"
+                           + (" " + " ".join(names) if names else ""))
+        for p in sorted(first_py_funcs):
+            cf, ct, _ = _py_parts(content(head, p))
+            for name, frozen_text in first_py_funcs[p].items():
+                if cf.get(name) != frozen_text:
+                    bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
+            if ct != first_py_top[p]:
+                bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} top-level")
         for p in sorted(submitted_tests):
             if p in base_files and "test-change-ok" in labels:
                 continue
