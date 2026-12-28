@@ -116,10 +116,11 @@ def name_refs(cards=None):
                 yield cid, 'use', f, atom, nm
 
 
-def _explain_note(i, f, atom, why):
+def _explain_note(i, f, atom, why, found=False):
     if why == 'gone':
         return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -G '\\b{atom}\\b' -- {f}"
-    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时文件还没有；现在搜不到，只作说明"
+    now = '现在搜得到' if found else '现在搜不到'
+    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时文件还没有；{now}，只作说明"
 
 
 def _ref_state(i, f, atom):
@@ -132,7 +133,7 @@ def _ref_state(i, f, atom):
         return ('unregistered' if found else 'missing'), None
     info = raw[f]
     if info is None:
-        return 'null', _explain_note(i, f, atom, 'null')
+        return 'null', _explain_note(i, f, atom, 'null', found)
     if found:
         cards = info.get(atom)
         if cards and i in cards:
@@ -164,7 +165,7 @@ def write_names():
             existing[f] = None
         else:
             existing[f] = {nm: set(cards) for nm, cards in v.items()}
-    declared = {p for c in CARDS for k in ('owns', 'creates') for p in c.get(k) or []
+    declared = {p for c in CARDS for k in ('owns', 'creates', 'fixtures', 'tests') for p in c.get(k) or []
                 if isinstance(p, str) and not any(ch in p for ch in '*?[')}
     refs = {}
     for cid, kind, f, atom, raw in name_refs():
@@ -182,9 +183,6 @@ def write_names():
             if atom is None or not _found(t, atom):
                 found_all = False
                 continue
-            if old_val is None:
-                # file was null: only start enforcing once every referenced name is present
-                found_all = found_all and True
             val.setdefault(atom, set()).add(cid)
         if old_val is None and not found_all:
             continue  # keep null note-only
@@ -461,10 +459,8 @@ def check(i, s):
                 if state in ('gone', 'null'):
                     print(note)
                 elif state == 'unregistered':
-                    msg = f'{f} 里 {atom} 没登记，跑 check_how.py names --write'
-                    if _DRAFT:
-                        msg = f'{f} 里 {atom} 没登记（草稿文件需合并后由规划 PR 运行 names --write）'
-                    e(msg)
+                    if not _DRAFT:
+                        e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
                 elif state == 'missing': e(f'{f} 里搜不到 {atom}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
@@ -485,10 +481,8 @@ def check(i, s):
                 if state in ('gone', 'null'):
                     print(note)
                 elif state == 'unregistered':
-                    msg = f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write'
-                    if _DRAFT:
-                        msg = f'use：{x["old"]} 里 {x["name"]} 没登记（草稿文件需合并后由规划 PR 运行 names --write）'
-                    e(msg)
+                    if not _DRAFT:
+                        e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
                 elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
