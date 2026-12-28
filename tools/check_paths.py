@@ -135,6 +135,7 @@ def _cfg_eval(expr, osname):
     if not toks:
         return True
     pos = [0]
+    osname, _, arch = osname.partition("-")
     unix = osname != "windows"
     win = osname == "windows"
     tos = {"linux": "linux", "macos": "macos", "windows": "windows"}[osname]
@@ -177,6 +178,7 @@ def _cfg_eval(expr, osname):
                 return None if a is None else (not a)
             return None
         if t == "test": return True
+        if t == "miri": return False
         if t == "unix": return unix
         if t == "windows": return win
         if peek() == "=":
@@ -184,7 +186,10 @@ def _cfg_eval(expr, osname):
             v = (take() or '""').strip('"')
             if t == "target_os": return v == tos
             if t == "target_family": return v == ("windows" if win else "unix")
-            if t == "target_arch": return None if v in ("x86_64", "aarch64") else False
+            if t == "target_arch": return v == arch if arch else None
+            if t == "target_endian": return v == "little"  # 五个目标都是小端、64 位
+            if t == "target_pointer_width": return v == "64"
+            if t == "target_env" and v not in ("gnu", "musl", "msvc", ""): return False
             return None
         return None
     try:
@@ -192,8 +197,8 @@ def _cfg_eval(expr, osname):
     except Exception:
         return None
 
-OSES = ("linux", "macos", "windows")
-def _on(conds):  # 这几条 cfg 合起来，哪几个系统会编
+OSES = ("linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64", "windows-x86_64")  # 发布的五个目标
+def _on(conds):  # 这几条 cfg 合起来，哪几个目标会编
     return [o for o in OSES if all(_cfg_eval(c, o) is not False for c in conds)]
 
 def _never_built(lines):  # os_*.rs：哪个系统都不编的测试；一个测试都没有的文件看文件头
@@ -549,13 +554,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         if name.startswith("="):
                             if not any(v[k] >= was[o][place][k] for v in fresh):
                                 return True
-                        elif fresh[0][k] < was[o][place][k]:
-                            return True
-                    elif any(place in now[o2] and now[o2][place][k] >= was[o][place][k] for o2 in OSES):
-                        continue
-                    elif name.startswith("="):
-                        continue
-                    else:
+                        else:  # 几个同名的一起搬走，按次序一个对一个
+                            gone = [p for p in was[o] if p[1] == name and p not in now[o]]
+                            if fresh[min(gone.index(place) if place in gone else 0, len(fresh) - 1)][k] < was[o][place][k]:
+                                return True
+                    elif not any(place in now[x] for x in OSES):  # 在别的目标上还编的，是收窄了 cfg，不是换掉
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
                         if fresh and fresh[0][k] < was[o][place][k]:
                             return True
@@ -577,8 +580,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
-            block_tested = next((t for st, ls, t in old_segs if st <= start < st + len(ls)), is_test)
-            if lost(next(a for a, z, _ in ranges_old if a <= start < z), fn, _lit_key(line), block_tested):
+            top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
+            if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
