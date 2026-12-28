@@ -5328,6 +5328,14 @@ class Debts2Checks(unittest.TestCase):
             if not red:
                 self.assertEqual(self.g(old, new, path=path, pythonish=path.endswith((".py", ".sh"))), [], name)
 
+    def test_moved_test_with_plain_helper_same_name(self):
+        old = ('mod a {\nfn t() -> u32 {\nlet w = 9;\nw\n}\n}\n'
+               'mod b {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n'
+               'mod c {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n')
+        new = ('mod outer {\n' + old.replace('mod b {\n#[test]\nfn t() {\nlet want = 1;',
+                                              'mod b {\n#[test]\nfn t() {\nlet want = 2;') + '}\n')
+        self.assertTrue(self._lits(self.g(old, new, path="crates/x/tests/a.rs")))
+
     def test_manifest_top_level_array_is_clear_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
