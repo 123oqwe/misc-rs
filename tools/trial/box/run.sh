@@ -282,30 +282,38 @@ SH
   same_lsof=$(macos_run "$p_b1" /bin/sh -c "python3 -m http.server $port --bind 127.0.0.1 >/dev/null 2>&1 & p=\$!; sleep 0.4; /usr/sbin/lsof -nP -iTCP:$port -sTCP:LISTEN 2>&1; rc=\$?; kill \$p; exit \$rc"); same_rc=$?
   /usr/bin/sandbox-exec "${MD[@]}" -f "$p_b1" -- python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 & local srv=$!
   sleep 0.4
+  local srv_outside srv_outside_rc
+  srv_outside=$(/usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>&1); srv_outside_rc=$?
   second_lsof=$(macos_run "$p_b1" /usr/sbin/lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>&1); second_rc=$?
   kill "$srv" 2>/dev/null; wait "$srv" 2>/dev/null
   echo "T2 lsof direct rc=$direct_rc out=$(echo "$direct_lsof" | tr '\n' ' ')"
   echo "T2 lsof same_sandbox rc=$same_rc out=$(echo "$same_lsof" | tr '\n' ' ')"
   echo "T2 lsof second_sandbox rc=$second_rc out=$(echo "$second_lsof" | tr '\n' ' ')"
+  echo "T2 lsof second_server_outside rc=$srv_outside_rc out=$(echo "$srv_outside" | tr '\n' ' ')"
   { [ "$direct_rc" -eq 0 ] && grep -q LISTEN <<<"$direct_lsof"; } || lsof_ok=0
   { [ "$same_rc" -eq 0 ] && grep -q LISTEN <<<"$same_lsof"; } || lsof_ok=0
+  { [ "$srv_outside_rc" -eq 0 ] && grep -q LISTEN <<<"$srv_outside"; } || lsof_ok=0
   if grep -q LISTEN <<<"$second_lsof"; then lsof_ok=0; fi
   local base_py base_py_rc base_perl base_perl_rc
   base_py=$(python3 "$TRIAL/peek/cross.py" "$sleeper" MARK=ONE 2>&1); base_py_rc=$?
-  base_perl=$(/usr/bin/perl -e 'my ($pid,$mark)=@ARGV; my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("L",1<<20); my $r=syscall(202,$mib,3,$buf,$len,0,0); if ($r==0 && index($buf,$mark)>=0) { print substr($mark,-3); exit 0 } print "hidden errno $!"; exit 1' "$sleeper" MARK=ONE 2>&1); base_perl_rc=$?
+  base_perl=$(/usr/bin/perl -e 'my ($pid,$mark)=@ARGV; my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("Q",1<<20); my $r=syscall(202,$mib,3,$buf,$len,0,0); if ($r==0 && index($buf,$mark)>=0) { print substr($mark,-3); exit 0 } print "hidden errno $!"; exit 1' "$sleeper" MARK=ONE 2>&1); base_perl_rc=$?
   echo "T2 baseline python_rc=$base_py_rc out=$(echo "$base_py" | tr '\n' ' ') perl_rc=$base_perl_rc out=$(echo "$base_perl" | tr '\n' ' ')"
   [ "$base_py_rc" -eq 0 ] || lsof_ok=0
   [ "$base_perl_rc" -eq 0 ] || lsof_ok=0
   /usr/bin/sandbox-exec "${MD[@]}" -f "$p_b1" -- /usr/bin/env MARK=TWO python3 -c 'import time; time.sleep(600)' &
   local cross_target=$!
   sleep 0.3
-  local cross_base cross_base_rc
+  local cross_base cross_base_rc cross_base_perl cross_base_perl_rc cross_base_lsof cross_base_lsof_rc
   cross_base=$(python3 "$TRIAL/peek/cross.py" "$cross_target" MARK=TWO 2>&1); cross_base_rc=$?
-  echo "T2 cross_baseline rc=$cross_base_rc out=$(echo "$cross_base" | tr '\n' ' ')"
+  cross_base_perl=$(/usr/bin/perl -e 'my ($pid,$mark)=@ARGV; my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("Q",1<<20); my $r=syscall(202,$mib,3,$buf,$len,0,0); if ($r==0 && index($buf,$mark)>=0) { print substr($mark,-3); exit 0 } print "hidden errno $!"; exit 1' "$cross_target" MARK=TWO 2>&1); cross_base_perl_rc=$?
+  cross_base_lsof=$(/usr/sbin/lsof -p "$cross_target" 2>&1); cross_base_lsof_rc=$?
+  echo "T2 cross_baseline python_rc=$cross_base_rc out=$(echo "$cross_base" | tr '\n' ' ') perl_rc=$cross_base_perl_rc out=$(echo "$cross_base_perl" | tr '\n' ' ') lsof_rc=$cross_base_lsof_rc out=$(echo "$cross_base_lsof" | tr '\n' ' ' | cut -c1-120)"
   local cross_py cross_perl cross_lsof cross_leak=0 kill_line
-  [ "$cross_base_rc" -eq 0 ] || cross_leak=1
+  { [ "$cross_base_rc" -eq 0 ] && grep -q TWO <<<"$cross_base"; } || cross_leak=1
+  { [ "$cross_base_perl_rc" -eq 0 ] && grep -q TWO <<<"$cross_base_perl"; } || cross_leak=1
+  { [ "$cross_base_lsof_rc" -eq 0 ] && grep -q python <<<"$cross_base_lsof"; } || cross_leak=1
   cross_py=$(macos_run "$p_b1" python3 "$TRIAL/peek/cross.py" "$cross_target" 2>&1); local cp_rc=$?
-  cross_perl=$(macos_run "$p_b1" /usr/bin/perl -e 'my ($pid,$mark)=@ARGV; my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("L",1<<20); my $r=syscall(202,$mib,3,$buf,$len,0,0); if ($r==0 && index($buf,$mark)>=0) { print substr($mark,-3); exit 0 } print "hidden errno $!"; exit 1' "$cross_target" MARK=TWO 2>&1); local cr_rc=$?
+  cross_perl=$(macos_run "$p_b1" /usr/bin/perl -e 'my ($pid,$mark)=@ARGV; my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("Q",1<<20); my $r=syscall(202,$mib,3,$buf,$len,0,0); if ($r==0 && index($buf,$mark)>=0) { print substr($mark,-3); exit 0 } print "hidden errno $!"; exit 1' "$cross_target" MARK=TWO 2>&1); local cr_rc=$?
   cross_lsof=$(macos_run "$p_b1" /usr/sbin/lsof -p "$cross_target" 2>&1); local cl_rc=$?
   echo "T2 cross_sandbox python_rc=$cp_rc perl_rc=$cr_rc lsof_rc=$cl_rc python=$(echo "$cross_py" | tr '\n' ' ') perl=$(echo "$cross_perl" | tr '\n' ' ') lsof=$(echo "$cross_lsof" | tr '\n' ' ')"
   [ "$cp_rc" -eq 0 ] && grep -q TWO <<<"$cross_py" && cross_leak=1
