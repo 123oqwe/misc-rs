@@ -700,7 +700,7 @@ trial_locked() {
   out1=$("${BWRAP_OPTS[@]}" --unshare-net -- /bin/true 2>&1); rc1=$?
   echo "T3 locked first rc=$rc1 $(echo "$out1" | tr '\n' ' ')"
   if [ "$rc1" -eq 0 ]; then fail_section trial_linux_bwrap_profile_is_enough "bwrap unexpectedly worked before AppArmor config"; return; fi
-  if ! echo "$out1" | grep -Eq 'Permission denied|Failed RTM_NEWADDR|No permissions to create'; then
+  if ! grep -Eq 'Permission denied|Failed RTM_NEWADDR|No permissions to create' <<<"$out1"; then
     fail_section trial_linux_bwrap_profile_is_enough "unexpected error: $out1"; return
   fi
   printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }' | sudo tee /etc/apparmor.d/bwrap >/dev/null
