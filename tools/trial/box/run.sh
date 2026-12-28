@@ -23,7 +23,7 @@ fail_section() {
 }
 
 write_macos_profile() {
-  local path="$1" ps_nosandbox="$2" extra="${3:-}"
+  local path="$1" ps_nosandbox="$2" extra="${3:-}" skip_same="${4:-no}"
   cat > "$path" <<'PROFILE'
 (version 1)
 (allow default)
@@ -33,6 +33,9 @@ write_macos_profile() {
 (allow mach-priv-task-port (target same-sandbox))
 (allow mach-lookup)
 (deny process-info*)
+PROFILE
+  if [ "$skip_same" != yes ]; then printf '%s\n' '(allow process-info* (target same-sandbox))' >> "$path"; fi
+  cat >> "$path" <<'PROFILE'
 (deny file-ioctl (regex #"^/dev/bpf"))
 (deny file-write*)
 (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
@@ -40,7 +43,7 @@ write_macos_profile() {
 (allow file-write* (subpath (param "WORK")) (subpath (param "TMPD")) (subpath "/private/tmp"))
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 PROFILE
-  if [ "$ps_nosandbox" = yes ]; then
+  if [ "$ps_nosandbox" = yes ] || [ "$ps_nosandbox" = always ]; then
     printf '%s\n' '(allow process-exec* (literal "/bin/ps") (with no-sandbox))' >> "$path"
   fi
   if [ -n "$extra" ]; then printf '%s\n' "$extra" >> "$path"; fi
@@ -87,7 +90,7 @@ trial_macos_rules() {
 trial_macos_ps() {
   local p_with="$TRIAL/ps-with.sb" p_without="$TRIAL/ps-without.sb"
   write_macos_profile "$p_with" yes
-  write_macos_profile "$p_without" no
+  write_macos_profile "$p_without" always "" yes
   MARK=ONE sleep 600 &
   local sleeper=$!
   sleep 0.3
