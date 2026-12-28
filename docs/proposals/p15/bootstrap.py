@@ -1072,9 +1072,11 @@ def package_errors(cards):
 
 
 def task_books():
+    new = {f.name: f for f in T.glob('p15-*.json')}
     old = [f for f in T.glob('_p15-*.json')
-           if f.name not in ('_p15-scenes.json', '_p15-scope.json', '_p15-challenges.json')]
-    return sorted(set(T.glob('p15-*.json')) | set(old))
+           if f.name not in ('_p15-scenes.json', '_p15-scope.json', '_p15-challenges.json')
+           and f.name[1:] not in new]
+    return sorted(list(new.values()) + old)
 
 
 def catalog():
