@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -1643,6 +1644,102 @@ class P15GuardChecks(unittest.TestCase):
             self.commit(tmp)
             r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_replaces_allows_if_and_return(self):
+        old = "#[test]\nfn old_case() {\n    assert_eq!(1, 1);\n}\n"
+        card = self.card("P15-A02", edits=["crates/a/tests/old.rs"], tests=[],
+                         replaces=[{"test": "crates/a/tests/old.rs::old_case", "by": "new_case"}])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+            write(tmp, "crates/a/tests/old.rs",
+                  "#[test]\nfn old_case() {\n    if true { return; }\n    assert_eq!(1, 1);\n}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_new_shell_test_may_end_with_exit_zero(self):
+        card = self.card("P15-A02", tests=["tools/tests/test_x.sh"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_x.sh", "#!/bin/sh\necho ok\nexit 0\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_x.sh", "#!/bin/sh\nexit 0\necho bad\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_old_test_let_literal_is_frozen(self):
+        old = "#[test]\nfn old_case() {\n    let want = 5;\n    assert_eq!(f(), want);\n}\n"
+        card = self.card("P15-A02", edits=["crates/a/tests/old.rs"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+            write(tmp, "crates/a/tests/old.rs", old.replace("let want = 5;", "let want = 6;"))
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_gate_evidence_dir_skips_first_commit(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n"}, [card])
+            write(tmp, "evals/evidence/bank.json", "{}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gh_fallback_sends_token_header(self):
+        import urllib.request
+        card = self.card("P15-A02", tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            binp = pathlib.Path(tmp) / "bin"
+            binp.mkdir()
+            gh = binp / "gh"
+            gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            gh.chmod(0o755)
+            old_path, old_open = os.environ.get("PATH"), urllib.request.urlopen
+            cap = {}
+            class Resp:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self): return b"[]"
+            def fake_open(req, timeout=20):
+                cap.update({k.lower(): v for k, v in req.header_items()})
+                return Resp()
+            os.environ["PATH"] = str(binp) + os.pathsep + old_path
+            os.environ["GH_TOKEN"] = "sentinel-token"
+            urllib.request.urlopen = fake_open
+            try:
+                mod = runpy.run_path(str(TOOLS / "check_paths.py"))
+                self.assertEqual(mod["_gh"]("123oqwe/openagent", "1", "timeline"), [])
+            finally:
+                os.environ["PATH"] = old_path
+                os.environ.pop("GH_TOKEN", None)
+                urllib.request.urlopen = old_open
+            self.assertIn("authorization", cap)
+            self.assertTrue(cap["authorization"].lower().startswith("bearer "))
+
+    def test_fix_main_first_commit_may_add_its_card(self):
+        base = [self.card("P15-L07", owns=["crates/a/src/l07.rs"], tests=[])]
+        fix = self.card("P15-L90", kind="fix", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n"}, base)
+            write(tmp, "docs/tasks/x.json", json.dumps({"tasks": base + [fix]}, ensure_ascii=False))
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            sha = self.out(tmp, "rev-parse", "HEAD").strip()
+            env = self.fake_gh(tmp, [{"event": "labeled", "label": {"name": "fix-main"},
+                                      "actor": {"login": "123oqwe"}, "performed_via_github_app": None,
+                                      "created_at": "2099-01-01T00:00:00Z"}],
+                               [{"user": {"login": "123oqwe"}, "body": f"ok fix-main {sha}"}])
+            r = self.run_tool(tmp, "check_tdd.py", "P15-L90", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 def real_cards():
