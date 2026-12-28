@@ -590,7 +590,7 @@ SH
   if kill -0 "$np" 2>/dev/null; then nstill=1; kill "$np" 2>/dev/null; fi
   wait "$np" 2>/dev/null; nrc=$?
   local ncg; ncg=$(systemctl --user show -p ControlGroup --value "${unit_nodelegate}.scope" 2>/dev/null)
-  local noom=?; [ -n "$ncg" ] && noom=$(awk '/^oom_kill /{print $2}' "/sys/fs/cgroup$ncg/memory.events" 2>/dev/null || echo ?)
+  local noom="?"; [ -n "$ncg" ] && noom=$(awk '/^oom_kill /{print $2}' "/sys/fs/cgroup$ncg/memory.events" 2>/dev/null || echo "?")
   systemctl --user stop "${unit_nodelegate}.scope" >/dev/null 2>&1 || true
   echo "T3 scope no_delegate still_running_15s=$nstill rc=$nrc oom_kill=$noom bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
