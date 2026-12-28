@@ -197,14 +197,17 @@ fn reap_reports_stdin_error() {
     let tmp = TempDir::new("reap-error");
     let home = tmp.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    let output = Command::new("/bin/sh")
-        .args(["-c", "exec 0<&-; exec \"$OPENAGENT_BIN\" __reap"])
-        .env("OPENAGENT_BIN", BIN)
+    let dir = std::fs::File::open(&home).expect("open a directory as stdin");
+    let output = Command::new(BIN)
+        .args(["__reap"])
         .env("HOME", &home)
         .env("USERPROFILE", &home)
         .env_remove("OPEN_AGENT_HOME")
+        .stdin(Stdio::from(dir))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .output()
-        .expect("run shell");
+        .expect("run openagent");
     assert_ne!(output.status.code(), Some(0), "stdin read error must fail");
     assert!(
         !output.stderr.is_empty(),
