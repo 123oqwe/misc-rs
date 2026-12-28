@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: none, batch, both, provider-live, rails-g1, compat-gen, perf-full, or evals-scenarios'
+        description: 'Job to run: none, batch, both, provider-live, rails-g1, compat-gen, perf-full, evals-scenarios, or trial'
         type: choice
         options:
           - none
@@ -16,6 +16,7 @@ on:
           - compat-gen
           - perf-full
           - evals-scenarios
+          - trial
         default: both
       batch:
         description: 'Batch gate to run on this commit: 1, 2A, 2B, 3, 4, A, B, or none'
@@ -31,6 +32,32 @@ on:
           - B
         required: false
         default: 'none'
+      trial:
+        description: 'Trial script under tools/trial/'
+        type: string
+        default: sqlite
+      system:
+        description: 'Trial target system'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - windows-2025
+        default: ubuntu-24.04
+      userns:
+        description: 'Ubuntu userns mode'
+        type: choice
+        options:
+          - open
+          - locked
+        default: open
+      generate_lock:
+        description: 'Generate and upload sqlite Cargo.lock'
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 env:
@@ -387,3 +414,12 @@ jobs:
           path: target/gate/${{ inputs.batch }}/artifacts.json
           if-no-files-found: warn
           retention-days: 30
+
+  trial:
+    if: ${{ inputs.job == 'trial' }}
+    uses: ./.github/workflows/trial.yml
+    with:
+      script: ${{ inputs.trial }}
+      system: ${{ inputs.system }}
+      userns: ${{ inputs.userns }}
+      generate_lock: ${{ inputs.generate_lock }}
