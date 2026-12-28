@@ -60,7 +60,9 @@ impl KeyFilter {
     }
     fn release(&mut self, c: char) -> Option<char> {
         if (c as u32) > 0xFFFF { return None; }
-        if self.pressed.remove(&c) { return None; }
+        if let Some(hit) = self.pressed.iter().copied().find(|p| *p == c || p.eq_ignore_ascii_case(&c)) {
+            self.pressed.remove(&hit); return None;
+        }
         Some(c)
     }
 }
