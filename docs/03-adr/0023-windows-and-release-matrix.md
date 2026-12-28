@@ -74,7 +74,7 @@
 11. 版本号跟着 phase 走：Phase 0 是 `0.0.x`，Phase 1 `0.1.x`，Phase 2 `0.2.x`，Phase 3 `0.3.x`，第 23 步过了是 `1.0.0`；工作区现在是 `0.0.1`。
    - Cargo 里的版本只在为了发版的 PR 里改：G0 发的就是 `0.0.1`，过 G1 的 PR 改成 `0.1.0`，过 G2 的改成 `0.2.0`。一个 phase 中途要发修补版，由发版的那个 PR（主干卡）加补丁号。
    - 过门时打的 tag 就是发布用的 tag（`v` 加工作区版本）。`v0.1-kernel` 不再用。
-12. 平台专有的写法只在 `os.rs`、`os_*.rs` 里（X26，四个文件和写法见 ADR-0021）。
+12. 平台专有的写法只在 `os.rs`、`os_*.rs` 里（X26，三个文件和写法见 ADR-0021）。
 13. 仓库文件的行尾（`.gitattributes`，P0-1）：`* text=auto eol=lf`，二进制另标；测试数据目录不转行尾；`.bat`、`.cmd` 用 CRLF。理由：Windows 上 git 默认把换行改成 CRLF，逐字节比对的向量、旧日志、SSE 样板会全部对不上。
 14. Windows 上的具体做法各在自己的 ADR 里：
    - shell：三个系统都跑 bash，Windows 上按固定顺序找 Git 的 bash、一律用绝对路径起，找不到本地 Env 起不来。PowerShell 工具不做。见 ADR-0016。
@@ -88,7 +88,7 @@
 
 | 方案 | 是什么 | 好处 | 代价 | 为什么没选 |
 |---|---|---|---|---|
-| A Phase 1 就完整支持 Windows | v1.1：Git Bash、PowerShell 工具、Windows 路径统一写法都进 Phase 1，Windows 上也跑测试 | Windows 用户一开始就能用 | Phase 1 多约 4–6% 的工作（OE 估计）；Windows 上跑测试慢、贵；Phase 1–3 没有点名的 Windows 用户 | 原来没选：OE3；R2-6 本来就是“按需”。现在采用了它的大部分，而且提前到 Phase 0：Git Bash、Windows 路径处理、Windows 上每个 PR 跑全套测试；PowerShell 工具仍不做。改的理由：owner 12-10 要求三个系统都正式支持（R0-5）；原来“写了不测等于留洞”的理由，在每个 PR 都跑 Windows 全套测试、平台代码只在四个文件里之后不再成立（N119） |
+| A Phase 1 就完整支持 Windows | v1.1：Git Bash、PowerShell 工具、Windows 路径统一写法都进 Phase 1，Windows 上也跑测试 | Windows 用户一开始就能用 | Phase 1 多约 4–6% 的工作（OE 估计）；Windows 上跑测试慢、贵；Phase 1–3 没有点名的 Windows 用户 | 原来没选：OE3；R2-6 本来就是“按需”。现在采用了它的大部分，而且提前到 Phase 0：Git Bash、Windows 路径处理、Windows 上每个 PR 跑全套测试；PowerShell 工具仍不做。改的理由：owner 12-10 要求三个系统都正式支持（R0-5）；原来“写了不测等于留洞”的理由，在每个 PR 都跑 Windows 全套测试、平台代码只在三个文件里之后不再成立（N119） |
 | B 完全不碰 Windows | CI 不在 Windows 上编，发布不出 Windows 包 | 最省事 | 以后真要支持时才发现编不过；丢掉 owner 定过的发布矩阵 | CF10 要求恢复发布矩阵；三系统从 Phase 0 编译是保留下来的旧决定（carry-forward.md 1.7）。现在更不可能：R0-5 要 Windows 正式支持 |
 | C Linux 出 glibc 动态链接包 | 用 runner 的默认工具链出包 | 构建简单 | 老系统上 glibc 版本对不上就跑不起来 | owner 第十六问因 openclicky 卡 glibc 2.39 定了静态包（CF10） |
 | D 什么都不做 | 不出发布包，用户自己从源码编 | 零代码 | 工厂要一个能直接用的可执行文件（R2-7） | 违反 R2-6；现在也违反 R0-5 |
@@ -115,7 +115,7 @@
 - 好的：
   - Phase 0 一合并，三个系统的用户就能装上（仓库公开时一条命令，私有时两条），之后每个 phase 经同一条路发出去。
   - Windows 上的坏改动每个 PR 都会被全套测试抓到；发布的每个包都在对应的机器上执行过。
-  - 平台专有的代码集中在四个文件里，Windows 的逻辑在 macOS 和 Linux 的 CI 上也有测试（X26）。
+  - 平台专有的代码集中在三个文件里，Windows 的逻辑在 macOS 和 Linux 的 CI 上也有测试（X26）。
   - 部署冒烟和发布共用 `tools/package.sh`，冒烟测的就是发布的格式。
 - 坏的（代价）：
   - 每个 PR 三个系统全套测试，CI 分钟数按 Windows 约 1.7 倍、macOS 约 10.3 倍涨（推算）。

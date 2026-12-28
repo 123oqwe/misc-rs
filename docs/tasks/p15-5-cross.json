@@ -298,7 +298,7 @@
      "given": "`docs/gates/B-review-<第几次>.md` 四份：写 `Result: pass`、提交是候选提交、口令对得上；没有这个文件；只有 `A-review-<第几次>.md`；写着 `fix-first`。别的都齐",
      "when": "各跑 `python3 -I tools/gate.py --stage B`",
      "then": "第一份过；后三份退出码 1，依次写 `no acceptance for gate B`、`no acceptance for gate B`、`acceptance says fix-first`：A 门那次看的是 72 小时，顶不了 168 小时这一次"},
-    {"name": "clean_nights_need_no_notes", "kind": "benign", "where": "test:tools/tests/test_checks.py", "given": "两份候选。一份：从上一道门的候选提交到这次的候选，每晚都是绿的，`needs_review` 是空的，没有结论文件。另一份：有一晚红过，`needs_review` 有一条，结论文件写了修好它的提交、后来绿了的运行号，那一条写着没问题", "when": "`python3 -I tools/gate.py --stage B`", "then": "两份都过。第一份不要求有结论文件；第二份在报告里印出那一晚和那一条的结论"}],
+    {"name": "clean_nights_need_no_notes", "kind": "benign", "where": "test:tools/tests/test_checks.py", "given": "两份候选。一份：从 A 门的候选提交到判这道门那一刻，`main` 上每晚都是绿的，`needs_review` 是空的，没有结论文件。另一份：有一晚红过，`needs_review` 有一条，结论文件写了修好它的提交、后来绿了的运行号，那一条写着没问题", "when": "`python3 -I tools/gate.py --stage B`", "then": "两份都过。第一份不要求有结论文件；第二份在报告里印出那一晚和那一条的结论"}],
    "evidence": ["`docs/gates/B-review-<第几次>.md`：阶段验收的结论，提交就是候选提交；没有它，`gate.py --stage B` 不过", "B 门报告", "长跑的核账和资源曲线", "P15-E26 的隔离长跑 168 小时一份报告：轮数、回收时延的分布、残留清单、内存曲线、提交号", "候选版本的第 7 步体验与观测对照（UX01 UX02 UX03 UX04 UX05 UX06 UX07 UX08 满 168 小时）和第 9 步到期 eval 清单，核运行号、摘要、失败与未跑原因。按《04》5.1、13.4 复核。另附 SP01 及 J01 J02 J03 J04 J05 J06 J07 J08 J09 J10 J11 J12 J13 J14 J15 J16 的原始样本索引、负例与结论，未知和未获批逐项列明。核 job-v2 每个 selector 的实跑、原始记录与判据版本。重建 MG01 依赖闭包，过期片须已重跑。SP01 另核同组合并 P95、故障和单轮告警。回读 D09 逐次记录和支持版本，禁止旧成功遮盖新失败。核 501 段外部收条、拒收数、恢复及脱敏。核 EQ01 推荐依据和未跑项，反查独立题号及整树账。"],
    "red_cmd": "python3 -I tools/gate.py --selftest",
    "green_cmd": "python3 -I tools/gate.py --stage B",
