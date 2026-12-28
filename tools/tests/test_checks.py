@@ -5013,17 +5013,12 @@ class CatalogBootstrapTests(unittest.TestCase):
             ):
                 fp = dst / rel
                 orig = fp.read_text(encoding="utf-8")
-                data = json.loads(orig)
-                for t in data["tasks"]:
-                    for x in t.get("cases", []):
-                        if x.get("name") == case:
-                            x["then"] = x["then"] + " " + bad_text
                 for mutation in ("append", "replace"):
                     data = json.loads(orig)
                     for t in data["tasks"]:
                         for x in t.get("cases", []):
                             if x.get("name") == case:
-                                x["then"] = (x["then"] + " " + bad_text) if mutation == "append" else bad_text
+                                x["then"] = (x["then"] + " " + bad_text) if mutation == "append" else "别的说明"
                     fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                     rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                          "--catalog"], cwd=dst, capture_output=True, text=True)
