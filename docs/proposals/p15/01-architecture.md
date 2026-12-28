@@ -97,7 +97,7 @@ flowchart TD
 
 | 进程 | 干什么 | 开数据库吗 |
 |---|---|---|
-| `openagent`（Gateway 没开，或 `--local`）、`openagent -p` | 直接对话，会话跑在自己进程里，和一期一样 | 不开 |
+| `openagent`（Gateway 没开，或 `--local`）、`openagent -p` | 直接对话，会话跑在自己进程里，和一期一样 | 平常不开；少数几处只读打开，例如取长期指令（`memory.md` N-22） |
 | `openagent gateway` | 接入受管对话、网页、聊天平台和客户端，运行共享后台工作 | 拿到数据目录的 `gateway.lock` 才开 |
 
 `openagent task run --here` 没有 Gateway 时临时运行本任务及其子任务，不处理其他任务、定时触发或外部来信，仍发本任务完成通知。竞争同一把锁。Gateway 持有时转给它，另一个 `--here` 持有时退出码 7。见 R-4、R-5、R-110 及 P15-R05、P15-R20、P15-R24、P15-X50。
