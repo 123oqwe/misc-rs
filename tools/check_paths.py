@@ -34,7 +34,7 @@ def _lit_key(line):
 def _module_paths(lines):
     active, depth, out = [], 0, []
     masked = _strip_comments("\n".join(lines))
-    masked = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"',
+    masked = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'',
                     lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked, flags=re.S).splitlines()
     for line in masked:
         s = line
@@ -92,7 +92,7 @@ def _strip_comments(text):
 
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    rx = re.compile(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|-?(?:0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
+    rx = re.compile(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
     return collections.Counter(m.group(0) for m in rx.finditer(text))
 
 def _raw_decls(text):
@@ -117,6 +117,8 @@ def _exit_zero_disabled(lines, n, s):
         if not p or p.startswith("#") or p.startswith("import ") or p.startswith("from "):
             return False
         if p in ('"""', "'''") or p.startswith(('"""', "'''")):
+            return False
+        if re.match(r"^set\s+-[a-zA-Z]*e[a-zA-Z]*$", p):
             return False
         return True
     prior = any(meaningful(x) for x in lines[:n])
@@ -452,8 +454,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             def helper_tokens(items):
                 c = collections.Counter()
                 for _, lines_, _ in items:
-                    c += collections.Counter({k: v for k, v in _literal_tokens(lines_).items()
-                                              if not k.startswith(('"', 'r', 'b', "'"))})
+                    c += _literal_tokens(lines_)
                 return c
             old_tokens = helper_tokens(segs)
             new_tokens = helper_tokens(new_fns.get((mod, name), []))
