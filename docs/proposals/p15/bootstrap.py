@@ -1181,7 +1181,7 @@ def everything(tools, pairs):
     say('PG 同题独立变异反例', list(check_progressive_siblings(by_id, challenges, spec)))
     say('凭证判例、双层 TDD、变异和两项外环', credential_errors(
         by_id, outer, challenges)[:5])
-    say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
+    say('检查数和登记一样', '' if len(outer) == want['checks'] == 706 else f'{len(outer)} 条，登记 {want["checks"]}')
     say('检查不重名', '' if len({o['name'] for o in outer}) == len(outer) else '有重名')
     say('整体检查的归属、批次、by、给当得', [o.get('name') for o in outer if not
         (o.get('name') and o.get('block') in blocks and o.get('by') and
