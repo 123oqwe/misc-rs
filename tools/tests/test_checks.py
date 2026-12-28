@@ -4069,7 +4069,7 @@ class P15PlanChecks(unittest.TestCase):
     def test_fix_card_not_in_module_manifest_passes_plan_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
             fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
@@ -4078,7 +4078,7 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("缺挑战", r.stdout + r.stderr)
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
             fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
@@ -5113,15 +5113,20 @@ class Debts2Checks(unittest.TestCase):
         old = 'const E1: &str = r#"{"a":1}"#;\n'
         new = 'const E1: &str = r#"{"a":2}"#;\n'
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+        self.assertEqual(self.g(old, old + "const X: u32 = 1;\n", path="crates/a/tests/x.rs"), [])
 
     def test_fix_card_change_at_must_exist(self):
-        ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
-        samples = json.loads((TOOLS.parent / "docs/proposals/p15/how-samples.json").read_text(encoding="utf-8"))
-        good = samples["P15-B01"]
-        self.assertEqual(ch["check"]("P15-B01", good), [])
-        bad = json.loads(json.dumps(good))
-        bad["change"][0]["at"] = "no_such_fn"
-        self.assertTrue(any("搜不到" in x for x in ch["check"]("P15-B01", bad)))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            p = root / "docs/tasks/p15-0-fix.json"
+            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"], after=["P15-L01"],
+                         because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
+            fix["how"]["change"] = [{"file": "crates/agent-kernel/src/event.rs", "at": "no_such_fn", "to": "换个不存在的名字"}]
+            p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("搜不到", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

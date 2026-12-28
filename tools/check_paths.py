@@ -50,7 +50,13 @@ LET_LIT_RE = re.compile(
     r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|b?r(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
 
 def _lit_key(line):
-    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+    s = line.strip()
+    i = s.rfind(";")
+    if i >= 0:
+        tail = s[i + 1:].strip()
+        if not tail or tail.startswith("//"):
+            return s[:i + 1]
+    return s
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -149,6 +155,7 @@ def _skip_lit(text, i):
 def _disabled_skip(s):
     if s.strip().startswith("#"):
         return False
+    s = _clean(s)
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
@@ -436,7 +443,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             new_segs = knew.get((mod, fn), [])
             if not new_segs:
                 for (m2, n2), ss in knew.items():
-                    if n2 == fn:
+                    if n2 == fn and (m2, n2) not in kold:
                         new_segs = ss; break
             if not new_segs:
                 continue
