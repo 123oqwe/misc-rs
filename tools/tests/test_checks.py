@@ -2650,9 +2650,18 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             ("P15-X47", "tests/data/drill/packs/crm/pack.toml"),
             ("P15-X50", "tests/scenarios/docker/server.Dockerfile"),
         ):
-            c = {"id": cid, "owns": [fixture]}
+            c = {"id": cid, "kind": "outer", "owns": [fixture]}
             self.assertFalse(b["_is_mutation_patch_file"](fixture, c), cid)
             self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
+        for cid, owns in (
+            ("P15-B39", ["docs/guide/start.md"]),
+            ("P15-C47", ["docs/protocol/examples/node_mini.py", "docs/protocol/node.md"]),
+            ("P15-D05", ["evals/score_choice.py", "evals/lines.toml"]),
+            ("P15-D10", ["evals/score_memory.py"]),
+        ):
+            c = {"id": cid, "owns": owns}
+            for path in owns:
+                self.assertTrue(b["_is_mutation_patch_file"](path, c), (cid, path))
 
     def test_run_round_mutation_script_positive_and_files_from_check(self):
         b = break_module()
