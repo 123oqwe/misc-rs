@@ -15,6 +15,13 @@ pub(crate) fn sync_seam(x: i32) -> i32 {
     x + 1
 }
 
+agent_runtime::seam!(STRING_SEAM: "testkit::seam::string_seam", fn(String) -> usize);
+
+fn string_seam(value: String) -> usize {
+    agent_runtime::via!(STRING_SEAM, value);
+    value.len()
+}
+
 agent_runtime::seam!(OTHER_SEAM: "testkit::seam::other_seam", fn(i32) -> i32);
 
 fn other_seam(x: i32) -> i32 {
@@ -505,18 +512,18 @@ async fn seam_log_names_the_real_caller() {
 
 #[test]
 fn via_checks_for_a_fake_before_passing_arguments() {
-    let source = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/seam.rs"))
-        .expect("read seam.rs");
-    let start = source.find("macro_rules! via").expect("via macro");
-    let end = source[start..]
-        .find("macro_rules! via_async")
-        .expect("via_async macro")
-        + start;
-    let body = &source[start..end];
-    assert!(
-        body.contains("has_fake"),
-        "via! must check for a fake before passing arguments so non-Copy values stay usable"
+    if !crate::alone() {
+        return;
+    }
+    assert_eq!(
+        string_seam(String::from("abcd")),
+        4,
+        "没有假实现时 via! 之后还能用 String"
     );
+    STRING_SEAM.set(|s| s.len() + 10);
+    assert_eq!(string_seam(String::from("abcd")), 14, "有假实现时走假实现");
+    STRING_SEAM.clear();
+    assert_eq!(string_seam(String::from("abcd")), 4, "清掉假实现后照走正文");
 }
 
 #[tokio::test]

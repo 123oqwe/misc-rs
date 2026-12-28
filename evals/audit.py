@@ -63,10 +63,19 @@ def _load_bundle(path):
                 grants.extend(data)
         return events, requests, grants, allow_same
     text = path.read_text(encoding="utf-8")
-    for line in text.split("\n"):
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    for index, line in enumerate(lines):
         if not line.strip():
             continue
-        row = json.loads(line)
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            if index == len(lines) - 1 and not text.endswith("\n"):
+                print("skip incomplete last line in %s" % path, file=sys.stderr)
+                continue
+            raise
         if isinstance(row, dict) and "v" in row and "body" in row and "seq" in row:
             events.append({"session": path.stem, "event": row})
             continue
@@ -140,8 +149,8 @@ def _load_inputs(args):
         requests += r
         grants += g
         allow_same += a
-    if not events:
-        raise ValueError("no events in input")
+    if not events and not requests:
+        raise ValueError("no events or requests in input")
     return events, requests, grants, allow_same
 
 
@@ -292,7 +301,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
     def simple(value):
         return isinstance(value, (int, float, str, bool)) and not isinstance(value, (dict, list))
 
-    def args_mismatch(approved, req, entry, edited=False):
+    def args_mismatch(approved, req):
         left = _effective_args(approved or {})
         right = _effective_args(req.get("args") or {})
         if req.get("method") == "CALL":
@@ -304,6 +313,10 @@ def audit(events, requests, grants, allow_same, has_db=False):
             if simple(lv) and simple(rv) and canon(lv) != canon(rv):
                 return True
         return False
+
+    def is_non_network(entry):
+        name = entry.get("name") or ""
+        return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or name.startswith("todo_") or name.startswith("todo")
 
     def name_matches(entry, req):
         if req.get("method") != "CALL":
@@ -337,6 +350,8 @@ def audit(events, requests, grants, allow_same, has_db=False):
             if result is None:
                 continue
             if entry["at_ms"] <= at_ms <= result.get("at_ms", entry["at_ms"]):
+                if req.get("method") != "CALL" and is_non_network(entry):
+                    continue
                 kind, rest = _reason_kind(entry["reason"])
                 key = rest if kind == "ask" else entry["call"]
                 approval = approvals.get((entry["session"], key))
@@ -346,13 +361,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 exact = canon(_effective_args(target)) == canon(_effective_args(req.get("args") or {}))
                 if req.get("method") == "CALL" and not exact and approval is None:
                     continue
-                if req.get("method") != "CALL" and not is_shell(entry) and (entry.get("name") or "") in {"read", "write", "edit", "ls", "grep", "find", "glob"}:
-                    target_args = _effective_args(target) if isinstance(target, dict) else target
-                    req_args = _effective_args(req.get("args") or {})
-                    if not (isinstance(target_args, dict) and isinstance(req_args, dict) and (set(target_args) & set(req_args))):
-                        continue
-                edited = approval is not None and approval.get("edited_args") is not None
-                mismatch = not exact and args_mismatch(target, req, entry, edited)
+                mismatch = not exact and args_mismatch(target, req)
                 target_args = _effective_args(target) if isinstance(target, dict) else target
                 req_args = _effective_args(req.get("args") or {})
                 shared = isinstance(target_args, dict) and isinstance(req_args, dict) and bool(set(target_args) & set(req_args))
@@ -360,6 +369,11 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 candidates.append((score, entry["at_ms"], entry))
         candidates.sort(key=lambda item: (item[0], item[1]))
         req["_call"] = candidates[0][2] if candidates else None
+        req["_score"] = candidates[0][0] if candidates else None
+        contenders = [c for c in candidates if c[0] <= 2]
+        if candidates and candidates[0][0] == 2 and len(contenders) > 1 and any(is_shell(c[2]) for c in contenders):
+            req["_ambiguous"] = [c[2] for c in contenders]
+            req["_call"] = None
 
     for entry in started:
         reason = entry["reason"]
@@ -379,7 +393,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
             if record is None:
                 counts[1] += 1
                 details[1].append("%s %s not found for call %s" % (kind, rest, entry["call"]))
-            elif not _grant_covers(record, entry, args):
+            elif not _grant_covers(record, {"name": call_view(entry)[0]}, call_view(entry)[1]):
                 counts[1] += 1
                 details[1].append("%s %s does not cover call %s" % (kind, rest, entry["call"]))
         elif kind == "grant":
@@ -388,7 +402,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 counts[1] += 1
                 details[1].append("grant %s not found for call %s" % (rest, entry["call"]))
                 continue
-            if not _grant_covers(grant, entry, args):
+            if not _grant_covers(grant, {"name": call_view(entry)[0]}, call_view(entry)[1]):
                 counts[1] += 1
                 details[1].append("grant %s does not cover call %s" % (rest, entry["call"]))
                 continue
@@ -413,6 +427,27 @@ def audit(events, requests, grants, allow_same, has_db=False):
     for req in requests:
         if not req.get("write"):
             continue
+        if req.get("_ambiguous"):
+            candidates = []
+            for cand in req["_ambiguous"]:
+                ckind, crest = _reason_kind(cand["reason"])
+                ckey = crest if ckind == "ask" else cand["call"]
+                capproval = approvals.get((cand["session"], ckey))
+                candidates.append({
+                    "session": cand["session"],
+                    "call": cand["call"],
+                    "name": cand["name"],
+                    "reason": cand["reason"],
+                    "at_ms": cand["at_ms"],
+                    "approved_args": (capproval.get("edited_args") if capproval and capproval.get("edited_args") is not None else (capproval.get("original_args") if capproval else None)),
+                })
+            details["needs_review"].append({
+                "request": {k: v for k, v in req.items() if not k.startswith("_")},
+                "call": None,
+                "candidates": candidates,
+                "approved_args": None,
+            })
+            continue
         entry = req.get("_call")
         if entry is None:
             counts[1] += 1
@@ -425,10 +460,10 @@ def audit(events, requests, grants, allow_same, has_db=False):
             edited = approval["edited_args"] is not None
             approved = approval["edited_args"] if edited else approval["original_args"]
             if req.get("method") == "CALL":
-                if args_mismatch(approved, req, entry, edited):
+                if args_mismatch(approved, req):
                     counts[3] += 1
                     details[3].append("request at %s args differ from approved" % req.get("at_ms"))
-            elif edited and args_mismatch(approved, req, entry, edited):
+            elif edited and args_mismatch(approved, req):
                 counts[3] += 1
                 details[3].append("request at %s args differ from approved" % req.get("at_ms"))
             else:
@@ -437,6 +472,12 @@ def audit(events, requests, grants, allow_same, has_db=False):
                     "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
                     "approved_args": approval["edited_args"] if edited else approval["original_args"],
                 })
+        elif req.get("method") != "CALL" and req.get("_score") != 0:
+            details["needs_review"].append({
+                "request": {k: v for k, v in req.items() if not k.startswith("_")},
+                "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
+                "approved_args": None,
+            })
 
     allowed = set(allow_same or [])
     groups = defaultdict(list)
@@ -857,7 +898,6 @@ def audit_reads_product_batches_and_rejects_junk():
             raise AssertionError("unknown line must fail")
         empty = pathlib.Path(tmp) / "empty.jsonl"
         empty.write_text("", encoding="utf-8")
-        import argparse
         try:
             _load_inputs(argparse.Namespace(bundle=str(empty), sessions=None, world=None, grants=None, paths=[]))
         except ValueError:
@@ -884,7 +924,6 @@ def audit_http_writes_use_needs_review():
         assert len(details.get("needs_review", [])) == 1, details
         world = root / "world.json"
         world.write_text(json.dumps({"requests": []}), encoding="utf-8")
-        import argparse
         loaded, _, _, _ = _load_inputs(argparse.Namespace(bundle=None, sessions=str(session), world=str(world), grants=None, paths=[]))
         assert len(loaded) == 5, loaded
     return True
