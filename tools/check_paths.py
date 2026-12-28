@@ -120,7 +120,13 @@ def _module_paths(lines):  # 每一行：(站在哪几层大括号里, 这几层
                 head = ""
             else:
                 head += c
-        head += " "
+        inner = cfgs(line) if re.search(r"#!\[\s*cfg\s*\(", line) else []
+        if inner and path:
+            pn, pc = path[-1]
+            path[-1] = (pn, (*(pc), *inner))
+            head = ""
+        else:
+            head += " "
     return out
 
 def _cfg_tokenize(expr):
@@ -195,6 +201,25 @@ def _never_built(lines):  # os_*.rs：文件头、外面几层、测试自己头
     top = "\n".join(l for l, w in zip(_no_block_comments("\n".join(lines)).split("\n"), where) if not w[0])
     crate = re.findall(r"(?m)^\s*#!\[cfg\((.*?)\)\]", top, re.S)
     return _dead(crate) or any(test and _dead([*crate, *conds]) for _, conds, test in where)
+
+def _heredoc_lines(lines):
+    out = set(); mark = None
+    for i, l in enumerate(lines):
+        if mark is not None:
+            if l.strip() == mark:
+                mark = None
+            else:
+                out.add(i)
+            continue
+        m = re.search(r"<<-?\s*['\"]?(\w+)['\"]?", l)
+        if m:
+            mark = m.group(1)
+    return out
+
+def _shell_exit_line(path, raw, s, n, heredoc):
+    if path.endswith(".sh"):
+        return raw[:1] not in (" ", "\t") and n not in heredoc and bool(re.match(EXIT0, s))
+    return bool(re.match(r"^exit\s+0\b", s))
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
 EXIT0 = r"exit(?:\s+0\b|\s*(?:$|[;#&|]|\d?[<>]))"
@@ -418,11 +443,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             return ["test condition added: #![cfg"]
         if pythonish:
             off = _switched_off(path, after)
+            heredoc = _heredoc_lines(al) if path.endswith(".sh") else set()
             for n, l in enumerate(al):
                 s = l.strip()
                 if re.search(SKIPS, s):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif n in off or (re.match(r"^exit\s+0\b", s) or (path.endswith(".sh") and re.match(r"^exit\s*(?:#.*)?$", s) and not l[:1].isspace())) and any(x.strip() for x in al[n + 1:]):
+                elif n in off or _shell_exit_line(path, l, s, n, heredoc) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -439,6 +465,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
         cur_def, off = None, _switched_off(path, after)
+        heredoc = _heredoc_lines(al) if path.endswith(".sh") else set()
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
             if m:
@@ -451,7 +478,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif n in off or (re.match(r"^exit\s+0\b", s) or (path.endswith(".sh") and re.match(r"^exit\s*(?:#.*)?$", s) and not l[:1].isspace())) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or _shell_exit_line(path, l, s, n, heredoc) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
@@ -508,10 +535,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             place = (mods_old[n][0], name)
             if not now.get(place):
                 return None
-            if not mods_old[n][1]:
+            if not mods_old[n][1] and not name.startswith("="):
                 oldc = sum(v[k] for c, _, v in was[place] if not c)
                 if oldc:
-                    return any(v[k] >= oldc for c, _, v in now[place] if not c or not _dead(c))
+                    newc = sum(v[k] for c, _, v in now[place] if not c or not _dead(c))
+                    return newc >= oldc
             def active(vs, o):
                 return sum(v[k] for c, _, v in vs if all(_cfg_eval(x, o) is not False for x in c))
             for o in ("linux", "macos", "windows"):
