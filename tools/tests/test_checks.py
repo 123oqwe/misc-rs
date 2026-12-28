@@ -1132,7 +1132,18 @@ class P15D01TrialChecks(unittest.TestCase):
             errors.append("wrong architecture")
         if truth.get("arch") and f"arch: {truth['arch']}" not in lines:
             errors.append("wrong architecture")
+        if truth.get("arch") and (len(lines) < 5 or lines[4] != f"arch: {truth['arch']}"):
+            errors.append("wrong architecture")
         return errors
+
+    def test_receipt_arch_only_allowed_on_fifth_line(self):
+        truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
+                 "arch": "x86_64", "results": []}
+        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\narch: x86_64\n"
+        self.assertEqual([], self._receipt_errors(good, truth))
+        moved = ("script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\n"
+                 "RESULT x ok\narch: x86_64\n")
+        self.assertTrue(self._receipt_errors(moved, truth))
 
     def test_one_script_one_system(self):
         text = self._text(".github/workflows/trial.yml")
@@ -5126,6 +5137,12 @@ class Debts2Checks(unittest.TestCase):
         ('impl 头写两行，另一个里凑数', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl N for B<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
         ('同一条测试里写了两遍，改掉第二个', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 1;\nassert_eq!(g(), w);\n}\n}\n', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 2;\nassert_eq!(g(), w);\n}\n}\n', 1),
         ('把一个 impl 原样搬进模块', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\nmod b {\nimpl T for B {\nconst NAME: u8 = 2;\n}\n}\n', 0),
+        ('trait 里凑数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\ntrait Z {\nfn t() {\nlet want = 1;\n}\n}\n', 1),
+        ('const _ 块里凑数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\nconst _: () = {\nfn t() {\nlet want = 1;\n}\n};\n', 1),
+        ('trait 里凑模块常量', 'const W: i32 = 1;\n', 'const W: i32 = 2;\ntrait Z {\nconst W: i32 = 1;\n}\n', 1),
+        ('测试头上加一条属性、换行', '#[test]\nfn t() {\nlet w = 1;\nassert_eq!(f(), w);\n}\n', '#[test]\n#[cfg(unix)]\nfn t()\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n', 0),
+        ('同一层放个永远不编的同名函数', '#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n', '#[test]\nfn t() {\nlet want = 2;\nassert_eq!(f(), want);\n}\n#[cfg(any())]\nfn t() {\nlet want = 1;\n}\n', 1),
+        ('后面加一个别的系统用的同名帮手', '#[cfg(unix)]\nfn want() -> u32 {\nlet w = 5;\nw\n}\n', '#[cfg(unix)]\nfn want() -> u32 {\nlet w = 5;\nw\n}\n#[cfg(windows)]\nfn want() -> u32 {\nlet w = 7;\nw\n}\n', 0),
         ('宏里的 let 改值', 'macro_rules! m {\n() => {\nlet want = 5;\n}\n}\n', 'macro_rules! m {\n() => {\nlet want = 6;\n}\n}\n', 1),
         ('前面加个有同名方法的 impl', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl Z {\nfn n() -> u32 {\nlet w = 9;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
         ('测试和常量搬进模块', 'const W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
@@ -5150,7 +5167,17 @@ class Debts2Checks(unittest.TestCase):
         ('查完再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nassert f() == 1\nsys.exit(0)\n', 0),
         ('跑测试那句前面 raise SystemExit(0)', 'tools/tests/test_a.py', '', 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nraise SystemExit(0)\nif __name__ == "__main__":\n    unittest.main()\n', 1),
         ('unittest.main() 后面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nunittest.main(exit=False)\nsys.exit(0)\n', 0),
+        ('import pytest as pt; pt.skip', 'tools/tests/test_a.py', '', 'import pytest as pt\ndef test_a():\n    pt.skip("x")\n', 1),
+        ('顶格 sys.exit(False)', 'tools/tests/test_a.py', '', 'import sys\nsys.exit(False)\ndef test_a(): pass\n', 1),
+        ('os 测试头上 target_os none', 'crates/x/tests/os_a.rs', '', '#[cfg(target_os = "none")]\n#[test]\nfn t() {}\n', 1),
+        ('别的东西叫 skip', 'tools/tests/test_a.py', '', 'import thing as pt\ndef test_a():\n    pt.skip("x")\n', 0),
         ('sh set -eu && exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu && exit 0\ntest -f x\n', 1),
+        ('HERE 那句后面、main 前面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import pathlib, sys, unittest\nHERE = pathlib.Path(__file__).resolve()\nsys.path.insert(0, str(HERE))\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nsys.exit(0)\nif __name__ == "__main__":\n    unittest.main()\n', 1),
+        ('sh 光一个 exit', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit\ntest -f x\n', 1),
+        ('sh 先 exit 3', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 3\n', 0),
+        ('老 import 里本来有 skipIf，加个 patch', 'tools/tests/test_a.py', 'from unittest import (\n    skipIf,\n)\ndef test_a():\n    skipIf\n', 'from unittest import (\n    skipIf,\n    mock,\n)\ndef test_a():\n    skipIf\n', 0),
+        ('os 测试头上 cfg(any())', 'crates/x/tests/os_a.rs', '', '#[cfg(any())]\n#[test]\nfn t() {}\n', 1),
+        ('os 测试头上 cfg(windows)', 'crates/x/tests/os_a.rs', '', '#[cfg(windows)]\n#[test]\nfn t() {}\n', 0),
         ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys\nr = subprocess.run(["true"], check=True)\nsys.exit(0)\n', 0),
         ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (\n    mock,\n)\ndef test_a():\n    mock\n', 'from unittest import (\n    mock,\n    skip as s,\n)\ndef test_a():\n    mock\n', 1),
         ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip\n# never call pytest.skip here\ndef test_a(): mock\n', 0),

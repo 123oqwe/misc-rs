@@ -105,27 +105,19 @@ def _module_paths(lines):
             if j <= i: j = i + 1
             buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
         buf.append(c); i += 1
-    masked, head = "".join(buf).splitlines(), ""
-    for line in masked:
-        s = line
-        if head or re.match(r"^\s*(?:unsafe\s+)?impl\b[^{;]*$", s):  # `impl` 那句写了好几行，等到 `{`
-            head = (head + " " + s.strip()).strip()
-            if "{" not in s:
-                out.append("::".join(x[0] for x in active))
-                continue
-            s, head = head, ""
-        m = re.match(r"^\s*(?:(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)|(?:unsafe\s+)?(impl\b[^{]*?))\s*\{", s)
-        if m:
-            out.append("::".join(x[0] for x in active))
-            opens, closes = s.count("{"), s.count("}")
-            depth += opens - closes
-            if opens > closes:
-                active.append((m.group(1) or m.group(2), depth))
-        else:
-            out.append("::".join(x[0] for x in active))
-            depth += s.count("{") - s.count("}")
-        while active and depth < active[-1][1]:
-            active.pop()
+    path, head, out = [], "", []
+    for line in "".join(buf).split("\n"):  # 每一行开头站在哪几层大括号里，层名就是 `{` 前面那句
+        out.append("::".join(path))
+        for c in line:
+            if c == "{":
+                path.append(re.sub(r"\s+", " ", re.sub(r"#!?\[[^\]]*\]", "", head)).strip()); head = ""
+            elif c == "}":
+                path = path[:-1]; head = ""
+            elif c == ";":
+                head = ""
+            else:
+                head += c
+        head += " "
     return out
 
 def _cfg_tokenize(expr):
@@ -192,9 +184,11 @@ def _cfg_eval(expr, osname):
     except Exception:
         return None
 
-def _never_built(lines):  # 文件头的 #![cfg(…)]，哪个系统都不成立
-    crate = [m.group(1) for _, t, _ in _attr_spans(lines).values() if (m := re.match(r"#!\[cfg\((.*)\)\]", t.strip(), re.S))]
-    return bool(crate) and all(any(_cfg_eval(e, o) is False for e in crate) for o in ("linux", "macos", "windows"))
+def _never_built(lines):  # 有一条 cfg 哪个系统都不成立；文件头那几条要一起看
+    each = [(m.group(1), m.group(2)) for _, t, _ in _attr_spans(lines).values() if (m := re.match(r"#(!?)\[cfg\((.*)\)\]", t.strip(), re.S))]
+    crate = [e for bang, e in each if bang]
+    dead = lambda es: all(any(_cfg_eval(e, o) is False for e in es) for o in ("linux", "macos", "windows"))
+    return bool(crate) and dead(crate) or any(dead([e]) for _, e in each)
 
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
@@ -203,7 +197,7 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
             for s in ([] if l.strip().startswith("#") else re.split(r";|&&|\|\|", l)):
                 s = s.strip()
                 if s and not re.match(r"set\s+[-+]", s):
-                    return {n} if re.match(r"exit\s+0\b", s) else set()
+                    return {n} if re.fullmatch(r"exit(?:\s+0)?(?:\s+#.*)?", s) else set()
         return set()
     try:
         tree = ast.parse(text)
@@ -212,16 +206,17 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
     off = set()
     for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
         said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
-        if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0)?\)|SystemExit(?:\(0?\))?", said) and (
-                any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for x in tree.body[i + 1:])
+        if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0|None|False)?\)|SystemExit(?:\((?:0|None|False)?\))?", said) and (
+                i + 1 < len(tree.body)
                 or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
                            if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
+    pt = {f"{a.asname or a.name}.{x}" for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names if a.name == "pytest" for x in ("skip", "importorskip")}
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.importorskip"):
+        if isinstance(n, ast.Call) and ast.unparse(n.func) in pt:
             off.add(n.lineno - 1)
         elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
-            off.update(range(n.lineno - 1, n.end_lineno))
+            off.update(a.lineno - 1 for a in n.names if a.name.lower().startswith(("skip", "importorskip")))
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
@@ -517,9 +512,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             segs = nb.get(fn, [])
             if not segs:
                 continue
-            k, here = _lit_key(line), (mods_old[next(a for a, z, _ in ranges_old if a <= start < z)], fn)
-            if here in fns_new:
-                same = sum(s[k] for s in fns_new[here]) >= sum(s[k] for s in fns_old[here])
+            k, top = _lit_key(line), next(a for a, z, _ in ranges_old if a <= start < z)
+            here = (mods_old[top], fn)
+            nth = sum(1 for a, _, _ in old_segs if a < top and mods_old[a] == here[0])  # 同一层里第几个同名的
+            if nth < len(fns_new.get(here, ())):
+                same = fns_new[here][nth][k] >= fns_old[here][nth][k]
             else:  # 搬走了：照原来的规矩
                 same = k in {_lit_key(l) for l in segs[0][1]}
             if not same:
