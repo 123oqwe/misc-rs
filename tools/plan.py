@@ -360,6 +360,21 @@ def _gate_evidence_ok(root, card):
         return False
     r = subprocess.run(["git", "cat-file", "-e", f"{m.group(1)}^{{commit}}"], cwd=root,
                        capture_output=True, text=True)
+    if r.returncode != 0:
+        return False
+    commit_sha = subprocess.run(["git", "rev-parse", m.group(1)], cwd=root,
+                                capture_output=True, text=True)
+    if commit_sha.returncode != 0:
+        return False
+    sha_full = commit_sha.stdout.strip()
+    for ref in ("origin/main", "main"):
+        chk = subprocess.run(["git", "rev-parse", "--verify", ref], cwd=root,
+                             capture_output=True, text=True)
+        if chk.returncode != 0:
+            continue
+        anc = subprocess.run(["git", "merge-base", "--is-ancestor", sha_full, ref], cwd=root)
+        return anc.returncode == 0
+    return False
     return r.returncode == 0
 
 
