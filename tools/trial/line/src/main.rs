@@ -20,7 +20,7 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>) -> String {
     let _ = enable_raw_mode();
     if let Some(flag) = &wake {
         let f = flag.clone();
-        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(800)); f.store(true, Ordering::Relaxed); });
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(2000)); f.store(true, Ordering::Relaxed); });
     }
     if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::EnableBracketedPaste); }
     let mut buf: Vec<char> = initial.chars().collect();
@@ -120,11 +120,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             }
         }
     });
-    for _ in 0..80 {
-        if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::thread::sleep(Duration::from_millis(500));
+    std::thread::sleep(Duration::from_millis(800));
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
@@ -143,7 +139,7 @@ fn run_case(mode: &str) -> Result<String, String> {
                     std::thread::sleep(Duration::from_millis(1));
                 }
             }
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(2000));
             send(b"\r");
         }
         "paste_bad" => { send(b"line0\r"); std::thread::sleep(Duration::from_millis(60)); }
@@ -158,7 +154,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
-        "wake" => { send(b"half a"); std::thread::sleep(Duration::from_millis(1500)); send(b" line\r"); }
+        "wake" => { send(b"half a"); std::thread::sleep(Duration::from_millis(2500)); send(b" line\r"); }
         _ => { send(b"hello\r"); }
     }
     let mut waited = 0;
