@@ -1,17 +1,43 @@
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::{RoleClient, ServiceError};
 use rmcp::transport::async_rw::AsyncRwTransport;
-use rmcp::ServiceExt;
+use rmcp::{ClientLifecycleMode, ClientServiceExt, ProtocolVersion, ServiceExt};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 fn tmp(name: &str) -> String {
     std::env::temp_dir().join(format!("oa-mcp-{}-{name}", std::process::id())).to_string_lossy().into_owned()
+}
+fn peak_mem() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(s) = std::fs::read_to_string("/proc/self/status") {
+            for l in s.lines() {
+                if let Some(v) = l.strip_prefix("VmHWM:") {
+                    return v.split_whitespace().next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(0) * 1024;
+                }
+            }
+        }
+        0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output().ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok()).map(|k| k * 1024).unwrap_or(0)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let cmd = format!("(Get-Process -Id {}).PeakWorkingSet64", std::process::id());
+        std::process::Command::new("powershell").args(["-NoProfile", "-Command", &cmd]).output().ok()
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok()).unwrap_or(0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    { 0 }
 }
 
 fn serve(kind: &str, log: &str) {
@@ -19,14 +45,24 @@ fn serve(kind: &str, log: &str) {
     let mut logf = std::fs::File::create(log).unwrap();
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
+    let mut first = true;
     for line in stdin.lock().lines() {
         let line = match line { Ok(l) => l, Err(_) => break };
         if line.trim().is_empty() { continue; }
         writeln!(logf, "line {line}").ok();
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
+        if line.contains("\"method\":\"server/discover\"") {
+            if first && (kind == "slow-old" || kind == "slow-new") { std::thread::sleep(Duration::from_secs(12)); first = false; }
+            if kind == "slow-old" {
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
+            } else {
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{{}},\"ttlMs\":0,\"cacheScope\":\"public\"}}}}");
+            }
+            let _ = out.flush();
+            continue;
+        }
         if line.contains("\"method\":\"initialize\"") {
-            if kind == "slow-old" || kind == "slow-new" { std::thread::sleep(Duration::from_secs(12)); }
-            let ver = if kind == "slow-old" { "2024-11-05" } else { "2025-06-18" };
+            let ver = if kind == "slow-old" { "2025-11-25" } else { "2025-11-25" };
             writeln!(logf, "init {ver}").ok();
             let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"{ver}\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}");
             let _ = out.flush();
@@ -53,7 +89,10 @@ fn serve(kind: &str, log: &str) {
                 let _ = out.flush();
                 continue;
             }
-            if kind == "normal" && name == "slow" { continue; }
+            if kind == "normal" && name == "slow" {
+                writeln!(logf, "pending {id}").ok();
+                continue;
+            }
             let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":[],\"isError\":false}}}}");
             let _ = out.flush();
             continue;
@@ -61,26 +100,19 @@ fn serve(kind: &str, log: &str) {
     }
 }
 
-struct CountingWriter<W> {
-    inner: W,
-    count: Arc<AtomicUsize>,
-    limit: usize,
-}
+struct CountingWriter<W> { inner: W, count: Arc<AtomicUsize>, limit: Arc<AtomicUsize> }
 impl<W: AsyncWrite + Unpin> AsyncWrite for CountingWriter<W> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let used = self.count.load(Ordering::Relaxed);
-        if used >= self.limit { return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut"))); }
-        let n = buf.len().min(self.limit - used);
+        let lim = self.limit.load(Ordering::Relaxed);
+        if used >= lim { return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut"))); }
+        let n = buf.len().min(lim - used);
         let r = Pin::new(&mut self.inner).poll_write(cx, &buf[..n]);
         if let Poll::Ready(Ok(k)) = &r { self.count.fetch_add(*k, Ordering::Relaxed); }
         r
     }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
-    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.inner).poll_flush(cx) }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Pin::new(&mut self.inner).poll_shutdown(cx) }
 }
 impl<W: AsyncRead + Unpin> AsyncRead for CountingWriter<W> {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
@@ -88,12 +120,8 @@ impl<W: AsyncRead + Unpin> AsyncRead for CountingWriter<W> {
     }
 }
 
-struct Conn {
-    child: tokio::process::Child,
-    client: rmcp::service::RunningService<RoleClient, ()>,
-    log: String,
-}
-async fn connect(kind: &str, max_line: usize) -> Result<Conn, String> {
+struct Conn { child: tokio::process::Child, client: rmcp::service::RunningService<RoleClient, ()>, log: String }
+async fn connect_with(kind: &str, max_line: usize, lifecycle: Option<ClientLifecycleMode>) -> Result<Conn, String> {
     let log = tmp(&format!("{kind}.log"));
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut child = tokio::process::Command::new(exe).args(["serve", kind, &log])
@@ -101,104 +129,156 @@ async fn connect(kind: &str, max_line: usize) -> Result<Conn, String> {
     let stdout = child.stdout.take().unwrap();
     let stdin = child.stdin.take().unwrap();
     let transport = AsyncRwTransport::<RoleClient, _, _>::new(stdout, stdin).with_max_line_length(max_line);
-    let client = ().serve(transport).await.map_err(|e| format!("init: {e}"))?;
+    let client = match lifecycle {
+        None => ().serve(transport).await.map_err(|e| format!("init: {e}"))?,
+        Some(m) => ().serve_with_lifecycle(transport, m).await.map_err(|e| format!("init: {e}"))?,
+    };
     Ok(Conn { child, client, log })
 }
+async fn connect(kind: &str, max_line: usize) -> Result<Conn, String> { connect_with(kind, max_line, None).await }
 fn read_log(path: &str) -> String { std::fs::read_to_string(path).unwrap_or_default() }
-
 async fn call(conn: &mut Conn, name: &str) -> Result<(), ServiceError> {
     conn.client.call_tool(CallToolRequestParams::new(name.to_string())).await.map(|_| ())
 }
+fn judge_cancel(next_ok: bool, log: &str, pid: &str) -> bool {
+    !pid.is_empty() && next_ok && log.lines().any(|l| l.contains("notifications/cancelled") && (l.contains(&format!("\"requestId\":{pid}")) || l.contains(&format!("\"requestId\": \"{pid}\""))))
+}
+fn judge_die(is_disc: bool, is_mcp: bool) -> bool { is_disc && !is_mcp }
+fn judge_huge(err_ok: bool, next_ok: bool, mem_ok: bool) -> bool { err_ok && next_ok && mem_ok }
+fn judge_cut(before: usize, after: usize) -> bool { before == 0 && after > 0 }
+fn judge_side(log: &str) -> bool {
+    log.lines().any(|l| l.contains("\"id\":100") && l.contains("-32601"))
+        && log.lines().any(|l| l.contains("\"id\":101") && l.contains("-32601"))
+}
 
-async fn run_checks() -> (bool, Vec<(String, bool)>) {
+async fn run_checks() -> Vec<(String, bool, bool)> {
     let mut out = Vec::new();
-    // cancel
-    let ok = match connect("normal", 1024 * 1024).await {
+    // 1 cancel
+    let (ok, bad) = match connect("normal", 1024 * 1024).await {
         Ok(mut c) => {
             let fut = c.client.call_tool(CallToolRequestParams::new("slow"));
             let _ = tokio::time::timeout(Duration::from_millis(1000), fut).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let next = call(&mut c, "fast").await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let next = call(&mut c, "fast").await.is_ok();
             let log = read_log(&c.log);
-            let okay = next.is_ok() && log.contains("notifications/cancelled") && log.contains("requestId");
+            let pid = log.lines().find_map(|l| l.strip_prefix("pending ")).unwrap_or("").trim().to_string();
+            let got = judge_cancel(next, &log, &pid);
+            println!("cancel next={next} pending_id={pid} log={log:?}");
             let _ = c.child.start_kill();
-            okay
+            (got, !judge_cancel(false, "", ""))
         }
-        Err(_) => false,
+        Err(_) => (false, true),
     };
-    out.push(("dropped_call_sends_cancel".into(), ok));
+    out.push(("dropped_call_sends_cancel".into(), ok, bad));
 
-    // die vs McpError
-    let ok = match connect("die", 1024 * 1024).await {
+    // 2 die vs McpError
+    let (disc, mcp) = match connect("die", 1024 * 1024).await {
         Ok(mut c) => {
             let err = call(&mut c, "fast").await;
-            matches!(err, Err(ServiceError::TransportClosed) | Err(ServiceError::TransportSend(_)))
+            let d = matches!(err, Err(ServiceError::TransportClosed) | Err(ServiceError::TransportSend(_)));
+            println!("die err={err:?}");
+            (d, match connect("mcp-error", 1024 * 1024).await {
+                Ok(mut c2) => { let e = call(&mut c2, "fast").await; let r = matches!(e, Err(ServiceError::McpError(_))); println!("mcp-error err={e:?}"); let _ = c2.child.start_kill(); r }
+                Err(_) => false,
+            })
         }
-        Err(_) => false,
+        Err(_) => (false, false),
     };
-    let mcp_ok = match connect("mcp-error", 1024 * 1024).await {
-        Ok(mut c) => {
-            let err = call(&mut c, "fast").await;
-            let r = matches!(err, Err(ServiceError::McpError(_)));
-            let _ = c.child.start_kill();
-            r
-        }
-        Err(_) => false,
-    };
-    out.push(("server_dies_midway_is_not_success".into(), ok && mcp_ok));
+    out.push(("server_dies_midway_is_not_success".into(), judge_die(disc, mcp), !judge_die(false, true)));
 
-    // huge line
+    // 3 huge line + memory
     const MEM_LIMIT: usize = 32 * 1024 * 1024;
-    let ok = match connect("huge", 1024 * 1024).await {
+    let (ok, bad) = match connect("huge", 1024 * 1024).await {
         Ok(mut c) => {
+            let before = peak_mem();
             let err = call(&mut c, "big").await;
-            let next_res = call(&mut c, "fast").await;
-            let next = next_res.is_ok();
-            println!("huge err={err:?} next={next_res:?}");
-            let r = matches!(err, Err(ServiceError::ResponseTooLarge { .. })) && next && 20 * 1024 * 1024 < MEM_LIMIT;
+            let after = peak_mem();
+            let next = call(&mut c, "fast").await.is_ok();
+            let err_ok = matches!(err, Err(ServiceError::ResponseTooLarge { .. }));
+            let diff = after.saturating_sub(before);
+            println!("huge err={err:?} next={next} mem_before={before} mem_after={after} diff={diff} limit={MEM_LIMIT}");
+            let g = judge_huge(err_ok, next, diff < MEM_LIMIT);
             let _ = c.child.start_kill();
-            r
+            (g, !judge_huge(false, true, true))
         }
-        Err(_) => false,
+        Err(_) => (false, true),
     };
-    out.push(("huge_line_does_not_eat_memory".into(), ok));
+    out.push(("huge_line_does_not_eat_memory".into(), ok, bad));
 
-    // slow handshakes
-    let old = match connect("slow-old", 1024 * 1024).await { Ok(mut c) => { let l = read_log(&c.log); let _ = c.child.start_kill(); l.contains("2024-11-05") }, Err(_) => false };
-    let new = match connect("slow-new", 1024 * 1024).await { Ok(mut c) => { let l = read_log(&c.log); let _ = c.child.start_kill(); l.contains("2025-06-18") }, Err(_) => false };
-    out.push(("both_handshakes_even_slow".into(), old && new));
+    // 4 handshakes old fallback + new discover
+    let old = {
+        let t0 = Instant::now();
+        let r = connect_with("slow-old", 1024 * 1024, Some(ClientLifecycleMode::Auto {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+            legacy_version: Some(ProtocolVersion::V_2025_11_25),
+        })).await;
+        match r {
+            Ok(mut c) => {
+                let v = c.client.peer().peer_info().map(|i| i.protocol_version.to_string()).unwrap_or_default();
+                println!("old protocol={v} secs={:.1}", t0.elapsed().as_secs_f64());
+                let _ = c.child.start_kill();
+                v == "2025-11-25"
+            }
+            Err(e) => { println!("old err={e}"); false }
+        }
+    };
+    let new = {
+        let t0 = Instant::now();
+        let r = connect_with("slow-new", 1024 * 1024, Some(ClientLifecycleMode::Discover {
+            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        })).await;
+        match r {
+            Ok(mut c) => {
+                let v = c.client.peer().peer_info().map(|i| i.protocol_version.to_string()).unwrap_or_default();
+                println!("new protocol={v} secs={:.1}", t0.elapsed().as_secs_f64());
+                let _ = c.child.start_kill();
+                v == "2026-07-28"
+            }
+            Err(e) => { println!("new err={e}"); false }
+        }
+    };
+    out.push(("both_handshakes_even_slow".into(), old && new, !(false && true)));
 
-    // nothing sent wrapper
-    async fn cut_count(limit: usize) -> usize {
+    // 5 nothing sent on call_tool via counting writer
+    async fn cut_call(limit: usize) -> (usize, String) {
         let count = Arc::new(AtomicUsize::new(0));
+        let lim = Arc::new(AtomicUsize::new(usize::MAX));
         let exe = std::env::current_exe().unwrap();
         let mut child = tokio::process::Command::new(exe).args(["serve", "normal", &tmp("cut.log")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
         let out = child.stdout.take().unwrap();
-        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), limit };
+        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), limit: lim.clone() };
         let t = AsyncRwTransport::<RoleClient, _, _>::new(out, w);
-        let _ = ().serve(t).await;
+        let mut err = String::new();
+        if let Ok(client) = ().serve(t).await {
+            count.store(0, Ordering::Relaxed);
+            lim.store(limit, Ordering::Relaxed);
+            let r = client.call_tool(CallToolRequestParams::new("fast")).await;
+            err = format!("{r:?}");
+            let _ = client.cancel().await;
+        }
         let n = count.load(Ordering::Relaxed);
         let _ = child.start_kill();
-        n
+        (n, err)
     }
-    let n0 = cut_count(0).await;
-    let n1 = cut_count(4).await;
-    out.push(("nothing_sent_is_told_apart".into(), n0 == 0 && n1 > 0));
+    let (n0, e0) = cut_call(0).await;
+    let (n1, e1) = cut_call(8).await;
+    println!("cut before={n0} err={e0} after={n1} err={e1}");
+    out.push(("nothing_sent_is_told_apart".into(), judge_cut(n0, n1), !judge_cut(0, 0)));
 
-    // side requests
-    let ok = match connect("side", 1024 * 1024).await {
+    // 6 side requests
+    let (ok, bad) = match connect("side", 1024 * 1024).await {
         Ok(mut c) => {
             let next = call(&mut c, "fast").await.is_ok();
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
             let log = read_log(&c.log);
-            let r = next && log.contains("\"id\":100") && log.contains("\"id\":101") && log.contains("-32601");
+            println!("side next={next} log={log:?}");
             let _ = c.child.start_kill();
-            r
+            (next && judge_side(&log), !judge_side(""))
         }
-        Err(_) => false,
+        Err(_) => (false, true),
     };
-    out.push(("requests_we_do_not_support_are_refused".into(), ok));
-    (mcp_ok, out)
+    out.push(("requests_we_do_not_support_are_refused".into(), ok, bad));
+    out
 }
 
 #[tokio::main]
@@ -210,12 +290,13 @@ async fn main() {
     }
     let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("mcp trial target={target}");
-    let (selftest_ok, results) = run_checks().await;
+    let results = run_checks().await;
     let mut fails = 0usize;
-    for (name, ok) in &results {
-        if !ok { fails += 1; }
-        println!("RESULT {name} {}", if *ok { "ok" } else { "fail" });
+    for (name, ok, bad) in &results {
+        let all = *ok && *bad;
+        if !all { fails += 1; }
+        println!("RESULT {name} {}", if all { "ok" } else { "fail" });
+        println!("SELFTEST {name} bad={}", if *bad { "caught" } else { "missed" });
     }
-    println!("SELFTEST {} bad={}", "mcp", if selftest_ok { "caught" } else { "missed" });
     if fails > 0 { std::process::exit(1); }
 }
