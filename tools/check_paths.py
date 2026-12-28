@@ -542,6 +542,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
                 else:  # 搬走了：只认同名的新块；测试只认带测试属性的
+                    if any(place in now[o2] for o2 in OSES):
+                        continue
                     def ok(p):
                         return not is_test or p in tests_new[o]
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
@@ -573,7 +575,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
-            if lost(next(a for a, z, _ in ranges_old if a <= start < z), fn, _lit_key(line), is_test):
+            block_tested = next((t for st, ls, t in old_segs if st <= start < st + len(ls)), is_test)
+            if lost(next(a for a, z, _ in ranges_old if a <= start < z), fn, _lit_key(line), block_tested):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
