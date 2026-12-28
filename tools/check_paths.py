@@ -428,9 +428,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if not LET_LIT_RE.match(line):
                 continue
             fn = next((name for a, b, name in ranges_old if a <= start < b), None)
-            if fn in allow_funcs or fn in helper_funcs:
-                continue
             mod = mods_old[start] if start < len(mods_old) else ""
+            old_segs = old_fns.get((mod, fn), []) if fn is not None else []
+            is_test_fn = any(tested for _, _, tested in old_segs)
+            if fn in allow_funcs or (fn is not None and not is_test_fn):
+                continue
             if fn is None:
                 key = (mod, _lit_key(line))
                 if key not in reported and new_all[key] < base_all[key]:
@@ -452,9 +454,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         old_raw = _raw_decls(before)
         new_raw = {(mod, name, val) for _, mod, name, val in _raw_decls(after)}
         for line, mod, name, val in old_raw:
-            rf = next((nm for a, b, nm in ranges_old if a <= line - 1 < b), None)
-            if rf in allow_funcs or rf in helper_funcs:
-                continue
+            rf = None
+            rf_tested = False
+            idx = line - 1
+            for (m0, n0), segs0 in old_fns.items():
+                for st0, ls0, t0 in segs0:
+                    if st0 <= idx < st0 + len(ls0):
+                        rf, rf_tested = n0, t0
+                        break
+                if rf is not None:
+                    break
+            if rf is not None:
+                if rf in allow_funcs or (rf in helper_funcs and not rf_tested) or not rf_tested:
+                    continue
             if (mod, name, val) not in new_raw:
                 where = f" in {mod}" if mod else ""
                 issues.append(f"line {line}: let literal changed or removed{where}: {name}")
