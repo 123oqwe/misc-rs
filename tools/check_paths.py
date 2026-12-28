@@ -81,6 +81,9 @@ def _data_return(segs, structs):
             return True
         if re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
             return True
+        m = re.fullmatch(r"\[\s*(.+?)\s*;\s*[0-9_]+\s*\]", t) or re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?\[\s*(.+?)\s*\]", t)
+        if m:
+            return data(m.group(1))
         for wrap in ("Vec", "Option"):
             if t.startswith(wrap + "<") and t.endswith(">"):
                 return data(t[len(wrap) + 1:-1])
@@ -247,7 +250,7 @@ def _explanation_mask(text):
             cs = _top_commas(text, op, cl)
             if len(cs) >= need:
                 mark(cs[need - 1] + 1, cl)
-    for m in re.finditer(r'\.(?:expect|log)\s*\(', text):
+    for m in re.finditer(r'\.(?:expect|expect_err|log)\s*\(', text):
         if in_str(m.start()):
             continue
         op = m.end() - 1
@@ -285,6 +288,13 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 out.setdefault((mod, name), []).append(seg)
         return out
     old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
+    named_ok = set()
+    for (mod0, name0), segs0 in old_fns.items():
+        has_a0 = any(("assert" in l or "panic!(" in l or ".unwrap_err(" in l)
+                      for _, lines0, _ in segs0 for l in lines0)
+        is_t0 = any(t0 for _, _, t0 in segs0)
+        if name0 in helper_funcs and not is_t0 and not has_a0:
+            named_ok.add(name0)
     def exempt_lines(lines_):
         raw = "\n".join(lines_)
         cleaned = _strip_comments(raw)
@@ -305,7 +315,7 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 skip = max(0, cl.count("(") - cl.count(")"))
                 continue
             is_def = bool(re.match(r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\b", cl))
-            called = (not is_def) and any(re.search(r"\b" + re.escape(h) + r"\s*\(", cl) for h in helper_funcs)
+            called = (not is_def) and any(re.search(r"\b" + re.escape(h) + r"\s*\(", cl) for h in named_ok)
             if called:
                 skip = max(0, cl.count("(") - cl.count(")"))
                 continue
@@ -355,9 +365,11 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
             new_helpers = [n for (m, n), ss in new_fns.items()
                            if m == mod and n not in old_names and any(not t for _, _, t in ss)]
             if not new_helpers:
+                if old_tokens and not _subseq_seq(old_tokens, _literal_tokens(al)):
+                    issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {(mod + chr(58)*2 + name) if mod else name}")
                 continue
             if old_tokens and not any(_subseq_seq(old_tokens, toks(new_fns[(mod, n)])) for n in new_helpers):
-                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {mod or name}")
+                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {(mod + chr(58)*2 + name) if mod else name}")
             continue
         new_tokens = toks(new_segs)
         if not _subseq_seq(old_tokens, new_tokens):

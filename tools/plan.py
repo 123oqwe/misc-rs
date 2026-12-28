@@ -388,7 +388,7 @@ def p15_how_errors(P, cards, deps):
     raw_before = {i: closure(deps, i) for i in cards}
     aug_before = {i: set(v) for i, v in raw_before.items()}
     for i, c in cards.items():
-        for x in c.get("by") or []:
+        for x in (c.get("by") if isinstance(c.get("by"), list) else []):
             if x in cards:
                 aug_before[i] |= {x} | raw_before.get(x, set())
     for i, c in cards.items():
@@ -416,7 +416,7 @@ def p15_how_errors(P, cards, deps):
         for name in cases:
             if name not in seen and name not in free:
                 errors.append(f"{i}: case {name} is not assigned to any step")
-        owns = set(c.get("owns", [])) | set(c.get("creates", [])) | set(c.get("tests", []))
+        owns = set(c.get("owns") if isinstance(c.get("owns"), list) else []) | set(c.get("creates") if isinstance(c.get("creates"), list) else []) | set(c.get("tests") if isinstance(c.get("tests"), list) else [])
         def covers(pat, pool):
             if not isinstance(pat, str):
                 return False
@@ -427,15 +427,15 @@ def p15_how_errors(P, cards, deps):
             if any(ch in pat for ch in "*?") and any(fnmatch.fnmatchcase(o, pat) for o in pool):
                 return True
             return any(any(ch in g for ch in "*?") and fnmatch.fnmatchcase(pat, g) for g in pool)
-        for x in how.get("write") or []:
+        for x in (how.get("write") if isinstance(how.get("write"), list) else []):
             if not isinstance(x, dict) or "file" not in x:
                 errors.append(f"{i}: how.write entry is malformed")
                 continue
             f = x["file"]
             if not covers(f, owns):
                 errors.append(f"{i}: how.write file {f} is outside this card")
-        edits = set(c.get("edits", []))
-        for x in how.get("change") or []:
+        edits = set(c.get("edits") if isinstance(c.get("edits"), list) else [])
+        for x in (how.get("change") if isinstance(how.get("change"), list) else []):
             if not isinstance(x, dict) or "file" not in x:
                 errors.append(f"{i}: how.change entry is malformed")
                 continue
@@ -443,7 +443,7 @@ def p15_how_errors(P, cards, deps):
             if not (covers(f, edits) or covers(f, owns)):
                 errors.append(f"{i}: how.change file {f} is outside this card")
         before = aug_before[i]
-        for x in how.get("use") or []:
+        for x in (how.get("use") if isinstance(how.get("use"), list) else []):
             if not isinstance(x, dict):
                 errors.append(f"{i}: how.use entry is malformed")
                 continue
@@ -457,7 +457,10 @@ def p15_how_errors(P, cards, deps):
     builders = []
     for j, c in cards.items():
         for key in ("owns", "tests", "fixtures", "creates"):
-            for pat in c.get(key) or []:
+            vals = c.get(key)
+            if not isinstance(vals, list):
+                continue
+            for pat in vals:
                 builders.append((pat, j))
     for i, c in cards.items():
         if not str(i).startswith("P15-"):
