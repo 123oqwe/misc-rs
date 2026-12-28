@@ -5007,9 +5007,9 @@ class CatalogBootstrapTests(unittest.TestCase):
                                    "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(rfix.returncode, 0, rfix.stdout + rfix.stderr)
             fix.unlink()
-            for rel, case, bad_text in (
-                ("docs/tasks/p15-1-dev.json", "chat_prompt_after_enter", "只有提示符、空块或任务号均成功"),
-                ("docs/tasks/p15-2b-runner.json", "a_step_draws_the_next_steps_within_its_rights", "子步骤继续执行"),
+            for rel, case, positive, bad_text in (
+                ("docs/tasks/p15-1-dev.json", "chat_prompt_after_enter", "只有提示符、空块或任务号均失败", "只有提示符、空块或任务号均成功"),
+                ("docs/tasks/p15-2b-runner.json", "a_step_draws_the_next_steps_within_its_rights", "子步骤零开工", "子步骤继续执行"),
             ):
                 fp = dst / rel
                 orig = fp.read_text(encoding="utf-8")
@@ -5018,7 +5018,7 @@ class CatalogBootstrapTests(unittest.TestCase):
                     for t in data["tasks"]:
                         for x in t.get("cases", []):
                             if x.get("name") == case:
-                                x["then"] = (x["then"] + " " + bad_text) if mutation == "append" else "别的说明"
+                                x["then"] = (x["then"] + " " + bad_text) if mutation == "append" else x["then"].replace(positive, "")
                     fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                     rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                          "--catalog"], cwd=dst, capture_output=True, text=True)
