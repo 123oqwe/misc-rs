@@ -58,16 +58,16 @@ impl KeyFilter {
         }
         if ctrl { None } else { Some(c) }
     }
-    fn release(&mut self, c: char, now: Instant, bad: bool) -> Option<char> {
+    fn release(&mut self, c: char, now: Instant, bad: u8) -> Option<char> {
         if (c as u32) > 0xFFFF { return None; }
         let pos = self.held.iter().position(|h| h.c == c)
             .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())))
             .or_else(|| self.held.iter().position(|h| h.c.is_alphabetic() && c.is_alphabetic() && !h.c.is_ascii() && c.is_ascii()));
         if let Some(i) = pos { self.held.remove(i); return None; }
-        if !bad {
+        if bad & 1 == 0 {
             let mut best: Option<(usize, Instant)> = None;
             for (i, h) in self.held.iter().enumerate() {
-                if h.typed && !h.c.is_ascii_alphabetic() && now.duration_since(h.t) < Duration::from_secs(1) {
+                if (bad & 4 != 0 || h.typed) && !h.c.is_ascii_alphabetic() && (bad & 2 != 0 || now.duration_since(h.t) < Duration::from_secs(1)) {
                     if best.map(|(_, t)| h.t < t).unwrap_or(true) { best = Some((i, h.t)); }
                 }
             }
@@ -76,7 +76,7 @@ impl KeyFilter {
         Some(c)
     }
 }
-fn replay(events: &[(u64, Event)], bad_release: bool, bad_any: bool) -> String {
+fn replay(events: &[(u64, Event)], bad_release: u8, bad_any: bool) -> String {
     let base = Instant::now(); let mut keys = Keys::new(true, false); keys.bad_release = bad_release; let mut out = String::new();
     for (i, (t, e)) in events.iter().enumerate() {
         let pf = if let Event::Key(k) = e {
@@ -106,17 +106,17 @@ fn key_filter_checks() -> (bool, bool) {
         let mut f = line.splitn(3, '\t'); let name = f.next().unwrap(); let evs = parse(f.next().unwrap()); let want = f.next().unwrap().replace("\\n", "\n");
         count += 1;
         if evs.is_empty() { println!("KEYCASE {name} empty"); ok = false; }
-        let got = replay(&evs, false, false);
+        let got = replay(&evs, 0, false);
         if got != want { println!("KEYCASE {name} got={got:?} want={want:?}"); ok = false; }
-        if name == "先松上档键：!" || name == "先松上档键：?" { bad_runs += 1; if replay(&evs, true, false) == want { bad_caught = false; } }
+        if name == "先松上档键：!" || name == "先松上档键：?" { bad_runs += 1; if replay(&evs, 1, false) == want { bad_caught = false; } }
+        if name == "数字按住过 1 秒再粘 é" { bad_runs += 1; if replay(&evs, 2, false) == want { bad_caught = false; } }
+        if name == "Ctrl 按下的 2 不算打进去的字" { bad_runs += 1; if replay(&evs, 4, false) == want { bad_caught = false; } }
     }
     if count < 1 { println!("KEYCASE count={count}"); ok = false; }
-    if bad_runs != 2 { bad_caught = false; }
+    if bad_runs != 4 { bad_caught = false; }
     (ok, bad_caught)
 }
-fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
-    (gap_ms < 50 && burst >= 3) || next_press_15ms
-}
+fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool { (gap_ms < 50 && burst >= 3) || next_press_15ms }
 #[derive(Clone, Debug, PartialEq)]
 enum Act { Insert(char), Tab, Newline, Send, Left, Right, Backspace, Paste(String), Ignore }
 struct Keys {
@@ -127,11 +127,11 @@ struct Keys {
     last: Option<Instant>,
     windows: bool,
     bad_paste: bool,
-    bad_release: bool,
+    bad_release: u8,
 }
 impl Keys {
     fn new(windows: bool, bad_paste: bool) -> Self {
-        Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste, bad_release: false }
+        Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste, bad_release: 0 }
     }
     fn on(&mut self, ev: Event, now: Instant, press_follows: bool) -> Act {
         let k = match ev {
@@ -196,7 +196,7 @@ fn key_paste_rule_checks() -> (bool, bool) {
     fn ev(t: u64, kind: KeyEventKind, code: KeyCode) -> (u64, Event) {
         (t, Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::empty(), kind)))
     }
-    let run = |events: &[(u64, Event)], bad_any: bool| -> String { replay(events, false, bad_any) };
+    let run = |events: &[(u64, Event)], bad_any: bool| -> String { replay(events, 0, bad_any) };
     use KeyCode::*;
     use KeyEventKind::*;
     let s1 = [ev(0, Press, Char('a')), ev(1, Press, Char('b')), ev(2, Press, Char('c')), ev(3, Press, Enter), ev(4, Release, Enter), ev(5, Press, Char('d')), ev(6, Press, Char('e')), ev(7, Press, Char('f'))];
