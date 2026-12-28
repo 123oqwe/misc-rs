@@ -196,7 +196,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             else:
                 if not script:
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
-            if ch.get("script"):
+            if ch.get("script") and kind != "mutation":
                 seen_scripts.append(ch.get("script"))
             if ch.get("patch"):
                 seen_challenge_patches.append(ch.get("patch"))
@@ -836,7 +836,9 @@ def _stage_script_files(repo, check_sha, ch, tree):
 
 
 def _is_compile_error(out):
-    return bool(re.search(r"(?m)^\s*error\[[A-Za-z0-9_]+\]|could not compile|Compilation failed", out))
+    return bool(re.search(
+        r"(?m)^\s*error\[[A-Za-z0-9_]+\]|^\s*error:\s+could not compile|^\s*could not compile|^\s*Compilation failed",
+        out))
 
 
 def _excerpt_with(out, needle, limit=2000):
@@ -853,8 +855,7 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
            "status": "not_run", "failed_test": "", "failed_cases": [],
            "message": "", "before_exit": None, "patched_exit": None, "restored_exit": None,
-           "before_output": "", "patched_output": "", "restored_output": "",
-           "restored_green": False}
+           "before_output": "", "patched_output": "", "restored_output": ""}
     assertion = str(ch.get("assertion") or "")
     patch_text = _show(repo, check_sha, ch.get("patch") or "")
     if patch_text is None:
@@ -902,7 +903,8 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
             return rec
         if not before_ok:
             rec["status"] = "before_failed"
-            rec["message"] = out1[-2000:] or "未打补丁运行失败：没有输出或含断言原文"
+            reason = "没有输出或含断言原文" if rc1 == 0 else f"退出码 {rc1}"
+            rec["message"] = f"未打补丁运行失败（{reason}）: {out1[-1800:]}"
             return rec
         _git(repo, "worktree", "remove", "--force", tree)
         _git(repo, "worktree", "prune")
@@ -1054,11 +1056,15 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             challenges = []
     errors += verify_materials(card, challenges, manifest)
     contents = {}
+    kind_by_catches = {c.get("catches"): c.get("kind") for c in challenges if isinstance(c, dict)}
     for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
         if not isinstance(p, dict):
             continue
-        for rel in (p.get("patch"), p.get("script")):
+        for rel_attr in ("patch", "script"):
+            rel = p.get(rel_attr)
             if not rel:
+                continue
+            if rel_attr == "script" and kind_by_catches.get(p.get("catches")) == "mutation":
                 continue
             text = _show(repo, check_sha, rel)
             if text is None:
@@ -1181,6 +1187,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                             outcomes["results"].append(_mutation_script_record(
                                 repo, check_sha, head_sha, card, ch, run_env, tmp, cid))
                         elif has_cases:
+                            if ch.get("patch") and not str(ch.get("assertion") or "").strip():
+                                errors.append(f"挑战 {cid}: 没有断言原文")
                             if ch.get("patch"):
                                 replay(cid, ch.get("patch"), cases, ch.get("assertion") or "")
                             else:
