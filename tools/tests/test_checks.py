@@ -871,6 +871,21 @@ class X45ReviewFixChecks(unittest.TestCase):
                 "cases": [{"name": "a", "run": "sqlite"}, {"name": "b"}]}
         self.assertFalse(b["skip_pure_test"](["tools/trial/sqlite/src/main.rs"], 1, card))
 
+    def test_libtest_multiple_failures_keep_their_own_messages(self):
+        b = break_module()
+        out = ("test alpha_case ... FAILED\n"
+               "test beta_case ... FAILED\n"
+               "---- alpha_case stdout ----\n"
+               "thread 'alpha_case' panicked at a.rs:1:1:\n"
+               "first message\n"
+               "---- beta_case stdout ----\n"
+               "thread 'beta_case' panicked at b.rs:1:1:\n"
+               "second message\n")
+        parsed = b["_parse_failures"](out)
+        self.assertIn("first message", parsed["alpha_case"])
+        self.assertIn("second message", parsed["beta_case"])
+        self.assertNotIn("second message", parsed["alpha_case"])
+
 
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
