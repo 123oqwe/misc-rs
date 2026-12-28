@@ -1164,3 +1164,4 @@ handles_per_24h = 10  # 打开的文件（Windows 是句柄）：最后一小时
 - E-229 的 Linux 那半没真跑过：`bwrap` 里 root 的文件显示成别人的，`ssh` 嫌不嫌 `/etc/ssh/ssh_config.d/` 里的主人不对，做 P15-E38 时在 Ubuntu 24.04、26.04 上各跑一次 `ssh -G github.com`；嫌的话，这一层另给 `GIT_SSH_COMMAND`，绕开系统那份配置。
 - 办公镜像没构建过，多大不知道。
 - E-201 那张变量表里，`npm`、`uv`、`pnpm`、`bun install`、`deno`（`DENO_DIR`）的都对过它们的文档；`pipx run`、`bunx` 下到哪文档没写，做 P15-C32 时各起一次看，不认的换一个变量。会话就开在家目录时，`npx` 会从 `work/conn/<名字>/` 一路往上找到 `~/node_modules`；真跑一次，找得到就在那个目录里放一份 `{}` 的 `package.json` 截住它。
+- 2026-12-28 E33 挑战（#402，`macos-15` 运行 52388095203、`ubuntu-24.04` 运行 52388099606）：`challenge_15_commands` 15 条日常命令在 macOS 直接与隔离都符合预期（pip --user 直接 0、隔离被拒已在此表记录），`challenge_rule_mutation` 去掉 `(deny file-write*)` 和 `--tmpfs /run` 后分别由写家目录、`/run` 文件 socket 变红抓到。

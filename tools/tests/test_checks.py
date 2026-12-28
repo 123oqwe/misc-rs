@@ -5317,8 +5317,10 @@ class P15D27ChallengeChecks(unittest.TestCase):
                 vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
                 if not vers:
                     errors.append(f"Cargo.lock must contain {name}")
-                elif f"{name} {max(vers)}" not in t15:
-                    errors.append(f"ADR T15 must write {name} {max(vers)}")
+                else:
+                    mv = max(vers, key=lambda v: tuple(int(x) for x in v.split('.')))
+                    if f"{name} {mv}" not in t15:
+                        errors.append(f"ADR T15 must write {name} {mv}")
         return errors
 
     def test_real_line_dependency_matches_pick(self):
