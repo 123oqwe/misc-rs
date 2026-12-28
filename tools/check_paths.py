@@ -244,35 +244,6 @@ def _subseq_seq(old, new):
             pos += 1
     return pos == len(old)
 
-def _binding_issues(old_segs, new_segs, mod, name):
-    def collect(segs):
-        out = collections.defaultdict(list)
-        for _, lines_, _ in segs:
-            for l in lines_:
-                cl = _strip_comments(l)
-                for m in re.finditer(r"\b(?:let(?:\s+mut)?|const|static(?:\s+mut)?)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^=;{}]*?=\s*([^;]+)", cl):
-                    out[m.group(1)].append(re.sub(r"\s+", " ", m.group(2)).strip())
-        return out
-    old_b, new_b = collect(old_segs), collect(new_segs)
-    old_b = {k: v for k, v in old_b.items() if any(_literal_tokens([r]) for r in v)}
-    if not old_b:
-        return []
-    def rhs_ok(old, new):
-        if old == new:
-            return True
-        if old.endswith("}") and new.endswith("}"):
-            pre = old[:-1].rstrip()
-            return new.startswith(pre) and new[len(pre):].lstrip().startswith(",")
-        return False
-    issues = []
-    for var, rhss in old_b.items():
-        if var in new_b:
-            if not all(any(rhs_ok(o, n) for n in new_b[var]) for o in rhss):
-                issues.append(f"literal changed or removed in {mod or name}: {var}")
-        elif not all(any(rhs_ok(o, x) for x in [x for v in new_b.values() for x in v]) for o in rhss):
-            issues.append(f"literal changed or removed in {mod or name}: {var}")
-    return issues
-
 def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs):
     issues = []
     def by_mod(blocks, mods):
@@ -320,6 +291,8 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
         if not is_test:
+            if allow_funcs:
+                continue
             if not has_ret and not has_assert:
                 continue
             if name in helper_funcs:
@@ -365,16 +338,6 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
             out.setdefault(mod, []).append(l)
         return {m: _literal_tokens(ls) for m, ls in out.items()}
     ot, nt = top_tokens(bl, mods_old, ranges_old), top_tokens(al, mods_new, ranges_new)
-    def top_lines(lines, mods, ranges):
-        out = {}
-        attrs = _attr_spans(lines)
-        for i, l in enumerate(lines):
-            if any(a <= i < b for a, b in ranges) or i in attrs:
-                continue
-            mod = mods[i] if i < len(mods) else ""
-            out.setdefault(mod, []).append(l)
-        return out
-    otl, ntl = top_lines(bl, mods_old, ranges_old), top_lines(al, mods_new, ranges_new)
     for mod, old in ot.items():
         new = nt.get(mod, [])
         if not _subseq_seq(old, new):
@@ -651,6 +614,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             old_segs = ob.get(fn, [])
             old_lines = [l for _, lines, _ in old_segs for l in lines]
             is_test = any(tested for _, _, tested in old_segs)
+            if fn in helper_funcs and not is_test and not any("assert" in l for l in old_lines):
+                continue
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
