@@ -307,7 +307,7 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, literal_allow_funcs=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -421,7 +421,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if not LET_LIT_RE.match(line):
                 continue
             fn = next((name for a, b, name in ranges_old if a <= start < b), None)
-            if fn in allow_funcs:
+            if fn in allow_funcs or fn in literal_allow_funcs:
                 continue
             mod = mods_old[start] if start < len(mods_old) else ""
             if fn is None:
@@ -445,11 +445,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         old_raw = _raw_decls(before)
         new_raw = {(mod, name, val) for _, mod, name, val in _raw_decls(after)}
         for line, mod, name, val in old_raw:
+            rf = next((nm for a, b, nm in ranges_old if a <= line - 1 < b), None)
+            if rf in allow_funcs or rf in literal_allow_funcs:
+                continue
             if (mod, name, val) not in new_raw:
                 where = f" in {mod}" if mod else ""
                 issues.append(f"line {line}: let literal changed or removed{where}: {name}")
         for (mod, name), segs in old_fns.items():
-            if name in allow_funcs or any(tested for _, _, tested in segs):
+            if name in allow_funcs or name in literal_allow_funcs or any(tested for _, _, tested in segs):
                 continue
             def helper_tokens(items):
                 c = collections.Counter()
@@ -897,10 +900,11 @@ def main() -> int:
                 errors.append(f"migrations on main never change: {p}")
             if TEST_RE.match(p) and in_base:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
-                issues = growth_issues(bt, at, replaces_for(card, p) | scaffold_for(card, p),
+                issues = growth_issues(bt, at, replaces_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
-                                       skeleton=str(card.get("id", "")).startswith("P15-G"))
+                                       skeleton=str(card.get("id", "")).startswith("P15-G"),
+                                       literal_allow_funcs=scaffold_for(card, p))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
