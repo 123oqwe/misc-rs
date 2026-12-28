@@ -5833,9 +5833,9 @@
         },
         {
           "name": "skeleton_requires_one_complete_pr",
-          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。再造三条分支，都只有一个提交：普通卡、骨架卡、只写测试的外环卡。",
+          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。再造两条分支，都只有一个提交：普通卡、骨架卡。",
           "when": "核主干、`outer.py` 和完整用例。",
-          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。三条分支上 `outer.py single` 和 `check_tdd.py` 答得一样：普通卡、骨架卡拒，只写测试的外环卡过。"
+          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。两条分支上 `outer.py single` 和 `check_tdd.py` 都拒。"
         },
         {
           "name": "moving_code_inside_a_module_asks_nothing",
@@ -5860,7 +5860,7 @@
           "given": "有效断言失败与编译失败、忽略、未收集、空结果、错提交各一份。",
           "when": "用 outer.py 内部函数逐条核对测试名、阶段、提交与失败类型。",
           "then": "仅匹配本次测试的真实断言算红。其他逐项点名阻断。"
-        }
+        }, {"name": "a_single_commit_of_tests_only_is_fine", "kind": "benign", "given": "一条只有一个提交的分支，是只写测试的外环卡", "when": "跑 `outer.py single` 和 `check_tdd.py`", "then": "两样都过，没有一句拒绝"}
       ],
       "red_cmd": "bash -c 'rc=0; python3 -I tools/tests/test_outer.py || rc=1; python3 -I tools/tests/test_checks.py || rc=1; exit $rc'",
       "green_cmd": "python3 -I tools/tests/test_outer.py && python3 -I tools/tests/test_checks.py && bash tools/selftest.sh",
