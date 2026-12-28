@@ -5098,7 +5098,7 @@ class Debts2Checks(unittest.TestCase):
         self.assertEqual(self.g("", benign, pythonish=True, path="tools/tests/test_x.py"), [])
         bad = [
             "import pytest\n@pytest.mark." + "skip\ndef test_x():\n    pass\n",
-            "from unittest import " + "skip" + "If\n@" + "skip" + "If(True, 'x')\ndef test_x():\n    pass\n",
+            "from unittest " + "import sk" + "ip" + "If\n@sk" + "ip" + "If(True, 'x')\ndef test_x():\n    pass\n",
             "import unittest\nclass T(unittest.TestCase):\n    def test_x(self):\n        self." + "skipTest('x')\n",
             "import sys\nsys.exit(" + "0)\n",
         ]
