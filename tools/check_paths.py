@@ -79,6 +79,39 @@ def _has_return(segs):
             return True
     return False
 
+def _data_return(segs, structs):
+    def data(t):
+        t = t.strip()
+        if re.search(r"\bwhere\b", t):
+            t = re.split(r"\bwhere\b", t)[0].strip()
+        scalars = {"u8","u16","u32","u64","u128","usize","i8","i16","i32","i64","i128","isize","f32","f64","bool","String"}
+        if t in scalars or t in ("Value", "serde_json::Value") or t in structs:
+            return True
+        if re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
+            return True
+        for wrap in ("Vec", "Option"):
+            if t.startswith(wrap + "<") and t.endswith(">"):
+                return data(t[len(wrap) + 1:-1])
+        if t.startswith("(") and t.endswith(")"):
+            inner = t[1:-1].strip()
+            if not inner:
+                return False
+            parts, depth, start = [], 0, 0
+            for i, ch in enumerate(inner):
+                if ch in "<([": depth += 1
+                elif ch in ">)]": depth -= 1
+                elif ch == "," and depth == 0:
+                    parts.append(inner[start:i]); start = i + 1
+            parts.append(inner[start:])
+            return all(data(p) for p in parts if p.strip())
+        return False
+    for _, lines_, _ in segs:
+        head = " ".join(lines_).split("{", 1)[0]
+        m = re.search(r"->\s*(.+)$", head)
+        if m and data(m.group(1)):
+            return True
+    return False
+
 _RAW_START = re.compile(r'b?r(#*)"')
 
 def _strip_comments(text):
@@ -265,7 +298,8 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
             if "open::load" in cl or "open::session" in cl:
                 skip = max(0, cl.count("(") - cl.count(")"))
                 continue
-            called = any(re.search(r"\b" + re.escape(h) + r"\s*\(", cl) for h in helper_funcs)
+            is_def = bool(re.match(r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\b", cl))
+            called = (not is_def) and any(re.search(r"\b" + re.escape(h) + r"\s*\(", cl) for h in helper_funcs)
             if called:
                 skip = max(0, cl.count("(") - cl.count(")"))
                 continue
@@ -280,9 +314,9 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         if name in allow_funcs:
             continue
         is_test = any(tested for _, _, tested in segs)
-        has_assert = any(("assert" in l or "panic!(" in l or ".unwrap_err(" in l)
-                          for _, lines_, _ in segs for l in lines_)
-        has_ret = _has_return(segs)
+        has_assert = any("assert" in l for _, lines_, _ in segs for l in lines_)
+        structs = set(re.findall(r"\b(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)", "\n".join(bl)))
+        data_ret = _data_return(segs, structs)
         new_segs = new_fns.get((mod, name), [])
         if not new_segs:
             moved = [(m, n) for (m, n), ss in new_fns.items()
@@ -293,7 +327,9 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         if not is_test:
             if allow_funcs:
                 continue
-            if not has_ret and not has_assert:
+            if not has_assert and not data_ret:
+                continue
+            if name in helper_funcs and not has_assert:
                 continue
             if name in helper_funcs:
                 old_prot = collections.Counter()
@@ -307,8 +343,6 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 for t, n in old_prot.items():
                     if new_lines[t] < n:
                         issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
-                if not has_assert:
-                    continue
         if not new_segs:
             if is_test:
                 continue
@@ -601,6 +635,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         issues.extend(_freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs))
         new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
         base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
+        def _keyed(blocks, mods):
+            out = {}
+            for name, segs in blocks.items():
+                for seg in segs:
+                    mod = mods[seg[0]] if seg[0] < len(mods) else ""
+                    out.setdefault((mod, name), []).append(seg)
+            return out
+        kold, knew = _keyed(ob, mods_old), _keyed(nb, mods_new)
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
@@ -611,7 +653,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
-            old_segs = ob.get(fn, [])
+            mod = mods_old[start] if start < len(mods_old) else ""
+            old_segs = kold.get((mod, fn), [])
             old_lines = [l for _, lines, _ in old_segs for l in lines]
             is_test = any(tested for _, _, tested in old_segs)
             if fn in helper_funcs and not is_test and not any("assert" in l for l in old_lines):
@@ -619,11 +662,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
-            segs = nb.get(fn, [])
-            if not segs:
-                continue
-            new_lines = {_lit_key(l) for l in segs[0][1]}
-            if _lit_key(line) not in new_lines:
+            new_lines = [l for _, lines, _ in knew.get((mod, fn), []) for l in lines]
+            old_c = collections.Counter(_lit_key(l) for l in old_lines if LET_LIT_RE.match(l))
+            new_c = collections.Counter(_lit_key(l) for l in new_lines if LET_LIT_RE.match(l))
+            k = _lit_key(line)
+            if old_c[k] > new_c[k]:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
