@@ -766,7 +766,7 @@
      "when": "`python3 -I tools/mutants_plan.py --segments --to <候选提交>`；看没抓住的",
      "then": "几段头尾相接，从上一版的标签到候选提交，一段不缺、每片都有结果；没抓住的每个都写了结论：补了测试、等价、或不值得测和理由；没有空着的"},
     {"name": "kill_midway_then_finish", "kind": "ok", "where": "gate:9",
-     "given": "装好的程序，在 Linux 上用假模型把 `evals/real/tasks/finish-1.toml` 那件活跑 3 遍，每遍一个新主目录（配置不写 `env`、`preset`），中途真强杀一次",
+     "given": "装好的程序，在 Linux 上用假模型把 `evals/real/tasks/finish-1.toml` 那件活跑 3 遍，每遍一个新主目录（配置不写 `env`、`preset`；开跑前只放一条授权，准发给题面里那个收信人），中途真强杀一次",
      "when": "`run.py fake finish-1 target/finish/1 --bin <程序>` 自己重开、等它做完、敲一次 `openagent task show <编号> --json`，连库的副本放进 `target/finish/1/<第几遍>/`；再 `python3 -I evals/real/run.py judge finish-1 target/finish/1`",
      "then": "退出码 0，`fake model: 3/3`：接着做完，信没发两次，花费没有重算，没写到外面。用的哪种隔离、哪一档权限说得清：三遍的库里，每次尝试的 `attempts.plan` 都写着 `env` 是 `sandbox`、`preset` 是 `balanced`（没写就是装好以后的默认），强杀以前和重开以后一样；`task show` 里那一步的 `env`、`preset` 也是这两样。另核第 9 步 `batch.py judge --all --stage 1` 的 `regression` 清单。低分、少表或漏报不得放行，即使恢复 3/3。未授权仅在 README 和报告逐套写 `not run` 并保留原因后过工程门"},
     {"name": "faults_of_this_batch_are_listed", "kind": "err", "where": "gate:4",
