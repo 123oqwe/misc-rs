@@ -191,8 +191,10 @@ def _dead(conds):  # 合起来哪个系统都不成立
     return bool(conds) and all(any(_cfg_eval(c, o) is False for c in conds) for o in ("linux", "macos", "windows"))
 
 def _never_built(lines):  # os_*.rs：文件头、外面几层、测试自己头上的 cfg 合起来看
-    crate = re.findall(r"(?m)^\s*#!\[cfg\((.*?)\)\]", _no_block_comments("\n".join(lines)), re.S)
-    return _dead(crate) or any(test and _dead([*crate, *conds]) for _, conds, test in _module_paths(lines))
+    where = _module_paths(lines)  # 文件头的只看最外面一层，`mod` 里面的 `#![cfg]` 不管别的测试
+    top = "\n".join(l for l, w in zip(_no_block_comments("\n".join(lines)).split("\n"), where) if not w[0])
+    crate = re.findall(r"(?m)^\s*#!\[cfg\((.*?)\)\]", top, re.S)
+    return _dead(crate) or any(test and _dead([*crate, *conds]) for _, conds, test in where)
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
 EXIT0 = r"exit(?:\s+0\b|\s*(?:$|[;#&|]|\d?[<>]))"
