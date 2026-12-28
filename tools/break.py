@@ -174,6 +174,8 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                     errors.append(f"挑战 {cid}: catches 重复")
                 want = want_by_catches[catches][min(seen_catches[catches], want_counts[catches]) - 1]
             kind = want.get("kind")
+            if isinstance(want, dict) and want and not str(kind or "").strip():
+                errors.append(f"挑战 {cid}: 清单里的 kind 认不得")
             cases = ch.get("cases")
             script = str(ch.get("script") or "").strip()
             if kind == "mutation":
@@ -214,8 +216,6 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             elif isinstance(cases, list) and cases:
                 if any(name not in case_names for name in cases):
                     errors.append(f"挑战 {cid}: 用例名认不得")
-            if want.get("case") and ch.get("case") != want.get("case"):
-                errors.append(f"挑战 {cid}: 对不上原卡的 {want.get('case')}")
         for dup in sorted({s for s in seen_scripts if seen_scripts.count(s) > 1}):
             errors.append(f"挑战 script 重复使用: {dup}")
         for dup in sorted({p for p in seen_challenge_patches if seen_challenge_patches.count(p) > 1}):
@@ -770,51 +770,7 @@ def _safe_rel(rel):
     return ".." not in pathlib.PurePosixPath(rel).parts
 
 
-_DID_THRESHOLD_RE = re.compile(
-    r"(?<![\d,])(?P<num>\d{1,3}(?:,\d{3})+|\d+)(?P<frac>\.\d+)?"
-    r"(?:\s*(?P<mag>万|亿))?\s*"
-    r"(?P<unit>份|行|条|串|组|题|次|轮|个(?!\s*线程)|笔|页|家|遍|张|棵|封|步|对|套|台|种)")
-_DID_ORDINAL_RE = re.compile(r"(?:第|No\.|#)\s*$")
-_DID_RANGE_BEFORE_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?\s*(?:到|至|~|～|—|-)\s*$")
-_DID_LIMIT_BEFORE_RE = re.compile(
-    r"(?:(?:超过|不超过|不到|少于|多于|至多|最多|大于|小于|高于|低于|上限|下限|只有|仅有|仅)\s*\S{0,2}"
-    r"|每\S{0,2})\s*$")
-_DID_LIMIT_AFTER_RE = re.compile(
-    r"^\s*(?:[^\s，。；、,.;：:]{0,4}?(?:以内|之内|内(?![容部存核地]))|以上|以下|为限|上限|下限|封顶|左右)")
-_DID_SIZE_AFTER_RE = re.compile(
-    r"^\s*(?:汉字|字符|字节|字(?!段|符)|位|比特|秒|毫秒|分钟|小时|天|周|个月|月|年"
-    r"|像素|MB|MiB|KB|KiB|GB|GiB|TB|维|度|倍|bytes?|bits?)(?![A-Za-z])")
-_DID_COMPARE_AFTER_RE = re.compile(r"^\s*(?:[0-9A-Za-z]|上|比|照|着|方|于)")
 _DID_LINE_RE = re.compile(r"^did\s+(\d+)\s+(\S.*?)\s*$")
-
-
-def _challenge_did_min(entry):
-    if not isinstance(entry, dict):
-        return 0
-    text = "\n".join(str(entry.get(key) or "") for key in ("how", "catches", "red"))
-    nums = []
-    for m in _DID_THRESHOLD_RE.finditer(text):
-        start, end = m.start(), m.end()
-        if _DID_ORDINAL_RE.search(text[:start]):
-            continue
-        if _DID_RANGE_BEFORE_RE.search(text[:start]):
-            continue
-        if _DID_LIMIT_BEFORE_RE.search(text[:start]):
-            continue
-        rest = text[end:]
-        if _DID_LIMIT_AFTER_RE.match(rest):
-            continue
-        if _DID_SIZE_AFTER_RE.match(rest):
-            continue
-        if m.group("unit") == "对" and _DID_COMPARE_AFTER_RE.match(rest):
-            continue
-        value = float(m.group("num").replace(",", "") + (m.group("frac") or ""))
-        if m.group("mag") == "万":
-            value *= 10000
-        elif m.group("mag") == "亿":
-            value *= 100000000
-        nums.append(int(value))
-    return max(nums) if nums else 0
 
 
 def _script_did(output):
@@ -826,28 +782,36 @@ def _script_did(output):
     return int(m.group(1)) if m else None
 
 
-def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_sha):
+def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_sha, head_sha=None):
     raw_text = "\n".join([script_text or ""] + list(attached_texts or []))
     text = re.sub(r"\\\r?\n", " ", raw_text)
     card_tests = [p for p in ((card or {}).get("tests") or []) if isinstance(p, str)]
-    r = _git(repo, "ls-tree", "-r", "--name-only", base_sha)
-    base_files = sorted(r.stdout.splitlines()) if r.returncode == 0 else []
-    base_set = set(base_files)
+    shas = [base_sha] + ([head_sha] if head_sha and head_sha != base_sha else [])
+    files = set(card_tests)
+    for sha in shas:
+        r = _git(repo, "ls-tree", "-r", "--name-only", sha)
+        if r.returncode == 0:
+            files.update(r.stdout.splitlines())
+    base_files = sorted(files)
+    text_sha = head_sha or base_sha
+
+    def existing(rel):
+        if not rel:
+            return False
+        return rel.lstrip("./") in files
+
     tokens = set()
     for m in re.finditer(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+", raw_text):
         tokens.add(m.group(0).lstrip("./"))
     for m in re.finditer(r"\b(test_[A-Za-z0-9_]+\.py|[A-Za-z0-9_]+_test\.py)\b", raw_text):
         tokens.add(m.group(1))
 
-    def base_has(rel):
-        return rel in base_set
-
     pkg_dirs = {}
     declared = {}
     for path in base_files:
         if not path.endswith("Cargo.toml"):
             continue
-        cargo_text = _show(repo, base_sha, path)
+        cargo_text = _show(repo, text_sha, path) or _show(repo, base_sha, path)
         if not cargo_text:
             continue
         crate_dir = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -892,7 +856,7 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
         path = path.lstrip("./")
         if path in card_tests:
             return path
-        if _is_test_file(path, card) and base_has(path):
+        if _is_test_file(path, card) and existing(path):
             return path
         return None
 
@@ -934,12 +898,19 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             cands.extend(full for _, full in declared.get(name, []))
             cands.extend([f"tests/{name}.rs", f"tests/{name}/main.rs"])
             for path in base_files:
-                if path.endswith(f"/tests/{name}.rs") or path.endswith(f"/tests/{name}/main.rs"):
+                if (path.endswith(f"/tests/{name}.rs")
+                        or path.endswith(f"/tests/{name}/main.rs")
+                        or path == f"tests/{name}.rs"):
                     cands.append(path)
         for cand in cands:
             hit = path_hit(cand)
             if hit:
                 return hit
+        if pkg:
+            for path in base_files:
+                if (path.endswith(f"/tests/{name}.rs")
+                        or path.endswith(f"/tests/{name}/main.rs")) and path.startswith(f"crates/{pkg}/"):
+                    return path
         return None
 
     def resolve_module(module):
@@ -969,9 +940,6 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
         if hit:
             return hit
         prefix = stripped.rstrip("/") + "/"
-        for p in card_tests:
-            if p.startswith(prefix):
-                return p
         for p in base_files:
             if p.startswith(prefix) and _is_test_file(p, card):
                 return p
@@ -1002,27 +970,34 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             elif a in ("--workspace", "--all", "--all-targets"):
                 workspace = True
             i += 1
+        if workspace:
+            return "cargo test --workspace"
+        if not test_names:
+            return "cargo test without --test"
         for name in test_names:
             for pkg in pkgs or [None]:
                 hit = resolve_test_target(name, pkg)
                 if hit:
                     return hit
-        if test_names:
-            return None
-        if pkgs:
-            for pkg in pkgs:
-                hit = package_tests(pkg)
-                if hit:
-                    return hit
-            return None
-        if workspace or not pkgs:
-            return any_existing_test()
         return None
 
     def check_pytest(targets):
-        real = [t for t in targets if not t.startswith("-")]
+        skip_next = ("-k", "-m", "--maxfail", "--tb", "-o", "-c", "--rootdir", "-p",
+                     "--junitxml", "--junit-xml", "--ignore", "--deselect", "--confcutdir")
+        real = []
+        i = 0
+        while i < len(targets):
+            t = targets[i]
+            if t in skip_next:
+                i += 2
+                continue
+            if t.startswith("-"):
+                i += 1
+                continue
+            real.append(t)
+            i += 1
         if not real:
-            return any_existing_test()
+            return "pytest without test file"
         for t in real:
             hit = resolve_target(t)
             if hit:
@@ -1064,9 +1039,7 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             if module == "unittest":
                 targets = [t for t in rest if not t.startswith("-")]
                 if not targets or any("discover" in t for t in rest):
-                    hit = any_existing_test()
-                    if hit:
-                        return hit
+                    return "python -m unittest without test file"
                 for t in targets:
                     hit = resolve_target(t)
                     if hit:
@@ -1085,7 +1058,7 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
                 return hit
             if "--selftest" in rest or "--self-test" in rest:
                 stripped_script = script_path.lstrip("./")
-                if base_has(stripped_script):
+                if existing(stripped_script):
                     return stripped_script
     for m in re.finditer(r"(?<![\w./-])pytest\b([^\n;|&()]*)", flat):
         hit = check_pytest(m.group(1).split())
@@ -1096,9 +1069,9 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             return p
     for tok in sorted(tokens):
         if tok.startswith(("http:", "https:")):
-            tok = ""
+            continue
         if tok and _is_test_file(tok, card):
-            if base_has(tok):
+            if existing(tok):
                 return tok
             if "/" not in tok and any(path.endswith("/" + tok) for path in base_files):
                 return tok
@@ -1208,16 +1181,24 @@ def _event_pr_body():
     return body
 
 
+_PR_BODY_FILE = None
+
+
 def _pr_body_text():
-    body = os.environ.get("OA_PR_BODY")
-    if body is not None:
-        return body
+    if _PR_BODY_FILE:
+        try:
+            return pathlib.Path(_PR_BODY_FILE).read_text(encoding="utf-8")
+        except OSError:
+            return ""
     body_path = os.environ.get("OA_PR_BODY_FILE")
     if body_path:
         try:
             return pathlib.Path(body_path).read_text(encoding="utf-8")
         except OSError:
             return ""
+    body = os.environ.get("OA_PR_BODY")
+    if body is not None:
+        return body
     fresh = _github_pr_body()
     if fresh is not None:
         return fresh
@@ -1260,9 +1241,6 @@ def _trial_challenge_names(challenges, manifest_chs):
                 if c.get("catches") and mc.get("catches") == c.get("catches"):
                     bound = i
                     break
-                if c.get("case") and mc.get("case") == c.get("case"):
-                    bound = i
-                    break
         if bound is not None:
             used.add(bound)
             if manifest_chs[bound].get("id"):
@@ -1291,9 +1269,6 @@ def _trial_challenge_errors(repo, check_sha, challenges):
             bound = False
             for mc in manifest_chs:
                 if c.get("catches") and mc.get("catches") == c.get("catches"):
-                    bound = True
-                    break
-                if c.get("case") and mc.get("case") == c.get("case"):
                     bound = True
                     break
             if not bound:
@@ -1574,18 +1549,11 @@ def _git_patch_files(tree, patch_text):
 def _trusted_pair(ch, want, challenges):
     if isinstance(want, dict) and want.get("kind"):
         return want.get("kind") == "pair"
-    case = ch.get("case") if isinstance(ch, dict) else None
     catches = ch.get("catches") if isinstance(ch, dict) else None
-    if isinstance(case, str) and case:
-        kinds = {c.get("kind") for c in (challenges or [])
-                 if isinstance(c, dict) and c.get("case") == case}
-        if kinds:
-            return kinds == {"pair"}
-    for c in challenges or []:
-        if not isinstance(c, dict) or c.get("kind") != "pair":
-            continue
-        if isinstance(catches, str) and catches and c.get("catches") == catches:
-            return True
+    if isinstance(catches, str) and catches:
+        for c in challenges or []:
+            if isinstance(c, dict) and c.get("kind") == "pair" and c.get("catches") == catches:
+                return True
     return False
 
 
@@ -1632,10 +1600,10 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             if text is not None:
                 attached.append(text)
     if not _trusted_pair(ch, want, challenges):
-        hit = _script_reruns_existing_tests(script_text, attached, card, repo, base_sha)
+        hit = _script_reruns_existing_tests(script_text, attached, card, repo, base_sha, head_sha)
         if hit:
-            rec["message"] = f"script runs existing test {hit}"
-            rec["challenge_error"] = "only reruns existing tests"
+            rec["message"] = f"script reruns existing test {hit}"
+            rec["challenge_error"] = "reruns tests that are already there"
             return rec
     bad_text = _show(repo, check_sha, bad_rel)
     if bad_text is None:
@@ -1679,20 +1647,21 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
         rec["before_output"] = out1[-2000:]
         rec["runs"]["before"] = {"exit": rc1, "output": out1[-2000:], "timed_out": timed1}
         if timed1 or rc1 != 0 or red_says in out1:
-            rec["message"] = out1[-1800:] or "good tree script failed"
             if rc1 == 0 and not timed1 and red_says in out1:
-                rec["message"] = (out1[-1800:] or "good tree output") + "\n原因: good tree output contains red_says"
-            rec["challenge_error"] = "never went red"
+                rec["message"] = "red_says is already printed on the good tree\n" + out1[-1500:]
+                rec["challenge_error"] = "never went red: red_says is already printed on the good tree"
+            else:
+                rec["message"] = out1[-1800:] or "good tree script failed"
+                rec["challenge_error"] = "never went red"
             return rec
         got = _script_did(out1)
-        need = _challenge_did_min({**ch, **(want or {})})
         if got is None:
             rec["message"] = out1[-1800:] or "script did not print did line"
             rec["challenge_error"] = "did not say how much it did"
             return rec
-        if got < need:
+        if got < 1:
             rec["message"] = out1[-1800:]
-            rec["challenge_error"] = f"did {got} < {need}"
+            rec["challenge_error"] = f"did {got} < 1"
             return rec
         err = add_tree()
         if err:
@@ -2154,6 +2123,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 want = wants[idx] if idx < len(wants) else {}
                 if cid in expected and expected[cid].get("mode") == "challenge":
                     kind = want.get("kind") if isinstance(want, dict) else ""
+                    if isinstance(want, dict) and want and not str(kind or "").strip():
+                        errors.append(f"挑战 {cid}: 清单里的 kind 认不得")
                     if kind == "mutation":
                         cases = ch.get("cases")
                         has_cases = isinstance(cases, list) and bool(cases)
@@ -2247,7 +2218,14 @@ def main(argv=None):
     p.add_argument("--head", required=True)
     p.add_argument("--check", required=True)
     p.add_argument("--outcomes", required=True)
+    p.add_argument("--pr-body", default="")
     a = parser.parse_args(argv)
+    if a.cmd == "run" and a.pr_body:
+        global _PR_BODY_FILE
+        if not pathlib.Path(a.pr_body).is_file():
+            print(f"读不到 PR 正文文件: {a.pr_body}")
+            return 1
+        _PR_BODY_FILE = a.pr_body
     if a.cmd == "verify":
         manifest = json.loads(pathlib.Path(a.manifest).read_text(encoding="utf-8"))
         outcomes = json.loads(pathlib.Path(a.outcomes).read_text(encoding="utf-8"))

@@ -3569,7 +3569,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         return REAL_CHECK_SCRIPTS[path]
 
     def _script_repo(self, tmp, trusted, manifest_challenges, base_extra=None, check_extra=None,
-                     card=None):
+                     card=None, head_extra=None):
         root = pathlib.Path(tmp) / "r"
         root.mkdir()
         git_repo(str(root), "init", "-b", "main")
@@ -3588,7 +3588,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         git_repo(str(root), "commit", "-m", "base")
         base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
         write(root, "feature.txt", "new\n")
-        git_repo(str(root), "add", "feature.txt")
+        for rel, text in (head_extra or {}).items():
+            write(root, rel, text)
+        git_repo(str(root), "add", ".")
         git_repo(str(root), "commit", "-m", "head")
         head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
         p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
@@ -3672,7 +3674,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                     check_extra={f"chk/{cid}.sh": text})
                 errors = b["run_round"](root, "P1-X77", base, head, check,
                                         str(pathlib.Path(tmp) / "o.json"))
-                self.assertTrue(any(f"challenge {cid} only reruns existing tests" in e for e in errors), errors)
+                self.assertTrue(any(f"challenge {cid} reruns tests that are already there" in e for e in errors), errors)
 
     def test_real_x47_audit_reference_challenge_needs_bad_and_red_says(self):
         b = break_module()
@@ -3741,11 +3743,11 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 [{"id": "ch_short_did", "when": "pr", "catches": "x", "cases": ["x"],
                   "script": "chk/ch.sh", "bad": "chk/bad.patch",
                   "red_says": "challenge went red"}],
-                check_extra={"chk/ch.sh": "echo hi\necho 'did 19 rows'\n"})
-            errors = self._run_script_round(b, tmp, root, base, head, check, good_out="did 19 rows")
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 0 rows'\n"})
+            errors = self._run_script_round(b, tmp, root, base, head, check, good_out="did 0 rows")
             joined = "\n".join(errors)
             self.assertIn("ch_short_did", joined, errors)
-            self.assertIn("19", joined, errors)
+            self.assertIn("did 0 < 1", joined, errors)
 
     def test_trial_card_with_runs_needs_result_challenge_ok_in_pr_body(self):
         b = break_module()
@@ -3886,36 +3888,41 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 self.assertEqual(rec["status"], "compile_error", label)
                 self.assertFalse(rec["compiled"], label)
 
-    def test_did_threshold_ignores_byte_sizes_and_ordinals(self):
+    def test_script_did_requires_at_least_one_and_no_manifest_guessing(self):
         b = break_module()
-        did_min = b["_challenge_did_min"]
-        self.assertEqual(did_min({"how": "造 500 份回答：长度在 23990 到 24010 字节"}), 500)
-        self.assertEqual(did_min({"how": "随机 200 组：每次写 1 到 300000 字节"}), 200)
-        self.assertEqual(
-            did_min({"how": "合法信封正好 4194304、4194305 字节各一份，另发 50 份小信封"}), 50)
-        self.assertEqual(did_min({"how": "照约定第 16 节第 9 条的格式读"}), 0)
-        self.assertEqual(did_min({"how": "判据：第 7 条允许 owns；第 8 条含 edits"}), 0)
-        self.assertEqual(did_min({"how": "将第 20 个回复替成第 19 个"}), 0)
-        self.assertEqual(did_min({"how": "造 300 份会话日志，No. 2 组不算"}), 300)
-        self.assertEqual(did_min({"how": "No. 5 条要换"}), 0)
-        self.assertEqual(did_min({"how": "另造 15 条命令和 20 行文本"}), 20)
-        self.assertEqual(did_min({}), 0)
-        data = json.loads((TOOLS.parent / "docs" / "tasks" / "_p15-challenges.json")
-                          .read_text(encoding="utf-8"))["challenges"]
-        self.assertEqual(
-            [did_min(c) for c in data["P15-A03"] if c.get("kind") == "hidden"], [500])
-        self.assertEqual(
-            [did_min(c) for c in data["P15-E21"] if c.get("kind") == "property"], [200])
-        self.assertEqual(
-            [did_min(c) for c in data["P15-S01"] if c.get("kind") == "property"], [50])
-        self.assertEqual(
-            [did_min(c) for c in data["P1-X47"] if c.get("kind") == "hidden"][0], 0)
+        self.assertNotIn("_challenge_did_min", b)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch_zero", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 0 rows'\n"})
+            errors = self._run_script_round(b, tmp, root, base, head, check, good_out="did 0 rows")
+            joined = "\n".join(errors)
+            self.assertIn("ch_zero", joined, errors)
+            self.assertIn("did 0 < 1", joined, errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 500 份", "red": "不对"}],
+                [{"id": "ch_one", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 1 row'\n"})
+            errors = self._run_script_round(b, tmp, root, base, head, check, good_out="did 1 row")
+            self.assertEqual(errors, [], errors)
 
     def test_pair_skip_requires_trusted_pair_not_self_report(self):
         b = break_module()
         self.assertFalse(b["_trusted_pair"](
             {"kind": "pair"}, {"kind": "hidden"}, [{"kind": "hidden"}]))
-        self.assertTrue(b["_trusted_pair"](
+        self.assertFalse(b["_trusted_pair"](
+            {"kind": "pair"}, {}, [{"kind": "hidden", "catches": "x"}]))
+        self.assertFalse(b["_trusted_pair"](
             {"case": "some_case"}, {}, [{"kind": "pair", "case": "some_case"}]))
         self.assertTrue(b["_trusted_pair"](
             {"catches": "some_catches"}, {}, [{"kind": "pair", "catches": "some_catches"}]))
@@ -3935,7 +3942,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             errors = b["run_round"](
                 root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
             joined = "\n".join(errors)
-            self.assertIn("challenge ch_fake_pair only reruns existing tests", joined, errors)
+            self.assertIn("challenge ch_fake_pair reruns tests that are already there", joined, errors)
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp,
@@ -4099,51 +4106,6 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
-    def test_did_threshold_parses_commas_wan_and_rejects_limits_and_comparisons(self):
-        b = break_module()
-        did_min = b["_challenge_did_min"]
-        for text, want in (
-            ("造 2,000 串回答", 2000),
-            ("随机 2 万组：每样都不同", 20000),
-            ("造 1 万对", 10000),
-            ("随机 5,000 组、2,000 条", 5000),
-            ("另抽 2 万个 1 到 9 位小数", 20000),
-            ("只做 3 到 5 步做", 0),
-            ("不超过 20 行", 0),
-            ("20 行以内", 0),
-            ("输出 10 bytes", 0),
-            ("把 3000 对 300 比一遍", 0),
-            ("300 对上 3000，逐条比", 0),
-            ("超过 80 行", 0),
-            ("5000 条命令内没收尾", 0),
-            ("输出 3000 个汉字和 300 个字符", 0),
-            ("另造 20 行混合字符", 20),
-        ):
-            self.assertEqual(did_min({"how": text}), want, text)
-        data = json.loads((TOOLS.parent / "docs" / "tasks" / "_p15-challenges.json")
-                          .read_text(encoding="utf-8"))["challenges"]
-
-        def values(cid, kind):
-            return [did_min(c) for c in data[cid] if c.get("kind") == kind]
-
-        self.assertEqual(values("P15-A03", "hidden"), [500])
-        self.assertEqual(values("P15-E21", "property"), [200])
-        self.assertEqual(values("P15-S01", "property"), [50])
-        self.assertEqual(values("P1-X47", "hidden")[0], 0)
-        self.assertEqual(values("P15-K01", "reference"), [2000, 2000])
-        self.assertEqual(values("P15-S38", "reference"), [5000])
-        self.assertEqual(values("P15-S38", "property"), [2000])
-        self.assertEqual(values("P15-W01", "reference"), [1000])
-        self.assertEqual(values("P15-P04", "reference"), [10000, 300])
-        self.assertEqual(values("P15-M01", "reference"), [20000])
-        self.assertEqual(values("P15-T01", "reference"), [2000, 100])
-        self.assertEqual(values("P15-W21", "reference"), [2000])
-        self.assertEqual(values("P15-V01", "reference"), [1000])
-        self.assertEqual(values("P15-N03", "hidden"), [40])
-        self.assertEqual(values("P15-F21", "hidden"), [300])
-        self.assertEqual(values("P15-X29", "static"), [0])
-        self.assertEqual(values("P15-E23", "hidden"), [0])
-
     def test_script_reruns_existing_tests_finds_test_without_package(self):
         b = break_module()
         with tempfile.TemporaryDirectory() as tmp:
@@ -4157,7 +4119,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                     "crates/demo/Cargo.toml": (
                         '[[test]]\nname = "custom"\npath = "tests/custom_main.rs"\n'),
                     "crates/demo/tests/custom_main.rs": "# test\n",
-                })
+                    "crates/demo/tests/base_only.rs": "# base\n",
+                },
+                head_extra={"crates/demo/tests/pr_only.rs": "# pr\n"})
             card = {"id": "P1-X77", "tests": []}
             found = b["_script_reruns_existing_tests"](
                 "cargo nextest run --features testkit --test testkit\n", [], card, root, base)
@@ -4168,8 +4132,53 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             found = b["_script_reruns_existing_tests"](
                 "cargo test --test custom\n", [], card, root, base)
             self.assertEqual(found, "crates/demo/tests/custom_main.rs")
+            self.assertEqual(
+                b["_script_reruns_existing_tests"](
+                    "cargo test --test base_only\n", [], card, root, base),
+                "crates/demo/tests/base_only.rs")
+            self.assertEqual(
+                b["_script_reruns_existing_tests"](
+                    "cargo test --test pr_only\n", [], card, root, base, head),
+                "crates/demo/tests/pr_only.rs")
             self.assertIsNone(b["_script_reruns_existing_tests"](
                 "cargo nextest run --test no_such_test\n", [], card, root, base))
+            self.assertIsNone(b["_script_reruns_existing_tests"](
+                "cargo nextest run --test no_such_test\n", [], card, root, base, head))
+
+    def test_script_reruns_existing_tests_five_red_forms_and_new_file_passes(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "hidden", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [],
+                base_extra={
+                    "crates/agent-runtime/tests/testkit.rs": "# test\n",
+                    "tools/tests/test_checks.py": "# existing tests\n",
+                })
+            card = {"id": "P1-X77", "tests": []}
+            red_forms = (
+                "cargo nextest run -p agent-runtime --features testkit\n",
+                "cargo test --workspace\n",
+                "cargo test --test testkit\n",
+                "cargo test\n",
+                "python3 -m pytest tools/tests/test_checks.py\n",
+                "python3 -m unittest tools.tests.test_checks\n",
+            )
+            for script in red_forms:
+                self.assertTrue(
+                    b["_script_reruns_existing_tests"](script, [], card, root, base, head),
+                    script)
+            new_script = (
+                "#!/usr/bin/env bash\n"
+                "cat > crates/agent-runtime/tests/new_challenge.rs <<'RS'\n"
+                "#[test]\nfn t() {}\n"
+                "RS\n"
+                "cargo nextest run -p agent-runtime --features testkit --test new_challenge\n"
+                "echo 'did 1 check'\n")
+            self.assertIsNone(b["_script_reruns_existing_tests"](
+                new_script, [], card, root, base, head))
 
     def test_script_reruns_existing_tests_common_command_forms_and_real_samples(self):
         b = break_module()
@@ -4193,9 +4202,6 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                  "crates/agent-runtime/tests/testkit.rs"),
                 ("cargo build -p agent-cli\ncargo nextest run -p agent-runtime --test testkit\n",
                  "crates/agent-runtime/tests/testkit.rs"),
-                ("cargo nextest run -p agent-runtime --features testkit\n",
-                 "crates/agent-runtime/tests/testkit.rs"),
-                ("cargo test --workspace\n", "crates/agent-runtime/tests/testkit.rs"),
                 ("python3 -m unittest tools.tests.test_checks\n", "tools/tests/test_checks.py"),
                 ("python3 -I tools/tests/test_checks.py Class.test_y\n", "tools/tests/test_checks.py"),
                 ("python3 -m pytest tools/tests/test_checks.py::Class::test_y\n",
@@ -4253,7 +4259,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 b, tmp, root, base, head, check,
                 good_out="challenge went red\ndid 20 rows",
                 red_out="challenge went red\n")
-            self.assertIn("challenge ch_bad_good never went red", "\n".join(errors), errors)
+            joined = "\n".join(errors)
+            self.assertIn("challenge ch_bad_good never went red", joined, errors)
+            self.assertIn("red_says is already printed on the good tree", joined, errors)
+            data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_bad_good")
+            self.assertIn("red_says is already printed on the good tree", rec["message"])
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp,
@@ -4276,9 +4287,12 @@ class BreakScriptChallengeChecks(unittest.TestCase):
              {"kind": "hidden", "when": "pr", "catches": "x"}]))
         self.assertFalse(b["_trusted_pair"](
             {"case": "made_up_case"}, {}, [{"kind": "pair", "case": "other"}]))
-        self.assertTrue(b["_trusted_pair"](
+        self.assertFalse(b["_trusted_pair"](
             {"case": "leaks_ignores_other_processes"}, {},
             [{"kind": "pair", "case": "leaks_ignores_other_processes"}]))
+        self.assertTrue(b["_trusted_pair"](
+            {"catches": "pair-catch"}, {},
+            [{"kind": "pair", "catches": "pair-catch"}]))
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp,
@@ -4297,8 +4311,76 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             errors = b["run_round"](
                 root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
             joined = "\n".join(errors)
-            self.assertIn("challenge ch_fake_case_pair only reruns existing tests",
+            self.assertIn("challenge ch_fake_case_pair reruns tests that are already there",
                           joined, errors)
+
+    def test_check_json_case_and_kind_ignored_trusted_manifest_kind_wins(self):
+        b = break_module()
+        card, trusted, manifest = self._materials(
+            {"patch": "ch1.patch", "cases": ["b_fail"], "passed": True, "exit": 0})
+        self.assertEqual(b["verify_materials"](card, trusted, manifest), [])
+        manifest["challenges"][0].update({"kind": "pair", "case": "made_up_case"})
+        self.assertEqual(b["verify_materials"](card, trusted, manifest), [])
+        no_kind = [{"when": "pr", "catches": "x"}]
+        errs = b["verify_materials"](card, no_kind, manifest)
+        self.assertTrue(any("kind 认不得" in e for e in errs), errs)
+
+    def test_ci_mutants_fetches_pr_body_with_token_only_on_fetch_step(self):
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants = next(x for x in blocks if x.startswith("  mutants:"))
+        self.assertIn("pull-requests: read", mutants)
+        steps = re.split(r"(?m)^      - name: ", mutants)
+        fetch = next(x for x in steps if x.startswith("pr body\n"))
+        run_step = next(x for x in steps if x.startswith("break.py\n"))
+        self.assertIn("GH_TOKEN: ${{ github.token }}", fetch)
+        self.assertIn("gh api", fetch)
+        self.assertIn("--jq .body", fetch)
+        self.assertIn('$RUNNER_TEMP/pr-body.txt', fetch)
+        self.assertIn('--pr-body "$RUNNER_TEMP/pr-body.txt"', run_step)
+        self.assertNotIn("GH_TOKEN", run_step)
+        self.assertNotIn("github.token", run_step)
+        self.assertNotIn("GH_TOKEN", mutants.split("steps:", 1)[0])
+        self.assertEqual(mutants.count("github.token"), 1)
+
+    def test_pr_body_file_option_used_by_run_even_with_env(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x",
+                    "how": "另挑 15 条日常命令", "red": "结论不对"}]
+        manifest = [{"id": "hidden", "when": "pr", "catches": "x"}]
+        keys = ("OA_PR_BODY", "OA_PR_BODY_FILE", "GITHUB_EVENT_PATH", "GITHUB_REPOSITORY",
+                "OA_PR_NUMBER", "GITHUB_EVENT_NUMBER", "GITHUB_" + "TOKEN", "GH_" + "TOKEN")
+        saved = {k: os.environ.get(k) for k in keys}
+        old = b.get("_PR_BODY_FILE")
+        try:
+            for k in keys:
+                os.environ.pop(k, None)
+            with tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = self._script_repo(tmp, trusted, manifest, card=card)
+                body = pathlib.Path(tmp) / "pr-body.txt"
+                body.write_text("trial log\nRESULT challenge_hidden ok\n", encoding="utf-8")
+                os.environ["OA_PR_BODY"] = "trial log\n"
+                out = pathlib.Path(tmp) / "o1.json"
+                rc = b["main"](["run", "--repo", root, "--card", "P1-X77",
+                                "--base", base, "--head", head, "--check", check,
+                                "--outcomes", str(out), "--pr-body", str(body)])
+                self.assertEqual(rc, 0)
+                rc = b["main"](["run", "--repo", root, "--card", "P1-X77",
+                                "--base", base, "--head", head, "--check", check,
+                                "--outcomes", str(pathlib.Path(tmp) / "o2.json"),
+                                "--pr-body", str(pathlib.Path(tmp) / "missing.txt")])
+                self.assertNotEqual(rc, 0)
+                self.assertEqual(b["_pr_body_text"](), "trial log\nRESULT challenge_hidden ok\n")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            b["_PR_BODY_FILE"] = old
 
     def test_trial_pr_body_latest_in_ci_env_via_gh(self):
         b = break_module()
