@@ -64,7 +64,7 @@ fn run_case(mode: &str) -> Result<String, String> {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     s2.lock().unwrap().extend_from_slice(&buf[..n]);
-                    if buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
+                    if !cfg!(windows) && buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
                         parser.process(&buf[..n]);
                         let (row, col) = parser.screen().cursor_position();
                         let mut w = w2.lock().unwrap();
