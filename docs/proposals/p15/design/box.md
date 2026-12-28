@@ -418,8 +418,8 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 ```
 
-  - **不放行 `/bin/ps`，换成我们自己的小 `ps`。** `/bin/ps` 带特权（setuid），隔离里只能带着 `no-sandbox` 起，起来就看得到同一个用户所有进程的环境变量；别的程序不用 `ps`，直接调 `sysctl(KERN_PROCARGS2)` 也读得到。上面五句一起写才挡得住，两组 `deny` 少哪一组都漏；`process-info-listpids` 只放行列进程号，没有它 `lsof` 连自己开的端口都查不了（2026-12-28 macOS 26.3 实测：Python、系统自带的 `perl`、`pgrep` 都试过；同一个隔离里的照旧读得到）。
-  - macOS 上开会话时把下面这段写成 `/tmp/openagent-<用户编号>/<实例>/bin/ps`（0755），排在 `PATH` 最前面；没了就和 E-21 重建临时目录同一步补上。这个目录在各会话的临时目录外面，`View` 里给它一条 `Read`：命令只能读，**不许放进命令写得到的目录**，不然命令先放一个链接，隔离外的主程序写它时就替命令改了别的文件（E-9 防的就是这个）。`outside: true` 的命令 `PATH` 里没有它。它只答“这个进程还在不在”：别的用法回一行带 `Operation not permitted` 的话，E-91 就会接上怎么放行。主程序在隔离外一直用 `/bin/ps`。
+  - **不放行 `/bin/ps`，换成我们自己的小 `ps`。** `/bin/ps` 带特权（setuid），隔离里只能带着 `no-sandbox` 起，起来就看得到同一个用户所有进程的环境变量；别的程序不用 `ps`，直接调 `sysctl(KERN_PROCARGS2)` 也读得到。上面五句一起写才挡得住，两组 `deny` 少哪一组都漏；`process-info-listpids` 只放行列进程号，没有它 `lsof` 连自己开的端口都查不了。想让它也看得到别的命令起的，就得放行 `process-info-pidinfo`，实测一放行，隔离外的环境变量和参数一起漏出来，所以不放（2026-12-28 macOS 26.3 实测：Python、系统自带的 `perl`、`pgrep` 都试过；同一个隔离里的照旧读得到）。
+  - macOS 上起第一条命令之前（拿到租约以后；只聊天、没起过命令的会话不写）把下面这段写成 `/tmp/openagent-<用户编号>/<实例>/bin/ps`（0755），排在 `PATH` 最前面；没了就和 E-21 重建临时目录同一步补上。这个目录在各会话的临时目录外面，实例里最后一个会话关掉时连实例目录一起删，没来得及删的由下次启动的 `sweep` 删。`View` 里给它一条 `Read`：命令只能读，**不许放进命令写得到的目录**，不然命令先放一个链接，隔离外的主程序写它时就替命令改了别的文件（E-9 防的就是这个）。`outside: true` 的命令 `PATH` 里没有它。它只答“这个进程还在不在”：别的用法回一行带 `Operation not permitted` 的话，E-91 就会接上怎么放行。主程序在隔离外一直用 `/bin/ps`。
 
 ```sh
 #!/bin/sh
@@ -1113,7 +1113,7 @@ handles_per_24h = 10  # 打开的文件（Windows 是句柄）：最后一小时
 | 没有隔离时，写文件工具不写 `.git` 里面（E-8） | 藏一段配置，下一条 `git status` 就在你电脑上替它跑 | 直接改 `.git/config` | 只在 `local` | 用命令：`git config`、`git remote add` | `dot_github_still_writable`、`git_folder_is_locked_only_without_a_sandbox` |
 | 包的 `host/` 隔离里看不到（E-178） | 改掉隔离外要起的程序、读走浏览器的登录 | 包的脚本把自己的数据放错地方 | 平衡、谨慎 | 放在 `pack-data/<包>/` 别处；`outside: true` | `host_pack_uses_its_own_folder` |
 | 不许连 docker 等控制口，和 `/tmp` 里 tmux、VS Code 的 | 经它们拿到整台机器 | `docker build`、`docker compose`、testcontainers | 平衡、谨慎 | `outside: true`，可记住这一类；在 `rw` 里明写那个 socket（E-165） | `os_bwrap_python_multiprocessing`、`docker_sock_in_rw_works` |
-| macOS 看不到别的进程的参数和环境变量，`ps` 只答 `-p`（E-26） | 读走别的会话、别的程序环境变量里的密钥 | `ps aux`、`ps -o comm=`、`top`、`pgrep`；按端口找进程的 `lsof` 照用 | 平衡、谨慎 | `outside: true` | `os_seatbelt_daily` |
+| macOS 看不到别的进程的参数和环境变量，`ps` 只答 `-p`（E-26） | 读走别的会话、别的程序环境变量里的密钥 | `ps aux`、`ps -o comm=`、`top`、`pgrep`；`lsof` 只列同一条命令里起的，别的命令起的服务一行都不印、退出码 1，**不等于端口空着**，要 `outside: true` 才查得准 | 平衡、谨慎 | `outside: true` | `os_seatbelt_daily` |
 | macOS 不许叫起别的程序（`open`、`osascript`），隔离里不能再套隔离 | 让隔离外的程序替它干活 | 自动打开浏览器；`swift build` | 平衡、谨慎 | `outside: true`；`--disable-sandbox` | `os_seatbelt_local_server` |
 | 只能连名单里的域名 | 把数据发到陌生地方 | 新网址、数据库直连、ssh | 谨慎档和收紧后 | `hosts` 批一次；加进名单；`outside: true` | `careful_local_test_server_ok` |
 | Linux 谨慎档连不到另一条命令起的服务 | 断网的连带后果 | 跨命令访问开发服务器 | 谨慎档 | 写在同一条命令里；容器；平衡档 | `careful_same_command_server_ok` |
