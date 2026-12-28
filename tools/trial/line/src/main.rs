@@ -103,7 +103,7 @@ fn child(mode: &str, out: &str) {
         let flag = Arc::new(AtomicBool::new(false));
         let first = child_read(String::new(), Some(flag), None, false, false);
         println!("woken line={first}");
-        let second = child_read(first, None, None, false, false);
+        let second = child_read(first.clone(), None, None, false, false);
         let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
         let echo = mode == "wide" || mode == "wide_bad";
