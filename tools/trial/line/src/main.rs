@@ -185,10 +185,10 @@ fn child(mode: &str, out: &str, marker: &str) {
             s2.store(true, Ordering::Relaxed);
         });
         let drop_on_wake = mode == "wake_bad";
-        let first = child_read(String::new(), Some(sig), false, false, drop_on_wake);
+        let first = child_read(String::new(), Some(sig), true, false, drop_on_wake);
         println!("woken line={first}");
         let _ = std::fs::write(out, format!("{first}\n"));
-        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, false, false, false);
+        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, true, false, false);
         let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
         let echo = mode == "wide" || mode == "wide_bad" || mode == "mixed" || mode == "mixed_bad";
