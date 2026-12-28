@@ -1,0 +1,713 @@
+{
+  ".github/workflows/ci.yml": [
+    "model",
+    "on",
+    "review"
+  ],
+  ".github/workflows/manual.yml": [
+    "full",
+    "scenarios",
+    "workflow_dispatch"
+  ],
+  ".github/workflows/nightly.yml": [
+    "evals",
+    "jobs"
+  ],
+  ".github/workflows/release.yml": [
+    "merge",
+    "musl",
+    "release",
+    "smoke",
+    "workflow_dispatch"
+  ],
+  "Cargo.lock": [
+    "cli"
+  ],
+  "Cargo.toml": [
+    "version"
+  ],
+  "crates/agent-cli/Cargo.toml": [
+    "dependencies"
+  ],
+  "crates/agent-cli/src/args.rs": [
+    "Args",
+    "Sub",
+    "check_rules",
+    "cost_micros",
+    "utf8_args"
+  ],
+  "crates/agent-cli/src/doctor.rs": [
+    "all_checks",
+    "probe_shell"
+  ],
+  "crates/agent-cli/src/doctor_config.rs": [
+    "checks",
+    "mcp_checks",
+    "read_config"
+  ],
+  "crates/agent-cli/src/exit.rs": [
+    "Exit"
+  ],
+  "crates/agent-cli/src/feed.rs": [
+    "Feed",
+    "handle_event",
+    "send"
+  ],
+  "crates/agent-cli/src/interactive.rs": [
+    "after_settled",
+    "approval",
+    "counts_as_answer",
+    "prompt_and_read",
+    "read_line",
+    "run",
+    "yes_no"
+  ],
+  "crates/agent-cli/src/lib.rs": [
+    "one_line"
+  ],
+  "crates/agent-cli/src/main.rs": [
+    "dispatch",
+    "main"
+  ],
+  "crates/agent-cli/src/oneshot.rs": [
+    "run"
+  ],
+  "crates/agent-cli/src/open.rs": [
+    "load",
+    "ro_roots",
+    "session"
+  ],
+  "crates/agent-cli/src/os_signals.rs": [
+    "StopSignals"
+  ],
+  "crates/agent-cli/src/print.rs": [
+    "HumanPrinter",
+    "list_table",
+    "one_line"
+  ],
+  "crates/agent-cli/src/run.rs": [
+    "main",
+    "run",
+    "run_list",
+    "run_loaded",
+    "write"
+  ],
+  "crates/agent-cli/tests/a2_stop_resume.rs": [
+    "session"
+  ],
+  "crates/agent-cli/tests/a3_approval_restart.rs": [
+    "write_config"
+  ],
+  "crates/agent-cli/tests/a4_parallel_reads_one_file.rs": [
+    "write_config"
+  ],
+  "crates/agent-cli/tests/a5_kill_mid_batch.rs": [
+    "write_config"
+  ],
+  "crates/agent-cli/tests/a6_mcp_and_extension.rs": [
+    "swap_skills"
+  ],
+  "crates/agent-cli/tests/compat_v0_1_0.rs": [
+    "generate"
+  ],
+  "crates/agent-cli/tests/doctor_config.rs": [
+    "advice_followable_and_no_key_printed",
+    "fresh_no_keys"
+  ],
+  "crates/agent-cli/tests/evals_layout.rs": [
+    "scenarios_layout"
+  ],
+  "crates/agent-cli/tests/feed.rs": [
+    "approval_lookup"
+  ],
+  "crates/agent-cli/tests/fixtures/mcp_echo.py": [
+    "call"
+  ],
+  "crates/agent-cli/tests/interactive.rs": [
+    "approve_y",
+    "write_config"
+  ],
+  "crates/agent-cli/tests/nightly_workflow.rs": [
+    "live_jobs_gated"
+  ],
+  "crates/agent-cli/tests/oneshot.rs": [
+    "approve_across_runs"
+  ],
+  "crates/agent-cli/tests/open.rs": [
+    "assert_ask_denied",
+    "loaded_inner",
+    "start_with_session_id_and_limits"
+  ],
+  "crates/agent-cli/tests/os_interactive_signals.rs": [
+    "unix_ctrl_c_at_approval",
+    "write_config"
+  ],
+  "crates/agent-cli/tests/perf.rs": [
+    "cli_startup"
+  ],
+  "crates/agent-cli/tests/print.rs": [
+    "human_tool_result"
+  ],
+  "crates/agent-cli/tests/release_ci_gate.rs": [
+    "release_checks_main_ci"
+  ],
+  "crates/agent-cli/tests/run_oneshot.rs": [
+    "approve",
+    "list_and_sessions",
+    "spawn",
+    "write_config"
+  ],
+  "crates/agent-kernel/src/block.rs": [
+    "Gone"
+  ],
+  "crates/agent-kernel/src/codec.rs": [
+    "is_known"
+  ],
+  "crates/agent-kernel/src/decide/approval.rs": [
+    "resume_approval"
+  ],
+  "crates/agent-kernel/src/decide/mod.rs": [
+    "decide"
+  ],
+  "crates/agent-kernel/src/decide/resume.rs": [
+    "resume_budget"
+  ],
+  "crates/agent-kernel/src/decide/send.rs": [
+    "send"
+  ],
+  "crates/agent-kernel/src/event.rs": [
+    "AssistantMessage",
+    "Ended",
+    "Event",
+    "FailClass",
+    "Limits",
+    "ToolStarted"
+  ],
+  "crates/agent-kernel/src/evolve.rs": [
+    "approved",
+    "evolve"
+  ],
+  "crates/agent-kernel/src/input.rs": [
+    "EffectClass"
+  ],
+  "crates/agent-kernel/src/status.rs": [
+    "Status"
+  ],
+  "crates/agent-kernel/src/tx.rs": [
+    "emit"
+  ],
+  "crates/agent-kernel/src/wave.rs": [
+    "conflicts"
+  ],
+  "crates/agent-kernel/tests/common/mod.rs": [
+    "diff"
+  ],
+  "crates/agent-kernel/tests/sim.rs": [
+    "crash"
+  ],
+  "crates/agent-runtime/Cargo.toml": [
+    "testkit"
+  ],
+  "crates/agent-runtime/src/assemble.rs": [
+    "assemble",
+    "sections",
+    "valid_tool_name"
+  ],
+  "crates/agent-runtime/src/driver.rs": [
+    "HookCtx",
+    "append_failure",
+    "finish",
+    "publish",
+    "run_driver",
+    "run_hook4",
+    "spawn",
+    "wait_stopped"
+  ],
+  "crates/agent-runtime/src/effect_ctx.rs": [
+    "EffectCtx"
+  ],
+  "crates/agent-runtime/src/effects/exec.rs": [
+    "exec"
+  ],
+  "crates/agent-runtime/src/effects/gate.rs": [
+    "Keyed",
+    "find_call",
+    "hooks",
+    "resolve_paths",
+    "summarize"
+  ],
+  "crates/agent-runtime/src/effects/model.rs": [
+    "load_images",
+    "map_result",
+    "messages",
+    "run_work"
+  ],
+  "crates/agent-runtime/src/effects/prepare.rs": [
+    "guard_compact",
+    "run_hooks",
+    "run_work"
+  ],
+  "crates/agent-runtime/src/guard.rs": [
+    "guarded",
+    "panic_text"
+  ],
+  "crates/agent-runtime/src/handles.rs": [
+    "Blobs",
+    "Emitter",
+    "ModelCaller",
+    "RuntimeHandle",
+    "add_usage",
+    "is_session_id",
+    "send"
+  ],
+  "crates/agent-runtime/src/ingest.rs": [
+    "ingest",
+    "redact"
+  ],
+  "crates/agent-runtime/src/lib.rs": [
+    "testkit"
+  ],
+  "crates/agent-runtime/src/links.rs": [
+    "LiveEmitLink",
+    "LiveModelLink",
+    "emit"
+  ],
+  "crates/agent-runtime/src/os.rs": [
+    "create_private_dir",
+    "expand_home",
+    "find_program",
+    "msys_to_windows",
+    "path_starts_with",
+    "real_path",
+    "real_path_or_new",
+    "rename_replace",
+    "sync_dir"
+  ],
+  "crates/agent-runtime/src/registry.rs": [
+    "Layer",
+    "Source",
+    "Table",
+    "overlay"
+  ],
+  "crates/agent-runtime/src/runtime.rs": [
+    "Clock",
+    "LiveRuntimeLink",
+    "Runtime",
+    "RuntimeParts",
+    "Secrets",
+    "Session",
+    "build_ctx",
+    "current_model",
+    "get_session",
+    "open",
+    "open_inner",
+    "start_inner",
+    "subscribe"
+  ],
+  "crates/agent-runtime/src/subscribe.rs": [
+    "next",
+    "settled"
+  ],
+  "crates/agent-runtime/src/testkit/ctx.rs": [
+    "ToolCtx",
+    "hook_ctx",
+    "spawn_session"
+  ],
+  "crates/agent-runtime/src/testkit/fake_clock.rs": [
+    "FakeClock"
+  ],
+  "crates/agent-runtime/src/testkit/fake_compactor.rs": [
+    "FakeCompactor"
+  ],
+  "crates/agent-runtime/src/testkit/fake_provider.rs": [
+    "FakeProvider",
+    "requests"
+  ],
+  "crates/agent-runtime/src/testkit/fake_tool.rs": [
+    "FakeTool"
+  ],
+  "crates/agent-runtime/src/testkit/fixture_ext.rs": [
+    "FixtureExt"
+  ],
+  "crates/agent-runtime/src/testkit/mem_env.rs": [
+    "MemEnv",
+    "alias",
+    "insert_file",
+    "take_execs"
+  ],
+  "crates/agent-runtime/src/testkit/mem_store.rs": [
+    "MemStore",
+    "fail_append"
+  ],
+  "crates/agent-runtime/src/testkit/mod.rs": [
+    "FakeProvider",
+    "store_suite",
+    "testkit"
+  ],
+  "crates/agent-runtime/src/testkit/store_suite.rs": [
+    "run_store_suite"
+  ],
+  "crates/agent-runtime/src/traits.rs": [
+    "Blobs",
+    "Env",
+    "EnvError",
+    "ExecCommand",
+    "ExecSpec",
+    "Extension",
+    "ModelMessage",
+    "PriceAbove",
+    "Provider",
+    "ToolCtx",
+    "ToolOutcome",
+    "Verdict",
+    "metadata",
+    "read",
+    "read_dir",
+    "resolve"
+  ],
+  "crates/agent-runtime/tests/exec_gate.rs": [
+    "strictest_wins"
+  ],
+  "crates/agent-runtime/tests/runtime.rs": [
+    "ask_deny_from_config_and_overrides"
+  ],
+  "crates/agent-std/Cargo.toml": [
+    "testkit"
+  ],
+  "crates/agent-std/models.toml": [
+    "opus",
+    "price"
+  ],
+  "crates/agent-std/profiles/default.toml": [
+    "read"
+  ],
+  "crates/agent-std/profiles/readonly.toml": [
+    "read"
+  ],
+  "crates/agent-std/prompts/compact.md": [
+    "constraint"
+  ],
+  "crates/agent-std/prompts/system.md": [
+    "agent"
+  ],
+  "crates/agent-std/src/compact/summary.rs": [
+    "SummaryCompactor"
+  ],
+  "crates/agent-std/src/config/layers.rs": [
+    "project_trusted",
+    "standard"
+  ],
+  "crates/agent-std/src/config/loader.rs": [
+    "load",
+    "load_config_toml",
+    "merge_layer",
+    "overlay",
+    "scan_skill_dir"
+  ],
+  "crates/agent-std/src/config/mcp.rs": [
+    "McpServer"
+  ],
+  "crates/agent-std/src/config/models.rs": [
+    "ModelsFile",
+    "parse"
+  ],
+  "crates/agent-std/src/config/profiles.rs": [
+    "Rule",
+    "builtin",
+    "check_tools",
+    "parse"
+  ],
+  "crates/agent-std/src/config/prompts.rs": [
+    "builtin"
+  ],
+  "crates/agent-std/src/config/skills.rs": [
+    "parse_frontmatter",
+    "parse_scalar"
+  ],
+  "crates/agent-std/src/env/local.rs": [
+    "LocalEnv",
+    "exec",
+    "resolve"
+  ],
+  "crates/agent-std/src/env/local_exec.rs": [
+    "Capture",
+    "KILL_WAIT_MS",
+    "exec",
+    "probe_path",
+    "wrap_shell_command"
+  ],
+  "crates/agent-std/src/env/local_files.rs": [
+    "write_atomic"
+  ],
+  "crates/agent-std/src/env/os_spawn.rs": [
+    "kill",
+    "kill_tree",
+    "spawn_tree"
+  ],
+  "crates/agent-std/src/ext/instructions.rs": [
+    "Instructions",
+    "project_instructions"
+  ],
+  "crates/agent-std/src/ext/mcp/frame.rs": [
+    "Connection",
+    "MAX_LINE_BYTES"
+  ],
+  "crates/agent-std/src/ext/mcp/handshake.rs": [
+    "HANDSHAKE_TIMEOUT_MS",
+    "handshake",
+    "start",
+    "start_all"
+  ],
+  "crates/agent-std/src/ext/mcp/mod.rs": [
+    "assemble"
+  ],
+  "crates/agent-std/src/ext/mcp/tool.rs": [
+    "McpTool",
+    "assembly",
+    "inspect",
+    "outcome",
+    "run"
+  ],
+  "crates/agent-std/src/ext/permissions.rs": [
+    "Permissions",
+    "before_tool",
+    "evaluate",
+    "pick",
+    "rule_matches_path"
+  ],
+  "crates/agent-std/src/ext/skills.rs": [
+    "assemble"
+  ],
+  "crates/agent-std/src/provider/anthropic.rs": [
+    "build_body",
+    "build_headers",
+    "build_messages",
+    "plan_images",
+    "status_failure",
+    "stream"
+  ],
+  "crates/agent-std/src/provider/anthropic_stream.rs": [
+    "finish"
+  ],
+  "crates/agent-std/src/provider/classify.rs": [
+    "classify",
+    "word_class"
+  ],
+  "crates/agent-std/src/provider/http.rs": [
+    "Reply",
+    "client",
+    "reqwest",
+    "retry_after_ms",
+    "send"
+  ],
+  "crates/agent-std/src/provider/image.rs": [
+    "image_info",
+    "pick_images"
+  ],
+  "crates/agent-std/src/provider/openai_compat.rs": [
+    "assistant_message",
+    "build_body",
+    "build_messages",
+    "plan_images",
+    "prepare",
+    "run"
+  ],
+  "crates/agent-std/src/provider/openai_stream.rs": [
+    "OpenAiStream",
+    "call_index",
+    "event",
+    "finish"
+  ],
+  "crates/agent-std/src/provider/retry.rs": [
+    "retry"
+  ],
+  "crates/agent-std/src/provider/shape.rs": [
+    "origin_prefix",
+    "replay_thinking"
+  ],
+  "crates/agent-std/src/provider/sse.rs": [
+    "SseParser"
+  ],
+  "crates/agent-std/src/provider/usage.rs": [
+    "cost_micros",
+    "usage"
+  ],
+  "crates/agent-std/src/registration.rs": [
+    "register"
+  ],
+  "crates/agent-std/src/store/jsonl.rs": [
+    "JsonlStore"
+  ],
+  "crates/agent-std/src/store/jsonl_blobs.rs": [
+    "get",
+    "rename_replace"
+  ],
+  "crates/agent-std/src/store/jsonl_line.rs": [
+    "log_file",
+    "scan"
+  ],
+  "crates/agent-std/src/store/jsonl_lock.rs": [
+    "lock"
+  ],
+  "crates/agent-std/src/store/jsonl_log.rs": [
+    "append",
+    "list"
+  ],
+  "crates/agent-std/src/testkit/fake_server.rs": [
+    "CutAfter",
+    "FakeEnd",
+    "FakeModelServer",
+    "requests",
+    "serve",
+    "sse_bytes",
+    "start",
+    "with_end"
+  ],
+  "crates/agent-std/src/tools/bash.rs": [
+    "parse_args",
+    "run",
+    "with_status"
+  ],
+  "crates/agent-std/src/tools/edit.rs": [
+    "locate",
+    "run",
+    "schema"
+  ],
+  "crates/agent-std/src/tools/read.rs": [
+    "image_media_type",
+    "inspect",
+    "load",
+    "parse_args",
+    "run",
+    "too_large"
+  ],
+  "crates/agent-std/src/tools/write.rs": [
+    "parse_args",
+    "run"
+  ],
+  "crates/agent-std/tests/config_load.rs": [
+    "builtin_only"
+  ],
+  "crates/agent-std/tests/config_models.rs": [
+    "builtin_protocols_known"
+  ],
+  "crates/agent-std/tests/config_profiles.rs": [
+    "builtin_names"
+  ],
+  "crates/agent-std/tests/config_prompts.rs": [
+    "six_names"
+  ],
+  "crates/agent-std/tests/env_contract.rs": [
+    "assert_same_resolve"
+  ],
+  "crates/agent-std/tests/mcp_handshake.rs": [
+    "handshake_timeout_then_forced_shutdown",
+    "start_all_order_and_failure",
+    "tools_list_skips_invalid_names"
+  ],
+  "crates/agent-std/tests/os_env_contract.rs": [
+    "os_resolve_symlink_outside_root"
+  ],
+  "crates/agent-std/tests/provider_anthropic.rs": [
+    "placeholder"
+  ],
+  "crates/agent-std/tests/provider_openai_compat.rs": [
+    "images_checked"
+  ],
+  "crates/agent-std/tests/std_register.rs": [
+    "ext_and_others_names"
+  ],
+  "crates/agent-std/tests/store_kill.rs": [
+    "Command",
+    "current_exe"
+  ],
+  "cubic.yaml": [
+    "custom_instructions"
+  ],
+  "docs/04-spec/16-ci-and-gates.md": [
+    "perf",
+    "release"
+  ],
+  "evals/report.py": [
+    "agent_rows",
+    "load_rows",
+    "main",
+    "passed",
+    "summary_for"
+  ],
+  "evals/run.sh": [
+    "EVAL_AGENT",
+    "allowed_changes",
+    "two_turn"
+  ],
+  "evals/test_graders.sh": [
+    "cases_root"
+  ],
+  "install/README.md": [
+    "force",
+    "v0"
+  ],
+  "install/install.ps1": [
+    "OpenAgent"
+  ],
+  "install/install.sh": [
+    "check_existing",
+    "main"
+  ],
+  "model/explore.py": [
+    "bfs"
+  ],
+  "model/gen_vectors.py": [
+    "dump_vectors_one_per_line",
+    "main"
+  ],
+  "model/kernel_model.py": [
+    "Tx",
+    "evolve"
+  ],
+  "tests/consumer/src/lib.rs": [
+    "Calculator",
+    "Tool"
+  ],
+  "tools/check_elision.py": [
+    "main"
+  ],
+  "tools/check_paths.py": [
+    "find_card",
+    "main"
+  ],
+  "tools/check_rails.sh": [
+    "refs",
+    "report",
+    "violation"
+  ],
+  "tools/check_tdd.py": [
+    "exempt"
+  ],
+  "tools/gate.py": [
+    "main"
+  ],
+  "tools/package.sh": [
+    "stage"
+  ],
+  "tools/plan.py": [
+    "ID_PAT",
+    "card_files",
+    "check_fields",
+    "check_files",
+    "cmd_check",
+    "cmd_next",
+    "depends_on",
+    "main",
+    "render_card"
+  ],
+  "tools/rails_selftest.sh": [
+    "check"
+  ],
+  "tools/selftest.sh": [
+    "discover"
+  ],
+  "tools/tests/test_checks.py": [
+    "check_paths"
+  ]
+}

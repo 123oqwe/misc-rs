@@ -1399,8 +1399,8 @@ def render_p15_card(P, i):
     if ch.is_file():
         try:
             CH = runpy.run_path(str(ch))
-            for note in CH["change_notes"](i):
-                out += ["", note]
+            for line in CH["missing_name_notes"](i):
+                out += ["", line]
         except (Exception, SystemExit) as e:
             out += ["", f"!! 缺：check_how: {e}"]
             return "\n".join(out).rstrip() + "\n", ["check_how"]
@@ -1853,9 +1853,8 @@ def _p15_how_extra_errors(P, cards, errors):
         return
     try:
         r = subprocess.run([sys.executable, "-I", str(ch)], cwd=P.root, capture_output=True, text=True, timeout=120)
-        note_re = re.compile(r"^(?:P[^:]+: [^:]+: )?`[^`]+` 被 " + ID_PAT + r" 改掉了，看它的 `to`$")
         for line in (r.stdout + r.stderr).splitlines():
-            if note_re.match(line.strip()):
+            if line.startswith("说明："):
                 print(line)
         if r.returncode != 0:
             renamed = len(list((P.root / "docs/tasks").glob("p15-*.json"))) == 75 and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json"))
@@ -1869,7 +1868,7 @@ def _p15_how_extra_errors(P, cards, errors):
                     continue
                 if "P1-X55" in s and ("selftest.sh" in s or "discover 必须" in s):
                     continue
-                if note_re.match(s):
+                if s.startswith("说明："):
                     continue
                 errors.append("check_how: " + s.lstrip("- "))
     except Exception as e:

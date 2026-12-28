@@ -5099,16 +5099,7 @@ class CatalogBootstrapTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
-class HowAtStartTests(unittest.TestCase):
-    def _unstart(self, root, cid):
-        for f in sorted((root / "docs/tasks").glob("p15-*.json")):
-            for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
-                if t.get("id") == cid:
-                    for x in t.get("tests") or []:
-                        rel = x.get("file") if isinstance(x, dict) else x
-                        if isinstance(rel, str):
-                            (root / rel).unlink(missing_ok=True)
-
+class HowNameCheckTests(unittest.TestCase):
     def _edit_card(self, root, cid, fn):
         for f in sorted((root / "docs/tasks").glob("p15-*.json")):
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -5119,82 +5110,59 @@ class HowAtStartTests(unittest.TestCase):
                     return
         raise AssertionError(cid)
 
-    def _start_b01(self, root):
-        p = root / "crates/agent-runtime/tests/base/close.rs"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("fn close_releases_lock_and_reopens() {}\n", encoding="utf-8")
+    def _unregistered_word(self, root):
+        names = set(json.loads((root / "docs/proposals/p15/how-names.json").read_text(encoding="utf-8"))
+                    .get("crates/agent-runtime/src/driver.rs", []))
+        text = (root / "crates/agent-runtime/src/driver.rs").read_text(encoding="utf-8")
+        for w in re.findall(r"\b[a-z_][a-z0-9_]*\b", text):
+            if w not in names and w not in ("fn", "let", "pub", "async", "use", "mod"):
+                return w
+        raise AssertionError("no unregistered word")
 
-    def _rename_driver(self, root, word):
-        p = root / "crates/agent-runtime/src/driver.rs"
-        p.write_text(re.sub(rf"\b{re.escape(word)}\b", word + "_renamed", p.read_text(encoding="utf-8")), encoding="utf-8")
-
-    def test_unstarted_wrong_name_red(self):
+    def test_unregistered_change_name_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            self._unstart(root, "P15-B01")
-            self._unstart(root, "P15-B43")
-            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="no_such_driver_fn"))
+            w = self._unregistered_word(root)
+            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at=w))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("搜不到 no_such_driver_fn", r.stdout + r.stderr)
+            self.assertIn("没登记，跑 check_how.py names --write", r.stdout + r.stderr)
 
-    def test_started_card_missing_name_ok(self):
+    def test_unregistered_use_name_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            self._start_b01(root)
-            self._rename_driver(root, "run_driver")
+            w = self._unregistered_word(root)
+            self._edit_card(root, "P15-R21", lambda t: next(
+                u for u in t["how"]["use"] if u.get("old") == "crates/agent-runtime/src/driver.rs"
+            ).update(name=w))
             r = run_plan(root, "check")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("没登记，跑 check_how.py names --write", r.stdout + r.stderr)
 
-    def test_moved_name_by_started_card_prints(self):
+    def test_registered_gone_prints_note(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            self._unstart(root, "P15-B43")
-            self._start_b01(root)
-            self._rename_driver(root, "finish")
+            p = root / "crates/agent-runtime/src/driver.rs"
+            p.write_text(re.sub(r"\bfinish\b", "finish_renamed", p.read_text(encoding="utf-8")), encoding="utf-8")
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("`finish` 被 P15-B01 改掉了，看它的 `to`", r.stdout + r.stderr)
+            self.assertIn("说明：P15-B01：driver.rs 里的 finish 写卡时有、现在没了", r.stdout + r.stderr)
+            self.assertIn("说明：P15-B43：driver.rs 里的 finish 写卡时有、现在没了", r.stdout + r.stderr)
             c = run_plan(root, "card", "P15-B43")
             self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
-            self.assertIn("`finish` 被 P15-B01 改掉了，看它的 `to`", c.stdout + c.stderr)
+            self.assertIn("说明：P15-B43：driver.rs 里的 finish", c.stdout + c.stderr)
 
-    def test_name_gone_all_unstarted_red(self):
+    def test_wrong_name_not_registered_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
-            self._unstart(root, "P15-B01")
-            self._unstart(root, "P15-B43")
-            self._rename_driver(root, "finish")
+            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="definitely_no_such_name"))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("搜不到 finish", r.stdout + r.stderr)
+            self.assertIn("搜不到 definitely_no_such_name", r.stdout + r.stderr)
 
-    def test_real_repo_no_new_how_errors(self):
+    def test_real_repo_has_no_new_how_errors(self):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_testless_cards_started_by_files(self):
-        ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
-        started = ch["_started_ids"]()
-        no_tests = [i for i, c in ch["BY"].items() if not c.get("tests")]
-        p1 = [i for i in no_tests if i.startswith("P1-")]
-        self.assertTrue(p1)
-        for i in p1:
-            self.assertIn(i, started)
-
-    def test_skeleton_partial_files_count_started(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            ch = runpy.run_path(str(root / "docs/proposals/p15/check_how.py"))
-            card = ch["BY"]["P15-G05"]
-            names = [p for k in ("owns", "creates") for p in card.get(k) or []
-                     if isinstance(p, str) and not any(c in p for c in "*?[")]
-            self.assertTrue(names)
-            f = root / names[0]
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text("x\n", encoding="utf-8")
-            started = runpy.run_path(str(root / "docs/proposals/p15/check_how.py"))["_started_ids"]()
-            self.assertIn("P15-G05", started)
 
 
 if __name__ == "__main__":

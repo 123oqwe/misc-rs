@@ -2,7 +2,6 @@
 用法：python3 -I docs/proposals/p15/check_how.py                 查全部，缺哪张也报
       python3 -I docs/proposals/p15/check_how.py <文件.json>     只查这一份（写的人用；不报缺哪张）
       python3 -I docs/proposals/p15/check_how.py 自测            先证明每条检查抓得住错
-查“开工了”：卡的第一条用例名在它 tests 任一文件里（或没有 tests 的卡已有登记文件/第 0 批）；开工的卡不因 at 被删而红，别的开工卡挪走的名字打印来源。
 查什么：
   1 每条用例正好归一步，一条不漏；写着 expect=pass 的不用归（归了也行）
   2 owns 的文件都在 write 里，edits 的都在 change 里，没有多写别人的文件
@@ -10,7 +9,7 @@
   4 说“用前面某张卡做的”：那张卡真的排在前面（含骨架），名字在设计、约定或那张卡里搜得到
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
-import copy, fnmatch, json, os, re, sys, tempfile
+import copy, json, os, re, sys
 from pathlib import Path
 if not __debug__:
     raise SystemExit("run without -O")
@@ -47,6 +46,112 @@ def old(f):
             raise SystemExit(f'施工单不允许越界读取 {f}')
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
+
+NAMES_PATH = HERE / 'how-names.json'
+_HOW_NAMES = None
+
+
+def _atom(name):
+    if isinstance(name, str) and re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', name):
+        return name
+    w = word(name or '')
+    return w[-1] if w else None
+
+
+def _found(t, atom):
+    return bool(re.search(r'(?<![A-Za-z0-9_])' + re.escape(atom) + r'(?![A-Za-z0-9_])', t))
+
+
+def _names_map():
+    global _HOW_NAMES
+    if _HOW_NAMES is None:
+        try:
+            data = read(NAMES_PATH)
+            _HOW_NAMES = {k: list(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, list)}
+        except (OSError, ValueError):
+            _HOW_NAMES = {}
+    return _HOW_NAMES
+
+
+def _name_state(f, atom):
+    t = old(f)
+    if t is None:
+        return 'absent'
+    if _found(t, atom):
+        return 'found'
+    if atom in _names_map().get(f, []):
+        return 'gone'
+    return 'missing'
+
+
+def _explain(i, f, atom):
+    return f'说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -S {atom} -- {f}'
+
+
+def missing_name_notes(i):
+    c = BY.get(i)
+    if not isinstance(c, dict):
+        return []
+    out = []
+    how = c.get('how') or {}
+    for x in how.get('change') or []:
+        if not isinstance(x, dict):
+            continue
+        f, at = x.get('file'), x.get('at')
+        if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+') or '*' in f:
+            continue
+        atom = _atom(at)
+        if atom and _name_state(f, atom) == 'gone':
+            line = _explain(i, f, atom)
+            if line not in out:
+                out.append(line)
+    for x in how.get('use') or []:
+        if not isinstance(x, dict) or 'old' not in x:
+            continue
+        f, nm = x.get('old'), x.get('name')
+        if not isinstance(f, str) or not isinstance(nm, str) or '*' in f:
+            continue
+        atom = _atom(nm)
+        if atom and _name_state(f, atom) == 'gone':
+            line = _explain(i, f, atom)
+            if line not in out:
+                out.append(line)
+    return out
+
+
+def write_names():
+    existing = {}
+    try:
+        data = read(NAMES_PATH)
+        existing = {k: set(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, list)}
+    except (OSError, ValueError):
+        pass
+    for c in CARDS:
+        how = c.get('how') or {}
+        entries = []
+        for x in how.get('change') or []:
+            if not isinstance(x, dict):
+                continue
+            f, at = x.get('file'), x.get('at')
+            if isinstance(f, str) and isinstance(at, str) and not at.startswith('+') and '*' not in f:
+                entries.append((f, _atom(at)))
+        for x in how.get('use') or []:
+            if isinstance(x, dict) and 'old' in x:
+                f, nm = x.get('old'), x.get('name')
+                if isinstance(f, str) and isinstance(nm, str) and '*' not in f:
+                    entries.append((f, _atom(nm)))
+        for f, atom in entries:
+            if not atom:
+                continue
+            t = old(f)
+            if t is not None and _found(t, atom):
+                existing.setdefault(f, set()).add(atom)
+    data = {k: sorted(v) for k, v in sorted(existing.items()) if v}
+    NAMES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    global _HOW_NAMES
+    _HOW_NAMES = {k: list(v) for k, v in data.items()}
+    print(f'{len(data)} 个文件、{sum(len(v) for v in data.values())} 个名字')
+
 
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
 _CROSS = (
@@ -242,139 +347,6 @@ def review_cross(row, records, tree, merged):
     return len(records) == len(required) and {tuple(x) for x in records} == required
 
 
-_HOW_STARTED = None
-
-
-def _started_ids():
-    global _HOW_STARTED
-    if _HOW_STARTED is not None:
-        return _HOW_STARTED
-    ids = set()
-    cache = {}
-    for cid, c in BY.items():
-        cases = c.get('cases') or []
-        if not c.get('tests'):
-            names = [p for k in ('owns', 'creates') for p in c.get(k) or []
-                     if isinstance(p, str) and not any(ch in p for ch in '*?[')]
-            def real_file(p):
-                fp = ROOT / p
-                if not fp.is_file() or fp.stat().st_size == 0:
-                    return False
-                try:
-                    text = fp.read_text(encoding='utf-8', errors='replace')
-                except OSError:
-                    return False
-                return 'not built yet' not in text and 'stub!(' not in text
-            if names and any(real_file(p) for p in names):
-                ids.add(cid)
-            elif not names and cid.startswith('P1-'):
-                ids.add(cid)
-            continue
-        if not cases or not isinstance(cases[0], dict):
-            continue
-        first = cases[0].get('name')
-        if not isinstance(first, str) or not first:
-            continue
-        for t in c.get('tests') or []:
-            rel = t.get('file') if isinstance(t, dict) else t
-            if not isinstance(rel, str):
-                continue
-            rel = rel.split('::', 1)[0]
-            if rel not in cache:
-                fp = (ROOT / rel).resolve()
-                try:
-                    if fp.is_relative_to(ROOT) and fp.is_file():
-                        cache[rel] = fp.read_text(encoding='utf-8', errors='replace')
-                    else:
-                        cache[rel] = ''
-                except OSError:
-                    cache[rel] = ''
-            for m in re.finditer(r'(?<![A-Za-z0-9_])(?:test_)?' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
-                tail = cache[rel][m.end():m.end() + 600]
-                if 'not built yet' not in tail and 'stub!(' not in tail:
-                    ids.add(cid)
-                    break
-            if cid in ids:
-                break
-    _HOW_STARTED = ids
-    return ids
-
-
-def _atom(name):
-    if isinstance(name, str) and re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', name):
-        return name
-    w = word(name or '')
-    return w[-1] if w else None
-
-
-def _moved_notes(i, f, atom):
-    notes = []
-    for j, other in BY.items():
-        if j == i or j not in _started_ids():
-            continue
-        for x in (other.get('how') or {}).get('change') or []:
-            if not isinstance(x, dict):
-                continue
-            xf = x.get('file')
-            if not isinstance(xf, str) or not (xf == f or fnmatch.fnmatchcase(f, xf) or (xf.endswith('*') and f.startswith(xf[:-1]))):
-                continue
-            at = x.get('at')
-            if not isinstance(at, str) or at.startswith('+'):
-                continue
-            if _atom(at) == atom:
-                line = f'`{atom}` 被 {j} 改掉了，看它的 `to`'
-                if line not in notes:
-                    notes.append(line)
-    return notes
-
-
-def _lookup_state(i, c, f, atom):
-    t = old(f)
-    if t is None:
-        return 'absent', []
-    if re.search(r'(?<![A-Za-z0-9_])' + re.escape(atom) + r'(?![A-Za-z0-9_])', t):
-        return 'found', []
-    if i in _started_ids():
-        return 'skipped', []
-    notes = _moved_notes(i, f, atom)
-    if notes:
-        return 'moved', notes
-    return 'missing', []
-
-
-def change_notes(i):
-    c = BY.get(i)
-    if not isinstance(c, dict):
-        return []
-    notes = []
-    for x in (c.get('how') or {}).get('change') or []:
-        if not isinstance(x, dict):
-            continue
-        f = x.get('file')
-        at = x.get('at')
-        if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+'):
-            continue
-        atom = _atom(at)
-        if not atom:
-            continue
-        state, ns = _lookup_state(i, c, f, atom)
-        if state == 'moved':
-            notes.extend(ns)
-    for x in (c.get('how') or {}).get('use') or []:
-        if not isinstance(x, dict) or 'old' not in x:
-            continue
-        f = x.get('old')
-        nm = x.get('name')
-        if not isinstance(f, str) or not isinstance(nm, str):
-            continue
-        atom = _atom(nm)
-        if not atom:
-            continue
-        state, ns = _lookup_state(i, c, f, atom)
-        if state == 'moved':
-            notes.extend(ns)
-    return list(dict.fromkeys(notes))
-
 def check(i, s):
     bad = []; c = BY.get(i)
     if not c: return [f'{i}：没有这张卡']
@@ -436,15 +408,15 @@ def check(i, s):
                 e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
         if t is not None and not x['at'].startswith('+'):
             atom = _atom(x['at'])
-            if not atom:
-                e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            else:
-                state, ns = _lookup_state(i, c, f, atom)
-                if state == 'moved':
-                    for line in ns:
-                        print(f'{i}: {f}: {line}')
-                elif state == 'missing':
-                    e(f'{f} 里搜不到 {atom}')
+            if not atom: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
+            elif t is not None and '*' not in f:
+                state = _name_state(f, atom)
+                if state == 'found':
+                    if atom not in _names_map().get(f, []):
+                        e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
+                elif state == 'gone':
+                    print(_explain(i, f, atom))
+                elif state == 'missing': e(f'{f} 里搜不到 {atom}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
@@ -453,16 +425,16 @@ def check(i, s):
         if not k or set(x) != KINDS[k] | {k}: e(f'use 的格式不对：{json.dumps(x, ensure_ascii=False)[:90]}'); continue
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
-            t = old(x['old']); w = word(x['name'])
-            # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
-            atom = _atom(x['name'])
+            t = old(x['old']); atom = _atom(x['name'])
             if t is None: e(f'use：main 上没有 {x["old"]}')
             elif not atom: e(f'use：{x["old"]} 里搜不到 {x["name"]}')
-            else:
-                state, ns = _lookup_state(i, c, x['old'], atom)
-                if state == 'moved':
-                    for line in ns:
-                        print(f'{i}: {x["old"]}: {line}')
+            elif '*' not in x['old']:
+                state = _name_state(x['old'], atom)
+                if state == 'found':
+                    if atom not in _names_map().get(x['old'], []):
+                        e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
+                elif state == 'gone':
+                    print(_explain(i, x['old'], atom))
                 elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
@@ -508,47 +480,55 @@ def card_id_errors(have, modules_text=None):
 
 
 def selftest():
-    global ROOT, BY, CTEXT, _HOW_STARTED
-    saved = (ROOT, BY, CTEXT, _HOW_STARTED)
+    if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
+    i = 'P15-L03'; g = read(HERE / 'how-samples.json')
+    good = g[i]; assert check(i, good) == [], check(i, good)
+    for k in g: assert check(k, g[k]) == [], check(k, g[k])
+    def broke(f, want, k=i):
+        s = copy.deepcopy(g[k]); f(s); b = check(k, s); assert any(want in x for x in b), (want, b)
+    broke(lambda s: s['steps'][0]['green'].pop(), '没归到哪一步')
+    broke(lambda s: s['steps'][1]['green'].append(s['steps'][0]['green'][0]), '归了两步')
+    broke(lambda s: s['steps'][1]['green'].append('nope'), '不是这张卡的用例')
+    broke(lambda s: s['write'].pop(), '没写在 write 里')
+    broke(lambda s: s['write'].append({'file': 'crates/agent-runner/src/runner.rs', 'what': 'x'}), '不归这张卡新建')
+    broke(lambda s: s['use'].append({'card': 'P15-X25', 'name': 'Tx', 'for': 'x'}), '用不上')
+    broke(lambda s: next(u for u in s['use'] if u.get('card')).update(wait=False), '去掉 wait')
+    broke(lambda s: s['use'].append({'crate': 'diesel', 'for': 'x'}), '不在锁文件')
+    broke(lambda s: s['use'].append({'old': 'crates/agent-kernel/src/event.rs', 'name': 'Nope', 'for': 'x'}), '搜不到')
+    broke(lambda s: s['use'].append({'old': 'tools/selftest.sh', 'name': 'test_checks.py', 'for': 'x'}), '搜不到')
+    positive = copy.deepcopy(good)
+    positive['use'].extend([{'old': 'tools/selftest.sh', 'name': 'discover', 'for': '发现测试'},
+                            {'old': 'crates/agent-kernel/src/event.rs', 'name': 'event::Event', 'for': '事件'}])
+    assert not check(i, positive), check(i, positive)
+    broke(lambda s: s['steps'][0].update(do='照设计做，写 `chain`，把它做完'), '空话')
+    broke(lambda s: s['steps'][0].update(do='同上，把 `chain` 也这样写一遍，再接进来'), '指代别处')
+    broke(lambda s: s.update(red='就是红的'), 'red 要点名')
+    broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
+    broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
+    assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
+    assert roll({'A', 'C'}, {'A', 'B'}) == ['缺卡 B', '登记里没有的卡 C'], '换掉一张卡要点名'
+    global _HOW_NAMES
+    saved_names, saved_txt = _HOW_NAMES, dict(_txt)
     try:
-        with tempfile.TemporaryDirectory() as td:
-            ROOT = Path(td).resolve()
-            (ROOT / 'fake.rs').write_text('fn old_fn() {}\n', encoding='utf-8')
-            (ROOT / 'fake_test.rs').write_text('fn other() {}\n', encoding='utf-8')
-            fake = {'id': 'P15-Z01', 'title': 'fake', 'stage': '1', 'kind': 'tests',
-                    'cases': [{'name': 'fake_case'}], 'owns': ['fake_new.rs'], 'creates': [],
-                    'edits': ['fake.rs'], 'tests': ['fake_test.rs'],
-                    'contract': {'accept': 'a', 'reject': 'b', 'groups': [[1]], 'bad_samples': []}}
-            BY = {'P15-Z01': fake}
-            CTEXT = {'P15-Z01': json.dumps(fake, ensure_ascii=False)}
-            _HOW_STARTED = None
-            good = {'say': '假卡做一件真事情', 'use': [],
-                    'change': [{'file': 'fake.rs', 'at': 'old_fn', 'to': '改名'}],
-                    'write': [{'file': 'fake_new.rs', 'what': '写新文件'}],
-                    'steps': [{'do': '改 `fake.rs` 的 `old_fn` 做真事', 'green': ['fake_case']}],
-                    'red': 'fake_case 先红', 'job': []}
-            assert check('P15-Z01', good) == [], check('P15-Z01', good)
-            def broke(f, want):
-                s = copy.deepcopy(good); f(s); b = check('P15-Z01', s)
-                assert any(want in x for x in b), (want, b)
-            broke(lambda s: s['steps'][0]['green'].pop(), '没归到哪一步')
-            broke(lambda s: s['write'].pop(), '没写在 write 里')
-            broke(lambda s: s['write'].append({'file': 'other.rs', 'what': 'x'}), '不归这张卡新建')
-            broke(lambda s: s['steps'][0]['green'].append('nope'), '不是这张卡的用例')
-            broke(lambda s: s['change'].pop(), '没写在 change 里')
-            broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到')
-            broke(lambda s: s['steps'][0].update(do='照设计做，写 `fake.rs`，把它做完'), '空话')
-            broke(lambda s: s['steps'].append({'do': '再改 `fake.rs` 里的 `old_fn` 收尾', 'green': ['fake_case']}), '归了两步')
-            broke(lambda s: s.update(red='不是名字'), 'red 要点名')
-            broke(lambda s: s['use'].append({'crate': 'diesel', 'for': 'x'}), '不在锁文件')
-            broke(lambda s: s['use'].append({'old': 'fake.rs', 'name': 'no_such', 'for': 'x'}), '搜不到')
-            pos = copy.deepcopy(good)
-            pos['use'].append({'old': 'fake.rs', 'name': 'old_fn', 'for': '用现成的'})
-            assert check('P15-Z01', pos) == [], check('P15-Z01', pos)
-            broke(lambda s: s['steps'][0].update(do='同上，把 `fake.rs` 也这样写一遍，再接进来'), '指代别处')
+        _HOW_NAMES = {}
+        b = check(i, copy.deepcopy(g[i]))
+        assert any('没登记，跑 check_how.py names --write' in x for x in b), b
+        _HOW_NAMES = {'crates/agent-runtime/src/driver.rs': ['finish']}
+        _txt['crates/agent-runtime/src/driver.rs'] = 'fn other() {}\n'
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            b = check('P15-B01', copy.deepcopy(g['P15-B01']))
+        assert not any('搜不到 finish' in x for x in b), b
+        assert '说明：P15-B01' in buf.getvalue() and 'finish' in buf.getvalue(), buf.getvalue()
+        _HOW_NAMES = {}
+        s = copy.deepcopy(g['P15-B01'])
+        s['change'][0]['at'] = 'no_such_fn'
+        assert any('搜不到 no_such_fn' in x for x in check('P15-B01', s))
     finally:
-        ROOT, BY, CTEXT, _HOW_STARTED = saved
-    print('自测：假卡样板过、坏样本都抓住了')
+        _HOW_NAMES = saved_names
+        _txt.clear(); _txt.update(saved_txt)
+    print('自测：20 条坏样本都抓住了，样板都过')
 
 
 # R15.4 受信规划投影。受理端必须重新算实际树，绝不从 PR 加载本模块或执行这里的命令。
@@ -821,6 +801,9 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
+    if a == ['names', '--write']:
+        write_names()
+        sys.exit()
     if a == ['自测']: selftest(); sys.exit()
     bad, seen = [], {}
     if not a:
