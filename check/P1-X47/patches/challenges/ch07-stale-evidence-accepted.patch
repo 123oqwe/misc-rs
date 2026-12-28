@@ -1,9 +1,6 @@
 --- a/tools/break.py
 +++ b/tools/break.py
-@@ -481,11 +481,7 @@
-     for field in ("base", "head", "check"):
-         if outcomes.get(field) != meta.get(field):
-             errors.append(f"outcomes.{field} 不是本轮的")
+@@ -484,9 +484,5 @@
 -    if outcomes.get("head") != expected_head:
 -        errors.append("outcomes: 用了别的提交的产物")
      chosen = outcomes.get("selected")

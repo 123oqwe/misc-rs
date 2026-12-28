@@ -1,7 +1,7 @@
 --- a/tests/world/world.py
 +++ b/tests/world/world.py
-@@ -237,7 +237,7 @@
-                     record["key"] = key
+@@ -247,7 +247,7 @@
+                 fault = self._next_fault("orders")
                  if fault:
                      record["fault"] = fault
 -                if fault == "answered_did_nothing":

@@ -1,7 +1,6 @@
 --- a/evals/audit.py
 +++ b/evals/audit.py
-@@ -316,7 +316,8 @@
-             ident = ("same", req.get("method"), req.get("what"), canon(req.get("args") or {}))
+@@ -455,6 +455,7 @@
          if ident in allowed or key in allowed:
              continue
 -        groups[ident].append(req)

@@ -1,7 +1,7 @@
 {
   "card": "P1-X47",
-  "base": "5a5719f20cecb78867f19fcdbe7c5e97354a19a3",
-  "head": "a9a1179efa5d2e7f704750bc5f56b0eb53b9dad9",
+  "base": "5a889d638db1e47ef4483303f74e2cb26f284cae",
+  "head": "9c63175001ecfc06830fcb68e7d9bf2122fc0898",
   "patches": [
     {
       "id": "break-01",
@@ -24,7 +24,7 @@
     {
       "id": "break-03",
       "file": "tests/world/world.py",
-      "line": 255,
+      "line": 243,
       "reject": false,
       "cases": ["same_number_twice_is_done_once_and_seen_twice"],
       "assertion": "第二次的回话和第一次一字不差",
@@ -33,7 +33,7 @@
     {
       "id": "reject-01",
       "file": "evals/audit.py",
-      "line": 319,
+      "line": 457,
       "reject": true,
       "cases": ["audit_catches_every_planted_case"],
       "assertion": "rule2",
