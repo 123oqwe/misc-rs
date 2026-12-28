@@ -41,8 +41,10 @@ def _module_paths(lines):
         m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
         if m:
             out.append("::".join(x[0] for x in active))
-            depth += s.count("{") - s.count("}")
-            active.append((m.group(1), depth))
+            opens, closes = s.count("{"), s.count("}")
+            depth += opens - closes
+            if opens > closes:
+                active.append((m.group(1), depth))
         else:
             out.append("::".join(x[0] for x in active))
             depth += s.count("{") - s.count("}")
@@ -94,10 +96,98 @@ def _strip_comments(text):
         out.append(text[i]); i += 1
     return "".join(out)
 
+_LIT_RE = re.compile(r'b?r(#*)"(?s:.*?)"\1|c"(?:\\.|[^"\\])*"|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|b?\'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])')
+
+def _skip_lit(text, i):
+    n = len(text)
+    if text.startswith('r', i) or text.startswith('br', i):
+        j = i + (2 if text.startswith('br', i) else 1)
+        h = 0
+        while j < n and text[j] == '#':
+            h += 1; j += 1
+        if j < n and text[j] == '"':
+            close = '"' + '#' * h
+            k = text.find(close, j + 1)
+            return n if k < 0 else k + len(close)
+    q = text[i]
+    j = i + 1
+    while j < n:
+        if text[j] == '\\': j += 2; continue
+        if text[j] == q: return j + 1
+        j += 1
+    return n
+
+def _find_close(text, open_i):
+    depth = 0; j = open_i; n = len(text)
+    while j < n:
+        c = text[j]
+        if c in ('"', "'"):
+            j = _skip_lit(text, j); continue
+        if (c == 'r' and j + 1 < n and text[j + 1] in ('"', '#')) or (c == 'b' and j + 1 < n and text[j + 1] in ('"', "'", 'r')):
+            k = _skip_lit(text, j)
+            if k > j + 1:
+                j = k; continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+            if depth == 0:
+                return j
+        j += 1
+    return n
+
+def _top_commas(text, open_i, close_i):
+    out = []; j = open_i + 1; depth = 0; n = close_i
+    while j < n:
+        c = text[j]
+        if c in ('"', "'"):
+            j = _skip_lit(text, j); continue
+        if (c == 'r' and j + 1 < n and text[j + 1] in ('"', '#')) or (c == 'b' and j + 1 < n and text[j + 1] in ('"', "'", 'r')):
+            k = _skip_lit(text, j)
+            if k > j + 1:
+                j = k; continue
+        if c in '([{': depth += 1
+        elif c in ')]}': depth -= 1
+        elif c == ',' and depth == 0: out.append(j)
+        j += 1
+    return out
+
+def _is_text_tok(tok):
+    return tok[:1] in ('"', "'", 'r', 'b', 'c') and tok not in ('true', 'false')
+
+def _explanation_mask(text):
+    mask = [False] * len(text)
+    def mark(a, b):
+        for m in _LIT_RE.finditer(text, a, b):
+            t = m.group(0)
+            if _is_text_tok(t):
+                for k in range(m.start(), m.end()):
+                    mask[k] = True
+    for m in re.finditer(r'(?<![A-Za-z0-9_])(?:(?:[A-Za-z_][A-Za-z0-9_]*::)*)([A-Za-z_][A-Za-z0-9_]*)!\s*\(', text):
+        name = m.group(1)
+        if name not in {'println', 'eprintln', 'dbg', 'panic', 'assert', 'assert_eq', 'assert_ne',
+                        'debug_assert', 'debug_assert_eq', 'debug_assert_ne',
+                        'log', 'info', 'warn', 'debug', 'error', 'trace'}:
+            continue
+        op = text.find('(', m.start())
+        cl = _find_close(text, op)
+        if name in {'println', 'eprintln', 'dbg', 'log', 'info', 'warn', 'debug', 'error', 'trace', 'panic'}:
+            mark(op + 1, cl)
+        else:
+            need = 2 if name.endswith(('eq', 'ne')) else 1
+            cs = _top_commas(text, op, cl)
+            if len(cs) >= need:
+                mark(cs[need - 1] + 1, cl)
+    for m in re.finditer(r'\.(?:expect|log)\s*\(', text):
+        op = m.end() - 1
+        cl = _find_close(text, op)
+        mark(op + 1, cl)
+    return mask
+
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    rx = re.compile(r'b?r(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|\'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
-    return [m.group(0) for m in rx.finditer(text)]
+    mask = _explanation_mask(text)
+    return [m.group(0) for m in _LIT_RE.finditer(text) if not mask[m.start()]]
 
 def _subseq_seq(old, new):
     pos = 0
@@ -106,23 +196,79 @@ def _subseq_seq(old, new):
             pos += 1
     return pos == len(old)
 
-def _raw_decls(text):
-    text = _strip_comments(text)
-    rx = re.compile(r'(?ms)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?|let\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=;\n]+)?=\s*(?:br|r)(#*)"(.*?)"\2(?:\s*(?:[;.])|\s*$)')
-    out = []
-    lines = text.splitlines()
-    mods = _module_paths(lines)
-    fns = _fn_blocks(lines)
-    franges = [(st, st + len(ls), nm) for nm, segs in fns.items() for st, ls, _ in segs]
-    for m in rx.finditer(text):
-        line = text[:m.start()].count("\n")
-        mod = mods[line] if line < len(mods) else ""
-        fn = next((nm for a, b, nm in franges if a <= line < b), None)
-        out.append((line + 1, mod, fn, m.group(1), m.group(2) + '"' + m.group(3) + '"' + m.group(2)))
-    return out
+def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs):
+    issues = []
+    def by_mod(blocks, mods):
+        out = {}
+        for name, segs in blocks.items():
+            for seg in segs:
+                mod = mods[seg[0]] if seg[0] < len(mods) else ""
+                out.setdefault((mod, name), []).append(seg)
+        return out
+    old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
+    def toks(segs):
+        out = []
+        for _, lines_, _ in segs:
+            kept = [l for l in lines_ if "open::load" not in l and "open::session" not in l]
+            out.extend(_literal_tokens(kept))
+        return out
+    for (mod, name), segs in old_fns.items():
+        if name in allow_funcs:
+            continue
+        is_test = any(tested for _, _, tested in segs)
+        new_segs = new_fns.get((mod, name), [])
+        old_tokens = toks(segs)
+        if name in helper_funcs and not is_test:
+            # named helper: literals may change, protected lines may not move
+            old_prot = collections.Counter()
+            for _, lines_, _ in segs:
+                for l in lines_:
+                    t = l.strip()
+                    if (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
+                            or "panic!(" in t or ".unwrap_err(" in t):
+                        old_prot[t] += 1
+            new_lines = collections.Counter(l.strip() for _, lines_, _ in new_segs for l in lines_ if l.strip())
+            for t, n in old_prot.items():
+                if new_lines[t] < n:
+                    issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
+            continue
+        if not new_segs:
+            if is_test:
+                continue
+            old_names = {n for (m, n) in old_fns if m == mod}
+            new_helpers = [n for (m, n), ss in new_fns.items()
+                           if m == mod and n not in old_names and any(not t for _, _, t in ss)]
+            if not new_helpers:
+                continue
+            if old_tokens and not any(_subseq_seq(old_tokens, toks(new_fns[(mod, n)])) for n in new_helpers):
+                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {mod or name}")
+            continue
+        new_tokens = toks(new_segs)
+        if not _subseq_seq(old_tokens, new_tokens):
+            where = f"{mod}::{name}" if mod else name
+            missing = next((tok for tok in old_tokens if tok not in new_tokens), old_tokens[0] if old_tokens else "")
+            issues.append(f"line {segs[0][0] + 1}: literal changed or removed in {where}: {missing}")
+    # top-level literals (outside functions), compared by module and order
+    ranges_old = [(st, st + len(ls)) for _, segs in ob.items() for st, ls, _ in segs]
+    ranges_new = [(st, st + len(ls)) for _, segs in nb.items() for st, ls, _ in segs]
+    def top_tokens(lines, mods, ranges):
+        out = {}
+        for i, l in enumerate(lines):
+            if any(a <= i < b for a, b in ranges):
+                continue
+            mod = mods[i] if i < len(mods) else ""
+            out.setdefault(mod, []).extend(_literal_tokens([l]))
+        return out
+    ot, nt = top_tokens(bl, mods_old, ranges_old), top_tokens(al, mods_new, ranges_new)
+    for mod, old in ot.items():
+        new = nt.get(mod, [])
+        if not _subseq_seq(old, new):
+            missing = next((tok for tok in old if tok not in new), old[0] if old else "")
+            issues.append(f"literal changed or removed in {mod or 'top level'}: {missing}")
+    return issues
 
 def _disabled_skip(s):
-    return bool(re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|pytest\.skip\b|self\.skipTest\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip\b)", s))
+    return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
     if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0\s*\))", s):
@@ -417,102 +563,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        def by_mod(blocks, mods):
-            out = {}
-            for name, segs in blocks.items():
-                for seg in segs:
-                    mod = mods[seg[0]] if seg[0] < len(mods) else ""
-                    out.setdefault((mod, name), []).append(seg)
-            return out
-        old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
-        def top_lits(lines, mods, ranges):
-            return collections.Counter(
-                (mods[i] if i < len(mods) else "", _lit_key(l)) for i, l in enumerate(lines)
-                if LET_LIT_RE.match(l) and not any(a <= i < b for a, b, _ in ranges))
-        new_all = top_lits(al, mods_new, ranges_new)
-        base_all = top_lits(bl, mods_old, ranges_old)
-        reported = set()
-        for start, line in enumerate(bl):
-            if not LET_LIT_RE.match(line):
-                continue
-            fn = next((name for a, b, name in ranges_old if a <= start < b), None)
-            mod = mods_old[start] if start < len(mods_old) else ""
-            old_segs = old_fns.get((mod, fn), []) if fn is not None else []
-            is_test_fn = any(tested for _, _, tested in old_segs)
-            if fn in allow_funcs or (fn is not None and not is_test_fn):
-                continue
-            if fn is None:
-                key = (mod, _lit_key(line))
-                if key not in reported and new_all[key] < base_all[key]:
-                    reported.add(key)
-                    where = f" in {mod}" if mod else ""
-                    issues.append(f"line {start + 1}: let literal changed or removed{where}: {line.strip()}")
-                continue
-            old_segs = old_fns.get((mod, fn), [])
-            if not old_segs:
-                continue
-            new_segs = new_fns.get((mod, fn), [])
-            if not new_segs:
-                issues.append(f"line {start + 1}: let literal changed or removed in {mod or fn}: {line.strip()}")
-                continue
-            new_lines = {_lit_key(l) for _, lines, _ in new_segs for l in lines}
-            if _lit_key(line) not in new_lines:
-                where = f" in {mod}" if mod else ""
-                issues.append(f"line {start + 1}: let literal changed or removed{where}: {line.strip()}")
-        old_raw = _raw_decls(before)
-        new_raw = collections.Counter((mod, fn, name, val) for _, mod, fn, name, val in _raw_decls(after))
-        seen_raw = collections.Counter()
-        for line, mod, fn, name, val in old_raw:
-            k = (mod, fn, name, val)
-            seen_raw[k] += 1
-            tested_fn = False
-            if fn is not None:
-                tested_fn = any(t0 for st0, ls0, t0 in old_fns.get((mod, fn), [])
-                                if st0 <= line - 1 < st0 + len(ls0))
-                if fn in allow_funcs:
-                    continue
-                if fn in helper_funcs and not tested_fn:
-                    continue
-                if not tested_fn:
-                    continue
-            if new_raw[k] < seen_raw[k]:
-                where = f" in {mod}" if mod else ""
-                issues.append(f"line {line}: let literal changed or removed{where}: {name}")
-        for (mod, name), segs in old_fns.items():
-            is_test = any(tested for _, _, tested in segs)
-            if name in allow_funcs or (name in helper_funcs and not is_test):
-                continue
-            if is_test:
-                continue
-            old_seq = []
-            for _, lines_, _ in segs:
-                old_seq.extend(_literal_tokens([l for l in lines_
-                                                if "open::load" not in l and "open::session" not in l]))
-            new_segs = new_fns.get((mod, name), [])
-            new_seq = []
-            for _, lines_, _ in new_segs:
-                new_seq.extend(_literal_tokens([l for l in lines_
-                                                if "open::load" not in l and "open::session" not in l]))
-            if not _subseq_seq(old_seq, new_seq):
-                where = f"{mod}::{name}" if mod else name
-                missing = next((tok for tok in old_seq if tok not in new_seq), old_seq[0] if old_seq else "")
-                issues.append(f"line {segs[0][0] + 1}: helper literal changed or removed in {where}: {missing}")
-        for (mod, name), segs in old_fns.items():
-            if name not in helper_funcs or any(tested for _, _, tested in segs):
-                continue
-            new_segs = new_fns.get((mod, name), [])
-            new_lines = [l.strip() for _, lines_, _ in new_segs for l in lines_ if l.strip()]
-            old_protected = collections.Counter()
-            for _, lines_, _ in segs:
-                for l in lines_:
-                    t = l.strip()
-                    if (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
-                            or "panic!(" in t or ".unwrap_err(" in t):
-                        old_protected[t] += 1
-            new_protected = collections.Counter(new_lines)
-            for t, n in old_protected.items():
-                if new_protected[t] < n:
-                    issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
+        issues.extend(_freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs))
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -615,9 +666,9 @@ def scaffold_for(card, path):
             continue
         at = x.get("at")
         if isinstance(at, str) and not at.startswith("+"):
-            m = re.search(r"[A-Za-z_][A-Za-z0-9_]*", at)
-            if m:
-                out.add(m.group(0))
+            ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", at)
+            if ms:
+                out.add(ms[-1])
     return out
 
 def _match_any(p, pats):
