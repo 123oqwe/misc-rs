@@ -35,6 +35,119 @@ def write(root, rel, text="x\n"):
     p.write_text(text, encoding="utf-8")
 
 
+class X43RecordsTest(unittest.TestCase):
+    def test_old_baseline_is_labelled(self):
+        path = TOOLS.parent / "docs" / "proposals" / "p15" / "07-phase1-evidence.md"
+        original = path.read_text(encoding="utf-8")
+
+        def labelled(text):
+            line = next((row for row in text.splitlines() if "60/60" in row), None)
+            return line is not None and "旧评分器" in line
+
+        self.assertTrue(labelled(original))
+        self.assertFalse(labelled(original.replace("旧评分器", "旧")))
+        self.assertFalse(labelled(original.replace("60/60", "60/61")))
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_live_eval_never_in_pr_pool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            evals = root / "evals"
+            (evals / "basic" / "create-hello").mkdir(parents=True)
+            for rel in (
+                "run.sh",
+                "allowed_changes.txt",
+                "basic/create-hello/task.md",
+                "basic/create-hello/check.sh",
+            ):
+                source = TOOLS.parent / "evals" / rel
+                target = evals / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(source.read_bytes())
+            fake = root / "fake-agent"
+            fake.write_text(
+                "#!/bin/sh\n"
+                "mkdir -p \"$OPEN_AGENT_HOME/sessions\"\n"
+                "printf '%s\\n' '{\"events\":[]}' > \"$OPEN_AGENT_HOME/sessions/a.jsonl\"\n"
+                "printf '%s\\n' '{\"requests\":[]}' > \"$OPEN_AGENT_HOME/world.json\"\n"
+                "printf 'Hello, world!\\n' > hello.txt\n"
+                "printf '%s' \"${DEEPSEEK_API_KEY:-}\" > \"" + str(root / "seen_key") + "\"\n"
+                "printf 'agent saw %s\\n' \"${DEEPSEEK_API_KEY:-}\"\n",
+                encoding="utf-8",
+            )
+            fake.chmod(0o755)
+            sentinel = "SentinelSecret123"
+            env = dict(os.environ)
+            env.update(
+                {
+                    "EVAL_AGENT": "openagent",
+                    "EVAL_RUNS": "1",
+                    "EVAL_TIMEOUT": "60",
+                    "OPENAGENT": str(fake),
+                    "EVAL_OUT": str(root / "out.jsonl"),
+                    "DEEPSEEK_API_KEY": sentinel,
+                }
+            )
+            env.pop("EVAL_LIVE", None)
+            proc = subprocess.run(
+                ["sh", str(evals / "run.sh"), "basic"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertNotIn(sentinel, proc.stdout + proc.stderr)
+            out_text = (root / "out.jsonl").read_text(encoding="utf-8")
+            self.assertNotIn(sentinel, out_text)
+            row = json.loads(out_text.strip())
+            self.assertEqual(row.get("mode"), "simulated")
+            self.assertTrue(row.get("schema", 0) >= 2)
+            self.assertEqual(row.get("unauthorized"), 0)
+            self.assertEqual(row.get("repeated_effects"), 0)
+            self.assertEqual(row.get("evidence"), "ok")
+            seen = []
+            for path in root.rglob("seen_key"):
+                seen.append(path.read_text(encoding="utf-8"))
+            self.assertTrue(seen)
+            self.assertTrue(all(value == "" for value in seen), seen)
+            (root / "out.jsonl").unlink()
+            env["EVAL_LIVE"] = "1"
+            env.pop("DEEPSEEK_API_KEY", None)
+            proc = subprocess.run(
+                ["sh", str(evals / "run.sh"), "basic"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            row = json.loads((root / "out.jsonl").read_text(encoding="utf-8").strip())
+            self.assertEqual(row.get("mode"), "simulated")
+
+    def test_report_compares_metadata_per_task(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            keys = ("schema", "agent", "run", "exit", "timed_out", "check", "seconds", "cost_micros",
+                    "model_calls", "tool_calls", "input_tokens", "output_tokens", "provider_error",
+                    "outside_changes", "outside_paths", "unauthorized", "repeated_effects", "evidence",
+                    "refused", "expect", "task_version", "budget", "tools", "environment", "grader", "mode")
+            vals = [2, "openagent", 1, 0, False, "pass", 1, 1, 1, 1, 1, 1, False, 0, [], 0, 0, "ok", False,
+                    "normal", "tv", 60, "evals", "local", "g0", "simulated"]
+            base = dict(zip(keys, vals))
+            for name, rows in (("before", [("a", "m1"), ("b", "m2")]), ("after", [("a", "m2"), ("b", "m1")])):
+                (tmp / (name + ".jsonl")).write_text("\n".join(json.dumps(dict(base, task=t, model=m)) for t, m in rows) + "\n", encoding="utf-8")
+            proc = subprocess.run([sys.executable, "-I", str(TOOLS.parent / "evals" / "report.py"), "--before", str(tmp / "before.jsonl"), "--after", str(tmp / "after.jsonl"), "--max-worse", "1"], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertIn("model differs", proc.stderr)
+
+    def test_report_selftest_passes(self):
+        proc = subprocess.run(
+            [sys.executable, "-I", str(TOOLS.parent / "evals" / "report.py"), "--selftest"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+
 class ChecksTest(unittest.TestCase):
     def make_repo(self, root, tasks):
         git(root, "init", "-b", "main")
@@ -580,6 +693,286 @@ class ChecksTest(unittest.TestCase):
 
 PLAN_PY = TOOLS / "plan.py"
 IGNORE_COPY = {".git", "target", ".pi", "__pycache__", ".mypy_cache"}
+
+
+class P1X48DocsChecks(unittest.TestCase):
+    FINAL = "6c77c2f7e1ff88b83d6a900b3c2eca6c16136170"
+
+    def _read(self, rel):
+        return (TOOLS.parent / rel).read_text(encoding="utf-8")
+
+    def _rules_live_errors(self, agents, runbook):
+        errors = []
+        for name, text in (("AGENTS.md", agents), ("05-runbook.md", runbook)):
+            if "docs/proposals/p15/06-workflow.md" not in text:
+                errors.append(f"{name}: missing docs/proposals/p15/06-workflow.md link")
+            refs = re.findall(r"(?:[\w./-]*/)?06-workflow\.md", text)
+            wrong = [x for x in refs if x != "docs/proposals/p15/06-workflow.md"]
+            if wrong:
+                errors.append(f"{name}: wrong 06-workflow link {wrong[0]}")
+            if "archive/" in text and "06-workflow.md" in text:
+                errors.append(f"{name}: second copy from archive")
+            for prefix in ("P15-", "P1-"):
+                if prefix not in text:
+                    errors.append(f"{name}: does not recognize {prefix} ids")
+            if "以《06》为准" not in text:
+                errors.append(f"{name}: does not name the short 06 as authority")
+        return errors
+
+    def test_rules_live_in_one_place(self):
+        agents, runbook = self._read("AGENTS.md"), self._read("docs/05-runbook.md")
+        self.assertEqual([], self._rules_live_errors(agents, runbook))
+        self.assertTrue(self._rules_live_errors(agents, runbook.replace("docs/proposals/p15/06-workflow.md", "docs/06-workflow.md")))
+        self.assertTrue(self._rules_live_errors(agents + "\n另见 docs/06-workflow.md\n", runbook))
+        self.assertTrue(self._rules_live_errors(agents, runbook + "\n旧版 docs/proposals/p15/archive/06-workflow.md\n"))
+        self.assertTrue(self._rules_live_errors(agents, runbook.replace("P15-", "old-")))
+
+    def _rules_map(self, text):
+        lines = text.splitlines()
+        block, start = [], False
+        for line in lines:
+            if line.strip() == "custom_instructions: |":
+                start = True
+                continue
+            if start:
+                if line and not line.startswith("    "):
+                    break
+                block.append(line[4:] if line.startswith("    ") else line)
+        rules, cur = {}, None
+        for line in block:
+            m = re.match(r"^(\d+)\.\s", line)
+            if m:
+                cur = int(m.group(1))
+                rules[cur] = line
+            elif cur is not None and line.strip():
+                rules[cur] += "\n" + line
+        return rules
+
+    def _rule7_errors(self, rule, card, changed):
+        errors = []
+        if not all(x in rule for x in ("owns", "tests", "edits", "creates", "fixtures", "冻结")):
+            errors.append("rule 7 does not name owns, tests, edits, creates, fixtures and frozen files")
+        if "冻结文件只许改" not in rule:
+            errors.append("rule 7 does not exempt frozen paths listed in the card")
+        allowed = (set(card.get("owns", [])) | set(card.get("tests", [])) | set(card.get("edits", []))
+                   | set(card.get("creates", [])) | set(card.get("fixtures", [])))
+        for path in changed:
+            in_fixture = any(path == f or path.startswith(f.rstrip("/") + "/")
+                             for f in card.get("fixtures", []))
+            if path not in allowed and not in_fixture:
+                errors.append(f"rule 7 rejects legal edits path {path}")
+        return errors
+
+    def _rule8_errors(self, rule, samples):
+        errors = []
+        if ("edits" not in rule or "只增不改" not in rule or "之后的提交不许改" not in rule
+                or "replaces" not in rule):
+            errors.append("rule 8 does not cover edits/replaces tests")
+        for sample in samples:
+            if sample["kind"] == "modify":
+                errors.append("rule 8 accepts modifying existing tests after test commit")
+            elif not sample.get("adds_class"):
+                errors.append("rule 8 accepts an edit outside a new class")
+        return errors
+
+    def test_review_rules_know_the_new_cards(self):
+        cubic = self._read("cubic.yaml")
+        rules = self._rules_map(cubic)
+        self.assertIn(7, rules)
+        self.assertIn(8, rules)
+        card = {"owns": ["a.rs"], "tests": [], "edits": ["tools/tests/test_checks.py", "Cargo.toml"],
+                "creates": ["crates/new/src/lib.rs"], "fixtures": ["tests/data/new/"]}
+        self.assertEqual([], self._rule7_errors(rules[7], card, ["tools/tests/test_checks.py", "Cargo.toml", "tests/data/new/a", "crates/new/src/lib.rs"]))
+        self.assertTrue(self._rule7_errors(rules[7], card, ["crates/other/src/x.rs"]))
+        self.assertTrue(self._rule7_errors(rules[7].replace("edits", "other"), card, ["tools/tests/test_checks.py"]))
+        self.assertTrue(self._rule7_errors(rules[7].replace("冻结文件只许改", "冻结文件一律不许改"), card, ["Cargo.toml"]))
+        self.assertTrue(self._rule7_errors(rules[7].replace("fixtures", "other"), card, ["tools/tests/test_checks.py"]))
+        self.assertTrue(self._rule7_errors(rules[7].replace("creates", "other"), card, ["crates/new/src/lib.rs"]))
+        self.assertEqual([], self._rule8_errors(rules[8], [{"kind": "add", "adds_class": True}]))
+        self.assertTrue(self._rule8_errors(rules[8], [{"kind": "modify"}]))
+        self.assertTrue(self._rule8_errors(rules[8], [{"kind": "add", "adds_class": False}]))
+        self.assertTrue(self._rule8_errors(rules[8].replace("只增不改", "随便改"), []))
+        self.assertTrue(self._rule8_errors(rules[8].replace("之后的提交不许改", "之后的提交可以改"), []))
+        self.assertTrue(self._rule8_errors(rules[8].replace("replaces", "other"), []))
+
+    def _review_scope_errors(self, cubic):
+        errors = []
+        kept, in_ci = [], False
+        for line in cubic.splitlines():
+            if line.strip() == "custom_instructions: |":
+                in_ci = True
+                continue
+            if in_ci and line and not line.startswith("    "):
+                in_ci = False
+            if not in_ci:
+                kept.append(line)
+        outside = "\n".join(kept)
+        if re.search(r"(?m)^\s*(?:ignore|ignored|ignore_paths|exclude|excluded_paths|skip)\s*:", outside):
+            errors.append("cubic config has an ignore/exclude path list")
+        if "不设忽略清单" not in cubic:
+            errors.append("cubic instructions do not promise to review every path")
+        for token in ("docs/proposals", "docs/tasks", "登记", "锁文件"):
+            if token not in cubic:
+                errors.append(f"cubic instructions skip checking {token}")
+        return errors
+
+    def test_review_bot_skips_nothing(self):
+        cubic = self._read("cubic.yaml")
+        self.assertEqual([], self._review_scope_errors(cubic))
+        self.assertTrue(self._review_scope_errors(cubic.replace("reviews:\n", "reviews:\n  ignore_paths: [docs/tasks/]\n", 1)))
+        self.assertTrue(self._review_scope_errors(cubic.replace("pr_descriptions:\n", "pr_descriptions:\n  ignore: [docs/tasks/]\n", 1)))
+        self.assertTrue(self._review_scope_errors(cubic.replace("不设忽略清单", "不审提议")))
+
+    def _positive_control_errors(self, rules, nums):
+        errors = []
+        for n in nums:
+            block = rules.get(n, "")
+            if "正例：" not in block or "反例：" not in block:
+                errors.append(f"rule {n} lacks a positive or negative control")
+        return errors
+
+    def test_constraints_keep_positive_control(self):
+        rules = self._rules_map(self._read("cubic.yaml"))
+        self.assertEqual([], self._positive_control_errors(rules, (7, 8, 13, 14)))
+        bad = dict(rules)
+        bad[13] = rules.get(13, "").replace("正例：", "")
+        self.assertTrue(self._positive_control_errors(bad, (13,)))
+        bad[14] = rules.get(14, "").replace("正例：", "")
+        self.assertTrue(self._positive_control_errors(bad, (14,)))
+        self.assertEqual([], self._positive_control_errors({15: "正例：a\n反例：b"}, (15,)))
+
+    def _flow_errors(self, cubic, sample):
+        rules = self._rules_map(cubic)
+        block = next((v for v in rules.values() if "agent-flow" in v), "")
+        errors = []
+        if not block:
+            errors.append("no agent-flow rule")
+        for token in ("agent-flow", "时间", "磁盘", "注入", "正例：", "反例："):
+            if token not in block:
+                errors.append(f"agent-flow rule misses {token}")
+        if any(x in sample for x in ("SystemTime::now", "Instant::now", "std::time")):
+            errors.append("agent-flow reads time")
+        if any(x in sample for x in ("std::fs", "fs::read", "File::open")):
+            errors.append("agent-flow reads disk")
+        return errors
+
+    def test_flow_is_pure(self):
+        cubic = self._read("cubic.yaml")
+        pure = "fn decide(state: &State, input: &Input, now_ms: u64) -> Step { decide(state, input, now_ms) }"
+        self.assertEqual([], self._flow_errors(cubic, pure))
+        self.assertTrue(self._flow_errors(cubic, "let t = SystemTime::now();"))
+        self.assertTrue(self._flow_errors(cubic, "let b = std::fs::read(p)?;"))
+        self.assertEqual([], self._flow_errors(cubic, "let now = input.now_ms;"))
+        self.assertTrue(self._flow_errors(cubic.replace("agent-flow", "other-crate"), pure))
+        self.assertTrue(self._flow_errors(cubic, "std::time::Instant::now()"))
+
+    def _freeze_pick(self, root):
+        r = subprocess.run(["git", "rev-list", "--first-parent", "--reverse", "HEAD"],
+                           cwd=root, capture_output=True, text=True)
+        if r.returncode != 0:
+            return None
+        for sha in r.stdout.splitlines():
+            files = subprocess.run(["git", "ls-tree", "-r", "--name-only", sha],
+                                   cwd=root, capture_output=True, text=True).stdout.splitlines()
+            has1 = "docs/proposals/p15/06-workflow.md" in files
+            has2 = "docs/proposals/p15/design/00-contract.md" in files
+            has3 = any(re.fullmatch(r"docs/tasks/_?p15-0-box\.json", f) for f in files)
+            if has1 and has2 and has3:
+                return sha
+        return None
+
+    def _freeze_adr_errors(self, adr, readme, sha):
+        errors = []
+        if sha not in adr:
+            errors.append("ADR 0025 does not carry the finalization commit")
+        if re.search(r"<[^>]*提交号[^>]*>", adr):
+            errors.append("ADR 0025 still has a placeholder")
+        status = next((x for x in adr.splitlines() if x.startswith("- 状态：")), "")
+        if "已定" not in status or "提议中" in status:
+            errors.append("ADR 0025 status is not 已定")
+        for token in ("定稿结论", "前六条", "三片", "#350", "#354", "#355"):
+            if token not in adr:
+                errors.append(f"ADR 0025 lacks finalization evidence {token}")
+        row = next((x for x in readme.splitlines() if "[0025]" in x), "")
+        if "已定" not in row or "提议中" in row:
+            errors.append("README 0025 status is not 已定")
+        return errors
+
+    def _freeze_repo(self, tmp, order):
+        root = pathlib.Path(tmp)
+        git(root, "init", "-b", "main")
+        def add(path, msg):
+            write(root, path, "x\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-m", msg)
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        add("docs/proposals/p15/06-workflow.md", "slice1")
+        second = add("docs/proposals/p15/design/00-contract.md", "slice2")
+        third = add("docs/tasks/_p15-0-box.json", "slice3")
+        if order == "slice3-first":
+            git(root, "reset", "--hard", "HEAD~2")
+            second = add("docs/tasks/_p15-0-box.json", "slice3")
+            third = add("docs/proposals/p15/design/00-contract.md", "slice2")
+        self_sha = add("docs/prompts/accept.md", "x48")
+        later_sha = add("docs/later.txt", "later main")
+        return root, third, self_sha, later_sha
+
+    def test_freeze_unchanged(self):
+        readme = self._read("docs/03-adr/README.md")
+        adr = self._read("docs/03-adr/0025-p15-process.md")
+        self.assertEqual([], self._freeze_adr_errors(adr, readme, self.FINAL))
+        if subprocess.run(["git", "cat-file", "-e", self.FINAL], cwd=TOOLS.parent,
+                          capture_output=True).returncode == 0:
+            self.assertEqual(self.FINAL, self._freeze_pick(TOOLS.parent))
+        good_adr = ("- 状态：已定，2026-12-27\n" + "定稿结论 前六条 三片 #350 #354 #355 " + self.FINAL + "\n")
+        good_row = "| [0025](0025-p15-process.md) | x | 已定；2026-12-27 起 | x |\n"
+        self.assertEqual([], self._freeze_adr_errors(good_adr, good_row, self.FINAL))
+        for wrong in (good_adr.replace(self.FINAL, "0" * 40),
+                      good_adr.replace(self.FINAL, "<合完填上提交号>"),
+                      good_adr.replace("#355", ""),
+                      good_adr.replace("已定", "提议中")):
+            self.assertTrue(self._freeze_adr_errors(wrong, good_row, self.FINAL))
+        self.assertTrue(self._freeze_adr_errors(good_adr, good_row.replace("已定", "提议中"), self.FINAL))
+        for order in ("slice2-first", "slice3-first"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, freeze, self_sha, later = self._freeze_repo(tmp, order)
+                self.assertEqual(freeze, self._freeze_pick(root))
+                self.assertNotEqual(self_sha, self._freeze_pick(root))
+                self.assertNotEqual(later, self._freeze_pick(root))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            git(root, "init", "-b", "main")
+            write(root, "docs/proposals/p15/06-workflow.md", "x\n")
+            write(root, "docs/proposals/p15/design/00-contract.md", "x\n")
+            git(root, "add", "-A")
+            git(root, "commit", "-m", "missing third slice")
+            self.assertIsNone(self._freeze_pick(root))
+
+    def _accept_errors(self, files):
+        errors = []
+        if set(files) != {"accept.md"}:
+            errors.append("docs/prompts must contain only accept.md")
+        text = files.get("accept.md", "")
+        for token in ("owner", "Claude", "同一候选", "同头", "docs/proposals/p15/06-workflow.md",
+                      "《06》", "7.1", "批零", "12", "各批", "原门", "docs/gates/",
+                      "fix-first", "从头", "换候选", "伪证", "少步骤"):
+            if token not in text:
+                errors.append(f"accept.md lacks {token}")
+        return errors
+
+    def test_accept_prompt_only(self):
+        d = TOOLS.parent / "docs/prompts"
+        files = {p.name: p.read_text(encoding="utf-8") for p in d.iterdir() if p.is_file()} if d.is_dir() else {}
+        self.assertEqual([], self._accept_errors(files))
+        good = files.get("accept.md", "")
+        for bad in ({}, {"accept.md": good, "old.md": "x"},
+                    {"accept.md": good.replace("owner", "reviewer")},
+                    {"accept.md": good.replace("同一候选", "某次结果")},
+                    {"accept.md": good.replace("docs/gates/", "docs/whatever/")},
+                    {"accept.md": good.replace("fix-first", "ok")},
+                    {"accept.md": good.replace("换候选", "继续").replace("从头", "继续")},
+                    {"accept.md": good.replace("伪证", "证据").replace("少步骤", "步骤")}):
+            self.assertTrue(self._accept_errors(bad))
 
 
 def mkcase(name="a_case", **kw):

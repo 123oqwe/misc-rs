@@ -1,6 +1,6 @@
 # cargo-deny 的配置（docs/04-spec/16-ci-and-gates.md#ci 的 deny 作业：cargo deny --locked check）。
 #
-# 没有在 CI 上实跑过。键名对着 cargo-deny 的官方文档写（2026-12-10 查的，CI 装的是 0.22.3）。
+# 已在 CI 上实跑过（2026-12-27 时 800 多遍）；下面是最初的核对记录。键名对着 cargo-deny 的官方文档写（2026-12-10 查的，CI 装的是 0.22.3）。
 # 许可证清单按 Cargo.lock 里各包声明的许可证列：本机缓存里有源码的包逐个核过；
 # 只在 Windows、Android、wasm 上才用的几十个包本机没有源码，许可证没核过，CI 第一次跑时缺哪个再加。
 
