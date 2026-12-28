@@ -546,6 +546,13 @@ def render(counts, details, has_db=False, as_json=False):
         return json.dumps(payload, ensure_ascii=False), payload["ok"]
     if needs_review:
         lines.append("needs_review: %d" % len(needs_review))
+        for item in needs_review:
+            call = item.get("call") or {}
+            lines.append("  request=%s call=%s approved_args=%s" % (
+                json.dumps(item.get("request"), ensure_ascii=False, sort_keys=True),
+                json.dumps(call, ensure_ascii=False, sort_keys=True),
+                json.dumps(item.get("approved_args"), ensure_ascii=False, sort_keys=True),
+            ))
         lines.append("有 %d 条要人看" % len(needs_review))
     return "\n".join(lines) + "\n", payload["ok"]
 
