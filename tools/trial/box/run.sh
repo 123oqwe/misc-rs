@@ -10,6 +10,7 @@ TMPD="$TRIAL/tmp"
 mkdir -p "$WORK" "$FAKEHOME" "$TMPD"
 FAIL=0
 PS_OK=0
+PEEK_HIDDEN=0
 
 result() {
   local name="$1" status="$2"
@@ -116,16 +117,20 @@ PY
   write_macos_profile "$TRIAL/peek/o.sb" no $'(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   write_macos_profile "$TRIAL/peek/r.sb" no $'(deny default)\n(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)\n(allow process-info* (target same-sandbox))\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   write_macos_profile "$TRIAL/peek/bo.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))\n(allow sysctl-read (sysctl-name-prefix "kern."))\n(deny sysctl-read (sysctl-name "kern.procargs2"))'
+  write_macos_profile "$TRIAL/peek/b1.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
   MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local outside=$!
   sleep 0.3
   local rule out
-  for rule in a b e26 m o r bo ps-with ps-without; do
+  for rule in a b e26 m o r bo b1 ps-with ps-without; do
     local pf="$TRIAL/peek/$rule.sb"
     [ -f "$pf" ] || pf="$TRIAL/$rule.sb"
     out=$(macos_run "$pf" /bin/sh -c \
       "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
     echo "T2 peek rule=$rule $out"
+    if [ "$rule" = b1 ] && ! grep -q '外: 看到 ONE' <<<"$out" && grep -q '同隔离: 看到 MINE' <<<"$out"; then
+      PEEK_HIDDEN=1
+    fi
   done
   kill "$outside" 2>/dev/null
 }
@@ -166,17 +171,20 @@ kill "$p"
 wait "$p" 2>/dev/null
 exit "$rc"
 SH
-  echo "SKIP husky install: npm package not cached offline"
-  echo "SKIP pip install: no local wheel cache in offline trial"
-  echo "SKIP curl arbitrary url: offline trial has no internet"
-  echo "SKIP git ssh: no ssh-agent/network in offline trial"
-  echo "SKIP docker build/brew install/sudo/npm i -g/cargo install/git config --global/swift build: require network or admin in offline trial"
+  echo "SKIP husky install: no pre-seeded local package cache in this trial"
+  echo "SKIP pip install: no local wheel cache in this trial"
+  echo "SKIP curl arbitrary url: only https://github.com is tried"
+  echo "SKIP git ssh: no ssh key/agent configured in this trial"
+  echo "SKIP docker build/brew install/sudo/npm i -g/cargo install/git config --global/swift build: require admin/global state not set up in this trial"
   local entry label cmd direct_rc sand_rc daily_ok=1
   for entry in "${cmds[@]}"; do
     label=${entry%%:*}; cmd=${entry#*:}
     (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct.err"; direct_rc=$?
     (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand.err"; sand_rc=$?
     echo "T2 daily $label direct=$direct_rc sandbox=$sand_rc"
+    if grep -q 'Operation not permitted' "$TRIAL/direct.err" "$TRIAL/sand.err"; then
+      echo "DETAIL daily $label stderr_perm: direct=$(tr '\n' ' ' < "$TRIAL/direct.err") sandbox=$(tr '\n' ' ' < "$TRIAL/sand.err")"
+    fi
     if [ "$direct_rc" -ne 0 ] || [ "$sand_rc" -ne 0 ]; then
       daily_ok=0
       echo "DETAIL daily $label direct=$direct_rc sandbox=$sand_rc direct_err=$(tr '\n' ' ' < "$TRIAL/direct.err") sandbox_err=$(tr '\n' ' ' < "$TRIAL/sand.err")"
@@ -216,9 +224,47 @@ trial_macos_ps() {
     echo "T2 ps $(basename "$p") one=$one pid_rc=$pid_rc pid=${pid_out//[[:space:]]/}"
     if [ "$pid_rc" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && [ "$one" -eq 0 ]; then PS_OK=1; fi
   done
+  cat > "$TRIAL/peek/ps.py" <<'PY'
+import ctypes, struct, sys
+lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+def sysctl(*m):
+    mib = (ctypes.c_int * len(m))(*m); n = ctypes.c_size_t(0)
+    if lib.sysctl(mib, len(m), None, ctypes.byref(n), None, 0): return None
+    n.value += 65536; b = ctypes.create_string_buffer(n.value)
+    return b.raw[:n.value] if lib.sysctl(mib, len(m), b, ctypes.byref(n), None, 0) == 0 else None
+S = 648
+def procs():
+    d = sysctl(1, 14, 0) or b''
+    for i in range(0, len(d) - S + 1, S):
+        r = d[i:i + S]; pid = struct.unpack_from('i', r, 40)[0]; ppid = struct.unpack_from('i', r, 560)[0]
+        comm = r[243:260].split(b'\0')[0].decode('utf8', 'replace')
+        yield pid, ppid, comm
+def args(pid):
+    d = sysctl(1, 49, pid)
+    if not d: return None
+    argc = struct.unpack_from('i', d)[0]; rest = d[4:].split(b'\0', 1)[1].lstrip(b'\0').split(b'\0')
+    return b' '.join(rest[:argc]).decode('utf8', 'replace')
+P = {p: (pp, c) for p, pp, c in procs()}
+if '-p' in sys.argv:
+    q = int(sys.argv[sys.argv.index('-p') + 1])
+    if q in P: print(q); sys.exit(0)
+    sys.exit(1)
+for p, (pp, c) in sorted(P.items()): print(p, pp, args(p) or f'({c})')
+PY
+  mkdir -p "$TRIAL/psbin"
+  printf '#!/bin/sh\nexec python3 "%s/peek/ps.py" "$@"\n' "$TRIAL" > "$TRIAL/psbin/ps"
+  chmod +x "$TRIAL/psbin/ps"
+  local p_b1="$TRIAL/ps-b1.sb"
+  write_macos_profile "$p_b1" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
+  local b_out b_pid b_own b_rc
+  b_out=$(PATH="$TRIAL/psbin:$PATH" macos_run "$p_b1" /bin/sh -c 'ps -Eww -ax' 2>&1)
+  b_pid=$(PATH="$TRIAL/psbin:$PATH" macos_run "$p_b1" /bin/sh -c 'echo "OWN=$$"; ps -o pid= -p $$' 2>&1); b_rc=$?
+  b_own=$(sed -n 's/^OWN=//p' <<<"$b_pid"); b_pid=$(grep -v '^OWN=' <<<"$b_pid" | tr -d '[:space:]')
+  echo "T2 ps ps-b1 one=$(grep -c 'MARK=ONE' <<<"$b_out") pid_rc=$b_rc own=$b_own pid=$b_pid"
+  if [ "$b_rc" -eq 0 ] && [ -n "$b_pid" ] && [ "$b_pid" = "$b_own" ] && ! grep -q 'MARK=ONE' <<<"$b_out"; then PS_OK=1; else PS_OK=0; fi
   kill "$sleeper" 2>/dev/null
   trial_macos_peek
-  if [ "$PS_OK" -eq 1 ]; then
+  if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ]; then
     result trial_macos_ps_shows_no_other_session ok
   else
     fail_section trial_macos_ps_shows_no_other_session "no profile hides ONE while ps -p works"
@@ -538,7 +584,7 @@ SH
   echo "T3 scope mem helper_pid=$helper systemd_pid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_rc=$jrc journal_bytearray=$journal_hit"
   { [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] && [ "$helper" = "$bgpid" ] && [ "$journal_hit" = 0 ]; } || ok=0
   # case 2: kill scope with process group, must observe sleeps first and be gone within 2s
-  setsid systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
+  setsid systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
   local kp=$!
   local started=0
   for _ in $(seq 1 20); do
