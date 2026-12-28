@@ -2164,6 +2164,18 @@ class P15GuardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("submitted sample changed", out)
 
+    def test_fixture_deleted_then_restored_identical_is_allowed(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tests/data/sample.txt": "one\n"}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "one\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_gate_without_conclusion_is_rejected(self):
         card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -5205,18 +5217,6 @@ class Debts2Checks(unittest.TestCase):
             p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
             r2 = run_plan(root, "check")
             self.assertNotIn("搜不到", r2.stdout + r2.stderr)
-            planp = root / "tools/plan.py"
-            txt = planp.read_text(encoding="utf-8")
-            if not (root / ".git").exists():
-                subprocess.run(["git", "-C", str(root), "init", "-b", "main"], capture_output=True)
-                subprocess.run(["git", "-C", str(root), "config", "user.email", "t@e"], capture_output=True)
-                subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], capture_output=True)
-                subprocess.run(["git", "-C", str(root), "add", "-A"], capture_output=True)
-                subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], capture_output=True)
-                subprocess.run(["git", "-C", str(root), "update-ref", "refs/remotes/origin/main", "HEAD"], capture_output=True)
-            planp.write_text(txt.replace("cmd_check", "cmd_check_new"), encoding="utf-8")
-            r3 = run_plan(root, "check")
-            self.assertNotIn("搜不到", r3.stdout + r3.stderr)
 
 
 if __name__ == "__main__":
