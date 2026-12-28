@@ -1604,6 +1604,46 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_reject_middle_delete_restored(self):
+        body = "#[test]\nfn new_case() {\n    assert_eq!(2, 2);\n}\n"
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                         cases=[mkcase("new_case")])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", body)
+            self.commit(tmp)
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {\n}\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/tests/new.rs", body)
+            self.commit(tmp)
+            pp = pathlib.Path(tmp) / "p.json"
+            pp.write_text(json.dumps({"commit": self.out(tmp, "rev-parse", "HEAD").strip(),
+                                      "cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("assertion changed or removed", out)
+
+    def test_gate_docs_only_skips_first_commit(self):
+        card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "tests/data/x.json"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"docs/gates/1.md": "old\n", "tests/data/x.json": "{}\n"}, [card])
+            write(tmp, "docs/gates/1.md", "new\n")
+            write(tmp, "tests/data/x.json", "{\"a\": 1}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gate_touching_code_is_checked_like_normal(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n", "docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "tools/gate.py", "impl\n")
+            write(tmp, "docs/gates/1.md", "new\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
 
 def real_cards():
     cards = {}
