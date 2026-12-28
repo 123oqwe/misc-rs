@@ -1010,6 +1010,17 @@ def run_python_test(root, path, cls, func, system):
     return {"name": func, "status": "passed" if ok else "failed", "output": out}, None
 
 
+def _file_has_via_async(root, rel, target):
+    if not rel:
+        return False
+    fp = root / rel
+    try:
+        text = fp.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "via_async!" in _strip_code(text, keep_strings=True)
+
+
 def gate_outcome(root, system, results_path, seam_dir, merged):
     reg = load_registry(root)
     cards = load_cards(root)
@@ -1118,6 +1129,9 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
                 if line.strip().startswith("stub "):
                     stubs.add(line.strip().split()[1])
             handled = False
+            if not stubs and cr.get("state") != "red":
+                errors.append(f'"{name}": {cr.get("reason")}')
+                continue
             for stub in sorted(stubs):
                 if stub == e.get("card"):
                     errors.append(f'"{name}": the body is not written yet ({stub})')
@@ -1199,9 +1213,12 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
         last_all = bool(others) and all(o in merged_known for o in others)
     for caller_rel, target in uncovered:
         covered = False
+        target_rel_cov = marked.get(target, "")
+        async_marker = _file_has_via_async(root, target_rel_cov, target)
         for name, log in green_logs:
             for sym, loc in log.get("real", []):
-                if sym == target and (loc.startswith(caller_rel) or loc == "?"):
+                if sym == target and (loc.startswith(caller_rel) or loc == "?" or
+                                      (async_marker and str(loc).startswith(target_rel_cov))):
                     covered = True
                     break
             if covered:
@@ -1449,6 +1466,33 @@ def cmd_mine(a, root):
                 continue
         missing = [b for b in by if b not in merged]
         res = tests.get(name)
+        if res is None and py is not None:
+            pres, why = run_python_test(root, py[0], py[1], py[2], a.on)
+            if why:
+                continue
+            res = pres
+        if e.get("card") == tid and tid not in merged and res is not None:
+            run_commit = data.get("commit") if isinstance(data, dict) else None
+            cr = classify_result(dict(res, commit=run_commit), name, run_commit, head_sha)
+            output = res.get("output") or ""
+            stubs_m = set(re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", output))
+            if res.get("status") == "passed":
+                errors.append(f'"{name}": green before its card {tid} is merged')
+                continue
+            if res.get("status") == "failed":
+                if not stubs_m and cr.get("state") != "red":
+                    errors.append(f'"{name}": {cr.get("reason")}')
+                    continue
+                bad_stub = False
+                for stub in sorted(stubs_m):
+                    if stub == tid:
+                        errors.append(f'"{name}": the body is not written yet ({stub})')
+                        bad_stub = True
+                    elif stub not in by:
+                        errors.append(f'{name} needs {stub} too: add it to its "by" in this PR')
+                        bad_stub = True
+                if bad_stub:
+                    continue
         if missing:
             if res is None:
                 if not _body_present(root, name) and e.get("card") == tid and not e.get("late"):
