@@ -1406,6 +1406,101 @@ class X45ReviewFixChecks(unittest.TestCase):
             self.assertTrue(errors)
 
 
+class X45FixForwardChecks(unittest.TestCase):
+    def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
+        b = break_module()
+        self.assertIn("key_mutants_errors", b)
+        def item(name, summary, error=None):
+            return {"name": name, "summary": summary, "error": error or ""}
+        changed = {"crates/a/src/x.rs": [1]}
+        head = "h" * 40
+        outcomes = [item("m1", "CaughtMutant")] + [
+            item(f"u{i}", "Unviable", "compile fail") for i in range(1, 10)]
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": outcomes}, changed, head))
+        good = {"unviable": [{"name": f"u{i}", "reason": "compile fail"} for i in range(1, 10)]}
+        self.assertEqual(b["key_mutants_errors"](good, {"a": outcomes}, changed, head), [])
+        short = {"unviable": good["unviable"][:8]}
+        self.assertTrue(b["key_mutants_errors"](short, {"a": outcomes}, changed, head))
+        extra = {"unviable": good["unviable"] + [{"name": "u99", "reason": "compile fail"}]}
+        self.assertTrue(b["key_mutants_errors"](extra, {"a": outcomes}, changed, head))
+        all_unviable = [item("u1", "Unviable", "compile fail")]
+        self.assertTrue(b["key_mutants_errors"](good, {"a": all_unviable}, changed, head))
+        missed = [item("m1", "CaughtMutant"), item("m2", "MissedMutant")]
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": missed}, changed, head))
+        timeout = [item("m1", "CaughtMutant"), item("m2", "Timeout")]
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": timeout}, changed, head))
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": None}, changed, head))
+
+    def test_zero_enumeration_is_per_package(self):
+        b = break_module()
+        self.assertIn("key_mutants_errors", b)
+        head = "h" * 40
+        changed = {"crates/a/src/x.rs": [1], "crates/b/src/y.rs": [2]}
+        def rec(path):
+            return {"head": head, "diff_paths": [path],
+                    "exclusions": [{"path": path, "reason": "nothing mutable"}],
+                    "digest": hashlib.sha256(path.encode()).hexdigest()}
+        outcomes = {"a": {"caught": 0, "missed": 0, "timeout": 0, "unviable": 0},
+                    "b": {"caught": 0, "missed": 0, "timeout": 0, "unviable": 0}}
+        good = {"zero_enumeration": {"a": rec("crates/a/src/x.rs"), "b": rec("crates/b/src/y.rs")}}
+        self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
+        missing = {"zero_enumeration": {"a": rec("crates/a/src/x.rs")}}
+        self.assertTrue(b["key_mutants_errors"](missing, outcomes, changed, head))
+        extra = {"zero_enumeration": dict(good["zero_enumeration"], c=rec("crates/c/src/z.rs"))}
+        self.assertTrue(b["key_mutants_errors"](extra, outcomes, changed, head))
+        wrong = {"zero_enumeration": dict(good["zero_enumeration"], b=rec("crates/a/src/x.rs"))}
+        self.assertTrue(b["key_mutants_errors"](wrong, outcomes, changed, head))
+
+    def test_provenance_ignores_yaml_comments_and_checks_real_fields(self):
+        g = gate_module()
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+               "    runs-on: ubuntu-24.04\n    steps:\n"
+               "      # macos-15 windows-2025\n"
+               "      # run: cargo nextest run --workspace --all-targets\n"
+               "      - run: echo hi\n")
+        self.assertTrue(g["provenance_errors"](bad, release))
+        comment_platforms = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+                             "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+                             "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                             "      # macos-15 windows-2025\n"
+                             "      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertTrue(g["provenance_errors"](comment_platforms, release))
+        run_comment = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+                       "    strategy:\n      matrix:\n        os: [ubuntu-24.04, macos-15, windows-2025]\n"
+                       "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                       "      # run: cargo nextest run --workspace --all-targets\n"
+                       "      - run: echo hi\n")
+        self.assertTrue(g["provenance_errors"](run_comment, release))
+
+    def test_docs_parity_wording_matches_disabled_command(self):
+        text = (TOOLS.parent / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
+        self.assertIn("还没接上真实记录", text)
+        self.assertIn("compare_exports 尚未接入", text)
+
+    def test_nightly_resource_shim_resolves_interpreter_once(self):
+        text = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("python=$(command -v python3 || command -v python)", text)
+        self.assertIn('"$python" -c', text)
+
+    def test_required_tests_resolves_declared_cargo_test_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "mod testkit;\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
     d = {k: sorted(v) for k, v in p.deps.items()}
