@@ -1307,10 +1307,6 @@ def cmd_gate(a, root):
         print(line)
     for line in infos:
         print(line)
-    if errors and data:
-        for t in data.get("tests") or []:
-            if isinstance(t, dict) and t.get("status") == "failed" and t.get("output"):
-                print(t.get("output"))
     return 1 if errors else 0
 
 
@@ -1721,6 +1717,8 @@ def cmd_proof(a, root):
             else:
                 ent = {"status": "failed", "assertion": msg or ("assertion failed" if red_ok else ""),
                        "red_after_break": red_ok}
+            if case_by_all.get(name):
+                ent["by_all_merged"] = True
             if c.get("run"):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
             cases_out[name] = ent
@@ -1788,8 +1786,6 @@ def cmd_mine(a, root):
             return 1
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, rerr = load_results(rp, root)
-    if data is None and not a.results:
-        data, rerr = load_results(root / "target/nextest/ci/junit.xml", root)
     if data is None and not a.results:
         dyn_tests = []
         rust_names = []
@@ -1956,6 +1952,10 @@ def cmd_mine(a, root):
         print(line)
     for line in infos:
         print(line)
+    if errors and data:
+        for t in data.get("tests") or []:
+            if isinstance(t, dict) and t.get("status") == "failed" and t.get("output"):
+                print(t.get("output"))
     return 1 if errors else 0
 
 
