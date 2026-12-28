@@ -4071,6 +4071,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -4079,6 +4080,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             book = root / "docs/tasks/_p15-challenges.json"
             data = json.loads(book.read_text(encoding="utf-8"))
@@ -5085,10 +5087,11 @@ class Debts2Checks(unittest.TestCase):
 
     def test_module_scoped_let_literal_change_is_caught(self):
         old = ("mod a {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n"
-               "mod b {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n")
-        new = old.replace("mod b {\n#[test]\nfn t(){\n    let want = 1;",
-                          "mod b {\n#[test]\nfn t(){\n    let want = 2;", 1)
+               "mod b {\n#[test]\nfn t(){\n    let want = 5;\n}\n}\n")
+        new = old.replace("mod b {\n#[test]\nfn t(){\n    let want = 5;",
+                          "mod b {\n#[test]\nfn t(){\n    let want = 6;", 1)
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+        self.assertEqual(self.g(old, old + "const X: u32 = 1;\n", path="crates/a/tests/x.rs"), [])
         self.assertEqual(self.g(old, old, path="crates/a/tests/x.rs"), [])
 
     def test_disabled_new_python_test_file_is_caught(self):
