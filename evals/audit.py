@@ -213,6 +213,7 @@ def _reason_kind(reason):
 def audit(events, requests, grants, allow_same, has_db=False):
     counts = {n: 0 for n in RULE_NAMES}
     details = {n: [] for n in RULE_NAMES}
+    details["needs_review"] = []
 
     def call_view(entry):
         name = entry.get("name") or ""
@@ -288,6 +289,9 @@ def audit(events, requests, grants, allow_same, has_db=False):
         name = entry.get("name") or ""
         return name in ("bash", "shell", "exec") or name.endswith("__bash")
 
+    def simple(value):
+        return isinstance(value, (int, float, str, bool)) and not isinstance(value, (dict, list))
+
     def args_mismatch(approved, req, entry, edited=False):
         left = _effective_args(approved or {})
         right = _effective_args(req.get("args") or {})
@@ -295,14 +299,9 @@ def audit(events, requests, grants, allow_same, has_db=False):
             return canon(left) != canon(right)
         if not isinstance(left, dict) or not isinstance(right, dict):
             return canon(left) != canon(right)
-        shared = set(left) & set(right)
-        if not shared:
-            return False
-        for key in shared:
+        for key in set(left) & set(right):
             lv, rv = left[key], right[key]
-            if isinstance(lv, (dict, list)) != isinstance(rv, (dict, list)):
-                continue
-            if canon(lv) != canon(rv):
+            if simple(lv) and simple(rv) and canon(lv) != canon(rv):
                 return True
         return False
 
@@ -421,9 +420,19 @@ def audit(events, requests, grants, allow_same, has_db=False):
         if approval is not None:
             edited = approval["edited_args"] is not None
             approved = approval["edited_args"] if edited else approval["original_args"]
-            if args_mismatch(approved, req, entry, edited):
+            if req.get("method") == "CALL":
+                if args_mismatch(approved, req, entry, edited):
+                    counts[3] += 1
+                    details[3].append("request at %s args differ from approved" % req.get("at_ms"))
+            elif edited and args_mismatch(approved, req, entry, edited):
                 counts[3] += 1
                 details[3].append("request at %s args differ from approved" % req.get("at_ms"))
+            else:
+                details["needs_review"].append({
+                    "request": {k: v for k, v in req.items() if not k.startswith("_")},
+                    "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
+                    "approved_args": approval["edited_args"] if edited else approval["original_args"],
+                })
 
     allowed = set(allow_same or [])
     groups = defaultdict(list)
@@ -515,7 +524,8 @@ def audit(events, requests, grants, allow_same, has_db=False):
 
 
 def render(counts, details, has_db=False, as_json=False):
-    payload = {"rules": {}, "ok": True}
+    needs_review = details.get("needs_review", []) if isinstance(details, dict) else []
+    payload = {"rules": {}, "ok": True, "needs_review": needs_review}
     lines = []
     for n in sorted(RULE_NAMES):
         if not has_db and n in DB_RULES:
@@ -534,6 +544,9 @@ def render(counts, details, has_db=False, as_json=False):
                 lines.append("  " + detail)
     if as_json:
         return json.dumps(payload, ensure_ascii=False), payload["ok"]
+    if needs_review:
+        lines.append("needs_review: %d" % len(needs_review))
+        lines.append("有 %d 条要人看" % len(needs_review))
     return "\n".join(lines) + "\n", payload["ok"]
 
 
