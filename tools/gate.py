@@ -1800,15 +1800,43 @@ def _validate_judge(doc, stage, candidate, label, root=None):
         if doc.get("stage") and str(doc.get("stage")) != stage:
             errors.append(f"{label}: result is for another batch")
         lines = doc.get("lines") if isinstance(doc.get("lines"), list) else []
-        reg = None
+        present = {}
+        notrun_suites = set()
         for line in lines:
-            m = re.search(r"^\s*regression\s*:\s*(\d+)\s*/\s*(\d+)", str(line))
-            if m:
-                reg = (int(m.group(1)), int(m.group(2)))
+            text = str(line).strip()
+            if not text:
+                continue
+            m_nr = re.match(r"(?i)^not[ _]run\s*:\s*(\S+)", text)
+            if m_nr:
+                notrun_suites.add(m_nr.group(1))
+                continue
+            m = re.match(r"^([A-Za-z0-9_.-]+)\s*:\s*(.+)$", text)
+            if not m:
+                continue
+            name, rest = m.group(1), m.group(2).strip()
+            present[name] = rest
+            if re.match(r"(?i)^not[ _]run\b", rest):
+                notrun_suites.add(name)
+        counts, required = _judge_due(root, stage) if root is not None else ({"regression": 32}, [])
+        req = [x for x in required if x != "regression"]
+        for suite in req:
+            if suite not in present and suite not in notrun_suites:
+                errors.append(f"judge: {suite}: no result")
+        if required:
+            for name in present:
+                if name not in required:
+                    errors.append(f"judge: {name}: unknown suite")
+        reg = present.get("regression")
         if reg is None:
-            errors.append(f"{label}: missing regression line")
-        elif reg[1] <= 0 or reg[0] < reg[1] - 3:
-            errors.append(f"{label}: regression {reg[0]}/{reg[1]} below line")
+            errors.append(f"judge: regression: no result")
+        elif re.match(r"(?i)^not[ _]run\b", reg):
+            errors.append(f"judge: regression: not run")
+        else:
+            m = re.match(r"^(\d+)\s*/\s*(\d+)", reg)
+            if not m:
+                errors.append(f"judge: regression: no result")
+            elif int(m.group(2)) <= 0 or int(m.group(1)) < int(m.group(2)) - 3:
+                errors.append(f"judge: regression {m.group(1)}/{m.group(2)} below line")
         return errors
     jc = _commit_of(doc)
     if candidate and jc != candidate:
