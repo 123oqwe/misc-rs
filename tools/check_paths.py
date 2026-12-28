@@ -550,21 +550,24 @@ def _outer_registry_errors(root, mb, head, tid, card):
         return ["blocks.json: 本分支删掉或改坏了登记"], False
     if not isinstance(old, dict) or not isinstance(new, dict):
         return ["blocks.json: 顶层不是对象"], False
+    touched_outer = False
     for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
         ps = gout(root, "rev-list", "--parents", "-n1", c).split()
         files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
-        if len(ps) > 2 and p in files:
+        if p not in files:
+            continue
+        if len(ps) > 2:
             f2 = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", ps[2], c).splitlines()
             if p not in f2:
-                pass
-            else:
                 continue
-        elif p not in files:
-            continue
         body = gout(root, "log", "-1", "--format=%b", c).splitlines()
         first = next((l.strip() for l in body if l.strip()), "")
         if first != "Role: outer" or set(files) != {p}:
             errors.append("the registry is changed by the outer author, not the writer")
+        else:
+            touched_outer = True
+    if not touched_outer and added:
+        errors.append("the registry is changed by the outer author, not the writer")
     old_entries = old.get("outer") or []
     new_entries = new.get("outer") or []
     if len(old_entries) != len(new_entries):

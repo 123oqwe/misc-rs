@@ -301,10 +301,11 @@ def registry_body_deps(root, cards, deps):
     if not reg or reg.get("_error"):
         return deps
     out = {k: list(v) for k, v in deps.items()}
+    orig = {k: list(v) for k, v in deps.items()}
     def deep(i, seen=()):
         if i in seen:
             return 0
-        return 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
+        return 1 + max([deep(x, seen + (i,)) for x in orig.get(i, []) if x in orig] or [0])
     for o in reg.get("outer") or []:
         if not isinstance(o, dict):
             continue

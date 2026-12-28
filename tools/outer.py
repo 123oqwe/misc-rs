@@ -247,7 +247,7 @@ def load_results(path, root):
         p = root / p
     if p.is_dir():
         merged = []
-        for cp in sorted(p.rglob("*.xml")):
+        for cp in sorted(list(p.rglob("*.xml")) + list(p.rglob("*.json"))):
             d, err = load_results(cp, root)
             if d:
                 merged.extend(d.get("tests") or [])
@@ -1000,30 +1000,34 @@ def scan_errors(root, reg, cards, merged):
 
 
 def python_test_for(root, name):
-    """Find a Python test function in tests/, crates/, tools/tests/."""
+    """Find a Python test function in tests/, crates/, tools/tests/ using ast."""
+    import ast
     roots = [root / "tests", root / "crates", root / "tools" / "tests"]
     for base in roots:
         if not base.is_dir():
             continue
         for p in sorted(base.rglob("*.py")):
             try:
-                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
+                tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, SyntaxError):
                 continue
-            cls = None
-            for line in lines:
-                if line and not line[0].isspace():
-                    cls = None
-                m = re.match(r"^class\s+(\w+)\b", line)
-                if m:
-                    cls = m.group(1)
-                    continue
-                m2 = re.match(r"^\s*def\s+([A-Za-z_]\w*)\s*\(", line)
-                if m2 and m2.group(1) in (name, "test_" + name):
-                    return p, cls, m2.group(1)
+            def visit(node, cls=None):
+                for n in getattr(node, "body", []) or []:
+                    if isinstance(n, ast.ClassDef):
+                        r = visit(n, n.name)
+                        if r:
+                            return r
+                    elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        if n.name in (name, "test_" + name):
+                            return p, cls, n.name
+                        r = visit(n, cls)
+                        if r:
+                            return r
+                return None
+            r = visit(tree, None)
+            if r:
+                return r
     return None
-
-
 def python_is_browser(path):
     return "crates/agent-gateway/tests/ui/" in pathlib.Path(path).as_posix()
 
@@ -1037,9 +1041,9 @@ def run_python_test(root, path, cls, func, system, name=None):
         text = ""
     use_pytest = ("unittest" not in text) and (cls is None)
     if use_pytest:
-        cmd = [sys.executable, "-I", "-m", "pytest", "-q", f"{path}::{func}"]
+        cmd = [sys.executable, "-I", "-m", "pytest", "-v", f"{path}::{func}"]
     else:
-        cmd = [sys.executable, "-I", str(path)]
+        cmd = [sys.executable, "-I", str(path), "-v"]
         if cls:
             cmd.append(f"{cls}.{func}")
     try:
@@ -1065,6 +1069,9 @@ def _file_has_via_async(root, rel, target):
         return False
     return any(mk.get("async") and mk.get("log") == target
                for mk in _collect_markers_from_texts([(rel, text)]))
+
+
+LAST_GATE_TESTS = {}
 
 
 def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
@@ -1175,7 +1182,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                              and isinstance(cc.get("where"), str) and cc["where"].startswith("run:")
                              and card_obj.get("kind") != "outer"), None)
             if run_case is not None:
-                infos.append(f"judged where it runs: {run_case['where'][4:]}")
+                infos.append(f"judged by {run_case['where'][4:]}")
                 continue
         if e.get("late") and e.get("card") not in merged:
             if not _body_present(root, name):
@@ -1215,6 +1222,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
                     infos.append(f'"{name}" {why}')
                     continue
                 res = pres
+                tests[name] = res
             else:
                 if data is None:
                     errors.append(f'no results yet: "{name}" did not run')
@@ -1382,6 +1390,10 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
         infos.append(line)
     for line in early:
         infos.append(line)
+    LAST_GATE_TESTS.clear()
+    for nm, rs in tests.items():
+        if isinstance(rs, dict):
+            LAST_GATE_TESTS[nm] = dict(rs)
     return errors, infos
 
 
@@ -1397,6 +1409,13 @@ def cmd_gate(a, root):
     rp = a.results or str(root / "target/outer" / f"results-{system}.json")
     seam = a.seam_log or os.environ.get("OA_SEAM_LOG")
     errors, infos = gate_outcome(root, system, rp, seam, merged, getattr(a, "runner_os", None))
+    try:
+        op = root / "target" / "outer" / f"outer-results-{system}.json"
+        op.parent.mkdir(parents=True, exist_ok=True)
+        op.write_text(json.dumps({"system": system, "tests": list(LAST_GATE_TESTS.values())},
+                                 ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
     for line in errors:
         print(line)
     for line in infos:
@@ -1903,7 +1922,7 @@ def cmd_proof(a, root):
                 print(f"{a.card} {name}: needs a directed break")
             continue
         if where.startswith("run:") and not str(a.card).startswith("P15-G"):
-            print(f"judged where it runs: {where[4:]}")
+            print(f"judged by {where[4:]}")
             continue
         if first_dir is None:
             e = entry_by_name.get(name)
@@ -2274,15 +2293,29 @@ def cmd_report(a, root):
         missing = [n for n in required if n not in green]
         wait_cards = sorted({b for e in waiting for b in e.get("by") or [] if b not in merged})
         state = "success" if not missing else "pending"
+        def fit(prefix, items, sep=", "):
+            shown = []
+            for nm in items:
+                trial = prefix + sep.join(shown + [nm])
+                if len(trial) <= 140:
+                    shown.append(nm)
+                else:
+                    break
+            out = prefix + sep.join(shown)
+            rest = len(items) - len(shown)
+            if rest:
+                suffix = f" +{rest} more"
+                if len(out) + len(suffix) > 140:
+                    out = out[:140 - len(suffix)]
+                out += suffix
+            return out
         desc = f"{len(green)} of {total}"
         if wait_cards:
-            desc += f", {len(waiting)} waits for {', '.join(wait_cards)}"
+            desc += f", {len(waiting)} waits for {fit('', wait_cards)}"
         if missing:
-            desc += "; not green: " + ", ".join(missing)
+            desc += "; not green: " + fit("", missing)
         if len(desc) > 140:
-            n_more = max(1, len(missing) + len(wait_cards))
-            suffix = f" +{n_more} more"
-            desc = desc[:140 - len(suffix)] + suffix
+            desc = fit("", [desc])
         args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
                 "-f", f"state={state}", "-f", f"context=block/{pid}", "-f", f"description={desc}"]
         if not a.dry_run:
