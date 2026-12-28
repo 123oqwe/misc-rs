@@ -9,136 +9,121 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use serde_json;
 use tokio::process::{ChildStdin, ChildStdout};
 
-#[derive(Clone, Copy)]
-enum OutMode { Raw, Init(u32), Discover(u32) }
-struct SharedIn { inner: Arc<std::sync::Mutex<ChildStdin>>, rewrite_to: Option<(u32, Arc<AtomicBool>)> }
-struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, mode: OutMode, buf: Vec<u8>, late_flag: Arc<AtomicBool>, rw_on: Arc<AtomicBool> }
-fn line_id(text: &str) -> String {
-    text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("").trim().to_string()
-}
-fn replace_id_text(text: &str, from: &str, to: &str) -> Option<String> {
-    let key = "\"id\":";
-    let pos = text.find(key)?;
-    let start = pos + key.len();
-    let rest0 = &text[start..];
-    let ws = rest0.len() - rest0.trim_start().len();
-    let vs = start + ws;
-    let rest = &text[vs..];
-    if !rest.starts_with(from) { return None; }
-    let ve = vs + from.len();
-    Some(format!("{}{}{}", &text[..vs], to, &text[ve..]))
+struct SharedIn(Arc<std::sync::Mutex<ChildStdin>>);
+struct SharedOut {
+    inner: Arc<std::sync::Mutex<ChildStdout>>,
+    buf: Arc<std::sync::Mutex<Vec<u8>>>,
+    filter_probe: bool,
+    probe_event: Arc<AtomicI32>,
 }
 impl AsyncWrite for SharedIn {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        let target = self.rewrite_to.as_ref().and_then(|(to, on)| if on.load(Ordering::Relaxed) { Some(*to) } else { None });
-        if let Some(to) = target {
-            let s = String::from_utf8_lossy(buf);
-            if let Some(new_text) = replace_id_text(&s, "0", &to.to_string()) {
-                let new = new_text.into_bytes();
-                let this = &mut *self;
-                let mut g = this.inner.lock().unwrap();
-                return match Pin::new(&mut *g).poll_write(cx, &new) {
-                    Poll::Ready(Ok(k)) if k == new.len() => Poll::Ready(Ok(buf.len())),
-                    Poll::Ready(Ok(_)) => Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::WriteZero, "short write"))),
-                    other => other,
-                };
-            }
-        }
-        let this = &mut *self;
-        let mut g = this.inner.lock().unwrap();
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        let mut g = self.0.lock().unwrap();
         Pin::new(&mut *g).poll_write(cx, buf)
     }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let this = &mut *self;
-        let mut g = this.inner.lock().unwrap();
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let mut g = self.0.lock().unwrap();
         Pin::new(&mut *g).poll_flush(cx)
     }
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Poll::Ready(Ok(())) }
 }
+fn parse_probe_line(line: &[u8]) -> Option<i32> {
+    let text = std::str::from_utf8(line).ok()?;
+    let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+    if v.get("id")? != &serde_json::Value::String("oa-probe".into()) { return None; }
+    if let Some(vers) = v.pointer("/result/supportedVersions") {
+        if vers.as_array().map(|a| a.iter().any(|x| x.as_str() == Some("2026-07-28"))).unwrap_or(false) {
+            return Some(1);
+        }
+        return Some(3);
+    }
+    if let Some(code) = v.pointer("/error/code").and_then(|c| c.as_i64()) {
+        if code == -32020 || code == -32021 || code == -32022 { return Some(2); }
+        return Some(3);
+    }
+    Some(3)
+}
 impl AsyncRead for SharedOut {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
         loop {
-            match self.mode {
-                OutMode::Raw => break,
-                OutMode::Init(id) => {
-                    if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
-                        let line: Vec<u8> = self.buf.drain(..=pos).collect();
-                        let text = String::from_utf8_lossy(&line).to_string();
-                        if text.contains("supportedVersions") && text.contains("2026-07-28") {
-                            self.late_flag.store(true, Ordering::Relaxed);
-                            self.mode = OutMode::Raw;
-                            self.rw_on.store(false, Ordering::Relaxed);
-                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-discover-success")));
-                        }
-                        if line_id(&text) != id.to_string() { continue; }
-                        if text.contains("protocolVersion") {
-                            if let Some(fixed) = replace_id_text(&text, &id.to_string(), "0") {
-                                self.buf.splice(0..0, fixed.into_bytes());
-                                self.mode = OutMode::Raw;
-                                self.rw_on.store(false, Ordering::Relaxed);
-                                break;
-                            }
-                            continue;
-                        }
-                        if text.contains("\"error\"") {
-                            self.mode = OutMode::Raw;
-                            self.rw_on.store(false, Ordering::Relaxed);
-                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "init-error")));
-                        }
+            if self.filter_probe {
+                let mut g = self.buf.lock().unwrap();
+                if let Some(pos) = g.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = g.drain(..=pos).collect();
+                    drop(g);
+                    if let Some(ev) = parse_probe_line(&line) {
+                        if ev == 1 { self.probe_event.store(1, Ordering::Relaxed); return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-probe-modern"))); }
+                        if ev == 2 { self.probe_event.store(2, Ordering::Relaxed); return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "late-probe-modern-error"))); }
                         continue;
                     }
+                    g = self.buf.lock().unwrap();
+                    g.splice(0..0, line);
+                    self.filter_probe = false;
+                    break;
                 }
-                OutMode::Discover(id) => {
-                    if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
-                        let line: Vec<u8> = self.buf.drain(..=pos).collect();
-                        let text = String::from_utf8_lossy(&line).to_string();
-                        if line_id(&text) != id.to_string() { continue; }
-                        if text.contains("\"error\"") {
-                            self.mode = OutMode::Raw;
-                            self.rw_on.store(false, Ordering::Relaxed);
-                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "discover-error")));
-                        }
-                        if text.contains("supportedVersions") {
-                            if let Some(fixed) = replace_id_text(&text, &id.to_string(), "0") {
-                                self.buf.splice(0..0, fixed.into_bytes());
-                                self.mode = OutMode::Raw;
-                                self.rw_on.store(false, Ordering::Relaxed);
-                                break;
-                            }
-                            continue;
-                        }
-                        continue;
+                drop(g);
+                let mut tmp = [0u8; 4096];
+                let (res, n) = {
+                    let this = &mut *self;
+                    let mut inner = this.inner.lock().unwrap();
+                    let mut rb = ReadBuf::new(&mut tmp);
+                    let res = Pin::new(&mut *inner).poll_read(cx, &mut rb);
+                    (res, rb.filled().len())
+                };
+                match res {
+                    Poll::Ready(Ok(())) => {
+                        if n == 0 { return Poll::Ready(Ok(())); }
+                        self.buf.lock().unwrap().extend_from_slice(&tmp[..n]);
                     }
+                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                    Poll::Pending => return Poll::Pending,
+                }
+                continue;
+            }
+            {
+                let mut g = self.buf.lock().unwrap();
+                if !g.is_empty() {
+                    let n = g.len().min(buf.remaining());
+                    buf.put_slice(&g[..n]);
+                    g.drain(..n);
+                    return Poll::Ready(Ok(()));
                 }
             }
-            let mut tmp = [0u8; 4096];
-            let (res, n) = {
-                let this = &mut *self;
-                let mut g = this.inner.lock().unwrap();
-                let mut rb = ReadBuf::new(&mut tmp);
-                let res = Pin::new(&mut *g).poll_read(cx, &mut rb);
-                (res, rb.filled().len())
-            };
-            match res {
-                Poll::Ready(Ok(())) => {
-                    if n == 0 { return Poll::Ready(Ok(())); }
-                    self.buf.extend_from_slice(&tmp[..n]);
-                }
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Pending => return Poll::Pending,
+            let mut g = self.buf.lock().unwrap();
+            if !g.is_empty() {
+                let n = g.len().min(buf.remaining());
+                buf.put_slice(&g[..n]);
+                g.drain(..n);
+                return Poll::Ready(Ok(()));
             }
+            drop(g);
+            let this = &mut *self;
+            let mut inner = this.inner.lock().unwrap();
+            return Pin::new(&mut *inner).poll_read(cx, buf);
         }
-        if !self.buf.is_empty() {
-            let n = self.buf.len().min(buf.remaining());
-            buf.put_slice(&self.buf[..n]);
-            self.buf.drain(..n);
+        let mut g = self.buf.lock().unwrap();
+        if !g.is_empty() {
+            let n = g.len().min(buf.remaining());
+            buf.put_slice(&g[..n]);
+            g.drain(..n);
             return Poll::Ready(Ok(()));
         }
+        drop(g);
         let this = &mut *self;
-        let mut g = this.inner.lock().unwrap();
-        Pin::new(&mut *g).poll_read(cx, buf)
+        let mut inner = this.inner.lock().unwrap();
+        Pin::new(&mut *inner).poll_read(cx, buf)
+    }
+}
+async fn read_probe_line(out: &mut SharedOut) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut v = Vec::new();
+    loop {
+        let b = out.read_u8().await?;
+        v.push(b);
+        if b == b'\n' { return Ok(v); }
     }
 }
 
@@ -465,37 +450,82 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let mut child = tokio::process::Command::new(exe).args(["serve", kind, &log]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().unwrap();
         let out_arc = Arc::new(std::sync::Mutex::new(child.stdout.take().unwrap()));
         let in_arc = Arc::new(std::sync::Mutex::new(child.stdin.take().unwrap()));
-        let late_flag = Arc::new(AtomicBool::new(false));
-        let mk = |mode: OutMode, rewrite: Option<u32>| {
-            let rw_on = Arc::new(AtomicBool::new(rewrite.is_some()));
-            AsyncRwTransport::<RoleClient, _, _>::new(
-                SharedOut { inner: out_arc.clone(), mode, buf: Vec::new(), late_flag: late_flag.clone(), rw_on: rw_on.clone() },
-                SharedIn { inner: in_arc.clone(), rewrite_to: rewrite.map(|to| (to, rw_on)) },
-            ).with_max_line_length(1024 * 1024)
-        };
-        let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
+        let shared_buf = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+        let probe_event = Arc::new(AtomicI32::new(0));
+        let mk = |filter_probe: bool| AsyncRwTransport::<RoleClient, _, _>::new(
+            SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe, probe_event: probe_event.clone() },
+            SharedIn(in_arc.clone()),
+        ).with_max_line_length(1024 * 1024);
         let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
-        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(OutMode::Raw, None), discover.clone())).await;
-        let mut v = None; let mut err = String::new(); let mut call_ok = false;
-        let mut modern_blocked = false;
-        match r1 {
-            Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
-            Ok(Err(e)) => { err = format!("discover err={e}"); modern_blocked = is_modern_err(&err); }
-            Err(_) => err = "discover timeout".into(),
+        let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
+        let probe_line = "{\"jsonrpc\":\"2.0\",\"id\":\"oa-probe\",\"method\":\"server/discover\",\"params\":{\"_meta\":{\"protocolVersion\":\"2026-07-28\"}}}\n";
+        {
+            use tokio::io::AsyncWriteExt;
+            let mut g = in_arc.lock().unwrap();
+            let _ = g.write_all(probe_line.as_bytes()).await;
+            let _ = g.flush().await;
         }
-        if v.is_none() && !modern_blocked {
-            late_flag.store(false, Ordering::Relaxed);
-            let mut need_second_discover = false;
-            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(OutMode::Init(101), Some(101)), ClientLifecycleMode::Initialize)).await {
-                Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
-                Ok(Err(e)) => { err = format!("{err}; init err={e}"); need_second_discover = !is_modern_err(&err); }
-                Err(_) => err = format!("{err}; init timeout"),
+        let mut probe_out = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: false, probe_event: probe_event.clone() };
+        let probe_res = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let line = read_probe_line(&mut probe_out).await.map_err(|e| e.to_string())?;
+                if let Some(ev) = parse_probe_line(&line) { return Ok::<i32, String>(ev); }
             }
-            if v.is_none() && (late_flag.load(Ordering::Relaxed) || need_second_discover) {
-                match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(OutMode::Discover(102), Some(102)), discover)).await {
-                    Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
-                    Ok(Err(e)) => err = format!("{err}; second discover err={e}"),
-                    Err(_) => err = format!("{err}; second discover timeout"),
+        }).await;
+        let mut err = String::new();
+        let mut v: Option<String> = None;
+        let mut call_ok = false;
+        let probe_kind = match probe_res {
+            Ok(Ok(ev)) => ev,
+            Ok(Err(e)) => { err = format!("probe read err={e}"); 3 }
+            Err(_) => { err = "probe timeout".into(); 3 }
+        };
+        if probe_kind == 2 {
+            err = format!("{err}; probe modern error (no fallback)");
+        } else if probe_kind == 1 {
+            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(false), discover.clone())).await {
+                Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
+                Ok(Err(e)) => err = format!("{err}; discover err={e}"),
+                Err(_) => err = format!("{err}; discover timeout"),
+            }
+        } else {
+            let init_res = tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await;
+            match init_res {
+                Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
+                Ok(Err(e)) => { err = format!("{err}; init err={e}"); }
+                Err(_) => { err = format!("{err}; init timeout"); }
+            }
+            if v.is_none() {
+                let pe = probe_event.load(Ordering::Relaxed);
+                if pe == 2 {
+                    err = format!("{err}; late probe modern error");
+                } else {
+                    if pe == 0 {
+                        let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: false, probe_event: probe_event.clone() };
+                        let wait_probe = tokio::time::timeout(remaining(t0), async {
+                            loop {
+                                let line = read_probe_line(&mut raw).await.map_err(|e| e.to_string())?;
+                                if let Some(ev) = parse_probe_line(&line) { return Ok::<i32, String>(ev); }
+                            }
+                        }).await;
+                        match wait_probe { Ok(Ok(ev)) => probe_event.store(ev, Ordering::Relaxed), Ok(Err(e)) => err = format!("{err}; wait probe err={e}"), Err(_) => err = format!("{err}; wait probe timeout") }
+                    }
+                    if probe_event.load(Ordering::Relaxed) == 1 {
+                        let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: false, probe_event: probe_event.clone() };
+                        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                            loop {
+                                match tokio::time::timeout(Duration::from_millis(300), read_probe_line(&mut raw)).await {
+                                    Ok(Ok(_)) => {}
+                                    _ => break,
+                                }
+                            }
+                        }).await;
+                        match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(false), discover)).await {
+                            Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
+                            Ok(Err(e)) => err = format!("{err}; second discover err={e}"),
+                            Err(_) => err = format!("{err}; second discover timeout"),
+                        }
+                    }
                 }
             }
         }

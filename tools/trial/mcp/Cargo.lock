@@ -461,6 +461,7 @@ name = "trial-mcp"
 version = "0.0.0"
 dependencies = [
  "rmcp",
+ "serde_json",
  "tokio",
 ]
 
