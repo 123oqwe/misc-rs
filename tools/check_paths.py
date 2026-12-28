@@ -257,7 +257,7 @@ def _explanation_mask(text):
 
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    text = re.sub(r"(:\s*[^=\n]*?\[[^\]\n;]+;\s*)([0-9_]+)(\])",
+    text = re.sub(r"(\b(?:let|const|static)\b[^=\n]*?\[[^\]\n;]+;\s*)([0-9_]+)(\])",
                   lambda m: m.group(1) + " " * len(m.group(2)) + m.group(3), text)
     mask = _explanation_mask(text)
     return [m.group(0) for m in _LIT_RE.finditer(text) if not mask[m.start()]]
