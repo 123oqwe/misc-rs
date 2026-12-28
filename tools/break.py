@@ -969,14 +969,26 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         _git(repo, "worktree", "prune")
 
 
-def _is_mutation_patch_file(path, card):
+def _is_non_product_path(path, card):
     if _is_test_file(path, card):
+        return True
+    if path.startswith(("tests/", "evals/", "docs/", "check/", ".github/")):
+        return True
+    if path.endswith((".md", ".json", ".toml", ".yaml", ".yml", ".txt", ".lock")):
+        return True
+    if pathlib.PurePosixPath(path).name.endswith("Dockerfile") or path.endswith(".dockerfile"):
+        return True
+    return re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path) is not None
+
+
+def _is_mutation_patch_file(path, card):
+    if _is_non_product_path(path, card):
         return False
     owns = card.get("owns") if isinstance(card, dict) else None
-    product_owns = [p for p in (owns or []) if isinstance(p, str) and not _is_test_file(p, card)]
+    product_owns = [p for p in (owns or []) if isinstance(p, str) and not _is_non_product_path(p, card)]
     if product_owns:
         return path in product_owns
-    if path.endswith(".md") or path.startswith(("docs/", "tools/", "tests/", "check/", ".github/", "evals/")):
+    if path.startswith("tools/"):
         return False
     return True
 

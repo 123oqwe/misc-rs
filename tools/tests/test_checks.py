@@ -2640,9 +2640,19 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", card))
         self.assertFalse(b["_is_mutation_patch_file"]("README.md", card))
         self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/tests/t.rs", card))
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", card))
         tests_only = {"id": "P15-X59", "owns": ["tests/world/test_world.py"],
                       "tests": ["tests/world/test_world.py"]}
         self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
+        for cid, fixture in (
+            ("P15-X05", "evals/daily.json"),
+            ("P15-X40", "tests/joint/docker/web.Dockerfile"),
+            ("P15-X47", "tests/data/drill/packs/crm/pack.toml"),
+            ("P15-X50", "tests/scenarios/docker/server.Dockerfile"),
+        ):
+            c = {"id": cid, "owns": [fixture]}
+            self.assertFalse(b["_is_mutation_patch_file"](fixture, c), cid)
+            self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
 
     def test_run_round_mutation_script_positive_and_files_from_check(self):
         b = break_module()
