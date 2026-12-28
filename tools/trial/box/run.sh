@@ -488,7 +488,7 @@ trial_macos_challenge_mutation() {
   local caught=0
   { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
   echo "CHALLENGE mutation orig_fail=$orig_fail mutated_fail=$mut_fail write_rc=$orig_rc/$mut_rc home_line=$hit caught=$caught"
-  echo "DETAIL mutation orig_log_tail"; tail -30 "$orig_log"; echo "DETAIL mutation mut_log_tail"; tail -30 "$mut_log"
+  echo "DETAIL mutation orig_log_tail"; tail -30 "$orig_log" | sed 's/^/MUTLOG: /'; echo "DETAIL mutation mut_log_tail"; tail -30 "$mut_log" | sed 's/^/MUTLOG: /'
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
@@ -855,7 +855,7 @@ PY
   local caught=0
   { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
   echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail base_rc=$base_rc mut_rc=$mut_rc run_line=$hit caught=$caught"
-  echo "DETAIL mutation linux orig_log_tail"; tail -30 "$orig_log"; echo "DETAIL mutation linux mut_log_tail"; tail -30 "$mut_log"
+  echo "DETAIL mutation linux orig_log_tail"; tail -30 "$orig_log" | sed 's/^/MUTLOG: /'; echo "DETAIL mutation linux mut_log_tail"; tail -30 "$mut_log" | sed 's/^/MUTLOG: /'
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
