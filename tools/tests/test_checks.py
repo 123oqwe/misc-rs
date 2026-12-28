@@ -5284,21 +5284,32 @@ class P15D27ChallengeChecks(unittest.TestCase):
         import re
         errors = []
         deps = toml.split("[dependencies]", 1)[1] if "[dependencies]" in toml else toml
-        if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps) or not re.search(r"(?m)^\s*crossterm\s*=", deps):
-            errors.append("crossterm must be a non-optional dependency")
+        nonoptional = {m.group(1) for m in re.finditer(r'(?m)^\s*([A-Za-z0-9_-]+)\s*=\s*"', deps)}
+        if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps) or "crossterm" not in nonoptional:
+            errors.append("crossterm must be non-optional")
         if re.search(r"(?m)^\s*reedline\s*=", deps) and not re.search(r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true", deps):
-            errors.append("reedline must be optional = true")
+            errors.append("reedline must be optional")
         t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
-        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
-            if not re.search(r"(?m)^\s*" + re.escape(name) + r"\s*=", deps):
-                continue
+        picks = re.findall(r"pick:\s*([A-Za-z0-9_-]+)\s+([0-9.]+)", t15)
+        if len(picks) != 1:
+            errors.append("ADR T15 must have exactly one pick")
+        else:
+            name, ver = picks[0]
+            if name not in nonoptional:
+                errors.append("pick must be a non-optional dependency")
             vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
-            if not vers or f"{name} {max(vers)}" not in t15:
-                errors.append(f"ADR T15 must write {name} {max(vers, default='?')}")
-        if "windows-2025" not in t15 or "challenge_mixed_unicode" not in t15:
-            errors.append("ADR T15 must record windows-2025 challenge_mixed_unicode failure")
-        if re.search(r"pick:\s*crossterm", t15) and "reedline" not in t15:
-            errors.append("selected editor must not be the failed one")
+            if not vers or ver not in vers:
+                errors.append("pick version must match Cargo.lock")
+        fails = re.findall(r"`?([A-Za-z0-9_-]+) [0-9.]+`? 在 windows-2025 的 `?challenge_mixed_unicode`? 不过", t15)
+        if not fails:
+            errors.append("ADR T15 must record failed library on windows-2025 challenge_mixed_unicode")
+        elif picks and picks[0][0] == fails[0]:
+            errors.append("pick must not be the failed library")
+        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
+            if name in toml.split("[dependencies]", 1)[-1]:
+                vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+                if vers and f"{name} {max(vers)}" not in t15:
+                    errors.append(f"ADR T15 must write {name} {max(vers)}")
         return errors
 
     def test_real_line_dependency_matches_pick(self):
@@ -5312,6 +5323,7 @@ class P15D27ChallengeChecks(unittest.TestCase):
         self.assertTrue(self._real_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0")))
         self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("pick: crossterm", "pick: reedline")))
 
 if __name__ == "__main__":
     unittest.main()
