@@ -1466,24 +1466,30 @@ class OuterOwnerDecisionsChecks(unittest.TestCase):
                 "crates/agent-runner/src/other.rs": "pub fn bar() { foo::bar(); }\n",
             }
             root = outer_repo(tmp, entries, cards, merged=["P15-L08", "P15-X33", "P15-L03", "P15-V01"],
-                              branch="task/P15-L09", files=files)
+                              branch="task/P15-L09", files=files,
+                              reg_kw={"areas": {"verify": ["crates/agent-runner/src/verify/*"],
+                                                "ledger": ["crates/agent-runner/src/foo.rs"]}})
             write_results(root, "target/outer/results-linux.json",
                           results(root, [{"name": "a", "status": "passed", "output": ""}]))
             r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33,P15-L03,P15-V01")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("跨块的函数没有记号", r.stdout + r.stderr)
-        old_cards = [c for c in cards if c["id"] not in ("P15-L03", "P15-V01")] + [
-            {"id": "P1-K05", "title": "old", "phase": 1, "tier": "strong", "size": "S", "owns": ["crates/agent-runner/src/foo.rs"], "tests": [], "read": [], "needs_real": [], "cases": [], "red_cmd": "true", "green_cmd": "true"}]
+        old_cards = [c for c in cards if c["id"] not in ("P15-L03", "P15-V01")]
         with tempfile.TemporaryDirectory() as tmp:
             root = outer_repo(tmp, entries, old_cards, merged=["P15-L08", "P15-X33"],
                               branch="task/P15-L09", files={
                                   "crates/agent-runner/src/verify/frame.rs": "fn x() { foo::bar(); }\n",
-                                  "crates/agent-runner/src/foo.rs": "pub fn bar() {}\n"})
+                                  "crates/agent-runner/src/foo.rs": "pub fn bar() {}\n"},
+                              reg_kw={"areas": {"verify": ["crates/agent-runner/src/verify/*"],
+                                                "ledger": ["crates/agent-runner/src/foo.rs"]}})
             write_results(root, "target/outer/results-linux.json",
                           results(root, [{"name": "a", "status": "passed", "output": ""}]))
-            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33,P1-K05")
+            r = run_outer(root, "gate", "--on", "linux", "--merged", "P15-L08,P15-X33")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("cross-block call without marker", r.stdout + r.stderr)
+            b = outer_mod()
+            uncovered, unmarked_new, unmarked_old, nobody, marked = b["compute_cross"](
+                root, b["load_registry"](root), b["load_cards"](root), {"P15-L08", "P15-X33"})
+            self.assertTrue(unmarked_old, (uncovered, unmarked_new, unmarked_old))
 
 if __name__ == "__main__":
     unittest.main()

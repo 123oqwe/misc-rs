@@ -524,9 +524,9 @@ def compute_cross(root, reg, cards, merged):
     callers = _callers_of_marked(marked, texts)
     owner = {}
     for cid, c in cards.items():
-        for k in ("owns", "edits", "tests"):
+        for k in ("owns", "creates"):
             for p in c.get(k) or []:
-                if isinstance(p, str):
+                if isinstance(p, str) and p != "**":
                     owner.setdefault(p, cid)
     def card_for(rel):
         if rel in owner:
@@ -575,10 +575,13 @@ def compute_cross(root, reg, cards, merged):
         seen.add(key)
         if is_marked:
             uncovered.append((caller_rel, target))
-        elif target_card and str(target_card).startswith("P15-"):
-            unmarked_new.append((caller_rel, target))
         else:
-            unmarked_old.append((caller_rel, target))
+            tc = cards.get(target_card) if target_card else None
+            stage = str((tc or {}).get("stage", "0"))
+            if target_card and str(target_card).startswith("P15-") and stage not in ("0", "15", ""):
+                unmarked_new.append((caller_rel, target))
+            else:
+                unmarked_old.append((caller_rel, target))
     nobody = [sym for sym, refs in callers.items() if not refs]
     return uncovered, unmarked_new, unmarked_old, nobody, marked
 
@@ -691,7 +694,7 @@ def run_python_test(root, path, cls, func, system):
         return {"name": func, "status": "failed", "output": f"python test failed: {e}"}, None
     out = (r.stdout or "") + (r.stderr or "")
     no_tests = (not out.strip()) or bool(re.search(r"Ran 0 tests|NO TESTS RAN|no tests ran", out, re.I))
-    skipped = bool(SKIP_LINE_RE.search(out))
+    skipped = bool(SKIP_LINE_RE.search(out)) or bool(re.search(r"skipped=[1-9]\d*", out))
     ok = r.returncode == 0 and not no_tests and not skipped
     return {"name": func, "status": "passed" if ok else "failed", "output": out}, None
 

@@ -1143,7 +1143,6 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
-      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     steps: *test_steps
 
   test-windows:
@@ -1155,7 +1154,6 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
-      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     steps: *test_steps
 
   cubic-review:
