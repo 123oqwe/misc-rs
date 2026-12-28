@@ -3041,6 +3041,438 @@ class X56BatchGateChecks(unittest.TestCase):
             proc = self._run_stage(info, "2A")
             self.assertEqual(proc.returncode, 1)
             self.assertIn("artifact 11 ran on another commit", self._out(proc))
+class X45FixForwardChecks(unittest.TestCase):
+    def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
+        b = break_module()
+        self.assertIn("key_mutants_errors", b)
+        def item(name, summary, error=None):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary,
+                    "log_path": "", "error": error or ""}
+        changed = {"crates/a/src/x.rs": [1]}
+        head = "h" * 40
+        outcomes = {"outcomes": [item("m1", "CaughtMutant")] + [
+            item(f"u{i}", "Unviable", "compile fail") for i in range(1, 10)]}
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": outcomes}, changed, head))
+        good = {"unviable": [{"name": f"u{i}", "reason": "compile fail"} for i in range(1, 10)]}
+        self.assertEqual(b["key_mutants_errors"](good, {"a": outcomes}, changed, head), [])
+        short = {"unviable": good["unviable"][:8]}
+        self.assertTrue(b["key_mutants_errors"](short, {"a": outcomes}, changed, head))
+        extra = {"unviable": good["unviable"] + [{"name": "u99", "reason": "compile fail"}]}
+        self.assertTrue(b["key_mutants_errors"](extra, {"a": outcomes}, changed, head))
+        all_unviable = {"outcomes": [item("u1", "Unviable", "compile fail")]}
+        self.assertTrue(b["key_mutants_errors"](good, {"a": all_unviable}, changed, head))
+        missed = {"outcomes": [item("m1", "CaughtMutant"), item("m2", "MissedMutant")]}
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": missed}, changed, head))
+        timeout = {"outcomes": [item("m1", "CaughtMutant"), item("m2", "Timeout")]}
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": timeout}, changed, head))
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": None}, changed, head))
+
+    def test_key_mutants_real_outcomes_format_and_per_package_unviable(self):
+        b = break_module()
+        self.assertIn("_mutants_parse", b)
+        self.assertIn("key_mutants_errors", b)
+        def real(name, summary, log=""):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary, "log_path": log}
+        outcomes = {
+            "a": {"outcomes": [{"scenario": "Baseline", "summary": "Success"},
+                                real("m1", "CaughtMutant"), real("u1", "Unviable", "log/u1.log"),
+                                real("u2", "Unviable", "log/u2.log")]},
+            "b": {"outcomes": [{"scenario": "Baseline", "summary": "Success"},
+                                real("n1", "CaughtMutant"), real("v1", "Unviable", "log/v1.log")]},
+        }
+        changed = {"crates/a/src/x.rs": [1], "crates/b/src/y.rs": [2]}
+        head = "h" * 40
+        good = {"unviable": {
+            "a": [{"name": "u1", "reason": "compile fail"}, {"name": "u2", "reason": "compile fail"}],
+            "b": [{"name": "v1", "reason": "compile fail"}]}}
+        self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
+        self.assertTrue(b["key_mutants_errors"]({"unviable": {"a": good["unviable"]["a"]}}, outcomes, changed, head))
+        global_list = {"unviable": good["unviable"]["a"] + good["unviable"]["b"]}
+        self.assertTrue(b["key_mutants_errors"](global_list, outcomes, changed, head))
+        empty = {"unviable": {"a": [], "b": []}}
+        self.assertTrue(b["key_mutants_errors"](empty, outcomes, changed, head))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "mutants.out/log/u1.log", "error[E0425]: cannot find value `x`\n")
+            parsed, entries, err = b["_mutants_parse"]({"outcomes": [real("u1", "Unviable", "log/u1.log")]}, tmp)
+            self.assertEqual(err, "")
+            self.assertEqual(parsed[3], 1)
+            self.assertIn("E0425", entries[0][1])
+
+    def test_key_mutants_uses_exit_code_and_zero_enum_without_outcomes(self):
+        b = break_module()
+        self.assertIn("_mutants_run_data", b)
+        def run_data(*args):
+            try:
+                return b["_mutants_run_data"](*args)
+            except TypeError:
+                return None, "签名不对"
+        with tempfile.TemporaryDirectory() as tmp:
+            d, err = run_data(tmp, 0, False, "")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 0, False, "No mutants to filter\n")
+            self.assertEqual(err, "")
+            self.assertEqual(d, {"outcomes": []})
+            d, err = run_data(tmp, 0, False, "all good\n")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 4, False, "No mutants to filter")
+            self.assertTrue(err)
+            write(tmp, "mutants.out/outcomes.json", json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]}))
+            d, err = run_data(tmp, 4, False, "")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 0, True, "")
+            self.assertTrue(err)
+
+
+    def test_mutants_rejects_fake_formats_and_bad_counts(self):
+        b = break_module()
+        real = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"}]}
+        self.assertTrue(b["_mutants_parse"]([{"name": "m1", "summary": "CaughtMutant"}])[2])
+        self.assertTrue(b["_mutants_parse"]({"caught": 1, "missed": 0, "timeout": 0, "unviable": 0})[2])
+        self.assertEqual(b["_mutants_parse"](real)[2], "")
+        bad = json.loads(json.dumps(real)); bad["caught"] = -1
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["caught"] = "1"
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["caught"] = 2
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "Failure"}]}
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["total_mutants"] = 2
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+
+    def test_mutants_unviable_names_unique_and_nonempty(self):
+        b = break_module()
+        def item(name):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": "Unviable"}
+        data = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"},
+                             item("u1"), item("u1")], "unviable": 2, "caught": 1}
+        changed = {"crates/a/src/x.rs": [1]}
+        manifest = {"unviable": [{"name": "u1", "reason": "compile fail"}]}
+        self.assertTrue(b["key_mutants_errors"](manifest, {"a": data}, changed, "h" * 40))
+        data2 = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"},
+                              item("")], "unviable": 1, "caught": 1}
+        self.assertTrue(b["key_mutants_errors"]({"unviable": []}, {"a": data2}, changed, "h" * 40))
+
+    def test_provenance_keeps_secret_syntax_inside_run_scripts(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        steps = [
+            "      - name: hash in url\n        run: curl https://x.test/cb#${{ secrets.TOKEN }}",
+            "      - name: hash in shell expansion\n        run: echo ${GITHUB_REF#refs/heads/} ${{ secrets.TOKEN }}",
+            "      - name: comment line in script\n        run: |\n          # ${{ secrets.TOKEN }}\n          echo ok",
+        ]
+        for extra in steps:
+            bad = nightly.replace(old, old + "\n" + extra, 1)
+            self.assertNotEqual(bad, nightly)
+            self.assertTrue(g["provenance_errors"](bad, release), extra)
+            self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False), extra)
+
+    def test_targeted_cmd_isolated_single_multi_missing(self):
+        b = break_module()
+        cmd = "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check"
+        try:
+            one = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"], isolated=True)
+            two = b["_targeted_cmd"](str(TOOLS.parent), cmd,
+                                     ["no_first_failure_stop", "mutants_parallel_with_test"], isolated=True)
+            missing = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_such_case_xyz"], isolated=True)
+        except TypeError:
+            one = two = missing = None
+        self.assertEqual(one, "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop")
+        self.assertEqual(two, "python3 -I tools/tests/test_checks.py "
+                              "GateAndBreakChecks.test_no_first_failure_stop "
+                              "GateAndBreakChecks.test_mutants_parallel_with_test")
+        self.assertEqual(missing, cmd)
+
+    def test_run_round_isolated_targeted_and_full_baseline_after(self):
+        b = break_module()
+        def build(tmp, fail_second):
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py && python3 -I tools/log_full.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            log_path = pathlib.Path(tmp) / "full.log"
+            write(root, "tools/log_full.py",
+                  "import pathlib, sys\n"
+                  f"p = pathlib.Path({str(log_path)!r})\n"
+                  "n = len(p.read_text().splitlines()) if p.exists() else 0\n"
+                  "with p.open('a') as f:\n    f.write('full\\n')\n"
+                  "if n >= 1 and pathlib.Path('fail_second').exists():\n    sys.exit(1)\n")
+            if fail_second:
+                write(root, "fail_second", "1\n")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.sh", "echo ok\n")
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            return errors, data, pathlib.Path(tmp) / "full.log", data.get("baseline_after", {})
+        with tempfile.TemporaryDirectory() as tmp:
+            errors, data, log_path, after = build(tmp, fail_second=False)
+            self.assertEqual(errors, [])
+            self.assertEqual(after.get("status"), "ok")
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            errors, data, log_path, after = build(tmp, fail_second=True)
+            self.assertTrue(errors)
+            self.assertEqual(after.get("status"), "fail")
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_run_contains_only_single_line_run(self):
+        g = gate_module()
+        needle = "cargo nextest run --workspace --all-targets"
+        self.assertTrue(g["_run_contains"](["      - run: cargo nextest run --workspace --all-targets --locked --no-tests=fail"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: |", "          cargo nextest run --workspace --all-targets --locked"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: |", "          cat <<EOF", "cargo nextest run --workspace --all-targets", "EOF"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: echo cargo nextest run --workspace --all-targets"], needle))
+
+    def test_provenance_matrix_axis_only_from_strategy_matrix(self):
+        g = gate_module()
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        head = ("name: nightly\non: workflow_dispatch\njobs:\n  explore:\n"
+                "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+                "    runs-on: ${{ matrix.os }}\n    env:\n      os: [macos-15, windows-2025]\n"
+                "    steps:\n      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertTrue(g["provenance_errors"](head, release))
+        good = ("name: nightly\non: workflow_dispatch\njobs:\n  explore:\n"
+                "    strategy:\n      matrix:\n        os:\n          - ubuntu-24.04\n"
+                "          - macos-15\n          - windows-2025\n"
+                "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                "      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertEqual(g["provenance_errors"](good, release), [])
+        excluded = good.replace("          - windows-2025\n",
+                                "          - windows-2025\n        exclude:\n          - os: windows-2025\n")
+        self.assertTrue(g["provenance_errors"](excluded, release))
+
+    def test_targeted_cmd_isolated_drops_prefix_too(self):
+        b = break_module()
+        cmd = ("python3 -I tools/tests/test_outer.py && "
+               "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check")
+        try:
+            got = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"], isolated=True)
+        except TypeError:
+            got = None
+        self.assertEqual(got, "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop")
+
+    def test_nested_j_row_prefers_real_directory_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/main.rs", "mod chaos;\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "mod testkit;\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_zero_enumeration_is_per_package(self):
+        b = break_module()
+        self.assertIn("key_mutants_errors", b)
+        head = "h" * 40
+        changed = {"crates/a/src/x.rs": [1], "crates/b/src/y.rs": [2]}
+        def rec(path):
+            return {"head": head, "diff_paths": [path],
+                    "exclusions": [{"path": path, "reason": "nothing mutable"}],
+                    "digest": hashlib.sha256(path.encode()).hexdigest()}
+        outcomes = {"a": {"outcomes": []}, "b": {"outcomes": []}}
+        good = {"zero_enumeration": {"a": rec("crates/a/src/x.rs"), "b": rec("crates/b/src/y.rs")}}
+        self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
+        missing = {"zero_enumeration": {"a": rec("crates/a/src/x.rs")}}
+        self.assertTrue(b["key_mutants_errors"](missing, outcomes, changed, head))
+        extra = {"zero_enumeration": dict(good["zero_enumeration"], c=rec("crates/c/src/z.rs"))}
+        self.assertTrue(b["key_mutants_errors"](extra, outcomes, changed, head))
+        wrong = {"zero_enumeration": dict(good["zero_enumeration"], b=rec("crates/a/src/x.rs"))}
+        self.assertTrue(b["key_mutants_errors"](wrong, outcomes, changed, head))
+
+    def test_provenance_ignores_yaml_comments_and_checks_real_fields(self):
+        g = gate_module()
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+               "    runs-on: ubuntu-24.04\n    steps:\n"
+               "      # macos-15 windows-2025\n"
+               "      # run: cargo nextest run --workspace --all-targets\n"
+               "      - run: echo hi\n")
+        self.assertTrue(g["provenance_errors"](bad, release))
+        comment_platforms = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+                             "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+                             "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                             "      # macos-15 windows-2025\n"
+                             "      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertTrue(g["provenance_errors"](comment_platforms, release))
+        run_comment = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+                       "    strategy:\n      matrix:\n        os: [ubuntu-24.04, macos-15, windows-2025]\n"
+                       "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                       "      # run: cargo nextest run --workspace --all-targets\n"
+                       "      - run: echo hi\n")
+        self.assertTrue(g["provenance_errors"](run_comment, release))
+
+    def test_docs_parity_wording_matches_disabled_command(self):
+        text = (TOOLS.parent / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
+        self.assertIn("还没接上真实记录", text)
+        self.assertIn("compare_exports 尚未接入", text)
+
+    def test_nightly_resource_shim_resolves_interpreter_once(self):
+        text = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("python=$(command -v python3 || command -v python)", text)
+        self.assertIn('"$python" -c', text)
+
+    def test_nightly_top_level_env_secret_is_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = nightly.replace("env:\n  CARGO_TERM_COLOR: never\n",
+                              "env:\n  CARGO_TERM_COLOR: never\n  TOKEN: ${{ secrets.TOKEN }}\n", 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False))
+
+    def test_nightly_weird_job_names_are_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for extra in (
+            "\n  leaky_job:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+            "\n  LeakyJob:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+            "\n  leaky-job: # note\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+        ):
+            self.assertTrue(g["provenance_errors"](nightly + extra, release), extra)
+        leak = ("\n  leaky_job:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n"
+                "    runs-on: ubuntu-24.04\n    steps:\n      - env:\n"
+                "          TOKEN: ${{ secrets.TOKEN }}\n        run: true\n")
+        found = g["secrets_reachable"](nightly + leak, "refs/heads/main", True)
+        self.assertTrue(any(x.get("job") == "leaky_job" for x in found), found)
+
+    def test_nightly_bracket_secret_syntax_is_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        new = (old + "\n      - name: leak\n"
+                    "        run: echo \"${{ secrets['TOKEN'] }}\"")
+        bad = nightly.replace(old, new, 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False))
+
+    def test_nightly_whole_secrets_forms_are_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        bad_json = nightly.replace(old, old + "\n      - name: dump\n        run: echo ${{ toJSON(secrets) }}", 1)
+        self.assertNotEqual(bad_json, nightly)
+        self.assertTrue(g["provenance_errors"](bad_json, release))
+        self.assertTrue(g["secrets_reachable"](bad_json, "refs/heads/main", False))
+        bad_key = nightly + ("\n  reuse:\n    uses: ./.github/workflows/reuse.yml\n"
+                             "    secrets: ${{ secrets }}\n")
+        self.assertTrue(g["provenance_errors"](bad_key, release))
+        self.assertTrue(g["secrets_reachable"](bad_key, "refs/heads/main", False))
+
+    def test_required_tests_resolves_declared_cargo_test_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/main.rs", "mod chaos;\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_required_tests_uses_explicit_cargo_target_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "custom"\npath = "tests/alt/main.rs"\n')
+            write(tmp, "crates/agent-runtime/tests/alt/main.rs", "mod run;\n")
+            write(tmp, "crates/agent-runtime/tests/alt/run.rs", "fn t1() {}\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/alt/run.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::custom" name="run::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::alt" name="run::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
 
 def old_deps_digest(plan_mod, root):
@@ -4360,6 +4792,7 @@ class GateAndBreakChecks(unittest.TestCase):
         self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 2, card))
         self.assertEqual(b["verify_checkout"](manifest, manifest["base"], manifest["head"], manifest["check"]), [])
         self.assertTrue(b["verify_checkout"](manifest, manifest["base"], "9" * 40, manifest["check"]))
+        self.assertTrue(b["verify_checkout"](manifest, manifest["base"], manifest["head"], "8" * 40))
         ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
         mutants = next(x for x in blocks if x.startswith("  mutants:"))

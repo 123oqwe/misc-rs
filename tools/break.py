@@ -5,8 +5,12 @@ check 分支的根目录放一份 check.json:
     {"card": "...", "base": "...", "head": "...",
      "patches": [{"id": "...", "file": "crates/...", "line": 10,
                   "reject": false, "cases": ["..."], "assertion": "...", "patch": "..."}],
-     "challenges": [{"id": "...", "catches": "登记表原文", "cases": ["..."], "script": "..."}]}
+     "challenges": [{"id": "...", "catches": "登记表原文", "cases": ["..."], "script": "..."}],
+     "unviable": {"包名": [{"name": "变异名", "reason": "编译错误原因"}]},
+     "zero_enumeration": {"包名": {"head": "...", "diff_paths": ["..."],
+                                   "exclusions": [{"path": "...", "reason": "..."}], "digest": "..."}}}
 只认根目录 check.json，不认旧的 check/<卡号>/manifest.json。
+unviable 与 zero_enumeration 都按包分开；关键卡每个包单独一份。
 
 用法:
     python3 -I tools/break.py run --repo DIR --card ID --base SHA --head SHA --check SHA --outcomes FILE
@@ -63,6 +67,9 @@ def verify_checkout(manifest, base, head, check_sha):
         got = manifest.get(field)
         if got != want:
             errors.append(f"check.json: {field} 是 {got}，这次是 {want}")
+    got_check = manifest.get("check")
+    if got_check is not None and got_check != check_sha:
+        errors.append(f"check.json: check 是 {got_check}，这次是 {check_sha}")
     return errors
 
 
@@ -229,6 +236,216 @@ def zero_enumeration_errors(record, changed_files, head):
         for path in paths:
             if path not in covered:
                 errors.append(f"排除明细漏了 {path}")
+    return errors
+
+
+def _mutants_parse(data, base_dir=None):
+    if not isinstance(data, dict) or not isinstance(data.get("outcomes"), list):
+        return None, [], "outcomes.json 不是 cargo-mutants 的 outcomes 格式"
+    caught = missed = timeout = unviable = success_count = 0
+    entries = []
+
+    def read_log(item):
+        reason = str(item.get("error") or item.get("reason") or item.get("message") or "")
+        log_path = item.get("log_path")
+        if base_dir is not None and log_path:
+            try:
+                text = (pathlib.Path(base_dir) / "mutants.out" / str(log_path)).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return f"__missing_log__:{log_path}"
+            if text:
+                lines = [l.strip() for l in text.splitlines()
+                         if re.match(r"^error(?:\[[^\]]+\])?:", l.strip())]
+                reason = "\n".join(lines[:5]) or text[:500]
+        return reason
+
+    total = 0
+    for item in data["outcomes"]:
+        if not isinstance(item, dict):
+            return None, [], "outcomes.json 的结果不是对象"
+        scenario = item.get("scenario")
+        summary = str(item.get("summary") or "").strip()
+        if scenario == "Baseline":
+            if summary != "Success":
+                return None, [], f"outcomes.json 的基线结果是 {summary or '空'}"
+            continue
+        if not isinstance(scenario, dict) or not isinstance(scenario.get("Mutant"), dict):
+            return None, [], "outcomes.json 有认不出的 scenario"
+        name = str(scenario["Mutant"].get("name") or "")
+        total += 1
+        if summary == "CaughtMutant":
+            caught += 1
+        elif summary == "MissedMutant":
+            missed += 1
+        elif summary == "Timeout":
+            timeout += 1
+        elif summary == "Unviable":
+            unviable += 1
+            entries.append((name, read_log(item)))
+        elif summary == "Success":
+            success_count += 1
+        else:
+            return None, [], f"outcomes.json 里有认不出的结果：{summary or '空'}"
+
+    for key, actual in (("caught", caught), ("missed", missed), ("timeout", timeout),
+                        ("unviable", unviable), ("success", success_count)):
+        if key in data:
+            raw = data[key]
+            if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+                return None, [], f"outcomes.json 的 {key} 不是非负整数"
+            if raw != actual:
+                return None, [], f"outcomes.json 的 {key} 是 {raw}，逐条数是 {actual}"
+    if "total_mutants" in data:
+        raw = data["total_mutants"]
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            return None, [], "outcomes.json 的 total_mutants 不是非负整数"
+        if raw != total:
+            return None, [], f"outcomes.json 的 total_mutants 是 {raw}，逐条数是 {total}"
+    return (caught, missed, timeout, unviable), entries, ""
+
+
+# cargo-mutants v27.1.0 exact messages when no mutants are tested:
+# src/in_diff.rs:63-65 and src/lab.rs:47,124 (tag v27.1.0).
+NO_MUTANTS_MESSAGES = (
+    "Diff file is empty",
+    "Diff changes no Rust source files",
+    "No mutants to filter",
+    "No mutants found under the active filters",
+    "No mutants were generated",
+)
+
+
+def _mutants_run_data(out_dir, rc, timed, out=""):
+    if timed:
+        return None, "关键卡差异变异超时"
+    if rc not in (0, 2, 3):
+        return None, f"cargo mutants 退出码 {rc}，结果不可信"
+    path = pathlib.Path(out_dir) / "mutants.out" / "outcomes.json"
+    if not path.is_file():
+        if rc == 0 and any(msg in out for msg in NO_MUTANTS_MESSAGES):
+            return {"outcomes": []}, ""
+        return None, "cargo mutants 没写 outcomes.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), ""
+    except (OSError, ValueError) as e:
+        return None, f"读不了 outcomes.json: {e}"
+
+
+def _unviable_map(value):
+    if isinstance(value, dict):
+        return {str(k): str(v or "") for k, v in value.items()}
+    if isinstance(value, list):
+        out = {}
+        for entry in value:
+            if isinstance(entry, dict):
+                name = str(entry.get("name") or entry.get("mutant") or "")
+                reason = str(entry.get("reason") or entry.get("error") or entry.get("message") or "")
+                if name:
+                    out[name] = reason
+            elif isinstance(entry, str):
+                out[entry] = ""
+        return out
+    return None
+
+
+def _manifest_unviable(manifest, tag, multi):
+    val = manifest.get("unviable")
+    if val is None:
+        return None
+    if isinstance(val, dict) and any(isinstance(v, (list, dict)) for v in val.values()):
+        if tag not in val:
+            return None
+        return _unviable_map(val.get(tag))
+    if multi:
+        return None
+    return _unviable_map(val)
+
+
+def key_mutants_errors(manifest, outcomes_by_pkg, changed, head):
+    errors = []
+    zero_pkgs = set()
+    unviable_pkgs = set()
+    multi = len(outcomes_by_pkg) > 1
+    for tag, raw in sorted(outcomes_by_pkg.items()):
+        base_dir = None
+        if isinstance(raw, tuple) and len(raw) == 2:
+            data, base_dir = raw
+        else:
+            data = raw
+        parsed, entries, err = _mutants_parse(data, base_dir)
+        if err:
+            errors.append(f"{tag}: {err}")
+            continue
+        caught, missed, timeout, unviable = parsed
+        if missed:
+            errors.append(f"{tag}: 有 {missed} 个变异没抓住（missed）")
+        if timeout:
+            errors.append(f"{tag}: 有 {timeout} 个变异超时（timeout）")
+        if unviable:
+            unviable_pkgs.add(tag)
+            for name, reason in entries:
+                print(f"{tag}: unviable {name}: {reason}")
+            actual_names = {n for n, _ in entries if n}
+            if any(not n for n, _ in entries):
+                errors.append(f"{tag}: unviable 的变异名不能为空")
+            if len(actual_names) != unviable:
+                errors.append(f"{tag}: outcomes.json 的 unviable 是 {unviable}，有名字的去重后是 {len(actual_names)}")
+        if caught == 0:
+            if missed or timeout or unviable:
+                errors.append(f"{tag}: 变异 caught 为 0（missed={missed} timeout={timeout} unviable={unviable}），按真原因红")
+            else:
+                zero_pkgs.add(tag)
+            continue
+        man = _manifest_unviable(manifest, tag, multi)
+        if unviable:
+            if not entries:
+                errors.append(f"{tag}: outcomes.json 列了 {unviable} 个 unviable 但没有名字")
+            if man is None:
+                errors.append(f"{tag}: 有 {unviable} 个 unviable，check.json 缺 unviable 名单和编译原因")
+            else:
+                actual_names = {n for n, _ in entries if n}
+                for name in sorted(actual_names - set(man)):
+                    errors.append(f"{tag}: check.json 的 unviable 少了 {name}")
+                for name in sorted(set(man) - actual_names):
+                    errors.append(f"{tag}: check.json 的 unviable 多了 {name}")
+                for name, reason in entries:
+                    if not name:
+                        errors.append(f"{tag}: outcomes.json 里的 unviable 没有名字")
+                    elif not man.get(name, "").strip():
+                        errors.append(f"{tag}: unviable {name} 没写编译错误原因")
+                    elif reason:
+                        declared = " ".join(man.get(name, "").split())
+                        raw_lines = [l for l in reason.splitlines() if l.strip()]
+                        first = " ".join(raw_lines[0].split()) if raw_lines else ""
+                        if first not in declared:
+                            errors.append(f"{tag}: unviable {name} 的原因和实际输出不一致")
+        elif man:
+            errors.append(f"{tag}: check.json 写了 unviable 但实际没有")
+    val = manifest.get("unviable")
+    if isinstance(val, dict) and any(isinstance(v, (list, dict)) for v in val.values()):
+        for name in sorted(set(val) - unviable_pkgs):
+            entry = val[name]
+            if isinstance(entry, (list, dict)) and not entry:
+                continue
+            errors.append(f"unviable 多写了没有 unviable 的包：{name}")
+    zero_records = manifest.get("zero_enumeration")
+    if zero_records is None:
+        zero_records = {}
+    if not isinstance(zero_records, dict):
+        errors.append("zero_enumeration 必须是按包分开的记录")
+        zero_records = {}
+    zero_names = set(zero_records)
+    for name in sorted(zero_pkgs - zero_names):
+        errors.append(f"零枚举身份没齐，缺这些包：{name}")
+    for name in sorted(zero_names - zero_pkgs):
+        errors.append(f"零枚举多写了没有零枚举的包：{name}")
+    for tag in sorted(zero_pkgs & zero_names):
+        rec = zero_records.get(tag)
+        if not isinstance(rec, dict):
+            errors.append(f"{tag}: 零枚举记录格式不对")
+            continue
+        pkg_paths = {p: [] for p in changed if tag == "all" or p.startswith(f"crates/{tag}/")}
+        errors += [f"{tag}: {e}" for e in zero_enumeration_errors(rec, pkg_paths, head)]
     return errors
 
 
@@ -464,12 +681,10 @@ def _has_shell_pipe(command):
     return False
 
 
-def _targeted_cmd(tree, cmd, cases):
-    if len(cases) != 1:
+def _targeted_cmd(tree, cmd, cases, isolated=False):
+    if not cases:
         return cmd
-    case = cases[0]
     parts = re.split(r"(\s*(?:&&|\|\||;)\s*)", cmd)
-    changed = False
     for i in range(0, len(parts), 2):
         seg = parts[i]
         if "tools/tests/" not in seg or not seg.strip().startswith("python3"):
@@ -478,20 +693,30 @@ def _targeted_cmd(tree, cmd, cases):
         path = pathlib.Path(tree) / script
         if not path.is_file():
             continue
+        mapping = {}
         cls = None
         for line in path.read_text(encoding="utf-8").splitlines():
             m = re.match(r"^class (\w+)\(", line)
             if m:
                 cls = m.group(1)
-            if re.match(rf"^    def test_{re.escape(case)}\(", line):
+                continue
+            m = re.match(r"^    def (test_\w+)\(", line)
+            if m and cls:
+                mapping.setdefault(m.group(1), cls)
+        names = []
+        for case in cases:
+            test_name = f"test_{case}"
+            if test_name not in mapping:
+                names = []
                 break
-        else:
+            names.append(f"{mapping[test_name]}.{test_name}")
+        if not names:
             continue
-        if cls:
-            parts[i] = f"{seg.rstrip()} {cls}.test_{case}"
-            changed = True
-            break
-    return "".join(parts) if changed else cmd
+        parts[i] = f"{seg.rstrip()} " + " ".join(names)
+        if isolated:
+            return parts[i]
+        return "".join(parts)
+    return cmd
 
 
 def _patch_files(patch_text):
@@ -602,6 +827,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
     if errors:
         return errors
     cmd = card.get("green_cmd") or "true"
+    if _has_shell_pipe(cmd):
+        errors.append("green_cmd 经过管道，退出码不可信")
     selected = []
     expected = {}
     for p in manifest["patches"]:
@@ -653,7 +880,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     outcomes["results"].append(rec)
                     return
                 rec["patch_applied"] = True
-                rc, out, timed = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
+                targeted = _targeted_cmd(tree, cmd, cases, isolated=True)
+                rec["command"] = targeted
+                rc, out, timed = _run_cmd(tree, targeted, env=run_env)
                 rec.update(exit=rc, command_exit=rc)
                 failed = _parse_failures(out)
                 rec["failed_messages"] = failed
@@ -677,10 +906,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 _git(repo, "worktree", "prune")
                 r2 = _git(repo, "worktree", "add", "--detach", tree, head_sha)
                 if r2.returncode == 0:
-                    rc2, _, timed2 = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
+                    rc2, _, timed2 = _run_cmd(tree, _targeted_cmd(tree, cmd, cases, isolated=True), env=run_env)
                     rec["restored_green"] = rc2 == 0 and not timed2
-                    outcomes["baseline_after"] = {"status": "ok" if rc2 == 0 and not timed2 else "fail",
-                                                   "exit": rc2, "commit": head_sha, "command_exit": rc2}
                 else:
                     rec["restored_green"] = False
             for p in manifest["patches"]:
@@ -735,6 +962,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                                 "patch_applied": True, "compiled": True, "exit": rc, "command_exit": rc,
                                 "status": "ok" if ok else "not_run", "failed_test": "",
                                 "message": tail or "脚本没有输出", "output": tail})
+            rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
+            outcomes["baseline_after"] = {
+                "status": "ok" if rc_after == 0 and not timed_after else "fail",
+                "exit": rc_after, "commit": head_sha, "command_exit": rc_after}
             if is_key_card(card):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
@@ -749,30 +980,17 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     targets.append((pkg, has_tk))
                 if not targets:
                     targets = [(None, False)]
+                outcomes_by_pkg = {}
                 for pkg, has_tk in targets:
                     tag = pkg or "all"
                     out_dir = pathlib.Path(tmp) / f"mutants-{tag}"
                     rc, out, timed = _run_cmd(tree, _mutants_cmd(diff_path, out_dir, testkit=has_tk, package=pkg),
                                               timeout=_mutants_timeout(), env=run_env)
-                    data = ""
-                    try:
-                        data = (out_dir / "mutants.out" / "outcomes.json").read_text(encoding="utf-8")
-                    except OSError:
-                        pass
-                    combined = out + data
-                    low = combined.lower()
-                    if timed or rc != 0 or not combined.strip() or "survived" in low:
-                        errors.append(f"{tag}: 关键卡差异变异未全抓住或没有实际枚举")
-                    elif "unviable" in low and not re.search(r'"caught"\s*:\s*[1-9]', low) and "caughtmutant" not in low:
-                        errors.append(f"{tag}: 关键卡变异全都没编成（unviable），按真原因红")
-                    elif not any(k in combined for k in ("caught", "Caught")) or "No mutants" in combined:
-                        rec = manifest.get("zero_enumeration")
-                        if not rec:
-                            errors.append(f"{tag}: 零适用没有同头完整枚举和排除明细")
-                        else:
-                            pkg_paths = {p: [] for p in changed
-                                         if pkg is None or p.startswith(f"crates/{pkg}/")}
-                            errors += zero_enumeration_errors(rec, pkg_paths, head_sha)
+                    data, err = _mutants_run_data(out_dir, rc, timed, out)
+                    if err:
+                        errors.append(f"{tag}: {err}")
+                    outcomes_by_pkg[tag] = (data, out_dir) if data is not None else None
+                errors += key_mutants_errors(manifest, outcomes_by_pkg, changed, head_sha)
         finally:
             _git(repo, "worktree", "remove", "--force", tree)
             _git(repo, "worktree", "prune")
@@ -819,7 +1037,7 @@ def main(argv=None):
             if cid and cid not in expected:
                 selected.append(cid)
                 expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
-        errors += verify_checkout(manifest, meta["base"], a.head, manifest.get("check"))
+        errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
         errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
     else:
         errors = run_round(a.repo, a.card, a.base, a.head, a.check, a.outcomes)
