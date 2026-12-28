@@ -109,27 +109,24 @@ def history_state(root):
     base = parts[1] if len(parts) > 2 else "HEAD"
     rc, log, _ = git(root, "log", "--first-parent", "--format=%s", base)
     merged = set()
-    if rc == 0:
-        for line in log.splitlines():
+    def collect(log_text):
+        for line in log_text.splitlines():
             m = TITLE_RE.match(line)
             if m:
                 merged.add(m.group(1))
+    if rc == 0:
+        collect(log)
+    rc_mb, mb_sha, _ = git(root, "merge-base", "HEAD", "origin/main")
+    if rc_mb == 0 and mb_sha.strip():
+        rc2, log2, _ = git(root, "log", "--first-parent", "--format=%s", mb_sha.strip())
+        if rc2 == 0:
+            collect(log2)
+    else:
+        rc_rem, remotes, _ = git(root, "remote")
+        if rc_rem == 0 and "origin" in remotes.split():
+            return set(), "取不到 origin/main"
     bc = branch_card(root)
     if bc:
-        for ref in ("origin/main", "main"):
-            rc, mainlog, _ = git(root, "log", "--first-parent", "--format=%H%x09%s", ref)
-            if rc != 0:
-                continue
-            for line in mainlog.splitlines():
-                if "\t" not in line:
-                    continue
-                sha, subj = line.split("\t", 1)
-                m = TITLE_RE.match(subj)
-                if not m:
-                    continue
-                anc, _, _ = git(root, "merge-base", "--is-ancestor", sha, "HEAD")
-                if anc == 0:
-                    merged.add(m.group(1))
         merged.add(bc)
     return merged, None
 
@@ -1670,6 +1667,43 @@ def cmd_red_cmd(a, root):
     return 0
 
 
+def run_tests_now(root, names, system):
+    dyn = []
+    rust_names = []
+    for nm in names:
+        py = python_test_for(root, nm)
+        if py is not None:
+            pres, why = run_python_test(root, py[0], py[1], py[2], system)
+            if pres is not None and not why:
+                out = pres.get("output") or ""
+                if out:
+                    sys.stdout.write(out)
+                    sys.stdout.flush()
+                dyn.append(pres)
+        elif find_test_file(root, nm):
+            rust_names.append(nm)
+    if rust_names:
+        expr = "test(/^(?:" + "|".join(re.escape(n) for n in rust_names) + ")$/)"
+        try:
+            (root / "target/nextest/ci/junit.xml").unlink()
+        except OSError:
+            pass
+        env = dict(os.environ)
+        env.setdefault("OA_SEAM_LOG", str(root / "target/outer/seam-mine"))
+        try:
+            subprocess.run(["cargo", "nextest", "run", "--workspace", "--all-targets",
+                            "--no-tests=fail", "--profile", "ci", "-E", expr],
+                           cwd=root, env=env, timeout=1800)
+        except Exception as e:
+            return None, f"cargo nextest failed to start: {e}"
+        jd, _ = load_results(root / "target/nextest/ci/junit.xml", root)
+        if jd:
+            for t in jd.get("tests") or []:
+                if isinstance(t, dict):
+                    dyn.append(t)
+    return dyn, None
+
+
 def cmd_proof(a, root):
     cards = load_cards(root)
     card = cards.get(a.card)
@@ -1709,20 +1743,52 @@ def cmd_proof(a, root):
                 red_after.add(c)
                 fm = rec.get("failed_messages") if isinstance(rec.get("failed_messages"), dict) else {}
                 break_cases[c] = (rec.get("message") or fm.get(c) or str(rec.get("message") or ""), True)
-    by_all = False
     reg = load_registry(root)
     case_by_all = {}
+    entry_by_name = {}
+    merged = set()
     if card.get("kind") == "outer":
         merged, _err = history_state(root)
         entries = [e for e in reg.get("outer") or [] if isinstance(e, dict) and e.get("card") == a.card]
         for e in entries:
+            entry_by_name[e.get("name")] = e
             case_by_all[e.get("name")] = all(b in merged for b in (e.get("by") or []))
+    current_outer_tests = []
+    if first_dir is None and card.get("kind") == "outer":
+        names_run = [n for n, ok in case_by_all.items() if not ok]
+        if names_run:
+            current_outer_tests, run_err = run_tests_now(root, names_run, "linux")
+            if run_err:
+                print(run_err)
+                return 1
     cases_out = {}
     for c in card.get("cases") or []:
         if not isinstance(c, dict) or not c.get("name"):
             continue
         name = c.get("name")
         if first_dir is None:
+            e = entry_by_name.get(name)
+            if card.get("kind") == "outer" and e is not None and not case_by_all.get(name):
+                found = matched_result({"tests": current_outer_tests}, name, root)
+                if found is None:
+                    ent = {"status": "failed", "assertion": "", "red_after_break": False}
+                elif found.get("status") == "passed":
+                    ent = {"status": "passed", "assertion": "", "red_after_break": False}
+                elif found.get("status") == "failed":
+                    out = found.get("output") or ""
+                    stubs = re.findall(r"not built yet:\s*(P15-[A-Z]\d\d)", out)
+                    good_stub = next((s for s in stubs if s in (e.get("by") or []) and s not in merged), "")
+                    if good_stub:
+                        line = next((ln for ln in out.splitlines() if good_stub in ln), f"not built yet: {good_stub}")
+                        ent = {"status": "failed", "assertion": line[:2000], "red_after_break": False}
+                    else:
+                        ent = {"status": "failed", "assertion": "", "red_after_break": False}
+                else:
+                    ent = {"status": "skipped", "assertion": "", "red_after_break": False}
+                if c.get("run"):
+                    ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
+                cases_out[name] = ent
+                continue
             red_ok = name in break_cases
             msg = break_cases[name][0] if red_ok else ""
             green_first = (c.get("expect") == "pass") or bool(case_by_all.get(name))
@@ -1783,8 +1849,6 @@ def cmd_proof(a, root):
         out_path = root / out_path
     out_path.parent.mkdir(parents=True, exist_ok=True)
     data = {"commit": head, "cases": cases_out}
-    if by_all:
-        data["by_all_merged"] = True
     out_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0
 
@@ -1801,8 +1865,6 @@ def cmd_mine(a, root):
     rp = a.results or str(root / "target/outer" / f"results-{a.on}.json")
     data, rerr = load_results(rp, root)
     if data is None and not a.results:
-        dyn_tests = []
-        rust_names = []
         e_names = []
         for e in reg.get("outer", []):
             if not isinstance(e, dict) or not isinstance(e.get("name"), str):
@@ -1816,34 +1878,11 @@ def cmd_mine(a, root):
                 continue
             if lane == "ci" and a.on not in entry_systems(e, cards):
                 continue
-            nm = e["name"]
-            py = python_test_for(root, nm)
-            if py is not None:
-                pres, why = run_python_test(root, py[0], py[1], py[2], a.on)
-                if pres is not None and not why:
-                    dyn_tests.append(pres)
-            elif find_test_file(root, nm):
-                rust_names.append(nm)
-            e_names.append(nm)
-        if rust_names:
-            expr = "test(/^(?:" + "|".join(re.escape(n) for n in rust_names) + ")$/)"
-            try:
-                (root / "target/nextest/ci/junit.xml").unlink()
-            except OSError:
-                pass
-            env = dict(os.environ)
-            env.setdefault("OA_SEAM_LOG", str(root / "target/outer/seam-mine"))
-            try:
-                subprocess.run(["cargo", "nextest", "run", "--workspace", "--all-targets",
-                                "--no-tests=fail", "--profile", "ci", "-E", expr],
-                               cwd=root, capture_output=True, text=True, env=env, timeout=1800)
-            except Exception:
-                pass
-            jd, _ = load_results(root / "target/nextest/ci/junit.xml", root)
-            if jd:
-                for t in jd.get("tests") or []:
-                    if isinstance(t, dict):
-                        dyn_tests.append(t)
+            e_names.append(e["name"])
+        dyn_tests, run_err = run_tests_now(root, e_names, a.on)
+        if run_err:
+            print(run_err)
+            return 1
         if dyn_tests:
             data = {"tests": dyn_tests}
     if a.results and not data:
@@ -1966,10 +2005,6 @@ def cmd_mine(a, root):
         print(line)
     for line in infos:
         print(line)
-    if errors and data:
-        for t in data.get("tests") or []:
-            if isinstance(t, dict) and t.get("status") == "failed" and t.get("output"):
-                print(t.get("output"))
     return 1 if errors else 0
 
 
