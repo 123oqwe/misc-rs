@@ -80,7 +80,8 @@ fn run_case(mode: &str) -> Result<String, String> {
                 else { lines.push(format!("line{i}")); }
             }
             input.extend_from_slice(b"\x1b[200~");
-            input.extend_from_slice(lines.join("\n").as_bytes());
+            let sep = if cfg!(windows) { "\r" } else { "\n" };
+            input.extend_from_slice(lines.join(sep).as_bytes());
             input.extend_from_slice(b"\x1b[201~\r");
         }
         "wide" => {
