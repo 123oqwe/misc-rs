@@ -124,4 +124,3 @@ fn leaks_ignores_other_processes() {
     let _ = own.wait();
     let _ = other.wait();
 }
-
