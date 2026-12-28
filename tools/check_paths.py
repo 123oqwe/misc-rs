@@ -395,7 +395,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
         if os_file:
-            if any(_cfg_never(t) for _, t, _ in spans.values()):
+            crate_cfg = " ".join(t for _, t, _ in spans.values() if t.startswith("#![cfg"))
+            if (crate_cfg and _cfg_never(crate_cfg)) or any(_cfg_never(t) for _, t, _ in spans.values() if not t.startswith("#![cfg")):
                 return ["test condition added: #![cfg]"]
         elif (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
                             for _, t, _ in spans.values()) or
