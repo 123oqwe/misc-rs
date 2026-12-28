@@ -231,7 +231,7 @@ fn render(buf: &str, cur: usize) {
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
 }
-fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if k.kind != KeyEventKind::Release { return true; } if let KeyCode::Char(c) = k.code { if f.release(c, now, false).is_some() { return true; } } } } false }
+fn pending_has_press(pending: &std::collections::VecDeque<Event>, pressed: &KeyFilter, now: Instant) -> bool { let mut f = pressed.clone(); for e in pending.iter() { if let Event::Key(k) = e { if k.kind != KeyEventKind::Release { return true; } if let KeyCode::Char(c) = k.code { if f.release(c, now, 0).is_some() { return true; } } } } false }
 fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Duration, pressed: &KeyFilter) -> bool {
     let end = Instant::now() + within;
     loop {
