@@ -1233,6 +1233,7 @@ class P15D27TrialChecks(unittest.TestCase):
         failed = [r for r in results if not r["ok"]]
         if failed:
             r = failed[0]
+            toml = toml if "[dependencies]" in toml else toml + "\n[dependencies]\n"
             if "crossterm" not in toml or "reedline" in toml.split("[dependencies]", 1)[1]:
                 errors.append("must replace reedline with crossterm")
             if "name = \"crossterm\"" not in lock:
