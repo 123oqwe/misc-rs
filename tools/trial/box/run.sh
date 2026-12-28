@@ -449,14 +449,14 @@ SH
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
     "sort:sh -c 'printf \"b\\na\\n\" | sort > sort.out && printf \"a\\nb\\n\" > sort.exp && diff sort.out sort.exp'"
-    "pipuser:sh -c 'H=\"\$PWD/../piphome\"; sh pip_install_user.sh \"\$PWD\" \"\$H\" && find \"\$H\" -name oademo.py | grep -q oademo.py'"
+    "pipuser:sh -c 'H=\"\$HOME/.oa-piphone\"; sh pip_install_user.sh \"\$PWD\" \"\$H\" && find \"\$H\" -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
     label=${entry%%:*}; cmd=${entry#*:}
-    rm -rf "$TRIAL/piphone"
+    rm -rf "$H_REAL/.oa-piphone"
     (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
-    rm -rf "$TRIAL/piphone"
+    rm -rf "$H_REAL/.oa-piphone"
     (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
     echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$label" = pipuser ]; then
