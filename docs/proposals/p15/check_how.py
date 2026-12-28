@@ -665,15 +665,17 @@ if __name__ == '__main__':
     bad, seen = [], {}
     if not a:
         modules_p = ROOT / 'docs/proposals/p15/10-modules.md'
+        ids = [i for i, c in BY.items() if c.get('kind') != 'fix']
         if modules_p.is_file():
-            ids = [i for i, c in BY.items() if c.get('kind') != 'fix']
             bad += card_id_errors(ids, modules_p.read_text(encoding='utf-8'))
         else:
             bad.append('缺模块清单，核不了少了哪张')
         book = ROOT / 'docs/tasks/_p15-challenges.json'
-        bad += roll(BY.keys(), read(book)['challenges'].keys()) if book.is_file() else ['缺挑战登记，核不了少了哪张']
+        bad += roll(ids, read(book)['challenges'].keys()) if book.is_file() else ['缺挑战登记，核不了少了哪张']
         for c in CARDS:
             i = c['id']
+            if c.get('kind') == 'fix':
+                continue
             if i in seen: bad.append(f'{i} 写了两份')
             if not isinstance(c.get('how'), dict):
                 bad.append(f'{i} 缺施工单')

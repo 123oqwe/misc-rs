@@ -3802,6 +3802,15 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("tests 重名", out)
             self.assertIn("crates/a/tests/old.rs", out)
 
+    def test_fix_card_not_in_module_manifest_passes_plan_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+                         because={"P15-L01": "fix main regression in P15-L01"})
+            write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_check_how_compares_card_id_set_not_count(self):
         ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
         have = {i for i, c in ch["BY"].items() if c.get("kind") != "fix"}
