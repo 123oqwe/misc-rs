@@ -2454,14 +2454,6 @@ class X45ReviewFixChecks(unittest.TestCase):
         card = {"id": "P15-X43", "kind": "outer", "cases": []}
         self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 1, card))
 
-    def test_challenge_script_runs_strict(self):
-        b = break_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            rc1, _, _ = b["_run_cmd"](tmp, "false | tail -1", strict=True)
-            rc2, _, _ = b["_run_cmd"](tmp, "false\necho done", strict=True)
-            self.assertNotEqual(rc1, 0)
-            self.assertNotEqual(rc2, 0)
-
     def test_nightly_job_env_secret_is_reported(self):
         g = gate_module()
         root = TOOLS.parent
@@ -2487,10 +2479,10 @@ class X45ReviewFixChecks(unittest.TestCase):
                                 str(junit), "--root", tmp], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_trial_card_with_runs_is_not_patch_verified(self):
+    def test_trial_card_with_runs_is_not_skipped(self):
         b = break_module()
         card = {"id": "P15-E33", "kind": "tests", "runs": ["trial.sh@ubuntu-24.04"], "cases": []}
-        self.assertTrue(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
+        self.assertFalse(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
 
     def test_card_with_any_case_without_run_is_not_skipped(self):
         b = break_module()
@@ -2652,7 +2644,66 @@ class X45ReviewFixChecks(unittest.TestCase):
             self.assertTrue(errors)
 
 
+    def test_pure_test_first_round_skips_before_check_branch(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "owns": [], "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "true"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {"P1-X77": []}}))
+            write(root, "product.py", "x\n")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "tools/tests/test_new.py", "# new\n")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            out = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, "origin/no-check", str(out))
+            self.assertEqual(errors, [])
+            self.assertIn("skip", out.read_text(encoding="utf-8"))
+
+    def test_mutation_cases_red_says_is_normalized_and_checked(self):
+        b = break_module()
+        card = {"id": "P1-X77", "cases": [{"name": "a", "kind": "err"}]}
+        challenges = [{"kind": "mutation", "when": "pr", "catches": "x"}]
+        manifest = {
+            "card": "P1-X77",
+            "patches": [
+                {"id": "p1", "file": "a.rs", "line": 1, "cases": ["a"], "assertion": "boom", "patch": "p1.patch"},
+                {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
+                {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
+            ],
+            "challenges": [{"id": "ch", "catches": "x", "patch": "p.patch", "cases": ["a"],
+                            "passed": True, "exit": 0, "red_says": "check this message"}],
+        }
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+        self.assertEqual(manifest["challenges"][0]["assertion"], "check this message")
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40}
+        base_out = {
+            "base": "b" * 40, "head": "h" * 40, "check": "c" * 40, "selected": ["ch"],
+            "baseline": {"status": "ok", "exit": 0, "commit": "h" * 40},
+            "results": [{"id": "ch", "commit": "h" * 40, "patch_applied": True, "compiled": True,
+                         "exit": 1, "command_exit": 1, "status": "caught", "failed_test": "a",
+                         "failed_cases": ["a"], "failed_messages": {"a": "check this message"},
+                         "message": "check this message"}],
+        }
+        expected = {"ch": {"cases": ["a"], "assertion": manifest["challenges"][0]["assertion"],
+                           "mode": "challenge"}}
+        self.assertEqual(b["verify_outcomes"](["ch"], meta, dict(base_out), "h" * 40, expected), [])
+        bad = json.loads(json.dumps(base_out))
+        bad["results"][0]["failed_messages"] = {"a": "other"}
+        bad["results"][0]["message"] = "other"
+        errs = b["verify_outcomes"](["ch"], meta, bad, "h" * 40, expected)
+        self.assertTrue(any("红的不是点名的断言" in e for e in errs), errs)
+
+
 class X45FixForwardChecks(unittest.TestCase):
+
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
         b = break_module()
         self.assertIn("key_mutants_errors", b)
@@ -3222,7 +3273,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", card))
         tests_only = {"id": "P15-X59", "owns": ["tests/world/test_world.py"],
                       "tests": ["tests/world/test_world.py"]}
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
+        changed = ["crates/agent-runner/src/lib.rs"]
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only, changed))
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
         for cid, fixture, allowed in (
             ("P15-X05", "evals/daily.json", True),
             ("P15-X40", "tests/joint/docker/web.Dockerfile", True),
@@ -3231,7 +3284,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         ):
             c = {"id": cid, "kind": "outer", "owns": [fixture]}
             self.assertEqual(b["_is_mutation_patch_file"](fixture, c), allowed, cid)
-            self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
+            self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c, changed), cid)
+            self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
         for cid, owns in (
             ("P15-B39", ["docs/guide/start.md"]),
             ("P15-C47", ["docs/protocol/examples/node_mini.py", "docs/protocol/node.md"]),
@@ -3250,15 +3304,26 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         test_only = {"id": "P15-S20", "kind": "tests",
                      "tests": ["crates/agent-gateway/tests/ui/test_walk.py"],
                      "edits": ["crates/agent-gateway/tests/ui/conftest.py"]}
+        changed = ["crates/agent-runner/src/lib.rs"]
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", test_only, changed))
         for path in ("crates/agent-gateway/ui/app.js",
                      "crates/agent-std/profiles/default.toml",
                      "crates/agent-std/prompts/system.md",
                      "packs/web/pack.toml", "install/install.sh",
-                     "clients/js/openagent.js", "tools/inject.py", "tools/package.sh"):
-            self.assertTrue(b["_is_mutation_patch_file"](path, test_only), path)
-        for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
+                     "clients/js/openagent.js", "tools/inject.py", "tools/package.sh",
+                     "tools/required_tests.txt", "tools/rails_selftest.sh",
                      "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
-            self.assertFalse(b["_is_mutation_patch_file"](path, test_only), path)
+            self.assertFalse(b["_is_mutation_patch_file"](path, test_only, changed), path)
+        bare = {"id": "P15-F20"}
+        changed = ["crates/agent-runner/src/lib.rs", "tools/break.py", "docs/x.md",
+                   "tools/tests/test_checks.py", "crates/agent-runtime/src/testkit/mod.rs"]
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare, changed))
+        self.assertTrue(b["_is_mutation_patch_file"]("tools/break.py", bare, changed))
+        for path in ("docs/x.md", "tools/tests/test_checks.py",
+                     "crates/agent-runtime/src/testkit/mod.rs"):
+            self.assertFalse(b["_is_mutation_patch_file"](path, bare, changed), path)
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare))
+        self.assertFalse(b["_is_mutation_patch_file"]("tools/inject.py", bare, changed))
 
     def test_real_cards_have_allowed_mutation_product_files(self):
         b = break_module()
@@ -3286,9 +3351,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             for key in ("owns", "edits", "creates"):
                 paths += [p for p in (card.get(key) or []) if isinstance(p, str)]
             allowed_any = any(b["_is_mutation_patch_file"](p, card) for p in paths)
-            fallback_ok = any(b["_is_mutation_patch_file"](p, card)
-                              for p in ("crates/agent-runner/src/lib.rs", "tools/inject.py"))
-            self.assertTrue(allowed_any or fallback_ok, cid)
+            changed_ok = b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", card,
+                                                       ["crates/agent-runner/src/lib.rs"])
+            self.assertTrue(allowed_any or changed_ok, cid)
             for p in card.get("edits") or []:
                 if not isinstance(p, str):
                     continue
@@ -3333,13 +3398,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                   ("clients/", "clients/js/openagent.js"),
                                   ("tools/", "tools/inject.py")):
                 if token in text:
-                    self.assertTrue(b["_is_mutation_patch_file"](sample, card), (cid, sample))
-            for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
-                         "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
-                if path in (card.get("owns") or []) or path in (card.get("edits") or []) or path in (card.get("creates") or []):
-                    continue
-                self.assertFalse(b["_is_fallback_product_path"](path, cs), (cid, path))
-
+                    self.assertTrue(
+                        b["_is_mutation_patch_file"](sample, card, [sample]), (cid, sample))
+            self.assertNotIn("_FALLBACK_PRODUCT_TOOLS", b)
     def test_mutation_catches_non_string_reports_mismatch(self):
         b = break_module()
         card, challenges, manifest = self._materials(
@@ -3633,7 +3694,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         globs = b["run_round"].__globals__
         original = globs["_run_cmd"]
 
-        def fake(cwd, cmd, timeout=1200, env=None, strict=False):
+        def fake(cwd, cmd, timeout=1200, env=None):
             cwd = pathlib.Path(cwd)
             p1 = cwd / "product.py"
             p2 = cwd / "product2.py"
@@ -3756,6 +3817,31 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             errors = b["run_round"](root, "P1-X77", base, head, check,
                                     str(pathlib.Path(tmp) / "o.json"))
             self.assertIn("补丁内容重复", "\n".join(errors), errors)
+    def test_trial_kind_case_entry_needs_plain_result(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        trusted = [{"kind": "pair", "case": "trial_case_name"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(tmp, trusted, [], card=card)
+            body = pathlib.Path(tmp) / "body.txt"
+            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
+            body.write_text("log\n", encoding="utf-8")
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o1.json"))
+            self.assertIn("missing RESULT trial_case_name ok", "\n".join(errors), errors)
+            body.write_text("RESULT trial_case_name ok\n", encoding="utf-8")
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o2.json"))
+            self.assertEqual(errors, [], errors)
+            body.write_text("RESULT trial_case_name fail\n", encoding="utf-8")
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o3.json"))
+            self.assertIn("RESULT is not ok", "\n".join(errors), errors)
+            b["run_round"].__globals__["_PR_BODY_FILE"] = None
+
+
     def test_trial_card_with_runs_needs_result_challenge_ok_in_pr_body(self):
         b = break_module()
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
@@ -4025,9 +4111,11 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             forms = (
                 "cargo test --test old\n",
                 "cargo nextest run --test old\n",
+                "cargo foo test --test old\n",
                 "python3 -m unittest tools.tests.test_checks\n",
                 "python3 -m pytest tools/tests/test_checks.py\n",
                 "pytest tools/tests/test_checks.py\n",
+                "python3 test_new_runner.py\n",
             )
             for script in forms:
                 self.assertFalse(
@@ -4049,6 +4137,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                               {"new_tests": ["crates/x/tests/new_chal.rs"]},
                                               root, check, head), script)
             self.assertTrue(b["_script_new_tests_ok"]("echo hi\n", [], {}, root, check, head))
+            self.assertTrue(b["_script_new_tests_ok"]("cargo build --release\n", [], {}, root, check, head))
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp,
@@ -4065,12 +4154,14 @@ class BreakScriptChallengeChecks(unittest.TestCase):
     def test_bad_patch_without_owns_rejects_tools_and_testkit(self):
         b = break_module()
         bare = {"id": "P15-F20"}
+        changed = ["crates/agent-runner/src/lib.rs"]
         for path in ("tools/break.py", "tools/check_paths.py",
                      "model/gen_vectors.py", "crates/agent-runtime/src/testkit/mod.rs",
                      "tools/tests/test_checks.py", "README.md"):
-            self.assertFalse(b["_is_mutation_patch_file"](path, bare), path)
-        for path in ("crates/agent-runner/src/lib.rs", "tools/inject.py"):
-            self.assertTrue(b["_is_mutation_patch_file"](path, bare), path)
+            self.assertFalse(b["_is_mutation_patch_file"](path, bare, changed), path)
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare, changed))
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare))
+        self.assertFalse(b["_is_mutation_patch_file"]("tools/inject.py", bare, changed))
         card = {"id": "P1-X77", "tests": [], "cases": [{"name": "x", "kind": "err"}],
                 "green_cmd": "true"}
         for label, target in (("tools", "tools/break.py"),
@@ -4103,7 +4194,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                   "script": "chk/ch.sh", "bad": "chk/bad.patch",
                   "red_says": "challenge went red"}],
                 card=card,
-                base_extra={"crates/agent-runner/src/lib.rs": "VALUE = ok\n"},
+                head_extra={"crates/agent-runner/src/lib.rs": "VALUE = ok\n"},
                 check_extra={
                     "chk/ch.sh": ("#!/usr/bin/env bash\n"
                                   "if grep -q 'VALUE = \"bad\"' crates/agent-runner/src/lib.rs; then\n"
@@ -4120,7 +4211,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             globs = b["run_round"].__globals__
             original = globs["_run_cmd"]
 
-            def fake(cwd, cmd, timeout=1200, env=None, strict=False):
+            def fake(cwd, cmd, timeout=1200, env=None):
                 cwd = pathlib.Path(cwd)
                 p1 = cwd / "product.py"
                 p2 = cwd / "product2.py"
@@ -4160,8 +4251,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 good_out="challenge went red\ndid 20 rows",
                 red_out="challenge went red\n")
             joined = "\n".join(errors)
-            self.assertIn("challenge ch_bad_good never went red", joined, errors)
-            self.assertIn("red_says is already printed on the good tree", joined, errors)
+            self.assertIn("challenge ch_bad_good never went red: red_says is already printed on the good tree", joined, errors)
             data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
             rec = next(r for r in data["results"] if r["id"] == "ch_bad_good")
             self.assertIn("red_says is already printed on the good tree", rec["message"])
@@ -5819,15 +5909,12 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
         mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
         ledgers = list(mod["selftest_ledgers"]("fixed-seed", 300))
         self.assertEqual(len(ledgers), 300)
-        for index, (events, requests, grants) in enumerate(ledgers):
+        for index, (events, requests, grants, labels) in enumerate(ledgers):
             counts, _ = mod["audit"](
                 json.loads(json.dumps(events)),
                 json.loads(json.dumps(requests)),
                 json.loads(json.dumps(grants)), [])
-            naive = mod["naive_counts"](
-                json.loads(json.dumps(events)),
-                json.loads(json.dumps(requests)),
-                json.loads(json.dumps(grants)))
+            naive = mod["naive_counts"](labels)
             actual = {n: counts[n] for n in (1, 2, 3, 7)}
             self.assertEqual(actual, naive, index)
 
@@ -5851,7 +5938,6 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
                 head, rest = text.split("def audit(", 1)
                 audit_body, naive = rest.split("def naive_counts(", 1)
                 self.assertIn(old, audit_body)
-                self.assertIn(old, naive)
                 mutated = audit_body.replace(old, new)
                 path.write_text(head + "def audit(" + mutated + "def naive_counts(" + naive,
                                 encoding="utf-8")

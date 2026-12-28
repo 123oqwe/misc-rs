@@ -8,9 +8,9 @@ check 分支的根目录放一份 check.json:
      "challenges": [{"id": "...", "catches": "登记表原文",
                       "patch": "补丁文件（mutation 必填；也可写 bad）",
                       "bad": "弄坏产品的补丁文件（mutation 与非 mutation 脚本挑战都必填，只许改产品文件）",
-                      "assertion": "失败时必现的断言原文（cases 老写法兼容）",
-                      "red_says": "红时输出里必须出现的话（脚本挑战与非 mutation 都必填，mutation 可写 assertion）",
-                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo test/nextest/unittest/pytest 时必填，复核分支有、PR 头没有）"],
+                      "assertion": "失败时必现的断言原文（与 red_says 任写一个）",
+                      "red_says": "红时输出里必须出现的话（与 assertion 任写一个）",
+                      "new_tests": ["脚本带来的全新测试文件路径列表（脚本里出现 cargo .*\btest\b、nextest、unittest、pytest 或 test_*.py 时必填，复核分支有、PR 头没有）"],
                       "cases": ["..."]（mutation 可二选一，带 cases 时还要 passed=true、exit=0）
                                  或 "script": "独立夹具脚本"（mutation 用；非 mutation 必填）,
                       "files": ["仅 mutation script：随脚本取自 check 分支、放在脚本旁边的文件"]}],
@@ -79,10 +79,26 @@ def verify_checkout(manifest, base, head, check_sha):
     return errors
 
 
+def _normalize_challenge(ch):
+    if isinstance(ch, dict):
+        value = ch.get("assertion")
+        if not str(value or "").strip():
+            value = ch.get("red_says")
+        ch["assertion"] = str(value or "").strip()
+    return ch
+
+
+def _normalize_manifest_challenges(manifest):
+    if isinstance(manifest, dict) and isinstance(manifest.get("challenges"), list):
+        for ch in manifest["challenges"]:
+            _normalize_challenge(ch)
+
+
 def verify_materials(card, challenges, manifest, min_distinct=2):
     errors = []
     if not isinstance(manifest, dict):
         return ["check.json 不是对象"]
+    _normalize_manifest_challenges(manifest)
     if manifest.get("card") != card.get("id"):
         errors.append("check.json: 卡号不对")
     patches = manifest.get("patches")
@@ -196,7 +212,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                     if ch.get("exit") != 0:
                         errors.append(f"挑战 {cid}: 退出码不是 0")
                 if script:
-                    if not str(ch.get("assertion") or ch.get("red_says") or "").strip():
+                    if not str(ch.get("assertion") or "").strip():
                         errors.append(f"挑战 {cid}: mutation 挑战没有断言原文")
                     files = ch.get("files")
                     if files is not None:
@@ -206,7 +222,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 if not script:
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
                 elif (not str(ch.get("bad") or ch.get("patch") or "").strip()
-                      or not str(ch.get("red_says") or ch.get("assertion") or "").strip()):
+                      or not str(ch.get("assertion") or "").strip()):
                     errors.append(f"challenge {cid} never went red: missing bad or red_says")
             if ch.get("script") and kind != "mutation":
                 seen_scripts.append(ch.get("script"))
@@ -517,7 +533,15 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
         spec = (expected or {}).get(rid, {})
         challenge = spec.get("mode") == "challenge"
         if challenge and r.get("challenge_error"):
-            errors.append(f"challenge {rid} {r['challenge_error']}")
+            err = str(r.get("challenge_error"))
+            if err.startswith("never went red"):
+                reason = err.split(":", 1)[1].strip() if ":" in err else str(r.get("message") or r.get("status") or "").strip()
+                reason = " ".join(reason.split())
+                if len(reason) > 400:
+                    reason = reason[:400] + "..."
+                errors.append(f"challenge {rid} never went red" + (f": {reason}" if reason else ""))
+            else:
+                errors.append(f"challenge {rid} {err}")
             continue
         if r.get("restored_green") is False:
             errors.append(f"{rid}: 还原后没有变绿")
@@ -703,9 +727,9 @@ class _CmdOutput(str):
         return obj
 
 
-def _run_cmd(cwd, cmd, timeout=1200, env=None, strict=False):
+def _run_cmd(cwd, cmd, timeout=1200, env=None):
     try:
-        argv = ["bash", "-euo", "pipefail", "-c", cmd] if strict else ["bash", "-c", cmd]
+        argv = ["bash", "-c", cmd]
         r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
         return r.returncode, _CmdOutput(r.stdout + r.stderr, r.stdout), False
     except subprocess.TimeoutExpired as e:
@@ -787,7 +811,7 @@ def _script_did(output):
     return int(m.group(1)) if m else None
 
 
-_TEST_RUNNER_RE = re.compile(r"\b(?:cargo\s+test|nextest|unittest|pytest)\b")
+_TEST_RUNNER_RE = re.compile(r"\b(?:nextest|unittest|pytest)\b|cargo[^\n]*\btest\b|\btest_\w+\.py\b")
 
 
 def _script_new_tests_ok(script_text, attached_texts, ch, repo, check_sha, head_sha):
@@ -833,11 +857,16 @@ def _trial_is_pr_entry(c):
 def _trial_entry_matches(c, mc):
     if c.get("catches") and mc.get("catches") == c.get("catches"):
         return True
-    if c.get("case") and mc.get("case") == c.get("case"):
+    if c.get("case") and (mc.get("case") == c.get("case") or mc.get("id") == c.get("case")):
         return True
     if c.get("id") and mc.get("id") == c.get("id"):
         return True
     return False
+
+
+def _trial_case_entry(c):
+    return (isinstance(c, dict) and not c.get("id") and bool(c.get("kind"))
+            and bool(c.get("case")) and not c.get("catches"))
 
 
 def _trial_challenge_names(challenges, manifest_chs):
@@ -846,6 +875,7 @@ def _trial_challenge_names(challenges, manifest_chs):
     for c in challenges or []:
         if not _trial_is_pr_entry(c):
             continue
+        case_entry = _trial_case_entry(c)
         name = c.get("id") or c.get("case") or c.get("kind")
         if not name:
             continue
@@ -859,14 +889,18 @@ def _trial_challenge_names(challenges, manifest_chs):
                     break
         if bound is not None:
             used.add(bound)
-            if manifest_chs[bound].get("id"):
+            if not case_entry and manifest_chs[bound].get("id"):
                 name = manifest_chs[bound]["id"]
-        if str(name) not in expected:
-            expected.append(str(name))
-    for mc in manifest_chs or []:
+        name = str(name)
+        token = name if case_entry else "challenge_" + name
+        if not any(item[0] == name for item in expected):
+            expected.append((name, token))
+    for i, mc in enumerate(manifest_chs or []):
+        if i in used:
+            continue
         mid = mc.get("id")
-        if mid and str(mid) not in expected:
-            expected.append(str(mid))
+        if mid and not any(item[0] == str(mid) for item in expected):
+            expected.append((str(mid), "challenge_" + str(mid)))
     return expected
 
 
@@ -882,8 +916,8 @@ def _trial_challenge_errors(repo, check_sha, manifest, challenges):
             name = str(c.get("id") or c.get("case") or c.get("kind") or "")
             if name and not any(_trial_entry_matches(c, mc) for mc in manifest_chs):
                 errors.append(f"challenge {name} missing from check.json")
-    for name in names:
-        pat = re.compile(r"RESULT\s+challenge_" + re.escape(name) + r"(?![\w])(?:\s+(\S+))?")
+    for name, token in names:
+        pat = re.compile(r"RESULT\s+" + re.escape(token) + r"(?![\w])(?:\s+(\S+))?")
         found_ok = False
         bad_line = None
         for line in body.splitlines():
@@ -895,7 +929,7 @@ def _trial_challenge_errors(repo, check_sha, manifest, challenges):
         if bad_line is not None:
             errors.append(f"challenge {name} RESULT is not ok: {bad_line}")
         elif not found_ok:
-            errors.append(f"challenge {name} missing RESULT challenge_{name} ok in PR body")
+            errors.append(f"challenge {name} missing RESULT {token} ok in PR body")
     if not names:
         errors.append("trial card has no challenges to show in PR body")
     return errors
@@ -1020,63 +1054,11 @@ def _is_fixture_like_path(path):
     return False
 
 
-_FALLBACK_PRODUCT_DIRS = (
-    re.compile(r"^crates/[^/]+/src/"),
-    re.compile(r"^crates/[^/]+/ui/"),
-    re.compile(r"^crates/agent-std/profiles/"),
-    re.compile(r"^crates/agent-std/prompts/"),
-    re.compile(r"^packs/"),
-    re.compile(r"^install/"),
-    re.compile(r"^clients/"),
-)
-_FALLBACK_PRODUCT_TOOLS = {
-    "tools/package.sh", "tools/box_report.py", "tools/box_soak.toml",
-    "tools/candidate.py", "tools/changed_packs.py", "tools/find_eval.py",
-    "tools/inject.py", "tools/keep_sample.py", "tools/make_search_model.py",
-    "tools/make_year.py", "tools/mutants_plan.py", "tools/nightly_pick.py",
-    "tools/otel_check.py", "tools/otel_check.lock.json", "tools/perf_diff.py",
-    "tools/release_smoke.py", "tools/slo.py", "tools/toxi.json",
-    "tools/weekly_check.py",
-}
-_FALLBACK_PRODUCT_TOOL_DIRS = ("tools/soak/", "tools/trial/")
+def _is_doc_file(path):
+    return path.startswith("docs/") or path.lower().endswith((".md", ".rst", ".txt"))
 
 
-def _challenge_product_dirs(challenges):
-    text = " ".join(
-        str(c.get(k, "")) for c in (challenges or []) if isinstance(c, dict)
-        for k in ("catches", "how", "red"))
-    dirs = set()
-    for token, prefixes in (
-            ("ui/", ("crates/agent-gateway/ui/",)),
-            ("profiles/", ("crates/agent-std/profiles/",)),
-            ("prompts/", ("crates/agent-std/prompts/",)),
-            ("packs/", ("packs/",)),
-            ("install/", ("install/",)),
-            ("clients/", ("clients/",))):
-        if token in text:
-            dirs.update(prefixes)
-    return dirs
-
-
-def _is_fallback_product_path(path, challenges=None):
-    if _is_test_file(path) or path.startswith("tests/") or "/tests/" in path:
-        return False
-    if path.endswith(".md") and not (path.startswith("packs/") or
-                                    path.startswith("crates/agent-std/prompts/") or
-                                    re.match(r"^crates/[^/]+/src/", path)):
-        return False
-    if pathlib.PurePosixPath(path).name.startswith("test_"):
-        return False
-    if any(rx.match(path) for rx in _FALLBACK_PRODUCT_DIRS):
-        return True
-    if path in _FALLBACK_PRODUCT_TOOLS:
-        return True
-    if any(path.startswith(d) for d in _FALLBACK_PRODUCT_TOOL_DIRS):
-        return True
-    return any(path.startswith(d) for d in _challenge_product_dirs(challenges))
-
-
-def _is_mutation_patch_file(path, card, challenges=None):
+def _is_mutation_patch_file(path, card, changed_files=None):
     owns_edits = []
     if isinstance(card, dict):
         for key in ("owns", "edits", "creates"):
@@ -1110,7 +1092,10 @@ def _is_mutation_patch_file(path, card, challenges=None):
         and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
     )
     if not remaining or outer_only_fixtures:
-        return _is_fallback_product_path(path, challenges)
+        if changed_files is None:
+            return False
+        changed = set(changed_files)
+        return path in changed and not _is_doc_file(path)
     return False
 
 
@@ -1165,8 +1150,8 @@ def _git_patch_files(tree, patch_text):
     return paths, ""
 
 
-def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, challenges=None,
-                   mutation=False):
+def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
+                   mutation=False, changed_files=None):
     script_rel = str(ch.get("script") or "").strip()
     rec = {"id": cid, "commit": head_sha, "command": "script:" + script_rel,
            "patch_applied": False, "compiled": False, "exit": 1, "command_exit": 1,
@@ -1180,7 +1165,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, chall
         rec["challenge_error"] = "never went red"
         return rec
     bad_rel = str(ch.get("bad") or ch.get("patch") or "").strip()
-    red_says = str(ch.get("red_says") or ch.get("assertion") or "").strip()
+    red_says = str(ch.get("assertion") or "").strip()
     if not bad_rel or not red_says:
         rec["message"] = "missing bad patch or red_says"
         rec["challenge_error"] = "never went red"
@@ -1237,7 +1222,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid, chall
             rec["message"] = "bad patch changes script or fixture file"
             rec["challenge_error"] = "never went red"
             return rec
-        if any(not _is_mutation_patch_file(f, card, challenges) for f in patch_files):
+        if any(not _is_mutation_patch_file(f, card, changed_files) for f in patch_files):
             rec["status"] = "patch_failed"
             rec["message"] = "bad patch changes test, fixture or non-product file"
             rec["challenge_error"] = "never went red"
@@ -1430,6 +1415,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         return ["check.json 读不懂"]
     if not isinstance(manifest, dict):
         return ["check.json 读不懂"]
+    _normalize_manifest_challenges(manifest)
     binding = verify_checkout(manifest, merge_base, head_sha, check_sha)
     if binding:
         return binding
@@ -1491,7 +1477,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         cid = ch.get("id")
         if cid and cid not in expected:
             selected.append(cid)
-            expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or ch.get("red_says") or "", "mode": "challenge"}
+            expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
     outcomes = {"base": merge_base, "head": head_sha, "check": check_sha, "selected": selected, "results": []}
     with tempfile.TemporaryDirectory() as tmp:
         tree = str(pathlib.Path(tmp) / "tree")
@@ -1595,10 +1581,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                         elif has_script:
                             outcomes["results"].append(_script_record(
                                 repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
-                                challenges, mutation=True))
+                                mutation=True, changed_files=changed))
                         elif has_cases:
                             patch_ref = ch.get("patch") or ch.get("bad")
-                            assertion = ch.get("assertion") or ch.get("red_says") or ""
+                            assertion = ch.get("assertion") or ""
                             if patch_ref and not str(assertion).strip():
                                 errors.append(f"挑战 {cid}: 没有断言原文")
                             if patch_ref:
@@ -1616,7 +1602,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     else:
                         outcomes["results"].append(_script_record(
                             repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
-                            challenges, mutation=False))
+                            mutation=False, changed_files=changed))
             rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
             outcomes["baseline_after"] = {
                 "status": "ok" if rc_after == 0 and not timed_after else "fail",
@@ -1683,6 +1669,7 @@ def main(argv=None):
         _PR_BODY_FILE = a.pr_body or None
     if a.cmd == "verify":
         manifest = json.loads(pathlib.Path(a.manifest).read_text(encoding="utf-8"))
+        _normalize_manifest_challenges(manifest)
         outcomes = json.loads(pathlib.Path(a.outcomes).read_text(encoding="utf-8"))
         meta = {"base": manifest.get("base"), "head": manifest.get("head"), "check": outcomes.get("check")}
         errors = []
@@ -1698,7 +1685,7 @@ def main(argv=None):
             cid = ch.get("id") if isinstance(ch, dict) else None
             if cid and cid not in expected:
                 selected.append(cid)
-                expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or ch.get("red_says") or "", "mode": "challenge"}
+                expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
         errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
         errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
     else:

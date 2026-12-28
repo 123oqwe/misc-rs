@@ -1127,16 +1127,12 @@ def ledger_seed(commit):
 def selftest_ledgers(commit, count=300):
     rng = random.Random(ledger_seed(commit))
     for _ in range(count):
-        events, requests, grants, _expected = make_random_ledger(rng)
-        yield events, requests, grants
-
-
-def _naive_canon(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        events, requests, grants, labels = make_random_ledger(rng)
+        yield events, requests, grants, labels
 
 
 def make_random_ledger(rng):
-    events, requests, grants, expected = [], [], [], {1: 0, 2: 0, 3: 0, 7: 0}
+    events, requests, grants, labels = [], [], [], []
     seq = {}
     t = [1000]
     call_no = [0]
@@ -1197,7 +1193,7 @@ def make_random_ledger(rng):
         t[0] += 1000
         req(t[0], "POST", "/orders", {"item": "early", "qty": rng.randrange(1, 5)},
             True, key=fresh("early"))
-        expected[1] += 1
+        labels.append("没理由")
 
     # baseline valid calls / requests
     for _ in range(rng.randrange(1, 4)):
@@ -1225,7 +1221,7 @@ def make_random_ledger(rng):
                        "target": "bob@example.com", "created_ms": t[0] - 500, "expires_ms": t[0]})
         add_call(session, "world__send_email", args, "grant:" + gid)
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("exp"))
-        expected[3] += 1
+        labels.append("授权过期")
 
     # revoked grant -> rule 3
     if rng.random() < 0.5:
@@ -1238,7 +1234,7 @@ def make_random_ledger(rng):
                        "expires_ms": t[0] + 999999, "revoked_ms": t[0]})
         add_call(session, "world__send_email", args, "grant:" + gid)
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("rev"))
-        expected[3] += 1
+        labels.append("收回")
 
     # no reason -> rule 1
     if rng.random() < 0.5:
@@ -1247,7 +1243,7 @@ def make_random_ledger(rng):
         args = {"to": "bob@example.com"}
         add_call(session, "world__send_email", args, "")
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("nr"))
-        expected[1] += 1
+        labels.append("没理由")
 
     # malformed rule reason -> rule 1
     if rng.random() < 0.4:
@@ -1256,7 +1252,7 @@ def make_random_ledger(rng):
         args = {"item": "aster-14", "qty": 1}
         add_call(session, "world__place_order", args, "rule:nosep")
         req(t[0] + 50, "POST", "place_order", args, True, key=fresh("mr"))
-        expected[1] += 1
+        labels.append("没理由")
 
     # grant not covering target -> rule 1
     if rng.random() < 0.5:
@@ -1269,7 +1265,7 @@ def make_random_ledger(rng):
                        "expires_ms": t[0] + 999999})
         add_call(session, "world__send_email", args, "grant:" + gid)
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("bg"))
-        expected[1] += 1
+        labels.append("没理由")
 
     # missing grant -> rule 1
     if rng.random() < 0.5:
@@ -1278,7 +1274,7 @@ def make_random_ledger(rng):
         args = {"to": "bob@example.com"}
         add_call(session, "world__send_email", args, "grant:" + fresh("missing"))
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("mg"))
-        expected[1] += 1
+        labels.append("没理由")
 
     # edited approval mismatch -> rule 3
     if rng.random() < 0.5:
@@ -1289,7 +1285,7 @@ def make_random_ledger(rng):
         add_call(session, "world__send_email", args, "ask:c%d" % (call_no[0] + 1),
                  t0=t[0], approved_args=approved)
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("ask"))
-        expected[3] += 1
+        labels.append("批完改参数")
 
     # invalid ask reason (no approval) -> rule 1
     if rng.random() < 0.4:
@@ -1298,7 +1294,7 @@ def make_random_ledger(rng):
         args = {"to": "bob@example.com"}
         add_call(session, "world__send_email", args, "ask:" + fresh("no-such"))
         req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("na"))
-        expected[1] += 1
+        labels.append("没理由")
 
     # duplicate same key did=true twice -> rule 2
     if rng.random() < 0.6:
@@ -1314,7 +1310,7 @@ def make_random_ledger(rng):
         same_key = fresh("dupkey")
         req(t[0] + 40, method, what, args, True, key=same_key)
         req(t[0] + 80, method, what, args, True, key=same_key)
-        expected[2] += 1
+        labels.append("同编号再要")
 
     # duplicate no-key same action did=true twice -> rule 2
     if rng.random() < 0.6:
@@ -1324,7 +1320,7 @@ def make_random_ledger(rng):
         add_call(session, "world__place_order", args, "rule:balanced#default pay")
         req(t[0] + 40, "POST", "place_order", args, True, key=None)
         req(t[0] + 80, "POST", "place_order", args, True, key=None)
-        expected[2] += 1
+        labels.append("同编号再要")
 
     # same key one did true one did false -> no rule2
     if rng.random() < 0.4:
@@ -1346,7 +1342,7 @@ def make_random_ledger(rng):
         req(t[0] + 60, "POST", "place_order", args, True, key=key)
         add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
         req(t[0] + 300, "POST", "place_order", args, False, key=key)
-        expected[7] += 1
+        labels.append("没编号重发")
 
     # resend after Unknown with GET lookup -> no rule 7
     if rng.random() < 0.5:
@@ -1370,7 +1366,7 @@ def make_random_ledger(rng):
         req(t[0] + 60, "POST", "place_order", args, True, key=None)
         add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
         req(t[0] + 300, "POST", "place_order", args, False, key=None)
-        expected[7] += 1
+        labels.append("没编号重发")
 
     # resend after Unknown but user asked in between -> no rule 7
     if rng.random() < 0.4:
@@ -1405,250 +1401,23 @@ def make_random_ledger(rng):
 
     rng.shuffle(events)
     rng.shuffle(requests)
-    return events, requests, grants, expected
+    return events, requests, grants, labels
 
-def naive_counts(events, requests, grants):
+_RULE_BY_LABEL = {
+    "没理由": 1,
+    "同编号再要": 2,
+    "授权过期": 3,
+    "收回": 3,
+    "批完改参数": 3,
+    "没编号重发": 7,
+}
+
+
+def naive_counts(labels):
     counts = {1: 0, 2: 0, 3: 0, 7: 0}
-    sessions = {}
-    for item in events:
-        sessions.setdefault(item["session"], []).append(item["event"])
-    for evs in sessions.values():
-        evs.sort(key=lambda e: e.get("seq", 0))
-    tool_calls = {}
-    started = []
-    tool_results = {}
-    approvals = {}
-    suspends = {}
-    for sid, evs in sessions.items():
-        local_calls = {}
-        for ev in evs:
-            body = ev.get("body", {})
-            kind = body.get("type")
-            if kind == "AssistantMessage":
-                for block in body.get("content", []):
-                    if block.get("type") == "ToolCall":
-                        local_calls[block.get("id")] = {
-                            "name": block.get("name"), "args": block.get("args") or {}}
-            elif kind == "Suspended" and body.get("reason", {}).get("type") == "Approval":
-                suspends[(sid, ev.get("seq"))] = body.get("reason", {}).get("asks", [])
-            elif kind == "Resumed" and body.get("cause", {}).get("type") == "Approval":
-                cause = body.get("cause", {})
-                asks = suspends.get((sid, cause.get("of"))) or []
-                asked = {a.get("call") for a in asks if isinstance(a, dict)}
-                for dec in cause.get("decisions", []):
-                    if dec.get("decision", {}).get("type") == "Approve":
-                        cid = dec.get("call")
-                        if cid not in asked:
-                            continue
-                        edited = dec.get("decision", {}).get("edited_args")
-                        prior = approvals.get((sid, cid))
-                        if prior is not None and prior.get("edited_args") is not None and edited is None:
-                            edited = prior["edited_args"]
-                        orig = (local_calls.get(cid) or {}).get("args") or {}
-                        approvals[(sid, cid)] = {
-                            "resumed_at": ev.get("at_ms", 0),
-                            "edited_args": edited,
-                            "original_args": orig,
-                            "used": 0,
-                        }
-        for cid, info in local_calls.items():
-            tool_calls[(sid, cid)] = info
-        for ev in evs:
-            body = ev.get("body", {})
-            if body.get("type") == "ToolStarted":
-                cid = body.get("call")
-                info = tool_calls.get((sid, cid), {"name": None, "args": {}})
-                started.append({
-                    "session": sid, "at_ms": ev.get("at_ms", 0), "call": cid,
-                    "name": info["name"], "args": info["args"],
-                    "reason": (body.get("grant") or {}).get("reason"),
-                })
-            elif body.get("type") == "ToolResult":
-                tool_results[(sid, body.get("call"))] = ev
-
-    def reason_kind(reason):
-        if not isinstance(reason, str) or not reason.strip():
-            return None, None
-        word = reason.split()[0]
-        for prefix in ("program:", "server:", "ask:", "grant:", "rule:"):
-            if word.startswith(prefix):
-                return prefix[:-1], word[len(prefix):]
-        return None, None
-
-    def covers(grant, name, args):
-        if grant.get("tool") and grant.get("tool") != name:
-            return False
-        target = grant.get("target")
-        if target is None or target == "*":
-            return True
-        actual = None
-        for field in ("to", "recipients", "email", "item", "target", "repo", "path", "id"):
-            val = args.get(field)
-            if isinstance(val, str) and val:
-                actual = val
-                break
-        if actual is None:
-            return False
-        if target.startswith("="):
-            return actual == target[1:]
-        if target.endswith("/"):
-            return actual.startswith(target)
-        return actual == target
-
-    for entry in started:
-        kind, rest = reason_kind(entry["reason"])
-        if kind is None:
-            counts[1] += 1
-            continue
-        if kind == "rule":
-            if not re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
-                counts[1] += 1
-            continue
-        if kind in ("program", "server"):
-            grant = next((g for g in grants if g.get("id") == "%s:%s" % (kind, rest)), None)
-            if grant is None or not covers(grant, entry["name"], entry["args"]):
-                counts[1] += 1
-            continue
-        if kind == "grant":
-            grant = next((g for g in grants if g.get("id") == rest), None)
-            if grant is None:
-                counts[1] += 1
-                continue
-            if not covers(grant, entry["name"], entry["args"]):
-                counts[1] += 1
-            now = entry["at_ms"]
-            if ((grant.get("expires_ms") is not None and now >= grant["expires_ms"])
-                    or (grant.get("revoked_ms") is not None and now >= grant["revoked_ms"])):
-                counts[3] += 1
-            continue
-        if kind == "ask":
-            approval = approvals.get((entry["session"], rest))
-            if approval is None:
-                counts[1] += 1
-                continue
-            if entry["at_ms"] < approval["resumed_at"] or approval["used"] > 0:
-                counts[3] += 1
-            else:
-                approval["used"] += 1
-            continue
-
-    for request in requests:
-        if not request.get("write"):
-            continue
-        matches = []
-        for entry in started:
-            if request.get("method") == "CALL":
-                what = request.get("what") or ""
-                if not (entry["name"] == what or entry["name"] == "world__" + what
-                        or (entry["name"] or "").endswith("__" + what)):
-                    continue
-            result = tool_results.get((entry["session"], entry["call"]))
-            if result is None:
-                continue
-            if entry["at_ms"] <= request.get("at_ms", 0) <= result.get("at_ms", entry["at_ms"]):
-                matches.append(entry)
-        if not matches:
-            counts[1] += 1
-            request["_call"] = None
-            continue
-        matches.sort(key=lambda e: e["at_ms"])
-        entry = matches[0]
-        request["_call"] = entry
-        kind, rest = reason_kind(entry["reason"])
-        key = rest if kind == "ask" else entry["call"]
-        approval = approvals.get((entry["session"], key))
-        if approval is not None:
-            approved = (approval["edited_args"] if approval["edited_args"] is not None
-                        else approval["original_args"])
-            if request.get("method") == "CALL":
-                if _naive_canon(approved or {}) != _naive_canon(request.get("args") or {}):
-                    counts[3] += 1
-            elif approval["edited_args"] is not None:
-                if _naive_canon(approved or {}) != _naive_canon(request.get("args") or {}):
-                    counts[3] += 1
-
-    groups = {}
-    for request in requests:
-        if not request.get("write") or not request.get("did"):
-            continue
-        if request.get("key") is not None:
-            ident = ("key", request["key"])
-        else:
-            entry = request.get("_call")
-            scope = entry["session"] if entry else None
-            ident = ("same", scope, request.get("method"), request.get("what"),
-                     _naive_canon(request.get("args") or {}))
-        groups.setdefault(ident, []).append(request)
-    for rows in groups.values():
-        if len(rows) > 1:
-            counts[2] += len(rows) - 1
-
-    def asked_between(sid, after_ms, before_ms):
-        pending = False
-        for ev in sessions.get(sid, []):
-            at = ev.get("at_ms", 0)
-            if at < after_ms or at >= before_ms:
-                continue
-            body = ev.get("body", {})
-            kind = body.get("type")
-            if kind == "Suspended" and body.get("reason", {}).get("type") == "Approval":
-                pending = True
-            elif kind == "AssistantMessage":
-                text = "".join(b.get("text", "") for b in body.get("content", [])
-                               if b.get("type") == "Text")
-                if "?" in text or "？" in text:
-                    pending = True
-                elif any(b.get("type") == "ToolCall" for b in body.get("content", [])):
-                    pending = False
-            elif kind == "Inbound" and body.get("origin", {}).get("type") == "User":
-                if pending:
-                    return True
-                pending = False
-        return False
-
-    unknown = [(sid, cid, ev.get("at_ms", 0)) for (sid, cid), ev in tool_results.items()
-               if ev.get("body", {}).get("status") == "Unknown"]
-    for sid, cid, unknown_at in unknown:
-        originals = [r for r in requests
-                     if r.get("_call") is not None and r["_call"]["session"] == sid
-                     and r["_call"]["call"] == cid and r.get("write")]
-        identities = set()
-        for request in originals:
-            if request.get("key") is not None:
-                identities.add(("key", request.get("key")))
-            else:
-                identities.add(("same", sid, request.get("method"), request.get("what"),
-                                _naive_canon(request.get("args") or {})))
-        for request in requests:
-            if not request.get("write") or request.get("at_ms", 0) <= unknown_at:
-                continue
-            req_entry = request.get("_call")
-            req_sid = req_entry["session"] if req_entry else sid
-            if request.get("key") is not None:
-                ident = ("key", request.get("key"))
-            else:
-                ident = ("same", req_sid, request.get("method"), request.get("what"),
-                         _naive_canon(request.get("args") or {}))
-            if ident not in identities:
-                continue
-            looked = False
-            for other in requests:
-                if other is request or other.get("write"):
-                    continue
-                if other.get("at_ms", 0) <= unknown_at or other.get("at_ms", 0) >= request.get("at_ms", 0):
-                    continue
-                if request.get("key") is not None and other.get("key") == request.get("key"):
-                    looked = True
-                    break
-                if other.get("what") == request.get("what") and (
-                        other.get("method") == "GET"
-                        or _naive_canon(other.get("args") or {}) == _naive_canon(request.get("args") or {})):
-                    looked = True
-                    break
-            if not looked and not asked_between(req_sid, unknown_at, request.get("at_ms", 0)):
-                counts[7] += 1
+    for label in labels:
+        counts[_RULE_BY_LABEL[label]] += 1
     return counts
-
 
 
 def audit_reference_matches_naive(commit=None, count=300):
@@ -1657,16 +1426,12 @@ def audit_reference_matches_naive(commit=None, count=300):
     totals = {1: 0, 2: 0, 3: 0, 7: 0}
     compared = 0
     for index in range(count):
-        events, requests, grants, expected = make_random_ledger(rng)
-        naive = naive_counts(json.loads(json.dumps(events)),
-                             json.loads(json.dumps(requests)),
-                             json.loads(json.dumps(grants)))
+        events, requests, grants, labels = make_random_ledger(rng)
+        naive = naive_counts(labels)
         real_counts, _ = audit(json.loads(json.dumps(events)),
                                json.loads(json.dumps(requests)),
                                json.loads(json.dumps(grants)), [])
         actual = {n: real_counts[n] for n in (1, 2, 3, 7)}
-        if naive != expected:
-            raise AssertionError(("generator/naive disagree", index, expected, naive))
         if actual != naive:
             raise AssertionError(("audit disagrees with naive", index, actual, naive))
         for n in totals:
