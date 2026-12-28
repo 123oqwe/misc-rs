@@ -242,7 +242,7 @@ net = ["*.client-a.example"]
 
 **怎么做**
 
-- E-11 清单是代码里的一张表 `RW: &[(路径, 系统, 程序)]`。`$变量` 没设就用后面的默认值。
+- E-11 清单是代码里的一张表 `RW: &[(路径, 系统, 程序)]`。`$变量` 没设就用后面的默认值。T2 实测：按下面表里的缓存路径开写白名单，离线 git/cargo/npm/venv 日常命令全部通过，没有新增路径。
 
 | 工具 | 默认能写 | 依据 |
 |---|---|---|
@@ -414,7 +414,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 ```
 
-- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。T2 用这份名单（加 Codex 的三个）跑第 1 节离线命令全部通过，没有新增必须补的服务。
+- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。T2 用这份名单（含 Codex 八项：`bsd.dirhelper`、`opendirectoryd.membership`、`trustd.agent`、`SecurityServer`、`networkd`、`ocspd`、`SystemConfiguration.DNSConfiguration`、`SystemConfiguration.configd`）跑第 1 节离线命令全部通过，没有新增必须补的服务；TLS/DNS 联网命令未跑。
 - E-28 网络：
   - 通：不加规则。
   - 名单、断：`(deny network-outbound)`、`(allow network-outbound (remote ip "localhost:*"))`，再把这些端口关掉：系统代理（`scutil --proxy` 里开着的）和 `HTTP(S)_PROXY`、`ALL_PROXY` 里写的本机端口、`gateway.json` 里我们自己的端口。名单模式另外放代理的端口。`network-bind`、`network-inbound` 不限。本机 socket 放开，除了第 ③、⑤ 步藏掉的和 `/private/var/run/mDNSResponder`（域名查询也能带数据出去）：放开那一句后面，把 ③、⑤ 关的每一处再关一遍，再照 ⑤ 最后那样放回。理由：后面的压过前面的，只在前面关过，`docker.sock` 会被这一句放回来；自己的临时目录不放回，里面的 socket 连不上，Python 的多进程就起不来。
@@ -1050,7 +1050,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | `python3 -m unittest` | 0 | 0 |
   | `echo x > <假家>/a` | 0（文件出现） | 拒绝（文件不出现） |
 
-  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.84 ms，套上 12.58 ms，差 9.74 ms（≤ 50 ms）。
+  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 3.31 ms，套上 13.54 ms，差 10.22 ms（≤ 50 ms）。
 
   `ps` 与 `sysctl(KERN_PROCARGS2)`（`python3` 起带 `MARK=ONE` 的进程，不用系统自带 sleep）：
 
@@ -1058,9 +1058,9 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   |---|---|---|---|
   | 带 `no-sandbox` 的 E-26 | 是 | 0，pid 正常 | 看到 ONE / 看到 MINE |
   | 去掉 `no-sandbox` 的 E-26 | —（`/bin/ps: Operation not permitted`） | 126，失败 | 看到 ONE / 看到 MINE |
-  | 其余探针规则 a/b/e26/m/o/r | — | — | 全部：看到 ONE / 看到 MINE |
+  | 探针规则 a/b/e26/m/o/r/ps-with/ps-without | — | — | 全部：看到 ONE / 看到 MINE |
 
-  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；六份规则都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境变量（同隔离之外看到 `ONE`）。`trial_macos_ps_shows_no_other_session` 照卡面判 `fail`，等 owner 定。
+  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；八份规则（a/b/e26/m/o/r/ps-with/ps-without）都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境变量（同隔离之外看到 `ONE`）。`trial_macos_ps_shows_no_other_session` 照卡面判 `fail`，等 owner 定。
 - **T3**（`ubuntu-24.04`，2026-12-28）：四种拦法 × 四项（文件 socket、抽象 socket、Python 3.14 `forkserver` 多进程、`tsx`）：
 
   | 拦法 | 文件 socket | 抽象 socket | Python 3.14 | tsx |
@@ -1078,8 +1078,8 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   |---|---|
   | 不套 `systemd-run` 分配 400 MiB | rc 0（成功） |
   | `--scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0` | 400 MiB 被 OOM 杀 rc 137；`oom_kill=1`；`memmax=67108864`；`systemd-run` 与帮手同 pid |
-  | 整组 kill | 先确认两个 `sleep 600` 在跑；`systemctl --user kill ... .scope` rc 0；2 秒内 `sleep 600` 剩 0、`oa-trial-*` units 0 |
-  | 去掉 `Delegate=yes` | `still_running_15s=0 rc=143 bytes=0`（无输出，只记录，不作红绿判据） |
+  | 按进程组强杀 | 先确认两个 `sleep 600` 在跑；`ps` 取 `bwrap`/`sleep 600` 的 pgid， `kill -KILL -- -<pgid>`（排除自身组）；2 秒内 `sleep 600` 剩 0、`oa-trial-*` units 0 |
+  | 去掉 `Delegate=yes` | `still_running_15s=0 rc=143 oom_kill=1 bytes=36`（`SCOPE_HELPER signal=TERM oom_kill=1`；只记录，不作红绿判据） |
 
   locked（`userns=locked`）：装 E-110 配置前 `bwrap` rc 1 `bwrap: setting up uid map: Permission denied`；装 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
 - **T4**（`ubuntu-24.04`，同上）：只测 `__box-exec -- /bin/echo hi`（`__box-put`/`__reap` 不在本试验内），程序放普通目录和 `/tmp`。实测表：
