@@ -47,6 +47,23 @@ def old(f):
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
 
+_base_txt = {}
+def old_base(f):
+    if f not in _base_txt:
+        import subprocess
+        try:
+            mb = subprocess.run(['git', '-C', str(ROOT), 'merge-base', 'origin/main', 'HEAD'],
+                                capture_output=True, text=True, timeout=10)
+            if mb.returncode == 0 and mb.stdout.strip():
+                r = subprocess.run(['git', '-C', str(ROOT), 'show', f'{mb.stdout.strip()}:{f}'],
+                                   capture_output=True, text=True, timeout=10)
+                _base_txt[f] = r.stdout if r.returncode == 0 else None
+            else:
+                _base_txt[f] = None
+        except Exception:
+            _base_txt[f] = None
+    return _base_txt[f]
+
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
 _CROSS = (
     ('gateway_limits','X34','S35 S07 E03 R24','低软限启动 Gateway 并发连接，核服务端扩容和子命令原限额','把扩大的上限泄给子命令'),
@@ -303,7 +320,10 @@ def check(i, s):
         if t is not None and not x['at'].startswith('+'):
             w = word(x['at'])
             if not w: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'{f} 里搜不到 {w[-1]}')
+            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t):
+                bt = old_base(f) or ''
+                if not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', bt):
+                    e(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:

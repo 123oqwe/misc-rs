@@ -105,9 +105,15 @@ def _module_paths(lines):
             if j <= i: j = i + 1
             buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
         buf.append(c); i += 1
-    masked = "".join(buf).splitlines()
+    masked, head = "".join(buf).splitlines(), ""
     for line in masked:
         s = line
+        if head or re.match(r"^\s*(?:unsafe\s+)?impl\b[^{;]*$", s):  # `impl` 那句写了好几行，等到 `{`
+            head = (head + " " + s.strip()).strip()
+            if "{" not in s:
+                out.append("::".join(x[0] for x in active))
+                continue
+            s, head = head, ""
         m = re.match(r"^\s*(?:(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)|(?:unsafe\s+)?(impl\b[^{]*?))\s*\{", s)
         if m:
             out.append("::".join(x[0] for x in active))
@@ -187,27 +193,33 @@ def _cfg_eval(expr, osname):
         return None
 
 def _never_built(lines):  # 文件头的 #![cfg(…)]，哪个系统都不成立
-    crate = [m.group(1) for _, t, _ in _attr_spans(lines).values() if (m := re.match(r"#!\[cfg\((.*)\)\]$", t.strip(), re.S))]
+    crate = [m.group(1) for _, t, _ in _attr_spans(lines).values() if (m := re.match(r"#!\[cfg\((.*)\)\]", t.strip(), re.S))]
     return bool(crate) and all(any(_cfg_eval(e, o) is False for e in crate) for o in ("linux", "macos", "windows"))
 
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = text.splitlines()
-    if path.endswith(".sh"):
+    if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
         for n, l in enumerate(lines):
-            s = l.strip()
-            if not s or s.startswith("#") or re.match(r"set\s+[-+]", s):
-                continue
-            return {n} if re.match(r"exit\s+0\s*(?:;|#|$)", s) else set()
+            for s in ([] if l.strip().startswith("#") else l.split(";")):
+                s = s.strip()
+                if s and not re.match(r"set\s+[-+]", s):
+                    return {n} if re.match(r"exit\s+0\b", s) else set()
         return set()
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off = {n.lineno - 1 for n in tree.body if isinstance(n, ast.Expr) and ast.unparse(n.value) in ("sys.exit(0)", "sys.exit()")}
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and ast.unparse(n.func) == "pytest.skip":
+    off, plain = set(), (ast.Import, ast.ImportFrom, ast.Assign, ast.AnnAssign)
+    for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
+        said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
+        if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0)?\)|SystemExit(?:\(0?\))?", said) and (
+                any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for x in tree.body[i + 1:])
+                or all(isinstance(x, plain) or isinstance(x, ast.Expr) and isinstance(x.value, ast.Constant) for x in tree.body[:i])):
             off.add(n.lineno - 1)
-        elif isinstance(n, ast.ImportFrom) and n.module == "unittest" and any(a.name.startswith("skip") for a in n.names):
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.importorskip"):
+            off.add(n.lineno - 1)
+        elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
             off.add(n.lineno - 1)
     return off
 
@@ -479,7 +491,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     decl[(mods[n], m.group(1))].append(_lit_key(l))
             for name, segs in blocks.items():
                 for st, ls, _ in segs:
-                    fns[(mods[st], name)].append({_lit_key(l) for l in ls})
+                    fns[(mods[st], name)].append(collections.Counter(_lit_key(l) for l in ls))
             return decl, fns
         decl_old, fns_old = at(bl, mods_old, ob, ranges_old)
         decl_new, fns_new = at(al, mods_new, nb, ranges_new)
@@ -506,7 +518,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 continue
             k, here = _lit_key(line), (mods_old[next(a for a, z, _ in ranges_old if a <= start < z)], fn)
             if here in fns_new:
-                same = sum(k in s for s in fns_new[here]) >= sum(k in s for s in fns_old[here])
+                same = sum(s[k] for s in fns_new[here]) >= sum(s[k] for s in fns_old[here])
             else:  # 搬走了：照原来的规矩
                 same = k in {_lit_key(l) for l in segs[0][1]}
             if not same:
