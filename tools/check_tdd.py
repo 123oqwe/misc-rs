@@ -187,13 +187,20 @@ def main() -> int:
             bad.append("没有提交")
         kind = card.get("kind")
         gate_changed = {p for files in changes for p in files}
+        net_changed = set(gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines())
         owned_gates = [p for p in (card.get("owns") or [])
                        if isinstance(p, str) and p.startswith("docs/gates/")]
         named_gates = [p for k in ("owns", "edits", "creates") for p in (card.get(k) or [])
                        if isinstance(p, str) and p.startswith("docs/gates/")]
-        gate_conclusion = (any(p in gate_changed for p in owned_gates) if owned_gates
-                           else any(p in gate_changed for p in named_gates) if named_gates
-                           else any(p.startswith("docs/gates/") for p in gate_changed))
+        gate_conclusion = (any(p in net_changed and p in gate_changed and
+                               bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
+                               for p in owned_gates) if owned_gates
+                           else any(p in net_changed and p in gate_changed and
+                                    bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
+                                    for p in named_gates) if named_gates
+                           else any(p.startswith("docs/gates/") and p in net_changed and p in gate_changed
+                                    and bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
+                                    for p in gate_changed))
         if kind == "gate" and not gate_conclusion:
             bad.append("门卡没有改 docs/gates/ 下的结论文件")
         gate_only = (kind == "gate" and bool(gate_changed) and gate_conclusion

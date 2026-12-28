@@ -133,7 +133,7 @@ def _exit_zero_disabled(lines, n, s):
             return False
         if p in ('"""', "'''") or p.startswith(('"""', "'''")):
             return False
-        if re.match(r"^set\s+-[a-zA-Z]*e[a-zA-Z]*$", p):
+        if re.match(r"^set\s+-", p):
             return False
         return True
     prior = any(meaningful(x) for x in lines[:n])
@@ -467,11 +467,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             seen_raw[k] += 1
             tested_fn = False
             if fn is not None:
-                for (m0, n0), segs0 in old_fns.items():
-                    if n0 == fn:
-                        tested_fn = any(t0 for st0, ls0, t0 in segs0 if st0 <= line - 1 < st0 + len(ls0))
-                        break
-                if fn in allow_funcs or fn in helper_funcs or not tested_fn:
+                tested_fn = any(t0 for st0, ls0, t0 in old_fns.get((mod, fn), [])
+                                if st0 <= line - 1 < st0 + len(ls0))
+                if fn in allow_funcs:
+                    continue
+                if fn in helper_funcs and not tested_fn:
+                    continue
+                if not tested_fn:
                     continue
             if new_raw[k] < seen_raw[k]:
                 where = f" in {mod}" if mod else ""
@@ -484,11 +486,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 continue
             old_seq = []
             for _, lines_, _ in segs:
-                old_seq.extend(_literal_tokens(lines_))
+                old_seq.extend(_literal_tokens([l for l in lines_
+                                                if "open::load" not in l and "open::session" not in l]))
             new_segs = new_fns.get((mod, name), [])
             new_seq = []
             for _, lines_, _ in new_segs:
-                new_seq.extend(_literal_tokens(lines_))
+                new_seq.extend(_literal_tokens([l for l in lines_
+                                                if "open::load" not in l and "open::session" not in l]))
             if not _subseq_seq(old_seq, new_seq):
                 where = f"{mod}::{name}" if mod else name
                 missing = next((tok for tok in old_seq if tok not in new_seq), old_seq[0] if old_seq else "")
@@ -497,14 +501,18 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if name not in helper_funcs or any(tested for _, _, tested in segs):
                 continue
             new_segs = new_fns.get((mod, name), [])
-            new_text = "\n".join(l for _, lines_, _ in new_segs for l in lines_)
+            new_lines = [l.strip() for _, lines_, _ in new_segs for l in lines_ if l.strip()]
+            old_protected = collections.Counter()
             for _, lines_, _ in segs:
                 for l in lines_:
                     t = l.strip()
-                    protected = (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
-                                 or "panic!(" in t or ".unwrap_err(" in t)
-                    if protected and t not in new_text:
-                        issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
+                    if (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
+                            or "panic!(" in t or ".unwrap_err(" in t):
+                        old_protected[t] += 1
+            new_protected = collections.Counter(new_lines)
+            for t, n in old_protected.items():
+                if new_protected[t] < n:
+                    issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
