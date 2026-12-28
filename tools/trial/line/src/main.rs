@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::UnicodeWidthChar;
 
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
@@ -153,6 +153,14 @@ fn prev_grapheme(s: &str, cur: usize) -> usize {
 fn next_grapheme(s: &str, cur: usize) -> usize {
     s.grapheme_indices(true).find(|(i, _)| *i > cur).map(|(i, _)| i).unwrap_or(s.len())
 }
+fn display_width(s: &str) -> usize {
+    let mut w = 0usize;
+    for c in s.chars() {
+        if c == '\t' { w += 8 - (w % 8); }
+        else { w += UnicodeWidthChar::width(c).unwrap_or(0); }
+    }
+    w
+}
 fn render(buf: &str, cur: usize) {
     let mut o = std::io::stdout();
     write!(o, "\x1b[2J\x1b[H").ok();
@@ -163,7 +171,7 @@ fn render(buf: &str, cur: usize) {
     let before = &buf[..cur];
     let row = before.chars().filter(|c| *c == '\n').count();
     let line_start = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let col = 4 + UnicodeWidthStr::width(&before[line_start..]);
+    let col = display_width(&format!("::: {}", &before[line_start..]));
     write!(o, "\x1b[{};{}H", row + 1, col + 1).ok();
     o.flush().ok();
 }
@@ -176,7 +184,7 @@ fn press_follows(pending: &mut std::collections::VecDeque<Event>, within: Durati
         match event::read() { Ok(e) => pending.push_back(e), Err(_) => return false }
     }
 }
-fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>, echo: bool, bad_paste: bool, drop_on_wake: bool) -> String {
+fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>, echo: bool, bad_paste: bool, drop_on_wake: bool, filt: &mut KeyFilter) -> String {
     use crossterm::event::KeyModifiers;
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
     use crossterm::execute;
@@ -184,7 +192,6 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
     if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::EnableBracketedPaste); }
     let mut buf = initial;
     let mut cur = buf.len();
-    let mut filt = KeyFilter::default();
     let mut burst = 0usize;
     let mut pasting = false;
     let mut last = Instant::now() - Duration::from_secs(1);
@@ -216,7 +223,12 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
             }
             Event::Key(k) => {
                 let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-                if kind != 1 && k.modifiers.contains(KeyModifiers::CONTROL) { continue; }
+                if k.modifiers.contains(KeyModifiers::CONTROL) {
+                    if let KeyCode::Char(c) = k.code {
+                        if kind == 1 { let _ = filt.release(c); } else { let _ = filt.press(c); }
+                    }
+                    continue;
+                }
                 let mut gap_ms = 9999u64;
                 if cfg!(windows) && kind != 1 {
                     let now = Instant::now();
@@ -238,7 +250,7 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
                         }
                     }
                     KeyCode::Tab if kind != 1 => {
-                        if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\t'); cur += 1; dirty = true; burst = burst.max(3); }
+                        if cfg!(windows) && !bad_paste && (pasting || burst >= 2) { buf.insert(cur, '\t'); cur += 1; dirty = true; burst = burst.max(3); }
                     }
                     KeyCode::Enter if kind != 1 => {
                         let next_press = if cfg!(windows) && !(gap_ms < 50 && burst >= 3) {
@@ -277,14 +289,16 @@ fn child(mode: &str, out: &str, marker: &str) {
             s2.store(true, Ordering::Relaxed);
         });
         let drop_on_wake = mode == "wake_bad";
-        let first = child_read(String::new(), Some(sig), true, false, drop_on_wake);
+        let mut filt = KeyFilter::default();
+        let first = child_read(String::new(), Some(sig), true, false, drop_on_wake, &mut filt);
         println!("woken line={first}");
         let _ = std::fs::write(out, format!("{first}\n"));
-        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, true, false, false);
+        let second = child_read(if drop_on_wake { String::new() } else { first.clone() }, None, true, false, false, &mut filt);
         let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
         let echo = mode == "wide" || mode == "wide_bad" || mode == "mixed" || mode == "mixed_bad";
-        let text = child_read(String::new(), None, echo, mode == "paste_bad", false);
+        let mut filt = KeyFilter::default();
+        let text = child_read(String::new(), None, echo, mode == "paste_bad", false, &mut filt);
         let _ = std::fs::write(out, text);
     }
 }
@@ -327,11 +341,15 @@ fn run_case(mode: &str) -> Result<String, String> {
             }
         }
     });
-    for _ in 0..80 {
-        if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
-        std::thread::sleep(Duration::from_millis(50));
+    if cfg!(windows) {
+        for _ in 0..20 {
+            if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    } else {
+        std::thread::sleep(Duration::from_millis(100));
     }
-    std::thread::sleep(Duration::from_millis(200));
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();

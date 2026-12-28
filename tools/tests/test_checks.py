@@ -1357,8 +1357,14 @@ class P15D27TrialChecks(unittest.TestCase):
                 errors.append("ADR must pick crossterm")
             if r["system"] not in adr or r["case"] not in adr:
                 errors.append("ADR must record first failure")
-        elif not re.search(r"pick: (crossterm \d|reedline 0\.53\.0)", adr):
-            errors.append("ADR must pick a library")
+        else:
+            m = re.search(r"pick: (crossterm \d|reedline 0\.53\.0)", adr)
+            if not m:
+                errors.append("ADR must pick a library")
+            else:
+                lib = "crossterm" if m.group(1).startswith("crossterm") else "reedline"
+                if any(r.get("version") != lib for r in results):
+                    errors.append("pick does not match tested library")
         return errors
 
     def test_fallback_line_editor_is_tried_the_same_way(self):

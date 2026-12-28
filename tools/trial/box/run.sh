@@ -447,7 +447,7 @@ SH
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
     "sort:sh -c 'printf \"b\\na\\n\" | sort | tr \"\\n\" \" \"'"
-    "pipuser:sh pip_install_user.sh"
+    "pipuser:sh -c 'sh pip_install_user.sh && find pyuser -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
@@ -461,11 +461,12 @@ SH
     fi
   done
   (cd "$WORK" && /bin/false) >/dev/null 2>&1; local bad_d=$?
-  judge_daily "$bad_d" 0
-  local bad_judged=$?
+  (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/false) >/dev/null 2>&1; local bad_s=$?
+  judge_daily "$bad_d" 0; local bad_judged_d=$?
+  judge_daily 0 "$bad_s"; local bad_judged_s=$?
   if [ "$ok" -eq 1 ]; then result challenge_15_commands ok; else result challenge_15_commands fail; fi
-  if [ "$bad_judged" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
-  echo "CHALLENGE bad direct=$bad_d sandbox=0 judged=$bad_judged"
+  if [ "$bad_judged_d" -ne 0 ] && [ "$bad_judged_s" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
+  echo "CHALLENGE bad direct=$bad_d sandbox=$bad_s judged_d=$bad_judged_d judged_s=$bad_judged_s"
 }
 
 trial_macos_challenge_mutation() {

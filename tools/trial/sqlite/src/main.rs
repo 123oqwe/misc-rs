@@ -125,6 +125,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             });
             std::thread::sleep(Duration::from_millis(80));
             let mut all_ok = true;
+            let writes_before = writes.load(Ordering::Relaxed);
             for i in 0..20 {
                 let dst = tmp(&format!("wal-copy{i}.db"));
                 copies.push(dst.clone());
@@ -143,6 +144,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
             }
+            let writes_during = writes.load(Ordering::Relaxed).saturating_sub(writes_before);
+            all_ok = all_ok && writes_during > 0;
             stop.store(true, Ordering::Relaxed);
             let _ = writer.join();
             // bad sample: no pin transaction, same 20 backups; a row committed mid-backup must leak and fail judge_copy
@@ -172,7 +175,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             }
             let w = writes.load(Ordering::Relaxed);
             let bad_caught = mismatches >= 1;
-            println!("wal challenge copies=20 writes={w} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
+            println!("wal challenge copies=20 writes={w} writes_during={writes_during} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
             Ok(all_ok && bad_caught)
         })();
         let _ = std::fs::remove_file(&src);
