@@ -186,61 +186,63 @@ fn serve(kind: &str, log: &str) {
         let skip_log = (kind == "no-cancel-record" && line.contains("notifications/cancelled"))
             || (kind == "side-silent" && line.contains("-32601"));
         if !skip_log { writeln!(logf, "line {line}").ok(); }
-        let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
-        if line.contains("\"method\": \"server/discover\"") {
+        let v: serde_json::Value = match serde_json::from_str(&line) { Ok(v) => v, Err(_) => continue };
+        let method = v.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        let id = serde_json::to_string(v.get("id").unwrap_or(&serde_json::Value::Null)).unwrap_or("0".into());
+        let name = v.pointer("/params/name").and_then(|x| x.as_str()).unwrap_or("");
+        if method == "server/discover" {
             if kind == "silent-old" { continue; }
-            if kind == "modern-err" {
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32021,\"message\":\"modern error\"}}}}");
+            if let Some(code) = match kind { "modern-32020" => Some(-32020), "modern-32021" => Some(-32021), "modern-32022" => Some(-32022), _ => None } {
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": {code}, \"message\": \"modern error\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if first && kind == "late-new" { std::thread::sleep(Duration::from_secs(35)); first = false; }
             if kind == "late-old" {
                 std::thread::sleep(Duration::from_secs(35));
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": -32601, \"message\": \"method not found\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if first && (kind == "slow-old" || kind == "slow-new") { std::thread::sleep(Duration::from_secs(12)); first = false; }
             if kind == "slow-old" {
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": -32601, \"message\": \"method not found\"}}}}");
             } else {
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{{}},\"ttlMs\":0,\"cacheScope\":\"public\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"result\": {{\"resultType\": \"complete\", \"supportedVersions\": [\"2026-07-28\"], \"capabilities\": {{}}, \"ttlMs\": 0, \"cacheScope\": \"public\"}}}}");
             }
             let _ = out.flush();
             continue;
         }
-        if line.contains("\"method\": \"initialize\"") {
+        if method == "initialize" {
             if kind == "slow-new" || kind == "fast-new" {
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": -32601, \"message\": \"method not found\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if kind == "late-new" { continue; }
             let ver = "2025-11-25";
             writeln!(logf, "init {ver}").ok();
-            let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"protocolVersion\":\"{ver}\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}");
+            let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"result\": {{\"protocolVersion\": \"{ver}\", \"capabilities\": {{}}, \"serverInfo\": {{\"name\": \"fake\", \"version\": \"1\"}}}}}}");
             let _ = out.flush();
             if kind == "side" || kind == "side-silent" {
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\":100,\"method\": \"sampling/createMessage\"}}");
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\":101,\"method\": \"roots/list\"}}");
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"method\": \"notifications/unknown\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": 100, \"method\": \"sampling/createMessage\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": 101, \"method\": \"roots/list\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"method\": \"notifications/unknown\"}}");
                 let _ = writeln!(out, "garbage line");
                 let _ = out.flush();
             }
             continue;
         }
-        if line.contains("\"method\": \"tools/call\"") {
-            let name = line.split("\"name\":\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("");
+        if method == "tools/call" {
             if kind == "die" { std::process::exit(3); }
             if kind == "mcp-error" {
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32000,\"message\":\"nope\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": -32000, \"message\": \"nope\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if kind == "huge" && name == "big" {
                 let chunk = "x".repeat(20 * 1024 * 1024);
-                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"content\":[{{\"type\":\"text\",\"text\":\"{chunk}\"}}],\"isError\":false}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"result\": {{\"content\": [{{\"type\": \"text\", \"text\": \"{chunk}\"}}], \"isError\": false}}}}");
                 let _ = out.flush();
                 continue;
             }
@@ -248,7 +250,7 @@ fn serve(kind: &str, log: &str) {
                 writeln!(logf, "pending {id}").ok();
                 continue;
             }
-            let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"content\":[],\"isError\":false}}}}");
+            let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"result\": {{\"content\": [], \"isError\": false}}}}");
             let _ = out.flush();
             continue;
         }
@@ -530,6 +532,10 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                 }
             }
         }
+        if kind.starts_with("modern-") {
+            let l = read_log(&log);
+            if l.contains("initialize") { err.push_str("; initialize was sent"); } else { err.push_str("; no initialize"); }
+        }
         let _ = child.start_kill();
         let secs = t0.elapsed().as_secs_f64();
         println!("one[{tag}] protocol={:?} secs={secs:.1} procs=1 call_ok={call_ok} err={err}", v);
@@ -541,7 +547,9 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let (silent_v, _, silent_e, silent_c) = one_proc("silent-old", "old-silent30").await;
     let (late_v, _, late_e, late_c) = one_proc("late-old", "old-late35").await;
     let (latenew_v, _, latenew_e, latenew_c) = one_proc("late-new", "new-late35").await;
-    let (modern_v, _, modern_e, _) = one_proc("modern-err", "modern-err").await;
+    let (m20_v, _, m20_e, _) = one_proc("modern-32020", "modern-32020").await;
+    let (m21_v, _, m21_e, _) = one_proc("modern-32021", "modern-32021").await;
+    let (m22_v, _, m22_e, _) = one_proc("modern-32022", "modern-32022").await;
     println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 late-new=2026-07-28 calls=({old_c},{new_c},{fast_c},{silent_c},{late_c},{latenew_c}) errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e}|{latenew_e})");
     async fn attempt_auto(kind: &str, mode: ClientLifecycleMode) -> (Option<String>, f64, String) {
         let t0 = Instant::now();
@@ -553,7 +561,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let auto = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::V_2026_07_28], legacy_version: Some(ProtocolVersion::V_2025_11_25) };
     let (an, nsec, ne) = attempt_auto("slow-new", auto).await;
     println!("auto-bad protocol={:?} secs={nsec:.1} procs=1 expected_fail err={ne}", an);
-    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref(), latenew_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c && latenew_c && modern_v.is_none() && !modern_e.is_empty();
+    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref(), latenew_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c && latenew_c && m20_v.is_none() && m21_v.is_none() && m22_v.is_none() && m20_e.contains("no initialize") && m21_e.contains("no initialize") && m22_e.contains("no initialize");
     let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"), Some("2025-11-25"), Some("2026-07-28"));
     println!("handshake good={ok} bad_judged={bad_got} (bad sample: Auto slow new) expected_bad=false");
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
