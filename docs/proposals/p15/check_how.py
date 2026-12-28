@@ -66,93 +66,124 @@ def _found(t, atom):
 def _names_map():
     global _HOW_NAMES
     if _HOW_NAMES is None:
+        if not NAMES_PATH.exists():
+            _HOW_NAMES = {}
+            return _HOW_NAMES
         try:
             data = read(NAMES_PATH)
-            _HOW_NAMES = {k: list(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, list)}
-        except (OSError, ValueError):
-            _HOW_NAMES = {}
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f'{NAMES_PATH.name} 读不了：{exc}')
+        if not isinstance(data, dict):
+            raise SystemExit(f'{NAMES_PATH.name} 顶层不是对象')
+        out = {}
+        for f, v in data.items():
+            if v is None:
+                out[f] = None
+            elif isinstance(v, dict):
+                entry = {}
+                for nm, cards in v.items():
+                    if not isinstance(nm, str) or not isinstance(cards, list) or not all(isinstance(x, str) for x in cards):
+                        raise SystemExit(f'{NAMES_PATH.name} 格式不对：{f}')
+                    entry[nm] = set(cards)
+                out[f] = entry
+            else:
+                raise SystemExit(f'{NAMES_PATH.name} 格式不对：{f}')
+        _HOW_NAMES = out
     return _HOW_NAMES
 
 
-def _name_state(f, atom):
+def name_refs(cards=None):
+    for c in (CARDS if cards is None else cards):
+        cid = c.get('id')
+        how = c.get('how') or {}
+        for x in how.get('change') or []:
+            if not isinstance(x, dict):
+                continue
+            f, at = x.get('file'), x.get('at')
+            if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+') or '*' in f:
+                continue
+            atom = _atom(at)
+            if atom:
+                yield cid, 'change', f, atom, at
+        for x in how.get('use') or []:
+            if not isinstance(x, dict) or 'old' not in x:
+                continue
+            f, nm = x.get('old'), x.get('name')
+            if not isinstance(f, str) or not isinstance(nm, str) or '*' in f:
+                continue
+            atom = _atom(nm)
+            if atom:
+                yield cid, 'use', f, atom, nm
+
+
+def _explain_note(i, f, atom, why):
+    if why == 'gone':
+        return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -G '\\b{atom}\\b' -- {f}"
+    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时文件还没有；现在只作说明"
+
+
+def _ref_state(i, f, atom):
     t = old(f)
     if t is None:
-        return 'absent'
-    if _found(t, atom):
-        return 'found'
-    if atom in _names_map().get(f, []):
-        return 'gone'
-    return 'missing'
-
-
-def _explain(i, f, atom):
-    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -S {atom} -G '\\b{atom}\\b' -- {f}"
+        return 'absent', None
+    raw = _names_map()
+    found = _found(t, atom)
+    if f not in raw:
+        return ('unregistered' if found else 'missing'), None
+    info = raw[f]
+    if info is None:
+        return 'null', _explain_note(i, f, atom, 'null')
+    if found:
+        cards = info.get(atom)
+        if cards and i in cards:
+            return 'ok', None
+        return 'unregistered', None
+    cards = info.get(atom)
+    if cards and i in cards:
+        return 'gone', _explain_note(i, f, atom, 'gone')
+    return 'missing', None
 
 
 def missing_name_notes(i):
-    c = BY.get(i)
-    if not isinstance(c, dict):
-        return []
     out = []
-    how = c.get('how') or {}
-    for x in how.get('change') or []:
-        if not isinstance(x, dict):
+    for cid, _kind, f, atom, _raw in name_refs():
+        if cid != i:
             continue
-        f, at = x.get('file'), x.get('at')
-        if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+') or '*' in f:
-            continue
-        atom = _atom(at)
-        if atom and _name_state(f, atom) == 'gone':
-            line = _explain(i, f, atom)
-            if line not in out:
-                out.append(line)
-    for x in how.get('use') or []:
-        if not isinstance(x, dict) or 'old' not in x:
-            continue
-        f, nm = x.get('old'), x.get('name')
-        if not isinstance(f, str) or not isinstance(nm, str) or '*' in f:
-            continue
-        atom = _atom(nm)
-        if atom and _name_state(f, atom) == 'gone':
-            line = _explain(i, f, atom)
-            if line not in out:
-                out.append(line)
+        state, note = _ref_state(i, f, atom)
+        if state in ('gone', 'null') and note and note not in out:
+            out.append(note)
     return out
 
 
 def write_names():
     existing = {}
-    if NAMES_PATH.exists():
-        try:
-            data = read(NAMES_PATH)
-        except ValueError as exc:
-            raise SystemExit(f'{NAMES_PATH}: {exc}')
-        existing = {k: set(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, list)}
-    for c in CARDS:
-        how = c.get('how') or {}
-        entries = []
-        for x in how.get('change') or []:
-            if not isinstance(x, dict):
-                continue
-            f, at = x.get('file'), x.get('at')
-            if isinstance(f, str) and isinstance(at, str) and not at.startswith('+') and '*' not in f:
-                entries.append((f, _atom(at)))
-        for x in how.get('use') or []:
-            if isinstance(x, dict) and 'old' in x:
-                f, nm = x.get('old'), x.get('name')
-                if isinstance(f, str) and isinstance(nm, str) and '*' not in f:
-                    entries.append((f, _atom(nm)))
-        for f, atom in entries:
-            if not atom:
-                continue
-            t = old(f)
-            if t is not None and _found(t, atom):
-                existing.setdefault(f, set()).add(atom)
-    data = {k: sorted(v) for k, v in sorted(existing.items()) if v}
+    for f, v in _names_map().items():
+        if v is None:
+            existing[f] = None
+        else:
+            existing[f] = {nm: set(cards) for nm, cards in v.items()}
+    for cid, _kind, f, atom, _raw in name_refs():
+        t = old(f)
+        if t is None:
+            existing.setdefault(f, None)
+            continue
+        if f not in existing or existing[f] is None:
+            existing[f] = {}
+        if _found(t, atom):
+            existing[f].setdefault(atom, set()).add(cid)
+    data = {}
+    for f in sorted(existing):
+        v = existing[f]
+        if v is None:
+            data[f] = None
+        elif v:
+            data[f] = {nm: sorted(cards) for nm, cards in sorted(v.items())}
+        else:
+            data[f] = {}
     NAMES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     global _HOW_NAMES
-    _HOW_NAMES = {k: list(v) for k, v in data.items()}
-    print(f'{len(data)} 个文件、{sum(len(v) for v in data.values())} 个名字')
+    _HOW_NAMES = None
+    print(f'{len(data)} 个文件、{sum(len(v) for v in data.values() if isinstance(v, dict))} 个名字')
 
 
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
@@ -411,16 +442,12 @@ def check(i, s):
         if t is not None and not x['at'].startswith('+'):
             atom = _atom(x['at'])
             if not atom: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif t is not None and '*' not in f:
-                state = _name_state(f, atom)
-                if state == 'found':
-                    if atom not in _names_map().get(f, []):
-                        if f not in _names_map():
-                            print(_explain(i, f, atom))
-                        else:
-                            e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
-                elif state == 'gone':
-                    print(_explain(i, f, atom))
+            elif '*' not in f:
+                state, note = _ref_state(i, f, atom)
+                if state in ('gone', 'null'):
+                    print(note)
+                elif state == 'unregistered':
+                    e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
                 elif state == 'missing': e(f'{f} 里搜不到 {atom}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
@@ -431,18 +458,16 @@ def check(i, s):
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
             t = old(x['old']); atom = _atom(x['name'])
-            if t is None: e(f'use：main 上没有 {x["old"]}')
+            if t is None and x['old'] in _names_map() and _names_map()[x['old']] is None:
+                pass
+            elif t is None: e(f'use：main 上没有 {x["old"]}')
             elif not atom: e(f'use：{x["old"]} 里搜不到 {x["name"]}')
             elif '*' not in x['old']:
-                state = _name_state(x['old'], atom)
-                if state == 'found':
-                    if atom not in _names_map().get(x['old'], []):
-                        if x['old'] not in _names_map():
-                            print(_explain(i, x['old'], atom))
-                        else:
-                            e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
-                elif state == 'gone':
-                    print(_explain(i, x['old'], atom))
+                state, note = _ref_state(i, x['old'], atom)
+                if state in ('gone', 'null'):
+                    print(note)
+                elif state == 'unregistered':
+                    e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
                 elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
@@ -488,7 +513,18 @@ def card_id_errors(have, modules_text=None):
 
 
 def selftest():
+    global _HOW_NAMES
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
+    saved_names, saved_txt = _HOW_NAMES, dict(_txt)
+    real = _names_map()
+    _HOW_NAMES = {f: (None if v is None else {nm: set(cs) for nm, cs in v.items()}) for f, v in real.items()}
+    for rel_f, nm, ci in (('tools/selftest.sh', 'discover', 'P15-L03'),
+                          ('crates/agent-kernel/src/event.rs', 'Event', 'P15-L03')):
+        entry = _HOW_NAMES.get(rel_f)
+        if entry is None:
+            entry = {}
+        entry.setdefault(nm, set()).add(ci)
+        _HOW_NAMES[rel_f] = entry
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
     for k in g: assert check(k, g[k]) == [], check(k, g[k])
@@ -515,14 +551,12 @@ def selftest():
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
     assert roll({'A', 'C'}, {'A', 'B'}) == ['缺卡 B', '登记里没有的卡 C'], '换掉一张卡要点名'
-    global _HOW_NAMES
-    saved_names, saved_txt = _HOW_NAMES, dict(_txt)
     try:
         known_files = list(_names_map().keys())
-        _HOW_NAMES = {k: [] for k in known_files}
+        _HOW_NAMES = {k: {} for k in known_files}
         b = check(i, copy.deepcopy(g[i]))
         assert any('没登记，跑 check_how.py names --write' in x for x in b), b
-        _HOW_NAMES = {'crates/agent-runtime/src/driver.rs': ['finish']}
+        _HOW_NAMES = {'crates/agent-runtime/src/driver.rs': {'finish': {'P15-B01'}}}
         _txt['crates/agent-runtime/src/driver.rs'] = 'fn other() {}\n'
         import contextlib, io
         buf = io.StringIO()
@@ -530,7 +564,7 @@ def selftest():
             b = check('P15-B01', copy.deepcopy(g['P15-B01']))
         assert not any('搜不到 finish' in x for x in b), b
         assert '说明：P15-B01' in buf.getvalue() and 'finish' in buf.getvalue(), buf.getvalue()
-        _HOW_NAMES = {k: [] for k in known_files}
+        _HOW_NAMES = {k: {} for k in known_files}
         s = copy.deepcopy(g['P15-B01'])
         s['change'][0]['at'] = 'no_such_fn'
         assert any('搜不到 no_such_fn' in x for x in check('P15-B01', s))

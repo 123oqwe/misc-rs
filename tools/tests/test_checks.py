@@ -5344,6 +5344,28 @@ class HowNameCheckTests(unittest.TestCase):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_new_file_null_entry_notes_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            f = root / "tests/data/keys/pack.toml"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("place_table = 1\n", encoding="utf-8")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("说明：P15-E27", r.stdout + r.stderr)
+
+    def test_corrupt_registry_red_and_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            p = root / "docs/proposals/p15/how-names.json"
+            p.write_text("{bad json", encoding="utf-8")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            q = subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/check_how.py"),
+                                "names", "--write"], cwd=root, capture_output=True, text=True)
+            self.assertEqual(q.returncode, 1, q.stdout + q.stderr)
+            self.assertEqual(p.read_text(encoding="utf-8"), "{bad json")
+
 
 if __name__ == "__main__":
     unittest.main()
