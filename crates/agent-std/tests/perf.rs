@@ -311,16 +311,9 @@ async fn store_put_blob_vs_count() {
         lat.push(t.elapsed());
         assert_eq!(blob.len, data.len() as u64);
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let stored = loop {
-        let count = std::fs::read_dir(dir.join("s1.blobs"))
-            .expect("blob dir")
-            .count();
-        if count >= blobs as usize || Instant::now() >= deadline {
-            break count;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    let stored = std::fs::read_dir(dir.join("s1.blobs"))
+        .expect("blob dir")
+        .count();
     assert_eq!(stored, blobs as usize);
     let tail_start = lat.len() - 100;
     let first = avg_ms(&lat[..100]);
