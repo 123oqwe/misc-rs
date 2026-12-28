@@ -5182,6 +5182,20 @@ class HowAtStartTests(unittest.TestCase):
         for i in p1:
             self.assertIn(i, started)
 
+    def test_skeleton_partial_files_count_started(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            ch = runpy.run_path(str(root / "docs/proposals/p15/check_how.py"))
+            card = ch["BY"]["P15-G05"]
+            names = [p for k in ("owns", "creates") for p in card.get(k) or []
+                     if isinstance(p, str) and not any(c in p for c in "*?[")]
+            self.assertTrue(names)
+            f = root / names[0]
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("x\n", encoding="utf-8")
+            started = runpy.run_path(str(root / "docs/proposals/p15/check_how.py"))["_started_ids"]()
+            self.assertIn("P15-G05", started)
+
 
 if __name__ == "__main__":
     unittest.main()
