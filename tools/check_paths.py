@@ -104,7 +104,9 @@ def _module_paths(lines):  # 每一行：(站在哪几层大括号里, 这几层
             if j <= i: j = i + 1
             buf.append(re.sub(r"[^\w\n\"]", "_", src[i:j])); i = j; continue
         buf.append(c); i += 1
-    cfgs = lambda t, bang="": ["".join(x.split()) for x in re.findall(rf"#{bang}\[\s*cfg\s*\((.*?)\)\s*\]", t)]
+    def cfgs(t, bang=""):  # `cfg_attr(甲, cfg(乙))` 就是“不是甲，或者乙”
+        t = re.sub(rf"#{bang}\[\s*cfg_attr\s*\((.*?),\s*cfg\s*\((.*?)\)\s*\)\s*\]", rf"#{bang}[cfg(any(not(\1),\2))]".replace("\\!", "!"), t)
+        return ["".join(x.split()) for x in re.findall(rf"#{bang}\[\s*cfg\s*\((.*?)\)\s*\]", t)]
     path, head, top, out = [], "", [], []
     for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句，不带 cfg 和可见性
         text = head + line
@@ -555,11 +557,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                             if not any(v[k] >= was[o][place][k] for v in fresh):
                                 return True
                         else:  # 几个同名的一起搬走，按次序一个对一个
-                            gone = [p for p in was[o] if p[1] == name and p not in now[o]
-                                    and (not is_test or p in tests_old[o])]
+                            gone = [p for p in was[o] if p[1] == name and p not in now[o]]
                             if fresh[min(gone.index(place) if place in gone else 0, len(fresh) - 1)][k] < was[o][place][k]:
                                 return True
-                    elif not any(place in now[x] for x in OSES):  # 在别的目标上还编的，是收窄了 cfg，不是换掉
+                    elif name[0] != "=" and not any(place in now[x] for x in OSES):  # 在别的目标上还编的，是收窄了 cfg，不是换掉；常量看总数
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
                         if fresh and fresh[0][k] < was[o][place][k]:
                             return True

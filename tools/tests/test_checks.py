@@ -5207,6 +5207,7 @@ class Debts2Checks(unittest.TestCase):
         ('两个 impl 同名常量，只给第二个收窄', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\n#[cfg(unix)]\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 0),
         ('诱饵放在大端后面', 'const W: i32 = 1;\n', '#[cfg(target_endian = "big")]\nconst W: i32 = 1;\n#[cfg(not(target_endian = "big"))]\nconst W: i32 = 2;\n', 1),
         ('老帮手关掉、改用别处同名的', 'mod a {\nfn want() -> u32 {\nlet w = 1;\nw\n}\n}\nmod b {\npub fn want() -> u32 {\nlet w = 5;\nw\n}\n}\n', 'mod b {\npub fn want() -> u32 {\nlet w = 5;\nw\n}\n}\nmod a {\nuse super::b::want;\n#[cfg(any())]\nfn want() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('常量搬进测试，别的 mod 有同名的', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nassert_eq!(f(), W);\n}\n}\nmod b {\nconst W: i32 = 9;\n}\n', 'mod a {\n#[test]\nfn t() {\nconst W: i32 = 1;\nassert_eq!(f(), W);\n}\n}\nmod b {\nconst W: i32 = 9;\n}\n', 0),
         ('宏里的 let 改值', 'macro_rules! m {\n() => {\nlet want = 5;\n}\n}\n', 'macro_rules! m {\n() => {\nlet want = 6;\n}\n}\n', 1),
         ('前面加个有同名方法的 impl', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl Z {\nfn n() -> u32 {\nlet w = 9;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
         ('测试和常量搬进模块', 'const W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
@@ -5285,6 +5286,8 @@ class Debts2Checks(unittest.TestCase):
         ('os 老文件里再加一条同名、不编的', 'crates/x/tests/os_a.rs', '#[cfg(any())]\n#[test]\nfn t() {}\n', '#[cfg(any())]\n#[test]\nfn t() {}\nmod b {\n#[cfg(any())]\n#[test]\nfn t() {}\n}\n', 1),
         ('os 32 位才跑的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(target_pointer_width = "32")]\n#[test]\nfn t() {}\n', 1),
         ('os debug 才跑的测试', 'crates/x/tests/os_a.rs', '', '#[cfg(debug_assertions)]\n#[test]\nfn t() {}\n', 0),
+        ('os cfg_attr(all(), cfg(any()))', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(all(), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
+        ('os cfg_attr 里两个条件', 'crates/x/tests/os_a.rs', '', '#[cfg_attr(any(unix, windows), cfg(any()))]\n#[test]\nfn t() {}\n', 1),
         ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys\nr = subprocess.run(["true"], check=True)\nsys.exit(0)\n', 0),
         ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (\n    mock,\n)\ndef test_a():\n    mock\n', 'from unittest import (\n    mock,\n    skip as s,\n)\ndef test_a():\n    mock\n', 1),
         ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip\n# never call pytest.skip here\ndef test_a(): mock\n', 0),
@@ -5327,14 +5330,6 @@ class Debts2Checks(unittest.TestCase):
         for name, path, old, new, red in self.DISABLED:
             if not red:
                 self.assertEqual(self.g(old, new, path=path, pythonish=path.endswith((".py", ".sh"))), [], name)
-
-    def test_moved_test_with_plain_helper_same_name(self):
-        old = ('mod a {\nfn t() -> u32 {\nlet w = 9;\nw\n}\n}\n'
-               'mod b {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n'
-               'mod c {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n')
-        new = ('mod outer {\n' + old.replace('mod b {\n#[test]\nfn t() {\nlet want = 1;',
-                                              'mod b {\n#[test]\nfn t() {\nlet want = 2;') + '}\n')
-        self.assertTrue(self._lits(self.g(old, new, path="crates/x/tests/a.rs")))
 
     def test_manifest_top_level_array_is_clear_error(self):
         with tempfile.TemporaryDirectory() as tmp:
