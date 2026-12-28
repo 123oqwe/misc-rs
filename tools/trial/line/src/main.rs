@@ -6,6 +6,41 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
+static LAST_PROMPT: AtomicI32 = AtomicI32::new(-99);
+
+fn mixed_lines() -> Vec<String> {
+    vec![
+        "👩‍👩‍👧‍👦 family emoji".into(),
+        "e\u{0301} a\u{0308} n\u{0303} combining".into(),
+        "全角，。！？：；（）".into(),
+        "مرحبا بالعالم".into(),
+        "tab\there\tenglish".into(),
+        "😀 smile 👨‍👩‍👧‍👦".into(),
+        "e\u{0301}cole cafe\u{0301}".into(),
+        "【全角】「引号」".into(),
+        "العربية\tmixed English".into(),
+        "a\u{0308}o\u{0308}u\u{0308} combining".into(),
+        "😀\tzwj 👩\u{200d}💻".into(),
+        "，。！？ abc".into(),
+        "مرحبا\techo".into(),
+        "x\u{0301}y\u{0301}z\u{0301}".into(),
+        "full-width！？（）".into(),
+        "عربي 😀 text".into(),
+        "tab\tstop\tcheck".into(),
+        "👩\u{200d}💻 dev".into(),
+        "e\u{0301}，عربي 😀 end".into(),
+        "mix e\u{0301}，مرحبا 😀 defghij".into(),
+    ]
+}
+
+fn cell_width(c: char) -> usize {
+    if c == '\u{200d}' || ('\u{0300}'..='\u{036f}').contains(&c) || ('\u{fe00}'..='\u{fe0f}').contains(&c) { return 0; }
+    if c.is_ascii() { return 1; }
+    if ('\u{1100}'..='\u{115f}').contains(&c) || ('\u{2e80}'..='\u{a4cf}').contains(&c)
+        || ('\u{ac00}'..='\u{d7a3}').contains(&c) || ('\u{f900}'..='\u{faff}').contains(&c)
+        || ('\u{fe10}'..='\u{fe6f}').contains(&c) || ('\u{ff00}'..='\u{ff60}').contains(&c)
+        || ('\u{1f300}'..='\u{1faff}').contains(&c) || ('\u{20000}'..='\u{3fffd}').contains(&c) { 2 } else { 1 }
+}
 
 fn tmp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("oa-line-{}-{}-{name}", std::process::id(),
@@ -127,6 +162,7 @@ fn run_case(mode: &str) -> Result<String, String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::thread::sleep(Duration::from_millis(200));
+    LAST_PROMPT.store(parser.lock().unwrap().screen().cursor_position().1 as i32, Ordering::Relaxed);
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
@@ -179,6 +215,25 @@ fn run_case(mode: &str) -> Result<String, String> {
             for _ in 0..6 { chunk.extend_from_slice(b"\x1b[D"); }
             if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
             send(&chunk);
+            std::thread::sleep(Duration::from_millis(300));
+            let col = parser.lock().unwrap().screen().cursor_position().1;
+            LAST_COL.store(col as i32, Ordering::Relaxed);
+            send(b"\r");
+        }
+        "mixed" | "mixed_bad" => {
+            let lines = mixed_lines();
+            let payload = lines.join("\n");
+            let payload = if cfg!(windows) { payload.replace('\n', "\r") } else { payload };
+            if !cfg!(windows) {
+                send(b"\x1b[200~"); send(payload.as_bytes()); send(b"\x1b[201~");
+            } else {
+                for chunk in payload.as_bytes().chunks(256) { send(chunk); std::thread::sleep(Duration::from_millis(1)); }
+            }
+            std::thread::sleep(Duration::from_millis(2000));
+            let lefts = if mode == "mixed_bad" { 6 } else { 7 };
+            for _ in 0..lefts { send(b"\x1b[D"); std::thread::sleep(Duration::from_millis(20)); }
+            std::thread::sleep(Duration::from_millis(200));
+            send("中".as_bytes());
             std::thread::sleep(Duration::from_millis(300));
             let col = parser.lock().unwrap().screen().cursor_position().1;
             LAST_COL.store(col as i32, Ordering::Relaxed);
@@ -263,11 +318,35 @@ fn main() {
     let wide_bad = run_case("wide_bad").map(|s| !judge_wide_at(&s, LAST_COL.load(Ordering::Relaxed), base - 6 + 2)).unwrap_or(false);
     let wide_off = !judge_wide_at("你好们 world", LAST_COL.load(Ordering::Relaxed) - 1, base - 6 + 2);
     report("wide_characters_keep_the_cursor", wide_ok && wide_bad && wide_off);
+    let mut mixed_exp_lines = mixed_lines();
+    let last = mixed_exp_lines.last_mut().unwrap();
+    let insert_byte = last.len() - 7;
+    last.insert_str(insert_byte, "中");
+    let mixed_expected = mixed_exp_lines.join("\n");
+    let last_exp = mixed_exp_lines.last().unwrap();
+    let prefix = &last_exp[..insert_byte + "中".len()];
+    let prefix_width: usize = prefix.chars().map(cell_width).sum();
+    let mixed_result = run_case("mixed");
+    let mixed_prompt = LAST_PROMPT.load(Ordering::Relaxed) as usize;
+    let mixed_col = LAST_COL.load(Ordering::Relaxed) as usize;
+    let mixed_expected_col = mixed_prompt + prefix_width;
+    let mixed_ok = mixed_result.as_ref().map(|s| {
+        let text_ok = *s == mixed_expected;
+        let col_ok = mixed_col == mixed_expected_col;
+        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} prompt_col={mixed_prompt} prefix_width={prefix_width}");
+        if !text_ok { println!("mixed got_len={} expected_len={}", s.len(), mixed_expected.len()); }
+        text_ok && col_ok
+    }).unwrap_or(false);
+    let mixed_bad_res = run_case("mixed_bad");
+    let mixed_bad_col = LAST_COL.load(Ordering::Relaxed) as usize;
+    let mixed_bad_judge = mixed_bad_res.as_ref().map(|s| *s == mixed_expected && mixed_bad_col == mixed_expected_col).unwrap_or(false);
+    let mixed_bad = mixed_bad_res.is_ok() && !mixed_bad_judge;
+    report("challenge_mixed_unicode", mixed_ok && mixed_bad);
     let judge_wake = |s: &str| { let l: Vec<&str> = s.lines().collect(); l.len() == 2 && l[0] == "half a" && l[1] == "half a line" };
     let wake_ok = run_case("wake").map(|s| judge_wake(&s)).unwrap_or(false);
     let wake_bad = run_case("wake_bad").map(|s| !judge_wake(&s)).unwrap_or(false);
     report("woken_up_keeps_the_half_typed_text", wake_ok && wake_bad);
-    for (name, ok) in [("paste", paste_bad), ("wide", wide_bad), ("wake", wake_bad)] {
+    for (name, ok) in [("paste", paste_bad), ("wide", wide_bad), ("wake", wake_bad), ("challenge_mixed_unicode", mixed_bad)] {
         let mark = match ok { true => "caught", false => "missed" };
         println!("SELFTEST {name} bad={mark}");
     }
