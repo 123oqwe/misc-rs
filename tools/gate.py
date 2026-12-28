@@ -1816,6 +1816,8 @@ def _validate_judge(doc, stage, candidate, label, root=None):
         suites = {}
     finish_key = f"finish-{stage}"
     finish = suites.get(finish_key)
+    if finish is None and stage.lower() != stage:
+        finish = suites.get(f"finish-{stage.lower()}")
     if finish is None:
         errors.append(f"{label}: {finish_key}: no result")
     else:
@@ -2790,7 +2792,8 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     # step 9 finish, judge-all, regression, jobs from raw step1 tests
     finish_metas = []
     for i in (1, 2, 3):
-        for pattern in (f"step9-finish-{stage}-{i}.meta.json", f"finish-{stage}-{i}.meta.json"):
+        for pattern in (f"step9-finish-{stage}-{i}.meta.json", f"finish-{stage}-{i}.meta.json",
+                        f"step9-fake-{i}.meta.json"):
             p = stage_dir / pattern
             if p.is_file():
                 finish_metas.append((i, p))
@@ -3718,10 +3721,9 @@ def _stage_result_errors(root, stage):
             if path.is_file() and path.name != "artifacts.json":
                 rel = str(path.relative_to(stage_dir)).replace("\\", "/")
                 evidence.append((rel, path))
+    real_verified = set()
     for rel, path in evidence:
         name = path.name
-        if name in REAL_EVIDENCE_FILES:
-            continue
         doc = loaded.get(name, (None, ""))[0] if isinstance(loaded.get(name), tuple) else None
         if doc is None:
             doc, _ = _load_result(path)
@@ -3737,24 +3739,31 @@ def _stage_result_errors(root, stage):
         if err or not isinstance(art, dict) or not art:
             add(step, f"artifact {aid}: query failed" + (f": {err}" if err else ""))
             continue
+        file_ok = True
         art_name = str(art.get("name") or "")
         if not art_name:
             add(step, f"artifact {aid}: missing name")
+            file_ok = False
         elif art_name != expected_artifact_name:
             add(step, f"artifact {aid}: wrong artifact {art_name}")
+            file_ok = False
         wr = art.get("workflow_run") if isinstance(art.get("workflow_run"), dict) else {}
         path_field = str(wr.get("path") or art.get("workflow") or "")
         if path_field and not path_field.endswith("manual.yml"):
             add(step, f"artifact {aid}: wrong workflow")
+            file_ok = False
         run_commit = str(wr.get("head_sha") or art.get("head_sha") or art.get("commit") or "")
         if not run_commit:
             add(step, f"artifact {aid}: missing commit")
+            file_ok = False
         elif candidate and run_commit != candidate:
             add(step, f"artifact {aid} ran on another commit")
+            file_ok = False
         doc_run = str(doc.get("run") or "") if isinstance(doc, dict) else ""
         art_run = str(wr.get("id") or art.get("run_id") or "")
         if doc_run and art_run and doc_run != art_run:
             add(step, f"artifact {aid}: from another run")
+            file_ok = False
         digest = str(art.get("digest") or "")
         if not digest:
             add(step, f"artifact {aid}: missing digest")
@@ -3762,6 +3771,8 @@ def _stage_result_errors(root, stage):
         hexd = digest.split(":", 1)[1] if digest.startswith("sha256:") else digest
         local = hashlib.sha256(path.read_bytes()).hexdigest()
         if local == hexd:
+            if file_ok:
+                real_verified.add(rel)
             continue
         zdata, zerr = artifact_zip(aid)
         ok = False
@@ -3791,6 +3802,8 @@ def _stage_result_errors(root, stage):
                 ok = False
         if not ok:
             add(step, f"{rel} does not match artifact {aid}")
+        elif file_ok:
+            real_verified.add(rel)
 
     if repo:
         nq = "actions/workflows/nightly.yml/runs?per_page=100"
@@ -3896,6 +3909,7 @@ def _stage_result_errors(root, stage):
     real_line = "real models: not run"
     real_files = [stage_dir / name for name in ("real.json", "real.jsonl", "real.txt")
                   if (stage_dir / name).is_file()]
+    real_unverified = [p.name for p in real_files if p.name not in real_verified]
     if real_files:
         commits = []
         statuses = []
@@ -3995,6 +4009,9 @@ def _stage_result_errors(root, stage):
         else:
             add(9, "real models: failed")
             real_line = "real models: fail"
+        if real_unverified:
+            add(9, "real models: not verified")
+            real_line = "real models: not verified"
 
     ordered = []
     for step in sorted(errors_by_step):
@@ -4767,7 +4784,7 @@ def artifact_id_command(args):
         return 1
     mapping = {}
     for path in sorted(stage_dir.rglob("*")):
-        if path.is_file() and path.name != "artifacts.json" and path.name not in REAL_EVIDENCE_FILES:
+        if path.is_file() and path.name != "artifacts.json":
             mapping[str(path.relative_to(stage_dir)).replace("\\", "/")] = aid
     (stage_dir / "artifacts.json").write_text(
         json.dumps(mapping, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
