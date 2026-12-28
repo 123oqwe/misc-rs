@@ -330,8 +330,34 @@ def check(i, s):
     return bad
 
 def roll(have, want):
-    """拿挑战登记里的卡号逐个比。只数张数，换掉一张看不出来。"""
+    """拿挑战登记里的卡号逐个比，缺哪张、多哪张都点名。"""
     return [f'缺卡 {i}' for i in sorted(want - have)] + [f'登记里没有的卡 {i}' for i in sorted(have - want)]
+
+
+def module_card_ids(text):
+    ids = set()
+    for line in text.splitlines():
+        if not line.startswith('- **卡**：'):
+            continue
+        raw = line.split('：', 1)[1].strip().rstrip('。')
+        for group in raw.split('；'):
+            group = group.strip()
+            if group.startswith('批 '):
+                group = group[2:]
+            _, sep, short = group.partition('：')
+            if not sep:
+                continue
+            for token in short.split():
+                ids.add(token if token.startswith('P1-') else 'P15-' + token)
+    return ids
+
+
+def card_id_errors(have, modules_text=None):
+    if modules_text is None:
+        modules_text = (ROOT / 'docs/proposals/p15/10-modules.md').read_text(encoding='utf-8')
+    have, want = set(have), module_card_ids(modules_text)
+    return [f'缺卡 {i}' for i in sorted(want - have)] + \
+        [f'不在模块清单里的卡 {i}' for i in sorted(have - want)]
 
 
 def selftest():
@@ -637,13 +663,28 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if a == ['自测']: selftest(); sys.exit()
     bad, seen = [], {}
-    if not a and len(BY) != 597:
-        bad.append(f'规划卡数量错误 {len(BY)}')
     if not a:
+        modules_p = ROOT / 'docs/proposals/p15/10-modules.md'
+        ids = [i for i, c in BY.items() if c.get('kind') != 'fix']
+        if modules_p.is_file():
+            bad += card_id_errors(ids, modules_p.read_text(encoding='utf-8'))
+        else:
+            bad.append('缺模块清单，核不了少了哪张')
         book = ROOT / 'docs/tasks/_p15-challenges.json'
-        bad += roll(BY.keys(), read(book)['challenges'].keys()) if book.is_file() else ['缺挑战登记，核不了少了哪张']
+        fix_ids = {i for i, c in BY.items() if c.get('kind') == 'fix'}
+        if book.is_file():
+            challenge_keys = set(read(book)['challenges'].keys())
+            challenge_ids = challenge_keys - fix_ids
+            bad += roll(set(ids), challenge_ids)
+            for i in sorted(fix_ids):
+                if i not in challenge_keys:
+                    bad.append(f'缺挑战 {i}')
+        else:
+            bad.append('缺挑战登记，核不了少了哪张')
         for c in CARDS:
             i = c['id']
+            if c.get('kind') == 'fix':
+                continue
             if i in seen: bad.append(f'{i} 写了两份')
             if not isinstance(c.get('how'), dict):
                 bad.append(f'{i} 缺施工单')

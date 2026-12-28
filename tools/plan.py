@@ -71,6 +71,8 @@ P15_MAY = dict(speed=list, contract=dict, kind=str, by=list, creates=list, fixtu
 P15_FILE_RE = re.compile(r"^p15-(?:0|1|2a|2b|3|4|5)-[a-z0-9-]+\.json$")
 P15_CASE_FIELDS = {"name", "kind", "rule", "given", "when", "then", "expect", "run", "os", "where"}
 P15_OS = ("linux", "macos", "windows")
+P15_REAL = ("crates/agent-cli/tests/", "tests/scenarios/", "tests/consumer/", "evals/")
+P15_EXISTING_CMDS = {"doctor", "list", "sessions"}
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 ANCHOR_RE = re.compile(r"^(.*?)\s*\{#([^}]+)\}$")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -648,16 +650,30 @@ def p15_custom_errors(P, cards, deps, infos):
                         if tok not in names and tok not in all_names:
                             errors.append(f"{i}: no case named {tok}")
         # command ownership for CLI program tests
-        if c.get("tests") and any(str(t).startswith("crates/agent-cli/tests/") for t in c["tests"]):
-            have = before(i) | {i}
+        real = any(str(f).startswith(P15_REAL) for f in (c.get("tests") or []) + (c.get("edits") or []))
+        if real and not str(i).startswith("P15-G") and c.get("stage") != "0":
+            have = before(i) | {i} | {y for x in (c.get("by") or [])
+                                   for y in {x} | before(x)}
             for x in c.get("cases", []):
                 if not isinstance(x, dict):
                     continue
+                if str(x.get("where") or "").startswith("batch:"):
+                    continue
                 when = x.get("when") or ""
-                for w in re.findall(r"(?:^|；)跑 `?openagent ([a-z]+)\b", when):
+                for w in sorted(set(re.findall(r"openagent ([a-z]+)\b", when))):
+                    if w in P15_EXISTING_CMDS:
+                        continue
                     for o in cmd_owner.get(w, []):
                         if o not in have:
                             errors.append(f"{i}/{x.get('name')}: runs openagent {w}, but {o} is not a prerequisite")
+    existing_testers = defaultdict(list)
+    for i, c in cards.items():
+        for p in c.get("tests") or []:
+            if isinstance(p, str) and p in P.files and not p.endswith("/main.rs") and "/common/" not in p:
+                existing_testers[p].append(i)
+    for p, ids in sorted(existing_testers.items()):
+        if len(ids) > 1:
+            errors.append(f"tests 重名：{p} 出现在 {', '.join(sorted(ids))}")
     return errors
 
 
@@ -866,7 +882,10 @@ def challenge_errors(root, cards_dict):
     bad = []
     for i in sorted(cards_dict):
         if i not in cmap:
-            bad.append(f"{i}: missing challenge")
+            if cards_dict[i].get("kind") == "fix":
+                bad.append(f"{i}: 缺挑战")
+            else:
+                bad.append(f"{i}: missing challenge")
         else:
             bad += challenge_check_one(i, cmap[i], cards_dict[i], outer)
     for i in sorted(cmap):

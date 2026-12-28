@@ -304,12 +304,14 @@ mod testkit_impl {
 
         if let Some(EnvCut::Index(index)) = state.env.clone() {
             if visits == index {
+                log_cut(&key);
                 drop(state);
                 std::process::abort();
             }
         }
         if let Some(EnvCut::Point(name, nth)) = state.env.clone() {
             if key == name && count == nth {
+                log_cut(&key);
                 drop(state);
                 std::process::abort();
             }
@@ -535,11 +537,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn() -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn() -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn() -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -565,14 +563,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self ) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f().await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@async $name:ident ($log:expr) [$a0:ty] -> $ret:ty) => {
@@ -582,11 +572,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -612,14 +598,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self, a0: $a0) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0).await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@async $name:ident ($log:expr) [$a0:ty, $a1:ty] -> $ret:ty) => {
@@ -629,11 +607,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -659,14 +633,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self, a0: $a0, a1: $a1) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1).await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty] -> $ret:ty) => {
@@ -676,11 +642,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -706,14 +668,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2).await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty] -> $ret:ty) => {
@@ -723,11 +677,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -753,14 +703,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2, a3).await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty] -> $ret:ty) => {
@@ -770,11 +712,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -800,14 +738,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2, a3, a4).await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@async $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty, $a5:ty] -> $ret:ty) => {
@@ -817,11 +747,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            pub fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -847,14 +773,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4, a5: $a5) -> ::std::option::Option<$ret> {
-                let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
-                match f {
-                    ::std::option::Option::Some(f) => ::std::option::Option::Some(f(a0, a1, a2, a3, a4, a5).await),
-                    ::std::option::Option::None => ::std::option::Option::None,
-                }
-            }
         }
     };
     (@one $name:ident ($log:expr) [] -> $ret:ty) => {
@@ -864,7 +782,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn() -> $ret + Send + Sync>,
                 >,
@@ -890,14 +808,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f())
-            }
         }
     };
     (@one $name:ident ($log:expr) [$a0:ty] -> $ret:ty) => {
@@ -907,7 +817,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn($a0) -> $ret + Send + Sync>,
                 >,
@@ -933,14 +843,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self, a0: $a0) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f(a0))
-            }
         }
     };
     (@one $name:ident ($log:expr) [$a0:ty, $a1:ty] -> $ret:ty) => {
@@ -950,7 +852,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn($a0, $a1) -> $ret + Send + Sync>,
                 >,
@@ -976,14 +878,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self, a0: $a0, a1: $a1) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f(a0, a1))
-            }
         }
     };
     (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty] -> $ret:ty) => {
@@ -993,7 +887,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> $ret + Send + Sync>,
                 >,
@@ -1019,14 +913,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f(a0, a1, a2))
-            }
         }
     };
     (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty] -> $ret:ty) => {
@@ -1036,7 +922,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> $ret + Send + Sync>,
                 >,
@@ -1062,14 +948,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f(a0, a1, a2, a3))
-            }
         }
     };
     (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty] -> $ret:ty) => {
@@ -1079,7 +957,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> $ret + Send + Sync>,
                 >,
@@ -1105,14 +983,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f(a0, a1, a2, a3, a4))
-            }
         }
     };
     (@one $name:ident ($log:expr) [$a0:ty, $a1:ty, $a2:ty, $a3:ty, $a4:ty, $a5:ty] -> $ret:ty) => {
@@ -1122,7 +992,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            fn slot() -> &'static ::std::sync::Mutex<
+            pub fn slot() -> &'static ::std::sync::Mutex<
                 ::std::option::Option<
                     ::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> $ret + Send + Sync>,
                 >,
@@ -1148,14 +1018,6 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
-            #[allow(dead_code)]
-            pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4, a5: $a5) -> ::std::option::Option<$ret> {
-                let f = Self::slot()
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                f.map(|f| f(a0, a1, a2, a3, a4, a5))
-            }
         }
     };
 }
@@ -1166,7 +1028,12 @@ macro_rules! via {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(value) = $name.call($($arg),*) {
+            let fake = $name::slot()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let ::std::option::Option::Some(fake) = fake {
+                let value = fake($($arg),*);
                 $crate::seam::log_fake($name::LOG_NAME);
                 return value;
             }
@@ -1181,11 +1048,16 @@ macro_rules! via_async {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(value) = $name.call_async($($arg),*).await {
+            let fake = $name::slot()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let ::std::option::Option::Some(fake) = fake {
+                let value = fake($($arg),*).await;
                 $crate::seam::log_fake($name::LOG_NAME);
                 return value;
             }
-            $crate::seam::log_real($name::LOG_NAME);
+            $crate::seam::log_real_unknown($name::LOG_NAME);
         }
     }};
 }

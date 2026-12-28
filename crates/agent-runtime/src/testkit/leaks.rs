@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::process::Command;
+use std::sync::Mutex;
 
 #[derive(Debug, Clone)]
 pub struct Leak {
@@ -55,6 +56,9 @@ fn snapshot() -> Result<Vec<Row>, String> {
                 continue;
             };
             let command = parts.next().unwrap_or("").to_string();
+            if command.contains("Get-CimInstance Win32_Process") {
+                continue;
+            }
             rows.push(Row {
                 pid,
                 ppid,
@@ -93,6 +97,9 @@ fn snapshot() -> Result<Vec<Row>, String> {
                 continue;
             };
             let command = parts.collect::<Vec<_>>().join(" ");
+            if command.contains("pid=,ppid=,pgid=") {
+                continue;
+            }
             rows.push(Row {
                 pid,
                 ppid,
@@ -106,6 +113,7 @@ fn snapshot() -> Result<Vec<Row>, String> {
 
 pub struct Leaks {
     baseline: HashSet<u32>,
+    tracked_groups: Mutex<HashSet<u32>>,
     self_pid: u32,
     self_pgid: Option<u32>,
 }
@@ -119,10 +127,18 @@ impl Leaks {
             .find(|row| row.pid == self_pid)
             .and_then(|row| row.pgid);
         Leaks {
-            baseline: rows.into_iter().map(|row| row.pid).collect(),
+            baseline: rows.iter().map(|row| row.pid).collect(),
+            tracked_groups: Mutex::new(HashSet::new()),
             self_pid,
             self_pgid,
         }
+    }
+
+    pub fn watch_group(&self, pgid: u32) {
+        self.tracked_groups
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(pgid);
     }
 
     pub fn leftovers(&self) -> Vec<Leak> {
@@ -148,15 +164,19 @@ impl Leaks {
                 cursor = parent;
             }
         }
+        let tracked = self
+            .tracked_groups
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut found: Vec<Leak> = rows
             .into_iter()
             .filter(|row| {
                 row.pid != self.self_pid
                     && !self.baseline.contains(&row.pid)
                     && (owned.contains(&row.pid)
+                        || row.pgid.is_some_and(|pgid| tracked.contains(&pgid))
                         || (row.ppid == 1
-                            && self.self_pgid.is_some()
-                            && row.pgid == self.self_pgid))
+                            && row.pgid.is_some_and(|pgid| Some(pgid) == self.self_pgid)))
             })
             .map(|row| Leak {
                 pid: row.pid,

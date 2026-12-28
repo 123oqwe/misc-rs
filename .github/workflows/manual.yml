@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: both, provider-live, rails-g1, compat-gen, perf-full, or evals-scenarios'
+        description: 'Job to run: both, provider-live, rails-g1, compat-gen, perf-full, evals-scenarios, or trial'
         type: choice
         options:
           - both

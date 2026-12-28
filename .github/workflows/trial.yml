@@ -69,6 +69,11 @@ jobs:
           if [ -z "$channel" ]; then printf '%s\n' "::error::no channel found in rust-toolchain.toml"; exit 1; fi
           rustup toolchain install "$channel" --profile minimal
           rustup run "$channel" rustc --version
+      - name: validate inputs
+        env:
+          USERNS: ${{ inputs.userns }}
+        run: |
+          case "$USERNS" in open|locked) ;; *) printf 'bad userns %s\n' "$USERNS"; exit 1;; esac
       - name: userns and bubblewrap
         if: startsWith(inputs.system, 'ubuntu')
         run: |
@@ -119,12 +124,12 @@ jobs:
             ext=""; [ "$SYSTEM" = "windows-2025" ] && ext=".exe"
             if [ "$SCRIPT" = "sqlite" ]; then
               if [ "${{ inputs.generate_lock }}" = "true" ]; then
-                cargo generate-lockfile --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+                cargo generate-lockfile --manifest-path "$base/Cargo.toml" >> "$out" 2>&1 || { cat "$out"; exit 1; }
               fi
-              cargo build --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
-              cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-full$ext"
-              cargo build --release --locked "${tf[@]}" --no-default-features --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
-              cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-base$ext"
+              cargo build --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1 || { cat "$out"; exit 1; }
+              cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-full$ext" || { cat "$out"; exit 1; }
+              cargo build --release --locked "${tf[@]}" --no-default-features --manifest-path "$base/Cargo.toml" >> "$out" 2>&1 || { cat "$out"; exit 1; }
+              cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-base$ext" || { cat "$out"; exit 1; }
               set +e
               TRIAL_BASE_BIN="$RUNNER_TEMP/trial-base$ext" cargo run --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
               rc=$?

@@ -239,7 +239,7 @@
 工作区能写，私钥、云账号和浏览器登录看不见（`gh`、npm 这类登录默认看得到，谨慎档才藏），网络照常或按名单。一份路径规则，换算成 macOS 的规则文字和 Linux 的参数；`git commit`、装依赖、起本地服务照常。
 
 - **怎么做**：第 2 节 开工前定好范围 {#box-2}；第 3 节 能写哪、看不到哪 {#box-3}；第 4 节 macOS 的隔离 {#box-4}；第 5 节 Linux 的隔离 {#box-5}；第 8.2 节 收紧 {#box-8-2}；第 12.3 节 时限和退回 {#box-12-3}。用一部分：系统的 `sandbox-exec`、发行版的 `bwrap`、`landlock 0.4.8`（只管抽象 socket）、`systemd-run`（Linux 上限内存、CPU）。要写的：路径规则、换算、隔离里的帮手，约 860 行。
-- **在哪测**：`linux`；`macos`（E01 E33 E02 E03 E06 E07 E29 E26 E38 E28 E31 E34）；`windows`（E01 E02 E03 E26 E38 E28 E31 E34）；`tools`（E29）。20 个测试文件，217 个用例：正常 78、出错 73、断电 10、不许误伤 56。
+- **在哪测**：`linux`；`macos`（E01 E33 E02 E03 E06 E07 E29 E26 E38 E28 E31 E34）；`windows`（E01 E02 E03 E26 E38 E28 E31 E34）；`tools`（E29）。20 个测试文件，217 个用例：正常 77、出错 73、断电 10、不许误伤 57。
 - **先失败的**，如：`put_killed_leaves_old_file`、`os_bwrap_parent_killed_no_leftover`、`reopen_uses_current_config`、`view_config_hide_beats_spec_write`、`symlink_and_segments_are_compared_right`、`resolve_text_for_each_answer`。
 - **不许误伤**，如：`prompt_text_that_looks_like_subcommand_still_chats`、`git_dir_in_root_stays_writable_for_commands`、`dot_github_still_writable`。
 - **做完的标准**：
