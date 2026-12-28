@@ -47,6 +47,7 @@ def old(f):
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
 
+
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
 _CROSS = (
     ('gateway_limits','X34','S35 S07 E03 R24','低软限启动 Gateway 并发连接，核服务端扩容和子命令原限额','把扩大的上限泄给子命令'),
@@ -673,18 +674,26 @@ if __name__ == '__main__':
         book = ROOT / 'docs/tasks/_p15-challenges.json'
         fix_ids = {i for i, c in BY.items() if c.get('kind') == 'fix'}
         if book.is_file():
-            challenge_keys = set(read(book)['challenges'].keys())
-            challenge_ids = challenge_keys - fix_ids
-            bad += roll(set(ids), challenge_ids)
-            for i in sorted(fix_ids):
-                if i not in challenge_keys:
-                    bad.append(f'缺挑战 {i}')
+            try:
+                book_data = read(book)
+            except (OSError, ValueError) as exc:
+                bad.append(f'挑战清单读不了：{exc}')
+            else:
+                if not isinstance(book_data, dict):
+                    bad.append('_p15-challenges.json: 最外层要是对象')
+                elif not isinstance(book_data.get('challenges'), dict):
+                    bad.append('_p15-challenges.json: challenges 要是对象')
+                else:
+                    challenge_keys = set(book_data['challenges'].keys())
+                    challenge_ids = challenge_keys - fix_ids
+                    bad += roll(set(ids), challenge_ids)
+                    for i in sorted(fix_ids):
+                        if i not in challenge_keys:
+                            bad.append(f'缺挑战 {i}')
         else:
             bad.append('缺挑战登记，核不了少了哪张')
         for c in CARDS:
             i = c['id']
-            if c.get('kind') == 'fix':
-                continue
             if i in seen: bad.append(f'{i} 写了两份')
             if not isinstance(c.get('how'), dict):
                 bad.append(f'{i} 缺施工单')
