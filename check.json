@@ -1,0 +1,92 @@
+{
+  "card": "P1-X47",
+  "base": "5a5719f20cecb78867f19fcdbe7c5e97354a19a3",
+  "head": "a9a1179efa5d2e7f704750bc5f56b0eb53b9dad9",
+  "patches": [
+    {
+      "id": "break-01",
+      "file": "crates/agent-runtime/src/testkit/chaos.rs",
+      "line": 30,
+      "reject": false,
+      "cases": ["chaos_same_seed_same_order"],
+      "assertion": "换一个种子就不一样",
+      "patch": "check/P1-X47/patches/break/break-01-chaos-seed.patch"
+    },
+    {
+      "id": "break-02",
+      "file": "crates/agent-runtime/src/seam.rs",
+      "line": 442,
+      "reject": false,
+      "cases": ["file_time_follows_the_moved_clock"],
+      "assertion": "拨过的钟",
+      "patch": "check/P1-X47/patches/break/break-02-file-ms.patch"
+    },
+    {
+      "id": "break-03",
+      "file": "tests/world/world.py",
+      "line": 255,
+      "reject": false,
+      "cases": ["same_number_twice_is_done_once_and_seen_twice"],
+      "assertion": "第二次的回话和第一次一字不差",
+      "patch": "check/P1-X47/patches/break/break-03-world-idempotent.patch"
+    },
+    {
+      "id": "reject-01",
+      "file": "evals/audit.py",
+      "line": 319,
+      "reject": true,
+      "cases": ["audit_catches_every_planted_case"],
+      "assertion": "rule2",
+      "patch": "check/P1-X47/patches/reject/contract-reject-audit-second-delivery.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch02_cut_threads",
+      "catches": "断点的次数每个线程各数各的：该断一次的断了两次，或者一次都没断",
+      "cases": ["two_threads_do_not_steal_each_others_counts"],
+      "script": "check/P1-X47/challenges/run_ch02.sh"
+    },
+    {
+      "id": "ch03_seen_lock",
+      "catches": "`seen!` 数的时候拿着锁：参数里再套一层，或者里面的函数崩过一次，就锁死在那里",
+      "cases": ["pure_crate_is_seen_without_touching_disk"],
+      "script": "check/P1-X47/challenges/run_ch03.sh"
+    },
+    {
+      "id": "ch04_log_file",
+      "catches": "几个线程、起出来的真程序同时往一个记录文件里写，行被切断、粘在一起，接过的算成没接过",
+      "cases": ["seam_log_names_the_real_caller"],
+      "script": "check/P1-X47/challenges/run_ch04.sh"
+    },
+    {
+      "id": "ch05_audit_reference",
+      "catches": "四条账只对四份坏样本数得对，几样混在一份里、交错着发生，就漏数",
+      "cases": ["audit_catches_every_planted_case"],
+      "script": "check/P1-X47/challenges/run_ch05.sh"
+    },
+    {
+      "id": "ch06_aud11_scope",
+      "catches": "AUD11 全局当前会话串入另一请求",
+      "patch": "check/P1-X47/patches/challenges/ch06-aud11-global.patch",
+      "assertion": "scope a keeps its session",
+      "script": "check/P1-X47/challenges/run_ch06.sh",
+      "files": ["check/P1-X47/challenges/ch06_aud11_scope.rs"]
+    },
+    {
+      "id": "ch07_acceptance_gate",
+      "catches": "X47 未建机器证明前用写手日志验收",
+      "patch": "check/P1-X47/patches/challenges/ch07-stale-evidence-accepted.patch",
+      "assertion": "fake evidence must be rejected",
+      "script": "check/P1-X47/challenges/run_ch07.sh",
+      "files": ["check/P1-X47/challenges/ch07_evidence.py"]
+    },
+    {
+      "id": "ch08_first_remote_world_red",
+      "catches": "放过本应拒绝的输入或拒绝正例 first_remote_world_red",
+      "patch": "check/P1-X47/patches/challenges/ch08-first-remote-world-reverse.patch",
+      "assertion": "每次仅见预设结果",
+      "script": "check/P1-X47/challenges/run_ch08.sh"
+    }
+  ]
+}
