@@ -739,7 +739,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
                 diff_path.write_text(diff, encoding="utf-8")
-                packages = sorted({p.split("/")[1] for p in changed if p.startswith("crates/") and p.count("/") >= 2})
+                packages = sorted({p.split("/")[1] for p in changed
+                                   if p.startswith("crates/") and p.count("/") >= 2
+                                   and p.endswith(".rs") and not _is_test_file(p, card)})
                 targets = []
                 for pkg in packages:
                     cargo = pathlib.Path(tree) / "crates" / pkg / "Cargo.toml"
@@ -768,7 +770,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                         if not rec:
                             errors.append(f"{tag}: 零适用没有同头完整枚举和排除明细")
                         else:
-                            errors += zero_enumeration_errors(rec, {p: [] for p in changed}, head_sha)
+                            pkg_paths = {p: [] for p in changed
+                                         if pkg is None or p.startswith(f"crates/{pkg}/")}
+                            errors += zero_enumeration_errors(rec, pkg_paths, head_sha)
         finally:
             _git(repo, "worktree", "remove", "--force", tree)
             _git(repo, "worktree", "prune")
