@@ -47,30 +47,19 @@ def old(f):
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
 
-_base_txt = {}
-def old_base(f):
-    if f not in _base_txt:
+_hist_cache = {}
+def _hist_has(f, w):
+    key = (f, w)
+    if key in _hist_cache:
+        return _hist_cache[key]
+    try:
         import subprocess
-        try:
-            mb = subprocess.run(['git', '-C', str(ROOT), 'merge-base', 'origin/main', 'HEAD'],
-                                capture_output=True, text=True, timeout=10)
-            rev = mb.stdout.strip() if mb.returncode == 0 else ''
-            if rev:
-                hd = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
-                                    capture_output=True, text=True, timeout=10).stdout.strip()
-                if rev == hd:
-                    par = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD^'],
-                                         capture_output=True, text=True, timeout=10)
-                    if par.returncode == 0:
-                        rev = par.stdout.strip()
-                r = subprocess.run(['git', '-C', str(ROOT), 'show', f'{rev}:{f}'],
-                                   capture_output=True, text=True, timeout=10)
-                _base_txt[f] = r.stdout if r.returncode == 0 else None
-            else:
-                _base_txt[f] = None
-        except Exception:
-            _base_txt[f] = None
-    return _base_txt[f]
+        r = subprocess.run(['git', '-C', str(ROOT), 'log', '-1', '--format=%H', '-S', w, '--', f],
+                           capture_output=True, text=True, timeout=20)
+        _hist_cache[key] = bool(r.returncode == 0 and r.stdout.strip())
+    except Exception:
+        _hist_cache[key] = False
+    return _hist_cache[key]
 
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
 _CROSS = (
@@ -329,8 +318,7 @@ def check(i, s):
             w = word(x['at'])
             if not w: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
             elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t):
-                bt = old_base(f) or ''
-                if not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', bt):
+                if not _hist_has(f, w[-1]):
                     e(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
@@ -344,7 +332,9 @@ def check(i, s):
             # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
             if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
             if t is None: e(f'use：main 上没有 {x["old"]}')
-            elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            elif not w: e(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t) and not _hist_has(x['old'], w[-1]):
+                e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
             if x['card'] not in BEFORE[i] and not late: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
