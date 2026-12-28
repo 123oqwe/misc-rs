@@ -138,7 +138,7 @@ def _disabled_skip(s):
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
-    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)", s):
+    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)(?:\s*#.*)?$", s):
         return False
     if s.startswith("sys.exit") and lines[n][:1] in (" ", "\t"):
         return False
@@ -395,9 +395,22 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
         if os_file:
-            crate_cfg = " ".join(t for _, t, _ in spans.values() if t.startswith("#![cfg"))
-            if (crate_cfg and _cfg_never(crate_cfg)) or any(_cfg_never(t) for _, t, _ in spans.values() if not t.startswith("#![cfg")):
+            uniq = sorted({(st, t, en) for st, t, en in spans.values()})
+            crate_cfg = " ".join(t for _, t, _ in uniq if t.startswith("#![cfg"))
+            groups = []
+            for st, t, en in uniq:
+                if t.startswith("#![cfg"):
+                    continue
+                if groups and st <= groups[-1][-1] + 1:
+                    groups[-1].append(en)
+                else:
+                    groups.append([st, en])
+            if crate_cfg and _cfg_never(crate_cfg):
                 return ["test condition added: #![cfg]"]
+            for g in groups:
+                attr_txt = (crate_cfg + " " + " ".join(t for st, t, en in uniq if g[0] <= st <= g[-1])).strip()
+                if _cfg_never(attr_txt):
+                    return ["test condition added: #![cfg]"]
         elif (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
                             for _, t, _ in spans.values()) or
                          any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
@@ -504,8 +517,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             else:
                 occ = sum(1 for sq in old_segs[:oi] if (mods_old[sq[0]] if sq[0] < len(mods_old) else "") == mod)
                 same = [sq for sq in segs if (mods_new[sq[0]] if sq[0] < len(mods_new) else "") == mod]
-                chosen = same[occ][1] if occ < len(same) else segs[0][1]
-                new_lines = {_lit_key(l) for l in chosen}
+                if occ < len(same):
+                    new_lines = {_lit_key(l) for l in same[occ][1]}
+                else:
+                    new_lines = {_lit_key(l) for sq in segs for l in sq[1]}
             if _lit_key(line) not in new_lines:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
         def _tb(blocks, mods):
@@ -540,13 +555,16 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     continue
                 if any(a <= i < b for a, b, _ in ranges):
                     continue
-                out[(mods[i] if i < len(mods) else "", _lit_key(l))] += 1
+                nm = re.search(r"\b(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)", l)
+                out[(mods[i] if i < len(mods) else "", nm.group(1) if nm else "", _lit_key(l))] += 1
             return out
         old_tc = _top_const(bl, mods_old, ranges_old)
         new_tc = _top_const(al, mods_new, ranges_new)
-        for (mod, k), cnt in old_tc.items():
-            if new_tc[(mod, k)] < cnt:
-                if sum(v for (m2, k2), v in new_tc.items() if k2 == k) >= cnt:
+        all_new_lits = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
+        for (mod, nm, k), cnt in old_tc.items():
+            if new_tc[(mod, nm, k)] < cnt:
+                same_name = any(m2 == mod and n2 == nm for (m2, n2, _k2) in new_tc)
+                if not same_name and all_new_lits[k] >= cnt:
                     continue
                 issues.append(f"let literal changed or removed: {k}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
