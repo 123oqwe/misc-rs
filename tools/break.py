@@ -381,7 +381,8 @@ def _parse_failures(output):
                     break
         if kind == "libtest":
             for m in re.finditer(r"(?ms)^---- ([\w:]+) stdout ----\n(.*?)(?=^---- |\Z)", output):
-                name = m.group(1).split("::")[-1]
+                if m.group(1).split("::")[-1] != raw:
+                    continue
                 body = m.group(2).splitlines()
                 for j, line in enumerate(body):
                     if "panicked at" in line:
@@ -390,6 +391,7 @@ def _parse_failures(output):
                                 msg = nxt.strip()
                                 break
                         break
+                break
         if msg or raw not in failures:
             failures[raw] = msg
     return failures
