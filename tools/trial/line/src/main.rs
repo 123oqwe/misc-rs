@@ -102,10 +102,11 @@ struct Keys {
     pasting: bool,
     last: Option<Instant>,
     windows: bool,
+    bad_paste: bool,
 }
 impl Keys {
-    fn new(windows: bool) -> Self {
-        Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows }
+    fn new(windows: bool, bad_paste: bool) -> Self {
+        Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste }
     }
     fn on(&mut self, ev: Event, now: Instant, press_follows: bool) -> Act {
         let k = match ev {
@@ -124,7 +125,7 @@ impl Keys {
             return Act::Ignore;
         }
         let mut gap_ms = 9999u64;
-        if self.windows && kind != 1 {
+        if self.windows && !self.bad_paste && kind != 1 {
             let prev = self.last.unwrap_or(now - Duration::from_secs(99));
             let gap = now.duration_since(prev);
             gap_ms = gap.as_millis() as u64;
@@ -138,15 +139,15 @@ impl Keys {
             KeyCode::Char(c) => {
                 let accepted = if kind == 1 { self.pressed.release(c) } else { self.pressed.press(c) };
                 if let Some(ch) = accepted {
-                    if self.windows && kind != 1 && self.burst >= 3 { self.pasting = true; }
+                    if self.windows && !self.bad_paste && kind != 1 && self.burst >= 3 { self.pasting = true; }
                     Act::Insert(ch)
                 } else { Act::Ignore }
             }
             KeyCode::Tab if kind != 1 => {
-                if self.windows && (self.pasting || self.burst >= 2) { self.burst = self.burst.max(3); Act::Tab } else { Act::Ignore }
+                if self.windows && !self.bad_paste && (self.pasting || self.burst >= 2) { self.burst = self.burst.max(3); Act::Tab } else { Act::Ignore }
             }
             KeyCode::Enter if kind != 1 => {
-                if self.windows && enter_is_newline(gap_ms, self.burst, press_follows) {
+                if self.windows && !self.bad_paste && enter_is_newline(gap_ms, self.burst, press_follows) {
                     self.burst = self.burst.max(3); self.pasting = true; self.last = Some(now); Act::Newline
                 } else { Act::Send }
             }
@@ -164,7 +165,7 @@ fn key_paste_rule_checks() -> (bool, bool) {
     }
     let run = |events: &[(u64, Event)], bad_any: bool| -> String {
         let base = Instant::now();
-        let mut keys = Keys::new(true);
+        let mut keys = Keys::new(true, false);
         let mut out = String::new();
         for (i, (t, e)) in events.iter().enumerate() {
             let now = base + Duration::from_millis(*t);
@@ -297,7 +298,7 @@ fn child(mode: &str, out: &str, marker: &str) {
             s2.store(true, Ordering::Relaxed);
         });
         let drop_on_wake = mode == "wake_bad";
-        let mut keys = Keys::new(cfg!(windows));
+        let mut keys = Keys::new(cfg!(windows), false);
         let first = child_read(String::new(), Some(sig), true, false, drop_on_wake, &mut keys);
         println!("woken line={first}");
         let _ = std::fs::write(out, format!("{first}\n"));
@@ -305,7 +306,7 @@ fn child(mode: &str, out: &str, marker: &str) {
         let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
         let echo = mode == "wide" || mode == "wide_bad" || mode == "mixed" || mode == "mixed_bad";
-        let mut keys = Keys::new(cfg!(windows));
+        let mut keys = Keys::new(cfg!(windows), mode == "paste_bad");
         let text = child_read(String::new(), None, echo, mode == "paste_bad", false, &mut keys);
         let _ = std::fs::write(out, text);
     }

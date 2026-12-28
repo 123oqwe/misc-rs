@@ -448,7 +448,7 @@ SH
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
     "sort:sh -c 'printf \"b\\na\\n\" | sort > sort.out && printf \"a\\nb\\n\" > sort.exp && diff sort.out sort.exp'"
-    "pipuser:sh -c 'sh pip_install_user.sh \"$PWD\" && find \"$PWD/pyuser\" -name oademo.py | grep -q oademo.py'"
+    "pipuser:sh -c 'sh pip_install_user.sh \"\$PWD\" && find \"\$PWD/pyuser\" -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
