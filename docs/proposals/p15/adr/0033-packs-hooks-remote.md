@@ -86,7 +86,7 @@
 
 - 包：`openagent pack disable` 立刻不用；`rollback` 回上一版。
 - 钩子：删掉那段配置，或 `on_error = "allow"`。
-- 本机的 MCP（试验 T16，`P15-D27`）：`rmcp` 做不到的那几件自己写，同一条用例再试。六件的结论：还没跑。
+- 本机的 MCP（试验 T16，`P15-D27`）：`rmcp` 做不到的那几件自己写，同一条用例再试。六件的结论（三台运行链接见 PR #374）：① `dropped_call_sends_cancel`：`call_tool` future 1 秒后 drop，假服务日志里 `notifications/cancelled` 的 `requestId` 与 slow 调用编号一致，下一次 call 成功；`rmcp` 自己做到，不用自己写。② `server_dies_midway_is_not_success`：半路断是 `TransportClosed`，对方拒绝是 `McpError`，两种都造出来并区分；`rmcp` 自己做到。③ `huge_line_does_not_eat_memory`：20 MiB 行报 `ResponseTooLarge`，下一次照常，进程峰值增量 954368 字节 < 32 MiB；`rmcp` 自己做到。④ `both_handshakes_even_slow`：真等 12 秒，新代 `server/discover` 得 `2026-07-28`，老代回 `-32601` 退回 `initialize` 得 `2025-11-25`；`rmcp` 自己做到。⑤ `nothing_sent_is_told_apart`：在 `AsyncWrite` 外面自己包一层数字节，握手后清零，断在一次 `call_tool` 上：0 字节与写出 8 字节都报 `TransportSend`，但后者不能当成没发出去；这层计数自己写。⑥ `requests_we_do_not_support_are_refused`：假服务反向请求 id 100/101，rmcp 默认把 `roots/list` 回成空，要自己写 `NoRoots` 拒绝，两个 id 各自在同一行回 `-32601`；这部分自己写。
 - `rmcp` 的登录接不通真服务（试验 T7，`P15-C03`）：走不通的那一步自己写，同样的用例再走一遍；自己写也走不通，停下告诉 owner，不改成“只给固定令牌”。
 
 ## 反例
