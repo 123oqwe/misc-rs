@@ -3434,7 +3434,10 @@ class X56BatchGateChecks(unittest.TestCase):
         }
         for sysname, tests in sys_tests.items():
             raw = f"step1-{sysname}.raw.log"
-            wr(raw, "".join(f"PASS [ 0.100s] {t}\n" for t in tests))
+            body = "".join(f"PASS [ 0.100s] {t}\n" for t in tests)
+            if sysname == "linux":
+                body += "PG test_pg01_base clean pass\nPG test_pg01_base cached pass\n"
+            wr(raw, body)
             meta(f"step1-{sysname}.meta.json", 1, raw, system=sysname)
         wr("step2.raw.log", "doors pass\n")
         meta("step2.meta.json", 2, "step2.raw.log")
@@ -3716,7 +3719,7 @@ class X56BatchGateChecks(unittest.TestCase):
             ]})
             proc = self._run_stage(info, "1")
             self.assertEqual(proc.returncode, 1, self._out(proc))
-            self.assertIn("nightly: no result on this commit", self._out(proc))
+            self.assertIn("nightly has not run on " + self.SHA[:7], self._out(proc))
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_stage(tmp, "1")
             self._write_json(info["fake"] / "nightly.json", {"workflow_runs": [
@@ -3846,48 +3849,95 @@ class X56BatchGateChecks(unittest.TestCase):
             blocks[name] = "\n".join(lines[start:end])
         batch = blocks["batch"]
         systems = blocks["batch-systems"]
+        self.assertIn("batch-input", blocks)
+        self.assertLess(len(lines), 373)
+        self.assertIn("job=batch needs inputs.batch", blocks["batch-input"])
+        self.assertNotIn("python3 - <<", manual)
+        self.assertNotIn("<<'PY'", manual)
+        for word in ("pass", "authorized", "counts"):
+            self.assertNotRegex(manual, r"(?i)\b" + word + r"\b", word)
+
+        def named_steps(block):
+            out = []
+            cur = None
+            for line in block.splitlines():
+                m = re.match(r"^      - name:\s*(.+?)\s*$", line)
+                if m:
+                    cur = (m.group(1), [])
+                    out.append(cur)
+                elif cur is not None:
+                    cur[1].append(line)
+            return out
+
+        for label, block in (("batch", batch), ("batch-systems", systems)):
+            for name, body in named_steps(block):
+                self.assertTrue(any(l.strip().startswith("if: always()") for l in body),
+                                f"{label}/{name}: if always")
+                runs = [l for l in body if re.match(r"^\s+run:\s*", l)]
+                if runs:
+                    self.assertEqual(len(runs), 1, f"{label}/{name}: one command")
+                    self.assertFalse(runs[0].rstrip().endswith("|"), f"{label}/{name}: one line")
+                    self.assertNotIn("python3 - <<", runs[0])
+        for known in ("free disk space", "toolchain"):
+            self.assertIn(known, systems)
+            self.assertIn(known, batch)
+        for job in ("batch-systems", "batch"):
+            body = blocks[job]
+            m = re.search(r"^    timeout-minutes:\s*(\d+)\s*$", body, re.M)
+            self.assertIsNotNone(m, job)
+            self.assertLessEqual(int(m.group(1)), 360, job)
+        self.assertIn("step 6", batch)
+        m = re.search(r"^        timeout-minutes:\s*(\d+)\s*$", batch.split("step 6 mutants")[1], re.M)
+        self.assertIsNotNone(m)
+        self.assertLessEqual(int(m.group(1)), 150)
+        self.assertIn("--timeout 120m", batch)
+
+        self.assertIn('tools/gate.py record --step 1 --name "step1-$SYSTEM"', systems)
+        self.assertIn("--need Cargo.toml:P15-G01", systems)
         for needle in [
-            "step1-$SYSTEM.meta.json", "step1-$SYSTEM.raw.log",
-        ]:
-            self.assertIn(needle, systems, needle)
-        for needle in [
-            "step2.meta.json", "step2.raw.log",
-            "step3-usability.meta.json", "step3-asks.meta.json",
-            "step4-audit.meta.json", "step4-inject.meta.json",
-            "step5-coverage.meta.json", "step5-coverage.raw.json",
-            "step6-shard-$i.meta.json", "step6-shard-$i.raw.log",
-            "step7-perf-$i.meta.json", "step7-perf-$i.raw.log",
-            "step9-finish-$BATCH.meta.json", "step9-judge-all.meta.json",
-            "step9-regression-$suite.meta.json", "step9-j16.meta.json",
-            "start=$(date -u +%FT%TZ)", "end=$(date -u +%FT%TZ)", "exit_code",
+            "tools/gate.py record --step 2 --name step2 --drill",
+            "--step 3 --name step3-usability --need tools/outer.py:P15-X05",
+            "--step 3 --name step3-asks --due-from 2A --need evals/asks.py:P15-D43",
+            "--step 4 --name step4-audit --need evals/audit.py:P15-X01 --need \"target/audit/$BATCH:P15-X01\"",
+            "--step 4 --name step4-inject --need tools/inject.py:P15-D03",
+            "--step 5 --name step5-coverage --note raw=step5-coverage.raw.json",
+            "--step 6 --name step6 --prev-tag --shards 8 --timeout 120m",
+            '--shard "{shard}/8"',
+            "--step 7 --name step7-perf --repeat 3",
+            "--step 9 --name \"step9-finish-$BATCH\" --need evals/real/run.py:P15-D44 --need \"target/finish/$BATCH:P15-D44\"",
+            "--step 9 --name step9-judge-all --need evals/batch.py:P15-D05",
+            "--step 9 --name step9-regression --not-run",
+            "--step 9 --name step9-j16 --not-run",
+            'artifact-id --stage "$BATCH" --run "$GITHUB_RUN_ID"',
         ]:
             self.assertIn(needle, batch, needle)
+        self.assertIn("mutants-shard-{i}/mutants.out/outcomes.json", batch)
+        self.assertIn("target/gate/$BATCH/step6.diff", batch)
+        self.assertIn('--shard "{shard}/8"', batch)
+        self.assertIn("actions/upload-artifact", batch)
+        self.assertIn("gate-${{ inputs.batch }}", batch)
         for needle in [
-            "没有 Cargo.toml，等 P15-G01",
-            "没有 tests/consumer/Cargo.toml，等 P15-X27",
-            "没有 tools/outer.py，等 P15-X05",
-            "没有 evals/asks.py，等 P15-D43",
-            "没有 evals/audit.py，等 P15-X01",
-            "没有 tools/inject.py，等 P15-D03",
-            "没有 evals/real/run.py",
-            "没有 evals/batch.py，等 P15-D05",
+            "--in-diff", "tests/consumer/Cargo.toml", "--test", "doors", "evals/asks.py",
+            "not due", "evals/audit.py", "inject.py", "docs/perf/lines.toml", "没有基线",
+            "evals/real/run.py", "evals/batch.py", "test_j14_os05", "test_j14_os06",
+            "test_j14_ux04", '"J13": ["linux", "macos", "windows"]', "git describe --tags",
+            '--shard "$i/8"', "timeout 120m", "bootstrap.py",
             "没有 evals/test_four_ways.py，等 P15-D14",
-            '--shard "$i/8"', "timeout 120m", "git describe --tags",
-            "--in-diff", "docs/perf/lines.toml", "没有基线",
         ]:
-            self.assertIn(needle, batch if needle != "没有 Cargo.toml，等 P15-G01" else systems, needle)
-        self.assertNotIn("evals/run.sh scenarios", systems)
+            self.assertIn(needle, manual, needle)
+        self.assertNotIn("evals/run.sh", batch)
         self.assertNotIn('"result": "pass"', batch)
         self.assertNotIn("fail when evidence is red", manual)
         self.assertNotIn("pkg-{sha[:8]}", manual)
         self.assertNotIn("criteria-v1", manual)
         self.assertNotIn('"violations": 0', manual)
-        self.assertIn("bootstrap.py", manual)
         gate = (TOOLS / "gate.py").read_text(encoding="utf-8")
-        self.assertIn("def progressive_manifest(root)", gate)
-        self.assertIn("def job_manifest(root)", gate)
-        self.assertIn("docs/proposals/p15/bootstrap.py", gate)
-        self.assertIn('"J13": ["linux", "macos", "windows"]', manual)
+        for needle in ["def progressive_manifest(root)", "def job_manifest(root)",
+                       "docs/proposals/p15/bootstrap.py", "def record_command",
+                       "def artifact_id_command", ".raw.log", ".meta.json",
+                       '"exit_code": rc', '"start": start', '"end": end',
+                       '"describe", "--tags"', "step6-shard-"]:
+            self.assertIn(needle, gate, needle)
         for job in ("provider-live", "rails-g1", "compat-gen", "perf-full", "evals-scenarios"):
             body = blocks[job]
             self.assertNotIn("inputs.job == 'none'", body)
@@ -3899,6 +3949,352 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("cannot fetch commit", release)
         self.assertNotIn('nightly.yml --branch "$branch"', release)
         self.assertNotIn('--branch "$branch" --commit "$GITHUB_SHA"', release)
+
+        def record(cwd, *args, batch="1"):
+            env = dict(os.environ, BATCH=batch, GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
+            return subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"), "record", *args],
+                                  cwd=cwd, env=env, capture_output=True, text=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            run = record(tmp, "--step", "2", "--dir", str(tmp / "g"), "--name", "step2",
+                         "--need", "missing/thing.rs:P15-X27", "--", "echo", "hi")
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("没有 missing/thing.rs，等 P15-X27", run.stdout)
+            self.assertFalse((tmp / "g").exists(), "missing need must not write a result")
+            run = record(tmp, "--step", "3", "--dir", str(tmp / "g"), "--name", "step3-asks",
+                         "--due-from", "2A", "--", "echo", "hi")
+            self.assertEqual(run.returncode, 0)
+            self.assertIn("not due", run.stdout)
+            self.assertFalse((tmp / "g").exists(), "not due must not write a result")
+            run = record(tmp, "--step", "2", "--dir", str(tmp / "g"), "--name", "step2",
+                         "--drill")
+            self.assertEqual(run.returncode, 0)
+            self.assertIn("没有 tests/consumer/Cargo.toml，等 P15-X27", run.stdout)
+            self.assertFalse((tmp / "g").exists())
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            run = record(tmp, "--step", "4", "--dir", str(tmp / "g"), "--name", "step4-audit",
+                         "--", sys.executable, "-c", "print('captured'); import sys; sys.exit(7)")
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            meta = json.loads((tmp / "g/step4-audit.meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["step"], 4)
+            self.assertEqual(meta["commit"], self.SHA)
+            self.assertEqual(str(meta["run"]), "9001")
+            self.assertEqual(meta["exit_code"], 7)
+            self.assertTrue(meta["start"] and meta["end"])
+            self.assertEqual(meta["raw"], "step4-audit.raw.log")
+            self.assertIn("captured", (tmp / "g/step4-audit.raw.log").read_text(encoding="utf-8"))
+            run = record(tmp, "--step", "9", "--dir", str(tmp / "g"), "--name", "step9-regression",
+                         "--not-run")
+            self.assertEqual(run.returncode, 0)
+            meta = json.loads((tmp / "g/step9-regression.meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["status"], "not_run")
+            self.assertIs(meta["authorized"], False)
+            self.assertIs(meta["disclosed"], True)
+            self.assertFalse((tmp / "g/step9-regression.raw.log").exists())
+            run = record(tmp, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
+                         "--shards", "2", "--timeout", "30", "--note", "outcomes=mutants-shard-{i}/outcomes.json",
+                         "--", sys.executable, "-c", "print('shard ok')")
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            for i in (1, 2):
+                meta = json.loads((tmp / "g" / f"step6-shard-{i}.meta.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["outcomes"], f"mutants-shard-{i}/outcomes.json")
+                self.assertEqual(meta["exit_code"], 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            subprocess.run(["git", "init", "-b", "main"], cwd=tmp, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "--allow-empty", "-m", "one"], cwd=tmp, check=True, capture_output=True)
+            run = record(tmp, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
+                         "--prev-tag", "--", "echo", "hi")
+            self.assertEqual(run.returncode, 0)
+            self.assertIn("没有上一批标签，等 P15-X06", run.stdout)
+            self.assertFalse((tmp / "g").exists())
+
+
+    def test_progressive_only_reports_tested_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            p = info["stage_dir"] / "step1-linux.raw.log"
+            p.write_text(p.read_text(encoding="utf-8").replace("PG test_pg01_base cached pass\n", ""), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            g = runpy.run_path(str(TOOLS / "gate.py"))
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](info["root"], info["stage_dir"], "1", info["sha"])
+            prog = [r for r in docs["jobs.json"][0]["jobs"] if r.get("kind") == "progressive"]
+            self.assertEqual([(r["selector"], r["group"]) for r in prog], [("test_pg01_base", "clean")])
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("test_pg01_base/linux/cached: no result", self._out(proc))
+            p.write_text("PASS [ 0.100s] test_j01\nPASS [ 0.100s] test_j02\nPASS [ 0.100s] test_j03\n"
+                         "PASS [ 0.100s] test_pg01_base\n", encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](info["root"], info["stage_dir"], "1", info["sha"])
+            prog = [r for r in docs["jobs.json"][0]["jobs"] if r.get("kind") == "progressive"]
+            self.assertEqual(prog, [])
+
+    def test_j16_nonzero_exit_is_red_and_regression_not_run_is_disclosed(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "A")
+            d = info["stage_dir"]
+            (d / "step9-j16.raw.log").write_text("all four ways pass\n", encoding="utf-8")
+            (d / "step9-j16.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 1, "command": "python3 -I evals/test_four_ways.py",
+                "raw": "step9-j16.raw.log", "authorized": False, "disclosed": True}, ensure_ascii=False), encoding="utf-8")
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](info["root"], d, "A", info["sha"])
+            self.assertTrue(any("J16: exited 1" in msg for _step, msg in errs), errs)
+            j16 = next(r for r in docs["jobs.json"][0]["jobs"] if r.get("id") == "J16")
+            self.assertEqual(j16.get("status"), "fail")
+            (d / "step9-j16.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "status": "not_run", "authorized": False, "disclosed": True,
+                "command": "not run"}, ensure_ascii=False), encoding="utf-8")
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](info["root"], d, "A", info["sha"])
+            j16 = next(r for r in docs["jobs.json"][0]["jobs"] if r.get("id") == "J16")
+            self.assertEqual(j16.get("status"), "not run")
+            self.assertFalse(j16.get("authorized"))
+            self.assertTrue(j16.get("disclosed"))
+            self.assertFalse([e for e in errs if "J16" in e[1]], errs)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            p = d / "step9-judge-all.raw.log"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"].pop("regression", None)
+            p.write_text(json.dumps(doc, ensure_ascii=False) + "\n", encoding="utf-8")
+            meta = {"commit": info["sha"], "run": 9001, "step": 9,
+                    "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                    "status": "not_run", "authorized": False, "disclosed": True,
+                    "command": "not run", "suite": "regression"}
+            (d / "step9-regression.meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            self.assertIn("real models: not run",
+                          (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8"))
+            meta["disclosed"] = False
+            (d / "step9-regression.meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step9-regression: not run without disclosure", self._out(proc))
+
+    def test_artifact_exact_rel_missing_and_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            p1 = d / "mutants-shard-1/mutants.out/outcomes.json"
+            p2 = d / "mutants-shard-2/mutants.out/outcomes.json"
+            p1.write_text(json.dumps({"outcomes": [
+                {"scenario": "Baseline", "summary": "Success"},
+                {"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"}]}), encoding="utf-8")
+            p2.write_text(json.dumps({"outcomes": [
+                {"scenario": "Baseline", "summary": "Success"},
+                {"scenario": {"Mutant": {"name": "m2"}}, "summary": "CaughtMutant"}]}), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            a, b = p1.read_text(encoding="utf-8"), p2.read_text(encoding="utf-8")
+            p1.write_text(b, encoding="utf-8")
+            p2.write_text(a, encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("mutants-shard-1/mutants.out/outcomes.json does not match artifact 777",
+                          self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            mp = info["stage_dir"] / "artifacts.json"
+            mapping = json.loads(mp.read_text(encoding="utf-8"))
+            mapping.pop("mutants-shard-1/mutants.out/outcomes.json")
+            mapping["outcomes.json"] = 777
+            mp.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("mutants-shard-1/mutants.out/outcomes.json: no artifact id", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            mp = info["stage_dir"] / "artifacts.json"
+            mapping = json.loads(mp.read_text(encoding="utf-8"))
+            text = json.dumps(mapping, ensure_ascii=False)
+            text = text[:-1] + ', "step2.raw.log": 777}'
+            mp.write_text(text, encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step2.raw.log: duplicate artifact entry", self._out(proc))
+
+    def test_deleted_evidence_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            meta = {"commit": info["sha"], "run": 9001, "step": 9,
+                    "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                    "exit_code": 0, "command": "sh evals/run.sh basic",
+                    "raw": "step9-regression-basic.raw.log",
+                    "rows": "step9-regression-basic.raw.jsonl", "suite": "basic"}
+            (d / "step9-regression-basic.meta.json").write_text(
+                json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+            (d / "step9-regression-basic.raw.log").write_text("rows\n", encoding="utf-8")
+            (d / "step9-regression-basic.raw.jsonl").write_text(
+                json.dumps({"task": "q00", "run": 1, "exit": 1, "timed_out": False, "check": "fail"}) + "\n",
+                encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            for name in ("step9-regression-basic.meta.json", "step9-regression-basic.raw.log",
+                         "step9-regression-basic.raw.jsonl"):
+                (d / name).unlink()
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step9-regression-basic.meta.json: missing from evidence", self._out(proc))
+
+    def test_mutants_zero_shard_verdicts_leak_and_report_run_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            p = d / "mutants-shard-1/mutants.out/outcomes.json"
+            p.write_text(json.dumps({"outcomes": [
+                {"scenario": "Baseline", "summary": "Success"},
+                {"scenario": {"Mutant": {"name": "crates/a/src/x.rs:1:1: replace"}},
+                 "summary": "MissedMutant"}]}), encoding="utf-8")
+            (d / "verdicts.json").write_text(json.dumps({
+                "verdicts": {"crates/a/src/x.rs:1:1: replace": "covered by another test"}}), encoding="utf-8")
+            (d / "mutants-shard-8/mutants.out/outcomes.json").unlink()
+            (d / "step6-shard-8.raw.log").write_text("0 mutants in diff\n", encoding="utf-8")
+            lp = d / "step1-linux.raw.log"
+            lp.write_text(lp.read_text(encoding="utf-8").replace(
+                "PASS [ 0.100s] test_j01", "LEAK [ 0.100s] test_j01"), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("mutants.json run 9001", report)
+            self.assertIn("perf.json run 9001", report)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            d = info["stage_dir"]
+            (d / "mutants-shard-8/mutants.out/outcomes.json").unlink()
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("mutants: shard 8: no outcomes.json", self._out(proc))
+
+    def test_real_model_step1_case_is_not_run_authorized_false(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            root = info["root"]
+            (root / "docs/tasks").mkdir(parents=True, exist_ok=True)
+            (root / "docs/tasks/_p15-scenes.json").write_text(json.dumps({"scenes": [
+                {"id": "R1", "batch": "1", "cases": ["P15-X99/one_real"]}]}), encoding="utf-8")
+            (root / "docs/tasks/p15-1-cross.json").write_text(json.dumps({"tasks": [
+                {"id": "P15-X99", "stage": "1", "cases": [
+                    {"name": "one_real", "given": "〔真模型，外面是假的〕"}]}]}), encoding="utf-8")
+            docs, errs, _nd, _ts = g["_raw_stage_evidence"](root, info["stage_dir"], "1", info["sha"])
+            doc = docs["linux.json"][0]
+            self.assertEqual(doc["result"], "pass")
+            self.assertTrue(any(e.get("case") == "one_real" and e.get("authorized") is False
+                                and e.get("disclosed") is True for e in doc.get("not_run", [])),
+                            doc.get("not_run"))
+            self.assertEqual(doc["scenes"]["R1"], {"status": "not run", "authorized": False,
+                                                   "disclosed": True})
+            self.assertFalse([e for e in errs if "one_real" in e[1]], errs)
+
+    def test_stage_binding_ignores_github_actions_and_release_review_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            (info["stage_dir"] / "artifacts.json").unlink()
+            env = dict(info["env"], GITHUB_ACTIONS="true")
+            proc = subprocess.run([sys.executable, "-I", "tools/gate.py", "--stage", "1"],
+                                  cwd=info["root"], env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+            self.assertIn("linux.json: no artifact id", proc.stdout + proc.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            review = info["root"] / "docs/gates/1-review-1.md"
+            review.write_text(
+                "Commit: " + info["cand"] + "\nRound: 1\nToken: " + "tok" + "-1" + "\nResult: pass\n"
+                "\n## 总体通读\nSession: s1 Model: Opus 5.6 Cards: P15-G01\n"
+                "\n## 状态机、事务、权限通读\nSession: s2 Model: Fable 5.2 Cards: P15-G01\n"
+                "\n## 校验“管得太死的”\nSession: s3 Model: Opus 5.6 Cards: P15-G01\n"
+                "\n## 证据与未运行项\nnone\n", encoding="utf-8")
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("step 1: no result", out)
+
+    def test_release_patch_ci_trigger_limitation_is_named(self):
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("triggers_release", release)
+        self.assertIn("ci.yml 不触发", release)
+        self.assertIn("release/**", release)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.2.1", tag_on="release/0.2")
+            runs = json.loads((info["fake"] / "runs.json").read_text(encoding="utf-8"))
+            runs = [r for r in runs if r.get("branch") != "release/0.2"]
+            self._write_json(info["fake"] / "runs.json", runs)
+            rc, out = self._run_release(info, "v0.2.1", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("ci.yml 不触发 release/0.2", out)
+
+    def test_record_repeat_prev_tag_and_artifact_id(self):
+        def run(cwd, *args, env_extra=None):
+            env = dict(os.environ, BATCH="1", GITHUB_SHA=self.SHA, GITHUB_RUN_ID="9001")
+            if env_extra:
+                env.update(env_extra)
+            return subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"), *args],
+                                  cwd=cwd, env=env, capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            proc = run(tmp, "record", "--step", "7", "--dir", str(tmp / "g"), "--name", "step7-perf",
+                       "--repeat", "2", "--", sys.executable, "-c", "print('PERF boot ms=1.0')")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            for i in (1, 2):
+                meta = json.loads((tmp / "g" / f"step7-perf-{i}.meta.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["step"], 7)
+                self.assertEqual(meta["exit_code"], 0)
+                self.assertTrue((tmp / "g" / f"step7-perf-{i}.raw.log").is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            repo = tmp / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-b", "main"], cwd=repo, check=True, capture_output=True)
+            (repo / "a.txt").write_text("one\n", encoding="utf-8")
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
+                            "add", "."], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "-m", "one"], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "tag", "v0.1.0"], cwd=repo, check=True, capture_output=True)
+            (repo / "a.txt").write_text("two\n", encoding="utf-8")
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
+                            "add", "."], cwd=repo, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@e",
+                            "commit", "-m", "two"], cwd=repo, check=True, capture_output=True)
+            proc = run(repo, "record", "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
+                       "--prev-tag", "--", sys.executable, "-c", "print('ok')",
+                       env_extra={"GITHUB_SHA": ""})
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            diff = (tmp / "g/step6.diff").read_text(encoding="utf-8")
+            self.assertIn("a.txt", diff)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            stage = tmp / "stage"
+            stage.mkdir()
+            (stage / "x.json").write_text("{}", encoding="utf-8")
+            (stage / "sub").mkdir()
+            (stage / "sub/y.log").write_text("raw", encoding="utf-8")
+            bindir = tmp / "bin"
+            bindir.mkdir()
+            gh = bindir / "gh"
+            gh.write_text("#!/bin/sh\nprintf '%s\\n' '{\"artifacts\":[{\"id\":42,\"name\":\"gate-1\"}]}'\n",
+                          encoding="utf-8")
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ.get("PATH", ""))
+            proc = subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"), "artifact-id",
+                                   "--stage", "1", "--run", "9", "--dir", str(stage),
+                                   "--repo", "owner/repo"], cwd=tmp, env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            mapping = json.loads((stage / "artifacts.json").read_text(encoding="utf-8"))
+            self.assertEqual(mapping, {"sub/y.log": 42, "x.json": 42})
 
 
 class X45FixForwardChecks(unittest.TestCase):
