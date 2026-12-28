@@ -1655,6 +1655,7 @@ def audit_reference_matches_naive(commit=None, count=300):
     commit = _selftest_commit(commit)
     rng = random.Random(ledger_seed(commit))
     totals = {1: 0, 2: 0, 3: 0, 7: 0}
+    compared = 0
     for index in range(count):
         events, requests, grants, expected = make_random_ledger(rng)
         naive = naive_counts(json.loads(json.dumps(events)),
@@ -1670,9 +1671,10 @@ def audit_reference_matches_naive(commit=None, count=300):
             raise AssertionError(("audit disagrees with naive", index, actual, naive))
         for n in totals:
             totals[n] += naive[n]
+        compared += 1
     assert all(totals[n] > 0 for n in totals), totals
     print("selftest seed %016x" % ledger_seed(commit))
-    return True
+    return compared
 
 def selftest(commit=None):
     assert audit_clean_sample_is_all_zero()
@@ -1713,9 +1715,9 @@ def selftest(commit=None):
     text_after, ok_after = render(counts_after, details_after, has_db=False)
     assert ok_after and text_after.count("not checked: no runner.db") == 8
     assert "11 model call while waiting: not checked: no runner.db" in text_after
-    assert audit_reference_matches_naive(commit, 300)
+    compared = audit_reference_matches_naive(commit, 300)
     print("audit selftest ok")
-    print("did 300 ledgers")
+    print("did %d ledgers" % compared)
     return 0
 
 def main(argv=None):

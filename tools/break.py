@@ -869,19 +869,6 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
                 return p
         return None
 
-    def package_tests(pkg):
-        dirs = []
-        if pkg in pkg_dirs and pkg_dirs[pkg]:
-            dirs.append(pkg_dirs[pkg])
-        dirs.extend([f"crates/{pkg}", f"tests/{pkg}"])
-        for p in card_tests:
-            if any(p.startswith(d.rstrip("/") + "/") for d in dirs):
-                return p
-        for p in base_files:
-            if any(p.startswith(d.rstrip("/") + "/") for d in dirs) and _is_test_file(p, card):
-                return p
-        return None
-
     def resolve_test_target(name, pkg):
         cands = []
         if pkg:
@@ -913,17 +900,23 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
                     return path
         return None
 
-    def resolve_module(module):
+    def in_cwd(rel, cwd):
+        rel = rel.lstrip("./")
+        if not cwd:
+            return rel
+        return f"{cwd.rstrip('/')}/{rel}"
+
+    def resolve_module(module, cwd=""):
         m = module.split("::", 1)[0]
         parts = [p for p in m.split(".") if p]
         for cut in range(len(parts), 0, -1):
             rel = "/".join(parts[:cut]) + ".py"
-            hit = path_hit(rel)
+            hit = path_hit(rel) or path_hit(in_cwd(rel, cwd))
             if hit:
                 return hit
         return None
 
-    def resolve_target(tok):
+    def resolve_target(tok, cwd=""):
         tok = tok.strip()
         if not tok:
             return None
@@ -933,55 +926,107 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             return any_existing_test()
         stripped = tok.lstrip("./")
         if "/" not in tok and "." in tok:
-            hit = resolve_module(tok)
+            hit = resolve_module(tok, cwd)
             if hit:
                 return hit
-        hit = path_hit(stripped)
+        hit = path_hit(stripped) or path_hit(in_cwd(stripped, cwd))
         if hit:
             return hit
         prefix = stripped.rstrip("/") + "/"
         for p in base_files:
-            if p.startswith(prefix) and _is_test_file(p, card):
+            if (p.startswith(prefix) or p.startswith(in_cwd(prefix, cwd))) and _is_test_file(p, card):
                 return p
         return None
 
-    def check_cargo(m):
-        args = m.group(1).split()
+    def unresolved_name(name):
+        return (not name or name.startswith("-") or name.strip() != name
+                or any(ch in name for ch in "*?[]${}~`\\"))
+
+    def check_cargo(tokens):
+        i = 1
+        global_value_opts = {"--color", "--config", "-C", "--manifest-path",
+                             "--target-dir", "-Z", "--target"}
+        while i < len(tokens):
+            a = tokens[i]
+            if a.startswith("+"):
+                i += 1
+                continue
+            if a in global_value_opts:
+                i += 2
+                continue
+            if a.startswith("-"):
+                i += 1
+                continue
+            break
+        if i >= len(tokens):
+            return None
+        sub = tokens[i]
+        i += 1
+        if sub == "nextest":
+            nextest_value_opts = {"--profile", "-P", "--config-file", "-j", "--jobs",
+                                  "--toolchain", "--filter-platform", "--message-format"}
+            while i < len(tokens):
+                a = tokens[i]
+                if a in nextest_value_opts:
+                    i += 2
+                    continue
+                if a.startswith("-"):
+                    i += 1
+                    continue
+                break
+            if i >= len(tokens) or tokens[i] != "run":
+                return None
+            i += 1
+        elif sub != "test":
+            return None
         pkgs = []
         test_names = []
-        workspace = False
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a in ("-p", "--package") and i + 1 < len(args):
-                pkgs.append(args[i + 1])
+        broad = False
+        value_opts = {"--features", "-F", "--target", "--manifest-path", "--config", "-Z",
+                      "--profile", "-j", "--jobs", "--color", "--message-format",
+                      "--target-dir", "--filter-platform", "--exclude", "--skip"}
+        while i < len(tokens):
+            a = tokens[i]
+            if a in ("-p", "--package"):
+                if i + 1 < len(tokens):
+                    pkgs.append(tokens[i + 1])
                 i += 2
-                continue
-            if a.startswith("--package="):
+            elif a.startswith("--package="):
                 pkgs.append(a.split("=", 1)[1])
+                i += 1
             elif a.startswith("-p") and len(a) > 2 and not a.startswith("--"):
                 pkgs.append(a[2:])
-            elif a == "--test" and i + 1 < len(args):
-                test_names.append(args[i + 1])
+                i += 1
+            elif a == "--test":
+                if i + 1 >= len(tokens):
+                    return "cargo test --test without name"
+                test_names.append(tokens[i + 1])
                 i += 2
-                continue
             elif a.startswith("--test="):
                 test_names.append(a.split("=", 1)[1])
-            elif a in ("--workspace", "--all", "--all-targets"):
-                workspace = True
-            i += 1
-        if workspace:
+                i += 1
+            elif a in ("--workspace", "--all", "--all-targets", "--tests", "--lib",
+                       "--bins", "--examples", "--benches", "--doc"):
+                broad = True
+                i += 1
+            elif a in value_opts:
+                i += 2 if i + 1 < len(tokens) else 1
+            else:
+                i += 1
+        if broad:
             return "cargo test --workspace"
         if not test_names:
             return "cargo test without --test"
         for name in test_names:
+            if unresolved_name(name):
+                return f"cargo test unresolved test {name}"
             for pkg in pkgs or [None]:
                 hit = resolve_test_target(name, pkg)
                 if hit:
                     return hit
         return None
 
-    def check_pytest(targets):
+    def check_pytest(targets, cwd=""):
         skip_next = ("-k", "-m", "--maxfail", "--tb", "-o", "-c", "--rootdir", "-p",
                      "--junitxml", "--junit-xml", "--ignore", "--deselect", "--confcutdir")
         real = []
@@ -999,71 +1044,100 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
         if not real:
             return "pytest without test file"
         for t in real:
-            hit = resolve_target(t)
+            hit = resolve_target(t, cwd)
             if hit:
                 return hit
         return None
 
+    def command_tokens(segment):
+        try:
+            return shlex.split(segment, posix=True)
+        except ValueError:
+            return re.sub(r"[\"'`,]", " ", segment).split()
+
     commentless = "\n".join(line for line in text.splitlines()
                              if not line.strip().startswith("#"))
-    flat = re.sub(r"[\"'`,]", " ", commentless)
-    for m in re.finditer(r"\bcargo\s+(?:test|nextest\s+run)\b([^\n;|&()]*)", flat):
-        hit = check_cargo(m)
-        if hit:
-            return hit
-    for m in re.finditer(r"\bpython[0-9.]*\b([^\n;|&()]*)", flat):
-        args = m.group(1).split()
-        module = None
-        script_path = None
-        rest = []
-        i = 0
-        while i < len(args):
-            a = args[i]
-            if a == "-m" and i + 1 < len(args):
-                module = args[i + 1]
-                rest = args[i + 2:]
-                break
-            if a == "-c":
-                rest = []
-                break
-            if a in ("-I", "-B", "-E", "-s", "-S", "-u", "-O", "-OO"):
-                i += 1
+    cwd = ""
+    for segment in re.split(r"(?:\r?\n|;|&&|\|\||\|)", commentless):
+        s = segment.strip()
+        if not s:
+            continue
+        toks = command_tokens(s)
+        if not toks:
+            continue
+        if toks[0] == "cd" and len(toks) >= 2:
+            target = toks[1]
+            if target == "..":
+                cwd = cwd.rsplit("/", 1)[0] if "/" in cwd else ""
+            elif target.startswith("/") or target == "-":
+                cwd = ""
+            else:
+                joined = target.lstrip("./")
+                cwd = joined if not cwd else f"{cwd.rstrip('/')}/{joined}"
+            continue
+        for idx, tok in enumerate(toks):
+            if tok == "cargo" or tok.endswith("/cargo"):
+                hit = check_cargo(toks[idx:])
+                if hit:
+                    return hit
+        for idx, tok in enumerate(toks):
+            if not re.fullmatch(r"python[0-9.]*", tok):
                 continue
-            if a.startswith("-"):
-                i += 1
-                continue
-            script_path = a
-            rest = args[i + 1:]
-            break
-        if module:
-            if module == "unittest":
-                targets = [t for t in rest if not t.startswith("-")]
-                if not targets or any("discover" in t for t in rest):
-                    return "python -m unittest without test file"
-                for t in targets:
-                    hit = resolve_target(t)
+            args = toks[idx + 1:]
+            module = None
+            script_path = None
+            rest = []
+            i = 0
+            while i < len(args):
+                a = args[i]
+                if a == "-m" and i + 1 < len(args):
+                    module = args[i + 1]
+                    rest = args[i + 2:]
+                    break
+                if a == "-c":
+                    rest = []
+                    break
+                if a in ("-I", "-B", "-E", "-s", "-S", "-u", "-O", "-OO"):
+                    i += 1
+                    continue
+                if a.startswith("-"):
+                    i += 1
+                    continue
+                script_path = a
+                rest = args[i + 1:]
+                break
+            if module:
+                if module == "unittest":
+                    targets = [t for t in rest if not t.startswith("-")]
+                    if not targets or any("discover" in t for t in rest):
+                        return "python -m unittest without test file"
+                    for t in targets:
+                        hit = resolve_target(t, cwd) or resolve_module(t, cwd)
+                        if hit:
+                            return hit
+                elif module in ("pytest", "py.test"):
+                    hit = check_pytest(rest, cwd)
                     if hit:
                         return hit
-            elif module in ("pytest", "py.test"):
-                hit = check_pytest(rest)
+                else:
+                    hit = resolve_module(module, cwd)
+                    if hit:
+                        return hit
+            elif script_path:
+                hit = resolve_target(script_path, cwd)
                 if hit:
                     return hit
-            else:
-                hit = resolve_module(module)
+                if "--selftest" in rest or "--self-test" in rest:
+                    stripped_script = script_path.lstrip("./")
+                    for cand in (stripped_script, in_cwd(stripped_script, cwd)):
+                        if existing(cand):
+                            return cand
+            break
+        for idx, tok in enumerate(toks):
+            if tok == "pytest" or tok.endswith("/pytest"):
+                hit = check_pytest(toks[idx + 1:], cwd)
                 if hit:
                     return hit
-        elif script_path:
-            hit = resolve_target(script_path)
-            if hit:
-                return hit
-            if "--selftest" in rest or "--self-test" in rest:
-                stripped_script = script_path.lstrip("./")
-                if existing(stripped_script):
-                    return stripped_script
-    for m in re.finditer(r"(?<![\w./-])pytest\b([^\n;|&()]*)", flat):
-        hit = check_pytest(m.group(1).split())
-        if hit:
-            return hit
     for p in card_tests:
         if any(tok == p or tok.startswith(p.rstrip("/") + "/") for tok in tokens):
             return p
@@ -1076,7 +1150,6 @@ def _script_reruns_existing_tests(script_text, attached_texts, card, repo, base_
             if "/" not in tok and any(path.endswith("/" + tok) for path in base_files):
                 return tok
     return None
-
 
 def _event_pr_info():
     ev_path = os.environ.get("GITHUB_EVENT_PATH")
@@ -1206,31 +1279,49 @@ def _pr_body_text():
     return event if event is not None else ""
 
 
-def _trial_manifest_challenges(repo, check_sha):
+def _trial_manifest(repo, check_sha):
     if not check_sha:
-        return None
+        return None, None
     text = _show(repo, check_sha, "check.json")
     if not text:
-        return None
+        return None, "trial card check branch has no check.json"
     try:
         data = json.loads(text)
     except ValueError:
-        return None
+        return None, "trial card check.json is not valid JSON"
     if not isinstance(data, dict):
-        return None
-    challenges = data.get("challenges")
+        return None, "trial card check.json is not an object"
+    return data, None
+
+
+def _trial_manifest_challenges(manifest):
+    challenges = manifest.get("challenges") if isinstance(manifest, dict) else None
     if not isinstance(challenges, list):
         return []
     return [c for c in challenges if isinstance(c, dict)]
+
+
+def _trial_is_pr_entry(c):
+    return isinstance(c, dict) and c.get("when") in (None, "pr")
+
+
+def _trial_entry_matches(c, mc):
+    if c.get("catches") and mc.get("catches") == c.get("catches"):
+        return True
+    if c.get("case") and mc.get("case") == c.get("case"):
+        return True
+    if c.get("id") and mc.get("id") == c.get("id"):
+        return True
+    return False
 
 
 def _trial_challenge_names(challenges, manifest_chs):
     expected = []
     used = set()
     for c in challenges or []:
-        if not isinstance(c, dict) or c.get("when") != "pr":
+        if not _trial_is_pr_entry(c):
             continue
-        name = c.get("id") or c.get("kind") or c.get("case")
+        name = c.get("id") or c.get("case") or c.get("kind")
         if not name:
             continue
         bound = None
@@ -1238,7 +1329,7 @@ def _trial_challenge_names(challenges, manifest_chs):
             for i, mc in enumerate(manifest_chs):
                 if i in used:
                     continue
-                if c.get("catches") and mc.get("catches") == c.get("catches"):
+                if _trial_entry_matches(c, mc):
                     bound = i
                     break
         if bound is not None:
@@ -1254,24 +1345,24 @@ def _trial_challenge_names(challenges, manifest_chs):
     return expected
 
 
-def _trial_challenge_errors(repo, check_sha, challenges):
-    manifest_chs = _trial_manifest_challenges(repo, check_sha)
+def _trial_challenge_errors(repo, check_sha, challenges, base_sha=None, head_sha=None):
+    manifest, manifest_err = _trial_manifest(repo, check_sha)
+    manifest_chs = _trial_manifest_challenges(manifest)
     names = _trial_challenge_names(challenges, manifest_chs)
     body = _pr_body_text()
     errors = []
-    if manifest_chs is not None:
+    if manifest_err:
+        errors.append(manifest_err)
+    if manifest is not None:
+        if base_sha and head_sha:
+            errors.extend(verify_checkout(manifest, base_sha, head_sha, check_sha))
         for c in challenges or []:
             if not isinstance(c, dict) or c.get("when") != "pr":
                 continue
-            name = str(c.get("id") or c.get("kind") or c.get("case") or "")
+            name = str(c.get("id") or c.get("case") or c.get("kind") or "")
             if not name:
                 continue
-            bound = False
-            for mc in manifest_chs:
-                if c.get("catches") and mc.get("catches") == c.get("catches"):
-                    bound = True
-                    break
-            if not bound:
+            if not any(_trial_entry_matches(c, mc) for mc in manifest_chs):
                 errors.append(f"challenge {name} missing from check.json")
     for name in names:
         pat = re.compile(r"RESULT\s+challenge_" + re.escape(name) + r"\s+ok\b")
@@ -1558,19 +1649,7 @@ def _trusted_pair(ch, want, challenges):
 
 
 def _is_bad_patch_product_file(path, card, challenges=None):
-    owns_edits = []
-    if isinstance(card, dict):
-        for key in ("owns", "edits", "creates"):
-            vals = card.get(key)
-            if isinstance(vals, list):
-                owns_edits.extend(v for v in vals if isinstance(v, str))
-    if owns_edits:
-        return _is_mutation_patch_file(path, card, challenges)
-    if _is_test_file(path, card) or path.startswith(("tests/", "check/", ".github/", "docs/")):
-        return False
-    if _is_fixture_like_path(path):
-        return False
-    return True
+    return _is_mutation_patch_file(path, card, challenges)
 
 
 def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want, run_env,
@@ -1959,7 +2038,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
         trial_check_sha = (check_rev_trial.stdout.strip()
                            if check_rev_trial is not None and check_rev_trial.returncode == 0 else None)
         trial_errors = _trial_challenge_errors(repo, trial_check_sha,
-                                               _trusted_challenges(repo, merge_base, card_id))
+                                               _trusted_challenges(repo, merge_base, card_id),
+                                               merge_base, head_sha)
         cases = card.get("cases") or []
         if all((c or {}).get("run") for c in cases):
             if trial_errors:
