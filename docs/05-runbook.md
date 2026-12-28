@@ -898,11 +898,11 @@ gh pr create --base main --head task/P2-G01 --title "[P2-G01] <标题>" --body-f
 | pi 的退出码 | 0.85.1 文档没写；1.9.0 说 JSON 模式下回答失败不会让退出码非 0。所以不作判据 | 1.9.0 `cli-integration.md` | 不需要核 |
 | DeepSeek 的模型 id | pi 两个版本的内置目录里都有 `deepseek-v4-pro`；本机 0.85.1 把它定为 DeepSeek 的默认模型。DeepSeek 定价页列着 `deepseek-v4-pro`：这一条来自项目里另一份调研，我没有亲自打开那一页 | 本机安装包的 `pi-ai/dist/providers/data/deepseek.json` 和 `dist/core/model-resolver.js`；上游 `deepseek.ts`；`api-docs.deepseek.com/quick_start/pricing` | 试跑 |
 | `PI_TELEMETRY=0` 在 1.9.0 是否还有效 | 1.9.0 的环境变量文档没列；`PI_OFFLINE=1` 两个版本都有 | 两个版本的 `environment-variables.md` | 不影响流程 |
-| `gh pr checks --required --json name,bucket` | 官方手册有这些开关和字段；一期在真仓库上一直用它；需要的 gh 最低版本没查 | `cli.github.com/manual/gh_pr_checks` | Phase 0 在 owner 的 Mac 上第一次用时看（P0-G02 起） |
-| `gh run list --commit`、`gh run view --log-failed` | 官方手册有；没实跑 | gh 手册 | Phase 0 在 owner 的 Mac 上第一次用时看 |
+| `gh pr checks --required --json name,bucket` | 官方手册有这些开关和字段；一期在真仓库上一直用它；需要的 gh 最低版本没查 | `cli.github.com/manual/gh_pr_checks` | 不需要再核；换旧版 gh 时先看 |
+| `gh run list --commit`、`gh run view --log-failed` | 官方手册有；`lane.sh` 在真仓库上一直用 | gh 手册 | 不需要再核 |
 | 分支保护在哪些仓库里有 | 已核实（GitHub 文档的原文），结论是 1.1 开头那张表；留在这里只为指出处 | `docs/00-assumptions.md` 6.10 | 不需要核 |
 | 合并整条路（第 5 节）和 `lane.sh` 本身 | 已定：已跑过，合了 200 个 PR。`gh pr merge` 的 `--squash`、`--match-head-commit` 对着 gh 的源码核过。第 1、3、5、7、8、9 步的主要分支（main 红时不开工、等 main 变绿、重跑一次失败的作业、合并失败重试、冲突、合并了但命令报错、别的卡的桩、自己留的桩；旧的 Cubic 结果、重跑后的新一次尝试、一直不出结果、必过检查缺一项、认不出的场景名；第 8 步只有无行内评论、重跑后等新一次尝试这一路）由 CI 的 `plan` 作业跑 `bash tools/lane_sim/run.sh` 覆盖（`tools/selftest.sh` 调它；本地裸仓库加假的 `gh`、`pi`、`cargo`），24 个场景全过；故意改坏 `lane.sh` 的三处，对应场景都报 FAIL。shellcheck 只剩中文引号和单引号里的 `$` 两类提示，都是有意的 | `raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/pr/merge/merge.go` | 执行机装好后先用一张 S 号的 cheap 卡试跑，第一张卡合并时看 |
-| `gh run list --status completed --event push`、`gh pr view --json mergeable` | 官方手册有这些开关和字段；`mergeable` 刚推完时是 `UNKNOWN`，过一会儿才算出来（所以失败后先等 30 秒再查）；没实跑 | gh 手册（`gh run list`、`gh pr view`） | 第一张卡合并时看 |
+| `gh run list --status completed --event push`、`gh pr view --json mergeable` | 官方手册有这些开关和字段；`mergeable` 刚推完时是 `UNKNOWN`，过一会儿才算出来（所以失败后先等 30 秒再查）；`lane.sh` 在真仓库上一直用 | gh 手册（`gh run list`、`gh pr view`） | 不需要再核 |
 | `todo!()` 的 panic 信息格式和路径 | Rust 1.73 起是两行：`thread '<名字>' panicked at <文件>:<行>:<列>:`，下一行是 `not yet implemented`；工作区里的包，路径是相对工作区根的（cargo 在工作区根调 rustc）。`lane.sh` 也认绝对路径（去掉工作树前缀）。用一份手造的日志试过解析，没在真测试输出上跑过 | Rust 标准库 `todo!` 的文档 | 第一张撞上的卡 |
 | Cubic 的检查项名 `Cubic` | 只来自 Cubic 文档；评审时在公开的样例 PR 上没读到检查项 | `cursor.com/docs/bugbot.md`（现在跳转到 `docs.grok.com/build/agents-window/bugbot.md`，页面品牌写的是 Grok Build） | 第一张卡的 PR 上跑第 4 节的命令 |
 | Cubic 的审查 `commit_id` 等于它看的那一版、行内评论的 `original_commit_id` 等于那一版 | 字段是 GitHub 的标准字段；Cubic 这样填是推断 | 评审时读过的公开样例 PR 只核了评论人和正文格式 | 第一张卡的 PR 上跑第 4 节的命令 |

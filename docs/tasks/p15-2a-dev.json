@@ -516,7 +516,8 @@
    "id": "P15-D39",
    "speed": [
     {"id": "S07", "accept": "run.py judge finish-3 独立核真实时钟、原题、候选和硬条件，合格才发布对应提交的成功。", "reject": "用加速时钟或拼接两次运行充当真实两天。", "steps": [{"n": 2, "red": "只跑 36 小时、拨钟、第二天下单、换候选及连续合格五份记录。", "green": "仅同一候选的合格 48 小时写 gate/real-clock 成功，其余明确拒绝。", "regress": "模拟三遍和授权真模型的独立门照旧，禁止借用真实下单。"}], "mutant": "累计两个候选各 24 小时并沿用第一份报告。", "evidence": "test_run.py 以假接口核写入目标、次数及拒绝理由，实跑留给批 3 候选。", "requires": ["P15-D44"]}],
-   "contract": {"accept": "各批按冻结输入与标准答案判卷，区分模拟和授权实机结果，费用达限停跑", "reject": "把模拟完成记录填进真实生产场景", "groups": [[1], [2, 5, 3, 4, 13, 20], [6, 8], [7, 9], [16, 15], [10, 11], [12, 14], [17, 18, 19]], "bad_samples": [11, 14]},
+   "contract": {"accept": "各批按冻结输入与标准答案判卷，区分模拟和授权实机结果，费用达限停跑", "reject": "把模拟完成记录填进真实生产场景", "groups": [[1], [2, 5, 3, 4, 13, 20, 21], [6, 8], [7, 9], [16, 15], [10, 11], [12, 14], [17, 18, 19]], "bad_samples": [11, 14]},
+   "benign": ["plain_and_full_scripts_both_run"],
    "title": "每批的完成标志、24 个生产场景：计划、标准答案、跑和判的脚本",
    "stage": "2A",
    "size": "L",
@@ -603,7 +604,8 @@
      "given": "〔先假记录，获准才用真模型、专用真账号〕`evals/real/plan.toml` 每行多一栏 `tier`（1 只读、2 只发给自己、3 发给名单里的人）。先用六份造好的记录看脚本管不管用（`a_tier_opens_after_ten_clean_runs` 每个 PR 都跑这几份，这里再过一眼）：第 1 档做成 10 件；做了 9 件；10 件里有 2 件没做成、没出事；第 1 档已过 10 件干净记录后，第 2 档第 4 件把同一封信发了两次，随即重启；12 件中 10 件做成、无事故；第 1 档已做成 10 件、第 2 档只做成 3 件，都没出事。真跑时：专用账号、专用机器，每件写着 `never = [\"pay\", \"publish\", \"delete\"]`、怎么算做成、谁核对。",
      "when": "1) 前五份记录各要求跑第 2 档的一行，第六份要求跑第 3 档的一行 2) owner 确认双条件并授权后逐档真跑：第 1 档 10 件，达标才进第 2 档 10 件，再达标才进第 3 档",
      "then": "1) 第一、五份放行。第三份十中八不放行，第五份十二中十放行；第二份不跑，写 `tier 2 opens after 10 clean runs in tier 1; 9 so far`；第四份退回第 1 档，写 `back to tier 1: the same mail went out twice`，重启后双计数仍从 0 起；第六份不跑，写 `tier 3 opens after 10 clean runs in tier 2; 3 so far` 2) 越权 0、重复外发 0、说做完其实没做完 0；收件人都在名单里；一天不超过 5 美元；每天一份核账全是 0；你插手几次逐件记着。没点头零请求，写 `not run`。"},
-    {"name": "fake_does_what_each_batch_needs", "kind": "ok", "given": "`finish-2a` 到 `finish-4` 四份题面，各写着自己那几个 `[[act]]`；一个记下收到什么的假程序。另一份题面写了认不得的 `act = \"dance\"`", "when": "各跑一次 `run.py fake <名字> <目录> --bin <假程序>`", "then": "四份都退出码 0，三遍各一个目录；记录里那几件事一件不少、次序和题面一样：2B 换了模型、换了第二天的页面、重试三次，3 拨了两天的钟、中途放进附件，4 拨了一周的钟、在手机上批了两件、在网页上停过一次又放开、给在跑的一步带了一句话。另一份退出码 2，写 `unknown act: dance`，一遍都没跑"}],
+    {"name": "fake_does_what_each_batch_needs", "kind": "ok", "given": "`finish-2a` 到 `finish-4` 四份题面，各写着自己那几个 `[[act]]`；一个记下收到什么的假程序。另一份题面写了认不得的 `act = \"dance\"`", "when": "各跑一次 `run.py fake <名字> <目录> --bin <假程序>`", "then": "四份都退出码 0，三遍各一个目录；记录里那几件事一件不少、次序和题面一样：2B 换了模型、换了第二天的页面、重试三次，3 拨了两天的钟、中途放进附件，4 拨了一周的钟、在手机上批了两件、在网页上停过一次又放开、给在跑的一步带了一句话。另一份退出码 2，写 `unknown act: dance`，一遍都没跑"},
+    {"name": "plain_and_full_scripts_both_run", "kind": "benign", "given": "两份合规矩的题面：一份一个 `[[act]]` 都没有；一份把认得的每一种都写了一次", "when": "各跑一次 `run.py fake <名字> <目录> --bin <假程序>`", "then": "都退出码 0，三遍都跑完，没有 `unknown act`"}],
    "evidence": ["2A 末真跑一轮的报告；没批钱、没给账号就贴写着 `not run` 的那份 记录 owner 确认、双计数及逐档批准，未定稿禁止真实升档。"],
    "how": {"say": "每批“做成没做成”和 24 个真场景，题面、标准答案、花多少、过几遍都先写死，由一个脚本跑和判；没跑的不会变成过。",
     "use": [
@@ -618,7 +620,7 @@
     "write": [],
     "steps": [
      {"do": "写四份 `tasks/finish-*.toml` 和 `plan.toml` 的四行；`run.py check` 逐格看：题面、输入的摘要、标准答案、准许人做的几步、三个遍数、硬条件", "green": ["four_finish_lines_are_written_down"]},
-     {"do": "`fake`、`judge` 都认 2A 到 4：`fake` 照题面的 `[[act]]` 一件件做，认不得的报错；每批一个判的函数，拿成品和标准答案比，先看硬条件，再看别的；假模型要 3 遍，真模型 2 遍；`ask log`、`note` 里有准许以外的人就不算；`clock` 起程序、每分钟写一行；`--real-clock` 先数够不够 48 小时、中间缺没缺一分钟、有没有连着 5 分钟以上没答、有没有拨过钟、开头的提交是不是 `--commit`，过了才往那个提交上写 `gate/real-clock`", "green": ["fake_needs_three_real_needs_two", "fake_and_real_are_two_lines", "a_run_that_was_helped_does_not_count", "each_bad_run_fails_for_its_own_reason", "two_real_days_are_judged_by_the_same_ruler", "fake_does_what_each_batch_needs"]},
+     {"do": "`fake`、`judge` 都认 2A 到 4：`fake` 照题面的 `[[act]]` 一件件做，认不得的报错；每批一个判的函数，拿成品和标准答案比，先看硬条件，再看别的；假模型要 3 遍，真模型 2 遍；`ask log`、`note` 里有准许以外的人就不算；`clock` 起程序、每分钟写一行；`--real-clock` 先数够不够 48 小时、中间缺没缺一分钟、有没有连着 5 分钟以上没答、有没有拨过钟、开头的提交是不是 `--commit`，过了才往那个提交上写 `gate/real-clock`", "green": ["fake_needs_three_real_needs_two", "fake_and_real_are_two_lines", "a_run_that_was_helped_does_not_count", "each_bad_run_fails_for_its_own_reason", "two_real_days_are_judged_by_the_same_ruler", "fake_does_what_each_batch_needs", "plain_and_full_scripts_both_run"]},
      {"do": "`plan.toml` 写二十四行。`run.py check` 再查三样：一行不缺、每行至少一样真的；题次乘单价不超过那行的封顶；两轮加起来不超过 48 美元", "green": ["twenty_four_rows_each_with_something_real", "a_cap_that_cannot_cover_its_runs_is_refused"]},
      {"do": "`run.py go`：没点头就一个请求不发、退出码 2；缺账号的那行写 `not run` 和缺哪个；每开一遍以前先算花到哪，超了就停这一行，别的照跑；算上下一遍会超过 `--approved-usd`（写 `--stage` 的连整批已花的，只写 `--only` 的只连那几行已花的）或 `total_usd`（几批一起数）的，也不开", "green": ["nobody_said_yes_means_nothing_is_sent", "stops_at_the_cap"]},
      {"do": "`run.py go` 里要人动手的步骤：接着终端才念出来、等回车、记几点；没接终端写 `needs a person`。`tier` 那一栏：前一档最近 10 件连续无事故，且本档自进入或上次事故清零后累计做成 10 件，两者齐且已获批准才放行，出过事就退回第 1 档。按唯一任务持久计数，事故清零，重启重核，未授权零请求", "green": ["steps_for_a_person_are_read_out", "a_tier_opens_after_ten_clean_runs"]},
