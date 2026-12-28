@@ -32,7 +32,7 @@ def _module_paths(lines):
             j = src.find("\n", i)
             if j < 0: j = n
             buf.append(" " * (j - i)); i = j; continue
-        if c in ('"', "'") or (c == 'r' and i + 1 < n and src[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and src[i + 1] in ('"', "'", 'r')):
+        if c in ('"', "'") or (c == 'r' and i + 1 < n and src[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and (src[i + 1] in ('"', "'") or (src[i + 1] == 'r' and i + 2 < n and src[i + 2] in ('"', '#')))):
             j = _skip_lit(src, i)
             if j <= i: j = i + 1
             buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
@@ -138,7 +138,7 @@ def _disabled_skip(s):
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
-    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0\s*\))", s):
+    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)", s):
         return False
     if s.startswith("sys.exit") and lines[n][:1] in (" ", "\t"):
         return False
@@ -335,6 +335,7 @@ def _cfg_eval(expr, osname):
                 a = args[0] if args else True
                 return None if a is None else (not a)
             return None
+        if t == "test": return True
         if t == "unix": return unix
         if t == "windows": return win
         if peek() == "=":
@@ -350,11 +351,11 @@ def _cfg_eval(expr, osname):
         return None
 
 def _cfg_never(attr_text):
-    i = 0
+    exprs = []; i = 0
     while True:
         m = re.search(r"\bcfg\s*\(", attr_text[i:])
         if not m:
-            return False
+            break
         start = i + m.end() - 1
         depth = 0; j = start; n = len(attr_text)
         while j < n:
@@ -370,11 +371,14 @@ def _cfg_never(attr_text):
                 if depth == 0:
                     break
             j += 1
-        expr = attr_text[start + 1:j]
-        vals = [_cfg_eval(expr, o) for o in ("linux", "macos", "windows")]
-        if all(v is False for v in vals):
-            return True
+        exprs.append(attr_text[start + 1:j])
         i = j + 1
+    if not exprs:
+        return False
+    for o in ("linux", "macos", "windows"):
+        if all(_cfg_eval(e, o) is not False for e in exprs):
+            return False
+    return True
 
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
@@ -541,6 +545,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         new_tc = _top_const(al, mods_new, ranges_new)
         for (mod, k), cnt in old_tc.items():
             if new_tc[(mod, k)] < cnt:
+                if sum(v for (m2, k2), v in new_tc.items() if k2 == k) >= cnt:
+                    continue
                 issues.append(f"let literal changed or removed: {k}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
