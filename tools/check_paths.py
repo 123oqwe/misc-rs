@@ -338,9 +338,6 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif _exit_zero_disabled(al, n, s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
-    raw_masked_al = re.sub(r'b?r(#*)".*?"\1',
-                           lambda m: re.sub(r"[^\n]", " ", m.group(0)),
-                           after, flags=re.S).splitlines()
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
     bl, al = bclean, aclean
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
@@ -522,7 +519,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if n < len(raw_masked_al) and raw_masked_al[n] == al[n] and _no_block_comments(s) != s:
+        if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):
