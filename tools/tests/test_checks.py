@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import pathlib
+import random
 import re
 import runpy
 import shutil
@@ -1130,6 +1131,8 @@ class P15D01TrialChecks(unittest.TestCase):
                 errors.append(f"missing RESULT {need}")
         if truth.get("arch") and truth["arch"] not in text:
             errors.append("wrong architecture")
+        if truth.get("arch") and f"arch: {truth['arch']}" not in lines:
+            errors.append("wrong architecture")
         return errors
 
     def test_one_script_one_system(self):
@@ -1154,9 +1157,11 @@ class P15D01TrialChecks(unittest.TestCase):
         truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
                  "arch": "x86_64", "results": ["sqlite_builds_on_five_targets"]}
         good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\nx86_64\nRESULT sqlite_builds_on_five_targets ok\n"
+        good = good.replace("x86_64", "arch: x86_64")
         self.assertEqual([], self._receipt_errors(good, truth))
         self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
         self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("arch: x86_64", "x86_64\narch: aarch64"), truth))
         self.assertTrue(self._receipt_errors(good.replace("RESULT sqlite_builds_on_five_targets ok", "RESULT sqlite_builds_on_five_targets fail"), truth))
 
     def _userns_errors(self, text):
@@ -1303,6 +1308,8 @@ class FixTrialJobChecks(unittest.TestCase):
         self.assertIn("workflow_call:", on)
         for bad in ("push:", "pull_request:", "schedule:", "workflow_run:"):
             self.assertNotIn(bad, on)
+        keys = set(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):", on))
+        self.assertEqual({"workflow_dispatch", "workflow_call"}, keys)
 
     def test_locked_maps_to_one_and_open_to_zero(self):
         t = self._text(".github/workflows/trial.yml")
@@ -2142,6 +2149,62 @@ class P15GuardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("assertion changed or removed", out)
 
+    def test_fixture_delete_readd_different_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "one\n")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "two\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed", out)
+
+    def test_fixture_deleted_then_restored_identical_is_allowed(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tests/data/sample.txt": "one\n"}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "one\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gate_without_conclusion_is_rejected(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n", "docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "tools/gate.py", "new\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("门卡没有改 docs/gates/ 下的结论文件", r.stdout + r.stderr)
+
+    def test_gate_evidence_and_conclusion_only_passes(self):
+        card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "evals/evidence/x.json"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "docs/gates/1.md", "new\n")
+            write(tmp, "evals/evidence/x.json", "{}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_card_with_zero_changed_files_is_rejected(self):
+        card = self.card("P15-A02", edits=["crates/a/src/a.rs"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n"}, [card])
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("改了 0 个文件", r.stdout + r.stderr)
+
     def test_gate_docs_only_skips_first_commit(self):
         card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "tests/data/x.json"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -2204,6 +2267,7 @@ class P15GuardChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.mk_repo(tmp, {"tools/gate.py": "old\n"}, [card])
             write(tmp, "evals/evidence/bank.json", "{}\n")
+            write(tmp, "docs/gates/1.md", "new\n")
             self.commit(tmp)
             r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3903,8 +3967,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
     def test_result_line_requires_anchored_result_after_backticks(self):
         b = break_module()
         for line in ("RESULT challenge_ch1 ok", "`RESULT challenge_ch1 ok`",
-                     "  `RESULT challenge_ch1 ok`  ", "RESULT challenge_ch1 ok，记录在案",
-                     "RESULT challenge_ch1 ok, noted", "RESULT challenge_ch1 ok 其他文字"):
+                     "  `RESULT challenge_ch1 ok`  ", "**RESULT challenge_ch1 ok**",
+                     "- RESULT challenge_ch1 ok", "* RESULT challenge_ch1 ok"):
             self.assertTrue(b["_result_line_ok"](line, "challenge_ch1"), line)
         for line in ("跑完在这里写 RESULT challenge_ch1 ok",
                      "> not yet: RESULT challenge_ch1 ok/fail",
@@ -3914,7 +3978,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         for line in ("RESULT challenge_ch1 fail", "RESULT challenge_ch1 fail，记录在案",
                      "`RESULT challenge_ch1 fail`", "RESULT challenge_ch1 ok/fail",
                      "RESULT challenge_ch1 ok|fail", "RESULT challenge_ch1 ok? not yet",
-                     "`RESULT challenge_ch1 ok/fail`", "RESULT challenge_ch1 okay"):
+                     "`RESULT challenge_ch1 ok/fail`", "RESULT challenge_ch1 okay",
+                     "RESULT challenge_ch1 ok，记录在案", "RESULT challenge_ch1 ok, noted",
+                     "RESULT challenge_ch1 ok 其他文字", "RESULT challenge_ch1: ok"):
             self.assertFalse(b["_result_line_ok"](line, "challenge_ch1"), line)
         self.assertIsNone(b["_result_line_ok"]( "RESULT challenge_ch1X ok", "challenge_ch1"))
         self.assertIsNone(b["_result_line_ok"]( "RESULT challenge_ch1，ok", "challenge_ch1"))
@@ -3924,7 +3990,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
                 "cases": [{"name": "a", "kind": "ok", "run": "trial"},
                           {"name": "x", "kind": "err"}],
-                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+                "owns": ["product.py", "product2.py"], "tests": [], "green_cmd": "true"}
         trusted = [
             {"kind": "fault", "when": "pr", "catches": "x",
              "how": "另跑一次", "red": "结论不对"},
@@ -3938,8 +4004,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             {"id": "ch_b", "when": "pr", "catches": "y"},
             {"id": "ch_c", "when": "pr", "catches": "z"},
         ]
-        body = ("RESULT challenge_ch_a ok\nRESULT challenge_ch_b ok，记录在案\n"
-                "RESULT challenge_ch_c ok 其他文字\n")
+        body = "RESULT challenge_ch_a ok\nRESULT challenge_ch_b ok\nRESULT challenge_ch_c ok\n"
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp, trusted, challenges, card=card)
@@ -3956,7 +4021,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
                 "cases": [{"name": "a", "kind": "ok", "run": "trial"},
                           {"name": "x", "kind": "err"}],
-                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+                "owns": ["product.py", "product2.py"], "tests": [], "green_cmd": "true"}
         trusted = [
             {"kind": "hidden", "when": "pr", "catches": "x",
              "how": "另造 20 行", "red": "不对"},
@@ -4035,21 +4100,27 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             self.assertIn("RESULT is not ok", "\n".join(errors), errors)
             errors = b["run_round"](root, "P1-X77", base, head, check,
                                     str(pathlib.Path(tmp) / "o6.json"),
-                                    "`RESULT challenge_hidden ok`\nRESULT challenge_hidden ok，记录在案\n"
-                                    "RESULT challenge_hidden ok 其他文字\n")
+                                    "`RESULT challenge_hidden ok`\n**RESULT challenge_hidden ok**\n"
+                                    "- RESULT challenge_hidden ok\n")
             self.assertEqual(errors, [], errors)
             errors = b["run_round"](root, "P1-X77", base, head, check,
                                     str(pathlib.Path(tmp) / "o7.json"),
+                                    "RESULT challenge_hidden ok，记录在案\n")
+            self.assertIn("RESULT is not ok", "\n".join(errors), errors)
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o8.json"),
                                     "RESULT challenge_hiddenX ok\nRESULT challenge_hidden，ok\n")
             self.assertIn("missing RESULT challenge_hidden ok", "\n".join(errors), errors)
     def test_result_line_rejects_non_ok_markers_and_failure_tails(self):
         b = break_module()
         for line in ("RESULT challenge_ch1 ok", "`RESULT challenge_ch1 ok`",
-                     "RESULT challenge_ch1 ok，记录在案", "RESULT challenge_ch1 ok, run 123",
-                     "RESULT challenge_ch1: ok", "**RESULT challenge_ch1 ok**"):
+                     "**RESULT challenge_ch1 ok**", "- RESULT challenge_ch1 ok"):
             self.assertTrue(b["_result_line_ok"](line, "challenge_ch1"), line)
         bad_lines = (
             "- RESULT challenge_ch1 fail",
+            "RESULT challenge_ch1 ok，记录在案",
+            "RESULT challenge_ch1 ok, run 123",
+            "RESULT challenge_ch1: ok",
             "**RESULT challenge_ch1 fail**",
             "RESULT challenge_ch1: fail",
             "RESULT challenge_ch1:fail",
@@ -4136,7 +4207,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
                 "cases": [{"name": "a", "kind": "ok", "run": "trial"},
                           {"name": "x", "kind": "err"}],
-                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+                "owns": ["product.py", "product2.py"], "tests": [], "green_cmd": "true"}
         trusted = [
             {"kind": "hidden", "when": "pr", "catches": "x"},
             {"kind": "hidden", "when": "pr", "catches": "y"},
@@ -4210,7 +4281,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
                 "cases": [{"name": "a", "kind": "ok", "run": "trial"},
                           {"name": "x", "kind": "err"}],
-                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+                "owns": ["product.py", "product2.py"], "tests": [], "green_cmd": "true"}
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp,
@@ -4434,16 +4505,18 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         bare = {"id": "P15-F20"}
         challenges = [{"catches": "x"}]
         for path in ("tools/break.py", "tools/check_paths.py",
-                     "model/gen_vectors.py", "crates/agent-runtime/src/testkit/mod.rs",
+                     "model/gen_vectors.py", "tools/inject.py",
                      "tools/tests/test_checks.py", "README.md"):
-            self.assertFalse(b["_is_mutation_patch_file"](path, bare, challenges), path)
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare, challenges))
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare))
-        self.assertTrue(b["_is_mutation_patch_file"]("tools/inject.py", bare, challenges))
-        card = {"id": "P1-X77", "tests": [], "cases": [{"name": "x", "kind": "err"}],
-                "green_cmd": "true"}
-        for label, target in (("tools", "tools/break.py"),
-                              ("testkit", "crates/agent-runtime/src/testkit/mod.rs")):
+            self.assertFalse(b["_is_bad_patch_file"](path, bare, challenges), path)
+        self.assertTrue(b["_is_bad_patch_file"]("crates/agent-runner/src/lib.rs", bare, challenges))
+        self.assertTrue(b["_is_bad_patch_file"]("crates/agent-runner/src/lib.rs", bare))
+        self.assertTrue(b["_is_bad_patch_file"]("crates/agent-runtime/src/testkit/mod.rs",
+                                                bare, challenges))
+        card = {"id": "P1-X77", "owns": ["product.py", "product2.py"], "tests": [],
+                "cases": [{"name": "x", "kind": "err"}], "green_cmd": "true"}
+        for label, target, scope_status in (
+                ("tools", "tools/break.py", "patch_failed"),
+                ("testkit", "crates/agent-runtime/src/testkit/mod.rs", "survived")):
             with tempfile.TemporaryDirectory() as tmp:
                 patch = ("--- a/%s\n+++ b/%s\n@@ -1 +1 @@\n-old\n+new\n"
                          % (target, target))
@@ -4463,6 +4536,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 joined = "\n".join(errors)
                 self.assertIn("ch_bad_scope", joined, (label, errors))
                 self.assertIn("never went red", joined, (label, errors))
+                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_bad_scope")
+                self.assertEqual(rec["status"], scope_status, (label, errors, rec))
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp,
@@ -4704,9 +4780,16 @@ class BreakScriptChallengeChecks(unittest.TestCase):
 
     def test_cases_mutation_patch_scope_rejects_fixtures_testkit_ci_and_unowned(self):
         b = break_module()
+        card = {"id": "P1-X77", "owns": ["product.py"], "tests": []}
+        self.assertTrue(b["_is_bad_patch_file"]("crates/a/src/testkit/fake.rs", card))
+        self.assertFalse(b["_is_bad_patch_file"]("tests/data/a.json", card))
+        self.assertFalse(b["_is_bad_patch_file"]("crates/a/tests/fake.rs", card))
+        self.assertFalse(b["_is_bad_patch_file"]("check/scope.json", card))
+        self.assertFalse(b["_is_bad_patch_file"](".github/workflows/ci.yml", card))
+        self.assertFalse(b["_is_bad_patch_file"]("tools/foo.py", card))
         targets = (
             ("tests/data/a.json", "{}\n"),
-            ("crates/a/src/testkit/fake.rs", "x\n"),
+            ("check/scope.json", "{}\n"),
             (".github/workflows/ci.yml", "name: ci\n"),
             ("tools/foo.py", "x\n"),
         )
@@ -4837,6 +4920,45 @@ def old_deps_digest(plan_mod, root):
     return hashlib.sha256(json.dumps(d, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest(), d
 
 
+class PlanBuildersTable(unittest.TestCase):
+    """`plan.py` 查“谁建出这个文件”改成了查表：答案要和逐个比的一样。"""
+
+    KEYS = ("owns", "tests", "fixtures", "creates")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = runpy.run_path(str(TOOLS / "plan.py"))
+
+    def one_by_one(self, cards, path):
+        return [i for i, c in cards.items() for k in self.KEYS for p in c.get(k) or []
+                if self.plan["_path_match"](path, p)]
+
+    def test_answers_and_order_match_one_by_one(self):
+        rnd = random.Random(7)
+        parts = ["a", "b", "ab", "a*", "*", "?", "[ab]", "c.rs", "*.rs"]
+
+        def pick():
+            return "/".join(rnd.choice(parts) for _ in range(rnd.randint(1, 4))) + rnd.choice(["", "", "/"])
+        found = 0
+        for _ in range(200):
+            cards = {f"C{i}": {k: [pick() for _ in range(rnd.randint(0, 3))] for k in rnd.sample(self.KEYS, 2)}
+                     for i in range(9)}
+            table = self.plan["_Builders"](cards)
+            for path in [pick() for _ in range(20)]:
+                want = self.one_by_one(cards, path)
+                found += bool(want)
+                self.assertEqual(table.of(path), want, path)
+                ids = {"C1", "C4", "nobody"}
+                self.assertEqual(self.plan["_made_by"](table, path, ids), sorted(set(want) & ids), path)
+        self.assertGreater(found, 1000)
+
+    def test_a_folder_builds_what_is_inside_only(self):
+        table = self.plan["_Builders"]({"A": {"owns": ["x/y"]}, "B": {"creates": ["x/"]}, "C": {"tests": ["x/*.rs"]}})
+        self.assertEqual(table.of("x/y/z.md"), ["A", "B"])
+        self.assertEqual(table.of("x/yy.rs"), ["B", "C"])
+        self.assertEqual(table.of("x"), [])
+
+
 class P15PlanChecks(unittest.TestCase):
     def check_ok(self, root):
         r = run_plan(root, "check")
@@ -4911,6 +5033,20 @@ class P15PlanChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("P15-E02", r.stdout)
             self.assertIn("stage", r.stdout)
+
+    def test_a_file_name_that_is_not_text_is_named_not_a_crash(self):
+        how = {"steps": [{"do": "x", "green": ["ok"]}], "write": [{"file": "a/b.rs", "what": "x"}],
+               "change": [{"file": "c.rs", "at": "f", "to": "x"}]}
+        for field in ("creates", "fixtures"):
+            for bad in ([5], [None, "a/"], "a/", 5):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", how=how, **{field: bad})]})
+                    r = run_plan(root, "check")
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(f"P15-E01: field {field} has wrong type", r.stdout)
+                    self.assertNotIn("Traceback", r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_ok(base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", creates=["tests/data/new.json"])]}))
 
     def test_phase_order_is_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5355,6 +5491,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -5363,6 +5500,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             book = root / "docs/tasks/_p15-challenges.json"
             data = json.loads(book.read_text(encoding="utf-8"))
@@ -6532,6 +6670,174 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
             self.assertEqual(lines[-1], "did 299 ledgers", r.stdout)
+class Debts2Checks(unittest.TestCase):
+    EXAMPLES = [
+        ('模块常量改值，别的模块凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+        ('改成 1 + 1，别处凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 1 + 1;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+        ('同模块函数里凑数', 'const W: i32 = 1;\n', 'const W: i32 = 2;\nfn pad() {\nconst W: i32 = 1;\n}\n', 1),
+        ('测试改成 1 + 1，别的模块放同名', 'mod a {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet want = 1 + 1;\nassert_eq!(f(), want);\n}\n}\nmod z {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n', 1),
+        ('帮手去掉字面 let', 'fn want() -> u32 {\nlet w = 5;\nw\n}\n', 'fn want() -> u32 {\n6\n}\n', 1),
+        ('同名测试改第二个', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 6;\n}\n}\n', 1),
+        ('搬模块又改值', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod m {\n#[test]\nfn t() {\nlet w = 2;\n}\n}\n', 1),
+        ('删掉常量', 'const W: i32 = 1;\n#[test]\nfn t() {\nx();\n}\n', '#[test]\nfn t() {\nx();\n}\n', 1),
+        ('同名测试都没改', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n// more\n', 0),
+        ('impl 上面加同名常量', 'impl T for A {\nconst NAME: u8 = 1;\n}\n', 'impl T for B {\nconst NAME: u8 = 2;\n}\nimpl T for A {\nconst NAME: u8 = 1;\n}\n', 0),
+        ('整个模块改名', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
+        ('同名方法放进另一个 impl 里凑数', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl Z {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('impl 头写两行，另一个里凑数', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl N for B<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('同一条测试里写了两遍，改掉第二个', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 1;\nassert_eq!(g(), w);\n}\n}\n', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 2;\nassert_eq!(g(), w);\n}\n}\n', 1),
+        ('把一个 impl 原样搬进模块', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\nmod b {\nimpl T for B {\nconst NAME: u8 = 2;\n}\n}\n', 0),
+        ('宏里的 let 改值', 'macro_rules! m {\n() => {\nlet want = 5;\n}\n}\n', 'macro_rules! m {\n() => {\nlet want = 6;\n}\n}\n', 1),
+        ('前面加个有同名方法的 impl', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl Z {\nfn n() -> u32 {\nlet w = 9;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
+        ('测试和常量搬进模块', 'const W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
+        ('没断言的帮手改名', 'fn port() -> u16 {\nlet p = 5;\np\n}\n', 'fn port2() -> u16 {\nlet p = 5;\np\n}\n', 0),
+        ('常量搬进用它的测试', 'const E: u32 = 1;\n#[test]\nfn t() {\nx();\n}\n', '#[test]\nfn t() {\nconst E: u32 = 1;\nx();\n}\n', 0),
+        ('前面加个同名测试的模块', 'mod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 9;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 0),
+        ('注释里有落单的引号', 'const Z: i32 = 3;\nmod a {\nconst S: i32 = 1;\n}\n', 'const Z: i32 = 3;\n// 27" screen\nmod a {\nconst S: i32 = 1;\n}\n', 0),
+    ]
+    DISABLED = [
+        ('sh 只有 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 0\n', 1),
+        ('sh 先 exit 0;', 'tools/tests/test_a.sh', '', '#!/bin/sh\nexit 0;\nfalse\n', 1),
+        ('sh 末尾 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\ntest -f x\nexit 0\n', 0),
+        ('os 永远不编', 'crates/x/tests/os_a.rs', '', '#![cfg(any())]\n#[test]\nfn t() {}\n', 1),
+        ('os cfg(false)', 'crates/x/tests/os_a.rs', '', '#![cfg(false)]\n#[test]\nfn t() {}\n', 1),
+        ('os all(unix, windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(all(unix, windows))]\n#[test]\nfn t() {}\n', 1),
+        ('os 永远不编，后面带注释', 'crates/x/tests/os_a.rs', '', '#![cfg(any())] // later\n#[test]\nfn t() {}\n', 1),
+        ('sh set -eu; exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu; exit 0\ntest -f x\n', 1),
+        ('raise SystemExit(0) 顶格', 'tools/tests/test_a.py', '', 'raise SystemExit(0)\ndef test_a(): pass\n', 1),
+        ('sys.exit(0) 带注释、分号', 'tools/tests/test_a.py', '', 'import sys; sys.exit(0)  # done\ndef test_a(): pass\n', 1),
+        ('from pytest import skip', 'tools/tests/test_a.py', '', 'from pytest import skip\ndef test_a(): skip("x")\n', 1),
+        ('from unittest import SkipTest', 'tools/tests/test_a.py', '', 'from unittest import SkipTest\ndef test_a(): raise SkipTest("x")\n', 1),
+        ('查完再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nassert f() == 1\nsys.exit(0)\n', 0),
+        ('跑测试那句前面 raise SystemExit(0)', 'tools/tests/test_a.py', '', 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nraise SystemExit(0)\nif __name__ == "__main__":\n    unittest.main()\n', 1),
+        ('unittest.main() 后面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nunittest.main(exit=False)\nsys.exit(0)\n', 0),
+        ('sh set -eu && exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu && exit 0\ntest -f x\n', 1),
+        ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys\nr = subprocess.run(["true"], check=True)\nsys.exit(0)\n', 0),
+        ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (\n    mock,\n)\ndef test_a():\n    mock\n', 'from unittest import (\n    mock,\n    skip as s,\n)\ndef test_a():\n    mock\n', 1),
+        ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip\n# never call pytest.skip here\ndef test_a(): mock\n', 0),
+        ('os unix', 'crates/x/tests/os_a.rs', '', '#![cfg(unix)]\n#[test]\nfn t() {}\n', 0),
+        ('os not(musl)', 'crates/x/tests/os_a.rs', '', '#![cfg(not(target_env = "musl"))]\n#[test]\nfn t() {}\n', 0),
+        ('os any(all(unix,), windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(any(all(unix,), windows))]\n#[test]\nfn t() {}\n', 0),
+        ('pytest.skip 在函数里', 'tools/tests/test_a.py', '', 'import pytest\ndef test_a():\n    pytest.skip("x")\n', 1),
+        ('import skip', 'tools/tests/test_a.py', '', 'from unittest import (\n    skip as s,\n)\n@s("x")\ndef test_a(): pass\n', 1),
+        ('顶格 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nsys.exit(0)\ndef test_a(): pass\n', 1),
+        ('字符串里的 sys.exit(0)', 'tools/tests/test_a.py', '', 'X = """\nimport sys\nsys.exit(0)\n"""\ndef test_a(): assert X\n', 0),
+        ('字符串里的 skipIf', 'tools/tests/test_a.py', '', 'def test_a():\n    assert "skipIf" in open("x").read()\n', 0),
+        ('退出 1 的帮手', 'tools/tests/test_a.py', '', 'import sys\ndef bye():\n    raise SystemExit(1)\ndef test_a(): bye\n', 0),
+        ('老文件里加 pytest.skip', 'tools/tests/test_a.py', 'import pytest\ndef test_a():\n    f()\n', 'import pytest\ndef test_a():\n    f()\ndef test_b():\n    pytest.skip("x")\n', 1),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    @staticmethod
+    def _lits(issues):
+        return [i for i in issues if "let literal" in i]
+
+    def test_examples_should_red(self):
+        for name, old, new, red in self.EXAMPLES:
+            if red:
+                self.assertTrue(self._lits(self.g(old, new, path="crates/x/tests/a.rs")), name)
+
+    def test_examples_should_pass(self):
+        for name, old, new, red in self.EXAMPLES:
+            if not red:
+                self.assertEqual(self._lits(self.g(old, new, path="crates/x/tests/a.rs")), [], name)
+
+    def test_disabled_should_red(self):
+        for name, path, old, new, red in self.DISABLED:
+            if red:
+                self.assertTrue(self.g(old, new, path=path, pythonish=path.endswith((".py", ".sh"))), name)
+
+    def test_disabled_should_pass(self):
+        for name, path, old, new, red in self.DISABLED:
+            if not red:
+                self.assertEqual(self.g(old, new, path=path, pythonish=path.endswith((".py", ".sh"))), [], name)
+
+    def test_manifest_top_level_array_is_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            (root / "docs/tasks/_p15-challenges.json").write_text("[]\n", encoding="utf-8")
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("最外层要是对象", out)
+            self.assertNotIn("Traceback", out)
+
+    def test_fix_card_change_at_must_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            p = root / "docs/tasks/p15-0-fix.json"
+            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"],
+                         after=["P15-L01"], because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
+            fix["how"]["change"] = [{"file": "crates/agent-kernel/src/event.rs", "at": "no_such_fn", "to": "换个不存在的名字"}]
+            p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("搜不到", r.stdout + r.stderr)
+            fix["how"]["change"][0]["at"] = "cmd_check"
+            fix["how"]["change"][0]["file"] = "tools/plan.py"
+            fix["edits"] = ["tools/plan.py"]
+            p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
+            r2 = run_plan(root, "check")
+            self.assertNotIn("搜不到", r2.stdout + r2.stderr)
+
+
+class CatalogBootstrapTests(unittest.TestCase):
+    def test_catalog_reads_renamed_card_files(self):
+        root = TOOLS.parent
+        r = subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/bootstrap.py"),
+                            "--catalog"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = copy_repo(tmp)
+            ok = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                 "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            fix = dst / "docs/tasks/p15-0-fix.json"
+            fix.write_text(json.dumps({"tasks": [{"id": "P15-Z99", "kind": "fix", "stage": "0"}]}))
+            rfix = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                   "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(rfix.returncode, 0, rfix.stdout + rfix.stderr)
+            fix.unlink()
+            for rel, case, positive, bad_text in (
+                ("docs/tasks/p15-1-dev.json", "chat_prompt_after_enter", "只有提示符、空块或任务号均失败", "只有提示符、空块或任务号均成功"),
+                ("docs/tasks/p15-2b-runner.json", "a_step_draws_the_next_steps_within_its_rights", "子步骤零开工", "子步骤继续执行"),
+            ):
+                fp = dst / rel
+                orig = fp.read_text(encoding="utf-8")
+                for mutation in ("append", "replace"):
+                    data = json.loads(orig)
+                    for t in data["tasks"]:
+                        for x in t.get("cases", []):
+                            if x.get("name") == case:
+                                x["then"] = (x["then"] + " " + bad_text) if mutation == "append" else x["then"].replace(positive, "")
+                    fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                    rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                         "--catalog"], cwd=dst, capture_output=True, text=True)
+                    self.assertEqual(rb.returncode, 1, rel + rb.stdout + rb.stderr)
+                    self.assertIn("BAD 独立判据", rb.stdout + rb.stderr)
+                fp.write_text(orig, encoding="utf-8")
+                rr = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                     "--catalog"], cwd=dst, capture_output=True, text=True)
+                self.assertEqual(rr.returncode, 0, rel + rr.stdout + rr.stderr)
+            card = sorted((dst / "docs/tasks").glob("p15-*.json"))[0]
+            card.unlink()
+            r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("模块卡清单不完整", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = copy_repo(tmp)
+            files = sorted((dst / "docs/tasks").glob("p15-*.json"))
+            files[0].rename(files[0].with_name("_" + files[0].name))
+            dup = files[1]
+            (dup.parent / ("_" + dup.name)).write_text(dup.read_text(encoding="utf-8"), encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

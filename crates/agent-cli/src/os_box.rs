@@ -31,7 +31,11 @@ fn exec(args: &[OsString]) -> ExitCode {
         return ExitCode::from(1);
     };
     let error = Command::new(program).args(&args[1..]).exec();
-    let _ = writeln!(io::stderr(), "openagent: {error}");
+    let _ = writeln!(
+        io::stderr(),
+        "openagent: {}: {error}",
+        Path::new(program).display()
+    );
     ExitCode::from(1)
 }
 
@@ -70,6 +74,9 @@ fn put(args: &[OsString]) -> ExitCode {
 }
 
 fn reap() -> ExitCode {
-    let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+    if let Err(error) = io::copy(&mut io::stdin().lock(), &mut io::sink()) {
+        let _ = writeln!(io::stderr(), "openagent: {error}");
+        return ExitCode::from(1);
+    }
     ExitCode::SUCCESS
 }

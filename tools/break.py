@@ -959,22 +959,19 @@ FAILURE_WORD_RE = re.compile(
     r"|失败|报错|没过|不对", re.IGNORECASE)
 
 def _result_line_ok(line, token):
-    text = line.replace("`", "").replace("*", "").strip()
-    text = re.sub(r"^[-+]\s+", "", text).strip()
-    pat = re.compile(r"^RESULT\s+" + re.escape(token) + r"(?=\s|:|$)(.*)$")
-    m = pat.match(text)
-    if not m:
+    text = line.replace("`", "").strip()
+    if text.startswith("**") and text.endswith("**"):
+        text = text[2:-2].strip()
+    if text.startswith(("- ", "* ")):
+        text = text[2:].strip()
+    if text.startswith("**") and text.endswith("**"):
+        text = text[2:-2].strip()
+    pat = re.compile(r"^RESULT\s+" + re.escape(token) + r"(?:\s|$)")
+    if not pat.search(text) and not re.match(r"^RESULT\s+" + re.escape(token) + r":", text):
         return None
-    rest = m.group(1).strip()
-    if rest.startswith(":"):
-        rest = rest[1:].strip()
-    if not rest:
-        return False
-    if not re.match(r"^ok(?![A-Za-z0-9_/|?])", rest):
-        return False
-    tail = rest[2:]
-    return FAILURE_WORD_RE.search(tail) is None
-
+    if text == f"RESULT {token} ok":
+        return True
+    return False
 
 def _lines_outside_html_comments(body):
     in_comment = False
@@ -1260,6 +1257,24 @@ def _is_mutation_patch_file(path, card, challenges=None):
     return False
 
 
+def _is_bad_patch_file(path, card, challenges=None):
+    listed = []
+    if isinstance(card, dict):
+        for key in ("owns", "edits", "creates", "tests", "fixtures"):
+            vals = card.get(key)
+            if isinstance(vals, list):
+                listed.extend(v for v in vals if isinstance(v, str))
+    if path in listed:
+        return not _is_test_file(path, card) or path in listed
+    if _is_test_file(path, card) and path not in listed:
+        return False
+    if path.startswith(("check/", "tools/", ".github/")) and path not in listed:
+        return False
+    if re.match(r"^crates/[^/]+/src/", path):
+        return True
+    return False
+
+
 def _git_patch_files(tree, patch_text):
     r = subprocess.run(["git", "apply", "--numstat", "-z"], cwd=tree,
                        input=patch_text.encode("utf-8"), capture_output=True)
@@ -1383,7 +1398,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             rec["message"] = "bad patch changes script or fixture file"
             rec["challenge_error"] = "never went red"
             return rec
-        if any(not _is_mutation_patch_file(f, card, challenges) for f in patch_files):
+        if any(not _is_bad_patch_file(f, card, challenges) for f in patch_files):
             rec["status"] = "patch_failed"
             rec["message"] = "bad patch changes test, fixture or non-product file"
             rec["challenge_error"] = "never went red"
@@ -1672,7 +1687,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                     rec["message"] = "补丁改了测试文件或看不出改了哪个文件"
                     outcomes["results"].append(rec)
                     return
-                if mutation and any(not _is_mutation_patch_file(f, card, challenges) for f in files):
+                if any(not _is_bad_patch_file(f, card, challenges) for f in files):
                     rec["message"] = "补丁改了测试、夹具或不属于本卡的文件"
                     outcomes["results"].append(rec)
                     return

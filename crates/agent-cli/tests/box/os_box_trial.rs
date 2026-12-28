@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent_std::testkit::{FakeModelServer, FakeTurn};
 
@@ -40,7 +40,7 @@ impl Drop for TempDir {
     }
 }
 
-fn run(home: &Path, args: &[&str], stdin: &[u8], openagent_home: Option<&Path>) -> Output {
+fn run(home: &Path, args: &[&str], stdin: &[u8]) -> Output {
     let mut command = Command::new(BIN);
     command
         .args(args)
@@ -50,9 +50,6 @@ fn run(home: &Path, args: &[&str], stdin: &[u8], openagent_home: Option<&Path>) 
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = openagent_home {
-        command.env("OPEN_AGENT_HOME", dir);
-    }
     let mut child = command.spawn().expect("spawn openagent");
     child
         .stdin
@@ -84,7 +81,6 @@ fn hidden_exec_passes_program_through() {
             "cat; echo err >&2; exit 7",
         ],
         b"hi",
-        None,
     );
     assert_eq!(output.status.code(), Some(7));
     assert_eq!(output.stdout, b"hi");
@@ -99,19 +95,19 @@ fn hidden_commands_do_not_read_config() {
     std::fs::create_dir_all(home.join(".open-agent")).unwrap();
     std::fs::write(home.join(".open-agent/config.toml"), "= =\n").unwrap();
 
-    let reap = run(&home, &["__reap"], b"", None);
+    let reap = run(&home, &["__reap"], b"");
     assert_eq!(reap.status.code(), Some(0));
     assert!(reap.stderr.is_empty());
 
     #[cfg(unix)]
     {
-        let exec = run(&home, &["__box-exec", "--", "/usr/bin/true"], b"", None);
+        let exec = run(&home, &["__box-exec", "--", "/usr/bin/true"], b"");
         assert_eq!(exec.status.code(), Some(0));
         assert!(exec.stderr.is_empty());
 
         let out = tmp.path().join("out");
         let out_text = out.to_str().unwrap();
-        let put = run(&home, &["__box-put", out_text], b"x", None);
+        let put = run(&home, &["__box-put", out_text], b"x");
         assert_eq!(put.status.code(), Some(0));
         assert!(put.stderr.is_empty());
         assert_eq!(std::fs::read(&out).unwrap(), b"x");
@@ -123,13 +119,13 @@ fn hidden_commands_not_in_help() {
     let tmp = TempDir::new("help");
     let home = tmp.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    let help = run(&home, &["--help"], b"", None);
+    let help = run(&home, &["--help"], b"");
     assert_eq!(help.status.code(), Some(0));
     let text = String::from_utf8_lossy(&help.stdout);
     for hidden in ["__box-exec", "__box-put", "__reap"] {
         assert!(!text.contains(hidden), "help must not list {hidden}");
     }
-    let nope = run(&home, &["__nope"], b"", None);
+    let nope = run(&home, &["__nope"], b"");
     assert_eq!(nope.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&nope.stderr);
     assert!(
@@ -193,4 +189,79 @@ fn prompt_text_that_looks_like_subcommand_still_chats() {
         requests[0].body_text
     );
     server.stop().assert_script_exactly_used();
+}
+
+#[cfg(unix)]
+#[test]
+fn reap_reports_stdin_error() {
+    let tmp = TempDir::new("reap-error");
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let dir = std::fs::File::open(&home).expect("open a directory as stdin");
+    let output = Command::new(BIN)
+        .args(["__reap"])
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env_remove("OPEN_AGENT_HOME")
+        .stdin(Stdio::from(dir))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run openagent");
+    assert_ne!(output.status.code(), Some(0), "stdin read error must fail");
+    assert!(
+        !output.stderr.is_empty(),
+        "stdin read error must be reported"
+    );
+}
+
+#[test]
+fn reap_waits_for_stdin_eof() {
+    let tmp = TempDir::new("reap-eof");
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let mut child = Command::new(BIN)
+        .args(["__reap"])
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env_remove("OPEN_AGENT_HOME")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn openagent");
+    let mut stdin = child.stdin.take().expect("stdin");
+    stdin.write_all(b"one").unwrap();
+    stdin.flush().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "__reap must wait for EOF"
+    );
+    stdin.write_all(b"two").unwrap();
+    stdin.flush().unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().expect("wait openagent");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn exec_start_error_names_program() {
+    let tmp = TempDir::new("exec-error");
+    let home = tmp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let missing = "/definitely/not/here/openagent-box-probe";
+    let output = run(&home, &["__box-exec", "--", missing], b"");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(missing),
+        "stderr must name program: {stderr}"
+    );
 }
