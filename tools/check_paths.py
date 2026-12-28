@@ -596,8 +596,12 @@ def _outer_registry_errors(root, mb, head, tid, card):
                 pass
     func_bodies = {}
     all_stub_text = {}
-    if crates.is_dir():
-        for f in crates.rglob("*.rs"):
+    scan_roots = []
+    for base in (root / "crates", root / "tests"):
+        if base.is_dir():
+            scan_roots.append(base)
+    for base in scan_roots:
+        for f in base.rglob("*.rs"):
             try:
                 src = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -618,6 +622,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
             for cid in set(added):
                 if f'stub!("{cid}"' in src or f"stub!('{cid}'" in src:
                     all_stub_text[cid] = True
+    uniq_bodies = {fn: bs[0] for fn, bs in func_bodies.items() if len(bs) == 1}
 
     def reaches_stub(seed_body, cid):
         seen = set()
@@ -631,30 +636,31 @@ def _outer_registry_errors(root, mb, head, tid, card):
                 if fn in seen or fn in ("fn", "if", "while", "for", "match"):
                     continue
                 seen.add(fn)
-                for b in func_bodies.get(fn, []):
-                    stack.append(b)
+                if fn in uniq_bodies:
+                    stack.append(uniq_bodies[fn])
         return False
 
     def test_body(cid, check_name):
-        if not check_name or not crates.is_dir():
+        if not check_name:
             return False, None
-        for f in crates.rglob("*.rs"):
-            try:
-                src = f.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for m in re.finditer(rf"\bfn\s+{re.escape(check_name)}\s*\(", src):
-                i = src.find("{", m.end())
-                if i < 0:
+        for base in scan_roots:
+            for f in base.rglob("*.rs"):
+                try:
+                    src = f.read_text(encoding="utf-8", errors="replace")
+                except OSError:
                     continue
-                depth = 0
-                for j in range(i, len(src)):
-                    if src[j] == "{":
-                        depth += 1
-                    elif src[j] == "}":
-                        depth -= 1
-                        if depth == 0:
-                            return reaches_stub(src[i:j + 1], cid), src[i:j + 1]
+                for m in re.finditer(rf"\bfn\s+{re.escape(check_name)}\s*\(", src):
+                    i = src.find("{", m.end())
+                    if i < 0:
+                        continue
+                    depth = 0
+                    for j in range(i, len(src)):
+                        if src[j] == "{":
+                            depth += 1
+                        elif src[j] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                return reaches_stub(src[i:j + 1], cid), src[i:j + 1]
         return False, None
 
     for cid in sorted(set(added)):
