@@ -5018,10 +5018,16 @@ class CatalogBootstrapTests(unittest.TestCase):
                     for x in t.get("cases", []):
                         if x.get("name") == case:
                             x["then"] = x["then"] + " " + bad_text
-                fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
-                                     "--catalog"], cwd=dst, capture_output=True, text=True)
-                self.assertEqual(rb.returncode, 1, rel + rb.stdout + rb.stderr)
+                for mutation in ("append", "replace"):
+                    data = json.loads(orig)
+                    for t in data["tasks"]:
+                        for x in t.get("cases", []):
+                            if x.get("name") == case:
+                                x["then"] = (x["then"] + " " + bad_text) if mutation == "append" else bad_text
+                    fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                    rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                         "--catalog"], cwd=dst, capture_output=True, text=True)
+                    self.assertEqual(rb.returncode, 1, rel + rb.stdout + rb.stderr)
                 fp.write_text(orig, encoding="utf-8")
                 rr = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                      "--catalog"], cwd=dst, capture_output=True, text=True)
