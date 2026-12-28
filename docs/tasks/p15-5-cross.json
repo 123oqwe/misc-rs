@@ -99,7 +99,7 @@
     {"name": "hundred_faults_with_fixed_denominator", "kind": "err", "expect": "pass",
      "given": "主目录：不起程序。`evals/faults.jsonl` 写齐的那份，和按它跑出来的五份结果，每条有位置、种子、恢复耗时、打中了的凭据、核账：甲 100 条都打中，72 条能自动恢复的都恢复了；乙有一条的断电点写错成 `db.comit`，从没到过，那一类只剩 9 条打中；丙 72 条里恢复 71 条；丁有一条核账第 7 条不是 0；戊是甲，跑完以后改了清单里的一条。",
      "when": "1) 五份各跑 `python3 -I tools/inject.py report <结果>`。",
-     "then": "1) 只有甲退出码 0，写 `72/72`，另外 28 条单列，结果不明安全停下的不算成功也不算失败。2) 乙写那一条 `not hit`、`accept: 9 hit, need 10`，它不在分子也不在分母里。3) 丙写 `71/72 = 98.6%`。4) 丁点名是哪一条故障、哪一条核账。5) 戊写 `fault list changed after the run`。\n不许：没打中的算恢复了；同一位置注入几次算几个；跑完改清单或分母。\n核账：每条故障后面都带一份，这里查的就是它们。"},
+     "then": "1) 只有甲退出码 0，写 `72/72`，另外 28 条单列，结果不明安全停下的不算成功也不算失败。2) 乙写那一条 `not hit`、`accept: 9 hit, need 10`，它不在分子也不在分母里。3) 丙写 `71/72 = 98.6%`。4) 丁点名是哪一条故障、哪一条核账。5) 戊写 `fault list changed after the run`。\n不许：没打中的算恢复了；同一位置注入几次算几个；跑完改清单或分母。\n核账不适用：这里只判现成的记录；每条故障自己带的那份核账，就是要判的东西。"},
     {"name": "unproven_combination_says_unproven", "kind": "ok", "expect": "pass",
      "given": "主目录：`sample-factory` 和 `sample-personal`（P15-D41）装在同一个版本上；`docs/protocol/support/SUPPORT.md` 和 `evals/evidence/`；一件要 `--env container` 的活，这时程序的 `PATH` 里没有 `docker`、`podman`、`container`（`box.md` E-40 依次找这三个，有一个就真的开工；`PATH` 换成一个只放着用得到的几个程序链接的目录，和 P15-X03 的 `missing_backend_refuses_not_falls_back` 一样）。\n假模型：两个包各一件活，各 ①交结果。\n外面：假世界。",
      "when": "1) 两个包各交一件，同时跑。2) `openagent pack disable` 其中一个，再跑另一个。3) `openagent pack remove <包> --purge`，`openagent pack add` 装回。4) `openagent task run \"say hi\" --env container --detach`。5) `python3 docs/protocol/support/build.py --check`，读支持范围表；查通用代码里有没有两个包的名字。",

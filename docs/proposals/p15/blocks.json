@@ -2581,7 +2581,7 @@
    "late": true,
    "given": "四条场景记录，别处都齐全：一条的函数收尾核了账；一条没核，记录里也没说；一条列了两个函数，豁免只点了 `kept_records_are_judged`，另一个起了程序却没核；一条没核，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
-   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; if it starts no program, add \"no audit <函数名>: <why>\"`；另两条过",
+   "then": "第二、三条红，写 `no closing audit: <场景编号> <函数名>; audit it at the end, or add \"no audit <函数名>: <why>\"`；另两条过",
    "why": "场景卡、外环卡自己写的那几条"
   },
   {
@@ -2695,7 +2695,7 @@
   {"name": "low_priority_still_runs", "level": "scene", "block": "drive", "stage": "1", "card": "P15-X02", "real": ["runner", "gateway"], "by": ["P15-P06", "P15-R11", "P15-R24", "P15-S07"], "late": true,
    "given": "在哪跑：三个系统。\n主目录：`[run] sessions = 1`；假时钟。每个任务各在自己的项目目录里交（同一个项目里两个会写的本来就要排队，原因会变成 `claims`）。假模型：每个平常任务压 1 分钟再答。",
    "when": "1) `openagent task run \"<话>\" --detach` 交一个占住名额的平常任务，再交一个多带 `--whenever` 的 2) 每 30 秒照第一种交一个平常任务，一共 `walk` 25 分钟 3) 第 9 分钟、第 25 分钟各看一次 `openagent task list --json`",
-   "then": "3) 第 9 分钟它还没开始，原因是 `sessions`；第 25 分钟它已经开始过，这时队里还排着比它晚来的平常任务。不许：平常的任务一直来，它就一直轮不到。最后不用核账：25 分钟时还有任务没做完。",
+   "then": "3) 第 9 分钟它还没开始，原因是 `sessions`；第 25 分钟它已经开始过，这时队里还排着比它晚来的平常任务。不许：平常的任务一直来，它就一直轮不到。核账不适用：25 分钟时还有任务没做完。",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "stale_owner_writes_are_refused", "level": "scene", "block": "drive", "stage": "1", "card": "P15-X02", "real": ["runner", "gateway", "auto"], "by": ["P15-R05", "P15-R18", "P15-R20", "P15-W21", "P15-S04", "P15-R24", "P15-S07"], "on": ["linux", "macos"], "late": true,
    "given": "在哪跑：Linux、macOS。Windows 没有 `SIGSTOP`，冻不住一个进程：旧的那届醒来写不进、自己退出，那边由 P15-R05 的 `newer_epoch_fences_the_old_runner` 查。\n主目录：一个项目；假时钟 2026-12-22 14:00，甲、乙读同一个 `OA_CLOCK` 文件。\n假模型：没有模型步骤。",
@@ -3670,7 +3670,7 @@
   {"name": "buyer_judge_catches_doctored_evidence", "level": "scene", "block": "books", "stage": "4", "card": "P15-X38", "real": ["ledger"], "by": ["P15-X38"], "late": true,
    "given": "一份写死在测试里的好证据，就是 `three_days_from_one_sentence` 跑绿时该留下的样子：会话日志、库里的行、假世界和假模型各自的账、`quotes.md` 两版。另抄五份、各改坏一处：①第一天假世界的账里多一单，写明第 7 家 ②删第二天第 7 家一次有用量的核价在 `ledger` 的对应行 ③第二天 `quotes.md` 第 2 版第 7 家的新价从 98 改回 120，旧价和第 1 版不动 ④第二天第 18 家换了结果编号 ⑤在对账输入的行清单中把第一天 `quotes-daily` 的纽约 08:00 那一格抄成两行（不往有唯一键的库里硬插）。\n另写死一对给“逐样比”用的清单，就是 `three_days_end_the_same_without_a_crash` 两遍跑绿时该留下的样子（岗位、规则、报告每一版、每家编号的次序、下单数、通知数、花费），逐样相同；再抄两对、各改坏一处：断过电的那一遍少一条通知；断过电的那一遍多一版报告。",
    "when": "1) 六份证据各跑一遍对账 2) 三对清单各比一遍",
-   "then": "1) 五份各报出自己那一处，逐份点名第几天、哪一家（①至④依次为第一天第 7 家、第二天第 7、7、18 家；⑤点名第一天、规则和时间格，并列出这次覆盖的 20 家，不能归咎任意一家）；没动过的那份 0 处。2) 没改的那一对报 0 处不同；另两对各正好报一处，依次写 `notices: 3 without a crash, 2 with it`、`report versions: 2 without a crash, 3 with it`。不许：有一份没被发现",
+   "then": "1) 五份各报出自己那一处，逐份点名第几天、哪一家（①至④依次为第一天第 7 家、第二天第 7、7、18 家；⑤点名第一天、规则和时间格，并列出这次覆盖的 20 家，不能归咎任意一家）；没动过的那份 0 处。2) 没改的那一对报 0 处不同；另两对各正好报一处，依次写 `notices: 3 without a crash, 2 with it`、`report versions: 2 without a crash, 3 with it`。不许：有一份没被发现。核账不适用：只判写死的证据，不起程序",
    "why": "场景卡、外环卡自己写的那几条"},
   {"name": "company_judge_rejects_doctored_runs", "level": "scene", "block": "books", "stage": "4", "card": "P15-X39", "real": ["ledger"], "by": ["P15-X39"], "late": true,
    "given": "每个场景在测试文件里写死一份小证据，就是它跑绿时该留下的样子：会话日志、库里的行、假世界的 `/_truth`、假模型的请求记录，写法照 `evals/audit_cases/bad.jsonl`。各抄一份、只改坏一处；没改的那份也留着：\n- `company_day_has_every_kind_of_wait`：跨天交接过去的那件，`runs` 里它那一行和它的事件删掉，收下它的那条登记还在、账本不动 → 第 6 条\n- `weekly_report_team_delivers_once`：周五写周报的一笔用量从账本里删掉 → 第 4 条\n- `two_packs_side_by_side`：会议那件的一步写成 `running`，它的尝试却已经 `ended` → 第 10 条",

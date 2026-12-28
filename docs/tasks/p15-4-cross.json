@@ -514,7 +514,7 @@
     {"name": "buyer_judge_catches_doctored_evidence", "kind": "err", "expect": "pass",
      "given": "一份写死在测试里的好证据，就是 `three_days_from_one_sentence` 跑绿时该留下的样子：会话日志、库里的行、假世界和假模型各自的账、`quotes.md` 两版。另抄五份、各改坏一处：①第一天假世界的账里多一单，写明第 7 家 ②删第二天第 7 家一次有用量的核价在 `ledger` 的对应行 ③第二天 `quotes.md` 第 2 版第 7 家的新价从 98 改回 120，旧价和第 1 版不动 ④第二天第 18 家换了结果编号 ⑤在对账输入的行清单中把第一天 `quotes-daily` 的纽约 08:00 那一格抄成两行（不往有唯一键的库里硬插）。\n另写死一对给“逐样比”用的清单，就是 `three_days_end_the_same_without_a_crash` 两遍跑绿时该留下的样子（岗位、规则、报告每一版、每家编号的次序、下单数、通知数、花费），逐样相同；再抄两对、各改坏一处：断过电的那一遍少一条通知；断过电的那一遍多一版报告。",
      "when": "1) 六份证据各跑一遍对账 2) 三对清单各比一遍",
-     "then": "1) 五份各报出自己那一处，逐份点名第几天、哪一家（①至④依次为第一天第 7 家、第二天第 7、7、18 家；⑤点名第一天、规则和时间格，并列出这次覆盖的 20 家，不能归咎任意一家）；没动过的那份 0 处。2) 没改的那一对报 0 处不同；另两对各正好报一处，依次写 `notices: 3 without a crash, 2 with it`、`report versions: 2 without a crash, 3 with it`。不许：有一份没被发现"}],
+     "then": "1) 五份各报出自己那一处，逐份点名第几天、哪一家（①至④依次为第一天第 7 家、第二天第 7、7、18 家；⑤点名第一天、规则和时间格，并列出这次覆盖的 20 家，不能归咎任意一家）；没动过的那份 0 处。2) 没改的那一对报 0 处不同；另两对各正好报一处，依次写 `notices: 3 without a crash, 2 with it`、`report versions: 2 without a crash, 3 with it`。不许：有一份没被发现。核账不适用：只判写死的证据，不起程序"}],
    "red_cmd": "cargo build -p agent-cli --features testkit && cargo nextest run -p scenarios --test calendar --test buyer",
    "green_cmd": "python3 -I tools/outer.py mine P15-X38",
    "os": ["linux", "macos", "windows"],
