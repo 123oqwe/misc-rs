@@ -1431,6 +1431,87 @@ class X45FixForwardChecks(unittest.TestCase):
         self.assertTrue(b["key_mutants_errors"]({}, {"a": timeout}, changed, head))
         self.assertTrue(b["key_mutants_errors"]({}, {"a": None}, changed, head))
 
+    def test_key_mutants_real_outcomes_format_and_per_package_unviable(self):
+        b = break_module()
+        self.assertIn("_mutants_parse", b)
+        self.assertIn("key_mutants_errors", b)
+        def real(name, summary, log=""):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary, "log_path": log}
+        outcomes = {
+            "a": {"outcomes": [{"scenario": "Baseline", "summary": "Success"},
+                                real("m1", "CaughtMutant"), real("u1", "Unviable", "log/u1.log"),
+                                real("u2", "Unviable", "log/u2.log")]},
+            "b": {"outcomes": [{"scenario": "Baseline", "summary": "Success"},
+                                real("n1", "CaughtMutant"), real("v1", "Unviable", "log/v1.log")]},
+        }
+        changed = {"crates/a/src/x.rs": [1], "crates/b/src/y.rs": [2]}
+        head = "h" * 40
+        good = {"unviable": {
+            "a": [{"name": "u1", "reason": "compile fail"}, {"name": "u2", "reason": "compile fail"}],
+            "b": [{"name": "v1", "reason": "compile fail"}]}}
+        self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
+        self.assertTrue(b["key_mutants_errors"]({"unviable": {"a": good["unviable"]["a"]}}, outcomes, changed, head))
+        global_list = {"unviable": good["unviable"]["a"] + good["unviable"]["b"]}
+        self.assertTrue(b["key_mutants_errors"](global_list, outcomes, changed, head))
+        empty = {"unviable": {"a": [], "b": []}}
+        self.assertTrue(b["key_mutants_errors"](empty, outcomes, changed, head))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "mutants.out/log/u1.log", "error[E0425]: cannot find value `x`\n")
+            parsed, entries, err = b["_mutants_parse"]({"outcomes": [real("u1", "Unviable", "log/u1.log")]}, tmp)
+            self.assertEqual(err, "")
+            self.assertEqual(parsed[3], 1)
+            self.assertIn("E0425", entries[0][1])
+
+    def test_key_mutants_uses_exit_code_and_zero_enum_without_outcomes(self):
+        b = break_module()
+        self.assertIn("_mutants_run_data", b)
+        with tempfile.TemporaryDirectory() as tmp:
+            d, err = b["_mutants_run_data"](tmp, 0, False)
+            self.assertEqual(err, "")
+            self.assertEqual(d, {"outcomes": []})
+            d, err = b["_mutants_run_data"](tmp, 4, False)
+            self.assertTrue(err)
+            write(tmp, "mutants.out/outcomes.json", json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]}))
+            d, err = b["_mutants_run_data"](tmp, 4, False)
+            self.assertTrue(err)
+            d, err = b["_mutants_run_data"](tmp, 0, True)
+            self.assertTrue(err)
+
+    def test_provenance_keeps_secret_syntax_inside_run_scripts(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        steps = [
+            "      - name: hash in url\n        run: curl https://x.test/cb#${{ secrets.TOKEN }}",
+            "      - name: hash in shell expansion\n        run: echo ${GITHUB_REF#refs/heads/} ${{ secrets.TOKEN }}",
+            "      - name: comment line in script\n        run: |\n          # ${{ secrets.TOKEN }}\n          echo ok",
+        ]
+        for extra in steps:
+            bad = nightly.replace(old, old + "\n" + extra, 1)
+            self.assertNotEqual(bad, nightly)
+            self.assertTrue(g["provenance_errors"](bad, release), extra)
+            self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False), extra)
+
+    def test_nested_j_row_prefers_real_directory_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/main.rs", "mod chaos;\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "mod testkit;\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
     def test_zero_enumeration_is_per_package(self):
         b = break_module()
         self.assertIn("key_mutants_errors", b)
