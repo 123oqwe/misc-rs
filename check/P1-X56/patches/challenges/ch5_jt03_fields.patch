@@ -1,8 +1,8 @@
 diff --git a/tools/gate.py b/tools/gate.py
-index a7f5f3dd..f7321b94 100644
+index 12b4249c..b042a21a 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -1679,7 +1679,7 @@ def _validate_jobs(jobs_doc, stage, candidate, root=None):
+@@ -1681,7 +1681,7 @@ def _validate_jobs(jobs_doc, stage, candidate, root=None):
          ):
              if not val:
                  errors.append(f"{row_id or row.get('selector')}: missing {field}")

@@ -6,7 +6,7 @@
     {
       "id": "p1_one_system_ignores_commit",
       "file": "tools/gate.py",
-      "line": 3266,
+      "line": 3375,
       "reject": false,
       "cases": [
         "one_system_missing_is_named"
@@ -17,7 +17,7 @@
     {
       "id": "p2_release_skips_changed",
       "file": "tools/gate.py",
-      "line": 4228,
+      "line": 4391,
       "reject": false,
       "cases": [
         "release_needs_a_gate_on_this_commit"
@@ -28,7 +28,7 @@
     {
       "id": "r1_same_name_local_skip",
       "file": "tools/gate.py",
-      "line": 3656,
+      "line": 3773,
       "reject": true,
       "cases": [
         "a_result_edited_by_hand_is_named"

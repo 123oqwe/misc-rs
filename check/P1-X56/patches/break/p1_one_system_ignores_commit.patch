@@ -1,8 +1,8 @@
 diff --git a/tools/gate.py b/tools/gate.py
-index a7f5f3dd..7b6444e3 100644
+index 12b4249c..40343dea 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -3263,7 +3263,7 @@ def _stage_result_errors(root, stage):
+@@ -3372,7 +3372,7 @@ def _stage_result_errors(root, stage):
              add(1, f"{sysname}: no result")
              continue
          commit = _commit_of(doc)

@@ -1,8 +1,8 @@
 diff --git a/tools/gate.py b/tools/gate.py
-index a7f5f3dd..5b020fd7 100644
+index 12b4249c..ea6ccfaf 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -3337,7 +3337,7 @@ def _stage_result_errors(root, stage):
+@@ -3446,7 +3446,7 @@ def _stage_result_errors(root, stage):
              return doc
          return doc
  

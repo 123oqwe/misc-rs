@@ -1,8 +1,8 @@
 diff --git a/tools/gate.py b/tools/gate.py
-index a7f5f3dd..a48ce9be 100644
+index 12b4249c..03f8532c 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -4225,7 +4225,7 @@ def release_errors(root, tag, commit, repo=None):
+@@ -4388,7 +4388,7 @@ def release_errors(root, tag, commit, repo=None):
              errors.append(f"cannot compare {cand} with {commit}")
          else:
              changed = sorted(set(before) ^ set(after) | {p for p in set(before) & set(after) if before[p] != after[p]})

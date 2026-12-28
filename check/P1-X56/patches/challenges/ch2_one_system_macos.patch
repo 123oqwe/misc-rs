@@ -1,8 +1,8 @@
 diff --git a/tools/gate.py b/tools/gate.py
-index a7f5f3dd..051649da 100644
+index 12b4249c..4d871c47 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -3245,7 +3245,7 @@ def _stage_result_errors(root, stage):
+@@ -3354,7 +3354,7 @@ def _stage_result_errors(root, stage):
          add(raw_step, raw_msg)
      for item in raw_not_due:
          not_due_lines.append(item)
