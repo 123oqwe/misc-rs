@@ -543,19 +543,8 @@ def compute_cross(root, reg, cards, merged):
         mod, fn = target.split("::", 1)
         target_rel = marked.get(target)
         if target_rel is None:
-            if mod[:1].isupper() or mod in ("std", "core", "alloc", "process", "io", "mem", "fs",
-                                             "thread", "env", "time", "path", "collections", "sync",
-                                             "fmt", "str", "vec", "string", "vec", "option", "result",
-                                             "Box", "Vec", "String", "HashMap", "BTreeMap", "BTreeSet"):
-                continue
-            # 找定义文件：src 下有 fn fn(
-            for rel, text in texts:
-                if re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", _strip_code(text)):
-                    if mod in rel or mod in text:
-                        target_rel = rel
-                        break
-        if target_rel is None:
             continue
+
         ca, ta = area_of(caller_rel, reg), area_of(target_rel, reg)
         if ca is None or ta is None:
             # 用包名做主判断
@@ -954,15 +943,15 @@ def cmd_filter(a, root):
 
 
 def _body_present(root, name):
-    for base in (root / "tests", root / "crates"):
+    for base in (root / "tests", root / "crates", root / "tools"):
         if not base.is_dir():
             continue
-        for p in base.rglob("*.rs"):
+        for p in list(base.rglob("*.rs")) + list(base.rglob("*.py")):
             try:
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if re.search(rf"\bfn\s+{re.escape(name)}\s*\(", text):
+            if re.search(rf"\b(?:fn|def)\s+{re.escape(name)}\s*\(", text):
                 return True
     return False
 
