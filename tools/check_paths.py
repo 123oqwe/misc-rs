@@ -140,8 +140,17 @@ def _disabled_skip(s):
 def _exit_zero_disabled(lines, n, s):
     if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)(?=\s*(?:$|[;#|&]))", s):
         return False
-    if s.startswith("sys.exit") and lines[n][:1] in (" ", "\t"):
-        return False
+    cur = len(lines[n]) - len(lines[n].lstrip()) if n < len(lines) else 0
+    for i in range(n - 1, -1, -1):
+        l = lines[i]
+        if not l.strip() or l.lstrip().startswith("#"):
+            continue
+        ind = len(l) - len(l.lstrip())
+        if ind < cur:
+            if re.match(r"\s*(?:async\s+)?def\b", l):
+                return False
+            cur = ind
+    return True
     def meaningful(line):
         p = line.strip()
         if not p or p.startswith("#") or p.startswith("import ") or p.startswith("from "):
@@ -403,17 +412,24 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             uniq = sorted({(st, t, en) for st, t, en in spans.values()})
             crate_cfg = " ".join(t for _, t, _ in uniq if t.startswith("#![cfg"))
             groups = []
+            def _adjacent(prev_end, st):
+                for k in range(prev_end + 1, st):
+                    x = al[k].strip() if k < len(al) else ""
+                    if x and not x.startswith("//"):
+                        return False
+                return True
             for st, t, en in uniq:
                 if t.startswith("#![cfg"):
                     continue
-                if groups and st <= groups[-1][-1] + 1:
+                if groups and _adjacent(groups[-1][-1], st):
                     groups[-1].append(en)
                 else:
                     groups.append([st, en])
             if crate_cfg and _cfg_never(crate_cfg):
                 return ["test condition added: #![cfg]"]
             for g in groups:
-                attr_txt = (crate_cfg + " " + " ".join(t for st, t, en in uniq if g[0] <= st <= g[-1])).strip()
+                attrs = [t for st, t, en in uniq if g[0] <= st <= g[-1]]
+                attr_txt = ("all(" + ", ".join([crate_cfg] + attrs) + ")") if crate_cfg else " ".join(attrs)
                 if _cfg_never(attr_txt):
                     return ["test condition added: #![cfg]"]
         elif (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
@@ -503,14 +519,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     mod = mods[st] if st < len(mods) else ""
                     idx = cnt[(mod, name)]; cnt[(mod, name)] += 1
                     vals = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
-                    if not vals:
+                    if old and not vals:
                         continue
                     if old and eligible:
                         if (not tested and not _value_return_type(lines)
                                 and not any("assert" in l for l in lines)):
                             continue
                     missing_ok = (not tested and not any("assert" in l for l in lines))
-                    out.append(((mod, name, idx), vals, st, missing_ok))
+                    out.append(((mod, name, idx), vals, st, missing_ok, lines))
             return out
         def _consts(lines, mods, ranges, old):
             out = []; cnt = collections.Counter()
@@ -527,38 +543,47 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 key = (mod, nm.group(1), cnt[(mod, nm.group(1))] if top else ("fn", i))
                 if top:
                     cnt[(mod, nm.group(1))] += 1
-                out.append((key, collections.Counter({_lit_key(l): 1}), i, False))
+                out.append((key, collections.Counter({_lit_key(l): 1}), i, False, [l]))
             return out
-        def _match(old_list, new_list):
+        def _match(old_list, new_list, is_const=False):
             used = set()
             exact = {}
-            for j, (key, vals, st, _ok) in enumerate(new_list):
+            for j, (key, vals, st, _ok, lines) in enumerate(new_list):
                 exact.setdefault(key, j)
             unmatched = []
-            for key, vals, st, missing_ok in old_list:
+            for key, vals, st, missing_ok, lines in old_list:
                 j = exact.get(key)
                 if j is not None and j not in used and all(new_list[j][1][k] >= c for k, c in vals.items()):
                     used.add(j)
                 else:
-                    unmatched.append((key, vals, st, missing_ok))
-            for key, vals, st, missing_ok in unmatched:
-                same_name = [(j, (k2, v2, st2, ok2)) for j, (k2, v2, st2, ok2) in enumerate(new_list)
-                             if j not in used and k2[1] == key[1]]
+                    unmatched.append((key, vals, st, missing_ok, lines))
+            for key, vals, st, missing_ok, lines in unmatched:
+                same_name = [(j, n) for j, n in enumerate(new_list)
+                             if j not in used and n[0][1] == key[1]]
                 if not same_name and missing_ok:
                     continue
                 cands = [(j, n) for j, n in same_name
                          if all(n[1][k] >= c for k, c in vals.items())]
-                old_mod_has = any(k2[0] == key[0] and k2[1] == key[1] for k2, v2, st2, ok2 in new_list)
+                old_mod_has = any(k2[0] == key[0] and k2[1] == key[1] for k2, v2, st2, ok2, l2 in new_list)
+                if is_const and old_mod_has:
+                    cands = [(j, n) for j, n in cands if not isinstance(n[0][2], tuple)]
+                    old_mod_has = any(k2[0] == key[0] and k2[1] == key[1] and not isinstance(k2[2], tuple)
+                                      for k2, v2, st2, ok2, l2 in new_list)
                 if old_mod_has:
                     pick = next((j for j, n in cands if n[0][0] == key[0]), None)
                 else:
                     pick = cands[0][0] if cands else None
                 if pick is not None:
                     used.add(pick); continue
-                miss = next(iter(vals))
-                issues.append(f"line {st + 1}: let literal changed or removed: {miss}")
+                miss_key = next((k for k, c in vals.items()
+                                 if not any(v2[k] >= c for _k2, v2, _st, _ok, _l in new_list)),
+                                next(iter(vals)))
+                miss_off = next((off for off, l in enumerate(lines) if _lit_key(l) == miss_key), 0)
+                miss_line = lines[miss_off].strip() if miss_off < len(lines) else miss_key
+                where = f"{key[0]}::{key[1]}" if key[0] else key[1]
+                issues.append(f"line {st + miss_off + 1}: let literal changed or removed in {where}: {miss_line}")
         _match(_blocks(ob, mods_old, True, True), _blocks(nb, mods_new, False))
-        _match(_consts(bl, mods_old, ranges_old, True), _consts(al, mods_new, ranges_new, False))
+        _match(_consts(bl, mods_old, ranges_old, True), _consts(al, mods_new, ranges_new, False), True)
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)

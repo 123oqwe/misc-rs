@@ -5144,6 +5144,23 @@ class Debts2Checks(unittest.TestCase):
         self.assertTrue(self.g("", "#![cfg(any(false,))]\n", path="crates/agent-runtime/src/os_test.rs"))
         self.assertEqual(self.g("", "#![cfg(any(all(unix,), windows))]\n", path="crates/agent-runtime/src/os_test.rs"), [])
 
+    def test_helper_losing_literal_is_caught(self):
+        old = 'fn want() -> u32 {\n    let w = 5;\n    w\n}\n'
+        new = 'fn want() -> u32 {\n    6\n}\n'
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+
+    def test_padding_with_same_named_test_is_caught(self):
+        old = 'mod a {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n'
+        new = ('mod a {\n#[test]\nfn t(){\n    let want = 1 + 1;\n}\n}\n'
+               'mod z {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n')
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+
+    def test_indented_top_level_exit_is_caught_but_helper_exit_allowed(self):
+        bad = 'import os\nif not os.environ.get("X"):\n    sys.exit(0)\n'
+        self.assertTrue(self.g("", bad, pythonish=True, path="tools/tests/test_x.py"))
+        good = 'import os\ndef h():\n    raise SystemExit(0)\n'
+        self.assertEqual(self.g("", good, pythonish=True, path="tools/tests/test_x.py"), [])
+
     def test_disabled_new_python_test_file_is_caught(self):
         benign = "def test_x():\n    assert 1 == 1\n"
         self.assertEqual(self.g("", benign, pythonish=True, path="tools/tests/test_x.py"), [])
