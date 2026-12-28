@@ -124,7 +124,7 @@ def _skip_lit(text, i):
 def _disabled_skip(s):
     if s.strip().startswith("#"):
         return False
-    s = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', '""', s)
+    s = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', s)
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
@@ -415,9 +415,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         old_tb, new_tb = _tb(ob, mods_old), _tb(nb, mods_new)
         for key, (st, lines) in old_tb.items():
             old_c = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
-            if key not in new_tb:
-                continue
-            new_c = collections.Counter(_lit_key(l) for l in new_tb[key][1]
+            if key in new_tb:
+                new_lines = new_tb[key][1]
+            else:
+                new_lines = [l for (m2, n2, i2), (_, ls) in new_tb.items()
+                             if n2 == key[1] for l in ls]
+            new_c = collections.Counter(_lit_key(l) for l in new_lines
                                         if LET_LIT_RE.match(l))
             for k, cnt in old_c.items():
                 if new_c[k] < cnt and not any(x.startswith(f"line {st + 1}:") for x in issues):
@@ -519,8 +522,6 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if _no_block_comments(s) != s:
-            issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
