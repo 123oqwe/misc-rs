@@ -1307,6 +1307,10 @@ def cmd_gate(a, root):
         print(line)
     for line in infos:
         print(line)
+    if errors and data:
+        for t in data.get("tests") or []:
+            if isinstance(t, dict) and t.get("status") == "failed" and t.get("output"):
+                print(t.get("output"))
     return 1 if errors else 0
 
 
@@ -1661,11 +1665,7 @@ def cmd_proof(a, root):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
             cases_out[name] = ent
             continue
-        found = None
-        for t in first_tests:
-            if t["name"] == name or t["name"].endswith("::" + name):
-                found = t
-                break
+        found = matched_result({"tests": first_tests}, name, root)
         if found is None:
             pylog = _python_log_results(first_dir)
             log = pylog.get(name) or pylog.get("test_" + name)
@@ -1748,6 +1748,10 @@ def cmd_mine(a, root):
             e_names.append(nm)
         if rust_names:
             expr = "test(/^(?:" + "|".join(re.escape(n) for n in rust_names) + ")$/)"
+            try:
+                (root / "target/nextest/ci/junit.xml").unlink()
+            except OSError:
+                pass
             env = dict(os.environ)
             env.setdefault("OA_SEAM_LOG", str(root / "target/outer/seam-mine"))
             try:

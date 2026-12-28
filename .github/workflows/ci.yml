@@ -1117,6 +1117,7 @@ jobs:
             if python3 -I tools/outer.py single "$TASK" --base "origin/$BASE_REF"; then
               echo "SINGLE_FIRST=1" >> "$GITHUB_ENV"
               echo "single-commit card: proving from break results"
+              exit 0
             else
               echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
               echo "first round, nothing to prove yet"
