@@ -5,8 +5,8 @@ check 分支的根目录放一份 check.json:
     {"card": "...", "base": "...", "head": "...",
      "patches": [{"id": "...", "file": "crates/...", "line": 10,
                   "reject": false, "cases": ["..."], "assertion": "...", "patch": "..."}],
-     "challenges": [{"id": "...", "when": "pr", "cases": ["..."], "passed": true, "exit": 0}]}
-也认得旧格式 check/<卡号>/manifest.json。
+     "challenges": [{"id": "...", "catches": "登记表原文", "cases": ["..."], "script": "..."}]}
+只认根目录 check.json，不认旧的 check/<卡号>/manifest.json。
 
 用法:
     python3 -I tools/break.py run --repo DIR --card ID --base SHA --head SHA --check SHA --outcomes FILE
@@ -123,14 +123,16 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
         if not any(isinstance(p, dict) and guard in (p.get("cases") or []) for p in patches):
             errors.append(f"首绿保护用例没有补丁: {guard}")
     want_challenges = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
+    want_by_catches = {c.get("catches"): c for c in want_challenges}
     got_challenges = manifest.get("challenges")
-    if not isinstance(got_challenges, list) or len(got_challenges) < len(want_challenges):
-        errors.append("PR 挑战没有交齐")
-    elif len(got_challenges) > len(want_challenges):
-        errors.append("多出了原卡没有的挑战")
+    if not isinstance(got_challenges, list) or len(got_challenges) != len(want_challenges):
+        errors.append("PR 挑战没有交齐或多出")
     else:
         seen_ch = set()
-        for i, (want, ch) in enumerate(zip(want_challenges, got_challenges)):
+        seen_catches = set()
+        seen_scripts = []
+        seen_challenge_patches = []
+        for i, ch in enumerate(got_challenges):
             if not isinstance(ch, dict):
                 errors.append(f"挑战 {i}: 不是对象")
                 continue
@@ -143,15 +145,30 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             if cid in seen_ids:
                 errors.append(f"挑战 {cid}: 借用了补丁的 id")
             seen_ch.add(cid)
+            catches = ch.get("catches")
+            if not isinstance(catches, str) or catches not in want_by_catches:
+                errors.append(f"挑战 {cid}: catches 与登记表对不上")
+                want = {}
+            else:
+                if catches in seen_catches:
+                    errors.append(f"挑战 {cid}: catches 重复")
+                seen_catches.add(catches)
+                want = want_by_catches[catches]
             kind = want.get("kind")
-            if kind in ("mutation", "pair"):
+            if kind == "mutation":
                 if ch.get("passed") is not True:
                     errors.append(f"挑战 {cid}: 没有通过")
                 if ch.get("exit") != 0:
                     errors.append(f"挑战 {cid}: 退出码不是 0")
+                if not str(ch.get("patch") or "").strip():
+                    errors.append(f"挑战 {cid}: mutation 挑战没有补丁")
             else:
                 if not str(ch.get("script") or "").strip():
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
+            if ch.get("script"):
+                seen_scripts.append(ch.get("script"))
+            if ch.get("patch"):
+                seen_challenge_patches.append(ch.get("patch"))
             cases = ch.get("cases")
             if not isinstance(cases, list) or not cases:
                 errors.append(f"挑战 {cid}: 没有点名用例")
@@ -159,7 +176,13 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 errors.append(f"挑战 {cid}: 用例名认不得")
             if want.get("case") and ch.get("case") != want.get("case"):
                 errors.append(f"挑战 {cid}: 对不上原卡的 {want.get('case')}")
-
+        for dup in sorted({s for s in seen_scripts if seen_scripts.count(s) > 1}):
+            errors.append(f"挑战 script 重复使用: {dup}")
+        for dup in sorted({p for p in seen_challenge_patches if seen_challenge_patches.count(p) > 1}):
+            errors.append(f"挑战补丁重复使用: {dup}")
+        missing = sorted({c.get("catches") for c in want_challenges} - seen_catches)
+        for item in missing:
+            errors.append(f"挑战缺登记表里的条目: {item}")
     return errors
 
 
@@ -541,8 +564,6 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
     check_sha = check_rev.stdout.strip()
     manifest_text = _show(repo, check_sha, "check.json")
     if manifest_text is None:
-        manifest_text = _show(repo, check_sha, f"check/{card_id}/manifest.json")
-    if manifest_text is None:
         return ["check 分支没有 check.json"]
     manifest = json.loads(manifest_text)
     errors += verify_checkout(manifest, merge_base, head_sha, check_sha)
@@ -559,9 +580,12 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
     errors += verify_materials(card, challenges, manifest)
     contents = {}
     for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
-        if not isinstance(p, dict) or not p.get("patch"):
+        if not isinstance(p, dict):
             continue
-        text = _show(repo, check_sha, p["patch"])
+        rel = p.get("patch") or p.get("script")
+        if not rel:
+            continue
+        text = _show(repo, check_sha, rel)
         if text is None:
             continue
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -656,12 +680,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
             for p in manifest["patches"]:
                 replay(p["id"], p.get("patch"), p.get("cases") or [], p.get("assertion") or "")
             pr_wants = [c for c in challenges if isinstance(c, dict) and c.get("when") == "pr"]
-            challenge_patch_paths = [ch.get("patch") for ch in manifest.get("challenges", [])
-                                     if isinstance(ch, dict) and ch.get("patch")]
-            for dup in sorted({p for p in challenge_patch_paths if challenge_patch_paths.count(p) > 1}):
-                errors.append(f"挑战补丁重复使用: {dup}")
-            for want, ch in zip(pr_wants, manifest.get("challenges", [])):
+            want_by_catches = {w.get("catches"): w for w in pr_wants if isinstance(w, dict)}
+            for ch in manifest.get("challenges", []):
                 cid = ch.get("id")
+                want = want_by_catches.get(ch.get("catches"), {}) if isinstance(ch, dict) else {}
                 if cid in expected and expected[cid].get("mode") == "challenge":
                     kind = want.get("kind") if isinstance(want, dict) else ""
                     if kind == "mutation":
