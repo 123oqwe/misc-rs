@@ -128,17 +128,23 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
     let mut pasting = false;
     let mut last = Instant::now() - Duration::from_secs(1);
     let mut dirty = false;
+    let mut pending: std::collections::VecDeque<Event> = std::collections::VecDeque::new();
     let result = loop {
         if let Some(flag) = &wake {
             if flag.swap(false, Ordering::Relaxed) {
                 break if drop_on_wake { String::new() } else { buf.clone() };
             }
         }
-        if !event::poll(Duration::from_millis(10)).unwrap_or(false) {
-            if echo && dirty { render(&buf, cur); dirty = false; }
-            continue;
+        if pending.is_empty() {
+            if !event::poll(Duration::from_millis(10)).unwrap_or(false) {
+                if echo && dirty { render(&buf, cur); dirty = false; }
+                continue;
+            }
         }
-        let ev = match event::read() { Ok(e) => e, Err(_) => break buf };
+        let ev = match pending.pop_front() {
+            Some(e) => e,
+            None => match event::read() { Ok(e) => e, Err(_) => break buf },
+        };
         match ev {
             Event::Paste(s) => {
                 for c in s.replace("\r\n", "\n").replace('\r', "\n").chars() {
@@ -173,9 +179,24 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
                         if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\t'); cur += 1; dirty = true; burst = burst.max(3); }
                     }
                     KeyCode::Enter if kind != 1 => {
-                        let next_press = cfg!(windows) && pasting && event::poll(Duration::from_millis(15)).unwrap_or(false);
+                        let mut next_press = false;
+                        if cfg!(windows) && !(gap_ms < 50 && burst >= 3) {
+                            let deadline = Instant::now() + Duration::from_millis(15);
+                            loop {
+                                let rem = deadline.saturating_duration_since(Instant::now());
+                                if rem.is_zero() || !event::poll(rem).unwrap_or(false) { break; }
+                                let e = match event::read() { Ok(e) => e, Err(_) => break };
+                                match &e {
+                                    Event::Key(k) if k.kind == KeyEventKind::Release => {
+                                        if let KeyCode::Char(c) = k.code { let _ = filt.release(c); }
+                                    }
+                                    Event::Key(_) | Event::Paste(_) => { pending.push_back(e); next_press = true; break; }
+                                    _ => {}
+                                }
+                            }
+                        }
                         if cfg!(windows) && !bad_paste && enter_is_newline(gap_ms, burst, next_press) {
-                            buf.insert(cur, '\n'); cur += 1; dirty = true; burst = burst.max(3); pasting = true;
+                            buf.insert(cur, '\n'); cur += 1; dirty = true; burst = burst.max(3); pasting = true; last = Instant::now();
                         } else { break buf; }
                     }
                     KeyCode::Left if kind != 1 => { cur = prev_grapheme(&buf, cur); dirty = true; }
