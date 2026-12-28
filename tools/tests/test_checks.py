@@ -3,6 +3,7 @@
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
 """
+import fnmatch
 import hashlib
 import json
 import os
@@ -2360,6 +2361,13 @@ class P15PlanChecks(unittest.TestCase):
             (root / "tools/break.py").unlink(missing_ok=True)
             for f in sorted((root / "docs/tasks").glob("p15-*.json")):
                 f.rename(f.with_name("_" + f.name))
+            # 1.5 的卡藏起来以后，它们新建的文件也要拿走；没有 1.5 的卡认领的照样红
+            claimed = [p for f in (root / "docs/tasks").glob("_p15-[0-5]*.json")
+                       for t in json.loads(f.read_text(encoding="utf-8"))["tasks"]
+                       for k in ("owns", "creates", "tests", "fixtures") for p in t.get(k) or []]
+            alone = re.findall(r"没人管：(\S+)", run_plan(root, "check").stdout)
+            for path in (a for a in alone for p in claimed if a == p or a.startswith(p.rstrip("/") + "/") or fnmatch.fnmatch(a, p)):
+                (root / path).unlink(missing_ok=True)
             r1 = run_plan(root, "check")
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
             r2 = run_plan(root, "write", "--check")
