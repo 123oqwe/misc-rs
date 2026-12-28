@@ -1324,9 +1324,10 @@ def check_reviewed_inputs(first):
     # 脚本由候选外独立固定，避免把自身摘要写入自身。
     common.add(Path('.github/workflows/ci.yml'))
     say('独立判据，首份输入', reviewed_digest(common - {D / 'bootstrap.py'}) != REVIEW_ONE)
-    reviewed_words(reviewed_cards(), include_cases=not first)
     if first:
+        reviewed_words(None, include_cases=False)
         return
+    reviewed_words(reviewed_cards(), include_cases=True)
     rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}
     rest.update(T.glob('_p15-*'))
     say('独立判据，后两份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)

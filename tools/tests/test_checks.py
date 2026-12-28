@@ -5033,6 +5033,13 @@ class CatalogBootstrapTests(unittest.TestCase):
                                 "--catalog"], cwd=dst, capture_output=True, text=True)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("模块卡清单不完整", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = copy_repo(tmp)
+            for f in (dst / "docs/tasks").glob("p15-*.json"):
+                f.rename(f.with_name("_" + f.name))
+            r = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
+                                "--catalog"], cwd=dst, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
