@@ -1,6 +1,8 @@
+diff --git a/tools/break.py b/tools/break.py
+index fb899d5f..a4546cb4 100644
 --- a/tools/break.py
 +++ b/tools/break.py
-@@ -233,7 +233,7 @@
+@@ -254,7 +254,7 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
              if r.get("exit") != 0 or r.get("command_exit") != 0:
                  errors.append(f"{rid}: 挑战退出码不是 0")
          else:

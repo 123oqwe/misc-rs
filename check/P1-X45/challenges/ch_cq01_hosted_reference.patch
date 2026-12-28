@@ -1,6 +1,8 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index d1195f5b..d4203b30 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -416,7 +416,7 @@
+@@ -421,7 +421,7 @@ def main_proof_errors(runs, commit):
              why.append("head")
          if run.get("workflow") != "ci.yml":
              why.append("workflow")

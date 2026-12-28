@@ -1,6 +1,8 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index d1195f5b..3a97cfa1 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -280,7 +280,7 @@
+@@ -280,7 +280,7 @@ def watch_offline(samples, variables):
              continue
          if starts.get(label) is None:
              starts[label] = t

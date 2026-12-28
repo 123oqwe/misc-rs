@@ -1,6 +1,8 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index d1195f5b..0cd9197d 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -371,7 +371,7 @@
+@@ -371,7 +371,7 @@ def check_jobs_run(ci_text, event, os_true, sha, results, expected=None, pure_te
                  if t.get("status") != "passed":
                      errors.append(f"{name}: {key} {t.get('status')}")
                  for line in (t.get("output") or "").splitlines():

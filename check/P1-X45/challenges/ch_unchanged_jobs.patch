@@ -1,6 +1,8 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index d1195f5b..68550560 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -188,7 +188,7 @@
+@@ -188,7 +188,7 @@ def normalize_ci(text):
  def unchanged_errors(ci_text, original_digest):
      errors = []
      got = hashlib.sha256(normalize_ci(ci_text).encode()).hexdigest()

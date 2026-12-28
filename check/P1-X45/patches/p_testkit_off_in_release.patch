@@ -1,6 +1,8 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index d1195f5b..039d58c0 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -69,7 +69,7 @@
+@@ -69,7 +69,7 @@ def feature_tree(root, package="agent-cli", features=(), release=False):
  
      activate(package)
      for feat in features:

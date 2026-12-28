@@ -1,6 +1,8 @@
+diff --git a/tools/gate.py b/tools/gate.py
+index d1195f5b..1d1c474e 100644
 --- a/tools/gate.py
 +++ b/tools/gate.py
-@@ -133,7 +133,7 @@
+@@ -133,7 +133,7 @@ def nextest_fail_fast_errors(text):
  def run_nextest(text, results):
      doc = tomllib.loads(text)
      default = doc.get("profile", {}).get("default", {})

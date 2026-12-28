@@ -1,7 +1,7 @@
 {
   "card": "P1-X45",
   "base": "36e044df3c6b7296a0473c11a12f925327ffb350",
-  "head": "da849b1db9a5a42b76cb82c9fd4b7c3b1b9f4810",
+  "head": "6e9ba4e22b170747edd79e748db65a8372060a65",
   "patches": [
     {
       "id": "p_testkit_off_in_release",
@@ -28,7 +28,7 @@
     {
       "id": "p_reject_verify_materials",
       "file": "tools/break.py",
-      "line": 116,
+      "line": 118,
       "reject": true,
       "cases": [
         "mutants_parallel_with_test"
