@@ -13,6 +13,7 @@ pub mod feed;
 pub mod interactive;
 pub mod oneshot;
 pub mod open;
+pub mod os_box;
 pub mod os_signals;
 pub mod print;
 pub mod run;
