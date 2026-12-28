@@ -4,7 +4,20 @@ unset GITHUB_EVENT_PATH OA_PR
 failed=0
 fail() { echo "FAILED: $1"; failed=1; }
 for f in $(find tools/tests -maxdepth 1 -type f -name 'test_*.py' | sort); do
-  if ! python3 -I -m unittest discover -s tools/tests -p "${f##*/}" -v; then fail "python $f"; fi
+  rc=0
+  python3 -I -m unittest discover -s tools/tests -p "${f##*/}" -v || rc=$?
+  if [ "$rc" -eq 5 ]; then
+    if python3 -I -c 'import sys
+p = sys.argv[1]
+lines = open(p, encoding="utf-8").read().splitlines()
+sys.exit(0 if all(not l.strip() or l.lstrip().startswith("#") for l in lines) else 1)' "$f"; then
+      echo "空的，等哪张卡来填"
+    else
+      fail "python $f"
+    fi
+  elif [ "$rc" -ne 0 ]; then
+    fail "python $f"
+  fi
 done
 for f in $(find tools/tests -maxdepth 1 -type f -name 'test_*.sh' | sort); do
   if ! sh "$f"; then fail "shell $f"; fi
