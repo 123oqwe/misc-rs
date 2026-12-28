@@ -44,14 +44,19 @@ impl reedline::PasteBurstHook for PasteBurst {
     fn resolve_burst(&self, _coalesced: &str) -> Option<String> { None }
 }
 
-fn child(mode: &str, out: &str) {
+fn child(mode: &str, out: &str, marker: &str) {
     use reedline::{DefaultPrompt, Signal};
     let prompt = DefaultPrompt::default();
     if mode == "wake" || mode == "wake_bad" {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let s2 = sig.clone();
+        let marker_path = marker.to_string();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(800));
+            let p = std::path::Path::new(&marker_path);
+            for _ in 0..1000 {
+                if p.exists() { break; }
+                std::thread::sleep(Duration::from_millis(10));
+            }
             s2.store(true, Ordering::Relaxed);
         });
         let mut first = reedline::Reedline::create().use_bracketed_paste(true);
@@ -81,9 +86,10 @@ fn child(mode: &str, out: &str) {
 
 fn run_case(mode: &str) -> Result<String, String> {
     let out = tmp(mode);
+    let marker = tmp(&format!("{mode}.ready"));
     let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 120, pixel_width: 0, pixel_height: 0 }).map_err(|e| format!("openpty: {e}"))?;
     let mut cmd = CommandBuilder::new(std::env::current_exe().map_err(|e| e.to_string())?);
-    cmd.args(["child", mode, out.to_str().unwrap_or("")]);
+    cmd.args(["child", mode, out.to_str().unwrap_or(""), marker.to_str().unwrap_or("")]);
     cmd.env("TERM", "xterm-256color");
     let mut child = pair.slave.spawn_command(cmd).map_err(|e| format!("spawn: {e}"))?;
     drop(pair.slave);
@@ -180,7 +186,17 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
         "wake" | "wake_bad" => {
             for b in b"half a" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
-            std::thread::sleep(Duration::from_millis(1000));
+            let mut seen_half = false;
+            for _ in 0..500 {
+                if parser.lock().unwrap().screen().contents().contains("half a") { seen_half = true; break; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if !seen_half {
+                let _ = child.kill();
+                return Err(format!("{mode}: half a not seen on screen"));
+            }
+            let _ = std::fs::write(&marker, b"ready");
+            for _ in 0..100 { if out.exists() { break; } std::thread::sleep(Duration::from_millis(20)); }
             for b in b" line" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
             std::thread::sleep(Duration::from_millis(60)); send(b"\r");
         }
@@ -200,6 +216,7 @@ fn run_case(mode: &str) -> Result<String, String> {
     if timed_out { let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string(); println!("{mode} TIMEOUT transcript={:?}", transcript); let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
     let got = std::fs::read_to_string(&out).map_err(|e| format!("{mode}: no output: {e}"))?;
     let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_file(&marker);
     println!("{mode} result={got:?}");
     Ok(got)
 }
@@ -207,7 +224,7 @@ fn run_case(mode: &str) -> Result<String, String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("child") {
-        child(args.get(2).map(String::as_str).unwrap_or("read"), args.get(3).map(String::as_str).unwrap_or(""));
+        child(args.get(2).map(String::as_str).unwrap_or("read"), args.get(3).map(String::as_str).unwrap_or(""), args.get(4).map(String::as_str).unwrap_or(""));
         return;
     }
     let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());

@@ -57,10 +57,17 @@ impl AsyncRead for SharedOut {
         }
         loop {
             if self.filter_probe.load(Ordering::Relaxed) {
-                let mut g = self.buf.lock().unwrap();
-                if let Some(pos) = g.iter().position(|b| *b == b'\n') {
-                    let line: Vec<u8> = g.drain(..=pos).collect();
-                    drop(g);
+                let mut line_opt = None;
+                {
+                    let mut g = self.buf.lock().unwrap();
+                    if g.len() > 1024 * 1024 {
+                        return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "probe line too long")));
+                    }
+                    if let Some(pos) = g.iter().position(|b| *b == b'\n') {
+                        line_opt = Some(g.drain(..=pos).collect::<Vec<u8>>());
+                    }
+                }
+                if let Some(line) = line_opt {
                     if let Some(ev) = parse_probe_line(&line) {
                         if ev == 1 { self.probe_event.store(1, Ordering::Relaxed); return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-probe-modern"))); }
                         if ev == 2 { self.probe_event.store(2, Ordering::Relaxed); return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "late-probe-modern-error"))); }
@@ -71,7 +78,6 @@ impl AsyncRead for SharedOut {
                     if n < line.len() { self.pass = line[n..].to_vec(); }
                     return Poll::Ready(Ok(()));
                 }
-                drop(g);
                 let mut tmp = [0u8; 4096];
                 let (res, n) = {
                     let this = &mut *self;
@@ -99,38 +105,22 @@ impl AsyncRead for SharedOut {
                     return Poll::Ready(Ok(()));
                 }
             }
-            let mut g = self.buf.lock().unwrap();
-            if !g.is_empty() {
-                let n = g.len().min(buf.remaining());
-                buf.put_slice(&g[..n]);
-                g.drain(..n);
-                return Poll::Ready(Ok(()));
-            }
-            drop(g);
             let this = &mut *self;
             let mut inner = this.inner.lock().unwrap();
             return Pin::new(&mut *inner).poll_read(cx, buf);
         }
-        let mut g = self.buf.lock().unwrap();
-        if !g.is_empty() {
-            let n = g.len().min(buf.remaining());
-            buf.put_slice(&g[..n]);
-            g.drain(..n);
-            return Poll::Ready(Ok(()));
-        }
-        drop(g);
-        let this = &mut *self;
-        let mut inner = this.inner.lock().unwrap();
-        Pin::new(&mut *inner).poll_read(cx, buf)
     }
 }
 async fn read_probe_line(out: &mut SharedOut) -> std::io::Result<Vec<u8>> {
+    let mut acc = Vec::new();
+    read_probe_line_acc(out, &mut acc).await
+}
+async fn read_probe_line_acc(out: &mut SharedOut, acc: &mut Vec<u8>) -> std::io::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt;
-    let mut v = Vec::new();
     loop {
         let b = out.read_u8().await?;
-        v.push(b);
-        if b == b'\n' { return Ok(v); }
+        acc.push(b);
+        if b == b'\n' { return Ok(std::mem::take(acc)); }
     }
 }
 
@@ -197,6 +187,13 @@ fn serve(kind: &str, log: &str) {
         let id = serde_json::to_string(v.get("id").unwrap_or(&serde_json::Value::Null)).unwrap_or("0".into());
         let name = v.pointer("/params/name").and_then(|x| x.as_str()).unwrap_or("");
         if method == "server/discover" {
+            let meta_ok = v.pointer("/params/_meta/io.modelcontextprotocol/protocolVersion").is_some()
+                && v.pointer("/params/_meta/io.modelcontextprotocol/clientCapabilities").is_some();
+            if !meta_ok {
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": -32602, \"message\": \"missing meta\"}}}}");
+                let _ = out.flush();
+                continue;
+            }
             if kind == "silent-old" { continue; }
             if let Some(code) = match kind { "modern-32020" => Some(-32020), "modern-32021" => Some(-32021), "modern-32022" => Some(-32022), _ => None } {
                 let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\", \"id\": {id}, \"error\": {{\"code\": {code}, \"message\": \"modern error\"}}}}");
@@ -342,7 +339,6 @@ fn judge_side(log: &str) -> bool {
     log.lines().any(|l| l.contains("\"id\":100") && l.contains("-32601"))
         && log.lines().any(|l| l.contains("\"id\":101") && l.contains("-32601"))
 }
-fn is_modern_err(e: &str) -> bool { e.contains("-32020") || e.contains("-32021") || e.contains("-32022") }
 fn is_disc(r: &Result<(), ServiceError>) -> bool {
     matches!(r, Err(ServiceError::TransportClosed) | Err(ServiceError::TransportSend(_)))
 }
@@ -393,7 +389,8 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let good_die = e_die.as_ref().is_some_and(|r| is_disc(r));
     let good_mcp = e_mcp.as_ref().is_some_and(|r| is_mcp(r));
     let ok = judge_die(good_die, good_mcp);
-    let bad_got = judge_die(false, good_mcp);
+    let mcp_is_disc = e_mcp.as_ref().is_some_and(|r| is_disc(r));
+    let bad_got = judge_die(mcp_is_disc, good_mcp);
     let bad = e_mcp.is_some() && !bad_got;
     println!("die good={ok} bad_judged={bad_got} expected_bad=false");
     out.push(("server_dies_midway_is_not_success".into(), ok, bad));
@@ -475,9 +472,10 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             let _ = g.flush().await;
         }
         let mut probe_out = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: Arc::new(AtomicBool::new(false)), probe_event: probe_event.clone(), pass: Vec::new() };
+        let mut probe_acc = Vec::new();
         let probe_res = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
-                let line = read_probe_line(&mut probe_out).await.map_err(|e| e.to_string())?;
+                let line = read_probe_line_acc(&mut probe_out, &mut probe_acc).await.map_err(|e| e.to_string())?;
                 if let Some(ev) = parse_probe_line(&line) { return Ok::<i32, String>(ev); }
             }
         }).await;
@@ -485,9 +483,17 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let mut v: Option<String> = None;
         let mut call_ok = false;
         let probe_kind = match probe_res {
-            Ok(Ok(ev)) => ev,
-            Ok(Err(e)) => { err = format!("probe read err={e}"); 3 }
-            Err(_) => { err = "probe timeout".into(); 3 }
+            Ok(Ok(ev)) => { probe_event.store(ev, Ordering::Relaxed); ev }
+            Ok(Err(e)) => { err = format!("probe read err={e}"); probe_event.store(3, Ordering::Relaxed); 3 }
+            Err(_) => {
+                if !probe_acc.is_empty() {
+                    let mut g = shared_buf.lock().unwrap();
+                    let mut restored = probe_acc;
+                    restored.extend_from_slice(&g);
+                    *g = restored;
+                }
+                err = "probe timeout".into(); 3
+            }
         };
         if probe_kind == 2 {
             err = format!("{err}; probe modern error (no fallback)");
@@ -524,9 +530,11 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                         let mut raw = SharedOut { inner: out_arc.clone(), buf: shared_buf.clone(), filter_probe: Arc::new(AtomicBool::new(false)), probe_event: probe_event.clone(), pass: Vec::new() };
                         let _ = tokio::time::timeout(Duration::from_secs(5), async {
                             loop {
-                                match tokio::time::timeout(Duration::from_millis(300), read_probe_line(&mut raw)).await {
-                                    Ok(Ok(_)) => {}
-                                    _ => break,
+                                match read_probe_line(&mut raw).await {
+                                    Ok(line) => {
+                                        if String::from_utf8_lossy(&line).contains("protocolVersion") { break; }
+                                    }
+                                    Err(_) => break,
                                 }
                             }
                         }).await;
