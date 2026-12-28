@@ -219,15 +219,16 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         out = []; skip = 0
         for l in lines_:
             if skip > 0:
-                skip += l.count("(") - l.count(")")
+                skip += _clean(l).count("(") - _clean(l).count(")")
                 if skip < 0: skip = 0
                 continue
-            if "open::load" in l or "open::session" in l:
-                skip = max(0, l.count("(") - l.count(")"))
+            cl = _clean(l)
+            if "open::load" in cl or "open::session" in cl:
+                skip = max(0, cl.count("(") - cl.count(")"))
                 continue
-            called = any(re.search(r"\b" + re.escape(h) + r"\s*\(", l) for h in helper_funcs)
+            called = any(re.search(r"\b" + re.escape(h) + r"\s*\(", cl) for h in helper_funcs)
             if called:
-                skip = max(0, l.count("(") - l.count(")"))
+                skip = max(0, cl.count("(") - cl.count(")"))
                 continue
             out.append(l)
         return out
