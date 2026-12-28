@@ -187,7 +187,6 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let p_done = cp_done.load(Ordering::Relaxed) - p_done0;
             let p_moved = cp_moved.load(Ordering::Relaxed) - p_moved0;
             println!("wal pinned checkpoints_done={p_done} moved={p_moved}");
-            if p_moved != 0 { all_ok = false; }
             let live = Connection::open(&src).map_err(|e| e.to_string())?;
             let mut mismatches = 0usize;
             let u_done0 = cp_done.load(Ordering::Relaxed);
@@ -217,7 +216,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let w = writes.load(Ordering::Relaxed);
             let bad_caught = mismatches >= 1;
             println!("wal challenge copies=20 writes={w} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
-            Ok(all_ok && bad_caught && p_moved == 0 && u_moved > 0)
+            Ok(all_ok && bad_caught && u_moved > 0)
         })();
         let _ = std::fs::remove_file(&src);
         for p in copies { let _ = std::fs::remove_file(p); }

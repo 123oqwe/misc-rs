@@ -1354,6 +1354,10 @@ class P15D27TrialChecks(unittest.TestCase):
                 errors.append("ADR must pick crossterm")
             if r["system"] not in adr or r["case"] not in adr:
                 errors.append("ADR must record first failure")
+            if "unicode-segmentation" in adr:
+                for name, ver in (("crossterm", "0.29.0"), ("unicode-segmentation", "1.14.0"), ("unicode-width", "0.2.3")):
+                    if ver not in adr:
+                        errors.append(f"ADR must write {name} {ver}")
         elif "pick: reedline 0.53.0" not in adr:
             errors.append("ADR must pick reedline 0.53.0")
         if len({r.get("version") for r in failed}) > 1 and "pick:" in adr:
@@ -1394,6 +1398,9 @@ class P15D27TrialChecks(unittest.TestCase):
         self.assertEqual([], self._line_pick_errors(toml, lock, adr, bad))
         self.assertTrue(self._line_pick_errors(toml.replace("optional = true", "optional = false"), lock, adr, bad))
         self.assertTrue(self._line_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr, bad))
+        self.assertTrue(self._line_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0"), bad))
+        self.assertTrue(self._line_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x"), bad))
+        self.assertTrue(self._line_pick_errors(toml, lock, "pick: crossterm 0.29.0", [dict(bad[0], version="crossterm")]))
 
     def test_trial_programs_really_run_the_library(self):
         for rel, crates in (("line", ("portable_pty", "reedline::|crossterm::")), ("mcp", ("rmcp::",))):
