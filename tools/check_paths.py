@@ -24,10 +24,20 @@ MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
 FN_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
 def _module_paths(lines):
     active, depth, out = [], 0, []
-    masked = _no_block_comments("\n".join(lines))
-    masked = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'',
-                    lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked, flags=re.S)
-    masked = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), masked).splitlines()
+    src = _no_block_comments("\n".join(lines))
+    buf = []; i = 0; n = len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            if j < 0: j = n
+            buf.append(" " * (j - i)); i = j; continue
+        if c in ('"', "'") or (c == 'r' and i + 1 < n and src[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and src[i + 1] in ('"', "'", 'r')):
+            j = _skip_lit(src, i)
+            if j <= i: j = i + 1
+            buf.append(re.sub(r"[^\n]", " ", src[i:j])); i = j; continue
+        buf.append(c); i += 1
+    masked = "".join(buf).splitlines()
     for line in masked:
         s = line
         m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
@@ -299,7 +309,9 @@ def _cfg_eval(expr, osname):
     def parse():
         t = take()
         if t is None:
-            return True
+            return None
+        if t == "true": return True
+        if t == "false": return False
         if t in ("all", "any", "not"):
             if peek() == "(":
                 take()
@@ -312,28 +324,30 @@ def _cfg_eval(expr, osname):
                         break
                 if peek() == ")":
                     take()
-                if t == "all": return all(args)
-                if t == "any": return any(args)
-                return not args[0] if args else False
-            return True
+                if t == "all":
+                    if any(x is False for x in args): return False
+                    if any(x is None for x in args): return None
+                    return True
+                if t == "any":
+                    if any(x is True for x in args): return True
+                    if any(x is None for x in args): return None
+                    return False
+                a = args[0] if args else True
+                return None if a is None else (not a)
+            return None
         if t == "unix": return unix
         if t == "windows": return win
-        if t == "target_os":
-            if peek() == "=":
-                take()
-                v = take() or '""'
-                return v.strip('"') == tos
-            return True
-        if t == "target_family":
-            if peek() == "=":
-                take(); v = take() or '""'
-                return v.strip('"') == ("windows" if win else "unix")
-            return True
-        return True
+        if peek() == "=":
+            take()
+            v = (take() or '""').strip('"')
+            if t == "target_os": return v == tos
+            if t == "target_family": return v == ("windows" if win else "unix")
+            return None
+        return None
     try:
         return parse()
     except Exception:
-        return True
+        return None
 
 def _cfg_never(attr_text):
     i = 0
@@ -357,7 +371,8 @@ def _cfg_never(attr_text):
                     break
             j += 1
         expr = attr_text[start + 1:j]
-        if not any(_cfg_eval(expr, o) for o in ("linux", "macos", "windows")):
+        vals = [_cfg_eval(expr, o) for o in ("linux", "macos", "windows")]
+        if all(v is False for v in vals):
             return True
         i = j + 1
 

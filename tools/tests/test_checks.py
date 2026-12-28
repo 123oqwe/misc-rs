@@ -1160,6 +1160,7 @@ class P15D01TrialChecks(unittest.TestCase):
         self.assertEqual([], self._receipt_errors(good, truth))
         self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
         self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("arch: x86_64", "x86_64\narch: aarch64"), truth))
         self.assertTrue(self._receipt_errors(good.replace("RESULT sqlite_builds_on_five_targets ok", "RESULT sqlite_builds_on_five_targets fail"), truth))
 
     def _userns_errors(self, text):
@@ -2146,6 +2147,22 @@ class P15GuardChecks(unittest.TestCase):
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("assertion changed or removed", out)
+
+    def test_fixture_delete_readd_different_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "one\n")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "two\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed", out)
 
     def test_gate_without_conclusion_is_rejected(self):
         card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
@@ -5108,8 +5125,11 @@ class Debts2Checks(unittest.TestCase):
 
     def test_cfg_any_rejected_and_unix_allowed(self):
         self.assertTrue(self.g("", "#![cfg(any())]\n", path="crates/agent-runtime/src/os_test.rs"))
+        self.assertTrue(self.g("", "#![cfg(false)]\n", path="crates/agent-runtime/src/os_test.rs"))
         self.assertTrue(self.g("", "#![cfg(all(unix, windows))]\n", path="crates/agent-runtime/src/os_test.rs"))
+        self.assertTrue(self.g("", "#![cfg(all(feature = \"x\", unix, windows))]\n", path="crates/agent-runtime/src/os_test.rs"))
         self.assertEqual(self.g("", "#![cfg(unix)]\n", path="crates/agent-runtime/src/os_test.rs"), [])
+        self.assertEqual(self.g("", '#![cfg(not(target_env = "musl"))]\n', path="crates/agent-runtime/src/os_test.rs"), [])
         self.assertEqual(self.g("", '#![cfg(all(unix, target_os = "macos"))]\n', path="crates/agent-runtime/src/os_test.rs"), [])
 
     def test_raw_string_let_literal_frozen(self):
@@ -5130,6 +5150,12 @@ class Debts2Checks(unittest.TestCase):
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("搜不到", r.stdout + r.stderr)
+            fix["how"]["change"][0]["at"] = "cmd_check"
+            fix["how"]["change"][0]["file"] = "tools/plan.py"
+            fix["edits"] = ["tools/plan.py"]
+            p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
+            r2 = run_plan(root, "check")
+            self.assertNotIn("搜不到", r2.stdout + r2.stderr)
 
 
 if __name__ == "__main__":
