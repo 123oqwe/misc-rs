@@ -689,11 +689,19 @@ def _mutants_timeout():
     return 7200
 
 
+class _CmdOutput(str):
+
+    def __new__(cls, text, stdout=None):
+        obj = super().__new__(cls, text)
+        obj.stdout = text if stdout is None else stdout
+        return obj
+
+
 def _run_cmd(cwd, cmd, timeout=1200, env=None, strict=False):
     try:
         argv = ["bash", "-euo", "pipefail", "-c", cmd] if strict else ["bash", "-c", cmd]
         r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
-        return r.returncode, r.stdout + r.stderr, False
+        return r.returncode, _CmdOutput(r.stdout + r.stderr, r.stdout), False
     except subprocess.TimeoutExpired as e:
         out = e.stdout or ""
         err = e.stderr or ""
@@ -701,7 +709,7 @@ def _run_cmd(cwd, cmd, timeout=1200, env=None, strict=False):
             out = out.decode("utf-8", "replace")
         if isinstance(err, bytes):
             err = err.decode("utf-8", "replace")
-        return 124, out + err, True
+        return 124, _CmdOutput(out + err, out), True
 
 
 def _has_shell_pipe(command):
@@ -762,7 +770,8 @@ def _safe_rel(rel):
 
 
 _DID_THRESHOLD_RE = re.compile(
-    r"(\d+)\s*(?:行|份|条|遍|轮|张|棵|串|封|步|对|组|套|台|种|字节|个(?!\s*线程))")
+    r"(\d+)\s*(?:行|份|条|遍|轮|张|棵|串|封|步|对|组|套|台|种|个(?!\s*线程))")
+_DID_ORDINAL_RE = re.compile(r"(?:第|No\.|#)\s*$")
 _DID_LINE_RE = re.compile(r"^did\s+(\d+)\s+(\S.*?)\s*$")
 
 
@@ -770,12 +779,14 @@ def _challenge_did_min(entry):
     if not isinstance(entry, dict):
         return 0
     text = "\n".join(str(entry.get(key) or "") for key in ("how", "catches", "red"))
-    nums = [int(m.group(1)) for m in _DID_THRESHOLD_RE.finditer(text)]
+    nums = [int(m.group(1)) for m in _DID_THRESHOLD_RE.finditer(text)
+            if not _DID_ORDINAL_RE.search(text[:m.start()])]
     return max(nums) if nums else 0
 
 
 def _script_did(output):
-    lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+    text = getattr(output, "stdout", output) or ""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
         return None
     m = _DID_LINE_RE.match(lines[-1])
@@ -987,7 +998,10 @@ def _stage_script_files(repo, check_sha, ch, tree):
 
 def _is_compile_error(out):
     return bool(re.search(
-        r"(?m)^\s*error\[[A-Za-z0-9_]+\]|^\s*error:\s+could not compile|^\s*could not compile|^\s*Compilation failed",
+        r"(?m)^\s*error\[[A-Za-z0-9_]+\]|^\s*error:\s+could not compile|^\s*could not compile"
+        r"|^\s*Compilation failed"
+        r"|^\s*(?:ModuleNotFoundError|ImportError|SyntaxError|IndentationError):"
+        r"|^ERROR collecting |Error while loading conftest|errors during collection",
         out))
 
 
@@ -1322,10 +1336,15 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
         rec["runs"]["restored"] = {"exit": rc3, "output": out3[-2000:], "timed_out": timed3}
         restored_ok = rc3 == 0 and not timed3
         rec["restored_green"] = restored_ok
-        rec["compiled"] = not _is_compile_error(out2)
+        compile_error = _is_compile_error(out2)
+        rec["compiled"] = not compile_error
         if timed2 or timed3:
             rec["status"] = "timeout"
             rec["message"] = (out2 if timed2 else out3)[-2000:] or "运行超时"
+        elif compile_error:
+            rec["status"] = "compile_error"
+            rec["message"] = rec["patched_output"]
+            rec["challenge_error"] = "never went red"
         elif rc2 == 0:
             rec["status"] = "survived"
             rec["message"] = rec["patched_output"]
@@ -1343,7 +1362,6 @@ def _challenge_script_record(repo, check_sha, head_sha, base_sha, card, ch, want
             rec["command_exit"] = 0
             rec["output"] = out1[-2000:]
             rec["message"] = out1[-2000:]
-            rec["compiled"] = True
         return rec
     finally:
         _git(repo, "worktree", "remove", "--force", tree)
@@ -1557,14 +1575,17 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                            if check_rev_trial is not None and check_rev_trial.returncode == 0 else None)
         trial_errors = _trial_challenge_errors(repo, trial_check_sha,
                                                _trusted_challenges(repo, merge_base, card_id))
-        if trial_errors:
+        cases = card.get("cases") or []
+        if all((c or {}).get("run") for c in cases):
+            if trial_errors:
+                pathlib.Path(outcomes_path).write_text(
+                    json.dumps({"trial_challenges": trial_errors}, ensure_ascii=False), encoding="utf-8")
+                return trial_errors
             pathlib.Path(outcomes_path).write_text(
-                json.dumps({"trial_challenges": trial_errors}, ensure_ascii=False), encoding="utf-8")
-            return trial_errors
-        pathlib.Path(outcomes_path).write_text(
-            json.dumps({"skip": "trial challenges ok"}, ensure_ascii=False), encoding="utf-8")
-        print("trial challenges ok")
-        return []
+                json.dumps({"skip": "trial challenges ok"}, ensure_ascii=False), encoding="utf-8")
+            print("trial challenges ok")
+            return []
+        errors.extend(trial_errors)
     if skip_pure_test(changed, int(commits or 1), card):
         pathlib.Path(outcomes_path).write_text(json.dumps({"skip": "pure test first round"}), encoding="utf-8")
         print("skip: pure test first round")

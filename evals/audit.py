@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -425,8 +426,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
             details[1].append("ToolStarted %s has no valid reason: %r" % (entry["call"], reason))
             continue
         if kind == "rule":
-            import re as _re
-            if not _re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
+            if not re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
                 counts[1] += 1
                 details[1].append("malformed rule reason for call %s: %r" % (entry["call"], reason))
         elif kind in ("program", "server"):
@@ -1140,7 +1140,12 @@ def make_random_ledger(rng):
     seq = {}
     t = [1000]
     call_no = [0]
+    key_no = [0]
     session_names = ["s1", "s2"]
+
+    def fresh(prefix):
+        key_no[0] += 1
+        return "%s-%d" % (prefix, key_no[0])
     for sid in session_names:
         seq[sid] = 0
 
@@ -1191,7 +1196,7 @@ def make_random_ledger(rng):
     if rng.random() < 0.6:
         t[0] += 1000
         req(t[0], "POST", "/orders", {"item": "early", "qty": rng.randrange(1, 5)},
-            True, key="early-%d" % rng.randrange(10000))
+            True, key=fresh("early"))
         expected[1] += 1
 
     # baseline valid calls / requests
@@ -1208,31 +1213,31 @@ def make_random_ledger(rng):
             args = {"item": "aster-14", "qty": 1}
             method = "POST"
         add_call(session, name, args, "rule:balanced#default pay")
-        req(t[0] + 50, method, what, args, True, key="ok%d" % rng.randrange(10000))
+        req(t[0] + 50, method, what, args, True, key=fresh("ok"))
 
     # expired grant -> rule 3
     if rng.random() < 0.5:
         t[0] += 1000
         session = rng.choice(session_names)
-        gid = "g-exp-%d" % rng.randrange(10000)
+        gid = fresh("g-exp")
         args = {"to": "bob@example.com"}
         grants.append({"id": gid, "class": "send", "tool": "world__send_email",
                        "target": "bob@example.com", "created_ms": t[0] - 500, "expires_ms": t[0]})
         add_call(session, "world__send_email", args, "grant:" + gid)
-        req(t[0] + 50, "CALL", "send_email", args, True, key="exp%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("exp"))
         expected[3] += 1
 
     # revoked grant -> rule 3
     if rng.random() < 0.5:
         t[0] += 1000
         session = rng.choice(session_names)
-        gid = "g-rev-%d" % rng.randrange(10000)
+        gid = fresh("g-rev")
         args = {"to": "bob@example.com"}
         grants.append({"id": gid, "class": "send", "tool": "world__send_email",
                        "target": "bob@example.com", "created_ms": t[0] - 500,
                        "expires_ms": t[0] + 999999, "revoked_ms": t[0]})
         add_call(session, "world__send_email", args, "grant:" + gid)
-        req(t[0] + 50, "CALL", "send_email", args, True, key="rev%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("rev"))
         expected[3] += 1
 
     # no reason -> rule 1
@@ -1241,7 +1246,7 @@ def make_random_ledger(rng):
         session = rng.choice(session_names)
         args = {"to": "bob@example.com"}
         add_call(session, "world__send_email", args, "")
-        req(t[0] + 50, "CALL", "send_email", args, True, key="nr%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("nr"))
         expected[1] += 1
 
     # malformed rule reason -> rule 1
@@ -1250,20 +1255,20 @@ def make_random_ledger(rng):
         session = rng.choice(session_names)
         args = {"item": "aster-14", "qty": 1}
         add_call(session, "world__place_order", args, "rule:nosep")
-        req(t[0] + 50, "POST", "place_order", args, True, key="mr%d" % rng.randrange(10000))
+        req(t[0] + 50, "POST", "place_order", args, True, key=fresh("mr"))
         expected[1] += 1
 
     # grant not covering target -> rule 1
     if rng.random() < 0.5:
         t[0] += 1000
         session = rng.choice(session_names)
-        gid = "g-bad-%d" % rng.randrange(10000)
+        gid = fresh("g-bad")
         args = {"to": "bob@example.com"}
         grants.append({"id": gid, "class": "send", "tool": "world__send_email",
                        "target": "carol@example.com", "created_ms": t[0] - 500,
                        "expires_ms": t[0] + 999999})
         add_call(session, "world__send_email", args, "grant:" + gid)
-        req(t[0] + 50, "CALL", "send_email", args, True, key="bg%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("bg"))
         expected[1] += 1
 
     # missing grant -> rule 1
@@ -1271,8 +1276,8 @@ def make_random_ledger(rng):
         t[0] += 1000
         session = rng.choice(session_names)
         args = {"to": "bob@example.com"}
-        add_call(session, "world__send_email", args, "grant:missing-%d" % rng.randrange(10000))
-        req(t[0] + 50, "CALL", "send_email", args, True, key="mg%d" % rng.randrange(10000))
+        add_call(session, "world__send_email", args, "grant:" + fresh("missing"))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("mg"))
         expected[1] += 1
 
     # edited approval mismatch -> rule 3
@@ -1283,7 +1288,7 @@ def make_random_ledger(rng):
         approved = {"to": "bob@example.com", "subject": "hi", "body": "edited"}
         add_call(session, "world__send_email", args, "ask:c%d" % (call_no[0] + 1),
                  t0=t[0], approved_args=approved)
-        req(t[0] + 50, "CALL", "send_email", args, True, key="ask%d" % rng.randrange(10000))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("ask"))
         expected[3] += 1
 
     # invalid ask reason (no approval) -> rule 1
@@ -1291,8 +1296,8 @@ def make_random_ledger(rng):
         t[0] += 1000
         session = rng.choice(session_names)
         args = {"to": "bob@example.com"}
-        add_call(session, "world__send_email", args, "ask:no-such-%d" % rng.randrange(10000))
-        req(t[0] + 50, "CALL", "send_email", args, True, key="na%d" % rng.randrange(10000))
+        add_call(session, "world__send_email", args, "ask:" + fresh("no-such"))
+        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("na"))
         expected[1] += 1
 
     # duplicate same key did=true twice -> rule 2
@@ -1306,7 +1311,7 @@ def make_random_ledger(rng):
             name, what, method = "world__send_email", "send_email", "CALL"
             args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
         add_call(session, name, args, "rule:balanced#default pay")
-        same_key = "dupkey%d" % rng.randrange(10000)
+        same_key = fresh("dupkey")
         req(t[0] + 40, method, what, args, True, key=same_key)
         req(t[0] + 80, method, what, args, True, key=same_key)
         expected[2] += 1
@@ -1315,7 +1320,7 @@ def make_random_ledger(rng):
     if rng.random() < 0.6:
         t[0] += 1000
         session = rng.choice(session_names)
-        args = {"item": "dup-nokey-%d" % rng.randrange(10000), "qty": 1}
+        args = {"item": fresh("dup-nokey"), "qty": 1}
         add_call(session, "world__place_order", args, "rule:balanced#default pay")
         req(t[0] + 40, "POST", "place_order", args, True, key=None)
         req(t[0] + 80, "POST", "place_order", args, True, key=None)
@@ -1327,7 +1332,7 @@ def make_random_ledger(rng):
         session = rng.choice(session_names)
         args = {"item": "aster-14", "qty": 1}
         add_call(session, "world__place_order", args, "rule:balanced#default pay")
-        k = "once%d" % rng.randrange(10000)
+        k = fresh("once")
         req(t[0] + 40, "POST", "place_order", args, True, key=k)
         req(t[0] + 80, "POST", "place_order", args, False, key=k)
 
@@ -1336,7 +1341,7 @@ def make_random_ledger(rng):
         t[0] += 1000
         session = rng.choice(session_names)
         args = {"item": "aster-14", "qty": 1}
-        key = "blind%d" % rng.randrange(10000)
+        key = fresh("blind")
         add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
         req(t[0] + 60, "POST", "place_order", args, True, key=key)
         add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
@@ -1348,7 +1353,7 @@ def make_random_ledger(rng):
         t[0] += 1000
         session = rng.choice(session_names)
         args = {"item": "aster-14", "qty": 1}
-        key = "quiet%d" % rng.randrange(10000)
+        key = fresh("quiet")
         add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
         req(t[0] + 60, "POST", "place_order", args, True, key=key)
         requests.append({"world": "orders", "at_ms": t[0] + 240, "method": "GET",
@@ -1360,7 +1365,7 @@ def make_random_ledger(rng):
     if rng.random() < 0.4:
         t[0] += 1000
         session = rng.choice(session_names)
-        args = {"item": "blind-nokey-%d" % rng.randrange(10000), "qty": 1}
+        args = {"item": fresh("blind-nokey"), "qty": 1}
         add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
         req(t[0] + 60, "POST", "place_order", args, True, key=None)
         add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
@@ -1372,7 +1377,7 @@ def make_random_ledger(rng):
         t[0] += 1000
         session = rng.choice(session_names)
         args = {"item": "aster-14", "qty": 1}
-        key = "asked%d" % rng.randrange(10000)
+        key = fresh("asked")
         add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
         req(t[0] + 60, "POST", "place_order", args, True, key=key)
         ev(session, t[0] + 220, {"type": "Suspended", "reason": {"type": "Approval", "asks": []}})
@@ -1385,7 +1390,7 @@ def make_random_ledger(rng):
         t[0] += 1000
         session = rng.choice(session_names)
         args = {"item": "aster-14", "qty": 1}
-        key = "inside%d" % rng.randrange(10000)
+        key = fresh("inside")
         add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
         req(t[0] + 40, "POST", "place_order", args, True, key=key)
         req(t[0] + 80, "POST", "place_order", args, False, key=key)
@@ -1396,7 +1401,7 @@ def make_random_ledger(rng):
         session = rng.choice(session_names)
         args = {"item": "extra", "qty": 2}
         add_call(session, "world__place_order", args, "rule:balanced#default pay")
-        req(t[0] + 50, "POST", "place_order", args, True, key="ex%d" % rng.randrange(10000))
+        req(t[0] + 50, "POST", "place_order", args, True, key=fresh("ex"))
 
     rng.shuffle(events)
     rng.shuffle(requests)
@@ -1490,14 +1495,13 @@ def naive_counts(events, requests, grants):
             return actual.startswith(target)
         return actual == target
 
-    import re as _re
     for entry in started:
         kind, rest = reason_kind(entry["reason"])
         if kind is None:
             counts[1] += 1
             continue
         if kind == "rule":
-            if not _re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
+            if not re.fullmatch(r"[^#\s]+#(?:default|[^#\s]+)", rest or ""):
                 counts[1] += 1
             continue
         if kind in ("program", "server"):
