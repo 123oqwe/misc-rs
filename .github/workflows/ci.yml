@@ -356,7 +356,6 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
-      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     strategy:
       fail-fast: false
       matrix:
@@ -390,7 +389,9 @@ jobs:
         with:
           tool: cargo-nextest@0.9.152
       - name: seam log directory
-        run: mkdir -p "$OA_SEAM_LOG"
+        run: |
+          echo "OA_SEAM_LOG=$RUNNER_TEMP/seam-log" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/seam-log"
       # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
       # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
       - name: cargo nextest (linux)

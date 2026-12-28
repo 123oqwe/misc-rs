@@ -20,7 +20,7 @@ STAGE_ORDER = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6}
 ALL_OS = ("linux", "macos", "windows")
 SQL_RE = re.compile(r"\b(INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+([A-Za-z_][A-Za-z0-9_]*)\b", re.I)
 SQL_EXCEPTIONS = {"crates/agent-runner/src/task/scrub.rs", "crates/agent-runner/src/ops/chats.rs"}
-SKIP_LINE_RE = re.compile(r"(?m)^\s*skipped(?:\s*:|\s*$)")
+SKIP_LINE_RE = re.compile(r"(?m)^\s*skipped:\s*no\b")
 FAKE_OK = re.compile(r"(^|::)(model|provider|world|clock|time|os_service|guard)(::|$)")
 
 
@@ -235,6 +235,8 @@ def load_results(path, root):
                     elif child.tag == "skipped":
                         ok = False
                         out = "skipped: " + (child.get("message") or "")
+                    elif child.tag in ("system-out", "system-err"):
+                        out += (child.text or "")
                 entry = {"name": full, "status": "passed" if ok else "failed", "output": out}
                 tests.append(entry)
                 if short != full:
@@ -278,6 +280,8 @@ def _read_seam_log(seam_dir, name):
 
 
 def _parse_log(text):
+    if text:
+        text = text.replace("\\", "/")
     real, fake, want, cut, stubs = [], [], set(), set(), set()
     if not text:
         return {"real": real, "fake": fake, "want": want, "cut": cut, "stubs": stubs}
@@ -926,18 +930,24 @@ def cmd_filter(a, root):
         lane = entry_lane(e)
         if lane == "eval":
             continue
-        if lane == "ci" and system in entry_systems(e, cards):
-            if merged is not None:
-                missing = [b for b in (e.get("by") or []) if b not in merged]
-                if getattr(a, "not_due", False) and not missing:
-                    continue
-                if getattr(a, "due", False) and missing:
-                    continue
+        if getattr(a, "not_due", False):
+            due_now = (lane == "ci" and system in entry_systems(e, cards)
+                       and all(b in merged for b in (e.get("by") or [])))
+            if due_now:
+                continue
             names.append(e.get("name"))
-        elif lane == system and not getattr(a, "not_due", False) and not getattr(a, "due", False):
+        elif getattr(a, "due", False):
+            if lane == "ci" and system in entry_systems(e, cards) and all(b in merged for b in (e.get("by") or [])):
+                names.append(e.get("name"))
+        elif lane == "ci" and system in entry_systems(e, cards):
+            names.append(e.get("name"))
+        elif lane == system:
             names.append(e.get("name"))
     if names:
-        print("(" + " | ".join(f"test({n})" for n in names) + ")")
+        if getattr(a, "not_due", False) or getattr(a, "due", False):
+            print("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(names)) + ")$/)")
+        else:
+            print("(" + " | ".join(f"test({n})" for n in names) + ")")
     else:
         print("all()")
     return 0
