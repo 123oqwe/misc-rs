@@ -230,6 +230,12 @@ fn run_case(mode: &str) -> Result<String, String> {
                 for chunk in payload.as_bytes().chunks(256) { send(chunk); std::thread::sleep(Duration::from_millis(1)); }
             }
             std::thread::sleep(Duration::from_millis(2000));
+            {
+                let p = parser.lock().unwrap();
+                let (r, c) = p.screen().cursor_position();
+                let cont = p.screen().contents();
+                println!("mixed before_lefts row={r} col={c} last={:?}", cont.lines().last().unwrap_or(""));
+            }
             let lefts = if mode == "mixed_bad" { 6 } else { 7 };
             for _ in 0..lefts { send(b"\x1b[D"); std::thread::sleep(Duration::from_millis(20)); }
             std::thread::sleep(Duration::from_millis(200));
