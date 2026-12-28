@@ -381,7 +381,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 **怎么做**：`env/seatbelt.rs` 只拼文字和参数，三个系统上都能测。
 
 - E-25 命令变成：`/usr/bin/sandbox-exec -D R0=<路径> … -p <规则文字> -- <原程序> <原参数…>`。程序路径写死。目录一律用 `-D` 传，规则里只写 `(param "R0")`，路径里有引号也改不了规则的意思。
-- E-26 规则文字按这个顺序，后面的压过前面的（T2 实测：照这一行，隔离里看得到别的会话的环境变量，怎么办等 owner 定）：
+- E-26 规则文字按这个顺序，后面的压过前面的（T2 实测：带 `(with no-sandbox)` 的 `/bin/ps` 看得到别的会话环境变量；按第 17 节 b1 四句配自带小 ps 时看不到，且 `ps -p` 返回自己的进程号；小 ps 入产品需改别的卡，等 owner 定）：
 
 ```scheme
 (version 1)
@@ -1035,7 +1035,8 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
 
 **怎么做**
 
-- **T2**（`macos-15`，2026-12-28，运行链接见 PR）：第 4 节规则跑第 1 节离线命令，`E-27` 名单（含 Codex 八项）实际使用：
+- **T2**（`macos-15`）：用第 4 节的规则跑第 1 节的表，外加没查到文档的缓存目录、跨命令 `kill`、GPG 签名，和 `ps -Eww -ax` 看不看得到别的会话的环境变量。看得到：去掉 E-26 里 `ps` 的 `no-sandbox`，只许看同一个隔离里的，日常的 `ps -p $$` 还要能用；还挡不住，令牌改走转发口，不放环境变量。不通过：把失败的路径或系统服务一个一个补进 E-11、E-27，写明谁要的；补了还不行，停下告诉 owner，不靠 `outside`（E-91）。
+  - 2026-12-28 实测（提交 7b120137，运行链接见 PR）：第 4 节规则跑第 1 节离线命令，`E-27` 名单（含 Codex 八项）实际使用：
 
   | 命令 | 直接跑 | 套 `sandbox-exec` |
   |---|---|---|
@@ -1051,7 +1052,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | `python3 -m unittest` | 0 | 0 |
   | `echo x > <假家>/a` | 0（文件出现） | 拒绝（文件不出现） |
 
-  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.72 ms，套上 12.23 ms，差 9.51 ms（≤ 50 ms）。
+  明确跳过并打印原因：`husky install`（未预置本地包缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网（只试了 `https://github.com`）、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（未搭管理员/全局状态）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.27 ms，套上 10.97 ms，差 8.70 ms（≤ 50 ms）。
 
   `ps` 与 `sysctl(KERN_PROCARGS2)`（`python3` 起带 `MARK=ONE` 的进程，不用系统自带 sleep）：
 
@@ -1060,8 +1061,10 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | 带 `no-sandbox` 的 E-26 | 是 | 0，pid 正常 | 看到 ONE / 看到 MINE |
   | 去掉 `no-sandbox` 的 E-26 | —（`/bin/ps: Operation not permitted`） | 126，失败 | 看到 ONE / 看到 MINE |
   | 探针规则 a/b/e26/m/o/r/bo/ps-with/ps-without | — | — | 全部：看到 ONE / 看到 MINE |
+  | b1 四句（deny process-info*、allow self、allow same-sandbox、deny kern.procargs 前缀） | — | — | 外: errno 1 / 同隔离: 看到 MINE |
+  | b1 四句 + 自带小 `ps`（PATH 最前） | 否 | 0，own=1575 pid=1575 | 外: errno 1 / 同隔离: 看到 MINE |
 
-  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；九份规则（a/b/e26/m/o/r/bo/ps-with/ps-without）都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境变量（同隔离之外看到 `ONE`）。`trial_macos_ps_shows_no_other_session` 照卡面判 `fail`，等 owner 定。
+  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；前九份规则都看得到 `ONE`；b1 四句 + 自带小 `ps` 时 `ps -Eww -ax` 看不到 `ONE`、`ps -o pid= -p $$` 返回自己的进程号（1575），`peek.py` 隔离外 errno 1、同隔离看到 MINE，`trial_macos_ps_shows_no_other_session` 判 ok。小 `ps` 要写进产品需改别的卡，等 owner 点头，先不合。
 - **T3**（`ubuntu-24.04`，2026-12-28）：四种拦法 × 四项（文件 socket、抽象 socket、Python 3.14 `forkserver` 多进程、`tsx`）：
 
   | 拦法 | 文件 socket | 抽象 socket | Python 3.14 | tsx |
