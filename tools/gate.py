@@ -1799,6 +1799,16 @@ def _validate_judge(doc, stage, candidate, label, root=None):
             errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
         if doc.get("stage") and str(doc.get("stage")) != stage:
             errors.append(f"{label}: result is for another batch")
+        lines = doc.get("lines") if isinstance(doc.get("lines"), list) else []
+        reg = None
+        for line in lines:
+            m = re.search(r"^\s*regression\s*:\s*(\d+)\s*/\s*(\d+)", str(line))
+            if m:
+                reg = (int(m.group(1)), int(m.group(2)))
+        if reg is None:
+            errors.append(f"{label}: missing regression line")
+        elif reg[1] <= 0 or reg[0] < reg[1] - 3:
+            errors.append(f"{label}: regression {reg[0]}/{reg[1]} below line")
         return errors
     jc = _commit_of(doc)
     if candidate and jc != candidate:
@@ -2792,13 +2802,12 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     # step 9 finish, judge-all, regression, jobs from raw step1 tests
     finish_metas = []
     for i in (1, 2, 3):
-        for pattern in (f"step9-finish-{stage}-{i}.meta.json", f"finish-{stage}-{i}.meta.json",
-                        f"step9-fake-{i}.meta.json"):
+        for pattern in (f"step9-finish-{stage}-{i}.meta.json", f"finish-{stage}-{i}.meta.json"):
             p = stage_dir / pattern
             if p.is_file():
                 finish_metas.append((i, p))
     single_finish = stage_dir / f"step9-finish-{stage}.meta.json"
-    if not finish_metas and single_finish.is_file():
+    if single_finish.is_file():
         meta = _meta_load(single_finish)
         if not _meta_common(meta, candidate, 9, f"finish-{stage}", errors):
             docs[f"finish-{stage}.json"] = ({"commit": candidate, "run": "",
@@ -2858,6 +2867,36 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "runs": runs,
         }, "")
 
+    fake_metas = [i for i in (1, 2, 3) if (stage_dir / f"step9-fake-{i}.meta.json").is_file()]
+    if fake_metas:
+        fake_ok = True
+        fake_msgs = []
+        for i in fake_metas:
+            mp = stage_dir / f"step9-fake-{i}.meta.json"
+            meta = _meta_load(mp)
+            if not _meta_common(meta, candidate, 9, f"fake run {i}", errors):
+                fake_ok = False
+                fake_msgs.append(f"fake run {i}: meta is not readable")
+                continue
+            raw_text, _ = _meta_raw_text(stage_dir, meta, f"step9-fake-{i}.raw.log")
+            if raw_text is None or not raw_text.strip():
+                errors.append(9, f"finish-{stage}: fake run {i}: raw output missing")
+                fake_ok = False
+                fake_msgs.append(f"fake run {i}: raw output missing")
+                continue
+            if meta.get("exit_code") != 0 or not fin_run_pass(raw_text or ""):
+                fake_ok = False
+                fake_msgs.append(f"finish-{stage}: runs did not all pass")
+                errors.append((9, f"finish-{stage}: runs did not all pass"))
+        if len(fake_metas) != 3:
+            fake_ok = False
+            fake_msgs.append("fake runs: need 3")
+        cur_doc = docs.get(f"finish-{stage}.json", ({}, ""))[0]
+        if not fake_ok or not isinstance(cur_doc, dict) or cur_doc.get("result") != "pass":
+            docs[f"finish-{stage}.json"] = ({"commit": candidate, "run": "",
+                                              "result": "fail",
+                                              "message": "; ".join(fake_msgs) or (cur_doc.get("message") if isinstance(cur_doc, dict) else "") or "finish did not pass",
+                                              "runs": cur_doc.get("runs", []) if isinstance(cur_doc, dict) else []}, "")
     judge_meta_path = stage_dir / "step9-judge-all.meta.json"
     judge_doc = None
     if judge_meta_path.is_file():

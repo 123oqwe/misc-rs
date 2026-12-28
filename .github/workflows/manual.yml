@@ -252,7 +252,7 @@ jobs:
       - name: upload step 1 audit evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with: { name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}", path: "target/audit/${{ inputs.batch }}/${{ matrix.system }}", if-no-files-found: warn, retention-days: 30 }
+        with: { name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}", path: "target/audit/${{ inputs.batch }}", if-no-files-found: warn, retention-days: 30 }
   batch-mutants:
     if: ${{ !cancelled() && inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     runs-on: ubuntu-24.04
