@@ -2,6 +2,7 @@
 用法：python3 -I docs/proposals/p15/check_how.py                 查全部，缺哪张也报
       python3 -I docs/proposals/p15/check_how.py <文件.json>     只查这一份（写的人用；不报缺哪张）
       python3 -I docs/proposals/p15/check_how.py 自测            先证明每条检查抓得住错
+      python3 -I docs/proposals/p15/check_how.py names --write  登记新出现的老名字（只加不删）
 查什么：
   1 每条用例正好归一步，一条不漏；写着 expect=pass 的不用归（归了也行）
   2 owns 的文件都在 write 里，edits 的都在 change 里，没有多写别人的文件
@@ -85,7 +86,7 @@ def _name_state(f, atom):
 
 
 def _explain(i, f, atom):
-    return f'说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -S {atom} -- {f}'
+    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -S {atom} -G '\\b{atom}\\b' -- {f}"
 
 
 def missing_name_notes(i):
@@ -121,11 +122,12 @@ def missing_name_notes(i):
 
 def write_names():
     existing = {}
-    try:
-        data = read(NAMES_PATH)
+    if NAMES_PATH.exists():
+        try:
+            data = read(NAMES_PATH)
+        except ValueError as exc:
+            raise SystemExit(f'{NAMES_PATH}: {exc}')
         existing = {k: set(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, list)}
-    except (OSError, ValueError):
-        pass
     for c in CARDS:
         how = c.get('how') or {}
         entries = []
@@ -413,7 +415,10 @@ def check(i, s):
                 state = _name_state(f, atom)
                 if state == 'found':
                     if atom not in _names_map().get(f, []):
-                        e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
+                        if f not in _names_map():
+                            print(_explain(i, f, atom))
+                        else:
+                            e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
                 elif state == 'gone':
                     print(_explain(i, f, atom))
                 elif state == 'missing': e(f'{f} 里搜不到 {atom}')
@@ -432,7 +437,10 @@ def check(i, s):
                 state = _name_state(x['old'], atom)
                 if state == 'found':
                     if atom not in _names_map().get(x['old'], []):
-                        e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
+                        if x['old'] not in _names_map():
+                            print(_explain(i, x['old'], atom))
+                        else:
+                            e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
                 elif state == 'gone':
                     print(_explain(i, x['old'], atom))
                 elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
@@ -510,7 +518,8 @@ def selftest():
     global _HOW_NAMES
     saved_names, saved_txt = _HOW_NAMES, dict(_txt)
     try:
-        _HOW_NAMES = {}
+        known_files = list(_names_map().keys())
+        _HOW_NAMES = {k: [] for k in known_files}
         b = check(i, copy.deepcopy(g[i]))
         assert any('没登记，跑 check_how.py names --write' in x for x in b), b
         _HOW_NAMES = {'crates/agent-runtime/src/driver.rs': ['finish']}
@@ -521,7 +530,7 @@ def selftest():
             b = check('P15-B01', copy.deepcopy(g['P15-B01']))
         assert not any('搜不到 finish' in x for x in b), b
         assert '说明：P15-B01' in buf.getvalue() and 'finish' in buf.getvalue(), buf.getvalue()
-        _HOW_NAMES = {}
+        _HOW_NAMES = {k: [] for k in known_files}
         s = copy.deepcopy(g['P15-B01'])
         s['change'][0]['at'] = 'no_such_fn'
         assert any('搜不到 no_such_fn' in x for x in check('P15-B01', s))
