@@ -5173,6 +5173,15 @@ class HowAtStartTests(unittest.TestCase):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_testless_cards_started_by_files(self):
+        ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
+        started = ch["_started_ids"]()
+        no_tests = [i for i, c in ch["BY"].items() if not c.get("tests")]
+        p1 = [i for i in no_tests if i.startswith("P1-")]
+        self.assertTrue(p1)
+        for i in p1:
+            self.assertIn(i, started)
+
 
 if __name__ == "__main__":
     unittest.main()

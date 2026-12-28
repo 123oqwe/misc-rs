@@ -253,7 +253,11 @@ def _started_ids():
     for cid, c in BY.items():
         cases = c.get('cases') or []
         if not c.get('tests'):
-            if c.get('trunk') or cid.startswith('P15-G') or c.get('kind') in ('docs', 'gate', 'outer'):
+            names = [p for k in ('owns', 'creates') for p in c.get(k) or []
+                     if isinstance(p, str) and not any(ch in p for ch in '*?[')]
+            if names and all((ROOT / p).exists() for p in names):
+                ids.add(cid)
+            elif not names and cid.startswith('P1-'):
                 ids.add(cid)
             continue
         if not cases or not isinstance(cases[0], dict):
@@ -291,7 +295,7 @@ def _moved_notes(i, f, atom):
             if not isinstance(x, dict):
                 continue
             xf = x.get('file')
-            if not isinstance(xf, str) or not (xf == f or fnmatch.fnmatchcase(f, xf)):
+            if not isinstance(xf, str) or not (xf == f or fnmatch.fnmatchcase(f, xf) or (xf.endswith('*') and f.startswith(xf[:-1]))):
                 continue
             at = x.get('at')
             if not isinstance(at, str) or at.startswith('+'):
@@ -485,12 +489,12 @@ def card_id_errors(have, modules_text=None):
 
 def selftest():
     global _HOW_STARTED
-    _HOW_STARTED = None
+    saved = _HOW_STARTED
+    _HOW_STARTED = set()
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
     for k in g: assert check(k, g[k]) == [], check(k, g[k])
-    _HOW_STARTED = set()
     def broke(f, want, k=i):
         s = copy.deepcopy(g[k]); f(s); b = check(k, s); assert any(want in x for x in b), (want, b)
     broke(lambda s: s['steps'][0]['green'].pop(), '没归到哪一步')
@@ -514,6 +518,7 @@ def selftest():
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
     assert roll({'A', 'C'}, {'A', 'B'}) == ['缺卡 B', '登记里没有的卡 C'], '换掉一张卡要点名'
+    _HOW_STARTED = saved
     print('自测：20 条坏样本都抓住了，样板都过')
 
 
