@@ -149,7 +149,7 @@ impl Keys {
                 } else { Act::Ignore }
             }
             KeyCode::Tab if kind != 1 => {
-                if self.windows && !self.bad_paste && (self.pasting || self.burst >= 2) { self.burst = self.burst.max(3); Act::Tab } else { Act::Ignore }
+                if self.windows && !self.bad_paste && (self.pasting || self.burst >= 2 || press_follows) { self.burst = self.burst.max(3); Act::Tab } else { Act::Ignore }
             }
             KeyCode::Enter if kind != 1 => {
                 if self.windows && !self.bad_paste && enter_is_newline(gap_ms, self.burst, press_follows) {
@@ -176,12 +176,19 @@ fn key_paste_rule_checks() -> (bool, bool) {
             let now = base + Duration::from_millis(*t);
             let mut pf = false;
             if let Event::Key(k) = e {
-                if k.code == KeyCode::Enter && k.kind != KeyEventKind::Release {
-                    for (lt, le) in &events[i + 1..] {
-                        if *lt > *t + 15 { break; }
-                        if let Event::Key(lk) = le {
-                            if bad_any || lk.kind != KeyEventKind::Release { pf = true; break; }
-                        } else if bad_any { pf = true; break; }
+                if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release {
+                    if bad_any {
+                        for (lt, le) in &events[i + 1..] {
+                            if *lt > *t + 15 { break; }
+                            pf = true; break;
+                        }
+                    } else {
+                        let mut near = std::collections::VecDeque::new();
+                        for (lt, le) in &events[i + 1..] {
+                            if *lt > *t + 15 { break; }
+                            near.push_back(le.clone());
+                        }
+                        pf = press_follows(&mut near, Duration::ZERO);
                     }
                 }
             }
@@ -202,7 +209,9 @@ fn key_paste_rule_checks() -> (bool, bool) {
     let s3 = [ev(0, Press, Char('a')), ev(1, Press, Char('b')), ev(2, Press, Char('c')), ev(302, Press, Enter), ev(303, Release, Enter), ev(305, Press, Char('d'))];
     let s4 = [ev(0, Press, Char('a')), ev(1, Press, Char('b')), ev(2, Press, Char('c')), ev(3, Press, Enter), ev(4, Release, Enter), ev(5, Press, Enter), ev(6, Release, Enter)];
     let s5 = [ev(0, Press, Char('a')), ev(1, Press, Char('b')), ev(2, Press, Char('c')), ev(3, Press, Tab), ev(4, Release, Tab)];
-    let ok = run(&s1, false) == "abc\ndef" && run(&s2, false) == "abc" && run(&s3, false) == "abc\nd" && run(&s4, false) == "abc\n\n" && run(&s5, false) == "abc\t";
+    let s6 = [ev(0, Press, Tab), ev(1, Release, Tab), ev(2, Press, Char('f')), ev(3, Press, Char('o')), ev(4, Press, Char('o'))];
+    let s7 = [ev(0, Press, Char('a')), ev(1, Press, Tab), ev(2, Press, Char('b'))];
+    let ok = run(&s1, false) == "abc\ndef" && run(&s2, false) == "abc" && run(&s3, false) == "abc\nd" && run(&s4, false) == "abc\n\n" && run(&s5, false) == "abc\t" && run(&s6, false) == "\tfoo" && run(&s7, false) == "a\tb";
     let bad_caught = run(&s2, true) != "abc";
     (ok, bad_caught)
 }
@@ -269,7 +278,7 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
             None => match event::read() { Ok(e) => e, Err(_) => break buf },
         };
         let now = Instant::now();
-        let look = matches!(&ev, Event::Key(k) if k.code == KeyCode::Enter && k.kind != KeyEventKind::Release && cfg!(windows))
+        let look = matches!(&ev, Event::Key(k) if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && cfg!(windows))
             && press_follows(&mut keys.pending, Duration::from_millis(15));
         match keys.on(ev, now, look) {
             Act::Insert(ch) => { buf.insert(cur, ch); cur += ch.len_utf8(); dirty = true; }
@@ -355,17 +364,19 @@ fn run_case(mode: &str) -> Result<String, String> {
             }
         }
     });
+    let mut ready = false;
     if cfg!(windows) {
         for _ in 0..200 {
-            if seen.lock().unwrap().windows(5).any(|w| w == b"ready") { break; }
+            if seen.lock().unwrap().windows(5).any(|w| w == b"ready") { ready = true; break; }
             std::thread::sleep(Duration::from_millis(10));
         }
     } else {
         for _ in 0..200 {
-            if seen.lock().unwrap().windows(8).any(|w| w == b"\x1b[?2004h") { break; }
+            if seen.lock().unwrap().windows(8).any(|w| w == b"\x1b[?2004h") { ready = true; break; }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+    if !ready { let _ = child.kill(); let _ = child.wait(); return Err("child not ready".into()); }
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();

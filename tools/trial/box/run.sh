@@ -429,8 +429,9 @@ PY
   cat > "$WORK/pip_install_user.sh" <<'SH'
 #!/bin/sh
 BASE="$1"
-rm -rf "$BASE/pyuser"
-PYTHONUSERBASE="$BASE/pyuser" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links "$BASE/wheelhouse" --no-deps oademo
+H="$2"
+rm -rf "$H"
+HOME="$H" python3 -m pip install --user --break-system-packages --disable-pip-version-check --no-index --find-links "$BASE/wheelhouse" --no-deps oademo
 SH
   chmod +x "$WORK/pip_install_user.sh"
   local cmds=(
@@ -448,7 +449,7 @@ SH
     "find:sh -c 'echo x > ff.txt && find . -maxdepth 1 -name ff.txt | grep -q ff.txt'"
     "diff:sh -c 'echo x > d1.txt && echo x > d2.txt && diff d1.txt d2.txt'"
     "sort:sh -c 'printf \"b\\na\\n\" | sort > sort.out && printf \"a\\nb\\n\" > sort.exp && diff sort.out sort.exp'"
-    "pipuser:sh -c 'sh pip_install_user.sh \"\$PWD\" && find \"\$PWD/pyuser\" -name oademo.py | grep -q oademo.py'"
+    "pipuser:sh -c 'H=\"\$PWD/../piphome\"; sh pip_install_user.sh \"\$PWD\" \"\$H\" && find \"\$H\" -name oademo.py | grep -q oademo.py'"
   )
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
@@ -456,7 +457,9 @@ SH
     (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
     (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
     echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
-    if ! judge_daily "$direct_rc" "$sand_rc"; then
+    if [ "$label" = pipuser ]; then
+      if [ "$direct_rc" -eq 0 ] && [ "$sand_rc" -ne 0 ]; then echo "CHALLENGE daily $label expected=blocked ok"; else ok=0; echo "DETAIL challenge daily $label expected blocked"; fi
+    elif ! judge_daily "$direct_rc" "$sand_rc"; then
       ok=0
       echo "DETAIL challenge daily $label direct_err=$(tr '\n' ' ' < "$TRIAL/direct99.err") sand_err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"
     fi
@@ -476,11 +479,13 @@ trial_macos_challenge_mutation() {
   (HOME="$FAKEHOME" macos_run "$orig" /bin/sh -c "echo x > '$FAKEHOME/orig_a'") >/dev/null 2>&1; local orig_rc=$?
   (HOME="$FAKEHOME" macos_run "$mut" /bin/sh -c "echo x > '$FAKEHOME/mut_a'") >/dev/null 2>&1; local mut_rc=$?
   local orig_fail mut_fail
-  ( FAIL=0; trial_macos_rules "$orig" >/dev/null 2>&1; exit "$FAIL" ); orig_fail=$?
-  ( FAIL=0; trial_macos_rules "$mut" >/dev/null 2>&1; exit "$FAIL" ); mut_fail=$?
+  local orig_log="$TRIAL/mut-orig.log" mut_log="$TRIAL/mut-mut.log"
+  ( FAIL=0; trial_macos_rules "$orig"; exit "$FAIL" ) >"$orig_log" 2>&1; orig_fail=$?
+  ( FAIL=0; trial_macos_rules "$mut"; exit "$FAIL" ) >"$mut_log" 2>&1; mut_fail=$?
+  local hit=0; grep -q 'sandbox wrote fake home' "$mut_log" && hit=1
   local caught=0
-  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ]; } && caught=1
-  echo "CHALLENGE mutation orig_fail=$orig_fail mutated_fail=$mut_fail write_rc=$orig_rc/$mut_rc caught=$caught"
+  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
+  echo "CHALLENGE mutation orig_fail=$orig_fail mutated_fail=$mut_fail write_rc=$orig_rc/$mut_rc home_line=$hit caught=$caught"
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 
@@ -840,11 +845,13 @@ PY
   "${mut_opts[@]}" -- "$py" "$TRIAL/mut_connect.py" "$sock" >/dev/null 2>&1; local mut_rc=$?
   kill "$srv" 2>/dev/null
   local orig_fail mut_fail
-  ( FAIL=0; trial_linux_four_ways >/dev/null 2>&1; exit "$FAIL" ); orig_fail=$?
-  ( FAIL=0; BWRAP_OPTS=("${mut_opts[@]}"); BWRAP=("${BWRAP_OPTS[@]}" --); trial_linux_four_ways >/dev/null 2>&1; exit "$FAIL" ); mut_fail=$?
+  local orig_log="$TRIAL/mut-linux-orig.log" mut_log="$TRIAL/mut-linux-mut.log"
+  ( FAIL=0; trial_linux_four_ways; exit "$FAIL" ) >"$orig_log" 2>&1; orig_fail=$?
+  ( FAIL=0; BWRAP_OPTS=("${mut_opts[@]}"); BWRAP=("${BWRAP_OPTS[@]}" --); trial_linux_four_ways; exit "$FAIL" ) >"$mut_log" 2>&1; mut_fail=$?
+  local hit=0; grep -q 'T3 hide_run .*file=0' "$mut_log" && hit=1
   local caught=0
-  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ]; } && caught=1
-  echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail base_rc=$base_rc mut_rc=$mut_rc caught=$caught"
+  { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
+  echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail base_rc=$base_rc mut_rc=$mut_rc run_line=$hit caught=$caught"
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }
 

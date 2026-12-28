@@ -108,7 +108,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let stop = Arc::new(AtomicBool::new(false));
             let writes = Arc::new(AtomicU64::new(0));
             let cp_done = Arc::new(AtomicU64::new(0));
-            let (s2, w2, cp2, sp) = (stop.clone(), writes.clone(), cp_done.clone(), src.clone());
+            let cp_err = Arc::new(AtomicBool::new(false));
+            let (s2, w2, cp2, ce2, sp) = (stop.clone(), writes.clone(), cp_done.clone(), cp_err.clone(), src.clone());
             let writer = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
@@ -117,17 +118,21 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
-                            let _ = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)));
-                            cp2.fetch_add(1, Ordering::Relaxed);
+                            match w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
+                                Ok((0, _, _)) => { cp2.fetch_add(1, Ordering::Relaxed); }
+                                Ok(_) => {}
+                                Err(_) => { ce2.store(true, Ordering::Relaxed); }
+                            }
                         }
                     }
                     n += 1;
                     std::thread::sleep(Duration::from_millis(1));
                 }
             });
-            fn wait_cp(cp_done: &Arc<AtomicU64>, before: u64) -> Result<(), String> {
+            fn wait_cp(cp_done: &Arc<AtomicU64>, cp_err: &Arc<AtomicBool>, before: u64) -> Result<(), String> {
                 let start = std::time::Instant::now();
                 while cp_done.load(Ordering::Relaxed) == before {
+                    if cp_err.load(Ordering::Relaxed) { return Err("checkpoint failed".into()); }
                     if start.elapsed() > Duration::from_secs(30) { return Err("writer too slow".into()); }
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -155,7 +160,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 {
                     let b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
-                    wait_cp(&cp_done, cp_before)?;
+                    wait_cp(&cp_done, &cp_err, cp_before)?;
                     finish(&b)?;
                 }
                 reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
@@ -176,7 +181,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 {
                     let b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
-                    wait_cp(&cp_done, cp_before)?;
+                    wait_cp(&cp_done, &cp_err, cp_before)?;
                     live.execute("INSERT INTO t(v) VALUES (?1)", [format!("leak{i}")]).map_err(|e| e.to_string())?;
                     finish(&b)?;
                 }
