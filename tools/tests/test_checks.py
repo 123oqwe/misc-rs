@@ -1207,6 +1207,48 @@ class P15D01TrialChecks(unittest.TestCase):
         self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, good_adr, two_bad))
 
 
+class FixTrialJobChecks(unittest.TestCase):
+    def _text(self, rel):
+        return (TOOLS.parent / rel).read_text(encoding="utf-8")
+
+    def test_userns_only_open_or_locked(self):
+        t = self._text(".github/workflows/trial.yml")
+        self.assertIn("bad userns", t)
+        self.assertRegex(t, r"case \"\$USERNS\" in\s+open\|locked")
+
+    def test_build_failure_logs_before_exit(self):
+        t = self._text(".github/workflows/trial.yml")
+        self.assertIn("cat \"$out\"", t)
+        self.assertRegex(t, r"(\|\| \{ cat \"\$out\"; exit 1; \})")
+
+    def test_sqlx_requires_links_conflict(self):
+        m = self._text("tools/trial/sqlite/src/main.rs")
+        self.assertIn('links = \"sqlite3\"', m)
+
+    def test_manual_job_description_lists_trial(self):
+        m = self._text(".github/workflows/manual.yml")
+        head = m.split("jobs:", 1)[0]
+        self.assertIn("trial", head.split("description:", 1)[1].split("\n", 1)[0])
+
+    def test_arch_header_exact_and_triggers_only_manual(self):
+        t = self._text(".github/workflows/trial.yml")
+        self.assertIn("printf 'script: %s\\nsystem: %s\\nuserns: %s\\ncommit: %s\\narch: %s\\n'", t)
+        on = t.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", on)
+        self.assertIn("workflow_call:", on)
+        for bad in ("push:", "pull_request:", "schedule:", "workflow_run:"):
+            self.assertNotIn(bad, on)
+
+    def test_locked_maps_to_one_and_open_to_zero(self):
+        t = self._text(".github/workflows/trial.yml")
+        locked = t.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[0]
+        self.assertIn("=1", locked)
+        self.assertIn("value=1", locked)
+        opened = t.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[1].split("fi", 1)[0]
+        self.assertIn("=0", opened)
+        self.assertIn("value=0", opened)
+
+
 def base_root(tmp, files, extras=None):
     root = pathlib.Path(tmp)
     write(root, "docs/tasks/frozen.json", json.dumps({"frozen": [{"glob": "**", "by": "P0-G05"}]}))
