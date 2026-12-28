@@ -85,6 +85,8 @@ def _fn_blocks(lines):
         blocks.setdefault(m.group(1), []).append((n, lines[n:end + 1], tested))
         n = end + 1
     return blocks
+def _no_block_comments(text):
+    return re.sub(r"/\*.*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text, flags=re.S)
 def _assert_stmts(lines):
     out, i = [], 0
     while i < len(lines):
@@ -154,6 +156,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         return issues
     ob, nb = _fn_blocks(bl), _fn_blocks(al)
     ranges_old, ranges_new, strict_blocks = [], [], []
+    tested_names = {name for name, segs in ob.items() for _, _, tested in segs if tested}
     for name, segs in nb.items():
         for start, lines, tested in segs:
             ranges_new.append((start, start + len(lines), name))
@@ -163,11 +166,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if name in allow_funcs:
             continue
         if name not in nb:
-            issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
+            if name in tested_names:
+                issues.append(f"line {segs[0][0] + 1}: test function {name} removed")
             continue
         for i, (start, lines, tested) in enumerate(segs):
             if i >= len(nb[name]):
-                issues.append(f"line {start + 1}: test function {name} removed")
+                if tested:
+                    issues.append(f"line {start + 1}: test function {name} removed")
                 break
             nstart, nlines, ntested = nb[name][i]
             if tested and not ntested:
@@ -188,9 +193,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
     if new_attrs < old_attrs:
         issues.append("test attribute removed")
     new_stmts = collections.Counter((next((name for a, b, name in ranges_new if a <= st < b), None), s)
-                                    for st, s in _assert_stmts(al))
+                                    for st, s in _assert_stmts(_no_block_comments(after).splitlines()))
     need = collections.Counter()
-    for start, s in _assert_stmts(bl):
+    for start, s in _assert_stmts(_no_block_comments(before).splitlines()):
         fn = next((name for a, b, name in ranges_old if a <= start < b), None)
         if fn in allow_funcs:
             continue
@@ -215,17 +220,22 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if s.startswith(("#[ignore", "#![ignore")) and not allow_ignore:
             issues.append(f"line {n + 1}: added #[ignore]")
         elif s.startswith(("#![cfg(", "#[cfg_attr(", "#[cfg(", "#[should_panic")):
-            nxt = next((FN_RE.match(al[k]).group(1) for k in range(n, min(len(al), n + 6)) if FN_RE.match(al[k])), None)
-            nxt_mod = any(re.match(r"\s*(?:pub\s+)?mod\s+", al[k]) for k in range(n, min(len(al), n + 6)))
-            if s.startswith("#![") or nxt in old_fn_names or nxt_mod:
+            k = n
+            while k < min(len(al), n + 8) and (not al[k].strip() or al[k].strip().startswith("#")):
+                k += 1
+            item = al[k].strip() if k < len(al) else ""
+            fm = FN_RE.match(al[k]) if k < len(al) else None
+            nxt = fm.group(1) if fm else None
+            is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
+            if s.startswith("#![") or nxt in old_fn_names or (is_mod and item in {l.strip() for l in bl}):
                 issues.append(f"line {n + 1}: test condition added: {s}")
         if re.search(r"\bif\s+false\b", s):
             issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
-            if fn in old_fn_names:
+            if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if s.startswith("/*"):
+        if "/*" in s:
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):
@@ -262,25 +272,29 @@ def _iso(s):
 def _gh(repo, pr, suffix):
     p = subprocess.run(["gh", "api", f"repos/{repo}/issues/{pr}/{suffix}", "--paginate"],
                        capture_output=True, text=True)
+    if p.returncode == 0:
+        try:
+            return json.loads(p.stdout)
+        except ValueError:
+            pass
     try:
-        return json.loads(p.stdout) if p.returncode == 0 else None
-    except ValueError:
+        import urllib.request
+        url = f"https://api.github.com/repos/{repo}/issues/{pr}/{suffix}?per_page=100"
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "openagent-check"}
+        tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
         return None
 def check_labels(root, head):
     errors, valid, seen = [], set(), set()
     pr, evpath = os.environ.get("OA_PR"), os.environ.get("GITHUB_EVENT_PATH")
-    event_labels = None
     if evpath and os.path.isfile(evpath):
         try:
-            data = json.load(open(evpath, encoding="utf-8"))["pull_request"]
-            pr = pr or str(data["number"])
-            event_labels = [l.get("name") for l in data.get("labels") or [] if isinstance(l, dict)]
+            pr = pr or str(json.load(open(evpath, encoding="utf-8"))["pull_request"]["number"])
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if not pr:
-        return errors, valid, seen
-    if not os.environ.get("OA_PR") and event_labels is not None and \
-            not any(name in SPECIAL_LABELS for name in event_labels):
         return errors, valid, seen
     repo = os.environ.get("GITHUB_REPOSITORY") or "123oqwe/openagent"
     owner = repo.split("/", 1)[0]
@@ -475,12 +489,13 @@ def main() -> int:
             if not allowed:
                 bad.append(p)
             changed_now = before_b != after_b
+            placeholder = in_base and (before_b or b"").strip() == b"" and allowed
             if DATA_RE.match(p):
-                if in_base and changed_now and "golden-ok" not in valid:
+                if in_base and changed_now and "golden-ok" not in valid and not placeholder:
                     errors.append(f"samples on main never change: {p}")
                 elif not in_base:
                     errors.append(f"new samples go to tests/data/: {p}")
-            elif ROOT_DATA_RE.match(p) and in_base and changed_now and "golden-ok" not in valid:
+            elif ROOT_DATA_RE.match(p) and in_base and changed_now and "golden-ok" not in valid and not placeholder:
                 keys = re.match(r"^tests/data/keys/.*\.toml$", p) is not None
                 added_only = keys and pure_addition(before_b.decode("utf-8", "replace"), after_b.decode("utf-8", "replace"))
                 if not added_only:

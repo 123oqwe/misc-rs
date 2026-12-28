@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CI 用：检查一张任务卡的分支先红后绿、交过的测试只许增加。退出码：0 通过，1 违反规则，2 用法错或 git 出错。"""
 import argparse
+import difflib
 import fnmatch
 import json
 import os
@@ -21,6 +22,7 @@ growth_issues = CP["growth_issues"]
 replaces_for = CP["replaces_for"]
 check_labels = CP["check_labels"]
 fn_blocks = CP["_fn_blocks"]
+subseq = CP["_subseq"]
 def exempt(tid, t):
     if tid.startswith("P15-"):
         return None
@@ -188,7 +190,7 @@ def main() -> int:
                 return b""
         def content(rev, p):
             return raw(rev, p).decode("utf-8", "replace")
-        first_frozen = {}
+        first_frozen, first_lines = {}, {}
         if commits:
             for p in changes[0]:
                 if not (test_like(p) or p in raw_tests):
@@ -203,6 +205,14 @@ def main() -> int:
                             frozen[(name, i)] = [l.strip() for l in lines]
                 if frozen:
                     first_frozen[p] = frozen
+                sm = difflib.SequenceMatcher(None, [l.strip() for l in bt.splitlines()],
+                                             [l.strip() for l in ft.splitlines()])
+                added = []
+                for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                    if tag in ("insert", "replace"):
+                        added.extend(l.strip() for l in ft.splitlines()[j1:j2])
+                if added:
+                    first_lines[p] = added
         for idx, (c, files) in enumerate(zip(commits, changes), 1):
             prev = c + "^"
             for p in files:
@@ -210,8 +220,11 @@ def main() -> int:
                     cur = fn_blocks(content(c, p).splitlines())
                     for (name, i), lines in first_frozen[p].items():
                         segs = cur.get(name, [])
-                        if i >= len(segs) or [l.strip() for l in segs[i][1]] != lines:
+                        if not any([l.strip() for l in s[1]] == lines for s in segs):
                             bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} {name}")
+                if idx > 1 and p in first_lines:
+                    if subseq(first_lines[p], [l.strip() for l in content(c, p).splitlines()]) is not None:
+                        bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test line changed after the first commit: {p}")
                 if not (test_like(p) or p in raw_tests):
                     if idx > 1 and is_fixture(p, fixtures) and raw(prev, p) and raw(prev, p) != raw(c, p):
                         bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
@@ -223,21 +236,32 @@ def main() -> int:
                                            p == "crates/agent-std/tests/provider_live.rs",
                                            p.endswith((".py", ".sh")), p not in base_files):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
-        if first_frozen:
-            for p, frozen in first_frozen.items():
-                cur = fn_blocks(content(head, p).splitlines())
-                for (name, i), lines in frozen.items():
-                    segs = cur.get(name, [])
-                    if i >= len(segs) or [l.strip() for l in segs[i][1]] != lines:
-                        bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
+        if first_frozen or first_lines:
+            for p in sorted(set(first_frozen) | set(first_lines)):
+                cur_text = content(head, p)
+                cur = fn_blocks(cur_text.splitlines())
+                if p in first_frozen:
+                    for (name, i), lines in first_frozen[p].items():
+                        segs = cur.get(name, [])
+                        if not any([l.strip() for l in s[1]] == lines for s in segs):
+                            bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
+                if p in first_lines and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
+                    bad.append(f"head {head[:10]}: submitted test line changed after the first commit: {p}")
         if a.proof is not None:
             proof_path = pathlib.Path(a.proof)
             if not proof_path.is_absolute() and not proof_path.exists():
                 proof_path = root / proof_path
             try:
-                bad.extend(check_proof(card, json.loads(proof_path.read_text(encoding="utf-8"))))
+                data = json.loads(proof_path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("by_all_merged") and card.get("by"):
+                    hist = gout(root, "log", "--format=%s", head)
+                    if not all(any(b in line for line in hist.splitlines()) for b in card["by"]):
+                        data["by_all_merged"] = False
+                bad.extend(check_proof(card, data))
             except (OSError, ValueError) as e:
                 bad.append(f"proof unreadable: {e}")
+        elif p15:
+            print(f"{tid}: red evidence was not checked (--proof not given)")
         for b in bad:
             print(f"{tid}: {b}")
         print(f"{tid}: {len(commits)} 个提交，问题 {len(bad)} 处")
