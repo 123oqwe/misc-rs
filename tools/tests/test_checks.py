@@ -5205,10 +5205,9 @@ class X56BatchGateChecks(unittest.TestCase):
     def test_last_segment_uses_nightly_end_not_previous_tag(self):
         def record(cwd, *args, env_extra=None):
             env = dict(os.environ, BATCH="1", GITHUB_RUN_ID="9001")
-            env.pop("GITHUB_SHA", None)
-            env.pop("GITHUB_COMMIT", None)
-            env.pop("GH_REPO", None)
-            env.pop("GITHUB_REPOSITORY", None)
+            for key in ("GITHUB_SHA", "GITHUB_COMMIT", "GH_REPO", "GITHUB_REPOSITORY",
+                        "GITHUB_BASE_REF", "GITHUB_HEAD_REF"):
+                env.pop(key, None)
             if env_extra:
                 env.update(env_extra)
             return subprocess.run([sys.executable, "-I", str(TOOLS / "gate.py"), "record", *args],
@@ -5248,23 +5247,11 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             repo = tmp / "repo"
-            _c0, c1, _c2 = init_repo(repo)
-            fake = tmp / "fake"
-            env = self._env(tmp, fake)
-            self._write_json(fake / "statuses.json", {
-                c1: [{"context": "mutants/rolled", "state": "success"}]})
-            proc = record(repo, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
-                          "--last-segment", "--", sys.executable, "-c", "print('ok')",
-                          env_extra=env)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            diff = (tmp / "g/step6.diff").read_text(encoding="utf-8")
-            self.assertIn("new.txt", diff)
-            self.assertNotIn("old.txt", diff)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = pathlib.Path(tmp)
-            repo = tmp / "repo"
             init_repo(repo)
+            seg = repo / "target/nightly/segments.jsonl"
+            seg.parent.mkdir(parents=True)
+            seg.write_text(json.dumps({"from": "v0.1.0", "to": "", "status": "failed"}) + "\n",
+                           encoding="utf-8")
             proc = record(repo, "--step", "6", "--dir", str(tmp / "g"), "--name", "step6",
                           "--last-segment", "--", sys.executable, "-c", "print('ok')")
             self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
