@@ -198,9 +198,9 @@ def _on(conds):  # 这几条 cfg 合起来，哪几个系统会编
 
 def _never_built(lines):  # os_*.rs：哪个系统都不编的测试；一个测试都没有的文件看文件头
     where = _module_paths(lines)
-    return [l.strip() for l, (_, conds, test) in zip(lines, where) if test and not _on(conds)] or \
+    return [(w0, l.strip()) for l, (w0, conds, test) in zip(lines, where) if test and not _on(conds)] or \
         ([] if any(t for _, _, t in where) or not where else
-         (lambda cs: ["#![cfg"] if cs and not _on(cs) else [])(
+         (lambda cs: [("", "#![cfg")] if cs and not _on(cs) else [])(
              re.findall(r"(?m)^\s*#!\[cfg\((.*?)\)\]", "\n".join(
                  l for l, w in zip(lines, where) if not w[0]), re.S)))
 
@@ -509,6 +509,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         def at(lines, where, blocks, ranges):  # 每个系统编出来的样子：(哪几层, 名字) -> 那里的值；`""` 是不管 cfg 全算
             out = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
             tests = {o: set() for o in (*OSES, "")}
+            cert = {o: collections.defaultdict(collections.Counter) for o in (*OSES, "")}
             here = [(n, "=" + m.group(1), [l], False) for n, l in enumerate(lines)
                     if (m := DECL_RE.match(l)) and not any(a <= n < b for a, b, _ in ranges)]
             here += [(n, name, ls, tested) for name, segs in blocks.items() for n, ls, tested in segs]
@@ -520,19 +521,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     if tested:
                         tests[o].add((where[n][0], name))
                     if o and all(_cfg_eval(c, o) is True for c in where[n][1]):
-                        out[o][(where[n][0], name, "!certain")].update(_lit_key(l) for l in ls)
-            return out, tests
-        was, tests_old = at(bl, mods_old, ob, ranges_old)
-        now, tests_new = at(al, mods_new, nb, ranges_new)
+                        cert[o][(where[n][0], name)].update(_lit_key(l) for l in ls)
+            return out, tests, cert
+        was, tests_old, cert_old = at(bl, mods_old, ob, ranges_old)
+        now, tests_new, cert_new = at(al, mods_new, nb, ranges_new)
         def lost(n, name, k, is_test=False):  # 老地方的值，在每个编它的系统上都要还在
             place = (mods_old[n][0], name)
             for o in _on(mods_old[n][1]) or [""]:
-                if place in now[o]:
+                if place in now[o] and (not is_test or place in tests_new[o]):
                     scope_name = place[0]
                     twice = (name[0] != "=" and "const _:" not in scope_name and "!" not in scope_name
                              and now[o][place][None] > max(1, was[o][place][None]))  # 同名函数两份都编，编译不过
-                    ck = (place[0], name, "!certain")
-                    if was[o].get(ck, collections.Counter())[k] > now[o].get(ck, collections.Counter())[k]:
+                    oc = cert_old[o][place][k]; nc = cert_new[o][place][k]
+                    if oc > nc and now[o][place][None] > 0:
                         return True
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
@@ -540,10 +541,16 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     def ok(p):
                         return not is_test or p in tests_new[o]
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
-                    if not fresh:
+                    if fresh:
+                        if name.startswith("="):
+                            if not any(v[k] >= was[o][place][k] for v in fresh):
+                                return True
+                        elif fresh[0][k] < was[o][place][k]:
+                            return True
+                    else:
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
-                    if fresh and fresh[0][k] < was[o][place][k]:
-                        return True
+                        if fresh and fresh[0][k] < was[o][place][k]:
+                            return True
             return False
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
