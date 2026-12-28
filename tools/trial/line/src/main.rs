@@ -136,22 +136,25 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
             Event::Key(k) => {
                 let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
                 if kind != 1 && k.modifiers.contains(KeyModifiers::CONTROL) { continue; }
+                if cfg!(windows) && kind != 1 {
+                    let now = Instant::now();
+                    let gap = now.duration_since(last);
+                    if pasting && gap > Duration::from_millis(50) { pasting = false; }
+                    if matches!(k.code, KeyCode::Char(_)) {
+                        if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
+                    }
+                    last = now;
+                }
                 match k.code {
                     KeyCode::Char(c) => {
                         let accepted = if kind == 1 { filt.release(c) } else { filt.press(c) };
                         if let Some(ch) = accepted {
-                            if cfg!(windows) && kind != 1 {
-                                let now = Instant::now();
-                                let gap = now.duration_since(last);
-                                if pasting && gap > Duration::from_millis(50) { pasting = false; }
-                                if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
-                                last = now;
-                                if burst >= 3 && !bad_paste { pasting = true; }
-                            }
+                            if cfg!(windows) && kind != 1 && burst >= 3 && !bad_paste { pasting = true; }
                             buf.insert(cur, ch); cur += ch.len_utf8();
                             dirty = true;
                         }
                     }
+                    KeyCode::Tab if kind != 1 => { buf.insert(cur, '\t'); cur += 1; dirty = true; }
                     KeyCode::Enter if kind != 1 => {
                         if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\n'); cur += 1; dirty = true; }
                         else { break buf; }
