@@ -1130,6 +1130,8 @@ class P15D01TrialChecks(unittest.TestCase):
                 errors.append(f"missing RESULT {need}")
         if truth.get("arch") and truth["arch"] not in text:
             errors.append("wrong architecture")
+        if truth.get("arch") and f"arch: {truth['arch']}" not in lines:
+            errors.append("wrong architecture")
         return errors
 
     def test_one_script_one_system(self):
@@ -1154,9 +1156,11 @@ class P15D01TrialChecks(unittest.TestCase):
         truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
                  "arch": "x86_64", "results": ["sqlite_builds_on_five_targets"]}
         good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\nx86_64\nRESULT sqlite_builds_on_five_targets ok\n"
+        good = good.replace("x86_64", "arch: x86_64")
         self.assertEqual([], self._receipt_errors(good, truth))
         self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
         self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("arch: x86_64", "x86_64\narch: aarch64"), truth))
         self.assertTrue(self._receipt_errors(good.replace("RESULT sqlite_builds_on_five_targets ok", "RESULT sqlite_builds_on_five_targets fail"), truth))
 
     def _userns_errors(self, text):
@@ -1303,6 +1307,8 @@ class FixTrialJobChecks(unittest.TestCase):
         self.assertIn("workflow_call:", on)
         for bad in ("push:", "pull_request:", "schedule:", "workflow_run:"):
             self.assertNotIn(bad, on)
+        keys = set(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):", on))
+        self.assertEqual({"workflow_dispatch", "workflow_call"}, keys)
 
     def test_locked_maps_to_one_and_open_to_zero(self):
         t = self._text(".github/workflows/trial.yml")
@@ -2142,6 +2148,62 @@ class P15GuardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("assertion changed or removed", out)
 
+    def test_fixture_delete_readd_different_is_rejected(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            write(tmp, "tests/data/sample.txt", "one\n")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "two\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("submitted sample changed", out)
+
+    def test_fixture_deleted_then_restored_identical_is_allowed(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], fixtures=["tests/data/sample.txt"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tests/data/sample.txt": "one\n"}, [card])
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {}\n")
+            (pathlib.Path(tmp) / "tests/data/sample.txt").unlink()
+            self.commit(tmp)
+            write(tmp, "tests/data/sample.txt", "one\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gate_without_conclusion_is_rejected(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n", "docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "tools/gate.py", "new\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("门卡没有改 docs/gates/ 下的结论文件", r.stdout + r.stderr)
+
+    def test_gate_evidence_and_conclusion_only_passes(self):
+        card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "evals/evidence/x.json"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "docs/gates/1.md", "new\n")
+            write(tmp, "evals/evidence/x.json", "{}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_card_with_zero_changed_files_is_rejected(self):
+        card = self.card("P15-A02", edits=["crates/a/src/a.rs"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n"}, [card])
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("改了 0 个文件", r.stdout + r.stderr)
+
     def test_gate_docs_only_skips_first_commit(self):
         card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "tests/data/x.json"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -2204,6 +2266,7 @@ class P15GuardChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.mk_repo(tmp, {"tools/gate.py": "old\n"}, [card])
             write(tmp, "evals/evidence/bank.json", "{}\n")
+            write(tmp, "docs/gates/1.md", "new\n")
             self.commit(tmp)
             r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -4037,6 +4100,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -4045,6 +4109,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             book = root / "docs/tasks/_p15-challenges.json"
             data = json.loads(book.read_text(encoding="utf-8"))
@@ -5042,6 +5107,121 @@ class GateAndBreakChecks(unittest.TestCase):
         }
         for label, fn in checks.items():
             self.assertTrue(mutate(fn), label)
+
+
+class Debts2Checks(unittest.TestCase):
+    EXAMPLES = [
+        ('模块常量改值，别的模块凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+        ('改成 1 + 1，别处凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 1 + 1;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
+        ('同模块函数里凑数', 'const W: i32 = 1;\n', 'const W: i32 = 2;\nfn pad() {\nconst W: i32 = 1;\n}\n', 1),
+        ('测试改成 1 + 1，别的模块放同名', 'mod a {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet want = 1 + 1;\nassert_eq!(f(), want);\n}\n}\nmod z {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n', 1),
+        ('帮手去掉字面 let', 'fn want() -> u32 {\nlet w = 5;\nw\n}\n', 'fn want() -> u32 {\n6\n}\n', 1),
+        ('同名测试改第二个', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 6;\n}\n}\n', 1),
+        ('搬模块又改值', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod m {\n#[test]\nfn t() {\nlet w = 2;\n}\n}\n', 1),
+        ('删掉常量', 'const W: i32 = 1;\n#[test]\nfn t() {\nx();\n}\n', '#[test]\nfn t() {\nx();\n}\n', 1),
+        ('同名测试都没改', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n// more\n', 0),
+        ('impl 上面加同名常量', 'impl T for A {\nconst NAME: u8 = 1;\n}\n', 'impl T for B {\nconst NAME: u8 = 2;\n}\nimpl T for A {\nconst NAME: u8 = 1;\n}\n', 0),
+        ('整个模块改名', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
+        ('同名方法放进另一个 impl 里凑数', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl Z {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('impl 头写两行，另一个里凑数', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl N for B<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
+        ('同一条测试里写了两遍，改掉第二个', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 1;\nassert_eq!(g(), w);\n}\n}\n', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 2;\nassert_eq!(g(), w);\n}\n}\n', 1),
+        ('把一个 impl 原样搬进模块', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\nmod b {\nimpl T for B {\nconst NAME: u8 = 2;\n}\n}\n', 0),
+        ('宏里的 let 改值', 'macro_rules! m {\n() => {\nlet want = 5;\n}\n}\n', 'macro_rules! m {\n() => {\nlet want = 6;\n}\n}\n', 1),
+        ('前面加个有同名方法的 impl', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl Z {\nfn n() -> u32 {\nlet w = 9;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
+        ('测试和常量搬进模块', 'const W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
+        ('没断言的帮手改名', 'fn port() -> u16 {\nlet p = 5;\np\n}\n', 'fn port2() -> u16 {\nlet p = 5;\np\n}\n', 0),
+        ('常量搬进用它的测试', 'const E: u32 = 1;\n#[test]\nfn t() {\nx();\n}\n', '#[test]\nfn t() {\nconst E: u32 = 1;\nx();\n}\n', 0),
+        ('前面加个同名测试的模块', 'mod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 9;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 0),
+        ('注释里有落单的引号', 'const Z: i32 = 3;\nmod a {\nconst S: i32 = 1;\n}\n', 'const Z: i32 = 3;\n// 27" screen\nmod a {\nconst S: i32 = 1;\n}\n', 0),
+    ]
+    DISABLED = [
+        ('sh 只有 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 0\n', 1),
+        ('sh 先 exit 0;', 'tools/tests/test_a.sh', '', '#!/bin/sh\nexit 0;\nfalse\n', 1),
+        ('sh 末尾 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\ntest -f x\nexit 0\n', 0),
+        ('os 永远不编', 'crates/x/tests/os_a.rs', '', '#![cfg(any())]\n#[test]\nfn t() {}\n', 1),
+        ('os cfg(false)', 'crates/x/tests/os_a.rs', '', '#![cfg(false)]\n#[test]\nfn t() {}\n', 1),
+        ('os all(unix, windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(all(unix, windows))]\n#[test]\nfn t() {}\n', 1),
+        ('os 永远不编，后面带注释', 'crates/x/tests/os_a.rs', '', '#![cfg(any())] // later\n#[test]\nfn t() {}\n', 1),
+        ('sh set -eu; exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu; exit 0\ntest -f x\n', 1),
+        ('raise SystemExit(0) 顶格', 'tools/tests/test_a.py', '', 'raise SystemExit(0)\ndef test_a(): pass\n', 1),
+        ('sys.exit(0) 带注释、分号', 'tools/tests/test_a.py', '', 'import sys; sys.exit(0)  # done\ndef test_a(): pass\n', 1),
+        ('from pytest import skip', 'tools/tests/test_a.py', '', 'from pytest import skip\ndef test_a(): skip("x")\n', 1),
+        ('from unittest import SkipTest', 'tools/tests/test_a.py', '', 'from unittest import SkipTest\ndef test_a(): raise SkipTest("x")\n', 1),
+        ('查完再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nassert f() == 1\nsys.exit(0)\n', 0),
+        ('跑测试那句前面 raise SystemExit(0)', 'tools/tests/test_a.py', '', 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nraise SystemExit(0)\nif __name__ == "__main__":\n    unittest.main()\n', 1),
+        ('unittest.main() 后面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertTrue(1)\nunittest.main(exit=False)\nsys.exit(0)\n', 0),
+        ('sh set -eu && exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu && exit 0\ntest -f x\n', 1),
+        ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys\nr = subprocess.run(["true"], check=True)\nsys.exit(0)\n', 0),
+        ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (\n    mock,\n)\ndef test_a():\n    mock\n', 'from unittest import (\n    mock,\n    skip as s,\n)\ndef test_a():\n    mock\n', 1),
+        ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip\n# never call pytest.skip here\ndef test_a(): mock\n', 0),
+        ('os unix', 'crates/x/tests/os_a.rs', '', '#![cfg(unix)]\n#[test]\nfn t() {}\n', 0),
+        ('os not(musl)', 'crates/x/tests/os_a.rs', '', '#![cfg(not(target_env = "musl"))]\n#[test]\nfn t() {}\n', 0),
+        ('os any(all(unix,), windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(any(all(unix,), windows))]\n#[test]\nfn t() {}\n', 0),
+        ('pytest.skip 在函数里', 'tools/tests/test_a.py', '', 'import pytest\ndef test_a():\n    pytest.skip("x")\n', 1),
+        ('import skip', 'tools/tests/test_a.py', '', 'from unittest import (\n    skip as s,\n)\n@s("x")\ndef test_a(): pass\n', 1),
+        ('顶格 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nsys.exit(0)\ndef test_a(): pass\n', 1),
+        ('字符串里的 sys.exit(0)', 'tools/tests/test_a.py', '', 'X = """\nimport sys\nsys.exit(0)\n"""\ndef test_a(): assert X\n', 0),
+        ('字符串里的 skipIf', 'tools/tests/test_a.py', '', 'def test_a():\n    assert "skipIf" in open("x").read()\n', 0),
+        ('退出 1 的帮手', 'tools/tests/test_a.py', '', 'import sys\ndef bye():\n    raise SystemExit(1)\ndef test_a(): bye\n', 0),
+        ('老文件里加 pytest.skip', 'tools/tests/test_a.py', 'import pytest\ndef test_a():\n    f()\n', 'import pytest\ndef test_a():\n    f()\ndef test_b():\n    pytest.skip("x")\n', 1),
+    ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.g = staticmethod(runpy.run_path(str(TOOLS / "check_paths.py"))["growth_issues"])
+
+    @staticmethod
+    def _lits(issues):
+        return [i for i in issues if "let literal" in i]
+
+    def test_examples_should_red(self):
+        for name, old, new, red in self.EXAMPLES:
+            if red:
+                self.assertTrue(self._lits(self.g(old, new, path="crates/x/tests/a.rs")), name)
+
+    def test_examples_should_pass(self):
+        for name, old, new, red in self.EXAMPLES:
+            if not red:
+                self.assertEqual(self._lits(self.g(old, new, path="crates/x/tests/a.rs")), [], name)
+
+    def test_disabled_should_red(self):
+        for name, path, old, new, red in self.DISABLED:
+            if red:
+                self.assertTrue(self.g(old, new, path=path, pythonish=path.endswith((".py", ".sh"))), name)
+
+    def test_disabled_should_pass(self):
+        for name, path, old, new, red in self.DISABLED:
+            if not red:
+                self.assertEqual(self.g(old, new, path=path, pythonish=path.endswith((".py", ".sh"))), [], name)
+
+    def test_manifest_top_level_array_is_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            (root / "docs/tasks/_p15-challenges.json").write_text("[]\n", encoding="utf-8")
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("最外层要是对象", out)
+            self.assertNotIn("Traceback", out)
+
+    def test_fix_card_change_at_must_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            p = root / "docs/tasks/p15-0-fix.json"
+            fix = mkcard("P15-L90", kind="fix", tests=[], edits=["crates/agent-kernel/src/event.rs"],
+                         after=["P15-L01"], because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
+            fix["how"]["change"] = [{"file": "crates/agent-kernel/src/event.rs", "at": "no_such_fn", "to": "换个不存在的名字"}]
+            p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("搜不到", r.stdout + r.stderr)
+            fix["how"]["change"][0]["at"] = "cmd_check"
+            fix["how"]["change"][0]["file"] = "tools/plan.py"
+            fix["edits"] = ["tools/plan.py"]
+            p.write_text(json.dumps({"tasks": [fix]}, ensure_ascii=False), encoding="utf-8")
+            r2 = run_plan(root, "check")
+            self.assertNotIn("搜不到", r2.stdout + r2.stderr)
 
 
 class CatalogBootstrapTests(unittest.TestCase):
