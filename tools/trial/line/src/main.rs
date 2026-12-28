@@ -31,8 +31,9 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let _ = std::fs::write(out, format!("{text}\n"));
-        first.run_edit_commands(&[reedline::EditCommand::InsertString(text.clone())]);
-        let r2 = first.read_line(&prompt);
+        let mut second = reedline::Reedline::create().use_bracketed_paste(true);
+        second.run_edit_commands(&[reedline::EditCommand::InsertString(text.clone())]);
+        let r2 = second.read_line(&prompt);
         let whole = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
         let _ = std::fs::write(out, format!("{text}\n{whole}\n"));
     } else {

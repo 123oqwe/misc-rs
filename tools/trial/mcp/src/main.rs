@@ -110,7 +110,7 @@ async fn call(conn: &mut Conn, name: &str) -> Result<(), ServiceError> {
     conn.client.call_tool(CallToolRequestParams::new(name.to_string())).await.map(|_| ())
 }
 
-async fn run_checks() -> (usize, Vec<(String, bool)>) {
+async fn run_checks() -> (bool, Vec<(String, bool)>) {
     let mut out = Vec::new();
     // cancel
     let ok = match connect("normal", 1024 * 1024).await {
@@ -153,6 +153,7 @@ async fn run_checks() -> (usize, Vec<(String, bool)>) {
         Ok(mut c) => {
             let err = call(&mut c, "big").await;
             let next = call(&mut c, "fast").await.is_ok();
+            println!("huge err={err:?} next={next}");
             let r = matches!(err, Err(ServiceError::ResponseTooLarge { .. })) && next && 20 * 1024 * 1024 < MEM_LIMIT;
             let _ = c.child.start_kill();
             r
@@ -196,7 +197,7 @@ async fn run_checks() -> (usize, Vec<(String, bool)>) {
         Err(_) => false,
     };
     out.push(("requests_we_do_not_support_are_refused".into(), ok));
-    (0, out)
+    (mcp_ok, out)
 }
 
 #[tokio::main]
@@ -208,13 +209,12 @@ async fn main() {
     }
     let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("mcp trial target={target}");
-    let (_, results) = run_checks().await;
+    let (selftest_ok, results) = run_checks().await;
     let mut fails = 0usize;
     for (name, ok) in &results {
         if !ok { fails += 1; }
         println!("RESULT {name} {}", if *ok { "ok" } else { "fail" });
     }
-    let bad_ok = results.iter().any(|(n, ok)| n == "server_dies_midway_is_not_success" && !*ok);
-    println!("SELFTEST {} bad={}", "mcp", if bad_ok { "caught" } else { "missed" });
+    println!("SELFTEST {} bad={}", "mcp", if selftest_ok { "caught" } else { "missed" });
     if fails > 0 { std::process::exit(1); }
 }
