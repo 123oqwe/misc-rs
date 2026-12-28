@@ -2623,23 +2623,15 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         good_cases = {"patch": "ch1.patch", "assertion": "a_fail assertion",
                       "cases": ["b_fail"], "passed": True, "exit": 0}
         self.assertEqual(b["verify_materials"](*self._materials(good_cases)), [])
-        for label, extra in (
-            ("both", {"cases": ["b_fail"], "script": "check/run.sh"}),
-            ("neither", {}),
+        for label, payload in (
+            ("both", {"patch": "ch1.patch", "assertion": "script assertion",
+                      "cases": ["b_fail"], "script": "check/run.sh"}),
+            ("neither", {"patch": "ch1.patch", "assertion": "script assertion"}),
             ("no_patch", {"assertion": "script assertion", "script": "check/run.sh"}),
             ("no_assertion", {"patch": "ch1.patch", "script": "check/run.sh"}),
-            ("cases_no_assertion", {"patch": "ch1.patch", "cases": ["b_fail"]}),
+            ("cases_no_assertion", {"patch": "ch1.patch", "cases": ["b_fail"],
+                                    "passed": True, "exit": 0}),
         ):
-            payload = {"patch": "ch1.patch", "assertion": "script assertion"}
-            payload.update(extra)
-            payload.pop("patch", None) if label == "no_patch" else None
-            payload.pop("assertion", None) if label == "no_assertion" else None
-            payload.pop("cases", None) if label == "cases_no_assertion" else None
-            if label == "neither":
-                payload = {"patch": "ch1.patch", "assertion": "script assertion"}
-            elif label == "both":
-                payload = {"patch": "ch1.patch", "assertion": "script assertion",
-                           "cases": ["b_fail"], "script": "check/run.sh"}
             self.assertTrue(b["verify_materials"](*self._materials(payload)), label)
 
     def test_run_round_mutation_script_positive_and_files_from_check(self):
@@ -2719,7 +2711,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
 
     def test_run_round_mutation_script_failures_all_red(self):
         b = break_module()
-        def run_case(label, helper, patch_test=False):
+        def run_case(label, helper, expected, patch_test=False):
             with tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "r"
                 root.mkdir()
@@ -2788,26 +2780,29 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 self.assertTrue(outcomes.is_file(), label)
                 data = json.loads(outcomes.read_text(encoding="utf-8"))
                 rec = next(r for r in data["results"] if r["id"] == "ch1")
-                self.assertNotEqual(rec.get("status"), "caught", label)
-        run_case("before_fail", "import sys\nprint('script assertion')\nsys.exit(1)\n")
-        run_case("patched_pass", "print('always ok')\n")
+                self.assertEqual(rec.get("status"), expected, label)
+        run_case("before_fail", "import sys\nprint('script assertion')\nsys.exit(1)\n",
+                 "before_failed")
+        run_case("patched_pass", "print('always ok')\n", "survived")
         run_case("wrong_error", (
             "import pathlib, sys\n"
             "if 'bad2' in pathlib.Path('product.py').read_text():\n"
-            "    print('different error'); sys.exit(1)\nprint('ok')\n"))
+            "    print('different error'); sys.exit(1)\nprint('ok')\n"), "wrong_error")
         run_case("compile_error", (
             "import pathlib, sys\n"
             "if 'bad2' in pathlib.Path('product.py').read_text():\n"
-            "    print('error[E0425]: script assertion in compile error'); sys.exit(1)\nprint('ok')\n"))
+            "    print('error[E0425]: script assertion in compile error'); sys.exit(1)\nprint('ok')\n"),
+                 "compile_error")
         run_case("restore_fail", (
             "import pathlib, sys\n"
-            "p = pathlib.Path('.calls'); n = int(p.read_text()) if p.exists() else 0\n"
+            "p = pathlib.Path(__file__).resolve().parents[2] / '.calls'\n"
+            "n = int(p.read_text()) if p.exists() else 0\n"
             "p.write_text(str(n + 1))\n"
             "if n == 0: print('ok'); sys.exit(0)\n"
             "if 'bad2' in pathlib.Path('product.py').read_text():\n"
             "    print('script assertion'); sys.exit(1)\n"
-            "print('restored failed'); sys.exit(1)\n"))
-        run_case("patch_tests", "print('ok')\n", patch_test=True)
+            "print('restored failed'); sys.exit(1)\n"), "restore_failed")
+        run_case("patch_tests", "print('ok')\n", "patch_failed", patch_test=True)
 
 
 def old_deps_digest(plan_mod, root):
