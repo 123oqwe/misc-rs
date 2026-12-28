@@ -93,9 +93,10 @@ def _load_bundle(path):
             continue
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
             if (product_log and is_last and (saw_product_batch or product_prefix)
-                    and incomplete_product(line.encode("utf-8"))):
+                    and incomplete_product(line.encode("utf-8"))
+                    and (exc.pos >= len(line) or exc.msg.startswith("Unterminated string"))):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -1021,7 +1022,7 @@ def audit_new_paths_selftest():
             pass
         else:
             raise AssertionError("middle junk must fail")
-        for tail in ("xxxx garbage", '{"evil": tru'):
+        for tail in ("xxxx garbage", '{"evil": tru', '{"v":garbage'):
             log.write_text(batch + "\n" + tail, encoding="utf-8")
             try:
                 _load_bundle(log)

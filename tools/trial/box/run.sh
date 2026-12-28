@@ -129,7 +129,8 @@ my ($pid,$mark)=@ARGV;
 my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("Q",1<<20);
 my $r=syscall(202,$mib,3,$buf,$len,0,0);
 if ($r==0 && index($buf,$mark)>=0) { print "看到 ", substr($mark,-3), "\n"; exit 0 }
-print "errno $!\n"; exit 1;
+if ($r == -1 && $! == 1) { print "errno Operation not permitted\n"; exit 1 }
+print "probe-failed r=$r errno=$!\n"; exit 1;
 PL
   MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local outside=$!
