@@ -1157,7 +1157,8 @@ def everything(tools, pairs):
             say(f.name, 'status 或 baseline 与规划基线不符')
         if 'tasks' in data:
             old = (T / ('_' + f.name)).as_posix() if f.name.startswith('p15-') else f.as_posix()
-            files.append([old, f.as_posix()])
+            new = (T / f.name[1:]).as_posix() if f.name.startswith('_p15-') else f.as_posix()
+            files.append([old, new])
             cards.extend(data['tasks'])
             if not data['tasks'] or any(c['stage'] != data['stage'] for c in data['tasks']):
                 say(f.name, '没有任务或卡的批次不一致')
@@ -1287,8 +1288,8 @@ def check_bundle(directory):
 # 独立复核基准。repack 不生成或更新这些值。owner 先在候选外比对受审脚本原件。
 # 前一组随首份验，后一组仅全量验。改阈值、描述或选择器须重判和列差。
 # 2026-12-28 #410 重沿：卡文件改名 p15-* 并纳入主干已合的 #406 等改动后重算。
-REVIEW_ONE = 'd6ae07052507e847573e03c6d9e54fc55d4657ce6c61a12fce2f3f4ccf5392f4'
-REVIEW_REST = '5a539c081490d63614a83d4b743e69f212f7a7d62f697ca83469311050b1aa25'
+REVIEW_ONE = 'c4aae9145a8cc5c743c2d7c4d134ba37e508d0b0da6717ae9d9a44aff1ee5a68'
+REVIEW_REST = '489d8033672f3cbc68413326defbe10f0779d032998e16b2f8d93f3b64d082c3'
 
 
 def reviewed_digest(paths):
@@ -1311,7 +1312,7 @@ def check_reviewed_inputs(first):
     if first:
         return
     rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}
-    rest.update(all_p15_files())
+    rest.update(set(T.glob('_p15-*')) | set(all_p15_files()))
     say('独立判据，后两份输入与路径', reviewed_digest(rest - common) != REVIEW_REST)
     # 针对已复现的两种误判给出具体定位。完整内容另按上面的清单比较。
     for book, author, name, positive, forbidden in (
@@ -1338,7 +1339,6 @@ def main():
         if args.patches:
             parser.error('--catalog 不验补丁')
         catalog()
-        check_reviewed_inputs(False)
         return int(bool(bad))
     offline = args.check == 'offline'
     if args.check != 'one' and not args.patches:

@@ -10,10 +10,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 
 
 def run_catalog(root):
-    code = ("import runpy,sys; p=sys.argv[1]; "
-            "m=runpy.run_path(p+'/docs/proposals/p15/bootstrap.py'); m['catalog']()")
-    return subprocess.run([sys.executable, "-I", "-c", code, str(root)],
-                          cwd=root, capture_output=True, text=True)
+    return subprocess.run(
+        [sys.executable, "-I", str(root / "docs/proposals/p15/bootstrap.py"), "--catalog"],
+        cwd=root, capture_output=True, text=True)
 
 
 class CatalogBootstrapTests(unittest.TestCase):
