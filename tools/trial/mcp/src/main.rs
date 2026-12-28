@@ -18,13 +18,25 @@ struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, mode: OutMode, buf
 fn line_id(text: &str) -> String {
     text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("").trim().to_string()
 }
+fn replace_id_text(text: &str, from: &str, to: &str) -> Option<String> {
+    let key = "\"id\":";
+    let pos = text.find(key)?;
+    let start = pos + key.len();
+    let rest0 = &text[start..];
+    let ws = rest0.len() - rest0.trim_start().len();
+    let vs = start + ws;
+    let rest = &text[vs..];
+    if !rest.starts_with(from) { return None; }
+    let ve = vs + from.len();
+    Some(format!("{}{}{}", &text[..vs], to, &text[ve..]))
+}
 impl AsyncWrite for SharedIn {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let target = self.rewrite_to.as_ref().and_then(|(to, on)| if on.load(Ordering::Relaxed) { Some(*to) } else { None });
         if let Some(to) = target {
             let s = String::from_utf8_lossy(buf);
-            if s.contains("\"id\":0") {
-                let new = s.replacen("\"id\":0", &format!("\"id\":{to}"), 1).into_bytes();
+            if let Some(new_text) = replace_id_text(&s, "0", &to.to_string()) {
+                let new = new_text.into_bytes();
                 let this = &mut *self;
                 let mut g = this.inner.lock().unwrap();
                 return match Pin::new(&mut *g).poll_write(cx, &new) {
@@ -62,11 +74,13 @@ impl AsyncRead for SharedOut {
                         }
                         if line_id(&text) != id.to_string() { continue; }
                         if text.contains("protocolVersion") {
-                            let fixed = text.replacen(&format!("\"id\":{id}"), "\"id\":0", 1).into_bytes();
-                            self.buf.splice(0..0, fixed);
-                            self.mode = OutMode::Raw;
-                            self.rw_on.store(false, Ordering::Relaxed);
-                            break;
+                            if let Some(fixed) = replace_id_text(&text, &id.to_string(), "0") {
+                                self.buf.splice(0..0, fixed.into_bytes());
+                                self.mode = OutMode::Raw;
+                                self.rw_on.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                            continue;
                         }
                         if text.contains("\"error\"") {
                             self.mode = OutMode::Raw;
@@ -87,11 +101,13 @@ impl AsyncRead for SharedOut {
                             return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "discover-error")));
                         }
                         if text.contains("supportedVersions") {
-                            let fixed = text.replacen(&format!("\"id\":{id}"), "\"id\":0", 1).into_bytes();
-                            self.buf.splice(0..0, fixed);
-                            self.mode = OutMode::Raw;
-                            self.rw_on.store(false, Ordering::Relaxed);
-                            break;
+                            if let Some(fixed) = replace_id_text(&text, &id.to_string(), "0") {
+                                self.buf.splice(0..0, fixed.into_bytes());
+                                self.mode = OutMode::Raw;
+                                self.rw_on.store(false, Ordering::Relaxed);
+                                break;
+                            }
+                            continue;
                         }
                         continue;
                     }
@@ -187,6 +203,11 @@ fn serve(kind: &str, log: &str) {
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
         if line.contains("\"method\":\"server/discover\"") {
             if kind == "silent-old" { continue; }
+            if kind == "modern-err" {
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32020,\"message\":\"modern error\"}}}}");
+                let _ = out.flush();
+                continue;
+            }
             if first && kind == "late-new" { std::thread::sleep(Duration::from_secs(35)); first = false; }
             if kind == "late-old" {
                 std::thread::sleep(Duration::from_secs(35));
@@ -327,12 +348,13 @@ fn judge_side(log: &str) -> bool {
     log.lines().any(|l| l.contains("\"id\":100") && l.contains("-32601"))
         && log.lines().any(|l| l.contains("\"id\":101") && l.contains("-32601"))
 }
+fn is_modern_err(e: &str) -> bool { e.contains("-32020") || e.contains("-32021") || e.contains("-32022") }
 fn is_disc(r: &Result<(), ServiceError>) -> bool {
     matches!(r, Err(ServiceError::TransportClosed) | Err(ServiceError::TransportSend(_)))
 }
 fn is_mcp(r: &Result<(), ServiceError>) -> bool { matches!(r, Err(ServiceError::McpError(_))) }
 
-async fn cancel_run(kind: &str, tag: &str) -> bool {
+async fn cancel_run(kind: &str, tag: &str) -> Option<bool> {
     match connect(kind, 1024 * 1024).await {
         Ok(mut c) => {
             let fut = c.client.call_tool(CallToolRequestParams::new("slow"));
@@ -344,9 +366,9 @@ async fn cancel_run(kind: &str, tag: &str) -> bool {
             let got = judge_cancel(next, &log, &pid);
             println!("cancel[{tag}] got={got} next={next} pending_id={pid} log={log:?}");
             let _ = c.child.start_kill();
-            got
+            Some(got)
         }
-        Err(e) => { println!("cancel[{tag}] connect err={e}"); false }
+        Err(e) => { println!("cancel[{tag}] connect err={e}"); None }
     }
 }
 async fn die_run(kind: &str, tag: &str) -> Option<Result<(), ServiceError>> {
@@ -364,22 +386,26 @@ async fn die_run(kind: &str, tag: &str) -> Option<Result<(), ServiceError>> {
 async fn run_checks() -> Vec<(String, bool, bool)> {
     let mut out = Vec::new();
     // 1 cancel: normal vs bad server that does not record cancellation
-    let ok = cancel_run("normal", "good").await;
-    let bad_got = cancel_run("no-cancel-record", "bad").await;
-    let bad = !bad_got;
+    let ok = cancel_run("normal", "good").await == Some(true);
+    let bad_res = cancel_run("no-cancel-record", "bad").await;
+    let bad_got = bad_res == Some(true);
+    let bad = bad_res == Some(false);
     println!("cancel good={ok} bad_judged={bad_got} expected_bad=false");
     out.push(("dropped_call_sends_cancel".into(), ok, bad));
 
     // 2 die vs McpError: same judge applied to real die and real McpError
     let e_die = die_run("die", "die").await;
     let e_mcp = die_run("mcp-error", "mcp").await;
-    let ok = e_die.as_ref().is_some_and(|r| is_disc(r)) && e_mcp.as_ref().is_some_and(|r| is_mcp(r));
-    let bad_got = e_mcp.as_ref().is_some_and(|r| judge_die(is_disc(r), is_mcp(r)));
+    let good_die = e_die.as_ref().is_some_and(|r| is_disc(r));
+    let good_mcp = e_mcp.as_ref().is_some_and(|r| is_mcp(r));
+    let ok = judge_die(good_die, good_mcp);
+    let bad_got = judge_die(good_mcp, good_mcp);
+    let bad = e_mcp.is_some() && !bad_got;
     println!("die good={ok} bad_judged={bad_got} expected_bad=false");
-    out.push(("server_dies_midway_is_not_success".into(), ok, !bad_got));
+    out.push(("server_dies_midway_is_not_success".into(), ok, bad));
 
     // 3 huge line: 1 MiB limit good vs 64 MiB limit bad, with real peak sampling on macOS
-    async fn huge_run(kind: &str, max_line: usize, tag: &str, hog: bool) -> (bool, bool, usize, usize) {
+    async fn huge_run(kind: &str, max_line: usize, tag: &str, hog: bool) -> (bool, bool, bool, usize, usize) {
         match connect(kind, max_line).await {
             Ok(mut c) => {
                 let before = peak_mem();
@@ -416,19 +442,20 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                 println!("huge[{tag}] err={err:?} next={next} mem_before={before} mem_after={after} diff={} limit={max_line} mem_ok={}", after.saturating_sub(before), before > 0 && after > 0 && after.saturating_sub(before) < MEM_LIMIT);
                 drop(hog_buf);
                 let _ = c.child.start_kill();
-                (err_ok, next, before, after)
+                (true, err_ok, next, before, after)
             }
-            Err(e) => { println!("huge[{tag}] connect err={e}"); (false, false, 0, 0) }
+            Err(e) => { println!("huge[{tag}] connect err={e}"); (false, false, false, 0, 0) }
         }
     }
-    let (e1, n1, b1, a1) = huge_run("huge", 1024 * 1024, "good", false).await;
+    let (c1, e1, n1, b1, a1) = huge_run("huge", 1024 * 1024, "good", false).await;
     let mem_ok = b1 > 0 && a1 > 0 && a1.saturating_sub(b1) < MEM_LIMIT;
-    let ok = judge_huge(e1, n1, mem_ok);
-    let (e2, n2, b2, a2) = huge_run("huge", 1024 * 1024, "bad-40MiB", true).await;
+    let ok = c1 && judge_huge(e1, n1, mem_ok);
+    let (c2, e2, n2, b2, a2) = huge_run("huge", 1024 * 1024, "bad-40MiB", true).await;
     let bad_mem_ok = b2 > 0 && a2 > 0 && a2.saturating_sub(b2) < MEM_LIMIT;
     let bad_got = judge_huge(e2, n2, bad_mem_ok);
+    let bad = c2 && !bad_got;
     println!("huge good={ok} bad_judged={bad_got} expected_bad=false mem_before={b1} mem_after={a1}");
-    out.push(("huge_line_does_not_eat_memory".into(), ok, !bad_got));
+    out.push(("huge_line_does_not_eat_memory".into(), ok, bad));
 
     // 4 handshakes: one child process; Discover with 30s timeout, then same pipes Initialize on error/timeout
     async fn one_proc(kind: &str, tag: &str) -> (Option<String>, f64, String, bool) {
@@ -450,17 +477,18 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
         let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(OutMode::Raw, None), discover.clone())).await;
         let mut v = None; let mut err = String::new(); let mut call_ok = false;
+        let mut modern_blocked = false;
         match r1 {
             Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
-            Ok(Err(e)) => err = format!("discover err={e}"),
+            Ok(Err(e)) => { err = format!("discover err={e}"); modern_blocked = is_modern_err(&err); }
             Err(_) => err = "discover timeout".into(),
         }
-        if v.is_none() {
+        if v.is_none() && !modern_blocked {
             late_flag.store(false, Ordering::Relaxed);
             let mut need_second_discover = false;
             match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(OutMode::Init(101), Some(101)), ClientLifecycleMode::Initialize)).await {
                 Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
-                Ok(Err(e)) => { err = format!("{err}; init err={e}"); need_second_discover = true; }
+                Ok(Err(e)) => { err = format!("{err}; init err={e}"); need_second_discover = !is_modern_err(&err); }
                 Err(_) => err = format!("{err}; init timeout"),
             }
             if v.is_none() && (late_flag.load(Ordering::Relaxed) || need_second_discover) {
@@ -482,6 +510,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let (silent_v, _, silent_e, silent_c) = one_proc("silent-old", "old-silent30").await;
     let (late_v, _, late_e, late_c) = one_proc("late-old", "old-late35").await;
     let (latenew_v, _, latenew_e, latenew_c) = one_proc("late-new", "new-late35").await;
+    let (modern_v, _, modern_e, _) = one_proc("modern-err", "modern-err").await;
     println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 late-new=2026-07-28 calls=({old_c},{new_c},{fast_c},{silent_c},{late_c},{latenew_c}) errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e}|{latenew_e})");
     async fn attempt_auto(kind: &str, mode: ClientLifecycleMode) -> (Option<String>, f64, String) {
         let t0 = Instant::now();
@@ -493,7 +522,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let auto = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::V_2026_07_28], legacy_version: Some(ProtocolVersion::V_2025_11_25) };
     let (an, nsec, ne) = attempt_auto("slow-new", auto).await;
     println!("auto-bad protocol={:?} secs={nsec:.1} procs=1 expected_fail err={ne}", an);
-    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref(), latenew_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c && latenew_c;
+    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref(), latenew_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c && latenew_c && modern_v.is_none() && !modern_e.is_empty();
     let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"), Some("2025-11-25"), Some("2026-07-28"));
     println!("handshake good={ok} bad_judged={bad_got} (bad sample: Auto slow new) expected_bad=false");
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
@@ -529,12 +558,13 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     println!("cut half={nh} err={eh}");
     let ok = judge_cut(nb, nf, nh) && eb.contains("TransportSend") && ef.contains("TransportSend") && eh.contains("TransportSend");
     let (nn, en) = cut_call(CUT_FULL, false).await;
-    let bad_got = judge_cut(nn, nn, nn);
+    let bad_got = judge_cut(nb, nn, nh);
+    let bad = en.contains("TransportSend") && !bad_got;
     println!("cut nocount={nn} err={en} bad_judged={bad_got} expected_bad=false");
-    out.push(("nothing_sent_is_told_apart".into(), ok, !bad_got));
+    out.push(("nothing_sent_is_told_apart".into(), ok, bad));
 
     // 6 side requests: good side vs bad server that does not record unsupported replies
-    async fn side_run(kind: &str, tag: &str) -> bool {
+    async fn side_run(kind: &str, tag: &str) -> Option<bool> {
         match connect(kind, 1024 * 1024).await {
             Ok(mut c) => {
                 let next = call(&mut c, "fast").await.is_ok();
@@ -543,15 +573,17 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
                 let got = next && judge_side(&log);
                 println!("side[{tag}] got={got} next={next} log={log:?}");
                 let _ = c.child.start_kill();
-                got
+                Some(got)
             }
-            Err(e) => { println!("side[{tag}] connect err={e}"); false }
+            Err(e) => { println!("side[{tag}] connect err={e}"); None }
         }
     }
-    let ok = side_run("side", "good").await;
-    let bad_got = side_run("side-silent", "bad").await;
+    let ok = side_run("side", "good").await == Some(true);
+    let bad_res = side_run("side-silent", "bad").await;
+    let bad_got = bad_res == Some(true);
+    let bad = bad_res == Some(false);
     println!("side good={ok} bad_judged={bad_got} expected_bad=false");
-    out.push(("requests_we_do_not_support_are_refused".into(), ok, !bad_got));
+    out.push(("requests_we_do_not_support_are_refused".into(), ok, bad));
     out
 }
 
