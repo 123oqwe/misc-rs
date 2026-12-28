@@ -10,8 +10,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
 
 fn child(mode: &str, out: &str) {
     use reedline::{DefaultPrompt, Signal};
-    let mut first = reedline::Reedline::create();
-    if !cfg!(windows) { first = first.use_bracketed_paste(true); }
+    let mut first = reedline::Reedline::create().use_bracketed_paste(true);
     let prompt = DefaultPrompt::default();
     if mode == "wake" {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -32,8 +31,7 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let _ = std::fs::write(out, format!("{text}\n"));
-        let mut second = reedline::Reedline::create();
-        if !cfg!(windows) { second = second.use_bracketed_paste(true); }
+        let mut second = reedline::Reedline::create().use_bracketed_paste(true);
         second.run_edit_commands(&[reedline::EditCommand::InsertString(text.clone())]);
         let r2 = second.read_line(&prompt);
         let whole = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
