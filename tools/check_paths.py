@@ -218,11 +218,11 @@ def _binding_issues(old_segs, new_segs, mod, name):
         for _, lines_, _ in segs:
             for l in lines_:
                 cl = _strip_comments(l)
-                m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:let(?:\s+mut)?|const|static(?:\s+mut)?)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^=]*?=\s*(.+?);?\s*$", cl)
-                if not m or not _literal_tokens([cl]):
-                    continue
-                rhs = re.sub(r"\s+", " ", m.group(2)).strip()
-                out[m.group(1)].append(rhs)
+                for m in re.finditer(r"\b(?:let(?:\s+mut)?|const|static(?:\s+mut)?)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^=;{}]*?=\s*([^;]+)", cl):
+                    rhs = re.sub(r"\s+", " ", m.group(2)).strip()
+                    if not _literal_tokens([rhs]):
+                        continue
+                    out[m.group(1)].append(rhs)
         return out
     old_b, new_b = collect(old_segs), collect(new_segs)
     if not old_b:
