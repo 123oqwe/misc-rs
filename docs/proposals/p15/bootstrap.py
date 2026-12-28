@@ -1081,7 +1081,7 @@ def task_books():
 
 def catalog():
     books = [D / 'batch0-cards.json', *task_books()]
-    tasks = [a for f in books for a in load(f).get('tasks', [])]
+    tasks = [a for f in books for a in load(f).get('tasks', []) if a.get('kind') != 'fix']
     cards = {a['id']: a for a in tasks}
     if len(tasks) != len(cards) or len(cards) != 597:
         raise ValueError('模块卡清单不完整')
