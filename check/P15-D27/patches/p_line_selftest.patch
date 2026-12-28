@@ -1,5 +1,5 @@
 diff --git a/docs/proposals/p15/adr/0032-p15-dependencies.md b/docs/proposals/p15/adr/0032-p15-dependencies.md
-index f4595f9a..30127886 100644
+index 99a53f2f..d3598555 100644
 --- a/docs/proposals/p15/adr/0032-p15-dependencies.md
 +++ b/docs/proposals/p15/adr/0032-p15-dependencies.md
 @@ -92,7 +92,7 @@

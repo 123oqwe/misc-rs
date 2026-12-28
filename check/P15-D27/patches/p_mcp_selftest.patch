@@ -1,10 +1,10 @@
 diff --git a/tools/trial/mcp/src/main.rs b/tools/trial/mcp/src/main.rs
-index f26531a9..95f8446d 100644
+index b6ac57f8..17f65aa9 100644
 --- a/tools/trial/mcp/src/main.rs
 +++ b/tools/trial/mcp/src/main.rs
-@@ -243,7 +243,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
-     let bad_got = cancel_run("no-cancel-record", "bad").await;
-     let bad = !bad_got;
+@@ -385,7 +385,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
+     let bad_got = bad_res == Some(true);
+     let bad = bad_res == Some(false);
      println!("cancel good={ok} bad_judged={bad_got} expected_bad=false");
 -    out.push(("dropped_call_sends_cancel".into(), ok, bad));
 +    out.push(("cancel_placeholder".into(), ok, bad));
