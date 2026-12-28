@@ -116,6 +116,20 @@ def history_state(root):
                 merged.add(m.group(1))
     bc = branch_card(root)
     if bc:
+        for ref in ("origin/main", "main"):
+            rc, mainlog, _ = git(root, "log", "--first-parent", "--format=%H%x09%s", ref)
+            if rc != 0:
+                continue
+            for line in mainlog.splitlines():
+                if "\t" not in line:
+                    continue
+                sha, subj = line.split("\t", 1)
+                m = TITLE_RE.match(subj)
+                if not m:
+                    continue
+                anc, _, _ = git(root, "merge-base", "--is-ancestor", sha, "HEAD")
+                if anc == 0:
+                    merged.add(m.group(1))
         merged.add(bc)
     return merged, None
 
@@ -1501,7 +1515,7 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
     if not ms:
         return "", "no panic location"
     m = ms[-1]
-    rel, line_no, col_no = m.group(1), int(m.group(2)), int(m.group(3))
+    rel, line_no, col_no = m.group(1).replace("\\", "/"), int(m.group(2)), int(m.group(3))
     after = out[m.end():].splitlines()
     msg = ""
     if after and after[0].strip():
