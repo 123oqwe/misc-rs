@@ -80,21 +80,25 @@ def verify_checkout(manifest, base, head, check_sha):
 
 
 def _normalize_challenge(ch):
-    error = ""
+    errors = []
     if isinstance(ch, dict):
-        value = ch.get("assertion")
-        if not str(value or "").strip():
-            value = ch.get("red_says")
-        ch["assertion"] = str(value or "").strip()
+        assertion = str(ch.get("assertion") or "").strip()
+        red_says = str(ch.get("red_says") or "").strip()
+        if assertion and red_says and assertion != red_says:
+            errors.append(f"挑战 {ch.get('id') or ''}: assertion 和 red_says 不一致")
+        chosen_assertion = assertion or red_says
+        ch["assertion"] = chosen_assertion
+        if assertion or red_says:
+            ch["red_says"] = chosen_assertion
         patch = str(ch.get("patch") or "").strip()
         bad = str(ch.get("bad") or "").strip()
         if patch and bad and patch != bad:
-            error = f"挑战 {ch.get('id') or ''}: patch 和 bad 不一致"
+            errors.append(f"挑战 {ch.get('id') or ''}: patch 和 bad 不一致")
         chosen = bad or patch
         if chosen:
             ch["patch"] = chosen
             ch["bad"] = chosen
-    return error
+    return "；".join(errors)
 
 
 def _normalize_manifest_challenges(manifest):
@@ -212,7 +216,7 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
                 if not isinstance(nt, list) or any(not isinstance(x, str) or not x.strip() for x in nt):
                     errors.append(f"挑战 {cid}: new_tests 必须是路径列表")
             if kind == "mutation":
-                if not str(ch.get("patch") or ch.get("bad") or "").strip():
+                if not str(ch.get("patch") or "").strip():
                     errors.append(f"挑战 {cid}: mutation 挑战没有补丁")
                 has_cases = isinstance(cases, list) and bool(cases)
                 if has_cases and script:
@@ -234,14 +238,13 @@ def verify_materials(card, challenges, manifest, min_distinct=2):
             else:
                 if not script:
                     errors.append(f"挑战 {cid}: 没有可运行的 script")
-                elif (not str(ch.get("bad") or ch.get("patch") or "").strip()
+                elif (not str(ch.get("patch") or "").strip()
                       or not str(ch.get("assertion") or "").strip()):
                     errors.append(f"challenge {cid} never went red: missing bad or red_says")
             if ch.get("script") and kind != "mutation":
                 seen_scripts.append(ch.get("script"))
-            for ref in dict.fromkeys(x for x in (ch.get("patch"), ch.get("bad")) if x):
-                if ref:
-                    seen_challenge_patches.append(ref)
+            if ch.get("patch"):
+                seen_challenge_patches.append(ch.get("patch"))
             if kind != "mutation" or not script:
                 if not isinstance(cases, list) or not cases:
                     errors.append(f"挑战 {cid}: 没有点名用例")
@@ -927,9 +930,9 @@ def _trial_challenge_names(challenges, manifest_chs):
 
 
 def _result_line_ok(line, token):
-    text = line.replace("`", "")
-    pat = re.compile(r"RESULT\s+" + re.escape(token) + r"(?=\s|$)(?:\s+(.*))?$")
-    m = pat.search(text)
+    text = line.replace("`", "").strip()
+    pat = re.compile(r"^RESULT\s+" + re.escape(token) + r"(?=\s|$)(?:\s+(.*))?$")
+    m = pat.match(text)
     if not m:
         return None
     rest = (m.group(1) or "").strip()
@@ -940,7 +943,7 @@ def _result_line_ok(line, token):
     return first == "ok"
 
 
-def _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body=None, card_id=None):
+def _trial_challenge_errors(manifest, challenges, pr_body=None, card_id=None):
     manifest_chs = _trial_manifest_challenges(manifest)
     names = _trial_challenge_names(challenges, manifest_chs)
     body = pr_body
@@ -981,9 +984,8 @@ def _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body=None,
             errors.append(f"challenge {name} RESULT is not ok: {bad_line}")
         elif not found_ok:
             errors.append(f"challenge {name} missing RESULT {token} ok in PR body")
-    if not names:
-        if not names and not any(mc.get("script") for mc in manifest_chs):
-            errors.append( "trial card has no challenges to show in PR body")
+    if not names and not any(mc.get("script") for mc in manifest_chs):
+        errors.append("trial card has no challenges to show in PR body")
     return errors
 
 
@@ -1267,7 +1269,7 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
         rec["message"] = "missing script"
         rec["challenge_error"] = "never went red"
         return rec
-    bad_rel = str(ch.get("bad") or ch.get("patch") or "").strip()
+    bad_rel = str(ch.get("patch") or "").strip()
     red_says = str(ch.get("assertion") or "").strip()
     if not bad_rel or not red_says:
         rec["message"] = "missing bad patch or red_says"
@@ -1533,7 +1535,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
             errors.append("挑战清单读不了")
             challenges = []
     if isinstance(card, dict) and card.get("kind") == "tests" and card.get("runs"):
-        trial_errors = _trial_challenge_errors(repo, check_sha, manifest, challenges, pr_body,
+        trial_errors = _trial_challenge_errors(manifest, challenges, pr_body,
                                                card_id=card_id)
         cases = card.get("cases") or []
         has_scripts = any(isinstance(mc, dict) and mc.get("script")
@@ -1556,7 +1558,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
     for p in list(manifest.get("patches", [])) + list(manifest.get("challenges", [])):
         if isinstance(p, dict):
             rels = []
-            for attr in ("patch", "bad", "script"):
+            for attr in ("patch", "script"):
                 rel = p.get(attr)
                 if rel and rel not in rels:
                     catches_name = p.get("catches") if isinstance(p.get("catches"), str) else None
@@ -1694,7 +1696,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path, pr_body=None):
                                 repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
                                 mutation=True, challenges=challenges))
                         elif has_cases:
-                            patch_ref = ch.get("patch") or ch.get("bad")
+                            patch_ref = ch.get("patch")
                             assertion = ch.get("assertion") or ""
                             if patch_ref and not str(assertion).strip():
                                 errors.append(f"挑战 {cid}: 没有断言原文")

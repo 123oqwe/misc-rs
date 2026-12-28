@@ -94,7 +94,7 @@ X45 仅交一个 tools/break.py，正反样本写在既有测试文件。mutants
 mutation 与非 mutation 用同一份脚本记录，`did`、`red_says`、`new_tests`、`bad` 两边都检查。正例：mutation 脚本挑战同样打印 `did` 并检查 `new_tests`。
 同一补丁内容（含 `bad`）重复使用就红。正例：两个挑战各用一份内容不同的 `bad` 补丁。
 没有复核分支、没有 check.json、读不懂、或 base/head 绑定不对：直接红，不往下走。正例：check 分支根目录有可读的 check.json，且 base/head 对上这次提交。
-`kind=tests` 且带 `runs` 的试验卡（包括还有自动用例的混合卡，如 P15-D01、P15-D27、P15-D36）也先要求 check.json 可读、卡号对上且 base/head 绑定正确，挑战 id 不许重复，再从可信清单查挑战；可信清单里 `{"kind","case"}` 点名已有用例的挑战，PR 正文写 `RESULT <用例名> ok` 即可，其余（含混合卡的每条脚本挑战）写 `RESULT challenge_<名字> ok`，同一名字出现任何一行不是 `ok` 就红。混合卡的每条脚本挑战还要照常跑完独立破坏复核，PR 正文的 `RESULT challenge_<id> ok` 不能代替重放通过。正例：可信清单的 `{"kind":"pair","case":"trial_case"}` 在正文写 `RESULT trial_case ok` 即通过。
+`kind=tests` 且带 `runs` 的试验卡（包括还有自动用例的混合卡，如 P15-D01、P15-D27、P15-D36）也先要求 check.json 可读、卡号对上且 base/head 绑定正确，挑战 id 不许重复，再从可信清单查挑战。有脚本的挑战只重放独立破坏复核，PR 正文不要求也不读它的 `RESULT`，写 `RESULT challenge_<名字> fail` 也不算红；没脚本的挑战才要 PR 正文写 `RESULT ... ok`：可信清单里 `{"kind","case"}` 点名已有用例的写 `RESULT <用例名> ok`，其余写 `RESULT challenge_<名字> ok`，同一名字出现任何一行不是 `ok` 就红。混合卡逐条按有没有 `script` 这样处理。正例：可信清单的 `{"kind":"pair","case":"trial_case"}` 在正文写 `RESULT trial_case ok` 即通过；混合卡的脚本挑战只重放通过。
 PR 正文只认 `--pr-body` 文件，没给或读不到直接红。正例：CI 把 PR 正文存成文件后用 `--pr-body` 传进来。
 
 ## 6 审查和合并 {#06-6}

@@ -3836,23 +3836,28 @@ class BreakScriptChallengeChecks(unittest.TestCase):
 
     def test_script_without_set_e_middle_failure_is_red(self):
         b = break_module()
-        with tempfile.TemporaryDirectory() as tmp:
-            script = ("#!/usr/bin/env bash\n"
-                      "echo start\n"
-                      "false\n"
-                      "echo 'did 20 rows'\n")
-            root, base, head, check = self._script_repo(
-                tmp,
-                [{"kind": "reference", "when": "pr", "catches": "x",
-                  "how": "另造 20 行", "red": "不对"}],
-                [{"id": "ch_no_set_e", "when": "pr", "catches": "x", "cases": ["x"],
-                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
-                  "red_says": "challenge went red"}],
-                check_extra={"chk/ch.sh": script})
-            errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o.json"))
-            joined = "\n".join(errors)
-            self.assertIn("challenge ch_no_set_e never went red", joined, errors)
+        cases = (
+            ("plain", "#!/usr/bin/env bash\necho start\nfalse\necho 'did 20 rows'\n"),
+            ("pipeline", "#!/usr/bin/env bash\necho start\nfalse | true\necho 'did 20 rows'\n"),
+        )
+        for label, script in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = self._script_repo(
+                    tmp,
+                    [{"kind": "reference", "when": "pr", "catches": "x",
+                      "how": "另造 20 行", "red": "不对"}],
+                    [{"id": "ch_no_set_e", "when": "pr", "catches": "x", "cases": ["x"],
+                      "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                      "red_says": "challenge went red"}],
+                    check_extra={"chk/ch.sh": script})
+                outcomes = pathlib.Path(tmp) / "o.json"
+                errors = b["run_round"](root, "P1-X77", base, head, check, str(outcomes))
+                joined = "\n".join(errors)
+                self.assertIn("challenge ch_no_set_e never went red", joined, (label, errors))
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_no_set_e")
+                self.assertEqual(rec["status"], "before_failed", (label, rec))
+                self.assertNotEqual(rec["before_exit"], 0, (label, rec))
     def test_trial_kind_case_entry_needs_plain_result(self):
         b = break_module()
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
@@ -3872,6 +3877,56 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                     str(pathlib.Path(tmp) / "o3.json"),
                                     "RESULT trial_case_name fail\n")
             self.assertIn("RESULT is not ok", "\n".join(errors), errors)
+            for label, body in (
+                ("template", "跑完在这里写 RESULT trial_case_name ok\n"),
+                ("quote", "> not yet: RESULT trial_case_name ok/fail\n"),
+                ("html", "<!-- RESULT trial_case_name ok -->\n"),
+            ):
+                errors = b["run_round"](root, "P1-X77", base, head, check,
+                                        str(pathlib.Path(tmp) / (label + ".json")), body)
+                self.assertIn("missing RESULT trial_case_name ok", "\n".join(errors),
+                              (label, errors))
+
+    def test_result_line_requires_anchored_result_after_backticks(self):
+        b = break_module()
+        for line in ("RESULT challenge_ch1 ok", "`RESULT challenge_ch1 ok`",
+                     "  `RESULT challenge_ch1 ok`  ", "RESULT challenge_ch1 ok，记录在案",
+                     "RESULT challenge_ch1 ok, noted", "RESULT challenge_ch1 ok 其他文字"):
+            self.assertTrue(b["_result_line_ok"](line, "challenge_ch1"), line)
+        for line in ("跑完在这里写 RESULT challenge_ch1 ok",
+                     "> not yet: RESULT challenge_ch1 ok/fail",
+                     "<!-- RESULT challenge_ch1 ok -->",
+                     "前缀 RESULT challenge_ch1 ok", "引用: RESULT challenge_ch1 ok"):
+            self.assertIsNone(b["_result_line_ok"](line, "challenge_ch1"), line)
+        for line in ("RESULT challenge_ch1 fail", "RESULT challenge_ch1 fail，记录在案",
+                     "`RESULT challenge_ch1 fail`"):
+            self.assertFalse(b["_result_line_ok"](line, "challenge_ch1"), line)
+        self.assertIsNone(b["_result_line_ok"]( "RESULT challenge_ch1X ok", "challenge_ch1"))
+        self.assertIsNone(b["_result_line_ok"]( "RESULT challenge_ch1，ok", "challenge_ch1"))
+
+    def test_mixed_trial_card_script_challenges_only_replay(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"},
+                          {"name": "x", "kind": "err"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        manifest = {"card": "P1-X77", "challenges": [
+            {"id": "ch_script", "when": "pr", "catches": "x", "script": "chk/s.sh"},
+            {"id": "ch_plain", "when": "pr", "catches": "y"},
+        ]}
+        trusted = [{"kind": "hidden", "when": "pr", "catches": "x"},
+                   {"kind": "hidden", "when": "pr", "catches": "y"}]
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_ch_script fail\nRESULT challenge_ch_plain ok\n",
+            card_id="P1-X77")
+        self.assertEqual(errors, [], errors)
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_ch_script fail\n", card_id="P1-X77")
+        self.assertIn("missing RESULT challenge_ch_plain ok", "\n".join(errors), errors)
+        self.assertNotIn("ch_script", "\n".join(errors), errors)
+        errors = b["_trial_challenge_errors"](
+            manifest, trusted, "RESULT challenge_ch_plain ok\n", card_id="P1-X77")
+        self.assertEqual(errors, [], errors)
 
 
     def test_trial_card_with_runs_needs_result_challenge_ok_in_pr_body(self):
@@ -4499,6 +4554,29 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             errors = self._run_script_round(b, tmp, root, base, head, check)
             self.assertIn("patch 和 bad 不一致", "\n".join(errors), errors)
 
+    def test_challenge_assertion_and_red_says_conflict_is_red(self):
+        b = break_module()
+        card, challenges, manifest = self._materials(
+            {"patch": "ch1.patch", "assertion": "one message", "red_says": "other message",
+             "script": "check/run.sh"})
+        errs = b["verify_materials"](card, challenges, manifest)
+        self.assertTrue(any("assertion 和 red_says 不一致" in e for e in errs), errs)
+        card, challenges, manifest = self._materials(
+            {"patch": "ch1.patch", "assertion": " one message ", "red_says": "one message",
+             "script": "check/run.sh"})
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+        self.assertEqual(manifest["challenges"][0]["assertion"], "one message")
+        self.assertEqual(manifest["challenges"][0]["red_says"], "one message")
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "mutation", "when": "pr", "catches": "x"}],
+                [{"id": "ch_conflict", "when": "pr", "catches": "x", "cases": ["x"],
+                  "patch": "chk/bad.patch", "assertion": "one message",
+                  "red_says": "other message", "passed": True, "exit": 0}])
+            errors = self._run_script_round(b, tmp, root, base, head, check)
+            self.assertIn("assertion 和 red_says 不一致", "\n".join(errors), errors)
+
     def test_real_p15_d27_rerun_samples_blocked_by_new_tests_rule(self):
         b = break_module()
         for path in ("check/P15-D27/challenges/ch_hidden_20lines.sh",
@@ -4528,7 +4606,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         workflow = (TOOLS.parent / "docs/proposals/p15/06-workflow.md").read_text(encoding="utf-8")
         section = workflow.split("### 5.1", 1)[1].split("## 6", 1)[0]
         for token in ("bad", "red_says", "new_tests", "did", "RESULT challenge_",
-                      "P15-D01", "P15-D27", "P15-D36", "check/P1-X47", "files"):
+                      "P15-D01", "P15-D27", "P15-D36", "check/P1-X47", "files",
+                      "有脚本的挑战只重放", "没脚本的挑战才要 PR 正文写"):
             self.assertIn(token, section)
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
@@ -6162,6 +6241,57 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
         finally:
             globs["selftest_ledgers"] = original
         self.assertEqual(seen, [("fixed-seed", 300)])
+
+    def test_selftest_ledgers_interleave_sessions_and_cover_scenarios(self):
+        mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
+        ledgers = list(mod["selftest_ledgers"]("fixed-seed", 30))
+        labels = set()
+        overlapping = 0
+        for events, requests, grants, rows in ledgers:
+            labels.update(rows)
+            results = {}
+            for item in events:
+                body = item["event"]["body"]
+                if body.get("type") == "ToolResult":
+                    results[(item["session"], body.get("call"))] = item["event"]["at_ms"]
+            windows = []
+            for item in events:
+                body = item["event"]["body"]
+                if body.get("type") == "ToolStarted":
+                    cid = body.get("call")
+                    end = results.get((item["session"], cid), item["event"]["at_ms"])
+                    windows.append((item["session"], item["event"]["at_ms"], end))
+            if any(a[0] != b[0] and a[1] <= b[2] and b[1] <= a[2]
+                   for i, a in enumerate(windows) for b in windows[i + 1:]):
+                overlapping += 1
+        self.assertEqual(overlapping, len(ledgers))
+        self.assertEqual(labels, {"没理由", "同编号再要", "授权过期", "收回", "批完改参数", "没编号重发"})
+
+    def test_selftest_goes_red_when_candidate_and_scope_rules_are_broken(self):
+        mutations = [
+            ("worst candidate picked",
+             'req["_call"] = candidates[0][2] if candidates else None',
+             'req["_call"] = candidates[-1][2] if candidates else None'),
+            ("args score ignored",
+             "score = 0 if exact else (2 if mismatch else (1 if shared else 3))",
+             "score = 0"),
+            ("name match removed",
+             '        return name == what or name == "world__" + what or name.endswith("__" + what)',
+             '        return True'),
+            ("session scope dropped",
+             '            scope = entry.get("session") if entry else None',
+             '            scope = None'),
+        ]
+        for label, old, new in mutations:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self._audit_copy(tmp)
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(old, text, label)
+                path.write_text(text.replace(old, new, 1), encoding="utf-8")
+                r = subprocess.run([sys.executable, "-I", str(path), "--selftest",
+                                    "--commit", "mutation-seed"], cwd=TOOLS.parent,
+                                   capture_output=True, text=True, timeout=120)
+                self.assertNotEqual(r.returncode, 0, (label, r.stdout, r.stderr))
 
     def test_selftest_prints_actual_compared_count(self):
         mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))

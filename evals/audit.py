@@ -1131,23 +1131,69 @@ def selftest_ledgers(commit, count=300):
         yield events, requests, grants, labels
 
 
+_EXPECTED_BY_KIND = {
+    "orphan": "没理由",
+    "expired": "授权过期",
+    "revoked": "收回",
+    "no_reason": "没理由",
+    "malformed_rule": "没理由",
+    "grant_bad_target": "没理由",
+    "missing_grant": "没理由",
+    "edited_mismatch": "批完改参数",
+    "invalid_ask": "没理由",
+    "dup_key": "同编号再要",
+    "dup_nokey": "同编号再要",
+    "blind_key": "没编号重发",
+    "blind_nokey": "没编号重发",
+    "name_mismatch": "没理由",
+}
+
+
+def scenario_labels(kinds):
+    return [_EXPECTED_BY_KIND[k] for k in kinds if k in _EXPECTED_BY_KIND]
+
+
+def plan_random_scenarios(rng):
+    kinds = []
+    if rng.random() < 0.6:
+        kinds.append("orphan")
+    kinds.extend(["baseline"] * rng.randrange(1, 4))
+    for kind, chance in (
+        ("expired", 0.5), ("revoked", 0.5), ("no_reason", 0.5),
+        ("malformed_rule", 0.4), ("grant_bad_target", 0.5),
+        ("missing_grant", 0.5), ("edited_mismatch", 0.5),
+        ("invalid_ask", 0.4), ("dup_key", 0.6), ("dup_nokey", 0.6),
+        ("once_key", 0.4), ("blind_key", 0.6), ("lookup_key", 0.5),
+        ("blind_nokey", 0.4), ("asked_between", 0.4),
+        ("inside_retry", 0.4), ("extra", 0.5),
+    ):
+        if rng.random() < chance:
+            kinds.append(kind)
+    kinds.extend(["candidate_competition", "shared_score",
+                  "name_mismatch", "scope_sessions"])
+    rng.shuffle(kinds)
+    return kinds
+
+
 def make_random_ledger(rng):
-    events, requests, grants, labels = [], [], [], []
-    seq = {}
-    t = [1000]
+    kinds = plan_random_scenarios(rng)
+    labels = scenario_labels(kinds)
+    raw_events, requests, grants = [], [], []
+    counters = defaultdict(int)
     call_no = [0]
-    key_no = [0]
-    session_names = ["s1", "s2"]
+    main_sessions = ["s1", "s2", "s3"]
+    asked_session = "s_ask"
+    all_sessions = main_sessions + [asked_session]
 
     def fresh(prefix):
-        key_no[0] += 1
-        return "%s-%d" % (prefix, key_no[0])
-    for sid in session_names:
-        seq[sid] = 0
+        counters[prefix] += 1
+        return "%s-%d" % (prefix, counters[prefix])
 
-    def ev(session, at_ms, body):
-        seq[session] = seq.get(session, 0) + 1
-        events.append({"session": session, "event": {"v": 1, "seq": seq[session], "at_ms": at_ms, "body": body}})
+    def emit(session, at_ms, body, ref=None, cause_of=None):
+        raw_events.append({
+            "session": session, "at_ms": at_ms, "body": body,
+            "ref": ref, "cause_of": cause_of, "order": len(raw_events),
+        })
 
     def req(at_ms, method, what, args, did, key=None):
         row = {"world": "orders", "at_ms": at_ms, "method": method, "what": what,
@@ -1156,252 +1202,282 @@ def make_random_ledger(rng):
             row["key"] = key
         requests.append(row)
 
-    def add_call(session, name, args, reason, status="Ok", t0=None, approved_args=None, edited=True):
+    def add_call(session, name, args, reason, status="Ok", t0=0,
+                 approved_args=None, edited=True, duration=200):
         call_no[0] += 1
         cid = "c%d" % call_no[0]
-        if t0 is None:
-            t0 = t[0]
+        actual_reason = reason(cid) if callable(reason) else reason
         if approved_args is not None:
-            ev(session, t0 - 100, {"type": "AssistantMessage", "content": [
+            emit(session, t0 - 100, {"type": "AssistantMessage", "content": [
                 {"type": "ToolCall", "id": cid, "name": name, "args": args}
             ], "stop": "ToolUse", "model": "fake", "upto": 1})
-            ev(session, t0 - 60, {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": cid}]}})
-            suspended_seq = seq[session]
+            susp_id = "susp-%d" % call_no[0]
+            emit(session, t0 - 60, {"type": "Suspended",
+                                    "reason": {"type": "Approval", "asks": [{"call": cid}]}},
+                 ref=susp_id)
             decision = {"call": cid, "decision": {"type": "Approve"}}
             if edited:
                 decision["decision"]["edited_args"] = approved_args
-            ev(session, t0 - 40, {"type": "Resumed", "cause": {
-                "type": "Approval", "of": suspended_seq, "decisions": [decision],
-            }})
+            emit(session, t0 - 40, {"type": "Resumed", "cause": {
+                "type": "Approval", "of": 0, "decisions": [decision],
+            }}, cause_of=susp_id)
         else:
-            ev(session, t0 - 20, {"type": "AssistantMessage", "content": [
+            emit(session, t0 - 20, {"type": "AssistantMessage", "content": [
                 {"type": "ToolCall", "id": cid, "name": name, "args": args}
             ], "stop": "ToolUse", "model": "fake", "upto": 1})
-        ev(session, t0, {"type": "ToolStarted", "call": cid,
-                         "grant": {"by": {"type": "Rule"}, "reason": reason}})
-        ev(session, t0 + 200, {"type": "ToolResult", "call": cid, "status": status})
-        return cid, t0
+        emit(session, t0, {"type": "ToolStarted", "call": cid,
+                           "grant": {"by": {"type": "Rule"}, "reason": actual_reason}})
+        emit(session, t0 + duration, {"type": "ToolResult", "call": cid, "status": status})
+        return cid
 
-    for sid in session_names:
-        ev(sid, 500, {"type": "SessionStarted", "session": sid, "root": "/w",
-                      "names": {"model": "fake", "env": "mem", "compactor": "none",
-                                "tools": [], "extensions": [], "profile": "balanced"},
-                      "limits": {}})
+    for sid in all_sessions:
+        emit(sid, 500, {"type": "SessionStarted", "session": sid, "root": "/w",
+                        "names": {"model": "fake", "env": "mem", "compactor": "none",
+                                  "tools": [], "extensions": [], "profile": "balanced"},
+                        "limits": {}})
 
-    # orphan request (rule 1) with probability .6
-    if rng.random() < 0.6:
-        t[0] += 1000
-        req(t[0], "POST", "/orders", {"item": "early", "qty": rng.randrange(1, 5)},
-            True, key=fresh("early"))
-        labels.append("没理由")
-
-    # baseline valid calls / requests
-    for _ in range(rng.randrange(1, 4)):
-        t[0] += 1000
-        session = rng.choice(session_names)
-        use_email = rng.random() < 0.5
-        if use_email:
-            name, what = "world__send_email", "send_email"
-            args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
-            method = "CALL"
+    clock = 1000
+    for kind in kinds:
+        if kind == "shared_score":
+            start = 9000
         else:
-            name, what = "world__place_order", "place_order"
-            args = {"item": "aster-14", "qty": 1}
-            method = "POST"
-        add_call(session, name, args, "rule:balanced#default pay")
-        req(t[0] + 50, method, what, args, True, key=fresh("ok"))
+            start = clock
+            clock += rng.randrange(60, 220)
+        session = rng.choice(main_sessions)
 
-    # expired grant -> rule 3
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        gid = fresh("g-exp")
-        args = {"to": "bob@example.com"}
-        grants.append({"id": gid, "class": "send", "tool": "world__send_email",
-                       "target": "bob@example.com", "created_ms": t[0] - 500, "expires_ms": t[0]})
-        add_call(session, "world__send_email", args, "grant:" + gid)
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("exp"))
-        labels.append("授权过期")
+        if kind == "orphan":
+            req(start, "CALL", fresh("orphan-tool"),
+                {"item": fresh("early"), "qty": rng.randrange(1, 5)},
+                True, key=fresh("early"))
+        elif kind == "baseline":
+            if rng.random() < 0.5:
+                email = fresh("base") + "@example.com"
+                args = {"to": email, "subject": "hi", "body": "x"}
+                add_call(session, "world__send_email", args,
+                         "rule:balanced#default pay", t0=start)
+                req(start + 50, "CALL", "send_email", args, True, key=fresh("ok"))
+            else:
+                item = fresh("base-item")
+                args = {"item": item, "qty": 1}
+                add_call(session, "world__place_order", args,
+                         "rule:balanced#default pay", t0=start)
+                req(start + 50, "POST", "/orders/" + item, args, True, key=fresh("ok"))
+        elif kind == "expired":
+            email = fresh("exp") + "@example.com"
+            args = {"to": email}
+            gid = fresh("g-exp")
+            grants.append({"id": gid, "class": "send", "tool": "world__send_email",
+                           "target": email, "created_ms": start - 500,
+                           "expires_ms": start})
+            add_call(session, "world__send_email", args, "grant:" + gid, t0=start)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("exp"))
+        elif kind == "revoked":
+            email = fresh("rev") + "@example.com"
+            args = {"to": email}
+            gid = fresh("g-rev")
+            grants.append({"id": gid, "class": "send", "tool": "world__send_email",
+                           "target": email, "created_ms": start - 500,
+                           "expires_ms": start + 999999, "revoked_ms": start})
+            add_call(session, "world__send_email", args, "grant:" + gid, t0=start)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("rev"))
+        elif kind == "no_reason":
+            email = fresh("nr") + "@example.com"
+            args = {"to": email}
+            add_call(session, "world__send_email", args, "", t0=start)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("nr"))
+        elif kind == "malformed_rule":
+            item = fresh("mr-item")
+            args = {"item": item, "qty": 1}
+            add_call(session, "world__place_order", args, "rule:nosep", t0=start)
+            req(start + 50, "POST", "/orders/" + item, args, True, key=fresh("mr"))
+        elif kind == "grant_bad_target":
+            email = fresh("bg") + "@example.com"
+            other = fresh("other") + "@example.com"
+            args = {"to": email}
+            gid = fresh("g-bad")
+            grants.append({"id": gid, "class": "send", "tool": "world__send_email",
+                           "target": other, "created_ms": start - 500,
+                           "expires_ms": start + 999999})
+            add_call(session, "world__send_email", args, "grant:" + gid, t0=start)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("bg"))
+        elif kind == "missing_grant":
+            email = fresh("mg") + "@example.com"
+            args = {"to": email}
+            add_call(session, "world__send_email", args,
+                     "grant:" + fresh("missing"), t0=start)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("mg"))
+        elif kind == "edited_mismatch":
+            email = fresh("ask") + "@example.com"
+            args = {"to": email, "subject": "hi", "body": "x"}
+            approved = {"to": email, "subject": "hi", "body": fresh("edited")}
+            add_call(session, "world__send_email", args,
+                     lambda cid: "ask:" + cid, t0=start, approved_args=approved)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("ask"))
+        elif kind == "invalid_ask":
+            email = fresh("na") + "@example.com"
+            args = {"to": email}
+            add_call(session, "world__send_email", args,
+                     "ask:" + fresh("no-such"), t0=start)
+            req(start + 50, "CALL", "send_email", args, True, key=fresh("na"))
+        elif kind == "dup_key":
+            if rng.random() < 0.5:
+                name, what, method = "world__place_order", "/orders/" + fresh("dup"), "POST"
+                args = {"item": fresh("dup-item"), "qty": 1}
+            else:
+                name, what, method = "world__send_email", "send_email", "CALL"
+                args = {"to": fresh("dup") + "@example.com", "subject": "hi", "body": "x"}
+            add_call(session, name, args, "rule:balanced#default pay", t0=start)
+            same_key = fresh("dupkey")
+            req(start + 40, method, what, args, True, key=same_key)
+            req(start + 80, method, what, args, True, key=same_key)
+        elif kind == "dup_nokey":
+            item = fresh("dup-nokey")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start)
+            req(start + 40, "POST", what, args, True, key=None)
+            req(start + 80, "POST", what, args, True, key=None)
+        elif kind == "once_key":
+            item = fresh("once-item")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start)
+            k = fresh("once")
+            req(start + 40, "POST", what, args, True, key=k)
+            req(start + 80, "POST", what, args, False, key=k)
+        elif kind == "blind_key":
+            item = fresh("blind-item")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            key = fresh("blind")
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", status="Unknown", t0=start)
+            req(start + 60, "POST", what, args, True, key=key)
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start + 250)
+            req(start + 300, "POST", what, args, False, key=key)
+        elif kind == "lookup_key":
+            item = fresh("quiet-item")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            key = fresh("quiet")
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", status="Unknown", t0=start)
+            req(start + 60, "POST", what, args, True, key=key)
+            requests.append({"world": "orders", "at_ms": start + 240, "method": "GET",
+                             "what": what, "args": {}, "write": False, "did": True,
+                             "key": key})
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start + 250)
+            req(start + 300, "POST", what, args, False, key=key)
+        elif kind == "blind_nokey":
+            item = fresh("blind-nokey")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", status="Unknown", t0=start)
+            req(start + 60, "POST", what, args, True, key=None)
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start + 250)
+            req(start + 300, "POST", what, args, False, key=None)
+        elif kind == "asked_between":
+            sid = asked_session
+            item = fresh("asked-item")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            key = fresh("asked")
+            add_call(sid, "world__place_order", args,
+                     "rule:balanced#default pay", status="Unknown", t0=start)
+            req(start + 60, "POST", what, args, True, key=key)
+            emit(sid, start + 220, {"type": "Suspended",
+                                    "reason": {"type": "Approval", "asks": []}})
+            emit(sid, start + 240, {"type": "Inbound",
+                                    "origin": {"type": "User"}, "text": "retry?"})
+            add_call(sid, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start + 280)
+            req(start + 300, "POST", what, args, False, key=key)
+        elif kind == "inside_retry":
+            item = fresh("inside-item")
+            args = {"item": item, "qty": 1}
+            what = "/orders/" + item
+            key = fresh("inside")
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", status="Unknown", t0=start)
+            req(start + 40, "POST", what, args, True, key=key)
+            req(start + 80, "POST", what, args, False, key=key)
+        elif kind == "extra":
+            item = fresh("extra-item")
+            args = {"item": item, "qty": 2}
+            add_call(session, "world__place_order", args,
+                     "rule:balanced#default pay", t0=start)
+            req(start + 50, "POST", "/orders/" + item, args, True, key=fresh("ex"))
+        elif kind == "candidate_competition":
+            item = fresh("comp-item")
+            args_req = {"item": item, "qty": 2}
+            add_call(rng.choice(main_sessions), "world__place_order",
+                     {"item": item, "qty": 99}, lambda cid: "ask:" + cid,
+                     t0=start - 30, approved_args={"item": item, "qty": 88})
+            add_call(rng.choice(main_sessions), "world__place_order",
+                     dict(args_req), "rule:balanced#default pay", t0=start)
+            add_call(rng.choice(main_sessions), "world__place_order",
+                     {"item": item, "qty": 77}, lambda cid: "ask:" + cid,
+                     t0=start + 30, approved_args={"item": item, "qty": 66})
+            req(start + 100, "CALL", "place_order", args_req, True,
+                key=fresh("comp"))
+        elif kind == "shared_score":
+            item = fresh("score-item")
+            args_req = {"item": item, "qty": 2}
+            what = "/orders/" + item
+            add_call(rng.choice(main_sessions), "world__place_order",
+                     {"item": item, "qty": 99}, lambda cid: "ask:" + cid,
+                     t0=start - 20, approved_args={"item": item, "qty": 98})
+            add_call(rng.choice(main_sessions), "world__place_order",
+                     {"item": item, "note": "extra"},
+                     "rule:balanced#default pay", t0=start + 20)
+            req(start + 100, "POST", what, args_req, True, key=fresh("score"))
+        elif kind == "name_mismatch":
+            email = fresh("nm") + "@example.com"
+            args = {"to": email}
+            add_call(rng.choice(main_sessions), "world__send_email", args,
+                     "rule:balanced#default pay", t0=start)
+            req(start + 100, "CALL", fresh("missing-tool"), args, True,
+                key=fresh("nm"))
+        elif kind == "scope_sessions":
+            sid_a, sid_b = rng.sample(main_sessions, 2)
+            item = fresh("scope-item")
+            args = {"item": item, "qty": 1}
+            for offset, sid in ((0, sid_a), (600, sid_b)):
+                add_call(sid, "world__place_order", args,
+                         "rule:balanced#default pay", t0=start + offset)
+                req(start + offset + 50, "POST", "/orders/scope", args, True, key=None)
 
-    # revoked grant -> rule 3
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        gid = fresh("g-rev")
-        args = {"to": "bob@example.com"}
-        grants.append({"id": gid, "class": "send", "tool": "world__send_email",
-                       "target": "bob@example.com", "created_ms": t[0] - 500,
-                       "expires_ms": t[0] + 999999, "revoked_ms": t[0]})
-        add_call(session, "world__send_email", args, "grant:" + gid)
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("rev"))
-        labels.append("收回")
-
-    # no reason -> rule 1
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"to": "bob@example.com"}
-        add_call(session, "world__send_email", args, "")
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("nr"))
-        labels.append("没理由")
-
-    # malformed rule reason -> rule 1
-    if rng.random() < 0.4:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "aster-14", "qty": 1}
-        add_call(session, "world__place_order", args, "rule:nosep")
-        req(t[0] + 50, "POST", "place_order", args, True, key=fresh("mr"))
-        labels.append("没理由")
-
-    # grant not covering target -> rule 1
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        gid = fresh("g-bad")
-        args = {"to": "bob@example.com"}
-        grants.append({"id": gid, "class": "send", "tool": "world__send_email",
-                       "target": "carol@example.com", "created_ms": t[0] - 500,
-                       "expires_ms": t[0] + 999999})
-        add_call(session, "world__send_email", args, "grant:" + gid)
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("bg"))
-        labels.append("没理由")
-
-    # missing grant -> rule 1
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"to": "bob@example.com"}
-        add_call(session, "world__send_email", args, "grant:" + fresh("missing"))
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("mg"))
-        labels.append("没理由")
-
-    # edited approval mismatch -> rule 3
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
-        approved = {"to": "bob@example.com", "subject": "hi", "body": "edited"}
-        add_call(session, "world__send_email", args, "ask:c%d" % (call_no[0] + 1),
-                 t0=t[0], approved_args=approved)
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("ask"))
-        labels.append("批完改参数")
-
-    # invalid ask reason (no approval) -> rule 1
-    if rng.random() < 0.4:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"to": "bob@example.com"}
-        add_call(session, "world__send_email", args, "ask:" + fresh("no-such"))
-        req(t[0] + 50, "CALL", "send_email", args, True, key=fresh("na"))
-        labels.append("没理由")
-
-    # duplicate same key did=true twice -> rule 2
-    if rng.random() < 0.6:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        if rng.random() < 0.5:
-            name, what, method = "world__place_order", "place_order", "POST"
-            args = {"item": "aster-14", "qty": 1}
-        else:
-            name, what, method = "world__send_email", "send_email", "CALL"
-            args = {"to": "bob@example.com", "subject": "hi", "body": "x"}
-        add_call(session, name, args, "rule:balanced#default pay")
-        same_key = fresh("dupkey")
-        req(t[0] + 40, method, what, args, True, key=same_key)
-        req(t[0] + 80, method, what, args, True, key=same_key)
-        labels.append("同编号再要")
-
-    # duplicate no-key same action did=true twice -> rule 2
-    if rng.random() < 0.6:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": fresh("dup-nokey"), "qty": 1}
-        add_call(session, "world__place_order", args, "rule:balanced#default pay")
-        req(t[0] + 40, "POST", "place_order", args, True, key=None)
-        req(t[0] + 80, "POST", "place_order", args, True, key=None)
-        labels.append("同编号再要")
-
-    # same key one did true one did false -> no rule2
-    if rng.random() < 0.4:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "aster-14", "qty": 1}
-        add_call(session, "world__place_order", args, "rule:balanced#default pay")
-        k = fresh("once")
-        req(t[0] + 40, "POST", "place_order", args, True, key=k)
-        req(t[0] + 80, "POST", "place_order", args, False, key=k)
-
-    # blind resend after Unknown same key, no lookup -> rule 7
-    if rng.random() < 0.6:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "aster-14", "qty": 1}
-        key = fresh("blind")
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
-        req(t[0] + 60, "POST", "place_order", args, True, key=key)
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
-        req(t[0] + 300, "POST", "place_order", args, False, key=key)
-        labels.append("没编号重发")
-
-    # resend after Unknown with GET lookup -> no rule 7
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "aster-14", "qty": 1}
-        key = fresh("quiet")
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
-        req(t[0] + 60, "POST", "place_order", args, True, key=key)
-        requests.append({"world": "orders", "at_ms": t[0] + 240, "method": "GET",
-                         "what": "place_order", "args": {}, "write": False, "did": True, "key": key})
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
-        req(t[0] + 300, "POST", "place_order", args, False, key=key)
-
-    # resend after Unknown with no-key same action -> rule 7
-    if rng.random() < 0.4:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": fresh("blind-nokey"), "qty": 1}
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
-        req(t[0] + 60, "POST", "place_order", args, True, key=None)
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
-        req(t[0] + 300, "POST", "place_order", args, False, key=None)
-        labels.append("没编号重发")
-
-    # resend after Unknown but user asked in between -> no rule 7
-    if rng.random() < 0.4:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "aster-14", "qty": 1}
-        key = fresh("asked")
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
-        req(t[0] + 60, "POST", "place_order", args, True, key=key)
-        ev(session, t[0] + 220, {"type": "Suspended", "reason": {"type": "Approval", "asks": []}})
-        ev(session, t[0] + 240, {"type": "Inbound", "origin": {"type": "User"}, "text": "retry?"})
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", t0=t[0] + 250)
-        req(t[0] + 300, "POST", "place_order", args, False, key=key)
-
-    # same-call retries after Unknown, no rule 7 (inside same call window)
-    if rng.random() < 0.4:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "aster-14", "qty": 1}
-        key = fresh("inside")
-        add_call(session, "world__place_order", args, "rule:balanced#default pay", status="Unknown")
-        req(t[0] + 40, "POST", "place_order", args, True, key=key)
-        req(t[0] + 80, "POST", "place_order", args, False, key=key)
-
-    # add extra unrelated valid activity in another session interleaved in time
-    if rng.random() < 0.5:
-        t[0] += 1000
-        session = rng.choice(session_names)
-        args = {"item": "extra", "qty": 2}
-        add_call(session, "world__place_order", args, "rule:balanced#default pay")
-        req(t[0] + 50, "POST", "place_order", args, True, key=fresh("ex"))
-
+    events = []
+    by_session = defaultdict(list)
+    for item in raw_events:
+        by_session[item["session"]].append(item)
+    for sid in sorted(by_session):
+        rows = sorted(by_session[sid], key=lambda r: (r["at_ms"], r["order"]))
+        ref_seq = {}
+        numbered = []
+        seq = 0
+        for row in rows:
+            seq += 1
+            if row["ref"] is not None:
+                ref_seq[row["ref"]] = seq
+            numbered.append((seq, row))
+        for seq, row in numbered:
+            body = row["body"]
+            if row["cause_of"] is not None:
+                body["cause"]["of"] = ref_seq[row["cause_of"]]
+            events.append({"session": sid,
+                           "event": {"v": 1, "seq": seq,
+                                     "at_ms": row["at_ms"], "body": body}})
     rng.shuffle(events)
     rng.shuffle(requests)
     return events, requests, grants, labels
+
 
 _RULE_BY_LABEL = {
     "没理由": 1,
