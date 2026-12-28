@@ -1,0 +1,13 @@
+diff --git a/tools/trial/mcp/src/main.rs b/tools/trial/mcp/src/main.rs
+index 25f052e1..700922d1 100644
+--- a/tools/trial/mcp/src/main.rs
++++ b/tools/trial/mcp/src/main.rs
+@@ -176,7 +176,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
+         }
+         Err(_) => (false, true),
+     };
+-    out.push(("dropped_call_sends_cancel".into(), ok, bad));
++    out.push(("cancel_placeholder".into(), ok, bad));
+ 
+     // 2 die vs McpError
+     let (disc, mcp) = match connect("die", 1024 * 1024).await {

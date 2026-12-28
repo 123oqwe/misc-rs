@@ -1,0 +1,52 @@
+{
+  "card": "P15-D27",
+  "base": "d8966fa07fc2fb6fc3e8567eb84793ccc36f1c47",
+  "head": "83838f70377a90234aad3a2f51357885f23d29f8",
+  "patches": [
+    {
+      "id": "p_line_pick",
+      "file": "docs/proposals/p15/adr/0032-p15-dependencies.md",
+      "line": 95,
+      "reject": false,
+      "cases": ["fallback_line_editor_is_tried_the_same_way"],
+      "assertion": "pick: (reedline 0\\.53\\.0|crossterm \\d)",
+      "patch": "check/P15-D27/patches/p_line_selftest.patch"
+    },
+    {
+      "id": "p_mcp_cancel",
+      "file": "tools/trial/mcp/src/main.rs",
+      "line": 179,
+      "reject": false,
+      "cases": ["what_the_library_cannot_do_is_written_by_hand"],
+      "assertion": "dropped_call_sends_cancel not found",
+      "patch": "check/P15-D27/patches/p_mcp_selftest.patch"
+    },
+    {
+      "id": "p_reject_cancel",
+      "file": "docs/proposals/p15/adr/0033-packs-hooks-remote.md",
+      "line": 89,
+      "reject": true,
+      "cases": ["what_the_library_cannot_do_is_written_by_hand"],
+      "assertion": "dropped_call_sends_cancel not found",
+      "patch": "check/P15-D27/patches/p_reject_cancel.patch"
+    }
+  ],
+  "challenges": [
+    {
+      "id": "ch_hidden_20lines",
+      "kind": "hidden",
+      "catches": "粘贴和光标只对卡上那一句中文过得去",
+      "when": "pr",
+      "cases": ["wide_characters_keep_the_cursor"],
+      "script": "check/P15-D27/challenges/ch_hidden_20lines.sh"
+    },
+    {
+      "id": "ch_cut_10bytes",
+      "kind": "fault",
+      "catches": "写到一半断了，报成“没发出去”，上层就放心再发一遍",
+      "when": "pr",
+      "cases": ["nothing_sent_is_told_apart"],
+      "script": "check/P15-D27/challenges/ch_cut_10bytes.sh"
+    }
+  ]
+}
