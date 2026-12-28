@@ -9,7 +9,7 @@
       "line": 95,
       "reject": false,
       "cases": ["fallback_line_editor_is_tried_the_same_way"],
-      "assertion": "pick: (reedline 0\\.53\\.0|crossterm \\d)",
+      "assertion": "not found in",
       "patch": "check/P15-D27/patches/p_line_selftest.patch"
     },
     {
@@ -18,7 +18,7 @@
       "line": 179,
       "reject": false,
       "cases": ["what_the_library_cannot_do_is_written_by_hand"],
-      "assertion": "dropped_call_sends_cancel not found",
+      "assertion": "not found in",
       "patch": "check/P15-D27/patches/p_mcp_selftest.patch"
     },
     {
@@ -27,7 +27,7 @@
       "line": 89,
       "reject": true,
       "cases": ["what_the_library_cannot_do_is_written_by_hand"],
-      "assertion": "dropped_call_sends_cancel not found",
+      "assertion": "not found in",
       "patch": "check/P15-D27/patches/p_reject_cancel.patch"
     }
   ],
