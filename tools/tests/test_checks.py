@@ -2323,28 +2323,6 @@ class P15GuardChecks(unittest.TestCase):
             r = self.run_tool(tmp, "check_tdd.py", "P15-L90", env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-
-def real_cards():
-    cards = {}
-    for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
-        for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
-            if t.get("kind") == "fix":
-                continue
-            cards[t["id"]] = t
-    b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
-    if b0.is_file():
-        for t in json.loads(b0.read_text(encoding="utf-8"))["tasks"]:
-            if t.get("kind") == "fix":
-                continue
-            cards[t["id"]] = t
-    return cards
-
-
-def git_repo(root, *args):
-    r = subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True)
-    return r
-
-
     def test_python_submitted_test_cannot_be_faked(self):
         base = ("import unittest\n\n"
                 "class T(unittest.TestCase):\n"
@@ -2446,6 +2424,29 @@ def git_repo(root, *args):
             out = r.stdout + r.stderr
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("test_run.sh", out)
+
+
+
+def real_cards():
+    cards = {}
+    for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
+        for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+            if t.get("kind") == "fix":
+                continue
+            cards[t["id"]] = t
+    b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
+    if b0.is_file():
+        for t in json.loads(b0.read_text(encoding="utf-8"))["tasks"]:
+            if t.get("kind") == "fix":
+                continue
+            cards[t["id"]] = t
+    return cards
+
+
+def git_repo(root, *args):
+    r = subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True)
+    return r
+
 
 
 class X45ReviewFixChecks(unittest.TestCase):
