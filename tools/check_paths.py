@@ -489,84 +489,66 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
-        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
-        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
-        for start, line in enumerate(bl):
-            if not LET_LIT_RE.match(line):
-                continue
-            fn = next((name for a, b, name in ranges_old if a <= start < b), None)
-            if fn in allow_funcs:
-                continue
-            if fn is None:
-                if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
-                    issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
-                continue
-            old_segs = ob.get(fn, [])
-            old_lines = [l for _, lines, _ in old_segs for l in lines]
-            is_test = any(tested for _, _, tested in old_segs)
-            if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
-                    and not any("assert" in l for l in old_lines)):
-                continue
-            segs = nb.get(fn, [])
-            if not segs:
-                continue
-            oi = next((i for i, sq in enumerate(old_segs) if sq[0] <= start < sq[0] + len(sq[1])), None)
-            mod = mods_old[start] if start < len(mods_old) else ""
-            if oi is None:
-                new_lines = {_lit_key(l) for l in segs[0][1]}
-            else:
-                occ = sum(1 for sq in old_segs[:oi] if (mods_old[sq[0]] if sq[0] < len(mods_old) else "") == mod)
-                same = [sq for sq in segs if (mods_new[sq[0]] if sq[0] < len(mods_new) else "") == mod]
-                if occ < len(same):
-                    new_lines = {_lit_key(l) for l in same[occ][1]}
-                else:
-                    new_lines = {_lit_key(l) for sq in segs for l in sq[1]}
-            if _lit_key(line) not in new_lines:
-                issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
-        def _tb(blocks, mods):
-            out = {}; cnt = collections.Counter()
+        def _blocks(blocks, mods, old, eligible=False):
+            out = []; cnt = collections.Counter()
             for name, segs in blocks.items():
                 if name in allow_funcs:
                     continue
                 for st, lines, tested in segs:
                     mod = mods[st] if st < len(mods) else ""
                     idx = cnt[(mod, name)]; cnt[(mod, name)] += 1
-                    if tested:
-                        out[(mod, name, idx)] = (st, lines)
+                    vals = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
+                    if not vals:
+                        continue
+                    if old and eligible:
+                        if (not tested and not _value_return_type(lines)
+                                and not any("assert" in l for l in lines)):
+                            continue
+                    out.append(((mod, name, idx), vals, st))
             return out
-        old_tb, new_tb = _tb(ob, mods_old), _tb(nb, mods_new)
-        for key, (st, lines) in old_tb.items():
-            old_c = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
-            if key in new_tb:
-                new_lines = new_tb[key][1]
-            else:
-                new_lines = [l for (m2, n2, i2), (_, ls) in new_tb.items()
-                             if n2 == key[1] for l in ls]
-            new_c = collections.Counter(_lit_key(l) for l in new_lines
-                                        if LET_LIT_RE.match(l))
-            for k, cnt in old_c.items():
-                if new_c[k] < cnt and not any(x.startswith(f"line {st + 1}:") for x in issues):
-                    line = next(l for l in lines if LET_LIT_RE.match(l) and _lit_key(l) == k)
-                    issues.append(f"line {st + 1}: let literal changed or removed: {line.strip()}")
-        def _top_const(lines, mods, ranges):
-            out = collections.Counter()
+        def _consts(lines, mods, ranges, old):
+            out = []; cnt = collections.Counter()
             for i, l in enumerate(lines):
                 if not LET_LIT_RE.match(l) or not re.search(r"\b(?:const|static)\b", l):
                     continue
-                if any(a <= i < b for a, b, _ in ranges):
+                top = not any(a <= i < b for a, b, _ in ranges)
+                if old and not top:
                     continue
                 nm = re.search(r"\b(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)", l)
-                out[(mods[i] if i < len(mods) else "", nm.group(1) if nm else "", _lit_key(l))] += 1
-            return out
-        old_tc = _top_const(bl, mods_old, ranges_old)
-        new_tc = _top_const(al, mods_new, ranges_new)
-        all_new_lits = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
-        for (mod, nm, k), cnt in old_tc.items():
-            if new_tc[(mod, nm, k)] < cnt:
-                same_name = any(m2 == mod and n2 == nm for (m2, n2, _k2) in new_tc)
-                if not same_name and all_new_lits[k] >= cnt:
+                if not nm:
                     continue
-                issues.append(f"let literal changed or removed: {k}")
+                mod = mods[i] if i < len(mods) else ""
+                key = (mod, nm.group(1), cnt[(mod, nm.group(1))] if top else ("fn", i))
+                if top:
+                    cnt[(mod, nm.group(1))] += 1
+                out.append((key, collections.Counter({_lit_key(l): 1}), i))
+            return out
+        def _match(old_list, new_list):
+            used = set()
+            exact = {}
+            for j, (key, vals, st) in enumerate(new_list):
+                exact.setdefault(key, j)
+            for key, vals, st in old_list:
+                j = exact.get(key)
+                if j is not None and j not in used:
+                    used.add(j)
+                    nv = new_list[j][1]
+                    if not all(nv[k] >= c for k, c in vals.items()):
+                        miss = next(k for k, c in vals.items() if nv[k] < c)
+                        issues.append(f"line {st + 1}: let literal changed or removed: {miss}")
+                    continue
+                cand = None
+                for j, (k2, v2, st2) in enumerate(new_list):
+                    if j in used or k2[1] != key[1]:
+                        continue
+                    if all(v2[k] >= c for k, c in vals.items()):
+                        cand = j; break
+                if cand is not None:
+                    used.add(cand); continue
+                miss = next(iter(vals))
+                issues.append(f"line {st + 1}: let literal changed or removed: {miss}")
+        _match(_blocks(ob, mods_old, True, True), _blocks(nb, mods_new, False))
+        _match(_consts(bl, mods_old, ranges_old, True), _consts(al, mods_new, ranges_new, False))
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)

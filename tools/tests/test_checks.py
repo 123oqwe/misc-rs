@@ -5111,6 +5111,21 @@ class Debts2Checks(unittest.TestCase):
         self.assertEqual(self.g(old, old + "const X: u32 = 1;\n", path="crates/a/tests/x.rs"), [])
         self.assertEqual(self.g(old, old, path="crates/a/tests/x.rs"), [])
 
+    def test_constant_padding_bypass_is_caught(self):
+        old = 'mod a {\nconst W: i32 = 1;\n}\n'
+        new = 'mod a {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n'
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+
+    def test_constant_move_is_allowed(self):
+        old = 'const W: i32 = 1;\n'
+        new = 'mod c {\nconst W: i32 = 1;\n}\n'
+        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
+
+    def test_moved_test_changed_is_caught(self):
+        old = 'mod a {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n'
+        new = 'mod a {\n}\nmod c {\n#[test]\nfn t(){\n    let want = 2;\n}\n}\n'
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
+
     def test_disabled_new_python_test_file_is_caught(self):
         benign = "def test_x():\n    assert 1 == 1\n"
         self.assertEqual(self.g("", benign, pythonish=True, path="tools/tests/test_x.py"), [])
@@ -5131,6 +5146,7 @@ class Debts2Checks(unittest.TestCase):
         self.assertEqual(self.g("", "#![cfg(unix)]\n", path="crates/agent-runtime/src/os_test.rs"), [])
         self.assertEqual(self.g("", '#![cfg(not(target_env = "musl"))]\n', path="crates/agent-runtime/src/os_test.rs"), [])
         self.assertEqual(self.g("", '#![cfg(all(unix, target_os = "macos"))]\n', path="crates/agent-runtime/src/os_test.rs"), [])
+        self.assertTrue(self.g("", '#![cfg(unix)]\n#[cfg(windows)]\n#[test]\nfn t(){}\n', path="crates/agent-runtime/src/os_test.rs"))
 
     def test_raw_string_let_literal_frozen(self):
         old = 'const E1: &str = r#"{"a":1}"#;\n'
