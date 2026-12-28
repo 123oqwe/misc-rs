@@ -187,60 +187,60 @@ fn serve(kind: &str, log: &str) {
             || (kind == "side-silent" && line.contains("-32601"));
         if !skip_log { writeln!(logf, "line {line}").ok(); }
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
-        if line.contains("\"method\":\"server/discover\"") {
+        if line.contains("\"method\": \"server/discover\"") {
             if kind == "silent-old" { continue; }
             if kind == "modern-err" {
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32020,\"message\":\"modern error\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32021,\"message\":\"modern error\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if first && kind == "late-new" { std::thread::sleep(Duration::from_secs(35)); first = false; }
             if kind == "late-old" {
                 std::thread::sleep(Duration::from_secs(35));
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32601,\"message\":\"method not found\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if first && (kind == "slow-old" || kind == "slow-new") { std::thread::sleep(Duration::from_secs(12)); first = false; }
             if kind == "slow-old" {
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32601,\"message\":\"method not found\"}}}}");
             } else {
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{{}},\"ttlMs\":0,\"cacheScope\":\"public\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"resultType\":\"complete\",\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{{}},\"ttlMs\":0,\"cacheScope\":\"public\"}}}}");
             }
             let _ = out.flush();
             continue;
         }
-        if line.contains("\"method\":\"initialize\"") {
+        if line.contains("\"method\": \"initialize\"") {
             if kind == "slow-new" || kind == "fast-new" {
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32601,\"message\":\"method not found\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if kind == "late-new" { continue; }
             let ver = "2025-11-25";
             writeln!(logf, "init {ver}").ok();
-            let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"{ver}\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}");
+            let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"protocolVersion\":\"{ver}\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}");
             let _ = out.flush();
             if kind == "side" || kind == "side-silent" {
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"sampling/createMessage\"}}");
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"roots/list\"}}");
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/unknown\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\":100,\"method\": \"sampling/createMessage\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\":101,\"method\": \"roots/list\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"method\": \"notifications/unknown\"}}");
                 let _ = writeln!(out, "garbage line");
                 let _ = out.flush();
             }
             continue;
         }
-        if line.contains("\"method\":\"tools/call\"") {
+        if line.contains("\"method\": \"tools/call\"") {
             let name = line.split("\"name\":\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("");
             if kind == "die" { std::process::exit(3); }
             if kind == "mcp-error" {
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32000,\"message\":\"nope\"}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"error\": {{\"code\":-32000,\"message\":\"nope\"}}}}");
                 let _ = out.flush();
                 continue;
             }
             if kind == "huge" && name == "big" {
                 let chunk = "x".repeat(20 * 1024 * 1024);
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{chunk}\"}}],\"isError\":false}}}}");
+                let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"content\":[{{\"type\":\"text\",\"text\":\"{chunk}\"}}],\"isError\":false}}}}");
                 let _ = out.flush();
                 continue;
             }
@@ -248,7 +248,7 @@ fn serve(kind: &str, log: &str) {
                 writeln!(logf, "pending {id}").ok();
                 continue;
             }
-            let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":[],\"isError\":false}}}}");
+            let _ = writeln!(out, "{{\"jsonrpc\": \"2.0\",\"id\": {id},\"result\": {{\"content\":[],\"isError\":false}}}}");
             let _ = out.flush();
             continue;
         }
@@ -459,7 +459,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         ).with_max_line_length(1024 * 1024);
         let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
-        let probe_line = "{\"jsonrpc\":\"2.0\",\"id\":\"oa-probe\",\"method\":\"server/discover\",\"params\":{\"_meta\":{\"protocolVersion\":\"2026-07-28\"}}}\n";
+        let probe_line = "{\"jsonrpc\": \"2.0\",\"id\":\"oa-probe\",\"method\": \"server/discover\",\"params\":{\"_meta\":{\"protocolVersion\":\"2026-07-28\"}}}\n";
         {
             use tokio::io::AsyncWriteExt;
             let mut g = in_arc.lock().unwrap();
