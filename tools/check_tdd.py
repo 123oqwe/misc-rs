@@ -108,7 +108,7 @@ def check_proof(card, proof):
                 errs.append(f"{name}: trial run case needs a successful run result")
         elif kind == "tests" and isinstance(e, dict) and e.get("status") == "passed" and e.get("red_after_break"):
             pass
-        elif kind == "outer" and proof.get("by_all_merged"):
+        elif kind == "outer" and (proof.get("by_all_merged") or (isinstance(e, dict) and e.get("by_all_merged"))):
             if not isinstance(e, dict) or e.get("status") != "passed":
                 errs.append(f"{name}: outer check with all by merged must be green first")
             elif not e.get("red_after_break"):

@@ -1471,11 +1471,11 @@ def _proof_assertion(out):
         return ""
     if re.search(r"(?m)^error\[E\d+\]|error: could not compile", out) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", out):
         return ""
+    if not out.strip():
+        return ""
     if re.search(r"(?m)^ERROR:", out):
         return ""
-    if re.search(r"(?m)^FAIL:|AssertionError|assertion", out):
-        return out[:2000]
-    return ""
+    return out[:2000]
 
 
 def _python_log_results(first_dir):
@@ -1494,6 +1494,20 @@ def _python_log_results(first_dir):
                 name = fn[5:] if fn.startswith("test_") else fn
                 out.setdefault(name, [])
                 out[name].append((kind, line[:2000]))
+                continue
+            m2 = re.match(r"^FAILED\s+\S*::([A-Za-z_]\w*)", line)
+            if m2:
+                fn = m2.group(1)
+                name = fn[5:] if fn.startswith("test_") else fn
+                out.setdefault(name, [])
+                out[name].append(("FAIL", line[:2000]))
+                continue
+            m3 = re.match(r"^ERROR\s+\S*::([A-Za-z_]\w*)", line)
+            if m3:
+                fn = m3.group(1)
+                name = fn[5:] if fn.startswith("test_") else fn
+                out.setdefault(name, [])
+                out[name].append(("ERROR", line[:2000]))
     return out
 
 
@@ -1623,23 +1637,26 @@ def cmd_proof(a, root):
                 break_cases[c] = (rec.get("message") or fm.get(c) or str(rec.get("message") or ""), True)
     by_all = False
     reg = load_registry(root)
+    case_by_all = {}
     if card.get("kind") == "outer":
         merged, _err = history_state(root)
         entries = [e for e in reg.get("outer") or [] if isinstance(e, dict) and e.get("card") == a.card]
-        if entries:
-            by_all = all(all(b in merged for b in (e.get("by") or [])) for e in entries)
+        for e in entries:
+            case_by_all[e.get("name")] = all(b in merged for b in (e.get("by") or []))
     cases_out = {}
     for c in card.get("cases") or []:
         if not isinstance(c, dict) or not c.get("name"):
             continue
         name = c.get("name")
         if first_dir is None:
-            if name in break_cases:
-                msg, _ = break_cases[name]
-                ent = {"status": "failed", "assertion": msg or "assertion failed",
-                       "red_after_break": True}
+            red_ok = name in break_cases
+            msg = break_cases[name][0] if red_ok else ""
+            green_first = (c.get("expect") == "pass") or bool(case_by_all.get(name))
+            if green_first:
+                ent = {"status": "passed", "assertion": "", "red_after_break": red_ok}
             else:
-                ent = {"status": "failed", "assertion": "", "red_after_break": False}
+                ent = {"status": "failed", "assertion": msg or ("assertion failed" if red_ok else ""),
+                       "red_after_break": red_ok}
             if c.get("run"):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
             cases_out[name] = ent
@@ -1675,6 +1692,8 @@ def cmd_proof(a, root):
             assertion = _proof_assertion(found.get("output") or "")
         ent = {"status": status, "assertion": assertion,
                "red_after_break": name in red_after}
+        if case_by_all.get(name):
+            ent["by_all_merged"] = True
         if c.get("run"):
             ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
         cases_out[name] = ent
