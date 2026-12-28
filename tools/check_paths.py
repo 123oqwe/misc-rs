@@ -140,6 +140,27 @@ def _disabled_skip(s):
 def _exit_zero_disabled(lines, n, s):
     if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)(?=\s*(?:$|[;#|&]))", s):
         return False
+    triple_d, triple_s = chr(34) * 3, chr(39) * 3
+    in_triple = False
+    quote = None
+    for i in range(n):
+        l = lines[i]
+        j = 0
+        while j < len(l):
+            if in_triple:
+                k = l.find(quote, j)
+                if k < 0:
+                    break
+                in_triple = False; j = k + 3
+            else:
+                if l.startswith(triple_d, j) or l.startswith(triple_s, j):
+                    quote = l[j:j + 3]; in_triple = True; j += 3
+                elif l[j] == "#":
+                    break
+                else:
+                    j += 1
+    if in_triple:
+        return False
     cur = len(lines[n]) - len(lines[n].lstrip()) if n < len(lines) else 0
     for i in range(n - 1, -1, -1):
         l = lines[i]
@@ -530,19 +551,22 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         def _consts(lines, mods, ranges, old):
             out = []; cnt = collections.Counter()
             for i, l in enumerate(lines):
-                if not LET_LIT_RE.match(l) or not re.search(r"\b(?:const|static)\b", l):
+                if not re.search(r"\b(?:const|static)\b", l):
                     continue
                 top = not any(a <= i < b for a, b, _ in ranges)
-                if old and not top:
+                if old and (not top or not LET_LIT_RE.match(l)):
                     continue
                 nm = re.search(r"\b(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)", l)
                 if not nm:
+                    continue
+                vals = collections.Counter({_lit_key(l): 1}) if LET_LIT_RE.match(l) else collections.Counter()
+                if old and not vals:
                     continue
                 mod = mods[i] if i < len(mods) else ""
                 key = (mod, nm.group(1), cnt[(mod, nm.group(1))] if top else ("fn", i))
                 if top:
                     cnt[(mod, nm.group(1))] += 1
-                out.append((key, collections.Counter({_lit_key(l): 1}), i, False, [l]))
+                out.append((key, vals, i, False, [l]))
             return out
         def _match(old_list, new_list, is_const=False):
             used = set()
@@ -552,10 +576,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             unmatched = []
             for key, vals, st, missing_ok, lines in old_list:
                 j = exact.get(key)
-                if j is not None and j not in used and all(new_list[j][1][k] >= c for k, c in vals.items()):
-                    used.add(j)
-                else:
-                    unmatched.append((key, vals, st, missing_ok, lines))
+                if j is not None and j not in used:
+                    if all(new_list[j][1][k] >= c for k, c in vals.items()):
+                        used.add(j)
+                        continue
+                    if not is_const:
+                        miss_key = next((k for k, c in vals.items()
+                                         if new_list[j][1][k] < c), next(iter(vals)))
+                        miss_off = next((off for off, l in enumerate(lines) if _lit_key(l) == miss_key), 0)
+                        miss_line = lines[miss_off].strip() if miss_off < len(lines) else miss_key
+                        where = f"{key[0]}::{key[1]}" if key[0] else key[1]
+                        issues.append(f"line {st + miss_off + 1}: let literal changed or removed in {where}: {miss_line}")
+                        continue
+                unmatched.append((key, vals, st, missing_ok, lines))
             for key, vals, st, missing_ok, lines in unmatched:
                 same_name = [(j, n) for j, n in enumerate(new_list)
                              if j not in used and n[0][1] == key[1]]
@@ -583,6 +616,15 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 issues.append(f"line {st + miss_off + 1}: let literal changed or removed in {where}: {miss_line}")
         _match(_blocks(ob, mods_old, True, True), _blocks(nb, mods_new, False))
         _match(_consts(bl, mods_old, ranges_old, True), _consts(al, mods_new, ranges_new, False), True)
+        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
+        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
+        for start, line in enumerate(bl):
+            if not LET_LIT_RE.match(line):
+                continue
+            if any(a <= start < b for a, b, _ in ranges_old):
+                continue
+            if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
+                issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
