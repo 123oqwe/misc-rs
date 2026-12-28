@@ -1036,7 +1036,7 @@ RESULT_LABELS = {
 EXCLUDED_PREFIXES = ("docs/", "evals/evidence/", "tests/data/compat/")
 EXCLUDED_FILES = ("README.md", "README.txt", "README.rst")
 
-STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6, "A": 6, "B": 6}
+STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "5": 7, "B": 8}
 GATE_STAGE_BY_VERSION = {
     (0, 2): "1",
     (0, 3): "2B",
@@ -1896,10 +1896,7 @@ def _due_scenes(root, stage):
                 cards[str(card["id"])] = card
 
     def stage_rank(value):
-        text = str(value or "")
-        if text == "5":
-            return 6
-        return STAGE_RANK.get(text)
+        return STAGE_RANK.get(str(value or ""))
 
     result = {sysname: [] for sysname in ("linux", "macos", "windows")}
     for item in scenes:
@@ -2000,15 +1997,23 @@ def _meta_raw_text(stage_dir, meta, default_name):
 
 def _parse_test_log(text):
     status = {}
+    last_keys = []
     for line in text.splitlines():
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if re.match(r"^\s*skipped:\s*no\b", line):
+            for key in last_keys:
+                if status.get(key) != "fail":
+                    status[key] = "skipped"
+            continue
         m = re.match(r"^\s*(PASS|FAIL|LEAK|TIMEOUT|SKIP)\s+\[[^\]]*\]\s+(.+?)\s*$", line)
         if m:
             state = ("pass" if m.group(1) in ("PASS", "LEAK") else
                      ("skipped" if m.group(1) == "SKIP" else "fail"))
             rest = re.sub(r"\s+\([^)]*\)\s*$", "", m.group(2).strip())
-            name = rest.split()[-1]
+            tokens = rest.split()
+            name = tokens[-1] if tokens else rest
             keys = [name, name.rsplit("::", 1)[-1], name.rsplit("/", 1)[-1]]
+            last_keys = keys
             for key in keys:
                 if status.get(key) != "fail":
                     status[key] = state
@@ -2017,7 +2022,8 @@ def _parse_test_log(text):
         if m:
             state = {"ok": "pass", "FAILED": "fail", "ignored": "skipped"}[m.group(2)]
             name = m.group(1)
-            for key in (name, name.rsplit("::", 1)[-1]):
+            last_keys = [name, name.rsplit("::", 1)[-1]]
+            for key in last_keys:
                 status[key] = state
     return status
 
@@ -2048,10 +2054,7 @@ def _scene_due_cases(root, stage):
                 cards[str(card["id"])] = card
 
     def rank(value):
-        text = str(value or "")
-        if text == "5":
-            return 6
-        return STAGE_RANK.get(text)
+        return STAGE_RANK.get(str(value or ""))
 
     result = {"linux": [], "macos": [], "windows": []}
     excluded = {"linux": [], "macos": [], "windows": []}
@@ -2206,9 +2209,14 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                     if state is None:
                         state = statuses.get("test_" + fn)
                     if (sid, fn) in real_set and (state is None or state == "skipped"):
-                        state = "not_run"
-                        not_run_entries.append({"scene": sid, "case": fn, "status": "not_run",
-                                                "authorized": False, "disclosed": True})
+                        disclosed = _not_run_disclosure(root, {}, (sid, fn, f"{sid}/{fn}"))
+                        if disclosed:
+                            state = "not_run"
+                            not_run_entries.append({"scene": sid, "case": fn, "status": "not_run",
+                                                    "authorized": False, "disclosed": True})
+                        else:
+                            state = "missing"
+                            errors.append((1, f"{sid}: not disclosed in README (Not checked with real models)"))
                     if state is None:
                         state = "missing"
                     states.append(state)
@@ -2242,7 +2250,7 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 if k in seen:
                     continue
                 seen.add(k)
-            scene_pass = all(str(v) in ("pass", "skipped") for v in scenes.values()) if scenes else False
+            scene_pass = all(str(v) == "pass" for v in scenes.values()) if scenes else False
         exit_ok = meta.get("exit_code") == 0
         result = "pass" if exit_ok and scene_pass and scenes else "fail"
         msg = ""
@@ -2593,15 +2601,25 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             for line in lines:
                 parts = line.split()
                 label = parts[1] if len(parts) > 1 else "perf"
+                config = []
+                measured = []
                 for tok in parts[2:]:
                     if "=" not in tok:
                         continue
                     k, v = tok.split("=", 1)
+                    if (k == "ms" or k.endswith("_ms") or k.endswith("_s") or k.endswith("_mb")
+                            or k.startswith("us_per_") or k.startswith("copies_per_")
+                            or k.startswith("copy_bytes_per_")):
+                        measured.append((k, v))
+                    else:
+                        config.append(tok)
+                bracket = f"[{','.join(config)}]" if config else ""
+                for k, v in measured:
                     try:
                         val = float(v)
                     except ValueError:
                         continue
-                    key = f"{label}.{k}"
+                    key = f"{label}{bracket}.{k}"
                     metrics[key] = max(metrics[key], val) if key in metrics else val
             if not metrics:
                 perf_ok = False
@@ -2639,6 +2657,10 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 if isinstance(prev_sec, dict):
                     base = prev_sec.get("metrics") if isinstance(prev_sec.get("metrics"), dict) else prev_sec
                     pct = []
+                    for k in sorted(base):
+                        if isinstance(base.get(k), (int, float)) and k not in med:
+                            perf_ok = False
+                            perf_msg.append(f"missing metric from baseline: {k}")
                     for k, v in med.items():
                         if isinstance(base.get(k), (int, float)) and base.get(k) > 0:
                             pct.append((v - base.get(k)) / base.get(k) * 100.0)
@@ -4184,6 +4206,8 @@ def release_errors(root, tag, commit, repo=None):
     major, minor, patch = (int(x) for x in m.groups())
     version = f"{major}.{minor}.{patch}"
     stage = GATE_STAGE_BY_VERSION.get((major, minor))
+    if (major, minor) == (1, 0):
+        stage = "A" if "-" in tag else "B"
     if stage is None:
         if (major, minor) == (0, 1):
             return errors
