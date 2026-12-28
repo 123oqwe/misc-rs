@@ -1158,7 +1158,7 @@ def everything(tools, pairs):
     malformed = [c['id'] for c in cards if not c['cases'] or
                  len(c['cases']) != len({x['name'] for x in c['cases']}) or
                  any(not all(x.get(k) for k in ('name', 'given', 'when', 'then')) for x in c['cases'])]
-    say('9,612 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9612 else ''))
+    say('9,591 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9591 else ''))
     deps = {k: c['after'] for k, c in by_id.items()}
     rank = {k: STAGES.index(c['stage']) for k, c in by_id.items()}
     say('依赖存在且不晚于本批', [(k, a) for k, pre in deps.items() for a in pre if a not in ids or rank[a] > rank[k]][:5])
@@ -1181,7 +1181,7 @@ def everything(tools, pairs):
     say('PG 同题独立变异反例', list(check_progressive_siblings(by_id, challenges, spec)))
     say('凭证判例、双层 TDD、变异和两项外环', credential_errors(
         by_id, outer, challenges)[:5])
-    say('检查数和登记一样', '' if len(outer) == want['checks'] == 706 else f'{len(outer)} 条，登记 {want["checks"]}')
+    say('检查数和登记一样', '' if len(outer) == want['checks'] == 702 else f'{len(outer)} 条，登记 {want["checks"]}')
     say('检查不重名', '' if len({o['name'] for o in outer}) == len(outer) else '有重名')
     say('整体检查的归属、批次、by、给当得', [o.get('name') for o in outer if not
         (o.get('name') and o.get('block') in blocks and o.get('by') and

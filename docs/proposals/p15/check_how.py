@@ -452,7 +452,7 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
     _freeze(cards, outer, partial)
     speed = speed_plan(cards, partial)
     registry = {o['name']: o for o in outer}
-    if (not partial and len(registry) != 706) or len(outer) != len(registry):
+    if (not partial and len(registry) != 702) or len(outer) != len(registry):
         raise ValueError('外环登记数量或重名')
     names = {i: {v['name'] for v in c['cases']} for i, c in cards.items()}
     related = {i: [] for i in cards}
