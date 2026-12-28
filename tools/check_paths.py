@@ -255,10 +255,16 @@ def _explanation_mask(text):
         mark(op + 1, cl)
     return mask
 
+def _mask_type_array_lengths(line):
+    def repl(m):
+        typ = re.sub(r"(\[[^\]\n;]*;\s*)([0-9_]+)(\])",
+                     lambda mm: mm.group(1) + " " * len(mm.group(2)) + mm.group(3), m.group(2))
+        return m.group(1) + typ
+    return re.sub(r"(\b(?:let(?:\s+mut)?|const(?:\s+mut)?|static(?:\s+mut)?)\s+[A-Za-z_][A-Za-z0-9_]*\s*:)([^=\n]*)(?==)", repl, line)
+
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    text = re.sub(r"(\b(?:let|const|static)\b[^=\n]*?\[[^\]\n;]+;\s*)([0-9_]+)(\])",
-                  lambda m: m.group(1) + " " * len(m.group(2)) + m.group(3), text)
+    text = "\n".join(_mask_type_array_lengths(l) for l in text.splitlines())
     mask = _explanation_mask(text)
     return [m.group(0) for m in _LIT_RE.finditer(text) if not mask[m.start()]]
 
@@ -280,13 +286,21 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         return out
     old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
     def exempt_lines(lines_):
+        raw = "\n".join(lines_)
+        cleaned = _strip_comments(raw)
+        def blank(m):
+            t = m.group(0)
+            if _is_text_tok(t):
+                return re.sub(r"[^\n]", " ", t)
+            return t
+        cleaned = _LIT_RE.sub(blank, cleaned)
+        clines = cleaned.split("\n")
         out = []; skip = 0
-        for l in lines_:
+        for l, cl in zip(lines_, clines):
             if skip > 0:
-                skip += _clean(l).count("(") - _clean(l).count(")")
+                skip += cl.count("(") - cl.count(")")
                 if skip < 0: skip = 0
                 continue
-            cl = _clean(l)
             if "open::load" in cl or "open::session" in cl:
                 skip = max(0, cl.count("(") - cl.count(")"))
                 continue
@@ -656,7 +670,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             new_segs = knew.get((mod, fn), [])
             if not new_segs:
                 for (m2, n2), ss in knew.items():
-                    if n2 == fn:
+                    if n2 == fn and (m2, n2) not in kold:
                         new_segs = ss; break
             if not new_segs:
                 continue
@@ -664,7 +678,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             old_c = collections.Counter(_lit_key(l) for l in old_lines if LET_LIT_RE.match(l))
             new_c = collections.Counter(_lit_key(l) for l in new_lines if LET_LIT_RE.match(l))
             k = _lit_key(line)
-            if old_c[k] > new_c[k]:
+            if old_c[k] > new_c[k] and not any(x.startswith(f"line {start + 1}:") for x in issues):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)

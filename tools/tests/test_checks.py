@@ -2146,6 +2146,34 @@ class P15GuardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, out)
             self.assertIn("assertion changed or removed", out)
 
+    def test_gate_without_conclusion_is_rejected(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n", "docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "tools/gate.py", "new\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("门卡没有改 docs/gates/ 下的结论文件", r.stdout + r.stderr)
+
+    def test_gate_evidence_and_conclusion_only_passes(self):
+        card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "evals/evidence/x.json"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "docs/gates/1.md", "new\n")
+            write(tmp, "evals/evidence/x.json", "{}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_card_with_zero_changed_files_is_rejected(self):
+        card = self.card("P15-A02", edits=["crates/a/src/a.rs"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n"}, [card])
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("改了 0 个文件", r.stdout + r.stderr)
+
     def test_gate_docs_only_skips_first_commit(self):
         card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "tests/data/x.json"], tests=[])
         with tempfile.TemporaryDirectory() as tmp:
@@ -5027,6 +5055,16 @@ class LiteralFreezeChecks(unittest.TestCase):
         old = '#[test]\nfn run() { other("x").expect("load config"); }\n'
         new = '#[test]\nfn run() { other("x").expect("new message"); }\n'
         self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
+
+    def test_array_type_length_may_change(self):
+        old = '#[test]\nfn t() { let x: [u8; 4] = [0; 4]; }\n'
+        new = '#[test]\nfn t() { let x: [u8; 5] = [0; 4]; }\n'
+        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
+
+    def test_array_value_length_is_frozen(self):
+        old = "#[test]\nfn t() { let v = vec![b'a'; 16_777_217]; }\n"
+        new = "#[test]\nfn t() { let v = vec![b'a'; 1]; }\n"
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
 
     def test_named_helper_assert_line_frozen(self):
         old = 'fn check(x: i32) {\n    assert_eq!(x, 1);\n}\n'
