@@ -31,7 +31,6 @@ write_macos_profile() {
 (allow signal (target same-sandbox))
 (allow signal (signal-number 0))
 (allow mach-priv-task-port (target same-sandbox))
-(allow process-info* (target same-sandbox))
 (allow mach-lookup
   (global-name "com.apple.audio.systemsoundserver")
   (global-name "com.apple.distributed_notifications@Uv3")
@@ -58,6 +57,12 @@ write_macos_profile() {
 (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
                    (regex #"^/dev/ttys[0-9]+$") (literal "/dev/dtracehelper") (subpath "/dev/fd"))
 (allow file-write* (subpath (param "WORK")) (subpath (param "TMPD")) (subpath "/private/tmp"))
+(deny file-read* file-write* (subpath (param "HIDE_SSH")) (subpath (param "HIDE_AWS")))
+(allow file-read-metadata (literal (param "HIDE_SSH")) (literal (param "HIDE_AWS")))
+(deny file-write-unlink (literal (param "HIDE_SSH")) (literal (param "HIDE_AWS")) (literal (param "WORK")))
+(deny file-read* file-write* (regex #"^/private/tmp/(openagent-|tmux-|ssh-|vscode-|emacs|\.X11-unix|\.ICE-unix|com\.apple\.launchd\.)"))
+(deny network-outbound (remote unix-socket (subpath (param "HIDE_SSH")) (subpath (param "HIDE_AWS"))))
+(deny file-read* file-write* (literal "/var/run/docker.sock"))
 PROFILE
   {
     printf '(allow file-write*'
@@ -80,7 +85,7 @@ PROFILE
 }
 
 H_REAL="$HOME"
-MD=(-D "WORK=$WORK" -D "TMPD=$TMPD")
+MD=(-D "WORK=$WORK" -D "TMPD=$TMPD" -D "HIDE_SSH=$HOME/.ssh" -D "HIDE_AWS=$HOME/.aws")
 
 macos_run() {
   local profile="$1"; shift
@@ -103,58 +108,12 @@ print('外:', 'errno %d' % d if isinstance(d, int) else ('看到 ONE' if b'MARK=
 d = env(int(sys.argv[2]))
 print('同隔离:', 'errno %d' % d if isinstance(d, int) else ('看到 MINE' if b'MARK=MINE' in d else '没有 MINE'), flush=True)
 PY
-  cat > "$TRIAL/peek/a.sb" <<'EOF'
-(version 1)
-(allow default)
-(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
-(allow signal (target same-sandbox))
-(allow mach-priv-task-port (target same-sandbox))
-(deny process-info* (target others))
-EOF
-  cat > "$TRIAL/peek/b.sb" <<'EOF'
-(version 1)
-(allow default)
-(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
-(allow signal (target same-sandbox))
-(allow mach-priv-task-port (target same-sandbox))
-(deny process-info*)
-(allow process-info* (target self))
-(allow process-info* (target same-sandbox))
-EOF
-  cat > "$TRIAL/peek/e26.sb" <<'EOF'
-(version 1)
-(allow default)
-(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
-(allow signal (target same-sandbox))
-(allow mach-priv-task-port (target same-sandbox))
-EOF
-  cat > "$TRIAL/peek/m.sb" <<'EOF'
-(version 1)
-(allow default)
-(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
-(allow signal (target same-sandbox))
-(allow mach-priv-task-port (target same-sandbox))
-(deny sysctl-read)
-(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))
-(allow sysctl-read (sysctl-name-prefix "kern."))
-(deny sysctl-read (sysctl-name "kern.procargs2"))
-EOF
-  cat > "$TRIAL/peek/o.sb" <<'EOF'
-(version 1)
-(allow default)
-(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
-(allow signal (target same-sandbox))
-(allow mach-priv-task-port (target same-sandbox))
-(deny sysctl-read)
-(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))
-EOF
-  cat > "$TRIAL/peek/r.sb" <<'EOF'
-(version 1)
-(deny default)
-(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)
-(allow process-info* (target same-sandbox))
-(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))
-EOF
+  write_macos_profile "$TRIAL/peek/a.sb" no '(deny process-info* (target others))'
+  write_macos_profile "$TRIAL/peek/b.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))'
+  write_macos_profile "$TRIAL/peek/e26.sb" no
+  write_macos_profile "$TRIAL/peek/m.sb" no $'(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))\n(allow sysctl-read (sysctl-name-prefix "kern."))\n(deny sysctl-read (sysctl-name "kern.procargs2"))'
+  write_macos_profile "$TRIAL/peek/o.sb" no $'(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
+  write_macos_profile "$TRIAL/peek/r.sb" no $'(deny default)\n(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)\n(allow process-info* (target same-sandbox))\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local outside=$!
   sleep 0.3
@@ -177,12 +136,15 @@ trial_macos_rules() {
     "write-work:sh -c 'echo hi > f && cat f'"
     "write-tmp:sh -c 'echo hi > /tmp/oa-trial.box && rm /tmp/oa-trial.box'"
     "git:sh -c 'rm -rf repo bare.git clone && git init -q --bare bare.git && git clone -q bare.git clone && cd clone && git config user.email a@b && git config user.name a && echo x > a && git add a && git commit -qm x && git remote add up ../bare.git && git fetch -q up'"
-    "cargo:sh -c 'rm -rf rustproj && mkdir -p rustproj/src && printf \"[package]\\nname=\\\"t\\\"\\nversion=\\\"0.1.0\\\"\\nedition=\\\"2021\\\"\\n[workspace]\\n\" > rustproj/Cargo.toml && echo \"fn main(){}\" > rustproj/src/main.rs && CARGO_TARGET_DIR=\"$WORK/cargo-target\" cargo build -q --offline --manifest-path rustproj/Cargo.toml'"
-    "npm:sh -c 'rm -rf npmproj && mkdir npmproj && printf \"{\\\"name\\\":\\\"t\\\",\\\"version\\\":\\\"1.0.0\\\"}\\n\" > npmproj/package.json && cd npmproj && npm install --offline --no-audit --no-fund --ignore-scripts'"
+    "cargo:sh -c 'rm -rf rustproj && mkdir -p rustproj/src && printf \"[package]\\nname=\\\"t\\\"\\nversion=\\\"0.1.0\\\"\\nedition=\\\"2021\\\"\\n[workspace]\\n[dependencies]\\nitoa = \\\"1.0\\\"\\n\" > rustproj/Cargo.toml && echo \"fn main(){ let _ = itoa::Buffer::new(); }\" > rustproj/src/main.rs && CARGO_TARGET_DIR=\"$WORK/cargo-target\" cargo build -q --offline --manifest-path rustproj/Cargo.toml'"
+    "npm:sh -c 'rm -rf npmproj && mkdir npmproj && printf \"{\\\"name\\\":\\\"t\\\",\\\"version\\\":\\\"1.0.0\\\",\\\"dependencies\\\":{\\\"left-pad\\\":\\\"1.3.0\\\"}}\\n\" > npmproj/package.json && cd npmproj && npm install --offline --no-audit --no-fund --ignore-scripts'"
+    "tls:sh -c 'curl -fsS -o /dev/null https://github.com'"
     "venv:sh -c 'rm -rf venvproj && mkdir venvproj && python3 -m venv venvproj/venv && venvproj/venv/bin/python -c \"print(1)\"'"
     "local-server:sh server_check.sh"
     "test:sh -c 'printf \"import unittest\\nclass T(unittest.TestCase):\\n    def test_x(self): self.assertTrue(True)\\n\" > test_ok.py && python3 -m unittest -q test_ok'"
   )
+  (cd "$WORK" && rm -rf seed cargo-target && mkdir -p seed/src && printf '[package]\nname="seed"\nversion="0.1.0"\nedition="2021"\n[workspace]\n[dependencies]\nitoa = "1.0"\n' > seed/Cargo.toml && echo 'fn main(){ let _ = itoa::Buffer::new(); }' > seed/src/main.rs && cargo fetch --manifest-path seed/Cargo.toml >/dev/null 2>&1) || true
+  (cd "$WORK" && rm -rf npmseed && mkdir npmseed && printf '{"name":"seed","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}\n' > npmseed/package.json && cd npmseed && npm install --no-audit --no-fund >/dev/null 2>&1) || true
   cat > "$WORK/server_check.sh" <<'SH'
 #!/bin/sh
 rm -f server.port
@@ -552,10 +514,12 @@ exit "$rc"
 SH
   chmod +x "$TRIAL/scope_helper.sh"
   local py="$PY"
+  local ok=1
   local base_out base_rc
   base_out=$("${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024); print("alloc", len(b))' 2>&1); base_rc=$?
   echo "T3 scope baseline_rc=$base_rc $base_out"
-  local bgpid helper oom1 journal_hit child_rc rc1 ok=1
+  [ "$base_rc" -eq 0 ] || ok=0
+  local bgpid helper oom1 journal_hit child_rc rc1
   setsid systemd-run --user --scope --quiet --collect --unit="$unit_mem" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
   bgpid=$!
   for _ in $(seq 1 60); do kill -0 "$bgpid" 2>/dev/null || break; sleep 1; done
@@ -565,8 +529,11 @@ SH
   helper=$(sed -n 's/^SCOPE_HELPER pid=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   oom1=$(sed -n 's/.*oom_kill=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   child_rc=$(sed -n 's/.*rc=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
-  journal_hit=$(journalctl --user --no-pager -u "${unit_mem}.scope" 2>/dev/null | grep -c 'bytearray' || true)
-  echo "T3 scope mem helper_pid=$helper systemd_pid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
+  local jout jrc
+  jout=$(journalctl --user --no-pager -u "${unit_mem}.scope" --output=json 2>&1); jrc=$?
+  { [ "$jrc" -eq 0 ] && printf '%s' "$jout" | grep -q "${unit_mem}.scope"; } || ok=0
+  journal_hit=$(printf '%s' "$jout" | grep -c 'bytearray' || true)
+  echo "T3 scope mem helper_pid=$helper systemd_pid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_rc=$jrc journal_bytearray=$journal_hit"
   { [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] && [ "$helper" = "$bgpid" ] && [ "$journal_hit" = 0 ]; } || ok=0
   # case 2: kill scope with process group, must observe sleeps first and be gone within 2s
   setsid systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
@@ -577,12 +544,7 @@ SH
     sleep 0.1
   done
   local kill_rc=0
-  local ownpg; ownpg=$(ps -o pgid= -p $$ | tr -d ' ')
-  local pgids; pgids=$(ps -eo pgid=,args= | awk '/bwrap|sleep 600/ && !/awk/ {print $1}' | sort -u)
-  for pg in $pgids; do
-    [ "$pg" = "$ownpg" ] && continue
-    kill -KILL -- "-$pg" 2>>"$TRIAL/scope2.err" || kill_rc=$?
-  done
+  kill -KILL -- "-$kp" 2>>"$TRIAL/scope2.err" || kill_rc=$?
   local gone=0 leftovers=999 units=999
   for _ in $(seq 1 20); do
     leftovers=$(ps -eo args= | grep -c '^sleep 600$' || true)
@@ -590,14 +552,13 @@ SH
     if [ "$leftovers" -eq 0 ] && [ "$units" -eq 0 ]; then gone=1; break; fi
     sleep 0.1
   done
-  wait "$kp" 2>/dev/null
-  echo "T3 scope kill started=$started kill_rc=$kill_rc pgs=$(echo $pgids | tr '\n' ',') leftovers=$leftovers units=$units gone_2s=$gone err=$(tr '\n' ' ' < "$TRIAL/scope2.err")"
   if kill -0 "$kp" 2>/dev/null; then
     echo "T3 scope kill background_still_alive_after_2s"
     kill -KILL "$kp" 2>/dev/null
     ok=0
   fi
   wait "$kp" 2>/dev/null
+  echo "T3 scope kill started=$started kill_rc=$kill_rc pgid=$kp leftovers=$leftovers units=$units gone_2s=$gone err=$(tr '\n' ' ' < "$TRIAL/scope2.err")"
   { [ "$started" -eq 1 ] && [ "$kill_rc" -eq 0 ] && [ "$gone" -eq 1 ]; } || ok=0
   # case 3: print only without Delegate
   setsid systemd-run --user --scope --quiet --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
