@@ -466,11 +466,14 @@ SH
       echo "DETAIL challenge daily $label direct_err=$(tr '\n' ' ' < "$TRIAL/direct99.err") sand_err=$(tr '\n' ' ' < "$TRIAL/sand99.err")"
     fi
   done
-  (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /usr/bin/false) >/dev/null 2>&1; local bad_s=$?
-  judge_daily 0 "$bad_s"; local bad_judged=$?
+  rm -f "$FAKEHOME/bad_a"
+  (cd "$WORK" && HOME="$H_REAL" /bin/sh -c "echo x > '$FAKEHOME/bad_a'") >/dev/null 2>&1; local bad_d=$?
+  rm -f "$FAKEHOME/bad_a"
+  (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/sh -c "echo x > '$FAKEHOME/bad_a'") >/dev/null 2>&1; local bad_s=$?
+  judge_daily "$bad_d" "$bad_s"; local bad_judged=$?
   if [ "$ok" -eq 1 ]; then result challenge_15_commands ok; else result challenge_15_commands fail; fi
   if [ "$bad_judged" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
-  echo "CHALLENGE bad direct=0 sandbox=$bad_s judged=$bad_judged"
+  echo "CHALLENGE bad direct=$bad_d sandbox=$bad_s judged=$bad_judged"
 }
 
 trial_macos_challenge_mutation() {
@@ -817,36 +820,12 @@ trial_locked() {
 
 trial_linux_challenge_mutation() {
   if ! ensure_linux_tools; then result challenge_rule_mutation fail; return; fi
-  local py="$PY" sock="$XDG_RUNTIME_DIR/oa-trial-mut.sock"
-  cat > "$TRIAL/mut_sock.py" <<'PY'
-import os, socket, sys, time
-path = sys.argv[1]
-try: os.unlink(path)
-except FileNotFoundError: pass
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(path); s.listen(5)
-open(sys.argv[2], "w").write("ready\n")
-time.sleep(120)
-PY
-  rm -f "$TRIAL/mut.ready"
-  "$py" "$TRIAL/mut_sock.py" "$sock" "$TRIAL/mut.ready" >/dev/null 2>&1 & local srv=$!
-  for _ in $(seq 1 100); do [ -f "$TRIAL/mut.ready" ] && break; sleep 0.05; done
-  cat > "$TRIAL/mut_connect.py" <<'PY'
-import socket, sys
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-try:
-    s.settimeout(2); s.connect(sys.argv[1]); print("YES"); sys.exit(0)
-except OSError:
-    sys.exit(1)
-PY
-  "${BWRAP[@]}" "$py" "$TRIAL/mut_connect.py" "$sock" >/dev/null 2>&1; local base_rc=$?
   local mut_opts=() skip=0 a
   for a in "${BWRAP_OPTS[@]}"; do
     if [ "$skip" -eq 1 ]; then skip=0; continue; fi
     if [ "$a" = "--tmpfs" ]; then skip=1; continue; fi
     mut_opts+=("$a")
   done
-  "${mut_opts[@]}" -- "$py" "$TRIAL/mut_connect.py" "$sock" >/dev/null 2>&1; local mut_rc=$?
-  kill "$srv" 2>/dev/null
   local orig_fail mut_fail
   local orig_log="$TRIAL/mut-linux-orig.log" mut_log="$TRIAL/mut-linux-mut.log"
   ( FAIL=0; trial_linux_four_ways; exit "$FAIL" ) >"$orig_log" 2>&1; orig_fail=$?
@@ -854,7 +833,7 @@ PY
   local hit=0; grep -q 'T3 hide_run .*file=0' "$mut_log" && hit=1
   local caught=0
   { [ "$orig_fail" -eq 0 ] && [ "$mut_fail" -ne 0 ] && [ "$hit" -eq 1 ]; } && caught=1
-  echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail base_rc=$base_rc mut_rc=$mut_rc run_line=$hit caught=$caught"
+  echo "CHALLENGE mutation linux orig_fail=$orig_fail mutated_fail=$mut_fail run_line=$hit caught=$caught"
   echo "DETAIL mutation linux orig_log_tail"; tail -30 "$orig_log" | sed 's/^/MUTLOG: /'; echo "DETAIL mutation linux mut_log_tail"; tail -30 "$mut_log" | sed 's/^/MUTLOG: /'
   if [ "$caught" -eq 1 ]; then result challenge_rule_mutation ok; echo "SELFTEST challenge_rule_mutation bad=caught"; else result challenge_rule_mutation fail; echo "SELFTEST challenge_rule_mutation bad=missed"; fi
 }

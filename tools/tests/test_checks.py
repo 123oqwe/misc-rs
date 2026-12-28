@@ -1341,8 +1341,13 @@ class P15D27TrialChecks(unittest.TestCase):
         if failed:
             r = failed[0]
             toml = toml if "[dependencies]" in toml else toml + "\n[dependencies]\n"
-            if "crossterm" not in toml or "reedline" in toml.split("[dependencies]", 1)[1]:
+            deps = toml.split("[dependencies]", 1)[1]
+            if "crossterm" not in toml:
                 errors.append("must replace reedline with crossterm")
+            if re.search(r"(?m)^\s*reedline\s*=", deps) and not re.search(r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true", deps):
+                errors.append("reedline must be optional = true")
+            if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps):
+                errors.append("crossterm must not be optional")
             if "name = \"crossterm\"" not in lock:
                 errors.append("lock must contain crossterm")
             if not re.search(r"pick: crossterm \d", adr):
@@ -1381,6 +1386,15 @@ class P15D27TrialChecks(unittest.TestCase):
         self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', 'name = "crossterm"',
                                                    "pick: crossterm 0.29; reedline windows-2025 thirty_pasted_lines_are_one_message", bad))
         self.assertTrue(self._line_pick_errors('reedline = "0.53.0"', 'name = "reedline"', good, bad))
+
+    def test_real_line_dependency_matches_pick(self):
+        toml = self._text("tools/trial/line/Cargo.toml")
+        lock = self._text("tools/trial/line/Cargo.lock")
+        adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
+        bad = [{"system": "windows-2025", "ok": False, "case": "thirty_pasted_lines_are_one_message", "version": "reedline"}]
+        self.assertEqual([], self._line_pick_errors(toml, lock, adr, bad))
+        self.assertTrue(self._line_pick_errors(toml.replace("optional = true", "optional = false"), lock, adr, bad))
+        self.assertTrue(self._line_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr, bad))
 
     def test_trial_programs_really_run_the_library(self):
         for rel, crates in (("line", ("portable_pty", "reedline::|crossterm::")), ("mcp", ("rmcp::",))):

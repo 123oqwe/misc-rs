@@ -11,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
 static LAST_CONT: AtomicI32 = AtomicI32::new(-99);
+static LAST_CELL: AtomicBool = AtomicBool::new(false);
 
 #[cfg(feature = "try-reedline")]
 fn try_reedline_probe() {
@@ -52,42 +53,74 @@ fn tmp(name: &str) -> std::path::PathBuf {
 }
 
 #[derive(Default)]
-struct KeyFilter { pressed: HashSet<char> }
+#[derive(Clone)]
+struct Held { c: char, t: Instant, typed: bool }
+#[derive(Default)]
+struct KeyFilter { held: Vec<Held> }
 impl KeyFilter {
-    fn press(&mut self, c: char) -> Option<char> {
-        if (c as u32) <= 0xFFFF { self.pressed.insert(c); }
-        Some(c)
+    fn press(&mut self, c: char, now: Instant, ctrl: bool) -> Option<char> {
+        if (c as u32) <= 0xFFFF {
+            if let Some(h) = self.held.iter_mut().find(|h| h.c == c) { h.t = now; }
+            else { self.held.push(Held { c, t: now, typed: !ctrl }); }
+        }
+        if ctrl { None } else { Some(c) }
     }
-    fn release(&mut self, c: char) -> Option<char> {
+    fn release(&mut self, c: char, now: Instant, bad: bool) -> Option<char> {
         if (c as u32) > 0xFFFF { return None; }
-        if let Some(hit) = self.pressed.iter().copied().find(|p| *p == c || p.eq_ignore_ascii_case(&c)) {
-            self.pressed.remove(&hit); return None;
+        let pos = self.held.iter().position(|h| h.c == c)
+            .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())));
+        if let Some(i) = pos { self.held.remove(i); return None; }
+        if !bad {
+            let mut best: Option<(usize, Instant)> = None;
+            for (i, h) in self.held.iter().enumerate() {
+                if h.typed && now.duration_since(h.t) < Duration::from_secs(1) {
+                    if best.map(|(_, t)| h.t < t).unwrap_or(true) { best = Some((i, h.t)); }
+                }
+            }
+            if let Some((i, _)) = best { self.held.remove(i); return None; }
         }
         Some(c)
     }
 }
-fn bad_filter_release(_f: &mut KeyFilter, c: char) -> Option<char> { Some(c) }
-fn filter_run(seq: &[(u8, char)], bad: bool) -> String {
-    let mut f = KeyFilter::default();
-    let mut out = String::new();
-    for (k, c) in seq {
-        let r = if *k == 1 {
-            if bad { bad_filter_release(&mut f, *c) } else { f.release(*c) }
-        } else { f.press(*c) };
-        if let Some(ch) = r { out.push(ch); }
-    }
-    out
-}
 fn key_filter_checks() -> (bool, bool) {
-    let c1 = [(0u8, 'A'), (1, 'a')];
-    let c2 = [(0u8, 'a'), (0, 'a'), (0, 'a'), (1, 'a')];
-    let c3 = [(0u8, 'a'), (1, 'a'), (0, 'b'), (1, 'b')];
-    let c4 = [(0u8, 'e'), (1, 'e'), (1, '\u{301}'), (0, '👩'), (1, '\u{200d}'), (0, '💻')];
-    let c5 = [(0u8, 'a'), (1, 'é')];
-    let ok = filter_run(&c1, false) == "A" && filter_run(&c2, false) == "aaa"
-        && filter_run(&c3, false) == "ab" && filter_run(&c4, false) == "e\u{301}👩\u{200d}💻"
-        && filter_run(&c5, false) == "aé";
-    let bad_caught = filter_run(&c1, true) != "A";
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    fn ev(t: u64, kind: KeyEventKind, c: char, ctrl: bool) -> (u64, Event) {
+        let m = if ctrl { KeyModifiers::CONTROL } else { KeyModifiers::empty() };
+        (t, Event::Key(KeyEvent::new_with_kind(KeyCode::Char(c), m, kind)))
+    }
+    use KeyEventKind::*;
+    let cases: Vec<(&str, Vec<(u64, Event)>, String)> = vec![
+        ("按一下", vec![ev(0, Press, 'a', false), ev(80, Release, 'a', false)], "a".into()),
+        ("两个键叠着", vec![ev(0, Press, 'a', false), ev(60, Press, 'b', false), ev(90, Release, 'a', false), ev(140, Release, 'b', false)], "ab".into()),
+        ("三个键叠着", vec![ev(0, Press, 't', false), ev(50, Press, 'h', false), ev(90, Press, 'e', false), ev(100, Release, 't', false), ev(120, Release, 'h', false), ev(150, Release, 'e', false)], "the".into()),
+        ("先松上档键：!", vec![ev(0, Press, '!', false), ev(90, Release, '1', false)], "!".into()),
+        ("先松上档键：?", vec![ev(0, Press, '?', false), ev(90, Release, '/', false)], "?".into()),
+        ("A 松成 a", vec![ev(0, Press, 'A', false), ev(90, Release, 'a', false)], "A".into()),
+        ("按住连发", vec![ev(0, Press, 'a', false), ev(500, Press, 'a', false), ev(530, Press, 'a', false), ev(560, Release, 'a', false)], "aaa".into()),
+        ("按住 a 再按上档键连发 A，然后粘 é", vec![ev(0, Press, 'a', false), ev(500, Press, 'A', false), ev(530, Release, 'A', false), ev(1600, Release, 'é', false)], "aAé".into()),
+        ("切窗口丢了松开，过 2 秒粘 é", vec![ev(0, Press, 'a', false), ev(2000, Release, 'é', false)], "aé".into()),
+        ("粘贴 aéb", vec![ev(0, Press, 'a', false), ev(0, Release, 'a', false), ev(1, Release, 'é', false), ev(1, Press, 'b', false), ev(1, Release, 'b', false)], "aéb".into()),
+        ("粘贴 e + 重音 + 合成表情", vec![ev(0, Press, 'e', false), ev(0, Release, 'e', false), ev(0, Release, '\u{301}', false), ev(1, Press, '👩', false), ev(1, Release, '👩', false), ev(1, Release, '\u{200d}', false), ev(1, Press, '💻', false), ev(1, Release, '💻', false)], "e\u{301}👩\u{200d}💻".into()),
+        ("按 Ctrl+V 以后立刻粘 é", vec![ev(0, Press, 'v', true), ev(5, Release, 'é', false), ev(90, Release, 'v', false)], "é".into()),
+        ("粘 éé", vec![ev(0, Release, 'é', false), ev(1, Release, 'é', false)], "éé".into()),
+    ];
+    let run = |events: &[(u64, Event)], bad: bool| -> String {
+        let base = Instant::now();
+        let mut keys = Keys::new(true, false);
+        keys.bad_release = bad;
+        let mut out = String::new();
+        for (t, e) in events {
+            match keys.on(e.clone(), base + Duration::from_millis(*t), false) {
+                Act::Insert(c) => out.push(c),
+                Act::Tab => out.push('\t'),
+                Act::Newline => out.push('\n'),
+                _ => {}
+            }
+        }
+        out
+    };
+    let ok = cases.iter().all(|(_, evs, want)| run(evs, false) == *want);
+    let bad_caught = cases.iter().filter(|(n, evs, want)| (*n == "先松上档键：!" || *n == "先松上档键：?") && run(evs, true) != *want).count() == 2;
     (ok, bad_caught)
 }
 fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
@@ -103,10 +136,11 @@ struct Keys {
     last: Option<Instant>,
     windows: bool,
     bad_paste: bool,
+    bad_release: bool,
 }
 impl Keys {
     fn new(windows: bool, bad_paste: bool) -> Self {
-        Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste }
+        Self { pressed: KeyFilter::default(), pending: std::collections::VecDeque::new(), burst: 0, pasting: false, last: None, windows, bad_paste, bad_release: false }
     }
     fn on(&mut self, ev: Event, now: Instant, press_follows: bool) -> Act {
         let k = match ev {
@@ -118,10 +152,9 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if let Some(prev) = self.last { if now.duration_since(prev) > Duration::from_secs(1) { self.pressed = KeyFilter::default(); } }
         if k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) {
             if let KeyCode::Char(c) = k.code {
-                if kind == 1 { let _ = self.pressed.release(c); } else { let _ = self.pressed.press(c); }
+                if kind == 1 { let _ = self.pressed.release(c, now, self.bad_release); } else { let _ = self.pressed.press(c, now, true); }
             }
             return Act::Ignore;
         }
@@ -142,7 +175,7 @@ impl Keys {
         }
         match k.code {
             KeyCode::Char(c) => {
-                let accepted = if kind == 1 { self.pressed.release(c) } else { self.pressed.press(c) };
+                let accepted = if kind == 1 { self.pressed.release(c, now, self.bad_release) } else { self.pressed.press(c, now, false) };
                 if let Some(ch) = accepted {
                     if self.windows && !self.bad_paste && kind != 1 && self.burst >= 3 { self.pasting = true; }
                     Act::Insert(ch)
@@ -430,8 +463,14 @@ fn run_case(mode: &str) -> Result<String, String> {
             if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
             send(&chunk);
             std::thread::sleep(Duration::from_millis(300));
-            let col = parser.lock().unwrap().screen().cursor_position().1;
+            let (col, cell_ok) = {
+                let g = parser.lock().unwrap();
+                let col = g.screen().cursor_position().1;
+                let last = g.screen().contents().lines().last().unwrap_or("").to_string();
+                (col, last.contains("中👩"))
+            };
             LAST_COL.store(col as i32, Ordering::Relaxed);
+            LAST_CELL.store(cell_ok, Ordering::Relaxed);
             send(b"\r");
         }
         "mixed" | "mixed_bad" => {
@@ -459,8 +498,14 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(200));
             send("中".as_bytes());
             std::thread::sleep(Duration::from_millis(300));
-            let col = parser.lock().unwrap().screen().cursor_position().1;
+            let (col, cell_ok) = {
+                let g = parser.lock().unwrap();
+                let col = g.screen().cursor_position().1;
+                let last = g.screen().contents().lines().last().unwrap_or("").to_string();
+                (col, last.contains("中👩"))
+            };
             LAST_COL.store(col as i32, Ordering::Relaxed);
+            LAST_CELL.store(cell_ok, Ordering::Relaxed);
             send(b"\r");
         }
         "wake" | "wake_bad" => {
@@ -559,12 +604,13 @@ fn main() {
     let mixed_cont = LAST_CONT.load(Ordering::Relaxed) as usize;
     let mixed_col = LAST_COL.load(Ordering::Relaxed) as usize;
     let mixed_expected_col = mixed_cont + expected_content_width;
+    let cell_ok = LAST_CELL.load(Ordering::Relaxed);
     let mixed_ok = mixed_result.as_ref().map(|s| {
         let text_ok = *s == mixed_expected;
         let col_ok = mixed_col == mixed_expected_col;
-        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} cont_prompt={mixed_cont} content_width={expected_content_width}");
+        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} cont_prompt={mixed_cont} content_width={expected_content_width} cell_ok={cell_ok}");
         if !text_ok { println!("mixed got_len={} expected_len={}", s.len(), mixed_expected.len()); }
-        text_ok && col_ok
+        text_ok && col_ok && cell_ok
     }).unwrap_or(false);
     let mixed_bad_res = run_case("mixed_bad");
     let mixed_bad_col = LAST_COL.load(Ordering::Relaxed) as usize;
