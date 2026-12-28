@@ -251,10 +251,17 @@ def load_results(path, root):
 
 
 def result_tests(data):
+    rank = {"passed": 1, "skipped": 2, "failed": 3}
     out = {}
     for t in (data or {}).get("tests") or []:
-        if isinstance(t, dict) and isinstance(t.get("name"), str):
-            out[t["name"]] = t
+        if not (isinstance(t, dict) and isinstance(t.get("name"), str)):
+            continue
+        name = t["name"]
+        old = out.get(name)
+        if old is None or rank.get(t.get("status"), 3) > rank.get(old.get("status"), 1):
+            if old is not None and old.get("output") and t.get("output") and old["output"] != t["output"]:
+                t = {**t, "output": old["output"] + "\n" + t["output"]}
+            out[name] = t
     return out
 
 
@@ -271,7 +278,7 @@ def _read_seam_log(seam_dir, name):
         if p.is_file():
             return p.read_text(encoding="utf-8", errors="replace")
     for p in sorted(d.glob("*.log")):
-        if name in p.stem or p.stem.replace(".", "::").endswith(name):
+        if p.stem == name or p.stem.endswith("__" + name) or p.stem.endswith("." + name) or p.stem.replace(".", "::").endswith(name):
             try:
                 return p.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -396,12 +403,22 @@ def area_patterns(reg):
 
 def area_of(path, reg):
     rel = path if isinstance(path, str) else str(path)
-    for area, pats in area_patterns(reg).items():
+    areas = area_patterns(reg)
+    for area, pats in areas.items():
         for pat in pats or []:
             if fnmatch.fnmatchcase(rel, pat) or rel == pat.rstrip("*"):
                 return area
             if pat.endswith("/*") and rel.startswith(pat[:-1]):
                 return area
+    parts = rel.split("/")
+    if "src" in parts:
+        i = parts.index("src")
+        if i + 1 < len(parts):
+            seg = parts[i + 1]
+            if seg.endswith(".rs") and i + 2 == len(parts):
+                seg = seg[:-3]
+            if seg in areas:
+                return seg
     return None
 
 
@@ -428,18 +445,21 @@ def _func_calls_and_marked(root):
     marked = {}      # symbol -> defining rel
     for rel, text in texts:
         code = _strip_code(text, keep_strings=True)
+        stem = pathlib.PurePosixPath(rel).stem
+        parent = pathlib.PurePosixPath(rel).parent.name
+        modname = parent if stem == "mod" else stem
         for m in re.finditer(r'\b(?:mark|hit)!\s*\(\s*"([^"]+)"', code):
-            marked.setdefault(m.group(1), rel)
+            raw = m.group(1)
+            sym = raw if "::" in raw else f"{modname}::{raw}"
+            marked.setdefault(sym, rel)
+            if raw != sym:
+                marked.setdefault(raw, rel)
         for m in re.finditer(r'\bvia!\s*\(\s*([A-Za-z_]\w*)', code):
-            ident = m.group(1)
             before = code[:m.start()]
             fm = list(re.finditer(r"\bfn\s+([A-Za-z_]\w*)\s*\(", before))
             fn = fm[-1].group(1) if fm else ""
-            stem = pathlib.PurePosixPath(rel).stem
-            parent = pathlib.PurePosixPath(rel).parent.name
             if fn:
-                sym = f"{parent}::{fn}" if parent not in ("", "src", "testkit") else f"{stem}::{fn}"
-                marked.setdefault(sym, rel)
+                marked.setdefault(f"{modname}::{fn}", rel)
     calls = []       # (caller rel, target symbol)
     for rel, text in texts:
         code = _strip_code(text, keep_strings=False)
@@ -470,6 +490,8 @@ def _callers_of_marked(marked, texts):
                     elif re.search(rf"\b{re.escape(mod)}::{re.escape(fn)}\s*\(", line):
                         if not re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", line):
                             found = True
+                    elif re.search(rf"(?<![\w.]){re.escape(fn)}\s*\(", line) and not re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", line):
+                        found = True
                     elif mod[:1].isupper() and re.search(rf"\.{re.escape(fn)}\s*\(", line):
                         found = True
                     if found:
@@ -552,13 +574,22 @@ def compute_cross(root, reg, cards, merged):
     unmarked_new = []
     unmarked_old = []
     seen = set()
-    def module_file(mod):
+    def module_file(mod, caller_rel=None):
         cands = []
         for rel, _ in texts:
             pp = pathlib.PurePosixPath(rel)
             if pp.name == mod + ".rs" or (pp.name == "mod.rs" and pp.parent.name == mod):
                 cands.append(rel)
-        return sorted(cands)[0] if cands else None
+        if not cands:
+            return None
+        if caller_rel:
+            cp = pathlib.PurePosixPath(caller_rel).parent
+            prefs = [cp / f"{mod}.rs", cp / mod / "mod.rs",
+                     cp.parent / f"{mod}.rs", cp.parent / mod / "mod.rs"]
+            for pref in prefs:
+                if pref.as_posix() in cands:
+                    return pref.as_posix()
+        return sorted(cands)[0]
     for caller_rel, target, _ln in calls:
         if "::" not in target:
             continue
@@ -566,7 +597,7 @@ def compute_cross(root, reg, cards, merged):
         is_marked = target in marked
         target_rel = marked.get(target)
         if target_rel is None:
-            target_rel = module_file(mod)
+            target_rel = module_file(mod, caller_rel)
             if target_rel is None:
                 continue
         ca, ta = area_of(caller_rel, reg), area_of(target_rel, reg)
