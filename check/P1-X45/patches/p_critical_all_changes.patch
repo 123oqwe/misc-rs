@@ -1,8 +1,8 @@
 diff --git a/tools/break.py b/tools/break.py
-index fb899d5f..ad5fee4a 100644
+index 694e4a6a..e2de7054 100644
 --- a/tools/break.py
 +++ b/tools/break.py
-@@ -27,7 +27,7 @@ def is_key_card(card):
+@@ -28,7 +28,7 @@ def is_key_card(card):
      cid = card.get("id", "")
      letter = cid.split("-", 1)[1][:1] if "-" in cid else ""
      if letter in ("F", "L", "P"):

@@ -1,8 +1,8 @@
 diff --git a/tools/break.py b/tools/break.py
-index fb899d5f..330ef1c8 100644
+index 694e4a6a..ed016611 100644
 --- a/tools/break.py
 +++ b/tools/break.py
-@@ -53,7 +53,7 @@ def skip_pure_test(files, commits, card):
+@@ -54,7 +54,7 @@ def skip_pure_test(files, commits, card):
              return True
      if isinstance(card, dict) and card.get("kind") in ("tests", "outer"):
          return False

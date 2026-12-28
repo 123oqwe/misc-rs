@@ -1,7 +1,7 @@
 {
   "card": "P1-X45",
   "base": "36e044df3c6b7296a0473c11a12f925327ffb350",
-  "head": "c4c3175fd14b87f9dd04251efccf3a2a023cb89b",
+  "head": "38be014f951287e0ceaaad7efa19e23f61b49e4e",
   "patches": [
     {
       "id": "p_testkit_off_in_release",
@@ -17,7 +17,7 @@
     {
       "id": "p_critical_all_changes",
       "file": "tools/break.py",
-      "line": 30,
+      "line": 31,
       "reject": false,
       "cases": [
         "critical_all_changes"
@@ -28,7 +28,7 @@
     {
       "id": "p_reject_verify_materials",
       "file": "tools/break.py",
-      "line": 118,
+      "line": 119,
       "reject": true,
       "cases": [
         "mutants_parallel_with_test"
@@ -47,7 +47,8 @@
       "assertion": "('last', 'fail') unexpectedly found in [('first', 'fail'), ('middle', 'pass'), ('last', 'fail')]",
       "patch": "check/P1-X45/challenges/ch_no_first_failure_stop.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 no_first_failure_stop"
     },
     {
       "id": "ch_unchanged_jobs",
@@ -58,7 +59,8 @@
       "assertion": "[] is not true : script",
       "patch": "check/P1-X45/challenges/ch_unchanged_jobs.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 unchanged_jobs"
     },
     {
       "id": "ch_runner_routes_and_fallback",
@@ -69,7 +71,8 @@
       "assertion": "Lists differ: [] != [{'t': 600, 'var': 'LINUX_RUNNER'}]",
       "patch": "check/P1-X45/challenges/ch_runner_routes_and_fallback.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 runner_routes_and_fallback"
     },
     {
       "id": "ch_skipped_job_is_not_a_pass",
@@ -80,7 +83,8 @@
       "assertion": "[] is not true : skipped-line",
       "patch": "check/P1-X45/challenges/ch_skipped_job_is_not_a_pass.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 skipped_job_is_not_a_pass"
     },
     {
       "id": "ch_mutants_parallel_with_test",
@@ -91,7 +95,8 @@
       "assertion": "False is not true",
       "patch": "check/P1-X45/challenges/ch_mutants_parallel_with_test.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 mutants_parallel_with_test"
     },
     {
       "id": "ch_critical_all_changes",
@@ -102,7 +107,8 @@
       "assertion": "False is not true : P1-F01",
       "patch": "check/P1-X45/challenges/ch_critical_all_changes.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 critical_all_changes"
     },
     {
       "id": "ch_missing_mutation_is_red",
@@ -113,7 +119,8 @@
       "assertion": "[] is not true : survived",
       "patch": "check/P1-X45/challenges/ch_missing_mutation_is_red.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "放过本应拒绝的输入或拒绝正例 missing_mutation_is_red"
     },
     {
       "id": "ch_ci01_skipped_job_evidence",
@@ -124,7 +131,8 @@
       "assertion": "[] is not true : skipped-line",
       "patch": "check/P1-X45/challenges/ch_ci01_skipped_job_evidence.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "CI01 替换错误结果仍然过关"
     },
     {
       "id": "ch_cq01_hosted_reference",
@@ -135,7 +143,8 @@
       "assertion": "[] is not true",
       "patch": "check/P1-X45/challenges/ch_cq01_hosted_reference.patch",
       "passed": true,
-      "exit": 0
+      "exit": 0,
+      "catches": "CQ01 替换错误结果仍然过关"
     }
   ]
 }
