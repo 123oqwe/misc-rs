@@ -26,7 +26,11 @@ LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
     r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+
+def _lit_key(line):
+    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
@@ -281,7 +285,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                    for k in range(len(al) - len(lines) + 1)):
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
-        new_all = {l.strip() for l in al}
+        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
+        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
@@ -289,18 +294,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if fn in allow_funcs:
                 continue
             if fn is None:
-                new_lines = new_all
-            else:
-                old_segs = ob.get(fn, [])
-                old_lines = [l for _, lines, _ in old_segs for l in lines]
-                is_test = any(tested for _, _, tested in old_segs)
-                if not is_test and not any("assert" in l for l in old_lines):
-                    continue
-                segs = nb.get(fn, [])
-                if not segs:
-                    continue
-                new_lines = {l.strip() for l in segs[0][1]}
-            if line.strip() not in new_lines:
+                if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
+                    issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+                continue
+            old_segs = ob.get(fn, [])
+            old_lines = [l for _, lines, _ in old_segs for l in lines]
+            is_test = any(tested for _, _, tested in old_segs)
+            if not is_test and not any("assert" in l for l in old_lines):
+                continue
+            segs = nb.get(fn, [])
+            if not segs:
+                continue
+            new_lines = {_lit_key(l) for l in segs[0][1]}
+            if _lit_key(line) not in new_lines:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)

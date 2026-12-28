@@ -1541,7 +1541,8 @@ class P15GuardChecks(unittest.TestCase):
                 self.commit(tmp)
                 git(tmp, "checkout", "task/P15-A02")
                 git(tmp, "merge", "--no-commit", "--no-ff", "side")
-                write(tmp, "crates/a/tests/new.rs", first)
+                replacement = "#[test]\nfn other_case() {\n    assert_eq!(3, 3);\n}\n" if replaces else ""
+                write(tmp, "crates/a/tests/new.rs", first + replacement)
                 if not replaces:
                     (pathlib.Path(tmp) / "tests/data/sample.json").unlink()
                 self.commit(tmp, msg="merge")

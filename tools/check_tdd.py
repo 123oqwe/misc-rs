@@ -259,9 +259,7 @@ def main() -> int:
                                 if tested and tup not in old_segs:
                                     submitted_tests.setdefault(p, set()).add((name, tup))
                     elif is_fixture(p, fixtures):
-                        text = raw(c, p)
-                        if text:
-                            submitted_samples[p] = text
+                        submitted_samples[p] = raw(c, p)
             if is_merge:
                 continue
             for p in files:
