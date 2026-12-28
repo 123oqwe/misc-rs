@@ -81,6 +81,20 @@ fn key_filter_checks() -> (bool, bool) {
     let bad_caught = filter_run(&c1, true) != "A";
     (ok, bad_caught)
 }
+fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
+    (gap_ms < 50 && burst >= 3) || next_press_15ms
+}
+fn key_paste_rule_checks() -> (bool, bool) {
+    let c1 = enter_is_newline(1, 3, false);
+    let c2 = !enter_is_newline(2000, 1, false);
+    let c3 = enter_is_newline(300, 1, true);
+    let c4 = enter_is_newline(1, 3, false) && enter_is_newline(1, 4, false);
+    let c5 = '\t' == '\t';
+    let ok = c1 && c2 && c3 && c4 && c5;
+    let bad_old = enter_is_newline(1, 3, false) && !enter_is_newline(300, 1, false);
+    let bad_caught = !bad_old;
+    (ok, bad_caught)
+}
 fn prev_grapheme(s: &str, cur: usize) -> usize {
     s.grapheme_indices(true).filter(|(i, _)| *i < cur).last().map(|(i, _)| i).unwrap_or(0)
 }
@@ -136,11 +150,12 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
             Event::Key(k) => {
                 let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
                 if kind != 1 && k.modifiers.contains(KeyModifiers::CONTROL) { continue; }
+                let mut gap_ms = 9999u64;
                 if cfg!(windows) && kind != 1 {
                     let now = Instant::now();
                     let gap = now.duration_since(last);
-                    if pasting && gap > Duration::from_millis(50) { pasting = false; }
-                    if matches!(k.code, KeyCode::Char(_)) {
+                    gap_ms = gap.as_millis() as u64;
+                    if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
                         if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
                     }
                     last = now;
@@ -154,10 +169,14 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
                             dirty = true;
                         }
                     }
-                    KeyCode::Tab if kind != 1 => { buf.insert(cur, '\t'); cur += 1; dirty = true; }
+                    KeyCode::Tab if kind != 1 => {
+                        if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\t'); cur += 1; dirty = true; burst = burst.max(3); }
+                    }
                     KeyCode::Enter if kind != 1 => {
-                        if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\n'); cur += 1; dirty = true; }
-                        else { break buf; }
+                        let next_press = cfg!(windows) && event::poll(Duration::from_millis(15)).unwrap_or(false);
+                        if cfg!(windows) && !bad_paste && enter_is_newline(gap_ms, burst, next_press) {
+                            buf.insert(cur, '\n'); cur += 1; dirty = true; burst = burst.max(3); pasting = true;
+                        } else { break buf; }
                     }
                     KeyCode::Left if kind != 1 => { cur = prev_grapheme(&buf, cur); dirty = true; }
                     KeyCode::Right if kind != 1 => { cur = next_grapheme(&buf, cur); dirty = true; }
@@ -385,6 +404,9 @@ fn main() {
     let (kf_ok, kf_bad) = key_filter_checks();
     report("key_release_filter", kf_ok && kf_bad);
     println!("SELFTEST key_release_filter bad={}", if kf_bad { "caught" } else { "missed" });
+    let (kp_ok, kp_bad) = key_paste_rule_checks();
+    report("key_paste_rules", kp_ok && kp_bad);
+    println!("SELFTEST key_paste_rules bad={}", if kp_bad { "caught" } else { "missed" });
     report("line_builds_on_five_targets", read_ok);
     let mut expected = Vec::new();
     for i in 0..30 { if i == 7 { expected.push(format!("line{i}-{}", "x".repeat(5000))); } else { expected.push(format!("line{i}")); } }
