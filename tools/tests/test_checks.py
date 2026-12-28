@@ -1494,6 +1494,101 @@ class X45FixForwardChecks(unittest.TestCase):
             self.assertTrue(g["provenance_errors"](bad, release), extra)
             self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False), extra)
 
+    def test_targeted_cmd_isolated_single_multi_missing(self):
+        b = break_module()
+        cmd = "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check"
+        try:
+            one = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"], isolated=True)
+            two = b["_targeted_cmd"](str(TOOLS.parent), cmd,
+                                     ["no_first_failure_stop", "mutants_parallel_with_test"], isolated=True)
+            missing = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_such_case_xyz"], isolated=True)
+        except TypeError:
+            one = two = missing = None
+        self.assertEqual(one, "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop")
+        self.assertEqual(two, "python3 -I tools/tests/test_checks.py "
+                              "GateAndBreakChecks.test_no_first_failure_stop "
+                              "GateAndBreakChecks.test_mutants_parallel_with_test")
+        self.assertEqual(missing, cmd)
+
+    def test_run_round_isolated_targeted_and_full_baseline_after(self):
+        b = break_module()
+        def build(tmp, fail_second):
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py && python3 -I tools/log_full.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            log_path = pathlib.Path(tmp) / "full.log"
+            write(root, "tools/log_full.py",
+                  "import pathlib, sys\n"
+                  f"p = pathlib.Path({str(log_path)!r})\n"
+                  "n = len(p.read_text().splitlines()) if p.exists() else 0\n"
+                  "with p.open('a') as f:\n    f.write('full\\n')\n"
+                  "if n >= 1 and pathlib.Path('fail_second').exists():\n    sys.exit(1)\n")
+            if fail_second:
+                write(root, "fail_second", "1\n")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.sh", "echo ok\n")
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            return errors, data, pathlib.Path(tmp) / "full.log", data.get("baseline_after", {})
+        with tempfile.TemporaryDirectory() as tmp:
+            errors, data, log_path, after = build(tmp, fail_second=False)
+            self.assertEqual(errors, [])
+            self.assertEqual(after.get("status"), "ok")
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            errors, data, log_path, after = build(tmp, fail_second=True)
+            self.assertTrue(errors)
+            self.assertEqual(after.get("status"), "fail")
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+
     def test_nested_j_row_prefers_real_directory_target(self):
         with tempfile.TemporaryDirectory() as tmp:
             write(tmp, "crates/agent-runtime/Cargo.toml",
