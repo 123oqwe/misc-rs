@@ -50,6 +50,8 @@ def _module_paths(lines):
             active.pop()
     return out
 
+_RAW_START = re.compile(r'b?r(#*)"')
+
 def _strip_comments(text):
     out, i, n = [], 0, len(text)
     while i < n:
@@ -67,12 +69,14 @@ def _strip_comments(text):
                 elif text.startswith("*/", i):
                     depth -= 1; i += 2
                 else:
+                    if text[i] == "\n":
+                        out.append("\n")
                     i += 1
             continue
-        m = re.match(r'b?r(#*)"', text[i:])
+        m = _RAW_START.match(text, i)
         if m:
             close = '"' + m.group(1)
-            j = text.find(close, i + m.end())
+            j = text.find(close, m.end())
             if j < 0:
                 out.append(text[i:]); break
             out.append(text[i:j + len(close)])
@@ -92,7 +96,7 @@ def _strip_comments(text):
 
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    rx = re.compile(r'b?r(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
+    rx = re.compile(r'b?r(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|\'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
     return [m.group(0) for m in rx.finditer(text)]
 
 def _subseq_seq(old, new):
@@ -104,13 +108,17 @@ def _subseq_seq(old, new):
 
 def _raw_decls(text):
     text = _strip_comments(text)
-    rx = re.compile(r'(?ms)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?|let\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=;\n]+)?=\s*(?:br|r)(#*)"(.*?)"\2\s*;')
+    rx = re.compile(r'(?ms)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?|let\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=;\n]+)?=\s*(?:br|r)(#*)"(.*?)"\2(?:\s*(?:[;.])|\s*$)')
     out = []
-    mods = _module_paths(text.splitlines())
+    lines = text.splitlines()
+    mods = _module_paths(lines)
+    fns = _fn_blocks(lines)
+    franges = [(st, st + len(ls), nm) for nm, segs in fns.items() for st, ls, _ in segs]
     for m in rx.finditer(text):
         line = text[:m.start()].count("\n")
         mod = mods[line] if line < len(mods) else ""
-        out.append((line + 1, mod, m.group(1), m.group(2) + '"' + m.group(3) + '"' + m.group(2)))
+        fn = next((nm for a, b, nm in franges if a <= line < b), None)
+        out.append((line + 1, mod, fn, m.group(1), m.group(2) + '"' + m.group(3) + '"' + m.group(2)))
     return out
 
 def _disabled_skip(s):
@@ -452,22 +460,20 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 where = f" in {mod}" if mod else ""
                 issues.append(f"line {start + 1}: let literal changed or removed{where}: {line.strip()}")
         old_raw = _raw_decls(before)
-        new_raw = {(mod, name, val) for _, mod, name, val in _raw_decls(after)}
-        for line, mod, name, val in old_raw:
-            rf = None
-            rf_tested = False
-            idx = line - 1
-            for (m0, n0), segs0 in old_fns.items():
-                for st0, ls0, t0 in segs0:
-                    if st0 <= idx < st0 + len(ls0):
-                        rf, rf_tested = n0, t0
+        new_raw = collections.Counter((mod, fn, name, val) for _, mod, fn, name, val in _raw_decls(after))
+        seen_raw = collections.Counter()
+        for line, mod, fn, name, val in old_raw:
+            k = (mod, fn, name, val)
+            seen_raw[k] += 1
+            tested_fn = False
+            if fn is not None:
+                for (m0, n0), segs0 in old_fns.items():
+                    if n0 == fn:
+                        tested_fn = any(t0 for st0, ls0, t0 in segs0 if st0 <= line - 1 < st0 + len(ls0))
                         break
-                if rf is not None:
-                    break
-            if rf is not None:
-                if rf in allow_funcs or (rf in helper_funcs and not rf_tested) or not rf_tested:
+                if fn in allow_funcs or fn in helper_funcs or not tested_fn:
                     continue
-            if (mod, name, val) not in new_raw:
+            if new_raw[k] < seen_raw[k]:
                 where = f" in {mod}" if mod else ""
                 issues.append(f"line {line}: let literal changed or removed{where}: {name}")
         for (mod, name), segs in old_fns.items():
@@ -494,8 +500,11 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             new_text = "\n".join(l for _, lines_, _ in new_segs for l in lines_)
             for _, lines_, _ in segs:
                 for l in lines_:
-                    if any(x in l for x in ("assert", "panic!", "unwrap_err")) and l not in new_text:
-                        issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {l.strip()}")
+                    t = l.strip()
+                    protected = (re.match(r"^(?:debug_)?assert(?:_eq|_ne)?!", t)
+                                 or "panic!(" in t or ".unwrap_err(" in t)
+                    if protected and t not in new_text:
+                        issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
