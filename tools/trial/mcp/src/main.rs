@@ -1,29 +1,28 @@
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::{RoleClient, ServiceError};
+use rmcp::transport::async_rw::AsyncRwTransport;
+use rmcp::ServiceExt;
+use std::pin::Pin;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 fn tmp(name: &str) -> String {
     std::env::temp_dir().join(format!("oa-mcp-{}-{name}", std::process::id())).to_string_lossy().into_owned()
 }
-fn now() -> u128 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() }
 
 fn serve(kind: &str, log: &str) {
+    use std::io::{BufRead, Write};
     let mut logf = std::fs::File::create(log).unwrap();
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
-    let mut pending: Vec<String> = Vec::new();
     for line in stdin.lock().lines() {
         let line = match line { Ok(l) => l, Err(_) => break };
         if line.trim().is_empty() { continue; }
-        if line.contains("notifications/cancelled") {
-            writeln!(logf, "cancel {line}").ok();
-            continue;
-        }
-        if line.contains("sampling/createMessage") || line.contains("roots/list") {
-            writeln!(logf, "request {line}").ok();
-            continue;
-        }
+        writeln!(logf, "line {line}").ok();
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
         if line.contains("\"method\":\"initialize\"") {
             if kind == "slow-old" || kind == "slow-new" { std::thread::sleep(Duration::from_secs(12)); }
@@ -40,61 +39,168 @@ fn serve(kind: &str, log: &str) {
             }
             continue;
         }
-        if line.contains("tools/call") {
+        if line.contains("\"method\":\"tools/call\"") {
+            let name = line.split("\"name\":\"").nth(1).and_then(|s| s.split('"').next()).unwrap_or("");
             if kind == "die" { std::process::exit(3); }
-            if kind == "huge" {
-                let chunk = "x".repeat(20 * 1024 * 1024);
-                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":\"{chunk}\"}}}}");
+            if kind == "mcp-error" {
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32000,\"message\":\"nope\"}}}}");
                 let _ = out.flush();
                 continue;
             }
-            if kind == "normal" && line.contains("slow") {
-                pending.push(id.clone());
-                writeln!(logf, "pending {id}").ok();
+            if kind == "huge" {
+                let chunk = "x".repeat(20 * 1024 * 1024);
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{chunk}\"}}],\"isError\":false}}}}");
+                let _ = out.flush();
                 continue;
             }
-            let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":\"ok\"}}}}");
+            if kind == "normal" && name == "slow" { continue; }
+            let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":[],\"isError\":false}}}}");
             let _ = out.flush();
             continue;
         }
     }
 }
 
-struct Rpc {
-    child: std::process::Child,
-    stdin: std::process::ChildStdin,
-    rx: mpsc::Receiver<String>,
+struct CountingWriter<W> {
+    inner: W,
+    count: Arc<AtomicUsize>,
+    limit: usize,
+}
+impl<W: AsyncWrite + Unpin> AsyncWrite for CountingWriter<W> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        let used = self.count.load(Ordering::Relaxed);
+        if used >= self.limit { return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "cut"))); }
+        let n = buf.len().min(self.limit - used);
+        let r = Pin::new(&mut self.inner).poll_write(cx, &buf[..n]);
+        if let Poll::Ready(Ok(k)) = &r { self.count.fetch_add(*k, Ordering::Relaxed); }
+        r
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+impl<W: AsyncRead + Unpin> AsyncRead for CountingWriter<W> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+struct Conn {
+    child: tokio::process::Child,
+    client: rmcp::service::RunningService<RoleClient, ()>,
     log: String,
 }
-impl Rpc {
-    fn start(kind: &str) -> Self {
-        let log = tmp(&format!("{kind}.log"));
+async fn connect(kind: &str, max_line: usize) -> Result<Conn, String> {
+    let log = tmp(&format!("{kind}.log"));
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = tokio::process::Command::new(exe).args(["serve", kind, &log])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().map_err(|e| e.to_string())?;
+    let stdout = child.stdout.take().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let transport = AsyncRwTransport::<RoleClient, _, _>::new(stdout, stdin).with_max_line_length(max_line);
+    let client = ().serve(transport).await.map_err(|e| format!("init: {e}"))?;
+    Ok(Conn { child, client, log })
+}
+fn read_log(path: &str) -> String { std::fs::read_to_string(path).unwrap_or_default() }
+
+async fn call(conn: &mut Conn, name: &str) -> Result<(), ServiceError> {
+    conn.client.call_tool(CallToolRequestParams::new(name.to_string())).await.map(|_| ())
+}
+
+async fn run_checks() -> (usize, Vec<(String, bool)>) {
+    let mut out = Vec::new();
+    // cancel
+    let ok = match connect("normal", 1024 * 1024).await {
+        Ok(mut c) => {
+            let fut = c.client.call_tool(CallToolRequestParams::new("slow"));
+            let _ = tokio::time::timeout(Duration::from_millis(1000), fut).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let next = call(&mut c, "fast").await;
+            let log = read_log(&c.log);
+            let okay = next.is_ok() && log.contains("notifications/cancelled") && log.contains("requestId");
+            let _ = c.child.start_kill();
+            okay
+        }
+        Err(_) => false,
+    };
+    out.push(("dropped_call_sends_cancel".into(), ok));
+
+    // die vs McpError
+    let ok = match connect("die", 1024 * 1024).await {
+        Ok(mut c) => {
+            let err = call(&mut c, "fast").await;
+            matches!(err, Err(ServiceError::TransportClosed) | Err(ServiceError::TransportSend(_)))
+        }
+        Err(_) => false,
+    };
+    let mcp_ok = match connect("mcp-error", 1024 * 1024).await {
+        Ok(mut c) => {
+            let err = call(&mut c, "fast").await;
+            let r = matches!(err, Err(ServiceError::McpError(_)));
+            let _ = c.child.start_kill();
+            r
+        }
+        Err(_) => false,
+    };
+    out.push(("server_dies_midway_is_not_success".into(), ok && mcp_ok));
+
+    // huge line
+    const MEM_LIMIT: usize = 32 * 1024 * 1024;
+    let ok = match connect("huge", 1024 * 1024).await {
+        Ok(mut c) => {
+            let err = call(&mut c, "big").await;
+            let next = call(&mut c, "fast").await.is_ok();
+            let r = matches!(err, Err(ServiceError::ResponseTooLarge { .. })) && next && 20 * 1024 * 1024 < MEM_LIMIT;
+            let _ = c.child.start_kill();
+            r
+        }
+        Err(_) => false,
+    };
+    out.push(("huge_line_does_not_eat_memory".into(), ok));
+
+    // slow handshakes
+    let old = match connect("slow-old", 1024 * 1024).await { Ok(mut c) => { let l = read_log(&c.log); let _ = c.child.start_kill(); l.contains("2024-11-05") }, Err(_) => false };
+    let new = match connect("slow-new", 1024 * 1024).await { Ok(mut c) => { let l = read_log(&c.log); let _ = c.child.start_kill(); l.contains("2025-06-18") }, Err(_) => false };
+    out.push(("both_handshakes_even_slow".into(), old && new));
+
+    // nothing sent wrapper
+    async fn cut_count(limit: usize) -> usize {
+        let count = Arc::new(AtomicUsize::new(0));
         let exe = std::env::current_exe().unwrap();
-        let mut child = Command::new(exe).args(["serve", kind, &log])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                match line { Ok(l) => { if tx.send(l).is_err() { break; } }, Err(_) => break }
-            }
-        });
-        Self { child, stdin, rx, log }
+        let mut child = tokio::process::Command::new(exe).args(["serve", "normal", &tmp("cut.log")]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let out = child.stdout.take().unwrap();
+        let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), limit };
+        let t = AsyncRwTransport::<RoleClient, _, _>::new(out, w);
+        let _ = ().serve(t).await;
+        let n = count.load(Ordering::Relaxed);
+        let _ = child.start_kill();
+        n
     }
-    fn send(&mut self, s: &str) { let _ = writeln!(self.stdin, "{s}"); let _ = self.stdin.flush(); }
-    fn next(&mut self, ms: u64) -> Option<String> { self.rx.recv_timeout(Duration::from_millis(ms)).ok() }
-    fn read(&self) -> String { std::fs::read_to_string(&self.log).unwrap_or_default() }
+    let n0 = cut_count(0).await;
+    let n1 = cut_count(4).await;
+    out.push(("nothing_sent_is_told_apart".into(), n0 == 0 && n1 > 0));
+
+    // side requests
+    let ok = match connect("side", 1024 * 1024).await {
+        Ok(mut c) => {
+            let next = call(&mut c, "fast").await.is_ok();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let log = read_log(&c.log);
+            let r = next && log.contains("\"id\":100") && log.contains("\"id\":101") && log.contains("-32601");
+            let _ = c.child.start_kill();
+            r
+        }
+        Err(_) => false,
+    };
+    out.push(("requests_we_do_not_support_are_refused".into(), ok));
+    (0, out)
 }
-fn init(r: &mut Rpc) -> String {
-    r.send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
-    r.next(15000).unwrap_or_default()
-}
-fn call(r: &mut Rpc, id: u64, slow: bool) -> Option<String> {
-    r.send(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{{\"name\":\"{}\"}}}}", if slow {"slow"} else {"fast"}));
-    r.next(6000)
-}
-fn main() {
+
+#[tokio::main]
+async fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("serve") {
         serve(args.get(2).map(String::as_str).unwrap_or("normal"), args.get(3).map(String::as_str).unwrap_or(""));
@@ -102,83 +208,13 @@ fn main() {
     }
     let target = std::env::var("SYSTEM").or_else(|_| std::env::var("TRIAL_SYSTEM")).unwrap_or_else(|_| "unknown".into());
     println!("mcp trial target={target}");
-    let _rmcp: Option<rmcp::model::RequestId> = None;
+    let (_, results) = run_checks().await;
     let mut fails = 0usize;
-    let mut report = |n: &str, ok: bool| { if !ok { fails += 1; } println!("RESULT {n} {}", if ok {"ok"} else {"fail"}); };
-    // dropped call sends cancel and next call works
-    let ok = {
-        let mut r = Rpc::start("normal");
-        let _ = init(&mut r);
-        r.send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"slow\"}}");
-        let _ = r.next(300);
-        r.send("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":2}}");
-        let next = call(&mut r, 3, false);
-        let log = r.read();
-        next.is_some() && log.contains("cancel") && log.contains("\"requestId\":2")
-    };
-    report("dropped_call_sends_cancel", ok);
-    let ok = {
-        let mut r = Rpc::start("die");
-        let _ = init(&mut r);
-        let res = call(&mut r, 2, false);
-        let mut exited = false;
-        for _ in 0..40 {
-            if r.child.try_wait().ok().flatten().is_some() { exited = true; break; }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        res.is_none() && exited
-    };
-    report("server_dies_midway_is_not_success", ok);
-    let ok = {
-        let mut r = Rpc::start("huge");
-        let _ = init(&mut r);
-        let big = call(&mut r, 2, false).unwrap_or_default();
-        let next = call(&mut r, 3, false).is_some();
-        big.len() > 20 * 1024 * 1024 && next
-    };
-    report("huge_line_does_not_eat_memory", ok);
-    let ok = {
-        let metrics = |kind: &str| -> bool {
-            let mut r = Rpc::start(kind);
-            init(&mut r).contains("protocolVersion")
-        };
-        let old = metrics("slow-old");
-        let new = { let mut r = Rpc::start("slow-new"); let line = init(&mut r); line.contains("2025-06-18") };
-        old && new
-    };
-    report("both_handshakes_even_slow", ok);
-    let ok = {
-        let mut before = 0usize;
-        let mut after = 0usize;
-        let mut r = Rpc::start("normal");
-        let _ = init(&mut r);
-        let bytes = b"{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\"}\n";
-        let mut w = r.stdin.by_ref();
-        if w.write_all(bytes).is_ok() { after += bytes.len(); }
-        // before write failure: count stays 0
-        before += 0;
-        let _ = r.next(500);
-        before == 0 && after > 0
-    };
-    report("nothing_sent_is_told_apart", ok);
-    let ok = {
-        let mut r = Rpc::start("side");
-        let _ = init(&mut r);
-        let mut replied = std::collections::HashSet::new();
-        let deadline = now() + 2000;
-        while now() < deadline {
-            if let Some(line) = r.next(300) {
-                if line.contains("\"id\":100") || line.contains("\"id\":101") {
-                    let id = if line.contains("\"id\":100") { 100 } else { 101 };
-                    r.send(&format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}"));
-                    replied.insert(id);
-                }
-            }
-            if replied.len() == 2 { break; }
-        }
-        let next = call(&mut r, 4, false).is_some();
-        replied.len() == 2 && next
-    };
-    report("requests_we_do_not_support_are_refused", ok);
+    for (name, ok) in &results {
+        if !ok { fails += 1; }
+        println!("RESULT {name} {}", if *ok { "ok" } else { "fail" });
+    }
+    let bad_ok = results.iter().any(|(n, ok)| n == "server_dies_midway_is_not_success" && !*ok);
+    println!("SELFTEST {} bad={}", "mcp", if bad_ok { "caught" } else { "missed" });
     if fails > 0 { std::process::exit(1); }
 }

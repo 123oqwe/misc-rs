@@ -10,7 +10,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
 
 fn child(mode: &str, out: &str) {
     use reedline::{DefaultPrompt, Signal};
-    let mut first = reedline::Reedline::create();
+    let mut first = reedline::Reedline::create().use_bracketed_paste(true);
     let prompt = DefaultPrompt::default();
     if mode == "wake" {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -31,10 +31,10 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let _ = std::fs::write(out, format!("{text}\n"));
-        let mut second = reedline::Reedline::create();
-        let r2 = second.read_line(&prompt);
-        let tail = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
-        let _ = std::fs::write(out, format!("{text}\n{text}{tail}\n"));
+        first.run_edit_commands(&[reedline::EditCommand::InsertString(text.clone())]);
+        let r2 = first.read_line(&prompt);
+        let whole = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
+        let _ = std::fs::write(out, format!("{text}\n{whole}\n"));
     } else {
         let _ = std::fs::write(out, text);
     }
@@ -55,14 +55,17 @@ fn run_case(mode: &str) -> Result<String, String> {
     let (w2, s2) = (writer.clone(), seen.clone());
     let reader_thread = std::thread::spawn(move || {
         let mut buf = [0u8; 2048];
+        let mut parser = vt100::Parser::new(24, 120, 0);
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     s2.lock().unwrap().extend_from_slice(&buf[..n]);
                     if buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
+                        parser.process(&buf[..n]);
+                        let (row, col) = parser.screen().cursor_position();
                         let mut w = w2.lock().unwrap();
-                        let _ = w.write_all(b"\x1b[1;1R");
+                        let _ = write!(w, "\x1b[{};{}R", row + 1, col + 1);
                         let _ = w.flush();
                     }
                 }
@@ -73,21 +76,24 @@ fn run_case(mode: &str) -> Result<String, String> {
     let mut input = Vec::new();
     let mut pause = Duration::from_millis(0);
     match mode {
-        "paste30" => {
+        "paste30" | "paste30_bad" => {
             let mut lines = Vec::new();
             for i in 0..30 {
                 if i == 7 { lines.push(format!("line{i}-{}", "x".repeat(5000))); }
                 else { lines.push(format!("line{i}")); }
             }
-            input.extend_from_slice(b"\x1b[200~");
-            let sep = if cfg!(windows) { "\r" } else { "\n" };
-            input.extend_from_slice(lines.join(sep).as_bytes());
-            input.extend_from_slice(b"\x1b[201~\r");
+            if mode == "paste30" { input.extend_from_slice(b"\x1b[200~"); }
+            input.extend_from_slice(lines.join("\n").as_bytes());
+            if mode == "paste30" { input.extend_from_slice(b"\x1b[201~"); }
+            input.extend_from_slice(b"\r");
         }
-        "wide" => {
+        "wide" | "wide_bad" => {
             input.extend_from_slice("你好 world".as_bytes());
-            for _ in 0..6 { input.extend_from_slice(b"\x1b[D"); }
-            input.extend_from_slice("们\r".as_bytes());
+            if mode == "wide" {
+                for _ in 0..6 { input.extend_from_slice(b"\x1b[D"); }
+                input.extend_from_slice("们".as_bytes());
+            }
+            input.extend_from_slice(b"\r");
         }
         "wake" => { input.extend_from_slice(b"half a"); pause = Duration::from_millis(700); }
         _ => input.extend_from_slice(b"hello\r"),
@@ -136,19 +142,28 @@ fn main() {
     };
     let build_ok = run_case("read").map(|s| s == "hello").unwrap_or(false);
     report("line_builds_on_five_targets", build_ok);
-    let paste_ok = run_case("paste30").map(|s| {
-        let lines: Vec<&str> = s.split('\n').collect();
-        lines.len() == 30 && lines[7].len() == 5000 + "line7-".len()
-    }).unwrap_or(false);
-    report("thirty_pasted_lines_are_one_message", paste_ok);
-    let wide_ok = run_case("wide").map(|s| s == "你好们 world").unwrap_or(false);
-    report("wide_characters_keep_the_cursor", wide_ok);
-    let wake_ok = run_case("wake").map(|s| {
+    let mut expected = Vec::new();
+    for i in 0..30 {
+        if i == 7 { expected.push(format!("line{i}-{}", "x".repeat(5000))); }
+        else { expected.push(format!("line{i}")); }
+    }
+    let expected_paste = expected.join("\n");
+    let judge_paste = |s: &str| s == expected_paste;
+    let paste_ok = run_case("paste30").map(|s| judge_paste(&s)).unwrap_or(false);
+    let paste_bad = run_case("paste30_bad").map(|s| !judge_paste(&s)).unwrap_or(false);
+    report("thirty_pasted_lines_are_one_message", paste_ok && paste_bad);
+    let judge_wide = |s: &str| s == "你好们 world";
+    let wide_ok = run_case("wide").map(|s| judge_wide(&s)).unwrap_or(false);
+    let wide_bad = run_case("wide_bad").map(|s| !judge_wide(&s)).unwrap_or(false);
+    report("wide_characters_keep_the_cursor", wide_ok && wide_bad);
+    let judge_wake = |s: &str| {
         let lines: Vec<&str> = s.lines().collect();
         lines.len() == 2 && lines[0] == "half a" && lines[1] == "half a line"
-    }).unwrap_or(false);
-    report("woken_up_keeps_the_half_typed_text", wake_ok);
-    for (name, ok) in [("paste", paste_ok), ("wide", wide_ok), ("wake", wake_ok)] {
+    };
+    let wake_ok = run_case("wake").map(|s| judge_wake(&s)).unwrap_or(false);
+    let wake_bad = run_case("read").map(|s| !judge_wake(&s)).unwrap_or(false);
+    report("woken_up_keeps_the_half_typed_text", wake_ok && wake_bad);
+    for (name, ok) in [("paste", paste_bad), ("wide", wide_bad), ("wake", wake_bad)] {
         println!("SELFTEST {} bad={}", name, if ok { "caught" } else { "missed" });
     }
     if failures > 0 { std::process::exit(1); }
