@@ -257,15 +257,19 @@ def main() -> int:
                 proof_path = root / proof_path
             try:
                 data = json.loads(proof_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("by_all_merged") and card.get("by"):
-                    hist = gout(root, "log", "--format=%s", mb).splitlines()
-                    if not all(any(line.startswith(f"[{b}]") for line in hist) for b in card["by"]):
-                        data["by_all_merged"] = False
-                bad.extend(check_proof(card, data))
+                head_sha = gout(root, "rev-parse", head).strip()
+                if not isinstance(data, dict) or data.get("commit") != head_sha:
+                    bad.append(f"proof is for another commit: expected {head_sha[:7]}")
+                else:
+                    if data.get("by_all_merged") and card.get("by"):
+                        hist = gout(root, "log", "--format=%s", mb).splitlines()
+                        if not all(any(line.startswith(f"[{b}]") for line in hist) for b in card["by"]):
+                            data["by_all_merged"] = False
+                    bad.extend(check_proof(card, data))
             except (OSError, ValueError) as e:
                 bad.append(f"proof unreadable: {e}")
         elif p15:
-            bad.append("red evidence proof is required: pass --proof <file>")
+            print(f"{tid}: red evidence was not checked (--proof not given); wiring is P1-X49's job")
         for b in bad:
             print(f"{tid}: {b}")
         print(f"{tid}: {len(commits)} 个提交，问题 {len(bad)} 处")

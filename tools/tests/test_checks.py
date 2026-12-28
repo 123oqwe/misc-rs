@@ -798,7 +798,7 @@ class P15GuardChecks(unittest.TestCase):
                 extra, env = (), None
                 if proof is not None:
                     pp = pathlib.Path(tmp) / "proof.json"
-                    pp.write_text(json.dumps(proof), encoding="utf-8")
+                    pp.write_text(json.dumps(dict(proof, commit=self.out(tmp, "rev-parse", "HEAD").strip())), encoding="utf-8")
                     extra = ("--proof", str(pp))
                 r = self.run_tool(tmp, "check_tdd.py", card["id"], extra=extra, env=env)
                 return r.returncode, r.stdout + r.stderr
@@ -854,7 +854,7 @@ class P15GuardChecks(unittest.TestCase):
                     mutator(tmp)
                     self.commit(tmp)
                 pp = pathlib.Path(tmp) / "proof.json"
-                pp.write_text(json.dumps(proof_data), encoding="utf-8")
+                pp.write_text(json.dumps(dict(proof_data, commit=self.out(tmp, "rev-parse", "HEAD").strip())), encoding="utf-8")
                 r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
                 return r.returncode, r.stdout + r.stderr
 
@@ -1123,7 +1123,8 @@ class P15GuardChecks(unittest.TestCase):
             write(tmp, "crates/a/src/a.rs", "impl\n")
             self.commit(tmp)
             pp = pathlib.Path(tmp) / "p.json"
-            pp.write_text(json.dumps({"cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
+            pp.write_text(json.dumps({"commit": self.out(tmp, "rev-parse", "HEAD").strip(),
+                                      "cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
             r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1155,7 +1156,7 @@ class P15GuardChecks(unittest.TestCase):
                 if extra:
                     c.update(extra)
                 write(tmp, "docs/tasks/x.json", json.dumps({"tasks": [c]}, ensure_ascii=False))
-                pp.write_text(json.dumps(proof or {}), encoding="utf-8")
+                pp.write_text(json.dumps(dict(proof or {}, commit=self.out(tmp, "rev-parse", "HEAD").strip())), encoding="utf-8")
                 r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
                 return r.returncode, r.stdout + r.stderr
 
@@ -1185,6 +1186,30 @@ class P15GuardChecks(unittest.TestCase):
             rc, out = proof_check([mkcase("run_case", run="x@y")],
                                   proof={"cases": {"run_case": {"status": "passed", "run_ok": True}}})
             self.assertEqual(rc, 0, out)
+
+    def test_proof_is_for_this_commit(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                         cases=[mkcase("new_case")])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            pp = pathlib.Path(tmp) / "p.json"
+            for commit in ("0" * 40, None):
+                data = {"cases": {"new_case": {"status": "failed", "assertion": True}}}
+                if commit:
+                    data["commit"] = commit
+                pp.write_text(json.dumps(data), encoding="utf-8")
+                r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, out)
+                self.assertIn("proof is for another commit", out)
+            rc = self.out(tmp, "rev-parse", "HEAD").strip()
+            pp.write_text(json.dumps({"commit": rc, "cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 def real_cards():
