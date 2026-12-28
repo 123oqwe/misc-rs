@@ -1395,7 +1395,8 @@ jobs:
           TASK: ${{ steps.card.outputs.id }}
         run: |
           base=$(git merge-base "origin/$BASE_REF" HEAD)
-          first=$(git rev-list --reverse "$base..HEAD" | head -n 1)
+          revs=$(git rev-list --reverse "$base..HEAD")
+          first=${revs%%$'\n'*}
           if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
           echo "first=${first:0:7}" >> "$GITHUB_ENV"
           echo "first_sha=$first" >> "$GITHUB_ENV"
