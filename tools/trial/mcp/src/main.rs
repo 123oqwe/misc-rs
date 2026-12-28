@@ -47,7 +47,7 @@ fn serve(kind: &str, log: &str) {
                 let _ = out.flush();
                 continue;
             }
-            if kind == "huge" {
+            if kind == "huge" && name == "big" {
                 let chunk = "x".repeat(20 * 1024 * 1024);
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"content\":[{{\"type\":\"text\",\"text\":\"{chunk}\"}}],\"isError\":false}}}}");
                 let _ = out.flush();
