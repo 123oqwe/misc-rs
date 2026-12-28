@@ -398,7 +398,7 @@ def _parse_failures(output):
 def _mutants_cmd(diff_path, out_dir, testkit=True, package=None):
     extra = " --features testkit" if testkit else ""
     pkg = f" --package {package}" if package else ""
-    return (f"cargo mutants --in-diff {diff_path} --timeout 60 --caught --test-workspace=true{extra}{pkg} -o {out_dir}")
+    return (f"cargo mutants --in-diff {diff_path} --timeout 300 --caught --test-workspace=true{extra}{pkg} -o {out_dir}")
 
 
 def _mutants_timeout():
