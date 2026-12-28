@@ -1853,7 +1853,7 @@ def _p15_how_extra_errors(P, cards, errors):
         return
     try:
         r = subprocess.run([sys.executable, "-I", str(ch)], cwd=P.root, capture_output=True, text=True, timeout=120)
-        note_re = re.compile(r"^`[^`]+` 被 P1[0-5]?-[A-Z]\d\d 改掉了，看它的 `to`$")
+        note_re = re.compile(r"^`[^`]+` 被 P1\d*-[A-Z]\w+ 改掉了，看它的 `to`$")
         for line in (r.stdout + r.stderr).splitlines():
             if note_re.match(line.strip()):
                 print(line)

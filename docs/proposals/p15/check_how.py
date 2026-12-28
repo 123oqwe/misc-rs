@@ -9,7 +9,7 @@
   4 说“用前面某张卡做的”：那张卡真的排在前面（含骨架），名字在设计、约定或那张卡里搜得到
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
-import copy, json, os, re, sys
+import copy, fnmatch, json, os, re, sys
 from pathlib import Path
 if not __debug__:
     raise SystemExit("run without -O")
@@ -251,9 +251,6 @@ def _started_ids():
     ids = set()
     cache = {}
     for cid, c in BY.items():
-        if not c.get('tests'):
-            ids.add(cid)
-            continue
         cases = c.get('cases') or []
         if not cases or not isinstance(cases[0], dict):
             continue
@@ -287,7 +284,10 @@ def _moved_notes(i, f, atom):
         if j == i or j not in _started_ids():
             continue
         for x in (other.get('how') or {}).get('change') or []:
-            if not isinstance(x, dict) or x.get('file') != f:
+            if not isinstance(x, dict):
+                continue
+            xf = x.get('file')
+            if not isinstance(xf, str) or not (xf == f or fnmatch.fnmatchcase(f, xf)):
                 continue
             at = x.get('at')
             if not isinstance(at, str) or at.startswith('+'):
@@ -486,6 +486,7 @@ def selftest():
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
     for k in g: assert check(k, g[k]) == [], check(k, g[k])
+    _HOW_STARTED = set()
     def broke(f, want, k=i):
         s = copy.deepcopy(g[k]); f(s); b = check(k, s); assert any(want in x for x in b), (want, b)
     broke(lambda s: s['steps'][0]['green'].pop(), '没归到哪一步')
@@ -505,7 +506,6 @@ def selftest():
     broke(lambda s: s['steps'][0].update(do='照设计做，写 `chain`，把它做完'), '空话')
     broke(lambda s: s['steps'][0].update(do='同上，把 `chain` 也这样写一遍，再接进来'), '指代别处')
     broke(lambda s: s.update(red='就是红的'), 'red 要点名')
-    _HOW_STARTED = set()
     broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
