@@ -11,40 +11,88 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::process::{ChildStdin, ChildStdout};
 
-struct SharedIn(Arc<std::sync::Mutex<ChildStdin>>);
-struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, filter_init: bool, buf: Vec<u8>, late_flag: Arc<AtomicBool> }
+#[derive(Clone, Copy)]
+enum OutMode { Raw, Init(u32), Discover(u32) }
+struct SharedIn { inner: Arc<std::sync::Mutex<ChildStdin>>, rewrite_to: Option<u32> }
+struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, mode: OutMode, buf: Vec<u8>, late_flag: Arc<AtomicBool> }
+fn line_id(text: &str) -> String {
+    text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("").trim().to_string()
+}
 impl AsyncWrite for SharedIn {
-    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
-        let mut g = self.0.lock().unwrap();
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        if let Some(to) = self.rewrite_to {
+            let s = String::from_utf8_lossy(buf);
+            if s.contains("\"id\":0") {
+                let new = s.replacen("\"id\":0", &format!("\"id\":{to}"), 1).into_bytes();
+                let this = &mut *self;
+                let mut g = this.inner.lock().unwrap();
+                return match Pin::new(&mut *g).poll_write(cx, &new) {
+                    Poll::Ready(Ok(k)) if k == new.len() => Poll::Ready(Ok(buf.len())),
+                    Poll::Ready(Ok(_)) => Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::WriteZero, "short write"))),
+                    other => other,
+                };
+            }
+        }
+        let this = &mut *self;
+        let mut g = this.inner.lock().unwrap();
         Pin::new(&mut *g).poll_write(cx, buf)
     }
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        let mut g = self.0.lock().unwrap();
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        let this = &mut *self;
+        let mut g = this.inner.lock().unwrap();
         Pin::new(&mut *g).poll_flush(cx)
     }
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Poll::Ready(Ok(())) }
 }
 impl AsyncRead for SharedOut {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        while self.filter_init {
-            if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
-                let line: Vec<u8> = self.buf.drain(..=pos).collect();
-                let text = String::from_utf8_lossy(&line).to_string();
-                if text.contains("protocolVersion") {
-                    self.buf.splice(0..0, line);
-                    self.filter_init = false;
-                    break;
+        loop {
+            match self.mode {
+                OutMode::Raw => break,
+                OutMode::Init(id) => {
+                    if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = self.buf.drain(..=pos).collect();
+                        let text = String::from_utf8_lossy(&line).to_string();
+                        if text.contains("supportedVersions") && text.contains("2026-07-28") {
+                            self.late_flag.store(true, Ordering::Relaxed);
+                            self.mode = OutMode::Raw;
+                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-discover-success")));
+                        }
+                        if line_id(&text) != id.to_string() { continue; }
+                        if text.contains("protocolVersion") {
+                            self.buf.splice(0..0, line);
+                            self.mode = OutMode::Raw;
+                            break;
+                        }
+                        if text.contains("\"error\"") {
+                            self.mode = OutMode::Raw;
+                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "init-error")));
+                        }
+                        continue;
+                    }
                 }
-                if text.contains("supportedVersions") && text.contains("2026-07-28") {
-                    self.late_flag.store(true, Ordering::Relaxed);
-                    self.filter_init = false;
-                    return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "late-discover-success")));
+                OutMode::Discover(id) => {
+                    if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = self.buf.drain(..=pos).collect();
+                        let text = String::from_utf8_lossy(&line).to_string();
+                        if line_id(&text) != id.to_string() { continue; }
+                        if text.contains("\"error\"") {
+                            self.mode = OutMode::Raw;
+                            return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "discover-error")));
+                        }
+                        if text.contains("supportedVersions") {
+                            self.buf.splice(0..0, line);
+                            self.mode = OutMode::Raw;
+                            break;
+                        }
+                        continue;
+                    }
                 }
-                continue;
             }
             let mut tmp = [0u8; 4096];
             let (res, n) = {
-                let mut g = self.inner.lock().unwrap();
+                let this = &mut *self;
+                let mut g = this.inner.lock().unwrap();
                 let mut rb = ReadBuf::new(&mut tmp);
                 let res = Pin::new(&mut *g).poll_read(cx, &mut rb);
                 (res, rb.filled().len())
@@ -64,7 +112,8 @@ impl AsyncRead for SharedOut {
             self.buf.drain(..n);
             return Poll::Ready(Ok(()));
         }
-        let mut g = self.inner.lock().unwrap();
+        let this = &mut *self;
+        let mut g = this.inner.lock().unwrap();
         Pin::new(&mut *g).poll_read(cx, buf)
     }
 }
@@ -382,10 +431,10 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let out_arc = Arc::new(std::sync::Mutex::new(child.stdout.take().unwrap()));
         let in_arc = Arc::new(std::sync::Mutex::new(child.stdin.take().unwrap()));
         let late_flag = Arc::new(AtomicBool::new(false));
-        let mk = |filter_init: bool| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), filter_init, buf: Vec::new(), late_flag: late_flag.clone() }, SharedIn(in_arc.clone())).with_max_line_length(1024 * 1024);
+        let mk = |mode: OutMode, rewrite: Option<u32>| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), mode, buf: Vec::new(), late_flag: late_flag.clone() }, SharedIn { inner: in_arc.clone(), rewrite_to: rewrite }).with_max_line_length(1024 * 1024);
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
         let remaining = |t: Instant| Duration::from_secs_f64((120.0 - t.elapsed().as_secs_f64()).max(0.1));
-        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(false), discover.clone())).await;
+        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(OutMode::Raw, None), discover.clone())).await;
         let mut v = None; let mut err = String::new(); let mut call_ok = false;
         match r1 {
             Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
@@ -395,13 +444,13 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         if v.is_none() {
             late_flag.store(false, Ordering::Relaxed);
             let mut need_second_discover = false;
-            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await {
+            match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(OutMode::Init(101), Some(101)), ClientLifecycleMode::Initialize)).await {
                 Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
                 Ok(Err(e)) => { err = format!("{err}; init err={e}"); need_second_discover = true; }
                 Err(_) => err = format!("{err}; init timeout"),
             }
             if v.is_none() && (late_flag.load(Ordering::Relaxed) || need_second_discover) {
-                match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(false), discover)).await {
+                match tokio::time::timeout(remaining(t0), NoRoots.serve_with_lifecycle(mk(OutMode::Discover(102), Some(102)), discover)).await {
                     Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); call_ok = c.call_tool(CallToolRequestParams::new("fast")).await.is_ok(); let _ = c.cancel().await; }
                     Ok(Err(e)) => err = format!("{err}; second discover err={e}"),
                     Err(_) => err = format!("{err}; second discover timeout"),
