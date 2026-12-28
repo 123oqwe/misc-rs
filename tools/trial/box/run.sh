@@ -9,6 +9,7 @@ FAKEHOME="$TRIAL/home"
 TMPD="$TRIAL/tmp"
 mkdir -p "$WORK" "$FAKEHOME" "$TMPD"
 FAIL=0
+PS_OK=0
 
 result() {
   local name="$1" status="$2"
@@ -17,13 +18,14 @@ result() {
 }
 
 fail_section() {
-  local name="$1" msg="$2"
-  echo "DETAIL $name: $msg"
-  result "$name" fail
+  echo "DETAIL $1: $2"
+  result "$1" fail
 }
 
+mac_home() { printf '%s' "$HOME"; }
+
 write_macos_profile() {
-  local path="$1" ps_nosandbox="$2" extra="${3:-}" skip_same="${4:-no}"
+  local path="$1" mode="${2:-no}" extra="${3:-}"
   cat > "$path" <<'PROFILE'
 (version 1)
 (allow default)
@@ -31,145 +33,262 @@ write_macos_profile() {
 (allow signal (target same-sandbox))
 (allow signal (signal-number 0))
 (allow mach-priv-task-port (target same-sandbox))
-(allow mach-lookup)
-(deny process-info*)
-PROFILE
-  if [ "$skip_same" != yes ]; then printf '%s\n' '(allow process-info* (target same-sandbox))' >> "$path"; fi
-  cat >> "$path" <<'PROFILE'
+(allow process-info* (target same-sandbox))
+(allow mach-lookup
+  (global-name "com.apple.audio.systemsoundserver")
+  (global-name "com.apple.distributed_notifications@Uv3")
+  (global-name "com.apple.FontObjectsServer")
+  (global-name "com.apple.fonts")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.lsd.mapdb")
+  (global-name "com.apple.PowerManagement.control")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.securityd.xpc")
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.SystemConfiguration.configd"))
 (deny file-ioctl (regex #"^/dev/bpf"))
 (deny file-write*)
 (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
                    (regex #"^/dev/ttys[0-9]+$") (literal "/dev/dtracehelper") (subpath "/dev/fd"))
 (allow file-write* (subpath (param "WORK")) (subpath (param "TMPD")) (subpath "/private/tmp"))
+(allow file-write* (subpath (param "H_LIB_CACHE")) (subpath (param "H_CACHE")) (subpath (param "H_CARGO"))
+                   (subpath (param "H_RUSTUP")) (subpath (param "H_NPM")) (subpath (param "H_PNPM"))
+                   (subpath (param "H_LOCAL_SHARE")) (subpath (param "H_GO")))
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 PROFILE
-  if [ "$ps_nosandbox" = yes ] || [ "$ps_nosandbox" = always ]; then
+  if [ "$mode" = yes ]; then
     printf '%s\n' '(allow process-exec* (literal "/bin/ps") (with no-sandbox))' >> "$path"
   fi
   if [ -n "$extra" ]; then printf '%s\n' "$extra" >> "$path"; fi
 }
 
-macos_cmd() {
+H_REAL="$HOME"
+MD=(-D "WORK=$WORK" -D "TMPD=$TMPD" -D "H_LIB_CACHE=$H_REAL/Library/Caches" -D "H_CACHE=$H_REAL/.cache"
+    -D "H_CARGO=$H_REAL/.cargo" -D "H_RUSTUP=$H_REAL/.rustup" -D "H_NPM=$H_REAL/.npm"
+    -D "H_PNPM=$H_REAL/Library/pnpm" -D "H_LOCAL_SHARE=$H_REAL/.local/share" -D "H_GO=$H_REAL/go")
+
+macos_run() {
   local profile="$1"; shift
-  /usr/bin/sandbox-exec -D "WORK=$WORK" -D "TMPD=$TMPD" -f "$profile" -- "$@"
+  /usr/bin/sandbox-exec "${MD[@]}" -f "$profile" -- "$@"
+}
+
+trial_macos_peek() {
+  mkdir -p "$TRIAL/peek"
+  cat > "$TRIAL/peek/peek.py" <<'PY'
+import ctypes, sys
+lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+def env(pid):
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    n = ctypes.c_size_t(1 << 20)
+    b = ctypes.create_string_buffer(1 << 20)
+    r = lib.sysctl(mib, 3, b, ctypes.byref(n), None, 0)
+    return b.raw[:n.value] if r == 0 else ctypes.get_errno()
+d = env(int(sys.argv[1]))
+print('外:', 'errno %d' % d if isinstance(d, int) else ('看到 ONE' if b'MARK=ONE' in d else '没有 ONE'), end='；', flush=True)
+d = env(int(sys.argv[2]))
+print('同隔离:', 'errno %d' % d if isinstance(d, int) else ('看到 MINE' if b'MARK=MINE' in d else '没有 MINE'), flush=True)
+PY
+  cat > "$TRIAL/peek/a.sb" <<'EOF'
+(version 1)
+(allow default)
+(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(deny process-info* (target others))
+EOF
+  cat > "$TRIAL/peek/b.sb" <<'EOF'
+(version 1)
+(allow default)
+(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(deny process-info*)
+(allow process-info* (target self))
+(allow process-info* (target same-sandbox))
+EOF
+  cat > "$TRIAL/peek/e26.sb" <<'EOF'
+(version 1)
+(allow default)
+(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+EOF
+  cat > "$TRIAL/peek/m.sb" <<'EOF'
+(version 1)
+(allow default)
+(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(deny sysctl-read)
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))
+(allow sysctl-read (sysctl-name-prefix "kern."))
+(deny sysctl-read (sysctl-name "kern.procargs2"))
+EOF
+  cat > "$TRIAL/peek/o.sb" <<'EOF'
+(version 1)
+(allow default)
+(deny appleevent-send job-creation lsopen file-mount mach-priv-task-port mach-task-name signal process-info-setcontrol user-preference-write)
+(allow signal (target same-sandbox))
+(allow mach-priv-task-port (target same-sandbox))
+(deny sysctl-read)
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))
+EOF
+  cat > "$TRIAL/peek/r.sb" <<'EOF'
+(version 1)
+(deny default)
+(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)
+(allow process-info* (target same-sandbox))
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))
+EOF
+  MARK=ONE python3 -c 'import time; time.sleep(600)' &
+  local outside=$!
+  sleep 0.3
+  local rule out
+  for rule in a b e26 m o r; do
+    out=$(sandbox-exec -f "$TRIAL/peek/$rule.sb" -- /bin/sh -c \
+      "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
+    echo "T2 peek rule=$rule $out"
+  done
+  kill "$outside" 2>/dev/null
 }
 
 trial_macos_rules() {
   local profile="$TRIAL/rules.sb"
   write_macos_profile "$profile" no
   local cmds=(
-    "true"
-    "sh -c 'echo hi > f && cat f'"
-    "mkdir -p one/two && rmdir one/two"
-    "git --version"
-    "cargo --version"
-    "ls /"
+    "read:/bin/cat /etc/hosts"
+    "write-work:sh -c 'echo hi > f && cat f'"
+    "write-tmp:sh -c 'echo hi > /tmp/oa-trial.box && rm /tmp/oa-trial.box'"
+    "git:sh -c 'rm -rf repo bare.git clone && git init -q --bare bare.git && git clone -q bare.git clone && cd clone && git config user.email a@b && git config user.name a && echo x > a && git add a && git commit -qm x && git remote add up ../bare.git && git fetch -q up'"
+    "cargo:sh -c 'rm -rf rustproj && mkdir -p rustproj/src && printf \"[package]\\nname=\\\"t\\\"\\nversion=\\\"0.1.0\\\"\\nedition=\\\"2021\\\"\\n\" > rustproj/Cargo.toml && echo \"fn main(){}\" > rustproj/src/main.rs && CARGO_TARGET_DIR=\"$WORK/cargo-target\" cargo build -q --offline --manifest-path rustproj/Cargo.toml'"
+    "npm:sh -c 'rm -rf npmproj && mkdir npmproj && printf \"{\\\"name\\\":\\\"t\\\",\\\"version\\\":\\\"1.0.0\\\"}\\n\" > npmproj/package.json && cd npmproj && npm install --offline --no-audit --no-fund --ignore-scripts'"
+    "venv:sh -c 'rm -rf venvproj && mkdir venvproj && python3 -m venv venvproj/venv && venvproj/venv/bin/python -c \"print(1)\"'"
+    "local-server:sh server_check.sh"
+    "test:sh -c 'printf \"import unittest\\nclass T(unittest.TestCase):\\n    def test_x(self): self.assertTrue(True)\\n\" > test_ok.py && python3 -m unittest -q test_ok'"
   )
-  local name cmd rc direct_rc sand_rc
-  for cmd in "${cmds[@]}"; do
-    name=$(printf '%s' "$cmd" | tr ' /' '__' | cut -c1-40)
-    (cd "$WORK" && HOME="$FAKEHOME" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct.err"; direct_rc=$?
-    (cd "$WORK" && HOME="$FAKEHOME" WORK="$WORK" TMPD="$TMPD" PROFILE="$profile" TEST_CMD="$cmd" /bin/sh -c 'exec /usr/bin/sandbox-exec -D "WORK=$WORK" -D "TMPD=$TMPD" -f "$PROFILE" -- /bin/bash -c "$TEST_CMD"') >/dev/null 2>"$TRIAL/sand.err"; sand_rc=$?
+  cat > "$WORK/server_check.sh" <<'SH'
+#!/bin/sh
+python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1 &
+p=$!
+sleep 0.5
+curl -fsS http://127.0.0.1:18080/ >/dev/null
+rc=$?
+kill "$p"
+wait "$p" 2>/dev/null
+exit "$rc"
+SH
+  echo "SKIP husky install: npm package not cached offline"
+  echo "SKIP pip install: no local wheel cache in offline trial"
+  echo "SKIP curl arbitrary url: offline trial has no internet"
+  echo "SKIP git ssh: no ssh-agent/network in offline trial"
+  echo "SKIP docker build/brew install/sudo/npm i -g/cargo install/git config --global/swift build: require network or admin in offline trial"
+  local entry label cmd direct_rc sand_rc
+  for entry in "${cmds[@]}"; do
+    label=${entry%%:*}; cmd=${entry#*:}
+    (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct.err"; direct_rc=$?
+    (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand.err"; sand_rc=$?
+    echo "T2 daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$direct_rc" -ne 0 ] || [ "$sand_rc" -ne 0 ]; then
-      fail_section trial_macos_rules_keep_daily_commands "command [$cmd] direct=$direct_rc sandbox=$sand_rc stderr=$(tr '\n' ' ' < "$TRIAL/sand.err")"
+      fail_section trial_macos_rules_keep_daily_commands "$label direct=$direct_rc sandbox=$sand_rc $(tr '\n' ' ' < "$TRIAL/sand.err")"
       return
     fi
   done
   rm -f "$FAKEHOME/a"
   (HOME="$FAKEHOME" bash -c "echo x > '$FAKEHOME/a'") >/dev/null 2>&1
-  if [ ! -f "$FAKEHOME/a" ]; then fail_section trial_macos_rules_keep_daily_commands "direct write to fake home failed"; return; fi
+  if [ ! -f "$FAKEHOME/a" ]; then fail_section trial_macos_rules_keep_daily_commands "direct write fake home failed"; return; fi
   rm -f "$FAKEHOME/a"
-  if macos_cmd "$profile" /bin/sh -c "echo x > '$FAKEHOME/a'" >/dev/null 2>"$TRIAL/home.err"; then
-    fail_section trial_macos_rules_keep_daily_commands "sandbox wrote fake home"
-    return
+  if (HOME="$FAKEHOME" macos_run "$profile" /bin/sh -c "echo x > '$FAKEHOME/a'") >/dev/null 2>"$TRIAL/home.err"; then
+    fail_section trial_macos_rules_keep_daily_commands "sandbox wrote fake home"; return
   fi
-  if [ -e "$FAKEHOME/a" ]; then fail_section trial_macos_rules_keep_daily_commands "sandbox left file in fake home"; return; fi
+  if [ -e "$FAKEHOME/a" ]; then fail_section trial_macos_rules_keep_daily_commands "sandbox left fake home file"; return; fi
+  echo "T2 daily write-fake-home direct=0 sandbox=denied"
   result trial_macos_rules_keep_daily_commands ok
 }
 
 trial_macos_ps() {
   local p_with="$TRIAL/ps-with.sb" p_without="$TRIAL/ps-without.sb"
   write_macos_profile "$p_with" yes
-  write_macos_profile "$p_without" always "" yes
-  MARK=ONE sleep 600 &
+  write_macos_profile "$p_without" no
+  MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local sleeper=$!
   sleep 0.3
-  local direct; direct=$(ps -Eww -ax 2>&1 || true)
+  local direct; direct=$(ps -Eww -ax 2>&1)
   if ! printf '%s' "$direct" | grep -q 'MARK=ONE'; then
-    kill "$sleeper" 2>/dev/null || true
+    kill "$sleeper" 2>/dev/null
     fail_section trial_macos_ps_shows_no_other_session "direct ps did not show ONE"
     return
   fi
-  local p out_with out_without pid_ok pid_out ok_profile=0
+  local p out pid_out pid_rc one
   for p in "$p_with" "$p_without"; do
-    out=$(macos_cmd "$p" /bin/ps -Eww -ax 2>&1 || true)
-    pid_out=$(macos_cmd "$p" /bin/sh -c "/bin/ps -o pid= -p \$\$" 2>&1); pid_ok=$?
-    if [ "$p" = "$p_with" ]; then out_with="$out"; else out_without="$out"; fi
-    local one; one=$(printf '%s' "$out" | grep -c 'MARK=ONE')
-    echo "T2 ps $(basename "$p") one=$one pid_rc=$pid_ok pid=${pid_out//[[:space:]]/}"
-    if [ "$pid_ok" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && [ "$one" -eq 0 ]; then ok_profile=1; fi
+    out=$(macos_run "$p" /bin/ps -Eww -ax 2>&1)
+    pid_out=$(macos_run "$p" /bin/sh -c 'ps -o pid= -p $$' 2>&1); pid_rc=$?
+    one=$(printf '%s' "$out" | grep -c 'MARK=ONE')
+    echo "T2 ps $(basename "$p") one=$one pid_rc=$pid_rc pid=${pid_out//[[:space:]]/}"
+    if [ "$pid_rc" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && [ "$one" -eq 0 ]; then PS_OK=1; fi
   done
-  kill "$sleeper" 2>/dev/null || true
-  if [ "$ok_profile" -eq 1 ]; then
+  kill "$sleeper" 2>/dev/null
+  trial_macos_peek
+  if [ "$PS_OK" -eq 1 ]; then
     result trial_macos_ps_shows_no_other_session ok
   else
-    echo "T2 ps conclusion: /bin/ps is setuid; without no-sandbox it cannot run; tokens must use forwarding, not environment"
-    result trial_macos_ps_shows_no_other_session ok
+    fail_section trial_macos_ps_shows_no_other_session "no profile hides ONE while ps -p works"
   fi
 }
 
 trial_macos_kill_gpg() {
   local profile="$TRIAL/rules.sb"
   write_macos_profile "$profile" no
-  # direct kill works
   sleep 600 & local victim=$!
   if ! kill -0 "$victim" 2>/dev/null; then fail_section trial_macos_kill_and_gpg_are_answered "direct victim missing"; return; fi
-  kill "$victim" 2>/dev/null || true
-  sleep 600 & victim=$!
-  sleep 0.2
-  if ! bash -c "kill '$victim'"; then kill "$victim" 2>/dev/null || true; fail_section trial_macos_kill_and_gpg_are_answered "direct kill failed"; return; fi
-  kill -0 "$victim" 2>/dev/null && kill -9 "$victim" 2>/dev/null || true
-  wait "$victim" 2>/dev/null || true
-  macos_cmd "$profile" sleep 600 & local sand_victim=$!
+  if ! bash -c "kill '$victim'"; then kill "$victim" 2>/dev/null; fail_section trial_macos_kill_and_gpg_are_answered "direct kill failed"; return; fi
+  kill -9 "$victim" 2>/dev/null || true
+  wait "$victim" 2>/dev/null
+  /usr/bin/sandbox-exec "${MD[@]}" -f "$profile" -- /bin/sleep 600 & local sand_victim=$!
   sleep 0.3
   local kill_line
-  if macos_cmd "$profile" /bin/kill "$sand_victim" 2>"$TRIAL/kill.err"; then kill_line="works"; else kill_line="refused $(tr '\n' ' ' < "$TRIAL/kill.err")"; fi
-  kill -9 "$sand_victim" 2>/dev/null || true
-  wait "$sand_victim" 2>/dev/null || true
+  if macos_run "$profile" /bin/kill "$sand_victim" 2>"$TRIAL/kill.err"; then kill_line="works"; else kill_line="refused $(tr '\n' ' ' < "$TRIAL/kill.err")"; fi
+  kill -9 "$sand_victim" 2>/dev/null
+  wait "$sand_victim" 2>/dev/null
   echo "T2 kill $kill_line"
-  if ! command -v gpg >/dev/null 2>&1; then brew install gnupg >/dev/null 2>&1 || true; fi
+  if ! command -v gpg >/dev/null 2>&1; then brew install gnupg >/dev/null 2>&1; fi
   if ! command -v gpg >/dev/null 2>&1; then fail_section trial_macos_kill_and_gpg_are_answered "gpg missing"; return; fi
-  local gnupg="$TRIAL/gnupg" repo="$TRIAL/gpg-repo"
-  rm -rf "$gnupg" "$repo"; mkdir -p "$gnupg" "$repo"
-  chmod 700 "$gnupg"
+  local gnupg="$TMPD/gnupg" repo="$WORK/gpg-repo"
+  rm -rf "$gnupg" "$repo"; mkdir -p "$gnupg" "$repo"; chmod 700 "$gnupg"
   GNUPGHOME="$gnupg" gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Trial <trial@example.com>' ed25519 sign 0 >/dev/null 2>&1
-  local keyid; keyid=$(GNUPGHOME="$gnupg" gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="sec"{print $5; exit}')
-  if [ -z "$keyid" ]; then fail_section trial_macos_kill_and_gpg_are_answered "gpg key generation failed"; return; fi
   (cd "$repo" && git init -q && git config user.email trial@example.com && git config user.name Trial && echo x > a && git add a && GNUPGHOME="$gnupg" git commit -S -m x) >/dev/null 2>"$TRIAL/gpg.out"; local direct_gpg=$?
   if [ "$direct_gpg" -ne 0 ]; then fail_section trial_macos_kill_and_gpg_are_answered "direct gpg commit failed $(tr '\n' ' ' < "$TRIAL/gpg.out")"; return; fi
-  echo direct_gpg=works
-  local sock="$gnupg/S.gpg-agent"
+  echo "T2 gpg direct=works"
+  printf '%s\n' '(allow file-write* (subpath (param "GNUPG")))' '(deny file-read* file-write* (subpath (param "PRIV")))' > "$TRIAL/gpg-extra.sb"
   local p2="$TRIAL/gpg.sb"
-  write_macos_profile "$p2" no "(deny file-read* (subpath (param \"PRIV\")))(allow file-read* file-write* (subpath (param \"GNUPG\")))"
-  if /usr/bin/sandbox-exec -D "WORK=$WORK" -D "TMPD=$TMPD" -D "GNUPG=$gnupg" -D "PRIV=$gnupg/private-keys-v1.d" -f "$p2" -- bash -c "cd '$repo' && echo y >> a && git add a && GNUPGHOME='$gnupg' git commit -S -m y" >/dev/null 2>"$TRIAL/gpg.err"; then
-    echo "T2 gpg works"
+  cat "$profile" > "$p2"
+  cat "$TRIAL/gpg-extra.sb" >> "$p2"
+  if /usr/bin/sandbox-exec "${MD[@]}" -D "GNUPG=$gnupg" -D "PRIV=$gnupg/private-keys-v1.d" -f "$p2" -- bash -c "cd '$repo' && echo y >> a && git add a && GNUPGHOME='$gnupg' git commit -S -m y" >/dev/null 2>"$TRIAL/gpg.err"; then
+    echo "T2 gpg inside=works"
   else
-    echo "T2 gpg refused $(tr '\n' ' ' < "$TRIAL/gpg.err")"
+    echo "T2 gpg inside=refused $(tr '\n' ' ' < "$TRIAL/gpg.err")"
   fi
+  if [ -r "$gnupg/private-keys-v1.d" ]; then echo "T2 gpg private_dir_readable_outside=yes"; fi
   result trial_macos_kill_and_gpg_are_answered ok
 }
 
 trial_macos_cost() {
   local profile="$TRIAL/cost.sb"
   write_macos_profile "$profile" no
-  python3 - "$profile" "$WORK" "$TMPD" <<'PY'
+  python3 - "$profile" "${MD[@]}" <<'PY'
 import statistics, subprocess, sys, time
-profile, work, tmpd = sys.argv[1:4]
+profile = sys.argv[1]
+dargs = sys.argv[2:]
 direct, sand = [], []
 for _ in range(50):
-    t=time.perf_counter(); subprocess.run(["/usr/bin/true"], check=True); direct.append(time.perf_counter()-t)
-    t=time.perf_counter(); subprocess.run(["/usr/bin/sandbox-exec","-D",f"WORK={work}","-D",f"TMPD={tmpd}","-f",profile,"--","/usr/bin/true"], check=True); sand.append(time.perf_counter()-t)
-d=statistics.median(direct)*1000; s=statistics.median(sand)*1000; diff=s-d
+    t = time.perf_counter(); subprocess.run(["/usr/bin/true"], check=True); direct.append(time.perf_counter() - t)
+    t = time.perf_counter(); subprocess.run(["/usr/bin/sandbox-exec", *dargs, "-f", profile, "--", "/usr/bin/true"], check=True); sand.append(time.perf_counter() - t)
+d = statistics.median(direct) * 1000; s = statistics.median(sand) * 1000; diff = s - d
 print(f"T2 cost direct_ms={d:.2f} sandbox_ms={s:.2f} diff_ms={diff:.2f}")
 sys.exit(0 if diff <= 50 else 1)
 PY
@@ -184,10 +303,14 @@ run_macos() {
 }
 
 # ---------- Linux ----------
+BWRAP_OPTS=(timeout 30s bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc
+  --ro-bind / / --dev /dev --proc /proc --tmpfs /run --bind /tmp /tmp --chdir "$ROOT")
+BWRAP=("${BWRAP_OPTS[@]}" --)
+
 ensure_linux_tools() {
-  if ! command -v gpg >/dev/null 2>&1; then sudo apt-get update >/dev/null && sudo apt-get install -y gnupg >/dev/null || true; fi
+  if ! command -v gpg >/dev/null 2>&1; then sudo apt-get update >/dev/null && sudo apt-get install -y gnupg >/dev/null; fi
   if ! command -v tsx >/dev/null 2>&1; then
-    if ! command -v node >/dev/null 2>&1; then sudo apt-get update >/dev/null && sudo apt-get install -y nodejs npm >/dev/null || true; fi
+    if ! command -v node >/dev/null 2>&1; then sudo apt-get update >/dev/null && sudo apt-get install -y nodejs npm >/dev/null; fi
     if command -v npm >/dev/null 2>&1; then sudo npm install -g tsx >/dev/null 2>&1 || true; fi
     if ! command -v tsx >/dev/null 2>&1; then
       for d in /usr/local/bin /home/runner/.npm-global/bin "$HOME/.npm-global/bin"; do [ -x "$d/tsx" ] && export PATH="$d:$PATH"; done
@@ -201,48 +324,81 @@ ensure_linux_tools() {
     sudo apt-get update >/dev/null || true
     sudo apt-get install -y python3.14 >/dev/null 2>&1 || true
   fi
-  if ! command -v "$PY" >/dev/null 2>&1; then
-    if command -v python3 >/dev/null 2>&1; then
-      ver=$(python3 -c 'import sys; print(sys.version_info[:2])' 2>/dev/null || true)
-      if echo "$ver" | grep -q '3, 1[4-9]'; then PY=python3; fi
-    fi
-  fi
   if ! command -v "$PY" >/dev/null 2>&1; then echo "DETAIL python3.14 missing"; return 1; fi
   sudo loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
   export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
   mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
-  return 0
 }
 
-bwrap_opts() {
-  printf '%s\n' timeout 30s bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc \
-    --ro-bind / / --dev /dev --proc /proc --tmpfs /run --bind /tmp /tmp --chdir "$ROOT"
-}
-
-bwrap_base() {
-  printf '%s\n' $(bwrap_opts) --
+write_linux_helpers() {
+  cat > "$TRIAL/landlock_exec.py" <<'PY'
+import ctypes, os, sys
+lib = ctypes.CDLL(None, use_errno=True)
+class Attr(ctypes.Structure):
+    _fields_ = [("fs", ctypes.c_uint64), ("net", ctypes.c_uint64), ("scoped", ctypes.c_uint64)]
+if len(sys.argv) < 2:
+    sys.exit(2)
+attr = Attr(0, 0, 1)
+fd = lib.syscall(444, ctypes.byref(attr), ctypes.sizeof(attr), 0)
+if fd < 0:
+    print("landlock_create_ruleset failed errno", ctypes.get_errno(), file=sys.stderr); sys.exit(111)
+if lib.prctl(38, 1, 0, 0, 0) != 0:
+    print("no_new_privs failed", ctypes.get_errno(), file=sys.stderr); sys.exit(112)
+if lib.syscall(446, fd, 0) != 0:
+    print("landlock_restrict_self failed", ctypes.get_errno(), file=sys.stderr); sys.exit(113)
+os.close(fd)
+os.execvp(sys.argv[1], sys.argv[1:])
+PY
+  cat > "$TRIAL/seccomp_exec.py" <<'PY'
+import ctypes, os, sys
+class Filter(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_uint16), ("jt", ctypes.c_uint8), ("jf", ctypes.c_uint8), ("k", ctypes.c_uint32)]
+class Prog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_uint16), ("filter", ctypes.POINTER(Filter))]
+BPF_LD, BPF_W, BPF_ABS = 0x00, 0x00, 0x20
+BPF_JMP, BPF_JEQ, BPF_K = 0x05, 0x10, 0x00
+BPF_RET = 0x06
+SECCOMP_RET_ALLOW = 0x7fff0000
+SECCOMP_RET_ERRNO = 0x00050000
+def ld(off): return Filter(BPF_LD | BPF_W | BPF_ABS, 0, 0, off)
+def jeq(v, jt, jf): return Filter(BPF_JMP | BPF_JEQ | BPF_K, jt, jf, v)
+def ret(v): return Filter(BPF_RET | BPF_K, 0, 0, v)
+ins = [ld(0), jeq(41, 0, 2), ld(16), jeq(1, 2, 0), ret(SECCOMP_RET_ERRNO | 1),
+       ld(0), jeq(53, 0, 2), ld(16), jeq(1, 2, 0), ret(SECCOMP_RET_ERRNO | 1), ret(SECCOMP_RET_ALLOW)]
+arr = (Filter * len(ins))(*ins)
+prog = Prog(len(ins), arr)
+lib = ctypes.CDLL(None, use_errno=True)
+if lib.prctl(38, 1, 0, 0, 0) != 0:
+    print("no_new_privs failed", ctypes.get_errno(), file=sys.stderr); sys.exit(111)
+if lib.prctl(22, 2, ctypes.byref(prog), 0, 0) != 0:
+    print("seccomp failed", ctypes.get_errno(), file=sys.stderr); sys.exit(112)
+os.execvp(sys.argv[1], sys.argv[1:])
+PY
 }
 
 trial_linux_four_ways() {
   if ! ensure_linux_tools; then fail_section trial_linux_four_ways "tools missing"; return; fi
+  write_linux_helpers
   local py="$PY"
   local sock="$XDG_RUNTIME_DIR/oa-trial.sock"
   cat > "$TRIAL/sock_server.py" <<'PY'
 import os, socket, sys, threading, time
-path=sys.argv[1]
+path = sys.argv[1]
 try: os.unlink(path)
 except FileNotFoundError: pass
 def serve(s):
     while True:
-        c,_=s.accept()
+        c, _ = s.accept()
         try: c.sendall(b"yes\n")
         except OSError: pass
         c.close()
-for s in (socket.socket(socket.AF_UNIX, socket.SOCK_STREAM),):
-    s.bind(path); s.listen(5); threading.Thread(target=serve,args=(s,),daemon=True).start()
-a=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); a.bind("\0oa-trial"); a.listen(5)
-threading.Thread(target=serve,args=(a,),daemon=True).start()
-open(sys.argv[2],"w").write("ready\n")
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(path); s.listen(5)
+threading.Thread(target=serve, args=(s,), daemon=True).start()
+a = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+a.bind("\0oa-trial"); a.listen(5)
+threading.Thread(target=serve, args=(a,), daemon=True).start()
+open(sys.argv[2], "w").write("ready\n")
 time.sleep(600)
 PY
   rm -f "$TRIAL/sock.ready"
@@ -252,13 +408,13 @@ PY
   cat > "$TRIAL/connect.py" <<'PY'
 import errno, socket, sys
 kind, name = sys.argv[1], sys.argv[2]
-s=socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try:
     s.settimeout(2)
-    s.connect(name if kind=="file" else "\0"+name)
+    s.connect(name if kind == "file" else "\0" + name)
     print("YES", s.recv(10).decode().strip())
 except OSError as e:
-    code=getattr(e,"errno",None)
+    code = getattr(e, "errno", None)
     print("ERR", e.__class__.__name__, errno.errorcode.get(code, code), str(e))
     sys.exit(1)
 PY
@@ -268,96 +424,42 @@ if __name__ == "__main__":
     mp.set_start_method("forkserver", force=True)
     print(mp.Pool(2).map(abs, [-1, -2, -3]))
 PY
-  cat > "$TRIAL/tsx_check.ts" <<'TS'
-const value: number = 2;
-console.log("tsx-ok", value + 1);
-TS
-  cat > "$TRIAL/block_af_unix.c" <<'C'
-#include <sys/socket.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#include <errno.h>
-int socket(int domain, int type, int protocol) {
-  if (domain == AF_UNIX) { errno = EPERM; return -1; }
-  return syscall(SYS_socket, domain, type, protocol);
-}
-C
-  mkdir -p "$TRIAL/blockpy"
-  cat > "$TRIAL/blockpy/sitecustomize.py" <<'PY'
-import socket
-
-def _blocked(*args, **kwargs):
-    raise PermissionError(1, "Operation not permitted")
-
-socket.socket = _blocked
-socket.socketpair = _blocked
-PY
+  printf 'const value: number = 2;\nconsole.log("tsx-ok", value + 1);\n' > "$TRIAL/tsx_check.ts"
   local land; land=$("$py" - <<'PY'
-import ctypes, errno, os, platform
-libc=ctypes.CDLL(None, use_errno=True)
-SYS_landlock_create_ruleset=444
-r=libc.syscall(SYS_landlock_create_ruleset, None, 0, 1)
-if r < 0:
-    print("landlock_abi=", -1 if ctypes.get_errno()==errno.ENOSYS else 0, sep="")
-else:
-    print("landlock_abi=", r, sep="")
+import ctypes, errno
+libc = ctypes.CDLL(None, use_errno=True)
+r = libc.syscall(444, None, 0, 1)
+print("landlock_abi=", r if r >= 0 else -ctypes.get_errno(), sep="")
 PY
 )
   echo "$land"
-  local file_ok abstract_ok
-  local method cols
-  fail=0
-  # helper run in a method; args after method name
-  run_method() {
-    local method="$1"; shift
-    local f_out a_out py_rc tsx_rc
-    case "$method" in
-      none)
-        f_out=$("$py" "$TRIAL/connect.py" file "$sock" 2>&1); local frc=$?
-        a_out=$("$py" "$TRIAL/connect.py" abstract "oa-trial" 2>&1); local arc=$?
-        "$py" "$TRIAL/mp_check.py" >/dev/null 2>&1; py_rc=$?
-        tsx "$TRIAL/tsx_check.ts" >/dev/null 2>&1; tsx_rc=$?
-        ;;
-      hide_run)
-        f_out=$($(bwrap_base) /bin/sh -c "'$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
-        a_out=$($(bwrap_base) /bin/sh -c "'$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
-        $(bwrap_base) /bin/sh -c "'$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
-        $(bwrap_base) /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
-        ;;
-      hide_run_landlock)
-        f_out=$($(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
-        a_out=$($(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
-        $(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
-        $(bwrap_opts) --unshare-net -- /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >"$TRIAL/tsx.err" 2>&1; tsx_rc=$?
-        ;;
-      block_af_unix)
-        f_out=$($(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
-        a_out=$($(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
-        $(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
-        $(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
-        ;;
-    esac
-    echo "T3 $method file=${frc}($f_out) abstract=${arc}($a_out) python=${py_rc} tsx=${tsx_rc} tsx_err=$(tr '\n' ' ' < "$TRIAL/tsx.err" 2>/dev/null)"
-    case "$method" in
-      none)
-        [ "$frc" -eq 0 ] && [ "$arc" -eq 0 ] || fail=1 ;;
-      hide_run)
-        if ! { [ "$frc" -ne 0 ] && echo "$f_out" | grep -q 'ENOENT'; }; then fail=1; fi ;;
-      hide_run_landlock)
-        [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
-      block_af_unix)
-        [ "$py_rc" -ne 0 ] || fail=1 ;;
-    esac
-  }
+  local fail=0
   echo "T3 start four ways"
-  run_method none
-  echo "T3 method hide_run"
-  run_method hide_run
-  echo "T3 method landlock"
-  run_method hide_run_landlock
-  echo "T3 method block"
-  run_method block_af_unix
-  kill "$srv" 2>/dev/null || true
+  # none is outside bwrap
+  local f_none a_none py_none tsx_none
+  f_none=$("$py" "$TRIAL/connect.py" file "$sock" 2>&1); local fnrc=$?
+  a_none=$("$py" "$TRIAL/connect.py" abstract oa-trial 2>&1); local anrc=$?
+  "$py" "$TRIAL/mp_check.py" >"$TRIAL/py.err" 2>&1; py_none=$?
+  tsx "$TRIAL/tsx_check.ts" >"$TRIAL/tsx.err" 2>&1; tsx_none=$?
+  echo "T3 none file=$fnrc($f_none) abstract=$anrc($a_none) python=$py_none tsx=$tsx_none"
+  [ "$fnrc" -eq 0 ] && [ "$anrc" -eq 0 ] || fail=1
+  for method in hide_run hide_run_landlock block_af_unix; do
+    local prefix=()
+    [ "$method" = hide_run_landlock ] && prefix=("$TRIAL/landlock_exec.py")
+    [ "$method" = block_af_unix ] && prefix=("$TRIAL/seccomp_exec.py")
+    local cmd_prefix=""; [ ${#prefix[@]} -gt 0 ] && cmd_prefix="'$py' ${prefix[*]}"
+    f_out=$("${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
+    a_out=$("${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
+    "${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/mp_check.py'" >"$TRIAL/py.err" 2>&1; py_rc=$?
+    "${BWRAP[@]}" /bin/sh -c "$cmd_prefix tsx '$TRIAL/tsx_check.ts'" >"$TRIAL/tsx.err" 2>&1; tsx_rc=$?
+    echo "T3 $method file=$frc($f_out) abstract=$arc($a_out) python=$py_rc tsx=$tsx_rc py_err=$(tr '\n' ' ' < "$TRIAL/py.err") tsx_err=$(tr '\n' ' ' < "$TRIAL/tsx.err")"
+    case "$method" in
+      hide_run) { [ "$frc" -ne 0 ] && echo "$f_out" | grep -q 'ENOENT'; } || fail=1 ;;
+      hide_run_landlock) [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
+      block_af_unix) [ "$py_rc" -ne 0 ] || fail=1 ;;
+    esac
+  done
+  kill "$srv" 2>/dev/null
   if [ "$fail" -eq 0 ]; then result trial_linux_four_ways ok; else result trial_linux_four_ways fail; fi
 }
 
@@ -367,11 +469,11 @@ trial_helper() {
   [ -x "$src" ] || { fail_section trial_helper_runs_from_any_folder "binary missing"; return; }
   local dir1="$TRIAL/bin" dir2="/tmp/oa-helper"
   mkdir -p "$dir1" "$dir2"; cp "$src" "$dir1/openagent"; cp "$src" "$dir2/openagent"
-  local out1 out2 rc1 rc2 out3 rc3
-  out1=$($(bwrap_opts) --tmpfs /tmp --ro-bind "$dir1/openagent" "$dir1/openagent" -- "$dir1/openagent" __box-exec -- /bin/echo hi 2>&1); rc1=$?
-  out2=$($(bwrap_opts) --tmpfs /tmp --ro-bind "$dir2/openagent" "$dir2/openagent" -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc2=$?
-  out3=$($(bwrap_opts) --tmpfs /tmp -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc3=$?
-  echo "T4 $dir1 rc=$rc1 out=$out1 $dir2 rc=$rc2 out=$out2 without-bind rc=$rc3 out=$out3"
+  local out1 out2 out3 rc1 rc2 rc3
+  out1=$("${BWRAP_OPTS[@]}" --tmpfs /tmp --ro-bind "$dir1/openagent" "$dir1/openagent" -- "$dir1/openagent" __box-exec -- /bin/echo hi 2>&1); rc1=$?
+  out2=$("${BWRAP_OPTS[@]}" --tmpfs /tmp --ro-bind "$dir2/openagent" "$dir2/openagent" -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc2=$?
+  out3=$("${BWRAP_OPTS[@]}" --tmpfs /tmp -- "$dir2/openagent" __box-exec -- /bin/echo hi 2>&1); rc3=$?
+  echo "T4 helper dir1=$dir1 rc=$rc1 out=$out1; dir2=$dir2 rc=$rc2 out=$out2; without_bind rc=$rc3 out=$out3"
   if [ "$rc1" -eq 0 ] && [ "$out1" = hi ] && [ "$rc2" -eq 0 ] && [ "$out2" = hi ] && { [ "$rc3" -ne 0 ] || [ "$out3" != hi ]; }; then
     result trial_helper_runs_from_any_folder ok
   else
@@ -399,67 +501,66 @@ exit "$rc"
 SH
   chmod +x "$TRIAL/scope_helper.sh"
   local py="$PY"
-  # baseline: without limits can allocate 400 MiB
   local base_out base_rc
-  base_out=$($(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024); print("alloc",len(b))' 2>&1); base_rc=$?
+  base_out=$("${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024); print("alloc", len(b))' 2>&1); base_rc=$?
   echo "T3 scope baseline_rc=$base_rc $base_out"
-  # case 1
-  echo "T3 scope case1 start"
-  local out1 rc1 bgpid helper oom1
-  systemd-run --user --scope --quiet --collect --unit="$unit_mem" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
+  local bgpid helper oom1 journal_hit child_rc rc1 ok=1
+  systemd-run --user --scope --quiet --collect --unit="$unit_mem" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
   bgpid=$!
   for _ in $(seq 1 60); do kill -0 "$bgpid" 2>/dev/null || break; sleep 1; done
-  kill -0 "$bgpid" 2>/dev/null && kill "$bgpid" 2>/dev/null || true
+  if kill -0 "$bgpid" 2>/dev/null; then kill "$bgpid" 2>/dev/null; ok=0; fi
   wait "$bgpid" 2>/dev/null; rc1=$?
   cat "$TRIAL/scope1.out"
-  echo "T3 scope case1 systemd_rc=$rc1 systemd_pid=$bgpid"
   helper=$(sed -n 's/^SCOPE_HELPER pid=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   oom1=$(sed -n 's/.*oom_kill=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
-  local child_rc; child_rc=$(sed -n 's/.*rc=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
-  local child_out; child_out=$(awk '/^SCOPE_HELPER/{print}' "$TRIAL/scope1.out")
-  # journal must not contain the command text
-  local journal_hit; journal_hit=$(journalctl --user --no-pager -u "$unit_mem" 2>/dev/null | grep -c 'bytearray' || true)
-  echo "T3 scope mem helper_pid=$helper child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
-  local ok=1
-  [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] || ok=0
-  [ "$helper" = "$bgpid" ] || ok=0
-  [ "$journal_hit" = 0 ] || ok=0
-  # case 2 kill
-  echo "T3 scope case2 start"
-  systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" $(bwrap_base) /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
+  child_rc=$(sed -n 's/.*rc=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
+  journal_hit=$(journalctl --user --no-pager -u "${unit_mem}.scope" 2>/dev/null | grep -c 'bytearray' || true)
+  echo "T3 scope mem helper_pid=$helper systemd_pid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
+  { [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] && [ "$helper" = "$bgpid" ] && [ "$journal_hit" = 0 ]; } || ok=0
+  # case 2: kill scope with process group, must observe sleeps first and be gone within 2s
+  systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
   local kp=$!
-  sleep 1
-  systemctl --user kill --kill-whom=all --signal=SIGKILL "$unit_kill" >/dev/null 2>&1 || true
-  wait "$kp" 2>/dev/null || true
-  sleep 1
-  local leftovers units
-  leftovers=$(ps -eo args= | grep -E '(^|[ /])sleep 600$' | grep -v grep | wc -l | tr -d ' ')
-  units=$(systemctl --user list-units "oa-trial-*" --no-legend --plain 2>/dev/null | wc -l | tr -d ' ')
-  echo "T3 scope kill leftover_sleep=$leftovers units=$units"
-  [ "$leftovers" = 0 ] && [ "$units" = 0 ] || ok=0
-  # case 3 no Delegate (print only)
-  local out3 rc3
-  timeout 120s systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 || true
-  out3=$(cat "$TRIAL/scope3.out")
-  echo "T3 scope no_delegate $(echo "$out3" | tail -1)"
+  local started=0
+  for _ in $(seq 1 20); do
+    if [ "$(ps -eo args= | grep -c '^sleep 600$' || true)" -ge 2 ]; then started=1; break; fi
+    sleep 0.1
+  done
+  local kill_rc=0
+  systemctl --user kill --kill-whom=all --signal=SIGKILL "${unit_kill}.scope" 2>"$TRIAL/scope2.err" || kill_rc=$?
+  local gone=0 leftovers=999 units=999
+  for _ in $(seq 1 20); do
+    leftovers=$(ps -eo args= | grep -c '^sleep 600$' || true)
+    units=$(systemctl --user list-units "oa-trial-*" --no-legend --plain 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$leftovers" -eq 0 ] && [ "$units" -eq 0 ]; then gone=1; break; fi
+    sleep 0.1
+  done
+  wait "$kp" 2>/dev/null
+  echo "T3 scope kill started=$started kill_rc=$kill_rc leftovers=$leftovers units=$units gone_2s=$gone err=$(tr '\n' ' ' < "$TRIAL/scope2.err")"
+  { [ "$started" -eq 1 ] && [ "$kill_rc" -eq 0 ] && [ "$gone" -eq 1 ]; } || ok=0
+  # case 3: print only without Delegate
+  systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
+  local np=$!
+  for _ in $(seq 1 60); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$np" 2>/dev/null; then kill "$np" 2>/dev/null; fi
+  wait "$np" 2>/dev/null
+  echo "T3 scope no_delegate $(tr '\n' ' ' < "$TRIAL/scope3.out")"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
 }
 
 trial_locked() {
   if [ "${USERNS:-open}" != locked ]; then result trial_linux_bwrap_profile_is_enough ok; return; fi
   local out1 rc1
-  out1=$($(bwrap_base) /bin/true 2>&1); rc1=$?
+  out1=$("${BWRAP[@]}" /bin/true 2>&1); rc1=$?
   echo "T3 locked first rc=$rc1 $(echo "$out1" | tr '\n' ' ')"
   if [ "$rc1" -eq 0 ]; then fail_section trial_linux_bwrap_profile_is_enough "bwrap unexpectedly worked before AppArmor config"; return; fi
   if ! echo "$out1" | grep -Eq 'Permission denied|Failed RTM_NEWADDR|No permissions to create'; then
     fail_section trial_linux_bwrap_profile_is_enough "unexpected error: $out1"; return
   fi
   printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }' | sudo tee /etc/apparmor.d/bwrap >/dev/null
-  sudo systemctl reload apparmor >/dev/null 2>&1 || true
-  local out2 rc2
-  out2=$($(bwrap_base) /bin/true 2>&1); rc2=$?
-  local out3 rc3
-  out3=$($(bwrap_base) /usr/bin/bwrap --unshare-user --ro-bind / / /bin/true 2>&1); rc3=$?
+  sudo systemctl reload apparmor >/dev/null 2>&1
+  local out2 rc2 out3 rc3
+  out2=$("${BWRAP[@]}" /bin/true 2>&1); rc2=$?
+  out3=$("${BWRAP[@]}" /usr/bin/bwrap --unshare-user --ro-bind / / /bin/true 2>&1); rc3=$?
   echo "T3 locked after_config rc=$rc2 nested_rc=$rc3 nested_out=$(echo "$out3" | tr '\n' ' ')"
   if [ "$rc2" -eq 0 ]; then result trial_linux_bwrap_profile_is_enough ok; else result trial_linux_bwrap_profile_is_enough fail; fi
 }
