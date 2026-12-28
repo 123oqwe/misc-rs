@@ -69,14 +69,23 @@ def _load_bundle(path):
     if raw_lines and raw_lines[-1] == b"":
         raw_lines.pop()
     product_log = path.suffix == ".jsonl"
+    prefix = b'{"v":'
     product_prefix = raw.lstrip().startswith(b'{"v"')
     saw_product_batch = False
+
+    def incomplete_product(raw_line):
+        s = raw_line.lstrip()
+        if not s:
+            return False
+        return s.startswith(prefix) or prefix.startswith(s)
+
     for index, raw_line in enumerate(raw_lines):
         is_last = index == len(raw_lines) - 1 and not raw.endswith(b"\n")
         try:
             line = raw_line.decode("utf-8")
         except UnicodeDecodeError:
-            if product_log and is_last and (saw_product_batch or product_prefix):
+            if (product_log and is_last and (saw_product_batch or product_prefix)
+                    and incomplete_product(raw_line)):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -84,8 +93,10 @@ def _load_bundle(path):
             continue
         try:
             row = json.loads(line)
-        except json.JSONDecodeError:
-            if product_log and is_last and (saw_product_batch or product_prefix):
+        except json.JSONDecodeError as exc:
+            if (product_log and is_last and (saw_product_batch or product_prefix)
+                    and incomplete_product(line.encode("utf-8"))
+                    and (exc.pos >= len(line) or exc.msg.startswith("Unterminated string"))):
                 print("skip incomplete last line in %s" % path, file=sys.stderr)
                 continue
             raise
@@ -314,7 +325,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 started.append(entry)
 
     def is_shell(entry):
-        name = entry.get("name") or ""
+        name = call_view(entry)[0] or ""
         return name in ("bash", "shell", "exec") or name.endswith("__bash")
 
     def simple(value):
@@ -343,7 +354,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
         return differs(left, right)
 
     def is_non_network(entry):
-        name = entry.get("name") or ""
+        name = call_view(entry)[0] or ""
         return name in {"read", "write", "edit", "ls", "grep", "find", "glob", "todo"} or (name.startswith("todo_") and "__" not in name)
 
     def name_matches(entry, req):
@@ -464,7 +475,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 candidates.append({
                     "session": cand["session"],
                     "call": cand["call"],
-                    "name": cand["name"],
+                    "name": call_view(cand)[0],
                     "reason": cand["reason"],
                     "at_ms": cand["at_ms"],
                     "approved_args": (capproval.get("edited_args") if capproval and capproval.get("edited_args") is not None else (capproval.get("original_args") if capproval else None)),
@@ -497,13 +508,13 @@ def audit(events, requests, grants, allow_same, has_db=False):
             elif canon(_effective_args(approved or {})) != canon(_effective_args(req.get("args") or {})):
                 details["needs_review"].append({
                     "request": {k: v for k, v in req.items() if not k.startswith("_")},
-                    "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
+                    "call": {"session": entry["session"], "call": entry["call"], "name": call_view(entry)[0]},
                     "approved_args": approval["edited_args"] if edited else approval["original_args"],
                 })
         elif req.get("method") != "CALL" and req.get("_score") != 0:
             details["needs_review"].append({
                 "request": {k: v for k, v in req.items() if not k.startswith("_")},
-                "call": {"session": entry["session"], "call": entry["call"], "name": entry["name"]},
+                "call": {"session": entry["session"], "call": entry["call"], "name": call_view(entry)[0]},
                 "approved_args": None,
             })
 
@@ -1011,6 +1022,24 @@ def audit_new_paths_selftest():
             pass
         else:
             raise AssertionError("middle junk must fail")
+        for tail in ("xxxx garbage", '{"evil": tru', '{"v":garbage'):
+            log.write_text(batch + "\n" + tail, encoding="utf-8")
+            try:
+                _load_bundle(log)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("bad last line must fail: %s" % tail)
+        log.write_text(batch + "\n" + '{"v":1,"fir', encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            events, _, _, _ = _load_bundle(log)
+        assert len(events) == 1 and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
+        log.write_text('{"v"', encoding="utf-8")
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            events, _, _, _ = _load_bundle(log)
+        assert not events and "skip incomplete last line" in buf.getvalue(), (events, buf.getvalue())
 
     def http_call(name, args):
         rows = [
@@ -1023,6 +1052,17 @@ def audit_new_paths_selftest():
     assert counts[1] == 1, counts
     counts, _ = http_call("todo_app__add", {"x": 1})
     assert counts[1] == 0 and counts[3] == 0, counts
+    counts, _ = http_call("use_tool", {"name": "read", "args": {}})
+    assert counts[1] == 1, counts
+    counts, _ = http_call("use_tool", {"name": "todo", "args": {}})
+    assert counts[1] == 1, counts
+    bash_wrapped = [
+        ev("s2", 1, 320, {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "b1", "name": "use_tool", "args": {"name": "bash", "args": {"command": "curl"}}}]}),
+        ev("s2", 2, 350, {"type": "ToolStarted", "call": "b1", "grant": {"reason": "rule:r#default ok"}}),
+        ev("s2", 3, 550, {"type": "ToolResult", "call": "b1", "status": "Ok"}),
+    ]
+    counts, details = audit(approval_events(bash_wrapped), request, [], [])
+    assert counts[3] == 0 and len(details.get("needs_review", [])) == 1, (counts, details)
 
     def approval_http(edited, sent):
         rows = [
