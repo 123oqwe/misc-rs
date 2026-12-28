@@ -5827,9 +5827,9 @@
         },
         {
           "name": "skeleton_requires_one_complete_pr",
-          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。",
+          "given": "G05 只交一部分，另造 G05a、G05b 及完整 G05。再造三条分支，都只有一个提交：普通卡、骨架卡、只写测试的外环卡。",
           "when": "核主干、`outer.py` 和完整用例。",
-          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。"
+          "then": "后缀不能冒充整卡，不计合入；缺一例拒绝。只有完整同头通过且主干验过才解锁后继。三条分支上 `outer.py single` 和 `check_tdd.py` 答得一样：普通卡拒，另两种过。"
         },
         {
           "name": "moving_code_inside_a_module_asks_nothing",

@@ -1158,7 +1158,7 @@ def everything(tools, pairs):
     malformed = [c['id'] for c in cards if not c['cases'] or
                  len(c['cases']) != len({x['name'] for x in c['cases']}) or
                  any(not all(x.get(k) for k in ('name', 'given', 'when', 'then')) for x in c['cases'])]
-    say('9,610 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9610 else ''))
+    say('9,611 条用例，逐卡不重名、给当得齐全', malformed or (f'{counts} 条' if counts != 9611 else ''))
     deps = {k: c['after'] for k, c in by_id.items()}
     rank = {k: STAGES.index(c['stage']) for k, c in by_id.items()}
     say('依赖存在且不晚于本批', [(k, a) for k, pre in deps.items() for a in pre if a not in ids or rank[a] > rank[k]][:5])
