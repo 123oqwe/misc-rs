@@ -115,7 +115,11 @@ fn run_case(mode: &str) -> Result<String, String> {
             }
         }
     });
-    std::thread::sleep(Duration::from_millis(800));
+    for _ in 0..80 {
+        if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(200));
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
@@ -158,16 +162,16 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
         "wide" | "wide_bad" => {
             send("你好 world".as_bytes());
-            std::thread::sleep(Duration::from_millis(120));
+            std::thread::sleep(Duration::from_millis(200));
             let base = parser.lock().unwrap().screen().cursor_position().1;
             LAST_BASE.store(base as i32, Ordering::Relaxed);
-            for _ in 0..6 { send(b"\x1b[D"); }
-            std::thread::sleep(Duration::from_millis(120));
-            if mode == "wide" { send("们".as_bytes()); }
-            std::thread::sleep(Duration::from_millis(160));
+            let mut chunk = Vec::new();
+            for _ in 0..6 { chunk.extend_from_slice(b"\x1b[D"); }
+            if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
+            send(&chunk);
+            std::thread::sleep(Duration::from_millis(300));
             let col = parser.lock().unwrap().screen().cursor_position().1;
             LAST_COL.store(col as i32, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
         "wake" | "wake_bad" => { send(b"half a"); std::thread::sleep(Duration::from_millis(700)); send(b" line\r"); }
@@ -187,6 +191,10 @@ fn run_case(mode: &str) -> Result<String, String> {
     if timed_out { let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
     let got = std::fs::read_to_string(&out).map_err(|e| format!("{mode}: no output: {e}"))?;
     let _ = std::fs::remove_file(&out);
+    let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string();
+    if matches!(mode, "read" | "wake" | "wake_bad" | "wide" | "wide_bad") {
+        println!("{mode} transcript={:?}", transcript);
+    }
     println!("{mode} result={got:?}");
     Ok(got)
 }
@@ -219,9 +227,12 @@ fn main() {
     if cfg!(windows) { println!("paste note=Windows only tests CR; LF normalized to CR"); }
     let paste_bad = run_case("paste_bad").map(|s| !judge_paste(&s)).unwrap_or(false);
     report("thirty_pasted_lines_are_one_message", cr_ok && lf_ok && pause_ok && fast_ok && paste_bad);
-    let base = LAST_BASE.load(Ordering::Relaxed);
     let judge_wide_at = |s: &str, col: i32, expected_col: i32| s == "你好们 world" && col == expected_col;
-    let wide_ok = run_case("wide").map(|s| {
+    let (wide_res, base) = {
+        let r = run_case("wide");
+        (r, LAST_BASE.load(Ordering::Relaxed))
+    };
+    let wide_ok = wide_res.map(|s| {
         let col = LAST_COL.load(Ordering::Relaxed);
         let expected_col = base - 6 + 2;
         println!("wide cursor col={col} expected={expected_col}");
