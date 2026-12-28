@@ -520,7 +520,7 @@
    "title": "每批的完成标志、24 个生产场景：计划、标准答案、跑和判的脚本",
    "stage": "2A",
    "size": "L",
-   "what": "两样东西，一份计划、一个脚本。① 2A 到 4 四批的“完成标志”（《04》第 5 节；批 1 的和判的脚本 P15-D44 已经做好，这里接着加）：每批一行 `[[finish]]`（`finish-2a` 到 `finish-4`），题面、输入、标准答案写死在 `evals/real/tasks/finish-<批>.toml`，由脚本判，不靠人看一眼说好。② 照《04》第 13.3 节那张表写 `evals/real/plan.toml`：二十四行，每行写哪几样必须真（`model site account channel machine pack`）、哪种故障照样由我们造、跑几遍、过几遍算过、封顶多少钱、哪批末先跑。`run.py` 照着跑、照着判；题面、标准答案放 `evals/real/tasks/`。一次写齐，后面几批照着跑，不许做到一半改线。",
+   "what": "两样东西，一份计划、一个脚本。① 2A 到 4 四批的“完成标志”（《04》第 5 节；批 1 的、假模型跑三遍的 `fake`、判的脚本 P15-D44 已经做好，这里把 `fake` 和 `judge` 都接着加到 `finish-4`）：每批一行 `[[finish]]`（`finish-2a` 到 `finish-4`），题面、输入、标准答案写死在 `evals/real/tasks/finish-<批>.toml`，由脚本判，不靠人看一眼说好。② 照《04》第 13.3 节那张表写 `evals/real/plan.toml`：二十四行，每行写哪几样必须真（`model site account channel machine pack`）、哪种故障照样由我们造、跑几遍、过几遍算过、封顶多少钱、哪批末先跑。`run.py` 照着跑、照着判；题面、标准答案放 `evals/real/tasks/`。一次写齐，后面几批照着跑，不许做到一半改线。",
    "fixtures": ["evals/real/tasks/"],
    "read": ["04-5", "04-13-3", "04-14", "04-11-5", "connect-8"],
    "covers": ["EVAL-02", "EVAL-03", "EVAL-05", "EVAL-14", "EVAL-15"],

@@ -1693,7 +1693,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 
 ## 19 开发流程、测试、评测
 
-门、台架、评测、发布。3 个模块，51 张卡，597 个用例。
+门、台架、评测、发布。3 个模块，51 张卡，598 个用例。
 
 ### 19.1 门和检查
 
@@ -1725,7 +1725,7 @@ Linux 开机就在，macOS、Windows 登录以后就在；升级坏了退回去�
 同一批题，和上一版比、和直接问模型比、和 OpenClaw、pi 比。评分器先用坏答案证明自己会判错；花钱的先问你。
 
 - **怎么做**：见各卡。用一部分：BFCL、τ²-bench 各取一部分；OpenEvals 打质量分；Harbor 只用在对外比较。要写的：自己的题、评分器、核账。
-- **在哪测**：`tools`；`linux`（D07 D08 D09 D43）；`macos`（D43）；`windows`（D43）。25 个测试文件，248 个用例：正常 131、出错 114、不许误伤 3。
+- **在哪测**：`tools`；`linux`（D07 D08 D09 D43）；`macos`（D43）；`windows`（D43）。25 个测试文件，249 个用例：正常 132、出错 114、不许误伤 3。
 - **先失败的**，如：`stops_at_cap`、`needs_owner_word`、`too_many_calls_fails_the_prompt_change`、`forbidden_choice_counts_zero`、`a_bank_below_its_line_fails`。
 - **不许误伤**，如：`eight_things_next_door_never_ask`、`a_no_in_the_middle_starts_over`、`earlier_batches_get_a_page_not_a_red_light`。
 - **做完的标准**：

@@ -365,7 +365,7 @@ agent-control  控制面（虚拟机外）          只转发字节，不依赖 
 | agent-std | 没有 runtime 不给第三方的能力；`tools/`、`ext/` 里不许 `std::fs`、`tokio::fs`、`std::process`，都走 `Env` | `tools/check_rails.sh` | §2、D10、RT6 |
 | agent-cli | 只是一个调用方，说同一对“命令和更新” | — | §2、§10 |
 | agent-control | 只转发字节，不依赖内核 | 依赖 | §2、N72 |
-| 全工作区 | 平台专有的写法（`cfg(windows)`、`cfg(unix)`、带 `target_os` 或 `target_family` 的 `cfg`、`std::os::`）只许出现在文件名是 `os.rs` 或 `os_*.rs` 的文件里；现在三个：`agent-runtime/src/os.rs`（冻结、交付时就是真实现）、`agent-std/src/env/os_spawn.rs`、`agent-cli/src/os_signals.rs`；不许在别的测试文件里用 `cfg` 按系统关掉测试，只在一个系统上成立的测试放 `tests/os_*.rs`，在那里用 `#[cfg(unix)]`、`#[cfg(windows)]` 标 | `tools/check_rails.sh` | X26 |
+| 全工作区 | 平台专有的写法（`cfg(windows)`、`cfg(unix)`、带 `target_os` 或 `target_family` 的 `cfg`、`std::os::`）只许出现在文件名是 `os.rs` 或 `os_*.rs` 的文件里；现在四个：`agent-runtime/src/os.rs`（冻结、交付时就是真实现）、`agent-std/src/env/os_spawn.rs`、`agent-cli/src/os_signals.rs`、`agent-cli/src/os_box.rs`；不许在别的测试文件里用 `cfg` 按系统关掉测试，只在一个系统上成立的测试放 `tests/os_*.rs`，在那里用 `#[cfg(unix)]`、`#[cfg(windows)]` 标 | `tools/check_rails.sh` | X26 |
 | agent-cli | 不许依赖 Phase 3 的四个包（`agent-host`、`agent-vault`、`agent-control`、`agent-personal`），否则 Windows 的 `openagent` 编不出来 | P3-0 用 `cargo tree` 核对 | R0-5 |
 
 - 内核和运行时为什么分两个包：`#![no_std]` 和依赖白名单都只能按包生效（§2）。两个包之间没有转换层，运行时直接用内核的类型（§2）。远程客户端（远程命令行、各种前端、别的 harness 的适配层）只需要内核包里的收发类型（`Command`、`Update`、`Progress`、`Event`），不用带上运行时和 tokio（§2）。

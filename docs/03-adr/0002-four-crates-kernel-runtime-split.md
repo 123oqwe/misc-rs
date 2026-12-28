@@ -40,7 +40,7 @@ Phase 3 加 4 个包（第 2 节）：
 4. 不做每个工具一个包（CF8）。
 5. runtime 的 `testkit` 在 feature 后面，只有内存里的假件，不含 HTTP（R19）。假模型服务器放 agent-std 的 `testkit` feature（D9）。
 6. 各包的 `Cargo.toml`、`lib.rs`、`main.rs`、`mod.rs`、`register()` 在 Phase 0 冻结；只有骨架卡和 `trunk: true` 的卡能动（X2）。新包只由 P3-0 加进工作区。
-7. 平台专有的写法（`cfg(windows)`、`cfg(unix)`、带 `target_os` 或 `target_family` 的 `cfg`、`std::os::`）只许出现在文件名是 `os.rs` 或 `os_*.rs` 的文件里，现在三个：`agent-runtime/src/os.rs`、`agent-std/src/env/os_spawn.rs`、`agent-cli/src/os_signals.rs`（X26）。`os.rs` 放运行时包的理由：`doctor` 在 Phase 0 就要用；运行时包不依赖 reqwest。
+7. 平台专有的写法（`cfg(windows)`、`cfg(unix)`、带 `target_os` 或 `target_family` 的 `cfg`、`std::os::`）只许出现在文件名是 `os.rs` 或 `os_*.rs` 的文件里，现在四个：`agent-runtime/src/os.rs`、`agent-std/src/env/os_spawn.rs`、`agent-cli/src/os_signals.rs`、`agent-cli/src/os_box.rs`（X26）。`os.rs` 放运行时包的理由：`doctor` 在 Phase 0 就要用；运行时包不依赖 reqwest。
 8. Phase 0–2 的四个包三个系统都正式支持（R0-5、D11）。Phase 3 的四个包（`agent-host`、`agent-vault`、`agent-control`、`agent-personal`）只承诺 Linux，macOS 上要能编译、能跑测试（开发用），Windows 上全部排除；排除清单按依赖关系闭合（`agent-personal` 依赖 `agent-vault`）；P3-0 用 `cargo tree` 核对 `agent-cli` 不依赖其中任何一个，并定最终清单（R0-5、P3-0）。
 
 ## 3 候选
