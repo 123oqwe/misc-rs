@@ -192,7 +192,7 @@ def _never_built(lines):
     lines = _no_block_comments("\n".join(lines)).splitlines()
     paths, owns = _module_paths(lines)
     spans = _attr_spans(lines)
-    conds = lambda t: re.findall(r"(?:^|\s)#!?\[cfg\((.*?)\)\]", t)
+    conds = lambda t: re.findall(r"#!?\[cfg\((.*?)\)\]", t)
     crate = []
     for _, t, _ in set(spans.values()):
         if t.startswith("#!["):
@@ -203,8 +203,12 @@ def _never_built(lines):
         if not re.search(r"#\[(?:\w+::)*test\b", t):
             continue
         k = en + 1
-        while k < len(lines) and (not lines[k].strip() or lines[k].strip().startswith("//")):
-            k += 1
+        while k < len(lines):
+            if k in spans:
+                k = spans[k][2] + 1; continue
+            if not lines[k].strip() or lines[k].strip().startswith("//"):
+                k += 1; continue
+            break
         if k >= len(lines):
             continue
         own = owns[k] if k < len(owns) else ""
@@ -230,8 +234,8 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         for part in m.group(1).split(","):
             mm = re.match(r"\s*(pytest|unittest)\s+as\s+(\w+)", part)
             if mm: aliases[mm.group(2)] = mm.group(1)
-    for m in re.finditer(r"^\s*from\s+pytest\s+import\s+([^\n]+)$", text, re.M):
-        imp = m.group(1).strip().strip("()")
+    for m in re.finditer(r"^\s*from\s+pytest\s+import\s*(\([^)]*\)|[^\n]+)", text, re.M | re.S):
+        imp = m.group(1).strip("() \n").replace("\n", " ")
         for part in imp.split(","):
             mm = re.match(r"\s*(\w+)(?:\s+as\s+(\w+))?", part)
             if mm and mm.group(1) in ("mark", "skip"):
@@ -518,6 +522,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
         base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
+        def _base_path(p):
+            return re.sub(r"#\[[^\]]*\]", "", p or "").strip()
         def spot(mods, lines, n):  # 同一处：(哪几层, 自己头上的 cfg)
             n = next((k for k in range(n, len(lines)) if FN_RE.match(lines[k]) or DECL_RE.match(lines[k])), n)
             return mods[0][n], mods[1][n]
@@ -546,10 +552,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 if here in decl_new:
                     miss = decl_new[here].count(k) < decl_old[here].count(k)
                 elif here:
-                    path0, name0 = here[0][0], here[1]
-                    same_path = [v for ((p2, _c2), n2), v in decl_new.items() if p2 == path0 and n2 == name0]
-                    if same_path:
-                        miss = sum(v.count(k) for v in same_path) < decl_old[here].count(k)
+                    path0, name0 = _base_path(here[0][0]), here[1]
+                    old_total = sum(v.count(k) for ((p1, _c1), n1), v in decl_old.items()
+                                    if _base_path(p1) == path0 and n1 == name0)
+                    new_same = [v for ((p2, _c2), n2), v in decl_new.items()
+                                if _base_path(p2) == path0 and n2 == name0]
+                    if new_same:
+                        new_total = sum(v.count(k) for v in new_same)
+                        miss = new_total < old_total
                 if miss:
                     issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
                 continue
@@ -568,10 +578,13 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if nth < len(fns_new.get(here, ())):
                 same = fns_new[here][nth][k] >= fns_old[here][nth][k]
             else:
-                path0, name0 = here[0][0], here[1]
-                same_path = [c for ((p2, _c2), n2), vals in fns_new.items() if p2 == path0 and n2 == name0 for c in vals]
-                if same_path:
-                    same = same_path[0][k] >= fns_old[here][nth][k]
+                path0, name0 = _base_path(here[0][0]), here[1]
+                old_total = sum(c[k] for ((p1, _c1), n1), vals in fns_old.items()
+                                if _base_path(p1) == path0 and n1 == name0 for c in vals)
+                new_same = [c for ((p2, _c2), n2), vals in fns_new.items()
+                            if _base_path(p2) == path0 and n2 == name0 for c in vals]
+                if new_same:
+                    same = sum(c[k] for c in new_same) >= old_total
                 else:  # 搬走了：照原来的规矩
                     same = k in {_lit_key(l) for l in segs[0][1]}
             if not same:
