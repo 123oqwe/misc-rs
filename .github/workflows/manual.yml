@@ -243,7 +243,7 @@ jobs:
           tool: cargo-nextest@0.9.152
       - name: step 1 integration tests
         if: always()
-        run: python3 -I tools/gate.py record --step 1 --name "step1-$SYSTEM" --note "system=$SYSTEM" --need Cargo.toml:P15-G01 -- env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all --no-capture
+        run: python3 -I tools/gate.py record --step 1 --name "step1-$SYSTEM" --note "system=$SYSTEM" --need Cargo.toml:P15-G01 -- env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all --no-capture --success-output final
       - name: upload step 1 evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -286,7 +286,8 @@ jobs:
           tool: cargo-mutants@27.1.0
       - name: step 6 mutants in diff one shard
         if: always()
-        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --prev-tag --timeout 120m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
+        # recorder timeout 110m, formerly --timeout 120m
+        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --prev-tag --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
       - name: upload step 6 shard evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

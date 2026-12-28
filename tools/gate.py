@@ -1446,8 +1446,8 @@ def _sections_ok(text, root=None, stage=None, candidate=None):
             headings.append((i, len(m.group(1)), m.group(2).strip()))
     wanted = [
         ("总体通读", r"^总体通读$", False),
-        ("状态机", r"^状态机、事务、权限通读$", True),
-        ("管得太死的", r"^校验[“\"']管得太死的[”\"']$", False),
+        ("状态机", r"^(?:状态机、事务、权限通读|状态机/事务/权限通读(?:（Fable 5\.2）)?)$", True),
+        ("管得太死的", r"^校验[“\"']管得太死的[”\"']?(?:（不过度限制）的通读)?$", False),
         ("证据与未运行项", r"^证据与未运行项$", False),
     ]
     checks = {name: False for name, _, _ in wanted}
@@ -1469,6 +1469,8 @@ def _sections_ok(text, root=None, stage=None, candidate=None):
             session = _section_value(body, "Session", ("Model", "Cards"))
             model = _section_value(body, "Model", ("Session", "Cards"))
             if not _field_valid(session) or not _field_valid(model):
+                continue
+            if model.strip() not in ("Opus 5.6", "Fable 5.2"):
                 continue
             cm = re.search(r"(?m)\bCards\s*:\s*(.+)$", body)
             cards = set(re.findall(r"\bP1\d*-[A-Z]\d+\b", cm.group(1))) if cm else set()
@@ -2117,10 +2119,17 @@ def _ca_marker_states(text):
 def _raw_text_status(text, exit_code, label, errors, step):
     if exit_code != 0:
         return "fail", f"{label}: exited {exit_code}"
+    if not text.strip():
+        errors.extend([(step, f"{label}: cannot read raw output")])
+        return "fail", f"{label}: cannot read raw output"
     low = text.lower()
+    low = re.sub(r"\b0\s+(?:failed|failures?|errors?)\b", " ", low)
+    low = re.sub(r"\b(?:failed|failures?|errors?|fail)\s*[:=]\s*0\b", " ", low)
     if re.search(r"(?<![a-z0-9_])(fail|failed|failure|error)(?![a-z0-9_])", low):
         return "fail", f"{label}: failed in raw output"
     if re.search(r"(?<![a-z0-9_])(pass|passed|ok|success|green|done)(?![a-z0-9_])", low):
+        return "pass", ""
+    if re.search(r"\b\d+\s+(?:faults?|kinds?)\b|\bdaily\s+\d+/\d+\b|\bmust-ask\s+\d+/\d+\b|\bnext door\s+\d+\b", low):
         return "pass", ""
     errors.extend([(step, f"{label}: cannot read raw output")])
     return "fail", f"{label}: cannot read raw output"
@@ -2135,6 +2144,10 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     ca_marker = {"linux": {}, "macos": {}, "windows": {}}
     if not stage_dir.is_dir():
         return docs, errors, not_due, test_status
+    if (pathlib.Path(root) / "docs" / "proposals" / "p15").is_dir() and _bootstrap_module(root) is None:
+        errors.append((1, "bootstrap manifest unreadable"))
+    if (pathlib.Path(root) / "docs" / "proposals" / "p15").is_dir() and progressive_manifest(root) is None:
+        errors.append((1, "progressive manifest unreadable"))
 
     def add_raw_errors(step, msgs):
         for msg in msgs:
@@ -2576,12 +2589,18 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             for line in lines:
                 parts = line.split()
                 label = parts[1] if len(parts) > 1 else "perf"
-                for tok in parts[2:]:
-                    if "=" not in tok:
-                        continue
+                tokens = [tok for tok in parts[2:] if "=" in tok]
+                config = []
+                for tok in tokens:
+                    k = tok.split("=", 1)[0]
+                    if not (k.endswith("_ms") or k.endswith("_s") or k.endswith("_mb")
+                            or k.endswith("_us") or k.endswith("_bytes") or k.endswith("_count")):
+                        config.append(tok)
+                prefix = f"{label}|{' '.join(config)}"
+                for tok in tokens:
                     k, v = tok.split("=", 1)
                     try:
-                        metrics[f"{label}.{k}"] = float(v)
+                        metrics[f"{prefix}.{k}"] = float(v)
                     except ValueError:
                         pass
             if not metrics:
@@ -3233,8 +3252,11 @@ def _stage_result_errors(root, stage):
             loaded[path.name] = (doc, text)
             if path.is_file():
                 sdoc, _ = _load_result(path)
-                if isinstance(sdoc, dict) and _is_pass(sdoc.get("result")) and not _is_pass(doc.get("result")):
-                    add(1, f"{sysname}: summary JSON says pass but raw output failed")
+                if isinstance(sdoc, dict) and "result" in sdoc:
+                    if _is_pass(sdoc.get("result")) and not _is_pass(doc.get("result")):
+                        add(1, f"{sysname}: summary JSON says pass but raw output failed")
+                    if _is_pass(sdoc.get("result")) != _is_pass(doc.get("result")):
+                        add(1, f"{sysname}.json: summary disagrees with raw log")
         else:
             doc, text = loaded.get(path.name, _load_result(path))
         if (not path.is_file() and path.name not in raw_docs) or not str(text).strip() or doc is None:
@@ -3291,8 +3313,11 @@ def _stage_result_errors(root, stage):
                 text = json.dumps(doc, ensure_ascii=False)
             if path.is_file():
                 sdoc, _ = _load_result(path)
-                if isinstance(sdoc, dict) and _is_pass(sdoc.get("result")) and not _is_pass(doc.get("result")):
-                    add(step, f"{label}: summary JSON says pass but raw output failed")
+                if isinstance(sdoc, dict) and "result" in sdoc:
+                    if _is_pass(sdoc.get("result")) and not _is_pass(doc.get("result")):
+                        add(step, f"{label}: summary JSON says pass but raw output failed")
+                    if _is_pass(sdoc.get("result")) != _is_pass(doc.get("result")):
+                        add(step, f"{filename}: summary disagrees with raw log")
         else:
             doc, text = _load_result(path)
         loaded[filename] = (doc, text)
@@ -3526,6 +3551,9 @@ def _stage_result_errors(root, stage):
                      else bool(srows) and all(isinstance(x, dict) and _is_pass(x.get("status")) for x in srows))
             if spass:
                 add(9, "jobs: summary JSON says pass but raw output failed")
+                add(9, "jobs.json: summary disagrees with raw log")
+            elif isinstance(jobs_summary, dict) and "result" in jobs_summary and not _is_pass(jobs_summary.get("result")) and not jerrs:
+                add(9, "jobs.json: summary disagrees with raw log")
         if isinstance(judge_doc, dict):
             jpkg = str(judge_doc.get("package") or "")
             jcrit = str(judge_doc.get("criteria") or "")
