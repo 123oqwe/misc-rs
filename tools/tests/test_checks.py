@@ -2658,7 +2658,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self._write_json(d / "jobs.json", {"commit": sha, "package": pkg, "criteria": crit, "jobs": jobs})
         questions = {f"q{i:02d}": ["pass", "pass", "pass"] for i in range(32)}
         self._write_json(d / "judge-all.json", {
-            "commit": sha, "stage": stage, "package": pkg, "criteria": crit,
+            "format": "judge-v1", "commit": sha, "stage": stage, "package": pkg, "criteria": crit,
             "suites": {f"finish-{stage}": {"runs": ["pass", "pass", "pass"]},
                        "regression": {"questions": questions}},
         })
@@ -3772,6 +3772,33 @@ class X56BatchGateChecks(unittest.TestCase):
         }}
         self._write_json(info["fake"] / "artifacts.json", artifacts)
         self._write_json(info["fake"] / "artifact_zips.json", {str(aid): zname})
+
+    def test_full_batch_on_this_commit_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("step 1:", report)
+            self.assertIn("step 9:", report)
+            self.assertIn("real models: not run", report)
+
+    def test_nine_steps_judge_format_commit_and_record_required(self):
+        for label, mutate in (
+            ("format", lambda i: self._write_json(i["stage_dir"] / "judge-all.json", {
+                **json.loads((i["stage_dir"] / "judge-all.json").read_text(encoding="utf-8")),
+                "format": "wrong"})),
+            ("commit", lambda i: self._write_json(i["stage_dir"] / "judge-all.json", {
+                **json.loads((i["stage_dir"] / "judge-all.json").read_text(encoding="utf-8")),
+                "commit": i["root"] and self.OTHER})),
+            ("no-record", lambda i: (i["stage_dir"] / "step2.meta.json").unlink()),
+        ):
+            with self.subTest(bad=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_raw_stage(tmp, "1")
+                mutate(info)
+                self._refresh_raw_artifacts(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
 
     def test_raw_evidence_full_pass_and_every_bad_way_is_red(self):
         with tempfile.TemporaryDirectory() as tmp:
