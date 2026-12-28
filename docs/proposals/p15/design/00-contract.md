@@ -8,7 +8,7 @@
 
 - 预算到顶、总停都**不改**任务状态，只拦要花钱、要开工的步骤（第 5.3 节）。
 - 花费和外部动作的回执从会话日志里读，不从扩展的事件钩子里来（第 15 节）。
-- 总停在一个文件 `stops.json` 里，不在库里：直接对话不开库也要看得到（第 6.2 节）。
+- 总停在一个文件 `stops.json` 里，不在库里：直接对话平常不开库，也要看得到（第 6.2 节）。
 - `ExecSpec` 多了 `outside`、`hosts`：命令要跑出隔离、要连名单外的网址时，说一声、问一次，不是直接失败（第 9 节）。
 - 十种步骤（多一个 `ext`），命令多一个 `replan`（第 5 节）。
 
@@ -386,10 +386,10 @@ pub enum Todo {
 | `projects` `memories` `memories_fts` `memory_uses` `memory_links` `memory_vecs` `noted` `settles` `proposals` | N | 项目；记忆（项目的目标、决定、事实也在里面）、索引、用在哪、互相替换；你还没点头的偏好；哪个任务、对话还没整理；学来的提案。历史会话的索引不在这个库里，在 `cache/history.db`（`logs history history_fts history_vecs`）。以 `memory.md` 1.1 为准 |
 | `outbox` `peers` `said` `cursors` `synced` `inbound` `nodes` | C | 配过对的设备（第 3 批）；待发表（2B 就建好，空着；任务视图从那时起就读它）、配对过的人、每个聊天的回答送到第几条、每条数据流读到哪、同步过哪些对象、收到还没处理的。含 C-169 按连接和账号分键的 `pull:limit:` 拉取截止，不能投影成普通流。以 `connect.md` 为准 |
 
-模型的冷却和调用记录**不在库里**，在 `~/.open-agent/calls/` 的文件里（归 M）。理由：直接对话不开库，却要和 Gateway 共用冷却。
+模型的冷却和调用记录**不在库里**，在 `~/.open-agent/calls/` 的文件里（归 M）。理由：直接对话平常不开库，却要和 Gateway 共用冷却。
 库里不放正文（`runner.md` R-115），例外是上面写明的几处和 `memories` `memories_fts` `proposals`；诊断包不带这几张表，也不带 `cache/history.db`。
 
-总停不在库里，在 `~/.open-agent/stops.json`（归 L）。理由：直接对话不开库，也要在一秒内看见总停。
+总停不在库里，在 `~/.open-agent/stops.json`（归 L）。理由：直接对话平常不开库，也要在一秒内看见总停。
 
 ### 6.3 给别的模块用的样子 {#00-6-3}
 
