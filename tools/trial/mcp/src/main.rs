@@ -92,6 +92,8 @@ fn serve(kind: &str, log: &str) {
             if kind == "side" || kind == "side-silent" {
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":100,\"method\":\"sampling/createMessage\"}}");
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":101,\"method\":\"roots/list\"}}");
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/unknown\"}}");
+                let _ = writeln!(out, "garbage line");
                 let _ = out.flush();
             }
             continue;
@@ -318,7 +320,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let (do_v, dosec, do_e) = attempt("slow-old", discover).await;
     println!("manual-old-discover protocol={:?} secs={dosec:.1} err={do_e}", do_v);
     let mut ov: Option<String> = None;
-    if do_v.is_none() && (do_e.contains("-32601") || do_e.to_lowercase().contains("method not found") || do_e.to_lowercase().contains("methodnotfound")) {
+    if do_v.is_none() && (do_e.contains("-32601") || do_e.contains("-32602") || do_e.contains("-32000") || do_e.to_lowercase().contains("method not found") || do_e.to_lowercase().contains("methodnotfound")) {
         let (v, osec, oe) = attempt("slow-old", ClientLifecycleMode::Initialize).await;
         println!("manual-old-fallback protocol={:?} secs={osec:.1} err={oe} expected=2025-11-25", v);
         ov = v;
