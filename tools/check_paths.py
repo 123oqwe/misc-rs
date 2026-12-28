@@ -325,8 +325,6 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
         if not is_test:
-            if allow_funcs:
-                continue
             if not has_assert and not data_ret:
                 continue
             if name in helper_funcs and not has_assert:
