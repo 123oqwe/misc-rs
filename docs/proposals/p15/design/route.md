@@ -770,7 +770,7 @@ impl Ladder { fn new(prompt: String, small: Option<String>, models: Arc<Table<Mo
 - M-135 `gauge::split(system, tools, view, usage) -> Split`：说明、工具、历史、材料、图片各多少 token，按字节比例摊到实际用量上，打出来的数前面写 `about`。`session get` 的 `context` 带出来，命中比例、无用材料比例（M-136）也在里面；控制台、会话里的工具都看它。R14-M31 在请求边界另由测试台从实际序列化片段核查固定前缀与自动内容字节和，按共同约定第 11 节的场景预算判。独立记录实际用量与缺失状态，按比例摊的 token 不能充当字节上限或真实账单，命中缓存也不抵窗口。只出分项计数和匿名请求关联，正文和凭据不写证据。
 - M-136 命中缓存比例 = 缓存读 /（输入 + 缓存读 + 缓存写）。无用材料比例：材料包里的 `parts`，后来的工具参数、交付、记忆引用里都没出现过编号、路径、网址的，按 token 算占比。只是线索，不自动删。
 
-**为什么**：对话不开库，所以表现记在文件里。**现有代码**：用量事件已有。**套用还是自己写**：约 600 行。
+**为什么**：对话平常不开库，所以表现记在文件里。**现有代码**：用量事件已有。**套用还是自己写**：约 600 行。
 
 **怎么测**：20 行样本的 P95 写死；四种策略在 30 个案例上的选择写死；`task_show_says_why_and_whether_it_was_worth_it`；`review_lists_overruled_and_five_to_check`；出错 `bad_line_skipped`；断电 `record_written_once_after_crash`、`half_line_ignored`；不许误伤 `stats_dir_readonly_chat_still_works`。
 

@@ -5856,7 +5856,7 @@
           "then": "仅匹配本次测试的真实断言算红。其他逐项点名阻断。"
         }
       ],
-      "red_cmd": "python3 -I tools/tests/test_outer.py && python3 -I tools/tests/test_checks.py",
+      "red_cmd": "bash -c 'rc=0; python3 -I tools/tests/test_outer.py || rc=1; python3 -I tools/tests/test_checks.py || rc=1; exit $rc'",
       "green_cmd": "python3 -I tools/tests/test_outer.py && python3 -I tools/tests/test_checks.py && bash tools/selftest.sh",
       "reqs": [],
       "trunk": true,

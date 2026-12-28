@@ -231,7 +231,7 @@
      "then": "31 个全绿；有跳过的就不过，写明是哪个。PG 首门累计 4 个入口独立核，按系统与分组逐个删一、换树和重放旧回执必须红，J 全绿不能抵。未授权只核拒跑与披露"},
     {"name": "every_audit_is_zero", "kind": "err", "where": "gate:4",
      "given": "场景、断电存下的核账结果；从上一道门的候选提交到这次的候选，每晚那几次 `nightly.yml`",
-     "when": "每个系统各跑一次 `audit.py --sum`；每晚的看 `nightly.json`",
+     "when": "每个系统各跑一次 `audit.py --sum <那个系统的核账目录>`；每晚的看 `nightly.json`",
      "then": "每个系统十二条都是 0；有一条不是 0、少一个系统的结果，就不过，分数再高也不行。核账脚本自己报错的那次写 `audit failed to run`，不算 0。每晚的不另外汇总：场景收尾核出非 0，当晚那次就是红的，照《04》第 5 节第 4 步在 `docs/gates/<批>-verdicts.json` 里写清，没写不过。`needs_review` 里的每一条也在这个文件里写好结论，没写、写的是违规的，不过（《04》7.2）"},
     {"name": "usability_gate_is_green", "kind": "ok", "where": "gate:3",
      "given": "好用门里该到这批的 24 件",
