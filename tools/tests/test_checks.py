@@ -5111,56 +5111,475 @@ class GateAndBreakChecks(unittest.TestCase):
 
 class Debts2Checks(unittest.TestCase):
     EXAMPLES = [
-        ('模块常量改值，别的模块凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 2;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
-        ('改成 1 + 1，别处凑数', 'mod a {\nconst W: i32 = 1;\n}\n', 'mod a {\nconst W: i32 = 1 + 1;\n}\nmod z {\nconst W: i32 = 1;\n}\n', 1),
-        ('同模块函数里凑数', 'const W: i32 = 1;\n', 'const W: i32 = 2;\nfn pad() {\nconst W: i32 = 1;\n}\n', 1),
-        ('测试改成 1 + 1，别的模块放同名', 'mod a {\n#[test]\nfn t() {\nlet want = 1;\nassert_eq!(f(), want);\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet want = 1 + 1;\nassert_eq!(f(), want);\n}\n}\nmod z {\n#[test]\nfn t() {\nlet want = 1;\n}\n}\n', 1),
-        ('帮手去掉字面 let', 'fn want() -> u32 {\nlet w = 5;\nw\n}\n', 'fn want() -> u32 {\n6\n}\n', 1),
-        ('同名测试改第二个', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 6;\n}\n}\n', 1),
-        ('搬模块又改值', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod m {\n#[test]\nfn t() {\nlet w = 2;\n}\n}\n', 1),
-        ('删掉常量', 'const W: i32 = 1;\n#[test]\nfn t() {\nx();\n}\n', '#[test]\nfn t() {\nx();\n}\n', 1),
-        ('同名测试都没改', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 1;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n// more\n', 0),
-        ('impl 上面加同名常量', 'impl T for A {\nconst NAME: u8 = 1;\n}\n', 'impl T for B {\nconst NAME: u8 = 2;\n}\nimpl T for A {\nconst NAME: u8 = 1;\n}\n', 0),
-        ('整个模块改名', 'mod a {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
-        ('同名方法放进另一个 impl 里凑数', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl A {\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl Z {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
-        ('impl 头写两行，另一个里凑数', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl N for A<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 2;\nw\n}\n}\nimpl N for B<T>\nwhere\n    T: X,\n{\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 1),
-        ('同一条测试里写了两遍，改掉第二个', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 1;\nassert_eq!(g(), w);\n}\n}\n', '#[test]\nfn t() {\n{\nlet w = 1;\nassert_eq!(f(), w);\n}\n{\nlet w = 2;\nassert_eq!(g(), w);\n}\n}\n', 1),
-        ('把一个 impl 原样搬进模块', 'impl T for A {\nconst NAME: u8 = 1;\n}\nimpl T for B {\nconst NAME: u8 = 2;\n}\n', 'impl T for A {\nconst NAME: u8 = 1;\n}\nmod b {\nimpl T for B {\nconst NAME: u8 = 2;\n}\n}\n', 0),
-        ('宏里的 let 改值', 'macro_rules! m {\n() => {\nlet want = 5;\n}\n}\n', 'macro_rules! m {\n() => {\nlet want = 6;\n}\n}\n', 1),
-        ('前面加个有同名方法的 impl', 'impl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 'impl Z {\nfn n() -> u32 {\nlet w = 9;\nw\n}\n}\nimpl A {\nfn n() -> u32 {\nlet w = 1;\nw\n}\n}\n', 0),
-        ('测试和常量搬进模块', 'const W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n', 'mod c {\nconst W: i32 = 1;\n#[test]\nfn t() {\nlet w = 1;\n}\n}\n', 0),
-        ('没断言的帮手改名', 'fn port() -> u16 {\nlet p = 5;\np\n}\n', 'fn port2() -> u16 {\nlet p = 5;\np\n}\n', 0),
-        ('常量搬进用它的测试', 'const E: u32 = 1;\n#[test]\nfn t() {\nx();\n}\n', '#[test]\nfn t() {\nconst E: u32 = 1;\nx();\n}\n', 0),
-        ('前面加个同名测试的模块', 'mod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 'mod a {\n#[test]\nfn t() {\nlet w = 9;\n}\n}\nmod b {\n#[test]\nfn t() {\nlet w = 5;\n}\n}\n', 0),
-        ('注释里有落单的引号', 'const Z: i32 = 3;\nmod a {\nconst S: i32 = 1;\n}\n', 'const Z: i32 = 3;\n// 27" screen\nmod a {\nconst S: i32 = 1;\n}\n', 0),
+        ('模块常量改值，别的模块凑数', 'mod a {
+const W: i32 = 1;
+}
+', 'mod a {
+const W: i32 = 2;
+}
+mod z {
+const W: i32 = 1;
+}
+', 1),
+        ('改成 1 + 1，别处凑数', 'mod a {
+const W: i32 = 1;
+}
+', 'mod a {
+const W: i32 = 1 + 1;
+}
+mod z {
+const W: i32 = 1;
+}
+', 1),
+        ('同模块函数里凑数', 'const W: i32 = 1;
+', 'const W: i32 = 2;
+fn pad() {
+const W: i32 = 1;
+}
+', 1),
+        ('测试改成 1 + 1，别的模块放同名', 'mod a {
+#[test]
+fn t() {
+let want = 1;
+assert_eq!(f(), want);
+}
+}
+', 'mod a {
+#[test]
+fn t() {
+let want = 1 + 1;
+assert_eq!(f(), want);
+}
+}
+mod z {
+#[test]
+fn t() {
+let want = 1;
+}
+}
+', 1),
+        ('帮手去掉字面 let', 'fn want() -> u32 {
+let w = 5;
+w
+}
+', 'fn want() -> u32 {
+6
+}
+', 1),
+        ('同名测试改第二个', 'mod a {
+#[test]
+fn t() {
+let w = 1;
+}
+}
+mod b {
+#[test]
+fn t() {
+let w = 5;
+}
+}
+', 'mod a {
+#[test]
+fn t() {
+let w = 1;
+}
+}
+mod b {
+#[test]
+fn t() {
+let w = 6;
+}
+}
+', 1),
+        ('搬模块又改值', 'mod a {
+#[test]
+fn t() {
+let w = 1;
+}
+}
+', 'mod m {
+#[test]
+fn t() {
+let w = 2;
+}
+}
+', 1),
+        ('删掉常量', 'const W: i32 = 1;
+#[test]
+fn t() {
+x();
+}
+', '#[test]
+fn t() {
+x();
+}
+', 1),
+        ('同名测试都没改', 'mod a {
+#[test]
+fn t() {
+let w = 1;
+}
+}
+mod b {
+#[test]
+fn t() {
+let w = 5;
+}
+}
+', 'mod a {
+#[test]
+fn t() {
+let w = 1;
+}
+}
+mod b {
+#[test]
+fn t() {
+let w = 5;
+}
+}
+// more
+', 0),
+        ('impl 上面加同名常量', 'impl T for A {
+const NAME: u8 = 1;
+}
+', 'impl T for B {
+const NAME: u8 = 2;
+}
+impl T for A {
+const NAME: u8 = 1;
+}
+', 0),
+        ('整个模块改名', 'mod a {
+const W: i32 = 1;
+#[test]
+fn t() {
+let w = 1;
+}
+}
+', 'mod c {
+const W: i32 = 1;
+#[test]
+fn t() {
+let w = 1;
+}
+}
+', 0),
+        ('同名方法放进另一个 impl 里凑数', 'impl A {
+fn n() -> u32 {
+let w = 1;
+w
+}
+}
+', 'impl A {
+fn n() -> u32 {
+let w = 2;
+w
+}
+}
+impl Z {
+fn n() -> u32 {
+let w = 1;
+w
+}
+}
+', 1),
+        ('impl 头写两行，另一个里凑数', 'impl N for A<T>
+where
+    T: X,
+{
+fn n() -> u32 {
+let w = 1;
+w
+}
+}
+', 'impl N for A<T>
+where
+    T: X,
+{
+fn n() -> u32 {
+let w = 2;
+w
+}
+}
+impl N for B<T>
+where
+    T: X,
+{
+fn n() -> u32 {
+let w = 1;
+w
+}
+}
+', 1),
+        ('同一条测试里写了两遍，改掉第二个', '#[test]
+fn t() {
+{
+let w = 1;
+assert_eq!(f(), w);
+}
+{
+let w = 1;
+assert_eq!(g(), w);
+}
+}
+', '#[test]
+fn t() {
+{
+let w = 1;
+assert_eq!(f(), w);
+}
+{
+let w = 2;
+assert_eq!(g(), w);
+}
+}
+', 1),
+        ('把一个 impl 原样搬进模块', 'impl T for A {
+const NAME: u8 = 1;
+}
+impl T for B {
+const NAME: u8 = 2;
+}
+', 'impl T for A {
+const NAME: u8 = 1;
+}
+mod b {
+impl T for B {
+const NAME: u8 = 2;
+}
+}
+', 0),
+        ('宏里的 let 改值', 'macro_rules! m {
+() => {
+let want = 5;
+}
+}
+', 'macro_rules! m {
+() => {
+let want = 6;
+}
+}
+', 1),
+        ('前面加个有同名方法的 impl', 'impl A {
+fn n() -> u32 {
+let w = 1;
+w
+}
+}
+', 'impl Z {
+fn n() -> u32 {
+let w = 9;
+w
+}
+}
+impl A {
+fn n() -> u32 {
+let w = 1;
+w
+}
+}
+', 0),
+        ('测试和常量搬进模块', 'const W: i32 = 1;
+#[test]
+fn t() {
+let w = 1;
+}
+', 'mod c {
+const W: i32 = 1;
+#[test]
+fn t() {
+let w = 1;
+}
+}
+', 0),
+        ('没断言的帮手改名', 'fn port() -> u16 {
+let p = 5;
+p
+}
+', 'fn port2() -> u16 {
+let p = 5;
+p
+}
+', 0),
+        ('常量搬进用它的测试', 'const E: u32 = 1;
+#[test]
+fn t() {
+x();
+}
+', '#[test]
+fn t() {
+const E: u32 = 1;
+x();
+}
+', 0),
+        ('前面加个同名测试的模块', 'mod b {
+#[test]
+fn t() {
+let w = 5;
+}
+}
+', 'mod a {
+#[test]
+fn t() {
+let w = 9;
+}
+}
+mod b {
+#[test]
+fn t() {
+let w = 5;
+}
+}
+', 0),
+        ('注释里有落单的引号', 'const Z: i32 = 3;
+mod a {
+const S: i32 = 1;
+}
+', 'const Z: i32 = 3;
+// 27" screen
+mod a {
+const S: i32 = 1;
+}
+', 0),
     ]
     DISABLED = [
-        ('sh 只有 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu\nexit 0\n', 1),
-        ('sh 先 exit 0;', 'tools/tests/test_a.sh', '', '#!/bin/sh\nexit 0;\nfalse\n', 1),
-        ('sh 末尾 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\ntest -f x\nexit 0\n', 0),
-        ('os 永远不编', 'crates/x/tests/os_a.rs', '', '#![cfg(any())]\n#[test]\nfn t() {}\n', 1),
-        ('os cfg(false)', 'crates/x/tests/os_a.rs', '', '#![cfg(false)]\n#[test]\nfn t() {}\n', 1),
-        ('os all(unix, windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(all(unix, windows))]\n#[test]\nfn t() {}\n', 1),
-        ('os 永远不编，后面带注释', 'crates/x/tests/os_a.rs', '', '#![cfg(any())] // later\n#[test]\nfn t() {}\n', 1),
-        ('sh set -eu; exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh\nset -eu; exit 0\ntest -f x\n', 1),
-        ('raise SystemExit(0) 顶格', 'tools/tests/test_a.py', '', 'raise SystemExit(0)\ndef test_a(): pass\n', 1),
-        ('sys.exit(0) 带注释、分号', 'tools/tests/test_a.py', '', 'import sys; sys.exit(0)  # done\ndef test_a(): pass\n', 1),
-        ('from pytest import skip', 'tools/tests/test_a.py', '', 'from pytest import skip\ndef test_a(): skip("x")\n', 1),
-        ('from unittest import SkipTest', 'tools/tests/test_a.py', '', 'from unittest import SkipTest\ndef test_a(): raise SkipTest("x")\n', 1),
-        ('查完再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nassert f() == 1\nsys.exit(0)\n', 0),
-        ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys\nr = subprocess.run(["true"], check=True)\nsys.exit(0)\n', 0),
-        ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (\n    mock,\n)\ndef test_a():\n    mock\n', 'from unittest import (\n    mock,\n    skip as s,\n)\ndef test_a():\n    mock\n', 1),
-        ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip\n# never call pytest.skip here\ndef test_a(): mock\n', 0),
-        ('os unix', 'crates/x/tests/os_a.rs', '', '#![cfg(unix)]\n#[test]\nfn t() {}\n', 0),
-        ('os not(musl)', 'crates/x/tests/os_a.rs', '', '#![cfg(not(target_env = "musl"))]\n#[test]\nfn t() {}\n', 0),
-        ('os any(all(unix,), windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(any(all(unix,), windows))]\n#[test]\nfn t() {}\n', 0),
-        ('pytest.skip 在函数里', 'tools/tests/test_a.py', '', 'import pytest\ndef test_a():\n    pytest.skip("x")\n', 1),
-        ('import skip', 'tools/tests/test_a.py', '', 'from unittest import (\n    skip as s,\n)\n@s("x")\ndef test_a(): pass\n', 1),
-        ('顶格 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys\nsys.exit(0)\ndef test_a(): pass\n', 1),
-        ('字符串里的 sys.exit(0)', 'tools/tests/test_a.py', '', 'X = """\nimport sys\nsys.exit(0)\n"""\ndef test_a(): assert X\n', 0),
-        ('字符串里的 skipIf', 'tools/tests/test_a.py', '', 'def test_a():\n    assert "skipIf" in open("x").read()\n', 0),
-        ('退出 1 的帮手', 'tools/tests/test_a.py', '', 'import sys\ndef bye():\n    raise SystemExit(1)\ndef test_a(): bye\n', 0),
-        ('老文件里加 pytest.skip', 'tools/tests/test_a.py', 'import pytest\ndef test_a():\n    f()\n', 'import pytest\ndef test_a():\n    f()\ndef test_b():\n    pytest.skip("x")\n', 1),
+        ('sh 只有 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh
+set -eu
+exit 0
+', 1),
+        ('sh 先 exit 0;', 'tools/tests/test_a.sh', '', '#!/bin/sh
+exit 0;
+false
+', 1),
+        ('sh 末尾 exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh
+test -f x
+exit 0
+', 0),
+        ('os 永远不编', 'crates/x/tests/os_a.rs', '', '#![cfg(any())]
+#[test]
+fn t() {}
+', 1),
+        ('os cfg(false)', 'crates/x/tests/os_a.rs', '', '#![cfg(false)]
+#[test]
+fn t() {}
+', 1),
+        ('os all(unix, windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(all(unix, windows))]
+#[test]
+fn t() {}
+', 1),
+        ('os 永远不编，后面带注释', 'crates/x/tests/os_a.rs', '', '#![cfg(any())] // later
+#[test]
+fn t() {}
+', 1),
+        ('sh set -eu; exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh
+set -eu; exit 0
+test -f x
+', 1),
+        ('raise SystemExit(0) 顶格', 'tools/tests/test_a.py', '', 'raise SystemExit(0)
+def test_a(): pass
+', 1),
+        ('sys.exit(0) 带注释、分号', 'tools/tests/test_a.py', '', 'import sys; sys.exit(0)  # done
+def test_a(): pass
+', 1),
+        ('from pytest import skip', 'tools/tests/test_a.py', '', 'from pytest import skip
+def test_a(): skip("x")
+', 1),
+        ('from unittest import SkipTest', 'tools/tests/test_a.py', '', 'from unittest import SkipTest
+def test_a(): raise SkipTest("x")
+', 1),
+        ('查完再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys
+assert f() == 1
+sys.exit(0)
+', 0),
+        ('跑测试那句前面 raise SystemExit(0)', 'tools/tests/test_a.py', '', 'import unittest
+class T(unittest.TestCase):
+    def test_a(self):
+        self.assertTrue(1)
+raise SystemExit(0)
+if __name__ == "__main__":
+    unittest.main()
+', 1),
+        ('unittest.main() 后面 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys, unittest
+class T(unittest.TestCase):
+    def test_a(self):
+        self.assertTrue(1)
+unittest.main(exit=False)
+sys.exit(0)
+', 0),
+        ('sh set -eu && exit 0', 'tools/tests/test_a.sh', '', '#!/bin/sh
+set -eu && exit 0
+test -f x
+', 1),
+        ('赋值里跑检查，再 sys.exit(0)', 'tools/tests/test_a.py', '', 'import subprocess, sys
+r = subprocess.run(["true"], check=True)
+sys.exit(0)
+', 0),
+        ('老文件的多行 import 里加 skip', 'tools/tests/test_a.py', 'from unittest import (
+    mock,
+)
+def test_a():
+    mock
+', 'from unittest import (
+    mock,
+    skip as s,
+)
+def test_a():
+    mock
+', 1),
+        ('注释里提到 pytest.skip', 'tools/tests/test_a.py', '', 'from unittest import mock  # not skip
+# never call pytest.skip here
+def test_a(): mock
+', 0),
+        ('os unix', 'crates/x/tests/os_a.rs', '', '#![cfg(unix)]
+#[test]
+fn t() {}
+', 0),
+        ('os not(musl)', 'crates/x/tests/os_a.rs', '', '#![cfg(not(target_env = "musl"))]
+#[test]
+fn t() {}
+', 0),
+        ('os any(all(unix,), windows)', 'crates/x/tests/os_a.rs', '', '#![cfg(any(all(unix,), windows))]
+#[test]
+fn t() {}
+', 0),
+        ('pytest.skip 在函数里', 'tools/tests/test_a.py', '', 'import pytest
+def test_a():
+    pytest.skip("x")
+', 1),
+        ('import skip', 'tools/tests/test_a.py', '', 'from unittest import (
+    skip as s,
+)
+@s("x")
+def test_a(): pass
+', 1),
+        ('顶格 sys.exit(0)', 'tools/tests/test_a.py', '', 'import sys
+sys.exit(0)
+def test_a(): pass
+', 1),
+        ('字符串里的 sys.exit(0)', 'tools/tests/test_a.py', '', 'X = """
+import sys
+sys.exit(0)
+"""
+def test_a(): assert X
+', 0),
+        ('字符串里的 skipIf', 'tools/tests/test_a.py', '', 'def test_a():
+    assert "skipIf" in open("x").read()
+', 0),
+        ('退出 1 的帮手', 'tools/tests/test_a.py', '', 'import sys
+def bye():
+    raise SystemExit(1)
+def test_a(): bye
+', 0),
+        ('老文件里加 pytest.skip', 'tools/tests/test_a.py', 'import pytest
+def test_a():
+    f()
+', 'import pytest
+def test_a():
+    f()
+def test_b():
+    pytest.skip("x")
+', 1),
     ]
 
     @classmethod

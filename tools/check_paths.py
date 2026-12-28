@@ -200,7 +200,7 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
     lines = text.splitlines()
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
         for n, l in enumerate(lines):
-            for s in ([] if l.strip().startswith("#") else l.split(";")):
+            for s in ([] if l.strip().startswith("#") else re.split(r";|&&|\|\|", l)):
                 s = s.strip()
                 if s and not re.match(r"set\s+[-+]", s):
                     return {n} if re.match(r"exit\s+0\b", s) else set()
@@ -214,7 +214,8 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
         said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
         if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0)?\)|SystemExit(?:\(0?\))?", said) and (
                 any(isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for x in tree.body[i + 1:])
-                or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i] for y in ast.walk(x))):
+                or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
+                           if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.importorskip"):
