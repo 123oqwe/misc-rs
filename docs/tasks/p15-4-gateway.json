@@ -984,7 +984,7 @@
    "size": "M",
    "what": "3.3",
    "owns": [],
-   "edits": ["crates/agent-gateway/tests/ui/conftest.py"],
+   "edits": ["crates/agent-gateway/tests/ui/conftest.py", ".github/workflows/manual.yml", ".github/workflows/nightly.yml"],
    "tests": ["crates/agent-gateway/tests/ui/test_walk.py"],
    "after": ["P15-S15", "P15-S16", "P15-S18", "P15-S19", "P15-S21", "P15-S22"],
    "covers": ["UI-01", "UI-07"],
@@ -1059,7 +1059,7 @@
      {"format": "`evals/audit.py`", "for": "走完那一条以后核十二条账，都要是 0"},
      {"program": "Playwright 的 Python 版", "for": "三种浏览器一套写法；`set_offline` 断网，`page.clock` 走页面的钟"}],
     "change": [
-     {"file": "crates/agent-gateway/tests/ui/conftest.py", "at": "+三种引擎", "to": "只对 `test_walk.py` 加一个参数：chromium、webkit、firefox 各乘 1280×800、390×844；另加 `world`（起假外部世界，交回 `/_truth`）。别的页的测试收集出来一条不多"}],
+     {"file": "crates/agent-gateway/tests/ui/conftest.py", "at": "+三种引擎", "to": "只对 `test_walk.py` 加一个参数：chromium、webkit、firefox 各乘 1280×800、390×844；另加 `world`（起假外部世界，交回 `/_truth`）。别的页的测试收集出来一条不多"}, {"file": ".github/workflows/manual.yml", "at": "+walk", "to": "`batch` 从批 4 起多一个 Linux 作业：装三种浏览器，`OA_BIN` 指到候选，跑 `test_walk.py`；作业那一层设 `OA_AUDIT_DIR`，和 Linux 场景作业一样是绝对路径，红绿都传成产物"}, {"file": ".github/workflows/nightly.yml", "at": "+walk", "to": "加 `walk` 作业：Linux 上装三种浏览器，跑 `test_walk.py`；设 `OA_AUDIT_DIR`，红绿都传产物、留 90 天；末尾判 `--on nightly` 的作业等它、收它的结果"}],
     "write": [],
     "steps": [
      {"do": "`conftest.py` 的 `pytest_generate_tests`：测试在 `test_walk.py` 里才乘三种引擎、两种大小。`test_walk.py` 的第一条用 `pytest --collect-only -q` 数：每条正好 6 份；再按字面搜 `tests/ui/`，没有 `sleep(`、`wait_for_timeout(`", "green": ["walk_runs_in_three_engines_two_sizes"]},
@@ -1067,7 +1067,7 @@
      {"do": "`test_walk.py` 写 5、6、7：岗位和团队的状态依次对；一句话的流程里第二步头一次失败，点重试；定时停用以后把 `OA_CLOCK` 走过下一次，`task list` 还是空的", "green": ["walk_05_agent_and_team", "walk_06_one_sentence_flow", "walk_07_schedule_try_disable"]},
      {"do": "`test_walk.py` 写 8、9：总停以后放开、选留着授权；断网用 `context.set_offline`，页面钟走 30 秒再接上，拿页面列表的编号和 `/v1/events` 从 0 取的一遍逐个比，不缺不重", "green": ["walk_08_stop_all_and_release", "walk_09_offline_30s_no_gap"]},
      {"do": "`test_walk.py` 写 10、11、12：改坏一项，刷新还是原值；救援里改好点 `Try again`，`gateway.json` 的 `pid` 没变；下载的字节和 `artifacts/` 里那一版逐字节比", "green": ["walk_10_bad_setting_refused", "walk_11_rescue_then_back", "walk_12_artifact_view_download_compare"]},
-     {"do": "`test_walk.py` 的长走：从空主目录起，九步都用 `page.get_by_role` 点；假模型三个岗位各一份剧本，按请求里的岗位名挑，数一共被问几次；最后跑四条命令行对编号、状态、花费，再跑 `evals/audit.py`；设了 `OA_AUDIT_DIR` 就把结果存进去，文件名带浏览器和大小，六份不互相盖掉。函数里自己搜自己的源码，有 `/v1/cmd` 就红", "green": ["walk_from_nothing_to_delivery"]}],
+     {"do": "`test_walk.py` 的长走：从空主目录起，九步都用 `page.get_by_role` 点；假模型三个岗位各一份剧本，按请求里的岗位名挑，数一共被问几次；最后跑四条命令行对编号、状态、花费，再跑 `evals/audit.py`；设了 `OA_AUDIT_DIR` 就把结果存进去，文件名带浏览器和大小，六份不互相盖掉。`manual.yml` 的 `batch`、`nightly.yml` 各加一个 Linux 作业跑这个文件。函数里自己搜自己的源码，有 `/v1/cmd` 就红", "green": ["walk_from_nothing_to_delivery"]}],
     "red": "只补测试。`walk_runs_in_three_engines_two_sizes` 在 `conftest.py` 去掉一种引擎时红；`app.js` 重连不带 `after` 时 `walk_09` 红；每点一次换一个命令编号时长走那条红。"}},
   {"id": "P15-S42",
    "contract": {"accept": "画面接管按视口还原坐标，第二窗口或重启使旧控制失效，输入不入日志", "reject": "网关重启后旧窗口仍能发控制操作", "groups": [[1, 2, 4], [5, 3], [7, 11, 13, 15], [9, 10, 16], [8, 14, 12], [6]], "bad_samples": []},
