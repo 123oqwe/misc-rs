@@ -653,50 +653,119 @@ def _strip_yaml_comments(text):
 
 
 def _run_contains(lines, needle):
-    for i, line in enumerate(lines):
-        m = re.match(r"^(\s*)(?:-\s*)?run:\s*(.*)$", line)
-        if not m:
+    pattern = re.compile(
+        r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) +
+        r"(?:\s+--locked)?(?:\s+--no-tests=fail)?\s*$")
+    return any(pattern.match(line) for line in lines)
+
+
+def _parse_yaml_list(lines, start, key_indent, rest):
+    rest = rest.strip()
+    vals = []
+    if rest.startswith("[") and rest.endswith("]"):
+        for part in rest[1:-1].split(","):
+            part = part.strip().strip("'\"")
+            if part:
+                vals.append(part)
+        return vals, start + 1
+    if rest:
+        vals.append(rest.strip("'\""))
+        return vals, start + 1
+    j = start + 1
+    while j < len(lines):
+        line = lines[j]
+        if not line.strip():
+            j += 1
             continue
-        rest = m.group(2).strip()
-        if re.match(r"^" + re.escape(needle) + r"\b", rest):
-            return True
-        if rest in ("|", ">", "|-", ">-", "|+", ">+"):
-            base = len(m.group(1))
-            for nxt in lines[i + 1:]:
-                if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= base:
-                    break
-                stripped = nxt.strip()
-                if stripped.startswith("#"):
-                    continue
-                if re.match(r"^" + re.escape(needle) + r"\b", stripped):
-                    return True
-    return False
+        indent = len(line) - len(line.lstrip(" "))
+        if indent < key_indent:
+            break
+        m = re.match(r"^\s*-\s*(.+?)\s*$", line)
+        if m and indent >= key_indent:
+            vals.append(m.group(1).strip().strip("'\""))
+            j += 1
+            continue
+        break
+    return vals, j
 
 
 def _job_matrix_oses(lines):
     oses = set()
-    for i, line in enumerate(lines):
-        m = re.match(r"^\s+os:\s*(.*)$", line)
-        if not m:
+    excludes = set()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m_strategy = re.match(r"^(\s+)strategy:\s*$", line)
+        if not m_strategy:
+            i += 1
             continue
-        value = m.group(1).strip()
-        if value.startswith("[") and value.endswith("]"):
-            for part in value[1:-1].split(","):
-                part = part.strip().strip("'\"")
-                if part:
-                    oses.add(part)
-        elif not value:
-            base = len(line) - len(line.lstrip())
-            for nxt in lines[i + 1:]:
-                if not nxt.strip():
+        strategy_indent = len(m_strategy.group(1))
+        j = i + 1
+        while j < len(lines):
+            l = lines[j]
+            if not l.strip():
+                j += 1
+                continue
+            indent = len(l) - len(l.lstrip(" "))
+            if indent <= strategy_indent:
+                break
+            m_matrix = re.match(r"^(\s+)matrix:\s*$", l)
+            if not m_matrix:
+                j += 1
+                continue
+            matrix_indent = len(m_matrix.group(1))
+            k = j + 1
+            while k < len(lines):
+                ml = lines[k]
+                if not ml.strip():
+                    k += 1
                     continue
-                indent = len(nxt) - len(nxt.lstrip())
-                if indent <= base:
+                mind = len(ml) - len(ml.lstrip(" "))
+                if mind <= matrix_indent:
                     break
-                mm = re.match(r"^\s*-\s*(.+?)\s*$", nxt)
-                if mm:
-                    oses.add(mm.group(1).strip().strip("'\""))
-    return oses
+                mo = re.match(r"^(\s+)os:\s*(.*)$", ml)
+                if mo:
+                    vals, k = _parse_yaml_list(lines, k, len(mo.group(1)), mo.group(2))
+                    oses.update(vals)
+                    continue
+                me = re.match(r"^(\s+)exclude:\s*(.*)$", ml)
+                if me:
+                    ein = len(me.group(1))
+                    erest = me.group(2).strip()
+                    if erest.startswith("[") and erest.endswith("]"):
+                        for item in erest[1:-1].split(","):
+                            item = item.strip().strip("'\"")
+                            if item:
+                                excludes.add(item)
+                            mm = re.search(r"os:\s*([^,}\s]+)", item)
+                            if mm:
+                                excludes.add(mm.group(1).strip("'\""))
+                        k += 1
+                        continue
+                    ek = k + 1
+                    while ek < len(lines):
+                        el = lines[ek]
+                        if not el.strip():
+                            ek += 1
+                            continue
+                        eind = len(el) - len(el.lstrip(" "))
+                        if eind < ein or (eind == ein and not el.lstrip().startswith("-")):
+                            break
+                        mm = re.search(r"(?:^|[{,\s])os:\s*([^,}\s]+)", el)
+                        if mm:
+                            excludes.add(mm.group(1).strip("'\""))
+                        moo = re.match(r"^\s+-\s*os:\s*$", el)
+                        if moo:
+                            vals, ek = _parse_yaml_list(lines, ek, eind, "")
+                            excludes.update(vals)
+                            continue
+                        ek += 1
+                    k = ek
+                    continue
+                k += 1
+            j = k
+        i = j + 1
+    return oses - excludes
 
 
 def provenance_errors(nightly_text, release_text):

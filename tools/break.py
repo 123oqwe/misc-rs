@@ -240,9 +240,9 @@ def zero_enumeration_errors(record, changed_files, head):
 
 
 def _mutants_parse(data, base_dir=None):
-    if data is None:
-        return None, [], "读不到 outcomes.json"
-    caught = missed = timeout = unviable = 0
+    if not isinstance(data, dict) or not isinstance(data.get("outcomes"), list):
+        return None, [], "outcomes.json 不是 cargo-mutants 的 outcomes 格式"
+    caught = missed = timeout = unviable = success_count = 0
     entries = []
 
     def read_log(item):
@@ -259,76 +259,70 @@ def _mutants_parse(data, base_dir=None):
                 reason = "\n".join(lines[:5]) or text[:500]
         return reason
 
-    if isinstance(data, list):
-        for item in data:
-            if not isinstance(item, dict):
-                continue
-            summary = str(item.get("summary") or item.get("status") or "").strip().lower()
-            name = str(item.get("name") or "")
-            reason = read_log(item)
-            if summary in ("caughtmutant", "caught"):
-                caught += 1
-            elif summary in ("missedmutant", "missed", "survived"):
-                missed += 1
-            elif summary == "timeout":
-                timeout += 1
-            elif summary == "unviable":
-                unviable += 1
-                entries.append((name, reason))
-    elif isinstance(data, dict) and isinstance(data.get("outcomes"), list):
-        for item in data["outcomes"]:
-            if not isinstance(item, dict):
-                continue
-            scenario = item.get("scenario")
-            if scenario == "Baseline":
-                continue
-            name = ""
-            if isinstance(scenario, dict) and isinstance(scenario.get("Mutant"), dict):
-                name = str(scenario["Mutant"].get("name") or "")
-            summary = str(item.get("summary") or "").strip().lower()
-            if summary in ("caughtmutant", "caught"):
-                caught += 1
-            elif summary in ("missedmutant", "missed", "survived"):
-                missed += 1
-            elif summary == "timeout":
-                timeout += 1
-            elif summary == "unviable":
-                unviable += 1
-                entries.append((name, read_log(item)))
-            elif summary in ("success", "baseline") or scenario == "Baseline":
-                continue
-            else:
-                return None, [], f"outcomes.json 里有认不出的结果：{summary or item.get('summary')}"
-    elif isinstance(data, dict):
-        def count(key):
-            try:
-                return int(data.get(key) or 0)
-            except (TypeError, ValueError):
-                return 0
-        caught, missed, timeout, unviable = count("caught"), count("missed"), count("timeout"), count("unviable")
-        raw = data.get("unviable_mutants") or data.get("unviable_entries") or []
-        if isinstance(raw, list):
-            for entry in raw:
-                if isinstance(entry, dict):
-                    entries.append((str(entry.get("name") or entry.get("mutant") or ""),
-                                    str(entry.get("error") or entry.get("reason") or entry.get("message") or "")))
-                elif isinstance(entry, str):
-                    entries.append((entry, ""))
-        if "caught" not in data and "missed" not in data and "unviable" not in data and "timeout" not in data:
-            return None, [], "outcomes.json 格式不对"
-    else:
-        return None, [], "outcomes.json 格式不对"
+    total = 0
+    for item in data["outcomes"]:
+        if not isinstance(item, dict):
+            return None, [], "outcomes.json 的结果不是对象"
+        scenario = item.get("scenario")
+        summary = str(item.get("summary") or "").strip()
+        if scenario == "Baseline":
+            if summary != "Success":
+                return None, [], f"outcomes.json 的基线结果是 {summary or '空'}"
+            continue
+        if not isinstance(scenario, dict) or not isinstance(scenario.get("Mutant"), dict):
+            return None, [], "outcomes.json 有认不出的 scenario"
+        name = str(scenario["Mutant"].get("name") or "")
+        total += 1
+        if summary == "CaughtMutant":
+            caught += 1
+        elif summary == "MissedMutant":
+            missed += 1
+        elif summary == "Timeout":
+            timeout += 1
+        elif summary == "Unviable":
+            unviable += 1
+            entries.append((name, read_log(item)))
+        elif summary == "Success":
+            success_count += 1
+        else:
+            return None, [], f"outcomes.json 里有认不出的结果：{summary or '空'}"
+
+    for key, actual in (("caught", caught), ("missed", missed), ("timeout", timeout),
+                        ("unviable", unviable), ("success", success_count)):
+        if key in data:
+            raw = data[key]
+            if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+                return None, [], f"outcomes.json 的 {key} 不是非负整数"
+            if raw != actual:
+                return None, [], f"outcomes.json 的 {key} 是 {raw}，逐条数是 {actual}"
+    if "total_mutants" in data:
+        raw = data["total_mutants"]
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            return None, [], "outcomes.json 的 total_mutants 不是非负整数"
+        if raw != total:
+            return None, [], f"outcomes.json 的 total_mutants 是 {raw}，逐条数是 {total}"
     return (caught, missed, timeout, unviable), entries, ""
 
 
-def _mutants_run_data(out_dir, rc, timed):
+# cargo-mutants v27.1.0 exact messages when no mutants are tested:
+# src/in_diff.rs:63-65 and src/lab.rs:47,124 (tag v27.1.0).
+NO_MUTANTS_MESSAGES = (
+    "Diff file is empty",
+    "Diff changes no Rust source files",
+    "No mutants to filter",
+    "No mutants found under the active filters",
+    "No mutants were generated",
+)
+
+
+def _mutants_run_data(out_dir, rc, timed, out=""):
     if timed:
         return None, "关键卡差异变异超时"
-    path = pathlib.Path(out_dir) / "mutants.out" / "outcomes.json"
     if rc not in (0, 2, 3):
         return None, f"cargo mutants 退出码 {rc}，结果不可信"
+    path = pathlib.Path(out_dir) / "mutants.out" / "outcomes.json"
     if not path.is_file():
-        if rc == 0:
+        if rc == 0 and any(msg in out for msg in NO_MUTANTS_MESSAGES):
             return {"outcomes": []}, ""
         return None, "cargo mutants 没写 outcomes.json"
     try:
@@ -391,6 +385,11 @@ def key_mutants_errors(manifest, outcomes_by_pkg, changed, head):
             unviable_pkgs.add(tag)
             for name, reason in entries:
                 print(f"{tag}: unviable {name}: {reason}")
+            actual_names = {n for n, _ in entries if n}
+            if any(not n for n, _ in entries):
+                errors.append(f"{tag}: unviable 的变异名不能为空")
+            if len(actual_names) != unviable:
+                errors.append(f"{tag}: outcomes.json 的 unviable 是 {unviable}，有名字的去重后是 {len(actual_names)}")
         if caught == 0:
             if missed or timeout or unviable:
                 errors.append(f"{tag}: 变异 caught 为 0（missed={missed} timeout={timeout} unviable={unviable}），按真原因红")
@@ -682,12 +681,10 @@ def _has_shell_pipe(command):
     return False
 
 
-def _targeted_cmd(tree, cmd, cases):
-    if len(cases) != 1:
+def _targeted_cmd(tree, cmd, cases, isolated=False):
+    if not cases:
         return cmd
-    case = cases[0]
     parts = re.split(r"(\s*(?:&&|\|\||;)\s*)", cmd)
-    changed = False
     for i in range(0, len(parts), 2):
         seg = parts[i]
         if "tools/tests/" not in seg or not seg.strip().startswith("python3"):
@@ -696,20 +693,30 @@ def _targeted_cmd(tree, cmd, cases):
         path = pathlib.Path(tree) / script
         if not path.is_file():
             continue
+        mapping = {}
         cls = None
         for line in path.read_text(encoding="utf-8").splitlines():
             m = re.match(r"^class (\w+)\(", line)
             if m:
                 cls = m.group(1)
-            if re.match(rf"^    def test_{re.escape(case)}\(", line):
+                continue
+            m = re.match(r"^    def (test_\w+)\(", line)
+            if m and cls:
+                mapping.setdefault(m.group(1), cls)
+        names = []
+        for case in cases:
+            test_name = f"test_{case}"
+            if test_name not in mapping:
+                names = []
                 break
-        else:
+            names.append(f"{mapping[test_name]}.{test_name}")
+        if not names:
             continue
-        if cls:
-            parts[i] = f"{seg.rstrip()} {cls}.test_{case}"
-            changed = True
-            break
-    return "".join(parts) if changed else cmd
+        parts[i] = f"{seg.rstrip()} " + " ".join(names)
+        if isolated:
+            return parts[i]
+        return "".join(parts)
+    return cmd
 
 
 def _patch_files(patch_text):
@@ -820,6 +827,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
     if errors:
         return errors
     cmd = card.get("green_cmd") or "true"
+    if _has_shell_pipe(cmd):
+        errors.append("green_cmd 经过管道，退出码不可信")
     selected = []
     expected = {}
     for p in manifest["patches"]:
@@ -871,7 +880,9 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     outcomes["results"].append(rec)
                     return
                 rec["patch_applied"] = True
-                rc, out, timed = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
+                targeted = _targeted_cmd(tree, cmd, cases, isolated=True)
+                rec["command"] = targeted
+                rc, out, timed = _run_cmd(tree, targeted, env=run_env)
                 rec.update(exit=rc, command_exit=rc)
                 failed = _parse_failures(out)
                 rec["failed_messages"] = failed
@@ -895,10 +906,8 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                 _git(repo, "worktree", "prune")
                 r2 = _git(repo, "worktree", "add", "--detach", tree, head_sha)
                 if r2.returncode == 0:
-                    rc2, _, timed2 = _run_cmd(tree, _targeted_cmd(tree, cmd, cases), env=run_env)
+                    rc2, _, timed2 = _run_cmd(tree, _targeted_cmd(tree, cmd, cases, isolated=True), env=run_env)
                     rec["restored_green"] = rc2 == 0 and not timed2
-                    outcomes["baseline_after"] = {"status": "ok" if rc2 == 0 and not timed2 else "fail",
-                                                   "exit": rc2, "commit": head_sha, "command_exit": rc2}
                 else:
                     rec["restored_green"] = False
             for p in manifest["patches"]:
@@ -953,6 +962,10 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                                 "patch_applied": True, "compiled": True, "exit": rc, "command_exit": rc,
                                 "status": "ok" if ok else "not_run", "failed_test": "",
                                 "message": tail or "脚本没有输出", "output": tail})
+            rc_after, out_after, timed_after = _run_cmd(tree, cmd, env=run_env)
+            outcomes["baseline_after"] = {
+                "status": "ok" if rc_after == 0 and not timed_after else "fail",
+                "exit": rc_after, "commit": head_sha, "command_exit": rc_after}
             if is_key_card(card):
                 diff = _git(repo, "diff", f"{merge_base}...{head_sha}").stdout
                 diff_path = pathlib.Path(tmp) / "in.diff"
@@ -973,7 +986,7 @@ def run_round(repo, card_id, base, head, check, outcomes_path):
                     out_dir = pathlib.Path(tmp) / f"mutants-{tag}"
                     rc, out, timed = _run_cmd(tree, _mutants_cmd(diff_path, out_dir, testkit=has_tk, package=pkg),
                                               timeout=_mutants_timeout(), env=run_env)
-                    data, err = _mutants_run_data(out_dir, rc, timed)
+                    data, err = _mutants_run_data(out_dir, rc, timed, out)
                     if err:
                         errors.append(f"{tag}: {err}")
                     outcomes_by_pkg[tag] = (data, out_dir) if data is not None else None
@@ -1024,7 +1037,7 @@ def main(argv=None):
             if cid and cid not in expected:
                 selected.append(cid)
                 expected[cid] = {"cases": ch.get("cases") or [], "assertion": ch.get("assertion") or "", "mode": "challenge"}
-        errors += verify_checkout(manifest, meta["base"], a.head, manifest.get("check"))
+        errors += verify_checkout(manifest, meta["base"], a.head, outcomes.get("check"))
         errors += verify_outcomes(selected, meta, outcomes, a.head, expected)
     else:
         errors = run_round(a.repo, a.card, a.base, a.head, a.check, a.outcomes)

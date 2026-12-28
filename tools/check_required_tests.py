@@ -112,22 +112,43 @@ def manual_requirements(root):
     return out
 
 
-def cargo_test_names(root, pkg):
+def cargo_test_targets(root, pkg):
+    tests_dir = root / "crates" / pkg / "tests"
+    targets = []
+    data = {}
     path = root / "crates" / pkg / "Cargo.toml"
-    if tomllib is None or not path.is_file():
-        return []
-    try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return []
-    names = []
-    tests = data.get("test") or []
+    if tomllib is not None and path.is_file():
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    package = data.get("package", {}) if isinstance(data, dict) else {}
+    autotests = package.get("autotests", True) if isinstance(package, dict) else True
+    if autotests and tests_dir.is_dir():
+        for child in tests_dir.iterdir():
+            if child.is_file() and child.suffix == ".rs":
+                targets.append((child.stem, f"tests/{child.name}"))
+            elif child.is_dir() and (child / "main.rs").is_file():
+                targets.append((child.name, f"tests/{child.name}/main.rs"))
+    tests = data.get("test") or [] if isinstance(data, dict) else []
     if isinstance(tests, dict):
         tests = [tests]
     for entry in tests:
-        if isinstance(entry, dict) and entry.get("name"):
-            names.append(str(entry["name"]))
-    return names
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        name = str(entry["name"])
+        rel = entry.get("path")
+        if not rel:
+            if (tests_dir / f"{name}.rs").is_file():
+                rel = f"tests/{name}.rs"
+            elif (tests_dir / name / "main.rs").is_file():
+                rel = f"tests/{name}/main.rs"
+            else:
+                rel = f"tests/{name}.rs"
+        rel = str(rel)
+        targets = [(n, p) for n, p in targets if n != name and p != rel]
+        targets.append((name, rel))
+    return targets
 
 
 def requirement_keys(root, item):
@@ -135,15 +156,30 @@ def requirement_keys(root, item):
     if "::" not in cls_part:
         return [(cls_part, name)]
     pkg, fname = cls_part.split("::", 1)
-    if "/" not in fname:
-        return [(cls_part, name)]
-    parts = fname.split("/")
-    keys = [(f"{pkg}::{parts[0]}", "::".join(parts[1:] + [name]))]
-    if (root / "crates" / pkg / "tests" / parts[0] / "main.rs").is_file():
+    source = f"tests/{fname}.rs"
+    targets = cargo_test_targets(root, pkg)
+    keys = []
+    if not targets:
+        if "/" in fname:
+            parts = fname.split("/")
+            keys.append((f"{pkg}::{parts[0]}", "::".join(parts[1:] + [name])))
+        else:
+            keys.append((f"{pkg}::{fname}", name))
         return keys
-    for target in cargo_test_names(root, pkg):
-        keys.append((f"{pkg}::{target}", "::".join(parts[1:] + [name])))
-        keys.append((f"{pkg}::{target}", "::".join(parts + [name])))
+    for target_name, target_path in targets:
+        if target_path == source:
+            keys.append((f"{pkg}::{target_name}", name))
+        if target_path.endswith("/main.rs"):
+            root_dir = target_path[:-len("/main.rs")]
+            if source.startswith(root_dir + "/"):
+                rel = source[len(root_dir) + 1:]
+                if rel.endswith(".rs"):
+                    rel = rel[:-3]
+                parts = rel.split("/")
+                if parts and parts[-1] == "mod":
+                    parts = parts[:-1]
+                module = "::".join(parts)
+                keys.append((f"{pkg}::{target_name}", f"{module}::{name}" if module else name))
     out = []
     for key in keys:
         if key not in out:
