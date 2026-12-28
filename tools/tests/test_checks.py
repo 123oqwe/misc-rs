@@ -5123,10 +5123,14 @@ class Debts2Checks(unittest.TestCase):
         self.assertTrue(self.g("", bad, pythonish=True, path="tools/tests/test_x.sh"))
         good = "#!/bin/sh\n[ -f x ]\nexit 0\n"
         self.assertEqual(self.g("", good, pythonish=True, path="tools/tests/test_x.sh"), [])
+        self.assertEqual(self.g("", "#!/bin/sh\nset -e; ./real_check\nexit 0\n",
+                                pythonish=True, path="tools/tests/test_x.sh"), [])
 
     def test_python_top_level_exit_is_caught_but_indented_is_allowed(self):
         self.assertTrue(self.g("", "import sys\nsys.exit(0)\n", pythonish=True, path="tools/tests/test_x.py"))
         self.assertTrue(self.g("", "import sys\nsys.exit()\n", pythonish=True, path="tools/tests/test_x.py"))
+        self.assertTrue(self.g("", "import sys\nsys.exit(0)  # done\n", pythonish=True, path="tools/tests/test_x.py"))
+        self.assertTrue(self.g("", "import sys; sys.exit(0)\n", pythonish=True, path="tools/tests/test_x.py"))
         good = "import sys\ndef h():\n    sys.exit(0)\n"
         self.assertEqual(self.g("", good, pythonish=True, path="tools/tests/test_x.py"), [])
 
@@ -5135,6 +5139,8 @@ class Debts2Checks(unittest.TestCase):
         self.assertTrue(self.g("", "from unittest import skipIf\n", pythonish=True, path="tools/tests/test_x.py"))
         good = "def test_x():\n    assert 'pytest.skip(' in text()\n"
         self.assertEqual(self.g("", good, pythonish=True, path="tools/tests/test_x.py"), [])
+        self.assertEqual(self.g("", "# never call pytest.skip here\n", pythonish=True, path="tools/tests/test_x.py"), [])
+        self.assertEqual(self.g("", "from unittest import mock  # not skip\n", pythonish=True, path="tools/tests/test_x.py"), [])
 
     def test_os_cfg_header_never_true_is_caught(self):
         self.assertTrue(self.g("", "#![cfg(all(unix, windows))]\n", path="crates/agent-runtime/src/os_test.rs"))

@@ -381,25 +381,27 @@ def _cfg_never(attr_text):
 
 
 def _strip_py_strings(s):
-    return re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', s)
+    s = re.sub(r'"""(?:.|\n)*?"""|\'\'\'(?:.|\n)*?\'\'\'', '""', s)
+    s = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', '""', s)
+    return s.split("#", 1)[0]
 
 def _new_skip(s):
     c = _strip_py_strings(s)
-    return bool(re.search(r"pytest\.skip\s*\(|from\s+unittest\s+import\s+.*\bskip|unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure", c))
+    return bool(re.search(r"pytest\.skip\s*\(|pytest\.importorskip\s*\(|from\s+pytest\s+import\s+skip\b|@mark\.skip\b|from\s+unittest\s+import\s+.*\bskip|unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure", c))
 
 def _shell_exit_disabled(lines, n, s):
     if not re.match(r"^exit\s+0\b", s):
         return False
     for l in lines[:n]:
         p = l.strip()
-        if p and not p.startswith("#") and not re.match(r"^set\s+-", p):
+        if p and not p.startswith("#") and not re.match(r"^set\s+-[^\s;]*$", p):
             return False
     return True
 
 def _py_exit_disabled(raw, s):
     if raw[:1] in (" ", "\t"):
         return False
-    return bool(re.match(r"^sys\.exit\s*\(\s*0?\s*\)\s*$", s))
+    return bool(re.search(r"(?:^|;\s*)sys\.exit\s*\(\s*0?\s*\)\s*(?:#.*)?$", s))
 
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
@@ -424,8 +426,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                          any(t.startswith(("#![cfg(", "#![cfg_attr(", "#[cfg_attr(")) for _, t, _ in spans.values())):
             return ["test condition added: #![cfg"]
         if pythonish:
+            q3 = (chr(34) * 3, chr(39) * 3)
+            triple = False; tq = None
             for n, l in enumerate(al):
                 s = l.strip()
+                if path.endswith(".py"):
+                    for q in q3:
+                        if l.count(q) % 2:
+                            if not triple:
+                                triple, tq = True, q
+                            elif tq == q:
+                                triple = False
+                    if triple:
+                        continue
                 if _new_skip(s) or (path.endswith(".py") and _py_exit_disabled(l, s)) or (path.endswith(".sh") and _shell_exit_disabled(al, n, s)):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
                 elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
@@ -445,11 +458,22 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if tag in ("insert", "replace"):
                 added.update(range(j1, j2))
         cur_def = None
+        q3 = (chr(34) * 3, chr(39) * 3)
+        triple = False; tq = None
         for n, l in enumerate(al):
             m = re.match(r"^\s*def (\w+)", l)
             if m:
                 cur_def = m.group(1)
             s = l.strip()
+            if path.endswith(".py"):
+                for q in q3:
+                    if l.count(q) % 2:
+                        if not triple:
+                            triple, tq = True, q
+                        elif tq == q:
+                            triple = False
+                if triple:
+                    continue
             if n not in added:
                 continue
             if _new_skip(s) or (path.endswith(".py") and _py_exit_disabled(l, s)) or (path.endswith(".sh") and _shell_exit_disabled(al, n, s)):
