@@ -61,6 +61,7 @@ impl AsyncRead for SharedOut {
                     }
                     g = self.buf.lock().unwrap();
                     g.splice(0..0, line);
+                    drop(g);
                     self.filter_probe = false;
                     break;
                 }
