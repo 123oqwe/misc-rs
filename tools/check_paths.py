@@ -75,15 +75,9 @@ def _strip_comments(text):
             out.append(text[i:j + len(close)])
             i = j + len(close)
             continue
-        if text[i] == '"':
-            j = i + 1
-            while j < n:
-                if text[j] == "\\": j += 2; continue
-                if text[j] == '"': j += 1; break
-                j += 1
+        if text[i] in ('"', "'"):
+            j = _skip_lit(text, i)
             out.append(text[i:j]); i = j; continue
-        if text[i] == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] == "'":
-            out.append(text[i:i + 3]); i += 3; continue
         out.append(text[i]); i += 1
     return "".join(out)
 
@@ -219,19 +213,18 @@ def _binding_issues(old_segs, new_segs, mod, name):
             for l in lines_:
                 cl = _strip_comments(l)
                 for m in re.finditer(r"\b(?:let(?:\s+mut)?|const|static(?:\s+mut)?)\s+([A-Za-z_][A-Za-z0-9_]*)\b[^=;{}]*?=\s*([^;]+)", cl):
-                    rhs = re.sub(r"\s+", " ", m.group(2)).strip()
-                    if not _literal_tokens([rhs]):
-                        continue
-                    out[m.group(1)].append(rhs)
+                    out[m.group(1)].append(re.sub(r"\s+", " ", m.group(2)).strip())
         return out
     old_b, new_b = collect(old_segs), collect(new_segs)
+    old_b = {k: v for k, v in old_b.items() if any(_literal_tokens([r]) for r in v)}
     if not old_b:
         return []
     def rhs_ok(old, new):
         if old == new:
             return True
-        if old and old[-1] in "}])":
-            return new.startswith(old[:-1]) and new.endswith(old[-1])
+        if old.endswith("}") and new.endswith("}"):
+            pre = old[:-1].rstrip()
+            return new.startswith(pre) and new[len(pre):].lstrip().startswith(",")
         return False
     issues = []
     for var, rhss in old_b.items():
@@ -286,7 +279,9 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
         if not (name in helper_funcs and not is_test) and new_segs:
-            issues.extend(_binding_issues(segs, new_segs, mod, name))
+            issues.extend(_binding_issues(
+                [(0, exempt_lines(lines_), False) for _, lines_, _ in segs],
+                [(0, exempt_lines(lines_), False) for _, lines_, _ in new_segs], mod, name))
         if name in helper_funcs and not is_test:
             # named helper: literals may change, protected lines may not move
             old_prot = collections.Counter()
