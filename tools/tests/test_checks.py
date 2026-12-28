@@ -1127,7 +1127,7 @@ class P15D01TrialChecks(unittest.TestCase):
         for need in truth.get("results", []):
             if f"RESULT {need} ok" not in lines and f"RESULT {need} fail" not in lines:
                 errors.append(f"missing RESULT {need}")
-        if truth.get("arch") and truth["arch"] not in text:
+        if truth.get("arch") and f"arch: {truth['arch']}" not in lines:
             errors.append("wrong architecture")
         return errors
 
@@ -1152,7 +1152,7 @@ class P15D01TrialChecks(unittest.TestCase):
             self.assertIn("line", err)
         truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
                  "arch": "x86_64", "results": ["sqlite_builds_on_five_targets"]}
-        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\nx86_64\nRESULT sqlite_builds_on_five_targets ok\n"
+        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\narch: x86_64\nRESULT sqlite_builds_on_five_targets ok\n"
         self.assertEqual([], self._receipt_errors(good, truth))
         self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
         self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
@@ -1298,10 +1298,9 @@ class FixTrialJobChecks(unittest.TestCase):
         t = self._text(".github/workflows/trial.yml")
         self.assertIn("printf 'script: %s\\nsystem: %s\\nuserns: %s\\ncommit: %s\\narch: %s\\n'", t)
         on = t.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        self.assertIn("workflow_dispatch:", on)
-        self.assertIn("workflow_call:", on)
-        for bad in ("push:", "pull_request:", "schedule:", "workflow_run:"):
-            self.assertNotIn(bad, on)
+        keys = {m.group(1) for line in on.splitlines()
+                if (m := re.match(r"^  ([A-Za-z0-9_-]+):", line))}
+        self.assertEqual({"workflow_dispatch", "workflow_call"}, keys)
 
     def test_locked_maps_to_one_and_open_to_zero(self):
         t = self._text(".github/workflows/trial.yml")
@@ -2106,6 +2105,7 @@ class P15GuardChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.mk_repo(tmp, {"tools/gate.py": "old\n"}, [card])
             write(tmp, "evals/evidence/bank.json", "{}\n")
+            write(tmp, "docs/gates/1.md", "new\n")
             self.commit(tmp)
             r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -3886,6 +3886,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -3894,6 +3895,7 @@ class P15PlanChecks(unittest.TestCase):
             root = copy_repo(tmp)
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
+            fix["how"]["say"] = "修主干回归，让对应用例重新通过"
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
             book = root / "docs/tasks/_p15-challenges.json"
             data = json.loads(book.read_text(encoding="utf-8"))

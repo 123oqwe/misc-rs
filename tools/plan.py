@@ -486,7 +486,10 @@ def _created_by(cards):
     owners = defaultdict(list)
     for i, c in cards.items():
         for key in ("owns", "tests", "fixtures", "creates"):
-            for p in c.get(key) or []:
+            vals = c.get(key)
+            if not isinstance(vals, list):
+                continue
+            for p in vals:
                 owners[p].append(i)
     return owners
 
@@ -496,7 +499,10 @@ def _made_by(cards, path, ids):
     for i in sorted(ids):
         c = cards.get(i, {})
         for key in ("owns", "tests", "fixtures", "creates"):
-            for p in c.get(key) or []:
+            vals = c.get(key)
+            if not isinstance(vals, list):
+                continue
+            for p in vals:
                 if _path_match(path, p):
                     out.append(i)
                     break
@@ -1870,12 +1876,15 @@ def cmd_check(P, a):
     errors = list(P.errors)
     infos = []
     if P.p15_all and P.errors:
+        list_fields = ("owns", "edits", "tests", "after", "fixtures", "creates", "by",
+                       "scenes", "benign", "evidence", "runs", "needs_real")
         safe = all(isinstance(c.get("cases"), list)
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
-                   and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
-                           for k in ("owns", "edits", "tests", "after"))
+                   and all(isinstance(c.get(k, []), list) and all(isinstance(v, str) for v in c.get(k, []))
+                           for k in list_fields)
                    and isinstance(c.get("because", {}), dict)
                    and all(isinstance(v, str) for v in (c.get("because") or {}).values())
+                   and isinstance(c.get("how", {}), dict)
                    for c in P.p15_all.values())
         if safe:
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
