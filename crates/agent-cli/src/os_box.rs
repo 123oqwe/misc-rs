@@ -31,7 +31,11 @@ fn exec(args: &[OsString]) -> ExitCode {
         return ExitCode::from(1);
     };
     let error = Command::new(program).args(&args[1..]).exec();
-    let _ = writeln!(io::stderr(), "openagent: {}: {error}", Path::new(program).display());
+    let _ = writeln!(
+        io::stderr(),
+        "openagent: {}: {error}",
+        Path::new(program).display()
+    );
     ExitCode::from(1)
 }
 
