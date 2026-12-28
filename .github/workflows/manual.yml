@@ -349,7 +349,7 @@ jobs:
         with: { pattern: "gate-${{ inputs.batch }}-audit-*", path: "target/audit/${{ inputs.batch }}", merge-multiple: true, if-no-files-found: warn }
       - name: step 4 audit
         if: always()
-        run: python3 -I tools/gate.py record --step 4 --name step4-audit --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" -- python3 -I evals/audit.py --json "target/audit/$BATCH"
+        run: python3 -I tools/gate.py record --step 4 --name step4-audit --need evals/audit.py:P15-X01 --need "target/audit/$BATCH:P15-X01" -- python3 -I evals/audit.py --sum "target/audit/$BATCH" --json
       - name: step 4 fault list
         if: always()
         run: python3 -I tools/gate.py record --step 4 --name step4-inject --need tools/inject.py:P15-D03 -- python3 -I tools/inject.py check --stage "$BATCH"
@@ -378,9 +378,12 @@ jobs:
       - name: copy verdicts
         if: always()
         run: if [ -f "docs/gates/$BATCH-verdicts.json" ]; then cp "docs/gates/$BATCH-verdicts.json" "target/gate/$BATCH/verdicts.json"; fi
+      - name: build testkit openagent for step 9
+        if: always()
+        run: case "$BATCH" in 3|4) cargo build --release --locked -p agent-cli --features testkit --target-dir target/testkit;; esac
       - name: step 9 fake model finish
         if: always()
-        run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; python3 -I tools/gate.py record --step 9 --name step9-fake --repeat 3 --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py fake "finish-$L" "target/finish/$L" --bin target/release/openagent
+        run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; BIN=target/release/openagent; case "$BATCH" in 3|4) BIN=target/testkit/release/openagent;; esac; python3 -I tools/gate.py record --step 9 --name step9-fake --repeat 3 --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py fake "finish-$L" "target/finish/$L" --bin "$BIN"
       - name: step 9 finish
         if: always()
         run: L="${BATCH/2A/2a}"; L="${L/2B/2b}"; python3 -I tools/gate.py record --step 9 --name "step9-finish-$BATCH" --need evals/real/run.py:P15-D44 -- python3 -I evals/real/run.py judge "finish-$L" "target/finish/$L"
