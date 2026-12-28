@@ -26,7 +26,8 @@ def _module_paths(lines):
     active, depth, out = [], 0, []
     masked = _no_block_comments("\n".join(lines))
     masked = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'',
-                    lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked, flags=re.S).splitlines()
+                    lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked, flags=re.S)
+    masked = re.sub(r"//[^\n]*", lambda m: " " * len(m.group(0)), masked).splitlines()
     for line in masked:
         s = line
         m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
@@ -50,12 +51,18 @@ LET_LIT_RE = re.compile(
     r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|b?r(#*)\".*?\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
 
 def _lit_key(line):
-    s = line.strip()
-    i = s.rfind(";")
-    if i >= 0:
-        tail = s[i + 1:].strip()
-        if not tail or tail.startswith("//"):
-            return s[:i + 1]
+    s = line.strip(); i = 0; last = -1; n = len(s)
+    while i < n:
+        c = s[i]
+        if c in ('"', "'") or (c == 'r' and i + 1 < n and s[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and s[i + 1] in ('"', "'", 'r')):
+            i = _skip_lit(s, i); continue
+        if s.startswith("//", i):
+            break
+        if c == ";":
+            last = i
+        i += 1
+    if last >= 0:
+        return s[:last + 1]
     return s
 
 def _value_return_type(segs_lines):
@@ -117,7 +124,7 @@ def _skip_lit(text, i):
 def _disabled_skip(s):
     if s.strip().startswith("#"):
         return False
-    s = _clean(s)
+    s = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', '""', s)
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
@@ -396,18 +403,22 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if _lit_key(line) not in new_lines:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
         def _tb(blocks, mods):
-            out = {}
+            out = {}; cnt = collections.Counter()
             for name, segs in blocks.items():
-                for idx, (st, lines, tested) in enumerate(segs):
-                    if not tested:
-                        continue
+                if name in allow_funcs:
+                    continue
+                for st, lines, tested in segs:
                     mod = mods[st] if st < len(mods) else ""
-                    out[(mod, name, idx)] = (st, lines)
+                    idx = cnt[(mod, name)]; cnt[(mod, name)] += 1
+                    if tested:
+                        out[(mod, name, idx)] = (st, lines)
             return out
         old_tb, new_tb = _tb(ob, mods_old), _tb(nb, mods_new)
         for key, (st, lines) in old_tb.items():
             old_c = collections.Counter(_lit_key(l) for l in lines if LET_LIT_RE.match(l))
-            new_c = collections.Counter(_lit_key(l) for l in new_tb.get(key, (None, []))[1]
+            if key not in new_tb:
+                continue
+            new_c = collections.Counter(_lit_key(l) for l in new_tb[key][1]
                                         if LET_LIT_RE.match(l))
             for k, cnt in old_c.items():
                 if new_c[k] < cnt and not any(x.startswith(f"line {st + 1}:") for x in issues):
