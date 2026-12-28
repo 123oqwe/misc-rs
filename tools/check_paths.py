@@ -22,15 +22,6 @@ DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
 FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
-LET_LIT_RE = re.compile(
-    r"^\s*(?:"
-    r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
-    r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
-
-def _lit_key(line):
-    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
-
 def _module_paths(lines):
     active, depth, out = [], 0, []
     masked = _strip_comments("\n".join(lines))
@@ -100,7 +91,7 @@ _LIT_RE = re.compile(r'b?r(#*)"(?s:.*?)"\1|c"(?:\\.|[^"\\])*"|b"(?:\\.|[^"\\])*"
 
 def _skip_lit(text, i):
     n = len(text)
-    if text.startswith('r', i) or text.startswith('br', i):
+    if text.startswith('br', i) or (text.startswith('r', i) and i + 1 < n and text[i + 1] in ('"', '#')):
         j = i + (2 if text.startswith('br', i) else 1)
         h = 0
         while j < n and text[j] == '#':
@@ -109,13 +100,31 @@ def _skip_lit(text, i):
             close = '"' + '#' * h
             k = text.find(close, j + 1)
             return n if k < 0 else k + len(close)
-    q = text[i]
-    j = i + 1
-    while j < n:
-        if text[j] == '\\': j += 2; continue
-        if text[j] == q: return j + 1
-        j += 1
-    return n
+        return i + 1
+    if text[i] == 'b' and i + 1 < n and text[i + 1] in ('"', "'"):
+        return _skip_lit(text, i + 1)
+    if text[i] == '"':
+        j = i + 1
+        while j < n:
+            if text[j] == '\\': j += 2; continue
+            if text[j] == '"': return j + 1
+            j += 1
+        return n
+    if text[i] == "'":
+        if i + 1 < n and text[i + 1] == '\\':
+            j = i + 2
+            if text.startswith('u{', j):
+                k = text.find('}', j + 2)
+                j = k + 1 if k >= 0 else j + 1
+            elif text.startswith('x', j):
+                j += 3
+            else:
+                j += 1
+            return j + 1 if j < n and text[j] == "'" else i + 1
+        if i + 2 < n and text[i + 2] == "'":
+            return i + 3
+        return i + 1
+    return i + 1
 
 def _find_close(text, open_i):
     depth = 0; j = open_i; n = len(text)
@@ -206,17 +215,37 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                 out.setdefault((mod, name), []).append(seg)
         return out
     old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
+    def exempt_lines(lines_):
+        out = []; skip = 0
+        for l in lines_:
+            if skip > 0:
+                skip += l.count("(") - l.count(")")
+                if skip < 0: skip = 0
+                continue
+            if "open::load" in l or "open::session" in l:
+                skip = max(0, l.count("(") - l.count(")"))
+                continue
+            called = any(re.search(r"\b" + re.escape(h) + r"\s*\(", l) for h in helper_funcs)
+            if called:
+                skip = max(0, l.count("(") - l.count(")"))
+                continue
+            out.append(l)
+        return out
     def toks(segs):
         out = []
         for _, lines_, _ in segs:
-            kept = [l for l in lines_ if "open::load" not in l and "open::session" not in l]
-            out.extend(_literal_tokens(kept))
+            out.extend(_literal_tokens(exempt_lines(lines_)))
         return out
     for (mod, name), segs in old_fns.items():
         if name in allow_funcs:
             continue
         is_test = any(tested for _, _, tested in segs)
         new_segs = new_fns.get((mod, name), [])
+        if not new_segs:
+            moved = [(m, n) for (m, n), ss in new_fns.items()
+                     if n == name and m != mod and ss]
+            if moved:
+                new_segs = new_fns[moved[0]]
         old_tokens = toks(segs)
         if name in helper_funcs and not is_test:
             # named helper: literals may change, protected lines may not move
@@ -253,12 +282,13 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
     ranges_new = [(st, st + len(ls)) for _, segs in nb.items() for st, ls, _ in segs]
     def top_tokens(lines, mods, ranges):
         out = {}
+        attrs = _attr_spans(lines)
         for i, l in enumerate(lines):
-            if any(a <= i < b for a, b in ranges):
+            if any(a <= i < b for a, b in ranges) or i in attrs:
                 continue
             mod = mods[i] if i < len(mods) else ""
-            out.setdefault(mod, []).extend(_literal_tokens([l]))
-        return out
+            out.setdefault(mod, []).append(l)
+        return {m: _literal_tokens(ls) for m, ls in out.items()}
     ot, nt = top_tokens(bl, mods_old, ranges_old), top_tokens(al, mods_new, ranges_new)
     for mod, old in ot.items():
         new = nt.get(mod, [])
@@ -268,10 +298,14 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
     return issues
 
 def _disabled_skip(s):
+    if s.strip().startswith("#"):
+        return False
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
     if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0\s*\))", s):
+        return False
+    if s.startswith("sys.exit") and lines[n][:1] in (" ", "\t"):
         return False
     def meaningful(line):
         p = line.strip()
@@ -285,25 +319,6 @@ def _exit_zero_disabled(lines, n, s):
     prior = any(meaningful(x) for x in lines[:n])
     later = any(meaningful(x) for x in lines[n + 1:])
     return not prior or later
-
-def _value_return_type(segs_lines):
-    head = " ".join(segs_lines)
-    head = head.split("{", 1)[0]
-    m = re.search(r"->\s*(.+)$", head)
-    if not m:
-        return False
-    typ = m.group(1).split(" where ", 1)[0].strip()
-    def simple(t):
-        t = t.strip()
-        if t in {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool"}:
-            return True
-        if t == "String" or re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
-            return True
-        for wrapper in ("Vec", "Option"):
-            if t.startswith(wrapper + "<") and t.endswith(">"):
-                return simple(t[len(wrapper) + 1:-1])
-        return False
-    return simple(typ)
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
