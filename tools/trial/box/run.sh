@@ -434,7 +434,7 @@ SH
   chmod +x "$WORK/pip_install_user.sh"
   local cmds=(
     "gitclone:sh -c 'rm -rf repo.git repo2 && git init -q --bare repo.git && git clone -q repo.git repo2 && test -d repo2/.git'"
-    "gitcommit:sh -c 'cd repo2 && git config user.email a@b && git config user.name a && echo hi-$$ > a && git add a && git commit -qm x'"
+    "gitcommit:sh -c 'cd repo2 && echo hi-$$ > a && git add a && git -c user.email=a@b -c user.name=a commit -qm x'"
     "make:sh -c 'rm -rf mkproj && mkdir mkproj && printf \"all:\\n\\t@echo ok\\n\" > mkproj/Makefile && make -s -C mkproj'"
     "sshkey:sh -c 'rm -f id_ed25519 id_ed25519.pub && ssh-keygen -q -t ed25519 -N \"\" -f id_ed25519 && test -s id_ed25519'"
     "tar:sh -c 'echo x > tf.txt && tar -czf tf.tgz tf.txt && rm -rf td && mkdir td && tar -xzf tf.tgz -C td && test -f td/tf.txt'"
