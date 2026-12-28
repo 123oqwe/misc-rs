@@ -144,6 +144,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 let ok = judge_copy(&integrity, count, pinned);
                 if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
+                std::thread::sleep(Duration::from_millis(20));
             }
             // bad sample: corrupt one copy's row count; same judge must fail
             let bad_dst = tmp("wal-bad.db");
@@ -165,7 +166,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let w = writes.load(Ordering::Relaxed);
             let cpsn = cps.load(Ordering::Relaxed);
             println!("wal challenge copies=20 writes={w} checkpoints={cpsn} all_ok={all_ok} bad_judged={bad_judged}");
-            Ok(all_ok && bad_caught)
+            Ok(all_ok && bad_caught && cpsn > 0)
         })();
         let _ = std::fs::remove_file(&src);
         for p in copies { let _ = std::fs::remove_file(p); }
