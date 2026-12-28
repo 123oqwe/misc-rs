@@ -2338,34 +2338,16 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             "message": msg, "files": files,
         }, "")
 
-    # step 6 mutants 8 shards
-    shard_metas = [stage_dir / f"step6-shard-{i}.meta.json" for i in range(1, 9)]
+    # step 6 mutants 8 shards (cargo-mutants --shard 0/8 .. 7/8)
+    shard_metas = [stage_dir / f"step6-shard-{i}.meta.json" for i in range(0, 8)]
     if any(p.is_file() for p in shard_metas):
         survivors = []
         mut_ok = True
         mut_msgs = []
-        verdicts = {}
-        vpath = stage_dir / "verdicts.json"
-        if vpath.is_file():
-            vdoc = _meta_load(vpath)
-            if isinstance(vdoc, dict):
-                raw_v = vdoc.get("verdicts") if isinstance(vdoc.get("verdicts"), (dict, list)) else vdoc
-                if isinstance(raw_v, dict):
-                    for key, val in raw_v.items():
-                        if isinstance(val, dict):
-                            concl = val.get("conclusion") or val.get("reason") or val.get("status") or ""
-                        else:
-                            concl = val
-                        verdicts[str(key)] = str(concl or "").strip()
-                elif isinstance(raw_v, list):
-                    for item in raw_v:
-                        if isinstance(item, dict):
-                            name = str(item.get("id") or item.get("name") or "")
-                            concl = item.get("conclusion") or item.get("reason") or item.get("status") or ""
-                            if name:
-                                verdicts[name] = str(concl or "").strip()
+        verdicts = _verdicts_map(_verdicts_doc(root, stage_dir, stage))
+        no_mutants_messages = _no_mutants_messages()
         mut_runs = []
-        for i, mpath in enumerate(shard_metas, 1):
+        for i, mpath in enumerate(shard_metas, 0):
             if not mpath.is_file():
                 mut_ok = False
                 mut_msgs.append(f"mutants: missing shard {i}")
@@ -2390,10 +2372,7 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             outcomes_name = meta.get("outcomes") or f"mutants-shard-{i}/mutants.out/outcomes.json"
             opath = stage_dir / str(outcomes_name)
             if not opath.is_file():
-                low_raw = raw_text.lower()
-                zero_mutants = any(marker in low_raw for marker in (
-                    "0 mutants", "no mutants", "zero mutants", "mutants: 0",
-                    "0 mutants tested", "found 0 mutants", "no mutant"))
+                zero_mutants = any(msg in raw_text for msg in no_mutants_messages)
                 if meta.get("exit_code") == 0 and zero_mutants:
                     continue
                 mut_ok = False
@@ -2687,64 +2666,73 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
     reg_present = bool(reg_metas)
     reg_ok = True
     reg_not_run = False
-    for mpath in reg_metas:
-        meta = _meta_load(mpath)
-        label = mpath.name.replace(".meta.json", "")
-        if not isinstance(meta, dict):
-            errors.append((9, f"{label}: meta is not readable"))
-            reg_ok = False
-            continue
-        if str(meta.get("status") or "").strip().lower() in ("not_run", "not run"):
-            if meta.get("exit_code") not in (None, 0):
-                errors.append((9, f"{label}: exited {meta.get('exit_code')}"))
+    if not (isinstance(judge_doc, dict) and isinstance(judge_doc.get("suites"), dict) and judge_doc["suites"].get("regression") is not None):
+        for mpath in reg_metas:
+            meta = _meta_load(mpath)
+            label = mpath.name.replace(".meta.json", "")
+            if not isinstance(meta, dict):
+                errors.append((9, f"{label}: meta is not readable"))
                 reg_ok = False
                 continue
-            if meta.get("authorized") is False and meta.get("disclosed") is True:
-                reg_not_run = True
-                continue
-            errors.append((9, f"{label}: not run without disclosure"))
-            reg_ok = False
-            continue
-        if not _meta_common(meta, candidate, 9, label, errors):
-            reg_ok = False
-            continue
-        log_text, _log_names = _meta_raw_text(stage_dir, meta, mpath.name.replace(".meta.json", ".raw.log"))
-        if log_text is None or not log_text.strip():
-            errors.append((9, f"{mpath.name.replace('.meta.json','')}: raw output missing"))
-            reg_ok = False
-            continue
-        raw_name = meta.get("rows") or meta.get("raw")
-        if isinstance(raw_name, list):
-            raw_name = raw_name[0] if raw_name else ""
-        if not raw_name:
-            raw_name = mpath.name.replace(".meta.json", ".raw.jsonl")
-        rpath = stage_dir / str(raw_name)
-        if not rpath.is_file() or not rpath.read_text(encoding="utf-8", errors="replace").strip():
-            errors.append((9, f"{mpath.name.replace('.meta.json','')}: raw rows missing"))
-            reg_ok = False
-            continue
-        for line in rpath.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.strip():
-                try:
-                    row = json.loads(line)
-                except ValueError:
+            if str(meta.get("status") or "").strip().lower() in ("not_run", "not run"):
+                if meta.get("exit_code") not in (None, 0):
+                    errors.append((9, f"{label}: exited {meta.get('exit_code')}"))
                     reg_ok = False
                     continue
-                if isinstance(row, dict):
-                    reg_rows.append(row)
-    if not reg_present and isinstance(judge_doc, dict):
-        disclosed_set = _disclosed_suites(root)
-        if "regression" in disclosed_set or "regression" in {x.lower() for x in disclosed_set}:
-            suites = judge_doc.setdefault("suites", {})
-            if isinstance(suites, dict) and "regression" not in suites:
+                if meta.get("authorized") is not False:
+                    errors.append((9, f"{label}: not run but authorized"))
+                    reg_ok = False
+                    continue
+                if not _not_run_disclosure(root, meta, ("regression", label, label.replace("step9-", ""))):
+                    errors.append((9, f"{label}: not run without disclosure"))
+                    reg_ok = False
+                    continue
+                reg_not_run = True
+                continue
+            if not _meta_common(meta, candidate, 9, label, errors):
+                reg_ok = False
+                continue
+            log_text, _log_names = _meta_raw_text(stage_dir, meta, mpath.name.replace(".meta.json", ".raw.log"))
+            if log_text is None or not log_text.strip():
+                errors.append((9, f"{mpath.name.replace('.meta.json','')}: raw output missing"))
+                reg_ok = False
+                continue
+            raw_name = meta.get("rows") or meta.get("raw")
+            if isinstance(raw_name, list):
+                raw_name = raw_name[0] if raw_name else ""
+            if not raw_name:
+                raw_name = mpath.name.replace(".meta.json", ".raw.jsonl")
+            rpath = stage_dir / str(raw_name)
+            if not rpath.is_file() or not rpath.read_text(encoding="utf-8", errors="replace").strip():
+                errors.append((9, f"{mpath.name.replace('.meta.json','')}: raw rows missing"))
+                reg_ok = False
+                continue
+            for line in rpath.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.strip():
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        reg_ok = False
+                        continue
+                    if isinstance(row, dict):
+                        reg_rows.append(row)
+    if isinstance(judge_doc, dict):
+        suites = judge_doc.setdefault("suites", {})
+        if not isinstance(suites, dict):
+            suites = {}
+            judge_doc["suites"] = suites
+        has_reg = suites.get("regression") is not None
+        disclosed_set = {str(x).lower() for x in _disclosed_suites(root)}
+        if not has_reg:
+            if reg_not_run and reg_ok:
                 suites["regression"] = {"result": "not run", "authorized": False, "disclosed": True}
                 docs["judge-all.json"] = (judge_doc, "")
-    if reg_not_run and isinstance(judge_doc, dict):
-        suites = judge_doc.setdefault("suites", {})
-        if isinstance(suites, dict):
-            suites["regression"] = {"result": "not run", "authorized": False, "disclosed": True}
-            docs["judge-all.json"] = (judge_doc, "")
-    if reg_present and judge_doc is not None and not reg_not_run:
+            elif not reg_present and "regression" in disclosed_set:
+                suites["regression"] = {"result": "not run", "authorized": False, "disclosed": True}
+                docs["judge-all.json"] = (judge_doc, "")
+    if reg_present and judge_doc is not None and not reg_not_run and not (
+            isinstance(judge_doc.get("suites"), dict)
+            and judge_doc["suites"].get("regression") is not None):
         questions = {}
         for row in reg_rows:
             task = str(row.get("task") or "")
@@ -2831,13 +2819,15 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 jm = stage_dir / "step9-j16.meta.json"
                 authorized = False
                 status = "not run"
-                j16_disclosed = False
+                j16_disclosed = any(str(x).strip().lower() in ("j16", "one_agent_or_a_team_on_the_same_money")
+                                    for x in disclosed)
                 if jm.is_file():
                     meta = _meta_load(jm)
                     if isinstance(meta, dict):
                         m_status = str(meta.get("status") or "").strip().lower()
                         authorized = meta.get("authorized") is True
-                        j16_disclosed = meta.get("disclosed") is True
+                        j16_disclosed = _not_run_disclosure(
+                            root, meta, ("J16", "one_agent_or_a_team_on_the_same_money"))
                         if m_status in ("not_run", "not run"):
                             if not str(meta.get("commit") or "").strip():
                                 errors.append((9, "J16: meta has no commit"))
@@ -2851,6 +2841,9 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                             elif authorized:
                                 errors.append((9, "J16: authorized but not run"))
                                 status = "fail"
+                            elif not j16_disclosed:
+                                errors.append((9, "J16: not run without disclosure"))
+                                status = "not run"
                             else:
                                 status = "not run"
                         elif _meta_common(meta, candidate, 9, "J16", errors):
@@ -2869,12 +2862,11 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                                 elif authorized:
                                     status = "pass"
                                 else:
-                                    status = "not run"
+                                    errors.append((9, "J16: ran without authorization"))
+                                    status = "fail"
                         else:
                             status = "fail"
-                disclosed_flag = (j16_disclosed or "J16" in disclosed or "j16" in disclosed
-                                  or "one_agent_or_a_team_on_the_same_money" in disclosed)
-                row = {"id": "J16", "groups": [], "authorized": authorized, "disclosed": disclosed_flag}
+                row = {"id": "J16", "groups": [], "authorized": authorized, "disclosed": j16_disclosed}
                 if status == "pass":
                     row["status"] = "pass"
                 elif status == "fail":
@@ -2986,6 +2978,85 @@ def _disclosed_suites(root):
                 if item.strip():
                     out.add(item.strip())
     return out
+
+
+def _not_run_disclosure(root, meta, names=()):
+    """README `Not checked with real models:` must name the suite; a record flag alone is not disclosure."""
+    if isinstance(meta, dict) and meta.get("disclosed") is False:
+        return False
+    readme_names = {str(x).strip().strip("`\"'。,").lower() for x in _disclosed_suites(root)}
+    candidates = {str(n).strip().lower() for n in names if str(n).strip()}
+    if isinstance(meta, dict):
+        for key in ("suite", "suite_name"):
+            value = meta.get(key)
+            if isinstance(value, str) and value.strip():
+                candidates.add(value.strip().lower())
+    return bool(candidates & readme_names)
+
+
+def _no_mutants_messages():
+    candidates = [pathlib.Path(__file__).with_name("break.py")]
+    repo_root = pathlib.Path(__file__).resolve().parent.parent
+    candidates.append(repo_root / "tools" / "break.py")
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("p15_break_messages", str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            msgs = getattr(mod, "NO_MUTANTS_MESSAGES", None)
+            if msgs:
+                return tuple(str(x) for x in msgs)
+        except Exception:
+            continue
+    return (
+        "Diff file is empty",
+        "Diff changes no Rust source files",
+        "No mutants to filter",
+        "No mutants found under the active filters",
+        "No mutants were generated",
+    )
+
+
+def _verdicts_doc(root, stage_dir, stage):
+    paths = [stage_dir / "verdicts.json"]
+    if root is not None:
+        paths.append(pathlib.Path(root) / "docs" / "gates" / f"{stage}-verdicts.json")
+    for path in paths:
+        if not path.is_file():
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, (dict, list)):
+            return doc
+    return None
+
+
+def _verdicts_map(doc):
+    verdicts = {}
+    if not isinstance(doc, (dict, list)):
+        return verdicts
+    raw_v = doc.get("verdicts") if isinstance(doc, dict) and isinstance(doc.get("verdicts"), (dict, list)) else doc
+    if isinstance(raw_v, dict):
+        for key, val in raw_v.items():
+            if isinstance(val, dict):
+                concl = val.get("conclusion") or val.get("reason") or val.get("status") or ""
+            else:
+                concl = val
+            verdicts[str(key)] = str(concl or "").strip()
+    elif isinstance(raw_v, list):
+        for item in raw_v:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("id") or item.get("name") or item.get("mutant") or "")
+            concl = item.get("conclusion") or item.get("reason") or item.get("status") or ""
+            if name:
+                verdicts[name] = str(concl or "").strip()
+    return verdicts
 
 
 def _stage_result_errors(root, stage):
@@ -3346,7 +3417,7 @@ def _stage_result_errors(root, stage):
                 add(0, f"artifacts.json: bad path {rel}")
                 continue
             if not (stage_dir / rel).is_file():
-                add(_step_for_name(rel), f"{rel}: missing from evidence")
+                add(_step_for_name(rel), f"{rel}: listed but missing")
     artifact_meta_cache = {}
     zip_cache = {}
     expected_artifact_name = f"gate-{stage}"
@@ -3701,6 +3772,45 @@ def stage_report(root, stage):
             f"pending: commit={_commit_of(row) or candidate} package={row.get('package') or pkg} "
             f"criteria={row.get('criteria') or crit} step={row.get('step') or '9'} id={jid} status=not run"
         )
+    not_run_seen = set()
+
+    def add_not_run(label, authorized="false", disclosed="true"):
+        key = (label, str(authorized).lower(), str(disclosed).lower())
+        if key in not_run_seen:
+            return
+        not_run_seen.add(key)
+        lines.append(f"not_run: {label} (authorized {str(authorized).lower()}, disclosed {str(disclosed).lower()})")
+
+    for meta_path in sorted(stage_dir.glob("step9-*.meta.json")):
+        meta = _meta_load(meta_path)
+        if isinstance(meta, dict) and str(meta.get("status") or "").strip().lower() in ("not_run", "not run"):
+            name = meta_path.name.replace(".meta.json", "")
+            label = meta.get("suite") or ("J16" if "j16" in name.lower() else name)
+            add_not_run(label, meta.get("authorized", False), meta.get("disclosed", False))
+    for name in ("judge-all.json",):
+        doc, _ = loaded.get(name, (None, ""))
+        if isinstance(doc, dict):
+            suites = doc.get("suites") if isinstance(doc.get("suites"), dict) else {}
+            reg = suites.get("regression") if isinstance(suites, dict) else None
+            if isinstance(reg, dict) and str(reg.get("result", reg.get("status")) or "").strip().lower() in (
+                    "not run", "not_run", "missing"):
+                add_not_run("regression", reg.get("authorized", False), reg.get("disclosed", False))
+            for entry in doc.get("not_run") or []:
+                if isinstance(entry, dict) and entry.get("question"):
+                    add_not_run(str(entry.get("question")), entry.get("authorized", False),
+                                entry.get("disclosed", False))
+    for sysname in ("linux.json", "macos.json", "windows.json"):
+        doc, _ = loaded.get(sysname, (None, ""))
+        if not isinstance(doc, dict):
+            continue
+        for entry in doc.get("not_run") or []:
+            if isinstance(entry, dict):
+                add_not_run(f"{entry.get('scene', '')}/{entry.get('case', '')}".strip("/"),
+                            entry.get("authorized", False), entry.get("disclosed", False))
+        scenes = doc.get("scenes") if isinstance(doc.get("scenes"), dict) else {}
+        for sid, status in scenes.items():
+            if isinstance(status, dict) and str(status.get("status") or "").strip().lower() in ("not run", "not_run"):
+                add_not_run(str(sid), status.get("authorized", False), status.get("disclosed", False))
     out = root / "docs" / "gates" / f"{stage}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -3906,18 +4016,18 @@ def release_errors(root, tag, commit, repo=None):
         return [f"bad tag {tag}"]
     major, minor, patch = (int(x) for x in m.groups())
     version = f"{major}.{minor}.{patch}"
-    if patch > 0:
-        branch = f"release/{major}.{minor}"
-        on_branch = _branch_contains(root, repo, branch, commit)
-        on_main = _branch_contains(root, repo, "main", commit)
-        if not on_branch or on_main:
-            errors.append(f"{version} must come from release/{major}.{minor}: main already has half of the next version")
     stage = GATE_STAGE_BY_VERSION.get((major, minor))
     if stage is None:
         if (major, minor) == (0, 1):
             return errors
         errors.append(f"unknown version {version}: no batch gate mapping")
         return errors
+    if patch > 0:
+        branch = f"release/{major}.{minor}"
+        on_branch = _branch_contains(root, repo, branch, commit)
+        on_main = _branch_contains(root, repo, "main", commit)
+        if not on_branch or on_main:
+            errors.append((f"{version} must come from release/{major}.{minor}: main already has half of the next version"))
     gate_doc = root / "docs" / "gates" / f"{stage}.md"
     if not gate_doc.is_file():
         errors.append(f"no docs/gates/{stage}.md")
@@ -4173,11 +4283,23 @@ def record_command(args):
         notes.append((key, value))
     if args.not_run:
         stage_dir.mkdir(parents=True, exist_ok=True)
+        meta_hint = {}
+        names = [name, name.replace("step9-", "")]
+        for key, value in notes:
+            meta_hint[key] = _record_note_value(value)
+            if key in ("suite", "suite_name"):
+                names.append(str(value))
+        if "j16" in name.lower():
+            names.extend(["J16", "one_agent_or_a_team_on_the_same_money"])
+        if args.disclosed is not None:
+            disclosed_flag = args.disclosed == "true"
+        else:
+            disclosed_flag = _not_run_disclosure(".", meta_hint, names)
         doc = {
             "commit": commit, "run": run_id, "step": args.step,
             "start": _utc_now(), "end": _utc_now(), "status": "not_run",
             "authorized": (args.authorized == "true") if args.authorized is not None else False,
-            "disclosed": (args.disclosed == "true") if args.disclosed is not None else True,
+            "disclosed": disclosed_flag,
             "command": "not run",
         }
         for key, value in notes:
@@ -4199,7 +4321,7 @@ def record_command(args):
             return _run_recorded(command, stage_dir, f"{name}-shard-{i}", args.step,
                                  commit, run_id, timeout_seconds, notes, tm)
         with ThreadPoolExecutor(max_workers=max(1, min(args.shards, 8))) as pool:
-            list(pool.map(run_shard, range(1, args.shards + 1)))
+            list(pool.map(run_shard, range(0, args.shards)))
         return 0
     if args.repeat and args.repeat > 1:
         for i in range(1, args.repeat + 1):
