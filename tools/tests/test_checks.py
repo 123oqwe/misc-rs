@@ -865,6 +865,12 @@ class X45ReviewFixChecks(unittest.TestCase):
         card = {"id": "P15-E33", "kind": "tests", "runs": ["trial.sh@ubuntu-24.04"], "cases": []}
         self.assertTrue(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
 
+    def test_card_with_any_case_without_run_is_not_skipped(self):
+        b = break_module()
+        card = {"id": "P15-D01", "kind": "tests", "runs": ["sqlite@macos-15"],
+                "cases": [{"name": "a", "run": "sqlite"}, {"name": "b"}]}
+        self.assertFalse(b["skip_pure_test"](["tools/trial/sqlite/src/main.rs"], 1, card))
+
 
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
