@@ -2,15 +2,16 @@
 用法：python3 -I docs/proposals/p15/check_how.py                 查全部，缺哪张也报
       python3 -I docs/proposals/p15/check_how.py <文件.json>     只查这一份（写的人用；不报缺哪张）
       python3 -I docs/proposals/p15/check_how.py 自测            先证明每条检查抓得住错
-      python3 -I docs/proposals/p15/check_how.py names --write  登记新出现的老名字（只加不删）
+      python3 -I docs/proposals/p15/check_how.py names --write   新写的、改过点名的卡，核过就登记
 查什么：
   1 每条用例正好归一步，一条不漏；写着 expect=pass 的不用归（归了也行）
   2 owns 的文件都在 write 里，edits 的都在 change 里，没有多写别人的文件
-  3 说“用一期的、改一期的”：文件在 main 的快照里，名字在那个文件里搜得到
+  3 说“用一期的、改一期的”：文件在 main 的快照里，名字在那个文件里搜得到。
+    核过的卡登记在 how-checked.json（点名的指纹）：登记以后没改过的，名字被后来的 PR 改掉了只印“说明：”，不红
   4 说“用前面某张卡做的”：那张卡真的排在前面（含骨架），名字在设计、约定或那张卡里搜得到
   5 说“用某个库”：在锁文件或约定第 3 节的单子里
   6 字数、空话；不许用“同上”“上一条”指代别处（一期的 tools/check_elision.py 会拦）"""
-import copy, json, os, re, sys
+import copy, hashlib, json, os, re, sys
 from pathlib import Path
 if not __debug__:
     raise SystemExit("run without -O")
@@ -25,6 +26,7 @@ if errors:
     raise SystemExit(errors)
 CARDS += json.loads((HERE / 'batch0-cards.json').read_bytes())['tasks']
 BY = {c['id']: c for c in CARDS}
+KNOWN = json.loads((HERE / 'how-checked.json').read_bytes()) if (HERE / 'how-checked.json').is_file() else {}
 BEFORE = T.reach(T.deps(CARDS))
 for _c in CARDS: BEFORE[_c['id']] = BEFORE[_c['id']] | {y for x in (_c.get('by') or []) for y in {x} | BEFORE.get(x, set())}   # 外环卡用得上的，是等着变绿的那几张写的
 LOCK = set(re.findall(r'^name = "([^"]+)"', (ROOT/'Cargo.lock').read_text(encoding='utf-8'), re.M)) | set('rten rusqlite landlock axum jiff ignore fs4 reedline similar encoding_rs htmd rmcp monty croner hmac proptest crossterm toml_edit tokio-tungstenite'.split())
@@ -48,153 +50,40 @@ def old(f):
         _txt[f] = p.read_text(encoding='utf-8', errors='replace') if p.is_file() else None
     return _txt[f]
 
-NAMES_PATH = HERE / 'how-names.json'
-_HOW_NAMES = None
-_DRAFT = False
+
+CHECKED = HERE / 'how-checked.json'
+NOTES = []
 
 
-def _atom(name):
-    if isinstance(name, str) and re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', name):
-        return name
-    w = word(name or '')
-    return w[-1] if w else None
-
-
-def _found(t, atom):
-    return bool(re.search(r'(?<![A-Za-z0-9_])' + re.escape(atom) + r'(?![A-Za-z0-9_])', t))
-
-
-def _names_map():
-    global _HOW_NAMES
-    if _HOW_NAMES is None:
-        if not NAMES_PATH.exists():
-            _HOW_NAMES = {}
-            return _HOW_NAMES
-        try:
-            data = read(NAMES_PATH)
-        except (OSError, ValueError) as exc:
-            raise SystemExit(f'{NAMES_PATH.name} 读不了：{exc}')
-        if not isinstance(data, dict):
-            raise SystemExit(f'{NAMES_PATH.name} 顶层不是对象')
-        out = {}
-        for f, v in data.items():
-            if v is None:
-                out[f] = None
-            elif isinstance(v, dict):
-                entry = {}
-                for nm, cards in v.items():
-                    if not isinstance(nm, str) or not isinstance(cards, list) or not all(isinstance(x, str) for x in cards):
-                        raise SystemExit(f'{NAMES_PATH.name} 格式不对：{f}')
-                    entry[nm] = set(cards)
-                out[f] = entry
-            else:
-                raise SystemExit(f'{NAMES_PATH.name} 格式不对：{f}')
-        _HOW_NAMES = out
-    return _HOW_NAMES
-
-
-def name_refs(cards=None):
-    for c in (CARDS if cards is None else cards):
-        cid = c.get('id')
-        how = c.get('how') or {}
-        for x in how.get('change') or []:
-            if not isinstance(x, dict):
-                continue
-            f, at = x.get('file'), x.get('at')
-            if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+') or '*' in f:
-                continue
-            atom = _atom(at)
-            yield cid, 'change', f, atom or at, at
-        for x in how.get('use') or []:
-            if not isinstance(x, dict) or 'old' not in x:
-                continue
-            f, nm = x.get('old'), x.get('name')
-            if not isinstance(f, str) or not isinstance(nm, str) or '*' in f:
-                continue
-            atom = _atom(nm)
-            if atom:
-                yield cid, 'use', f, atom, nm
-
-
-def _explain_note(i, f, atom, why, found=False):
-    if why == 'gone':
-        return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时有、现在没了；看谁改的：git log -G '\\b{atom}\\b' -- {f}"
-    now = '现在搜得到' if found else '现在搜不到'
-    return f"说明：{i}：{os.path.basename(f)} 里的 {atom} 写卡时文件还没有；{now}，只作说明"
-
-
-def _ref_state(i, f, atom):
-    t = old(f)
-    if t is None:
-        return 'absent', None
-    raw = _names_map()
-    found = _found(t, atom)
-    if f not in raw:
-        return ('unregistered' if found else 'missing'), None
-    info = raw[f]
-    if info is None:
-        return 'null', _explain_note(i, f, atom, 'null', found)
-    if found:
-        cards = info.get(atom)
-        if cards and i in cards:
-            return 'ok', None
-        return 'unregistered', None
-    cards = info.get(atom)
-    if cards and i in cards:
-        return 'gone', _explain_note(i, f, atom, 'gone')
-    return 'missing', None
+def names_print(s):
+    """施工单点了哪些老代码的名字，算一个指纹；一个没点就是空。"""
+    rows = lambda k: [x for x in s.get(k) if isinstance(x, dict)] if isinstance(s.get(k), list) else []
+    got = sorted(f"{x.get('file')} {x.get('at')}" for x in rows('change') if not str(x.get('at')).startswith('+'))
+    got += sorted(f"{x['old']} {x.get('name')}" for x in rows('use') if 'old' in x)
+    return hashlib.sha256(json.dumps(got, ensure_ascii=False).encode()).hexdigest()[:12] if got else ''
 
 
 def missing_name_notes(i):
-    out = []
-    for cid, _kind, f, atom, _raw in name_refs():
-        if cid != i or not _found('', atom) and not atom:
-            continue
-        if not isinstance(atom, str) or not atom:
-            continue
-        state, note = _ref_state(i, f, atom)
-        if state in ('gone', 'null') and note and note not in out:
-            out.append(note)
-    return out
+    del NOTES[:]
+    check(i, BY[i].get('how') if i in BY else None)
+    return list(NOTES)
 
 
-def write_names():
-    existing = {}
-    for f, v in _names_map().items():
-        if v is None:
-            existing[f] = None
-        else:
-            existing[f] = {nm: set(cards) for nm, cards in v.items()}
-    declared = {p for c in CARDS for k in ('owns', 'creates', 'fixtures', 'tests') for p in c.get(k) or []
-                if isinstance(p, str) and not any(ch in p for ch in '*?[')}
-    refs = {}
-    for cid, kind, f, atom, raw in name_refs():
-        refs.setdefault(f, []).append((cid, kind, atom, raw))
-    for f, entries in refs.items():
-        t = old(f)
-        if t is None:
-            if f in declared:
-                existing.setdefault(f, None)
-            continue
-        old_val = existing.get(f, None) if f in existing else {}
-        val = {} if old_val is None else {nm: set(cards) for nm, cards in old_val.items()}
-        found_all = True
-        for cid, kind, atom, raw in entries:
-            if atom is None or not _found(t, atom):
-                found_all = False
-                continue
-            val.setdefault(atom, set()).add(cid)
-        if old_val is None and not found_all:
-            continue  # keep null note-only
-        existing[f] = val
-    data = {}
-    for f in sorted(existing):
-        v = existing[f]
-        data[f] = None if v is None else ({nm: sorted(cards) for nm, cards in sorted(v.items())} if v else {})
-    NAMES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    global _HOW_NAMES
-    _HOW_NAMES = None
-    print(f'{len(data)} 个文件、{sum(len(v) for v in data.values() if isinstance(v, dict))} 个名字')
+def names_write():
+    """没登记的卡照新卡严查，过了才登记；不过的印出来，登记不上。"""
+    bad = []
+    for c in CARDS:
+        i, how = c['id'], c.get('how')
+        if isinstance(how, dict) and names_print(how) != KNOWN.get(i, ''):
+            KNOWN.pop(i, None)
+            wrong = [x for x in check(i, how) if '搜不到' in x or 'main 上没有' in x or '的 at 要写' in x]
+            bad += wrong
+            if not wrong and names_print(how): KNOWN[i] = names_print(how)
+    CHECKED.write_text(json.dumps({i: KNOWN[i] for i in sorted(KNOWN) if i in BY}, indent=0) + '\n', encoding='utf-8')
+    print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对')
+    for x in bad: print(x)
+    return 1 if bad else 0
+
 
 # R15.5 补充跨层验收由独立外环卡编写。提供者决定实跑时机，不改变作者的开工依赖。
 _CROSS = (
@@ -395,6 +284,8 @@ def check(i, s):
     if not c: return [f'{i}：没有这张卡']
     if not isinstance(s, dict): return [f'{i}：施工单不是对象']
     e = lambda t: bad.append(f'{i}：{t}')
+    checked = KNOWN.get(i) == names_print(s)
+    gone = lambda t: NOTES.append(f'说明：{i}：{t}。写卡时核过，是后来的 PR 改的，用 git log -p 看那个文件') if checked else e(t)
     m = BACK.search(json.dumps(s, ensure_ascii=False))
     if m: e(f'用“{m[0]}”指代别处，要写全')
     for k, t in dict(say=str, use=list, change=list, write=list, steps=list, red=str).items():
@@ -446,22 +337,12 @@ def check(i, s):
         if f not in edits and not (f.endswith('*') and any(o.startswith(f[:-1]) for o in edits)): e(f'change 的 {f} 不在这张卡的 edits 里'); continue
         t = old(f)
         if i == 'P1-X55' and f == 'tools/selftest.sh':
-            import hashlib
             if x['at'] != 'discover' or t is None or hashlib.sha256(t.encode()).hexdigest() != 'e1804e370ec09b9667d115114661d31b5ef5fead457e55b6da4ad0cce6ba5426':
                 e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
         if t is not None and not x['at'].startswith('+'):
-            atom = _atom(x['at'])
-            if not atom:
-                if not (f in _names_map() and _names_map()[f] is None):
-                    e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif '*' not in f:
-                state, note = _ref_state(i, f, atom)
-                if state in ('gone', 'null'):
-                    print(note)
-                elif state == 'unregistered':
-                    if not _DRAFT:
-                        e(f'{f} 里 {atom} 没登记，跑 check_how.py names --write')
-                elif state == 'missing': e(f'{f} 里搜不到 {atom}')
+            w = word(x['at'])
+            if not w: gone(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
+            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): gone(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
@@ -470,20 +351,11 @@ def check(i, s):
         if not k or set(x) != KINDS[k] | {k}: e(f'use 的格式不对：{json.dumps(x, ensure_ascii=False)[:90]}'); continue
         lim('use ' + str(x[k])[:20], x['for'], 90)
         if k == 'old':
-            t = old(x['old']); atom = _atom(x['name'])
-            if t is None and x['old'] in _names_map() and _names_map()[x['old']] is None:
-                if atom:
-                    print(_explain_note(i, x['old'], atom, 'null'))
-            elif t is None: e(f'use：main 上没有 {x["old"]}')
-            elif not atom: e(f'use：{x["old"]} 里搜不到 {x["name"]}')
-            elif '*' not in x['old']:
-                state, note = _ref_state(i, x['old'], atom)
-                if state in ('gone', 'null'):
-                    print(note)
-                elif state == 'unregistered':
-                    if not _DRAFT:
-                        e(f'use：{x["old"]} 里 {x["name"]} 没登记，跑 check_how.py names --write')
-                elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            t = old(x['old']); w = word(x['name'])
+            # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
+            if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
+            if t is None: gone(f'use：main 上没有 {x["old"]}')
+            elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): gone(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
             if x['card'] not in BEFORE[i] and not late: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
@@ -528,18 +400,7 @@ def card_id_errors(have, modules_text=None):
 
 
 def selftest():
-    global _HOW_NAMES
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
-    saved_names, saved_txt = _HOW_NAMES, dict(_txt)
-    real = _names_map()
-    _HOW_NAMES = {f: (None if v is None else {nm: set(cs) for nm, cs in v.items()}) for f, v in real.items()}
-    for rel_f, nm, ci in (('tools/selftest.sh', 'discover', 'P15-L03'),
-                          ('crates/agent-kernel/src/event.rs', 'Event', 'P15-L03')):
-        entry = _HOW_NAMES.get(rel_f)
-        if entry is None:
-            entry = {}
-        entry.setdefault(nm, set()).add(ci)
-        _HOW_NAMES[rel_f] = entry
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
     for k in g: assert check(k, g[k]) == [], check(k, g[k])
@@ -566,26 +427,6 @@ def selftest():
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')
     assert roll({'A', 'C'}, {'A', 'B'}) == ['缺卡 B', '登记里没有的卡 C'], '换掉一张卡要点名'
-    try:
-        known_files = list(_names_map().keys())
-        _HOW_NAMES = {k: {} for k in known_files}
-        b = check(i, copy.deepcopy(g[i]))
-        assert any('没登记，跑 check_how.py names --write' in x for x in b), b
-        _HOW_NAMES = {'crates/agent-runtime/src/driver.rs': {'finish': {'P15-B01'}}}
-        _txt['crates/agent-runtime/src/driver.rs'] = 'fn other() {}\n'
-        import contextlib, io
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            b = check('P15-B01', copy.deepcopy(g['P15-B01']))
-        assert not any('搜不到 finish' in x for x in b), b
-        assert '说明：P15-B01' in buf.getvalue() and 'finish' in buf.getvalue(), buf.getvalue()
-        _HOW_NAMES = {k: {} for k in known_files}
-        s = copy.deepcopy(g['P15-B01'])
-        s['change'][0]['at'] = 'no_such_fn'
-        assert any('搜不到 no_such_fn' in x for x in check('P15-B01', s))
-    finally:
-        _HOW_NAMES = saved_names
-        _txt.clear(); _txt.update(saved_txt)
     print('自测：20 条坏样本都抓住了，样板都过')
 
 
@@ -859,12 +700,8 @@ def execution_manifest(root, changed=None, labels=None, phase='pr', merged=None)
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if a and a[0] != 'names' and a != ['自测']:
-        _DRAFT = True
-    if a == ['names', '--write']:
-        write_names()
-        sys.exit()
     if a == ['自测']: selftest(); sys.exit()
+    if a == ['names', '--write']: sys.exit(names_write())
     bad, seen = [], {}
     if not a:
         modules_p = ROOT / 'docs/proposals/p15/10-modules.md'
@@ -902,6 +739,7 @@ if __name__ == '__main__':
                 continue
             seen[i] = 'how'
             bad += check(i, c['how'])
+            if KNOWN.get(i, '') != names_print(c['how']): bad.append(f'{i}：点名的老代码没登记，跑 check_how.py names --write')
     for f in a:
         try: data = read(f)
         except (OSError, ValueError) as exc:
@@ -913,5 +751,5 @@ if __name__ == '__main__':
             seen[i] = f
             bad += check(i, s)
     print(f'{len(seen)} 张施工单，{len(bad)} 个问题')
-    for b in bad: print(b)
+    for b in bad + NOTES: print(b)
     sys.exit(1 if bad else 0)

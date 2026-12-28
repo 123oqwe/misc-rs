@@ -5279,7 +5279,11 @@ class CatalogBootstrapTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
-class HowNameCheckTests(unittest.TestCase):
+class HowCheckedTests(unittest.TestCase):
+    def _run(self, root, *args):
+        return subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/check_how.py"), *args],
+                              cwd=root, capture_output=True, text=True)
+
     def _edit_card(self, root, cid, fn):
         for f in sorted((root / "docs/tasks").glob("p15-*.json")):
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -5290,81 +5294,88 @@ class HowNameCheckTests(unittest.TestCase):
                     return
         raise AssertionError(cid)
 
-    def _unregistered_word(self, root):
-        names = set(json.loads((root / "docs/proposals/p15/how-names.json").read_text(encoding="utf-8"))
-                    .get("crates/agent-runtime/src/driver.rs", []))
-        text = (root / "crates/agent-runtime/src/driver.rs").read_text(encoding="utf-8")
-        for w in re.findall(r"\b[a-z_][a-z0-9_]*\b", text):
-            if w not in names and w not in ("fn", "let", "pub", "async", "use", "mod"):
-                return w
-        raise AssertionError("no unregistered word")
+    def _copy(self, tmp):
+        root = copy_repo(tmp)
+        return root
 
-    def test_unregistered_change_name_red(self):
+    def _use_old(self, t):
+        return next(u for u in t["how"]["use"] if "old" in u)
+
+    def test_changed_card_wrong_name_is_red(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            w = self._unregistered_word(root)
-            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at=w))
-            r = run_plan(root, "check")
+            root = self._copy(tmp)
+            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update(name="zzz_typo"))
+            r = self._run(root)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("没登记，跑 check_how.py names --write", r.stdout + r.stderr)
-
-    def test_unregistered_use_name_red(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            w = self._unregistered_word(root)
-            self._edit_card(root, "P15-R21", lambda t: next(
-                u for u in t["how"]["use"] if u.get("old") == "crates/agent-runtime/src/driver.rs"
-            ).update(name=w))
-            r = run_plan(root, "check")
+            self.assertIn("里搜不到 zzz_typo", r.stdout + r.stderr)
+            self.assertNotIn("说明：", r.stdout + r.stderr)
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 1, w.stdout + w.stderr)
+            self.assertIn("zzz_typo", w.stdout + w.stderr)
+            r = self._run(root)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("没登记，跑 check_how.py names --write", r.stdout + r.stderr)
 
-    def test_registered_gone_prints_note(self):
+    def test_new_or_removed_names(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            p = root / "crates/agent-runtime/src/driver.rs"
-            p.write_text(re.sub(r"\bfinish\b", "finish_renamed", p.read_text(encoding="utf-8")), encoding="utf-8")
+            root = self._copy(tmp)
+            D = root / "crates/agent-runtime/src/driver.rs"
+            src = D.read_text(encoding="utf-8")
+            D.write_text(src.replace("finish", "wrap_up"), encoding="utf-8")
+            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update(name="finish", old="crates/agent-runtime/src/driver.rs"))
+            r = self._run(root)
+            D.write_text(src, encoding="utf-8")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("use：crates/agent-runtime/src/driver.rs 里搜不到 finish", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp)
+            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update(old="crates/no/such.rs"))
+            r = self._run(root)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("main 上没有 crates/no/such.rs", r.stdout + r.stderr)
+
+    def test_text_only_change_keeps_fingerprint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp)
+            self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update({"for": "换一句说明"}))
+            r = self._run(root)
+            self.assertTrue((r.stdout + r.stderr).startswith("597 张施工单，2 个问题"), r.stdout + r.stderr)
+
+    def test_later_created_file_is_note_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp)
+            new = root / "crates/agent-cli/src/slash.rs"
+            self.assertFalse(new.exists())
+            new.parent.mkdir(parents=True, exist_ok=True)
+            new.write_text("fn other() {}\n", encoding="utf-8")
+            r = self._run(root)
+            self.assertTrue((r.stdout + r.stderr).startswith("597 张施工单，2 个问题"), r.stdout + r.stderr)
+            self.assertIn(str(new.relative_to(root)), r.stdout + r.stderr)
+
+    def test_corrupt_registry_fails_and_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp)
+            k = root / "docs/proposals/p15/how-checked.json"
+            k.write_text("<<<<<<< HEAD\n{", encoding="utf-8")
+            w = self._run(root, "names", "--write")
+            self.assertNotEqual(w.returncode, 0, w.stdout + w.stderr)
+            self.assertTrue(k.read_text(encoding="utf-8").startswith("<<<"))
+            r = self._run(root)
+            self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("how-checked.json", r.stdout + r.stderr)
+
+    def test_finish_removed_plan_check_prints_b01_b43(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp)
+            D = root / "crates/agent-runtime/src/driver.rs"
+            D.write_text(re.sub(r"\bfinish\b", "finish_renamed", D.read_text(encoding="utf-8")), encoding="utf-8")
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("说明：P15-B01：driver.rs 里的 finish 写卡时有、现在没了", r.stdout + r.stderr)
-            self.assertIn("说明：P15-B43：driver.rs 里的 finish 写卡时有、现在没了", r.stdout + r.stderr)
-            c = run_plan(root, "card", "P15-B43")
-            self.assertEqual(c.returncode, 0, c.stdout + c.stderr)
-            self.assertIn("说明：P15-B43：driver.rs 里的 finish", c.stdout + c.stderr)
+            self.assertIn("说明：P15-B01", r.stdout + r.stderr)
+            self.assertIn("说明：P15-B43", r.stdout + r.stderr)
 
-    def test_wrong_name_not_registered_red(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="definitely_no_such_name"))
-            r = run_plan(root, "check")
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            self.assertIn("搜不到 definitely_no_such_name", r.stdout + r.stderr)
-
-    def test_real_repo_has_no_new_how_errors(self):
+    def test_real_repo_no_new_problems(self):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-    def test_new_file_null_entry_notes_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            f = root / "tests/data/keys/pack.toml"
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text("place_table = 1\n", encoding="utf-8")
-            r = run_plan(root, "check")
-            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-            self.assertIn("说明：P15-E27", r.stdout + r.stderr)
-
-    def test_corrupt_registry_red_and_not_overwritten(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = copy_repo(tmp)
-            p = root / "docs/proposals/p15/how-names.json"
-            p.write_text("{bad json", encoding="utf-8")
-            r = run_plan(root, "check")
-            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-            q = subprocess.run([sys.executable, "-I", str(root / "docs/proposals/p15/check_how.py"),
-                                "names", "--write"], cwd=root, capture_output=True, text=True)
-            self.assertEqual(q.returncode, 1, q.stdout + q.stderr)
-            self.assertEqual(p.read_text(encoding="utf-8"), "{bad json")
 
 
 if __name__ == "__main__":
