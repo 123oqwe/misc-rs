@@ -119,7 +119,6 @@ impl Keys {
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
         if let Some(prev) = self.last { if now.duration_since(prev) > Duration::from_secs(1) { self.pressed = KeyFilter::default(); } }
-        if kind != 1 { self.pressed = KeyFilter::default(); }
         if k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c); } else { let _ = self.pressed.press(c); }
