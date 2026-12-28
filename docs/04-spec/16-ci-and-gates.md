@@ -279,7 +279,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 ### 1.12 配置文件原文 {#ci-files}
 
-三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。`clippy.toml` 没有建：现在没有要配的项（lint 的开关在根 `Cargo.toml` 的 `[workspace.lints]` 和内核的 `lib.rs` 里），没有要配的就不建这个文件。
+三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。注：`.github/workflows/ci.yml` 里的旧注释（如 P0-G01 最终内容、没有在 CI 上实跑过）是历史记录，不改；以本节和 CI 实际结果为准。`clippy.toml` 没有建：现在没有要配的项（lint 的开关在根 `Cargo.toml` 的 `[workspace.lints]` 和内核的 `lib.rs` 里），没有要配的就不建这个文件。
 
 `.github/workflows/ci.yml`：
 
