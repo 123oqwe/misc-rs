@@ -1884,6 +1884,8 @@ def cmd_check(P, a):
                    and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in c["cases"])
                    and all(isinstance(c.get(k), list) and all(isinstance(v, str) for v in c[k])
                            for k in ("owns", "edits", "tests", "after"))
+                   and all(isinstance(c.get(k, []), list) and all(isinstance(v, str) for v in c.get(k, []))
+                           for k in ("creates", "fixtures"))
                    and isinstance(c.get("because", {}), dict)
                    and all(isinstance(v, str) for v in (c.get("because") or {}).values())
                    for c in P.p15_all.values())

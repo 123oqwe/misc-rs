@@ -3580,6 +3580,20 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("P15-E02", r.stdout)
             self.assertIn("stage", r.stdout)
 
+    def test_a_file_name_that_is_not_text_is_named_not_a_crash(self):
+        how = {"steps": [{"do": "x", "green": ["ok"]}], "write": [{"file": "a/b.rs", "what": "x"}],
+               "change": [{"file": "c.rs", "at": "f", "to": "x"}]}
+        for field in ("creates", "fixtures"):
+            for bad in ([5], [None, "a/"], "a/", 5):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", how=how, **{field: bad})]})
+                    r = run_plan(root, "check")
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(f"P15-E01: field {field} has wrong type", r.stdout)
+                    self.assertNotIn("Traceback", r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_ok(base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01", creates=["tests/data/new.json"])]}))
+
     def test_phase_order_is_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
             p2 = mkcard("P15-E03", stage="1")
