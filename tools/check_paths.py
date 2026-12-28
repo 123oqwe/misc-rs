@@ -508,6 +508,71 @@ def spec_matches(root, rel, base, head):
                                      owned, errs, kept) == gout(root, "show", f"{head}:{rel}")
     except Exception:
         return False
+def _outer_registry_errors(root, mb, head, tid, card):
+    """blocks.json 只许外环作者补 by，而且记录里真有新卡的空函数。返回 (errors, allowed)。"""
+    errors = []
+    p = "docs/tasks/blocks.json"
+    try:
+        old = json.loads(gout(root, "show", f"{mb}:{p}"))
+    except (RuntimeError, ValueError):
+        return ["blocks.json: 基线上没有登记"], False
+    try:
+        new = json.loads(gout(root, "show", f"{head}:{p}"))
+    except (RuntimeError, ValueError):
+        return ["blocks.json: 本分支删掉或改坏了登记"], False
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return ["blocks.json: 顶层不是对象"], False
+    # 谁改的：每个动过 blocks.json 的提交正文第一行都必须是 Role: outer
+    for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
+        files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
+        if p not in files:
+            continue
+        body = gout(root, "log", "-1", "--format=%b", c).splitlines()
+        first = next((l.strip() for l in body if l.strip()), "")
+        if first != "Role: outer":
+            errors.append("the registry is changed by the outer author, not the writer")
+    old_entries = old.get("outer") or []
+    new_entries = new.get("outer") or []
+    if len(old_entries) != len(new_entries):
+        errors.append("the registry change may only add a card to \"by\"")
+        return errors, False
+    added = []
+    for oe, ne in zip(old_entries, new_entries):
+        if not isinstance(oe, dict) or not isinstance(ne, dict):
+            errors.append("the registry change may only add a card to \"by\"")
+            return errors, False
+        if {k: v for k, v in oe.items() if k != "by"} != {k: v for k, v in ne.items() if k != "by"}:
+            errors.append("the registry change may only add a card to \"by\"")
+            return errors, False
+        ob, nb = list(oe.get("by") or []), list(ne.get("by") or [])
+        if any(x not in nb for x in ob) or len(nb) < len(ob):
+            errors.append("the registry change may only add a card to \"by\"")
+        for x in nb:
+            if x not in ob:
+                added.append(x)
+    # other keys may not change
+    for k in set(old) | set(new):
+        if k == "outer":
+            continue
+        if old.get(k) != new.get(k):
+            errors.append("the registry change may only add a card to \"by\"")
+    if not added and not errors:
+        errors.append("the registry change may only add a card to \"by\"")
+    # record must contain the empty function for every added card
+    text = ""
+    crates = root / "crates"
+    if crates.is_dir():
+        for f in crates.rglob("*.rs"):
+            try:
+                text += f.read_text(encoding="utf-8", errors="replace") + "\n"
+            except OSError:
+                pass
+    for cid in sorted(set(added)):
+        if f'stub!("{cid}"' not in text and f"stub!('{cid}'" not in text:
+            errors.append(f"no stub {cid} in this run")
+    return errors, not errors
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="检查分支只改了本卡的文件")
     group = ap.add_mutually_exclusive_group()
@@ -611,7 +676,12 @@ def main() -> int:
                 valid.update(v)
                 seen.update(s)
                 label_done[0] = True
-        card_files = [p for p in changed if p.startswith("docs/tasks/") and p.endswith(".json")]
+        registry_ok = False
+        if tid.startswith("P15-") and "docs/tasks/blocks.json" in changed:
+            reg_errors, registry_ok = _outer_registry_errors(root, mb, head, tid, card)
+            errors.extend(reg_errors)
+        card_files = [p for p in changed if p.startswith("docs/tasks/")
+                      and p.endswith(".json") and not p.endswith("/blocks.json")]
         bad, fix_paths = [], None
         if card_files:
             ensure_labels()
@@ -678,7 +748,8 @@ def main() -> int:
             before_b = gbytes(root, "show", f"{mb}:{p}") if in_base else None
             after_b = gbytes(root, "show", f"{head}:{p}") if p in head_files else b""
             card_ok = (fix_paths is not None and p in fix_paths) or card_allows(tid, card, p, base_files) or \
-                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head))
+                (p.startswith("docs/04-spec/") and p.endswith(".md") and spec_matches(root, p, mb, head)) or \
+                (p == "docs/tasks/blocks.json" and registry_ok)
             changed_now = before_b != after_b
             placeholder = in_base and (before_b or b"").strip() == b"" and card_ok
             data_path = bool(DATA_RE.match(p) or ROOT_DATA_RE.match(p))

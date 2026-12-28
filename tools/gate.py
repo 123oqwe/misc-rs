@@ -14,6 +14,7 @@ import hashlib
 import json
 import pathlib
 import re
+import runpy
 import sys
 import tomllib
 
@@ -788,7 +789,8 @@ def provenance_errors(nightly_text, release_text):
             if not re.match(r"^  [a-z0-9-]+:\s*$", raw):
                 errors.append(f"nightly.yml: 认不出的作业名或写法：{raw.strip()}")
     for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
-        if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
+        if re.search(r"vars\.(?:[A-Z0-9_]*RUNNER\b|\[\s*['\"]?[A-Z0-9_]*RUNNER)", text) or \
+                re.search(r"vars\s*\[\s*['\"][A-Z0-9_]*RUNNER['\"]\s*\]", text):
             errors.append(f"{label}: 读了执行机变量")
     clean_prefix, clean_blocks = _nightly_jobs(clean_nightly)
     raw_prefix, raw_blocks = _nightly_jobs(nightly_text)
@@ -799,6 +801,11 @@ def provenance_errors(nightly_text, release_text):
     if not suite_jobs:
         errors.append("nightly.yml: 缺三系统全套测试命令")
     else:
+        for key, lines in suite_jobs:
+            for step in _steps(lines):
+                if any(re.search(r"cargo nextest run --workspace --all-targets", l) for l in step):
+                    if any(re.match(r"^\s+if:", l) for l in step):
+                        errors.append(f"nightly.yml: {key} 的全套测试步骤带了 if: 只在一个系统上跑")
         for platform in required:
             if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
                 errors.append(f"nightly.yml: 缺 {platform} 全套")
@@ -965,6 +972,18 @@ def compare_exports(hosted, private, sha, control):
             elif left[job] != right[job]:
                 errors.append(f"{job}: 步骤或测试名单/多重数对不上")
     return errors
+
+
+def outer_eval_lines(root, merged=None):
+    """外环登记里 level=eval 的检查只在批门判，不算 PR 结果。"""
+    outer_path = pathlib.Path(__file__).resolve().with_name("outer.py")
+    if not outer_path.is_file():
+        return []
+    try:
+        mod = runpy.run_path(str(outer_path))
+        return mod["eval_lines"](root, merged)
+    except Exception:
+        return []
 
 
 def _print_errors(errors):

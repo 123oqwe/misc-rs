@@ -35,6 +35,7 @@
 | `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
 | `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码；关键卡的 `unviable` 名单与编译错误原因、`zero_enumeration` 记录都按包分开写全 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
+| `outer`（原 test 与每晚里的外环步骤，不是独立作业） | 三个系统 test 作业各有 `python3 -I tools/outer.py gate --on <linux/macos/windows>`；每晚多 `--on nightly`；`changes` 额外匹配 `crates/*/tests/*/os_*.rs`；`push` 也跑 `release/**` | 各系统自己的运行机 | 读 `docs/tasks/blocks.json` 的 702 条登记，按已合卡计算到期，比结果里的测试名、提交、树、跳过行；核 `OA_SEAM_LOG` 的跨块真调用、`cut`、`stub` 与源码里的表写；`filter --on` 给未到期检查单独一遍，红了不挡 | 到期检查缺跑、跳过或失败；已绿回退；到期骨架还剩空函数；别家写了别人的表；跨块调用拿同包或假的充数 |
 
 执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`cubic-review` 用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
 
@@ -315,7 +316,7 @@ name: ci
 on:
   pull_request: {}
   push:
-    branches: [main]
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
@@ -470,6 +471,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
       # 检出 PR 的最后一个提交本身（不是 GitHub 造的合并提交），拿全部历史，origin/<目标分支> 才在。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -489,6 +494,7 @@ jobs:
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
       # 没有卡号的 PR 不许改 crates/（issue #320）：看改了什么文件，不按分支名前缀做白名单。
       - name: check_paths.py (no card)
@@ -501,7 +507,8 @@ jobs:
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
-        run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
 
   model:
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
@@ -607,6 +614,7 @@ jobs:
             ':(glob)crates/*/src/**/os.rs' \
             ':(glob)crates/*/src/**/os_*.rs' \
             ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/*/tests/*/os_*.rs' \
             ':(glob)crates/agent-std/src/env/**' \
             ':(glob)crates/agent-std/src/store/**' \
             ':(glob)crates/agent-std/src/ext/mcp/**' \
@@ -673,6 +681,22 @@ jobs:
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
+      # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
+      - name: outer.py gate (linux)
+        if: runner.os == 'Linux'
+        run: python3 -I tools/outer.py gate --on linux
+      - name: outer.py gate (macos)
+        if: runner.os == 'macOS'
+        run: python3 -I tools/outer.py gate --on macos
+      - name: outer.py gate (windows)
+        if: runner.os == 'Windows'
+        run: python3 -I tools/outer.py gate --on windows
+      - name: outer.py non-due checks (linux)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          expr=$(python3 -I tools/outer.py filter --on linux)
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "not ($expr)"
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked

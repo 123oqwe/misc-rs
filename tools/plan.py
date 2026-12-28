@@ -109,9 +109,9 @@ def type_ok(v, ty):
 
 
 def card_files(tdir):
-    """旧格式任务卡文件：docs/tasks/*.json，跳过 frozen.json、_ 开头的文件和新卡的 p15-*.json。"""
+    """旧格式任务卡文件：docs/tasks/*.json，跳过 frozen.json、blocks.json、_ 开头的文件和新卡的 p15-*.json。"""
     return [f for f in sorted(tdir.glob("*.json"))
-            if f.name != "frozen.json" and not f.name.startswith("_") and not P15_FILE_RE.fullmatch(f.name)]
+            if f.name not in ("frozen.json", "blocks.json") and not f.name.startswith("_") and not P15_FILE_RE.fullmatch(f.name)]
 
 
 def p15_card_files(tdir):
@@ -184,6 +184,168 @@ def load_batch0(root, errors=None):
         if errors is not None:
             errors.append(f"batch0-cards.json: cannot read authoritative cards: {e}")
         return {}
+
+
+def load_blocks(root):
+    p = root / "docs" / "tasks" / "blocks.json"
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return {"_error": f"blocks.json: not valid JSON: {e}"}
+    return data if isinstance(data, dict) else {"_error": "blocks.json: top level must be a JSON object"}
+
+
+def _strip_where_prefix(given):
+    return re.sub(r"^〔[^〕]*〕", "", given or "")
+
+
+def blocks_scope_errors(root, cards):
+    reg = load_blocks(root)
+    if not reg or reg.get("_error"):
+        return [reg["_error"]] if reg and reg.get("_error") else []
+    errors, by_card = [], {}
+    for o in reg.get("outer") or []:
+        if not isinstance(o, dict):
+            continue
+        name, cid = o.get("name"), o.get("card")
+        card = cards.get(cid)
+        case = next((x for x in (card or {}).get("cases") or []
+                     if isinstance(x, dict) and x.get("name") == name), None)
+        if card is None:
+            errors.append(f"{name}: outer check names unknown card {cid}")
+            continue
+        if case is None:
+            errors.append(f"{name}: no case named {name} on {cid}")
+            continue
+        by_card.setdefault(cid, set()).add(name)
+        if o.get("given") != _strip_where_prefix(case.get("given")) or \
+                o.get("when") != case.get("when") or o.get("then") != case.get("then"):
+            errors.append(f"{name}: given, when and then must match the {cid} case word for word")
+    for cid, card in cards.items():
+        if card.get("kind") != "outer":
+            continue
+        for x in card.get("cases") or []:
+            if isinstance(x, dict) and x.get("name") not in by_card.get(cid, set()):
+                errors.append(f"{cid}: case {x.get('name')} is not registered in blocks.json")
+    return errors
+
+
+def blocks_errors(root, cards, deps):
+    reg = load_blocks(root)
+    if not reg or reg.get("_error"):
+        return [reg["_error"]] if reg and reg.get("_error") else []
+    errors = []
+    blocks = [b for b in (reg.get("blocks") or []) if isinstance(b, dict)]
+    pieces = [p for p in (reg.get("pieces") or []) if isinstance(p, dict)]
+    outer = [o for o in (reg.get("outer") or []) if isinstance(o, dict)]
+    no_block = set(x for x in (reg.get("no_block") or []) if isinstance(x, str))
+    members = defaultdict(list)
+    for b in blocks:
+        for cid in b.get("cards") or []:
+            members[cid].append(b.get("id"))
+    for cid, ids in sorted(members.items()):
+        if len(ids) > 1:
+            errors.append(f"{cid} is in two blocks: {', '.join(map(str, ids))}")
+    blocked = set(members)
+    for cid, c in cards.items():
+        if not cid.startswith("P15-") or cid.startswith("P15-G"):
+            continue
+        if cid not in blocked and cid not in no_block:
+            errors.append(f"{cid} is in no block and not in no_block")
+    optional = {cid for cid, c in cards.items() if c.get("optional")}
+    known = set(cards) | blocked | no_block
+    for o in outer:
+        name = o.get("name")
+        for b in o.get("by") or []:
+            if b not in known:
+                errors.append(f"{name}: by names unknown card {b}")
+            elif b in optional:
+                errors.append(f"{name}: by names optional card {b}")
+        by = [b for b in (o.get("by") or []) if b in cards]
+        if by and o.get("stage") in P15_STAGES and all(
+                cards.get(b, {}).get("stage") in P15_STAGES and
+                _stage_index(cards[b].get("stage")) < _stage_index(o.get("stage"))
+                for b in by):
+            errors.append(f'{name}: every "by" card is in an earlier batch: move the check, or name the card that finishes it')
+    # 同一批里下两层不等第三层
+    floor_rank = {}
+    for b in blocks:
+        floor_rank[b.get("id")] = {"底": 1, "中": 2, "上": 3}.get(b.get("floor"), 1)
+    p_map = {p.get("id"): p for p in pieces}
+    for p in pieces:
+        for n in p.get("needs") or []:
+            q = p_map.get(n)
+            if not q or q.get("stage") != p.get("stage"):
+                continue
+            if floor_rank.get(q.get("block"), 1) > floor_rank.get(p.get("block"), 1):
+                errors.append(f"{p.get('block')} waits upward on {q.get('block')} in batch {p.get('stage')}")
+    # cards wait in a cycle
+    rem = {cid for cid in cards if cid in deps}
+    cyc = _find_cycle({k: cards.get(k, {}) for k in cards}, {k: [d for d in v if d in cards] for k, v in deps.items()}, rem)
+    if cyc and not any("cycle" in e for e in errors):
+        errors.append("block cards wait in a cycle: " + " -> ".join(cyc))
+    return errors
+
+
+def _stage_index(s):
+    return {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6}.get(s, 99)
+
+
+def registry_body_deps(root, cards, deps):
+    """登记里外环检查的正文卡：靠最后一张 by 卡翻绿的，等正文写完再开工。"""
+    reg = load_blocks(root)
+    if not reg or reg.get("_error"):
+        return deps
+    out = {k: list(v) for k, v in deps.items()}
+    low = {}
+    def deep(i, seen=()):
+        if i in low:
+            return low[i]
+        if i in seen:
+            return 0
+        low[i] = 1 + max([deep(x, seen + (i,)) for x in out.get(i, []) if x in out] or [0])
+        return low[i]
+    for o in reg.get("outer") or []:
+        if not isinstance(o, dict):
+            continue
+        author = o.get("card")
+        by = [b for b in o.get("by") or [] if b in cards]
+        if not by or author not in cards or author in by:
+            continue
+        last = max(by, key=lambda x: (deep(x), x))
+        if cards[last].get("stage") == o.get("stage"):
+            seen, stack = set(), list(out.get(author, []))
+            while stack:
+                cur = stack.pop()
+                if cur in seen:
+                    continue
+                seen.add(cur)
+                stack += out.get(cur, [])
+            if last not in seen:
+                out[last] = sorted(set(out.get(last, [])) | {author})
+    return out
+
+
+def _gate_evidence_ok(root, card):
+    stage = card.get("stage")
+    p = root / "docs" / "gates" / f"{stage}.md"
+    if not p.is_file():
+        return False
+    try:
+        text = p.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    lines = text.splitlines()[:3]
+    ok = any(re.fullmatch(r"Result:\s*pass", l.strip()) for l in lines)
+    m = next((re.fullmatch(r"Commit:\s*([0-9a-f]{7,40})", l.strip()) for l in lines
+              if re.fullmatch(r"Commit:\s*([0-9a-f]{7,40})", l.strip())), None)
+    if not ok or not m:
+        return False
+    r = subprocess.run(["git", "cat-file", "-e", f"{m.group(1)}^{{commit}}"], cwd=root,
+                       capture_output=True, text=True)
+    return r.returncode == 0
 
 
 def p15_deps(cards_dict, outer_outer_by=True):
@@ -1384,6 +1546,18 @@ def render_p15_card(P, i):
         except Exception as e:
             out.append(f"!! 缺：manifest: {e}")
             return "\n".join(out).rstrip() + "\n", ["manifest"]
+    reg = load_blocks(P.root)
+    if reg and not reg.get("_error"):
+        turned = [o for o in reg.get("outer") or []
+                  if isinstance(o, dict) and i in (o.get("by") or [])]
+        if turned:
+            out += ["", "## turns_green"]
+            for o in turned:
+                others = [b for b in o.get("by") or [] if b != i]
+                line = f"- {o.get('name')}"
+                if others:
+                    line += f" (waits for {', '.join(others)})"
+                out.append(line)
     return "\n".join(out).rstrip() + "\n", []
 
 
@@ -1524,6 +1698,7 @@ class Plan:
             p15_basic_errors(self.p15_raw + list(self.batch0.values()), old_phase, self.errors)
             try:
                 self.p15_deps = p15_deps(self.p15_all)
+                self.p15_deps = registry_body_deps(self.root, self.p15_all, self.p15_deps)
                 self.p15_behind = p15_behind(self.p15_all, self.p15_deps)
             except Exception as e:
                 if len(self.errors) == before_p15:
@@ -1878,6 +2053,10 @@ def cmd_check(P, a):
                    for c in P.p15_all.values())
         if safe:
             errors += p15_how_errors(P, P.p15_all, P.p15_deps or {})
+    if load_blocks(P.root) is not None:
+        errors += blocks_errors(P.root, P.p15_all or {}, P.p15_deps or {})
+        if getattr(a, "scope", False):
+            errors += blocks_scope_errors(P.root, P.p15_all or {})
     if P.p15_all and not P.errors:
         cards, deps = P.p15_all, P.p15_deps
         errors += p15_how_errors(P, cards, deps)
@@ -1941,13 +2120,21 @@ def cmd_next(P, a):
         return 1
     merged = {x for x in a.merged.split(",") if x}
     if a.from_git:
-        try:
-            log = subprocess.run(["git", "log", "origin/main", "--format=%s"], cwd=P.root,
-                                 capture_output=True, text=True, check=True).stdout
-        except (OSError, subprocess.CalledProcessError) as e:
-            print(f"取不到 origin/main 的提交标题：{getattr(e, 'stderr', '') or e}".rstrip(), file=sys.stderr)
+        log = None
+        for ref in ("origin/main", "main", "HEAD"):
+            r = subprocess.run(["git", "log", ref, "--format=%s"], cwd=P.root,
+                               capture_output=True, text=True)
+            if r.returncode == 0:
+                log = r.stdout
+                break
+        if log is None:
+            print("取不到 origin/main 的提交标题", file=sys.stderr)
             return 2
         merged |= {m.group(1) for m in map(TITLE_RE.match, log.splitlines()) if m}
+        for cid in list(merged):
+            c = (P.p15_all or {}).get(cid)
+            if c and c.get("kind") == "gate" and not _gate_evidence_ok(P.root, c):
+                merged.discard(cid)
     running = {x for x in a.running.split(",") if x}
     if P.p15_all:
         if a.from_git and "P1-X25" in P.cards:

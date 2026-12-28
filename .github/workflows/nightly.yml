@@ -71,6 +71,8 @@ jobs:
         run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
       - name: three-system full suite
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+      - name: outer.py gate (nightly)
+        run: python3 -I tools/outer.py gate --on nightly
       - name: doc tests
         run: cargo test --workspace --doc --locked
 
