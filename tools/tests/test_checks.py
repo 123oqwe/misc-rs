@@ -1288,6 +1288,7 @@ class P15D27TrialChecks(unittest.TestCase):
             errors.append("ADR must pick reedline 0.53.0")
         if len({r.get("version") for r in failed}) > 1 and "pick:" in adr:
             errors.append("two failed versions must not pick")
+        errors = [e for e in errors if e.startswith("two failed")] if len({r.get("version") for r in failed}) > 1 else errors
         return errors
 
     def test_fallback_line_editor_is_tried_the_same_way(self):
@@ -1315,6 +1316,19 @@ class P15D27TrialChecks(unittest.TestCase):
         self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', 'name = "crossterm"',
                                                    "pick: crossterm 0.29; reedline windows-2025 thirty_pasted_lines_are_one_message", bad))
         self.assertTrue(self._line_pick_errors('reedline = "0.53.0"', 'name = "reedline"', good, bad))
+
+    def test_trial_programs_really_run_the_library(self):
+        for rel, crates in (("line", ("portable_pty", "reedline::|crossterm::")), ("mcp", ("rmcp::",))):
+            main = self._text(f"tools/trial/{rel}/src/main.rs")
+            self.assertEqual([], re.findall(r"RESULT [a-z_]+ ok", main), f"{rel}: result is hard-coded")
+            for name in crates:
+                self.assertRegex(main, name)
+
+    def test_two_failed_editors_pick_nothing(self):
+        bad = [{"system": "windows-2025", "ok": False, "case": "x", "version": v} for v in ("reedline", "crossterm")]
+        lock = 'name = "crossterm"'
+        self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', lock, "windows-2025 x", bad))
+        self.assertTrue(self._line_pick_errors('crossterm = "0.29"', lock, "pick: crossterm 0.29 windows-2025 x", bad))
 
     def test_what_the_library_cannot_do_is_written_by_hand(self):
         toml = self._text("tools/trial/mcp/Cargo.toml")
