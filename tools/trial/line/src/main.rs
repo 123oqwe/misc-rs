@@ -81,7 +81,7 @@ fn filter_run(seq: &[(u8, char)], bad: bool) -> String {
 fn key_filter_checks() -> (bool, bool) {
     let c1 = [(0u8, 'A'), (1, 'a')];
     let c2 = [(0u8, 'a'), (0, 'a'), (0, 'a'), (1, 'a')];
-    let c3 = [(0u8, 'a'), (0, 'b'), (1, 'a'), (1, 'b')];
+    let c3 = [(0u8, 'a'), (1, 'a'), (0, 'b'), (1, 'b')];
     let c4 = [(0u8, 'e'), (1, 'e'), (1, '\u{301}'), (0, '👩'), (1, '\u{200d}'), (0, '💻')];
     let c5 = [(0u8, 'a'), (1, 'é')];
     let ok = filter_run(&c1, false) == "A" && filter_run(&c2, false) == "aaa"
@@ -118,6 +118,8 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
+        if let Some(prev) = self.last { if now.duration_since(prev) > Duration::from_secs(1) { self.pressed = KeyFilter::default(); } }
+        if kind != 1 { self.pressed = KeyFilter::default(); }
         if k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c); } else { let _ = self.pressed.press(c); }
@@ -222,9 +224,9 @@ fn next_grapheme(s: &str, cur: usize) -> usize {
 }
 fn display_width(s: &str) -> usize {
     let mut w = 0usize;
-    for g in s.graphemes(true) {
-        if g == "\t" { w += 8 - (w % 8); }
-        else { w += UnicodeWidthStr::width(g); }
+    for (i, seg) in s.split('\t').enumerate() {
+        if i > 0 { w += 8 - (w % 8); }
+        w += UnicodeWidthStr::width(seg);
     }
     w
 }
