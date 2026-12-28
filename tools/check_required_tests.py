@@ -50,7 +50,7 @@ def invariants_requirements(root):
     unknown_segments = []
     rows = 0
     for line in text.splitlines():
-        if not re.match(r"^\| I\d+ \|", line):
+        if not re.match(r"^\| [IJ]\d+ \|", line):
             continue
         rows += 1
         cells = line.split("|")
@@ -107,6 +107,17 @@ def manual_requirements(root):
     return out
 
 
+def requirement_key(item):
+    cls_part, name = item.split(" ", 1)
+    if "::" not in cls_part:
+        return cls_part, name
+    pkg, fname = cls_part.split("::", 1)
+    if "/" in fname:
+        parts = fname.split("/")
+        return f"{pkg}::{'::'.join(parts[:-1])}", f"{parts[-1]}::{name}"
+    return cls_part, name
+
+
 def read_junit(path):
     tree = ET.parse(path)
     results = {}
@@ -115,7 +126,8 @@ def read_junit(path):
         cls = tc.get("classname", "")
         name = tc.get("name", "")
         ok = not any(tc.find(tag) is not None for tag in ("failure", "error", "skipped"))
-        results[(cls, name)] = ok
+        key = (cls, name)
+        results[key] = ok if key not in results else results[key] and ok
         bins.setdefault(cls, []).append((name, ok))
     return results, bins
 
@@ -138,7 +150,7 @@ def main() -> int:
         print(f"读不了名单: {e}", file=sys.stderr)
         return 2
     if rows == 0:
-        print("13-invariants.md 里一条 `| I<数字> |` 的总表行都没找到", file=sys.stderr)
+        print("13-invariants.md 里一条 `| I<数字> |` 或 `| J<数字> |` 的总表行都没找到", file=sys.stderr)
         return 2
     if unknown_segments:
         for seg in unknown_segments:
@@ -146,7 +158,7 @@ def main() -> int:
         return 2
     missing = list(missing_files)
     for item in inv:
-        cls, name = item.split(" ", 1)
+        cls, name = requirement_key(item)
         if results.get((cls, name)) is not True:
             missing.append(item)
     for cls, name in manual:
