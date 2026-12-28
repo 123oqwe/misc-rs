@@ -111,6 +111,17 @@ jobs:
           # 本地 git 配置，不经命令行或日志传出）。
           persist-credentials: true
           fetch-depth: 0
+      - name: fetch this commit
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          if ! git fetch origin "$GITHUB_SHA"; then
+            echo "::error::cannot fetch commit $GITHUB_SHA: git fetch origin failed"
+            exit 1
+          fi
+          if ! git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+            echo "::error::cannot fetch commit $GITHUB_SHA: not a commit after fetch"
+            exit 1
+          fi
       - name: tag matches workspace version
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -135,10 +146,7 @@ jobs:
         run: |
           ok=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
           if [ "${ok:-0}" -lt 1 ]; then
-            # ci.yml currently triggers only on main, so patch releases from release/X.Y
-            # are also confirmed by the full three-system nightly workflow dispatched on
-            # that release branch (or by a future release/** ci.yml push once ci.yml is
-            # extended). main-only tags still fail below unless they are patch tags.
+            # 补丁版只认 release/X.Y 分支上 push 触发的 ci.yml，且三个系统的全套都必须真跑过；PR 那遍不算。
             branch=""
             case "$GITHUB_REF_NAME" in
               v*.*.*-*) ;;
@@ -155,9 +163,12 @@ jobs:
                 ;;
             esac
             if [ -n "$branch" ]; then
-              ok=$(gh run list --workflow ci.yml --branch "$branch" --event push --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
-              if [ "${ok:-0}" -lt 1 ]; then
-                ok=$(gh run list --workflow nightly.yml --branch "$branch" --event workflow_dispatch --commit "$GITHUB_SHA" --json conclusion --jq '[.[] | select(.conclusion == "success")] | length')
+              run_id=$(gh run list --workflow ci.yml --branch "$branch" --event push --commit "$GITHUB_SHA" --json conclusion,databaseId --jq '[.[] | select(.conclusion == "success")][0].databaseId // empty')
+              if [ -n "$run_id" ]; then
+                systems=$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json jobs --jq '[.jobs[] | select((.name == "test ubuntu-24.04" or .name == "test macos-15" or .name == "test windows-2025") and .conclusion == "success")] | length')
+                if [ "${systems:-0}" -ge 3 ]; then
+                  ok=1
+                fi
               fi
             fi
           fi

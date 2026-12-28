@@ -280,10 +280,12 @@ jobs:
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
 
-  # 批门证据：在候选提交上跑第 1 到 7、9 步（假模型），结果存进 target/gate/<批>/，开头写提交号。
-  # 三系统场景结果分别产在各自的 runner 上；其余步骤在 Linux 上汇总，最后整目录作为产物上传。
-  # 批门证据：在候选提交上跑第 1 到 7、9 步（假模型），结果存进 target/gate/<批>/，开头写提交号。
-  # 三系统场景结果分别产在各自的 runner 上；其余步骤在 Linux 上汇总，最后整目录作为产物上传。
+  # 批门证据：在候选提交上跑第 1 到 7、9 步，原始输出与退出码/起止时间分开保存。
+  # 过不过、数多少都由 tools/gate.py 从原始输出读；本工作流不在 YAML 里计算判定。
+  # 缺命令/脚本/目录时不写结果，只在日志写“没有 <路径>，等 <卡号>”，让 gate.py 报 no result。
+  # 系统归属（J13/J14/J16 与渐进题）从 docs/proposals/p15/bootstrap.py 现成登记读，不另写一份。
+  # 登记示例（来自 bootstrap.py）："J13": ["linux", "macos", "windows"]；J14 分
+  # test_j14_os05、test_j14_os06、test_j14_ux04；渐进题按 progressive_manifest()。
   batch-systems:
     if: ${{ inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     runs-on: ${{ matrix.os }}
@@ -305,13 +307,16 @@ jobs:
         with:
           persist-credentials: false
       - name: toolchain
+        shell: bash
         run: |
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
           rustup toolchain install "$channel" --profile minimal
           rustup run "$channel" rustc --version
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: build openagent
-        run: cargo build --release --locked -p agent-cli
       - name: validate batch input
         shell: bash
         run: |
@@ -319,147 +324,46 @@ jobs:
             1|2A|2B|3|4|A|B) ;;
             *) echo "::error::invalid batch input: $BATCH" >&2; exit 2 ;;
           esac
+      - name: build openagent
+        shell: bash
+        run: cargo build --release --locked -p agent-cli
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
-      - name: step 1 scenarios and due tests on this commit
+      - name: step 1 integration tests raw output
         shell: bash
         run: |
           set -uo pipefail
-          out="target/gate/$BATCH/$SYSTEM.json"
-          mkdir -p "target/gate/$BATCH"
-          evals_log="$RUNNER_TEMP/evals-$SYSTEM.log"
-          evals_rc=0
-          bin="$GITHUB_WORKSPACE/target/release/openagent"
-          if [ "${RUNNER_OS:-}" = "Windows" ]; then bin="$bin.exe"; fi
-          if [ -f evals/run.sh ]; then
-            EVAL_AGENT=openagent OPENAGENT="$bin" EVAL_RUNS=1 \
-              EVAL_OUT="$RUNNER_TEMP/evals-$SYSTEM.jsonl" sh evals/run.sh scenarios > "$evals_log" 2>&1 || evals_rc=$?
-          else
-            echo "evals/run.sh missing" > "$evals_log"
-            evals_rc=127
+          dir="target/gate/$BATCH"
+          mkdir -p "$dir"
+          if [ ! -f Cargo.toml ]; then
+            echo "没有 Cargo.toml，等 P15-G01"
+            exit 0
           fi
-          tests_log="$RUNNER_TEMP/tests-$SYSTEM.log"
-          tests_rc=0
-          cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all \
-            > "$tests_log" 2>&1 || tests_rc=$?
-          python3 -I - "$out" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$evals_log" "$evals_rc" "$tests_log" "$tests_rc" "$BATCH" "$SYSTEM" <<'PY'
-          import json, pathlib, re, sys
-          out, sha, run, evals_log, evals_rc, tests_log, tests_rc, batch, system = sys.argv[1:10]
-          evals_rc = int(evals_rc)
-          tests_rc = int(tests_rc)
-
-          def parse_scenes_and_tests():
-              test_status = {}
-              if pathlib.Path(tests_log).is_file():
-                  for line in pathlib.Path(tests_log).read_text(encoding="utf-8", errors="replace").splitlines():
-                      m = re.match(r"^\s*(PASS|FAIL|LEAK|TIMEOUT|SKIP)\s+\[[^\]]*\]\s+(.+?)\s*$", line)
-                      if m:
-                          state = "pass" if m.group(1) == "PASS" else "fail"
-                          if m.group(1) == "SKIP":
-                              state = "skipped"
-                          name = m.group(2).strip().split()[-1]
-                          short = name.rsplit("::", 1)[-1]
-                          for key in (name, short):
-                              prev = test_status.get(key)
-                              if prev != "fail":
-                                  test_status[key] = state
-                          continue
-                      m = re.match(r"^test\s+(\S+)\s+\.\.\.\s+(ok|FAILED|ignored)\s*$", line)
-                      if m:
-                          state = {"ok": "pass", "FAILED": "fail", "ignored": "skipped"}[m.group(2)]
-                          name = m.group(1)
-                          for key in (name, name.rsplit("::", 1)[-1]):
-                              test_status[key] = state
-              return test_status
-
-          rank = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6, "A": 6, "B": 6}
-          test_status = parse_scenes_and_tests()
-          cards = {}
-          tasks_dir = pathlib.Path("docs/tasks")
-          if tasks_dir.is_dir():
-              for path in sorted(tasks_dir.glob("*.json")):
-                  try:
-                      doc = json.loads(path.read_text(encoding="utf-8"))
-                  except Exception:
-                      continue
-                  for card in (doc.get("tasks") or []) if isinstance(doc, dict) else []:
-                      if isinstance(card, dict) and card.get("id"):
-                          cards[str(card["id"])] = card
-          scenes = {}
-          registry = tasks_dir / "_p15-scenes.json"
-          if registry.is_file():
-              try:
-                  doc = json.loads(registry.read_text(encoding="utf-8"))
-                  rows = doc.get("scenes") if isinstance(doc, dict) else doc
-                  for item in rows if isinstance(rows, list) else []:
-                      if not isinstance(item, dict) or not item.get("id"):
-                          continue
-                      b = str(item.get("batch") or "")
-                      if rank.get(b, 99) > rank[batch]:
-                          continue
-                      due = []
-                      for case in item.get("cases") or []:
-                          if not isinstance(case, str):
-                              continue
-                          cid, _sep, fn = case.partition("/")
-                          card = cards.get(cid) or {}
-                          if rank.get(str(card.get("stage") or "1"), 99) > rank[batch]:
-                              continue
-                          card_case = next((c for c in card.get("cases", [])
-                                            if isinstance(c, dict) and c.get("name") == fn), {})
-                          oses = card_case.get("os") or card.get("os") or ["linux", "macos", "windows"]
-                          if system in oses:
-                              due.append(fn)
-                      if not due:
-                          continue
-                      states = [test_status.get(fn, "missing") for fn in due]
-                      if all(s == "pass" for s in states):
-                          scenes[str(item["id"])] = "pass"
-                      elif any(s == "fail" for s in states):
-                          scenes[str(item["id"])] = "failed"
-                      else:
-                          scenes[str(item["id"])] = "missing"
-              except Exception as exc:
-                  scenes = {"__registry__": f"invalid: {exc}"}
-          evals = {}
-          if pathlib.Path(evals_log).is_file():
-              for line in pathlib.Path(evals_log).read_text(encoding="utf-8", errors="replace").splitlines():
-                  line = line.strip()
-                  if not line or line.startswith(("agent ", "total ")):
-                      continue
-                  m = re.match(r"^([A-Za-z0-9_.-]+)\s+(\d+)/(\d+)$", line)
-                  if m:
-                      ok, total = int(m.group(2)), int(m.group(3))
-                      evals[m.group(1)] = "pass" if total > 0 and ok == total else "fail"
-          bad = (evals_rc != 0 or tests_rc != 0 or not evals or not scenes
-                 or any(v != "pass" for v in evals.values())
-                 or any(v != "pass" for v in scenes.values()))
-          doc = {"commit": sha, "run": run, "system": system, "exit_code": 0 if not bad else 1,
-                 "scenes": scenes, "evals": evals,
-                 "tests": test_status, "evals_rc": evals_rc, "tests_rc": tests_rc}
-          pathlib.Path(out).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-          if bad:
-              print("step 1 red: evals_rc=%s tests_rc=%s evals=%s scenes=%s" % (
-                  evals_rc, tests_rc, evals,
-                  {k: v for k, v in scenes.items() if v != "pass"}), file=sys.stderr)
-              sys.exit(1)
-          PY
+          raw="step1-$SYSTEM.raw.log"
+          meta="step1-$SYSTEM.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN             cargo nextest run --workspace --all-targets --locked --no-tests=fail --no-fail-fast --status-level all \
+            > "$dir/$raw" 2>&1
           rc=$?
-          exit "$rc"
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw, system = sys.argv[1:9]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 1, "system": system, "start": start, "end": end, "exit_code": int(rc), "command": "cargo nextest run --workspace --all-targets --locked --no-fail-fast", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw" "$SYSTEM"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: gate-${{ inputs.batch }}-${{ matrix.system }}
-          path: target/gate/${{ inputs.batch }}/${{ matrix.system }}.json
-          if-no-files-found: error
+          path: target/gate/${{ inputs.batch }}/step1-${{ matrix.system }}.*
+          if-no-files-found: warn
           retention-days: 30
 
   batch:
     if: ${{ inputs.batch != '' && inputs.batch != 'none' && (inputs.job == '' || inputs.job == 'none' || inputs.job == 'batch' || inputs.job == 'both') }}
     needs: batch-systems
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 720
     permissions:
       contents: read
       actions: read
@@ -483,8 +387,13 @@ jobs:
           path: target/gate/${{ inputs.batch }}
           merge-multiple: true
       - name: toolchain
+        shell: bash
         run: |
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
           rustup toolchain install "$channel" --profile minimal
           rustup component add llvm-tools-preview --toolchain "$channel" || rustup component add llvm-tools --toolchain "$channel"
           rustup run "$channel" rustc --version
@@ -501,655 +410,292 @@ jobs:
       - name: build openagent for step 9
         shell: bash
         run: cargo build --release --locked -p agent-cli
-      - name: record candidate
-        shell: bash
-        run: |
-          set -euo pipefail
-          dir="target/gate/$BATCH"
-          mkdir -p "$dir"
-          printf '%s\n' "$GITHUB_SHA" > "$dir/commit.txt"
-      - name: steps 2 through 7 and 9
+      - name: step 2 extension drill raw output
         shell: bash
         run: |
           set -uo pipefail
-          python3 -I - "$BATCH" "$GITHUB_SHA" "$GITHUB_RUN_ID" <<'PY'
-          import hashlib, importlib.util, json, os, pathlib, re, shutil, subprocess, sys
-          batch, sha, run = sys.argv[1:4]
-          root = pathlib.Path("target/gate") / batch
-          root.mkdir(parents=True, exist_ok=True)
-          runner_temp = pathlib.Path(os.environ.get("RUNNER_TEMP", "target"))
-          env = dict(os.environ, CARGO_TERM_COLOR="never")
-          STAGES_ORDER = ["1", "2A", "2B", "3", "4", "A", "B"]
-          rank = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "5": 6, "A": 6, "B": 6}
-          spec = importlib.util.spec_from_file_location("gate_mod", "tools/gate.py")
-          gate_mod = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(gate_mod)
-
-          def run_cmd(argv, extra_env=None, timeout=None, cwd="."):
-              e = dict(env)
-              if extra_env:
-                  e.update(extra_env)
-              try:
-                  proc = subprocess.run(argv, cwd=cwd, env=e, capture_output=True, text=True, timeout=timeout)
-                  return proc.returncode, (proc.stdout + proc.stderr)
-              except Exception as exc:
-                  return 127, str(exc)
-
-          def save_log(name, text):
-              (root / name).write_text(text or "", encoding="utf-8")
-
-          def write_result(name, doc, rc, out, log_name):
-              save_log(log_name, out)
-              doc = {"commit": sha, "run": run, "exit_code": rc,
-                     "log": log_name, "output": (out or "")[-4000:], **doc}
-              (root / name).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-          def has_pass_token(line):
-              low = line.lower()
-              if re.search(r"(?:^|\s)(fail|failed)(?:\s|$)", low):
-                  return False
-              return bool(re.search(r"(?:^|\s)(pass|passed|ok)(?:\s|$)", low))
-
-          # step 2: extension drill - this batch's real consumer door test, no crates changes
-          drill_by_batch = {
-              "1": ("P15-X27", ["--test", "doors"]),
-              "2A": ("P15-B29", ["--test", "extra"]),
-              "2B": ("P15-X28", ["--test", "files_2b"]),
-              "3": ("P15-X29", ["--test", "outside_3"]),
-              "4": ("P15-X30", ["--test", "channel_4"]),
-              "A": (None, []),
-              "B": (None, []),
-          }
-          drill_card, drill_args = drill_by_batch.get(batch, (None, []))
-          build_rc, build_out = run_cmd(["cargo", "build", "-p", "agent-cli", "--features", "testkit"])
-          if drill_args:
-              next_cmd = ["cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml"] + drill_args
-          else:
-              next_cmd = ["cargo", "nextest", "run", "--manifest-path", "tests/consumer/Cargo.toml", "--no-fail-fast"]
-          drill_rc, drill_out = run_cmd(next_cmd)
-          cards_to_check = [drill_card] if drill_card else ["P15-X27", "P15-B29", "P15-X28", "P15-X29", "P15-X30"]
-          crates_changed = 0
-          missing_commits = []
-          for cid in cards_to_check:
-              log_rc, log_out = run_cmd(["git", "log", "--format=%H", "HEAD", "--grep", "\\[" + cid + "\\]"])
-              commits = [x.strip() for x in log_out.splitlines() if x.strip()]
-              if log_rc != 0 or not commits:
-                  missing_commits.append(cid)
-                  continue
-              for c in commits:
-                  _, files_out = run_cmd(["git", "diff-tree", "--no-commit-id", "--name-only", "-r", c])
-                  crates_changed += sum(1 for f in files_out.splitlines() if f.strip().startswith("crates/"))
-          drill_ok = build_rc == 0 and drill_rc == 0 and crates_changed == 0 and not missing_commits
-          drill_msg = f"build exit {build_rc}; nextest exit {drill_rc}; crates_changed={crates_changed}"
-          if missing_commits:
-              drill_msg += "; no commit for " + ",".join(missing_commits)
-          write_result("drill.json", {
-              "result": "pass" if drill_ok else "fail",
-              "message": drill_msg,
-              "crates_changed": crates_changed,
-              "missing_commits": missing_commits,
-          }, drill_rc, build_out + "\n" + drill_out, "step2-drill.log")
-
-          # step 3: usability gate (independent) and asks gate (due from 2A)
-          usability_rc, usability_out = run_cmd(["python3", "-I", "tools/outer.py", "mine", "P15-X05"])
-          usability_state = "pass" if usability_rc == 0 else "fail"
-          asks_state = "not due"
-          asks_rc = None
-          asks_out = ""
-          asks_log = None
-          not_due = []
-          if rank.get(batch, -1) >= rank["2A"]:
-              asks_rc, asks_out = run_cmd(["python3", "-I", "evals/asks.py", "gate", "--stage", batch])
-              asks_state = "pass" if asks_rc == 0 else "fail"
-              asks_log = "step3-asks.log"
-              save_log(asks_log, asks_out)
-          else:
-              not_due.append({"gate": "asks", "reason": "asks gate starts at batch 2A (P15-D43)"})
-          gates = {"usability": usability_state, "asks": asks_state}
-          step3_ok = usability_state == "pass" and (asks_state in ("pass", "not due"))
-          step3_doc = {
-              "result": "pass" if step3_ok else "fail",
-              "message": (usability_out or "")[-1500:],
-              "gates": gates,
-              "not_due": not_due,
-              "exit_codes": {"usability": usability_rc, "asks": asks_rc},
-          }
-          write_result("usability.json", step3_doc, usability_rc, usability_out, "step3-usability.log")
-          if rank.get(batch, -1) >= rank["2A"]:
-              write_result("daily.json", step3_doc, asks_rc, asks_out, "step3-daily.log")
-
-          # step 4: real audit (no fabricated zero) and fault list check
-          audit_selftest_rc, audit_selftest_out = run_cmd(["python3", "-I", "evals/audit.py", "--selftest"])
-          bundle_paths = []
-          for cand in (root / "audit", pathlib.Path("target") / "audit" / batch):
-              if cand.exists():
-                  bundle_paths.append(str(cand))
-          counts = {}
-          audit_rc = 127
-          audit_out = "no audit bundles recorded for batch " + batch
-          if pathlib.Path("evals/audit.py").is_file() and bundle_paths:
-              audit_rc, audit_out = run_cmd(["python3", "-I", "evals/audit.py", "--json", *bundle_paths])
-              try:
-                  parsed = json.loads(audit_out)
-                  rules = parsed.get("rules") if isinstance(parsed, dict) else None
-                  if isinstance(rules, dict):
-                      for key, row in rules.items():
-                          if isinstance(row, dict):
-                              counts[key] = row.get("count")
-              except Exception as exc:
-                  audit_out += f"\ncannot parse audit JSON: {exc}"
-          elif not pathlib.Path("evals/audit.py").is_file():
-              audit_rc, audit_out = 127, "evals/audit.py missing"
-          audit_zero = (audit_rc == 0 and len(counts) == 12
-                        and all(isinstance(v, int) and v == 0 for v in counts.values()))
-          if pathlib.Path("tools/inject.py").is_file():
-              inj_rc, inj_out = run_cmd(["python3", "-I", "tools/inject.py", "check", "--stage", batch])
-          else:
-              inj_rc, inj_out = 127, "tools/inject.py missing"
-          audit_doc = {
-              "result": "pass" if audit_zero and inj_rc == 0 else "fail",
-              "message": (audit_selftest_out + "\n" + audit_out + "\n" + inj_out)[-2000:],
-              "counts": counts,
-              "faults": "pass" if inj_rc == 0 else "fail",
-              "faults_exit_code": inj_rc,
-              "audit_selftest_exit_code": audit_selftest_rc,
-          }
-          write_result("audit.json", audit_doc, inj_rc,
-                       audit_selftest_out + "\n" + audit_out + "\n" + inj_out, "step4-audit.log")
-
-          # step 5: coverage, report only (no percentage threshold)
-          cov_raw = runner_temp / f"coverage-{batch}.json"
-          cov_rc, cov_out = run_cmd(["cargo", "llvm-cov", "--workspace", "--all-targets", "--json",
-                                     "--output-path", str(cov_raw)])
-          cov_files = 0
-          if cov_raw.is_file():
-              try:
-                  cov_doc = json.loads(cov_raw.read_text(encoding="utf-8"))
-                  for data in cov_doc.get("data", []) if isinstance(cov_doc, dict) else []:
-                      if isinstance(data, dict) and isinstance(data.get("files"), list):
-                          cov_files += len(data["files"])
-              except Exception:
-                  cov_files = 0
-          write_result("coverage.json", {
-              "result": "pass" if cov_rc == 0 and cov_files > 0 else "fail",
-              "message": (cov_out or "")[-2000:],
-              "files": cov_files,
-          }, cov_rc, cov_out, "step5-coverage.log")
-
-          # step 6: latest segment mutation via --in-diff, verdicts and segment coverage
-          diff_path = runner_temp / f"mutants-{batch}.diff"
-          base_rc, base_out = run_cmd(["git", "merge-base", "HEAD", "origin/main"])
-          base_ref = base_out.strip().splitlines()[-1] if base_rc == 0 and base_out.strip() else ""
-          if not base_ref:
-              lrc, lout = run_cmd(["git", "merge-base", "HEAD", "main"])
-              base_ref = lout.strip().splitlines()[-1] if lrc == 0 and lout.strip() else ""
-          diff_rc, diff_out = (127, "cannot find merge base")
-          if base_ref:
-              diff_rc, diff_out = run_cmd(["git", "diff", "--no-color", "--unified=0", f"{base_ref}...HEAD"])
-              if diff_rc == 0:
-                  diff_path.write_text(diff_out, encoding="utf-8")
-          mut_out = runner_temp / f"mutants-{batch}"
-          if mut_out.exists():
-              shutil.rmtree(mut_out, ignore_errors=True)
-          if diff_rc == 0:
-              mut_rc, mut_log = run_cmd(["cargo", "mutants", "--timeout", "60", "--baseline=skip",
-                                         "--caught", "--test-workspace=true",
-                                         "--in-diff", str(diff_path), "-o", str(mut_out)])
-          else:
-              mut_rc, mut_log = 127, diff_out
-          outcomes_path = mut_out / "mutants.out" / "outcomes.json"
-          survivors = []
-          mut_ok = False
-          mut_msg = (mut_log or "").strip()[-2000:]
-          if outcomes_path.is_file():
-              try:
-                  data = json.loads(outcomes_path.read_text(encoding="utf-8"))
-                  outcomes = data.get("outcomes") if isinstance(data, dict) else None
-                  if isinstance(outcomes, list):
-                      baseline_ok = True
-                      caught = missed = timeouts = unviable = 0
-                      for item in outcomes:
-                          if not isinstance(item, dict):
-                              raise ValueError("bad outcome row")
-                          scen = item.get("scenario")
-                          summary = str(item.get("summary") or "")
-                          if scen == "Baseline":
-                              baseline_ok = summary == "Success"
-                              continue
-                          if not isinstance(scen, dict) or not isinstance(scen.get("Mutant"), dict):
-                              raise ValueError("unknown scenario")
-                          name = str(scen["Mutant"].get("name") or "")
-                          if summary in ("CaughtMutant", "Success"):
-                              caught += 1
-                          elif summary == "MissedMutant":
-                              missed += 1
-                              survivors.append({"id": name, "file": name, "conclusion": ""})
-                          elif summary == "Timeout":
-                              timeouts += 1
-                              survivors.append({"id": name, "file": name, "conclusion": ""})
-                          elif summary == "Unviable":
-                              unviable += 1
-                          else:
-                              raise ValueError(f"unknown result {summary}")
-                      verdict_rc, verdict_out = (127, "tools/mutants_plan.py missing")
-                      if pathlib.Path("tools/mutants_plan.py").is_file():
-                          verdict_rc, verdict_out = run_cmd(["python3", "-I", "tools/mutants_plan.py", "--verdicts"])
-                      if verdict_rc == 0:
-                          for item in survivors:
-                              item["conclusion"] = "verdict accepted by mutants_plan.py --verdicts"
-                      mut_ok = baseline_ok and mut_rc in (0, 2, 3) and verdict_rc == 0 and all(
-                          str(x.get("conclusion") or "").strip() for x in survivors)
-                      mut_msg = (f"caught={caught} missed={missed} timeout={timeouts} unviable={unviable} "
-                                 f"baseline={'ok' if baseline_ok else 'bad'} verdicts_exit={verdict_rc}")
-                  else:
-                      mut_msg = "outcomes.json has no outcomes list"
-              except Exception as exc:
-                  mut_msg = f"cannot parse outcomes.json: {exc}"
-          else:
-              no_mut = ("Diff file is empty", "Diff changes no Rust source files", "No mutants to filter",
-                        "No mutants found under the active filters", "No mutants were generated")
-              if mut_rc == 0 and any(m in mut_log for m in no_mut):
-                  verdict_rc, verdict_out = (127, "tools/mutants_plan.py missing")
-                  if pathlib.Path("tools/mutants_plan.py").is_file():
-                      verdict_rc, verdict_out = run_cmd(["python3", "-I", "tools/mutants_plan.py", "--verdicts"])
-                  mut_ok = verdict_rc == 0
-                  mut_msg = f"no mutants to test; verdicts_exit={verdict_rc}"
-              else:
-                  mut_msg = f"cargo mutants exit {mut_rc}: " + mut_msg
-          seg_rc, seg_out = (127, "tools/mutants_plan.py missing")
-          if pathlib.Path("tools/mutants_plan.py").is_file():
-              seg_rc, seg_out = run_cmd(["python3", "-I", "tools/mutants_plan.py", "--segments", "--to", sha])
-          mutants_doc = {
-              "result": "pass" if mut_ok and seg_rc == 0 else "fail",
-              "message": mut_msg[-1500:],
-              "survivors": survivors,
-              "segments_exit_code": seg_rc,
-              "segments_message": (seg_out or "")[-1000:],
-              "diff": str(diff_path.name),
-          }
-          write_result("mutants.json", mutants_doc, mut_rc, mut_log + "\n" + seg_out, "step6-mutants.log")
-
-          # step 7: perf full, three runs, previous-batch comparison, strict UX parsing
-          perf_cmds = []
-          for i in range(1, 4):
-              code, out = run_cmd(["cargo", "nextest", "run", "--release", "--locked", "-p", "agent-std",
-                                   "-p", "agent-runtime", "-p", "agent-cli", "--features",
-                                   "agent-runtime/testkit", "--test", "perf", "--no-capture",
-                                   "--no-fail-fast"], extra_env={"OA_PERF": "full"})
-              (root / f"perf-{i}.log").write_text(out, encoding="utf-8")
-              lines = [l for l in out.splitlines() if l.startswith("PERF ")]
-              perf_cmds.append((code, lines))
-              if code != 0:
-                  break
-
-          def parse_perf(lines):
-              metrics = {}
-              for line in lines:
-                  parts = line.split()
-                  label = parts[1] if len(parts) > 1 else "perf"
-                  for tok in parts[2:]:
-                      if "=" not in tok:
-                          continue
-                      k, v = tok.split("=", 1)
-                      try:
-                          metrics[f"{label}.{k}"] = float(v)
-                      except ValueError:
-                          pass
-              return metrics
-
-          parsed = [parse_perf(lines) for code, lines in perf_cmds if code == 0 and lines]
-          metrics = {}
-          if parsed:
-              keys = set().union(*(d.keys() for d in parsed))
-              for k in sorted(keys):
-                  vals = sorted(d[k] for d in parsed if k in d)
-                  if vals:
-                      metrics[k] = vals[len(vals) // 2]
-          idx = STAGES_ORDER.index(batch) if batch in STAGES_ORDER else 0
-          prev_batch = STAGES_ORDER[idx - 1] if idx > 0 else None
-          slowdown = None
-          baseline_note = f"not comparable: batch {batch} has no previous batch" if prev_batch is None else f"baseline missing for previous batch {prev_batch}"
-          reason = ""
-          lines_toml = pathlib.Path("docs/perf/lines.toml")
-          if lines_toml.is_file():
-              try:
-                  import tomllib
-                  tdoc = tomllib.loads(lines_toml.read_text(encoding="utf-8"))
-                  def section_for(name):
-                      for key in (name, f"batch_{name}", f"stage_{name}"):
-                          sec = tdoc.get(key)
-                          if isinstance(sec, dict):
-                              return sec
-                      for parent in ("batch", "batches", "stages"):
-                          sub = tdoc.get(parent)
-                          if isinstance(sub, dict) and isinstance(sub.get(name), dict):
-                              return sub[name]
-                      return None
-                  if prev_batch is not None:
-                      prev_sec = section_for(prev_batch)
-                      if isinstance(prev_sec, dict):
-                          base = prev_sec.get("metrics") if isinstance(prev_sec.get("metrics"), dict) else prev_sec
-                          pct = []
-                          for k, v in metrics.items():
-                              if isinstance(base.get(k), (int, float)) and base.get(k) > 0:
-                                  pct.append((v - base.get(k)) / base.get(k) * 100.0)
-                          if pct:
-                              slowdown = max(pct)
-                              baseline_note = f"compared with batch {prev_batch}"
-                      cur_sec = section_for(batch)
-                      if isinstance(cur_sec, dict) and isinstance(cur_sec.get("reason"), str):
-                          reason = cur_sec["reason"].strip()
-              except Exception as exc:
-                  baseline_note = f"cannot read docs/perf/lines.toml: {exc}"
-          perf_ok = bool(parsed) and len(perf_cmds) == 3 and all(code == 0 and lines for code, lines in perf_cmds)
-          msg = "; ".join(f"run {i+1}: exit {code} PERF lines {len(lines)}" for i, (code, lines) in enumerate(perf_cmds))
-          if prev_batch is not None and slowdown is None:
-              perf_ok = False
-              msg += f"; baseline missing for previous batch {prev_batch}"
-          if slowdown is not None and slowdown > 20 and not reason:
-              perf_ok = False
-              msg += f"; slowdown {slowdown:.1f}% without reason"
-          ux_due = gate_mod.UX_BY_STAGE.get(batch, [])
-          ux = {}
-          observations = {}
-          full_logs = []
-          for i, (_code, _lines) in enumerate(perf_cmds, 1):
-              p = root / f"perf-{i}.log"
-              if p.is_file():
-                  full_logs.append(p.read_text(encoding="utf-8", errors="replace"))
-          for key in ux_due:
-              findings = []
-              for run_no in range(1, 4):
-                  p = root / f"perf-{run_no}.log"
-                  text = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
-                  matches = [line.strip() for line in text.splitlines()
-                             if re.search(r"\b" + re.escape(key) + r"\b", line)]
-                  if not matches:
-                      findings.append(("fail", f"run {run_no}: no {key} line"))
-                  else:
-                      for line in matches:
-                          findings.append(("pass" if has_pass_token(line) else "fail", line))
-              ok = len(findings) >= 3 and all(state == "pass" for state, _line in findings)
-              ux[key] = "pass" if ok else "fail"
-              obs = "; ".join(line[:300] for _state, line in findings if line)
-              observations[key] = obs if obs else f"no {key} observation recorded"
-              if not ok:
-                  perf_ok = False
-          perf_doc = {
-              "result": "pass" if perf_ok else "fail",
-              "message": msg[-2000:],
-              "slowdown_percent": slowdown,
-              "baseline": baseline_note,
-              "baseline_missing": slowdown is None,
-              "reason": reason,
-              "metrics": metrics,
-              "ux": ux,
-              "observations": observations,
-              "exit_codes": [code for code, _lines in perf_cmds],
-              "logs": [f"perf-{i}.log" for i in range(1, len(perf_cmds) + 1)],
-          }
-          write_result("perf.json", perf_doc, perf_cmds[-1][0] if perf_cmds else 127,
-                       "\n".join(full_logs), "step7-perf.log")
-
-          # step 9: finish three times through judge, judge-all, jobs from real per-system test results
-          binary = pathlib.Path("target/release/openagent")
-          if os.name == "nt":
-              binary = binary.with_suffix(".exe")
-          package = ""
-          if binary.is_file():
-              package = "openagent-sha256-" + hashlib.sha256(binary.read_bytes()).hexdigest()
-          criteria = ""
-          for crit_path in (pathlib.Path("evals/lines.toml"), pathlib.Path("evals/batch.py")):
-              if crit_path.is_file():
-                  criteria = "sha256-" + hashlib.sha256(crit_path.read_bytes()).hexdigest()
-                  break
-          finish_root = pathlib.Path("target/finish") / batch
-          finish_root.mkdir(parents=True, exist_ok=True)
-          finish_rcs = []
-          finish_outs = []
-          finish_statuses = []
-          for i in (1, 2, 3):
-              run_dir = finish_root / str(i)
-              run_dir.mkdir(parents=True, exist_ok=True)
-              fin_rc, fin_out = run_cmd(["python3", "-I", "evals/real/run.py", "judge",
-                                         f"finish-{batch}", str(finish_root)])
-              finish_rcs.append(fin_rc)
-              finish_outs.append(fin_out)
-              (root / f"finish-{batch}-{i}.log").write_text(fin_out or "", encoding="utf-8")
-          fin_combined = "\n".join(finish_outs)
-          m = re.search(r"fake model:\s*(\d+)\s*/\s*(\d+)", fin_combined)
-          if m:
-              passed = int(m.group(1))
-              total = int(m.group(2))
-              if total == 3 and 0 <= passed <= 3:
-                  finish_statuses = ["pass"] * passed + ["fail"] * (3 - passed)
-          if not finish_statuses:
-              finish_statuses = ["fail", "fail", "fail"]
-          fin_result = "pass" if all(rc == 0 for rc in finish_rcs) and all(s == "pass" for s in finish_statuses) else "fail"
-          finish_exit = next((rc for rc in finish_rcs if rc != 0), finish_rcs[0])
-          write_result(f"finish-{batch}.json", {
-              "result": fin_result,
-              "runs": finish_statuses,
-              "exit_codes": finish_rcs,
-              "message": fin_combined[-1500:],
-          }, finish_exit, fin_combined, f"step9-finish-{batch}.log")
-
-          regression_rcs = []
-          regression_out = []
-          reg_rows = []
-          bin_path = str(binary.resolve()) if binary.is_file() else "openagent"
-          for suite in ("basic", "scenarios"):
-              out_path = runner_temp / f"regression-{suite}.jsonl"
-              if pathlib.Path("evals/run.sh").is_file():
-                  rc_s, out_s = run_cmd(["sh", "evals/run.sh", suite],
-                                        extra_env={"EVAL_AGENT": "openagent", "OPENAGENT": bin_path,
-                                                   "EVAL_RUNS": "3", "EVAL_OUT": str(out_path)})
-              else:
-                  rc_s, out_s = 127, "evals/run.sh missing"
-              regression_rcs.append(rc_s)
-              regression_out.append(out_s)
-              (root / f"regression-{suite}.log").write_text(out_s or "", encoding="utf-8")
-              if out_path.is_file():
-                  for line in out_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                      if line.strip():
-                          try:
-                              reg_rows.append(json.loads(line))
-                          except Exception:
-                              pass
-          passed_fn = None
-          if pathlib.Path("evals/report.py").is_file():
-              rspec = importlib.util.spec_from_file_location("evals_report", "evals/report.py")
-              rmod = importlib.util.module_from_spec(rspec)
-              try:
-                  rspec.loader.exec_module(rmod)
-                  passed_fn = getattr(rmod, "passed", None)
-              except Exception:
-                  passed_fn = None
-          questions = {}
-          for row in reg_rows:
-              task = str(row.get("task") or "")
-              if not task:
-                  continue
-              try:
-                  run_no = int(row.get("run") or 0)
-              except Exception:
-                  run_no = 0
-              if not (1 <= run_no <= 3):
-                  continue
-              ok = bool(passed_fn(row)) if callable(passed_fn) else (
-                  row.get("check") == "pass" and row.get("exit") == 0)
-              questions.setdefault(task, ["fail", "fail", "fail"])[run_no - 1] = "pass" if ok else "fail"
-          judge_rc, judge_out = (127, "evals/batch.py missing")
-          if pathlib.Path("evals/batch.py").is_file():
-              judge_rc, judge_out = run_cmd(["python3", "-I", "evals/batch.py", "judge", "--all", "--stage", batch])
-          (root / "step9-judge.log").write_text(judge_out or "", encoding="utf-8")
-          disclosed = set()
-          readme = pathlib.Path("README.md")
-          if readme.is_file():
-              for line in readme.read_text(encoding="utf-8", errors="replace").splitlines():
-                  if "Not checked with real models:" in line:
-                      for item in line.split(":", 1)[1].replace(".", ",").split(","):
-                          if item.strip():
-                              disclosed.add(item.strip())
-          suites = {
-              f"finish-{batch}": {"runs": finish_statuses, "result": fin_result},
-              "regression": {"questions": questions, "result": "pass" if questions and all(
-                  all(s == "pass" for s in v) for v in questions.values()) else "fail"},
-          }
-          bank_dir = root / "banks"
-          if bank_dir.is_dir():
-              for p in sorted(bank_dir.glob("*.json")):
-                  try:
-                      bdoc = json.loads(p.read_text(encoding="utf-8"))
-                  except Exception:
-                      bdoc = {"result": "fail", "message": "invalid bank JSON"}
-                  suites[p.stem] = bdoc if isinstance(bdoc, dict) else {"result": "fail"}
-          required = []
-          try:
-              counts_due, required = gate_mod._judge_due(".", batch)
-          except Exception:
-              required = []
-          for name in required:
-              if name in suites or name in ("regression", f"finish-{batch}"):
-                  continue
-              if name in disclosed:
-                  suites[name] = {"result": "not run", "authorized": False, "disclosed": True}
-              else:
-                  suites[name] = {"result": "not run", "authorized": False, "disclosed": False}
-          def suite_is_pass(v):
-              if not isinstance(v, dict):
-                  return False
-              result = v.get("result")
-              if result in ("pass", "passed", "ok", "success") or result is True:
-                  return True
-              return (str(result or "").lower() in ("not run", "not_run", "missing")
-                      and v.get("authorized") is False and v.get("disclosed") is True)
-          suite_ok = all(suite_is_pass(v) for v in suites.values() if isinstance(v, dict))
-          judge_doc = {
-              "commit": sha, "stage": batch, "package": package, "criteria": criteria,
-              "result": "pass" if judge_rc == 0 and suite_ok else "fail",
-              "exit_code": judge_rc, "message": (judge_out or "")[-2000:],
-              "suites": suites,
-          }
-          write_result("judge-all.json", judge_doc, judge_rc, judge_out, "step9-judge-all.log")
-          sys_rows = {}
-          for sysname in ("linux", "macos", "windows"):
-              p = root / f"{sysname}.json"
-              if p.is_file():
-                  try:
-                      d = json.loads(p.read_text(encoding="utf-8"))
-                      sys_rows[sysname] = d.get("tests") if isinstance(d.get("tests"), dict) else {}
-                  except Exception:
-                      sys_rows[sysname] = {}
-          J_SYSTEMS = {
-              "J01": ["linux"], "J02": ["linux", "macos", "windows"], "J03": ["linux"],
-              "J04": ["linux", "macos"], "J05": ["linux", "macos", "windows"],
-              "J06": ["linux", "macos", "windows"], "J07": ["linux", "macos", "windows"],
-              "J08": ["linux", "macos", "windows"], "J09": ["linux", "macos", "windows"],
-              "J10": ["linux", "macos", "windows"], "J11": ["linux", "macos", "windows"],
-              "J12": ["linux"], "J13": ["linux", "macos", "windows"],
-              "J15": ["linux"], "J16": ["linux"],
-          }
-          J14_PARTS = [
-              ("test_j14_os05", ["linux", "macos"]),
-              ("test_j14_os06", ["windows"]),
-              ("test_j14_ux04", ["linux"]),
-          ]
-          def outcome_for(tests, systems):
-              states = []
-              for system in systems:
-                  tm = sys_rows.get(system, {})
-                  found = [str(tm[n]).lower() for n in tests if n in tm]
-                  if found:
-                      states.extend(found)
-                  else:
-                      states.append("missing")
-              if any(s in ("fail", "failed") for s in states):
-                  return "fail"
-              if states and all(s in ("pass", "ok") for s in states):
-                  return "pass"
-              return "not run"
-          jobs_rows = []
-          for jid, _kind in gate_mod._jobs_due(batch):
-              if jid.startswith("CA"):
-                  continue
-              if jid == "J14":
-                  part_states = [outcome_for([name], systems) for name, systems in J14_PARTS]
-                  status = ("pass" if all(s == "pass" for s in part_states)
-                            else "fail" if any(s == "fail" for s in part_states) else "not run")
-                  row = {"id": "J14", "groups": ["UX04"], "full_load": status == "pass"}
-              elif jid == "J16":
-                  j16_rc, j16_out = (127, "evals/test_four_ways.py missing")
-                  if pathlib.Path("evals/test_four_ways.py").is_file():
-                      j16_rc, j16_out = run_cmd(["python3", "-I", "evals/test_four_ways.py"])
-                  (root / "step9-j16.log").write_text(j16_out or "", encoding="utf-8")
-                  status = "pass" if j16_rc == 0 else "not run"
-                  row = {"id": "J16", "groups": []}
-              else:
-                  status = outcome_for(["test_" + jid.lower()], J_SYSTEMS.get(jid, ["linux"]))
-                  row = {"id": jid, "groups": []}
-              if jid == "J16" and status != "pass":
-                  row.update(status="not run", authorized=False, disclosed=False)
-              else:
-                  row.update(status=status, authorized=True, disclosed=False)
-              row.update({"commit": sha, "package": package, "criteria": criteria, "step": "9"})
-              jobs_rows.append(row)
-          for cid, _kind in gate_mod._jobs_due(batch):
-              if not cid.startswith("CA"):
-                  continue
-              nn = cid[2:].lower()
-              pat = re.compile(r"(?:^|_)ca" + nn + r"(?:_|$)")
-              matched = []
-              for tm in sys_rows.values():
-                  for k, v in tm.items():
-                      if pat.search(k.lower()):
-                          matched.append(str(v).lower())
-              if any(s in ("fail", "failed") for s in matched):
-                  status = "fail"
-              elif matched and all(s in ("pass", "ok") for s in matched):
-                  status = "pass"
-              else:
-                  status = "not run"
-              jobs_rows.append({"id": cid, "commit": sha, "package": package, "criteria": criteria,
-                                "step": "9", "status": status, "authorized": True, "disclosed": False})
-          py_selector_rc = {}
-          for selector, path, system, group in gate_mod._progressive_due(batch):
-              if path.endswith(".py"):
-                  if path not in py_selector_rc:
-                      if pathlib.Path(path).is_file():
-                          py_rc, py_out = run_cmd(["python3", "-I", path])
-                          (root / ("step9-" + pathlib.Path(path).stem + ".log")).write_text(py_out or "", encoding="utf-8")
-                          py_selector_rc[path] = py_rc
-                      else:
-                          py_selector_rc[path] = 127
-                  status = "pass" if py_selector_rc[path] == 0 else "fail"
-              else:
-                  tm = sys_rows.get(system, {})
-                  v = tm.get(selector)
-                  status = "pass" if v is not None and str(v).lower() in ("pass", "ok") else (
-                      "fail" if v is not None else "not run")
-              jobs_rows.append({"kind": "progressive", "selector": selector, "file": path,
-                                "system": system, "group": group, "status": status,
-                                "commit": sha, "package": package, "criteria": criteria, "step": "9"})
-          jobs_ok = all(
-              str(row.get("status") or "").lower() in ("pass", "passed", "ok")
-              or (row.get("id") == "J16" and str(row.get("status") or "").lower() in ("not run", "not_run", "missing")
-                  and row.get("authorized") is False and row.get("disclosed") is True)
-              for row in jobs_rows)
-          write_result("jobs.json", {"result": "pass" if judge_rc == 0 and jobs_ok else "fail",
-                                     "package": package, "criteria": criteria, "jobs": jobs_rows},
-                       judge_rc, judge_out, "step9-jobs.log")
-          PY
+          dir="target/gate/$BATCH"
+          if [ ! -f tests/consumer/Cargo.toml ]; then
+            echo "没有 tests/consumer/Cargo.toml，等 P15-X27"
+            exit 0
+          fi
+          if [ ! -f tests/consumer/tests/doors.rs ]; then
+            echo "没有 tests/consumer/tests/doors.rs，等 P15-X27"
+            exit 0
+          fi
+          raw="step2.raw.log"
+          meta="step2.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          cargo nextest run --manifest-path tests/consumer/Cargo.toml --test doors \
+            > "$dir/$raw" 2>&1
           rc=$?
-          echo "evidence generation exit $rc"
-          exit "$rc"
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 2, "start": start, "end": end, "exit_code": int(rc), "command": "cargo nextest run --manifest-path tests/consumer/Cargo.toml --test doors", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+      - name: step 3 usability gate raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f tools/outer.py ]; then
+            echo "没有 tools/outer.py，等 P15-X05"
+            exit 0
+          fi
+          raw="step3-usability.raw.log"
+          meta="step3-usability.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          python3 -I tools/outer.py mine P15-X05 > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 3, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I tools/outer.py mine P15-X05", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+      - name: step 3 asks gate raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          case "$BATCH" in
+            1) echo "asks gate not due before batch 2A"; exit 0 ;;
+          esac
+          if [ ! -f evals/asks.py ]; then
+            echo "没有 evals/asks.py，等 P15-D43"
+            exit 0
+          fi
+          raw="step3-asks.raw.log"
+          meta="step3-asks.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          python3 -I evals/asks.py gate --stage "$BATCH" > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 3, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I evals/asks.py gate --stage", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+      - name: step 4 audit raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f evals/audit.py ]; then
+            echo "没有 evals/audit.py，等 P15-X01"
+            exit 0
+          fi
+          bundles=""
+          for cand in "$dir/audit" "target/audit/$BATCH"; do
+            if [ -d "$cand" ]; then bundles="$bundles $cand"; fi
+          done
+          if [ -z "$bundles" ]; then
+            echo "没有 target/audit/$BATCH，等 P15-X01"
+            exit 0
+          fi
+          raw="step4-audit.raw.log"
+          meta="step4-audit.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          python3 -I evals/audit.py --json $bundles > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 4, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I evals/audit.py --json", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+      - name: step 4 fault list check raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f tools/inject.py ]; then
+            echo "没有 tools/inject.py，等 P15-D03"
+            exit 0
+          fi
+          raw="step4-inject.raw.log"
+          meta="step4-inject.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          python3 -I tools/inject.py check --stage "$BATCH" > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 4, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I tools/inject.py check --stage", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+      - name: step 5 coverage raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          raw_json="step5-coverage.raw.json"
+          meta="step5-coverage.meta.json"
+          log="step5-coverage.raw.log"
+          start=$(date -u +%FT%TZ)
+          set +e
+          cargo llvm-cov --workspace --all-targets --json --output-path "$dir/$raw_json" > "$dir/$log" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw, log = sys.argv[1:9]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 5, "start": start, "end": end, "exit_code": int(rc), "command": "cargo llvm-cov --workspace --all-targets --json", "raw": raw, "log": log, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw_json" "$log"
+      - name: step 6 mutants in diff eight shards
+        shell: bash
+        timeout-minutes: 130
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          prev_tag=$(git describe --tags --abbrev=0 "$GITHUB_SHA" 2>/dev/null || true)
+          if [ -z "$prev_tag" ]; then
+            echo "没有上一批标签，等 P15-X06"
+            exit 0
+          fi
+          git diff --no-color --unified=0 "$prev_tag"...HEAD > "$dir/step6.diff" 2>/dev/null || {
+            echo "没有可比较的上一批标签，等 P15-X06"
+            exit 0
+          }
+          pids=""
+          for i in 1 2 3 4 5 6 7 8; do
+            (
+              raw="step6-shard-$i.raw.log"
+              meta="step6-shard-$i.meta.json"
+              out="mutants-shard-$i"
+              start=$(date -u +%FT%TZ)
+              set +e
+              timeout 120m cargo mutants --in-diff "$dir/step6.diff" --timeout 60 --baseline=skip \
+                --caught --test-workspace=true --shard "$i/8" -o "$dir/$out" > "$dir/$raw" 2>&1
+              rc=$?
+              set -e
+              end=$(date -u +%FT%TZ)
+              python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw, outcomes = sys.argv[1:9]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 6, "start": start, "end": end, "exit_code": int(rc), "command": "cargo mutants --in-diff --shard", "raw": raw, "outcomes": outcomes + "/mutants.out/outcomes.json", }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+                "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw" "$out"
+            ) &
+            pids="$pids $!"
+          done
+          wait $pids
+      - name: step 7 perf raw output
+        shell: bash
+        timeout-minutes: 360
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f docs/perf/lines.toml ]; then
+            echo "没有基线：没有 docs/perf/lines.toml"
+          fi
+          for i in 1 2 3; do
+            raw="step7-perf-$i.raw.log"
+            meta="step7-perf-$i.meta.json"
+            start=$(date -u +%FT%TZ)
+            set +e
+            OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli \
+              --features agent-runtime/testkit --test perf --no-capture --no-fail-fast \
+              > "$dir/$raw" 2>&1
+            rc=$?
+            set -e
+            end=$(date -u +%FT%TZ)
+            python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 7, "start": start, "end": end, "exit_code": int(rc), "command": "OA_PERF=full cargo nextest run --test perf", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+              "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+          done
+      - name: step 9 finish raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          card="P15-D44"
+          case "$BATCH" in
+            2A|2B|3|4|A|B) card="P15-D39" ;;
+          esac
+          if [ ! -f evals/real/run.py ]; then
+            echo "没有 evals/real/run.py，等 $card"
+            exit 0
+          fi
+          if [ ! -d "target/finish/$BATCH" ]; then
+            echo "没有 target/finish/$BATCH，等 $card"
+            exit 0
+          fi
+          raw="step9-finish-$BATCH.raw.log"
+          meta="step9-finish-$BATCH.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          python3 -I evals/real/run.py judge "finish-$BATCH" "target/finish/$BATCH" > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw, batch = sys.argv[1:9]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 9, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I evals/real/run.py judge", "raw": raw, "batch": batch, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw" "$BATCH"
+      - name: step 9 judge all raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f evals/batch.py ]; then
+            echo "没有 evals/batch.py，等 P15-D05"
+            exit 0
+          fi
+          raw="step9-judge-all.raw.log"
+          meta="step9-judge-all.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          python3 -I evals/batch.py judge --all --stage "$BATCH" > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 9, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I evals/batch.py judge --all --stage", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
+      - name: step 9 regression raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f evals/run.sh ]; then
+            echo "没有 evals/run.sh，等 P15-X06"
+            exit 0
+          fi
+          bin="$GITHUB_WORKSPACE/target/release/openagent"
+          if [ ! -f "$bin" ]; then
+            echo "没有 target/release/openagent，等 P15-G04"
+            exit 0
+          fi
+          for suite in basic scenarios; do
+            raw_log="step9-regression-$suite.raw.log"
+            rows="step9-regression-$suite.raw.jsonl"
+            meta="step9-regression-$suite.meta.json"
+            start=$(date -u +%FT%TZ)
+            set +e
+            env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+              EVAL_AGENT=openagent OPENAGENT="$bin" EVAL_RUNS=3 EVAL_OUT="$dir/$rows" \
+              sh evals/run.sh "$suite" > "$dir/$raw_log" 2>&1
+            rc=$?
+            set -e
+            end=$(date -u +%FT%TZ)
+            python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw, rows, suite = sys.argv[1:11]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 9, "start": start, "end": end, "exit_code": int(rc), "command": "sh evals/run.sh " + suite, "raw": raw, "rows": rows, "suite": suite, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+              "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw_log" "$rows" "$suite"
+          done
+      - name: step 9 j16 raw output
+        shell: bash
+        run: |
+          set -uo pipefail
+          dir="target/gate/$BATCH"
+          if [ ! -f evals/test_four_ways.py ]; then
+            echo "没有 evals/test_four_ways.py，等 P15-D14"
+            exit 0
+          fi
+          raw="step9-j16.raw.log"
+          meta="step9-j16.meta.json"
+          start=$(date -u +%FT%TZ)
+          set +e
+          env -u DEEPSEEK_API_KEY -u ANTHROPIC_API_KEY -u OPENAI_API_KEY -u G1_DEEPSEEK_API_KEY -u G1_ANTHROPIC_API_KEY -u GH_TOKEN -u GITHUB_TOKEN \
+            python3 -I evals/test_four_ways.py > "$dir/$raw" 2>&1
+          rc=$?
+          set -e
+          end=$(date -u +%FT%TZ)
+          python3 -I -c 'import json, pathlib, sys; path, commit, run, start, end, rc, raw = sys.argv[1:8]; pathlib.Path(path).write_text(json.dumps({ "commit": commit, "run": run, "step": 9, "start": start, "end": end, "exit_code": int(rc), "command": "python3 -I evals/test_four_ways.py", "raw": raw, }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")' \
+            "$dir/$meta" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$start" "$end" "$rc" "$raw"
       # Batch evidence must survive the 168-hour B run and later acceptance re-reads (> 7 days).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: gate-${{ inputs.batch }}
           path: target/gate/${{ inputs.batch }}/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
       - name: record artifact id
         shell: bash
@@ -1163,6 +709,9 @@ jobs:
           batch, run_id = sys.argv[1:3]
           repo = os.environ["GH_REPO"]
           name = f"gate-{batch}"
+          root = pathlib.Path("target/gate") / batch
+          if not root.is_dir():
+              sys.exit(0)
           aid = None
           page = 1
           while page <= 20:
@@ -1182,76 +731,15 @@ jobs:
           if aid is None:
               print(f"artifact {name} not found after upload", file=sys.stderr)
               sys.exit(1)
-          root = pathlib.Path("target/gate") / batch
           mapping = {}
-          for p in sorted(root.glob("*.json")):
-              if p.name != "artifacts.json":
-                  mapping[p.name] = aid
+          for p in sorted(root.rglob("*")):
+              if p.is_file() and p.name != "artifacts.json":
+                  mapping[str(p.relative_to(root))] = aid
           (root / "artifacts.json").write_text(json.dumps(mapping, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gate-${{ inputs.batch }}-artifacts
           path: target/gate/${{ inputs.batch }}/artifacts.json
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
-      - name: fail when evidence is red
-        shell: bash
-        run: |
-          python3 -I - "$BATCH" <<'PY'
-          import json, pathlib, sys
-          batch = sys.argv[1]
-          root = pathlib.Path("target/gate") / batch
-          bad = []
-          for p in sorted(root.glob("*.json")):
-              if p.name == "artifacts.json":
-                  continue
-              try:
-                  doc = json.loads(p.read_text(encoding="utf-8"))
-              except Exception as exc:
-                  bad.append(f"{p.name}: invalid JSON: {exc}")
-                  continue
-              if not isinstance(doc, dict):
-                  bad.append(f"{p.name}: not an object")
-                  continue
-              status = str(doc.get("result", "")).strip().lower()
-              if status in ("not due", "not_due", "没到期"):
-                  pass
-              elif status in ("pass", "passed", "ok", "success"):
-                  if "exit_code" not in doc:
-                      bad.append(f"{p.name}: result pass without exit_code")
-              else:
-                  bad.append(f"{p.name}: result {doc.get('result') or status or 'missing'}")
-              if p.name.startswith("finish-"):
-                  runs = doc.get("runs")
-                  if not isinstance(runs, list) or len(runs) != 3 or not all(str(x).lower() in ("pass", "passed", "ok") for x in runs):
-                      bad.append(f"{p.name}: runs not all pass")
-              if p.name == "mutants.json":
-                  for item in doc.get("survivors") or []:
-                      if isinstance(item, dict) and not str(item.get("conclusion") or "").strip():
-                          bad.append(f"mutants: {item.get('id') or item}: no conclusion")
-              if p.name == "jobs.json":
-                  for row in doc.get("jobs") or []:
-                      if not isinstance(row, dict):
-                          continue
-                      st = str(row.get("status") or "").lower()
-                      if st in ("pass", "passed", "ok"):
-                          continue
-                      if row.get("id") == "J16" and st in ("not run", "not_run", "missing") and row.get("authorized") is False and row.get("disclosed") is True:
-                          continue
-                      bad.append(f"jobs: {row.get('id') or row.get('selector')}: {st or 'no result'}")
-              if p.name == "judge-all.json":
-                  for name, suite in (doc.get("suites") or {}).items():
-                      if not isinstance(suite, dict):
-                          bad.append(f"judge-all: {name}: no result")
-                          continue
-                      st = str(suite.get("result") or suite.get("status") or "").lower()
-                      if st in ("pass", "passed", "ok", "success"):
-                          continue
-                      if st in ("not run", "not_run", "missing") and suite.get("authorized") is False and suite.get("disclosed") is True:
-                          continue
-                      bad.append(f"judge-all: {name}: {st or 'no result'}")
-          if bad:
-              print("\n".join(bad), file=sys.stderr)
-              sys.exit(1)
-          PY
