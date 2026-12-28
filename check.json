@@ -1,7 +1,7 @@
 {
   "card": "P15-E01",
-  "base": "339e029721565546430bf175203198b0a8b06f7b",
-  "head": "82dfeec6902d0612a1013a1d86af98255f6e41aa",
+  "base": "5a5719f20cecb78867f19fcdbe7c5e97354a19a3",
+  "head": "2f4acc8a3c2c8547b26d6fbf5a03ea327aaf36e4",
   "patches": [
     {
       "id": "p_exec_drops_args",
