@@ -1,6 +1,6 @@
 #[cfg(feature = "with-sqlite")]
 mod sqlite {
-    use rusqlite::{backup::Backup, Connection};
+    use rusqlite::{backup::Backup, backup::StepResult, Connection};
     use std::sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -143,7 +143,9 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
             }
-            // bad sample: no pin transaction, same 20 backups; at least one copy must disagree with the start count
+            stop.store(true, Ordering::Relaxed);
+            let _ = writer.join();
+            // bad sample: no pin transaction, same 20 backups; a row committed mid-backup must leak and fail judge_copy
             let live = Connection::open(&src).map_err(|e| e.to_string())?;
             let mut mismatches = 0usize;
             for i in 0..20 {
@@ -152,15 +154,21 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 copies.push(dst.clone());
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
-                    let mut b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
-                    b.run_to_completion(1, Duration::from_millis(1), None).map_err(|e| e.to_string())?;
+                    let b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
+                    let _ = b.step(1).map_err(|e| e.to_string())?;
+                    live.execute("INSERT INTO t(v) VALUES (?1)", [format!("leak{i}")]).map_err(|e| e.to_string())?;
+                    loop {
+                        match b.step(-1).map_err(|e| e.to_string())? {
+                            StepResult::Done => break,
+                            StepResult::More => continue,
+                            StepResult::Busy | StepResult::Locked => std::thread::sleep(Duration::from_millis(5)),
+                        }
+                    }
                 }
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 if !judge_copy(&integrity, count, start) { mismatches += 1; }
             }
-            stop.store(true, Ordering::Relaxed);
-            let _ = writer.join();
             let w = writes.load(Ordering::Relaxed);
             let bad_caught = mismatches >= 1;
             println!("wal challenge copies=20 writes={w} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
