@@ -2623,14 +2623,14 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         good_cases = {"patch": "ch1.patch", "assertion": "a_fail assertion",
                       "cases": ["b_fail"], "passed": True, "exit": 0}
         self.assertEqual(b["verify_materials"](*self._materials(good_cases)), [])
+        plain_cases = {"patch": "ch1.patch", "cases": ["b_fail"], "passed": True, "exit": 0}
+        self.assertEqual(b["verify_materials"](*self._materials(plain_cases)), [])
         for label, payload in (
             ("both", {"patch": "ch1.patch", "assertion": "script assertion",
                       "cases": ["b_fail"], "script": "check/run.sh"}),
             ("neither", {"patch": "ch1.patch", "assertion": "script assertion"}),
             ("no_patch", {"assertion": "script assertion", "script": "check/run.sh"}),
             ("no_assertion", {"patch": "ch1.patch", "script": "check/run.sh"}),
-            ("cases_no_assertion", {"patch": "ch1.patch", "cases": ["b_fail"],
-                                    "passed": True, "exit": 0}),
         ):
             self.assertTrue(b["verify_materials"](*self._materials(payload)), label)
 
@@ -2670,8 +2670,15 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             rej = p1.replace("bad", "worse")
             ch_patch = p1.replace("bad", "bad2")
             helper = ("import pathlib, sys\n"
+                      "d = pathlib.Path('.dirty')\n"
+                      "existed = d.exists()\n"
+                      "d.write_text('x')\n"
+                      "if existed:\n    print('leftover failure'); sys.exit(1)\n"
                       "t = pathlib.Path('product.py').read_text()\n"
-                      "if 'bad2' in t:\n    print('boom script assertion')\n    sys.exit(1)\n"
+                      "if 'bad2' in t:\n"
+                      "    print('boom script assertion')\n"
+                      "    print('error: test failed, to rerun pass `--test t`')\n"
+                      "    sys.exit(1)\n"
                       "print('before ok')\n")
             check_json = {
                 "card": "P1-X77", "base": base, "head": head,
@@ -2711,7 +2718,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
 
     def test_run_round_mutation_script_failures_all_red(self):
         b = break_module()
-        def run_case(label, helper, expected, patch_test=False):
+        def run_case(label, helper, expected, patch_test=False, patch_staged=False):
             with tempfile.TemporaryDirectory() as tmp:
                 root = pathlib.Path(tmp) / "r"
                 root.mkdir()
@@ -2747,6 +2754,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 if patch_test:
                     ch_patch = ("--- a/tools/tests/test_check.py\n+++ b/tools/tests/test_check.py\n"
                                 "@@ -1 +1 @@\n-import pathlib, unittest\n+import pathlib, unittest  # changed\n")
+                elif patch_staged:
+                    ch_patch = ("--- a/check/helper.py\n+++ b/check/helper.py\n"
+                                "@@ -1 +1 @@\n-print('ok')\n+print('script assertion')\n")
                 else:
                     ch_patch = p1.replace("bad", "bad2")
                 check_json = {
@@ -2803,6 +2813,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             "    print('script assertion'); sys.exit(1)\n"
             "print('restored failed'); sys.exit(1)\n"), "restore_failed")
         run_case("patch_tests", "print('ok')\n", "patch_failed", patch_test=True)
+        run_case("patch_fixture", "print('ok')\n", "patch_failed", patch_staged=True)
 
 
 def old_deps_digest(plan_mod, root):
@@ -4096,7 +4107,7 @@ class GateAndBreakChecks(unittest.TestCase):
             ],
             "challenges": [
                 {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"],
-                 "patch": "ch1.patch", "assertion": "b_fail assertion", "passed": True, "exit": 0},
+                 "patch": "ch1.patch", "passed": True, "exit": 0},
                 {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"],
                  "script": "ch2.sh", "passed": True, "exit": 0},
             ],
