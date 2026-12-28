@@ -229,9 +229,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 continue
             if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                 issues.append(f"line {n + 1}: skip added: {s}")
-            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\s+(?:False|0)\s*:", s)):
+            elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
+                                          s.startswith(("\"\"\"", "'''"))):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif re.match(r"^(?:exit\s+0\b|#\s*assert)", s) or ("\"\"\"" in s and "assert" in s):
+            elif re.match(r"^(?:exit\s+0\b|#\s*assert)", s):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
@@ -338,8 +339,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                                   ("ignore" in text and "cfg_attr" in text)):
                 issues.append(f"line {start + 1}: test condition added: {text}")
             continue
-        if re.search(r"\bif\s+false\b", s):
-            issues.append(f"line {n + 1}: disabled branch added: {s}")
+        if re.search(r"\bif\s+false\b", s) or re.match(r"^if\b", s):
+            fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+            if fn in tested_names or not re.match(r"^if\b", s):
+                issues.append(f"line {n + 1}: disabled branch added: {s}")
         if re.match(r"^return\b", s):
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
