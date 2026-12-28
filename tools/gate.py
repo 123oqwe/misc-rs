@@ -1998,10 +1998,25 @@ def _meta_raw_text(stage_dir, meta, default_name):
 def _parse_test_log(text):
     status = {}
     last_keys = []
+    current_keys = []
+
+    def keys_for(rest):
+        name = rest
+        for sep in (" (",):
+            if sep in name:
+                name = name.split(sep, 1)[0]
+        name = re.sub(r"\s+\([^)]*\)\s*$", "", name.strip())
+        return [name, name.rsplit("::", 1)[-1], name.rsplit("/", 1)[-1]]
+
     for line in text.splitlines():
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        m = re.match(r"^\s*START\s+\[[^\]]*\]\s+(.+?)\s*$", line)
+        if m:
+            current_keys = keys_for(m.group(1))
+            last_keys = current_keys
+            continue
         if re.match(r"^\s*skipped:\s*no\b", line):
-            for key in last_keys:
+            for key in (current_keys or last_keys):
                 if status.get(key) != "fail":
                     status[key] = "skipped"
             continue
@@ -2009,24 +2024,29 @@ def _parse_test_log(text):
         if m:
             state = ("pass" if m.group(1) in ("PASS", "LEAK") else
                      ("skipped" if m.group(1) == "SKIP" else "fail"))
-            rest = re.sub(r"\s+\([^)]*\)\s*$", "", m.group(2).strip())
-            tokens = rest.split()
-            name = tokens[-1] if tokens else rest
-            keys = [name, name.rsplit("::", 1)[-1], name.rsplit("/", 1)[-1]]
+            keys = keys_for(m.group(2))
             last_keys = keys
+            current_keys = []
             for key in keys:
-                if status.get(key) != "fail":
-                    status[key] = state
+                if status.get(key) == "fail":
+                    continue
+                if status.get(key) == "skipped" and state == "pass":
+                    continue
+                status[key] = state
             continue
         m = re.match(r"^test\s+(\S+)\s+\.\.\.\s+(ok|FAILED|ignored)\s*$", line)
         if m:
             state = {"ok": "pass", "FAILED": "fail", "ignored": "skipped"}[m.group(2)]
             name = m.group(1)
             last_keys = [name, name.rsplit("::", 1)[-1]]
+            current_keys = []
             for key in last_keys:
+                if status.get(key) == "fail":
+                    continue
+                if status.get(key) == "skipped" and state == "pass":
+                    continue
                 status[key] = state
     return status
-
 
 def _scene_due_cases(root, stage):
     path = pathlib.Path(root) / "docs" / "tasks" / "_p15-scenes.json"
