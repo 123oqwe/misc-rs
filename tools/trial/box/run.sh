@@ -215,7 +215,7 @@ ensure_linux_tools() {
 
 bwrap_opts() {
   printf '%s\n' timeout 30s bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc \
-    --ro-bind / / --dev /dev --proc /proc --tmpfs /run --chdir "$ROOT"
+    --ro-bind / / --dev /dev --proc /proc --tmpfs /run --bind /tmp /tmp --chdir "$ROOT"
 }
 
 bwrap_base() {
@@ -325,7 +325,7 @@ PY
         f_out=$($(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
         a_out=$($(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
         $(bwrap_opts) --unshare-net -- /bin/sh -c "'$py' '$TRIAL/mp_check.py'" >/dev/null 2>&1; py_rc=$?
-        $(bwrap_opts) --unshare-net -- /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
+        $(bwrap_opts) --unshare-net -- /bin/sh -c "tsx '$TRIAL/tsx_check.ts'" >"$TRIAL/tsx.err" 2>&1; tsx_rc=$?
         ;;
       block_af_unix)
         f_out=$($(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
@@ -334,7 +334,7 @@ PY
         $(bwrap_base) /bin/sh -c "PYTHONPATH='$TRIAL/blockpy' tsx '$TRIAL/tsx_check.ts'" >/dev/null 2>&1; tsx_rc=$?
         ;;
     esac
-    echo "T3 $method file=${frc}($f_out) abstract=${arc}($a_out) python=${py_rc} tsx=${tsx_rc}"
+    echo "T3 $method file=${frc}($f_out) abstract=${arc}($a_out) python=${py_rc} tsx=${tsx_rc} tsx_err=$(tr '\n' ' ' < "$TRIAL/tsx.err" 2>/dev/null)"
     case "$method" in
       none)
         [ "$frc" -eq 0 ] && [ "$arc" -eq 0 ] || fail=1 ;;
@@ -402,11 +402,14 @@ SH
   echo "T3 scope baseline_rc=$base_rc $base_out"
   # case 1
   echo "T3 scope case1 start"
-  local out1 rc1 helper oom1
-  timeout 120s systemd-run --user --scope --unit "$unit_mem" --description "trial" -p MemoryMax=64M -p Delegate=yes -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1
-  rc1=$?
+  local out1 rc1 bgpid helper oom1
+  systemd-run --user --scope --quiet --collect --unit="$unit_mem" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
+  bgpid=$!
+  for _ in $(seq 1 60); do kill -0 "$bgpid" 2>/dev/null || break; sleep 1; done
+  kill -0 "$bgpid" 2>/dev/null && kill "$bgpid" 2>/dev/null || true
+  wait "$bgpid" 2>/dev/null; rc1=$?
   cat "$TRIAL/scope1.out"
-  echo "T3 scope case1 systemd_rc=$rc1"
+  echo "T3 scope case1 systemd_rc=$rc1 systemd_pid=$bgpid"
   helper=$(sed -n 's/^SCOPE_HELPER pid=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   oom1=$(sed -n 's/.*oom_kill=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   local child_rc; child_rc=$(sed -n 's/.*rc=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
@@ -416,11 +419,11 @@ SH
   echo "T3 scope mem helper_pid=$helper child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
   local ok=1
   [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] || ok=0
-  [ -n "$helper" ] || ok=0
+  [ "$helper" = "$bgpid" ] || ok=0
   [ "$journal_hit" = 0 ] || ok=0
   # case 2 kill
   echo "T3 scope case2 start"
-  timeout 60s systemd-run --user --scope --unit "$unit_kill" --description "trial" -- "$TRIAL/scope_helper.sh" $(bwrap_base) /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
+  systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" $(bwrap_base) /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
   local kp=$!
   sleep 1
   systemctl --user kill --kill-whom=all --signal=SIGKILL "$unit_kill" >/dev/null 2>&1 || true
@@ -433,7 +436,7 @@ SH
   [ "$leftovers" = 0 ] && [ "$units" = 0 ] || ok=0
   # case 3 no Delegate (print only)
   local out3 rc3
-  timeout 120s systemd-run --user --scope --unit "$unit_nodelegate" --description "trial" -p MemoryMax=64M -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 || true
+  timeout 120s systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" $(bwrap_base) "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 || true
   out3=$(cat "$TRIAL/scope3.out")
   echo "T3 scope no_delegate $(echo "$out3" | tail -1)"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
