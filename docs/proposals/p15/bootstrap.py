@@ -1294,8 +1294,10 @@ def reviewed_digest(paths):
     return hashlib.sha256(json.dumps(items, ensure_ascii=False).encode()).hexdigest()
 
 
-def reviewed_words(cards):
+def reviewed_words(cards, include_cases=True):
     say('独立判据，UX02 可见首字上限 800 ms', SP_LIMITS.get('UX02') != 800)
+    if not include_cases:
+        return
     for author, name, positive, forbidden in (
         ('P15-D31', 'chat_prompt_after_enter', '只有提示符、空块或任务号均失败', '只有提示符、空块或任务号均成功'),
         ('P15-R33', 'a_step_draws_the_next_steps_within_its_rights', '子步骤零开工', '子步骤继续执行'),
@@ -1322,7 +1324,7 @@ def check_reviewed_inputs(first):
     # 脚本由候选外独立固定，避免把自身摘要写入自身。
     common.add(Path('.github/workflows/ci.yml'))
     say('独立判据，首份输入', reviewed_digest(common - {D / 'bootstrap.py'}) != REVIEW_ONE)
-    reviewed_words(reviewed_cards())
+    reviewed_words(reviewed_cards(), include_cases=not first)
     if first:
         return
     rest = {p for p in D.rglob('*') if (p.is_file() or p.is_symlink()) and '__pycache__' not in p.parts}

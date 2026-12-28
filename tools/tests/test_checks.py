@@ -5017,7 +5017,7 @@ class CatalogBootstrapTests(unittest.TestCase):
                 for t in data["tasks"]:
                     for x in t.get("cases", []):
                         if x.get("name") == case:
-                            x["then"] = bad_text
+                            x["then"] = x["then"] + " " + bad_text
                 fp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
                 rb = subprocess.run([sys.executable, "-I", str(dst / "docs/proposals/p15/bootstrap.py"),
                                      "--catalog"], cwd=dst, capture_output=True, text=True)
