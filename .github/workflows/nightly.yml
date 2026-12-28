@@ -33,10 +33,14 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
+      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: seam log directory
+        run: mkdir -p "$OA_SEAM_LOG"
       - name: resource shim
         run: |
           python=$(command -v python3 || command -v python)
@@ -72,7 +76,7 @@ jobs:
       - name: three-system full suite
         run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
       - name: outer.py gate (nightly)
-        run: python3 -I tools/outer.py gate --on nightly
+        run: python3 -I tools/outer.py gate --on nightly --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: doc tests
         run: cargo test --workspace --doc --locked
 

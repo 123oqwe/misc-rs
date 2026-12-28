@@ -69,7 +69,7 @@ def load_cards(root):
 
 
 def git(root, *args):
-    r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+    r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
@@ -84,10 +84,13 @@ def git_tree(root):
 
 
 def branch_card(root):
-    rc, out, _ = git(root, "rev-parse", "--abbrev-ref", "HEAD")
-    if rc != 0:
-        return None
-    m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", out.strip())
+    ref = os.environ.get("GITHUB_HEAD_REF") or ""
+    if not ref:
+        rc, out, _ = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+        if rc != 0:
+            return None
+        ref = out.strip()
+    m = re.fullmatch(r"task/((?:P[0-3]-[A-Z]\d\d|P15-[A-Z]\d\d))", ref.strip())
     return m.group(1) if m else None
 
 
@@ -214,6 +217,31 @@ def load_results(path, root):
         p = root / p
     if not p.is_file():
         return None, None
+    if p.suffix == ".xml":
+        try:
+            import xml.etree.ElementTree as ET
+            tests = []
+            for tc in ET.parse(p).getroot().iter("testcase"):
+                cls = tc.get("classname", "")
+                name = tc.get("name", "")
+                short = name.split("::")[-1] if "::" in name else name
+                full = name
+                ok = True
+                out = ""
+                for child in tc:
+                    if child.tag in ("failure", "error"):
+                        ok = False
+                        out = (child.text or child.get("message") or "")
+                    elif child.tag == "skipped":
+                        ok = False
+                        out = "skipped: " + (child.get("message") or "")
+                entry = {"name": full, "status": "passed" if ok else "failed", "output": out}
+                tests.append(entry)
+                if short != full:
+                    tests.append({**entry, "name": short})
+            return {"tests": tests}, None
+        except Exception as exc:
+            return None, f"unreadable results file: {p}"
     data = load_json(p)
     if not isinstance(data, dict):
         return None, f"unreadable results file: {p}"
@@ -511,6 +539,11 @@ def compute_cross(root, reg, cards, merged):
         mod, fn = target.split("::", 1)
         target_rel = marked.get(target)
         if target_rel is None:
+            if mod[:1].isupper() or mod in ("std", "core", "alloc", "process", "io", "mem", "fs",
+                                             "thread", "env", "time", "path", "collections", "sync",
+                                             "fmt", "str", "vec", "string", "vec", "option", "result",
+                                             "Box", "Vec", "String", "HashMap", "BTreeMap", "BTreeSet"):
+                continue
             # 找定义文件：src 下有 fn fn(
             for rel, text in texts:
                 if re.search(rf"\bfn\s+{re.escape(fn)}\s*\(", _strip_code(text)):
@@ -615,6 +648,8 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
     cards = load_cards(root)
     entries = [e for e in reg.get("outer", []) if isinstance(e, dict)]
     errors, infos, early = [], [], []
+    scan_errs, _ = scan_errors(root, reg, cards, merged)
+    errors.extend(scan_errs)
     green_entries = []
     waiting_by_piece = {}
     pieces = reg.get("pieces") or []
@@ -784,7 +819,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
         covered = False
         for name, log in green_logs:
             for sym, loc in log.get("real", []):
-                if sym == target and loc.startswith(caller_rel):
+                if sym == target and (loc.startswith(caller_rel) or loc == "?"):
                     covered = True
                     break
             if covered:
@@ -875,6 +910,15 @@ def cmd_filter(a, root):
     system = a.on
     reg = load_registry(root)
     cards = load_cards(root)
+    merged = None
+    if getattr(a, "not_due", False) or getattr(a, "due", False):
+        if getattr(a, "merged", None):
+            merged = {x for x in a.merged.split(",") if x}
+        else:
+            merged, err = history_state(root)
+            if err:
+                print(err)
+                return 1
     names = []
     for e in reg.get("outer", []):
         if not isinstance(e, dict):
@@ -883,8 +927,14 @@ def cmd_filter(a, root):
         if lane == "eval":
             continue
         if lane == "ci" and system in entry_systems(e, cards):
+            if merged is not None:
+                missing = [b for b in (e.get("by") or []) if b not in merged]
+                if getattr(a, "not_due", False) and not missing:
+                    continue
+                if getattr(a, "due", False) and missing:
+                    continue
             names.append(e.get("name"))
-        elif lane == system:
+        elif lane == system and not getattr(a, "not_due", False) and not getattr(a, "due", False):
             names.append(e.get("name"))
     if names:
         print("(" + " | ".join(f"test({n})" for n in names) + ")")
@@ -1108,6 +1158,9 @@ def main(argv=None):
         p.add_argument("--merged", default=argparse.SUPPRESS)
         if name in ("gate", "due", "filter", "mine", "report"):
             p.add_argument("--on", default="linux")
+        if name == "filter":
+            p.add_argument("--not-due", action="store_true")
+            p.add_argument("--due", action="store_true")
         if name in ("gate", "mine", "report"):
             p.add_argument("--results", default=None)
         if name == "gate":

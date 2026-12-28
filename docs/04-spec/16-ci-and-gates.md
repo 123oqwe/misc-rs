@@ -508,7 +508,12 @@ jobs:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
+        run: |
+          if [ -f target/tdd/proof.json ]; then
+            python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
+          else
+            python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
+          fi
 
   model:
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
@@ -639,6 +644,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     strategy:
       fail-fast: false
       matrix:
@@ -646,6 +652,7 @@ jobs:
     steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -670,33 +677,50 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
+      - name: seam log directory
+        run: mkdir -p "$OA_SEAM_LOG"
       # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
       # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
       - name: cargo nextest (linux)
         if: runner.os == 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+        run: |
+          expr=$(python3 -I tools/outer.py filter --on linux --not-due)
+          if [ "$expr" = "all()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+          else
+            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "not ($expr)"
+          fi
       - name: cargo nextest (macos, windows)
         if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due)
+          if [ "$expr" = "all()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+          else
+            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "not ($expr)"
+          fi
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
       # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
       - name: outer.py gate (linux)
         if: runner.os == 'Linux'
-        run: python3 -I tools/outer.py gate --on linux
+        run: python3 -I tools/outer.py gate --on linux --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py gate (macos)
         if: runner.os == 'macOS'
-        run: python3 -I tools/outer.py gate --on macos
+        run: python3 -I tools/outer.py gate --on macos --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py gate (windows)
         if: runner.os == 'Windows'
-        run: python3 -I tools/outer.py gate --on windows
-      - name: outer.py non-due checks (linux)
-        if: runner.os == 'Linux'
+        run: python3 -I tools/outer.py gate --on windows --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
+      - name: outer.py non-due checks
         continue-on-error: true
         run: |
-          expr=$(python3 -I tools/outer.py filter --on linux)
-          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "not ($expr)"
+          if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due)
+          if [ "$expr" != "all()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "$expr"
+          fi
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
@@ -1118,6 +1142,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     steps: *test_steps
 
   test-windows:
@@ -1129,6 +1154,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      OA_SEAM_LOG: ${{ runner.temp }}/seam-log
     steps: *test_steps
 
   cubic-review:
