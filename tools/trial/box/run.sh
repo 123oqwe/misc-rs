@@ -454,7 +454,9 @@ SH
   local entry label cmd direct_rc sand_rc ok=1
   for entry in "${cmds[@]}"; do
     label=${entry%%:*}; cmd=${entry#*:}
+    rm -rf "$TRIAL/piphone"
     (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct99.err"; direct_rc=$?
+    rm -rf "$TRIAL/piphone"
     (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand99.err"; sand_rc=$?
     echo "CHALLENGE daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$label" = pipuser ]; then
