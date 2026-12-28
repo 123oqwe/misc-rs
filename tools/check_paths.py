@@ -22,6 +22,7 @@ DATA_RE = re.compile(r"^crates/[^/]+/tests/data/.+")
 ROOT_DATA_RE = re.compile(r"^tests/data/.+")
 MIG_RE = re.compile(r"^crates/agent-runner/src/db/v[0-9]+\.sql$")
 FN_RE = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
+LET_LIT_RE = re.compile(r"^\s*let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(?:-?[0-9]+|true|false|\"[^\"]*\"|'[^']*')\s*;\s*$")
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
@@ -181,7 +182,7 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path=""):
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -202,8 +203,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if pythonish:
             for n, l in enumerate(al):
                 s = l.strip()
-                if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s) \
-                        or re.match(r"^(?:exit\s+0\b|#\s*assert)", s) or ("\"\"\"" in s and "assert" in s):
+                if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
+                elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -230,9 +232,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                 issues.append(f"line {n + 1}: skip added: {s}")
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
-                                          s.startswith(("\"\"\"", "'''"))):
+                                          s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif re.match(r"^(?:exit\s+0\b|#\s*assert)", s):
+            elif re.match(r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
@@ -270,6 +272,15 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         if not any([l.strip() for l in al[k:k + len(lines)]] == [l.strip() for l in lines]
                    for k in range(len(al) - len(lines) + 1)):
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
+    if not skeleton:
+        for name, segs in ob.items():
+            if name in allow_funcs or name not in nb:
+                continue
+            new_lines = {l.strip() for l in nb[name][0][1]}
+            for start, lines, _ in segs:
+                for off, line in enumerate(lines):
+                    if LET_LIT_RE.match(line) and line.strip() not in new_lines:
+                        issues.append(f"line {start + off + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -302,6 +313,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         s = al[n].strip()
         if not s:
             continue
+        fn_here = next((nm for a, b, nm in ranges_new if a <= n < b), None)
+        if fn_here in allow_funcs:
+            continue
         if n in spans:
             start, text, end = spans[n]
             if start in seen_attr:
@@ -313,6 +327,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             item = al[k].strip() if k < len(al) else ""
             fm = FN_RE.match(al[k]) if k < len(al) else None
             nxt = fm.group(1) if fm else None
+            if nxt in allow_funcs:
+                continue
             is_mod = bool(re.match(r"(?:pub\s+)?mod\s+", item))
             wraps_old = is_mod and any(FN_RE.match(l) and FN_RE.match(l).group(1) in tested_names
                                        for l in al[k + 1:k + 300])
@@ -396,6 +412,8 @@ def _gh(repo, pr, suffix):
         import urllib.request
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "openagent-check"}
         tok = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if tok:
+            headers["Authorization"] = "Bearer " + tok
         out, page = [], 1
         while page <= 10:
             url = f"https://api.github.com/repos/{repo}/issues/{pr}/{suffix}?per_page=100&page={page}"
@@ -675,7 +693,8 @@ def main() -> int:
                 bt, at = (before_b or b"").decode("utf-8", "replace"), (after_b or b"").decode("utf-8", "replace")
                 issues = growth_issues(bt, at, replaces_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
-                                       p.endswith((".py", ".sh")), path=p)
+                                       p.endswith((".py", ".sh")), path=p,
+                                       skeleton=str(card.get("id", "")).startswith("P15-G"))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:

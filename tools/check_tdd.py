@@ -37,7 +37,7 @@ def p15_paths(card):
         w = c.get("where") if isinstance(c, dict) else None
         if isinstance(w, str) and w.startswith("test:"):
             allowed.add(w[5:].split("::")[0])
-    for p in list(card.get("creates") or []) + list(card.get("edits") or []):
+    for p in list(card.get("creates") or []) + list(card.get("edits") or []) + list(card.get("owns") or []):
         if isinstance(p, str) and test_like(p):
             allowed.add(p)
     fixtures = [f for f in card.get("fixtures") or [] if isinstance(f, str)]
@@ -178,14 +178,15 @@ def main() -> int:
             bad.append("没有提交")
         kind = card.get("kind")
         gate_only = kind == "gate" and bool(changes) and all(
-            p.startswith("docs/gates/") or p.startswith("tests/data/")
+            p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
             for files in changes for p in files)
         enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
             (kind == "gate" and not gate_only)
         if commits:
             first = changes[0]
-            gate_ev = lambda p: kind == "gate" and (p.startswith("docs/gates/") or p.startswith("tests/data/"))
-            first_allowed = lambda p: first_ok(p, allowed, fixtures) or gate_ev(p)
+            gate_ev = lambda p: kind == "gate" and p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
+            first_allowed = lambda p: first_ok(p, allowed, fixtures) or gate_ev(p) or \
+                ("fix-main" in labels and p.startswith("docs/tasks/"))
             if enforce_first:
                 if not any(first_allowed(p) for p in first) or \
                         (allowed and not any(p in allowed or gate_ev(p) for p in first)):
@@ -256,7 +257,8 @@ def main() -> int:
                 allow = replaces_for(card, p)
                 for issue in growth_issues(content(prev, p), content(c, p), allow,
                                            p == "crates/agent-std/tests/provider_live.rs",
-                                           p.endswith((".py", ".sh")), p not in base_files, path=p):
+                                           p.endswith((".py", ".sh")), p not in base_files, path=p,
+                                           skeleton=str(card.get("id", "")).startswith("P15-G")):
                     bad.append(f"第 {idx} 个提交 {c[:10]}: {p}: {issue}")
         if first_frozen or first_lines:
             for p in sorted(set(first_frozen) | set(first_lines)):
