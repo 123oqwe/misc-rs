@@ -142,7 +142,7 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if k.modifiers.contains(KeyModifiers::CONTROL) && !k.modifiers.contains(KeyModifiers::ALT) {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT)) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c, now, self.bad_release); } else { let _ = self.pressed.press(c, now, true); }
             }
