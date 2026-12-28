@@ -542,8 +542,6 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     if twice or now[o][place][k] < was[o][place][k]:
                         return True
                 else:  # 搬走了：只认同名的新块；测试只认带测试属性的
-                    if any(place in now[o2] for o2 in OSES):
-                        continue
                     def ok(p):
                         return not is_test or p in tests_new[o]
                     fresh = [v for p, v in now[o].items() if p[1] == name and p not in was[o] and ok(p)]
@@ -553,6 +551,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                                 return True
                         elif fresh[0][k] < was[o][place][k]:
                             return True
+                    elif any(place in now[o2] and now[o2][place][k] >= was[o][place][k] for o2 in OSES):
+                        continue
+                    elif name.startswith("="):
+                        continue
                     else:
                         fresh = [v for p, v in now[o].items() if p[1] == name and ok(p)]
                         if fresh and fresh[0][k] < was[o][place][k]:
