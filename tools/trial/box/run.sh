@@ -224,6 +224,7 @@ trial_macos_ps() {
     echo "T2 ps $(basename "$p") one=$one pid_rc=$pid_rc pid=${pid_out//[[:space:]]/}"
     if [ "$pid_rc" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && [ "$one" -eq 0 ]; then PS_OK=1; fi
   done
+  mkdir -p "$TRIAL/peek"
   cat > "$TRIAL/peek/ps.py" <<'PY'
 import ctypes, struct, sys
 lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
