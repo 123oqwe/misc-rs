@@ -63,7 +63,7 @@ def _load_bundle(path):
                 grants.extend(data)
         return events, requests, grants, allow_same
     text = path.read_text(encoding="utf-8")
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if not line.strip():
             continue
         row = json.loads(line)
@@ -353,7 +353,11 @@ def audit(events, requests, grants, allow_same, has_db=False):
                         continue
                 edited = approval is not None and approval.get("edited_args") is not None
                 mismatch = not exact and args_mismatch(target, req, entry, edited)
-                candidates.append((0 if exact else (2 if mismatch else 1), entry["at_ms"], entry))
+                target_args = _effective_args(target) if isinstance(target, dict) else target
+                req_args = _effective_args(req.get("args") or {})
+                shared = isinstance(target_args, dict) and isinstance(req_args, dict) and bool(set(target_args) & set(req_args))
+                score = 0 if exact else (2 if mismatch else (1 if shared else 3))
+                candidates.append((score, entry["at_ms"], entry))
         candidates.sort(key=lambda item: (item[0], item[1]))
         req["_call"] = candidates[0][2] if candidates else None
 
