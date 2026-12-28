@@ -186,9 +186,23 @@ def main() -> int:
         if not commits:
             bad.append("没有提交")
         kind = card.get("kind")
-        gate_only = kind == "gate" and bool(changes) and all(
-            p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
-            for files in changes for p in files)
+        gate_changed = {p for files in changes for p in files}
+        net_changed = set(gout(root, "diff", "--name-only", "--no-renames", f"{mb}...{head}").splitlines())
+        owned_gates = [p for p in (card.get("owns") or [])
+                       if isinstance(p, str) and p.startswith("docs/gates/")]
+        named_gates = [p for k in ("owns", "edits", "creates") for p in (card.get(k) or [])
+                       if isinstance(p, str) and p.startswith("docs/gates/")]
+        candidates = (owned_gates or named_gates or
+                      [p for p in gate_changed if p.startswith("docs/gates/")])
+        gate_conclusion = any(
+            p in net_changed and p in gate_changed and
+            bool(gout(root, "ls-tree", "-r", "--name-only", head, "--", p))
+            for p in candidates)
+        if kind == "gate" and not gate_conclusion:
+            bad.append("门卡没有改 docs/gates/ 下的结论文件")
+        gate_only = (kind == "gate" and bool(gate_changed) and gate_conclusion
+                     and all(p.startswith(("docs/gates/", "tests/data/", "evals/evidence/"))
+                             for p in gate_changed))
         enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
             (kind == "gate" and not gate_only)
         if commits:
@@ -259,7 +273,11 @@ def main() -> int:
                                 if tested and tup not in old_segs:
                                     submitted_tests.setdefault(p, set()).add((name, tup))
                     elif is_fixture(p, fixtures):
-                        submitted_samples[p] = raw(c, p)
+                        try:
+                            gbytes(root, "cat-file", "-e", f"{c}:{p}")
+                        except (RuntimeError, ValueError):
+                            continue
+                        submitted_samples.setdefault(p, raw(c, p))
             if is_merge:
                 continue
             for p in files:
