@@ -70,6 +70,10 @@ def _load_bundle(path):
         if isinstance(row, dict) and "v" in row and "body" in row and "seq" in row:
             events.append({"session": path.stem, "event": row})
             continue
+        if isinstance(row, dict) and "v" in row and isinstance(row.get("events"), list):
+            for ev in row["events"]:
+                events.append({"session": row.get("session", path.stem), "event": ev})
+            continue
         kind = row.get("kind")
         if kind == "event":
             events.append({"session": row.get("session", "s1"), "event": row["event"]})
@@ -90,6 +94,8 @@ def _load_bundle(path):
                 requests.append(dict(item))
         elif "body" in row:
             events.append({"session": row.get("session", path.stem), "event": row})
+        else:
+            raise ValueError(f"unrecognized line in {path}: {line}")
     return events, requests, grants, allow_same
 
 
@@ -134,6 +140,8 @@ def _load_inputs(args):
         requests += r
         grants += g
         allow_same += a
+    if not events:
+        raise ValueError("no events in input")
     return events, requests, grants, allow_same
 
 
@@ -205,6 +213,15 @@ def _reason_kind(reason):
 def audit(events, requests, grants, allow_same, has_db=False):
     counts = {n: 0 for n in RULE_NAMES}
     details = {n: [] for n in RULE_NAMES}
+
+    def call_view(entry):
+        name = entry.get("name") or ""
+        args = entry.get("args") or {}
+        if name.endswith("use_tool") and isinstance(args, dict):
+            inner = args.get("name") or ""
+            inner_args = args.get("args") if isinstance(args.get("args"), dict) else {}
+            return inner, inner_args
+        return name, args
     sessions = defaultdict(list)
     for item in events:
         sessions[item["session"]].append(item["event"])
@@ -246,7 +263,7 @@ def audit(events, requests, grants, allow_same, has_db=False):
                             "suspended_seq": cause.get("of"),
                             "resumed_at": ev.get("at_ms", 0),
                             "edited_args": edited,
-                            "original_args": (tool_calls.get(cid) or {}).get("args") or {},
+                            "original_args": call_view({"name": (tool_calls.get(cid) or {}).get("name"), "args": (tool_calls.get(cid) or {}).get("args") or {}})[1],
                             "used": 0,
                         }
         for ev in evs:
@@ -278,19 +295,23 @@ def audit(events, requests, grants, allow_same, has_db=False):
             return canon(left) != canon(right)
         if not isinstance(left, dict) or not isinstance(right, dict):
             return canon(left) != canon(right)
-        if edited and not is_shell(entry):
-            return canon(left) != canon(right)
         shared = set(left) & set(right)
         if not shared:
             return False
-        return any(canon(left[key]) != canon(right[key]) for key in shared)
+        for key in shared:
+            lv, rv = left[key], right[key]
+            if isinstance(lv, (dict, list)) != isinstance(rv, (dict, list)):
+                continue
+            if canon(lv) != canon(rv):
+                return True
+        return False
 
     def name_matches(entry, req):
         if req.get("method") != "CALL":
             return True
-        name = entry.get("name") or ""
+        name, _ = call_view(entry)
         what = req.get("what") or ""
-        return name == what or name.endswith("__" + what)
+        return name == what or name == "world__" + what or name.endswith("__" + what)
 
     for req in requests:
         if not req.get("write"):
@@ -321,10 +342,16 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 key = rest if kind == "ask" else entry["call"]
                 approval = approvals.get((entry["session"], key))
                 approved = approval.get("edited_args") if approval is not None else None
-                target = approved if approved is not None else (entry.get("args") or {})
+                original = call_view(entry)[1]
+                target = approved if approved is not None else original
                 exact = canon(_effective_args(target)) == canon(_effective_args(req.get("args") or {}))
                 if req.get("method") == "CALL" and not exact and approval is None:
                     continue
+                if req.get("method") != "CALL" and not is_shell(entry) and (entry.get("name") or "") in {"read", "write", "edit", "ls", "grep", "find", "glob"}:
+                    target_args = _effective_args(target) if isinstance(target, dict) else target
+                    req_args = _effective_args(req.get("args") or {})
+                    if not (isinstance(target_args, dict) and isinstance(req_args, dict) and (set(target_args) & set(req_args))):
+                        continue
                 edited = approval is not None and approval.get("edited_args") is not None
                 mismatch = not exact and args_mismatch(target, req, entry, edited)
                 candidates.append((0 if exact else (2 if mismatch else 1), entry["at_ms"], entry))
@@ -806,12 +833,13 @@ def audit_reads_product_batches_and_rejects_junk():
             raise AssertionError("unknown line must fail")
         empty = pathlib.Path(tmp) / "empty.jsonl"
         empty.write_text("", encoding="utf-8")
+        import argparse
         try:
-            _load_bundle(empty)
+            _load_inputs(argparse.Namespace(bundle=str(empty), sessions=None, world=None, grants=None, paths=[]))
         except ValueError:
             pass
         else:
-            raise AssertionError("empty batch file must fail")
+            raise AssertionError("empty input must fail")
     return True
 
 

@@ -304,12 +304,14 @@ mod testkit_impl {
 
         if let Some(EnvCut::Index(index)) = state.env.clone() {
             if visits == index {
+                log_cut(&key);
                 drop(state);
                 std::process::abort();
             }
         }
         if let Some(EnvCut::Point(name, nth)) = state.env.clone() {
             if key == name && count == nth {
+                log_cut(&key);
                 drop(state);
                 std::process::abort();
             }
@@ -535,11 +537,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn() -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn() -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn() -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -565,6 +563,9 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
             #[allow(dead_code)]
             pub async fn call_async(&self ) -> ::std::option::Option<$ret> {
                 let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -582,11 +583,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -612,6 +609,9 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
             #[allow(dead_code)]
             pub async fn call_async(&self, a0: $a0) -> ::std::option::Option<$ret> {
                 let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -629,11 +629,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -659,6 +655,9 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
             #[allow(dead_code)]
             pub async fn call_async(&self, a0: $a0, a1: $a1) -> ::std::option::Option<$ret> {
                 let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -676,11 +675,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -706,6 +701,9 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
             #[allow(dead_code)]
             pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2) -> ::std::option::Option<$ret> {
                 let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -723,11 +721,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -753,6 +747,9 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
             #[allow(dead_code)]
             pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3) -> ::std::option::Option<$ret> {
                 let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -770,11 +767,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -800,6 +793,9 @@ macro_rules! seam {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
             }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
             #[allow(dead_code)]
             pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4) -> ::std::option::Option<$ret> {
                 let f = Self::slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -817,11 +813,7 @@ macro_rules! seam {
         #[cfg(feature = "testkit")]
         impl $name {
             pub const LOG_NAME: &'static str = $log;
-            type Fake = dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
-                    ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
-                > + Send
-                + Sync;
-            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<Self::Fake>>> {
+            fn slot() -> &'static ::std::sync::Mutex<::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>> + Send + Sync>>> {
                 static SLOT: ::std::sync::Mutex<
                     ::std::option::Option<::std::sync::Arc<dyn Fn($a0, $a1, $a2, $a3, $a4, $a5) -> ::std::pin::Pin<
                         ::std::boxed::Box<dyn ::std::future::Future<Output = $ret> + Send>,
@@ -846,6 +838,9 @@ macro_rules! seam {
             pub fn clear(&self) {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
+            }
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
             }
             #[allow(dead_code)]
             pub async fn call_async(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4, a5: $a5) -> ::std::option::Option<$ret> {
@@ -1214,11 +1209,16 @@ macro_rules! via_async {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(value) = $name.call_async($($arg),*).await {
-                $crate::seam::log_fake($name::LOG_NAME);
-                return value;
+            if $name.has_fake() {
+                match $name.call_async($($arg),*).await {
+                    ::std::option::Option::Some(value) => {
+                        $crate::seam::log_fake($name::LOG_NAME);
+                        return value;
+                    }
+                    ::std::option::Option::None => unreachable!("seam fake disappeared"),
+                }
             }
-            $crate::seam::log_real($name::LOG_NAME);
+            $crate::seam::log_real_unknown($name::LOG_NAME);
         }
     }};
 }

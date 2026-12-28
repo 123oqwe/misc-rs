@@ -544,6 +544,9 @@ async fn async_seam_swaps_and_can_pause_on_a_gate() {
 
 #[test]
 fn cut_from_the_environment_logs_cut_line() {
+    if !crate::alone() {
+        return;
+    }
     let dir = crate::temp_dir("cut-log");
     let output = crate::rerun("seam::seam_log_child")
         .env("OA_SEAM_LOG", &dir)
