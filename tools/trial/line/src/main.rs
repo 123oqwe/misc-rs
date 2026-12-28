@@ -82,7 +82,11 @@ fn run_case(mode: &str) -> Result<String, String> {
             }
         }
     });
-    std::thread::sleep(Duration::from_millis(250));
+    for _ in 0..80 {
+        if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(200));
     let mut input = Vec::new();
     let mut pause = Duration::from_millis(0);
     match mode {
