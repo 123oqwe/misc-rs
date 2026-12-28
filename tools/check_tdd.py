@@ -143,7 +143,9 @@ def main() -> int:
         def files_of(c):
             ps = gout(root, "rev-list", "--parents", "-n1", c).split()
             if len(ps) > 2:
-                return [x for x in gout(root, "diff", "--name-only", "--no-renames", ps[1], c).splitlines() if x]
+                a = set(gout(root, "diff", "--name-only", "--no-renames", ps[1], c).splitlines())
+                b = set(gout(root, "diff", "--name-only", "--no-renames", ps[2], c).splitlines())
+                return sorted(a & b)
             return gout(root, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r",
                         "--no-renames", c).splitlines()
         changes = [files_of(c) for c in commits]

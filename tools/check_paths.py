@@ -648,6 +648,13 @@ def main() -> int:
                     allowed = True
             if not allowed:
                 bad.append(p)
+            fx = any(p == f or p.startswith(f.rstrip("/") + "/") or
+                     (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f))
+                     for f in (card.get("fixtures") or []) if isinstance(f, str))
+            if fx and in_base and changed_now and not placeholder:
+                ensure_labels()
+                if "golden-ok" not in valid:
+                    errors.append(f"samples on main never change: {p}")
             if DATA_RE.match(p):
                 if in_base and changed_now and not placeholder:
                     ensure_labels()
