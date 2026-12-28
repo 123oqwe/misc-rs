@@ -32,6 +32,11 @@ write_macos_profile() {
 (allow signal (target same-sandbox))
 (allow signal (signal-number 0))
 (allow mach-priv-task-port (target same-sandbox))
+(deny process-info*)
+(allow process-info-listpids)
+(allow process-info* (target self))
+(allow process-info* (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (allow mach-lookup
   (global-name "com.apple.audio.systemsoundserver")
   (global-name "com.apple.distributed_notifications@Uv3")
@@ -117,7 +122,7 @@ PY
   write_macos_profile "$TRIAL/peek/o.sb" no $'(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   write_macos_profile "$TRIAL/peek/r.sb" no $'(deny default)\n(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)\n(allow process-info* (target same-sandbox))\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   write_macos_profile "$TRIAL/peek/bo.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))\n(allow sysctl-read (sysctl-name-prefix "kern."))\n(deny sysctl-read (sysctl-name "kern.procargs2"))'
-  write_macos_profile "$TRIAL/peek/b1.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
+  write_macos_profile "$TRIAL/peek/b1.sb" no
   MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local outside=$!
   sleep 0.3
@@ -225,44 +230,70 @@ trial_macos_ps() {
     if [ "$pid_rc" -eq 0 ] && [ -n "${pid_out//[[:space:]]/}" ] && [ "$one" -eq 0 ]; then PS_OK=1; fi
   done
   mkdir -p "$TRIAL/peek"
-  cat > "$TRIAL/peek/ps.py" <<'PY'
-import ctypes, struct, sys
+  cat > "$TRIAL/peek/cross.py" <<'PY'
+import ctypes, sys
 lib = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
-def sysctl(*m):
-    mib = (ctypes.c_int * len(m))(*m); n = ctypes.c_size_t(0)
-    if lib.sysctl(mib, len(m), None, ctypes.byref(n), None, 0): return None
-    n.value += 65536; b = ctypes.create_string_buffer(n.value)
-    return b.raw[:n.value] if lib.sysctl(mib, len(m), b, ctypes.byref(n), None, 0) == 0 else None
-S = 648
-def procs():
-    d = sysctl(1, 14, 0) or b''
-    for i in range(0, len(d) - S + 1, S):
-        r = d[i:i + S]; pid = struct.unpack_from('i', r, 40)[0]; ppid = struct.unpack_from('i', r, 560)[0]
-        comm = r[243:260].split(b'\0')[0].decode('utf8', 'replace')
-        yield pid, ppid, comm
-def args(pid):
-    d = sysctl(1, 49, pid)
-    if not d: return None
-    argc = struct.unpack_from('i', d)[0]; rest = d[4:].split(b'\0', 1)[1].lstrip(b'\0').split(b'\0')
-    return b' '.join(rest[:argc]).decode('utf8', 'replace')
-P = {p: (pp, c) for p, pp, c in procs()}
-if '-p' in sys.argv:
-    q = int(sys.argv[sys.argv.index('-p') + 1])
-    if q in P: print(q); sys.exit(0)
-    sys.exit(1)
-for p, (pp, c) in sorted(P.items()): print(p, pp, args(p) or f'({c})')
+mib = (ctypes.c_int * 3)(1, 49, int(sys.argv[1]))
+n = ctypes.c_size_t(1 << 20); b = ctypes.create_string_buffer(1 << 20)
+r = lib.sysctl(mib, 3, b, ctypes.byref(n), None, 0)
+if r == 0 and b'MARK=TWO' in b.raw[:n.value]:
+    print('TWO'); sys.exit(0)
+print('hidden errno', ctypes.get_errno()); sys.exit(1)
 PY
   mkdir -p "$TRIAL/psbin"
-  printf '#!/bin/sh\nexec python3 "%s/peek/ps.py" "$@"\n' "$TRIAL" > "$TRIAL/psbin/ps"
+  cat > "$TRIAL/psbin/ps" <<'SH'
+#!/bin/sh
+# Put here by openagent. macOS refuses to start /bin/ps inside a sandbox; this one only answers "ps -p <pid>".
+pids='' head=1 bad=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) pids="$pids,$2"; [ $# -gt 1 ] && shift ;;
+    -p?*) pids="$pids,${1#-p}" ;;
+    -o) [ "$2" = pid= ] && head=''; [ "${2%=}" = pid ] || bad=1; [ $# -gt 1 ] && shift ;;
+    *) bad=1 ;;
+  esac
+  shift
+done
+case $pids in *[!0-9,]*) bad=1 ;; *[0-9]*) ;; *) bad=1 ;; esac
+if [ -n "$bad" ]; then
+  echo 'ps: Operation not permitted: in the sandbox only "ps -p <pid>" works, other processes are hidden' >&2
+  exit 1
+fi
+[ -n "$head" ] && echo '  PID'
+code=1
+for p in $(echo "$pids" | tr , ' '); do
+  if e=$(LC_ALL=C kill -0 "$p" 2>&1) || case $e in *ermitted*) true ;; *) false ;; esac; then echo "$p"; code=0; fi
+done
+exit $code
+SH
   chmod +x "$TRIAL/psbin/ps"
   local p_b1="$TRIAL/ps-b1.sb"
-  write_macos_profile "$p_b1" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'
+  write_macos_profile "$p_b1" no
   local b_out b_pid b_own b_rc
   b_out=$(PATH="$TRIAL/psbin:$PATH" macos_run "$p_b1" /bin/sh -c 'ps -Eww -ax' 2>&1)
   b_pid=$(PATH="$TRIAL/psbin:$PATH" macos_run "$p_b1" /bin/sh -c 'echo "OWN=$$"; ps -o pid= -p $$' 2>&1); b_rc=$?
   b_own=$(sed -n 's/^OWN=//p' <<<"$b_pid"); b_pid=$(grep -v '^OWN=' <<<"$b_pid" | tr -d '[:space:]')
   echo "T2 ps ps-b1 one=$(grep -c 'MARK=ONE' <<<"$b_out") pid_rc=$b_rc own=$b_own pid=$b_pid"
   if [ "$b_rc" -eq 0 ] && [ -n "$b_pid" ] && [ "$b_pid" = "$b_own" ] && ! grep -q 'MARK=ONE' <<<"$b_out"; then PS_OK=1; else PS_OK=0; fi
+  MARK=TWO macos_run "$p_b1" python3 -c 'import time; time.sleep(600)' &
+  local cross_target=$!
+  sleep 0.3
+  local cross_py cross_perl cross_lsof cross_leak=0 kill_line
+  cross_py=$(macos_run "$p_b1" python3 "$TRIAL/peek/cross.py" "$cross_target" 2>&1); local cp_rc=$?
+  cross_perl=$(macos_run "$p_b1" perl -e 'my $pid=shift; my $mib=pack("i3",1,49,$pid); my $buf="\0" x (1<<20); my $len=pack("L",1<<20); my $r=syscall(202,$mib,3,$buf,$len,0,0); if ($r==0 && index($buf,"MARK=TWO")>=0) { print "TWO"; exit 0 } print "hidden errno $!"; exit 1' "$cross_target" 2>&1); local cr_rc=$?
+  cross_lsof=$(macos_run "$p_b1" /usr/sbin/lsof -p "$cross_target" 2>&1); local cl_rc=$?
+  echo "T2 cross_sandbox python_rc=$cp_rc perl_rc=$cr_rc lsof_rc=$cl_rc python=$(echo "$cross_py" | tr '\n' ' ') perl=$(echo "$cross_perl" | tr '\n' ' ') lsof=$(echo "$cross_lsof" | tr '\n' ' ')"
+  [ "$cp_rc" -eq 0 ] && grep -q TWO <<<"$cross_py" && cross_leak=1
+  [ "$cr_rc" -eq 0 ] && grep -q TWO <<<"$cross_perl" && cross_leak=1
+  { [ "$cl_rc" -eq 0 ] || grep -qE 'python|MARK=TWO' <<<"$cross_lsof"; } && cross_leak=1
+  if macos_run "$p_b1" /bin/kill "$cross_target" 2>"$TRIAL/cross-kill.err"; then kill_line="works"; else kill_line="refused $(tr '\n' ' ' < "$TRIAL/cross-kill.err")"; fi
+  echo "T2 cross_sandbox kill=$kill_line"
+  kill -9 "$cross_target" 2>/dev/null
+  wait "$cross_target" 2>/dev/null
+  if [ "$cross_leak" -ne 0 ]; then
+    fail_section trial_macos_ps_shows_no_other_session "same rules cross-sandbox leaked"
+    return
+  fi
   kill "$sleeper" 2>/dev/null
   trial_macos_peek
   if [ "$PS_OK" -eq 1 ] && [ "$PEEK_HIDDEN" -eq 1 ]; then
