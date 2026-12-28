@@ -75,6 +75,7 @@
 
 - SQLite 在两个 musl 目标和 Windows 上能不能编过，没试过。批 1 开工前先试（试验 T1，`P15-D01`）。
 - 试验 T15 已跑：`reedline 0.53.0` 打开 `use_bracketed_paste(true)`，Windows 加 `with_paste_burst` 钩子后五台四段全过；早先 `0061f608` 在 windows-2025 粘贴不过只是没开钩子；`crossterm` 自写那份已删。真 Windows 终端、macOS 终端里手工粘贴还没试过。
+- 挑战 mixed 20 行（#402：合成表情、组合重音、全角标点、阿拉伯文、制表符混英文；末行 7 个混合字素左移 7 次插「中」）：五台都 `fail`。ubuntu-24.04、ubuntu-24.04-arm、macos-15、macos-15-intel 粘贴保留全部字符，但左移按 Unicode 标量计数（`👩‍💻`、`é` 被拆开），停在 `e` 之前而不是 `👩‍💻` 之前，光标列 26 对预期 22；windows-2025 粘贴还丢了 `U+200D` 与组合符 `U+0301`，左移同样错。运行：ubuntu-24.04 https://github.com/123oqwe/openagent/actions/runs/52337062716 、ubuntu-24.04-arm https://github.com/123oqwe/openagent/actions/runs/52337066790 、macos-15 https://github.com/123oqwe/openagent/actions/runs/52337070826 、macos-15-intel https://github.com/123oqwe/openagent/actions/runs/52337074886 、windows-2025 https://github.com/123oqwe/openagent/actions/runs/52337079303 。未改输入。
 - 走 `sqlx` 的 SQLite 库和 `rusqlite` 编不进同一个程序，这是读依赖声明得来的，试验 T1 里让 Cargo 真解一次。
 - 登录授权会带进九组重复版本，程序大一点。
 - `rmcp` 没有撤销令牌的函数，要自己补约 30 行。
