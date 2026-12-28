@@ -80,7 +80,7 @@ fn serve(kind: &str, log: &str) {
             continue;
         }
         if line.contains("\"method\":\"initialize\"") {
-            if kind == "slow-new" {
+            if kind == "slow-new" || kind == "fast-new" {
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
                 let _ = out.flush();
                 continue;
@@ -194,7 +194,9 @@ fn judge_cancel(next_ok: bool, log: &str, pid: &str) -> bool {
 }
 fn judge_die(is_disc: bool, is_mcp: bool) -> bool { is_disc && is_mcp }
 fn judge_huge(err_ok: bool, next_ok: bool, mem_ok: bool) -> bool { err_ok && next_ok && mem_ok }
-fn judge_hand(new_v: Option<&str>, old_v: Option<&str>) -> bool { new_v == Some("2026-07-28") && old_v == Some("2025-11-25") }
+fn judge_hand(old: Option<&str>, new_auto: Option<&str>, new_second: Option<&str>, fast: Option<&str>) -> bool {
+    old == Some("2025-11-25") && new_auto.is_none() && new_second == Some("2026-07-28") && fast == Some("2026-07-28")
+}
 fn judge_cut(before: usize, full: usize, half: usize) -> bool { before == 0 && full > 8 && half == 8 }
 fn judge_side(log: &str) -> bool {
     log.lines().any(|l| l.contains("\"id\":100") && l.contains("-32601"))
@@ -311,23 +313,23 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     }
     let auto = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::V_2026_07_28], legacy_version: Some(ProtocolVersion::V_2025_11_25) };
     let (ao, asec, ae) = attempt("slow-old", auto.clone()).await;
-    println!("auto-old protocol={:?} secs={asec:.1} err={ae}", ao);
-    let (an, nsec, ne) = attempt("slow-new", auto).await;
-    println!("auto-new protocol={:?} secs={nsec:.1} err={ne} (default Auto cannot do slow new)", an);
-    let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
-    let (dn, dsec, de) = attempt("slow-new", discover.clone()).await;
-    println!("manual-new protocol={:?} secs={dsec:.1} err={de} expected=2026-07-28", dn);
-    let (do_v, dosec, do_e) = attempt("slow-old", discover).await;
-    println!("manual-old-discover protocol={:?} secs={dosec:.1} err={do_e}", do_v);
-    let mut ov: Option<String> = None;
-    if do_v.is_none() {
-        let (v, osec, oe) = attempt("slow-old", ClientLifecycleMode::Initialize).await;
-        println!("manual-old-fallback protocol={:?} secs={osec:.1} err={oe} expected=2025-11-25", v);
-        ov = v;
-    }
-    let ok = judge_hand(dn.as_deref(), ov.as_deref());
-    let bad_got = judge_hand(an.as_deref(), ao.as_deref());
-    println!("handshake good={ok} bad_judged={bad_got} expected_bad=false");
+    println!("auto-old protocol={:?} secs={asec:.1} procs=1 expected=2025-11-25 err={ae}", ao);
+    let (an, nsec, ne) = attempt("slow-new", auto.clone()).await;
+    println!("auto-new protocol={:?} secs={nsec:.1} procs=1 expected_fail err={ne}", an);
+    let (dn, dsec, de) = if an.is_none() {
+        let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
+        let r = attempt("slow-new", discover).await;
+        println!("manual-new protocol={:?} secs={:.1} procs=2 expected=2026-07-28 err={}", r.0, r.1, r.2);
+        r
+    } else {
+        println!("manual-new skipped because auto-new succeeded procs=1");
+        (an.clone(), 0.0, String::new())
+    };
+    let (fnew, fsec, fe) = attempt("fast-new", auto).await;
+    println!("auto-fast protocol={:?} secs={fsec:.1} procs=1 expected=2026-07-28 err={fe}", fnew);
+    let ok = judge_hand(ao.as_deref(), an.as_deref(), dn.as_deref(), fnew.as_deref());
+    let bad_got = judge_hand(ao.as_deref(), an.as_deref(), None, fnew.as_deref());
+    println!("handshake good={ok} bad_judged={bad_got} (bad sample: no second Discover) expected_bad=false");
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
 
     // 5 counting writer: before write (0), full-written-then-cut (>0), half-written (8), and a bad layer that does not count
