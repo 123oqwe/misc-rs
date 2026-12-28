@@ -64,3 +64,49 @@ fn release_checks_main_ci() {
         "the CI gate step must only run on tags"
     );
 }
+
+#[test]
+fn release_checks_batch_gate_on_same_candidate() {
+    let body = job("check-version");
+    assert!(
+        body.contains("issues: read") && body.contains("statuses: read"),
+        "check-version must be allowed to read the issue token and gate/real-clock statuses"
+    );
+    assert!(
+        body.contains("python3 -I tools/gate.py release-check --tag \"$GITHUB_REF_NAME\" --commit \"$GITHUB_SHA\""),
+        "check-version must verify the same candidate passed the batch gate"
+    );
+    let lines: Vec<&str> = body.lines().collect();
+    let step = lines
+        .iter()
+        .position(|line| line.trim_start() == "- name: this commit passed the batch gate")
+        .expect("check-version has the batch gate step");
+    assert_eq!(
+        lines[step + 1].trim_start(),
+        "if: startsWith(github.ref, 'refs/tags/')",
+        "the batch gate step must only run on tags"
+    );
+}
+
+#[test]
+fn release_gate_names_wrong_commit_batch_and_missing_evidence() {
+    let gate =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/gate.py"))
+            .unwrap();
+    for needle in [
+        "changed after the gate:",
+        "no docs/gates/",
+        "no acceptance for this commit",
+        "no two real days on this build yet",
+        "must come from release/",
+        "artifact",
+        "nightly is red since",
+    ] {
+        assert!(gate.contains(needle), "gate.py must name {needle}");
+    }
+    let release = text();
+    assert!(
+        release.contains("fetch-depth: 0"),
+        "release check needs the candidate commit history to compare package digests"
+    );
+}

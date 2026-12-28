@@ -2159,6 +2159,890 @@ class X45ReviewFixChecks(unittest.TestCase):
             self.assertTrue(errors)
 
 
+class X56BatchGateChecks(unittest.TestCase):
+    SHA = "a" * 40
+    OTHER = "b" * 40
+    STAGES_ORDER = ["1", "2A", "2B", "3", "4", "A", "B"]
+    UX_ALL = ["UX01", "UX02", "UX03", "UX04", "UX05", "UX06", "UX07", "UX08"]
+    J_COUNTS = {"1": 3, "2A": 6, "2B": 12, "3": 14, "4": 15, "A": 16, "B": 16}
+    PG_ROWS = [
+        ("test_pg01_base", "1", "X34", "scenarios", "linux", "clean cached"),
+        ("test_pg01_catalog", "2A", "X41", "scenarios", "linux", "A B C D"),
+        ("test_pg01_full", "4", "X46", "scenarios", "linux", "A B C D"),
+        ("test_pg02_light", "2B", "X44", "scenarios", "linux", "chat submit"),
+        ("test_pg03_branch", "2B", "X49", "joint", "linux", "exception review tool_entry child_entry dynamic_entry durable_wait"),
+        ("test_pg03_reuse", "3", "X45", "scenarios", "linux macos windows", "draft publish pinned_flow"),
+        ("test_pg04_cold", "2A", "X35", "joint", "linux windows", "mcp skill browser"),
+        ("test_pg04_vendor", "2B", "X43", "joint", "linux windows", "deny allow"),
+        ("test_pg04_remote", "3", "X45", "joint", "linux windows", "provider remote"),
+        ("test_pg04_memory", "4", "X46", "joint", "linux macos", "irrelevant required"),
+        ("test_pg05_release", "2B", "X44", "joint", "linux", "finish cancel keep"),
+        ("test_pg05_chat", "4", "X50", "scenarios", "linux", "same fresh"),
+        ("test_pg06_near", "2A", "X41", "joint", "linux windows", "zh en"),
+        ("test_pg01_paired", "A", "D14", "evals/test_four_ways.py", "linux", "A B C D"),
+    ]
+
+    def _write(self, root, rel, text):
+        p = pathlib.Path(root) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
+
+    def _write_json(self, path, doc):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+    def _fake_gh(self, fake_root):
+        bindir = fake_root / "bin"
+        bindir.mkdir(parents=True, exist_ok=True)
+        script = bindir / "gh"
+        script.write_text(textwrap.dedent(r'''
+            #!/usr/bin/env python3
+            import json, os, pathlib, subprocess, sys
+            cfg = pathlib.Path(__file__).resolve().parent.parent
+            args = sys.argv[1:]
+
+            def load(name, default):
+                p = cfg / name
+                if not p.is_file():
+                    return default
+                return json.loads(p.read_text(encoding="utf-8"))
+
+            def git_contains(branch, sha):
+                for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+                    p = subprocess.run(["git", "rev-parse", "--verify", ref], capture_output=True, text=True)
+                    if p.returncode != 0:
+                        continue
+                    refsha = p.stdout.strip()
+                    q = subprocess.run(["git", "merge-base", "--is-ancestor", sha, ref], capture_output=True)
+                    if q.returncode == 0:
+                        return "identical" if refsha == sha else "behind"
+                return "diverged"
+
+            if args[:2] == ["run", "list"]:
+                runs = load("runs.json", [])
+                branch = sha = wf = event = None
+                for i, a in enumerate(args):
+                    if a == "--branch" and i + 1 < len(args):
+                        branch = args[i + 1]
+                    if a == "--commit" and i + 1 < len(args):
+                        sha = args[i + 1]
+                    if a == "--workflow" and i + 1 < len(args):
+                        wf = args[i + 1]
+                    if a == "--event" and i + 1 < len(args):
+                        event = args[i + 1]
+                sel = [r for r in runs if
+                       (branch is None or r.get("branch") == branch) and
+                       (sha is None or r.get("head_sha") == sha) and
+                       (wf is None or r.get("workflow") == wf) and
+                       (event is None or r.get("event") == event)]
+                if "--jq" in args:
+                    print(len([r for r in sel if r.get("conclusion") == "success"]))
+                else:
+                    print(json.dumps(sel))
+                sys.exit(0)
+
+            if args[:1] == ["api"]:
+                ep = args[1]
+                if "/issues" in ep:
+                    issues = load("issues.json", [])
+                    if ep.rsplit("/", 1)[-1].isdigit():
+                        n = int(ep.rsplit("/", 1)[1])
+                        print(json.dumps(next((x for x in issues if x.get("number") == n), {})))
+                    else:
+                        print(json.dumps(issues))
+                    sys.exit(0)
+                if "/actions/workflows/nightly.yml/runs" in ep:
+                    print(json.dumps(load("nightly.json", {"workflow_runs": []})))
+                    sys.exit(0)
+                if "/actions/artifacts/" in ep:
+                    aid = ep.rsplit("/", 1)[1]
+                    print(json.dumps(load("artifacts.json", {}).get(str(aid), {})))
+                    sys.exit(0)
+                if "/releases" in ep:
+                    print(json.dumps(load("releases.json", [])))
+                    sys.exit(0)
+                if "/commits/" in ep and "/statuses" in ep:
+                    sha = ep.split("/commits/", 1)[1].split("/statuses", 1)[0]
+                    data = load("statuses.json", {})
+                    if isinstance(data, dict):
+                        print(json.dumps(data.get(sha, [])))
+                    else:
+                        print(json.dumps(data))
+                    sys.exit(0)
+                if "/compare/" in ep:
+                    rest = ep.split("/compare/", 1)[1]
+                    branch, sha = rest.split("...", 1)
+                    print(json.dumps({"status": git_contains(branch, sha)}))
+                    sys.exit(0)
+                print("{}")
+                sys.exit(0)
+            print("[]")
+        ''').lstrip(), encoding="utf-8")
+        script.chmod(0o755)
+        for name, default in (("issues.json", []), ("nightly.json", {"workflow_runs": []}),
+                              ("artifacts.json", {}), ("runs.json", []), ("releases.json", []),
+                              ("statuses.json", {})):
+            if not (fake_root / name).exists():
+                self._write_json(fake_root / name, default)
+        return script
+
+    def _env(self, tmp, fake_root):
+        fake_root.mkdir(parents=True, exist_ok=True)
+        self._fake_gh(fake_root)
+        return dict(os.environ, PATH=str(fake_root / "bin") + os.pathsep + os.environ.get("PATH", ""),
+                    GH_REPO="owner/repo", GITHUB_REPOSITORY="owner/repo", GH_TOKEN="tok",
+                    GITHUB_OUTPUT=str(pathlib.Path(tmp) / "gh-output"), EVENT="push")
+
+    def _build_stage(self, tmp, stage="1", sha=None):
+        sha = sha or self.SHA
+        root = pathlib.Path(tmp) / "repo"
+        fake = pathlib.Path(tmp) / "fake"
+        root.mkdir(parents=True, exist_ok=True)
+        self._write(root, "tools/gate.py", (TOOLS / "gate.py").read_text(encoding="utf-8"))
+        self._write(root, "Cargo.toml", '[workspace.package]\nversion = "0.2.0"\n')
+        d = root / "target" / "gate" / stage
+        d.mkdir(parents=True, exist_ok=True)
+        self._write_json(d / "linux.json", {"commit": sha, "run": 101, "scenes": {"AT01": "pass", "AT10": "pass"}})
+        self._write_json(d / "macos.json", {"commit": sha, "run": 102, "scenes": {"AT01": "pass", "AT10": "pass"}})
+        self._write_json(d / "windows.json", {"commit": sha, "run": 103, "scenes": {"AT01": "pass", "AT10": "pass"}})
+        self._write_json(d / "drill.json", {"commit": sha, "run": 104, "result": "pass", "crates_changed": 0})
+        self._write_json(d / "usability.json", {"commit": sha, "run": 105, "result": "pass",
+                                                "gates": {"usability": "pass", "asks": "pass"}})
+        audit = {"commit": sha, "run": 106, "result": "pass", "counts": {"ledger": 0}, "faults": "pass"}
+        self._write_json(d / "audit.json", audit)
+        if stage == "2A":
+            daily = {"commit": sha, "run": 106, "result": "pass", "counts": {"ledger": 0},
+                     "faults": "pass", "artifact": 11}
+            self._write_json(d / "daily.json", daily)
+        self._write_json(d / "coverage.json", {"commit": sha, "run": 107, "result": "pass", "files": 12})
+        self._write_json(d / "mutants.json", {"commit": sha, "run": 108, "result": "pass", "survivors": []})
+        ux = {k: "pass" for k in self.UX_ALL}
+        self._write_json(d / "perf.json", {"commit": sha, "run": 109, "result": "pass",
+                                           "slowdown_percent": 0, "reason": "",
+                                           "ux": ux, "observations": {k: "trace and external timing" for k in ux}})
+        self._write_json(d / f"finish-{stage}.json", {"commit": sha, "run": 110,
+                                                      "runs": ["pass", "pass", "pass"]})
+        pkg, crit = f"pkg-{sha[:8]}", "criteria-v1"
+        jobs = []
+        for i in range(1, self.J_COUNTS[stage] + 1):
+            row = {"id": f"J{i:02d}", "commit": sha, "package": pkg, "criteria": crit,
+                   "step": "9", "status": "pass", "authorized": True, "groups": ["UX04"]}
+            if f"J{i:02d}" == "J16":
+                row.update(status="not run", authorized=False, disclosed=True)
+            jobs.append(row)
+        if stage in ("2B", "3", "4", "A", "B"):
+            for i in range(1, 9):
+                jobs.append({"id": f"CA{i:02d}", "commit": sha, "package": pkg, "criteria": crit,
+                             "step": "9", "status": "pass", "authorized": True})
+        stage_idx = self.STAGES_ORDER.index(stage)
+        for selector, first, author, target, systems, groups in self.PG_ROWS:
+            if self.STAGES_ORDER.index(first) > stage_idx:
+                continue
+            fpath = target if target.endswith(".py") else f"tests/{target}/tests/outer_{author.lower()}.rs"
+            for system in systems.split():
+                for group in groups.split():
+                    jobs.append({"kind": "progressive", "selector": selector, "file": fpath,
+                                 "system": system, "group": group, "status": "pass",
+                                 "commit": sha, "package": pkg, "criteria": crit, "step": "9"})
+        self._write_json(d / "jobs.json", {"commit": sha, "package": pkg, "criteria": crit, "jobs": jobs})
+        questions = {f"q{i:02d}": ["pass", "pass", "pass"] for i in range(32)}
+        self._write_json(d / "judge-all.json", {
+            "commit": sha, "stage": stage, "package": pkg, "criteria": crit,
+            "suites": {f"finish-{stage}": {"runs": ["pass", "pass", "pass"]},
+                       "regression": {"questions": questions}},
+        })
+        self._write(root, "docs/gates/" + stage + "-review-1.md", textwrap.dedent(f'''\
+            Commit: {sha}
+            Round: 1
+            Token: tok-1
+            Issue: 7
+            Result: pass
+
+            ## 总体通读
+            Session: s1 Model: Opus 5.6 Cards: P15-G01
+
+            ## 状态机、事务、权限通读
+            Session: s2 Model: Fable 5.2 Cards: P15-G01
+
+            ## 校验“管得太死的”
+            Session: s3 Model: Opus 5.6 Cards: P15-G01
+
+            ## 证据与未运行项
+            none
+        '''))
+        env = self._env(tmp, fake)
+        self._write_json(fake / "issues.json", [{
+            "number": 7,
+            "body": f"Batch: {stage}\nCommit: {sha}\nRound: 1\nToken: tok-1",
+        }])
+        self._write_json(fake / "nightly.json", {"workflow_runs": [{"head_sha": sha, "conclusion": "success"}]})
+        artifacts = {}
+        if stage == "2A":
+            daily = d / "daily.json"
+            artifacts["11"] = {
+                "id": 11,
+                "digest": "sha256:" + hashlib.sha256(daily.read_bytes()).hexdigest(),
+                "workflow_run": {"head_sha": sha},
+            }
+        self._write_json(fake / "artifacts.json", artifacts)
+        return {"tmp": pathlib.Path(tmp), "root": root, "fake": fake, "stage_dir": d,
+                "env": env, "sha": sha, "pn": pkg, "crit": crit}
+
+    def _refresh_artifact(self, info, filename="daily.json", artifact_id="11", commit=None):
+        path = info["stage_dir"] / filename
+        artifacts = json.loads((info["fake"] / "artifacts.json").read_text(encoding="utf-8"))
+        artifacts[str(artifact_id)] = {
+            "id": int(artifact_id),
+            "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+            "workflow_run": {"head_sha": commit or info["sha"]},
+        }
+        self._write_json(info["fake"] / "artifacts.json", artifacts)
+
+    def _run_stage(self, info, stage="1"):
+        return subprocess.run([sys.executable, "-I", "tools/gate.py", "--stage", stage],
+                              cwd=info["root"], env=info["env"], capture_output=True, text=True)
+
+    def _out(self, proc):
+        return proc.stdout + proc.stderr
+
+    def _release_steps(self):
+        text = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        lines = text.splitlines()
+        start = next(i for i, l in enumerate(lines) if l == "  check-version:")
+        end = next((i for i in range(start + 1, len(lines))
+                    if re.match(r"^  [a-z0-9-]+:\s*$", lines[i])), len(lines))
+        block = lines[start:end]
+        steps = []
+        cur = None
+        run = []
+        in_run = False
+
+        def flush():
+            nonlocal cur, run, in_run
+            if cur is not None:
+                steps.append((cur, "\n".join(run).rstrip()))
+            cur = None
+            run = []
+            in_run = False
+
+        for line in block:
+            m = re.match(r"^      - name:\s*(.+?)\s*$", line)
+            if m:
+                flush()
+                cur = m.group(1)
+                continue
+            if cur is None:
+                continue
+            if not in_run:
+                if re.match(r"^        run:\s*\|\s*$", line):
+                    in_run = True
+                    continue
+                m2 = re.match(r"^        run:\s*(.+?)\s*$", line)
+                if m2:
+                    run.append(m2.group(1))
+                continue
+            if line.strip() == "" or len(line) - len(line.lstrip()) >= 10:
+                run.append(line[10:] if len(line) >= 10 else "")
+            else:
+                in_run = False
+        flush()
+        return steps
+
+    def _run_release(self, info, tag, sha):
+        out_file = info["tmp"] / "gh-output"
+        out_file.write_text("", encoding="utf-8")
+        env = dict(info["env"], GITHUB_SHA=sha, GITHUB_REF_NAME=tag,
+                   GITHUB_REF="refs/tags/" + tag, GITHUB_EVENT_NAME="push", TAG=tag)
+        out = ""
+        rc = 0
+        for name, script in self._release_steps():
+            proc = subprocess.run(["bash", "-e", "-c", script], cwd=info["root"], env=env,
+                                  capture_output=True, text=True)
+            out += proc.stdout + proc.stderr
+            if proc.returncode != 0:
+                rc = proc.returncode
+                break
+        return rc, out
+
+    def _setup_release(self, tmp, version="0.2.0", stage="1", tag_on="main",
+                       change_after_gate=False, gate=True, reviews="valid",
+                       runs=None, releases=None, statuses=None):
+        root = pathlib.Path(tmp) / "repo"
+        fake = pathlib.Path(tmp) / "fake"
+        root.mkdir(parents=True, exist_ok=True)
+        self._write(root, "tools/gate.py", (TOOLS / "gate.py").read_text(encoding="utf-8"))
+        self._write(root, "Cargo.toml", f'[workspace.package]\nversion = "{version}"\n')
+        self._write(root, "crates/agent-runner/src/run.rs", "fn run() {}\n")
+        self._write(root, "README.md", "readme\n")
+
+        def git(*args):
+            proc = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                  cwd=root, capture_output=True, text=True)
+            if proc.returncode:
+                raise AssertionError(proc.stderr)
+            return proc.stdout.strip()
+
+        git("init", "-b", "main")
+        git("add", ".")
+        git("commit", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-b", "task/P1-X06")
+        git("commit", "--allow-empty", "-m", "candidate")
+        cand = git("rev-parse", "HEAD")
+        git("checkout", "main")
+        if change_after_gate:
+            self._write(root, "crates/agent-runner/src/run.rs", "fn run() { changed(); }\n")
+        self._write(root, "docs/notes.md", "report or explanation\n")
+        self._write(root, "evals/evidence/old.json", '{"old": true}\n')
+        self._write(root, "README.md", "readme updated\n")
+        git("add", ".")
+        git("commit", "-m", "tagtree")
+        tag_sha = git("rev-parse", "HEAD")
+        if tag_on != "main":
+            git("checkout", "-b", tag_on, base)
+            if version.endswith(".1"):
+                self._write(root, "Cargo.toml", f'[workspace.package]\nversion = "{version}"\n')
+                self._write(root, "crates/agent-runner/src/run.rs", "fn run() { fixed(); }\n")
+                git("add", ".")
+                git("commit", "-m", "patch fix")
+            else:
+                git("commit", "--allow-empty", "-m", "release branch")
+            tag_sha = git("rev-parse", "HEAD")
+        git("checkout", "main")
+        git("tag", "-f", "v" + version, tag_sha)
+        if gate:
+            self._write(root, f"docs/gates/{stage}.md",
+                        f"Result: pass\nCommit: {cand}\nCandidate: {cand}\n")
+        review_body = textwrap.dedent(f'''\
+            Commit: {cand}
+            Round: {{round}}
+            Token: {{token}}
+            Issue: {{issue}}
+            Result: {{result}}
+
+            ## 总体通读
+            Session: s1 Model: Opus 5.6 Cards: P15-G01
+
+            ## 状态机、事务、权限通读
+            Session: s2 Model: Fable 5.2 Cards: P15-G01
+
+            ## 校验“管得太死的”
+            Session: s3 Model: Opus 5.6 Cards: P15-G01
+
+            ## 证据与未运行项
+            none
+        ''')
+        if reviews == "valid":
+            self._write(root, f"docs/gates/{stage}-review-1.md",
+                        review_body.format(round=1, token="tok-1", issue=7, result="pass"))
+        elif reviews == "fix-first":
+            self._write(root, f"docs/gates/{stage}-review-1.md",
+                        review_body.format(round=1, token="tok-1", issue=7, result="fix-first"))
+        elif reviews == "weaker":
+            old = "c" * 40
+            old_body = review_body.replace("Commit: " + cand, "Commit: " + old)
+            self._write(root, f"docs/gates/{stage}-review-1.md",
+                        old_body.format(round=1, token="tok-old", issue=6, result="fix-first"))
+            self._write(root, f"docs/gates/{stage}-review-2.md",
+                        review_body.format(round=1, token="tok-old", issue=6, result="fix-first"))
+            self._write(root, f"docs/gates/{stage}-review-3.md",
+                        review_body.format(round=2, token="tok-2", issue=7, result="pass"))
+        env = self._env(tmp, fake)
+        if reviews == "weaker":
+            issue_body = f"Batch: {stage}\nCommit: {cand}\nRound: 2\nToken: tok-2"
+        else:
+            issue_body = f"Batch: {stage}\nCommit: {cand}\nRound: 1\nToken: tok-1"
+        self._write_json(fake / "issues.json", [{"number": 7, "body": issue_body}])
+        if runs is None:
+            runs = [{"workflow": "ci.yml", "branch": "main", "event": "push",
+                     "head_sha": tag_sha, "conclusion": "success"}]
+            if tag_on != "main":
+                runs.append({"workflow": "ci.yml", "branch": tag_on, "event": "push",
+                             "head_sha": tag_sha, "conclusion": "success"})
+        self._write_json(fake / "runs.json", runs)
+        self._write_json(fake / "nightly.json", {"workflow_runs": [{"head_sha": tag_sha, "conclusion": "success"}]})
+        self._write_json(fake / "releases.json", [] if releases is None else releases)
+        self._write_json(fake / "statuses.json", {} if statuses is None else statuses)
+        self._write_json(fake / "artifacts.json", {})
+        return {"tmp": pathlib.Path(tmp), "root": root, "fake": fake, "env": env,
+                "cand": cand, "tag": tag_sha, "base": base, "stage": stage}
+
+    def test_release_needs_a_gate_on_this_commit(self):
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        self.assertRegex(manual, r"(?ms)^on:.*?workflow_dispatch:.*?^      job:\s*$.*?^      batch:\s*$.*?^permissions:")
+        for option in ("both", "provider-live", "rails-g1", "compat-gen", "perf-full", "evals-scenarios"):
+            self.assertIn("- " + option, manual)
+        self.assertRegex(manual, r"(?m)^  batch:\s*$")
+        self.assertRegex(manual, r"(?m)^  batch-systems:\s*$")
+        self.assertIn("inputs.batch != ''", manual)
+        self.assertIn("target/gate/$BATCH", manual)
+        self.assertIn("actions/upload-artifact", manual)
+        self.assertIn("gate-${{ inputs.batch }}", manual)
+
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("issues: read", release)
+        self.assertIn("statuses: read", release)
+        self.assertIn("python3 -I tools/gate.py release-check", release)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, runs=[{"workflow": "ci.yml", "branch": "main",
+                                                   "event": "push", "head_sha": "b" * 40,
+                                                   "conclusion": "failure"}])
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("这个提交没有在 main 上通过 CI", out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, change_after_gate=True)
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("changed after the gate: crates/agent-runner/src/run.rs", out)
+            self.assertNotIn("changed after the gate: docs/notes.md", out)
+            self.assertNotIn("changed after the gate: evals/evidence/old.json", out)
+            self.assertNotIn("changed after the gate: README.md", out)
+
+            def digest(ref):
+                proc = subprocess.run([sys.executable, "-I", "tools/gate.py", "digest", ref],
+                                      cwd=info["root"], env=info["env"], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return {line.split("  ", 1)[1]: line.split("  ", 1)[0]
+                        for line in proc.stdout.splitlines() if "  " in line}
+
+            before = digest(info["cand"])
+            after = digest(info["tag"])
+            self.assertIn("crates/agent-runner/src/run.rs", before)
+            self.assertNotEqual(before["crates/agent-runner/src/run.rs"],
+                                after["crates/agent-runner/src/run.rs"])
+            self.assertEqual(before.get("Cargo.toml"), after.get("Cargo.toml"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, gate=False)
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("no docs/gates/1.md", out)
+
+        for case in (None, "fix-first"):
+            with self.subTest(review_case=case), tempfile.TemporaryDirectory() as tmp:
+                info = self._setup_release(tmp, reviews="valid" if case is None else case)
+                if case is None:
+                    (info["root"] / "docs/gates/1-review-1.md").unlink()
+                rc, out = self._run_release(info, "v0.2.0", info["tag"])
+                self.assertNotEqual(rc, 0)
+                self.assertIn("no acceptance for this commit", out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, reviews="weaker")
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertEqual(rc, 0, out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.2.1", tag_on="main")
+            rc, out = self._run_release(info, "v0.2.1", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("0.2.1 must come from release/0.2: main already has half of the next version", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.2.1", tag_on="release/0.2")
+            rc, out = self._run_release(info, "v0.2.1", info["tag"])
+            self.assertEqual(rc, 0, out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.4.0", stage="3")
+            rc, out = self._run_release(info, "v0.4.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("no two real days on this build yet", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.4.0", stage="3")
+            st = json.loads((info["fake"] / "statuses.json").read_text(encoding="utf-8"))
+            st[info["cand"]] = [{"context": "gate/real-clock", "state": "success",
+                                 "creator": {"login": "gate-session[bot]", "type": "Bot", "id": 9001}}]
+            self._write_json(info["fake"] / "statuses.json", st)
+            rc, out = self._run_release(info, "v0.4.0", info["tag"])
+            self.assertEqual(rc, 0, out)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.4.1", stage="3", tag_on="release/0.4")
+            rc, out = self._run_release(info, "v0.4.1", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("no two real days on this build yet", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.4.1", stage="3", tag_on="release/0.4")
+            st = json.loads((info["fake"] / "statuses.json").read_text(encoding="utf-8"))
+            st[info["tag"]] = [{"context": "gate/real-clock", "state": "success",
+                                "creator": {"login": "gate-session[bot]", "type": "Bot", "id": 9001}}]
+            self._write_json(info["fake"] / "statuses.json", st)
+            rc, out = self._run_release(info, "v0.4.1", info["tag"])
+            self.assertEqual(rc, 0, out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.4.1", stage="3", tag_on="release/0.4",
+                                       releases=[{"tag_name": "v0.4.0"}])
+            rc, out = self._run_release(info, "v0.4.1", info["tag"])
+            self.assertEqual(rc, 0, out)
+
+    def test_one_system_missing_is_named(self):
+        def remove_macos(info):
+            (info["stage_dir"] / "macos.json").unlink()
+
+        def skip_linux(info):
+            p = info["stage_dir"] / "linux.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["scenes"]["AT10"] = "skipped"
+            self._write_json(p, doc)
+
+        def wrong_windows(info):
+            p = info["stage_dir"] / "windows.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["commit"] = self.OTHER
+            self._write_json(p, doc)
+
+        def empty_windows(info):
+            p = info["stage_dir"] / "windows.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["scenes"] = {}
+            self._write_json(p, doc)
+
+        for label, mutate, needle in [
+            ("missing", remove_macos, "macos: no result"),
+            ("skipped", skip_linux, "AT10: skipped on linux"),
+            ("wrong-commit", wrong_windows, "windows: result is for another commit"),
+            ("empty", empty_windows, "windows: 0 scenes"),
+        ]:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, "1")
+                mutate(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn(needle, self._out(proc))
+                self.assertIn("step 1: " + needle, self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            self._write_json(info["fake"] / "nightly.json", {
+                "workflow_runs": [{"head_sha": self.SHA, "conclusion": "failure"}],
+            })
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("nightly is red since " + self.SHA[:7], self._out(proc))
+
+        nightly = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        self.assertEqual(g["provenance_errors"](nightly, release), [])
+        self.assertEqual(g["secrets_reachable"](nightly, "refs/heads/task/P1-X56", True), [])
+        self.assertEqual(g["secrets_reachable"](nightly, "refs/heads/main", False), [])
+        self.assertTrue(g["secrets_reachable"](nightly, "refs/heads/main", True))
+        bad = nightly.replace("if: github.ref == 'refs/heads/main'", "if: true")
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/task/P1-X56", True))
+        always = nightly.replace("if: ${{ vars.NIGHTLY_LIVE == 'true' }}", "if: true")
+        self.assertNotEqual(always, nightly)
+        self.assertTrue(g["provenance_errors"](always, release))
+        secret_marker = "${{ " + "sec" + "rets." + "DEEPSEEK_API_KEY }}"
+        moved = nightly + ("\n  leaky:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n"
+                           "    env:\n      DEEPSEEK_API_KEY: " + secret_marker + "\n"
+                           "    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n")
+        self.assertTrue(g["provenance_errors"](moved, release))
+        self.assertTrue(g["secrets_reachable"](moved, "refs/heads/task/P1-X56", True))
+
+    def _mutate_perf(self, info, remove_ux=None, remove_obs=None):
+        p = info["stage_dir"] / "perf.json"
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        if remove_ux:
+            doc["ux"].pop(remove_ux, None)
+        if remove_obs:
+            doc["observations"].pop(remove_obs, None)
+        self._write_json(p, doc)
+
+    def test_nine_steps_or_no_tag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            before = (info["root"] / "Cargo.toml").read_text(encoding="utf-8")
+            (info["stage_dir"] / "coverage.json").unlink()
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 5: coverage: no result", self._out(proc))
+            self.assertEqual((info["root"] / "Cargo.toml").read_text(encoding="utf-8"), before)
+            self.assertFalse((info["root"] / "docs/gates/1.md").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            before = (info["root"] / "Cargo.toml").read_text(encoding="utf-8")
+            p = info["stage_dir"] / "perf.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc.update(slowdown_percent=24, reason="", result="performance is 24% slower")
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 7:", self._out(proc))
+            self.assertIn("performance is 24% slower", self._out(proc))
+            self.assertEqual((info["root"] / "Cargo.toml").read_text(encoding="utf-8"), before)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            before = (info["root"] / "Cargo.toml").read_text(encoding="utf-8")
+            review = info["root"] / "docs/gates/1-review-1.md"
+            review.write_text(review.read_text(encoding="utf-8").split("## 校验“管得太死的”")[0]
+                              + "## 证据与未运行项\nnone\n", encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 8:", self._out(proc))
+            self.assertIn("管得太死", self._out(proc))
+            self.assertEqual((info["root"] / "Cargo.toml").read_text(encoding="utf-8"), before)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            before = (info["root"] / "Cargo.toml").read_text(encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("real models: not run", report)
+            self.assertIn("step 1:", report)
+            self.assertIn("linux.json", report)
+            self.assertIn("run 101", report)
+            self.assertIn("step 9:", report)
+            self.assertIn("judge-all.json", report)
+            self.assertIn("due: commit=" + self.SHA, report)
+            self.assertEqual((info["root"] / "Cargo.toml").read_text(encoding="utf-8"), before)
+
+        review_cases = [
+            ("none", lambda info: (info["root"] / "docs/gates/1-review-1.md").unlink(),
+             "no acceptance for batch 1"),
+            ("fix-first", lambda info: (info["root"] / "docs/gates/1-review-1.md").write_text(
+                (info["root"] / "docs/gates/1-review-1.md").read_text(encoding="utf-8").replace(
+                    "Result: pass", "Result: fix-first"), encoding="utf-8"),
+             "acceptance says fix-first"),
+            ("other-commit", lambda info: (info["root"] / "docs/gates/1-review-1.md").write_text(
+                (info["root"] / "docs/gates/1-review-1.md").read_text(encoding="utf-8").replace(
+                    "Commit: " + self.SHA, "Commit: " + self.OTHER), encoding="utf-8"),
+             "acceptance is for another commit"),
+            ("token", lambda info: (info["root"] / "docs/gates/1-review-1.md").write_text(
+                (info["root"] / "docs/gates/1-review-1.md").read_text(encoding="utf-8").replace(
+                    "Token: tok-1", "Token: wrong-token"), encoding="utf-8"),
+             "token does not match the issue"),
+        ]
+        for label, mutate, needle in review_cases:
+            with self.subTest(review=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, "1")
+                mutate(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn(needle, self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            second = info["root"] / "docs/gates/1-review-2.md"
+            second.write_text((info["root"] / "docs/gates/1-review-1.md").read_text(
+                encoding="utf-8").replace("Result: pass", "Result: fix-first"), encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("two verdicts for one commit: the worst counts", self._out(proc))
+
+        for label, mutate, needle in [
+            ("ux", lambda info: self._mutate_perf(info, remove_ux="UX07"), "UX07"),
+            ("obs", lambda info: self._mutate_perf(info, remove_obs="UX07"), "observations"),
+        ]:
+            with self.subTest(step7=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, "1")
+                mutate(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn("step 7:", self._out(proc))
+                self.assertIn(needle, self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            (info["stage_dir"] / "judge-all.json").unlink()
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 9: judge-all: no result", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "judge-all.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"] = {"finish-1": {"runs": ["pass", "pass", "pass"]}}
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 9:", self._out(proc))
+            self.assertIn("regression", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "judge-all.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            for qid in ("q00", "q01", "q02", "q03"):
+                doc["suites"]["regression"]["questions"][qid] = ["fail", "pass", "pass"]
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("regression", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "judge-all.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"]["regression"]["questions"].pop("q31")
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 9:", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "judge-all.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"]["regression"]["questions"]["q00"] = ["not run", "pass", "pass"]
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("step 9:", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "finish-1.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["commit"] = self.OTHER
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("finish-1: result is for another commit", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "judge-all.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"]["regression"]["questions"]["q00"] = ["not run", "not run", "not run"]
+            doc["not_run"] = [{"question": "q00", "authorized": False, "disclosed": True}]
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "jobs.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["jobs"] = [r for r in doc["jobs"] if r.get("id") != "J01"]
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("J01", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "2B")
+            p = info["stage_dir"] / "jobs.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            ca1 = next(r for r in doc["jobs"] if r.get("id") == "CA01")
+            doc["jobs"] = [r for r in doc["jobs"] if r.get("id") != "CA07"]
+            doc["jobs"].append(dict(ca1))
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "2B")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("CA07", self._out(proc))
+            self.assertIn("CA01", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "3")
+            p = info["stage_dir"] / "jobs.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            for r in doc["jobs"]:
+                if r.get("id") == "J14":
+                    r["groups"] = ["main"]
+                    r.pop("full_load", None)
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "3")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("J14", self._out(proc))
+            self.assertIn("UX04", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "2A")
+            p = info["stage_dir"] / "jobs.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["jobs"] = [r for r in doc["jobs"]
+                           if not (r.get("selector") == "test_pg06_near"
+                                   and r.get("system") == "windows" and r.get("group") == "en")]
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "2A")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("test_pg06_near", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            p = info["stage_dir"] / "jobs.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["jobs"][0]["package"] = "other-package"
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("package", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "A")
+            proc = self._run_stage(info, "A")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/A.md").read_text(encoding="utf-8")
+            self.assertIn("pending: commit=" + self.SHA, report)
+            self.assertIn("package=" + info["pn"], report)
+            self.assertIn("criteria=" + info["crit"], report)
+            self.assertIn("step=9 id=J16 status=not run", report)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "A")
+            p = info["stage_dir"] / "jobs.json"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            for r in doc["jobs"]:
+                if r.get("id") == "J16":
+                    r.update(status="pass", authorized=False, disclosed=False)
+            self._write_json(p, doc)
+            proc = self._run_stage(info, "A")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("J16", self._out(proc))
+            self.assertIn("authorization", self._out(proc))
+
+        corruptions = [
+            ("commit", lambda d: d["jobs"][0].update(commit=self.OTHER)),
+            ("package", lambda d: d["jobs"][0].update(package="")),
+            ("criteria", lambda d: d["jobs"][0].update(criteria="other-criteria")),
+            ("step", lambda d: d["jobs"][0].update(step="")),
+        ]
+        for label, mutate in corruptions:
+            with self.subTest(jt03=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, "1")
+                p = info["stage_dir"] / "jobs.json"
+                doc = json.loads(p.read_text(encoding="utf-8"))
+                mutate(doc)
+                self._write_json(p, doc)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn("step 9:", self._out(proc))
+
+    def test_a_result_edited_by_hand_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "2A")
+            self.assertTrue((info["stage_dir"] / "daily.json").is_file())
+            self.assertEqual(json.loads((info["stage_dir"] / "daily.json").read_text(
+                encoding="utf-8")).get("artifact"), 11)
+            proc = self._run_stage(info, "2A")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            self.assertTrue((info["root"] / "docs/gates/2A.md").is_file())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "2A")
+            p = info["stage_dir"] / "daily.json"
+            p.write_text(p.read_text(encoding="utf-8").replace('"pass"', '"pass "', 1), encoding="utf-8")
+            proc = self._run_stage(info, "2A")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("daily.json does not match artifact 11", self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "2A")
+            self._refresh_artifact(info, "daily.json", "11", commit=self.OTHER)
+            proc = self._run_stage(info, "2A")
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("artifact 11 ran on another commit", self._out(proc))
+
+
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
     d = {k: sorted(v) for k, v in p.deps.items()}
