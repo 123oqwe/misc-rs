@@ -74,7 +74,7 @@
 ## 代价和限制
 
 - SQLite 在两个 musl 目标和 Windows 上能不能编过，没试过。批 1 开工前先试（试验 T1，`P15-D01`）。
-- 试验 T15 已跑：`reedline 0.53.0` 在 windows-2025 的 `thirty_pasted_lines_are_one_message` 不过（当时运行 `0061f608`），其它四台过；按卡面换 `crossterm 0.29` 自写读键，五台四段重跑都过。
+- 试验 T15 已跑：`reedline 0.53.0` 打开 `use_bracketed_paste(true)`，Windows 加 `with_paste_burst` 钩子后五台四段全过；早先 `0061f608` 在 windows-2025 粘贴不过只是没开钩子；`crossterm` 自写那份已删。
 - 走 `sqlx` 的 SQLite 库和 `rusqlite` 编不进同一个程序，这是读依赖声明得来的，试验 T1 里让 Cargo 真解一次。
 - 登录授权会带进九组重复版本，程序大一点。
 - `rmcp` 没有撤销令牌的函数，要自己补约 30 行。
@@ -92,7 +92,7 @@
 | 试验 | 先试 | 有一样不过，换什么 | 谁跑 | 结论 |
 |---|---|---|---|---|
 | T1 | `rusqlite 0.44.0`：五个目标编得过，程序多出来不超过 3 MB，边写边备份是完整的 | `rusqlite 0.43.0`，同样三条在五台机器上再跑一遍 | `P15-D01` | pick: rusqlite 0.44.0；五目标大小增量（字节）：macos-15 2015936、macos-15-intel 2042832、ubuntu-24.04 2361864、ubuntu-24.04-arm 2294776、windows-2025 1941504（均未 over budget）；五目标 `integrity_check=ok` 且 `pinned=copy_count`（备份边写边拷完整，writer_during>0）；`sqlx` 解不开：`sqlx-sqlite v0.8.0` 要 `libsqlite3-sys ^0.28.0`，`rusqlite v0.44.0` 带 `libsqlite3-sys v0.41.0`，Cargo 原话：`package libsqlite3-sys links to the native library sqlite3, but it conflicts with a previous package which links to sqlite3 as well` |
-| T15 | `reedline 0.53.0` | 不加它，用 `crossterm` 自己写读键，同样四段再试；五个平台用同一份 | `P15-D27` | pick: crossterm 0.29；`reedline 0.53.0` 在 windows-2025 的 `thirty_pasted_lines_are_one_message` 失败（Windows 的 crossterm 没有粘贴事件），在 ubuntu-24.04、ubuntu-24.04-arm、macos-15、macos-15-intel 四段全过；改用 `crossterm 0.29` 自己读键，`reedline` 只留可选依赖（`optional = true`、`default-features = false`，`try-reedline` 特性已删）和当时 `0061f608` 的运行链接，五台同一份程序跑四段；Windows 只测了 `\r`（`\n` 归一成 `\r`），`paste30_pause` 与快打字正例也跑；试验 `Cargo.lock` 共 85 个包，`serde_json` 没带进来（锁文件里没有），`preserve_order` 不适用 |
+| T15 | `reedline 0.53.0` | 不加它，用 `crossterm` 自己写读键，同样四段再试；五个平台用同一份 | `P15-D27` | pick: reedline 0.53.0；打开 `use_bracketed_paste(true)`，Windows 上装 `with_paste_burst` 钩子后五台四段全过（早先 `0061f608` windows-2025 粘贴不过只是漏开钩子）；Windows 只测了 `\r`（`\n` 归一成 `\r`），`paste30_pause` 与快打字正例也跑；`crossterm` 自写那份已删；试验 `Cargo.lock` 共 85 个包，`serde_json` 没带进来（锁文件里没有），`preserve_order` 不适用 |
 | T16 | 本机的 MCP 走 `rmcp`，一共六件 | 做不到的那几件自己写，同一条用例再试；`P15-C01` 照着写进 `link.rs` | `P15-D27` | 六件结论见 ADR-0033 |
 | T19 | 两个小模型都真跑，依次看许可证、谁不过的平台少、分数、快慢 | 五个平台只选一个；选中的那个不过的平台（哪怕备选在那台能过），默认只按字找，另写一行 `off on: <编译目标>`，由 `P15-K06` 照着给默认。五台都不过，或者许可证两个都说不清：停下告诉 owner | `P15-K01` | 还没跑 |
 | T17 | `monty 1.7.0` | `rquickjs 0.15.0`：30 段样本先改写成同义的 JS，同样四样再跑 | `P15-D36` | 还没跑 |

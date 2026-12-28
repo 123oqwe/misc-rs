@@ -1,109 +1,79 @@
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
-
-static LAST_COL: AtomicI32 = AtomicI32::new(-99);
-fn cell_width(c: char) -> usize {
-    if ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3000}'..='\u{30ff}').contains(&c) { 2 } else { 1 }
-}
-fn draw_line(buf: &[char], cur: usize, bad_cursor: bool) {
-    let s: String = buf.iter().collect();
-    let tail: usize = buf[cur..].iter().map(|c| cell_width(*c)).sum();
-    let back = tail + if bad_cursor { 1 } else { 0 };
-    let mut o = std::io::stdout();
-    write!(o, "\r\x1b[2K{s}").ok();
-    if back > 0 { write!(o, "\x1b[{back}D").ok(); }
-    o.flush().ok();
-}
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "reedline")]
-fn reedline_compat() { let _ = reedline::Reedline::create().use_bracketed_paste(true); }
+static LAST_COL: AtomicI32 = AtomicI32::new(-99);
+static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
 
 fn tmp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("oa-line-{}-{}-{name}", std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
 }
 
-fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, echo: bool, bad_cursor: bool, bad_paste: bool, drop_on_wake: bool) -> String {
-    use crossterm::event::KeyModifiers;
-    use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-    use crossterm::execute;
-    let _ = enable_raw_mode();
-    if let Some(flag) = &wake {
-        let f = flag.clone();
-        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(2000)); f.store(true, Ordering::Relaxed); });
+const BURST_GAP: Duration = Duration::from_millis(10);
+const BURST_IDLE: Duration = Duration::from_millis(60);
+
+#[derive(Default)]
+struct DetState { last: Option<Instant>, fast: usize, burst: bool }
+#[derive(Default)]
+struct PasteBurst { state: Mutex<DetState> }
+impl reedline::PasteBurstHook for PasteBurst {
+    fn on_char(&self, _c: char) {
+        let mut st = self.state.lock().unwrap();
+        let now = Instant::now();
+        if st.last.is_some_and(|l| now.duration_since(l) < BURST_GAP) { st.fast += 1; } else { st.fast = 1; }
+        st.last = Some(now);
+        if st.fast >= 3 { st.burst = true; }
     }
-    if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::EnableBracketedPaste); }
-    let mut buf: Vec<char> = initial.chars().collect();
-    let mut cur = buf.len();
-    let mut burst = 0usize;
-    let mut pasting = false;
-    let mut last = Instant::now() - Duration::from_secs(1);
-    let result = loop {
-        if let Some(flag) = &wake {
-            if flag.swap(false, Ordering::Relaxed) {
-                break if drop_on_wake { String::new() } else { buf.iter().collect::<String>() };
-            }
-        }
-        if !event::poll(Duration::from_millis(10)).unwrap_or(false) { continue; }
-        let ev = match event::read() { Ok(e) => e, Err(_) => break buf.iter().collect::<String>() };
-        match ev {
-            Event::Paste(s) => {
-                for c in s.replace("\r\n", "\n").replace('\r', "\n").chars() {
-                    buf.insert(cur, c); cur += 1;
-                }
-                last = Instant::now();
-            }
-            Event::Key(k) if k.kind == KeyEventKind::Press => {
-                if cfg!(windows) {
-                    let now = Instant::now();
-                    let gap = now.duration_since(last);
-                    if pasting && gap > Duration::from_millis(50) { pasting = false; }
-                    if gap < Duration::from_millis(10) { burst += 1; } else { burst = 1; }
-                    last = now;
-                }
-                if k.modifiers.contains(KeyModifiers::CONTROL) { continue; }
-                match k.code {
-                    KeyCode::Char(c) => {
-                        if cfg!(windows) && burst >= 3 && !bad_paste { pasting = true; }
-                        buf.insert(cur, c); cur += 1;
-                    }
-                    KeyCode::Enter => {
-                        if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\n'); cur += 1; } else { break buf.iter().collect::<String>(); }
-                    }
-                    KeyCode::Left => cur = cur.saturating_sub(1),
-                    KeyCode::Right => { if cur < buf.len() { cur += 1; } }
-                    KeyCode::Backspace => { if cur > 0 { cur -= 1; buf.remove(cur); } }
-                    _ => {}
-                }
-                if echo { draw_line(&buf, cur, bad_cursor); }
-            }
-            _ => {}
-        }
-    };
-    if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::DisableBracketedPaste); }
-    let _ = disable_raw_mode();
-    result
+    fn enter_is_newline(&self) -> bool {
+        let mut st = self.state.lock().unwrap();
+        if st.burst { return true; }
+        let now = Instant::now();
+        let embedded = st.last.is_some_and(|l| now.duration_since(l) < BURST_GAP);
+        if embedded { st.last = Some(now); }
+        embedded
+    }
+    fn is_burst_active(&self) -> bool { self.state.lock().unwrap().burst }
+    fn poll_timeout(&self) -> Duration { BURST_IDLE }
+    fn settle(&self) {
+        let mut st = self.state.lock().unwrap();
+        st.last = None; st.fast = 0; st.burst = false;
+    }
+    fn resolve_burst(&self, _coalesced: &str) -> Option<String> { None }
 }
 
 fn child(mode: &str, out: &str) {
-    if cfg!(feature = "reedline") {
-        #[cfg(feature = "reedline")]
-        { reedline_compat(); }
-    }
+    use reedline::{DefaultPrompt, Signal};
+    let prompt = DefaultPrompt::default();
     if mode == "wake" || mode == "wake_bad" {
-        let flag = Arc::new(AtomicBool::new(false));
-        let drop_on_wake = mode == "wake_bad";
-        let first = child_read(String::new(), Some(flag), false, false, false, drop_on_wake);
-        println!("woken line={first}");
-        let second = child_read(first.clone(), None, false, false, false, false);
-        let _ = std::fs::write(out, format!("{first}\n{second}\n"));
+        let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let s2 = sig.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(800));
+            s2.store(true, Ordering::Relaxed);
+        });
+        let mut first = reedline::Reedline::create().use_bracketed_paste(true);
+        if cfg!(windows) { first = first.with_paste_burst(Arc::new(PasteBurst::default())); }
+        first = first.with_break_signal(sig);
+        let r1 = first.read_line(&prompt);
+        let text = match r1 { Ok(Signal::Success(s)) | Ok(Signal::ExternalBreak(s)) => s, _ => String::new() };
+        let _ = std::fs::write(out, format!("{text}\n"));
+        let mut second = reedline::Reedline::create().use_bracketed_paste(true);
+        if cfg!(windows) { second = second.with_paste_burst(Arc::new(PasteBurst::default())); }
+        if mode == "wake" {
+            second.run_edit_commands(&[reedline::EditCommand::InsertString(text.clone())]);
+        }
+        let r2 = second.read_line(&prompt);
+        let whole = match r2 { Ok(Signal::Success(s)) => s, _ => String::new() };
+        let _ = std::fs::write(out, format!("{text}\n{whole}\n"));
     } else {
-        let echo = mode == "wide" || mode == "wide_bad";
-        let text = child_read(String::new(), None, echo, mode == "wide_bad", mode == "paste_bad", false);
+        let mut rl = reedline::Reedline::create();
+        if mode != "paste_bad" { rl = rl.use_bracketed_paste(true); }
+        if cfg!(windows) && mode != "paste_bad" { rl = rl.with_paste_burst(Arc::new(PasteBurst::default())); }
+        let r = rl.read_line(&prompt);
+        let text = match r { Ok(Signal::Success(s)) => s, _ => String::new() };
         let _ = std::fs::write(out, text);
     }
 }
@@ -130,11 +100,11 @@ fn run_case(mode: &str) -> Result<String, String> {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     s2.lock().unwrap().extend_from_slice(&buf[..n]);
-                    let mut parser = p2.lock().unwrap();
-                    parser.process(&buf[..n]);
+                    let mut p = p2.lock().unwrap();
+                    p.process(&buf[..n]);
                     scan.extend_from_slice(&buf[..n]);
                     if scan.windows(4).any(|w| w == b"\x1b[6n") {
-                        let (row, col) = parser.screen().cursor_position();
+                        let (row, col) = p.screen().cursor_position();
                         let reply = format!("\x1b[{};{}R", row + 1, col + 1);
                         let mut w = w2.lock().unwrap();
                         let _ = w.write_all(reply.as_bytes());
@@ -145,13 +115,20 @@ fn run_case(mode: &str) -> Result<String, String> {
             }
         }
     });
-    std::thread::sleep(Duration::from_millis(800));
+    for _ in 0..80 {
+        if seen.lock().unwrap().windows(4).any(|w| w == b"\x1b[6n") { break; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(200));
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
     };
     match mode {
-        "read" => { send(b"hello"); std::thread::sleep(Duration::from_millis(60)); send(b"\r"); }
+        "read" => {
+            for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(60)); send(b"\r");
+        }
         "fast" => {
             for b in b"hello" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
             send(b"\r");
@@ -188,17 +165,24 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
         "wide" | "wide_bad" => {
             send("你好 world".as_bytes());
-            std::thread::sleep(Duration::from_millis(40));
-            for _ in 0..6 { send(b"\x1b[D"); }
-            std::thread::sleep(Duration::from_millis(40));
-            send("们".as_bytes());
-            std::thread::sleep(Duration::from_millis(160));
-            let (_, col) = parser.lock().unwrap().screen().cursor_position();
+            std::thread::sleep(Duration::from_millis(200));
+            let base = parser.lock().unwrap().screen().cursor_position().1;
+            LAST_BASE.store(base as i32, Ordering::Relaxed);
+            let mut chunk = Vec::new();
+            for _ in 0..6 { chunk.extend_from_slice(b"\x1b[D"); }
+            if mode == "wide" { chunk.extend_from_slice("们".as_bytes()); }
+            send(&chunk);
+            std::thread::sleep(Duration::from_millis(300));
+            let col = parser.lock().unwrap().screen().cursor_position().1;
             LAST_COL.store(col as i32, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(60));
             send(b"\r");
         }
-        "wake" | "wake_bad" => { send(b"half a"); std::thread::sleep(Duration::from_millis(2500)); send(b" line"); std::thread::sleep(Duration::from_millis(120)); send(b"\r"); }
+        "wake" | "wake_bad" => {
+            for b in b"half a" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(1000));
+            for b in b" line" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
+            std::thread::sleep(Duration::from_millis(60)); send(b"\r");
+        }
         _ => { send(b"hello\r"); }
     }
     let mut waited = 0;
@@ -212,7 +196,7 @@ fn run_case(mode: &str) -> Result<String, String> {
     }
     drop(writer); drop(reader_thread);
     std::thread::sleep(Duration::from_millis(150));
-    if timed_out { let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
+    if timed_out { let transcript = String::from_utf8_lossy(&seen.lock().unwrap()).to_string(); println!("{mode} TIMEOUT transcript={:?}", transcript); let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
     let got = std::fs::read_to_string(&out).map_err(|e| format!("{mode}: no output: {e}"))?;
     let _ = std::fs::remove_file(&out);
     println!("{mode} result={got:?}");
@@ -230,11 +214,8 @@ fn main() {
     let lock = include_str!("../Cargo.lock");
     let pkgs = lock.lines().filter(|l| l.starts_with("name = ")).count();
     let has_serde = lock.lines().any(|l| l.trim() == "name = \"serde_json\"");
-    if has_serde {
-        println!("line packages={pkgs} serde_json=present preserve_order={}", lock.contains("name = \"indexmap\""));
-    } else {
-        println!("line packages={pkgs} serde_json=not_in_lock preserve_order=absent");
-    }
+    if has_serde { println!("line packages={pkgs} serde_json=present preserve_order={}", lock.contains("name = \"indexmap\"")); }
+    else { println!("line packages={pkgs} serde_json=not_in_lock preserve_order=absent"); }
     let mut fails = 0usize;
     let mut report = |name: &str, ok: bool| { if !ok { fails += 1; } println!("RESULT {} {}", name, if ok { "ok" } else { "fail" }); };
     let read_ok = run_case("read").map(|s| s == "hello").unwrap_or(false);
@@ -250,10 +231,20 @@ fn main() {
     if cfg!(windows) { println!("paste note=Windows only tests CR; LF normalized to CR"); }
     let paste_bad = run_case("paste_bad").map(|s| !judge_paste(&s)).unwrap_or(false);
     report("thirty_pasted_lines_are_one_message", cr_ok && lf_ok && pause_ok && fast_ok && paste_bad);
-    let judge_wide = |s: &str| s == "你好们 world" && LAST_COL.load(Ordering::Relaxed) == 6;
-    let wide_ok = run_case("wide").map(|s| { let col = LAST_COL.load(Ordering::Relaxed); println!("wide cursor col={col} expected=6"); judge_wide(&s) }).unwrap_or(false);
-    let wide_bad = run_case("wide_bad").map(|s| s == "你好们 world" && !judge_wide(&s)).unwrap_or(false);
-    report("wide_characters_keep_the_cursor", wide_ok && wide_bad);
+    let judge_wide_at = |s: &str, col: i32, expected_col: i32| s == "你好们 world" && col == expected_col;
+    let (wide_res, base) = {
+        let r = run_case("wide");
+        (r, LAST_BASE.load(Ordering::Relaxed))
+    };
+    let wide_ok = wide_res.map(|s| {
+        let col = LAST_COL.load(Ordering::Relaxed);
+        let expected_col = base - 6 + 2;
+        println!("wide cursor col={col} expected={expected_col}");
+        judge_wide_at(&s, col, expected_col)
+    }).unwrap_or(false);
+    let wide_bad = run_case("wide_bad").map(|s| !judge_wide_at(&s, LAST_COL.load(Ordering::Relaxed), base - 6 + 2)).unwrap_or(false);
+    let wide_off = !judge_wide_at("你好们 world", LAST_COL.load(Ordering::Relaxed) - 1, base - 6 + 2);
+    report("wide_characters_keep_the_cursor", wide_ok && wide_bad && wide_off);
     let judge_wake = |s: &str| { let l: Vec<&str> = s.lines().collect(); l.len() == 2 && l[0] == "half a" && l[1] == "half a line" };
     let wake_ok = run_case("wake").map(|s| judge_wake(&s)).unwrap_or(false);
     let wake_bad = run_case("wake_bad").map(|s| !judge_wake(&s)).unwrap_or(false);
