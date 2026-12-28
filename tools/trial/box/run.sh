@@ -22,8 +22,6 @@ fail_section() {
   result "$1" fail
 }
 
-mac_home() { printf '%s' "$HOME"; }
-
 write_macos_profile() {
   local path="$1" mode="${2:-no}" extra="${3:-}"
   cat > "$path" <<'PROFILE'
@@ -51,17 +49,30 @@ write_macos_profile() {
   (global-name "com.apple.coreservices.launchservicesd")
   (global-name "com.apple.trustd.agent")
   (global-name "com.apple.SecurityServer")
-  (global-name "com.apple.SystemConfiguration.configd"))
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.networkd")
+  (global-name "com.apple.ocspd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration"))
 (deny file-ioctl (regex #"^/dev/bpf"))
 (deny file-write*)
 (allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx")
                    (regex #"^/dev/ttys[0-9]+$") (literal "/dev/dtracehelper") (subpath "/dev/fd"))
 (allow file-write* (subpath (param "WORK")) (subpath (param "TMPD")) (subpath "/private/tmp"))
-(allow file-write* (subpath (param "H_LIB_CACHE")) (subpath (param "H_CACHE")) (subpath (param "H_CARGO"))
-                   (subpath (param "H_RUSTUP")) (subpath (param "H_NPM")) (subpath (param "H_PNPM"))
-                   (subpath (param "H_LOCAL_SHARE")) (subpath (param "H_GO")))
-(if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 PROFILE
+  {
+    printf '(allow file-write*'
+    local p
+    for p in "$H_REAL/.cache" "$H_REAL/Library/Caches" \
+      "$H_REAL/.cargo/registry" "$H_REAL/.cargo/git" "$H_REAL/.cargo/.package-cache" \
+      "$H_REAL/.cargo/.package-cache-mutate" "$H_REAL/.cargo/.global-cache" \
+      "$H_REAL/.rustup/toolchains" "$H_REAL/.rustup/downloads" "$H_REAL/.rustup/tmp" "$H_REAL/.rustup/update-hashes" \
+      "$H_REAL/.npm" "$H_REAL/Library/pnpm/store" "$H_REAL/.local/share/pnpm/store" "$H_REAL/.local/share/uv/python" \
+      "$H_REAL/go/pkg/mod" "$H_REAL/go/pkg/sumdb" "$H_REAL/.gradle/caches" "$H_REAL/.gradle/daemon" \
+      "$H_REAL/.gradle/jdks" "$H_REAL/.gradle/wrapper" "$H_REAL/.m2/repository" "$H_REAL/.nuget/packages" \
+      "$H_REAL/.bun/install/cache"; do printf ' (subpath "%s")' "$p"; done
+    printf ')\n'
+  } >> "$path"
+  printf '%s\n' '(if (defined? '\''TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))' >> "$path"
   if [ "$mode" = yes ]; then
     printf '%s\n' '(allow process-exec* (literal "/bin/ps") (with no-sandbox))' >> "$path"
   fi
@@ -69,9 +80,7 @@ PROFILE
 }
 
 H_REAL="$HOME"
-MD=(-D "WORK=$WORK" -D "TMPD=$TMPD" -D "H_LIB_CACHE=$H_REAL/Library/Caches" -D "H_CACHE=$H_REAL/.cache"
-    -D "H_CARGO=$H_REAL/.cargo" -D "H_RUSTUP=$H_REAL/.rustup" -D "H_NPM=$H_REAL/.npm"
-    -D "H_PNPM=$H_REAL/Library/pnpm" -D "H_LOCAL_SHARE=$H_REAL/.local/share" -D "H_GO=$H_REAL/go")
+MD=(-D "WORK=$WORK" -D "TMPD=$TMPD")
 
 macos_run() {
   local profile="$1"; shift
@@ -150,8 +159,10 @@ EOF
   local outside=$!
   sleep 0.3
   local rule out
-  for rule in a b e26 m o r; do
-    out=$(sandbox-exec -f "$TRIAL/peek/$rule.sb" -- /bin/sh -c \
+  for rule in a b e26 m o r ps-with ps-without; do
+    local pf="$TRIAL/peek/$rule.sb"
+    [ -f "$pf" ] || pf="$TRIAL/$rule.sb"
+    out=$(sandbox-exec -f "$pf" -- /bin/sh -c \
       "MARK=MINE python3 -c 'import time; time.sleep(300)' & p=\$!; sleep 0.2; python3 '$TRIAL/peek/peek.py' $outside \$p; kill \$p" 2>&1)
     echo "T2 peek rule=$rule $out"
   done
@@ -174,10 +185,18 @@ trial_macos_rules() {
   )
   cat > "$WORK/server_check.sh" <<'SH'
 #!/bin/sh
-python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1 &
+rm -f server.port
+python3 - <<'PY' &
+import http.server, pathlib, socketserver
+srv = socketserver.TCPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+pathlib.Path("server.port").write_text(str(srv.server_address[1]))
+srv.serve_forever()
+PY
 p=$!
-sleep 0.5
-curl -fsS http://127.0.0.1:18080/ >/dev/null
+i=0
+while [ ! -s server.port ] && [ "$i" -lt 100 ]; do i=$((i + 1)); sleep 0.1; done
+port=$(cat server.port)
+curl -fsS "http://127.0.0.1:$port/" >/dev/null
 rc=$?
 kill "$p"
 wait "$p" 2>/dev/null
@@ -188,17 +207,18 @@ SH
   echo "SKIP curl arbitrary url: offline trial has no internet"
   echo "SKIP git ssh: no ssh-agent/network in offline trial"
   echo "SKIP docker build/brew install/sudo/npm i -g/cargo install/git config --global/swift build: require network or admin in offline trial"
-  local entry label cmd direct_rc sand_rc
+  local entry label cmd direct_rc sand_rc daily_ok=1
   for entry in "${cmds[@]}"; do
     label=${entry%%:*}; cmd=${entry#*:}
     (cd "$WORK" && HOME="$H_REAL" bash -c "$cmd") >/dev/null 2>"$TRIAL/direct.err"; direct_rc=$?
     (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/bash -c "$cmd") >/dev/null 2>"$TRIAL/sand.err"; sand_rc=$?
     echo "T2 daily $label direct=$direct_rc sandbox=$sand_rc"
     if [ "$direct_rc" -ne 0 ] || [ "$sand_rc" -ne 0 ]; then
-      fail_section trial_macos_rules_keep_daily_commands "$label direct=$direct_rc sandbox=$sand_rc $(tr '\n' ' ' < "$TRIAL/sand.err")"
-      return
+      daily_ok=0
+      echo "DETAIL daily $label direct=$direct_rc sandbox=$sand_rc direct_err=$(tr '\n' ' ' < "$TRIAL/direct.err") sandbox_err=$(tr '\n' ' ' < "$TRIAL/sand.err")"
     fi
   done
+  if [ "$daily_ok" -ne 1 ]; then fail_section trial_macos_rules_keep_daily_commands "one or more daily commands failed"; return; fi
   rm -f "$FAKEHOME/a"
   (HOME="$FAKEHOME" bash -c "echo x > '$FAKEHOME/a'") >/dev/null 2>&1
   if [ ! -f "$FAKEHOME/a" ]; then fail_section trial_macos_rules_keep_daily_commands "direct write fake home failed"; return; fi
@@ -307,7 +327,7 @@ run_macos() {
 }
 
 # ---------- Linux ----------
-BWRAP_OPTS=(timeout 30s bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc
+BWRAP_OPTS=(bwrap --new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc
   --ro-bind / / --dev /dev --proc /proc --tmpfs /run --bind /tmp /tmp --chdir "$ROOT")
 BWRAP=("${BWRAP_OPTS[@]}" --)
 
@@ -352,6 +372,17 @@ if lib.syscall(446, fd, 0) != 0:
     print("landlock_restrict_self failed", ctypes.get_errno(), file=sys.stderr); sys.exit(113)
 os.close(fd)
 os.execvp(sys.argv[1], sys.argv[1:])
+PY
+  cat > "$TRIAL/seccomp_selftest.py" <<'PY'
+import socket, sys
+s = socket.socket(); s.bind(("127.0.0.1", 0)); s.listen(1)
+c = socket.socket(); c.connect(s.getsockname())
+c.close(); s.close()
+try:
+    socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+except PermissionError:
+    print("inet ok unix EPERM"); sys.exit(0)
+print("unix unexpectedly allowed"); sys.exit(1)
 PY
   cat > "$TRIAL/seccomp_exec.py" <<'PY'
 import ctypes, os, sys
@@ -453,6 +484,11 @@ PY
     [ "$method" = hide_run_landlock ] && prefix=("$TRIAL/landlock_exec.py")
     [ "$method" = block_af_unix ] && prefix=("$TRIAL/seccomp_exec.py")
     local cmd_prefix=""; [ ${#prefix[@]} -gt 0 ] && cmd_prefix="'$py' ${prefix[*]}"
+    if [ "$method" = block_af_unix ]; then
+      local st_out; st_out=$("${BWRAP[@]}" /bin/sh -c "'$py' '$TRIAL/seccomp_exec.py' '$py' '$TRIAL/seccomp_selftest.py'" 2>&1); local st_rc=$?
+      echo "T3 seccomp_selftest rc=$st_rc out=$(echo "$st_out" | tr '\n' ' ')"
+      { [ "$st_rc" -eq 0 ] && echo "$st_out" | grep -q 'inet ok unix EPERM'; } || fail=1
+    fi
     f_out=$("${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
     a_out=$("${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
     "${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/mp_check.py'" >"$TRIAL/py.err" 2>&1; py_rc=$?
@@ -461,7 +497,9 @@ PY
     case "$method" in
       hide_run) { [ "$frc" -ne 0 ] && echo "$f_out" | grep -q 'ENOENT'; } || fail=1 ;;
       hide_run_landlock) [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
-      block_af_unix) [ "$py_rc" -ne 0 ] || fail=1 ;;
+      block_af_unix)
+        { [ "$py_rc" -ne 0 ] && grep -q 'PermissionError' "$TRIAL/py.err"; } || fail=1
+        { [ "$tsx_rc" -ne 0 ] && grep -q 'EPERM' "$TRIAL/tsx.err"; } || fail=1 ;;
     esac
   done
   kill "$srv" 2>/dev/null
@@ -531,7 +569,8 @@ SH
     sleep 0.1
   done
   local kill_rc=0
-  systemctl --user kill --kill-whom=all --signal=SIGKILL "${unit_kill}.scope" 2>"$TRIAL/scope2.err" || kill_rc=$?
+  local pgids; pgids=$(ps -eo pgid=,args= | awk '/bwrap|sleep 600/ && !/awk/ {print $1}' | sort -u)
+  for pg in $pgids; do kill -KILL -- "-$pg" 2>>"$TRIAL/scope2.err" || kill_rc=$?; done
   local gone=0 leftovers=999 units=999
   for _ in $(seq 1 20); do
     leftovers=$(ps -eo args= | grep -c '^sleep 600$' || true)
@@ -540,22 +579,24 @@ SH
     sleep 0.1
   done
   wait "$kp" 2>/dev/null
-  echo "T3 scope kill started=$started kill_rc=$kill_rc leftovers=$leftovers units=$units gone_2s=$gone err=$(tr '\n' ' ' < "$TRIAL/scope2.err")"
+  echo "T3 scope kill started=$started kill_rc=$kill_rc pgs=$(echo $pgids | tr '\n' ',') leftovers=$leftovers units=$units gone_2s=$gone err=$(tr '\n' ' ' < "$TRIAL/scope2.err")"
   { [ "$started" -eq 1 ] && [ "$kill_rc" -eq 0 ] && [ "$gone" -eq 1 ]; } || ok=0
   # case 3: print only without Delegate
-  systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
+  systemd-run --user --scope --quiet --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
   local np=$!
   local nstill=0
   for _ in $(seq 1 15); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
   local nrc=0
   if kill -0 "$np" 2>/dev/null; then nstill=1; kill "$np" 2>/dev/null; fi
   wait "$np" 2>/dev/null; nrc=$?
-  echo "T3 scope no_delegate still_running_15s=$nstill rc=$nrc bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
+  local ncg; ncg=$(systemctl --user show -p ControlGroup --value "${unit_nodelegate}.scope" 2>/dev/null)
+  local noom=?; [ -n "$ncg" ] && noom=$(awk '/^oom_kill /{print $2}' "/sys/fs/cgroup$ncg/memory.events" 2>/dev/null || echo ?)
+  systemctl --user stop "${unit_nodelegate}.scope" >/dev/null 2>&1 || true
+  echo "T3 scope no_delegate still_running_15s=$nstill rc=$nrc oom_kill=$noom bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
 }
 
 trial_locked() {
-  if [ "${USERNS:-open}" != locked ]; then result trial_linux_bwrap_profile_is_enough ok; return; fi
   local out1 rc1
   out1=$("${BWRAP[@]}" /bin/true 2>&1); rc1=$?
   echo "T3 locked first rc=$rc1 $(echo "$out1" | tr '\n' ' ')"

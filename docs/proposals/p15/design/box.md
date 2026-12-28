@@ -381,7 +381,7 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 **怎么做**：`env/seatbelt.rs` 只拼文字和参数，三个系统上都能测。
 
 - E-25 命令变成：`/usr/bin/sandbox-exec -D R0=<路径> … -p <规则文字> -- <原程序> <原参数…>`。程序路径写死。目录一律用 `-D` 传，规则里只写 `(param "R0")`，路径里有引号也改不了规则的意思。
-- E-26 规则文字按这个顺序，后面的压过前面的：
+- E-26 规则文字按这个顺序，后面的压过前面的（T2 实测，macos-15，2026-12-28，等 owner 定：`/bin/ps` 是 setuid；带下面 `(with no-sandbox)` 能跑但 `ps -Eww -ax` 看到别的会话 `MARK=ONE`；去掉后 `/bin/ps` 报 `Operation not permitted`，`ps -o pid= -p $$` 失败；六份探测规则都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境，见第 17 节 T2 表）：
 
 ```scheme
 (version 1)
@@ -1082,7 +1082,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | 去掉 `Delegate=yes` | `still_running_15s=0 rc=143 bytes=0`（无输出，只记录，不作红绿判据） |
 
   locked（`userns=locked`）：装 E-110 配置前 `bwrap` rc 1 `bwrap: setting up uid map: Permission denied`；装 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
-- **T4**（`ubuntu-24.04`，同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。实测表：
+- **T4**（`ubuntu-24.04`，同上）：只测 `__box-exec -- /bin/echo hi`（`__box-put`/`__reap` 不在本试验内），程序放普通目录和 `/tmp`。实测表：
 
   | 位置 | 带 `--ro-bind <程序> <程序>` | 去掉该参数 |
   |---|---|---|
