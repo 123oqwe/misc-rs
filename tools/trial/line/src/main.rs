@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
 static LAST_PROMPT: AtomicI32 = AtomicI32::new(-99);
+static LAST_CONT: AtomicI32 = AtomicI32::new(-99);
 
 fn mixed_lines() -> Vec<String> {
     vec![
@@ -234,7 +235,9 @@ fn run_case(mode: &str) -> Result<String, String> {
                 let p = parser.lock().unwrap();
                 let (r, c) = p.screen().cursor_position();
                 let cont = p.screen().contents();
-                println!("mixed before_lefts row={r} col={c} last={:?}", cont.lines().last().unwrap_or(""));
+                let last_w: usize = mixed_lines().last().unwrap().chars().map(cell_width).sum();
+                LAST_CONT.store(c as i32 - last_w as i32, Ordering::Relaxed);
+                println!("mixed before_lefts row={r} col={c} cont_prompt={} last={:?}", c as i32 - last_w as i32, cont.lines().last().unwrap_or(""));
             }
             let lefts = if mode == "mixed_bad" { 6 } else { 7 };
             for _ in 0..lefts { send(b"\x1b[D"); std::thread::sleep(Duration::from_millis(20)); }
@@ -333,13 +336,13 @@ fn main() {
     let prefix = &last_exp[..insert_byte + "中".len()];
     let prefix_width: usize = prefix.chars().map(cell_width).sum();
     let mixed_result = run_case("mixed");
-    let mixed_prompt = LAST_PROMPT.load(Ordering::Relaxed) as usize;
+    let mixed_cont = LAST_CONT.load(Ordering::Relaxed) as usize;
     let mixed_col = LAST_COL.load(Ordering::Relaxed) as usize;
-    let mixed_expected_col = mixed_prompt + prefix_width;
+    let mixed_expected_col = mixed_cont + prefix_width;
     let mixed_ok = mixed_result.as_ref().map(|s| {
         let text_ok = *s == mixed_expected;
         let col_ok = mixed_col == mixed_expected_col;
-        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} prompt_col={mixed_prompt} prefix_width={prefix_width}");
+        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} cont_prompt={mixed_cont} prefix_width={prefix_width}");
         if !text_ok { println!("mixed got_len={} expected_len={}", s.len(), mixed_expected.len()); }
         text_ok && col_ok
     }).unwrap_or(false);
