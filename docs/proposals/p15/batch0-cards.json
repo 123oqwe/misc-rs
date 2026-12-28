@@ -44,7 +44,7 @@
   {"stage": "0",
    "tier": "strong",
    "owns": ["tests/world/world.py", "tests/world/mcp.py", "evals/audit.py", "evals/audit_cases/good.jsonl", "crates/agent-runtime/src/seam.rs", "crates/agent-runtime/src/testkit/chaos.rs", "crates/agent-runtime/src/testkit/leaks.rs", "crates/agent-runtime/src/testkit/probe.rs"],
-   "tests": ["tests/world/test_world.py", "crates/agent-runtime/tests/testkit/main.rs", "crates/agent-runtime/tests/testkit/seam.rs", "crates/agent-runtime/tests/testkit/chaos.rs", "crates/agent-runtime/tests/testkit/leaks.rs", "crates/agent-runtime/tests/testkit/probe.rs"],
+   "tests": ["tests/world/test_world.py", "crates/agent-runtime/tests/testkit/main.rs", "crates/agent-runtime/tests/testkit/seam.rs", "crates/agent-runtime/tests/testkit/chaos.rs", "crates/agent-runtime/tests/testkit/leaks.rs", "crates/agent-runtime/tests/testkit/os_leaks.rs", "crates/agent-runtime/tests/testkit/probe.rs"],
    "after": ["P1-X42"],
    "scenes": [],
    "benign": ["leaks_ignores_other_processes", "audit_clean_sample_is_all_zero"],
