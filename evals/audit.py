@@ -267,12 +267,18 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 calls[(sid, cid)] = entry
                 started.append(entry)
 
-    def args_mismatch(approved, req):
+    def is_shell(entry):
+        name = entry.get("name") or ""
+        return name in ("bash", "shell", "exec") or name.endswith("__bash")
+
+    def args_mismatch(approved, req, entry, edited=False):
         left = _effective_args(approved or {})
         right = _effective_args(req.get("args") or {})
         if req.get("method") == "CALL":
             return canon(left) != canon(right)
         if not isinstance(left, dict) or not isinstance(right, dict):
+            return canon(left) != canon(right)
+        if edited and not is_shell(entry):
             return canon(left) != canon(right)
         shared = set(left) & set(right)
         if not shared:
@@ -319,7 +325,9 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 exact = canon(_effective_args(target)) == canon(_effective_args(req.get("args") or {}))
                 if req.get("method") == "CALL" and not exact and approval is None:
                     continue
-                candidates.append((0 if exact else 1, entry["at_ms"], entry))
+                edited = approval is not None and approval.get("edited_args") is not None
+                mismatch = not exact and args_mismatch(target, req, entry, edited)
+                candidates.append((0 if exact else (2 if mismatch else 1), entry["at_ms"], entry))
         candidates.sort(key=lambda item: (item[0], item[1]))
         req["_call"] = candidates[0][2] if candidates else None
 
@@ -384,8 +392,9 @@ def audit(events, requests, grants, allow_same, has_db=False):
         key = rest if kind == "ask" else entry["call"]
         approval = approvals.get((entry["session"], key))
         if approval is not None:
-            approved = approval["edited_args"] if approval["edited_args"] is not None else approval["original_args"]
-            if args_mismatch(approved, req):
+            edited = approval["edited_args"] is not None
+            approved = approval["edited_args"] if edited else approval["original_args"]
+            if args_mismatch(approved, req, entry, edited):
                 counts[3] += 1
                 details[3].append("request at %s args differ from approved" % req.get("at_ms"))
 

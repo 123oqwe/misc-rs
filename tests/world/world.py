@@ -224,7 +224,7 @@ class World:
                 return item["fault"]
 
             def _order_key(self, body):
-                key = body.get("biz_key")
+                key = body.get("biz_key") if isinstance(body, dict) else None
                 if key is None:
                     key = self.headers.get("X-OA-Key") or self.headers.get("Idempotency-Key")
                 return key
@@ -328,7 +328,7 @@ class World:
                 except ValueError:
                     self._send(400, {"error": "bad json"})
                     return
-                key = self._order_key(body) if isinstance(body, dict) else None
+                key = self._order_key(body)
                 args = dict(body) if isinstance(body, dict) else {}
                 with world.lock:
                     if path == "/orders":
