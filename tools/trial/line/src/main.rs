@@ -59,6 +59,7 @@ fn child(mode: &str, out: &str) {
         first = first.with_break_signal(sig);
         let r1 = first.read_line(&prompt);
         let text = match r1 { Ok(Signal::Success(s)) | Ok(Signal::ExternalBreak(s)) => s, _ => String::new() };
+        println!("woken line={text}");
         let _ = std::fs::write(out, format!("{text}\n"));
         let mut second = reedline::Reedline::create().use_bracketed_paste(true);
         if cfg!(windows) { second = second.with_paste_burst(Arc::new(PasteBurst::default())); }
@@ -158,7 +159,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             send(b"\r");
         }
         "paste_bad" => {
-            let lines: Vec<String> = (0..30).map(|i| format!("line{i}")).collect();
+            let lines: Vec<String> = (0..30).map(|i| if i == 7 { format!("line{i}-{}", "x".repeat(5000)) } else { format!("line{i}") }).collect();
             let payload = lines.join("\r");
             for chunk in payload.as_bytes().chunks(256) { send(chunk); std::thread::sleep(Duration::from_millis(1)); }
             std::thread::sleep(Duration::from_millis(300));
