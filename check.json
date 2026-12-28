@@ -1,14 +1,16 @@
 {
   "card": "P15-E01",
-  "base": "5a5719f20cecb78867f19fcdbe7c5e97354a19a3",
-  "head": "2f4acc8a3c2c8547b26d6fbf5a03ea327aaf36e4",
+  "base": "09d389b21359e49d26e486a7f685940f6c844be9",
+  "head": "03f691351d1cf748e0fe4ced58b92af7654eb41e",
   "patches": [
     {
       "id": "p_exec_drops_args",
       "file": "crates/agent-cli/src/os_box.rs",
       "line": 33,
       "reject": false,
-      "cases": ["hidden_exec_passes_program_through"],
+      "cases": [
+        "hidden_exec_passes_program_through"
+      ],
       "assertion": "assertion `left == right` failed",
       "patch": "check/P15-E01/patches/p_exec_drops_args.patch"
     },
@@ -17,7 +19,9 @@
       "file": "crates/agent-cli/src/os_box.rs",
       "line": 65,
       "reject": false,
-      "cases": ["hidden_commands_do_not_read_config"],
+      "cases": [
+        "hidden_commands_do_not_read_config"
+      ],
       "assertion": "assertion `left == right` failed",
       "patch": "check/P15-E01/patches/p_put_writes_empty.patch"
     },
@@ -26,7 +30,9 @@
       "file": "crates/agent-cli/src/os_box.rs",
       "line": 15,
       "reject": false,
-      "cases": ["hidden_commands_not_in_help"],
+      "cases": [
+        "hidden_commands_not_in_help"
+      ],
       "assertion": "assertion `left == right` failed",
       "patch": "check/P15-E01/patches/p_unknown_nope_exit_two.patch"
     },
@@ -35,7 +41,9 @@
       "file": "crates/agent-cli/src/os_box.rs",
       "line": 11,
       "reject": true,
-      "cases": ["prompt_text_that_looks_like_subcommand_still_chats"],
+      "cases": [
+        "prompt_text_that_looks_like_subcommand_still_chats"
+      ],
       "assertion": "assertion `left == right` failed",
       "patch": "check/P15-E01/patches/p_reject_prompt_word_as_command.patch"
     }
@@ -46,7 +54,9 @@
       "kind": "hidden",
       "catches": "后面跟着的参数里有特殊字符就传歪了，或者被当成 `openagent` 自己的选项",
       "when": "pr",
-      "cases": ["hidden_exec_passes_program_through"],
+      "cases": [
+        "hidden_exec_passes_program_through"
+      ],
       "script": "check/P15-E01/challenges/ch_hidden_special_args.sh"
     },
     {
@@ -54,7 +64,10 @@
       "kind": "differential",
       "catches": "隔着这一层，退出码、信号、标准输入和直接跑不一样",
       "when": "pr",
-      "cases": ["hidden_exec_passes_program_through", "hidden_commands_do_not_read_config"],
+      "cases": [
+        "hidden_exec_passes_program_through",
+        "hidden_commands_do_not_read_config"
+      ],
       "script": "check/P15-E01/challenges/ch_differential.sh"
     },
     {
@@ -62,7 +75,10 @@
       "kind": "pair",
       "catches": "为了认出隐藏子命令，把正常的提问也当成命令；或者反过来，真的隐藏命令被当成一句话发给模型",
       "when": "pr",
-      "cases": ["prompt_text_that_looks_like_subcommand_still_chats", "hidden_commands_do_not_read_config"],
+      "cases": [
+        "prompt_text_that_looks_like_subcommand_still_chats",
+        "hidden_commands_do_not_read_config"
+      ],
       "passed": true,
       "exit": 0,
       "script": "check/P15-E01/challenges/ch_pair.sh"
