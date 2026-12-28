@@ -150,12 +150,26 @@ def _job_blocks(text):
     prefix = lines[: jobs_idx + 1]
     blocks = []
     cur = None
+    after_jobs = False
     for line in lines[jobs_idx + 1 :]:
-        m = re.match(r"^  ([a-z0-9-]+):\s*$", line)
-        if m:
+        if after_jobs:
+            prefix.append(line)
+            continue
+        if line and not line.startswith(" "):
+            if line.lstrip().startswith("#") or not line.strip():
+                if cur is not None:
+                    cur[1].append(line)
+                else:
+                    prefix.append(line)
+                continue
+            after_jobs = True
+            prefix.append(line)
+            continue
+        m = re.match(r"^  ([^\s#][^:]*?):(?:\s*(?:#.*)?)?$", line)
+        if m and m.group(1).strip():
             if cur is not None:
                 blocks.append(cur)
-            cur = [m.group(1), [line]]
+            cur = [m.group(1).strip(), [line]]
         elif cur is not None:
             cur[1].append(line)
         else:
@@ -174,9 +188,9 @@ def normalize_ci(text):
     out = []
     skip = False
     for line in text.splitlines():
-        m = re.match(r"^  ([a-z0-9-]+):\s*$", line)
-        if m:
-            skip = m.group(1) == "mutants"
+        m = re.match(r"^  ([^\s#][^:]*?):(?:\s*(?:#.*)?)?$", line)
+        if m and m.group(1).strip():
+            skip = m.group(1).strip() == "mutants"
         if skip:
             continue
         if re.match(r"^    runs-on:\s", line):
@@ -443,7 +457,19 @@ def _nightly_jobs(text):
 def _steps(lines):
     steps = []
     cur = None
+    in_steps = False
     for line in lines:
+        if re.match(r"^    steps:\s*$", line):
+            in_steps = True
+            continue
+        if in_steps and re.match(r"^    [^\s#]", line):
+            if cur is not None:
+                steps.append(cur)
+                cur = None
+            in_steps = False
+            continue
+        if not in_steps:
+            continue
         if re.match(r"^      - ", line):
             if cur is not None:
                 steps.append(cur)
@@ -453,6 +479,78 @@ def _steps(lines):
     if cur is not None:
         steps.append(cur)
     return steps
+
+
+def _job_parts(lines):
+    steps = _steps(lines)
+    step_line_ids = set()
+    for step in steps:
+        for line in step:
+            step_line_ids.add(id(line))
+    step_text = ["\n".join(step) for step in steps]
+    # Recompute non-step lines by walking once with positional accounting.
+    non_step = []
+    in_steps = False
+    cur = None
+    for line in lines:
+        if re.match(r"^    steps:\s*$", line):
+            in_steps = True
+            non_step.append(line)
+            continue
+        if in_steps and re.match(r"^    [^\s#]", line):
+            if cur is not None:
+                cur = None
+            in_steps = False
+            non_step.append(line)
+            continue
+        if in_steps and re.match(r"^      - ", line):
+            cur = [line]
+            continue
+        if in_steps and cur is not None:
+            cur.append(line)
+            continue
+        if in_steps and cur is None:
+            non_step.append(line)
+            continue
+        non_step.append(line)
+    return "\n".join(non_step), step_text
+
+
+def _github_expressions(text):
+    out = []
+    i = 0
+    while True:
+        start = text.find("${{", i)
+        if start < 0:
+            break
+        j = start + 3
+        quote = None
+        buf = []
+        while j < len(text):
+            ch = text[j]
+            if quote:
+                buf.append(ch)
+                if quote == '"' and ch == "\\" and j + 1 < len(text):
+                    buf.append(text[j + 1])
+                    j += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                j += 1
+                continue
+            if ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+                j += 1
+                continue
+            if text.startswith("}}", j):
+                out.append("".join(buf))
+                j += 2
+                break
+            buf.append(ch)
+            j += 1
+        i = j
+    return out
 
 
 def _if_value(value):
@@ -475,34 +573,173 @@ def _main_guarded(text, job_if=""):
     return "github.ref == 'refs/heads/main'" in conds
 
 
+def _has_secret_usage(text):
+    clean = _strip_yaml_comments(text)
+    for expr in _github_expressions(clean):
+        if re.search(r"(?i)\bsecrets\b", expr):
+            return True
+    if re.search(r"(?m)^\s*secrets\s*:", clean):
+        return True
+    return False
+
+
+def _secret_names(text):
+    clean = _strip_yaml_comments(text)
+    names = set(re.findall(r"(?i)secrets\s*\.\s*([A-Za-z0-9_]+)", clean))
+    names.update(re.findall(r"(?i)secrets\s*\[\s*['\"]([^'\"]+)['\"]\s*\]", clean))
+    if re.search(r"(?i)toJSON\s*\(\s*secrets\b", clean) or re.search(r"\$\{\{\s*secrets\s*\}\}", clean, re.I):
+        names.add("*")
+    if re.search(r"(?m)^\s*secrets\s*:\s*inherit\b", clean):
+        names.add("*")
+    if _has_secret_usage(clean) and not names:
+        names.add("*")
+    return sorted(names)
+
+
+def _strip_yaml_comments(text):
+    out = []
+    block_indent = None
+    continued_quote = None
+    for line in text.splitlines():
+        indent = len(line) - len(line.lstrip(" "))
+        if block_indent is not None:
+            if line.strip() == "" or indent > block_indent:
+                out.append(line)
+                continue
+            block_indent = None
+        quote = continued_quote
+        continued_quote = None
+        buf = []
+        i = 0
+        while i < len(line):
+            ch = line[i]
+            if quote:
+                buf.append(ch)
+                if quote == '"' and ch == "\\" and i + 1 < len(line):
+                    buf.append(line[i + 1])
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+                buf.append(ch)
+            elif ch == "#" and (i == 0 or line[i - 1].isspace()):
+                break
+            else:
+                buf.append(ch)
+            i += 1
+        stripped = "".join(buf).rstrip()
+        out.append(stripped)
+        if quote:
+            continued_quote = quote
+        if re.search(r":\s*[|>][0-9+-]*\s*$", stripped):
+            block_indent = indent
+    return "\n".join(out)
+
+
+def _run_contains(lines, needle):
+    for i, line in enumerate(lines):
+        m = re.match(r"^(\s*)(?:-\s*)?run:\s*(.*)$", line)
+        if not m:
+            continue
+        rest = m.group(2).strip()
+        if needle in rest:
+            return True
+        if rest in ("|", ">", "|-", ">-", "|+", ">+"):
+            base = len(m.group(1))
+            block = []
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= base:
+                    break
+                block.append(nxt)
+            if needle in "\n".join(block):
+                return True
+    return False
+
+
+def _job_matrix_oses(lines):
+    oses = set()
+    for i, line in enumerate(lines):
+        m = re.match(r"^\s+os:\s*(.*)$", line)
+        if not m:
+            continue
+        value = m.group(1).strip()
+        if value.startswith("[") and value.endswith("]"):
+            for part in value[1:-1].split(","):
+                part = part.strip().strip("'\"")
+                if part:
+                    oses.add(part)
+        elif not value:
+            base = len(line) - len(line.lstrip())
+            for nxt in lines[i + 1:]:
+                if not nxt.strip():
+                    continue
+                indent = len(nxt) - len(nxt.lstrip())
+                if indent <= base:
+                    break
+                mm = re.match(r"^\s*-\s*(.+?)\s*$", nxt)
+                if mm:
+                    oses.add(mm.group(1).strip().strip("'\""))
+    return oses
+
+
 def provenance_errors(nightly_text, release_text):
     errors = []
-    for label, text in (("nightly.yml", nightly_text), ("release.yml", release_text)):
+    clean_nightly = _strip_yaml_comments(nightly_text)
+    clean_release = _strip_yaml_comments(release_text)
+    raw_lines = nightly_text.splitlines()
+    in_jobs = False
+    for raw in raw_lines:
+        if raw == "jobs:":
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if raw and not raw.startswith(" "):
+            if raw.lstrip().startswith("#"):
+                continue
+            break
+        if re.match(r"^  [^\s#]", raw) and ":" in raw:
+            if not re.match(r"^  [a-z0-9-]+:\s*$", raw):
+                errors.append(f"nightly.yml: 认不出的作业名或写法：{raw.strip()}")
+    for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
         if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
             errors.append(f"{label}: 读了执行机变量")
-    _, blocks = _nightly_jobs(nightly_text)
-    suite_jobs = [(k, "\n".join(v)) for k, v in blocks if "cargo nextest run --workspace --all-targets" in "\n".join(v)]
+    prefix, blocks = _nightly_jobs(clean_nightly)
+    if _has_secret_usage("\n".join(prefix)):
+        errors.append("nightly.yml: 顶层 env/字段暴露了密钥")
+    required = ("ubuntu-24.04", "macos-15", "windows-2025")
+    suite_jobs = [(k, v) for k, v in blocks if _run_contains(v, "cargo nextest run --workspace --all-targets")]
     if not suite_jobs:
         errors.append("nightly.yml: 缺三系统全套测试命令")
     else:
-        for platform in ("ubuntu-24.04", "macos-15", "windows-2025"):
-            if not any(platform in body for _, body in suite_jobs):
+        for platform in required:
+            if not any(platform in _job_matrix_oses(v) for _, v in suite_jobs):
                 errors.append(f"nightly.yml: 缺 {platform} 全套")
+        good = False
+        for key, lines in suite_jobs:
+            body = "\n".join(lines)
+            oses = _job_matrix_oses(lines)
+            runs_on = any(re.match(r"^\s+runs-on:\s*\$\{\{\s*matrix\.os\s*\}\}\s*$", l) for l in lines)
+            if "matrix:" in body and set(required).issubset(oses) and runs_on:
+                good = True
+        if not good:
+            errors.append("nightly.yml: 全套测试作业没有真实 matrix.os 三平台和 runs-on matrix.os")
     for key, lines in blocks:
         body = "\n".join(lines)
-        if "secrets." not in body:
+        if not _has_secret_usage(body):
             continue
-        head_secrets = "secrets." in "\n".join(lines[: next((i for i, l in enumerate(lines) if re.match(r"^      - ", l)), len(lines))])
+        non_step, steps = _job_parts(lines)
         job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
-        if head_secrets and not _main_guarded("", job_if):
+        if _has_secret_usage(non_step) and not _main_guarded("", job_if):
             errors.append(f"nightly.yml: {key} 的作业级 env 暴露了密钥")
         if not _live_guard(job_if):
             errors.append(f"nightly.yml: {key} 持密钥却没有严格的 NIGHTLY_LIVE 条件")
-        for step in _steps(lines):
-            stext = "\n".join(step)
-            if "secrets." in stext and not _main_guarded(stext, job_if):
+        for stext in steps:
+            if _has_secret_usage(stext) and not _main_guarded(stext, job_if):
                 errors.append(f"nightly.yml: {key} 的持密钥步骤没有严格限定 main")
-    for line in release_text.splitlines():
+    for line in clean_release.splitlines():
         if re.match(r"^\s+runs-on:", line) and "vars." in line:
             errors.append("release.yml: runs-on 读了变量")
     return errors
@@ -510,33 +747,30 @@ def provenance_errors(nightly_text, release_text):
 
 def secrets_reachable(nightly_text, ref, nightly_live):
     found = []
-    _, blocks = _nightly_jobs(nightly_text)
+    clean = _strip_yaml_comments(nightly_text)
+    prefix, blocks = _nightly_jobs(clean)
+    if _has_secret_usage("\n".join(prefix)):
+        found.append({"job": "(top-level)", "secrets": _secret_names("\n".join(prefix))})
     for key, lines in blocks:
         body = "\n".join(lines)
-        if "secrets." not in body:
+        if not _has_secret_usage(body):
             continue
+        non_step, steps = _job_parts(lines)
         job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
-        if _live_guard(job_if) and not nightly_live:
-            continue
+        job_live = _live_guard(job_if)
         job_main = _main_guarded("", job_if)
-        for step in _steps(lines):
-            stext = "\n".join(step)
-            if "secrets." not in stext:
+        if _has_secret_usage(non_step):
+            if not (job_live and not nightly_live) and not (job_main and ref != "refs/heads/main"):
+                found.append({"job": key, "secrets": _secret_names(non_step)})
+        for stext in steps:
+            if not _has_secret_usage(stext):
+                continue
+            if job_live and not nightly_live:
                 continue
             guarded = job_main or _main_guarded(stext)
             if guarded and ref != "refs/heads/main":
                 continue
-            names = sorted(set(re.findall(r"secrets\.([A-Z0-9_]+)", stext)))
-            found.append({"job": key, "secrets": names})
-    for key, lines in blocks:
-        cut = next((i for i, l in enumerate(lines) if re.match(r"^      - ", l)), len(lines))
-        head = "\n".join(lines[:cut])
-        job_if = next((l for l in lines if re.match(r"^    if:", l)), "")
-        if _live_guard(job_if) and not nightly_live:
-            continue
-        if "secrets." in head and not _main_guarded(head, job_if):
-            names = sorted(set(re.findall(r"secrets\.([A-Z0-9_]+)", head)))
-            found.append({"job": key, "secrets": names})
+            found.append({"job": key, "secrets": _secret_names(stext)})
     return found
 
 

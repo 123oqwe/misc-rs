@@ -26,6 +26,11 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    tomllib = None
+
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SEG_RE = re.compile(r"^`crates/([^`/]+)/tests/([^`]+)\.rs` · ")
 
@@ -107,15 +112,43 @@ def manual_requirements(root):
     return out
 
 
-def requirement_key(item):
+def cargo_test_names(root, pkg):
+    path = root / "crates" / pkg / "Cargo.toml"
+    if tomllib is None or not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    names = []
+    tests = data.get("test") or []
+    if isinstance(tests, dict):
+        tests = [tests]
+    for entry in tests:
+        if isinstance(entry, dict) and entry.get("name"):
+            names.append(str(entry["name"]))
+    return names
+
+
+def requirement_keys(root, item):
     cls_part, name = item.split(" ", 1)
     if "::" not in cls_part:
-        return cls_part, name
+        return [(cls_part, name)]
     pkg, fname = cls_part.split("::", 1)
-    if "/" in fname:
-        parts = fname.split("/")
-        return f"{pkg}::{'::'.join(parts[:-1])}", f"{parts[-1]}::{name}"
-    return cls_part, name
+    if "/" not in fname:
+        return [(cls_part, name)]
+    parts = fname.split("/")
+    keys = [(f"{pkg}::{parts[0]}", "::".join(parts[1:] + [name]))]
+    if (root / "crates" / pkg / "tests" / parts[0] / "main.rs").is_file():
+        return keys
+    for target in cargo_test_names(root, pkg):
+        keys.append((f"{pkg}::{target}", "::".join(parts[1:] + [name])))
+        keys.append((f"{pkg}::{target}", "::".join(parts + [name])))
+    out = []
+    for key in keys:
+        if key not in out:
+            out.append(key)
+    return out
 
 
 def read_junit(path):
@@ -158,8 +191,9 @@ def main() -> int:
         return 2
     missing = list(missing_files)
     for item in inv:
-        cls, name = requirement_key(item)
-        if results.get((cls, name)) is not True:
+        keys = requirement_keys(root, item)
+        vals = [results.get(key) for key in keys]
+        if not any(v is True for v in vals) or any(v is False for v in vals):
             missing.append(item)
     for cls, name in manual:
         if name == "*":

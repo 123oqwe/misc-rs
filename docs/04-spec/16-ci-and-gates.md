@@ -34,7 +34,7 @@
 | `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
-| `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
+| `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码；关键卡的 `unviable` 名单与编译错误原因、`zero_enumeration` 记录都按包分开写全 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
 
 执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`cubic-review` 用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
 
@@ -57,7 +57,7 @@
 - 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。`agent-cli` 的 `testkit` 特性默认关闭，只由显式 `--features testkit` 打开，发布构建不带它；`.config/nextest.toml` 的 `default` 与 `ci` 档都写 `fail-fast = false`，首错不掩盖后面的失败。
 - 部署冒烟用的是 nextest 编出来的 `target/debug/openagent`（Windows 是 `openagent.exe`），不再编一次。
 
-`tools/gate.py` 只读核验器：`jobs` 按事件、系统、提交核对同一次运行的作业与测试身份，拒绝取消、条件误跳、同名少测试、不同尝试拼接以及不适用系统的跳过行；`routes` 展开四个执行机变量并核对普通、跨平台、标签 PR 与 main 的作业路由；`compare` 核同树自建结果与逐系统测试名、多重数、镜像；`parity` 从两次导出的原始日志核 `OA_PARITY` 记录；`unchanged` 核原有作业未变；`main-proof` 拒绝被顶掉的主干运行证明门卡通过。
+`tools/gate.py` 只读核验器：`jobs` 按事件、系统、提交核对同一次运行的作业与测试身份，拒绝取消、条件误跳、同名少测试、不同尝试拼接以及不适用系统的跳过行；`routes` 展开四个执行机变量并核对普通、跨平台、标签 PR 与 main 的作业路由；`compare` 核同树自建结果与逐系统测试名、多重数、镜像；`parity` 现在一律拒绝，命令会打印“还没接上真实记录”；compare_exports 尚未接入，离线比对逻辑留待以后接上真实记录；`unchanged` 核原有作业未变；`main-proof` 拒绝被顶掉的主干运行证明门卡通过。
 
 ### 1.1 fmt 和 clippy 的确切命令 {#ci-fmt-clippy}
 
