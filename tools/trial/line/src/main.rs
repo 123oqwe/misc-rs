@@ -235,9 +235,11 @@ fn run_case(mode: &str) -> Result<String, String> {
                 let p = parser.lock().unwrap();
                 let (r, c) = p.screen().cursor_position();
                 let cont = p.screen().contents();
-                let last_w: usize = mixed_lines().last().unwrap().chars().map(cell_width).sum();
-                LAST_CONT.store(c as i32 - last_w as i32, Ordering::Relaxed);
-                println!("mixed before_lefts row={r} col={c} cont_prompt={} last={:?}", c as i32 - last_w as i32, cont.lines().last().unwrap_or(""));
+                let last = cont.lines().last().unwrap_or("");
+                let prefix = last.split("mix e").next().unwrap_or("");
+                let prefix_w: usize = prefix.chars().map(cell_width).sum();
+                LAST_CONT.store(prefix_w as i32, Ordering::Relaxed);
+                println!("mixed before_lefts row={r} col={c} cont_prefix={:?} prefix_w={prefix_w}", prefix);
             }
             let lefts = if mode == "mixed_bad" { 6 } else { 7 };
             for _ in 0..lefts { send(b"\x1b[D"); std::thread::sleep(Duration::from_millis(20)); }
@@ -327,22 +329,19 @@ fn main() {
     let wide_bad = run_case("wide_bad").map(|s| !judge_wide_at(&s, LAST_COL.load(Ordering::Relaxed), base - 6 + 2)).unwrap_or(false);
     let wide_off = !judge_wide_at("你好们 world", LAST_COL.load(Ordering::Relaxed) - 1, base - 6 + 2);
     report("wide_characters_keep_the_cursor", wide_ok && wide_bad && wide_off);
-    let mut mixed_exp_lines = mixed_lines();
-    let last = mixed_exp_lines.last_mut().unwrap();
-    let insert_byte = last.len() - 7;
-    last.insert_str(insert_byte, "中");
-    let mixed_expected = mixed_exp_lines.join("\n");
-    let last_exp = mixed_exp_lines.last().unwrap();
-    let prefix = &last_exp[..insert_byte + "中".len()];
-    let prefix_width: usize = prefix.chars().map(cell_width).sum();
+    let mut mixed_lines_expected = mixed_lines();
+    *mixed_lines_expected.last_mut().unwrap() = "mix e\u{301}，مرحبا 😀 中👩\u{200d}💻e\u{301}م\t！全 x".into();
+    let mixed_expected = mixed_lines_expected.join("\n");
+    // Cursor after 中 in the last line: "mix " 4 + é 1 + ，2 + مرحبا 5 + space 1 + 😀 2 + space 1 + 中 2 = 18 cells; plus prompt prefix read from screen.
+    let expected_content_width = 18usize;
     let mixed_result = run_case("mixed");
     let mixed_cont = LAST_CONT.load(Ordering::Relaxed) as usize;
     let mixed_col = LAST_COL.load(Ordering::Relaxed) as usize;
-    let mixed_expected_col = mixed_cont + prefix_width;
+    let mixed_expected_col = mixed_cont + expected_content_width;
     let mixed_ok = mixed_result.as_ref().map(|s| {
         let text_ok = *s == mixed_expected;
         let col_ok = mixed_col == mixed_expected_col;
-        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} cont_prompt={mixed_cont} prefix_width={prefix_width}");
+        println!("mixed lines=20 text_ok={text_ok} cursor_col={mixed_col} expected_col={mixed_expected_col} cont_prompt={mixed_cont} content_width={expected_content_width}");
         if !text_ok { println!("mixed got_len={} expected_len={}", s.len(), mixed_expected.len()); }
         text_ok && col_ok
     }).unwrap_or(false);
