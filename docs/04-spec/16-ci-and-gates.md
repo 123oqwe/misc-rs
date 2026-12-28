@@ -1,10 +1,10 @@
 # 16 CI 和门槛
 
 结论：
-- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 14 个作业，其中 13 个是必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows。
+- CI 只有一个工作流 `.github/workflows/ci.yml`，在 `pull_request` 和 `push` 到 `main` 时跑 15 个作业，其中 13 个是原有必过检查的名字（{#ci}）。另一个 `changes` 作业不是必过检查，它判断这个 PR 要不要跑 macOS、Windows；新增的 `mutants` 作业只在 PR 上跑，核独立复核材料与改动行变异。
 - 另有只手动手触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：`provider-live` 跑门槛 G1 的真机对照（用运行者自己的 `ANTHROPIC_API_KEY`、`DEEPSEEK_API_KEY`），`rails-g1` 跑 `sh tools/check_rails.sh --gate g1`，`compat-gen` 用 v0.1.0 发布包里的程序生成五个兼容样本（artifact `compat-v0.1.0`），`perf-full` 跑 full 档性能报告（{#perf}），`evals-scenarios` 用真模型跑一遍 12 道 `scenarios` 题，成绩表写进该次运行的 Summary，结果 JSONL 和失败时留下的 openagent 目录作为 artifact 上传；见 {#ci-nightly} 后的手动工作流说明。
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
-- `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
+- `ci.yml` 在 P0-G01 定下原有 13 项与 `changes`，P1-X45 只换执行机的 `runs-on` 并新增 `mutants`。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
 - `ci.yml`、`deny.toml`、`tools/check_rails.sh` 的原文在 {#ci-files}。三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。
 
@@ -34,6 +34,9 @@
 | `test macos-15` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过）。花费见 {#ci-cost} | `macos-15` | 见下面“`test` 作业的步骤” | 见下面 |
 | `test windows-2025` | `push` 到 `main` 时跑；PR 上改到 `changes` 列出的路径、或者带 `os-matrix` 标签时跑，否则跳过（跳过算通过） | `windows-2025` | 见下面“`test` 作业的步骤” | 见下面 |
 | `cubic-review` | 每个 PR 都跑（`push` 到 `main` 时整个作业跳过，算通过）；按需：PR push 只短暂等待后失败，人工触发 Cubic 审查后只重跑本作业 | `ubuntu-24.04` | 内联脚本：找这一版 `commit_id == head` 的 `cubic-dev-ai[bot]` review；解析 review 正文中的 issue 数；这一版上每条 `cubic-dev-ai[bot]` 行内根评论都要有非机器人线内回复；无 review 最多等 45 秒就快速失败；Cubic check 失败直接失败 | Cubic 没真正审这一版、或还有未处理的 Cubic 行内评论。合并被这一项拦住；12 项非 review checks 全绿后评论 `@cubic-dev-ai review this PR`，完成后重跑本作业 |
+| `mutants` | 每个带卡的 PR 都跑（`push` 到 `main` 时跳过）；纯测试首轮跳过，纯补测卡照跑，换头重跑 | `mutants` 执行机，未设变量用 `ubuntu-24.04`；自建只接 `oa-linux-mutants` 的 big3、big4 | 跑 `python3 -I tools/break.py run`：从固定 `check/<卡号>` 读 `check.json`，核两处以上不同产品补丁、单独 reject、首绿保护用例、PR 挑战与关键卡全量差异变异，隔离回放并核原始断言与退出码 | 复核材料缺项、旧头、补丁打不上、点名断言没红、还原不绿、存活变异或管道掩盖退出码 |
+
+执行机：`fmt`、`deny`、`rails`、`docs`、`plan`、`task-branch`、`model`、`changes`、`cubic-review` 用 `LINUX_SMALL_RUNNER`；`test ubuntu-24.04`、`offline`、`clippy` 用 `LINUX_RUNNER`；`mutants` 用 `MUTANTS_RUNNER`；`test macos-15` 用 `MAC_RUNNER`；`test windows-2025` 固定 `windows-2025`。变量为空时回退到原来的托管标签，自建忙时不切托管。自建位每 120 秒查在线标签，连续 600 秒无在线才删对应变量；查询失败不推断掉线。变量被删后，旧标签上还在排队的运行取消一次并在同头用回退标签重跑一次，核新运行归属。
 
 `test` 作业的步骤（三个系统共用 `ci.yml` 里的 YAML 锚点 `test_steps`，按顺序；`cargo nextest` 按系统分成两步，`check_required_tests.py` 只在 Linux 上跑）：
 
@@ -42,7 +45,7 @@
 | `free disk space` | Linux 上先删掉镜像里用不到的两个预装目录（`/usr/local/lib/android`、`/usr/share/dotnet`，实测清理后剩 29G 到 33G，跑完测试后剩 26G 到 27G），前后打印 `df -h /`。只看这两个，因为实测 `/opt/ghc`、`/usr/local/share/boost` 是空的（不到 0.01 秒、一个字节都没删），`/usr/local/.ghcup` 和 `/opt/hostedtoolcache/CodeQL` 只腾 4G 和 1G | 盘被预装工具占满时编 debug 和 perf 的 release 报 `No space left on device` |
 | `cargo nextest (linux)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci` | 有测试失败，或者一个测试都没有（`--no-tests=fail`）。`--profile ci` 把 JUnit 写到 `target/nextest/ci/junit.xml`（`.config/nextest.toml`） |
 | `cargo nextest (macos, windows)` | `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 有测试失败，或者一个测试都没有（`--no-tests=fail`） |
-| `check_required_tests.py` | `python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml` | 关键测试的名单（`docs/04-spec/13-invariants.md` 总表第 3 列 + `tools/required_tests.txt`）里有项没在 JUnit 里出现或者不是通过：被改名、删掉、`#[cfg]` 挡掉、特性没合上没编进去，或者被跳过 |
+| `check_required_tests.py` | `python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml` | 关键测试的名单（`docs/04-spec/13-invariants.md` 总表的 I 行与 J 行第 3 列 + `tools/required_tests.txt`）里有项没在 JUnit 里出现或者不是通过：被改名、删掉、`#[cfg]` 挡掉、特性没合上没编进去，或者被跳过；同一条有多次结果时按最坏的算 |
 | `cargo test --doc` | `cargo test --workspace --doc --locked` | 文档注释里的代码例子编不过或跑不过（nextest 不跑这些） |
 | `testkit_selfcheck` | `cargo test -p agent-runtime --features testkit --test testkit_selfcheck --locked`（只在 macOS、Windows 上跑：Linux 上全量 nextest 已经跑过它，`tools/required_tests.txt` 的三行 `*` 保证它真的跑了） | 运行时的测试件（假件、内存 Store、Store 套件）坏了 |
 | `os_selfcheck` | `cargo test -p agent-runtime --test os_selfcheck --locked`（只在 macOS、Windows 上跑：Linux 上全量 nextest 已经跑过它，`tools/required_tests.txt` 的三行 `*` 保证它真的跑了） | `agent_runtime::os` 在这个系统上的行为不对 |
@@ -51,8 +54,10 @@
 | `perf`、`perf summary` | 只在 Linux 上跑，命令和写法见 {#perf} | 性能测试失败（第 2 波各修复卡打开的比例检查或正确性断言不过） |
 | `disk after tests` | 只在 Linux 上跑，`df -h /`（`if: always()`） | 只报数，不会因为盘没法红 |
 
-- 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。
+- 两个自测点名各跑一次：它们在 `Cargo.toml` 里声明了 `required-features = ["testkit"]`。全量跑里 `testkit` 特性靠 dev-dependencies 合上（agent-std 的 dev-dependencies 开 `agent-runtime/testkit`，agent-cli 的开 `agent-std/testkit`）；合不上时 cargo 会悄悄跳过它们，点名跑能保证它们真的跑了。`agent-cli` 的 `testkit` 特性默认关闭，只由显式 `--features testkit` 打开，发布构建不带它；`.config/nextest.toml` 的 `default` 与 `ci` 档都写 `fail-fast = false`，首错不掩盖后面的失败。
 - 部署冒烟用的是 nextest 编出来的 `target/debug/openagent`（Windows 是 `openagent.exe`），不再编一次。
+
+`tools/gate.py` 只读核验器：`jobs` 按事件、系统、提交核对同一次运行的作业与测试身份，拒绝取消、条件误跳、同名少测试、不同尝试拼接以及不适用系统的跳过行；`routes` 展开四个执行机变量并核对普通、跨平台、标签 PR 与 main 的作业路由；`compare` 核同树自建结果与逐系统测试名、多重数、镜像；`parity` 从两次导出的原始日志核 `OA_PARITY` 记录；`unchanged` 核原有作业未变；`main-proof` 拒绝被顶掉的主干运行证明门卡通过。
 
 ### 1.1 fmt 和 clippy 的确切命令 {#ci-fmt-clippy}
 
@@ -184,7 +189,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 | 工作流 | 什么时候 | 做什么 | 谁建 |
 |---|---|---|---|
-| `.github/workflows/nightly.yml` | 每晚 | 三项，各是一个作业。调真模型的两项：真模型的验收（A1 的真模型版）和成绩表（`evals/`，`docs/02-architecture.md` 第 15 节的 M7），只有仓库/ fork 变量 `NIGHTLY_LIVE` 等于 `true` 时才跑（作业上写 `if: ${{ vars.NIGHTLY_LIVE == 'true' }}`），默认不跑：每晚调真模型要花钱，原仓库不设这个变量；要跑的人在自己的 fork 或本地用自己批准/自己的 key 开。不调模型的一项（作业 `explore`）：参考模型完整穷举一次，在 `model/` 里 `python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"`，退出码 0；不要密钥，不看 `NIGHTLY_LIVE`，每晚照跑，每晚换种子（见表下） | Phase 1 第 9 步的卡。调真模型的两项要 `DEEPSEEK_API_KEY`，由各自 fork/运行者在自己的 Actions secrets 配置（`docs/05-runbook.md` 1.1 第 13 项）；原仓库不存 key；`NIGHTLY_LIVE` 由各自 fork 的 Variables 设置，不设就是不跑 |
+| `.github/workflows/nightly.yml` | 每晚 | 三项，各是一个作业。不调模型的一项（作业 `explore`）在 `ubuntu-24.04`、`macos-15`、`windows-2025` 三个固定托管系统上跑完整测试套件与文档测试，再在 `model/` 里把参考模型完整穷举一次（`python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"`），不要密钥，不看 `NIGHTLY_LIVE`，每晚换种子。调真模型的两项（`a1-live`、`evals`）只有仓库/ fork 变量 `NIGHTLY_LIVE` 等于 `true` 时才跑，而且持密钥的步骤只认 `github.ref == 'refs/heads/main'`，候选分支开了变量也拿不到密钥。三平台与发版都不读执行机变量，固定 GitHub 托管。 | Phase 1 第 9 步的卡。调真模型的两项要 `DEEPSEEK_API_KEY`，由各自 fork/运行者在自己的 Actions secrets 配置（`docs/05-runbook.md` 1.1 第 13 项）；原仓库不存 key；`NIGHTLY_LIVE` 由各自 fork 的 Variables 设置，不设就是不跑 |
 | `.github/workflows/release.yml` | 每周一 03:17（UTC）定时；推 `v*` 的 tag；手动 | 五个平台编包、各自冒烟；只有 tag 触发才建 Release（{#release}） | P0-G06 |
 
 手动触发的工作流 `.github/workflows/manual.yml`（`workflow_dispatch`，不是必过检查）：
@@ -331,7 +336,7 @@ defaults:
 
 jobs:
   fmt:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -350,7 +355,7 @@ jobs:
         run: cargo fmt --all -- --check
 
   clippy:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -371,7 +376,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   deny:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -394,7 +399,7 @@ jobs:
         run: cargo deny --locked check
 
   rails:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -433,7 +438,7 @@ jobs:
           "$dir/actionlint"
 
   docs:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -447,7 +452,7 @@ jobs:
         run: python3 -I tools/check_elision.py
 
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -463,7 +468,7 @@ jobs:
   task-branch:
     # 要读 PR 的分支名和 PR 自己的提交；main 上没有这些，整个作业跳过（算通过）。
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       # 检出 PR 的最后一个提交本身（不是 GitHub 造的合并提交），拿全部历史，origin/<目标分支> 才在。
@@ -499,7 +504,7 @@ jobs:
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
 
   model:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -526,7 +531,7 @@ jobs:
           fi
 
   offline:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -567,7 +572,7 @@ jobs:
     # PR 上：带 os-matrix 标签（用 API 读，建 PR 时带的标签第一遍就生效），或者改到下面列出的路径，就输出
     # os=true；都不是就输出 os=false，两个系统跳过。push 到 main 时直接 os=true（三个系统全跑）。
     # 这一步失败时 test-macos、test-windows 照样跑（它们的条件里有 needs.changes.result != 'success'）。
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -621,7 +626,7 @@ jobs:
 
   test:
     name: test ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -1084,7 +1089,7 @@ jobs:
     needs: changes
     name: test macos-15
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
-    runs-on: macos-15
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -1109,7 +1114,7 @@ jobs:
     # `@cubic-dev-ai review this PR`，完成后只重跑本 job（不要重跑整套 CI）。
     # 没有这一版的真实 Cubic 审查 / 额度用完 / 审查失败：都红，不许合并。
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -1275,6 +1280,56 @@ jobs:
           print("逐条处理（修掉或在线程里回复不修的理由），再对新 head 评论一次 `@cubic-dev-ai review this PR` 并重跑本 job。")
           sys.exit(1)
           PY
+
+
+  mutants:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          df -h /
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "::error::no channel found in rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup component add clippy --toolchain "$channel"
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: card id
+        id: card
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
+      - name: break.py
+        env:
+          TASK: ${{ steps.card.outputs.id }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -z "$TASK" ]; then echo "no card id: skip"; exit 0; fi
+          python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json"
 ````
 
 `deny.toml`：
