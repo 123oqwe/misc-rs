@@ -161,12 +161,12 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let mut all_ok = true;
             let p_done0 = cp_done.load(Ordering::Relaxed);
             let p_moved0 = cp_moved.load(Ordering::Relaxed);
+            let reader = Connection::open(&src).map_err(|e| e.to_string())?;
+            reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+            let pinned: i64 = reader.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
             for i in 0..20 {
                 let dst = tmp(&format!("wal-copy{i}.db"));
                 copies.push(dst.clone());
-                let reader = Connection::open(&src).map_err(|e| e.to_string())?;
-                reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
-                let pinned: i64 = reader.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let cp_before = cp_done.load(Ordering::Relaxed);
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
@@ -175,13 +175,13 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                     wait_cp(&cp_done, &cp_err, cp_before)?;
                     finish(&b)?;
                 }
-                reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let ok = judge_copy(&integrity, count, pinned);
                 if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
             }
+            reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
             let p_done = cp_done.load(Ordering::Relaxed) - p_done0;
             let p_moved = cp_moved.load(Ordering::Relaxed) - p_moved0;
             println!("wal pinned checkpoints_done={p_done} moved={p_moved}");
