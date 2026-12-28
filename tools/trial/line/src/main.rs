@@ -7,12 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-
 static LAST_COL: AtomicI32 = AtomicI32::new(-99);
 static LAST_BASE: AtomicI32 = AtomicI32::new(-99);
 static LAST_CONT: AtomicI32 = AtomicI32::new(-99);
 static LAST_CELL: AtomicBool = AtomicBool::new(false);
-
 #[cfg(feature = "try-reedline")]
 fn try_reedline_probe() {
     let mut rl = reedline::Reedline::create().use_bracketed_paste(true);
@@ -21,7 +19,6 @@ fn try_reedline_probe() {
         println!("reedline probe codepoints={}", s.chars().count());
     }
 }
-
 fn mixed_lines() -> Vec<String> {
     vec![
         "👩‍👩‍👧‍👦 family emoji".into(),
@@ -46,12 +43,10 @@ fn mixed_lines() -> Vec<String> {
         "mix e\u{0301}，مرحبا 😀 👩\u{200d}💻e\u{0301}م\t！全x".into(),
     ]
 }
-
 fn tmp(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("oa-line-{}-{}-{name}", std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
 }
-
 #[derive(Clone)]
 struct Held { c: char, t: Instant, typed: bool }
 #[derive(Default)]
@@ -81,47 +76,7 @@ impl KeyFilter {
         Some(c)
     }
 }
-fn key_filter_checks() -> (bool, bool) {
-    use crossterm::event::{KeyEvent, KeyModifiers};
-    fn ev(t: u64, kind: KeyEventKind, c: char, ctrl: bool) -> (u64, Event) {
-        let m = if ctrl { KeyModifiers::CONTROL } else { KeyModifiers::empty() };
-        (t, Event::Key(KeyEvent::new_with_kind(KeyCode::Char(c), m, kind)))
-    }
-    use KeyEventKind::*;
-    let cases: Vec<(&str, Vec<(u64, Event)>, String)> = vec![
-        ("按一下", vec![ev(0, Press, 'a', false), ev(80, Release, 'a', false)], "a".into()),
-        ("两个键叠着", vec![ev(0, Press, 'a', false), ev(60, Press, 'b', false), ev(90, Release, 'a', false), ev(140, Release, 'b', false)], "ab".into()),
-        ("三个键叠着", vec![ev(0, Press, 't', false), ev(50, Press, 'h', false), ev(90, Press, 'e', false), ev(100, Release, 't', false), ev(120, Release, 'h', false), ev(150, Release, 'e', false)], "the".into()),
-        ("先松上档键：!", vec![ev(0, Press, '!', false), ev(90, Release, '1', false)], "!".into()),
-        ("先松上档键：?", vec![ev(0, Press, '?', false), ev(90, Release, '/', false)], "?".into()),
-        ("A 松成 a", vec![ev(0, Press, 'A', false), ev(90, Release, 'a', false)], "A".into()),
-        ("按住连发", vec![ev(0, Press, 'a', false), ev(500, Press, 'a', false), ev(530, Press, 'a', false), ev(560, Release, 'a', false)], "aaa".into()),
-        ("按住 a 再按上档键连发 A，然后粘 é", vec![ev(0, Press, 'a', false), ev(500, Press, 'A', false), ev(530, Release, 'A', false), ev(1600, Release, 'é', false)], "aAé".into()),
-        ("切窗口丢了松开，过 2 秒粘 é", vec![ev(0, Press, 'a', false), ev(2000, Release, 'é', false)], "aé".into()),
-        ("粘贴 aéb", vec![ev(0, Press, 'a', false), ev(0, Release, 'a', false), ev(1, Release, 'é', false), ev(1, Press, 'b', false), ev(1, Release, 'b', false)], "aéb".into()),
-        ("粘贴 e + 重音 + 合成表情", vec![ev(0, Press, 'e', false), ev(0, Release, 'e', false), ev(0, Release, '\u{301}', false), ev(1, Press, '👩', false), ev(1, Release, '👩', false), ev(1, Release, '\u{200d}', false), ev(1, Press, '💻', false), ev(1, Release, '💻', false)], "e\u{301}👩\u{200d}💻".into()),
-        ("按 Ctrl+V 以后立刻粘 é", vec![ev(0, Press, 'v', true), ev(5, Release, 'é', false), ev(90, Release, 'v', false)], "é".into()),
-        ("粘 éé", vec![ev(0, Release, 'é', false), ev(1, Release, 'é', false)], "éé".into()),
-    ];
-    let run = |events: &[(u64, Event)], bad: bool| -> String {
-        let base = Instant::now();
-        let mut keys = Keys::new(true, false);
-        keys.bad_release = bad;
-        let mut out = String::new();
-        for (t, e) in events {
-            match keys.on(e.clone(), base + Duration::from_millis(*t), false) {
-                Act::Insert(c) => out.push(c),
-                Act::Tab => out.push('\t'),
-                Act::Newline => out.push('\n'),
-                _ => {}
-            }
-        }
-        out
-    };
-    let ok = cases.iter().all(|(_, evs, want)| run(evs, false) == *want);
-    let bad_caught = cases.iter().filter(|(n, evs, want)| (*n == "先松上档键：!" || *n == "先松上档键：?") && run(evs, true) != *want).count() == 2;
-    (ok, bad_caught)
-}
+fn key_filter_checks() -> (bool, bool) { use crossterm::event::{KeyEvent, KeyModifiers}; fn ev(t: u64, kind: KeyEventKind, c: char, ctrl: bool) -> (u64, Event) { let m = if ctrl { KeyModifiers::CONTROL } else { KeyModifiers::empty() }; (t, Event::Key(KeyEvent::new_with_kind(KeyCode::Char(c), m, kind))) } use KeyEventKind::*; let cases: Vec<(&str, Vec<(u64, Event)>, String)> = vec![ ("按一下", vec![ev(0, Press, 'a', false), ev(80, Release, 'a', false)], "a".into()), ("两个键叠着", vec![ev(0, Press, 'a', false), ev(60, Press, 'b', false), ev(90, Release, 'a', false), ev(140, Release, 'b', false)], "ab".into()), ("三个键叠着", vec![ev(0, Press, 't', false), ev(50, Press, 'h', false), ev(90, Press, 'e', false), ev(100, Release, 't', false), ev(120, Release, 'h', false), ev(150, Release, 'e', false)], "the".into()), ("先松上档键：!", vec![ev(0, Press, '!', false), ev(90, Release, '1', false)], "!".into()), ("先松上档键：?", vec![ev(0, Press, '?', false), ev(90, Release, '/', false)], "?".into()), ("A 松成 a", vec![ev(0, Press, 'A', false), ev(90, Release, 'a', false)], "A".into()), ("按住连发", vec![ev(0, Press, 'a', false), ev(500, Press, 'a', false), ev(530, Press, 'a', false), ev(560, Release, 'a', false)], "aaa".into()), ("按住 a 再按上档键连发 A，然后粘 é", vec![ev(0, Press, 'a', false), ev(500, Press, 'A', false), ev(530, Release, 'A', false), ev(1600, Release, 'é', false)], "aAé".into()), ("切窗口丢了松开，过 2 秒粘 é", vec![ev(0, Press, 'a', false), ev(2000, Release, 'é', false)], "aé".into()), ("粘贴 aéb", vec![ev(0, Press, 'a', false), ev(0, Release, 'a', false), ev(1, Release, 'é', false), ev(1, Press, 'b', false), ev(1, Release, 'b', false)], "aéb".into()), ("粘贴 e + 重音 + 合成表情", vec![ev(0, Press, 'e', false), ev(0, Release, 'e', false), ev(0, Release, '\u{301}', false), ev(1, Press, '👩', false), ev(1, Release, '👩', false), ev(1, Release, '\u{200d}', false), ev(1, Press, '💻', false), ev(1, Release, '💻', false)], "e\u{301}👩\u{200d}💻".into()), ("按 Ctrl+V 以后立刻粘 é", vec![ev(0, Press, 'v', true), ev(5, Release, 'é', false), ev(90, Release, 'v', false)], "é".into()), ("粘 éé", vec![ev(0, Release, 'é', false), ev(1, Release, 'é', false)], "éé".into()), ]; let run = |events: &[(u64, Event)], bad: bool| -> String { let base = Instant::now(); let mut keys = Keys::new(true, false); keys.bad_release = bad; let mut out = String::new(); for (t, e) in events { match keys.on(e.clone(), base + Duration::from_millis(*t), false) { Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), _ => {} } } out }; let ok = cases.iter().all(|(_, evs, want)| run(evs, false) == *want); let bad_caught = cases.iter().filter(|(n, evs, want)| (*n == "先松上档键：!" || *n == "先松上档键：?") && run(evs, true) != *want).count() == 2; (ok, bad_caught) }
 fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
     (gap_ms < 50 && burst >= 3) || next_press_15ms
 }
@@ -332,7 +287,6 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
     let _ = disable_raw_mode();
     result
 }
-
 fn child(mode: &str, out: &str, marker: &str) {
     if mode == "wake" || mode == "wake_bad" {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -357,7 +311,6 @@ fn child(mode: &str, out: &str, marker: &str) {
         let _ = std::fs::write(out, text);
     }
 }
-
 fn run_case(mode: &str) -> Result<String, String> {
     let out = tmp(mode);
     let marker = tmp(&format!("{mode}.ready"));
@@ -543,7 +496,6 @@ fn run_case(mode: &str) -> Result<String, String> {
     println!("{mode} result={got:?}");
     Ok(got)
 }
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("child") {
