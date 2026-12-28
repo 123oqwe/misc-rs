@@ -14,3 +14,5 @@ A 松成 a	0:P:A;90:R:a	A
 全 Alt 码粘贴：——回车——	0:R:—;10:R:—;20:P:Enter;25:R:Enter;30:R:—;40:R:—	——\n——
 全 Alt 码粘贴：→回车✓	0:R:→;10:P:Enter;15:R:Enter;20:R:✓	→\n✓
 隔 2 秒按回车照旧发送	0:P:a;5:R:a;10:P:b;15:R:b;20:P:c;25:R:c;2000:P:Enter;2005:R:Enter	abc
+按着 o 敲回车	0:P:o;90:P:Enter;100:R:o;160:R:Enter	o
+按着 o 敲回车、o 最后才松	0:P:o;90:P:Enter;100:R:Enter;160:R:o	o
