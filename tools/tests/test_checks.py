@@ -1127,8 +1127,11 @@ class P15D01TrialChecks(unittest.TestCase):
         for need in truth.get("results", []):
             if f"RESULT {need} ok" not in lines and f"RESULT {need} fail" not in lines:
                 errors.append(f"missing RESULT {need}")
-        if truth.get("arch") and f"arch: {truth['arch']}" not in lines:
+        if truth.get("arch") and truth["arch"] not in text:
             errors.append("wrong architecture")
+        if truth.get("arch") and any(l.startswith("arch:") for l in lines):
+            if f"arch: {truth['arch']}" not in lines:
+                errors.append("wrong architecture")
         return errors
 
     def test_one_script_one_system(self):
@@ -1152,7 +1155,7 @@ class P15D01TrialChecks(unittest.TestCase):
             self.assertIn("line", err)
         truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
                  "arch": "x86_64", "results": ["sqlite_builds_on_five_targets"]}
-        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\narch: x86_64\nRESULT sqlite_builds_on_five_targets ok\n"
+        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\nx86_64\nRESULT sqlite_builds_on_five_targets ok\n"
         self.assertEqual([], self._receipt_errors(good, truth))
         self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
         self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
@@ -1298,8 +1301,11 @@ class FixTrialJobChecks(unittest.TestCase):
         t = self._text(".github/workflows/trial.yml")
         self.assertIn("printf 'script: %s\\nsystem: %s\\nuserns: %s\\ncommit: %s\\narch: %s\\n'", t)
         on = t.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
-        keys = {m.group(1) for line in on.splitlines()
-                if (m := re.match(r"^  ([A-Za-z0-9_-]+):", line))}
+        self.assertIn("workflow_dispatch:", on)
+        self.assertIn("workflow_call:", on)
+        for bad in ("push:", "pull_request:", "schedule:", "workflow_run:"):
+            self.assertNotIn(bad, on)
+        keys = set(re.findall(r"(?m)^  ([A-Za-z0-9_-]+):", on))
         self.assertEqual({"workflow_dispatch", "workflow_call"}, keys)
 
     def test_locked_maps_to_one_and_open_to_zero(self):

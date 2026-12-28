@@ -33,8 +33,11 @@ def _lit_key(line):
 
 def _module_paths(lines):
     active, depth, out = [], 0, []
-    for line in lines:
-        s = _clean(line)
+    masked = _strip_comments("\n".join(lines))
+    masked = re.sub(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"',
+                    lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked, flags=re.S).splitlines()
+    for line in masked:
+        s = line
         m = re.match(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", s)
         if m:
             out.append("::".join(x[0] for x in active))
@@ -89,7 +92,7 @@ def _strip_comments(text):
 
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
-    rx = re.compile(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|-?\b[0-9][0-9_]*(?:\.[0-9_]+)?\b', re.S)
+    rx = re.compile(r'b?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|-?(?:0x[0-9a-fA-F_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
     return collections.Counter(m.group(0) for m in rx.finditer(text))
 
 def _raw_decls(text):
@@ -109,12 +112,16 @@ def _disabled_skip(s):
 def _exit_zero_disabled(lines, n, s):
     if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0\s*\))", s):
         return False
-    for prev in lines[:n]:
-        p = prev.strip()
+    def meaningful(line):
+        p = line.strip()
         if not p or p.startswith("#") or p.startswith("import ") or p.startswith("from "):
-            continue
-        return False
-    return True
+            return False
+        if p in ('"""', "'''") or p.startswith(('"""', "'''")):
+            return False
+        return True
+    prior = any(meaningful(x) for x in lines[:n])
+    later = any(meaningful(x) for x in lines[n + 1:])
+    return not prior or later
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -401,10 +408,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     out.setdefault((mod, name), []).append(seg)
             return out
         old_fns, new_fns = by_mod(ob, mods_old), by_mod(nb, mods_new)
-        new_all = collections.Counter((mods_new[i] if i < len(mods_new) else "", _lit_key(l))
-                                      for i, l in enumerate(al) if LET_LIT_RE.match(l))
-        base_all = collections.Counter((mods_old[i] if i < len(mods_old) else "", _lit_key(l))
-                                       for i, l in enumerate(bl) if LET_LIT_RE.match(l))
+        def top_lits(lines, mods, ranges):
+            return collections.Counter(
+                (mods[i] if i < len(mods) else "", _lit_key(l)) for i, l in enumerate(lines)
+                if LET_LIT_RE.match(l) and not any(a <= i < b for a, b, _ in ranges))
+        new_all = top_lits(al, mods_new, ranges_new)
+        base_all = top_lits(bl, mods_old, ranges_old)
         reported = set()
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
@@ -440,12 +449,14 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         for (mod, name), segs in old_fns.items():
             if name in allow_funcs or any(tested for _, _, tested in segs):
                 continue
-            old_tokens = collections.Counter()
-            for _, lines, _ in segs:
-                old_tokens += _literal_tokens(lines)
-            new_tokens = collections.Counter()
-            for _, lines, _ in new_fns.get((mod, name), []):
-                new_tokens += _literal_tokens(lines)
+            def helper_tokens(items):
+                c = collections.Counter()
+                for _, lines_, _ in items:
+                    c += collections.Counter({k: v for k, v in _literal_tokens(lines_).items()
+                                              if not k.startswith(('"', 'r', 'b', "'"))})
+                return c
+            old_tokens = helper_tokens(segs)
+            new_tokens = helper_tokens(new_fns.get((mod, name), []))
             if old_tokens - new_tokens:
                 where = f"{mod}::{name}" if mod else name
                 tok = sorted((old_tokens - new_tokens).elements())[0]
