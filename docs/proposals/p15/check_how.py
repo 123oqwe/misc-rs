@@ -251,6 +251,9 @@ def _started_ids():
     ids = set()
     cache = {}
     for cid, c in BY.items():
+        if not c.get('tests'):
+            ids.add(cid)
+            continue
         cases = c.get('cases') or []
         if not cases or not isinstance(cases[0], dict):
             continue
@@ -271,7 +274,7 @@ def _started_ids():
                         cache[rel] = ''
                 except OSError:
                     cache[rel] = ''
-            if re.search(r'(?<![A-Za-z0-9_])' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
+            if re.search(r'(?<![A-Za-z0-9_])(?:test_)?' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
                 ids.add(cid)
                 break
     _HOW_STARTED = ids
@@ -329,7 +332,20 @@ def change_notes(i):
         state, ns = _lookup_state(i, c, f, w[-1])
         if state == 'moved':
             notes.extend(ns)
-    return notes
+    for x in (c.get('how') or {}).get('use') or []:
+        if not isinstance(x, dict) or 'old' not in x:
+            continue
+        f = x.get('old')
+        nm = x.get('name')
+        if not isinstance(f, str) or not isinstance(nm, str):
+            continue
+        w = word(nm)
+        if not w:
+            continue
+        state, ns = _lookup_state(i, c, f, w[-1])
+        if state == 'moved':
+            notes.extend(ns)
+    return list(dict.fromkeys(notes))
 
 def check(i, s):
     bad = []; c = BY.get(i)
@@ -465,7 +481,7 @@ def card_id_errors(have, modules_text=None):
 
 def selftest():
     global _HOW_STARTED
-    _HOW_STARTED = set()
+    _HOW_STARTED = None
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)
@@ -489,6 +505,7 @@ def selftest():
     broke(lambda s: s['steps'][0].update(do='照设计做，写 `chain`，把它做完'), '空话')
     broke(lambda s: s['steps'][0].update(do='同上，把 `chain` 也这样写一遍，再接进来'), '指代别处')
     broke(lambda s: s.update(red='就是红的'), 'red 要点名')
+    _HOW_STARTED = set()
     broke(lambda s: s['change'][0].update(at='no_such_fn'), '搜不到', 'P15-B01')
     broke(lambda s: s['change'].pop(), '没写在 change 里', 'P15-B01')
     assert '不是对象' in check(i, None)[0]; broke(lambda s: s['use'].append(None), '类型不对'); broke(lambda s: s['steps'][0].update(do=None), '类型不对'); broke(lambda s: s['steps'][0].update(green={'a': 1}), '类型不对')

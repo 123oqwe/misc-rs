@@ -5149,6 +5149,7 @@ class HowAtStartTests(unittest.TestCase):
     def test_moved_name_by_started_card_prints(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
+            self._unstart(root, "P15-B43")
             self._start_b01(root)
             self._rename_driver(root, "finish")
             r = run_plan(root, "check")

@@ -1853,8 +1853,9 @@ def _p15_how_extra_errors(P, cards, errors):
         return
     try:
         r = subprocess.run([sys.executable, "-I", str(ch)], cwd=P.root, capture_output=True, text=True, timeout=120)
+        note_re = re.compile(r"^`[^`]+` 被 P1[0-5]?-[A-Z]\d\d 改掉了，看它的 `to`$")
         for line in (r.stdout + r.stderr).splitlines():
-            if "改掉了" in line and "被 " in line:
+            if note_re.match(line.strip()):
                 print(line)
         if r.returncode != 0:
             renamed = len(list((P.root / "docs/tasks").glob("p15-*.json"))) == 75 and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json"))
@@ -1868,7 +1869,7 @@ def _p15_how_extra_errors(P, cards, errors):
                     continue
                 if "P1-X55" in s and ("selftest.sh" in s or "discover 必须" in s):
                     continue
-                if "改掉了" in s and "被 " in s:
+                if note_re.match(s):
                     continue
                 errors.append("check_how: " + s.lstrip("- "))
     except Exception as e:
