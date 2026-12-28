@@ -3273,9 +3273,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", card))
         tests_only = {"id": "P15-X59", "owns": ["tests/world/test_world.py"],
                       "tests": ["tests/world/test_world.py"]}
-        changed = ["crates/agent-runner/src/lib.rs"]
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only, changed))
-        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
         for cid, fixture, allowed in (
             ("P15-X05", "evals/daily.json", True),
             ("P15-X40", "tests/joint/docker/web.Dockerfile", True),
@@ -3284,8 +3282,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         ):
             c = {"id": cid, "kind": "outer", "owns": [fixture]}
             self.assertEqual(b["_is_mutation_patch_file"](fixture, c), allowed, cid)
-            self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c, changed), cid)
-            self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
+            self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
         for cid, owns in (
             ("P15-B39", ["docs/guide/start.md"]),
             ("P15-C47", ["docs/protocol/examples/node_mini.py", "docs/protocol/node.md"]),
@@ -3304,26 +3301,15 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         test_only = {"id": "P15-S20", "kind": "tests",
                      "tests": ["crates/agent-gateway/tests/ui/test_walk.py"],
                      "edits": ["crates/agent-gateway/tests/ui/conftest.py"]}
-        changed = ["crates/agent-runner/src/lib.rs"]
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", test_only, changed))
         for path in ("crates/agent-gateway/ui/app.js",
                      "crates/agent-std/profiles/default.toml",
                      "crates/agent-std/prompts/system.md",
                      "packs/web/pack.toml", "install/install.sh",
-                     "clients/js/openagent.js", "tools/inject.py", "tools/package.sh",
-                     "tools/required_tests.txt", "tools/rails_selftest.sh",
+                     "clients/js/openagent.js", "tools/inject.py", "tools/package.sh"):
+            self.assertTrue(b["_is_mutation_patch_file"](path, test_only), path)
+        for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
                      "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
-            self.assertFalse(b["_is_mutation_patch_file"](path, test_only, changed), path)
-        bare = {"id": "P15-F20"}
-        changed = ["crates/agent-runner/src/lib.rs", "tools/break.py", "docs/x.md",
-                   "tools/tests/test_checks.py", "crates/agent-runtime/src/testkit/mod.rs"]
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare, changed))
-        self.assertTrue(b["_is_mutation_patch_file"]("tools/break.py", bare, changed))
-        for path in ("docs/x.md", "tools/tests/test_checks.py",
-                     "crates/agent-runtime/src/testkit/mod.rs"):
-            self.assertFalse(b["_is_mutation_patch_file"](path, bare, changed), path)
-        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare))
-        self.assertFalse(b["_is_mutation_patch_file"]("tools/inject.py", bare, changed))
+            self.assertFalse(b["_is_mutation_patch_file"](path, test_only), path)
 
     def test_real_cards_have_allowed_mutation_product_files(self):
         b = break_module()
@@ -3351,9 +3337,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             for key in ("owns", "edits", "creates"):
                 paths += [p for p in (card.get(key) or []) if isinstance(p, str)]
             allowed_any = any(b["_is_mutation_patch_file"](p, card) for p in paths)
-            changed_ok = b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", card,
-                                                       ["crates/agent-runner/src/lib.rs"])
-            self.assertTrue(allowed_any or changed_ok, cid)
+            fallback_ok = any(b["_is_mutation_patch_file"](p, card)
+                              for p in ("crates/agent-runner/src/lib.rs", "tools/inject.py"))
+            self.assertTrue(allowed_any or fallback_ok, cid)
             for p in card.get("edits") or []:
                 if not isinstance(p, str):
                     continue
@@ -3398,9 +3384,13 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                   ("clients/", "clients/js/openagent.js"),
                                   ("tools/", "tools/inject.py")):
                 if token in text:
-                    self.assertTrue(
-                        b["_is_mutation_patch_file"](sample, card, [sample]), (cid, sample))
-            self.assertNotIn("_FALLBACK_PRODUCT_TOOLS", b)
+                    self.assertTrue(b["_is_mutation_patch_file"](sample, card), (cid, sample))
+            for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
+                         "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
+                if path in (card.get("owns") or []) or path in (card.get("edits") or []) or path in (card.get("creates") or []):
+                    continue
+                self.assertFalse(b["_is_fallback_product_path"](path, cs), (cid, path))
+
     def test_mutation_catches_non_string_reports_mismatch(self):
         b = break_module()
         card, challenges, manifest = self._materials(
@@ -3690,7 +3680,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         return str(root), base, head, check
 
     def _run_script_round(self, b, tmp, root, base, head, check, red_says="challenge went red",
-                          good_out="did 20 rows", red_out=None):
+                          good_out="did 20 rows", red_out=None, pr_body=None):
         globs = b["run_round"].__globals__
         original = globs["_run_cmd"]
 
@@ -3715,7 +3705,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         globs["_run_cmd"] = fake
         try:
             return b["run_round"](root, "P1-X77", base, head, check,
-                                  str(pathlib.Path(tmp) / "o.json"))
+                                  str(pathlib.Path(tmp) / "o.json"), pr_body)
         finally:
             globs["_run_cmd"] = original
 
@@ -3817,6 +3807,52 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             errors = b["run_round"](root, "P1-X77", base, head, check,
                                     str(pathlib.Path(tmp) / "o.json"))
             self.assertIn("补丁内容重复", "\n".join(errors), errors)
+
+    def test_same_challenge_patch_and_bad_path_only_counted_once(self):
+        b = break_module()
+        card, challenges, manifest = self._materials(
+            {"patch": "ch1.patch", "bad": "ch1.patch", "assertion": "script assertion",
+             "script": "check/run.sh"})
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+        trusted = [{"kind": "mutation", "when": "pr", "catches": "x"},
+                   {"kind": "mutation", "when": "pr", "catches": "y"}]
+        card = {"id": "P1-X77", "cases": [{"name": "a", "kind": "err"}]}
+        manifest = {
+            "card": "P1-X77",
+            "patches": [
+                {"id": "p1", "file": "a.rs", "line": 1, "cases": ["a"], "assertion": "boom", "patch": "p1.patch"},
+                {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
+                {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
+            ],
+            "challenges": [
+                {"id": "c1", "catches": "x", "script": "chk/s1.sh",
+                 "patch": "chk/same.patch", "bad": "chk/same.patch", "assertion": "red"},
+                {"id": "c2", "catches": "y", "script": "chk/s2.sh",
+                 "patch": "chk/same.patch", "bad": "chk/same.patch", "assertion": "red"},
+            ],
+        }
+        errors = b["verify_materials"](card, trusted, manifest)
+        self.assertIn("挑战补丁重复使用: chk/same.patch", "\n".join(errors), errors)
+
+    def test_script_without_set_e_middle_failure_is_red(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            script = ("#!/usr/bin/env bash\n"
+                      "echo start\n"
+                      "false\n"
+                      "echo 'did 20 rows'\n")
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch_no_set_e", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": script})
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o.json"))
+            joined = "\n".join(errors)
+            self.assertIn("challenge ch_no_set_e never went red", joined, errors)
     def test_trial_kind_case_entry_needs_plain_result(self):
         b = break_module()
         card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
@@ -3825,21 +3861,17 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         trusted = [{"kind": "pair", "case": "trial_case_name"}]
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(tmp, trusted, [], card=card)
-            body = pathlib.Path(tmp) / "body.txt"
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
-            body.write_text("log\n", encoding="utf-8")
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o1.json"))
+                                    str(pathlib.Path(tmp) / "o1.json"), "log\n")
             self.assertIn("missing RESULT trial_case_name ok", "\n".join(errors), errors)
-            body.write_text("RESULT trial_case_name ok\n", encoding="utf-8")
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o2.json"))
+                                    str(pathlib.Path(tmp) / "o2.json"),
+                                    "RESULT trial_case_name ok\n")
             self.assertEqual(errors, [], errors)
-            body.write_text("RESULT trial_case_name fail\n", encoding="utf-8")
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o3.json"))
+                                    str(pathlib.Path(tmp) / "o3.json"),
+                                    "RESULT trial_case_name fail\n")
             self.assertIn("RESULT is not ok", "\n".join(errors), errors)
-            b["run_round"].__globals__["_PR_BODY_FILE"] = None
 
 
     def test_trial_card_with_runs_needs_result_challenge_ok_in_pr_body(self):
@@ -3854,29 +3886,33 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                   "how": "另挑 15 条日常命令", "red": "结论不对"}],
                 [{"id": "hidden", "when": "pr", "catches": "x"}],
                 card=card)
-            b["run_round"].__globals__["_PR_BODY_FILE"] = None
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o.json"))
+                                    str(pathlib.Path(tmp) / "o.json"), None)
             self.assertIn("missing --pr-body", "\n".join(errors), errors)
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(pathlib.Path(tmp) / "missing.txt")
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o2.json"))
+                                    str(pathlib.Path(tmp) / "o2.json"), None)
             self.assertIn("missing --pr-body", "\n".join(errors), errors)
-            body = pathlib.Path(tmp) / "body.txt"
-            body.write_text("trial log\nRESULT challenge_hidden ok\n", encoding="utf-8")
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o3.json"))
+                                    str(pathlib.Path(tmp) / "o3.json"),
+                                    "trial log\nRESULT challenge_hidden ok\n")
             self.assertEqual(errors, [])
-            body.write_text("RESULT challenge_hidden fail\n", encoding="utf-8")
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o4.json"))
+                                    str(pathlib.Path(tmp) / "o4.json"),
+                                    "RESULT challenge_hidden fail\n")
             self.assertIn("RESULT is not ok", "\n".join(errors), errors)
-            body.write_text("RESULT challenge_hidden ok\nRESULT challenge_hidden fail\n",
-                            encoding="utf-8")
             errors = b["run_round"](root, "P1-X77", base, head, check,
-                                    str(pathlib.Path(tmp) / "o5.json"))
+                                    str(pathlib.Path(tmp) / "o5.json"),
+                                    "RESULT challenge_hidden ok\nRESULT challenge_hidden fail\n")
             self.assertIn("RESULT is not ok", "\n".join(errors), errors)
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o6.json"),
+                                    "`RESULT challenge_hidden ok`\nRESULT challenge_hidden ok，记录在案\n"
+                                    "RESULT challenge_hidden ok 其他文字\n")
+            self.assertEqual(errors, [], errors)
+            errors = b["run_round"](root, "P1-X77", base, head, check,
+                                    str(pathlib.Path(tmp) / "o7.json"),
+                                    "RESULT challenge_hiddenX ok\nRESULT challenge_hidden，ok\n")
+            self.assertIn("missing RESULT challenge_hidden ok", "\n".join(errors), errors)
     def test_script_did_reads_stdout_last_line_ignoring_stderr(self):
         b = break_module()
         with tempfile.TemporaryDirectory() as tmp:
@@ -3937,16 +3973,13 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                   "red_says": "challenge went red"}],
                 check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n"},
                 card=card)
-            body = pathlib.Path(tmp) / "body.txt"
-            body.write_text("trial log\n", encoding="utf-8")
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
             errors = self._run_script_round(b, tmp, root, base, head, check,
-                                            good_out="did 20 rows")
+                                            good_out="did 20 rows", pr_body="trial log\n")
             joined = "\n".join(errors)
             self.assertIn("RESULT challenge_ch1 ok", joined, errors)
-            body.write_text("RESULT challenge_ch1 ok\n", encoding="utf-8")
             errors = self._run_script_round(b, tmp, root, base, head, check,
-                                            good_out="did 20 rows")
+                                            good_out="did 20 rows",
+                                            pr_body="RESULT challenge_ch1 ok\n")
             self.assertEqual(errors, [])
             data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
             rec = next(r for r in data["results"] if r["id"] == "ch1")
@@ -3957,6 +3990,11 @@ class BreakScriptChallengeChecks(unittest.TestCase):
             ("rust", "error[E0425]: cannot find value `x`\nchallenge went red\n"),
             ("import", "ModuleNotFoundError: No module named 'agent_runtime'\nchallenge went red\n"),
             ("pytest", "ERROR collecting tests/test_x.py\nchallenge went red\n"),
+            ("pytest_no_space", "ERROR collecting\nchallenge went red\n"),
+            ("e_import", "E   ImportError: cannot import name x\nchallenge went red\n"),
+            ("e_syntax", "E   SyntaxError: invalid syntax\nchallenge went red\n"),
+            ("collection_count", "3 errors during collection\nchallenge went red\n"),
+            ("collection_one", "1 error during collection\nchallenge went red\n"),
         ):
             with tempfile.TemporaryDirectory() as tmp:
                 root, base, head, check = self._script_repo(
@@ -4018,12 +4056,9 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp, trusted, [{"id": "hidden", "when": "pr", "catches": "x"}], card=card)
-            body = pathlib.Path(tmp) / "body.txt"
-            body.write_text("RESULT challenge_hidden ok\nRESULT challenge_mutation ok\n",
-                            encoding="utf-8")
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
             errors = b["run_round"](
-                root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o1.json"))
+                root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o1.json"),
+                "RESULT challenge_hidden ok\nRESULT challenge_mutation ok\n")
             self.assertIn("challenge mutation missing from check.json",
                           "\n".join(errors), errors)
         with tempfile.TemporaryDirectory() as tmp:
@@ -4032,21 +4067,17 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 [{"id": "hidden", "when": "pr", "catches": "x"},
                  {"id": "mutation", "when": "pr", "catches": "y"}],
                 card=card)
-            body = pathlib.Path(tmp) / "body.txt"
-            body.write_text("RESULT challenge_hidden ok\n", encoding="utf-8")
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
             errors = b["run_round"](
-                root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o2.json"))
+                root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o2.json"),
+                "RESULT challenge_hidden ok\n")
             self.assertIn("challenge mutation missing RESULT challenge_mutation ok",
                           "\n".join(errors), errors)
         with tempfile.TemporaryDirectory() as tmp:
             root, base, head, check = self._script_repo(
                 tmp, trusted, [{"id": "made_up", "when": "pr", "catches": "z"}], card=card)
-            body = pathlib.Path(tmp) / "body.txt"
-            body.write_text("RESULT challenge_made_up ok\n", encoding="utf-8")
-            b["run_round"].__globals__["_PR_BODY_FILE"] = str(body)
             errors = b["run_round"](
-                root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o3.json"))
+                root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o3.json"),
+                "RESULT challenge_made_up ok\n")
             joined = "\n".join(errors)
             self.assertIn("hidden", joined, errors)
             self.assertIn("mutation", joined, errors)
@@ -4129,6 +4160,10 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                               root, check, head), script)
                 self.assertFalse(
                     b["_script_new_tests_ok"](script, [],
+                                              {"new_tests": ["crates/x/src/main.rs"]},
+                                              root, check, head), script)
+                self.assertFalse(
+                    b["_script_new_tests_ok"](script, [],
                                               {"new_tests": ["crates/x/tests/new_chal.rs",
                                                              "crates/x/tests/old.rs"]},
                                               root, check, head), script)
@@ -4154,14 +4189,14 @@ class BreakScriptChallengeChecks(unittest.TestCase):
     def test_bad_patch_without_owns_rejects_tools_and_testkit(self):
         b = break_module()
         bare = {"id": "P15-F20"}
-        changed = ["crates/agent-runner/src/lib.rs"]
+        challenges = [{"catches": "x"}]
         for path in ("tools/break.py", "tools/check_paths.py",
                      "model/gen_vectors.py", "crates/agent-runtime/src/testkit/mod.rs",
                      "tools/tests/test_checks.py", "README.md"):
-            self.assertFalse(b["_is_mutation_patch_file"](path, bare, changed), path)
-        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare, changed))
-        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare))
-        self.assertFalse(b["_is_mutation_patch_file"]("tools/inject.py", bare, changed))
+            self.assertFalse(b["_is_mutation_patch_file"](path, bare, challenges), path)
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare, challenges))
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", bare))
+        self.assertTrue(b["_is_mutation_patch_file"]("tools/inject.py", bare, challenges))
         card = {"id": "P1-X77", "tests": [], "cases": [{"name": "x", "kind": "err"}],
                 "green_cmd": "true"}
         for label, target in (("tools", "tools/break.py"),
@@ -4321,12 +4356,15 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 rc = b["main"](["run", "--repo", root, "--card", "P1-X77",
                                 "--base", base, "--head", head, "--check", check,
-                                "--outcomes", str(pathlib.Path(tmp) / "o2.json"),
+                                "--outcomes", str(pathlib.Path(tmp) / "o2.json")])
+                self.assertNotEqual(rc, 0)
+                rc = b["main"](["run", "--repo", root, "--card", "P1-X77",
+                                "--base", base, "--head", head, "--check", check,
+                                "--outcomes", str(pathlib.Path(tmp) / "o3.json"),
                                 "--pr-body", str(pathlib.Path(tmp) / "missing.txt")])
                 self.assertNotEqual(rc, 0)
-                self.assertEqual(b["_pr_body_text"](), "trial log\nRESULT challenge_hidden ok\n")
-                b["run_round"].__globals__["_PR_BODY_FILE"] = None
-                self.assertIsNone(b["_pr_body_text"]())
+                self.assertNotIn("_PR_BODY_FILE", b)
+                self.assertNotIn("_pr_body_text", b)
         finally:
             for k, v in saved.items():
                 if v is None:
@@ -5945,6 +5983,21 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
                                     "--commit", "mutation-seed"], cwd=TOOLS.parent,
                                    capture_output=True, text=True, timeout=120)
                 self.assertNotEqual(r.returncode, 0, (old, r.stdout, r.stderr))
+
+    def test_selftest_failure_names_seed_and_ledger_index(self):
+        mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
+        seed = "%016x" % mod["ledger_seed"]("mutation-seed")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._audit_copy(tmp)
+            text = path.read_text(encoding="utf-8")
+            self.assertIn('"没理由": 1,', text)
+            path.write_text(text.replace('"没理由": 1,', '"没理由": 2,', 1), encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(path), "--selftest",
+                                "--commit", "mutation-seed"], cwd=TOOLS.parent,
+                               capture_output=True, text=True, timeout=120)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn(seed, r.stderr)
+            self.assertRegex(r.stderr, r"ledger [0-9]+")
 
     def test_selftest_prints_actual_compared_count(self):
         mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))

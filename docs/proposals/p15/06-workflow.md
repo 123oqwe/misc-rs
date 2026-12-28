@@ -89,7 +89,7 @@ X45 仅交一个 tools/break.py，正反样本写在既有测试文件。mutants
 用脚本的挑战要自带一份弄坏的补丁和红时原话：check.json 里写 `bad` 与 `red_says`（也可写 `assertion`，进门先统一成一个字段，后面只认这个字段），脚本最后一行写 `did <数> <什么>`（数至少 1）。正例：`chk/run.sh` 在好树上退出 0 并打印 `did 20 rows`。
 先在好树上跑脚本必须退出 0 且输出不含 `red_says`，否则输出或状态写成 `red_says is already printed on the good tree`。正例：好树输出只有 `did 20 rows`，没有红时那句话。
 再打 `bad` 必须退出非 0 且输出含 `red_says`，否则报 `challenge <名字> never went red: <原因>`，真正把关的是打 `bad` 那遍必须红。正例：打 `bad` 后脚本退出 1 并打印 `red_says` 原话。
-`bad` 只许改产品文件，不许改测试或夹具，范围一律用 `_is_mutation_patch_file`；有 `owns`/`edits`/`creates` 的卡只认其中列出的产品文件；没有 `owns` 的卡只许改这个 PR 自己改过的、不是测试也不是文档的文件（按 changed files diff 与测试/文档判定）。正例：PR 改了 `crates/a/src/x.rs`，无 `owns` 卡的 `bad` 也只改这个文件。
+`bad` 只许改产品文件，不许改测试或夹具，范围一律用 `_is_mutation_patch_file`；有 `owns`/`edits`/`creates` 的卡只认其中列出的产品文件；没写 `owns` 的卡，只许改 `crates/*/src`（`testkit` 除外）和 `break.py` 名单里的交付文件。正例：无 `owns` 卡的 `bad` 只改 `crates/a/src/x.rs`。
 脚本里只要出现 `cargo .*\btest\b`、`nextest`、`unittest`、`pytest` 或 `test_*.py`，该挑战必须在 check.json 写 `new_tests`（脚本带来的全新测试文件路径列表）；只核每个文件在复核分支（check sha tree）上有、在 PR 的头上没有，没写、空、或文件在头上已有都报 `challenge <名字> reruns tests that are already there`。正例：脚本跑 `cargo test --test new_chal`，`new_tests` 写了只存在于复核分支的测试文件。
 mutation 与非 mutation 用同一份脚本记录，`did`、`red_says`、`new_tests`、`bad` 两边都检查。正例：mutation 脚本挑战同样打印 `did` 并检查 `new_tests`。
 同一补丁内容（含 `bad`）重复使用就红。正例：两个挑战各用一份内容不同的 `bad` 补丁。
