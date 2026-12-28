@@ -2644,14 +2644,14 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         tests_only = {"id": "P15-X59", "owns": ["tests/world/test_world.py"],
                       "tests": ["tests/world/test_world.py"]}
         self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
-        for cid, fixture in (
-            ("P15-X05", "evals/daily.json"),
-            ("P15-X40", "tests/joint/docker/web.Dockerfile"),
-            ("P15-X47", "tests/data/drill/packs/crm/pack.toml"),
-            ("P15-X50", "tests/scenarios/docker/server.Dockerfile"),
+        for cid, fixture, allowed in (
+            ("P15-X05", "evals/daily.json", True),
+            ("P15-X40", "tests/joint/docker/web.Dockerfile", True),
+            ("P15-X47", "tests/data/drill/packs/crm/pack.toml", False),
+            ("P15-X50", "tests/scenarios/docker/server.Dockerfile", True),
         ):
             c = {"id": cid, "kind": "outer", "owns": [fixture]}
-            self.assertFalse(b["_is_mutation_patch_file"](fixture, c), cid)
+            self.assertEqual(b["_is_mutation_patch_file"](fixture, c), allowed, cid)
             self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
         for cid, owns in (
             ("P15-B39", ["docs/guide/start.md"]),
@@ -2668,6 +2668,42 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         gh_owned = {"id": "P15-X99", "owns": [".github/workflows/custom.yml"]}
         self.assertTrue(b["_is_mutation_patch_file"](".github/workflows/custom.yml", gh_owned))
         self.assertFalse(b["_is_mutation_patch_file"](".github/workflows/other.yml", gh_owned))
+
+    def test_real_cards_have_allowed_mutation_product_files(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        challenges = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
+                                .read_text(encoding="utf-8")).get("challenges", {})
+        mut_cards = [cid for cid, cs in challenges.items()
+                     if any(isinstance(c, dict) and c.get("kind") == "mutation" and c.get("when") == "pr"
+                            for c in cs)]
+        self.assertGreater(len(mut_cards), 100)
+        for cid in sorted(mut_cards):
+            card = cards.get(cid)
+            self.assertIsNotNone(card, cid)
+            paths = []
+            for key in ("owns", "edits", "creates"):
+                paths += [p for p in (card.get(key) or []) if isinstance(p, str)]
+            allowed_any = any(b["_is_mutation_patch_file"](p, card) for p in paths)
+            fallback_ok = any(b["_is_mutation_patch_file"](p, card)
+                              for p in ("crates/agent-runner/src/lib.rs", "tools/inject.py"))
+            self.assertTrue(allowed_any or fallback_ok, cid)
+            for p in card.get("edits") or []:
+                if not isinstance(p, str):
+                    continue
+                if b["_is_owned_test_path"](p, card) or p.startswith(("check/", "tests/data/")):
+                    continue
+                self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
 
     def test_run_round_mutation_script_positive_and_files_from_check(self):
         b = break_module()

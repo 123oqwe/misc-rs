@@ -525,7 +525,9 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None):
         else:
             if status != "caught":
                 if challenge:
-                    errors.append(f"{rid}: 挑战没过 ({status}): {str(r.get('message') or '')[-200:]}")
+                    msg = str(r.get("message") or "")
+                    detail = msg if len(msg) <= 200 else msg[:100] + "..." + msg[-97:]
+                    errors.append(f"{rid}: 挑战没过 ({status}): {detail}")
                 else:
                     errors.append(f"{rid}: {status}")
             if status == "caught" and r.get("exit") == 0 and r.get("command_exit") == 0:
@@ -866,14 +868,25 @@ def _is_fixture_like_path(path):
     return False
 
 
+def _is_fallback_product_path(path):
+    if re.match(r"^crates/[^/]+/src/", path):
+        return True
+    if path.startswith("tools/"):
+        if path in {"tools/break.py", "tools/gate.py", "tools/plan.py", "tools/outer.py",
+                    "tools/selftest.sh", "tools/lane.sh"} or re.match(r"^tools/check_", path):
+            return False
+        return True
+    return False
+
+
 def _is_mutation_patch_file(path, card):
     owns_edits = []
     if isinstance(card, dict):
-        for key in ("owns", "edits"):
+        for key in ("owns", "edits", "creates"):
             vals = card.get(key)
             if isinstance(vals, list):
                 owns_edits.extend(v for v in vals if isinstance(v, str))
-    if _is_test_file(path, card):
+    if _is_test_file(path, card) or path.startswith("tests/data/"):
         return False
     if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
         return False
@@ -883,7 +896,7 @@ def _is_mutation_patch_file(path, card):
         return False
 
     def blocked(p):
-        if _is_test_file(p, card):
+        if _is_test_file(p, card) or p.startswith("tests/data/"):
             return True
         if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p):
             return True
@@ -894,16 +907,14 @@ def _is_mutation_patch_file(path, card):
         return False
 
     remaining = [p for p in owns_edits if not blocked(p)]
+    if path in owns_edits:
+        return True
     outer_only_fixtures = (
         isinstance(card, dict) and card.get("kind") == "outer"
         and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
     )
-    if outer_only_fixtures:
-        return bool(re.match(r"^crates/[^/]+/src/", path) or path.startswith("tools/"))
-    if path in owns_edits:
-        return True
-    if not remaining:
-        return bool(re.match(r"^crates/[^/]+/src/", path) or path.startswith("tools/"))
+    if not remaining or outer_only_fixtures:
+        return _is_fallback_product_path(path)
     return False
 
 
@@ -932,13 +943,26 @@ def _git_patch_files(tree, patch_text):
         line = line.strip()
         if not line:
             continue
-        m = re.match(r"^rename\s+(.+?)\s+=>\s+(.+?)(?:\s+\(\d+%\))?$", line)
+        m = re.match(r"^(?:rename|copy)\s+(.+?)(?:\s+\(\d+%\))?$", line)
         if m:
-            paths.extend([m.group(1).strip(), m.group(2).strip()])
+            mid = m.group(1).strip()
+            if "{"" => ""}" in mid:
+                pass
+            if "{" in mid and " => " in mid and mid.endswith("}"):
+                pre, rest = mid.split("{", 1)
+                inner = rest[:-1]
+                oldf, newf = inner.split(" => ", 1)
+                paths.extend([(pre + oldf.strip()).strip(), (pre + newf.strip()).strip()])
+            else:
+                parts = mid.split(" => ", 1)
+                if len(parts) != 2:
+                    return None, f"补丁摘要读不出来: {line}"
+                paths.extend([parts[0].strip(), parts[1].strip()])
             continue
-        m = re.match(r"^(?:mode change|create mode|delete mode)\s+\S+(?:\s+=>\s+\S+)?\s+(.+)$", line)
+        m = re.match(r"^(?:mode change|create mode|delete mode)\s+\S+(?:\s+=>\s+\S+)?(?:\s+(.+))?$", line)
         if m:
-            paths.append(m.group(1).strip())
+            if m.group(1):
+                paths.append(m.group(1).strip())
             continue
         return None, f"补丁摘要读不出来: {line}"
     paths = sorted({p for p in paths if p})
@@ -1013,7 +1037,7 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         if not before_ok:
             rec["status"] = "before_failed"
             reason = "没有输出或含断言原文" if rc1 == 0 else f"退出码 {rc1}"
-            rec["message"] = f"未打补丁运行失败（{reason}）: {out1[-1800:]}"
+            rec["message"] = f"{out1[-1800:]}\n原因: 未打补丁运行失败（{reason}）"
             return rec
         err = add_tree()
         if err:
