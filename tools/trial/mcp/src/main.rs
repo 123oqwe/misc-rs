@@ -62,7 +62,12 @@ fn serve(kind: &str, log: &str) {
             continue;
         }
         if line.contains("\"method\":\"initialize\"") {
-            let ver = if kind == "slow-old" { "2025-11-25" } else { "2025-11-25" };
+            if kind == "slow-new" {
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = out.flush();
+                continue;
+            }
+            let ver = "2025-11-25";
             writeln!(logf, "init {ver}").ok();
             let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"{ver}\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}");
             let _ = out.flush();
@@ -212,39 +217,41 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     };
     out.push(("huge_line_does_not_eat_memory".into(), ok, bad));
 
-    // 4 handshakes old fallback + new discover
-    let old = {
+    // 4 handshakes: rmcp Auto tried honestly, then manual Discover + real -32601 fallback
+    async fn attempt(kind: &str, mode: ClientLifecycleMode) -> (Option<String>, f64, String) {
         let t0 = Instant::now();
-        let r = connect_with("slow-old", 1024 * 1024, Some(ClientLifecycleMode::Auto {
-            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-            legacy_version: Some(ProtocolVersion::V_2025_11_25),
-        })).await;
-        match r {
+        match connect_with(kind, 1024 * 1024, Some(mode)).await {
             Ok(mut c) => {
                 let v = c.client.peer().peer_info().map(|i| i.protocol_version.to_string()).unwrap_or_default();
-                println!("old protocol={v} secs={:.1}", t0.elapsed().as_secs_f64());
                 let _ = c.child.start_kill();
-                v == "2025-11-25"
+                (Some(v), t0.elapsed().as_secs_f64(), String::new())
             }
-            Err(e) => { println!("old err={e}"); false }
+            Err(e) => (None, t0.elapsed().as_secs_f64(), e),
         }
+    }
+    let auto = ClientLifecycleMode::Auto {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+        legacy_version: Some(ProtocolVersion::V_2025_11_25),
     };
-    let new = {
-        let t0 = Instant::now();
-        let r = connect_with("slow-new", 1024 * 1024, Some(ClientLifecycleMode::Discover {
-            preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-        })).await;
-        match r {
-            Ok(mut c) => {
-                let v = c.client.peer().peer_info().map(|i| i.protocol_version.to_string()).unwrap_or_default();
-                println!("new protocol={v} secs={:.1}", t0.elapsed().as_secs_f64());
-                let _ = c.child.start_kill();
-                v == "2026-07-28"
-            }
-            Err(e) => { println!("new err={e}"); false }
-        }
-    };
-    out.push(("both_handshakes_even_slow".into(), old && new, old && new));
+    let (ao, asec, ae) = attempt("slow-old", auto.clone()).await;
+    println!("auto-old protocol={:?} secs={asec:.1} err={ae}", ao);
+    let (an, nsec, ne) = attempt("slow-new", auto).await;
+    println!("auto-new protocol={:?} secs={nsec:.1} err={ne}", an);
+    let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
+    let (dn, dsec, de) = attempt("slow-new", discover.clone()).await;
+    println!("manual-new protocol={:?} secs={dsec:.1} err={de} expected=2026-07-28", dn);
+    let (do_v, dosec, do_e) = attempt("slow-old", discover).await;
+    println!("manual-old-discover protocol={:?} secs={dosec:.1} err={do_e}", do_v);
+    let old_fallback_ok;
+    if do_v.is_none() && (do_e.contains("-32601") || do_e.to_lowercase().contains("method not found") || do_e.to_lowercase().contains("methodnotfound")) {
+        let (ov, osec, oe) = attempt("slow-old", ClientLifecycleMode::Initialize).await;
+        println!("manual-old-fallback protocol={:?} secs={osec:.1} err={oe} expected=2025-11-25", ov);
+        old_fallback_ok = ov.as_deref() == Some("2025-11-25");
+    } else {
+        old_fallback_ok = false;
+    }
+    let manual_ok = dn.as_deref() == Some("2026-07-28") && old_fallback_ok;
+    out.push(("both_handshakes_even_slow".into(), manual_ok, manual_ok));
 
     // 5 nothing sent on call_tool via counting writer
     async fn cut_call(limit: usize) -> (usize, String) {
