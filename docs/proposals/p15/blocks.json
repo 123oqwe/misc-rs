@@ -2597,7 +2597,7 @@
     "P15-X01"
    ],
    "late": true,
-   "given": "两条合规矩的场景记录：一条的函数收尾核了账；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
+   "given": "三条合规矩的场景记录：一条的函数收尾核了账；一条收尾只调 `run_cut`，它自己核账；一条只判现成的记录，“凭什么判”一栏写着 `no audit kept_records_are_judged: it only judges records`",
    "when": "跑架子的检查",
    "then": "都过，没有 `no closing audit`",
    "why": "场景卡、外环卡自己写的那几条"
