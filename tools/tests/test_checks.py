@@ -4930,6 +4930,16 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertEqual(status.get("test_j01"), "skipped")
 
 
+    def test_skipped_no_line_with_binary_prefix_is_not_pass(self):
+        g = runpy.run_path(str(TOOLS / "gate.py"))
+        status = g["_parse_test_log"](
+            "        START [   0.1s] agent-cli::bin name\n"
+            "skipped: no external model\n"
+            "        PASS [   0.1s] agent-cli::bin name\n"
+            "test name ... ok\n")
+        self.assertEqual(status.get("name"), "skipped")
+
+
 class X45FixForwardChecks(unittest.TestCase):
     def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
         b = break_module()
