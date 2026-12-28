@@ -564,6 +564,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
         errors.append('the registry change may only add a card to "by"')
         return errors, False
     added = []
+    added_by_name = {}
     for oe, ne in zip(old_entries, new_entries):
         if not isinstance(oe, dict) or not isinstance(ne, dict):
             errors.append('the registry change may only add a card to "by"')
@@ -577,6 +578,7 @@ def _outer_registry_errors(root, mb, head, tid, card):
         for x in nb:
             if x not in ob:
                 added.append(x)
+                added_by_name.setdefault(oe.get("name"), []).append(x)
     for k in set(old) | set(new):
         if k == "outer":
             continue
@@ -592,8 +594,56 @@ def _outer_registry_errors(root, mb, head, tid, card):
                 text += f.read_text(encoding="utf-8", errors="replace") + "\n"
             except OSError:
                 pass
+    def stub_in_fn(cid, check_name):
+        if not check_name or not crates.is_dir():
+            return False
+        for f in crates.rglob("*.rs"):
+            try:
+                src = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            m = re.search(rf"\bfn\s+{re.escape(check_name)}\s*\(", src)
+            if not m:
+                continue
+            i = src.find("{", m.end())
+            if i < 0:
+                continue
+            depth = 0
+            for j in range(i, len(src)):
+                if src[j] == "{":
+                    depth += 1
+                elif src[j] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        body = src[i:j + 1]
+                        if f'stub!("{cid}"' in body or f"stub!('{cid}'" in body:
+                            return True
+                        break
+        return False
     for cid in sorted(set(added)):
-        if f'stub!("{cid}"' not in text and f"stub!('{cid}'" not in text:
+        ok_stub = f'stub!("{cid}"' in text or f"stub!('{cid}'" in text
+        if ok_stub:
+            # if the check's own Rust test body exists, the stub must be inside it
+            names = [n for n, xs in added_by_name.items() if cid in xs]
+            bodies = [stub_in_fn(cid, n) for n in names]
+            # if a Rust body for the check exists at all, require it to hit the stub
+            has_body = False
+            if names and crates.is_dir():
+                for n in names:
+                    if not n:
+                        continue
+                    for f in crates.rglob("*.rs"):
+                        try:
+                            if re.search(rf"\bfn\s+{re.escape(n)}\s*\(", f.read_text(encoding="utf-8", errors="replace")):
+                                has_body = True
+                                break
+                        except OSError:
+                            pass
+                    if has_body:
+                        break
+            if has_body and not any(bodies):
+                ok_stub = False
+        if not ok_stub:
             errors.append(f"no stub {cid} in this run")
     return errors, not errors
 

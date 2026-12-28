@@ -691,14 +691,17 @@ def _collect_markers_from_texts(texts, seams=None):
         moddirs.add(parent)
         moddirs.discard("")
         moddirs.discard("src")
-        def rec(log, fn, pos):
+        modname = parent if stem == "mod" else stem
+        def rec(log, fn, pos, qualify=False):
             if not fn and "::" in log:
                 fn = log.split("::")[-1]
+            if qualify and "::" not in log and modname:
+                log = f"{modname}::{log}"
             out.append({"log": log, "file": rel, "fn": fn, "mods": set(moddirs), "crate": crate})
         for m in re.finditer(r'\bmark!\s*\(\s*"([^"]+)"', code):
-            rec(m.group(1), enclosing(m.start()), m.start())
+            rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
         for m in re.finditer(r'\bhit!\s*\(\s*"([^"]+)"', code):
-            rec(m.group(1), enclosing(m.start()), m.start())
+            rec(m.group(1), enclosing(m.start()), m.start(), qualify=True)
         for m in re.finditer(r'\bvia(?:_async)?!\s*\(\s*([A-Za-z_]\w*)', code):
             ident = m.group(1)
             rec(seams.get(ident, ident), enclosing(m.start()), m.start())
@@ -1378,7 +1381,10 @@ def cmd_filter(a, root):
         if cfg_block:
             block_expr = "all()" if expr == "none()" else f"not ({expr})"
             write_nextest_config(root, cfg_block, block_expr)
-        print(expr)
+        if getattr(a, "cargo_skip", False):
+            print(" ".join(f"--skip {n}" for n in sorted(set(names))))
+        else:
+            print(expr)
         return 0
     names = []
     for e in entries:
@@ -1435,6 +1441,10 @@ def cmd_mine(a, root):
         return 1
     errors, infos = [], []
     tid = a.card
+    rc_log, log_titles, _ = git(root, "log", "--first-parent", "--format=%s", "HEAD")
+    committed = {m.group(1) for m in (TITLE_RE.match(x) for x in log_titles.splitlines()) if m} if rc_log == 0 else set()
+    bc_mine = branch_card(root)
+    own_unmerged = (bc_mine == tid and tid not in committed)
     tests = {e.get("name"): matched_result(data, e.get("name"), root)
              for e in reg.get("outer", []) if isinstance(e, dict) and isinstance(e.get("name"), str)} if data else {}
     for e in reg.get("outer", []):
@@ -1472,7 +1482,7 @@ def cmd_mine(a, root):
             if why:
                 continue
             res = pres
-        if e.get("card") == tid and tid not in merged and res is not None:
+        if e.get("card") == tid and (own_unmerged or tid not in merged) and res is not None:
             run_commit = data.get("commit") if isinstance(data, dict) else None
             cr = classify_result(dict(res, commit=run_commit), name, run_commit, head_sha)
             output = res.get("output") or ""
@@ -1655,6 +1665,7 @@ def main(argv=None):
             p.add_argument("--due", action="store_true")
             p.add_argument("--config-out", default=None)
             p.add_argument("--config-blocking-out", default=None)
+            p.add_argument("--cargo-skip", action="store_true")
         if name in ("gate", "mine", "report"):
             p.add_argument("--results", default=None)
         if name == "gate":
