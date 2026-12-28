@@ -1,0 +1,160 @@
+name: trial
+
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: 'Trial script under tools/trial/'
+        type: string
+        default: sqlite
+      system:
+        description: 'Target system'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - windows-2025
+        default: ubuntu-24.04
+      userns:
+        description: 'Ubuntu unprivileged userns mode'
+        type: choice
+        options:
+          - open
+          - locked
+        default: open
+      generate_lock:
+        description: 'Generate and upload Cargo.lock for sqlite'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      script:
+        required: true
+        type: string
+      system:
+        required: true
+        type: string
+      userns:
+        required: false
+        type: string
+        default: open
+      generate_lock:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  trial:
+    runs-on: ${{ inputs.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then printf '%s\n' "::error::no channel found in rust-toolchain.toml"; exit 1; fi
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - name: userns and bubblewrap
+        if: startsWith(inputs.system, 'ubuntu')
+        run: |
+          if [ "${{ inputs.userns }}" = "locked" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+            value=1
+          else
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            value=0
+          fi
+          printf 'kernel.apparmor_restrict_unprivileged_userns=%s\n' "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)"
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap musl-tools
+          printf 'userns value=%s\n' "$value"
+      - name: run trial
+        env:
+          SCRIPT: ${{ inputs.script }}
+          SYSTEM: ${{ inputs.system }}
+          USERNS: ${{ inputs.userns }}
+        run: |
+          case "$SCRIPT" in *[!a-z0-9_-]*|"") printf 'bad script name\n'; exit 1;; esac
+          userns=-
+          case "$SYSTEM" in ubuntu*) userns="$USERNS";; esac
+          case "$SYSTEM" in
+            macos-15) expect=arm64;; macos-15-intel) expect=x86_64;;
+            ubuntu-24.04|windows-2025) expect=x86_64;; ubuntu-24.04-arm) expect=aarch64;;
+            *) printf 'bad system %s\n' "$SYSTEM"; exit 1;;
+          esac
+          actual="$(uname -m)"
+          [ "$actual" = "$expect" ] || { printf 'architecture mismatch: %s != %s\n' "$actual" "$expect"; exit 1; }
+          out="$RUNNER_TEMP/result.txt"
+          printf 'script: %s\nsystem: %s\nuserns: %s\ncommit: %s\narch: %s\n' "$SCRIPT" "$SYSTEM" "$userns" "$GITHUB_SHA" "$actual" > "$out"
+          base="tools/trial/$SCRIPT"
+          if [ -f "$base/run.sh" ]; then
+            set +e; bash "$base/run.sh" >> "$out" 2>&1; rc=$?; set -e
+          elif [ -f "$base/Cargo.toml" ]; then
+            target=""
+            case "$SYSTEM" in
+              ubuntu-24.04) target=x86_64-unknown-linux-musl;;
+              ubuntu-24.04-arm) target=aarch64-unknown-linux-musl;;
+            esac
+            tf=(); tdir=""
+            if [ -n "$target" ]; then
+              rustup target add "$target"
+              export CC_aarch64_unknown_linux_musl=musl-gcc CC_x86_64_unknown_linux_musl=musl-gcc
+              tf=(--target "$target"); tdir="$target/"
+            fi
+            ext=""; [ "$SYSTEM" = "windows-2025" ] && ext=".exe"
+            if [ "$SCRIPT" = "sqlite" ]; then
+              if [ "${{ inputs.generate_lock }}" = "true" ]; then
+                cargo generate-lockfile --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              fi
+              cargo build --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-full$ext"
+              cargo build --release --locked "${tf[@]}" --no-default-features --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              cp "$base/target/${tdir}release/trial-sqlite$ext" "$RUNNER_TEMP/trial-base$ext"
+              set +e
+              TRIAL_BASE_BIN="$RUNNER_TEMP/trial-base$ext" cargo run --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              rc=$?
+              set -e
+            else
+              set +e
+              cargo run --release --locked "${tf[@]}" --manifest-path "$base/Cargo.toml" >> "$out" 2>&1
+              rc=$?
+              set -e
+            fi
+          else
+            printf 'no trial %s\navailable:\n' "$SCRIPT"
+            ls tools/trial
+            exit 1
+          fi
+          cat "$out"
+          if [ "$rc" -ne 0 ] || grep -q '^RESULT .* fail$' "$out" || ! grep -q '^RESULT .* ok$' "$out"; then exit 1; fi
+      - name: upload result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trial-${{ inputs.script }}-${{ inputs.system }}-${{ github.sha }}
+          path: ${{ runner.temp }}/result.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: upload sqlite lock
+        if: always() && inputs.script == 'sqlite'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trial-sqlite-lock-${{ github.sha }}
+          path: tools/trial/sqlite/Cargo.lock
+          if-no-files-found: error
+          retention-days: 14
