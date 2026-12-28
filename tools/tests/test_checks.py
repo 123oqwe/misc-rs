@@ -5344,7 +5344,7 @@ class HowCheckedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = self._copy(tmp)
             new = root / "crates/agent-cli/src/slash.rs"
-            self.assertFalse(new.exists())
+            new.unlink(missing_ok=True)
             new.parent.mkdir(parents=True, exist_ok=True)
             new.write_text("fn other() {}\n", encoding="utf-8")
             r = self._run(root)

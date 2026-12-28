@@ -76,9 +76,10 @@ def names_write():
         i, how = c['id'], c.get('how')
         if isinstance(how, dict) and names_print(how) != KNOWN.get(i, ''):
             KNOWN.pop(i, None)
-            wrong = [x for x in check(i, how) if '搜不到' in x or 'main 上没有' in x or '的 at 要写' in x]
+            errs = check(i, how)
+            wrong = [x for x in errs if '搜不到' in x or 'main 上没有' in x or '的 at 要写' in x]
             bad += wrong
-            if not wrong and names_print(how): KNOWN[i] = names_print(how)
+            if not errs and names_print(how): KNOWN[i] = names_print(how)
     CHECKED.write_text(json.dumps({i: KNOWN[i] for i in sorted(KNOWN) if i in BY}, indent=0) + '\n', encoding='utf-8')
     print(f'登记了 {len(KNOWN)} 张卡，{len(bad)} 处点名不对')
     for x in bad: print(x)
