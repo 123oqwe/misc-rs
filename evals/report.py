@@ -217,6 +217,9 @@ def majority_passed(rows):
     return sum(1 for row in rows if passed(row)) * 2 > len(rows)
 
 def diff_reports(before_rows, after_rows, max_worse):
+    if not before_rows or not after_rows:
+        print("empty report: nothing to compare", file=sys.stderr)
+        return 2
     duplicate = duplicate_error(before_rows) or duplicate_error(after_rows)
     if duplicate:
         print(duplicate, file=sys.stderr)
