@@ -2253,9 +2253,34 @@ class X56BatchGateChecks(unittest.TestCase):
                        (wf is None or r.get("workflow") == wf) and
                        (event is None or r.get("event") == event)]
                 if "--jq" in args:
-                    print(len([r for r in sel if r.get("conclusion") == "success"]))
+                    expr = args[args.index("--jq") + 1] if args.index("--jq") + 1 < len(args) else ""
+                    successes = [r for r in sel if r.get("conclusion") == "success"]
+                    if "databaseId" in expr:
+                        print(successes[0].get("databaseId", "") if successes else "")
+                    else:
+                        print(len(successes))
                 else:
                     print(json.dumps(sel))
+                sys.exit(0)
+
+            if args[:2] == ["run", "view"]:
+                rid = args[2] if len(args) > 2 else ""
+                runs = load("runs.json", [])
+                run = next((r for r in runs if str(r.get("databaseId")) == str(rid) or str(r.get("id")) == str(rid)), {})
+                jobs = run.get("jobs")
+                if isinstance(jobs, dict):
+                    jobs = [{"name": k, "conclusion": v} for k, v in jobs.items()]
+                elif not isinstance(jobs, list):
+                    jobs = []
+                if "--jq" in args:
+                    expr = args[args.index("--jq") + 1] if args.index("--jq") + 1 < len(args) else ""
+                    if ".jobs[]" in expr:
+                        names = ("test ubuntu-24.04", "test macos-15", "test windows-2025")
+                        print(sum(1 for j in jobs if isinstance(j, dict) and j.get("name") in names and j.get("conclusion") == "success"))
+                    else:
+                        print(len(jobs))
+                else:
+                    print(json.dumps({"jobs": jobs}))
                 sys.exit(0)
 
             if args[:1] == ["api"]:
@@ -2278,6 +2303,14 @@ class X56BatchGateChecks(unittest.TestCase):
                     if (cfg / "artifact_fail").exists():
                         print("artifact API failed", file=sys.stderr)
                         sys.exit(1)
+                    if ep.endswith("/zip"):
+                        aid = ep.split("/actions/artifacts/", 1)[1].split("/", 1)[0]
+                        zname = load("artifact_zips.json", {}).get(str(aid))
+                        if not zname or not (cfg / zname).is_file():
+                            print("artifact zip missing", file=sys.stderr)
+                            sys.exit(1)
+                        sys.stdout.buffer.write((cfg / zname).read_bytes())
+                        sys.exit(0)
                     aid = ep.rsplit("/", 1)[1]
                     print(json.dumps(load("artifacts.json", {}).get(str(aid), {})))
                     sys.exit(0)
@@ -2325,9 +2358,9 @@ class X56BatchGateChecks(unittest.TestCase):
         self._write(root, "Cargo.toml", '[workspace.package]\nversion = "0.2.0"\n')
         d = root / "target" / "gate" / stage
         d.mkdir(parents=True, exist_ok=True)
-        self._write_json(d / "linux.json", {"commit": sha, "run": 101, "scenes": {"AT01": "pass", "AT10": "pass"}})
-        self._write_json(d / "macos.json", {"commit": sha, "run": 102, "scenes": {"AT01": "pass", "AT10": "pass"}})
-        self._write_json(d / "windows.json", {"commit": sha, "run": 103, "scenes": {"AT01": "pass", "AT10": "pass"}})
+        self._write_json(d / "linux.json", {"commit": sha, "run": 101, "result": "pass", "scenes": {"AT01": "pass", "AT10": "pass"}})
+        self._write_json(d / "macos.json", {"commit": sha, "run": 102, "result": "pass", "scenes": {"AT01": "pass", "AT10": "pass"}})
+        self._write_json(d / "windows.json", {"commit": sha, "run": 103, "result": "pass", "scenes": {"AT01": "pass", "AT10": "pass"}})
         self._write_json(d / "drill.json", {"commit": sha, "run": 104, "result": "pass", "crates_changed": 0})
         self._write_json(d / "usability.json", {"commit": sha, "run": 105, "result": "pass",
                                                 "gates": {"usability": "pass", "asks": "pass"}})
@@ -2383,6 +2416,15 @@ class X56BatchGateChecks(unittest.TestCase):
             Token: tok-1
             Issue: 7
             Result: pass
+            step 1: evidence
+            step 2: evidence
+            step 3: evidence
+            step 4: evidence
+            step 5: evidence
+            step 6: evidence
+            step 7: evidence
+            step 8: evidence
+            step 9: evidence
 
             ## 总体通读
             Session: s1 Model: Opus 5.6 Cards: P15-G01
@@ -2525,6 +2567,7 @@ class X56BatchGateChecks(unittest.TestCase):
             return proc.stdout.strip()
 
         git("init", "-b", "main")
+        git("remote", "add", "origin", str(root))
         git("add", ".")
         git("commit", "-m", "base")
         base = git("rev-parse", "HEAD")
@@ -2562,6 +2605,15 @@ class X56BatchGateChecks(unittest.TestCase):
             Token: {{token}}
             Issue: {{issue}}
             Result: {{result}}
+            step 1: evidence
+            step 2: evidence
+            step 3: evidence
+            step 4: evidence
+            step 5: evidence
+            step 6: evidence
+            step 7: evidence
+            step 8: evidence
+            step 9: evidence
 
             ## 总体通读
             Session: s1 Model: Opus 5.6 Cards: P15-G01
@@ -2597,11 +2649,16 @@ class X56BatchGateChecks(unittest.TestCase):
             issue_body = f"Batch: {stage}\nCommit: {cand}\nRound: 1\nToken: tok-1"
         self._write_json(fake / "issues.json", [{"number": 7, "body": issue_body}])
         if runs is None:
-            runs = [{"workflow": "ci.yml", "branch": "main", "event": "push",
-                     "head_sha": tag_sha, "conclusion": "success"}]
-            if tag_on != "main":
-                runs.append({"workflow": "ci.yml", "branch": tag_on, "event": "push",
-                             "head_sha": tag_sha, "conclusion": "success"})
+            jobs_ok = {"test ubuntu-24.04": "success", "test macos-15": "success",
+                       "test windows-2025": "success"}
+            if tag_on == "main":
+                runs = [{"workflow": "ci.yml", "branch": "main", "event": "push",
+                         "head_sha": tag_sha, "conclusion": "success", "databaseId": 501,
+                         "jobs": dict(jobs_ok)}]
+            else:
+                runs = [{"workflow": "ci.yml", "branch": tag_on, "event": "push",
+                         "head_sha": tag_sha, "conclusion": "success", "databaseId": 502,
+                         "jobs": dict(jobs_ok)}]
         self._write_json(fake / "runs.json", runs)
         self._write_json(fake / "nightly.json", {"workflow_runs": [{"head_sha": tag_sha, "conclusion": "success"}]})
         self._write_json(fake / "releases.json", [] if releases is None else releases)
@@ -3332,6 +3389,516 @@ class X56BatchGateChecks(unittest.TestCase):
             proc = self._run_stage(info, "1")
             self.assertEqual(proc.returncode, 1, self._out(proc))
             self.assertIn("query failed", self._out(proc))
+
+
+    def _build_raw_stage(self, tmp, stage="1", arch_true=False):
+        import io
+        import zipfile
+        root = pathlib.Path(tmp) / "repo"
+        fake = pathlib.Path(tmp) / "fake"
+        root.mkdir(parents=True, exist_ok=True)
+        self._write(root, "tools/gate.py", (TOOLS / "gate.py").read_text(encoding="utf-8"))
+        src_bootstrap = TOOLS.parent / "docs" / "proposals" / "p15" / "bootstrap.py"
+        self._write(root, "docs/proposals/p15/bootstrap.py", src_bootstrap.read_text(encoding="utf-8"))
+        self._write(root, "Cargo.toml", '[workspace.package]\nversion = "0.2.0"\n')
+        self._write(root, "README.md", "readme\n")
+        subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "add", "."], cwd=root, check=True, capture_output=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "commit", "-m", "[P15-X27] drill"], cwd=root, check=True, capture_output=True)
+        sha = self.SHA
+        d = root / "target" / "gate" / stage
+        d.mkdir(parents=True, exist_ok=True)
+
+        def wr(name, text):
+            p = d / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding="utf-8")
+            return p
+
+        def meta(name, step, raw, extra=None, exit_code=0, system=None):
+            doc = {"commit": sha, "run": 9001, "step": step,
+                   "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                   "exit_code": exit_code, "command": "test", "raw": raw}
+            if system:
+                doc["system"] = system
+            if extra:
+                doc.update(extra)
+            wr(name, json.dumps(doc, ensure_ascii=False, indent=2) + "\n")
+
+        sys_tests = {
+            "linux": ["test_j01", "test_j02", "test_j03", "test_pg01_base"],
+            "macos": ["test_j02"],
+            "windows": ["test_j02"],
+        }
+        for sysname, tests in sys_tests.items():
+            raw = f"step1-{sysname}.raw.log"
+            wr(raw, "".join(f"PASS [ 0.100s] {t}\n" for t in tests))
+            meta(f"step1-{sysname}.meta.json", 1, raw, system=sysname)
+        wr("step2.raw.log", "doors pass\n")
+        meta("step2.meta.json", 2, "step2.raw.log")
+        wr("step3-usability.raw.log", "usability pass\n")
+        meta("step3-usability.meta.json", 3, "step3-usability.raw.log")
+        wr("step4-audit.raw.log", json.dumps({"ok": True, "rules": {str(i): {"count": 0} for i in range(1, 13)}}) + "\n")
+        meta("step4-audit.meta.json", 4, "step4-audit.raw.log")
+        wr("step4-inject.raw.log", "faults ok\n")
+        meta("step4-inject.meta.json", 4, "step4-inject.raw.log")
+        wr("step5-coverage.raw.json", json.dumps({"data": [{"files": [{"filename": "a.rs"}]}]}) + "\n")
+        meta("step5-coverage.meta.json", 5, "step5-coverage.raw.json")
+        for i in range(1, 9):
+            wr(f"step6-shard-{i}.raw.log", f"mutants shard {i}\n")
+            outcome = f"mutants-shard-{i}/mutants.out/outcomes.json"
+            wr(outcome, json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]}) + "\n")
+            meta(f"step6-shard-{i}.meta.json", 6, f"step6-shard-{i}.raw.log",
+                 {"outcomes": outcome})
+        perf_text = "PERF boot ms=10.0\n" + "".join(f"{k} pass\n" for k in ("UX01", "UX02", "UX03", "UX07"))
+        for i in (1, 2, 3):
+            wr(f"step7-perf-{i}.raw.log", perf_text)
+            meta(f"step7-perf-{i}.meta.json", 7, f"step7-perf-{i}.raw.log")
+        wr("step9-finish-1.raw.log", "fake model: 3/3\n")
+        meta("step9-finish-1.meta.json", 9, "step9-finish-1.raw.log", {"batch": stage})
+        questions = {f"q{i:02d}": ["pass", "pass", "pass"] for i in range(32)}
+        judge = {"commit": sha, "stage": stage, "package": "pkg-test", "criteria": "crit-test",
+                 "result": "pass",
+                 "suites": {f"finish-{stage}": {"runs": ["pass", "pass", "pass"]},
+                            "regression": {"questions": questions}}}
+        wr("step9-judge-all.raw.log", json.dumps(judge, ensure_ascii=False) + "\n")
+        meta("step9-judge-all.meta.json", 9, "step9-judge-all.raw.log")
+        review = (f"Commit: {sha}\nRound: 1\nToken: " + "tok" + "-1" + "\nResult: pass\n"
+                  + "".join(f"step {i}: evidence\n" for i in range(1, 10))
+                  + "\n## 总体通读\nSession: s1 Model: Opus 5.6 Cards: P15-G01\n"
+                  + "\n## 状态机、事务、权限通读\nSession: s2 Model: Fable 5.2 Cards: P15-G01\n"
+                  + "\n## 校验“管得太死的”\nSession: s3 Model: Opus 5.6 Cards: P15-G01\n"
+                  + "\n## 证据与未运行项\nnone\n")
+        self._write(root, f"docs/gates/{stage}-review-1.md", review)
+        env = self._env(tmp, fake)
+        if arch_true:
+            env["GITHUB_ACTIONS"] = "true"
+        self._write_json(fake / "issues.json", [{
+            "number": 7,
+            "body": f"Batch: {stage}\nCommit: {sha}\nRound: 1\nToken: tok-1",
+        }])
+        self._write_json(fake / "nightly.json", {"workflow_runs": [
+            {"head_sha": sha, "branch": "main", "status": "completed", "conclusion": "success",
+             "created_at": "2026-12-28T01:00:00Z"}]})
+        info = {"tmp": pathlib.Path(tmp), "root": root, "fake": fake, "stage_dir": d,
+                "env": env, "sha": sha, "artifact_id": 777}
+        self._refresh_raw_artifacts(info)
+        return info
+
+    def _refresh_raw_artifacts(self, info):
+        import io
+        import zipfile
+        d = info["stage_dir"]
+        aid = info["artifact_id"]
+        buf = io.BytesIO()
+        mapping = {}
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(d.rglob("*")):
+                if p.is_file() and p.name != "artifacts.json":
+                    rel = str(p.relative_to(d)).replace("\\", "/")
+                    mapping[rel] = aid
+                    zf.write(p, rel)
+        zname = f"raw-{aid}.zip"
+        (info["fake"] / zname).write_bytes(buf.getvalue())
+        digest = "sha256:" + hashlib.sha256(buf.getvalue()).hexdigest()
+        self._write_json(d / "artifacts.json", mapping)
+        artifacts = {str(aid): {
+            "id": aid, "name": f"gate-{d.name}", "digest": digest,
+            "workflow_run": {"head_sha": info["sha"], "id": 9001},
+        }}
+        self._write_json(info["fake"] / "artifacts.json", artifacts)
+        self._write_json(info["fake"] / "artifact_zips.json", {str(aid): zname})
+
+    def test_raw_evidence_full_pass_and_every_bad_way_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+            report = (info["root"] / "docs/gates/1.md").read_text(encoding="utf-8")
+            self.assertIn("step 1:", report)
+            self.assertIn("step 9:", report)
+            self.assertIn("real models: not run", report)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1", arch_true=True)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+
+        def bad_mutate_linux_empty(i):
+            (i["stage_dir"] / "step1-linux.raw.log").write_text("", encoding="utf-8")
+        def bad_meta_no_exit(i):
+            p = i["stage_dir"] / "step1-macos.meta.json"
+            d = json.loads(p.read_text(encoding="utf-8")); d.pop("exit_code", None)
+            p.write_text(json.dumps(d), encoding="utf-8")
+        def bad_linux_fail(i):
+            p = i["stage_dir"] / "step1-linux.raw.log"
+            p.write_text(p.read_text(encoding="utf-8").replace("PASS [ 0.100s] test_j01", "FAIL [ 0.100s] test_j01"), encoding="utf-8")
+        def bad_drill_raw(i):
+            (i["stage_dir"] / "step2.raw.log").unlink()
+        def bad_usability(i):
+            p = i["stage_dir"] / "step3-usability.meta.json"
+            d = json.loads(p.read_text(encoding="utf-8")); d["exit_code"] = 1
+            p.write_text(json.dumps(d), encoding="utf-8")
+        def bad_audit_json(i):
+            (i["stage_dir"] / "step4-audit.raw.log").write_text("{bad", encoding="utf-8")
+        def bad_audit_count(i):
+            (i["stage_dir"] / "step4-audit.raw.log").write_text(json.dumps(
+                {"ok": False, "rules": {str(j): {"count": 1 if j == 1 else 0} for j in range(1, 13)}}), encoding="utf-8")
+        def bad_coverage(i):
+            (i["stage_dir"] / "step5-coverage.raw.json").write_text("not json", encoding="utf-8")
+        def bad_mutant_shard(i):
+            (i["stage_dir"] / "step6-shard-8.meta.json").unlink()
+        def bad_mutant_outcome(i):
+            p = i["stage_dir"] / "mutants-shard-3/mutants.out/outcomes.json"
+            p.write_text(json.dumps({"outcomes": [{"scenario": {"Mutant": {"name": "m"}}, "summary": "Wat"}]}), encoding="utf-8")
+        def bad_perf_run(i):
+            (i["stage_dir"] / "step7-perf-2.meta.json").unlink()
+        def bad_perf_ux(i):
+            for n in (1, 2, 3):
+                q = i["stage_dir"] / f"step7-perf-{n}.raw.log"
+                q.write_text(q.read_text(encoding="utf-8").replace("UX07 pass", "UX07 broken"), encoding="utf-8")
+        def bad_finish(i):
+            (i["stage_dir"] / "step9-finish-1.raw.log").write_text("nothing useful\n", encoding="utf-8")
+        def bad_judge(i):
+            (i["stage_dir"] / "step9-judge-all.raw.log").write_text("not json\n", encoding="utf-8")
+        cases = [
+            ("linux-empty", bad_mutate_linux_empty, "linux: raw output is empty"),
+            ("meta-no-exit", bad_meta_no_exit, "macos: meta has no exit code"),
+            ("linux-fail", bad_linux_fail, "step 1:"),
+            ("drill-raw", bad_drill_raw, "drill: raw output missing"),
+            ("usability", bad_usability, "usability: fail"),
+            ("usability-raw", lambda i: (i["stage_dir"] / "step3-usability.raw.log").write_text("garbage\n", encoding="utf-8"), "usability: cannot read raw output"),
+            ("audit-json", bad_audit_json, "audit: cannot read raw output"),
+            ("audit-count", bad_audit_count, "1: 1"),
+            ("coverage", bad_coverage, "coverage: cannot read raw output"),
+            ("mutant-shard", bad_mutant_shard, "mutants: missing shard 8"),
+            ("mutant-outcome", bad_mutant_outcome, "unknown result Wat"),
+            ("perf-run", bad_perf_run, "step 7:"),
+            ("perf-ux", bad_perf_ux, "UX07"),
+            ("finish", bad_finish, "cannot read raw output"),
+            ("judge", bad_judge, "judge-all: cannot read raw output"),
+        ]
+        for label, mutate, needle in cases:
+            with self.subTest(raw_bad=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_raw_stage(tmp, "1")
+                mutate(info)
+                self._refresh_raw_artifacts(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, label + ": " + self._out(proc))
+                self.assertIn(needle, self._out(proc), label + ": " + self._out(proc))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            p = info["stage_dir"] / "step1-windows.meta.json"
+            p.write_text(p.read_text(encoding="utf-8").replace('"commit": "' + self.SHA + '"',
+                                                              '"commit": "' + self.OTHER + '"'), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("windows: result is for another commit", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            p = info["stage_dir"] / "step1-macos.meta.json"
+            p.write_text(p.read_text(encoding="utf-8").replace('"exit_code"', '"x_code"'), encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("meta has no exit code", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            p = info["stage_dir"] / "step1-linux.raw.log"
+            p.write_text(p.read_text(encoding="utf-8").replace("PASS [ 0.100s] test_j01", "FAIL [ 0.100s] test_j01"), encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("does not match artifact 777", self._out(proc))
+
+    def test_issue_and_report_step_bad_samples_are_red(self):
+        def issue_mut(body_mut=None, fail=False):
+            def mutate(info):
+                if fail:
+                    (info["fake"] / "issues_fail").write_text("1", encoding="utf-8")
+                    return
+                issues = json.loads((info["fake"] / "issues.json").read_text(encoding="utf-8"))
+                issues[0]["body"] = body_mut(issues[0]["body"])
+                self._write_json(info["fake"] / "issues.json", issues)
+            return mutate
+        cases = [
+            ("lookup-fail", issue_mut(fail=True), "acceptance issue lookup failed"),
+            ("no-token", issue_mut(lambda b: "\n".join(x for x in b.splitlines() if not x.startswith("Token:"))),
+             "acceptance issue has no token"),
+            ("no-round", issue_mut(lambda b: "\n".join(x for x in b.splitlines() if not x.startswith("Round:"))),
+             "acceptance issue has no round"),
+            ("no-issue", lambda info: self._write_json(info["fake"] / "issues.json", []),
+             "no acceptance issue for batch 1"),
+        ]
+        for label, mutate, needle in cases:
+            with self.subTest(issue=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, "1")
+                mutate(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn(needle, self._out(proc))
+
+        def report_bad(line_mut):
+            def mutate(info):
+                p = info["root"] / "docs/gates/1-review-1.md"
+                text = p.read_text(encoding="utf-8")
+                p.write_text(line_mut(text), encoding="utf-8")
+            return mutate
+        report_cases = [
+            ("only-result", report_bad(lambda t: "Commit: " + self.SHA + "\nResult: pass\n"),
+             "step 1: no result"),
+            ("missing-step", report_bad(lambda t: "\n".join(x for x in t.splitlines() if not x.startswith("step 5:")) + "\n"),
+             "step 5: no result"),
+            ("dup-step", report_bad(lambda t: t.replace("step 5: evidence", "step 5: evidence\nstep 5: evidence")),
+             "duplicate step line"),
+            ("extra-step", report_bad(lambda t: t.replace("step 9: evidence", "step 9: evidence\nstep 11: extra")),
+             "unexpected step line"),
+        ]
+        for label, mutate, needle in report_cases:
+            with self.subTest(report=label), tempfile.TemporaryDirectory() as tmp:
+                info = self._build_stage(tmp, "1")
+                mutate(info)
+                proc = self._run_stage(info, "1")
+                self.assertEqual(proc.returncode, 1, self._out(proc))
+                self.assertIn(needle, self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            gate_doc = info["root"] / "docs/gates/1.md"
+            gate_doc.write_text("Result: pass\nCommit: " + info["cand"] + "\nCandidate: " + info["cand"] + "\nBatch: 1\n", encoding="utf-8")
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("step 1: no result", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            gate_doc = info["root"] / "docs/gates/1.md"
+            text = gate_doc.read_text(encoding="utf-8")
+            gate_doc.write_text(text.replace("step 9: evidence", "step 9: evidence\nstep 9: evidence"), encoding="utf-8")
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("duplicate step line", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            issues = json.loads((info["fake"] / "issues.json").read_text(encoding="utf-8"))
+            issues[0]["body"] = "\n".join(x for x in issues[0]["body"].splitlines() if not x.startswith("Token:"))
+            self._write_json(info["fake"] / "issues.json", issues)
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("acceptance issue has no token", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            issues = json.loads((info["fake"] / "issues.json").read_text(encoding="utf-8"))
+            issues[0]["body"] = "\n".join(x for x in issues[0]["body"].splitlines() if not x.startswith("Round:"))
+            self._write_json(info["fake"] / "issues.json", issues)
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0)
+            self.assertIn("acceptance issue has no round", out)
+
+    def test_nightly_candidate_and_red_then_green(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            self._write_json(info["fake"] / "nightly.json", {"workflow_runs": [
+                {"head_sha": self.OTHER, "branch": "main", "status": "completed",
+                 "conclusion": "failure", "created_at": "2026-12-28T01:00:00Z"},
+                {"head_sha": self.OTHER, "branch": "main", "status": "completed",
+                 "conclusion": "success", "created_at": "2026-12-28T02:00:00Z"},
+                {"head_sha": self.SHA, "branch": "main", "status": "completed",
+                 "conclusion": "success", "created_at": "2026-12-28T00:00:00Z"},
+            ]})
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            self._write_json(info["fake"] / "nightly.json", {"workflow_runs": [
+                {"head_sha": self.OTHER, "branch": "main", "status": "completed",
+                 "conclusion": "success", "created_at": "2026-12-28T02:00:00Z"},
+            ]})
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("nightly: no result on this commit", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_stage(tmp, "1")
+            self._write_json(info["fake"] / "nightly.json", {"workflow_runs": [
+                {"head_sha": self.SHA, "branch": "main", "status": "completed",
+                 "conclusion": "success", "created_at": "2026-12-28T01:00:00Z"},
+                {"head_sha": self.SHA, "branch": "main", "status": "in_progress",
+                 "conclusion": None, "created_at": "2026-12-28T02:00:00Z"},
+            ]})
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+
+    def test_release_patch_push_three_systems_and_fetch_failure(self):
+        jobs_ok = {"test ubuntu-24.04": "success", "test macos-15": "success",
+                   "test windows-2025": "success"}
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.2.1", tag_on="release/0.2")
+            runs = json.loads((info["fake"] / "runs.json").read_text(encoding="utf-8"))
+            for r in runs:
+                if r.get("branch") == "release/0.2":
+                    r["event"] = "pull_request"
+            self._write_json(info["fake"] / "runs.json", runs)
+            rc, out = self._run_release(info, "v0.2.1", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("这个提交没有在 main 上通过 CI", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.2.1", tag_on="release/0.2")
+            runs = json.loads((info["fake"] / "runs.json").read_text(encoding="utf-8"))
+            for r in runs:
+                if r.get("branch") == "release/0.2":
+                    r["jobs"].pop("test macos-15", None)
+            self._write_json(info["fake"] / "runs.json", runs)
+            rc, out = self._run_release(info, "v0.2.1", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("这个提交没有在 main 上通过 CI", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp, version="0.2.1", tag_on="release/0.2")
+            runs = json.loads((info["fake"] / "runs.json").read_text(encoding="utf-8"))
+            runs = [r for r in runs if r.get("branch") == "main"]
+            runs.append({"workflow": "nightly.yml", "branch": "release/0.2", "event": "workflow_dispatch",
+                         "head_sha": info["tag"], "conclusion": "success", "databaseId": 701,
+                         "jobs": dict(jobs_ok)})
+            self._write_json(info["fake"] / "runs.json", runs)
+            rc, out = self._run_release(info, "v0.2.1", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("这个提交没有在 main 上通过 CI", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            subprocess.run(["git", "remote", "remove", "origin"], cwd=info["root"],
+                           check=True, capture_output=True)
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("cannot fetch commit", out)
+
+    def test_raw_unauthorized_regression_and_j16_do_not_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            p = info["stage_dir"] / "step9-judge-all.raw.log"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"].pop("regression", None)
+            p.write_text(json.dumps(doc, ensure_ascii=False) + "\n", encoding="utf-8")
+            (info["root"] / "README.md").write_text(
+                "Not checked with real models: regression\n", encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 0, self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            p = info["stage_dir"] / "step9-judge-all.raw.log"
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            doc["suites"].pop("regression", None)
+            p.write_text(json.dumps(doc, ensure_ascii=False) + "\n", encoding="utf-8")
+            self._refresh_raw_artifacts(info)
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("regression: no result", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "A")
+            (info["stage_dir"] / "step9-j16.raw.log").write_text("all four ways pass\n", encoding="utf-8")
+            (info["stage_dir"] / "step9-j16.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 0, "command": "python3 -I evals/test_four_ways.py",
+                "raw": "step9-j16.raw.log"}, ensure_ascii=False), encoding="utf-8")
+            g = runpy.run_path(str(TOOLS / "gate.py"))
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](info["root"], info["stage_dir"], "A", info["sha"])
+            jobs = docs["jobs.json"][0]["jobs"]
+            j16 = next(r for r in jobs if r.get("id") == "J16")
+            self.assertNotEqual(j16.get("status"), "pass")
+            self.assertFalse(j16.get("authorized"))
+            (info["stage_dir"] / "step9-j16.meta.json").write_text(json.dumps({
+                "commit": info["sha"], "run": 9001, "step": 9,
+                "start": "2026-12-28T00:00:00Z", "end": "2026-12-28T00:00:01Z",
+                "exit_code": 0, "command": "python3 -I evals/test_four_ways.py",
+                "raw": "step9-j16.raw.log", "authorized": True}, ensure_ascii=False), encoding="utf-8")
+            docs, _errs, _nd, _ts = g["_raw_stage_evidence"](info["root"], info["stage_dir"], "A", info["sha"])
+            j16 = next(r for r in docs["jobs.json"][0]["jobs"] if r.get("id") == "J16")
+            self.assertEqual(j16.get("status"), "pass")
+            self.assertTrue(j16.get("authorized"))
+
+    def test_raw_missing_artifact_id_and_release_fetch_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._build_raw_stage(tmp, "1")
+            mapping_path = info["stage_dir"] / "artifacts.json"
+            mapping = json.loads(mapping_path.read_text(encoding="utf-8"))
+            mapping.pop("step2.raw.log")
+            mapping_path.write_text(json.dumps(mapping, ensure_ascii=False), encoding="utf-8")
+            proc = self._run_stage(info, "1")
+            self.assertEqual(proc.returncode, 1, self._out(proc))
+            self.assertIn("step2.raw.log: no artifact id", self._out(proc))
+        with tempfile.TemporaryDirectory() as tmp:
+            info = self._setup_release(tmp)
+            gate_doc = info["root"] / "docs/gates/1.md"
+            text = gate_doc.read_text(encoding="utf-8")
+            gate_doc.write_text(text.replace(info["cand"], "c" * 40), encoding="utf-8")
+            rc, out = self._run_release(info, "v0.2.0", info["tag"])
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("cannot fetch candidate " + "c" * 40, out)
+
+    def test_manual_batch_capture_contract(self):
+        manual = (TOOLS.parent / ".github/workflows/manual.yml").read_text(encoding="utf-8")
+        lines = manual.splitlines()
+        starts = [(i, l[2:-1]) for i, l in enumerate(lines)
+                  if re.match(r"^  [a-z0-9-]+:\s*$", l)]
+        blocks = {}
+        for pos, (start, name) in enumerate(starts):
+            end = starts[pos + 1][0] if pos + 1 < len(starts) else len(lines)
+            blocks[name] = "\n".join(lines[start:end])
+        batch = blocks["batch"]
+        systems = blocks["batch-systems"]
+        for needle in [
+            "step1-$SYSTEM.meta.json", "step1-$SYSTEM.raw.log",
+        ]:
+            self.assertIn(needle, systems, needle)
+        for needle in [
+            "step2.meta.json", "step2.raw.log",
+            "step3-usability.meta.json", "step3-asks.meta.json",
+            "step4-audit.meta.json", "step4-inject.meta.json",
+            "step5-coverage.meta.json", "step5-coverage.raw.json",
+            "step6-shard-$i.meta.json", "step6-shard-$i.raw.log",
+            "step7-perf-$i.meta.json", "step7-perf-$i.raw.log",
+            "step9-finish-$BATCH.meta.json", "step9-judge-all.meta.json",
+            "step9-regression-$suite.meta.json", "step9-j16.meta.json",
+            "start=$(date -u +%FT%TZ)", "end=$(date -u +%FT%TZ)", "exit_code",
+        ]:
+            self.assertIn(needle, batch, needle)
+        for needle in [
+            "没有 Cargo.toml，等 P15-G01",
+            "没有 tests/consumer/Cargo.toml，等 P15-X27",
+            "没有 tools/outer.py，等 P15-X05",
+            "没有 evals/asks.py，等 P15-D43",
+            "没有 evals/audit.py，等 P15-X01",
+            "没有 tools/inject.py，等 P15-D03",
+            "没有 evals/real/run.py",
+            "没有 evals/batch.py，等 P15-D05",
+            "没有 evals/test_four_ways.py，等 P15-D14",
+            '--shard "$i/8"', "timeout 120m", "git describe --tags",
+            "--in-diff", "docs/perf/lines.toml", "没有基线",
+        ]:
+            self.assertIn(needle, batch if needle != "没有 Cargo.toml，等 P15-G01" else systems, needle)
+        self.assertNotIn("evals/run.sh scenarios", systems)
+        self.assertNotIn('"result": "pass"', batch)
+        self.assertNotIn("fail when evidence is red", manual)
+        self.assertNotIn("pkg-{sha[:8]}", manual)
+        self.assertNotIn("criteria-v1", manual)
+        self.assertNotIn('"violations": 0', manual)
+        self.assertIn("bootstrap.py", manual)
+        gate = (TOOLS / "gate.py").read_text(encoding="utf-8")
+        self.assertIn("def progressive_manifest(root)", gate)
+        self.assertIn("def job_manifest(root)", gate)
+        self.assertIn("docs/proposals/p15/bootstrap.py", gate)
+        self.assertIn('"J13": ["linux", "macos", "windows"]', manual)
+        for job in ("provider-live", "rails-g1", "compat-gen", "perf-full", "evals-scenarios"):
+            body = blocks[job]
+            self.assertNotIn("inputs.job == 'none'", body)
+            self.assertNotIn("inputs.job == 'batch'", body)
+            self.assertIn("inputs.batch == '' || inputs.batch == 'none'", body)
+            self.assertNotIn("inputs.job == 'provider-live'", blocks["batch"])
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn('git fetch origin "$GITHUB_SHA"', release)
+        self.assertIn("cannot fetch commit", release)
+        self.assertNotIn('nightly.yml --branch "$branch"', release)
+        self.assertNotIn('--branch "$branch" --commit "$GITHUB_SHA"', release)
 
 
 class X45FixForwardChecks(unittest.TestCase):

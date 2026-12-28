@@ -124,3 +124,29 @@ fn release_fetches_candidate_with_credentials_and_no_pr_fallback() {
         "a patch release must not pass on a ci.yml run without a push event"
     );
 }
+
+#[test]
+fn release_check_version_permissions_token_and_explicit_fetch() {
+    let body = job("check-version");
+    assert!(body.contains("contents: read"), "check-version needs contents: read");
+    assert!(body.contains("pull-requests: read"), "check-version needs pull-requests: read");
+    assert!(body.contains("persist-credentials: true"), "checkout must keep the token for fetch");
+    assert!(body.contains("fetch-depth: 0"), "checkout must fetch full history");
+    assert!(body.contains("git fetch origin \"$GITHUB_SHA\""),
+        "check-version must explicitly fetch the tagged commit");
+    assert!(body.contains("cannot fetch commit"), "fetch failure must name its reason");
+}
+
+#[test]
+fn release_patch_requires_release_branch_ci_push_three_systems() {
+    let body = job("check-version");
+    assert!(body.contains("--event push"),
+        "patch releases may only use a push-triggered ci.yml run on release/X.Y");
+    assert!(!body.contains("pull_request"),
+        "a pull_request ci.yml run must not satisfy the release check");
+    assert!(body.contains("test ubuntu-24.04") && body.contains("test macos-15")
+            && body.contains("test windows-2025"),
+        "patch release CI proof must require all three systems to have run");
+    assert!(!body.contains("nightly.yml"),
+        "nightly runs are not accepted in place of the release branch ci.yml push run");
+}
