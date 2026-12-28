@@ -249,7 +249,7 @@ def _match_any(p, pats):
     for pat in pats:
         if not isinstance(pat, str):
             continue
-        if p == pat or (pat.endswith("/") and p.startswith(pat)):
+        if p == pat or p.startswith(pat.rstrip("/") + "/"):
             return True
         if any(ch in pat for ch in "*?[") and fnmatch.fnmatchcase(p, pat):
             return True
@@ -530,8 +530,6 @@ def main() -> int:
                 ensure_labels()
                 if "golden-ok" not in valid:
                     errors.append(f"samples on main never change: {p}")
-            elif ROOT_DATA_RE.match(p) and in_base and changed_now and not placeholder and added_only:
-                allowed = True
             if MIG_RE.match(p) and in_base and changed_now:
                 errors.append(f"migrations on main never change: {p}")
             if TEST_RE.match(p) and in_base:

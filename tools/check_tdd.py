@@ -45,7 +45,7 @@ def p15_paths(card):
     fixtures = [f for f in card.get("fixtures") or [] if isinstance(f, str)]
     return allowed, fixtures
 def is_fixture(p, fixtures):
-    return any(p == f or (f.endswith("/") and p.startswith(f)) or
+    return any(p == f or p.startswith(f.rstrip("/") + "/") or
                (any(ch in f for ch in "*?[") and fnmatch.fnmatchcase(p, f)) for f in fixtures)
 def first_ok(p, allowed, fixtures):
     return p in allowed or is_fixture(p, fixtures)
@@ -90,6 +90,8 @@ def check_proof(card, proof):
         elif c.get("run"):
             if not isinstance(e, dict) or not e.get("run_ok"):
                 errs.append(f"{name}: trial run case needs a successful run result")
+        elif kind == "tests" and isinstance(e, dict) and e.get("status") == "passed" and e.get("red_after_break"):
+            pass
         elif kind == "outer" and proof.get("by_all_merged"):
             if not isinstance(e, dict) or e.get("status") != "passed":
                 errs.append(f"{name}: outer check with all by merged must be green first")
@@ -168,11 +170,12 @@ def main() -> int:
         labels = check_labels(root, head)[1]
         if not commits:
             bad.append("没有提交")
-        enforce_first = card.get("kind") not in ("gate", "docs") and bool(allowed or fixtures)
+        enforce_first = card.get("kind") not in ("docs",) and bool(allowed or fixtures)
         if commits:
             first = changes[0]
             if enforce_first:
-                if not any(first_ok(p, allowed, fixtures) for p in first):
+                if not any(first_ok(p, allowed, fixtures) for p in first) or \
+                        (allowed and not any(p in allowed for p in first)):
                     bad.append("第 1 个提交没有改本卡 tests 里的文件（空提交也不行）")
                 for p in first:
                     if not first_ok(p, allowed, fixtures):
