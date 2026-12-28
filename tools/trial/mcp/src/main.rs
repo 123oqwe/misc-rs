@@ -1,7 +1,7 @@
-use rmcp::model::{CallToolRequestParams, ProtocolVersion};
-use rmcp::service::{RoleClient, ServiceError};
+use rmcp::model::{CallToolRequestParams, ErrorData, ListRootsRequestMethod, ListRootsResult, ProtocolVersion};
+use rmcp::service::{RequestContext, RoleClient, ServiceError};
 use rmcp::transport::async_rw::AsyncRwTransport;
-use rmcp::{ClientLifecycleMode, ClientServiceExt, ServiceExt};
+use rmcp::{ClientHandler, ClientLifecycleMode, ClientServiceExt, ServiceExt};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -120,7 +120,14 @@ impl<W: AsyncRead + Unpin> AsyncRead for CountingWriter<W> {
     }
 }
 
-struct Conn { child: tokio::process::Child, client: rmcp::service::RunningService<RoleClient, ()>, log: String }
+struct NoRoots;
+impl ClientHandler for NoRoots {
+    fn list_roots(&self, _context: RequestContext<RoleClient>) -> impl std::future::Future<Output = Result<ListRootsResult, ErrorData>> + Send + '_ {
+        std::future::ready(Err(ErrorData::method_not_found::<ListRootsRequestMethod>()))
+    }
+}
+
+struct Conn { child: tokio::process::Child, client: rmcp::service::RunningService<RoleClient, NoRoots>, log: String }
 async fn connect_with(kind: &str, max_line: usize, lifecycle: Option<ClientLifecycleMode>) -> Result<Conn, String> {
     let log = tmp(&format!("{kind}.log"));
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -130,8 +137,8 @@ async fn connect_with(kind: &str, max_line: usize, lifecycle: Option<ClientLifec
     let stdin = child.stdin.take().unwrap();
     let transport = AsyncRwTransport::<RoleClient, _, _>::new(stdout, stdin).with_max_line_length(max_line);
     let client = match lifecycle {
-        None => ().serve(transport).await.map_err(|e| format!("init: {e}"))?,
-        Some(m) => ().serve_with_lifecycle(transport, m).await.map_err(|e| format!("init: {e}"))?,
+        None => NoRoots.serve(transport).await.map_err(|e| format!("init: {e}"))?,
+        Some(m) => NoRoots.serve_with_lifecycle(transport, m).await.map_err(|e| format!("init: {e}"))?,
     };
     Ok(Conn { child, client, log })
 }
@@ -143,7 +150,7 @@ async fn call(conn: &mut Conn, name: &str) -> Result<(), ServiceError> {
 fn judge_cancel(next_ok: bool, log: &str, pid: &str) -> bool {
     !pid.is_empty() && next_ok && log.lines().any(|l| l.contains("notifications/cancelled") && (l.contains(&format!("\"requestId\":{pid}")) || l.contains(&format!("\"requestId\": \"{pid}\""))))
 }
-fn judge_die(is_disc: bool, is_mcp: bool) -> bool { is_disc && !is_mcp }
+fn judge_die(is_disc: bool, is_mcp: bool) -> bool { is_disc && is_mcp }
 fn judge_huge(err_ok: bool, next_ok: bool, mem_ok: bool) -> bool { err_ok && next_ok && mem_ok }
 fn judge_cut(before: usize, after: usize) -> bool { before == 0 && after > 0 }
 fn judge_side(log: &str) -> bool {
@@ -249,7 +256,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let w = CountingWriter { inner: child.stdin.take().unwrap(), count: count.clone(), limit: lim.clone() };
         let t = AsyncRwTransport::<RoleClient, _, _>::new(out, w);
         let mut err = String::new();
-        if let Ok(client) = ().serve(t).await {
+        if let Ok(client) = NoRoots.serve(t).await {
             count.store(0, Ordering::Relaxed);
             lim.store(limit, Ordering::Relaxed);
             let r = client.call_tool(CallToolRequestParams::new("fast")).await;
