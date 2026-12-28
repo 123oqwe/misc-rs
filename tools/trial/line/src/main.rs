@@ -91,7 +91,7 @@ fn key_paste_rule_checks() -> (bool, bool) {
     let c4 = enter_is_newline(1, 3, false) && enter_is_newline(1, 4, false);
     let c5 = '\t' == '\t';
     let ok = c1 && c2 && c3 && c4 && c5;
-    let bad_old = enter_is_newline(1, 3, false) && !enter_is_newline(300, 1, false);
+    let bad_old = enter_is_newline(300, 1, false);
     let bad_caught = !bad_old;
     (ok, bad_caught)
 }
@@ -173,7 +173,7 @@ fn child_read(initial: String, wake: Option<Arc<std::sync::atomic::AtomicBool>>,
                         if cfg!(windows) && pasting && !bad_paste { buf.insert(cur, '\t'); cur += 1; dirty = true; burst = burst.max(3); }
                     }
                     KeyCode::Enter if kind != 1 => {
-                        let next_press = cfg!(windows) && event::poll(Duration::from_millis(15)).unwrap_or(false);
+                        let next_press = cfg!(windows) && pasting && event::poll(Duration::from_millis(15)).unwrap_or(false);
                         if cfg!(windows) && !bad_paste && enter_is_newline(gap_ms, burst, next_press) {
                             buf.insert(cur, '\n'); cur += 1; dirty = true; burst = burst.max(3); pasting = true;
                         } else { break buf; }
