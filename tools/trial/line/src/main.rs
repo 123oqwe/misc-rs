@@ -69,9 +69,9 @@ fn run_case(mode: &str) -> Result<String, String> {
                     scan.extend_from_slice(&buf[..n]);
                     if scan.windows(4).any(|w| w == b"\x1b[6n") {
                         let (row, col) = parser.screen().cursor_position();
-                        println!("reply cursor row={row} col={col}");
+                        let reply = format!("\x1b[{};{}R", row + 1, col + 1);
                         let mut w = w2.lock().unwrap();
-                        let _ = write!(w, "\x1b[{};{}R", row + 1, col + 1);
+                        let _ = w.write_all(reply.as_bytes());
                         let _ = w.flush();
                         scan.clear();
                     } else if scan.len() > 16 {
