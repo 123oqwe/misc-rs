@@ -1327,6 +1327,103 @@ def base_root(tmp, files, extras=None):
     return root
 
 
+class P15D27TrialChecks(unittest.TestCase):
+    def _text(self, rel):
+        p = TOOLS.parent / rel
+        self.assertTrue(p.is_file(), f"missing {rel}")
+        return p.read_text(encoding="utf-8")
+
+    def _line_pick_errors(self, toml, lock, adr, results):
+        errors = []
+        failed = [r for r in results if not r["ok"]]
+        if failed:
+            r = failed[0]
+            toml = toml if "[dependencies]" in toml else toml + "\n[dependencies]\n"
+            if "crossterm" not in toml or "reedline" in toml.split("[dependencies]", 1)[1]:
+                errors.append("must replace reedline with crossterm")
+            if "name = \"crossterm\"" not in lock:
+                errors.append("lock must contain crossterm")
+            if not re.search(r"pick: crossterm \d", adr):
+                errors.append("ADR must pick crossterm")
+            if r["system"] not in adr or r["case"] not in adr:
+                errors.append("ADR must record first failure")
+        elif "pick: reedline 0.53.0" not in adr:
+            errors.append("ADR must pick reedline 0.53.0")
+        if len({r.get("version") for r in failed}) > 1 and "pick:" in adr:
+            errors.append("two failed versions must not pick")
+        errors = [e for e in errors if e.startswith("two failed")] if len({r.get("version") for r in failed}) > 1 else errors
+        return errors
+
+    def test_fallback_line_editor_is_tried_the_same_way(self):
+        toml = self._text("tools/trial/line/Cargo.toml")
+        lock = self._text("tools/trial/line/Cargo.lock")
+        main = self._text("tools/trial/line/src/main.rs")
+        adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
+        self.assertIn("reedline", toml)
+        self.assertIn("default-features = false", toml)
+        self.assertIn("[workspace]", toml)
+        self.assertIn("reedline", lock)
+        for token in ("RESULT ", "thirty_pasted_lines_are_one_message",
+                      "wide_characters_keep_the_cursor", "woken_up_keeps_the_half_typed_text"):
+            self.assertIn(token, main)
+        t15 = next((line for line in adr.splitlines() if line.startswith("| T15 |")), "")
+        self.assertRegex(t15, r"pick: (reedline 0\.53\.0|crossterm \d)")
+        self.assertNotIn("还没跑", t15)
+        good = "pick: reedline 0.53.0"
+        ok = [{"system": s, "ok": True, "case": "x", "version": "reedline"}
+              for s in ("macos-15", "macos-15-intel", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")]
+        self.assertEqual([], self._line_pick_errors('reedline = { version = "0.53.0", default-features = false }',
+                                                   'name = "reedline"', good, ok))
+        bad = [dict(x) for x in ok]
+        bad[4] = {"system": "windows-2025", "ok": False, "case": "thirty_pasted_lines_are_one_message", "version": "reedline"}
+        self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', 'name = "crossterm"',
+                                                   "pick: crossterm 0.29; reedline windows-2025 thirty_pasted_lines_are_one_message", bad))
+        self.assertTrue(self._line_pick_errors('reedline = "0.53.0"', 'name = "reedline"', good, bad))
+
+    def test_trial_programs_really_run_the_library(self):
+        for rel, crates in (("line", ("portable_pty", "reedline::|crossterm::")), ("mcp", ("rmcp::",))):
+            main = self._text(f"tools/trial/{rel}/src/main.rs")
+            self.assertEqual([], re.findall(r"RESULT [a-z_]+ ok", main), f"{rel}: result is hard-coded")
+            for name in crates:
+                self.assertRegex(main, name)
+            self.assertNotRegex(main, r"let _\w* *(:[^=;]*)?= *(None|\(\))", f"{rel}: a dead line that only names the library")
+            self.assertNotRegex(main, r"SELFTEST[^\n]*\n?[^\n]*if ok ", f"{rel}: a bad sample must really be run")
+            self.assertRegex(main, r"SELFTEST \{", f"{rel}: every case is fed a bad sample first")
+        line = self._text("tools/trial/line/src/main.rs")
+        for want in (r"use_bracketed_paste\(true\)", r"run_edit_commands|crossterm::", r"cursor_position|cursor\(\)"):
+            self.assertRegex(line, want)
+        self.assertNotIn("[1;1R", line, "the terminal must answer with the real cursor")
+        mcp, cargo = self._text("tools/trial/mcp/src/main.rs"), self._text("tools/trial/mcp/Cargo.toml")
+        for want in (r"\.serve\(|serve_client", r"\.call_tool\(", r"ServiceError", r"poll_write", r"32 \* 1024 \* 1024|33_?554_?432"):
+            self.assertRegex(mcp, want)
+        self.assertRegex(cargo, r'"client"')
+        self.assertRegex(cargo, r'"transport-async-rw"')
+
+    def test_two_failed_editors_pick_nothing(self):
+        bad = [{"system": "windows-2025", "ok": False, "case": "x", "version": v} for v in ("reedline", "crossterm")]
+        lock = 'name = "crossterm"'
+        self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', lock, "windows-2025 x", bad))
+        self.assertTrue(self._line_pick_errors('crossterm = "0.29"', lock, "pick: crossterm 0.29 windows-2025 x", bad))
+
+    def test_what_the_library_cannot_do_is_written_by_hand(self):
+        toml = self._text("tools/trial/mcp/Cargo.toml")
+        lock = self._text("tools/trial/mcp/Cargo.lock")
+        main = self._text("tools/trial/mcp/src/main.rs")
+        adr = self._text("docs/proposals/p15/adr/0033-packs-hooks-remote.md")
+        self.assertIn("rmcp", toml)
+        self.assertIn("default-features = false", toml)
+        self.assertIn("[workspace]", toml)
+        self.assertIn("rmcp", lock)
+        for token in ("RESULT ", "dropped_call_sends_cancel", "server_dies_midway_is_not_success",
+                      "huge_line_does_not_eat_memory", "both_handshakes_even_slow",
+                      "nothing_sent_is_told_apart", "requests_we_do_not_support_are_refused"):
+            self.assertIn(token, main)
+        self.assertIn("试验 T16", adr)
+        for token in ("dropped_call_sends_cancel", "自己写"):
+            self.assertIn(token, adr)
+        self.assertNotIn("还没跑；写在 0033", adr)
+
+
 def run_plan(root, *args, env=None):
     return subprocess.run([sys.executable, "-I", str(PLAN_PY), *args, "--root", str(root)],
                           capture_output=True, text=True, env=env)
