@@ -2303,8 +2303,10 @@ class GateAndBreakChecks(unittest.TestCase):
                  "assertion": "c_reject assertion", "patch": "rej.patch"},
             ],
             "challenges": [
-                {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"], "passed": True, "exit": 0},
-                {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"], "passed": True, "exit": 0},
+                {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"],
+                 "patch": "ch1.patch", "passed": True, "exit": 0},
+                {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"],
+                 "script": "ch2.sh", "passed": True, "exit": 0},
             ],
         }
         self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
