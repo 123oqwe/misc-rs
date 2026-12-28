@@ -63,7 +63,7 @@ impl KeyFilter {
         let pos = self.held.iter().position(|h| h.c == c)
             .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())));
         if let Some(i) = pos { self.held.remove(i); return None; }
-        if !bad {
+        if !bad && c.is_ascii() {
             let mut best: Option<(usize, Instant)> = None;
             for (i, h) in self.held.iter().enumerate() {
                 if h.typed && now.duration_since(h.t) < Duration::from_secs(1) {
@@ -142,7 +142,7 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT)) {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_alphabetic())) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c, now, self.bad_release); } else { let _ = self.pressed.press(c, now, true); }
             }
@@ -362,7 +362,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    if !ready { let _ = child.kill(); let _ = child.wait(); return Err("child not ready".into()); }
+    if !ready { let seen_s = String::from_utf8_lossy(&seen.lock().unwrap()).to_string(); let _ = child.kill(); let _ = child.wait(); return Err(format!("child not ready: {seen_s:?}")); }
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();
