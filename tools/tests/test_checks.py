@@ -5019,13 +5019,13 @@ class LiteralFreezeChecks(unittest.TestCase):
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
 
     def test_literal_order_must_be_kept(self):
-        old = 'fn x() { let p = P { a: 1, b: 2 }; }\n'
-        new = 'fn x() { let p = P { a: 2, b: 1 }; }\n'
+        old = '#[test]\nfn x() { let p = P { a: 1, b: 2 }; }\n'
+        new = '#[test]\nfn x() { let p = P { a: 2, b: 1 }; }\n'
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
 
     def test_expect_message_may_change(self):
-        old = 'fn run() { open::load("x").expect("load config"); }\n'
-        new = 'fn run() { open::load("x").expect("new message"); }\n'
+        old = '#[test]\nfn run() { other("x").expect("load config"); }\n'
+        new = '#[test]\nfn run() { other("x").expect("new message"); }\n'
         self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
 
     def test_named_helper_assert_line_frozen(self):

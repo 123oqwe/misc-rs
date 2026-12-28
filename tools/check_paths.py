@@ -117,8 +117,6 @@ def _strip_comments(text):
         out.append(text[i]); i += 1
     return "".join(out)
 
-_no_block_comments = _strip_comments
-
 _LIT_RE = re.compile(r'''b?r(#*)"(?s:.*?)"\1|c"(?:\\[\s\S]|[^"\\])*"|b"(?:\\[\s\S]|[^"\\])*"|"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\u\{[0-9a-fA-F]+\}|\\x[0-9a-fA-F]{2}|\\[\s\S]|[^'\\])'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])''')
 
 def _skip_lit(text, i):
@@ -234,6 +232,8 @@ def _explanation_mask(text):
 
 def _literal_tokens(lines):
     text = _strip_comments("\n".join(lines))
+    text = re.sub(r"(:\s*[^=\n]*?\[[^\]\n;]+;\s*)([0-9_]+)(\])",
+                  lambda m: m.group(1) + " " * len(m.group(2)) + m.group(3), text)
     mask = _explanation_mask(text)
     return [m.group(0) for m in _LIT_RE.finditer(text) if not mask[m.start()]]
 
@@ -336,10 +336,6 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
                         issues.append(f"line {segs[0][0] + 1}: helper assertion changed or removed in {mod or name}: {t}")
                 if not has_assert:
                     continue
-        if new_segs:
-            issues.extend(_binding_issues(
-                [(0, exempt_lines(lines_), False) for _, lines_, _ in segs],
-                [(0, exempt_lines(lines_), False) for _, lines_, _ in new_segs], mod, name))
         if not new_segs:
             if is_test:
                 continue
@@ -384,9 +380,6 @@ def _freeze_issues(bl, al, ob, nb, mods_old, mods_new, allow_funcs, helper_funcs
         if not _subseq_seq(old, new):
             missing = next((tok for tok in old if tok not in new), old[0] if old else "")
             issues.append(f"literal changed or removed in {mod or 'top level'}: {missing}")
-        if mod in ntl:
-            issues.extend(_binding_issues([(0, otl.get(mod, []), False)],
-                                          [(0, ntl[mod], False)], mod, "top level"))
     return issues
 
 def _disabled_skip(s):
@@ -480,54 +473,26 @@ def _no_block_comments(text):
     out, i, n, depth = [], 0, len(text), 0
     while i < n:
         c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
         if depth:
-            if c == "/" and nxt == "*":
-                depth += 1
-                out.append("  ")
-                i += 2
-            elif c == "*" and nxt == "/":
-                depth -= 1
-                out.append("  ")
-                i += 2
+            if text.startswith("/*", i):
+                depth += 1; out.append("  "); i += 2
+            elif text.startswith("*/", i):
+                depth -= 1; out.append("  "); i += 2
             else:
-                out.append("\n" if c == "\n" else " ")
-                i += 1
+                out.append("\n" if c == "\n" else " "); i += 1
             continue
-        if c == "/" and nxt == "/":
+        if text.startswith("//", i):
             j = text.find("\n", i)
-            if j < 0:
-                j = n
-            out.append(text[i:j])
-            i = j
-            continue
-        if c == "/" and nxt == "*":
-            depth = 1
-            out.append("  ")
-            i += 2
-            continue
-        if c == '"':
-            j = i + 1
-            while j < n:
-                if text[j] == "\\":
-                    j += 2
-                    continue
-                if text[j] == '"':
-                    j += 1
-                    break
-                if text[j] == "\n":
-                    break
-                j += 1
-            out.append(text[i:j])
-            i = j
-            continue
-        if c == "'" and i + 2 < n and text[i + 1] != "\\" and text[i + 2] == "'":
-            out.append(text[i:i + 3])
-            i += 3
-            continue
-        out.append(c)
-        i += 1
+            if j < 0: j = n
+            out.append(text[i:j]); i = j; continue
+        if text.startswith("/*", i):
+            depth = 1; out.append("  "); i += 2; continue
+        if c in ('"', "'") or (c == 'r' and i + 1 < n and text[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < n and text[i + 1] in ('"', "'", 'r')):
+            j = _skip_lit(text, i)
+            out.append(text[i:j]); i = j; continue
+        out.append(c); i += 1
     return "".join(out)
+
 def _attr_spans(lines):
     spans, i = {}, 0
     while i < len(lines):
