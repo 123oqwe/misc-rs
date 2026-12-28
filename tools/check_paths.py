@@ -104,7 +104,7 @@ def _module_paths(lines):  # 每一行：(站在哪几层大括号里, 这几层
             if j <= i: j = i + 1
             buf.append(re.sub(r"[^\w\n]", " ", src[i:j])); i = j; continue
         buf.append(c); i += 1
-    cfgs = lambda t: ["".join(x.split()) for x in re.findall(r"#\[\s*cfg\s*\((.*?)\)\s*\]", t)]
+    cfgs = lambda t: ["".join(x.split()) for x in re.findall(r"#!?\[\s*cfg\s*\((.*?)\)\s*\]", t)]
     path, head, out = [], "", []
     for line in "".join(buf).split("\n"):  # 层名就是 `{` 前面那句，不带 cfg 和可见性
         text = head + line
@@ -124,7 +124,7 @@ def _module_paths(lines):  # 每一行：(站在哪几层大括号里, 这几层
     return out
 
 def _cfg_tokenize(expr):
-    return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|=|\(|\)|,', expr)
+    return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|=|\(|\)|,', expr)
 
 def _cfg_eval(expr, osname):
     toks = _cfg_tokenize(expr)
@@ -422,7 +422,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 s = l.strip()
                 if re.search(SKIPS, s):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif n in off or re.match(EXIT0 if path.endswith(".sh") else r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+                elif n in off or (re.match(r"^exit\s+0\b", s) or (path.endswith(".sh") and re.match(r"^exit\s*(?:#.*)?$", s) and not l[:1].isspace())) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -451,7 +451,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif n in off or re.match(EXIT0 if path.endswith(".sh") else r"^exit\s+0\b", s) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or (re.match(r"^exit\s+0\b", s) or (path.endswith(".sh") and re.match(r"^exit\s*(?:#.*)?$", s) and not l[:1].isspace())) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
@@ -505,14 +505,19 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             return out
         was, now = at(bl, mods_old, ob, ranges_old), at(al, mods_new, nb, ranges_new)
         def kept(n, name, k):  # 同一处的值还在不在；这一处没有了就回 None
-            place = (mods_old[n][0], name); cfg = mods_old[n][1]
-            mine = [(m, v) for c, m, v in was[place] if c == cfg]; nth = [m for m, _ in mine].index(n)
-            same = [v for c, _, v in now[place] if c == cfg]
-            seen = {c for c, _, _ in was[place]}  # 新冒出来的，哪个系统都不编的不算
-            left = [v[k] >= mine[nth][1][k] for c, _, v in now[place] if c not in seen and not _dead(c)]
-            if nth < len(same):
-                return same[nth][k] >= mine[nth][1][k] and (bool(cfg) or all(left))
-            return any(left) if left else None  # cfg 改过：看新冒出来的
+            place = (mods_old[n][0], name)
+            if not now.get(place):
+                return None
+            if not mods_old[n][1]:
+                oldc = sum(v[k] for c, _, v in was[place] if not c)
+                if oldc:
+                    return any(v[k] >= oldc for c, _, v in now[place] if not c or not _dead(c))
+            def active(vs, o):
+                return sum(v[k] for c, _, v in vs if all(_cfg_eval(x, o) is not False for x in c))
+            for o in ("linux", "macos", "windows"):
+                if active(now[place], o) < active(was[place], o):
+                    return False
+            return True
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
