@@ -3093,6 +3093,82 @@ class X45FixForwardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
 
+# 第 0 批复核分支里真实用过的挑战脚本原文，离线留样，CI 不再拉 origin/check/*。
+# 来源分支与提交号见每段上方的注释。
+REAL_CHECK_SCRIPTS = {
+    # origin/check/P15-D27@70ee1dbe5761d0da4ad690c32268f713bf8457f6:check/P15-D27/challenges/ch_hidden_20lines.sh
+    "check/P15-D27/challenges/ch_hidden_20lines.sh": (
+        '#!/usr/bin/env bash\n'
+        'set -euo pipefail\n'
+        'python3 -I tools/tests/test_checks.py P15D27TrialChecks.test_fallback_line_editor_is_tried_the_same_way >/dev/null\n'
+        "grep -q 'use_bracketed_paste(true)' tools/trial/line/src/main.rs\n"
+        'echo "hidden challenge fixture checked"\n'
+    ),
+    # origin/check/P15-D27@70ee1dbe5761d0da4ad690c32268f713bf8457f6:check/P15-D27/challenges/ch_cut_10bytes.sh
+    "check/P15-D27/challenges/ch_cut_10bytes.sh": (
+        '#!/usr/bin/env bash\n'
+        'set -euo pipefail\n'
+        'python3 -I tools/tests/test_checks.py P15D27TrialChecks.test_what_the_library_cannot_do_is_written_by_hand >/dev/null\n'
+        "grep -q 'poll_write' tools/trial/mcp/src/main.rs\n"
+        'echo "fault challenge fixture checked"\n'
+    ),
+    # origin/check/P1-X47@606d9891ba038042fee99dde612e6aabffdaa609:check/P1-X47/challenges/run_ch05.sh
+    "check/P1-X47/challenges/run_ch05.sh": (
+        '#!/bin/sh\n'
+        'set -eu\n'
+        'python3 -I evals/audit.py --selftest\n'
+    ),
+    # origin/check/P1-X47@606d9891ba038042fee99dde612e6aabffdaa609:check/P1-X47/challenges/run_ch02.sh
+    "check/P1-X47/challenges/run_ch02.sh": (
+        '#!/bin/sh\n'
+        'set -eu\n'
+        'git show origin/check/P1-X47:check/P1-X47/challenges/ch02_cut_threads.rs > crates/agent-runtime/tests/challenge_cut_threads.rs\n'
+        "trap 'rm -f crates/agent-runtime/tests/challenge_cut_threads.rs' EXIT\n"
+        'cargo nextest run -p agent-runtime --features testkit --test challenge_cut_threads cut_counts_are_process_wide\n'
+    ),
+    # origin/check/P15-E01@96fab493b68ba35e4ea918e0a555104dc33ef0b5:check/P15-E01/challenges/ch_differential.sh
+    "check/P15-E01/challenges/ch_differential.sh": (
+        'TARGET=$(cargo metadata --format-version=1 --no-deps | python3 -c \'import json,sys; print(json.load(sys.stdin)["target_directory"])\')\n'
+        'cargo build --quiet --locked -p agent-cli --bin openagent\n'
+        'BIN="$TARGET/debug/openagent"\n'
+        'if [ ! -x "$BIN" ]; then BIN="$BIN.exe"; fi\n'
+        'python3 - "$BIN" <<\'PY\'\n'
+        'import os, signal, subprocess, sys, time\n'
+        'bin_path = sys.argv[1]\n'
+        'codes = [0, 1, 2, 3, 7, 13, 42, 63, 64, 100, 127, 128, 129, 130, 143, 200, 234, 250, 254, 255]\n'
+        'code_prog = "import sys; sys.exit(int(sys.argv[1]))"\n'
+        'for c in codes:\n'
+        '    direct = subprocess.run([sys.executable, "-c", code_prog, str(c)], capture_output=True)\n'
+        '    wrapped = subprocess.run([bin_path, "__box-exec", "--", sys.executable, "-c", code_prog, str(c)], capture_output=True)\n'
+        '    if (direct.returncode, direct.stdout, direct.stderr) != (wrapped.returncode, wrapped.stdout, wrapped.stderr):\n'
+        '        raise SystemExit(f"exit {c} differs: direct={direct.returncode} wrapped={wrapped.returncode}")\n'
+        'big = os.urandom(1024 * 1024)\n'
+        'echo_prog = "import sys; data=sys.stdin.buffer.read(); sys.stdout.buffer.write(data); sys.stderr.write(\'e\')"\n'
+        'direct = subprocess.run([sys.executable, "-c", echo_prog], input=big, capture_output=True)\n'
+        'wrapped = subprocess.run([bin_path, "__box-exec", "--", sys.executable, "-c", echo_prog], input=big, capture_output=True)\n'
+        'if (direct.returncode, direct.stdout, direct.stderr) != (wrapped.returncode, wrapped.stdout, wrapped.stderr) or wrapped.stdout != big:\n'
+        '    raise SystemExit("1MB stdin/stdout/stderr differs")\n'
+        'sleep_prog = "import time; time.sleep(30)"\n'
+        'def run_and_term(cmd):\n'
+        '    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n'
+        '    time.sleep(0.3)\n'
+        '    p.send_signal(signal.SIGTERM)\n'
+        '    try:\n'
+        '        return p.wait(timeout=5)\n'
+        '    except subprocess.TimeoutExpired:\n'
+        '        p.kill()\n'
+        '        p.wait()\n'
+        '        raise SystemExit(f"did not die on SIGTERM: {cmd}")\n'
+        'd_rc = run_and_term([sys.executable, "-c", sleep_prog])\n'
+        'w_rc = run_and_term([bin_path, "__box-exec", "--", sys.executable, "-c", sleep_prog])\n'
+        'if d_rc != w_rc or d_rc != -signal.SIGTERM:\n'
+        '    raise SystemExit(f"signal differs: direct={d_rc} wrapped={w_rc}")\n'
+        'print("differential ok: 20 exits, 1MB IO, SIGTERM", d_rc)\n'
+        'PY\n'
+    ),
+}
+
+
 class BreakScriptChallengeChecks(unittest.TestCase):
     def _materials(self, challenge):
         card = {"id": "P1-R77", "title": "x", "contract": {"reject": "reject it"}, "cases": [
@@ -3489,10 +3565,8 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         )
 
     def _real_check_script(self, branch, path):
-        r = subprocess.run(["git", "show", f"origin/check/{branch}:{path}"],
-                           cwd=TOOLS.parent, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, f"cannot read origin/check/{branch}:{path}: {r.stderr}")
-        return r.stdout
+        self.assertIn(path, REAL_CHECK_SCRIPTS, (branch, path))
+        return REAL_CHECK_SCRIPTS[path]
 
     def _script_repo(self, tmp, trusted, manifest_challenges, base_extra=None, check_extra=None,
                      card=None):
@@ -3550,7 +3624,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         return str(root), base, head, check
 
     def _run_script_round(self, b, tmp, root, base, head, check, red_says="challenge went red",
-                          good_out="did 20 rows"):
+                          good_out="did 20 rows", red_out=None):
         globs = b["run_round"].__globals__
         original = globs["_run_cmd"]
 
@@ -3569,7 +3643,7 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                                "thread 'x' panicked at a.rs:1:1:\nproduct2 must say ok\n"), False
                 return 0, "", False
             if "bad2" in t1:
-                return 1, red_says + "\n", False
+                return 1, (red_out if red_out is not None else red_says + "\n"), False
             return 0, good_out + "\n", False
 
         globs["_run_cmd"] = fake
@@ -3703,6 +3777,139 @@ class BreakScriptChallengeChecks(unittest.TestCase):
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+    def test_script_did_reads_stdout_last_line_ignoring_stderr(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out, timed = b["_run_cmd"](
+                tmp, "echo 'did 20 rows'; echo 'cargo warning' >&2")
+            self.assertEqual(rc, 0)
+            self.assertFalse(timed)
+            self.assertEqual(b["_script_did"](out), 20)
+            _, after, _ = b["_run_cmd"](tmp, "echo 'did 20 rows'\necho later")
+            self.assertIsNone(b["_script_did"](after))
+            _, stderr_only, _ = b["_run_cmd"](tmp, "echo 'did 20 rows' >&2")
+            self.assertIsNone(b["_script_did"](stderr_only))
+        self.assertIsNone(b["_script_did"]("did 20 rows\nmore\n"))
+
+    def test_real_script_with_stderr_noise_passes(self):
+        b = break_module()
+        script = (
+            "#!/usr/bin/env bash\n"
+            "set -euo pipefail\n"
+            "if grep -q 'VALUE = \"bad2\"' product.py; then\n"
+            "  echo 'challenge went red'\n"
+            "  exit 1\n"
+            "fi\n"
+            "echo 'did 20 rows'\n"
+            "echo 'warning: noise on stderr' >&2\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch_real", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch_real.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch_real.sh": script})
+            outcomes = pathlib.Path(tmp) / "o.json"
+            b["run_round"](root, "P1-X77", base, head, check, str(outcomes))
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch_real")
+            self.assertEqual(rec["status"], "ok", rec)
+            self.assertEqual(rec["before_exit"], 0)
+            self.assertNotEqual(rec["patched_exit"], 0)
+            self.assertEqual(rec["restored_exit"], 0)
+
+    def test_trial_card_with_automated_cases_still_runs_break_checks(self):
+        b = break_module()
+        card = {"id": "P1-X77", "kind": "tests", "runs": ["trial@ubuntu-24.04"],
+                "cases": [{"name": "a", "kind": "ok", "run": "trial"},
+                          {"name": "x", "kind": "err"}],
+                "owns": ["product.py"], "tests": [], "green_cmd": "true"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._script_repo(
+                tmp,
+                [{"kind": "reference", "when": "pr", "catches": "x",
+                  "how": "另造 20 行", "red": "不对"}],
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"],
+                  "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                  "red_says": "challenge went red"}],
+                check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n"},
+                card=card)
+            saved = {k: os.environ.get(k) for k in ("OA_PR_BODY", "GITHUB_EVENT_PATH")}
+            try:
+                os.environ.pop("OA_PR_BODY", None)
+                os.environ.pop("GITHUB_EVENT_PATH", None)
+                errors = self._run_script_round(b, tmp, root, base, head, check,
+                                                good_out="did 20 rows")
+                joined = "\n".join(errors)
+                self.assertIn("ch1", joined, errors)
+                self.assertIn("RESULT challenge_ch1 ok", joined, errors)
+                os.environ["OA_PR_BODY"] = "RESULT challenge_ch1 ok\n"
+                errors = self._run_script_round(b, tmp, root, base, head, check,
+                                                good_out="did 20 rows")
+                self.assertEqual(errors, [])
+                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch1")
+                self.assertEqual(rec["status"], "ok")
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_bad_patch_compile_error_is_not_a_valid_red(self):
+        b = break_module()
+        for label, red_out in (
+            ("rust", "error[E0425]: cannot find value `x`\nchallenge went red\n"),
+            ("import", "ModuleNotFoundError: No module named 'agent_runtime'\nchallenge went red\n"),
+            ("pytest", "ERROR collecting tests/test_x.py\nchallenge went red\n"),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, base, head, check = self._script_repo(
+                    tmp,
+                    [{"kind": "reference", "when": "pr", "catches": "x",
+                      "how": "另造 20 行", "red": "不对"}],
+                    [{"id": "ch_bad", "when": "pr", "catches": "x", "cases": ["x"],
+                      "script": "chk/ch.sh", "bad": "chk/bad.patch",
+                      "red_says": "challenge went red"}],
+                    check_extra={"chk/ch.sh": "echo hi\necho 'did 20 rows'\n"})
+                errors = self._run_script_round(b, tmp, root, base, head, check,
+                                                good_out="did 20 rows", red_out=red_out)
+                joined = "\n".join(errors)
+                self.assertIn("challenge ch_bad never went red", joined, (label, errors))
+                data = json.loads((pathlib.Path(tmp) / "o.json").read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch_bad")
+                self.assertEqual(rec["status"], "compile_error", label)
+                self.assertFalse(rec["compiled"], label)
+
+    def test_did_threshold_ignores_byte_sizes_and_ordinals(self):
+        b = break_module()
+        did_min = b["_challenge_did_min"]
+        self.assertEqual(did_min({"how": "造 500 份回答：长度在 23990 到 24010 字节"}), 500)
+        self.assertEqual(did_min({"how": "随机 200 组：每次写 1 到 300000 字节"}), 200)
+        self.assertEqual(
+            did_min({"how": "合法信封正好 4194304、4194305 字节各一份，另发 50 份小信封"}), 50)
+        self.assertEqual(did_min({"how": "照约定第 16 节第 9 条的格式读"}), 0)
+        self.assertEqual(did_min({"how": "判据：第 7 条允许 owns；第 8 条含 edits"}), 0)
+        self.assertEqual(did_min({"how": "将第 20 个回复替成第 19 个"}), 0)
+        self.assertEqual(did_min({"how": "造 300 份会话日志，No. 2 组不算"}), 300)
+        self.assertEqual(did_min({"how": "No. 5 条要换"}), 0)
+        self.assertEqual(did_min({"how": "另造 15 条命令和 20 行文本"}), 20)
+        self.assertEqual(did_min({}), 0)
+        data = json.loads((TOOLS.parent / "docs" / "tasks" / "_p15-challenges.json")
+                          .read_text(encoding="utf-8"))["challenges"]
+        self.assertEqual(
+            [did_min(c) for c in data["P15-A03"] if c.get("kind") == "hidden"], [500])
+        self.assertEqual(
+            [did_min(c) for c in data["P15-E21"] if c.get("kind") == "property"], [200])
+        self.assertEqual(
+            [did_min(c) for c in data["P15-S01"] if c.get("kind") == "property"], [50])
+        self.assertEqual(
+            [did_min(c) for c in data["P1-X47"] if c.get("kind") == "hidden"][0], 0)
 
     def test_challenge_docs_describe_new_rules(self):
         data = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
@@ -5127,7 +5334,8 @@ class GateAndBreakChecks(unittest.TestCase):
                 {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"],
                  "patch": "ch1.patch", "passed": True, "exit": 0},
                 {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"],
-                 "script": "ch2.sh", "passed": True, "exit": 0},
+                 "script": "ch2.sh", "bad": "ch2.bad.patch", "red_says": "ch2 red",
+                 "passed": True, "exit": 0},
             ],
         }
         self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
@@ -5291,6 +5499,12 @@ class AuditReferenceSelftestChecks(unittest.TestCase):
                 json.loads(json.dumps(grants)))
             actual = {n: counts[n] for n in (1, 2, 3, 7)}
             self.assertEqual(actual, naive, index)
+
+    def test_selftest_agrees_with_naive_across_many_commits(self):
+        mod = runpy.run_path(str(TOOLS.parent / "evals" / "audit.py"))
+        for i in range(24):
+            commit = "probe-%d" % i if i % 2 else "cafebabe%04d" % i
+            mod["audit_reference_matches_naive"](commit, 300)
 
     def test_selftest_goes_red_when_any_rule_is_broken(self):
         mutations = [
