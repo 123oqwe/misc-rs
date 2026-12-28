@@ -280,6 +280,87 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
+
+def _cfg_tokenize(expr):
+    return re.findall(r'"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|=|\(|\)|,', expr)
+
+def _cfg_eval(expr, osname):
+    toks = _cfg_tokenize(expr)
+    if not toks:
+        return True
+    pos = [0]
+    unix = osname != "windows"
+    win = osname == "windows"
+    tos = {"linux": "linux", "macos": "macos", "windows": "windows"}[osname]
+    def peek():
+        return toks[pos[0]] if pos[0] < len(toks) else None
+    def take():
+        t = peek(); pos[0] += 1; return t
+    def parse():
+        t = take()
+        if t is None:
+            return True
+        if t in ("all", "any", "not"):
+            if peek() == "(":
+                take()
+                args = []
+                if peek() != ")":
+                    while pos[0] < len(toks):
+                        args.append(parse())
+                        if peek() == ",":
+                            take(); continue
+                        break
+                if peek() == ")":
+                    take()
+                if t == "all": return all(args)
+                if t == "any": return any(args)
+                return not args[0] if args else False
+            return True
+        if t == "unix": return unix
+        if t == "windows": return win
+        if t == "target_os":
+            if peek() == "=":
+                take()
+                v = take() or '""'
+                return v.strip('"') == tos
+            return True
+        if t == "target_family":
+            if peek() == "=":
+                take(); v = take() or '""'
+                return v.strip('"') == ("windows" if win else "unix")
+            return True
+        return True
+    try:
+        return parse()
+    except Exception:
+        return True
+
+def _cfg_never(attr_text):
+    i = 0
+    while True:
+        m = re.search(r"\bcfg\s*\(", attr_text[i:])
+        if not m:
+            return False
+        start = i + m.end() - 1
+        depth = 0; j = start; n = len(attr_text)
+        while j < n:
+            c = attr_text[j]
+            if c == '"':
+                j += 1
+                while j < n and attr_text[j] != '"':
+                    j += 2 if attr_text[j] == "\\" else 1
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        expr = attr_text[start + 1:j]
+        if not any(_cfg_eval(expr, o) for o in ("linux", "macos", "windows")):
+            return True
+        i = j + 1
+
 def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
@@ -295,7 +376,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                                     for _, t, _ in spans.values()):
             return ["added #[ignore]"]
         if os_file:
-            if any(re.search(r"cfg\s*\(\s*(?:any\s*\(\s*\)|false)\s*\)", t) for _, t, _ in spans.values()):
+            if any(_cfg_never(t) for _, t, _ in spans.values()):
                 return ["test condition added: #![cfg]"]
         elif (any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(")
                             for _, t, _ in spans.values()) or
@@ -390,15 +471,21 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             old_segs = ob.get(fn, [])
             old_lines = [l for _, lines, _ in old_segs for l in lines]
             is_test = any(tested for _, _, tested in old_segs)
-            if is_test:
-                continue
-            if (not any(_value_return_type(lines) for _, lines, _ in old_segs)
+            if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
                 continue
             segs = nb.get(fn, [])
             if not segs:
                 continue
-            new_lines = {_lit_key(l) for l in segs[0][1]}
+            oi = next((i for i, sq in enumerate(old_segs) if sq[0] <= start < sq[0] + len(sq[1])), None)
+            mod = mods_old[start] if start < len(mods_old) else ""
+            if oi is None:
+                new_lines = {_lit_key(l) for l in segs[0][1]}
+            else:
+                occ = sum(1 for sq in old_segs[:oi] if (mods_old[sq[0]] if sq[0] < len(mods_old) else "") == mod)
+                same = [sq for sq in segs if (mods_new[sq[0]] if sq[0] < len(mods_new) else "") == mod]
+                chosen = same[occ][1] if occ < len(same) else segs[0][1]
+                new_lines = {_lit_key(l) for l in chosen}
             if _lit_key(line) not in new_lines:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
         def _tb(blocks, mods):

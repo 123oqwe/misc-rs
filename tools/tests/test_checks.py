@@ -5108,7 +5108,9 @@ class Debts2Checks(unittest.TestCase):
 
     def test_cfg_any_rejected_and_unix_allowed(self):
         self.assertTrue(self.g("", "#![cfg(any())]\n", path="crates/agent-runtime/src/os_test.rs"))
+        self.assertTrue(self.g("", "#![cfg(all(unix, windows))]\n", path="crates/agent-runtime/src/os_test.rs"))
         self.assertEqual(self.g("", "#![cfg(unix)]\n", path="crates/agent-runtime/src/os_test.rs"), [])
+        self.assertEqual(self.g("", '#![cfg(all(unix, target_os = "macos"))]\n', path="crates/agent-runtime/src/os_test.rs"), [])
 
     def test_raw_string_let_literal_frozen(self):
         old = 'const E1: &str = r#"{"a":1}"#;\n'
