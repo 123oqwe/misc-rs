@@ -1618,8 +1618,18 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         return "", "compile failure"
     if re.search(r"(?m)^ERROR:", out):
         return "", "ERROR line is not an assertion"
+    mfail = re.search(r"(?m)^FAIL:\s+test_\S*.*$", out)
+    if mfail:
+        return mfail.group(0)[:2000], ""
+    mpy = re.search(r"(?m)^FAILED\s+\S+::test_\S*\s+-\s*(?:AssertionError|assert |Failed:).*$", out)
+    if mpy:
+        return mpy.group(0)[:2000], ""
+    if re.search(r"(?m)^(?:ERROR:|FAILED\s+\S+::)", out):
+        return "", "python error is not an assertion"
     ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", out))
     if not ms:
+        if "AssertionError" in out:
+            return out[:2000], ""
         return "", "no panic location"
     m = ms[-1]
     rel, line_no, col_no = m.group(1).replace("\\", "/"), int(m.group(2)), int(m.group(3))
@@ -2313,6 +2323,8 @@ def cmd_report(a, root):
             desc += f", {len(wait_cards)} waits for {', '.join(wait_cards)}"
         if missing:
             desc += "; not green: " + ", ".join(missing)
+        if len(desc) > 140:
+            desc = desc[:137] + "..."
         args = ["gh", "api", "--method", "POST", f"repos/{repo}/statuses/{sha}",
                 "-f", f"state={state}", "-f", f"context=block/{pid}", "-f", f"description={desc}"]
         if not a.dry_run:
