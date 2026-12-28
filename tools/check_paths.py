@@ -427,7 +427,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 continue
             mod = mods_old[start] if start < len(mods_old) else ""
             old_segs = kold.get((mod, fn), [])
-            old_lines = [l for _, lines, _ in old_segs for l in lines]
+            old_seg = next((seg for seg in old_segs if seg[0] <= start < seg[0] + len(seg[1])), None)
+            old_lines = old_seg[1] if old_seg else []
             is_test = any(tested for _, _, tested in old_segs)
             if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
                     and not any("assert" in l for l in old_lines)):
@@ -435,11 +436,18 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             new_segs = knew.get((mod, fn), [])
             if not new_segs:
                 for (m2, n2), ss in knew.items():
-                    if n2 == fn and (m2, n2) not in kold:
+                    if n2 == fn:
                         new_segs = ss; break
             if not new_segs:
                 continue
-            new_lines = [l for _, lines, _ in new_segs for l in lines]
+            if old_seg is not None and knew.get((mod, fn)):
+                idx = old_segs.index(old_seg)
+                new_seg = new_segs[idx] if idx < len(new_segs) else None
+            else:
+                new_seg = new_segs[0]
+            if new_seg is None:
+                continue
+            new_lines = new_seg[1]
             old_c = collections.Counter(_lit_key(l) for l in old_lines if LET_LIT_RE.match(l))
             new_c = collections.Counter(_lit_key(l) for l in new_lines if LET_LIT_RE.match(l))
             k = _lit_key(line)
@@ -527,7 +535,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             fn = next((nm for a, b, nm in ranges_new if a <= n < b), None)
             if fn in tested_names:
                 issues.append(f"line {n + 1}: disabled branch added: {s}")
-        if n < len(raw_al) and raw_al[n] != al[n]:
+        if _no_block_comments(s) != s:
             issues.append(f"line {n + 1}: comment block added: {s}")
     return issues
 def replaces_for(card, path):

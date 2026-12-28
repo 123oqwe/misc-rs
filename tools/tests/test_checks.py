@@ -5088,8 +5088,8 @@ class Debts2Checks(unittest.TestCase):
     def test_module_scoped_let_literal_change_is_caught(self):
         old = ("mod a {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n"
                "mod b {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n")
-        new = old.replace("mod a {\n#[test]\nfn t(){\n    let want = 1;",
-                          "mod a {\n#[test]\nfn t(){\n    let want = 2;", 1)
+        new = old.replace("mod b {\n#[test]\nfn t(){\n    let want = 1;",
+                          "mod b {\n#[test]\nfn t(){\n    let want = 2;", 1)
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
         self.assertEqual(self.g(old, old, path="crates/a/tests/x.rs"), [])
 
@@ -5104,6 +5104,15 @@ class Debts2Checks(unittest.TestCase):
         ]
         for text in bad:
             self.assertTrue(self.g("", text, pythonish=True, path="tools/tests/test_x.py"), text)
+
+    def test_cfg_any_rejected_and_unix_allowed(self):
+        self.assertTrue(self.g("", "#![cfg(any())]\n", path="crates/agent-runtime/src/os_test.rs"))
+        self.assertEqual(self.g("", "#![cfg(unix)]\n", path="crates/agent-runtime/src/os_test.rs"), [])
+
+    def test_raw_string_let_literal_frozen(self):
+        old = 'const E1: &str = r#"{"a":1}"#;\n'
+        new = 'const E1: &str = r#"{"a":2}"#;\n'
+        self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
 
     def test_fix_card_change_at_must_exist(self):
         ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
