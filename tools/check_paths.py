@@ -138,7 +138,7 @@ def _disabled_skip(s):
     return bool(re.search(r"(?:unittest\.(?:skip|skipIf|skipUnless|SkipTest)|pytest\.(?:mark\.)?skip|self\.skipTest\b|SkipTest\b|skipIf\b|skipUnless\b|expectedFailure|from\s+unittest\s+import\s+.*\bskip\b|@(?:unittest\.)?skip(?:If|Unless)?\b)", s))
 
 def _exit_zero_disabled(lines, n, s):
-    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)(?:\s*#.*)?$", s):
+    if not re.match(r"^(?:exit\s+0\b|sys\.exit\s*\(\s*0?\s*\)|exit\s*\(\s*0\s*\)|raise\s+SystemExit(?:\s*\(\s*0?\s*\))?)(?=\s*(?:$|[;#|&]))", s):
         return False
     if s.startswith("sys.exit") and lines[n][:1] in (" ", "\t"):
         return False
@@ -318,9 +318,14 @@ def _cfg_eval(expr, osname):
                 args = []
                 if peek() != ")":
                     while pos[0] < len(toks):
+                        if peek() == ")":
+                            break
                         args.append(parse())
                         if peek() == ",":
-                            take(); continue
+                            take()
+                            if peek() == ")":
+                                break
+                            continue
                         break
                 if peek() == ")":
                     take()
@@ -504,7 +509,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                         if (not tested and not _value_return_type(lines)
                                 and not any("assert" in l for l in lines)):
                             continue
-                    out.append(((mod, name, idx), vals, st))
+                    missing_ok = (not tested and not any("assert" in l for l in lines))
+                    out.append(((mod, name, idx), vals, st, missing_ok))
             return out
         def _consts(lines, mods, ranges, old):
             out = []; cnt = collections.Counter()
@@ -521,30 +527,34 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 key = (mod, nm.group(1), cnt[(mod, nm.group(1))] if top else ("fn", i))
                 if top:
                     cnt[(mod, nm.group(1))] += 1
-                out.append((key, collections.Counter({_lit_key(l): 1}), i))
+                out.append((key, collections.Counter({_lit_key(l): 1}), i, False))
             return out
         def _match(old_list, new_list):
             used = set()
             exact = {}
-            for j, (key, vals, st) in enumerate(new_list):
+            for j, (key, vals, st, _ok) in enumerate(new_list):
                 exact.setdefault(key, j)
-            for key, vals, st in old_list:
+            unmatched = []
+            for key, vals, st, missing_ok in old_list:
                 j = exact.get(key)
-                if j is not None and j not in used:
+                if j is not None and j not in used and all(new_list[j][1][k] >= c for k, c in vals.items()):
                     used.add(j)
-                    nv = new_list[j][1]
-                    if not all(nv[k] >= c for k, c in vals.items()):
-                        miss = next(k for k, c in vals.items() if nv[k] < c)
-                        issues.append(f"line {st + 1}: let literal changed or removed: {miss}")
+                else:
+                    unmatched.append((key, vals, st, missing_ok))
+            for key, vals, st, missing_ok in unmatched:
+                same_name = [(j, (k2, v2, st2, ok2)) for j, (k2, v2, st2, ok2) in enumerate(new_list)
+                             if j not in used and k2[1] == key[1]]
+                if not same_name and missing_ok:
                     continue
-                cand = None
-                for j, (k2, v2, st2) in enumerate(new_list):
-                    if j in used or k2[1] != key[1]:
-                        continue
-                    if all(v2[k] >= c for k, c in vals.items()):
-                        cand = j; break
-                if cand is not None:
-                    used.add(cand); continue
+                cands = [(j, n) for j, n in same_name
+                         if all(n[1][k] >= c for k, c in vals.items())]
+                old_mod_has = any(k2[0] == key[0] and k2[1] == key[1] for k2, v2, st2, ok2 in new_list)
+                if old_mod_has:
+                    pick = next((j for j, n in cands if n[0][0] == key[0]), None)
+                else:
+                    pick = cands[0][0] if cands else None
+                if pick is not None:
+                    used.add(pick); continue
                 miss = next(iter(vals))
                 issues.append(f"line {st + 1}: let literal changed or removed: {miss}")
         _match(_blocks(ob, mods_old, True, True), _blocks(nb, mods_new, False))

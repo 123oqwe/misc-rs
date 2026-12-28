@@ -5126,6 +5126,24 @@ class Debts2Checks(unittest.TestCase):
         new = 'mod a {\n}\nmod c {\n#[test]\nfn t(){\n    let want = 2;\n}\n}\n'
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
 
+    def test_same_named_constant_insert_above_is_allowed(self):
+        old = 'const W: i32 = 1;\n'
+        new = 'const W: i32 = 2;\nconst W: i32 = 1;\n'
+        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
+
+    def test_assertion_free_helper_rename_is_allowed(self):
+        old = 'fn port() -> u16 {\n    let p = 5;\n    p\n}\n'
+        new = 'fn port2() -> u16 {\n    let p = 5;\n    p\n}\n'
+        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
+
+    def test_exit_zero_trailing_shell_is_caught(self):
+        self.assertTrue(self.g("", "#!/bin/sh\nexit 0;\nfalse\n", pythonish=True, path="tools/tests/test_x.sh"))
+        self.assertEqual(self.g("", "#!/bin/sh\nfalse\nexit 0;\n", pythonish=True, path="tools/tests/test_x.sh"), [])
+
+    def test_cfg_trailing_comma(self):
+        self.assertTrue(self.g("", "#![cfg(any(false,))]\n", path="crates/agent-runtime/src/os_test.rs"))
+        self.assertEqual(self.g("", "#![cfg(any(all(unix,), windows))]\n", path="crates/agent-runtime/src/os_test.rs"), [])
+
     def test_disabled_new_python_test_file_is_caught(self):
         benign = "def test_x():\n    assert 1 == 1\n"
         self.assertEqual(self.g("", benign, pythonish=True, path="tools/tests/test_x.py"), [])
