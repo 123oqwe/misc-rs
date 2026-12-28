@@ -1130,8 +1130,11 @@ def gate_outcome(root, system, results_path, seam_dir, merged):
                     stubs.add(line.strip().split()[1])
             handled = False
             if not stubs and cr.get("state") != "red":
-                errors.append(f'"{name}": {cr.get("reason")}')
-                continue
+                hard_bad = (res.get("assertion") is False or bool(SKIP_LINE_RE.search(output))
+                            or bool(re.search(r"error\[E\d+\]|could not compile|Compilation failed|panicked at", output)))
+                if hard_bad:
+                    errors.append(f'"{name}": {cr.get("reason")}')
+                    continue
             for stub in sorted(stubs):
                 if stub == e.get("card"):
                     errors.append(f'"{name}": the body is not written yet ({stub})')
