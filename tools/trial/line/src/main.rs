@@ -75,8 +75,47 @@ impl KeyFilter {
         Some(c)
     }
 }
-fn key_filter_checks() -> (bool, bool) { use crossterm::event::{KeyEvent, KeyModifiers}; use KeyEventKind::*;
-     let parse = |s: &str| -> Vec<(u64, Event)> { s.split(';').filter(|x| !x.is_empty()).map(|tok| { let mut p = tok.splitn(3, ':'); let t: u64 = p.next().unwrap().parse().unwrap(); let k = p.next().unwrap(); let cs = p.next().unwrap(); let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) }; (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" { KeyModifiers::CONTROL } else { KeyModifiers::empty() }, kind))) }).collect() }; let run = |events: &[(u64, Event)], bad: bool| -> String { let base = Instant::now(); let mut keys = Keys::new(true, false); keys.bad_release = bad; let mut out = String::new(); for (i, (t, e)) in events.iter().enumerate() { let mut near: std::collections::VecDeque<Event> = events[i + 1..].iter().take_while(|(lt, _)| *lt <= *t + 15).map(|(_, le)| le.clone()).collect(); let pf = matches!(e, Event::Key(k) if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release) && { let f = keys.pressed.clone(); press_follows(&mut near, Duration::ZERO, &f) }; match keys.on(e.clone(), base + Duration::from_millis(*t), pf) { Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, _ => {} } } out }; let mut ok = true; let mut bad_caught = true; let mut bad_runs = 0; let mut count = 0; for line in include_str!("../keys.txt").lines() { let mut f = line.splitn(3, '\t'); let name = f.next().unwrap(); let evs = parse(f.next().unwrap()); let want = f.next().unwrap().replace("\\n", "\n"); count += 1; if evs.is_empty() { println!("KEYCASE {name} empty"); ok = false; } let got = run(&evs, false); if got != want { println!("KEYCASE {name} got={got:?} want={want:?}"); ok = false; } if name == "先松上档键：!" || name == "先松上档键：?" { bad_runs += 1; if run(&evs, true) == want { bad_caught = false; } } } if count < 1 { println!("KEYCASE count={count}"); ok = false; } if bad_runs != 2 { bad_caught = false; } (ok, bad_caught) }
+fn replay(events: &[(u64, Event)], bad_release: bool, bad_any: bool) -> String {
+    let base = Instant::now();
+    let mut keys = Keys::new(true, false);
+    keys.bad_release = bad_release;
+    let mut out = String::new();
+    for (i, (t, e)) in events.iter().enumerate() {
+        let pf = if let Event::Key(k) = e {
+            matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release && {
+                let mut near = std::collections::VecDeque::new();
+                for (lt, le) in &events[i + 1..] { if *lt > *t + 15 { break; } near.push_back(le.clone()); }
+                if bad_any { !near.is_empty() } else { let f = keys.pressed.clone(); press_follows(&mut near, Duration::ZERO, &f) }
+            }
+        } else { false };
+        match keys.on(e.clone(), base + Duration::from_millis(*t), pf) {
+            Act::Insert(c) => out.push(c), Act::Tab => out.push('\t'), Act::Newline => out.push('\n'), Act::Send => break, _ => {}
+        }
+    }
+    out
+}
+fn key_filter_checks() -> (bool, bool) {
+    use crossterm::event::{KeyEvent, KeyModifiers}; use KeyEventKind::*;
+    let parse = |s: &str| -> Vec<(u64, Event)> {
+        s.split(';').filter(|x| !x.is_empty()).map(|tok| {
+            let mut p = tok.splitn(3, ':'); let t: u64 = p.next().unwrap().parse().unwrap(); let k = p.next().unwrap(); let cs = p.next().unwrap();
+            let (code, kind) = if cs == "Enter" { (KeyCode::Enter, if k == "R" { Release } else { Press }) } else { (KeyCode::Char(cs.chars().next().unwrap()), if k == "R" { Release } else { Press }) };
+            (t, Event::Key(KeyEvent::new_with_kind(code, if k == "C" { KeyModifiers::CONTROL } else { KeyModifiers::empty() }, kind)))
+        }).collect()
+    };
+    let mut ok = true; let mut bad_caught = true; let mut bad_runs = 0; let mut count = 0;
+    for line in include_str!("../keys.txt").lines() {
+        let mut f = line.splitn(3, '\t'); let name = f.next().unwrap(); let evs = parse(f.next().unwrap()); let want = f.next().unwrap().replace("\\n", "\n");
+        count += 1;
+        if evs.is_empty() { println!("KEYCASE {name} empty"); ok = false; }
+        let got = replay(&evs, false, false);
+        if got != want { println!("KEYCASE {name} got={got:?} want={want:?}"); ok = false; }
+        if name == "先松上档键：!" || name == "先松上档键：?" { bad_runs += 1; if replay(&evs, true, false) == want { bad_caught = false; } }
+    }
+    if count < 1 { println!("KEYCASE count={count}"); ok = false; }
+    if bad_runs != 2 { bad_caught = false; }
+    (ok, bad_caught)
+}
 fn enter_is_newline(gap_ms: u64, burst: usize, next_press_15ms: bool) -> bool {
     (gap_ms < 50 && burst >= 3) || next_press_15ms
 }
@@ -159,40 +198,7 @@ fn key_paste_rule_checks() -> (bool, bool) {
     fn ev(t: u64, kind: KeyEventKind, code: KeyCode) -> (u64, Event) {
         (t, Event::Key(KeyEvent::new_with_kind(code, KeyModifiers::empty(), kind)))
     }
-    let run = |events: &[(u64, Event)], bad_any: bool| -> String {
-        let base = Instant::now();
-        let mut keys = Keys::new(true, false);
-        let mut out = String::new();
-        for (i, (t, e)) in events.iter().enumerate() {
-            let now = base + Duration::from_millis(*t);
-            let mut pf = false;
-            if let Event::Key(k) = e {
-                if matches!(k.code, KeyCode::Enter | KeyCode::Tab) && k.kind != KeyEventKind::Release {
-                    if bad_any {
-                        for (lt, le) in &events[i + 1..] {
-                            if *lt > *t + 15 { break; }
-                            pf = true; break;
-                        }
-                    } else {
-                        let mut near = std::collections::VecDeque::new();
-                        for (lt, le) in &events[i + 1..] {
-                            if *lt > *t + 15 { break; }
-                            near.push_back(le.clone());
-                        }
-                        pf = { let f = keys.pressed.clone(); press_follows(&mut near, Duration::ZERO, &f) };
-                    }
-                }
-            }
-            match keys.on(e.clone(), now, pf) {
-                Act::Insert(c) => out.push(c),
-                Act::Tab => out.push('\t'),
-                Act::Newline => out.push('\n'),
-                Act::Send => break,
-                _ => {}
-            }
-        }
-        out
-    };
+    let run = |events: &[(u64, Event)], bad_any: bool| -> String { replay(events, false, bad_any) };
     use KeyCode::*;
     use KeyEventKind::*;
     let s1 = [ev(0, Press, Char('a')), ev(1, Press, Char('b')), ev(2, Press, Char('c')), ev(3, Press, Enter), ev(4, Release, Enter), ev(5, Press, Char('d')), ev(6, Press, Char('e')), ev(7, Press, Char('f'))];
