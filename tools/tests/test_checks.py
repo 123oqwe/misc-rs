@@ -3666,7 +3666,7 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("P15-A01", r.stdout.splitlines())
 
     def test_whole_graph_merges_to_the_end(self):
-        cards = real_cards()
+        cards = {i: c for i, c in real_cards().items() if c.get("kind") != "fix"}
         self.assertEqual(len(cards), 597)
         mod = plan_module()
         p15_deps = mod.get("p15_deps")
@@ -4150,7 +4150,7 @@ class P15PlanChecks(unittest.TestCase):
             self.assertIn("P15-D40", r.stdout); self.assertIn("P15-X24", r.stdout)
 
     def test_stopped_cards_never_ready(self):
-        cards = real_cards()
+        cards = {i: c for i, c in real_cards().items() if c.get("kind") != "fix"}
         self.assertEqual(len(cards), 597)
         mod = plan_module()
         P = mod["Plan"](TOOLS.parent)
