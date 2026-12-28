@@ -1037,6 +1037,8 @@ EXCLUDED_PREFIXES = ("docs/", "evals/evidence/", "tests/data/compat/")
 EXCLUDED_FILES = ("README.md", "README.txt", "README.rst")
 
 STAGE_RANK = {"0": 0, "1": 1, "2A": 2, "2B": 3, "3": 4, "4": 5, "A": 6, "5": 7, "B": 8}
+B_ONLY_SCENES = frozenset({"PT21", "PT22", "PT23", "PT24"})
+REAL_EVIDENCE_FILES = frozenset({"real.json", "real.jsonl", "real.txt"})
 GATE_STAGE_BY_VERSION = {
     (0, 2): "1",
     (0, 3): "2B",
@@ -1762,10 +1764,42 @@ def _judge_due(root, stage):
     return {"regression": reg_count}, required
 
 
+def _is_text_judge(doc):
+    return isinstance(doc, dict) and doc.get("format") == "text"
+
+
+def _judge_text_lines_ok(lines):
+    if not lines:
+        return False
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        if re.match(r"(?i)^not[ _]run\b", s):
+            continue
+        m = re.match(r"^[A-Za-z0-9_.-]+\s*:\s*(.+)$", s)
+        if not m:
+            return False
+        rest = m.group(1)
+        if not (re.search(r"\d", rest) or re.search(
+                r"(?i)\b(?:short of|must be|tasks have a result|not comparable|no earlier result|earlier result|missing|below)\b", rest)):
+            return False
+    return True
+
+
 def _validate_judge(doc, stage, candidate, label, root=None):
     errors = []
     if not isinstance(doc, dict):
         return [f"{label}: no result"]
+    if _is_text_judge(doc):
+        jc = _commit_of(doc)
+        if candidate and jc != candidate:
+            errors.append(f"{label}: result is for another commit")
+        if doc.get("result") is not None and not _is_pass(doc.get("result")):
+            errors.append(f"{label}: {doc.get('message') or doc.get('result')}")
+        if doc.get("stage") and str(doc.get("stage")) != stage:
+            errors.append(f"{label}: result is for another batch")
+        return errors
     jc = _commit_of(doc)
     if candidate and jc != candidate:
         errors.append(f"{label}: result is for another commit")
@@ -1902,7 +1936,11 @@ def _due_scenes(root, stage):
     for item in scenes:
         if not isinstance(item, dict) or not item.get("id"):
             continue
-        batch_rank = stage_rank(item.get("batch"))
+        sid = str(item["id"])
+        batch_raw = item.get("batch")
+        batch_rank = stage_rank(batch_raw)
+        if stage == "A" and str(batch_raw) == "5" and sid not in B_ONLY_SCENES:
+            batch_rank = current
         if batch_rank is None or batch_rank > current:
             continue
         cases = item.get("cases") or []
@@ -1913,7 +1951,10 @@ def _due_scenes(root, stage):
                     continue
                 card_id, _sep, fn = case.partition("/")
                 card = cards.get(card_id) or {}
-                card_rank = stage_rank(card.get("stage") or "1")
+                card_raw = card.get("stage") or "1"
+                card_rank = stage_rank(card_raw)
+                if stage == "A" and str(card_raw) == "5" and sid not in B_ONLY_SCENES:
+                    card_rank = current
                 if card_rank is not None and card_rank > current:
                     continue
                 card_case = next((c for c in card.get("cases", []) if isinstance(c, dict)
@@ -2089,7 +2130,10 @@ def _scene_due_cases(root, stage):
         if not isinstance(item, dict) or not item.get("id"):
             continue
         sid = str(item["id"])
-        batch_rank = rank(item.get("batch"))
+        batch_raw = item.get("batch")
+        batch_rank = rank(batch_raw)
+        if stage == "A" and str(batch_raw) == "5" and sid not in B_ONLY_SCENES:
+            batch_rank = current
         if batch_rank is None or batch_rank > current:
             not_due.append(sid)
             continue
@@ -2101,7 +2145,10 @@ def _scene_due_cases(root, stage):
                     continue
                 card_id, _sep, fn = case.partition("/")
                 card = cards.get(card_id) or {}
-                card_rank = rank(card.get("stage") or "1")
+                card_raw = card.get("stage") or "1"
+                card_rank = rank(card_raw)
+                if stage == "A" and str(card_raw) == "5" and sid not in B_ONLY_SCENES:
+                    card_rank = current
                 if card_rank is not None and card_rank > current:
                     continue
                 card_case = next((c for c in card.get("cases", []) if isinstance(c, dict)
@@ -2820,12 +2867,24 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
                 errors.append((9, "judge-all: raw output missing"))
                 judge_doc = {"commit": candidate, "result": "fail", "message": "judge-all: raw output missing"}
             else:
+                parsed = None
+                exc = None
                 try:
                     parsed = json.loads(raw_text)
-                except ValueError as exc:
-                    parsed = None
-                    judge_doc = {"commit": candidate, "result": "fail",
-                                 "message": f"judge-all: cannot read raw output: {exc}"}
+                except ValueError as err:
+                    exc = err
+                    lines = [ln for ln in raw_text.splitlines() if ln.strip()]
+                    if meta.get("exit_code") != 0 or _judge_text_lines_ok(lines):
+                        judge_doc = {"commit": candidate, "stage": stage, "format": "text",
+                                     "result": "pass" if meta.get("exit_code") == 0 else "fail",
+                                     "package": f"stage-{stage}", "criteria": "judge-text",
+                                     "lines": lines}
+                        if meta.get("exit_code") != 0:
+                            for line in lines:
+                                errors.append((9, line))
+                    else:
+                        judge_doc = {"commit": candidate, "result": "fail",
+                                     "message": f"judge-all: cannot read raw output: {exc}"}
                 if isinstance(parsed, dict):
                     judge_doc = parsed
                     if not _commit_of(judge_doc):
@@ -3661,6 +3720,8 @@ def _stage_result_errors(root, stage):
                 evidence.append((rel, path))
     for rel, path in evidence:
         name = path.name
+        if name in REAL_EVIDENCE_FILES:
+            continue
         doc = loaded.get(name, (None, ""))[0] if isinstance(loaded.get(name), tuple) else None
         if doc is None:
             doc, _ = _load_result(path)
@@ -3833,61 +3894,93 @@ def _stage_result_errors(root, stage):
         add(10, msg)
 
     real_line = "real models: not run"
-    real_checked = False
-    for real_name in ("real.json", "real.jsonl", "real.txt"):
-        rpath = stage_dir / real_name
-        if not rpath.is_file():
-            continue
-        text = rpath.read_text(encoding="utf-8")
-        doc = None
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                doc = parsed
-        except ValueError:
-            doc = None
-        commits = set(re.findall(r"(?mi)^\s*\"?(?:commit|Commit)\"?\s*[:=]\s*\"?([0-9a-fA-F]{7,40})\b", text))
-        if doc is not None:
-            c = _commit_of(doc)
-            if c:
-                commits.add(c)
-        if not commits:
-            add(9, "real models: missing commit")
-        for c in commits:
-            if candidate and c != candidate:
-                add(9, "real models: result is for another commit")
+    real_files = [stage_dir / name for name in ("real.json", "real.jsonl", "real.txt")
+                  if (stage_dir / name).is_file()]
+    if real_files:
+        commits = []
         statuses = []
-        if doc is not None:
+
+        def real_commit(value):
+            if not value:
+                add(9, "real models: missing commit")
+                return
+            commits.append(value)
+            if candidate and value != candidate:
+                add(9, "real models: result is for another commit")
+
+        def real_status(value):
+            s = "" if value is None else str(value).strip().lower()
+            if not s:
+                add(9, "real models: missing result")
+                return
+            statuses.append(s)
+
+        def row_status(item):
+            found = False
             for key in ("result", "status"):
-                if key in doc:
-                    statuses.append(str(doc.get(key)).strip().lower())
+                if key in item:
+                    found = True
+                    real_status(item.get(key))
             for key in ("runs", "results"):
-                val = doc.get(key)
+                val = item.get(key)
                 if isinstance(val, list):
-                    for item in val:
-                        if isinstance(item, dict):
-                            statuses.append(str(item.get("status", item.get("result", ""))).strip().lower())
+                    for sub in val:
+                        found = True
+                        if isinstance(sub, dict):
+                            real_status(sub.get("status", sub.get("result")))
                         else:
-                            statuses.append(str(item).strip().lower())
-        else:
+                            real_status(sub)
+            return found
+
+        def real_row(item, require_status=True):
+            if not isinstance(item, dict):
+                add(9, "real models: missing commit")
+                add(9, "real models: missing result")
+                return
+            real_commit(_commit_of(item) or str(item.get("commit") or ""))
+            if require_status and not row_status(item):
+                add(9, "real models: missing result")
+
+        for rpath in real_files:
+            text = rpath.read_text(encoding="utf-8")
+            if rpath.suffix == ".txt":
+                found_commit = False
+                for m in re.finditer(r"(?mi)^\s*\"?(?:commit|Commit)\"?\s*[:=]\s*\"?([0-9a-fA-F]{7,40})\b", text):
+                    found_commit = True
+                    real_commit(m.group(1))
+                if not found_commit:
+                    add(9, "real models: missing commit")
+                found_status = False
+                for line in text.splitlines():
+                    m = re.search(r"(?i)\b(?:result|status)\s*[:=]\s*(\S+)", line)
+                    if m:
+                        found_status = True
+                        real_status(m.group(1))
+                if not found_status:
+                    add(9, "real models: missing result")
+                continue
+            try:
+                whole = json.loads(text)
+            except ValueError:
+                whole = None
+            if isinstance(whole, dict):
+                real_row(whole, require_status=False)
+                row_status(whole)
+                continue
+            if isinstance(whole, list):
+                for item in whole:
+                    real_row(item)
+                continue
             for line in text.splitlines():
                 if not line.strip():
                     continue
                 try:
                     item = json.loads(line)
                 except ValueError:
-                    item = None
-                if isinstance(item, dict):
-                    for key in ("result", "status"):
-                        if key in item:
-                            statuses.append(str(item.get(key)).strip().lower())
-                    lc = _commit_of(item)
-                    if lc and candidate and lc != candidate:
-                        add(9, "real models: result is for another commit")
+                    add(9, "real models: missing commit")
+                    add(9, "real models: missing result")
                     continue
-                m = re.search(r"(?i)\b(?:result|status)\s*[:=]\s*(\S+)", line)
-                if m:
-                    statuses.append(m.group(1).strip().lower())
+                real_row(item)
         if not statuses:
             add(9, "real models: missing result")
         elif any(s in ("fail", "failed", "failure", "error") or (s and s not in ("pass", "passed", "ok", "success", "not run", "not_run", "missing", "notrun") and "not run" not in s) for s in statuses):
@@ -3900,8 +3993,6 @@ def _stage_result_errors(root, stage):
         else:
             add(9, "real models: failed")
             real_line = "real models: fail"
-        real_checked = True
-        break
 
     ordered = []
     for step in sorted(errors_by_step):
@@ -3961,6 +4052,10 @@ def stage_report(root, stage):
                 parts.append(str(p.relative_to(root)))
         if parts:
             lines.append(f"step {step}: " + "; ".join(parts))
+    jdoc, _ = loaded.get("judge-all.json", (None, ""))
+    if _is_text_judge(jdoc):
+        for line in jdoc.get("lines") or []:
+            lines.append(f"judge-all: {line}")
     lines.append(real_line)
     for item in not_due_lines:
         lines.append(f"not due: {item}")
@@ -4424,6 +4519,70 @@ def _run_recorded(argv, stage_dir, base_name, step, commit, run_id, timeout_seco
     return doc
 
 
+def _last_nightly_segment(root, target):
+    root = pathlib.Path(root)
+    for rel in ("target/nightly/segments.jsonl", "target/nightly/last-segment.json"):
+        path = root / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            return None, f"missing nightly segment evidence: cannot read {rel}: {exc}"
+        rows = []
+        if path.suffix == ".json":
+            try:
+                doc = json.loads(text)
+            except ValueError as exc:
+                return None, f"missing nightly segment evidence: cannot read {rel}: {exc}"
+            if isinstance(doc, dict) and isinstance(doc.get("segments"), list):
+                rows = doc["segments"]
+            elif isinstance(doc, dict):
+                rows = [doc]
+        else:
+            for line in text.splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(item, dict):
+                    rows.append(item)
+        end = ""
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            status = str(row.get("status") or row.get("result") or "").strip().lower()
+            if status and status not in ("pass", "passed", "ok", "success", "done", "complete", "completed"):
+                continue
+            value = row.get("to") or row.get("end") or row.get("commit") or row.get("head") or ""
+            if isinstance(value, str) and re.fullmatch(r"[0-9a-fA-F]{7,40}", value.strip()):
+                end = value.strip()
+        if end:
+            return end, ""
+        return None, f"missing nightly segment evidence: {rel} has no completed segment end commit"
+    rev = subprocess.run(["git", "rev-list", "--topo-order", target],
+                         cwd=str(root), capture_output=True, text=True)
+    if rev.returncode != 0 or not rev.stdout.strip():
+        return None, f"missing nightly segment evidence: cannot read history for {target}"
+    for sha in rev.stdout.splitlines():
+        sha = sha.strip()
+        if not sha:
+            continue
+        data, err = _gh_api_result(root, f"commits/{sha}/statuses?per_page=100")
+        if err:
+            return None, f"missing nightly segment evidence: {err}"
+        if not isinstance(data, list):
+            continue
+        for item in data:
+            if (isinstance(item, dict) and item.get("context") == "mutants/rolled"
+                    and str(item.get("state") or "").strip().lower() == "success"):
+                return sha, ""
+    return None, ("missing nightly segment evidence: no target/nightly/segments.jsonl "
+                  "and no mutants/rolled success status on ancestors")
+
+
 def record_command(args):
     batch = os.environ.get("BATCH", "").strip()
     stage_dir = pathlib.Path(args.stage_dir) if args.stage_dir else None
@@ -4487,6 +4646,25 @@ def record_command(args):
         if diff.returncode != 0:
             print("没有可比较的上一批标签，等 P15-X06")
             return 0
+        stage_dir.mkdir(parents=True, exist_ok=True)
+        (stage_dir / "step6.diff").write_bytes(diff.stdout)
+    if args.last_segment:
+        target = commit or "HEAD"
+        last_end, err = _last_nightly_segment(".", target)
+        if err:
+            print(err, file=sys.stderr)
+            return 1
+        ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", last_end, target],
+                                  capture_output=True, text=True)
+        if ancestor.returncode != 0:
+            print(f"nightly last segment end {last_end[:7]} is not an ancestor of candidate {target[:7]}",
+                  file=sys.stderr)
+            return 1
+        diff = subprocess.run(["git", "diff", "--no-color", "--unified=0", f"{last_end}...{target}"],
+                              capture_output=True)
+        if diff.returncode != 0:
+            print("cannot diff from nightly last segment", file=sys.stderr)
+            return 1
         stage_dir.mkdir(parents=True, exist_ok=True)
         (stage_dir / "step6.diff").write_bytes(diff.stdout)
     name = args.name or f"step{args.step}"
@@ -4587,7 +4765,7 @@ def artifact_id_command(args):
         return 1
     mapping = {}
     for path in sorted(stage_dir.rglob("*")):
-        if path.is_file() and path.name != "artifacts.json":
+        if path.is_file() and path.name != "artifacts.json" and path.name not in REAL_EVIDENCE_FILES:
             mapping[str(path.relative_to(stage_dir)).replace("\\", "/")] = aid
     (stage_dir / "artifacts.json").write_text(
         json.dumps(mapping, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -4674,6 +4852,7 @@ def main(argv=None):
     p.add_argument("--repeat", type=int, default=0)
     p.add_argument("--timeout", default="")
     p.add_argument("--prev-tag", action="store_true")
+    p.add_argument("--last-segment", action="store_true")
     p.add_argument("--drill", action="store_true")
     p.add_argument("command", nargs=argparse.REMAINDER)
     p = sub.add_parser("artifact-id")

@@ -198,7 +198,7 @@ jobs:
   # 过不过、数多少都由 tools/gate.py 从原始输出读；本工作流不在 YAML 里计算判定。
   # 缺命令/脚本/目录时不写结果，只在日志写“没有 <路径>，等 <卡号>”，让 gate.py 报 no result。
   # step2: gate.py record --drill 按 gate.py 里的唯一一张批卡表选 tests/consumer/Cargo.toml 的 --test 目标。
-  # step6: git describe --tags 生成 step6.diff；cargo mutants --in-diff 分 0..7/8 片，每片 timeout 120m。
+  # step6: 只用 nightly 记录的最后一段起点到候选生成 step6.diff（旧写法 git describe --tags）；cargo mutants --in-diff 分 0..7/8 片，每片 timeout 120m。
   # step7: 性能三遍与 docs/perf/lines.toml 比，没有基线时按批报错。
   # step9: 没有 evals/test_four_ways.py，等 P15-D14；not due before 2A；
   # bootstrap.py "J13": ["linux", "macos", "windows"]；J14 分 test_j14_os05 test_j14_os06 test_j14_ux04。
@@ -254,6 +254,7 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: read
+      statuses: read
     strategy:
       fail-fast: false
       matrix:
@@ -266,9 +267,7 @@ jobs:
           - { i: 6 }
           - { i: 7 }
           - { i: 8 }
-    env:
-      BATCH: ${{ inputs.batch }}
-      MATRIX_I: ${{ matrix.i }}
+    env: { BATCH: "${{ inputs.batch }}", MATRIX_I: "${{ matrix.i }}", GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -287,7 +286,7 @@ jobs:
       - name: step 6 mutants in diff one shard
         if: always()
         # recorder timeout 110m, formerly --timeout 120m
-        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --prev-tag --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
+        run: i="$MATRIX_I"; n=$((i-1)); python3 -I tools/gate.py record --step 6 --name "step6-shard-$n" --last-segment --timeout 110m --note "outcomes=mutants-shard-$n/mutants.out/outcomes.json" -- cargo mutants --in-diff "target/gate/$BATCH/step6.diff" --timeout 60 --baseline=skip --caught --test-workspace=true --shard "$n/8" -o "target/gate/$BATCH/mutants-shard-$n"
       - name: upload step 6 shard evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
