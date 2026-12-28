@@ -47,8 +47,13 @@ tools_pi="read,bash,edit,write"
 environment=${EVAL_ENV:-$(uname -s 2>/dev/null || echo unknown)}
 seed=${EVAL_SEED:-}
 live=false
-if [ "${EVAL_LIVE:-}" = 1 ] && [ -n "${DEEPSEEK_API_KEY:-}" ]; then
-  live=true
+if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
+  case "${GITHUB_WORKFLOW:-}" in
+    nightly|manual) live=true ;;
+  esac
+  if [ "${EVAL_LIVE:-}" = 1 ]; then
+    live=true
+  fi
 fi
 mode=simulated
 if [ "$live" = true ]; then

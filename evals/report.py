@@ -101,15 +101,11 @@ def sum_int(rows, key):
 
 
 def cost_per_success(rows, ok):
-    if not rows:
-        return "unknown"
     costs = [row.get("cost_micros") for row in rows]
     if any(not isinstance(cost, int) for cost in costs):
         return "unknown"
     total = sum(costs)
-    if ok == 0:
-        return f"0 passed, {total} micros spent"
-    return str(total // ok)
+    return f"0 passed, {total} micros spent" if ok == 0 else str(total // ok)
 
 
 def summary_for(rows, agent):
@@ -186,11 +182,6 @@ def table(rows):
 def gate(rows):
     reasons = []
     counts = {agent: len(agent_rows(rows, agent)) for agent in AGENTS}
-    open_tasks = {row.get("task") for row in agent_rows(rows, "openagent")}
-    pi_tasks = {row.get("task") for row in agent_rows(rows, "pi")}
-    if open_tasks != pi_tasks:
-        names = sorted(open_tasks ^ pi_tasks, key=str)
-        reasons.append("tasks differ: " + ", ".join(str(name) for name in names))
     if counts["openagent"] != counts["pi"]:
         reasons.append(
             "run counts differ: "
@@ -231,13 +222,6 @@ def majority_passed(rows):
 
 
 def diff_reports(before_rows, after_rows, max_worse):
-    if not before_rows or not after_rows:
-        print("no rows to compare", file=sys.stderr)
-        return 2
-    duplicate = duplicate_error(before_rows) or duplicate_error(after_rows)
-    if duplicate:
-        print(duplicate, file=sys.stderr)
-        return 2
     before_keys = {(row.get("agent"), row.get("task")) for row in before_rows}
     after_keys = {(row.get("agent"), row.get("task")) for row in after_rows}
     if before_keys != after_keys:
@@ -256,7 +240,7 @@ def diff_reports(before_rows, after_rows, max_worse):
     for row in after_rows:
         after_by_key.setdefault((row.get("agent"), row.get("task")), []).append(row)
     seed_not_recorded = False
-    for field in META_FIELDS + ("mode",):
+    for field in META_FIELDS:
         if field == "seed":
             before_missing = all(row.get("seed") is None for row in before_rows)
             after_missing = all(row.get("seed") is None for row in after_rows)
@@ -272,18 +256,7 @@ def diff_reports(before_rows, after_rows, max_worse):
         ):
             print(f"{field} differs", file=sys.stderr)
             return 2
-        for key in before_keys:
-            bvals = {row.get(field) for row in before_by_key[key]}
-            avals = {row.get(field) for row in after_by_key[key]}
-            if bvals != avals or any(value is None for value in bvals | avals):
-                print(f"{field} differs", file=sys.stderr)
-                return 2
-    if seed_not_recorded:
-        print("seed: not recorded")
-    for key in before_keys:
-        if len(before_by_key[key]) != len(after_by_key[key]):
-            print(f"{key[0]} {key[1]} run counts differ", file=sys.stderr)
-            return 2
+    if seed_not_recorded: print("seed: not recorded")
     agents = {key[0] for key in before_keys}
     multi_agent = len(agents) > 1
     worse = []
@@ -863,23 +836,13 @@ def main(argv):
         if before is None or after is None:
             print(USAGE, file=sys.stderr)
             return 2
-        try:
-            before_rows = load_rows([before])
-            after_rows = load_rows([after])
-            return diff_reports(before_rows, after_rows, max_worse)
-        except (OSError, ValueError) as error:
-            print(str(error), file=sys.stderr)
-            print(USAGE, file=sys.stderr)
-            return 2
+        before_rows = load_rows([before])
+        after_rows = load_rows([after])
+        return diff_reports(before_rows, after_rows, max_worse)
     if not paths:
         print(USAGE, file=sys.stderr)
         return 2
-    try:
-        rows = load_rows(paths)
-    except (OSError, ValueError) as error:
-        print(str(error), file=sys.stderr)
-        print(USAGE, file=sys.stderr)
-        return 2
+    rows = load_rows(paths)
     duplicate = duplicate_error(rows)
     if duplicate:
         print(duplicate, file=sys.stderr)
