@@ -1756,7 +1756,7 @@ def _judge_due(root, stage):
             continue
         frm = STAGE_RANK.get(str(val.get("from") or "1"), 1)
         to = val.get("to")
-        to_rank = STAGE_RANK.get(str(to), 6) if to is not None else 6
+        to_rank = STAGE_RANK.get(str(to), STAGE_RANK["B"]) if to is not None else STAGE_RANK["B"]
         if frm <= current <= to_rank:
             required.append(name)
     return {"regression": reg_count}, required
