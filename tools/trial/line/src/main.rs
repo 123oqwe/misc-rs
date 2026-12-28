@@ -30,7 +30,7 @@ fn mixed_lines() -> Vec<String> {
         "tab\tstop\tcheck".into(),
         "👩\u{200d}💻 dev".into(),
         "e\u{0301}，عربي 😀 end".into(),
-        "mix e\u{0301}，مرحبا 😀 defghij".into(),
+        "mix e\u{0301}，مرحبا 😀 👩\u{200d}💻e\u{0301}م\t！全 x".into(),
     ]
 }
 
