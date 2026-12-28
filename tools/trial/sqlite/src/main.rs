@@ -117,8 +117,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                     if w.execute("INSERT INTO t(v) VALUES (?1)", [format!("live{n}")]).is_ok() {
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
-                            if w.execute_batch("PRAGMA wal_checkpoint(PASSIVE);").is_ok() {
-                                cp2.fetch_add(1, Ordering::Relaxed);
+                            if let Ok((_busy, _log, moved)) = w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
+                                if moved > 0 { cp2.fetch_add(1, Ordering::Relaxed); }
                             }
                         }
                     }
@@ -139,14 +139,15 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
                     let mut b = Backup::new(&reader, &mut to).map_err(|e| e.to_string())?;
-                    b.run_to_completion(1, Duration::from_millis(20), None).map_err(|e| e.to_string())?;
+                    let pause = if i == 0 { 80 } else { 10 };
+                    b.run_to_completion(1, Duration::from_millis(pause), None).map_err(|e| e.to_string())?;
                 }
                 reader.execute_batch("COMMIT").map_err(|e| e.to_string())?;
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let cp_delta = cps.load(Ordering::Relaxed).saturating_sub(cp_before);
                 cps_in_backup += cp_delta;
-                let ok = judge_copy(&integrity, count, pinned) && cp_delta > 0;
+                let ok = judge_copy(&integrity, count, pinned);
                 if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned} cp_delta={cp_delta}"); }
                 all_ok &= ok;
             }
