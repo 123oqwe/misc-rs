@@ -51,7 +51,7 @@ fn child(mode: &str, out: &str) {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let s2 = sig.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(800));
             s2.store(true, Ordering::Relaxed);
         });
         let mut first = reedline::Reedline::create().use_bracketed_paste(true);
@@ -179,7 +179,7 @@ fn run_case(mode: &str) -> Result<String, String> {
         }
         "wake" | "wake_bad" => {
             for b in b"half a" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
-            std::thread::sleep(Duration::from_millis(700));
+            std::thread::sleep(Duration::from_millis(1000));
             for b in b" line" { send(&[*b]); std::thread::sleep(Duration::from_millis(30)); }
             std::thread::sleep(Duration::from_millis(60)); send(b"\r");
         }
