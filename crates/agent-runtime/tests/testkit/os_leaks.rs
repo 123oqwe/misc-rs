@@ -1,3 +1,4 @@
+#![cfg(unix)]
 //! 残留进程检查的孤儿用例（新进程组，Unix）。
 
 use std::process::{Command, Stdio};

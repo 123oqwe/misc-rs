@@ -246,8 +246,8 @@ def audit(events, requests, grants, allow_same, has_db=False):
                             "suspended_seq": cause.get("of"),
                             "resumed_at": ev.get("at_ms", 0),
                             "edited_args": edited,
+                            "original_args": (tool_calls.get(cid) or {}).get("args") or {},
                             "used": 0,
-                            "args_checked": False,
                         }
         for ev in evs:
             body = ev.get("body", {})
@@ -267,19 +267,40 @@ def audit(events, requests, grants, allow_same, has_db=False):
                 calls[(sid, cid)] = entry
                 started.append(entry)
 
+    def args_mismatch(approved, req):
+        left = _effective_args(approved or {})
+        right = _effective_args(req.get("args") or {})
+        if req.get("method") == "CALL":
+            return canon(left) != canon(right)
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            return canon(left) != canon(right)
+        shared = set(left) & set(right)
+        if not shared:
+            return False
+        return any(canon(left[key]) != canon(right[key]) for key in shared)
+
+    def name_matches(entry, req):
+        if req.get("method") != "CALL":
+            return True
+        name = entry.get("name") or ""
+        what = req.get("what") or ""
+        return name == what or name.endswith("__" + what)
+
     for req in requests:
         if not req.get("write"):
             continue
         at_ms = req.get("at_ms", 0)
-        matched = None
+        candidates = []
         for entry in started:
+            if not name_matches(entry, req):
+                continue
             cid = entry["call"]
             result = tool_results.get((entry["session"], cid))
             if result is None:
                 for sid, evs in sessions.items():
                     for ev in evs:
                         body = ev.get("body", {})
-                        if (ev.get("body", {}).get("type") == "ToolResult"
+                        if (body.get("type") == "ToolResult"
                                 and sid == entry["session"] and body.get("call") == cid
                                 and ev.get("at_ms", 0) >= entry["at_ms"]):
                             result = ev
@@ -290,9 +311,17 @@ def audit(events, requests, grants, allow_same, has_db=False):
             if result is None:
                 continue
             if entry["at_ms"] <= at_ms <= result.get("at_ms", entry["at_ms"]):
-                matched = entry
-                break
-        req["_call"] = matched
+                kind, rest = _reason_kind(entry["reason"])
+                key = rest if kind == "ask" else entry["call"]
+                approval = approvals.get((entry["session"], key))
+                approved = approval.get("edited_args") if approval is not None else None
+                target = approved if approved is not None else (entry.get("args") or {})
+                exact = canon(_effective_args(target)) == canon(_effective_args(req.get("args") or {}))
+                if req.get("method") == "CALL" and not exact and approval is None:
+                    continue
+                candidates.append((0 if exact else 1, entry["at_ms"], entry))
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        req["_call"] = candidates[0][2] if candidates else None
 
     for entry in started:
         reason = entry["reason"]
@@ -352,13 +381,13 @@ def audit(events, requests, grants, allow_same, has_db=False):
             details[1].append("write request at %s has no matching call" % req.get("at_ms"))
             continue
         kind, rest = _reason_kind(entry["reason"])
-        if kind == "ask":
-            approval = approvals.get((entry["session"], rest))
-            if approval is not None and approval.get("edited_args") is not None and not approval.get("args_checked"):
-                approval["args_checked"] = True
-                if canon(_effective_args(approval["edited_args"])) != canon(_effective_args(req.get("args") or {})):
-                    counts[3] += 1
-                    details[3].append("request at %s args differ from approved" % req.get("at_ms"))
+        key = rest if kind == "ask" else entry["call"]
+        approval = approvals.get((entry["session"], key))
+        if approval is not None:
+            approved = approval["edited_args"] if approval["edited_args"] is not None else approval["original_args"]
+            if args_mismatch(approved, req):
+                counts[3] += 1
+                details[3].append("request at %s args differ from approved" % req.get("at_ms"))
 
     allowed = set(allow_same or [])
     groups = defaultdict(list)

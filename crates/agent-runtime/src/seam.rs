@@ -891,6 +891,10 @@ macro_rules! seam {
                     ::std::option::Option::None;
             }
             #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
+            #[allow(dead_code)]
             pub fn call(&self) -> ::std::option::Option<$ret> {
                 let f = Self::slot()
                     .lock()
@@ -932,6 +936,10 @@ macro_rules! seam {
             pub fn clear(&self) {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
             }
             #[allow(dead_code)]
             pub fn call(&self, a0: $a0) -> ::std::option::Option<$ret> {
@@ -977,6 +985,10 @@ macro_rules! seam {
                     ::std::option::Option::None;
             }
             #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
+            #[allow(dead_code)]
             pub fn call(&self, a0: $a0, a1: $a1) -> ::std::option::Option<$ret> {
                 let f = Self::slot()
                     .lock()
@@ -1018,6 +1030,10 @@ macro_rules! seam {
             pub fn clear(&self) {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
             }
             #[allow(dead_code)]
             pub fn call(&self, a0: $a0, a1: $a1, a2: $a2) -> ::std::option::Option<$ret> {
@@ -1063,6 +1079,10 @@ macro_rules! seam {
                     ::std::option::Option::None;
             }
             #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
+            #[allow(dead_code)]
             pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3) -> ::std::option::Option<$ret> {
                 let f = Self::slot()
                     .lock()
@@ -1104,6 +1124,10 @@ macro_rules! seam {
             pub fn clear(&self) {
                 *Self::slot().lock().unwrap_or_else(|e| e.into_inner()) =
                     ::std::option::Option::None;
+            }
+            #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
             }
             #[allow(dead_code)]
             pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4) -> ::std::option::Option<$ret> {
@@ -1149,6 +1173,10 @@ macro_rules! seam {
                     ::std::option::Option::None;
             }
             #[allow(dead_code)]
+            pub fn has_fake(&self) -> bool {
+                Self::slot().lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            }
+            #[allow(dead_code)]
             pub fn call(&self, a0: $a0, a1: $a1, a2: $a2, a3: $a3, a4: $a4, a5: $a5) -> ::std::option::Option<$ret> {
                 let f = Self::slot()
                     .lock()
@@ -1166,9 +1194,14 @@ macro_rules! via {
     ($name:ident, $($arg:expr),* $(,)?) => {{
         #[cfg(feature = "testkit")]
         {
-            if let ::std::option::Option::Some(value) = $name.call($($arg),*) {
-                $crate::seam::log_fake($name::LOG_NAME);
-                return value;
+            if $name.has_fake() {
+                match $name.call($($arg),*) {
+                    ::std::option::Option::Some(value) => {
+                        $crate::seam::log_fake($name::LOG_NAME);
+                        return value;
+                    }
+                    ::std::option::Option::None => unreachable!("seam fake disappeared"),
+                }
             }
             $crate::seam::log_real($name::LOG_NAME);
         }

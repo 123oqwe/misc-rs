@@ -83,6 +83,9 @@ fn leaks_sees_a_child_left_behind() {
 
 #[test]
 fn clean_tracker_reports_no_leftovers() {
+    if !crate::alone() {
+        return;
+    }
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let tracker = Leaks::start();
     std::thread::sleep(Duration::from_millis(100));
