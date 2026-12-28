@@ -249,7 +249,7 @@ def _mutants_parse(data, base_dir=None):
             try:
                 text = (pathlib.Path(base_dir) / "mutants.out" / str(log_path)).read_text(encoding="utf-8", errors="replace")
             except OSError:
-                text = ""
+                return f"__missing_log__:{log_path}"
             if text:
                 lines = [l.strip() for l in text.splitlines()
                          if re.match(r"^error(?:\[[^\]]+\])?:", l.strip())]
@@ -384,6 +384,10 @@ def key_mutants_errors(manifest, outcomes_by_pkg, changed, head):
             errors.append(f"{tag}: 有 {missed} 个变异没抓住（missed）")
         if timeout:
             errors.append(f"{tag}: 有 {timeout} 个变异超时（timeout）")
+        if unviable:
+            unviable_pkgs.add(tag)
+            for name, reason in entries:
+                print(f"{tag}: unviable {name}: {reason}")
         if caught == 0:
             if missed or timeout or unviable:
                 errors.append(f"{tag}: 变异 caught 为 0（missed={missed} timeout={timeout} unviable={unviable}），按真原因红")
@@ -392,9 +396,6 @@ def key_mutants_errors(manifest, outcomes_by_pkg, changed, head):
             continue
         man = _manifest_unviable(manifest, tag, multi)
         if unviable:
-            unviable_pkgs.add(tag)
-            for name, reason in entries:
-                print(f"{tag}: unviable {name}: {reason}")
             if not entries:
                 errors.append(f"{tag}: outcomes.json 列了 {unviable} 个 unviable 但没有名字")
             if man is None:
@@ -411,15 +412,19 @@ def key_mutants_errors(manifest, outcomes_by_pkg, changed, head):
                     elif not man.get(name, "").strip():
                         errors.append(f"{tag}: unviable {name} 没写编译错误原因")
                     elif reason:
-                        actual = " ".join(reason.split())
                         declared = " ".join(man.get(name, "").split())
-                        if actual not in declared and declared not in actual:
+                        raw_lines = [l for l in reason.splitlines() if l.strip()]
+                        first = " ".join(raw_lines[0].split()) if raw_lines else ""
+                        if first not in declared:
                             errors.append(f"{tag}: unviable {name} 的原因和实际输出不一致")
         elif man:
             errors.append(f"{tag}: check.json 写了 unviable 但实际没有")
     val = manifest.get("unviable")
     if isinstance(val, dict) and any(isinstance(v, (list, dict)) for v in val.values()):
         for name in sorted(set(val) - unviable_pkgs):
+            entry = val[name]
+            if isinstance(entry, (list, dict)) and not entry:
+                continue
             errors.append(f"unviable 多写了没有 unviable 的包：{name}")
     zero_records = manifest.get("zero_enumeration")
     if zero_records is None:

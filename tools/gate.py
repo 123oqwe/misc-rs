@@ -144,7 +144,7 @@ def run_nextest(text, results):
 
 def _job_blocks(text):
     lines = text.splitlines()
-    jobs_idx = next((i for i, line in enumerate(lines) if line == "jobs:"), None)
+    jobs_idx = next((i for i, line in enumerate(lines) if re.match(r"^jobs:\s*(?:#.*)?$", line)), None)
     if jobs_idx is None:
         return [], []
     prefix = lines[: jobs_idx + 1]
@@ -526,8 +526,14 @@ def _github_expressions(text):
         j = start + 3
         quote = None
         buf = []
+        closed = False
         while j < len(text):
             ch = text[j]
+            if ch == "\n":
+                quote = None
+                buf.append(ch)
+                j += 1
+                continue
             if quote:
                 buf.append(ch)
                 if quote == '"' and ch == "\\" and j + 1 < len(text):
@@ -546,9 +552,12 @@ def _github_expressions(text):
             if text.startswith("}}", j):
                 out.append("".join(buf))
                 j += 2
+                closed = True
                 break
             buf.append(ch)
             j += 1
+        if not closed:
+            out.append("".join(buf))
         i = j
     return out
 
@@ -574,24 +583,22 @@ def _main_guarded(text, job_if=""):
 
 
 def _has_secret_usage(text):
-    clean = _strip_yaml_comments(text)
-    for expr in _github_expressions(clean):
+    for expr in _github_expressions(text):
         if re.search(r"(?i)\bsecrets\b", expr):
             return True
-    if re.search(r"(?m)^\s*secrets\s*:", clean):
+    if re.search(r"(?m)^\s*(?:secrets|['\"]secrets['\"])\s*:", text):
         return True
     return False
 
 
 def _secret_names(text):
-    clean = _strip_yaml_comments(text)
-    names = set(re.findall(r"(?i)secrets\s*\.\s*([A-Za-z0-9_]+)", clean))
-    names.update(re.findall(r"(?i)secrets\s*\[\s*['\"]([^'\"]+)['\"]\s*\]", clean))
-    if re.search(r"(?i)toJSON\s*\(\s*secrets\b", clean) or re.search(r"\$\{\{\s*secrets\s*\}\}", clean, re.I):
+    names = set(re.findall(r"(?i)secrets\s*\.\s*([A-Za-z0-9_]+)", text))
+    names.update(re.findall(r"(?i)secrets\s*\[\s*['\"]([^'\"]+)['\"]\s*\]", text))
+    if re.search(r"(?i)toJSON\s*\(\s*secrets\b", text) or re.search(r"\$\{\{\s*secrets\s*\}\}", text, re.I):
         names.add("*")
-    if re.search(r"(?m)^\s*secrets\s*:\s*inherit\b", clean):
+    if re.search(r"(?m)^\s*(?:secrets|['\"]secrets['\"])\s*:\s*inherit\b", text):
         names.add("*")
-    if _has_secret_usage(clean) and not names:
+    if _has_secret_usage(text) and not names:
         names.add("*")
     return sorted(names)
 
@@ -611,6 +618,13 @@ def _strip_yaml_comments(text):
         continued_quote = None
         buf = []
         i = 0
+        if quote is None:
+            # Only a YAML value that begins with a quote starts quote mode.
+            m = re.match(r"^\s*(?:-\s+)?[^:#]+:\s*", line)
+            if m and m.end() < len(line) and line[m.end()] in ("'", '"'):
+                quote = line[m.end()]
+                buf.append(line[: m.end() + 1])
+                i = m.end() + 1
         while i < len(line):
             ch = line[i]
             if quote:
@@ -622,7 +636,6 @@ def _strip_yaml_comments(text):
                 if ch == quote:
                     quote = None
             elif ch in ("'", '"'):
-                quote = ch
                 buf.append(ch)
             elif ch == "#" and (i == 0 or line[i - 1].isspace()):
                 break
@@ -633,8 +646,9 @@ def _strip_yaml_comments(text):
         out.append(stripped)
         if quote:
             continued_quote = quote
-        if re.search(r":\s*[|>][0-9+-]*\s*$", stripped):
-            block_indent = indent
+        if re.search(r":\s*(?:!!\w+\s+)?[|>][0-9+-]*\s*$", stripped):
+            dm = re.match(r"^\s*-\s+", line)
+            block_indent = dm.end() if dm else indent
     return "\n".join(out)
 
 
@@ -644,17 +658,18 @@ def _run_contains(lines, needle):
         if not m:
             continue
         rest = m.group(2).strip()
-        if needle in rest:
+        if re.match(r"^" + re.escape(needle) + r"\b", rest):
             return True
         if rest in ("|", ">", "|-", ">-", "|+", ">+"):
             base = len(m.group(1))
-            block = []
             for nxt in lines[i + 1:]:
                 if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= base:
                     break
-                block.append(nxt)
-            if needle in "\n".join(block):
-                return True
+                stripped = nxt.strip()
+                if stripped.startswith("#"):
+                    continue
+                if re.match(r"^" + re.escape(needle) + r"\b", stripped):
+                    return True
     return False
 
 
@@ -691,7 +706,7 @@ def provenance_errors(nightly_text, release_text):
     raw_lines = nightly_text.splitlines()
     in_jobs = False
     for raw in raw_lines:
-        if raw == "jobs:":
+        if re.match(r"^jobs:\s*(?:#.*)?$", raw):
             in_jobs = True
             continue
         if not in_jobs:
@@ -706,11 +721,12 @@ def provenance_errors(nightly_text, release_text):
     for label, text in (("nightly.yml", clean_nightly), ("release.yml", clean_release)):
         if re.search(r"vars\.[A-Z0-9_]*RUNNER\b", text):
             errors.append(f"{label}: 读了执行机变量")
-    prefix, blocks = _nightly_jobs(clean_nightly)
-    if _has_secret_usage("\n".join(prefix)):
+    clean_prefix, clean_blocks = _nightly_jobs(clean_nightly)
+    raw_prefix, raw_blocks = _nightly_jobs(nightly_text)
+    if _has_secret_usage("\n".join(raw_prefix)):
         errors.append("nightly.yml: 顶层 env/字段暴露了密钥")
     required = ("ubuntu-24.04", "macos-15", "windows-2025")
-    suite_jobs = [(k, v) for k, v in blocks if _run_contains(v, "cargo nextest run --workspace --all-targets")]
+    suite_jobs = [(k, v) for k, v in clean_blocks if _run_contains(v, "cargo nextest run --workspace --all-targets")]
     if not suite_jobs:
         errors.append("nightly.yml: 缺三系统全套测试命令")
     else:
@@ -726,7 +742,7 @@ def provenance_errors(nightly_text, release_text):
                 good = True
         if not good:
             errors.append("nightly.yml: 全套测试作业没有真实 matrix.os 三平台和 runs-on matrix.os")
-    for key, lines in blocks:
+    for key, lines in raw_blocks:
         body = "\n".join(lines)
         if not _has_secret_usage(body):
             continue
@@ -747,8 +763,7 @@ def provenance_errors(nightly_text, release_text):
 
 def secrets_reachable(nightly_text, ref, nightly_live):
     found = []
-    clean = _strip_yaml_comments(nightly_text)
-    prefix, blocks = _nightly_jobs(clean)
+    prefix, blocks = _nightly_jobs(nightly_text)
     if _has_secret_usage("\n".join(prefix)):
         found.append({"job": "(top-level)", "secrets": _secret_names("\n".join(prefix))})
     for key, lines in blocks:
