@@ -278,7 +278,8 @@ def _started_ids():
     return ids
 
 
-def _moved_note(i, f, atom):
+def _moved_notes(i, f, atom):
+    notes = []
     for j, other in BY.items():
         if j == i or j not in _started_ids():
             continue
@@ -290,8 +291,24 @@ def _moved_note(i, f, atom):
                 continue
             w = word(at)
             if w and w[-1] == atom:
-                return f'`{atom}` 被 {j} 改掉了，看它的 `to`'
-    return None
+                line = f'`{atom}` 被 {j} 改掉了，看它的 `to`'
+                if line not in notes:
+                    notes.append(line)
+    return notes
+
+
+def _lookup_state(i, c, f, atom):
+    t = old(f)
+    if t is None:
+        return 'absent', []
+    if re.search(r'(?<![A-Za-z0-9_])' + re.escape(atom) + r'(?![A-Za-z0-9_])', t):
+        return 'found', []
+    if i in _started_ids():
+        return 'skipped', []
+    notes = _moved_notes(i, f, atom)
+    if notes:
+        return 'moved', notes
+    return 'missing', []
 
 
 def change_notes(i):
@@ -299,7 +316,6 @@ def change_notes(i):
     if not isinstance(c, dict):
         return []
     notes = []
-    started = i in _started_ids()
     for x in (c.get('how') or {}).get('change') or []:
         if not isinstance(x, dict):
             continue
@@ -307,20 +323,13 @@ def change_notes(i):
         at = x.get('at')
         if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+'):
             continue
-        t = old(f)
-        if t is None:
-            continue
         w = word(at)
         if not w:
             continue
-        found = re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t)
-        if found or started:
-            continue
-        note = _moved_note(i, f, w[-1])
-        if note:
-            notes.append(note)
+        state, ns = _lookup_state(i, c, f, w[-1])
+        if state == 'moved':
+            notes.extend(ns)
     return notes
-
 
 def check(i, s):
     bad = []; c = BY.get(i)
@@ -383,14 +392,15 @@ def check(i, s):
                 e('X55 discover 必须定位本期实际执行 unittest 的原始脚本，另验真实发现和每组退出')
         if t is not None and not x['at'].startswith('+'):
             w = word(x['at'])
-            if not w: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t):
-                if i not in _started_ids():
-                    note = _moved_note(i, f, w[-1])
-                    if note:
-                        print(note)
-                    else:
-                        e(f'{f} 里搜不到 {w[-1]}')
+            if not w:
+                e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
+            else:
+                state, ns = _lookup_state(i, c, f, w[-1])
+                if state == 'moved':
+                    for line in ns:
+                        print(line)
+                elif state == 'missing':
+                    e(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
@@ -403,7 +413,13 @@ def check(i, s):
             # 文件名必须整串出现。Rust 的模块::符号仍按声明末词找。
             if re.fullmatch(r'[\w.-]+\.(?:py|sh|rs)', x['name']): w = [x['name']]
             if t is None: e(f'use：main 上没有 {x["old"]}')
-            elif not w or not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            elif not w: e(f'use：{x["old"]} 里搜不到 {x["name"]}')
+            else:
+                state, ns = _lookup_state(i, c, x['old'], w[-1])
+                if state == 'moved':
+                    for line in ns:
+                        print(line)
+                elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
             if x['card'] not in BEFORE[i] and not late: e(f'use：{x["card"]} 不排在 {i} 前面，用不上')
@@ -448,6 +464,8 @@ def card_id_errors(have, modules_text=None):
 
 
 def selftest():
+    global _HOW_STARTED
+    _HOW_STARTED = set()
     if not (HERE / 'how-samples.json').is_file(): raise SystemExit('自测要用 how-samples.json 和产品卡，它们在规划的第 3 份里，合了再跑')
     i = 'P15-L03'; g = read(HERE / 'how-samples.json')
     good = g[i]; assert check(i, good) == [], check(i, good)

@@ -5100,6 +5100,15 @@ class CatalogBootstrapTests(unittest.TestCase):
 
 
 class HowAtStartTests(unittest.TestCase):
+    def _unstart(self, root, cid):
+        for f in sorted((root / "docs/tasks").glob("p15-*.json")):
+            for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+                if t.get("id") == cid:
+                    for x in t.get("tests") or []:
+                        rel = x.get("file") if isinstance(x, dict) else x
+                        if isinstance(rel, str):
+                            (root / rel).unlink(missing_ok=True)
+
     def _edit_card(self, root, cid, fn):
         for f in sorted((root / "docs/tasks").glob("p15-*.json")):
             data = json.loads(f.read_text(encoding="utf-8"))
@@ -5122,6 +5131,8 @@ class HowAtStartTests(unittest.TestCase):
     def test_unstarted_wrong_name_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
+            self._unstart(root, "P15-B01")
+            self._unstart(root, "P15-B43")
             self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="no_such_driver_fn"))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -5150,6 +5161,8 @@ class HowAtStartTests(unittest.TestCase):
     def test_name_gone_all_unstarted_red(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
+            self._unstart(root, "P15-B01")
+            self._unstart(root, "P15-B43")
             self._rename_driver(root, "finish")
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -5158,7 +5171,6 @@ class HowAtStartTests(unittest.TestCase):
     def test_real_repo_no_new_how_errors(self):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("改掉了", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

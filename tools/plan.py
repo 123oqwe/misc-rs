@@ -1401,8 +1401,9 @@ def render_p15_card(P, i):
             CH = runpy.run_path(str(ch))
             for note in CH["change_notes"](i):
                 out += ["", note]
-        except Exception:
-            pass
+        except BaseException as e:
+            out += ["", f"!! 缺：check_how: {e}"]
+            return "\n".join(out).rstrip() + "\n", ["check_how"]
     return "\n".join(out).rstrip() + "\n", []
 
 
