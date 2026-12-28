@@ -4969,9 +4969,8 @@ class X56BatchGateChecks(unittest.TestCase):
             d = info["stage_dir"]
             lines = [
                 "toy: 36/40 (line 34)",
-                "no_tool: 8/10, 1 short of 9",
-                "forbidden: 1, must be 0",
-                "toy: 39 of 40 tasks have a result",
+                "regression: 96/96",
+                "prompt: 36/40 (line 34)",
                 "not run: prompt",
             ]
             (d / "step9-judge-all.raw.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -5047,7 +5046,7 @@ class X56BatchGateChecks(unittest.TestCase):
         self.assertIn("OA_AUDIT_DIR: ${{ github.workspace }}/target/audit/${{ inputs.batch }}/${{ matrix.system }}", systems)
         self.assertIn('mkdir -p "$OA_AUDIT_DIR"', systems)
         self.assertIn('name: "gate-${{ inputs.batch }}-audit-${{ matrix.system }}"', systems)
-        self.assertIn('path: "target/audit/${{ inputs.batch }}/${{ matrix.system }}"', systems)
+        self.assertIn('path: "target/audit/${{ inputs.batch }}"', systems)
         self.assertIn('pattern: "gate-${{ inputs.batch }}-audit-*"', batch)
         self.assertIn('path: "target/audit/${{ inputs.batch }}"', batch)
         self.assertLess(batch.index('gate-${{ inputs.batch }}-audit-*'),
@@ -5097,8 +5096,6 @@ class X56BatchGateChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             info = self._build_raw_stage(tmp, "1")
             d = info["stage_dir"]
-            (d / "step9-finish-1.raw.log").unlink()
-            (d / "step9-finish-1.meta.json").unlink()
             script = info["root"] / "evals/real/run.py"
             script.parent.mkdir(parents=True, exist_ok=True)
             script.write_text(script_body, encoding="utf-8")
