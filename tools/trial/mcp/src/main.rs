@@ -60,7 +60,8 @@ impl AsyncRead for SharedOut {
                         }
                         if line_id(&text) != id.to_string() { continue; }
                         if text.contains("protocolVersion") {
-                            self.buf.splice(0..0, line);
+                            let fixed = text.replacen(&format!("\"id\":{id}"), "\"id\":0", 1).into_bytes();
+                            self.buf.splice(0..0, fixed);
                             self.mode = OutMode::Raw;
                             break;
                         }
@@ -81,7 +82,8 @@ impl AsyncRead for SharedOut {
                             return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::Other, "discover-error")));
                         }
                         if text.contains("supportedVersions") {
-                            self.buf.splice(0..0, line);
+                            let fixed = text.replacen(&format!("\"id\":{id}"), "\"id\":0", 1).into_bytes();
+                            self.buf.splice(0..0, fixed);
                             self.mode = OutMode::Raw;
                             break;
                         }
