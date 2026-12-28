@@ -2634,6 +2634,16 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         ):
             self.assertTrue(b["verify_materials"](*self._materials(payload)), label)
 
+    def test_mutation_script_patch_scope_uses_product_owns(self):
+        b = break_module()
+        card = {"id": "P15-X02", "owns": ["crates/agent-runner/src/lib.rs"]}
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", card))
+        self.assertFalse(b["_is_mutation_patch_file"]("README.md", card))
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/tests/t.rs", card))
+        tests_only = {"id": "P15-X59", "owns": ["tests/world/test_world.py"],
+                      "tests": ["tests/world/test_world.py"]}
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
+
     def test_run_round_mutation_script_positive_and_files_from_check(self):
         b = break_module()
         with tempfile.TemporaryDirectory() as tmp:

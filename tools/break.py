@@ -6,7 +6,7 @@ check 分支的根目录放一份 check.json:
      "patches": [{"id": "...", "file": "crates/...", "line": 10,
                   "reject": false, "cases": ["..."], "assertion": "...", "patch": "..."}],
      "challenges": [{"id": "...", "catches": "登记表原文",
-                      "patch": "补丁文件（mutation 必填）", "assertion": "失败时必现的断言原文（仅 mutation 带 script 时必填）",
+                      "patch": "补丁文件（mutation 必填）", "assertion": "失败时必现的断言原文（mutation 带 script 时必填；cases 老写法 verify_materials 兼容，run_round 仍核对）",
                       "cases": ["..."]（mutation 可二选一，带 cases 时还要 passed=true、exit=0）
                                  或 "script": "独立夹具脚本"（mutation 用；非 mutation 必填）,
                       "files": ["仅 mutation script：随脚本取自 check 分支、放在脚本旁边的文件"]}],
@@ -863,8 +863,8 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         rec["status"] = "patch_failed"
         return rec
     patch_files, _ = _patch_files(patch_text)
-    if not patch_files or any(not _is_mutation_patch_file(f, card) for f in patch_files):
-        rec["message"] = "补丁改了测试文件、夹具或非产品文件，或看不出改了哪个文件"
+    if not patch_files:
+        rec["message"] = "补丁看不出改了哪个文件"
         rec["status"] = "patch_failed"
         return rec
     staged_dests = _script_dest_paths(ch)
@@ -874,6 +874,10 @@ def _mutation_script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, c
         return rec
     if any(f in staged_dests for f in patch_files):
         rec["message"] = "补丁改了随附夹具文件"
+        rec["status"] = "patch_failed"
+        return rec
+    if any(not _is_mutation_patch_file(f, card) for f in patch_files):
+        rec["message"] = "补丁改了测试文件、夹具或非产品文件"
         rec["status"] = "patch_failed"
         return rec
     tree = str(pathlib.Path(tmp) / f"ch-{cid}")
@@ -969,8 +973,9 @@ def _is_mutation_patch_file(path, card):
     if _is_test_file(path, card):
         return False
     owns = card.get("owns") if isinstance(card, dict) else None
-    if isinstance(owns, list) and owns:
-        return path in owns
+    product_owns = [p for p in (owns or []) if isinstance(p, str) and not _is_test_file(p, card)]
+    if product_owns:
+        return path in product_owns
     if path.endswith(".md") or path.startswith(("docs/", "tools/", "tests/", "check/", ".github/", "evals/")):
         return False
     return True
