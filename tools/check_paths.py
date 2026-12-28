@@ -26,7 +26,30 @@ LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
     r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+
+def _lit_key(line):
+    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+
+def _value_return_type(segs_lines):
+    head = " ".join(segs_lines)
+    head = head.split("{", 1)[0]
+    m = re.search(r"->\s*(.+)$", head)
+    if not m:
+        return False
+    typ = m.group(1).split(" where ", 1)[0].strip()
+    def simple(t):
+        t = t.strip()
+        if t in {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64", "bool"}:
+            return True
+        if t == "String" or re.fullmatch(r"&(?:'[A-Za-z_][A-Za-z0-9_]* )?str", t):
+            return True
+        for wrapper in ("Vec", "Option"):
+            if t.startswith(wrapper + "<") and t.endswith(">"):
+                return simple(t[len(wrapper) + 1:-1])
+        return False
+    return simple(typ)
+
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
 def git(root, *args):
     return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
@@ -281,7 +304,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                    for k in range(len(al) - len(lines) + 1)):
             issues.append(f"line {start + 1}: submitted test changed after the first commit: {name}")
     if not skeleton:
-        new_all = {l.strip() for l in al}
+        new_all = collections.Counter(_lit_key(l) for l in al if LET_LIT_RE.match(l))
+        base_all = collections.Counter(_lit_key(l) for l in bl if LET_LIT_RE.match(l))
         for start, line in enumerate(bl):
             if not LET_LIT_RE.match(line):
                 continue
@@ -289,16 +313,20 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if fn in allow_funcs:
                 continue
             if fn is None:
-                new_lines = new_all
-            else:
-                old_lines = [l for _, lines, _ in ob.get(fn, []) for l in lines]
-                if not any("assert" in l for l in old_lines):
-                    continue
-                segs = nb.get(fn, [])
-                if not segs:
-                    continue
-                new_lines = {l.strip() for l in segs[0][1]}
-            if line.strip() not in new_lines:
+                if new_all[_lit_key(line)] < base_all[_lit_key(line)]:
+                    issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+                continue
+            old_segs = ob.get(fn, [])
+            old_lines = [l for _, lines, _ in old_segs for l in lines]
+            is_test = any(tested for _, _, tested in old_segs)
+            if (not is_test and not any(_value_return_type(lines) for _, lines, _ in old_segs)
+                    and not any("assert" in l for l in old_lines)):
+                continue
+            segs = nb.get(fn, [])
+            if not segs:
+                continue
+            new_lines = {_lit_key(l) for l in segs[0][1]}
+            if _lit_key(line) not in new_lines:
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
@@ -522,7 +550,6 @@ def _outer_registry_errors(root, mb, head, tid, card):
         return ["blocks.json: 本分支删掉或改坏了登记"], False
     if not isinstance(old, dict) or not isinstance(new, dict):
         return ["blocks.json: 顶层不是对象"], False
-    # 谁改的：每个动过 blocks.json 的提交正文第一行都必须是 Role: outer
     for c in gout(root, "rev-list", "--reverse", f"{mb}..{head}").splitlines():
         files = gout(root, "diff-tree", "--no-commit-id", "--name-only", "-r", f"{c}^", c).splitlines()
         if p not in files:
@@ -534,31 +561,29 @@ def _outer_registry_errors(root, mb, head, tid, card):
     old_entries = old.get("outer") or []
     new_entries = new.get("outer") or []
     if len(old_entries) != len(new_entries):
-        errors.append("the registry change may only add a card to \"by\"")
+        errors.append('the registry change may only add a card to "by"')
         return errors, False
     added = []
     for oe, ne in zip(old_entries, new_entries):
         if not isinstance(oe, dict) or not isinstance(ne, dict):
-            errors.append("the registry change may only add a card to \"by\"")
+            errors.append('the registry change may only add a card to "by"')
             return errors, False
         if {k: v for k, v in oe.items() if k != "by"} != {k: v for k, v in ne.items() if k != "by"}:
-            errors.append("the registry change may only add a card to \"by\"")
+            errors.append('the registry change may only add a card to "by"')
             return errors, False
         ob, nb = list(oe.get("by") or []), list(ne.get("by") or [])
         if any(x not in nb for x in ob) or len(nb) < len(ob):
-            errors.append("the registry change may only add a card to \"by\"")
+            errors.append('the registry change may only add a card to "by"')
         for x in nb:
             if x not in ob:
                 added.append(x)
-    # other keys may not change
     for k in set(old) | set(new):
         if k == "outer":
             continue
         if old.get(k) != new.get(k):
-            errors.append("the registry change may only add a card to \"by\"")
+            errors.append('the registry change may only add a card to "by"')
     if not added and not errors:
-        errors.append("the registry change may only add a card to \"by\"")
-    # record must contain the empty function for every added card
+        errors.append('the registry change may only add a card to "by"')
     text = ""
     crates = root / "crates"
     if crates.is_dir():

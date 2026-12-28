@@ -1048,7 +1048,10 @@ def challenge_errors(root, cards_dict):
         if cards_dict[i].get("kind") == "fix":
             continue
         if i not in cmap:
-            bad.append(f"{i}: missing challenge")
+            if cards_dict[i].get("kind") == "fix":
+                bad.append(f"{i}: 缺挑战")
+            else:
+                bad.append(f"{i}: missing challenge")
         else:
             bad += challenge_check_one(i, cmap[i], cards_dict[i], outer)
     for i in sorted(cmap):

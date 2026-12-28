@@ -1541,7 +1541,8 @@ class P15GuardChecks(unittest.TestCase):
                 self.commit(tmp)
                 git(tmp, "checkout", "task/P15-A02")
                 git(tmp, "merge", "--no-commit", "--no-ff", "side")
-                write(tmp, "crates/a/tests/new.rs", first)
+                replacement = "#[test]\nfn other_case() {\n    assert_eq!(3, 3);\n}\n" if replaces else ""
+                write(tmp, "crates/a/tests/new.rs", first + replacement)
                 if not replaces:
                     (pathlib.Path(tmp) / "tests/data/sample.json").unlink()
                 self.commit(tmp, msg="merge")
@@ -2122,10 +2123,14 @@ def real_cards():
     cards = {}
     for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
         for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+            if t.get("kind") == "fix":
+                continue
             cards[t["id"]] = t
     b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
     if b0.is_file():
         for t in json.loads(b0.read_text(encoding="utf-8"))["tasks"]:
+            if t.get("kind") == "fix":
+                continue
             cards[t["id"]] = t
     return cards
 
@@ -3282,6 +3287,36 @@ class BreakScriptChallengeChecks(unittest.TestCase):
         run_case("patch_fixture", "print('ok')\n", "patch_failed", patch_staged=True)
         run_case("patch_doc", "print('ok')\n", "patch_failed", patch_doc=True)
 
+    def test_real_cards_can_mutate_owned_testkit_files(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        testkit = re.compile(r"^crates/[^/]+/src/testkit(?:/|$)")
+        checked = 0
+        for cid, card in sorted(cards.items()):
+            named = []
+            for key in ("owns", "edits", "creates"):
+                for p in card.get(key) or []:
+                    if isinstance(p, str) and testkit.match(p) and "*" not in p:
+                        named.append(p)
+            for p in sorted(set(named)):
+                self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
+                checked += 1
+        self.assertGreater(checked, 0)
+        untouched = {"id": "P15-X99", "owns": ["crates/agent-runner/src/lib.rs"]}
+        self.assertFalse(
+            b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", untouched)
+        )
+
 
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
@@ -3808,6 +3843,20 @@ class P15PlanChecks(unittest.TestCase):
             fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
                          because={"P15-L01": "fix main regression in P15-L01"})
             write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("缺挑战", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+                         because={"P15-L01": "fix main regression in P15-L01"})
+            write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
+            book = root / "docs/tasks/_p15-challenges.json"
+            data = json.loads(book.read_text(encoding="utf-8"))
+            data["challenges"]["P15-L90"] = [
+                {"kind": "review", "catches": "fix regression", "how": "review", "red": "regression accepted", "when": "batch"}
+            ]
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps(data, ensure_ascii=False))
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 

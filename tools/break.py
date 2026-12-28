@@ -935,10 +935,13 @@ def _is_mutation_patch_file(path, card, challenges=None):
             if isinstance(vals, list):
                 owns_edits.extend(v for v in vals if isinstance(v, str))
 
+    def is_testkit(p):
+        return bool(re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p))
+
     def blocked(p):
         if _is_test_file(p, card) or p.startswith("tests/data/"):
             return True
-        if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", p):
+        if is_testkit(p) and p not in owns_edits:
             return True
         if p.startswith("check/"):
             return True
@@ -946,11 +949,13 @@ def _is_mutation_patch_file(path, card, challenges=None):
             return True
         return False
 
+    if is_testkit(path) and path not in owns_edits:
+        return False
     if blocked(path):
         return False
     if path in owns_edits:
         return True
-    remaining = [p for p in owns_edits if not blocked(p)]
+    remaining = [p for p in owns_edits if not blocked(p) and not is_testkit(p)]
     outer_only_fixtures = (
         isinstance(card, dict) and card.get("kind") == "outer"
         and bool(remaining) and all(_is_fixture_like_path(p) for p in remaining)
