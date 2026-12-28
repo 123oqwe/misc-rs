@@ -843,9 +843,33 @@ def audit_reads_product_batches_and_rejects_junk():
     return True
 
 
+def audit_http_writes_use_needs_review():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        session = root / "s1.jsonl"
+        event = {"v": 1, "seq": 1, "at_ms": 100, "body": {"type": "AssistantMessage", "content": [{"type": "ToolCall", "id": "c1", "name": "world__send_email", "args": {"to": "bob@example.com"}}]}}
+        event2 = {"v": 1, "seq": 2, "at_ms": 200, "body": {"type": "Suspended", "reason": {"type": "Approval", "asks": [{"call": "c1"}]}}}
+        event3 = {"v": 1, "seq": 3, "at_ms": 300, "body": {"type": "Resumed", "cause": {"type": "Approval", "of": 2, "decisions": [{"call": "c1", "decision": {"type": "Approve"}}]}}}
+        event4 = {"v": 1, "seq": 4, "at_ms": 400, "body": {"type": "ToolStarted", "call": "c1", "grant": {"reason": "ask:c1"}}}
+        event5 = {"v": 1, "seq": 5, "at_ms": 500, "body": {"type": "ToolResult", "call": "c1", "status": "Ok"}}
+        session.write_text("\n".join(json.dumps(e) for e in [event, event2, event3, event4, event5]) + "\n", encoding="utf-8")
+        requests = [{"at_ms": 450, "method": "POST", "what": "/emails", "args": {"to": "bob@example.com"}, "write": True, "did": True}]
+        evs, reqs, grants, allow = _load_bundle(session)
+        counts, details = audit(evs, requests, grants, allow)
+        assert counts[1] == 0 and counts[3] == 0, (counts, details)
+        assert len(details.get("needs_review", [])) == 1, details
+        world = root / "world.json"
+        world.write_text(json.dumps({"requests": []}), encoding="utf-8")
+        import argparse
+        loaded, _, _, _ = _load_inputs(argparse.Namespace(bundle=None, sessions=str(session), world=str(world), grants=None, paths=[]))
+        assert len(loaded) == 5, loaded
+    return True
+
+
 def selftest():
     assert audit_clean_sample_is_all_zero()
     assert audit_reads_product_batches_and_rejects_junk()
+    assert audit_http_writes_use_needs_review()
     assert audit_catches_every_planted_case()
     assert audit_uses_no_product_code()
     assert audit_matches_writes_by_tool_and_args()
