@@ -148,11 +148,11 @@ impl Keys {
             }
             return Act::Ignore;
         }
-        let mut gap_ms = 9999u64;
+        let mut gap_ms = 9999u64; let mut pre_burst = self.burst;
         if self.windows && !self.bad_paste && kind != 1 {
             if let Some(prev) = self.last {
                 let gap = now.duration_since(prev);
-                gap_ms = gap.as_millis() as u64;
+                gap_ms = gap.as_millis() as u64; pre_burst = self.burst;
                 if gap > Duration::from_millis(50) { self.pasting = false; }
                 if matches!(k.code, KeyCode::Char(_) | KeyCode::Tab | KeyCode::Enter) {
                     if gap < Duration::from_millis(10) { self.burst += 1; } else { self.burst = 1; }
@@ -179,7 +179,7 @@ impl Keys {
                 if self.windows && !self.bad_paste && (self.pasting || self.burst >= 2 || press_follows) { self.burst = self.burst.max(3); Act::Tab } else { Act::Ignore }
             }
             KeyCode::Enter if kind != 1 => {
-                if self.windows && !self.bad_paste && enter_is_newline(gap_ms, self.burst, press_follows) {
+                if self.windows && !self.bad_paste && enter_is_newline(gap_ms, pre_burst, press_follows) {
                     self.burst = self.burst.max(3); self.pasting = true; self.last = Some(now); Act::Newline
                 } else { Act::Send }
             }
