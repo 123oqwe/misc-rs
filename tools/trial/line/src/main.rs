@@ -13,7 +13,7 @@ fn tmp(name: &str) -> std::path::PathBuf {
         SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()))
 }
 
-fn child_read(initial: String, wake: Option<Arc<AtomicBool>>) -> String {
+fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, first_out: Option<&str>) -> String {
     use crossterm::event::KeyModifiers;
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
     use crossterm::execute;
@@ -28,9 +28,18 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>) -> String {
     let mut burst = 0usize;
     let mut pasting = false;
     let mut last = Instant::now() - Duration::from_secs(1);
+    let mut wake_on = wake.is_some();
+    let mut first_seen: Option<String> = None;
     let result = loop {
-        if let Some(flag) = &wake {
-            if flag.swap(false, Ordering::Relaxed) { break buf.iter().collect::<String>(); }
+        if wake_on {
+            if let Some(flag) = &wake {
+                if flag.swap(false, Ordering::Relaxed) {
+                    let s: String = buf.iter().collect();
+                    if let Some(p) = first_out { let _ = std::fs::write(p, format!("{s}\n")); }
+                    first_seen = Some(s);
+                    wake_on = false;
+                }
+            }
         }
         if !event::poll(Duration::from_millis(10)).unwrap_or(false) { continue; }
         let ev = match event::read() { Ok(e) => e, Err(_) => break buf.iter().collect::<String>() };
@@ -65,6 +74,9 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>) -> String {
     };
     if !cfg!(windows) { let _ = execute!(std::io::stdout(), event::DisableBracketedPaste); }
     let _ = disable_raw_mode();
+    if let (Some(f), Some(p)) = (first_seen, first_out) {
+        let _ = std::fs::write(p, format!("{f}\n{result}\n"));
+    }
     result
 }
 
@@ -75,12 +87,9 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let flag = Arc::new(AtomicBool::new(false));
-        let first = child_read(String::new(), Some(flag));
-        let _ = std::fs::write(out, format!("{first}\n"));
-        let whole = child_read(first.clone(), None);
-        let _ = std::fs::write(out, format!("{first}\n{whole}\n"));
+        let _ = child_read(String::new(), Some(flag), Some(out));
     } else {
-        let text = child_read(String::new(), None);
+        let text = child_read(String::new(), None, None);
         let _ = std::fs::write(out, text);
     }
 }
