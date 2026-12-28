@@ -24,15 +24,55 @@ defaults:
 
 jobs:
   explore:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: resource shim
+        run: |
+          python=$(command -v python3 || command -v python)
+          if ! "$python" -c 'import resource' >/dev/null 2>&1; then
+            stdlib=$("$python" -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')
+            printf '%s\n' 'RUSAGE_SELF = 0' 'class _R: ru_maxrss = 0' 'def getrusage(*a, **k): return _R()' > "$stdlib/resource.py"
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            mkdir -p "$RUNNER_TEMP/pybin"
+            printf '#!/usr/bin/env bash\nexec "%s" -X utf8 "$@"\n' "$python" > "$RUNNER_TEMP/pybin/python3"
+            chmod +x "$RUNNER_TEMP/pybin/python3"
+            echo "$RUNNER_TEMP/pybin" >> "$GITHUB_PATH"
+          fi
+      - name: free disk space
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            df -h /
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+            df -h /
+          fi
+      - name: toolchain
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          rustup run "$channel" rustc --version
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
       - name: explore the reference model in full
         working-directory: model
         run: python3 -I -B explore.py --seed "$(date -u +%Y%m%d)000000" --json "$RUNNER_TEMP/explore_full.json"
+      - name: three-system full suite
+        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+      - name: doc tests
+        run: cargo test --workspace --doc --locked
 
   a1-live:
     if: ${{ vars.NIGHTLY_LIVE == 'true' }}
@@ -50,6 +90,7 @@ jobs:
       - name: build openagent
         run: cargo build --release --locked -p agent-cli
       - name: A1 with the real model
+        if: github.ref == 'refs/heads/main'
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |
@@ -123,6 +164,7 @@ jobs:
           EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh basic | tee "$RUNNER_TEMP/none.txt"
           grep -Eqx 'total 0/[0-9]+' "$RUNNER_TEMP/none.txt"
       - name: openagent and pi on evals/basic
+        if: github.ref == 'refs/heads/main'
         env:
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
         run: |

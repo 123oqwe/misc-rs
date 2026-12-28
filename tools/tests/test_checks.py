@@ -3,11 +3,13 @@
 每个用例在临时目录里建一个最小 git 仓库（docs/tasks/x.json 放一两张卡），造出分支和提交，
 再用子进程跑仓库里的检查脚本，断言退出码和输出。只用标准库；CI 的 plan 作业跑 sh tools/selftest.sh。
 """
+import fnmatch
 import hashlib
 import json
 import os
 import pathlib
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -378,6 +380,17 @@ class ChecksTest(unittest.TestCase):
             )
             r = run(skipped)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_required_tests_needs_tomllib(self):
+        script = str(TOOLS / "check_required_tests.py")
+        code = ("import sys, runpy\n"
+                "sys.modules['tomllib'] = None\n"
+                "sys.argv = ['check_required_tests.py']\n"
+                "runpy.run_path(%r, run_name='__main__')\n" % script)
+        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn("要 Python 3.11 以上", out)
 
 
     def elision(self, root):
@@ -975,6 +988,67 @@ class P1X48DocsChecks(unittest.TestCase):
             self.assertTrue(self._accept_errors(bad))
 
 
+class FixX43X48Checks(unittest.TestCase):
+    def _text(self, rel):
+        return (TOOLS.parent / rel).read_text(encoding="utf-8")
+
+    def test_diff_reports_rejects_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            empty = tmp / "empty.jsonl"
+            one = tmp / "one.jsonl"
+            empty.write_text("", encoding="utf-8")
+            row = {"schema": 2, "task": "a", "agent": "openagent", "run": 1,
+                   "exit": 0, "timed_out": False, "check": "pass", "seconds": 1,
+                   "outside_changes": 0, "unauthorized": 0, "repeated_effects": 0,
+                   "evidence": "ok", "grader": "g", "task_version": "v", "model": "m",
+                   "budget": 1, "tools": "t", "seed": 1, "environment": "e"}
+            one.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            for before, after in ((empty, empty), (empty, one), (one, empty)):
+                r = subprocess.run([sys.executable, "-I", str(TOOLS.parent / "evals/report.py"),
+                                    "--before", str(before), "--after", str(after), "--max-worse", "1"],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2, f"{before.name}/{after.name}: {r.stdout}{r.stderr}")
+
+    def test_agents_restricts_scaffolding_to_existing_edits(self):
+        agents = self._text("AGENTS.md")
+        r4 = agents.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
+        r6 = agents.split("\n6. ", 1)[1].split("\n\n", 1)[0]
+        for block in (r4, r6):
+            self.assertIn("主干上已有", block)
+            self.assertIn("本卡 edits 明列", block)
+            self.assertIn("本卡首个提交新写的测试一个字都不许改", block)
+
+    def test_cubic_rules_scope_and_frozen_clause(self):
+        cubic = self._text("cubic.yaml")
+        r13 = cubic.split("\n    13. ", 1)[1].split("\n    14. ", 1)[0]
+        self.assertIn("只要求 1.5 的卡", r13)
+        self.assertIn("一期旧卡", r13)
+        r7 = cubic.split("\n    7. ", 1)[1].split("\n    8. ", 1)[0]
+        frozen = r7.split("冻结文件只许改", 1)[1].split("；", 1)[0]
+        self.assertIn("生成块", frozen)
+        self.assertIn("《05》", frozen)
+
+    def test_docs_consistent_and_ci_history(self):
+        runbook = self._text("docs/05-runbook.md")
+        self.assertNotIn("没有在真仓库上实跑过", runbook)
+        self.assertIn("已在真仓库跑过", runbook[:1200])
+        spec = self._text("docs/04-spec/16-ci-and-gates.md")
+        for old in ("下表的命令都没有在真的 CI 上跑过", "三个文件都没有在 CI 上实跑过"):
+            self.assertNotIn(old, spec)
+        self.assertIn("ci.yml", spec)
+        self.assertTrue("旧注释" in spec and "历史记录" in spec)
+        unverified = spec.split("### 1.11 没在本机验证过的命令", 1)[1].split("\n### ", 1)[0]
+        self.assertNotIn("它们已随 Phase 0 的 PR 首次在 CI 上跑过", unverified)
+        self.assertIn("最后一列", unverified)
+
+    def test_cli_doc_mentions_os_box_platform_exception(self):
+        text = self._text("docs/04-spec/11-cli.md")
+        line = next(l for l in text.splitlines() if "平台相关的写法" in l)
+        self.assertIn("os_signals.rs", line)
+        self.assertIn("os_box.rs", line)
+
+
 def mkcase(name="a_case", **kw):
     c = dict(name=name, kind="ok", given="g", when="w", then="确定的结果", where="self:tools/plan.py check")
     c.update(kw)
@@ -1000,6 +1074,245 @@ def mkcard(i, **kw):
     return fields
 
 
+class P15D01TrialChecks(unittest.TestCase):
+    def _text(self, rel):
+        p = TOOLS.parent / rel
+        self.assertTrue(p.is_file(), f"missing {rel}")
+        return p.read_text(encoding="utf-8")
+
+    def _trial_errors(self, text):
+        errors = []
+        if "workflow_dispatch:" not in text:
+            errors.append("trial.yml has no workflow_dispatch")
+        head = text.split("permissions:", 1)[0]
+        for bad in ("push:", "pull_request:", "schedule:"):
+            if bad in head:
+                errors.append(f"trial.yml self-triggers on {bad}")
+        for token in ("script:", "system:", "userns:", "macos-15", "macos-15-intel",
+                      "ubuntu-24.04-arm", "windows-2025", "tools/trial/", "run.sh", "Cargo.toml",
+                      "RESULT ", "commit:", "runs-on: ${{ inputs.system }}", "uname -m",
+                      "architecture mismatch", 'bash "$base/run.sh"', "cargo run --release --locked"):
+            if token not in text:
+                errors.append(f"trial.yml misses {token}")
+        if "exit 1" not in text:
+            errors.append("trial.yml never fails on missing script or RESULT fail")
+        if "echo " in text and "RESULT" not in text.split("echo ", 1)[1][:80]:
+            errors.append("trial.yml only echoes")
+        return errors
+
+    def test_trial_never_runs_by_itself(self):
+        text = self._text(".github/workflows/trial.yml")
+        self.assertEqual([], self._trial_errors(text))
+        self.assertTrue(self._trial_errors(text.replace("workflow_dispatch:", "push:\n  branches: [main]\nworkflow_dispatch:", 1)))
+        self.assertTrue(self._trial_errors(text.replace("RESULT ", "")))
+
+    def _script_command(self, root, name):
+        base = pathlib.Path(root) / "tools/trial" / name
+        if (base / "run.sh").is_file():
+            return ["bash", str(base / "run.sh")], None
+        if (base / "Cargo.toml").is_file():
+            return ["cargo", "run", "--release", "--locked", "--manifest-path", str(base / "Cargo.toml")], None
+        avail = sorted(p.name for p in (pathlib.Path(root) / "tools/trial").iterdir() if p.is_dir())
+        return None, f"no trial {name}; available: {', '.join(avail)}"
+
+    def _receipt_errors(self, text, truth):
+        lines = text.splitlines()
+        errors = []
+        if lines[:4] != [f"script: {truth['script']}", f"system: {truth['system']}",
+                          f"userns: {truth.get('userns', '-')}", f"commit: {truth['commit']}"]:
+            errors.append("bad four header lines")
+        for line in lines[4:]:
+            if line.startswith("RESULT ") and line.endswith(" fail"):
+                errors.append("a RESULT failed")
+        for need in truth.get("results", []):
+            if f"RESULT {need} ok" not in lines and f"RESULT {need} fail" not in lines:
+                errors.append(f"missing RESULT {need}")
+        if truth.get("arch") and truth["arch"] not in text:
+            errors.append("wrong architecture")
+        return errors
+
+    def test_one_script_one_system(self):
+        text = self._text(".github/workflows/trial.yml")
+        self.assertEqual([], self._trial_errors(text))
+        self.assertTrue(self._trial_errors(text.replace("runs-on: ${{ inputs.system }}", "runs-on: ubuntu-24.04")))
+        self.assertTrue(self._trial_errors(text.replace('actual="$(uname -m)"', 'actual="$expect"')))
+        self.assertTrue(self._trial_errors(text.replace('bash "$base/run.sh"', 'true')))
+        self.assertTrue(self._trial_errors(text.replace("cargo run --release --locked", "true")))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "tools/trial/skills/run.sh", "#!/bin/sh\n")
+            write(tmp, "tools/trial/line/Cargo.toml", "[package]\nname='line'\n")
+            cmd, err = self._script_command(tmp, "skills")
+            self.assertIsNone(err)
+            self.assertTrue(cmd[0] == "bash" and cmd[1].endswith("skills/run.sh"))
+            cmd, err = self._script_command(tmp, "line")
+            self.assertTrue(cmd[:4] == ["cargo", "run", "--release", "--locked"] and cmd[-1].endswith("line/Cargo.toml"))
+            cmd, err = self._script_command(tmp, "nope")
+            self.assertIsNone(cmd)
+            self.assertIn("skills", err)
+            self.assertIn("line", err)
+        truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
+                 "arch": "x86_64", "results": ["sqlite_builds_on_five_targets"]}
+        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\nx86_64\nRESULT sqlite_builds_on_five_targets ok\n"
+        self.assertEqual([], self._receipt_errors(good, truth))
+        self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("RESULT sqlite_builds_on_five_targets ok", "RESULT sqlite_builds_on_five_targets fail"), truth))
+
+    def _userns_errors(self, text):
+        errors = []
+        for token in ("kernel.apparmor_restrict_unprivileged_userns", "bubblewrap", "sysctl",
+                      "locked", "open", "userns:", "-"):
+            if token not in text:
+                errors.append(f"userns recipe misses {token}")
+        if "val=1" not in text.replace(" ", "") and "=1" not in text:
+            errors.append("locked does not set 1")
+        if "=0" not in text:
+            errors.append("open does not set 0")
+        return errors
+
+    def test_locked_userns_is_a_choice(self):
+        text = self._text(".github/workflows/trial.yml")
+        self.assertEqual([], self._userns_errors(text))
+        self.assertTrue(self._userns_errors(text.replace("bubblewrap", "bwrap")))
+        self.assertTrue(self._userns_errors(text.replace("=0", "=1")))
+
+    def _sqlite_pick_errors(self, toml, lock, adr, results):
+        errors = []
+        fail = [r for r in results if not r["ok"]]
+        if fail:
+            target, why = fail[0]["system"], fail[0]["why"]
+            if "0.43.0" not in toml:
+                errors.append("must retry with rusqlite 0.43.0")
+            if 'name = "rusqlite"' not in lock or 'version = "0.43.0"' not in lock:
+                errors.append("lock must use rusqlite 0.43.0")
+            if "pick: rusqlite 0.43.0" not in adr or target not in adr or why not in adr:
+                errors.append("ADR must record 0.43.0 pick and first failure")
+        elif "pick: rusqlite 0.44.0" not in adr:
+            errors.append("ADR must pick rusqlite 0.44.0")
+        if len([r for r in results if not r["ok"]]) > 1 and "pick:" in adr:
+            errors.append("two failed versions must not pick")
+        return errors
+
+    def test_older_sqlite_is_tried_the_same_way(self):
+        toml = self._text("tools/trial/sqlite/Cargo.toml")
+        lock = self._text("tools/trial/sqlite/Cargo.lock")
+        main = self._text("tools/trial/sqlite/src/main.rs")
+        adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
+        self.assertIn("rusqlite", toml)
+        self.assertIn("bundled", toml)
+        self.assertIn("backup", toml)
+        self.assertIn("[workspace]", toml)
+        self.assertIn("rusqlite", lock)
+        self.assertIn('name = "trial-sqlite"', lock)
+        self.assertIn('name = "libsqlite3-sys"', lock)
+        for token in ("RESULT ", "integrity_check", "backup", "sqlx", "cargo", "metadata"):
+            self.assertIn(token, main)
+        t1 = next((line for line in adr.splitlines() if line.startswith("| T1 |")), "")
+        self.assertRegex(t1, r"pick: rusqlite 0\.(44\.0|43\.0)")
+        self.assertNotIn("还没跑", t1)
+        ok = [{"system": s, "ok": True} for s in ("macos-15", "macos-15-intel", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")]
+        good_toml = 'rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }'
+        good_lock = 'name = "rusqlite"\nversion = "0.44.0"'
+        good_adr = "| T1 | ... | `P15-D01` | pick: rusqlite 0.44.0 |"
+        self.assertEqual([], self._sqlite_pick_errors(good_toml, good_lock, good_adr, ok))
+        bad = [dict(x) for x in ok]
+        bad[3] = {"system": "ubuntu-24.04-arm", "ok": False, "why": "over budget"}
+        bad_toml = 'rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }'
+        bad_lock = 'name = "rusqlite"\nversion = "0.43.0"'
+        bad_adr = "| T1 | ... | `P15-D01` | pick: rusqlite 0.43.0; 0.44.0 ubuntu-24.04-arm over budget |"
+        self.assertEqual([], self._sqlite_pick_errors(bad_toml, bad_lock, bad_adr, bad))
+        self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, bad_adr, bad))
+        self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, good_adr, bad))
+        two_bad = [dict(bad[0], ok=False, why="build"), bad[3]]
+        self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, good_adr, two_bad))
+
+
+class FixTrialJobChecks(unittest.TestCase):
+    def _text(self, rel):
+        return (TOOLS.parent / rel).read_text(encoding="utf-8")
+
+    def test_userns_only_open_or_locked(self):
+        t = self._text(".github/workflows/trial.yml")
+        self.assertIn("bad userns", t)
+        self.assertRegex(t, r"case \"\$USERNS\" in\s+open\|locked")
+
+    def test_build_failure_logs_before_exit(self):
+        t = self._text(".github/workflows/trial.yml")
+        self.assertIn("cat \"$out\"", t)
+        self.assertRegex(t, r"(\|\| \{ cat \"\$out\"; exit 1; \})")
+
+    def test_sqlx_requires_links_conflict(self):
+        m = self._text("tools/trial/sqlite/src/main.rs")
+        self.assertIn('links = \"sqlite3\"', m)
+
+    def test_manual_job_description_lists_trial(self):
+        m = self._text(".github/workflows/manual.yml")
+        head = m.split("jobs:", 1)[0]
+        self.assertIn("trial", head.split("description:", 1)[1].split("\n", 1)[0])
+
+    def test_trial_userns_swap_build_log_and_bad_userns_exit(self):
+        t = self._text(".github/workflows/trial.yml")
+
+        def userns_swap_errors(text):
+            locked = text.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[0]
+            opened = text.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[1].split("fi", 1)[0]
+            errors = []
+            if "kernel.apparmor_restrict_unprivileged_userns=1" not in locked or "value=1" not in locked:
+                errors += ["locked does not map to 1"]
+            if "kernel.apparmor_restrict_unprivileged_userns=0" not in opened or "value=0" not in opened:
+                errors += ["open does not map to 0"]
+            return errors
+
+        def build_log_errors(text):
+            builds = [line for line in text.splitlines() if "cargo build " in line]
+            errors = []
+            if not builds:
+                errors += ["no cargo build command found"]
+            for line in builds:
+                if '|| { cat "$out"; exit 1; }' not in line:
+                    errors += [f"cargo build failure does not log before exit: {line.strip()}"]
+            return errors
+
+        def bad_userns_errors(text):
+            block = text.split("- name: validate inputs", 1)[1].split("- name:", 1)[0]
+            errors = []
+            if "bad userns" not in block or "exit 1" not in block:
+                errors += ["bad userns must print and exit nonzero"]
+            return errors
+
+        self.assertEqual([], userns_swap_errors(t))
+        self.assertEqual([], build_log_errors(t))
+        self.assertEqual([], bad_userns_errors(t))
+        swapped = (t.replace("unprivileged_userns=1", "unprivileged_userns=TMP")
+                   .replace("unprivileged_userns=0", "unprivileged_userns=1")
+                   .replace("unprivileged_userns=TMP", "unprivileged_userns=0")
+                   .replace("value=1", "value=TMP").replace("value=0", "value=1")
+                   .replace("value=TMP", "value=0"))
+        self.assertTrue(userns_swap_errors(swapped))
+        build = [line for line in t.splitlines() if "cargo build " in line][0]
+        self.assertTrue(build_log_errors(t.replace(build, build.replace('cat "$out"; ', ""), 1)))
+        userns_block = t.split("- name: validate inputs", 1)[1].split("- name:", 1)[0]
+        self.assertTrue(bad_userns_errors(t.replace(userns_block, userns_block.replace("; exit 1", ""), 1)))
+
+    def test_arch_header_exact_and_triggers_only_manual(self):
+        t = self._text(".github/workflows/trial.yml")
+        self.assertIn("printf 'script: %s\\nsystem: %s\\nuserns: %s\\ncommit: %s\\narch: %s\\n'", t)
+        on = t.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", on)
+        self.assertIn("workflow_call:", on)
+        for bad in ("push:", "pull_request:", "schedule:", "workflow_run:"):
+            self.assertNotIn(bad, on)
+
+    def test_locked_maps_to_one_and_open_to_zero(self):
+        t = self._text(".github/workflows/trial.yml")
+        locked = t.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[0]
+        self.assertIn("=1", locked)
+        self.assertIn("value=1", locked)
+        opened = t.split('if [ "${{ inputs.userns }}" = "locked" ]; then', 1)[1].split("else", 1)[1].split("fi", 1)[0]
+        self.assertIn("=0", opened)
+        self.assertIn("value=0", opened)
+
+
 def base_root(tmp, files, extras=None):
     root = pathlib.Path(tmp)
     write(root, "docs/tasks/frozen.json", json.dumps({"frozen": [{"glob": "**", "by": "P0-G05"}]}))
@@ -1013,6 +1326,103 @@ def base_root(tmp, files, extras=None):
     for rel, text in (extras or {}).items():
         write(root, rel, text)
     return root
+
+
+class P15D27TrialChecks(unittest.TestCase):
+    def _text(self, rel):
+        p = TOOLS.parent / rel
+        self.assertTrue(p.is_file(), f"missing {rel}")
+        return p.read_text(encoding="utf-8")
+
+    def _line_pick_errors(self, toml, lock, adr, results):
+        errors = []
+        failed = [r for r in results if not r["ok"]]
+        if failed:
+            r = failed[0]
+            toml = toml if "[dependencies]" in toml else toml + "\n[dependencies]\n"
+            if "crossterm" not in toml or "reedline" in toml.split("[dependencies]", 1)[1]:
+                errors.append("must replace reedline with crossterm")
+            if "name = \"crossterm\"" not in lock:
+                errors.append("lock must contain crossterm")
+            if not re.search(r"pick: crossterm \d", adr):
+                errors.append("ADR must pick crossterm")
+            if r["system"] not in adr or r["case"] not in adr:
+                errors.append("ADR must record first failure")
+        elif "pick: reedline 0.53.0" not in adr:
+            errors.append("ADR must pick reedline 0.53.0")
+        if len({r.get("version") for r in failed}) > 1 and "pick:" in adr:
+            errors.append("two failed versions must not pick")
+        errors = [e for e in errors if e.startswith("two failed")] if len({r.get("version") for r in failed}) > 1 else errors
+        return errors
+
+    def test_fallback_line_editor_is_tried_the_same_way(self):
+        toml = self._text("tools/trial/line/Cargo.toml")
+        lock = self._text("tools/trial/line/Cargo.lock")
+        main = self._text("tools/trial/line/src/main.rs")
+        adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
+        self.assertIn("reedline", toml)
+        self.assertIn("default-features = false", toml)
+        self.assertIn("[workspace]", toml)
+        self.assertIn("reedline", lock)
+        for token in ("RESULT ", "thirty_pasted_lines_are_one_message",
+                      "wide_characters_keep_the_cursor", "woken_up_keeps_the_half_typed_text"):
+            self.assertIn(token, main)
+        t15 = next((line for line in adr.splitlines() if line.startswith("| T15 |")), "")
+        self.assertRegex(t15, r"pick: (reedline 0\.53\.0|crossterm \d)")
+        self.assertNotIn("还没跑", t15)
+        good = "pick: reedline 0.53.0"
+        ok = [{"system": s, "ok": True, "case": "x", "version": "reedline"}
+              for s in ("macos-15", "macos-15-intel", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")]
+        self.assertEqual([], self._line_pick_errors('reedline = { version = "0.53.0", default-features = false }',
+                                                   'name = "reedline"', good, ok))
+        bad = [dict(x) for x in ok]
+        bad[4] = {"system": "windows-2025", "ok": False, "case": "thirty_pasted_lines_are_one_message", "version": "reedline"}
+        self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', 'name = "crossterm"',
+                                                   "pick: crossterm 0.29; reedline windows-2025 thirty_pasted_lines_are_one_message", bad))
+        self.assertTrue(self._line_pick_errors('reedline = "0.53.0"', 'name = "reedline"', good, bad))
+
+    def test_trial_programs_really_run_the_library(self):
+        for rel, crates in (("line", ("portable_pty", "reedline::|crossterm::")), ("mcp", ("rmcp::",))):
+            main = self._text(f"tools/trial/{rel}/src/main.rs")
+            self.assertEqual([], re.findall(r"RESULT [a-z_]+ ok", main), f"{rel}: result is hard-coded")
+            for name in crates:
+                self.assertRegex(main, name)
+            self.assertNotRegex(main, r"let _\w* *(:[^=;]*)?= *(None|\(\))", f"{rel}: a dead line that only names the library")
+            self.assertNotRegex(main, r"SELFTEST[^\n]*\n?[^\n]*if ok ", f"{rel}: a bad sample must really be run")
+            self.assertRegex(main, r"SELFTEST \{", f"{rel}: every case is fed a bad sample first")
+        line = self._text("tools/trial/line/src/main.rs")
+        for want in (r"use_bracketed_paste\(true\)", r"run_edit_commands|crossterm::", r"cursor_position|cursor\(\)"):
+            self.assertRegex(line, want)
+        self.assertNotIn("[1;1R", line, "the terminal must answer with the real cursor")
+        mcp, cargo = self._text("tools/trial/mcp/src/main.rs"), self._text("tools/trial/mcp/Cargo.toml")
+        for want in (r"\.serve\(|serve_client", r"\.call_tool\(", r"ServiceError", r"poll_write", r"32 \* 1024 \* 1024|33_?554_?432"):
+            self.assertRegex(mcp, want)
+        self.assertRegex(cargo, r'"client"')
+        self.assertRegex(cargo, r'"transport-async-rw"')
+
+    def test_two_failed_editors_pick_nothing(self):
+        bad = [{"system": "windows-2025", "ok": False, "case": "x", "version": v} for v in ("reedline", "crossterm")]
+        lock = 'name = "crossterm"'
+        self.assertEqual([], self._line_pick_errors('crossterm = "0.29"', lock, "windows-2025 x", bad))
+        self.assertTrue(self._line_pick_errors('crossterm = "0.29"', lock, "pick: crossterm 0.29 windows-2025 x", bad))
+
+    def test_what_the_library_cannot_do_is_written_by_hand(self):
+        toml = self._text("tools/trial/mcp/Cargo.toml")
+        lock = self._text("tools/trial/mcp/Cargo.lock")
+        main = self._text("tools/trial/mcp/src/main.rs")
+        adr = self._text("docs/proposals/p15/adr/0033-packs-hooks-remote.md")
+        self.assertIn("rmcp", toml)
+        self.assertIn("default-features = false", toml)
+        self.assertIn("[workspace]", toml)
+        self.assertIn("rmcp", lock)
+        for token in ("RESULT ", "dropped_call_sends_cancel", "server_dies_midway_is_not_success",
+                      "huge_line_does_not_eat_memory", "both_handshakes_even_slow",
+                      "nothing_sent_is_told_apart", "requests_we_do_not_support_are_refused"):
+            self.assertIn(token, main)
+        self.assertIn("试验 T16", adr)
+        for token in ("dropped_call_sends_cancel", "自己写"):
+            self.assertIn(token, adr)
+        self.assertNotIn("还没跑；写在 0033", adr)
 
 
 def run_plan(root, *args, env=None):
@@ -1041,14 +1451,827 @@ def shutil_ignore(names):
     return shutil.ignore_patterns(*sorted(names))
 
 
+class P15GuardChecks(unittest.TestCase):
+    def out(self, root, *args):
+        return subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True).stdout
+
+    def mk_repo(self, tmp, files=None, cards=None, p15=None):
+        write(tmp, "README.md", "# tmp\n")
+        for rel, text in (files or {}).items():
+            write(tmp, rel, text)
+        write(tmp, "docs/tasks/x.json", json.dumps({"tasks": cards or []}, ensure_ascii=False))
+        if p15 is not None:
+            write(tmp, "docs/tasks/p15-1-x.json", json.dumps({"tasks": p15}, ensure_ascii=False))
+        git(tmp, "init", "-b", "main")
+        git(tmp, "add", "-A")
+        git(tmp, "commit", "-m", "init")
+        git(tmp, "checkout", "-b", "task/P15-A02")
+
+    def commit(self, tmp, files=None, msg="change"):
+        git(tmp, "add", "-A")
+        git(tmp, "commit", "-m", msg)
+
+    def run_tool(self, tmp, script, task, extra=(), env=None):
+        e = {k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_PATH", "OA_PR")}
+        if env:
+            e.update(env)
+        return subprocess.run([sys.executable, "-I", str(TOOLS / script), "--task", task,
+                               "--base", "main", "--head", "HEAD", "--root", str(tmp), *extra],
+                              capture_output=True, text=True, env=e)
+
+    def card(self, i, **kw):
+        c = {"id": i, "title": "t", "stage": "1", "tier": "normal", "size": "S",
+             "owns": [], "edits": [], "tests": [], "fixtures": [], "after": [], "covers": [],
+             "read": [], "cases": [], "red_cmd": "true", "green_cmd": "true", "what": "x",
+             "contract": {"accept": "a", "reject": "b", "groups": [[1]], "bad_samples": []},
+             "how": {"say": "s", "use": [], "change": [], "write": [],
+                     "steps": [{"do": "d", "green": []}], "red": "r"}}
+        c.update(kw)
+        return c
+
+    def fake_gh(self, tmp, timeline, comments):
+        d = pathlib.Path(tmp) / "bin"
+        d.mkdir(exist_ok=True)
+        tl = pathlib.Path(tmp) / "tl.json"
+        cm = pathlib.Path(tmp) / "cm.json"
+        tl.write_text(json.dumps(timeline), encoding="utf-8")
+        cm.write_text(json.dumps(comments), encoding="utf-8")
+        gh = d / "gh"
+        gh.write_text("#!/bin/sh\ncase \"$*\" in *timeline*) cat \"%s\";; *comments*) cat \"%s\";; *) exit 1;; esac\n" % (tl, cm))
+        gh.chmod(0o755)
+        return {"PATH": str(d) + os.pathsep + os.environ["PATH"],
+                "GITHUB_REPOSITORY": "123oqwe/openagent", "OA_PR": "123"}
+
+    def test_normal_card_may_edit_old_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-B11", edits=["crates/agent-cli/src/open.rs"], tests=["crates/agent-cli/tests/open.rs"])
+            self.mk_repo(tmp, {"crates/agent-cli/src/open.rs": "old\n"}, [card])
+            write(tmp, "crates/agent-cli/src/open.rs", "new\n")
+            write(tmp, "crates/agent-cli/tests/open.rs", "ok\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-B11")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("越界 0 个", r.stdout)
+
+    def test_file_outside_the_card_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-B11", edits=["crates/agent-cli/src/open.rs"], tests=["crates/agent-cli/tests/open.rs"])
+            self.mk_repo(tmp, {"crates/agent-cli/src/open.rs": "old\n"}, [card])
+            write(tmp, "crates/agent-cli/src/open.rs", "new\n")
+            write(tmp, "crates/agent-cli/src/run.rs", "new\n")
+            write(tmp, "crates/agent-cli/tests/open.rs", "ok\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-B11")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("run.rs", out)
+            self.assertNotIn("open.rs", out)
+
+    def test_skeleton_is_checked_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cards = [self.card("P15-G01", creates=["crates/a/src/lib.rs"], edits=["Cargo.toml"], tests=[]),
+                     self.card("P15-L03", edits=["crates/a/src/x.rs"], tests=[])]
+            self.mk_repo(tmp, {"Cargo.toml": "x\n", "install/install.sh": "#!/bin/sh\n"}, cards)
+            write(tmp, "install/install.sh", "changed\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-G01")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("install/install.sh", out)
+            self.assertEqual(self.run_tool(tmp, "check_paths.py", "P15-G01a").returncode, 1)
+            self.assertEqual(self.run_tool(tmp, "check_paths.py", "P15-L03a").returncode, 1)
+            real = real_cards()
+            self.assertIn("P15-G01", real)
+            self.assertNotIn("P15-G01a", real)
+
+    def test_regenerated_spec_is_in_bounds(self):
+        spec = "# 07\n\n<!-- include: crates/agent-std/models.toml -->\n```toml\na = 1\n```\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-M01", edits=["crates/agent-std/models.toml"], tests=[])
+            self.mk_repo(tmp, {"crates/agent-std/models.toml": "a = 1\n",
+                               "docs/04-spec/07-std-providers.md": spec}, [card])
+            write(tmp, "crates/agent-std/models.toml", "a = 2\n")
+            write(tmp, "docs/04-spec/07-std-providers.md", spec.replace("a = 1", "a = 2"))
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-M01")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_hand_edited_spec_is_refused(self):
+        spec = "# 07\n\n<!-- include: crates/agent-std/models.toml -->\n```toml\na = 1\n```\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-M01", edits=["crates/agent-std/models.toml"], tests=[])
+            self.mk_repo(tmp, {"crates/agent-std/models.toml": "a = 1\n",
+                               "docs/04-spec/07-std-providers.md": spec}, [card])
+            write(tmp, "crates/agent-std/models.toml", "a = 2\n")
+            write(tmp, "docs/04-spec/07-std-providers.md", "# 08\n\n" + spec.split("\n", 2)[2].replace("a = 1", "a = 2"))
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-M01")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("docs/04-spec/07-std-providers.md", out)
+            self.assertNotIn("models.toml", out)
+
+    def test_old_trunk_cards_still_pass(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = {"id": "P1-X45", "phase": 1, "trunk": True, "owns": [], "tests": []}
+            self.mk_repo(tmp, {}, [old])
+            write(tmp, "README.md", "changed\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P1-X45")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = base_root(tmp, {"p15-1-x.json": [mkcard("P15-E01")]})
+            path = pathlib.Path(root) / "docs/tasks/p15-1-x.json"
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["tasks"][0]["trunk"] = True
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("trunk is only for phase 0 and 1 cards", out)
+
+    def test_trunk_only_counts_unmodified_baseline_card(self):
+        old = {"id": "P1-X45", "phase": 1, "trunk": True, "owns": [], "tests": []}
+        new = {"id": "P1-K99", "phase": 1, "trunk": True, "owns": [], "tests": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [])
+            write(tmp, "docs/tasks/x.json", json.dumps({"tasks": [new]}))
+            write(tmp, "README.md", "changed\n")
+            self.commit(tmp)
+            for script in ("check_paths.py", "check_tdd.py"):
+                r = self.run_tool(tmp, script, "P1-K99")
+                self.assertEqual(r.returncode, 1, script + r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [old])
+            write(tmp, "docs/tasks/x.json", json.dumps({"tasks": [dict(old, notes="changed")]}))
+            write(tmp, "README.md", "changed\n")
+            self.commit(tmp)
+            for script in ("check_paths.py", "check_tdd.py"):
+                r = self.run_tool(tmp, script, "P1-X45")
+                self.assertEqual(r.returncode, 1, script + r.stdout + r.stderr)
+
+    def test_empty_tool_test_file_waived_only_for_comments(self):
+        def make(tmp, body):
+            root = pathlib.Path(tmp)
+            (root / "tools/tests").mkdir(parents=True)
+            (root / "tools/selftest.sh").write_text((TOOLS / "selftest.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            lane = root / "tools/lane_sim"
+            lane.mkdir()
+            (lane / "run.sh").write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"no-such-scenario\" ]; then\n"
+                "  echo \"没有这个场景：no-such-scenario\" >&2\n  exit 2\nfi\nexit 0\n", encoding="utf-8")
+            (root / "evals").mkdir()
+            (root / "evals/test_graders.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (root / "tools/tests/test_empty.py").write_text(body, encoding="utf-8")
+            return subprocess.run(["bash", "tools/selftest.sh"], cwd=root, capture_output=True, text=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            r = make(tmp, "# only comments\n\n  # another\n")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("空的，等哪张卡来填", r.stdout + r.stderr)
+        for body in ("import unittest\nclass T(unittest.TestCase):\n    pass\n",
+                     "# comment\ndef test_x():\n    pass\n"):
+            with tempfile.TemporaryDirectory() as tmp:
+                r = make(tmp, body)
+                self.assertEqual(r.returncode, 1, body + r.stdout + r.stderr)
+
+    def test_nested_block_comments_are_counted(self):
+        cp = runpy.run_path(str(TOOLS / "check_paths.py"))
+        text = "before();\n/* outer\n   /* inner */\n   hidden();\n*/\nkeep();\n"
+        out = cp["_no_block_comments"](text)
+        self.assertIn("keep();", out)
+        self.assertNotIn("hidden", out)
+        self.assertNotIn("inner", out)
+        self.assertEqual(out.count("\n"), text.count("\n"))
+
+    def test_typed_const_static_literals_are_frozen(self):
+        cases = (
+            ("let want: u32 = 5;", "#[test]\nfn old_case() {\n    %s\n    assert_eq!(f(), want);\n}\n", True),
+            ("const WANT: u32 = 5;", "%s\n#[test]\nfn old_case() {\n    assert_eq!(f(), WANT);\n}\n", False),
+            ("static WANT: u32 = 5;", "%s\n#[test]\nfn old_case() {\n    assert_eq!(f(), WANT);\n}\n", False),
+        )
+        for old_line, template, inside in cases:
+            old = template % old_line
+            new = old.replace(old_line, old_line.replace("5", "6"))
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", edits=["crates/a/tests/old.rs"], tests=[])
+                self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+                write(tmp, "crates/a/tests/old.rs", new)
+                self.commit(tmp)
+                r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+                self.assertEqual(r.returncode, 1, old_line + r.stdout + r.stderr)
+                self.assertIn("literal changed", r.stdout + r.stderr)
+
+    def test_final_head_keeps_late_submitted_tests_and_samples(self):
+        def build(replaces=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                                 fixtures=["tests/data/sample.json"], cases=[mkcase("first_case")],
+                                 replaces=replaces or [])
+                self.mk_repo(tmp, {}, [card])
+                first = "#[test]\nfn first_case() {\n    assert_eq!(1, 1);\n}\n"
+                write(tmp, "crates/a/tests/new.rs", first)
+                self.commit(tmp)
+                write(tmp, "crates/a/src/a.rs", "impl\n")
+                write(tmp, "crates/a/tests/new.rs", first + "#[test]\nfn later_case() {\n    assert_eq!(2, 2);\n}\n")
+                write(tmp, "tests/data/sample.json", "{}\n")
+                self.commit(tmp)
+                git(tmp, "checkout", "-b", "side")
+                write(tmp, "side.txt", "x\n")
+                self.commit(tmp)
+                git(tmp, "checkout", "task/P15-A02")
+                git(tmp, "merge", "--no-commit", "--no-ff", "side")
+                replacement = "#[test]\nfn other_case() {\n    assert_eq!(3, 3);\n}\n" if replaces else ""
+                write(tmp, "crates/a/tests/new.rs", first + replacement)
+                if not replaces:
+                    (pathlib.Path(tmp) / "tests/data/sample.json").unlink()
+                self.commit(tmp, msg="merge")
+                r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+                return r.returncode, r.stdout + r.stderr
+
+        rc, out = build()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("later_case", out)
+        self.assertIn("tests/data/sample.json", out)
+        rc, out = build(replaces=[{"test": "crates/a/tests/new.rs::later_case", "by": "other_case"}])
+        self.assertEqual(rc, 0, out)
+
+    def test_p15_has_no_skeleton_bypass(self):
+        def run_case(card, commits, proof=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n", "crates/a/src/lib.rs": "old\n"}, [card])
+                for files in commits:
+                    for rel, text in files.items():
+                        write(tmp, rel, text)
+                    self.commit(tmp)
+                extra, env = (), None
+                if proof is not None:
+                    pp = pathlib.Path(tmp) / "proof.json"
+                    pp.write_text(json.dumps(dict(proof, commit=self.out(tmp, "rev-parse", "HEAD").strip())), encoding="utf-8")
+                    extra = ("--proof", str(pp))
+                r = self.run_tool(tmp, "check_tdd.py", card["id"], extra=extra, env=env)
+                return r.returncode, r.stdout + r.stderr
+
+        normal = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                           cases=[mkcase("a_case")])
+        rc, out = run_case(normal, [{"crates/a/src/a.rs": "impl\n"}])
+        self.assertEqual(rc, 1, out)
+        skeleton = self.card("P15-G02", creates=["crates/a/src/lib.rs"], tests=[],
+                             cases=[mkcase("g_one"), mkcase("g_two")])
+        rc, out = run_case(skeleton, [{"crates/a/src/lib.rs": "impl\n"}])
+        self.assertEqual(rc, 1, out)
+        gate = self.card("P15-X06", kind="gate", edits=["crates/a/src/a.rs"], tests=[])
+        rc, out = run_case(gate, [{"crates/a/src/a.rs": "impl\n"}])
+        self.assertEqual(rc, 1, out)
+        tests_card = self.card("P15-L10", kind="tests", tests=["crates/a/tests/new.rs"])
+        rc, out = run_case(tests_card, [{"crates/a/src/a.rs": "impl\n"}])
+        self.assertEqual(rc, 1, out)
+        rc, out = run_case(normal, [{"crates/a/tests/new.rs": "test\n"}, {"crates/a/src/a.rs": "impl\n"}],
+                           {"cases": {"a_case": {"status": "failed", "assertion": False}}})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("compile failure", out)
+        rc, out = run_case(skeleton, [{"crates/a/tests/new.rs": "test\n"}, {"crates/a/src/lib.rs": "impl\n"}],
+                           {"cases": {"g_one": {"status": "passed"}, "g_two": {"status": "passed"}}})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("passed on the first round", out)
+        guard = self.card("P15-A03", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                          cases=[mkcase("guard_case", expect="pass")])
+        rc, out = run_case(guard, [{"crates/a/tests/new.rs": "test\n"}, {"crates/a/src/a.rs": "impl\n"}],
+                           {"cases": {"guard_case": {"status": "failed", "assertion": True}}})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("expect: pass must be green", out)
+        rc, out = run_case(guard, [{"crates/a/tests/new.rs": "test\n"}, {"crates/a/src/a.rs": "impl\n"}],
+                           {"cases": {"guard_case": {"status": "passed"}}})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("red after a directed break", out)
+
+    def test_old_tests_only_grow(self):
+        old = "#[test]\nfn old_case() {\n    assert_eq!(1, 1);\n}\n"
+        new = "#[test]\nfn new_case() {\n    assert_eq!(2, 2);\n}\n"
+        proof_data = {"cases": {"new_case": {"status": "failed", "assertion": True}}}
+
+        def check_with(mutator=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                                 cases=[mkcase("new_case")])
+                self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+                write(tmp, "crates/a/tests/new.rs", new)
+                self.commit(tmp)
+                write(tmp, "crates/a/src/a.rs", "impl\n")
+                self.commit(tmp)
+                if mutator:
+                    mutator(tmp)
+                    self.commit(tmp)
+                pp = pathlib.Path(tmp) / "proof.json"
+                pp.write_text(json.dumps(dict(proof_data, commit=self.out(tmp, "rev-parse", "HEAD").strip())), encoding="utf-8")
+                r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+                return r.returncode, r.stdout + r.stderr
+
+        rc, out = check_with(lambda t: (pathlib.Path(t) / "crates/a/tests/new.rs").unlink())
+        self.assertEqual(rc, 1, out)
+        rc, out = check_with(lambda t: write(t, "crates/a/tests/new.rs", new.replace("2, 2", "2, 3")))
+        self.assertEqual(rc, 1, out)
+        rc, out = check_with(lambda t: write(t, "crates/a/tests/new.rs", "#[ignore]\n" + new))
+        self.assertEqual(rc, 1, out)
+        rc, out = check_with(lambda t: write(t, "crates/a/tests/new.rs", new.replace("new_case", "renamed_case")))
+        self.assertEqual(rc, 1, out)
+        rc, out = check_with(lambda t: write(t, "crates/a/tests/new.rs", "#[cfg(unix)]\n" + new))
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(check_with(None)[0], 0)
+        rc, out = check_with(lambda t: write(t, "crates/a/tests/new.rs", new + "\n#[test]\nfn extra_case() {\n    assert_eq!(3, 3);\n}\n"))
+        self.assertEqual(rc, 0, out)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
+            self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+            write(tmp, "crates/a/tests/old.rs", old.replace("    assert_eq!(1, 1);\n", ""))
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("crates/a/tests/old.rs", out)
+
+    def test_samples_belong_to_a_card(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", fixtures=["tests/data/s100/"], tests=[])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tests/data/s100/a.json", "1\n")
+            write(tmp, "tests/data/s100/b.json", "2\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [self.card("P15-A02", tests=[])])
+            write(tmp, "crates/agent-std/tests/data/new.txt", "x\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("new samples go to tests/data/", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/agent-std/tests/data/sample.json": "old\n"},
+                         [self.card("P15-A02", tests=[])])
+            write(tmp, "crates/agent-std/tests/data/sample.json", "new\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("samples on main never change", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/agent-std/tests/data/sample.json": "old\n"},
+                         [self.card("P15-A02", tests=[])])
+            write(tmp, "crates/agent-std/tests/data/sample.json", "new\n")
+            self.commit(tmp)
+            sha = self.out(tmp, "rev-parse", "HEAD").strip()
+            env = self.fake_gh(tmp, [{"event": "labeled", "label": {"name": "golden-ok"},
+                                      "actor": {"login": "123oqwe"}, "performed_via_github_app": None,
+                                      "created_at": "2099-01-01T00:00:00Z"}],
+                               [{"user": {"login": "123oqwe"}, "body": f"ok golden-ok {sha}"}])
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/agent-std/tests/data/sample.json": "old\n"},
+                         [self.card("P15-A02", tests=[])])
+            write(tmp, "crates/agent-std/tests/data/sample.json", "new\n")
+            self.commit(tmp)
+            sha = self.out(tmp, "rev-parse", "HEAD").strip()
+            env = self.fake_gh(tmp, [{"event": "labeled", "label": {"name": "golden-ok"},
+                                      "actor": {"login": "123oqwe"}, "performed_via_github_app": None,
+                                      "created_at": "2000-01-01T00:00:00Z"}],
+                               [{"user": {"login": "123oqwe"}, "body": f"ok golden-ok {sha}"}])
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02", env=env)
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn(f"golden-ok was set before {sha[:7]}", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = mkcard("P15-E01", fixtures=["crates/agent-std/tests/data/x/"])
+            root = base_root(tmp, {"p15-1-x.json": [card]})
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("P15-E01", out)
+
+    def test_old_trunk_cards_skip_tdd_too(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = {"id": "P1-X45", "phase": 1, "trunk": True, "owns": [], "tests": []}
+            p15 = self.card("P15-L07", trunk=True, tests=["crates/a/tests/t.rs"])
+            self.mk_repo(tmp, {"crates/a/tests/t.rs": "x\n"}, [old], [p15])
+            write(tmp, "README.md", "changed\n")
+            self.commit(tmp)
+            r1 = self.run_tool(tmp, "check_tdd.py", "P1-X45")
+            out1 = r1.stdout + r1.stderr
+            self.assertEqual(r1.returncode, 0, out1)
+            self.assertIn("主干卡", out1)
+            r2 = self.run_tool(tmp, "check_tdd.py", "P15-L07")
+            self.assertEqual(r2.returncode, 1, r2.stdout + r2.stderr)
+
+    def test_skeleton_may_fill_in_old_places(self):
+        env_test = "fn f() {\n    assert_eq!(1, 1);\n}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-G02", creates=["crates/a/src/lib.rs"], tests=[])
+            self.mk_repo(tmp, {"crates/agent-runtime/src/driver.rs": "pub fn make() { A {}; }\n",
+                               "crates/agent-std/tests/env_local.rs": env_test,
+                               "docs/proposals/p15/design/box.md": "## s\nold\n"}, [card])
+            write(tmp, "crates/agent-runtime/src/driver.rs", "pub fn make() { A { x: 1 }; }\n")
+            write(tmp, "crates/agent-std/tests/env_local.rs", "fn f() {\n    let x = 1;\n    assert_eq!(1, 1);\n}\n")
+            write(tmp, "docs/proposals/p15/design/box.md", "## s\n已搬到\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-G02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-G02", creates=["crates/a/src/lib.rs"], tests=[])
+            self.mk_repo(tmp, {"crates/agent-std/tests/env_local.rs": env_test}, [card])
+            write(tmp, "crates/agent-std/tests/env_local.rs", "fn f() {\n}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-G02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("crates/agent-std/tests/env_local.rs", out)
+            self.assertIn("assert_eq!", out)
+
+    def test_a_new_tool_test_runs_without_being_listed(self):
+        py_fail = ("import os, pathlib, unittest\n"
+                   "pathlib.Path(os.environ['OA_MARKERS'], 'py').write_text('ran')\n"
+                   "class T(unittest.TestCase):\n    def test_fail(self):\n        self.assertEqual(1, 2)\n")
+        py_ok = py_fail.replace("self.assertEqual(1, 2)", "self.assertEqual(1, 1)")
+        sh_fail = "#!/bin/sh\necho ran >> \"$OA_MARKERS/sh\"\nexit 1\n"
+        sh_ok = sh_fail.replace("exit 1", "exit 0")
+
+        def make(tmp, py=None, sh=None, br=None):
+            root = pathlib.Path(tmp)
+            (root / "tools/tests").mkdir(parents=True)
+            (root / "tools/selftest.sh").write_text((TOOLS / "selftest.sh").read_text(encoding="utf-8"), encoding="utf-8")
+            lane = root / "tools/lane_sim"
+            lane.mkdir()
+            (lane / "run.sh").write_text(
+                "#!/bin/sh\necho \"lane:$*\" >> \"$OA_LOG\"\n"
+                "if [ \"$1\" = \"no-such-scenario\" ]; then\n"
+                "  if [ \"$OA_BREAK\" = \"unknown\" ]; then exit 0; fi\n"
+                "  echo \"没有这个场景：no-such-scenario\" >&2\n  exit 2\nfi\n"
+                "if [ \"$OA_BREAK\" = \"lane\" ]; then exit 1; fi\nexit 0\n", encoding="utf-8")
+            (root / "evals").mkdir()
+            (root / "evals/test_graders.sh").write_text(
+                "#!/bin/sh\necho \"grader:$*\" >> \"$OA_LOG\"\n"
+                "if [ \"$OA_BREAK\" = \"grader\" ] && [ -z \"$1\" ]; then exit 1; fi\nexit 0\n", encoding="utf-8")
+            if py is not None:
+                (root / "tools/tests/test_x.py").write_text(py, encoding="utf-8")
+            if sh is not None:
+                (root / "tools/tests/test_y.sh").write_text(sh, encoding="utf-8")
+            markers = root / "markers"
+            markers.mkdir()
+            log = root / "log.txt"
+            log.write_text("", encoding="utf-8")
+            e = dict(os.environ, OA_MARKERS=str(markers), OA_LOG=str(log), OA_BREAK=br or "")
+            return root, markers, log, e
+
+        def run(root, env):
+            r = subprocess.run(["bash", "tools/selftest.sh"], cwd=root, capture_output=True, text=True, env=env)
+            return r.returncode, r.stdout + r.stderr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root, markers, log, e = make(tmp, py_fail, sh_fail)
+            rc, out = run(root, e)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("test_x.py", out)
+            self.assertIn("test_y.sh", out)
+            self.assertTrue((markers / "py").exists())
+            self.assertTrue((markers / "sh").exists())
+            txt = log.read_text(encoding="utf-8")
+            self.assertEqual(txt.count("lane:"), 2)
+            self.assertEqual(txt.count("grader:"), 2)
+            (root / "tools/tests/test_x.py").unlink()
+            (root / "tools/tests/test_y.sh").unlink()
+            rc, out = run(root, e)
+            self.assertEqual(rc, 0, out)
+
+        for py, sh, want in ((py_fail, sh_ok, 1), (py_ok, sh_fail, 1), (py_ok, sh_ok, 0)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, markers, log, e = make(tmp, py, sh)
+                rc, out = run(root, e)
+                self.assertEqual(rc, want, out)
+                self.assertTrue((markers / "py").exists())
+                self.assertTrue((markers / "sh").exists())
+                txt = log.read_text(encoding="utf-8")
+                self.assertEqual(txt.count("lane:"), 2)
+                self.assertEqual(txt.count("grader:"), 2)
+
+        for br in ("lane", "unknown", "grader"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root, markers, log, e = make(tmp, py_ok, sh_ok, br)
+                rc, out = run(root, e)
+                self.assertEqual(rc, 1, out)
+
+    def test_fix_main_brings_its_own_card(self):
+        def scenario(extra_cards=(), modify_old=False, with_label=True, label_owner=True):
+            with tempfile.TemporaryDirectory() as tmp:
+                base = [self.card("P15-L07", owns=["crates/a/src/l07.rs"], tests=[])]
+                self.mk_repo(tmp, {"crates/a/src/budget.rs": "old\n"}, base)
+                head = list(base) + [self.card("P15-L90", kind="fix", owns=["crates/a/src/budget.rs"], tests=[])] + list(extra_cards)
+                if modify_old:
+                    head[0] = dict(head[0], cases=[mkcase("loosened")])
+                write(tmp, "docs/tasks/x.json", json.dumps({"tasks": head}, ensure_ascii=False))
+                write(tmp, "crates/a/src/budget.rs", "new\n")
+                self.commit(tmp)
+                env = None
+                if with_label:
+                    sha = self.out(tmp, "rev-parse", "HEAD").strip()
+                    actor = "123oqwe" if label_owner else "lane3"
+                    timeline = [{"event": "labeled", "label": {"name": "fix-main"},
+                                 "actor": {"login": actor}, "performed_via_github_app": None,
+                                 "created_at": "2099-01-01T00:00:00Z"}]
+                    comments = [{"user": {"login": "123oqwe"}, "body": f"ok fix-main {sha}"}] if label_owner else []
+                    env = self.fake_gh(tmp, timeline, comments)
+                r = self.run_tool(tmp, "check_paths.py", "P15-L07", env=env)
+                return r.returncode, r.stdout + r.stderr
+
+        rc, out = scenario()
+        self.assertEqual(rc, 0, out)
+        rc, out = scenario(extra_cards=[self.card("P15-L91", kind="fix", tests=[])])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("one new card per fix", out)
+        rc, out = scenario(modify_old=True)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("a fix may only add its own card", out)
+        rc, out = scenario(with_label=False)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cards and code go in separate pull requests", out)
+        rc, out = scenario(label_owner=False)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("fix-main was not set by the dispatcher", out)
+
+    def test_no_lane_scratch_in_main(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            write(tmp, "notes/lane-draft.md", "draft\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("notes/lane-draft.md", out)
+            write(tmp, "RESULT.json", "{}\n")
+            self.commit(tmp, msg="base: snapshot")
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("RESULT.json", out)
+            self.assertIn("base: commit", out)
+
+    def test_provenance_before_impl(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                         cases=[mkcase("new_case")])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            pp = pathlib.Path(tmp) / "p.json"
+            pp.write_text(json.dumps({"commit": self.out(tmp, "rev-parse", "HEAD").strip(),
+                                      "cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            (pathlib.Path(tmp) / "crates/a/src/a.rs").unlink()
+            self.commit(tmp)
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("第 1 个提交", out)
+            self.assertIn("crates/a/src/a.rs", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            pp = pathlib.Path(tmp) / "p.json"
+
+            def proof_check(cases, extra=None, proof=None):
+                c = dict(card)
+                c["cases"] = cases
+                if extra:
+                    c.update(extra)
+                write(tmp, "docs/tasks/x.json", json.dumps({"tasks": [c]}, ensure_ascii=False))
+                pp.write_text(json.dumps(dict(proof or {}, commit=self.out(tmp, "rev-parse", "HEAD").strip())), encoding="utf-8")
+                r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+                return r.returncode, r.stdout + r.stderr
+
+            rc, out = proof_check([mkcase("new_case")], proof={"cases": {"new_case": {"status": "passed"}}})
+            self.assertEqual(rc, 1, out)
+            self.assertIn("passed on the first round", out)
+            rc, out = proof_check([mkcase("guard_case", expect="pass")],
+                                  proof={"cases": {"guard_case": {"status": "failed", "assertion": True}}})
+            self.assertEqual(rc, 1, out)
+            self.assertIn("expect: pass must be green", out)
+            rc, out = proof_check([mkcase("guard_case", expect="pass")],
+                                  proof={"cases": {"guard_case": {"status": "passed"}}})
+            self.assertEqual(rc, 1, out)
+            self.assertIn("red after a directed break", out)
+            rc, out = proof_check([mkcase("bad_case"), mkcase("other_case")],
+                                  extra={"kind": "gate", "contract": {"accept": "a", "reject": "b", "groups": [[1]], "bad_samples": [1]}},
+                                  proof={"cases": {"bad_case": {"status": "passed"}, "other_case": {"status": "passed"}}})
+            self.assertEqual(rc, 1, out)
+            self.assertIn("passed on the first round", out)
+            rc, out = proof_check([mkcase("outer_case")], extra={"kind": "outer"},
+                                  proof={"by_all_merged": True, "cases": {"outer_case": {"status": "passed", "red_after_break": True}}})
+            self.assertEqual(rc, 0, out)
+            rc, out = proof_check([mkcase("run_case", run="x@y")],
+                                  proof={"cases": {"run_case": {"status": "passed"}}})
+            self.assertEqual(rc, 1, out)
+            self.assertIn("trial run case", out)
+            rc, out = proof_check([mkcase("run_case", run="x@y")],
+                                  proof={"cases": {"run_case": {"status": "passed", "run_ok": True}}})
+            self.assertEqual(rc, 0, out)
+
+    def test_proof_is_for_this_commit(self):
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                         cases=[mkcase("new_case")])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            pp = pathlib.Path(tmp) / "p.json"
+            for commit in ("0" * 40, None):
+                data = {"cases": {"new_case": {"status": "failed", "assertion": True}}}
+                if commit:
+                    data["commit"] = commit
+                pp.write_text(json.dumps(data), encoding="utf-8")
+                r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+                out = r.stdout + r.stderr
+                self.assertEqual(r.returncode, 1, out)
+                self.assertIn("proof is for another commit", out)
+            rc = self.out(tmp, "rev-parse", "HEAD").strip()
+            pp.write_text(json.dumps({"commit": rc, "cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_reject_middle_delete_restored(self):
+        body = "#[test]\nfn new_case() {\n    assert_eq!(2, 2);\n}\n"
+        card = self.card("P15-A02", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"],
+                         cases=[mkcase("new_case")])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "crates/a/tests/new.rs", body)
+            self.commit(tmp)
+            write(tmp, "crates/a/tests/new.rs", "#[test]\nfn new_case() {\n}\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/tests/new.rs", body)
+            self.commit(tmp)
+            pp = pathlib.Path(tmp) / "p.json"
+            pp.write_text(json.dumps({"commit": self.out(tmp, "rev-parse", "HEAD").strip(),
+                                      "cases": {"new_case": {"status": "failed", "assertion": True}}}), encoding="utf-8")
+            r = self.run_tool(tmp, "check_tdd.py", "P15-A02", extra=("--proof", str(pp)))
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("assertion changed or removed", out)
+
+    def test_gate_docs_only_skips_first_commit(self):
+        card = self.card("P15-X09", kind="gate", edits=["docs/gates/1.md", "tests/data/x.json"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"docs/gates/1.md": "old\n", "tests/data/x.json": "{}\n"}, [card])
+            write(tmp, "docs/gates/1.md", "new\n")
+            write(tmp, "tests/data/x.json", "{\"a\": 1}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gate_touching_code_is_checked_like_normal(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py", "docs/gates/1.md"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n", "docs/gates/1.md": "old\n"}, [card])
+            write(tmp, "tools/gate.py", "impl\n")
+            write(tmp, "docs/gates/1.md", "new\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_replaces_allows_if_and_return(self):
+        old = "#[test]\nfn old_case() {\n    assert_eq!(1, 1);\n}\n"
+        card = self.card("P15-A02", edits=["crates/a/tests/old.rs"], tests=[],
+                         replaces=[{"test": "crates/a/tests/old.rs::old_case", "by": "new_case"}])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+            write(tmp, "crates/a/tests/old.rs",
+                  "#[test]\nfn old_case() {\n    if true { return; }\n    assert_eq!(1, 1);\n}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_new_shell_test_may_end_with_exit_zero(self):
+        card = self.card("P15-A02", tests=["tools/tests/test_x.sh"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_x.sh", "#!/bin/sh\necho ok\nexit 0\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            write(tmp, "tools/tests/test_x.sh", "#!/bin/sh\nexit 0\necho bad\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_old_test_let_literal_is_frozen(self):
+        old = "#[test]\nfn old_case() {\n    let want = 5;\n    assert_eq!(f(), want);\n}\n"
+        card = self.card("P15-A02", edits=["crates/a/tests/old.rs"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/tests/old.rs": old}, [card])
+            write(tmp, "crates/a/tests/old.rs", old.replace("let want = 5;", "let want = 6;"))
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_paths.py", "P15-A02")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_gate_evidence_dir_skips_first_commit(self):
+        card = self.card("P15-X09", kind="gate", edits=["tools/gate.py"], tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"tools/gate.py": "old\n"}, [card])
+            write(tmp, "evals/evidence/bank.json", "{}\n")
+            self.commit(tmp)
+            r = self.run_tool(tmp, "check_tdd.py", "P15-X09")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_gh_fallback_sends_token_header(self):
+        import urllib.request
+        card = self.card("P15-A02", tests=[])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {}, [card])
+            binp = pathlib.Path(tmp) / "bin"
+            binp.mkdir()
+            gh = binp / "gh"
+            gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            gh.chmod(0o755)
+            old_path, old_open = os.environ.get("PATH"), urllib.request.urlopen
+            saved_token = os.environ.get("GH_TOKEN")
+            cap = {}
+            class Resp:
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+                def read(self): return b"[]"
+            def fake_open(req, timeout=20):
+                cap.update({k.lower(): v for k, v in req.header_items()})
+                return Resp()
+            os.environ["PATH"] = str(binp) + os.pathsep + old_path
+            os.environ["GH_TOKEN"] = "sentinel-token"
+            urllib.request.urlopen = fake_open
+            try:
+                mod = runpy.run_path(str(TOOLS / "check_paths.py"))
+                self.assertEqual(mod["_gh"]("123oqwe/openagent", "1", "timeline"), [])
+            finally:
+                os.environ["PATH"] = old_path
+                os.environ.pop("GH_TOKEN", None)
+                os.environ.update({"GH_TOKEN": saved_token} if saved_token is not None else {})
+                urllib.request.urlopen = old_open
+            self.assertIn("authorization", cap)
+            self.assertTrue(cap["authorization"].lower().startswith("bearer "))
+
+    def test_fix_main_first_commit_may_add_its_card(self):
+        base = [self.card("P15-L07", owns=["crates/a/src/l07.rs"], tests=[])]
+        fix = self.card("P15-L90", kind="fix", tests=["crates/a/tests/new.rs"], owns=["crates/a/src/a.rs"])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.mk_repo(tmp, {"crates/a/src/a.rs": "old\n"}, base)
+            write(tmp, "docs/tasks/x.json", json.dumps({"tasks": base + [fix]}, ensure_ascii=False))
+            write(tmp, "crates/a/tests/new.rs", "test\n")
+            self.commit(tmp)
+            write(tmp, "crates/a/src/a.rs", "impl\n")
+            self.commit(tmp)
+            sha = self.out(tmp, "rev-parse", "HEAD").strip()
+            env = self.fake_gh(tmp, [{"event": "labeled", "label": {"name": "fix-main"},
+                                      "actor": {"login": "123oqwe"}, "performed_via_github_app": None,
+                                      "created_at": "2099-01-01T00:00:00Z"}],
+                               [{"user": {"login": "123oqwe"}, "body": f"ok fix-main {sha}"}])
+            r = self.run_tool(tmp, "check_tdd.py", "P15-L90", env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 def real_cards():
     cards = {}
     for f in sorted((TOOLS.parent / "docs/tasks").glob("p15-*.json")):
         for t in json.loads(f.read_text(encoding="utf-8")).get("tasks", []):
+            if t.get("kind") == "fix":
+                continue
             cards[t["id"]] = t
     b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
     if b0.is_file():
         for t in json.loads(b0.read_text(encoding="utf-8"))["tasks"]:
+            if t.get("kind") == "fix":
+                continue
             cards[t["id"]] = t
     return cards
 
@@ -1056,6 +2279,1184 @@ def real_cards():
 def git_repo(root, *args):
     r = subprocess.run(["git", *GIT_ID, *args], cwd=root, capture_output=True, text=True)
     return r
+
+
+class X45ReviewFixChecks(unittest.TestCase):
+    RUST_SAMPLE = """        FAIL [   0.005s] ( 636/1488) agent-runtime::testkit chaos::chaos_can_drop_and_repeat
+  stdout ───
+    running 1 test
+    test chaos::chaos_can_drop_and_repeat ... FAILED
+  stderr ───
+    thread 'chaos::chaos_can_drop_and_repeat' (7350) panicked at crates/agent-runtime/tests/testkit/chaos.rs:37:5:
+    assertion `left == right` failed: 恰好 10 条没出现
+      left: 0
+     right: 10
+        PASS [   3.885s] ( 637/1488) agent-kernel::sim view_matches_old_view
+────────────
+     Summary [  21.835s] 637/1488 tests run: 636 passed, 1 failed, 21 skipped
+"""
+
+    def test_rust_nextest_failures_parse_with_assertion_text(self):
+        b = break_module()
+        parsed = b["_parse_failures"](self.RUST_SAMPLE)
+        self.assertIn("chaos_can_drop_and_repeat", parsed)
+        self.assertIn("恰好 10 条没出现", parsed["chaos_can_drop_and_repeat"])
+        two = self.RUST_SAMPLE + (
+            "        FAIL [   0.010s] ( 640/1488) pkg::other other_case\n"
+            "    thread 'other_case' panicked at x.rs:1:1:\n"
+            "    assertion `left == right` failed: second message\n")
+        parsed2 = b["_parse_failures"](two)
+        self.assertIn("second message", parsed2["other_case"])
+        self.assertNotIn("second message", parsed2["chaos_can_drop_and_repeat"])
+        self.assertNotIn("恰好 10 条没出现", parsed2["other_case"])
+        pytest_out = "FAILED tests/test_x.py::test_my_case - AssertionError: boom\n"
+        parsed3 = b["_parse_failures"](pytest_out)
+        self.assertIn("my_case", parsed3)
+        self.assertNotIn("test_my_case", parsed3)
+
+    def test_targeted_cmd_only_rewrites_test_segment(self):
+        b = break_module()
+        cmd = "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check"
+        got = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"])
+        self.assertEqual(
+            got,
+            "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop && python3 -I tools/plan.py check",
+        )
+
+    def test_non_mutation_challenge_requires_script(self):
+        b = break_module()
+        card = {"id": "P1-X77", "cases": [{"name": "a", "kind": "err"}]}
+        challenges = [{"kind": "reference", "when": "pr", "catches": "x"}]
+        manifest = {
+            "card": "P1-X77",
+            "patches": [
+                {"id": "p1", "file": "a.rs", "line": 1, "cases": ["a"], "assertion": "boom", "patch": "p1.patch"},
+                {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
+                {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
+            ],
+            "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["a"], "passed": True, "exit": 0}],
+        }
+        errors = b["verify_materials"](card, challenges, manifest)
+        self.assertTrue(any("script" in e for e in errors), errors)
+        manifest["challenges"][0]["script"] = "check/ch1.sh"
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+
+    def test_key_mutants_command_has_testkit_and_timeout(self):
+        b = break_module()
+        self.assertIn("_mutants_cmd", b)
+        self.assertIn("_mutants_timeout", b)
+        cmd = b["_mutants_cmd"]("in.diff", "outdir")
+        self.assertIn("--features testkit", cmd)
+        self.assertIn("--caught", cmd)
+        self.assertGreaterEqual(b["_mutants_timeout"](), 7200)
+
+    def test_deletion_only_patch_tracks_removed_line(self):
+        b = break_module()
+        files, changed = b["_patch_files"](
+            "--- a/tools/x.py\n+++ b/tools/x.py\n@@ -3,2 +3,1 @@\n keep\n-del\n")
+        self.assertEqual(files, ["tools/x.py"])
+        self.assertTrue(("tools/x.py", 4) in changed or ("tools/x.py", 3) in changed, changed)
+
+    def test_nightly_guard_rejects_always(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = nightly.replace("if: github.ref == 'refs/heads/main'",
+                              "if: github.ref == 'refs/heads/main' || always()")
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/task/P1-X45", True))
+
+    def test_run_round_executes_challenges_and_replays(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.sh", "echo ok\n")
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            self.assertEqual(errors, [])
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            self.assertEqual(len(data["results"]), 4)
+            self.assertTrue(all(r["status"] in ("caught", "ok") for r in data["results"]))
+
+    def test_rust_custom_assert_message_is_kept(self):
+        b = break_module()
+        out = ("FAIL [ 0.1s] ( 1/2) pkg::t item\n"
+               "thread 'item' panicked at x.rs:1:1:\n"
+               "    余额不能为负\n")
+        parsed = b["_parse_failures"](out)
+        self.assertIn("余额不能为负", parsed["item"])
+
+    def test_outer_card_is_not_treated_as_pure_test_first_round(self):
+        b = break_module()
+        card = {"id": "P15-X43", "kind": "outer", "cases": []}
+        self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 1, card))
+
+    def test_challenge_script_runs_strict(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            rc1, _, _ = b["_run_cmd"](tmp, "false | tail -1", strict=True)
+            rc2, _, _ = b["_run_cmd"](tmp, "false\necho done", strict=True)
+            self.assertNotEqual(rc1, 0)
+            self.assertNotEqual(rc2, 0)
+
+    def test_nightly_job_env_secret_is_reported(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        extra = ("\n  leaky:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n"
+                 "    env:\n      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}\n"
+                 "    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n")
+        self.assertTrue(g["provenance_errors"](nightly + extra, release))
+        self.assertTrue(g["secrets_reachable"](nightly + extra, "refs/heads/task/P1-X45", True))
+
+    def test_nested_j_row_uses_target_and_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-flow/tests/flow/sim.rs` · `t1` | y |\n")
+            write(tmp, "crates/agent-flow/tests/flow/sim.rs", "fn t1() {}\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-flow::flow" name="sim::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_trial_card_with_runs_is_not_patch_verified(self):
+        b = break_module()
+        card = {"id": "P15-E33", "kind": "tests", "runs": ["trial.sh@ubuntu-24.04"], "cases": []}
+        self.assertTrue(b["skip_pure_test"](["tools/trial/box/run.sh"], 1, card))
+
+    def test_card_with_any_case_without_run_is_not_skipped(self):
+        b = break_module()
+        card = {"id": "P15-D01", "kind": "tests", "runs": ["sqlite@macos-15"],
+                "cases": [{"name": "a", "run": "sqlite"}, {"name": "b"}]}
+        self.assertFalse(b["skip_pure_test"](["tools/trial/sqlite/src/main.rs"], 1, card))
+
+    def test_libtest_multiple_failures_keep_their_own_messages(self):
+        b = break_module()
+        out = ("test alpha_case ... FAILED\n"
+               "test beta_case ... FAILED\n"
+               "---- alpha_case stdout ----\n"
+               "thread 'alpha_case' panicked at a.rs:1:1:\n"
+               "first message\n"
+               "---- beta_case stdout ----\n"
+               "thread 'beta_case' panicked at b.rs:1:1:\n"
+               "second message\n")
+        parsed = b["_parse_failures"](out)
+        self.assertIn("first message", parsed["alpha_case"])
+        self.assertIn("second message", parsed["beta_case"])
+        self.assertNotIn("second message", parsed["alpha_case"])
+
+    def _tiny_break_repo(self, tmp, trusted, challenges, extra=None):
+        root = pathlib.Path(tmp) / "r"
+        root.mkdir()
+        git_repo(str(root), "init", "-b", "main")
+        write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+            "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+            "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+        write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {"P1-X77": trusted}}))
+        write(root, "product.py", 'VALUE = "ok"\n')
+        write(root, "product2.py", 'OK = True\n')
+        write(root, "tools/tests/test_check.py", (
+            "import pathlib, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_x(self):\n"
+            "        self.assertIn('VALUE = \"ok\"', pathlib.Path('product.py').read_text(), 'product must say ok')\n"
+            "        self.assertIn('OK = True', pathlib.Path('product2.py').read_text(), 'product2 must say ok')\n"
+            "unittest.main()\n"))
+        git_repo(str(root), "add", ".")
+        git_repo(str(root), "commit", "-m", "base")
+        base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        write(root, "feature.txt", "new\n")
+        git_repo(str(root), "add", "feature.txt")
+        git_repo(str(root), "commit", "-m", "head")
+        head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+              "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+        p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+              "-OK = True\n+OK = False\n")
+        rej = p1.replace("bad", "worse")
+        check_json = {
+            "card": "P1-X77", "base": base, "head": head,
+            "patches": [
+                {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                 "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                 "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                 "assertion": "product must say ok", "patch": "chk/rej.patch"},
+            ],
+            "challenges": challenges,
+        }
+        write(root, "check.json", json.dumps(check_json))
+        write(root, "chk/p1.patch", p1)
+        write(root, "chk/p2.patch", p2)
+        write(root, "chk/rej.patch", rej)
+        for name, text in (extra or {}).items():
+            write(root, name, text)
+        git_repo(str(root), "checkout", "-b", "check/P1-X77")
+        git_repo(str(root), "add", ".")
+        git_repo(str(root), "commit", "-m", "check")
+        check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+        return str(root), base, head, check
+
+    def test_pair_challenge_must_use_script_not_patch(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            cp = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"pair\"\n")
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "pair", "when": "pr", "catches": "x"}],
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "patch": "chk/ch1.patch",
+                  "assertion": "product must say ok", "passed": True, "exit": 0}],
+                {"chk/ch1.patch": cp})
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
+            self.assertTrue(errors)
+
+    def test_script_challenge_output_stored_and_empty_is_red(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch.sh"}],
+                {"chk/ch.sh": "exit 0\n"})
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
+            self.assertTrue(errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "reference", "when": "pr", "catches": "x"}],
+                [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch.sh"}],
+                {"chk/ch.sh": "echo script-output-ok\n"})
+            out = pathlib.Path(tmp) / "o.json"
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(out))
+            self.assertEqual(errors, [])
+            data = json.loads(out.read_text(encoding="utf-8"))
+            hit = next(r for r in data["results"] if r["id"] == "ch1")
+            self.assertIn("script-output-ok", (hit.get("message") or "") + (hit.get("output") or ""))
+
+    def test_challenge_catches_must_match_registry_and_be_unique(self):
+        b = break_module()
+        card = {"id": "P1-X77", "cases": [{"name": "a", "kind": "err"}]}
+        trusted = [{"kind": "reference", "when": "pr", "catches": "x"},
+                   {"kind": "reference", "when": "pr", "catches": "y"}]
+        def manifest(challenges):
+            return {
+                "card": "P1-X77",
+                "patches": [
+                    {"id": "p1", "file": "a.rs", "line": 1, "cases": ["a"], "assertion": "boom", "patch": "p1.patch"},
+                    {"id": "p2", "file": "b.rs", "line": 2, "cases": ["a"], "assertion": "boom", "patch": "p2.patch"},
+                    {"id": "rej", "file": "c.rs", "line": 3, "reject": True, "cases": ["a"], "assertion": "boom", "patch": "rej.patch"},
+                ],
+                "challenges": challenges,
+            }
+        good = [{"id": "c1", "catches": "x", "cases": ["a"], "script": "s1.sh"},
+                {"id": "c2", "catches": "y", "cases": ["a"], "script": "s2.sh"}]
+        self.assertEqual(b["verify_materials"](card, trusted, manifest(good)), [])
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [{"id": "c1", "cases": ["a"], "script": "s1.sh"}, good[1]])))
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [{"id": "c1", "catches": "nope", "cases": ["a"], "script": "s1.sh"}, good[1]])))
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [good[0], {"id": "c2", "catches": "x", "cases": ["a"], "script": "s2.sh"}])))
+        self.assertTrue(b["verify_materials"](card, trusted, manifest(
+            [good[0], {"id": "c2", "catches": "y", "cases": ["a"], "script": "s1.sh"}])))
+
+    def test_challenge_script_content_must_be_unique(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root, base, head, check = self._tiny_break_repo(
+                tmp, [{"kind": "reference", "when": "pr", "catches": "x"},
+                      {"kind": "reference", "when": "pr", "catches": "y"}],
+                [{"id": "c1", "catches": "x", "cases": ["x"], "script": "chk/s1.sh"},
+                 {"id": "c2", "catches": "y", "cases": ["x"], "script": "chk/s2.sh"}],
+                {"chk/s1.sh": "echo same\n", "chk/s2.sh": "echo same\n"})
+            errors = b["run_round"](root, "P1-X77", base, head, check, str(pathlib.Path(tmp) / "o.json"))
+            self.assertTrue(errors)
+
+
+class X45FixForwardChecks(unittest.TestCase):
+    def test_key_mutants_reads_outcomes_counts_and_unviable_names(self):
+        b = break_module()
+        self.assertIn("key_mutants_errors", b)
+        def item(name, summary, error=None):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary,
+                    "log_path": "", "error": error or ""}
+        changed = {"crates/a/src/x.rs": [1]}
+        head = "h" * 40
+        outcomes = {"outcomes": [item("m1", "CaughtMutant")] + [
+            item(f"u{i}", "Unviable", "compile fail") for i in range(1, 10)]}
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": outcomes}, changed, head))
+        good = {"unviable": [{"name": f"u{i}", "reason": "compile fail"} for i in range(1, 10)]}
+        self.assertEqual(b["key_mutants_errors"](good, {"a": outcomes}, changed, head), [])
+        short = {"unviable": good["unviable"][:8]}
+        self.assertTrue(b["key_mutants_errors"](short, {"a": outcomes}, changed, head))
+        extra = {"unviable": good["unviable"] + [{"name": "u99", "reason": "compile fail"}]}
+        self.assertTrue(b["key_mutants_errors"](extra, {"a": outcomes}, changed, head))
+        all_unviable = {"outcomes": [item("u1", "Unviable", "compile fail")]}
+        self.assertTrue(b["key_mutants_errors"](good, {"a": all_unviable}, changed, head))
+        missed = {"outcomes": [item("m1", "CaughtMutant"), item("m2", "MissedMutant")]}
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": missed}, changed, head))
+        timeout = {"outcomes": [item("m1", "CaughtMutant"), item("m2", "Timeout")]}
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": timeout}, changed, head))
+        self.assertTrue(b["key_mutants_errors"]({}, {"a": None}, changed, head))
+
+    def test_key_mutants_real_outcomes_format_and_per_package_unviable(self):
+        b = break_module()
+        self.assertIn("_mutants_parse", b)
+        self.assertIn("key_mutants_errors", b)
+        def real(name, summary, log=""):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": summary, "log_path": log}
+        outcomes = {
+            "a": {"outcomes": [{"scenario": "Baseline", "summary": "Success"},
+                                real("m1", "CaughtMutant"), real("u1", "Unviable", "log/u1.log"),
+                                real("u2", "Unviable", "log/u2.log")]},
+            "b": {"outcomes": [{"scenario": "Baseline", "summary": "Success"},
+                                real("n1", "CaughtMutant"), real("v1", "Unviable", "log/v1.log")]},
+        }
+        changed = {"crates/a/src/x.rs": [1], "crates/b/src/y.rs": [2]}
+        head = "h" * 40
+        good = {"unviable": {
+            "a": [{"name": "u1", "reason": "compile fail"}, {"name": "u2", "reason": "compile fail"}],
+            "b": [{"name": "v1", "reason": "compile fail"}]}}
+        self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
+        self.assertTrue(b["key_mutants_errors"]({"unviable": {"a": good["unviable"]["a"]}}, outcomes, changed, head))
+        global_list = {"unviable": good["unviable"]["a"] + good["unviable"]["b"]}
+        self.assertTrue(b["key_mutants_errors"](global_list, outcomes, changed, head))
+        empty = {"unviable": {"a": [], "b": []}}
+        self.assertTrue(b["key_mutants_errors"](empty, outcomes, changed, head))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "mutants.out/log/u1.log", "error[E0425]: cannot find value `x`\n")
+            parsed, entries, err = b["_mutants_parse"]({"outcomes": [real("u1", "Unviable", "log/u1.log")]}, tmp)
+            self.assertEqual(err, "")
+            self.assertEqual(parsed[3], 1)
+            self.assertIn("E0425", entries[0][1])
+
+    def test_key_mutants_uses_exit_code_and_zero_enum_without_outcomes(self):
+        b = break_module()
+        self.assertIn("_mutants_run_data", b)
+        def run_data(*args):
+            try:
+                return b["_mutants_run_data"](*args)
+            except TypeError:
+                return None, "签名不对"
+        with tempfile.TemporaryDirectory() as tmp:
+            d, err = run_data(tmp, 0, False, "")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 0, False, "No mutants to filter\n")
+            self.assertEqual(err, "")
+            self.assertEqual(d, {"outcomes": []})
+            d, err = run_data(tmp, 0, False, "all good\n")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 4, False, "No mutants to filter")
+            self.assertTrue(err)
+            write(tmp, "mutants.out/outcomes.json", json.dumps({"outcomes": [{"scenario": "Baseline", "summary": "Success"}]}))
+            d, err = run_data(tmp, 4, False, "")
+            self.assertTrue(err)
+            d, err = run_data(tmp, 0, True, "")
+            self.assertTrue(err)
+
+
+    def test_mutants_rejects_fake_formats_and_bad_counts(self):
+        b = break_module()
+        real = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"}]}
+        self.assertTrue(b["_mutants_parse"]([{"name": "m1", "summary": "CaughtMutant"}])[2])
+        self.assertTrue(b["_mutants_parse"]({"caught": 1, "missed": 0, "timeout": 0, "unviable": 0})[2])
+        self.assertEqual(b["_mutants_parse"](real)[2], "")
+        bad = json.loads(json.dumps(real)); bad["caught"] = -1
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["caught"] = "1"
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["caught"] = 2
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "Failure"}]}
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+        bad = json.loads(json.dumps(real)); bad["total_mutants"] = 2
+        self.assertTrue(b["_mutants_parse"](bad)[2])
+
+    def test_mutants_unviable_names_unique_and_nonempty(self):
+        b = break_module()
+        def item(name):
+            return {"scenario": {"Mutant": {"name": name}}, "summary": "Unviable"}
+        data = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"},
+                             item("u1"), item("u1")], "unviable": 2, "caught": 1}
+        changed = {"crates/a/src/x.rs": [1]}
+        manifest = {"unviable": [{"name": "u1", "reason": "compile fail"}]}
+        self.assertTrue(b["key_mutants_errors"](manifest, {"a": data}, changed, "h" * 40))
+        data2 = {"outcomes": [{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"},
+                              item("")], "unviable": 1, "caught": 1}
+        self.assertTrue(b["key_mutants_errors"]({"unviable": []}, {"a": data2}, changed, "h" * 40))
+
+    def test_provenance_keeps_secret_syntax_inside_run_scripts(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        steps = [
+            "      - name: hash in url\n        run: curl https://x.test/cb#${{ secrets.TOKEN }}",
+            "      - name: hash in shell expansion\n        run: echo ${GITHUB_REF#refs/heads/} ${{ secrets.TOKEN }}",
+            "      - name: comment line in script\n        run: |\n          # ${{ secrets.TOKEN }}\n          echo ok",
+        ]
+        for extra in steps:
+            bad = nightly.replace(old, old + "\n" + extra, 1)
+            self.assertNotEqual(bad, nightly)
+            self.assertTrue(g["provenance_errors"](bad, release), extra)
+            self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False), extra)
+
+    def test_targeted_cmd_isolated_single_multi_missing(self):
+        b = break_module()
+        cmd = "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check"
+        try:
+            one = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"], isolated=True)
+            two = b["_targeted_cmd"](str(TOOLS.parent), cmd,
+                                     ["no_first_failure_stop", "mutants_parallel_with_test"], isolated=True)
+            missing = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_such_case_xyz"], isolated=True)
+        except TypeError:
+            one = two = missing = None
+        self.assertEqual(one, "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop")
+        self.assertEqual(two, "python3 -I tools/tests/test_checks.py "
+                              "GateAndBreakChecks.test_no_first_failure_stop "
+                              "GateAndBreakChecks.test_mutants_parallel_with_test")
+        self.assertEqual(missing, cmd)
+
+    def test_run_round_isolated_targeted_and_full_baseline_after(self):
+        b = break_module()
+        def build(tmp, fail_second):
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py && python3 -I tools/log_full.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            log_path = pathlib.Path(tmp) / "full.log"
+            write(root, "tools/log_full.py",
+                  "import pathlib, sys\n"
+                  f"p = pathlib.Path({str(log_path)!r})\n"
+                  "n = len(p.read_text().splitlines()) if p.exists() else 0\n"
+                  "with p.open('a') as f:\n    f.write('full\\n')\n"
+                  "if n >= 1 and pathlib.Path('fail_second').exists():\n    sys.exit(1)\n")
+            if fail_second:
+                write(root, "fail_second", "1\n")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "x", "cases": ["x"], "script": "chk/ch1.sh"}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.sh", "echo ok\n")
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            return errors, data, pathlib.Path(tmp) / "full.log", data.get("baseline_after", {})
+        with tempfile.TemporaryDirectory() as tmp:
+            errors, data, log_path, after = build(tmp, fail_second=False)
+            self.assertEqual(errors, [])
+            self.assertEqual(after.get("status"), "ok")
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            errors, data, log_path, after = build(tmp, fail_second=True)
+            self.assertTrue(errors)
+            self.assertEqual(after.get("status"), "fail")
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+
+    def test_run_contains_only_single_line_run(self):
+        g = gate_module()
+        needle = "cargo nextest run --workspace --all-targets"
+        self.assertTrue(g["_run_contains"](["      - run: cargo nextest run --workspace --all-targets --locked --no-tests=fail"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: |", "          cargo nextest run --workspace --all-targets --locked"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: |", "          cat <<EOF", "cargo nextest run --workspace --all-targets", "EOF"], needle))
+        self.assertFalse(g["_run_contains"](["      - run: echo cargo nextest run --workspace --all-targets"], needle))
+
+    def test_provenance_matrix_axis_only_from_strategy_matrix(self):
+        g = gate_module()
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        head = ("name: nightly\non: workflow_dispatch\njobs:\n  explore:\n"
+                "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+                "    runs-on: ${{ matrix.os }}\n    env:\n      os: [macos-15, windows-2025]\n"
+                "    steps:\n      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertTrue(g["provenance_errors"](head, release))
+        good = ("name: nightly\non: workflow_dispatch\njobs:\n  explore:\n"
+                "    strategy:\n      matrix:\n        os:\n          - ubuntu-24.04\n"
+                "          - macos-15\n          - windows-2025\n"
+                "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                "      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertEqual(g["provenance_errors"](good, release), [])
+        excluded = good.replace("          - windows-2025\n",
+                                "          - windows-2025\n        exclude:\n          - os: windows-2025\n")
+        self.assertTrue(g["provenance_errors"](excluded, release))
+
+    def test_targeted_cmd_isolated_drops_prefix_too(self):
+        b = break_module()
+        cmd = ("python3 -I tools/tests/test_outer.py && "
+               "python3 -I tools/tests/test_checks.py && python3 -I tools/plan.py check")
+        try:
+            got = b["_targeted_cmd"](str(TOOLS.parent), cmd, ["no_first_failure_stop"], isolated=True)
+        except TypeError:
+            got = None
+        self.assertEqual(got, "python3 -I tools/tests/test_checks.py GateAndBreakChecks.test_no_first_failure_stop")
+
+    def test_nested_j_row_prefers_real_directory_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/main.rs", "mod chaos;\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "mod testkit;\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_zero_enumeration_is_per_package(self):
+        b = break_module()
+        self.assertIn("key_mutants_errors", b)
+        head = "h" * 40
+        changed = {"crates/a/src/x.rs": [1], "crates/b/src/y.rs": [2]}
+        def rec(path):
+            return {"head": head, "diff_paths": [path],
+                    "exclusions": [{"path": path, "reason": "nothing mutable"}],
+                    "digest": hashlib.sha256(path.encode()).hexdigest()}
+        outcomes = {"a": {"outcomes": []}, "b": {"outcomes": []}}
+        good = {"zero_enumeration": {"a": rec("crates/a/src/x.rs"), "b": rec("crates/b/src/y.rs")}}
+        self.assertEqual(b["key_mutants_errors"](good, outcomes, changed, head), [])
+        missing = {"zero_enumeration": {"a": rec("crates/a/src/x.rs")}}
+        self.assertTrue(b["key_mutants_errors"](missing, outcomes, changed, head))
+        extra = {"zero_enumeration": dict(good["zero_enumeration"], c=rec("crates/c/src/z.rs"))}
+        self.assertTrue(b["key_mutants_errors"](extra, outcomes, changed, head))
+        wrong = {"zero_enumeration": dict(good["zero_enumeration"], b=rec("crates/a/src/x.rs"))}
+        self.assertTrue(b["key_mutants_errors"](wrong, outcomes, changed, head))
+
+    def test_provenance_ignores_yaml_comments_and_checks_real_fields(self):
+        g = gate_module()
+        release = (TOOLS.parent / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+               "    runs-on: ubuntu-24.04\n    steps:\n"
+               "      # macos-15 windows-2025\n"
+               "      # run: cargo nextest run --workspace --all-targets\n"
+               "      - run: echo hi\n")
+        self.assertTrue(g["provenance_errors"](bad, release))
+        comment_platforms = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+                             "    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n"
+                             "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                             "      # macos-15 windows-2025\n"
+                             "      - run: cargo nextest run --workspace --all-targets\n")
+        self.assertTrue(g["provenance_errors"](comment_platforms, release))
+        run_comment = ("name: nightly\non: workflow_dispatch\njobs:\n  test:\n"
+                       "    strategy:\n      matrix:\n        os: [ubuntu-24.04, macos-15, windows-2025]\n"
+                       "    runs-on: ${{ matrix.os }}\n    steps:\n"
+                       "      # run: cargo nextest run --workspace --all-targets\n"
+                       "      - run: echo hi\n")
+        self.assertTrue(g["provenance_errors"](run_comment, release))
+
+    def test_docs_parity_wording_matches_disabled_command(self):
+        text = (TOOLS.parent / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
+        self.assertIn("还没接上真实记录", text)
+        self.assertIn("compare_exports 尚未接入", text)
+
+    def test_nightly_resource_shim_resolves_interpreter_once(self):
+        text = (TOOLS.parent / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        self.assertIn("python=$(command -v python3 || command -v python)", text)
+        self.assertIn('"$python" -c', text)
+
+    def test_nightly_top_level_env_secret_is_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        bad = nightly.replace("env:\n  CARGO_TERM_COLOR: never\n",
+                              "env:\n  CARGO_TERM_COLOR: never\n  TOKEN: ${{ secrets.TOKEN }}\n", 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False))
+
+    def test_nightly_weird_job_names_are_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        for extra in (
+            "\n  leaky_job:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+            "\n  LeakyJob:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+            "\n  leaky-job: # note\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n",
+        ):
+            self.assertTrue(g["provenance_errors"](nightly + extra, release), extra)
+        leak = ("\n  leaky_job:\n    if: ${{ vars.NIGHTLY_LIVE == 'true' }}\n"
+                "    runs-on: ubuntu-24.04\n    steps:\n      - env:\n"
+                "          TOKEN: ${{ secrets.TOKEN }}\n        run: true\n")
+        found = g["secrets_reachable"](nightly + leak, "refs/heads/main", True)
+        self.assertTrue(any(x.get("job") == "leaky_job" for x in found), found)
+
+    def test_nightly_bracket_secret_syntax_is_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        new = (old + "\n      - name: leak\n"
+                    "        run: echo \"${{ secrets['TOKEN'] }}\"")
+        bad = nightly.replace(old, new, 1)
+        self.assertNotEqual(bad, nightly)
+        self.assertTrue(g["provenance_errors"](bad, release))
+        self.assertTrue(g["secrets_reachable"](bad, "refs/heads/main", False))
+
+    def test_nightly_whole_secrets_forms_are_red(self):
+        g = gate_module()
+        root = TOOLS.parent
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        old = "      - name: doc tests\n        run: cargo test --workspace --doc --locked"
+        bad_json = nightly.replace(old, old + "\n      - name: dump\n        run: echo ${{ toJSON(secrets) }}", 1)
+        self.assertNotEqual(bad_json, nightly)
+        self.assertTrue(g["provenance_errors"](bad_json, release))
+        self.assertTrue(g["secrets_reachable"](bad_json, "refs/heads/main", False))
+        bad_key = nightly + ("\n  reuse:\n    uses: ./.github/workflows/reuse.yml\n"
+                             "    secrets: ${{ secrets }}\n")
+        self.assertTrue(g["provenance_errors"](bad_key, release))
+        self.assertTrue(g["secrets_reachable"](bad_key, "refs/heads/main", False))
+
+    def test_required_tests_resolves_declared_cargo_test_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "testkit_selfcheck"\n')
+            write(tmp, "crates/agent-runtime/tests/testkit/main.rs", "mod chaos;\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "crates/agent-runtime/tests/testkit_selfcheck.rs", "\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/testkit/chaos.rs` · `t1` | y |\n")
+            write(tmp, "crates/agent-runtime/tests/testkit/chaos.rs", "fn t1() {}\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::testkit_selfcheck" name="chaos::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+    def test_required_tests_uses_explicit_cargo_target_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/agent-runtime/Cargo.toml",
+                  '[package]\nname = "agent-runtime"\n[[test]]\nname = "custom"\npath = "tests/alt/main.rs"\n')
+            write(tmp, "crates/agent-runtime/tests/alt/main.rs", "mod run;\n")
+            write(tmp, "crates/agent-runtime/tests/alt/run.rs", "fn t1() {}\n")
+            write(tmp, "docs/04-spec/13-invariants.md",
+                  "| J1 | x | `crates/agent-runtime/tests/alt/run.rs` · `t1` | y |\n")
+            write(tmp, "tools/required_tests.txt", "")
+            junit = pathlib.Path(tmp) / "junit.xml"
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::custom" name="run::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            junit.write_text('<testsuites><testsuite name="s">'
+                             '<testcase classname="agent-runtime::alt" name="run::t1"/>'
+                             '</testsuite></testsuites>', encoding="utf-8")
+            r = subprocess.run([sys.executable, "-I", str(TOOLS / "check_required_tests.py"),
+                                str(junit), "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+
+
+class BreakScriptChallengeChecks(unittest.TestCase):
+    def _materials(self, challenge):
+        card = {"id": "P1-R77", "title": "x", "contract": {"reject": "reject it"}, "cases": [
+            {"name": "a_pass", "kind": "err", "expect": "pass"},
+            {"name": "b_fail", "kind": "err"},
+            {"name": "c_reject", "kind": "err"},
+        ]}
+        challenges = [{"kind": "mutation", "when": "pr", "catches": "x"}]
+        manifest = {
+            "card": "P1-R77", "base": "b" * 40, "head": "h" * 40,
+            "patches": [
+                {"id": "p1", "file": "crates/a/src/a.rs", "line": 10, "cases": ["a_pass"],
+                 "assertion": "a_pass assertion", "patch": "p1.patch"},
+                {"id": "p2", "file": "crates/a/src/b.rs", "line": 20, "cases": ["b_fail"],
+                 "assertion": "b_fail assertion", "patch": "p2.patch"},
+                {"id": "rej", "file": "crates/a/src/c.rs", "line": 30, "reject": True, "cases": ["c_reject"],
+                 "assertion": "c_reject assertion", "patch": "rej.patch"},
+            ],
+            "challenges": [{"id": "ch1", "when": "pr", "catches": "x", **challenge}],
+        }
+        return card, challenges, manifest
+
+    def test_mutation_challenge_cases_script_exclusive_and_required_fields(self):
+        b = break_module()
+        good_script = {"patch": "ch1.patch", "assertion": "script assertion",
+                       "script": "check/run.sh", "files": ["check/helper.py"]}
+        self.assertEqual(b["verify_materials"](*self._materials(good_script)), [])
+        good_cases = {"patch": "ch1.patch", "assertion": "a_fail assertion",
+                      "cases": ["b_fail"], "passed": True, "exit": 0}
+        self.assertEqual(b["verify_materials"](*self._materials(good_cases)), [])
+        plain_cases = {"patch": "ch1.patch", "cases": ["b_fail"], "passed": True, "exit": 0}
+        self.assertEqual(b["verify_materials"](*self._materials(plain_cases)), [])
+        for label, payload in (
+            ("both", {"patch": "ch1.patch", "assertion": "script assertion",
+                      "cases": ["b_fail"], "script": "check/run.sh"}),
+            ("neither", {"patch": "ch1.patch", "assertion": "script assertion"}),
+            ("no_patch", {"assertion": "script assertion", "script": "check/run.sh"}),
+            ("no_assertion", {"patch": "ch1.patch", "script": "check/run.sh"}),
+        ):
+            self.assertTrue(b["verify_materials"](*self._materials(payload)), label)
+
+    def test_mutation_script_patch_scope_uses_product_owns(self):
+        b = break_module()
+        card = {"id": "P15-X02", "owns": ["crates/agent-runner/src/lib.rs"]}
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", card))
+        self.assertFalse(b["_is_mutation_patch_file"]("README.md", card))
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runner/tests/t.rs", card))
+        self.assertFalse(b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", card))
+        tests_only = {"id": "P15-X59", "owns": ["tests/world/test_world.py"],
+                      "tests": ["tests/world/test_world.py"]}
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", tests_only))
+        for cid, fixture, allowed in (
+            ("P15-X05", "evals/daily.json", True),
+            ("P15-X40", "tests/joint/docker/web.Dockerfile", True),
+            ("P15-X47", "tests/data/drill/packs/crm/pack.toml", False),
+            ("P15-X50", "tests/scenarios/docker/server.Dockerfile", True),
+        ):
+            c = {"id": cid, "kind": "outer", "owns": [fixture]}
+            self.assertEqual(b["_is_mutation_patch_file"](fixture, c), allowed, cid)
+            self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-runner/src/lib.rs", c), cid)
+        for cid, owns in (
+            ("P15-B39", ["docs/guide/start.md"]),
+            ("P15-C47", ["docs/protocol/examples/node_mini.py", "docs/protocol/node.md"]),
+            ("P15-D05", ["evals/score_choice.py", "evals/lines.toml"]),
+            ("P15-D10", ["evals/score_memory.py"]),
+        ):
+            c = {"id": cid, "owns": owns}
+            for path in owns:
+                self.assertTrue(b["_is_mutation_patch_file"](path, c), (cid, path))
+        edited = {"id": "P15-E01", "owns": ["crates/agent-cli/src/outside.rs"],
+                  "edits": ["crates/agent-cli/src/main.rs"]}
+        self.assertTrue(b["_is_mutation_patch_file"]("crates/agent-cli/src/main.rs", edited))
+        gh_owned = {"id": "P15-X99", "owns": [".github/workflows/custom.yml"]}
+        self.assertTrue(b["_is_mutation_patch_file"](".github/workflows/custom.yml", gh_owned))
+        self.assertFalse(b["_is_mutation_patch_file"](".github/workflows/other.yml", gh_owned))
+        test_only = {"id": "P15-S20", "kind": "tests",
+                     "tests": ["crates/agent-gateway/tests/ui/test_walk.py"],
+                     "edits": ["crates/agent-gateway/tests/ui/conftest.py"]}
+        for path in ("crates/agent-gateway/ui/app.js",
+                     "crates/agent-std/profiles/default.toml",
+                     "crates/agent-std/prompts/system.md",
+                     "packs/web/pack.toml", "install/install.sh",
+                     "clients/js/openagent.js", "tools/inject.py", "tools/package.sh"):
+            self.assertTrue(b["_is_mutation_patch_file"](path, test_only), path)
+        for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
+                     "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
+            self.assertFalse(b["_is_mutation_patch_file"](path, test_only), path)
+
+    def test_real_cards_have_allowed_mutation_product_files(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        challenges = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
+                                .read_text(encoding="utf-8")).get("challenges", {})
+        mut_cards = [cid for cid, cs in challenges.items()
+                     if any(isinstance(c, dict) and c.get("kind") == "mutation" and c.get("when") == "pr"
+                            for c in cs)]
+        self.assertGreater(len(mut_cards), 100)
+        for cid in sorted(mut_cards):
+            card = cards.get(cid)
+            self.assertIsNotNone(card, cid)
+            paths = []
+            for key in ("owns", "edits", "creates"):
+                paths += [p for p in (card.get(key) or []) if isinstance(p, str)]
+            allowed_any = any(b["_is_mutation_patch_file"](p, card) for p in paths)
+            fallback_ok = any(b["_is_mutation_patch_file"](p, card)
+                              for p in ("crates/agent-runner/src/lib.rs", "tools/inject.py"))
+            self.assertTrue(allowed_any or fallback_ok, cid)
+            for p in card.get("edits") or []:
+                if not isinstance(p, str):
+                    continue
+                if b["_is_owned_test_path"](p, card) or p.startswith(("check/", "tests/data/")):
+                    continue
+                self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
+    def test_real_cards_challenge_dirs_and_batch0(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        b0 = TOOLS.parent / "docs/proposals/p15/batch0-cards.json"
+        if b0.is_file():
+            for card in json.loads(b0.read_text(encoding="utf-8")).get("tasks", []):
+                if isinstance(card, dict) and card.get("id"):
+                    cards[card["id"]] = card
+        challenges = json.loads((TOOLS.parent / "docs/tasks/_p15-challenges.json")
+                                .read_text(encoding="utf-8")).get("challenges", {})
+        for cid, cs in challenges.items():
+            if not any(isinstance(c, dict) and c.get("kind") == "mutation" and c.get("when") == "pr"
+                       for c in cs):
+                continue
+            card = cards.get(cid)
+            if not card:
+                continue
+            text = " ".join(str(c.get(k, "")) for c in cs
+                            if isinstance(c, dict) and c.get("kind") == "mutation"
+                            for k in ("catches", "how", "red"))
+            for token, sample in (("ui/", "crates/agent-gateway/ui/app.js"),
+                                  ("profiles/", "crates/agent-std/profiles/default.toml"),
+                                  ("prompts/", "crates/agent-std/prompts/system.md"),
+                                  ("packs/", "packs/web/pack.toml"),
+                                  ("install/", "install/install.sh"),
+                                  ("clients/", "clients/js/openagent.js"),
+                                  ("tools/", "tools/inject.py")):
+                if token in text:
+                    self.assertTrue(b["_is_mutation_patch_file"](sample, card), (cid, sample))
+            for path in ("tools/required_tests.txt", "tools/rails_selftest.sh",
+                         "tools/lane_sim/run.sh", "tools/check_paths.py", "tools/plan.py"):
+                if path in (card.get("owns") or []) or path in (card.get("edits") or []) or path in (card.get("creates") or []):
+                    continue
+                self.assertFalse(b["_is_fallback_product_path"](path, cs), (cid, path))
+
+    def test_mutation_catches_non_string_reports_mismatch(self):
+        b = break_module()
+        card, challenges, manifest = self._materials(
+            {"patch": "ch1.patch", "cases": ["b_fail"], "passed": True, "exit": 0})
+        manifest["challenges"][0]["catches"] = ["not", "text"]
+        errs = b["verify_materials"](card, challenges, manifest)
+        self.assertTrue(any("catches 与登记表对不上" in e for e in errs), errs)
+        errs2 = b["verify_materials"](card, [{"kind": "mutation", "when": "pr", "catches": ["x"]}], manifest)
+        self.assertTrue(any("catches 与登记表对不上" in e for e in errs2), errs2)
+
+    def test_run_round_mutation_script_positive_and_files_from_check(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "owns": ["product.py", "product2.py"],
+                "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "mutation", "when": "pr", "catches": "mut"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            ch_patch = p1.replace("bad", "bad2")
+            helper = ("import pathlib, sys\n"
+                      "d = pathlib.Path('.dirty')\n"
+                      "existed = d.exists()\n"
+                      "d.write_text('x')\n"
+                      "if existed:\n    print('leftover failure'); sys.exit(1)\n"
+                      "t = pathlib.Path('product.py').read_text()\n"
+                      "if 'bad2' in t:\n"
+                      "    print('boom script assertion')\n"
+                      "    print('error: test failed, to rerun pass `--test t`')\n"
+                      "    sys.exit(1)\n"
+                      "print('before ok')\n")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "mut",
+                                "patch": "chk/ch1.patch", "assertion": "script assertion",
+                                "script": "check/run.sh", "files": ["check/helper.py"]}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.patch", ch_patch)
+            write(root, "check/run.sh", '#!/usr/bin/env bash\npython3 -I "$(dirname "$0")/helper.py"\n')
+            write(root, "check/helper.py", helper)
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            self.assertEqual(errors, [])
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch1")
+            self.assertEqual(rec["status"], "caught")
+            self.assertEqual(rec["before_exit"], 0)
+            self.assertNotEqual(rec["patched_exit"], 0)
+            self.assertEqual(rec["restored_exit"], 0)
+            self.assertIn("script assertion", rec["patched_output"])
+
+    def test_run_round_mutation_script_failures_all_red(self):
+        b = break_module()
+        def run_case(label, helper, expected, patch_test=False, patch_staged=False, patch_doc=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "r"
+                root.mkdir()
+                git_repo(str(root), "init", "-b", "main")
+                write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                    "id": "P1-X77", "owns": ["product.py", "product2.py"],
+                    "cases": [{"name": "x", "kind": "err"}],
+                    "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+                write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                    "P1-X77": [{"kind": "mutation", "when": "pr", "catches": "mut"}]}}))
+                write(root, "product.py", 'VALUE = "ok"\n')
+                write(root, "product2.py", 'OK = True\n')
+                write(root, "tools/tests/test_check.py", (
+                    "import pathlib, unittest\n"
+                    "class T(unittest.TestCase):\n"
+                    "    def test_x(self):\n"
+                    "        p = pathlib.Path('product.py').read_text()\n"
+                    "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                    "        q = pathlib.Path('product2.py').read_text()\n"
+                    "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                    "unittest.main()\n"))
+                git_repo(str(root), "add", ".")
+                git_repo(str(root), "commit", "-m", "base")
+                base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+                write(root, "feature.txt", "new\n")
+                git_repo(str(root), "add", "feature.txt")
+                git_repo(str(root), "commit", "-m", "head")
+                head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+                p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                      "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+                p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                      "-OK = True\n+OK = False\n")
+                rej = p1.replace("bad", "worse")
+                if patch_test:
+                    ch_patch = ("--- a/tools/tests/test_check.py\n+++ b/tools/tests/test_check.py\n"
+                                "@@ -1 +1 @@\n-import pathlib, unittest\n+import pathlib, unittest  # changed\n")
+                elif patch_staged:
+                    ch_patch = ("--- a/check/helper.py\n+++ b/check/helper.py\n"
+                                "@@ -1 +1 @@\n-print('ok')\n+print('script assertion')\n")
+                elif patch_doc:
+                    ch_patch = ("--- a/README.md\n+++ b/README.md\n"
+                                "@@ -1 +1 @@\n-old\n+script assertion\n")
+                else:
+                    ch_patch = p1.replace("bad", "bad2")
+                check_json = {
+                    "card": "P1-X77", "base": base, "head": head,
+                    "patches": [
+                        {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                         "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                        {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                         "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                        {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                         "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                    ],
+                    "challenges": [{"id": "ch1", "when": "pr", "catches": "mut",
+                                    "patch": "chk/ch1.patch", "assertion": "script assertion",
+                                    "script": "check/run.sh", "files": ["check/helper.py"]}],
+                }
+                write(root, "check.json", json.dumps(check_json))
+                write(root, "chk/p1.patch", p1)
+                write(root, "chk/p2.patch", p2)
+                write(root, "chk/rej.patch", rej)
+                write(root, "chk/ch1.patch", ch_patch)
+                write(root, "check/run.sh", '#!/usr/bin/env bash\npython3 -I "$(dirname "$0")/helper.py"\n')
+                write(root, "check/helper.py", helper)
+                git_repo(str(root), "checkout", "-b", "check/P1-X77")
+                git_repo(str(root), "add", ".")
+                git_repo(str(root), "commit", "-m", "check")
+                check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+                outcomes = pathlib.Path(tmp) / "out.json"
+                errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+                self.assertTrue(errors, label)
+                self.assertTrue(outcomes.is_file(), label)
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch1")
+                self.assertEqual(rec.get("status"), expected, label)
+        run_case("before_fail", "import sys\nprint('script assertion')\nsys.exit(1)\n",
+                 "before_failed")
+        run_case("patched_pass", "print('always ok')\n", "survived")
+        run_case("wrong_error", (
+            "import pathlib, sys\n"
+            "if 'bad2' in pathlib.Path('product.py').read_text():\n"
+            "    print('different error'); sys.exit(1)\nprint('ok')\n"), "wrong_error")
+        run_case("compile_error", (
+            "import pathlib, sys\n"
+            "if 'bad2' in pathlib.Path('product.py').read_text():\n"
+            "    print('error[E0425]: script assertion in compile error'); sys.exit(1)\nprint('ok')\n"),
+                 "compile_error")
+        run_case("restore_fail", (
+            "import pathlib, sys\n"
+            "p = pathlib.Path(__file__).resolve().parents[2] / '.calls'\n"
+            "n = int(p.read_text()) if p.exists() else 0\n"
+            "p.write_text(str(n + 1))\n"
+            "if n == 0: print('ok'); sys.exit(0)\n"
+            "if 'bad2' in pathlib.Path('product.py').read_text():\n"
+            "    print('script assertion'); sys.exit(1)\n"
+            "print('restored failed'); sys.exit(1)\n"), "restore_failed")
+        run_case("patch_tests", "print('ok')\n", "patch_failed", patch_test=True)
+        run_case("patch_fixture", "print('ok')\n", "patch_failed", patch_staged=True)
+        run_case("patch_doc", "print('ok')\n", "patch_failed", patch_doc=True)
+
+    def test_real_cards_can_mutate_owned_testkit_files(self):
+        b = break_module()
+        cards = {}
+        for path in sorted((TOOLS.parent / "docs" / "tasks").glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            tasks = data.get("tasks") if isinstance(data, dict) else None
+            if isinstance(tasks, list):
+                for card in tasks:
+                    if isinstance(card, dict) and card.get("id"):
+                        cards.setdefault(card["id"], card)
+        testkit = re.compile(r"^crates/[^/]+/src/testkit(?:/|$)")
+        checked = 0
+        for cid, card in sorted(cards.items()):
+            named = []
+            for key in ("owns", "edits", "creates"):
+                for p in card.get(key) or []:
+                    if isinstance(p, str) and testkit.match(p) and "*" not in p:
+                        named.append(p)
+            for p in sorted(set(named)):
+                self.assertTrue(b["_is_mutation_patch_file"](p, card), (cid, p))
+                checked += 1
+        self.assertGreater(checked, 0)
+        untouched = {"id": "P15-X99", "owns": ["crates/agent-runner/src/lib.rs"]}
+        self.assertFalse(
+            b["_is_mutation_patch_file"]("crates/agent-runtime/src/testkit/fake_clock.rs", untouched)
+        )
 
 
 def old_deps_digest(plan_mod, root):
@@ -1103,8 +3504,16 @@ class P15PlanChecks(unittest.TestCase):
     def test_old_ids_still_work(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
+            (root / "tools/break.py").unlink(missing_ok=True)
             for f in sorted((root / "docs/tasks").glob("p15-*.json")):
                 f.rename(f.with_name("_" + f.name))
+            # 1.5 的卡藏起来以后，它们新建的文件也要拿走；没有 1.5 的卡认领的照样红
+            claimed = [p for f in (root / "docs/tasks").glob("_p15-[0-5]*.json")
+                       for t in json.loads(f.read_text(encoding="utf-8"))["tasks"]
+                       for k in ("owns", "creates", "tests", "fixtures") for p in t.get(k) or []]
+            alone = re.findall(r"没人管：(\S+)", run_plan(root, "check").stdout)
+            for path in (a for a in alone for p in claimed if a == p or a.startswith(p.rstrip("/") + "/") or fnmatch.fnmatch(a, p)):
+                (root / path).unlink(missing_ok=True)
             r1 = run_plan(root, "check")
             self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
             r2 = run_plan(root, "write", "--check")
@@ -1504,7 +3913,11 @@ class P15PlanChecks(unittest.TestCase):
         by["P15-A02"]["tests"].append("crates/a/tests/box/main.rs")
         by["P15-A03"]["green_cmd"] = "cargo nextest run -p agent-cli --test box one::"
         by["P15-A04"]["green_cmd"] = "cargo nextest run -p a --test box one::"
+        by["P15-A04"]["tests"] = ["crates/a/tests/box/two.rs"]
+        by["P15-A04"]["red_cmd"] = "cargo nextest run -p a --test box two::"
+        by["P15-A04"]["green_cmd"] = "cargo nextest run -p a --test box two::"
         by["P15-A04"]["tests"].append("crates/a/tests/box/main.rs")
+        extras["crates/a/tests/box/two.rs"] = ""
         by["P15-A05"]["how"]["change"] = []
         by["P15-A05"]["replaces"] = []
         by["P15-A05"]["tests"] = ["evals/test_batch.py"]
@@ -1515,6 +3928,87 @@ class P15PlanChecks(unittest.TestCase):
             root = base_root(tmp, {"p15-1-x.json": cards2}, extras=extras)
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_command_mentions_follow_check_cards_rules(self):
+        def make(cards, extras=None):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = base_root(tmp, {"p15-1-x.json": cards}, extras=extras)
+                return run_plan(root, "check")
+
+        extras = {"crates/agent-cli/Cargo.toml": "",
+                  "crates/agent-cli/tests/demo/one.rs": "",
+                  "crates/agent-cli/tests/demo/main.rs": ""}
+        owner = mkcard("P15-R24", owns=["crates/agent-cli/src/cmd/task.rs"],
+                       red_cmd="true", green_cmd="true")
+        bad = mkcard("P15-A01", tests=["crates/agent-cli/tests/demo/one.rs"],
+                     cases=[mkcase("a_case", when="先别急，再敲 `openagent task run go`")],
+                     red_cmd="cargo test -p agent-cli --test demo one::",
+                     green_cmd="cargo test -p agent-cli --test demo one::")
+        r = make([bad, owner], extras)
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 1, out)
+        self.assertIn("runs openagent task", out)
+        fixed = mkcard("P15-A01", tests=["crates/agent-cli/tests/demo/one.rs"],
+                       cases=[mkcase("a_case", when="先别急，再敲 `openagent task run go`"),
+                              mkcase("doctor_case", when="`openagent doctor`"),
+                              mkcase("batch_case", when="openagent task run go", where="batch:1")],
+                       after=["P15-R24"], red_cmd="cargo test -p agent-cli --test demo one::",
+                       green_cmd="cargo test -p agent-cli --test demo one::")
+        fixed["how"]["use"] = [{"card": "P15-R24", "name": "task run", "for": "跑命令"}]
+        doctor = mkcard("P15-S07", owns=["crates/agent-cli/src/cmd/doctor.rs"],
+                        red_cmd="true", green_cmd="true")
+        outer = mkcard("P15-X91", kind="outer", tests=["tests/scenarios/tests/daily.rs"],
+                       cases=[mkcase("outer_case", when="`openagent task run go`")],
+                       by=["P15-R24"], red_cmd="python3 -I tools/outer.py mine P15-X91",
+                       green_cmd="python3 -I tools/outer.py mine P15-X91")
+        not_real = mkcard("P15-A02", tests=[],
+                          cases=[mkcase("not_real_case", when="openagent task run go")],
+                          red_cmd="true", green_cmd="true")
+        r = make([fixed, owner, doctor, outer, not_real], extras)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_existing_test_file_in_two_cards_is_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = mkcard("P15-A01", tests=["crates/a/tests/old.rs"], red_cmd="true", green_cmd="true")
+            b = mkcard("P15-A02", tests=["crates/a/tests/old.rs"], red_cmd="true", green_cmd="true")
+            root = base_root(tmp, {"p15-1-x.json": [a, b]}, extras={"crates/a/tests/old.rs": "x\n"})
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("tests 重名", out)
+            self.assertIn("crates/a/tests/old.rs", out)
+
+    def test_fix_card_not_in_module_manifest_passes_plan_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+                         because={"P15-L01": "fix main regression in P15-L01"})
+            write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("缺挑战", r.stdout + r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            fix = mkcard("P15-L90", kind="fix", tests=[], after=["P15-L01"],
+                         because={"P15-L01": "fix main regression in P15-L01"})
+            write(root, "docs/tasks/p15-0-fix.json", json.dumps({"tasks": [fix]}, ensure_ascii=False))
+            book = root / "docs/tasks/_p15-challenges.json"
+            data = json.loads(book.read_text(encoding="utf-8"))
+            data["challenges"]["P15-L90"] = [
+                {"kind": "review", "catches": "fix regression", "how": "review", "red": "regression accepted", "when": "batch"}
+            ]
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps(data, ensure_ascii=False))
+            r = run_plan(root, "check")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_check_how_compares_card_id_set_not_count(self):
+        ch = runpy.run_path(str(TOOLS.parent / "docs/proposals/p15/check_how.py"))
+        have = {i for i, c in ch["BY"].items() if c.get("kind") != "fix"}
+        self.assertEqual(ch["card_id_errors"](have), [])
+        swapped = (have - {"P15-A01"}) | {"P15-Z99"}
+        errs = ch["card_id_errors"](swapped)
+        self.assertTrue(errs)
+        self.assertTrue(any("P15-A01" in e or "P15-Z99" in e for e in errs), errs)
 
     def _scope_root(self, tmp, cards, scope=None, scenes=None, design=None):
         root = base_root(tmp, {"p15-1-box.json": cards})
@@ -1727,6 +4221,32 @@ class P15PlanChecks(unittest.TestCase):
                 if variant == "mode": self.assertIn(pairs[10][1].split("/")[-1], r.stdout)
                 if variant == "registry": self.assertIn("_p15-scope.json", r.stdout)
 
+    def test_renaming_swapped_targets_is_rejected(self):
+        b0 = json.loads((TOOLS.parent / "docs/proposals/p15/batch0-cards.json").read_text(encoding="utf-8"))
+        pairs = next(t for t in b0["tasks"] if t["id"] == "P1-X44")["how"]["rename_pairs"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            write(root, "docs/proposals/p15/batch0-cards.json", json.dumps(b0, ensure_ascii=False))
+            for old, _new in pairs:
+                write(root, old, f"same {old}\n")
+            write(root, "docs/tasks/_p15-scope.json", "{}\n")
+            git_repo(root, "init", "-b", "main")
+            git_repo(root, "add", ".")
+            git_repo(root, "commit", "-m", "base")
+            base = git_repo(root, "rev-parse", "HEAD").stdout.strip()
+            (root / pairs[0][0]).rename(root / pairs[1][1])
+            (root / pairs[1][0]).rename(root / pairs[0][1])
+            for old, new in pairs[2:]:
+                target = root / new
+                target.parent.mkdir(parents=True, exist_ok=True)
+                (root / old).rename(target)
+            git_repo(root, "add", "-A")
+            git_repo(root, "commit", "-m", "rename swapped")
+            r = run_plan(root, "renames", "--base", base, "--head", "HEAD")
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("wrong rename target", r.stdout)
+
     def test_a_batch_opens_by_its_skeletons(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = [mkcard(f"P15-G0{k}", stage="1") for k in (1, 2, 3, 4)]
@@ -1915,6 +4435,559 @@ class P15PlanChecks(unittest.TestCase):
             r = run_plan(root, "check")
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
             self.assertIn("tests/data/skills100/a/SKILL.md", r.stdout)
+
+
+def gate_module():
+    import runpy
+    return runpy.run_path(str(TOOLS / "gate.py"))
+
+
+def break_module():
+    import runpy
+    return runpy.run_path(str(TOOLS / "break.py"))
+
+
+ORIGINAL_CI_NORMALIZED_SHA = "9c169c0126c6beab120e123d9f1691f434e5fb2e681654b4660994723d59ec08"
+
+
+class GateAndBreakChecks(unittest.TestCase):
+    def run_required(self, tmp, invariants, junit_xml):
+        return ChecksTest.run_required(self, tmp, invariants, junit_xml)
+
+    def test_testkit_off_in_release(self):
+        g = gate_module()
+        root = TOOLS.parent
+        off = g["feature_tree"](root)
+        self.assertNotIn("agent-std/testkit", off)
+        self.assertNotIn("agent-runtime/testkit", off)
+        on = g["feature_tree"](root, features=["testkit"])
+        self.assertIn("agent-std/testkit", on)
+        self.assertIn("agent-runtime/testkit", on)
+        rel = g["feature_tree"](root, release=True)
+        self.assertFalse(rel & {"agent-std/testkit", "agent-runtime/testkit"})
+        self.assertEqual(g["testkit_errors"](root), [])
+        base_cli = (root / "crates/agent-cli/Cargo.toml").read_text(encoding="utf-8")
+        bad_variants = {
+            "default": base_cli.replace("default = []", "default = [\"testkit\"]"),
+            "dep": base_cli.replace("agent-std = { workspace = true }\n", "agent-std = { workspace = true, features = [\"testkit\"] }\n"),
+            "runtime": base_cli.replace("agent-runtime = { workspace = true }\n", "agent-runtime = { workspace = true, features = [\"testkit\"] }\n"),
+        }
+        for label, text in bad_variants.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                for pkg in ("agent-cli", "agent-std", "agent-runtime"):
+                    write(tmp, f"crates/{pkg}/Cargo.toml", (root / f"crates/{pkg}/Cargo.toml").read_text(encoding="utf-8"))
+                write(tmp, "crates/agent-cli/Cargo.toml", text)
+                errors = g["testkit_errors"](tmp)
+                self.assertTrue(errors, label)
+                self.assertTrue(any("testkit" in e for e in errors), (label, errors))
+
+    def test_no_first_failure_stop(self):
+        g = gate_module()
+        cfg = (TOOLS.parent / ".config/nextest.toml").read_text(encoding="utf-8")
+        self.assertEqual(g["nextest_fail_fast_errors"](cfg), [])
+        sample = [("first", "fail"), ("middle", "pass"), ("last", "fail")]
+        self.assertEqual(g["run_nextest"](cfg, sample), sample)
+        bad = cfg.replace("fail-fast = false", "fail-fast = true", 1)
+        self.assertIn("fail-fast = true", bad)
+        self.assertTrue(g["nextest_fail_fast_errors"](bad))
+        short = g["run_nextest"](bad, sample)
+        self.assertNotIn(("last", "fail"), short)
+
+    def test_j_rows_are_required(self):
+        inv = ("| I1 | x | `crates/a/tests/old.rs` · `same_name` | y |\n"
+               "| J1 | x | `crates/a/tests/new.rs` · `same_name` | y |\n")
+        def xml(rows):
+            return "<testsuites><testsuite name='s'>" + "".join(rows) + "</testsuite></testsuites>"
+        def tc(cls, name, tag=""):
+            return f'<testcase classname="{cls}" name="{name}">{tag}</testcase>'
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "crates/a/tests/old.rs", "fn same_name() {}\n")
+            write(tmp, "crates/a/tests/new.rs", "fn same_name() {}\n")
+            good = xml([tc("a::old", "same_name"), tc("a::new", "same_name")])
+            r = self.run_required(tmp, inv, good)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            missing = xml([tc("a::old", "same_name")])
+            r = self.run_required(tmp, inv, missing)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::new same_name", r.stdout)
+            skipped = xml([tc("a::old", "same_name"), tc("a::new", "same_name", "<skipped/>")])
+            r = self.run_required(tmp, inv, skipped)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::new same_name", r.stdout)
+            crossed = xml([tc("a::old", "same_name"), tc("a::old", "same_name")])
+            r = self.run_required(tmp, inv, crossed)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::new same_name", r.stdout)
+            mixed = xml([tc("a::old", "same_name", "<failure/>"), tc("a::old", "same_name"),
+                         tc("a::new", "same_name")])
+            r = self.run_required(tmp, inv, mixed)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("a::old same_name", r.stdout)
+
+    def test_unchanged_jobs(self):
+        g = gate_module()
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(g["unchanged_errors"](ci, ORIGINAL_CI_NORMALIZED_SHA), [])
+        jobs = set(g["ci_jobs"](ci))
+        original = {"fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline",
+                    "changes", "test", "test-macos", "test-windows", "cubic-review"}
+        self.assertTrue(original <= jobs, sorted(original - jobs))
+        self.assertIn("mutants", jobs)
+        def drop_job(text, name):
+            parts = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", text)
+            return "".join(p for p in parts if not p.startswith(f"  {name}:"))
+        bad_copies = {
+            "rename": ci.replace("  fmt:\n", "  fmt2:\n", 1),
+            "script": ci.replace("cargo fmt --all -- --check", "cargo fmt --check", 1),
+            "condition": ci.replace("if: ${{ !cancelled() && (github.event_name != 'pull_request'",
+                                    "if: ${{ true || (github.event_name != 'pull_request'", 1),
+            "missing": drop_job(ci, "deny"),
+        }
+        for label, text in bad_copies.items():
+            self.assertNotEqual(text, ci, label)
+            errors = g["unchanged_errors"](text, ORIGINAL_CI_NORMALIZED_SHA)
+            self.assertTrue(errors, label)
+
+    def test_runner_routes_and_fallback(self):
+        g = gate_module()
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        empty = g["route_table"](ci, "pull_request", False, {})
+        big = ["test ubuntu-24.04", "offline", "clippy", "mutants"]
+        small = ["fmt", "deny", "rails", "docs", "plan", "task-branch", "model", "changes", "cubic-review"]
+        for name in big + small:
+            self.assertIn(name, empty, name)
+            self.assertEqual(empty.get(name, {}).get("runner"), "ubuntu-24.04", name)
+        self.assertEqual(empty["test macos-15"]["runner"], "macos-15")
+        self.assertEqual(empty["test windows-2025"]["runner"], "windows-2025")
+        self.assertFalse(empty["test macos-15"]["runs"])
+        self.assertFalse(empty["test windows-2025"]["runs"])
+        self.assertTrue(empty["mutants"]["runs"])
+        all_vars = {"LINUX_RUNNER": "oa-linux-big", "LINUX_SMALL_RUNNER": "oa-linux-small",
+                    "MAC_RUNNER": "oa-mac", "MUTANTS_RUNNER": "oa-linux-mutants"}
+        routed = g["route_table"](ci, "pull_request", False, all_vars)
+        for name in ("test ubuntu-24.04", "offline", "clippy"):
+            self.assertEqual(routed[name]["runner"], "oa-linux-big", name)
+        self.assertEqual(routed["mutants"]["runner"], "oa-linux-mutants")
+        for name in small:
+            self.assertEqual(routed[name]["runner"], "oa-linux-small", name)
+        self.assertEqual(routed["test macos-15"]["runner"], "oa-mac")
+        self.assertEqual(routed["test windows-2025"]["runner"], "windows-2025")
+        for var, expected in (("LINUX_RUNNER", "oa-linux-big"), ("LINUX_SMALL_RUNNER", "oa-linux-small"),
+                              ("MAC_RUNNER", "oa-mac"), ("MUTANTS_RUNNER", "oa-linux-mutants")):
+            one = g["route_table"](ci, "pull_request", False, {var: expected})
+            if var == "LINUX_RUNNER":
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], expected)
+                self.assertEqual(one["fmt"]["runner"], "ubuntu-24.04")
+            elif var == "LINUX_SMALL_RUNNER":
+                self.assertEqual(one["fmt"]["runner"], expected)
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], "ubuntu-24.04")
+            elif var == "MAC_RUNNER":
+                self.assertEqual(one["test macos-15"]["runner"], expected)
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], "ubuntu-24.04")
+            else:
+                self.assertEqual(one["mutants"]["runner"], expected)
+                self.assertEqual(one["test ubuntu-24.04"]["runner"], "ubuntu-24.04")
+        partial = {"LINUX_RUNNER": "oa-linux-big", "LINUX_SMALL_RUNNER": "oa-linux-small",
+                   "MAC_RUNNER": "oa-mac"}
+        p = g["route_table"](ci, "pull_request", False, partial)
+        self.assertEqual(p["mutants"]["runner"], "ubuntu-24.04")
+        p2 = g["route_table"](ci, "pull_request", False, {k: v for k, v in all_vars.items() if k != "MAC_RUNNER"})
+        self.assertEqual(p2["test macos-15"]["runner"], "macos-15")
+        pushed = g["route_table"](ci, "push", False, {})
+        self.assertTrue(pushed["test macos-15"]["runs"])
+        self.assertTrue(pushed["test windows-2025"]["runs"])
+        self.assertFalse(pushed["task-branch"]["runs"])
+        self.assertFalse(pushed["cubic-review"]["runs"])
+        self.assertFalse(pushed["mutants"]["runs"])
+        cross = g["route_table"](ci, "pull_request", True, {})
+        self.assertTrue(cross["test macos-15"]["runs"])
+        self.assertTrue(cross["test windows-2025"]["runs"])
+        slots = [
+            {"name": "big1", "labels": ["oa-linux-big"], "busy": True},
+            {"name": "big2", "labels": ["oa-linux-big"], "busy": True},
+            {"name": "big3", "labels": ["oa-linux-big", "oa-linux-mutants"], "busy": False},
+            {"name": "big4", "labels": ["oa-linux-big", "oa-linux-mutants"], "busy": False},
+        ] + [{"name": f"small{i}", "labels": ["oa-linux-small"], "busy": False} for i in range(1, 5)]
+        slots += [{"name": "mac1", "labels": ["oa-mac"], "busy": False}]
+        jobs = [{"name": n, "label": info["runner"]} for n, info in sorted(routed.items()) if info["runs"]]
+        assigned = g["assign_slots"](jobs, slots)
+        for name, slot in assigned["assignments"].items():
+            if slot is None:
+                continue
+            self.assertNotIn(slot, ("big1", "big2"), name)
+        self.assertIn("mutants", assigned["assignments"]) if "mutants" in assigned["assignments"] else self.assertIn("mutants", assigned["queued"])
+        for name in assigned["queued"]:
+            self.assertTrue(any(j["name"] == name and j["label"] == routed[name]["runner"] for j in jobs), name)
+        free_slots = [dict(s, busy=False) for s in slots]
+        all_assigned = g["assign_slots"](jobs, free_slots)
+        if "mutants" in all_assigned["assignments"]:
+            self.assertIn(all_assigned["assignments"]["mutants"], ("big3", "big4"))
+        variables = dict(all_vars)
+        self.assertEqual(g["watch_offline"]([{"t": t, "label": "oa-linux-big", "online": 2} for t in range(0, 700, 120)], variables), [])
+        short = [{"t": t, "label": "oa-linux-big", "online": 0} for t in range(0, 480, 120)]
+        short.append({"t": 600, "label": "oa-linux-big", "online": 1})
+        self.assertEqual(g["watch_offline"](short, variables), [])
+        gap = [{"t": t, "label": "oa-linux-big", "online": 0} for t in (0, 120, 240)]
+        gap.append({"t": 360, "label": "oa-linux-big", "online": None})
+        gap += [{"t": t, "label": "oa-linux-big", "online": 0} for t in (480, 600)]
+        self.assertEqual(g["watch_offline"](gap, variables), [])
+        long = [{"t": t, "label": "oa-linux-big", "online": 0} for t in range(0, 720, 120)]
+        removed = g["watch_offline"](long, variables)
+        self.assertEqual(removed, [{"t": 600, "var": "LINUX_RUNNER"}])
+        mac = [{"t": t, "label": "oa-mac", "online": 0} for t in range(0, 720, 120)]
+        self.assertEqual(g["watch_offline"](mac, variables), [{"t": 600, "var": "MAC_RUNNER"}])
+        runs = [
+            {"id": "11", "head": "a" * 40, "status": "queued", "label": "oa-linux-big"},
+            {"id": "12", "head": "a" * 40, "status": "in_progress", "label": "oa-linux-big"},
+            {"id": "13", "head": "b" * 40, "status": "queued", "label": "oa-linux-big"},
+        ]
+        actions = g["requeue_after_removal"](runs, "oa-linux-big")
+        cancels = [a for a in actions if a["action"] == "cancel"]
+        reruns = [a for a in actions if a["action"] == "rerun"]
+        self.assertEqual(sorted(a["run"] for a in cancels), ["11", "12", "13"])
+        self.assertEqual(sorted(a["head"] for a in reruns), ["a" * 40, "b" * 40])
+        self.assertTrue(all(a["expect_label"] == "ubuntu-24.04" for a in reruns))
+        runs.append({"id": "21", "head": "a" * 40, "status": "queued", "label": "ubuntu-24.04"})
+        again = g["requeue_after_removal"](runs, "oa-linux-big")
+        self.assertEqual([a for a in again if a["action"] == "rerun" and a["head"] == "a" * 40], [])
+        jobs_block = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants_block = next(x for x in jobs_block if x.startswith("  mutants:"))
+        self.assertNotIn("needs:", mutants_block)
+        self.assertIn("vars.MUTANTS_RUNNER", mutants_block)
+
+    def test_skipped_job_is_not_a_pass(self):
+        g = gate_module()
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        sha = "a" * 40
+        expected = [
+            {"target": "a::old", "file": "crates/a/tests/old.rs", "name": "case_l", "os": ["linux"]},
+            {"target": "a::new", "file": "crates/a/tests/new.rs", "name": "case_m", "os": ["macos"]},
+            {"target": "a::win", "file": "crates/a/tests/win.rs", "name": "case_w", "os": ["windows"]},
+            {"target": "a::dual", "file": "crates/a/tests/dual.rs", "name": "case_dual", "os": ["linux", "macos"]},
+        ]
+        def build(os_true=False):
+            table = g["route_table"](ci, "pull_request", os_true, {})
+            jobs = {}
+            for name, info in table.items():
+                if not info["runs"]:
+                    jobs[name] = {"sha": sha, "run_attempt": 1, "conclusion": "skipped", "tests": [], "skipped_lines": []}
+                else:
+                    system = {"test ubuntu-24.04": "linux", "test macos-15": "macos",
+                              "test windows-2025": "windows"}.get(name)
+                    tests = []
+                    if system:
+                        for e in expected:
+                            if system in e["os"]:
+                                tests.append({"target": e["target"], "file": e["file"], "name": e["name"],
+                                              "status": "passed", "output": ""})
+                    jobs[name] = {"sha": sha, "run_attempt": 1, "conclusion": "success", "tests": tests, "skipped_lines": []}
+            return {"sha": sha, "run_attempt": 1, "jobs": jobs}
+        good = build()
+        self.assertEqual(g["check_jobs_run"](ci, "pull_request", False, sha, good, expected), [])
+        for label, mutate in (
+            ("cancelled", lambda r: r["jobs"]["fmt"].update(conclusion="cancelled")),
+            ("mis-skip", lambda r: r["jobs"]["fmt"].update(conclusion="skipped")),
+            ("missing-test", lambda r: r["jobs"]["test ubuntu-24.04"]["tests"].pop(0)),
+            ("spliced", lambda r: r["jobs"]["fmt"].update(run_attempt=2)),
+            ("wrong-target", lambda r: r["jobs"]["test ubuntu-24.04"]["tests"][0].update(target="a::impostor")),
+            ("skipped-line", lambda r: r["jobs"]["test ubuntu-24.04"]["tests"][0].update(output="skipped: no docker here")),
+        ):
+            r = json.loads(json.dumps(good))
+            mutate(r)
+            self.assertTrue(g["check_jobs_run"](ci, "pull_request", False, sha, r, expected), label)
+        filtered = json.loads(json.dumps(good))
+        filtered["jobs"]["test ubuntu-24.04"]["tests"].append(
+            {"target": "a::new", "file": "crates/a/tests/new.rs", "name": "case_m",
+             "status": "passed", "output": "skipped: no docker here"})
+        self.assertEqual(g["check_jobs_run"](ci, "pull_request", False, sha, filtered, expected), [])
+        os_true = build(True)
+        self.assertEqual(g["check_jobs_run"](ci, "pull_request", True, sha, os_true, expected), [])
+        os_bad = json.loads(json.dumps(os_true))
+        os_bad["jobs"]["test macos-15"].update(conclusion="skipped")
+        self.assertTrue(g["check_jobs_run"](ci, "pull_request", True, sha, os_bad, expected))
+
+    def test_hosted_reference(self):
+        g = gate_module()
+        root = TOOLS.parent
+        ref = {"sha": "a" * 40, "tree": "t" * 40, "conclusion": "success", "jobs": {
+            "linux": {"image": "img-linux", "tests": ["a::x t1", "a::x t1", "a::y t2"]},
+            "macos": {"image": "img-mac", "tests": ["b::m t3"]},
+            "windows": {"image": "img-win", "tests": ["c::w t4"]}}}
+        cand = json.loads(json.dumps(ref))
+        cand["sha"] = "b" * 40
+        self.assertEqual(g["compare_hosted"](ref, cand), [])
+        for label, mutate in (
+            ("deleted", lambda c: c["jobs"]["linux"]["tests"].pop()),
+            ("renamed", lambda c: c["jobs"]["macos"]["tests"].__setitem__(0, "b::m t3x")),
+            ("image", lambda c: c["jobs"]["windows"].__setitem__("image", "other")),
+            ("result", lambda c: c.__setitem__("conclusion", "failure")),
+        ):
+            bad = json.loads(json.dumps(cand))
+            mutate(bad)
+            self.assertTrue(g["compare_hosted"](ref, bad), label)
+        def main_run(sha, **kw):
+            r = {"id": "1", "head_sha": sha, "branch": "main", "event": "push", "workflow": "ci.yml",
+                 "conclusion": "success", "superseded": False,
+                 "jobs": {"test ubuntu-24.04": "success", "test macos-15": "success", "test windows-2025": "success"}}
+            r.update(kw)
+            return r
+        sha = "a" * 40
+        self.assertEqual(g["main_proof_errors"]([main_run(sha)], sha), [])
+        self.assertTrue(g["main_proof_errors"]([main_run(sha, superseded=True)], sha))
+        bad_jobs = dict(main_run(sha)["jobs"])
+        bad_jobs["test macos-15"] = "skipped"
+        self.assertTrue(g["main_proof_errors"]([main_run(sha, jobs=bad_jobs)], sha))
+        self.assertTrue(g["main_proof_errors"]([main_run("b" * 40)], sha))
+        self.assertTrue(g["main_proof_errors"]([main_run(sha, conclusion="failure")], sha))
+        nightly = (root / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        release = (root / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertEqual(g["provenance_errors"](nightly, release), [])
+        no_win = nightly.replace("windows-2025", "ubuntu-24.04")
+        self.assertTrue(g["provenance_errors"](no_win, release))
+        sneaky = nightly + "\n  sneaky:\n    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}\n    steps:\n      - run: true\n"
+        self.assertTrue(g["provenance_errors"](sneaky, release))
+        bad_release = release.replace("runs-on: ubuntu-24.04", "runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}", 1)
+        self.assertTrue(g["provenance_errors"](nightly, bad_release))
+        unguarded = nightly.replace("if: github.ref == 'refs/heads/main'", "if: true")
+        self.assertTrue(g["provenance_errors"](unguarded, release))
+        self.assertEqual(g["secrets_reachable"](nightly, "refs/heads/task/P1-X45", True), [])
+        self.assertTrue(g["secrets_reachable"](nightly, "refs/heads/main", True))
+        self.assertTrue(g["secrets_reachable"](unguarded, "refs/heads/task/P1-X45", True))
+
+        def parity_tree(sub, private):
+            base = pathlib.Path(sub)
+            target = "" + ("control" if private else "source")
+            target = "c" * 40 if private else sha
+            run = {"id": 77, "repository": {"full_name": "123oqwe/openagent"},
+                   "path": (".github/workflows/manual.yml" if private else ".github/workflows/ci.yml") + "@refs/heads/x",
+                   "head_sha": target, "event": "workflow_dispatch" if private else "push",
+                   "head_branch": "oa-parity" if private else "main",
+                   "status": "completed", "conclusion": "success", "run_attempt": 1}
+            names = ["fmt", "clippy", "deny", "rails", "docs", "plan", "task-branch", "model", "offline", "changes",
+                     "test ubuntu-24.04", "test macos-15", "test windows-2025", "cubic-review", "mutants"]
+            skip = {"task-branch", "cubic-review", "mutants"}
+            jobs = []
+            ids = {}
+            job_id = 100
+            for name in names:
+                job = {"id": job_id, "run_id": 77, "run_attempt": 1, "name": name, "head_sha": target,
+                       "status": "completed", "conclusion": "skipped" if name in skip else "success",
+                       "steps": [{"name": "s", "conclusion": "success"}]}
+                if name not in skip:
+                    if private:
+                        if name == "test macos-15":
+                            label, runner = "oa-mac", "oa-mac1-0123456789ab"
+                        elif name == "test windows-2025":
+                            label, runner = "windows-2025", "GitHub Actions 9"
+                        elif name in ("offline", "clippy", "test ubuntu-24.04"):
+                            label, runner = "oa-linux-big", "oa-big1-0123456789ab"
+                        else:
+                            label, runner = "oa-linux-small", "oa-small1-0123456789ab"
+                    else:
+                        if name == "test macos-15":
+                            label = "macos-15"
+                        elif name == "test windows-2025":
+                            label = "windows-2025"
+                        else:
+                            label = "ubuntu-24.04"
+                        runner = "GitHub Actions %d" % (job_id % 9 + 1)
+                    job.update(labels=[label], runner_name=runner)
+                    if name.startswith("test ") or name in ("offline", "plan", "rails"):
+                        tests = [f"{name}::test_a", f"{name}::test_a", f"{name}::test_b"]
+                    else:
+                        tests = []
+                    key = {"test ubuntu-24.04": "test", "test macos-15": "test-macos",
+                           "test windows-2025": "test-windows"}.get(name, name)
+                    rec = {"sha": sha, "job": key, "tests": tests, "count": len(tests)}
+                    write(base, f"{job_id}.log", "2026-01-01T00:00:00Z OA_PARITY " + json.dumps(rec) + "\n")
+                    ids[name] = job_id
+                jobs.append(job)
+                job_id += 1
+            write(base, "run.json", json.dumps(run))
+            write(base, "jobs.json", json.dumps({"total_count": len(jobs), "jobs": jobs}))
+            return base, ids
+
+        with tempfile.TemporaryDirectory() as tmp:
+            hosted, hids = parity_tree(pathlib.Path(tmp) / "hosted", False)
+            private, pids = parity_tree(pathlib.Path(tmp) / "private", True)
+            self.assertEqual(g["compare_exports"](str(hosted), str(private), sha, "c" * 40), [])
+            def log_path(base, job_id):
+                return base / f"{job_id}.log"
+            def rec_of(path):
+                line = path.read_text(encoding="utf-8").strip()
+                return path, json.loads(line.split("OA_PARITY ", 1)[1])
+            def fresh(label):
+                with tempfile.TemporaryDirectory() as tmp2:
+                    h2, _ = parity_tree(pathlib.Path(tmp2) / "hosted", False)
+                    p2, ids2 = parity_tree(pathlib.Path(tmp2) / "private", True)
+                    if label == "wrong-sha":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["sha"] = "f" * 40
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "missing-test":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["tests"].pop()
+                        r["count"] = len(r["tests"])
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "renamed-test":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["tests"][-1] = "x::test_z"
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "duplicate":
+                        p = log_path(p2, ids2["test ubuntu-24.04"])
+                        p.write_text(p.read_text(encoding="utf-8") * 2, encoding="utf-8")
+                    elif label == "hand-fill":
+                        l, r = rec_of(log_path(p2, ids2["test ubuntu-24.04"]))
+                        r["count"] = 99
+                        l.write_text("OA_PARITY " + json.dumps(r) + "\n", encoding="utf-8")
+                    elif label == "missing-log":
+                        log_path(p2, ids2["plan"]).unlink()
+                    errors = g["compare_exports"](str(h2), str(p2), sha, "c" * 40)
+                    self.assertTrue(errors, label)
+            for label in ("wrong-sha", "missing-test", "renamed-test", "duplicate", "hand-fill", "missing-log"):
+                fresh(label)
+
+    def test_mutants_parallel_with_test(self):
+        b = break_module()
+        card = {"id": "P1-R77", "title": "x", "contract": {"reject": "reject it"}, "cases": [
+            {"name": "a_pass", "kind": "err", "expect": "pass"},
+            {"name": "b_fail", "kind": "err"},
+            {"name": "c_reject", "kind": "err"},
+        ]}
+        challenges = [{"kind": "mutation", "when": "pr", "catches": "x"},
+                      {"kind": "pair", "when": "pr", "case": "b_fail", "catches": "pair-catch"}]
+        manifest = {
+            "card": "P1-R77", "base": "b" * 40, "head": "h" * 40, "check": "c" * 40,
+            "patches": [
+                {"id": "p1", "file": "crates/a/src/a.rs", "line": 10, "cases": ["a_pass"],
+                 "assertion": "a_pass assertion", "patch": "p1.patch"},
+                {"id": "p2", "file": "crates/a/src/b.rs", "line": 20, "cases": ["b_fail"],
+                 "assertion": "b_fail assertion", "patch": "p2.patch"},
+                {"id": "rej", "file": "crates/a/src/c.rs", "line": 30, "reject": True, "cases": ["c_reject"],
+                 "assertion": "c_reject assertion", "patch": "rej.patch"},
+            ],
+            "challenges": [
+                {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"],
+                 "patch": "ch1.patch", "passed": True, "exit": 0},
+                {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"],
+                 "script": "ch2.sh", "passed": True, "exit": 0},
+            ],
+        }
+        self.assertEqual(b["verify_materials"](card, challenges, manifest), [])
+        def bad(patch):
+            m = json.loads(json.dumps(manifest))
+            patch(m)
+            return b["verify_materials"](card, challenges, m)
+        self.assertTrue(bad(lambda m: m["patches"].pop(1)), "two distinct product patches")
+        self.assertTrue(bad(lambda m: m["patches"][1].update(file="crates/a/src/a.rs", line=10)), "duplicate location")
+        self.assertTrue(bad(lambda m: m["patches"][1].update(file="crates/a/tests/t.rs")), "patch touches tests")
+        self.assertTrue(bad(lambda m: m.update(patches=[p for p in m["patches"] if not p.get("reject")])), "reject missing")
+        self.assertTrue(bad(lambda m: m["patches"][0].update(cases=["b_fail"])), "guard uncovered")
+        self.assertTrue(bad(lambda m: m.update(challenges=m["challenges"][:1])), "challenge missing")
+        self.assertTrue(bad(lambda m: m["challenges"][0].update(passed=False)), "challenge failed")
+        self.assertTrue(bad(lambda m: m["challenges"][0].update(exit=1)), "challenge nonzero")
+        self.assertTrue(bad(lambda m: m["patches"][0].update(cases=["no_such_case"])), "unknown case")
+        self.assertTrue(b["skip_pure_test"](["crates/a/tests/t.rs"], 1, card))
+        self.assertFalse(b["skip_pure_test"](["crates/a/src/a.rs"], 1, card))
+        pure_card = {"id": "P1-X77", "kind": "tests", "cases": []}
+        self.assertFalse(b["skip_pure_test"](["tools/tests/test_outer.py"], 1, pure_card))
+        self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 2, card))
+        self.assertEqual(b["verify_checkout"](manifest, manifest["base"], manifest["head"], manifest["check"]), [])
+        self.assertTrue(b["verify_checkout"](manifest, manifest["base"], "9" * 40, manifest["check"]))
+        self.assertTrue(b["verify_checkout"](manifest, manifest["base"], manifest["head"], "8" * 40))
+        ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
+        mutants = next(x for x in blocks if x.startswith("  mutants:"))
+        self.assertNotIn("needs:", mutants)
+        self.assertIn("break.py", mutants)
+
+    def test_critical_all_changes(self):
+        b = break_module()
+        key_ids = ("P1-F01", "P1-L01", "P1-P01", "P1-R09", "P1-R23", "P1-R24", "P1-R45")
+        for cid in key_ids:
+            card = {"id": cid, "cases": [{"name": "x", "kind": "crash", "given": "no wording hint",
+                                             "when": "x", "then": "y"}]}
+            self.assertTrue(b["is_key_card"](card), cid)
+        normal = {"id": "P1-R01", "cases": [{"name": "x", "kind": "err", "given": "x", "when": "x", "then": "y"}]}
+        self.assertFalse(b["is_key_card"](normal))
+        changes = {"crates/a/src/a.rs": [1, 2, 10], "crates/a/src/b.rs": [7]}
+        card = {"id": "P1-F01", "cases": [{"name": "x", "kind": "err"}]}
+        plan = b["build_plan"](card, changes)
+        self.assertEqual(plan["mode"], "in_diff")
+        ids = [item["id"] for item in plan["items"]]
+        self.assertIn("mutant:crates/a/src/a.rs:10", ids)
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40}
+        expected = {item["id"]: {"cases": ["x"], "assertion": ""} for item in plan["items"]}
+        good = {"base": meta["base"], "head": meta["head"], "check": meta["check"], "selected": ids,
+                "baseline": {"status": "ok", "exit": 0, "commit": meta["head"]},
+                "results": [{"id": i, "status": "caught", "commit": meta["head"], "patch_applied": True,
+                             "compiled": True, "exit": 1, "command_exit": 1, "failed_test": "x", "message": ""}
+                            for i in ids]}
+        self.assertEqual(b["verify_outcomes"](ids, meta, good, meta["head"], expected), [])
+        surviving = json.loads(json.dumps(good))
+        surviving["results"][-1].update(status="survived")
+        self.assertTrue(b["verify_outcomes"](ids, meta, surviving, meta["head"], expected))
+        targeted = b["build_plan"](normal, changes)
+        self.assertEqual(targeted["mode"], "targeted")
+        zero_plan = b["build_plan"](card, {"docs/readme.md": [1]})
+        self.assertEqual(zero_plan["items"], [])
+        self.assertTrue(b["zero_enumeration_errors"]({}, {"docs/readme.md": [1]}, "h" * 40))
+        record = {"head": "h" * 40, "diff_paths": ["docs/readme.md"],
+                  "exclusions": [{"path": "docs/readme.md", "reason": "documentation only"}],
+                  "digest": hashlib.sha256(b"docs/readme.md").hexdigest()}
+        self.assertEqual(b["zero_enumeration_errors"](record, {"docs/readme.md": [1]}, "h" * 40), [])
+        self.assertTrue(b["zero_enumeration_errors"](dict(record, head="0" * 40), {"docs/readme.md": [1]}, "h" * 40))
+        self.assertTrue(b["zero_enumeration_errors"](dict(record, exclusions=[]), {"docs/readme.md": [1]}, "h" * 40))
+
+    def test_missing_mutation_is_red(self):
+        b = break_module()
+        meta = {"base": "b" * 40, "head": "h" * 40, "check": "c" * 40}
+        selected = ["p1", "p2", "ch", "mutant:a.rs:9"]
+        expected = {
+            "p1": {"cases": ["case_a"], "assertion": "first assertion"},
+            "p2": {"cases": ["case_b"], "assertion": "second assertion"},
+            "ch": {"cases": ["case_c"], "assertion": "", "mode": "challenge"},
+            "mutant:a.rs:9": {"cases": ["case_a"], "assertion": ""},
+        }
+        def result(i, **kw):
+            r = {"id": i, "status": "caught", "commit": meta["head"], "patch_applied": True, "compiled": True,
+                 "exit": 1, "command_exit": 1, "failed_test": "case_a", "message": "first assertion",
+                 "command": "python3 -I tools/tests/test_checks.py"}
+            if i == "p2":
+                r.update(failed_test="case_b", message="second assertion")
+            if i == "ch":
+                r.update(status="ok", exit=0, command_exit=0, failed_test="", message="")
+            if i.startswith("mutant"):
+                r.update(failed_test="case_a", message="")
+            r.update(kw)
+            return r
+        good = {"base": meta["base"], "head": meta["head"], "check": meta["check"], "selected": selected,
+                "baseline": {"status": "ok", "exit": 0, "commit": meta["head"]},
+                "results": [result(i) for i in selected]}
+        self.assertEqual(b["verify_outcomes"](selected, meta, good, meta["head"], expected), [])
+        def mutate(fn):
+            o = json.loads(json.dumps(good))
+            fn(o)
+            return b["verify_outcomes"](selected, meta, o, meta["head"], expected)
+        checks = {
+            "stale": lambda o: o.update(head="0" * 40),
+            "missing": lambda o: o["results"].pop(1),
+            "timeout": lambda o: o["results"][0].update(status="timeout"),
+            "compile": lambda o: o["results"][0].update(compiled=False),
+            "survived": lambda o: o["results"][0].update(status="survived"),
+            "pipe-tail": lambda o: o["results"][0].update(command="cargo mutants | tail -1", exit=0, command_exit=1),
+            "patch": lambda o: o["results"][0].update(patch_applied=False),
+            "wrong-case": lambda o: o["results"][0].update(failed_test="case_b"),
+            "wrong-assert": lambda o: o["results"][0].update(message="something else"),
+            "not-run": lambda o: o["results"][0].update(status="not_run"),
+            "cross-commit": lambda o: o["results"][0].update(commit="0" * 40),
+            "baseline-red": lambda o: o.update(baseline={"status": "fail", "exit": 1, "commit": meta["head"]}),
+            "challenge-missing": lambda o: o["results"].pop(2),
+            "challenge-nonzero": lambda o: o["results"][2].update(exit=1, command_exit=1),
+            "selected-extra": lambda o: o["selected"].append("extra"),
+        }
+        for label, fn in checks.items():
+            self.assertTrue(mutate(fn), label)
 
 
 if __name__ == "__main__":

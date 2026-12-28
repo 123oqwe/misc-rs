@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       job:
-        description: 'Job to run: both, provider-live, rails-g1, compat-gen, perf-full, or evals-scenarios'
+        description: 'Job to run: both, provider-live, rails-g1, compat-gen, perf-full, evals-scenarios, or trial'
         type: choice
         options:
           - both
@@ -21,7 +21,33 @@ on:
           - compat-gen
           - perf-full
           - evals-scenarios
+          - trial
         default: both
+      trial:
+        description: 'Trial script under tools/trial/'
+        type: string
+        default: sqlite
+      system:
+        description: 'Trial target system'
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
+          - windows-2025
+        default: ubuntu-24.04
+      userns:
+        description: 'Ubuntu userns mode'
+        type: choice
+        options:
+          - open
+          - locked
+        default: open
+      generate_lock:
+        description: 'Generate and upload sqlite Cargo.lock'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -263,3 +289,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: check_rails.sh --gate g1
         run: sh tools/check_rails.sh --gate g1
+
+  trial:
+    if: ${{ inputs.job == 'trial' }}
+    uses: ./.github/workflows/trial.yml
+    with:
+      script: ${{ inputs.trial }}
+      system: ${{ inputs.system }}
+      userns: ${{ inputs.userns }}
+      generate_lock: ${{ inputs.generate_lock }}

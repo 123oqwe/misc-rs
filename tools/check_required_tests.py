@@ -26,6 +26,12 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
+try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    print("要 Python 3.11 以上", file=sys.stderr)
+    raise SystemExit(2)
+
 DEFAULT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SEG_RE = re.compile(r"^`crates/([^`/]+)/tests/([^`]+)\.rs` · ")
 
@@ -50,7 +56,7 @@ def invariants_requirements(root):
     unknown_segments = []
     rows = 0
     for line in text.splitlines():
-        if not re.match(r"^\| I\d+ \|", line):
+        if not re.match(r"^\| [IJ]\d+ \|", line):
             continue
         rows += 1
         cells = line.split("|")
@@ -107,6 +113,81 @@ def manual_requirements(root):
     return out
 
 
+def cargo_test_targets(root, pkg):
+    tests_dir = root / "crates" / pkg / "tests"
+    targets = []
+    data = {}
+    path = root / "crates" / pkg / "Cargo.toml"
+    if path.is_file():
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    package = data.get("package", {}) if isinstance(data, dict) else {}
+    autotests = package.get("autotests", True) if isinstance(package, dict) else True
+    if autotests and tests_dir.is_dir():
+        for child in tests_dir.iterdir():
+            if child.is_file() and child.suffix == ".rs":
+                targets.append((child.stem, f"tests/{child.name}"))
+            elif child.is_dir() and (child / "main.rs").is_file():
+                targets.append((child.name, f"tests/{child.name}/main.rs"))
+    tests = data.get("test") or [] if isinstance(data, dict) else []
+    if isinstance(tests, dict):
+        tests = [tests]
+    for entry in tests:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        name = str(entry["name"])
+        rel = entry.get("path")
+        if not rel:
+            if (tests_dir / f"{name}.rs").is_file():
+                rel = f"tests/{name}.rs"
+            elif (tests_dir / name / "main.rs").is_file():
+                rel = f"tests/{name}/main.rs"
+            else:
+                rel = f"tests/{name}.rs"
+        rel = str(rel)
+        targets = [(n, p) for n, p in targets if n != name and p != rel]
+        targets.append((name, rel))
+    return targets
+
+
+def requirement_keys(root, item):
+    cls_part, name = item.split(" ", 1)
+    if "::" not in cls_part:
+        return [(cls_part, name)]
+    pkg, fname = cls_part.split("::", 1)
+    source = f"tests/{fname}.rs"
+    targets = cargo_test_targets(root, pkg)
+    keys = []
+    if not targets:
+        if "/" in fname:
+            parts = fname.split("/")
+            keys.append((f"{pkg}::{parts[0]}", "::".join(parts[1:] + [name])))
+        else:
+            keys.append((f"{pkg}::{fname}", name))
+        return keys
+    for target_name, target_path in targets:
+        if target_path == source:
+            keys.append((f"{pkg}::{target_name}", name))
+        if target_path.endswith("/main.rs"):
+            root_dir = target_path[:-len("/main.rs")]
+            if source.startswith(root_dir + "/"):
+                rel = source[len(root_dir) + 1:]
+                if rel.endswith(".rs"):
+                    rel = rel[:-3]
+                parts = rel.split("/")
+                if parts and parts[-1] == "mod":
+                    parts = parts[:-1]
+                module = "::".join(parts)
+                keys.append((f"{pkg}::{target_name}", f"{module}::{name}" if module else name))
+    out = []
+    for key in keys:
+        if key not in out:
+            out.append(key)
+    return out
+
+
 def read_junit(path):
     tree = ET.parse(path)
     results = {}
@@ -115,7 +196,8 @@ def read_junit(path):
         cls = tc.get("classname", "")
         name = tc.get("name", "")
         ok = not any(tc.find(tag) is not None for tag in ("failure", "error", "skipped"))
-        results[(cls, name)] = ok
+        key = (cls, name)
+        results[key] = ok if key not in results else results[key] and ok
         bins.setdefault(cls, []).append((name, ok))
     return results, bins
 
@@ -138,7 +220,7 @@ def main() -> int:
         print(f"读不了名单: {e}", file=sys.stderr)
         return 2
     if rows == 0:
-        print("13-invariants.md 里一条 `| I<数字> |` 的总表行都没找到", file=sys.stderr)
+        print("13-invariants.md 里一条 `| I<数字> |` 或 `| J<数字> |` 的总表行都没找到", file=sys.stderr)
         return 2
     if unknown_segments:
         for seg in unknown_segments:
@@ -146,8 +228,9 @@ def main() -> int:
         return 2
     missing = list(missing_files)
     for item in inv:
-        cls, name = item.split(" ", 1)
-        if results.get((cls, name)) is not True:
+        keys = requirement_keys(root, item)
+        vals = [results.get(key) for key in keys]
+        if not any(v is True for v in vals) or any(v is False for v in vals):
             missing.append(item)
     for cls, name in manual:
         if name == "*":

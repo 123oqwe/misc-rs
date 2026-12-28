@@ -15,7 +15,11 @@ use agent_cli::{args, doctor, run};
 
 /// 程序入口（第 7 节）：跑一次，按退出码表退出。
 fn main() -> ExitCode {
-    let parsed = args::utf8_args(std::env::args_os().skip(1)).and_then(|argv| args::parse(&argv));
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(exit) = agent_cli::os_box::run(&raw) {
+        return exit;
+    }
+    let parsed = args::utf8_args(raw).and_then(|argv| args::parse(&argv));
     let exit = match parsed {
         Ok(Parsed::Run(args)) => dispatch(args),
         Ok(Parsed::Print(text)) => {

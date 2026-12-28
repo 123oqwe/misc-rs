@@ -392,7 +392,11 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 (allow signal (target same-sandbox))
 (allow signal (signal-number 0))
 (allow mach-priv-task-port (target same-sandbox))
-(allow process-exec* (literal "/bin/ps") (with no-sandbox))
+(deny process-info*)
+(allow process-info-listpids)
+(allow process-info* (target self))
+(allow process-info* (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
 (allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") …)   ; 名单见 E-27
 (deny file-ioctl (regex #"^/dev/bpf"))
 ; ② 写：先全关
@@ -414,7 +418,36 @@ bwrap --die-with-parent --dev-bind / / <每处一样，短路径在前> --chdir 
 (if (defined? 'TIOCSTI) (deny file-ioctl (ioctl-command TIOCSTI)))
 ```
 
-- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。
+  - **不放行 `/bin/ps`，换成我们自己的小 `ps`。** `/bin/ps` 带特权（setuid），隔离里只能带着 `no-sandbox` 起，起来就看得到同一个用户所有进程的环境变量；别的程序不用 `ps`，直接调 `sysctl(KERN_PROCARGS2)` 也读得到。上面五句一起写才挡得住，两组 `deny` 少哪一组都漏；`process-info-listpids` 只放行列进程号，没有它 `lsof` 连自己开的端口都查不了。想让它也看得到别的命令起的，就得放行 `process-info-pidinfo`，实测一放行，隔离外的环境变量和参数一起漏出来，所以不放（2026-12-28 macOS 26.3 实测：Python、系统自带的 `perl` 都试过；同一个隔离里的照旧读得到）。`pgrep`、`pkill` 走的是系统服务 `com.apple.sysmond`，靠 E-27 不放它才挡得住（`top` 和 `/bin/ps` 一样带特权，本来就起不来）：一放，五句规则都在，`pgrep -lf` 照样印出隔离外的参数。它们在隔离里因此用不了。
+  - macOS 上起第一条命令之前（拿到租约以后；只聊天、没起过命令的会话不写）把下面这段写成 `/tmp/openagent-<用户编号>/<实例>/bin/ps`（用 `replace_file(它, PS_SCRIPT.as_bytes(), 0o755)`，约定第 16 节第 11 条：几个会话同时写，看到的也总是整份、能跑的），排在 `PATH` 最前面；没了就和 E-21 重建临时目录同一步补上。这个目录在各会话的临时目录外面，会话关掉照旧只删自己的 `s<序号>`；`bin/ps` 一个实例只有一份，和实例目录一起，由下次启动的 `sweep` 删（E-101）。`View` 里给它一条 `Read`：命令只能读，**不许放进命令写得到的目录**，不然命令先放一个链接，隔离外的主程序写它时就替命令改了别的文件（E-9 防的就是这个）。`outside: true` 的命令 `PATH` 里没有它。它只答“这个进程还在不在”：别的用法回一行带 `Operation not permitted` 的话，怎么放行由 E-187 那句说。主程序在隔离外一直用 `/bin/ps`。
+
+```sh
+#!/bin/sh
+# Put here by openagent. macOS refuses to start /bin/ps inside a sandbox; this one only answers "ps -p <pid>".
+pids='' head=1 bad=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) pids="$pids,$2"; [ $# -gt 1 ] && shift ;;
+    -p?*) pids="$pids,${1#-p}" ;;
+    -o) [ "$2" = pid= ] && head=''; [ "${2%=}" = pid ] || bad=1; [ $# -gt 1 ] && shift ;;
+    *) bad=1 ;;
+  esac
+  shift
+done
+case $pids in *[!0-9,]*) bad=1 ;; *[0-9]*) ;; *) bad=1 ;; esac
+if [ -n "$bad" ]; then
+  echo 'ps: Operation not permitted: in the sandbox only "ps -p <pid>" works, other processes are hidden' >&2
+  exit 1
+fi
+[ -n "$head" ] && echo '  PID'
+code=1
+for p in $(echo "$pids" | tr , ' '); do
+  if e=$(LC_ALL=C kill -0 "$p" 2>&1) || case $e in *ermitted*) true ;; *) false ;; esac; then echo "$p"; code=0; fi
+done
+exit $code
+```
+
+- E-27 `mach-lookup` 用名单：取 Anthropic sandbox-runtime 那份（`macos-sandbox-utils.ts` 1151–1166 行）加 Codex 网络那份（`seatbelt_network_policy.sbpl`，含 `com.apple.trustd.agent`、`com.apple.SecurityServer`、`com.apple.SystemConfiguration.configd`）。不放 `com.apple.coreservices.appleevents`、`com.apple.CoreServices.coreservicesd`、`com.apple.sysmond`（E-26；T2 补名单时也不许补它）。两份都是 Apache-2.0，来源和版本记进 `THIRD_PARTY.md`。藏了 `~/Library/Keychains` 的（谨慎档）再去掉 `com.apple.SecurityServer`、`com.apple.securityd.xpc`，钥匙串才真的读不到；查证书的 `trustd.agent` 留着。去掉以后 HTTPS 查不了证书，就只藏文件、不去这两个。
 - E-28 网络：
   - 通：不加规则。
   - 名单、断：`(deny network-outbound)`、`(allow network-outbound (remote ip "localhost:*"))`，再把这些端口关掉：系统代理（`scutil --proxy` 里开着的）和 `HTTP(S)_PROXY`、`ALL_PROXY` 里写的本机端口、`gateway.json` 里我们自己的端口。名单模式另外放代理的端口。`network-bind`、`network-inbound` 不限。本机 socket 放开，除了第 ③、⑤ 步藏掉的和 `/private/var/run/mDNSResponder`（域名查询也能带数据出去）：放开那一句后面，把 ③、⑤ 关的每一处再关一遍，再照 ⑤ 最后那样放回。理由：后面的压过前面的，只在前面关过，`docker.sock` 会被这一句放回来；自己的临时目录不放回，里面的 socket 连不上，Python 的多进程就起不来。
@@ -781,8 +814,9 @@ pub enum JobStatus { Running, Exited { code: Option<i32> }, Stopped }
   - `[<名>] private keys are hidden and no ssh-agent with a key is available here; use https, or outside: true`
 - （第 2A 批）`sandbox` 里，和 Windows 的 `local` 里，命令的第一个词在 `known_cli.toml` 里、写着会在后台留进程（`base.md` B-263、B-264），这个会话又没给它点过头：跑完加一行 `[sandbox] playwright-cli keeps a process running between commands, and this sandbox stops it when a command ends. Ask the user to run: openagent pack add npm:@playwright/cli`；Windows 上没有隔离，可命令一完，作业对象把后台的也收了（E-104），写 `[local] playwright-cli keeps a process running between commands, and on Windows it is stopped when a command ends. Ask the user to run: openagent pack add npm:@playwright/cli`（别的系统的 `local` 里它留得住，不写）。不看退出码：第一条命令多半说成功，下一条才说没打开。别的会留后台的程序不在名单里，工具说明里已经写了用 `background`。
 - E-187 **挡住的是哪个程序，就说哪个。** 退出码不是 0，命令里拆得出（`act.md` P-13）下面这些程序，它要的那一处在这台机器上真的有、又被藏着，就换成这一句（不看输出里写什么，也占 E-91 的 3 次）：`docker` `docker-compose` `podman`（控制口）、`aws` `gcloud` `az` `terraform`（E-14 的登录目录）、`git commit` `git tag` 而配置里开了 GPG 签名（`~/.gnupg`）。命令里没点名、输出里却有“没找到登录”那句话的，照同样两样看，对得上也换：`Unable to locate credentials`（boto3）看 `~/.aws`，`Your default credentials were not found`（google-auth）看 `~/.config/gcloud`，`failed to retrieve a token from the included credentials`（azure-identity）看 `~/.azure`，话里的名字写 `aws`、`gcloud`、`az`。理由：`python3 report.py` 里用了 boto3，命令上看不出它要 `aws`；不说，模型会去重装库、叫你重新登录。Linux 上那个程序是 `snap` 装的（E-229），也换成这一句，中间写 `it was installed with snap, which cannot start in this sandbox`。话是 `[sandbox] docker is probably fine: this sandbox hides what it needs (~/.docker/run/). Run the command again with "outside": true; the user is asked once.`，程序名和路径照实际的写。E-91 的六个词另外不分大小写：Go 写的程序都用小写。
+  - **查进程、查端口的另算。** `lsof`、`ps`、`pgrep`、`pkill`、`killall` 当命令用的：这个词前面只隔空格就是开头、换行、`|`、`;`、`&`、`(`、`{`、反引号、`!`，或 `if`、`while`、`until`、`then`、`do`、`else`；中间隔着 `VAR=x`、`timeout 5`、`time`、`nice`、`nohup`、`env`、`sudo` 的也算，写成 `/usr/sbin/lsof` 的也算（不拆命令，`$(lsof -ti :3000)` 也认；`docker ps`、`sudo docker ps`、`echo lsof` 不认）。隔离里看不到别的命令起的进程，macOS 上 `pgrep`、`pkill` 干脆报错；看上去都和“没人占着、没在跑”一样，还可能退出 0（`lsof -i :3000 || echo free`、`ps aux | head`）。所以不看输出，每个会话头一次用到就接一句，不占 E-91 的 3 次。E-91 那六个词只出现在小 `ps` 自己印的 `ps: ` 开头那行时，不接 E-91 那句（不然第二次起会接上不相干的）；别的行里也有，照旧接：`[sandbox] lsof, ps, pgrep, pkill and killall cannot see programs started by other commands here, so an empty answer or an error does not mean nothing is running. Run the command again with "outside": true; the user is asked once.`。退出码 127（没装）、带着 `outside: true` 跑的、环境是 `container` 或 `local` 的不说。
 - E-92 **限不住就不开工，不假装限了。** 写了上限（`base.md` B-229），选中的环境又限不住其中哪一样（问 `caps().limits`；没探过的当限不住），工厂报 `Unavailable`：`cannot limit <限不住的几样> in <环境名>: <what> | to allow: <fix>, set env = "container", or remove <limits_from 记的，没记写键名>`，几样之间用 `, ` 隔开，没有 `fix` 就不写那一段。`what`、`fix` 是 E-192 那张表的；没探过的 `what` 是 `this system was not checked`；`local` 四样都限不住，`what` 是 `local runs commands without a sandbox`。例如 `cannot limit memory in sandbox: macOS has no way to limit one command | to allow: set env = "container", or remove env.memory`。理由：以为限了其实没限，会把整台机器拖死。
-- E-93 环境变量：一期的白名单，加 E-11、E-13 用到的变量和 `JAVA_HOME`、`NVM_DIR`、`GOPATH`、`PNPM_HOME`；不加的话，改过 `$CARGO_HOME` 的人编译不了。三个环境都给 `OPENAGENT_SESSION=<会话>`（`openagent undo` 靠它认出是谁在撤）、`GIT_TERMINAL_PROMPT=0`（E-175）。Windows 的 `local` 也显式给 E-21 的每会话 `TMPDIR`。`sandbox` 里再给 `TMPDIR`、`TMUX_TMPDIR`、`OPENAGENT_SANDBOX=1`、`SSH_AUTH_SOCK`（E-16）；容器给什么看 E-44。
+- E-93 环境变量：一期的白名单，加 E-11、E-13 用到的变量和 `JAVA_HOME`、`NVM_DIR`、`GOPATH`、`PNPM_HOME`；不加的话，改过 `$CARGO_HOME` 的人编译不了。三个环境都给 `OPENAGENT_SESSION=<会话>`（`openagent undo` 靠它认出是谁在撤）、`GIT_TERMINAL_PROMPT=0`（E-175）。Windows 的 `local` 也显式给 E-21 的每会话 `TMPDIR`。`sandbox` 里再给 `TMPDIR`、`TMUX_TMPDIR`、`OPENAGENT_SANDBOX=1`、`SSH_AUTH_SOCK`（E-16），macOS 上 `PATH` 最前面加放小 `ps` 的那个只读目录（E-26）；容器给什么看 E-44。
 - E-174 Linux 上内存不够时，先死的是命令，不是主程序：帮手把自己的 `/proc/self/oom_score_adj` 调到 500；`local` 起完进程，由主程序写 `/proc/<进程号>/oom_score_adj`，后面起的子进程都跟着。原来更高的不动，写不进就算了。理由：不然一条吃内存的编译会让系统把 Gateway 一起停掉。
 - E-184 主程序把能同时打开的文件数提上去以后（`gateway.md` S-131），你的命令照旧用原来的数。`env::keep_files(first, now)` 进程里记一次；`env::files()` 读，没记过是 `None`。`local`、`sandbox` 起 shell 命令时，记过就在包装的最前面加 `ulimit -S -n <first> 2>/dev/null;`，没记过一个字不加；`container` 不加，里面的数由引擎定。理由：全仓库不许 `unsafe`，不能在起进程前改；有的老程序见到大数会变慢或出错。
 - E-175 Unix 上每个进程开自己的会话（`setsid`；进程组编号仍等于进程号，整组杀不变）。要读终端的程序（`sudo`、`ssh` 问口令、`git` 问密码）马上报错，不会停在那里等到超时。理由：只换进程组的话，它还连着你的终端，一读就被系统挂起。Windows 上起子进程一律带 `CREATE_NO_WINDOW`：开机服务拉起的 Gateway 没有控制台，不带的话每条命令都会闪一个黑窗、抢走焦点。要窗口的图形程序不受影响。
@@ -1035,8 +1069,13 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
 
 **怎么做**
 
-- **T2**（`macos-15`）：用第 4 节的规则跑第 1 节的表，外加没查到文档的缓存目录、跨命令 `kill`、GPG 签名，和 `ps -Eww -ax` 看不看得到别的会话的环境变量。看得到：去掉 E-26 里 `ps` 的 `no-sandbox`，只许看同一个隔离里的，日常的 `ps -p $$` 还要能用；还挡不住，令牌改走转发口，不放环境变量。不通过：把失败的路径或系统服务一个一个补进 E-11、E-27，写明谁要的；补了还不行，停下告诉 owner，不靠 `outside`（E-91）。
+- **T2**（`macos-15`）：用第 4 节的规则跑第 1 节的表，外加没查到文档的缓存目录、跨命令 `kill`、GPG 签名，和 `ps -Eww -ax`、直接调 `sysctl(KERN_PROCARGS2)` 看不看得到别的会话的环境变量。三种写法各跑一遍：①放行 `/bin/ps`、带 `no-sandbox` ②去掉那一行 ③E-26 现在的写法（五句规则加小 `ps`）。③两样都看不到，日常的 `ps -p $$` 还能用，才算过；③也挡不住，令牌改走转发口，不放环境变量。不通过：把失败的路径或系统服务一个一个补进 E-11、E-27，写明谁要的；补了还不行，停下告诉 owner，不靠 `outside`（E-91）。
+  - 2026-12-28 T2 实测（`macos-15`，运行见 PR #376 正文）：E-26 五句规则、E-27 名单、`PS_SCRIPT` 原样抄，`PATH` 最前放 `$TRIAL/psbin/ps`。日常表 read、write-work、write-tmp、git、cargo、npm、tls、venv、local-server、test 直接跑与隔离内退出码都是 0；写假家目录直接 0、隔离内 denied；未预置的 husky install、pip install、任意外网 curl、git ssh、docker build、brew、sudo、npm i -g、cargo install、git config --global、swift build 打印 SKIP 和原因；`/usr/bin/true` 50 遍中位大约 direct 2 ms、sandbox 10 ms、差约 8 ms；`/var/run/docker.sock` 规则写真实路径 `/private/var/run/docker.sock`。GPG 仓库放在能写目录，`GNUPGHOME` 在可写 TMPD，藏 `private-keys-v1.d`，只放行 gpg-agent socket：隔离内提交 works，私钥目录 refused；E-14 是否放宽仍待定。跨命令 kill 另一个 `sandbox-exec` 进程 refused（`Operation not permitted`）。
+  - T2 `peek.py` 表（同一运行；隔离外和隔离里被读的都是 `python3`）：规则 a、b、e26、m、o、r、bo、b1、ps-with、ps-without 中，`m`、`bo` 隔离外看到 ONE；其余八份隔离外读 `errno 1`；十份同隔离都看到 MINE。`ps -Eww -ax`：`ps-with` one=1；`ps-without` one=0 且 pid_rc=126（`/bin/sh: /bin/ps: Operation not permitted`）；`ps-b1` one=0，`ps -o pid= -p $$` rc=0，own=1678、pid=1678。正控：隔离外 `python3` 和 `/usr/bin/perl` 都读到 `MARK=ONE`（rc=0）；隔离外读跨隔离目标 `MARK=TWO`，`python3`、`/usr/bin/perl`、`lsof -p` 三样都 rc=0（走到目标进程）。
+  - T2 同隔离 `lsof` 端口三项（运行见 PR #376 正文）：直接跑 `lsof -nP -iTCP:49180 -sTCP:LISTEN` rc=0，输出含 `Python` 和 `(LISTEN)`；同一份 E-26 规则 `sandbox-exec` 里同样命令 rc=0，输出含 `Python` 和 `(LISTEN)`；第二个 `sandbox-exec` 查同一端口 rc=1，空输出（查不到），此之前隔离外查第一隔离里开的同一端口 rc=0、含 `LISTEN`。
+  - T2 跨隔离（同一份五句规则，另起 `sandbox-exec` 跑 `MARK=TWO` 的 `python3`，pid=1741）：当前隔离里 `python3` rc=1 hidden errno 1，`/usr/bin/perl` rc=1 hidden errno Operation not permitted，`lsof -p` rc=1 空输出；`kill` 该进程 refused（`Operation not permitted`）。
 - **T3**（`ubuntu-24.04`）：四种都跑：什么都不拦、只盖 socket 文件、再加 landlock、拦 `AF_UNIX`；加跑 Python 3.14 多进程和 `tsx`。“盖文件加 landlock”挡不住 `docker.sock` 或抽象 socket，或者弄坏工具：谨慎档改用 `seccompiler` 拦 `AF_UNIX`，平衡档写明没挡。另照 E-190 起一次，看内存真的限住、旁边的帮手还活着、整组杀得干净。另起一个不放开限制、只装 E-110 那份配置的作业，看隔离起不起得来、里面再开一层行不行；第二样不行，E-110 那句 `note` 会说。
+  - 2026-12-28 T3 实测（`ubuntu-24.04`，open 与 locked 运行见 PR #376 正文）：四种拦法四项结果：什么都不拦 file=0 abstract=0 python=0 tsx=0；只盖 `/run` 文件 socket ENOENT、abstract=0、python=0、tsx=0；真 landlock ABI 8（`Scope::AbstractUnixSocket`）文件 socket ENOENT、抽象 socket EPERM、python=0、tsx=0；真 seccomp 拦 `AF_UNIX` 自检 `inet ok unix EPERM`，Python 3.14 和 `tsx` 都失败（PermissionError / EPERM），故 E-33 保持不拦 `AF_UNIX`。helper 在 `target/trial/bin` 和 `/tmp/oa-helper` 都 rc=0，去掉 `--ro-bind` 后 `/tmp` 那份 rc=1（No such file or directory）。不套 `systemd-run` 分配 400 MiB 成功（eval 0）；`--scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0` 被 OOM 杀 rc=137、oom_kill=1、journal_rc=0、journal_bytearray=0；按进程组 `kill -KILL -- -<pgid>` 后 2 秒内 leftovers=0、units=0；去掉 `Delegate=yes` 结果不稳定，见过 helper 报告的 rc=143 oom_kill=1 bytes=47（`SCOPE_HELPER signal=TERM oom_kill=1`）、rc=137 oom_kill=1 bytes=175（`SCOPE_HELPER rc=137 memmax=67108864 oom_kill=1`），也见过 rc=137 oom_kill=? bytes=0（helper 没来得及报），详情见 PR #376 正文。locked 作业装 AppArmor 配置前 bwrap rc=1（`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`），装后 rc=0，内层 bwrap `--unshare-user --ro-bind / / /bin/true` rc=0（外层带 `--unshare-net`）。
 - **T4**（同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。不通过：换个地方放、换种挂法；再不行，单独出一个小程序，`BoxConfig.helper` 指它。
 - **退路也要过这八条**：`run.sh` 换成退路的写法再跑，全绿才合。补的路径、选的退路写进 E-11、E-26、E-27、E-32、E-33、E-190，结论写在这一节（后面的卡看不到 PR）。令牌改走转发口、平衡档不挡抽象 socket、CI 的机器上限不住、单独出一个小程序，都要动别的卡：停下告诉 owner，先改卡再开 P15-G01。“照实说限不住”（E-192）只留给用户自己的机器。
 - **T9**（第 3 批，P15-E25）：装 gVisor 跑第 7 节。不通过：到租的那台 Linux 上装，两条真跑的改成 `on: hand`；还不行，停下告诉 owner。
@@ -1080,6 +1119,7 @@ handles_per_24h = 10  # 打开的文件（Windows 是句柄）：最后一小时
 | 没有隔离时，写文件工具不写 `.git` 里面（E-8） | 藏一段配置，下一条 `git status` 就在你电脑上替它跑 | 直接改 `.git/config` | 只在 `local` | 用命令：`git config`、`git remote add` | `dot_github_still_writable`、`git_folder_is_locked_only_without_a_sandbox` |
 | 包的 `host/` 隔离里看不到（E-178） | 改掉隔离外要起的程序、读走浏览器的登录 | 包的脚本把自己的数据放错地方 | 平衡、谨慎 | 放在 `pack-data/<包>/` 别处；`outside: true` | `host_pack_uses_its_own_folder` |
 | 不许连 docker 等控制口，和 `/tmp` 里 tmux、VS Code 的 | 经它们拿到整台机器 | `docker build`、`docker compose`、testcontainers | 平衡、谨慎 | `outside: true`，可记住这一类；在 `rw` 里明写那个 socket（E-165） | `os_bwrap_python_multiprocessing`、`docker_sock_in_rw_works` |
+| macOS 看不到别的进程的参数和环境变量，`ps` 只答 `-p`（E-26） | 读走别的会话、别的程序环境变量里的密钥 | `ps aux`、`ps -o comm=`、`top`、`pgrep`、`pkill`、`killall`；`lsof` 只列同一条命令里起的，别的命令起的服务一行都不印、退出码 1，**不等于端口空着**，每个会话头一次用到，结果后面接一句提醒（E-187），要 `outside: true` 才查得准 | 平衡、谨慎 | `outside: true` | `os_seatbelt_daily` |
 | macOS 不许叫起别的程序（`open`、`osascript`），隔离里不能再套隔离 | 让隔离外的程序替它干活 | 自动打开浏览器；`swift build` | 平衡、谨慎 | `outside: true`；`--disable-sandbox` | `os_seatbelt_local_server` |
 | 只能连名单里的域名 | 把数据发到陌生地方 | 新网址、数据库直连、ssh | 谨慎档和收紧后 | `hosts` 批一次；加进名单；`outside: true` | `careful_local_test_server_ok` |
 | Linux 谨慎档连不到另一条命令起的服务 | 断网的连带后果 | 跨命令访问开发服务器 | 谨慎档 | 写在同一条命令里；容器；平衡档 | `careful_same_command_server_ok` |
@@ -1115,7 +1155,7 @@ handles_per_24h = 10  # 打开的文件（Windows 是句柄）：最后一小时
 
 ## 拿不准
 
-- `(target same-sandbox)` 认不认两次 `sandbox-exec` 起的是同一个隔离：没查到，T2 里试。不认的话，命令 `kill` 不掉别的命令起的进程，只能用 `process` 停。
+- `(target same-sandbox)` **不认**两次 `sandbox-exec` 起的是同一个隔离，规则一字不差也不认（2026-12-28 macOS 26.3 实测：互相读不到环境变量，`lsof` 查不到，`kill` 也不让）。所以命令 `kill` 不掉别的命令起的进程，只能用 `process` 停。`macos-15` 由 T2 再试一次。
 - `sandbox-exec` 标着弃用，哪天拿掉没查到。拿掉了，macOS 就退到容器或批准。
 - GPG 签名能不能像 ssh-agent 那样只放行它的 socket、藏住 `private-keys-v1.d`：T2、T3 里试，行就改 E-14。
 - macOS 谨慎档放开了本机回环：命令能经你没写进系统代理的转发程序出去。

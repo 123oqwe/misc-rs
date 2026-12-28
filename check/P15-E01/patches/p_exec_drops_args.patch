@@ -1,5 +1,5 @@
 diff --git a/crates/agent-cli/src/os_box.rs b/crates/agent-cli/src/os_box.rs
-index 63d4db8d..15923299 100644
+index cecc7460..8960d107 100644
 --- a/crates/agent-cli/src/os_box.rs
 +++ b/crates/agent-cli/src/os_box.rs
 @@ -30,7 +30,7 @@ fn exec(args: &[OsString]) -> ExitCode {
@@ -8,6 +8,6 @@ index 63d4db8d..15923299 100644
      };
 -    let error = Command::new(program).args(&args[1..]).exec();
 +    let error = Command::new(program).exec();
-     let _ = writeln!(io::stderr(), "openagent: {error}");
-     ExitCode::from(1)
- }
+     let _ = writeln!(
+         io::stderr(),
+         "openagent: {}: {error}",

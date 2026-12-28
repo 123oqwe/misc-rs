@@ -1,7 +1,7 @@
 {
   "card": "P15-E01",
-  "base": "09d389b21359e49d26e486a7f685940f6c844be9",
-  "head": "03f691351d1cf748e0fe4ced58b92af7654eb41e",
+  "base": "4be7ebc8e08ca7f8fac8e5937dbebf001cb1eefd",
+  "head": "8d538145272a080ce78cd66ce0f4d258c1675907",
   "patches": [
     {
       "id": "p_exec_drops_args",
@@ -17,7 +17,7 @@
     {
       "id": "p_put_writes_empty",
       "file": "crates/agent-cli/src/os_box.rs",
-      "line": 65,
+      "line": 69,
       "reject": false,
       "cases": [
         "hidden_commands_do_not_read_config"

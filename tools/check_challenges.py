@@ -143,7 +143,12 @@ def main():
             bad += check(i, L, C.get(i), outer)
     if not a.files:
         miss = sorted(set(C) - set(seen))
-        bad += [f"{len(miss)} cards have no challenge: {' '.join(miss[:12])}..."] if miss else []
+        fix_miss = [i for i in miss if C[i].get("kind") == "fix"]
+        other_miss = [i for i in miss if C[i].get("kind") != "fix"]
+        if fix_miss:
+            bad += [f"{len(fix_miss)} 张修复卡缺挑战: {' '.join(fix_miss[:12])}..."]
+        if other_miss:
+            bad += [f"{len(other_miss)} cards have no challenge: {' '.join(other_miss[:12])}..."]
     print(f"{len(seen)} cards checked, {len(bad)} problems")
     for b in bad:
         print("  -", b)
