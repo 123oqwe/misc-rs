@@ -2593,6 +2593,223 @@ class X45FixForwardChecks(unittest.TestCase):
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
 
+class BreakScriptChallengeChecks(unittest.TestCase):
+    def _materials(self, challenge):
+        card = {"id": "P1-R77", "title": "x", "contract": {"reject": "reject it"}, "cases": [
+            {"name": "a_pass", "kind": "err", "expect": "pass"},
+            {"name": "b_fail", "kind": "err"},
+            {"name": "c_reject", "kind": "err"},
+        ]}
+        challenges = [{"kind": "mutation", "when": "pr", "catches": "x"}]
+        manifest = {
+            "card": "P1-R77", "base": "b" * 40, "head": "h" * 40,
+            "patches": [
+                {"id": "p1", "file": "crates/a/src/a.rs", "line": 10, "cases": ["a_pass"],
+                 "assertion": "a_pass assertion", "patch": "p1.patch"},
+                {"id": "p2", "file": "crates/a/src/b.rs", "line": 20, "cases": ["b_fail"],
+                 "assertion": "b_fail assertion", "patch": "p2.patch"},
+                {"id": "rej", "file": "crates/a/src/c.rs", "line": 30, "reject": True, "cases": ["c_reject"],
+                 "assertion": "c_reject assertion", "patch": "rej.patch"},
+            ],
+            "challenges": [{"id": "ch1", "when": "pr", "catches": "x", **challenge}],
+        }
+        return card, challenges, manifest
+
+    def test_mutation_challenge_cases_script_exclusive_and_required_fields(self):
+        b = break_module()
+        good_script = {"patch": "ch1.patch", "assertion": "script assertion",
+                       "script": "check/run.sh", "files": ["check/helper.py"]}
+        self.assertEqual(b["verify_materials"](*self._materials(good_script)), [])
+        good_cases = {"patch": "ch1.patch", "assertion": "a_fail assertion",
+                      "cases": ["b_fail"], "passed": True, "exit": 0}
+        self.assertEqual(b["verify_materials"](*self._materials(good_cases)), [])
+        for label, extra in (
+            ("both", {"cases": ["b_fail"], "script": "check/run.sh"}),
+            ("neither", {}),
+            ("no_patch", {"assertion": "script assertion", "script": "check/run.sh"}),
+            ("no_assertion", {"patch": "ch1.patch", "script": "check/run.sh"}),
+            ("cases_no_assertion", {"patch": "ch1.patch", "cases": ["b_fail"]}),
+        ):
+            payload = {"patch": "ch1.patch", "assertion": "script assertion"}
+            payload.update(extra)
+            payload.pop("patch", None) if label == "no_patch" else None
+            payload.pop("assertion", None) if label == "no_assertion" else None
+            payload.pop("cases", None) if label == "cases_no_assertion" else None
+            if label == "neither":
+                payload = {"patch": "ch1.patch", "assertion": "script assertion"}
+            elif label == "both":
+                payload = {"patch": "ch1.patch", "assertion": "script assertion",
+                           "cases": ["b_fail"], "script": "check/run.sh"}
+            self.assertTrue(b["verify_materials"](*self._materials(payload)), label)
+
+    def test_run_round_mutation_script_positive_and_files_from_check(self):
+        b = break_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "r"
+            root.mkdir()
+            git_repo(str(root), "init", "-b", "main")
+            write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+            write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                "P1-X77": [{"kind": "mutation", "when": "pr", "catches": "mut"}]}}))
+            write(root, "product.py", 'VALUE = "ok"\n')
+            write(root, "product2.py", 'OK = True\n')
+            write(root, "tools/tests/test_check.py", (
+                "import pathlib, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_x(self):\n"
+                "        p = pathlib.Path('product.py').read_text()\n"
+                "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                "        q = pathlib.Path('product2.py').read_text()\n"
+                "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                "unittest.main()\n"))
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "base")
+            base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            write(root, "feature.txt", "new\n")
+            git_repo(str(root), "add", "feature.txt")
+            git_repo(str(root), "commit", "-m", "head")
+            head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                  "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+            p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                  "-OK = True\n+OK = False\n")
+            rej = p1.replace("bad", "worse")
+            ch_patch = p1.replace("bad", "bad2")
+            helper = ("import pathlib, sys\n"
+                      "t = pathlib.Path('product.py').read_text()\n"
+                      "if 'bad2' in t:\n    print('boom script assertion')\n    sys.exit(1)\n"
+                      "print('before ok')\n")
+            check_json = {
+                "card": "P1-X77", "base": base, "head": head,
+                "patches": [
+                    {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                    {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                     "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                    {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                     "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                ],
+                "challenges": [{"id": "ch1", "when": "pr", "catches": "mut",
+                                "patch": "chk/ch1.patch", "assertion": "script assertion",
+                                "script": "check/run.sh", "files": ["check/helper.py"]}],
+            }
+            write(root, "check.json", json.dumps(check_json))
+            write(root, "chk/p1.patch", p1)
+            write(root, "chk/p2.patch", p2)
+            write(root, "chk/rej.patch", rej)
+            write(root, "chk/ch1.patch", ch_patch)
+            write(root, "check/run.sh", '#!/usr/bin/env bash\npython3 -I "$(dirname "$0")/helper.py"\n')
+            write(root, "check/helper.py", helper)
+            git_repo(str(root), "checkout", "-b", "check/P1-X77")
+            git_repo(str(root), "add", ".")
+            git_repo(str(root), "commit", "-m", "check")
+            check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+            outcomes = pathlib.Path(tmp) / "out.json"
+            errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+            self.assertEqual(errors, [])
+            data = json.loads(outcomes.read_text(encoding="utf-8"))
+            rec = next(r for r in data["results"] if r["id"] == "ch1")
+            self.assertEqual(rec["status"], "caught")
+            self.assertEqual(rec["before_exit"], 0)
+            self.assertNotEqual(rec["patched_exit"], 0)
+            self.assertEqual(rec["restored_exit"], 0)
+            self.assertIn("script assertion", rec["patched_output"])
+
+    def test_run_round_mutation_script_failures_all_red(self):
+        b = break_module()
+        def run_case(label, helper, patch_test=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp) / "r"
+                root.mkdir()
+                git_repo(str(root), "init", "-b", "main")
+                write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
+                    "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
+                    "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
+                write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
+                    "P1-X77": [{"kind": "mutation", "when": "pr", "catches": "mut"}]}}))
+                write(root, "product.py", 'VALUE = "ok"\n')
+                write(root, "product2.py", 'OK = True\n')
+                write(root, "tools/tests/test_check.py", (
+                    "import pathlib, unittest\n"
+                    "class T(unittest.TestCase):\n"
+                    "    def test_x(self):\n"
+                    "        p = pathlib.Path('product.py').read_text()\n"
+                    "        self.assertIn('VALUE = \"ok\"', p, 'product must say ok')\n"
+                    "        q = pathlib.Path('product2.py').read_text()\n"
+                    "        self.assertIn('OK = True', q, 'product2 must say ok')\n"
+                    "unittest.main()\n"))
+                git_repo(str(root), "add", ".")
+                git_repo(str(root), "commit", "-m", "base")
+                base = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+                write(root, "feature.txt", "new\n")
+                git_repo(str(root), "add", "feature.txt")
+                git_repo(str(root), "commit", "-m", "head")
+                head = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+                p1 = ("--- a/product.py\n+++ b/product.py\n@@ -1 +1 @@\n"
+                      "-VALUE = \"ok\"\n+VALUE = \"bad\"\n")
+                p2 = ("--- a/product2.py\n+++ b/product2.py\n@@ -1 +1 @@\n"
+                      "-OK = True\n+OK = False\n")
+                rej = p1.replace("bad", "worse")
+                if patch_test:
+                    ch_patch = ("--- a/tools/tests/test_check.py\n+++ b/tools/tests/test_check.py\n"
+                                "@@ -1 +1 @@\n-import pathlib, unittest\n+import pathlib, unittest  # changed\n")
+                else:
+                    ch_patch = p1.replace("bad", "bad2")
+                check_json = {
+                    "card": "P1-X77", "base": base, "head": head,
+                    "patches": [
+                        {"id": "p1", "file": "product.py", "line": 1, "cases": ["x"],
+                         "assertion": "product must say ok", "patch": "chk/p1.patch"},
+                        {"id": "p2", "file": "product2.py", "line": 1, "cases": ["x"],
+                         "assertion": "product2 must say ok", "patch": "chk/p2.patch"},
+                        {"id": "rej", "file": "product.py", "line": 1, "reject": True, "cases": ["x"],
+                         "assertion": "product must say ok", "patch": "chk/rej.patch"},
+                    ],
+                    "challenges": [{"id": "ch1", "when": "pr", "catches": "mut",
+                                    "patch": "chk/ch1.patch", "assertion": "script assertion",
+                                    "script": "check/run.sh", "files": ["check/helper.py"]}],
+                }
+                write(root, "check.json", json.dumps(check_json))
+                write(root, "chk/p1.patch", p1)
+                write(root, "chk/p2.patch", p2)
+                write(root, "chk/rej.patch", rej)
+                write(root, "chk/ch1.patch", ch_patch)
+                write(root, "check/run.sh", '#!/usr/bin/env bash\npython3 -I "$(dirname "$0")/helper.py"\n')
+                write(root, "check/helper.py", helper)
+                git_repo(str(root), "checkout", "-b", "check/P1-X77")
+                git_repo(str(root), "add", ".")
+                git_repo(str(root), "commit", "-m", "check")
+                check = git_repo(str(root), "rev-parse", "HEAD").stdout.strip()
+                outcomes = pathlib.Path(tmp) / "out.json"
+                errors = b["run_round"](str(root), "P1-X77", base, head, check, str(outcomes))
+                self.assertTrue(errors, label)
+                self.assertTrue(outcomes.is_file(), label)
+                data = json.loads(outcomes.read_text(encoding="utf-8"))
+                rec = next(r for r in data["results"] if r["id"] == "ch1")
+                self.assertNotEqual(rec.get("status"), "caught", label)
+        run_case("before_fail", "import sys\nprint('script assertion')\nsys.exit(1)\n")
+        run_case("patched_pass", "print('always ok')\n")
+        run_case("wrong_error", (
+            "import pathlib, sys\n"
+            "if 'bad2' in pathlib.Path('product.py').read_text():\n"
+            "    print('different error'); sys.exit(1)\nprint('ok')\n"))
+        run_case("compile_error", (
+            "import pathlib, sys\n"
+            "if 'bad2' in pathlib.Path('product.py').read_text():\n"
+            "    print('error[E0425]: script assertion in compile error'); sys.exit(1)\nprint('ok')\n"))
+        run_case("restore_fail", (
+            "import pathlib, sys\n"
+            "p = pathlib.Path('.calls'); n = int(p.read_text()) if p.exists() else 0\n"
+            "p.write_text(str(n + 1))\n"
+            "if n == 0: print('ok'); sys.exit(0)\n"
+            "if 'bad2' in pathlib.Path('product.py').read_text():\n"
+            "    print('script assertion'); sys.exit(1)\n"
+            "print('restored failed'); sys.exit(1)\n"))
+        run_case("patch_tests", "print('ok')\n", patch_test=True)
+
+
 def old_deps_digest(plan_mod, root):
     p = plan_mod["Plan"](pathlib.Path(root))
     d = {k: sorted(v) for k, v in p.deps.items()}
@@ -3884,7 +4101,7 @@ class GateAndBreakChecks(unittest.TestCase):
             ],
             "challenges": [
                 {"id": "ch1", "when": "pr", "catches": "x", "cases": ["b_fail"],
-                 "patch": "ch1.patch", "passed": True, "exit": 0},
+                 "patch": "ch1.patch", "assertion": "b_fail assertion", "passed": True, "exit": 0},
                 {"id": "ch2", "when": "pr", "catches": "pair-catch", "case": "b_fail", "cases": ["b_fail"],
                  "script": "ch2.sh", "passed": True, "exit": 0},
             ],
