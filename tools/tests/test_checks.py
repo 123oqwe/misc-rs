@@ -1053,6 +1053,159 @@ def mkcard(i, **kw):
     return fields
 
 
+class P15D01TrialChecks(unittest.TestCase):
+    def _text(self, rel):
+        p = TOOLS.parent / rel
+        self.assertTrue(p.is_file(), f"missing {rel}")
+        return p.read_text(encoding="utf-8")
+
+    def _trial_errors(self, text):
+        errors = []
+        if "workflow_dispatch:" not in text:
+            errors.append("trial.yml has no workflow_dispatch")
+        head = text.split("permissions:", 1)[0]
+        for bad in ("push:", "pull_request:", "schedule:"):
+            if bad in head:
+                errors.append(f"trial.yml self-triggers on {bad}")
+        for token in ("script:", "system:", "userns:", "macos-15", "macos-15-intel",
+                      "ubuntu-24.04-arm", "windows-2025", "tools/trial/", "run.sh", "Cargo.toml",
+                      "RESULT ", "commit:", "runs-on: ${{ inputs.system }}", "uname -m",
+                      "architecture mismatch", 'bash "$base/run.sh"', "cargo run --release --locked"):
+            if token not in text:
+                errors.append(f"trial.yml misses {token}")
+        if "exit 1" not in text:
+            errors.append("trial.yml never fails on missing script or RESULT fail")
+        if "echo " in text and "RESULT" not in text.split("echo ", 1)[1][:80]:
+            errors.append("trial.yml only echoes")
+        return errors
+
+    def test_trial_never_runs_by_itself(self):
+        text = self._text(".github/workflows/trial.yml")
+        self.assertEqual([], self._trial_errors(text))
+        self.assertTrue(self._trial_errors(text.replace("workflow_dispatch:", "push:\n  branches: [main]\nworkflow_dispatch:", 1)))
+        self.assertTrue(self._trial_errors(text.replace("RESULT ", "")))
+
+    def _script_command(self, root, name):
+        base = pathlib.Path(root) / "tools/trial" / name
+        if (base / "run.sh").is_file():
+            return ["bash", str(base / "run.sh")], None
+        if (base / "Cargo.toml").is_file():
+            return ["cargo", "run", "--release", "--locked", "--manifest-path", str(base / "Cargo.toml")], None
+        avail = sorted(p.name for p in (pathlib.Path(root) / "tools/trial").iterdir() if p.is_dir())
+        return None, f"no trial {name}; available: {', '.join(avail)}"
+
+    def _receipt_errors(self, text, truth):
+        lines = text.splitlines()
+        errors = []
+        if lines[:4] != [f"script: {truth['script']}", f"system: {truth['system']}",
+                          f"userns: {truth.get('userns', '-')}", f"commit: {truth['commit']}"]:
+            errors.append("bad four header lines")
+        for line in lines[4:]:
+            if line.startswith("RESULT ") and line.endswith(" fail"):
+                errors.append("a RESULT failed")
+        for need in truth.get("results", []):
+            if f"RESULT {need} ok" not in lines and f"RESULT {need} fail" not in lines:
+                errors.append(f"missing RESULT {need}")
+        if truth.get("arch") and truth["arch"] not in text:
+            errors.append("wrong architecture")
+        return errors
+
+    def test_one_script_one_system(self):
+        text = self._text(".github/workflows/trial.yml")
+        self.assertEqual([], self._trial_errors(text))
+        self.assertTrue(self._trial_errors(text.replace("runs-on: ${{ inputs.system }}", "runs-on: ubuntu-24.04")))
+        self.assertTrue(self._trial_errors(text.replace('actual="$(uname -m)"', 'actual="$expect"')))
+        self.assertTrue(self._trial_errors(text.replace('bash "$base/run.sh"', 'true')))
+        self.assertTrue(self._trial_errors(text.replace("cargo run --release --locked", "true")))
+        with tempfile.TemporaryDirectory() as tmp:
+            write(tmp, "tools/trial/skills/run.sh", "#!/bin/sh\n")
+            write(tmp, "tools/trial/line/Cargo.toml", "[package]\nname='line'\n")
+            cmd, err = self._script_command(tmp, "skills")
+            self.assertIsNone(err)
+            self.assertTrue(cmd[0] == "bash" and cmd[1].endswith("skills/run.sh"))
+            cmd, err = self._script_command(tmp, "line")
+            self.assertTrue(cmd[:4] == ["cargo", "run", "--release", "--locked"] and cmd[-1].endswith("line/Cargo.toml"))
+            cmd, err = self._script_command(tmp, "nope")
+            self.assertIsNone(cmd)
+            self.assertIn("skills", err)
+            self.assertIn("line", err)
+        truth = {"script": "line", "system": "windows-2025", "userns": "-", "commit": "abc123",
+                 "arch": "x86_64", "results": ["sqlite_builds_on_five_targets"]}
+        good = "script: line\nsystem: windows-2025\nuserns: -\ncommit: abc123\nx86_64\nRESULT sqlite_builds_on_five_targets ok\n"
+        self.assertEqual([], self._receipt_errors(good, truth))
+        self.assertTrue(self._receipt_errors(good.replace("abc123", "old"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("x86_64", "aarch64"), truth))
+        self.assertTrue(self._receipt_errors(good.replace("RESULT sqlite_builds_on_five_targets ok", "RESULT sqlite_builds_on_five_targets fail"), truth))
+
+    def _userns_errors(self, text):
+        errors = []
+        for token in ("kernel.apparmor_restrict_unprivileged_userns", "bubblewrap", "sysctl",
+                      "locked", "open", "userns:", "-"):
+            if token not in text:
+                errors.append(f"userns recipe misses {token}")
+        if "val=1" not in text.replace(" ", "") and "=1" not in text:
+            errors.append("locked does not set 1")
+        if "=0" not in text:
+            errors.append("open does not set 0")
+        return errors
+
+    def test_locked_userns_is_a_choice(self):
+        text = self._text(".github/workflows/trial.yml")
+        self.assertEqual([], self._userns_errors(text))
+        self.assertTrue(self._userns_errors(text.replace("bubblewrap", "bwrap")))
+        self.assertTrue(self._userns_errors(text.replace("=0", "=1")))
+
+    def _sqlite_pick_errors(self, toml, lock, adr, results):
+        errors = []
+        fail = [r for r in results if not r["ok"]]
+        if fail:
+            target, why = fail[0]["system"], fail[0]["why"]
+            if "0.43.0" not in toml:
+                errors.append("must retry with rusqlite 0.43.0")
+            if 'name = "rusqlite"' not in lock or 'version = "0.43.0"' not in lock:
+                errors.append("lock must use rusqlite 0.43.0")
+            if "pick: rusqlite 0.43.0" not in adr or target not in adr or why not in adr:
+                errors.append("ADR must record 0.43.0 pick and first failure")
+        elif "pick: rusqlite 0.44.0" not in adr:
+            errors.append("ADR must pick rusqlite 0.44.0")
+        if len([r for r in results if not r["ok"]]) > 1 and "pick:" in adr:
+            errors.append("two failed versions must not pick")
+        return errors
+
+    def test_older_sqlite_is_tried_the_same_way(self):
+        toml = self._text("tools/trial/sqlite/Cargo.toml")
+        lock = self._text("tools/trial/sqlite/Cargo.lock")
+        main = self._text("tools/trial/sqlite/src/main.rs")
+        adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
+        self.assertIn("rusqlite", toml)
+        self.assertIn("bundled", toml)
+        self.assertIn("backup", toml)
+        self.assertIn("[workspace]", toml)
+        self.assertIn("rusqlite", lock)
+        self.assertIn('name = "trial-sqlite"', lock)
+        self.assertIn('name = "libsqlite3-sys"', lock)
+        for token in ("RESULT ", "integrity_check", "backup", "sqlx", "cargo", "metadata"):
+            self.assertIn(token, main)
+        t1 = next((line for line in adr.splitlines() if line.startswith("| T1 |")), "")
+        self.assertRegex(t1, r"pick: rusqlite 0\.(44\.0|43\.0)")
+        self.assertNotIn("还没跑", t1)
+        ok = [{"system": s, "ok": True} for s in ("macos-15", "macos-15-intel", "ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025")]
+        good_toml = 'rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }'
+        good_lock = 'name = "rusqlite"\nversion = "0.44.0"'
+        good_adr = "| T1 | ... | `P15-D01` | pick: rusqlite 0.44.0 |"
+        self.assertEqual([], self._sqlite_pick_errors(good_toml, good_lock, good_adr, ok))
+        bad = [dict(x) for x in ok]
+        bad[3] = {"system": "ubuntu-24.04-arm", "ok": False, "why": "over budget"}
+        bad_toml = 'rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }'
+        bad_lock = 'name = "rusqlite"\nversion = "0.43.0"'
+        bad_adr = "| T1 | ... | `P15-D01` | pick: rusqlite 0.43.0; 0.44.0 ubuntu-24.04-arm over budget |"
+        self.assertEqual([], self._sqlite_pick_errors(bad_toml, bad_lock, bad_adr, bad))
+        self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, bad_adr, bad))
+        self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, good_adr, bad))
+        two_bad = [dict(bad[0], ok=False, why="build"), bad[3]]
+        self.assertTrue(self._sqlite_pick_errors(good_toml, good_lock, good_adr, two_bad))
+
+
 def base_root(tmp, files, extras=None):
     root = pathlib.Path(tmp)
     write(root, "docs/tasks/frozen.json", json.dumps({"frozen": [{"glob": "**", "by": "P0-G05"}]}))
