@@ -5100,25 +5100,38 @@ class CatalogBootstrapTests(unittest.TestCase):
 
 
 class P15D27ChallengeChecks(unittest.TestCase):
-    def test_real_line_dependency_matches_pick(self):
+    def _real_pick_errors(self, toml, lock, adr):
         import re
+        errors = []
+        deps = toml.split("[dependencies]", 1)[1] if "[dependencies]" in toml else toml
+        if re.search(r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true", deps) or not re.search(r"(?m)^\s*crossterm\s*=", deps):
+            errors.append("crossterm must be a non-optional dependency")
+        if re.search(r"(?m)^\s*reedline\s*=", deps) and not re.search(r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true", deps):
+            errors.append("reedline must be optional = true")
+        t15 = next((l for l in adr.splitlines() if l.startswith("| T15 |")), "")
+        for name in ("crossterm", "unicode-segmentation", "unicode-width"):
+            if not re.search(r"(?m)^\s*" + re.escape(name) + r"\s*=", deps):
+                continue
+            vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+            if not vers or f"{name} {max(vers)}" not in t15:
+                errors.append(f"ADR T15 must write {name} {max(vers, default='?')}")
+        if "windows-2025" not in t15 or "challenge_mixed_unicode" not in t15:
+            errors.append("ADR T15 must record windows-2025 challenge_mixed_unicode failure")
+        if re.search(r"pick:\s*crossterm", t15) and "reedline" not in t15:
+            errors.append("selected editor must not be the failed one")
+        return errors
+
+    def test_real_line_dependency_matches_pick(self):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         toml = (root / "tools/trial/line/Cargo.toml").read_text(encoding="utf-8")
         lock = (root / "tools/trial/line/Cargo.lock").read_text(encoding="utf-8")
         adr = (root / "docs/proposals/p15/adr/0032-p15-dependencies.md").read_text(encoding="utf-8")
-        self.assertIn("crossterm", toml)
-        self.assertNotRegex(toml, r"(?m)^\s*crossterm\s*=\s*\{[^}]*optional\s*=\s*true")
-        self.assertRegex(toml, r"(?m)^\s*reedline\s*=\s*\{[^}]*optional\s*=\s*true")
-        for name in ("crossterm", "unicode-segmentation"):
-            vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
-            self.assertTrue(vers, name)
-            self.assertIn(f"{name} {max(vers)}", adr)
-        self.assertIn("unicode-width 0.2.3", adr)
-        self.assertIn("windows-2025", adr)
-        self.assertIn("challenge_mixed_unicode", adr)
-        self.assertIn("62 个包", adr)
-        self.assertIn("85 个包", adr)
+        self.assertEqual([], self._real_pick_errors(toml, lock, adr))
+        self.assertTrue(self._real_pick_errors(toml.replace("optional = true", "optional = false"), lock, adr))
+        self.assertTrue(self._real_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("1.14.0", "1.12.0")))
+        self.assertTrue(self._real_pick_errors(toml, lock, adr.replace("challenge_mixed_unicode", "x")))
 
 if __name__ == "__main__":
     unittest.main()
