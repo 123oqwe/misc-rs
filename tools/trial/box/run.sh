@@ -62,14 +62,15 @@ write_macos_profile() {
 (deny file-write-unlink (literal (param "HIDE_SSH")) (literal (param "HIDE_AWS")) (literal (param "WORK")))
 (deny file-read* file-write* (regex #"^/private/tmp/(openagent-|tmux-|ssh-|vscode-|emacs|\.X11-unix|\.ICE-unix|com\.apple\.launchd\.)"))
 (deny network-outbound (remote unix-socket (subpath (param "HIDE_SSH")) (subpath (param "HIDE_AWS"))))
-(deny file-read* file-write* (literal "/var/run/docker.sock"))
+(deny file-read* file-write* (literal "/private/var/run/docker.sock"))
+(deny network-outbound (remote unix-socket (literal "/private/var/run/docker.sock")))
 PROFILE
   {
     printf '(allow file-write*'
     local p
     for p in "$H_REAL/.cache" "$H_REAL/Library/Caches" \
       "$H_REAL/.cargo/registry" "$H_REAL/.cargo/git" "$H_REAL/.cargo/.package-cache" \
-      "$H_REAL/.cargo/.package-cache-mutate" "$H_REAL/.cargo/.global-cache" \
+      "$H_REAL/.cargo/.package-cache-mutate" "$H_REAL/.cargo/.global-cache" "$H_REAL/.cargo/.global-cache-journal" \
       "$H_REAL/.rustup/toolchains" "$H_REAL/.rustup/downloads" "$H_REAL/.rustup/tmp" "$H_REAL/.rustup/update-hashes" \
       "$H_REAL/.npm" "$H_REAL/Library/pnpm/store" "$H_REAL/.local/share/pnpm/store" "$H_REAL/.local/share/uv/python" \
       "$H_REAL/go/pkg/mod" "$H_REAL/go/pkg/sumdb" "$H_REAL/.gradle/caches" "$H_REAL/.gradle/daemon" \
@@ -114,11 +115,12 @@ PY
   write_macos_profile "$TRIAL/peek/m.sb" no $'(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))\n(allow sysctl-read (sysctl-name-prefix "kern."))\n(deny sysctl-read (sysctl-name "kern.procargs2"))'
   write_macos_profile "$TRIAL/peek/o.sb" no $'(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
   write_macos_profile "$TRIAL/peek/r.sb" no $'(deny default)\n(allow file* process-exec* process-fork mach* ipc* signal system* iokit*)\n(allow process-info* (target same-sandbox))\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.usrstack64") (sysctl-name "kern.boottime"))'
+  write_macos_profile "$TRIAL/peek/bo.sb" no $'(deny process-info*)\n(allow process-info* (target self))\n(allow process-info* (target same-sandbox))\n(deny sysctl-read)\n(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.") (sysctl-name-prefix "vm.") (sysctl-name-prefix "net.") (sysctl-name-prefix "security.") (sysctl-name-prefix "user."))\n(allow sysctl-read (sysctl-name-prefix "kern."))\n(deny sysctl-read (sysctl-name "kern.procargs2"))'
   MARK=ONE python3 -c 'import time; time.sleep(600)' &
   local outside=$!
   sleep 0.3
   local rule out
-  for rule in a b e26 m o r ps-with ps-without; do
+  for rule in a b e26 m o r bo ps-with ps-without; do
     local pf="$TRIAL/peek/$rule.sb"
     [ -f "$pf" ] || pf="$TRIAL/$rule.sb"
     out=$(macos_run "$pf" /bin/sh -c \
@@ -201,7 +203,7 @@ trial_macos_ps() {
   local sleeper=$!
   sleep 0.3
   local direct; direct=$(ps -Eww -ax 2>&1)
-  if ! printf '%s' "$direct" | grep -q 'MARK=ONE'; then
+  if ! grep -q 'MARK=ONE' <<<"$direct"; then
     kill "$sleeper" 2>/dev/null
     fail_section trial_macos_ps_shows_no_other_session "direct ps did not show ONE"
     return
@@ -449,7 +451,7 @@ PY
     if [ "$method" = block_af_unix ]; then
       local st_out; st_out=$("${BWRAP[@]}" /bin/sh -c "'$py' '$TRIAL/seccomp_exec.py' '$py' '$TRIAL/seccomp_selftest.py'" 2>&1); local st_rc=$?
       echo "T3 seccomp_selftest rc=$st_rc out=$(echo "$st_out" | tr '\n' ' ')"
-      { [ "$st_rc" -eq 0 ] && echo "$st_out" | grep -q 'inet ok unix EPERM'; } || fail=1
+      { [ "$st_rc" -eq 0 ] && grep -q 'inet ok unix EPERM' <<<"$st_out"; } || fail=1
     fi
     f_out=$("${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/connect.py' file '$sock'" 2>&1); local frc=$?
     a_out=$("${BWRAP[@]}" /bin/sh -c "$cmd_prefix '$py' '$TRIAL/connect.py' abstract oa-trial" 2>&1); local arc=$?
@@ -457,7 +459,7 @@ PY
     "${BWRAP[@]}" /bin/sh -c "$cmd_prefix tsx '$TRIAL/tsx_check.ts'" >"$TRIAL/tsx.err" 2>&1; tsx_rc=$?
     echo "T3 $method file=$frc($f_out) abstract=$arc($a_out) python=$py_rc tsx=$tsx_rc py_err=$(tr '\n' ' ' < "$TRIAL/py.err") tsx_err=$(tr '\n' ' ' < "$TRIAL/tsx.err")"
     case "$method" in
-      hide_run) { [ "$frc" -ne 0 ] && echo "$f_out" | grep -q 'ENOENT'; } || fail=1 ;;
+      hide_run) { [ "$frc" -ne 0 ] && grep -q 'ENOENT' <<<"$f_out"; } || fail=1 ;;
       hide_run_landlock) [ "$py_rc" -eq 0 ] && [ "$tsx_rc" -eq 0 ] || fail=1 ;;
       block_af_unix)
         { [ "$py_rc" -ne 0 ] && grep -q 'PermissionError' "$TRIAL/py.err"; } || fail=1
@@ -531,7 +533,7 @@ SH
   child_rc=$(sed -n 's/.*rc=\([0-9]*\).*/\1/p' "$TRIAL/scope1.out")
   local jout jrc
   jout=$(journalctl --user --no-pager -u "${unit_mem}.scope" --output=json 2>&1); jrc=$?
-  { [ "$jrc" -eq 0 ] && printf '%s' "$jout" | grep -q "${unit_mem}.scope"; } || ok=0
+  { [ "$jrc" -eq 0 ] && grep -q "${unit_mem}.scope" <<<"$jout"; } || ok=0
   journal_hit=$(printf '%s' "$jout" | grep -c 'bytearray' || true)
   echo "T3 scope mem helper_pid=$helper systemd_pid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_rc=$jrc journal_bytearray=$journal_hit"
   { [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] && [ "$helper" = "$bgpid" ] && [ "$journal_hit" = 0 ]; } || ok=0
@@ -584,7 +586,7 @@ SH
 
 trial_locked() {
   local out1 rc1
-  out1=$("${BWRAP[@]}" /bin/true 2>&1); rc1=$?
+  out1=$("${BWRAP_OPTS[@]}" --unshare-net -- /bin/true 2>&1); rc1=$?
   echo "T3 locked first rc=$rc1 $(echo "$out1" | tr '\n' ' ')"
   if [ "$rc1" -eq 0 ]; then fail_section trial_linux_bwrap_profile_is_enough "bwrap unexpectedly worked before AppArmor config"; return; fi
   if ! echo "$out1" | grep -Eq 'Permission denied|Failed RTM_NEWADDR|No permissions to create'; then
@@ -593,8 +595,8 @@ trial_locked() {
   printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' 'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, }' | sudo tee /etc/apparmor.d/bwrap >/dev/null
   sudo systemctl reload apparmor >/dev/null 2>&1
   local out2 rc2 out3 rc3
-  out2=$("${BWRAP[@]}" /bin/true 2>&1); rc2=$?
-  out3=$("${BWRAP[@]}" /usr/bin/bwrap --unshare-user --ro-bind / / /bin/true 2>&1); rc3=$?
+  out2=$("${BWRAP_OPTS[@]}" --unshare-net -- /bin/true 2>&1); rc2=$?
+  out3=$("${BWRAP_OPTS[@]}" --unshare-net -- /usr/bin/bwrap --unshare-user --ro-bind / / /bin/true 2>&1); rc3=$?
   echo "T3 locked after_config rc=$rc2 nested_rc=$rc3 nested_out=$(echo "$out3" | tr '\n' ' ')"
   if [ "$rc2" -eq 0 ]; then result trial_linux_bwrap_profile_is_enough ok; else result trial_linux_bwrap_profile_is_enough fail; fi
 }
