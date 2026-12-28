@@ -1,7 +1,7 @@
 {
   "card": "P15-D27",
   "base": "d8966fa07fc2fb6fc3e8567eb84793ccc36f1c47",
-  "head": "a569e7f8d384d32f4f7f92ede0265c91760e93c0",
+  "head": "b8b14135a9d1406864294dd47c412af0031ad8df",
   "patches": [
     {
       "id": "p_line_pick",
@@ -15,7 +15,7 @@
     {
       "id": "p_mcp_cancel",
       "file": "tools/trial/mcp/src/main.rs",
-      "line": 179,
+      "line": 246,
       "reject": false,
       "cases": ["what_the_library_cannot_do_is_written_by_hand"],
       "assertion": "not found in",
