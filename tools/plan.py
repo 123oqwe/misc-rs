@@ -252,6 +252,8 @@ def blocks_errors(root, cards, deps):
     for cid, c in cards.items():
         if not cid.startswith("P15-") or cid.startswith("P15-G"):
             continue
+        if c.get("kind") == "fix":
+            continue
         if cid not in blocked and cid not in no_block:
             errors.append(f"{cid} is in no block and not in no_block")
     optional = {cid for cid, c in cards.items() if c.get("optional")}

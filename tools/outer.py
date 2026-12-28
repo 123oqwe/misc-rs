@@ -293,44 +293,68 @@ def find_test_file(root, name):
     return _test_file_index(root).get(name)
 
 
+_PKG_CACHE = {}
+
+
+def _nearest_package(root, rel):
+    p = (root / rel).parent
+    root = root.resolve()
+    while True:
+        cf = p / "Cargo.toml"
+        if cf.is_file():
+            try:
+                txt = cf.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                txt = ""
+            if "[package]" in txt:
+                m = re.search(r'(?m)^name\s*=\s*"([^"]+)"', txt)
+                if m:
+                    return p.resolve(), m.group(1), txt
+        if p == root or p.parent == p:
+            break
+        p = p.parent
+    return None, None, ""
+
+
 def _binary_candidates(root, rel):
     if not rel:
         return set()
-    p = pathlib.PurePosixPath(rel)
-    parts = list(p.parts)
+    pkgroot, pkg, cargo = _nearest_package(root, rel)
     out = set()
-    pkg = ""
-    if len(parts) > 1 and parts[0] == "crates":
-        pkg = parts[1]
-    if "tests" in parts:
-        i = parts.index("tests")
-        after = parts[i + 1:]
-        if after:
-            if len(after) == 1 and after[0].endswith(".rs"):
-                target = after[0][:-3]
+    if pkgroot is not None:
+        try:
+            sub = (root / rel).resolve().relative_to(pkgroot).as_posix()
+        except ValueError:
+            sub = rel
+        parts = sub.split("/")
+        if parts and parts[0] == "tests" and len(parts) >= 2:
+            if len(parts) == 2 and parts[1].endswith(".rs"):
+                target = parts[1][:-3]
+            elif len(parts) >= 3 and parts[-1] == "main.rs":
+                target = parts[1]
             else:
-                target = after[0]
+                target = parts[1]
             if target:
-                if pkg:
-                    out.add(f"{pkg}::{target}")
+                out.add(f"{pkg}::{target}")
                 out.add(target)
-    elif pkg:
-        if "src" in parts:
-            i = parts.index("src")
-            tail = parts[i + 1:]
-            if tail:
-                stem = tail[-1][:-3] if tail[-1].endswith(".rs") else tail[-1]
-                if len(tail) == 1:
-                    binname = stem if stem != "lib" else pkg
-                else:
-                    binname = tail[0]
-                out.add(f"{pkg}::bin/{binname}")
-                out.add(f"{pkg}::{binname}")
-                out.add(binname)
-        out.add(pkg)
+        elif parts and parts[0] == "src":
+            stem = pathlib.PurePosixPath(parts[-1]).stem
+            out.add(pkg)
+            out.add(f"{pkg}::bin/{stem}")
+            out.add(f"{pkg}::bin/{pkg}")
+    else:
+        parts = pathlib.PurePosixPath(rel).parts
+        if len(parts) > 2 and parts[0] == "crates":
+            pkg = parts[1]
+            if "tests" in parts:
+                i = parts.index("tests")
+                after = list(parts[i + 1:])
+                if after:
+                    target = after[0][:-3] if len(after) == 1 and after[0].endswith(".rs") else after[0]
+                    out.add(f"{pkg}::{target}")
+                    out.add(target)
     out.add(rel)
     return out
-
 
 def matched_result(data, name, root):
     if not data or not name:
@@ -1274,20 +1298,42 @@ def _judged_now(root, reg, cards, system, merged):
         name = e.get("name")
         lane = entry_lane(e)
         ok = False
-        if lane == "ci" and system in entry_systems(e, cards):
+        if lane == "ci" and (system in entry_systems(e, cards) or system == "nightly"):
             if all(b in merged for b in (e.get("by") or [])):
                 py = python_test_for(root, name)
-                if py is not None and python_is_browser(py[0]) and system != "linux":
+                if py is not None and python_is_browser(py[0]) and system not in ("linux", "nightly"):
                     ok = False
                 else:
                     ok = True
-        elif lane in ("nightly", "hand") and system == lane:
+        elif lane == "nightly" and system == "nightly":
+            ok = all(b in merged for b in (e.get("by") or []))
+        elif lane == "hand" and system == "hand":
             ok = all(b in merged for b in (e.get("by") or []))
         if ok:
             judged.append(name)
         else:
             excluded.append(name)
     return judged, excluded
+
+
+def write_nextest_config(root, path, default_filter):
+    base = (root / ".config/nextest.toml").read_text(encoding="utf-8")
+    line = "default-filter = " + json.dumps(default_filter)
+    lines = base.splitlines()
+    out = []
+    inserted = False
+    for i, ln in enumerate(lines):
+        out.append(ln)
+        if ln.strip() == "[profile.ci]":
+            out.append(line)
+            inserted = True
+    if not inserted:
+        out += ["", "[profile.ci]", line]
+    p = pathlib.Path(path)
+    if not p.is_absolute():
+        p = root / p
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
 def cmd_filter(a, root):
@@ -1306,10 +1352,15 @@ def cmd_filter(a, root):
         judged, excluded = _judged_now(root, reg, cards, system, merged)
         print(f"登记 {len(entries)} 条，这一遍判 {len(judged)} 条，排除 {len(excluded)} 条", file=sys.stderr)
         names = excluded if getattr(a, "not_due", False) else judged
-        if names:
-            print("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(set(names))) + ")$/)")
-        else:
-            print("all()")
+        expr = ("test(/(^|::)(" + "|".join(re.escape(n) for n in sorted(set(names))) + ")$/)") if names else "none()"
+        cfg_out = getattr(a, "config_out", None)
+        cfg_block = getattr(a, "config_blocking_out", None)
+        if cfg_out:
+            write_nextest_config(root, cfg_out, expr)
+        if cfg_block:
+            block_expr = "all()" if expr == "none()" else f"not ({expr})"
+            write_nextest_config(root, cfg_block, block_expr)
+        print(expr)
         return 0
     names = []
     for e in entries:
@@ -1557,6 +1608,8 @@ def main(argv=None):
         if name == "filter":
             p.add_argument("--not-due", action="store_true")
             p.add_argument("--due", action="store_true")
+            p.add_argument("--config-out", default=None)
+            p.add_argument("--config-blocking-out", default=None)
         if name in ("gate", "mine", "report"):
             p.add_argument("--results", default=None)
         if name == "gate":

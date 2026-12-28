@@ -685,42 +685,34 @@ jobs:
       - name: cargo nextest (linux)
         if: runner.os == 'Linux'
         run: |
-          expr=$(python3 -I tools/outer.py filter --on linux --not-due)
-          if [ "$expr" = "all()" ]; then
-            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
-          else
-            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "not ($expr)"
-          fi
+          python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: cargo nextest (macos, windows)
         if: runner.os != 'Linux'
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
-          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due)
-          if [ "$expr" = "all()" ]; then
-            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
-          else
-            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "not ($expr)"
-          fi
+          python3 -I tools/outer.py filter --on "$sys" --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
       # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
       - name: outer.py gate (linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !cancelled()
         run: python3 -I tools/outer.py gate --on linux --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py gate (macos)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         run: python3 -I tools/outer.py gate --on macos --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py gate (windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()
         run: python3 -I tools/outer.py gate --on windows --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: outer.py non-due checks
         continue-on-error: true
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
-          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due)
-          if [ "$expr" != "all()" ]; then
-            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci -E "$expr"
+          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due --config-out "$RUNNER_TEMP/nextest-outer.toml")
+          if [ "$expr" != "none()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"
           fi
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc

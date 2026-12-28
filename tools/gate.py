@@ -657,7 +657,7 @@ def _run_contains(lines, needle):
     pattern = re.compile(
         r"^(?: {6}- run:| {8}run:)\s*" + re.escape(needle) +
         r"(?:\s+--locked)?(?:\s+--no-tests=fail)?(?:\s+--profile\s+ci)?"
-        r"(?:\s+-E\s+\"not \(\$OA_OUTER_NOT_DUE\)\")?\s*$")
+        r"(?:\s+-E\s+\"not \(\$OA_OUTER_NOT_DUE\)\")?(?:\s+--config-file\s+\S+)?\s*$")
     return any(pattern.match(line) for line in lines)
 
 
