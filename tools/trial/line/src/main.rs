@@ -59,17 +59,23 @@ fn run_case(mode: &str) -> Result<String, String> {
     let reader_thread = std::thread::spawn(move || {
         let mut buf = [0u8; 2048];
         let mut parser = vt100::Parser::new(24, 120, 0);
+        let mut scan = Vec::new();
         loop {
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     s2.lock().unwrap().extend_from_slice(&buf[..n]);
-                    if !cfg!(windows) && buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
-                        parser.process(&buf[..n]);
+                    parser.process(&buf[..n]);
+                    scan.extend_from_slice(&buf[..n]);
+                    if scan.windows(4).any(|w| w == b"\x1b[6n") {
                         let (row, col) = parser.screen().cursor_position();
                         let mut w = w2.lock().unwrap();
                         let _ = write!(w, "\x1b[{};{}R", row + 1, col + 1);
                         let _ = w.flush();
+                        scan.clear();
+                    } else if scan.len() > 16 {
+                        let keep = scan.len() - 4;
+                        scan.drain(..keep);
                     }
                 }
             }
