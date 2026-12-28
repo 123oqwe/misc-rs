@@ -5860,7 +5860,7 @@
           "given": "有效断言失败与编译失败、忽略、未收集、空结果、错提交各一份。",
           "when": "用 outer.py 内部函数逐条核对测试名、阶段、提交与失败类型。",
           "then": "仅匹配本次测试的真实断言算红。其他逐项点名阻断。"
-        }, {"name": "a_single_commit_of_tests_only_is_fine", "kind": "benign", "given": "一条只有一个提交的分支，是只写测试的外环卡", "when": "跑 `outer.py single` 和 `check_tdd.py`", "then": "两样都过，没有一句拒绝"}
+        }, {"name": "a_single_commit_of_tests_only_is_fine", "given": "一条只有一个提交的分支，是只写测试的外环卡", "when": "跑 `outer.py single` 和 `check_tdd.py`", "then": "两样都过，没有一句拒绝"}
       ],
       "red_cmd": "bash -c 'rc=0; python3 -I tools/tests/test_outer.py || rc=1; python3 -I tools/tests/test_checks.py || rc=1; exit $rc'",
       "green_cmd": "python3 -I tools/tests/test_outer.py && python3 -I tools/tests/test_checks.py && bash tools/selftest.sh",
