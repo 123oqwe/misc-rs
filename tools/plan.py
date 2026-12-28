@@ -297,7 +297,7 @@ def p15_basic_errors(p15_cards, old_phase, errors, infos=None):
                 errors.append(f"{name}: unknown field {k}")
         if isinstance(c.get("fixtures"), list):
             for f in c["fixtures"]:
-                if isinstance(f, str) and re.match(r"^crates/[^/]+/tests/data/", f):
+                if isinstance(f, str) and re.match(r"^crates/[^/]+/tests/data(?:/|$)", f):
                     errors.append(f"{name}: fixtures {f} must go to tests/data/ (new samples go to tests/data/)")
         if isinstance(i, str):
             if not re.fullmatch(r"P1-X\d\d", i) and not re.fullmatch(rf"P15-[{P15_LETTERS}][0-9]{{2}}[a-z]?", i):

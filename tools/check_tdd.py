@@ -37,8 +37,6 @@ def p15_paths(card):
         w = c.get("where") if isinstance(c, dict) else None
         if isinstance(w, str) and w.startswith("test:"):
             allowed.add(w[5:].split("::")[0])
-        elif isinstance(w, str) and w.startswith("self:"):
-            allowed.add(w[5:].split()[0])
     for p in list(card.get("creates") or []) + list(card.get("edits") or []):
         if isinstance(p, str) and test_like(p):
             allowed.add(p)
@@ -172,8 +170,9 @@ def main() -> int:
         if not commits:
             bad.append("没有提交")
         kind = card.get("kind")
-        gate_only = kind == "gate" and all(p.startswith("docs/gates/") or p.startswith("tests/data/")
-                                           for files in changes for p in files)
+        gate_only = kind == "gate" and bool(changes) and all(
+            p.startswith("docs/gates/") or p.startswith("tests/data/")
+            for files in changes for p in files)
         enforce_first = (kind not in ("gate", "docs") and bool(allowed or fixtures)) or \
             (kind == "gate" and not gate_only)
         if commits:
@@ -235,8 +234,13 @@ def main() -> int:
                     if subseq(first_lines[p], [l.strip() for l in content(c, p).splitlines()]) is not None:
                         bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test line changed after the first commit: {p}")
                 if not (test_like(p) or p in raw_tests):
-                    if idx > 1 and is_fixture(p, fixtures) and raw(prev, p) and raw(prev, p) != raw(c, p):
-                        bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
+                    if idx > 1 and is_fixture(p, fixtures):
+                        try:
+                            had = gbytes(root, "cat-file", "-e", f"{prev}:{p}") is not None
+                        except (RuntimeError, ValueError):
+                            had = False
+                        if had and raw(prev, p) != raw(c, p):
+                            bad.append(f"第 {idx} 个提交 {c[:10]}: fixture changed after the first commit: {p}")
                     continue
                 if p in base_files and "test-change-ok" in labels:
                     continue

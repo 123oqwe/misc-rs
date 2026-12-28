@@ -188,9 +188,20 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         names = {FN_RE.match(l).group(1) for l in bl if FN_RE.match(l)}
         return issues if names and names <= set(allow_funcs) else ["old test file removed"]
     if not before:
+        if pythonish:
+            old_set = set()
+        spans = _attr_spans(al)
         if not allow_ignore and any(("ignore" in t and ("cfg_attr" in t or t.startswith(("#[ignore", "#![ignore"))))
-                                    for _, t, _ in _attr_spans(al).values()):
+                                    for _, t, _ in spans.values()):
             return ["added #[ignore]"]
+        if any(t.startswith(("#![cfg(", "#![cfg_attr(")) or t.startswith("#[cfg(") for _, t, _ in spans.values()):
+            return ["test condition added: #![cfg"]
+        if pythonish:
+            for n, l in enumerate(al):
+                s = l.strip()
+                if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s) \
+                        or re.match(r"^(?:exit\s+0\b|#\s*assert)", s) or ("\"\"\"" in s and "assert" in s):
+                    issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
         old_defs = {re.match(r"^\s*def (test_\w+)", l).group(1) for l in bl if re.match(r"^\s*def test_\w+", l)}
@@ -596,7 +607,18 @@ def main() -> int:
                     errors.append("a fix may only add its own card")
                 else:
                     nc = head_cards[new_ids[0]]
-                    fix_paths = set(card_files) - set(registry_bad) | \
+                    ok_cards = set(registry_ok)
+                    for p in card_files:
+                        if p in registry_ok:
+                            continue
+                        try:
+                            hj = json.loads(gout(root, "show", f"{head}:{p}"))
+                            if any(isinstance(t, dict) and t.get("id") == new_ids[0]
+                                   for t in hj.get("tasks", [])):
+                                ok_cards.add(p)
+                        except (RuntimeError, ValueError):
+                            pass
+                    fix_paths = ok_cards | \
                         {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
