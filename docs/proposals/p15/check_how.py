@@ -2,6 +2,7 @@
 用法：python3 -I docs/proposals/p15/check_how.py                 查全部，缺哪张也报
       python3 -I docs/proposals/p15/check_how.py <文件.json>     只查这一份（写的人用；不报缺哪张）
       python3 -I docs/proposals/p15/check_how.py 自测            先证明每条检查抓得住错
+查“开工了”：卡的第一条用例名在它 tests 任一文件里（或没有 tests 的卡已有登记文件/第 0 批）；开工的卡不因 at 被删而红，别的开工卡挪走的名字打印来源。
 查什么：
   1 每条用例正好归一步，一条不漏；写着 expect=pass 的不用归（归了也行）
   2 owns 的文件都在 write 里，edits 的都在 change 里，没有多写别人的文件
@@ -498,7 +499,7 @@ def selftest():
     saved = (ROOT, BY, CTEXT, _HOW_STARTED)
     try:
         with tempfile.TemporaryDirectory() as td:
-            ROOT = Path(td)
+            ROOT = Path(td).resolve()
             (ROOT / 'fake.rs').write_text('fn old_fn() {}\n', encoding='utf-8')
             (ROOT / 'fake_test.rs').write_text('fn other() {}\n', encoding='utf-8')
             fake = {'id': 'P15-Z01', 'title': 'fake', 'stage': '1', 'kind': 'tests',
@@ -508,7 +509,7 @@ def selftest():
             BY = {'P15-Z01': fake}
             CTEXT = {'P15-Z01': json.dumps(fake, ensure_ascii=False)}
             _HOW_STARTED = None
-            good = {'say': '假卡做一件真事', 'use': [],
+            good = {'say': '假卡做一件真事情', 'use': [],
                     'change': [{'file': 'fake.rs', 'at': 'old_fn', 'to': '改名'}],
                     'write': [], 'steps': [{'do': '改 `fake.rs` 的 `old_fn` 做真事', 'green': ['fake_case']}],
                     'red': 'fake_case 先红', 'job': []}
@@ -524,7 +525,7 @@ def selftest():
             broke(lambda s: s['steps'][0].update(do='同上，把 `fake.rs` 也这样写一遍，再接进来'), '指代别处')
     finally:
         ROOT, BY, CTEXT, _HOW_STARTED = saved
-    print('自测：假卡的坏样本都抓住了，样板过')
+    print('自测：假卡样板过、坏样本都抓住了')
 
 
 # R15.4 受信规划投影。受理端必须重新算实际树，绝不从 PR 加载本模块或执行这里的命令。
