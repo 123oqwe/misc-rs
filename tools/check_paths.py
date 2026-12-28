@@ -194,9 +194,14 @@ def _never_built(lines):
     spans = _attr_spans(lines)
     conds = lambda t: re.findall(r"#!?\[cfg\((.*?)\)\]", t)
     crate = []
-    for _, t, _ in set(spans.values()):
-        if t.startswith("#!["):
-            crate.extend(conds(t))
+    depth = 0
+    for i, l in enumerate(lines):
+        c = _clean(l)
+        if c.strip().startswith("#![") and depth == 0:
+            for st, t, en in set(spans.values()):
+                if st == i and t.startswith("#!["):
+                    crate.extend(conds(t))
+        depth += c.count("{") - c.count("}")
     dead = lambda es: bool(es) and all(any(_cfg_eval(e, o) is False for e in es) for o in ("linux", "macos", "windows"))
     if dead(crate): return True
     for st, t, en in sorted(set(spans.values())):
@@ -219,7 +224,7 @@ def _never_built(lines):
     return False
 
 SKIPS = r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)"
-EXIT0 = r"exit(?:\s+0)?\s*(?:(?:[;#&|]|\d?[<>]).*)?"
+EXIT0 = r"exit(?:\s+0\b.*)?"
 def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回行号（从 0 数）
     lines = raw = text.splitlines()
     if path.endswith(".sh"):  # 头一句真的命令就是 exit 0
@@ -229,24 +234,13 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 if s and not re.match(r"set\s+[-+]", s):
                     return {n} if re.fullmatch(EXIT0, s) else set()
         return set()
-    aliases = {}
-    for m in re.finditer(r"^\s*import\s+([^\n]+)$", text, re.M):
-        for part in m.group(1).split(","):
-            mm = re.match(r"\s*(pytest|unittest)\s+as\s+(\w+)", part)
-            if mm: aliases[mm.group(2)] = mm.group(1)
-    for m in re.finditer(r"^\s*from\s+pytest\s+import\s*(\([^)]*\)|[^\n]+)", text, re.M | re.S):
-        imp = m.group(1).strip("() \n").replace("\n", " ")
-        for part in imp.split(","):
-            mm = re.match(r"\s*(\w+)(?:\s+as\s+(\w+))?", part)
-            if mm and mm.group(1) in ("mark", "skip"):
-                aliases[mm.group(2) or mm.group(1)] = f"pytest.{mm.group(1)}"
-    for a, b in aliases.items():
-        text = re.sub(rf"(?<![\w.]){re.escape(a)}\.", b + ".", text)
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return set()
-    off = {n for n, (a, l) in enumerate(zip(raw, text.splitlines())) if a != l and re.search(SKIPS, l)}
+    off = set()
+    if path.endswith((".py", ".sh")):
+        pass
     for i, n in enumerate(tree.body):  # 顶格退出：前面什么都没查，或者后面还有测试
         said = ast.unparse(n.value if isinstance(n, ast.Expr) else n.exc) if isinstance(n, ast.Expr) or isinstance(n, ast.Raise) and n.exc else ""
         if re.fullmatch(r"(?:sys\.exit|exit|quit)\((?:0|None|False)?\)|SystemExit(?:\((?:0|None|False)?\))?", said) and (
@@ -254,12 +248,49 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                 or not any(isinstance(y, (ast.Call, ast.Assert)) for x in tree.body[:i]
                            if not isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for y in ast.walk(x))):
             off.add(n.lineno - 1)
+    amap = {}
+    marks = set()
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and ast.unparse(n.func) in ("pytest.skip", "pytest.importorskip"):
-            off.add(n.lineno - 1)
-        elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest") and any(a.name.lower().startswith(("skip", "importorskip")) for a in n.names):
-            off.update(k for a in n.names if a.name.lower().startswith(("skip", "importorskip"))
-                       for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{a.name}\b", raw[k]))  # 3.9 没有 a.lineno
+        if isinstance(n, ast.Import):
+            for al in n.names:
+                if al.name in ("pytest", "unittest"):
+                    amap[al.asname or al.name] = al.name
+        elif isinstance(n, ast.ImportFrom) and n.module in ("unittest", "pytest"):
+            for al in n.names:
+                base = f"{n.module}.{al.name}"
+                amap[al.asname or al.name] = base
+                if n.module == "pytest" and al.name == "mark":
+                    marks.add(al.asname or al.name)
+            if any(al.name.lower().startswith(("skip", "importorskip")) for al in n.names):
+                off.update(k for al in n.names if al.name.lower().startswith(("skip", "importorskip"))
+                           for k in range(n.lineno - 1, n.end_lineno) if re.search(rf"\b{al.name}\b", raw[k]))
+    def resolve(node):
+        if isinstance(node, ast.Name):
+            return amap.get(node.id, node.id)
+        if isinstance(node, ast.Attribute):
+            return resolve(node.value) + "." + node.attr
+        return ast.unparse(node)
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            r = resolve(n.func)
+            if r in ("pytest.skip", "pytest.importorskip") or r in ("pytest.mark.skip", "pytest.mark.skipif"):
+                off.add(n.lineno - 1)
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            for d in n.decorator_list:
+                node = d.func if isinstance(d, ast.Call) else d
+                r = resolve(node)
+                if r in ("pytest.mark.skip", "pytest.mark.skipif", "unittest.skip", "unittest.skipIf", "unittest.skipUnless"):
+                    off.add(d.lineno - 1)
+        if isinstance(n, ast.Raise) and n.exc is not None:
+            r = resolve(n.exc.func if isinstance(n.exc, ast.Call) else n.exc)
+            if r in ("unittest.SkipTest", "SkipTest") or r.endswith(".SkipTest"):
+                off.add(n.lineno - 1)
+        if isinstance(n, ast.Assign):
+            for tgt in n.targets:
+                if isinstance(tgt, ast.Name) and tgt.id == "pytestmark":
+                    vals = n.value.elts if isinstance(n.value, (ast.List, ast.Tuple)) else [n.value]
+                    if any(resolve(v) in ("pytest.mark.skip", "pytest.mark.skipif") for v in vals):
+                        off.add(n.lineno - 1)
     return off
 
 SPECIAL_LABELS = ("golden-ok", "rule-change-ok", "test-change-ok", "fix-main")
@@ -524,8 +555,12 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
         mods_old, mods_new = _module_paths(bl), _module_paths(al)
         def _base_path(p):
             return re.sub(r"#\[[^\]]*\]", "", p or "").strip()
+        def _cfg_live(own):
+            es = re.findall(r"#\[cfg\((.*?)\)\]", own or "")
+            if not es:
+                return True
+            return any(all(_cfg_eval(e, o) is not False for e in es) for o in ("linux", "macos", "windows"))
         def spot(mods, lines, n):  # 同一处：(哪几层, 自己头上的 cfg)
-            n = next((k for k in range(n, len(lines)) if FN_RE.match(lines[k]) or DECL_RE.match(lines[k])), n)
             return mods[0][n], mods[1][n]
         def at(lines, mods, blocks, ranges):  # (同一处, 名字) -> 那里的值
             decl, fns = collections.defaultdict(list), collections.defaultdict(list)
@@ -554,9 +589,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 elif here:
                     path0, name0 = _base_path(here[0][0]), here[1]
                     old_total = sum(v.count(k) for ((p1, _c1), n1), v in decl_old.items()
-                                    if _base_path(p1) == path0 and n1 == name0)
+                                    if _base_path(p1) == path0 and n1 == name0 and _cfg_live(_c1))
                     new_same = [v for ((p2, _c2), n2), v in decl_new.items()
-                                if _base_path(p2) == path0 and n2 == name0]
+                                if _base_path(p2) == path0 and n2 == name0 and _cfg_live(_c2)]
                     if new_same:
                         new_total = sum(v.count(k) for v in new_same)
                         miss = new_total < old_total
@@ -580,9 +615,9 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             else:
                 path0, name0 = _base_path(here[0][0]), here[1]
                 old_total = sum(c[k] for ((p1, _c1), n1), vals in fns_old.items()
-                                if _base_path(p1) == path0 and n1 == name0 for c in vals)
+                                if _base_path(p1) == path0 and n1 == name0 and _cfg_live(_c1) for c in vals)
                 new_same = [c for ((p2, _c2), n2), vals in fns_new.items()
-                            if _base_path(p2) == path0 and n2 == name0 for c in vals]
+                            if _base_path(p2) == path0 and n2 == name0 and _cfg_live(_c2) for c in vals]
                 if new_same:
                     same = sum(c[k] for c in new_same) >= old_total
                 else:  # 搬走了：照原来的规矩
