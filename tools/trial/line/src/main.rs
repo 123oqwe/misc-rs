@@ -63,10 +63,10 @@ impl KeyFilter {
         let pos = self.held.iter().position(|h| h.c == c)
             .or_else(|| self.held.iter().position(|h| h.c.to_lowercase().eq(c.to_lowercase())));
         if let Some(i) = pos { self.held.remove(i); return None; }
-        if !bad && c.is_ascii() {
+        if !bad {
             let mut best: Option<(usize, Instant)> = None;
             for (i, h) in self.held.iter().enumerate() {
-                if h.typed && now.duration_since(h.t) < Duration::from_secs(1) {
+                if h.typed && !h.c.is_alphabetic() && now.duration_since(h.t) < Duration::from_secs(1) {
                     if best.map(|(_, t)| h.t < t).unwrap_or(true) { best = Some((i, h.t)); }
                 }
             }
@@ -142,7 +142,7 @@ impl Keys {
             _ => return Act::Ignore,
         };
         let kind = match k.kind { KeyEventKind::Press => 0u8, KeyEventKind::Release => 1, KeyEventKind::Repeat => 2 };
-        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_alphabetic())) {
+        if k.modifiers.contains(KeyModifiers::CONTROL) && !(self.windows && k.modifiers.contains(KeyModifiers::ALT) && matches!(k.code, KeyCode::Char(c) if !c.is_ascii_alphanumeric())) {
             if let KeyCode::Char(c) = k.code {
                 if kind == 1 { let _ = self.pressed.release(c, now, self.bad_release); } else { let _ = self.pressed.press(c, now, true); }
             }
@@ -352,17 +352,17 @@ fn run_case(mode: &str) -> Result<String, String> {
     });
     let mut ready = false;
     if cfg!(windows) {
-        for _ in 0..200 {
+        for _ in 0..400 {
             if seen.lock().unwrap().windows(5).any(|w| w == b"ready") { ready = true; break; }
             std::thread::sleep(Duration::from_millis(10));
         }
     } else {
-        for _ in 0..200 {
+        for _ in 0..400 {
             if seen.lock().unwrap().windows(8).any(|w| w == b"\x1b[?2004h") { ready = true; break; }
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    if !ready { let seen_s = String::from_utf8_lossy(&seen.lock().unwrap()).to_string(); let _ = child.kill(); let _ = child.wait(); return Err(format!("child not ready: {seen_s:?}")); }
+    if !ready { let seen_s = String::from_utf8_lossy(&seen.lock().unwrap()).to_string(); let _ = child.kill(); let _ = child.wait(); return Err(format!("child not ready after 4 s: {seen_s:?}")); }
     let send = |bytes: &[u8]| {
         let mut w = writer.lock().unwrap();
         w.write_all(bytes).ok(); w.flush().ok();

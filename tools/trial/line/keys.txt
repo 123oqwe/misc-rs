@@ -19,3 +19,6 @@ A 松成 a	0:P:A;90:R:a	A
 abc 后 20 毫秒回车再跟字	0:P:a;5:P:b;10:P:c;30:P:Enter;35:R:Enter;40:P:d	abc\nd
 abc 后 60 毫秒回车、后面没字	0:P:a;5:P:b;10:P:c;70:P:Enter;75:R:Enter	abc
 AltGr 打 @	0:A:@;50:R:@	@
+按住 a 粘 é	0:P:a;200:R:é;300:R:a	aé
+上档键松开成 é	0:P:2;90:R:é	2
+Ctrl+Alt+x 忽略	0:A:x;50:R:x	

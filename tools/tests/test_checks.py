@@ -5301,8 +5301,11 @@ class P15D27ChallengeChecks(unittest.TestCase):
             name, ver = picks[0]
             if name not in nonoptional:
                 errors.append("pick must be a non-optional dependency")
-            vers = re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
-            if not vers or ver not in vers:
+            mline = re.search(r'name = "trial-line"[\s\S]*?dependencies = \[([\s\S]*?)\]', lock)
+            linked = re.findall(re.escape(name) + r' ([0-9][^"\s]*)', mline.group(1)) if mline else []
+            vers = linked or re.findall(r'name = "' + re.escape(name) + r'"\nversion = "([^"]+)"', lock)
+            key = lambda v: tuple(int(x) for x in v.split('.'))
+            if not vers or key(ver) not in [key(v) for v in vers]:
                 errors.append("pick version must match Cargo.lock")
         fails = re.findall(r"`?([A-Za-z0-9_-]+) [0-9.]+`? 在 windows-2025 的 `?challenge_mixed_unicode`? 不过", t15)
         if not fails:
