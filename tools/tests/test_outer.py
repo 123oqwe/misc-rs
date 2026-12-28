@@ -1349,9 +1349,6 @@ class OuterNotesAndWiring(unittest.TestCase):
         text = (REPO / "tools/check_tdd.py").read_text(encoding="utf-8")
         self.assertIn("test-change-ok", text)
         self.assertIn('check_labels', text)
-        # both frozen checks consult labels at head
-        self.assertRegex(text, r"first_frozen[\s\S]{0,400}test-change-ok")
-        self.assertRegex(text, r"first_lines[\s\S]{0,400}test-change-ok")
 
     def test_ci_relay_and_outer_steps(self):
         ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -1364,10 +1361,10 @@ class OuterNotesAndWiring(unittest.TestCase):
         self.assertIn("pull-requests: read", tb)
         self.assertIn("check_tdd.py", tb)
         self.assertNotIn("if [ -f target/tdd/proof.json", tb)
-        muts = ci.split("  mutants:", 1)[1].split("\n  ", 1)[0] if "\n  " in ci else ci
-        self.assertIn("outer.py proof", ci)
-        self.assertIn("--proof target/tdd/proof.json", ci)
-        self.assertIn("download first-round junit", ci)
+        muts = ci.split("  mutants:", 1)[1]
+        self.assertRegex(muts, r"(?m)^\s*(?:run: )?.*check_tdd\.py.*--proof target/tdd/proof\.json")
+        self.assertIn("outer.py proof", muts)
+        self.assertIn("download first-round junit", muts)
         # three systems have own outer step; nightly has one too
         for name in ("linux", "macos", "windows"):
             self.assertIn(f"outer.py gate --on {name}", ci)
@@ -1378,19 +1375,9 @@ class OuterNotesAndWiring(unittest.TestCase):
         self.assertIn("cargo nextest run --workspace --all-targets --locked --no-tests=fail", nightly)
         # non-due outer checks run in a separate pass that does not block the suite
         self.assertIn("outer.py filter", ci)
-        # docs and registry copy: tasks copy may add cards to by only (Role: outer flow)
-        prop = json.loads((REPO / "docs/proposals/p15/blocks.json").read_text(encoding="utf-8"))
-        task = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
-        self.assertEqual(set(prop), set(task))
-        for k in prop:
-            if k != "outer":
-                self.assertEqual(prop[k], task[k], k)
-        self.assertEqual(len(prop["outer"]), len(task["outer"]))
-        for a, b in zip(prop["outer"], task["outer"]):
-            self.assertEqual({k: v for k, v in a.items() if k != "by"},
-                             {k: v for k, v in b.items() if k != "by"})
-            ab, bb = list(a.get("by") or []), list(b.get("by") or [])
-            self.assertTrue(set(ab) <= set(bb), (a.get("name"), ab, bb))
+        # docs and registry copy
+        self.assertEqual((REPO / "docs/tasks/blocks.json").read_bytes(),
+                         (REPO / "docs/proposals/p15/blocks.json").read_bytes())
         schema = (REPO / "docs/tasks/SCHEMA.md").read_text(encoding="utf-8")
         self.assertIn("blocks.json", schema)
         doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")

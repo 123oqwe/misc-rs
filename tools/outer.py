@@ -1470,16 +1470,74 @@ def _first_junit_tests(first_dir):
     return out
 
 
-def _proof_assertion(out):
-    if not out:
-        return ""
+def _first_commit_sha(root):
+    sha = os.environ.get("first_sha") or os.environ.get("FIRST_SHA")
+    if sha:
+        return sha.strip()
+    for ref in ("origin/main", "main"):
+        r = subprocess.run(["git", "merge-base", ref, "HEAD"], cwd=root,
+                           capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            rr = subprocess.run(["git", "rev-list", "--reverse", f"{r.stdout.strip()}..HEAD"],
+                                cwd=root, capture_output=True, text=True)
+            lines = rr.stdout.splitlines()
+            if lines:
+                return lines[0].strip()
+    return ""
+
+
+def _git_show_text(root, sha, rel):
+    if not sha:
+        return None
+    r = subprocess.run(["git", "show", f"{sha}:{rel}"], cwd=root,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return r.stdout if r.returncode == 0 else None
+
+
+def _proof_assertion_reason(out, root=None, first_sha=None):
+    if not out or not out.strip():
+        return "", "no test output"
     if re.search(r"(?m)^error\[E\d+\]|error: could not compile", out) and not re.search(r"(?m)^(?:test\s|FAIL:|ERROR:)", out):
-        return ""
-    if not out.strip():
-        return ""
+        return "", "compile failure"
     if re.search(r"(?m)^ERROR:", out):
-        return ""
-    return out[:2000]
+        return "", "ERROR line is not an assertion"
+    ms = list(re.finditer(r"panicked at (.+):(\d+):(\d+):", out))
+    if not ms:
+        return "", "no panic location"
+    m = ms[-1]
+    rel, line_no, col_no = m.group(1), int(m.group(2)), int(m.group(3))
+    after = out[m.end():].splitlines()
+    msg = ""
+    if after and after[0].strip():
+        msg = after[0].strip()
+    elif len(after) > 1:
+        msg = next((ln.strip() for ln in after[1:] if ln.strip()), "")
+    if root is not None:
+        if first_sha is None:
+            first_sha = _first_commit_sha(root)
+        src = _git_show_text(root, first_sha, rel)
+        if src is None:
+            return "", f"panic file not in repo at {rel}:{line_no}:{col_no}"
+        lines = src.splitlines()
+        if line_no < 1 or line_no > len(lines):
+            return "", f"line out of range at {rel}:{line_no}:{col_no}"
+        text = lines[line_no - 1]
+        token_part = text[col_no - 1:] if col_no >= 1 else ""
+        tm = re.match(r"[\s.]*([A-Za-z_]\w*)", token_part)
+        token = tm.group(1) if tm else ""
+        if token in ("unwrap", "expect", "unwrap_err", "expect_err"):
+            return "", f"{token} at {rel}:{line_no}:{col_no}"
+    else:
+        # without repo text, still reject obvious method names at column if provided? keep message check
+        pass
+    for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed"):
+        if msg.startswith(pref):
+            return "", f"{pref.strip()} at {rel}:{line_no}:{col_no}"
+    return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+
+
+def _proof_assertion(out, root=None, first_sha=None):
+    return _proof_assertion_reason(out, root, first_sha)[0]
 
 
 def _python_log_results(first_dir):
@@ -1492,28 +1550,30 @@ def _python_log_results(first_dir):
         except OSError:
             continue
         for line in text.splitlines():
-            m = re.match(r"^(FAIL|ERROR):\s+([A-Za-z_]\w*)", line)
+            m = re.match(r"^(FAIL|ERROR):\s+test_?([A-Za-z_]\w*)", line)
             if m:
                 kind, fn = m.group(1), m.group(2)
-                name = fn[5:] if fn.startswith("test_") else fn
-                out.setdefault(name, [])
-                out[name].append((kind, line[:2000]))
+                out.setdefault(fn, [])
+                if kind == "FAIL":
+                    out[fn].append((True, line[:2000], ""))
+                else:
+                    out[fn].append((False, "", f"unittest ERROR at {line.split(' ', 2)[0]}"))
                 continue
-            m2 = re.match(r"^FAILED\s+\S*::([A-Za-z_]\w*)", line)
+            m2 = re.match(r"^FAILED\s+(\S+?)::test_?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*-\s*(.*)$", line)
             if m2:
-                fn = m2.group(1)
-                name = fn[5:] if fn.startswith("test_") else fn
-                out.setdefault(name, [])
-                out[name].append(("FAIL", line[:2000]))
+                path, fn, reason = m2.group(1), m2.group(2), m2.group(3)
+                out.setdefault(fn, [])
+                if reason.startswith(("AssertionError", "assert ", "Failed:")):
+                    out[fn].append((True, line[:2000], ""))
+                else:
+                    out[fn].append((False, "", f"pytest {reason.strip()} at {path}::{fn}"))
                 continue
-            m3 = re.match(r"^ERROR\s+\S*::([A-Za-z_]\w*)", line)
+            m3 = re.match(r"^ERROR\s+(\S+?)::test_?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*-?\s*(.*)$", line)
             if m3:
-                fn = m3.group(1)
-                name = fn[5:] if fn.startswith("test_") else fn
-                out.setdefault(name, [])
-                out[name].append(("ERROR", line[:2000]))
+                path, fn, reason = m3.group(1), m3.group(2), m3.group(3)
+                out.setdefault(fn, [])
+                out[fn].append((False, "", f"pytest ERROR {reason.strip()} at {path}::{fn}"))
     return out
-
 
 def _pr_body(root):
     bf = os.environ.get("PR_BODY_FILE")
@@ -1666,15 +1726,16 @@ def cmd_proof(a, root):
             cases_out[name] = ent
             continue
         found = matched_result({"tests": first_tests}, name, root)
+        reason = ""
         if found is None:
             pylog = _python_log_results(first_dir)
-            log = pylog.get(name) or pylog.get("test_" + name)
+            log = pylog.get(name)
             if log:
-                kind, txt = log[0]
-                if kind == "FAIL":
-                    found = {"name": name, "status": "failed", "output": txt}
+                ok_red, txt, why = log[0]
+                if ok_red:
+                    found = {"name": name, "status": "failed", "output": txt, "_assertion": txt}
                 else:
-                    found = {"name": name, "status": "failed", "output": "ERROR: " + txt}
+                    found = {"name": name, "status": "failed", "output": "", "_reason": why}
             else:
                 py = python_test_for(root, name)
                 if py is not None:
@@ -1683,13 +1744,21 @@ def cmd_proof(a, root):
                         found = pres
         if found is None:
             status, assertion = "failed", ""
+            reason = "no first-round result"
         elif found["status"] == "passed":
             status, assertion = "passed", ""
         elif found["status"] == "skipped":
             status, assertion = "skipped", ""
         else:
             status = "failed"
-            assertion = _proof_assertion(found.get("output") or "")
+            if found.get("_assertion"):
+                assertion, reason = found["_assertion"], ""
+            elif found.get("_reason"):
+                assertion, reason = "", found["_reason"]
+            else:
+                assertion, reason = _proof_assertion_reason(found.get("output") or "", root, _first_commit_sha(root))
+        if status == "failed" and not assertion and reason:
+            print(f"{a.card} {name}: not an assertion: {reason}")
         ent = {"status": status, "assertion": assertion,
                "red_after_break": name in red_after}
         if case_by_all.get(name):

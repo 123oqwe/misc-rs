@@ -276,13 +276,13 @@ def main() -> int:
             if is_merge:
                 continue
             for p in files:
-                if idx > 1 and p in first_frozen and not (p in base_files and "test-change-ok" in labels):
+                if idx > 1 and p in first_frozen:
                     cur = fn_blocks(content(c, p).splitlines())
                     for (name, i), lines in first_frozen[p].items():
                         segs = cur.get(name, [])
                         if not any([l.strip() for l in s[1]] == lines for s in segs):
                             bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test changed after the first commit: {p} {name}")
-                if idx > 1 and p in first_lines and not (p in base_files and "test-change-ok" in labels):
+                if idx > 1 and p in first_lines:
                     if subseq(first_lines[p], [l.strip() for l in content(c, p).splitlines()]) is not None:
                         bad.append(f"第 {idx} 个提交 {c[:10]}: submitted test line changed after the first commit: {p}")
                 if not (test_like(p) or p in raw_tests):
@@ -306,12 +306,12 @@ def main() -> int:
             for p in sorted(set(first_frozen) | set(first_lines)):
                 cur_text = content(head, p)
                 cur = fn_blocks(cur_text.splitlines())
-                if p in first_frozen and not (p in base_files and "test-change-ok" in labels):
+                if p in first_frozen:
                     for (name, i), lines in first_frozen[p].items():
                         segs = cur.get(name, [])
                         if not any([l.strip() for l in s[1]] == lines for s in segs):
                             bad.append(f"head {head[:10]}: submitted test changed after the first commit: {p} {name}")
-                if p in first_lines and not (p in base_files and "test-change-ok" in labels) and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
+                if p in first_lines and subseq(first_lines[p], [l.strip() for l in cur_text.splitlines()]) is not None:
                     bad.append(f"head {head[:10]}: submitted test line changed after the first commit: {p}")
         for p in sorted(submitted_tests):
             if p in base_files and "test-change-ok" in labels:
