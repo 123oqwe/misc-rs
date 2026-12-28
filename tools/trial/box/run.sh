@@ -367,9 +367,9 @@ SECCOMP_RET_ERRNO = 0x00050000
 def ld(off): return Filter(BPF_LD | BPF_W | BPF_ABS, 0, 0, off)
 def jeq(v, jt, jf): return Filter(BPF_JMP | BPF_JEQ | BPF_K, jt, jf, v)
 def ret(v): return Filter(BPF_RET | BPF_K, 0, 0, v)
-  ins = [ld(0), jeq(41, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
-         ld(0), jeq(53, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
-         ret(SECCOMP_RET_ALLOW)]
+ins = [ld(0), jeq(41, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
+       ld(0), jeq(53, 0, 4), ld(16), jeq(1, 1, 0), ret(SECCOMP_RET_ALLOW), ret(SECCOMP_RET_ERRNO | 1),
+       ret(SECCOMP_RET_ALLOW)]
 arr = (Filter * len(ins))(*ins)
 prog = Prog(len(ins), arr)
 lib = ctypes.CDLL(None, use_errno=True)
@@ -545,11 +545,12 @@ SH
   # case 3: print only without Delegate
   systemd-run --user --scope --quiet --collect --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
   local np=$!
-  for _ in $(seq 1 60); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
+  local nstill=0
+  for _ in $(seq 1 15); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
   local nrc=0
-  kill -0 "$np" 2>/dev/null && kill "$np" 2>/dev/null
+  if kill -0 "$np" 2>/dev/null; then nstill=1; kill "$np" 2>/dev/null; fi
   wait "$np" 2>/dev/null; nrc=$?
-  echo "T3 scope no_delegate rc=$nrc bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
+  echo "T3 scope no_delegate still_running_15s=$nstill rc=$nrc bytes=$(wc -c < "$TRIAL/scope3.out") $(tr '\n' ' ' < "$TRIAL/scope3.out")"
   if [ "$ok" -eq 1 ]; then result trial_linux_scope_really_limits ok; else result trial_linux_scope_really_limits fail; fi
 }
 
