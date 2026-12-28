@@ -291,8 +291,10 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             if fn is None:
                 new_lines = new_all
             else:
-                old_lines = [l for _, lines, _ in ob.get(fn, []) for l in lines]
-                if not any("assert" in l for l in old_lines):
+                old_segs = ob.get(fn, [])
+                old_lines = [l for _, lines, _ in old_segs for l in lines]
+                is_test = any(tested for _, _, tested in old_segs)
+                if not is_test and not any("assert" in l for l in old_lines):
                     continue
                 segs = nb.get(fn, [])
                 if not segs:
