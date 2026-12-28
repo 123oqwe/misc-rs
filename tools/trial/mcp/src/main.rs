@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::process::{ChildStdin, ChildStdout};
 
 struct SharedIn(Arc<std::sync::Mutex<ChildStdin>>);
-struct SharedOut(Arc<std::sync::Mutex<ChildStdout>>);
+struct SharedOut { inner: Arc<std::sync::Mutex<ChildStdout>>, filter_init: bool, buf: Vec<u8> }
 impl AsyncWrite for SharedIn {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
         let mut g = self.0.lock().unwrap();
@@ -25,9 +25,35 @@ impl AsyncWrite for SharedIn {
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std::io::Result<()>> { Poll::Ready(Ok(())) }
 }
 impl AsyncRead for SharedOut {
-    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-        let mut g = self.0.lock().unwrap();
-        Pin::new(&mut *g).poll_read(cx, buf)
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        if !self.filter_init {
+            let mut g = self.inner.lock().unwrap();
+            return Pin::new(&mut *g).poll_read(cx, buf);
+        }
+        loop {
+            if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = self.buf.drain(..=pos).collect();
+                if String::from_utf8_lossy(&line).contains("protocolVersion") {
+                    let n = line.len().min(buf.remaining());
+                    buf.put_slice(&line[..n]);
+                    return Poll::Ready(Ok(()));
+                }
+                continue;
+            }
+            let mut tmp = [0u8; 4096];
+            let mut rb = ReadBuf::new(&mut tmp);
+            let mut g = self.inner.lock().unwrap();
+            match Pin::new(&mut *g).poll_read(cx, &mut rb) {
+                Poll::Ready(Ok(())) => {
+                    let n = rb.filled().len();
+                    if n == 0 { return Poll::Ready(Ok(())); }
+                    self.buf.extend_from_slice(rb.filled());
+                    drop(g);
+                }
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
     }
 }
 
@@ -92,6 +118,12 @@ fn serve(kind: &str, log: &str) {
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
         if line.contains("\"method\":\"server/discover\"") {
             if kind == "silent-old" { continue; }
+            if kind == "late-old" {
+                std::thread::sleep(Duration::from_secs(35));
+                let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
+                let _ = out.flush();
+                continue;
+            }
             if first && (kind == "slow-old" || kind == "slow-new") { std::thread::sleep(Duration::from_secs(12)); first = false; }
             if kind == "slow-old" {
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
@@ -216,8 +248,8 @@ fn judge_cancel(next_ok: bool, log: &str, pid: &str) -> bool {
 }
 fn judge_die(is_disc: bool, is_mcp: bool) -> bool { is_disc && is_mcp }
 fn judge_huge(err_ok: bool, next_ok: bool, mem_ok: bool) -> bool { err_ok && next_ok && mem_ok }
-fn judge_hand(old: Option<&str>, new_v: Option<&str>, fast: Option<&str>, silent: Option<&str>) -> bool {
-    old == Some("2025-11-25") && new_v == Some("2026-07-28") && fast == Some("2026-07-28") && silent == Some("2025-11-25")
+fn judge_hand(old: Option<&str>, new_v: Option<&str>, fast: Option<&str>, silent: Option<&str>, late: Option<&str>) -> bool {
+    old == Some("2025-11-25") && new_v == Some("2026-07-28") && fast == Some("2026-07-28") && silent == Some("2025-11-25") && late == Some("2025-11-25")
 }
 fn judge_cut(before: usize, full: usize, half: usize) -> bool { before == 0 && full > 8 && half == 8 }
 fn judge_side(log: &str) -> bool {
@@ -335,9 +367,9 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         let mut child = tokio::process::Command::new(exe).args(["serve", kind, &log]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn().unwrap();
         let out_arc = Arc::new(std::sync::Mutex::new(child.stdout.take().unwrap()));
         let in_arc = Arc::new(std::sync::Mutex::new(child.stdin.take().unwrap()));
-        let mk = || AsyncRwTransport::<RoleClient, _, _>::new(SharedOut(out_arc.clone()), SharedIn(in_arc.clone())).with_max_line_length(1024 * 1024);
+        let mk = |filter_init: bool| AsyncRwTransport::<RoleClient, _, _>::new(SharedOut { inner: out_arc.clone(), filter_init, buf: Vec::new() }, SharedIn(in_arc.clone())).with_max_line_length(1024 * 1024);
         let discover = ClientLifecycleMode::Discover { preferred_versions: vec![ProtocolVersion::V_2026_07_28] };
-        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(), discover)).await;
+        let r1 = tokio::time::timeout(Duration::from_secs(30), NoRoots.serve_with_lifecycle(mk(false), discover)).await;
         let mut v = None; let mut err = String::new();
         match r1 {
             Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); let _ = c.cancel().await; }
@@ -345,7 +377,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             Err(_) => err = "discover timeout".into(),
         }
         if v.is_none() {
-            match tokio::time::timeout(Duration::from_secs(5), NoRoots.serve_with_lifecycle(mk(), ClientLifecycleMode::Initialize)).await {
+            match tokio::time::timeout(Duration::from_secs(10), NoRoots.serve_with_lifecycle(mk(true), ClientLifecycleMode::Initialize)).await {
                 Ok(Ok(c)) => { v = c.peer().peer_info().map(|i| i.protocol_version.to_string()); let _ = c.cancel().await; }
                 Ok(Err(e)) => err = format!("{err}; init err={e}"),
                 Err(_) => err = format!("{err}; init timeout"),
@@ -360,7 +392,8 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let (new_v, _, new_e) = one_proc("slow-new", "new-slow12").await;
     let (fast_v, _, fast_e) = one_proc("fast-new", "new-fast").await;
     let (silent_v, _, silent_e) = one_proc("silent-old", "old-silent30").await;
-    println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 errs=({old_e}|{new_e}|{fast_e}|{silent_e})");
+    let (late_v, _, late_e) = one_proc("late-old", "old-late35").await;
+    println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e})");
     async fn attempt_auto(kind: &str, mode: ClientLifecycleMode) -> (Option<String>, f64, String) {
         let t0 = Instant::now();
         match connect_with(kind, 1024 * 1024, Some(mode)).await {
@@ -371,8 +404,8 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let auto = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::V_2026_07_28], legacy_version: Some(ProtocolVersion::V_2025_11_25) };
     let (an, nsec, ne) = attempt_auto("slow-new", auto).await;
     println!("auto-bad protocol={:?} secs={nsec:.1} procs=1 expected_fail err={ne}", an);
-    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref());
-    let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"));
+    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref());
+    let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"), Some("2025-11-25"));
     println!("handshake good={ok} bad_judged={bad_got} (bad sample: Auto slow new) expected_bad=false");
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
 
