@@ -2955,6 +2955,7 @@ class GateAndBreakChecks(unittest.TestCase):
         self.assertFalse(b["skip_pure_test"](["crates/a/tests/t.rs"], 2, card))
         self.assertEqual(b["verify_checkout"](manifest, manifest["base"], manifest["head"], manifest["check"]), [])
         self.assertTrue(b["verify_checkout"](manifest, manifest["base"], "9" * 40, manifest["check"]))
+        self.assertTrue(b["verify_checkout"](manifest, manifest["base"], manifest["head"], "8" * 40))
         ci = (TOOLS.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         blocks = re.split(r"(?m)^(?=  [a-z0-9-]+:\s*$)", ci)
         mutants = next(x for x in blocks if x.startswith("  mutants:"))
