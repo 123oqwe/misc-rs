@@ -33,7 +33,7 @@ fn spawn_sleep(seconds: u64) -> Child {
 fn kill(pid: u32) {
     if windows() {
         let _ = Command::new("taskkill")
-            .args(["/F", "/PID", &pid.to_string()])
+            .args(["/F", "/T", "/PID", &pid.to_string()])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();

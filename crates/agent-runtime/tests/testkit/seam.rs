@@ -240,15 +240,24 @@ fn clock_file_moves_a_real_process() {
     use std::io::{BufRead, BufReader};
     use std::sync::mpsc;
 
+    struct Reap(std::process::Child);
+    impl Drop for Reap {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     let dir = crate::temp_dir("clock");
     let clock = dir.join("clock.txt");
     std::fs::write(&clock, "1797948000000").unwrap();
-    let mut child = crate::rerun("seam::clock_child")
+    let child = crate::rerun("seam::clock_child")
         .env("OA_CLOCK", &clock)
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("spawn child");
-    let stdout = child.stdout.take().unwrap();
+    let mut child = Reap(child);
+    let stdout = child.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
@@ -287,7 +296,7 @@ fn clock_file_moves_a_real_process() {
         .recv_timeout(Duration::from_secs(1))
         .expect("加满后 1 秒内打印");
     assert_eq!(line.trim(), "CLOCK 1797951600000");
-    let status = child.wait().expect("wait child");
+    let status = child.0.wait().expect("wait child");
     assert!(status.success(), "child exit");
 
     let start = Instant::now();
