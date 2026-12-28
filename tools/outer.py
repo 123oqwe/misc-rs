@@ -1718,6 +1718,25 @@ def run_tests_now(root, names, system):
     return dyn, None
 
 
+def _proof_lookup(first_tests, name, paths, root):
+    cands = [t for t in first_tests
+             if t.get("name") == name or (isinstance(t.get("name"), str) and t["name"].endswith("::" + name))]
+    if not cands:
+        return None, False
+    if paths:
+        bins = set()
+        for p in paths:
+            bins |= _binary_candidates(root, p)
+        filt = [t for t in cands if not t.get("binary") or t.get("binary") in bins]
+        if not filt:
+            return None, False
+        rank = {"passed": 1, "skipped": 2, "failed": 3}
+        return max(filt, key=lambda t: rank.get(t.get("status"), 1)), False
+    if len({(t.get("binary"), t.get("name")) for t in cands}) > 1:
+        return None, True
+    return cands[0], False
+
+
 def cmd_proof(a, root):
     cards = load_cards(root)
     card = cards.get(a.card)
@@ -1785,6 +1804,19 @@ def cmd_proof(a, root):
         if not isinstance(c, dict) or not c.get("name"):
             continue
         name = c.get("name")
+        where = c.get("where") if isinstance(c.get("where"), str) else ""
+        if card.get("kind") not in ("outer",) and where.startswith("self:"):
+            if name in break_cases:
+                msg = break_cases[name][0]
+                cases_out[name] = {"status": "failed", "assertion": msg or "assertion failed",
+                                   "red_after_break": True}
+            else:
+                cases_out[name] = {"status": "failed", "assertion": "", "red_after_break": False}
+                print(f"{a.card} {name}: needs a directed break")
+            continue
+        if where.startswith("run:") and not str(a.card).startswith("P15-G"):
+            print(f"judged where it runs: {where[4:]}")
+            continue
         if first_dir is None:
             e = entry_by_name.get(name)
             if card.get("kind") == "outer" and e is not None and not case_by_all.get(name):
@@ -1822,8 +1854,33 @@ def cmd_proof(a, root):
                 ent["run_ok"] = _trial_run_ok(root, name, _pr_body(root))
             cases_out[name] = ent
             continue
-        found = matched_result({"tests": first_tests}, name, root, paths=card_paths or None)
+        where = c.get("where") if isinstance(c.get("where"), str) else ""
+        if card.get("kind") not in ("outer",) and where.startswith("self:"):
+            if name in break_cases:
+                msg = break_cases[name][0]
+                cases_out[name] = {"status": "failed", "assertion": msg or "assertion failed",
+                                   "red_after_break": True}
+            else:
+                cases_out[name] = {"status": "failed", "assertion": "", "red_after_break": False}
+                print(f"{a.card} {name}: needs a directed break")
+            continue
+        if where.startswith("run:") and not str(a.card).startswith("P15-G"):
+            print(f"judged where it runs: {where[4:]}")
+            continue
+        case_paths = None
+        if where.startswith("test:"):
+            case_paths = [where[5:].split("::")[0]]
+        elif card_paths:
+            case_paths = sorted(card_paths)
+        found, ambiguous = _proof_lookup(first_tests, name, case_paths, root)
         reason = ""
+        if ambiguous:
+            status, assertion = "failed", ""
+            reason = f"ambiguous: {name}"
+            print(f"{a.card} {name}: ambiguous: {name}")
+            found = None
+            cases_out[name] = {"status": status, "assertion": "", "red_after_break": name in red_after}
+            continue
         if found is None:
             pylog = _python_log_results(first_dir)
             log = pylog.get(name)

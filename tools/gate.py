@@ -983,7 +983,8 @@ def outer_eval_lines(root, merged=None):
     try:
         mod = runpy.run_path(str(outer_path))
         return mod["eval_lines"](root, merged)
-    except Exception:
+    except Exception as e:
+        print(f"outer_eval_lines: {e}", file=sys.stderr)
         return []
 
 
@@ -1003,6 +1004,7 @@ def main(argv=None):
     p.add_argument("--results", required=True)
     p.add_argument("--expected")
     p.add_argument("--pure-test", action="store_true")
+    p.add_argument("--root", default=None)
     p = sub.add_parser("routes")
     p.add_argument("--ci", required=True)
     p.add_argument("--event", required=True)
@@ -1031,6 +1033,9 @@ def main(argv=None):
         results = json.loads(pathlib.Path(a.results).read_text(encoding="utf-8"))
         expected = json.loads(pathlib.Path(a.expected).read_text(encoding="utf-8")) if a.expected else None
         errors = check_jobs_run(ci, a.event, a.os == "true", a.sha, results, expected, a.pure_test)
+        root = pathlib.Path(a.root).resolve() if getattr(a, "root", None) else pathlib.Path(__file__).resolve().parent.parent
+        for line in outer_eval_lines(root):
+            print(line)
     elif a.cmd == "routes":
         ci = pathlib.Path(a.ci).read_text(encoding="utf-8")
         variables = json.loads(pathlib.Path(a.vars).read_text(encoding="utf-8"))

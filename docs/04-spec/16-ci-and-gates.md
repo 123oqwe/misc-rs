@@ -638,7 +638,6 @@ jobs:
     name: test ${{ matrix.os }}
     permissions:
       contents: read
-      actions: write
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
@@ -712,6 +711,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/junit-first"
           cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit.xml" || true
       - name: outer.py non-due checks
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
@@ -1146,7 +1146,6 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     permissions:
       contents: read
-      actions: write
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     env:
@@ -1160,7 +1159,6 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
     permissions:
       contents: read
-      actions: write
     runs-on: windows-2025
     timeout-minutes: 90
     env:

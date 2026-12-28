@@ -81,8 +81,12 @@ def check_proof(card, proof):
     skel_red = False
     for c in cases:
         name, e = c.get("name"), entries.get(c.get("name"))
-        if kind == "docs" or (kind == "gate" and name not in bad_names) or \
-                (isinstance(c.get("where"), str) and c["where"].startswith("batch:")):
+        where = c.get("where") if isinstance(c.get("where"), str) else ""
+        if kind == "docs" or (kind == "gate" and name not in bad_names) or where.startswith("batch:"):
+            continue
+        if skeleton and (where.startswith("self:") or where.startswith("run:")):
+            continue
+        if (not skeleton) and where.startswith("run:"):
             continue
         if skeleton and kind != "gate" and not c.get("run") and c.get("expect") != "pass":
             if not isinstance(e, dict):

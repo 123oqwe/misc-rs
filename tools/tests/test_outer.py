@@ -1375,9 +1375,37 @@ class OuterNotesAndWiring(unittest.TestCase):
         self.assertIn("cargo nextest run --workspace --all-targets --locked --no-tests=fail", nightly)
         # non-due outer checks run in a separate pass that does not block the suite
         self.assertIn("outer.py filter", ci)
-        # docs and registry copy
-        self.assertEqual((REPO / "docs/tasks/blocks.json").read_bytes(),
-                         (REPO / "docs/proposals/p15/blocks.json").read_bytes())
+        # docs and registry copy: tasks may only add real card ids to by, same count/order/other bytes
+        prop = json.loads((REPO / "docs/proposals/p15/blocks.json").read_text(encoding="utf-8"))
+        task = json.loads((REPO / "docs/tasks/blocks.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(prop), set(task))
+        for k in prop:
+            if k != "outer":
+                self.assertEqual(prop[k], task[k], k)
+        self.assertEqual(len(prop["outer"]), len(task["outer"]))
+        real_cards = set()
+        for f in (REPO / "docs/tasks").glob("*.json"):
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                continue
+            for t in d.get("tasks") or []:
+                if isinstance(t, dict) and t.get("id"):
+                    real_cards.add(t["id"])
+        for f in (REPO / "docs/proposals/p15/batch0-cards.json",):
+            if f.is_file():
+                for t in json.loads(f.read_text(encoding="utf-8")).get("tasks") or []:
+                    if isinstance(t, dict) and t.get("id"):
+                        real_cards.add(t["id"])
+        for a, b in zip(prop["outer"], task["outer"]):
+            self.assertEqual({k: v for k, v in a.items() if k != "by"},
+                             {k: v for k, v in b.items() if k != "by"})
+            ab, bb = list(a.get("by") or []), list(b.get("by") or [])
+            self.assertGreaterEqual(len(bb), len(ab))
+            self.assertEqual(ab, [x for x in bb if x in set(ab)])
+            for x in bb:
+                if x not in ab:
+                    self.assertIn(x, real_cards, (a.get("name"), x))
         schema = (REPO / "docs/tasks/SCHEMA.md").read_text(encoding="utf-8")
         self.assertIn("blocks.json", schema)
         doc = (REPO / "docs/04-spec/16-ci-and-gates.md").read_text(encoding="utf-8")
