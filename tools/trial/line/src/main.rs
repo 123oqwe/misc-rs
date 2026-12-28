@@ -16,7 +16,7 @@ fn child(mode: &str, out: &str) {
         let sig = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let s2 = sig.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(120));
+            std::thread::sleep(Duration::from_millis(400));
             s2.store(true, std::sync::atomic::Ordering::Relaxed);
         });
         first = first.with_break_signal(sig);
