@@ -1905,8 +1905,7 @@ class X45ReviewFixChecks(unittest.TestCase):
             root.mkdir()
             git_repo(str(root), "init", "-b", "main")
             write(root, "docs/tasks/cards.json", json.dumps({"tasks": [{
-                "id": "P1-X77", "owns": ["product.py", "product2.py"],
-                "cases": [{"name": "x", "kind": "err"}],
+                "id": "P1-X77", "cases": [{"name": "x", "kind": "err"}],
                 "green_cmd": "python3 -I tools/tests/test_check.py"}]}, ensure_ascii=False))
             write(root, "docs/tasks/_p15-challenges.json", json.dumps({"challenges": {
                 "P1-X77": [{"kind": "reference", "when": "pr", "catches": "x"}]}}))
