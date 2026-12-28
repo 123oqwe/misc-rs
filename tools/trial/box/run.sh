@@ -548,7 +548,7 @@ SH
   base_out=$("${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024); print("alloc", len(b))' 2>&1); base_rc=$?
   echo "T3 scope baseline_rc=$base_rc $base_out"
   local bgpid helper oom1 journal_hit child_rc rc1 ok=1
-  systemd-run --user --scope --quiet --collect --unit="$unit_mem" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
+  setsid systemd-run --user --scope --quiet --collect --unit="$unit_mem" --description=openagent -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope1.out" 2>&1 &
   bgpid=$!
   for _ in $(seq 1 60); do kill -0 "$bgpid" 2>/dev/null || break; sleep 1; done
   if kill -0 "$bgpid" 2>/dev/null; then kill "$bgpid" 2>/dev/null; ok=0; fi
@@ -561,7 +561,7 @@ SH
   echo "T3 scope mem helper_pid=$helper systemd_pid=$bgpid child_rc=$child_rc oom_kill=$oom1 journal_bytearray=$journal_hit"
   { [ "$child_rc" = 137 ] && [ "${oom1:-0}" -ge 1 ] && [ "$helper" = "$bgpid" ] && [ "$journal_hit" = 0 ]; } || ok=0
   # case 2: kill scope with process group, must observe sleeps first and be gone within 2s
-  systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
+  setsid systemd-run --user --scope --quiet --collect --unit="$unit_kill" --description=openagent -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" /bin/sh -c 'setsid sleep 600 & sleep 600' >"$TRIAL/scope2.out" 2>&1 &
   local kp=$!
   local started=0
   for _ in $(seq 1 20); do
@@ -569,8 +569,12 @@ SH
     sleep 0.1
   done
   local kill_rc=0
+  local ownpg; ownpg=$(ps -o pgid= -p $$ | tr -d ' ')
   local pgids; pgids=$(ps -eo pgid=,args= | awk '/bwrap|sleep 600/ && !/awk/ {print $1}' | sort -u)
-  for pg in $pgids; do kill -KILL -- "-$pg" 2>>"$TRIAL/scope2.err" || kill_rc=$?; done
+  for pg in $pgids; do
+    [ "$pg" = "$ownpg" ] && continue
+    kill -KILL -- "-$pg" 2>>"$TRIAL/scope2.err" || kill_rc=$?
+  done
   local gone=0 leftovers=999 units=999
   for _ in $(seq 1 20); do
     leftovers=$(ps -eo args= | grep -c '^sleep 600$' || true)
@@ -588,7 +592,7 @@ SH
   wait "$kp" 2>/dev/null
   { [ "$started" -eq 1 ] && [ "$kill_rc" -eq 0 ] && [ "$gone" -eq 1 ]; } || ok=0
   # case 3: print only without Delegate
-  systemd-run --user --scope --quiet --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
+  setsid systemd-run --user --scope --quiet --unit="$unit_nodelegate" --description=openagent -p MemoryMax=64M -p MemorySwapMax=0 -- "$TRIAL/scope_helper.sh" "${BWRAP[@]}" "$py" -c 'b=bytearray(400*1024*1024)' >"$TRIAL/scope3.out" 2>&1 &
   local np=$!
   local nstill=0
   for _ in $(seq 1 15); do kill -0 "$np" 2>/dev/null || break; sleep 1; done
