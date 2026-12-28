@@ -5206,8 +5206,15 @@ class Debts2Checks(unittest.TestCase):
             r2 = run_plan(root, "check")
             self.assertNotIn("搜不到", r2.stdout + r2.stderr)
             planp = root / "tools/plan.py"
-            txt = planp.read_text(encoding="utf-8").replace("def cmd_check(", "def cmd_check_new(")
-            planp.write_text(txt, encoding="utf-8")
+            txt = planp.read_text(encoding="utf-8")
+            if not (root / ".git").exists():
+                subprocess.run(["git", "-C", str(root), "init", "-b", "main"], capture_output=True)
+                subprocess.run(["git", "-C", str(root), "config", "user.email", "t@e"], capture_output=True)
+                subprocess.run(["git", "-C", str(root), "config", "user.name", "t"], capture_output=True)
+                subprocess.run(["git", "-C", str(root), "add", "-A"], capture_output=True)
+                subprocess.run(["git", "-C", str(root), "commit", "-m", "base"], capture_output=True)
+                subprocess.run(["git", "-C", str(root), "update-ref", "refs/remotes/origin/main", "HEAD"], capture_output=True)
+            planp.write_text(txt.replace("cmd_check", "cmd_check_new"), encoding="utf-8")
             r3 = run_plan(root, "check")
             self.assertNotIn("搜不到", r3.stdout + r3.stderr)
 

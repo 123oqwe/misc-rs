@@ -273,6 +273,10 @@ def main() -> int:
                                 if tested and tup not in old_segs:
                                     submitted_tests.setdefault(p, set()).add((name, tup))
                     elif is_fixture(p, fixtures):
+                        try:
+                            gbytes(root, "cat-file", "-e", f"{c}:{p}")
+                        except (RuntimeError, ValueError):
+                            continue
                         submitted_samples.setdefault(p, raw(c, p))
             if is_merge:
                 continue

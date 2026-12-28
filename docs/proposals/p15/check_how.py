@@ -54,8 +54,16 @@ def old_base(f):
         try:
             mb = subprocess.run(['git', '-C', str(ROOT), 'merge-base', 'origin/main', 'HEAD'],
                                 capture_output=True, text=True, timeout=10)
-            if mb.returncode == 0 and mb.stdout.strip():
-                r = subprocess.run(['git', '-C', str(ROOT), 'show', f'{mb.stdout.strip()}:{f}'],
+            rev = mb.stdout.strip() if mb.returncode == 0 else ''
+            if rev:
+                hd = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'],
+                                    capture_output=True, text=True, timeout=10).stdout.strip()
+                if rev == hd:
+                    par = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', 'HEAD^'],
+                                         capture_output=True, text=True, timeout=10)
+                    if par.returncode == 0:
+                        rev = par.stdout.strip()
+                r = subprocess.run(['git', '-C', str(ROOT), 'show', f'{rev}:{f}'],
                                    capture_output=True, text=True, timeout=10)
                 _base_txt[f] = r.stdout if r.returncode == 0 else None
             else:
