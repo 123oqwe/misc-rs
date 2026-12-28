@@ -1395,6 +1395,14 @@ def render_p15_card(P, i):
         except Exception as e:
             out.append(f"!! 缺：manifest: {e}")
             return "\n".join(out).rstrip() + "\n", ["manifest"]
+    ch = pdir / "check_how.py"
+    if ch.is_file():
+        try:
+            CH = runpy.run_path(str(ch))
+            for note in CH["change_notes"](i):
+                out += ["", note]
+        except Exception:
+            pass
     return "\n".join(out).rstrip() + "\n", []
 
 
@@ -1844,6 +1852,9 @@ def _p15_how_extra_errors(P, cards, errors):
         return
     try:
         r = subprocess.run([sys.executable, "-I", str(ch)], cwd=P.root, capture_output=True, text=True, timeout=120)
+        for line in (r.stdout + r.stderr).splitlines():
+            if "改掉了" in line and "被 " in line:
+                print(line)
         if r.returncode != 0:
             renamed = len(list((P.root / "docs/tasks").glob("p15-*.json"))) == 75 and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json"))
             for line in (r.stdout + r.stderr).splitlines():
@@ -1855,6 +1866,8 @@ def _p15_how_extra_errors(P, cards, errors):
                 if "P1-X44" in s and "rename_pairs" in s and not list((P.root / "docs/tasks").glob("_p15-[0-5]*.json")):
                     continue
                 if "P1-X55" in s and ("selftest.sh" in s or "discover 必须" in s):
+                    continue
+                if "改掉了" in s and "被 " in s:
                     continue
                 errors.append("check_how: " + s.lstrip("- "))
     except Exception as e:

@@ -241,6 +241,87 @@ def review_cross(row, records, tree, merged):
     return len(records) == len(required) and {tuple(x) for x in records} == required
 
 
+_HOW_STARTED = None
+
+
+def _started_ids():
+    global _HOW_STARTED
+    if _HOW_STARTED is not None:
+        return _HOW_STARTED
+    ids = set()
+    cache = {}
+    for cid, c in BY.items():
+        cases = c.get('cases') or []
+        if not cases or not isinstance(cases[0], dict):
+            continue
+        first = cases[0].get('name')
+        if not isinstance(first, str) or not first:
+            continue
+        for t in c.get('tests') or []:
+            rel = t.get('file') if isinstance(t, dict) else t
+            if not isinstance(rel, str):
+                continue
+            rel = rel.split('::', 1)[0]
+            if rel not in cache:
+                fp = (ROOT / rel).resolve()
+                try:
+                    if fp.is_relative_to(ROOT) and fp.is_file():
+                        cache[rel] = fp.read_text(encoding='utf-8', errors='replace')
+                    else:
+                        cache[rel] = ''
+                except OSError:
+                    cache[rel] = ''
+            if re.search(r'(?<![A-Za-z0-9_])' + re.escape(first) + r'(?![A-Za-z0-9_])', cache[rel]):
+                ids.add(cid)
+                break
+    _HOW_STARTED = ids
+    return ids
+
+
+def _moved_note(i, f, atom):
+    for j, other in BY.items():
+        if j == i or j not in _started_ids():
+            continue
+        for x in (other.get('how') or {}).get('change') or []:
+            if not isinstance(x, dict) or x.get('file') != f:
+                continue
+            at = x.get('at')
+            if not isinstance(at, str) or at.startswith('+'):
+                continue
+            w = word(at)
+            if w and w[-1] == atom:
+                return f'`{atom}` 被 {j} 改掉了，看它的 `to`'
+    return None
+
+
+def change_notes(i):
+    c = BY.get(i)
+    if not isinstance(c, dict):
+        return []
+    notes = []
+    started = i in _started_ids()
+    for x in (c.get('how') or {}).get('change') or []:
+        if not isinstance(x, dict):
+            continue
+        f = x.get('file')
+        at = x.get('at')
+        if not isinstance(f, str) or not isinstance(at, str) or at.startswith('+'):
+            continue
+        t = old(f)
+        if t is None:
+            continue
+        w = word(at)
+        if not w:
+            continue
+        found = re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t)
+        if found or started:
+            continue
+        note = _moved_note(i, f, w[-1])
+        if note:
+            notes.append(note)
+    return notes
+
+
 def check(i, s):
     bad = []; c = BY.get(i)
     if not c: return [f'{i}：没有这张卡']
@@ -303,7 +384,13 @@ def check(i, s):
         if t is not None and not x['at'].startswith('+'):
             w = word(x['at'])
             if not w: e(f'change {f} 的 at 要写老代码里的名字，新加的用 + 开头')
-            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t): e(f'{f} 里搜不到 {w[-1]}')
+            elif not re.search(r'(?<![A-Za-z0-9_])' + re.escape(w[-1]) + r'(?![A-Za-z0-9_])', t):
+                if i not in _started_ids():
+                    note = _moved_note(i, f, w[-1])
+                    if note:
+                        print(note)
+                    else:
+                        e(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
         if not any(f == g or (g.endswith('*') and f.startswith(g[:-1])) for g in cf): e(f'要改的 {f} 没写在 change 里')
     for x in s['use']:
