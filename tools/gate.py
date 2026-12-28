@@ -4319,6 +4319,44 @@ def _real_clock_ok(root, commit, gate_cand, version, patch, major, minor, errors
         errors.append("no two real days on this build yet")
 
 
+def gate_passed_errors(root, stage, commit, repo=None):
+    root = pathlib.Path(root)
+    repo = repo or _repo_name(root)
+    errors = []
+    gate_doc = root / "docs" / "gates" / f"{stage}.md"
+    if not gate_doc.is_file():
+        errors.append(f"no docs/gates/{stage}.md")
+        return errors
+    text = gate_doc.read_text(encoding="utf-8", errors="replace")
+    cand, _ = _gate_candidate(root, stage)
+    if not cand:
+        errors.append(f"no candidate in docs/gates/{stage}.md")
+        return errors
+    result_m = re.search(r"(?m)^\s*Result\s*:\s*(\S+)\s*$", text)
+    result_val = result_m.group(1).strip().lower() if result_m else ""
+    if result_val != "pass":
+        errors.append(f"docs/gates/{stage}.md: result is {result_val or 'missing'}")
+        return errors
+    batch_m = re.search(r"(?m)^\s*Batch\s*:\s*(\S+)\s*$", text)
+    if batch_m and batch_m.group(1).strip() != stage:
+        errors.append(f"docs/gates/{stage}.md: batch is {batch_m.group(1).strip()}")
+        return errors
+    for e in report_step_errors(text, f"docs/gates/{stage}.md"):
+        errors.append(e)
+    ok_fetch, fetch_reason = _ensure_commit(root, repo, cand)
+    if not ok_fetch:
+        errors.append(f"cannot fetch candidate {cand}: {fetch_reason}")
+    before = tree_digest(root, cand) if ok_fetch else None
+    after = tree_digest(root, commit)
+    if before is None or after is None:
+        errors.append(f"cannot compare {cand} with {commit}")
+    else:
+        changed = sorted(set(before) ^ set(after) | {p for p in set(before) & set(after) if before[p] != after[p]})
+        for path in changed:
+            errors.append(f"changed after the gate: {path}")
+    return errors
+
+
 def release_errors(root, tag, commit, repo=None):
     root = pathlib.Path(root)
     repo = repo or _repo_name(root)
@@ -4342,38 +4380,15 @@ def release_errors(root, tag, commit, repo=None):
         on_main = _branch_contains(root, repo, "main", commit)
         if not on_branch or on_main:
             errors.append((f"{version} must come from release/{major}.{minor}: main already has half of the next version"))
-    gate_doc = root / "docs" / "gates" / f"{stage}.md"
-    if not gate_doc.is_file():
-        errors.append(f"no docs/gates/{stage}.md")
-        return errors
-    text = gate_doc.read_text(encoding="utf-8")
-    cand, _ = _gate_candidate(root, stage)
-    if not cand:
-        errors.append(f"no candidate in docs/gates/{stage}.md")
-        return errors
-    result_m = re.search(r"(?m)^\s*Result\s*:\s*(\S+)\s*$", text)
-    result_val = result_m.group(1).strip().lower() if result_m else ""
-    if result_val != "pass":
-        errors.append(f"docs/gates/{stage}.md: result is {result_val or 'missing'}")
-        return errors
-    batch_m = re.search(r"(?m)^\s*Batch\s*:\s*(\S+)\s*$", text)
-    if batch_m and batch_m.group(1).strip() != stage:
-        errors.append(f"docs/gates/{stage}.md: batch is {batch_m.group(1).strip()}")
-        return errors
-    for e in report_step_errors(text, f"docs/gates/{stage}.md"):
-        errors.append(e)
+    gate_errs = gate_passed_errors(root, stage, commit, repo)
     if patch == 0:
-        ok_fetch, fetch_reason = _ensure_commit(root, repo, cand)
-        if not ok_fetch:
-            errors.append(f"cannot fetch candidate {cand}: {fetch_reason}")
-        before = tree_digest(root, cand) if ok_fetch else None
-        after = tree_digest(root, commit)
-        if before is None or after is None:
-            errors.append(f"cannot compare {cand} with {commit}")
-        else:
-            changed = sorted(set(before) ^ set(after) | {p for p in set(before) & set(after) if before[p] != after[p]})
-            for path in changed:
-                errors.append(f"changed after the gate: {path}")
+        errors.extend(gate_errs)
+    else:
+        errors.extend(e for e in gate_errs
+                      if not e.startswith("changed after the gate: ")
+                      and not e.startswith("cannot fetch candidate ")
+                      and not e.startswith("cannot compare "))
+    cand, _ = _gate_candidate(root, stage)
     reviews = sorted((root / "docs" / "gates").glob(f"{stage}-review-*.md"))
     parsed = [_parse_review(p.read_text(encoding="utf-8"), p) for p in reviews]
     if not parsed:
