@@ -6,7 +6,7 @@
 - 只要跑一次的检查（格式、clippy、cargo-deny、栏杆、文档、任务卡、参考模型、断网）只在 Linux 上跑；全套测试在 `push` 到 `main` 时 Linux、macOS、Windows 三个系统都跑，PR 上默认只跑 Linux，`changes` 作业说 `os=true`（改到它列出的跨平台路径，或者 PR 带 `os-matrix` 标签）时才跑 macOS、Windows。
 - `ci.yml` 在 P0-G01 就是最终内容。要用到后面的骨架 PR 才有的文件的步骤，用“那个文件存在才跑”挡住（{#ci-start}）。
 - 门槛 G0–G3 各查什么、用什么命令：第 2 节。验收 A1–A8：第 3 节。
-- `ci.yml`、`deny.toml`、`tools/check_rails.sh` 的原文在 {#ci-files}。三个文件都没有在 CI 上实跑过。
+- `ci.yml`、`deny.toml`、`tools/check_rails.sh` 的原文在 {#ci-files}。三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。
 
 ## 1 CI 的作业 {#ci}
 
@@ -176,7 +176,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 5. `docs`：P0-G01 的 spec（`00`、`12`、`13`、`14`、`15`、`16`）只 include P0-G01 的文件（本文件 include 的三个都是），`--check` 过；`check_elision.py` 查 `docs/`、`crates/`，预期过。
 6. `plan`、`task-branch`、`model`：脚本和数据还不在，步骤跳过，作业是绿的。
 7. `offline`：`cargo test --workspace --offline` 在没有测试的工作区上退出码 0。
-8. `test` 三个系统：`cargo nextest` 报 0 个测试、`--no-tests=warn` 让它以 0 退出；`cargo test --doc` 在三个库占位上没有文档测试，退出码 0；`testkit_selfcheck`、`fake_server_selfcheck` 两步对着占位空跑，0 个测试，退出码 0；`os_selfcheck`、部署冒烟跳过。
+8. `test` 三个系统：`cargo nextest` 报 0 个测试、`--no-tests=warn`（Phase 0 当时；现在 CI 用 `fail`）让它以 0 退出；`cargo test --doc` 在三个库占位上没有文档测试，退出码 0；`testkit_selfcheck`、`fake_server_selfcheck` 两步对着占位空跑，0 个测试，退出码 0；`os_selfcheck`、部署冒烟跳过。
 
 ### 1.5 每晚和定时跑的 {#ci-nightly}
 
@@ -192,7 +192,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 - `rails-g1`：在 `ubuntu-24.04` 上跑 `sh tools/check_rails.sh --gate g1`。
 - `compat-gen`：`ubuntu-24.04`、30 分钟。用 `GH_TOKEN` 下载 `v0.1.0` 的 `openagent-x86_64-unknown-linux-musl.tar.gz` 和 `SHA256SUMS`，按 `SHA256SUMS` 核对 sha256 后解包到 `dl/`；用 `OA_BIN=$PWD/dl/openagent`、`OA_COMPAT_GEN=$PWD/out` 跑 `cargo test -p agent-cli --test compat_v0_1_0 --locked -- --exact generate`，生成 completed、waiting-approval、interrupted、compacted、with-blobs 五个场景；把 `out/` 传成 artifact `compat-v0.1.0`（`if-no-files-found: error`）。
 - `perf-full`：`ubuntu-24.04`、60 分钟，装仓库钉的工具链、rust-cache 和 `cargo-nextest@0.9.152`；跑 `OA_PERF=full cargo nextest run --release --locked -p agent-std -p agent-runtime -p agent-cli --features agent-runtime/testkit --test perf --no-capture --no-fail-fast 2>&1 | tee perf.txt`，再把 `PERF` 开头的行写进 `$GITHUB_STEP_SUMMARY`（{#perf}）。不要 `environment`、不要 key。
-- `evals-scenarios`：`ubuntu-24.04`、90 分钟、`environment: g1-manual`。第一步先查 `G1_DEEPSEEK_API_KEY` 在不在，不在就报错退出（在编译之前）；然后装仓库钉的工具链、rust-cache、`cargo build --release --locked -p agent-cli`、node 24 和 `pi@1.9.0`（和 nightly 的 `evals` 作业同一套 action 钉版）。跑题前先 `EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh scenarios` 确认是 `total 0/12`；再 `DEEPSEEK_API_KEY` 取自 `secrets.G1_DEEPSEEK_API_KEY`，`EVAL_AGENT="openagent pi"`、`EVAL_RUNS=1`、`EVAL_OUT`、`EVAL_KEEP` 和 `EVAL_TRACE` 放在 `$RUNNER_TEMP` 下跑 `sh evals/run.sh scenarios`。成绩表用 `python3 -I evals/report.py <jsonl>` 写进 `$GITHUB_STEP_SUMMARY`（不加 `--gate`，`scenarios` 两边次数不同）。上传前用 python 查 `EVAL_OUT`、`EVAL_KEEP` 和 `EVAL_TRACE` 里有没有密钥原文，有就不上传并报错（不打印内容）；没有就上传 `evals-scenarios`（含 `evals-trace/`，保留 14 天）。跑题那一步失败或超时也走到成绩表和上传（`if: always()`）。`both` 不含这个作业；它花的是 `g1-manual` environment 里 `G1_DEEPSEEK_API_KEY` 的钱。
+- `evals-scenarios`：`ubuntu-24.04`、90 分钟、`environment: g1-manual`。第一步先查 `G1_DEEPSEEK_API_KEY` 在不在，不在就报错退出（在编译之前）；然后装仓库钉的工具链、rust-cache、`cargo build --release --locked -p agent-cli`、node 24 和 `pi@1.9.0`（和 nightly 的 `evals` 作业同一套 action 钉版）。跑题前先 `EVAL_AGENT=none EVAL_RUNS=1 sh evals/run.sh scenarios` 确认是 `total 0/12`；再 `DEEPSEEK_API_KEY` 取自 `secrets.G1_DEEPSEEK_API_KEY`（`manual` 工作流里自动允许真实运行），`EVAL_AGENT="openagent pi"`、`EVAL_RUNS=1`、`EVAL_OUT`、`EVAL_KEEP` 和 `EVAL_TRACE` 放在 `$RUNNER_TEMP` 下跑 `sh evals/run.sh scenarios`。成绩表用 `python3 -I evals/report.py <jsonl>` 写进 `$GITHUB_STEP_SUMMARY`（不加 `--gate`，`scenarios` 两边次数不同）。上传前用 python 查 `EVAL_OUT`、`EVAL_KEEP` 和 `EVAL_TRACE` 里有没有密钥原文，有就不上传并报错（不打印内容）；没有就上传 `evals-scenarios`（含 `evals-trace/`，保留 14 天）。跑题那一步失败或超时也走到成绩表和上传（`if: always()`）。`both` 不含这个作业；它花的是 `g1-manual` environment 里 `G1_DEEPSEEK_API_KEY` 的钱。
 - 手动触发时可传输入 `job`：`provider-live`、`rails-g1`、`compat-gen`、`perf-full`、`evals-scenarios` 或 `both`（默认 `both`，不含 `compat-gen`、`perf-full` 和 `evals-scenarios`）。该文件必须先合入 main；之后在发版/卡分支上手动触发（`gh workflow run manual.yml --ref <分支> -f job=<job>` 或 Actions UI）。
 
 参考模型穷举（作业 `explore`）每晚换种子：
@@ -255,12 +255,12 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 ### 1.11 没在本机验证过的命令 {#ci-unverified}
 
-本机不跑 CI。下表的命令都没有在真的 CI 上跑过；第一次跑就在 Phase 0 的 PR 上。
+本机不跑 CI。下表是 Phase 0 当时还没有核实的命令；它们已随 Phase 0 的 PR 首次在 CI 上跑过，保留作历史。
 
 | 命令或配置 | 没核实的是什么 | 依据 | 怎么核实 |
 |---|---|---|---|
 | `cargo deny --locked check` 和 `deny.toml` | 键名照 cargo-deny 文档写（`[graph] targets`、`all-features`；`[advisories] ignore`；`[licenses] allow`、`confidence-threshold`、`private = { ignore = true }`；`[bans] multiple-versions`、`wildcards`、`allow-wildcard-paths`、`deny`（禁 `openssl`、`openssl-sys`、`native-tls` 三个包：TLS 只用 rustls，SEC10；每项写成 `{ crate = "<包名>", use-instead = "rustls" }`）；`[sources] unknown-registry`、`unknown-git`），没跑过；只在 Windows、Android、wasm 上用的几十个包本机没有源码，许可证没核过 | cargo-deny 文档（2026-12-10）；锁文件里各包的许可证 | P0-G01 的 `deny` 作业；缺的许可证加进 `allow` |
-| `cargo nextest run --workspace --all-targets --locked --no-tests=warn` | `--no-tests` 的默认值是 `fail`、没有测试时退出码 4，所以 P0-G01 要 `warn` | nextest 文档 “Running tests” | P0-G01 的 `test` 作业 |
+| `cargo nextest run --workspace --all-targets --locked --no-tests=fail` | 现在 CI 用 `--no-tests=fail`（Phase 0 曾写 `warn`，已标成历史） | nextest 文档 “Running tests” | P0-G01 的 `test` 作业，已跑过 |
 | `cargo test --workspace --doc --locked` | agent-cli 只有可执行文件时（P0-G01）`--doc` 会不会报“没有库” | 没查到文档 | P0-G01 的 `test` 作业 |
 | `offline` 作业那条 `sudo unshare -n` | `runuser` 在 runner 上有没有；`CARGO_HOME`、`RUSTUP_HOME` 是不是镜像设的那两个目录；网络命名空间里 rustup 会不会想联网 | Ubuntu 的 util-linux 带 `runuser`；runner 用户有免密码的 sudo | P0-G01 的 `offline` 作业 |
 | `taiki-e/install-action` 装 `cargo-nextest@0.9.152`、`cargo-deny@0.22.3` | 这两个版本在三个系统上都有现成的程序 | 那个提交里的工具清单里有这两个版本 | P0-G01 的 `deny`、`test` 作业 |
@@ -274,7 +274,7 @@ P0-G01 合并后，四个包只有占位（`lib.rs` 是一行 `//! 占位：真�
 
 ### 1.12 配置文件原文 {#ci-files}
 
-三个文件都没有在 CI 上实跑过。`clippy.toml` 没有建：现在没有要配的项（lint 的开关在根 `Cargo.toml` 的 `[workspace.lints]` 和内核的 `lib.rs` 里），没有要配的就不建这个文件。
+三个文件都已在 CI 上实跑过（2026-12-27 时 800 多遍）。`clippy.toml` 没有建：现在没有要配的项（lint 的开关在根 `Cargo.toml` 的 `[workspace.lints]` 和内核的 `lib.rs` 里），没有要配的就不建这个文件。
 
 `.github/workflows/ci.yml`：
 
@@ -1283,7 +1283,7 @@ jobs:
 ```toml
 # cargo-deny 的配置（docs/04-spec/16-ci-and-gates.md#ci 的 deny 作业：cargo deny --locked check）。
 #
-# 没有在 CI 上实跑过。键名对着 cargo-deny 的官方文档写（2026-12-10 查的，CI 装的是 0.22.3）。
+# 已在 CI 上实跑过（2026-12-27 时 800 多遍）；下面是最初的核对记录。键名对着 cargo-deny 的官方文档写（2026-12-10 查的，CI 装的是 0.22.3）。
 # 许可证清单按 Cargo.lock 里各包声明的许可证列：本机缓存里有源码的包逐个核过；
 # 只在 Windows、Android、wasm 上才用的几十个包本机没有源码，许可证没核过，CI 第一次跑时缺哪个再加。
 
@@ -1353,7 +1353,7 @@ unknown-git = "deny"
 # 仓库的栏杆：全部 grep 类的检查，加内核的依赖白名单对比（docs/04-spec/16-ci-and-gates.md#ci 的 rails 作业）。
 # CI 的 rails 作业和执行机（tools/lane.sh）都调它。
 #
-# 没有在 CI 上实跑过。本机用 sh -n 和 shellcheck 查过语法；不用 cargo 的规则在本机预演里跑过（docs/06-topology.md 4.1），两条用 cargo tree 的在本机对交付目录跑过一次（2026-12-14，通过）。
+# 已在 CI 上实跑过（2026-12-27 时 800 多遍）。最初用 sh -n 和 shellcheck 查过语法；不用 cargo 的规则在本机预演里跑过（docs/06-topology.md 4.1），两条用 cargo tree 的在本机对交付目录跑过一次（2026-12-14，通过）。
 #
 # 用法（在哪个目录跑都行，脚本自己切到仓库根目录）：
 #   sh tools/check_rails.sh             每个 PR 都查的那些
