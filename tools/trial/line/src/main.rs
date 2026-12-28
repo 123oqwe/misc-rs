@@ -142,7 +142,7 @@ fn run_case(mode: &str) -> Result<String, String> {
             if !cfg!(windows) {
                 send(b"\x1b[200~"); send(lines.join(sep).as_bytes()); send(b"\x1b[201~");
             } else {
-                let payload = lines.join(sep);
+                let payload = if cfg!(windows) { lines.join(sep).replace('\n', "\r") } else { lines.join(sep) };
                 for chunk in payload.as_bytes().chunks(256) {
                     send(chunk);
                     std::thread::sleep(Duration::from_millis(1));
