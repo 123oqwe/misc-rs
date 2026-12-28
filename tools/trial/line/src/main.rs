@@ -48,10 +48,7 @@ fn child_read(initial: String, wake: Option<Arc<AtomicBool>>, first_out: Option<
         if wake_on {
             if let Some(flag) = &wake {
                 if flag.swap(false, Ordering::Relaxed) {
-                    let s: String = buf.iter().collect();
-                    if let Some(p) = first_out { let _ = std::fs::write(p, format!("{s}\n")); }
-                    first_seen = Some(s);
-                    wake_on = false;
+                    break buf.iter().collect::<String>();
                 }
             }
         }
@@ -104,7 +101,10 @@ fn child(mode: &str, out: &str) {
     }
     if mode == "wake" {
         let flag = Arc::new(AtomicBool::new(false));
-        let _ = child_read(String::new(), Some(flag), Some(out), false, false);
+        let first = child_read(String::new(), Some(flag), None, false, false);
+        println!("woken line={first}");
+        let second = child_read(first, None, None, false, false);
+        let _ = std::fs::write(out, format!("{first}\n{second}\n"));
     } else {
         let echo = mode == "wide" || mode == "wide_bad";
         let text = child_read(String::new(), None, None, echo, mode == "wide_bad");
@@ -184,7 +184,10 @@ fn run_case(mode: &str) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(2000));
             send(b"\r");
         }
-        "paste_bad" => { send(b"line0\r"); std::thread::sleep(Duration::from_millis(60)); }
+        "paste_bad" => {
+            for b in b"line0" { send(&[*b]); std::thread::sleep(Duration::from_millis(60)); }
+            send(b"\r");
+        }
         "wide" | "wide_bad" => {
             send("你好 world".as_bytes());
             std::thread::sleep(Duration::from_millis(40));
@@ -201,16 +204,18 @@ fn run_case(mode: &str) -> Result<String, String> {
         _ => { send(b"hello\r"); }
     }
     let mut waited = 0;
+    let mut timed_out = false;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if waited < 150 => { std::thread::sleep(Duration::from_millis(100)); waited += 1; }
-            _ => { let _ = child.kill(); break; }
+            _ => { let _ = child.kill(); timed_out = true; break; }
         }
     }
     drop(writer); drop(reader_thread);
     std::thread::sleep(Duration::from_millis(150));
-    let got = std::fs::read_to_string(&out).unwrap_or_default();
+    if timed_out { let _ = std::fs::remove_file(&out); return Err(format!("{mode}: timeout")); }
+    let got = std::fs::read_to_string(&out).map_err(|e| format!("{mode}: no output: {e}"))?;
     let _ = std::fs::remove_file(&out);
     println!("{mode} result={got:?}");
     Ok(got)

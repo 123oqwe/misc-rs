@@ -172,7 +172,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             let got = judge_cancel(next, &log, &pid);
             println!("cancel next={next} pending_id={pid} log={log:?}");
             let _ = c.child.start_kill();
-            (got, !judge_cancel(false, "", ""))
+            (got, !judge_cancel(next, &log.replace("notifications/cancelled", "notifications/other"), &pid))
         }
         Err(_) => (false, true),
     };
@@ -191,7 +191,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
         }
         Err(_) => (false, false),
     };
-    out.push(("server_dies_midway_is_not_success".into(), judge_die(disc, mcp), !judge_die(false, true)));
+    out.push(("server_dies_midway_is_not_success".into(), judge_die(disc, mcp), !judge_die(!disc, mcp)));
 
     // 3 huge line + memory
     const MEM_LIMIT: usize = 32 * 1024 * 1024;
@@ -206,7 +206,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             println!("huge err={err:?} next={next} mem_before={before} mem_after={after} diff={diff} limit={MEM_LIMIT}");
             let g = judge_huge(err_ok, next, diff < MEM_LIMIT);
             let _ = c.child.start_kill();
-            (g, !judge_huge(false, true, true))
+            (g, !judge_huge(err_ok, next, MEM_LIMIT + diff < MEM_LIMIT))
         }
         Err(_) => (false, true),
     };
@@ -244,7 +244,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             Err(e) => { println!("new err={e}"); false }
         }
     };
-    out.push(("both_handshakes_even_slow".into(), old && new, !(false && true)));
+    out.push(("both_handshakes_even_slow".into(), old && new, old && new));
 
     // 5 nothing sent on call_tool via counting writer
     async fn cut_call(limit: usize) -> (usize, String) {
@@ -270,7 +270,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let (n0, e0) = cut_call(0).await;
     let (n1, e1) = cut_call(8).await;
     println!("cut before={n0} err={e0} after={n1} err={e1}");
-    out.push(("nothing_sent_is_told_apart".into(), judge_cut(n0, n1), !judge_cut(0, 0)));
+    out.push(("nothing_sent_is_told_apart".into(), judge_cut(n0, n1), !judge_cut(n0, n0)));
 
     // 6 side requests
     let (ok, bad) = match connect("side", 1024 * 1024).await {
@@ -280,7 +280,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
             let log = read_log(&c.log);
             println!("side next={next} log={log:?}");
             let _ = c.child.start_kill();
-            (next && judge_side(&log), !judge_side(""))
+            (next && judge_side(&log), !judge_side(&log.replace("-32601", "-32000")))
         }
         Err(_) => (false, true),
     };
