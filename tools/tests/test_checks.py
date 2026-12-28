@@ -5138,6 +5138,21 @@ class Debts2Checks(unittest.TestCase):
         self.assertTrue(self.g(old, new, path="crates/a/tests/x.rs"))
         self.assertEqual(self.g(old, old + "const X: u32 = 1;\n", path="crates/a/tests/x.rs"), [])
 
+    def test_manifest_top_level_array_is_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = copy_repo(tmp)
+            (root / "docs/tasks/_p15-challenges.json").write_text("[]\n", encoding="utf-8")
+            r = run_plan(root, "check")
+            out = r.stdout + r.stderr
+            self.assertEqual(r.returncode, 1, out)
+            self.assertIn("最外层要是对象", out)
+            self.assertNotIn("Traceback", out)
+
+    def test_comment_with_quote_does_not_break_module_paths(self):
+        old = 'mod a {\n#[test]\nfn t(){\n    let want = 1;\n}\n}\n'
+        new = '// 5" disk\n' + old
+        self.assertEqual(self.g(old, new, path="crates/a/tests/x.rs"), [])
+
     def test_fix_card_change_at_must_exist(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = copy_repo(tmp)
