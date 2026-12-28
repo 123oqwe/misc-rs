@@ -106,18 +106,23 @@ def _module_paths(lines):
         buf.append(c); i += 1
     path, head, out = [], "", []
     for line in "".join(buf).split("\n"):  # 每一行开头站在哪几层大括号里，层名就是 `{` 前面那句
-        out.append("::".join(path))
+        out.append("::".join(path)); depth = 0
         for c in line:
             if c == "{":
                 h = re.sub(r"\s+", " ", head).strip()
-                attrs = " ".join(re.findall(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", h))
+                all_attrs = re.findall(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", h)
+                attrs = " ".join(a for a in all_attrs if re.match(r"#!?\[(?:cfg|cfg_attr)\b", a))
                 rest = re.sub(r"#!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]", "", h).strip()
                 for _ in range(3):
                     rest = re.sub(r"^(?:pub(?:\s*\([^)]*\))?|unsafe|const|extern)\s+", "", rest).strip()
-                path.append((attrs + " " + rest).strip()); head = ""
+                path.append((attrs + " " + rest).strip()); head = ""; depth = 0
             elif c == "}":
-                path = path[:-1]; head = ""
-            elif c == ";":
+                path = path[:-1]; head = ""; depth = 0
+            elif c == "(" or c == "[":
+                depth += 1; head += c
+            elif c == ")" or c == "]":
+                depth = max(0, depth - 1); head += c
+            elif c == ";" and depth == 0:
                 head = ""
             else:
                 head += c
@@ -269,7 +274,6 @@ def _never_built(lines):
         if t.lstrip().startswith("#!["):
             crate.extend(_attr_bodies(t))
     def dead(bodies):
-        conds = [(b, b) for b in bodies]
         for o in ("linux", "macos", "windows"):
             if all(_attr_cond(b, o) is not False for b in bodies):
                 return False
@@ -277,6 +281,9 @@ def _never_built(lines):
     if crate and dead(crate):
         return True
     def module_end(start):
+        c0 = _clean(lines[start])
+        if "{" not in c0 and ";" in c0:
+            return -1
         depth = 0; seen = False
         for j in range(start, len(lines)):
             c = _clean(lines[j])
@@ -285,25 +292,26 @@ def _never_built(lines):
             if seen and depth <= 0:
                 return j
         return len(lines) - 1
+    mod_scopes = []
     test_groups = []
     for st, en, bodies in groups:
-        if any(b.startswith("#![") for b in bodies):
-            continue
         k = en + 1
         while k < len(lines) and (not lines[k].strip() or lines[k].strip().startswith("//")):
             k += 1
         if k >= len(lines):
             continue
-        is_test = any(re.match(r"(?:[\w:]+::)?test\b", b) for b in bodies)
-        if not is_test:
+        if re.match(r"^(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+[A-Za-z_][A-Za-z0-9_]*\s*\{", lines[k].strip()):
+            end = module_end(k)
+            if end >= 0:
+                mod_scopes.append((k, end, [b for b in bodies if b.startswith(("cfg(", "cfg_attr("))]))
             continue
-        test_groups.append((k, bodies))
+        if any(re.match(r"(?:[\w:]+::)?test\b", b) for b in bodies):
+            test_groups.append((k, bodies))
     for k, bodies in test_groups:
         scope = []
-        for st, t, en in spans:
-            if en < k and any(re.match(r"(?:[\w:]+\s+)?mod\s+", x) for x in [lines[en + 1].strip()] if en + 1 < len(lines)):
-                if module_end(en + 1) >= k:
-                    scope.extend(_attr_bodies(t))
+        for st, en, mb in mod_scopes:
+            if st <= k <= en:
+                scope.extend(mb)
         if dead(crate + scope + bodies):
             return True
     return False
@@ -359,7 +367,7 @@ def _switched_off(path, text):  # 一上来就把测试关掉的写法，交回�
                     off.add(d.lineno - 1)
         elif isinstance(n, ast.Assign):
             for tgt in n.targets:
-                if isinstance(tgt, ast.Name) and tgt.id == "pytestmark" and "skip" in ast.unparse(n.value):
+                if isinstance(tgt, ast.Name) and tgt.id == "pytestmark" and re.search(r"(?:^|\.)mark\.(?:skip|skipif)\b", ast.unparse(n.value)):
                     off.add(n.lineno - 1)
         elif isinstance(n, ast.Raise) and n.exc is not None:
             rs = ast.unparse(n.exc)
@@ -556,7 +564,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                 s = l.strip()
                 if re.search(r"(?:unittest\.skip|unittest\.SkipTest|pytest\.mark\.skip|self\.skipTest\b|expectedFailure)", s):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
-                elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?\b", s) and any(x.strip() for x in al[n + 1:]):
+                elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?(?:\s*(?:[;#].*|[0-9]*[<>].*))?$", s) and any(x.strip() for x in al[n + 1:]):
                     issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     if pythonish:
@@ -585,7 +593,7 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             elif cur_def in old_defs and (re.match(r"^return\b", s) or re.match(r"^if\b", s) or
                                           s in ('"""', "'''")):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
-            elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?\b", s) and any(x.strip() for x in al[n + 1:]):
+            elif n in off or path.endswith(".sh") and re.match(r"^exit(?:\s+0)?(?:\s*(?:[;#].*|[0-9]*[<>].*))?$", s) and any(x.strip() for x in al[n + 1:]):
                 issues.append(f"line {n + 1}: disabled line added: {s}")
         return issues
     bclean, aclean = _no_block_comments(before).splitlines(), _no_block_comments(after).splitlines()
