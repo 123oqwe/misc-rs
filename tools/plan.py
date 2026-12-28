@@ -1401,7 +1401,7 @@ def render_p15_card(P, i):
             CH = runpy.run_path(str(ch))
             for note in CH["change_notes"](i):
                 out += ["", note]
-        except BaseException as e:
+        except (Exception, SystemExit) as e:
             out += ["", f"!! 缺：check_how: {e}"]
             return "\n".join(out).rstrip() + "\n", ["check_how"]
     return "\n".join(out).rstrip() + "\n", []
@@ -1853,7 +1853,7 @@ def _p15_how_extra_errors(P, cards, errors):
         return
     try:
         r = subprocess.run([sys.executable, "-I", str(ch)], cwd=P.root, capture_output=True, text=True, timeout=120)
-        note_re = re.compile(r"^`[^`]+` 被 P1\d*-[A-Z]\w+ 改掉了，看它的 `to`$")
+        note_re = re.compile(r"^(?:P[^:]+: )?`[^`]+` 被 P1\d*-[A-Z]\w+ 改掉了，看它的 `to`$")
         for line in (r.stdout + r.stderr).splitlines():
             if note_re.match(line.strip()):
                 print(line)

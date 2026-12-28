@@ -252,6 +252,10 @@ def _started_ids():
     cache = {}
     for cid, c in BY.items():
         cases = c.get('cases') or []
+        if not c.get('tests'):
+            if c.get('trunk') or cid.startswith('P15-G') or c.get('kind') in ('docs', 'gate', 'outer'):
+                ids.add(cid)
+            continue
         if not cases or not isinstance(cases[0], dict):
             continue
         first = cases[0].get('name')
@@ -306,11 +310,11 @@ def _lookup_state(i, c, f, atom):
         return 'absent', []
     if re.search(r'(?<![A-Za-z0-9_])' + re.escape(atom) + r'(?![A-Za-z0-9_])', t):
         return 'found', []
-    if i in _started_ids():
-        return 'skipped', []
     notes = _moved_notes(i, f, atom)
     if notes:
         return 'moved', notes
+    if i in _started_ids():
+        return 'skipped', []
     return 'missing', []
 
 
@@ -414,7 +418,7 @@ def check(i, s):
                 state, ns = _lookup_state(i, c, f, w[-1])
                 if state == 'moved':
                     for line in ns:
-                        print(line)
+                        print(f'{i}: {line}')
                 elif state == 'missing':
                     e(f'{f} 里搜不到 {w[-1]}')
     for f in edits:
@@ -434,7 +438,7 @@ def check(i, s):
                 state, ns = _lookup_state(i, c, x['old'], w[-1])
                 if state == 'moved':
                     for line in ns:
-                        print(line)
+                        print(f'{i}: {line}')
                 elif state == 'missing': e(f'use：{x["old"]} 里搜不到 {x["name"]}')
         elif k == 'card':
             if x['card'] not in BY: e(f'use：没有 {x["card"]}'); continue
