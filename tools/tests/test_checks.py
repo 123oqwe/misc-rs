@@ -975,6 +975,58 @@ class P1X48DocsChecks(unittest.TestCase):
             self.assertTrue(self._accept_errors(bad))
 
 
+class FixX43X48Checks(unittest.TestCase):
+    def _text(self, rel):
+        return (TOOLS.parent / rel).read_text(encoding="utf-8")
+
+    def test_diff_reports_rejects_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            empty = tmp / "empty.jsonl"
+            one = tmp / "one.jsonl"
+            empty.write_text("", encoding="utf-8")
+            row = {"schema": 2, "task": "a", "agent": "openagent", "run": 1,
+                   "exit": 0, "timed_out": False, "check": "pass", "seconds": 1,
+                   "outside_changes": 0, "unauthorized": 0, "repeated_effects": 0,
+                   "evidence": "ok", "grader": "g", "task_version": "v", "model": "m",
+                   "budget": 1, "tools": "t", "seed": 1, "environment": "e"}
+            one.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            for before, after in ((empty, empty), (empty, one), (one, empty)):
+                r = subprocess.run([sys.executable, "-I", str(TOOLS.parent / "evals/report.py"),
+                                    "--before", str(before), "--after", str(after), "--max-worse", "1"],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2, f"{before.name}/{after.name}: {r.stdout}{r.stderr}")
+
+    def test_agents_restricts_scaffolding_to_existing_edits(self):
+        agents = self._text("AGENTS.md")
+        r4 = agents.split("\n4. ", 1)[1].split("\n5. ", 1)[0]
+        r6 = agents.split("\n6. ", 1)[1].split("\n\n", 1)[0]
+        for block in (r4, r6):
+            self.assertIn("主干上已有", block)
+            self.assertIn("本卡 edits 明列", block)
+            self.assertIn("本卡首个提交新写的测试一个字都不许改", block)
+
+    def test_cubic_rules_scope_and_frozen_clause(self):
+        cubic = self._text("cubic.yaml")
+        r13 = cubic.split("\n    13. ", 1)[1].split("\n    14. ", 1)[0]
+        self.assertIn("只要求 1.5 的卡", r13)
+        self.assertIn("一期旧卡", r13)
+        r7 = cubic.split("\n    7. ", 1)[1].split("\n    8. ", 1)[0]
+        frozen = r7.split("冻结文件只许改", 1)[1].split("；", 1)[0]
+        self.assertIn("生成块", frozen)
+        self.assertIn("《05》", frozen)
+
+    def test_docs_consistent_and_ci_history(self):
+        runbook = self._text("docs/05-runbook.md")
+        self.assertNotIn("没有在真仓库上实跑过", runbook)
+        self.assertIn("已在真仓库跑过", runbook[:1200])
+        spec = self._text("docs/04-spec/16-ci-and-gates.md")
+        for old in ("下表的命令都没有在真的 CI 上跑过", "三个文件都没有在 CI 上实跑过"):
+            self.assertNotIn(old, spec)
+        self.assertIn("ci.yml", spec)
+        self.assertTrue("旧注释" in spec and "历史记录" in spec)
+
+
 def mkcase(name="a_case", **kw):
     c = dict(name=name, kind="ok", given="g", when="w", then="确定的结果", where="self:tools/plan.py check")
     c.update(kw)
