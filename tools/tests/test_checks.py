@@ -5338,7 +5338,8 @@ class HowCheckedTests(unittest.TestCase):
             root = self._copy(tmp)
             self._edit_card(root, "P15-B01", lambda t: self._use_old(t).update({"for": "换一句说明"}))
             r = self._run(root)
-            self.assertTrue((r.stdout + r.stderr).startswith("597 张施工单，2 个问题"), r.stdout + r.stderr)
+            self.assertNotIn("P15-B01：", r.stdout + r.stderr)
+            self.assertNotIn("里搜不到", r.stdout + r.stderr)
 
     def test_later_created_file_is_note_only(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -5348,7 +5349,7 @@ class HowCheckedTests(unittest.TestCase):
             new.parent.mkdir(parents=True, exist_ok=True)
             new.write_text("fn other() {}\n", encoding="utf-8")
             r = self._run(root)
-            self.assertTrue((r.stdout + r.stderr).startswith("597 张施工单，2 个问题"), r.stdout + r.stderr)
+            self.assertNotIn("里搜不到", r.stdout + r.stderr)
             self.assertIn(str(new.relative_to(root)), r.stdout + r.stderr)
 
     def test_corrupt_registry_fails_and_is_not_overwritten(self):
@@ -5376,6 +5377,16 @@ class HowCheckedTests(unittest.TestCase):
     def test_real_repo_no_new_problems(self):
         r = run_plan(TOOLS.parent, "check")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_names_write_registers_valid_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._copy(tmp)
+            self._edit_card(root, "P15-B01", lambda t: t["how"]["change"][0].update(at="finish"))
+            w = self._run(root, "names", "--write")
+            self.assertEqual(w.returncode, 0, w.stdout + w.stderr)
+            self.assertIn("登记了", w.stdout + w.stderr)
+            r = self._run(root)
+            self.assertNotIn("P15-B01：", r.stdout + r.stderr)
 
 
 if __name__ == "__main__":

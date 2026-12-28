@@ -892,6 +892,17 @@ def main() -> int:
                             pass
                     fix_paths = ok_cards | \
                         {p for p in changed if card_allows(new_ids[0], nc, p, base_files)}
+                    hc = "docs/proposals/p15/how-checked.json"
+                    if hc in changed:
+                        try:
+                            oldh = json.loads(gout(root, "show", f"{mb}:{hc}"))
+                            newh = json.loads(gout(root, "show", f"{head}:{hc}"))
+                            if (isinstance(oldh, dict) and isinstance(newh, dict)
+                                    and all(newh.get(k) == v for k, v in oldh.items())
+                                    and set(newh) - set(oldh) <= {new_ids[0]}):
+                                fix_paths.add(hc)
+                        except (RuntimeError, ValueError):
+                            pass
             elif "fix-main" not in seen:
                 errors.append("cards and code go in separate pull requests")
         if base_card is None and fix_paths is None:
