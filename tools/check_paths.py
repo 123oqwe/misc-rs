@@ -375,7 +375,7 @@ def check_labels(root, head):
     commit_ts = int(gout(root, "log", "-1", "--format=%ct", head).strip())
     timeline, comments = _gh(repo, pr, "timeline"), _gh(repo, pr, "comments")
     if not isinstance(timeline, list):
-        errors.append("cannot read PR labels: gh api failed")
+        errors.append("标签读不到，例外不算：cannot read PR labels (gh api failed)")
         return errors, valid, seen
     if not isinstance(comments, list):
         comments = []
