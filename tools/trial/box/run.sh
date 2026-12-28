@@ -529,6 +529,14 @@ trial_scope() {
   local unit_mem="oa-trial-mem-$$" unit_kill="oa-trial-kill-$$" unit_nodelegate="oa-trial-nodelegate-$$"
   cat > "$TRIAL/scope_helper.sh" <<'SH'
 #!/bin/sh
+term() {
+  scope=$(sed -n 's/^0:://p' /proc/self/cgroup)
+  dir="/sys/fs/cgroup$scope"
+  oom=$(awk '/^oom_kill /{print $2}' "$dir/memory.events" 2>/dev/null || echo 0)
+  printf 'SCOPE_HELPER signal=TERM oom_kill=%s\n' "$oom"
+  exit 143
+}
+trap term TERM INT
 "$@" &
 child=$!
 wait "$child"
