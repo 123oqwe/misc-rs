@@ -90,7 +90,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
         println!("META:{}", String::from_utf8_lossy(&o.stdout));
         let stderr = String::from_utf8_lossy(&o.stderr);
         println!("STDERR:{stderr}");
-        let conflict = o.status.code() == Some(101) && stderr.contains("links = \"sqlite3\"");
+        let conflict = o.status.code() == Some(101) && stderr.contains(r#"links = "sqlite3""#);
         Ok(o.status.success() || conflict)
     }
 
