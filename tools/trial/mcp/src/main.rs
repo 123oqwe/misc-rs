@@ -399,7 +399,7 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let good_die = e_die.as_ref().is_some_and(|r| is_disc(r));
     let good_mcp = e_mcp.as_ref().is_some_and(|r| is_mcp(r));
     let ok = judge_die(good_die, good_mcp);
-    let bad_got = judge_die(good_mcp, good_mcp);
+    let bad_got = judge_die(false, good_mcp);
     let bad = e_mcp.is_some() && !bad_got;
     println!("die good={ok} bad_judged={bad_got} expected_bad=false");
     out.push(("server_dies_midway_is_not_success".into(), ok, bad));
