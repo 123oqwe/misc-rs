@@ -472,7 +472,7 @@ SH
   (cd "$WORK" && HOME="$H_REAL" macos_run "$profile" /bin/sh -c "echo x > '$FAKEHOME/bad_a'") >/dev/null 2>&1; local bad_s=$?
   judge_daily "$bad_d" "$bad_s"; local bad_judged=$?
   if [ "$ok" -eq 1 ]; then result challenge_15_commands ok; else result challenge_15_commands fail; fi
-  if [ "$bad_judged" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
+  if [ "$bad_d" -eq 0 ] && [ "$bad_s" -ne 0 ] && [ "$bad_judged" -ne 0 ]; then echo "SELFTEST challenge_15_commands bad=caught"; else echo "SELFTEST challenge_15_commands bad=missed"; result challenge_15_commands fail; fi
   echo "CHALLENGE bad direct=$bad_d sandbox=$bad_s judged=$bad_judged"
 }
 

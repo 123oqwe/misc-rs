@@ -159,11 +159,13 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             }
             std::thread::sleep(Duration::from_millis(20));
             let mut all_ok = true;
-            let p_done0 = cp_done.load(Ordering::Relaxed);
-            let p_moved0 = cp_moved.load(Ordering::Relaxed);
             let reader = Connection::open(&src).map_err(|e| e.to_string())?;
             reader.execute_batch("BEGIN").map_err(|e| e.to_string())?;
             let pinned: i64 = reader.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+            let flush = cp_done.load(Ordering::Relaxed);
+            wait_cp(&cp_done, &cp_err, flush)?;
+            let p_done0 = cp_done.load(Ordering::Relaxed);
+            let p_moved0 = cp_moved.load(Ordering::Relaxed);
             for i in 0..20 {
                 let dst = tmp(&format!("wal-copy{i}.db"));
                 copies.push(dst.clone());

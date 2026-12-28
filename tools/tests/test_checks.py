@@ -1350,7 +1350,7 @@ class P15D27TrialChecks(unittest.TestCase):
                 errors.append("crossterm must not be optional")
             if "name = \"crossterm\"" not in lock:
                 errors.append("lock must contain crossterm")
-            if not re.search(r"pick: crossterm \d", adr):
+            if len({r.get("version") for r in results if not r["ok"]}) <= 1 and not re.search(r"pick: crossterm \d", adr):
                 errors.append("ADR must pick crossterm")
             if r["system"] not in adr or r["case"] not in adr:
                 errors.append("ADR must record first failure")
@@ -1358,7 +1358,6 @@ class P15D27TrialChecks(unittest.TestCase):
             errors.append("ADR must pick reedline 0.53.0")
         if len({r.get("version") for r in failed}) > 1 and "pick:" in adr:
             errors.append("two failed versions must not pick")
-        errors = [e for e in errors if e.startswith("two failed")] if len({r.get("version") for r in failed}) > 1 else errors
         return errors
 
     def test_fallback_line_editor_is_tried_the_same_way(self):
@@ -1391,7 +1390,7 @@ class P15D27TrialChecks(unittest.TestCase):
         toml = self._text("tools/trial/line/Cargo.toml")
         lock = self._text("tools/trial/line/Cargo.lock")
         adr = self._text("docs/proposals/p15/adr/0032-p15-dependencies.md")
-        bad = [{"system": "windows-2025", "ok": False, "case": "thirty_pasted_lines_are_one_message", "version": "reedline"}]
+        bad = [{"system": "windows-2025", "ok": False, "case": "challenge_mixed_unicode", "version": "reedline"}]
         self.assertEqual([], self._line_pick_errors(toml, lock, adr, bad))
         self.assertTrue(self._line_pick_errors(toml.replace("optional = true", "optional = false"), lock, adr, bad))
         self.assertTrue(self._line_pick_errors(toml.replace('crossterm = "0.29"', 'crossterm = { version = "0.29", optional = true }'), lock, adr, bad))
