@@ -2593,20 +2593,16 @@ def _raw_stage_evidence(root, stage_dir, stage, candidate):
             for line in lines:
                 parts = line.split()
                 label = parts[1] if len(parts) > 1 else "perf"
-                tokens = [tok for tok in parts[2:] if "=" in tok]
-                config = []
-                for tok in tokens:
-                    k = tok.split("=", 1)[0]
-                    if not (k.endswith("_ms") or k.endswith("_s") or k.endswith("_mb")
-                            or k.endswith("_us") or k.endswith("_bytes") or k.endswith("_count")):
-                        config.append(tok)
-                prefix = f"{label}|{' '.join(config)}"
-                for tok in tokens:
+                for tok in parts[2:]:
+                    if "=" not in tok:
+                        continue
                     k, v = tok.split("=", 1)
                     try:
-                        metrics[f"{prefix}.{k}"] = float(v)
+                        val = float(v)
                     except ValueError:
-                        pass
+                        continue
+                    key = f"{label}.{k}"
+                    metrics[key] = max(metrics[key], val) if key in metrics else val
             if not metrics:
                 perf_ok = False
                 perf_msg.append(f"run {i}: cannot read PERF values")
