@@ -2001,12 +2001,17 @@ def _parse_test_log(text):
     current_keys = []
 
     def keys_for(rest):
-        name = rest
-        for sep in (" (",):
-            if sep in name:
-                name = name.split(sep, 1)[0]
-        name = re.sub(r"\s+\([^)]*\)\s*$", "", name.strip())
-        return [name, name.rsplit("::", 1)[-1], name.rsplit("/", 1)[-1]]
+        raw = re.sub(r"\s+\([^)]*\)\s*$", "", rest.strip())
+        out = []
+        candidates = [raw]
+        tokens = raw.split()
+        if tokens and tokens[-1] not in candidates:
+            candidates.append(tokens[-1])
+        for name in candidates:
+            for key in (name, name.rsplit("::", 1)[-1], name.rsplit("/", 1)[-1]):
+                if key and key not in out:
+                    out.append(key)
+        return out
 
     for line in text.splitlines():
         line = re.sub(r"\x1b\[[0-9;]*m", "", line)
