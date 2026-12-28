@@ -1469,7 +1469,7 @@ def _first_junit_tests(first_dir):
 def _proof_assertion(out):
     if not out:
         return ""
-    if re.search(r"error\[E\d+\]|could not compile|Compilation failed|error:", out):
+    if re.search(r"error\[E\d+\]|(?m)^error:|could not compile|Compilation failed", out):
         return ""
     if re.search(r"panicked at|assertion|assert|AssertionError", out, re.I):
         return out[:2000]
@@ -1524,6 +1524,12 @@ def cmd_proof(a, root):
                 found = t
                 break
         if found is None:
+            py = python_test_for(root, name)
+            if py is not None:
+                pres, why = run_python_test(root, py[0], py[1], py[2], "linux")
+                if pres is not None and not why:
+                    found = pres
+        if found is None:
             status, assertion = "failed", ""
         elif found["status"] == "passed":
             status, assertion = "passed", ""
@@ -1532,8 +1538,11 @@ def cmd_proof(a, root):
         else:
             status = "failed"
             assertion = _proof_assertion(found.get("output") or "")
-        cases_out[name] = {"status": status, "assertion": assertion,
-                           "red_after_break": name in red_after}
+        ent = {"status": status, "assertion": assertion,
+               "red_after_break": name in red_after}
+        if c.get("run"):
+            ent["run_ok"] = True
+        cases_out[name] = ent
     out_path = pathlib.Path(a.out)
     if not out_path.is_absolute():
         out_path = root / out_path

@@ -708,13 +708,9 @@ jobs:
         run: python3 -I tools/outer.py gate --on windows --results target/nextest/ci/junit.xml --seam-log "$OA_SEAM_LOG"
       - name: keep first-round junit
         if: always()
-        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first.xml" || true
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
-          path: ${{ runner.temp }}/junit-first.xml
-          if-no-files-found: ignore
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit-first"
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit.xml" || true
       - name: outer.py non-due checks
         continue-on-error: true
         run: |
@@ -723,6 +719,15 @@ jobs:
           if [ "$expr" != "none()" ]; then
             cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"
           fi
+      - name: keep non-due junit
+        if: always()
+        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit-non-due.xml" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/junit-first/
+          if-no-files-found: ignore
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
@@ -1343,6 +1348,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      issues: read
+      pull-requests: read
     runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     env:
@@ -1392,7 +1399,20 @@ jobs:
           first=$(git rev-list --reverse "$base..HEAD" | head -n 1)
           if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
           echo "first=${first:0:7}" >> "$GITHUB_ENV"
-          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+          if [ "$first" = "$(git rev-parse HEAD)" ]; then
+            run_id="$GITHUB_RUN_ID"
+            ready=0
+            for _ in $(seq 1 120); do
+              arts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts[] | select(.expired==false) | .name' 2>/dev/null || true)
+              if printf '%s\n' "$arts" | grep -qx junit-linux && printf '%s\n' "$arts" | grep -qx junit-macos && printf '%s\n' "$arts" | grep -qx junit-windows; then ready=1; break; fi
+              st=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.status' 2>/dev/null || true)
+              if [ "$st" = "completed" ]; then break; fi
+              sleep 10
+            done
+            if [ "$ready" != "1" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+          else
+            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+          fi
           if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
           mkdir -p target/tdd/first
           gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
@@ -1409,6 +1429,7 @@ jobs:
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
           python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
