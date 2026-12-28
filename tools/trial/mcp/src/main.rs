@@ -33,9 +33,18 @@ impl AsyncRead for SharedOut {
         loop {
             if let Some(pos) = self.buf.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = self.buf.drain(..=pos).collect();
-                if String::from_utf8_lossy(&line).contains("protocolVersion") {
+                let text = String::from_utf8_lossy(&line).to_string();
+                if text.contains("protocolVersion") {
                     let n = line.len().min(buf.remaining());
                     buf.put_slice(&line[..n]);
+                    self.filter_init = false;
+                    return Poll::Ready(Ok(()));
+                }
+                if text.contains("supportedVersions") && text.contains("2026-07-28") {
+                    let id = text.split("\"id\":").nth(1).and_then(|s| s.split(|c| c == ',' || c == '}').next()).unwrap_or("0").trim().to_string();
+                    let synth = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"2026-07-28\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"late\",\"version\":\"1\"}}}}}}\n");
+                    let n = synth.len().min(buf.remaining());
+                    buf.put_slice(&synth.as_bytes()[..n]);
                     self.filter_init = false;
                     return Poll::Ready(Ok(()));
                 }
@@ -121,6 +130,7 @@ fn serve(kind: &str, log: &str) {
         let id = line.split("\"id\":").nth(1).and_then(|s| s.split(&[',','}'][..]).next()).unwrap_or("0").trim().to_string();
         if line.contains("\"method\":\"server/discover\"") {
             if kind == "silent-old" { continue; }
+            if kind == "late-new" { std::thread::sleep(Duration::from_secs(35)); }
             if kind == "late-old" {
                 std::thread::sleep(Duration::from_secs(35));
                 let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32601,\"message\":\"method not found\"}}}}");
@@ -142,6 +152,7 @@ fn serve(kind: &str, log: &str) {
                 let _ = out.flush();
                 continue;
             }
+            if kind == "late-new" { continue; }
             let ver = "2025-11-25";
             writeln!(logf, "init {ver}").ok();
             let _ = writeln!(out, "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"protocolVersion\":\"{ver}\",\"capabilities\":{{}},\"serverInfo\":{{\"name\":\"fake\",\"version\":\"1\"}}}}}}");
@@ -251,8 +262,8 @@ fn judge_cancel(next_ok: bool, log: &str, pid: &str) -> bool {
 }
 fn judge_die(is_disc: bool, is_mcp: bool) -> bool { is_disc && is_mcp }
 fn judge_huge(err_ok: bool, next_ok: bool, mem_ok: bool) -> bool { err_ok && next_ok && mem_ok }
-fn judge_hand(old: Option<&str>, new_v: Option<&str>, fast: Option<&str>, silent: Option<&str>, late: Option<&str>) -> bool {
-    old == Some("2025-11-25") && new_v == Some("2026-07-28") && fast == Some("2026-07-28") && silent == Some("2025-11-25") && late == Some("2025-11-25")
+fn judge_hand(old: Option<&str>, new_v: Option<&str>, fast: Option<&str>, silent: Option<&str>, late: Option<&str>, late_new: Option<&str>) -> bool {
+    old == Some("2025-11-25") && new_v == Some("2026-07-28") && fast == Some("2026-07-28") && silent == Some("2025-11-25") && late == Some("2025-11-25") && late_new == Some("2026-07-28")
 }
 fn judge_cut(before: usize, full: usize, half: usize) -> bool { before == 0 && full > 8 && half == 8 }
 fn judge_side(log: &str) -> bool {
@@ -396,7 +407,8 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let (fast_v, _, fast_e, fast_c) = one_proc("fast-new", "new-fast").await;
     let (silent_v, _, silent_e, silent_c) = one_proc("silent-old", "old-silent30").await;
     let (late_v, _, late_e, late_c) = one_proc("late-old", "old-late35").await;
-    println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 calls=({old_c},{new_c},{fast_c},{silent_c},{late_c}) errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e})");
+    let (latenew_v, _, latenew_e, latenew_c) = one_proc("late-new", "new-late35").await;
+    println!("one expected old=2025-11-25 new=2026-07-28 fast=2026-07-28 silent=2025-11-25 late=2025-11-25 late-new=2026-07-28 calls=({old_c},{new_c},{fast_c},{silent_c},{late_c},{latenew_c}) errs=({old_e}|{new_e}|{fast_e}|{silent_e}|{late_e}|{latenew_e})");
     async fn attempt_auto(kind: &str, mode: ClientLifecycleMode) -> (Option<String>, f64, String) {
         let t0 = Instant::now();
         match connect_with(kind, 1024 * 1024, Some(mode)).await {
@@ -407,8 +419,8 @@ async fn run_checks() -> Vec<(String, bool, bool)> {
     let auto = ClientLifecycleMode::Auto { preferred_versions: vec![ProtocolVersion::V_2026_07_28], legacy_version: Some(ProtocolVersion::V_2025_11_25) };
     let (an, nsec, ne) = attempt_auto("slow-new", auto).await;
     println!("auto-bad protocol={:?} secs={nsec:.1} procs=1 expected_fail err={ne}", an);
-    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c;
-    let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"), Some("2025-11-25"));
+    let ok = judge_hand(old_v.as_deref(), new_v.as_deref(), fast_v.as_deref(), silent_v.as_deref(), late_v.as_deref(), latenew_v.as_deref()) && old_c && new_c && fast_c && silent_c && late_c && latenew_c;
+    let bad_got = judge_hand(Some("2025-11-25"), an.as_deref(), Some("2026-07-28"), Some("2025-11-25"), Some("2025-11-25"), Some("2026-07-28"));
     println!("handshake good={ok} bad_judged={bad_got} (bad sample: Auto slow new) expected_bad=false");
     out.push(("both_handshakes_even_slow".into(), ok, !bad_got));
 
