@@ -108,8 +108,9 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             let stop = Arc::new(AtomicBool::new(false));
             let writes = Arc::new(AtomicU64::new(0));
             let cp_done = Arc::new(AtomicU64::new(0));
+            let cp_moved = Arc::new(AtomicU64::new(0));
             let cp_err = Arc::new(AtomicBool::new(false));
-            let (s2, w2, cp2, ce2, sp) = (stop.clone(), writes.clone(), cp_done.clone(), cp_err.clone(), src.clone());
+            let (s2, w2, cp2, cm2, ce2, sp) = (stop.clone(), writes.clone(), cp_done.clone(), cp_moved.clone(), cp_err.clone(), src.clone());
             let writer = std::thread::spawn(move || {
                 let w = Connection::open(&sp).unwrap();
                 w.execute_batch("PRAGMA wal_autocheckpoint=1; PRAGMA synchronous=NORMAL;").ok();
@@ -119,7 +120,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                         let k = w2.fetch_add(1, Ordering::Relaxed) + 1;
                         if k % 200 == 0 {
                             match w.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))) {
-                                Ok((0, _, _)) => { cp2.fetch_add(1, Ordering::Relaxed); }
+                                Ok((0, _, ck)) => { cp2.fetch_add(1, Ordering::Relaxed); if ck > 0 { cm2.fetch_add(1, Ordering::Relaxed); } }
                                 Ok(_) => {}
                                 Err(_) => { ce2.store(true, Ordering::Relaxed); }
                             }
@@ -138,6 +139,15 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 }
                 Ok(())
             }
+            fn wait_moved(cp_moved: &Arc<AtomicU64>, cp_err: &Arc<AtomicBool>, before: u64) -> Result<(), String> {
+                let start = std::time::Instant::now();
+                while cp_moved.load(Ordering::Relaxed) == before {
+                    if cp_err.load(Ordering::Relaxed) { return Err("checkpoint failed".into()); }
+                    if start.elapsed() > Duration::from_secs(30) { return Err("writer too slow".into()); }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(())
+            }
             fn finish(b: &rusqlite::backup::Backup) -> Result<(), String> {
                 loop {
                     match b.step(-1).map_err(|e| e.to_string())? {
@@ -149,6 +159,8 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
             }
             std::thread::sleep(Duration::from_millis(20));
             let mut all_ok = true;
+            let p_done0 = cp_done.load(Ordering::Relaxed);
+            let p_moved0 = cp_moved.load(Ordering::Relaxed);
             for i in 0..20 {
                 let dst = tmp(&format!("wal-copy{i}.db"));
                 copies.push(dst.clone());
@@ -170,32 +182,40 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
                 if !ok { println!("wal copy{i} integrity={integrity} count={count} pinned={pinned}"); }
                 all_ok &= ok;
             }
+            let p_done = cp_done.load(Ordering::Relaxed) - p_done0;
+            let p_moved = cp_moved.load(Ordering::Relaxed) - p_moved0;
+            println!("wal pinned checkpoints_done={p_done} moved={p_moved}");
+            if p_moved != 0 { all_ok = false; }
             let live = Connection::open(&src).map_err(|e| e.to_string())?;
             let mut mismatches = 0usize;
+            let u_done0 = cp_done.load(Ordering::Relaxed);
+            let u_moved0 = cp_moved.load(Ordering::Relaxed);
             for i in 0..20 {
                 let start_count: i64 = live.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-                let cp_before = cp_done.load(Ordering::Relaxed);
+                let moved_before = cp_moved.load(Ordering::Relaxed);
                 let dst = tmp(&format!("wal-unpinned{i}.db"));
                 copies.push(dst.clone());
                 let mut to = Connection::open(&dst).map_err(|e| e.to_string())?;
                 {
                     let b = Backup::new(&live, &mut to).map_err(|e| e.to_string())?;
                     let _ = b.step(1).map_err(|e| e.to_string())?;
-                    wait_cp(&cp_done, &cp_err, cp_before)?;
+                    wait_moved(&cp_moved, &cp_err, moved_before)?;
                     live.execute("INSERT INTO t(v) VALUES (?1)", [format!("leak{i}")]).map_err(|e| e.to_string())?;
                     finish(&b)?;
                 }
                 let integrity: String = to.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 let count: i64 = to.query_row("SELECT count(*) FROM t", [], |r| r.get(0)).map_err(|e| e.to_string())?;
                 if !judge_copy(&integrity, count, start_count) { mismatches += 1; }
-                let _ = cp_before;
             }
+            let u_done = cp_done.load(Ordering::Relaxed) - u_done0;
+            let u_moved = cp_moved.load(Ordering::Relaxed) - u_moved0;
+            println!("wal unpinned checkpoints_done={u_done} moved={u_moved}");
             stop.store(true, Ordering::Relaxed);
             let _ = writer.join();
             let w = writes.load(Ordering::Relaxed);
             let bad_caught = mismatches >= 1;
             println!("wal challenge copies=20 writes={w} all_ok={all_ok} unpinned_mismatch={mismatches} bad={}", if bad_caught { "caught" } else { "missed" });
-            Ok(all_ok && bad_caught)
+            Ok(all_ok && bad_caught && p_moved == 0 && u_moved > 0)
         })();
         let _ = std::fs::remove_file(&src);
         for p in copies { let _ = std::fs::remove_file(p); }
