@@ -1035,7 +1035,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
 
 **怎么做**
 
-- **T2**（`macos-15`，2026-12-28，运行链接见 PR）：第 4 节规则跑第 1 节离线命令，`E-27` 名单（加 Codex 三个服务）实际使用：
+- **T2**（`macos-15`，2026-12-28，运行链接见 PR）：第 4 节规则跑第 1 节离线命令，`E-27` 名单（含 Codex 八项）实际使用：
 
   | 命令 | 直接跑 | 套 `sandbox-exec` |
   |---|---|---|
@@ -1051,7 +1051,7 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | `python3 -m unittest` | 0 | 0 |
   | `echo x > <假家>/a` | 0（文件出现） | 拒绝（文件不出现） |
 
-  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 3.01 ms，套上 12.52 ms，差 9.51 ms（≤ 50 ms）。
+  明确跳过并打印原因：`husky install`（npm 包无离线缓存）、`pip install`（无本地 wheel 缓存）、`curl` 任意外网、`git ssh`、`docker build/brew/sudo/npm i -g/cargo install/git config --global/swift build`（离线/需管理员）。跨命令 `kill`：隔离内 `kill` 另一个 `sandbox-exec` 的 `sleep` 打印 `refused`（`kill: Operation not permitted`，目标已收掉）。GPG：隔离外 `works`；隔离内只放行 `GNUPG` socket 且藏 `private-keys-v1.d`，提交 `works`，隔离内读私钥目录 `refused`。`/usr/bin/true` 50 遍中位数：直接 2.72 ms，套上 12.23 ms，差 9.51 ms（≤ 50 ms）。
 
   `ps` 与 `sysctl(KERN_PROCARGS2)`（`python3` 起带 `MARK=ONE` 的进程，不用系统自带 sleep）：
 
@@ -1059,9 +1059,9 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   |---|---|---|---|
   | 带 `no-sandbox` 的 E-26 | 是 | 0，pid 正常 | 看到 ONE / 看到 MINE |
   | 去掉 `no-sandbox` 的 E-26 | —（`/bin/ps: Operation not permitted`） | 126，失败 | 看到 ONE / 看到 MINE |
-  | 探针规则 a/b/e26/m/o/r/ps-with/ps-without | — | — | 全部：看到 ONE / 看到 MINE |
+  | 探针规则 a/b/e26/m/o/r/bo/ps-with/ps-without | — | — | 全部：看到 ONE / 看到 MINE |
 
-  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；八份规则（a/b/e26/m/o/r/ps-with/ps-without）都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境变量（同隔离之外看到 `ONE`）。`trial_macos_ps_shows_no_other_session` 照卡面判 `fail`，等 owner 定。
+  结论：`macos-15` 的 `/bin/ps` 是 setuid，去掉 `no-sandbox` 无法执行；九份规则（a/b/e26/m/o/r/bo/ps-with/ps-without）都挡不住 `sysctl(KERN_PROCARGS2)` 读同用户别的进程环境变量（同隔离之外看到 `ONE`）。`trial_macos_ps_shows_no_other_session` 照卡面判 `fail`，等 owner 定。
 - **T3**（`ubuntu-24.04`，2026-12-28）：四种拦法 × 四项（文件 socket、抽象 socket、Python 3.14 `forkserver` 多进程、`tsx`）：
 
   | 拦法 | 文件 socket | 抽象 socket | Python 3.14 | tsx |
@@ -1080,9 +1080,9 @@ pub fn own(session: &SessionId, url: &str) -> bool;   // 这个地址是不是�
   | 不套 `systemd-run` 分配 400 MiB | rc 0（成功） |
   | `--scope -p Delegate=yes -p MemoryMax=64M -p MemorySwapMax=0` | 400 MiB 被 OOM 杀 rc 137；`oom_kill=1`；`memmax=67108864`；`systemd-run` 与帮手同 pid |
   | 按进程组强杀 | 先确认两个 `sleep 600` 在跑；`kill -KILL -- -<pgid>` 杀 `systemd-run` 最外组，不碰 systemd；2 秒内 `sleep 600` 剩 0、`oa-trial-*` units 0 |
-  | 去掉 `Delegate=yes` | `still_running_15s=0 rc=137 oom_kill=1 bytes=175`（`SCOPE_HELPER rc=137 memmax=67108864 oom_kill=1`；只记录，不作红绿判据） |
+  | 去掉 `Delegate=yes` | 历次见两种：`rc=143 oom_kill=1 bytes=47`（`SCOPE_HELPER signal=TERM oom_kill=1`）与 `rc=137 oom_kill=1 bytes=175`（`SCOPE_HELPER rc=137 memmax=67108864 oom_kill=1`）；只记录，不作红绿判据 |
 
-  locked（`userns=locked`）：装 E-110 配置前 `bwrap` rc 1 `bwrap: setting up uid map: Permission denied`；装 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
+  locked（`userns=locked`）：装 E-110 配置前 `bwrap` rc 1（`bwrap: setting up uid map: Permission denied` 或 `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`）；装 `/etc/apparmor.d/bwrap` 后 rc 0；里面再套 `bwrap --unshare-user --ro-bind / / /bin/true` rc 0。
 - **T4**（同上）：三个隐藏子命令，程序放普通目录和 `/tmp`。不通过：换个地方放、换种挂法；再不行，单独出一个小程序，`BoxConfig.helper` 指它。
   - T4 实测（`ubuntu-24.04`）：只测了 `__box-exec -- /bin/echo hi`（`__box-put`、`__reap` 不在本试验内）。
 
