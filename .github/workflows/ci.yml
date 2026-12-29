@@ -28,7 +28,7 @@ name: ci
 on:
   pull_request: {}
   push:
-    branches: [main]
+    branches: [main, 'release/**']
 
 permissions:
   contents: read
@@ -183,6 +183,10 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
       # 检出 PR 的最后一个提交本身（不是 GitHub 造的合并提交），拿全部历史，origin/<目标分支> 才在。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,18 +206,21 @@ jobs:
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_paths.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
       # 没有卡号的 PR 不许改 crates/（issue #320）：看改了什么文件，不按分支名前缀做白名单。
       - name: check_paths.py (no card)
         if: steps.card.outputs.id == ''
         env:
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_paths.py --no-card --base "origin/$BASE_REF" --head HEAD
       - name: check_tdd.py
         if: steps.card.outputs.id != ''
         env:
           TASK: ${{ steps.card.outputs.id }}
           BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD
 
   model:
@@ -249,6 +256,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -267,18 +275,46 @@ jobs:
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet
           df -h /
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # 先在有网的时候把全部依赖的源码拿下来。
+      # 先在有网的时候把全部依赖的源码拿下来，并装好 nextest（整名过滤只它支持）。
       - name: cargo fetch
         run: cargo fetch --locked
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: filter without network expression
+        run: python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-offline.toml" > /dev/null
       # 再在没有网的网络命名空间里跑全部测试：里面先把回环网卡打开（测试要监听 127.0.0.1:0），
       # 再换回 runner 用户跑 cargo（工具链和依赖缓存都在这个用户的目录里）。
       - name: cargo test without network
         run: |
-          sudo unshare -n -- sh -c 'ip link set lo up && exec runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --locked --offline' \
-            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}"
+          sudo unshare -n -- sh -c 'ip link set lo up && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo nextest run --workspace --all-targets --locked --offline --no-tests=fail --profile ci --config-file "$6" && runuser -u "$1" -- env PATH="$2" HOME="$3" CARGO_HOME="$4" RUSTUP_HOME="$5" CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --workspace --doc --locked --offline' \
+            sh "$(id -un)" "$PATH" "$HOME" "${CARGO_HOME:-$HOME/.cargo}" "${RUSTUP_HOME:-$HOME/.rustup}" "$RUNNER_TEMP/nextest-offline.toml"
       - name: disk after tests
         if: always()
         run: df -h /
+
+  block-status:
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, test-macos, test-windows]
+    runs-on: ${{ vars.LINUX_SMALL_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: outer-results-*
+          path: target/outer/results
+      - name: outer.py report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/outer.py report --on linux --results target/outer/results
 
   changes:
     # 判断这个 PR 要不要跑 macOS、Windows（16-ci-and-gates.md#ci）。不是必过检查。
@@ -316,10 +352,46 @@ jobs:
             echo "os=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          case "${GITHUB_HEAD_REF:-}" in
+            task/*)
+              card="${GITHUB_HEAD_REF#task/}"
+              if python3 -I - "$card" <<'INLINE'
+          import glob, json, sys
+          card = sys.argv[1]
+          want = False
+          for f in glob.glob("docs/tasks/*.json") + ["docs/proposals/p15/batch0-cards.json"]:
+              try:
+                  data = json.load(open(f, encoding="utf-8"))
+              except (OSError, ValueError):
+                  continue
+              for t in data.get("tasks") or []:
+                  if isinstance(t, dict) and t.get("id") == card:
+                      systems = list(t.get("os") or []) + [x for c in t.get("cases") or [] if isinstance(c, dict) for x in c.get("os") or []]
+                      if "macos" in systems or "windows" in systems:
+                          want = True
+          try:
+              blocks = json.load(open("docs/tasks/blocks.json", encoding="utf-8"))
+          except (OSError, ValueError):
+              blocks = {}
+          for o in blocks.get("outer") or []:
+              if not isinstance(o, dict) or card not in (o.get("by") or []):
+                  continue
+              on = o.get("on") or []
+              if "macos" in on or "windows" in on or (not on and o.get("level") != "eval"):
+                  want = True
+          sys.exit(0 if want else 1)
+          INLINE
+              then
+                echo "::notice::this card needs macos, windows: they start when os-matrix is added after linux is green; merging needs both"
+              fi
+              ;;
+          esac
           hit=$(git diff --name-only HEAD^1 HEAD -- \
             ':(glob)crates/*/src/**/os.rs' \
             ':(glob)crates/*/src/**/os_*.rs' \
             ':(glob)crates/*/tests/os_*.rs' \
+            ':(glob)crates/*/tests/*/os_*.rs' \
+            ':(glob)tests/*/tests/os_*.rs' \
             ':(glob)crates/agent-std/src/env/**' \
             ':(glob)crates/agent-std/src/store/**' \
             ':(glob)crates/agent-std/src/ext/mcp/**' \
@@ -339,6 +411,8 @@ jobs:
 
   test:
     name: test ${{ matrix.os }}
+    permissions:
+      contents: read
     runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
     env:
@@ -351,6 +425,7 @@ jobs:
     steps: &test_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: toolchain
         run: |
@@ -375,17 +450,66 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@0.9.152
+      - name: seam log directory
+        run: |
+          echo "OA_SEAM_LOG=$RUNNER_TEMP/seam-log" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/seam-log"
       # 全部包、全部目标的测试。一个测试都没有算失败（--no-tests=fail）。
       # Linux 上用 ci 档把 JUnit 写到 target/nextest/ci/junit.xml，下一步查关键测试在不在里面。
       - name: cargo nextest (linux)
         if: runner.os == 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci
+        run: |
+          python3 -I tools/outer.py filter --on linux --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: cargo nextest (macos, windows)
         if: runner.os != 'Linux'
-        run: cargo nextest run --workspace --all-targets --locked --no-tests=fail
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          python3 -I tools/outer.py filter --on "$sys" --not-due --config-blocking-out "$RUNNER_TEMP/nextest-ci.toml" > /dev/null
+          cargo nextest run --workspace --all-targets --locked --no-tests=fail --profile ci --config-file "$RUNNER_TEMP/nextest-ci.toml"
       - name: check_required_tests.py
         if: runner.os == 'Linux'
         run: python3 -I tools/check_required_tests.py target/nextest/ci/junit.xml
+      - name: keep first-round junit
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/junit-first"
+          cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit.xml" || true
+      - name: outer.py non-due checks
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then sys=linux; elif [ "$RUNNER_OS" = "macOS" ]; then sys=macos; else sys=windows; fi
+          expr=$(python3 -I tools/outer.py filter --on "$sys" --not-due --config-out "$RUNNER_TEMP/nextest-outer.toml")
+          if [ "$expr" != "none()" ]; then
+            cargo nextest run --workspace --all-targets --locked --no-tests=pass --profile ci --config-file "$RUNNER_TEMP/nextest-outer.toml"
+          fi
+      - name: keep non-due junit
+        if: always()
+        run: cp target/nextest/ci/junit.xml "$RUNNER_TEMP/junit-first/junit-non-due.xml" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: junit-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: ${{ runner.temp }}/junit-first/
+          if-no-files-found: ignore
+      # 外环：已到期的检查按系统核；还没轮到的在单独一遍里跑，红着不挡。
+      - name: outer.py gate (linux)
+        if: runner.os == 'Linux' && !cancelled()
+        run: python3 -I tools/outer.py gate --on linux --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (macos)
+        if: runner.os == 'macOS' && !cancelled()
+        run: python3 -I tools/outer.py gate --on macos --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - name: outer.py gate (windows)
+        if: runner.os == 'Windows' && !cancelled()
+        run: python3 -I tools/outer.py gate --on windows --results "$RUNNER_TEMP/junit-first" --seam-log "$OA_SEAM_LOG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: outer-results-${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'macos' || 'windows' }}
+          path: target/outer/outer-results-*.json
+          if-no-files-found: ignore
       # nextest 不跑文档里的测试，单独跑。
       - name: cargo test --doc
         run: cargo test --workspace --doc --locked
@@ -802,6 +926,8 @@ jobs:
     needs: changes
     name: test macos-15
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     env:
@@ -813,6 +939,8 @@ jobs:
     needs: changes
     name: test windows-2025
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.os == 'true') }}
+    permissions:
+      contents: read
     runs-on: windows-2025
     timeout-minutes: 90
     env:
@@ -997,6 +1125,11 @@ jobs:
 
   mutants:
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
     runs-on: ${{ vars.MUTANTS_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 120
     env:
@@ -1036,6 +1169,35 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: sh tools/card_id.sh "$HEAD_REF" "$PR_TITLE" >> "$GITHUB_OUTPUT"
+      - name: download first-round junit
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          TASK: ${{ steps.card.outputs.id }}
+        run: |
+          base=$(git merge-base "origin/$BASE_REF" HEAD)
+          revs=$(git rev-list --reverse "$base..HEAD")
+          first=${revs%%$'\n'*}
+          if [ -z "$first" ]; then echo "no first-round run for -------"; exit 1; fi
+          echo "first=${first:0:7}" >> "$GITHUB_ENV"
+          echo "first_sha=$first" >> "$GITHUB_ENV"
+          if [ "$first" = "$(git rev-parse HEAD)" ]; then
+            if python3 -I tools/outer.py single "$TASK" --base "origin/$BASE_REF"; then
+              echo "SINGLE_FIRST=1" >> "$GITHUB_ENV"
+              echo "single-commit card: proving from break results"
+              exit 0
+            else
+              echo "SKIP_PROOF=1" >> "$GITHUB_ENV"
+              echo "first round, nothing to prove yet"
+              exit 0
+            fi
+          fi
+          run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event pull_request --commit "$first" --json databaseId,createdAt --jq 'sort_by(.createdAt) | last | .databaseId')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
+          mkdir -p target/tdd/first
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" -D target/tdd/first -p 'junit-*' || true
+          if [ -z "$(find target/tdd/first -name '*.xml' -print -quit)" ]; then echo "no first-round run for ${first:0:7}"; exit 1; fi
       - name: break.py
         env:
           TASK: ${{ steps.card.outputs.id }}
@@ -1043,3 +1205,45 @@ jobs:
         run: |
           if [ -z "$TASK" ]; then echo "no card id: skip"; exit 0; fi
           python3 -I tools/break.py run --repo . --card "$TASK" --base "origin/$BASE_REF" --head HEAD --check "origin/check/$TASK" --outcomes "$RUNNER_TEMP/break-outcomes.json"
+      - name: proof and check_tdd
+        if: steps.card.outputs.id != '' && startsWith(steps.card.outputs.id, 'P15-')
+        env:
+          TASK: ${{ steps.card.outputs.id }}
+          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          PR_BODY_FILE: ${{ runner.temp }}/pr-body.txt
+        run: |
+          if [ "${SKIP_PROOF:-}" = "1" ]; then echo "first round, nothing to prove yet"; exit 0; fi
+          gh pr view "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$PR_BODY_FILE"
+          redcmd=$(python3 -I tools/outer.py red-cmd --card "$TASK")
+          case "$redcmd" in
+            *python3*)
+              git worktree add --detach "$RUNNER_TEMP/first-tree" "$first_sha"
+              rest="$redcmd"
+              while [ -n "$rest" ]; do
+                part=${rest%%&&*}
+                case "$rest" in
+                  *"&&"*) rest=${rest#*&&} ;;
+                  *) rest="" ;;
+                esac
+                case "$part" in
+                  *python3*)
+                    case "$part" in
+                      *"outer.py mine"*) extra=" --python-only" ;;
+                      *pytest*) extra=" -rA" ;;
+                      *unittest*|*test_*.py*) extra=" -v" ;;
+                      *) extra="" ;;
+                    esac
+                    (cd "$RUNNER_TEMP/first-tree" && bash -c "$part$extra") >> "$GITHUB_WORKSPACE/target/tdd/first/python.log" 2>&1 || true
+                    ;;
+                esac
+              done
+              git worktree remove --force "$RUNNER_TEMP/first-tree"
+              ;;
+          esac
+          if [ "${SINGLE_FIRST:-}" = "1" ]; then
+            python3 -I tools/outer.py proof --card "$TASK" --breaks "$RUNNER_TEMP/break-outcomes.json"
+          else
+            python3 -I tools/outer.py proof --card "$TASK" --first target/tdd/first --breaks "$RUNNER_TEMP/break-outcomes.json"
+          fi
+          python3 -I tools/check_tdd.py --task "$TASK" --base "origin/$BASE_REF" --head HEAD --proof target/tdd/proof.json
