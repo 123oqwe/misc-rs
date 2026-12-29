@@ -27,7 +27,7 @@ LET_LIT_RE = re.compile(
     r"^\s*(?:"
     r"let\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\s*:\s*[^=;]+)?"
     r"|(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=;]+"
-    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
+    r")\s*=\s*(?:-?[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[A-Za-z][A-Za-z0-9_]*)?|true|false|(?:br|r)(#*)\"[^\n]*\"\1|\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')\s*;\s*(?://.*)?$")
 
 DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
@@ -413,7 +413,67 @@ def _subseq(old, new):
             return i
         pos += 1
     return None
-def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False):
+_EXCLUDED_RETURN = {"Output", "Child", "Command", "TempDir", "PathBuf", "JoinHandle"}
+_RAW_DECL_RE = re.compile(r'(?ms)^[ \t]*(?:(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?|let\s+(?:mut\s+)?)([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=\s*((?:br|r)(#*)".*?"\3)\s*;')
+_HELPER_LIT_RE = re.compile(r'(?:br|r)(#*)".*?"\1|b"(?:\\.|[^"\\])*"|"(?:\\.|[^"\\])*"|b?\'(?:\\.|[^\'\\])\'|\b(?:true|false)\b|(?<![A-Za-z0-9_])-?(?:0x[0-9a-fA-F_]+|0b[01_]+|0o[0-7_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)(?:u(?:8|16|32|64|128|size)|i(?:8|16|32|64|128|size)|f(?:32|64))?(?![A-Za-z0-9_])', re.S)
+def _return_excluded(lines_):
+    head = " ".join(lines_).split("{", 1)[0]; m = re.search(r"->\s*(.+)$", head)
+    if not m: return True
+    typ = m.group(1).split(" where ", 1)[0].strip()
+    return typ in ("()", "") or bool(set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", typ)) & _EXCLUDED_RETURN)
+def _hard_literals(lines_):
+    text = _no_block_comments("\n".join(lines_)); toks = []; i = 0; n = len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i); i = n if j < 0 else j; continue
+        c = text[i]; raw = (c == "r" and i + 1 < n and text[i + 1] in ('"', '#')) or (c == "b" and i + 1 < n and (text[i + 1] in ('"', "'") or (text[i + 1] == "r" and i + 2 < n and text[i + 2] in ('"', '#'))))
+        if c in ('"', "'") or raw:
+            j = _skip_lit(text, i); j = j if j > i else i + 1
+            if not ((c in ('"', "'") and j == i + 1) or re.search(r"\.\s*expect(?:_err)?\s*\(\s*$", text[max(0, i - 80):i])): toks.append(text[i:j])
+            i = j; continue
+        m = _HELPER_LIT_RE.match(text, i)
+        if m: toks.append(m.group(0)); i = m.end(); continue
+        i += 1
+    return toks
+def _subseq_seq(old, new):
+    pos = 0
+    for tok in new:
+        if pos < len(old) and tok == old[pos]: pos += 1
+    return pos == len(old)
+def _calls(segs):
+    return {m.group(1) for _, ls, _ in segs for l in ls for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", l)}
+def _helper_value_issues(bl, al, ob, nb, ranges_old, allow_funcs, helper_funcs):
+    issues = []; old_calls = {n: set().union(*[_calls([x]) for x in segs if x[2]]) for n, segs in ob.items()}
+    new_calls = {n: set().union(*[_calls([x]) for x in segs if x[2]]) for n, segs in nb.items()}
+    for name, segs in ob.items():
+        if name in allow_funcs: continue
+        for st, lines_, tested in segs:
+            if tested or _return_excluded(lines_): continue
+            body = "\n".join(lines_); callers = {t for t, cs in old_calls.items() if name in cs}
+            if not callers or all(c in allow_funcs for c in callers): continue
+            if name in helper_funcs and not re.search(r"\bassert\w*!|\bpanic!|\.unwrap_err\(", body): continue
+            old_toks = _hard_literals(lines_)
+            if not old_toks: continue
+            new_segs = nb.get(name, [])
+            if new_segs:
+                new_toks = [t for _, nl, nt in new_segs if not nt for t in _hard_literals(nl)]
+                if not _subseq_seq(old_toks, new_toks): issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
+                continue
+            called = set().union(*[new_calls.get(c, set()) for c in callers])
+            cand = [_hard_literals(nl) for nn, nsegs in nb.items() if nn in called for _, nl, nt in nsegs if not nt and not _return_excluded(nl)]
+            if not any(_subseq_seq(old_toks, nt) for nt in cand): issues.append(f"line {st + 1}: helper literal changed or removed in {name}")
+    return issues
+def _raw_decl_issues(bl, al, mods_old, mods_new, ranges_old, ranges_new):
+    def collect(lines, mods, ranges):
+        text = "\n".join(lines); out = collections.Counter()
+        for m in _RAW_DECL_RE.finditer(text):
+            ln = text[:m.start()].count("\n"); fn = next((nm for a, b, nm in ranges if a <= ln < b), None)
+            out[(mods[ln][0] if ln < len(mods) else "", fn, m.group(1), m.group(2))] += 1
+        return out
+    old, new = collect(bl, mods_old, ranges_old), collect(al, mods_new, ranges_new)
+    return [f"raw literal changed or removed in {name}: {val.splitlines()[0][:40]}" for (mod, fn, name, val), c in old.items() if new[(mod, fn, name, val)] < c]
+
+def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=False, strict_new=False, path="", skeleton=False, helper_funcs=()):
     issues = []
     os_file = path.rsplit("/", 1)[-1] == "os.rs" or path.rsplit("/", 1)[-1].startswith("os_")
     bl, al = before.splitlines(), after.splitlines()
@@ -585,6 +645,8 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
             top, mine = next((a, t) for a, ls, t in old_segs if a <= start < a + len(ls))
             if lost(top, fn, _lit_key(line), mine):
                 issues.append(f"line {start + 1}: let literal changed or removed: {line.strip()}")
+        issues.extend(_helper_value_issues(bl, al, ob, nb, ranges_old, allow_funcs, helper_funcs))
+        issues.extend(_raw_decl_issues(bl, al, mods_old, mods_new, ranges_old, ranges_new))
     old_attrs = sum(1 for name, segs in ob.items() if name not in allow_funcs
                     for _, _, tested in segs if tested)
     new_attrs = sum(bool(re.match(r"\s*#\[(?:tokio::)?test\b", l)) for l in al)
@@ -674,6 +736,20 @@ def replaces_for(card, path):
     return {r["test"].split("::", 1)[1].split("::")[-1]
             for r in card.get("replaces") or []
             if isinstance(r, dict) and isinstance(r.get("test"), str) and r["test"].startswith(path + "::")}
+
+def scaffold_for(card, path):
+    out = set(); how = card.get("how") if isinstance(card, dict) else None
+    if not isinstance(how, dict): return out
+    for x in how.get("change") or []:
+        if not isinstance(x, dict) or not isinstance(x.get("file"), str): continue
+        f = x["file"]
+        if f != path and not (f.endswith("*") and path.startswith(f[:-1])): continue
+        at = x.get("at")
+        if isinstance(at, str) and not at.startswith("+"):
+            ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", at)
+            if ms: out.add(ms[-1])
+    return out
+
 def _match_any(p, pats):
     for pat in pats:
         if not isinstance(pat, str):
@@ -1015,7 +1091,8 @@ def main() -> int:
                 issues = growth_issues(bt, at, replaces_for(card, p),
                                        p == "crates/agent-std/tests/provider_live.rs",
                                        p.endswith((".py", ".sh")), path=p,
-                                       skeleton=str(card.get("id", "")).startswith("P15-G"))
+                                       skeleton=str(card.get("id", "")).startswith("P15-G"),
+                                       helper_funcs=scaffold_for(card, p))
                 if issues:
                     ensure_labels()
                     if "test-change-ok" not in valid:
