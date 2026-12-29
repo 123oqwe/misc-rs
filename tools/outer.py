@@ -209,7 +209,7 @@ def pieces_of(reg):
 def piece_id(e):
     stage = str(e.get("stage", "")).replace("-", "")
     return f"{e.get('block')}-{stage}"
-def classify_result(res, name, commit=None, expected_commit=None):
+def classify_result(res, name, commit=None, expected_commit=None, root=None, first_sha=None):
     """逐条核对测试名、阶段、提交和失败类型；只有真实断言失败算红。"""
     if not isinstance(res, dict):
         return {"state": "blocked", "reason": "not collected: no result"}
@@ -235,7 +235,7 @@ def classify_result(res, name, commit=None, expected_commit=None):
             return {"state": "blocked", "reason": "compile failure or no assertion failure"}
         if re.search(r"not built yet:\s*P15-", output):
             return {"state": "red", "reason": "stub"}
-        got, why = _proof_assertion_reason(output, None, None)
+        got, why = _proof_assertion_reason(output, root, first_sha)
         if got:
             return {"state": "red", "reason": "assertion failed"}
         return {"state": "blocked", "reason": why or "no assertion failure recorded"}
@@ -1244,7 +1244,7 @@ def gate_outcome(root, system, results_path, seam_dir, merged, runner_os=None):
             errors.append(f'no results yet: "{name}" did not run' if data is None else f'no test named "{name}"')
             continue
         run_commit = data.get("commit") if isinstance(data, dict) else None
-        cr = classify_result(dict(res, commit=run_commit), name, run_commit, git_head(root))
+        cr = classify_result(dict(res, commit=run_commit), name, run_commit, git_head(root), root=root, first_sha=git_head(root))
         if passed(res):
             status["green"][pid] = status["green"].get(pid, 0) + 1
             green_entries.append((e, res))
@@ -1564,8 +1564,15 @@ def _proof_assertion_reason(out, root=None, first_sha=None):
         token_part = text[col_no - 1:] if col_no >= 1 else ""
         tm = re.match(r"[\s.]*([A-Za-z_]\w*)", token_part)
         token = tm.group(1) if tm else ""
+        if token in ("assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne"):
+            return (msg or f"panicked at {rel}:{line_no}:{col_no}")[:2000], ""
+        if token in ("panic", "unreachable", "todo", "unimplemented"):
+            return "", f"{token} at {rel}:{line_no}:{col_no}"
         if token in ("unwrap", "expect", "unwrap_err", "expect_err"):
             return "", f"{token} at {rel}:{line_no}:{col_no}"
+        mm = re.search(r"\.(unwrap_err|expect_err|unwrap|expect)\s*\(", text)
+        if mm:
+            return "", f"{mm.group(1)} at {rel}:{line_no}:{col_no}"
     else:
         pass
     for pref in ("index out of bounds", "attempt to ", "already borrowed", "already mutably borrowed",
@@ -2002,11 +2009,12 @@ def cmd_mine(a, root):
             continue
         stubs = stub_cards(res.get("output"), _read_seam_log(str(root / "target/outer/seam-mine"), name))
         said = stub_says(e, stubs, merged, cards)
-        why = classify_result(dict(res, commit=data.get("commit")), name, data.get("commit"), head_sha)
+        why = classify_result(dict(res, commit=data.get("commit")), name, data.get("commit"), head_sha, root=root, first_sha=git_head(root))
         if any(wrong for wrong, _ in said):
             errors.extend(line for wrong, line in said if wrong)
-        elif writing and not stubs and why.get("state") != "red":
-            errors.append(f'"{name}": {why.get("reason")}')
+        elif writing and not stubs:
+            if why.get("state") != "red":
+                errors.append(f'"{name}": {why.get("reason")}')
         elif missing:
             infos.append(f'"{name}" waits for {", ".join(missing)}')
         else:
