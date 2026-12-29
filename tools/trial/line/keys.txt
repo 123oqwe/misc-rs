@@ -33,3 +33,4 @@ Enter 后 5ms 来 Ctrl+C	0:P:Enter;5:C:c
 Backspace 删除	0:P:a;5:R:a;10:P:Backspace	
 只来了 Ctrl 的松开	0:P:Enter;5:RC:c	
 Enter 后 5ms 来 Backspace 再打 x	0:P:Enter;5:P:Backspace;20:P:x	
+回车后 5ms 按 Ctrl+C、8ms 松开	0:P:Enter;5:C:c;8:RC:c	
