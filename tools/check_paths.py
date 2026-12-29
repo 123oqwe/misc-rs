@@ -32,7 +32,15 @@ LET_LIT_RE = re.compile(
 DECL_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:")
 
 def _lit_key(line):
-    return re.sub(r";\s*(?://.*)?$", ";", line.strip())
+    s = line.strip(); i = 0; last = -1
+    while i < len(s):
+        c = s[i]
+        if c in ('"', "'") or (c == 'r' and i + 1 < len(s) and s[i + 1] in ('"', '#')) or (c == 'b' and i + 1 < len(s) and s[i + 1] in ('"', "'", 'r')):
+            i = _skip_lit(s, i); continue
+        if s.startswith("//", i): break
+        if c == ";": last = i
+        i += 1
+    return s[:last + 1] if last >= 0 else s
 
 def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完的普通字符串，行数不变：下面的检查只用认一种写法
     out, i, owe = [], 0, 0
@@ -40,6 +48,12 @@ def _plain(text):  # 原始字符串、跨行的字符串都换成一行写完�
         raw = re.compile(r'b?r(#*)"').match(text, i) if i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_") else None
         if text.startswith("//", i):
             j = text.find("\n", i) if "\n" in text[i:] else len(text)
+        elif text.startswith("/*", i):
+            j = i + 2; depth = 1
+            while j < len(text) and depth:
+                if text.startswith("/*", j): depth += 1; j += 2
+                elif text.startswith("*/", j): depth -= 1; j += 2
+                else: j += 1
         elif raw:
             j = _skip_lit(text, i)
         else:
@@ -66,7 +80,8 @@ def _holds(new, old):  # old 按次序都在 new 里，中间可以多
 
 def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类东西
     head = " ".join(lines).partition("{")[0]
-    i = head.find("(")
+    mm = re.search(r"\bfn\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^()]*>)?\s*\(", head)
+    i = (mm.end() - 1) if mm else head.find("(")
     if i < 0: return False
     depth = 0; j = i
     while j < len(head):
@@ -77,8 +92,10 @@ def _gives_value(lines):  # 有返回值，而且不是进程、文件夹这类�
         j += 1
     tail = head[j + 1:] if j < len(head) else ""
     m = re.match(r"\s*->\s*(.+?)(?:\bwhere\b.*)?$", tail)
-    return bool(m) and m[1].strip() != "()" and not re.match(
-        r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", m[1].strip())
+    typ = m[1].strip() if m else ""
+    if typ in ("()", "") or re.match(r"(?:[\w:]+::)?Result<\s*\(\s*\)\s*(?:,.*)?>$", typ): return False
+    return bool(m) and not re.match(
+        r"(?:(?:std|tokio|io|tempfile)::[\w:]*|Result<|Option<|\(|&(?:'\w+ )?)*(?:Output|Child|Command|TempDir|PathBuf|Path|JoinHandle)\b", typ)
 
 def _value_return_type(segs_lines):
     head = " ".join(segs_lines)
@@ -664,11 +681,17 @@ def growth_issues(before, after, allow_funcs=(), allow_ignore=False, pythonish=F
                     want, inner = given_old[o][place], [c for c in new_calls.get(name, ()) if not any(t for _, _, t in nb[c])]
                     if place in given_new[o]:
                         got = [given_new[o][place]]
-                        if len(inner) == 1 and not _holds(got[0], want):  # 函数体整个挪进了另一个帮手
-                            got = [_values(x) for _, x, _ in nb[inner[0]]]
-                    elif name in nb:  # 搬走了：只比新出现的位置
+                        if len(inner) == 1:
+                            old_inner = [v for (_, x), v in given_old[o].items() if x == inner[0]]
+                            if not _holds(got[0], want) and not any(_holds(v, want) for v in old_inner):
+                                got = [_values(x) for _, x, _ in nb[inner[0]]]
+                    elif name in nb:  # 搬走了：按次序一个对一个
+                        old_places = list(given_old[o])
+                        moved_old = [pl for pl in old_places if (pl, name) in given_old[o] and pl not in given_new[o]]
                         old_places = set(given_old[o])
-                        got = [v for (pl, x), v in given_new[o].items() if x == name and pl not in old_places] or [given_new[o].get(place, [])]
+                        moved_new = [v for (pl, x), v in given_new[o].items() if x == name and pl not in old_places and (pl, name) in given_new[o]]
+                        idx = moved_old.index(place) if place in moved_old else 0
+                        got = [moved_new[idx]] if idx < len(moved_new) else [given_new[o].get(place, [])]
                     else:  # 换了名字：每条叫过它的测试，现在叫的帮手里要有一个装着原来的值；`common/` 里没有测试，删了还有人叫就编译不过
                         got = [want] if all(any(_holds(_values(x), want) for c in reach(new_calls, t) for _, x, tt in nb.get(c, []) if not tt)
                                             for t in users[name] - set(allow_funcs)) else []
@@ -774,8 +797,10 @@ def scaffold_for(card, path):
         if f != path and not (f.endswith("*") and path.startswith(f[:-1])): continue
         at = x.get("at")
         if isinstance(at, str) and not at.startswith("+"):
-            ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", at)
-            if ms: out.add(ms[-1])
+            for part in re.split(r"[、,;，]", at):
+                head = re.split(r"[(<\s]", part.strip())[0]
+                ms = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", head)
+                if ms: out.add(ms[-1])
     return out
 def _match_any(p, pats):
     for pat in pats:
