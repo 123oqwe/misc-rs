@@ -5532,8 +5532,8 @@ class FreezeChecks(unittest.TestCase):
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/a.rs"),
                          {"want", "globbed", "loaded_inner", "write_config"})
         self.assertEqual(cp["scaffold_for"](card, "crates/a/tests/b.rs"), {"globbed"})
-        for name in ("check_paths.py", "check_tdd.py"):
-            self.assertIn("scaffold=", (TOOLS / name).read_text(encoding="utf-8"))
+        self.assertIn('scaffold=scaffold_for(card, p)', (TOOLS / "check_paths.py").read_text(encoding="utf-8"))
+        self.assertIn('scaffold=CP["scaffold_for"](card, p)', (TOOLS / "check_tdd.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
