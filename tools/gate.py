@@ -2089,8 +2089,9 @@ def _scene_due_cases(root, stage):
                     ids[sysname].append(sid)
             elif other_os:
                 excluded[sysname].append(sid)
-    op = pathlib.Path(__file__).resolve().with_name("outer.py")
-    runpy.run_path(str(op))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
+    if (pathlib.Path(root) / "docs/tasks/blocks.json").is_file():
+        op = pathlib.Path(__file__).resolve().with_name("outer.py")
+        runpy.run_path(str(op))["add_due_eval"](root, stage, result, ids, real_model, cases_meta)
     return {"due": result, "scene_ids": ids, "not_due": not_due, "not_applicable": excluded, "real_model": real_model, "cases": cases_meta}
 def _progressive_raw_states(text):
     out = {}
@@ -4769,7 +4770,6 @@ def selftest_command(argv):
         print(f"selftest: no {tests}", file=sys.stderr)
         return 1
     return subprocess.run([sys.executable, "-I", str(tests), *selectors], cwd=root).returncode
-
 
 def outer_eval_lines(root, merged=None):
     bp = pathlib.Path(root) / "docs/tasks/blocks.json"
