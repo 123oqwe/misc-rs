@@ -2392,7 +2392,7 @@
    "why": "剧本、独立账本、长期量、指标表各自都绿，接起来缺一栏：产品说做成了就算做成了"},
   {"name": "gate_b_stops_on_late_missing_or_moved_numbers", "level": "scene", "block": "dev", "stage": "5", "card": "P15-X53", "real": ["runner", "ledger"], "by": ["P15-D42", "P15-D11", "P15-D12", "P15-D16"],
    "given": "只判现成的记录，不跑任务。`target/gate/B/` 的一整套样本，都过。另抄八份，各改坏一处：① `f037` 用了 1,210 秒，时限 60 秒 ② `f012` 没有 `order` ③ 每个位置只跑了一遍，72/72 ④ 到点到开工 P99 是 40 秒，线 5 秒 ⑤ 没有 `revoke` 那一行 ⑥ `browser` 那类 12/30、再跑一遍 13/30 ⑦ 没有 `after_compact` 的结果 ⑧ 开跑以后改过 `evals/slo.toml` 的一条线。",
-   "when": "九份各跑三样（Windows 上解释器是 `python`），一样不过就算这一份不过：`python3 -I tools/inject.py report <目录>`；`python3 -I tools/slo.py check --gate B <目录>`；`python3 -I evals/record.py report <目录>`",
+   "when": "九份各跑三样（Windows 上解释器是 `python`），一样不过就算这一份不过：`python3 -I tools/inject.py report <目录> --stage B`；`python3 -I tools/slo.py check --gate B <目录>`；`python3 -I evals/record.py report <目录>`",
    "then": "只有第一份三样都是退出码 0，表上有 14 行指标，每行有分子、分母、线。八份都有一样退出码 1，依次写：`f037: recovered in 1210 s, limit 60 s`；`f012: no order`；`72/72, at least 95.9%; 99% needs 299 clean runs`；`due to start p99: 40 s, limit 5 s`；`revoke to refusal: unknown`；`browser: 12/30, again 13/30 (line 24)`；`kept: no data`；改过的是哪条线。\n不许：只把数印在报告里，门照样绿；写一个总成功率 91% 盖住浏览器那类。\n核账不适用：只判记录。",
    "why": "量了、算了、印出来了，门却没拿它去比：四十秒印在上面，照样转正式"},
   {"name": "gate_a_names_what_was_never_compared", "level": "scene", "block": "dev", "stage": "5", "card": "P15-X53", "real": ["route", "runner"], "by": ["P15-D14", "P15-D42", "P15-D12"],
