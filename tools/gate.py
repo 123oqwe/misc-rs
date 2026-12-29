@@ -1010,6 +1010,7 @@ def main(argv=None):
     p.add_argument("--pure-test", action="store_true")
     p.add_argument("--root", default=None)
     p = sub.add_parser("routes")
+    p.add_argument("--ref", default=os.environ.get("GITHUB_REF"))
     p.add_argument("--ci", required=True)
     p.add_argument("--event", required=True)
     p.add_argument("--os", required=True)

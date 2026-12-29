@@ -1596,7 +1596,10 @@ def _trial_run_ok(root, name, body, run_spec="", card_runs=None):
             if "trial" not in name_run.lower() and not path_run.endswith("trial.yml"):
                 continue
             if sha != head:
-                continue
+                base = target.split("@", 1)[0]
+                path = base if (pathlib.Path(root) / base).exists() else f"tools/trial/{base}"
+                if subprocess.run(["git", "diff", "--quiet", sha, head, "--", path], cwd=root).returncode != 0:
+                    continue
             try:
                 logs = subprocess.run(["gh", "run", "view", str(run_id), "--repo", repo, "--log"],
                                       capture_output=True, text=True, timeout=120)
