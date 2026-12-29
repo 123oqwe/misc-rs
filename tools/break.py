@@ -634,7 +634,7 @@ def verify_outcomes(selected, meta, outcomes, expected_head, expected=None, tria
                 reason = err.split(":", 1)[1].strip() if ":" in err else str(r.get("message") or r.get("status") or "").strip()
                 reason = " ".join(reason.split())
                 if len(reason) > 400:
-                    reason = reason[:400] + "..."
+                    reason = "..." + reason[-396:]
                 errors.append(f"challenge {rid} never went red" + (f": {reason}" if reason else ""))
             else:
                 errors.append(f"challenge {rid} {err}")
@@ -1031,8 +1031,8 @@ def _result_line_ok(line, token):
         text = text[2:].strip()
     if text.startswith("**") and text.endswith("**"):
         text = text[2:-2].strip()
-    pat = re.compile(r"^RESULT\s+" + re.escape(token) + r"(?:\s|$)")
-    if not pat.search(text) and not re.match(r"^RESULT\s+" + re.escape(token) + r":", text):
+    pat = re.compile(r"RESULT\s+" + re.escape(token) + r"(?:\s|:|$)")
+    if not pat.search(text):
         return None
     if text == f"RESULT {token} ok":
         return True
@@ -1357,7 +1357,9 @@ def _is_bad_patch_file(path, card, challenges=None):
     fixed = [p for p in (card or {}).get("fixtures") or [] if isinstance(p, str)]
     def listed(p):
         return any(p == x or (x.endswith("/") and p.startswith(x)) for x in mine + fixed)
-    if _is_fixture_path(path, card) or re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
+    if re.match(r"^crates/[^/]+/src/testkit(?:/|$)", path):
+        return listed(path) and (path in mine or not any(map(ships, mine)))
+    if _is_fixture_path(path, card):
         return listed(path) and not any(map(ships, mine))
     return ships(path) or listed(path) or _is_mutation_patch_file(path, card, challenges)
 
@@ -1510,6 +1512,10 @@ def _script_record(repo, check_sha, head_sha, card, ch, run_env, tmp, cid,
             if rc1 == 0 and not timed1 and red_says in out1:
                 rec["message"] = "red_says is already printed on the good tree\n" + out1[-1500:]
                 rec["challenge_error"] = "never went red: red_says is already printed on the good tree"
+            elif rc1 != 0 and not timed1 and red_says in out1:
+                rec["status"] = "before_failed"
+                rec["message"] = out1[-1800:]
+                rec["challenge_error"] = "failed on the good tree: " + " ".join(out1.splitlines()[-1:])[:300]
             else:
                 rec["status"] = "timeout" if timed1 else "before_failed"
                 rec["message"] = out1[-1800:] or "good tree script failed"
