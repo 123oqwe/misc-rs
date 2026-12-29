@@ -423,7 +423,20 @@ def _binary_candidates(root, rel):
         except ValueError:
             sub = rel
         parts = sub.split("/")
-        if parts and parts[0] == "tests" and len(parts) >= 2:
+        mapped = None
+        for blk in re.findall(r"(?ms)^\[\[test\]\](.*?)(?=^\[|\Z)", cargo):
+            nm = re.search(r'(?m)^name\s*=\s*"([^"]+)"', blk)
+            pm = re.search(r'(?m)^path\s*=\s*"([^"]+)"', blk)
+            if not nm:
+                continue
+            want = (pm.group(1) if pm else f"tests/{nm.group(1)}.rs").lstrip("./")
+            if sub == want or sub.startswith(want.rstrip("/") + "/"):
+                mapped = nm.group(1)
+                break
+        if mapped is not None:
+            out.add(f"{pkg}::{mapped}")
+            out.add(mapped)
+        elif parts and parts[0] == "tests" and len(parts) >= 2:
             if len(parts) == 2 and parts[1].endswith(".rs"):
                 target = parts[1][:-3]
             elif len(parts) >= 3 and parts[-1] == "main.rs":
